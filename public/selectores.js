@@ -6,6 +6,108 @@
 
     const geografico = '[data-ubicacion-pais], [data-ubicacion-provincia], [data-ubicacion-ciudad]';
 
+    function anclarDesplegable(instancia, retencion) {
+        const adaptador = instancia.dropdown;
+        const campo = instancia.$container[0];
+        const menu = adaptador.$dropdown[0];
+        const capa = adaptador.$dropdownContainer[0];
+        const resultados = instancia.$results[0];
+        const ventana = campo.ownerDocument.defaultView;
+        const raiz = campo.ownerDocument.documentElement;
+        const viewport = ventana.visualViewport;
+        const dialogo = campo.closest('dialog');
+        const margen = 8;
+        let cuadro = 0;
+        let eventos;
+        let presencia;
+        let tamanio;
+
+        Object.assign(capa.style, { position: 'fixed', zIndex: '1060' });
+        Object.assign(menu.style, { position: 'relative', width: '100%' });
+        if (retencion) menu.classList.add('retencion-catalogo-desplegable');
+
+        function posicionar() {
+            if (!capa.isConnected) return;
+
+            const campoRect = campo.getBoundingClientRect();
+            const visibleIzquierda = viewport?.offsetLeft ?? 0;
+            const visibleArriba = viewport?.offsetTop ?? 0;
+            const visibleDerecha = visibleIzquierda + (viewport?.width ?? raiz.clientWidth);
+            const visibleAbajo = visibleArriba + (viewport?.height ?? raiz.clientHeight);
+            const ancho = Math.min(retencion ? Math.max(480, campoRect.width) : campoRect.width,
+                Math.max(0, visibleDerecha - visibleIzquierda - 2 * margen));
+            const inicio = campo.dir === 'rtl' ? campoRect.right - ancho : campoRect.left;
+            const izquierda = Math.max(visibleIzquierda + margen, Math.min(inicio, visibleDerecha - margen - ancho));
+
+            // A transformed parent (such as the context menu) can shift the origin of a fixed element.
+            Object.assign(capa.style, { left: '0px', top: '0px', width: `${ancho}px` });
+            const origen = capa.getBoundingClientRect();
+            const avanceResultados = resultados.scrollTop;
+            resultados.style.removeProperty('max-height');
+            const altura = menu.getBoundingClientRect().height;
+            const espacioArriba = campoRect.top - visibleArriba - margen;
+            const espacioAbajo = visibleAbajo - campoRect.bottom - margen;
+            const arriba = altura > espacioAbajo && espacioArriba > espacioAbajo;
+            const espacio = arriba ? espacioArriba : espacioAbajo;
+
+            menu.classList.toggle('select2-dropdown--above', arriba);
+            menu.classList.toggle('select2-dropdown--below', !arriba);
+            campo.classList.toggle('select2-container--above', arriba);
+            campo.classList.toggle('select2-container--below', !arriba);
+            if (altura > espacio) {
+                const alturaFija = Math.ceil(altura - resultados.getBoundingClientRect().height);
+                resultados.style.maxHeight = `${Math.max(0, Math.floor(espacio) - alturaFija)}px`;
+                resultados.scrollTop = avanceResultados;
+            }
+
+            capa.style.left = `${izquierda - origen.left}px`;
+            capa.style.top = `${(arriba ? campoRect.top - menu.getBoundingClientRect().height : campoRect.bottom) - origen.top}px`;
+        }
+
+        function programarPosicion(evento) {
+            if (cuadro || (evento?.target instanceof Node && menu.contains(evento.target))) return;
+            cuadro = ventana.requestAnimationFrame(() => {
+                cuadro = 0;
+                posicionar();
+            });
+        }
+
+        function dejarDeObservar() {
+            eventos?.abort();
+            presencia?.disconnect();
+            tamanio?.disconnect();
+            ventana.cancelAnimationFrame(cuadro);
+            cuadro = 0;
+        }
+
+        // Select2 4.0.13 calls these hooks on open, close and changes to its results.
+        adaptador._positionDropdown = posicionar;
+        // Width and height must be set together before measuring the placement.
+        adaptador._resizeDropdown = () => {};
+        adaptador._attachPositioningHandler = () => {
+            eventos = new AbortController();
+            const { signal } = eventos;
+            ventana.addEventListener('scroll', programarPosicion, { capture: true, passive: true, signal });
+            ventana.addEventListener('resize', programarPosicion, { passive: true, signal });
+            viewport?.addEventListener('scroll', programarPosicion, { passive: true, signal });
+            viewport?.addEventListener('resize', programarPosicion, { passive: true, signal });
+            dialogo?.addEventListener('close', () => instancia.close(), { signal });
+            capa.style.visibility = '';
+            presencia = new IntersectionObserver(([entrada]) => {
+                capa.style.visibility = entrada.isIntersecting ? '' : 'hidden';
+            });
+            tamanio = new ResizeObserver(() => programarPosicion());
+            presencia.observe(campo);
+            tamanio.observe(campo);
+        };
+        adaptador._detachPositioningHandler = dejarDeObservar;
+        const destruir = adaptador.destroy.bind(adaptador);
+        adaptador.destroy = () => {
+            dejarDeObservar();
+            destruir();
+        };
+    }
+
     function inicializar(select, configuracion = {}) {
         const campo = $(select);
         if (campo.data('select2')) return campo;
@@ -22,6 +124,7 @@
             ...(contenedor ? { dropdownParent: $(contenedor) } : {}),
             ...configuracion,
         });
+        anclarDesplegable(campo.data('select2'), select.hasAttribute('data-retencion-catalogo'));
 
         return campo;
     }
@@ -44,7 +147,6 @@
                 data: (params) => ({ q: params.term ?? '', page: params.page ?? 1, ...(retencion ? datosRetencion() : {}) }),
             },
             ...(retencion ? {
-                dropdownAutoWidth: true,
                 tags: true,
                 createTag: ({ term }) => {
                     const recibida = select.hasAttribute('data-retencion-recibida');
@@ -66,19 +168,6 @@
     function tasaDe(select) {
         return select.closest('[data-comercial-linea]').querySelector('input[name$="[porcentaje_retencion]"]');
     }
-
-    $(document).on('select2:open', '[data-retencion-catalogo]', function () {
-        const contenedor = this.closest('dialog, [data-select2-contenedor]') ?? this.ownerDocument.body;
-        const menu = contenedor.querySelector('.select2-container--open > .select2-dropdown');
-        if (!menu) return;
-
-        const espacio = this.ownerDocument.documentElement.clientWidth;
-        const ancho = Math.min(480, espacio - 24);
-        const izquierda = this.nextElementSibling.getBoundingClientRect().left;
-        menu.classList.add('retencion-catalogo-desplegable');
-        menu.style.setProperty('--retencion-menu-ancho', ancho + 'px');
-        menu.style.setProperty('--retencion-menu-desplazamiento', Math.min(0, espacio - 12 - izquierda - ancho) + 'px');
-    });
 
     function completarRetencion(select, opcion) {
         const tasa = tasaDe(select);

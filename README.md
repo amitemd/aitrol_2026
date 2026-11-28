@@ -111,6 +111,7 @@ Esta tabla es parte del funcionamiento del chat. Cada fila declara un destino, s
 | Cajas y cuentas bancarias | caja-bancos.cuentas.index | — | caja y bancos; cuentas bancarias; bancos | Ve a Caja y bancos → Cajas y cuentas bancarias. |
 | Conciliación bancaria | caja-bancos.conciliacion.index | — | conciliación bancaria; conciliación | Ve a Caja y bancos → Conciliación bancaria. |
 | Asientos contables | contabilidad.asientos.index | — | contabilidad; asientos contables; libro de asientos | Ve a Contabilidad → Asientos contables. |
+| Contabilización automática | contabilidad.integraciones.index | — | contabilización automática; integración contable; reglas contables; cuentas predeterminadas | Ve a Contabilidad → Contabilización automática. Una empresa nueva inicia con el plan de cuentas y sus reglas asignadas, un período abierto y la caja general vinculada. Revisa las cuentas y vincula cada banco que agregues. |
 | Balance de comprobación | contabilidad.reportes.balance-comprobacion | — | balance de comprobación | Ve a Contabilidad → Reportes → Balance de comprobación. |
 | Registro de activos | activos-fijos.activos.index | — | activos fijos; registro de activos | Ve a Activos fijos → Registro de activos. |
 | Recursos humanos | rrhh.panel.index | — | recursos humanos; rrhh; panel de personal | Abre el panel de Recursos humanos. |
@@ -129,6 +130,10 @@ Esta tabla es parte del funcionamiento del chat. Cada fila declara un destino, s
 En el chat, «¿Dónde creo un cliente?» devuelve los pasos y un botón. «Abre nuevo cliente» abre la pestaña y el formulario si la sesión tiene permiso. Abrir un formulario deja su envío bajo control del usuario. La orientación de esta tabla se resuelve en Aitrol y está disponible aunque Ollama o Vicky Core estén fuera de alcance.
 
 ## Desarrollo local
+
+El alta de empresa copia la plantilla del plan de cuentas de las migraciones y enlaza sus auxiliares en **Contabilidad → Contabilización automática**. Si faltan, crea la sucursal Matriz, la bodega principal, la caja general en USD con saldo cero y un período del año corriente. La contabilización nueva queda activa desde el día de la configuración cuando todas las reglas tienen cuenta y hay un período abierto. Para cobrar o pagar en efectivo, abre primero el turno de caja. Los bancos y sus cuentas de efectivo se vinculan desde la misma pantalla.
+
+La migración completa la configuración de las empresas activas. Conserva los mapeos ya guardados, la fecha y el estado de una integración existente y los períodos cerrados. Si una cuenta personalizada ocupa un código incompatible con la plantilla, revisa las reglas pendientes desde **Configuración → Importaciones → Integración contable**. La configuración inicial está disponible para consultar y editar con los permisos correspondientes en `GET|PUT /api/v1/contabilidad/integraciones`.
 
 En Inventarios → Productos, la ficha permite editar la fecha de vencimiento de referencia, el registro sanitario, el fabricante y las referencias externas. Usa Vencimiento hasta para filtrar por fecha. Busca por registro sanitario, código externo, ID externo o contenido del QR. Los identificadores externos son texto y pueden acompañarse del nombre del sistema de origen. Una fecha distinta por lote requiere control de lotes en inventario.
 

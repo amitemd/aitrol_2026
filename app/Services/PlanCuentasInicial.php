@@ -7,7 +7,7 @@ use LogicException;
 
 final class PlanCuentasInicial
 {
-    public function copiarA(int $empresa, ?int $usuario = null): void
+    public function copiarA(int $empresa, ?int $usuario = null, bool $omitirRamasIncompatibles = false): void
     {
         $plantilla = DB::table('co_plan_cuentas_plantilla')->orderBy('codigo')->get();
         if ($plantilla->isEmpty()) {
@@ -27,7 +27,12 @@ final class PlanCuentasInicial
             }
 
             $padreExistente = $existentes->get($cuenta->codigo_padre);
-            if ($padreExistente !== null && ($padreExistente->auxiliar || $padreExistente->clase !== $cuenta->clase)) {
+            if ($cuenta->codigo_padre !== null && (! isset($cuentasPorCodigo[$cuenta->codigo_padre])
+                || ($padreExistente !== null && ($padreExistente->auxiliar || $padreExistente->clase !== $cuenta->clase)))) {
+                if ($omitirRamasIncompatibles) {
+                    continue;
+                }
+
                 throw new LogicException("La cuenta {$cuenta->codigo_padre} de la empresa {$empresa} debe ser un grupo de clase {$cuenta->clase} para cargar sus subcuentas.");
             }
 

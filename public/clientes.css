@@ -119,9 +119,6 @@
 }
 
 .retencion-catalogo-desplegable {
-    width: var(--retencion-menu-ancho) !important;
-    min-width: 0 !important;
-    transform: translateX(var(--retencion-menu-desplazamiento));
     overflow-wrap: anywhere;
 }
 
