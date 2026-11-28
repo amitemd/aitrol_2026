@@ -40,7 +40,7 @@ final class CorreoDeAcceso
         return match ($estado) {
             Password::ResetLinkSent => 'Se envió el enlace para crear la contraseña.',
             Password::ResetThrottled => 'Espera un minuto antes de enviar otro enlace.',
-            default => 'La invitación quedó pendiente. Puedes reenviarla desde la ficha del usuario.',
+            default => 'La invitación quedó pendiente. Puedes reenviarla desde la lista de usuarios.',
         };
     }
 }

@@ -67,6 +67,30 @@
       }
     },
     "/api/v1/usuarios": {
+      "post": {
+        "tags": ["Usuarios"],
+        "operationId": "invitarUsuario",
+        "summary": "Crear un usuario y enviar su invitación",
+        "description": "Requiere usuarios:escribir. La cuenta pertenece a la empresa del token y su titular define la contraseña con un enlace temporal. El mensaje indica si se envió o quedó pendiente.",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {
+            "type": "object",
+            "required": ["name", "email"],
+            "properties": {
+              "name": {"type": "string", "maxLength": 255},
+              "email": {"type": "string", "format": "email", "maxLength": 255}
+            }
+          }}}
+        },
+        "responses": {
+          "201": {"description": "Usuario creado y resultado del envío"},
+          "401": {"description": "Token inválido o cuenta con cambio de contraseña pendiente"},
+          "403": {"description": "La cuenta o el token carecen de permiso"},
+          "422": {"description": "Datos inválidos o correo duplicado"},
+          "429": {"description": "Límite de solicitudes alcanzado"}
+        }
+      },
       "get": {
         "tags": [
           "Usuarios"
@@ -146,6 +170,23 @@
               }
             }
           }
+        }
+      }
+    },
+    "/api/v1/usuarios/{usuario}/invitacion": {
+      "post": {
+        "tags": ["Usuarios"],
+        "operationId": "reenviarInvitacionUsuario",
+        "summary": "Reenviar una invitación pendiente",
+        "description": "Requiere usuarios:escribir. Un nuevo envío invalida el enlace anterior.",
+        "parameters": [{"name": "usuario", "in": "path", "required": true, "schema": {"type": "integer", "minimum": 1}}],
+        "responses": {
+          "200": {"description": "Resultado del reenvío"},
+          "401": {"description": "Token inválido"},
+          "403": {"description": "La cuenta o el token carecen de permiso"},
+          "404": {"description": "Usuario inexistente o de otra empresa"},
+          "409": {"description": "La cuenta no tiene una invitación pendiente"},
+          "429": {"description": "Límite de solicitudes alcanzado"}
         }
       }
     },

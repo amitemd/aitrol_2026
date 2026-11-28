@@ -4,6 +4,7 @@ use Aitrol\Configuracion\Domain\MenuRepository;
 use Aitrol\Configuracion\Domain\OpcionMenu;
 use App\Models\User;
 use App\Services\CatalogoGeoNames;
+use App\Services\CorreoDeAcceso;
 use App\Services\FacturaVenta;
 use App\Services\MantenimientoServidor;
 use Illuminate\Auth\Notifications\ResetPassword;
@@ -11,6 +12,7 @@ use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Foundation\Console\ServeCommand;
 use Illuminate\Foundation\DevCommands;
 use Illuminate\Foundation\Inspiring;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Password;
@@ -19,6 +21,7 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 
 DevCommands::register('php -d memory_limit=256M artisan queue:work personas --timeout=900 --memory=240 --no-interaction', 'personas');
 
@@ -149,7 +152,7 @@ Artisan::command('ubicaciones:importar {--directorio= : Archivos locales de GeoN
         $this->info('Cargando catálogo de GeoNames (CC BY 4.0)…');
         $totales = $catalogo->importar($this->option('directorio'), (bool) $this->option('completo'));
         $this->info(sprintf('%d países, %d provincias o estados y %d ciudades.', ...$totales));
-    } catch (RuntimeException|\Illuminate\Http\Client\ConnectionException $error) {
+    } catch (RuntimeException|ConnectionException $error) {
         $this->error($error->getMessage());
 
         return 1;
@@ -158,15 +161,14 @@ Artisan::command('ubicaciones:importar {--directorio= : Archivos locales de GeoN
     return 0;
 })->purpose('Importar la jerarquía geográfica internacional');
 
-Artisan::command('aitrol:usuario-crear {email} {nombre} {--administrador : Crear una cuenta administrativa} {--clave-inicial : Admitir una clave inicial de 8 caracteres}', function (): int {
-    if (! $this->input->isInteractive()) {
+Artisan::command('aitrol:usuario-crear {email} {nombre} {--administrador : Crear una cuenta administrativa} {--clave-inicial : Admitir una clave temporal de 8 caracteres}', function (CorreoDeAcceso $correo): int {
+    $administrador = (bool) $this->option('administrador');
+    $claveInicial = (bool) $this->option('clave-inicial');
+    if ($administrador && ! $this->input->isInteractive()) {
         $this->error('Ejecute el comando en una terminal interactiva para ingresar la contraseña.');
 
         return 1;
     }
-
-    $administrador = (bool) $this->option('administrador');
-    $claveInicial = (bool) $this->option('clave-inicial');
 
     if ($claveInicial && ! $administrador) {
         $this->error('La opción --clave-inicial requiere --administrador.');
@@ -175,14 +177,13 @@ Artisan::command('aitrol:usuario-crear {email} {nombre} {--administrador : Crear
     }
 
     $validator = Validator::make([
-        'email' => $this->argument('email'),
+        'email' => Str::lower($this->argument('email')),
         'name' => $this->argument('nombre'),
-        'password' => $this->secret('Contraseña'),
-        'password_confirmation' => $this->secret('Repita la contraseña'),
+        ...($administrador ? ['password' => $this->secret('Contraseña'), 'password_confirmation' => $this->secret('Repita la contraseña')] : []),
     ], [
         'email' => ['required', 'email:filter', 'max:255', 'unique:users,email'],
         'name' => ['required', 'string', 'max:255'],
-        'password' => ['required', 'string', $claveInicial ? 'min:8' : 'min:12', 'max:72', 'confirmed'],
+        ...($administrador ? ['password' => ['required', 'string', $claveInicial ? 'min:8' : 'min:12', 'max:72', 'confirmed']] : []),
     ]);
 
     if ($validator->fails()) {
@@ -191,11 +192,15 @@ Artisan::command('aitrol:usuario-crear {email} {nombre} {--administrador : Crear
         return 1;
     }
 
-    $usuario = new User($validator->validated());
+    $usuario = new User($validator->validated() + ['password' => Str::random(64)]);
     $usuario->is_admin = $administrador;
+    $usuario->debe_cambiar_clave = $claveInicial || ! $administrador;
     $usuario->save();
 
     $this->info($administrador ? 'Administrador creado.' : 'Usuario creado.');
+    if (! $administrador) {
+        $this->info($correo->invitar($usuario));
+    }
 
     return 0;
 })->purpose('Crear un usuario del ERP');
@@ -371,6 +376,7 @@ Artisan::command('inventarios:token {email} {nombre} {--escritura} {--dias=90}',
     $dias = filter_var($this->option('dias'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 365]]);
     if ($usuario === null || $dias === false) {
         $this->error('Indique un usuario con empresa asignada y una vigencia de 1 a 365 días.');
+
         return 1;
     }
 
@@ -390,6 +396,7 @@ Artisan::command('inventarios:revocar-token {email} {id}', function (): int {
     $token = $usuario?->tokens()->find($this->argument('id'));
     if ($token === null || ! in_array('inventarios:leer', $token->abilities, true)) {
         $this->error('No se encontró la credencial de Inventarios para ese usuario.');
+
         return 1;
     }
 
@@ -405,6 +412,7 @@ Artisan::command('comercial:token {modulo} {email} {nombre} {--escritura} {--cob
     $dias = filter_var($this->option('dias'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 365]]);
     if (! in_array($modulo, ['ventas', 'compras'], true) || $usuario === null || $dias === false) {
         $this->error('Indique ventas o compras, un usuario con empresa y una vigencia de 1 a 365 días.');
+
         return 1;
     }
     if ($this->option('cobros') && $modulo !== 'ventas') {
@@ -419,7 +427,9 @@ Artisan::command('comercial:token {modulo} {email} {nombre} {--escritura} {--cob
     }
 
     $alcances = [$modulo.':leer'];
-    if ($this->option('escritura')) $alcances[] = $modulo.':escribir';
+    if ($this->option('escritura')) {
+        $alcances[] = $modulo.':escribir';
+    }
     if ($this->option('cobros')) {
         $alcances[] = 'ventas:cobrar';
     }
@@ -443,6 +453,7 @@ Artisan::command('comercial:revocar-token {modulo} {email} {id}', function (): i
     $token = $usuario?->tokens()->find($this->argument('id'));
     if (! in_array($modulo, ['ventas', 'compras'], true) || $token === null || ! in_array($modulo.':leer', $token->abilities, true)) {
         $this->error('No se encontró la credencial comercial para ese usuario.');
+
         return 1;
     }
 
@@ -457,11 +468,14 @@ Artisan::command('activos-fijos:token {email} {nombre} {--escritura} {--dias=90}
     $dias = filter_var($this->option('dias'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 365]]);
     if ($usuario === null || $dias === false) {
         $this->error('Indique un usuario con empresa asignada y una vigencia de 1 a 365 días.');
+
         return 1;
     }
 
     $alcances = ['activos-fijos:leer'];
-    if ($this->option('escritura')) $alcances[] = 'activos-fijos:escribir';
+    if ($this->option('escritura')) {
+        $alcances[] = 'activos-fijos:escribir';
+    }
     $this->line($usuario->createToken($this->argument('nombre'), $alcances, now()->addDays($dias))->plainTextToken);
 
     return 0;
@@ -472,6 +486,7 @@ Artisan::command('activos-fijos:revocar-token {email} {id}', function (): int {
     $token = $usuario?->tokens()->find($this->argument('id'));
     if ($token === null || ! in_array('activos-fijos:leer', $token->abilities, true)) {
         $this->error('No se encontró la credencial de Activos fijos.');
+
         return 1;
     }
 
@@ -486,10 +501,13 @@ Artisan::command('caja-bancos:token {email} {nombre} {--escritura} {--dias=90}',
     $dias = filter_var($this->option('dias'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 365]]);
     if ($usuario === null || $dias === false) {
         $this->error('Indique un usuario con empresa asignada y una vigencia de 1 a 365 días.');
+
         return 1;
     }
     $alcances = ['caja-bancos:leer'];
-    if ($this->option('escritura')) $alcances[] = 'caja-bancos:escribir';
+    if ($this->option('escritura')) {
+        $alcances[] = 'caja-bancos:escribir';
+    }
     $this->line($usuario->createToken($this->argument('nombre'), $alcances, now()->addDays($dias))->plainTextToken);
 
     return 0;
@@ -500,6 +518,7 @@ Artisan::command('caja-bancos:revocar-token {email} {id}', function (): int {
     $token = $usuario?->tokens()->find($this->argument('id'));
     if ($token === null || ! in_array('caja-bancos:leer', $token->abilities, true)) {
         $this->error('No se encontró la credencial de Caja y bancos.');
+
         return 1;
     }
     $token->delete();
@@ -514,10 +533,13 @@ foreach (['contabilidad', 'tributario'] as $moduloFinanciero) {
         $dias = filter_var($this->option('dias'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 365]]);
         if ($usuario === null || $dias === false) {
             $this->error('Indique un usuario con empresa asignada y una vigencia de 1 a 365 días.');
+
             return 1;
         }
         $alcances = [$moduloFinanciero.':leer'];
-        if ($this->option('escritura')) $alcances[] = $moduloFinanciero.':escribir';
+        if ($this->option('escritura')) {
+            $alcances[] = $moduloFinanciero.':escribir';
+        }
         $this->line($usuario->createToken($this->argument('nombre'), $alcances, now()->addDays($dias))->plainTextToken);
 
         return 0;
@@ -528,6 +550,7 @@ foreach (['contabilidad', 'tributario'] as $moduloFinanciero) {
         $token = $usuario?->tokens()->find($this->argument('id'));
         if ($token === null || ! in_array($moduloFinanciero.':leer', $token->abilities, true)) {
             $this->error('No se encontró la credencial para ese usuario.');
+
             return 1;
         }
         $token->delete();

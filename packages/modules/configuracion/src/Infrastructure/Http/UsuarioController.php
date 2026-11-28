@@ -32,7 +32,7 @@ final class UsuarioController
     {
         $datos = $request->validate(['q' => ['nullable', 'string', 'max:160'], 'page' => ['sometimes', 'integer', 'min:1', 'max:1000000']]);
         $consulta = User::query()->where('id_empresa', $this->empresaActiva->id())
-            ->select(['id', 'id_persona', 'name', 'email', 'is_admin', 'activo'])->with('persona');
+            ->select(['id', 'id_persona', 'name', 'email', 'is_admin', 'activo', 'debe_cambiar_clave'])->with('persona');
         $busqueda = $datos['q'] ?? '';
         if ($busqueda !== '') {
             $consulta->where(fn ($query) => $query->whereLike('name', '%'.$busqueda.'%')->orWhereLike('email', '%'.$busqueda.'%'));
@@ -280,9 +280,13 @@ final class UsuarioController
 
             throw ValidationException::withMessages(['email' => 'Ya existe una cuenta con ese correo.']);
         } finally {
-            if (! $guardado && $fotoNueva !== null) $disco->delete($fotoNueva);
+            if (! $guardado && $fotoNueva !== null) {
+                $disco->delete($fotoNueva);
+            }
         }
-        if ($fotoAnterior !== null) $disco->delete($fotoAnterior);
+        if ($fotoAnterior !== null) {
+            $disco->delete($fotoAnterior);
+        }
 
         $mensaje = $esNuevo ? 'Usuario creado.' : 'Usuario actualizado.';
         if ($esNuevo || $enviarInvitacion) {
