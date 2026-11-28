@@ -8,6 +8,7 @@ use Aitrol\Configuracion\Infrastructure\Persistence\EloquentMenuRepository;
 use App\Models\User;
 use App\Services\Accesos;
 use App\Services\ContextoOperativo;
+use App\Services\EstadoConfiguracionInicial;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
@@ -34,22 +35,23 @@ final class ConfiguracionServiceProvider extends ServiceProvider
         $esAdministrador = fn (User $usuario): bool => $usuario->is_admin === true && $usuario->id_empresa !== null;
         Gate::define('administrar-menu', fn (User $usuario): bool => $esAdministrador($usuario) && $usuario->is_admin_global === true);
         Gate::define('administrar-personas', fn (User $usuario): bool => $esAdministrador($usuario) && $usuario->is_admin_global === true);
-        Gate::define('consultar-personas', fn (User $usuario): bool =>
-            Gate::forUser($usuario)->allows('administrar-personas')
+        Gate::define('consultar-personas', fn (User $usuario): bool => Gate::forUser($usuario)->allows('administrar-personas')
             && $usuario->currentAccessToken() instanceof PersonalAccessToken
             && in_array('personas:leer', $usuario->currentAccessToken()->abilities, true));
         Gate::define('administrar-servidor', fn (User $usuario): bool => $esAdministrador($usuario) && $usuario->is_admin_global === true);
         Gate::define('administrar-configuracion', $esAdministrador);
         Gate::define('permiso', fn (User $usuario, string $opcion, string $accion): bool => app(Accesos::class)->permite($usuario, $opcion, $accion));
-        Gate::define('integrar-usuarios', fn (User $usuario): bool =>
-            $esAdministrador($usuario) && $usuario->currentAccessToken() instanceof PersonalAccessToken);
+        Gate::define('integrar-usuarios', fn (User $usuario): bool => $esAdministrador($usuario) && $usuario->currentAccessToken() instanceof PersonalAccessToken);
 
         View::composer('partials.adminlte-sidebar', function (Vista $vista): void {
             $usuario = auth()->user();
             $accesos = app(Accesos::class);
+            $enConfiguracion = $usuario?->empresa?->configuracion_inicial_pendiente ?? false;
             $vista->with('navegacion', $this->app->make(MenuService::class)->navegacion(
                 Gate::allows('administrar-configuracion'),
-                fn (string $ruta): bool => $usuario !== null && $accesos->muestra($usuario, $ruta),
+                fn (string $ruta): bool => $usuario !== null && (! $enConfiguracion || EstadoConfiguracionInicial::permiteRuta($ruta))
+                    && $accesos->muestra($usuario, $ruta),
+                ocultarGruposVacios: $enConfiguracion,
             ));
         });
 

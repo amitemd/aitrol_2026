@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\ContextoOperativo;
+use App\Services\EstadoConfiguracionInicial;
 use App\Services\PanelAdministrativo;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
@@ -23,23 +24,29 @@ final class SesionController extends Controller
 
     private const BLOQUEO_SEGUNDOS = 300;
 
-    public function inicio(Request $request, ContextoOperativo $contexto, PanelAdministrativo $panel): View|RedirectResponse
+    public function inicio(Request $request, ContextoOperativo $contexto, PanelAdministrativo $panel, EstadoConfiguracionInicial $estado): View|RedirectResponse
     {
         $usuario = Auth::user();
         if ($usuario === null) {
             return view('auth.login');
         }
-        if (! $usuario->empresa()->exists()) {
+        $empresa = $usuario->empresa()->first();
+        if ($empresa === null) {
             return view('auth.empresa-inicial');
+        }
+        $usuario->setRelation('empresa', $empresa);
+        if ($request->header('X-Aitrol-Fragmento') === 'menu') {
+            return view('partials.adminlte-sidebar');
+        }
+        if ($empresa->configuracion_inicial_pendiente) {
+            $datos = Gate::allows('administrar-configuracion') ? $estado->consultar($empresa->id) : [];
+
+            return view('configuracion::importaciones', $datos + ['esArranque' => true]);
         }
         $sucursal = $contexto->resolverSucursalWeb();
         if ($sucursal === null) {
             return to_route('configuracion.contexto.index');
         }
-        if ($request->header('X-Aitrol-Fragmento') === 'menu') {
-            return view('partials.adminlte-sidebar');
-        }
-
         $productosRecientes = null;
         if (Gate::allows('permiso', ['inventarios.productos.index', 'leer'])
             && Route::has(['inventarios.productos.index', 'inventarios.productos.show'])

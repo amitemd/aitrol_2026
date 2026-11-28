@@ -15,6 +15,6 @@ final class EmpresaModel extends Model
 
     protected function casts(): array
     {
-        return ['activo' => 'boolean'];
+        return ['activo' => 'boolean', 'configuracion_inicial_pendiente' => 'boolean'];
     }
 }

@@ -39,7 +39,9 @@ final class EmpresaInicialController
                     return $usuario;
                 }
 
-                $empresa = EmpresaModel::query()->create($datos);
+                $empresa = new EmpresaModel($datos);
+                $empresa->configuracion_inicial_pendiente = true;
+                $empresa->save();
                 $empresaActiva->prepararPermisos($empresa->id);
                 $contabilidad->preparar($empresa->id, $usuario->id);
                 $unidades->copiarA($empresa->id);

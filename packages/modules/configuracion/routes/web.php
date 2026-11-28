@@ -45,6 +45,7 @@ Route::middleware(['web', 'auth', 'auth.session', 'empresa', 'can:administrar-co
     ->prefix('configuraciones')->name('configuracion.')
     ->group(function (): void {
         Route::get('/importaciones', ImportacionesController::class)->name('importaciones.index');
+        Route::post('/importaciones/finalizar', [ImportacionesController::class, 'finalizar'])->name('importaciones.finalizar');
         Route::prefix('/importaciones/productos')->name('importaciones.productos.')->group(function (): void {
             Route::get('/', [ProductoImportacionController::class, 'index'])->name('index');
             Route::get('/estado', [ProductoImportacionController::class, 'estado'])

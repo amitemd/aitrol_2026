@@ -17,7 +17,7 @@ final class MenuService
     }
 
     /** @return array<int, list<OpcionMenu>> */
-    public function navegacion(bool $administrador, callable $puedeVer): array
+    public function navegacion(bool $administrador, callable $puedeVer, bool $ocultarGruposVacios = false): array
     {
         $grupos = [];
         foreach ($this->listar() as $opcion) {
@@ -27,7 +27,7 @@ final class MenuService
             }
         }
 
-        if (! $administrador) {
+        if (! $administrador || $ocultarGruposVacios) {
             $filtrar = function (int $padre) use (&$filtrar, &$grupos): bool {
                 $grupos[$padre] = array_values(array_filter(
                     $grupos[$padre] ?? [],

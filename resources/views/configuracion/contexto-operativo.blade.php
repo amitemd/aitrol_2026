@@ -47,7 +47,8 @@
     @endif
     @if (request()->query('desde') === 'importaciones')
         @can('administrar-configuracion')
-            <a class="btn btn-outline-secondary w-100 mt-3" href="{{ route('configuracion.importaciones.index') }}">Volver a Importaciones</a>
+            <a class="btn btn-outline-secondary w-100 mt-3" href="{{ route($empresa->configuracion_inicial_pendiente ? 'dashboard' : 'configuracion.importaciones.index') }}"
+                @if ($empresa->configuracion_inicial_pendiente) target="_top" @endif>{{ $empresa->configuracion_inicial_pendiente ? 'Volver a Configuración inicial' : 'Volver a Importaciones' }}</a>
         @endcan
     @endif
     <form method="POST" class="mt-3 text-center" action="{{ route('logout') }}"

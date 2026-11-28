@@ -129,7 +129,7 @@
     </footer>
   </div>
   @auth
-    @if (auth()->user()->id_empresa)
+    @if (auth()->user()->id_empresa && ! auth()->user()->empresa?->configuracion_inicial_pendiente)
       <template data-vicky-widget>
         @include('partials.vicky')
       </template>

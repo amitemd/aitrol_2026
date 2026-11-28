@@ -18,11 +18,14 @@
     </div>
     @if (request()->routeIs('configuracion.personas.importaciones.index', 'configuracion.importaciones.productos.index',
         'configuracion.sucursales.index', 'inventarios.bodegas.index', 'inventarios.categorias.index', 'inventarios.plantillas-contables.index',
-        'clientes.index', 'proveedores.index', 'contabilidad.integraciones.index'))
+        'clientes.index', 'proveedores.index', 'contabilidad.integraciones.index', 'contabilidad.periodos.index',
+        'caja-bancos.cuentas.index', 'inventarios.productos.index'))
         @can('administrar-configuracion')
+            @php $retornoInicial = auth()->user()->empresa?->configuracion_inicial_pendiente; @endphp
             <div class="container-fluid mt-2">
-                <a class="btn btn-sm btn-outline-secondary" href="{{ route('configuracion.importaciones.index') }}">
-                    <i class="bi bi-arrow-left me-1" aria-hidden="true"></i> Volver a Importaciones
+                <a class="btn btn-sm btn-outline-secondary" href="{{ route($retornoInicial ? 'dashboard' : 'configuracion.importaciones.index') }}"
+                    @if ($retornoInicial) target="_top" @endif>
+                    <i class="bi bi-arrow-left me-1" aria-hidden="true"></i> {{ $retornoInicial ? 'Volver a Configuración inicial' : 'Volver a Importaciones' }}
                 </a>
             </div>
         @endcan
