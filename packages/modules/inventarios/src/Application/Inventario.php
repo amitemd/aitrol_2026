@@ -2,8 +2,8 @@
 
 namespace Aitrol\Inventarios\Application;
 
-use App\Events\OperacionContabilizable;
 use Aitrol\Inventarios\Domain\CantidadInventario as Cantidad;
+use App\Events\OperacionContabilizable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Validation\ValidationException;
 use stdClass;
@@ -14,7 +14,7 @@ final readonly class Inventario
     public function __construct(private RepositorioInventario $repositorio) {}
 
     /** @return array{operacion: stdClass, repetida: bool} */
-    public function registrar(array $datos, bool $contabilizar = true, bool $bodegaOrigenExterna = false): array
+    public function registrar(array $datos, bool $contabilizar = true, bool $bodegaOrigenExterna = false, ?int $cuentaApertura = null): array
     {
         $operacion = [
             'tipo' => $datos['tipo'],
@@ -27,10 +27,10 @@ final readonly class Inventario
             'referencia' => $datos['referencia'] ?? null,
         ];
         $clave = isset($datos['clave_operacion']) ? strtolower($datos['clave_operacion']) : null;
-        $huella = hash('sha256', json_encode($operacion, JSON_THROW_ON_ERROR));
+        $huella = hash('sha256', json_encode($cuentaApertura === null ? $operacion : $operacion + ['cuenta_apertura' => $cuentaApertura], JSON_THROW_ON_ERROR));
 
         try {
-            return $this->repositorio->transaccion(function () use ($operacion, $clave, $huella, $contabilizar, $bodegaOrigenExterna): array {
+            return $this->repositorio->transaccion(function () use ($operacion, $clave, $huella, $contabilizar, $bodegaOrigenExterna, $cuentaApertura): array {
                 $producto = $this->catalogo('productos', $operacion['id_producto'], 'id_producto');
                 if ($clave !== null && ($existente = $this->repositorio->porClave($clave)) !== null) {
                     return $this->repetida($existente, $huella);
@@ -62,10 +62,10 @@ final readonly class Inventario
                     'costo_unitario' => $costo, 'clave_operacion' => $clave, 'huella' => $huella,
                 ]), $lineas);
                 if ($contabilizar) {
-                    $obligatoria = in_array($registro->tipo, ['ajuste_entrada', 'ajuste_salida'], true);
-                    event(new OperacionContabilizable('inventario.movimiento', (int) $registro->id, $obligatoria));
+                    $obligatoria = $cuentaApertura !== null || in_array($registro->tipo, ['ajuste_entrada', 'ajuste_salida'], true);
+                    event(new OperacionContabilizable('inventario.movimiento', (int) $registro->id, $obligatoria, $cuentaApertura));
                     if ($obligatoria) {
-                        $registro = $this->repositorio->operacion((int) $registro->id);
+                        $registro = $this->repositorio->operacion((int) $registro->id, $bodegaOrigenExterna);
                     }
                 }
 
@@ -73,7 +73,9 @@ final readonly class Inventario
             });
         } catch (UniqueConstraintViolationException $error) {
             $existente = $clave === null ? null : $this->repositorio->porClave($clave);
-            if ($existente === null) throw $error;
+            if ($existente === null) {
+                throw $error;
+            }
 
             return $this->repetida($existente, $huella);
         }

@@ -52,6 +52,9 @@ Route::middleware(['web', 'auth', 'auth.session', 'empresa', 'can:administrar-co
                 ->middleware('throttle:60,1,productos-importaciones-estado')->name('estado');
             Route::get('/plantilla', [ProductoImportacionController::class, 'plantilla'])->name('plantilla');
             Route::post('/', [ProductoImportacionController::class, 'store'])->middleware('throttle:6,1')->name('store');
+            Route::get('/{importacion}/revisar', [ProductoImportacionController::class, 'revisar'])->whereUuid('importacion')->name('revisar');
+            Route::post('/{importacion}/confirmar', [ProductoImportacionController::class, 'confirmar'])
+                ->whereUuid('importacion')->middleware('throttle:6,1')->name('confirmar');
         });
         Route::get('/usuarios', [UsuarioController::class, 'index'])->name('usuarios.index');
         Route::get('/sucursales', [ContextoOperativoController::class, 'index'])->name('sucursales.index');

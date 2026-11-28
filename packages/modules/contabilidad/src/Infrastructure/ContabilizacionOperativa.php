@@ -315,27 +315,51 @@ final readonly class ContabilizacionOperativa
         }
     }
 
-    private function inventario(OperacionContabilizable $evento, string $inicio, array $reglas): void
+    private function inventario(OperacionContabilizable $evento, ?string $inicio, array $reglas): void
     {
         $op = $this->datos->fila('inv_operaciones', $evento->id);
         $fecha = substr($op->created_at, 0, 10);
         $valor = $this->valorInventario($op);
         if ($evento->contabilizacionObligatoria) {
             $fecha = Carbon::parse($op->created_at, config('app.timezone'))->setTimezone('America/Guayaquil')->toDateString();
-            if ($fecha < $inicio) {
-                $this->falta('La contabilización automática debe estar vigente en la fecha del ajuste.');
+            if ($inicio === null || $fecha < $inicio) {
+                $this->falta('La contabilización automática debe estar vigente en la fecha del movimiento.');
             }
             $periodo = $this->datos->periodoEnFecha($fecha);
             if ($periodo === null || $periodo->cerrado_at !== null) {
-                $this->falta('Abre un período contable que incluya la fecha del ajuste.');
+                $this->falta('Abre un período contable que incluya la fecha del movimiento.');
             }
             if ($valor === 0) {
                 $this->falta('El ajuste debe tener un valor de al menos USD 0,01. Revisa el costo unitario o el costo promedio de la bodega.');
             }
-            $reglas = $this->cuentasInventario((int) $op->id_producto, $reglas);
+        }
+        if ($evento->cuentaApertura !== null) {
+            $producto = $this->inventario->catalogo('productos', (int) $op->id_producto);
+            $idPlantilla = $this->datos->tabla('inv_categorias')->where('id', $producto->id_categoria)
+                ->where('activo', true)->value('id_plantilla_contable');
+            $plantilla = $this->datos->tabla('inv_plantillas_contables')->where('id', $idPlantilla)
+                ->where('activo', true)->value('cuentas');
+            $reglasPlantilla = json_decode($plantilla ?? '{}', true, flags: JSON_THROW_ON_ERROR);
+            $idInventario = (int) ($reglasPlantilla['inventario'] ?? 0);
+            $cuentas = $this->datos->auxiliares([$idInventario, $evento->cuentaApertura]);
+            $cuenta = $cuentas[$evento->cuentaApertura] ?? null;
+            $cuentaInventario = $cuentas[$idInventario] ?? null;
+            if ($cuenta?->clase !== 'patrimonio' || $cuenta->efectivo || $op->tipo !== 'entrada') {
+                $this->falta('Selecciona una cuenta auxiliar de patrimonio para el ingreso inicial.');
+            }
+            if ($cuentaInventario?->clase !== 'activo' || $cuentaInventario->efectivo) {
+                $this->falta('La categoría requiere una plantilla activa con una cuenta de inventario para el ingreso inicial.');
+            }
+            $lineas = [$this->monto($idInventario, $valor), $this->monto($evento->cuentaApertura, -$valor)];
+            $this->publicar($evento, $fecha, $op->motivo, $lineas, 'apertura');
+
+            return;
         }
         if ($fecha < $inicio || $op->tipo === 'transferencia') {
             return;
+        }
+        if ($evento->contabilizacionObligatoria) {
+            $reglas = $this->cuentasInventario((int) $op->id_producto, $reglas);
         }
         $signo = in_array($op->tipo, ['entrada', 'ajuste_entrada'], true) ? 1 : -1;
         $lineas = [];

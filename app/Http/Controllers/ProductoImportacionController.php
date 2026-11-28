@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use Aitrol\Inventarios\Application\RepositorioInventario;
 use App\Jobs\ImportarProductos;
 use App\Services\EmpresaActiva;
+use App\Services\PreparacionImportacionProductos;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -15,12 +17,13 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use stdClass;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Throwable;
 
 final class ProductoImportacionController extends Controller
 {
-    public function __construct(private readonly EmpresaActiva $empresa) {}
+    public function __construct(private readonly EmpresaActiva $empresa, private readonly PreparacionImportacionProductos $preparador) {}
 
     public function index(): View
     {
@@ -43,8 +46,73 @@ final class ProductoImportacionController extends Controller
     {
         $estado = $this->consulta()->where('id', $importacion)->first();
         abort_if($estado === null, 404);
+        $estado->preparacion = $this->preparador->datos($estado);
+        if ($estado->estado === 'por_confirmar') {
+            $estado->categorias = $this->preparador->categorias($this->empresa->id(), $estado->preparacion['categorias']);
+            $estado->url_confirmacion = route('api.v1.inventarios.productos.importaciones.confirmar', $importacion);
+        }
 
         return response()->json(['data' => $estado])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function revisar(string $importacion): View
+    {
+        $empresa = $this->empresa->id();
+        $tarea = $this->pendiente($importacion);
+        $datos = $this->preparador->datos($tarea);
+        $categorias = $this->preparador->categorias($empresa, $datos['categorias']);
+        $plantillas = DB::table('inv_plantillas_contables')->where('id_empresa', $empresa)->where('activo', true)
+            ->orderBy('nombre')->get(['id', 'nombre']);
+        $bodegas = DB::table('inv_bodegas as b')->join('erp_sucursales as s', function ($union): void {
+            $union->on('s.id', '=', 'b.id_sucursal')->on('s.id_empresa', '=', 'b.id_empresa');
+        })->where('b.id_empresa', $empresa)->where('b.activo', true)->orderBy('s.nombre')->orderBy('b.nombre')
+            ->get(['b.id', 'b.nombre', 'b.es_principal', 's.nombre as sucursal']);
+        $cuentas = $this->preparador->cuentasApertura($empresa)->orderBy('codigo')->get(['id', 'codigo', 'nombre']);
+
+        return view('configuracion::revisar-importacion-productos', compact('tarea', 'datos', 'categorias', 'plantillas', 'bodegas', 'cuentas'));
+    }
+
+    public function confirmar(Request $request, string $importacion, RepositorioInventario $inventario): RedirectResponse|JsonResponse
+    {
+        $entrada = $request->validate([
+            'plantillas' => ['sometimes', 'array'],
+            'plantillas.*' => ['nullable', 'integer', 'min:1'],
+            'id_bodega_apertura' => ['nullable', 'integer', 'min:1'],
+            'id_cuenta_apertura' => ['nullable', 'integer', 'min:1'],
+        ]);
+        $empresa = $this->empresa->id();
+        $this->empresa->transaccion(function () use ($entrada, $empresa, $importacion, $inventario): void {
+            $tarea = $this->pendiente($importacion, bloquear: true);
+            $datos = $this->preparador->datos($tarea);
+            foreach (array_filter($entrada['plantillas'] ?? []) as $idCategoria => $idPlantilla) {
+                if (! array_key_exists($idCategoria, $datos['categorias'])) {
+                    throw ValidationException::withMessages(['plantillas' => 'Elige una categoría de esta importación.']);
+                }
+                $categoria = $inventario->catalogo('categorias', (int) $idCategoria);
+                $inventario->guardarCatalogo('categorias', (int) $idCategoria, [
+                    'nombre' => $categoria->nombre, 'codigo' => $categoria->codigo, 'activo' => $categoria->activo,
+                    'id_plantilla_contable' => (int) $idPlantilla,
+                ]);
+            }
+            $bodega = isset($entrada['id_bodega_apertura']) ? (int) $entrada['id_bodega_apertura'] : null;
+            $contrapartida = isset($entrada['id_cuenta_apertura']) ? (int) $entrada['id_cuenta_apertura'] : null;
+            $this->preparador->verificar($empresa, $datos, $bodega, $contrapartida);
+            DB::table('inv_importaciones')->where('id', $importacion)->where('id_empresa', $empresa)->update([
+                'estado' => 'pendiente', 'confirmada_en' => now(), 'updated_at' => now(), 'error' => null,
+                'id_bodega_apertura' => $datos['filas_existencias'] > 0 ? $bodega : null,
+                'id_cuenta_apertura' => $datos['filas_existencias'] > 0 ? $contrapartida : null,
+            ]);
+            Bus::dispatch(new ImportarProductos($importacion, $tarea->formato));
+        });
+
+        if ($request->routeIs('api.*')) {
+            $estado = route('api.v1.inventarios.productos.importaciones.show', $importacion);
+
+            return response()->json(['data' => ['id' => $importacion, 'estado' => 'pendiente', 'url_estado' => $estado]], 202)
+                ->header('Location', $estado);
+        }
+
+        return to_route('configuracion.importaciones.productos.index')->with('estado', 'Importación confirmada. Consulta el avance en el historial.');
     }
 
     public function store(Request $request): RedirectResponse|JsonResponse
@@ -71,7 +139,7 @@ final class ProductoImportacionController extends Controller
             DB::transaction(function () use ($request, $archivo, $id, $formato): void {
                 DB::table('inv_importaciones')->insert([
                     'id' => $id, 'id_empresa' => $this->empresa->id(), 'id_usuario' => $request->user()->id,
-                    'archivo' => Str::limit($archivo->getClientOriginalName(), 255, ''),
+                    'archivo' => Str::limit($archivo->getClientOriginalName(), 255, ''), 'formato' => $formato,
                     'created_at' => now(), 'updated_at' => now(),
                 ]);
                 Bus::dispatch(new ImportarProductos($id, $formato));
@@ -96,7 +164,7 @@ final class ProductoImportacionController extends Controller
     {
         return DB::table('inv_importaciones')->where('id_empresa', $this->empresa->id())
             ->select('id', 'archivo', 'estado', 'total', 'procesadas', 'importadas', 'existentes', 'omitidas',
-                'procesadas_inicio', 'inicio_progreso', 'updated_at', 'created_at', 'error');
+                'procesadas_inicio', 'inicio_progreso', 'updated_at', 'created_at', 'error', 'preparacion', 'ingresos_iniciales');
     }
 
     private function tareas(): array
@@ -105,7 +173,18 @@ final class ProductoImportacionController extends Controller
 
         return [
             'activas' => (clone $consulta)->whereIn('estado', ['pendiente', 'preparando', 'procesando'])->get(),
+            'pendientes' => (clone $consulta)->where('estado', 'por_confirmar')->get(),
             'historial' => $consulta->whereIn('estado', ['completada', 'fallida'])->limit(20)->get(),
         ];
+    }
+
+    private function pendiente(string $id, bool $bloquear = false): stdClass
+    {
+        $tarea = DB::table('inv_importaciones')->where('id_empresa', $this->empresa->id())->where('id', $id)
+            ->when($bloquear, fn (Builder $consulta) => $consulta->lockForUpdate())->first();
+        abort_if($tarea === null, 404);
+        abort_unless($tarea->estado === 'por_confirmar', 409, 'La importación ya no está pendiente de confirmación.');
+
+        return $tarea;
     }
 }

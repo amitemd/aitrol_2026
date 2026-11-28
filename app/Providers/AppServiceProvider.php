@@ -7,14 +7,14 @@ use App\Models\TokenAcceso;
 use App\Models\User;
 use App\Services\AuditoriaListado;
 use App\Services\TrazaAuditoria;
-use Illuminate\Auth\Events\Logout;
 use Illuminate\Auth\EloquentUserProvider;
+use Illuminate\Auth\Events\Logout;
 use Illuminate\Auth\Notifications\ResetPassword;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\Auth\CanResetPassword;
 use Illuminate\Database\Events\QueryExecuted;
-use Illuminate\Cache\RateLimiting\Limit;
-use Illuminate\Http\Request;
 use Illuminate\Http\Middleware\TrustProxies;
+use Illuminate\Http\Request;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Pagination\Paginator;
@@ -43,7 +43,7 @@ class AppServiceProvider extends ServiceProvider
     {
         Paginator::useBootstrapFive();
         View::composer([
-            'inventarios::index', 'contabilidad::index', 'activos-fijos::index', 'caja-bancos::index',
+            'inventarios::listado-registros', 'contabilidad::index', 'activos-fijos::index', 'caja-bancos::index',
             'comercial::index', 'tributario::index', 'clientes::index', 'proveedores::index',
             'configuracion::roles', 'contabilidad::detalle', 'configuracion.sucursales',
         ], AuditoriaListado::class);
@@ -55,8 +55,7 @@ class AppServiceProvider extends ServiceProvider
         Event::listen(Logout::class, RegistrarAuditoria::registrarSalida(...));
         Event::listen(QueryExecuted::class, TrazaAuditoria::registrarConsulta(...));
         Sanctum::usePersonalAccessTokenModel(TokenAcceso::class);
-        Sanctum::authenticateAccessTokensUsing(fn ($token, bool $valido): bool =>
-            $valido && $token->tokenable instanceof User && $token->tokenable->activo && ! $token->tokenable->debe_cambiar_clave);
+        Sanctum::authenticateAccessTokensUsing(fn ($token, bool $valido): bool => $valido && $token->tokenable instanceof User && $token->tokenable->activo && ! $token->tokenable->debe_cambiar_clave);
         ResetPassword::toMailUsing(function (CanResetPassword $usuario, string $token): MailMessage {
             $ruta = route('password.reset', [
                 'token' => $token,

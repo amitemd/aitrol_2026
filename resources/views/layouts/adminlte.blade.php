@@ -8,6 +8,7 @@
 <head>
   <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
   <title>@yield('title', 'Panel general') · Aitrol</title>
+  @stack('carga-inicial')
   <link rel="icon" href="{{ asset('favicon.ico') }}" sizes="any">
   <script nonce="{{ request()->attributes->get('csp_nonce') }}">
     if (window.frameElement?.hasAttribute('data-workspace-frame')) {

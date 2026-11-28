@@ -29,13 +29,23 @@ final readonly class InventarioController
         private GaleriaProducto $galeria,
     ) {}
 
-    public function index(Request $request)
+    public function index(Request $request): View|JsonResponse
     {
         $seccion = $request->route('seccion');
         $filtros = $this->filtros($request, $seccion);
-        $registros = $this->repositorio->listar($seccion, $filtros)->through($this->presentar(...));
+        $esApi = $request->routeIs('api.*');
+        $fragmento = $request->header('X-Aitrol-Fragmento');
+        if ($seccion === 'productos' && ! $esApi && $fragmento === 'listado-productos') {
+            $registros = $this->repositorio->listarProductosWeb($filtros)->through($this->presentar(...));
 
-        if ($request->routeIs('api.*')) {
+            return view('inventarios::listado-registros', compact('seccion', 'registros', 'filtros'));
+        }
+
+        $cargaProgresiva = $seccion === 'productos' && ! $esApi && $fragmento === null
+            && $request->query('carga') === 'progresiva';
+        $registros = $cargaProgresiva ? null : $this->repositorio->listar($seccion, $filtros)->through($this->presentar(...));
+
+        if ($esApi) {
             return response()->json($registros);
         }
 
@@ -48,7 +58,7 @@ final readonly class InventarioController
             }
         }
 
-        return view('inventarios::index', compact('seccion', 'registros', 'filtros', 'opciones'));
+        return view('inventarios::index', compact('seccion', 'registros', 'filtros', 'opciones', 'cargaProgresiva'));
     }
 
     public function show(Request $request)

@@ -14,6 +14,8 @@ Route::prefix('api/v1/inventarios')->name('api.v1.inventarios.')
                     ->middleware([CheckAbilities::class.':inventarios:escribir', 'throttle:6,1'])->name('store');
                 Route::get('/{importacion}', [ProductoImportacionController::class, 'show'])->whereUuid('importacion')
                     ->middleware(CheckAbilities::class.':inventarios:leer')->name('show');
+                Route::post('/{importacion}/confirmar', [ProductoImportacionController::class, 'confirmar'])->whereUuid('importacion')
+                    ->middleware([CheckAbilities::class.':inventarios:escribir', 'throttle:6,1'])->name('confirmar');
             });
 
         foreach (array_keys(config('inventarios.secciones')) as $seccion) {

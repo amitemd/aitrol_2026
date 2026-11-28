@@ -5,6 +5,10 @@
     const dialog = document.querySelector('[data-ajax-dialog]');
     if (!list || !dialog || typeof dialog.showModal !== 'function') return;
 
+    const listadoProductos = list.hasAttribute('data-ajax-listado-productos');
+    const selectorResultados = listadoProductos ? '[data-ajax-resultados]' : '[data-ajax-list]';
+    const cabecerasListado = listadoProductos ? { 'X-Aitrol-Fragmento': 'listado-productos' } : {};
+
     const status = document.querySelector('[data-ajax-status]');
     const title = dialog.querySelector('[data-ajax-title]');
     const body = dialog.querySelector('[data-ajax-body]');
@@ -18,6 +22,7 @@
     }
     let listUrl = new URL(location.href);
     let listRequest;
+    let busquedaPendiente;
     let formRequest;
     let saving = false;
     let opener;
@@ -66,30 +71,42 @@
         first?.focus();
     }
 
-    async function loadHtml(url, signal, headers = {}) {
-        const response = await fetch(url, { headers: { Accept: 'text/html', 'X-Aitrol-Fragmento': 'contenido', ...headers }, signal });
-        if (!response.ok) throw new Error('No se pudo cargar la información.');
+    async function loadHtml(url, signal, headers = {}, precarga) {
+        const response = await (precarga ?? fetch(url, { headers: { Accept: 'text/html', 'X-Aitrol-Fragmento': 'contenido', ...headers }, signal }));
+        if (!response?.ok) throw new Error('No se pudo cargar la información.');
         const page = new DOMParser().parseFromString(await response.text(), 'text/html');
         if (page.querySelector('[data-login-form]')) throw new Error('Tu sesión venció. Vuelve a iniciar sesión.');
         return page;
     }
 
-    async function loadList(url, afterSave = false) {
+    async function loadList(url, afterSave = false, precarga) {
+        clearTimeout(busquedaPendiente);
+        busquedaPendiente = undefined;
         listRequest?.abort();
-        const controller = new AbortController();
+        const controller = precarga?.controller ?? new AbortController();
         listRequest = controller;
         list.setAttribute('aria-busy', 'true');
         try {
-            const page = await loadHtml(url, controller.signal);
-            const updated = page.querySelector('[data-ajax-list]');
+            const page = await loadHtml(url, controller.signal, cabecerasListado, precarga?.response);
+            const updated = page.querySelector(selectorResultados);
             if (!updated) throw new Error('No se pudo cargar el listado.');
             if (controller.signal.aborted) return;
-            list.replaceChildren(...updated.childNodes);
+            const destino = listadoProductos ? list.querySelector(selectorResultados) : list;
+            destino.replaceChildren(...updated.childNodes);
+            if (listadoProductos && status.classList.contains('alert-danger')) status.hidden = true;
             listUrl = url;
             history.replaceState(history.state, '', url);
             list.dispatchEvent(new Event('aitrol:listado-actualizado', { bubbles: true }));
         } catch (error) {
             if (controller.signal.aborted) return;
+            const carga = list.querySelector('[data-ajax-carga-mensaje]');
+            if (carga) {
+                carga.textContent = 'Los productos siguen pendientes de cargar.';
+                list.querySelector('[data-ajax-esqueleto]').hidden = true;
+                const reintento = list.querySelector('[data-ajax-reintentar]');
+                reintento.href = url.href;
+                reintento.hidden = false;
+            }
             notify(afterSave ? 'El cambio se guardó. Recarga el listado para ver el cambio.' : error.message, true);
         } finally {
             if (listRequest === controller) list.removeAttribute('aria-busy');
@@ -97,19 +114,28 @@
     }
 
     async function loadMore(link) {
-        if (list.getAttribute('aria-busy') === 'true') return;
+        if (busquedaPendiente || list.getAttribute('aria-busy') === 'true') return;
 
         const controller = new AbortController();
         listRequest = controller;
         list.setAttribute('aria-busy', 'true');
         link.setAttribute('aria-disabled', 'true');
         try {
-            const page = await loadHtml(link.href, controller.signal);
+            const page = await loadHtml(link.href, controller.signal, cabecerasListado);
             const rows = page.querySelector('[data-ajax-filas]');
             if (!rows) throw new Error('No se pudieron cargar más registros.');
             if (controller.signal.aborted) return;
 
-            list.querySelector('[data-ajax-filas]').append(...rows.children);
+            const tbody = list.querySelector('[data-ajax-filas]');
+            if (listadoProductos) {
+                const ids = new Set([...tbody.rows].map((fila) => fila.dataset.ajaxProducto));
+                const nuevos = [...rows.rows].filter((fila) => fila.dataset.ajaxProducto && !ids.has(fila.dataset.ajaxProducto));
+                tbody.append(...nuevos);
+                const cantidad = tbody.rows.length;
+                list.querySelector('[data-ajax-conteo]').textContent = cantidad + (cantidad === 1 ? ' registro cargado' : ' registros cargados');
+            } else {
+                tbody.append(...rows.children);
+            }
             const next = page.querySelector('[data-ajax-mas]');
             if (next) {
                 link.href = new URL(next.getAttribute('href'), link.href).href;
@@ -238,25 +264,56 @@
             if (!dialog.open && !saving) openForm(link);
         } else if (list.contains(link)) {
             event.preventDefault();
-            if (link.hasAttribute('data-ajax-mas')) loadMore(link);
-            else loadList(new URL(link.href));
+            if (link.hasAttribute('data-ajax-mas')) {
+                loadMore(link);
+            } else {
+                const url = new URL(link.href);
+                if (listadoProductos && link.hasAttribute('data-ajax-list-link') && !link.hasAttribute('data-ajax-reintentar')) {
+                    list.querySelectorAll('[data-ajax-search] input[name], [data-ajax-search] select[name]').forEach((campo) => {
+                        campo.value = url.searchParams.get(campo.name) ?? '';
+                    });
+                }
+                loadList(url);
+            }
         }
     });
+
+    function urlBusqueda(form) {
+        const url = new URL(form.action);
+        for (const [key, value] of new FormData(form)) {
+            if (typeof value === 'string' && value.trim()) url.searchParams.append(key, value.trim());
+        }
+        return url;
+    }
 
     document.addEventListener('submit', (event) => {
         const form = event.target;
         if (form.matches('[data-ajax-search]')) {
             event.preventDefault();
-            const url = new URL(form.action);
-            for (const [key, value] of new FormData(form)) {
-                if (typeof value === 'string' && value.trim()) url.searchParams.append(key, value.trim());
-            }
-            loadList(url);
+            loadList(urlBusqueda(form));
         } else if (form.matches('[data-ajax-action]')) {
             event.preventDefault();
             save(form);
         }
     });
+
+    if (listadoProductos) {
+        list.addEventListener('input', (event) => {
+            if (event.isComposing || !event.target.matches('[data-ajax-busqueda-en-vivo]')) return;
+            clearTimeout(busquedaPendiente);
+            listRequest?.abort();
+            const form = event.target.form;
+            busquedaPendiente = setTimeout(() => loadList(urlBusqueda(form)), 300);
+        });
+
+        if (list.hasAttribute('data-ajax-carga-inicial')) {
+            const precarga = window.aitrolCargaInicialProductos;
+            delete window.aitrolCargaInicialProductos;
+            listUrl.searchParams.delete('carga');
+            history.replaceState(history.state, '', listUrl);
+            loadList(listUrl, false, precarga);
+        }
+    }
 
     dialog.addEventListener('cancel', (event) => {
         if (saving) event.preventDefault();

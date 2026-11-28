@@ -22,14 +22,12 @@
                             <input type="file" id="archivo-productos" name="archivo" accept=".xlsx,.csv" required
                                 class="form-control @error('archivo') is-invalid @enderror" aria-describedby="formato-productos">
                             <button type="submit" class="btn btn-primary text-nowrap">
-                                <i class="bi bi-upload me-1" aria-hidden="true"></i> Importar en segundo plano
+                                <i class="bi bi-upload me-1" aria-hidden="true"></i> Preparar importación
                             </button>
                         </div>
                         @error('archivo') <p class="text-danger small mt-2 mb-0">{{ $message }}</p> @enderror
-                        <p id="formato-productos" class="form-text mb-0">Llena la hoja Productos y sube el mismo archivo .xlsx. Completa código, nombre y unidad.
-                            Las unidades y marcas nuevas se crean en tu empresa. Si indicas una categoría, créala primero en
-                            <a href="{{ route('configuracion.importaciones.index') }}">Importaciones</a>.
-                            Puedes incluir la fecha de vencimiento, el registro sanitario y las referencias externas de la plantilla.
+                        <p id="formato-productos" class="form-text mb-0">Completa código, nombre y unidad. Para cargar existencias, añade categoría, cantidad inicial y costo unitario en USD.
+                            AITROL prepara las categorías, unidades y marcas y te pide revisar las plantillas y los datos de apertura antes de registrar existencias.
                             Hasta 4 MB y 20.000 filas. Los códigos existentes se conservan. También se aceptan CSV UTF-8 separados por punto y coma.</p>
                         <div class="mt-3" data-importacion-carga-estado hidden>
                             <p class="small mb-1" id="productos-carga-etiqueta" role="status">Subiendo el archivo…</p>

@@ -10,7 +10,7 @@
         "tags": ["Inventarios"],
         "operationId": "encolarImportacionProductos",
         "summary": "Importar productos desde Excel o CSV",
-        "description": "Requiere un administrador de la empresa activa y el alcance inventarios:escribir. Acepta la plantilla Excel .xlsx o CSV UTF-8 separado por punto y coma, hasta 4 MB y 20.000 filas. Reutiliza o crea unidades y marcas por nombre en la empresa activa. La categoría, si se indica, debe estar activa. Los códigos existentes se conservan.",
+        "description": "Requiere un administrador de la empresa activa y el alcance inventarios:escribir. Acepta Excel .xlsx o CSV UTF-8 de hasta 4 MB y 20.000 filas. Prepara unidades, marcas y categorías por nombre. Las existencias iniciales y las plantillas pendientes requieren confirmación. Los códigos existentes se conservan.",
         "requestBody": {
           "required": true,
           "content": {"multipart/form-data": {"schema": {"type": "object", "required": ["archivo"], "properties": {"archivo": {"type": "string", "format": "binary"}}}}}
@@ -32,10 +32,35 @@
         "description": "Requiere un administrador de la empresa activa y el alcance inventarios:leer.",
         "parameters": [{"name": "importacion", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}],
         "responses": {
-          "200": {"description": "Estado, filas totales, procesadas, nuevas, existentes y omitidas."},
+          "200": {"description": "Estado, preparación, conteos y número de ingresos iniciales. Cuando el estado es por_confirmar, incluye el estado de las plantillas por categoría y url_confirmacion."},
           "401": {"description": "Token ausente o inválido."},
           "403": {"description": "Permiso o alcance insuficiente."},
           "404": {"description": "Importación inexistente en la empresa activa."}
+        }
+      }
+    },
+    "/api/v1/inventarios/productos/importaciones/{importacion}/confirmar": {
+      "post": {
+        "tags": ["Inventarios"],
+        "operationId": "confirmarImportacionProductos",
+        "summary": "Confirmar plantillas e ingreso inicial",
+        "description": "Requiere un administrador y el alcance inventarios:escribir. Envía plantillas como un objeto que asigna el ID de plantilla al ID de categoría. Para cantidades iniciales positivas, incluye una bodega activa y una cuenta auxiliar de patrimonio de la empresa.",
+        "parameters": [{"name":"importacion","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {
+          "content": {"application/json": {"schema": {"type":"object","properties":{
+            "plantillas":{"type":"object","additionalProperties":{"type":"integer","minimum":1}},
+            "id_bodega_apertura":{"type":"integer","minimum":1},
+            "id_cuenta_apertura":{"type":"integer","minimum":1}
+          }}}}
+        },
+        "responses": {
+          "202":{"description":"Importación confirmada y en cola."},
+          "401":{"description":"Token ausente o inválido."},
+          "403":{"description":"Permiso o alcance insuficiente."},
+          "404":{"description":"Importación inexistente en esta empresa."},
+          "409":{"description":"La importación ya no está pendiente de confirmación."},
+          "422":{"description":"Plantilla, bodega, cuenta o período inválidos."},
+          "429":{"description":"Límite de solicitudes alcanzado."}
         }
       }
     },

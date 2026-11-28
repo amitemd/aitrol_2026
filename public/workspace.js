@@ -137,7 +137,7 @@
             tab.button.setAttribute('aria-pressed', String(id === key));
         }
         if (!selected.cargada && !selected.frame) {
-            cargarPestana(selected);
+            cargarPestana(selected, key);
         }
         if (focus && !bar.hidden) {
             selected.button.focus({ preventScroll: true });
@@ -279,7 +279,7 @@
 
     window.addEventListener('aitrol:menu-changed', refreshSidebar);
 
-    function cargarPestana(tab) {
+    function cargarPestana(tab, key) {
         const frame = document.createElement('iframe');
         frame.className = 'workspace-frame';
         frame.title = tab.button.textContent;
@@ -298,7 +298,9 @@
             }
         });
         tab.frame = frame;
-        frame.src = tab.url.href;
+        const url = new URL(tab.url);
+        if (key === 'inventarios.productos.index') url.searchParams.set('carga', 'progresiva');
+        frame.src = url.href;
         tab.panel.append(frame);
     }
 

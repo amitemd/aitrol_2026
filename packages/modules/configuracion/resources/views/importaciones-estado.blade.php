@@ -13,12 +13,13 @@
                 </tr>
             </thead>
             <tbody>
-                @forelse ($tareas['activas']->concat($tareas['historial']) as $tarea)
+                @forelse ($tareas['activas']->concat($tareas['pendientes'] ?? [])->concat($tareas['historial']) as $tarea)
                     @php
                         $porcentaje = $tarea->total > 0 ? min(100, (int) floor($tarea->procesadas * 100 / $tarea->total)) : 0;
                         $etiqueta = match ($tarea->estado) {
                             'pendiente' => 'En cola',
                             'preparando' => 'Leyendo el archivo',
+                            'por_confirmar' => 'Pendiente de revisión',
                             'procesando' => 'Importando',
                             'completada' => 'Completada',
                             'fallida' => 'Interrumpida',
@@ -58,7 +59,9 @@
                             @endif
                         </td>
                         <td>
-                            @if ($segundos !== null)
+                            @if ($tarea->estado === 'por_confirmar')
+                                <a class="btn btn-sm btn-outline-primary" href="{{ route('configuracion.importaciones.productos.revisar', $tarea->id) }}">Revisar y continuar</a>
+                            @elseif ($segundos !== null)
                                 ~{{ $segundos >= 60 ? ceil($segundos / 60).' min' : $segundos.' s' }}
                             @elseif ($tarea->estado === 'pendiente')
                                 Esperando a que se procese
@@ -68,7 +71,23 @@
                                 —
                             @endif
                         </td>
-                        <td>{{ $tarea->importadas }} / {{ $tarea->existentes }} / {{ $tarea->omitidas }}</td>
+                        <td>{{ $tarea->importadas }} / {{ $tarea->existentes }} / {{ $tarea->omitidas }}
+                            @if (($tarea->ingresos_iniciales ?? 0) > 0)
+                                <small class="d-block text-body-secondary">{{ trans_choice(':count ingreso inicial contabilizado|:count ingresos iniciales contabilizados', $tarea->ingresos_iniciales) }}</small>
+                            @endif
+                            @if (! empty($tarea->preparacion) && $tarea->estado === 'completada' && $tarea->omitidas > 0)
+                                @php($incidencias = json_decode($tarea->preparacion, true, flags: JSON_THROW_ON_ERROR)['incidencias'] ?? [])
+                                @if ($incidencias !== [])
+                                    <details class="small mt-1"><summary>Ver primeras observaciones</summary>
+                                        <ul class="mb-0 ps-3">
+                                            @foreach ($incidencias as $incidencia)
+                                                <li>Registro {{ $incidencia['fila'] }}. {{ $incidencia['motivo'] }}</li>
+                                            @endforeach
+                                        </ul>
+                                    </details>
+                                @endif
+                            @endif
+                        </td>
                     </tr>
                 @empty
                     <tr><td colspan="4" class="p-4 text-center text-body-secondary">Todavía no hay importaciones.</td></tr>
