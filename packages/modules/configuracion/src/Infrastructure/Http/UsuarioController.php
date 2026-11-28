@@ -6,12 +6,14 @@ use Aitrol\Clientes\Domain\ValueObjects\IdentificacionFiscal;
 use Aitrol\Clientes\Domain\ValueObjects\TipoIdentificacion;
 use App\Models\Persona;
 use App\Models\User;
+use App\Services\CorreoDeAcceso;
 use App\Services\EmpresaActiva;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -24,7 +26,7 @@ final class UsuarioController
 {
     private const FOTO_MAX_MB = 10;
 
-    public function __construct(private readonly EmpresaActiva $empresaActiva) {}
+    public function __construct(private readonly EmpresaActiva $empresaActiva, private readonly CorreoDeAcceso $correo) {}
 
     public function index(Request $request): View|JsonResponse
     {
@@ -99,6 +101,18 @@ final class UsuarioController
         return $this->guardar($request, new User);
     }
 
+    public function reenviarInvitacion(Request $request, User $usuario): RedirectResponse|JsonResponse
+    {
+        $this->empresaActiva->verificar($usuario);
+        abort_if($usuario->is_admin || ! $usuario->debe_cambiar_clave, 409, 'La cuenta no tiene una invitación pendiente.');
+
+        $mensaje = $this->correo->invitar($usuario);
+
+        return $request->expectsJson() || $request->routeIs('api.*')
+            ? response()->json(['message' => $mensaje])->header('Cache-Control', 'no-store')
+            : to_route('configuracion.usuarios.index')->with('estado', $mensaje);
+    }
+
     public function show(User $usuario): JsonResponse
     {
         $this->empresaActiva->verificar($usuario);
@@ -144,11 +158,6 @@ final class UsuarioController
             ...Persona::reglasPerfil(),
             'tipo_identificacion' => ['exclude_if:identificacion,null', 'required_with:identificacion', 'nullable', Rule::enum(TipoIdentificacion::class)],
             'identificacion' => ['nullable', 'string', 'max:30'],
-            ...($esNuevo ? ['password' => ['required', 'string', 'min:12', 'max:72', 'confirmed', function ($atributo, $valor, $fallar): void {
-                if (is_string($valor) && (strlen($valor) > 72 || str_contains($valor, "\0"))) {
-                    $fallar('La contraseña debe tener hasta 72 bytes y no admitir caracteres nulos.');
-                }
-            }]] : []),
         ], [
             'foto.uploaded' => 'No se pudo recibir la foto. Verifica el límite de carga del servidor o selecciona una imagen más ligera.',
             'foto.image' => 'Selecciona una imagen válida.',
@@ -173,17 +182,26 @@ final class UsuarioController
 
         $fotoNueva = null;
         $fotoAnterior = null;
+        $enviarInvitacion = false;
         $guardado = false;
         $disco = Storage::disk('local');
         try {
             $actor = $request->user();
-            $usuario = $this->empresaActiva->transaccion(function () use ($usuario, $datos, $identificacion, $nombre, $esNuevo, $actor, &$fotoNueva, &$fotoAnterior): User {
+            $usuario = $this->empresaActiva->transaccion(function () use ($usuario, $datos, $identificacion, $nombre, $esNuevo, $actor, &$fotoNueva, &$fotoAnterior, &$enviarInvitacion): User {
                 $cuenta = $esNuevo ? $usuario : User::query()->lockForUpdate()->findOrFail($usuario->id);
+                if ($cuenta->exists && $cuenta->email !== $datos['email']) {
+                    abort_if($cuenta->is_admin_global && ! $actor->is_admin_global, 403);
+                    Password::deleteToken($cuenta);
+                    $enviarInvitacion = $cuenta->debe_cambiar_clave && ! $cuenta->is_admin;
+                }
                 if (array_key_exists('activo', $datos) && $cuenta->activo !== (bool) $datos['activo']) {
                     if ($actor->is($cuenta) || ($cuenta->is_admin_global && ! $actor->is_admin_global)) {
                         throw ValidationException::withMessages(['activo' => 'No puedes cambiar el estado de esta cuenta.']);
                     }
                     $cuenta->activo = (bool) $datos['activo'];
+                    if ($cuenta->activo && $cuenta->debe_cambiar_clave && ! $cuenta->is_admin) {
+                        $enviarInvitacion = true;
+                    }
                     if (! $cuenta->activo && $cuenta->exists) {
                         $cuenta->tokens()->delete();
                         $cuenta->setRememberToken(Str::random(60));
@@ -234,7 +252,8 @@ final class UsuarioController
                 $cuenta->fill(['name' => $nombre, 'email' => $datos['email']]);
                 if ($esNuevo) {
                     $cuenta->id_empresa = $this->empresaActiva->id();
-                    $cuenta->password = $datos['password'];
+                    $cuenta->password = Str::random(64);
+                    $cuenta->debe_cambiar_clave = true;
                 }
                 if ($cuenta->isDirty('email')) {
                     $cuenta->email_verified_at = null;
@@ -266,6 +285,9 @@ final class UsuarioController
         if ($fotoAnterior !== null) $disco->delete($fotoAnterior);
 
         $mensaje = $esNuevo ? 'Usuario creado.' : 'Usuario actualizado.';
+        if ($esNuevo || $enviarInvitacion) {
+            $mensaje .= ' '.$this->correo->invitar($usuario);
+        }
         $avatar = $fotoNueva !== null && $actor->is($usuario)
             ? route('configuracion.usuarios.foto', ['usuario' => $usuario, 'v' => hash('sha256', $fotoNueva)], absolute: false)
             : null;

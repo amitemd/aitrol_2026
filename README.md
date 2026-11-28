@@ -154,6 +154,8 @@ Las rutas desplegadas se consultan con `php artisan route:list`. La especificaci
 
 ## Despliegue
 
+- Para el primer superadministrador, configura `AITROL_SUPERADMIN_EMAIL` y `AITROL_SUPERADMIN_PASSWORD_HASH` mediante el entorno privado antes de migrar. El hash debe usar el algoritmo de la aplicación. Puedes establecer `AITROL_SUPERADMIN_EMPRESA_ID` si ya existe una empresa activa. El sistema exige cambiar la contraseña antes de entrar al ERP. Una cuenta existente con el mismo correo conserva sus credenciales.
+- **Configuración → Usuarios** envía al correo de acceso una invitación de un solo uso, con vigencia de 60 minutos. Configura un transporte de correo saliente y `APP_URL` con la dirección que abrirán los destinatarios. Si el correo queda pendiente, el administrador puede reenviarlo desde la ficha. Las integraciones autorizadas tienen `POST /api/v1/usuarios` y `POST /api/v1/usuarios/{usuario}/invitacion`.
 - Sirve el directorio `public/` por HTTPS. El proceso de PHP necesita escritura en `storage/` y `bootstrap/cache/`.
 - Usa `APP_ENV=production`, `APP_DEBUG=false` y la URL HTTPS del despliegue. Configura las cookies de sesión seguras y, cuando aplique, los proxies de confianza antes de regenerar la caché de configuración.
 - Mantén respaldos cifrados de la base de datos, archivos privados y clave de aplicación. Comprueba la restauración en una instancia aislada.

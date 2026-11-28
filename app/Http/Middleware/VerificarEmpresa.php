@@ -15,6 +15,7 @@ final class VerificarEmpresa
     public function handle(Request $request, Closure $next): Response
     {
         $usuario = $request->user();
+        abort_if($usuario?->debe_cambiar_clave, 403, 'Debes establecer una nueva contraseña para continuar.');
         if (! $usuario?->empresa()->exists()) {
             if ($request->is('api/*') || $request->expectsJson()) {
                 abort(403, 'La cuenta debe tener una empresa activa.');

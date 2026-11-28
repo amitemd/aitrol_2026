@@ -114,4 +114,10 @@ return [
 
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
 
+    'superadmin' => [
+        'email' => env('AITROL_SUPERADMIN_EMAIL'),
+        'password_hash' => env('AITROL_SUPERADMIN_PASSWORD_HASH'),
+        'empresa_id' => env('AITROL_SUPERADMIN_EMPRESA_ID'),
+    ],
+
 ];

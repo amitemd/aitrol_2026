@@ -14,6 +14,10 @@ Route::prefix('api/v1/usuarios')->name('api.v1.usuarios.')
     ->group(function (): void {
         Route::get('/', [UsuarioController::class, 'index'])
             ->middleware(CheckAbilities::class.':usuarios:leer')->name('index');
+        Route::post('/', [UsuarioController::class, 'store'])
+            ->middleware(CheckAbilities::class.':usuarios:escribir')->name('store');
+        Route::post('/{usuario}/invitacion', [UsuarioController::class, 'reenviarInvitacion'])->whereNumber('usuario')
+            ->middleware([CheckAbilities::class.':usuarios:escribir', 'throttle:6,1'])->name('invitacion');
         Route::get('/{usuario}', [UsuarioController::class, 'show'])->where('usuario', '[1-9][0-9]{0,17}')
             ->middleware(CheckAbilities::class.':usuarios:leer')->name('show');
         Route::put('/{usuario}', [UsuarioController::class, 'update'])->where('usuario', '[1-9][0-9]{0,17}')

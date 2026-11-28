@@ -5,6 +5,7 @@ use Aitrol\Clientes\Domain\IdentificacionDuplicada;
 use Aitrol\Proveedores\Domain\IdentificacionDuplicada as IdentificacionProveedorDuplicada;
 use Aitrol\Proveedores\Domain\ProveedorNoEncontrado;
 use App\Http\Middleware\AplicarIdioma;
+use App\Http\Middleware\ExigirCambioClaveInicial;
 use App\Http\Middleware\ExigirHttps;
 use App\Http\Middleware\ProtegerRespuesta;
 use App\Http\Middleware\RegistrarAuditoria;
@@ -27,7 +28,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->prepend([RegistrarAuditoria::class, ProtegerRespuesta::class]);
         $middleware->append(ExigirHttps::class);
-        $middleware->web(append: [AplicarIdioma::class]);
+        $middleware->web(append: [AplicarIdioma::class, ExigirCambioClaveInicial::class]);
         $middleware->trimStrings(except: ['clave_firma']);
         $middleware->trustHosts(fn (): array => array_map(
             fn (string $host): string => '^'.preg_quote($host, '/').'$',
@@ -39,7 +40,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->redirectUsersTo(fn (): string => route('dashboard'));
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        $exceptions->dontFlash(['clave_firma']);
+        $exceptions->dontFlash(['clave_firma', 'token']);
         $exceptions->map(ClienteNoEncontrado::class, fn (ClienteNoEncontrado $error): NotFoundHttpException => new NotFoundHttpException($error->getMessage(), $error));
         $exceptions->map(ProveedorNoEncontrado::class, fn (ProveedorNoEncontrado $error): NotFoundHttpException => new NotFoundHttpException($error->getMessage(), $error));
         $exceptions->dontReport([IdentificacionDuplicada::class, IdentificacionProveedorDuplicada::class]);

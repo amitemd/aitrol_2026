@@ -56,18 +56,28 @@ class AppServiceProvider extends ServiceProvider
         Event::listen(QueryExecuted::class, TrazaAuditoria::registrarConsulta(...));
         Sanctum::usePersonalAccessTokenModel(TokenAcceso::class);
         Sanctum::authenticateAccessTokensUsing(fn ($token, bool $valido): bool =>
-            $valido && $token->tokenable instanceof User && $token->tokenable->activo);
+            $valido && $token->tokenable instanceof User && $token->tokenable->activo && ! $token->tokenable->debe_cambiar_clave);
         ResetPassword::toMailUsing(function (CanResetPassword $usuario, string $token): MailMessage {
             $ruta = route('password.reset', [
                 'token' => $token,
                 'email' => $usuario->getEmailForPasswordReset(),
             ], absolute: false);
 
+            $enlace = rtrim((string) config('app.url'), '/').$ruta;
+            if ($usuario instanceof User && $usuario->debe_cambiar_clave) {
+                return (new MailMessage)
+                    ->subject('Configura tu acceso a Aitrol')
+                    ->greeting('Bienvenido a Aitrol')
+                    ->line('Usuario de acceso: '.$usuario->email)
+                    ->action('Crear contraseña', $enlace)
+                    ->line('El enlace es de un solo uso y vence en '.config('auth.passwords.users.expire').' minutos.');
+            }
+
             return (new MailMessage)
                 ->subject('Recupera tu acceso a Aitrol')
                 ->greeting('Recuperación de contraseña')
                 ->line('Recibimos una solicitud para cambiar la contraseña de tu cuenta.')
-                ->action('Cambiar contraseña', rtrim((string) config('app.url'), '/').$ruta)
+                ->action('Cambiar contraseña', $enlace)
                 ->line('Si no solicitaste el cambio, puedes ignorar este mensaje.');
         });
     }

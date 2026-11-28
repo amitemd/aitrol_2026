@@ -3,22 +3,28 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Services\CorreoDeAcceso;
 use Closure;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password as ReglaClave;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 
 final class RecuperacionClaveController extends Controller
 {
+    public function __construct(private readonly CorreoDeAcceso $correo) {}
+
     public function create(): View
     {
-        return view('auth.forgot-password', ['correoDisponible' => $this->correoDisponible()]);
+        return view('auth.forgot-password', ['correoDisponible' => $this->correo->disponible()]);
     }
 
     public function store(Request $request): RedirectResponse
@@ -27,7 +33,7 @@ final class RecuperacionClaveController extends Controller
             'email' => ['required', 'string', 'email:filter', 'max:255'],
         ]);
 
-        if (! $this->correoDisponible()) {
+        if (! $this->correo->disponible()) {
             return back()->withInput()->withErrors([
                 'email' => 'El servicio de recuperación por correo aún no está disponible.',
             ]);
@@ -57,25 +63,17 @@ final class RecuperacionClaveController extends Controller
         $datos = $request->validate([
             'token' => ['required', 'string', 'max:255'],
             'email' => ['required', 'string', 'email:filter', 'max:255'],
-            'password' => ['required', 'string', 'confirmed', ReglaClave::min(12)->max(72), function (string $attribute, mixed $value, Closure $fail): void {
-                if (is_string($value) && (strlen($value) > 72 || str_contains($value, "\0"))) {
-                    $fail('Utiliza una contraseña de hasta 72 bytes y sin caracteres nulos.');
-                }
-            }],
-        ], [
-            'password.min' => 'La nueva contraseña debe tener al menos 12 caracteres.',
-            'password.confirmed' => 'Las contraseñas no coinciden.',
-        ]);
+            'password' => $this->reglasClave(),
+        ], $this->mensajesClave());
 
-        $resultado = Password::reset($datos, function (User $usuario, string $clave): void {
-            $usuario->getConnection()->transaction(function () use ($usuario, $clave): void {
-                $usuario->password = $clave;
-                $usuario->setRememberToken(Str::random(60));
-                $usuario->save();
-                $usuario->tokens()->delete();
+        $usuarioActualizado = null;
+        $resultado = (new User)->getConnection()->transaction(function () use ($datos, &$usuarioActualizado): string {
+            User::query()->where('email', $datos['email'])->where('activo', true)->lockForUpdate()->first(['id']);
+
+            return Password::reset($datos, function (User $usuario, string $clave) use (&$usuarioActualizado): void {
+                $this->guardarClave($usuario, $clave);
+                $usuarioActualizado = $usuario;
             });
-
-            event(new PasswordReset($usuario));
         });
 
         if ($resultado !== Password::PasswordReset) {
@@ -84,17 +82,80 @@ final class RecuperacionClaveController extends Controller
             ]);
         }
 
+        event(new PasswordReset($usuarioActualizado));
+
         return to_route('dashboard')->with('status', 'Contraseña actualizada. Ya puedes iniciar sesión.');
     }
 
-    private function correoDisponible(): bool
+    public function mostrarCambioInicial(Request $request): View|RedirectResponse
     {
-        $mailer = config('mail.default');
-        $transporte = config("mail.mailers.{$mailer}.transport");
+        return $request->user()->debe_cambiar_clave
+            ? view('auth.cambio-inicial-clave')
+            : to_route('dashboard');
+    }
 
-        return is_string($transporte)
-            && $transporte !== 'log'
-            && ($transporte !== 'array' || app()->runningUnitTests())
-            && ! in_array('log', config("mail.mailers.{$mailer}.mailers", []), true);
+    public function cambiarInicial(Request $request): RedirectResponse
+    {
+        $usuario = $request->user();
+        if (! $usuario->debe_cambiar_clave) {
+            return to_route('dashboard');
+        }
+
+        $datos = $request->validate([
+            'current_password' => ['bail', 'required', 'string', 'max:72', $this->validarBytes(), 'current_password:web'],
+            'password' => $this->reglasClave(),
+        ], $this->mensajesClave() + ['current_password.current_password' => 'La contraseña inicial es incorrecta.']);
+
+        $cambiado = $usuario->getConnection()->transaction(function () use ($usuario, $datos): User {
+            $cuenta = User::query()->where('activo', true)->lockForUpdate()->findOrFail($usuario->id);
+            if (! $cuenta->debe_cambiar_clave || ! Hash::check($datos['current_password'], $cuenta->password)) {
+                throw ValidationException::withMessages(['current_password' => 'La contraseña inicial ya cambió. Inicia sesión de nuevo.']);
+            }
+            $this->guardarClave($cuenta, $datos['password']);
+            Password::deleteToken($cuenta);
+
+            return $cuenta;
+        });
+
+        Auth::setUser($cambiado);
+        $request->session()->regenerate(true);
+        event(new PasswordReset($cambiado));
+
+        return to_route('dashboard')->with('status', 'Contraseña actualizada.');
+    }
+
+    private function guardarClave(User $usuario, #[\SensitiveParameter] string $clave): void
+    {
+        if ($usuario->debe_cambiar_clave && Hash::check($clave, $usuario->password)) {
+            throw ValidationException::withMessages(['password' => 'Elige una contraseña distinta de la inicial.']);
+        }
+
+        $usuario->password = $clave;
+        $usuario->debe_cambiar_clave = false;
+        $usuario->setRememberToken(Str::random(60));
+        $usuario->save();
+        $usuario->tokens()->delete();
+    }
+
+    private function reglasClave(): array
+    {
+        return ['bail', 'required', 'string', 'confirmed', ReglaClave::min(12)->max(72), $this->validarBytes()];
+    }
+
+    private function validarBytes(): Closure
+    {
+        return function (string $attribute, mixed $value, Closure $fail): void {
+            if (is_string($value) && (strlen($value) > 72 || str_contains($value, "\0"))) {
+                $fail('Utiliza una contraseña de hasta 72 bytes y sin caracteres nulos.');
+            }
+        };
+    }
+
+    private function mensajesClave(): array
+    {
+        return [
+            'password.min' => 'La nueva contraseña debe tener al menos 12 caracteres.',
+            'password.confirmed' => 'Las contraseñas no coinciden.',
+        ];
     }
 }

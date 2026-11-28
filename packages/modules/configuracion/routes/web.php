@@ -61,6 +61,8 @@ Route::middleware(['web', 'auth', 'auth.session', 'empresa', 'can:administrar-co
         Route::put('/sucursales/{sucursal}', [ContextoOperativoController::class, 'guardar'])->whereNumber('sucursal')->name('sucursales.update');
         Route::get('/usuarios/crear', [UsuarioController::class, 'create'])->name('usuarios.create');
         Route::post('/usuarios', [UsuarioController::class, 'store'])->name('usuarios.store');
+        Route::post('/usuarios/{usuario}/invitacion', [UsuarioController::class, 'reenviarInvitacion'])
+            ->whereNumber('usuario')->middleware('throttle:6,1')->name('usuarios.invitacion');
         Route::get('/usuarios/{usuario}', [UsuarioController::class, 'detalle'])->whereNumber('usuario')->name('usuarios.show');
         Route::get('/usuarios/{usuario}/editar', [UsuarioController::class, 'edit'])->whereNumber('usuario')->name('usuarios.edit');
         Route::put('/usuarios/{usuario}', [UsuarioController::class, 'update'])->whereNumber('usuario')->name('usuarios.update');

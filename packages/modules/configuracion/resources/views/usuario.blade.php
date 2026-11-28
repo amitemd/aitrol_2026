@@ -85,12 +85,7 @@
                                     </div>
                                 @endforeach
                                 @unless ($usuario->exists)
-                                    @foreach (['password' => 'Contraseña inicial', 'password_confirmation' => 'Confirmar contraseña'] as $campo => $etiqueta)
-                                        <div class="col-md-6">
-                                            <label for="{{ $campo }}" class="form-label">{{ __($etiqueta) }}</label>
-                                            <input id="{{ $campo }}" name="{{ $campo }}" type="password" class="form-control" autocomplete="new-password" minlength="12" maxlength="72" required>
-                                        </div>
-                                    @endforeach
+                                    <p class="col-12 text-body-secondary mb-0">La persona recibirá un enlace en su correo de acceso para crear su contraseña.</p>
                                 @endunless
                                     <div class="col-12">
                                         <label for="observacion" class="form-label fw-semibold">Observación</label>
@@ -143,9 +138,17 @@
                                 @error('activo') <div class="small text-danger">{{ $message }}</div> @enderror
                             </div>
                             <a href="{{ route('configuracion.usuarios.index') }}" class="btn btn-outline-secondary" data-ajax-close>{{ __('Cancelar') }}</a>
+                            @if ($usuario->exists && $usuario->activo && $usuario->debe_cambiar_clave && ! $usuario->is_admin)
+                                <button type="submit" form="usuario-invitacion" class="btn btn-outline-primary">Reenviar invitación</button>
+                            @endif
                             <button type="submit" class="btn btn-primary">{{ __('Guardar cambios') }}</button>
                         </div>
                     </form>
+                    @if ($usuario->exists && $usuario->activo && $usuario->debe_cambiar_clave && ! $usuario->is_admin)
+                        <form id="usuario-invitacion" method="POST" action="{{ route('configuracion.usuarios.invitacion', $usuario) }}" data-ajax-form>
+                            @csrf
+                        </form>
+                    @endif
                 </div>
             </div>
         </div>

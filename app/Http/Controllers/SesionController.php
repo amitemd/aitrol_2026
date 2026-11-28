@@ -102,6 +102,10 @@ final class SesionController extends Controller
         RateLimiter::clear($llave);
         $request->session()->regenerate();
 
+        if ($request->user()->debe_cambiar_clave) {
+            return to_route('password.initial');
+        }
+
         if (! $request->user()->empresa()->exists()) {
             return to_route('dashboard');
         }

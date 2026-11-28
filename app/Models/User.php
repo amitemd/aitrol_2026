@@ -72,6 +72,7 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'is_admin' => 'boolean',
             'is_admin_global' => 'boolean',
+            'debe_cambiar_clave' => 'boolean',
             'activo' => 'boolean',
             'password' => 'hashed',
         ];
