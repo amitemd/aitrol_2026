@@ -9,6 +9,7 @@ Route::prefix('hospital')->name('hospitalizacion.')
     ->middleware(['web', 'auth', 'auth.session', 'empresa', 'permiso:hospitalizacion.index,leer'])
     ->controller(HospitalizacionController::class)->group(function (): void {
         Route::get('/', 'index')->name('index');
+        Route::put('/servicios/orden-personal', 'guardarOrdenServicios')->middleware('throttle:60,1')->name('servicios.orden');
         Route::get('/inicio', 'inicioAnterior')->name('inicio-anterior');
         Route::get('/recepcion', 'recepcion')->middleware('permiso:hospitalizacion.recepcion,leer')->name('recepcion');
         Route::post('/recepcion/buscar', 'buscarPaciente')->middleware(['permiso:hospitalizacion.recepcion,leer', 'throttle:30,1'])->name('buscar');

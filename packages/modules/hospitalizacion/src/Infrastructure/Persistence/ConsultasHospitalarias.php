@@ -13,6 +13,25 @@ final class ConsultasHospitalarias
 {
     public function __construct(private PerfilClinicoPersona $perfilClinico) {}
 
+    /** @return list<string> */
+    public function ordenServicios(int $empresa, int $usuario): array
+    {
+        $orden = DB::table('hosp_servicios_preferencias')->where('id_empresa', $empresa)
+            ->where('id_usuario', $usuario)->value('orden');
+
+        return json_decode($orden ?? '[]', true, flags: JSON_THROW_ON_ERROR);
+    }
+
+    /** @param list<string> $orden */
+    public function guardarOrdenServicios(int $empresa, int $usuario, array $orden): void
+    {
+        DB::table('hosp_servicios_preferencias')->upsert([[
+            'id_empresa' => $empresa,
+            'id_usuario' => $usuario,
+            'orden' => json_encode($orden, JSON_THROW_ON_ERROR),
+        ]], ['id_empresa', 'id_usuario'], ['orden']);
+    }
+
     public function indicadores(int $empresa): Collection
     {
         return $this->camasDe($empresa)->selectRaw("CASE WHEN e.id IS NOT NULL THEN 'ocupada' ELSE c.estado END AS situacion, COUNT(*) AS total")

@@ -134,7 +134,26 @@
     padding: 0;
     list-style: none;
 }
-.hosp-home-service-grid > li { display: grid; min-width: 0; }
+.hosp-home-service-grid > li { position: relative; display: grid; min-width: 0; }
+.hosp-service-grip {
+    position: absolute;
+    inset-block-start: 5px;
+    inset-inline-end: 7px;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 25px;
+    border-radius: 6px;
+    color: #55738b;
+    cursor: grab;
+    user-select: none;
+}
+.hosp-service-grip:hover { background: #e9f5f8; color: #154e65; }
+.hosp-service-grip:active, [data-hosp-service-dragging] .hosp-service-grip { cursor: grabbing; }
+.hosp-service-grip > svg { pointer-events: none; }
+[data-hosp-service-dragging] .hosp-home-service { opacity: .55; }
+[data-hosp-service-target] .hosp-home-service { outline: 2px dashed #137b91; outline-offset: -4px; }
+.hosp-service-order-status:not(:empty) { margin-top: 10px; color: #8d333f; font-size: .85rem; }
 .hosp-home-service {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;

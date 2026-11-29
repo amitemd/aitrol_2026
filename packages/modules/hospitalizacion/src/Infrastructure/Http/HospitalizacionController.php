@@ -12,6 +12,7 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Gate;
@@ -27,13 +28,35 @@ final class HospitalizacionController
         private EmpresaActiva $empresa,
     ) {}
 
-    public function index(): View
+    public function index(Request $request): View
     {
+        $areas = $this->areasVisibles();
+        $personalizable = count($areas) > 1 && Schema::hasTable('hosp_servicios_preferencias');
+        if ($personalizable) {
+            $orden = $this->consultas->ordenServicios($this->empresa->id(), $request->user()->id);
+            $areas = array_replace(array_intersect_key(array_flip($orden), $areas), $areas);
+        }
+
         return view('hospitalizacion::inicio', [
-            'areas' => $this->areasVisibles(),
+            'areas' => $areas, 'personalizable' => $personalizable,
             'camas' => Gate::allows('permiso', ['hospitalizacion.recepcion', 'leer']) ? $this->consultas->indicadores($this->empresa->id()) : null,
             'jornada' => now(config('auditoria.zona_horaria'))->locale('es')->isoFormat('dddd, D [de] MMMM [de] YYYY'),
         ]);
+    }
+
+    public function guardarOrdenServicios(Request $request): Response
+    {
+        abort_unless(Schema::hasTable('hosp_servicios_preferencias'), 503);
+        $areas = array_keys($this->areasVisibles());
+        abort_if(count($areas) < 2, 403);
+        $datos = $request->validate([
+            'orden' => ['required', 'array', 'list', 'size:'.count($areas)],
+            'orden.*' => ['required', 'string', 'distinct:strict', Rule::in($areas)],
+        ]);
+
+        $this->consultas->guardarOrdenServicios($this->empresa->id(), $request->user()->id, $datos['orden']);
+
+        return response()->noContent();
     }
 
     public function inicioAnterior(): RedirectResponse

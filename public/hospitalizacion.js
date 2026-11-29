@@ -1,5 +1,92 @@
 const hospitalJQuery = window.jQuery;
 
+const serviciosHospitalarios = document.querySelector('[data-hosp-service-order]');
+if (serviciosHospitalarios) {
+    const estado = document.querySelector('[data-hosp-service-status]');
+    const tarjetas = new Map([...serviciosHospitalarios.children].map(tarjeta => [tarjeta.dataset.hospService, tarjeta]));
+    let confirmado = [...tarjetas.keys()];
+    let pendiente;
+    let guardando = false;
+    let arrastrada;
+    let destino;
+
+    async function guardarOrden() {
+        if (guardando) return;
+        guardando = true;
+        estado.textContent = '';
+        try {
+            while (pendiente) {
+                const orden = pendiente;
+                pendiente = undefined;
+                const respuesta = await fetch(serviciosHospitalarios.dataset.hospServiceOrder, {
+                    method: 'PUT', keepalive: true,
+                    headers: {
+                        Accept: 'application/json', 'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
+                    },
+                    body: JSON.stringify({ orden }),
+                });
+                if (!respuesta.ok || respuesta.redirected) throw new Error('Orden no guardado');
+                confirmado = orden;
+            }
+        } catch {
+            pendiente = undefined;
+            terminarArrastre();
+            serviciosHospitalarios.append(...confirmado.map(id => tarjetas.get(id)));
+            estado.textContent = 'No se pudo guardar el orden. Vuelve a arrastrar la tarjeta para reintentar.';
+        } finally {
+            guardando = false;
+        }
+    }
+
+    function marcarDestino(tarjeta) {
+        if (tarjeta === destino) return;
+        destino?.removeAttribute('data-hosp-service-target');
+        destino = tarjeta;
+        destino?.setAttribute('data-hosp-service-target', '');
+    }
+
+    function terminarArrastre() {
+        arrastrada?.removeAttribute('data-hosp-service-dragging');
+        arrastrada = undefined;
+        marcarDestino();
+    }
+
+    for (const tirador of serviciosHospitalarios.querySelectorAll('[data-hosp-service-grip]')) {
+        tirador.hidden = false;
+        tirador.addEventListener('dragstart', evento => {
+            arrastrada = tirador.closest('[data-hosp-service]');
+            evento.dataTransfer.setData('text/plain', arrastrada.dataset.hospService);
+            evento.dataTransfer.effectAllowed = 'move';
+            evento.dataTransfer.setDragImage(arrastrada, 22, 18);
+            arrastrada.setAttribute('data-hosp-service-dragging', '');
+        });
+    }
+    serviciosHospitalarios.addEventListener('dragover', evento => {
+        if (!arrastrada) return;
+        const tarjeta = evento.target.closest('[data-hosp-service]');
+        marcarDestino(tarjeta && tarjeta !== arrastrada ? tarjeta : undefined);
+        if (!destino) return;
+        evento.preventDefault();
+        evento.dataTransfer.dropEffect = 'move';
+    });
+    serviciosHospitalarios.addEventListener('dragleave', evento => {
+        if (!serviciosHospitalarios.contains(evento.relatedTarget)) marcarDestino();
+    });
+    serviciosHospitalarios.addEventListener('drop', evento => {
+        const tarjeta = evento.target.closest('[data-hosp-service]');
+        if (!arrastrada || !tarjeta || tarjeta === arrastrada) return;
+        evento.preventDefault();
+        const haciaAdelante = arrastrada.compareDocumentPosition(tarjeta) & Node.DOCUMENT_POSITION_FOLLOWING;
+        if (haciaAdelante) tarjeta.after(arrastrada);
+        else tarjeta.before(arrastrada);
+        terminarArrastre();
+        pendiente = [...serviciosHospitalarios.children].map(tarjeta => tarjeta.dataset.hospService);
+        void guardarOrden();
+    });
+    serviciosHospitalarios.addEventListener('dragend', terminarArrastre);
+}
+
 function alCambiarHospital(select, actualizar) {
     if (hospitalJQuery?.fn.select2) {
         hospitalJQuery(select).on('change.hospital', actualizar);

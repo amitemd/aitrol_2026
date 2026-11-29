@@ -43,17 +43,29 @@
             @if($areas === [])
                 <div class="amb-empty"><p>Tu perfil aún no tiene servicios hospitalarios asignados.</p></div>
             @else
-                <ul class="hosp-home-service-grid">
+                <ul class="hosp-home-service-grid" @if($personalizable) data-hosp-service-order="{{ route('hospitalizacion.servicios.orden') }}" @endif>
                     @foreach($areas as $area => [$nombre, $descripcion, $icono, $tono])
-                        <li>
-                            <a class="hosp-home-service hosp-{{ $tono }}" href="{{ route('hospitalizacion.servicio', $area) }}">
+                        <li data-hosp-service="{{ $area }}">
+                            <a class="hosp-home-service hosp-{{ $tono }}" href="{{ route('hospitalizacion.servicio', $area) }}" draggable="false">
                                 <span class="hosp-service-icon">@include('ambulatorio::icono', ['icono' => $icono])</span>
                                 <span class="hosp-service-copy"><strong>{{ $nombre }}</strong><small>{{ $descripcion }}</small></span>
                                 <span class="hosp-chevron">@include('ambulatorio::icono', ['icono' => 'arrow-right'])</span>
                             </a>
+                            @if($personalizable)
+                                <span class="hosp-service-grip" draggable="true" data-hosp-service-grip title="Arrastra para reordenar" aria-hidden="true" hidden>
+                                    <svg width="14" height="16" viewBox="0 0 14 16" fill="currentColor" aria-hidden="true">
+                                        <circle cx="4" cy="3" r="1.5"/><circle cx="10" cy="3" r="1.5"/>
+                                        <circle cx="4" cy="8" r="1.5"/><circle cx="10" cy="8" r="1.5"/>
+                                        <circle cx="4" cy="13" r="1.5"/><circle cx="10" cy="13" r="1.5"/>
+                                    </svg>
+                                </span>
+                            @endif
                         </li>
                     @endforeach
                 </ul>
+                @if($personalizable)
+                    <p class="hosp-service-order-status" role="status" data-hosp-service-status></p>
+                @endif
             @endif
         </section>
     </div>
