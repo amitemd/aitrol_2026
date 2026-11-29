@@ -30,6 +30,7 @@
             "Aitrol\\Comercial\\": "packages/modules/comercial/src/",
             "Aitrol\\Configuracion\\": "packages/modules/configuracion/src/",
             "Aitrol\\Contabilidad\\": "packages/modules/contabilidad/src/",
+            "Aitrol\\Hospitalizacion\\": "packages/modules/hospitalizacion/src/",
             "Aitrol\\Inventarios\\": "packages/modules/inventarios/src/",
             "Aitrol\\Proveedores\\": "packages/modules/proveedores/src/",
             "Aitrol\\Rrhh\\": "packages/modules/rrhh/src/",

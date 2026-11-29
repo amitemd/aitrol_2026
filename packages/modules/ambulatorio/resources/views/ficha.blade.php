@@ -15,12 +15,11 @@
     </nav>
     <a class="amb-back amb-inline-action" href="{{ route('ambulatorio.index') }}">@include('ambulatorio::icono', ['icono' => 'arrow-left']) Volver a la agenda</a>
     <section class="amb-hero amb-patient">
-        <div>
-            <span class="amb-hero-label">Historia clínica</span>
-            <h1>{{ trim($cita->nombre.' '.$cita->apellido) }}</h1>
-            <p>{{ $cita->identificacion }} @if($cita->fecha_nacimiento) · Nació el {{ \Illuminate\Support\Carbon::parse($cita->fecha_nacimiento)->format('d/m/Y') }} @endif</p>
-        </div>
+        @include('ambulatorio::ficha-identidad')
         <div class="amb-patient-actions">
+            <a class="amb-btn amb-small amb-btn-on-blue" data-panel-navegacion="historia" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => 'historia']) }}#panel-clinico">
+                @include('ambulatorio::icono', ['icono' => 'file-earmark-text']) Historia completa
+            </a>
             <span class="amb-badge amb-patient-state amb-{{ $cita->estado }}">{{ $estados[$cita->estado] }}</span>
             @if($puedeRegistrarLlegada)
                 <form method="post" action="{{ route('ambulatorio.recepcion.update', $cita->id) }}">
@@ -44,7 +43,14 @@
         <div class="amb-stack">
             <div class="amb-contexto-clinico amb-stack">
             <section class="amb-panel amb-patient-details">
-                <div class="amb-panel-head"><h2>Datos principales del paciente</h2></div>
+                <div class="amb-panel-head">
+                    <h2>Datos principales del paciente</h2>
+                    @if($puedeEditarAntecedentes)
+                        <a class="amb-inline-action" data-panel-navegacion="antecedentes" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => 'antecedentes']) }}#panel-clinico">
+                            @include('ambulatorio::icono', ['icono' => 'contact']) Editar datos clínicos
+                        </a>
+                    @endif
+                </div>
                 <div class="amb-patient-strip">
                     <span><small>Atención</small><strong>{{ $tipos[$cita->tipo] }} · {{ \Illuminate\Support\Carbon::parse($cita->inicio)->format('d/m/Y H:i') }}</strong></span>
                     <span><small>Profesional</small><strong>{{ $cita->profesional }}</strong></span>
@@ -59,7 +65,7 @@
                     @endif
                 </div>
                 <details class="amb-filiacion">
-                    <summary>@include('ambulatorio::icono', ['icono' => 'contact']) Contacto y domicilio</summary>
+                    <summary><span>@include('ambulatorio::icono', ['icono' => 'contact']) Contacto y domicilio</span><span class="amb-plus" aria-hidden="true"></span></summary>
                     <dl class="amb-filiacion-grid amb-filiacion-contacto">
                         @foreach(['telefono' => 'Teléfono', 'celular' => 'Celular', 'email' => 'Correo electrónico'] as $campo => $etiqueta)
                             <div @class(['amb-filiacion-correo' => $campo === 'email'])>
@@ -80,6 +86,13 @@
                     </dl>
                 </details>
             </section>
+            <div data-ficha-visita="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'fragmento' => 'visita']) }}">
+                @if($completa)
+                    @include('ambulatorio::ficha-visita')
+                @else
+                    @include('ambulatorio::ficha-cargando', ['mensaje' => 'Cargando visita y plan.'])
+                @endif
+            </div>
             <div id="antecedentes-paciente" data-ficha-antecedentes>
                 @if($completa)
                     @include('ambulatorio::ficha-antecedentes')
@@ -107,13 +120,15 @@
                 @foreach($tarjetas + ['proximos' => ['Próximos turnos', 'calendar', []]] as $id => [$titulo, $icono, $tiposTarjeta])
                     <a @class(['amb-clinical-card', 'amb-card-open' => $id === $panel])
                         data-panel-navegacion="{{ $id }}" data-panel-titulo="{{ $titulo }}"
-                        href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => $id === $panel ? 'resumen' : $id]) }}#panel-clinico"
+                        href="{{ $id === $panel ? route('ambulatorio.ficha', $cita->id) : route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => $id]).'#panel-clinico' }}"
                         @if($id === $panel) aria-current="page" aria-label="Cerrar {{ $titulo }}" @endif>
                         <span class="amb-clinical-head">
                             <span class="amb-icon-tile">@include('ambulatorio::icono')</span>
                             <strong>{{ $titulo }}</strong>
                         </span>
-                        @if($tiposTarjeta === [])
+                        @if($id === 'cobertura')
+                            <small>Documentos de esta atención</small>
+                        @elseif($tiposTarjeta === [])
                             <small>Ver agenda del paciente</small>
                         @elseif($completa)
                             @php($cantidad = $conteos->only($tiposTarjeta)->sum())
@@ -121,7 +136,7 @@
                         @else
                             <small data-ficha-conteo="{{ $id }}">Cargando…</small>
                         @endif
-                        <span class="amb-card-plus" aria-hidden="true">{{ $id === $panel ? '−' : '+' }}</span>
+                        <span class="amb-plus amb-card-plus" aria-hidden="true"></span>
                     </a>
                 @endforeach
             </section>

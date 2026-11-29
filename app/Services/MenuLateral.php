@@ -21,7 +21,7 @@ final readonly class MenuLateral
 
         return $this->menu->navegacion(
             $usuario->can('administrar-configuracion'),
-            fn (string $ruta): bool => $ruta !== 'ambulatorio.index' && Route::has($ruta) && (! $enConfiguracion || EstadoConfiguracionInicial::permiteRuta($ruta))
+            fn (string $ruta): bool => ! in_array($ruta, ['ambulatorio.index', 'hospitalizacion.index'], true) && Route::has($ruta) && (! $enConfiguracion || EstadoConfiguracionInicial::permiteRuta($ruta))
                 && $this->accesos->muestra($usuario, $ruta),
             ocultarGruposVacios: $enConfiguracion,
         );

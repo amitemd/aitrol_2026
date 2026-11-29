@@ -5,6 +5,7 @@ return [
     'modulos' => [
         'dashboard' => 'Panel general',
         'ambulatorio' => 'Ambulatorio',
+        'hospitalizacion' => 'Hospitalización',
         'clientes' => 'Clientes',
         'proveedores' => 'Proveedores',
         'inventarios' => 'Inventarios',

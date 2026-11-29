@@ -205,6 +205,20 @@ if (catalogEndpoint) {
 
 const notasPendientes = new Map();
 
+document.addEventListener('click', async (event) => {
+    const enlace = event.target.closest('[data-imprimir-receta]');
+    if (!enlace || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || notasPendientes.size === 0) return;
+
+    event.preventDefault();
+    const vista = window.open('', '_blank');
+    if (vista) vista.opener = null;
+    if ((await Promise.all([...notasPendientes.values()].map((guardar) => guardar()))).every(Boolean)) {
+        (vista ?? window).location.assign(enlace.href);
+    } else {
+        vista?.close();
+    }
+});
+
 window.addEventListener('beforeunload', (event) => {
     if (notasPendientes.size > 0) {
         event.preventDefault();
@@ -278,6 +292,9 @@ function prepararNota(form) {
                     if (medicamento || form.elements.tipo_registro.value === 'consulta') {
                         actualizarHistorialNotas(form.closest('.amb-records'));
                     }
+                    if (medicamento || form.elements.tipo_registro.value === 'consulta') {
+                        actualizarVisita();
+                    }
                 }
             } catch {
                 estado.textContent = 'Cambios pendientes. Revisa la conexión o la sesión.';
@@ -298,70 +315,51 @@ function prepararNota(form) {
         temporizador = setTimeout(guardar, 700);
     }
 
-    function sugerirCantidad() {
-        if (!pauta) {
-            return null;
-        }
+    function calcularCantidad() {
         const campos = form.elements;
         const personalizada = campos.amb_frecuencia_tipo.value === 'personalizada';
         for (const [selector, campo, oculto] of [
             ['[data-frecuencia-horas]', campos.amb_intervalo_horas, personalizada],
             ['[data-frecuencia-texto]', campos.amb_frecuencia, !personalizada],
+            ['[data-frecuencia-tomas]', campos.amb_total_tomas, !personalizada],
         ]) {
             pauta.querySelector(selector).hidden = oculto;
             campo.disabled = oculto;
         }
         const bloque = pauta.querySelector('[data-pauta-calculo]');
-        const tomas = campos.amb_duracion_dias.valueAsNumber * 24 / campos.amb_intervalo_horas.valueAsNumber;
-        const dosis = campos.amb_dosis.valueAsNumber;
-        const dosisMilesimas = Math.round(dosis * 1000);
-        const unidad = campos.amb_unidad_dosis.value;
-        const unidadCantidad = campos.amb_unidad_cantidad.value;
-        const cantidad = dosisMilesimas * tomas / 1000;
-        const mostrar = !personalizada && unidad && (!unidadCantidad || unidadCantidad === unidad)
-            && Number.isInteger(tomas) && tomas > 0 && dosis > 0 && Math.abs(dosis * 1000 - dosisMilesimas) < 1e-6
-            && cantidad <= 999999;
-        bloque.hidden = !mostrar;
-        if (!mostrar) {
-            return null;
+        const frecuencia = personalizada ? campos.amb_total_tomas : campos.amb_intervalo_horas;
+        const tomas = personalizada ? frecuencia.valueAsNumber : campos.amb_duracion_dias.valueAsNumber * 24 / frecuencia.valueAsNumber;
+        const total = Math.round(campos.amb_dosis.valueAsNumber * 1000) * tomas / 1000;
+        const completa = campos.amb_unidad_dosis.value && [campos.amb_dosis, campos.amb_duracion_dias, frecuencia]
+            .every((campo) => campo.value && campo.validity.valid);
+        const cantidad = pauta.querySelector('[data-cantidad-receta]');
+        const nuevaCantidad = completa && Number.isInteger(tomas) && total > 0 && total <= 999999 ? String(total) : '';
+        if (cantidad.value !== nuevaCantidad) {
+            cantidadLetras.textContent = '—';
         }
-        const formato = new Intl.NumberFormat('es-EC', { maximumFractionDigits: 3 });
-        const etiqueta = campos.amb_unidad_dosis.selectedOptions[0].textContent.toLowerCase();
-        const distinta = campos.amb_cantidad.value && campos.amb_cantidad.valueAsNumber !== cantidad;
-        pauta.querySelector('[data-pauta-sugerida]').textContent = 'Sugerencia: ' + formato.format(cantidad) + ' ' + etiqueta
-            + (distinta ? '. La cantidad ingresada es distinta.' : '.');
-        return { cantidad, unidad };
+        cantidad.value = nuevaCantidad;
+        pauta.querySelector('[data-unidad-cantidad]').value = campos.amb_unidad_dosis.value
+            ? campos.amb_unidad_dosis.selectedOptions[0].textContent : '';
+        bloque.hidden = !completa || Boolean(nuevaCantidad);
+        bloque.textContent = !Number.isInteger(tomas)
+            ? 'El intervalo y la duración no dan un número entero de tomas. Usa la pauta personalizada para indicar el total de tomas.'
+            : 'La cantidad calculada está fuera del rango permitido.';
     }
 
     if (pauta) {
         pauta.addEventListener('input', (event) => {
             if (event.target.matches('[type="number"]')) {
-                if (event.target.name === 'amb_cantidad' && cantidadLetras) {
-                    cantidadLetras.textContent = '—';
-                }
-                sugerirCantidad();
+                calcularCantidad();
                 programar();
             }
         });
         pauta.addEventListener('change', (event) => {
             if (event.target.matches('select')) {
-                sugerirCantidad();
+                calcularCantidad();
                 programar();
             }
         });
-        pauta.querySelector('[data-aplicar-cantidad]').addEventListener('click', () => {
-            const sugerencia = sugerirCantidad();
-            if (sugerencia) {
-                form.elements.amb_cantidad.value = sugerencia.cantidad;
-                form.elements.amb_unidad_cantidad.value = sugerencia.unidad;
-                if (cantidadLetras) {
-                    cantidadLetras.textContent = '—';
-                }
-                sugerirCantidad();
-                programar();
-            }
-        });
-        sugerirCantidad();
+        calcularCantidad();
     }
 
     for (const campo of textos) {
@@ -448,7 +446,7 @@ function prepararNota(form) {
             if (cantidadLetras) {
                 cantidadLetras.textContent = '—';
             }
-            sugerirCantidad();
+            calcularCantidad();
         }
         nueva.hidden = true;
         estado.textContent = medicamento ? 'Nuevo medicamento · autoguardado activo' : 'Nueva evolución · autoguardado activo';
@@ -493,7 +491,7 @@ async function actualizarHistorialNotas(panel) {
 
 document.addEventListener('submit', async (event) => {
     const form = event.target;
-    if (event.defaultPrevented || event.submitter?.value !== 'atendido' || notasPendientes.size === 0) {
+    if (event.defaultPrevented || (event.submitter?.value !== 'atendido' && !form.matches('[data-eliminar-receta]')) || notasPendientes.size === 0) {
         return;
     }
     event.preventDefault();
@@ -765,6 +763,11 @@ ficha?.addEventListener('click', async (event) => {
     event.preventDefault();
     const panel = document.getElementById('panel-clinico');
     const url = new URL(enlace.href);
+    const actual = url.searchParams.get('panel') || 'resumen';
+    if (actual === 'resumen') {
+        url.hash = '';
+        url.searchParams.delete('panel');
+    }
     const fragmento = new URL(url);
     fragmento.searchParams.set('fragmento', 'panel');
     fragmento.hash = '';
@@ -788,7 +791,6 @@ ficha?.addEventListener('click', async (event) => {
         if (notasPendientes.size > 0) {
             return;
         }
-        const actual = url.searchParams.get('panel') || 'resumen';
         const $ = window.jQuery;
         if ($?.fn.select2) {
             $(panel.querySelectorAll('.select2-hidden-accessible')).select2('destroy');
@@ -798,10 +800,15 @@ ficha?.addEventListener('click', async (event) => {
         for (const tarjeta of ficha.querySelectorAll('.amb-clinical-card')) {
             const activa = tarjeta.dataset.panelNavegacion === actual;
             const destino = new URL(tarjeta.href);
-            destino.searchParams.set('panel', activa ? 'resumen' : tarjeta.dataset.panelNavegacion);
+            if (activa) {
+                destino.searchParams.delete('panel');
+                destino.hash = '';
+            } else {
+                destino.searchParams.set('panel', tarjeta.dataset.panelNavegacion);
+                destino.hash = 'panel-clinico';
+            }
             tarjeta.href = destino;
             tarjeta.classList.toggle('amb-card-open', activa);
-            tarjeta.querySelector('.amb-card-plus').textContent = activa ? '−' : '+';
             if (activa) {
                 tarjeta.setAttribute('aria-current', 'page');
                 tarjeta.setAttribute('aria-label', 'Cerrar ' + tarjeta.dataset.panelTitulo);
@@ -815,6 +822,11 @@ ficha?.addEventListener('click', async (event) => {
         }
         prepararControlesClinicos(panel);
         window.history.replaceState(null, '', url);
+        if (actual === 'resumen') {
+            document.getElementById('amb-titulo-ficha')?.focus({ preventScroll: true });
+            window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+            return;
+        }
         const titulo = panel.querySelector('h2');
         titulo.tabIndex = -1;
         titulo.focus({ preventScroll: true });
@@ -834,6 +846,30 @@ ficha?.addEventListener('click', async (event) => {
     }
 });
 
+let consultaVisita;
+
+async function actualizarVisita() {
+    const destino = document.querySelector('[data-ficha-visita]');
+    if (!destino) return;
+
+    consultaVisita?.abort();
+    const solicitud = new AbortController();
+    consultaVisita = solicitud;
+    try {
+        const respuesta = await fetch(destino.dataset.fichaVisita, { headers, cache: 'no-store', signal: solicitud.signal });
+        if (respuesta.ok && !respuesta.redirected) {
+            const { visita } = await respuesta.json();
+            if (!solicitud.signal.aborted) {
+                const respaldoAbierto = destino.querySelector('.amb-visita-respaldo')?.open;
+                destino.innerHTML = visita;
+                if (respaldoAbierto) destino.querySelector('.amb-visita-respaldo').open = true;
+            }
+        }
+    } catch {
+        // La nota ya fue guardada. El resumen se volverá a consultar al recargar la ficha.
+    }
+}
+
 async function cargarFicha(destino) {
     const panelInicial = ficha?.dataset.panelActivo;
     try {
@@ -852,6 +888,7 @@ async function cargarFicha(destino) {
             destino.innerHTML = contenido.alergias;
             document.querySelector('[data-ficha-triaje]').innerHTML = contenido.triaje;
             document.querySelector('[data-ficha-antecedentes]').innerHTML = contenido.antecedentes;
+            if (!consultaVisita) document.querySelector('[data-ficha-visita]').innerHTML = contenido.visita;
 
             if (!conteosActualizados) {
                 mostrarConteosFicha(contenido.conteos);
@@ -867,6 +904,12 @@ async function cargarFicha(destino) {
             const antecedentes = document.querySelector('[data-ficha-antecedentes]');
             antecedentes.querySelector('[data-ficha-aviso]').textContent = 'No se pudieron cargar los antecedentes.';
             antecedentes.querySelector('[data-ficha-alternativa]').hidden = false;
+            const visita = document.querySelector('[data-ficha-visita]');
+            const avisoVisita = visita.querySelector('[data-ficha-aviso]');
+            if (avisoVisita) {
+                avisoVisita.textContent = 'No se pudo cargar la visita.';
+                visita.querySelector('[data-ficha-alternativa]').hidden = false;
+            }
             if (!consultaConteos) {
                 for (const contador of document.querySelectorAll('[data-ficha-conteo]')) {
                     contador.textContent = 'Conteo no disponible';

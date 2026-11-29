@@ -95,7 +95,7 @@ final class ConsultasAmbulatorias
     public function contextoFicha(int $turno): ?stdClass
     {
         return $this->turnos()->where('t.id', $turno)
-            ->first(['t.id', 't.id_paciente', 't.id_profesional', 't.estado', 't.tipo']);
+            ->first(['t.id', 't.id_paciente', 't.id_profesional', 't.estado', 't.tipo', 't.seguro']);
     }
 
     public function alergias(int $paciente): ?array
@@ -175,7 +175,51 @@ final class ConsultasAmbulatorias
             ->orderBy('prioridad')->orderBy('nombre')->orderBy('id')->simplePaginate(20, ['*'], 'page', $pagina);
     }
 
-    public function registros(int $paciente, array $tipos): Paginator
+    public function registros(int $paciente, array $tipos, ?int $exceptoTurno = null, ?int $soloTurno = null): Paginator
+    {
+        return $this->consultaRegistros($paciente, $tipos)
+            ->when($exceptoTurno !== null, fn (Builder $consulta): Builder => $consulta->where('r.id_turno', '<>', $exceptoTurno))
+            ->when($soloTurno !== null, fn (Builder $consulta): Builder => $consulta->where('r.id_turno', $soloTurno))
+            ->simplePaginate(15)->through($this->leerRegistro(...));
+    }
+
+    public function recetaDelTurno(int $paciente, int $turno): Collection
+    {
+        return $this->consultaRegistros($paciente, ['receta'])->where('r.id_turno', $turno)
+            ->get()->map($this->leerRegistro(...));
+    }
+
+    public function consultaDelTurno(int $paciente, int $turno): array
+    {
+        $contenido = $this->historico($paciente)->where('r.id_turno', $turno)->where('r.tipo', 'consulta')
+            ->orderByDesc('r.id')->value('r.contenido');
+
+        return $contenido === null ? [] : Crypt::decrypt($contenido);
+    }
+
+    public function datosClinicos(int $paciente): array
+    {
+        $registro = $this->historico($paciente)->where('r.tipo', 'datos_clinicos')->orderByDesc('r.id')->first(['r.id', 'r.contenido']);
+
+        return ['datos' => $registro === null ? [] : Crypt::decrypt($registro->contenido), 'revision' => (int) ($registro->id ?? 0)];
+    }
+
+    public function coberturaDelTurno(int $paciente, int $turno): array
+    {
+        $registros = $this->historico($paciente)->where('r.id_turno', $turno);
+        $cobertura = (clone $registros)->where('r.tipo', 'cobertura')->orderByDesc('r.id')->first(['r.id', 'r.contenido']);
+        $conteos = $registros->selectRaw('r.tipo, count(*) as total')->groupBy('r.tipo')->pluck('total', 'tipo');
+
+        return ['datos' => $cobertura === null ? [] : Crypt::decrypt($cobertura->contenido), 'conteos' => $conteos, 'revision' => (int) ($cobertura->id ?? 0)];
+    }
+
+    public function visitas(int $paciente): Paginator
+    {
+        return $this->agenda()->where('t.id_paciente', $paciente)
+            ->orderByDesc('t.inicio')->orderByDesc('t.id')->simplePaginate(10, ['*'], 'visitas');
+    }
+
+    private function consultaRegistros(int $paciente, array $tipos): Builder
     {
         return $this->historico($paciente)->when($tipos !== [], fn (Builder $consulta) => $consulta->whereIn('r.tipo', $tipos))
             ->join('users as autor', 'autor.id', '=', 'r.id_usuario')
@@ -185,13 +229,15 @@ final class ConsultasAmbulatorias
                 $join->on('procedimiento.id', '=', 'r.id_procedimiento')->on('procedimiento.id_turno', '=', 'r.id_turno');
             })
             ->orderByDesc('r.id')->select('r.*', 'autor.name as autor', 'resultado.id as id_resultado',
-                'adjunto.id_registro as id_adjunto', 'adjunto.mime as adjunto_mime', 'procedimiento.contenido as procedimiento')
-            ->simplePaginate(15)->through(function (stdClass $registro): stdClass {
-                $registro->contenido = Crypt::decrypt($registro->contenido);
-                $registro->procedimiento = $registro->procedimiento === null ? null : Crypt::decrypt($registro->procedimiento)['amb_titulo'];
+                'adjunto.id_registro as id_adjunto', 'adjunto.mime as adjunto_mime', 'procedimiento.contenido as procedimiento');
+    }
 
-                return $registro;
-            });
+    private function leerRegistro(stdClass $registro): stdClass
+    {
+        $registro->contenido = Crypt::decrypt($registro->contenido);
+        $registro->procedimiento = $registro->procedimiento === null ? null : Crypt::decrypt($registro->procedimiento)['amb_titulo'];
+
+        return $registro;
     }
 
     public function ordenesPendientes(int $turno): Collection
@@ -225,9 +271,19 @@ final class ConsultasAmbulatorias
 
     public function proximos(int $paciente, int $turno): Paginator
     {
+        return $this->consultaProximos($paciente, $turno)->simplePaginate(15);
+    }
+
+    public function proximaVisita(int $paciente, int $turno): ?stdClass
+    {
+        return $this->consultaProximos($paciente, $turno)->first();
+    }
+
+    private function consultaProximos(int $paciente, int $turno): Builder
+    {
         return $this->agenda()->where('t.id_paciente', $paciente)->where('t.id', '!=', $turno)
             ->where('t.inicio', '>=', now(config('auditoria.zona_horaria'))->toDateTimeString())
-            ->whereIn('t.estado', ['agendado', 'confirmado', 'espera'])->orderBy('t.inicio')->orderBy('t.id')->simplePaginate(15);
+            ->whereIn('t.estado', ['agendado', 'confirmado', 'espera'])->orderBy('t.inicio')->orderBy('t.id');
     }
 
     public function adjunto(int $turno, int $registro): ?stdClass

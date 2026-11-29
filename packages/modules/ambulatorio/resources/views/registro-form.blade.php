@@ -2,11 +2,14 @@
     @include('ambulatorio::nota-clinica-form', ['nota' => $notas[$tipoRegistro]])
 @else
 <details class="amb-create">
-    <summary>@include('ambulatorio::icono', ['icono' => $tipoRegistro === 'receta' ? 'capsule' : 'clipboard2-plus']) {{ match($tipoRegistro) {
+    <summary><span>@include('ambulatorio::icono', ['icono' => $tipoRegistro === 'receta' ? 'capsule' : 'clipboard2-plus']) {{ match($tipoRegistro) {
         'receta' => 'Nueva receta',
         'triaje' => 'Registrar triaje',
+        'cobertura' => 'Registrar o actualizar cobertura',
+        'respaldo_cobertura' => 'Adjuntar documento de respaldo',
+        'datos_clinicos' => 'Actualizar sexo y grupo sanguíneo',
         default => 'Agregar '.mb_strtolower($nombresRegistro[$tipoRegistro]),
-    } }}</summary>
+    } }}</span><span class="amb-plus" aria-hidden="true"></span></summary>
     <form method="post" action="{{ route('ambulatorio.registros.store', $cita->id) }}" class="amb-form" enctype="multipart/form-data" data-preserve>
         @csrf
         <input type="hidden" name="tipo_registro" value="{{ $tipoRegistro }}">
@@ -29,6 +32,43 @@
                 @endforeach
             </div>
             <label>Observaciones<textarea name="amb_detalle" rows="3" maxlength="16000"></textarea></label>
+        @elseif($tipoRegistro === 'datos_clinicos')
+            <input type="hidden" name="amb_revision_datos_clinicos" value="{{ old('amb_revision_datos_clinicos', $datosClinicos['revision']) }}">
+            <div class="amb-triaje-form">
+                @foreach([
+                    'amb_sexo_registrado' => ['Sexo registrado', \Aitrol\Ambulatorio\Domain\FlujoAmbulatorio::SEXOS_REGISTRADOS],
+                    'amb_grupo_sanguineo' => ['Grupo sanguíneo', array_combine(\Aitrol\Ambulatorio\Domain\FlujoAmbulatorio::GRUPOS_SANGUINEOS, \Aitrol\Ambulatorio\Domain\FlujoAmbulatorio::GRUPOS_SANGUINEOS)],
+                    'amb_fuente_sangre' => ['Fuente del grupo sanguíneo', \Aitrol\Ambulatorio\Domain\FlujoAmbulatorio::FUENTES_SANGRE],
+                ] as $campo => [$etiqueta, $opciones])
+                    <label>{{ $etiqueta }}
+                        <select name="{{ $campo }}">
+                            <option value="">Sin registrar</option>
+                            @foreach($opciones as $valor => $opcion)
+                                <option value="{{ $valor }}" @selected(old($campo, $datosClinicos['datos'][$campo] ?? '') === $valor)>{{ $opcion }}</option>
+                            @endforeach
+                        </select>
+                    </label>
+                @endforeach
+            </div>
+        @elseif($tipoRegistro === 'cobertura')
+            <input type="hidden" name="amb_revision_cobertura" value="{{ old('amb_revision_cobertura', $coberturaActual['revision']) }}">
+            <div class="amb-triaje-form">
+                @foreach(\Aitrol\Ambulatorio\Domain\FlujoAmbulatorio::CAMPOS_COBERTURA as $campo => $etiqueta)
+                    <label>{{ $etiqueta }}<input name="{{ $campo }}" maxlength="120" value="{{ old($campo, $coberturaActual['datos'][$campo] ?? '') }}"></label>
+                @endforeach
+            </div>
+            <label>Observaciones de cobertura<textarea name="amb_detalle" rows="3" maxlength="16000">{{ old('amb_detalle', $coberturaActual['datos']['amb_detalle'] ?? '') }}</textarea></label>
+        @elseif($tipoRegistro === 'respaldo_cobertura')
+            <label>Tipo de documento
+                <select name="amb_tipo_respaldo" required>
+                    <option value="">Selecciona un tipo</option>
+                    @foreach(\Aitrol\Ambulatorio\Domain\FlujoAmbulatorio::DOCUMENTOS_COBERTURA as $clave => $etiqueta)
+                        <option value="{{ $clave }}" @selected(old('amb_tipo_respaldo') === $clave)>{{ $etiqueta }}</option>
+                    @endforeach
+                </select>
+            </label>
+            <label>Documento (PDF, JPG o PNG, hasta 1,5 MB)<input type="file" name="archivo_clinico" accept="application/pdf,image/jpeg,image/png" required></label>
+            <label>Observaciones<textarea name="amb_detalle" rows="3" maxlength="16000">{{ old('amb_detalle') }}</textarea></label>
         @else
             @if(in_array($tipoRegistro, $tiposConProcedimiento, true))
                 @if($procedimientos->isEmpty())

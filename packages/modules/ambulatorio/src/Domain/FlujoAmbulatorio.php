@@ -2,6 +2,9 @@
 
 namespace Aitrol\Ambulatorio\Domain;
 
+use DateInterval;
+use DateTimeImmutable;
+
 final class FlujoAmbulatorio
 {
     public const ESTADOS = [
@@ -47,7 +50,8 @@ final class FlujoAmbulatorio
         'estudios' => ['Armar y visualizar estudios', 'folder2-open', ['estudio']],
         'externos' => ['Resultados externos', 'folder2-open', ['resultado_externo']],
         'documentos' => ['Epicrisis y protocolos', 'file-earmark-text', ['epicrisis', 'protocolo']],
-        'antecedentes' => ['Antecedentes y alergias', 'shield-plus', ['antecedentes', 'alergias']],
+        'antecedentes' => ['Antecedentes y alergias', 'shield-plus', ['antecedentes', 'alergias', 'datos_clinicos']],
+        'cobertura' => ['Cobertura y respaldo', 'file-earmark-text', ['cobertura', 'respaldo_cobertura']],
     ];
 
     public const REGISTROS = [
@@ -72,6 +76,9 @@ final class FlujoAmbulatorio
         'protocolo' => 'Protocolo quirúrgico',
         'antecedentes' => 'Antecedentes',
         'alergias' => 'Alergias',
+        'datos_clinicos' => 'Datos clínicos del paciente',
+        'cobertura' => 'Datos de cobertura',
+        'respaldo_cobertura' => 'Documento de respaldo',
     ];
 
     public const RESULTADOS = [
@@ -81,12 +88,51 @@ final class FlujoAmbulatorio
         'biopsia' => 'orden_biopsia',
     ];
 
-    public const ADJUNTOS = ['resultado_lab', 'resultado_imagen', 'procedimiento', 'biopsia', 'resultado_externo', 'epicrisis', 'protocolo', 'imagen_clinica', 'estudio'];
+    public const ADJUNTOS = ['resultado_lab', 'resultado_imagen', 'procedimiento', 'biopsia', 'resultado_externo', 'epicrisis', 'protocolo', 'imagen_clinica', 'estudio', 'respaldo_cobertura'];
+
+    public const CAMPOS_COBERTURA = [
+        'amb_entidad_derivadora' => 'Entidad derivadora',
+        'amb_referencia_derivacion' => 'Referencia / derivación (053, si aplica)',
+        'amb_codigo_validacion' => 'Código de validación IESS / RPIS',
+        'amb_poliza' => 'Póliza o contrato',
+        'amb_autorizacion' => 'Autorización o preautorización',
+        'amb_factura' => 'Factura o comprobante',
+        'amb_reclamo' => 'Número de reclamo o trámite',
+    ];
+
+    public const DOCUMENTOS_COBERTURA = [
+        'derivacion' => 'Referencia o derivación',
+        'validacion' => 'Validación o constancia de cobertura',
+        'autorizacion' => 'Autorización o preautorización',
+        'reembolso' => 'Formulario de reembolso',
+        'factura' => 'Factura, RIDE o desglose',
+        'informe' => 'Informe o resultado de respaldo',
+        'otro' => 'Otro respaldo',
+    ];
+
+    public const SEXOS_REGISTRADOS = ['femenino' => 'Femenino', 'masculino' => 'Masculino', 'otro' => 'Otro registro'];
+
+    public const GRUPOS_SANGUINEOS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+
+    public const FUENTES_SANGRE = ['laboratorio' => 'Resultado de laboratorio', 'documento' => 'Documento presentado', 'referido' => 'Referido por el paciente'];
+
+    public static function edadEnLaVisita(?string $nacimiento, string $inicio): ?DateInterval
+    {
+        $fechaNacimiento = DateTimeImmutable::createFromFormat('!Y-m-d', $nacimiento ?? '');
+        $fechaVisita = DateTimeImmutable::createFromFormat('!Y-m-d', substr($inicio, 0, 10));
+        if ($fechaNacimiento === false || $fechaVisita === false || $fechaNacimiento->format('Y-m-d') !== $nacimiento || $fechaNacimiento > $fechaVisita) {
+            return null;
+        }
+
+        return $fechaNacimiento->diff($fechaVisita);
+    }
 
     public const VINCULADOS_A_PROCEDIMIENTO = ['evolucion_proc', 'orden_biopsia', 'imagen_clinica', 'estudio'];
 
     public const NOTAS_AUTOGUARDADAS = [
-        'consulta' => ['amb_motivo' => 4000, 'amb_examen' => 10000, 'amb_signos' => 1500, 'amb_diagnostico' => 4000, 'amb_plan' => 10000],
+        'consulta' => ['amb_motivo' => 4000, 'amb_enfermedad_actual' => 10000, 'amb_revision_sistemas' => 6000,
+            'amb_examen' => 10000, 'amb_signos' => 1500, 'amb_diagnostico' => 4000, 'amb_plan' => 10000,
+            'amb_control' => 4000, 'amb_signos_alarma' => 4000],
         'evolucion' => ['amb_titulo' => 180, 'amb_detalle' => 16000],
         'receta' => ['amb_detalle' => 16000],
     ];
@@ -98,7 +144,47 @@ final class FlujoAmbulatorio
     ];
 
     public const CAMPOS_RECETA = ['amb_medicamento', 'amb_dosis', 'amb_unidad_dosis', 'amb_via', 'amb_duracion_dias',
-        'amb_cantidad', 'amb_unidad_cantidad', 'amb_cantidad_letras'];
+        'amb_cantidad', 'amb_unidad_cantidad'];
+
+    public const RECETA_ELIMINADA = 'receta_eliminada';
+
+    public static function cantidadReceta(array $pauta): string
+    {
+        $dosis = (float) ($pauta['amb_dosis'] ?? 0);
+        $dias = (int) ($pauta['amb_duracion_dias'] ?? 0);
+        if ($dosis <= 0 || $dias <= 0 || ! isset(self::UNIDADES_RECETA[$pauta['amb_unidad_dosis'] ?? ''])) {
+            return '';
+        }
+
+        if (($pauta['amb_frecuencia_tipo'] ?? 'horas') === 'personalizada') {
+            $tomas = (int) ($pauta['amb_total_tomas'] ?? 0);
+        } else {
+            $intervalo = (int) ($pauta['amb_intervalo_horas'] ?? 0);
+            $horas = $dias * 24;
+            if ($intervalo <= 0 || $horas % $intervalo !== 0) {
+                return '';
+            }
+            $tomas = intdiv($horas, $intervalo);
+        }
+
+        $milesimas = (int) round($dosis * 1000) * $tomas;
+        if ($milesimas <= 0 || $milesimas > 999999000) {
+            return '';
+        }
+
+        return rtrim(rtrim(sprintf('%d.%03d', intdiv($milesimas, 1000), $milesimas % 1000), '0'), '.');
+    }
+
+    public static function cantidadRecetaEnLetras(string $cantidad): string
+    {
+        if ($cantidad === '' || ! class_exists(\NumberFormatter::class)) {
+            return '';
+        }
+
+        $formateador = new \NumberFormatter('es', \NumberFormatter::SPELLOUT);
+
+        return mb_strtoupper($formateador->format((float) $cantidad) ?: '');
+    }
 
     public const MEDICIONES_TRIAJE = [
         'amb_presion_sistolica' => ['Presión sistólica', 'mmHg'],
@@ -115,6 +201,13 @@ final class FlujoAmbulatorio
 
     public static function permiteRegistro(string $estado, string $tipo): bool
     {
+        if ($tipo === 'datos_clinicos') {
+            return AntecedentesClinicos::editable($estado);
+        }
+        if (in_array($tipo, self::TARJETAS['cobertura'][2], true)) {
+            return in_array($estado, ['agendado', 'confirmado', 'espera', 'atencion', 'atendido'], true);
+        }
+
         return $estado === 'atencion'
             || ($estado === 'espera' && $tipo === 'triaje')
             || ($estado === 'atendido' && in_array($tipo, self::POSTERIORES, true));

@@ -115,10 +115,10 @@
                                             @can('permiso', ['ambulatorio.index', 'actualizar'])
                                                 @if(isset($recepcion[$turno->estado]))
                                                     <details class="amb-row-actions">
-                                                        <summary>@include('ambulatorio::icono', ['icono' => 'adjust']) Gestionar</summary>
+                                                        <summary><span>@include('ambulatorio::icono', ['icono' => 'adjust']) Gestionar</span><span class="amb-plus" aria-hidden="true"></span></summary>
                                                         @if(in_array($turno->estado, ['agendado', 'confirmado'], true))
                                                             <details class="amb-reschedule">
-                                                                <summary>@include('ambulatorio::icono', ['icono' => 'calendar']) Reprogramar</summary>
+                                                                <summary><span>@include('ambulatorio::icono', ['icono' => 'calendar']) Reprogramar</span><span class="amb-plus" aria-hidden="true"></span></summary>
                                                                 <form method="post" action="{{ route('ambulatorio.turnos.reprogramar', $turno->id) }}" class="amb-form">
                                                                     @csrf
                                                                     <input type="hidden" name="revision" value="{{ $turno->revision }}">

@@ -3,13 +3,15 @@
     $receta = $tipoRegistro === 'receta';
     $texto = $nota['contenido'] ?? [];
     $etiquetas = $consulta ? [
-        'amb_motivo' => ['Motivo', 2], 'amb_examen' => ['Examen y hallazgos', 3], 'amb_signos' => ['Signos vitales', 2],
+        'amb_motivo' => ['Motivo', 2], 'amb_enfermedad_actual' => ['Enfermedad actual', 3],
+        'amb_revision_sistemas' => ['Revisión de órganos y sistemas', 3], 'amb_examen' => ['Examen y hallazgos', 3], 'amb_signos' => ['Signos vitales', 2],
         'amb_diagnostico' => ['Diagnóstico', 2], 'amb_plan' => ['Plan y seguimiento', 3],
+        'amb_control' => ['Próximo control e indicaciones', 2], 'amb_signos_alarma' => ['Signos de alarma registrados', 2],
     ] : ($receta ? ['amb_detalle' => ['Indicaciones adicionales', 3]]
         : ['amb_titulo' => ['Motivo del seguimiento', 1], 'amb_detalle' => ['Evolución clínica', 5]]);
 @endphp
 <details class="amb-create" @if($nota || $receta) open @endif>
-    <summary>@include('ambulatorio::icono', ['icono' => $consulta ? 'clipboard2-pulse' : ($receta ? 'capsule' : 'activity')]) {{ $consulta ? 'Nota de consulta' : ($receta ? 'Nueva receta' : 'Evolución clínica') }}</summary>
+    <summary><span>@include('ambulatorio::icono', ['icono' => $consulta ? 'clipboard2-pulse' : ($receta ? 'capsule' : 'activity')]) {{ $consulta ? 'Nota de consulta' : ($receta ? 'Nueva receta' : 'Evolución clínica') }}</span><span class="amb-plus" aria-hidden="true"></span></summary>
     <form method="post" action="{{ route('ambulatorio.notas.autoguardar', $cita->id) }}" class="amb-form amb-nota-form"
         data-autoguardar data-siguiente="{{ \Illuminate\Support\Str::uuid() }}">
         @csrf

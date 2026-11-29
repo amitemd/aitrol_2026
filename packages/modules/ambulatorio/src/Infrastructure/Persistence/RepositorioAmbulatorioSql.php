@@ -2,6 +2,7 @@
 
 namespace Aitrol\Ambulatorio\Infrastructure\Persistence;
 
+use Aitrol\Ambulatorio\Domain\FlujoAmbulatorio;
 use Aitrol\Ambulatorio\Domain\ReglaAmbulatoria;
 use Aitrol\Ambulatorio\Domain\RepositorioAmbulatorio;
 use Aitrol\Ambulatorio\Domain\TurnoAmbulatorio;
@@ -248,6 +249,35 @@ final class RepositorioAmbulatorioSql implements RepositorioAmbulatorio
         }
 
         $this->registros($turno)->where('id_usuario', $actor)->where('tipo', $tipo)->where('clave', $clave)->update($datos);
+    }
+
+    public function revisionDatosClinicos(int $empresa, int $paciente): int
+    {
+        return (int) $this->turnos($empresa)->where('amb_turnos.id_paciente', $paciente)
+            ->join('amb_registros as r', 'r.id_turno', '=', 'amb_turnos.id')->where('r.tipo', 'datos_clinicos')->max('r.id');
+    }
+
+    public function revisionCobertura(int $turno): int
+    {
+        return (int) $this->registros($turno)->where('tipo', 'cobertura')->max('id');
+    }
+
+    public function retirarReceta(int $turno, int $registro, int $actor, bool $administrador): void
+    {
+        $consulta = $this->registros($turno)->where('id', $registro)
+            ->whereIn('tipo', ['receta', FlujoAmbulatorio::RECETA_ELIMINADA])
+            ->when(! $administrador, fn (Builder $consulta): Builder => $consulta->where('id_usuario', $actor));
+        $receta = $consulta->first(['tipo', 'contenido']);
+        if ($receta === null) {
+            throw new ReglaAmbulatoria(ReglaAmbulatoria::NO_ENCONTRADO, 'El medicamento no está disponible en esta receta.');
+        }
+        if ($receta->tipo === FlujoAmbulatorio::RECETA_ELIMINADA) {
+            return;
+        }
+
+        $contenido = Crypt::decrypt($receta->contenido);
+        $contenido['eliminacion'] = ['id_usuario' => $actor, 'fecha' => now()->toIso8601String()];
+        $consulta->update(['tipo' => FlujoAmbulatorio::RECETA_ELIMINADA, 'incompleto' => true, 'contenido' => Crypt::encrypt($contenido)]);
     }
 
     public function registroPrevio(int $turno, int $actor, string $clave): ?array

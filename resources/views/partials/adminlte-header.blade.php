@@ -132,6 +132,15 @@
                                     </a>
                                 @endcan
                             @endif
+                            @if (Route::has('hospitalizacion.index') && $cuenta->empresa && ! $cuenta->empresa->configuracion_inicial_pendiente)
+                                @can('permiso', ['hospitalizacion.index', 'leer'])
+                                    <a class="dropdown-item aitrol-profile-option" href="{{ route('hospitalizacion.index') }}">
+                                        <i class="bi bi-hospital" aria-hidden="true"></i>
+                                        <span>{{ __('Hospitalización') }}</span>
+                                        <i class="bi bi-arrow-up-right aitrol-profile-indicator" aria-hidden="true"></i>
+                                    </a>
+                                @endcan
+                            @endif
                             <details class="aitrol-profile-language">
                                 <summary class="dropdown-item aitrol-profile-option">
                                     <i class="bi bi-translate" aria-hidden="true"></i>

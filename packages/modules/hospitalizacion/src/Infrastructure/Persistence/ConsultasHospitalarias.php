@@ -1,0 +1,138 @@
+<?php
+
+namespace Aitrol\Hospitalizacion\Infrastructure\Persistence;
+
+use Illuminate\Contracts\Pagination\Paginator;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+
+final class ConsultasHospitalarias
+{
+    public function indicadores(int $empresa): Collection
+    {
+        return $this->camasDe($empresa)->selectRaw("CASE WHEN e.id IS NOT NULL THEN 'ocupada' ELSE c.estado END AS situacion, COUNT(*) AS total")
+            ->groupBy('situacion')->pluck('total', 'situacion');
+    }
+
+    public function camas(int $empresa, ?string $unidad, ?string $estado): Paginator
+    {
+        return $this->camasDe($empresa)
+            ->when($unidad, fn (Builder $q) => $q->where('c.unidad', $unidad))
+            ->when($estado === 'ocupada', fn (Builder $q) => $q->whereNotNull('e.id'))
+            ->when($estado !== null && $estado !== 'ocupada', fn (Builder $q) => $q->whereNull('e.id')->where('c.estado', $estado))
+            ->orderBy('c.unidad')->orderBy('c.habitacion')->orderBy('c.codigo')->orderBy('c.id')
+            ->simplePaginate(30, ['c.*', 'e.id as estancia'], 'camas')->withQueryString();
+    }
+
+    public function camasDisponibles(int $empresa): Collection
+    {
+        return $this->camasDe($empresa)->where('c.estado', 'disponible')->whereNull('e.id')
+            ->orderBy('c.unidad')->orderBy('c.habitacion')->orderBy('c.codigo')->get(['c.id', 'c.unidad', 'c.habitacion', 'c.codigo']);
+    }
+
+    public function censo(int $empresa, ?string $unidad, bool $egresados = false, ?string $buscar = null): Paginator
+    {
+        return $this->estancias($empresa)
+            ->when($unidad, fn (Builder $q) => $q->where('e.unidad', $unidad))
+            ->when($egresados, fn (Builder $q) => $q->whereNotNull('e.egreso_at'), fn (Builder $q) => $q->whereNull('e.egreso_at'))
+            ->when($buscar, function (Builder $q, string $buscar): void {
+                $patron = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $buscar).'%';
+                $q->where(fn (Builder $persona) => $persona->where('p.identificacion', mb_strtoupper($buscar))
+                    ->orWhereRaw("LOWER(p.nombre) LIKE LOWER(?) ESCAPE '!'", [$patron])
+                    ->orWhereRaw("LOWER(p.apellido) LIKE LOWER(?) ESCAPE '!'", [$patron]));
+            })
+            ->orderByDesc('e.id')->simplePaginate(20, [
+                'e.id', 'e.unidad', 'e.ingreso_at', 'e.egreso_at', 'p.nombre', 'p.apellido', 'c.habitacion', 'c.codigo',
+            ], 'estancias')->withQueryString();
+    }
+
+    public function responsables(int $empresa): Collection
+    {
+        return DB::table('users')->where('id_empresa', $empresa)->where('activo', true)->orderBy('name')->get(['id', 'name']);
+    }
+
+    public function ficha(int $empresa, int $estancia): object
+    {
+        $ficha = $this->estancias($empresa)->leftJoin('users as u', 'u.id', '=', 'e.id_responsable')
+            ->where('e.id', $estancia)->first([
+                'e.*', 'p.nombre', 'p.apellido', 'p.identificacion', 'p.fecha_nacimiento', 'c.habitacion', 'c.codigo', 'u.name as responsable',
+            ]) ?? abort(404);
+        $ficha->motivo = Crypt::decryptString($ficha->motivo);
+        $ficha->grupo_sanguineo = $ficha->grupo_sanguineo === null ? null : Crypt::decrypt($ficha->grupo_sanguineo);
+        $ficha->resumen_alta = $ficha->resumen_alta === null ? null : Crypt::decryptString($ficha->resumen_alta);
+
+        return $ficha;
+    }
+
+    /** @param list<string> $areas */
+    public function estanciaParaServicio(int $empresa, int $estancia, ?string $unidad, array $areas, bool $accesoGeneral): object
+    {
+        return $this->estancias($empresa)->where('e.id', $estancia)
+            ->when(! $accesoGeneral, function (Builder $q) use ($unidad, $areas): void {
+                $q->where(function (Builder $acceso) use ($unidad, $areas): void {
+                    $acceso->whereExists(fn (Builder $registro) => $registro->from('hosp_solicitudes as s')
+                        ->whereColumn('s.id_estancia', 'e.id')->whereIn('s.area', $areas));
+                    if ($unidad !== null) {
+                        $acceso->orWhere('e.unidad', $unidad);
+                    }
+                });
+            })->first(['e.id', 'e.unidad', 'e.egreso_at', 'p.nombre', 'p.apellido']) ?? abort(404);
+    }
+
+    public function movimientos(int $estancia): Collection
+    {
+        return DB::table('hosp_movimientos as m')->join('users as u', 'u.id', '=', 'm.id_usuario')
+            ->leftJoin('hosp_camas as a', 'a.id', '=', 'm.cama_anterior')
+            ->leftJoin('hosp_camas as b', 'b.id', '=', 'm.cama_destino')
+            ->where('m.id_estancia', $estancia)->orderByDesc('m.id')
+            ->get(['m.tipo', 'm.unidad', 'm.created_at', 'u.name', 'a.habitacion as habitacion_anterior', 'a.codigo as anterior', 'b.habitacion as habitacion_destino', 'b.codigo as destino']);
+    }
+
+    /** @param list<string> $areas */
+    public function bandeja(int $empresa, array $areas, ?int $estancia, ?string $estado): Paginator
+    {
+        return DB::table('hosp_solicitudes as s')->join('hosp_estancias as e', 'e.id', '=', 's.id_estancia')
+            ->join('personas as p', 'p.id', '=', 'e.id_persona')->where('e.id_empresa', $empresa)->whereIn('s.area', $areas)
+            ->when($estancia, fn (Builder $q) => $q->where('e.id', $estancia))
+            ->when($estado, fn (Builder $q) => $q->where('s.estado', $estado))
+            ->orderByRaw("CASE WHEN s.estado IN ('pendiente', 'en_atencion') THEN 0 ELSE 1 END")
+            ->orderByRaw("CASE s.prioridad WHEN 'urgente' THEN 0 WHEN 'prioritaria' THEN 1 ELSE 2 END")
+            ->orderByDesc('s.id')->simplePaginate(20, ['s.*', 'p.nombre', 'p.apellido'], 'solicitudes')
+            ->withQueryString()->through(function (object $registro): object {
+                $registro->contenido = Crypt::decrypt($registro->contenido);
+
+                return $registro;
+            });
+    }
+
+    public function detalleSolicitud(int $empresa, string $area, int $solicitud): object
+    {
+        $registro = DB::table('hosp_solicitudes as s')->join('hosp_estancias as e', 'e.id', '=', 's.id_estancia')
+            ->join('personas as p', 'p.id', '=', 'e.id_persona')
+            ->where('e.id_empresa', $empresa)->where('s.area', $area)->where('s.id', $solicitud)
+            ->first(['s.*', 'p.nombre', 'p.apellido', 'e.unidad']) ?? abort(404);
+        $registro->contenido = Crypt::decrypt($registro->contenido);
+        $registro->eventos = DB::table('hosp_solicitud_eventos as h')->join('users as u', 'u.id', '=', 'h.id_usuario')
+            ->where('h.id_solicitud', $solicitud)->orderBy('h.id')->get(['h.estado', 'h.detalle', 'h.created_at', 'u.name'])
+            ->each(function (object $evento): void {
+                if ($evento->detalle !== null) {
+                    $evento->detalle = Crypt::decryptString($evento->detalle);
+                }
+            });
+
+        return $registro;
+    }
+
+    private function camasDe(int $empresa): Builder
+    {
+        return DB::table('hosp_camas as c')->leftJoin('hosp_estancias as e', 'e.id_cama', '=', 'c.id')->where('c.id_empresa', $empresa);
+    }
+
+    private function estancias(int $empresa): Builder
+    {
+        return DB::table('hosp_estancias as e')->join('personas as p', 'p.id', '=', 'e.id_persona')
+            ->leftJoin('hosp_camas as c', 'c.id', '=', 'e.id_cama')->where('e.id_empresa', $empresa);
+    }
+}

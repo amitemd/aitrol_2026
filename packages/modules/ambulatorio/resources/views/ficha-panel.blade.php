@@ -2,7 +2,7 @@
     <div class="amb-panel-head">
         <h2>{{ $tarjetas[$panel][0] ?? match($panel) { 'bitacora' => 'Bitácora del turno', 'proximos' => 'Próximos turnos', 'historia' => 'Historia clínica del paciente', default => 'Resumen de la atención' } }}</h2>
         <div class="amb-panel-actions">
-            @if($panel !== 'resumen')<a class="amb-btn amb-small amb-btn-on-blue" data-panel-navegacion="resumen" href="{{ route('ambulatorio.ficha', $cita->id) }}#panel-clinico">@include('ambulatorio::icono', ['icono' => 'grid']) Resumen</a>@endif
+            @if($panel !== 'resumen')<a class="amb-btn amb-small amb-btn-on-blue" data-panel-navegacion="resumen" href="{{ route('ambulatorio.ficha', $cita->id) }}">@include('ambulatorio::icono', ['icono' => 'grid']) Resumen</a>@endif
             @if($panel === 'historia')<button class="amb-btn amb-small amb-btn-on-blue" type="button" data-imprimir>@include('ambulatorio::icono', ['icono' => 'printer']) Imprimir esta página</button>@endif
         </div>
     </div>
@@ -32,6 +32,12 @@
         </div>
         @include('ambulatorio::paginas', ['paginas' => $proximos])
     @elseif($registros !== null)
+        @if($soloEstaVisita ?? false)
+            <div class="amb-clinical-status amb-visita-historial">
+                <span>Registros de esta visita</span>
+                <a class="amb-inline-action" data-panel-navegacion="{{ $panel }}" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => $panel]) }}#panel-clinico">Ver historial de la sección</a>
+            </div>
+        @endif
         @if($tiposDisponibles !== [])
             <div class="amb-create-list">
                 @foreach($tiposDisponibles as $tipoRegistro)
@@ -54,74 +60,67 @@
             </div>
         @endif
         <div class="amb-record-list" @if(in_array($panel, ['consulta', 'recetas'], true)) data-historial-notas="{{ $urlPanel }}" @endif>
+            @if($panel === 'historia')
+                <h3 class="amb-record-group">Visitas del paciente</h3>
+                @forelse($visitas as $visita)
+                    <article class="amb-record amb-visita-historial">
+                        <div>
+                            <strong>{{ $tipos[$visita->tipo] }} · {{ \Illuminate\Support\Carbon::parse($visita->inicio)->format('d/m/Y H:i') }}</strong>
+                            <small>{{ $visita->profesional }} · {{ $estados[$visita->estado] }}</small>
+                        </div>
+                        @if((int) $visita->id === (int) $cita->id)
+                            <span class="amb-badge amb-agendado">Esta visita</span>
+                        @else
+                            <a class="amb-inline-action" href="{{ route('ambulatorio.ficha', ['turno' => $visita->id, 'panel' => $visita->tipo === 'procedimiento' ? 'procedimientos' : 'consulta']) }}#panel-clinico">
+                                @include('ambulatorio::icono', ['icono' => 'arrow-right']) Abrir visita
+                            </a>
+                        @endif
+                    </article>
+                @empty
+                    <p class="amb-muted">No hay visitas en esta página.</p>
+                @endforelse
+                @include('ambulatorio::paginas', ['paginas' => $visitas])
+                <h3 class="amb-record-group">Registros clínicos del paciente</h3>
+            @endif
+            @if($panel === 'recetas')
+                <h3 class="amb-record-group amb-receta-titulo">
+                    Receta de esta atención
+                    <span>{{ $recetaActual->count() }} {{ $recetaActual->count() === 1 ? 'medicamento' : 'medicamentos' }}</span>
+                </h3>
+                @if($recetaActual->isNotEmpty())
+                    <div class="amb-panel-actions">
+                        <a class="amb-btn amb-small" href="{{ route('ambulatorio.recetas.imprimir', $cita->id) }}" target="_blank" rel="noopener" data-imprimir-receta>
+                            @include('ambulatorio::icono', ['icono' => 'printer']) Imprimir receta
+                        </a>
+                    </div>
+                @endif
+                @forelse($recetaActual as $registro)
+                    @include('ambulatorio::ficha-registro', [
+                        'abierto' => false,
+                        'puedeRetirarReceta' => $cita->estado === 'atencion' && $escrituraClinica
+                            && (auth()->user()->is_admin || (int) $registro->id_usuario === (int) auth()->id()),
+                    ])
+                @empty
+                    <p class="amb-muted">Esta atención aún no tiene medicamentos registrados.</p>
+                @endforelse
+                @if($registros->isNotEmpty())
+                    <h3 class="amb-record-group">Recetas anteriores</h3>
+                @endif
+            @endif
             @forelse($registros as $registro)
-                @if($panel !== 'historia')
+                @if(!in_array($panel, ['historia', 'recetas'], true) && !($soloEstaVisita ?? false))
                     @if(($loop->first && !$registros->onFirstPage()) || ($loop->index === 1 && $registros->onFirstPage()))
                         <h3 class="amb-record-group">Historial</h3>
                     @elseif($loop->first)
                         <h3 class="amb-record-group">{{ $panel === 'triaje' ? 'Última toma' : 'Último registro' }}</h3>
                     @endif
                 @endif
-                <details class="amb-record" @if(($loop->first && $registros->onFirstPage()) || $panel === 'historia') open @endif>
-                    <summary>
-                        <div>
-                            <strong>{{ $registro->contenido['amb_titulo'] ?? $nombresRegistro[$registro->tipo] }}</strong>
-                            <small>{{ $nombresRegistro[$registro->tipo] }} · {{ $registro->autor }} · {{ \Illuminate\Support\Carbon::parse($registro->created_at)->timezone(config('auditoria.zona_horaria'))->format('d/m/Y H:i') }}</small>
-                        </div>
-                        @if(in_array($registro->tipo, $relaciones, true))
-                            <span class="amb-badge {{ $registro->id_resultado ? 'amb-atendido' : 'amb-espera' }}">{{ $registro->id_resultado ? 'Con resultado' : 'Pendiente' }}</span>
-                        @endif
-                        <span class="amb-plus" aria-hidden="true"></span>
-                    </summary>
-                    @if($registro->tipo === 'triaje')
-                        @include('ambulatorio::mediciones-triaje', ['toma' => $registro])
-                    @else
-                    <dl class="amb-record-body">
-                        @if($registro->tipo === 'receta' && filled($registro->contenido['amb_cantidad'] ?? null))
-                            @php
-                                $receta = $registro->contenido;
-                                $unidadesReceta = \Aitrol\Ambulatorio\Domain\FlujoAmbulatorio::UNIDADES_RECETA;
-                            @endphp
-                            <dt>Dosis por toma</dt><dd>{{ $receta['amb_dosis'] }} · {{ $unidadesReceta[$receta['amb_unidad_dosis']] ?? '' }}</dd>
-                            <dt>Vía de administración</dt><dd>{{ $receta['amb_via'] }}</dd>
-                            <dt>Frecuencia</dt><dd>{{ $receta['amb_frecuencia_tipo'] === 'personalizada' ? $receta['amb_frecuencia'] : 'Cada '.$receta['amb_intervalo_horas'].' horas' }}</dd>
-                            <dt>Duración</dt><dd>{{ $receta['amb_duracion_dias'] }} {{ $receta['amb_duracion_dias'] === '1' ? 'día' : 'días' }}</dd>
-                            <dt>Cantidad a dispensar</dt><dd>{{ $receta['amb_cantidad'] }} {{ mb_strtolower($unidadesReceta[$receta['amb_unidad_cantidad']] ?? '') }} ({{ $receta['amb_cantidad_letras'] }})</dd>
-                        @endif
-                        @if(isset($registro->contenido['medicamento']['presentacion']))
-                            @foreach(['generico' => 'Nombre genérico', 'comercial' => 'Nombre comercial', 'composicion' => 'Composición',
-                                'concentracion' => 'Concentración', 'presentacion' => 'Presentación', 'forma' => 'Forma farmacéutica',
-                                'via' => 'Vía del producto', 'laboratorio' => 'Laboratorio', 'atc' => 'ATC', 'referencia' => 'Fuente y referencia'] as $campo => $etiqueta)
-                                @if(filled($registro->contenido['medicamento'][$campo] ?? null))
-                                    <dt>{{ $etiqueta }}</dt><dd>{{ $registro->contenido['medicamento'][$campo] }}</dd>
-                                @endif
-                            @endforeach
-                        @endif
-                        @foreach(['amb_motivo' => 'Motivo', 'amb_examen' => 'Examen y hallazgos', 'amb_signos' => 'Signos vitales', 'amb_diagnostico' => 'Diagnóstico', 'amb_cie10' => 'CIE-10', 'amb_plan' => 'Plan y seguimiento', 'amb_detalle' => 'Detalle'] as $campo => $etiqueta)
-                            @if(filled($registro->contenido[$campo] ?? null))
-                                <dt>{{ $etiqueta }}</dt><dd>{{ is_array($registro->contenido[$campo]) ? implode(', ', $registro->contenido[$campo]) : $registro->contenido[$campo] }}</dd>
-                            @endif
-                        @endforeach
-                    </dl>
-                    @endif
-                    @if(isset($registro->contenido['subtipo_procedimiento']))
-                        <p>{{ $subtiposProcedimiento[$registro->contenido['subtipo_procedimiento']] }}</p>
-                    @endif
-                    @if($registro->procedimiento)
-                        <p><strong>Procedimiento:</strong> {{ $registro->procedimiento }}</p>
-                    @endif
-                    @if($registro->id_adjunto)
-                        @if(in_array($panel, ['banco-imagenes', 'estudios'], true) && in_array($registro->adjunto_mime, ['image/jpeg', 'image/png'], true))
-                            <img class="amb-estudio-img" src="{{ route('ambulatorio.adjunto', ['turno' => $registro->id_turno, 'registro' => $registro->id, 'vista' => 1]) }}" alt="{{ $registro->contenido['amb_titulo'] }}" loading="lazy">
-                        @endif
-                        <a class="amb-inline-action" href="{{ route('ambulatorio.adjunto', ['turno' => $registro->id_turno, 'registro' => $registro->id]) }}">@include('ambulatorio::icono', ['icono' => 'download']) Descargar adjunto</a>
-                    @endif
-                    @if($registro->id_turno !== $cita->id)
-                        <a class="amb-inline-action" href="{{ route('ambulatorio.ficha', ['turno' => $registro->id_turno, 'panel' => $panel]) }}">@include('ambulatorio::icono', ['icono' => 'arrow-right']) Ir al turno de origen</a>
-                    @endif
-                </details>
+                @include('ambulatorio::ficha-registro', [
+                    'abierto' => $registro->tipo !== 'receta' && (($loop->first && $registros->onFirstPage()) || $panel === 'historia'),
+                    'puedeRetirarReceta' => false,
+                ])
             @empty
-                <p class="amb-muted">No hay registros en esta sección.</p>
+                @if($panel !== 'recetas')<p class="amb-muted">No hay registros en esta sección.</p>@endif
             @endforelse
         </div>
         @include('ambulatorio::paginas', ['paginas' => $registros])

@@ -1,0 +1,30 @@
+@page { size: A4; margin: 14mm; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #edf4f7; color: #183346; font: 15px/1.45 "Segoe UI", system-ui, sans-serif; }
+a { color: #086c73; }
+h1, h2, h3, p, dl { margin: 0; }
+h1 { font-size: 1.8rem; }
+h2 { font-size: 1.05rem; margin-block: 16px 7px; }
+h3 { font-size: 1rem; }
+.receta-toolbar, .receta-hoja { width: min(100% - 24px, 210mm); margin: 16px auto; }
+.receta-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.receta-toolbar button { border: 0; border-radius: 7px; padding: 9px 14px; background: #086c73; color: white; cursor: pointer; font: inherit; }
+.receta-hoja { padding: clamp(15px, 4vw, 32px); border: 1px solid #d4e3e9; border-radius: 9px; background: white; }
+.receta-encabezado { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 8px; padding-bottom: 11px; border-bottom: 2px solid #086c73; }
+.receta-aviso { border: 1px solid #c9dbdf; border-radius: 6px; margin-top: 10px; padding: 6px 9px; font-weight: 600; }
+.receta-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 6px 12px; margin-block: 12px; }
+.receta-datos dt, .receta-presentacion, small { color: #405d70; font-size: .88rem; }
+.receta-datos dd { margin: 0; }
+.receta-medicamentos { margin: 0; padding-left: 23px; }
+.receta-medicamentos li { padding: 8px 0; border-top: 1px solid #d4e3e9; overflow-wrap: anywhere; }
+.receta-pauta { margin-block: 6px; }
+.receta-indicaciones { white-space: pre-wrap; margin-bottom: 5px; }
+.receta-firma { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 25px 16px; margin-top: 28px; }
+.receta-firma span { display: block; border-top: 1px solid currentColor; padding-top: 4px; font-size: .85rem; }
+@media print {
+    body { background: white; }
+    .receta-toolbar { display: none; }
+    .receta-hoja { width: auto; margin: 0; border: 0; padding: 0; }
+    h2, h3 { break-after: avoid; }
+    .receta-medicamentos li, .receta-firma { break-inside: avoid; }
+}

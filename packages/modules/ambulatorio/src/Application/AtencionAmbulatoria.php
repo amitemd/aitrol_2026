@@ -115,6 +115,17 @@ final class AtencionAmbulatoria
                 throw new ReglaAmbulatoria('tipo_registro', 'El estado actual del turno no permite agregar este registro.');
             }
 
+            if ($tipo === 'cobertura' && $this->repositorio->revisionCobertura($id) !== (int) ($contenido['amb_revision_cobertura'] ?? -1)) {
+                throw new ReglaAmbulatoria('amb_revision_cobertura', 'La cobertura cambió en otra ventana. Recarga la ficha y revisa los datos antes de guardar.');
+            }
+
+            if ($tipo === 'datos_clinicos') {
+                $this->repositorio->bloquearRecursos($empresa, ['datos-clinicos:'.$turno->paciente]);
+                if ($this->repositorio->revisionDatosClinicos($empresa, $turno->paciente) !== (int) ($contenido['amb_revision_datos_clinicos'] ?? -1)) {
+                    throw new ReglaAmbulatoria('amb_revision_datos_clinicos', 'Los datos clínicos cambiaron en otra ventana. Recarga la ficha antes de guardar.');
+                }
+            }
+
             if ($orden !== null && (! isset(FlujoAmbulatorio::RESULTADOS[$tipo])
                 || ! $this->repositorio->ordenPendiente($id, $orden, FlujoAmbulatorio::RESULTADOS[$tipo]))) {
                 throw new ReglaAmbulatoria('id_orden', 'Selecciona una orden pendiente de esta atención.');
@@ -170,7 +181,7 @@ final class AtencionAmbulatoria
             $camposObligatorios = match ($tipo) {
                 'consulta' => ['amb_motivo', 'amb_diagnostico', 'amb_plan'],
                 'receta' => [...FlujoAmbulatorio::CAMPOS_RECETA,
-                    ($contenido['amb_frecuencia_tipo'] ?? '') === 'personalizada' ? 'amb_frecuencia' : 'amb_intervalo_horas'],
+                    ...(($contenido['amb_frecuencia_tipo'] ?? '') === 'personalizada' ? ['amb_frecuencia', 'amb_total_tomas'] : ['amb_intervalo_horas'])],
                 default => ['amb_titulo', 'amb_detalle'],
             };
             $incompleto = array_any($camposObligatorios, fn (string $campo): bool => ($contenido[$campo] ?? '') === '');
@@ -200,6 +211,19 @@ final class AtencionAmbulatoria
             $this->repositorio->guardarNota($id, $actor, $tipo, $clave, $revision + 1, $contenido, $incompleto);
 
             return ['revision' => $revision + 1, 'incompleto' => $incompleto];
+        });
+    }
+
+    public function retirarReceta(int $empresa, int $turno, int $registro, int $actor, bool $administrador): void
+    {
+        $this->repositorio->transaccion(function () use ($empresa, $turno, $registro, $actor, $administrador): void {
+            $cita = $this->obtenerTurno($empresa, $turno, true);
+            $this->autorizarResponsable($cita, $actor, $administrador);
+            if (! $cita->permiteRegistro('receta')) {
+                throw new ReglaAmbulatoria('receta', 'Solo puedes eliminar medicamentos mientras la atención esté en curso.');
+            }
+
+            $this->repositorio->retirarReceta($turno, $registro, $actor, $administrador);
         });
     }
 

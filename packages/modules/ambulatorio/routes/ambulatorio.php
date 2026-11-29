@@ -22,6 +22,8 @@ Route::prefix('ambulatorio')->name('ambulatorio.')
         Route::post('/turnos/{turno}/atencion', 'atencion')->whereNumber('turno')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,actualizar'])->name('atencion.update');
         Route::post('/turnos/{turno}/registros', 'registrar')->whereNumber('turno')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir'])->name('registros.store');
         Route::post('/turnos/{turno}/notas', 'autoguardarNota')->whereNumber('turno')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir'])->name('notas.autoguardar');
+        Route::delete('/turnos/{turno}/recetas/{registro}', 'retirarReceta')->whereNumber(['turno', 'registro'])->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir'])->name('recetas.destroy');
+        Route::get('/turnos/{turno}/receta/imprimir', 'imprimirReceta')->whereNumber('turno')->middleware('permiso:ambulatorio.ficha,leer')->name('recetas.imprimir');
         Route::get('/turnos/{turno}/antecedentes/{categoria}', 'editarAntecedente')->whereNumber('turno')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir'])->name('antecedentes.editar');
         Route::post('/turnos/{turno}/antecedentes/{categoria}', 'guardarAntecedente')->whereNumber('turno')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir'])->name('antecedentes.guardar');
         Route::get('/turnos/{turno}/adjuntos/{registro}', 'adjunto')->whereNumber(['turno', 'registro'])->middleware('permiso:ambulatorio.ficha,leer')->name('adjunto');

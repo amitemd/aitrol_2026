@@ -165,10 +165,19 @@ summary > .amb-icon { vertical-align: -3px; }
 .amb-empty p { color: var(--amb-muted); }
 
 .amb-new:not([open]) > summary { border-bottom: 0; }
-.amb-new > summary, .amb-record > summary, .amb-create > summary { list-style: none; }
-.amb-new > summary::-webkit-details-marker, .amb-record > summary::-webkit-details-marker, .amb-create > summary::-webkit-details-marker { display: none; }
-.amb-plus::before { content: "+"; font-size: 1.25rem; font-weight: 600; }
-details[open] > summary .amb-plus::before { content: "−"; }
+summary:has(.amb-plus) { list-style: none; }
+summary:has(.amb-plus)::-webkit-details-marker { display: none; }
+summary:has(> .amb-plus):not(.amb-panel-head) { display: flex; align-items: center; gap: 7px; }
+summary > .amb-plus { margin-inline-start: auto; }
+.amb-plus {
+    position: relative; display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px;
+    color: var(--amb-accent); background: var(--amb-paper); border: 1px solid var(--amb-line); border-radius: 8px;
+}
+.amb-plus::before, .amb-plus::after { content: ""; grid-area: 1 / 1; border-radius: 1px; background: currentColor; }
+.amb-plus::before { width: 10px; height: 2px; }
+.amb-plus::after { width: 2px; height: 10px; }
+details[open] > summary .amb-plus::after, [aria-current="page"] > .amb-plus::after { visibility: hidden; }
+.amb-panel-head > .amb-plus { color: var(--amb-accent); }
 .amb-alert { border: 1px solid; border-radius: 9px; padding: 10px 14px; }
 .amb-alert ul { margin: 3px 0 2px; padding-left: 20px; }
 .amb-success { color: #0e6349; border-color: #a8dec9; background: #e9f8f2; }
@@ -176,6 +185,11 @@ details[open] > summary .amb-plus::before { content: "−"; }
 .amb-pages { display: flex; align-items: center; justify-content: center; gap: 11px; padding: 12px; border-top: 1px solid var(--amb-line); }
 .amb-back { font-size: .88rem; justify-self: start; }
 .amb-patient-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.amb-identidad { min-width: 0; }
+.amb-identidad-datos { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
+.amb-identidad-datos > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 6px; padding: 4px 8px; background: #ffffff12; border: 1px solid #ffffff55; border-radius: 7px; }
+.amb-identidad-datos dt, .amb-identidad-datos small { color: #ecfafc; font-size: .82rem; }
+.amb-identidad-datos dd { margin: 0; font-weight: 650; }
 .amb-patient {
     background: radial-gradient(ellipse at 88% 0, #31c8c92b, transparent 56%), linear-gradient(108deg, #092f50, #09567a 58%, #086678);
     border: 1px solid #65c5d35c;
@@ -206,12 +220,12 @@ details[open] > summary .amb-plus::before { content: "−"; }
 .amb-allergy a { margin-left: auto; flex: none; }
 .amb-card-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
 .amb-clinical-card { position: relative; display: block; min-height: 112px; overflow: hidden; color: var(--amb-ink); text-decoration: none; font-size: .86rem; overflow-wrap: anywhere; }
-.amb-clinical-head { display: flex; align-items: center; gap: 7px; min-height: 47px; padding: 6px 33px 6px 8px; color: #fff; background: var(--amb-gradient); line-height: 1.23; }
+.amb-clinical-head { display: flex; align-items: center; gap: 7px; min-height: 47px; padding: 6px 44px 6px 8px; color: #fff; background: var(--amb-gradient); line-height: 1.23; }
 .amb-clinical-head .amb-icon-tile { width: 24px; height: 24px; flex-basis: 24px; border-radius: 5px; background: #ffffff26; color: #fff; }
 .amb-clinical-head .amb-icon { width: 15px; height: 15px; }
 .amb-clinical-card small { display: block; padding: 9px; color: var(--amb-muted); }
 .amb-clinical-card:hover, .amb-clinical-card.amb-card-open { background: #eaf7fb; border-color: #65a3c0; }
-.amb-card-plus { position: absolute; top: 9px; right: 7px; width: 25px; height: 27px; display: grid; place-items: center; color: #fff; background: #ffffff22; border: 1px solid #ffffff6e; border-radius: 6px; font-size: 1.1rem; font-weight: 700; }
+.amb-card-plus { position: absolute; top: 8px; right: 7px; width: 31px; height: 31px; }
 .amb-create-list, .amb-record-list { padding: 13px 16px; display: grid; gap: 8px; }
 .amb-resumen-acciones {
     display: grid;
@@ -228,6 +242,28 @@ details[open] > summary .amb-plus::before { content: "−"; }
 .amb-pauta-total, .amb-pauta-calculo { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: .86rem; }
 .amb-pauta-total output { font-weight: 650; }
 .amb-pauta-calculo { padding-top: 7px; border-top: 1px solid var(--amb-line); color: var(--amb-muted); }
+.amb-pauta-receta input[readonly] { background: #edf4f7; color: var(--amb-ink); }
+.amb-receta-titulo { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .25rem .75rem; }
+.amb-receta-titulo span { color: var(--amb-muted); font-size: .8rem; font-weight: 500; }
+.amb-visita-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 9px; margin: 0; padding: 12px 16px; }
+.amb-visita-datos > div { min-width: 0; padding: 8px 10px; border-radius: 7px; background: #f2f7fa; }
+.amb-visita-datos dt { color: var(--amb-muted); font-size: .84rem; font-weight: 600; }
+.amb-visita-datos dd { margin: 3px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.amb-visita-aviso { padding: 12px 16px; }
+.amb-visita-enlaces { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 9px 16px; border-top: 1px solid var(--amb-line); }
+.amb-visita-historial { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.amb-visita-respaldo { border-top: 1px solid var(--amb-line); }
+.amb-visita-respaldo > summary { margin: 0; padding: 9px 16px; color: var(--amb-accent); font-weight: 650; }
+.amb-visita-respaldo > summary .amb-icon { width: 15px; height: 15px; vertical-align: -.15em; }
+.amb-record > summary.amb-receta-encabezado { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.amb-receta-acciones { display: inline-flex; align-items: center; gap: 6px; }
+.amb-receta-acciones .amb-receta-eliminar {
+    display: inline-grid; place-items: center; width: 36px; height: 36px; min-height: 36px; padding: 0;
+    border: 1px solid var(--amb-line); border-radius: 8px; line-height: 1;
+}
+.amb-receta-eliminar { color: #a12634; }
+.amb-receta-eliminar:hover { background: #fce9eb; color: #a12634; }
+@media print { .amb-receta-eliminar { display: none; } }
 .amb-nota-pie { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--amb-muted); font-size: .85rem; }
 .amb-nota-pie > [data-nota-nueva] { margin-inline-start: auto; }
 .amb-cie10 .select2-selection--multiple { min-height: 40px; border-color: #c7d7e1; border-radius: 7px; }
@@ -253,7 +289,8 @@ details[open] > summary .amb-plus::before { content: "−"; }
 .amb-create > summary:hover { background: #e0f0f5; }
 .amb-clinical-status { margin: 12px 16px 0; border-inline-start: 3px solid #13748a; padding: 8px 11px; background: #edf7f9; color: #265268; }
 .amb-record-group { margin: 2px 0; color: var(--amb-muted); font-size: .84rem; font-weight: 700; }
-.amb-record > summary { display: flex; justify-content: space-between; align-items: center; gap: 7px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.amb-record > summary { display: flex; justify-content: space-between; align-items: center; gap: 7px; overflow-wrap: anywhere; }
+.amb-record > summary > :first-child { min-width: 0; }
 .amb-record-body { margin: 8px 0 0; overflow-wrap: anywhere; }
 .amb-record-body dt { font-size: .84rem; color: var(--amb-muted); font-weight: 600; margin-top: 7px; }
 .amb-record-body dd { margin: 2px 0 0; white-space: pre-wrap; }
@@ -413,6 +450,8 @@ details[open] > summary .amb-plus::before { content: "−"; }
     .amb-pages, .amb-alert, .amb-create-list, .amb-skip, .amb-filiacion, .amb-ficha-grid a, [data-imprimir] { display: none; }
     .amb-ficha-grid { display: block; }
     .amb-hero, .amb-hero p, .amb-hero-label, .amb-records > .amb-panel-head { color: #000; background: #fff; }
+    .amb-identidad-datos :is(dt, small) { color: #333; }
+    .amb-identidad-datos > div { border-color: #b0b0b0; }
     .amb-panel { box-shadow: none; }
     .amb-record { break-inside: avoid; }
 }

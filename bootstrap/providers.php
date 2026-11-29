@@ -7,6 +7,7 @@ use Aitrol\Clientes\Infrastructure\Providers\ClientesServiceProvider;
 use Aitrol\Comercial\Infrastructure\ComercialServiceProvider;
 use Aitrol\Configuracion\Infrastructure\Providers\ConfiguracionServiceProvider;
 use Aitrol\Contabilidad\Infrastructure\ContabilidadServiceProvider;
+use Aitrol\Hospitalizacion\Infrastructure\HospitalizacionServiceProvider;
 use Aitrol\Inventarios\Infrastructure\InventariosServiceProvider;
 use Aitrol\Proveedores\Infrastructure\Providers\ProveedoresServiceProvider;
 use Aitrol\Rrhh\Infrastructure\RrhhServiceProvider;
@@ -22,6 +23,7 @@ return [
     ComercialServiceProvider::class,
     ConfiguracionServiceProvider::class,
     ContabilidadServiceProvider::class,
+    HospitalizacionServiceProvider::class,
     InventariosServiceProvider::class,
     ProveedoresServiceProvider::class,
     RrhhServiceProvider::class,

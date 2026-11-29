@@ -186,9 +186,17 @@ final class AmbulatorioController
     public function ficha(Request $request, int $turno): View|JsonResponse
     {
         $fragmento = $request->string('fragmento')->toString();
-        abort_unless(in_array($fragmento, ['', 'resumen', 'panel', 'conteos'], true), 404);
+        abort_unless(in_array($fragmento, ['', 'resumen', 'panel', 'conteos', 'visita'], true), 404);
         $cita = $fragmento === '' ? $this->consultas->ficha($turno) : $this->consultas->contextoFicha($turno);
         abort_if($cita === null, 404);
+
+        if ($fragmento === 'visita') {
+            return response()->json(['visita' => view('ambulatorio::ficha-visita', [
+                'cita' => $cita, 'notaVisita' => $this->consultas->consultaDelTurno($cita->id_paciente, $turno),
+                'proximaVisita' => $this->consultas->proximaVisita($cita->id_paciente, $turno),
+                'respaldoVisita' => $this->consultas->coberturaDelTurno($cita->id_paciente, $turno),
+            ])->render()])->header('Cache-Control', 'private, no-store');
+        }
 
         $tarjetas = FlujoAmbulatorio::TARJETAS;
         if ($fragmento === 'conteos') {
@@ -199,7 +207,8 @@ final class AmbulatorioController
         $panel = $request->string('panel', 'resumen')->toString();
         abort_unless(isset($tarjetas[$panel]) || in_array($panel, ['resumen', 'bitacora', 'proximos', 'historia'], true), 404);
         $completa = $request->boolean('completa');
-        $navegacion = ['turno' => $turno, 'panel' => $panel] + $request->only('page');
+        $soloEstaVisita = isset($tarjetas[$panel]) && ! in_array($panel, ['recetas', 'cobertura'], true) && $request->boolean('solo_visita');
+        $navegacion = ['turno' => $turno, 'panel' => $panel] + $request->only('page', 'visitas', 'solo_visita');
 
         $responsable = $this->consultas->responsable($request->user(), $cita);
         $escritura = $responsable && Gate::allows('permiso', ['ambulatorio.ficha', 'escribir']);
@@ -212,6 +221,8 @@ final class AmbulatorioController
                 && Gate::allows('permiso', ['ambulatorio.index', 'actualizar']),
             'escrituraClinica' => $escritura,
             'puedeEditarAntecedentes' => $escritura && AntecedentesClinicos::editable($cita->estado),
+            'datosClinicos' => $fragmento === '' || ($fragmento === 'panel' && $panel === 'antecedentes')
+                ? $this->consultas->datosClinicos($cita->id_paciente) : [],
             'medicionesTriaje' => FlujoAmbulatorio::MEDICIONES_TRIAJE,
             'urlCompleta' => route('ambulatorio.ficha', $navegacion + ['completa' => 1]),
             'urlResumen' => route('ambulatorio.ficha', $navegacion + ['fragmento' => 'resumen']),
@@ -228,6 +239,9 @@ final class AmbulatorioController
                 'ultimoTriaje' => $panel === 'triaje' ? null : $this->consultas->ultimoTriaje($cita->id_paciente),
                 'alergias' => $this->consultas->alergias($cita->id_paciente),
                 'antecedentesActuales' => $this->consultas->antecedentes($cita->id_paciente),
+                'notaVisita' => $this->consultas->consultaDelTurno($cita->id_paciente, $turno),
+                'proximaVisita' => $this->consultas->proximaVisita($cita->id_paciente, $turno),
+                'respaldoVisita' => $this->consultas->coberturaDelTurno($cita->id_paciente, $turno),
             ];
         }
         if ($fragmento === 'resumen') {
@@ -235,15 +249,17 @@ final class AmbulatorioController
                 'alergias' => view('ambulatorio::ficha-alergias', $vista)->render(),
                 'triaje' => view('ambulatorio::ficha-triaje', $vista)->render(),
                 'antecedentes' => view('ambulatorio::ficha-antecedentes', $vista)->render(),
+                'visita' => view('ambulatorio::ficha-visita', $vista)->render(),
                 'conteos' => array_map(fn (array $tarjeta): int => (int) $vista['conteos']->only($tarjeta[2])->sum(), $tarjetas),
             ]);
         }
 
         $tiposPanel = $tarjetas[$panel][2] ?? [];
         // Los enlaces del paginador vuelven a la ficha, no a la respuesta parcial.
-        $consultaPagina = ['panel' => $panel] + ($completa ? ['completa' => 1] : []);
+        $consultaPagina = ['panel' => $panel] + ($completa ? ['completa' => 1] : []) + $request->only('page', 'visitas', 'solo_visita');
         $registros = $tiposPanel !== [] || $panel === 'historia'
-            ? $this->consultas->registros($cita->id_paciente, $tiposPanel)->appends($consultaPagina)->fragment('panel-clinico')
+            ? $this->consultas->registros($cita->id_paciente, $tiposPanel, $panel === 'recetas' ? $turno : null, $soloEstaVisita || $panel === 'cobertura' ? $turno : null)
+                ->appends($consultaPagina)->fragment('panel-clinico')
             : null;
         $tiposDisponibles = $escritura ? array_filter($tarjetas[$panel][2] ?? [],
             fn (string $tipo): bool => FlujoAmbulatorio::permiteRegistro($cita->estado, $tipo)) : [];
@@ -258,6 +274,10 @@ final class AmbulatorioController
         $codigos = $notas['consulta']['contenido']['amb_cie10'] ?? [];
         $vista += [
             'registros' => $registros, 'nombresRegistro' => FlujoAmbulatorio::REGISTROS,
+            'soloEstaVisita' => $soloEstaVisita,
+            'recetaActual' => $panel === 'recetas' ? $this->consultas->recetaDelTurno($cita->id_paciente, $turno) : collect(),
+            'coberturaActual' => $panel === 'cobertura' ? ($vista['respaldoVisita'] ?? $this->consultas->coberturaDelTurno($cita->id_paciente, $turno)) : [],
+            'visitas' => $panel === 'historia' ? $this->consultas->visitas($cita->id_paciente)->appends($consultaPagina)->fragment('panel-clinico') : null,
             'notas' => $notas, 'diagnosticosSeleccionados' => $codigos === [] ? collect() : $this->consultas->describirCie10($codigos),
             'tiposDisponibles' => $tiposDisponibles, 'ordenes' => $ordenes, 'relaciones' => FlujoAmbulatorio::RESULTADOS,
             'catalogos' => CatalogoAmbulatorio::PARA_REGISTRO,
@@ -396,10 +416,8 @@ final class AmbulatorioController
                 'amb_frecuencia_tipo' => ['nullable', Rule::in(['horas', 'personalizada'])],
                 'amb_intervalo_horas' => ['exclude_if:amb_frecuencia_tipo,personalizada', 'nullable', 'integer', 'min:1', 'max:8760'],
                 'amb_frecuencia' => ['exclude_unless:amb_frecuencia_tipo,personalizada', 'nullable', 'string', 'max:200'],
+                'amb_total_tomas' => ['exclude_unless:amb_frecuencia_tipo,personalizada', 'nullable', 'integer', 'min:1', 'max:87600'],
                 'amb_duracion_dias' => ['nullable', 'integer', 'min:1', 'max:3650'],
-                'amb_cantidad' => ['nullable', 'numeric', 'decimal:0,3', 'min:0.001', 'max:999999'],
-                'amb_unidad_cantidad' => ['nullable', Rule::in(array_keys(FlujoAmbulatorio::UNIDADES_RECETA))],
-                'amb_cantidad_letras' => ['nullable', 'string', 'max:180'],
             ];
         }
 
@@ -416,15 +434,13 @@ final class AmbulatorioController
             $contenido['amb_cie10'] = $codigos;
         }
         if ($tipo === 'receta') {
-            foreach ([...FlujoAmbulatorio::CAMPOS_RECETA, 'amb_frecuencia_tipo', 'amb_intervalo_horas', 'amb_frecuencia'] as $campo) {
+            foreach ([...FlujoAmbulatorio::CAMPOS_RECETA, 'amb_frecuencia_tipo', 'amb_intervalo_horas', 'amb_frecuencia', 'amb_total_tomas'] as $campo) {
                 $contenido[$campo] = (string) ($datos[$campo] ?? '');
             }
             $contenido['amb_frecuencia_tipo'] = $datos['amb_frecuencia_tipo'] ?? 'horas';
-            if ($contenido['amb_cantidad'] !== '' && class_exists(\NumberFormatter::class)) {
-                $formateador = new \NumberFormatter('es', \NumberFormatter::SPELLOUT);
-                $contenido['amb_cantidad_letras'] = $formateador->format((float) $contenido['amb_cantidad']) ?: '';
-            }
-            $contenido['amb_cantidad_letras'] = Str::upper($contenido['amb_cantidad_letras']);
+            $contenido['amb_cantidad'] = FlujoAmbulatorio::cantidadReceta($contenido);
+            $contenido['amb_unidad_cantidad'] = $contenido['amb_unidad_dosis'];
+            $contenido['amb_cantidad_letras'] = FlujoAmbulatorio::cantidadRecetaEnLetras($contenido['amb_cantidad']);
             $contenido['amb_via'] = Str::upper($contenido['amb_via']);
             $contenido['amb_frecuencia'] = Str::upper($contenido['amb_frecuencia']);
         }
@@ -433,6 +449,30 @@ final class AmbulatorioController
             $this->empresa->id(), $turno, (int) $request->user()->id, $request->user()->is_admin === true,
             $tipo, $datos['clave'], (int) $datos['revision'], $contenido,
         ) + ['siguiente' => (string) Str::uuid(), 'cantidad_letras' => $contenido['amb_cantidad_letras'] ?? null]);
+    }
+
+    public function imprimirReceta(Request $request, int $turno): Response
+    {
+        $cita = $this->consultas->ficha($turno);
+        abort_if($cita === null, 404);
+        $receta = $this->consultas->recetaDelTurno($cita->id_paciente, $turno);
+        abort_if($receta->isEmpty(), 404, 'Esta atención todavía no tiene medicamentos para imprimir.');
+
+        return response()->view('ambulatorio::receta-impresion', [
+            'cita' => $cita, 'prescripciones' => $receta->groupBy('id_usuario'),
+            'empresa' => $request->user()->empresa()->first(),
+            'notaVisita' => $this->consultas->consultaDelTurno($cita->id_paciente, $turno),
+            'alergias' => $this->consultas->alergias($cita->id_paciente),
+        ])->header('Cache-Control', 'private, no-store')->header('X-Robots-Tag', 'noindex, nofollow');
+    }
+
+    public function retirarReceta(Request $request, int $turno, int $registro): RedirectResponse
+    {
+        $usuario = $request->user();
+        $this->ambulatorio->retirarReceta($this->empresa->id(), $turno, $registro, (int) $usuario->id, $usuario->is_admin === true);
+
+        return redirect()->to(route('ambulatorio.ficha', ['turno' => $turno, 'panel' => 'recetas']).'#panel-clinico')
+            ->with('estado_ok', 'Medicamento eliminado de la receta.');
     }
 
     public function buscarMedicamentos(Request $request): JsonResponse
@@ -460,6 +500,9 @@ final class AmbulatorioController
         $tipo = $request->input('tipo_registro');
         $consulta = $tipo === 'consulta';
         $triaje = $tipo === 'triaje';
+        $cobertura = $tipo === 'cobertura';
+        $respaldo = $tipo === 'respaldo_cobertura';
+        $datosClinicos = $tipo === 'datos_clinicos';
         $vinculable = is_string($tipo) && isset(FlujoAmbulatorio::RESULTADOS[$tipo]);
         $requiereProcedimiento = in_array($tipo, FlujoAmbulatorio::VINCULADOS_A_PROCEDIMIENTO, true);
         $validador = validator($request->all(), [
@@ -471,15 +514,22 @@ final class AmbulatorioController
             'amb_cie10' => ['exclude_unless:tipo_registro,consulta', 'nullable', 'string', 'max:200', 'regex:/^[A-Za-z][0-9]{2}(?:\.?[A-Za-z0-9]{1,4})?(?: *, *[A-Za-z][0-9]{2}(?:\.?[A-Za-z0-9]{1,4})?)*$/D'],
             'amb_signos' => ['exclude_unless:tipo_registro,consulta', 'nullable', 'string', 'max:1500'],
             'amb_plan' => ['exclude_unless:tipo_registro,consulta', 'required', 'string', 'max:10000'],
-            'amb_titulo' => [Rule::excludeIf($consulta || $triaje), 'required', 'string', 'max:180'],
-            'amb_detalle' => [Rule::excludeIf($consulta), Rule::requiredIf(! $triaje), 'nullable', 'string', 'max:16000'],
+            'amb_titulo' => [Rule::excludeIf($consulta || $triaje || $cobertura || $respaldo || $datosClinicos), 'required', 'string', 'max:180'],
+            'amb_detalle' => [Rule::excludeIf($consulta || $datosClinicos), Rule::requiredIf(! ($triaje || $cobertura || $respaldo)), 'nullable', 'string', 'max:16000'],
+            'amb_tipo_respaldo' => ['exclude_unless:tipo_registro,respaldo_cobertura', 'required', Rule::in(array_keys(FlujoAmbulatorio::DOCUMENTOS_COBERTURA))],
+            'amb_revision_cobertura' => ['exclude_unless:tipo_registro,cobertura', 'required', 'integer', 'min:0'],
+            'amb_revision_datos_clinicos' => ['exclude_unless:tipo_registro,datos_clinicos', 'required', 'integer', 'min:0'],
+            'amb_sexo_registrado' => ['exclude_unless:tipo_registro,datos_clinicos', 'nullable', Rule::in(array_keys(FlujoAmbulatorio::SEXOS_REGISTRADOS))],
+            'amb_grupo_sanguineo' => ['exclude_unless:tipo_registro,datos_clinicos', 'nullable', Rule::in(FlujoAmbulatorio::GRUPOS_SANGUINEOS)],
+            'amb_fuente_sangre' => [Rule::excludeIf(! $datosClinicos || ! $request->filled('amb_grupo_sanguineo')), 'required', Rule::in(array_keys(FlujoAmbulatorio::FUENTES_SANGRE))],
             'subtipo_procedimiento' => ['exclude_unless:tipo_registro,procedimiento', 'nullable', Rule::in(array_keys(FlujoAmbulatorio::SUBTIPOS_PROCEDIMIENTO))],
             'id_orden' => [Rule::excludeIf(! $vinculable), Rule::requiredIf($vinculable && $tipo !== 'procedimiento'), 'nullable', 'integer', 'min:1'],
             'id_procedimiento' => [$requiereProcedimiento ? 'required' : 'exclude', 'integer', 'min:1'],
             'archivo_clinico' => [Rule::prohibitedIf(! in_array($tipo, FlujoAmbulatorio::ADJUNTOS, true)),
-                $tipo === 'imagen_clinica' ? 'required' : 'nullable', 'file',
+                $tipo === 'imagen_clinica' || $respaldo ? 'required' : 'nullable', 'file',
                 $tipo === 'imagen_clinica' ? 'mimetypes:image/jpeg,image/png' : 'mimetypes:application/pdf,image/jpeg,image/png', 'max:1536'],
-        ] + array_fill_keys(array_keys(FlujoAmbulatorio::MEDICIONES_TRIAJE), ['exclude_unless:tipo_registro,triaje', 'nullable', 'numeric', 'gt:0']));
+        ] + array_fill_keys(array_keys(FlujoAmbulatorio::MEDICIONES_TRIAJE), ['exclude_unless:tipo_registro,triaje', 'nullable', 'numeric', 'gt:0'])
+            + array_fill_keys(array_keys(FlujoAmbulatorio::CAMPOS_COBERTURA), ['exclude_unless:tipo_registro,cobertura', 'nullable', 'string', 'max:120']));
         $datos = $validador->validate();
         if ($triaje && ! collect($datos)->only([...array_keys(FlujoAmbulatorio::MEDICIONES_TRIAJE), 'amb_detalle'])->contains(fn (mixed $valor): bool => filled($valor))) {
             throw ValidationException::withMessages(['amb_detalle' => 'Registra al menos una medición o una observación.']);
@@ -487,10 +537,20 @@ final class AmbulatorioController
         if ($triaje && ($datos['amb_saturacion'] ?? 0) > 100) {
             throw ValidationException::withMessages(['amb_saturacion' => 'La saturación debe expresarse como un porcentaje de hasta 100.']);
         }
+        if ($cobertura && ! collect($datos)->only([...array_keys(FlujoAmbulatorio::CAMPOS_COBERTURA), 'amb_detalle'])->contains(fn (mixed $valor): bool => filled($valor))) {
+            throw ValidationException::withMessages(['amb_detalle' => 'Registra al menos una referencia o una observación de cobertura.']);
+        }
+        if ($datosClinicos && (int) $datos['amb_revision_datos_clinicos'] === 0 && ! filled($datos['amb_sexo_registrado'] ?? null) && ! filled($datos['amb_grupo_sanguineo'] ?? null)) {
+            throw ValidationException::withMessages(['amb_sexo_registrado' => 'Registra el sexo o el grupo sanguíneo disponible.']);
+        }
         $archivo = $datos['archivo_clinico'] ?? null;
         $adjunto = $archivo === null ? null : ['mime' => $archivo->getMimeType(), 'bytes' => $archivo->get()];
+        $contenido = $validador->safe()->except(['clave', 'tipo_registro', 'id_orden', 'archivo_clinico', 'id_procedimiento']);
+        if ($respaldo) {
+            $contenido['amb_titulo'] = FlujoAmbulatorio::DOCUMENTOS_COBERTURA[$datos['amb_tipo_respaldo']];
+        }
         $this->ambulatorio->registrar($this->empresa->id(), $turno, (int) $request->user()->id, $request->user()->is_admin === true, $datos['tipo_registro'],
-            $validador->safe()->except(['clave', 'tipo_registro', 'id_orden', 'archivo_clinico', 'id_procedimiento']),
+            $contenido,
             isset($datos['id_orden']) ? (int) $datos['id_orden'] : null, $datos['clave'], $adjunto,
             isset($datos['id_procedimiento']) ? (int) $datos['id_procedimiento'] : null);
 

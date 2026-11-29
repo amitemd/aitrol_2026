@@ -26,6 +26,9 @@
                 <strong>Aitrol</strong>
             </a>
             <div class="amb-account">
+                @if(Route::has('hospitalizacion.index') && auth()->user()->can('permiso', ['hospitalizacion.index', 'leer']))
+                    <a class="amb-exit amb-inline-action" href="{{ route('hospitalizacion.index') }}">@include('ambulatorio::icono', ['icono' => 'clipboard2-pulse']) Hospitalización</a>
+                @endif
                 <a class="amb-exit amb-inline-action" href="{{ route('dashboard') }}">@include('ambulatorio::icono', ['icono' => 'arrow-left']) Administración</a>
                 <span class="amb-user">{{ auth()->user()->name }}</span>
             </div>

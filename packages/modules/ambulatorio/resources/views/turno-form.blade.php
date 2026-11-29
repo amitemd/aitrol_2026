@@ -24,7 +24,7 @@
         </label>
         <span id="amb-editar-persona-ayuda" class="amb-editar-persona-ayuda" hidden>Los cambios se guardan en Personas junto con el turno.</span>
         <details class="amb-turno-filiacion">
-            <summary>@include('ambulatorio::icono', ['icono' => 'contact']) Más datos del domicilio</summary>
+            <summary><span>@include('ambulatorio::icono', ['icono' => 'contact']) Más datos del domicilio</span><span class="amb-plus" aria-hidden="true"></span></summary>
             <div class="amb-turno-filiacion-grid">
                 <label data-persona-ciudad hidden>Ciudad<input readonly data-persona="ciudad"></label>
                 <label>Urbanización<input name="amb_urbanizacion" maxlength="100" autocomplete="off" data-persona="urbanizacion"></label>

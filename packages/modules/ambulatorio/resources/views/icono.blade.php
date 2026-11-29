@@ -47,6 +47,9 @@
         @case('plus')
             <path d="M12 5v14M5 12h14"/>
             @break
+        @case('trash')
+            <path d="M4 7h16M10 11v6m4-6v6M9 7V4h6v3m3 0-1 13H7L6 7"/>
+            @break
         @case('play')
             <path d="m8 5 12 7-12 7V5Z"/>
             @break

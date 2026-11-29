@@ -1,5 +1,7 @@
 <?php
 
+use Aitrol\Hospitalizacion\Domain\FlujoHospitalario;
+
 $accesosComerciales = [];
 foreach (require __DIR__.'/comercial.php' as $modulo => $datos) {
     $accesosComerciales[$modulo] = $datos['titulo'].' · todo el módulo';
@@ -13,6 +15,14 @@ foreach ((require __DIR__.'/activos-fijos.php')['secciones'] as $seccion => [$ti
 }
 
 return [
+    'hospitalizacion.index' => 'Hospitalización · Entrada al área',
+    'hospitalizacion.recepcion' => 'Hospitalización · Recepción y traslados',
+    'hospitalizacion.camas' => 'Hospitalización · Configuración y estado de camas',
+    'hospitalizacion.ficha' => 'Hospitalización · Ficha de estancia',
+    ...array_combine(
+        array_map(FlujoHospitalario::permiso(...), array_keys(FlujoHospitalario::AREAS)),
+        array_map(fn (array $area): string => 'Hospitalización · '.$area[0], FlujoHospitalario::AREAS),
+    ),
     'configuracion.catalogos-ambulatorio.index' => 'Configuración · Catálogos de Ambulatorio',
     'ambulatorio.index' => 'Ambulatorio · Agenda y admisión',
     'ambulatorio.ficha' => 'Ambulatorio · Historia clínica',
