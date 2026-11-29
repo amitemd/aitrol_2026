@@ -91,11 +91,60 @@ final class ConsultasAmbulatorias
         return $this->historico($paciente)->selectRaw('r.tipo, count(*) as total')->groupBy('r.tipo')->pluck('total', 'tipo');
     }
 
+    public function contextoFicha(int $turno): ?stdClass
+    {
+        return $this->turnos()->where('t.id', $turno)
+            ->first(['t.id', 't.id_paciente', 't.id_profesional', 't.estado', 't.tipo']);
+    }
+
     public function alergias(int $paciente): ?array
     {
         $alergias = $this->historico($paciente)->where('r.tipo', 'alergias')->orderByDesc('r.id')->value('r.contenido');
 
         return $alergias === null ? null : Crypt::decrypt($alergias);
+    }
+
+    public function antecedentes(int $paciente, ?string $categoria = null): Collection
+    {
+        $ultimos = $this->historico($paciente)->whereNotNull('r.categoria_antecedente')
+            ->when($categoria !== null, fn (Builder $query) => $query->where('r.categoria_antecedente', $categoria))
+            ->groupBy('r.categoria_antecedente')->selectRaw('max(r.id)');
+
+        return DB::table('amb_registros')->whereIn('id', $ultimos)
+            ->get(['id', 'categoria_antecedente', 'contenido'])->keyBy('categoria_antecedente')
+            ->map(fn (stdClass $fila): array => ['revision' => (int) $fila->id, 'contenido' => Crypt::decrypt($fila->contenido)]);
+    }
+
+    public function ultimoTriaje(int $paciente): ?stdClass
+    {
+        $registro = $this->historico($paciente)->where('r.tipo', 'triaje')
+            ->join('users as autor', 'autor.id', '=', 'r.id_usuario')
+            ->orderByDesc('r.id')->first(['r.contenido', 'r.id_turno', 'r.created_at', 'autor.name as autor']);
+        if ($registro !== null) {
+            $registro->contenido = Crypt::decrypt($registro->contenido);
+        }
+
+        return $registro;
+    }
+
+    public function buscarCie10(array $palabras, string $codigo, int $pagina): Paginator
+    {
+        return DB::table('amb_cie10')->where(function (Builder $query) use ($palabras, $codigo): void {
+            if (preg_match('/^[A-Z][0-9]{1,2}(?:\.[A-Z0-9]{0,2})?$/D', $codigo)) {
+                $query->where('codigo', 'like', $codigo.'%');
+            }
+            $query->orWhere(function (Builder $texto) use ($palabras): void {
+                foreach ($palabras as $palabra) {
+                    $texto->where('busqueda', 'like', '%'.$palabra.'%');
+                }
+            });
+        })->orderByRaw('CASE WHEN codigo = ? THEN 0 ELSE 1 END', [$codigo])
+            ->orderBy('codigo')->simplePaginate(25, ['codigo', 'descripcion'], 'page', $pagina);
+    }
+
+    public function describirCie10(array $codigos): Collection
+    {
+        return DB::table('amb_cie10')->whereIn('codigo', $codigos)->pluck('descripcion', 'codigo');
     }
 
     public function registros(int $paciente, array $tipos): Paginator
@@ -182,7 +231,7 @@ final class ConsultasAmbulatorias
     private function historico(int $paciente): Builder
     {
         return $this->turnos()->where('t.id_paciente', $paciente)
-            ->join('amb_registros as r', 'r.id_turno', '=', 't.id');
+            ->join('amb_registros as r', 'r.id_turno', '=', 't.id')->where('r.incompleto', false);
     }
 
     public function esClinico(User $usuario): bool

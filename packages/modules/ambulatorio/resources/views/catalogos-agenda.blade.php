@@ -5,7 +5,7 @@
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
             <h1 class="h4 mb-0">Catálogos de Ambulatorio</h1>
             @can('permiso', ['ambulatorio.index', 'leer'])
-                <a class="btn btn-sm btn-outline-secondary" href="{{ route('ambulatorio.index') }}">Ir a la agenda</a>
+                <a class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-2" href="{{ route('ambulatorio.index') }}"><i class="bi bi-calendar3" aria-hidden="true"></i> Ir a la agenda</a>
             @endcan
         </div>
         <nav class="nav nav-pills gap-1 mb-3" aria-label="Catálogos de Ambulatorio">
@@ -38,7 +38,7 @@
                                 </select>
                             </div>
                         @endif
-                        <div class="col-md-auto"><button class="btn btn-primary">Crear</button></div>
+                        <div class="col-md-auto"><button class="btn btn-primary d-inline-flex align-items-center gap-2" type="submit"><i class="bi bi-plus-lg" aria-hidden="true"></i> Crear</button></div>
                     </form>
                 </div>
             </section>

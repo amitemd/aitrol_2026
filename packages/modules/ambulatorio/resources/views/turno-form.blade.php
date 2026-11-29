@@ -7,7 +7,7 @@
     </select></label>
     <div class="amb-turno-identificacion">
         <label>Identificación<input required name="amb_documento" maxlength="30" autocomplete="off"></label>
-        <button type="button" class="amb-btn amb-small" aria-label="Buscar en Personas" data-buscar-persona>Buscar</button>
+        <button type="button" class="amb-btn amb-small" aria-label="Buscar en Personas" data-buscar-persona>@include('ambulatorio::icono', ['icono' => 'search']) Buscar</button>
     </div>
     <label>Nombres<input name="amb_nombre" maxlength="255" autocomplete="off" data-persona="nombre"></label>
     <label>Apellidos<input name="amb_apellido" maxlength="100" autocomplete="off" data-persona="apellido"></label>
@@ -24,7 +24,7 @@
         </label>
         <span id="amb-editar-persona-ayuda" class="amb-editar-persona-ayuda" hidden>Los cambios se guardan en Personas junto con el turno.</span>
         <details class="amb-turno-filiacion">
-            <summary>Más datos del domicilio</summary>
+            <summary>@include('ambulatorio::icono', ['icono' => 'contact']) Más datos del domicilio</summary>
             <div class="amb-turno-filiacion-grid">
                 <label data-persona-ciudad hidden>Ciudad<input readonly data-persona="ciudad"></label>
                 <label>Urbanización<input name="amb_urbanizacion" maxlength="100" autocomplete="off" data-persona="urbanizacion"></label>
@@ -48,6 +48,6 @@
     @include('ambulatorio::catalogo-select', ['campo' => 'especialidad', 'etiqueta' => 'Especialidad', 'seleccion' => old('especialidad'), 'crear' => true])
     @include('ambulatorio::catalogo-select', ['campo' => 'seguro', 'etiqueta' => 'Seguro o convenio', 'seleccion' => old('seguro'), 'crear' => true])
     <label class="amb-checkbox"><input name="cortesia" type="checkbox" value="1" @checked(old('cortesia'))> Cortesía</label>
-    <button class="amb-btn amb-primary" type="submit">Guardar turno</button>
+    <button class="amb-btn amb-primary" type="submit">@include('ambulatorio::icono', ['icono' => 'save']) Guardar turno</button>
     <p class="amb-inline-status amb-turno-estado" role="alert" data-form-error hidden></p>
 </form>

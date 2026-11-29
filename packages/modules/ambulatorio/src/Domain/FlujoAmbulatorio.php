@@ -35,6 +35,7 @@ final class FlujoAmbulatorio
     ];
 
     public const TARJETAS = [
+        'triaje' => ['Triaje', 'activity', ['triaje']],
         'consulta' => ['Consultas y evoluciones', 'clipboard2-pulse', ['consulta', 'evolucion']],
         'recetas' => ['Recetas', 'capsule', ['receta']],
         'ordenes' => ['Órdenes e interconsultas', 'clipboard2-plus', ['orden_lab', 'orden_imagen', 'orden_proc', 'interconsulta']],
@@ -50,6 +51,7 @@ final class FlujoAmbulatorio
     ];
 
     public const REGISTROS = [
+        'triaje' => 'Toma de triaje',
         'consulta' => 'Nota de consulta',
         'evolucion' => 'Evolución',
         'receta' => 'Receta',
@@ -83,10 +85,28 @@ final class FlujoAmbulatorio
 
     public const VINCULADOS_A_PROCEDIMIENTO = ['evolucion_proc', 'orden_biopsia', 'imagen_clinica', 'estudio'];
 
+    public const NOTAS_AUTOGUARDADAS = [
+        'consulta' => ['amb_motivo' => 4000, 'amb_examen' => 10000, 'amb_signos' => 1500, 'amb_diagnostico' => 4000, 'amb_plan' => 10000],
+        'evolucion' => ['amb_titulo' => 180, 'amb_detalle' => 16000],
+    ];
+
+    public const MEDICIONES_TRIAJE = [
+        'amb_presion_sistolica' => ['Presión sistólica', 'mmHg'],
+        'amb_presion_diastolica' => ['Presión diastólica', 'mmHg'],
+        'amb_frecuencia_cardiaca' => ['Frecuencia cardíaca', 'lpm'],
+        'amb_frecuencia_respiratoria' => ['Frecuencia respiratoria', 'rpm'],
+        'amb_saturacion' => ['Saturación de oxígeno', '%'],
+        'amb_temperatura' => ['Temperatura', '°C'],
+        'amb_peso' => ['Peso', 'kg'],
+        'amb_talla' => ['Talla', 'cm'],
+    ];
+
     private const POSTERIORES = ['resultado_lab', 'resultado_imagen', 'procedimiento', 'biopsia', 'resultado_externo', 'evolucion', 'evolucion_proc', 'imagen_clinica', 'estudio'];
 
     public static function permiteRegistro(string $estado, string $tipo): bool
     {
-        return $estado === 'atencion' || ($estado === 'atendido' && in_array($tipo, self::POSTERIORES, true));
+        return $estado === 'atencion'
+            || ($estado === 'espera' && $tipo === 'triaje')
+            || ($estado === 'atendido' && in_array($tipo, self::POSTERIORES, true));
     }
 }

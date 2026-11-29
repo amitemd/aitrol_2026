@@ -131,7 +131,34 @@ final class RepositorioAmbulatorioSql implements RepositorioAmbulatorio
 
     public function tieneRegistro(int $turno, string $tipo): bool
     {
-        return $this->registros($turno)->where('tipo', $tipo)->exists();
+        return $this->registros($turno)->where('tipo', $tipo)->where('incompleto', false)->exists();
+    }
+
+    public function ultimaNota(int $turno, int $actor, string $tipo): ?array
+    {
+        $nota = $this->registros($turno)->where('id_usuario', $actor)->where('tipo', $tipo)
+            ->whereNotNull('revision_nota')->orderByDesc('id')->first();
+
+        return $nota === null ? null : [
+            'clave' => $nota->clave,
+            'revision' => (int) $nota->revision_nota,
+            'contenido' => Crypt::decrypt($nota->contenido),
+            'incompleto' => (bool) $nota->incompleto,
+        ];
+    }
+
+    public function guardarNota(int $turno, int $actor, string $tipo, string $clave, int $revision, array $contenido, bool $incompleto): void
+    {
+        $datos = ['contenido' => Crypt::encrypt($contenido), 'revision_nota' => $revision, 'incompleto' => $incompleto];
+        if ($revision === 1) {
+            DB::table('amb_registros')->insert($datos + [
+                'id_turno' => $turno, 'id_usuario' => $actor, 'tipo' => $tipo, 'clave' => $clave, 'created_at' => now(),
+            ]);
+
+            return;
+        }
+
+        $this->registros($turno)->where('id_usuario', $actor)->where('tipo', $tipo)->where('clave', $clave)->update($datos);
     }
 
     public function registroPrevio(int $turno, int $actor, string $clave): ?array
@@ -160,11 +187,18 @@ final class RepositorioAmbulatorioSql implements RepositorioAmbulatorio
         return $this->registros($turno)->where('id', $registro)->where('tipo', $tipo)->exists();
     }
 
-    public function crearRegistro(int $turno, int $actor, string $tipo, array $contenido, ?int $orden, string $clave, ?array $adjunto, ?int $procedimiento): void
+    public function revisionAntecedente(int $empresa, int $paciente, string $categoria): int
+    {
+        return (int) DB::table('amb_turnos as t')->join('amb_registros as r', 'r.id_turno', '=', 't.id')
+            ->where('t.id_empresa', $empresa)->where('t.id_paciente', $paciente)
+            ->where('r.categoria_antecedente', $categoria)->max('r.id');
+    }
+
+    public function crearRegistro(int $turno, int $actor, string $tipo, array $contenido, ?int $orden, string $clave, ?array $adjunto, ?int $procedimiento, ?string $categoria = null): void
     {
         $registro = DB::table('amb_registros')->insertGetId([
             'id_turno' => $turno, 'id_usuario' => $actor, 'tipo' => $tipo, 'id_orden' => $orden,
-            'id_procedimiento' => $procedimiento,
+            'id_procedimiento' => $procedimiento, 'categoria_antecedente' => $categoria,
             'clave' => $clave, 'contenido' => Crypt::encrypt($contenido), 'created_at' => now(),
         ]);
         if ($adjunto !== null) {

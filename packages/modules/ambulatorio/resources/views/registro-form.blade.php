@@ -1,5 +1,12 @@
+@if(array_key_exists($tipoRegistro, $notas))
+    @include('ambulatorio::nota-clinica-form', ['nota' => $notas[$tipoRegistro]])
+@else
 <details class="amb-create">
-    <summary><span aria-hidden="true">＋</span> {{ $nombresRegistro[$tipoRegistro] }}</summary>
+    <summary>@include('ambulatorio::icono', ['icono' => $tipoRegistro === 'receta' ? 'capsule' : 'clipboard2-plus']) {{ match($tipoRegistro) {
+        'receta' => 'Nueva receta',
+        'triaje' => 'Registrar triaje',
+        default => 'Agregar '.mb_strtolower($nombresRegistro[$tipoRegistro]),
+    } }}</summary>
     <form method="post" action="{{ route('ambulatorio.registros.store', $cita->id) }}" class="amb-form" enctype="multipart/form-data" data-preserve>
         @csrf
         <input type="hidden" name="tipo_registro" value="{{ $tipoRegistro }}">
@@ -12,6 +19,16 @@
             <label>Diagnóstico<textarea name="amb_diagnostico" rows="2" maxlength="4000" required></textarea></label>
             <label>Códigos CIE-10 separados por coma<input name="amb_cie10" maxlength="200"></label>
             <label>Plan y seguimiento<textarea name="amb_plan" rows="3" maxlength="10000" required></textarea></label>
+        @elseif($tipoRegistro === 'triaje')
+            <div class="amb-triaje-form">
+                @foreach($medicionesTriaje as $campo => [$etiqueta, $unidad])
+                    <label>{{ $etiqueta }} ({{ $unidad }})
+                        <input type="number" name="{{ $campo }}" inputmode="decimal" min="0.01" step="any"
+                            @if($campo === 'amb_saturacion') max="100" @endif>
+                    </label>
+                @endforeach
+            </div>
+            <label>Observaciones<textarea name="amb_detalle" rows="3" maxlength="16000"></textarea></label>
         @else
             @if(in_array($tipoRegistro, $tiposConProcedimiento, true))
                 @if($procedimientos->isEmpty())
@@ -30,8 +47,11 @@
                     <label>Buscar en {{ mb_strtolower(\Aitrol\Ambulatorio\Domain\CatalogoAmbulatorio::TIPOS[$catalogos[$tipoRegistro]][0]) }}
                         <input type="search" maxlength="100" autocomplete="off" data-catalogo-busqueda>
                     </label>
-                    <button class="amb-btn amb-small" type="button" data-catalogo-consultar>Buscar</button>
+                    <button class="amb-btn amb-small" type="button" data-catalogo-consultar>@include('ambulatorio::icono', ['icono' => 'search']) Buscar</button>
                     <div role="status" data-catalogo-resultados></div>
+                    <template data-catalogo-opcion>
+                        <button class="amb-btn amb-small" type="button">@include('ambulatorio::icono', ['icono' => 'plus']) <span></span></button>
+                    </template>
                 </div>
             @endif
             @if(isset($relaciones[$tipoRegistro]))
@@ -62,7 +82,8 @@
             @endunless
         @endif
         @unless((isset($disponibles) && $disponibles->isEmpty() && $tipoRegistro !== 'procedimiento') || (in_array($tipoRegistro, $tiposConProcedimiento, true) && $procedimientos->isEmpty()))
-            <button class="amb-btn amb-primary">Guardar registro</button>
+            <button class="amb-btn amb-primary" type="submit">@include('ambulatorio::icono', ['icono' => 'save']) {{ match($tipoRegistro) { 'receta' => 'Guardar receta', 'triaje' => 'Guardar triaje', default => 'Guardar registro' } }}</button>
         @endunless
     </form>
 </details>
+@endif

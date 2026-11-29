@@ -3,7 +3,7 @@
 @section('content')
     <div class="amb-hero">
         <h1>{{ $titulo }}</h1>
-        <a class="amb-btn amb-primary" href="{{ route('ambulatorio.index') }}">Volver a la agenda</a>
+        <a class="amb-btn amb-primary" href="{{ route('ambulatorio.index') }}">@include('ambulatorio::icono', ['icono' => 'arrow-left']) Volver a la agenda</a>
     </div>
     @can('permiso', ['ambulatorio.ficha', 'escribir'])
         <details class="amb-panel amb-new">

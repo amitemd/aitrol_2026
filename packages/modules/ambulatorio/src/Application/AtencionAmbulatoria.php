@@ -2,6 +2,7 @@
 
 namespace Aitrol\Ambulatorio\Application;
 
+use Aitrol\Ambulatorio\Domain\AntecedentesClinicos;
 use Aitrol\Ambulatorio\Domain\FlujoAmbulatorio;
 use Aitrol\Ambulatorio\Domain\ReglaAmbulatoria;
 use Aitrol\Ambulatorio\Domain\RepositorioAmbulatorio;
@@ -125,6 +126,62 @@ final class AtencionAmbulatoria
             }
 
             $this->repositorio->crearRegistro($id, $actor, $tipo, $contenido, $orden, $clave, $adjunto, $procedimiento);
+        });
+    }
+
+    public function ultimaNota(int $turno, int $actor, string $tipo): ?array
+    {
+        return $this->repositorio->ultimaNota($turno, $actor, $tipo);
+    }
+
+    public function guardarAntecedente(int $empresa, int $turno, int $actor, bool $administrador, string $categoria, int $revision, string $clave, array $contenido): void
+    {
+        $this->repositorio->transaccion(function () use ($empresa, $turno, $actor, $administrador, $categoria, $revision, $clave, $contenido): void {
+            $cita = $this->obtenerTurno($empresa, $turno, true);
+            $this->autorizarResponsable($cita, $actor, $administrador);
+            if (! AntecedentesClinicos::editable($cita->estado)) {
+                throw new ReglaAmbulatoria('categoria', 'El turno no permite modificar antecedentes.');
+            }
+            $this->repositorio->bloquearRecursos($empresa, ['antecedente:'.$cita->paciente.':'.$categoria]);
+            $previo = $this->repositorio->registroPrevio($turno, $actor, $clave);
+            if ($previo !== null && $previo['tipo'] === 'antecedentes' && $previo['contenido'] === $contenido) {
+                return;
+            }
+            if ($previo !== null || $this->repositorio->revisionAntecedente($empresa, $cita->paciente, $categoria) !== $revision) {
+                throw new ReglaAmbulatoria('revision', 'El antecedente cambió en otra ventana. Recarga la ficha antes de modificarlo.');
+            }
+
+            $this->repositorio->crearRegistro($turno, $actor, 'antecedentes', $contenido, null, $clave, null, null, $categoria);
+        });
+    }
+
+    /** @return array{revision:int, incompleto:bool} */
+    public function autoguardar(int $empresa, int $id, int $actor, bool $administrador, string $tipo, string $clave, int $revision, array $contenido): array
+    {
+        return $this->repositorio->transaccion(function () use ($empresa, $id, $actor, $administrador, $tipo, $clave, $revision, $contenido): array {
+            $turno = $this->obtenerTurno($empresa, $id, true);
+            $this->autorizarResponsable($turno, $actor, $administrador);
+            if (! isset(FlujoAmbulatorio::NOTAS_AUTOGUARDADAS[$tipo]) || ! $turno->permiteRegistro($tipo)) {
+                throw new ReglaAmbulatoria('tipo_registro', 'El estado del turno no permite editar esta nota.');
+            }
+
+            $anterior = $this->repositorio->ultimaNota($id, $actor, $tipo);
+            $mismaNota = $anterior !== null && $anterior['clave'] === $clave;
+            $camposObligatorios = $tipo === 'consulta' ? ['amb_motivo', 'amb_diagnostico', 'amb_plan'] : ['amb_titulo', 'amb_detalle'];
+            $incompleto = array_any($camposObligatorios, fn (string $campo): bool => ($contenido[$campo] ?? '') === '');
+
+            if ($mismaNota && $anterior['revision'] === $revision + 1 && $anterior['contenido'] === $contenido) {
+                return ['revision' => $anterior['revision'], 'incompleto' => $anterior['incompleto']];
+            }
+            if ($mismaNota ? $anterior['revision'] !== $revision
+                : ($revision !== 0 || ($anterior !== null && ($tipo === 'consulta' || $anterior['incompleto']))
+                    || $this->repositorio->registroPrevio($id, $actor, $clave) !== null)) {
+                throw new ReglaAmbulatoria('revision_nota', 'La nota cambió en otra ventana. Copia el texto pendiente antes de recargar para recuperar la versión guardada.');
+            }
+
+            $this->repositorio->guardarNota($id, $actor, $tipo, $clave, $revision + 1, $contenido, $incompleto);
+
+            return ['revision' => $revision + 1, 'incompleto' => $incompleto];
         });
     }
 

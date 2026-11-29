@@ -30,6 +30,13 @@ interface RepositorioAmbulatorio
 
     public function tieneRegistro(int $turno, string $tipo): bool;
 
+    /** @return array{clave:string, revision:int, contenido:array, incompleto:bool}|null */
+    public function ultimaNota(int $turno, int $actor, string $tipo): ?array;
+
+    public function guardarNota(int $turno, int $actor, string $tipo, string $clave, int $revision, array $contenido, bool $incompleto): void;
+
+    public function revisionAntecedente(int $empresa, int $paciente, string $categoria): int;
+
     /** @return array{tipo:string, orden:?int, procedimiento:?int, contenido:array, adjunto:?string}|null */
     public function registroPrevio(int $turno, int $actor, string $clave): ?array;
 
@@ -38,5 +45,5 @@ interface RepositorioAmbulatorio
     public function pertenece(int $turno, int $registro, string $tipo): bool;
 
     /** @param array{mime:string, bytes:string}|null $adjunto */
-    public function crearRegistro(int $turno, int $actor, string $tipo, array $contenido, ?int $orden, string $clave, ?array $adjunto, ?int $procedimiento): void;
+    public function crearRegistro(int $turno, int $actor, string $tipo, array $contenido, ?int $orden, string $clave, ?array $adjunto, ?int $procedimiento, ?string $categoria = null): void;
 }

@@ -1,5 +1,6 @@
 <?php
 
+use Aitrol\Ambulatorio\Domain\FlujoAmbulatorio;
 use Aitrol\Ambulatorio\Domain\ReglaAmbulatoria;
 use Aitrol\Clientes\Domain\ClienteNoEncontrado;
 use Aitrol\Clientes\Domain\IdentificacionDuplicada;
@@ -53,6 +54,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'amb_telefono', 'amb_celular', 'amb_email', 'amb_direccion', 'amb_urbanizacion', 'amb_etapa',
             'amb_manzana', 'amb_villa', 'amb_referencia',
             'amb_diagnostico', 'amb_plan', 'amb_titulo', 'amb_detalle', 'amb_cie10', 'amb_signos',
+            'amb_seleccion', 'amb_observacion',
+            ...array_keys(FlujoAmbulatorio::MEDICIONES_TRIAJE),
         ]);
         $exceptions->dontFlash(['clave_firma', 'token']);
         $exceptions->map(ClienteNoEncontrado::class, fn (ClienteNoEncontrado $error): NotFoundHttpException => new NotFoundHttpException($error->getMessage(), $error));

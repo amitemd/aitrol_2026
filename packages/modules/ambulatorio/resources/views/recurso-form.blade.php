@@ -17,5 +17,5 @@
         <label>Nombre<input name="nombre" maxlength="160" value="{{ $recurso?->nombre }}" required></label>
         <label>Detalle<textarea name="detalle" maxlength="5000" rows="5" required>{{ $recurso?->detalle }}</textarea></label>
     @endif
-    <button class="amb-btn amb-primary">Guardar</button>
+    <button class="amb-btn amb-primary" type="submit">@include('ambulatorio::icono', ['icono' => 'save']) Guardar</button>
 </form>

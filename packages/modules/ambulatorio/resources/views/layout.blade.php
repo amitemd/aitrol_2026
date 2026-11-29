@@ -23,7 +23,7 @@
                 <strong>Aitrol</strong>
             </a>
             <div class="amb-account">
-                <a class="amb-exit" href="{{ route('dashboard') }}">← Administración</a>
+                <a class="amb-exit amb-inline-action" href="{{ route('dashboard') }}">@include('ambulatorio::icono', ['icono' => 'arrow-left']) Administración</a>
                 <span class="amb-user">{{ auth()->user()->name }}</span>
             </div>
         </header>

@@ -2,10 +2,7 @@
 @section('title', 'Agenda ambulatoria')
 @section('ambulatorio-catalogos')
     <meta name="ambulatorio-catalogos" content="{{ route('ambulatorio.catalogos.opciones') }}">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/select2@4.0.13/dist/css/select2.min.css">
-    <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="https://code.jquery.com/jquery-3.7.1.min.js"
-        integrity="sha256-/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=" crossorigin="anonymous" defer></script>
-    <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="https://cdn.jsdelivr.net/npm/select2@4.0.13/dist/js/select2.min.js" defer></script>
+    @include('ambulatorio::select2-recursos')
 @endsection
 @section('content')
     <section class="amb-agenda-cards" aria-label="Agenda ambulatoria">
@@ -62,7 +59,7 @@
     <div class="amb-stack">
         @unless($laboratorio)
             <section class="amb-panel amb-filter-panel" id="busqueda-paciente">
-                <div class="amb-panel-head"><h2>Historia clínica por paciente</h2><a href="{{ route('ambulatorio.index') }}">Limpiar filtros</a></div>
+                <div class="amb-panel-head"><h2>Historia clínica por paciente</h2><a class="amb-inline-action" href="{{ route('ambulatorio.index') }}">@include('ambulatorio::icono', ['icono' => 'x-circle']) Limpiar filtros</a></div>
                 <form method="post" action="{{ route('ambulatorio.buscar') }}" class="amb-form amb-filters">
                     @csrf
                     <label>Desde<input name="desde" type="date" value="{{ old('desde', $filtros['desde']) }}" required></label>
@@ -75,7 +72,7 @@
                     <label>Identificación<input name="amb_documento" maxlength="30" autocomplete="off" value="{{ $filtros['amb_documento'] ?? '' }}"></label>
                     <label>Nombres<input name="amb_nombre" maxlength="80" autocomplete="off" value="{{ $filtros['amb_nombre'] ?? '' }}"></label>
                     <label>Apellidos<input name="amb_apellido" maxlength="80" autocomplete="off" value="{{ $filtros['amb_apellido'] ?? '' }}"></label>
-                    <button class="amb-btn amb-primary">Buscar</button>
+                    <button class="amb-btn amb-primary" type="submit">@include('ambulatorio::icono', ['icono' => 'search']) Buscar</button>
                 </form>
             </section>
         @endunless
@@ -110,18 +107,18 @@
                                     <td>
                                         <div class="amb-actions">
                                             @can('permiso', ['ambulatorio.ficha', 'leer'])
-                                                    <a class="amb-btn amb-small" href="{{ route('ambulatorio.ficha', ['turno' => $turno->id, 'panel' => $laboratorio ? 'laboratorio' : 'resumen']) }}">{{ $laboratorio ? 'Ver laboratorio' : 'Abrir ficha' }}</a>
+                                                    <a class="amb-btn amb-small" href="{{ route('ambulatorio.ficha', ['turno' => $turno->id, 'panel' => $laboratorio ? 'laboratorio' : 'resumen']) }}">@include('ambulatorio::icono', ['icono' => $laboratorio ? 'droplet' : 'file-earmark-text']) {{ $laboratorio ? 'Ver laboratorio' : 'Abrir ficha' }}</a>
                                                     @unless($laboratorio)
-                                                        <a class="amb-btn amb-small" href="{{ route('ambulatorio.ficha', ['turno' => $turno->id, 'panel' => 'bitacora']) }}">Bitácora</a>
+                                                        <a class="amb-btn amb-small" href="{{ route('ambulatorio.ficha', ['turno' => $turno->id, 'panel' => 'bitacora']) }}">@include('ambulatorio::icono', ['icono' => 'clock']) Bitácora</a>
                                                     @endunless
                                             @endcan
                                             @can('permiso', ['ambulatorio.index', 'actualizar'])
                                                 @if(isset($recepcion[$turno->estado]))
                                                     <details class="amb-row-actions">
-                                                        <summary>Gestionar</summary>
+                                                        <summary>@include('ambulatorio::icono', ['icono' => 'adjust']) Gestionar</summary>
                                                         @if(in_array($turno->estado, ['agendado', 'confirmado'], true))
                                                             <details class="amb-reschedule">
-                                                                <summary>Reprogramar</summary>
+                                                                <summary>@include('ambulatorio::icono', ['icono' => 'calendar']) Reprogramar</summary>
                                                                 <form method="post" action="{{ route('ambulatorio.turnos.reprogramar', $turno->id) }}" class="amb-form">
                                                                     @csrf
                                                                     <input type="hidden" name="revision" value="{{ $turno->revision }}">
@@ -133,14 +130,17 @@
                                                                     <label>Fecha y hora<input name="inicio" type="datetime-local" required value="{{ str_replace(' ', 'T', substr($turno->inicio, 0, 16)) }}"></label>
                                                                     <label>Duración (min)<input name="duracion" type="number" min="5" max="480" required value="{{ (int) \Illuminate\Support\Carbon::parse($turno->inicio)->diffInMinutes(\Illuminate\Support\Carbon::parse($turno->fin)) }}"></label>
                                                                     @include('ambulatorio::catalogo-select', ['campo' => 'consultorio', 'etiqueta' => 'Consultorio o quirófano', 'seleccion' => $turno->consultorio])
-                                                                    <button class="amb-btn amb-small">Confirmar cambio</button>
+                                                                    <button class="amb-btn amb-small" type="submit">@include('ambulatorio::icono', ['icono' => 'check']) Confirmar cambio</button>
                                                                 </form>
                                                             </details>
                                                         @endif
                                                         @foreach($recepcion[$turno->estado] as $estado => $accion)
                                                             <form method="post" action="{{ route('ambulatorio.recepcion.update', $turno->id) }}">
                                                                 @csrf
-                                                                <button class="amb-btn amb-small" name="estado" value="{{ $estado }}" @if($estado !== 'espera') data-confirm="¿{{ $accion }}?" @endif>{{ $accion }}</button>
+                                                                <button class="amb-btn amb-small" name="estado" value="{{ $estado }}" @if($estado !== 'espera') data-confirm="¿{{ $accion }}?" @endif>
+                                                                    @include('ambulatorio::icono', ['icono' => match($estado) { 'espera' => 'login', 'confirmado' => 'check', 'ausente' => 'clock', default => 'x-circle' }])
+                                                                    {{ $accion }}
+                                                                </button>
                                                             </form>
                                                         @endforeach
                                                     </details>

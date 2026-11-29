@@ -10,6 +10,7 @@ Route::prefix('ambulatorio')->name('ambulatorio.')
     ->controller(AmbulatorioController::class)->group(function (): void {
         Route::get('/', 'index')->name('index');
         Route::get('/catalogos/opciones', 'opcionesCatalogos')->name('catalogos.opciones');
+        Route::get('/catalogos/cie10', 'buscarCie10')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir', 'throttle:120,1'])->name('catalogos.cie10');
         Route::get('/sugerencias/{tipo}', 'sugerencias')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir', 'throttle:60,1'])->name('sugerencias');
         Route::post('/buscar', 'buscar')->name('buscar');
         Route::post('/pacientes/identificar', 'identificar')->middleware(['permiso:ambulatorio.index,escribir', 'throttle:30,1'])->name('identificar');
@@ -19,6 +20,9 @@ Route::prefix('ambulatorio')->name('ambulatorio.')
         Route::get('/turnos/{turno}', 'ficha')->whereNumber('turno')->middleware('permiso:ambulatorio.ficha,leer')->name('ficha');
         Route::post('/turnos/{turno}/atencion', 'atencion')->whereNumber('turno')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,actualizar'])->name('atencion.update');
         Route::post('/turnos/{turno}/registros', 'registrar')->whereNumber('turno')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir'])->name('registros.store');
+        Route::post('/turnos/{turno}/notas', 'autoguardarNota')->whereNumber('turno')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir'])->name('notas.autoguardar');
+        Route::get('/turnos/{turno}/antecedentes/{categoria}', 'editarAntecedente')->whereNumber('turno')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir'])->name('antecedentes.editar');
+        Route::post('/turnos/{turno}/antecedentes/{categoria}', 'guardarAntecedente')->whereNumber('turno')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir'])->name('antecedentes.guardar');
         Route::get('/turnos/{turno}/adjuntos/{registro}', 'adjunto')->whereNumber(['turno', 'registro'])->middleware('permiso:ambulatorio.ficha,leer')->name('adjunto');
     });
 

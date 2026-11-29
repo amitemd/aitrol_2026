@@ -1,0 +1,46 @@
+@php
+    $consulta = $tipoRegistro === 'consulta';
+    $texto = $nota['contenido'] ?? [];
+    $etiquetas = $consulta ? [
+        'amb_motivo' => ['Motivo', 2], 'amb_examen' => ['Examen y hallazgos', 3], 'amb_signos' => ['Signos vitales', 2],
+        'amb_diagnostico' => ['Diagnóstico', 2], 'amb_plan' => ['Plan y seguimiento', 3],
+    ] : ['amb_titulo' => ['Motivo del seguimiento', 1], 'amb_detalle' => ['Evolución clínica', 5]];
+@endphp
+<details class="amb-create" @if($nota) open @endif>
+    <summary>@include('ambulatorio::icono', ['icono' => $consulta ? 'clipboard2-pulse' : 'activity']) {{ $consulta ? 'Nota de consulta' : 'Evolución clínica' }}</summary>
+    <form method="post" action="{{ route('ambulatorio.notas.autoguardar', $cita->id) }}" class="amb-form amb-nota-form"
+        data-autoguardar data-siguiente="{{ \Illuminate\Support\Str::uuid() }}">
+        @csrf
+        <input type="hidden" name="tipo_registro" value="{{ $tipoRegistro }}">
+        <input type="hidden" name="clave" value="{{ $nota['clave'] ?? \Illuminate\Support\Str::uuid() }}">
+        <input type="hidden" name="revision" value="{{ $nota['revision'] ?? 0 }}">
+        @foreach($etiquetas as $campo => [$etiqueta, $filas])
+            @if($campo === 'amb_plan')
+                <div class="amb-cie10">
+                    <label for="amb-diagnosticos">Diagnósticos CIE-10</label>
+                    <select id="amb-diagnosticos" name="amb_cie10[]" multiple data-cie10="{{ route('ambulatorio.catalogos.cie10') }}">
+                        @foreach($texto['amb_cie10'] ?? [] as $codigo)
+                            <option value="{{ $codigo }}" selected>{{ $codigo }} · {{ $diagnosticosSeleccionados[$codigo] ?? '' }}</option>
+                        @endforeach
+                    </select>
+                </div>
+            @endif
+            <label>{{ $etiqueta }}
+                @if($filas === 1)
+                    <input name="{{ $campo }}" value="{{ $texto[$campo] ?? '' }}" data-nota-texto maxlength="{{ \Aitrol\Ambulatorio\Domain\FlujoAmbulatorio::NOTAS_AUTOGUARDADAS[$tipoRegistro][$campo] }}">
+                @else
+                    <textarea name="{{ $campo }}" rows="{{ $filas }}" data-nota-texto maxlength="{{ \Aitrol\Ambulatorio\Domain\FlujoAmbulatorio::NOTAS_AUTOGUARDADAS[$tipoRegistro][$campo] }}"
+                        @if($campo === 'amb_detalle') placeholder="CÓMO CAMBIÓ EL PACIENTE, HALLAZGOS NUEVOS Y AJUSTES AL PLAN" @endif>{{ $texto[$campo] ?? '' }}</textarea>
+                @endif
+            </label>
+        @endforeach
+        <div class="amb-nota-pie">
+            <span role="status" data-nota-estado>{{ $nota ? ($nota['incompleto'] ? 'Borrador guardado' : 'Guardado') : 'Autoguardado activo' }}</span>
+            <button class="amb-btn amb-small" type="button" data-nota-reintentar hidden>@include('ambulatorio::icono', ['icono' => 'save']) Reintentar</button>
+            @unless($consulta)
+                <button class="amb-btn amb-small" type="button" data-nota-nueva @if(!$nota || $nota['incompleto']) hidden @endif>@include('ambulatorio::icono', ['icono' => 'plus']) Nueva evolución</button>
+            @endunless
+        </div>
+        <noscript>Activa JavaScript para que la nota se guarde mientras escribes.</noscript>
+    </form>
+</details>

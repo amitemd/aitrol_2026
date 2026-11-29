@@ -136,7 +136,13 @@ if (catalogEndpoint) {
 
     if ($?.fn.select2) {
         for (const select of catalogSelects) {
-            $(select).select2({ width: '100%', placeholder: select.dataset.placeholder, allowClear: true });
+            const selector = $(select).select2({ width: '100%', placeholder: select.dataset.placeholder, allowClear: true });
+            select.labels?.[0]?.addEventListener('click', (event) => {
+                event.preventDefault();
+                if (!select.disabled) {
+                    selector.select2('open');
+                }
+            });
         }
     }
 
@@ -197,80 +203,441 @@ if (catalogEndpoint) {
     window.addEventListener('focus', reloadCatalogs);
 }
 
-for (const picker of document.querySelectorAll('[data-catalogo]')) {
-    const form = picker.closest('form');
-    const input = picker.querySelector('[data-catalogo-busqueda]');
-    const results = picker.querySelector('[data-catalogo-resultados]');
-    let request;
+const notasPendientes = new Map();
 
-    picker.querySelector('[data-catalogo-consultar]').addEventListener('click', async () => {
-        request?.abort();
-        const pending = new AbortController();
-        request = pending;
-        const url = new URL(picker.dataset.catalogo);
-        url.searchParams.set('q', input.value.trim());
-        results.textContent = 'Buscando…';
+window.addEventListener('beforeunload', (event) => {
+    if (notasPendientes.size > 0) {
+        event.preventDefault();
+        event.returnValue = '';
+    }
+});
 
-        try {
-            const response = await fetch(url, { headers: { Accept: 'application/json' }, signal: pending.signal });
-            if (!response.ok) {
-                throw new Error('Consulta fallida');
-            }
-            const entries = await response.json();
-            if (pending.signal.aborted) {
+function prepararNota(form) {
+    const estado = form.querySelector('[data-nota-estado]');
+    const reintentar = form.querySelector('[data-nota-reintentar]');
+    const nueva = form.querySelector('[data-nota-nueva]');
+    const diagnosticos = form.querySelector('[data-cie10]');
+    const textos = form.querySelectorAll('[data-nota-texto]');
+    const $ = window.jQuery;
+    let temporizador;
+    let envio;
+    let paquete;
+    let cambios = 0;
+    let guardados = 0;
+
+    async function guardar() {
+        clearTimeout(temporizador);
+        if (envio) {
+            await envio;
+        } else if (cambios !== guardados) {
+            envio = enviar();
+            await envio;
+            envio = null;
+        }
+        return cambios === guardados;
+    }
+
+    async function enviar() {
+        while (guardados !== cambios) {
+            paquete ??= { cambios, datos: new FormData(form) };
+            estado.textContent = 'Guardando…';
+            reintentar.hidden = true;
+            try {
+                const respuesta = await fetch(form.action, { method: 'POST', headers, body: paquete.datos });
+                if (respuesta.status === 422) {
+                    const error = await respuesta.json();
+                    const anterior = paquete.cambios;
+                    paquete = null;
+                    if (!error.errors.revision_nota && anterior !== cambios) {
+                        continue;
+                    }
+                    estado.textContent = Object.values(error.errors).flat().join(' ');
+                    return;
+                }
+                if (!respuesta.ok || respuesta.redirected) {
+                    throw new Error('Autoguardado no confirmado');
+                }
+                const nota = await respuesta.json();
+                form.elements.revision.value = nota.revision;
+                form.dataset.siguiente = nota.siguiente;
+                guardados = paquete.cambios;
+                paquete = null;
+                if (guardados === cambios) {
+                    notasPendientes.delete(form);
+                    estado.textContent = nota.incompleto ? 'Borrador guardado · completa los campos de la nota' : 'Guardado';
+                    if (nueva) {
+                        nueva.hidden = nota.incompleto;
+                    }
+                }
+            } catch {
+                estado.textContent = 'Cambios pendientes. Revisa la conexión o la sesión.';
+                reintentar.hidden = false;
                 return;
             }
-            results.textContent = entries.length ? '' : 'Sin coincidencias.';
-            for (const entry of entries) {
-                const button = document.createElement('button');
-                button.type = 'button';
-                button.className = 'amb-btn amb-small';
-                button.textContent = entry.nombre;
-                button.addEventListener('click', () => {
-                    if ((form.elements.amb_titulo.value || form.elements.amb_detalle.value)
-                        && !window.confirm('¿Reemplazar el título y el detalle del formulario?')) {
-                        return;
-                    }
-                    form.elements.amb_titulo.value = entry.nombre;
-                    form.elements.amb_detalle.value = entry.detalle;
-                    form.elements.amb_detalle.focus();
-                });
-                results.append(button);
+        }
+    }
+
+    function programar() {
+        cambios++;
+        notasPendientes.set(form, guardar);
+        if (nueva) {
+            nueva.hidden = true;
+        }
+        estado.textContent = 'Cambios pendientes…';
+        clearTimeout(temporizador);
+        temporizador = setTimeout(guardar, 700);
+    }
+
+    for (const campo of textos) {
+        function editar(event) {
+            if (event.isComposing) {
+                return;
             }
-        } catch (error) {
-            if (error.name !== 'AbortError') {
-                results.textContent = 'No se pudo consultar el catálogo.';
+            const { value, selectionStart, selectionEnd, selectionDirection } = campo;
+            const mayusculas = value.toLocaleUpperCase('es');
+            if (mayusculas !== value) {
+                campo.value = mayusculas;
+                campo.setSelectionRange(value.slice(0, selectionStart).toLocaleUpperCase('es').length,
+                    value.slice(0, selectionEnd).toLocaleUpperCase('es').length, selectionDirection);
             }
+            programar();
+        }
+        campo.addEventListener('input', editar);
+        campo.addEventListener('compositionend', editar);
+    }
+    if (diagnosticos && $?.fn.select2) {
+        $(diagnosticos).select2({
+            width: '100%',
+            placeholder: 'Busca por código o enfermedad',
+            minimumInputLength: 2,
+            maximumInputLength: 100,
+            maximumSelectionLength: 20,
+            language: {
+                inputTooShort: () => 'Escribe al menos dos caracteres.',
+                searching: () => 'Buscando…',
+                noResults: () => 'Sin coincidencias.',
+                errorLoading: () => 'No se pudo consultar CIE-10.',
+                maximumSelected: () => 'Puedes seleccionar hasta 20 diagnósticos.',
+                removeAllItems: () => 'Quitar todos',
+            },
+            ajax: {
+                url: diagnosticos.dataset.cie10,
+                dataType: 'json',
+                delay: 250,
+                data: (params) => ({ q: (params.term ?? '').trim(), page: params.page ?? 1 }),
+            },
+        }).on('change', programar);
+    } else if (diagnosticos) {
+        diagnosticos.addEventListener('change', programar);
+        estado.textContent = 'El buscador CIE-10 no está disponible. La nota se puede seguir editando.';
+    }
+    nueva?.addEventListener('click', () => {
+        actualizarHistorialNotas(form.closest('.amb-records'));
+        form.elements.clave.value = form.dataset.siguiente;
+        form.elements.revision.value = '0';
+        for (const campo of textos) {
+            campo.value = '';
+        }
+        nueva.hidden = true;
+        estado.textContent = 'Nueva evolución · autoguardado activo';
+        textos[0].focus();
+    });
+    reintentar.addEventListener('click', guardar);
+    form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        guardar();
+    });
+}
+
+const consultasHistorialNotas = new WeakMap();
+
+async function actualizarHistorialNotas(panel) {
+    const historial = panel?.querySelector('[data-historial-notas]');
+    if (!historial) {
+        return;
+    }
+    consultasHistorialNotas.get(panel)?.abort();
+    const solicitud = new AbortController();
+    consultasHistorialNotas.set(panel, solicitud);
+    try {
+        const respuesta = await fetch(historial.dataset.historialNotas, { headers, cache: 'no-store', signal: solicitud.signal });
+        if (respuesta.ok && !respuesta.redirected) {
+            const { panel: contenido } = await respuesta.json();
+            const fragmento = document.createElement('template');
+            fragmento.innerHTML = contenido;
+            const lista = fragmento.content.querySelector('[data-historial-notas]');
+            if (lista && !solicitud.signal.aborted) {
+                historial.replaceWith(lista);
+            }
+        }
+    } catch {
+        // El autoguardado ya se confirmó. La lista se actualizará al recargar la ficha.
+    }
+}
+
+document.addEventListener('submit', async (event) => {
+    const form = event.target;
+    if (event.defaultPrevented || event.submitter?.value !== 'atendido' || notasPendientes.size === 0) {
+        return;
+    }
+    event.preventDefault();
+    if ((await Promise.all([...notasPendientes.values()].map((guardar) => guardar()))).every(Boolean)) {
+        form.requestSubmit(event.submitter);
+    }
+});
+
+function prepararControlesClinicos(root) {
+    for (const form of root.querySelectorAll('[data-autoguardar]')) {
+        prepararNota(form);
+    }
+    for (const picker of root.querySelectorAll('[data-catalogo]')) {
+        const form = picker.closest('form');
+        const input = picker.querySelector('[data-catalogo-busqueda]');
+        const results = picker.querySelector('[data-catalogo-resultados]');
+        const optionButton = picker.querySelector('[data-catalogo-opcion]').content.firstElementChild;
+        let request;
+        picker.querySelector('[data-catalogo-consultar]').addEventListener('click', async () => {
+            request?.abort();
+            const pending = new AbortController();
+            request = pending;
+            const url = new URL(picker.dataset.catalogo);
+            url.searchParams.set('q', input.value.trim());
+            results.textContent = 'Buscando…';
+            try {
+                const response = await fetch(url, { headers: { Accept: 'application/json' }, signal: pending.signal });
+                if (!response.ok) {
+                    throw new Error('Consulta fallida');
+                }
+                const entries = await response.json();
+                if (pending.signal.aborted) {
+                    return;
+                }
+                results.textContent = entries.length ? '' : 'Sin coincidencias.';
+                for (const entry of entries) {
+                    const button = optionButton.cloneNode(true);
+                    button.querySelector('span').textContent = entry.nombre;
+                    button.addEventListener('click', () => {
+                        if ((form.elements.amb_titulo.value || form.elements.amb_detalle.value)
+                            && !window.confirm('¿Reemplazar el título y el detalle del formulario?')) {
+                            return;
+                        }
+                        form.elements.amb_titulo.value = entry.nombre;
+                        form.elements.amb_detalle.value = entry.detalle;
+                        form.elements.amb_detalle.focus();
+                    });
+                    results.append(button);
+                }
+            } catch (error) {
+                if (error.name !== 'AbortError') {
+                    results.textContent = 'No se pudo consultar el catálogo.';
+                }
+            }
+        });
+    }
+    for (const form of root.querySelectorAll('[data-preserve]')) {
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const errorBox = form.querySelector('[data-form-error]');
+            const button = form.querySelector('button[type="submit"], button:not([type])');
+            if (button.disabled) {
+                return;
+            }
+            errorBox.hidden = true;
+            button.disabled = true;
+            try {
+                const response = await fetch(form.action, { method: 'POST', headers, body: new FormData(form) });
+                if (response.ok && !response.redirected) {
+                    const { destino } = await response.json();
+                    window.location.assign(destino);
+                    return;
+                }
+                const validation = response.status === 422 ? await response.json() : null;
+                errorBox.textContent = validation
+                    ? Object.values(validation.errors).flat().join(' ')
+                    : 'El registro sigue en el formulario. Revisa tu sesión e inténtalo de nuevo.';
+            } catch {
+                errorBox.textContent = 'No se pudo confirmar el guardado. Inténtalo de nuevo.';
+            } finally {
+                button.disabled = false;
+            }
+            errorBox.hidden = false;
+        });
+    }
+}
+
+prepararControlesClinicos(document);
+
+const editorAntecedentes = document.querySelector('[data-antecedente-modal]');
+if (editorAntecedentes) {
+    const destino = document.querySelector('[data-ficha-antecedentes]');
+    const cargando = document.querySelector('[data-antecedente-cargando]');
+    let apertura;
+
+    destino.addEventListener('click', async (event) => {
+        const boton = event.target.closest('[data-editar-antecedente]');
+        if (!boton) {
+            return;
+        }
+        apertura?.abort();
+        apertura = new AbortController();
+        const { signal } = apertura;
+        editorAntecedentes.replaceChildren(cargando.content.cloneNode(true));
+        editorAntecedentes.showModal();
+        try {
+            const respuesta = await fetch(boton.dataset.editarAntecedente, { headers, signal, cache: 'no-store' });
+            if (!respuesta.ok || respuesta.redirected) {
+                throw new Error('Formulario de antecedentes no disponible');
+            }
+            const { formulario } = await respuesta.json();
+            if (!signal.aborted) {
+                editorAntecedentes.innerHTML = formulario;
+                editorAntecedentes.querySelector('[data-buscar-antecedente], textarea')?.focus();
+            }
+        } catch {
+            if (!signal.aborted) {
+                editorAntecedentes.querySelector('[role="status"]').textContent = 'No se pudo abrir el formulario. Cierra la ventana e inténtalo de nuevo.';
+            }
+        }
+    });
+
+    editorAntecedentes.addEventListener('cancel', (event) => {
+        if (editorAntecedentes.querySelector('[aria-busy="true"]')) {
+            event.preventDefault();
+        }
+    });
+    editorAntecedentes.addEventListener('close', () => {
+        if (!editorAntecedentes.open) {
+            apertura?.abort();
+        }
+    });
+    editorAntecedentes.addEventListener('click', (event) => {
+        if (event.target.closest('[data-cerrar-antecedente]')) {
+            editorAntecedentes.close();
+        }
+        if (event.target.closest('[data-limpiar-antecedente]')) {
+            for (const campo of editorAntecedentes.querySelectorAll('input[type="checkbox"]')) {
+                campo.checked = false;
+            }
+            for (const detalle of editorAntecedentes.querySelectorAll('[data-antecedente-detalle]')) {
+                detalle.hidden = true;
+                detalle.querySelector('[data-antecedente-nota]').value = '';
+            }
+        }
+    });
+    editorAntecedentes.addEventListener('change', (event) => {
+        if (event.target.matches('[data-antecedente-check]')) {
+            event.target.closest('[data-antecedente-opcion]').querySelector('[data-antecedente-detalle]').hidden = !event.target.checked;
+        }
+    });
+    editorAntecedentes.addEventListener('input', (event) => {
+        if (!event.target.matches('[data-buscar-antecedente]')) {
+            return;
+        }
+        const normalizar = (texto) => texto.toLowerCase().normalize('NFD').replace(/\p{M}+/gu, '');
+        const filtro = normalizar(event.target.value.trim());
+        for (const grupo of editorAntecedentes.querySelectorAll('[data-antecedente-grupo]')) {
+            for (const opcion of grupo.querySelectorAll('[data-antecedente-opcion]')) {
+                opcion.hidden = !normalizar(opcion.querySelector('[data-antecedente-check]').value).includes(filtro);
+            }
+            grupo.hidden = !grupo.querySelector('[data-antecedente-opcion]:not([hidden])');
+        }
+        editorAntecedentes.querySelector('[data-antecedente-sin-resultados]').hidden = Boolean(
+            editorAntecedentes.querySelector('[data-antecedente-grupo]:not([hidden])'),
+        );
+    });
+    editorAntecedentes.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const form = event.target;
+        if (form.getAttribute('aria-busy') === 'true') {
+            return;
+        }
+        const error = form.querySelector('[data-antecedente-error]');
+        const botones = form.querySelectorAll('button');
+        const cuerpo = form.querySelector('.amb-antecedente-contenido');
+        const seleccion = [...form.querySelectorAll('[data-antecedente-check]:checked')].map((campo) => {
+            const opcion = campo.closest('[data-antecedente-opcion]');
+            const parentescos = [...opcion.querySelectorAll('[data-parentesco]:checked')].map((familiar) => familiar.value);
+            return {
+                nombre: campo.value,
+                detalle: opcion.querySelector('[data-antecedente-nota]').value,
+                ...(opcion.querySelector('[data-parentesco]') ? { parentescos } : {}),
+            };
+        });
+        error.hidden = true;
+        form.setAttribute('aria-busy', 'true');
+        cuerpo.inert = true;
+        botones.forEach((boton) => { boton.disabled = true; });
+        try {
+            const respuesta = await fetch(form.action, {
+                method: 'POST',
+                headers: { ...headers, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    clave: form.elements.clave.value,
+                    revision: form.elements.revision.value,
+                    amb_observacion: form.elements.amb_observacion.value,
+                    amb_seleccion: seleccion,
+                }),
+            });
+            if (respuesta.status === 422) {
+                const datos = await respuesta.json();
+                error.textContent = Object.values(datos.errors).flat().join(' ');
+                error.hidden = false;
+                return;
+            }
+            if (!respuesta.ok || respuesta.redirected) {
+                throw new Error('No se confirmó el guardado');
+            }
+            const { antecedentes } = await respuesta.json();
+            editorAntecedentes.close();
+            destino.innerHTML = antecedentes;
+            [...destino.querySelectorAll('[data-editar-antecedente]')].find((boton) => boton.dataset.editarAntecedente === form.action)?.focus();
+        } catch {
+            error.textContent = 'No se confirmó el guardado. Inténtalo de nuevo.';
+            error.hidden = false;
+        } finally {
+            form.removeAttribute('aria-busy');
+            cuerpo.inert = false;
+            botones.forEach((boton) => { boton.disabled = false; });
         }
     });
 }
 
-for (const form of document.querySelectorAll('[data-preserve]')) {
-    form.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        const errorBox = form.querySelector('[data-form-error]');
-        const button = form.querySelector('button[type="submit"], button:not([type])');
-        if (button.disabled) {
-            return;
+for (const destino of document.querySelectorAll('[data-ficha-fragmento]')) {
+    cargarFicha(destino);
+}
+
+async function cargarFicha(destino) {
+    try {
+        const respuesta = await fetch(destino.dataset.fichaFragmento, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+        if (!respuesta.ok || respuesta.redirected) {
+            throw new Error('Respuesta de ficha no disponible');
         }
-        errorBox.hidden = true;
-        button.disabled = true;
-        try {
-            const response = await fetch(form.action, { method: 'POST', headers, body: new FormData(form) });
-            if (response.ok && !response.redirected) {
-                const { destino } = await response.json();
-                window.location.assign(destino);
-                return;
+        const contenido = await respuesta.json();
+        if (destino.id === 'panel-clinico') {
+            destino.innerHTML = contenido.panel;
+            prepararControlesClinicos(destino);
+        } else {
+            destino.innerHTML = contenido.alergias;
+            document.querySelector('[data-ficha-triaje]').innerHTML = contenido.triaje;
+            document.querySelector('[data-ficha-antecedentes]').innerHTML = contenido.antecedentes;
+
+            for (const contador of document.querySelectorAll('[data-ficha-conteo]')) {
+                const total = contenido.conteos[contador.dataset.fichaConteo] ?? 0;
+                contador.textContent = total + (total === 1 ? ' registro' : ' registros');
             }
-            const validation = response.status === 422 ? await response.json() : null;
-            errorBox.textContent = validation
-                ? Object.values(validation.errors).flat().join(' ')
-                : 'El registro sigue en el formulario. Revisa tu sesión e inténtalo de nuevo.';
-        } catch {
-            errorBox.textContent = 'No se pudo confirmar el guardado. Inténtalo de nuevo.';
-        } finally {
-            button.disabled = false;
         }
-        errorBox.hidden = false;
-    });
+    } catch {
+        destino.querySelector('[data-ficha-aviso]').textContent = 'No se pudo cargar esta información.';
+        destino.querySelector('[data-ficha-alternativa]').hidden = false;
+        if (destino.id !== 'panel-clinico') {
+            const antecedentes = document.querySelector('[data-ficha-antecedentes]');
+            antecedentes.querySelector('[data-ficha-aviso]').textContent = 'No se pudieron cargar los antecedentes.';
+            antecedentes.querySelector('[data-ficha-alternativa]').hidden = false;
+            for (const contador of document.querySelectorAll('[data-ficha-conteo]')) {
+                contador.textContent = 'Conteo no disponible';
+            }
+        }
+    } finally {
+        destino.setAttribute('aria-busy', 'false');
+    }
 }

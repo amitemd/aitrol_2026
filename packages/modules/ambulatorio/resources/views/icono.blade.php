@@ -32,6 +32,45 @@
         @case('clock')
             <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
             @break
+        @case('search')
+            <circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/>
+            @break
+        @case('arrow-left')
+            <path d="M20 12H4m7-7-7 7 7 7"/>
+            @break
+        @case('arrow-right')
+            <path d="M4 12h16m-7-7 7 7-7 7"/>
+            @break
+        @case('save')
+            <path d="M5 3h12l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm2 0v6h10V3M7 21v-8h10v8"/>
+            @break
+        @case('plus')
+            <path d="M12 5v14M5 12h14"/>
+            @break
+        @case('play')
+            <path d="m8 5 12 7-12 7V5Z"/>
+            @break
+        @case('login')
+            <path d="M12 4h7a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-7M3 12h12m-4-4 4 4-4 4"/>
+            @break
+        @case('x-circle')
+            <circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>
+            @break
+        @case('download')
+            <path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/>
+            @break
+        @case('printer')
+            <path d="M7 8V3h10v5M7 17H4a1 1 0 0 1-1-1v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1h-3M7 14h10v7H7Zm10-3h1"/>
+            @break
+        @case('adjust')
+            <path d="M4 7h2m4 0h10M4 17h10m4 0h2"/><circle cx="8" cy="7" r="2"/><circle cx="16" cy="17" r="2"/>
+            @break
+        @case('contact')
+            <rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M6 16a3 3 0 0 1 6 0m3-6h3m-3 4h3"/>
+            @break
+        @case('clipboard2-plus')
+            <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M12 10v7m-3.5-3.5h7"/><rect x="9" y="3" width="6" height="4" rx="1"/>
+            @break
         @default
             <path d="M7 3h7l5 5v12a1 1 0 0 1-1 1H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm7 0v6h5M9 13h6m-6 4h6"/>
     @endswitch
