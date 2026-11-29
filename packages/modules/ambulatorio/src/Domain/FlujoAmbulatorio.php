@@ -110,7 +110,7 @@ final class FlujoAmbulatorio
         'otro' => 'Otro respaldo',
     ];
 
-    public const SEXOS_REGISTRADOS = ['femenino' => 'Femenino', 'masculino' => 'Masculino', 'otro' => 'Otro registro'];
+    public const SEXOS_REGISTRADOS = ['femenino' => 'Femenino', 'masculino' => 'Masculino', 'indeterminado' => 'Indeterminado', 'otro' => 'Otro registro'];
 
     public const GRUPOS_SANGUINEOS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 

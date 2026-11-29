@@ -2,6 +2,10 @@
 @use('Aitrol\Hospitalizacion\Domain\FlujoHospitalario', 'Flujo')
 @section('title', $config[0])
 @section('content')
+    @php
+        $rutaServicio = $area === 'emergencia' ? 'hospitalizacion.emergencia.registros' : 'hospitalizacion.servicio';
+        $parametrosServicio = $area === 'emergencia' ? [] : ['area' => $area];
+    @endphp
     @include('hospitalizacion::navegacion')
     <section class="amb-hero">
         <div>
@@ -13,7 +17,7 @@
                 @can('permiso', ['hospitalizacion.ficha', 'leer'])
                     <a class="amb-btn amb-btn-on-blue" href="{{ route('hospitalizacion.ficha', $estancia->id) }}">Volver a la ficha</a>
                 @endcan
-                <a class="amb-btn amb-btn-on-blue" href="{{ route('hospitalizacion.servicio', $area) }}">Ver todo el servicio</a>
+                <a class="amb-btn amb-btn-on-blue" href="{{ route($rutaServicio, $parametrosServicio) }}">Ver todo el servicio</a>
             @elseif($config[4] !== null)
                 @can('permiso', [Flujo::permiso($area), 'escribir'])
                     <a class="amb-btn amb-primary" href="#nueva-solicitud">Nuevo registro</a>
@@ -32,7 +36,7 @@
             @if($estancia === null)
                 <section class="amb-panel" id="nueva-solicitud">
                     <div class="amb-panel-head"><h2>Seleccionar estancia</h2></div>
-                    <form class="amb-form hosp-inline-form" action="{{ route('hospitalizacion.servicio', $area) }}#nueva-solicitud" method="get">
+                    <form class="amb-form hosp-inline-form" action="{{ route($rutaServicio, $parametrosServicio) }}#nueva-solicitud" method="get">
                         <label>Número de estancia<input name="estancia" type="number" min="1" required></label>
                         <button class="amb-btn amb-primary" type="submit">Abrir estancia</button>
                     </form>

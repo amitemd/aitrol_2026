@@ -1,19 +1,13 @@
 @extends('hospitalizacion::layout')
 @use('Aitrol\Hospitalizacion\Domain\FlujoHospitalario', 'Flujo')
 @section('title', 'Recepción y camas')
-@push('scripts')
-    <script defer nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('hospitalizacion.js') }}?v={{ filemtime(public_path('hospitalizacion.js')) }}"></script>
-@endpush
 @section('content')
     @include('hospitalizacion::navegacion')
     <section class="amb-hero">
         <div><h1>Recepción y gestión de camas</h1><p>Revisa las estancias abiertas y la disponibilidad por unidad.</p></div>
         <div class="hosp-actions">
             @can('permiso', ['hospitalizacion.recepcion', 'escribir'])
-                <a class="amb-btn amb-primary" href="#ingreso" data-hosp-open>@include('ambulatorio::icono', ['icono' => 'plus']) Nuevo ingreso</a>
-            @endcan
-            @can('permiso', ['hospitalizacion.camas', 'escribir'])
-                <a class="amb-btn amb-btn-on-blue" href="#nueva-cama" data-hosp-open>Registrar cama</a>
+                <a class="amb-btn amb-primary" href="{{ route('hospitalizacion.recepcion', $filtros + ['nuevo_ingreso' => 1, 'desde_emergencia' => request()->boolean('desde_emergencia') ? 1 : null]) }}" data-hosp-open="ingreso">@include('ambulatorio::icono', ['icono' => 'plus']) Nuevo ingreso</a>
             @endcan
         </div>
     </section>
@@ -26,21 +20,9 @@
     </div>
 
     @can('permiso', ['hospitalizacion.recepcion', 'escribir'])
-        <details class="amb-panel" id="ingreso" @if($errors->hasAny(['hosp_documento', 'hosp_nombre', 'hosp_motivo', 'id_cama', 'id_responsable'])) open @endif>
-            <summary class="amb-panel-head"><h2>Nuevo ingreso</h2>@include('ambulatorio::icono', ['icono' => 'plus'])</summary>
+        <details class="amb-panel amb-new" id="ingreso" @if(request()->boolean('desde_emergencia') || request()->boolean('nuevo_ingreso') || $errors->hasAny(['hosp_documento', 'hosp_nombre', 'hosp_motivo', 'id_cama', 'id_responsable'])) open @endif>
+            <summary class="amb-panel-head"><h2>Nuevo ingreso</h2><span class="amb-plus" aria-hidden="true"></span></summary>
             @include('hospitalizacion::ingreso-form')
-        </details>
-    @endcan
-    @can('permiso', ['hospitalizacion.camas', 'escribir'])
-        <details class="amb-panel" id="nueva-cama" @if($errors->hasAny(['codigo', 'habitacion'])) open @endif>
-            <summary class="amb-panel-head"><h2>Registrar cama</h2>@include('ambulatorio::icono', ['icono' => 'plus'])</summary>
-            <form class="amb-form hosp-form-grid" method="post" action="{{ route('hospitalizacion.camas.store') }}">
-                @csrf
-                <label>Unidad<select name="unidad" required><option value="">Selecciona</option>@foreach(Flujo::UNIDADES as $id => $unidad)<option value="{{ $id }}">{{ $unidad }}</option>@endforeach</select></label>
-                <label>Habitación<input name="habitacion" maxlength="40" required></label>
-                <label>Código de cama<input name="codigo" maxlength="30" required></label>
-                <div class="hosp-wide"><button class="amb-btn amb-primary" type="submit">Guardar cama</button></div>
-            </form>
         </details>
     @endcan
 

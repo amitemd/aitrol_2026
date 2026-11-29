@@ -119,11 +119,8 @@ final class AtencionAmbulatoria
                 throw new ReglaAmbulatoria('amb_revision_cobertura', 'La cobertura cambió en otra ventana. Recarga la ficha y revisa los datos antes de guardar.');
             }
 
-            if ($tipo === 'datos_clinicos') {
-                $this->repositorio->bloquearRecursos($empresa, ['datos-clinicos:'.$turno->paciente]);
-                if ($this->repositorio->revisionDatosClinicos($empresa, $turno->paciente) !== (int) ($contenido['amb_revision_datos_clinicos'] ?? -1)) {
-                    throw new ReglaAmbulatoria('amb_revision_datos_clinicos', 'Los datos clínicos cambiaron en otra ventana. Recarga la ficha antes de guardar.');
-                }
+            if ($tipo === 'datos_clinicos' && ! $this->repositorio->actualizarDatosClinicos($empresa, $turno->paciente, $actor, $contenido)) {
+                throw new ReglaAmbulatoria('amb_revision_datos_clinicos', 'Los datos clínicos cambiaron en otra atención. Recarga la ficha antes de guardar.');
             }
 
             if ($orden !== null && (! isset(FlujoAmbulatorio::RESULTADOS[$tipo])

@@ -5,6 +5,7 @@ namespace Aitrol\Hospitalizacion\Infrastructure\Persistence;
 use Aitrol\Hospitalizacion\Domain\RepositorioHospitalario;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 final class RepositorioHospitalarioSql implements RepositorioHospitalario
@@ -29,6 +30,19 @@ final class RepositorioHospitalarioSql implements RepositorioHospitalario
         return DB::table('hosp_estancias')->where('id_empresa', $empresa)->where('id_persona_activa', $persona)->exists();
     }
 
+    public function habitacion(int $empresa, int $habitacion): ?object
+    {
+        return DB::table('hosp_habitaciones')->where('id_empresa', $empresa)->where('id', $habitacion)->first();
+    }
+
+    public function crearHabitacion(int $empresa, string $unidad, string $nombre, string $tipo): bool
+    {
+        return DB::table('hosp_habitaciones')->insertOrIgnore([
+            'id_empresa' => $empresa, 'unidad' => $unidad, 'nombre' => $nombre, 'tipo' => $tipo,
+            'created_at' => now(), 'updated_at' => now(),
+        ]) === 1;
+    }
+
     public function crearCama(int $empresa, array $datos): bool
     {
         $clave = ['id_empresa' => $empresa, 'unidad' => $datos['unidad'], 'habitacion' => $datos['habitacion'], 'codigo' => $datos['codigo']];
@@ -37,6 +51,9 @@ final class RepositorioHospitalarioSql implements RepositorioHospitalario
         }
 
         DB::table('hosp_camas')->insert($clave + ['estado' => 'disponible', 'created_at' => now(), 'updated_at' => now()]);
+        if (! isset($datos['id_habitacion']) && Schema::hasTable('hosp_habitaciones')) {
+            $this->crearHabitacion($empresa, $datos['unidad'], $datos['habitacion'], 'habitacion');
+        }
 
         return true;
     }

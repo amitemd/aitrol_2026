@@ -4,8 +4,8 @@
         <h2>{{ $tituloCenso }}</h2>
         @isset($area)
             <div class="hosp-actions">
-                <a class="amb-btn amb-small" href="{{ route('hospitalizacion.servicio', $area) }}#censo" @if(($filtros['censo'] ?? '') !== 'egresados') aria-current="page" @endif>Activos</a>
-                <a class="amb-btn amb-small" href="{{ route('hospitalizacion.servicio', [$area, 'censo' => 'egresados']) }}#censo" @if(($filtros['censo'] ?? '') === 'egresados') aria-current="page" @endif>Egresados</a>
+                <a class="amb-btn amb-small" href="{{ route($rutaServicio, $parametrosServicio) }}#censo" @if(($filtros['censo'] ?? '') !== 'egresados') aria-current="page" @endif>Activos</a>
+                <a class="amb-btn amb-small" href="{{ route($rutaServicio, $parametrosServicio + ['censo' => 'egresados']) }}#censo" @if(($filtros['censo'] ?? '') === 'egresados') aria-current="page" @endif>Egresados</a>
             </div>
         @endisset
     </div>
@@ -30,7 +30,7 @@
                 <tbody>
                     @foreach($estancias as $fila)
                         <tr>
-                            <td>#{{ $fila->id }}</td><td><strong>{{ trim($fila->nombre.' '.$fila->apellido) }}</strong></td>
+                            <td class="hosp-numeric">#{{ $fila->id }}</td><td><strong>{{ trim($fila->nombre.' '.$fila->apellido) }}</strong></td>
                             <td>{{ Flujo::UNIDADES[$fila->unidad] }}<small>{{ $fila->codigo ? 'Hab. '.$fila->habitacion.' · Cama '.$fila->codigo : ($fila->egreso_at ? 'Egresado' : 'Sin cama asignada') }}</small></td>
                             <td>@include('hospitalizacion::fecha', ['fecha' => $fila->ingreso_at])</td>
                             <td><div class="hosp-actions">
@@ -39,7 +39,7 @@
                                 @endcan
                                 @if(isset($config) && $config[4] !== null && $fila->egreso_at === null)
                                     @can('permiso', [Flujo::permiso($area), 'escribir'])
-                                        <a class="amb-btn amb-small" href="{{ route('hospitalizacion.servicio', [$area, 'estancia' => $fila->id]) }}#nueva-solicitud">Nuevo registro</a>
+                                        <a class="amb-btn amb-small" href="{{ route($rutaServicio, $parametrosServicio + ['estancia' => $fila->id]) }}#nueva-solicitud">Nuevo registro</a>
                                     @endcan
                                 @endif
                             </div></td>

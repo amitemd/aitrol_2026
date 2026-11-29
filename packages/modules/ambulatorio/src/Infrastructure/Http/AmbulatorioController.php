@@ -521,7 +521,7 @@ final class AmbulatorioController
             'amb_revision_datos_clinicos' => ['exclude_unless:tipo_registro,datos_clinicos', 'required', 'integer', 'min:0'],
             'amb_sexo_registrado' => ['exclude_unless:tipo_registro,datos_clinicos', 'nullable', Rule::in(array_keys(FlujoAmbulatorio::SEXOS_REGISTRADOS))],
             'amb_grupo_sanguineo' => ['exclude_unless:tipo_registro,datos_clinicos', 'nullable', Rule::in(FlujoAmbulatorio::GRUPOS_SANGUINEOS)],
-            'amb_fuente_sangre' => [Rule::excludeIf(! $datosClinicos || ! $request->filled('amb_grupo_sanguineo')), 'required', Rule::in(array_keys(FlujoAmbulatorio::FUENTES_SANGRE))],
+            'amb_fuente_sangre' => [Rule::excludeIf(! $datosClinicos || ! $request->filled('amb_grupo_sanguineo')), 'required', 'string', 'max:200'],
             'subtipo_procedimiento' => ['exclude_unless:tipo_registro,procedimiento', 'nullable', Rule::in(array_keys(FlujoAmbulatorio::SUBTIPOS_PROCEDIMIENTO))],
             'id_orden' => [Rule::excludeIf(! $vinculable), Rule::requiredIf($vinculable && $tipo !== 'procedimiento'), 'nullable', 'integer', 'min:1'],
             'id_procedimiento' => [$requiereProcedimiento ? 'required' : 'exclude', 'integer', 'min:1'],

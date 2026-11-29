@@ -65,7 +65,7 @@
             <dt>Sexo registrado</dt><dd>{{ \Aitrol\Ambulatorio\Domain\FlujoAmbulatorio::SEXOS_REGISTRADOS[$perfil['amb_sexo_registrado'] ?? ''] ?? 'Sin registrar' }}</dd>
             <dt>Grupo sanguíneo</dt><dd>{{ $perfil['amb_grupo_sanguineo'] ?? 'Sin registrar' }}</dd>
             @if(isset($perfil['amb_fuente_sangre']))
-                <dt>Fuente</dt><dd>{{ \Aitrol\Ambulatorio\Domain\FlujoAmbulatorio::FUENTES_SANGRE[$perfil['amb_fuente_sangre']] ?? 'Sin registrar' }}</dd>
+                <dt>Fuente</dt><dd>{{ \Aitrol\Ambulatorio\Domain\FlujoAmbulatorio::FUENTES_SANGRE[$perfil['amb_fuente_sangre']] ?? $perfil['amb_fuente_sangre'] }}</dd>
             @endif
         @endif
     </dl>

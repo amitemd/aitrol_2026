@@ -15,7 +15,9 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 final class HospitalizacionController
 {
@@ -32,6 +34,35 @@ final class HospitalizacionController
             'camas' => Gate::allows('permiso', ['hospitalizacion.recepcion', 'leer']) ? $this->consultas->indicadores($this->empresa->id()) : null,
             'jornada' => now(config('auditoria.zona_horaria'))->locale('es')->isoFormat('dddd, D [de] MMMM [de] YYYY'),
         ]);
+    }
+
+    public function inicioAnterior(): RedirectResponse
+    {
+        return to_route('hospitalizacion.index', status: 301);
+    }
+
+    public function configurarCamas(): View
+    {
+        $catalogoInstalado = Schema::hasTable('hosp_habitaciones');
+
+        return view('hospitalizacion::configurar-camas', [
+            'catalogoInstalado' => $catalogoInstalado,
+            'habitaciones' => $catalogoInstalado ? $this->consultas->habitaciones($this->empresa->id()) : collect(),
+        ]);
+    }
+
+    public function crearHabitacion(Request $request): RedirectResponse
+    {
+        $this->exigirCatalogoHabitaciones();
+        $datos = $request->validate([
+            'unidad_habitacion' => ['required', Rule::in(array_keys(Flujo::UNIDADES))],
+            'nombre_habitacion' => ['required', 'string', 'max:40'],
+            'tipo_habitacion' => ['required', Rule::in(['sala', 'habitacion'])],
+        ]);
+        $this->atencion->crearHabitacion($datos['unidad_habitacion'], $datos['nombre_habitacion'], $datos['tipo_habitacion']);
+
+        return redirect()->to(route('hospitalizacion.camas.configurar', ['unidad' => $datos['unidad_habitacion']]).'#nueva-cama')
+            ->with('estado_ok', 'Sala o habitación registrada. Ya puedes agregarle camas.');
     }
 
     public function recepcion(Request $request): View
@@ -100,12 +131,28 @@ final class HospitalizacionController
     {
         $datos = $request->validate([
             'unidad' => ['required', Rule::in(array_keys(Flujo::UNIDADES))],
-            'habitacion' => ['required', 'string', 'max:40'],
+            'habitacion' => ['required_without:id_habitacion', 'nullable', 'string', 'max:40'],
+            'id_habitacion' => ['required_without:habitacion', 'nullable', 'integer', 'min:1'],
             'codigo' => ['required', 'string', 'max:30'],
         ]);
+        if (isset($datos['id_habitacion'])) {
+            $this->exigirCatalogoHabitaciones();
+        }
         $this->atencion->crearCama($datos);
 
+        if (isset($datos['id_habitacion'])) {
+            return redirect()->to(route('hospitalizacion.camas.configurar', ['unidad' => $datos['unidad']]).'#nueva-cama')
+                ->with('estado_ok', 'Cama registrada y disponible.');
+        }
+
         return back()->with('estado_ok', 'Cama registrada y disponible.');
+    }
+
+    private function exigirCatalogoHabitaciones(): void
+    {
+        if (! Schema::hasTable('hosp_habitaciones')) {
+            throw ValidationException::withMessages(['id_habitacion' => 'Aplica la migración de salas y habitaciones para habilitar el catálogo.']);
+        }
     }
 
     public function estadoCama(Request $request, int $cama): RedirectResponse
@@ -132,6 +179,11 @@ final class HospitalizacionController
             'hosp_motivo' => ['required', 'string', 'max:4000'],
         ]);
         $estancia = $this->atencion->admitir($request->user()->id, $datos);
+        if ($datos['unidad'] === 'emergencia' && $request->boolean('desde_emergencia')
+            && Gate::allows('permiso', [Flujo::permiso('emergencia'), 'leer'])) {
+            return to_route('hospitalizacion.emergencia.index', ['estancia' => $estancia, 'panel' => 'triaje'])
+                ->with('estado_ok', 'Ingreso registrado.');
+        }
 
         return (Gate::allows('permiso', ['hospitalizacion.ficha', 'leer'])
             ? to_route('hospitalizacion.ficha', $estancia)

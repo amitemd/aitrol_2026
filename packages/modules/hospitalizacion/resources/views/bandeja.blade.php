@@ -2,7 +2,7 @@
 <section class="amb-panel" id="solicitudes">
     <div class="amb-panel-head"><h2>{{ $tituloBandeja }}</h2></div>
     @if($filtrarBandeja ?? false)
-        <form class="amb-form hosp-inline-form" action="{{ route('hospitalizacion.servicio', $area) }}#solicitudes" method="get">
+        <form class="amb-form hosp-inline-form" action="{{ route($rutaServicio, $parametrosServicio) }}#solicitudes" method="get">
             @if($estancia)<input type="hidden" name="estancia" value="{{ $estancia->id }}">@endif
             <label>Estado<select name="estado"><option value="">Todos</option>@foreach(Flujo::TAREAS as $id => $estado)<option value="{{ $id }}" @selected(($filtros['estado'] ?? null) === $id)>{{ $estado }}</option>@endforeach</select></label>
             <button class="amb-btn" type="submit">Filtrar</button>

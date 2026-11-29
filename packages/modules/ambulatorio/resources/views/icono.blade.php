@@ -6,6 +6,9 @@
         @case('grid')
             <rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 9h16M9 9v11m6-11v11"/>
             @break
+        @case('bed')
+            <path d="M3 18v-9m0 6h18m0 3v-6a2 2 0 0 0-2-2h-7v5"/><rect x="5" y="10" width="5" height="3" rx="1"/>
+            @break
         @case('droplet')
             <path d="M10 3h4m-3 0v7L5 18a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-6-8V3M8 15h8"/>
             @break

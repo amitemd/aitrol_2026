@@ -39,7 +39,7 @@ interface RepositorioAmbulatorio
 
     public function revisionCobertura(int $turno): int;
 
-    public function revisionDatosClinicos(int $empresa, int $paciente): int;
+    public function actualizarDatosClinicos(int $empresa, int $paciente, int $actor, array $contenido): bool;
 
     /** @return array{nombre:string, referencia:string, producto:?int} */
     public function medicamentoParaReceta(int $empresa, int $actor, string $opcion, bool $vincularProducto): array;

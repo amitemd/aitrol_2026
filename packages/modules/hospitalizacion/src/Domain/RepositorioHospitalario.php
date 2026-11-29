@@ -12,6 +12,10 @@ interface RepositorioHospitalario
 
     public function estanciaActiva(int $empresa, int $persona): bool;
 
+    public function habitacion(int $empresa, int $habitacion): ?object;
+
+    public function crearHabitacion(int $empresa, string $unidad, string $nombre, string $tipo): bool;
+
     /** @param array{unidad: string, habitacion: string, codigo: string} $datos */
     public function crearCama(int $empresa, array $datos): bool;
 

@@ -102,7 +102,7 @@ final class FlujoHospitalario
 
     public const DOCUMENTOS = [1 => 'Cédula', 3 => 'Pasaporte'];
 
-    public const SEXOS = ['F' => 'Femenino', 'M' => 'Masculino', 'I' => 'Indeterminado'];
+    public const SEXOS = ['F' => 'Femenino', 'M' => 'Masculino', 'I' => 'Indeterminado', 'O' => 'Otro registro'];
 
     public const SANGRE = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 

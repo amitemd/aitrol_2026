@@ -3,7 +3,7 @@
 
     $edad = FlujoAmbulatorio::edadEnLaVisita($cita->fecha_nacimiento, $cita->inicio);
     $perfil = $datosClinicos['datos'] ?? [];
-    $fuente = FlujoAmbulatorio::FUENTES_SANGRE[$perfil['amb_fuente_sangre'] ?? ''] ?? null;
+    $fuente = FlujoAmbulatorio::FUENTES_SANGRE[$perfil['amb_fuente_sangre'] ?? ''] ?? ($perfil['amb_fuente_sangre'] ?? null);
 @endphp
 <div class="amb-identidad">
     <span class="amb-hero-label">Historia clínica</span>

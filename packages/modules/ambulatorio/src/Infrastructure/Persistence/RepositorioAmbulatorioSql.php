@@ -7,6 +7,7 @@ use Aitrol\Ambulatorio\Domain\ReglaAmbulatoria;
 use Aitrol\Ambulatorio\Domain\RepositorioAmbulatorio;
 use Aitrol\Ambulatorio\Domain\TurnoAmbulatorio;
 use App\Models\Persona;
+use App\Services\PerfilClinicoPersona;
 use Closure;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Arr;
@@ -16,6 +17,8 @@ use Illuminate\Support\Str;
 
 final class RepositorioAmbulatorioSql implements RepositorioAmbulatorio
 {
+    public function __construct(private PerfilClinicoPersona $perfilClinico) {}
+
     public function transaccion(Closure $operacion): mixed
     {
         return DB::transaction($operacion, 5);
@@ -251,10 +254,15 @@ final class RepositorioAmbulatorioSql implements RepositorioAmbulatorio
         $this->registros($turno)->where('id_usuario', $actor)->where('tipo', $tipo)->where('clave', $clave)->update($datos);
     }
 
-    public function revisionDatosClinicos(int $empresa, int $paciente): int
+    public function actualizarDatosClinicos(int $empresa, int $paciente, int $actor, array $contenido): bool
     {
-        return (int) $this->turnos($empresa)->where('amb_turnos.id_paciente', $paciente)
-            ->join('amb_registros as r', 'r.id_turno', '=', 'amb_turnos.id')->where('r.tipo', 'datos_clinicos')->max('r.id');
+        $persona = DB::table('amb_pacientes')->where('id_empresa', $empresa)->where('id', $paciente)->value('id_persona');
+        $datos = [];
+        foreach (PerfilClinicoPersona::CAMPOS_AMBULATORIO as $campo => $clave) {
+            $datos[$campo] = $contenido[$clave] ?? null;
+        }
+
+        return $persona !== null && $this->perfilClinico->guardar($empresa, (int) $persona, $actor, $datos, (int) ($contenido['amb_revision_datos_clinicos'] ?? -1));
     }
 
     public function revisionCobertura(int $turno): int

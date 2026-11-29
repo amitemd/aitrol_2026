@@ -1,0 +1,99 @@
+@use('Aitrol\Hospitalizacion\Domain\FlujoEmergencia', 'Flujo')
+@php
+    $automatico = in_array($accion, ['triaje', 'valoracion'], true);
+    $camposGuardados = $edicion->contenido['campos'] ?? [];
+    $glasgow = $edicion->contenido['glasgow'] ?? [];
+@endphp
+<form class="amb-form hosp-ed-form" method="post" action="{{ route('hospitalizacion.emergencia.eventos.store', $paciente->id) }}"
+    @if($automatico) data-hosp-autosave @endif>
+    @include('hospitalizacion::emergencia-datos-envio', ['claveEnvio' => $edicion?->clave])
+    <div class="hosp-ed-form-head">
+        <h2>{{ $accion === 'triaje' ? ($edicion ? 'Triaje y signos vitales' : ($nivel ? 'Nueva toma de signos vitales' : 'Registrar triaje y signos vitales')) : Flujo::EVENTOS[$accion] }}</h2>
+        @if($accion === 'triaje')
+            <a class="amb-btn amb-small" href="{{ route('hospitalizacion.emergencia.index', ['estancia' => $paciente->id, 'panel' => 'triaje', 'nueva_toma' => 1]) }}"
+                data-hosp-new-reading @if($edicion === null) hidden @endif>
+                @include('ambulatorio::icono', ['icono' => 'plus']) Nueva toma
+            </a>
+        @endif
+    </div>
+    @if($accion === 'triaje')
+        <fieldset class="hosp-ed-measurements hosp-ed-glasgow" data-hosp-glasgow>
+            <legend>Escala de Glasgow estándar</legend>
+            <div class="hosp-ed-glasgow-grid">
+                @foreach(Flujo::GLASGOW as $componente => [$etiqueta, $sigla, $opciones])
+                    <label>
+                        {{ $etiqueta }} ({{ $sigla }})
+                        <select name="hosp_glasgow[{{ $componente }}]" data-hosp-gcs="{{ $sigla }}">
+                            <option value="">Selecciona la respuesta</option>
+                            @foreach($opciones as $puntos => $respuesta)
+                                <option value="{{ $puntos }}" @selected(($glasgow[$componente] ?? null) === $puntos)>{{ $puntos }} · {{ $respuesta }}</option>
+                            @endforeach
+                        </select>
+                    </label>
+                @endforeach
+                <div class="hosp-ed-glasgow-score">
+                    <small>Glasgow total</small>
+                    <output data-hosp-gcs-total aria-live="polite">{{ isset($glasgow['total']) ? $glasgow['total'].' / 15' : '—' }}</output>
+                </div>
+            </div>
+            <p class="amb-muted" data-hosp-gcs-detail>
+                @if(in_array('NV', $glasgow, true))
+                    Hay un componente no valorable. Se registran las respuestas disponibles.
+                @elseif(!isset($glasgow['total']))
+                    Completa los tres componentes para ver el total.
+                @endif
+            </p>
+        </fieldset>
+        <fieldset>
+            <legend>Color de triaje asignado por el profesional</legend>
+            <div class="hosp-ed-level-options">
+                @foreach(Flujo::NIVELES as $id => $color)
+                    <label class="hosp-ed-priority hosp-ed-level-{{ $id }}"><input type="radio" name="nivel" value="{{ $id }}" required @checked($edicion?->nivel === $id)> <strong>{{ $id }}</strong> {{ $color }}</label>
+                @endforeach
+            </div>
+            <p class="amb-muted hosp-ed-triage-help">Revisa Glasgow junto con los signos vitales y la valoración clínica para elegir la prioridad.</p>
+            <p class="hosp-ed-triage-review" role="status" data-hosp-gcs-review></p>
+        </fieldset>
+        <fieldset class="hosp-ed-measurements">
+            <legend>Signos vitales</legend>
+            <div class="hosp-ed-vitals">
+                @foreach(\Illuminate\Support\Arr::except(Flujo::CAMPOS['triaje'], ['toma']) as $id => [$etiqueta, $unidad])
+                    <label class="hosp-ed-vital">
+                        <span class="hosp-ed-vital-head">
+                            @include('ambulatorio::icono', ['icono' => match ($id) { 'pa', 'fc' => 'activity', 'spo2' => 'droplet', default => 'clipboard2-pulse' }])
+                            {{ $etiqueta }}
+                        </span>
+                        <span class="hosp-ed-vital-reading">
+                            <input name="hosp_campos[{{ $id }}]" type="{{ $id === 'pa' ? 'text' : 'number' }}" value="{{ $camposGuardados[$id] ?? '' }}"
+                                aria-label="{{ $etiqueta }} ({{ $unidad }})"
+                                @if($id === 'pa') maxlength="9" pattern="[0-9]{1,3}\s*/\s*[0-9]{1,3}" placeholder="SIS/DIA" @else step="any" inputmode="decimal" placeholder="—" @endif>
+                            <small class="hosp-unit-symbol" aria-hidden="true">{{ $unidad }}</small>
+                        </span>
+                    </label>
+                @endforeach
+            </div>
+            <div class="hosp-ed-time-field">
+                <label>Fecha y hora de toma<input name="hosp_campos[toma]" type="datetime-local" value="{{ $camposGuardados['toma'] ?? '' }}"></label>
+                <button class="amb-btn" type="button" data-hosp-set-time="{{ config('auditoria.zona_horaria') }}" hidden>
+                    @include('ambulatorio::icono', ['icono' => 'clock']) Usar hora actual
+                </button>
+            </div>
+        </fieldset>
+    @endif
+    @foreach($accion === 'triaje' ? [] : (Flujo::CAMPOS[$accion] ?? []) as $id => [$etiqueta])
+        <label>{{ $etiqueta }}<textarea name="hosp_campos[{{ $id }}]" maxlength="2000" rows="2" data-hosp-uppercase @required($accion === 'observacion')>{{ $camposGuardados[$id] ?? '' }}</textarea></label>
+    @endforeach
+    <label>
+        {{ ['triaje' => 'Motivo y observaciones de triaje', 'valoracion' => 'Enfermedad actual y examen físico', 'evolucion' => 'Hallazgos, respuesta y conducta', 'observacion' => 'Observaciones adicionales'][$accion] }}
+        <textarea name="hosp_detalle" rows="4" maxlength="6000" data-hosp-uppercase @required($accion === 'evolucion')>{{ $edicion->contenido['nota'] ?? '' }}</textarea>
+    </label>
+    @if($automatico)
+        <div class="hosp-ed-save-bar">
+            <p class="hosp-ed-save-state" role="status" aria-live="polite" data-hosp-save-state>{{ $edicion ? 'Guardado' : 'Guardado automático activo' }}</p>
+            <button class="amb-btn amb-small" type="button" data-hosp-save-retry hidden>Reintentar</button>
+            <noscript><button class="amb-btn amb-primary" type="submit">Guardar registro</button></noscript>
+        </div>
+    @else
+        <div><button class="amb-btn amb-primary" type="submit">@include('ambulatorio::icono', ['icono' => 'save']) Guardar registro</button></div>
+    @endif
+</form>

@@ -2,6 +2,7 @@
 
 namespace Aitrol\Hospitalizacion\Infrastructure\Persistence;
 
+use App\Services\PerfilClinicoPersona;
 use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
@@ -10,6 +11,8 @@ use Illuminate\Support\Facades\DB;
 
 final class ConsultasHospitalarias
 {
+    public function __construct(private PerfilClinicoPersona $perfilClinico) {}
+
     public function indicadores(int $empresa): Collection
     {
         return $this->camasDe($empresa)->selectRaw("CASE WHEN e.id IS NOT NULL THEN 'ocupada' ELSE c.estado END AS situacion, COUNT(*) AS total")
@@ -53,6 +56,12 @@ final class ConsultasHospitalarias
         return DB::table('users')->where('id_empresa', $empresa)->where('activo', true)->orderBy('name')->get(['id', 'name']);
     }
 
+    public function habitaciones(int $empresa): Collection
+    {
+        return DB::table('hosp_habitaciones')->where('id_empresa', $empresa)->orderBy('unidad')->orderBy('nombre')
+            ->get(['id', 'unidad', 'nombre', 'tipo']);
+    }
+
     public function ficha(int $empresa, int $estancia): object
     {
         $ficha = $this->estancias($empresa)->leftJoin('users as u', 'u.id', '=', 'e.id_responsable')
@@ -60,7 +69,7 @@ final class ConsultasHospitalarias
                 'e.*', 'p.nombre', 'p.apellido', 'p.identificacion', 'p.fecha_nacimiento', 'c.habitacion', 'c.codigo', 'u.name as responsable',
             ]) ?? abort(404);
         $ficha->motivo = Crypt::decryptString($ficha->motivo);
-        $ficha->grupo_sanguineo = $ficha->grupo_sanguineo === null ? null : Crypt::decrypt($ficha->grupo_sanguineo);
+        $this->perfilClinico->completarFichaHospitalaria($empresa, $ficha);
         $ficha->resumen_alta = $ficha->resumen_alta === null ? null : Crypt::decryptString($ficha->resumen_alta);
 
         return $ficha;

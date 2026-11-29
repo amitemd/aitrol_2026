@@ -51,7 +51,7 @@ return Application::configure(basePath: dirname(__DIR__))
         });
         $exceptions->dontFlash([
             'hosp_documento', 'hosp_nombre', 'hosp_apellido', 'hosp_nacimiento', 'hosp_sexo', 'hosp_sangre', 'hosp_buscar',
-            'hosp_sangre_fuente', 'hosp_motivo', 'hosp_resumen', 'hosp_titulo', 'hosp_detalle', 'hosp_resultado', 'hosp_campos',
+            'hosp_sangre_fuente', 'hosp_motivo', 'hosp_resumen', 'hosp_titulo', 'hosp_detalle', 'hosp_resultado', 'hosp_campos', 'hosp_glasgow',
             'amb_documento', 'amb_nombre', 'amb_apellido', 'amb_nacimiento', 'amb_motivo', 'amb_examen',
             'amb_telefono', 'amb_celular', 'amb_email', 'amb_direccion', 'amb_urbanizacion', 'amb_etapa',
             'amb_manzana', 'amb_villa', 'amb_referencia',

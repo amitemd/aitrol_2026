@@ -7,17 +7,35 @@ use Aitrol\Hospitalizacion\Domain\RepositorioHospitalario;
 use App\Models\Persona;
 use App\Models\User;
 use App\Services\EmpresaActiva;
+use App\Services\PerfilClinicoPersona;
 use Illuminate\Validation\ValidationException;
 
 final class AtencionHospitalaria
 {
-    public function __construct(private RepositorioHospitalario $repositorio, private EmpresaActiva $empresa) {}
+    public function __construct(private RepositorioHospitalario $repositorio, private EmpresaActiva $empresa, private PerfilClinicoPersona $perfilClinico) {}
 
-    /** @param array{unidad: string, habitacion: string, codigo: string} $datos */
+    public function crearHabitacion(string $unidad, string $nombre, string $tipo): void
+    {
+        $this->empresa->transaccion(function () use ($unidad, $nombre, $tipo): void {
+            if (! $this->repositorio->crearHabitacion($this->empresa->id(), $unidad, $nombre, $tipo)) {
+                throw ValidationException::withMessages(['nombre_habitacion' => 'Ya hay una sala o habitación con ese nombre en la unidad.']);
+            }
+        });
+    }
+
+    /** @param array{unidad: string, habitacion?: string, id_habitacion?: int|null, codigo: string} $datos */
     public function crearCama(array $datos): void
     {
         $this->empresa->transaccion(function () use ($datos): void {
-            if (! $this->repositorio->crearCama($this->empresa->id(), $datos)) {
+            $empresa = $this->empresa->id();
+            if (isset($datos['id_habitacion'])) {
+                $habitacion = $this->repositorio->habitacion($empresa, $datos['id_habitacion']);
+                if ($habitacion === null || $habitacion->unidad !== $datos['unidad']) {
+                    throw ValidationException::withMessages(['id_habitacion' => 'Selecciona una sala o habitación de la unidad indicada.']);
+                }
+                $datos['habitacion'] = $habitacion->nombre;
+            }
+            if (! $this->repositorio->crearCama($empresa, $datos)) {
                 throw ValidationException::withMessages(['codigo' => 'Ya existe una cama con ese código en la habitación y unidad indicadas.']);
             }
         });
@@ -65,6 +83,18 @@ final class AtencionHospitalaria
             }
             if ($this->repositorio->estanciaActiva($empresa, $persona->id)) {
                 throw ValidationException::withMessages(['hosp_documento' => 'El paciente ya tiene una estancia abierta. Usa su ficha para registrar un traslado.']);
+            }
+
+            $clinicos = [];
+            if (isset($datos['hosp_sexo'])) {
+                $clinicos['sexo'] = PerfilClinicoPersona::SEXO_HOSPITAL[$datos['hosp_sexo']];
+            }
+            if (isset($datos['hosp_sangre'])) {
+                $clinicos['sangre'] = $datos['hosp_sangre'];
+                $clinicos['fuente'] = $datos['hosp_sangre_fuente'];
+            }
+            if ($clinicos !== []) {
+                $this->perfilClinico->guardar($empresa, $persona->id, $actor, $clinicos);
             }
 
             return $this->repositorio->admitir($empresa, $persona->id, $actor, $datos['unidad'], $cama?->id, $datos);

@@ -43,6 +43,9 @@
                     <label>{{ $etiqueta }}
                         <select name="{{ $campo }}">
                             <option value="">Sin registrar</option>
+                            @if($campo === 'amb_fuente_sangre' && filled($datosClinicos['datos'][$campo] ?? null) && ! isset($opciones[$datosClinicos['datos'][$campo]]))
+                                <option value="{{ $datosClinicos['datos'][$campo] }}" selected>{{ $datosClinicos['datos'][$campo] }}</option>
+                            @endif
                             @foreach($opciones as $valor => $opcion)
                                 <option value="{{ $valor }}" @selected(old($campo, $datosClinicos['datos'][$campo] ?? '') === $valor)>{{ $opcion }}</option>
                             @endforeach

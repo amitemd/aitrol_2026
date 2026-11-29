@@ -1,0 +1,134 @@
+<?php
+
+namespace Aitrol\Hospitalizacion\Infrastructure\Http;
+
+use Aitrol\Hospitalizacion\Application\AtenderEmergencia;
+use Aitrol\Hospitalizacion\Domain\FlujoEmergencia as Flujo;
+use Aitrol\Hospitalizacion\Domain\FlujoHospitalario;
+use Aitrol\Hospitalizacion\Infrastructure\Persistence\EmergenciaSql;
+use App\Services\EmpresaActiva;
+use Illuminate\Contracts\View\View;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\Rule;
+
+final class EmergenciaController
+{
+    public function __construct(private EmergenciaSql $consultas, private EmpresaActiva $empresa) {}
+
+    public function index(Request $request): View
+    {
+        if (! Schema::hasTable('hosp_emergencia_eventos')) {
+            return view('hospitalizacion::emergencia-pendiente');
+        }
+
+        $filtros = $request->validate([
+            'fase' => ['nullable', Rule::in([...array_keys(Flujo::FASES), 'salidas'])],
+            'estancia' => ['nullable', 'integer', 'min:1'],
+            'panel' => ['nullable', Rule::in(['triaje', 'valoracion', 'evolucion', 'observacion', 'historial'])],
+        ]);
+        $empresa = $this->empresa->id();
+        if (isset($filtros['estancia'])) {
+            return $this->paciente($empresa, (int) $filtros['estancia'], $filtros['panel'] ?? null, $request->user()->id, $request->boolean('nueva_toma'));
+        }
+
+        $fase = $filtros['fase'] ?? null;
+
+        return view('hospitalizacion::emergencia-cola', [
+            'fase' => $fase,
+            'conteos' => $this->consultas->conteos($empresa),
+            'pacientes' => $fase === 'salidas' ? $this->consultas->salidasRecientes($empresa) : $this->consultas->cola($empresa, $fase),
+            'ahora' => now(),
+        ]);
+    }
+
+    public function registrar(Request $request, int $estancia, AtenderEmergencia $atencion): RedirectResponse|JsonResponse
+    {
+        abort_unless(Schema::hasTable('hosp_emergencia_eventos'), 503);
+        $accion = $request->validate(['accion' => ['required', Rule::in(array_keys(Flujo::EVENTOS))]])['accion'];
+        $automatico = $request->expectsJson() && $request->boolean('autoguardado') && in_array($accion, ['triaje', 'valoracion'], true);
+        $campos = Flujo::CAMPOS[$accion] ?? [];
+        $reglasCampos = [];
+        foreach ($campos as $campo => [$etiqueta, $unidad]) {
+            $reglasCampos['hosp_campos.'.$campo] = [
+                $campo === 'plan' && $accion === 'observacion' ? 'required' : 'nullable',
+                ...match ($campo) {
+                    'toma' => ['date_format:Y-m-d\TH:i'],
+                    'pa' => ['regex:/^\d{1,3}\s*\/\s*\d{1,3}$/D'],
+                    'fc', 'fr', 'temp', 'spo2' => ['numeric'],
+                    default => ['string', 'max:2000'],
+                },
+            ];
+        }
+        if ($accion === 'triaje') {
+            foreach (Flujo::GLASGOW as $componente => [, , $opciones]) {
+                $reglasCampos['hosp_glasgow.'.$componente] = ['nullable', Rule::in(array_keys($opciones))];
+            }
+        }
+
+        $datos = $request->validate([
+            'movimiento' => ['required', 'integer', 'min:1'],
+            'anterior' => ['required', 'integer', 'min:0'],
+            'clave' => ['required', 'uuid'],
+            'nivel' => [$accion === 'triaje' ? 'required' : 'prohibited', 'integer', Rule::in(array_keys(Flujo::NIVELES))],
+            'hosp_detalle' => [match ($accion) {
+                'valoracion' => 'required_without_all:hosp_campos.antecedentes,hosp_campos.diagnostico,hosp_campos.plan',
+                'evolucion' => 'required',
+                default => 'nullable',
+            }, 'nullable', 'string', 'max:6000'],
+            'hosp_campos' => $campos === [] ? ['prohibited'] : ['sometimes', 'array:'.implode(',', array_keys($campos))],
+            'hosp_glasgow' => $accion === 'triaje' ? ['sometimes', 'array:'.implode(',', array_keys(Flujo::GLASGOW))] : ['prohibited'],
+            ...$reglasCampos,
+        ]);
+        $datos['movimiento'] = (int) $datos['movimiento'];
+        $datos['anterior'] = (int) $datos['anterior'];
+        $datos['nivel'] = isset($datos['nivel']) ? (int) $datos['nivel'] : null;
+        $registro = $atencion->registrar($estancia, $request->user()->id, $datos + ['accion' => $accion], $automatico);
+        if ($automatico) {
+            return response()->json([
+                'registro' => $registro['id'],
+                'fase' => Flujo::FASES[$registro['fase']],
+                'nivel' => $registro['nivel'],
+                'prioridad' => $registro['nivel'] === null ? null : Flujo::NIVELES[$registro['nivel']],
+                'acciones' => Flujo::acciones($registro['fase']),
+            ]);
+        }
+
+        return to_route('hospitalizacion.emergencia.index', [
+            'estancia' => $estancia, 'panel' => $accion === 'iniciar' ? 'valoracion' : 'historial',
+        ])->with('estado_ok', 'Registro clínico guardado.');
+    }
+
+    private function paciente(int $empresa, int $estancia, ?string $panel, int $actor, bool $nuevaToma): View
+    {
+        $paciente = $this->consultas->paciente($empresa, $estancia);
+        $ultimo = $this->consultas->ultimoEvento($paciente->movimiento);
+        $fase = $ultimo?->fase ?? 'sin_triaje';
+        $activo = $paciente->unidad === 'emergencia' && $paciente->egreso_at === null;
+        $acciones = $activo && Gate::allows('permiso', [FlujoHospitalario::permiso('emergencia'), 'escribir'])
+            ? Flujo::acciones($fase) : [];
+        $zona = config('auditoria.zona_horaria');
+        $llegada = Carbon::parse($paciente->llegada)->timezone($zona)->startOfDay();
+        $edad = $paciente->fecha_nacimiento === null ? null : Carbon::parse($paciente->fecha_nacimiento, $zona)->diff($llegada);
+        $panel ??= match ($fase) {
+            'sin_triaje' => 'triaje',
+            'espera' => 'valoracion',
+            default => 'historial',
+        };
+        $panel = in_array($panel, $acciones, true) ? $panel : 'historial';
+        $edicion = ! $nuevaToma && in_array($panel, ['triaje', 'valoracion'], true)
+            && $ultimo?->tipo === $panel && (int) $ultimo->id_usuario === $actor
+            ? $this->consultas->envioRegistrado($paciente->movimiento, $actor, $ultimo->clave) : null;
+
+        return view('hospitalizacion::emergencia-paciente', [
+            'paciente' => $paciente, 'edad' => $edad?->invert === 0 ? $edad : null, 'fase' => $fase, 'nivel' => $ultimo?->nivel,
+            'activo' => $activo, 'acciones' => $acciones, 'anterior' => $ultimo?->id ?? 0,
+            'panel' => $panel, 'edicion' => $edicion,
+            'historial' => $this->consultas->cronologia($paciente->movimiento),
+        ]);
+    }
+}

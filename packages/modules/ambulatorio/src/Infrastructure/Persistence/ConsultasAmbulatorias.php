@@ -7,6 +7,7 @@ use App\Models\Persona;
 use App\Models\User;
 use App\Services\Accesos;
 use App\Services\EmpresaActiva;
+use App\Services\PerfilClinicoPersona;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Database\Query\Builder;
@@ -18,7 +19,7 @@ use stdClass;
 
 final class ConsultasAmbulatorias
 {
-    public function __construct(private EmpresaActiva $empresa, private Accesos $accesos) {}
+    public function __construct(private EmpresaActiva $empresa, private Accesos $accesos, private PerfilClinicoPersona $perfilClinico) {}
 
     private function turnos(): Builder
     {
@@ -199,9 +200,18 @@ final class ConsultasAmbulatorias
 
     public function datosClinicos(int $paciente): array
     {
-        $registro = $this->historico($paciente)->where('r.tipo', 'datos_clinicos')->orderByDesc('r.id')->first(['r.id', 'r.contenido']);
+        $empresa = $this->empresa->id();
+        $persona = DB::table('amb_pacientes')->where('id_empresa', $empresa)->where('id', $paciente)->value('id_persona');
+        if ($persona === null) {
+            return ['datos' => [], 'revision' => 0];
+        }
+        $perfil = $this->perfilClinico->leer($empresa, (int) $persona);
+        $datos = [];
+        foreach (PerfilClinicoPersona::CAMPOS_AMBULATORIO as $campo => $clave) {
+            $datos[$clave] = $perfil['datos'][$campo] ?? null;
+        }
 
-        return ['datos' => $registro === null ? [] : Crypt::decrypt($registro->contenido), 'revision' => (int) ($registro->id ?? 0)];
+        return ['datos' => $datos, 'revision' => $perfil['revision']];
     }
 
     public function coberturaDelTurno(int $paciente, int $turno): array

@@ -1,0 +1,72 @@
+<?php
+
+namespace Aitrol\Hospitalizacion\Application;
+
+use Aitrol\Hospitalizacion\Domain\FlujoEmergencia;
+use Aitrol\Hospitalizacion\Domain\RepositorioEmergencia;
+use App\Services\EmpresaActiva;
+use Illuminate\Validation\ValidationException;
+
+final class AtenderEmergencia
+{
+    public function __construct(private RepositorioEmergencia $repositorio, private EmpresaActiva $empresa) {}
+
+    /** @param array{movimiento: int, anterior: int, clave: string, accion: string, nivel?: int|null, hosp_detalle?: string|null, hosp_campos?: array, hosp_glasgow?: array} $datos */
+    public function registrar(int $estancia, int $usuario, array $datos, bool $automatico = false): array
+    {
+        return $this->empresa->transaccion(function () use ($estancia, $usuario, $datos, $automatico): array {
+            $ingreso = $this->repositorio->ingreso($this->empresa->id(), $estancia);
+            if ($ingreso->unidad !== 'emergencia' || $ingreso->egreso_at !== null || (int) $ingreso->movimiento !== $datos['movimiento']) {
+                throw ValidationException::withMessages(['accion' => 'El paciente ya no está en este ingreso de Emergencia.']);
+            }
+            $accion = $datos['accion'];
+            $ultimo = $this->repositorio->ultimoEvento($ingreso->movimiento);
+            $fase = $ultimo?->fase ?? 'sin_triaje';
+            $nivel = $accion === 'triaje' ? $datos['nivel'] : $ultimo?->nivel;
+            $campos = array_filter($datos['hosp_campos'] ?? [], fn (?string $valor): bool => filled($valor));
+            if ($accion !== 'triaje') {
+                $campos = array_map(mb_strtoupper(...), $campos);
+            }
+            $contenido = [
+                'nota' => isset($datos['hosp_detalle']) ? mb_strtoupper($datos['hosp_detalle']) : null,
+                'campos' => $campos,
+            ];
+            $glasgow = [];
+            foreach (array_keys(FlujoEmergencia::GLASGOW) as $componente) {
+                if (isset($datos['hosp_glasgow'][$componente])) {
+                    $valor = $datos['hosp_glasgow'][$componente];
+                    $glasgow[$componente] = $valor === 'NV' ? $valor : (int) $valor;
+                }
+            }
+            if ($glasgow !== []) {
+                $contenido['glasgow'] = $glasgow + ['total' => FlujoEmergencia::puntuarGlasgow($glasgow)];
+            }
+            $previo = $this->repositorio->envioRegistrado($ingreso->movimiento, $usuario, $datos['clave']);
+            if ($previo !== null) {
+                if ($automatico) {
+                    if ($previo->tipo !== $accion || $previo->id !== $ultimo?->id) {
+                        throw ValidationException::withMessages(['accion' => 'Hay un registro posterior. Revisa la cronología antes de continuar.']);
+                    }
+                    if ($previo->contenido !== $contenido || $previo->nivel !== $nivel) {
+                        if ((int) $previo->id !== $datos['anterior']) {
+                            throw ValidationException::withMessages(['accion' => 'La atención cambió. Recarga la ficha antes de guardar.']);
+                        }
+                        $this->repositorio->editarEnvio($previo->id, $nivel, $contenido);
+                    }
+                }
+
+                return ['id' => $previo->id, 'fase' => $previo->fase, 'nivel' => $automatico ? $nivel : $previo->nivel];
+            }
+            if ((int) ($ultimo?->id ?? 0) !== $datos['anterior'] || ! in_array($accion, FlujoEmergencia::acciones($fase), true)) {
+                throw ValidationException::withMessages(['accion' => 'La atención cambió. Revisa la ficha actualizada antes de guardar.']);
+            }
+
+            $fase = FlujoEmergencia::faseTras($fase, $accion);
+            $id = $this->repositorio->registrar($ingreso->movimiento, $usuario, [
+                'clave' => $datos['clave'], 'tipo' => $accion, 'fase' => $fase, 'nivel' => $nivel, 'contenido' => $contenido,
+            ]);
+
+            return ['id' => $id, 'fase' => $fase, 'nivel' => $nivel];
+        });
+    }
+}
