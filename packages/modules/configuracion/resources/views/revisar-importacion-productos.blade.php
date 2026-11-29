@@ -13,7 +13,9 @@
                     <div class="card-body">
                         <h2 class="h5">{{ $tarea->archivo }}</h2>
                         <p class="text-body-secondary mb-0">{{ $tarea->total }} filas leídas. {{ $datos['filas_existencias'] }} filas candidatas a un ingreso inicial.</p>
-                        @if ($datos['filas_invalidas'] > 0)
+                        @if ($requiereRevalidar)
+                            <p class="text-body-secondary mt-2 mb-0" role="status">Actualiza la revisión del archivo guardado con las reglas vigentes de cantidades y costos.</p>
+                        @elseif ($datos['filas_invalidas'] > 0)
                             <p class="text-warning-emphasis mt-2 mb-0" role="status">Filas con errores de validación: {{ $datos['filas_invalidas'] }}. Si confirmas esta carga, esas filas se omitirán. Puedes corregir el Excel y subirlo de nuevo.</p>
                         @endif
                         @if ($tarea->error || $errors->any())
@@ -26,7 +28,7 @@
                                 @endif
                             </div>
                         @endif
-                        @if ($datos['incidencias'] !== [])
+                        @if (!$requiereRevalidar && $datos['incidencias'] !== [])
                             <details class="mt-3"><summary>Observaciones del archivo</summary>
                                 <ul class="small mb-0 ps-3">
                                     @foreach ($datos['incidencias'] as $incidencia)
@@ -38,7 +40,7 @@
                     </div>
                 </section>
 
-                @if ($categorias->isNotEmpty())
+                @if (!$requiereRevalidar && $categorias->isNotEmpty())
                     <section class="card mb-3">
                         <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
                             <h2 class="h5 mb-0">Plantillas contables por categoría</h2>
@@ -72,7 +74,7 @@
                     </section>
                 @endif
 
-                @if ($datos['filas_existencias'] > 0)
+                @if (!$requiereRevalidar && $datos['filas_existencias'] > 0)
                     <section class="card mb-3">
                         <div class="card-header"><h2 class="h5 mb-0">Ingreso inicial de inventario</h2></div>
                         <div class="card-body row g-3">
@@ -99,7 +101,10 @@
                     </section>
                 @endif
 
-                <button class="btn btn-primary" type="submit">{{ $datos['filas_invalidas'] > 0 ? 'Confirmar e importar filas válidas' : 'Confirmar e importar' }}</button>
+                @if ($requiereRevalidar)
+                    <input type="hidden" name="revalidar" value="1">
+                @endif
+                <button class="btn btn-primary" type="submit">{{ $requiereRevalidar ? 'Volver a validar' : ($datos['filas_invalidas'] > 0 ? 'Confirmar e importar filas válidas' : 'Confirmar e importar') }}</button>
             </form>
         </div>
     </div>

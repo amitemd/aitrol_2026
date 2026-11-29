@@ -21,7 +21,7 @@
                         <th>Fecha</th><th>Cliente</th><th>Factura</th><th>Referencia</th><th>Caja o banco</th>
                         <th class="text-end">Importe</th><th>Estado</th>
                     </tr></thead>
-                    <tbody data-ajax-filas>
+                    <tbody>
                         @forelse ($filas as $fila)
                             <tr>
                                 <td>{{ \Illuminate\Support\Carbon::parse($fila->fecha)->format('d/m/Y') }}</td>
@@ -50,11 +50,7 @@
                     </tbody>
                 </table>
             </div>
-            @if ($filas->hasMorePages())
-                <div class="card-footer text-center" aria-live="polite">
-                    <a class="btn btn-outline-secondary" href="{{ $filas->nextPageUrl() }}" data-ajax-mas>Cargar más comprobantes</a>
-                </div>
-            @endif
+            <div class="card-footer">{{ $filas->links('partials.paginacion-tabla') }}</div>
         </div>
     </div></div>
 @endsection

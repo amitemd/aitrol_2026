@@ -43,7 +43,9 @@ final readonly class InventarioController
 
         $cargaProgresiva = $seccion === 'productos' && ! $esApi && $fragmento === null
             && $request->query('carga') === 'progresiva';
-        $registros = $cargaProgresiva ? null : $this->repositorio->listar($seccion, $filtros)->through($this->presentar(...));
+        $registros = $cargaProgresiva ? null : ($seccion === 'productos' && ! $esApi
+            ? $this->repositorio->listarProductosWeb($filtros)
+            : $this->repositorio->listar($seccion, $filtros))->through($this->presentar(...));
 
         if ($esApi) {
             return response()->json($registros);

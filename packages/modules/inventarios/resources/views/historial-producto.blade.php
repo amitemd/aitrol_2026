@@ -34,7 +34,7 @@
                         </tbody>
                     </table>
                 </div>
-                @if ($movimientos->hasPages()) <div class="card-footer">{{ $movimientos->links() }}</div> @endif
+                <div class="card-footer">{{ $movimientos->links('partials.paginacion-tabla') }}</div>
             </section>
             @if ($kardex?->isNotEmpty() || ($kardex && $ficha->tipo_producto === 'producto'))
                 <section class="card clientes-directorio mt-3">

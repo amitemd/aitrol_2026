@@ -4,7 +4,6 @@ namespace Aitrol\Inventarios\Application;
 
 use Closure;
 use Illuminate\Pagination\LengthAwarePaginator;
-use Illuminate\Pagination\Paginator;
 use stdClass;
 
 interface RepositorioInventario
@@ -19,7 +18,7 @@ interface RepositorioInventario
 
     public function listar(string $seccion, array $filtros): LengthAwarePaginator;
 
-    public function listarProductosWeb(array $filtros): Paginator;
+    public function listarProductosWeb(array $filtros): LengthAwarePaginator;
 
     public function reporte(array $filtros): iterable;
 

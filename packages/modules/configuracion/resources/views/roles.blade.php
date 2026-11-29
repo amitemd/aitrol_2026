@@ -44,6 +44,7 @@
                         </tbody>
                     </table>
                 </div>
+                <div class="card-footer">@include('partials.resumen-tabla', ['total' => count($roles), 'desde' => 1, 'hasta' => count($roles)])</div>
             </section>
             @if ($rol || request()->boolean('crear') || $errors->any())
                 <form method="POST" class="card form-accesos" data-ajax-form

@@ -75,9 +75,7 @@
                             </tbody>
                         </table>
                     </div>
-                    @if ($proveedores->hasPages())
-                        <div class="card-footer">{{ $proveedores->links('pagination::bootstrap-5') }}</div>
-                    @endif
+                    <div class="card-footer">{{ $proveedores->links('partials.paginacion-tabla') }}</div>
                 </div>
             </div>
         </div>

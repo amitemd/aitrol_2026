@@ -22,7 +22,7 @@ final class CatalogosAgendaController
         return view('ambulatorio::catalogos-agenda', [
             'campo' => $campo, 'campos' => CatalogosAgendaSql::CAMPOS, 'quirofano' => $request->boolean('quirofano'),
             'opciones' => $this->catalogos->consulta($this->empresa->id())->where('campo', $campo)
-                ->orderBy('nombre')->orderBy('id')->simplePaginate(25)->appends(['campo' => $campo]),
+                ->orderBy('nombre')->orderBy('id')->paginate(25)->appends(['campo' => $campo]),
         ]);
     }
 

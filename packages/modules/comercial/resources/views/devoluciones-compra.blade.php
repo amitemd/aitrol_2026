@@ -56,9 +56,7 @@
                         <li class="list-group-item text-body-secondary">Todavía no se han registrado devoluciones.</li>
                     @endforelse
                 </ul>
-                @if ($notas->hasPages())
-                    <div class="card-footer">{{ $notas->links('pagination::bootstrap-5') }}</div>
-                @endif
+                <div class="card-footer">{{ $notas->links('partials.paginacion-tabla') }}</div>
             </section>
         </div>
     </div>

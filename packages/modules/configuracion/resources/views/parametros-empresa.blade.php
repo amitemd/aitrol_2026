@@ -37,7 +37,7 @@
                         </tbody>
                     </table>
                 </div>
-                @if ($parametros->hasPages())<div class="card-footer">{{ $parametros->links() }}</div>@endif
+                <div class="card-footer">{{ $parametros->links('partials.paginacion-tabla') }}</div>
             </section>
         </div>
     </div>

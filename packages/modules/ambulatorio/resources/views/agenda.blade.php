@@ -60,7 +60,7 @@
         @unless($laboratorio)
             <section class="amb-panel amb-filter-panel" id="busqueda-paciente">
                 <div class="amb-panel-head"><h2>Historia clínica por paciente</h2><a class="amb-inline-action" href="{{ route('ambulatorio.index') }}">@include('ambulatorio::icono', ['icono' => 'x-circle']) Limpiar filtros</a></div>
-                <form method="post" action="{{ route('ambulatorio.buscar') }}" class="amb-form amb-filters">
+                <form method="post" action="{{ route('ambulatorio.buscar') }}" class="amb-form amb-filters" data-tabla-filtro="turnos">
                     @csrf
                     <label>Desde<input name="desde" type="date" value="{{ old('desde', $filtros['desde']) }}" required></label>
                     <label>Hasta<input name="hasta" type="date" value="{{ old('hasta', $filtros['hasta']) }}" required></label>
@@ -153,8 +153,8 @@
                         </tbody>
                     </table>
                 </div>
-                @include('ambulatorio::paginas', ['paginas' => $turnos])
             @endif
+            @include('ambulatorio::paginas', ['paginas' => $turnos])
         </section>
     </div>
 @endsection

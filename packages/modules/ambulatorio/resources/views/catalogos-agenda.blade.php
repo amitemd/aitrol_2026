@@ -56,9 +56,7 @@
                     <li class="list-group-item text-body-secondary">Todavía no hay registros.</li>
                 @endforelse
             </ul>
-            @if($opciones->hasPages())
-                <div class="card-footer">{{ $opciones->links() }}</div>
-            @endif
+            <div class="card-footer">{{ $opciones->links('partials.paginacion-tabla') }}</div>
         </section>
     </div>
 @endsection

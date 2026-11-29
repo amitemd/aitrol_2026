@@ -121,7 +121,7 @@
                         </tbody>
                     </table>
                 </div>
-                @if ($registros->hasPages())<div class="card-footer">{{ $registros->links('pagination::bootstrap-5') }}</div>@endif
+                <div class="card-footer">{{ $registros->links('partials.paginacion-tabla') }}</div>
             </div>
         </div>
     </div>

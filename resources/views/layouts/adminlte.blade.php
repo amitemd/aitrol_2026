@@ -100,6 +100,7 @@
   <link rel="stylesheet" href="{{ asset('workspace.css') }}" />
   <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('comercial.js') }}?v={{ filemtime(public_path('comercial.js')) }}" defer></script>
   <link rel="stylesheet" href="{{ asset('clientes.css') }}?v={{ filemtime(public_path('clientes.css')) }}" />
+  <link rel="stylesheet" href="{{ asset('tablas.css') }}?v={{ filemtime(public_path('tablas.css')) }}" />
   <link rel="stylesheet" href="{{ asset('archivo-documentos.css') }}?v={{ filemtime(public_path('archivo-documentos.css')) }}" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/select2@4.0.13/dist/css/select2.min.css" />
   <link rel="stylesheet" href="{{ asset('adminlte/css/adminlte-select2.min.css') }}" />
@@ -135,6 +136,7 @@
       <div><strong>Copyright &copy; {{ date('Y') }}</strong> {{ __('All rights reserved.') }}</div>
     </footer>
   </div>
+  <template data-tabla-carga>@include('partials.carga-tabla')</template>
   @auth
     @if (auth()->user()->id_empresa && ! auth()->user()->empresa?->configuracion_inicial_pendiente)
       <template data-vicky-widget>
@@ -195,6 +197,7 @@
      module (since 4.1) — no page script needed. Only the no-flash snippet
      in <head> stays inline, because it must run before first paint. -->
   <!--end::Color Mode Toggle-->
+  <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('tablas.js') }}?v={{ filemtime(public_path('tablas.js')) }}" defer></script>
   <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('workspace.js') }}?v={{ filemtime(public_path('workspace.js')) }}" defer></script>
   <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('menu-lateral.js') }}?v={{ filemtime(public_path('menu-lateral.js')) }}" defer></script>
   <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('aitrol-brand.js') }}" defer></script>

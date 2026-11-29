@@ -36,7 +36,7 @@
                     </tbody>
                 </table>
             </div>
-            {{ $pendientes->withQueryString()->links() }}
+            {{ $pendientes->withQueryString()->links('partials.paginacion-tabla') }}
         </section>
         <section class="factura-seccion factura-recurrencia">
             <h2><i class="bi bi-arrow-repeat" aria-hidden="true"></i> Programaciones</h2>
@@ -64,7 +64,7 @@
                     </tbody>
                 </table>
             </div>
-            {{ $recurrencias->withQueryString()->links() }}
+            {{ $recurrencias->withQueryString()->links('partials.paginacion-tabla') }}
         </section>
     </div>
 </div>

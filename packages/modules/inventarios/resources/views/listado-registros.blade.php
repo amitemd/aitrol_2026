@@ -18,33 +18,19 @@
 
 <div data-ajax-resultados>
     @if ($registros === null)
-        <div class="px-3 py-3">
-            <p class="text-body-secondary small mb-3" role="status" data-ajax-carga-mensaje>Cargando productos…</p>
-            <div aria-hidden="true" data-ajax-esqueleto>
-                @for ($fila = 0; $fila < 4; $fila++)
-                    <div class="row g-3 mb-3">
-                        <div class="col-2"><span class="placeholder rounded w-75"></span></div>
-                        <div class="col-5"><span class="placeholder rounded w-75"></span></div>
-                        <div class="col-3"><span class="placeholder rounded w-50"></span></div>
-                    </div>
-                @endfor
-            </div>
+        @include('partials.carga-tabla', ['mensaje' => __('Cargando productos…')])
+        <div class="px-3">
             <a class="btn btn-outline-secondary btn-sm" href="{{ route($ruta.'.index', $filtros) }}" data-ajax-list-link data-ajax-reintentar hidden>Reintentar</a>
             <noscript><a class="btn btn-outline-secondary btn-sm" href="{{ route($ruta.'.index', $filtros) }}">Ver listado de productos</a></noscript>
         </div>
     @else
-    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 border-bottom px-3 py-2 small text-body-secondary">
-        @if ($registros instanceof \Illuminate\Pagination\LengthAwarePaginator)
-            <span>{{ $registros->total() }} {{ $registros->total() === 1 ? 'registro' : 'registros' }}</span>
-        @else
-            <span data-ajax-conteo role="status">{{ $registros->count() }} {{ $registros->count() === 1 ? 'registro cargado' : 'registros cargados' }}</span>
-        @endif
-        @if ($seccion === 'reportes')
+    @if ($seccion === 'reportes')
+        <div class="d-flex justify-content-end border-bottom px-3 py-2">
             <a class="btn btn-sm btn-outline-primary" href="{{ route($ruta.'.exportar', array_diff_key($filtros, ['page' => true, 'per_page' => true])) }}">
                 <i class="bi bi-download me-1" aria-hidden="true"></i> Exportar CSV
             </a>
-        @endif
-    </div>
+        </div>
+    @endif
     <div class="table-responsive">
         <table class="table table-hover align-middle mb-0">
             <caption class="visually-hidden">{{ $titulo }} de inventario</caption>
@@ -54,9 +40,9 @@
                     <th scope="col">{{ $columna }}</th>
                 @endforeach
             </tr></thead>
-            <tbody data-ajax-filas>
+            <tbody>
                 @forelse ($registros as $fila)
-                    <tr @if ($seccion === 'productos') data-ajax-producto="{{ $fila['id'] }}" @endif>
+                    <tr>
                         @if ($catalogo)
                             <th scope="row" class="text-nowrap">{{ $fila['codigo'] }}</th>
                             <td>{{ $fila['nombre'] }}
@@ -160,12 +146,6 @@
             </tbody>
         </table>
     </div>
-    @if ($registros instanceof \Illuminate\Pagination\LengthAwarePaginator && $registros->hasPages())
-        <div class="card-footer">{{ $registros->links('pagination::bootstrap-5') }}</div>
-    @elseif ($registros->hasMorePages())
-        <div class="card-footer text-center">
-            <a class="btn btn-outline-secondary btn-sm" href="{{ $registros->nextPageUrl() }}" data-ajax-mas>Cargar más</a>
-        </div>
-    @endif
+    <div class="card-footer">{{ $registros->onEachSide(1)->links('partials.paginacion-tabla') }}</div>
     @endif
 </div>

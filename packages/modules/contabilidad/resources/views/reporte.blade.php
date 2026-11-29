@@ -92,8 +92,8 @@
                     </tbody>
                 </table>
             </div>
-            @if ($registros instanceof \Illuminate\Pagination\LengthAwarePaginator && $registros->hasPages())
-                <div class="card-footer">{{ $registros->links('pagination::bootstrap-5') }}</div>
+            @if ($registros instanceof \Illuminate\Pagination\LengthAwarePaginator)
+                <div class="card-footer">{{ $registros->links('partials.paginacion-tabla') }}</div>
             @endif
             @endif
         </div>

@@ -7,7 +7,7 @@ use Aitrol\Comercial\Application\DocumentosComerciales;
 use Aitrol\Inventarios\Domain\CantidadInventario as Cantidad;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
-use Illuminate\Pagination\Paginator;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -94,7 +94,7 @@ final readonly class CobroFacturaVenta
                 ->when($corte !== null, fn (Builder $reversas) => $reversas->where('reversa.fecha', '<=', $corte->toDateString())));
     }
 
-    public function comprobantes(?string $busqueda): Paginator
+    public function comprobantes(?string $busqueda): LengthAwarePaginator
     {
         $consulta = $this->contexto->aplicarPeriodo($this->consultaCobros(), 'op.fecha')
             ->join('com_documentos as factura', fn ($join) => $join->on('factura.id', '=', 'op.id_factura_venta')
@@ -106,7 +106,7 @@ final readonly class CobroFacturaVenta
                 ->whereLike('factura.numero', '%'.$busqueda.'%')->orWhereLike('factura.tercero', '%'.$busqueda.'%')
                 ->orWhereLike('op.referencia', '%'.$busqueda.'%')));
 
-        return $consulta->orderByDesc('op.fecha')->orderByDesc('op.id')->simplePaginate(25, [
+        return $consulta->orderByDesc('op.fecha')->orderByDesc('op.id')->paginate(25, [
             'op.id', 'op.fecha', 'op.referencia', 'op.moneda', 'op.importe', 'factura.numero', 'factura.tercero', 'factura.id_cliente',
             'cuenta.nombre as destino', 'reversa.id as id_reversa',
         ])->appends(['q' => $busqueda]);

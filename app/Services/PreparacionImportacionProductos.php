@@ -10,11 +10,18 @@ use stdClass;
 
 final class PreparacionImportacionProductos
 {
-    /** @return array{categorias: array, filas_existencias: int, filas_invalidas: int, incidencias: array} */
+    public const VERSION = 3;
+
+    /** @return array{categorias: array, filas_existencias: int, filas_invalidas: int, incidencias: array, version: int} */
     public function datos(stdClass $tarea): array
     {
         return json_decode($tarea->preparacion ?? '{}', true, flags: JSON_THROW_ON_ERROR)
-            + ['categorias' => [], 'filas_existencias' => 0, 'filas_invalidas' => 0, 'incidencias' => []];
+            + ['categorias' => [], 'filas_existencias' => 0, 'filas_invalidas' => 0, 'incidencias' => [], 'version' => 1];
+    }
+
+    public function requiereRevalidar(stdClass $tarea, array $datos): bool
+    {
+        return (int) $tarea->procesadas === 0 && $datos['version'] < self::VERSION;
     }
 
     public function categorias(int $empresa, array $referencias): Collection

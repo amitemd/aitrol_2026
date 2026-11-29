@@ -156,9 +156,7 @@
                         </tbody>
                     </table>
                 </div>
-                @if ($eventos->hasPages())
-                    <div class="px-3 pt-3 border-top">{{ $eventos->links() }}</div>
-                @endif
+                <div class="px-3 pt-3 border-top">{{ $eventos->links('partials.paginacion-tabla') }}</div>
             </div>
         </div>
     </div>

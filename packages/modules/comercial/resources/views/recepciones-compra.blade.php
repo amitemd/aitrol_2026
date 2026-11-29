@@ -124,9 +124,7 @@
                         <p class="text-body-secondary mb-0">Todavía no se registran recepciones.</p>
                     @endforelse
                 </div>
-                @if ($recepciones->hasPages())
-                    <div class="card-footer">{{ $recepciones->links('pagination::bootstrap-5') }}</div>
-                @endif
+                <div class="card-footer">{{ $recepciones->links('partials.paginacion-tabla') }}</div>
             </section>
 
             @php

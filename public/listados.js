@@ -22,6 +22,7 @@
     }
     let listUrl = new URL(location.href);
     let listRequest;
+    let terminarCarga;
     let busquedaPendiente;
     let formRequest;
     let saving = false;
@@ -85,6 +86,9 @@
         listRequest?.abort();
         const controller = precarga?.controller ?? new AbortController();
         listRequest = controller;
+        terminarCarga?.();
+        const tabla = list.querySelector('table');
+        terminarCarga = tabla ? window.aitrolCargaTabla?.(tabla) : undefined;
         list.setAttribute('aria-busy', 'true');
         try {
             const page = await loadHtml(url, controller.signal, cabecerasListado, precarga?.response);
@@ -99,57 +103,21 @@
             list.dispatchEvent(new Event('aitrol:listado-actualizado', { bubbles: true }));
         } catch (error) {
             if (controller.signal.aborted) return;
-            const carga = list.querySelector('[data-ajax-carga-mensaje]');
-            if (carga) {
+            const reintento = list.querySelector('[data-ajax-reintentar]');
+            if (reintento) {
+                const carga = list.querySelector('[data-ajax-carga-mensaje]');
                 carga.textContent = 'Los productos siguen pendientes de cargar.';
                 list.querySelector('[data-ajax-esqueleto]').hidden = true;
-                const reintento = list.querySelector('[data-ajax-reintentar]');
                 reintento.href = url.href;
                 reintento.hidden = false;
             }
             notify(afterSave ? 'El cambio se guardó. Recarga el listado para ver el cambio.' : error.message, true);
         } finally {
-            if (listRequest === controller) list.removeAttribute('aria-busy');
-        }
-    }
-
-    async function loadMore(link) {
-        if (busquedaPendiente || list.getAttribute('aria-busy') === 'true') return;
-
-        const controller = new AbortController();
-        listRequest = controller;
-        list.setAttribute('aria-busy', 'true');
-        link.setAttribute('aria-disabled', 'true');
-        try {
-            const page = await loadHtml(link.href, controller.signal, cabecerasListado);
-            const rows = page.querySelector('[data-ajax-filas]');
-            if (!rows) throw new Error('No se pudieron cargar más registros.');
-            if (controller.signal.aborted) return;
-
-            const tbody = list.querySelector('[data-ajax-filas]');
-            if (listadoProductos) {
-                const ids = new Set([...tbody.rows].map((fila) => fila.dataset.ajaxProducto));
-                const nuevos = [...rows.rows].filter((fila) => fila.dataset.ajaxProducto && !ids.has(fila.dataset.ajaxProducto));
-                tbody.append(...nuevos);
-                const cantidad = tbody.rows.length;
-                list.querySelector('[data-ajax-conteo]').textContent = cantidad + (cantidad === 1 ? ' registro cargado' : ' registros cargados');
-            } else {
-                tbody.append(...rows.children);
+            if (listRequest === controller) {
+                terminarCarga?.();
+                terminarCarga = undefined;
+                list.removeAttribute('aria-busy');
             }
-            const next = page.querySelector('[data-ajax-mas]');
-            if (next) {
-                link.href = new URL(next.getAttribute('href'), link.href).href;
-            } else {
-                link.removeAttribute('href');
-                link.removeAttribute('data-ajax-mas');
-                link.classList.remove('btn', 'btn-outline-secondary');
-                link.textContent = 'Todos los registros están cargados.';
-            }
-        } catch (error) {
-            if (!controller.signal.aborted) notify(error.message, true);
-        } finally {
-            link.removeAttribute('aria-disabled');
-            if (listRequest === controller) list.removeAttribute('aria-busy');
         }
     }
 
@@ -257,24 +225,20 @@
     document.addEventListener('click', (event) => {
         if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
 
-        const link = event.target.closest('a[data-ajax-open], a[data-ajax-list-link], a[data-ajax-mas], .pagination a[href]');
+        const link = event.target.closest('a[data-ajax-open], a[data-ajax-list-link], .pagination a[href]');
         if (!link || link.origin !== location.origin) return;
         if (link.hasAttribute('data-ajax-open')) {
             event.preventDefault();
             if (!dialog.open && !saving) openForm(link);
         } else if (list.contains(link)) {
             event.preventDefault();
-            if (link.hasAttribute('data-ajax-mas')) {
-                loadMore(link);
-            } else {
-                const url = new URL(link.href);
-                if (listadoProductos && link.hasAttribute('data-ajax-list-link') && !link.hasAttribute('data-ajax-reintentar')) {
-                    list.querySelectorAll('[data-ajax-search] input[name], [data-ajax-search] select[name]').forEach((campo) => {
-                        campo.value = url.searchParams.get(campo.name) ?? '';
-                    });
-                }
-                loadList(url);
+            const url = new URL(link.href);
+            if (listadoProductos && link.hasAttribute('data-ajax-list-link') && !link.hasAttribute('data-ajax-reintentar')) {
+                list.querySelectorAll('[data-ajax-search] input[name], [data-ajax-search] select[name]').forEach((campo) => {
+                    campo.value = url.searchParams.get(campo.name) ?? '';
+                });
             }
+            loadList(url);
         }
     });
 

@@ -284,7 +284,20 @@
         frame.className = 'workspace-frame';
         frame.title = tab.button.textContent;
         frame.setAttribute('data-workspace-frame', '');
+        const carga = document.querySelector('template[data-tabla-carga]')?.content.firstElementChild.cloneNode(true);
+        if (carga) {
+            carga.classList.add('card', 'mx-3', 'mt-3');
+            frame.classList.add('tabla-cuerpo-pendiente');
+            tab.panel.append(carga);
+        }
+        function mostrarContenido() {
+            carga?.remove();
+            frame.classList.remove('tabla-cuerpo-pendiente');
+        }
+
+        frame.addEventListener('aitrol:contenido-listo', mostrarContenido, { once: true });
         frame.addEventListener('load', () => {
+            mostrarContenido();
             syncFrameTheme(frame);
             tab.cargada = true;
             frame.contentWindow?.addEventListener('aitrol:menu-changed', refreshSidebar);

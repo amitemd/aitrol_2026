@@ -10,7 +10,6 @@ use Closure;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Pagination\LengthAwarePaginator;
-use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -34,9 +33,9 @@ final readonly class InventarioSql implements RepositorioInventario
             ->appends(array_diff_key($filtros, ['page' => true]));
     }
 
-    public function listarProductosWeb(array $filtros): Paginator
+    public function listarProductosWeb(array $filtros): LengthAwarePaginator
     {
-        return $this->catalogos('productos', $filtros)->simplePaginate((int) ($filtros['per_page'] ?? 20), [
+        return $this->catalogos('productos', $filtros)->paginate((int) ($filtros['per_page'] ?? 20), [
             'id', 'codigo', 'nombre', 'codigo_barras', 'categoria', 'unidad', 'stock_minimo', 'fecha_vencimiento', 'activo',
             'id_usuario_creacion', 'id_usuario_modificacion', 'created_at', 'updated_at',
         ], page: (int) ($filtros['page'] ?? 1))->appends(array_diff_key($filtros, ['page' => true]));

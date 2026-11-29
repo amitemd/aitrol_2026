@@ -46,7 +46,7 @@
                         </tbody>
                     </table>
                 </div>
-                @if ($presupuestos->hasPages()) <div class="card-footer">{{ $presupuestos->links('pagination::bootstrap-5') }}</div> @endif
+                <div class="card-footer">{{ $presupuestos->links('partials.paginacion-tabla') }}</div>
             </section>
             @can('administrar-configuracion')
                 <section class="card">

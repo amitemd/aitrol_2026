@@ -8,9 +8,12 @@
     <title>@yield('title') · Aitrol</title>
     @yield('ambulatorio-catalogos')
     <link rel="stylesheet" href="{{ asset('ambulatorio.css') }}?v={{ filemtime(public_path('ambulatorio.css')) }}">
+    <link rel="stylesheet" href="{{ asset('tablas.css') }}?v={{ filemtime(public_path('tablas.css')) }}">
     <script defer nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('ambulatorio.js') }}?v={{ filemtime(public_path('ambulatorio.js')) }}"></script>
+    <script defer nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('tablas.js') }}?v={{ filemtime(public_path('tablas.js')) }}"></script>
 </head>
 <body>
+    <template data-tabla-carga>@include('partials.carga-tabla')</template>
     <a class="amb-skip" href="#contenido">Ir al contenido</a>
     <div class="amb-shell">
         <header class="amb-top">

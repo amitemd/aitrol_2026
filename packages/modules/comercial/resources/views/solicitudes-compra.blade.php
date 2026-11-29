@@ -40,7 +40,7 @@
                         </tbody>
                     </table>
                 </div>
-                @if ($solicitudes->hasPages()) <div class="card-footer">{{ $solicitudes->links('pagination::bootstrap-5') }}</div> @endif
+                <div class="card-footer">{{ $solicitudes->links('partials.paginacion-tabla') }}</div>
             </section>
         </div>
     </div>

@@ -37,6 +37,7 @@
                         </tbody>
                     </table>
                 </div>
+                <div class="card-footer">@include('partials.resumen-tabla', ['total' => count($sucursales), 'desde' => 1, 'hasta' => count($sucursales)])</div>
             </section>
         </div>
     </div>

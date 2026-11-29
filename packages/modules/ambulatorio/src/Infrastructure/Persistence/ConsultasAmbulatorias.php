@@ -7,6 +7,7 @@ use App\Models\Persona;
 use App\Models\User;
 use App\Services\Accesos;
 use App\Services\EmpresaActiva;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
@@ -35,7 +36,7 @@ final class ConsultasAmbulatorias
             ->select('t.*', 'p.identificacion', 'p.nombre', 'p.apellido', 'p.fecha_nacimiento', 'u.name as profesional');
     }
 
-    public function listado(array $filtros, bool $laboratorio): Paginator
+    public function listado(array $filtros, bool $laboratorio): LengthAwarePaginator
     {
         $agenda = $this->agenda();
         if ($laboratorio) {
@@ -61,7 +62,7 @@ final class ConsultasAmbulatorias
             }
         }
 
-        return $agenda->orderBy('t.inicio')->orderBy('t.id')->simplePaginate(20);
+        return $agenda->orderBy('t.inicio')->orderBy('t.id')->paginate(20);
     }
 
     public function conteos(string $hoy): Collection

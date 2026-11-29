@@ -42,9 +42,12 @@ final class ImportarProductos implements ShouldQueue
 
     public string $formato = 'csv';
 
-    public function __construct(public readonly string $importacion, string $formato = 'csv')
+    public bool $soloPreparar = false;
+
+    public function __construct(public readonly string $importacion, string $formato = 'csv', bool $soloPreparar = false)
     {
         $this->formato = $formato;
+        $this->soloPreparar = $soloPreparar;
         $this->onConnection('personas');
     }
 
@@ -76,13 +79,7 @@ final class ImportarProductos implements ShouldQueue
         $this->actualizar(['estado' => 'preparando', 'formato' => $this->formato]);
         $ruta = Storage::disk('local')->path(self::ruta($this->importacion, $this->formato));
         try {
-            ['total' => $total, 'filas' => $filas] = $this->prepararArchivo($ruta, $excel);
-            if ($total > 20000) {
-                throw new RuntimeException('La importación admite hasta 20.000 filas.');
-            }
-            if ($total === 0) {
-                throw new RuntimeException('El archivo no contiene filas de productos.');
-            }
+            ['total' => $total, 'filas' => $filas] = $this->leerArchivoParaImportar($ruta, $excel);
         } catch (RuntimeException $error) {
             $this->terminar('fallida', $error->getMessage());
 
@@ -100,7 +97,7 @@ final class ImportarProductos implements ShouldQueue
             if ($tarea->preparacion === null && $procesadas === 0) {
                 $preparacion = $this->prepararCatalogos((int) $tarea->id_empresa, $filas, $inventario);
                 $this->actualizar(['total' => $total, 'preparacion' => json_encode($preparacion, JSON_THROW_ON_ERROR)]);
-                if ($preparacion['filas_existencias'] > 0) {
+                if ($this->soloPreparar || $preparacion['filas_existencias'] > 0) {
                     $this->actualizar(['estado' => 'por_confirmar']);
 
                     return;
@@ -151,6 +148,33 @@ final class ImportarProductos implements ShouldQueue
     public function failed(?Throwable $error): void
     {
         $this->terminar('fallida', 'La importación se interrumpió. Puedes volver a cargar el archivo para importar las filas pendientes.');
+    }
+
+    /** @return array{total: int, preparacion: array{categorias: array, filas_existencias: int, filas_invalidas: int, incidencias: array, version: int}} */
+    public function recalcularPreparacion(int $empresa, LectorExcel $excel, RepositorioInventario $inventario): array
+    {
+        $ruta = Storage::disk('local')->path(self::ruta($this->importacion, $this->formato));
+        try {
+            ['total' => $total, 'filas' => $filas] = $this->leerArchivoParaImportar($ruta, $excel);
+        } catch (RuntimeException $error) {
+            throw ValidationException::withMessages(['archivo' => $error->getMessage()]);
+        }
+
+        return ['total' => $total, 'preparacion' => $this->prepararCatalogos($empresa, $filas, $inventario)];
+    }
+
+    /** @return array{total: int, filas: Generator<int, list<string|null>>} */
+    private function leerArchivoParaImportar(string $ruta, LectorExcel $excel): array
+    {
+        $archivo = $this->prepararArchivo($ruta, $excel);
+        if ($archivo['total'] > 20000) {
+            throw new RuntimeException('La importación admite hasta 20.000 filas.');
+        }
+        if ($archivo['total'] === 0) {
+            throw new RuntimeException('El archivo no contiene filas de productos.');
+        }
+
+        return $archivo;
     }
 
     /** @return array{total: int, filas: Generator<int, list<string|null>>} */
@@ -302,7 +326,8 @@ final class ImportarProductos implements ShouldQueue
                 }
             }
 
-            return ['categorias' => $categorias, 'filas_existencias' => $existencias, 'filas_invalidas' => $filasInvalidas, 'incidencias' => $incidencias];
+            return ['categorias' => $categorias, 'filas_existencias' => $existencias, 'filas_invalidas' => $filasInvalidas,
+                'incidencias' => $incidencias, 'version' => PreparacionImportacionProductos::VERSION];
         }, attempts: 3);
     }
 
@@ -356,6 +381,13 @@ final class ImportarProductos implements ShouldQueue
                     : $decimal;
             }
         }
+        if (preg_match('/\A-(?:\d+(?:\.\d*)?|\.\d+)\z/', $datos['cantidad_inicial'] ?? '')) {
+            $datos['cantidad_inicial'] = '0';
+        }
+        if (preg_match('/\A\+?(?:\d+(?:\.\d*)?|\.\d+)\z/', $datos['costo_unitario_inicial'] ?? '')
+            && (float) $datos['costo_unitario_inicial'] <= 100000) {
+            $datos['costo_unitario_inicial'] = number_format((float) $datos['costo_unitario_inicial'], 2, '.', '');
+        }
         if (preg_match('/\A[0-9]{2}\/[0-9]{2}\/[0-9]{4}\z/', $datos['fecha_vencimiento'] ?? '')) {
             $fecha = DateTimeImmutable::createFromFormat('!d/m/Y', $datos['fecha_vencimiento']);
             if ($fecha && $fecha->format('d/m/Y') === $datos['fecha_vencimiento']) {
@@ -373,7 +405,7 @@ final class ImportarProductos implements ShouldQueue
             'codigo_barras' => ['nullable', 'max:80'],
             'descripcion' => ['nullable', 'max:500'],
             'cantidad_inicial' => ['nullable', 'numeric', 'decimal:0,3', 'min:0', 'max:1000000'],
-            'costo_unitario_inicial' => ['nullable', 'numeric', 'decimal:0,4', 'min:0', 'max:100000'],
+            'costo_unitario_inicial' => ['nullable', 'numeric', 'decimal:0,2', 'min:0', 'max:100000'],
         ] + config('inventarios.reglas_trazabilidad_producto'));
         if ($validacion->fails()) {
             $error = 'Revisa los campos de la fila: '.implode(', ', array_keys($validacion->errors()->messages())).'.';

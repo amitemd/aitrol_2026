@@ -100,9 +100,7 @@
                     <div class="cliente-dialog-cuerpo archivo-documentos__visor" data-archivo-contenido></div>
                 </dialog>
             @endif
-            @if ($documentos->hasPages())
-                <div class="mt-3">{{ $documentos->links('pagination::bootstrap-5') }}</div>
-            @endif
+            <div class="mt-3">{{ $documentos->links('partials.paginacion-tabla') }}</div>
         </div>
     </div>
 @endsection

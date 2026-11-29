@@ -78,7 +78,7 @@
                     </table>
                 </div>
                 <div class="card-footer d-flex flex-wrap gap-2 justify-content-end">
-                    {{ $consultas->links('pagination::bootstrap-5') }}
+                    {{ $consultas->links('partials.paginacion-tabla') }}
                     <a class="btn btn-outline-secondary" href="{{ route(Gate::allows('permiso', ['ventas.documentos.index', 'leer']) ? 'ventas.documentos.index' : 'clientes.documentos.facturas') }}">Volver a las facturas</a>
                 </div>
             </section>

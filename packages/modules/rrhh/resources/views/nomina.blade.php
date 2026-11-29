@@ -52,9 +52,7 @@
                             </tbody>
                         </table>
                     </div>
-                    @if ($roles->hasPages())
-                        <div class="card-footer" data-ajax-modal-page>{{ $roles->links() }}</div>
-                    @endif
+                    <div class="card-footer" data-ajax-modal-page>{{ $roles->links('partials.paginacion-tabla') }}</div>
                     @if ($nomina->estado === 'cerrada')
                         @can('permiso', ['rrhh.nomina.index', 'actualizar'])
                             <form method="POST" action="{{ route('rrhh.nomina.estado', $nomina->id) }}" class="card-footer d-flex flex-wrap gap-2 align-items-end" data-ajax-form>

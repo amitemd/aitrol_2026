@@ -45,7 +45,7 @@
                     </table>
                 </div>
                 <div class="card-footer d-flex flex-wrap gap-2 justify-content-between">
-                    {{ $ordenes->links('pagination::bootstrap-5') }}
+                    {{ $ordenes->links('partials.paginacion-tabla') }}
                     <div class="ms-auto d-flex gap-2 flex-wrap">
                         @can('administrar-configuracion')
                             <a class="btn btn-outline-primary" href="{{ route('compras.aprobaciones.politica') }}">Política de aprobación</a>

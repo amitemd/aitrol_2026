@@ -1,0 +1,41 @@
+.tabla-resumen {
+    color: var(--bs-secondary-color, var(--amb-muted));
+    font-size: .875rem;
+    margin: 0;
+}
+
+.tabla-esqueleto {
+    padding: 1rem;
+    background: var(--bs-card-bg, var(--amb-paper, var(--bs-body-bg)));
+}
+
+.tabla-esqueleto-fila {
+    display: grid;
+    grid-template-columns: 1fr 2.5fr 1fr;
+    gap: clamp(.75rem, 5vw, 4.75rem);
+    width: min(78%, 80rem);
+    margin-block: 1.35rem;
+}
+
+.tabla-esqueleto-fila span {
+    height: .95rem;
+    border-radius: .35rem;
+    background: var(--bs-secondary-color, var(--amb-muted));
+    animation: tabla-cargando 1.8s ease-in-out infinite alternate;
+}
+
+.tabla-cuerpo-pendiente {
+    display: none;
+}
+
+@keyframes tabla-cargando {
+    from { opacity: .28; }
+    to { opacity: .55; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .tabla-esqueleto-fila span {
+        animation: none;
+        opacity: .4;
+    }
+}

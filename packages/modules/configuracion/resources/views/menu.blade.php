@@ -73,6 +73,7 @@
                                 </tbody>
                             </table>
                         </div>
+                        <div class="card-footer">@include('partials.resumen-tabla', ['total' => count($resultados), 'desde' => 1, 'hasta' => count($resultados)])</div>
                     </section>
                 </div>
                 @if ($opcion || request()->boolean('crear') || $errors->any())

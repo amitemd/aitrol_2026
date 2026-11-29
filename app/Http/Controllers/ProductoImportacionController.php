@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Aitrol\Inventarios\Application\RepositorioInventario;
 use App\Jobs\ImportarProductos;
 use App\Services\EmpresaActiva;
+use App\Services\LectorExcel;
 use App\Services\PreparacionImportacionProductos;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
@@ -63,6 +64,7 @@ final class ProductoImportacionController extends Controller
             return $this->revisionCerrada($request, $tarea);
         }
         $datos = $this->preparador->datos($tarea);
+        $requiereRevalidar = $this->preparador->requiereRevalidar($tarea, $datos);
         $categorias = $this->preparador->categorias($empresa, $datos['categorias']);
         $plantillas = DB::table('inv_plantillas_contables')->where('id_empresa', $empresa)->where('activo', true)
             ->orderBy('nombre')->get(['id', 'nombre']);
@@ -72,24 +74,39 @@ final class ProductoImportacionController extends Controller
             ->get(['b.id', 'b.nombre', 'b.es_principal', 's.nombre as sucursal']);
         $cuentas = $this->preparador->cuentasApertura($empresa)->orderBy('codigo')->get(['id', 'codigo', 'nombre']);
 
-        return view('configuracion::revisar-importacion-productos', compact('tarea', 'datos', 'categorias', 'plantillas', 'bodegas', 'cuentas'));
+        return view('configuracion::revisar-importacion-productos', compact('tarea', 'datos', 'categorias', 'plantillas', 'bodegas', 'cuentas', 'requiereRevalidar'));
     }
 
-    public function confirmar(Request $request, string $importacion, RepositorioInventario $inventario): RedirectResponse|JsonResponse
+    public function confirmar(Request $request, string $importacion, RepositorioInventario $inventario, LectorExcel $excel): RedirectResponse|JsonResponse
     {
         $entrada = $request->validate([
+            'revalidar' => ['sometimes', 'boolean'],
             'plantillas' => ['sometimes', 'array'],
             'plantillas.*' => ['nullable', 'integer', 'min:1'],
             'id_bodega_apertura' => ['nullable', 'integer', 'min:1'],
             'id_cuenta_apertura' => ['nullable', 'integer', 'min:1'],
         ]);
         $empresa = $this->empresa->id();
-        $redireccion = $this->empresa->transaccion(function () use ($request, $entrada, $empresa, $importacion, $inventario): ?RedirectResponse {
+        $respuesta = $this->empresa->transaccion(function () use ($request, $entrada, $empresa, $importacion, $inventario, $excel): RedirectResponse|JsonResponse|null {
             $tarea = $this->tarea($importacion, bloquear: true);
             if ($tarea->estado !== 'por_confirmar') {
                 return $this->revisionCerrada($request, $tarea);
             }
             $datos = $this->preparador->datos($tarea);
+            $requiereRevalidar = $this->preparador->requiereRevalidar($tarea, $datos);
+            if ($requiereRevalidar) {
+                $revision = (new ImportarProductos($importacion, $tarea->formato))->recalcularPreparacion($empresa, $excel, $inventario);
+                DB::table('inv_importaciones')->where('id', $importacion)->where('id_empresa', $empresa)->update([
+                    'total' => $revision['total'],
+                    'preparacion' => json_encode($revision['preparacion'], JSON_THROW_ON_ERROR),
+                    'error' => null, 'updated_at' => now(),
+                ]);
+            }
+            if ($requiereRevalidar || $request->boolean('revalidar')) {
+                return $request->routeIs('api.*')
+                    ? $this->show($importacion)
+                    : to_route('configuracion.importaciones.productos.revisar', $importacion);
+            }
             foreach (array_filter($entrada['plantillas'] ?? []) as $idCategoria => $idPlantilla) {
                 if (! array_key_exists($idCategoria, $datos['categorias'])) {
                     throw ValidationException::withMessages(['plantillas' => 'Elige una categoría de esta importación.']);
@@ -112,8 +129,8 @@ final class ProductoImportacionController extends Controller
 
             return null;
         });
-        if ($redireccion !== null) {
-            return $redireccion;
+        if ($respuesta !== null) {
+            return $respuesta;
         }
 
         if ($request->routeIs('api.*')) {
@@ -123,7 +140,7 @@ final class ProductoImportacionController extends Controller
                 ->header('Location', $estado);
         }
 
-        return to_route('configuracion.importaciones.productos.index')->with('estado', 'Importación confirmada. Consulta el avance en el historial.');
+        return to_route('configuracion.importaciones.productos.index')->with('estado', 'Solicitud recibida. Consulta el avance de la importación.');
     }
 
     public function store(Request $request): RedirectResponse|JsonResponse
