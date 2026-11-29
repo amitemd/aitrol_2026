@@ -77,6 +77,17 @@
                         @include('ambulatorio::mediciones-triaje', ['toma' => $registro])
                     @else
                     <dl class="amb-record-body">
+                        @if($registro->tipo === 'receta' && filled($registro->contenido['amb_cantidad'] ?? null))
+                            @php
+                                $receta = $registro->contenido;
+                                $unidadesReceta = \Aitrol\Ambulatorio\Domain\FlujoAmbulatorio::UNIDADES_RECETA;
+                            @endphp
+                            <dt>Dosis por toma</dt><dd>{{ $receta['amb_dosis'] }} · {{ $unidadesReceta[$receta['amb_unidad_dosis']] ?? '' }}</dd>
+                            <dt>Vía de administración</dt><dd>{{ $receta['amb_via'] }}</dd>
+                            <dt>Frecuencia</dt><dd>{{ $receta['amb_frecuencia_tipo'] === 'personalizada' ? $receta['amb_frecuencia'] : 'Cada '.$receta['amb_intervalo_horas'].' horas' }}</dd>
+                            <dt>Duración</dt><dd>{{ $receta['amb_duracion_dias'] }} {{ $receta['amb_duracion_dias'] === '1' ? 'día' : 'días' }}</dd>
+                            <dt>Cantidad a dispensar</dt><dd>{{ $receta['amb_cantidad'] }} {{ mb_strtolower($unidadesReceta[$receta['amb_unidad_cantidad']] ?? '') }} ({{ $receta['amb_cantidad_letras'] }})</dd>
+                        @endif
                         @if(isset($registro->contenido['medicamento']['presentacion']))
                             @foreach(['generico' => 'Nombre genérico', 'comercial' => 'Nombre comercial', 'composicion' => 'Composición',
                                 'concentracion' => 'Concentración', 'presentacion' => 'Presentación', 'forma' => 'Forma farmacéutica',

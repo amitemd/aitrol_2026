@@ -55,6 +55,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'amb_manzana', 'amb_villa', 'amb_referencia',
             'amb_diagnostico', 'amb_plan', 'amb_titulo', 'amb_detalle', 'amb_cie10', 'amb_signos',
             'amb_seleccion', 'amb_observacion', 'amb_medicamento',
+            'amb_dosis', 'amb_unidad_dosis', 'amb_via', 'amb_frecuencia_tipo', 'amb_intervalo_horas',
+            'amb_frecuencia', 'amb_duracion_dias', 'amb_cantidad', 'amb_unidad_cantidad', 'amb_cantidad_letras',
             ...array_keys(FlujoAmbulatorio::MEDICIONES_TRIAJE),
         ]);
         $exceptions->dontFlash(['clave_firma', 'token']);

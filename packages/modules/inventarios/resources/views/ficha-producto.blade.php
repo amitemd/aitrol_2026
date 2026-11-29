@@ -23,7 +23,7 @@
         <div class="ficha-bloque">
             @include('partials.ficha-bloque-titulo', ['tituloBloque' => 'Identificación', 'iconoBloque' => 'bi-upc-scan'])
             <div class="row g-3">
-                @foreach (['codigo' => ['Código', 60, 'col-sm-4'], 'nombre' => ['Nombre', 160, 'col-sm-8'],
+                @foreach (['codigo' => ['Código', 60, 'col-sm-4'], 'nombre' => ['Nombre', 255, 'col-sm-8'],
                     'codigo_barras' => ['Código de barras', 80, 'col-sm-4'], 'id_marca' => ['Marca', 100, 'col-sm-4'], 'modelo' => ['Modelo', 100, 'col-sm-4']] as $campo => [$etiqueta, $maximo, $ancho])
                     <div class="{{ $ancho }}">
                         <label class="form-label" for="producto-{{ $campo }}">{{ __($etiqueta) }}</label>

@@ -169,7 +169,8 @@ final class AtencionAmbulatoria
             $mismaNota = $anterior !== null && $anterior['clave'] === $clave;
             $camposObligatorios = match ($tipo) {
                 'consulta' => ['amb_motivo', 'amb_diagnostico', 'amb_plan'],
-                'receta' => ['amb_medicamento', 'amb_detalle'],
+                'receta' => [...FlujoAmbulatorio::CAMPOS_RECETA,
+                    ($contenido['amb_frecuencia_tipo'] ?? '') === 'personalizada' ? 'amb_frecuencia' : 'amb_intervalo_horas'],
                 default => ['amb_titulo', 'amb_detalle'],
             };
             $incompleto = array_any($camposObligatorios, fn (string $campo): bool => ($contenido[$campo] ?? '') === '');

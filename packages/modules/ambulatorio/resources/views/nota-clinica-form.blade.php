@@ -5,7 +5,7 @@
     $etiquetas = $consulta ? [
         'amb_motivo' => ['Motivo', 2], 'amb_examen' => ['Examen y hallazgos', 3], 'amb_signos' => ['Signos vitales', 2],
         'amb_diagnostico' => ['Diagnóstico', 2], 'amb_plan' => ['Plan y seguimiento', 3],
-    ] : ($receta ? ['amb_detalle' => ['Dosis, vía, frecuencia, duración e indicaciones', 5]]
+    ] : ($receta ? ['amb_detalle' => ['Indicaciones adicionales', 3]]
         : ['amb_titulo' => ['Motivo del seguimiento', 1], 'amb_detalle' => ['Evolución clínica', 5]]);
 @endphp
 <details class="amb-create" @if($nota || $receta) open @endif>
@@ -28,6 +28,7 @@
                     @endif
                 </select>
             </div>
+            @include('ambulatorio::pauta-receta')
         @endif
         @foreach($etiquetas as $campo => [$etiqueta, $filas])
             @if($campo === 'amb_plan')

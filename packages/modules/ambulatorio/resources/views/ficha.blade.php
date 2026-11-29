@@ -40,7 +40,7 @@
             @endforeach
         </div>
     </section>
-    <div class="amb-ficha-grid" data-panel-activo="{{ $panel }}">
+    <div class="amb-ficha-grid" data-panel-activo="{{ $panel }}" data-conteos-url="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'fragmento' => 'conteos']) }}">
         <div class="amb-stack">
             <div class="amb-contexto-clinico amb-stack">
             <section class="amb-panel amb-patient-details">
@@ -117,7 +117,7 @@
                             <small>Ver agenda del paciente</small>
                         @elseif($completa)
                             @php($cantidad = $conteos->only($tiposTarjeta)->sum())
-                            <small>{{ $cantidad }} {{ $cantidad === 1 ? 'registro' : 'registros' }}</small>
+                            <small data-ficha-conteo="{{ $id }}">{{ $cantidad }} {{ $cantidad === 1 ? 'registro' : 'registros' }}</small>
                         @else
                             <small data-ficha-conteo="{{ $id }}">Cargando…</small>
                         @endif

@@ -186,11 +186,16 @@ final class AmbulatorioController
     public function ficha(Request $request, int $turno): View|JsonResponse
     {
         $fragmento = $request->string('fragmento')->toString();
-        abort_unless(in_array($fragmento, ['', 'resumen', 'panel'], true), 404);
+        abort_unless(in_array($fragmento, ['', 'resumen', 'panel', 'conteos'], true), 404);
         $cita = $fragmento === '' ? $this->consultas->ficha($turno) : $this->consultas->contextoFicha($turno);
         abort_if($cita === null, 404);
 
         $tarjetas = FlujoAmbulatorio::TARJETAS;
+        if ($fragmento === 'conteos') {
+            $conteos = $this->consultas->resumenHistoria($cita->id_paciente);
+
+            return response()->json(['conteos' => array_map(fn (array $tarjeta): int => (int) $conteos->only($tarjeta[2])->sum(), $tarjetas)]);
+        }
         $panel = $request->string('panel', 'resumen')->toString();
         abort_unless(isset($tarjetas[$panel]) || in_array($panel, ['resumen', 'bitacora', 'proximos', 'historia'], true), 404);
         $completa = $request->boolean('completa');
@@ -384,6 +389,18 @@ final class AmbulatorioController
         }
         if ($tipo === 'receta') {
             $reglas['amb_medicamento'] = ['nullable', 'string', 'regex:/^(?:producto|vademecum):[1-9][0-9]{0,17}$/D'];
+            $reglas += [
+                'amb_dosis' => ['nullable', 'numeric', 'decimal:0,3', 'min:0.001', 'max:999999'],
+                'amb_unidad_dosis' => ['nullable', Rule::in(array_keys(FlujoAmbulatorio::UNIDADES_RECETA))],
+                'amb_via' => ['nullable', 'string', 'max:80'],
+                'amb_frecuencia_tipo' => ['nullable', Rule::in(['horas', 'personalizada'])],
+                'amb_intervalo_horas' => ['exclude_if:amb_frecuencia_tipo,personalizada', 'nullable', 'integer', 'min:1', 'max:8760'],
+                'amb_frecuencia' => ['exclude_unless:amb_frecuencia_tipo,personalizada', 'nullable', 'string', 'max:200'],
+                'amb_duracion_dias' => ['nullable', 'integer', 'min:1', 'max:3650'],
+                'amb_cantidad' => ['nullable', 'numeric', 'decimal:0,3', 'min:0.001', 'max:999999'],
+                'amb_unidad_cantidad' => ['nullable', Rule::in(array_keys(FlujoAmbulatorio::UNIDADES_RECETA))],
+                'amb_cantidad_letras' => ['nullable', 'string', 'max:180'],
+            ];
         }
 
         $datos = $request->validate($reglas);
@@ -399,13 +416,23 @@ final class AmbulatorioController
             $contenido['amb_cie10'] = $codigos;
         }
         if ($tipo === 'receta') {
-            $contenido['amb_medicamento'] = $datos['amb_medicamento'] ?? '';
+            foreach ([...FlujoAmbulatorio::CAMPOS_RECETA, 'amb_frecuencia_tipo', 'amb_intervalo_horas', 'amb_frecuencia'] as $campo) {
+                $contenido[$campo] = (string) ($datos[$campo] ?? '');
+            }
+            $contenido['amb_frecuencia_tipo'] = $datos['amb_frecuencia_tipo'] ?? 'horas';
+            if ($contenido['amb_cantidad'] !== '' && class_exists(\NumberFormatter::class)) {
+                $formateador = new \NumberFormatter('es', \NumberFormatter::SPELLOUT);
+                $contenido['amb_cantidad_letras'] = $formateador->format((float) $contenido['amb_cantidad']) ?: '';
+            }
+            $contenido['amb_cantidad_letras'] = Str::upper($contenido['amb_cantidad_letras']);
+            $contenido['amb_via'] = Str::upper($contenido['amb_via']);
+            $contenido['amb_frecuencia'] = Str::upper($contenido['amb_frecuencia']);
         }
 
         return response()->json($this->ambulatorio->autoguardar(
             $this->empresa->id(), $turno, (int) $request->user()->id, $request->user()->is_admin === true,
             $tipo, $datos['clave'], (int) $datos['revision'], $contenido,
-        ) + ['siguiente' => (string) Str::uuid()]);
+        ) + ['siguiente' => (string) Str::uuid(), 'cantidad_letras' => $contenido['amb_cantidad_letras'] ?? null]);
     }
 
     public function buscarMedicamentos(Request $request): JsonResponse

@@ -364,7 +364,7 @@ final class ImportarProductos implements ShouldQueue
         }
         $validacion = Validator::make($datos, [
             'codigo' => ['required', 'max:60'],
-            'nombre' => ['required', 'max:160'],
+            'nombre' => ['required', 'max:255'],
             'unidad' => ['required', 'max:30'],
             'marca' => ['nullable', 'max:100'],
             'categoria' => ['nullable', 'max:100'],

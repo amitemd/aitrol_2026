@@ -223,6 +223,11 @@ details[open] > summary .amb-plus::before { content: "−"; }
 .amb-resumen-acciones > .amb-btn:not(.amb-primary) .amb-icon { color: var(--amb-accent); }
 .amb-panel-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .amb-nota-form [data-nota-texto] { text-transform: uppercase; }
+.amb-pauta-receta { min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 10px; margin: 0; padding: 11px; border: 1px solid var(--amb-line); border-radius: 8px; background: #f7fafc; }
+.amb-pauta-receta legend { padding: 0 5px; color: var(--amb-accent); font-weight: 700; }
+.amb-pauta-total, .amb-pauta-calculo { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: .86rem; }
+.amb-pauta-total output { font-weight: 650; }
+.amb-pauta-calculo { padding-top: 7px; border-top: 1px solid var(--amb-line); color: var(--amb-muted); }
 .amb-nota-pie { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--amb-muted); font-size: .85rem; }
 .amb-nota-pie > [data-nota-nueva] { margin-inline-start: auto; }
 .amb-cie10 .select2-selection--multiple { min-height: 40px; border-color: #c7d7e1; border-radius: 7px; }

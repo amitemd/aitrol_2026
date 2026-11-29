@@ -1759,7 +1759,7 @@
           },
           "nombre": {
             "type": "string",
-            "maxLength": 160
+            "maxLength": 255
           },
           "descripcion": {
             "type": [
@@ -1898,7 +1898,7 @@
           },
           "nombre": {
             "type": "string",
-            "maxLength": 160
+            "maxLength": 255
           },
           "descripcion": {
             "type": [
@@ -2016,7 +2016,7 @@
           },
           "nombre": {
             "type": "string",
-            "maxLength": 160
+            "maxLength": 255
           },
           "descripcion": {
             "type": [

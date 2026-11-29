@@ -218,6 +218,8 @@ function prepararNota(form) {
     const nueva = form.querySelector('[data-nota-nueva]');
     const diagnosticos = form.querySelector('[data-cie10]');
     const medicamento = form.querySelector('[data-medicamentos]');
+    const pauta = form.querySelector('[data-pauta-receta]');
+    const cantidadLetras = form.querySelector('[data-cantidad-letras]');
     const textos = form.querySelectorAll('[data-nota-texto]');
     const $ = window.jQuery;
     let temporizador;
@@ -263,13 +265,17 @@ function prepararNota(form) {
                 form.dataset.siguiente = nota.siguiente;
                 guardados = paquete.cambios;
                 paquete = null;
+                actualizarConteosFicha();
                 if (guardados === cambios) {
                     notasPendientes.delete(form);
                     estado.textContent = nota.incompleto ? 'Borrador guardado · completa los campos de la nota' : 'Guardado';
                     if (nueva) {
                         nueva.hidden = nota.incompleto;
                     }
-                    if (medicamento && !nota.incompleto) {
+                    if (cantidadLetras) {
+                        cantidadLetras.textContent = nota.cantidad_letras || '—';
+                    }
+                    if (medicamento || form.elements.tipo_registro.value === 'consulta') {
                         actualizarHistorialNotas(form.closest('.amb-records'));
                     }
                 }
@@ -290,6 +296,72 @@ function prepararNota(form) {
         estado.textContent = 'Cambios pendientes…';
         clearTimeout(temporizador);
         temporizador = setTimeout(guardar, 700);
+    }
+
+    function sugerirCantidad() {
+        if (!pauta) {
+            return null;
+        }
+        const campos = form.elements;
+        const personalizada = campos.amb_frecuencia_tipo.value === 'personalizada';
+        for (const [selector, campo, oculto] of [
+            ['[data-frecuencia-horas]', campos.amb_intervalo_horas, personalizada],
+            ['[data-frecuencia-texto]', campos.amb_frecuencia, !personalizada],
+        ]) {
+            pauta.querySelector(selector).hidden = oculto;
+            campo.disabled = oculto;
+        }
+        const bloque = pauta.querySelector('[data-pauta-calculo]');
+        const tomas = campos.amb_duracion_dias.valueAsNumber * 24 / campos.amb_intervalo_horas.valueAsNumber;
+        const dosis = campos.amb_dosis.valueAsNumber;
+        const dosisMilesimas = Math.round(dosis * 1000);
+        const unidad = campos.amb_unidad_dosis.value;
+        const unidadCantidad = campos.amb_unidad_cantidad.value;
+        const cantidad = dosisMilesimas * tomas / 1000;
+        const mostrar = !personalizada && unidad && (!unidadCantidad || unidadCantidad === unidad)
+            && Number.isInteger(tomas) && tomas > 0 && dosis > 0 && Math.abs(dosis * 1000 - dosisMilesimas) < 1e-6
+            && cantidad <= 999999;
+        bloque.hidden = !mostrar;
+        if (!mostrar) {
+            return null;
+        }
+        const formato = new Intl.NumberFormat('es-EC', { maximumFractionDigits: 3 });
+        const etiqueta = campos.amb_unidad_dosis.selectedOptions[0].textContent.toLowerCase();
+        const distinta = campos.amb_cantidad.value && campos.amb_cantidad.valueAsNumber !== cantidad;
+        pauta.querySelector('[data-pauta-sugerida]').textContent = 'Sugerencia: ' + formato.format(cantidad) + ' ' + etiqueta
+            + (distinta ? '. La cantidad ingresada es distinta.' : '.');
+        return { cantidad, unidad };
+    }
+
+    if (pauta) {
+        pauta.addEventListener('input', (event) => {
+            if (event.target.matches('[type="number"]')) {
+                if (event.target.name === 'amb_cantidad' && cantidadLetras) {
+                    cantidadLetras.textContent = '—';
+                }
+                sugerirCantidad();
+                programar();
+            }
+        });
+        pauta.addEventListener('change', (event) => {
+            if (event.target.matches('select')) {
+                sugerirCantidad();
+                programar();
+            }
+        });
+        pauta.querySelector('[data-aplicar-cantidad]').addEventListener('click', () => {
+            const sugerencia = sugerirCantidad();
+            if (sugerencia) {
+                form.elements.amb_cantidad.value = sugerencia.cantidad;
+                form.elements.amb_unidad_cantidad.value = sugerencia.unidad;
+                if (cantidadLetras) {
+                    cantidadLetras.textContent = '—';
+                }
+                sugerirCantidad();
+                programar();
+            }
+        });
+        sugerirCantidad();
     }
 
     for (const campo of textos) {
@@ -370,6 +442,13 @@ function prepararNota(form) {
         if (medicamento) {
             medicamento.value = '';
             $?.(medicamento).trigger('change.select2');
+            for (const campo of pauta.querySelectorAll('select, input[type="number"]')) {
+                campo.value = campo.name === 'amb_frecuencia_tipo' ? 'horas' : '';
+            }
+            if (cantidadLetras) {
+                cantidadLetras.textContent = '—';
+            }
+            sugerirCantidad();
         }
         nueva.hidden = true;
         estado.textContent = medicamento ? 'Nuevo medicamento · autoguardado activo' : 'Nueva evolución · autoguardado activo';
@@ -627,6 +706,7 @@ if (editorAntecedentes) {
             const { antecedentes } = await respuesta.json();
             editorAntecedentes.close();
             destino.innerHTML = antecedentes;
+            actualizarConteosFicha();
             [...destino.querySelectorAll('[data-editar-antecedente]')].find((boton) => boton.dataset.editarAntecedente === form.action)?.focus();
         } catch {
             error.textContent = 'No se confirmó el guardado. Inténtalo de nuevo.';
@@ -641,6 +721,37 @@ if (editorAntecedentes) {
 
 const ficha = document.querySelector('[data-panel-activo]');
 let navegacionClinica;
+let consultaConteos;
+let conteosActualizados = false;
+
+function mostrarConteosFicha(conteos) {
+    for (const contador of document.querySelectorAll('[data-ficha-conteo]')) {
+        const total = conteos[contador.dataset.fichaConteo] ?? 0;
+        contador.textContent = total + (total === 1 ? ' registro' : ' registros');
+    }
+}
+
+async function actualizarConteosFicha() {
+    if (!ficha?.dataset.conteosUrl) {
+        return;
+    }
+    consultaConteos?.abort();
+    const solicitud = new AbortController();
+    consultaConteos = solicitud;
+    try {
+        const respuesta = await fetch(ficha.dataset.conteosUrl, { headers, cache: 'no-store', signal: solicitud.signal });
+        if (!respuesta.ok || respuesta.redirected) {
+            return;
+        }
+        const { conteos } = await respuesta.json();
+        if (!solicitud.signal.aborted) {
+            mostrarConteosFicha(conteos);
+            conteosActualizados = true;
+        }
+    } catch {
+        // El valor anterior sigue disponible hasta la próxima actualización.
+    }
+}
 
 for (const destino of document.querySelectorAll('[data-ficha-fragmento]')) {
     cargarFicha(destino);
@@ -742,9 +853,8 @@ async function cargarFicha(destino) {
             document.querySelector('[data-ficha-triaje]').innerHTML = contenido.triaje;
             document.querySelector('[data-ficha-antecedentes]').innerHTML = contenido.antecedentes;
 
-            for (const contador of document.querySelectorAll('[data-ficha-conteo]')) {
-                const total = contenido.conteos[contador.dataset.fichaConteo] ?? 0;
-                contador.textContent = total + (total === 1 ? ' registro' : ' registros');
+            if (!conteosActualizados) {
+                mostrarConteosFicha(contenido.conteos);
             }
         }
     } catch {
@@ -757,8 +867,10 @@ async function cargarFicha(destino) {
             const antecedentes = document.querySelector('[data-ficha-antecedentes]');
             antecedentes.querySelector('[data-ficha-aviso]').textContent = 'No se pudieron cargar los antecedentes.';
             antecedentes.querySelector('[data-ficha-alternativa]').hidden = false;
-            for (const contador of document.querySelectorAll('[data-ficha-conteo]')) {
-                contador.textContent = 'Conteo no disponible';
+            if (!consultaConteos) {
+                for (const contador of document.querySelectorAll('[data-ficha-conteo]')) {
+                    contador.textContent = 'Conteo no disponible';
+                }
             }
         }
     } finally {

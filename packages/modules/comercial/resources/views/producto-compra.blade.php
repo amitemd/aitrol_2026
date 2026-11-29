@@ -14,7 +14,7 @@
             </div>
             <div class="col-sm-8">
                 <label class="form-label" for="compra-alta-nombre">Nombre</label>
-                <input class="form-control" id="compra-alta-nombre" name="nombre" maxlength="160" required>
+                <input class="form-control" id="compra-alta-nombre" name="nombre" maxlength="255" required>
             </div>
             <div class="col-sm-6">
                 <label class="form-label" for="compra-alta-tipo">Tipo</label>

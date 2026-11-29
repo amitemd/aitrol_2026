@@ -245,6 +245,7 @@ final readonly class InventarioController
             'nombre' => ['required', 'string', 'max:'.match ($seccion) {
                 'unidades' => 30,
                 'categorias', 'marcas' => 100,
+                'productos' => 255,
                 default => 160,
             }],
             'descripcion' => ['nullable', 'string', 'max:500'],

@@ -91,6 +91,15 @@ final class FlujoAmbulatorio
         'receta' => ['amb_detalle' => 16000],
     ];
 
+    public const UNIDADES_RECETA = [
+        'tabletas' => 'Tabletas', 'capsulas' => 'Cápsulas', 'mililitros' => 'Mililitros', 'miligramos' => 'Miligramos',
+        'gramos' => 'Gramos', 'gotas' => 'Gotas', 'inhalaciones' => 'Inhalaciones', 'unidades' => 'Unidades',
+        'sobres' => 'Sobres', 'ampollas' => 'Ampollas', 'frascos' => 'Frascos', 'cajas' => 'Cajas', 'parches' => 'Parches',
+    ];
+
+    public const CAMPOS_RECETA = ['amb_medicamento', 'amb_dosis', 'amb_unidad_dosis', 'amb_via', 'amb_duracion_dias',
+        'amb_cantidad', 'amb_unidad_cantidad', 'amb_cantidad_letras'];
+
     public const MEDICIONES_TRIAJE = [
         'amb_presion_sistolica' => ['Presión sistólica', 'mmHg'],
         'amb_presion_diastolica' => ['Presión diastólica', 'mmHg'],
