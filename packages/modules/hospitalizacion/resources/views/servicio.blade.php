@@ -3,8 +3,11 @@
 @section('title', $config[0])
 @section('content')
     @php
-        $rutaServicio = $area === 'emergencia' ? 'hospitalizacion.emergencia.registros' : 'hospitalizacion.servicio';
-        $parametrosServicio = $area === 'emergencia' ? [] : ['area' => $area];
+        $rutaServicio = match ($area) {
+            'emergencia', 'cirugia' => 'hospitalizacion.'.$area.'.registros',
+            default => 'hospitalizacion.servicio',
+        };
+        $parametrosServicio = $rutaServicio === 'hospitalizacion.servicio' ? ['area' => $area] : [];
     @endphp
     @include('hospitalizacion::navegacion')
     <section class="amb-hero">
@@ -13,6 +16,9 @@
             <p>{{ $estancia ? '#'.$estancia->id.' · '.trim($estancia->nombre.' '.$estancia->apellido) : $config[1] }}</p>
         </div>
         <div class="hosp-actions">
+            @if($area === 'cirugia')
+                <a class="amb-btn amb-btn-on-blue" href="{{ route('hospitalizacion.cirugia.index') }}">Agenda quirúrgica</a>
+            @endif
             @if($estancia)
                 @can('permiso', ['hospitalizacion.ficha', 'leer'])
                     <a class="amb-btn amb-btn-on-blue" href="{{ route('hospitalizacion.ficha', $estancia->id) }}">Volver a la ficha</a>

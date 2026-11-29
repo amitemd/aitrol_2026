@@ -1,5 +1,6 @@
 <?php
 
+use Aitrol\Hospitalizacion\Infrastructure\Http\CirugiaController;
 use Aitrol\Hospitalizacion\Infrastructure\Http\EmergenciaController;
 use Aitrol\Hospitalizacion\Infrastructure\Http\HospitalizacionController;
 use Illuminate\Support\Facades\Route;
@@ -25,6 +26,22 @@ Route::prefix('hospital')->name('hospitalizacion.')
         Route::post('/servicios/emergencia/{estancia}/eventos', [EmergenciaController::class, 'registrar'])->whereNumber('estancia')
             ->middleware(['permiso:hospitalizacion.servicios.emergencia,leer', 'permiso:hospitalizacion.servicios.emergencia,escribir'])->name('emergencia.eventos.store');
         Route::get('/servicios/emergencia/registros', 'servicio')->defaults('area', 'emergencia')->name('emergencia.registros');
+        Route::prefix('/servicios/cirugia')->name('cirugia.')->middleware('permiso:hospitalizacion.servicios.cirugia,leer')
+            ->group(function (): void {
+                Route::get('/', [CirugiaController::class, 'index'])->name('index');
+                Route::get('/registros', [HospitalizacionController::class, 'servicio'])->defaults('area', 'cirugia')->name('registros');
+                Route::get('/casos/{cirugia}', [CirugiaController::class, 'ficha'])->whereNumber('cirugia')->name('ficha');
+                Route::post('/estancias/buscar', [CirugiaController::class, 'buscar'])
+                    ->middleware(['permiso:hospitalizacion.servicios.cirugia,escribir', 'throttle:60,1'])->name('buscar');
+                Route::post('/disponibilidad', [CirugiaController::class, 'disponibilidad'])
+                    ->middleware(['permiso:hospitalizacion.servicios.cirugia,escribir', 'throttle:30,1'])->name('disponibilidad');
+                Route::post('/casos', [CirugiaController::class, 'programar'])->middleware('permiso:hospitalizacion.servicios.cirugia,escribir')->name('programar');
+                Route::post('/quirofanos', [CirugiaController::class, 'quirofano'])->middleware('permiso:hospitalizacion.servicios.cirugia,actualizar')->name('quirofano');
+                Route::post('/casos/{cirugia}/reprogramar', [CirugiaController::class, 'reprogramar'])->whereNumber('cirugia')
+                    ->middleware('permiso:hospitalizacion.servicios.cirugia,actualizar')->name('reprogramar');
+                Route::post('/casos/{cirugia}/avanzar', [CirugiaController::class, 'avanzar'])->whereNumber('cirugia')
+                    ->middleware('permiso:hospitalizacion.servicios.cirugia,actualizar')->name('avanzar');
+            });
         Route::get('/servicios/{area}', 'servicio')->name('servicio');
         Route::post('/servicios/{area}/solicitudes', 'solicitar')->name('solicitudes.store');
         Route::get('/servicios/{area}/solicitudes/{solicitud}', 'solicitud')->whereNumber('solicitud')->name('solicitudes.show');

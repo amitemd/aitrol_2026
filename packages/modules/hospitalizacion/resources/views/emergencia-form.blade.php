@@ -3,6 +3,7 @@
     $automatico = in_array($accion, ['triaje', 'valoracion'], true);
     $camposGuardados = $edicion->contenido['campos'] ?? [];
     $glasgow = $edicion->contenido['glasgow'] ?? [];
+    $clasificacion = $edicion->contenido['clasificacion'] ?? [];
 @endphp
 <form class="amb-form hosp-ed-form" method="post" action="{{ route('hospitalizacion.emergencia.eventos.store', $paciente->id) }}"
     @if($automatico) data-hosp-autosave @endif>
@@ -44,16 +45,6 @@
                 @endif
             </p>
         </fieldset>
-        <fieldset>
-            <legend>Color de triaje asignado por el profesional</legend>
-            <div class="hosp-ed-level-options">
-                @foreach(Flujo::NIVELES as $id => $color)
-                    <label class="hosp-ed-priority hosp-ed-level-{{ $id }}"><input type="radio" name="nivel" value="{{ $id }}" required @checked($edicion?->nivel === $id)> <strong>{{ $id }}</strong> {{ $color }}</label>
-                @endforeach
-            </div>
-            <p class="amb-muted hosp-ed-triage-help">Revisa Glasgow junto con los signos vitales y la valoración clínica para elegir la prioridad.</p>
-            <p class="hosp-ed-triage-review" role="status" data-hosp-gcs-review></p>
-        </fieldset>
         <fieldset class="hosp-ed-measurements">
             <legend>Signos vitales</legend>
             <div class="hosp-ed-vitals">
@@ -65,6 +56,7 @@
                         </span>
                         <span class="hosp-ed-vital-reading">
                             <input name="hosp_campos[{{ $id }}]" type="{{ $id === 'pa' ? 'text' : 'number' }}" value="{{ $camposGuardados[$id] ?? '' }}"
+                                data-hosp-triage-vital
                                 aria-label="{{ $etiqueta }} ({{ $unidad }})"
                                 @if($id === 'pa') maxlength="9" pattern="[0-9]{1,3}\s*/\s*[0-9]{1,3}" placeholder="SIS/DIA" @else step="any" inputmode="decimal" placeholder="—" @endif>
                             <small class="hosp-unit-symbol" aria-hidden="true">{{ $unidad }}</small>
@@ -79,12 +71,62 @@
                 </button>
             </div>
         </fieldset>
+        <fieldset class="hosp-ed-measurements" data-hosp-triage data-glasgow-umbral="{{ Flujo::GLASGOW_UMBRAL_CHOQUE }}">
+            <legend>Evaluación para clasificar el triaje</legend>
+            <div class="hosp-ed-triage-context">
+                <label>Motivo principal
+                    <select name="hosp_clasificacion[motivo]" data-hosp-triage-field="motivo">
+                        <option value="">Selecciona el motivo principal</option>
+                        @foreach(Flujo::MOTIVOS_TRIAJE as $id => $etiqueta)
+                            <option value="{{ $id }}" @selected(($clasificacion['motivo'] ?? null) === $id)>{{ $etiqueta }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <label>Inicio o tiempo de evolución
+                    <input name="hosp_clasificacion[inicio]" value="{{ $clasificacion['inicio'] ?? '' }}" maxlength="120" placeholder="Ej. hace 2 horas" data-hosp-uppercase>
+                </label>
+                <label>Dolor (0 a 10)
+                    <input name="hosp_clasificacion[dolor]" type="number" min="0" max="10" value="{{ $clasificacion['dolor'] ?? '' }}" placeholder="Sin registrar">
+                </label>
+            </div>
+            <div class="hosp-ed-triage-assessment">
+                <label>Hallazgo de mayor urgencia
+                    <select name="hosp_clasificacion[hallazgo]" data-hosp-triage-field="hallazgo">
+                        <option value="">Pendiente de valorar</option>
+                        @foreach(Flujo::HALLAZGOS_TRIAJE as $id => $etiqueta)
+                            <option value="{{ $id }}" @selected((string) ($clasificacion['hallazgo'] ?? '') === (string) $id)>{{ $etiqueta }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <label data-hosp-triage-resources>Recursos previstos
+                    <select name="hosp_clasificacion[recursos]" data-hosp-triage-field="recursos">
+                        <option value="">Pendiente de valorar</option>
+                        @foreach(Flujo::RECURSOS_TRIAJE as $id => $etiqueta)
+                            <option value="{{ $id }}" @selected((string) ($clasificacion['recursos'] ?? '') === (string) $id)>{{ $etiqueta }}</option>
+                        @endforeach
+                    </select>
+                </label>
+            </div>
+        </fieldset>
+        <fieldset>
+            <legend>Color de triaje asignado por el profesional</legend>
+            <div class="hosp-ed-level-options">
+                @foreach(Flujo::NIVELES as $id => $color)
+                    <label class="hosp-ed-priority hosp-ed-level-{{ $id }}"><input type="radio" name="nivel" value="{{ $id }}" data-color="{{ $color }}" required @checked($edicion?->nivel === $id)> <strong>{{ $id }}</strong> {{ $color }}</label>
+                @endforeach
+            </div>
+            <p class="hosp-ed-triage-review" role="status" data-hosp-gcs-review></p>
+            <button class="amb-btn amb-small hosp-ed-confirm-priority" type="button" data-hosp-confirm-priority hidden>Confirmar color sugerido</button>
+            <label class="hosp-ed-triage-override" data-hosp-triage-override>Motivo del cambio de prioridad
+                <textarea name="hosp_clasificacion[justificacion]" maxlength="500" rows="2" data-hosp-uppercase>{{ $clasificacion['justificacion'] ?? '' }}</textarea>
+            </label>
+        </fieldset>
     @endif
     @foreach($accion === 'triaje' ? [] : (Flujo::CAMPOS[$accion] ?? []) as $id => [$etiqueta])
         <label>{{ $etiqueta }}<textarea name="hosp_campos[{{ $id }}]" maxlength="2000" rows="2" data-hosp-uppercase @required($accion === 'observacion')>{{ $camposGuardados[$id] ?? '' }}</textarea></label>
     @endforeach
     <label>
-        {{ ['triaje' => 'Motivo y observaciones de triaje', 'valoracion' => 'Enfermedad actual y examen físico', 'evolucion' => 'Hallazgos, respuesta y conducta', 'observacion' => 'Observaciones adicionales'][$accion] }}
+        {{ ['triaje' => 'Observaciones de triaje', 'valoracion' => 'Enfermedad actual y examen físico', 'evolucion' => 'Hallazgos, respuesta y conducta', 'observacion' => 'Observaciones adicionales'][$accion] }}
         <textarea name="hosp_detalle" rows="4" maxlength="6000" data-hosp-uppercase @required($accion === 'evolucion')>{{ $edicion->contenido['nota'] ?? '' }}</textarea>
     </label>
     @if($automatico)

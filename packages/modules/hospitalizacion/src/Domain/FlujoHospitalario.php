@@ -20,6 +20,7 @@ final class FlujoHospitalario
         'enfermeria' => ['Enfermería', 'Cuidados y entregas de turno', 'file-earmark-medical', 'azul', 'Cuidado o actividad', 'Registro del cuidado'],
         'nutricion' => ['Nutrición y dietas', 'Valoración y seguimiento nutricional', 'clipboard2-plus', 'naranja', 'Dieta o valoración solicitada', 'Respuesta de nutrición'],
         'alta' => ['Altas', 'Epicrisis y egreso hospitalario', 'login', 'verde', null, null],
+        'odontologia' => ['Odontología', 'Valoración bucodental y procedimientos', 'tooth', 'morado', 'Motivo o procedimiento odontológico', 'Hallazgos, tratamiento realizado y seguimiento'],
     ];
 
     public const UNIDADES = [
@@ -95,6 +96,10 @@ final class FlujoHospitalario
         ],
         'nutricion' => [
             'restricciones' => ['Restricciones registradas', 'text'],
+        ],
+        'odontologia' => [
+            'pieza' => ['Pieza o región dental', 'text'],
+            'hallazgo' => ['Hallazgo bucodental', 'text'],
         ],
     ];
 

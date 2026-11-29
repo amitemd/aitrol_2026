@@ -11,7 +11,7 @@ final class AtenderEmergencia
 {
     public function __construct(private RepositorioEmergencia $repositorio, private EmpresaActiva $empresa) {}
 
-    /** @param array{movimiento: int, anterior: int, clave: string, accion: string, nivel?: int|null, hosp_detalle?: string|null, hosp_campos?: array, hosp_glasgow?: array} $datos */
+    /** @param array{movimiento: int, anterior: int, clave: string, accion: string, nivel?: int|null, hosp_detalle?: string|null, hosp_campos?: array, hosp_glasgow?: array, hosp_clasificacion?: array} $datos */
     public function registrar(int $estancia, int $usuario, array $datos, bool $automatico = false): array
     {
         return $this->empresa->transaccion(function () use ($estancia, $usuario, $datos, $automatico): array {
@@ -40,6 +40,28 @@ final class AtenderEmergencia
             }
             if ($glasgow !== []) {
                 $contenido['glasgow'] = $glasgow + ['total' => FlujoEmergencia::puntuarGlasgow($glasgow)];
+            }
+            if ($accion === 'triaje') {
+                $evaluacion = array_filter($datos['hosp_clasificacion'] ?? [], fn (mixed $valor): bool => filled($valor));
+                if (isset($evaluacion['inicio'])) {
+                    $evaluacion['inicio'] = mb_strtoupper(trim($evaluacion['inicio']));
+                }
+                if ((string) ($evaluacion['hallazgo'] ?? '') !== '0') {
+                    unset($evaluacion['recursos']);
+                }
+                $sugerido = FlujoEmergencia::sugerirTriaje($contenido['glasgow']['total'] ?? null, $evaluacion, $campos);
+                if ($sugerido !== null && $sugerido !== $nivel) {
+                    $justificacion = trim($evaluacion['justificacion'] ?? '');
+                    if ($justificacion === '') {
+                        throw ValidationException::withMessages(['hosp_clasificacion.justificacion' => 'Explica el motivo del cambio de prioridad.']);
+                    }
+                    $evaluacion['justificacion'] = mb_strtoupper($justificacion);
+                } else {
+                    unset($evaluacion['justificacion']);
+                }
+                if ($evaluacion !== [] || $sugerido !== null) {
+                    $contenido['clasificacion'] = $evaluacion + ['sugerido' => $sugerido];
+                }
             }
             $previo = $this->repositorio->envioRegistrado($ingreso->movimiento, $usuario, $datos['clave']);
             if ($previo !== null) {

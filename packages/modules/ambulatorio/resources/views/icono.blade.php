@@ -1,5 +1,8 @@
 <svg class="amb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     @switch($icono)
+        @case('tooth')
+            <path d="M12 4.5c-1.5 0-2.2-1-4-1C5.5 3.5 4 5.5 4 8c0 2.8 1.5 4.3 2 7 .5 2.6 1.2 5.5 2.7 5.5 1.6 0 1.4-5.5 3.3-5.5s1.7 5.5 3.3 5.5c1.5 0 2.2-2.9 2.7-5.5.5-2.7 2-4.2 2-7 0-2.5-1.5-4.5-4-4.5-1.8 0-2.5 1-4 1Z"/>
+            @break
         @case('calendar')
             <rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h3m3 0h2"/>
             @break

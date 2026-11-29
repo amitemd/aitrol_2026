@@ -21,6 +21,55 @@ final class FlujoEmergencia
 
     public const NIVELES = [1 => 'Rojo', 2 => 'Naranja', 3 => 'Amarillo', 4 => 'Verde', 5 => 'Azul'];
 
+    public const GLASGOW_UMBRAL_CHOQUE = 8;
+
+    public const MOTIVOS_TRIAJE = [
+        'respiratorio' => 'Dificultad respiratoria',
+        'toracico' => 'Dolor torácico',
+        'neurologico' => 'Síntomas neurológicos',
+        'trauma' => 'Trauma o lesión',
+        'sangrado' => 'Sangrado',
+        'abdominal' => 'Dolor abdominal o síntomas digestivos',
+        'fiebre' => 'Fiebre o sospecha de infección',
+        'otro' => 'Otro motivo',
+    ];
+
+    public const HALLAZGOS_TRIAJE = [
+        1 => 'Riesgo vital o requiere intervención inmediata',
+        2 => 'Alto riesgo, requiere atención muy urgente',
+        3 => 'Requiere atención urgente sin riesgo vital inmediato',
+        0 => 'Evaluado, sin criterios de urgencia ni signos vitales de alarma',
+    ];
+
+    public const RECURSOS_TRIAJE = [
+        4 => 'Un recurso, con cuadro estable',
+        5 => 'Ninguno, puede esperar consulta externa',
+    ];
+
+    /**
+     * @param  array{motivo?: string, hallazgo?: string|int, recursos?: string|int}  $evaluacion
+     * @param  array<string, string>  $vitales
+     */
+    public static function sugerirTriaje(?int $glasgow, array $evaluacion, array $vitales): ?int
+    {
+        if ($glasgow !== null && $glasgow < self::GLASGOW_UMBRAL_CHOQUE) {
+            return 1;
+        }
+
+        $hallazgo = (string) ($evaluacion['hallazgo'] ?? '');
+        if (in_array($hallazgo, ['1', '2', '3'], true)) {
+            return (int) $hallazgo;
+        }
+
+        $requiere = array_diff_key(self::CAMPOS['triaje'], ['toma' => true]);
+        if ($hallazgo === '0' && isset($evaluacion['motivo'], $evaluacion['recursos'])
+            && $glasgow === 15 && array_diff_key($requiere, $vitales) === []) {
+            return (int) $evaluacion['recursos'];
+        }
+
+        return null;
+    }
+
     public const GLASGOW = [
         'ocular' => ['Apertura ocular', 'E', [4 => 'Espontánea', 3 => 'Al sonido', 2 => 'A la presión', 1 => 'Ninguna', 'NV' => 'No valorable']],
         'verbal' => ['Respuesta verbal', 'V', [5 => 'Orientada', 4 => 'Confusa', 3 => 'Palabras', 2 => 'Sonidos', 1 => 'Ninguna', 'NV' => 'No valorable']],

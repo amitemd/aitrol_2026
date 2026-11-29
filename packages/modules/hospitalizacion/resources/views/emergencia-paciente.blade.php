@@ -62,6 +62,15 @@
                 @endforeach
             </nav>
 
+            <section data-hosp-order-panel hidden>
+                <div class="hosp-ed-order-bar">
+                    <button class="amb-btn amb-small" type="button" data-hosp-order-back>
+                        @include('ambulatorio::icono', ['icono' => 'arrow-left']) Volver al registro clínico
+                    </button>
+                </div>
+                <div data-hosp-order-content></div>
+            </section>
+            <div data-hosp-clinical-content>
             @if($panel !== 'historial')
                 @include('hospitalizacion::emergencia-form', ['accion' => $panel])
             @elseif($historial->isEmpty())
@@ -74,6 +83,24 @@
                             <small>{{ $evento->autor }} · @include('hospitalizacion::fecha', ['fecha' => $evento->created_at])</small>
                             @if($evento->tipo === 'triaje')
                                 <span class="hosp-ed-priority hosp-ed-level-{{ $evento->nivel }}">{{ $evento->nivel }} · {{ Flujo::NIVELES[$evento->nivel] }}</span>
+                            @endif
+                            @if(isset($evento->contenido['clasificacion']))
+                                @php($clasificacion = $evento->contenido['clasificacion'])
+                                <dl class="hosp-ed-event-facts">
+                                    @foreach([
+                                        'motivo' => ['Motivo principal', Flujo::MOTIVOS_TRIAJE],
+                                        'inicio' => ['Inicio o evolución', null],
+                                        'dolor' => ['Dolor (0 a 10)', null],
+                                        'hallazgo' => ['Hallazgo de mayor urgencia', Flujo::HALLAZGOS_TRIAJE],
+                                        'recursos' => ['Recursos previstos', Flujo::RECURSOS_TRIAJE],
+                                        'sugerido' => ['Color sugerido', Flujo::NIVELES],
+                                        'justificacion' => ['Motivo del cambio', null],
+                                    ] as $campo => [$etiqueta, $opciones])
+                                        @if(isset($clasificacion[$campo]))
+                                            <div><dt>{{ $etiqueta }}</dt><dd>{{ $opciones[$clasificacion[$campo]] ?? $clasificacion[$campo] }}</dd></div>
+                                        @endif
+                                    @endforeach
+                                </dl>
                             @endif
                             @if(isset($evento->contenido['glasgow']))
                                 @php($glasgow = $evento->contenido['glasgow'])
@@ -102,39 +129,14 @@
                 </ol>
                 @include('hospitalizacion::paginacion', ['pagina' => $historial, 'ancla' => 'registro'])
             @endif
+            </div>
         </section>
         <aside class="hosp-ed-sidebar" aria-label="Contexto de la atención">
             <section class="amb-panel hosp-ed-panel">
                 <div class="amb-panel-head"><h2>{{ $paciente->tipo_ingreso === 'traslado' ? 'Motivo del ingreso hospitalario' : 'Motivo de consulta' }}</h2></div>
                 <div class="hosp-copy"><p class="amb-catalog-detail">{{ $paciente->motivo }}</p></div>
             </section>
-            <section class="amb-panel hosp-ed-panel">
-                <div class="amb-panel-head"><h2>Órdenes y destino</h2></div>
-                <div class="hosp-ed-links">
-                    @foreach(['ordenes', 'laboratorio', 'imagenes', 'farmacia', 'interconsultas'] as $area)
-                        @can('permiso', [Hospital::permiso($area), 'leer'])
-                            @can('permiso', ['hospitalizacion.ficha', 'leer'])
-                                <a class="amb-btn" href="{{ route('hospitalizacion.servicio', [$area, 'estancia' => $paciente->id]) }}">{{ Hospital::AREAS[$area][0] }}</a>
-                            @else
-                                <a class="amb-btn" href="{{ route('hospitalizacion.servicio', $area) }}">{{ Hospital::AREAS[$area][0] }}</a>
-                            @endcan
-                        @endcan
-                    @endforeach
-                    @if($activo)
-                        @can('permiso', ['hospitalizacion.ficha', 'leer'])
-                            @can('permiso', ['hospitalizacion.recepcion', 'actualizar'])
-                                <a class="amb-btn" href="{{ route('hospitalizacion.ficha', $paciente->id) }}#traslado">Hospitalizar o trasladar dentro del hospital</a>
-                            @endcan
-                            @can('permiso', [Hospital::permiso('alta'), 'leer'])
-                                @can('permiso', [Hospital::permiso('alta'), 'actualizar'])
-                                    <a class="amb-btn" href="{{ route('hospitalizacion.ficha', $paciente->id) }}#egreso">Registrar alta o traslado externo</a>
-                                @endcan
-                            @endcan
-                        @endcan
-                    @endif
-                    <a class="amb-btn" href="{{ route('hospitalizacion.emergencia.registros', ['estancia' => $paciente->id]) }}">Registros previos de Emergencia</a>
-                </div>
-            </section>
+            @include('hospitalizacion::emergencia-ordenes')
         </aside>
     </div>
 @endsection
