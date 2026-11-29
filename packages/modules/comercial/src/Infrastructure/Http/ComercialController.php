@@ -832,7 +832,9 @@ final readonly class ComercialController
         $modulo = $request->route('modulo');
         $factura = $this->documentos->consultar($modulo, 'documentos', $registro);
         $vinculados = $this->documentos->vinculados($modulo, $registro);
-        $partidasInventario = $this->documentos->partidasDeInventario(collect([$factura])->concat($vinculados));
+        $documentosTrazables = collect([$factura])->concat($vinculados);
+        $partidasInventario = $this->documentos->partidasDeInventario($documentosTrazables);
+        $asientosTrazabilidad = $this->documentos->asientosTrazabilidad($documentosTrazables);
         $productosTrazabilidad = $this->documentos->tiposProductosTrazabilidad($factura->lineas);
         $periodo = $contexto->periodo();
         $movimientosCobro = $modulo === 'ventas' ? $cobros->movimientos($factura->id) : collect();
@@ -840,7 +842,7 @@ final readonly class ComercialController
         $cotejo = $modulo === 'compras' ? $cotejos->detalleFactura($factura) : null;
 
         return view('comercial::trazabilidad-venta', compact(
-            'factura', 'vinculados', 'partidasInventario', 'productosTrazabilidad', 'modulo', 'periodo', 'movimientosCobro', 'saldoCobro', 'cotejo',
+            'factura', 'vinculados', 'partidasInventario', 'asientosTrazabilidad', 'productosTrazabilidad', 'modulo', 'periodo', 'movimientosCobro', 'saldoCobro', 'cotejo',
         ));
     }
 

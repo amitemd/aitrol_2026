@@ -12,7 +12,8 @@
         <h3><i class="bi bi-journal-text" aria-hidden="true"></i> Contabilidad <span>{{ $asientos->count() }}</span></h3>
         <ul class="trazabilidad-diagrama__lista" role="list">
             @foreach ($asientos as [$tipoAsiento, $numero, $idAsiento])
-                <li class="trazabilidad-diagrama__nodo trazabilidad-diagrama__nodo--asiento">
+                <li class="trazabilidad-diagrama__nodo trazabilidad-diagrama__nodo--asiento" @if ($idAsiento) id="{{ $mapa }}-asiento-{{ $idAsiento }}" @endif>
+                    <i class="bi bi-journal-text trazabilidad-diagrama__icono" aria-hidden="true"></i>
                     <div class="trazabilidad-diagrama__datos">
                         <span>{{ $tipoAsiento }}</span>
                         @if ($puedeVerAsiento && $idAsiento)
@@ -33,7 +34,8 @@
         <ul class="trazabilidad-diagrama__lista" role="list">
             @foreach (['Movimiento de inventario' => $movimientos, 'Reversión de inventario' => $reversiones] as $tipoMovimiento => $operaciones)
                 @foreach ($operaciones as $idOperacion)
-                    <li class="trazabilidad-diagrama__nodo trazabilidad-diagrama__nodo--inventario">
+                    <li class="trazabilidad-diagrama__nodo trazabilidad-diagrama__nodo--inventario" id="{{ $mapa }}-inventario-{{ $registro->id }}-{{ $idOperacion }}">
+                        <i class="bi bi-box-seam trazabilidad-diagrama__icono" aria-hidden="true"></i>
                         <div class="trazabilidad-diagrama__datos">
                             <span>{{ $tipoMovimiento }}</span>
                             @foreach ($partidasInventario->get($idOperacion, []) as $partida)

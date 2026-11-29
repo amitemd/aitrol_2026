@@ -371,7 +371,7 @@ final readonly class DocumentosComerciales
         $operaciones = DB::table('com_lineas')->where('id_empresa', $this->empresa->id())
             ->whereIn('id_documento', $documentos->pluck('id'))
             ->where(fn (Builder $consulta) => $consulta->whereNotNull('id_operacion')->orWhereNotNull('id_operacion_reversa'))
-            ->orderBy('id')->get(['id_documento', 'id_operacion', 'id_operacion_reversa'])->groupBy('id_documento');
+            ->orderBy('id')->get(['id_documento', 'id_operacion', 'id_operacion_reversa', 'id_linea_recepcion'])->groupBy('id_documento');
 
         foreach ($documentos as $documento) {
             $documento->lineas = $operaciones->get($documento->id, collect());
@@ -390,14 +390,24 @@ final readonly class DocumentosComerciales
 
         return DB::table('inv_kardex as kardex')->where('kardex.id_empresa', $this->empresa->id())
             ->whereIn('kardex.id_operacion', $ids)
+            ->join('inv_operaciones as operacion', fn (JoinClause $join) => $join
+                ->on('operacion.id_empresa', '=', 'kardex.id_empresa')->on('operacion.id', '=', 'kardex.id_operacion'))
             ->join('inv_productos as producto', fn (JoinClause $join) => $join
                 ->on('producto.id_empresa', '=', 'kardex.id_empresa')->on('producto.id', '=', 'kardex.id_producto'))
             ->join('inv_bodegas as bodega', fn (JoinClause $join) => $join
                 ->on('bodega.id_empresa', '=', 'kardex.id_empresa')->on('bodega.id', '=', 'kardex.id_bodega'))
             ->orderBy('kardex.id')->get([
                 'kardex.id_operacion', 'kardex.id_producto', 'kardex.variacion', 'producto.codigo',
-                'producto.nombre as producto', 'bodega.nombre as bodega',
+                'producto.nombre as producto', 'bodega.nombre as bodega', 'operacion.created_at as fecha_operacion',
             ])->groupBy('id_operacion');
+    }
+
+    public function asientosTrazabilidad(Collection $documentos): Collection
+    {
+        $ids = $documentos->pluck('id_asiento')->concat($documentos->pluck('id_asiento_reversion'))->filter()->unique();
+
+        return $ids->isEmpty() ? collect() : DB::table('co_asientos')->where('id_empresa', $this->empresa->id())
+            ->whereIn('id', $ids)->get(['id', 'fecha', 'created_at'])->keyBy('id');
     }
 
     public function tiposProductosTrazabilidad(Collection $lineas): Collection

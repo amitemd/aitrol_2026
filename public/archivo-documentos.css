@@ -338,6 +338,8 @@
 }
 
 .trazabilidad-diagrama__lienzo {
+    position: relative;
+    isolation: isolate;
     display: flex;
     flex-direction: column;
     gap: var(--trazabilidad-separacion);
@@ -345,10 +347,45 @@
     border-top: 1px solid #294762;
     border-radius: 0 0 .85rem .85rem;
     background:
-        radial-gradient(ellipse at top center, #24476a, transparent 72%),
-        radial-gradient(circle at 1px 1px, #769abe3d 1px, transparent 0) 0 0 / 18px 18px,
+        radial-gradient(ellipse at center, #1e4a64, transparent 65%),
+        linear-gradient(145deg, #6194b117 1px, transparent 1px) 0 0 / 40px 40px,
+        linear-gradient(35deg, #6194b117 1px, transparent 1px) 0 0 / 40px 40px,
         #091626;
 }
+
+.trazabilidad-diagrama__conexiones {
+    display: none;
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+}
+
+.trazabilidad-diagrama__conexion {
+    color: var(--trazabilidad-flecha);
+    filter: drop-shadow(0 0 2px #ffae42b3);
+}
+
+.trazabilidad-diagrama__conexion path:first-child {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 3;
+    stroke-linecap: round;
+}
+
+.trazabilidad-diagrama__conexion path:last-child {
+    fill: #ffdf97;
+    stroke: #784c24;
+    stroke-width: 1;
+    stroke-linejoin: round;
+}
+
+.trazabilidad-diagrama__conexion.trazabilidad-diagrama__resaltado { color: #fff7df; }
+.trazabilidad-diagrama__conexion.trazabilidad-diagrama__resaltado path:first-child { stroke-width: 5; }
+.trazabilidad-diagrama__conexion.trazabilidad-diagrama__resaltado path:last-child { fill: currentColor; }
 
 .trazabilidad-diagrama__nodo {
     --trazabilidad-acento: #88d6f4;
@@ -366,22 +403,18 @@
     box-shadow: 0 .25rem .65rem #02081360;
 }
 
-.trazabilidad-diagrama__nodo--origen {
-    grid-column: 2;
-    grid-row: 1;
-    padding: .95rem;
-    border-color: #bc975b;
-    background: linear-gradient(140deg, #244c6b, #12283e 75%);
-    box-shadow: 0 0 0 3px #f4c97914, 0 .6rem 1.4rem #02081394;
-}
-
-.trazabilidad-diagrama__nodo--origen > .trazabilidad-diagrama__icono {
-    --trazabilidad-acento: #ffda94;
-    width: 2.45rem;
-    height: 2.45rem;
-    border: 1px solid #f4c9794d;
-    background: #f4c97919;
-    font-size: 1.2rem;
+.trazabilidad-diagrama__emblema {
+    display: grid;
+    place-items: center;
+    width: 4.6rem;
+    height: 4.95rem;
+    margin: 0 auto .3rem;
+    border: 1px solid #f8e0a4;
+    border-radius: .75rem 1.4rem .75rem .75rem;
+    background: linear-gradient(155deg, #fff3d3, #edc67c 65%, #b78039);
+    color: #173951;
+    font-size: 2.55rem;
+    box-shadow: .35rem .35rem 0 #8c653b, 0 .7rem 1.2rem #050f20a0;
 }
 
 .trazabilidad-diagrama__pie-origen {
@@ -466,7 +499,11 @@
     display: flex;
     align-items: center;
     gap: .45rem;
-    margin: 0 0 .55rem;
+    margin: 0 0 .65rem;
+    padding: .45rem .55rem;
+    border: 1px solid #4b7d8e;
+    border-radius: .42rem;
+    background: linear-gradient(115deg, #204b62, #163246 80%);
     font-size: .875rem;
     font-weight: 700;
 }
@@ -480,31 +517,37 @@
     font-size: .75rem;
 }
 
-.trazabilidad-diagrama__inferior {
-    display: grid;
-    grid-column: 1 / -1;
-    gap: .75rem;
-    padding: 0;
-    border: 0;
-    background: none;
-    box-shadow: none;
-}
-
 .trazabilidad-diagrama__lista {
     display: grid;
-    gap: .4rem;
+    gap: .45rem;
     margin: 0;
     padding: 0;
     list-style: none;
 }
 
-.trazabilidad-diagrama__lista > li {
-    min-width: 0;
+.trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__rama > .trazabilidad-diagrama__lista {
+    max-height: 17rem;
+    overflow: auto;
+    padding: .12rem;
+    scrollbar-color: #527799 #112237;
 }
 
-.trazabilidad-diagrama__inventario .trazabilidad-diagrama__lista {
-    max-height: 20rem;
-    overflow: auto;
+.trazabilidad-diagrama__grupo h4 {
+    display: flex;
+    align-items: center;
+    gap: .4rem;
+    margin: 0 0 .4rem;
+    padding: .4rem .55rem;
+    border-radius: .4rem;
+    background: linear-gradient(110deg, #145260, #103844);
+    color: #e2f8fa;
+    font-size: .83rem;
+    font-weight: 700;
+}
+
+.trazabilidad-diagrama__grupo h4 span {
+    margin-left: auto;
+    color: #b4dce3;
 }
 
 .trazabilidad-diagrama__partida {
@@ -520,9 +563,7 @@
     font-variant-numeric: tabular-nums;
 }
 
-.trazabilidad-diagrama__derivaciones:not(:has(> section)) {
-    display: none;
-}
+.trazabilidad-diagrama__derivaciones:not(:has(> section)) { display: none; }
 
 .trazabilidad-diagrama__derivaciones {
     display: grid;
@@ -532,141 +573,202 @@
     border-inline-start: 2px solid #b99255;
 }
 
-.trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__rama::before,
-.trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__rama::after {
+.trazabilidad-diagrama__estado--vigente { background: #134137; color: #baf5d9; }
+.trazabilidad-diagrama__estado--anulado { background: #572a38; color: #ffced7; }
+
+.trazabilidad-diagrama__nodo--origen {
+    display: grid;
+    min-width: 0;
+    gap: .8rem;
+    padding: clamp(.9rem, 2vw, 1.35rem);
+    border: 1px solid #e6b762;
+    border-bottom-width: 4px;
+    border-radius: 1rem;
+    background: linear-gradient(155deg, #285776, #142940 70%);
+    box-shadow: 0 0 1.65rem #efad5340, 0 .65rem 1.25rem #02081394;
+}
+
+.trazabilidad-diagrama__nodo--origen .trazabilidad-diagrama__datos {
+    text-align: center;
+}
+
+.trazabilidad-diagrama__nodo--origen .trazabilidad-diagrama__datos strong {
+    font-size: clamp(1rem, 1.6vw, 1.35rem);
+}
+
+.trazabilidad-diagrama__recorrido {
+    grid-column: 1 / -1;
+    padding: .75rem;
+    border: 1px solid #426780;
+    border-radius: .7rem;
+    background: #12283e;
+}
+
+.trazabilidad-diagrama__fichas {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr));
+    gap: .55rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.trazabilidad-diagrama__fichas a {
+    display: flex;
+    align-items: center;
+    gap: .55rem;
+    height: 100%;
+    padding: .5rem;
+    border: 1px solid #47728c;
+    border-radius: .45rem;
+    background: linear-gradient(145deg, #244a60, #173447);
+    color: var(--trazabilidad-texto);
+    font-size: .8rem;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+
+.trazabilidad-diagrama__fichas i { color: #91e7d8; font-size: 1.35rem; }
+.trazabilidad-diagrama__fichas strong { display: block; color: #ffda94; }
+
+.trazabilidad-diagrama :is(:target, [id].trazabilidad-diagrama__resaltado) {
+    outline: 2px solid #ffdc83;
+    outline-offset: -2px;
+    scroll-margin: 1rem;
+    box-shadow: 0 0 1rem #ffc25678;
+    border-radius: .55rem;
+}
+
+.trazabilidad-diagrama__rama.trazabilidad-diagrama__resaltado {
+    border-color: #cfab62;
+}
+
+.trazabilidad-diagrama [data-traza-orden] {
+    position: relative;
+}
+
+.trazabilidad-diagrama [data-traza-orden]::after {
     position: absolute;
-    left: 50%;
-    color: var(--trazabilidad-flecha);
+    top: .3rem;
+    right: .3rem;
+    display: grid;
+    place-items: center;
+    min-width: 1.4rem;
+    min-height: 1.4rem;
+    padding-inline: .25rem;
+    border-radius: 50%;
+    background: #edc87c;
+    color: #102c3d;
+    font-size: .72rem;
+    font-weight: 800;
+    content: attr(data-traza-orden);
+    pointer-events: none;
+}
+
+.trazabilidad-diagrama [data-traza-orden].trazabilidad-diagrama__nodo:not(.trazabilidad-diagrama__nodo--origen),
+.trazabilidad-diagrama [data-traza-orden] > .trazabilidad-diagrama__nodo {
+    padding-inline-end: 1.9rem;
+}
+
+.trazabilidad-diagrama__recorrido h3 {
+    margin: 0 0 .65rem;
+    font-size: .875rem;
+    font-weight: 700;
+}
+
+.trazabilidad-diagrama__flujo {
+    padding: 0 .65rem .5rem;
+    border: 3px double #90b4c1;
+    border-radius: .9rem;
+    background: linear-gradient(160deg, #b7cfd7, #dae5eb 24%, #8eacbb);
+    box-shadow: inset 0 1px 3px #fff, 0 .35rem .8rem #03101d;
+}
+
+.trazabilidad-diagrama__flujo h3 {
+    width: fit-content;
+    max-width: 100%;
+    margin: -.68rem 0 .2rem;
+    padding: .42rem .9rem;
+    border: 1px solid #85c6cf;
+    border-radius: .65rem 1.5rem 1.5rem .65rem;
+    background: linear-gradient(160deg, #216d78, #042833 75%);
+    color: #f4fdff;
+    box-shadow: 0 .15rem .3rem #0a344b70;
+}
+
+.trazabilidad-diagrama__flujo h3 span { color: #c8e9ee; }
+
+.trazabilidad-diagrama__eventos {
+    display: flex;
+    gap: .9rem;
+    margin: 0;
+    padding: .65rem .15rem .35rem;
+    overflow-x: auto;
+    list-style: none;
+    scrollbar-color: #547786 #cadce3;
+}
+
+.trazabilidad-diagrama__eventos li {
+    position: relative;
+    flex: 1 0 9.3rem;
+    max-width: 15rem;
+}
+
+.trazabilidad-diagrama__eventos li:not(:last-child)::after {
+    position: absolute;
+    top: 50%;
+    right: -.86rem;
+    width: .85rem;
+    height: 1rem;
+    transform: translateY(-50%);
+    background: #165668;
+    clip-path: polygon(0 11%, 43% 11%, 100% 50%, 43% 89%, 0 89%, 55% 50%);
     content: "";
     pointer-events: none;
 }
 
-.trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__rama::before {
-    bottom: 100%;
-    height: var(--trazabilidad-separacion);
-    border-left: 2px solid;
+.trazabilidad-diagrama__eventos a {
+    display: grid;
+    grid-template-columns: 2rem minmax(0, 1fr);
+    align-items: center;
+    gap: .1rem .35rem;
+    height: 100%;
+    min-height: 4.5rem;
+    padding: .55rem .8rem;
+    border: 1px solid #f7fdff;
+    border-radius: .95rem 1.5rem 1.5rem .95rem;
+    background: linear-gradient(155deg, #fcffff, #e0ebf1 58%, #bfd3dc);
+    color: #142f42;
+    font-size: .78rem;
+    line-height: 1.24;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+    box-shadow: inset 0 -2px 0 #7397a270, 0 .15rem .22rem #173f515e;
 }
 
-.trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__rama::after {
-    top: -.55rem;
-    width: .5rem;
-    height: .5rem;
-    border: solid;
-    border-width: 0 2px 2px 0;
-    transform: translateX(-40%) rotate(45deg);
+.trazabilidad-diagrama__eventos i {
+    display: grid;
+    width: 1.8rem;
+    height: 1.8rem;
+    place-items: center;
+    border-radius: .45rem;
+    background: linear-gradient(145deg, #fff, #b5dce1);
+    color: #075166;
+    font-size: 1rem;
+    box-shadow: inset 0 0 0 1px #4c839566;
 }
 
-@media (min-width: 780px) {
-    .trazabilidad-diagrama__lienzo {
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        align-items: center;
-    }
-
-    .trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__inventario {
-        grid-column: 1;
-        grid-row: 1;
-    }
-
-    .trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__contabilidad {
-        grid-column: 3;
-        grid-row: 1;
-    }
-
-    .trazabilidad-diagrama__lienzo > :is(.trazabilidad-diagrama__inventario, .trazabilidad-diagrama__contabilidad)::before {
-        top: 50%;
-        bottom: auto;
-        width: var(--trazabilidad-separacion);
-        height: 0;
-        border: 0;
-        border-top: 2px solid;
-    }
-
-    .trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__inventario::before {
-        left: 100%;
-    }
-
-    .trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__contabilidad::before {
-        left: calc(0px - var(--trazabilidad-separacion));
-    }
-
-    .trazabilidad-diagrama__lienzo > :is(.trazabilidad-diagrama__inventario, .trazabilidad-diagrama__contabilidad)::after {
-        top: 50%;
-    }
-
-    .trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__inventario::after {
-        left: calc(100% + .13rem);
-        transform: translateY(-40%) rotate(135deg);
-    }
-
-    .trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__contabilidad::after {
-        left: -.66rem;
-        transform: translateY(-40%) rotate(-45deg);
-    }
-
-    .trazabilidad-diagrama__documentos,
-    .trazabilidad-diagrama__conceptos {
-        grid-column: 1 / -1;
-    }
-
-    .trazabilidad-diagrama__documentos > .trazabilidad-diagrama__lista,
-    .trazabilidad-diagrama__conceptos > .trazabilidad-diagrama__lista {
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-    }
-
-    .trazabilidad-diagrama__lienzo:has(> .trazabilidad-diagrama__inferior) > :is(.trazabilidad-diagrama__nodo--origen, .trazabilidad-diagrama__inventario, .trazabilidad-diagrama__contabilidad) {
-        align-self: stretch;
-        align-content: center;
-    }
-
-    .trazabilidad-diagrama__lienzo:has(> .trazabilidad-diagrama__contabilidad):not(:has(> .trazabilidad-diagrama__inventario)),
-    .trazabilidad-diagrama__lienzo:has(> .trazabilidad-diagrama__inventario):not(:has(> .trazabilidad-diagrama__contabilidad)) {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        padding-inline: max(clamp(.75rem, 3vw, 1.75rem), calc((100% - 44rem) / 2));
-    }
-
-    .trazabilidad-diagrama__lienzo:has(> .trazabilidad-diagrama__contabilidad):not(:has(> .trazabilidad-diagrama__inventario)) > .trazabilidad-diagrama__nodo--origen {
-        grid-column: 1;
-    }
-
-    .trazabilidad-diagrama__lienzo:not(:has(> .trazabilidad-diagrama__inventario)) > .trazabilidad-diagrama__contabilidad {
-        grid-column: 2;
-    }
-
-    .trazabilidad-diagrama__lienzo:not(:has(> :is(.trazabilidad-diagrama__inventario, .trazabilidad-diagrama__contabilidad))) > .trazabilidad-diagrama__nodo--origen {
-        grid-column: 1 / -1;
-        justify-self: center;
-        width: min(100%, 22rem);
-    }
-}
-
-@media (max-width: 779.98px) {
-    .trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__rama {
-        margin-inline-start: 1.35rem;
-    }
-
-    .trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__rama::before {
-        top: calc(0px - var(--trazabilidad-separacion) - 1px);
-        bottom: -1px;
-        left: -1rem;
-        height: auto;
-    }
-
-    .trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__rama:last-child::before {
-        bottom: auto;
-        height: calc(var(--trazabilidad-separacion) + 1.2rem);
-    }
-
-    .trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__rama::after {
-        top: .95rem;
-        left: -1rem;
-        width: 1rem;
-        height: .5rem;
-        border: 0;
-        background: currentColor;
-        clip-path: polygon(0 36%, 64% 36%, 64% 0, 100% 50%, 64% 100%, 64% 64%, 0 64%);
-        transform: none;
-    }
+.trazabilidad-diagrama__eventos i:is(.bi-percent, .bi-arrow-return-left) { background: #ffda88; color: #673800; }
+.trazabilidad-diagrama__eventos i:is(.bi-receipt-cutoff, .bi-credit-card) { background: #bfe4c8; color: #144d39; }
+.trazabilidad-diagrama__eventos i.bi-x-circle { background: #fbd7d5; color: #86192d; }
+.trazabilidad-diagrama__eventos :is(strong, time) { display: block; }
+.trazabilidad-diagrama__eventos strong { margin-bottom: .15rem; color: #102634; font-size: .84rem; }
+.trazabilidad-diagrama__eventos time { margin-top: .15rem; color: #355466; font-size: .71rem; font-variant-numeric: tabular-nums; }
+.trazabilidad-diagrama__fichas a:is(:hover, :focus-visible) { border-color: var(--trazabilidad-flecha); }
+.trazabilidad-diagrama__eventos a:is(:hover, :focus-visible, .trazabilidad-diagrama__resaltado) {
+    background: linear-gradient(155deg, #fffdf0, #ffe3a0);
+    outline: 2px solid #a3661a;
+    outline-offset: -2px;
 }
 
 .trazabilidad-diagrama__vacio {
@@ -675,4 +777,46 @@
     color: var(--trazabilidad-secundario);
     font-size: .875rem;
     text-align: center;
+}
+
+@media (min-width: 900px) {
+    .trazabilidad-diagrama__lienzo {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        align-items: center;
+    }
+
+    .trazabilidad-diagrama__conexiones { display: block; }
+
+    .trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__nodo--origen {
+        grid-column: 2;
+        grid-row: 1 / 4;
+        align-content: center;
+    }
+
+    .trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__inventario {
+        grid-column: 1;
+        grid-row: 1;
+    }
+
+    .trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__conceptos {
+        grid-column: 1;
+        grid-row: 2;
+    }
+
+    .trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__documentos {
+        grid-column: 3;
+        grid-row: 1 / 4;
+    }
+
+    .trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__cobros {
+        grid-column: 1;
+        grid-row: 3;
+    }
+
+    .trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__contabilidad {
+        grid-column: 2;
+        grid-row: 4;
+    }
+
 }

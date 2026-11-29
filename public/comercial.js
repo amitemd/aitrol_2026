@@ -527,3 +527,130 @@
         if (formulario.matches('[data-formulario-retencion]')) actualizarRetencion(formulario);
     });
 })();
+(() => {
+    const selector = '[data-trazabilidad-diagrama]';
+    const enlaceSelector = '[data-traza-enlace]';
+    const claseActiva = 'trazabilidad-diagrama__resaltado';
+    const estadoDiagramas = new WeakMap();
+    const svg = 'http://www.w3.org/2000/svg';
+
+    function destino(diagrama, enlace) {
+        return enlace && diagrama.querySelector('#' + CSS.escape(enlace.hash.slice(1)));
+    }
+
+    function trazar(diagrama) {
+        const lienzo = diagrama.querySelector('.trazabilidad-diagrama__lienzo');
+        const conexiones = lienzo.querySelector('.trazabilidad-diagrama__conexiones > g');
+        const origen = lienzo.querySelector('.trazabilidad-diagrama__nodo--origen').getBoundingClientRect();
+        const contabilidad = lienzo.querySelector(':scope > .trazabilidad-diagrama__contabilidad');
+        const marco = conexiones.ownerSVGElement.getBoundingClientRect();
+        const ramas = lienzo.querySelectorAll(':scope > .trazabilidad-diagrama__rama, :scope > .trazabilidad-diagrama__relaciones');
+        const estado = estadoDiagramas.get(diagrama);
+        estado.lineas.clear();
+        const largoPunta = 12;
+        const anchoPunta = 7;
+        const margenPunta = 2;
+
+        const lineas = Array.from(ramas, (rama) => {
+            const llegada = rama.getBoundingClientRect();
+            const esDirectorio = rama.classList.contains('trazabilidad-diagrama__relaciones');
+            const salida = esDirectorio && contabilidad ? contabilidad.getBoundingClientRect() : origen;
+            const izquierda = llegada.right < salida.left;
+            const lateral = izquierda || llegada.left > salida.right;
+            const grupo = document.createElementNS(svg, 'g');
+            const linea = document.createElementNS(svg, 'path');
+            const punta = document.createElementNS(svg, 'path');
+            let camino;
+            let flecha;
+
+            if (lateral) {
+                const sentido = izquierda ? -1 : 1;
+                const x = (izquierda ? salida.left : salida.right) - marco.left;
+                const finX = (izquierda ? llegada.right : llegada.left) - marco.left - sentido * margenPunta;
+                const baseX = finX - sentido * largoPunta;
+                const cabecera = rama.querySelector(':scope > h3')?.getBoundingClientRect() ?? llegada;
+                const finY = cabecera.top + cabecera.height / 2 - marco.top;
+                const mitadOrigen = salida.top + salida.height / 2 - marco.top;
+                const y = mitadOrigen + Math.max(-38, Math.min(38, (finY - mitadOrigen) * .24));
+                const giroX = (x + baseX) / 2;
+                const radio = Math.min(9, Math.abs(baseX - x) / 2, Math.abs(finY - y) / 2);
+                const radioX = sentido * radio;
+                const radioY = Math.sign(finY - y) * radio;
+                camino = `M ${x} ${y} H ${giroX - radioX} Q ${giroX} ${y} ${giroX} ${y + radioY}
+                    V ${finY - radioY} Q ${giroX} ${finY} ${giroX + radioX} ${finY} H ${baseX + sentido}`;
+                flecha = `M ${finX} ${finY} L ${baseX} ${finY - anchoPunta} V ${finY + anchoPunta} Z`;
+            } else {
+                const y = salida.bottom - marco.top;
+                const finY = llegada.top - marco.top - margenPunta;
+                const baseY = finY - largoPunta;
+                if (baseY <= y) return null;
+                const x = salida.left + salida.width / 2 - marco.left;
+                const finX = Math.max(llegada.left + 10, Math.min(llegada.right - 10, x + marco.left)) - marco.left;
+                const mitad = (y + baseY) / 2;
+                camino = `M ${x} ${y} C ${x} ${mitad}, ${finX} ${mitad}, ${finX} ${baseY + 1}`;
+                flecha = `M ${finX} ${finY} L ${finX - anchoPunta} ${baseY} H ${finX + anchoPunta} Z`;
+            }
+
+            linea.setAttribute('d', camino);
+            punta.setAttribute('d', flecha);
+            grupo.classList.add('trazabilidad-diagrama__conexion');
+            grupo.append(linea, punta);
+            estado.lineas.set(rama, grupo);
+            return grupo;
+        });
+        conexiones.replaceChildren(...lineas.filter(Boolean));
+        resaltar(diagrama);
+    }
+
+    function resaltar(diagrama) {
+        const estado = estadoDiagramas.get(diagrama);
+        if (!estado) return;
+
+        estado.resaltados.forEach((elemento) => elemento.classList.remove(claseActiva));
+        const enlace = estado.cursor || estado.teclado;
+        const ficha = destino(diagrama, enlace);
+        const rama = ficha?.closest('.trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__rama');
+        estado.resaltados = [enlace, ficha, rama, estado.lineas.get(rama)].filter(Boolean);
+        estado.resaltados.forEach((elemento) => elemento.classList.add(claseActiva));
+    }
+
+    const observar = new ResizeObserver((entradas) => {
+        const diagramas = new Set();
+        for (const { target } of entradas) {
+            const diagrama = target.closest(selector);
+            if (diagrama?.open && diagrama.isConnected) diagramas.add(diagrama);
+            else observar.unobserve(target);
+        }
+        diagramas.forEach(trazar);
+    });
+
+    function abrir(diagrama) {
+        if (!estadoDiagramas.has(diagrama)) {
+            estadoDiagramas.set(diagrama, { lineas: new Map(), resaltados: [] });
+            for (const enlace of diagrama.querySelectorAll('[data-traza-paso]')) {
+                const ficha = destino(diagrama, enlace);
+                if (ficha && !ficha.dataset.trazaOrden) ficha.dataset.trazaOrden = enlace.dataset.trazaPaso;
+            }
+        }
+        diagrama.querySelectorAll('.trazabilidad-diagrama__lienzo, .trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__rama, .trazabilidad-diagrama__nodo--origen').forEach((elemento) => observar.observe(elemento));
+    }
+
+    document.addEventListener('toggle', ({ target }) => {
+        if (target.matches?.(selector) && target.open) abrir(target);
+    }, true);
+    document.querySelectorAll(selector + '[open]').forEach(abrir);
+
+    for (const [evento, campo, salir] of [
+        ['pointerover', 'cursor', false], ['pointerout', 'cursor', true],
+        ['focusin', 'teclado', false], ['focusout', 'teclado', true],
+    ]) {
+        document.addEventListener(evento, (interaccion) => {
+            const enlace = interaccion.target.closest?.(enlaceSelector);
+            const diagrama = enlace?.closest(selector);
+            const estado = estadoDiagramas.get(diagrama);
+            if (!estado || enlace.contains(interaccion.relatedTarget)) return;
+            estado[campo] = salir ? null : enlace;
+            resaltar(diagrama);
+        });
+    }
+})();

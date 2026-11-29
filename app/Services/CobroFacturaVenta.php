@@ -51,7 +51,7 @@ final readonly class CobroFacturaVenta
             ->join('cb_cuentas as cuenta', fn ($join) => $join->on('cuenta.id', '=', 'partida.id_cuenta')->on('cuenta.id_empresa', '=', 'op.id_empresa'))
             ->leftJoin('cb_lineas_extracto as extracto', fn ($join) => $join->on('extracto.id_asiento', '=', 'partida.id')->on('extracto.id_empresa', '=', 'op.id_empresa'))
             ->orderBy('op.fecha')->orderBy('op.id')
-            ->get(['op.id', 'op.fecha', 'op.importe', 'op.referencia', 'cuenta.nombre as cuenta', 'cuenta.tipo', 'extracto.id as id_conciliacion']);
+            ->get(['op.id', 'op.fecha', 'op.created_at', 'op.importe', 'op.referencia', 'cuenta.nombre as cuenta', 'cuenta.tipo', 'extracto.id as id_conciliacion']);
     }
 
     public function registrar(int $id, array $datos): void
