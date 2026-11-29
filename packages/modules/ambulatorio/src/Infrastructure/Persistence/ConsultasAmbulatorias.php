@@ -147,6 +147,33 @@ final class ConsultasAmbulatorias
         return DB::table('amb_cie10')->whereIn('codigo', $codigos)->pluck('descripcion', 'codigo');
     }
 
+    public function buscarMedicamentos(string $termino, int $pagina): Paginator
+    {
+        $empresa = $this->empresa->id();
+        $locales = DB::table('inv_productos')->where('id_empresa', $empresa)->where('activo', true)
+            ->whereNull('id_vademecum')->whereRaw('UPPER(categoria) = ?', ['MEDICAMENTOS'])
+            ->whereLike('nombre', '%'.$termino.'%')
+            ->selectRaw('id, nombre, ? as fuente, codigo as referencia, descripcion as presentacion, null as concentracion, null as forma, null as laboratorio, 0 as prioridad', ['producto']);
+        $vademecum = DB::table('amb_vademecum as m')->where('m.vigente', true)
+            ->where(fn (Builder $query) => $query->whereNull('m.fin_comercializacion')->orWhere('m.fin_comercializacion', '>', today()->toDateString()))
+            ->whereNotExists(fn (Builder $query) => $query->from('inv_productos as p')->where('p.id_empresa', $empresa)
+                ->whereColumn('p.id_vademecum', 'm.id')->where('p.activo', false));
+        foreach (preg_split('/\s+/', $termino, -1, PREG_SPLIT_NO_EMPTY) as $palabra) {
+            $alternativa = match ($palabra) {
+                'PARACE', 'PARACETAMOL' => 'ACETAMINOPHEN',
+                'ACETAMINOFEN', 'ACETAMINOPHEN' => 'PARACETAMOL',
+                default => $palabra,
+            };
+            $vademecum->where(fn (Builder $query) => $query->whereLike('m.nombre', '%'.$palabra.'%')
+                ->orWhereLike('m.generico', '%'.$alternativa.'%')->orWhereLike('m.generico', '%'.$palabra.'%')
+                ->orWhereLike('m.referencia', $palabra.'%'));
+        }
+        $vademecum->selectRaw("m.id, m.nombre, m.fuente, m.referencia, m.presentacion, m.concentracion, m.forma, m.laboratorio, CASE WHEN m.fuente = 'IECED' THEN 1 ELSE 2 END as prioridad");
+
+        return DB::query()->fromSub($locales->unionAll($vademecum), 'medicamentos')
+            ->orderBy('prioridad')->orderBy('nombre')->orderBy('id')->simplePaginate(20, ['*'], 'page', $pagina);
+    }
+
     public function registros(int $paciente, array $tipos): Paginator
     {
         return $this->historico($paciente)->when($tipos !== [], fn (Builder $consulta) => $consulta->whereIn('r.tipo', $tipos))

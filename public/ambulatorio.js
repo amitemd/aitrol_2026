@@ -217,6 +217,7 @@ function prepararNota(form) {
     const reintentar = form.querySelector('[data-nota-reintentar]');
     const nueva = form.querySelector('[data-nota-nueva]');
     const diagnosticos = form.querySelector('[data-cie10]');
+    const medicamento = form.querySelector('[data-medicamentos]');
     const textos = form.querySelectorAll('[data-nota-texto]');
     const $ = window.jQuery;
     let temporizador;
@@ -267,6 +268,9 @@ function prepararNota(form) {
                     estado.textContent = nota.incompleto ? 'Borrador guardado · completa los campos de la nota' : 'Guardado';
                     if (nueva) {
                         nueva.hidden = nota.incompleto;
+                    }
+                    if (medicamento && !nota.incompleto) {
+                        actualizarHistorialNotas(form.closest('.amb-records'));
                     }
                 }
             } catch {
@@ -331,16 +335,49 @@ function prepararNota(form) {
         diagnosticos.addEventListener('change', programar);
         estado.textContent = 'El buscador CIE-10 no está disponible. La nota se puede seguir editando.';
     }
+    if (medicamento && $?.fn.select2) {
+        $(medicamento).select2({
+            width: '100%',
+            placeholder: 'Busca por genérico, marca o código',
+            minimumInputLength: 2,
+            maximumInputLength: 80,
+            allowClear: true,
+            language: {
+                inputTooShort: () => 'Escribe al menos dos caracteres.',
+                searching: () => 'Buscando…',
+                noResults: () => 'Sin coincidencias.',
+                errorLoading: () => 'No se pudo consultar el vademécum.',
+            },
+            ajax: {
+                url: medicamento.dataset.medicamentos,
+                dataType: 'json',
+                delay: 300,
+                data: (params) => ({ q: (params.term ?? '').trim(), page: params.page ?? 1 }),
+            },
+        }).on('change', programar);
+    } else if (medicamento) {
+        estado.textContent = 'El buscador de medicamentos no está disponible.';
+    }
     nueva?.addEventListener('click', () => {
-        actualizarHistorialNotas(form.closest('.amb-records'));
+        if (!medicamento) {
+            actualizarHistorialNotas(form.closest('.amb-records'));
+        }
         form.elements.clave.value = form.dataset.siguiente;
         form.elements.revision.value = '0';
         for (const campo of textos) {
             campo.value = '';
         }
+        if (medicamento) {
+            medicamento.value = '';
+            $?.(medicamento).trigger('change.select2');
+        }
         nueva.hidden = true;
-        estado.textContent = 'Nueva evolución · autoguardado activo';
-        textos[0].focus();
+        estado.textContent = medicamento ? 'Nuevo medicamento · autoguardado activo' : 'Nueva evolución · autoguardado activo';
+        if (medicamento && $?.fn.select2) {
+            $(medicamento).select2('open');
+        } else {
+            textos[0].focus();
+        }
     });
     reintentar.addEventListener('click', guardar);
     form.addEventListener('submit', (event) => {
@@ -602,11 +639,92 @@ if (editorAntecedentes) {
     });
 }
 
+const ficha = document.querySelector('[data-panel-activo]');
+let navegacionClinica;
+
 for (const destino of document.querySelectorAll('[data-ficha-fragmento]')) {
     cargarFicha(destino);
 }
 
+ficha?.addEventListener('click', async (event) => {
+    const enlace = event.target.closest('a[data-panel-navegacion]');
+    if (!enlace || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+        return;
+    }
+    event.preventDefault();
+    const panel = document.getElementById('panel-clinico');
+    const url = new URL(enlace.href);
+    const fragmento = new URL(url);
+    fragmento.searchParams.set('fragmento', 'panel');
+    fragmento.hash = '';
+    navegacionClinica?.abort();
+    const solicitud = new AbortController();
+    navegacionClinica = solicitud;
+
+    if (!(await Promise.all([...notasPendientes.values()].map((guardar) => guardar()))).every(Boolean) || solicitud.signal.aborted) {
+        return;
+    }
+    panel.setAttribute('aria-busy', 'true');
+    try {
+        const respuesta = await fetch(fragmento, { headers, cache: 'no-store', signal: solicitud.signal });
+        if (!respuesta.ok || respuesta.redirected) {
+            throw new Error('Sección no disponible');
+        }
+        const { panel: contenido } = await respuesta.json();
+        if (solicitud.signal.aborted) {
+            return;
+        }
+        if (notasPendientes.size > 0) {
+            return;
+        }
+        const actual = url.searchParams.get('panel') || 'resumen';
+        const $ = window.jQuery;
+        if ($?.fn.select2) {
+            $(panel.querySelectorAll('.select2-hidden-accessible')).select2('destroy');
+        }
+        panel.innerHTML = contenido;
+        ficha.dataset.panelActivo = actual;
+        for (const tarjeta of ficha.querySelectorAll('.amb-clinical-card')) {
+            const activa = tarjeta.dataset.panelNavegacion === actual;
+            const destino = new URL(tarjeta.href);
+            destino.searchParams.set('panel', activa ? 'resumen' : tarjeta.dataset.panelNavegacion);
+            tarjeta.href = destino;
+            tarjeta.classList.toggle('amb-card-open', activa);
+            tarjeta.querySelector('.amb-card-plus').textContent = activa ? '−' : '+';
+            if (activa) {
+                tarjeta.setAttribute('aria-current', 'page');
+                tarjeta.setAttribute('aria-label', 'Cerrar ' + tarjeta.dataset.panelTitulo);
+            } else {
+                tarjeta.removeAttribute('aria-current');
+                tarjeta.removeAttribute('aria-label');
+            }
+        }
+        for (const campo of document.querySelectorAll('.amb-patient-actions [name="panel"]')) {
+            campo.value = actual;
+        }
+        prepararControlesClinicos(panel);
+        window.history.replaceState(null, '', url);
+        const titulo = panel.querySelector('h2');
+        titulo.tabIndex = -1;
+        titulo.focus({ preventScroll: true });
+        const limites = titulo.getBoundingClientRect();
+        const margen = window.matchMedia('(max-width: 740px)').matches ? 62 : 10;
+        if (limites.top < margen || limites.bottom > window.innerHeight) {
+            panel.scrollIntoView({ block: 'start' });
+        }
+    } catch {
+        if (!solicitud.signal.aborted && notasPendientes.size === 0) {
+            window.location.assign(url);
+        }
+    } finally {
+        if (navegacionClinica === solicitud) {
+            panel.setAttribute('aria-busy', 'false');
+        }
+    }
+});
+
 async function cargarFicha(destino) {
+    const panelInicial = ficha?.dataset.panelActivo;
     try {
         const respuesta = await fetch(destino.dataset.fichaFragmento, { headers: { Accept: 'application/json' }, cache: 'no-store' });
         if (!respuesta.ok || respuesta.redirected) {
@@ -614,6 +732,9 @@ async function cargarFicha(destino) {
         }
         const contenido = await respuesta.json();
         if (destino.id === 'panel-clinico') {
+            if (navegacionClinica || ficha?.dataset.panelActivo !== panelInicial) {
+                return;
+            }
             destino.innerHTML = contenido.panel;
             prepararControlesClinicos(destino);
         } else {
@@ -627,6 +748,9 @@ async function cargarFicha(destino) {
             }
         }
     } catch {
+        if (destino.id === 'panel-clinico' && navegacionClinica) {
+            return;
+        }
         destino.querySelector('[data-ficha-aviso]').textContent = 'No se pudo cargar esta información.';
         destino.querySelector('[data-ficha-alternativa]').hidden = false;
         if (destino.id !== 'panel-clinico') {
@@ -638,6 +762,8 @@ async function cargarFicha(destino) {
             }
         }
     } finally {
-        destino.setAttribute('aria-busy', 'false');
+        if (destino.id !== 'panel-clinico' || !navegacionClinica) {
+            destino.setAttribute('aria-busy', 'false');
+        }
     }
 }

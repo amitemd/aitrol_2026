@@ -2,7 +2,7 @@
     <div class="amb-panel-head">
         <h2>{{ $tarjetas[$panel][0] ?? match($panel) { 'bitacora' => 'Bitácora del turno', 'proximos' => 'Próximos turnos', 'historia' => 'Historia clínica del paciente', default => 'Resumen de la atención' } }}</h2>
         <div class="amb-panel-actions">
-            @if($panel !== 'resumen')<a class="amb-btn amb-small amb-btn-on-blue" href="{{ route('ambulatorio.ficha', $cita->id) }}#panel-clinico">@include('ambulatorio::icono', ['icono' => 'grid']) Resumen</a>@endif
+            @if($panel !== 'resumen')<a class="amb-btn amb-small amb-btn-on-blue" data-panel-navegacion="resumen" href="{{ route('ambulatorio.ficha', $cita->id) }}#panel-clinico">@include('ambulatorio::icono', ['icono' => 'grid']) Resumen</a>@endif
             @if($panel === 'historia')<button class="amb-btn amb-small amb-btn-on-blue" type="button" data-imprimir>@include('ambulatorio::icono', ['icono' => 'printer']) Imprimir esta página</button>@endif
         </div>
     </div>
@@ -19,7 +19,7 @@
             @endforeach
         </ol>
     @elseif($panel === 'proximos')
-        <div class="amb-record-list" @if($panel === 'consulta') data-historial-notas="{{ $urlPanel }}" @endif>
+        <div class="amb-record-list">
             @forelse($proximos as $citaFutura)
                 <article class="amb-record">
                     <strong>{{ $tipos[$citaFutura->tipo] }} · {{ \Illuminate\Support\Carbon::parse($citaFutura->inicio)->format('d/m/Y H:i') }}</strong>
@@ -53,7 +53,7 @@
                 @endif
             </div>
         @endif
-        <div class="amb-record-list">
+        <div class="amb-record-list" @if(in_array($panel, ['consulta', 'recetas'], true)) data-historial-notas="{{ $urlPanel }}" @endif>
             @forelse($registros as $registro)
                 @if($panel !== 'historia')
                     @if(($loop->first && !$registros->onFirstPage()) || ($loop->index === 1 && $registros->onFirstPage()))
@@ -77,6 +77,15 @@
                         @include('ambulatorio::mediciones-triaje', ['toma' => $registro])
                     @else
                     <dl class="amb-record-body">
+                        @if(isset($registro->contenido['medicamento']['presentacion']))
+                            @foreach(['generico' => 'Nombre genérico', 'comercial' => 'Nombre comercial', 'composicion' => 'Composición',
+                                'concentracion' => 'Concentración', 'presentacion' => 'Presentación', 'forma' => 'Forma farmacéutica',
+                                'via' => 'Vía del producto', 'laboratorio' => 'Laboratorio', 'atc' => 'ATC', 'referencia' => 'Fuente y referencia'] as $campo => $etiqueta)
+                                @if(filled($registro->contenido['medicamento'][$campo] ?? null))
+                                    <dt>{{ $etiqueta }}</dt><dd>{{ $registro->contenido['medicamento'][$campo] }}</dd>
+                                @endif
+                            @endforeach
+                        @endif
                         @foreach(['amb_motivo' => 'Motivo', 'amb_examen' => 'Examen y hallazgos', 'amb_signos' => 'Signos vitales', 'amb_diagnostico' => 'Diagnóstico', 'amb_cie10' => 'CIE-10', 'amb_plan' => 'Plan y seguimiento', 'amb_detalle' => 'Detalle'] as $campo => $etiqueta)
                             @if(filled($registro->contenido[$campo] ?? null))
                                 <dt>{{ $etiqueta }}</dt><dd>{{ is_array($registro->contenido[$campo]) ? implode(', ', $registro->contenido[$campo]) : $registro->contenido[$campo] }}</dd>

@@ -382,6 +382,9 @@ final class AmbulatorioController
             $reglas['amb_cie10'] = ['sometimes', 'array', 'list', 'max:20'];
             $reglas['amb_cie10.*'] = ['required', 'string', 'distinct', 'regex:/^[A-Z][0-9]{2}(?:[.][A-Z0-9]{1,2})?$/D'];
         }
+        if ($tipo === 'receta') {
+            $reglas['amb_medicamento'] = ['nullable', 'string', 'regex:/^(?:producto|vademecum):[1-9][0-9]{0,17}$/D'];
+        }
 
         $datos = $request->validate($reglas);
         $contenido = [];
@@ -395,11 +398,34 @@ final class AmbulatorioController
             }
             $contenido['amb_cie10'] = $codigos;
         }
+        if ($tipo === 'receta') {
+            $contenido['amb_medicamento'] = $datos['amb_medicamento'] ?? '';
+        }
 
         return response()->json($this->ambulatorio->autoguardar(
             $this->empresa->id(), $turno, (int) $request->user()->id, $request->user()->is_admin === true,
             $tipo, $datos['clave'], (int) $datos['revision'], $contenido,
         ) + ['siguiente' => (string) Str::uuid()]);
+    }
+
+    public function buscarMedicamentos(Request $request): JsonResponse
+    {
+        $datos = $request->validate(['q' => ['required', 'string', 'min:2', 'max:80'], 'page' => ['sometimes', 'integer', 'min:1', 'max:1000']]);
+        $termino = Str::upper(Str::squish(str_replace(['%', '_', '\\'], ' ', $datos['q'])));
+        if (mb_strlen($termino) < 2) {
+            return response()->json(['results' => [], 'pagination' => ['more' => false]]);
+        }
+
+        $pagina = $this->consultas->buscarMedicamentos($termino, (int) ($datos['page'] ?? 1));
+
+        return response()->json([
+            'results' => $pagina->getCollection()->map(fn (object $fila): array => [
+                'id' => ($fila->fuente === 'producto' ? 'producto:' : 'vademecum:').$fila->id,
+                'text' => implode(' · ', array_filter([$fila->nombre, $fila->concentracion, $fila->forma, Str::limit($fila->presentacion ?? '', 100), $fila->laboratorio,
+                    $fila->fuente === 'producto' ? 'Inventario de la empresa' : $fila->fuente.' '.$fila->referencia])),
+            ]),
+            'pagination' => ['more' => $pagina->hasMorePages()],
+        ]);
     }
 
     public function registrar(Request $request, int $turno): RedirectResponse|JsonResponse

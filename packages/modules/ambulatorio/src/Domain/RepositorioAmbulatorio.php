@@ -35,6 +35,9 @@ interface RepositorioAmbulatorio
 
     public function guardarNota(int $turno, int $actor, string $tipo, string $clave, int $revision, array $contenido, bool $incompleto): void;
 
+    /** @return array{nombre:string, referencia:string, producto:?int} */
+    public function medicamentoParaReceta(int $empresa, int $actor, string $opcion, bool $vincularProducto): array;
+
     public function revisionAntecedente(int $empresa, int $paciente, string $categoria): int;
 
     /** @return array{tipo:string, orden:?int, procedimiento:?int, contenido:array, adjunto:?string}|null */

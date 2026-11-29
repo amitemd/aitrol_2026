@@ -2,6 +2,7 @@
 
 namespace Aitrol\Ambulatorio\Infrastructure\Persistence;
 
+use Aitrol\Ambulatorio\Domain\ReglaAmbulatoria;
 use Aitrol\Ambulatorio\Domain\RepositorioAmbulatorio;
 use Aitrol\Ambulatorio\Domain\TurnoAmbulatorio;
 use App\Models\Persona;
@@ -10,6 +11,7 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 final class RepositorioAmbulatorioSql implements RepositorioAmbulatorio
 {
@@ -145,6 +147,93 @@ final class RepositorioAmbulatorioSql implements RepositorioAmbulatorio
             'contenido' => Crypt::decrypt($nota->contenido),
             'incompleto' => (bool) $nota->incompleto,
         ];
+    }
+
+    public function medicamentoParaReceta(int $empresa, int $actor, string $opcion, bool $vincularProducto): array
+    {
+        [$origen, $id] = explode(':', $opcion, 2);
+        $productos = DB::table('inv_productos')->where('id_empresa', $empresa);
+        if ($origen === 'producto') {
+            $producto = (clone $productos)->where('id', $id)->where('activo', true)
+                ->whereRaw('UPPER(categoria) = ?', ['MEDICAMENTOS'])->first(['id', 'nombre']);
+            if ($producto === null) {
+                throw new ReglaAmbulatoria('amb_medicamento', 'Selecciona un medicamento disponible en tu empresa.');
+            }
+
+            return ['nombre' => $producto->nombre, 'referencia' => '', 'producto' => (int) $producto->id];
+        }
+
+        $medicamento = DB::table('amb_vademecum')->where('id', $id)->where('vigente', true)
+            ->where(fn ($query) => $query->whereNull('fin_comercializacion')->orWhere('fin_comercializacion', '>', today()->toDateString()))->first();
+        if ($medicamento === null) {
+            throw new ReglaAmbulatoria('amb_medicamento', 'Selecciona un medicamento disponible en el vademécum.');
+        }
+        $referencia = $medicamento->fuente.' '.$medicamento->referencia;
+        $ficha = ['nombre' => $this->nombreMedicamento($medicamento), 'referencia' => $referencia, 'producto' => null,
+            'presentacion' => $medicamento->presentacion, 'composicion' => $medicamento->composicion,
+            'concentracion' => $medicamento->concentracion, 'generico' => $medicamento->generico,
+            'comercial' => $medicamento->comercial, 'laboratorio' => $medicamento->laboratorio,
+            'forma' => $medicamento->forma, 'via' => $medicamento->via, 'atc' => $medicamento->atc];
+        if (! $vincularProducto) {
+            return $ficha;
+        }
+
+        $producto = (clone $productos)->where('id_vademecum', $id)->first(['id', 'activo']);
+        if ($producto === null) {
+            $categoria = $this->categoriaMedicamentos($empresa);
+            $producto = (clone $productos)->where('id_vademecum', $id)->lockForUpdate()->first(['id', 'activo']);
+            if ($producto === null) {
+                $datos = [
+                    'id_empresa' => $empresa, 'id_vademecum' => $id, 'id_categoria' => $categoria->id, 'categoria' => $categoria->nombre,
+                    'codigo' => 'MED-'.$medicamento->fuente.'-'.$medicamento->referencia,
+                    'nombre' => Str::limit($ficha['nombre'], 160, ''), 'descripcion' => Str::limit(
+                        implode(' · ', array_filter([$medicamento->composicion, $medicamento->presentacion, $referencia])), 500, ''),
+                    'unidad' => 'Unidad', 'tipo_producto' => 'producto', 'id_usuario_creacion' => $actor,
+                    'created_at' => now(), 'updated_at' => now(),
+                ];
+                $ficha['producto'] = (int) DB::table('inv_productos')->insertGetId($datos);
+
+                return $ficha;
+            }
+        }
+        if (! $producto->activo) {
+            throw new ReglaAmbulatoria('amb_medicamento', 'El producto vinculado está inactivo en tu empresa.');
+        }
+        $ficha['producto'] = (int) $producto->id;
+
+        return $ficha;
+    }
+
+    private function nombreMedicamento(object $medicamento): string
+    {
+        $concentracion = $medicamento->concentracion;
+
+        return $concentracion === '' || str_contains(Str::upper($medicamento->nombre), Str::upper($concentracion))
+            ? $medicamento->nombre
+            : $medicamento->nombre.' · '.$concentracion;
+    }
+
+    private function categoriaMedicamentos(int $empresa): object
+    {
+        $this->bloquearRecursos($empresa, ['categoria:medicamentos']);
+        $categorias = DB::table('inv_categorias')->where('id_empresa', $empresa);
+        $categoria = (clone $categorias)->whereRaw('UPPER(nombre) = ?', ['MEDICAMENTOS'])->orderBy('id')->lockForUpdate()->first();
+        if ($categoria !== null) {
+            if (! $categoria->activo) {
+                throw new ReglaAmbulatoria('amb_medicamento', 'Activa la categoría MEDICAMENTOS en Inventarios.');
+            }
+
+            return $categoria;
+        }
+
+        $plantilla = DB::table('inv_plantillas_contables')->where('id_empresa', $empresa)->where('activo', true)
+            ->whereRaw('UPPER(nombre) = ?', ['MEDICAMENTOS'])->orderBy('id')->value('id');
+        $id = DB::table('inv_categorias')->insertGetId([
+            'id_empresa' => $empresa, 'codigo' => 'MEDICAMENTOS', 'nombre' => 'MEDICAMENTOS', 'id_plantilla_contable' => $plantilla,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        return $categorias->where('id', $id)->first();
     }
 
     public function guardarNota(int $turno, int $actor, string $tipo, string $clave, int $revision, array $contenido, bool $incompleto): void

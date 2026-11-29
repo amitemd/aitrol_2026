@@ -11,6 +11,7 @@ Route::prefix('ambulatorio')->name('ambulatorio.')
         Route::get('/', 'index')->name('index');
         Route::get('/catalogos/opciones', 'opcionesCatalogos')->name('catalogos.opciones');
         Route::get('/catalogos/cie10', 'buscarCie10')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir', 'throttle:120,1'])->name('catalogos.cie10');
+        Route::get('/catalogos/medicamentos', 'buscarMedicamentos')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir', 'throttle:120,1'])->name('catalogos.medicamentos');
         Route::get('/sugerencias/{tipo}', 'sugerencias')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir', 'throttle:60,1'])->name('sugerencias');
         Route::post('/buscar', 'buscar')->name('buscar');
         Route::post('/pacientes/identificar', 'identificar')->middleware(['permiso:ambulatorio.index,escribir', 'throttle:30,1'])->name('identificar');

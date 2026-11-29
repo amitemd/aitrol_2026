@@ -54,7 +54,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'amb_telefono', 'amb_celular', 'amb_email', 'amb_direccion', 'amb_urbanizacion', 'amb_etapa',
             'amb_manzana', 'amb_villa', 'amb_referencia',
             'amb_diagnostico', 'amb_plan', 'amb_titulo', 'amb_detalle', 'amb_cie10', 'amb_signos',
-            'amb_seleccion', 'amb_observacion',
+            'amb_seleccion', 'amb_observacion', 'amb_medicamento',
             ...array_keys(FlujoAmbulatorio::MEDICIONES_TRIAJE),
         ]);
         $exceptions->dontFlash(['clave_firma', 'token']);

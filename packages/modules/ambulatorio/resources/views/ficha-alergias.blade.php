@@ -8,5 +8,5 @@
             <p>Sin información registrada.</p>
         @endif
     </div>
-    <a class="amb-inline-action" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => 'antecedentes']) }}#panel-clinico">@include('ambulatorio::icono', ['icono' => 'shield-plus']) Ver alergias e historial</a>
+    <a class="amb-inline-action" data-panel-navegacion="antecedentes" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => 'antecedentes']) }}#panel-clinico">@include('ambulatorio::icono', ['icono' => 'shield-plus']) Ver alergias e historial</a>
 </div>

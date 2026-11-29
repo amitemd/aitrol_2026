@@ -1,7 +1,7 @@
 @extends('ambulatorio::layout')
 @section('title', 'Ficha clínica')
 @section('ambulatorio-catalogos')
-    @if($panel === 'consulta')@include('ambulatorio::select2-recursos')@endif
+    @include('ambulatorio::select2-recursos')
 @endsection
 @section('content')
     <nav class="amb-ficha-shortcuts" aria-label="Accesos de consultorios">
@@ -40,8 +40,9 @@
             @endforeach
         </div>
     </section>
-    <div class="amb-ficha-grid">
+    <div class="amb-ficha-grid" data-panel-activo="{{ $panel }}">
         <div class="amb-stack">
+            <div class="amb-contexto-clinico amb-stack">
             <section class="amb-panel amb-patient-details">
                 <div class="amb-panel-head"><h2>Datos principales del paciente</h2></div>
                 <div class="amb-patient-strip">
@@ -92,6 +93,7 @@
             <div data-ficha-triaje>
                 @if($completa)@include('ambulatorio::ficha-triaje')@endif
             </div>
+            </div>
             <div id="panel-clinico" @unless($completa) data-ficha-fragmento="{{ $urlPanel }}" aria-busy="true" @endunless>
                 @if($completa)
                     @include('ambulatorio::ficha-panel')
@@ -100,10 +102,11 @@
                 @endif
             </div>
         </div>
-        <aside class="amb-stack">
+        <aside class="amb-stack amb-indice-clinico">
             <section aria-label="Secciones de la historia clínica" class="amb-card-grid">
                 @foreach($tarjetas + ['proximos' => ['Próximos turnos', 'calendar', []]] as $id => [$titulo, $icono, $tiposTarjeta])
                     <a @class(['amb-clinical-card', 'amb-card-open' => $id === $panel])
+                        data-panel-navegacion="{{ $id }}" data-panel-titulo="{{ $titulo }}"
                         href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => $id === $panel ? 'resumen' : $id]) }}#panel-clinico"
                         @if($id === $panel) aria-current="page" aria-label="Cerrar {{ $titulo }}" @endif>
                         <span class="amb-clinical-head">

@@ -88,6 +88,7 @@ final class FlujoAmbulatorio
     public const NOTAS_AUTOGUARDADAS = [
         'consulta' => ['amb_motivo' => 4000, 'amb_examen' => 10000, 'amb_signos' => 1500, 'amb_diagnostico' => 4000, 'amb_plan' => 10000],
         'evolucion' => ['amb_titulo' => 180, 'amb_detalle' => 16000],
+        'receta' => ['amb_detalle' => 16000],
     ];
 
     public const MEDICIONES_TRIAJE = [

@@ -76,6 +76,9 @@ final readonly class InventarioController
         $fila = $this->presentar($registro);
         if ($seccion === 'productos') {
             $fila += $this->repositorio->cuentasProducto($registro);
+            if ($medicamento = $this->repositorio->fichaMedicamento($registro)) {
+                $fila['vademecum'] = $medicamento;
+            }
         }
         if ($request->routeIs('api.*')) {
             return response()->json(['data' => $fila]);

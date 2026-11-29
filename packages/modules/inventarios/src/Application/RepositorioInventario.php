@@ -15,6 +15,8 @@ interface RepositorioInventario
 
     public function cuentasProducto(stdClass $producto): array;
 
+    public function fichaMedicamento(stdClass $producto): ?stdClass;
+
     public function listar(string $seccion, array $filtros): LengthAwarePaginator;
 
     public function listarProductosWeb(array $filtros): Paginator;

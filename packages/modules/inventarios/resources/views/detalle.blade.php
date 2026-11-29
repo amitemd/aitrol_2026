@@ -23,6 +23,19 @@
                         @endisset
                     @endforeach
                 </dl>
+                @isset($fila['vademecum'])
+                    <h2 class="h6 mt-3">Ficha farmacéutica</h2>
+                    <dl class="row mb-0">
+                        @foreach (['generico' => 'Nombre genérico', 'comercial' => 'Nombre comercial', 'composicion' => 'Composición',
+                            'concentracion' => 'Concentración', 'presentacion' => 'Presentación', 'forma' => 'Forma farmacéutica',
+                            'via' => 'Vía del producto', 'laboratorio' => 'Laboratorio', 'atc' => 'ATC',
+                            'fuente' => 'Fuente', 'referencia' => 'Referencia'] as $campo => $etiqueta)
+                            @if(filled($fila['vademecum']->{$campo}))
+                                <dt class="col-sm-5">{{ $etiqueta }}</dt><dd class="col-sm-7 text-break">{{ $fila['vademecum']->{$campo} }}</dd>
+                            @endif
+                        @endforeach
+                    </dl>
+                @endisset
                 @if ($seccion === 'productos' && array_filter(array_intersect_key($fila, config('inventarios.trazabilidad_producto')), fn ($valor) => $valor !== null))
                     <h2 class="h6 mt-3">Trazabilidad y referencias externas</h2>
                     <dl class="row mb-0">

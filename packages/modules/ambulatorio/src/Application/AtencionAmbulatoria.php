@@ -167,16 +167,33 @@ final class AtencionAmbulatoria
 
             $anterior = $this->repositorio->ultimaNota($id, $actor, $tipo);
             $mismaNota = $anterior !== null && $anterior['clave'] === $clave;
-            $camposObligatorios = $tipo === 'consulta' ? ['amb_motivo', 'amb_diagnostico', 'amb_plan'] : ['amb_titulo', 'amb_detalle'];
+            $camposObligatorios = match ($tipo) {
+                'consulta' => ['amb_motivo', 'amb_diagnostico', 'amb_plan'],
+                'receta' => ['amb_medicamento', 'amb_detalle'],
+                default => ['amb_titulo', 'amb_detalle'],
+            };
             $incompleto = array_any($camposObligatorios, fn (string $campo): bool => ($contenido[$campo] ?? '') === '');
 
-            if ($mismaNota && $anterior['revision'] === $revision + 1 && $anterior['contenido'] === $contenido) {
+            $entradaAnterior = $mismaNota ? $anterior['contenido'] : [];
+            if ($tipo === 'receta') {
+                $entradaAnterior = array_intersect_key($entradaAnterior, $contenido);
+            }
+            if ($mismaNota && $anterior['revision'] === $revision + 1 && $entradaAnterior === $contenido) {
                 return ['revision' => $anterior['revision'], 'incompleto' => $anterior['incompleto']];
             }
             if ($mismaNota ? $anterior['revision'] !== $revision
                 : ($revision !== 0 || ($anterior !== null && ($tipo === 'consulta' || $anterior['incompleto']))
                     || $this->repositorio->registroPrevio($id, $actor, $clave) !== null)) {
                 throw new ReglaAmbulatoria('revision_nota', 'La nota cambió en otra ventana. Copia el texto pendiente antes de recargar para recuperar la versión guardada.');
+            }
+
+            if ($tipo === 'receta' && $contenido['amb_medicamento'] !== '') {
+                $anteriorMedicamento = ($entradaAnterior['amb_medicamento'] ?? null) === $contenido['amb_medicamento']
+                    ? ($anterior['contenido']['medicamento'] ?? null) : null;
+                $contenido['medicamento'] = $anteriorMedicamento !== null && ($incompleto || $anteriorMedicamento['producto'] !== null)
+                    ? $anteriorMedicamento
+                    : $this->repositorio->medicamentoParaReceta($empresa, $actor, $contenido['amb_medicamento'], ! $incompleto);
+                $contenido['amb_titulo'] = $contenido['medicamento']['nombre'];
             }
 
             $this->repositorio->guardarNota($id, $actor, $tipo, $clave, $revision + 1, $contenido, $incompleto);

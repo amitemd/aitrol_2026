@@ -272,6 +272,16 @@ final readonly class InventarioSql implements RepositorioInventario
         ];
     }
 
+    public function fichaMedicamento(stdClass $producto): ?stdClass
+    {
+        return isset($producto->id_vademecum)
+            ? DB::table('amb_vademecum')->where('id', $producto->id_vademecum)->first([
+                'generico', 'comercial', 'composicion', 'concentracion', 'presentacion',
+                'forma', 'via', 'laboratorio', 'atc', 'fuente', 'referencia',
+            ])
+            : null;
+    }
+
     private function prepararCatalogo(string $seccion, array $datos, ?stdClass $actual): array
     {
         if ($seccion === 'productos') {

@@ -1,7 +1,7 @@
 <section class="amb-panel amb-antecedentes">
     <header class="amb-panel-head">
         <h2>Antecedentes del paciente</h2>
-        <a class="amb-inline-action" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => 'antecedentes']) }}#panel-clinico">
+        <a class="amb-inline-action" data-panel-navegacion="antecedentes" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => 'antecedentes']) }}#panel-clinico">
             @include('ambulatorio::icono', ['icono' => 'clock']) Ver historial
         </a>
     </header>
