@@ -1,5 +1,6 @@
 <form method="post" action="{{ route('ambulatorio.turnos.store') }}" class="amb-form" data-identificar="{{ route('ambulatorio.identificar') }}">
     @csrf
+    <input type="hidden" name="clave_reserva" value="{{ old('clave_reserva', (string) \Illuminate\Support\Str::uuid()) }}">
     <label>Tipo de identificación<select name="tipo_documento">
         <option value="1">Cédula</option>
         <option value="3" @selected(old('tipo_documento') == 3)>Pasaporte</option>
@@ -24,5 +25,6 @@
     <label>Consultorio<input name="consultorio" maxlength="80" value="{{ old('consultorio') }}"></label>
     <label>Especialidad<input name="especialidad" maxlength="100" value="{{ old('especialidad') }}"></label>
     <label>Seguro o convenio<input name="seguro" maxlength="100" value="{{ old('seguro') }}"></label>
+    <label class="amb-checkbox"><input name="cortesia" type="checkbox" value="1" @checked(old('cortesia'))> Cortesía</label>
     <button class="amb-btn amb-primary">Guardar turno</button>
 </form>

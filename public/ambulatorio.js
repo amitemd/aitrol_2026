@@ -6,12 +6,14 @@ document.addEventListener('click', (event) => {
     if (button && !window.confirm(button.dataset.confirm)) {
         event.preventDefault();
     }
+    if (event.target.closest('[data-imprimir]')) {
+        window.print();
+    }
 
-    const link = event.target.closest('a[href="#nuevo-turno"]');
-    if (link) {
-        const details = document.getElementById('nuevo-turno');
-        details.open = true;
-        details.querySelector('[name="amb_documento"]').focus({ preventScroll: true });
+    if (event.target.closest('[data-abrir-turno]')) {
+        const turno = document.getElementById('nuevo-turno');
+        turno.open = true;
+        turno.querySelector('[name="amb_documento"]').focus({ preventScroll: true });
     }
 });
 
@@ -89,6 +91,54 @@ if (admission) {
     });
     type.addEventListener('change', clearLookup);
     admission.querySelector('[data-buscar-persona]').addEventListener('click', identify);
+}
+
+for (const picker of document.querySelectorAll('[data-catalogo]')) {
+    const form = picker.closest('form');
+    const input = picker.querySelector('[data-catalogo-busqueda]');
+    const results = picker.querySelector('[data-catalogo-resultados]');
+    let request;
+
+    picker.querySelector('[data-catalogo-consultar]').addEventListener('click', async () => {
+        request?.abort();
+        const pending = new AbortController();
+        request = pending;
+        const url = new URL(picker.dataset.catalogo);
+        url.searchParams.set('q', input.value.trim());
+        results.textContent = 'Buscando…';
+
+        try {
+            const response = await fetch(url, { headers: { Accept: 'application/json' }, signal: pending.signal });
+            if (!response.ok) {
+                throw new Error('Consulta fallida');
+            }
+            const entries = await response.json();
+            if (pending.signal.aborted) {
+                return;
+            }
+            results.textContent = entries.length ? '' : 'Sin coincidencias.';
+            for (const entry of entries) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'amb-btn amb-small';
+                button.textContent = entry.nombre;
+                button.addEventListener('click', () => {
+                    if ((form.elements.amb_titulo.value || form.elements.amb_detalle.value)
+                        && !window.confirm('¿Reemplazar el título y el detalle del formulario?')) {
+                        return;
+                    }
+                    form.elements.amb_titulo.value = entry.nombre;
+                    form.elements.amb_detalle.value = entry.detalle;
+                    form.elements.amb_detalle.focus();
+                });
+                results.append(button);
+            }
+        } catch (error) {
+            if (error.name !== 'AbortError') {
+                results.textContent = 'No se pudo consultar el catálogo.';
+            }
+        }
+    });
 }
 
 for (const form of document.querySelectorAll('[data-preserve]')) {

@@ -6,6 +6,7 @@ final class FlujoAmbulatorio
 {
     public const ESTADOS = [
         'agendado' => 'Agendado',
+        'confirmado' => 'Confirmado',
         'espera' => 'En espera',
         'atencion' => 'En atención',
         'atendido' => 'Atendido',
@@ -14,7 +15,8 @@ final class FlujoAmbulatorio
     ];
 
     public const RECEPCION = [
-        'agendado' => ['espera' => 'Registrar llegada', 'cancelado' => 'Cancelar turno', 'ausente' => 'Marcar inasistencia'],
+        'agendado' => ['confirmado' => 'Confirmar turno', 'espera' => 'Registrar llegada', 'cancelado' => 'Cancelar turno', 'ausente' => 'Marcar inasistencia'],
+        'confirmado' => ['espera' => 'Registrar llegada', 'cancelado' => 'Cancelar turno', 'ausente' => 'Marcar inasistencia'],
         'espera' => ['cancelado' => 'Cancelar turno'],
     ];
 
@@ -25,14 +27,23 @@ final class FlujoAmbulatorio
 
     public const TIPOS = ['consulta' => 'Consulta', 'procedimiento' => 'Procedimiento'];
 
+    public const SUBTIPOS_PROCEDIMIENTO = [
+        'endoscopico' => 'Endoscópico',
+        'funcional' => 'Funcional',
+        'ecografia' => 'Ecografía',
+        'otro' => 'Otro procedimiento',
+    ];
+
     public const TARJETAS = [
         'consulta' => ['Consultas y evoluciones', 'clipboard2-pulse', ['consulta', 'evolucion']],
         'recetas' => ['Recetas', 'capsule', ['receta']],
-        'ordenes' => ['Órdenes', 'clipboard2-plus', ['orden_lab', 'orden_imagen', 'orden_proc']],
+        'ordenes' => ['Órdenes e interconsultas', 'clipboard2-plus', ['orden_lab', 'orden_imagen', 'orden_proc', 'interconsulta']],
         'laboratorio' => ['Laboratorio', 'droplet', ['resultado_lab']],
         'imagenes' => ['Imágenes y estudios', 'image', ['resultado_imagen']],
-        'procedimientos' => ['Procedimientos', 'activity', ['procedimiento']],
-        'biopsias' => ['Biopsias', 'file-earmark-medical', ['biopsia']],
+        'procedimientos' => ['Procedimientos', 'activity', ['procedimiento', 'evolucion_proc']],
+        'biopsias' => ['Biopsias', 'file-earmark-medical', ['orden_biopsia', 'biopsia']],
+        'banco-imagenes' => ['Banco de imágenes', 'image', ['imagen_clinica']],
+        'estudios' => ['Armar y visualizar estudios', 'folder2-open', ['estudio']],
         'externos' => ['Resultados externos', 'folder2-open', ['resultado_externo']],
         'documentos' => ['Epicrisis y protocolos', 'file-earmark-text', ['epicrisis', 'protocolo']],
         'antecedentes' => ['Antecedentes y alergias', 'shield-plus', ['antecedentes', 'alergias']],
@@ -45,10 +56,15 @@ final class FlujoAmbulatorio
         'orden_lab' => 'Orden de laboratorio',
         'orden_imagen' => 'Orden de imágenes',
         'orden_proc' => 'Orden de procedimiento',
+        'interconsulta' => 'Solicitud de interconsulta',
         'resultado_lab' => 'Resultado de laboratorio',
         'resultado_imagen' => 'Resultado de imágenes',
         'procedimiento' => 'Informe de procedimiento',
+        'evolucion_proc' => 'Evolución del procedimiento',
+        'orden_biopsia' => 'Orden de biopsia por frasco',
         'biopsia' => 'Resultado de biopsia',
+        'imagen_clinica' => 'Imagen clínica',
+        'estudio' => 'Estudio clínico',
         'resultado_externo' => 'Resultado externo',
         'epicrisis' => 'Epicrisis',
         'protocolo' => 'Protocolo quirúrgico',
@@ -60,9 +76,14 @@ final class FlujoAmbulatorio
         'resultado_lab' => 'orden_lab',
         'resultado_imagen' => 'orden_imagen',
         'procedimiento' => 'orden_proc',
+        'biopsia' => 'orden_biopsia',
     ];
 
-    private const POSTERIORES = ['resultado_lab', 'resultado_imagen', 'procedimiento', 'biopsia', 'resultado_externo', 'evolucion'];
+    public const ADJUNTOS = ['resultado_lab', 'resultado_imagen', 'procedimiento', 'biopsia', 'resultado_externo', 'epicrisis', 'protocolo', 'imagen_clinica', 'estudio'];
+
+    public const VINCULADOS_A_PROCEDIMIENTO = ['evolucion_proc', 'orden_biopsia', 'imagen_clinica', 'estudio'];
+
+    private const POSTERIORES = ['resultado_lab', 'resultado_imagen', 'procedimiento', 'biopsia', 'resultado_externo', 'evolucion', 'evolucion_proc', 'imagen_clinica', 'estudio'];
 
     public static function permiteRegistro(string $estado, string $tipo): bool
     {

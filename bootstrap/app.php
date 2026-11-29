@@ -1,5 +1,6 @@
 <?php
 
+use Aitrol\Ambulatorio\Domain\ReglaAmbulatoria;
 use Aitrol\Clientes\Domain\ClienteNoEncontrado;
 use Aitrol\Clientes\Domain\IdentificacionDuplicada;
 use Aitrol\Proveedores\Domain\IdentificacionDuplicada as IdentificacionProveedorDuplicada;
@@ -17,6 +18,8 @@ use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -40,9 +43,14 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->redirectUsersTo(fn (): string => route('dashboard'));
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        $exceptions->map(ReglaAmbulatoria::class, fn (ReglaAmbulatoria $error): Throwable => match ($error->campo) {
+            ReglaAmbulatoria::NO_ENCONTRADO => new NotFoundHttpException($error->getMessage(), $error),
+            ReglaAmbulatoria::ESCRITURA_DENEGADA => new AccessDeniedHttpException($error->getMessage(), $error),
+            default => ValidationException::withMessages([$error->campo => $error->getMessage()]),
+        });
         $exceptions->dontFlash([
             'amb_documento', 'amb_nombre', 'amb_apellido', 'amb_nacimiento', 'amb_motivo', 'amb_examen',
-            'amb_diagnostico', 'amb_plan', 'amb_titulo', 'amb_detalle',
+            'amb_diagnostico', 'amb_plan', 'amb_titulo', 'amb_detalle', 'amb_cie10', 'amb_signos',
         ]);
         $exceptions->dontFlash(['clave_firma', 'token']);
         $exceptions->map(ClienteNoEncontrado::class, fn (ClienteNoEncontrado $error): NotFoundHttpException => new NotFoundHttpException($error->getMessage(), $error));

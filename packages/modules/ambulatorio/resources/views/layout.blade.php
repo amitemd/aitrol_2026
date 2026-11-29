@@ -6,29 +6,25 @@
     <meta name="referrer" content="no-referrer">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>@yield('title') · Aitrol</title>
-    <link rel="stylesheet" href="{{ asset('ambulatorio.css') }}">
-    <script defer nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('ambulatorio.js') }}"></script>
+    <link rel="stylesheet" href="{{ asset('ambulatorio.css') }}?v={{ filemtime(public_path('ambulatorio.css')) }}">
+    <script defer nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('ambulatorio.js') }}?v={{ filemtime(public_path('ambulatorio.js')) }}"></script>
 </head>
 <body>
     <a class="amb-skip" href="#contenido">Ir al contenido</a>
-    <aside class="amb-side">
-        <a class="amb-brand" href="{{ route('ambulatorio.index') }}">
-            <img src="{{ asset('aitrol-icon.png') }}" width="34" height="34" alt="">
-            <span><strong>Aitrol</strong><small>Espacio clínico</small></span>
-        </a>
-        <nav aria-label="Ambulatorio">
-            <a href="{{ route('ambulatorio.index') }}" @class(['amb-nav-current' => !request()->query('vista')])>@include('ambulatorio::icono', ['icono' => 'calendar']) Agenda de hoy</a>
-            <a href="{{ route('ambulatorio.index', ['vista' => 'semana']) }}" @class(['amb-nav-current' => request()->query('vista') === 'semana'])>@include('ambulatorio::icono', ['icono' => 'grid']) Agenda semanal</a>
-            @can('permiso', ['ambulatorio.ficha', 'leer'])
-                <a href="{{ route('ambulatorio.index', ['vista' => 'laboratorio']) }}" @class(['amb-nav-current' => request()->query('vista') === 'laboratorio'])>@include('ambulatorio::icono', ['icono' => 'droplet']) Laboratorio</a>
-            @endcan
-        </nav>
-        <a class="amb-exit" href="{{ route('dashboard') }}">← Volver a administración</a>
-    </aside>
     <div class="amb-shell">
         <header class="amb-top">
-            <span>Consultorios <span class="amb-separator">/</span> @yield('section')</span>
-            <span class="amb-user"><span class="amb-avatar" aria-hidden="true">{{ mb_strtoupper(mb_substr(auth()->user()->name, 0, 1)) }}</span>{{ auth()->user()->name }}</span>
+            <div class="amb-area">
+                <span>Gestión ambulatoria</span>
+                <strong>@include('ambulatorio::icono', ['icono' => 'clipboard2-pulse']) Área médica</strong>
+            </div>
+            <a class="amb-brand" href="{{ route('ambulatorio.index') }}">
+                <img src="{{ asset('aitrol-icon.png') }}" width="32" height="32" alt="">
+                <strong>Aitrol</strong>
+            </a>
+            <div class="amb-account">
+                <a class="amb-exit" href="{{ route('dashboard') }}">← Administración</a>
+                <span class="amb-user">{{ auth()->user()->name }}</span>
+            </div>
         </header>
         <main id="contenido" class="amb-main">
             @if(session('estado_ok'))

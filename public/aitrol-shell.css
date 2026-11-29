@@ -198,17 +198,18 @@
     --bs-dropdown-border-color: var(--aitrol-border);
     width: min(19rem, calc(100vw - 1rem));
     padding: 0;
-    overflow: hidden;
+    max-height: min(34rem, calc(100dvh - 4.25rem));
+    overflow: auto;
     border-radius: .95rem;
     box-shadow: 0 .85rem 2.2rem #07132656;
 }
 
 .aitrol-profile-identity {
     display: grid;
-    justify-items: center;
-    gap: .65rem;
-    padding: 1.15rem 1rem .95rem;
-    text-align: center;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: .35rem .8rem;
+    padding: 1rem;
     color: #f6faff;
     background:
         linear-gradient(#8fc3ff13 1px, transparent 1px) 50% 0 / 1.4rem 1.4rem,
@@ -219,8 +220,9 @@
 }
 
 .aitrol-toolbar .aitrol-profile-avatar {
-    width: 3.4rem;
-    height: 3.4rem;
+    grid-row: span 2;
+    width: 2.85rem;
+    height: 2.85rem;
     border-color: #90c5ff;
     border-radius: 1rem;
     background: linear-gradient(145deg, #2b64ac, #123056);
@@ -233,6 +235,7 @@
 
 .aitrol-profile-role {
     display: inline-flex;
+    justify-self: start;
     align-items: center;
     gap: .35rem;
     padding: .15rem .55rem;
@@ -246,41 +249,76 @@
 .aitrol-profile-email {
     display: flex;
     align-items: center;
-    justify-content: center;
     gap: .7rem;
     padding: .85rem 1rem;
-    text-align: center;
     overflow-wrap: anywhere;
 }
 
 .aitrol-profile-email > .bi { color: var(--aitrol-accent); }
 
-.aitrol-profile-language {
-    padding: .75rem 1rem;
+.aitrol-profile-navigation {
+    display: grid;
+    gap: .15rem;
+    padding: .45rem .55rem;
     border-top: 1px solid var(--aitrol-border);
 }
 
-.aitrol-profile-language-title {
-    display: flex;
+.aitrol-profile-navigation .aitrol-profile-option {
+    display: grid;
+    grid-template-columns: 1.1rem minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: center;
-    gap: .45rem;
+    gap: .6rem;
+    min-height: 2.5rem;
+    padding: .45rem .65rem;
+    border-radius: .55rem;
+    font-size: .92rem;
+    font-weight: 600;
+}
+
+.aitrol-profile-option > .bi:first-child { color: var(--aitrol-accent); }
+.aitrol-profile-option:is(:hover, :focus-visible) { background: var(--aitrol-tab-active); }
+.aitrol-profile-indicator { color: var(--bs-secondary-color); font-size: .78rem; }
+
+.aitrol-profile-navigation .aitrol-profile-language > summary {
+    grid-template-columns: 1.1rem minmax(0, 1fr) minmax(0, auto) auto;
+    list-style: none;
+    cursor: pointer;
+}
+
+.aitrol-profile-language > summary::-webkit-details-marker { display: none; }
+.aitrol-profile-language[open] > summary > .aitrol-profile-indicator { transform: rotate(180deg); }
+.aitrol-profile-current {
+    max-width: 7rem;
+    overflow: hidden;
     color: var(--bs-secondary-color);
-    font-size: .82rem;
-    font-weight: 650;
+    font-size: .8rem;
+    font-weight: 500;
+    text-overflow: ellipsis;
 }
 
-.aitrol-profile-language-title > .bi { color: var(--aitrol-accent); }
-
-.aitrol-profile-language > form {
-    max-width: 14rem;
-    margin-inline: auto;
-    text-align: center;
+.aitrol-profile-locales {
+    display: grid;
+    gap: .1rem;
+    margin: .2rem .45rem .25rem 1.2rem;
+    padding-inline-start: .55rem;
+    border-inline-start: 1px solid var(--aitrol-border);
 }
 
-.aitrol-profile-language .form-select {
-    padding-inline: 2.25rem;
-    text-align-last: center;
+.aitrol-profile-locales .aitrol-profile-locale {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    min-height: 2rem;
+    gap: .4rem;
+    padding: .3rem .55rem;
+    border-radius: .45rem;
+    font-size: .85rem;
+}
+
+.aitrol-profile-locale[aria-current] {
+    background: var(--aitrol-tab-active);
+    color: var(--aitrol-accent);
+    font-weight: 700;
 }
 
 .aitrol-profile-actions {
@@ -291,7 +329,6 @@
 .aitrol-profile-actions .aitrol-profile-signout {
     display: flex;
     align-items: center;
-    justify-content: center;
     gap: .6rem;
     min-height: 2.5rem;
     padding-inline: .65rem;

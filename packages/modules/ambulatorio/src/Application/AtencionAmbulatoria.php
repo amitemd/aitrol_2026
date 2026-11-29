@@ -3,177 +3,164 @@
 namespace Aitrol\Ambulatorio\Application;
 
 use Aitrol\Ambulatorio\Domain\FlujoAmbulatorio;
-use App\Models\Persona;
-use App\Models\User;
-use App\Services\Accesos;
-use App\Services\EmpresaActiva;
-use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Arr;
-use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Crypt;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\ValidationException;
-use stdClass;
+use Aitrol\Ambulatorio\Domain\ReglaAmbulatoria;
+use Aitrol\Ambulatorio\Domain\RepositorioAmbulatorio;
+use Aitrol\Ambulatorio\Domain\TurnoAmbulatorio;
 
 final class AtencionAmbulatoria
 {
-    public function __construct(private EmpresaActiva $empresa, private Accesos $accesos) {}
+    public function __construct(private RepositorioAmbulatorio $repositorio) {}
 
-    public function turnos(): Builder
+    public function agendar(int $empresa, int $actor, array $datos): void
     {
-        return DB::table('amb_turnos as t')->where('t.id_empresa', $this->empresa->id());
-    }
-
-    public function agenda(): Builder
-    {
-        return $this->turnos()
-            ->join('amb_pacientes as pa', function ($join): void {
-                $join->on('pa.id', '=', 't.id_paciente')->on('pa.id_empresa', '=', 't.id_empresa');
-            })
-            ->join('personas as p', 'p.id', '=', 'pa.id_persona')
-            ->join('users as u', 'u.id', '=', 't.id_profesional')
-            ->select('t.*', 'p.identificacion', 'p.nombre', 'p.apellido', 'p.fecha_nacimiento', 'u.name as profesional');
-    }
-
-    public function profesionales(): Collection
-    {
-        return User::query()->where('id_empresa', $this->empresa->id())->where('activo', true)
-            ->orderBy('name')->get(['id', 'name', 'id_empresa', 'is_admin'])
-            ->filter(fn (User $usuario): bool => $this->esClinico($usuario));
-    }
-
-    public function persona(int $tipo, string $documento): ?Persona
-    {
-        return Persona::query()->where('id_tipo_identificacion', $tipo)->where('identificacion', $documento)->first();
-    }
-
-    public function agendar(array $datos, User $usuario): void
-    {
-        $this->empresa->transaccion(function () use ($datos, $usuario): void {
-            $idEmpresa = $this->empresa->id();
-            $profesional = User::query()->where('id_empresa', $idEmpresa)->where('activo', true)->find($datos['id_profesional']);
-            if ($profesional === null || ! $this->esClinico($profesional)) {
-                throw ValidationException::withMessages(['id_profesional' => 'Selecciona un profesional activo con permiso clínico.']);
+        $this->repositorio->transaccion(function () use ($empresa, $actor, $datos): void {
+            $clave = $datos['clave_reserva'] ?? null;
+            $recursos = TurnoAmbulatorio::recursos((int) $datos['id_profesional'], $datos['consultorio'] ?? null);
+            $recursos[] = $this->recursoPaciente($datos);
+            if ($clave !== null) {
+                $recursos[] = 'reserva:'.hash('sha256', $actor.':'.$clave);
             }
+            $this->repositorio->bloquearRecursos($empresa, $recursos);
 
-            $documento = ['id_tipo_identificacion' => $datos['tipo_documento'], 'identificacion' => $datos['amb_documento']];
-            $persona = $this->persona($datos['tipo_documento'], $datos['amb_documento']);
-            if ($persona === null) {
-                if (blank($datos['amb_nombre'] ?? null)) {
-                    throw ValidationException::withMessages(['amb_nombre' => 'Ingresa el nombre del paciente nuevo.']);
-                }
-                $persona = Persona::buscarOCrearConBloqueo($documento, [
-                    'nombre' => $datos['amb_nombre'], 'apellido' => $datos['amb_apellido'] ?? null,
-                    'fecha_nacimiento' => $datos['amb_nacimiento'] ?? null,
-                ]);
-            }
-
-            $paciente = DB::table('amb_pacientes')->where('id_empresa', $idEmpresa)->where('id_persona', $persona->id)->value('id');
-            $paciente ??= DB::table('amb_pacientes')->insertGetId([
-                'id_empresa' => $idEmpresa, 'id_persona' => $persona->id,
-                'created_at' => now(), 'updated_at' => now(),
-            ]);
-
-            $cruce = $this->turnos()->whereNotIn('t.estado', ['cancelado', 'ausente'])
-                ->where('t.inicio', '<', $datos['fin'])->where('t.fin', '>', $datos['inicio'])
-                ->where(function (Builder $query) use ($datos, $paciente): void {
-                    $query->where('t.id_profesional', $datos['id_profesional'])->orWhere('t.id_paciente', $paciente);
-                    if (filled($datos['consultorio'] ?? null)) {
-                        $query->orWhere('t.consultorio', $datos['consultorio']);
+            if ($clave !== null) {
+                $huella = $this->huellaReserva($datos);
+                $anterior = $this->repositorio->reserva($empresa, $actor, $clave);
+                if ($anterior !== null) {
+                    if (! hash_equals($anterior, $huella)) {
+                        throw new ReglaAmbulatoria('clave_reserva', 'La solicitud de reserva ya se utilizó con otros datos. Abre un nuevo turno.');
                     }
-                })->exists();
-            if ($cruce) {
-                throw ValidationException::withMessages(['inicio' => 'El paciente, el profesional o el consultorio ya tiene un turno en ese horario.']);
+
+                    return;
+                }
+                $datos['huella_reserva'] = $huella;
             }
 
-            $turno = DB::table('amb_turnos')->insertGetId(Arr::only($datos, ['id_profesional', 'inicio', 'fin', 'tipo', 'consultorio', 'especialidad', 'seguro']) + [
-                'id_empresa' => $idEmpresa, 'id_creador' => $usuario->id, 'id_paciente' => $paciente,
-                'estado' => 'agendado', 'created_at' => now(), 'updated_at' => now(),
-            ]);
-            $this->bitacora($turno, $usuario->id, 'agendado');
+            $paciente = $this->repositorio->paciente($empresa, $datos);
+            if ($paciente === null) {
+                throw new ReglaAmbulatoria('amb_nombre', 'Ingresa el nombre del paciente nuevo.');
+            }
+
+            $this->comprobarCruce($empresa, $paciente, $datos);
+            $turno = $this->repositorio->crearTurno($empresa, $actor, $paciente, $datos);
+            $this->repositorio->bitacora($turno, $actor, 'agendado');
         });
     }
 
-    public function transicion(int $id, string $estado, User $usuario, bool $clinica): void
+    public function reprogramar(int $empresa, int $actor, int $id, int $revision, array $horario): void
     {
-        DB::transaction(function () use ($id, $estado, $usuario, $clinica): void {
-            $turno = $this->turnos()->where('t.id', $id)->lockForUpdate()->first();
-            abort_if($turno === null, 404);
+        $anterior = $this->obtenerTurno($empresa, $id);
+        $documento = $this->repositorio->documentoPaciente($empresa, $anterior->paciente);
+        $this->repositorio->transaccion(function () use ($empresa, $actor, $id, $revision, $horario, $anterior, $documento): void {
+            $this->repositorio->bloquearRecursos($empresa, [
+                ...TurnoAmbulatorio::recursos($anterior->profesional, $anterior->consultorio),
+                ...TurnoAmbulatorio::recursos((int) $horario['id_profesional'], $horario['consultorio'] ?? null),
+                $this->recursoPaciente($documento),
+            ]);
+            $turno = $this->obtenerTurno($empresa, $id, true);
+            if ($turno->revision !== $anterior->revision || $turno->revision !== $revision || ! in_array($turno->estado, ['agendado', 'confirmado'], true)) {
+                throw new ReglaAmbulatoria('revision', 'El turno cambió. Actualiza la agenda y vuelve a intentarlo.');
+            }
+            $this->comprobarCruce($empresa, $turno->paciente, $horario, $id);
+            $this->repositorio->actualizarTurno($empresa, $turno, $horario + ['estado' => 'agendado']);
+            $this->repositorio->bitacora($id, $actor, 'reprogramado', [
+                'anterior' => ['inicio' => $turno->inicio, 'fin' => $turno->fin, 'id_profesional' => $turno->profesional, 'consultorio' => $turno->consultorio],
+                'nuevo' => $horario,
+            ]);
+        });
+    }
+
+    public function transicion(int $empresa, int $id, string $estado, int $actor, bool $administrador, bool $clinica): void
+    {
+        $this->repositorio->transaccion(function () use ($empresa, $id, $estado, $actor, $administrador, $clinica): void {
+            $turno = $this->obtenerTurno($empresa, $id, true);
             if ($clinica) {
-                abort_unless($this->responsable($usuario, $turno), 403);
+                $this->autorizarResponsable($turno, $actor, $administrador);
             }
             if ($turno->estado === $estado) {
                 return;
             }
 
-            $pasos = $clinica ? FlujoAmbulatorio::ATENCION : FlujoAmbulatorio::RECEPCION;
-            if (! isset($pasos[$turno->estado][$estado])) {
-                throw ValidationException::withMessages(['estado' => 'El estado del turno cambió. Revisa la acción disponible.']);
+            if (! $turno->permiteTransicion($estado, $clinica)) {
+                throw new ReglaAmbulatoria('estado', 'El estado del turno cambió. Revisa la acción disponible.');
             }
 
-            if ($estado === 'atendido' && ! DB::table('amb_registros')->where('id_turno', $id)
-                ->where('tipo', $turno->tipo)->exists()) {
-                throw ValidationException::withMessages(['estado' => 'Registra la nota de consulta o el informe del procedimiento antes de cerrar.']);
+            if ($estado === 'atendido' && ! $this->repositorio->tieneRegistro($id, $turno->tipo)) {
+                throw new ReglaAmbulatoria('estado', 'Registra la nota de consulta o el informe del procedimiento antes de cerrar.');
             }
 
-            DB::table('amb_turnos')->where('id', $id)->update(['estado' => $estado, 'updated_at' => now()]);
-            $this->bitacora($id, $usuario->id, $estado);
-        }, 3);
+            $this->repositorio->actualizarTurno($empresa, $turno, ['estado' => $estado]);
+            $this->repositorio->bitacora($id, $actor, $estado);
+        });
     }
 
-    public function responsable(User $usuario, stdClass $turno): bool
+    public function registrar(int $empresa, int $id, int $actor, bool $administrador, string $tipo, array $contenido, ?int $orden, string $clave, ?array $adjunto, ?int $procedimiento): void
     {
-        return $usuario->is_admin || (int) $turno->id_profesional === (int) $usuario->id;
-    }
+        $this->repositorio->transaccion(function () use ($empresa, $id, $actor, $administrador, $tipo, $contenido, $orden, $clave, $adjunto, $procedimiento): void {
+            $turno = $this->obtenerTurno($empresa, $id, true);
+            $this->autorizarResponsable($turno, $actor, $administrador);
 
-    public function historico(int $paciente): Builder
-    {
-        return $this->turnos()->where('t.id_paciente', $paciente)
-            ->join('amb_registros as r', 'r.id_turno', '=', 't.id');
-    }
+            $previo = $this->repositorio->registroPrevio($id, $actor, $clave);
+            if ($previo !== null) {
+                $huella = $adjunto === null ? null : hash('sha256', $adjunto['bytes']);
+                if ($previo['tipo'] !== $tipo || $previo['orden'] !== $orden || $previo['procedimiento'] !== $procedimiento
+                    || $previo['contenido'] != $contenido || $previo['adjunto'] !== $huella) {
+                    throw new ReglaAmbulatoria('clave', 'El registro ya fue guardado con otros datos. Recarga la sección antes de corregirlo.');
+                }
 
-    public function registrar(int $id, User $usuario, string $tipo, array $contenido, ?int $orden, string $clave): void
-    {
-        DB::transaction(function () use ($id, $usuario, $tipo, $contenido, $orden, $clave): void {
-            $turno = $this->turnos()->where('t.id', $id)->lockForUpdate()->first();
-            abort_if($turno === null, 404);
-            abort_unless($this->responsable($usuario, $turno), 403);
-
-            $registros = DB::table('amb_registros')->where('id_turno', $id);
-            if ((clone $registros)->where('clave', $clave)->where('id_usuario', $usuario->id)->exists()) {
                 return;
             }
 
-            if (! FlujoAmbulatorio::permiteRegistro($turno->estado, $tipo)) {
-                throw ValidationException::withMessages(['tipo_registro' => 'El estado actual del turno no permite agregar este registro.']);
+            if (! $turno->permiteRegistro($tipo)) {
+                throw new ReglaAmbulatoria('tipo_registro', 'El estado actual del turno no permite agregar este registro.');
             }
 
-            if ($orden !== null) {
-                $registro = (clone $registros)->where('id', $orden)->where('tipo', FlujoAmbulatorio::RESULTADOS[$tipo])->exists();
-                if (! $registro || (clone $registros)->where('id_orden', $orden)->exists()) {
-                    throw ValidationException::withMessages(['id_orden' => 'Selecciona una orden pendiente de esta atención.']);
-                }
+            if ($orden !== null && (! isset(FlujoAmbulatorio::RESULTADOS[$tipo])
+                || ! $this->repositorio->ordenPendiente($id, $orden, FlujoAmbulatorio::RESULTADOS[$tipo]))) {
+                throw new ReglaAmbulatoria('id_orden', 'Selecciona una orden pendiente de esta atención.');
             }
 
-            DB::table('amb_registros')->insert([
-                'id_turno' => $id, 'id_usuario' => $usuario->id, 'tipo' => $tipo, 'id_orden' => $orden,
-                'clave' => $clave, 'contenido' => Crypt::encrypt($contenido), 'created_at' => now(),
-            ]);
-        }, 3);
+            if (in_array($tipo, FlujoAmbulatorio::VINCULADOS_A_PROCEDIMIENTO, true)
+                && ($procedimiento === null || ! $this->repositorio->pertenece($id, $procedimiento, 'procedimiento'))) {
+                throw new ReglaAmbulatoria('id_procedimiento', 'Selecciona un procedimiento de esta atención.');
+            }
+
+            $this->repositorio->crearRegistro($id, $actor, $tipo, $contenido, $orden, $clave, $adjunto, $procedimiento);
+        });
     }
 
-    private function esClinico(User $usuario): bool
+    private function obtenerTurno(int $empresa, int $id, bool $bloquear = false): TurnoAmbulatorio
     {
-        return $this->accesos->permite($usuario, 'ambulatorio.index', 'leer')
-            && $this->accesos->permite($usuario, 'ambulatorio.ficha', 'leer')
-            && $this->accesos->permite($usuario, 'ambulatorio.ficha', 'escribir')
-            && $this->accesos->permite($usuario, 'ambulatorio.ficha', 'actualizar');
+        $turno = $this->repositorio->turno($empresa, $id, $bloquear);
+        if ($turno === null) {
+            throw new ReglaAmbulatoria(ReglaAmbulatoria::NO_ENCONTRADO, 'El turno no está disponible.');
+        }
+
+        return $turno;
     }
 
-    private function bitacora(int $turno, int $usuario, string $estado): void
+    private function autorizarResponsable(TurnoAmbulatorio $turno, int $actor, bool $administrador): void
     {
-        DB::table('amb_transiciones')->insert([
-            'id_turno' => $turno, 'id_usuario' => $usuario, 'estado' => $estado, 'created_at' => now(),
-        ]);
+        if (! $administrador && $turno->profesional !== $actor) {
+            throw new ReglaAmbulatoria(ReglaAmbulatoria::ESCRITURA_DENEGADA, 'El turno está asignado a otro profesional.');
+        }
+    }
+
+    private function comprobarCruce(int $empresa, int $paciente, array $horario, ?int $excepto = null): void
+    {
+        if ($this->repositorio->cruce($empresa, $paciente, $horario, $excepto)) {
+            throw new ReglaAmbulatoria('inicio', 'El paciente, el profesional o el consultorio ya tiene un turno en ese horario.');
+        }
+    }
+
+    private function recursoPaciente(array $datos): string
+    {
+        return 'paciente:'.hash('sha256', (int) $datos['tipo_documento'].':'.mb_strtoupper($datos['amb_documento']));
+    }
+
+    private function huellaReserva(array $datos): string
+    {
+        ksort($datos);
+
+        return hash('sha256', json_encode($datos, JSON_THROW_ON_ERROR));
     }
 }

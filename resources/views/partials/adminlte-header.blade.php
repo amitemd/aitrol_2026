@@ -93,13 +93,15 @@
             @auth
                 @php
                     $cuenta = auth()->user();
+                    $idiomas = config('app.idiomas') ?? ['es' => 'Español'];
+                    $idiomaActual = app()->getLocale();
                     $fotoPerfil = $cuenta->foto ? route('configuracion.usuarios.foto', $cuenta, absolute: false) : null;
                     $iniciales = Str::of($cuenta->name)->squish()->explode(' ')->take(2)
                         ->map(fn (string $parte): string => Str::upper(Str::substr($parte, 0, 1)))->implode('');
                 @endphp
                 <li class="nav-item dropdown">
                     <button id="aitrol-account-toggle" type="button" class="nav-link aitrol-account" data-bs-toggle="dropdown"
-                        aria-expanded="false" aria-label="{{ __('Menú de usuario') }}">
+                        data-bs-auto-close="outside" aria-expanded="false" aria-label="{{ __('Menú de usuario') }}">
                         @include('partials.avatar-cuenta')
                         <span class="aitrol-account-name d-none d-sm-inline">{{ $cuenta->name }}</span>
                         <i class="bi bi-chevron-down aitrol-account-chevron" aria-hidden="true"></i>
@@ -120,22 +122,36 @@
                                 {{ $cuenta->email }}
                             </div>
                         </li>
-                        <li class="aitrol-profile-language">
-                            <label for="aitrol-profile-language" class="aitrol-profile-language-title">
-                                <i class="bi bi-translate" aria-hidden="true"></i>
-                                {{ __('Idioma') }}
-                            </label>
-                            <form class="mt-2" method="POST" action="{{ route('idioma.actualizar') }}">
-                                @csrf
-                                <select id="aitrol-profile-language" class="form-select form-select-sm" name="idioma"
-                                    data-select2-nativo data-idioma-inmediato>
-                                    @foreach (config('app.idiomas') ?? ['es' => 'Español'] as $codigo => $nombreIdioma)
-                                        <option value="{{ $codigo }}" lang="{{ str_replace('_', '-', $codigo) }}"
-                                            @selected(app()->getLocale() === $codigo)>{{ $nombreIdioma }}</option>
+                        <li class="aitrol-profile-navigation">
+                            @if (Route::has('ambulatorio.index') && $cuenta->empresa && ! $cuenta->empresa->configuracion_inicial_pendiente)
+                                @can('permiso', ['ambulatorio.index', 'leer'])
+                                    <a class="dropdown-item aitrol-profile-option" href="{{ route('ambulatorio.index') }}">
+                                        <i class="bi bi-heart-pulse" aria-hidden="true"></i>
+                                        <span>{{ __('Ambulatorio') }}</span>
+                                        <i class="bi bi-arrow-up-right aitrol-profile-indicator" aria-hidden="true"></i>
+                                    </a>
+                                @endcan
+                            @endif
+                            <details class="aitrol-profile-language">
+                                <summary class="dropdown-item aitrol-profile-option">
+                                    <i class="bi bi-translate" aria-hidden="true"></i>
+                                    <span>{{ __('Idioma') }}</span>
+                                    <span class="aitrol-profile-current">{{ $idiomas[$idiomaActual] ?? $idiomaActual }}</span>
+                                    <i class="bi bi-chevron-down aitrol-profile-indicator" aria-hidden="true"></i>
+                                </summary>
+                                <form class="aitrol-profile-locales" method="POST" action="{{ route('idioma.actualizar') }}" aria-label="{{ __('Idioma') }}">
+                                    @csrf
+                                    @foreach ($idiomas as $codigo => $nombreIdioma)
+                                        <button class="dropdown-item aitrol-profile-locale" type="submit" name="idioma" value="{{ $codigo }}"
+                                            @if ($idiomaActual === $codigo) aria-current="true" @endif>
+                                            <span lang="{{ str_replace('_', '-', $codigo) }}">{{ $nombreIdioma }}</span>
+                                            @if ($idiomaActual === $codigo)
+                                                <i class="bi bi-check-lg" aria-hidden="true"></i>
+                                            @endif
+                                        </button>
                                     @endforeach
-                                </select>
-                                <noscript><button type="submit" class="btn btn-sm btn-outline-secondary mt-2">{{ __('Aplicar') }}</button></noscript>
-                            </form>
+                                </form>
+                            </details>
                         </li>
                         <li class="aitrol-profile-actions">
                             <form method="POST" action="{{ route('logout') }}" data-accion-confirmar="¿Deseas salir del sistema?"
