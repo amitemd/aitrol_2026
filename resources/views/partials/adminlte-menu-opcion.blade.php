@@ -3,7 +3,7 @@
         $hijos = collect($navegacion[$item->id] ?? [])->filter(fn ($hijo) => $hijo->ruta === null || Route::has($hijo->ruta));
         $abierto = $hijos->contains(fn ($hijo) => $hijo->ruta !== null && request()->routeIs($hijo->ruta));
     @endphp
-    <li @class(['nav-item', 'menu-open' => $abierto])>
+    <li @class(['nav-item', 'menu-open' => $abierto]) @if ($item->padreId === null) data-menu-principal="{{ $item->id }}" @endif>
         @if ($hijos->isNotEmpty())
             <a href="#" @class(['nav-link', 'active' => $abierto]) aria-expanded="{{ $abierto ? 'true' : 'false' }}">
                 <i class="nav-icon bi {{ $item->icono }}" aria-hidden="true"></i>

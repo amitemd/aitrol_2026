@@ -11,10 +11,12 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Illuminate\View\View;
 use stdClass;
 
 final readonly class ContableController
@@ -203,27 +205,38 @@ final readonly class ContableController
         }
     }
 
-    public function reporte(Request $request)
+    public function reporte(Request $request): JsonResponse|View
     {
         $reporte = $request->route('reporte');
+        $api = $request->routeIs('api.*');
         $filtros = $this->filtros($request);
-        $datos = $this->reportes->consulta($reporte, $filtros, mayorGeneral: ! $request->routeIs('api.*'));
+        $datos = $this->reportes->consulta($reporte, $filtros, mayorGeneral: ! $api);
         $columnas = $this->columnas($reporte);
-        $registros = $datos['filas'] instanceof Builder
-            ? $datos['filas']->paginate($filtros['per_page'] ?? 30)->appends($filtros)->through($this->presentar(...))
-            : ($datos['filas'] ?? collect())->map($this->presentar(...));
+        $balance = $reporte === 'balance-financiero' ? $this->reportes->detalleSituacion($datos['filas'], $datos['totales']) : null;
+        if (isset($balance['indicadores']['capital_trabajo'])) {
+            $balance['indicadores']['capital_trabajo'] = Decimal::decimal($balance['indicadores']['capital_trabajo'], 2);
+        }
+        $registros = match (true) {
+            $balance !== null && ! $api => null,
+            $datos['filas'] instanceof Builder => $datos['filas']->paginate($filtros['per_page'] ?? 30)->appends($filtros)->through($this->presentar(...)),
+            default => ($datos['filas'] ?? collect())->map($this->presentar(...)),
+        };
         $totales = $this->presentar($datos['totales']);
         $cuenta = $reporte === 'mayorizacion' && isset($filtros['id_cuenta']) ? $this->datos->cuenta((int) $filtros['id_cuenta']) : null;
-        if ($request->routeIs('api.*')) {
+        if ($api) {
             $requiereCuenta = $reporte === 'mayorizacion' && $cuenta === null;
+            $indicadores = $balance === null ? [] : ['indicadores' => $balance['indicadores']];
+
             return response()->json(['moneda' => 'USD', 'desde' => $reporte === 'balance-financiero' ? null : $filtros['desde'], 'hasta' => $filtros['hasta'],
-                'totales' => (object) $totales, 'requiere_cuenta' => $requiereCuenta] + ($registros instanceof \Illuminate\Pagination\LengthAwarePaginator ? $registros->toArray() : ['data' => $registros]));
+                'totales' => (object) $totales, 'requiere_cuenta' => $requiereCuenta] + $indicadores
+                + ($registros instanceof LengthAwarePaginator ? $registros->toArray() : ['data' => $registros]));
         }
 
         $filtraCentro = in_array($reporte, ['resultados-centros-costos', 'movimientos-centros-costos'], true);
         $centros = $filtraCentro ? $this->datos->tabla('co_centros_costos')->orderBy('codigo')->get(['id', 'codigo', 'nombre', 'activo']) : collect();
+        $empresaBalance = $balance === null ? null : $request->user()->empresa?->razon_social;
 
-        return view('contabilidad::reporte', compact('reporte', 'filtros', 'columnas', 'registros', 'totales', 'cuenta', 'filtraCentro', 'centros'));
+        return view('contabilidad::reporte', compact('reporte', 'filtros', 'columnas', 'registros', 'totales', 'cuenta', 'filtraCentro', 'centros', 'balance', 'empresaBalance'));
     }
 
     public function exportar(Request $request)

@@ -64,6 +64,8 @@
         const mensajes = [...document.querySelectorAll('[data-aitrol-mensaje]')];
         if (!window.Swal || !mensajes.length) return;
 
+        const regreso = document.querySelector('[data-aitrol-volver-inicio]');
+        if (regreso) regreso.hidden = true;
         const errores = mensajes.filter((mensaje) => mensaje.dataset.aitrolMensaje === 'error');
         const avisos = errores.length ? errores : mensajes;
         const tipo = avisos[0].dataset.aitrolMensaje;
@@ -77,5 +79,11 @@
         }
 
         await presentar({icon: tipo, titleText: titulos[tipo], text: textos.join('\n'), confirmButtonText: 'Aceptar'});
+
+        const marco = window.frameElement;
+        if (regreso && marco?.hasAttribute('data-workspace-frame')) {
+            const volver = new CustomEvent('aitrol:volver-inicio', {cancelable: true, detail: marco});
+            if (window.parent.dispatchEvent(volver)) window.top.location.replace(regreso.dataset.aitrolVolverInicio);
+        }
     });
 })();

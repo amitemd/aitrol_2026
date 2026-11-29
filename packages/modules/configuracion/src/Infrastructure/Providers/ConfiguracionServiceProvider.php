@@ -2,13 +2,12 @@
 
 namespace Aitrol\Configuracion\Infrastructure\Providers;
 
-use Aitrol\Configuracion\Application\MenuService;
 use Aitrol\Configuracion\Domain\MenuRepository;
 use Aitrol\Configuracion\Infrastructure\Persistence\EloquentMenuRepository;
 use App\Models\User;
 use App\Services\Accesos;
 use App\Services\ContextoOperativo;
-use App\Services\EstadoConfiguracionInicial;
+use App\Services\MenuLateral;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
@@ -45,14 +44,13 @@ final class ConfiguracionServiceProvider extends ServiceProvider
 
         View::composer('partials.adminlte-sidebar', function (Vista $vista): void {
             $usuario = auth()->user();
-            $accesos = app(Accesos::class);
-            $enConfiguracion = $usuario?->empresa?->configuracion_inicial_pendiente ?? false;
-            $vista->with('navegacion', $this->app->make(MenuService::class)->navegacion(
-                Gate::allows('administrar-configuracion'),
-                fn (string $ruta): bool => $usuario !== null && (! $enConfiguracion || EstadoConfiguracionInicial::permiteRuta($ruta))
-                    && $accesos->muestra($usuario, $ruta),
-                ocultarGruposVacios: $enConfiguracion,
-            ));
+            $menu = app(MenuLateral::class);
+            $navegacion = $usuario === null ? [] : $menu->navegacion($usuario);
+            $ordenable = count($navegacion[0] ?? []) > 1 && $menu->personalizable($usuario);
+            if ($ordenable) {
+                $navegacion[0] = $menu->ordenar($usuario, $navegacion[0]);
+            }
+            $vista->with(compact('navegacion', 'ordenable'));
         });
 
         View::composer('partials.adminlte-header', function (Vista $vista): void {

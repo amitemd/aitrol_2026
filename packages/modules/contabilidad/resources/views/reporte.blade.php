@@ -11,11 +11,19 @@
     ];
 @endphp
 @section('title', $titulo.' | Contabilidad')
+@if ($balance !== null)
+    @push('styles')
+        <link rel="stylesheet" href="{{ asset('balance-financiero.css') }}?v={{ filemtime(public_path('balance-financiero.css')) }}">
+    @endpush
+    @push('scripts')
+        <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('balance-financiero.js') }}?v={{ filemtime(public_path('balance-financiero.js')) }}" defer></script>
+    @endpush
+@endif
 @section('content')
     @include('partials.listado-cabecera', ['titulo' => $titulo, 'subtitulo' => 'Reportes contables · USD', 'icono' => $icono])
     <div class="app-content"><div class="container-fluid">
         @include('partials.listado-modal', ['iconoModal' => $icono])
-        <div class="card clientes-directorio" data-ajax-list>
+        <div @class(['card clientes-directorio', 'balance-reporte' => $balance !== null]) @if ($balance !== null) data-balance-financiero @else data-ajax-list @endif>
             <form method="GET" action="{{ route($ruta) }}" data-ajax-search class="row g-2 align-items-end m-0 p-3 border-bottom">
                 @if ($reporte === 'mayorizacion')
                     <div class="col-sm-6 col-xl-3">
@@ -50,6 +58,9 @@
                 <div class="col-auto d-flex gap-2">
                     <button class="btn btn-outline-primary">Consultar</button>
                     <a href="{{ route($ruta.'.exportar', $filtros) }}" class="btn btn-outline-secondary"><i class="bi bi-download me-1" aria-hidden="true"></i>CSV</a>
+                    @if ($balance !== null)
+                        <button type="button" class="btn btn-outline-secondary" data-imprimir-balance><i class="bi bi-printer me-1" aria-hidden="true"></i>Imprimir</button>
+                    @endif
                 </div>
             </form>
             @if ($totales)
@@ -63,6 +74,9 @@
                     @endforeach
                 </dl>
             @endif
+            @if ($balance !== null)
+                @include('contabilidad::balance-situacion')
+            @else
             <div class="table-responsive">
                 <table class="table table-hover align-middle mb-0">
                     <caption class="visually-hidden">{{ $titulo }}</caption>
@@ -80,6 +94,7 @@
             </div>
             @if ($registros instanceof \Illuminate\Pagination\LengthAwarePaginator && $registros->hasPages())
                 <div class="card-footer">{{ $registros->links('pagination::bootstrap-5') }}</div>
+            @endif
             @endif
         </div>
     </div></div>

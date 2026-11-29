@@ -4,6 +4,7 @@ use App\Http\Controllers\AuditoriaController;
 use App\Http\Controllers\EmpresaInicialController;
 use App\Http\Controllers\PersonaFormularioController;
 use App\Http\Controllers\PreferenciasDashboardController;
+use App\Http\Controllers\PreferenciasMenuController;
 use App\Http\Controllers\RecuperacionClaveController;
 use App\Http\Controllers\SesionController;
 use App\Http\Controllers\VickyController;
@@ -31,6 +32,8 @@ Route::middleware(['auth', 'auth.session'])->group(function (): void {
         ->middleware(['empresa', 'throttle:60,1'])->name('personas.formularios.buscar');
     Route::put('/panel/preferencias', PreferenciasDashboardController::class)
         ->middleware('empresa')->name('dashboard.preferencias');
+    Route::put('/menu/preferencias', PreferenciasMenuController::class)
+        ->middleware(['empresa', 'throttle:30,1,preferencias-menu'])->name('menu.preferencias');
     Route::post('/asistente/vicky', VickyController::class)
         ->middleware(['empresa', 'throttle:12,1'])->name('vicky.consultar');
     Route::post('/asistente/vicky/valoracion', [VickyController::class, 'valorar'])

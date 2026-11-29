@@ -14,4 +14,4 @@
     @endforeach
 @endforeach
 <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="https://cdn.jsdelivr.net/npm/sweetalert2@11.26.25/dist/sweetalert2.min.js" defer></script>
-<script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('alertas.js') }}" defer></script>
+<script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('alertas.js') }}?v={{ filemtime(public_path('alertas.js')) }}" defer></script>

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
@@ -34,19 +35,29 @@ final readonly class EstadoConfiguracionInicial
         $personas = Gate::allows('administrar-personas') ? DB::table('personas')->whereNotNull('identificacion')->exists() : null;
         $bodegas = $sucursal === null ? 0 : DB::table('inv_bodegas')->where('id_empresa', $empresa)
             ->where('id_sucursal', $sucursal->id)->where('activo', true)->count();
-        $clientes = DB::table('erp_clientes')->where('id_empresa', $empresa)->where('activo', true)->whereNull('deleted_at')->count();
-        $proveedores = DB::table('erp_proveedores')->where('id_empresa', $empresa)->where('activo', true)->whereNull('deleted_at')->count();
         $periodo = DB::table('co_periodos')->where('id_empresa', $empresa)->whereNull('cerrado_at')
             ->where('desde', '<=', $hoy)->where('hasta', '>=', $hoy)->exists();
 
         $categorias = DB::table('inv_categorias as categoria')
+            ->where('categoria.id_empresa', $empresa)->where('categoria.activo', true);
+        $totalCategorias = (clone $categorias)->count();
+        $categoriasSinPlantilla = $categorias
             ->leftJoin('inv_plantillas_contables as plantilla', fn ($union) => $union
                 ->on('plantilla.id', '=', 'categoria.id_plantilla_contable')->on('plantilla.id_empresa', '=', 'categoria.id_empresa')
                 ->where('plantilla.activo', true))
-            ->where('categoria.id_empresa', $empresa)->where('categoria.activo', true)
-            ->selectRaw('COUNT(*) as total, COUNT(CASE WHEN plantilla.id IS NULL THEN 1 END) as sin_plantilla')->first();
-        $totalCategorias = (int) $categorias->total;
-        $sinPlantilla = (int) $categorias->sin_plantilla;
+            ->whereNull('plantilla.id')
+            ->whereExists(fn (Builder $consulta) => $consulta->selectRaw('1')->from('inv_productos as producto')
+                ->whereColumn('producto.id_categoria', 'categoria.id')->whereColumn('producto.id_empresa', 'categoria.id_empresa')
+                ->where('producto.activo', true))
+            ->orderBy('categoria.nombre')->pluck('categoria.nombre');
+        $sinPlantilla = $categoriasSinPlantilla->count();
+        $detallePlantillas = match (true) {
+            $totalCategorias === 0 => 'Crea una categoría antes de asignarle una plantilla.',
+            $sinPlantilla > 0 => 'Asigna una plantilla activa a '.$categoriasSinPlantilla->take(5)->join(', ')
+                .($sinPlantilla > 5 ? ' y '.($sinPlantilla - 5).' más.' : '.'),
+            $productos === 0 => 'Las plantillas se revisan cuando una categoría tiene productos o servicios activos.',
+            default => 'Las categorías en uso tienen una plantilla activa.',
+        };
         $rutaCategorias = match (true) {
             $sucursal === null => $rutaSucursal,
             $totalCategorias === 0 => 'inventarios.categorias.create',
@@ -78,15 +89,10 @@ final readonly class EstadoConfiguracionInicial
             ['Categorías de productos', $totalCategorias > 0, $totalCategorias > 0
                 ? trans_choice(':count categoría activa.|:count categorías activas.', $totalCategorias)
                 : 'Crea tu primera categoría para organizar los productos.', $rutaCategorias],
-            ['Plantillas contables por categoría', $totalCategorias > 0 && $sinPlantilla === 0, match (true) {
-                $totalCategorias === 0 => 'Crea una categoría antes de asignarle una plantilla.',
-                $sinPlantilla > 0 => trans_choice(':count categoría activa necesita una plantilla.|:count categorías activas necesitan una plantilla.', $sinPlantilla),
-                default => 'Todas las categorías activas tienen una plantilla activa.',
-            }, $totalCategorias === 0 || $sucursal === null ? $rutaCategorias : 'inventarios.plantillas-contables.index'],
+            ['Plantillas contables por categoría', $totalCategorias > 0 && $sinPlantilla === 0, $detallePlantillas,
+                $totalCategorias === 0 || $sucursal === null || $sinPlantilla > 0 ? $rutaCategorias : 'inventarios.plantillas-contables.index'],
             ['Productos y servicios', $productos > 0, $productos > 0 ? 'El catálogo tiene registros activos.'
                 : 'Registra tu primer producto o servicio, o impórtalo desde Excel.', $sucursal === null ? $rutaSucursal : 'inventarios.productos.index'],
-            ['Clientes', $clientes > 0, $clientes > 0 ? trans_choice(':count cliente activo.|:count clientes activos.', $clientes) : 'Vincula tu primer cliente con una persona.', 'clientes.index'],
-            ['Proveedores', $proveedores > 0, $proveedores > 0 ? trans_choice(':count proveedor activo.|:count proveedores activos.', $proveedores) : 'Registra tu primer proveedor.', 'proveedores.index'],
             ['Integración contable', $integracionActiva, $detalleIntegracion, $sucursal === null ? $rutaSucursal : 'contabilidad.integraciones.index'],
             ['Caja o banco', $cajaVinculada, match (true) {
                 $cajaVinculada => 'Hay una caja o un banco en USD con su cuenta de efectivo.',

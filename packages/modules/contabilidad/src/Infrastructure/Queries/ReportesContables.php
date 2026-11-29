@@ -4,10 +4,16 @@ namespace Aitrol\Contabilidad\Infrastructure\Queries;
 
 use Aitrol\Contabilidad\Infrastructure\Persistence\DatosContables;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use stdClass;
 
 final readonly class ReportesContables
 {
+    private const SALDO_DEUDOR = 'cast(co_lineas.debe as decimal(30,0)) - cast(co_lineas.haber as decimal(30,0))';
+
+    private const SALDO_ACREEDOR = 'cast(co_lineas.haber as decimal(30,0)) - cast(co_lineas.debe as decimal(30,0))';
+
     public function __construct(private DatosContables $datos) {}
 
     public function consulta(string $reporte, array $filtros, bool $mayorGeneral = false): array
@@ -47,7 +53,7 @@ final readonly class ReportesContables
             return ['filas' => $consulta, 'totales' => (array) $totales];
         }
 
-        $neto = 'cast(co_lineas.haber as decimal(30,0)) - cast(co_lineas.debe as decimal(30,0))';
+        $neto = self::SALDO_ACREEDOR;
         $movimientos = $consulta->whereIn('cuenta.clase', ['ingreso', 'gasto'])->select([])
             ->selectRaw("coalesce(sum(case when cuenta.clase = 'ingreso' then ($neto) else 0 end),0) as ingresos")
             ->selectRaw("coalesce(sum(case when cuenta.clase = 'gasto' then -($neto) else 0 end),0) as gastos")
@@ -79,7 +85,7 @@ final readonly class ReportesContables
             $movimientos->where('co_lineas.id_cuenta', $cuenta);
         }
 
-        $neto = 'cast(co_lineas.debe as decimal(30,0)) - cast(co_lineas.haber as decimal(30,0))';
+        $neto = self::SALDO_DEUDOR;
         $orden = (clone $movimientos)->selectRaw("sum($neto) over (
             partition by co_lineas.id_cuenta order by asiento.fecha, asiento.numero, co_lineas.id rows unbounded preceding
         ) as saldo");
@@ -135,14 +141,71 @@ final readonly class ReportesContables
         ]];
     }
 
+    public function detalleSituacion(Builder $filas, array $totales): array
+    {
+        $cuentas = $this->datos->tabla('co_cuentas')
+            ->leftJoinSub((clone $filas)->reorder(), 'saldo', 'saldo.id', '=', 'co_cuentas.id')
+            ->whereIn('co_cuentas.clase', ['activo', 'pasivo', 'patrimonio'])
+            ->select('co_cuentas.id', 'co_cuentas.id_padre', 'co_cuentas.codigo', 'co_cuentas.nombre', 'co_cuentas.clase')
+            ->selectRaw('coalesce(saldo.importe, 0) as importe')->orderBy('co_cuentas.codigo')->get();
+
+        $arbol = [];
+        $saldos = [];
+        foreach ($cuentas->groupBy('clase') as $clase => $grupo) {
+            $porId = $grupo->keyBy('id');
+            $hijas = $grupo->groupBy(fn (stdClass $cuenta) => $porId->has($cuenta->id_padre) ? $cuenta->id_padre : 'raiz');
+            $saldos[$clase] = [];
+            $arbol[$clase] = $this->ramasSituacion($hijas, 'raiz', $saldos[$clase]);
+        }
+
+        $activoCorriente = $saldos['activo']['1.01'] ?? null;
+        $pasivoCorriente = $saldos['pasivo']['2.01'] ?? null;
+        $inventarios = $saldos['activo']['1.01.03'] ?? null;
+        $efectivo = $saldos['activo']['1.01.01'] ?? null;
+        $activos = (int) $totales['activos'];
+        $pasivos = (int) $totales['pasivos'];
+        $patrimonio = (int) $totales['patrimonio'];
+        $indicadores = [
+            'liquidez_corriente' => $this->razon($activoCorriente, $pasivoCorriente),
+            'prueba_acida' => $this->razon($activoCorriente !== null && $inventarios !== null ? $activoCorriente - $inventarios : null, $pasivoCorriente),
+            'liquidez_inmediata' => $this->razon($efectivo, $pasivoCorriente),
+            'capital_trabajo' => $activoCorriente !== null && $pasivoCorriente !== null ? $activoCorriente - $pasivoCorriente : null,
+            'endeudamiento' => $this->razon($pasivos, $activos, 100),
+            'endeudamiento_patrimonial' => $this->razon($pasivos, $patrimonio),
+            'proporcion_patrimonio' => $this->razon($patrimonio, $activos, 100),
+        ];
+
+        return compact('arbol', 'indicadores');
+    }
+
+    private function ramasSituacion(Collection $hijas, int|string $padre, array &$saldos): array
+    {
+        $ramas = [];
+        foreach ($hijas->get($padre, []) as $cuenta) {
+            $subcuentas = $this->ramasSituacion($hijas, (int) $cuenta->id, $saldos);
+            $importe = (int) $cuenta->importe + array_sum(array_column($subcuentas, 'importe'));
+            $saldos[$cuenta->codigo] = $importe;
+            $ramas[] = ['codigo' => $cuenta->codigo, 'nombre' => $cuenta->nombre, 'importe' => $importe, 'hijas' => $subcuentas];
+        }
+
+        return $ramas;
+    }
+
+    private function razon(?int $numerador, ?int $denominador, int $escala = 1): ?float
+    {
+        return $numerador !== null && $denominador !== null && $denominador > 0
+            ? round($numerador / $denominador * $escala, 2) : null;
+    }
+
     private function efectivo(string $desde, string $hasta): array
     {
         $lineas = $this->acumulados($hasta)->where('cuenta.efectivo', true);
+        $neto = self::SALDO_DEUDOR;
         $saldos = (clone $lineas)->select([])
-            ->selectRaw('coalesce(sum(case when asiento.fecha < ? then debe - haber else 0 end),0) as apertura', [$desde])
-            ->selectRaw('coalesce(sum(debe - haber),0) as cierre')->first();
+            ->selectRaw("coalesce(sum(case when asiento.fecha < ? then $neto else 0 end),0) as apertura", [$desde])
+            ->selectRaw("coalesce(sum($neto),0) as cierre")->first();
         $porAsiento = $lineas->where('asiento.fecha', '>=', $desde)->whereNotNull('asiento.flujo')->where('asiento.flujo', '<>', 'traslado')
-            ->select('asiento.flujo', 'asiento.id')->selectRaw('sum(debe - haber) as neto')->groupBy('asiento.flujo', 'asiento.id');
+            ->select('asiento.flujo', 'asiento.id')->selectRaw("sum($neto) as neto")->groupBy('asiento.flujo', 'asiento.id');
         $agrupadas = DB::query()->fromSub($porAsiento, 'movimientos')->select('flujo')
             ->selectRaw('sum(case when neto > 0 then neto else 0 end) as ingresos, sum(case when neto < 0 then -neto else 0 end) as egresos, sum(neto) as neto')
             ->groupBy('flujo')->get()->keyBy('flujo');
@@ -159,14 +222,15 @@ final readonly class ReportesContables
 
     private function patrimonio(string $desde, string $hasta): array
     {
+        $neto = self::SALDO_ACREEDOR;
         $consulta = $this->acumulados($hasta)->where('cuenta.clase', 'patrimonio')->select('cuenta.codigo', 'cuenta.nombre as cuenta', 'cuenta.id')
-            ->selectRaw('sum(case when asiento.fecha < ? then haber - debe else 0 end) as apertura', [$desde])
-            ->selectRaw('sum(haber - debe) as cierre')->groupBy('cuenta.codigo', 'cuenta.nombre', 'cuenta.id')->orderBy('cuenta.codigo');
+            ->selectRaw("sum(case when asiento.fecha < ? then $neto else 0 end) as apertura", [$desde])
+            ->selectRaw("sum($neto) as cierre")->groupBy('cuenta.codigo', 'cuenta.nombre', 'cuenta.id')->orderBy('cuenta.codigo');
         $movimientos = [];
         foreach (array_keys(config('contabilidad.patrimonio')) as $clasificacion) {
             $campo = $clasificacion === 'apertura' ? 'registro_inicial' : $clasificacion;
             $movimientos[] = $campo;
-            $consulta->selectRaw('sum(case when asiento.fecha >= ? and movimiento_patrimonio = ? then haber - debe else 0 end) as '.$campo, [$desde, $clasificacion]);
+            $consulta->selectRaw("sum(case when asiento.fecha >= ? and movimiento_patrimonio = ? then $neto else 0 end) as $campo", [$desde, $clasificacion]);
         }
         $filas = $consulta->get()->map(fn ($fila) => (array) $fila)->all();
         $previo = $this->resultadoAcumulado($desde, estricto: true);
@@ -183,7 +247,7 @@ final readonly class ReportesContables
     private function porCuenta(string $desde, string $hasta): Builder
     {
         $agregada = $this->acumulados($hasta)->select('cuenta.id', 'cuenta.codigo', 'cuenta.nombre as cuenta', 'cuenta.clase')
-            ->selectRaw('sum(case when asiento.fecha < ? then debe - haber else 0 end) as apertura', [$desde])
+            ->selectRaw('sum(case when asiento.fecha < ? then '.self::SALDO_DEUDOR.' else 0 end) as apertura', [$desde])
             ->selectRaw('sum(case when asiento.fecha >= ? then debe else 0 end) as debe', [$desde])
             ->selectRaw('sum(case when asiento.fecha >= ? then haber else 0 end) as haber', [$desde])
             ->groupBy('cuenta.id', 'cuenta.codigo', 'cuenta.nombre', 'cuenta.clase');
@@ -200,6 +264,6 @@ final readonly class ReportesContables
     {
         return (int) $this->datos->lineas()->whereIn('cuenta.clase', ['ingreso', 'gasto'])
             ->where('asiento.fecha', $estricto ? '<' : '<=', $fecha)->select([])
-            ->selectRaw('coalesce(sum(haber - debe),0) as resultado')->first()->resultado;
+            ->selectRaw('coalesce(sum('.self::SALDO_ACREEDOR.'),0) as resultado')->first()->resultado;
     }
 }

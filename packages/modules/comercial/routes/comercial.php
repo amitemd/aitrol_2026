@@ -112,6 +112,13 @@ foreach (config('comercial') as $modulo => $datos) {
                         ->middleware($permisos('documentos', 'leer'))->name('documentos.trazabilidad');
                 }
                 if ($modulo === 'ventas') {
+                    Route::get('documentos/clientes/buscar', [ComercialController::class, 'buscarClienteFactura'])
+                        ->middleware([...$permisos('documentos', 'escribir'), ...($api ? [] : ['throttle:60,1,clientes-factura-buscar'])])
+                        ->name('documentos.clientes.buscar');
+                    Route::post('documentos/clientes/vincular', [ComercialController::class, 'vincularClienteFactura'])
+                        ->middleware([...$permisos('documentos', 'escribir'), 'permiso:clientes.lista,escribir',
+                            ...($api ? [CheckAbilities::class.':clientes:escribir'] : ['throttle:20,1,clientes-factura-alta'])])
+                        ->name('documentos.clientes.vincular');
                     Route::post('documentos/{registro}/firma-local', [FirmaLocalFacturaController::class, 'store'])
                         ->whereNumber('registro')->middleware([...$permisos('documentos', 'leer'), ...$permisos('documentos', 'actualizar')])
                         ->name('documentos.firma-local.store');

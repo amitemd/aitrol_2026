@@ -38,16 +38,47 @@
                             <label class="form-label" for="factura-cliente">Cliente</label>
                             <select id="factura-cliente" name="id_tercero" class="form-select" required data-factura-cliente
                                 data-contacto-url="{{ route('ventas.documentos.contacto', ['cliente' => '__CLIENTE__']) }}"
-                                data-select2-url="{{ route('ventas.documentos.opciones', 'terceros') }}" data-select2-min="0" data-select2-placeholder="Busca por nombre o identificación">
+                                data-select2-url="{{ route('ventas.documentos.clientes.buscar') }}" data-select2-min="0" data-select2-placeholder="Busca por nombre o identificación">
                                 <option value=""></option>
                                 @if ($cliente)<option value="{{ $cliente->id }}" selected>{{ $cliente->identificacion }} · {{ $cliente->nombre }}</option>@endif
                             </select>
+                            @can('permiso', ['clientes.lista', 'escribir'])
+                                <button type="button" class="btn btn-sm btn-outline-primary mt-2" data-factura-registrar-cliente>Registrar cliente</button>
+                            @endcan
                         </div>
                         <div class="col-sm-5 col-lg-4">
                             <label class="form-label" for="factura-fecha">Fecha de emisión</label>
                             <input id="factura-fecha" type="date" name="fecha" class="form-control" required
                                 min="{{ $periodo }}-01-01" max="{{ $cierre }}" value="{{ old('fecha', $fecha) }}">
                         </div>
+                        @can('permiso', ['clientes.lista', 'escribir'])
+                            <fieldset class="col-12" data-factura-alta-cliente="{{ route('ventas.documentos.clientes.vincular') }}"
+                                data-persona-url="{{ route('personas.formularios.buscar', 'clientes') }}" hidden disabled>
+                                <legend class="h6" data-alta-cliente-titulo>Registrar cliente</legend>
+                                <div class="row g-3">
+                                    <div class="col-md-4">
+                                        <label class="form-label" for="factura-alta-tipo">Tipo de identificación</label>
+                                        <select id="factura-alta-tipo" class="form-select" data-select2-nativo data-alta-cliente-campo="tipo_identificacion" required>
+                                            @foreach (\Aitrol\Clientes\Domain\ValueObjects\TipoIdentificacion::cases() as $tipo)
+                                                <option value="{{ $tipo->value }}">{{ $tipo->etiqueta() }}</option>
+                                            @endforeach
+                                        </select>
+                                    </div>
+                                    @foreach (['identificacion' => ['Identificación', 'text', 30], 'nombres' => ['Nombres o razón social', 'text', 160], 'apellidos' => ['Apellidos', 'text', 100], 'email' => ['Correo electrónico', 'email', 254], 'telefono' => ['Teléfono', 'tel', 30], 'direccion' => ['Dirección', 'text', 255]] as $campo => [$etiqueta, $tipo, $maximo])
+                                        <div class="col-md-4">
+                                            <label class="form-label" for="factura-alta-{{ $campo }}">{{ $etiqueta }}</label>
+                                            <input id="factura-alta-{{ $campo }}" type="{{ $tipo }}" class="form-control" maxlength="{{ $maximo }}"
+                                                data-alta-cliente-campo="{{ $campo }}" @required(in_array($campo, ['identificacion', 'nombres'], true))>
+                                        </div>
+                                    @endforeach
+                                </div>
+                                <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
+                                    <button type="button" class="btn btn-primary btn-sm" data-alta-cliente-guardar>Guardar y seleccionar</button>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" data-alta-cliente-cancelar>Cancelar</button>
+                                    <span class="small text-body-secondary" role="status" data-alta-cliente-estado></span>
+                                </div>
+                            </fieldset>
+                        @endcan
                         <div class="col-12" data-factura-contacto @if(!$cliente) hidden @endif>
                             <div class="row g-3">
                                 @foreach (['direccion' => ['Dirección', 'text', 255], 'telefono' => ['Teléfono', 'tel', 30], 'email' => ['Correo electrónico', 'email', 254]] as $campo => [$etiqueta, $tipo, $maximo])

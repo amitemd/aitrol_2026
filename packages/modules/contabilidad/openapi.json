@@ -1639,6 +1639,41 @@
                         }
                       }
                     },
+                    "indicadores": {
+                      "type": "object",
+                      "description": "Indicadores a la fecha de corte. Un valor nulo indica que falta un grupo del plan o que el denominador no es positivo.",
+                      "properties": {
+                        "liquidez_corriente": {
+                          "type": ["number", "null"],
+                          "description": "Activo corriente dividido por pasivo corriente, en veces."
+                        },
+                        "prueba_acida": {
+                          "type": ["number", "null"],
+                          "description": "Activo corriente menos inventarios, dividido por pasivo corriente, en veces."
+                        },
+                        "liquidez_inmediata": {
+                          "type": ["number", "null"],
+                          "description": "Efectivo y equivalentes dividido por pasivo corriente, en veces."
+                        },
+                        "capital_trabajo": {
+                          "type": ["string", "null"],
+                          "pattern": "^-?\\d+\\.\\d{2}$",
+                          "description": "Activo corriente menos pasivo corriente, en USD."
+                        },
+                        "endeudamiento": {
+                          "type": ["number", "null"],
+                          "description": "Pasivo total dividido por activo total, en porcentaje."
+                        },
+                        "endeudamiento_patrimonial": {
+                          "type": ["number", "null"],
+                          "description": "Pasivo total dividido por patrimonio total, en veces."
+                        },
+                        "proporcion_patrimonio": {
+                          "type": ["number", "null"],
+                          "description": "Patrimonio total dividido por activo total, en porcentaje."
+                        }
+                      }
+                    },
                     "requiere_cuenta": {
                       "type": "boolean"
                     },
@@ -1660,6 +1695,7 @@
                     "moneda",
                     "hasta",
                     "totales",
+                    "indicadores",
                     "data"
                   ]
                 }

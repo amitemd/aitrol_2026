@@ -14,4 +14,6 @@ interface ClienteRepository
     public function listar(?string $busqueda, int $pagina, int $porPagina): array;
 
     public function guardar(Cliente $cliente): Cliente;
+
+    public function vincular(Cliente $cliente): Cliente;
 }

@@ -385,7 +385,19 @@
         add(initialKey, initialLabel, new URL(location.href), initial);
     }
     const reloaded = performance.getEntriesByType('navigation')[0]?.type === 'reload';
-    activate((initialKey === 'dashboard' || reloaded) && tabs.has(saved?.active) ? saved.active : initialKey);
+    const volverInicio = document.querySelector('[data-aitrol-volver-inicio]');
+    const restaurarPestana = !volverInicio && (initialKey === 'dashboard' || reloaded) && tabs.has(saved?.active);
+    activate(restaurarPestana ? saved.active : initialKey);
+
+    window.addEventListener('aitrol:volver-inicio', (event) => {
+        const origen = [...tabs].find(([, tab]) => tab.frame === event.detail)?.[0];
+        if (!origen) return;
+
+        event.preventDefault();
+        activate('dashboard', true, true);
+        close(origen);
+        history.replaceState(history.state, '', dashboard);
+    });
 
     window.addEventListener('aitrol:abrir-destino', (event) => {
         const { key, label, url, form } = event.detail;

@@ -93,6 +93,34 @@ final class EloquentClienteRepository implements ClienteRepository
         }
     }
 
+    public function vincular(Cliente $cliente): Cliente
+    {
+        return app(EmpresaActiva::class)->transaccion(function () use ($cliente): Cliente {
+            $documento = ['id_tipo_identificacion' => $cliente->identificacion->tipo->idCatalogo(), 'identificacion' => $cliente->identificacion->numero];
+            $existente = ClienteModel::withTrashed()->with('persona')
+                ->whereHas('persona', fn (Builder $consulta): Builder => $consulta->where($documento))
+                ->lockForUpdate()->first();
+            if ($existente !== null) {
+                if (! $existente->activo || $existente->trashed()) {
+                    throw new IdentificacionDuplicada('Esta persona ya tiene una ficha de cliente inactiva o eliminada. Revisa la ficha antes de facturar.');
+                }
+
+                return $this->entidad($existente);
+            }
+
+            $persona = Persona::buscarOCrearConBloqueo($documento, [
+                'nombre' => $cliente->perfil['nombres'] ?? $cliente->nombre,
+                'apellido' => $cliente->perfil['apellidos'] ?? null,
+                'email' => $cliente->email, 'telefono' => $cliente->telefono, 'direccion' => $cliente->direccion,
+            ] + array_intersect_key($cliente->perfil, Persona::reglasPerfil()));
+            $modelo = new ClienteModel(['activo' => true]);
+            $modelo->persona()->associate($persona);
+            $modelo->save();
+
+            return $this->entidad($modelo);
+        });
+    }
+
     private function entidad(ClienteModel $model): Cliente
     {
         $persona = $model->persona;

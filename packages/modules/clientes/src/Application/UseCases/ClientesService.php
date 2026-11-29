@@ -24,12 +24,17 @@ final readonly class ClientesService
 
     public function registrar(DatosCliente $datos): Cliente
     {
-        return $this->guardar(null, $datos);
+        return $this->clientes->guardar($this->ficha(null, $datos));
+    }
+
+    public function vincularParaFactura(DatosCliente $datos): Cliente
+    {
+        return $this->clientes->vincular($this->ficha(null, $datos));
     }
 
     public function actualizar(int $id, DatosCliente $datos): Cliente
     {
-        return $this->guardar($id, $datos);
+        return $this->clientes->guardar($this->ficha($id, $datos));
     }
 
     public function eliminar(int $id): void
@@ -37,9 +42,9 @@ final readonly class ClientesService
         $this->clientes->eliminar($id);
     }
 
-    private function guardar(?int $id, DatosCliente $datos): Cliente
+    private function ficha(?int $id, DatosCliente $datos): Cliente
     {
-        return $this->clientes->guardar(new Cliente(
+        return new Cliente(
             $id,
             $datos->identificacion,
             $datos->nombre,
@@ -48,6 +53,6 @@ final readonly class ClientesService
             $datos->direccion,
             $datos->activo,
             perfil: $datos->perfil,
-        ));
+        );
     }
 }

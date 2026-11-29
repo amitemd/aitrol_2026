@@ -55,10 +55,13 @@ final class ProductoImportacionController extends Controller
         return response()->json(['data' => $estado])->header('Cache-Control', 'private, no-store');
     }
 
-    public function revisar(string $importacion): View
+    public function revisar(Request $request, string $importacion): View|RedirectResponse
     {
         $empresa = $this->empresa->id();
-        $tarea = $this->pendiente($importacion);
+        $tarea = $this->tarea($importacion);
+        if ($tarea->estado !== 'por_confirmar') {
+            return $this->revisionCerrada($request, $tarea);
+        }
         $datos = $this->preparador->datos($tarea);
         $categorias = $this->preparador->categorias($empresa, $datos['categorias']);
         $plantillas = DB::table('inv_plantillas_contables')->where('id_empresa', $empresa)->where('activo', true)
@@ -81,8 +84,11 @@ final class ProductoImportacionController extends Controller
             'id_cuenta_apertura' => ['nullable', 'integer', 'min:1'],
         ]);
         $empresa = $this->empresa->id();
-        $this->empresa->transaccion(function () use ($entrada, $empresa, $importacion, $inventario): void {
-            $tarea = $this->pendiente($importacion, bloquear: true);
+        $redireccion = $this->empresa->transaccion(function () use ($request, $entrada, $empresa, $importacion, $inventario): ?RedirectResponse {
+            $tarea = $this->tarea($importacion, bloquear: true);
+            if ($tarea->estado !== 'por_confirmar') {
+                return $this->revisionCerrada($request, $tarea);
+            }
             $datos = $this->preparador->datos($tarea);
             foreach (array_filter($entrada['plantillas'] ?? []) as $idCategoria => $idPlantilla) {
                 if (! array_key_exists($idCategoria, $datos['categorias'])) {
@@ -103,7 +109,12 @@ final class ProductoImportacionController extends Controller
                 'id_cuenta_apertura' => $datos['filas_existencias'] > 0 ? $contrapartida : null,
             ]);
             Bus::dispatch(new ImportarProductos($importacion, $tarea->formato));
+
+            return null;
         });
+        if ($redireccion !== null) {
+            return $redireccion;
+        }
 
         if ($request->routeIs('api.*')) {
             $estado = route('api.v1.inventarios.productos.importaciones.show', $importacion);
@@ -178,13 +189,25 @@ final class ProductoImportacionController extends Controller
         ];
     }
 
-    private function pendiente(string $id, bool $bloquear = false): stdClass
+    private function tarea(string $id, bool $bloquear = false): stdClass
     {
         $tarea = DB::table('inv_importaciones')->where('id_empresa', $this->empresa->id())->where('id', $id)
             ->when($bloquear, fn (Builder $consulta) => $consulta->lockForUpdate())->first();
         abort_if($tarea === null, 404);
-        abort_unless($tarea->estado === 'por_confirmar', 409, 'La importación ya no está pendiente de confirmación.');
 
         return $tarea;
+    }
+
+    private function revisionCerrada(Request $request, stdClass $tarea): RedirectResponse
+    {
+        abort_if($request->routeIs('api.*') || $request->expectsJson(), 409, 'La importación ya no está pendiente de confirmación.');
+
+        $aviso = match ($tarea->estado) {
+            'completada' => 'La importación de productos ya se completó. Puedes ver el resultado en el historial de importaciones.',
+            'fallida' => 'La importación de productos se interrumpió. Puedes ver el motivo en el historial de importaciones.',
+            default => 'La importación de productos está en cola o en proceso. Puedes seguir su avance en el historial de importaciones.',
+        };
+
+        return to_route('dashboard')->with('aviso_revision_importacion', $aviso);
     }
 }

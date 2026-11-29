@@ -2,6 +2,10 @@
 
 namespace Aitrol\Comercial\Infrastructure\Http;
 
+use Aitrol\Clientes\Application\UseCases\ClientesService;
+use Aitrol\Clientes\Domain\ValueObjects\TipoIdentificacion;
+use Aitrol\Clientes\Infrastructure\Http\ClienteResource;
+use Aitrol\Clientes\Infrastructure\Http\GuardarClienteRequest;
 use Aitrol\Comercial\Application\CotejoRecepcionesCompra;
 use Aitrol\Comercial\Application\DocumentosComerciales;
 use Aitrol\Comercial\Application\FirmaLocalFactura;
@@ -9,6 +13,7 @@ use Aitrol\Contabilidad\Infrastructure\ContabilizacionOperativa;
 use Aitrol\Inventarios\Application\RepositorioInventario;
 use Aitrol\Inventarios\Domain\CantidadInventario as Cantidad;
 use Aitrol\Proveedores\Infrastructure\Persistence\EloquentProveedorRepository;
+use App\Models\Persona;
 use App\Services\AutorizacionSri;
 use App\Services\CatalogoRetenciones;
 use App\Services\CobroFacturaVenta;
@@ -614,6 +619,46 @@ final readonly class ComercialController
                 ] : [])),
             'pagination' => ['more' => $opciones->hasMorePages()],
         ]);
+    }
+
+    public function buscarClienteFactura(Request $request): JsonResponse
+    {
+        $filtros = $request->validate(['q' => ['nullable', 'string', 'max:120'], 'page' => ['nullable', 'integer', 'between:1,100000']]);
+        $termino = trim($filtros['q'] ?? '');
+        $clientes = $this->documentos->opciones('ventas', 'terceros', $termino);
+        $cabeceras = ['Cache-Control' => 'private, no-store'];
+        $puedeVincular = Gate::allows('permiso', ['clientes.lista', 'escribir'])
+            && (! $request->routeIs('api.*') || $request->user()->tokenCan('clientes:escribir'));
+        if ($clientes->isNotEmpty() || ! $puedeVincular || ($filtros['page'] ?? 1) > 1
+            || mb_strlen($termino) < 3 || strpbrk($termino, '%_\\') !== false) {
+            return response()->json([
+                'results' => $clientes->getCollection()->map(fn (stdClass $fila): array => ['id' => $fila->id, 'text' => $fila->codigo.' · '.$fila->texto]),
+                'pagination' => ['more' => $clientes->hasMorePages()],
+            ], 200, $cabeceras);
+        }
+
+        $personas = Persona::query()->whereIn('id_tipo_identificacion', [1, 2, 3])->whereNotNull('identificacion')
+            ->where(fn ($consulta) => $consulta->whereLike('identificacion', Str::upper($termino).'%')
+                ->orWhereLike('apellido', $termino.'%')
+                ->orWhereRaw("LOWER(CONCAT(nombre, ' ', COALESCE(apellido, ''))) LIKE LOWER(?)", [$termino.'%']))
+            ->orderBy('nombre')->orderBy('apellido')->orderBy('id')->limit(20)
+            ->get(['id', 'nombre', 'apellido', 'identificacion', 'id_tipo_identificacion']);
+        $resultados = $personas->map(fn (Persona $persona): array => [
+            'id' => 'persona:'.$persona->id, 'origen' => 'persona',
+            'text' => $persona->identificacion.' · '.$persona->nombreCompleto().' (Registrar como cliente)',
+            'nombre' => $persona->nombreCompleto(), 'identificacion' => $persona->identificacion,
+            'tipo_identificacion' => TipoIdentificacion::desdeCatalogo((int) $persona->id_tipo_identificacion)->value,
+        ]);
+        if ($resultados->isEmpty() && ! $request->routeIs('api.*')) {
+            $resultados->push(['id' => 'nuevo', 'origen' => 'nuevo', 'text' => 'No encontramos coincidencias. Registrar cliente', 'termino' => $termino]);
+        }
+
+        return response()->json(['results' => $resultados, 'pagination' => ['more' => false]], 200, $cabeceras);
+    }
+
+    public function vincularClienteFactura(GuardarClienteRequest $request, ClientesService $clientes): ClienteResource
+    {
+        return new ClienteResource($clientes->vincularParaFactura($request->datos()));
     }
 
     public function store(Request $request, FacturaVenta $facturas, RetencionElectronica $retenciones, CatalogoRetenciones $catalogo)

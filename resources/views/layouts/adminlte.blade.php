@@ -121,6 +121,12 @@
       data-workspace-dashboard="{{ route('dashboard') }}"
       data-workspace-audit="{{ route('auditoria.navegacion') }}" data-workspace-csrf="{{ csrf_token() }}">
       <div class="aitrol-red-fondo" aria-hidden="true"><canvas data-red-fondo></canvas></div>
+      @if (session('aviso_revision_importacion'))
+        <div class="alert alert-info mx-3 mt-3" role="status" data-aitrol-volver-inicio="{{ route('dashboard') }}">
+          <span data-aitrol-mensaje="info">{{ session('aviso_revision_importacion') }}</span>
+          <a class="alert-link ms-2" href="{{ route('dashboard') }}" target="_top">Ir al inicio</a>
+        </div>
+      @endif
       <div data-workspace-content>
         <div data-workspace-initial>@yield('content')</div>
       </div>
@@ -190,6 +196,7 @@
      in <head> stays inline, because it must run before first paint. -->
   <!--end::Color Mode Toggle-->
   <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('workspace.js') }}?v={{ filemtime(public_path('workspace.js')) }}" defer></script>
+  <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('menu-lateral.js') }}?v={{ filemtime(public_path('menu-lateral.js')) }}" defer></script>
   <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('aitrol-brand.js') }}" defer></script>
   <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="https://code.jquery.com/jquery-3.7.1.min.js" integrity="sha256-/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=" crossorigin="anonymous" defer></script>
   <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="https://cdn.jsdelivr.net/npm/select2@4.0.13/dist/js/select2.min.js" defer></script>
