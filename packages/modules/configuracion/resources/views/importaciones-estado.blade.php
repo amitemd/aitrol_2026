@@ -16,6 +16,7 @@
                 @forelse ($tareas['activas']->concat($tareas['pendientes'] ?? [])->concat($tareas['historial']) as $tarea)
                     @php
                         $porcentaje = $tarea->total > 0 ? min(100, (int) floor($tarea->procesadas * 100 / $tarea->total)) : 0;
+                        $esperaProlongada = $tarea->estado === 'pendiente' && strtotime($tarea->updated_at) <= now()->subMinutes(2)->getTimestamp();
                         $etiqueta = match ($tarea->estado) {
                             'pendiente' => 'En cola',
                             'preparando' => 'Leyendo el archivo',
@@ -48,7 +49,7 @@
                                     'text-success' => $tarea->estado === 'completada',
                                     'text-danger' => $tarea->estado === 'fallida',
                                 ])
-                                    @if ($tarea->total > 0) value="{{ $tarea->procesadas }}" max="{{ $tarea->total }}" @endif
+                                    @if ($tarea->total > 0) value="{{ $tarea->procesadas }}" max="{{ $tarea->total }}" @elseif ($esperaProlongada) value="0" @endif
                                     aria-label="{{ $etiqueta }}: {{ $tarea->archivo }}"></progress>
                             @endif
                             @if ($tarea->total > 0)
@@ -63,6 +64,8 @@
                                 <a class="btn btn-sm btn-outline-primary" href="{{ route('configuracion.importaciones.productos.revisar', $tarea->id) }}">Revisar y continuar</a>
                             @elseif ($segundos !== null)
                                 ~{{ $segundos >= 60 ? ceil($segundos / 60).' min' : $segundos.' s' }}
+                            @elseif ($esperaProlongada)
+                                <span class="text-warning-emphasis">El archivo sigue en cola. Si la espera continúa, revisa el trabajador de importaciones.</span>
                             @elseif ($tarea->estado === 'pendiente')
                                 Esperando a que se procese
                             @elseif (in_array($tarea->estado, ['preparando', 'procesando'], true))

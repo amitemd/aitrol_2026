@@ -142,6 +142,19 @@ En Inventarios → Productos, la ficha permite editar la fecha de vencimiento de
 
 Las importaciones de personas y productos se ejecutan en la cola `personas` con `php artisan queue:work personas --timeout=900 --no-interaction`. Productos acepta la plantilla Excel .xlsx o CSV UTF-8 separado por punto y coma, hasta 4 MB y 20.000 filas. Primero crea las categorías, unidades y marcas que faltan en la empresa. Espera la revisión cuando una categoría necesita plantilla o una fila tiene cantidad inicial positiva. Puedes crear una plantilla desde esa pantalla y volver a actualizar la lista. Los códigos existentes conservan su ficha y existencias.
 
+El plan base incluye la cuenta auxiliar de patrimonio `3.03 · Saldos iniciales por conciliar`. Al migrar existencias, puedes elegirla en **Cuenta de contrapartida de apertura**. Concilia su saldo con el balance de origen al completar la apertura.
+
+Si la pantalla indica que el archivo lleva tiempo en cola, revisa el trabajador `personas` y su registro. El Excel también reconoce `medida` y `precio_compra` como equivalentes de unidad y costo unitario inicial. En la revisión se indica cuántas filas tienen errores y cuáles serán omitidas si confirmas la carga.
+
+Para reconstruir una base local de pruebas, detén el trabajador y espera a que salga antes de ejecutar `migrate:fresh`. Este comando borra las tablas con sus datos y ejecuta las migraciones que crean `cache`, `cache_locks`, `jobs`, `job_batches`, `failed_jobs` y los historiales de importación. Cuando termine, vuelve a iniciar el trabajador.
+
+```bash
+php artisan queue:restart --no-interaction
+# Espera a que el trabajador termine antes de continuar.
+php artisan migrate:fresh --no-interaction
+php artisan queue:work personas --timeout=900 --no-interaction
+```
+
 Para registrar existencias, elige la bodega y una cuenta auxiliar de patrimonio. Cada producto nuevo con cantidad y costo válidos genera un ingreso, su línea de kárdex y un asiento de apertura en la misma transacción. El asiento usa la cuenta de inventario de la plantilla de su categoría. La cantidad admite tres decimales y el costo unitario en USD admite cuatro. Los productos con cantidad vacía o cero se cargan como catálogo. Durante la revisión puedes ver las primeras observaciones de filas inválidas.
 
 La API recibe el archivo en `POST /api/v1/inventarios/productos/importaciones`, muestra la preparación con `GET /api/v1/inventarios/productos/importaciones/{importacion}` y continúa en `POST /api/v1/inventarios/productos/importaciones/{importacion}/confirmar`.

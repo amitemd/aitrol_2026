@@ -10,11 +10,11 @@ use stdClass;
 
 final class PreparacionImportacionProductos
 {
-    /** @return array{categorias: array, filas_existencias: int, incidencias: array} */
+    /** @return array{categorias: array, filas_existencias: int, filas_invalidas: int, incidencias: array} */
     public function datos(stdClass $tarea): array
     {
         return json_decode($tarea->preparacion ?? '{}', true, flags: JSON_THROW_ON_ERROR)
-            + ['categorias' => [], 'filas_existencias' => 0, 'incidencias' => []];
+            + ['categorias' => [], 'filas_existencias' => 0, 'filas_invalidas' => 0, 'incidencias' => []];
     }
 
     public function categorias(int $empresa, array $referencias): Collection

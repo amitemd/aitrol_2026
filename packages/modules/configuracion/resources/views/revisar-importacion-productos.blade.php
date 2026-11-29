@@ -13,6 +13,9 @@
                     <div class="card-body">
                         <h2 class="h5">{{ $tarea->archivo }}</h2>
                         <p class="text-body-secondary mb-0">{{ $tarea->total }} filas leídas. {{ $datos['filas_existencias'] }} filas candidatas a un ingreso inicial.</p>
+                        @if ($datos['filas_invalidas'] > 0)
+                            <p class="text-warning-emphasis mt-2 mb-0" role="status">Filas con errores de validación: {{ $datos['filas_invalidas'] }}. Si confirmas esta carga, esas filas se omitirán. Puedes corregir el Excel y subirlo de nuevo.</p>
+                        @endif
                         @if ($tarea->error || $errors->any())
                             <div class="alert alert-warning mt-3 mb-0" role="alert">
                                 @if ($tarea->error && ! $errors->any()) {{ $tarea->error }} @endif
@@ -96,7 +99,7 @@
                     </section>
                 @endif
 
-                <button class="btn btn-primary" type="submit">Confirmar e importar</button>
+                <button class="btn btn-primary" type="submit">{{ $datos['filas_invalidas'] > 0 ? 'Confirmar e importar filas válidas' : 'Confirmar e importar' }}</button>
             </form>
         </div>
     </div>

@@ -161,22 +161,22 @@ final class ImportarProductos implements ShouldQueue
                 $columnas = LectorExcel::mapearColumnas($encabezados, [
                     'codigo' => ['codigo'],
                     'nombre' => ['nombre'],
-                    'unidad' => ['unidad'],
-                    'tipo_producto' => ['tipo_de_producto', 'tipo_producto'],
+                    'unidad' => ['unidad', 'unidad_de_medida', 'medida'],
+                    'tipo_producto' => ['tipo_de_producto', 'tipo_producto', 'producto'],
                     'precio_venta' => ['precio_de_venta', 'precio_venta'],
-                    'codigo_barras' => ['codigo_de_barras', 'codigo_barras'],
+                    'codigo_barras' => ['codigo_de_barras', 'codigo_barras', 'codigo_barra'],
                     'descripcion' => ['descripcion'],
                     'marca' => ['marca'],
                     'categoria' => ['categoria'],
                     'fecha_vencimiento' => ['fecha_de_vencimiento', 'fecha_vencimiento', 'fecha_expiracion', 'fecha_de_expiracion', 'vencimiento', 'expiracion'],
                     'registro_sanitario' => ['registro_sanitario'],
                     'fabricante' => ['fabricante'],
-                    'codigo_externo' => ['codigo_externo'],
-                    'id_producto_externo' => ['id_de_producto_externo', 'id_producto_externo'],
+                    'codigo_externo' => ['codigo_externo', 'codigo_esterno'],
+                    'id_producto_externo' => ['id_de_producto_externo', 'id_producto_externo', 'id_codigo_externo'],
                     'sistema_externo' => ['sistema_externo', 'origen_externo'],
                     'codigo_qr' => ['codigo_qr', 'qr'],
                     'cantidad_inicial' => ['cantidad_inicial', 'cantidad', 'existencia_inicial'],
-                    'costo_unitario_inicial' => ['costo_unitario_inicial', 'costo_unitario', 'costo_inicial'],
+                    'costo_unitario_inicial' => ['costo_unitario_inicial', 'costo_unitario', 'costo_inicial', 'precio_compra'],
                 ]);
 
                 return array_diff(['codigo', 'nombre', 'unidad'], $columnas) === [] ? $columnas : [];
@@ -258,10 +258,12 @@ final class ImportarProductos implements ShouldQueue
     {
         $candidatas = [];
         $incidencias = [];
+        $filasInvalidas = 0;
         foreach ($filas as $indice => $fila) {
             $error = null;
             $datos = $this->validarFila($fila, $error);
             if ($datos === null) {
+                $filasInvalidas++;
                 if (count($incidencias) < 15) {
                     $incidencias[] = ['fila' => $indice + 1, 'motivo' => $error];
                 }
@@ -272,7 +274,7 @@ final class ImportarProductos implements ShouldQueue
                 array_fill_keys(['codigo', 'unidad', 'marca', 'categoria', 'cantidad_inicial'], true));
         }
 
-        return DB::transaction(function () use ($empresa, $candidatas, $incidencias, $inventario): array {
+        return DB::transaction(function () use ($empresa, $candidatas, $incidencias, $filasInvalidas, $inventario): array {
             DB::table('erp_empresas')->where('id', $empresa)->lockForUpdate()->first(['id']);
             $catalogos = $this->cargarCatalogos($empresa);
             $categorias = [];
@@ -300,7 +302,7 @@ final class ImportarProductos implements ShouldQueue
                 }
             }
 
-            return ['categorias' => $categorias, 'filas_existencias' => $existencias, 'incidencias' => $incidencias];
+            return ['categorias' => $categorias, 'filas_existencias' => $existencias, 'filas_invalidas' => $filasInvalidas, 'incidencias' => $incidencias];
         }, attempts: 3);
     }
 
@@ -348,7 +350,10 @@ final class ImportarProductos implements ShouldQueue
         }
         foreach (['precio_venta', 'cantidad_inicial', 'costo_unitario_inicial'] as $campo) {
             if ($datos[$campo] !== null) {
-                $datos[$campo] = str_replace(',', '.', $datos[$campo]);
+                $decimal = str_replace(',', '.', $datos[$campo]);
+                $datos[$campo] = preg_match('/\A[+-]?\d+\.\d+\z/', $decimal)
+                    ? rtrim(rtrim($decimal, '0'), '.')
+                    : $decimal;
             }
         }
         if (preg_match('/\A[0-9]{2}\/[0-9]{2}\/[0-9]{4}\z/', $datos['fecha_vencimiento'] ?? '')) {
