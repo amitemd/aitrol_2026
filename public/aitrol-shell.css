@@ -413,46 +413,72 @@
 
 .aitrol-shell .sidebar-search { padding: .75rem .75rem .35rem; }
 
-.menu-orden-acceso .btn {
-    --bs-btn-color: #d4e5fa;
-    --bs-btn-border-color: #7089a8;
+.aitrol-shell .sidebar-menu > .nav-item > [data-menu-movible] {
+    position: relative;
+    padding-inline-start: 1.4rem;
+    cursor: grab;
 }
 
-.menu-orden-dialogo {
-    width: min(32rem, calc(100% - 1.5rem));
-}
-
-.menu-orden-opcion {
-    display: flex;
-    align-items: center;
-    gap: .6rem;
-    padding: .22rem .5rem;
-    border: 1px solid var(--bs-border-color);
-    border-radius: .4rem;
-    background: var(--bs-tertiary-bg);
-}
-
-.menu-orden-opcion[draggable="true"] { cursor: grab; }
-
-.menu-orden-opcion [data-menu-orden-agarre] {
+.menu-orden-agarre {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
     touch-action: none;
     display: grid;
     place-items: center;
-    min-width: 1.75rem;
-    min-height: 2.2rem;
+    width: 1.35rem;
+    color: #a9c9f4;
+    opacity: .65;
 }
 
-.menu-orden-opcion[data-menu-orden-arrastrando] {
-    border-color: var(--bs-primary);
-    background: var(--bs-primary-bg-subtle);
+.sidebar-menu > [data-menu-orden-arrastrando] > [data-menu-movible] {
+    opacity: .45;
+    cursor: grabbing;
 }
 
-.menu-orden-opcion[data-menu-orden-destino="antes"] { box-shadow: inset 0 2px var(--bs-primary); }
-.menu-orden-opcion[data-menu-orden-destino="despues"] { box-shadow: inset 0 -2px var(--bs-primary); }
+.sidebar-menu > [data-menu-orden-destino] { position: relative; }
 
-.menu-orden-opcion .btn {
-    min-width: 2.2rem;
-    min-height: 2.2rem;
+.sidebar-menu > [data-menu-orden-destino]::after {
+    content: "";
+    position: absolute;
+    z-index: 1;
+    inset-inline: .35rem;
+    height: 3px;
+    border-radius: 2px;
+    background: #86c4ff;
+    pointer-events: none;
+}
+
+.sidebar-menu > [data-menu-orden-destino="antes"]::after { inset-block-start: -1px; }
+.sidebar-menu > [data-menu-orden-destino="despues"]::after { inset-block-end: -1px; }
+
+.menu-orden-vista {
+    position: fixed;
+    z-index: 1090;
+    inset: 0 auto auto 0;
+    display: flex;
+    align-items: center;
+    gap: .55rem;
+    padding: .4rem .8rem;
+    border: 1px solid #86c4ff;
+    border-radius: .5rem;
+    background: #1e4975;
+    color: #f4f8ff;
+    box-shadow: 0 .6rem 1.25rem #050e25a6;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+}
+
+.menu-orden-vista .nav-icon { color: #badaff; }
+
+@media (prefers-reduced-motion: no-preference) {
+    .menu-orden-vista { animation: menu-orden-elevar 140ms ease-out; }
+
+    @keyframes menu-orden-elevar {
+        from { opacity: .55; scale: .96; }
+        to { opacity: 1; scale: 1; }
+    }
 }
 
 .aitrol-menu-search > .bi-search { color: #a9c9f4; }

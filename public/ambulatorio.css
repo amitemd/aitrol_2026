@@ -1,0 +1,167 @@
+:root {
+    color-scheme: light;
+    --amb-bg: #f3f7fa;
+    --amb-paper: #fff;
+    --amb-ink: #152e42;
+    --amb-muted: #496175;
+    --amb-line: #dce6ed;
+    --amb-accent: #086c73;
+    --amb-accent-bg: #e6f5f3;
+    --amb-side: #0d293b;
+    font: 15px/1.5 "Segoe UI", system-ui, sans-serif;
+    color: var(--amb-ink);
+    background: var(--amb-bg);
+}
+* { box-sizing: border-box; }
+body { margin: 0; display: grid; grid-template-columns: 224px minmax(0, 1fr); min-height: 100dvh; }
+a { color: var(--amb-accent); text-underline-offset: 3px; }
+a:hover { color: #034952; }
+:focus-visible { outline: 3px solid #318ca2; outline-offset: 3px; }
+button, input, select, textarea { font: inherit; }
+button, summary { cursor: pointer; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: clamp(1.8rem, 3.2vw, 2.65rem); line-height: 1.1; letter-spacing: -.04em; overflow-wrap: anywhere; }
+h2 { font-size: 1.07rem; line-height: 1.25; }
+h3 { font-size: 1rem; }
+small { font-size: .82rem; }
+[hidden] { display: none !important; }
+.amb-skip { position: fixed; top: 8px; left: 8px; z-index: 5; background: white; padding: 10px; transform: translateY(-150%); }
+.amb-skip:focus { transform: none; }
+.amb-side { position: sticky; inset-block-start: 0; height: 100dvh; background: var(--amb-side); display: flex; flex-direction: column; gap: 34px; padding: 26px 14px 20px; }
+.amb-brand { display: flex; align-items: center; gap: 11px; color: white; padding: 0 10px; text-decoration: none; }
+.amb-brand img { object-fit: contain; }
+.amb-brand span, .amb-brand small { display: block; }
+.amb-brand strong { font-size: 1.35rem; line-height: 1.1; letter-spacing: .025em; }
+.amb-brand small { color: #abc2d0; }
+.amb-side nav { display: grid; gap: 4px; }
+.amb-side nav a, .amb-exit { display: flex; align-items: center; gap: 10px; color: #d7e7f0; padding: 11px 10px; border-radius: 8px; font-size: .9rem; text-decoration: none; }
+.amb-side nav a:hover, .amb-side nav .amb-nav-current, .amb-exit:hover { color: white; background: #1d4358; }
+.amb-exit { margin-top: auto; }
+.amb-shell { min-width: 0; }
+.amb-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: white; border-bottom: 1px solid var(--amb-line); padding: 12px clamp(12px, 2.6vw, 38px); min-height: 63px; font-size: .9rem; }
+.amb-separator, .amb-muted { color: var(--amb-muted); }
+.amb-user { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.amb-avatar { width: 32px; height: 32px; background: var(--amb-accent-bg); color: var(--amb-accent); border-radius: 50%; display: grid; place-items: center; flex: none; }
+.amb-main { max-width: 1680px; margin: auto; padding: clamp(12px, 2.6vw, 38px); display: grid; gap: 18px; }
+.amb-hero { display: flex; justify-content: space-between; align-items: end; gap: 18px; min-height: 164px; padding: clamp(18px, 3vw, 40px); border-radius: 16px; color: #fff; background: linear-gradient(115deg, #113c54, #124c63 58%, #087478); }
+.amb-hero-label { display: block; color: #c2ebea; font-weight: 600; margin-bottom: 10px; }
+.amb-hero p { margin-top: 10px; color: #e3f0f5; }
+.amb-hero .amb-primary { background: #fff; color: #0d525a; border-color: #fff; }
+.amb-hero .amb-primary:hover { background: #e0f4f1; }
+.amb-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 38px; padding: 7px 13px; color: var(--amb-ink); font-weight: 600; background: var(--amb-paper); border: 1px solid var(--amb-line); border-radius: 8px; text-decoration: none; line-height: 1.25; }
+.amb-btn:hover { color: var(--amb-ink); background: #eef4f7; border-color: #baccd8; }
+.amb-btn:disabled { opacity: .62; cursor: wait; }
+.amb-primary { color: #fff; background: var(--amb-accent); border-color: var(--amb-accent); }
+.amb-primary:hover { color: #fff; background: #075860; border-color: #075860; }
+.amb-small { min-height: 32px; padding: 6px 9px; font-size: .82rem; }
+.amb-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.amb-stat, .amb-panel, .amb-clinical-card, .amb-patient-strip { background: var(--amb-paper); border: 1px solid var(--amb-line); border-radius: 12px; box-shadow: 0 2px 5px #162e4207; }
+.amb-stat { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 15px; }
+.amb-stat div { display: grid; gap: 3px; }
+.amb-stat div span { color: var(--amb-muted); font-size: .87rem; }
+.amb-stat strong { font-size: 1.65rem; line-height: 1.15; }
+.amb-icon { width: 19px; height: 19px; flex: none; }
+.amb-icon-tile { color: var(--amb-accent); background: var(--amb-accent-bg); border-radius: 10px; width: 38px; height: 38px; flex: 0 0 38px; display: grid; place-items: center; }
+.amb-agenda-grid, .amb-ficha-grid { display: grid; gap: 16px; align-items: start; grid-template-columns: minmax(0, 1fr) minmax(235px, 290px); }
+.amb-ficha-grid { grid-template-columns: minmax(0, 1.2fr) minmax(325px, 1fr); }
+.amb-stack { display: grid; gap: 16px; min-width: 0; }
+.amb-panel { min-width: 0; }
+.amb-panel-head { min-height: 57px; padding: 14px 16px; border-bottom: 1px solid var(--amb-line); display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; }
+.amb-panel-head > span, .amb-panel-head > a { font-size: .85rem; }
+.amb-panel-head > span { color: var(--amb-muted); }
+.amb-form { padding: 15px 16px; display: grid; gap: 10px; }
+.amb-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; }
+.amb-filters > button { justify-self: start; }
+.amb-form-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.amb-form label { display: grid; gap: 4px; font-size: .84rem; font-weight: 600; min-width: 0; }
+.amb-form input, .amb-form select, .amb-form textarea { min-width: 0; width: 100%; min-height: 38px; padding: 7px 9px; border: 1px solid #c7d7e1; color: var(--amb-ink); border-radius: 7px; background: #fff; }
+.amb-form textarea { resize: vertical; }
+.amb-inline-status { font-size: .84rem; color: var(--amb-muted); }
+.amb-inline-status:not(:empty) { margin-block: 2px; }
+.amb-form [data-form-error] { color: #942d34; }
+.amb-table-wrap { overflow-x: auto; }
+.amb-table { width: 100%; border-collapse: collapse; text-align: left; font-size: .86rem; }
+.amb-table th { background: #f4f8f9; color: var(--amb-muted); font-size: .79rem; }
+.amb-table td, .amb-table th { padding: 10px 12px; border-bottom: 1px solid var(--amb-line); vertical-align: top; }
+.amb-table td small, .amb-record small { display: block; color: var(--amb-muted); }
+.amb-table tr:last-child td { border-bottom: 0; }
+.amb-badge { display: inline-block; padding: 3px 8px; border-radius: 6px; white-space: nowrap; color: #344e63; background: #eaf0f5; font-weight: 650; font-size: .78rem; }
+.amb-espera { background: #fff3d3; color: #704800; }
+.amb-atencion { background: #e0edff; color: #174b88; }
+.amb-atendido { background: #ddf5eb; color: #0e6349; }
+.amb-cancelado, .amb-ausente { background: #fce7e8; color: #8b3038; }
+.amb-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.amb-row-actions { font-size: .82rem; }
+.amb-row-actions summary { padding: 6px 4px; color: var(--amb-accent); }
+.amb-row-actions form { margin: 4px 0; }
+.amb-empty { text-align: center; display: grid; justify-items: center; gap: 6px; padding: 37px 12px; }
+.amb-empty p { color: var(--amb-muted); }
+.amb-quick a { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; padding: 12px 15px; color: var(--amb-ink); text-decoration: none; }
+.amb-quick a + a { border-top: 1px solid var(--amb-line); }
+.amb-quick a:hover { background: #f1f8f8; }
+.amb-quick small { color: var(--amb-muted); display: block; }
+.amb-quick .amb-icon { color: var(--amb-accent); }
+.amb-new:not([open]) > summary { border-bottom: 0; }
+.amb-new > summary, .amb-record > summary, .amb-create > summary { list-style: none; }
+.amb-new > summary::-webkit-details-marker, .amb-record > summary::-webkit-details-marker, .amb-create > summary::-webkit-details-marker { display: none; }
+.amb-plus::before { content: "+"; font-size: 1.25rem; font-weight: 600; }
+details[open] > summary .amb-plus::before { content: "−"; }
+.amb-alert { border: 1px solid; border-radius: 9px; padding: 10px 14px; }
+.amb-alert ul { margin: 3px 0 2px; padding-left: 20px; }
+.amb-success { color: #0e6349; border-color: #a8dec9; background: #e9f8f2; }
+.amb-error { color: #8b3038; border-color: #edc5c9; background: #fceff0; }
+.amb-pages { display: flex; align-items: center; justify-content: center; gap: 11px; padding: 12px; border-top: 1px solid var(--amb-line); }
+.amb-back { font-size: .88rem; justify-self: start; }
+.amb-patient-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.amb-patient-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; padding: 13px 17px; }
+.amb-patient-strip small { display: block; color: var(--amb-muted); }
+.amb-patient-strip strong { overflow-wrap: anywhere; }
+.amb-allergy { display: flex; align-items: start; gap: 12px; background: #f9fcfd; border: 1px solid var(--amb-line); padding: 13px 15px; border-radius: 9px; overflow-wrap: anywhere; }
+.amb-allergy .amb-icon { margin-top: 2px; }
+.amb-allergy-note { background: #fff5ee; color: #802f25; border-color: #f0d2c6; }
+.amb-allergy a { margin-left: auto; flex: none; }
+.amb-card-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.amb-clinical-card { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; min-height: 76px; padding: 9px; color: var(--amb-ink); text-decoration: none; font-size: .84rem; overflow-wrap: anywhere; }
+.amb-clinical-card small { display: block; color: var(--amb-muted); }
+.amb-clinical-card:hover, .amb-clinical-card[aria-current] { background: #eff9f7; border-color: #7cbdbb; }
+.amb-card-plus { color: var(--amb-accent); font-weight: 700; }
+.amb-create-list, .amb-record-list { padding: 13px 16px; display: grid; gap: 8px; }
+.amb-record-list > .amb-btn { justify-self: start; }
+.amb-create, .amb-record { border: 1px solid var(--amb-line); border-radius: 8px; padding: 9px 12px; }
+.amb-create > summary { font-weight: 650; color: var(--amb-accent); }
+.amb-record > summary { display: flex; justify-content: space-between; align-items: center; gap: 7px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.amb-record-body { margin: 8px 0 0; overflow-wrap: anywhere; }
+.amb-record-body dt { font-size: .84rem; color: var(--amb-muted); font-weight: 600; margin-top: 7px; }
+.amb-record-body dd { margin: 2px 0 0; white-space: pre-wrap; }
+.amb-flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); list-style: none; margin: 0; padding: 20px 16px 8px; gap: 8px; }
+.amb-flow li { display: grid; justify-items: center; text-align: center; font-size: .83rem; color: var(--amb-muted); gap: 5px; }
+.amb-flow li span { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #edf3f7; font-weight: 650; }
+.amb-flow li[aria-current] { color: var(--amb-accent); font-weight: 700; }
+.amb-flow li[aria-current] span { background: var(--amb-accent); color: #fff; }
+.amb-timeline { margin: 0; padding: 14px 24px 14px 37px; }
+.amb-timeline li { padding: 6px 0; }
+.amb-timeline small { display: block; color: var(--amb-muted); }
+@media (max-width: 1220px) {
+    .amb-agenda-grid { grid-template-columns: minmax(0, 1fr); }
+    .amb-agenda-grid > aside { grid-row: 1; grid-template-columns: 1fr 1fr; }
+    #nuevo-turno { align-self: start; }
+}
+@media (max-width: 1000px) {
+    body { grid-template-columns: minmax(0, 1fr); }
+    .amb-side { position: static; height: auto; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px; padding: 10px 12px; }
+    .amb-side nav { display: flex; flex-wrap: wrap; }
+    .amb-exit { margin: 0 0 0 auto; }
+}
+@media (max-width: 750px) {
+    .amb-ficha-grid { grid-template-columns: minmax(0, 1fr); }
+    .amb-ficha-grid > aside { grid-row: 1; }
+    .amb-stats, .amb-filters, .amb-patient-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 520px) {
+    .amb-agenda-grid > aside { grid-template-columns: minmax(0, 1fr); }
+    .amb-hero { flex-wrap: wrap; }
+    .amb-stat { padding: 9px; gap: 7px; }
+    .amb-clinical-card .amb-icon-tile { width: 28px; height: 28px; }
+    .amb-allergy { flex-wrap: wrap; }
+    .amb-allergy a { margin-left: 0; }
+}

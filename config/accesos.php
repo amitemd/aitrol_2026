@@ -13,6 +13,8 @@ foreach ((require __DIR__.'/activos-fijos.php')['secciones'] as $seccion => [$ti
 }
 
 return [
+    'ambulatorio.index' => 'Ambulatorio · Agenda y admisión',
+    'ambulatorio.ficha' => 'Ambulatorio · Historia clínica',
     'rrhh' => 'Recursos humanos · todo el módulo',
     ...array_combine(
         array_map(fn (string $seccion): string => 'rrhh.'.$seccion.'.index', array_keys((require __DIR__.'/rrhh.php')['secciones'])),

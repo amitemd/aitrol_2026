@@ -4,6 +4,7 @@ return [
     'zona_horaria' => 'America/Guayaquil',
     'modulos' => [
         'dashboard' => 'Panel general',
+        'ambulatorio' => 'Ambulatorio',
         'clientes' => 'Clientes',
         'proveedores' => 'Proveedores',
         'inventarios' => 'Inventarios',

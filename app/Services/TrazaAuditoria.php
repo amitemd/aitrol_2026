@@ -12,11 +12,15 @@ use Throwable;
 final class TrazaAuditoria
 {
     private const LIMITE_CONSULTAS = 60;
+
     private const LIMITE_PASOS = 48;
 
     private int $inicio;
+
     private int $consultas = 0;
+
     private array $pasos = [];
+
     private bool $limitada = false;
 
     public function __construct()
@@ -39,6 +43,7 @@ final class TrazaAuditoria
         $traza->consultas++;
         if ($traza->consultas > self::LIMITE_CONSULTAS) {
             $traza->limitada = true;
+
             return;
         }
 
@@ -73,7 +78,7 @@ final class TrazaAuditoria
     public function resumen(?Route $ruta): array
     {
         $referencias = [];
-        $nombres = ['id', 'registro', 'cliente', 'proveedor', 'usuario', 'empresa', 'rol', 'menu'];
+        $nombres = ['id', 'registro', 'cliente', 'proveedor', 'usuario', 'empresa', 'rol', 'menu', 'turno'];
         foreach (array_intersect_key($ruta?->parameters() ?? [], array_flip($nombres)) as $nombre => $valor) {
             $id = $valor instanceof Model ? $valor->getKey() : $valor;
             if ((is_int($id) || is_string($id)) && preg_match('/^[1-9][0-9]{0,18}$/D', (string) $id)) {
@@ -143,6 +148,7 @@ final class TrazaAuditoria
         $clave = $tipo.'|'.$nombre;
         if (! isset($this->pasos[$clave]) && count($this->pasos) >= self::LIMITE_PASOS) {
             $this->limitada = true;
+
             return;
         }
 

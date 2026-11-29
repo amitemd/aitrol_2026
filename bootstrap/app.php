@@ -40,6 +40,10 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->redirectUsersTo(fn (): string => route('dashboard'));
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        $exceptions->dontFlash([
+            'amb_documento', 'amb_nombre', 'amb_apellido', 'amb_nacimiento', 'amb_motivo', 'amb_examen',
+            'amb_diagnostico', 'amb_plan', 'amb_titulo', 'amb_detalle',
+        ]);
         $exceptions->dontFlash(['clave_firma', 'token']);
         $exceptions->map(ClienteNoEncontrado::class, fn (ClienteNoEncontrado $error): NotFoundHttpException => new NotFoundHttpException($error->getMessage(), $error));
         $exceptions->map(ProveedorNoEncontrado::class, fn (ProveedorNoEncontrado $error): NotFoundHttpException => new NotFoundHttpException($error->getMessage(), $error));

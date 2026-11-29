@@ -3,201 +3,173 @@
 
     if (document.documentElement.hasAttribute('data-workspace-embedded')) return;
 
-    const menu = document.querySelector('#navigation');
-    const dialogo = document.querySelector('#menu-orden-dialogo');
-    const abrir = document.querySelector('[data-menu-orden-abrir]');
-    if (!menu || !dialogo || !abrir) return;
+    const menu = document.querySelector('#navigation[data-menu-orden-url]');
+    if (!menu) return;
 
-    const lista = dialogo.querySelector('[data-menu-orden-lista]');
-    const alerta = dialogo.querySelector('[data-menu-orden-error]');
-    const movimiento = dialogo.querySelector('[data-menu-orden-movimiento]');
-    const estado = document.querySelector('[data-menu-orden-estado]');
-    const guardar = dialogo.querySelector('[data-menu-orden-guardar]');
-    const restablecer = dialogo.querySelector('[data-menu-orden-restablecer]');
-    const cerrar = dialogo.querySelector('[data-menu-orden-cancelar]');
-    let arrastrada = null;
-    let destinoActual = null;
+    const lateral = menu.closest('.app-sidebar');
+    const buscador = lateral.querySelector('[data-lte-toggle="sidebar-search"]');
+    const alerta = lateral.querySelector('[data-menu-orden-error]');
+    const estado = lateral.querySelector('[data-menu-orden-estado]');
+    const reducirMovimiento = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let arrastre = null;
     let guardando = false;
+    let ignorarClic = false;
 
-    function opcionesPrincipales() {
-        return [...menu.querySelectorAll(':scope > [data-menu-principal]')];
+    function puedeMover() {
+        return !guardando && !buscador?.value.trim();
     }
 
-    function botonMover(nombre, direccion) {
-        const boton = document.createElement('button');
-        boton.type = 'button';
-        boton.className = 'btn btn-sm btn-outline-secondary';
-        boton.dataset.mover = direccion;
-        const accion = direccion === 'arriba' ? 'Subir' : 'Bajar';
-        boton.setAttribute('aria-label', `${accion} ${nombre}`);
-        boton.title = accion;
+    async function mover(opcion, referencia) {
+        const anteriorReferencia = opcion.nextElementSibling;
+        if (opcion === referencia || anteriorReferencia === referencia) return;
 
-        const icono = document.createElement('i');
-        icono.className = `bi bi-chevron-${direccion === 'arriba' ? 'up' : 'down'}`;
-        icono.setAttribute('aria-hidden', 'true');
-        boton.append(icono);
-        return boton;
-    }
-
-    function ajustarFlechas() {
-        for (const opcion of lista.children) {
-            opcion.querySelector('[data-mover="arriba"]').disabled = guardando || !opcion.previousElementSibling;
-            opcion.querySelector('[data-mover="abajo"]').disabled = guardando || !opcion.nextElementSibling;
-            opcion.draggable = !guardando;
+        const filas = [...menu.querySelectorAll(':scope > [data-menu-principal]')];
+        const posiciones = reducirMovimiento.matches ? [] : filas.map(fila => [fila, fila.getBoundingClientRect().top]);
+        menu.insertBefore(opcion, referencia);
+        const orden = [...menu.children].map(fila => Number(fila.dataset.menuPrincipal)).filter(Number.isFinite);
+        const desplazamientos = posiciones.map(([fila, top]) => [fila, top - fila.getBoundingClientRect().top]);
+        for (const [fila, distancia] of desplazamientos) {
+            if (distancia) fila.animate([{ translate: `0 ${distancia}px` }, { translate: '0 0' }], {
+                duration: 190,
+                easing: 'ease-out',
+            });
         }
-    }
-
-    function mover(opcion, destino, antes) {
-        if (opcion === destino || !destino) return;
-        if (antes) destino.before(opcion);
-        else destino.after(opcion);
-        ajustarFlechas();
-        const nombre = opcion.querySelector('[data-menu-orden-nombre]').textContent;
-        movimiento.textContent = `${nombre}, posición ${[...lista.children].indexOf(opcion) + 1} de ${lista.children.length}.`;
-    }
-
-    abrir.addEventListener('click', () => {
-        const filas = opcionesPrincipales().map(opcion => {
-            const nombre = opcion.querySelector(':scope > .nav-link > p').textContent.trim();
-            const fila = document.createElement('li');
-            fila.dataset.opcion = opcion.dataset.menuPrincipal;
-            fila.className = 'menu-orden-opcion';
-
-            const agarre = document.createElement('i');
-            agarre.className = 'bi bi-grip-vertical text-body-secondary';
-            agarre.dataset.menuOrdenAgarre = '';
-            agarre.setAttribute('aria-hidden', 'true');
-            const etiqueta = document.createElement('span');
-            etiqueta.className = 'flex-grow-1 text-break';
-            etiqueta.dataset.menuOrdenNombre = '';
-            etiqueta.textContent = nombre;
-            fila.append(agarre, etiqueta, botonMover(nombre, 'arriba'), botonMover(nombre, 'abajo'));
-            return fila;
-        });
-        lista.replaceChildren(...filas);
-        alerta.hidden = true;
-        movimiento.textContent = '';
-        estado.textContent = '';
-        ajustarFlechas();
-        dialogo.showModal();
-    });
-
-    cerrar.addEventListener('click', () => dialogo.close());
-    dialogo.addEventListener('cancel', evento => {
-        if (guardando) evento.preventDefault();
-    });
-
-    lista.addEventListener('click', evento => {
-        const boton = evento.target.closest('[data-mover]');
-        if (!boton) return;
-        const fila = boton.closest('[data-opcion]');
-        const subir = boton.dataset.mover === 'arriba';
-        mover(fila, subir ? fila.previousElementSibling : fila.nextElementSibling, subir);
-        const foco = boton.disabled ? fila.querySelector('button:not(:disabled)') : boton;
-        foco?.focus();
-    });
-
-    function limpiarArrastre() {
-        arrastrada?.removeAttribute('data-menu-orden-arrastrando');
-        destinoActual?.removeAttribute('data-menu-orden-destino');
-        arrastrada = null;
-        destinoActual = null;
-    }
-
-    function marcarDestino(destino, altura) {
-        destinoActual?.removeAttribute('data-menu-orden-destino');
-        destinoActual = destino === arrastrada ? null : destino;
-        if (!destinoActual) return;
-        const rectangulo = destinoActual.getBoundingClientRect();
-        destinoActual.dataset.menuOrdenDestino = altura < rectangulo.top + rectangulo.height / 2 ? 'antes' : 'despues';
-    }
-
-    function soltar() {
-        if (arrastrada && destinoActual) {
-            mover(arrastrada, destinoActual, destinoActual.dataset.menuOrdenDestino === 'antes');
-        }
-        limpiarArrastre();
-    }
-
-    lista.addEventListener('dragstart', evento => {
-        if (guardando || !evento.target.matches('[data-opcion]')) return;
-        arrastrada = evento.target;
-        evento.dataTransfer.effectAllowed = 'move';
-        evento.dataTransfer.setData('text/plain', arrastrada.dataset.opcion);
-        arrastrada.setAttribute('data-menu-orden-arrastrando', '');
-    });
-    lista.addEventListener('dragover', evento => {
-        if (!arrastrada) return;
-        marcarDestino(evento.target.closest('[data-opcion]'), evento.clientY);
-        if (!destinoActual) return;
-        evento.preventDefault();
-        evento.dataTransfer.dropEffect = 'move';
-    });
-    lista.addEventListener('drop', evento => {
-        if (!arrastrada) return;
-        evento.preventDefault();
-        marcarDestino(evento.target.closest('[data-opcion]'), evento.clientY);
-        soltar();
-    });
-    lista.addEventListener('dragend', limpiarArrastre);
-
-    lista.addEventListener('pointerdown', evento => {
-        const agarre = evento.target.closest('[data-menu-orden-agarre]');
-        if (!agarre || evento.pointerType === 'mouse' || !evento.isPrimary || guardando) return;
-        evento.preventDefault();
-        arrastrada = agarre.closest('[data-opcion]');
-        arrastrada.setAttribute('data-menu-orden-arrastrando', '');
-        agarre.setPointerCapture(evento.pointerId);
-    });
-    lista.addEventListener('pointermove', evento => {
-        if (!arrastrada || !evento.target.hasPointerCapture(evento.pointerId)) return;
-        marcarDestino(document.elementFromPoint(evento.clientX, evento.clientY)?.closest('[data-opcion]') ?? null, evento.clientY);
-    });
-    lista.addEventListener('pointerup', evento => {
-        if (evento.target.hasPointerCapture(evento.pointerId)) soltar();
-    });
-    lista.addEventListener('pointercancel', limpiarArrastre);
-
-    async function guardarOrden(orden) {
-        if (guardando) return;
         guardando = true;
-        guardar.disabled = restablecer.disabled = cerrar.disabled = true;
-        ajustarFlechas();
         alerta.hidden = true;
+        estado.textContent = '';
 
         try {
-            const respuesta = await fetch(dialogo.dataset.menuOrdenUrl, {
+            const respuesta = await fetch(menu.dataset.menuOrdenUrl, {
                 method: 'PUT',
+                redirect: 'error',
+                signal: AbortSignal.timeout(10000),
                 headers: {
                     Accept: 'application/json',
                     'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': dialogo.dataset.menuOrdenCsrf,
+                    'X-CSRF-TOKEN': menu.dataset.menuOrdenCsrf,
                 },
                 body: JSON.stringify({ orden }),
             });
             if (!respuesta.ok) throw new Error(String(respuesta.status));
-
-            const datos = await respuesta.json();
-            const porId = new Map(opcionesPrincipales().map(opcion => [Number(opcion.dataset.menuPrincipal), opcion]));
-            for (const id of datos.orden) {
-                const opcion = porId.get(id);
-                if (opcion) menu.append(opcion);
-            }
-            dialogo.close();
-            abrir.focus();
-            estado.textContent = orden.length ? 'Orden del menú guardado.' : 'Orden original del menú restablecido.';
+            estado.textContent = 'Orden del menú guardado.';
         } catch (error) {
+            if (opcion.parentElement === menu) {
+                menu.insertBefore(opcion, anteriorReferencia?.parentElement === menu ? anteriorReferencia : null);
+            }
             alerta.textContent = error.message === '422'
-                ? 'El menú cambió. Actualiza la página y vuelve a ordenar las opciones.'
-                : 'No se pudo guardar el orden. Inténtalo de nuevo.';
+                ? 'El menú cambió. Recarga la página antes de volver a mover un módulo.'
+                : 'No se pudo guardar el orden. Vuelve a arrastrar el módulo.';
             alerta.hidden = false;
         } finally {
             guardando = false;
-            guardar.disabled = restablecer.disabled = cerrar.disabled = false;
-            ajustarFlechas();
         }
     }
 
-    guardar.addEventListener('click', () => guardarOrden([...lista.children].map(opcion => Number(opcion.dataset.opcion))));
-    restablecer.addEventListener('click', () => guardarOrden([]));
+    function limpiarArrastre() {
+        arrastre?.opcion.removeAttribute('data-menu-orden-arrastrando');
+        arrastre?.destino?.removeAttribute('data-menu-orden-destino');
+        arrastre?.vista?.tarjeta.remove();
+        arrastre = null;
+    }
+
+    function crearVistaArrastre(enlace) {
+        const tarjeta = document.createElement('div');
+        tarjeta.className = 'menu-orden-vista';
+        tarjeta.setAttribute('aria-hidden', 'true');
+        const icono = enlace.querySelector('.nav-icon');
+        if (icono) tarjeta.append(icono.cloneNode(true));
+        const nombre = enlace.querySelector('p')?.textContent.trim() ?? enlace.textContent.trim();
+        tarjeta.append(nombre);
+
+        const { left, top, width, height } = enlace.getBoundingClientRect();
+        tarjeta.style.width = `${width}px`;
+        tarjeta.style.minHeight = `${height}px`;
+        document.body.append(tarjeta);
+        return { tarjeta, left, top };
+    }
+
+    menu.addEventListener('pointerdown', evento => {
+        if (!puedeMover() || !evento.isPrimary || evento.button !== 0) return;
+        const enlace = evento.target.closest('[data-menu-movible]');
+        if (enlace?.parentElement.parentElement !== menu) return;
+        if (evento.pointerType !== 'mouse' && !evento.target.closest('.menu-orden-agarre')) return;
+
+        arrastre = {
+            id: evento.pointerId,
+            x: evento.clientX,
+            y: evento.clientY,
+            enlace,
+            opcion: enlace.parentElement,
+            vista: null,
+            destino: null,
+        };
+    });
+
+    document.addEventListener('pointermove', evento => {
+        if (arrastre?.id !== evento.pointerId) return;
+        if (!arrastre.enlace.isConnected) {
+            limpiarArrastre();
+            return;
+        }
+        if (!arrastre.vista) {
+            if (Math.hypot(evento.clientX - arrastre.x, evento.clientY - arrastre.y) < 6) return;
+            arrastre.enlace.setPointerCapture(evento.pointerId);
+            arrastre.vista = crearVistaArrastre(arrastre.enlace);
+            arrastre.opcion.setAttribute('data-menu-orden-arrastrando', '');
+        }
+
+        evento.preventDefault();
+        const { tarjeta, left, top } = arrastre.vista;
+        const x = left + Math.max(-4, Math.min(evento.clientX - arrastre.x, 16)) + 6;
+        const y = top + evento.clientY - arrastre.y;
+        tarjeta.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+
+        arrastre.destino?.removeAttribute('data-menu-orden-destino');
+        let destino = document.elementFromPoint(evento.clientX, evento.clientY)?.closest('[data-menu-principal]');
+        if (destino?.parentElement !== menu || destino === arrastre.opcion) destino = null;
+        arrastre.destino = destino;
+        const cabecera = destino?.querySelector(':scope > [data-menu-movible]');
+        if (cabecera) {
+            const { top, height } = cabecera.getBoundingClientRect();
+            destino.dataset.menuOrdenDestino = evento.clientY < top + height / 2 ? 'antes' : 'despues';
+        }
+    });
+
+    document.addEventListener('pointerup', evento => {
+        if (arrastre?.id !== evento.pointerId) return;
+        const { vista, destino, opcion } = arrastre;
+        const ubicacion = destino?.dataset.menuOrdenDestino;
+        limpiarArrastre();
+        if (!vista) return;
+
+        ignorarClic = true;
+        setTimeout(() => { ignorarClic = false; }, 0);
+        if (ubicacion && opcion.parentElement === menu && destino.parentElement === menu) {
+            mover(opcion, ubicacion === 'antes' ? destino : destino.nextElementSibling);
+        }
+    });
+
+    document.addEventListener('pointercancel', evento => {
+        if (arrastre?.id === evento.pointerId) limpiarArrastre();
+    });
+    window.addEventListener('blur', limpiarArrastre);
+
+    menu.addEventListener('click', evento => {
+        if (!ignorarClic && !evento.target.closest('.menu-orden-agarre')) return;
+        evento.preventDefault();
+        evento.stopImmediatePropagation();
+    }, true);
+
+    menu.addEventListener('keydown', evento => {
+        if (!puedeMover() || !evento.altKey || !['ArrowUp', 'ArrowDown'].includes(evento.key)) return;
+        const enlace = evento.target.closest('[data-menu-movible]');
+        if (enlace?.parentElement.parentElement !== menu) return;
+        const opcion = enlace.parentElement;
+        const subir = evento.key === 'ArrowUp';
+        const destino = subir ? opcion.previousElementSibling : opcion.nextElementSibling;
+        if (!destino) return;
+        evento.preventDefault();
+        mover(opcion, subir ? destino : destino.nextElementSibling);
+        enlace.focus();
+    });
 })();
