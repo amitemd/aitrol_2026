@@ -5,6 +5,7 @@ namespace Aitrol\Ambulatorio\Infrastructure\Http;
 use Aitrol\Ambulatorio\Application\AtencionAmbulatoria;
 use Aitrol\Ambulatorio\Domain\CatalogoAmbulatorio;
 use Aitrol\Ambulatorio\Domain\FlujoAmbulatorio;
+use Aitrol\Ambulatorio\Infrastructure\Persistence\CatalogosAgendaSql;
 use Aitrol\Ambulatorio\Infrastructure\Persistence\ConsultasAmbulatorias;
 use Aitrol\Ambulatorio\Infrastructure\Persistence\RecursosClinicosSql;
 use App\Models\User;
@@ -27,6 +28,7 @@ final class AmbulatorioController
         private AtencionAmbulatoria $ambulatorio,
         private ConsultasAmbulatorias $consultas,
         private EmpresaActiva $empresa,
+        private CatalogosAgendaSql $catalogos,
     ) {}
 
     public function index(Request $request): View
@@ -56,6 +58,7 @@ final class AmbulatorioController
             'turnos' => $this->consultas->listado($filtros, $laboratorio)
                 ->appends($request->only('busqueda', 'vista')),
             'profesionales' => $this->consultas->profesionales(),
+            'catalogosAgenda' => $this->catalogos->opciones($this->empresa->id()),
             'estados' => FlujoAmbulatorio::ESTADOS,
             'tipos' => FlujoAmbulatorio::TIPOS,
             'recepcion' => FlujoAmbulatorio::RECEPCION,
@@ -92,16 +95,35 @@ final class AmbulatorioController
         $datos = $request->validate($this->reglasDocumento($request));
         $persona = $this->consultas->persona((int) $datos['tipo_documento'], strtoupper($datos['amb_documento']));
 
-        return response()->json(['paciente' => $persona?->only('nombre', 'apellido')]);
+        return response()->json(['paciente' => $persona === null ? null : [
+            ...$persona->only('nombre', 'apellido', 'telefono', 'celular', 'email', 'direccion', 'ciudad',
+                'urbanizacion', 'etapa', 'manzana', 'villa', 'referencia'),
+            'fecha_nacimiento' => $persona->fecha_nacimiento?->toDateString(),
+        ]])->header('Cache-Control', 'private, no-store');
     }
 
-    public function agendar(Request $request): RedirectResponse
+    public function opcionesCatalogos(): JsonResponse
+    {
+        return response()->json($this->catalogos->opciones($this->empresa->id()));
+    }
+
+    public function agendar(Request $request): RedirectResponse|JsonResponse
     {
         $datos = $request->validate($this->reglasDocumento($request) + [
             'clave_reserva' => ['nullable', 'uuid'],
-            'amb_nombre' => ['nullable', 'string', 'max:120'],
+            'editar_persona' => ['sometimes', 'boolean'],
+            'amb_nombre' => [Rule::when($request->boolean('editar_persona'), 'filled', 'nullable'), 'string', 'max:255'],
             'amb_apellido' => ['nullable', 'string', 'max:100'],
             'amb_nacimiento' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
+            'amb_telefono' => ['nullable', 'string', 'max:100'],
+            'amb_celular' => ['nullable', 'string', 'max:100'],
+            'amb_email' => ['nullable', 'email', 'max:500'],
+            'amb_direccion' => ['nullable', 'string', 'max:255'],
+            'amb_urbanizacion' => ['nullable', 'string', 'max:100'],
+            'amb_etapa' => ['nullable', 'string', 'max:100'],
+            'amb_manzana' => ['nullable', 'string', 'max:100'],
+            'amb_villa' => ['nullable', 'string', 'max:100'],
+            'amb_referencia' => ['nullable', 'string', 'max:1000'],
             'tipo' => ['required', Rule::in(array_keys(FlujoAmbulatorio::TIPOS))],
             'especialidad' => ['nullable', 'string', 'max:100'],
             'seguro' => ['nullable', 'string', 'max:100'],
@@ -111,10 +133,17 @@ final class AmbulatorioController
         $datos['tipo_documento'] = (int) $datos['tipo_documento'];
         $datos['cortesia'] = $request->boolean('cortesia');
         $datos = array_replace($datos, $this->horario($datos));
+        foreach (['seguro', 'especialidad'] as $campo) {
+            if (array_key_exists($campo, $datos)) {
+                $datos[$campo] = $this->nombreCatalogo($campo, $datos[$campo]);
+            }
+        }
         unset($datos['duracion']);
         $this->ambulatorio->agendar($this->empresa->id(), (int) $request->user()->id, $datos);
 
-        return to_route('ambulatorio.index')->with('estado_ok', 'Turno agendado para el '.Carbon::parse($datos['inicio'])->format('d/m/Y H:i').'.');
+        $request->session()->flash('estado_ok', 'Turno agendado para el '.Carbon::parse($datos['inicio'])->format('d/m/Y H:i').'.');
+
+        return $request->expectsJson() ? response()->json(['destino' => route('ambulatorio.index')]) : to_route('ambulatorio.index');
     }
 
     public function reprogramar(Request $request, int $turno): RedirectResponse
@@ -277,7 +306,17 @@ final class AmbulatorioController
             'id_profesional' => (int) $profesional->id,
             'inicio' => $inicio->toDateTimeString(),
             'fin' => $inicio->copy()->addMinutes((int) $datos['duracion'])->toDateTimeString(),
-            'consultorio' => $datos['consultorio'] ?? null,
+            'consultorio' => $this->nombreCatalogo('consultorio', $datos['consultorio'] ?? null),
         ];
+    }
+
+    private function nombreCatalogo(string $campo, ?string $nombre): ?string
+    {
+        if ($nombre === null || $nombre === '') {
+            return null;
+        }
+
+        return $this->catalogos->nombre($this->empresa->id(), $campo, $nombre)
+            ?? throw ValidationException::withMessages([$campo => 'Selecciona una opción del catálogo de tu empresa.']);
     }
 }

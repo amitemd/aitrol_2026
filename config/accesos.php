@@ -13,6 +13,7 @@ foreach ((require __DIR__.'/activos-fijos.php')['secciones'] as $seccion => [$ti
 }
 
 return [
+    'configuracion.catalogos-ambulatorio.index' => 'Configuración · Catálogos de Ambulatorio',
     'ambulatorio.index' => 'Ambulatorio · Agenda y admisión',
     'ambulatorio.ficha' => 'Ambulatorio · Historia clínica',
     'rrhh' => 'Recursos humanos · todo el módulo',

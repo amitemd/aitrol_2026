@@ -1,6 +1,7 @@
 <?php
 
 use Aitrol\Ambulatorio\Infrastructure\Http\AmbulatorioController;
+use Aitrol\Ambulatorio\Infrastructure\Http\CatalogosAgendaController;
 use Aitrol\Ambulatorio\Infrastructure\Http\RecursosAmbulatoriosController;
 use Illuminate\Support\Facades\Route;
 
@@ -8,6 +9,7 @@ Route::prefix('ambulatorio')->name('ambulatorio.')
     ->middleware(['web', 'auth', 'auth.session', 'empresa', 'permiso:ambulatorio.index,leer'])
     ->controller(AmbulatorioController::class)->group(function (): void {
         Route::get('/', 'index')->name('index');
+        Route::get('/catalogos/opciones', 'opcionesCatalogos')->name('catalogos.opciones');
         Route::get('/sugerencias/{tipo}', 'sugerencias')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir', 'throttle:60,1'])->name('sugerencias');
         Route::post('/buscar', 'buscar')->name('buscar');
         Route::post('/pacientes/identificar', 'identificar')->middleware(['permiso:ambulatorio.index,escribir', 'throttle:30,1'])->name('identificar');
@@ -18,6 +20,13 @@ Route::prefix('ambulatorio')->name('ambulatorio.')
         Route::post('/turnos/{turno}/atencion', 'atencion')->whereNumber('turno')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,actualizar'])->name('atencion.update');
         Route::post('/turnos/{turno}/registros', 'registrar')->whereNumber('turno')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir'])->name('registros.store');
         Route::get('/turnos/{turno}/adjuntos/{registro}', 'adjunto')->whereNumber(['turno', 'registro'])->middleware('permiso:ambulatorio.ficha,leer')->name('adjunto');
+    });
+
+Route::prefix('configuraciones/catalogos-ambulatorio')->name('configuracion.catalogos-ambulatorio.')
+    ->middleware(['web', 'auth', 'auth.session', 'empresa', 'permiso:configuracion.catalogos-ambulatorio.index,leer'])
+    ->controller(CatalogosAgendaController::class)->group(function (): void {
+        Route::get('/', 'index')->name('index');
+        Route::post('/', 'store')->middleware('permiso:configuracion.catalogos-ambulatorio.index,escribir')->name('store');
     });
 
 Route::prefix('ambulatorio/recursos')->name('ambulatorio.recursos.')

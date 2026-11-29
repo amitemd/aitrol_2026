@@ -21,21 +21,39 @@ const admission = document.querySelector('[data-identificar]');
 if (admission) {
     const type = admission.elements.tipo_documento;
     const documentInput = admission.elements.amb_documento;
-    const name = admission.elements.amb_nombre;
-    const surname = admission.elements.amb_apellido;
+    const fields = admission.querySelectorAll('[data-persona]');
+    const city = admission.querySelector('[data-persona-ciudad]');
     const status = admission.querySelector('[data-estado-busqueda]');
+    const editControl = admission.querySelector('[data-editar-persona-control]');
+    const edit = admission.elements.editar_persona;
+    const editHelp = admission.querySelector('#amb-editar-persona-ayuda');
     let activeRequest;
-    let populated = false;
+    let loadedPerson = null;
+
+    function syncEditing() {
+        for (const field of fields) {
+            field.disabled = loadedPerson !== null && !edit.checked;
+        }
+        editHelp.hidden = !edit.checked;
+    }
+
+    function fillPerson(person) {
+        loadedPerson = person;
+        edit.checked = false;
+        edit.disabled = person === null;
+        editControl.hidden = person === null;
+        for (const field of fields) {
+            field.value = person?.[field.dataset.persona] ?? '';
+        }
+        city.hidden = !person?.ciudad;
+        syncEditing();
+    }
 
     function clearLookup() {
         activeRequest?.abort();
         status.textContent = '';
-        if (populated) {
-            name.value = '';
-            surname.value = '';
-            name.readOnly = false;
-            surname.readOnly = false;
-            populated = false;
+        if (loadedPerson !== null) {
+            fillPerson(null);
         }
     }
 
@@ -67,12 +85,8 @@ if (admission) {
                 return;
             }
             if (paciente) {
-                name.value = paciente.nombre;
-                surname.value = paciente.apellido ?? '';
-                name.readOnly = true;
-                surname.readOnly = true;
-                populated = true;
-                status.textContent = 'Persona encontrada.';
+                fillPerson(paciente);
+                status.textContent = '';
             } else {
                 status.textContent = 'Completa los nombres y apellidos para registrar al paciente.';
             }
@@ -91,6 +105,96 @@ if (admission) {
     });
     type.addEventListener('change', clearLookup);
     admission.querySelector('[data-buscar-persona]').addEventListener('click', identify);
+
+    edit.addEventListener('change', () => {
+        if (!edit.checked) {
+            fillPerson(loadedPerson);
+        } else {
+            syncEditing();
+        }
+    });
+
+    admission.addEventListener('formdata', ({ formData }) => {
+        if (!edit.checked || loadedPerson === null) {
+            return;
+        }
+        for (const field of fields) {
+            if (field.name && field.value === (loadedPerson[field.dataset.persona] ?? '')) {
+                formData.delete(field.name);
+            }
+        }
+    });
+}
+
+const catalogEndpoint = document.querySelector('meta[name="ambulatorio-catalogos"]');
+if (catalogEndpoint) {
+    const catalogSelects = document.querySelectorAll('[data-amb-catalogo]');
+    const adminLinks = document.querySelectorAll('[data-catalogo-crear]');
+    const $ = window.jQuery;
+    let refreshCatalogs = false;
+    let refreshingCatalogs = false;
+
+    if ($?.fn.select2) {
+        for (const select of catalogSelects) {
+            $(select).select2({ width: '100%', placeholder: select.dataset.placeholder, allowClear: true });
+        }
+    }
+
+    for (const link of adminLinks) {
+        link.addEventListener('click', () => { refreshCatalogs = true; });
+    }
+
+    async function reloadCatalogs() {
+        if (!refreshCatalogs || refreshingCatalogs || document.hidden) {
+            return;
+        }
+        refreshingCatalogs = true;
+        try {
+            const response = await fetch(catalogEndpoint.content, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+            if (!response.ok) {
+                return;
+            }
+            const catalogs = await response.json();
+            for (const select of catalogSelects) {
+                const previous = select.value;
+                const key = select.dataset.ambCatalogo;
+                select.replaceChildren(new Option(select.dataset.placeholder, ''));
+                const groups = new Map();
+                for (const item of catalogs[key] ?? []) {
+                    let parent = select;
+                    if (key === 'consultorio') {
+                        const label = Number(item.es_quirofano) ? 'Quirófanos' : 'Consultorios';
+                        if (!groups.has(label)) {
+                            const group = document.createElement('optgroup');
+                            group.label = label;
+                            groups.set(label, group);
+                            select.append(group);
+                        }
+                        parent = groups.get(label);
+                    }
+                    parent.append(new Option(item.nombre, item.nombre));
+                }
+                select.value = Array.from(select.options).some((option) => option.value === previous) ? previous : '';
+                if ($?.fn.select2) {
+                    $(select).trigger('change.select2');
+                }
+            }
+            for (const link of adminLinks) {
+                const kind = link.dataset.catalogoCrear;
+                const spaces = catalogs.consultorio ?? [];
+                link.hidden = kind === 'quirofano' ? spaces.some((item) => Number(item.es_quirofano))
+                    : kind === 'consultorio' ? spaces.some((item) => !Number(item.es_quirofano)) : Boolean(catalogs[kind]?.length);
+            }
+            refreshCatalogs = false;
+        } catch {
+            // Se conservan las opciones cargadas si la actualización falla.
+        } finally {
+            refreshingCatalogs = false;
+        }
+    }
+
+    document.addEventListener('visibilitychange', reloadCatalogs);
+    window.addEventListener('focus', reloadCatalogs);
 }
 
 for (const picker of document.querySelectorAll('[data-catalogo]')) {

@@ -6,6 +6,7 @@
     <meta name="referrer" content="no-referrer">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>@yield('title') · Aitrol</title>
+    @yield('ambulatorio-catalogos')
     <link rel="stylesheet" href="{{ asset('ambulatorio.css') }}?v={{ filemtime(public_path('ambulatorio.css')) }}">
     <script defer nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('ambulatorio.js') }}?v={{ filemtime(public_path('ambulatorio.js')) }}"></script>
 </head>

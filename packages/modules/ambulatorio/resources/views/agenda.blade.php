@@ -1,5 +1,12 @@
 @extends('ambulatorio::layout')
 @section('title', 'Agenda ambulatoria')
+@section('ambulatorio-catalogos')
+    <meta name="ambulatorio-catalogos" content="{{ route('ambulatorio.catalogos.opciones') }}">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/select2@4.0.13/dist/css/select2.min.css">
+    <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="https://code.jquery.com/jquery-3.7.1.min.js"
+        integrity="sha256-/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=" crossorigin="anonymous" defer></script>
+    <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="https://cdn.jsdelivr.net/npm/select2@4.0.13/dist/js/select2.min.js" defer></script>
+@endsection
 @section('content')
     <section class="amb-agenda-cards" aria-label="Agenda ambulatoria">
         <a href="{{ route('ambulatorio.index') }}" class="amb-calendar">
@@ -63,8 +70,8 @@
                     <label>Tipo<select name="tipo"><option value="">Todos</option>@foreach($tipos as $id => $nombre)<option value="{{ $id }}" @selected(($filtros['tipo'] ?? '') === $id)>{{ $nombre }}</option>@endforeach</select></label>
                     <label>Estado<select name="estado"><option value="">Todos</option>@foreach($estados as $id => $nombre)<option value="{{ $id }}" @selected(($filtros['estado'] ?? '') === $id)>{{ $nombre }}</option>@endforeach</select></label>
                     <label>Profesional<select name="id_profesional"><option value="">Todos</option>@foreach($profesionales as $persona)<option value="{{ $persona->id }}" @selected(($filtros['id_profesional'] ?? null) == $persona->id)>{{ $persona->name }}</option>@endforeach</select></label>
-                    <label>Especialidad<input name="especialidad" maxlength="100" value="{{ $filtros['especialidad'] ?? '' }}"></label>
-                    <label>Seguro o convenio<input name="seguro" maxlength="100" value="{{ $filtros['seguro'] ?? '' }}"></label>
+                    @include('ambulatorio::catalogo-select', ['campo' => 'especialidad', 'etiqueta' => 'Especialidad', 'seleccion' => $filtros['especialidad'] ?? null, 'vacio' => 'Todas'])
+                    @include('ambulatorio::catalogo-select', ['campo' => 'seguro', 'etiqueta' => 'Seguro o convenio', 'seleccion' => $filtros['seguro'] ?? null, 'vacio' => 'Todos'])
                     <label>Identificación<input name="amb_documento" maxlength="30" autocomplete="off" value="{{ $filtros['amb_documento'] ?? '' }}"></label>
                     <label>Nombres<input name="amb_nombre" maxlength="80" autocomplete="off" value="{{ $filtros['amb_nombre'] ?? '' }}"></label>
                     <label>Apellidos<input name="amb_apellido" maxlength="80" autocomplete="off" value="{{ $filtros['amb_apellido'] ?? '' }}"></label>
@@ -125,7 +132,7 @@
                                                                     </select></label>
                                                                     <label>Fecha y hora<input name="inicio" type="datetime-local" required value="{{ str_replace(' ', 'T', substr($turno->inicio, 0, 16)) }}"></label>
                                                                     <label>Duración (min)<input name="duracion" type="number" min="5" max="480" required value="{{ (int) \Illuminate\Support\Carbon::parse($turno->inicio)->diffInMinutes(\Illuminate\Support\Carbon::parse($turno->fin)) }}"></label>
-                                                                    <label>Consultorio<input name="consultorio" maxlength="80" value="{{ $turno->consultorio }}"></label>
+                                                                    @include('ambulatorio::catalogo-select', ['campo' => 'consultorio', 'etiqueta' => 'Consultorio o quirófano', 'seleccion' => $turno->consultorio])
                                                                     <button class="amb-btn amb-small">Confirmar cambio</button>
                                                                 </form>
                                                             </details>

@@ -81,7 +81,9 @@ final class ConsultasAmbulatorias
     public function ficha(int $turno): ?stdClass
     {
         return $this->agenda()->where('t.id', $turno)
-            ->addSelect('p.email', 'p.telefono', 'p.celular', 'p.direccion')->first();
+            ->leftJoin('ciudades as ciudad', 'ciudad.id', '=', 'p.id_ciudad')
+            ->addSelect('p.email', 'p.telefono', 'p.celular', 'p.direccion', 'ciudad.nombre as ciudad',
+                'p.urbanizacion', 'p.etapa', 'p.manzana', 'p.villa', 'p.referencia')->first();
     }
 
     public function resumenHistoria(int $paciente): Collection
@@ -167,7 +169,9 @@ final class ConsultasAmbulatorias
 
     public function persona(int $tipo, string $documento): ?Persona
     {
-        return Persona::query()->where('id_tipo_identificacion', $tipo)->where('identificacion', $documento)->first();
+        return Persona::query()->leftJoin('ciudades as ciudad', 'ciudad.id', '=', 'personas.id_ciudad')
+            ->where('personas.id_tipo_identificacion', $tipo)->where('personas.identificacion', $documento)
+            ->first(['personas.*', 'ciudad.nombre as ciudad']);
     }
 
     public function responsable(User $usuario, stdClass $turno): bool

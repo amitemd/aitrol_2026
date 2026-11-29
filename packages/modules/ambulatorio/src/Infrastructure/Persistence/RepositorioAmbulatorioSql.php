@@ -33,15 +33,29 @@ final class RepositorioAmbulatorioSql implements RepositorioAmbulatorio
     public function paciente(int $empresa, array $datos): ?int
     {
         $documento = ['id_tipo_identificacion' => $datos['tipo_documento'], 'identificacion' => $datos['amb_documento']];
-        $persona = Persona::query()->where($documento)->first();
+        $editar = (bool) ($datos['editar_persona'] ?? false);
+        $campos = [
+            'amb_nombre' => 'nombre', 'amb_apellido' => 'apellido', 'amb_nacimiento' => 'fecha_nacimiento',
+            'amb_telefono' => 'telefono', 'amb_celular' => 'celular', 'amb_email' => 'email',
+            'amb_direccion' => 'direccion', 'amb_urbanizacion' => 'urbanizacion', 'amb_etapa' => 'etapa',
+            'amb_manzana' => 'manzana', 'amb_villa' => 'villa', 'amb_referencia' => 'referencia',
+        ];
+        $filiacion = [];
+        foreach (array_intersect_key($datos, $campos) as $campo => $valor) {
+            $filiacion[$campos[$campo]] = $valor;
+        }
+
+        $persona = Persona::query()->where($documento)->when($editar, fn ($consulta) => $consulta->lockForUpdate())->first();
         if ($persona === null) {
-            if (empty($datos['amb_nombre'])) {
+            if (blank($filiacion['nombre'] ?? null)) {
                 return null;
             }
-            $persona = Persona::buscarOCrearConBloqueo($documento, [
-                'nombre' => $datos['amb_nombre'], 'apellido' => $datos['amb_apellido'] ?? null,
-                'fecha_nacimiento' => $datos['amb_nacimiento'] ?? null,
-            ]);
+            $persona = Persona::buscarOCrearConBloqueo($documento, $filiacion);
+        } elseif ($editar) {
+            $persona->fill($filiacion);
+            if ($persona->isDirty()) {
+                $persona->save();
+            }
         }
 
         $vinculo = ['id_empresa' => $empresa, 'id_persona' => $persona->id];

@@ -50,6 +50,8 @@ return Application::configure(basePath: dirname(__DIR__))
         });
         $exceptions->dontFlash([
             'amb_documento', 'amb_nombre', 'amb_apellido', 'amb_nacimiento', 'amb_motivo', 'amb_examen',
+            'amb_telefono', 'amb_celular', 'amb_email', 'amb_direccion', 'amb_urbanizacion', 'amb_etapa',
+            'amb_manzana', 'amb_villa', 'amb_referencia',
             'amb_diagnostico', 'amb_plan', 'amb_titulo', 'amb_detalle', 'amb_cie10', 'amb_signos',
         ]);
         $exceptions->dontFlash(['clave_firma', 'token']);

@@ -13,6 +13,7 @@ foreach ((require __DIR__.'/activos-fijos.php')['secciones'] as $seccion => [$ti
 
 return [
     'destinos' => [
+        'configuracion.catalogos-ambulatorio.index' => 'Catálogos de Ambulatorio',
         'auditoria.logs.index' => 'Bitácora',
         ...array_combine(
             array_map(fn ($s) => 'tributario.'.$s.'.index', array_keys((require __DIR__.'/tributario.php')['secciones'])),

@@ -192,6 +192,56 @@ details[open] > summary .amb-plus::before { content: "−"; }
 .amb-timeline small { display: block; color: var(--amb-muted); }
 .amb-filters, .amb-new .amb-form { grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: end; }
 .amb-new .amb-form > button { justify-self: start; }
+#nuevo-turno {
+    border-color: #c4dce8;
+    background: radial-gradient(ellipse at top right, #eaf9fa, transparent 58%), #fff;
+}
+#nuevo-turno > .amb-panel-head {
+    background: linear-gradient(104deg, #eaf4fb, #f8fdff 48%, #e6f7f6);
+    border-radius: 10px 10px 0 0;
+    box-shadow: inset 3px 0 #0d8295;
+}
+#nuevo-turno:not([open]) > .amb-panel-head { border-radius: 10px; }
+#nuevo-turno .amb-form :is(input, select):focus-visible { outline: 2px solid #167b94; outline-offset: 1px; }
+.amb-turno-identificacion { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 6px; }
+.amb-turno-identificacion button { min-height: 38px; }
+.amb-turno-direccion { grid-column: span 2; }
+.amb-catalog-field { min-width: 0; position: relative; }
+.amb-catalog-field .select2-container .select2-selection--single { height: 38px; border: 1px solid #c7d7e1; border-radius: 7px; }
+.amb-catalog-field .select2-container .select2-selection__rendered { color: var(--amb-ink); line-height: 36px; padding-left: 9px; }
+.amb-catalog-field .select2-container .select2-selection__arrow { height: 36px; }
+.amb-catalog-field .select2-container--focus .select2-selection { outline: 2px solid #167b94; outline-offset: 1px; }
+.amb-catalog-links { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: .81rem; }
+.amb-turno-estado { grid-column: 1 / -1; }
+.amb-turno-estado:empty { display: none; }
+.amb-turno-opciones { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.amb-new .amb-form .amb-editar-persona {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border: 1px solid #a9cfdc;
+    border-radius: 7px;
+    background: #eef8fb;
+    color: #07596e;
+    cursor: pointer;
+}
+.amb-new .amb-form .amb-editar-persona input {
+    width: 15px;
+    height: 15px;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    accent-color: #087a8c;
+    cursor: pointer;
+}
+.amb-editar-persona:has(input:checked) { box-shadow: 0 0 0 2px #178b9b24; }
+.amb-editar-persona-ayuda { color: var(--amb-muted); font-size: .82rem; }
+.amb-turno-filiacion { flex: 1 1 12rem; padding: 6px 10px; border: 1px solid var(--amb-line); border-radius: 7px; }
+.amb-turno-filiacion[open] { flex-basis: 100%; }
+.amb-turno-filiacion summary { color: var(--amb-accent); font-weight: 650; }
+.amb-turno-filiacion-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 8px; padding-top: 8px; }
+.amb-new .amb-form [data-persona]:disabled { opacity: 1; color: var(--amb-ink); background: #f1f7fa; }
 .amb-filter-panel { border-color: #bfdde9; background: #edf7fa; }
 .amb-filter-panel .amb-panel-head, .amb-patient-details .amb-panel-head { background: #edf7fa; border-radius: 10px 10px 0 0; }
 .amb-patient-details .amb-patient-strip { border: 0; box-shadow: none; }
@@ -206,6 +256,7 @@ details[open] > summary .amb-plus::before { content: "−"; }
     .amb-ficha-grid { grid-template-columns: minmax(0, 1.2fr) minmax(310px, 1fr); }
     .amb-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .amb-filters, .amb-new .amb-form { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .amb-turno-direccion { grid-column: auto; }
 }
 @media (max-width: 740px) {
     .amb-ficha-grid { grid-template-columns: minmax(0, 1fr); }

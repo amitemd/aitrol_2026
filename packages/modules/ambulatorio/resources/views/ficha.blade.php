@@ -52,9 +52,15 @@
                 <details class="amb-filiacion">
                     <summary>Ver detalles de filiación</summary>
                     <dl class="amb-record-body">
-                        <dt>Teléfono</dt><dd>{{ $cita->celular ?: ($cita->telefono ?: 'Sin registrar') }}</dd>
+                        <dt>Teléfono</dt><dd>{{ $cita->telefono ?: 'Sin registrar' }}</dd>
+                        <dt>Celular</dt><dd>{{ $cita->celular ?: 'Sin registrar' }}</dd>
                         <dt>Correo electrónico</dt><dd>{{ $cita->email ?: 'Sin registrar' }}</dd>
                         <dt>Dirección</dt><dd>{{ $cita->direccion ?: 'Sin registrar' }}</dd>
+                        @foreach(['ciudad' => 'Ciudad', 'urbanizacion' => 'Urbanización', 'etapa' => 'Etapa', 'manzana' => 'Manzana', 'villa' => 'Villa', 'referencia' => 'Referencia'] as $campo => $etiqueta)
+                            @if(filled($cita->{$campo}))
+                                <dt>{{ $etiqueta }}</dt><dd>{{ $cita->{$campo} }}</dd>
+                            @endif
+                        @endforeach
                     </dl>
                 </details>
             </section>
