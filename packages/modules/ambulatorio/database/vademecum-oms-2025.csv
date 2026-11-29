@@ -1,0 +1,1013 @@
+referencia,generico,composicion,presentacion,concentracion,forma,via
+2-001,Isoflurane,Isoflurane,Respiratory > Inhalation > liquid:,,liquid,Respiratory
+3-001,Nitrous oxide,Nitrous oxide,Respiratory > Inhalation:,,Inhalation,Respiratory
+4-001,Oxygen,Oxygen,Respiratory > Inhalation: (medical gas),,Inhalation,Respiratory
+4-002,Oxygen,Oxygen,Respiratory > Inhalation:,,Inhalation,Respiratory
+5-001,Ketamine,Ketamine,Parenteral > General injections > unspecified: 10 mg per mL in vial (as hydrochloride); 50 mg per mL in vial (as hydrochloride),,,Parenteral
+6-001,Propofol,Propofol,Parenteral > General injections > IV: 10 mg per mL; 20 mg per mL,,,Parenteral / IV
+7-001,Bupivacaine,Bupivacaine,Parenteral > Locoregional injections > Spinal anaesthesia: 0.5% in 4 mL ampoule (hydrochloride) + 8% glucose solution,0.5% in 4 mL ampoule (hydrochloride) + 8% glucose solution,Spinal anaesthesia,Parenteral
+7-002,Bupivacaine,Bupivacaine,Parenteral > General injections > unspecified: 0.25% (hydrochloride); 0.5% (hydrochloride),,,Parenteral
+8-001,Lidocaine,Lidocaine,Parenteral > General injections > IV: 20 mg per mL in 5 mL ampoule (hydrochloride),20 mg per mL in 5 mL ampoule (hydrochloride),,Parenteral / IV
+8-002,Lidocaine,Lidocaine,Parenteral > Locoregional injections > Spinal anaesthesia: 5% in 2 mL ampoule (hydrochloride) + 7.5% glucose solution,5% in 2 mL ampoule (hydrochloride) + 7.5% glucose solution,Spinal anaesthesia,Parenteral
+8-003,Lidocaine,Lidocaine,Parenteral > Locoregional injections > Other: 1% (hydrochloride); 2% (hydrochloride); 0.5% (hydrochloride),,,Parenteral
+8-004,Lidocaine,Lidocaine,Local > Topical > unspecified: 2 to 4% (hydrochloride),2 to 4% (hydrochloride),,Local
+9-001,Ephedrine,Ephedrine,Parenteral > Locoregional injections > Spinal anaesthesia: 30 mg per mL in 1 mL ampoule (ephedrine hydrochloride),30 mg per mL in 1 mL ampoule (ephedrine hydrochloride),Spinal anaesthesia,Parenteral
+10-001,Atropine,Atropine,Local > Ophthalmological > Solution (eye drops): 0.1% (sulfate); 0.5% (sulfate); 1% (sulfate),,Solution (eye drops),Local
+10-002,Atropine,Atropine,Parenteral > General injections > unspecified: 1 mg in 1 mL ampoule or vial (sulfate); 400 µg per mL in 1 mL ampoule or vial (sulfate),,,Parenteral
+10-003,Atropine,Atropine,Parenteral > General injections > unspecified: 1 mg in 1 mL ampoule or vial (sulfate),1 mg in 1 mL ampoule or vial (sulfate),,Parenteral
+11-001,Midazolam,Midazolam,Parenteral > General injections > unspecified: 1 mg per mL in 5 mL vial (for buccal administration); 5 mg per mL in 1 mL vial (for buccal administration); 5 mg per mL in 3 mL vial (for buccal administration),,,Parenteral
+11-002,Midazolam,Midazolam,Local > Buccal > Solution: 5 mg per mL in 0.5 mL pre-filled syringe (for oromucosal administration); 5 mg per mL in 1 mL pre-filled syringe (for oromucosal administration); 5 mg per mL in 1.5 mL pre-filled syringe (for oromucosal administration); 5 mg per mL in 2 mL pre-filled syringe (for oromucosal administration); 10 mg per mL in 0.25 mL pre-filled syringe (for oromucosal administration); 10 mg per mL in 0.5 mL pre-filled syringe (for oromucosal administration); 10 mg per mL in 0.75 mL pre-filled syringe; 10 mg per mL in 1 mL pre-filled syringe (for oromucosal administration),,Solution,Local
+11-003,Midazolam,Midazolam,Parenteral > General injections > IV: 1 mg per mL in 5 vial; 5 mg per mL in 1 mL vial; 5 mg per mL in 3 mL vial,,,Parenteral / IV
+11-004,Midazolam,Midazolam,Oral > Liquid: 2 mg per mL,2 mg per mL,Liquid,Oral
+11-005,Midazolam,Midazolam,Oral > Solid > dosage form: 15 mg; 7.5 mg,,,Oral
+11-006,Midazolam,Midazolam,Parenteral > General injections > unspecified: 1 mg per mL in 5 mL vial; 5 mg per mL in 1 mL vial; 5 mg per mL in 3 mL vial,,,Parenteral
+11-007,Midazolam,Midazolam,Local > Buccal > Solution: ; 5 mg per mL in 0.5 mL pre-filled syringe (for oromucosal administration); 5 mg per mL in 1 mL pre-filled syringe (for oromucosal administration); 5 mg per mL in 1.5 mL pre-filled syringe (for oromucosal administration); 5 mg per mL in 2 mL pre-filled syringe (for oromucosal administration); 10 mg per mL in 0.25 mL pre-filled syringe (for oromucosal administration); 10 mg per mL in 0.5 mL pre-filled syringe (for oromucosal administration); 10 mg per mL in 0.75 mL pre-filled syringe (for oromucosal administration); 10 mg per mL in 1 mL pre-filled syringe (for oromucosal administration),,Solution,Local
+11-008,Midazolam,Midazolam,Oral > Solid > dosage form: 7.5 mg; 15 mg,,,Oral
+12-001,Morphine,Morphine,Oral > Liquid: 5 mg per 5 mL (morphine hydrochloride or morphine sulfate); 10 mg per 5 mL (morphine hydrochloride or morphine sulfate),,Liquid,Oral
+12-002,Morphine,Morphine,Parenteral > General injections > unspecified: 1 mg per mL in 1 mL ampoule (morphine hydrochloride or morphine sulfate); 2 mg per mL in 1 mL ampoule (morphine hydrochloride or morphine sulfate); 10 mg per mL in 1 mL ampoule (morphine hydrochloride or morphine sulfate),,,Parenteral
+12-003,Morphine,Morphine,Oral > Solid > tablet: 10 mg immediate release (morphine sulfate),10 mg immediate release (morphine sulfate),tablet,Oral
+12-004,Morphine,Morphine,Oral > Solid > dosage form: 30 mg slow-release (morphine hydrochloride or morphine sulfate); 200 mg slow-release (morphine hydrochloride or morphine sulfate); 100 mg slow-release (morphine hydrochloride or morphine sulfate); 60 mg slow-release (morphine hydrochloride or morphine sulfate); 10 mg slow-release (morphine hydrochloride or morphine sulfate); 5 mg slow-release (morphine hydrochloride or morphine sulfate),,,Oral
+12-005,Morphine,Morphine,Oral > Solid > granules: 20 mg (morphine sulfate); 30 mg (morphine sulfate); 60 mg (morphine sulfate); 100 mg (morphine sulfate); 200 mg (morphine sulfate),,granules,Oral
+12-006,Morphine,Morphine,Parenteral > General injections > IV: 1 mg in 1 mL ampoule (morphine hydrochloride or morphine sulfate); 2 mg per mL in 1 mL ampoule (morphine hydrochloride or morphine sulfate); 10 mg per mL in 1 mL ampoule (morphine hydrochloride or morphine sulfate),,,Parenteral / IV
+13-001,Acetylsalicylic acid,Acetylsalicylic acid,Oral > Solid: 300 to 500 mg,300 to 500 mg,Solid,Oral
+13-002,Acetylsalicylic acid,Acetylsalicylic acid,Oral > Solid: 100 mg,100 mg,Solid,Oral
+13-003,Acetylsalicylic acid,Acetylsalicylic acid,Oral > Solid: 100 to 500 mg,100 to 500 mg,Solid,Oral
+13-004,Acetylsalicylic acid,Acetylsalicylic acid,Local > Rectal > Suppository: 50 to 150 mg,50 to 150 mg,Suppository,Local
+13-005,Acetylsalicylic acid,Acetylsalicylic acid,Local > Rectal > Suppository: 150 mg; 300 mg,,Suppository,Local
+13-006,Acetylsalicylic acid,Acetylsalicylic acid,Oral > Solid > dispersible tablet: 75 mg; 300 mg; 500 mg,,dispersible tablet,Oral
+13-007,Acetylsalicylic acid,Acetylsalicylic acid,Oral > Solid > tablet: 75 to 500 mg,75 to 500 mg,tablet,Oral
+14-001,Ibuprofen,Ibuprofen,Parenteral > General injections > IV: 5 mg per mL,5 mg per mL,,Parenteral / IV
+14-002,Ibuprofen,Ibuprofen,Oral > Liquid: 200 mg per 5 mL; 100 mg per 5 mL,,Liquid,Oral
+14-003,Ibuprofen,Ibuprofen,Oral > Solid > tablet: 200 mg; 400 mg; 600 mg,,tablet,Oral
+14-004,Ibuprofen,Ibuprofen,Oral > Liquid: 100 mg per 5 mL; 200 mg per 5 mL,,Liquid,Oral
+14-005,Ibuprofen,Ibuprofen,Oral > Solid > tablet: 200 mg; 400 mg,,tablet,Oral
+15-001,Paracetamol (acetaminophen),Paracetamol (acetaminophen),Oral > Liquid: 125 mg per 5 mL; 120 mg per 5 mL; 250 mg per 5 mL,,Liquid,Oral
+15-002,Paracetamol (acetaminophen),Paracetamol (acetaminophen),Local > Rectal > Suppository: 100 mg; 250 mg,,Suppository,Local
+15-003,Paracetamol (acetaminophen),Paracetamol (acetaminophen),Oral > Solid > dispersible tablet: 100 mg; 250 mg,,dispersible tablet,Oral
+15-004,Paracetamol (acetaminophen),Paracetamol (acetaminophen),Oral > Solid > tablet: 250 mg; 325 mg; 500 mg,,tablet,Oral
+15-005,Paracetamol (acetaminophen),Paracetamol (acetaminophen),Local > Rectal > Suppository: 250 mg,250 mg,Suppository,Local
+16-001,Codeine,Codeine,Oral > Solid: 30 mg tablet (codeine phosphate),30 mg tablet (codeine phosphate),Solid,Oral
+17-001,Fentanyl,Fentanyl,Local > Topical > Transdermal patch: 12 µg/hour; 25 µg/hour; 50 µg/hour; 75 µg/hour; 100 µg/hour,,Transdermal patch,Local
+18-001,Methadone,Methadone,Oral > Liquid: 5 mg per 5 mL (methadone hydrochloride); 10 mg per 5 mL (methadone hydrochloride); 5 mg per mL concentrate for oral liquid (methadone hydrochloride); 10 mg per mL concentrate for oral liquid (methadone hydrochloride),,Liquid,Oral
+18-002,Methadone,Methadone,Oral > Liquid: 5 mg per 5 mL (methadone hydrochloride); 25 mg per 5 mL (methadone hydrochloride); 50 mg per 5 mL concentrate for oral liquid (methadone hydrochloride); 10 mg per mL concentrate for oral liquid (methadone hydrochloride),,Liquid,Oral
+18-003,Methadone,Methadone,Oral > Solid > tablet: 5 mg (methadone hydrochloride); 10 mg (methadone hydrochloride),,tablet,Oral
+19-001,Amitriptyline,Amitriptyline,Oral > Solid: 25 mg; 75 mg,,Solid,Oral
+19-002,Amitriptyline,Amitriptyline,Oral > Liquid: 25 mg per 5 mL,25 mg per 5 mL,Liquid,Oral
+19-003,Amitriptyline,Amitriptyline,Oral > Solid > tablet: 25 mg; 10 mg; 75 mg,,tablet,Oral
+20-001,Cyclizine,Cyclizine,Parenteral > General injections > unspecified: 50 mg per mL (lactate),50 mg per mL (lactate),,Parenteral
+20-002,Cyclizine,Cyclizine,Oral > Solid > tablet: 50 mg (hydrochloride),50 mg (hydrochloride),tablet,Oral
+21-001,Dexamethasone,Dexamethasone,Parenteral > General injections > unspecified: 4 mg per mL (dexamethasone phosphate (as sodium)),4 mg per mL (dexamethasone phosphate (as sodium)),,Parenteral
+21-002,Dexamethasone,Dexamethasone,Oral > Liquid: 2 mg per 5 mL,2 mg per 5 mL,Liquid,Oral
+21-003,Dexamethasone,Dexamethasone,Oral > Solid: 2 mg; 4 mg,,Solid,Oral
+21-004,Dexamethasone,Dexamethasone,Parenteral > General injections > unspecified: 4 mg per mL in 1 mL ampoule (as disodium phosophate salt),4 mg per mL in 1 mL ampoule (as disodium phosophate salt),,Parenteral
+21-005,Dexamethasone,Dexamethasone,Oral > Liquid: 2 mg per 5 mL (as sodium phosphate),2 mg per 5 mL (as sodium phosphate),Liquid,Oral
+21-006,Dexamethasone,Dexamethasone,"Parenteral > General injections > unspecified: 4 mg per mL in 1 mL ampoule dexamethasone phosphate (as sodium phosphate, equivalent to 3.3 mg/mL dexamethasone base)","4 mg per mL in 1 mL ampoule dexamethasone phosphate (as sodium phosphate, equivalent to 3.3 mg/mL dexamethasone base)",,Parenteral
+21-007,Dexamethasone,Dexamethasone,Oral > Solid > tablet: 2 mg (as dexamethasone base); 4 mg (as dexamethasone base),,tablet,Oral
+21-008,Dexamethasone,Dexamethasone,"Parenteral > General injections > unspecified: 4 mg per mL in 1 mL ampoule dexamethasone phosphate (as sodium phosphate, equivalent to 3.3 mg/mL dexamethasone base","4 mg per mL in 1 mL ampoule dexamethasone phosphate (as sodium phosphate, equivalent to 3.3 mg/mL dexamethasone base",,Parenteral
+21-009,Dexamethasone,Dexamethasone,Oral > Solid > tablet: 4 mg (as dexamethasone base),4 mg (as dexamethasone base),tablet,Oral
+21-010,Dexamethasone,Dexamethasone,Oral > Liquid: 0.5 mg per 5 mL (as sodium phosphate); 2 mg per 5 mL (as sodium phosphate),,Liquid,Oral
+21-011,Dexamethasone,Dexamethasone,Oral > Solid > tablet: 0.5 mg (as dexamethasone base); 0.75 mg (as dexamethasone base); 1.5 mg (as dexamethasone base); 2 mg (as dexamethasone base); 4 mg (as dexamethasone base),,tablet,Oral
+21-012,Dexamethasone,Dexamethasone,Oral > Liquid: 2 mg per 5 mL (as sodium phosphate); 0.5 mg per 5 mL (as sodium phosphate),,Liquid,Oral
+21-013,Dexamethasone,Dexamethasone,Parenteral > General injections > unspecified: 4 mg per mL in 1 mL ampoule (dexamethasone phosphate (as sodium phosphate) equialent to 3.3 mg dexamethasone base),4 mg per mL in 1 mL ampoule (dexamethasone phosphate (as sodium phosphate) equialent to 3.3 mg dexamethasone base),,Parenteral
+21-014,Dexamethasone,Dexamethasone,Oral > Solid > tablet: 2 mg (as dexamethasone base); 4 mg (as dexamethasone base); 0.5 mg (as dexamethasone base); 0.75 mg (as dexamethasone base); 1.5 mg (as dexamethasone base),,tablet,Oral
+21-015,Dexamethasone,Dexamethasone,Oral > Solid > tablet: 0.5 mg (as dexamethasone base); 0.75 mg (as dexamethasone base); 1.5 mg (as dexamethasone base); 4 mg (as dexamethasone base); 2 mg (as dexamethasone base),,tablet,Oral
+22-001,Diazepam,Diazepam,Local > Rectal > Gel: 5 mg per mL in 0.5 mL rectal delivery system; 5 mg per mL in 2 mL rectal delivery system; 5 mg per mL in 4 mL rectal delivery system,,Gel,Local
+22-002,Diazepam,Diazepam,Local > Rectal > Solution: 2 mg per mL in 1.25 mL rectal tube; 2 mg per mL in 2.5 mL rectal tube; 4 mg per mL in 2.5 mL rectal tube,,Solution,Local
+22-003,Diazepam,Diazepam,Oral > Solid: 5 mg (scored); 2 mg (scored),,Solid,Oral
+22-004,Diazepam,Diazepam,Oral > Liquid: 2 mg per 5 mL,2 mg per 5 mL,Liquid,Oral
+22-005,Diazepam,Diazepam,Parenteral > General injections > unspecified: 5 mg per mL,5 mg per mL,,Parenteral
+22-006,Diazepam,Diazepam,Oral > Solid > tablet: 5 mg (scored); 10 mg (scored); 2 mg (scored),,tablet,Oral
+23-001,Docusate sodium,Docusate sodium,Oral > Liquid: 50 mg per 5 mL; 12.5 mg per 5 mL,,Liquid,Oral
+23-002,Docusate sodium,Docusate sodium,Oral > Solid > capsule: 100 mg,100 mg,capsule,Oral
+24-001,Fluoxetine,Fluoxetine,Oral > Solid: 20 mg (as hydrochloride),20 mg (as hydrochloride),Solid,Oral
+25-001,Haloperidol,Haloperidol,Oral > Liquid: 2 mg per mL,2 mg per mL,Liquid,Oral
+25-002,Haloperidol,Haloperidol,Oral > Solid: 0.5 mg; 2 mg; 5 mg,,Solid,Oral
+25-003,Haloperidol,Haloperidol,Parenteral > General injections > unspecified: 5 mg per mL in 1-mL ampoule,5 mg per mL in 1-mL ampoule,,Parenteral
+25-004,Haloperidol,Haloperidol,Parenteral > General injections > IM: 5 mg per mL in ampoule,5 mg per mL in ampoule,,Parenteral / IM
+25-005,Haloperidol,Haloperidol,Oral > Solid: 2 mg; 5 mg,,Solid,Oral
+26-001,Hyoscine butylbromide,Hyoscine butylbromide,Parenteral > General injections > unspecified: 20 mg per mL injection,20 mg per mL injection,,Parenteral
+27-001,Lactulose,Lactulose,Oral > Liquid: 3.3 to 3.4 g per 5 mL oral liquid,3.3 to 3.4 g per 5 mL oral liquid,Liquid,Oral
+28-001,Loperamide,Loperamide,Oral > Solid > dosage form: 2 mg,2 mg,,Oral
+29-001,Metoclopramide,Metoclopramide,Oral > Liquid: 5 mg per 5 mL,5 mg per 5 mL,Liquid,Oral
+29-002,Metoclopramide,Metoclopramide,Oral > Solid: 10 mg (hydrochloride),10 mg (hydrochloride),Solid,Oral
+29-003,Metoclopramide,Metoclopramide,Parenteral > General injections > unspecified: 5 mg per mL in 2 mL ampoule (hydrochloride),5 mg per mL in 2 mL ampoule (hydrochloride),,Parenteral
+29-004,Metoclopramide,Metoclopramide,Oral > Solid: 10 mg (scored) (hydrochloride),10 mg (scored) (hydrochloride),Solid,Oral
+30-001,Ondansetron,Ondansetron,Parenteral > General injections > IV: 2 mg per mL in 2 mL ampoule (as hydrochloride dihydrate); 2 mg per mL in 4 mL ampoule (as hydrochloride dihydrate),,,Parenteral / IV
+30-002,Ondansetron,Ondansetron,Oral > Liquid: 4 mg per 5 mL (as hydrochloride dihydrate),4 mg per 5 mL (as hydrochloride dihydrate),Liquid,Oral
+30-003,Ondansetron,Ondansetron,Oral > Solid: 4 mg (as hydrochloride dihydrate); 8 mg (as hydrochloride dihydrate),,Solid,Oral
+30-004,Ondansetron,Ondansetron,Parenteral > General injections > IV: 2 mg per mL in 2 mL ampoule (as hydrochloride dihydrate); 2 mg per mL in 4 mL ampoule,,,Parenteral / IV
+30-005,Ondansetron,Ondansetron,Oral > Solid > dosage form: 4 mg (as hydrochloride dihydrate); 8 mg (as hydrochloride dihydrate); 24 mg (as hydrochloride dihydrate),,,Oral
+31-001,Senna,Senna,Oral > Liquid: 7.5 mg per 5 mL oral liquid,7.5 mg per 5 mL oral liquid,Liquid,Oral
+31-002,Senna,Senna,Oral > Solid: 7.5 mg (sennosides) (or traditional dosage forms),7.5 mg (sennosides) (or traditional dosage forms),Solid,Oral
+32-001,Epinephrine,Epinephrine,Parenteral > General injections > IV: 100 µg per mL in 10 mL ampoule (as acid tartrate or hydrochloride),100 µg per mL in 10 mL ampoule (as acid tartrate or hydrochloride),,Parenteral / IV
+32-002,Epinephrine,Epinephrine,Local > Ophthalmological > Solution (eye drops): 2% (as hydrochloride),2% (as hydrochloride),Solution (eye drops),Local
+32-003,Epinephrine,Epinephrine,Parenteral > General injections > unspecified: 1 mg per mL in ampoule (as hydrochloride or hydrogen tartrate),1 mg per mL in ampoule (as hydrochloride or hydrogen tartrate),,Parenteral
+32-004,Epinephrine,Epinephrine,Parenteral > General injections > unspecified: 1 mg in 1 mL ampoule (as hydrochloride or hydrogen tartrate),1 mg in 1 mL ampoule (as hydrochloride or hydrogen tartrate),,Parenteral
+33-001,Hydrocortisone,Hydrocortisone,Parenteral > General injections > unspecified: 100 mg in vial (as sodium succinate),100 mg in vial (as sodium succinate),,Parenteral
+33-002,Hydrocortisone,Hydrocortisone,Parenteral > General injections > unspecified: 100 mg in vial powder for injection (as sodium succinate),100 mg in vial powder for injection (as sodium succinate),,Parenteral
+33-003,Hydrocortisone,Hydrocortisone,Local > Rectal > Suppository: 25 mg (acetate),25 mg (acetate),Suppository,Local
+33-004,Hydrocortisone,Hydrocortisone,Local > Rectal > Retention enema: 100 mg per 60 mL,100 mg per 60 mL,Retention enema,Local
+33-005,Hydrocortisone,Hydrocortisone,Local > Topical > Cream: 1% (acetate),1% (acetate),Cream,Local
+33-006,Hydrocortisone,Hydrocortisone,Local > Topical > Ointment: 1% (acetate),1% (acetate),Ointment,Local
+33-007,Hydrocortisone,Hydrocortisone,Oral > Solid > tablet: 5 mg; 10 mg; 20 mg,,tablet,Oral
+33-008,Hydrocortisone,Hydrocortisone,Oral > Solid > granules: 0.5 mg in capsule; 1 mg in capsule; 2 mg in capsule; 5 mg in capsule,,granules,Oral
+34-001,Loratadine,Loratadine,Oral > Liquid: 1 mg per mL,1 mg per mL,Liquid,Oral
+34-002,Loratadine,Loratadine,Oral > Solid > tablet: 10 mg; 5 mg (chewable); 10 mg (chewable),,tablet,Oral
+35-001,Prednisolone,Prednisolone,Local > Rectal > Retention enema:,,Retention enema,Local
+35-002,Prednisolone,Prednisolone,Local > Rectal > Retention enema: 20 mg per 100 mL (as sodium phosphate),20 mg per 100 mL (as sodium phosphate),Retention enema,Local
+35-003,Prednisolone,Prednisolone,Oral > Solid: 5 mg; 25 mg,,Solid,Oral
+35-004,Prednisolone,Prednisolone,Oral > Liquid: 5 mg per mL,5 mg per mL,Liquid,Oral
+35-005,Prednisolone,Prednisolone,Local > Ophthalmological > Solution (eye drops): 0.5% (sodium phosphate),0.5% (sodium phosphate),Solution (eye drops),Local
+35-006,Prednisolone,Prednisolone,Oral > Solid > tablet: 1 mg,1 mg,tablet,Oral
+35-007,Prednisolone,Prednisolone,Oral > Solid > tablet: 5 mg; 25 mg,,tablet,Oral
+35-008,Prednisolone,Prednisolone,Oral > Liquid: 1 mg per mL,1 mg per mL,Liquid,Oral
+35-009,Prednisolone,Prednisolone,Oral > Solid > tablet: 1 mg; 5 mg; 10 mg,,tablet,Oral
+36-001,Acetylcysteine,Acetylcysteine,Parenteral > General injections > IV: 200 mg per mL in 10 mL ampoule,200 mg per mL in 10 mL ampoule,,Parenteral / IV
+37-001,Calcium gluconate,Calcium gluconate,Parenteral > General injections > IV: 100 mg per mL in 10 mL ampoule,100 mg per mL in 10 mL ampoule,,Parenteral / IV
+37-002,Calcium gluconate,Calcium gluconate,Parenteral > General injections > IV: 100 mg per mL in 10 mL ampoule or vial (10%),100 mg per mL in 10 mL ampoule or vial (10%),,Parenteral / IV
+38-001,Methylthioninium chloride,Methylthioninium chloride,Parenteral > General injections > IV: 10 mg per mL in 10 mL ampoule,10 mg per mL in 10 mL ampoule,,Parenteral / IV
+39-001,Naloxone,Naloxone,Parenteral > General injections > unspecified: 400 µg per 1 mL in ampoule (naloxone hydrochloride),400 µg per 1 mL in ampoule (naloxone hydrochloride),,Parenteral
+40-001,Deferoxamine,Deferoxamine,Parenteral > General injections > unspecified: 500 mg in vial powder for injection (mesilate),500 mg in vial powder for injection (mesilate),,Parenteral
+41-001,Dimercaprol,Dimercaprol,Parenteral > General injections > IM: 50 mg per mL in 2 mL ampoule; 100 mg per mL in 3 mL ampoule,,,Parenteral / IM
+42-001,Penicillamine,Penicillamine,Oral > Solid: 250 mg,250 mg,Solid,Oral
+43-001,Potassium ferric hexacyanoferrate (Prussian blue),Potassium ferric hexacyanoferrate (Prussian blue),Oral > Solid: Powder for oral administration,,Solid,Oral
+44-001,Sodium nitrite,Sodium nitrite,Parenteral > General injections > IV: 30 mg per mL in 10 mL ampoule,30 mg per mL in 10 mL ampoule,,Parenteral / IV
+45-001,Sodium thiosulfate,Sodium thiosulfate,Local > Topical > Solution: 15%,15%,Solution,Local
+45-002,Sodium thiosulfate,Sodium thiosulfate,Parenteral > General injections > IV: 250 mg per mL in 50 mL ampoule,250 mg per mL in 50 mL ampoule,,Parenteral / IV
+46-001,Fomepizole,Fomepizole,Parenteral > General injections > IV: 5 mg per mL in 20 mL ampoule or vial (sulfate); 1 g per mL in 1.5 mL ampoule or vial (base),,,Parenteral / IV
+47-001,Sodium calcium edetate,Sodium calcium edetate,Parenteral > General injections > IV: 200 mg per mL in 5 mL ampoule,200 mg per mL in 5 mL ampoule,,Parenteral / IV
+48-001,Succimer,Succimer,Oral > Solid: 100 mg,100 mg,Solid,Oral
+49-001,Carbamazepine,Carbamazepine,Oral > Solid > tablet: 100 mg (scored); 200 mg (scored); 400 mg,,tablet,Oral
+49-002,Carbamazepine,Carbamazepine,Oral > Liquid: 100 mg per 5 mL,100 mg per 5 mL,Liquid,Oral
+49-003,Carbamazepine,Carbamazepine,Oral > Solid > tablet: 100 mg (scored); 200 mg (scored); 100 mg (chewable); 200 mg (chewable); 400 mg (scored),,tablet,Oral
+50-001,Lamotrigine,Lamotrigine,"Oral > Solid: 25 mg tablet; 50 mg tablet; 100 mg tablet; 200 mg tablet; 2 mg tablet (chewable, dispersible); 5 mg tablet (chewable, dispersible); 25 mg tablet (chewable, dispersible); 50 mg tablet (chewable, dispersible); 100 mg tablet (chewable, dispersible); 200 mg tablet (chewable, dispersible)",,Solid,Oral
+51-001,Lorazepam,Lorazepam,Parenteral > General injections > IV: 2 mg per mL in 1 mL ampoule; 4 mg per mL in 1 mL ampoule,,,Parenteral / IV
+52-001,Magnesium sulfate,Magnesium sulfate,Parenteral > General injections > IV: 500 mg per mL in 2 mL ampoule (equivalent to 1 g in 2 mL; 50% weight/volume),,,Parenteral / IV
+52-002,Magnesium sulfate,Magnesium sulfate,Parenteral > General injections > IM: 500 mg per mL in 10 mL ampoule (equivalent to 5 g in 10 mL; 50% weight/volume),,,Parenteral / IM
+53-001,Phenobarbital,Phenobarbital,Parenteral > General injections > IV: 200 mg per mL (phenobarbital sodium); 30 mg per mL (phenobarbital sodium); 60 mg per mL (phenobarbital sodium),,,Parenteral / IV
+53-002,Phenobarbital,Phenobarbital,Oral > Liquid: 15 mg per 5 mL,15 mg per 5 mL,Liquid,Oral
+53-003,Phenobarbital,Phenobarbital,Oral > Solid > tablet: 15 mg; 30 mg; 60 mg; 100 mg,,tablet,Oral
+54-001,Phenytoin,Phenytoin,Oral > Liquid: 30 mg per 5 mL (phenytoin),30 mg per 5 mL (phenytoin),Liquid,Oral
+54-002,Phenytoin,Phenytoin,Parenteral > General injections > unspecified: 50 mg per mL in vial (phenytoin sodium),50 mg per mL in vial (phenytoin sodium),,Parenteral
+54-003,Phenytoin,Phenytoin,Oral > Solid > tablet: 50 mg (phenytoin) (chewable),50 mg (phenytoin) (chewable),tablet,Oral
+54-004,Phenytoin,Phenytoin,Oral > Solid > dosage form: 25 mg (phenytoin sodium); 50 mg (phenytoin sodium); 100 mg (phenytoin sodium),,,Oral
+55-001,Valproic acid (sodium valproate),Valproic acid (sodium valproate),Oral > Liquid: 200 mg per 5 mL,200 mg per 5 mL,Liquid,Oral
+55-002,Valproic acid (sodium valproate),Valproic acid (sodium valproate),Oral > Solid: 200 mg tablet (enteric-coated); 500 mg tablet (enteric-coated); 100 mg tablet (crushable),,Solid,Oral
+55-003,Valproic acid (sodium valproate),Valproic acid (sodium valproate),Parenteral > General injections > IV: 100 mg per mL in 4 mL ampoule; 100 mg per mL in 10 mL ampoule; 100 mg per mL in 3 mL ampoule,,,Parenteral / IV
+55-004,Valproic acid (sodium valproate),Valproic acid (sodium valproate),Oral > Solid: 200 mg tablet (enteric-coated); 500 mg tablet (enteric-coated),,Solid,Oral
+56-001,Ethosuximide,Ethosuximide,Oral > Liquid: 250 mg per 5 mL,250 mg per 5 mL,Liquid,Oral
+56-002,Ethosuximide,Ethosuximide,Oral > Solid: 250 mg,250 mg,Solid,Oral
+57-001,Albendazole,Albendazole,"Oral > Solid > tablet: 400 mg (chewable, scored)","400 mg (chewable, scored)",tablet,Oral
+57-002,Albendazole,Albendazole,"Oral > Solid > tablet: 400 mg (chewable, scored); 200 mg (chewable)",,tablet,Oral
+58-001,Ivermectin,Ivermectin,Oral > Solid > tablet: 3 mg,3 mg,tablet,Oral
+59-001,Levamisole,Levamisole,Oral > Solid > tablet: 50 mg (as hydrochloride); 150 mg (as hydrochloride),,tablet,Oral
+60-001,Mebendazole,Mebendazole,Oral > Solid > tablet: 100 mg (chewable); 500 mg (chewable),,tablet,Oral
+61-001,Niclosamide,Niclosamide,Oral > Solid: 500 mg tablet (chewable),500 mg tablet (chewable),Solid,Oral
+62-001,Praziquantel,Praziquantel,Oral > Solid > tablet: 600 mg (scored); 500 mg; 150 mg,,tablet,Oral
+63-001,Pyrantel,Pyrantel,Oral > Solid > tablet: 250 mg (chewable) (as embonate or pamoate),250 mg (chewable) (as embonate or pamoate),tablet,Oral
+64-001,Diethylcarbamazine,Diethylcarbamazine,Oral > Solid: 50 mg tablet (dihydrogen citrate); 100 mg tablet (dihydrogen citrate),,Solid,Oral
+65-001,Triclabendazole,Triclabendazole,Oral > Solid > tablet: 250 mg (scored),250 mg (scored),tablet,Oral
+66-001,Oxamniquine,Oxamniquine,Oral > Liquid: 250 mg per 5 mL,250 mg per 5 mL,Liquid,Oral
+66-002,Oxamniquine,Oxamniquine,Oral > Solid > capsule: 250 mg,250 mg,capsule,Oral
+68-001,Azathioprine,Azathioprine,Oral > Solid > tablet: 50 mg (scored),50 mg (scored),tablet,Oral
+68-002,Azathioprine,Azathioprine,Parenteral > General injections > IV: 50 mg in vial powder for injection (as sodium salt); 100 mg in vial powder for injection (as sodium salt),,,Parenteral / IV
+68-003,Azathioprine,Azathioprine,Oral > Liquid: 10 mg per mL,10 mg per mL,Liquid,Oral
+68-004,Azathioprine,Azathioprine,Oral > Solid > tablet: 25 mg; 50 mg (scored),,tablet,Oral
+69-001,Ciclosporin,Ciclosporin,Parenteral > General injections > IV: 50 mg per mL in 1 mL ampoule concentrate for injection,50 mg per mL in 1 mL ampoule concentrate for injection,,Parenteral / IV
+69-002,Ciclosporin,Ciclosporin,Oral > Liquid: 100 mg per mL,100 mg per mL,Liquid,Oral
+69-003,Ciclosporin,Ciclosporin,Oral > Solid > capsule: 25 mg,25 mg,capsule,Oral
+70-001,All-trans retinoic acid,All-trans retinoic acid,Oral > Solid: 10 mg capsule,10 mg capsule,Solid,Oral
+71-001,Allopurinol,Allopurinol,Oral > Solid: 100 mg,100 mg,Solid,Oral
+71-002,Allopurinol,Allopurinol,Parenteral > General injections > IV: 500 mg (as sodium) powder for injection,500 mg (as sodium) powder for injection,,Parenteral / IV
+71-003,Allopurinol,Allopurinol,Oral > Solid: 100 mg; 300 mg,,Solid,Oral
+72-001,Asparaginase,Asparaginase,Parenteral > General injections > unspecified: 10000 IU in vial powder for injection,10000 IU in vial powder for injection,,Parenteral
+73-001,Bendamustine,Bendamustine,Parenteral > General injections > unspecified: 45 mg per 0.5 mL; 180 mg per 2 mL,,,Parenteral
+74-001,Bleomycin,Bleomycin,Parenteral > General injections > unspecified: 15000 IU in vial (as sulfate),15000 IU in vial (as sulfate),,Parenteral
+75-001,Calcium folinate (leucovorin calcium),Calcium folinate (leucovorin calcium),Parenteral > General injections > unspecified: 3 mg per mL in 10 mL ampoule; 7.5 mg per mL in 2 mL ampoule; 10 mg per mL in 5 mL ampoule,,,Parenteral
+75-002,Calcium folinate (leucovorin calcium),Calcium folinate (leucovorin calcium),Oral > Solid > tablet: 15 mg; 5 mg; 25 mg,,tablet,Oral
+76-001,Capecitabine,Capecitabine,Oral > Solid > tablet: 150 mg; 500 mg,,tablet,Oral
+77-001,Carboplatin,Carboplatin,Parenteral > General injections > IV: 50 mg per 5 mL; 150 mg per 15 mL; 450 mg per 45 mL; 600 mg per 60 mL,,,Parenteral / IV
+78-001,Chlorambucil,Chlorambucil,Oral > Solid: 2 mg tablet,2 mg tablet,Solid,Oral
+79-001,Cisplatin,Cisplatin,Parenteral > General injections > IV: 10 mg per 10 mL; 20 mg per 20 mL; 50 mg per 50 mL; 100 mg per 100 mL,,,Parenteral / IV
+79-002,Cisplatin,Cisplatin,Parenteral > General injections > IV: 50 mg per 50 mL; 100 mg per 100 mL; 10 mg per 10 mL; 20 mg per 20 mL,,,Parenteral / IV
+80-001,Cyclophosphamide,Cyclophosphamide,Parenteral > General injections > IV: 500 mg in vial powder for injection; 1 g in vial powder for injection; 2 g in vial powder for injection,,,Parenteral / IV
+80-002,Cyclophosphamide,Cyclophosphamide,Oral > Solid > dosage form: 25 mg; 50 mg,,,Oral
+81-001,Cytarabine,Cytarabine,Parenteral > General injections > unspecified: 100 mg in vial powder for injection; 100 mg per mL in vial,,,Parenteral
+82-001,Dacarbazine,Dacarbazine,Parenteral > General injections > IV: 100 mg in vial powder for injection; 200 mg in vial powder for injection,,,Parenteral / IV
+83-001,Dactinomycin,Dactinomycin,Parenteral > General injections > IV: 500 µg in vial powder for injection,500 µg in vial powder for injection,,Parenteral / IV
+84-001,Dasatinib,Dasatinib,Oral > Solid: 20 mg tablet; 50 mg tablet; 70 mg tablet; 80 mg tablet; 100 mg tablet; 140 mg tablet,,Solid,Oral
+85-001,Daunorubicin,Daunorubicin,Parenteral > General injections > IV: 50 mg in vial (as hydrochloride) powder for injection; 20 mg in vial (as hydrochloride) powder for injection; 2 mg per mL in vial (as hydrochloride); 5 mg per mL in vial (as hydrochloride),,,Parenteral / IV
+86-001,Docetaxel,Docetaxel,Parenteral > General injections > IV: 20 mg per mL; 40 mg per mL,,,Parenteral / IV
+87-001,Doxorubicin,Doxorubicin,Parenteral > General injections > IV: 10 mg in vial (hydrochloride) powder for injection; 50 mg in vial (hydrochloride) powder for injection; 2 mg per mL in 5 mL vial (hydrochloride); 2 mg per mL in 25 mL vial (hydrochloride),,,Parenteral / IV
+88-001,Etoposide,Etoposide,Parenteral > General injections > IV: 20 mg per mL in 5 mL ampoule; 100 mg in vial powder for injection (as phosphate),,,Parenteral / IV
+88-002,Etoposide,Etoposide,Oral > Solid: 100 mg capsule; 50 mg capsule,,Solid,Oral
+89-001,Filgrastim,Filgrastim,Parenteral > General injections > SC: 120 µg per 0.2 mL in prefilled syringe; 300 µg per 0.5 mL in prefilled syringe; 480 µg per 0.8 mL in prefilled syringe; 300 µg per mL in 1 mL vial; 480 µg per 1.6 mL in 1.6 mL vial,,,Parenteral / SC
+90-001,Fludarabine,Fludarabine,Parenteral > General injections > IV: 50 mg in vial (fludarabine phosphate) powder for injection,50 mg in vial (fludarabine phosphate) powder for injection,,Parenteral / IV
+90-002,Fludarabine,Fludarabine,Oral > Solid: 10 mg tablet (fludarabine phosphate),10 mg tablet (fludarabine phosphate),Solid,Oral
+91-001,Fluorouracil,Fluorouracil,Local > Topical > Ointment: 5%,5%,Ointment,Local
+91-002,Fluorouracil,Fluorouracil,Parenteral > General injections > IV: 50 mg per mL in vial,50 mg per mL in vial,,Parenteral / IV
+92-001,Gemcitabine,Gemcitabine,Parenteral > General injections > IV: 200 mg in vial powder for injection; 1 g in vial powder for injection,,,Parenteral / IV
+93-001,Hydroxycarbamide (hydroxyurea),Hydroxycarbamide (hydroxyurea),Oral > Solid > dosage form: 200 mg; 300 mg; 400 mg; 500 mg; 1 g; 100 mg,,,Oral
+93-002,Hydroxycarbamide (hydroxyurea),Hydroxycarbamide (hydroxyurea),Oral > Solid > dosage form: 200 mg; 500 mg; 1 g; 100 mg,,,Oral
+94-001,Ifosfamide,Ifosfamide,Parenteral > General injections > IV: 500 mg in vial powder for injection; 1 g in vial powder for injection; 2 g in vial powder for injection,,,Parenteral / IV
+95-001,Imatinib,Imatinib,Oral > Solid: 100 mg; 400 mg,,Solid,Oral
+96-001,Irinotecan,Irinotecan,Parenteral > General injections > IV: 40 mg per 2 mL in 2 mL vial; 100 mg per 5 mL in 5 mL vial; 500 mg per 25 mL in 25 mL vial,,,Parenteral / IV
+97-001,Mercaptopurine,Mercaptopurine,Oral > Liquid: 20 mg per mL,20 mg per mL,Liquid,Oral
+97-002,Mercaptopurine,Mercaptopurine,Oral > Solid: 50 mg tablet,50 mg tablet,Solid,Oral
+98-001,Mesna,Mesna,Parenteral > General injections > IV: 100 mg per mL in 4 mL ampoule; 100 mg per mL in 10 mL ampoule; 100 mg per mL in 2 mL ampoule,,,Parenteral / IV
+98-002,Mesna,Mesna,Oral > Solid > tablet: 400 mg; 600 mg,,tablet,Oral
+98-003,Mesna,Mesna,Oral > Other: 600 mg,600 mg,,Oral
+98-004,Mesna,Mesna,Oral > Solid > tablet: 400 mg,400 mg,tablet,Oral
+99-001,Methotrexate,Methotrexate,Parenteral > General injections > IV: 50 mg in vial (as sodium salt); 50 mg per 2 mL; 1000 mg per 10 mL concentrated injection,,,Parenteral / IV
+99-002,Methotrexate,Methotrexate,Oral > Solid: 2.5 mg (as sodium salt),2.5 mg (as sodium salt),Solid,Oral
+99-003,Methotrexate,Methotrexate,Oral > Solid > tablet: 2.5 mg (as sodium salt); 10 mg (as sodium salt),,tablet,Oral
+99-004,Methotrexate,Methotrexate,Oral > Solid > tablet: 2.5 mg (as sodium salt),2.5 mg (as sodium salt),tablet,Oral
+100-001,Nilotinib,Nilotinib,Oral > Solid > capsule: 150 mg; 200 mg,,capsule,Oral
+101-001,Oxaliplatin,Oxaliplatin,Parenteral > General injections > IV: 50 mg in vial powder for injection; 100 mg in vial powder for injection; 50 mg per 10 mL in 10 mL vial; 100 mg per 20 mL in 20 mL vial; 200 mg per 40 mL in 40 mL vial,,,Parenteral / IV
+102-001,Paclitaxel,Paclitaxel,Parenteral > General injections > IV: 6 mg per mL,6 mg per mL,,Parenteral / IV
+103-001,Procarbazine,Procarbazine,Oral > Solid > capsule: 50 mg (as hydrochloride),50 mg (as hydrochloride),capsule,Oral
+104-001,Rituximab,Rituximab,Parenteral > General injections > IV: 100 mg per 10 mL in 10 mL vial; 500 mg per 50 mL in 50 mL vial,,,Parenteral / IV
+104-002,Rituximab,Rituximab,Parenteral > General injections > IV: 500 mg per 50 mL in 50 mL vial,500 mg per 50 mL in 50 mL vial,,Parenteral / IV
+105-001,Tioguanine,Tioguanine,Oral > Solid: 40 mg,40 mg,Solid,Oral
+106-001,Trastuzumab,Trastuzumab,Parenteral > General injections > IV: 60 mg in vial powder for injection; 150 mg in vial powder for injection; 440 mg in vial powder for injection,,,Parenteral / IV
+107-001,Vinblastine,Vinblastine,Parenteral > General injections > IV: 10 mg in vial (vinblastine sulfate); 10 mg per 10 mL in vial (vinblastine sulfate),,,Parenteral / IV
+108-001,Vincristine,Vincristine,Parenteral > General injections > IV: 1 mg in vial (vincristine sulfate); 5 mg in vial (vincristine sulfate); 1 mg per mL in vial (vincristine sulfate); 2 mg per 2 mL in vial (vincristine sulfate),,,Parenteral / IV
+109-001,Vinorelbine,Vinorelbine,Parenteral > General injections > IV: 10 mg per mL in 1 mL vial; 10 mg per mL in 5 mL vial,,,Parenteral / IV
+109-002,Vinorelbine,Vinorelbine,Oral > Solid > capsule: 20 mg; 30 mg; 80 mg,,capsule,Oral
+110-001,Zoledronic acid,Zoledronic acid,Parenteral > General injections > IV: 4 mg per 5 mL in 5 mL vial; 4 mg per 100 mL in 100 mL bottle,,,Parenteral / IV
+111-001,Anastrozole,Anastrozole,Oral > Solid: 1 mg tablet,1 mg tablet,Solid,Oral
+112-001,Bicalutamide,Bicalutamide,Oral > Solid: 50 mg,50 mg,Solid,Oral
+113-001,Leuprorelin,Leuprorelin,Parenteral > General injections > IM: 7.5 mg in prefilled syringe; 22.5 mg in prefilled syringe,,,Parenteral / IM
+114-001,Methylprednisolone,Methylprednisolone,Parenteral > General injections > IV: 40 mg in vial (as sodium succinate); 125 mg in vial (as sodium succinate),,,Parenteral / IV
+114-002,Methylprednisolone,Methylprednisolone,Parenteral > General injections > IV: 40 mg in vial (as sodium succinate) powder for injection; 125 mg in vial (as sodium succinate) powder for injection,,,Parenteral / IV
+115-001,Tamoxifen,Tamoxifen,Oral > Solid: 10 mg (as citrate); 20 mg (as citrate),,Solid,Oral
+116-001,Biperiden,Biperiden,Parenteral > General injections > IV: 5 mg per mL in 1 mL ampoule (lactate),5 mg per mL in 1 mL ampoule (lactate),,Parenteral / IV
+116-002,Biperiden,Biperiden,Oral > Solid: 2 mg tablet (hydrochloride),2 mg tablet (hydrochloride),Solid,Oral
+118-001,Ferrous salt,Ferrous salt,Oral > Liquid: 25 mg per mL elemental iron; 9 mg per mL elemental iron,,Liquid,Oral
+118-002,Ferrous salt,Ferrous salt,Oral > Solid > tablet: 60 to 65 mg elemental iron,60 to 65 mg elemental iron,tablet,Oral
+120-001,Folic acid,Folic acid,Oral > Solid: 400 µg,400 µg,Solid,Oral
+120-002,Folic acid,Folic acid,Oral > Liquid: 1 mg per mL,1 mg per mL,Liquid,Oral
+120-003,Folic acid,Folic acid,Oral > Solid: 1 mg tablet; 5 mg tablet,,Solid,Oral
+121-001,Hydroxocobalamin,Hydroxocobalamin,Parenteral > General injections > IM: 1 mg per mL in 1 mL ampoule (as acetate); 1 mg per mL in 1 mL ampoule (as hydrochloride); 1 mg per mL in 1 mL ampoule (as sulfate),,,Parenteral / IM
+122-001,Erythropoiesis-stimulating agents,Erythropoiesis-stimulating agents,Parenteral > General injections > unspecified: 1000 IU per 0.5 mL pre-filled syringe; 2000 IU per 0.5 mL pre-filled syringe; 3000 IU per 0.3 mL pre-filled syringe; 4000 IU per 0.4 mL pre-filled syringe; 5000 IU per 0.5 mL pre-filled syringe; 6000 IU per 0.6 mL pre-filled syringe; 8000 IU per 0.8 mL pre-filled syringe; 10000 IU per 1 mL pre-filled syringe; 20000 IU per 0.5 mL pre-filled syringe; 40000 IU per 1 mL pre-filled syringe,,,Parenteral
+123-001,Enoxaparin,Enoxaparin,Parenteral > General injections > SC: 20 mg per 0.2 mL in prefilled syringe; 40 mg per 0.4 mL in prefilled syringe; 60 mg per 0.6 mL in prefilled syringe; 80 mg per 0.8 mL in prefilled syringe; 100 mg per 1 mL in prefilled syringe; 120 mg per 0.8 mL in prefilled syringe; 150 mg per 1 mL in prefilled syringe; 150 mg per 1 mL in ampoule; 20 mg per 0.2 mL in ampoule; 40 mg per 0.4 mL in ampoule; 60 mg per 0.6 mL in ampoule; 80 mg per 0.8 mL in ampoule; 100 mg per 1 mL in ampoule; 120 mg per 0.8 mL in ampoule,,,Parenteral / SC
+124-001,Heparin sodium,Heparin sodium,Parenteral > General injections > IV: 1000 IU per mL in 1 mL ampoule or vial; 20000 IU per mL in 1 mL ampoule or vial; 5000 IU per mL in 1 mL ampoule or vial,,,Parenteral / IV
+125-001,Phytomenadione,Phytomenadione,Parenteral > General injections > IV: 10 mg per mL in ampoule; 1 mg per mL in ampoule; 2 mg per 0.2 mL in ampoule mixed micelle solution; 10 mg per mL in ampoule mixed micelle solution; 1 mg per 0.5 mL in ampoule,,,Parenteral / IV
+125-002,Phytomenadione,Phytomenadione,Oral > Solid > tablet: 5 mg tablet,5 mg tablet,tablet,Oral
+126-001,Protamine sulfate,Protamine sulfate,Parenteral > General injections > IV: 10 mg per mL in 5 mL ampoule or vial,10 mg per mL in 5 mL ampoule or vial,,Parenteral / IV
+127-001,Tranexamic acid,Tranexamic acid,Parenteral > General injections > IV: 100 mg per mL in 10 mL ampoule,100 mg per mL in 10 mL ampoule,,Parenteral / IV
+128-001,Warfarin,Warfarin,Oral > Solid > tablet: 5 mg (scored) (sodium); 1 mg (scored) (sodium); 2 mg (scored) (sodium); 0.5 mg (scored) (sodium); 3 mg (scored) (sodium),,tablet,Oral
+129-001,Desmopressin,Desmopressin,Parenteral > General injections > IV: 4 µg per mL in 1 mL ampoule (acetate),4 µg per mL in 1 mL ampoule (acetate),,Parenteral / IV
+129-002,Desmopressin,Desmopressin,Local > Nasal > Spray: 150 µg per actuation (acetate),150 µg per actuation (acetate),Spray,Local
+130-001,Bisoprolol,Bisoprolol,Oral > Solid: 1.25 mg; 5 mg,,Solid,Oral
+131-001,Glyceryl trinitrate,Glyceryl trinitrate,Oral > Solid: 500 µg sublingual tablet,500 µg sublingual tablet,Solid,Oral
+132-001,Isosorbide dinitrate,Isosorbide dinitrate,Oral > Solid: 5 mg sublingual tablet,5 mg sublingual tablet,Solid,Oral
+133-001,Verapamil,Verapamil,Parenteral > General injections > IV: 2.5 mg per mL in 2 mL ampoule (hydrochloride),2.5 mg per mL in 2 mL ampoule (hydrochloride),,Parenteral / IV
+133-002,Verapamil,Verapamil,Oral > Solid: 40 mg (hydrochloride); 80 mg (hydrochloride),,Solid,Oral
+133-003,Verapamil,Verapamil,Oral > Solid > tablet: 120 mg (hydrochloride) (immediate-release); 40 mg (hydrochloride) (immediate-release); 80 mg (hydrochloride) (immediate-release); 120 mg (hydrochloride) (extended-release); 180 mg (hydrochloride) (extended-release); 240 mg (hydrochloride) (extended-release),,tablet,Oral
+134-001,Digoxin,Digoxin,Parenteral > General injections > IV: 250 µg per mL in 2 mL ampoule,250 µg per mL in 2 mL ampoule,,Parenteral / IV
+134-002,Digoxin,Digoxin,Oral > Liquid: 50 µg per mL,50 µg per mL,Liquid,Oral
+134-003,Digoxin,Digoxin,Oral > Solid: 62.5 µg; 250 µg,,Solid,Oral
+134-004,Digoxin,Digoxin,Parenteral > General injections > IV: 250 µg per mL in 2 mL ampoule; 100 µg per mL in 1 mL ampoule,,,Parenteral / IV
+134-005,Digoxin,Digoxin,Oral > Solid > tablet: 62.5 µg; 250 µg; 125 µg,,tablet,Oral
+135-001,Amiodarone,Amiodarone,Parenteral > General injections > IV: 50 mg per mL in 3 ampoule (hydrochloride),50 mg per mL in 3 ampoule (hydrochloride),,Parenteral / IV
+135-002,Amiodarone,Amiodarone,Oral > Solid: 100 mg (hydrochloride); 200 mg (hydrochloride); 400 mg (hydrochloride),,Solid,Oral
+136-001,Amlodipine,Amlodipine,"Oral > Solid: 5 mg (as maleate, mesylate or besylate)","5 mg (as maleate, mesylate or besylate)",Solid,Oral
+137-001,Enalapril,Enalapril,Oral > Liquid: 1 mg per mL (as hydrogen maleate),1 mg per mL (as hydrogen maleate),Liquid,Oral
+137-002,Enalapril,Enalapril,Oral > Solid > tablet: 2.5 mg (as hydrogen maleate); 5 mg (as hydrogen maleate); 10 mg (as hydrogen maleate),,tablet,Oral
+138-001,Hydralazine,Hydralazine,Parenteral > General injections > IV: 20 mg in ampoule powder for injection (hydrochloride),20 mg in ampoule powder for injection (hydrochloride),,Parenteral / IV
+138-002,Hydralazine,Hydralazine,Oral > Solid: 50 mg (hydrochloride); 25 mg (hydrochloride),,Solid,Oral
+139-001,Hydrochlorothiazide,Hydrochlorothiazide,Oral > Liquid: 50 mg per 5 mL,50 mg per 5 mL,Liquid,Oral
+139-002,Hydrochlorothiazide,Hydrochlorothiazide,Oral > Solid: 25 mg; 12.5 mg,,Solid,Oral
+139-003,Hydrochlorothiazide,Hydrochlorothiazide,Oral > Solid: 25 mg,25 mg,Solid,Oral
+139-004,Hydrochlorothiazide,Hydrochlorothiazide,Oral > Solid > dosage form: 25 mg; 12.5 mg,,,Oral
+140-001,Methyldopa,Methyldopa,Oral > Solid: 250 mg,250 mg,Solid,Oral
+141-001,Losartan,Losartan,Oral > Solid: 25 mg tablet; 50 mg tablet; 100 mg tablet,,Solid,Oral
+142-001,Sodium nitroprusside,Sodium nitroprusside,Parenteral > General injections > IV: 50 mg in ampoule powder for infusion,50 mg in ampoule powder for infusion,,Parenteral / IV
+143-001,Furosemide,Furosemide,Parenteral > General injections > IV: 10 mg per mL in 2 mL ampoule; 10 mg per mL in 5 mL ampoule,,,Parenteral / IV
+143-002,Furosemide,Furosemide,Oral > Liquid: 20 mg per 5 mL; 50 mg per 5 mL,,Liquid,Oral
+143-003,Furosemide,Furosemide,Oral > Solid > tablet: 40 mg; 20 mg,,tablet,Oral
+144-001,Spironolactone,Spironolactone,Oral > Solid > tablet: 25 mg,25 mg,tablet,Oral
+144-002,Spironolactone,Spironolactone,Oral > Liquid: 25 mg per 5 mL,25 mg per 5 mL,Liquid,Oral
+144-003,Spironolactone,Spironolactone,Oral > Solid > tablet: 25 mg; 12.5 mg,,tablet,Oral
+145-001,Dopamine,Dopamine,Parenteral > General injections > IV: 40 mg per mL in 5 mL vial (hydrochloride),40 mg per mL in 5 mL vial (hydrochloride),,Parenteral / IV
+146-001,Clopidogrel,Clopidogrel,Oral > Solid: 75 mg; 300 mg,,Solid,Oral
+147-001,Streptokinase,Streptokinase,Parenteral > General injections > IV: 1.5 million IU in vial powder for injection,1.5 million IU in vial powder for injection,,Parenteral / IV
+148-001,Simvastatin,Simvastatin,Oral > Solid: 5 mg; 10 mg; 20 mg; 40 mg,,Solid,Oral
+149-001,Miconazole,Miconazole,Local > Topical > Cream: 2% (nitrate),2% (nitrate),Cream,Local
+149-002,Miconazole,Miconazole,Local > Topical > Ointment: 2% (nitrate),2% (nitrate),Ointment,Local
+150-001,Selenium sulfide,Selenium sulfide,Local > Topical > Suspension: 2% detergent-based,2% detergent-based,Suspension,Local
+151-001,Terbinafine,Terbinafine,Local > Topical > Cream: 1% terbinafine hydrochloride,1% terbinafine hydrochloride,Cream,Local
+151-002,Terbinafine,Terbinafine,Local > Topical > Ointment: 1% terbinafine hydrochloride,1% terbinafine hydrochloride,Ointment,Local
+152-001,Mupirocin,Mupirocin,Local > Topical > Cream: 2% (as mupirocin calcium),2% (as mupirocin calcium),Cream,Local
+152-002,Mupirocin,Mupirocin,Local > Topical > Ointment: 2%,2%,Ointment,Local
+153-001,Potassium permanganate,Potassium permanganate,Local > Topical > Solution: aqueous solution: 1:10 000,aqueous solution: 1:10 000,Solution,Local
+154-001,Silver sulfadiazine,Silver sulfadiazine,Local > Topical > Cream: 1%,1%,Cream,Local
+155-001,Betamethasone,Betamethasone,Local > Topical > Cream: 0.1% (as valerate),0.1% (as valerate),Cream,Local
+155-002,Betamethasone,Betamethasone,Local > Topical > Ointment: 0.1% (as valerate),0.1% (as valerate),Ointment,Local
+156-001,Calamine,Calamine,Local > Topical > Lotion:,,Lotion,Local
+157-001,Benzoyl peroxide,Benzoyl peroxide,Local > Topical > Cream: 5%,5%,Cream,Local
+157-002,Benzoyl peroxide,Benzoyl peroxide,Local > Topical > Lotion: 5%,5%,Lotion,Local
+158-001,Coal tar,Coal tar,Local > Topical > Solution: 5%,5%,Solution,Local
+159-001,Podophyllum resin,Podophyllum resin,Local > Topical > Solution: 10 to 25%,10 to 25%,Solution,Local
+160-001,Salicylic acid,Salicylic acid,Local > Topical > Solution: 5%,5%,Solution,Local
+161-001,Urea,Urea,Local > Topical > Cream: 10%; 5%,,Cream,Local
+161-002,Urea,Urea,Local > Topical > Ointment: 10%; 5%,,Ointment,Local
+161-003,Urea,Urea,Local > Topical > Cream: 5 per %,5 per %,Cream,Local
+162-001,Benzyl benzoate,Benzyl benzoate,Local > Topical > Lotion: 25%,25%,Lotion,Local
+163-001,Permethrin,Permethrin,Local > Topical > Lotion: 1%,1%,Lotion,Local
+163-002,Permethrin,Permethrin,Local > Topical > Cream: 5%,5%,Cream,Local
+164-001,Fluorescein,Fluorescein,Local > Ophthalmological > Solution (eye drops): 1% (sodium salt),1% (sodium salt),Solution (eye drops),Local
+165-001,Tropicamide,Tropicamide,Local > Ophthalmological > Solution (eye drops): 0.5%,0.5%,Solution (eye drops),Local
+166-001,Amidotrizoate,Amidotrizoate,Parenteral > General injections > unspecified: 140 to 420 mg iodine per mL in 20 mL ampoule (as sodium or meglumine salt),140 to 420 mg iodine per mL in 20 mL ampoule (as sodium or meglumine salt),,Parenteral
+167-001,Barium sulfate,Barium sulfate,Oral > Liquid: Aqueous suspension,,Liquid,Oral
+168-001,Iohexol,Iohexol,Parenteral > General injections > unspecified: 140 to 350 mg iodine per mL in 5 mL ampoule; 140 to 350 mg iodine per mL in 10 mL ampoule; 140 to 350 mg iodine per mL in 20 mL ampoule,,,Parenteral
+169-001,Meglumine iotroxate,Meglumine iotroxate,Parenteral > General injections > IV: 5 to 8 g iodine (as meglumine) in 100 to 250 mL,5 to 8 g iodine (as meglumine) in 100 to 250 mL,,Parenteral / IV
+170-001,Chlorhexidine,Chlorhexidine,Local > Topical > Solution: 7.1% chlorhexidine digluconate (delivering 4% chlorhexidine),7.1% chlorhexidine digluconate (delivering 4% chlorhexidine),Solution,Local
+170-002,Chlorhexidine,Chlorhexidine,Local > Topical > Gel: 7.1% chlorhexidine digluconate (delivering 4% chlorhexidine),7.1% chlorhexidine digluconate (delivering 4% chlorhexidine),Gel,Local
+170-003,Chlorhexidine,Chlorhexidine,Local > Topical > Solution: 5% (digluconate) for dilution,5% (digluconate) for dilution,Solution,Local
+171-001,Ethanol,Ethanol,Local > Topical > Solution: 70% (denatured),70% (denatured),Solution,Local
+172-001,Povidone iodine,Povidone iodine,Local > Topical > Solution: 10% (equivalent to 1% available iodine),10% (equivalent to 1% available iodine),Solution,Local
+173-001,Alcohol based hand rub,Alcohol based hand rub,Local > Topical > Solution: 80% v/v ethanol; 75% v/v isopropyl alcohol,,Solution,Local
+174-001,Chlorine base compound,Chlorine base compound,Local > Topical > Powder: 0.1% available chlorine for solution,0.1% available chlorine for solution,Powder,Local
+174-002,Chlorine base compound,Chlorine base compound,Local > Topical > Liquid: 0.1% available chlorine for solution,0.1% available chlorine for solution,Liquid,Local
+174-003,Chlorine base compound,Chlorine base compound,Local > Topical > Solid: 0.1% available chlorine for solution,0.1% available chlorine for solution,Solid,Local
+175-001,Chloroxylenol,Chloroxylenol,Local > Topical > Solution: 4.8%,4.8%,Solution,Local
+176-001,Amiloride,Amiloride,Oral > Solid: 5 mg (hydrochloride),5 mg (hydrochloride),Solid,Oral
+177-001,Mannitol,Mannitol,Parenteral > General injections > IV: 10% solution; 20% solution,,,Parenteral / IV
+178-001,Omeprazole,Omeprazole,Parenteral > General injections > IV: 40 mg in vial,40 mg in vial,,Parenteral / IV
+178-002,Omeprazole,Omeprazole,Oral > Liquid: 1 mg per mL powder for oral liquid; 4 mg per mL powder for oral liquid,,Liquid,Oral
+178-003,Omeprazole,Omeprazole,Oral > Solid > dosage form: 10 mg; 20 mg; 40 mg,,,Oral
+179-001,Ranitidine,Ranitidine,Oral > Liquid: 75 mg per 5 mL (as hydrochloride),75 mg per 5 mL (as hydrochloride),Liquid,Oral
+179-002,Ranitidine,Ranitidine,Oral > Solid: 150 mg (as hydrochloride),150 mg (as hydrochloride),Solid,Oral
+179-003,Ranitidine,Ranitidine,Parenteral > General injections > unspecified: 25 mg per mL in 2 mL ampoule (as hydrochloride),25 mg per mL in 2 mL ampoule (as hydrochloride),,Parenteral
+180-001,Sulfasalazine,Sulfasalazine,Oral > Solid: 500 mg,500 mg,Solid,Oral
+180-002,Sulfasalazine,Sulfasalazine,Local > Rectal > Suppository: 500 mg,500 mg,Suppository,Local
+180-003,Sulfasalazine,Sulfasalazine,Local > Rectal > Retention enema: 3 g per 100 mL,3 g per 100 mL,Retention enema,Local
+181-001,Zinc sulfate,Zinc sulfate,Oral > Solid > dispersible tablet: 20 mg (scored),20 mg (scored),dispersible tablet,Oral
+182-001,Fludrocortisone,Fludrocortisone,Oral > Liquid: 100 µg per mL,100 µg per mL,Liquid,Oral
+182-002,Fludrocortisone,Fludrocortisone,Oral > Solid > tablet: 100 µg (acetate),100 µg (acetate),tablet,Oral
+183-001,Testosterone,Testosterone,Parenteral > General injections > IM: 200 mg per mL in 1 mL ampoule (enantate),200 mg per mL in 1 mL ampoule (enantate),,Parenteral / IM
+184-001,Ethinylestradiol + levonorgestrel,Ethinylestradiol + levonorgestrel,Oral > Solid: 30 µg + 150 µg,30 µg + 150 µg,Solid,Oral
+185-001,Ethinylestradiol + norethisterone,Ethinylestradiol + norethisterone,Oral > Solid: 35 µg + 1 mg,35 µg + 1 mg,Solid,Oral
+186-001,Levonorgestrel,Levonorgestrel,Oral > Solid: 750 µg [2]; 1.5 mg [1],,Solid,Oral
+186-002,Levonorgestrel,Levonorgestrel,Oral > Solid: 30 µg,30 µg,Solid,Oral
+186-003,Levonorgestrel,Levonorgestrel,Intrauterine system with reservoir containing 52 mg of levonorgestrel.,,,
+187-001,Ulipristal,Ulipristal,Oral > Solid: 30 mg tablet (ulipristal acetate),30 mg tablet (ulipristal acetate),Solid,Oral
+188-001,Estradiol cypionate + medroxyprogesterone acetate,Estradiol cypionate + medroxyprogesterone acetate,Parenteral > General injections > IM: 5 mg + 25 mg,5 mg + 25 mg,,Parenteral / IM
+189-001,Medroxyprogesterone acetate,Medroxyprogesterone acetate,Parenteral > General injections > IM: 150 mg per mL in 1 mL vial,150 mg per mL in 1 mL vial,,Parenteral / IM
+189-002,Medroxyprogesterone acetate,Medroxyprogesterone acetate,Parenteral > General injections > SC: 104 mg per 0.65 mL in pre-filled syringe; 104 mg per 0.65 mL in single dose injection delivery system,,,Parenteral / SC
+189-003,Medroxyprogesterone acetate,Medroxyprogesterone acetate,Oral > Solid: 5 mg,5 mg,Solid,Oral
+190-001,Norethisterone enantate,Norethisterone enantate,Parenteral > General injections > IM: 200 mg per mL in 1 mL ampoule oily solution,200 mg per mL in 1 mL ampoule oily solution,,Parenteral / IM
+191-001,Metformin,Metformin,Oral > Solid: 500 mg (hydrochloride),500 mg (hydrochloride),Solid,Oral
+192-001,Etonogestrel-releasing implant,Etonogestrel-releasing implant,Implant > Subdermal: 68 mg single rod,68 mg single rod,Subdermal,Implant
+193-001,Progesterone vaginal ring,Progesterone vaginal ring,Local > Vaginal > vaginal ring: 2.074 g micronized progesterone,2.074 g micronized progesterone,vaginal ring,Local
+194-001,Gliclazide,Gliclazide,Oral > Solid: 30 mg controlled-release; 60 mg controlled-release; 80 mg controlled-release,,Solid,Oral
+195-001,Glucagon,Glucagon,Parenteral > General injections > unspecified: 1 mg per mL as powder and diluent,1 mg per mL as powder and diluent,,Parenteral
+196-001,"Insulin (human, short-acting)","Insulin (human, short-acting)",Parenteral > General injections > SC: 40 IU per mL in 10 mL vial solution; 100 IU per mL in 10 mL vial solution; 100 IU per mL in 3 mL cartridge solution; 100 IU per mL in 3 mL pre-filled pen solution,,,Parenteral / SC
+197-001,"Insulin (human, intermediate-acting)","Insulin (human, intermediate-acting)",Parenteral > General injections > SC: 40 IU per mL in 10 mL vial as compound insulin zinc suspension or isophane insulin; 100 IU per mL in 10 mL vial as compound insulin zinc suspension or isophane insulin; 100 IU per mL in 3 mL cartridge as compound insulin zinc suspension or isophane insulin; 100 IU per mL in 3 mL pre-filled pen as compound insulin zinc suspension or isophane insulin,,,Parenteral / SC
+198-001,Clomifene,Clomifene,Oral > Solid: 50 mg (citrate),50 mg (citrate),Solid,Oral
+199-001,Levothyroxine,Levothyroxine,Oral > Solid: 50 µg (sodium salt); 100 µg (sodium salt); 25 µg (sodium salt),,Solid,Oral
+200-001,Potassium iodide,Potassium iodide,Local > Topical > Solution: Saturated solution,,Solution,Local
+200-002,Potassium iodide,Potassium iodide,Oral > Solid > tablet: 65 mg (scored),65 mg (scored),tablet,Oral
+201-001,Propylthiouracil,Propylthiouracil,Oral > Solid: 50 mg,50 mg,Solid,Oral
+202-001,Iodine + potassium iodide (Lugol's solution),Iodine + potassium iodide (Lugol's solution),Oral > Liquid: 5% w/v + 10% w/v (aqueous),5% w/v + 10% w/v (aqueous),Liquid,Oral
+203-001,"Tuberculin, purified protein derivative","Tuberculin, purified protein derivative",Parenteral > Locoregional injections > Intradermal:,,,Parenteral / Intradermal
+204-001,Pyridostigmine,Pyridostigmine,Parenteral > General injections > IV: 5 mg per mL in ampoule or vial (pyridostigmine bromide),5 mg per mL in ampoule or vial (pyridostigmine bromide),,Parenteral / IV
+204-002,Pyridostigmine,Pyridostigmine,Oral > Solid > tablet: 60 mg scored (pyridostigmine bromide),60 mg scored (pyridostigmine bromide),tablet,Oral
+205,BCG vaccine,BCG vaccine,,,,
+206,Haemophilus influenzae type b vaccine,Haemophilus influenzae type b vaccine,,,,
+207,Hepatitis B vaccine,Hepatitis B vaccine,,,,
+208,Human papilloma virus (HPV) vaccine,Human papilloma virus (HPV) vaccine,,,,
+209,Measles vaccine,Measles vaccine,,,,
+210,Pertussis vaccine,Pertussis vaccine,,,,
+211,Pneumococcal vaccine,Pneumococcal vaccine,,,,
+212,Poliomyelitis vaccine,Poliomyelitis vaccine,,,,
+213,Rotavirus vaccine,Rotavirus vaccine,,,,
+214,Rubella vaccine,Rubella vaccine,,,,
+215,Tetanus vaccine,Tetanus vaccine,,,,
+216,Yellow fever vaccine,Yellow fever vaccine,,,,
+217,Hepatitis A vaccine,Hepatitis A vaccine,,,,
+218,Rabies vaccine,Rabies vaccine,,,,
+219,Typhoid vaccine,Typhoid vaccine,,,,
+220,Mumps vaccine,Mumps vaccine,,,,
+221,Varicella vaccine,Varicella vaccine,,,,
+222-001,Atracurium,Atracurium,Parenteral > General injections > IV: 10 mg per mL (besylate),10 mg per mL (besylate),,Parenteral / IV
+223-001,Neostigmine,Neostigmine,Parenteral > General injections > unspecified: 0.5 mg per mL in 1 mL ampoule (neostigmine metilsulfate); 2.5 mg per mL in 1 mL ampoule (neostigmine metilsulfate),,,Parenteral
+223-002,Neostigmine,Neostigmine,Oral > Solid > tablet: 15 mg (neostigmine bromide),15 mg (neostigmine bromide),tablet,Oral
+224-001,Suxamethonium,Suxamethonium,Parenteral > General injections > IV: 50 mg per mL in 2 mL ampoule (chloride),50 mg per mL in 2 mL ampoule (chloride),,Parenteral / IV
+225-001,Vecuronium,Vecuronium,Parenteral > General injections > IV: 10 mg in vial powder for injection (vecuronium bromide),10 mg in vial powder for injection (vecuronium bromide),,Parenteral / IV
+226-001,Aciclovir,Aciclovir,Local > Ophthalmological > Ointment: 3% w/w,3% w/w,Ointment,Local
+226-002,Aciclovir,Aciclovir,Parenteral > General injections > IV: 250 mg in vial powder for solution for infusion (as sodium dihydrate); 25 mg per mL in vial solution for infusion (as sodium),,,Parenteral / IV
+226-003,Aciclovir,Aciclovir,Oral > Liquid: 200 mg per 5 mL,200 mg per 5 mL,Liquid,Oral
+226-004,Aciclovir,Aciclovir,Oral > Solid: 200 mg tablet,200 mg tablet,Solid,Oral
+226-005,Aciclovir,Aciclovir,Parenteral > General injections > IV: 250 mg in vial powder for solution for infusion (as sodium diihydrate); 25 mg per mL in vial solution for infusion (as sodium),,,Parenteral / IV
+227-001,Azithromycin,Azithromycin,Local > Ophthalmological > Solution (eye drops): 1.5% eye drops,1.5% eye drops,Solution (eye drops),Local
+227-002,Azithromycin,Azithromycin,Oral > Liquid: 200 mg per 5 mL (anhydrous) powder for oral liquid,200 mg per 5 mL (anhydrous) powder for oral liquid,Liquid,Oral
+227-003,Azithromycin,Azithromycin,Oral > Solid > dosage form: 250 mg (anhydrous); 500 mg (anhydrous),,,Oral
+228-001,Erythromycin,Erythromycin,Local > Ophthalmological > Ointment: 0.5%,0.5%,Ointment,Local
+229-001,Gentamicin,Gentamicin,Parenteral > General injections > unspecified: 10 mg per mL in 2 mL vial (as sulfate); 40 mg per mL in 2 mL vial (as sulfate),,,Parenteral
+229-002,Gentamicin,Gentamicin,Local > Ophthalmological > Solution (eye drops): 0.3% (gentamicin sulfate),0.3% (gentamicin sulfate),Solution (eye drops),Local
+230-001,Natamycin,Natamycin,Local > Ophthalmological > Suspension: 5% eye drops,5% eye drops,Suspension,Local
+231-001,Ofloxacin,Ofloxacin,Local > Ophthalmological > Solution (eye drops): 0.3%,0.3%,Solution (eye drops),Local
+232-001,Tetracycline,Tetracycline,Local > Ophthalmological > Ointment: 1% (tetracycline hydrochloride),1% (tetracycline hydrochloride),Ointment,Local
+233-001,Tetracaine,Tetracaine,Local > Ophthalmological > Solution (eye drops): 0.5% (hydrochloride),0.5% (hydrochloride),Solution (eye drops),Local
+234-001,Acetazolamide,Acetazolamide,Oral > Solid: 250 mg,250 mg,Solid,Oral
+235-001,Latanoprost,Latanoprost,Local > Ophthalmological > Solution (eye drops): 50 µg per mL eye drops,50 µg per mL eye drops,Solution (eye drops),Local
+236-001,Pilocarpine,Pilocarpine,Local > Ophthalmological > Solution (eye drops): 2% (hydrochloride or nitrate); 4% (hydrochloride or nitrate),,Solution (eye drops),Local
+237-001,Timolol,Timolol,Local > Ophthalmological > Solution (eye drops): 0.25% (hydrogen maleate); 0.5% (hydrogen maleate),,Solution (eye drops),Local
+238-001,Bevacizumab,Bevacizumab,Parenteral > Locoregional injections > Intravitreal: 25 mg per mL,25 mg per mL,Intravitreal,Parenteral
+239-001,Ergometrine,Ergometrine,Parenteral > General injections > unspecified: 200 µg in 1 mL ampoule (hydrogen maleate),200 µg in 1 mL ampoule (hydrogen maleate),,Parenteral
+240-001,Misoprostol,Misoprostol,Local > Vaginal > tablet: 25 µg,25 µg,tablet,Local
+240-002,Misoprostol,Misoprostol,Oral > Solid: 200 µg,200 µg,Solid,Oral
+240-003,Misoprostol,Misoprostol,Oral > Solid > tablet: 200 µg,200 µg,tablet,Oral
+241-001,Oxytocin,Oxytocin,Parenteral > General injections > unspecified: 10 IU per mL,10 IU per mL,,Parenteral
+242-001,Mifepristone - misoprostol,Mifepristone - misoprostol,Oral > Solid > tablet: 200 mg + 200 µg; 200 mg [1] + 200 µg [4] in co-package,,tablet,Oral
+243-001,Nifedipine,Nifedipine,Oral > Solid: 10 mg (immediate-release),10 mg (immediate-release),Solid,Oral
+244-001,Chlorpromazine,Chlorpromazine,Oral > Liquid: 25 mg per 5 mL (hydrochloride),25 mg per 5 mL (hydrochloride),Liquid,Oral
+244-002,Chlorpromazine,Chlorpromazine,Oral > Solid: 100 mg (hydrochloride),100 mg (hydrochloride),Solid,Oral
+245-001,Fluphenazine,Fluphenazine,Parenteral > General injections > IM: 25 mg per mL in ampoule (decanoate); 25 mg per mL in ampoule (enanthate),,,Parenteral / IM
+246-001,Risperidone,Risperidone,Oral > Solid: 0.25 mg; 0.5 mg; 1 mg; 2 mg; 3 mg; 4 mg; 6 mg,,Solid,Oral
+246-002,Risperidone,Risperidone,Parenteral > General injections > IM:,,,Parenteral / IM
+247-001,Clozapine,Clozapine,Oral > Solid: 25 mg; 50 mg; 100 mg; 200 mg,,Solid,Oral
+248-001,Lithium carbonate,Lithium carbonate,Oral > Solid: 300 mg,300 mg,Solid,Oral
+249-001,Clomipramine,Clomipramine,Oral > Solid: 10 mg (hydrochloride); 25 mg (hydrochloride),,Solid,Oral
+250,Beclometasone,Beclometasone,,,,
+251-001,Budesonide,Budesonide,Respiratory > Inhalation > powder: 100 µg per actuation in dry powder inhaler; 200 µg per actuation in dry powder inhaler,,powder,Respiratory
+251-002,Budesonide,Budesonide,Respiratory > Inhalation > suspension: 100 µg per actuation in pressurized metered dose inhaler; 200 µg per actuation in pressurized metered dose inhaler,,suspension,Respiratory
+251-003,Budesonide,Budesonide,Local > Nasal > Spray: 32 µg per actuation; 64 µg per actuation,,Spray,Local
+252-001,Budesonide + formoterol,Budesonide + formoterol,Respiratory > Inhalation > powder: 100 µg + 6 µg per dose actuation in dry powder inhaler; 200 µg + 6 µg per dose actuation in dry powder inhaler,,powder,Respiratory
+253-001,Ipratropium bromide,Ipratropium bromide,Respiratory > Inhalation > solution: 20 µg per actuation in pressurized metered dose inhaler,20 µg per actuation in pressurized metered dose inhaler,solution,Respiratory
+254-001,Salbutamol,Salbutamol,Parenteral > General injections > IV: 500 µg per mL in 1 mL ampoule (as sulfate); 500 µg per mL in 5 mL ampoule (as sulfate),,,Parenteral / IV
+254-002,Salbutamol,Salbutamol,Respiratory > Inhalation > solution: 100 µg per actuation in pressurized metered dose inhaler (as sulfate); 2.5 mg per 2.5 mL in 2.5 mL ampoule (as sulfate) for use in nebulizers; 5 mg per 2.5 mL in 2.5 mL ampoule (as sulfate) for use in nebulizers; 5 mg per mL in multi-dose bottle (as sulfate) for use in nebulizers,,solution,Respiratory
+255-001,Potassium chloride,Potassium chloride,Parenteral > General injections > IV: 11.2% in 20 mL ampoule (equivalent to K+ 1.5 mmol/mL and Cl- 1.5 mmol/mL); 7.5% solution for dilution (equivalent to K+ 1 mmol/mL and Cl- 2 mmol/mL); 15% solution for dilution (equivalent to K+ 2 mmol/mL and Cl- 2 mmol/mL),,,Parenteral / IV
+255-002,Potassium chloride,Potassium chloride,Oral > Liquid: powder for solution,,Liquid,Oral
+256-001,Glucose,Glucose,Parenteral > General injections > IV: 5% isotonic; 10% hypertonic,,,Parenteral / IV
+256-002,Glucose,Glucose,Parenteral > General injections > IV: 50% hypertonic,50% hypertonic,,Parenteral / IV
+258-001,Sodium chloride,Sodium chloride,Parenteral > General injections > IV: 0.9% isotonic (equivalent to Na+ 154 mmol/L and Cl- 154 mmol/L),0.9% isotonic (equivalent to Na+ 154 mmol/L and Cl- 154 mmol/L),,Parenteral / IV
+259-001,Ascorbic acid,Ascorbic acid,Oral > Solid: 50 mg,50 mg,Solid,Oral
+260-001,Calcium,Calcium,Oral > Solid: 500 mg (elemental calcium),500 mg (elemental calcium),Solid,Oral
+261-001,Colecalciferol,Colecalciferol,Oral > Liquid: 400 IU per mL,400 IU per mL,Liquid,Oral
+261-002,Colecalciferol,Colecalciferol,Oral > Solid: 400 IU; 1000 IU,,Solid,Oral
+262-001,Ergocalciferol,Ergocalciferol,Oral > Liquid: 250 µg per mL (10 000 IU per mL),250 µg per mL (10 000 IU per mL),Liquid,Oral
+262-002,Ergocalciferol,Ergocalciferol,Oral > Solid: 1.25 mg (50 000 IU),1.25 mg (50 000 IU),Solid,Oral
+263-001,Iodine,Iodine,Parenteral > General injections > IM: 480 mg per mL in 10 mL ampoule or vial iodized oil (oral or injectable),480 mg per mL in 10 mL ampoule or vial iodized oil (oral or injectable),,Parenteral / IM
+264-001,Nicotinamide,Nicotinamide,Oral > Solid: 50 mg,50 mg,Solid,Oral
+265-001,Pyridoxine,Pyridoxine,Oral > Solid > tablet: 25 mg (hydrochloride); 10 mg (hydrochloride),,tablet,Oral
+266-001,Retinol,Retinol,Parenteral > General injections > IM: 50000 IU per mL in 2 mL ampoule or vial water-miscible (as palmitate),50000 IU per mL in 2 mL ampoule or vial water-miscible (as palmitate),,Parenteral / IM
+266-002,Retinol,Retinol,Oral > Liquid: 100000 IU per mL (as palmitate or acetate),100000 IU per mL (as palmitate or acetate),Liquid,Oral
+266-003,Retinol,Retinol,Oral > Solid > capsule: 200000 IU (as palmitate or acetate) soft capsule; 50000 IU (as palmitate); 100000 IU (as palmitate or acetate) soft capsule,,capsule,Oral
+267-001,Riboflavin,Riboflavin,Oral > Solid: 5 mg,5 mg,Solid,Oral
+268-001,Fluoride,Fluoride,Local > Dental > Gel: 2500 to 12500 ppm fluoride (any type),2500 to 12500 ppm fluoride (any type),Gel,Local
+268-002,Fluoride,Fluoride,"Local > Dental > Toothpaste, cream or gel: 1000 to 1500 ppm fluoride (any type)",1000 to 1500 ppm fluoride (any type),"Toothpaste, cream or gel",Local
+268-003,Fluoride,Fluoride,Local > Dental > Mouthrinse: 230 to 900 ppm fluoride (any type),230 to 900 ppm fluoride (any type),Mouthrinse,Local
+268-004,Fluoride,Fluoride,Local > Dental > Varnish: 22500 ppm fluoride (any type),22500 ppm fluoride (any type),Varnish,Local
+269-001,Thiamine,Thiamine,Parenteral > General injections > IV: 50 mg per mL in ampoule or vial (hydrochloride),50 mg per mL in ampoule or vial (hydrochloride),,Parenteral / IV
+269-002,Thiamine,Thiamine,Oral > Solid > tablet: 50 mg (hydrochloride),50 mg (hydrochloride),tablet,Oral
+270-001,Acetic acid,Acetic acid,Local > Otological > drops: 2% solution,2% solution,drops,Local
+271-001,Ciprofloxacin,Ciprofloxacin,Local > Otological > drops: 0.3% (as hydrochloride),0.3% (as hydrochloride),drops,Local
+271-002,Ciprofloxacin,Ciprofloxacin,Parenteral > General injections > IV: 2 mg per mL (as hyclate),2 mg per mL (as hyclate),,Parenteral / IV
+271-003,Ciprofloxacin,Ciprofloxacin,Oral > Liquid: 250 mg per 5 mL (anhydrous),250 mg per 5 mL (anhydrous),Liquid,Oral
+271-004,Ciprofloxacin,Ciprofloxacin,Oral > Solid > dosage form: 250 mg (as hydrochloride); 500 mg (as hydrochloride); 100 mg (as hydrochloride),,,Oral
+271-005,Ciprofloxacin,Ciprofloxacin,Oral > Solid > dosage form: 250 mg (as hydrochloride); 500 mg (as hydrochloride),,,Oral
+272-001,Xylometazoline,Xylometazoline,Local > Nasal > Spray: 0.05% equivalent to 0.5 mg per mL,0.05% equivalent to 0.5 mg per mL,Spray,Local
+272-002,Xylometazoline,Xylometazoline,Local > Nasal > Drops: 0.05% equivalent to 0.5 mg per mL,0.05% equivalent to 0.5 mg per mL,Drops,Local
+273-001,Alprostadil (prostaglandin E1),Alprostadil (prostaglandin E1),Parenteral > General injections > IV: 0.5 mg per mL in alcohol,0.5 mg per mL in alcohol,,Parenteral / IV
+274-001,Beractant,Beractant,Respiratory > Suspension: 25 mg per mL for intratracheal instillation,25 mg per mL for intratracheal instillation,Suspension,Respiratory
+275-001,Chloroquine,Chloroquine,Oral > Solid: 100 mg tablet (as phosphate or sulfate); 150 mg tablet (as phosphate or sulfate),,Solid,Oral
+275-002,Chloroquine,Chloroquine,Oral > Liquid: 50 mg per 5 mL (base),50 mg per 5 mL (base),Liquid,Oral
+275-003,Chloroquine,Chloroquine,Oral > Solid > tablet: 150 mg (base),150 mg (base),tablet,Oral
+276-001,Hydroxychloroquine,Hydroxychloroquine,Oral > Solid: 200 mg (as sulfate),200 mg (as sulfate),Solid,Oral
+277-001,Lidocaine + epinephrine,Lidocaine + epinephrine,Parenteral > Locoregional injections > Other: 1% (lidocaine hydrochloride OR lidocaine sulfate) + 1:200 000 epinephrine; 2% (lidocaine hydrochloride OR lidocaine sulfate) + 1:200 000 epinephrine,,,Parenteral
+277-002,Lidocaine + epinephrine,Lidocaine + epinephrine,Local > Dental > Cartridge: 2% (lidocaine hydrochloride) + 1:80 000 epinephrine,2% (lidocaine hydrochloride) + 1:80 000 epinephrine,Cartridge,Local
+278-001,Dolutegravir,Dolutegravir,"Oral > Solid: 50 mg tablet; 10 mg tablet (dispersible, scored)",,Solid,Oral
+279-001,Bedaquiline,Bedaquiline,Oral > Solid > tablet: 100 mg tablet; 20 mg tablet,,tablet,Oral
+280-001,Delamanid,Delamanid,Oral > Solid > dispersible tablet: 25 mg,25 mg,dispersible tablet,Oral
+280-002,Delamanid,Delamanid,Oral > Solid > tablet: 50 mg,50 mg,tablet,Oral
+281-001,Hyoscine hydrobromide,Hyoscine hydrobromide,Local > Topical > Transdermal patch: 1 mg per 72 hours transdermal patch,1 mg per 72 hours transdermal patch,Transdermal patch,Local
+281-002,Hyoscine hydrobromide,Hyoscine hydrobromide,Parenteral > General injections > unspecified: 400 µg per mL injection; 600 µg per mL injection,,,Parenteral
+283-001,Atazanavir + ritonavir,Atazanavir + ritonavir,Oral > Solid: 300 mg (as sulfate) + 100 mg tablet (heat stable),300 mg (as sulfate) + 100 mg tablet (heat stable),Solid,Oral
+285-001,Efavirenz + lamivudine + tenofovir,Efavirenz + lamivudine + tenofovir,"Oral > Solid: 400 mg + 300 mg + 300 mg (tenofovir disoproxil fumarate, equivalent to 245 mg tenofovir disoproxil)","400 mg + 300 mg + 300 mg (tenofovir disoproxil fumarate, equivalent to 245 mg tenofovir disoproxil)",Solid,Oral
+286-001,Isoniazid + pyridoxine + sulfamethoxazole + trimethoprim,Isoniazid + pyridoxine + sulfamethoxazole + trimethoprim,Oral > Solid: 300 mg + 25 mg + 800 mg + 160 mg tablet (scored),300 mg + 25 mg + 800 mg + 160 mg tablet (scored),Solid,Oral
+287-001,Itraconazole,Itraconazole,Oral > Liquid: 10 mg per mL,10 mg per mL,Liquid,Oral
+287-002,Itraconazole,Itraconazole,Oral > Solid: 100 mg,100 mg,Solid,Oral
+288-001,Voriconazole,Voriconazole,Parenteral > General injections > IV: 200 mg in vial powder for injection,200 mg in vial powder for injection,,Parenteral / IV
+288-002,Voriconazole,Voriconazole,Oral > Liquid: 40 mg per mL powder for oral liquid,40 mg per mL powder for oral liquid,Liquid,Oral
+288-003,Voriconazole,Voriconazole,Oral > Solid: 50 mg tablet; 200 mg tablet,,Solid,Oral
+289-001,Raltegravir,Raltegravir,Oral > Liquid: 100 mg granules for oral suspension,100 mg granules for oral suspension,Liquid,Oral
+289-002,Raltegravir,Raltegravir,Oral > Solid: 400 mg tablet; 25 mg tablet (chewable),,Solid,Oral
+290-001,Sofosbuvir + velpatasvir,Sofosbuvir + velpatasvir,Oral > Solid > tablet: 200 mg + 50 mg; 400 mg + 100 mg,,tablet,Oral
+290-002,Sofosbuvir + velpatasvir,Sofosbuvir + velpatasvir,Oral > Solid > granules: 150 mg + 37.5 mg in sachet; 200 mg + 50 mg in sachet,,granules,Oral
+291-001,Oseltamivir,Oseltamivir,Oral > Liquid: 6 mg per mL (as phosphate) powder for oral liquid,6 mg per mL (as phosphate) powder for oral liquid,Liquid,Oral
+291-002,Oseltamivir,Oseltamivir,Oral > Solid: 30 mg capsule (as phosphate); 45 mg capsule (as phosphate); 75 mg capsule (as phosphate),,Solid,Oral
+292-001,Clofazimine,Clofazimine,Oral > Solid > dosage form: 100 mg; 50 mg,,,Oral
+293-001,Dapsone,Dapsone,Oral > Solid: 100 mg tablet; 50 mg tablet; 25 mg tablet,,Solid,Oral
+294-001,Rifampicin,Rifampicin,Oral > Liquid: 20 mg per mL,20 mg per mL,Liquid,Oral
+294-002,Rifampicin,Rifampicin,Oral > Solid: 150 mg; 300 mg,,Solid,Oral
+295-001,Daclatasvir,Daclatasvir,Oral > Solid > tablet: 30 mg (as dihydrochloride); 60 mg (as dihydrochloride),,tablet,Oral
+296-001,Sofosbuvir,Sofosbuvir,Oral > Solid > tablet: 200 mg; 400 mg,,tablet,Oral
+296-002,Sofosbuvir,Sofosbuvir,Oral > Solid > granules: 200 mg in sachet,200 mg in sachet,granules,Oral
+297-001,Activated charcoal,Activated charcoal,Oral > Liquid: 50 mg granules for oral suspension,50 mg granules for oral suspension,Liquid,Oral
+299-001,Amoxicillin,Amoxicillin,Oral > Liquid: 125 mg per 5 mL (as trihydrate) powder for oral liquid; 250 mg per 5 mL (as trihydrate) powder for oral liquid,,Liquid,Oral
+299-002,Amoxicillin,Amoxicillin,Parenteral > General injections > unspecified: 250 mg in vial (as sodium) powder for injection; 500 mg in vial (as sodium) powder for injection; 1 g in vial (as sodium) powder for injection,,,Parenteral
+299-003,Amoxicillin,Amoxicillin,Oral > Solid > dispersible tablet: 250 mg (scored) (as trihydrate); 500 mg (scored) (as trihydrate),,dispersible tablet,Oral
+299-004,Amoxicillin,Amoxicillin,Oral > Solid > dosage form: 250 mg (as trihydrate); 500 mg (as trihydrate),,,Oral
+299-005,Amoxicillin,Amoxicillin,Oral > Solid > dosage form: 250 mg (as trihydrate); 500 mg (as trihydrate); 1 g (as trihydrate),,,Oral
+300-001,Spectinomycin,Spectinomycin,Parenteral > General injections > unspecified: 2 g in vial (as hydrochloride) powder for injection,2 g in vial (as hydrochloride) powder for injection,,Parenteral
+301-001,Nitrofurantoin,Nitrofurantoin,Oral > Liquid: 25 mg per 5 mL oral liquid,25 mg per 5 mL oral liquid,Liquid,Oral
+301-002,Nitrofurantoin,Nitrofurantoin,Oral > Solid > dosage form: 100 mg; 50 mg,,,Oral
+302-001,Ampicillin,Ampicillin,Parenteral > General injections > unspecified: 500 mg in vial (as sodium salt) powder for injection; 1 g in vial (as sodium salt) powder for injection,,,Parenteral
+303-001,Benzylpenicillin,Benzylpenicillin,Parenteral > General injections > unspecified: 600 mg in vial powder for injection (=1 million IU as sodium or potassium salt); 3 g in vial powder for injection (=5 million IU as sodium or potassium salt),,,Parenteral
+304-001,Cefalexin,Cefalexin,Oral > Liquid: 125 mg per 5 mL (anhydrous) powder for oral liquid; 250 mg per 5 mL (anhydrous) powder for oral liquid,,Liquid,Oral
+304-002,Cefalexin,Cefalexin,Oral > Solid: 250 mg (as monohydrate); 500 mg (as monohydrate),,Solid,Oral
+304-003,Cefalexin,Cefalexin,Oral > Solid > dispersible tablet: 125 mg; 250 mg,,dispersible tablet,Oral
+305-001,Cefazolin,Cefazolin,Parenteral > General injections > unspecified: 1 g in vial (as sodium salt) powder for injection,1 g in vial (as sodium salt) powder for injection,,Parenteral
+306-001,Cloxacillin,Cloxacillin,Oral > Liquid: 125 mg per 5 mL (as sodium salt) powder for oral liquid; 250 mg per 5 mL (as sodium salt) powder for oral liquid,,Liquid,Oral
+306-002,Cloxacillin,Cloxacillin,Parenteral > General injections > unspecified: 500 mg in vial (as sodium salt) powder for injection; 250 mg in vial (as sodium salt) powder for injection,,,Parenteral
+306-003,Cloxacillin,Cloxacillin,Oral > Solid > capsule: 500 mg (as sodium salt); 1 g (as sodium salt); 250 mg (as sodium salt),,capsule,Oral
+307-001,Cefixime,Cefixime,Oral > Liquid: 100 mg per 5 mL powder for oral liquid,100 mg per 5 mL powder for oral liquid,Liquid,Oral
+307-002,Cefixime,Cefixime,Oral > Solid: 200 mg (as trihydrate); 400 mg (as trihydrate),,Solid,Oral
+308-001,Phenoxymethylpenicillin,Phenoxymethylpenicillin,Oral > Liquid: 250 mg per 5 mL (as potassium salt) powder for oral liquid,250 mg per 5 mL (as potassium salt) powder for oral liquid,Liquid,Oral
+308-002,Phenoxymethylpenicillin,Phenoxymethylpenicillin,Oral > Solid: 250 mg (as potassium salt); 500 mg (as potassium salt),,Solid,Oral
+309-001,Clindamycin,Clindamycin,Parenteral > General injections > IV: 150 mg per mL (as phosphate); 600 mg per 4 mL (as phosphate); 900 mg per 6 mL (as phosphate),,,Parenteral / IV
+309-002,Clindamycin,Clindamycin,Oral > Liquid: 75 mg per 5 mL powder for oral liquid (as palmitate hydrochloride),75 mg per 5 mL powder for oral liquid (as palmitate hydrochloride),Liquid,Oral
+309-003,Clindamycin,Clindamycin,Oral > Solid: 150 mg (as hydrochloride),150 mg (as hydrochloride),Solid,Oral
+310-001,Amoxicillin + clavulanic acid,Amoxicillin + clavulanic acid,Parenteral > General injections > IV: 500 mg (as sodium salt) + 100 mg (as potassium salt) powder for injection; 1000 mg (as sodium salt) + 200 mg (as potassium salt) powder for injection,,,Parenteral / IV
+310-002,Amoxicillin + clavulanic acid,Amoxicillin + clavulanic acid,Oral > Liquid: 125 mg (as trihydrate) + 31.25 mg (as potassium salt) / 5 mL powder for oral liquid; 250 mg (as trihydrate) + 62.5 mg (as potassium salt) / 5 mL powder for oral liquid,,Liquid,Oral
+310-003,Amoxicillin + clavulanic acid,Amoxicillin + clavulanic acid,Oral > Solid > dispersible tablet: 200 mg (as trihydrate) + 28.5 mg (as potassium salt); 250 mg (as trihydrate) + 62.5 mg (as potassium salt),,dispersible tablet,Oral
+310-004,Amoxicillin + clavulanic acid,Amoxicillin + clavulanic acid,Oral > Solid > tablet: 500 mg (as trihydrate) + 125 mg (as potassium salt); 875 mg (as trihydrate) + 125 mg (as potassium salt),,tablet,Oral
+310-005,Amoxicillin + clavulanic acid,Amoxicillin + clavulanic acid,Oral > Solid > tablet: 500 mg (as trihydrate) + 125 mg (as potassium salt),500 mg (as trihydrate) + 125 mg (as potassium salt),tablet,Oral
+310-006,Amoxicillin + clavulanic acid,Amoxicillin + clavulanic acid,Oral > Liquid: 250 mg (as trihydrate) + 62.5 mg (as potassium salt) / 5 mL powder for oral liquid,250 mg (as trihydrate) + 62.5 mg (as potassium salt) / 5 mL powder for oral liquid,Liquid,Oral
+310-007,Amoxicillin + clavulanic acid,Amoxicillin + clavulanic acid,Oral > Solid > dispersible tablet: 250 (as trihydrate) + 62.5 (as potassium salt),250 (as trihydrate) + 62.5 (as potassium salt),dispersible tablet,Oral
+311-001,Benzathine benzylpenicillin,Benzathine benzylpenicillin,Parenteral > General injections > IM: 1.2 million IU in vial (≈ 900 mg) powder for injection; 2.4 million IU in vial (≈ 1.8 g) powder for injection,,,Parenteral / IM
+312-001,Cefotaxime,Cefotaxime,Parenteral > General injections > unspecified: 250 mg in vial powder for injection (as sodium salt); 500 mg in vial powder for injection (as sodium salt); 1 g in vial powder for injection (as sodium salt); 2 g in vial powder for injection (as sodium salt),,,Parenteral
+313-001,Metronidazole,Metronidazole,Oral > Liquid: 200 mg per 5 mL (as benzoate),200 mg per 5 mL (as benzoate),Liquid,Oral
+313-002,Metronidazole,Metronidazole,Parenteral > General injections > unspecified: 500 mg in 100 mL vial,500 mg in 100 mL vial,,Parenteral
+313-003,Metronidazole,Metronidazole,Oral > Solid > tablet: 200 mg; 250 mg; 400 mg; 500 mg,,tablet,Oral
+313-004,Metronidazole,Metronidazole,Local > Rectal > Suppository: 500 mg; 1 g,,Suppository,Local
+313-005,Metronidazole,Metronidazole,Parenteral > General injections > unspecified: 500 mg per 100 mL in vial,500 mg per 100 mL in vial,,Parenteral
+313-006,Metronidazole,Metronidazole,Oral > Solid > tablet: 500 mg; 200 mg; 250 mg; 400 mg,,tablet,Oral
+314-001,Ceftriaxone,Ceftriaxone,Parenteral > General injections > unspecified: 250 mg in vial powder for injection (as sodium salt); 500 mg in vial powder for injection (as sodium salt); 1 g in vial powder for injection (as sodium salt); 2 g in vial powder for injection (as sodium salt),,,Parenteral
+314-002,Ceftriaxone,Ceftriaxone,Parenteral > General injections > unspecified: 250 mg in vial powder for injection (as sodium salt); 500 mg in vial powder for injection (as sodium salt); 1 g in vial powder for injection (as sodium salt),,,Parenteral
+314-003,Ceftriaxone,Ceftriaxone,Parenteral > Locoregional injections > Intravitreal: 250 mg in vial powder for injection (as sodium salt); 500 mg in vial powder for injection (as sodium salt); 1 g in vial powder for injection (as sodium salt); 2 g in vial powder for injection (as sodium salt),,Intravitreal,Parenteral
+314-004,Ceftriaxone,Ceftriaxone,Parenteral > General injections > unspecified: 250 mg in vial powder for injection (as sodium salt); 500 mg in vial powder for injection (as sodium salt); 1 g in vial powder for injection (as sodium salt); 2 g in vial,,,Parenteral
+315-001,Abacavir,Abacavir,Oral > Solid: 300 mg tablet (as sulfate),300 mg tablet (as sulfate),Solid,Oral
+316-001,Abacavir + lamivudine,Abacavir + lamivudine,"Oral > Solid: 120 mg (as sulfate) + 60 mg tablet (dispersible, scored)","120 mg (as sulfate) + 60 mg tablet (dispersible, scored)",Solid,Oral
+317-001,Clarithromycin,Clarithromycin,Oral > Liquid: 125 mg per 5 mL powder for oral liquid; 250 mg per 5 mL powder for oral liquid,,Liquid,Oral
+317-002,Clarithromycin,Clarithromycin,Parenteral > General injections > unspecified: 500 mg in vial powder for injection,500 mg in vial powder for injection,,Parenteral
+317-003,Clarithromycin,Clarithromycin,Oral > Solid > dosage form: 500 mg; 250 mg,,,Oral
+317-004,Clarithromycin,Clarithromycin,Oral > Solid > dosage form: 500 mg,500 mg,,Oral
+318-001,Doxycycline,Doxycycline,Oral > Liquid: 25 mg per 5 mL powder for oral liquid (monohydrate); 50 mg per 5 mL (calcium),,Liquid,Oral
+318-002,Doxycycline,Doxycycline,Parenteral > General injections > unspecified: 100 mg in vial powder for injection,100 mg in vial powder for injection,,Parenteral
+318-003,Doxycycline,Doxycycline,Oral > Solid > dispersible tablet: 100 mg (as monohydrate),100 mg (as monohydrate),dispersible tablet,Oral
+318-004,Doxycycline,Doxycycline,Oral > Solid > dosage form: 50 mg (as hyclate); 100 mg (as hyclate),,,Oral
+318-005,Doxycycline,Doxycycline,Oral > Solid > dosage form: 100 mg (as hyclate),100 mg (as hyclate),,Oral
+318-006,Doxycycline,Doxycycline,Oral > Liquid: 50 mg per 5 mL (calcium); 25 mg per 5 mL (monohydrate) powder for oral liquid,,Liquid,Oral
+319-001,Procaine benzylpenicillin,Procaine benzylpenicillin,Parenteral > General injections > IM: 1 g in vial (=1 million IU) powder for injection; 3 g in vial (=3 million IU) powder for injection,,,Parenteral / IM
+320-001,Piperacillin + tazobactam,Piperacillin + tazobactam,Parenteral > General injections > IV: 2 g (as sodium salt) + 250 mg (as sodium salt) powder for injection; 4 g (as sodium salt) + 500 mg (as sodium salt) powder for injection,,,Parenteral / IV
+321-001,Ethambutol,Ethambutol,Oral > Solid > dispersible tablet: 100 mg,100 mg,dispersible tablet,Oral
+321-002,Ethambutol,Ethambutol,Oral > Solid > tablet: 100 mg (hydrochloride); 400 mg (hydrochloride),,tablet,Oral
+323-001,Ethambutol + isoniazid + pyrazinamide + rifampicin,Ethambutol + isoniazid + pyrazinamide + rifampicin,Oral > Solid: 275 mg + 75 mg + 400 mg + 150 mg tablet,275 mg + 75 mg + 400 mg + 150 mg tablet,Solid,Oral
+324-001,Ethambutol + isoniazid + rifampicin,Ethambutol + isoniazid + rifampicin,Oral > Solid: 275 mg + 75 mg + 150 mg tablet,275 mg + 75 mg + 150 mg tablet,Solid,Oral
+325-001,Isoniazid,Isoniazid,Oral > Solid > dispersible tablet: 100 mg (scored),100 mg (scored),dispersible tablet,Oral
+325-002,Isoniazid,Isoniazid,Oral > Solid > tablet: 100 mg; 300 mg,,tablet,Oral
+326-001,Isoniazid + pyrazinamide + rifampicin,Isoniazid + pyrazinamide + rifampicin,Oral > Solid > dispersible tablet: 50 mg + 150 mg + 75 mg,50 mg + 150 mg + 75 mg,dispersible tablet,Oral
+327-001,Amikacin,Amikacin,Parenteral > General injections > unspecified: 50 mg per mL in 2 mL vial (as sulfate); 250 mg per mL in 2 mL vial (as sulfate),,,Parenteral
+327-002,Amikacin,Amikacin,Parenteral > General injections > unspecified: 250 mg per mL in 2 mL vial (as sulfate); 50 mg per mL in 2 mL vial (as sulfate),,,Parenteral
+327-003,Amikacin,Amikacin,Parenteral > General injections > unspecified: 250 mg per mL in 2 mL vial (as sulfate),250 mg per mL in 2 mL vial (as sulfate),,Parenteral
+328-001,Ceftazidime,Ceftazidime,Parenteral > General injections > unspecified: 250 mg in vial (as pentahydrate) powder for injection; 1 g in vial (as pentahydrate) powder for injection,,,Parenteral
+329-001,Meropenem,Meropenem,Parenteral > General injections > IV: 500 mg in vial (as trihydrate) powder for injection; 1 g in vial (as trihydrate) powder for injection,,,Parenteral / IV
+330-001,Isoniazid + rifampicin,Isoniazid + rifampicin,Oral > Solid > dispersible tablet: 50 mg + 75 mg,50 mg + 75 mg,dispersible tablet,Oral
+330-002,Isoniazid + rifampicin,Isoniazid + rifampicin,Oral > Solid > tablet: 75 mg + 150 mg; 150 mg + 300 mg,,tablet,Oral
+331-001,Pyrazinamide,Pyrazinamide,Oral > Solid > dispersible tablet: 150 mg,150 mg,dispersible tablet,Oral
+331-002,Pyrazinamide,Pyrazinamide,Oral > Solid > tablet: 400 mg; 500 mg,,tablet,Oral
+332-001,Chloramphenicol,Chloramphenicol,Parenteral > General injections > IV: 1 g in vial powder for injection (sodium succinate),1 g in vial powder for injection (sodium succinate),,Parenteral / IV
+332-002,Chloramphenicol,Chloramphenicol,Parenteral > General injections > IM: 500 mg in 2 mL ampoule oily suspension for injection,500 mg in 2 mL ampoule oily suspension for injection,,Parenteral / IM
+333-001,Vancomycin,Vancomycin,Oral > Solid > capsule: 125 mg (as hydrochloride); 250 mg (as hydrochloride),,capsule,Oral
+333-002,Vancomycin,Vancomycin,Parenteral > General injections > IV: 250 mg in vial (as hydrochloride) powder for injection; 500 mg in vial (as hydrochloride) powder for injection; 1 g in vial (as hydrochloride) powder for injection,,,Parenteral / IV
+333-003,Vancomycin,Vancomycin,Parenteral > Locoregional injections > Intravitreal: 250 mg in vial (as hydrochloride) powder for injection; 500 mg in vial (as hydrochloride) powder for injection; 1 g in vial (as hydrochloride) powder for injection,,Intravitreal,Parenteral
+334-001,Sulfamethoxazole + trimethoprim,Sulfamethoxazole + trimethoprim,Parenteral > General injections > IV: 80 mg + 16 mg per mL in 5 mL ampoule; 80 mg + 16 mg per mL in 10 mL ampoule,,,Parenteral / IV
+334-002,Sulfamethoxazole + trimethoprim,Sulfamethoxazole + trimethoprim,Oral > Liquid: 200 mg + 40 mg per 5 mL oral liquid,200 mg + 40 mg per 5 mL oral liquid,Liquid,Oral
+334-003,Sulfamethoxazole + trimethoprim,Sulfamethoxazole + trimethoprim,Oral > Solid: 100 mg + 20 mg tablet; 400 mg + 80 mg tablet; 800 mg + 160 mg tablet,,Solid,Oral
+334-004,Sulfamethoxazole + trimethoprim,Sulfamethoxazole + trimethoprim,Oral > Solid > dispersible tablet: 100 mg + 20 mg,100 mg + 20 mg,dispersible tablet,Oral
+334-005,Sulfamethoxazole + trimethoprim,Sulfamethoxazole + trimethoprim,Parenteral > General injections > IV: 80 mg + 16 mg per mL in 10 mL ampoule; 80 mg + 16 mg per mL in 5 mL ampoule,,,Parenteral / IV
+335-001,Rifabutin,Rifabutin,Oral > Solid: 150 mg,150 mg,Solid,Oral
+336-001,Rifapentine,Rifapentine,Oral > Solid > tablet: 150 mg; 300 mg,,tablet,Oral
+336-002,Rifapentine,Rifapentine,Oral > Solid > dispersible tablet: 150 mg,150 mg,dispersible tablet,Oral
+343-001,Fosfomycin (injection),Fosfomycin (injection),Parenteral > General injections > IV: 2 g in vial (as sodium) powder for injection; 4 g in vial (as sodium) powder for injection,,,Parenteral / IV
+345-001,Linezolid,Linezolid,Parenteral > General injections > IV: 2 mg per mL in 300 mL bag,2 mg per mL in 300 mL bag,,Parenteral / IV
+345-002,Linezolid,Linezolid,Oral > Liquid: 100 mg per 5 mL powder for oral liquid,100 mg per 5 mL powder for oral liquid,Liquid,Oral
+345-003,Linezolid,Linezolid,Oral > Solid > dispersible tablet: 150 mg,150 mg,dispersible tablet,Oral
+345-004,Linezolid,Linezolid,Oral > Solid > tablet: 600 mg,600 mg,tablet,Oral
+345-005,Linezolid,Linezolid,Oral > Solid > dispersible tablet: 150 mg (scored),150 mg (scored),dispersible tablet,Oral
+348-001,Colistin (injection),Colistin (injection),Parenteral > General injections > unspecified: 1 million IU in vial (as colistemethate sodium) (equivalent to 34 mg colistin base activity),1 million IU in vial (as colistemethate sodium) (equivalent to 34 mg colistin base activity),,Parenteral
+350-001,Cycloserine,Cycloserine,Oral > Solid > dosage form: 250 mg; 125 mg,,,Oral
+351-001,Ethionamide,Ethionamide,Oral > Solid > dispersible tablet: 125 mg,125 mg,dispersible tablet,Oral
+351-002,Ethionamide,Ethionamide,Oral > Solid > tablet: 250 mg,250 mg,tablet,Oral
+353-001,Levofloxacin,Levofloxacin,Oral > Solid > dispersible tablet: 100 mg,100 mg,dispersible tablet,Oral
+353-002,Levofloxacin,Levofloxacin,Oral > Solid > tablet: 250 mg; 500 mg; 750 mg,,tablet,Oral
+354-001,Moxifloxacin,Moxifloxacin,Oral > Solid > tablet: 400 mg,400 mg,tablet,Oral
+354-002,Moxifloxacin,Moxifloxacin,Oral > Solid > dispersible tablet: 100 mg,100 mg,dispersible tablet,Oral
+356-001,Streptomycin (injection),Streptomycin (injection),Parenteral > General injections > IV: 1 g powder for injection (as sulfate) as vial,1 g powder for injection (as sulfate) as vial,,Parenteral / IV
+357-001,Amphotericin B,Amphotericin B,Parenteral > General injections > IV: 50 mg in vial powder for injection (liposomal complex); 50 mg in vial powder for injection (as sodium deoxycholate),,,Parenteral / IV
+358-001,Clotrimazole,Clotrimazole,Local > Topical > Other: 1% vaginal cream; 10% vaginal cream; 100 mg vaginal tablet; 500 mg vaginal tablet,,,Local
+359-001,Fluconazole,Fluconazole,Parenteral > General injections > IV: 2 mg per mL in vial,2 mg per mL in vial,,Parenteral / IV
+359-002,Fluconazole,Fluconazole,Oral > Liquid: 50 mg per 5 mL; 50 mg per 5 mL powder for oral liquid,,Liquid,Oral
+359-003,Fluconazole,Fluconazole,Oral > Solid > capsule: 50 mg,50 mg,capsule,Oral
+360-001,Flucytosine,Flucytosine,Parenteral > General injections > IV: 2.5 g per 250 mL infusion,2.5 g per 250 mL infusion,,Parenteral / IV
+360-002,Flucytosine,Flucytosine,Oral > Solid: 250 mg capsule,250 mg capsule,Solid,Oral
+361-001,Griseofulvin,Griseofulvin,Oral > Liquid: 125 mg per 5 mL,125 mg per 5 mL,Liquid,Oral
+361-002,Griseofulvin,Griseofulvin,Oral > Solid: 125 mg; 250 mg,,Solid,Oral
+362-001,Nystatin,Nystatin,Oral > Liquid: 100000 IU per mL,100000 IU per mL,Liquid,Oral
+362-002,Nystatin,Nystatin,Local > Topical > Other: 100000 IU pessary,100000 IU pessary,,Local
+362-003,Nystatin,Nystatin,Oral > Solid > dosage form: 500000 IU,500000 IU,,Oral
+362-004,Nystatin,Nystatin,Oral > Solid > lozenge: 100000 IU,100000 IU,lozenge,Oral
+363-001,Diloxanide,Diloxanide,Oral > Solid: 500 mg (furoate),500 mg (furoate),Solid,Oral
+364-001,Lamivudine,Lamivudine,Oral > Liquid: 50 mg per 5 mL,50 mg per 5 mL,Liquid,Oral
+364-002,Lamivudine,Lamivudine,Oral > Solid: 150 mg tablet,150 mg tablet,Solid,Oral
+365-001,Tenofovir disoproxil fumarate,Tenofovir disoproxil fumarate,Oral > Solid: 300 mg tablet (equivalent to 245 mg tenofovir disoproxil),300 mg tablet (equivalent to 245 mg tenofovir disoproxil),Solid,Oral
+366-001,Zidovudine,Zidovudine,Parenteral > General injections > IV: 10 mg per mL in 20 mL vial solution for IV infusion,10 mg per mL in 20 mL vial solution for IV infusion,,Parenteral / IV
+366-002,Zidovudine,Zidovudine,Oral > Liquid: 50 mg per 5 mL,50 mg per 5 mL,Liquid,Oral
+366-003,Zidovudine,Zidovudine,Oral > Solid > tablet: 300 mg,300 mg,tablet,Oral
+366-004,Zidovudine,Zidovudine,Oral > Solid > capsule: 250 mg,250 mg,capsule,Oral
+367-001,Miltefosine,Miltefosine,Oral > Solid: 10 mg; 50 mg,,Solid,Oral
+368-001,Paromomycin,Paromomycin,Parenteral > General injections > IM: 750 mg paromomycin base (as sulfate),750 mg paromomycin base (as sulfate),,Parenteral / IM
+369-001,Sodium stibogluconate,Sodium stibogluconate,Parenteral > General injections > unspecified: 100 mg per mL in 30 mL vial,100 mg per mL in 30 mL vial,,Parenteral
+370-001,Meglumine antimoniate,Meglumine antimoniate,Parenteral > General injections > IM: 1.5 g per 5 mL in 5 mL ampoule,1.5 g per 5 mL in 5 mL ampoule,,Parenteral / IM
+372-001,Artemether,Artemether,Parenteral > General injections > IM: 20 mg per mL in 1 mL ampoule (oily injection); 40 mg per mL in 1 mL ampoule (oily injection),,,Parenteral / IM
+373-001,Artemether + lumefantrine,Artemether + lumefantrine,Oral > Solid > dispersible tablet: 20 mg + 120 mg,20 mg + 120 mg,dispersible tablet,Oral
+373-002,Artemether + lumefantrine,Artemether + lumefantrine,Oral > Solid > tablet: 20 mg + 120 mg,20 mg + 120 mg,tablet,Oral
+374-001,Artesunate,Artesunate,Parenteral > General injections > IV: 60 mg in vial powder for injection; 30 mg in vial powder for injection; 120 mg in vial powder for injection,,,Parenteral / IV
+374-002,Artesunate,Artesunate,Local > Rectal > Other: 100 mg capsules,100 mg capsules,,Local
+375-001,Artesunate + amodiaquine,Artesunate + amodiaquine,Oral > Solid > tablet: 25 mg + 67.5 mg; 50 mg + 135 mg; 100 mg + 270 mg,,tablet,Oral
+375-002,Artesunate + amodiaquine,Artesunate + amodiaquine,Oral > Solid > tablet: 25 mg + 67.5 mg; 50 mg + 135 mg; 100 mg + 270 mg tablet,,tablet,Oral
+376-001,Artesunate + mefloquine,Artesunate + mefloquine,Oral > Solid > tablet: 25 mg + 50 mg (as hydrochloride); 100 mg + 200 mg (as hydrochloride),,tablet,Oral
+377-001,Artesunate + pyronaridine,Artesunate + pyronaridine,Oral > Solid > tablet: 60 mg + 180 mg (tetraphosphate),60 mg + 180 mg (tetraphosphate),tablet,Oral
+377-002,Artesunate + pyronaridine,Artesunate + pyronaridine,Oral > Solid > granules: 20 mg + 60 mg (tetraphosphate),20 mg + 60 mg (tetraphosphate),granules,Oral
+378-001,Dihydroartemisinin + piperaquine,Dihydroartemisinin + piperaquine,Oral > Solid > dispersible tablet: 20 mg + 160 mg (phosphate); 40 mg + 320 mg (phosphate),,dispersible tablet,Oral
+378-002,Dihydroartemisinin + piperaquine,Dihydroartemisinin + piperaquine,Oral > Solid > tablet: 40 mg + 320 mg (phosphate); 20 mg + 160 mg (phosphate); 60 mg + 480 (phosphate); 80 mg + 640 mg (phosphate),,tablet,Oral
+379-001,Mefloquine,Mefloquine,Oral > Solid > tablet: 250 mg (scored) (as hydrochloride),250 mg (scored) (as hydrochloride),tablet,Oral
+380-001,Primaquine,Primaquine,Oral > Solid > tablet: 7.5 mg (as phosphate); 15 mg (as phosphate),,tablet,Oral
+381-001,Quinine,Quinine,Parenteral > General injections > IV: 300 mg per mL in 2 mL ampoule (hydrochloride) solution for infusion; 60 mg per mL in 2 mL ampoule (hydrochloride) solution for infusion,,,Parenteral / IV
+382-001,Sulfadoxine + pyrimethamine,Sulfadoxine + pyrimethamine,Oral > Solid: 500 mg + 25 mg tablet,500 mg + 25 mg tablet,Solid,Oral
+382-002,Sulfadoxine + pyrimethamine,Sulfadoxine + pyrimethamine,Oral > Solid > dispersible tablet: 250 mg + 12.5 mg tablet,250 mg + 12.5 mg tablet,dispersible tablet,Oral
+384-001,Pyrimethamine,Pyrimethamine,Oral > Solid: 25 mg,25 mg,Solid,Oral
+385-001,Sulfadiazine,Sulfadiazine,Oral > Solid: 500 mg,500 mg,Solid,Oral
+386-001,Pentamidine,Pentamidine,Parenteral > General injections > IM: 300 mg in vial (as isetionate) powder for injection,300 mg in vial (as isetionate) powder for injection,,Parenteral / IM
+386-002,Pentamidine,Pentamidine,Oral > Solid > tablet: 200 mg (as isethionate); 300 mg (as isethionate),,tablet,Oral
+387-001,Suramin sodium,Suramin sodium,Parenteral > General injections > IV: 1 g in vial,1 g in vial,,Parenteral / IV
+388-001,Eflornithine,Eflornithine,Parenteral > General injections > IV: 200 mg per mL in 50 mL bottle (hydrochloride),200 mg per mL in 50 mL bottle (hydrochloride),,Parenteral / IV
+389-001,Melarsoprol,Melarsoprol,Parenteral > General injections > IV: 3.6% in 5 mL ampoule solution (180 mg of active compound),3.6% in 5 mL ampoule solution (180 mg of active compound),,Parenteral / IV
+390-001,Nifurtimox,Nifurtimox,Oral > Solid > tablet: 30 mg (scored); 120 mg (scored),,tablet,Oral
+391-001,Benznidazole,Benznidazole,Oral > Solid > tablet: 100 mg (scored); 50 mg (scored); 12.5 mg,,tablet,Oral
+392-001,Propranolol,Propranolol,Oral > Solid > tablet: 40 mg (hydrochloride); 10 mg (hydrochloride),,tablet,Oral
+393-001,Levodopa + carbidopa,Levodopa + carbidopa,Oral > Solid: 100 mg + 10 mg tablet; 250 mg + 25 mg tablet; 100 mg + 25 mg tablet,,Solid,Oral
+394-001,Ferrous salt + folic acid,Ferrous salt + folic acid,Oral > Solid > tablet: 60 mg elemental iron + 400 µg tablet; 60 mg elemental iron + 2.8 mg,,tablet,Oral
+395-001,Ceftazidime + avibactam,Ceftazidime + avibactam,Parenteral > General injections > IV: 2 g in vial + 0.5 g in vial powder for injection,2 g in vial + 0.5 g in vial powder for injection,,Parenteral / IV
+396-001,Meropenem + vaborbactam,Meropenem + vaborbactam,Parenteral > General injections > IV: 1 g in vial + 1 g in vial powder for injection,1 g in vial + 1 g in vial powder for injection,,Parenteral / IV
+397-001,Plazomicin,Plazomicin,Parenteral > General injections > IV: 500 mg per 10 mL,500 mg per 10 mL,,Parenteral / IV
+398-001,Ceftolozane + tazobactam,Ceftolozane + tazobactam,Parenteral > General injections > IV: 1 g + 0.5 g powder for injection,1 g + 0.5 g powder for injection,,Parenteral / IV
+401-001,Cefuroxime,Cefuroxime,Parenteral > General injections > IV: 250 mg in vial (as sodium salt) powder for injection; 750 mg in vial (as sodium salt) powder for injection; 1.5 g in vial (as sodium salt) powder for injection,,,Parenteral / IV
+403,Gefitinib,Gefitinib,,,,
+404,Afatinib,Afatinib,,,,
+405-001,Erlotinib,Erlotinib,Oral > Solid: 100 mg; 150 mg,,Solid,Oral
+406-001,Abiraterone,Abiraterone,Oral > Solid: 250 mg; 500 mg,,Solid,Oral
+407-001,Bortezomib,Bortezomib,Parenteral > General injections > unspecified: 3.5 mg in vial powder for injection,3.5 mg in vial powder for injection,,Parenteral
+408-001,Lenalidomide,Lenalidomide,Oral > Solid: 25 mg,25 mg,Solid,Oral
+409-001,Thalidomide,Thalidomide,Oral > Solid: 50 mg,50 mg,Solid,Oral
+410,Trihexyphenidyl,Trihexyphenidyl,,,,
+413,Nadroparin,Nadroparin,,,,
+414,Dalteparin,Dalteparin,,,,
+415,Epoetin alfa,Epoetin alfa,,,,
+416,Epoetin beta,Epoetin beta,,,,
+417,Epoetin theta,Epoetin theta,,,,
+418,Darbepoetin alfa,Darbepoetin alfa,,,,
+419,Methoxy polyethylene glycol-epoetin beta,Methoxy polyethylene glycol-epoetin beta,,,,
+420,Norethisterone,Norethisterone,,,,
+421,Copper-containing intrauterine device,Copper-containing intrauterine device,,,,
+422,Condoms,Condoms,,,,
+423,Diaphragms,Diaphragms,,,,
+424-001,Levonorgestrel-releasing implant,Levonorgestrel-releasing implant,Implant > Subdermal: 75 mg per rod (two-rods),75 mg per rod (two-rods),Subdermal,Implant
+425-001,Carbetocin,Carbetocin,Parenteral > General injections > IV: 100 µg per mL (heat stable),100 µg per mL (heat stable),,Parenteral / IV
+426-001,Caffeine citrate,Caffeine citrate,Parenteral > General injections > IV: 20 mg per mL (equivalent to 10 mg caffeine base per mL),20 mg per mL (equivalent to 10 mg caffeine base per mL),,Parenteral / IV
+426-002,Caffeine citrate,Caffeine citrate,Oral > Liquid: 20 mg per mL (equivalent to 10 mg caffeine base per mL),20 mg per mL (equivalent to 10 mg caffeine base per mL),Liquid,Oral
+427,Indometacin,Indometacin,,,,
+428-001,Dinoprostone (prostaglandin E2),Dinoprostone (prostaglandin E2),Parenteral > General injections > IV: 1 mg per mL,1 mg per mL,,Parenteral / IV
+429-001,Intraperitoneal dialysis solution,Intraperitoneal dialysis solution,Solution: of appropriate composition in accordance with local clinical guidelines.,,,
+430,Diphtheria vaccine,Diphtheria vaccine,,,,
+434,Dengue vaccine,Dengue vaccine,,,,
+435,Cholera vaccine,Cholera vaccine,,,,
+436,Japanese encephalitis vaccine,Japanese encephalitis vaccine,,,,
+437,Tick-borne encephalitis vaccine,Tick-borne encephalitis vaccine,,,,
+438,Meningococcal meningitis vaccine,Meningococcal meningitis vaccine,,,,
+439,Influenza vaccine (seasonal),Influenza vaccine (seasonal),,,,
+450-001,Efavirenz,Efavirenz,Oral > Solid: 600 mg tablet,600 mg tablet,Solid,Oral
+451-001,Nevirapine,Nevirapine,Oral > Liquid: 50 mg per 5 mL,50 mg per 5 mL,Liquid,Oral
+451-002,Nevirapine,Nevirapine,Oral > Solid > dispersible tablet: 50 mg,50 mg,dispersible tablet,Oral
+451-003,Nevirapine,Nevirapine,Oral > Solid > tablet: 200 mg,200 mg,tablet,Oral
+453-001,Lopinavir + ritonavir,Lopinavir + ritonavir,Oral > Solid > tablet: 100 mg + 25 mg tablet (heat-stable); 200 mg + 50 mg tablet (heat-stable),,tablet,Oral
+453-002,Lopinavir + ritonavir,Lopinavir + ritonavir,Oral > Solid > dosage form: 40 mg + 10 mg,40 mg + 10 mg,,Oral
+454-001,Fresh-frozen plasma,Fresh-frozen plasma,Parenteral > General injections > IV:,,,Parenteral / IV
+455,Enzalutamide,Enzalutamide,,,,
+456-001,Platelets,Platelets,Parenteral > General injections > IV:,,,Parenteral / IV
+457-001,Red blood cells,Red blood cells,Parenteral > General injections > IV:,,,Parenteral / IV
+458-001,Darunavir,Darunavir,Oral > Solid: 75 mg; 400 mg; 600 mg; 800 mg,,Solid,Oral
+459-001,Whole blood,Whole blood,Parenteral > General injections > IV:,,,Parenteral / IV
+460-001,Anti-D immunoglobulin,Anti-D immunoglobulin,Parenteral > General injections > IV: 250 µg in single-dose vial,250 µg in single-dose vial,,Parenteral / IV
+460-002,Anti-D immunoglobulin,Anti-D immunoglobulin,Parenteral > General injections > IM: 250 µg in single-dose vial,250 µg in single-dose vial,,Parenteral / IM
+461-001,Ritonavir,Ritonavir,Oral > Solid: 25 mg tablet (heat stable); 100 mg tablet (heat stable),,Solid,Oral
+462-001,Anti-rabies immunoglobulin,Anti-rabies immunoglobulin,Parenteral > General injections > IM: 150 IU per mL in vial,150 IU per mL in vial,,Parenteral / IM
+462-002,Anti-rabies immunoglobulin,Anti-rabies immunoglobulin,Parenteral > Locoregional injections > Other: 150 IU per mL in vial,150 IU per mL in vial,,Parenteral
+463-001,Efavirenz + emtricitabine + tenofovir,Efavirenz + emtricitabine + tenofovir,Oral > Solid: 600 mg + 200 mg + 300 mg (tenofovir disoproxil fumarate equivalent to 245 mg tenofovir disoproxil),600 mg + 200 mg + 300 mg (tenofovir disoproxil fumarate equivalent to 245 mg tenofovir disoproxil),Solid,Oral
+464-001,Anti-tetanus immunoglobulin,Anti-tetanus immunoglobulin,Parenteral > General injections > IM: 500 IU in vial,500 IU in vial,,Parenteral / IM
+465-001,Normal immunoglobulin,Normal immunoglobulin,Parenteral > General injections > IV: 5% protein solution; 10% protein solution,,,Parenteral / IV
+465-002,Normal immunoglobulin,Normal immunoglobulin,Parenteral > General injections > IM: 16% protein solution,16% protein solution,,Parenteral / IM
+465-003,Normal immunoglobulin,Normal immunoglobulin,Parenteral > General injections > SC: 15% protein solution; 16% protein solution,,,Parenteral / SC
+466-001,"Coagulation factor VIII, plasma-derived","Coagulation factor VIII, plasma-derived",Parenteral > General injections > IV: 250 IU in vial powder for injection; 500 IU in vial powder for injection; 1000 IU in vial powder for injection,,,Parenteral / IV
+467-001,Emtricitabine + tenofovir,Emtricitabine + tenofovir,Oral > Solid: 200 mg + 300 mg (tenofovir disoproxil fumarate equivalent to 245 mg tenofovir disoproxil),200 mg + 300 mg (tenofovir disoproxil fumarate equivalent to 245 mg tenofovir disoproxil),Solid,Oral
+468-001,"Coagulation factor IX, plasma-derived","Coagulation factor IX, plasma-derived",Parenteral > General injections > IV: 500 IU in vial powder for injection; 1000 IU in vial powder for injection,,,Parenteral / IV
+470-001,Lamivudine + zidovudine,Lamivudine + zidovudine,Oral > Solid: 30 mg + 60 mg Tablet; 150 mg + 300 mg Tablet,,Solid,Oral
+471-001,Polygeline,Polygeline,Parenteral > General injections > IV: 3.5% injectable solution,3.5% injectable solution,,Parenteral / IV
+472-001,Dextran 70,Dextran 70,Parenteral > General injections > IV: 6% injectable solution,6% injectable solution,,Parenteral / IV
+473-001,Ribavirin,Ribavirin,Parenteral > General injections > IV: 1000 mg per 10 mL phosphate buffer solution; 800 mg per 10 mL phosphate buffer solution,,,Parenteral / IV
+473-002,Ribavirin,Ribavirin,Oral > Solid: 200 mg; 400 mg; 600 mg,,Solid,Oral
+474-001,Valganciclovir,Valganciclovir,Oral > Liquid: 50 mg per mL (as hydrochloride) powder for oral solution,50 mg per mL (as hydrochloride) powder for oral solution,Liquid,Oral
+474-002,Valganciclovir,Valganciclovir,Oral > Solid > tablet: 450 mg (as hydrochloride),450 mg (as hydrochloride),tablet,Oral
+478,Apixaban,Apixaban,,,,
+479-001,Dabigatran,Dabigatran,Oral > Solid: 110 mg; 150 mg,,Solid,Oral
+480,Edoxaban,Edoxaban,,,,
+481,Rivaroxaban,Rivaroxaban,,,,
+482-001,Alteplase,Alteplase,Parenteral > General injections > IV: 10 mg in vial powder for injection; 20 mg in vial powder for injection; 50 mg in vial powder for injection,,,Parenteral / IV
+483-001,Dolutegravir + lamivudine + tenofovir,Dolutegravir + lamivudine + tenofovir,Oral > Solid: 50 mg + 300 mg + 300 mg (tenofovir disoproxil fumarate equivalent to 245 mg tenofovir disoproxil),50 mg + 300 mg + 300 mg (tenofovir disoproxil fumarate equivalent to 245 mg tenofovir disoproxil),Solid,Oral
+490-001,Entecavir,Entecavir,Oral > Liquid: 0.05 mg per mL,0.05 mg per mL,Liquid,Oral
+490-002,Entecavir,Entecavir,Oral > Solid: 0.5 mg; 1 mg,,Solid,Oral
+491-001,Glecaprevir + pibrentasvir,Glecaprevir + pibrentasvir,Oral > Solid: 50 mg + 20 mg granules,50 mg + 20 mg granules,Solid,Oral
+491-002,Glecaprevir + pibrentasvir,Glecaprevir + pibrentasvir,Oral > Solid > tablet: 100 mg + 40 mg,100 mg + 40 mg,tablet,Oral
+495-001,Ledipasvir + sofosbuvir,Ledipasvir + sofosbuvir,Oral > Solid: 90 mg + 400 mg tablet,90 mg + 400 mg tablet,Solid,Oral
+496,Atenolol,Atenolol,,,,
+497,Metoprolol,Metoprolol,,,,
+498,Carvedilol,Carvedilol,,,,
+505-001,Diazoxide,Diazoxide,Oral > Liquid: 50 mg per mL,50 mg per mL,Liquid,Oral
+505-002,Diazoxide,Diazoxide,Oral > Solid: 50 mg,50 mg,Solid,Oral
+506-001,Methimazole,Methimazole,Oral > Solid > tablet: 5 mg; 10 mg,,tablet,Oral
+507,Carbimazole,Carbimazole,,,,
+508-001,Antivenom immunoglobulin,Antivenom immunoglobulin,Parenteral > General injections > IV:,,,Parenteral / IV
+511-001,Diphtheria antitoxin,Diphtheria antitoxin,Parenteral > General injections > IM: 10000 IU in vial; 20000 IU in vial,,,Parenteral / IM
+512,Homatropine,Homatropine,,,,
+514-001,Pancreatic enzymes,Pancreatic enzymes,Capsule (modified release): 10 000 lipase units + 8000 amylase units + 600 protease units; 25 000 lipase units + 18 000 amylase units + 1000 protease units.,,,
+514-002,Pancreatic enzymes,Pancreatic enzymes,*Units expressed in Ph. Eur,,,
+520,Podophyllotoxin,Podophyllotoxin,,,,
+524,Propanol,Propanol,,,,
+525-001,Glutaral,Glutaral,Local > Topical > Solution: 2%,2%,Solution,Local
+526,Pravastatin,Pravastatin,,,,
+527,Lovastatin,Lovastatin,,,,
+528,Fluvastatin,Fluvastatin,,,,
+529,Atorvastatin,Atorvastatin,,,,
+530-001,Nicotine replacement therapy,Nicotine replacement therapy,Local > Topical > Transdermal patch: 5 to 30 mg per 16 hour; 7 to 21 mg per 24 hour,,Transdermal patch,Local
+530-002,Nicotine replacement therapy,Nicotine replacement therapy,Oral > Solid > lozenge: 2 mg; 4 mg lozenge,,lozenge,Oral
+530-003,Nicotine replacement therapy,Nicotine replacement therapy,Local > Buccal > Oral spray: 1 mg per actuation,1 mg per actuation,Oral spray,Local
+530-004,Nicotine replacement therapy,Nicotine replacement therapy,Local > Buccal > Chewing gum: 2 mg; 4 mg,,Chewing gum,Local
+531-001,Lisinopril + amlodipine,Lisinopril + amlodipine,Oral > Solid: 10 mg + 5 mg; 20 mg + 5 mg; 20 mg + 10 mg,,Solid,Oral
+532-001,Lisinopril + hydrochlorothiazide,Lisinopril + hydrochlorothiazide,Oral > Solid: 10 mg + 12.5 mg; 20 mg + 12.5 mg; 20 mg + 25 mg,,Solid,Oral
+533-001,Telmisartan + amlodipine,Telmisartan + amlodipine,Oral > Solid: 40 mg + 5 mg; 80 mg + 5 mg; 80 mg + 10 mg,,Solid,Oral
+534-001,Telmisartan + hydrochlorothiazide,Telmisartan + hydrochlorothiazide,Oral > Solid: 40 mg + 12.5 mg; 80 mg + 12.5 mg; 80 mg + 25 mg,,Solid,Oral
+536-001,Aprepitant,Aprepitant,Oral > Liquid: 125 mg powder for oral suspension (in sachet),125 mg powder for oral suspension (in sachet),Liquid,Oral
+536-002,Aprepitant,Aprepitant,Oral > Solid > capsule: 80 mg; 125 mg; 165 mg,,capsule,Oral
+539-001,Tiotropium bromide,Tiotropium bromide,Respiratory > Inhalation > powder: 18 µg in capsule,18 µg in capsule,powder,Respiratory
+539-002,Tiotropium bromide,Tiotropium bromide,Respiratory > Inhalation > solution: 1.25 µg per actuation in soft mist inhaler; 2.5 µg per actuation in soft mist inhaler,,solution,Respiratory
+540-001,Oral rehydration salts,Oral rehydration salts,"Powder for dilution in 200 mL, 500 mL, 1 L:",,,
+540-002,Oral rehydration salts,Oral rehydration salts,- glucose 75 mEq or mmol/L,,,
+540-003,Oral rehydration salts,Oral rehydration salts,- sodium 75 mEq or mmol/L,,,
+540-004,Oral rehydration salts,Oral rehydration salts,- chloride 65 mEq or mmol/L,,,
+540-005,Oral rehydration salts,Oral rehydration salts,- potassium 20 mEq or mmol/L,,,
+540-006,Oral rehydration salts,Oral rehydration salts,- citrate 10 mEq or mmol/L,,,
+540-007,Oral rehydration salts,Oral rehydration salts,- osmolarity 245 mOsm/L,,,
+540-008,Oral rehydration salts,Oral rehydration salts,- glucose 13.5 g/L,,,
+540-009,Oral rehydration salts,Oral rehydration salts,- sodium chloride 2.6 g/L,,,
+540-010,Oral rehydration salts,Oral rehydration salts,- potassium chloride 1.5 g/L,,,
+540-011,Oral rehydration salts,Oral rehydration salts,- trisodium citrate dihydrate 2.9 g/L,,,
+541-001,Oral rehydration salts - zinc sulfate,Oral rehydration salts - zinc sulfate,Oral > Other: ORS powder for dilution and zinc sulfate dispersible tablet 20 mg (co-packaged),ORS powder for dilution and zinc sulfate dispersible tablet 20 mg (co-packaged),,Oral
+542-001,Glucose + sodium chloride,Glucose + sodium chloride,Parenteral > General injections > IV: 4% + 0.18% (equivalent to Na+ 30 mmol/L and Cl- 30 mmol/L; 5% + 0.9% (equivalent to Na+ 150 mmol/L and Cl- 150 mmol/L); 5% + 0.45% (equivalent to Na+ 75 mmol/L and Cl- 75 mmol/L),,,Parenteral / IV
+543-001,Sodium hydrogen carbonate,Sodium hydrogen carbonate,Parenteral > General injections > IV: 1.4% isotonic (equivalent to Na+ 167 mmol/L and HCO3- 167 mmol/L); 8.4% in 10 mL ampoule (equivalent to Na+ 1000 mmol/L and HCO3- 1000 mmol/L),,,Parenteral / IV
+544-001,Compound sodium lactate solution,Compound sodium lactate solution,Parenteral > General injections > IV: injectable solution,,,Parenteral / IV
+546-001,Multiple micronutrient powder,Multiple micronutrient powder,Sachets containing:,,,
+546-002,Multiple micronutrient powder,Multiple micronutrient powder,- iron (elemental) 12.5 mg (as coated ferrous fumarate),,,
+546-003,Multiple micronutrient powder,Multiple micronutrient powder,- zinc (elemental) 5 mg,,,
+546-004,Multiple micronutrient powder,Multiple micronutrient powder,- vitamin A 300 micrograms,,,
+546-005,Multiple micronutrient powder,Multiple micronutrient powder,- with or without other micronutrients at recommended daily values,,,
+547,Mesalazine,Mesalazine,,,,
+548,Etanercept,Etanercept,,,,
+549,Infliximab,Infliximab,,,,
+550,Certolizumab pegol,Certolizumab pegol,,,,
+551,Golimumab,Golimumab,,,,
+552-001,Adalimumab,Adalimumab,Parenteral > General injections > SC: 40 mg per 0.8 mL; 40 mg per 0.4 mL; 10 mg per 0.2 mL; 20 mg per 0.4 mL,,,Parenteral / SC
+552-002,Adalimumab,Adalimumab,Parenteral > General injections > SC: 10 mg per 0.2 mL mL in pre-filled syringe or pre-filled pen.; 20 mg per 0.2 mL mL in pre-filled syringe or pre-filled pen.; 20 mg per 0.4 mL mL in pre-filled syringe or pre-filled pen.; 40 mg per 0.4 mL mL in pre-filled syringe or pre-filled pen.; 40 mg per 0.8 mL mL in pre-filled syringe or pre-filled pen.; 80 mg per 0.8 mL mL in pre-filled syringe or pre-filled pen.,,,Parenteral / SC
+553-001,Tacrolimus,Tacrolimus,Parenteral > General injections > IV: 5 mg per mL in 1 mL vial,5 mg per mL in 1 mL vial,,Parenteral / IV
+553-002,Tacrolimus,Tacrolimus,Oral > Liquid: 0.2 mg granules for oral suspension; 1 mg granules for oral suspension,,Liquid,Oral
+553-003,Tacrolimus,Tacrolimus,Oral > Solid: 0.5 mg (immediate-release); 0.75 mg (immediate-release); 1 mg (immediate-release); 2 mg (immediate-release); 5 mg (immediate-release),,Solid,Oral
+554-001,Arsenic trioxide,Arsenic trioxide,Parenteral > General injections > IV: 1 mg per mL concentrate for solution for infusion; 2 mg per mL concentrate for solution for infusion,,,Parenteral / IV
+555-001,Realgar-indigo naturalis formulation,Realgar-indigo naturalis formulation,Oral > Solid: 270 mg (containing tetra-arsenic tetra-sulfide 30 mg),270 mg (containing tetra-arsenic tetra-sulfide 30 mg),Solid,Oral
+556-001,Melphalan,Melphalan,Parenteral > General injections > IV: 50 mg in vial powder for injection,50 mg in vial powder for injection,,Parenteral / IV
+556-002,Melphalan,Melphalan,Oral > Solid: 2 mg,2 mg,Solid,Oral
+557-001,Fexinidazole,Fexinidazole,Oral > Solid > tablet: 600 mg,600 mg,tablet,Oral
+557-002,Fexinidazole,Fexinidazole,Oral > Solid: 600 mg,600 mg,Solid,Oral
+558-001,Pegaspargase,Pegaspargase,Parenteral > General injections > IV: 3750 units per 5 mL in vial; 3750 units in vial powder for injection,,,Parenteral / IV
+559,Oxycodone,Oxycodone,,,,
+560,Hydromorphone,Hydromorphone,,,,
+561-001,Polymyxin B (injection),Polymyxin B (injection),Parenteral > General injections > IV: 500000 IU in vial powder for injection (equivalent to 50 mg polymyxin B base),500000 IU in vial powder for injection (equivalent to 50 mg polymyxin B base),,Parenteral / IV
+563,Valaciclovir,Valaciclovir,,,,
+564-001,Amodiaquine - sulfadoxine + pyrimethamine,Amodiaquine - sulfadoxine + pyrimethamine,Oral > Solid > dispersible tablet: 76.5 mg (as hydrochloride) [3] + 250 mg + 12.5 mg [1] in co-package; 153 mg (as hydrochloride) [3] + 500 mg + 25 mg [1] in co-package; 75 mg (as hydrochloride) [3] + 250 mg + 12.5 mg [1] in co-package; 150 mg (as hydrochloride) [3] + 500 mg + 25 mg [1] in co-package,,dispersible tablet,Oral
+565-001,Pembrolizumab,Pembrolizumab,Parenteral > General injections > IV: 25 mg per mL in 4 mL vial,25 mg per mL in 4 mL vial,,Parenteral / IV
+565-002,Pembrolizumab,Pembrolizumab,Parenteral > General injections > IV: 25 mg per mL in 4 mL vial powder for injection,25 mg per mL in 4 mL vial powder for injection,,Parenteral / IV
+566-001,Nivolumab,Nivolumab,Parenteral > General injections > IV: 10 mg per mL concentrate solution for infusion,10 mg per mL concentrate solution for infusion,,Parenteral / IV
+566-002,Nivolumab,Nivolumab,Parenteral > General injections > IV: 10 mg per mL in 4 mL vial concentrate solution for infusion; 10 mg per mL in 10 mL vial concentrate solution for infusion; 10 mg per mL in 12 mL vial concentrate solution for infusion; 10 mg per mL in 24 mL vial concentrate solution for infusion,,,Parenteral / IV
+568-001,Glatiramer acetate,Glatiramer acetate,Parenteral > General injections > SC: 20 mg per mL in pre-filled syringe; 40 mg per mL in pre-filled syringe,,,Parenteral / SC
+570,Atezolizumab,Atezolizumab,,,,
+571-001,Sumatriptan,Sumatriptan,Parenteral > General injections > SC: 6 mg per 0.5 mL in pre-filled pen; 6 mg per 0.5 mL in pre-filled syringe,,,Parenteral / SC
+571-002,Sumatriptan,Sumatriptan,Oral > Solid > tablet: 50 mg,50 mg,tablet,Oral
+573,Insulin glargine,Insulin glargine,,,,
+574,Insulin detemir,Insulin detemir,,,,
+575,Insulin degludec,Insulin degludec,,,,
+586-001,Ready to use therapeutic food,Ready to use therapeutic food,Biscuit or paste of nutritional composition as determined by the UN joint statement on the community-based management of severe acute malnutrition and Codex alimentarius guidelines.,,,
+587-001,Water for injection,Water for injection,Parenteral > General injections > unspecified: 2 mL ampoule; 5 mL ampoule; 10 mL ampoule,,,Parenteral
+592,Bromocriptine,Bromocriptine,,,,
+593-001,Cabergoline,Cabergoline,Oral > Solid > tablet: 0.5 mg; 1 mg,,tablet,Oral
+599-001,Trimethoprim,Trimethoprim,Oral > Liquid: 50 mg per mL,50 mg per mL,Liquid,Oral
+599-002,Trimethoprim,Trimethoprim,Oral > Solid: 100 mg; 200 mg,,Solid,Oral
+600,Imipenem + cilastatin,Imipenem + cilastatin,,,,
+604-001,Anti-rabies virus monoclonal antibodies,Anti-rabies virus monoclonal antibodies,Parenteral > Locoregional injections > Intradermal: 40 IU per mL in 1.25 mL vial (human); 40 IU per mL in 2.5 mL vial (human); 100 IU per mL in 2.5 mL vial (human); 300 IU per mL in 10 mL vial (murine); 600 IU per mL in 1 mL vial (murine); 600 IU per mL in 2.5 mL vial (murine); 600 IU per mL in 5 mL vial (murine),,,Parenteral / Intradermal
+605-001,Equine rabies immunoglobulin,Equine rabies immunoglobulin,Parenteral > Locoregional injections > Intradermal: 150 IU per mL in vial; 200 IU per mL in vial; 300 IU per mL in vial; 400 IU per mL in vial,,,Parenteral / Intradermal
+606-001,Bupropion,Bupropion,Oral > Solid: 150 mg sustained-release (hydrochloride),150 mg sustained-release (hydrochloride),Solid,Oral
+607-001,Varenicline,Varenicline,Oral > Solid: 0.5 mg; 1 mg,,Solid,Oral
+608,Calcitriol,Calcitriol,,,,
+609-001,Calcipotriol,Calcipotriol,Local > Topical > Cream: 50 µg per mL (0.005%),50 µg per mL (0.005%),Cream,Local
+609-002,Calcipotriol,Calcipotriol,Local > Topical > Lotion: 50 µg per mL (0.005%),50 µg per mL (0.005%),Lotion,Local
+609-003,Calcipotriol,Calcipotriol,Local > Topical > Ointment: 50 µg per mL (0.005%),50 µg per mL (0.005%),Ointment,Local
+610,Tacalcitol,Tacalcitol,,,,
+611-001,Cefiderocol,Cefiderocol,Parenteral > General injections > IV: 1 g in vial (as sulfate tosylate) powder for injection,1 g in vial (as sulfate tosylate) powder for injection,,Parenteral / IV
+612,Canagliflozin,Canagliflozin,,,,
+613,Dapagliflozin,Dapagliflozin,,,,
+614-001,Empagliflozin,Empagliflozin,Oral > Solid: 10 mg; 25 mg,,Solid,Oral
+615-001,Everolimus,Everolimus,Oral > Solid > dispersible tablet: 2 mg; 3 mg; 5 mg,,dispersible tablet,Oral
+615-002,Everolimus,Everolimus,Oral > Solid > tablet: 2.5 mg; 5 mg; 7.5 mg; 10 mg,,tablet,Oral
+616-001,Glass ionomer cement,Glass ionomer cement,Local > Dental > Powder + liquid: Single-use capsules: 0.4 g powder + 0.09 mL liquid; Multi-use bottle: powder + liquid,,Powder + liquid,Local
+617-001,Silver diamine fluoride,Silver diamine fluoride,Local > Dental > Solution: 38% w/v,38% w/v,Solution,Local
+618-001,Ibrutinib,Ibrutinib,Oral > Solid: 140 mg,140 mg,Solid,Oral
+619,Caspofungin,Caspofungin,,,,
+620,Anidulafungin,Anidulafungin,,,,
+621-001,Micafungin,Micafungin,Parenteral > General injections > IV: 50 mg in vial (as sodium) powder for injection; 100 mg in vial (as sodium) powder for injection,,,Parenteral / IV
+622-001,"Insulin (analogue, long-acting)","Insulin (analogue, long-acting)",Parenteral > General injections > SC: 100 IU per mL in 3 mL cartridge solution; 100 IU per mL in 3 mL pre-filled pen solution; 100 IU per mL in 10 mL vial solution,,,Parenteral / SC
+623-001,Paliperidone,Paliperidone,Parenteral > General injections > IM: 25 mg in pre-filled syringe (as palmitate); 50 mg in pre-filled syringe (as palmitate); 75 mg in pre-filled syringe (as palmitate); 100 mg in pre-filled syringe (as palmitate); 150 mg in pre-filled syringe (as palmitate),,,Parenteral / IM
+624-001,Multiple micronutrient supplement,Multiple micronutrient supplement,Tablet containing:,,,
+624-002,Multiple micronutrient supplement,Multiple micronutrient supplement,Vit A: 800 mcg retinol activity equivalent,,,
+624-003,Multiple micronutrient supplement,Multiple micronutrient supplement,Vit C: 70 mg,,,
+624-004,Multiple micronutrient supplement,Multiple micronutrient supplement,Vit D: 5 mcg (200 IU),,,
+624-005,Multiple micronutrient supplement,Multiple micronutrient supplement,Vit E: 10 mg alpha tocopherol equivalent,,,
+624-006,Multiple micronutrient supplement,Multiple micronutrient supplement,Vit B1: 1.4 mg,,,
+624-007,Multiple micronutrient supplement,Multiple micronutrient supplement,Vit B2: 1.4 mg,,,
+624-008,Multiple micronutrient supplement,Multiple micronutrient supplement,Vit B3: 18 mg niacin equivalent,,,
+624-009,Multiple micronutrient supplement,Multiple micronutrient supplement,Vit B6: 1.9 mg,,,
+624-010,Multiple micronutrient supplement,Multiple micronutrient supplement,Folic acid: 400 mcg,,,
+624-011,Multiple micronutrient supplement,Multiple micronutrient supplement,Vit B12: 2.6 mcg,,,
+624-012,Multiple micronutrient supplement,Multiple micronutrient supplement,Iron: 30 mg,,,
+624-013,Multiple micronutrient supplement,Multiple micronutrient supplement,Iodine: 150 mcg,,,
+624-014,Multiple micronutrient supplement,Multiple micronutrient supplement,Zinc: 15 mg,,,
+624-015,Multiple micronutrient supplement,Multiple micronutrient supplement,Selenium: 65 mcg,,,
+624-016,Multiple micronutrient supplement,Multiple micronutrient supplement,Copper: 2 mg,,,
+625-001,Rasburicase,Rasburicase,Parenteral > General injections > IV: 1.5 mg in vial powder and 1 mL solvent for solution; 7.5 mg in vial powder and 5 mL solvent for solution,,,Parenteral / IV
+626-001,Daclatasvir + sofosbuvir,Daclatasvir + sofosbuvir,Oral > Solid > tablet: 60 mg (as dihydrochloride) + 400 mg,60 mg (as dihydrochloride) + 400 mg,tablet,Oral
+627-001,Isoniazid + rifapentine,Isoniazid + rifapentine,Oral > Solid: 300 mg + 300 mg tablet (scored),300 mg + 300 mg tablet (scored),Solid,Oral
+628,Thiopental,Thiopental,,,,
+629,Dolasetron,Dolasetron,,,,
+630,Granisetron,Granisetron,,,,
+631,Palonosetron,Palonosetron,,,,
+632,Tropisetron,Tropisetron,,,,
+633,Cetirizine,Cetirizine,,,,
+634,Fexofenadine,Fexofenadine,,,,
+635-001,Prednisone,Prednisone,Oral > Solid > tablet: 1 mg,1 mg,tablet,Oral
+636-001,Terizidone,Terizidone,Oral > Solid > capsule: 250 mg,250 mg,capsule,Oral
+637-001,Protionamide,Protionamide,Oral > Solid > tablet: 250 mg (scored),250 mg (scored),tablet,Oral
+638,Lamivudine + tenofovir,Lamivudine + tenofovir,,,,
+639,Tinidazole,Tinidazole,,,,
+640,Flutamide,Flutamide,,,,
+641,Nilutamide,Nilutamide,,,,
+642,Levodopa + benserazide,Levodopa + benserazide,,,,
+643-001,Deferasirox,Deferasirox,Oral > Solid > dispersible tablet: 100 mg; 125 mg; 250 mg; 400 mg; 500 mg,,dispersible tablet,Oral
+643-002,Deferasirox,Deferasirox,Oral > Solid > tablet: 90 mg; 180 mg; 360 mg,,tablet,Oral
+644,Buprenorphine,Buprenorphine,,,,
+645,Chlorothiazide,Chlorothiazide,,,,
+646,Chlortalidone,Chlortalidone,,,,
+647,Indapamide,Indapamide,,,,
+648,Bumetanide,Bumetanide,,,,
+649,Torasemide,Torasemide,,,,
+650-001,Precipitated sulfur,Precipitated sulfur,Local > Topical > Ointment:,,Ointment,Local
+651,Cyclopentolate,Cyclopentolate,,,,
+652,Bisacodyl,Bisacodyl,,,,
+653,Netilmicin,Netilmicin,,,,
+654,Tobramycin,Tobramycin,,,,
+655,Chlortetracycline,Chlortetracycline,,,,
+656,Oxytetracycline,Oxytetracycline,,,,
+657,Carbachol,Carbachol,,,,
+658,Methylergometrine,Methylergometrine,,,,
+664,Ciclesonide,Ciclesonide,,,,
+666,Fluticasone,Fluticasone,,,,
+667,Mometasone,Mometasone,,,,
+668,Budesonide + salmeterol,Budesonide + salmeterol,,,,
+669,Beclometasone + formoterol,Beclometasone + formoterol,,,,
+670,Mometasone + formoterol,Mometasone + formoterol,,,,
+671,Fluticasone + formoterol,Fluticasone + formoterol,,,,
+672,Fluticasone furoate + vilanterol,Fluticasone furoate + vilanterol,,,,
+673,Terbutaline,Terbutaline,,,,
+674,Aclidinium,Aclidinium,,,,
+675,Glycopyrronium,Glycopyrronium,,,,
+676,Umeclidinium,Umeclidinium,,,,
+677-001,Ethinylestradiol + etonogestrel,Ethinylestradiol + etonogestrel,Local > Vaginal > vaginal ring: 2.7 mg + 11.7 mg,2.7 mg + 11.7 mg,vaginal ring,Local
+724,Dicloxacillin,Dicloxacillin,,,,
+732,Flucloxacillin,Flucloxacillin,,,,
+751,Nafcillin,Nafcillin,,,,
+756,Oxacillin,Oxacillin,,,,
+784,Tedizolid,Tedizolid,,,,
+818,Meticillin,Meticillin,,,,
+873,Goserelin,Goserelin,,,,
+874,Triptorelin,Triptorelin,,,,
+875-001,Hypochlorous acid,Hypochlorous acid,Solution (aqueous): containing hypochlorous acid ≥ 150 parts per million,,,
+876,Kanamycin,Kanamycin,,,,
+893-001,Triamcinolone hexacetonide,Triamcinolone hexacetonide,Parenteral > Locoregional injections > Intra-articular: 20 mg per mL in vial,20 mg per mL in vial,Intra-articular,Parenteral
+895-001,Zanubrutinib,Zanubrutinib,Oral > Solid > capsule: 80 mg,80 mg,capsule,Oral
+897-001,Sevoflurane,Sevoflurane,Respiratory > Inhalation > liquid:,,liquid,Respiratory
+899-001,Ravidasvir,Ravidasvir,Oral > Solid > tablet: 200 mg,200 mg,tablet,Oral
+900-001,Ansuvimab,Ansuvimab,Parenteral > General injections > IV: 400 mg powder for injection,400 mg powder for injection,,Parenteral / IV
+901-001,Atoltivimab + maftivimab + odesivimab,Atoltivimab + maftivimab + odesivimab,Parenteral > General injections > IV: 241.7 mg + 241.7 mg + 241.7 mg in 14.5 mL vial,241.7 mg + 241.7 mg + 241.7 mg in 14.5 mL vial,,Parenteral / IV
+902-001,Levetiracetam,Levetiracetam,Oral > Liquid: 100 mg per mL,100 mg per mL,Liquid,Oral
+902-002,Levetiracetam,Levetiracetam,Oral > Solid > tablet: 250 mg; 500 mg; 750 mg; 1000 mg,,tablet,Oral
+902-003,Levetiracetam,Levetiracetam,Parenteral > General injections > IV: 100 mg per mL in 5 mL ampoule or vial; 5 mg per mL in 100 mL bag; 10 mg per mL in 100 mL bag; 15 mg per mL in 100 mL bag,,,Parenteral / IV
+903-001,Cladribine,Cladribine,Oral > Solid > tablet: 10 mg,10 mg,tablet,Oral
+904-001,P-aminosalicylate sodium,P-aminosalicylate sodium,Oral > Liquid: 5.52 g in sachet (equivalent to 4 g p-aminosalicylic acid) powder for oral solution,5.52 g in sachet (equivalent to 4 g p-aminosalicylic acid) powder for oral solution,Liquid,Oral
+905-001,Medicines for COVID-19,Medicines for COVID-19,Refer to WHO living guidelines,,,
+906-001,Doxorubicin (as pegylated liposomal),Doxorubicin (as pegylated liposomal),Parenteral > General injections > IV: 2 mg per mL in 10 mL vial (hydrochloride); 2 mg per mL in 25 mL vial (hydrochloride),,,Parenteral / IV
+907-001,Pegfilgrastim,Pegfilgrastim,Parenteral > General injections > SC: 6 mg per 0.6 mL in pre-filled syringe,6 mg per 0.6 mL in pre-filled syringe,,Parenteral / SC
+908-001,Acamprosate calcium,Acamprosate calcium,Oral > Solid > tablet: 333 mg,333 mg,tablet,Oral
+909-001,Naltrexone,Naltrexone,Parenteral > General injections > IM: 380 mg in vial (extended-release),380 mg in vial (extended-release),,Parenteral / IM
+909-002,Naltrexone,Naltrexone,Oral > Solid > tablet: 50 mg,50 mg,tablet,Oral
+910-001,Acetylsalicylic acid + atorvastatin + ramipril,Acetylsalicylic acid + atorvastatin + ramipril,Oral > Solid > tablet: 100 mg + 20 mg + 2.5 mg; 100 mg + 20 mg + 5 mg; 100 mg + 20 mg + 10 mg; 100 mg + 40 mg + 2.5 mg; 100 mg + 40 mg + 5 mg; 100 mg + 40 mg + 10 mg,,tablet,Oral
+911-001,Acetylsalicylic acid + simvastatin + ramipril + atenolol + hydrochlorothiazide,Acetylsalicylic acid + simvastatin + ramipril + atenolol + hydrochlorothiazide,Oral > Solid > tablet: 100 mg + 20 mg + 5 mg + 50 mg + 12.5 mg,100 mg + 20 mg + 5 mg + 50 mg + 12.5 mg,tablet,Oral
+912-001,Atorvastatin + perindopril + amlodipine,Atorvastatin + perindopril + amlodipine,Oral > Solid > tablet: 20 mg + 5 mg + 5 mg; 20 mg + 10 mg + 10 mg; 40 mg + 5 mg + 5 mg; 40 mg + 10 mg + 10 mg,,tablet,Oral
+913-001,Octreotide,Octreotide,"Parenteral > General injections > IM: 20 mg in vial (modified-release, as acetate) plus diluent","20 mg in vial (modified-release, as acetate) plus diluent",,Parenteral / IM
+913-002,Octreotide,Octreotide,"Parenteral > General injections > SC: 0.05 mg per mL in 1 mL vial (immediate-release, as acetate); 0.1 mg per mL in 1 mL vial (immediate-release, as acetate); 0.5 mg per mL in 1 mL vial (immediate-release, as acetate)",,,Parenteral / SC
+914,Cryoprecipitate (native),Cryoprecipitate (native),,,,
+915-001,Cryoprecipitate (pathogen-reduced),Cryoprecipitate (pathogen-reduced),Injection: frozen liquid in bag or lyophilized powder in vial containing:,,,
+915-002,Cryoprecipitate (pathogen-reduced),Cryoprecipitate (pathogen-reduced),> 50 IU Factor VIII,,,
+915-003,Cryoprecipitate (pathogen-reduced),Cryoprecipitate (pathogen-reduced),> 100 IU vWF,,,
+915-004,Cryoprecipitate (pathogen-reduced),Cryoprecipitate (pathogen-reduced),> 140 mg clottable fibrinogen per unit,,,
+916,Deferiprone,Deferiprone,,,,
+917-001,Letrozole,Letrozole,Oral > Solid > dosage form: 2.5 mg,2.5 mg,,Oral
+918-001,Olanzapine,Olanzapine,Parenteral > General injections > IM: 10 mg in vial powder for injection,10 mg in vial powder for injection,,Parenteral / IM
+919-001,Pretomanid,Pretomanid,Oral > Solid > tablet: 200 mg,200 mg,tablet,Oral
+920-001,Quetiapine,Quetiapine,Oral > Solid > tablet: 25 mg (immediate-release); 100 mg (immediate-release); 150 mg (immediate-release); 200 mg (immediate-release); 300 mg (immediate-release); 50 mg (modified-release); 150 mg (modified-release); 200 mg (modified-release); 300 mg (modified-release); 400 mg (modified-release),,tablet,Oral
+921-001,Aripiprazole,Aripiprazole,Parenteral > General injections > IM: 300 mg powder and solvent for suspension; 400 mg powder and solvent for suspension,,,Parenteral / IM
+922-001,Resin-based composite (low-viscosity),Resin-based composite (low-viscosity),Local > Topical > Other: Single-use applicator or multi-use bottle,,,Local
+923-001,Resin-based composite (high-viscosity),Resin-based composite (high-viscosity),Local > Topical > Other: Single-use capsule or multi-use syringe,,,Local
+924,Haloperidol decanoate,Haloperidol decanoate,,,,
+925,Zuclopenthixol decanoate,Zuclopenthixol decanoate,,,,
+932,Liraglutide,Liraglutide,,,,
+937-001,Cemiplimab,Cemiplimab,Parenteral > General injections > IV: 50 mg per mL in 7 mL vial concentrate for solution for infusion,50 mg per mL in 7 mL vial concentrate for solution for infusion,,Parenteral / IV
+940,Coagulation factor IX complex,Coagulation factor IX complex,,,,
+943-001,"Sunscreen, broad-spectrum","Sunscreen, broad-spectrum",Topical:,,,
+943-002,"Sunscreen, broad-spectrum","Sunscreen, broad-spectrum","Therapeutic broad-spectrum sunscreens should contain proven active ingredients in appropriate amounts to absorb or filter UVA and UVB radiation, and have a high sun protection factor (SPF).",,,
+946-001,Ustekinumab,Ustekinumab,Parenteral > General injections > SC: 45 mg per 0.5 mL in vial; 45 mg per 0.5 mL in pre-filled syringe; 45 mg per 0.5 mL in pre-filled pen; 90 mg per mL in pre-filled syringe; 90 mg per mL in pre-filled pen,,,Parenteral / SC
+947-001,Abacavir + dolutegravir + lamivudine,Abacavir + dolutegravir + lamivudine,"Oral > Solid > tablet: 60 mg (as sulfate) + 5 mg + 30 mg (dispersible, scored)","60 mg (as sulfate) + 5 mg + 30 mg (dispersible, scored)",tablet,Oral
+948-001,Arpraziquantel,Arpraziquantel,Oral > Solid > dispersible tablet: 150 mg,150 mg,dispersible tablet,Oral
+949-001,Blinatumomab,Blinatumomab,Parenteral > General injections > IV: 35 µg in vial; 38.5 µg in vial,,,Parenteral / IV
+950-001,"Coagulation factor VIII, recombinant","Coagulation factor VIII, recombinant",Parenteral > General injections > IV: 250 IU in vial lyophilized powder for solution for injection; 500 IU in vial lyophilized powder for solution for injection; 1000 IU in vial lyophilized powder for solution for injection; 1500 IU in vial lyophilized powder for solution for injection; 2000 IU in vial lyophilized powder for solution for injection; 3000 IU in vial lyophilized powder for solution for injection; 4000 IU in vial lyophilized powder for solution for injection,,,Parenteral / IV
+951-001,"Coagulation factor IX, recombinant","Coagulation factor IX, recombinant",Parenteral > General injections > IV: 250 IU per mL in vial lyophilized powder for solution for injection; 500 IU in vial lyophilized powder for solution for injection; 1000 IU in vial lyophilized powder for solution for injection; 1500 IU in vial lyophilized powder for solution for injection; 2000 IU in vial lyophilized powder for solution for injection; 3000 IU in vial lyophilized powder for solution for injection; 4000 IU in vial lyophilized powder for solution for injection,,,Parenteral / IV
+952-001,Cytisine (cytisinicline),Cytisine (cytisinicline),Oral > Solid > tablet: 1.5 mg,1.5 mg,tablet,Oral
+953,Ebola vaccine,Ebola vaccine,,,,
+954-001,Elexacaftor + tezacaftor + ivacaftor,Elexacaftor + tezacaftor + ivacaftor,Oral > Solid > tablet: 50 mg + 25 mg + 37.5 mg; 100 mg + 50 mg + 75 mg,,tablet,Oral
+954-002,Elexacaftor + tezacaftor + ivacaftor,Elexacaftor + tezacaftor + ivacaftor,Oral > Solid > granules: 80 mg + 40 mg + 60 mg in sachet; 100 mg + 50 mg + 75 mg in sachet,,granules,Oral
+955-001,Emicizumab,Emicizumab,Parenteral > General injections > SC: 12 mg per 0.4 mL in vial; 30 mg per mL in mL vial; 60 mg per 0.4 mL in vial; 105 mg per 0.7 mL in vial; 150 mg per mL in vial; 300 mg per 2 mL in vial,,,Parenteral / SC
+956-001,Glycerol,Glycerol,Local > Topical > Cream: 15 to 20%,15 to 20%,Cream,Local
+957,Hepatitis E vaccine,Hepatitis E vaccine,,,,
+958-001,"Insulin (analogue, rapid-acting)","Insulin (analogue, rapid-acting)",Parenteral > General injections > SC: 100 IU per 1 mL in 10 mL vial; 100 IU per 1 mL in 3 mL cartridge; 100 IU per 1 mL in 3 mL pre-filled pen,,,Parenteral / SC
+959-001,Ivacaftor,Ivacaftor,Oral > Solid > tablet: 75 mg; 150 mg,,tablet,Oral
+959-002,Ivacaftor,Ivacaftor,Oral > Solid > granules: 59.5 mg; 75 mg,,granules,Oral
+960,Mpox vaccine,Mpox vaccine,,,,
+961-001,Perindopril + amlodipine + indapamide,Perindopril + amlodipine + indapamide,Oral > Solid > dosage form: 5 mg (arginine) + 5 mg + 1.25 mg; 5 mg (arginine) + 10 mg + 1.25 mg; 10 mg (arginine) + 5 mg + 2.5 mg; 10 mg (arginine) + 10 mg + 2.5 mg,,,Oral
+962-001,Valsartan + amlodipine + hydrochlorothiazide,Valsartan + amlodipine + hydrochlorothiazide,Oral > Solid > dosage form: 160 mg + 5 mg + 12.5 mg; 160 mg + 5 mg + 25 mg; 160 mg + 10 mg + 12.5 mg; 160 mg + 10 mg + 25 mg; 320 mg + 10 mg + 25 mg,,,Oral
+963-001,Moxidectin,Moxidectin,Oral > Solid > tablet: 2 mg,2 mg,tablet,Oral
+964-001,Insulin lispro,Insulin lispro,Parenteral > General injections > SC: 100 IU per mL in 10 mL vial; 100 IU per mL in 3 mL cartridge; 100 IU per mL in 3 mL pre-filled pen,,,Parenteral / SC
+965-001,Insulin aspart,Insulin aspart,Parenteral > General injections > SC: 100 IU per mL in 110 mL vial; 100 IU per mL in 3 mL cartridge; 100 IU per mL in 3 mL pre-filled pen,,,Parenteral / SC
+965-002,Insulin aspart,Insulin aspart,Parenteral > General injections > SC: 100 IU per mL in 10 mL vial; 100 IU per mL in 3 mL cartridge; 100 IU per mL in 3 mL pre-filled pen,,,Parenteral / SC
+966-001,Insulin glulisine,Insulin glulisine,Parenteral > General injections > SC: 100 IU per mL in 10 mL vial; 100 IU per mL in 3 mL cartridge; 100 IU per mL in 3 mL pre-filled pen,,,Parenteral / SC
+969,Malaria vaccine,Malaria vaccine,,,,
+970,Respiratory syncytial virus vaccine,Respiratory syncytial virus vaccine,,,,
+971-001,Baclofen,Baclofen,Oral > Liquid: 10 mg per 5 mL,10 mg per 5 mL,Liquid,Oral
+971-002,Baclofen,Baclofen,Parenteral > Locoregional injections > Intrathecal: 500 µg per mL in ampoule,500 µg per mL in ampoule,Intrathecal,Parenteral
+971-003,Baclofen,Baclofen,Oral > Solid > tablet: 10 mg,10 mg,tablet,Oral
+972,Dulaglutide,Dulaglutide,,,,
+973-001,Semaglutide,Semaglutide,Parenteral > General injections > SC: 0.68 mg per mL; 1.34 mg per mL; 2.68 mg per mL,,,Parenteral / SC
+976,Tirzepatide,Tirzepatide,,,,
+977,Naproxen,Naproxen,,,,
+978-001,Artesunate - sulfadoxine + pyrimethamine,Artesunate - sulfadoxine + pyrimethamine,Oral > Solid > tablet: 50 mg [3] + 500 mg + 25 mg [1] in copackage (scored),50 mg [3] + 500 mg + 25 mg [1] in copackage (scored),tablet,Oral
+979,Acenocoumarol,Acenocoumarol,,,,
+989-001,Porcatant alfa,Porcatant alfa,Respiratory > Suspension: 80 mg per mL for intratracheal instillation,80 mg per mL for intratracheal instillation,Suspension,Respiratory
+990-001,Eletriptan,Eletriptan,Oral > Solid > tablet: 40 mg,40 mg,tablet,Oral
