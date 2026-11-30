@@ -28,6 +28,8 @@ Route::middleware(['web', 'auth', 'auth.session', 'empresa', 'can:administrar-se
     ->group(function (): void {
         Route::get('/', [MantenimientoServidorController::class, 'index'])->name('index');
         Route::get('/estado', [MantenimientoServidorController::class, 'estado'])->name('estado');
+        Route::get('/logs', [MantenimientoServidorController::class, 'logs'])
+            ->middleware('throttle:60,1,historial-logs')->name('logs');
         Route::post('/{accion}', [MantenimientoServidorController::class, 'ejecutar'])
             ->where('accion', '[a-z]+')->middleware('throttle:12,1')->name('ejecutar');
     });

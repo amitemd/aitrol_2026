@@ -16,6 +16,11 @@
     @endphp
     <div class="app-content">
         <div class="container-fluid" data-mantenimiento data-estado-url="{{ route('configuracion.mantenimiento.estado') }}">
+            @if (Route::has('configuracion.mantenimiento.logs'))
+                <a class="btn btn-outline-primary mb-3" href="{{ route('configuracion.mantenimiento.logs') }}">
+                    <i class="bi bi-journal-text me-1" aria-hidden="true"></i> Historial de logs
+                </a>
+            @endif
             @if (! $habilitado)
                 <p class="alert alert-secondary">La ejecución está deshabilitada. Se habilita en el entorno del servidor mediante <code>AITROL_MANTENIMIENTO_WEB=true</code>.</p>
             @endif
