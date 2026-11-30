@@ -15,6 +15,14 @@
             <ul class="nav nav-treeview">
                 @foreach ($hijos as $hijo)
                     @include('partials.adminlte-menu-opcion', ['item' => $hijo])
+                    @if ($hijo->ruta === 'inventarios.productos.index' && Route::has('inventarios.productos.verificar'))
+                        <li class="nav-item">
+                            <a class="nav-link" href="{{ route('inventarios.productos.verificar') }}" data-verificar-producto>
+                                <i class="nav-icon bi bi-boxes" aria-hidden="true"></i>
+                                <p>Verificar producto</p>
+                            </a>
+                        </li>
+                    @endif
                 @endforeach
             </ul>
         @else

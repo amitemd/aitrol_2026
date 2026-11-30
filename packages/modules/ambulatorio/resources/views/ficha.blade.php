@@ -24,14 +24,14 @@
             @if($puedeRegistrarLlegada)
                 <form method="post" action="{{ route('ambulatorio.recepcion.update', $cita->id) }}">
                     @csrf
-                    @if(isset($tarjetas[$panel]))<input type="hidden" name="panel" value="{{ $panel }}">@endif
+                    <input type="hidden" name="panel" value="{{ $panel }}">
                     <button class="amb-btn amb-primary" name="estado" value="espera">@include('ambulatorio::icono', ['icono' => 'login']) Registrar llegada</button>
                 </form>
             @endif
             @foreach($acciones as $estado => $accion)
                 <form method="post" action="{{ route('ambulatorio.atencion.update', $cita->id) }}">
                     @csrf
-                    @if(isset($tarjetas[$panel]))<input type="hidden" name="panel" value="{{ $panel }}">@endif
+                    <input type="hidden" name="panel" value="{{ $panel }}">
                     <button class="amb-btn amb-primary" name="estado" value="{{ $estado }}" @if($estado === 'atendido') data-confirm="¿Cerrar esta atención?" @endif>
                         @include('ambulatorio::icono', ['icono' => $estado === 'atendido' ? 'check' : 'play']) {{ $accion }}
                     </button>

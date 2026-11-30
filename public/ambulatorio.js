@@ -1,5 +1,5 @@
 const token = document.querySelector('meta[name="csrf-token"]').content;
-const headers = { Accept: 'application/json', 'X-CSRF-TOKEN': token };
+const headers = { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': token };
 
 document.addEventListener('click', (event) => {
     const button = event.target.closest('[data-confirm]');
@@ -156,7 +156,7 @@ if (catalogEndpoint) {
         }
         refreshingCatalogs = true;
         try {
-            const response = await fetch(catalogEndpoint.content, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+            const response = await fetch(catalogEndpoint.content, { headers, cache: 'no-store' });
             if (!response.ok) {
                 return;
             }
@@ -528,7 +528,7 @@ function prepararControlesClinicos(root) {
             url.searchParams.set('q', input.value.trim());
             results.textContent = 'Buscando…';
             try {
-                const response = await fetch(url, { headers: { Accept: 'application/json' }, signal: pending.signal });
+                const response = await fetch(url, { headers, signal: pending.signal });
                 if (!response.ok) {
                     throw new Error('Consulta fallida');
                 }
@@ -966,7 +966,7 @@ async function actualizarVisita() {
 async function cargarFicha(destino) {
     const panelInicial = ficha?.dataset.panelActivo;
     try {
-        const respuesta = await fetch(destino.dataset.fichaFragmento, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+        const respuesta = await fetch(destino.dataset.fichaFragmento, { headers, cache: 'no-store' });
         if (!respuesta.ok || respuesta.redirected) {
             throw new Error('Respuesta de ficha no disponible');
         }

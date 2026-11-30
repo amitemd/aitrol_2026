@@ -8,9 +8,11 @@ use App\Services\ContextoOperativo;
 use App\Services\EmpresaActiva;
 use Closure;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -35,10 +37,43 @@ final readonly class InventarioSql implements RepositorioInventario
 
     public function listarProductosWeb(array $filtros): LengthAwarePaginator
     {
-        return $this->catalogos('productos', $filtros)->paginate((int) ($filtros['per_page'] ?? 20), [
-            'id', 'codigo', 'nombre', 'codigo_barras', 'categoria', 'unidad', 'stock_minimo', 'fecha_vencimiento', 'activo',
+        $productos = $this->catalogos('productos', $filtros)->paginate((int) ($filtros['per_page'] ?? 20), [
+            'id', 'codigo', 'nombre', 'codigo_barras', 'categoria', 'unidad', 'tipo_producto', 'stock_minimo', 'fecha_vencimiento', 'activo',
             'id_usuario_creacion', 'id_usuario_modificacion', 'created_at', 'updated_at',
         ], page: (int) ($filtros['page'] ?? 1))->appends(array_diff_key($filtros, ['page' => true]));
+        $ids = $productos->getCollection()->where('tipo_producto', 'producto')->pluck('id');
+        if ($ids->isEmpty()) {
+            return $productos;
+        }
+
+        $existencias = $this->tabla('inv_existencias')
+            ->join('inv_bodegas as bodega', fn (JoinClause $join) => $join
+                ->on('bodega.id', '=', 'inv_existencias.id_bodega')->on('bodega.id_empresa', '=', 'inv_existencias.id_empresa'))
+            ->where('bodega.id_sucursal', $this->contexto->sucursal()->id)
+            ->whereIn('inv_existencias.id_producto', $ids)
+            ->selectRaw('inv_existencias.id_producto, SUM(inv_existencias.cantidad) as cantidad')
+            ->groupBy('inv_existencias.id_producto')->pluck('cantidad', 'id_producto');
+
+        return $productos->through(function (stdClass $producto) use ($existencias): stdClass {
+            if ($producto->tipo_producto === 'producto') {
+                $producto->cantidad_sucursal = (int) $existencias->get($producto->id, 0);
+            }
+
+            return $producto;
+        });
+    }
+
+    public function existenciasPorSucursal(int $producto): Collection
+    {
+        return $this->tabla('erp_sucursales')
+            ->leftJoin('inv_bodegas as bodega', fn (JoinClause $join) => $join
+                ->on('bodega.id_sucursal', '=', 'erp_sucursales.id')->on('bodega.id_empresa', '=', 'erp_sucursales.id_empresa'))
+            ->leftJoin('inv_existencias as saldo', fn (JoinClause $join) => $join
+                ->on('saldo.id_bodega', '=', 'bodega.id')->on('saldo.id_empresa', '=', 'bodega.id_empresa')
+                ->where('saldo.id_producto', $producto))
+            ->selectRaw('erp_sucursales.id, erp_sucursales.nombre, COALESCE(SUM(saldo.cantidad), 0) as cantidad')
+            ->groupBy('erp_sucursales.id', 'erp_sucursales.nombre')
+            ->orderBy('erp_sucursales.nombre')->orderBy('erp_sucursales.id')->get();
     }
 
     public function reporte(array $filtros): iterable

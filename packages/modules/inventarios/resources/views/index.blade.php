@@ -100,6 +100,13 @@
                             <a href="{{ route($ruta.'.index') }}" class="btn btn-outline-secondary" data-ajax-list-link>{{ __('Limpiar') }}</a>
                         @endif
                     </div>
+                    @if ($seccion === 'productos' && Route::has('inventarios.productos.verificar'))
+                        <div class="col-auto ms-md-auto">
+                            <a class="btn btn-outline-primary" href="{{ route('inventarios.productos.verificar') }}" data-verificar-producto>
+                                <i class="bi bi-boxes me-1" aria-hidden="true"></i> Verificar producto
+                            </a>
+                        </div>
+                    @endif
                 </form>
                 @include('inventarios::listado-registros')
             </div>

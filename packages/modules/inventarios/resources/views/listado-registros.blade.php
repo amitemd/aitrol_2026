@@ -3,11 +3,12 @@
     $ruta = 'inventarios.'.$seccion;
     $catalogo = in_array($seccion, config('inventarios.catalogos', ['productos', 'bodegas']), true);
     $existencias = in_array($seccion, ['existencias', 'reportes'], true);
+    $puedeVerificar = $seccion === 'productos' && Route::has('inventarios.productos.verificar');
     $alta = ['productos' => 'Nuevo producto', 'bodegas' => 'Nueva bodega', 'movimientos' => 'Nuevo movimiento',
         'ajustes' => 'Nuevo ajuste', 'categorias' => 'Nueva categoría', 'plantillas-contables' => 'Nueva plantilla contable',
         'marcas' => 'Nueva marca', 'unidades' => 'Nueva unidad'];
     $columnas = match ($seccion) {
-        'productos' => ['Código', 'Producto', 'Categoría', 'Unidad', 'Stock mínimo', 'Vencimiento', 'Estado', 'Acciones'],
+        'productos' => ['Código', 'Producto', 'Categoría', 'Unidad', 'Stock sucursal', 'Stock mínimo', 'Vencimiento', 'Estado', 'Acciones'],
         'bodegas', 'categorias', 'plantillas-contables', 'marcas', 'unidades' => ['Código', 'Nombre', 'Descripción', 'Estado', 'Acciones'],
         'existencias' => ['Producto', 'Bodega', 'Existencia', 'Stock mínimo', 'Costo promedio', 'Estado'],
         'reportes' => ['Producto', 'Bodega', 'Existencia', 'Stock mínimo', 'Costo promedio', 'Valor de existencia'],
@@ -37,7 +38,7 @@
             <thead class="clientes-tabla-cabecera"><tr>
                 @foreach ($columnas as $columna)
                     @if ($columna === 'Acciones') @include('partials.auditoria-cabeceras') @endif
-                    <th scope="col">{{ $columna }}</th>
+                    <th scope="col" @class(['text-end' => $seccion === 'productos' && in_array($columna, ['Stock sucursal', 'Stock mínimo'], true)])>{{ $columna }}</th>
                 @endforeach
             </tr></thead>
             <tbody>
@@ -56,7 +57,18 @@
                             @if ($seccion === 'productos')
                                 <td>{{ $fila['categoria'] ?? '—' }}</td>
                                 <td>{{ $fila['unidad'] }}</td>
-                                <td>{{ $fila['stock_minimo'] }}</td>
+                                <td class="text-end text-nowrap">
+                                    @if ($fila['tipo_producto'] === 'producto' && $puedeVerificar)
+                                        <a href="{{ route('inventarios.productos.verificar', ['producto' => $fila['id']]) }}"
+                                            data-verificar-producto="{{ $fila['id'] }}" data-producto-etiqueta="{{ $fila['codigo'].' · '.$fila['nombre'] }}"
+                                            class="fw-semibold" aria-label="Ver existencias totales de {{ $fila['nombre'] }}">{{ $fila['cantidad_sucursal'] ?? '0.000' }}</a>
+                                    @elseif ($fila['tipo_producto'] === 'producto')
+                                        {{ $fila['cantidad_sucursal'] ?? '0.000' }}
+                                    @else
+                                        <span class="text-body-secondary">No aplica</span>
+                                    @endif
+                                </td>
+                                <td class="text-end">{{ $fila['stock_minimo'] }}</td>
                                 <td class="text-nowrap">{{ $fila['fecha_vencimiento'] ?? '—' }}</td>
                             @else
                                 <td>{{ $fila['descripcion'] ?? '—' }}</td>
@@ -70,6 +82,13 @@
                                     'tituloEditar' => str_replace(['Nuevo ', 'Nueva '], 'Editar ', $alta[$seccion]),
                                 ])
                                     @if ($seccion === 'productos')
+                                        @if ($puedeVerificar)
+                                            <a class="dropdown-item d-flex gap-2 align-items-center"
+                                                href="{{ route('inventarios.productos.verificar', ['producto' => $fila['id']]) }}"
+                                                data-verificar-producto="{{ $fila['id'] }}" data-producto-etiqueta="{{ $fila['codigo'].' · '.$fila['nombre'] }}">
+                                                <i class="bi bi-boxes" aria-hidden="true"></i> Ver existencias totales
+                                            </a>
+                                        @endif
                                         <a class="dropdown-item d-flex gap-2 align-items-center" href="{{ route('inventarios.productos.historial', $fila['id']) }}">
                                             <i class="bi bi-clock-history" aria-hidden="true"></i> Historial de movimientos
                                         </a>

@@ -157,6 +157,20 @@ final readonly class InventarioController
         return view('inventarios::historial-producto', compact('ficha', 'movimientos', 'kardex', 'periodo'));
     }
 
+    public function verificarProducto(Request $request, ContextoOperativo $contexto): View
+    {
+        $datos = $request->validate(['producto' => ['nullable', 'integer', 'min:1']]);
+        $producto = isset($datos['producto']) ? $this->repositorio->catalogo('productos', (int) $datos['producto']) : null;
+        $existencias = $producto?->tipo_producto === 'producto' ? $this->repositorio->existenciasPorSucursal($producto->id) : collect();
+        $sucursal = $contexto->sucursal()->id;
+        $total = Cantidad::decimal((int) $existencias->sum('cantidad'), 3);
+        $plantilla = $request->header('X-Aitrol-Fragmento') === 'existencias-producto'
+            ? 'inventarios::existencias-producto'
+            : 'inventarios::verificar-producto';
+
+        return view($plantilla, compact('producto', 'existencias', 'sucursal', 'total'));
+    }
+
     public function store(Request $request)
     {
         $seccion = $request->route('seccion');
@@ -383,7 +397,7 @@ final readonly class InventarioController
             $datos['bajo_minimo'] = $datos['cantidad'] <= $datos['stock_minimo'];
             $datos['valor_existencia'] = Cantidad::decimal($datos['cantidad'] * $datos['costo_promedio'], 7);
         }
-        foreach (['cantidad' => 3, 'stock_minimo' => 3, 'variacion' => 3, 'saldo_anterior' => 3, 'saldo' => 3, 'costo_unitario' => 4, 'costo_promedio' => 4] as $campo => $escala) {
+        foreach (['cantidad' => 3, 'cantidad_sucursal' => 3, 'stock_minimo' => 3, 'variacion' => 3, 'saldo_anterior' => 3, 'saldo' => 3, 'costo_unitario' => 4, 'costo_promedio' => 4] as $campo => $escala) {
             if (isset($datos[$campo])) {
                 $datos[$campo] = Cantidad::decimal((int) $datos[$campo], $escala);
             }

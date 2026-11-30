@@ -6,6 +6,8 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('inventarios')->name('inventarios.')
     ->middleware(['web', 'auth', 'auth.session', 'empresa'])
     ->group(function (): void {
+        Route::get('productos/verificar', [InventarioController::class, 'verificarProducto'])
+            ->middleware('permiso:inventarios.productos.index,leer')->name('productos.verificar');
         Route::get('productos/{producto}/historial', [InventarioController::class, 'historialProducto'])
             ->whereNumber('producto')->middleware('permiso:inventarios.productos.index,leer')->name('productos.historial');
         Route::get('productos/{producto}/imagenes/{imagen}', [InventarioController::class, 'imagen'])

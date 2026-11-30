@@ -160,7 +160,7 @@ final class AmbulatorioController
     {
         $datos = $request->validate([
             'estado' => ['required', Rule::in(['confirmado', 'espera', 'cancelado', 'ausente'])],
-            'panel' => ['sometimes', Rule::in(array_keys(FlujoAmbulatorio::TARJETAS))],
+            'panel' => ['sometimes', Rule::in($this->panelesFicha())],
         ]);
         $this->ambulatorio->transicion($this->empresa->id(), $turno, $datos['estado'], (int) $request->user()->id, $request->user()->is_admin === true, false);
 
@@ -175,7 +175,7 @@ final class AmbulatorioController
     {
         $datos = $request->validate([
             'estado' => ['required', Rule::in(['atencion', 'atendido'])],
-            'panel' => ['sometimes', Rule::in(array_keys(FlujoAmbulatorio::TARJETAS))],
+            'panel' => ['sometimes', Rule::in($this->panelesFicha())],
         ]);
         $this->ambulatorio->transicion($this->empresa->id(), $turno, $datos['estado'], (int) $request->user()->id, $request->user()->is_admin === true, true);
 
@@ -183,10 +183,17 @@ final class AmbulatorioController
             ->with('estado_ok', 'Estado de la atención actualizado.');
     }
 
-    public function ficha(Request $request, int $turno): View|JsonResponse
+    public function ficha(Request $request, int $turno): View|JsonResponse|RedirectResponse
     {
         $fragmento = $request->string('fragmento')->toString();
         abort_unless(in_array($fragmento, ['', 'resumen', 'panel', 'conteos', 'visita'], true), 404);
+
+        if ($fragmento !== '' && ! $request->wantsJson()) {
+            $request->session()->keep(['errors', '_old_input', 'estado_ok']);
+
+            return to_route('ambulatorio.ficha', ['turno' => $turno] + $request->only('panel', 'page', 'visitas', 'solo_visita', 'completa'));
+        }
+
         $cita = $fragmento === '' ? $this->consultas->ficha($turno) : $this->consultas->contextoFicha($turno);
         abort_if($cita === null, 404);
 
@@ -205,7 +212,7 @@ final class AmbulatorioController
             return response()->json(['conteos' => array_map(fn (array $tarjeta): int => (int) $conteos->only($tarjeta[2])->sum(), $tarjetas)]);
         }
         $panel = $request->string('panel', 'resumen')->toString();
-        abort_unless(isset($tarjetas[$panel]) || in_array($panel, ['resumen', 'bitacora', 'proximos', 'historia'], true), 404);
+        abort_unless(in_array($panel, $this->panelesFicha(), true), 404);
         $completa = $request->boolean('completa');
         $soloEstaVisita = isset($tarjetas[$panel]) && ! in_array($panel, ['recetas', 'cobertura'], true) && $request->boolean('solo_visita');
         $navegacion = ['turno' => $turno, 'panel' => $panel] + $request->only('page', 'visitas', 'solo_visita');
@@ -631,6 +638,12 @@ final class AmbulatorioController
             'Content-Type' => $archivo->mime,
             'Content-Disposition' => $disposicion.'; filename="adjunto-clinico.'.$extension.'"',
         ]);
+    }
+
+    /** @return list<string> */
+    private function panelesFicha(): array
+    {
+        return [...array_keys(FlujoAmbulatorio::TARJETAS), 'resumen', 'bitacora', 'proximos', 'historia'];
     }
 
     private function reglasDocumento(Request $request): array

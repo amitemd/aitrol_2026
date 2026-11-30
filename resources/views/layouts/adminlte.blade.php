@@ -137,6 +137,12 @@
     </footer>
   </div>
   <template data-tabla-carga>@include('partials.carga-tabla')</template>
+  @if (Route::has('inventarios.productos.verificar'))
+    @can('permiso', ['inventarios.productos.index', 'leer'])
+      @include('inventarios::modal-verificar-producto')
+      <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('verificar-producto.js') }}?v={{ filemtime(public_path('verificar-producto.js')) }}" defer></script>
+    @endcan
+  @endif
   @auth
     @if (auth()->user()->id_empresa && ! auth()->user()->empresa?->configuracion_inicial_pendiente)
       <template data-vicky-widget>
