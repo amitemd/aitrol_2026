@@ -290,6 +290,37 @@
     width: min(73rem, calc(100% - 1.25rem));
 }
 
+:is(
+    .cliente-dialog:has([data-trazabilidad-diagrama]),
+    .trazabilidad-diagrama__lienzo > .trazabilidad-diagrama__rama > .trazabilidad-diagrama__lista,
+    .trazabilidad-diagrama__eventos
+) {
+    --trazabilidad-scroll-barra: var(--trazabilidad-scroll, var(--bs-secondary-color));
+    scrollbar-width: thin;
+    scrollbar-color: var(--trazabilidad-scroll-barra) transparent;
+
+    @supports selector(::-webkit-scrollbar) {
+        @media (forced-colors: none) {
+            scrollbar-width: auto;
+            scrollbar-color: auto;
+
+            &::-webkit-scrollbar {
+                width: 4px;
+                height: 4px;
+            }
+
+            &::-webkit-scrollbar-thumb {
+                border-radius: 4px;
+                background-color: var(--trazabilidad-scroll-barra);
+            }
+
+            &::-webkit-scrollbar-button {
+                display: none;
+            }
+        }
+    }
+}
+
 .trazabilidad-diagrama {
     --trazabilidad-fondo: #edf3f7;
     --trazabilidad-texto: #172f43;
@@ -587,7 +618,6 @@
     max-height: 17rem;
     overflow: auto;
     padding: .12rem;
-    scrollbar-color: var(--trazabilidad-scroll) var(--trazabilidad-rama);
 }
 
 .trazabilidad-diagrama__grupo h4 {
@@ -763,7 +793,6 @@
     padding: .65rem .15rem .35rem;
     overflow-x: auto;
     list-style: none;
-    scrollbar-color: var(--trazabilidad-scroll) var(--trazabilidad-rama);
 }
 
 .trazabilidad-diagrama__eventos li {
