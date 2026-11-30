@@ -27,6 +27,12 @@ final class AntecedentesClinicos
 
     public const PARENTESCOS_ANTERIORES = ['Hermano/a', 'Hijo/a', 'Tío/a'];
 
+    public const SITUACIONES_FAMILIARES = [
+        'actual' => 'La tiene actualmente',
+        'pasada' => 'La tuvo',
+        'desconocida' => 'Se desconoce',
+    ];
+
     public const CATEGORIAS_CIE10 = ['patologicos', 'familiares'];
 
     /** Opciones agrupadas de los catálogos de antecedentes de IECED. */

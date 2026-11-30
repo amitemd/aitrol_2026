@@ -35,6 +35,9 @@
                         <th scope="row">
                             {{ $tarea->archivo }}
                             <small class="d-block fw-normal text-body-secondary">{{ $tarea->created_at }}</small>
+                            @if (request()->routeIs('configuracion.importaciones.productos.*'))
+                                <small class="d-block fw-normal text-body-secondary text-break">Referencia {{ $tarea->id }}</small>
+                            @endif
                         </th>
                         <td class="importacion-avance">
                             <div class="d-flex justify-content-between gap-2">

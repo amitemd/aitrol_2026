@@ -14,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -133,6 +134,8 @@ final class ProductoImportacionController extends Controller
             return $respuesta;
         }
 
+        Log::info("Importación de productos [{$importacion}] confirmada y encolada.");
+
         if ($request->routeIs('api.*')) {
             $estado = route('api.v1.inventarios.productos.importaciones.show', $importacion);
 
@@ -160,6 +163,7 @@ final class ProductoImportacionController extends Controller
         $ruta = ImportarProductos::ruta($id, $formato);
         $disk = Storage::disk('local');
         if ($disk->putFileAs(dirname($ruta), $archivo, basename($ruta)) === false) {
+            Log::warning("Importación de productos [{$id}] no pudo guardar el archivo.");
             throw ValidationException::withMessages(['archivo' => 'No se pudo guardar el archivo. Vuelve a intentarlo.']);
         }
 
@@ -174,8 +178,13 @@ final class ProductoImportacionController extends Controller
             });
         } catch (Throwable $error) {
             $disk->delete($ruta);
+            Log::error("Importación de productos [{$id}] no pudo encolar el trabajo.", ['tipo_error' => $error::class]);
             throw $error;
         }
+
+        Log::info("Importación de productos [{$id}] encolada en personas/importaciones-personas.", [
+            'formato' => $formato, 'bytes' => $archivo->getSize(),
+        ]);
 
         if ($request->routeIs('api.*')) {
             $estado = route('api.v1.inventarios.productos.importaciones.show', $id);

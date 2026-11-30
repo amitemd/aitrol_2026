@@ -15,6 +15,7 @@ use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -63,6 +64,7 @@ final class ImportarProductos implements ShouldQueue
 
     public function handle(RepositorioInventario $inventario, LectorExcel $excel, Inventario $movimientos, PreparacionImportacionProductos $preparador): void
     {
+        Log::info("Importación de productos [{$this->importacion}] tomada por el trabajador. Intento {$this->attempts()}.");
         $tarea = DB::table('inv_importaciones')->find($this->importacion);
         if ($tarea === null || in_array($tarea->estado, ['completada', 'fallida', 'por_confirmar'], true)) {
             return;
@@ -79,13 +81,22 @@ final class ImportarProductos implements ShouldQueue
         $this->actualizar(['estado' => 'preparando', 'formato' => $this->formato]);
         $ruta = Storage::disk('local')->path(self::ruta($this->importacion, $this->formato));
         try {
+            $archivo = @fopen($ruta, 'rb');
+            if ($archivo === false) {
+                throw new RuntimeException('El trabajador no puede acceder al archivo guardado. Revisa los permisos de importación.');
+            }
+            fclose($archivo);
             ['total' => $total, 'filas' => $filas] = $this->leerArchivoParaImportar($ruta, $excel);
         } catch (RuntimeException $error) {
+            $codigo = $error->getCode();
+            $diagnostico = $this->formato === 'xlsx' && $codigo > 0 ? " ZIP código {$codigo}." : '';
+            Log::warning("Importación de productos [{$this->importacion}] falló en la lectura. {$error->getMessage()}{$diagnostico}");
             $this->terminar('fallida', $error->getMessage());
 
             return;
         }
 
+        Log::info("Importación de productos [{$this->importacion}] archivo leído. Filas detectadas: {$total}.");
         $procesadas = (int) $tarea->procesadas;
         $guardia = Auth::guard('web');
         $guardiaAnterior = Auth::getDefaultDriver();
@@ -99,6 +110,7 @@ final class ImportarProductos implements ShouldQueue
                 $this->actualizar(['total' => $total, 'preparacion' => json_encode($preparacion, JSON_THROW_ON_ERROR)]);
                 if ($this->soloPreparar || $preparacion['filas_existencias'] > 0) {
                     $this->actualizar(['estado' => 'por_confirmar']);
+                    Log::info("Importación de productos [{$this->importacion}] pendiente de revisión.");
 
                     return;
                 }
@@ -108,6 +120,7 @@ final class ImportarProductos implements ShouldQueue
             $cuenta = $tarea->id_cuenta_apertura === null ? null : (int) $tarea->id_cuenta_apertura;
             if ($preparacion['filas_existencias'] > 0 && $tarea->confirmada_en === null) {
                 $this->actualizar(['estado' => 'por_confirmar']);
+                Log::info("Importación de productos [{$this->importacion}] pendiente de revisión.");
 
                 return;
             }
@@ -135,6 +148,7 @@ final class ImportarProductos implements ShouldQueue
             $this->terminar('completada');
         } catch (ValidationException $error) {
             $this->actualizar(['estado' => 'por_confirmar', 'error' => Str::limit($error->validator->errors()->first(), 255, '')]);
+            Log::warning("Importación de productos [{$this->importacion}] requiere revisar los datos de apertura.");
         } finally {
             if ($usuarioAnterior === null) {
                 $guardia->forgetUser();
@@ -147,6 +161,8 @@ final class ImportarProductos implements ShouldQueue
 
     public function failed(?Throwable $error): void
     {
+        $tipo = $error === null ? 'desconocido' : class_basename($error);
+        Log::error("Importación de productos [{$this->importacion}] agotó los intentos del trabajador. Tipo: {$tipo}.");
         $this->terminar('fallida', 'La importación se interrumpió. Puedes volver a cargar el archivo para importar las filas pendientes.');
     }
 
@@ -525,6 +541,7 @@ final class ImportarProductos implements ShouldQueue
             ->when($estado === 'completada', fn ($consulta) => $consulta->where('estado', 'procesando')->whereColumn('procesadas', 'total'))
             ->update(['estado' => $estado, 'error' => $error, 'updated_at' => now()]);
         if ($actualizadas > 0) {
+            Log::log($estado === 'fallida' ? 'warning' : 'info', "Importación de productos [{$this->importacion}] finalizó con estado {$estado}.");
             Storage::disk('local')->delete(self::ruta($this->importacion, $this->formato));
         }
     }

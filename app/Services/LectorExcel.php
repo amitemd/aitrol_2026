@@ -22,8 +22,9 @@ final class LectorExcel
     public function leer(string $ruta, Closure $reconocerEncabezados, string $errorEncabezados, bool $omitirVacias = false): array
     {
         $archivo = new ZipArchive;
-        if ($archivo->open($ruta, ZipArchive::RDONLY) !== true) {
-            throw new RuntimeException('El archivo debe ser un libro Excel .xlsx válido.');
+        $resultado = $archivo->open($ruta, ZipArchive::RDONLY);
+        if ($resultado !== true) {
+            throw new RuntimeException('El archivo debe ser un libro Excel .xlsx válido.', (int) $resultado);
         }
 
         $compartidos = [];

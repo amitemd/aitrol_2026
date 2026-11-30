@@ -625,7 +625,7 @@ if (editorAntecedentes) {
                 opcion.querySelector('[data-antecedente-etiqueta]').textContent = text;
                 lista.append(opcion);
             }
-            (opcion.querySelector('[data-parentesco]') ?? opcion.querySelector('[data-antecedente-nota]')).focus();
+            (opcion.querySelector('[data-antecedente-paciente], [data-parentesco]') ?? opcion.querySelector('[data-antecedente-nota]')).focus();
         });
         return campo.nextElementSibling.querySelector('.select2-selection');
     }
@@ -677,11 +677,12 @@ if (editorAntecedentes) {
         if (event.target.closest('[data-limpiar-antecedente]')) {
             editorAntecedentes.querySelector('[data-antecedentes-cie10]')?.replaceChildren();
             for (const campo of editorAntecedentes.querySelectorAll('input[type="checkbox"]')) {
-                campo.checked = false;
+                campo.checked = campo.hasAttribute('data-antecedente-paciente');
             }
             for (const detalle of editorAntecedentes.querySelectorAll('[data-antecedente-detalle]')) {
                 detalle.hidden = true;
                 detalle.querySelector('[data-antecedente-nota]').value = '';
+                detalle.querySelector('[data-detalles-familiares]')?.replaceChildren();
             }
         }
         const quitar = event.target.closest('[data-quitar-antecedente]');
@@ -691,8 +692,39 @@ if (editorAntecedentes) {
         }
     });
     editorAntecedentes.addEventListener('change', (event) => {
-        if (event.target.matches('[data-antecedente-check]')) {
-            event.target.closest('[data-antecedente-opcion]').querySelector('[data-antecedente-detalle]').hidden = !event.target.checked;
+        const campo = event.target;
+        if (campo.matches('[data-antecedente-check]')) {
+            const detalle = campo.closest('[data-antecedente-opcion]').querySelector('[data-antecedente-detalle]');
+            detalle.hidden = !campo.checked;
+            for (const familiar of detalle.querySelectorAll('[data-detalle-familiar]')) {
+                familiar.disabled = detalle.hidden || familiar.hidden;
+            }
+        }
+        if (campo.matches('[data-antecedente-paciente]:checked')) {
+            const detalle = campo.closest('[data-antecedente-detalle]');
+            for (const familiar of detalle.querySelectorAll('[data-parentesco]:checked')) {
+                familiar.checked = false;
+                familiar.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        }
+        if (campo.matches('[data-parentesco]')) {
+            const detalle = campo.closest('[data-antecedente-detalle]');
+            const paciente = detalle.querySelector('[data-antecedente-paciente]');
+            if (paciente && campo.checked) {
+                paciente.checked = false;
+            }
+            const lista = detalle.querySelector('[data-detalles-familiares]');
+            let familiar = [...lista.children].find((registro) => registro.dataset.detalleFamiliar === campo.value);
+            if (campo.checked && !familiar) {
+                familiar = detalle.querySelector('[data-detalle-familiar-plantilla]').content.firstElementChild.cloneNode(true);
+                familiar.dataset.detalleFamiliar = campo.value;
+                familiar.querySelector('[data-detalle-familiar-titulo]').textContent = campo.value;
+                lista.append(familiar);
+            }
+            if (familiar) {
+                familiar.hidden = !campo.checked;
+                familiar.disabled = familiar.hidden;
+            }
         }
     });
     editorAntecedentes.addEventListener('input', (event) => {
@@ -722,11 +754,20 @@ if (editorAntecedentes) {
         const cuerpo = form.querySelector('.amb-antecedente-contenido');
         const seleccion = [...form.querySelectorAll('[data-antecedente-check]:checked')].map((campo) => {
             const opcion = campo.closest('[data-antecedente-opcion]');
+            const paciente = opcion.querySelector('[data-antecedente-paciente]');
             const parentescos = [...opcion.querySelectorAll('[data-parentesco]:checked')].map((familiar) => familiar.value);
+            const familiares = [...opcion.querySelectorAll('[data-detalle-familiar]:not([hidden])')].map((familiar) => ({
+                parentesco: familiar.dataset.detalleFamiliar,
+                referencia: familiar.querySelector('[data-familiar-referencia]').value,
+                situacion: familiar.querySelector('[data-familiar-situacion]').value,
+                edad_diagnostico: familiar.querySelector('[data-familiar-edad]').value,
+                nota: familiar.querySelector('[data-familiar-nota]').value,
+            }));
             return {
                 ...(campo.hasAttribute('data-antecedente-codigo') ? { codigo: campo.value } : { nombre: campo.value }),
                 detalle: opcion.querySelector('[data-antecedente-nota]').value,
-                ...(opcion.querySelector('[data-parentesco]') ? { parentescos } : {}),
+                ...(paciente ? { paciente: paciente.checked } : {}),
+                ...(opcion.querySelector('[data-parentesco]') ? { parentescos, familiares } : {}),
             };
         });
         error.hidden = true;

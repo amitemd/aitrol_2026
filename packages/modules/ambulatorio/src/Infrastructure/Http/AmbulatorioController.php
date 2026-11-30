@@ -333,17 +333,27 @@ final class AmbulatorioController
 
         $opciones = collect(AntecedentesClinicos::CATALOGOS[$categoria] ?? [])->collapse()->keyBy('nombre');
         $familiares = $categoria === 'familiares';
+        $patologicos = $categoria === 'patologicos';
         $permiteCie10 = in_array($categoria, AntecedentesClinicos::CATEGORIAS_CIE10, true);
+        $parentescosAdmitidos = [...AntecedentesClinicos::PARENTESCOS, ...AntecedentesClinicos::PARENTESCOS_ANTERIORES];
         $datos = $request->validate([
             'revision' => ['required', 'integer', 'min:0'], 'clave' => ['required', 'uuid'],
             'amb_observacion' => ['nullable', 'string', 'max:4000'],
             'amb_seleccion' => ['sometimes', 'array', 'list', 'max:80'],
-            'amb_seleccion.*' => ['required', 'array:nombre,codigo,detalle,parentescos'],
+            'amb_seleccion.*' => ['required', 'array:nombre,codigo,detalle,paciente,parentescos,familiares'],
             'amb_seleccion.*.nombre' => ['required_without:amb_seleccion.*.codigo', 'prohibits:amb_seleccion.*.codigo', 'string', 'distinct', Rule::in($opciones->keys()->all())],
             'amb_seleccion.*.codigo' => [$permiteCie10 ? 'sometimes' : 'prohibited', 'string', 'max:12', 'distinct'],
             'amb_seleccion.*.detalle' => ['nullable', 'string', 'max:250'],
-            'amb_seleccion.*.parentescos' => [$familiares ? 'required' : 'prohibited', 'array', 'list', 'min:1', 'max:'.(count(AntecedentesClinicos::PARENTESCOS) + count(AntecedentesClinicos::PARENTESCOS_ANTERIORES))],
-            'amb_seleccion.*.parentescos.*' => ['string', Rule::in([...AntecedentesClinicos::PARENTESCOS, ...AntecedentesClinicos::PARENTESCOS_ANTERIORES])],
+            'amb_seleccion.*.paciente' => [$patologicos ? 'sometimes' : 'prohibited', 'boolean'],
+            'amb_seleccion.*.parentescos' => [$familiares ? 'required' : ($patologicos ? 'sometimes' : 'prohibited'), 'array', 'list', 'max:'.count($parentescosAdmitidos)],
+            'amb_seleccion.*.parentescos.*' => ['string', Rule::in($parentescosAdmitidos)],
+            'amb_seleccion.*.familiares' => [$permiteCie10 ? 'sometimes' : 'prohibited', 'array', 'list', 'max:'.count($parentescosAdmitidos)],
+            'amb_seleccion.*.familiares.*' => ['required', 'array:parentesco,referencia,situacion,edad_diagnostico,nota'],
+            'amb_seleccion.*.familiares.*.parentesco' => ['required', 'string', Rule::in($parentescosAdmitidos)],
+            'amb_seleccion.*.familiares.*.referencia' => ['nullable', 'string', 'max:80'],
+            'amb_seleccion.*.familiares.*.situacion' => ['nullable', 'string', Rule::in(array_keys(AntecedentesClinicos::SITUACIONES_FAMILIARES))],
+            'amb_seleccion.*.familiares.*.edad_diagnostico' => ['nullable', 'integer', 'min:0', 'max:130'],
+            'amb_seleccion.*.familiares.*.nota' => ['nullable', 'string', 'max:300'],
         ], ['amb_seleccion.*.parentescos.required' => 'Indica al menos un familiar para cada antecedente seleccionado.']);
         $items = $datos['amb_seleccion'] ?? [];
         $codigos = array_column($items, 'codigo');
@@ -361,11 +371,44 @@ final class AmbulatorioController
                 throw ValidationException::withMessages(['amb_seleccion' => 'Completa el detalle de '.$nombre.'.']);
             }
             $parentescos = array_values(array_unique($item['parentescos'] ?? []));
+            $esDelPaciente = $patologicos && (bool) ($item['paciente'] ?? true);
+            if ($patologicos && $esDelPaciente === ($parentescos !== [])) {
+                throw ValidationException::withMessages([
+                    'amb_seleccion.'.$indice.'.parentescos' => 'Indica si '.$nombre.' corresponde al paciente o selecciona al menos un familiar.',
+                ]);
+            }
+            $datosFamiliares = [];
+            foreach ($item['familiares'] ?? [] as $familiar) {
+                $parentesco = $familiar['parentesco'];
+                if (! in_array($parentesco, $parentescos, true) || array_key_exists($parentesco, $datosFamiliares)) {
+                    throw ValidationException::withMessages(['amb_seleccion.'.$indice.'.familiares' => 'Registra una ficha por cada parentesco marcado en '.$nombre.'.']);
+                }
+                $datosFamiliares[$parentesco] = array_filter([
+                    'referencia' => Str::upper($familiar['referencia'] ?? ''),
+                    'situacion' => $familiar['situacion'] ?? null,
+                    'edad_diagnostico' => isset($familiar['edad_diagnostico']) ? (int) $familiar['edad_diagnostico'] : null,
+                    'nota' => Str::upper($familiar['nota'] ?? ''),
+                ], fn ($valor): bool => $valor !== null && $valor !== '');
+            }
+            // Mantiene el mismo orden y formato para guardados repetidos.
+            $datosFamiliares = array_filter(array_replace(array_fill_keys($parentescos, []), $datosFamiliares));
             $seleccion[$codigo ?? $nombre] = ['detalle' => $detalle, 'parentescos' => $parentescos]
-                + ($codigo === null ? [] : ['codigo' => $codigo, 'nombre' => $nombre]);
+                + ($codigo === null ? [] : ['codigo' => $codigo, 'nombre' => $nombre])
+                + ($patologicos && ! $esDelPaciente ? ['paciente' => false] : [])
+                + ($datosFamiliares === [] ? [] : ['familiares' => $datosFamiliares]);
             $lineas[] = ($codigo === null ? '' : $codigo.' · ').Str::upper($nombre)
+                .($patologicos && ! $esDelPaciente ? ' · ANTECEDENTE FAMILIAR' : '')
                 .($parentescos === [] ? '' : ' · '.Str::upper(implode(', ', $parentescos)))
                 .($detalle === '' ? '' : ' · '.$detalle);
+            foreach ($datosFamiliares as $parentesco => $familiar) {
+                $resumen = array_filter([
+                    $familiar['referencia'] ?? null,
+                    AntecedentesClinicos::SITUACIONES_FAMILIARES[$familiar['situacion'] ?? ''] ?? null,
+                    isset($familiar['edad_diagnostico']) ? 'Diagnóstico a los '.$familiar['edad_diagnostico'].' años' : null,
+                    $familiar['nota'] ?? null,
+                ], fn ($valor): bool => $valor !== null);
+                $lineas[] = Str::upper($parentesco.' · '.implode(' · ', $resumen));
+            }
         }
         $observacion = Str::upper($datos['amb_observacion'] ?? '');
         if ($observacion !== '') {

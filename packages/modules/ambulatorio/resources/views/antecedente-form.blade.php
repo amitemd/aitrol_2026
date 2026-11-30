@@ -12,7 +12,7 @@
         @if($permiteCie10)
             <section class="amb-antecedente-grupo amb-antecedente-cie10">
                 <label for="amb-antecedente-cie10"><strong>Agregar enfermedad del catálogo CIE-10</strong></label>
-                <p class="amb-muted" id="amb-antecedente-cie10-ayuda">{{ $categoria === 'familiares' ? 'Selecciona la enfermedad e indica qué familiares la tienen o la tuvieron.' : 'Registra las enfermedades del paciente. Las de sus familiares se registran en Familiares.' }}</p>
+                <p class="amb-muted" id="amb-antecedente-cie10-ayuda">Selecciona la enfermedad e indica quién la tiene o la tuvo.</p>
                 <select id="amb-antecedente-cie10" data-cie10="{{ route('ambulatorio.catalogos.cie10') }}" aria-describedby="amb-antecedente-cie10-ayuda">
                     <option></option>
                 </select>

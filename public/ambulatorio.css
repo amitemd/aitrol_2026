@@ -413,6 +413,20 @@ details[open] > summary .amb-plus::after, [aria-current="page"] > .amb-plus::aft
 .amb-antecedente-detalle { display: grid; gap: 8px; margin-top: 8px; font-size: .81rem; }
 .amb-antecedente-detalle fieldset { display: flex; flex-wrap: wrap; gap: 5px; margin: 0; padding: 0; border: 0; }
 .amb-antecedente-detalle fieldset label { padding: 3px 6px; background: var(--amb-paper); border: 1px solid var(--amb-line); border-radius: 20px; }
+.amb-antecedentes-familiares { display: grid; gap: 8px; }
+.amb-antecedentes-familiares:not(:has(> :not([hidden]))) { display: none; }
+.amb-antecedente-detalle .amb-antecedente-familiar {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    gap: 8px;
+    padding: 8px;
+    border: 1px solid var(--amb-line);
+    border-radius: 8px;
+}
+.amb-antecedente-familiar legend { padding-inline: 4px; font-weight: 700; }
+.amb-antecedente-detalle .amb-antecedente-familiar label { display: grid; align-content: start; border: 0; border-radius: 0; padding: 0; background: transparent; }
+.amb-antecedente-familiar label:last-child { grid-column: 1 / -1; }
+.amb-antecedente-familiar select { width: 100%; min-width: 0; padding: 8px; border: 1px solid var(--amb-line); border-radius: 7px; background: var(--amb-paper); color: var(--amb-ink); }
 .amb-antecedente-observacion { display: grid; gap: 4px; margin-top: 12px; }
 .amb-antecedente-pie { padding: 10px 14px; border-top: 1px solid var(--amb-line); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .amb-antecedente-pie [data-antecedente-error] { flex-basis: 100%; }
