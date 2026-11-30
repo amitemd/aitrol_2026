@@ -2,6 +2,9 @@
 
 namespace App\Services;
 
+use DateTimeImmutable;
+use DateTimeZone;
+
 final class HistorialLogs
 {
     private const POR_PAGINA = 25;
@@ -13,10 +16,14 @@ final class HistorialLogs
     private const ENCABEZADO = '/^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\] [^\s]{1,80}\.(DEBUG|INFO|NOTICE|WARNING|ERROR|CRITICAL|ALERT|EMERGENCY):[ \t]?([^\r\n]{0,2048})/m';
 
     /**
-     * @return array{entradas: list<array{fecha: string, nivel: string, descripcion: string}>, siguiente: ?string, omisiones: bool}
+     * @return array{entradas: list<array{fecha: string, fecha_iso: string, nivel: string, descripcion: string}>, siguiente: ?string, omisiones: bool}
      */
     public function consultar(?string $desde, ?string $hasta, ?string $descripcion, ?string $cursor): array
     {
+        $guayaquil = new DateTimeZone('America/Guayaquil');
+        $utc = new DateTimeZone('UTC');
+        $inicioUtc = $desde === null ? null : (new DateTimeImmutable($desde, $guayaquil))->setTimezone($utc)->format('Y-m-d H:i:s');
+        $finUtc = $hasta === null ? null : (new DateTimeImmutable($hasta, $guayaquil))->setTime(23, 59, 59)->setTimezone($utc)->format('Y-m-d H:i:s');
         $archivos = [];
         foreach (glob(storage_path('logs/laravel*.log'), GLOB_NOSORT) ?: [] as $ruta) {
             $nombre = basename($ruta);
@@ -26,8 +33,8 @@ final class HistorialLogs
             if (isset($partes[1])) {
                 $periodo = $partes[1];
                 $longitudPeriodo = strlen($periodo);
-                if (($desde !== null && $periodo < substr($desde, 0, $longitudPeriodo))
-                    || ($hasta !== null && $periodo > substr($hasta, 0, $longitudPeriodo))) {
+                if (($inicioUtc !== null && $periodo < substr($inicioUtc, 0, $longitudPeriodo))
+                    || ($finUtc !== null && $periodo > substr($finUtc, 0, $longitudPeriodo))) {
                     continue;
                 }
             }
@@ -73,8 +80,7 @@ final class HistorialLogs
                     preg_match_all(self::ENCABEZADO, $bloque, $registros, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
                     foreach (array_reverse($registros) as [[, $offset], [$fecha], [$nivel], [$mensaje]]) {
                         $posicion = $lectura + $offset;
-                        $dia = substr($fecha, 0, 10);
-                        if ($posicion < $inicio || $posicion >= $fin || ($desde !== null && $dia < $desde) || ($hasta !== null && $dia > $hasta)) {
+                        if ($posicion < $inicio || $posicion >= $fin || ($inicioUtc !== null && $fecha < $inicioUtc) || ($finUtc !== null && $fecha > $finUtc)) {
                             continue;
                         }
 
@@ -86,7 +92,8 @@ final class HistorialLogs
                             return ['entradas' => $entradas, 'siguiente' => $nombre.':'.($posicion + 1), 'omisiones' => $omisiones];
                         }
 
-                        $entradas[] = ['fecha' => $fecha, 'nivel' => $nivel, 'descripcion' => $mensaje];
+                        $fechaLocal = (new DateTimeImmutable($fecha, $utc))->setTimezone($guayaquil);
+                        $entradas[] = ['fecha' => $fechaLocal->format('Y-m-d H:i:s'), 'fecha_iso' => $fechaLocal->format(DATE_ATOM), 'nivel' => $nivel, 'descripcion' => $mensaje];
                     }
                     $fin = $inicio;
                 }

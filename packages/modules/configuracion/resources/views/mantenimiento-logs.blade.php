@@ -39,11 +39,11 @@
                 @endif
                 <div class="table-responsive">
                     <table class="table table-sm align-middle mb-0">
-                        <thead><tr><th scope="col">Fecha y hora</th><th scope="col">Nivel</th><th scope="col">Descripción</th></tr></thead>
+                        <thead><tr><th scope="col">Fecha y hora de Guayaquil</th><th scope="col">Nivel</th><th scope="col">Descripción</th></tr></thead>
                         <tbody>
                             @forelse ($entradas as $entrada)
                                 <tr>
-                                    <td class="text-nowrap font-monospace"><time datetime="{{ str_replace(' ', 'T', $entrada['fecha']) }}">{{ $entrada['fecha'] }}</time></td>
+                                    <td class="text-nowrap font-monospace"><time datetime="{{ $entrada['fecha_iso'] }}">{{ $entrada['fecha'] }}</time></td>
                                     <td><span class="badge text-bg-{{ match ($entrada['nivel']) {
                                         'ERROR', 'CRITICAL', 'ALERT', 'EMERGENCY' => 'danger',
                                         'WARNING' => 'warning',
