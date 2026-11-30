@@ -20,9 +20,14 @@ final class AntecedentesClinicos
     ];
 
     public const PARENTESCOS = [
-        'Padre', 'Madre', 'Hermano/a', 'Hijo/a', 'Abuelo paterno', 'Abuela paterna',
-        'Abuelo materno', 'Abuela materna', 'Tío/a', 'Otro familiar',
+        'Padre', 'Madre', 'Hermano', 'Hermana', 'Hijo', 'Hija', 'Abuelo paterno', 'Abuela paterna',
+        'Abuelo materno', 'Abuela materna', 'Tío', 'Tía', 'Medio hermano', 'Media hermana',
+        'Primo/a', 'Sobrino/a', 'Nieto/a', 'Otro familiar',
     ];
+
+    public const PARENTESCOS_ANTERIORES = ['Hermano/a', 'Hijo/a', 'Tío/a'];
+
+    public const CATEGORIAS_CIE10 = ['patologicos', 'familiares'];
 
     /** Opciones agrupadas de los catálogos de antecedentes de IECED. */
     public const CATALOGOS = [

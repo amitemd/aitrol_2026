@@ -319,6 +319,7 @@ final class AmbulatorioController
         return response()->json(['formulario' => view('ambulatorio::antecedente-form', [
             'cita' => $cita, 'categoria' => $categoria, 'titulo' => AntecedentesClinicos::CATEGORIAS[$categoria],
             'grupos' => AntecedentesClinicos::CATALOGOS[$categoria] ?? [], 'parentescos' => AntecedentesClinicos::PARENTESCOS,
+            'permiteCie10' => in_array($categoria, AntecedentesClinicos::CATEGORIAS_CIE10, true),
             'actual' => $this->consultas->antecedentes($cita->id_paciente, $categoria)->get($categoria),
         ])->render()]);
     }
@@ -332,27 +333,37 @@ final class AmbulatorioController
 
         $opciones = collect(AntecedentesClinicos::CATALOGOS[$categoria] ?? [])->collapse()->keyBy('nombre');
         $familiares = $categoria === 'familiares';
+        $permiteCie10 = in_array($categoria, AntecedentesClinicos::CATEGORIAS_CIE10, true);
         $datos = $request->validate([
             'revision' => ['required', 'integer', 'min:0'], 'clave' => ['required', 'uuid'],
             'amb_observacion' => ['nullable', 'string', 'max:4000'],
             'amb_seleccion' => ['sometimes', 'array', 'list', 'max:80'],
-            'amb_seleccion.*' => ['required', 'array:nombre,detalle,parentescos'],
-            'amb_seleccion.*.nombre' => ['required', 'string', 'distinct', Rule::in($opciones->keys()->all())],
+            'amb_seleccion.*' => ['required', 'array:nombre,codigo,detalle,parentescos'],
+            'amb_seleccion.*.nombre' => ['required_without:amb_seleccion.*.codigo', 'prohibits:amb_seleccion.*.codigo', 'string', 'distinct', Rule::in($opciones->keys()->all())],
+            'amb_seleccion.*.codigo' => [$permiteCie10 ? 'sometimes' : 'prohibited', 'string', 'max:12', 'distinct'],
             'amb_seleccion.*.detalle' => ['nullable', 'string', 'max:250'],
-            'amb_seleccion.*.parentescos' => [$familiares ? 'required' : 'prohibited', 'array', 'list', 'min:1', 'max:10'],
-            'amb_seleccion.*.parentescos.*' => ['string', Rule::in(AntecedentesClinicos::PARENTESCOS)],
+            'amb_seleccion.*.parentescos' => [$familiares ? 'required' : 'prohibited', 'array', 'list', 'min:1', 'max:'.(count(AntecedentesClinicos::PARENTESCOS) + count(AntecedentesClinicos::PARENTESCOS_ANTERIORES))],
+            'amb_seleccion.*.parentescos.*' => ['string', Rule::in([...AntecedentesClinicos::PARENTESCOS, ...AntecedentesClinicos::PARENTESCOS_ANTERIORES])],
         ], ['amb_seleccion.*.parentescos.required' => 'Indica al menos un familiar para cada antecedente seleccionado.']);
+        $items = $datos['amb_seleccion'] ?? [];
+        $codigos = array_column($items, 'codigo');
+        $catalogo = $codigos === [] ? collect() : $this->consultas->describirCie10($codigos);
         $seleccion = [];
         $lineas = [];
-        foreach ($datos['amb_seleccion'] ?? [] as $item) {
-            $nombre = $item['nombre'];
+        foreach ($items as $indice => $item) {
+            $codigo = $item['codigo'] ?? null;
+            $nombre = $codigo === null ? $item['nombre'] : $catalogo->get($codigo);
+            if ($nombre === null) {
+                throw ValidationException::withMessages(['amb_seleccion.'.$indice.'.codigo' => 'Selecciona una enfermedad existente en el catálogo CIE-10.']);
+            }
             $detalle = Str::upper($item['detalle'] ?? '');
             if (($opciones[$nombre]['requiere_detalle'] ?? false) && $detalle === '') {
                 throw ValidationException::withMessages(['amb_seleccion' => 'Completa el detalle de '.$nombre.'.']);
             }
             $parentescos = array_values(array_unique($item['parentescos'] ?? []));
-            $seleccion[$nombre] = ['detalle' => $detalle, 'parentescos' => $parentescos];
-            $lineas[] = Str::upper($nombre)
+            $seleccion[$codigo ?? $nombre] = ['detalle' => $detalle, 'parentescos' => $parentescos]
+                + ($codigo === null ? [] : ['codigo' => $codigo, 'nombre' => $nombre]);
+            $lineas[] = ($codigo === null ? '' : $codigo.' · ').Str::upper($nombre)
                 .($parentescos === [] ? '' : ' · '.Str::upper(implode(', ', $parentescos)))
                 .($detalle === '' ? '' : ' · '.$detalle);
         }

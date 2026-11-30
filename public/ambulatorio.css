@@ -401,6 +401,10 @@ details[open] > summary .amb-plus::after, [aria-current="page"] > .amb-plus::aft
 .amb-antecedente-contenido :is(input:not([type=checkbox]), textarea) { width: 100%; min-width: 0; padding: 8px; border: 1px solid var(--amb-line); border-radius: 7px; color: var(--amb-ink); }
 .amb-antecedente-grupo { margin-top: 12px; padding: 10px; border: 1px solid var(--amb-line); border-radius: 8px; }
 .amb-antecedente-grupo h3 { margin: 0 0 8px; font-size: .88rem; }
+.amb-antecedente-cie10 { margin: 0 0 12px; }
+.amb-antecedente-cie10 p { margin: 4px 0 8px; }
+.amb-antecedente-cie10-lista:has(> article) { display: grid; gap: 8px; margin-top: 10px; }
+.amb-antecedente-cie10-cabecera { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .amb-antecedente-opciones { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 8px; align-items: start; }
 .amb-antecedente-opcion { border: 1px solid var(--amb-line); border-radius: 7px; padding: 8px; }
 .amb-antecedente-opcion:has(> label input:checked) { background: #eff9fb; border-color: #9ccdd7; }

@@ -226,6 +226,27 @@ window.addEventListener('beforeunload', (event) => {
     }
 });
 
+function opcionesCie10(campo) {
+    return {
+        width: '100%',
+        placeholder: 'Busca por código o enfermedad',
+        minimumInputLength: 2,
+        maximumInputLength: 100,
+        language: {
+            inputTooShort: () => 'Escribe al menos dos caracteres.',
+            searching: () => 'Buscando…',
+            noResults: () => 'Sin coincidencias.',
+            errorLoading: () => 'No se pudo consultar CIE-10.',
+        },
+        ajax: {
+            url: campo.dataset.cie10,
+            dataType: 'json',
+            delay: 250,
+            data: (params) => ({ q: (params.term ?? '').trim(), page: params.page ?? 1 }),
+        },
+    };
+}
+
 function prepararNota(form) {
     const estado = form.querySelector('[data-nota-estado]');
     const reintentar = form.querySelector('[data-nota-reintentar]');
@@ -380,25 +401,14 @@ function prepararNota(form) {
         campo.addEventListener('compositionend', editar);
     }
     if (diagnosticos && $?.fn.select2) {
+        const opciones = opcionesCie10(diagnosticos);
         $(diagnosticos).select2({
-            width: '100%',
-            placeholder: 'Busca por código o enfermedad',
-            minimumInputLength: 2,
-            maximumInputLength: 100,
+            ...opciones,
             maximumSelectionLength: 20,
             language: {
-                inputTooShort: () => 'Escribe al menos dos caracteres.',
-                searching: () => 'Buscando…',
-                noResults: () => 'Sin coincidencias.',
-                errorLoading: () => 'No se pudo consultar CIE-10.',
+                ...opciones.language,
                 maximumSelected: () => 'Puedes seleccionar hasta 20 diagnósticos.',
                 removeAllItems: () => 'Quitar todos',
-            },
-            ajax: {
-                url: diagnosticos.dataset.cie10,
-                dataType: 'json',
-                delay: 250,
-                data: (params) => ({ q: (params.term ?? '').trim(), page: params.page ?? 1 }),
             },
         }).on('change', programar);
     } else if (diagnosticos) {
@@ -586,6 +596,39 @@ if (editorAntecedentes) {
     const destino = document.querySelector('[data-ficha-antecedentes]');
     const cargando = document.querySelector('[data-antecedente-cargando]');
     let apertura;
+    let selectorCie10;
+
+    function prepararCie10Antecedentes(form) {
+        const campo = form.querySelector('[data-cie10]');
+        if (!campo) {
+            return null;
+        }
+        const $ = window.jQuery;
+        const estado = form.querySelector('[data-antecedente-cie10-estado]');
+        if (!$?.fn.select2) {
+            campo.disabled = true;
+            estado.textContent = 'El buscador CIE-10 no está disponible.';
+            estado.hidden = false;
+            return null;
+        }
+        const lista = form.querySelector('[data-antecedentes-cie10]');
+        const plantilla = form.querySelector('[data-antecedente-cie10-plantilla]');
+        selectorCie10 = $(campo).select2({ ...opcionesCie10(campo), dropdownParent: $(editorAntecedentes) });
+        selectorCie10.on('select2:select.antecedentes', ({ params }) => {
+            const { id, text } = params.data;
+            selectorCie10.val(null).trigger('change');
+            let opcion = [...lista.querySelectorAll('[data-antecedente-codigo]')]
+                .find((actual) => actual.value === id)?.closest('[data-antecedente-opcion]');
+            if (!opcion) {
+                opcion = plantilla.content.firstElementChild.cloneNode(true);
+                opcion.querySelector('[data-antecedente-codigo]').value = id;
+                opcion.querySelector('[data-antecedente-etiqueta]').textContent = text;
+                lista.append(opcion);
+            }
+            (opcion.querySelector('[data-parentesco]') ?? opcion.querySelector('[data-antecedente-nota]')).focus();
+        });
+        return campo.nextElementSibling.querySelector('.select2-selection');
+    }
 
     destino.addEventListener('click', async (event) => {
         const boton = event.target.closest('[data-editar-antecedente]');
@@ -605,7 +648,8 @@ if (editorAntecedentes) {
             const { formulario } = await respuesta.json();
             if (!signal.aborted) {
                 editorAntecedentes.innerHTML = formulario;
-                editorAntecedentes.querySelector('[data-buscar-antecedente], textarea')?.focus();
+                const selector = prepararCie10Antecedentes(editorAntecedentes.querySelector('[data-antecedente-form]'));
+                (selector ?? editorAntecedentes.querySelector('[data-buscar-antecedente], textarea'))?.focus();
             }
         } catch {
             if (!signal.aborted) {
@@ -622,6 +666,8 @@ if (editorAntecedentes) {
     editorAntecedentes.addEventListener('close', () => {
         if (!editorAntecedentes.open) {
             apertura?.abort();
+            selectorCie10?.off('.antecedentes').select2('destroy');
+            selectorCie10 = null;
         }
     });
     editorAntecedentes.addEventListener('click', (event) => {
@@ -629,6 +675,7 @@ if (editorAntecedentes) {
             editorAntecedentes.close();
         }
         if (event.target.closest('[data-limpiar-antecedente]')) {
+            editorAntecedentes.querySelector('[data-antecedentes-cie10]')?.replaceChildren();
             for (const campo of editorAntecedentes.querySelectorAll('input[type="checkbox"]')) {
                 campo.checked = false;
             }
@@ -636,6 +683,11 @@ if (editorAntecedentes) {
                 detalle.hidden = true;
                 detalle.querySelector('[data-antecedente-nota]').value = '';
             }
+        }
+        const quitar = event.target.closest('[data-quitar-antecedente]');
+        if (quitar) {
+            quitar.closest('[data-antecedente-opcion]').remove();
+            editorAntecedentes.querySelector('.select2-selection')?.focus();
         }
     });
     editorAntecedentes.addEventListener('change', (event) => {
@@ -672,7 +724,7 @@ if (editorAntecedentes) {
             const opcion = campo.closest('[data-antecedente-opcion]');
             const parentescos = [...opcion.querySelectorAll('[data-parentesco]:checked')].map((familiar) => familiar.value);
             return {
-                nombre: campo.value,
+                ...(campo.hasAttribute('data-antecedente-codigo') ? { codigo: campo.value } : { nombre: campo.value }),
                 detalle: opcion.querySelector('[data-antecedente-nota]').value,
                 ...(opcion.querySelector('[data-parentesco]') ? { parentescos } : {}),
             };

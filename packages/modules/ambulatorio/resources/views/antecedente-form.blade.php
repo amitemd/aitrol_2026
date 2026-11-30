@@ -9,10 +9,30 @@
     <input type="hidden" name="revision" value="{{ $actual['revision'] ?? 0 }}">
     <input type="hidden" name="clave" value="{{ \Illuminate\Support\Str::uuid() }}">
     <div class="amb-antecedente-contenido">
+        @if($permiteCie10)
+            <section class="amb-antecedente-grupo amb-antecedente-cie10">
+                <label for="amb-antecedente-cie10"><strong>Agregar enfermedad del catálogo CIE-10</strong></label>
+                <p class="amb-muted" id="amb-antecedente-cie10-ayuda">{{ $categoria === 'familiares' ? 'Selecciona la enfermedad e indica qué familiares la tienen o la tuvieron.' : 'Registra las enfermedades del paciente. Las de sus familiares se registran en Familiares.' }}</p>
+                <select id="amb-antecedente-cie10" data-cie10="{{ route('ambulatorio.catalogos.cie10') }}" aria-describedby="amb-antecedente-cie10-ayuda">
+                    <option></option>
+                </select>
+                <p class="amb-muted" data-antecedente-cie10-estado role="status" hidden></p>
+                <div class="amb-antecedente-cie10-lista" data-antecedentes-cie10>
+                    @foreach($seleccion as $item)
+                        @if(isset($item['codigo']))
+                            @include('ambulatorio::antecedente-cie10-item')
+                        @endif
+                    @endforeach
+                </div>
+                <template data-antecedente-cie10-plantilla>
+                    @include('ambulatorio::antecedente-cie10-item', ['item' => null])
+                </template>
+            </section>
+        @endif
         @if($grupos !== [])
             <label class="amb-antecedente-buscar">
                 @include('ambulatorio::icono', ['icono' => 'search'])
-                <input type="search" data-buscar-antecedente aria-label="Buscar antecedente" placeholder="Buscar antecedente">
+                <input type="search" data-buscar-antecedente aria-label="Filtrar antecedentes frecuentes" placeholder="Filtrar antecedentes frecuentes">
             </label>
             <p class="amb-muted" data-antecedente-sin-resultados hidden>Sin coincidencias en esta categoría.</p>
         @endif
@@ -26,19 +46,7 @@
                         <div class="amb-antecedente-opcion" data-antecedente-opcion>
                             <label><input type="checkbox" value="{{ $nombre }}" data-antecedente-check @checked($item !== null)> {{ $nombre }}</label>
                             <div class="amb-antecedente-detalle" data-antecedente-detalle @unless($item) hidden @endunless>
-                                @if($categoria === 'familiares')
-                                    <fieldset>
-                                        <legend>¿En qué familiar se presentó?</legend>
-                                        @foreach($parentescos as $parentesco)
-                                            <label><input type="checkbox" value="{{ $parentesco }}" data-parentesco
-                                                @checked(in_array($parentesco, $item['parentescos'] ?? [], true))> {{ $parentesco }}</label>
-                                        @endforeach
-                                    </fieldset>
-                                @endif
-                                <label>Detalle {{ ($opcion['requiere_detalle'] ?? false) ? '(obligatorio)' : '(opcional)' }}
-                                    <input type="text" data-antecedente-nota maxlength="250" placeholder="{{ $opcion['detalle'] ?? 'Año, tratamiento u otro dato relevante' }}"
-                                        value="{{ $item['detalle'] ?? '' }}">
-                                </label>
+                                @include('ambulatorio::antecedente-detalle')
                             </div>
                         </div>
                     @endforeach
