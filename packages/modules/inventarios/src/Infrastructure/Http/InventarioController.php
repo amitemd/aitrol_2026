@@ -59,7 +59,7 @@ final readonly class InventarioController
         $opciones = [];
         foreach (['id_producto' => 'productos', 'id_bodega' => 'bodegas'] as $campo => $catalogo) {
             if (isset($filtros[$campo])) {
-                $opciones[$campo] = $seccion === 'movimientos' && $campo === 'id_bodega'
+                $opciones[$campo] = in_array($seccion, ['movimientos', 'transferencias'], true) && $campo === 'id_bodega'
                     ? $this->repositorio->bodegaEmpresa((int) $filtros[$campo])
                     : $this->repositorio->catalogo($catalogo, (int) $filtros[$campo]);
             }
@@ -163,7 +163,9 @@ final readonly class InventarioController
         $this->transferenciaParaGuia($registro);
         $mensaje = $guias->procesar($registro, $accion === 'enviar');
 
-        return $request->expectsJson() ? response()->json(['message' => $mensaje, 'modalUrl' => route('inventarios.movimientos.guia', $registro)])
+        return $request->expectsJson() ? response()->json([
+            'message' => $mensaje, 'modalUrl' => route('inventarios.movimientos.guia', $registro), 'actualizarListado' => true,
+        ])
             : to_route('inventarios.movimientos.guia', $registro)->with('status', $mensaje);
     }
 
@@ -482,12 +484,16 @@ final readonly class InventarioController
         if (in_array($seccion, ['existencias', 'reportes'], true)) {
             $reglas['bajo_minimo'] = ['nullable', 'boolean'];
         }
-        if (in_array($seccion, ['movimientos', 'ajustes', 'kardex'], true)) {
+        if (in_array($seccion, ['movimientos', 'transferencias', 'ajustes', 'kardex'], true)) {
             $reglas['desde'] = ['nullable', 'date_format:Y-m-d'];
             $reglas['hasta'] = ['nullable', 'date_format:Y-m-d'];
             if ($request->filled('desde')) {
                 $reglas['hasta'][] = 'after_or_equal:desde';
             }
+        }
+
+        if ($seccion === 'transferencias') {
+            $reglas['estado_guia'] = ['nullable', Rule::in(array_keys(GuiaRemisionElectronica::ESTADOS_LISTADO))];
         }
 
         return array_filter($request->validate($reglas), fn ($valor) => $valor !== null);

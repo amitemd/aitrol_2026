@@ -2,6 +2,8 @@
 
 use Aitrol\Hospitalizacion\Domain\FlujoHospitalario;
 
+$seccionesInventario = array_diff_key((require __DIR__.'/inventarios.php')['secciones'], ['transferencias' => true]);
+
 $accesosComerciales = [];
 foreach (require __DIR__.'/comercial.php' as $modulo => $datos) {
     $accesosComerciales[$modulo] = $datos['titulo'].' · todo el módulo';
@@ -68,8 +70,8 @@ return [
     ...array_map(fn (string $titulo): string => 'Proveedores · '.$titulo, (require __DIR__.'/proveedores.php')['secciones']),
     'inventarios' => 'Inventarios · todo el módulo',
     ...array_combine(
-        array_map(fn (string $seccion): string => 'inventarios.'.$seccion.'.index', array_keys((require __DIR__.'/inventarios.php')['secciones'])),
-        array_map(fn (array $seccion): string => 'Inventarios · '.$seccion[0], (require __DIR__.'/inventarios.php')['secciones']),
+        array_map(fn (string $seccion): string => 'inventarios.'.$seccion.'.index', array_keys($seccionesInventario)),
+        array_map(fn (array $seccion): string => 'Inventarios · '.$seccion[0], $seccionesInventario),
     ),
     'empresas' => 'Configuraciones · empresas',
 ];

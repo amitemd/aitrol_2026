@@ -19,6 +19,9 @@ Route::prefix('api/v1/inventarios')->name('api.v1.inventarios.')
             });
 
         foreach (array_keys(config('inventarios.secciones')) as $seccion) {
+            if ($seccion === 'transferencias') {
+                continue;
+            }
             $permiso = 'permiso:inventarios.'.$seccion.'.index,';
             $lectura = [CheckAbilities::class.':inventarios:leer', $permiso.'leer'];
             Route::get($seccion, [InventarioController::class, 'index'])->defaults('seccion', $seccion)

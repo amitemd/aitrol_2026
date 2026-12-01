@@ -17,6 +17,13 @@ final readonly class GuiaRemisionElectronica
         ...AutorizacionSri::ESTADOS,
     ];
 
+    public const ESTADOS_LISTADO = [
+        'CON_GUIA' => 'Con guía generada',
+        'SIN_GUIA' => 'Sin guía',
+        'BORRADOR' => 'Borrador',
+        ...self::ESTADOS,
+    ];
+
     public function __construct(private EmpresaActiva $empresa, private AutorizacionSri $sri) {}
 
     public function guias(): Builder

@@ -26,6 +26,12 @@ Route::prefix('inventarios')->name('inventarios.')
             ->whereNumber(['producto', 'imagen'])->middleware('permiso:inventarios.productos.index,leer')->name('productos.imagen');
 
         foreach (array_keys(config('inventarios.secciones')) as $seccion) {
+            if ($seccion === 'transferencias') {
+                Route::get($seccion, [InventarioController::class, 'index'])->defaults('seccion', $seccion)
+                    ->middleware('permiso:inventarios.movimientos.index,leer')->name('transferencias.index');
+
+                continue;
+            }
             $permiso = 'permiso:inventarios.'.$seccion.'.index,';
             Route::get($seccion, [InventarioController::class, 'index'])->defaults('seccion', $seccion)
                 ->middleware($permiso.'leer')->name($seccion.'.index');

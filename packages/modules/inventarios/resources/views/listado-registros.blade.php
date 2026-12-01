@@ -1,6 +1,7 @@
 @php
     [$titulo, $icono] = config('inventarios.secciones.'.$seccion);
     $ruta = 'inventarios.'.$seccion;
+    $transferencias = $seccion === 'transferencias';
     $catalogo = in_array($seccion, config('inventarios.catalogos', ['productos', 'bodegas']), true);
     $existencias = in_array($seccion, ['existencias', 'reportes'], true);
     $puedeVerificar = $seccion === 'productos' && Route::has('inventarios.productos.verificar');
@@ -13,11 +14,12 @@
         'existencias' => ['Producto', 'Bodega', 'Existencia', 'Stock mínimo', 'Costo promedio', 'Estado'],
         'reportes' => ['Producto', 'Bodega', 'Existencia', 'Stock mínimo', 'Costo promedio', 'Valor de existencia'],
         'kardex' => ['Fecha', 'Producto', 'Bodega', 'Operación', 'Variación', 'Saldo anterior', 'Saldo', 'Costo promedio'],
+        'transferencias' => ['Fecha / transferencia', 'Producto', 'Bodega de origen', 'Bodega de destino', 'Cantidad', 'Motivo / documento', 'Guía de remisión', 'Acciones'],
         default => ['Fecha', 'Producto', 'Tipo', 'Bodega de origen', 'Bodega de destino', 'Cantidad', 'Motivo / documento', 'Acciones'],
     };
 @endphp
 
-<div data-ajax-resultados>
+<div data-ajax-resultados @if ($transferencias) data-workspace-resultados @endif>
     @if ($registros === null)
         @include('partials.carga-tabla', ['mensaje' => __('Cargando productos…')])
         <div class="px-3">
@@ -117,7 +119,10 @@
                                 <td><span @class(['badge rounded-pill', 'text-bg-warning' => $fila['bajo_minimo'], 'text-bg-success' => !$fila['bajo_minimo']])>{{ $fila['bajo_minimo'] ? 'Al mínimo o por debajo' : 'Disponible' }}</span></td>
                             @endif
                         @else
-                            <td class="text-nowrap">{{ $fila['created_at'] }}</td>
+                            <td class="text-nowrap">
+                                {{ $fila['created_at'] }}
+                                @if ($transferencias)<small class="d-block text-body-secondary">N.º {{ $fila['id'] }}</small>@endif
+                            </td>
                             <th scope="row">{{ $fila['producto'] }} <small class="d-block text-body-secondary">{{ $fila['codigo_producto'] }}</small></th>
                             @if ($seccion === 'kardex')
                                 <td>{{ $fila['bodega'] }}</td>
@@ -129,7 +134,7 @@
                                 <td>{{ $fila['saldo'] }}</td>
                                 <td>{{ $fila['costo_promedio'] }}</td>
                             @else
-                                <td>{{ config('inventarios.tipos.'.$fila['tipo']) }}</td>
+                                @unless ($transferencias)<td>{{ config('inventarios.tipos.'.$fila['tipo']) }}</td>@endunless
                                 <td>
                                     @if ($fila['tipo'] === 'transferencia') <small class="d-block text-body-secondary">{{ $fila['codigo_bodega_origen'] }}</small> @endif
                                     {{ $fila['origen_movimiento'] ?? '-' }}
@@ -145,9 +150,26 @@
                                     @endif
                                     @include('partials.referencia-asiento', ['registroAsiento' => $fila])
                                 </td>
+                                @if ($transferencias)
+                                    @php
+                                        $estadoGuia = $fila['estado_guia'] ?? ($fila['id_guia_remision'] ? 'BORRADOR' : 'SIN_GUIA');
+                                        $colorGuia = match ($estadoGuia) {
+                                            'AUTORIZADO' => 'success',
+                                            'NO_AUTORIZADO', 'RECEPCION_RECHAZADA', 'ERROR' => 'danger',
+                                            'SIN_GUIA', 'BORRADOR' => 'secondary',
+                                            default => 'warning',
+                                        };
+                                    @endphp
+                                    <td>
+                                        @if ($fila['numero_guia'])
+                                            <a href="{{ route('inventarios.movimientos.guia', $fila['id']) }}" data-ajax-open="Guía de remisión" class="d-block text-nowrap">{{ $fila['numero_guia'] }}</a>
+                                        @endif
+                                        <span class="badge rounded-pill text-bg-{{ $colorGuia }}">{{ \App\Services\GuiaRemisionElectronica::ESTADOS_LISTADO[$estadoGuia] ?? $estadoGuia }}</span>
+                                    </td>
+                                @endif
                                 @include('partials.auditoria-celdas', ['filaAuditoria' => $fila])
                                 <td>
-                                    @component('partials.acciones-fila', ['ver' => route($ruta.'.show', $fila['id']), 'tituloVer' => $fila['tipo'] === 'transferencia' ? 'Trazabilidad de transferencia' : null])
+                                    @component('partials.acciones-fila', ['ver' => route($transferencias ? 'inventarios.movimientos.show' : $ruta.'.show', $fila['id']), 'tituloVer' => $fila['tipo'] === 'transferencia' ? 'Trazabilidad de transferencia' : null])
                                         @if (($seccion === 'ajustes' || $fila['tipo'] === 'transferencia') && $fila['id_asiento'] && Gate::allows('permiso', ['contabilidad.asientos.index', 'leer']))
                                             @include('partials.accion-fila-enlace', [
                                                 'href' => route('contabilidad.asientos.show', $fila['id_asiento']),

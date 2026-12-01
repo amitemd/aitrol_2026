@@ -11,7 +11,9 @@ final class Accesos
 
     public function permite(User $usuario, string $opcion, string $accion): bool
     {
-        if ($usuario->id_empresa === null) return false;
+        if ($usuario->id_empresa === null) {
+            return false;
+        }
 
         if ($usuario->is_admin) {
             return true;
@@ -44,6 +46,7 @@ final class Accesos
             'clientes.create' => $this->permite($usuario, 'clientes.lista', 'escribir'),
             'proveedores.index' => $this->permite($usuario, 'proveedores.lista', 'leer'),
             'proveedores.create' => $this->permite($usuario, 'proveedores.lista', 'escribir'),
+            'inventarios.transferencias.index' => $this->permite($usuario, 'inventarios.movimientos.index', 'leer'),
             'configuracion.empresas.index' => $this->permite($usuario, 'empresas', 'leer'),
             default => array_key_exists($ruta, config('accesos'))
                 ? $this->permite($usuario, $ruta, 'leer')

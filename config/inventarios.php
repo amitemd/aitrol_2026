@@ -24,6 +24,7 @@ return [
         'bodegas' => ['Bodegas', 'bi-building'],
         'existencias' => ['Existencias', 'bi-boxes'],
         'movimientos' => ['Movimientos', 'bi-arrow-left-right'],
+        'transferencias' => ['Transferencias y guías de remisión', 'bi-truck'],
         'ajustes' => ['Ajustes', 'bi-sliders'],
         'kardex' => ['Kardex', 'bi-journal-text'],
         'reportes' => ['Reportes', 'bi-bar-chart-line'],

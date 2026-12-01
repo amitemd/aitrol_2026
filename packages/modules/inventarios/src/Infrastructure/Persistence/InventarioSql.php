@@ -27,7 +27,7 @@ final readonly class InventarioSql implements RepositorioInventario
         $consulta = match ($seccion) {
             'productos', 'bodegas', 'categorias', 'plantillas-contables', 'marcas', 'unidades' => $this->catalogos($seccion, $filtros),
             'existencias', 'reportes' => $this->existencias($filtros),
-            'movimientos', 'ajustes' => $this->operaciones($seccion, $filtros),
+            'movimientos', 'transferencias', 'ajustes' => $this->operaciones($seccion, $filtros),
             'kardex' => $this->kardex($filtros),
         };
 
@@ -503,6 +503,30 @@ final readonly class InventarioSql implements RepositorioInventario
         $consulta = $this->consultaOperaciones()->orderByDesc($tabla.'.id');
         if ($seccion === 'ajustes') {
             $consulta->whereIn($tabla.'.tipo', ['ajuste_entrada', 'ajuste_salida']);
+        }
+        if ($seccion === 'transferencias') {
+            $consulta->where($tabla.'.tipo', 'transferencia')->addSelect('guia.numero_sri as numero_guia', 'guia.estado_sri as estado_guia');
+            match ($filtros['estado_guia'] ?? null) {
+                'CON_GUIA' => $consulta->whereNotNull('guia.numero_sri'),
+                'SIN_GUIA' => $consulta->whereNull('guia.id'),
+                'BORRADOR' => $consulta->whereNotNull('guia.id')->whereNull('guia.estado_sri'),
+                null => null,
+                default => $consulta->where('guia.estado_sri', $filtros['estado_guia']),
+            };
+            if (! empty($filtros['q'])) {
+                $busqueda = trim($filtros['q']);
+                $patron = '%'.$busqueda.'%';
+                $consulta->where(function (Builder $q) use ($patron, $busqueda, $tabla): void {
+                    $q->whereLike('p.nombre', $patron)->orWhereLike('p.codigo', $patron)
+                        ->orWhereLike('b.nombre', $patron)->orWhereLike('destino.nombre', $patron)
+                        ->orWhereLike($tabla.'.referencia', $patron)->orWhereLike('guia.numero_sri', $patron)
+                        ->orWhere('guia.clave_acceso', $busqueda);
+                    if (strlen($busqueda) <= 18 && ctype_digit($busqueda)) {
+                        $q->orWhere($tabla.'.id', (int) $busqueda);
+                    }
+                });
+                unset($filtros['q']);
+            }
         }
 
         return $this->filtrar($consulta, $tabla, $filtros, $tabla.'.created_at');

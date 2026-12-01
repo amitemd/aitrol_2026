@@ -3,6 +3,8 @@
 @php
     [$titulo, $icono] = config('inventarios.secciones.'.$seccion);
     $ruta = 'inventarios.'.$seccion;
+    $transferencias = $seccion === 'transferencias';
+    $rutaOperativa = $transferencias ? 'inventarios.movimientos' : $ruta;
     $catalogo = in_array($seccion, config('inventarios.catalogos', ['productos', 'bodegas']), true);
     $existencias = in_array($seccion, ['existencias', 'reportes'], true);
     $alta = ['productos' => 'Nuevo producto', 'bodegas' => 'Nueva bodega', 'movimientos' => 'Nuevo movimiento',
@@ -30,8 +32,9 @@
 @section('content')
     @include('partials.listado-cabecera', [
         'titulo' => $titulo, 'subtitulo' => 'Inventarios', 'icono' => $icono,
-        'crearUrl' => isset($alta[$seccion]) && Gate::allows('permiso', [$ruta.'.index', 'escribir']) ? route($ruta.'.create') : null,
-        'crearTexto' => $alta[$seccion] ?? null,
+        'crearUrl' => ($transferencias || isset($alta[$seccion])) && Gate::allows('permiso', [$rutaOperativa.'.index', 'escribir'])
+            ? route($rutaOperativa.'.create', $transferencias ? ['tipo' => 'transferencia'] : []) : null,
+        'crearTexto' => $transferencias ? 'Nueva transferencia' : ($alta[$seccion] ?? null),
         'abrirAlta' => $seccion === 'categorias' && request()->boolean('nueva'),
     ])
     <div class="app-content">
@@ -47,7 +50,7 @@
                     <div class="col-12 col-md-3">
                         <label class="form-label" for="inventario-q">{{ __('Buscar') }}</label>
                         <input id="inventario-q" name="q" class="form-control" value="{{ $filtros['q'] ?? '' }}"
-                            placeholder="{{ $seccion === 'productos' ? 'Nombre, código, QR o registro' : 'Código o nombre' }}"
+                            placeholder="{{ $transferencias ? 'Transferencia, producto, guía o clave SRI' : ($seccion === 'productos' ? 'Nombre, código, QR o registro' : 'Código o nombre') }}"
                             @if ($seccion === 'productos') type="search" data-ajax-busqueda-en-vivo @endif
                             maxlength="{{ $seccion === 'productos' ? 1024 : 120 }}">
                     </div>
@@ -65,7 +68,7 @@
                             <div class="col-12 col-sm-6 col-md-3 col-xl-2">
                                 <label class="form-label" for="filtro-{{ $campo }}">{{ __($etiqueta) }}</label>
                                 <select class="form-select" id="filtro-{{ $campo }}" name="{{ $campo }}"
-                                    data-select2-url="{{ route($ruta.'.opciones', ['catalogo' => $origen, 'toda_empresa' => $seccion === 'movimientos' && $campo === 'id_bodega' ? 1 : null]) }}" data-select2-min="0">
+                                    data-select2-url="{{ route($rutaOperativa.'.opciones', ['catalogo' => $origen, 'toda_empresa' => $rutaOperativa === 'inventarios.movimientos' && $campo === 'id_bodega' ? 1 : null]) }}" data-select2-min="0">
                                     <option value="">Todos</option>
                                     @isset($opciones[$campo])
                                         <option value="{{ $opciones[$campo]->id }}" selected>{{ $opciones[$campo]->codigo }} · {{ $opciones[$campo]->nombre }}</option>
@@ -85,6 +88,17 @@
                                 </div>
                             @endforeach
                         @endif
+                    @endif
+                    @if ($transferencias)
+                        <div class="col-12 col-sm-6 col-md-auto">
+                            <label class="form-label" for="filtro-estado-guia">Estado de guía</label>
+                            <select class="form-select" id="filtro-estado-guia" name="estado_guia">
+                                <option value="">Todos</option>
+                                @foreach (\App\Services\GuiaRemisionElectronica::ESTADOS_LISTADO as $estado => $etiqueta)
+                                    <option value="{{ $estado }}" @selected(($filtros['estado_guia'] ?? null) === $estado)>{{ $etiqueta }}</option>
+                                @endforeach
+                            </select>
+                        </div>
                     @endif
                     @if ($seccion === 'productos')
                         @isset($filtros['per_page']) <input type="hidden" name="per_page" value="{{ $filtros['per_page'] }}"> @endisset
