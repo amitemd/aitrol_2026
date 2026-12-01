@@ -68,7 +68,7 @@ final readonly class InventarioController
         return view('inventarios::index', compact('seccion', 'registros', 'filtros', 'opciones', 'cargaProgresiva'));
     }
 
-    public function show(Request $request)
+    public function show(Request $request, DatosContables $contabilidad)
     {
         $seccion = $request->route('seccion');
         $id = (int) $request->route('registro');
@@ -99,17 +99,23 @@ final readonly class InventarioController
 
         $galeria = $seccion === 'productos' ? $this->galeria->ficha($id) : null;
         $retornos = collect();
+        $asientosTraslado = collect();
         $porRevertir = null;
         $puedeRecibir = false;
         if ($seccion === 'movimientos' && $registro->tipo === 'transferencia') {
             $retornos = $this->repositorio->reversiones($id);
+            $idsAsientos = $retornos->pluck('id_asiento')->push($registro->id_asiento)->filter()->unique();
+            if ($idsAsientos->isNotEmpty()) {
+                $asientosTraslado = $contabilidad->tabla('co_asientos')->whereIn('id', $idsAsientos)
+                    ->get(['id', 'fecha', 'created_at'])->keyBy('id');
+            }
             $cantidadPendiente = (int) $registro->cantidad - (int) $retornos->sum('cantidad');
             $porRevertir = $registro->id_traslado_original === null ? Cantidad::decimal($cantidadPendiente, 3) : null;
             $puedeRecibir = $cantidadPendiente > 0 && ! $registro->recibido_at
                 && (int) $registro->sucursal_destino === (int) app(ContextoOperativo::class)->sucursal()->id;
         }
 
-        return view('inventarios::detalle', compact('seccion', 'fila', 'cuentas', 'categoriasPlantilla', 'galeria', 'retornos', 'porRevertir', 'puedeRecibir'));
+        return view('inventarios::detalle', compact('seccion', 'fila', 'cuentas', 'categoriasPlantilla', 'galeria', 'retornos', 'asientosTraslado', 'porRevertir', 'puedeRecibir'));
     }
 
     public function recibirTraslado(Request $request, ContextoOperativo $contexto, int $registro): JsonResponse|RedirectResponse

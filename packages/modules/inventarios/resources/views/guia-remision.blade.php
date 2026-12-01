@@ -82,6 +82,7 @@
                             @endcan
                             <a class="btn btn-outline-secondary" href="{{ route('inventarios.movimientos.guia', ['registro' => $traslado['id'], 'imprimir' => 1]) }}" target="_blank" rel="noopener">Imprimir borrador</a>
                         @else
+                            <a class="btn btn-outline-secondary" href="{{ route('inventarios.movimientos.show', ['registro' => $traslado['id'], 'trazabilidad' => 1]) }}" data-ajax-modal-page>Ver trazabilidad</a>
                             <a class="btn btn-outline-secondary" href="{{ route('inventarios.movimientos.guia.archivo', [$traslado['id'], 'pdf']) }}" target="_blank" rel="noopener">Ver PDF</a>
                             <a class="btn btn-outline-secondary" href="{{ route('inventarios.movimientos.guia.archivo', [$traslado['id'], 'pdf', 'descargar' => 1]) }}">Descargar PDF</a>
                             <a class="btn btn-outline-secondary" href="{{ route('inventarios.movimientos.guia.archivo', [$traslado['id'], $guia->tiene_xml_autorizado ? 'autorizado' : 'xml', 'vista' => 1]) }}" target="_blank" rel="noopener">Ver XML</a>

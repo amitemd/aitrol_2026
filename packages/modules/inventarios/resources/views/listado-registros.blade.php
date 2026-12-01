@@ -188,6 +188,13 @@
                                 @include('partials.auditoria-celdas', ['filaAuditoria' => $fila])
                                 <td>
                                     @component('partials.acciones-fila', ['ver' => route($transferencias ? 'inventarios.movimientos.show' : $ruta.'.show', $fila['id']), 'tituloVer' => $fila['tipo'] === 'transferencia' ? 'Trazabilidad de transferencia' : null])
+                                        @if ($fila['tipo'] === 'transferencia')
+                                            @include('partials.accion-fila-enlace', [
+                                                'href' => route('inventarios.movimientos.show', ['registro' => $fila['id'], 'trazabilidad' => 1]),
+                                                'etiqueta' => 'Ver trazabilidad', 'titulo' => 'Trazabilidad de transferencia',
+                                                'icono' => 'bi-diagram-3',
+                                            ])
+                                        @endif
                                         @if (($seccion === 'ajustes' || $fila['tipo'] === 'transferencia') && $fila['id_asiento'] && Gate::allows('permiso', ['contabilidad.asientos.index', 'leer']))
                                             @include('partials.accion-fila-enlace', [
                                                 'href' => route('contabilidad.asientos.show', $fila['id_asiento']),

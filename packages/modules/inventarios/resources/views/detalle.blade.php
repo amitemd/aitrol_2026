@@ -25,6 +25,9 @@
                         @endif
                     </div>
                 @endif
+                @if ($esTraslado)
+                    @include('inventarios::diagrama-traslado')
+                @endif
                 <dl class="row mb-0 mt-3">
                     @foreach (['codigo' => 'Código', 'nombre' => 'Nombre', 'descripcion' => 'Descripción', 'codigo_barras' => 'Código de barras',
                         'categoria' => 'Categoría', 'plantilla_contable' => 'Plantilla contable', 'tipo_producto' => 'Tipo de producto', 'marca' => 'Marca', 'modelo' => 'Modelo',

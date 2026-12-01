@@ -566,7 +566,7 @@ final readonly class InventarioSql implements RepositorioInventario
         })->addSelect(
             'destino.nombre as bodega_destino', 'destino.codigo as codigo_bodega_destino', 'b.codigo as codigo_bodega_origen',
             'b.id_sucursal as sucursal_origen', 'destino.id_sucursal as sucursal_destino', 'guia.id as id_guia_remision',
-            'guia.numero_sri as numero_guia', 'guia.estado_sri as estado_guia',
+            'guia.numero_sri as numero_guia', 'guia.estado_sri as estado_guia', 'guia.created_at as registro_guia_at',
         );
         if (! $todaEmpresa) {
             $sucursal = $this->contexto->sucursal()->id;

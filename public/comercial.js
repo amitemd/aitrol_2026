@@ -764,6 +764,9 @@
         if (target.matches?.(selector) && target.open) abrir(target);
     }, true);
     document.querySelectorAll(selector + '[open]').forEach(abrir);
+    document.addEventListener('aitrol:form-ready', ({ target }) => {
+        target.querySelectorAll(selector + '[open]').forEach(abrir);
+    });
 
     for (const [evento, campo, salir] of [
         ['pointerover', 'cursor', false], ['pointerout', 'cursor', true],
