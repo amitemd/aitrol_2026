@@ -135,7 +135,7 @@
                                     </div>
                                 @endforeach
                                 <div class="col-12">
-                                    <label class="form-label" for="compra-clave-acceso">Clave de acceso <span class="text-body-secondary">(si aplica)</span></label>
+                                    <label class="form-label" for="compra-clave-acceso">Clave de acceso de la factura del proveedor <span class="text-body-secondary">(si aplica)</span></label>
                                     <input id="compra-clave-acceso" name="clave_acceso" class="form-control font-monospace" inputmode="numeric"
                                         maxlength="49" pattern="[0-9]{49}" placeholder="49 dígitos"
                                         value="{{ $importacion['fiscal']['clave_acceso'] ?? old('clave_acceso') }}" @readonly($importacion !== null)>

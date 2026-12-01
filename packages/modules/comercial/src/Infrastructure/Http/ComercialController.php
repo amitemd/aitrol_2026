@@ -903,9 +903,7 @@ final readonly class ComercialController
                     $datos['numero'] = $datos['establecimiento'].'-'.$datos['punto_emision'].'-'.str_pad($datos['secuencial'], 9, '0', STR_PAD_LEFT);
                 }
                 if (isset($datos['clave_acceso'])) {
-                    if (XmlCompra::numeroDesdeClave($datos['clave_acceso']) !== $datos['numero']) {
-                        throw ValidationException::withMessages(['clave_acceso' => 'La clave de acceso debe corresponder al establecimiento, punto de emisión y número de esta factura.']);
-                    }
+                    $this->validarClaveCompra($datos['clave_acceso'], $datos['numero']);
                     $datos['datos_compra']['clave_acceso'] = $datos['clave_acceso'];
                 }
             }
@@ -948,6 +946,27 @@ final readonly class ComercialController
             ? 'Orden registrada y enviada a aprobación.' : 'Documento registrado.';
 
         return $this->responder($request, $modulo, $seccion, $documento, 201, $mensaje);
+    }
+
+    private function validarClaveCompra(string $clave, string $numero): void
+    {
+        $tipo = substr($clave, 8, 2);
+        if ($tipo !== '01') {
+            $mensaje = match ($tipo) {
+                '04' => 'Esta clave corresponde a una nota de crédito (04). Para registrar la compra, ingresa la clave de la factura (01) emitida por el proveedor.',
+                '05' => 'Esta clave corresponde a una nota de débito (05). Para registrar la compra, ingresa la clave de la factura (01) emitida por el proveedor.',
+                default => 'El tipo de comprobante de esta clave es '.$tipo.'. Para registrar la compra, ingresa la clave de la factura (01) emitida por el proveedor.',
+            };
+            throw ValidationException::withMessages(['clave_acceso' => $mensaje]);
+        }
+
+        $numeroClave = XmlCompra::numeroDesdeClave($clave);
+        if ($numeroClave === null) {
+            throw ValidationException::withMessages(['clave_acceso' => 'Revisa la clave de acceso en la factura del proveedor. El código de ambiente de la clave es inválido.']);
+        }
+        if ($numeroClave !== $numero) {
+            throw ValidationException::withMessages(['clave_acceso' => 'La clave del proveedor corresponde a la factura '.$numeroClave.'. Revisa el número de comprobante ingresado.']);
+        }
     }
 
     public function trazabilidad(Request $request, ContextoOperativo $contexto, CobroFacturaVenta $cobros, CotejoRecepcionesCompra $cotejos, int $registro): View

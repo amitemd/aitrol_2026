@@ -518,6 +518,9 @@ final readonly class DocumentosComerciales
             $producto = isset($linea['id_producto']) ? (int) $linea['id_producto'] : null;
             $descripcion = $linea['descripcion'] ?? null;
             $inventariable = false;
+            if ($ivaCompra && $producto === null) {
+                throw ValidationException::withMessages(["lineas.$indice.id_producto" => 'Selecciona un producto o servicio del catálogo para calcular el IVA.']);
+            }
             if ($producto !== null) {
                 try {
                     $registro = $this->existencias->catalogo('productos', $producto);
@@ -530,9 +533,9 @@ final readonly class DocumentosComerciales
                 $descripcion ??= $registro->nombre;
                 $inventariable = ($registro->tipo_producto ?? 'producto') === 'producto';
                 if ($ivaCompra) {
-                    $linea['tasa'] = FacturaVenta::IVA[$registro->iva_codigo ?? ''] ?? $linea['tasa'] ?? null;
+                    $linea['tasa'] = FacturaVenta::IVA[$registro->iva_codigo ?? ''] ?? null;
                     if ($linea['tasa'] === null) {
-                        throw ValidationException::withMessages(["lineas.$indice.tasa" => 'Configura el IVA en la ficha del producto o ingresa el porcentaje de la línea.']);
+                        throw ValidationException::withMessages(["lineas.$indice.id_producto" => 'Configura el IVA en la ficha de '.$registro->nombre.' para continuar con la compra.']);
                     }
                 }
             }

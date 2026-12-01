@@ -60,14 +60,16 @@
         }
     }
 
-    function actualizarIvaCompra(selector, restablecer = false) {
+    function actualizarIvaCompra(selector) {
         if (selector.form.elements.importacion_compra) return;
-        const entrada = selector.closest('[data-comercial-linea]').querySelector('[data-compra-campo="tasa"]');
+        const linea = selector.closest('[data-comercial-linea]');
+        const entrada = linea.querySelector('[data-compra-campo="tasa"]');
+        const aviso = linea.querySelector('[data-compra-iva-aviso]');
         const tasa = selector.selectedOptions[0]?.dataset.tasaCompra ?? '';
-        entrada.readOnly = tasa !== '';
-        entrada.required = Boolean(selector.value) && tasa === '';
-        if (tasa !== '' || restablecer) entrada.value = tasa;
-        entrada.placeholder = entrada.required ? 'Ingresa el IVA' : '';
+        const faltaIva = Boolean(selector.value) && tasa === '';
+        entrada.value = tasa;
+        aviso.hidden = !faltaIva;
+        selector.setCustomValidity(faltaIva ? aviso.textContent.trim() : '');
     }
 
     async function vincularPersonaDocumento(selector, opcion, informar, seleccionar, datos = {}) {
@@ -546,12 +548,12 @@
             .on('select2:select', '[data-compra-producto]', function (evento) {
                 this.selectedOptions[0].dataset.tipoProducto = evento.params.data.tipo_producto;
                 this.selectedOptions[0].dataset.tasaCompra = evento.params.data.tasa_compra ?? '';
-                actualizarIvaCompra(this, true);
+                actualizarIvaCompra(this);
                 actualizarCompra(this.form);
             })
             .on('select2:clear', '[data-compra-producto]', function () {
                 queueMicrotask(() => {
-                    actualizarIvaCompra(this, true);
+                    actualizarIvaCompra(this);
                     actualizarCompra(this.form);
                 });
             });

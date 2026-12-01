@@ -6,7 +6,7 @@
                 <label class="form-label" for="com-{{ $indice }}-producto">Producto de inventario</label>
                 <select id="com-{{ $indice }}-producto" name="lineas[{{ $indice }}][id_producto]" class="form-select"
                     data-select2-url="{{ route($ruta.'.opciones', 'productos') }}" data-select2-min="0" data-select2-placeholder="Seleccionar producto"
-                    @if ($compra ?? false) data-compra-producto @endif>
+                    @if ($compra ?? false) data-compra-producto @required(!($importada ?? false)) @endif>
                     <option value="">Seleccionar producto</option>
                     @isset($productoSeleccionado)
                         <option value="{{ $productoSeleccionado->id }}" @if ($compra ?? false)
@@ -63,16 +63,18 @@
         @foreach ($importes as $campo => [$etiqueta, $min, $max, $paso, $predeterminado])
             <div class="col-6 col-sm">
                 @php
-                    $ivaDesdeFicha = $campo === 'tasa' && ($compra ?? false) && !($importada ?? false) && isset($productoSeleccionado);
+                    $ivaDesdeFicha = $campo === 'tasa' && ($compra ?? false) && !($importada ?? false);
                     $ivaProducto = $ivaDesdeFicha ? (\App\Services\FacturaVenta::IVA[$productoSeleccionado->iva_codigo ?? ''] ?? null) : null;
-                    $ivaManual = $ivaDesdeFicha && $ivaProducto === null;
                 @endphp
-                <label class="form-label" for="com-{{ $indice }}-{{ $campo }}">{{ __($etiqueta) }}</label>
+                <label class="form-label" for="com-{{ $indice }}-{{ $campo }}">{{ $ivaDesdeFicha ? 'IVA del producto (%)' : __($etiqueta) }}</label>
                 <input class="form-control" type="number" min="{{ $min }}" max="{{ $max }}" step="{{ $paso }}"
-                    id="com-{{ $indice }}-{{ $campo }}" name="lineas[{{ $indice }}][{{ $campo }}]" value="{{ $ivaProducto ?? $linea[$campo] ?? ($ivaManual ? '' : $predeterminado) }}"
+                    id="com-{{ $indice }}-{{ $campo }}" name="lineas[{{ $indice }}][{{ $campo }}]" value="{{ $ivaDesdeFicha ? $ivaProducto : ($linea[$campo] ?? $predeterminado) }}"
                     @if ($compra ?? false) data-compra-campo="{{ $campo }}" @endif
                     @if ($retencion) data-retencion-campo="{{ $campo }}" @endif
-                    @required($ivaManual || in_array($campo, ['cantidad', 'precio', 'porcentaje_retencion'], true)) @readonly($campo === 'base_retencion' || ($importada ?? false) || $ivaProducto !== null)>
+                    @required(in_array($campo, ['cantidad', 'precio', 'porcentaje_retencion'], true)) @readonly($campo === 'base_retencion' || ($importada ?? false) || $ivaDesdeFicha)>
+                @if ($ivaDesdeFicha)
+                    <small class="form-text text-danger" data-compra-iva-aviso role="status" @if (!isset($productoSeleccionado) || $ivaProducto !== null) hidden @endif>Configura el IVA en la ficha del producto.</small>
+                @endif
             </div>
         @endforeach
         @if ($retencion)
