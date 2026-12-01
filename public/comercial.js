@@ -60,6 +60,16 @@
         }
     }
 
+    function actualizarIvaCompra(selector, restablecer = false) {
+        if (selector.form.elements.importacion_compra) return;
+        const entrada = selector.closest('[data-comercial-linea]').querySelector('[data-compra-campo="tasa"]');
+        const tasa = selector.selectedOptions[0]?.dataset.tasaCompra ?? '';
+        entrada.readOnly = tasa !== '';
+        entrada.required = Boolean(selector.value) && tasa === '';
+        if (tasa !== '' || restablecer) entrada.value = tasa;
+        entrada.placeholder = entrada.required ? 'Ingresa el IVA' : '';
+    }
+
     async function vincularPersonaDocumento(selector, opcion, informar, seleccionar, datos = {}) {
         if (selector.disabled) return;
         const formulario = selector.form;
@@ -505,6 +515,7 @@
     }
 
     for (const formulario of document.querySelectorAll('[data-compra]')) {
+        formulario.querySelectorAll('[data-compra-producto]').forEach(selector => actualizarIvaCompra(selector));
         actualizarCompra(formulario);
         formulario.addEventListener('input', () => actualizarCompra(formulario));
         formulario.addEventListener('change', () => actualizarCompra(formulario));
@@ -534,10 +545,15 @@
         window.jQuery?.('[data-compra]')
             .on('select2:select', '[data-compra-producto]', function (evento) {
                 this.selectedOptions[0].dataset.tipoProducto = evento.params.data.tipo_producto;
+                this.selectedOptions[0].dataset.tasaCompra = evento.params.data.tasa_compra ?? '';
+                actualizarIvaCompra(this, true);
                 actualizarCompra(this.form);
             })
             .on('select2:clear', '[data-compra-producto]', function () {
-                actualizarCompra(this.form);
+                queueMicrotask(() => {
+                    actualizarIvaCompra(this, true);
+                    actualizarCompra(this.form);
+                });
             });
         window.jQuery?.('[data-factura]')
             .on('select2:select', '[data-factura-producto]', function (event) {
@@ -600,10 +616,22 @@
                     if (valor) campo.setAttribute(atributo, valor.replace('__INDICE__', indice));
                 }
             }
-            contenedor.append(linea);
-            if (formulario.matches('[data-factura]')) actualizarProducto(contenedor.lastElementChild);
-            if (formulario.matches('[data-formulario-retencion]')) sugerirBaseRetencion(contenedor.lastElementChild);
-            contenedor.lastElementChild.querySelector('input')?.focus();
+            const nuevaLinea = linea.firstElementChild;
+            if (formulario.matches('[data-compra]')) {
+                contenedor.prepend(linea);
+                const producto = nuevaLinea.querySelector('[data-compra-producto]');
+                requestAnimationFrame(() => {
+                    if (!producto.isConnected) return;
+                    const selector = window.jQuery?.(producto);
+                    if (selector?.data('select2')) selector.select2('open');
+                    else producto.focus();
+                });
+            } else {
+                contenedor.append(linea);
+                if (formulario.matches('[data-factura]')) actualizarProducto(nuevaLinea);
+                if (formulario.matches('[data-formulario-retencion]')) sugerirBaseRetencion(nuevaLinea);
+                nuevaLinea.querySelector('input')?.focus();
+            }
         } else {
             if (contenedor.children.length <= Number(formulario.dataset.minLineas ?? 1)) return;
 

@@ -145,7 +145,7 @@ final readonly class ComercialController
                 $lineas = array_slice($lineas, 0, count($importacion['lineas']));
             }
             $productos = DB::table('inv_productos')->where('id_empresa', $empresa->id())->where('activo', true)
-                ->whereIn('id', array_filter(array_column($lineas, 'id_producto'), 'is_scalar'))->get(['id', 'codigo', 'nombre', 'tipo_producto'])->keyBy('id');
+                ->whereIn('id', array_filter(array_column($lineas, 'id_producto'), 'is_scalar'))->get(['id', 'codigo', 'nombre', 'tipo_producto', 'iva_codigo'])->keyBy('id');
 
             $puedeCrearProducto = $importacion !== null && Gate::allows('permiso', ['inventarios.productos.index', 'escribir']);
             $unidadesProducto = $categoriasProducto = collect();
@@ -490,6 +490,10 @@ final readonly class ComercialController
 
         $documento = $this->decimales($registro) + array_intersect_key($fiscal, $campos);
         if ($datosRespaldo) {
+            if (preg_match('/\A[0-9]{49}\z/', $registro->numero) === 1) {
+                $documento['clave_acceso'] ??= $registro->numero;
+                $documento['numero'] = XmlCompra::numeroDesdeClave($registro->numero) ?? 'Serie sin registrar';
+            }
             $documento['tiene_xml'] = ! empty($fiscal['xml_recibido']);
             $documento['tiene_respaldo'] = ! empty($fiscal['respaldo_compra']);
             $documento['mime_respaldo'] = $fiscal['respaldo_compra']['mime'] ?? null;
@@ -608,8 +612,9 @@ final readonly class ComercialController
     public function opciones(Request $request)
     {
         $datos = $request->validate(['q' => ['nullable', 'string', 'max:120'], 'page' => ['nullable', 'integer', 'between:1,100000'], 'factura' => ['nullable', 'boolean']]);
+        $ivaCompra = ! $request->routeIs('api.*') && $request->route('modulo') === 'compras' && $request->route('seccion') === 'documentos';
         $opciones = $this->documentos->opciones($request->route('modulo'), $request->route('catalogo'), $datos['q'] ?? null,
-            factura: (bool) ($datos['factura'] ?? false), basesRetencion: $request->route('seccion') === 'retenciones');
+            factura: (bool) ($datos['factura'] ?? false), basesRetencion: $request->route('seccion') === 'retenciones', ivaCompra: $ivaCompra);
 
         return response()->json([
             'results' => $opciones->getCollection()->map(fn (stdClass $fila) => ['id' => $fila->id, 'text' => $fila->codigo.' · '.$fila->texto]
@@ -621,7 +626,8 @@ final readonly class ComercialController
                 + (property_exists($fila, 'precio_venta') ? [
                     'precio' => $fila->precio_venta === null ? null : (string) $fila->precio_venta,
                     'iva_codigo' => $fila->iva_codigo,
-                ] : [])),
+                ] : [])
+                + ($ivaCompra && property_exists($fila, 'iva_codigo') ? ['tasa_compra' => FacturaVenta::IVA[$fila->iva_codigo ?? ''] ?? null] : [])),
             'pagination' => ['more' => $opciones->hasMorePages()],
         ]);
     }
@@ -799,6 +805,13 @@ final readonly class ComercialController
             $reglas['lineas.*'] = ['required', 'array:id_producto,descripcion,cantidad,precio,tasa,descuento'];
             $reglas['lineas.*.descuento'] = ['nullable', 'numeric', 'decimal:0,2', 'between:0,100000000000'];
         }
+        if ($compraWeb && $importacion === null && ($request->hasAny(['establecimiento', 'punto_emision', 'secuencial', 'clave_acceso']) || ! $request->filled('numero'))) {
+            unset($reglas['numero']);
+            $reglas['establecimiento'] = ['required', 'string', 'regex:/\A(?!000)[0-9]{3}\z/'];
+            $reglas['punto_emision'] = ['required', 'string', 'regex:/\A(?!000)[0-9]{3}\z/'];
+            $reglas['secuencial'] = ['required', 'string', 'regex:/\A(?!0+\z)[0-9]{1,9}\z/'];
+            $reglas['clave_acceso'] = ['nullable', 'string', 'regex:/\A[0-9]{49}\z/'];
+        }
         if ($retencion) {
             $reglas = array_replace(array_diff_key($reglas, array_flip(['lineas.*.cantidad', 'lineas.*.precio', 'lineas.*.tasa', 'lineas.*.id_producto'])), [
                 'lineas.*' => ['required', 'array:descripcion,tipo_retencion,codigo_retencion,base_retencion,porcentaje_retencion'],
@@ -851,6 +864,10 @@ final readonly class ComercialController
 
         $datos = $request->validate($reglas, [
             'forma_pago.required' => 'Selecciona una forma de pago.',
+            'establecimiento.regex' => 'Ingresa los 3 dígitos del establecimiento.',
+            'punto_emision.regex' => 'Ingresa los 3 dígitos del punto de emisión.',
+            'secuencial.regex' => 'Ingresa un número de comprobante de 1 a 9 dígitos, mayor que cero.',
+            'clave_acceso.regex' => 'Ingresa los 49 dígitos de la clave de acceso.',
             'lineas.*.iva_codigo.required' => 'Selecciona el tratamiento de IVA de cada línea.',
             'lineas.*.iva_codigo.required_without' => 'Selecciona el tratamiento de IVA del servicio manual.',
         ]);
@@ -880,6 +897,18 @@ final readonly class ComercialController
                 $datos['fecha'] = $importacion['fecha'];
             }
             $datos['datos_compra'] = $importacion['fiscal'] ?? [];
+            if ($compraWeb && $importacion === null) {
+                $datos['aplicar_iva_producto'] = isset($datos['secuencial']);
+                if (isset($datos['secuencial'])) {
+                    $datos['numero'] = $datos['establecimiento'].'-'.$datos['punto_emision'].'-'.str_pad($datos['secuencial'], 9, '0', STR_PAD_LEFT);
+                }
+                if (isset($datos['clave_acceso'])) {
+                    if (XmlCompra::numeroDesdeClave($datos['clave_acceso']) !== $datos['numero']) {
+                        throw ValidationException::withMessages(['clave_acceso' => 'La clave de acceso debe corresponder al establecimiento, punto de emisión y número de esta factura.']);
+                    }
+                    $datos['datos_compra']['clave_acceso'] = $datos['clave_acceso'];
+                }
+            }
             if (isset($datos['plazo_dias'])) {
                 $datos['datos_compra']['plazo_dias'] = (int) $datos['plazo_dias'];
             }

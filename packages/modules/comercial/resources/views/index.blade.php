@@ -22,7 +22,8 @@
                 <form method="GET" action="{{ route($ruta.'.index') }}" class="row g-2 align-items-end m-0 p-3 border-bottom" data-ajax-search>
                     <div class="col-12 col-sm-5 col-lg-4">
                         <label class="form-label" for="com-q">{{ __('Buscar') }}</label>
-                        <input class="form-control" id="com-q" name="q" value="{{ $filtros['q'] ?? '' }}" maxlength="120" placeholder="Número o {{ Str::lower($config['tercero']) }}">
+                        <input class="form-control" id="com-q" name="q" value="{{ $filtros['q'] ?? '' }}" maxlength="120"
+                            placeholder="{{ $ruta === 'compras.documentos' ? 'Número, clave de acceso o proveedor' : 'Número o '.Str::lower($config['tercero']) }}">
                     </div>
                     @foreach (['desde' => 'Desde', 'hasta' => 'Hasta'] as $campo => $etiqueta)
                         <div class="col-6 col-sm-3 col-lg-auto">
@@ -52,6 +53,7 @@
                         @endif
                     </div>
                 </form>
+                <div data-workspace-resultados>
                 @if ($reportes)
                     @if ($modulo === 'compras')
                         <a href="{{ route('compras.reportes.pendientes') }}" class="btn btn-outline-primary mb-3"
@@ -90,7 +92,7 @@
                         <table class="table table-hover align-middle mb-0">
                             <caption class="visually-hidden">{{ $titulo }}</caption>
                             <thead class="clientes-tabla-cabecera">
-                                <tr><th>Número</th><th>{{ __('Fecha') }}</th><th>{{ $config['tercero'] }}</th><th class="text-end">{{ __('Total') }}</th><th>{{ __('Estado') }}</th>
+                                <tr><th>{{ $ruta === 'compras.documentos' ? 'Número de comprobante' : 'Número' }}</th><th>{{ __('Fecha') }}</th><th>{{ $config['tercero'] }}</th><th class="text-end">{{ __('Total') }}</th><th>{{ __('Estado') }}</th>
                                     @include('partials.auditoria-cabeceras')
                                     <th class="text-end">{{ __('Acciones') }}</th></tr>
                             </thead>
@@ -98,6 +100,9 @@
                                 @forelse ($registros as $fila)
                                     <tr>
                                         <th scope="row">{{ $fila['numero'] }}
+                                            @if ($ruta === 'compras.documentos' && !empty($fila['clave_acceso']))
+                                                <small class="d-block fw-normal text-body-secondary text-break">Clave: {{ $fila['clave_acceso'] }}</small>
+                                            @endif
                                             @include('partials.referencia-asiento', ['registroAsiento' => $fila])
                                             @if ($seccion === 'anulaciones')
                                                 <small class="d-block text-body-secondary">{{ $config['secciones'][$fila['tipo']][0] }}</small>
@@ -206,6 +211,7 @@
                     </div>
                     <div class="card-footer">{{ $registros->links('partials.paginacion-tabla') }}</div>
                 @endif
+                </div>
             </div>
         </div>
     </div>

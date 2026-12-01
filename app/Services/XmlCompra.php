@@ -8,6 +8,15 @@ use Illuminate\Validation\ValidationException;
 
 final class XmlCompra
 {
+    public static function numeroDesdeClave(string $clave): ?string
+    {
+        if (preg_match('/\A[0-9]{8}01[0-9]{13}[12]([0-9]{3})([0-9]{3})([0-9]{9})[0-9]{10}\z/', $clave, $partes) !== 1) {
+            return null;
+        }
+
+        return implode('-', array_slice($partes, 1));
+    }
+
     public function leer(string $xml, string $rucEmpresa): array
     {
         $documento = AutorizacionSri::leerXml($xml);

@@ -9,7 +9,10 @@
                     @if ($compra ?? false) data-compra-producto @endif>
                     <option value="">Seleccionar producto</option>
                     @isset($productoSeleccionado)
-                        <option value="{{ $productoSeleccionado->id }}" @if ($compra ?? false) data-tipo-producto="{{ $productoSeleccionado->tipo_producto }}" @endif selected>{{ $productoSeleccionado->codigo }} · {{ $productoSeleccionado->nombre }}</option>
+                        <option value="{{ $productoSeleccionado->id }}" @if ($compra ?? false)
+                            data-tipo-producto="{{ $productoSeleccionado->tipo_producto }}"
+                            data-tasa-compra="{{ \App\Services\FacturaVenta::IVA[$productoSeleccionado->iva_codigo ?? ''] ?? '' }}"
+                            @endif selected>{{ $productoSeleccionado->codigo }} · {{ $productoSeleccionado->nombre }}</option>
                     @endisset
                 </select>
                 @if (($importada ?? false) && ($puedeCrearProducto ?? false) && isset($linea['descripcion']))
@@ -59,12 +62,16 @@
         @endphp
         @foreach ($importes as $campo => [$etiqueta, $min, $max, $paso, $predeterminado])
             <div class="col-6 col-sm">
+                @php
+                    $ivaProducto = $campo === 'tasa' && ($compra ?? false) && !($importada ?? false)
+                        ? (\App\Services\FacturaVenta::IVA[$productoSeleccionado->iva_codigo ?? ''] ?? null) : null;
+                @endphp
                 <label class="form-label" for="com-{{ $indice }}-{{ $campo }}">{{ __($etiqueta) }}</label>
                 <input class="form-control" type="number" min="{{ $min }}" max="{{ $max }}" step="{{ $paso }}"
-                    id="com-{{ $indice }}-{{ $campo }}" name="lineas[{{ $indice }}][{{ $campo }}]" value="{{ $linea[$campo] ?? $predeterminado }}"
+                    id="com-{{ $indice }}-{{ $campo }}" name="lineas[{{ $indice }}][{{ $campo }}]" value="{{ $ivaProducto ?? $linea[$campo] ?? $predeterminado }}"
                     @if ($compra ?? false) data-compra-campo="{{ $campo }}" @endif
                     @if ($retencion) data-retencion-campo="{{ $campo }}" @endif
-                    @required(in_array($campo, ['cantidad', 'precio', 'porcentaje_retencion'], true)) @readonly($campo === 'base_retencion' || ($importada ?? false))>
+                    @required(in_array($campo, ['cantidad', 'precio', 'porcentaje_retencion'], true)) @readonly($campo === 'base_retencion' || ($importada ?? false) || $ivaProducto !== null)>
             </div>
         @endforeach
         @if ($retencion)

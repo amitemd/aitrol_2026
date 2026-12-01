@@ -51,6 +51,10 @@
     const storageKey = 'aitrol.workspace';
     const session = workspace.dataset.workspaceSession;
     const tabs = new Map();
+    const estadoActualizacion = document.createElement('span');
+    estadoActualizacion.className = 'visually-hidden';
+    estadoActualizacion.setAttribute('role', 'status');
+    bar.after(estadoActualizacion);
     let active;
     let panelNumber = 0;
     const menuTabs = document.createElement('div');
@@ -175,6 +179,7 @@
             : active;
         for (const key of cerrar) {
             const tab = tabs.get(key);
+            tab.actualizacion?.abort();
             tab.item.remove();
             tab.panel.remove();
             tabs.delete(key);
@@ -348,6 +353,17 @@
         button.setAttribute('aria-controls', panel.id);
         button.addEventListener('click', () => activate(key, false, true));
         item.append(button);
+        const actualizar = document.createElement('button');
+        actualizar.type = 'button';
+        actualizar.className = 'btn btn-sm workspace-tab-refresh';
+        actualizar.title = 'Actualizar datos de esta pestaña';
+        actualizar.setAttribute('aria-label', actualizar.title + ': ' + label);
+        const actualizarIcono = document.createElement('i');
+        actualizarIcono.className = 'bi bi-arrow-clockwise';
+        actualizarIcono.setAttribute('aria-hidden', 'true');
+        actualizar.append(actualizarIcono);
+        actualizar.addEventListener('click', () => actualizarPestana(key, actualizar, actualizarIcono));
+        item.append(actualizar);
         item.addEventListener('contextmenu', (event) => {
             event.preventDefault();
             const posicion = button.getBoundingClientRect();
@@ -372,6 +388,78 @@
 
         bar.append(item);
         tabs.set(key, { item, button, panel, url, frame: null, cargada: panel === initial });
+    }
+
+    function tablasActualizables(raiz) {
+        return [...raiz.querySelectorAll('table.table')].filter(tabla =>
+            tabla.tBodies.length > 0 && !tabla.closest('form, dialog') && !tabla.querySelector('input:not([type="hidden"]), textarea, select, [contenteditable]'));
+    }
+
+    async function actualizarPestana(key, boton, icono) {
+        const tab = tabs.get(key);
+        if (!tab.cargada) {
+            activate(key);
+            return;
+        }
+        const operacion = new AbortController();
+        tab.actualizacion = operacion;
+        boton.disabled = true;
+        boton.setAttribute('aria-busy', 'true');
+        const titulo = tab.button.textContent;
+        estadoActualizacion.textContent = 'Actualizando ' + titulo;
+        let actualizado = false;
+        let aviso = 'No se pudo actualizar ' + titulo + '.';
+        try {
+            const documento = tab.frame ? tab.frame.contentDocument : document;
+            const vista = documento?.defaultView;
+            if (!vista) return;
+            if (typeof vista.aitrolActualizarListado === 'function') {
+                actualizado = await vista.aitrolActualizarListado() === true;
+                return;
+            }
+
+            const contenidoTab = tab.frame ? documento.querySelector('[data-workspace-initial]') : tab.panel;
+            const tablas = contenidoTab ? tablasActualizables(contenidoTab) : [];
+            if (!tablas.length) {
+                aviso = 'Esta pestaña no contiene una tabla actualizable.';
+                return;
+            }
+            const urlActual = vista.location.href;
+            const respuesta = await vista.fetch(urlActual, {
+                headers: { Accept: 'text/html', 'X-Aitrol-Fragmento': 'contenido' },
+                cache: 'no-store',
+                signal: operacion.signal,
+            });
+            if (!respuesta.ok || respuesta.redirected) return;
+            const nuevaVista = new DOMParser().parseFromString(await respuesta.text(), 'text/html');
+            const nuevasTablas = tablasActualizables(nuevaVista);
+            if (tablas.length !== nuevasTablas.length || vista.location.href !== urlActual || !contenidoTab.isConnected
+                || operacion.signal.aborted || !tablas.every((tabla, indice) => tabla.isConnected && tabla.tBodies.length === nuevasTablas[indice].tBodies.length)) return;
+
+            tablas.forEach((tabla, indice) => {
+                const nueva = nuevasTablas[indice];
+                [...tabla.tBodies].forEach((cuerpo, posicion) => cuerpo.replaceChildren(...nueva.tBodies[posicion].childNodes));
+                if (tabla.tFoot && nueva.tFoot) tabla.tFoot.replaceChildren(...nueva.tFoot.childNodes);
+            });
+            contenidoTab.dispatchEvent(new vista.Event('aitrol:listado-actualizado', { bubbles: true }));
+            actualizado = true;
+        } catch {
+            // Los datos visibles se conservan cuando falla la actualización.
+        } finally {
+            if (tab.actualizacion === operacion) tab.actualizacion = undefined;
+            boton.disabled = false;
+            boton.removeAttribute('aria-busy');
+            if (!operacion.signal.aborted) {
+                boton.title = actualizado ? 'Datos actualizados' : aviso;
+                estadoActualizacion.textContent = actualizado ? titulo + ' actualizado.' : aviso;
+                icono.className = actualizado ? 'bi bi-check2' : 'bi bi-arrow-clockwise';
+                clearTimeout(tab.avisoActualizacion);
+                tab.avisoActualizacion = setTimeout(() => {
+                    boton.title = 'Actualizar datos de esta pestaña';
+                    icono.className = 'bi bi-arrow-clockwise';
+                }, 1800);
+            }
+        }
     }
 
     const initialKey = workspace.dataset.workspaceKey || 'dashboard';

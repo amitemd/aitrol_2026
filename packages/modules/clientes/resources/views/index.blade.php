@@ -17,7 +17,7 @@
             @endif
             <div class="card clientes-directorio" data-ajax-list>
                 @include('partials.listado-busqueda', ['listadoUrl' => route('clientes.index'), 'placeholder' => 'Nombre, identificación o correo'])
-                <div data-clientes-listado>
+                <div data-clientes-listado data-workspace-resultados>
                     <div class="px-3 py-2 small text-body-secondary border-bottom">
                         {{ number_format($clientes->total(), 0, ',', '.') }}
                         {{ $clientes->total() === 1 ? 'cliente' : 'clientes' }}

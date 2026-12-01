@@ -114,11 +114,35 @@
                             <input id="compra-fecha" name="fecha" type="date" class="form-control" value="{{ $importacion['fecha'] ?? old('fecha', $fecha) }}"
                                 min="{{ $periodo }}-01-01" max="{{ $periodo }}-12-31" required @readonly($importacion !== null)>
                         </div>
-                        <div class="col-md-7">
-                            <label class="form-label" for="compra-numero">Número del comprobante</label>
-                            <input id="compra-numero" name="numero" class="form-control" maxlength="60" value="{{ $importacion['numero'] ?? old('numero') }}" required @readonly($importacion !== null)>
-                        </div>
-                        <div class="col-md-7">
+                        <fieldset class="col-12">
+                            <legend class="fs-6 fw-semibold mb-2">Identificación del comprobante</legend>
+                            @php $partesNumero = explode('-', $importacion['numero'] ?? ''); @endphp
+                            @if ($importacion)
+                                <input type="hidden" name="numero" value="{{ $importacion['numero'] }}">
+                            @endif
+                            <div class="row g-3">
+                                @foreach ([
+                                    'establecimiento' => ['Establecimiento', 3, '[0-9]{3}', '001'],
+                                    'punto_emision' => ['Punto de emisión', 3, '[0-9]{3}', '001'],
+                                    'secuencial' => ['Número del comprobante', 9, '[0-9]{1,9}', '000000005'],
+                                ] as $campo => [$etiqueta, $longitud, $patron, $ejemplo])
+                                    <div class="col-6 col-md-4">
+                                        <label class="form-label" for="compra-{{ $campo }}">{{ $etiqueta }}</label>
+                                        <input id="compra-{{ $campo }}" name="{{ $campo }}" class="form-control"
+                                            inputmode="numeric" maxlength="{{ $longitud }}" pattern="{{ $patron }}" placeholder="{{ $ejemplo }}"
+                                            value="{{ $importacion ? ($partesNumero[$loop->index] ?? '') : old($campo) }}"
+                                            @required(!$importacion) @readonly($importacion !== null)>
+                                    </div>
+                                @endforeach
+                                <div class="col-12">
+                                    <label class="form-label" for="compra-clave-acceso">Clave de acceso <span class="text-body-secondary">(si aplica)</span></label>
+                                    <input id="compra-clave-acceso" name="clave_acceso" class="form-control font-monospace" inputmode="numeric"
+                                        maxlength="49" pattern="[0-9]{49}" placeholder="49 dígitos"
+                                        value="{{ $importacion['fiscal']['clave_acceso'] ?? old('clave_acceso') }}" @readonly($importacion !== null)>
+                                </div>
+                            </div>
+                        </fieldset>
+                        <div class="col-md-6">
                             @if (!empty($importacion['fiscal']['pagos']))
                                 <span class="form-label d-block">Formas de pago del comprobante</span>
                                 <ul class="mb-0">
@@ -138,13 +162,13 @@
                                 </select>
                             @endif
                         </div>
-                        <div class="col-md-5">
+                        <div class="col-sm-6 col-md-3">
                             <label class="form-label" for="compra-recepcion">Bodega de recepción</label>
                             <input id="compra-recepcion" class="form-control" data-compra-bodega
                                 data-bodega-principal="{{ $bodegaPrincipal ? $bodegaPrincipal->codigo.' · '.$bodegaPrincipal->nombre : 'Sin bodega principal configurada' }}"
                                 value="{{ $bodegaPrincipal ? $bodegaPrincipal->codigo.' · '.$bodegaPrincipal->nombre : 'Sin bodega principal configurada' }}" readonly>
                         </div>
-                        <div class="col-md-5">
+                        <div class="col-sm-6 col-md-3">
                             <label class="form-label" for="compra-plazo">Plazo de pago en días</label>
                             <input id="compra-plazo" name="plazo_dias" type="number" class="form-control"
                                 min="0" max="3650" step="1" value="{{ old('plazo_dias') }}">

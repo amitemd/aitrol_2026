@@ -97,7 +97,7 @@
   <link rel="stylesheet" href="{{ asset('adminlte/css/adminlte.min.css') }}" />
   <!--end::Required Plugin(AdminLTE)-->
 
-  <link rel="stylesheet" href="{{ asset('workspace.css') }}" />
+  <link rel="stylesheet" href="{{ asset('workspace.css') }}?v={{ filemtime(public_path('workspace.css')) }}" />
   <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('comercial.js') }}?v={{ filemtime(public_path('comercial.js')) }}" defer></script>
   <link rel="stylesheet" href="{{ asset('clientes.css') }}?v={{ filemtime(public_path('clientes.css')) }}" />
   <link rel="stylesheet" href="{{ asset('tablas.css') }}?v={{ filemtime(public_path('tablas.css')) }}" />

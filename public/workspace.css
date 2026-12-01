@@ -31,6 +31,33 @@
     white-space: nowrap;
 }
 
+.workspace-tab-refresh {
+    display: inline-grid;
+    min-width: 1.5rem;
+    padding-inline: .25rem;
+    place-items: center;
+    color: var(--bs-secondary-color);
+}
+
+.workspace-tab-refresh:hover,
+.workspace-tab-refresh:focus-visible,
+.workspace-tab-refresh[aria-busy="true"] {
+    color: var(--bs-primary-text-emphasis);
+    background: var(--bs-primary-bg-subtle);
+}
+
+.workspace-tab-refresh[aria-busy="true"] i {
+    animation: workspace-refresh .85s linear infinite;
+}
+
+@keyframes workspace-refresh {
+    to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .workspace-tab-refresh[aria-busy="true"] i { animation: none; }
+}
+
 .workspace-context-menu {
     position: fixed;
     z-index: 1050;

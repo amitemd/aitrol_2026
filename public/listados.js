@@ -73,14 +73,14 @@
     }
 
     async function loadHtml(url, signal, headers = {}, precarga) {
-        const response = await (precarga ?? fetch(url, { headers: { Accept: 'text/html', 'X-Aitrol-Fragmento': 'contenido', ...headers }, signal }));
+        const response = await (precarga ?? fetch(url, { headers: { Accept: 'text/html', 'X-Aitrol-Fragmento': 'contenido', ...headers }, signal, cache: 'no-store' }));
         if (!response?.ok) throw new Error('No se pudo cargar la información.');
         const page = new DOMParser().parseFromString(await response.text(), 'text/html');
         if (page.querySelector('[data-login-form]')) throw new Error('Tu sesión venció. Vuelve a iniciar sesión.');
         return page;
     }
 
-    async function loadList(url, afterSave = false, precarga) {
+    async function loadList(url, afterSave = false, precarga, soloResultados = false) {
         clearTimeout(busquedaPendiente);
         busquedaPendiente = undefined;
         listRequest?.abort();
@@ -92,15 +92,17 @@
         list.setAttribute('aria-busy', 'true');
         try {
             const page = await loadHtml(url, controller.signal, cabecerasListado, precarga?.response);
-            const updated = page.querySelector(selectorResultados);
+            const objetivo = soloResultados && !listadoProductos ? '[data-workspace-resultados]' : selectorResultados;
+            const updated = page.querySelector(objetivo);
             if (!updated) throw new Error('No se pudo cargar el listado.');
             if (controller.signal.aborted) return;
-            const destino = listadoProductos ? list.querySelector(selectorResultados) : list;
+            const destino = listadoProductos || soloResultados ? list.querySelector(objetivo) : list;
             destino.replaceChildren(...updated.childNodes);
             if (listadoProductos && status.classList.contains('alert-danger')) status.hidden = true;
             listUrl = url;
             history.replaceState(history.state, '', url);
             list.dispatchEvent(new Event('aitrol:listado-actualizado', { bubbles: true }));
+            return true;
         } catch (error) {
             if (controller.signal.aborted) return;
             const reintento = list.querySelector('[data-ajax-reintentar]');
@@ -119,6 +121,10 @@
                 list.removeAttribute('aria-busy');
             }
         }
+    }
+
+    if (list && (listadoProductos || list.querySelector('[data-workspace-resultados]'))) {
+        window.aitrolActualizarListado = () => loadList(listUrl, false, undefined, true);
     }
 
     async function openForm(link, continuar = false) {

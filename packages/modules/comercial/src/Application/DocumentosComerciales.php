@@ -10,6 +10,7 @@ use Aitrol\Inventarios\Domain\CantidadInventario as Cantidad;
 use App\Events\OperacionContabilizable;
 use App\Services\ContextoOperativo;
 use App\Services\EmpresaActiva;
+use App\Services\FacturaVenta;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\JoinClause;
@@ -40,7 +41,7 @@ final readonly class DocumentosComerciales
 
     public function listar(string $modulo, string $seccion, array $filtros, int $porPagina = 20, bool $incluirSri = false): LengthAwarePaginator
     {
-        $consulta = $this->filtrar($this->conAsientos($this->documentos($modulo)), $filtros);
+        $consulta = $this->filtrar($this->conAsientos($this->documentos($modulo)), $filtros, compra: $modulo === 'compras' && $seccion === 'documentos');
         if ($incluirSri && $modulo === 'ventas' && $seccion === 'documentos') {
             $consulta->addSelect(['estado_sri' => DB::table('com_sri_consultas')->select('estado')
                 ->whereColumn('id_empresa', 'com_documentos.id_empresa')->whereColumn('id_documento', 'com_documentos.id')
@@ -61,11 +62,12 @@ final readonly class DocumentosComerciales
     {
         $empresa = $this->empresa->id();
 
-        return DB::table('com_documentos')->where('id_empresa', $empresa)
-            ->where('modulo', 'compras')->where('tipo', 'documentos')->where('numero', $numero)
+        $compras = DB::table('com_documentos')->where('id_empresa', $empresa)
+            ->where('modulo', 'compras')->where('tipo', 'documentos')
             ->whereIn('emisor', DB::table('erp_proveedores')->select('id')->where('id_empresa', $empresa)
-                ->where('tipo_identificacion', 'ruc')->where('identificacion', $ruc))
-            ->exists();
+                ->where('tipo_identificacion', 'ruc')->where('identificacion', $ruc));
+
+        return $compras->where(fn (Builder $consulta) => $this->buscarNumeroCompra($consulta, $numero))->exists();
     }
 
     public function consultar(string $modulo, string $seccion, int $id): stdClass
@@ -136,7 +138,7 @@ final readonly class DocumentosComerciales
                         $conservarBasesXml ? $datos['lineas'] : $this->aplicarBasesRetencion($datos['lineas'], $origen),
                         $datos['permitir_retencion_cero'] ?? false,
                     ),
-                    default => $this->prepararLineas($datos['lineas']),
+                    default => $this->prepararLineas($datos['lineas'], ivaCompra: $datos['aplicar_iva_producto'] ?? false),
                 };
                 $subtotal = array_sum(array_column($lineas, 'subtotal'));
                 $impuesto = array_sum(array_column($lineas, 'impuesto'));
@@ -179,6 +181,10 @@ final readonly class DocumentosComerciales
                     throw ValidationException::withMessages(['numero' => 'Ya existe una retención de este emisor con el mismo número.']);
                 }
                 $emisor = $modulo === 'compras' || $seccion === 'retenciones' ? $tercero : 0;
+                if ($modulo === 'compras' && $seccion === 'documentos' && $this->documentos('compras')->where('tipo', 'documentos')
+                    ->where('emisor', $emisor)->where(fn (Builder $consulta) => $this->buscarNumeroCompra($consulta, $numero))->exists()) {
+                    abort(409, 'El número ya está registrado para este tipo de documento y emisor.');
+                }
                 $id = DB::table('com_documentos')->insertGetId([
                     'id_empresa' => $this->empresa->id(), 'modulo' => $modulo, 'tipo' => $seccion,
                     'id_sucursal' => $this->contexto->sucursal()->id,
@@ -455,7 +461,7 @@ final readonly class DocumentosComerciales
         return ['filas' => $filas, 'neto' => $neto, 'retenciones' => $retenciones, 'neto_menos_retenciones' => $neto - $retenciones];
     }
 
-    public function opciones(string $modulo, string $catalogo, ?string $busqueda, bool $factura = false, bool $basesRetencion = false): Paginator
+    public function opciones(string $modulo, string $catalogo, ?string $busqueda, bool $factura = false, bool $basesRetencion = false, bool $ivaCompra = false): Paginator
     {
         $consulta = match ($catalogo) {
             'terceros' => $this->terceros($modulo)->select('id', 'nombre as texto', 'identificacion as codigo'),
@@ -471,6 +477,8 @@ final readonly class DocumentosComerciales
             $consulta->addSelect('tipo_producto');
             if ($factura) {
                 $consulta->addSelect('precio_venta', 'iva_codigo');
+            } elseif ($ivaCompra) {
+                $consulta->addSelect('iva_codigo');
             }
         }
         $campos = match ($catalogo) {
@@ -503,7 +511,7 @@ final readonly class DocumentosComerciales
         }
     }
 
-    public function prepararLineas(array $lineas): array
+    public function prepararLineas(array $lineas, bool $ivaCompra = false): array
     {
         $preparadas = [];
         foreach ($lineas as $indice => $linea) {
@@ -521,6 +529,12 @@ final readonly class DocumentosComerciales
                 }
                 $descripcion ??= $registro->nombre;
                 $inventariable = ($registro->tipo_producto ?? 'producto') === 'producto';
+                if ($ivaCompra) {
+                    $linea['tasa'] = FacturaVenta::IVA[$registro->iva_codigo ?? ''] ?? $linea['tasa'] ?? null;
+                    if ($linea['tasa'] === null) {
+                        throw ValidationException::withMessages(["lineas.$indice.tasa" => 'Configura el IVA en la ficha del producto o ingresa el porcentaje de la línea.']);
+                    }
+                }
             }
             $cantidad = Cantidad::unidades($linea['cantidad'], 3);
             $precio = Cantidad::unidades($linea['precio'], 4);
@@ -648,7 +662,18 @@ final readonly class DocumentosComerciales
             })->select('com_lineas.*', 'bodega.nombre as nombre_bodega')->orderBy('com_lineas.id');
     }
 
-    private function filtrar(Builder $consulta, array $filtros): Builder
+    private function buscarNumeroCompra(Builder $consulta, string $numero): Builder
+    {
+        $consulta->where('numero', $numero);
+        if (preg_match('/\A[0-9]{3}-[0-9]{3}-[0-9]{9}\z/', $numero) === 1) {
+            $consulta->orWhereRaw("LENGTH(numero) = 49 AND SUBSTR(numero, 9, 2) = '01' AND SUBSTR(numero, 24, 1) IN ('1', '2') AND SUBSTR(numero, 25, 15) = ?",
+                [str_replace('-', '', $numero)]);
+        }
+
+        return $consulta;
+    }
+
+    private function filtrar(Builder $consulta, array $filtros, bool $compra = false): Builder
     {
         if (isset($filtros['desde'])) {
             $consulta->where('fecha', '>=', $filtros['desde']);
@@ -658,7 +683,15 @@ final readonly class DocumentosComerciales
         }
         if (isset($filtros['q'])) {
             $patron = '%'.$filtros['q'].'%';
-            $consulta->where(fn (Builder $q) => $q->whereLike('numero', $patron)->orWhereLike('tercero', $patron));
+            $consulta->where(function (Builder $q) use ($filtros, $patron, $compra): void {
+                $q->whereLike('numero', $patron)->orWhereLike('tercero', $patron);
+                if ($compra) {
+                    $q->orWhere(fn (Builder $numero) => $this->buscarNumeroCompra($numero, $filtros['q']));
+                    if (preg_match('/\A[0-9]{49}\z/', $filtros['q']) === 1) {
+                        $q->orWhere('datos_factura->clave_acceso', $filtros['q']);
+                    }
+                }
+            });
         }
 
         return $consulta;
