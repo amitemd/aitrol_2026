@@ -107,6 +107,13 @@
                             </a>
                         </div>
                     @endif
+                    @if ($seccion === 'movimientos' && Gate::allows('permiso', [$ruta.'.index', 'escribir']))
+                        <div class="col-auto ms-md-auto">
+                            <a href="{{ route($ruta.'.create', ['tipo' => 'transferencia']) }}" class="btn btn-outline-primary" data-ajax-open="Nueva transferencia">
+                                <i class="bi bi-arrow-left-right me-1" aria-hidden="true"></i> Nueva transferencia
+                            </a>
+                        </div>
+                    @endif
                 </form>
                 @include('inventarios::listado-registros')
             </div>

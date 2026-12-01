@@ -14,7 +14,7 @@ final readonly class Inventario
     public function __construct(private RepositorioInventario $repositorio) {}
 
     /** @return array{operacion: stdClass, repetida: bool} */
-    public function registrar(array $datos, bool $contabilizar = true, bool $bodegaOrigenExterna = false, ?int $cuentaApertura = null): array
+    public function registrar(array $datos, bool $contabilizar = true, bool $bodegaOrigenExterna = false, ?int $cuentaApertura = null, ?array $cuentasTraslado = null): array
     {
         $operacion = [
             'tipo' => $datos['tipo'],
@@ -27,10 +27,12 @@ final readonly class Inventario
             'referencia' => $datos['referencia'] ?? null,
         ];
         $clave = isset($datos['clave_operacion']) ? strtolower($datos['clave_operacion']) : null;
-        $huella = hash('sha256', json_encode($cuentaApertura === null ? $operacion : $operacion + ['cuenta_apertura' => $cuentaApertura], JSON_THROW_ON_ERROR));
+        $huella = hash('sha256', json_encode($operacion
+            + ($cuentaApertura === null ? [] : ['cuenta_apertura' => $cuentaApertura])
+            + ($cuentasTraslado === null ? [] : ['cuentas_traslado' => $cuentasTraslado]), JSON_THROW_ON_ERROR));
 
         try {
-            return $this->repositorio->transaccion(function () use ($operacion, $clave, $huella, $contabilizar, $bodegaOrigenExterna, $cuentaApertura): array {
+            return $this->repositorio->transaccion(function () use ($operacion, $clave, $huella, $contabilizar, $bodegaOrigenExterna, $cuentaApertura, $cuentasTraslado): array {
                 $producto = $this->catalogo('productos', $operacion['id_producto'], 'id_producto');
                 if ($clave !== null && ($existente = $this->repositorio->porClave($clave)) !== null) {
                     return $this->repetida($existente, $huella);
@@ -62,8 +64,8 @@ final readonly class Inventario
                     'costo_unitario' => $costo, 'clave_operacion' => $clave, 'huella' => $huella,
                 ]), $lineas);
                 if ($contabilizar) {
-                    $obligatoria = $cuentaApertura !== null || in_array($registro->tipo, ['ajuste_entrada', 'ajuste_salida'], true);
-                    event(new OperacionContabilizable('inventario.movimiento', (int) $registro->id, $obligatoria, $cuentaApertura));
+                    $obligatoria = $cuentaApertura !== null || $cuentasTraslado !== null || in_array($registro->tipo, ['ajuste_entrada', 'ajuste_salida'], true);
+                    event(new OperacionContabilizable('inventario.movimiento', (int) $registro->id, $obligatoria, $cuentaApertura, $cuentasTraslado));
                     if ($obligatoria) {
                         $registro = $this->repositorio->operacion((int) $registro->id, $bodegaOrigenExterna);
                     }

@@ -9,5 +9,6 @@ final readonly class OperacionContabilizable
         public int $id,
         public bool $contabilizacionObligatoria = false,
         public ?int $cuentaApertura = null,
+        public ?array $cuentasTraslado = null,
     ) {}
 }

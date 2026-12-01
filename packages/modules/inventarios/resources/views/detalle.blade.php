@@ -1,18 +1,31 @@
 @extends('layouts.adminlte')
 
-@section('title', 'Detalle de inventario')
+@php $esTraslado = $seccion === 'movimientos' && ($fila['tipo'] ?? null) === 'transferencia'; @endphp
+@section('title', $esTraslado ? 'Trazabilidad de transferencia' : 'Detalle de inventario')
 @section('content')
     <div class="app-content py-3"><div class="container-fluid">
         <section class="card" data-ajax-form>
-            <h1 class="card-header fs-5">Detalle de inventario</h1>
+            <h1 class="card-header fs-5">{{ $esTraslado ? 'Transferencia N.º '.$fila['id'] : 'Detalle de inventario' }}</h1>
             <div class="card-body">
                 @include('partials.referencia-asiento', ['registroAsiento' => $fila])
+                @if ($esTraslado)
+                    <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center my-2">
+                        <strong>{{ $fila['codigo_producto'] }} · {{ $fila['producto'] }}</strong>
+                        @if ($fila['id_asiento'] && Gate::allows('permiso', ['contabilidad.asientos.index', 'leer']))
+                            <a class="btn btn-sm btn-outline-primary" href="{{ route('contabilidad.asientos.show', $fila['id_asiento']) }}" data-ajax-modal-page>
+                                <i class="bi bi-journal-text me-1" aria-hidden="true"></i> Ver asiento
+                            </a>
+                        @elseif (!$fila['id_asiento'])
+                            <span class="badge text-bg-secondary">Sin asiento vinculado</span>
+                        @endif
+                    </div>
+                @endif
                 <dl class="row mb-0 mt-3">
                     @foreach (['codigo' => 'Código', 'nombre' => 'Nombre', 'descripcion' => 'Descripción', 'codigo_barras' => 'Código de barras',
                         'categoria' => 'Categoría', 'plantilla_contable' => 'Plantilla contable', 'tipo_producto' => 'Tipo de producto', 'marca' => 'Marca', 'modelo' => 'Modelo',
                         'unidad' => 'Unidad', 'stock_minimo' => 'Stock mínimo', 'tipo' => 'Tipo', 'cantidad' => 'Cantidad',
                         'origen_movimiento' => 'Bodega de origen', 'destino_movimiento' => 'Bodega de destino',
-                        'costo_unitario' => 'Costo unitario', 'motivo' => 'Motivo', 'numero_documento' => 'Documento comercial',
+                        'costo_unitario' => 'Costo unitario', 'valor_trasladado' => 'Valor trasladado (USD)', 'motivo' => 'Motivo', 'numero_documento' => 'Documento comercial',
                         'referencia' => 'Referencia', 'created_at' => 'Fecha de registro'] as $campo => $etiqueta)
                         @isset($fila[$campo])
                             <dt class="col-sm-5">{{ __($etiqueta) }}</dt><dd class="col-sm-7">{{ match ($campo) {
@@ -90,11 +103,19 @@
                     </div>
                 @endif
                 @isset($fila['lineas'])
+                    @if ($esTraslado)<h2 class="h6 mt-3">Trazabilidad en Kardex</h2>@endif
                     <div class="table-responsive"><table class="table table-sm">
                         <caption class="visually-hidden">Movimientos de existencias</caption>
                         <thead><tr><th>{{ __('Bodega') }}</th><th>Variación</th><th>Saldo anterior</th><th>Saldo</th></tr></thead>
                         <tbody>@foreach ($fila['lineas'] as $linea)
-                            <tr><td>{{ $linea['bodega'] }}</td><td>{{ $linea['variacion'] }}</td><td>{{ $linea['saldo_anterior'] }}</td><td>{{ $linea['saldo'] }}</td></tr>
+                            <tr>
+                                <td>{{ $linea['bodega'] }}
+                                    @if ($esTraslado)
+                                        <small class="d-block text-body-secondary">{{ $linea['variacion'] < 0 ? 'Salida de origen' : 'Entrada en destino' }}</small>
+                                    @endif
+                                </td>
+                                <td>{{ $linea['variacion'] }}</td><td>{{ $linea['saldo_anterior'] }}</td><td>{{ $linea['saldo'] }}</td>
+                            </tr>
                         @endforeach</tbody>
                     </table></div>
                 @endisset

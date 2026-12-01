@@ -330,7 +330,7 @@ final readonly class ContabilizacionOperativa
                 $this->falta('Abre un período contable que incluya la fecha del movimiento.');
             }
             if ($valor === 0) {
-                $this->falta('El ajuste debe tener un valor de al menos USD 0,01. Revisa el costo unitario o el costo promedio de la bodega.');
+                $this->falta('El movimiento debe tener un valor de al menos USD 0,01. Revisa el costo unitario o el costo promedio de la bodega.');
             }
         }
         if ($evento->cuentaApertura !== null) {
@@ -355,7 +355,14 @@ final readonly class ContabilizacionOperativa
 
             return;
         }
-        if ($fecha < $inicio || $op->tipo === 'transferencia') {
+        if ($op->tipo === 'transferencia') {
+            if ($evento->cuentasTraslado !== null) {
+                $this->contabilizarTrasladoInventario($evento, $op, $fecha, $valor);
+            }
+
+            return;
+        }
+        if ($fecha < $inicio) {
             return;
         }
         if ($evento->contabilizacionObligatoria) {
@@ -365,6 +372,24 @@ final readonly class ContabilizacionOperativa
         $lineas = [];
         $this->par($lineas, $reglas, 'inventario', 'ajustes_inventario', $signo * $valor);
         $this->publicar($evento, $fecha, $op->motivo, $lineas);
+    }
+
+    private function contabilizarTrasladoInventario(OperacionContabilizable $evento, stdClass $op, string $fecha, int $valor): void
+    {
+        ['origen' => $origen, 'destino' => $destino] = $evento->cuentasTraslado;
+        $auxiliares = $this->datos->auxiliares([$origen, $destino]);
+        foreach (['origen' => $origen, 'destino' => $destino] as $lado => $id) {
+            $cuenta = $auxiliares[$id] ?? null;
+            if ($cuenta?->clase !== 'activo' || $cuenta->efectivo) {
+                throw ValidationException::withMessages(['cuenta_'.$lado => 'Selecciona una cuenta auxiliar de activo, activa y sin manejo de efectivo.']);
+            }
+        }
+        $bodegaOrigen = $this->datos->fila('inv_bodegas', $op->id_bodega);
+        $bodegaDestino = $this->datos->fila('inv_bodegas', $op->id_bodega_destino);
+        $this->publicar($evento, $fecha, 'Transferencia de inventario N.º '.$op->id, [
+            array_replace($this->monto($destino, $valor), ['detalle' => 'Entrada: '.$bodegaDestino->codigo.' · '.$bodegaDestino->nombre]),
+            array_replace($this->monto($origen, -$valor), ['detalle' => 'Salida: '.$bodegaOrigen->codigo.' · '.$bodegaOrigen->nombre]),
+        ]);
     }
 
     private function cuentasInventario(int $idProducto, array $reglas): array

@@ -2,6 +2,7 @@
 
 namespace Aitrol\Inventarios\Infrastructure\Http;
 
+use Aitrol\Contabilidad\Infrastructure\Persistence\DatosContables;
 use Aitrol\Inventarios\Application\Inventario;
 use Aitrol\Inventarios\Application\RepositorioInventario;
 use Aitrol\Inventarios\Domain\CantidadInventario as Cantidad;
@@ -97,7 +98,7 @@ final readonly class InventarioController
         return view('inventarios::detalle', compact('seccion', 'fila', 'cuentas', 'categoriasPlantilla', 'galeria'));
     }
 
-    public function formulario(Request $request)
+    public function formulario(Request $request, DatosContables $contabilidad)
     {
         $seccion = $request->route('seccion');
         $id = $request->route('registro');
@@ -128,7 +129,12 @@ final readonly class InventarioController
         $galeria = $seccion === 'productos' ? $this->galeria->ficha($id ? (int) $id : null) : null;
         $codigoSugerido = $seccion === 'productos' && $id === null ? $this->repositorio->sugerirCodigoProducto() : null;
 
-        return view('inventarios::formulario', compact('seccion', 'registro', 'tipos', 'selecciones', 'ficha', 'galeria', 'codigoSugerido'));
+        $cuentasTraslado = $seccion === 'movimientos' && Gate::allows('permiso', ['contabilidad.asientos.index', 'escribir'])
+            ? $contabilidad->tabla('co_cuentas')->where('activo', true)->where('auxiliar', true)->where('clase', 'activo')
+                ->where('efectivo', false)->orderBy('codigo')->get(['id', 'codigo', 'nombre'])
+            : null;
+
+        return view('inventarios::formulario', compact('seccion', 'registro', 'tipos', 'selecciones', 'ficha', 'galeria', 'codigoSugerido', 'cuentasTraslado'));
     }
 
     public function imagen(int $producto, int $imagen)
@@ -178,7 +184,7 @@ final readonly class InventarioController
             return $this->guardarCatalogo($request, $seccion, null);
         }
 
-        $datos = $request->validate([
+        $reglas = [
             'tipo' => ['required', Rule::in(array_keys($this->tipos($seccion)))],
             'id_producto' => ['required', 'integer', 'min:1'],
             'id_bodega' => ['required', 'integer', 'min:1'],
@@ -188,11 +194,22 @@ final readonly class InventarioController
             'motivo' => ['required', 'string', 'max:250'],
             'referencia' => ['nullable', 'string', 'max:120'],
             'clave_operacion' => ['nullable', 'uuid'],
-        ]);
-        $resultado = $this->inventario->registrar($datos);
+        ];
+        if ($seccion === 'movimientos' && ! $request->routeIs('api.*')) {
+            $reglas['cuenta_origen'] = ['exclude_unless:tipo,transferencia', 'nullable', 'required_with:cuenta_destino', 'integer', 'min:1'];
+            $reglas['cuenta_destino'] = ['exclude_unless:tipo,transferencia', 'nullable', 'required_with:cuenta_origen', 'integer', 'min:1', 'different:cuenta_origen'];
+        }
+        $datos = $request->validate($reglas);
+        $cuentasTraslado = null;
+        if (isset($datos['cuenta_origen'], $datos['cuenta_destino'])) {
+            Gate::authorize('permiso', ['contabilidad.asientos.index', 'escribir']);
+            $cuentasTraslado = ['origen' => (int) $datos['cuenta_origen'], 'destino' => (int) $datos['cuenta_destino']];
+        }
+        $resultado = $this->inventario->registrar($datos, cuentasTraslado: $cuentasTraslado);
 
         return $this->respuesta($request, $seccion, $resultado['operacion'], $resultado['repetida'] ? 200 : 201,
-            $resultado['repetida'] ? 'La operación ya estaba registrada.' : 'Operación registrada en Kardex.');
+            $resultado['repetida'] ? 'La operación ya estaba registrada.'
+                : ($cuentasTraslado === null ? 'Operación registrada en Kardex.' : 'Transferencia y asiento registrados.'));
     }
 
     public function update(Request $request)
@@ -383,6 +400,9 @@ final readonly class InventarioController
             $entrada = in_array($datos['tipo'], ['entrada', 'ajuste_entrada'], true);
             $datos['origen_movimiento'] = $entrada ? null : $datos['bodega'];
             $datos['destino_movimiento'] = $entrada ? $datos['bodega'] : $datos['bodega_destino'];
+            if ($datos['tipo'] === 'transferencia' && isset($datos['lineas'])) {
+                $datos['valor_trasladado'] = Cantidad::decimal(intdiv($datos['cantidad'] * $datos['costo_unitario'] + 50000, 100000), 2);
+            }
         }
         if (isset($datos['cuentas'])) {
             $datos['cuentas'] = json_decode($datos['cuentas'], true, flags: JSON_THROW_ON_ERROR);

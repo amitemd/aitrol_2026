@@ -102,7 +102,7 @@
                             <label class="form-label" for="inv-tipo">{{ __('Tipo') }}</label>
                             <select class="form-select" id="inv-tipo" name="tipo" required>
                                 @foreach ($tipos as $tipo => $etiqueta)
-                                    <option value="{{ $tipo }}" @selected(old('tipo') === $tipo)>{{ __($etiqueta) }}</option>
+                                    <option value="{{ $tipo }}" @selected(old('tipo', request()->query('tipo') === 'transferencia' ? 'transferencia' : null) === $tipo)>{{ __($etiqueta) }}</option>
                                 @endforeach
                             </select>
                         </div>
@@ -127,6 +127,25 @@
                             <input class="form-control" type="number" id="inv-costo" name="costo_unitario" min="0" max="100000" step="0.0001" value="{{ old('costo_unitario') }}" aria-describedby="inv-costo-ayuda">
                             <div class="form-text" id="inv-costo-ayuda">Obligatorio en entradas. En ajustes de entrada puede conservarse el costo promedio actual.</div>
                         </div>
+                        @isset($cuentasTraslado)
+                            <fieldset class="col-12 inventario-bodega-destino">
+                                <legend class="fs-6 fw-semibold mb-1">Asiento de transferencia</legend>
+                                <p class="form-text">Para reclasificar el inventario, elige dos cuentas auxiliares distintas. Se cargará el Debe al destino y el Haber al origen por el costo promedio trasladado. Con ambos campos vacíos, el traslado se registra en Kardex.</p>
+                                <div class="row g-2">
+                                    @foreach (['origen' => 'Cuenta de origen (Haber)', 'destino' => 'Cuenta de destino (Debe)'] as $lado => $etiqueta)
+                                        <div class="col-sm-6">
+                                            <label class="form-label" for="inv-cuenta-{{ $lado }}">{{ $etiqueta }}</label>
+                                            <select class="form-select" id="inv-cuenta-{{ $lado }}" name="cuenta_{{ $lado }}">
+                                                <option value="">Seleccionar</option>
+                                                @foreach ($cuentasTraslado as $cuenta)
+                                                    <option value="{{ $cuenta->id }}" @selected((string) old('cuenta_'.$lado) === (string) $cuenta->id)>{{ $cuenta->codigo }} · {{ $cuenta->nombre }}</option>
+                                                @endforeach
+                                            </select>
+                                        </div>
+                                    @endforeach
+                                </div>
+                            </fieldset>
+                        @endisset
                         <div class="col-sm-6">
                             <label class="form-label" for="inv-referencia">Referencia</label>
                             <input class="form-control" name="referencia" id="inv-referencia" maxlength="120" value="{{ old('referencia') }}" placeholder="Número de documento o referencia interna">
