@@ -1,5 +1,5 @@
 @php
-    $perfil = $cliente?->perfil ?? [];
+    $perfil = $cliente?->perfil ?? ($precarga ?? []);
     $modulo = $modulo ?? 'clientes';
     $esProveedor = $modulo === 'proveedores';
     $entidad = $esProveedor ? 'proveedor' : 'cliente';
@@ -22,7 +22,7 @@
                 <label for="tipo_identificacion" class="form-label">Tipo de identificación</label>
                 <select class="form-select" id="tipo_identificacion" name="tipo_identificacion" required>
                     @foreach ($tipos as $tipo)
-                        <option value="{{ $tipo->value }}" @selected(old('tipo_identificacion', $cliente?->identificacion->tipo->value) === $tipo->value)>{{ $tipo->etiqueta() }}</option>
+                        <option value="{{ $tipo->value }}" @selected(old('tipo_identificacion', $cliente?->identificacion->tipo->value ?? ($precarga['tipo_identificacion'] ?? null)) === $tipo->value)>{{ $tipo->etiqueta() }}</option>
                     @endforeach
                 </select>
             </div>
@@ -30,7 +30,7 @@
                 <label for="identificacion" class="form-label">{{ __('Identificación') }}</label>
                 @include('partials.identificacion-persona', [
                     'formularioPersona' => $modulo, 'idPersonaCampo' => 'identificacion',
-                    'valorPersona' => old('identificacion', $cliente?->identificacion->numero), 'personaRequerida' => true, 'enfocarPersona' => true,
+                    'valorPersona' => old('identificacion', $cliente?->identificacion->numero ?? ($precarga['identificacion'] ?? null)), 'personaRequerida' => true, 'enfocarPersona' => true,
                 ])
             </div>
             @include('partials.nombre-persona', [
@@ -62,7 +62,7 @@
 <section id="ficha-{{ $panelUbicacion }}" class="ficha-bloque" data-ficha-panel="{{ $panelUbicacion }}" aria-label="{{ $tituloUbicacion }}">
     @include('partials.ficha-bloque-titulo', ['tituloBloque' => $tituloUbicacion, 'iconoBloque' => $pestanas[$panelUbicacion][1]])
     <div class="row g-3">
-        @include('clientes::campo-ficha', ['campo' => 'direccion', 'etiqueta' => 'Dirección', 'valor' => $cliente?->direccion, 'limite' => 255, 'ancho' => 'col-12'])
+        @include('clientes::campo-ficha', ['campo' => 'direccion', 'etiqueta' => 'Dirección', 'valor' => $cliente?->direccion ?? ($precarga['direccion'] ?? null), 'limite' => 255, 'ancho' => 'col-12'])
         @include('partials.ubicacion-selects', ['idCiudad' => old('id_ciudad', $perfil['id_ciudad'] ?? null)])
         @unless ($esProveedor)
             @include('clientes::campo-ficha', ['campo' => 'zona', 'etiqueta' => 'Zona de distribución', 'valor' => $perfil['zona'] ?? null, 'limite' => 100, 'ancho' => 'col-md-4'])
@@ -98,8 +98,8 @@
 <section id="ficha-contactos" class="ficha-bloque" data-ficha-panel="contactos" aria-label="Contactos">
     @include('partials.ficha-bloque-titulo', ['tituloBloque' => 'Datos de contacto', 'iconoBloque' => 'bi-person-lines-fill'])
     <div class="row g-3">
-        @include('clientes::campo-ficha', ['campo' => 'email', 'etiqueta' => 'Correo electrónico', 'valor' => $cliente?->email, 'limite' => 254, 'tipo' => 'email'])
-        @include('clientes::campo-ficha', ['campo' => 'telefono', 'etiqueta' => 'Teléfono', 'valor' => $cliente?->telefono, 'limite' => 30, 'tipo' => 'tel'])
+        @include('clientes::campo-ficha', ['campo' => 'email', 'etiqueta' => 'Correo electrónico', 'valor' => $cliente?->email ?? ($precarga['email'] ?? null), 'limite' => 254, 'tipo' => 'email'])
+        @include('clientes::campo-ficha', ['campo' => 'telefono', 'etiqueta' => 'Teléfono', 'valor' => $cliente?->telefono ?? ($precarga['telefono'] ?? null), 'limite' => 30, 'tipo' => 'tel'])
         @include('clientes::campo-ficha', ['campo' => 'celular', 'etiqueta' => 'Celular', 'valor' => $perfil['celular'] ?? null, 'limite' => 100, 'tipo' => 'tel'])
     </div>
     <div class="d-flex justify-content-between align-items-center mt-4 mb-2">

@@ -13,6 +13,7 @@ use Aitrol\Contabilidad\Infrastructure\ContabilizacionOperativa;
 use Aitrol\Inventarios\Application\RepositorioInventario;
 use Aitrol\Inventarios\Domain\CantidadInventario as Cantidad;
 use Aitrol\Proveedores\Infrastructure\Persistence\EloquentProveedorRepository;
+use Aitrol\Proveedores\Infrastructure\Persistence\ProveedorModel;
 use App\Models\Persona;
 use App\Services\AutorizacionSri;
 use App\Services\CatalogoRetenciones;
@@ -637,13 +638,7 @@ final readonly class ComercialController
             ], 200, $cabeceras);
         }
 
-        $personas = Persona::query()->whereIn('id_tipo_identificacion', [1, 2, 3])->whereNotNull('identificacion')
-            ->where(fn ($consulta) => $consulta->whereLike('identificacion', Str::upper($termino).'%')
-                ->orWhereLike('apellido', $termino.'%')
-                ->orWhereRaw("LOWER(CONCAT(nombre, ' ', COALESCE(apellido, ''))) LIKE LOWER(?)", [$termino.'%']))
-            ->orderBy('nombre')->orderBy('apellido')->orderBy('id')->limit(20)
-            ->get(['id', 'nombre', 'apellido', 'identificacion', 'id_tipo_identificacion']);
-        $resultados = $personas->map(fn (Persona $persona): array => [
+        $resultados = $this->personasParaSeleccion($termino)->map(fn (Persona $persona): array => [
             'id' => 'persona:'.$persona->id, 'origen' => 'persona',
             'text' => $persona->identificacion.' · '.$persona->nombreCompleto().' (Registrar como cliente)',
             'nombre' => $persona->nombreCompleto(), 'identificacion' => $persona->identificacion,
@@ -659,6 +654,59 @@ final readonly class ComercialController
     public function vincularClienteFactura(GuardarClienteRequest $request, ClientesService $clientes): ClienteResource
     {
         return new ClienteResource($clientes->vincularParaFactura($request->datos()));
+    }
+
+    public function buscarProveedorCompra(Request $request): JsonResponse
+    {
+        $filtros = $request->validate(['q' => ['nullable', 'string', 'max:120'], 'page' => ['nullable', 'integer', 'between:1,100000']]);
+        $termino = trim($filtros['q'] ?? '');
+        $cabeceras = ['Cache-Control' => 'private, no-store'];
+        if (strpbrk($termino, '%_\\') !== false) {
+            return response()->json(['results' => [], 'pagination' => ['more' => false]], 200, $cabeceras);
+        }
+
+        $puedeEditar = Gate::allows('permiso', ['proveedores.lista', 'actualizar']);
+        $proveedores = ProveedorModel::query()
+            ->when($termino === '', fn ($consulta) => $consulta->where('activo', true))
+            ->when($termino !== '', fn ($consulta) => $consulta->where(fn ($coincidencias) => $coincidencias
+                ->whereLike('identificacion', $termino.'%')->orWhereLike('nombre', '%'.$termino.'%')))
+            ->orderByDesc('activo')->orderBy('nombre')->orderBy('id')
+            ->simplePaginate(20, ['id', 'identificacion', 'nombre', 'activo'], 'page', $filtros['page'] ?? 1);
+        if ($proveedores->isNotEmpty() || ($filtros['page'] ?? 1) > 1 || mb_strlen($termino) < 3
+            || ! Gate::allows('permiso', ['proveedores.lista', 'escribir'])) {
+            $resultados = $proveedores->getCollection()->map(fn (ProveedorModel $proveedor): array => [
+                'id' => $proveedor->id,
+                'text' => $proveedor->identificacion.' · '.$proveedor->nombre.($proveedor->activo ? '' : ' (Inactivo)'),
+                'activo' => $proveedor->activo,
+                'disabled' => ! $proveedor->activo && ! $puedeEditar,
+            ]);
+
+            return response()->json(['results' => $resultados, 'pagination' => ['more' => $proveedores->hasMorePages()]], 200, $cabeceras);
+        }
+
+        $resultados = $this->personasParaSeleccion($termino)->map(fn (Persona $persona): array => [
+            'id' => 'persona:'.$persona->id,
+            'origen' => 'persona',
+            'text' => $persona->identificacion.' · '.$persona->nombreCompleto().' (Registrar como proveedor)',
+            'identificacion' => $persona->identificacion,
+            'tipo_identificacion' => TipoIdentificacion::desdeCatalogo((int) $persona->id_tipo_identificacion)->value,
+        ]);
+        if ($resultados->isEmpty()) {
+            $resultados->push(['id' => 'nuevo', 'origen' => 'nuevo', 'text' => 'Sin coincidencias. Registrar proveedor', 'termino' => $termino]);
+        }
+
+        return response()->json(['results' => $resultados, 'pagination' => ['more' => false]], 200, $cabeceras);
+    }
+
+    /** @return \Illuminate\Database\Eloquent\Collection<int, Persona> */
+    private function personasParaSeleccion(string $termino): \Illuminate\Database\Eloquent\Collection
+    {
+        return Persona::query()->whereIn('id_tipo_identificacion', [1, 2, 3])->whereNotNull('identificacion')
+            ->where(fn ($consulta) => $consulta->whereLike('identificacion', Str::upper($termino).'%')
+                ->orWhereLike('apellido', $termino.'%')
+                ->orWhereRaw("LOWER(CONCAT(nombre, ' ', COALESCE(apellido, ''))) LIKE LOWER(?)", [$termino.'%']))
+            ->orderBy('nombre')->orderBy('apellido')->orderBy('id')->limit(20)
+            ->get(['id', 'nombre', 'apellido', 'identificacion', 'id_tipo_identificacion']);
     }
 
     public function store(Request $request, FacturaVenta $facturas, RetencionElectronica $retenciones, CatalogoRetenciones $catalogo)

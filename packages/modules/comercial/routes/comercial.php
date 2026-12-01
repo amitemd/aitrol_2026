@@ -111,6 +111,11 @@ foreach (config('comercial') as $modulo => $datos) {
                         ->defaults('modulo', $modulo)->whereNumber('registro')
                         ->middleware($permisos('documentos', 'leer'))->name('documentos.trazabilidad');
                 }
+                if ($modulo === 'compras' && ! $api) {
+                    Route::get('documentos/proveedores/buscar', [ComercialController::class, 'buscarProveedorCompra'])
+                        ->middleware([...$permisos('documentos', 'escribir'), 'throttle:60,1,proveedores-compra-buscar'])
+                        ->name('documentos.proveedores.buscar');
+                }
                 if ($modulo === 'ventas') {
                     Route::get('documentos/clientes/buscar', [ComercialController::class, 'buscarClienteFactura'])
                         ->middleware([...$permisos('documentos', 'escribir'), ...($api ? [] : ['throttle:60,1,clientes-factura-buscar'])])

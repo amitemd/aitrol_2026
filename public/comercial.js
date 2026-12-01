@@ -60,6 +60,92 @@
         }
     }
 
+    function prepararProveedorCompra(formulario) {
+        const selector = formulario.querySelector('[data-compra-proveedor]');
+        if (!selector || !window.jQuery?.fn.select2) return;
+        const campo = window.jQuery(selector);
+        const alta = formulario.querySelector('[data-compra-proveedor-alta]');
+        const editar = formulario.querySelector('[data-compra-proveedor-editar]');
+        const aviso = formulario.querySelector('[data-compra-proveedor-aviso]');
+        const contacto = formulario.querySelector('[data-compra-proveedor-contacto]');
+        const pendiente = document.querySelector('[data-compra-proveedor-pendiente]');
+
+        function informar(mensaje = '') {
+            aviso.textContent = mensaje;
+            aviso.hidden = !mensaje;
+        }
+
+        function activarEdicion() {
+            if (!editar) return;
+            editar.classList.toggle('d-none', !selector.value);
+            if (selector.value) editar.href = editar.dataset.url.replace('__proveedor__', selector.value);
+        }
+
+        function abrir(enlace, url) {
+            const original = enlace.href;
+            enlace.href = url;
+            enlace.click();
+            enlace.href = original;
+        }
+
+        campo.on('change', activarEdicion);
+        campo.on('select2:selecting', (evento) => {
+            const opcion = evento.params.args.data;
+            informar();
+            if (opcion.origen && alta) {
+                evento.preventDefault();
+                campo.select2('close');
+                const url = new URL(alta.href);
+                if (opcion.origen === 'persona') {
+                    url.search = new URLSearchParams({ identificacion: opcion.identificacion, tipo_identificacion: opcion.tipo_identificacion });
+                } else if (!contacto) {
+                    const termino = opcion.termino;
+                    if (/^\d{3,30}$/.test(termino)) {
+                        url.searchParams.set('identificacion', termino);
+                        if (termino.length === 13) url.searchParams.set('tipo_identificacion', 'ruc');
+                    } else {
+                        url.searchParams.set('nombres', termino);
+                    }
+                }
+                abrir(alta, url);
+            } else if (opcion.activo === false && editar) {
+                evento.preventDefault();
+                campo.select2('close');
+                abrir(editar, editar.dataset.url.replace('__proveedor__', opcion.id));
+            }
+        });
+
+        document.querySelector('[data-ajax-dialog]')?.addEventListener('aitrol:form-saved', ({ detail }) => {
+            const proveedor = detail.data;
+            if (!proveedor?.id) return;
+            const { id, identificacion, tipo_identificacion, nombre, activo } = proveedor;
+            const existente = [...selector.options].find(opcion => opcion.value === String(id));
+            if (!activo || (contacto && (tipo_identificacion !== 'ruc' || identificacion !== contacto.dataset.ruc))) {
+                if (existente) {
+                    existente.remove();
+                    campo.trigger('change');
+                    if (contacto) contacto.replaceChildren();
+                    if (pendiente) pendiente.hidden = false;
+                }
+                informar(activo ? 'Selecciona al proveedor con el RUC del comprobante importado.' : 'El proveedor está inactivo. Actívalo para usarlo en esta compra.');
+                return;
+            }
+            existente?.remove();
+            selector.add(new Option(identificacion + ' · ' + nombre, id, true, true));
+            campo.trigger('change');
+            informar();
+            if (pendiente) pendiente.hidden = true;
+            if (contacto) {
+                const datos = [proveedor.direccion, proveedor.email, [proveedor.telefono, proveedor.celular].filter(Boolean).join(' · ')];
+                contacto.replaceChildren(...datos.filter(Boolean).map(valor => {
+                    const linea = document.createElement('div');
+                    linea.textContent = valor;
+                    return linea;
+                }));
+            }
+        });
+    }
+
     function prepararAltaProducto() {
         const dialogo = document.querySelector('[data-compra-producto-dialogo]');
         if (!dialogo) return;
@@ -411,6 +497,7 @@
     }
 
     for (const formulario of document.querySelectorAll('[data-compra]')) {
+        prepararProveedorCompra(formulario);
         actualizarCompra(formulario);
         formulario.addEventListener('input', () => actualizarCompra(formulario));
         formulario.addEventListener('change', () => actualizarCompra(formulario));

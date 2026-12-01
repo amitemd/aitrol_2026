@@ -18,6 +18,9 @@
             </div>
         </header>
         @include('comercial::errores')
+        @if (Gate::allows('permiso', ['proveedores.lista', 'escribir']) || Gate::allows('permiso', ['proveedores.lista', 'actualizar']))
+            @include('partials.listado-modal', ['iconoModal' => 'bi-truck'])
+        @endif
         <section class="factura-seccion mb-3" aria-labelledby="compra-importar">
             <details class="compra-importador" @if ($errors->hasAny(['xml_compra', 'clave_compra', 'compra_duplicada'])) open @endif>
                 <summary class="compra-importador-resumen">
@@ -55,7 +58,7 @@
                     <a href="{{ route('compras.documentos.create') }}" class="btn btn-sm btn-outline-secondary">Empezar otra compra</a>
                 </div>
                 @unless ($proveedor)
-                    <p class="alert alert-warning mt-3 mb-0">Registra o activa al proveedor {{ $importacion['proveedor'] }} con RUC {{ $importacion['ruc_emisor'] }} antes de guardar esta compra.</p>
+                    <p class="alert alert-warning mt-3 mb-0" data-compra-proveedor-pendiente>Registra o activa al proveedor {{ $importacion['proveedor'] }} con RUC {{ $importacion['ruc_emisor'] }} antes de guardar esta compra.</p>
                 @endunless
             @elseif (filled($token))
                 <p class="alert alert-warning mt-3 mb-0">La importación ya no está disponible. Carga nuevamente el XML o consulta al SRI.</p>
@@ -72,22 +75,40 @@
                     <div class="row g-3">
                         <div class="col-md-7">
                             <label class="form-label" for="compra-proveedor">Proveedor</label>
-                            <select id="compra-proveedor" name="id_tercero" class="form-select" data-select2-min="0"
-                                data-select2-url="{{ route('compras.documentos.opciones', 'terceros') }}" data-select2-placeholder="Busca por nombre o identificación" required>
+                            <select id="compra-proveedor" name="id_tercero" class="form-select" data-select2-min="0" data-compra-proveedor
+                                data-select2-url="{{ route('compras.documentos.proveedores.buscar') }}" data-select2-placeholder="Busca por nombre o identificación" required>
                                 <option value=""></option>
                                 @if ($proveedor)
                                     <option value="{{ $proveedor->id }}" selected>{{ $proveedor->identificacion }} · {{ $proveedor->nombre }}</option>
                                 @endif
                             </select>
-                            @if ($importacion && $proveedor)
-                                <div class="form-text">
-                                    @if ($proveedor->direccion)<div>{{ $proveedor->direccion }}</div>@endif
-                                    @if ($proveedor->email)<div>{{ $proveedor->email }}</div>@endif
-                                    @if ($proveedor->telefono || $proveedor->celular)
-                                        <div>{{ implode(' · ', array_filter([$proveedor->telefono, $proveedor->celular])) }}</div>
+                            <div class="d-flex flex-wrap gap-2 mt-2">
+                                @can('permiso', ['proveedores.lista', 'escribir'])
+                                    <a class="btn btn-sm btn-outline-primary" href="{{ route('proveedores.create', $importacion ? [
+                                        'tipo_identificacion' => 'ruc', 'identificacion' => $importacion['ruc_emisor'],
+                                        'nombres' => Str::limit($importacion['proveedor'], 160, ''),
+                                    ] : []) }}" data-ajax-open="Nuevo proveedor" data-compra-proveedor-alta>
+                                        <i class="bi bi-person-plus me-1" aria-hidden="true"></i>Registrar proveedor
+                                    </a>
+                                @endcan
+                                @can('permiso', ['proveedores.lista', 'actualizar'])
+                                    <a @class(['btn btn-sm btn-outline-secondary', 'd-none' => ! $proveedor]) href="{{ $proveedor ? route('proveedores.edit', $proveedor->id) : '#' }}"
+                                        data-ajax-open="Editar proveedor" data-compra-proveedor-editar
+                                        data-url="{{ route('proveedores.edit', '__proveedor__') }}">
+                                        <i class="bi bi-pencil me-1" aria-hidden="true"></i>Editar proveedor
+                                    </a>
+                                @endcan
+                            </div>
+                            @if ($importacion)
+                                <div class="form-text" data-compra-proveedor-contacto data-ruc="{{ $importacion['ruc_emisor'] }}">
+                                    @if ($proveedor?->direccion)<div>{{ $proveedor->direccion }}</div>@endif
+                                    @if ($proveedor?->email)<div>{{ $proveedor->email }}</div>@endif
+                                    @if ($proveedor?->telefono || $proveedor?->celular)
+                                        <div>{{ implode(' · ', array_filter([$proveedor?->telefono, $proveedor?->celular])) }}</div>
                                     @endif
                                 </div>
                             @endif
+                            <p class="form-text mb-0" role="status" data-compra-proveedor-aviso hidden></p>
                         </div>
                         <div class="col-sm-6 col-md-5">
                             <label class="form-label" for="compra-fecha">Fecha de emisión</label>

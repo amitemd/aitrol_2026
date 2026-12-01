@@ -2,8 +2,9 @@
 
 namespace Aitrol\Proveedores\Infrastructure\Persistence;
 
-use App\Services\EmpresaActiva;
+use Aitrol\Proveedores\Domain\Entities\Proveedor;
 use Aitrol\Proveedores\Domain\ProveedorNoEncontrado;
+use App\Services\EmpresaActiva;
 use Closure;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -14,12 +15,10 @@ use Throwable;
 
 final class ArchivosProveedor
 {
-    public function guardar(Closure $guardarProveedor, ?UploadedFile $foto, array $adjuntos): void
+    public function guardar(Closure $guardarProveedor, ?UploadedFile $foto, array $adjuntos): Proveedor
     {
         if ($foto === null && $adjuntos === []) {
-            $guardarProveedor();
-
-            return;
+            return $guardarProveedor();
         }
 
         $disco = Storage::disk('local');
@@ -27,9 +26,9 @@ final class ArchivosProveedor
         $fotoAnterior = null;
 
         try {
-            app(EmpresaActiva::class)->transaccion(function () use ($guardarProveedor, $foto, $adjuntos, &$nuevos, &$fotoAnterior): void {
-                $id = $guardarProveedor()->id;
-                $proveedor = ProveedorModel::query()->lockForUpdate()->findOrFail($id);
+            $guardado = app(EmpresaActiva::class)->transaccion(function () use ($guardarProveedor, $foto, $adjuntos, &$nuevos, &$fotoAnterior): Proveedor {
+                $guardado = $guardarProveedor();
+                $proveedor = ProveedorModel::query()->lockForUpdate()->findOrFail($guardado->id);
 
                 if ($foto !== null) {
                     $fotoAnterior = $proveedor->foto;
@@ -49,6 +48,8 @@ final class ArchivosProveedor
                     $proveedor->documentos = $documentos;
                 }
                 $proveedor->save();
+
+                return $guardado;
             }, intentos: 1);
         } catch (Throwable $error) {
             $disco->delete($nuevos);
@@ -59,6 +60,8 @@ final class ArchivosProveedor
         if ($fotoAnterior !== null) {
             $disco->delete($fotoAnterior);
         }
+
+        return $guardado;
     }
 
     public function ficha(int $id): array

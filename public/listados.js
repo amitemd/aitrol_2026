@@ -3,9 +3,9 @@
 
     const list = document.querySelector('[data-ajax-list]');
     const dialog = document.querySelector('[data-ajax-dialog]');
-    if (!list || !dialog || typeof dialog.showModal !== 'function') return;
+    if (!dialog || typeof dialog.showModal !== 'function') return;
 
-    const listadoProductos = list.hasAttribute('data-ajax-listado-productos');
+    const listadoProductos = list?.hasAttribute('data-ajax-listado-productos');
     const selectorResultados = listadoProductos ? '[data-ajax-resultados]' : '[data-ajax-list]';
     const cabecerasListado = listadoProductos ? { 'X-Aitrol-Fragmento': 'listado-productos' } : {};
 
@@ -188,7 +188,8 @@
             if (result.avatarActualizado) {
                 window.dispatchEvent(new CustomEvent('aitrol:avatar-actualizado', { detail: result.avatarActualizado }));
             }
-            await loadList(listUrl, true);
+            dialog.dispatchEvent(new CustomEvent('aitrol:form-saved', { detail: result }));
+            if (list) await loadList(listUrl, true);
         } catch {
             showErrors(['No se pudo confirmar el cambio. Revisa el listado antes de volver a intentar.'], form, {});
         } finally {
@@ -230,7 +231,7 @@
         if (link.hasAttribute('data-ajax-open')) {
             event.preventDefault();
             if (!dialog.open && !saving) openForm(link);
-        } else if (list.contains(link)) {
+        } else if (list?.contains(link)) {
             event.preventDefault();
             const url = new URL(link.href);
             if (listadoProductos && link.hasAttribute('data-ajax-list-link') && !link.hasAttribute('data-ajax-reintentar')) {
@@ -252,7 +253,7 @@
 
     document.addEventListener('submit', (event) => {
         const form = event.target;
-        if (form.matches('[data-ajax-search]')) {
+        if (list && form.matches('[data-ajax-search]')) {
             event.preventDefault();
             loadList(urlBusqueda(form));
         } else if (form.matches('[data-ajax-action]')) {

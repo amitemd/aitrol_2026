@@ -2,13 +2,15 @@
 
 namespace Aitrol\Proveedores\Infrastructure\Http;
 
-use Aitrol\Proveedores\Application\UseCases\ProveedoresService;
 use Aitrol\Clientes\Domain\ValueObjects\TipoIdentificacion;
+use Aitrol\Proveedores\Application\UseCases\ProveedoresService;
 use Aitrol\Proveedores\Infrastructure\Persistence\ArchivosProveedor;
+use App\Models\Persona;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 final readonly class ProveedorWebController
@@ -22,9 +24,25 @@ final readonly class ProveedorWebController
         ]);
     }
 
-    public function create(): View
+    public function create(Request $request): View
     {
-        return view('proveedores::form', ['proveedor' => null, 'tipos' => TipoIdentificacion::cases()]);
+        $precarga = $request->validate([
+            'tipo_identificacion' => ['nullable', Rule::enum(TipoIdentificacion::class)],
+            'identificacion' => ['nullable', 'string', 'max:30', 'regex:/\A[A-Za-z0-9-]+\z/'],
+            'nombres' => ['nullable', 'string', 'max:160'],
+        ]);
+        if (isset($precarga['tipo_identificacion'], $precarga['identificacion'])) {
+            $persona = Persona::query()
+                ->where('id_tipo_identificacion', TipoIdentificacion::from($precarga['tipo_identificacion'])->idCatalogo())
+                ->where('identificacion', strtoupper($precarga['identificacion']))->first();
+            if ($persona !== null) {
+                $precarga = array_replace($precarga, $persona->perfil(), $persona->only('email', 'telefono', 'direccion'), [
+                    'nombres' => $persona->nombre, 'apellidos' => $persona->apellido,
+                ]);
+            }
+        }
+
+        return view('proveedores::form', ['proveedor' => null, 'tipos' => TipoIdentificacion::cases(), 'precarga' => $precarga]);
     }
 
     public function edit(int $proveedor): View
@@ -54,10 +72,10 @@ final readonly class ProveedorWebController
     public function store(GuardarProveedorRequest $request): JsonResponse|RedirectResponse
     {
         $datos = $request->datos();
-        $this->archivos->guardar(fn () => $this->proveedores->registrar($datos), $request->file('foto'), $request->file('adjuntos', []));
+        $proveedor = $this->archivos->guardar(fn () => $this->proveedores->registrar($datos), $request->file('foto'), $request->file('adjuntos', []));
 
         if ($request->expectsJson()) {
-            return response()->json(['message' => 'Proveedor registrado.'], 201);
+            return (new ProveedorResource($proveedor))->additional(['message' => 'Proveedor registrado.'])->response()->setStatusCode(201);
         }
 
         return to_route('proveedores.index')->with('status', 'Proveedor registrado.');
@@ -66,10 +84,10 @@ final readonly class ProveedorWebController
     public function update(GuardarProveedorRequest $request, int $proveedor): RedirectResponse|JsonResponse
     {
         $datos = $request->datos();
-        $this->archivos->guardar(fn () => $this->proveedores->actualizar($proveedor, $datos), $request->file('foto'), $request->file('adjuntos', []));
+        $guardado = $this->archivos->guardar(fn () => $this->proveedores->actualizar($proveedor, $datos), $request->file('foto'), $request->file('adjuntos', []));
 
         if ($request->expectsJson()) {
-            return response()->json(['message' => 'Proveedor actualizado.']);
+            return (new ProveedorResource($guardado))->additional(['message' => 'Proveedor actualizado.'])->response();
         }
 
         return to_route('proveedores.index')->with('status', 'Proveedor actualizado.');
