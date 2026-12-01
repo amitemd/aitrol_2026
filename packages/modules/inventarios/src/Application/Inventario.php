@@ -14,7 +14,7 @@ final readonly class Inventario
     public function __construct(private RepositorioInventario $repositorio) {}
 
     /** @return array{operacion: stdClass, repetida: bool} */
-    public function registrar(array $datos, bool $contabilizar = true, bool $bodegaOrigenExterna = false, ?int $cuentaApertura = null, ?array $cuentasTraslado = null): array
+    public function registrar(array $datos, bool $contabilizar = true, bool $bodegaOrigenExterna = false, ?int $cuentaApertura = null, ?array $cuentasTraslado = null, ?int $idTrasladoOriginal = null): array
     {
         $operacion = [
             'tipo' => $datos['tipo'],
@@ -25,7 +25,7 @@ final readonly class Inventario
             'costo_unitario' => isset($datos['costo_unitario']) ? Cantidad::unidades($datos['costo_unitario'], 4) : null,
             'motivo' => $datos['motivo'],
             'referencia' => $datos['referencia'] ?? null,
-        ];
+        ] + ($idTrasladoOriginal === null ? [] : ['id_traslado_original' => $idTrasladoOriginal]);
         $clave = isset($datos['clave_operacion']) ? strtolower($datos['clave_operacion']) : null;
         $huella = hash('sha256', json_encode($operacion
             + ($cuentaApertura === null ? [] : ['cuenta_apertura' => $cuentaApertura])
@@ -54,7 +54,7 @@ final readonly class Inventario
                 $suma = in_array($operacion['tipo'], ['entrada', 'ajuste_entrada'], true);
                 $costo = $operacion['costo_unitario'] ?? (int) $origen->costo_promedio;
                 $cantidad = $operacion['cantidad'];
-                $lineas = [$this->linea($origen, $suma ? $cantidad : -$cantidad, $costo)];
+                $lineas = [$this->linea($origen, $suma ? $cantidad : -$cantidad, $costo, isset($operacion['id_traslado_original']))];
                 if ($operacion['tipo'] === 'transferencia') {
                     $destino = $this->repositorio->saldo($producto->id, $operacion['id_bodega_destino']);
                     $lineas[] = $this->linea($destino, $cantidad, $costo);
@@ -83,6 +83,48 @@ final readonly class Inventario
         }
     }
 
+    public function recibirTraslado(int $id, int $sucursal, string $estado, ?string $observacion): void
+    {
+        $this->repositorio->transaccion(function () use ($id, $sucursal, $estado, $observacion): void {
+            $traslado = $this->repositorio->operacion($id);
+            abort_unless($traslado->tipo === 'transferencia', 404);
+            abort_unless((int) $traslado->sucursal_destino === $sucursal, 403, 'Confirma la recepción desde la sucursal de destino.');
+            abort_if($traslado->recibido_at || $this->repositorio->reversiones($id)->sum('cantidad') >= $traslado->cantidad, 409, 'El traslado ya fue recibido o revertido en su totalidad.');
+            $this->repositorio->registrarRecepcion($id, $estado, $observacion);
+        });
+    }
+
+    public function revertirTraslado(int $id, ?string $cantidad, string $motivo, string $clave): void
+    {
+        $this->repositorio->transaccion(function () use ($id, $cantidad, $motivo, $clave): void {
+            $original = $this->repositorio->operacion($id);
+            abort_unless($original->tipo === 'transferencia' && $original->id_traslado_original === null, 404);
+            $unidades = $cantidad === null ? null : Cantidad::unidades($cantidad, 3);
+            if ($existente = $this->repositorio->porClave(strtolower($clave))) {
+                abort_unless((int) $existente->id_traslado_original === $id && $existente->motivo === $motivo
+                    && ($unidades === null || (int) $existente->cantidad === $unidades), 409, 'La clave ya se usó para otra operación.');
+
+                return;
+            }
+            $pendiente = (int) $original->cantidad - (int) $this->repositorio->reversiones($id)->sum('cantidad');
+            $unidades ??= $pendiente;
+            if ($unidades <= 0 || $unidades > $pendiente) {
+                throw ValidationException::withMessages(['cantidad' => 'La cantidad debe ser positiva y no superar el saldo por revertir.']);
+            }
+
+            $resultado = $this->registrar([
+                'tipo' => 'transferencia', 'id_producto' => $original->id_producto,
+                'id_bodega' => $original->id_bodega_destino, 'id_bodega_destino' => $original->id_bodega,
+                'cantidad' => Cantidad::decimal($unidades, 3), 'costo_unitario' => Cantidad::decimal($original->costo_unitario, 4),
+                'motivo' => $motivo, 'referencia' => 'Reversión de traslado '.$id, 'clave_operacion' => $clave,
+            ], contabilizar: false, bodegaOrigenExterna: true, idTrasladoOriginal: $id);
+            event(new OperacionContabilizable('inventario.reversion', (int) $resultado['operacion']->id));
+            if ($unidades === $pendiente) {
+                $this->repositorio->invalidarGuiaSinEmitir($id);
+            }
+        });
+    }
+
     private function catalogo(string $catalogo, int $id, string $campo, bool $todaEmpresa = false): stdClass
     {
         try {
@@ -107,7 +149,7 @@ final readonly class Inventario
         return ['operacion' => $existente, 'repetida' => true];
     }
 
-    private function linea(stdClass $existencia, int $variacion, int $costo): array
+    private function linea(stdClass $existencia, int $variacion, int $costo, bool $retirarAlCostoOriginal = false): array
     {
         $anterior = (int) $existencia->cantidad;
         $saldo = $anterior + $variacion;
@@ -118,7 +160,13 @@ final readonly class Inventario
         }
 
         $promedio = (int) $existencia->costo_promedio;
-        if ($saldo === 0) {
+        if ($retirarAlCostoOriginal) {
+            $valorRestante = $anterior * $promedio + $variacion * $costo;
+            if (($saldo > 0 && $valorRestante < 0) || ($saldo === 0 && abs($valorRestante) >= 50000)) {
+                throw ValidationException::withMessages(['cantidad' => 'El valor actual de destino no permite devolver al costo original sin dejar una diferencia contable.']);
+            }
+            $promedio = $saldo === 0 ? 0 : intdiv($valorRestante + intdiv($saldo, 2), $saldo);
+        } elseif ($saldo === 0) {
             $promedio = 0;
         } elseif ($variacion > 0) {
             $promedio = intdiv($anterior * $promedio + $variacion * $costo + intdiv($saldo, 2), $saldo);

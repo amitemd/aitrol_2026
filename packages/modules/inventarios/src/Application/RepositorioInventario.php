@@ -38,6 +38,12 @@ interface RepositorioInventario
 
     public function operacion(int $id, bool $todaEmpresa = false): stdClass;
 
+    public function reversiones(int $id): Collection;
+
+    public function registrarRecepcion(int $id, string $estado, ?string $observacion): void;
+
+    public function invalidarGuiaSinEmitir(int $id): void;
+
     public function porClave(string $clave): ?stdClass;
 
     public function saldo(int $producto, int $bodega): stdClass;

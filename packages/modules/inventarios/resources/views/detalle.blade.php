@@ -124,6 +124,9 @@
                         @endforeach</tbody>
                     </table></div>
                 @endisset
+                @if ($esTraslado)
+                    @include('inventarios::trazabilidad-traslado')
+                @endif
             </div>
             <div class="card-footer text-end"><a href="{{ route('inventarios.'.$seccion.'.index') }}" class="btn btn-outline-secondary" data-ajax-close>{{ __('Cerrar') }}</a></div>
         </section>

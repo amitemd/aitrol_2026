@@ -426,6 +426,27 @@ final readonly class InventarioSql implements RepositorioInventario
         return $id === null ? null : $this->operacion((int) $id);
     }
 
+    public function reversiones(int $id): Collection
+    {
+        return $this->consultaOperaciones()->where('inv_operaciones.id_traslado_original', $id)
+            ->orderBy('inv_operaciones.id')->get();
+    }
+
+    public function registrarRecepcion(int $id, string $estado, ?string $observacion): void
+    {
+        $this->tabla('inv_operaciones')->where('id', $id)->update([
+            'estado_recepcion' => $estado, 'observacion_recepcion' => $observacion,
+            'recibido_at' => now(), 'id_receptor' => auth()->id(),
+        ]);
+    }
+
+    public function invalidarGuiaSinEmitir(int $id): void
+    {
+        $this->tabla('inv_guias_remision')->where('id_operacion', $id)->whereNull('xml_firmado')
+            ->where(fn (Builder $q) => $q->whereNull('estado_sri')->orWhere('estado_sri', 'PENDIENTE_FIRMA'))
+            ->update(['estado_sri' => 'ANULADA_INTERNA', 'updated_at' => now()]);
+    }
+
     public function saldo(int $producto, int $bodega): stdClass
     {
         return $this->tabla('inv_existencias')->where('id_producto', $producto)->where('id_bodega', $bodega)->lockForUpdate()->first()
@@ -505,7 +526,11 @@ final readonly class InventarioSql implements RepositorioInventario
             $consulta->whereIn($tabla.'.tipo', ['ajuste_entrada', 'ajuste_salida']);
         }
         if ($seccion === 'transferencias') {
-            $consulta->where($tabla.'.tipo', 'transferencia')->addSelect('guia.numero_sri as numero_guia', 'guia.estado_sri as estado_guia');
+            $consulta->where($tabla.'.tipo', 'transferencia');
+            $consulta->addSelect(['cantidad_revertida' => DB::table('inv_operaciones as retorno')
+                ->whereColumn('retorno.id_empresa', 'inv_operaciones.id_empresa')
+                ->whereColumn('retorno.id_traslado_original', 'inv_operaciones.id')
+                ->selectRaw('COALESCE(SUM(retorno.cantidad), 0)')]);
             match ($filtros['estado_guia'] ?? null) {
                 'CON_GUIA' => $consulta->whereNotNull('guia.numero_sri'),
                 'SIN_GUIA' => $consulta->whereNull('guia.id'),
@@ -541,6 +566,7 @@ final readonly class InventarioSql implements RepositorioInventario
         })->addSelect(
             'destino.nombre as bodega_destino', 'destino.codigo as codigo_bodega_destino', 'b.codigo as codigo_bodega_origen',
             'b.id_sucursal as sucursal_origen', 'destino.id_sucursal as sucursal_destino', 'guia.id as id_guia_remision',
+            'guia.numero_sri as numero_guia', 'guia.estado_sri as estado_guia',
         );
         if (! $todaEmpresa) {
             $sucursal = $this->contexto->sucursal()->id;

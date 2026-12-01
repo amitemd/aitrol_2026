@@ -40,7 +40,7 @@ final readonly class FirmaSri
         }
         $der = preg_replace('/-----[^-]+-----|\s+/', '', $llaves['cert']);
         $doc = new DOMDocument('1.0', 'UTF-8');
-        if (! in_array($tipoComprobante, ['comprobanteRetencion', 'factura'], true)
+        if (! in_array($tipoComprobante, ['comprobanteRetencion', 'factura', 'guiaRemision'], true)
             || AutorizacionSri::leerXml($xml)?->getName() !== $tipoComprobante || ! $doc->loadXML($xml, LIBXML_NONET)) {
             $this->rechazar('El XML del comprobante no es válido.');
         }

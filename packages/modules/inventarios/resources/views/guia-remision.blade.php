@@ -91,6 +91,13 @@
                             @endif
                             @if ($guia->tiene_xml_autorizado)
                                 <a class="btn btn-primary" href="{{ route('inventarios.movimientos.guia.archivo', [$traslado['id'], 'autorizado']) }}">XML autorizado</a>
+                            @elseif ($guia->estado_sri === 'PENDIENTE_FIRMA')
+                                @can('permiso', ['inventarios.movimientos.index', 'escribir'])
+                                    <form method="POST" action="{{ route('inventarios.movimientos.guia.sri', [$traslado['id'], 'enviar']) }}" data-ajax-form>
+                                        @csrf
+                                        <button type="submit" class="btn btn-primary">Firmar y enviar al SRI</button>
+                                    </form>
+                                @endcan
                             @elseif ($guia->tiene_xml_firmado)
                                 @can('permiso', ['inventarios.movimientos.index', 'escribir'])
                                     <form method="POST" action="{{ route('inventarios.movimientos.guia.sri', [$traslado['id'], 'consultar']) }}" data-ajax-form>

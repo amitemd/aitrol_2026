@@ -14,7 +14,7 @@
         'existencias' => ['Producto', 'Bodega', 'Existencia', 'Stock mínimo', 'Costo promedio', 'Estado'],
         'reportes' => ['Producto', 'Bodega', 'Existencia', 'Stock mínimo', 'Costo promedio', 'Valor de existencia'],
         'kardex' => ['Fecha', 'Producto', 'Bodega', 'Operación', 'Variación', 'Saldo anterior', 'Saldo', 'Costo promedio'],
-        'transferencias' => ['Fecha / transferencia', 'Producto', 'Bodega de origen', 'Bodega de destino', 'Cantidad', 'Motivo / documento', 'Guía de remisión', 'Acciones'],
+        'transferencias' => ['Fecha / transferencia', 'Producto', 'Bodega de origen', 'Bodega de destino', 'Cantidad', 'Recepción / reversión', 'Motivo / documento', 'Guía de remisión', 'Acciones'],
         default => ['Fecha', 'Producto', 'Tipo', 'Bodega de origen', 'Bodega de destino', 'Cantidad', 'Motivo / documento', 'Acciones'],
     };
 @endphp
@@ -144,6 +144,24 @@
                                     {{ $fila['destino_movimiento'] ?? '-' }}
                                 </td>
                                 <td>{{ $fila['cantidad'] }}</td>
+                                @if ($transferencias)
+                                    @php
+                                        $cantidadRevertida = \Aitrol\Inventarios\Domain\CantidadInventario::decimal((int) $fila['cantidad_revertida'], 3);
+                                        $puedeRevertir = ! $fila['id_traslado_original'] && (float) $cantidadRevertida < (float) $fila['cantidad'];
+                                    @endphp
+                                    <td>
+                                        {{ match ($fila['estado_recepcion']) {
+                                            'conforme' => 'Conforme',
+                                            'con_novedades' => 'Con novedades',
+                                            default => 'Por confirmar',
+                                        } }}
+                                        @if ($fila['id_traslado_original'])
+                                            <small class="d-block text-body-secondary">Reversión de N.º {{ $fila['id_traslado_original'] }}</small>
+                                        @elseif ((float) $cantidadRevertida > 0)
+                                            <small class="d-block text-body-secondary">{{ $puedeRevertir ? 'Revertido parcialmente' : 'Revertido en su totalidad' }}</small>
+                                        @endif
+                                    </td>
+                                @endif
                                 <td>{{ $fila['motivo'] }}
                                     @if ($referencia = $fila['numero_documento'] ?? $fila['referencia'])
                                         <small class="d-block text-body-secondary">{{ $referencia }}</small>
@@ -155,7 +173,7 @@
                                         $estadoGuia = $fila['estado_guia'] ?? ($fila['id_guia_remision'] ? 'BORRADOR' : 'SIN_GUIA');
                                         $colorGuia = match ($estadoGuia) {
                                             'AUTORIZADO' => 'success',
-                                            'NO_AUTORIZADO', 'RECEPCION_RECHAZADA', 'ERROR' => 'danger',
+                                            'ANULADA_INTERNA', 'NO_AUTORIZADO', 'RECEPCION_RECHAZADA', 'ERROR' => 'danger',
                                             'SIN_GUIA', 'BORRADOR' => 'secondary',
                                             default => 'warning',
                                         };
@@ -181,6 +199,13 @@
                                                 'href' => route('inventarios.movimientos.guia', $fila['id']),
                                                 'etiqueta' => $fila['id_guia_remision'] ? 'Ver guía de remisión' : 'Generar guía de remisión',
                                                 'icono' => 'bi-truck',
+                                            ])
+                                        @endif
+                                        @if ($transferencias && $puedeRevertir && Gate::allows('permiso', ['inventarios.movimientos.index', 'eliminar']))
+                                            <hr class="dropdown-divider my-1">
+                                            @include('partials.accion-fila-enlace', [
+                                                'href' => route('inventarios.movimientos.show', ['registro' => $fila['id'], 'anular' => 1]),
+                                                'etiqueta' => 'Anular o revertir traslado', 'icono' => 'bi-arrow-counterclockwise',
                                             ])
                                         @endif
                                     @endcomponent

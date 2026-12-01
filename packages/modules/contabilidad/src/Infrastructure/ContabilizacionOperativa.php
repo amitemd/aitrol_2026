@@ -21,7 +21,48 @@ final readonly class ContabilizacionOperativa
 
     public function handle(OperacionContabilizable $evento): void
     {
+        if ($evento->origen === 'inventario.reversion') {
+            $this->revertirTraslado($evento->id);
+
+            return;
+        }
         $this->procesar($evento, $evento->contabilizacionObligatoria);
+    }
+
+    private function revertirTraslado(int $id): void
+    {
+        $retorno = $this->datos->fila('inv_operaciones', $id);
+        $original = $this->datos->fila('inv_operaciones', $retorno->id_traslado_original);
+        $asiento = $this->asientoOrigen('inventario.movimiento', (int) $original->id);
+        if ($asiento === null || $this->asientoOrigen('inventario.movimiento', $id) !== null) {
+            return;
+        }
+        $fecha = Carbon::parse($retorno->created_at, config('app.timezone'))->setTimezone('America/Guayaquil')->toDateString();
+        $evento = new OperacionContabilizable('inventario.movimiento', $id);
+        $concepto = 'Reversión de traslado '.$original->id.' · '.$retorno->motivo;
+        if ((int) $retorno->cantidad === (int) $original->cantidad) {
+            $this->revertir($evento, $asiento, $fecha, $concepto);
+
+            return;
+        }
+
+        $registro = $this->datos->asiento($asiento);
+        abort_if($registro->id_reversion !== null, 409, 'El asiento del traslado ya fue revertido.');
+        if ($fecha < $registro->fecha) {
+            $this->falta('La fecha de reversión debe ser igual o posterior al asiento original.');
+        }
+        $anterior = (int) $this->datos->tabla('inv_operaciones')->where('id_traslado_original', $original->id)->where('id', '<', $id)->sum('cantidad');
+        $costo = (int) $original->costo_unitario;
+        $valor = intdiv(($anterior + $retorno->cantidad) * $costo + 50000, 100000) - intdiv($anterior * $costo + 50000, 100000);
+        if ($valor === 0) {
+            return;
+        }
+
+        $lineas = $registro->lineas->map(fn (stdClass $linea): array => array_replace(
+            $this->monto((int) $linea->id_cuenta, $linea->haber > 0 ? $valor : -$valor),
+            ['detalle' => 'Revierte asiento N.º '.$registro->numero, 'id_centro_costo' => $linea->id_centro_costo],
+        ))->all();
+        $this->publicar($evento, $fecha, $concepto, $lineas, $registro->flujo);
     }
 
     public function contabilizarFactura(int $id): void

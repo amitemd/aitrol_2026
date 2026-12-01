@@ -98,8 +98,51 @@ final readonly class InventarioController
             ? $ficha['categorias']->where('id_plantilla_contable', $id) : collect();
 
         $galeria = $seccion === 'productos' ? $this->galeria->ficha($id) : null;
+        $retornos = collect();
+        $porRevertir = null;
+        $puedeRecibir = false;
+        if ($seccion === 'movimientos' && $registro->tipo === 'transferencia') {
+            $retornos = $this->repositorio->reversiones($id);
+            $cantidadPendiente = (int) $registro->cantidad - (int) $retornos->sum('cantidad');
+            $porRevertir = $registro->id_traslado_original === null ? Cantidad::decimal($cantidadPendiente, 3) : null;
+            $puedeRecibir = $cantidadPendiente > 0 && ! $registro->recibido_at
+                && (int) $registro->sucursal_destino === (int) app(ContextoOperativo::class)->sucursal()->id;
+        }
 
-        return view('inventarios::detalle', compact('seccion', 'fila', 'cuentas', 'categoriasPlantilla', 'galeria'));
+        return view('inventarios::detalle', compact('seccion', 'fila', 'cuentas', 'categoriasPlantilla', 'galeria', 'retornos', 'porRevertir', 'puedeRecibir'));
+    }
+
+    public function recibirTraslado(Request $request, ContextoOperativo $contexto, int $registro): JsonResponse|RedirectResponse
+    {
+        $datos = $request->validate([
+            'estado_recepcion' => ['required', Rule::in(['conforme', 'con_novedades'])],
+            'observacion_recepcion' => ['nullable', 'required_if:estado_recepcion,con_novedades', 'string', 'max:250'],
+        ]);
+        $this->inventario->recibirTraslado($registro, (int) $contexto->sucursal()->id, $datos['estado_recepcion'], $datos['observacion_recepcion'] ?? null);
+
+        return $this->respuestaTrazabilidad($request, $registro, 'Recepción registrada.');
+    }
+
+    public function revertirTraslado(Request $request, int $registro): JsonResponse|RedirectResponse
+    {
+        $datos = $request->validate([
+            'alcance' => ['required', Rule::in(['total', 'parcial'])],
+            'cantidad' => ['exclude_unless:alcance,parcial', 'required', 'numeric', 'gt:0', 'decimal:0,3', 'max:'.Cantidad::decimal(Cantidad::MAXIMO, 3)],
+            'motivo' => ['required', 'string', 'max:250'],
+            'clave_operacion' => ['required', 'uuid'],
+        ]);
+        $this->inventario->revertirTraslado($registro, isset($datos['cantidad']) ? (string) $datos['cantidad'] : null, $datos['motivo'], $datos['clave_operacion']);
+
+        return $this->respuestaTrazabilidad($request, $registro, 'Reversión registrada en inventario.');
+    }
+
+    private function respuestaTrazabilidad(Request $request, int $registro, string $mensaje): JsonResponse|RedirectResponse
+    {
+        $url = route('inventarios.movimientos.show', $registro);
+
+        return $request->expectsJson()
+            ? response()->json(['message' => $mensaje, 'modalUrl' => $url, 'actualizarListado' => true])
+            : redirect($url)->with('status', $mensaje);
     }
 
     public function guiaRemision(Request $request, EmpresaActiva $empresa, int $registro): View

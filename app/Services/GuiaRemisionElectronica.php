@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Aitrol\Inventarios\Domain\CantidadInventario as Cantidad;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -12,6 +13,7 @@ final readonly class GuiaRemisionElectronica
 {
     public const ESTADOS = [
         'PENDIENTE_FIRMA' => 'Pendiente de firma',
+        'ANULADA_INTERNA' => 'Anulada antes de emitir',
         'FIRMADA' => 'XML firmado · pendiente de envío',
         'RECIBIDA' => 'Recibida · pendiente de autorización',
         ...AutorizacionSri::ESTADOS,
@@ -24,7 +26,7 @@ final readonly class GuiaRemisionElectronica
         ...self::ESTADOS,
     ];
 
-    public function __construct(private EmpresaActiva $empresa, private AutorizacionSri $sri) {}
+    public function __construct(private EmpresaActiva $empresa, private AutorizacionSri $sri, private FirmaSri $firma) {}
 
     public function guias(): Builder
     {
@@ -35,10 +37,14 @@ final readonly class GuiaRemisionElectronica
     {
         $this->empresa->transaccion(function () use ($traslado, $transporte, $fiscales, $usuario): void {
             $consulta = $this->guias()->where('id_operacion', $traslado['id']);
-            $existente = (clone $consulta)->first(['numero_sri']);
+            $existente = (clone $consulta)->first(['numero_sri', 'estado_sri']);
+            $this->verificar($existente?->estado_sri !== 'ANULADA_INTERNA', 'La guía quedó anulada al revertir el traslado.');
             if ($existente?->numero_sri !== null) {
                 return;
             }
+            $revertido = DB::table('inv_operaciones')->where('id_empresa', $this->empresa->id())
+                ->where('id_traslado_original', $traslado['id'])->sum('cantidad');
+            $this->verificar($revertido < Cantidad::unidades($traslado['cantidad'], 3), 'El traslado fue revertido en su totalidad.');
             $guia = (object) $transporte;
 
             $empresa = DB::table('erp_empresas')->find($this->empresa->id());
@@ -131,7 +137,12 @@ final readonly class GuiaRemisionElectronica
         $estado = Cache::lock('guia-sri-'.$this->empresa->id().'-'.$operacion, 75)->get(function () use ($operacion, $enviar): string {
             $consulta = $this->guias()->where('id_operacion', $operacion);
             $guia = $this->empresa->transaccion(function () use ($consulta, $enviar): \stdClass {
-                $actual = (clone $consulta)->firstOrFail(['estado_sri', 'xml_firmado', 'clave_acceso']);
+                $actual = (clone $consulta)->firstOrFail(['estado_sri', 'xml_generado', 'xml_firmado', 'clave_acceso']);
+                if ($enviar && $actual->estado_sri === 'PENDIENTE_FIRMA') {
+                    $actual->xml_firmado = $this->firma->firmar($actual->xml_generado, 'guiaRemision');
+                    $actual->estado_sri = 'FIRMADA';
+                    (clone $consulta)->update(['xml_firmado' => $actual->xml_firmado, 'estado_sri' => 'FIRMADA', 'updated_at' => now()]);
+                }
                 $this->verificar(filled($actual->xml_firmado), 'La guía está pendiente de firma electrónica.');
                 if ($enviar && $actual->estado_sri === 'FIRMADA') {
                     (clone $consulta)->update(['estado_sri' => 'RECEPCION_INCIERTA', 'updated_at' => now()]);
