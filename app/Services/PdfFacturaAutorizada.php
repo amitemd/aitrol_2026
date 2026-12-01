@@ -55,6 +55,50 @@ final class PdfFacturaAutorizada
         return $this->documento('Factura '.$numero, $lineas);
     }
 
+    public function guia(string $xml, ?string $xmlAutorizado, string $estado): string
+    {
+        $autorizacion = $xmlAutorizado === null ? null : AutorizacionSri::leerXml($xmlAutorizado);
+        $guia = AutorizacionSri::leerXml($autorizacion === null ? $xml : (string) $autorizacion->comprobante);
+        if ($guia?->getName() !== 'guiaRemision') {
+            throw new RuntimeException('El XML de la guía de remisión no se pudo leer.');
+        }
+
+        $emisor = $guia->infoTributaria;
+        $transporte = $guia->infoGuiaRemision;
+        $numero = "$emisor->estab-$emisor->ptoEmi-$emisor->secuencial";
+        $clave = (string) $emisor->claveAcceso;
+        $fecha = substr($clave, 0, 2).'/'.substr($clave, 2, 2).'/'.substr($clave, 4, 4);
+        $lineas = [
+            $autorizacion === null ? 'VISTA PREVIA · '.mb_strtoupper(GuiaRemisionElectronica::ESTADOS[$estado]) : 'RIDE · AUTORIZADA POR EL SRI',
+            'Ambiente: '.((string) $emisor->ambiente === '2' ? 'Producción' : 'Pruebas').'  |  Emisión normal',
+            'Emisor: '.$emisor->razonSocial.'  |  RUC: '.$emisor->ruc,
+            'Dirección matriz: '.$emisor->dirMatriz,
+            'Establecimiento: '.$transporte->dirEstablecimiento,
+            'Fecha de emisión: '.$fecha,
+            'Clave de acceso: '.$clave,
+        ];
+        if ($autorizacion !== null) {
+            $lineas[] = 'Autorización: '.$autorizacion->numeroAutorizacion;
+            $lineas[] = 'Fecha de autorización: '.$autorizacion->fechaAutorizacion;
+        }
+        array_push($lineas, '', 'TRANSPORTE',
+            'Transportista: '.$transporte->razonSocialTransportista.'  |  Identificación: '.$transporte->rucTransportista,
+            'Placa: '.$transporte->placa.'  |  Desde: '.$transporte->fechaIniTransporte.'  Hasta: '.$transporte->fechaFinTransporte,
+            'Partida: '.$transporte->dirPartida);
+        foreach ($guia->destinatarios->destinatario as $destinatario) {
+            array_push($lineas, '', 'DESTINO',
+                'Destinatario: '.$destinatario->razonSocialDestinatario.'  |  Identificación: '.$destinatario->identificacionDestinatario,
+                'Dirección: '.$destinatario->dirDestinatario.'  |  Establecimiento: '.$destinatario->codEstabDestino,
+                'Ruta: '.$destinatario->ruta,
+                'Motivo del traslado: '.$destinatario->motivoTraslado, '', 'PRODUCTOS');
+            foreach ($destinatario->detalles->detalle as $detalle) {
+                $lineas[] = "$detalle->codigoInterno  $detalle->descripcion  |  Cantidad: $detalle->cantidad";
+            }
+        }
+
+        return $this->documento('Guía de remisión '.$numero, $lineas);
+    }
+
     /** @param list<string> $lineas */
     private function documento(string $titulo, array $lineas): string
     {
@@ -77,7 +121,7 @@ final class PdfFacturaAutorizada
             $idContenido = $idPagina + 1;
             $referencias[] = "$idPagina 0 R";
             $objetos[$idPagina] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents $idContenido 0 R >>";
-            $encabezado = $this->escapar($titulo);
+            $encabezado = $this->escapar(mb_convert_encoding($titulo, 'Windows-1252', 'UTF-8'));
             $pie = ($indice + 1).' / '.count($paginas);
             $contenido = "0.10 0.24 0.40 RG 40 790 m 555 790 l S\n"
                 ."BT /F1 18 Tf 40 808 Td ($encabezado) Tj ET\n"

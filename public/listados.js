@@ -188,6 +188,16 @@
             }
             if (!response.ok) throw new Error();
 
+            if (dialog.open && result.modalUrl) {
+                const url = new URL(result.modalUrl, location.href);
+                if (url.origin === location.origin) {
+                    await openForm({ href: url.href }, true);
+                    notify(result.message);
+                    if (list && result.actualizarListado) await loadList(listUrl, true);
+                    return;
+                }
+            }
+
             if (dialog.open) dialog.close();
             notify(result.message);
             if (result.menuChanged) window.dispatchEvent(new Event('aitrol:menu-changed'));

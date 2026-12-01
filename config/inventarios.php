@@ -11,6 +11,7 @@ $camposTrazabilidad = [
 ];
 
 return [
+    'secuencial_guia_remision' => env('SRI_SECUENCIAL_GUIA_REMISION', 1),
     'trazabilidad_producto' => $camposTrazabilidad,
     'reglas_trazabilidad_producto' => array_map(
         static fn (array $campo): array => $campo[1] === null

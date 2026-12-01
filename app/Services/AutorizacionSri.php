@@ -134,7 +134,7 @@ final readonly class AutorizacionSri
     }
 
     /** @return array{estado: string, mensajes: list<string>, codigos?: list<string>} */
-    private function transmitir(string $xml, string $ambiente): array
+    public function transmitir(string $xml, string $ambiente): array
     {
         $servidor = self::SERVICIOS[$ambiente] ?? throw ValidationException::withMessages(['sri' => 'El ambiente SRI del comprobante es inválido.']);
         $contenido = base64_encode($xml);
@@ -196,6 +196,7 @@ final readonly class AutorizacionSri
                 $documento = self::leerXml((string) $autorizacion->comprobante);
                 $raiz = match (substr($clave, 8, 2)) {
                     '01' => 'factura',
+                    '06' => 'guiaRemision',
                     '07' => 'comprobanteRetencion',
                     default => null,
                 };

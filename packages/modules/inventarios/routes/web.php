@@ -11,6 +11,13 @@ Route::prefix('inventarios')->name('inventarios.')
         Route::post('movimientos/{registro}/guia-remision', [InventarioController::class, 'guardarGuiaRemision'])
             ->whereNumber('registro')->middleware(['permiso:inventarios.movimientos.index,leer', 'permiso:inventarios.movimientos.index,escribir'])
             ->name('movimientos.guia.guardar');
+        Route::get('movimientos/{registro}/guia-remision/archivo/{archivo}', [InventarioController::class, 'archivoGuiaRemision'])
+            ->whereNumber('registro')->whereIn('archivo', ['pdf', 'xml', 'firmado', 'autorizado'])
+            ->middleware('permiso:inventarios.movimientos.index,leer')->name('movimientos.guia.archivo');
+        Route::post('movimientos/{registro}/guia-remision/sri/{accion}', [InventarioController::class, 'procesarGuiaRemision'])
+            ->whereNumber('registro')->whereIn('accion', ['generar', 'firmado', 'enviar', 'consultar'])
+            ->middleware(['permiso:inventarios.movimientos.index,leer', 'permiso:inventarios.movimientos.index,escribir'])
+            ->name('movimientos.guia.sri');
         Route::get('productos/verificar', [InventarioController::class, 'verificarProducto'])
             ->middleware('permiso:inventarios.productos.index,leer')->name('productos.verificar');
         Route::get('productos/{producto}/historial', [InventarioController::class, 'historialProducto'])

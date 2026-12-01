@@ -10,6 +10,8 @@ use Aitrol\Inventarios\Infrastructure\Persistence\GaleriaProducto;
 use App\Services\ContextoOperativo;
 use App\Services\EmpresaActiva;
 use App\Services\FacturaVenta;
+use App\Services\GuiaRemisionElectronica;
+use App\Services\PdfFacturaAutorizada;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Http\JsonResponse;
@@ -21,6 +23,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use stdClass;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 final readonly class InventarioController
@@ -102,12 +105,18 @@ final readonly class InventarioController
     public function guiaRemision(Request $request, EmpresaActiva $empresa, int $registro): View
     {
         $traslado = $this->transferenciaParaGuia($registro);
-        $guia = DB::table('inv_guias_remision')->where('id_empresa', $empresa->id())->where('id_operacion', $registro)->first();
+        $guia = DB::table('inv_guias_remision')->where('id_empresa', $empresa->id())->where('id_operacion', $registro)
+            ->select(['numero_sri', 'clave_acceso', 'estado_sri', 'mensajes_sri', 'direccion_origen', 'direccion_destino',
+                'transportista', 'identificacion_transportista', 'placa', 'ruta', 'fecha_inicio', 'fecha_fin'])
+            ->selectRaw('CASE WHEN xml_firmado IS NULL THEN 0 ELSE 1 END AS tiene_xml_firmado')
+            ->selectRaw('CASE WHEN xml_autorizado IS NULL THEN 0 ELSE 1 END AS tiene_xml_autorizado')
+            ->first();
         $imprimir = $request->boolean('imprimir');
         $editar = ! $imprimir && ($guia === null || $request->boolean('editar'));
         abort_if($imprimir && $guia === null, 404);
         if ($editar) {
             Gate::authorize('permiso', ['inventarios.movimientos.index', 'escribir']);
+            abort_if(filled($guia?->numero_sri), 409, 'La guía ya tiene un XML generado.');
         }
         $direcciones = $editar && $guia === null
             ? DB::table('erp_sucursales')->where('id_empresa', $empresa->id())
@@ -136,8 +145,10 @@ final readonly class InventarioController
         $empresa->transaccion(function () use ($empresa, $registro, $datos, $request): void {
             $clave = ['id_empresa' => $empresa->id(), 'id_operacion' => $registro];
             $guias = DB::table('inv_guias_remision');
-            if ((clone $guias)->where($clave)->exists()) {
+            $guia = (clone $guias)->where($clave)->first();
+            if ($guia !== null) {
                 if ($request->boolean('editar')) {
+                    abort_if(filled($guia->numero_sri), 409, 'La guía ya tiene un XML generado.');
                     $guias->where($clave)->update($datos + ['updated_at' => now()]);
                 }
 
@@ -147,8 +158,62 @@ final readonly class InventarioController
         });
         $mensaje = 'Borrador de guía de remisión guardado.';
 
-        return $request->expectsJson() ? response()->json(['message' => $mensaje])
+        return $request->expectsJson() ? response()->json([
+            'message' => $mensaje, 'modalUrl' => route('inventarios.movimientos.guia', $registro), 'actualizarListado' => true,
+        ])
             : to_route('inventarios.movimientos.guia', $registro)->with('status', $mensaje);
+    }
+
+    public function procesarGuiaRemision(Request $request, GuiaRemisionElectronica $guias, int $registro, string $accion): JsonResponse|RedirectResponse
+    {
+        $traslado = $this->transferenciaParaGuia($registro);
+        if ($accion === 'generar') {
+            $datos = $request->validate([
+                'tipo_transportista' => ['required', Rule::in(['04', '05', '06'])],
+                'obligado_contabilidad' => ['nullable', Rule::in(['SI', 'NO'])],
+                'contribuyente_especial' => ['nullable', 'string', 'alpha_num:ascii', 'min:3', 'max:13'],
+            ]);
+            $guias->generar($traslado, $datos);
+            $mensaje = 'XML generado. La guía está pendiente de firma.';
+        } elseif ($accion === 'firmado') {
+            $request->validate(['xml' => ['required', 'file', 'max:1024', 'extensions:xml']]);
+            $guias->cargarFirma($registro, $request->file('xml')->get());
+            $mensaje = 'XML firmado cargado.';
+        } else {
+            $mensaje = $guias->procesar($registro, $accion === 'enviar');
+        }
+
+        return $request->expectsJson() ? response()->json(['message' => $mensaje, 'modalUrl' => route('inventarios.movimientos.guia', $registro)])
+            : to_route('inventarios.movimientos.guia', $registro)->with('status', $mensaje);
+    }
+
+    public function archivoGuiaRemision(Request $request, GuiaRemisionElectronica $guias, PdfFacturaAutorizada $pdf, int $registro, string $archivo): Response
+    {
+        $this->transferenciaParaGuia($registro);
+        $esPdf = $archivo === 'pdf';
+        $columna = match ($archivo) {
+            'pdf', 'xml' => 'xml_generado',
+            'firmado' => 'xml_firmado',
+            'autorizado' => 'xml_autorizado',
+        };
+        $campos = ['numero_sri', $columna];
+        if ($esPdf) {
+            array_push($campos, 'estado_sri', 'xml_autorizado');
+        }
+        $guia = $guias->guias()->where('id_operacion', $registro)->firstOrFail($campos);
+        $contenido = $guia->{$columna};
+        abort_unless(filled($contenido), 404);
+        $nombre = 'guia-'.$guia->numero_sri.'-'.$archivo.($esPdf ? '.pdf' : '.xml');
+        $vistaXml = ! $esPdf && $request->boolean('vista');
+        $disposicion = $vistaXml || ($esPdf && ! $request->boolean('descargar')) ? 'inline' : 'attachment';
+        $tipo = $esPdf ? 'application/pdf' : ($vistaXml ? 'text/plain; charset=UTF-8' : 'application/xml; charset=UTF-8');
+
+        return response($esPdf ? $pdf->guia($contenido, $guia->xml_autorizado, $guia->estado_sri) : $contenido, 200, [
+            'Content-Type' => $tipo,
+            'Content-Disposition' => $disposicion.'; filename="'.$nombre.'"',
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     private function transferenciaParaGuia(int $registro): array
