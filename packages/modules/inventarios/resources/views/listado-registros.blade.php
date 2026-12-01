@@ -130,8 +130,14 @@
                                 <td>{{ $fila['costo_promedio'] }}</td>
                             @else
                                 <td>{{ config('inventarios.tipos.'.$fila['tipo']) }}</td>
-                                <td>{{ $fila['origen_movimiento'] ?? '—' }}</td>
-                                <td>{{ $fila['destino_movimiento'] ?? '—' }}</td>
+                                <td>
+                                    @if ($fila['tipo'] === 'transferencia') <small class="d-block text-body-secondary">{{ $fila['codigo_bodega_origen'] }}</small> @endif
+                                    {{ $fila['origen_movimiento'] ?? '-' }}
+                                </td>
+                                <td>
+                                    @if ($fila['tipo'] === 'transferencia') <small class="d-block text-body-secondary">{{ $fila['codigo_bodega_destino'] }}</small> @endif
+                                    {{ $fila['destino_movimiento'] ?? '-' }}
+                                </td>
                                 <td>{{ $fila['cantidad'] }}</td>
                                 <td>{{ $fila['motivo'] }}
                                     @if ($referencia = $fila['numero_documento'] ?? $fila['referencia'])
@@ -146,6 +152,13 @@
                                             @include('partials.accion-fila-enlace', [
                                                 'href' => route('contabilidad.asientos.show', $fila['id_asiento']),
                                                 'etiqueta' => 'Ver asiento', 'icono' => 'bi-journal-text',
+                                            ])
+                                        @endif
+                                        @if ($fila['tipo'] === 'transferencia' && ($fila['id_guia_remision'] || Gate::allows('permiso', ['inventarios.movimientos.index', 'escribir'])))
+                                            @include('partials.accion-fila-enlace', [
+                                                'href' => route('inventarios.movimientos.guia', $fila['id']),
+                                                'etiqueta' => $fila['id_guia_remision'] ? 'Ver guía de remisión' : 'Generar guía de remisión',
+                                                'icono' => 'bi-truck',
                                             ])
                                         @endif
                                     @endcomponent

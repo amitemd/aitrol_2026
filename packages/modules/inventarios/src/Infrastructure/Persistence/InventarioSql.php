@@ -512,7 +512,12 @@ final readonly class InventarioSql implements RepositorioInventario
     {
         $consulta = $this->conCatalogos('inv_operaciones', limitarSucursal: false)->leftJoin('inv_bodegas as destino', function ($join): void {
             $join->on('destino.id', '=', 'inv_operaciones.id_bodega_destino')->on('destino.id_empresa', '=', 'inv_operaciones.id_empresa');
-        })->addSelect('destino.nombre as bodega_destino');
+        })->leftJoin('inv_guias_remision as guia', function ($join): void {
+            $join->on('guia.id_operacion', '=', 'inv_operaciones.id')->on('guia.id_empresa', '=', 'inv_operaciones.id_empresa');
+        })->addSelect(
+            'destino.nombre as bodega_destino', 'destino.codigo as codigo_bodega_destino', 'b.codigo as codigo_bodega_origen',
+            'b.id_sucursal as sucursal_origen', 'destino.id_sucursal as sucursal_destino', 'guia.id as id_guia_remision',
+        );
         if (! $todaEmpresa) {
             $sucursal = $this->contexto->sucursal()->id;
             $consulta->where(fn (Builder $q) => $q->where('b.id_sucursal', $sucursal)->orWhere('destino.id_sucursal', $sucursal));

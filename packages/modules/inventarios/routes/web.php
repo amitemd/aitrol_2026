@@ -6,6 +6,11 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('inventarios')->name('inventarios.')
     ->middleware(['web', 'auth', 'auth.session', 'empresa'])
     ->group(function (): void {
+        Route::get('movimientos/{registro}/guia-remision', [InventarioController::class, 'guiaRemision'])
+            ->whereNumber('registro')->middleware('permiso:inventarios.movimientos.index,leer')->name('movimientos.guia');
+        Route::post('movimientos/{registro}/guia-remision', [InventarioController::class, 'guardarGuiaRemision'])
+            ->whereNumber('registro')->middleware(['permiso:inventarios.movimientos.index,leer', 'permiso:inventarios.movimientos.index,escribir'])
+            ->name('movimientos.guia.guardar');
         Route::get('productos/verificar', [InventarioController::class, 'verificarProducto'])
             ->middleware('permiso:inventarios.productos.index,leer')->name('productos.verificar');
         Route::get('productos/{producto}/historial', [InventarioController::class, 'historialProducto'])

@@ -18,6 +18,11 @@
                         @elseif (!$fila['id_asiento'])
                             <span class="badge text-bg-secondary">Sin asiento vinculado</span>
                         @endif
+                        @if ($fila['id_guia_remision'] || Gate::allows('permiso', ['inventarios.movimientos.index', 'escribir']))
+                            <a class="btn btn-sm btn-outline-primary" href="{{ route('inventarios.movimientos.guia', $fila['id']) }}" data-ajax-modal-page>
+                                <i class="bi bi-truck me-1" aria-hidden="true"></i> {{ $fila['id_guia_remision'] ? 'Ver guía de remisión' : 'Generar guía de remisión' }}
+                            </a>
+                        @endif
                     </div>
                 @endif
                 <dl class="row mb-0 mt-3">

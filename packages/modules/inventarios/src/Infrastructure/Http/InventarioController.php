@@ -8,6 +8,7 @@ use Aitrol\Inventarios\Application\RepositorioInventario;
 use Aitrol\Inventarios\Domain\CantidadInventario as Cantidad;
 use Aitrol\Inventarios\Infrastructure\Persistence\GaleriaProducto;
 use App\Services\ContextoOperativo;
+use App\Services\EmpresaActiva;
 use App\Services\FacturaVenta;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Query\JoinClause;
@@ -96,6 +97,66 @@ final readonly class InventarioController
         $galeria = $seccion === 'productos' ? $this->galeria->ficha($id) : null;
 
         return view('inventarios::detalle', compact('seccion', 'fila', 'cuentas', 'categoriasPlantilla', 'galeria'));
+    }
+
+    public function guiaRemision(Request $request, EmpresaActiva $empresa, int $registro): View
+    {
+        $traslado = $this->transferenciaParaGuia($registro);
+        $guia = DB::table('inv_guias_remision')->where('id_empresa', $empresa->id())->where('id_operacion', $registro)->first();
+        $imprimir = $request->boolean('imprimir');
+        $editar = ! $imprimir && ($guia === null || $request->boolean('editar'));
+        abort_if($imprimir && $guia === null, 404);
+        if ($editar) {
+            Gate::authorize('permiso', ['inventarios.movimientos.index', 'escribir']);
+        }
+        $direcciones = $editar && $guia === null
+            ? DB::table('erp_sucursales')->where('id_empresa', $empresa->id())
+                ->whereIn('id', [$traslado['sucursal_origen'], $traslado['sucursal_destino']])->pluck('direccion', 'id')
+            : collect();
+        $emisor = $request->user()->empresa;
+
+        return view($imprimir ? 'inventarios::guia-remision-impresion' : 'inventarios::guia-remision',
+            compact('traslado', 'guia', 'editar', 'direcciones', 'emisor'));
+    }
+
+    public function guardarGuiaRemision(Request $request, EmpresaActiva $empresa, int $registro): JsonResponse|RedirectResponse
+    {
+        $this->transferenciaParaGuia($registro);
+        $datos = $request->validate([
+            'direccion_origen' => ['required', 'string', 'max:255'],
+            'direccion_destino' => ['required', 'string', 'max:255'],
+            'transportista' => ['required', 'string', 'max:160'],
+            'identificacion_transportista' => ['required', 'string', 'max:30'],
+            'placa' => ['required', 'string', 'max:20'],
+            'fecha_inicio' => ['required', 'date_format:Y-m-d'],
+            'fecha_fin' => ['required', 'date_format:Y-m-d', 'after_or_equal:fecha_inicio'],
+            'ruta' => ['required', 'string', 'max:255'],
+        ]);
+        $datos['placa'] = Str::upper($datos['placa']);
+        $empresa->transaccion(function () use ($empresa, $registro, $datos, $request): void {
+            $clave = ['id_empresa' => $empresa->id(), 'id_operacion' => $registro];
+            $guias = DB::table('inv_guias_remision');
+            if ((clone $guias)->where($clave)->exists()) {
+                if ($request->boolean('editar')) {
+                    $guias->where($clave)->update($datos + ['updated_at' => now()]);
+                }
+
+                return;
+            }
+            $guias->insert($clave + $datos + ['id_usuario' => $request->user()->id, 'created_at' => now(), 'updated_at' => now()]);
+        });
+        $mensaje = 'Borrador de guía de remisión guardado.';
+
+        return $request->expectsJson() ? response()->json(['message' => $mensaje])
+            : to_route('inventarios.movimientos.guia', $registro)->with('status', $mensaje);
+    }
+
+    private function transferenciaParaGuia(int $registro): array
+    {
+        $movimiento = $this->repositorio->operacion($registro);
+        abort_unless($movimiento->tipo === 'transferencia' && $movimiento->id_bodega_destino !== null, 404);
+
+        return $this->presentar($movimiento);
     }
 
     public function formulario(Request $request, DatosContables $contabilidad)
