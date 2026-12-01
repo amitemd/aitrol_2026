@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use DOMDocument;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -25,14 +24,15 @@ final readonly class GuiaRemisionElectronica
         return DB::table('inv_guias_remision')->where('id_empresa', $this->empresa->id());
     }
 
-    public function generar(array $traslado, array $fiscales): void
+    public function generar(array $traslado, array $transporte, array $fiscales, int $usuario): void
     {
-        $this->empresa->transaccion(function () use ($traslado, $fiscales): void {
+        $this->empresa->transaccion(function () use ($traslado, $transporte, $fiscales, $usuario): void {
             $consulta = $this->guias()->where('id_operacion', $traslado['id']);
-            $guia = (clone $consulta)->firstOrFail();
-            if ($guia->numero_sri !== null) {
+            $existente = (clone $consulta)->first(['numero_sri']);
+            if ($existente?->numero_sri !== null) {
                 return;
             }
+            $guia = (object) $transporte;
 
             $empresa = DB::table('erp_empresas')->find($this->empresa->id());
             $sucursales = DB::table('erp_sucursales')->where('id_empresa', $this->empresa->id())
@@ -104,41 +104,18 @@ final readonly class GuiaRemisionElectronica
             $contenido = $xml->asXML();
             $this->verificar(is_string($contenido) && AutorizacionSri::leerXml($contenido) !== null,
                 'Revisa los caracteres de las direcciones, el transportista y los datos del traslado.');
-            $consulta->update([
+            $datos = $transporte + [
                 'numero_sri' => $serie.$secuencial, 'clave_acceso' => $clave, 'estado_sri' => 'PENDIENTE_FIRMA',
                 'xml_generado' => $contenido, 'updated_at' => now(),
-            ]);
-        });
-    }
-
-    public function cargarFirma(int $operacion, string $contenido): void
-    {
-        $this->empresa->transaccion(function () use ($operacion, $contenido): void {
-            $consulta = $this->guias()->where('id_operacion', $operacion);
-            $guia = (clone $consulta)->firstOrFail();
-            $this->verificar(in_array($guia->estado_sri, ['PENDIENTE_FIRMA', 'FIRMADA', 'RECEPCION_RECHAZADA'], true),
-                'La guía debe tener XML generado y estar pendiente de envío o devuelta en recepción.');
-
-            $firmado = AutorizacionSri::leerXml($contenido);
-            $original = AutorizacionSri::leerXml($guia->xml_generado);
-            $firmas = $firmado?->xpath('/*/*[local-name()="Signature" and namespace-uri()="http://www.w3.org/2000/09/xmldsig#"]') ?? [];
-            $this->verificar(count($firmas) === 1
-                && count($firmas[0]->xpath('./*[local-name()="SignatureValue" and normalize-space()]')) === 1
-                && count($firmas[0]->xpath('.//*[local-name()="SignedProperties" and starts-with(namespace-uri(), "http://uri.etsi.org/01903/")]')) === 1,
-                'Carga el XML de esta guía con una firma electrónica XAdES.');
-            $nodo = dom_import_simplexml($firmas[0]);
-            $nodo->parentNode->removeChild($nodo);
-            $canonico = static function (SimpleXMLElement $xml): string|false {
-                $dom = new DOMDocument;
-                $dom->preserveWhiteSpace = false;
-                $dom->loadXML($xml->asXML(), LIBXML_NONET | LIBXML_NOBLANKS);
-
-                return $dom->documentElement->C14N(true);
-            };
-            $contenidoOriginal = $canonico($original);
-            $this->verificar(is_string($contenidoOriginal) && $contenidoOriginal === $canonico($firmado),
-                'El contenido del XML firmado debe coincidir con la guía generada en Aitrol.');
-            $consulta->update(['xml_firmado' => $contenido, 'estado_sri' => 'FIRMADA', 'mensajes_sri' => null, 'updated_at' => now()]);
+            ];
+            if ($existente === null) {
+                $consulta->insert($datos + [
+                    'id_empresa' => $this->empresa->id(), 'id_operacion' => $traslado['id'],
+                    'id_usuario' => $usuario, 'created_at' => now(),
+                ]);
+            } else {
+                $consulta->update($datos);
+            }
         });
     }
 
@@ -148,7 +125,7 @@ final readonly class GuiaRemisionElectronica
             $consulta = $this->guias()->where('id_operacion', $operacion);
             $guia = $this->empresa->transaccion(function () use ($consulta, $enviar): \stdClass {
                 $actual = (clone $consulta)->firstOrFail(['estado_sri', 'xml_firmado', 'clave_acceso']);
-                $this->verificar(filled($actual->xml_firmado), 'Carga el XML firmado para continuar con el SRI.');
+                $this->verificar(filled($actual->xml_firmado), 'La guía está pendiente de firma electrónica.');
                 if ($enviar && $actual->estado_sri === 'FIRMADA') {
                     (clone $consulta)->update(['estado_sri' => 'RECEPCION_INCIERTA', 'updated_at' => now()]);
                 }

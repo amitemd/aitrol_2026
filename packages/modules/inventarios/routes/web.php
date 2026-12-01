@@ -15,7 +15,7 @@ Route::prefix('inventarios')->name('inventarios.')
             ->whereNumber('registro')->whereIn('archivo', ['pdf', 'xml', 'firmado', 'autorizado'])
             ->middleware('permiso:inventarios.movimientos.index,leer')->name('movimientos.guia.archivo');
         Route::post('movimientos/{registro}/guia-remision/sri/{accion}', [InventarioController::class, 'procesarGuiaRemision'])
-            ->whereNumber('registro')->whereIn('accion', ['generar', 'firmado', 'enviar', 'consultar'])
+            ->whereNumber('registro')->whereIn('accion', ['enviar', 'consultar'])
             ->middleware(['permiso:inventarios.movimientos.index,leer', 'permiso:inventarios.movimientos.index,escribir'])
             ->name('movimientos.guia.sri');
         Route::get('productos/verificar', [InventarioController::class, 'verificarProducto'])

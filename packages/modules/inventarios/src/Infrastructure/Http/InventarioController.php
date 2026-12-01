@@ -128,35 +128,29 @@ final readonly class InventarioController
             compact('traslado', 'guia', 'editar', 'direcciones', 'emisor'));
     }
 
-    public function guardarGuiaRemision(Request $request, EmpresaActiva $empresa, int $registro): JsonResponse|RedirectResponse
+    public function guardarGuiaRemision(Request $request, GuiaRemisionElectronica $guias, int $registro): JsonResponse|RedirectResponse
     {
-        $this->transferenciaParaGuia($registro);
-        $datos = $request->validate([
+        $traslado = $this->transferenciaParaGuia($registro);
+        $reglasTransporte = [
             'direccion_origen' => ['required', 'string', 'max:255'],
             'direccion_destino' => ['required', 'string', 'max:255'],
             'transportista' => ['required', 'string', 'max:160'],
-            'identificacion_transportista' => ['required', 'string', 'max:30'],
+            'identificacion_transportista' => ['required', 'string', 'max:13'],
             'placa' => ['required', 'string', 'max:20'],
             'fecha_inicio' => ['required', 'date_format:Y-m-d'],
             'fecha_fin' => ['required', 'date_format:Y-m-d', 'after_or_equal:fecha_inicio'],
             'ruta' => ['required', 'string', 'max:255'],
-        ]);
-        $datos['placa'] = Str::upper($datos['placa']);
-        $empresa->transaccion(function () use ($empresa, $registro, $datos, $request): void {
-            $clave = ['id_empresa' => $empresa->id(), 'id_operacion' => $registro];
-            $guias = DB::table('inv_guias_remision');
-            $guia = (clone $guias)->where($clave)->first();
-            if ($guia !== null) {
-                if ($request->boolean('editar')) {
-                    abort_if(filled($guia->numero_sri), 409, 'La guía ya tiene un XML generado.');
-                    $guias->where($clave)->update($datos + ['updated_at' => now()]);
-                }
-
-                return;
-            }
-            $guias->insert($clave + $datos + ['id_usuario' => $request->user()->id, 'created_at' => now(), 'updated_at' => now()]);
-        });
-        $mensaje = 'Borrador de guía de remisión guardado.';
+        ];
+        $reglasFiscales = [
+            'tipo_transportista' => ['required', Rule::in(['04', '05', '06'])],
+            'obligado_contabilidad' => ['nullable', Rule::in(['SI', 'NO'])],
+            'contribuyente_especial' => ['nullable', 'string', 'alpha_num:ascii', 'min:3', 'max:13'],
+        ];
+        $datos = $request->validate($reglasTransporte + $reglasFiscales);
+        $transporte = array_intersect_key($datos, $reglasTransporte);
+        $transporte['placa'] = Str::upper($transporte['placa']);
+        $guias->generar($traslado, $transporte, array_intersect_key($datos, $reglasFiscales), (int) $request->user()->id);
+        $mensaje = 'Guía electrónica generada. El XML y el PDF están disponibles.';
 
         return $request->expectsJson() ? response()->json([
             'message' => $mensaje, 'modalUrl' => route('inventarios.movimientos.guia', $registro), 'actualizarListado' => true,
@@ -166,22 +160,8 @@ final readonly class InventarioController
 
     public function procesarGuiaRemision(Request $request, GuiaRemisionElectronica $guias, int $registro, string $accion): JsonResponse|RedirectResponse
     {
-        $traslado = $this->transferenciaParaGuia($registro);
-        if ($accion === 'generar') {
-            $datos = $request->validate([
-                'tipo_transportista' => ['required', Rule::in(['04', '05', '06'])],
-                'obligado_contabilidad' => ['nullable', Rule::in(['SI', 'NO'])],
-                'contribuyente_especial' => ['nullable', 'string', 'alpha_num:ascii', 'min:3', 'max:13'],
-            ]);
-            $guias->generar($traslado, $datos);
-            $mensaje = 'XML generado. La guía está pendiente de firma.';
-        } elseif ($accion === 'firmado') {
-            $request->validate(['xml' => ['required', 'file', 'max:1024', 'extensions:xml']]);
-            $guias->cargarFirma($registro, $request->file('xml')->get());
-            $mensaje = 'XML firmado cargado.';
-        } else {
-            $mensaje = $guias->procesar($registro, $accion === 'enviar');
-        }
+        $this->transferenciaParaGuia($registro);
+        $mensaje = $guias->procesar($registro, $accion === 'enviar');
 
         return $request->expectsJson() ? response()->json(['message' => $mensaje, 'modalUrl' => route('inventarios.movimientos.guia', $registro)])
             : to_route('inventarios.movimientos.guia', $registro)->with('status', $mensaje);

@@ -13,7 +13,6 @@
             @if ($editar)
                 <form method="POST" action="{{ route('inventarios.movimientos.guia.guardar', $traslado['id']) }}" class="card" data-ajax-form>
                     @csrf
-                    @if ($guia)<input type="hidden" name="editar" value="1">@endif
                     <h1 class="card-header fs-5">Preparar guía de remisión</h1>
                     <div class="card-body">
                         <p class="mb-1"><strong>Transferencia N.º {{ $traslado['id'] }}</strong> · {{ $traslado['producto'] }} · {{ $traslado['cantidad'] }}</p>
@@ -23,7 +22,7 @@
                                 'direccion_origen' => ['Dirección de partida', 255, 'text', $direcciones->get($traslado['sucursal_origen'])],
                                 'direccion_destino' => ['Dirección de destino', 255, 'text', $direcciones->get($traslado['sucursal_destino'])],
                                 'transportista' => ['Transportista', 160, 'text', null],
-                                'identificacion_transportista' => ['Identificación del transportista', 30, 'text', null],
+                                'identificacion_transportista' => ['Identificación del transportista', 13, 'text', null],
                                 'placa' => ['Placa', 20, 'text', null],
                                 'ruta' => ['Ruta del traslado', 255, 'text', null],
                                 'fecha_inicio' => ['Inicio de transporte', null, 'date', now('America/Guayaquil')->toDateString()],
@@ -37,11 +36,32 @@
                                     @error($campo)<div class="invalid-feedback">{{ $message }}</div>@enderror
                                 </div>
                             @endforeach
+                            <div class="col-md-4">
+                                <label class="form-label" for="guia-tipo-transportista">Tipo de identificación del transportista</label>
+                                <select class="form-select" id="guia-tipo-transportista" name="tipo_transportista" required>
+                                    <option value="">Seleccionar</option>
+                                    @foreach (['04' => 'RUC', '05' => 'Cédula', '06' => 'Pasaporte'] as $tipo => $nombre)
+                                        <option value="{{ $tipo }}" @selected(old('tipo_transportista', match (strlen((string) $guia?->identificacion_transportista)) {13 => '04', 10 => '05', default => ''}) === (string) $tipo)>{{ $nombre }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label" for="guia-obligado">Obligado a llevar contabilidad</label>
+                                <select class="form-select" id="guia-obligado" name="obligado_contabilidad">
+                                    <option value="">Sin indicar</option>
+                                    <option value="SI" @selected(old('obligado_contabilidad') === 'SI')>Sí</option>
+                                    <option value="NO" @selected(old('obligado_contabilidad') === 'NO')>No</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label" for="guia-especial">Resolución de contribuyente especial</label>
+                                <input class="form-control" id="guia-especial" name="contribuyente_especial" maxlength="13" value="{{ old('contribuyente_especial') }}">
+                            </div>
                         </div>
                     </div>
                     <div class="card-footer d-flex flex-wrap justify-content-end gap-2">
                         <a href="{{ route('inventarios.movimientos.index') }}" class="btn btn-outline-secondary" data-ajax-close>Cancelar</a>
-                        <button class="btn btn-primary" type="submit">Guardar borrador</button>
+                        <button class="btn btn-primary" type="submit">Generar guía de remisión</button>
                     </div>
                 </form>
             @else
@@ -54,49 +74,11 @@
                                 @foreach (json_decode($guia->mensajes_sri, true) as $mensaje)<li>{{ $mensaje }}</li>@endforeach
                             </ul>
                         @endif
-                        @can('permiso', ['inventarios.movimientos.index', 'escribir'])
-                            @if (empty($guia->numero_sri))
-                                <form method="POST" action="{{ route('inventarios.movimientos.guia.sri', [$traslado['id'], 'generar']) }}" class="d-flex align-items-end flex-wrap gap-2" data-ajax-form>
-                                    @csrf
-                                    <div>
-                                        <label class="form-label" for="guia-tipo-transportista">Tipo de identificación del transportista</label>
-                                        <select class="form-select" id="guia-tipo-transportista" name="tipo_transportista" required>
-                                            <option value="">Seleccionar</option>
-                                            @foreach (['04' => 'RUC', '05' => 'Cédula', '06' => 'Pasaporte'] as $tipo => $nombre)
-                                                <option value="{{ $tipo }}" @selected(old('tipo_transportista', match (strlen($guia->identificacion_transportista)) {13 => '04', 10 => '05', default => ''}) === (string) $tipo)>{{ $nombre }}</option>
-                                            @endforeach
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label class="form-label" for="guia-obligado">Obligado a llevar contabilidad</label>
-                                        <select class="form-select" id="guia-obligado" name="obligado_contabilidad">
-                                            <option value="">Sin indicar</option>
-                                            <option value="SI" @selected(old('obligado_contabilidad') === 'SI')>Sí</option>
-                                            <option value="NO" @selected(old('obligado_contabilidad') === 'NO')>No</option>
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label class="form-label" for="guia-especial">Resolución de contribuyente especial</label>
-                                        <input class="form-control" id="guia-especial" name="contribuyente_especial" maxlength="13" value="{{ old('contribuyente_especial') }}">
-                                    </div>
-                                    <button class="btn btn-primary" type="submit">Generar XML SRI</button>
-                                </form>
-                            @elseif (in_array($guia->estado_sri, ['PENDIENTE_FIRMA', 'FIRMADA', 'RECEPCION_RECHAZADA'], true))
-                                <form method="POST" enctype="multipart/form-data" action="{{ route('inventarios.movimientos.guia.sri', [$traslado['id'], 'firmado']) }}" class="d-flex align-items-end flex-wrap gap-2" data-ajax-form>
-                                    @csrf
-                                    <div>
-                                        <label class="form-label" for="guia-xml-firmado">XML firmado externamente</label>
-                                        <input class="form-control" type="file" id="guia-xml-firmado" name="xml" accept=".xml" required>
-                                    </div>
-                                    <button class="btn btn-outline-primary" type="submit">Cargar XML firmado</button>
-                                </form>
-                            @endif
-                        @endcan
                     </div>
                     <div class="card-footer d-flex flex-wrap justify-content-end gap-2">
                         @if (empty($guia->numero_sri))
                             @can('permiso', ['inventarios.movimientos.index', 'escribir'])
-                                <a class="btn btn-outline-secondary" href="{{ route('inventarios.movimientos.guia', ['registro' => $traslado['id'], 'editar' => 1]) }}" data-ajax-modal-page>Editar borrador</a>
+                                <a class="btn btn-outline-secondary" href="{{ route('inventarios.movimientos.guia', ['registro' => $traslado['id'], 'editar' => 1]) }}" data-ajax-modal-page>Completar y generar guía</a>
                             @endcan
                             <a class="btn btn-outline-secondary" href="{{ route('inventarios.movimientos.guia', ['registro' => $traslado['id'], 'imprimir' => 1]) }}" target="_blank" rel="noopener">Imprimir borrador</a>
                         @else
