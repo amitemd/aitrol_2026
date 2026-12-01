@@ -60,6 +60,34 @@
         }
     }
 
+    async function vincularPersonaDocumento(selector, opcion, informar, seleccionar, datos = {}) {
+        if (selector.disabled) return;
+        const formulario = selector.form;
+        const bloquearEnvio = evento => evento.preventDefault();
+        formulario.addEventListener('submit', bloquearEnvio);
+        selector.disabled = true;
+        informar('Vinculando persona…');
+        try {
+            const respuesta = await fetch(selector.dataset.vincularPersona, {
+                method: 'POST',
+                headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': formulario.elements._token.value },
+                body: JSON.stringify({ persona: opcion.id.slice('persona:'.length), ...datos }),
+            });
+            const resultado = await respuesta.json();
+            if (!respuesta.ok) {
+                informar(Object.values(resultado.errors ?? {}).flat()[0] ?? resultado.message ?? 'No se pudo vincular la persona.');
+                return;
+            }
+            informar();
+            seleccionar(resultado.data);
+        } catch {
+            informar('No se pudo confirmar el registro. Vuelve a seleccionar la persona.');
+        } finally {
+            selector.disabled = false;
+            formulario.removeEventListener('submit', bloquearEnvio);
+        }
+    }
+
     function prepararProveedorCompra(formulario) {
         const selector = formulario.querySelector('[data-compra-proveedor]');
         if (!selector || !window.jQuery?.fn.select2) return;
@@ -92,13 +120,17 @@
         campo.on('select2:selecting', (evento) => {
             const opcion = evento.params.args.data;
             informar();
-            if (opcion.origen && alta) {
+            if (opcion.origen === 'persona' && selector.dataset.vincularPersona) {
+                evento.preventDefault();
+                campo.select2('close');
+                vincularPersonaDocumento(selector, opcion, informar, seleccionarProveedor, {
+                    importacion_compra: formulario.elements.importacion_compra?.value ?? null,
+                });
+            } else if (opcion.origen === 'nuevo' && alta) {
                 evento.preventDefault();
                 campo.select2('close');
                 const url = new URL(alta.href);
-                if (opcion.origen === 'persona') {
-                    url.search = new URLSearchParams({ identificacion: opcion.identificacion, tipo_identificacion: opcion.tipo_identificacion });
-                } else if (!contacto) {
+                if (!contacto) {
                     const termino = opcion.termino;
                     if (/^\d{3,30}$/.test(termino)) {
                         url.searchParams.set('identificacion', termino);
@@ -115,8 +147,7 @@
             }
         });
 
-        document.querySelector('[data-ajax-dialog]')?.addEventListener('aitrol:form-saved', ({ detail }) => {
-            const proveedor = detail.data;
+        function seleccionarProveedor(proveedor) {
             if (!proveedor?.id) return;
             const { id, identificacion, tipo_identificacion, nombre, activo } = proveedor;
             const existente = [...selector.options].find(opcion => opcion.value === String(id));
@@ -143,7 +174,9 @@
                     return linea;
                 }));
             }
-        });
+        }
+
+        document.querySelector('[data-ajax-dialog]')?.addEventListener('aitrol:form-saved', ({ detail }) => seleccionarProveedor(detail.data));
     }
 
     function prepararAltaProducto() {
@@ -362,112 +395,87 @@
 
     function prepararAltaClienteFactura(formulario) {
         const bloque = formulario.querySelector('[data-factura-alta-cliente]');
-        if (!bloque) return;
+        if (!bloque || !window.jQuery?.fn.select2) return;
 
         const cliente = formulario.querySelector('[data-factura-cliente]');
-        const abrirAlta = formulario.querySelector('[data-factura-registrar-cliente]');
-        const titulo = bloque.querySelector('[data-alta-cliente-titulo]');
+        const selector = window.jQuery(cliente);
+        const aviso = formulario.querySelector('[data-factura-vincular-aviso]');
         const guardar = bloque.querySelector('[data-alta-cliente-guardar]');
         const cancelar = bloque.querySelector('[data-alta-cliente-cancelar]');
         const estado = bloque.querySelector('[data-alta-cliente-estado]');
         const campos = Object.fromEntries([...bloque.querySelectorAll('[data-alta-cliente-campo]')]
             .map(campo => [campo.dataset.altaClienteCampo, campo]));
-        let consulta;
-        let persona;
         let guardando = false;
 
         function cerrar() {
-            consulta?.abort();
             bloque.hidden = bloque.disabled = true;
-            persona = null;
         }
 
-        const enviar = (url, datos, signal) => fetch(url, {
-            method: 'POST', signal,
-            headers: {Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': formulario.elements._token.value},
-            body: JSON.stringify(datos),
-        });
+        function informar(mensaje = '') {
+            aviso.textContent = mensaje;
+            aviso.hidden = !mensaje;
+        }
 
-        async function abrir(opcion = {}) {
-            if (guardando) return;
-            consulta?.abort();
-            persona = opcion.origen === 'persona' ? opcion : null;
+        function seleccionarCliente({ id, identificacion, nombre }) {
+            const opcion = [...cliente.options].find(item => item.value === String(id))
+                ?? cliente.appendChild(new Option(identificacion + ' · ' + nombre, id));
+            opcion.selected = true;
+            cerrar();
+            cliente.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+
+        function abrirAlta(opcion) {
             const termino = opcion.termino ?? '';
             const numerico = /^\d+$/.test(termino);
             const esDocumento = /^[a-z0-9][a-z0-9-]*$/i.test(termino) && /\d/.test(termino);
-            const tipo = numerico && termino.length === 13 ? 'ruc' : (esDocumento && !numerico ? 'pasaporte' : 'cedula');
             bloque.hidden = bloque.disabled = false;
-            titulo.textContent = persona ? 'Registrar persona como cliente' : 'Registrar cliente';
-            guardar.textContent = persona ? 'Vincular y seleccionar' : 'Guardar y seleccionar';
-            guardar.disabled = Boolean(persona);
             estado.textContent = '';
-            for (const [nombre, campo] of Object.entries(campos)) {
-                campo.disabled = nombre === 'tipo_identificacion' && Boolean(persona);
-                if (nombre !== 'tipo_identificacion') campo.readOnly = Boolean(persona);
-                campo.value = '';
-            }
-            campos.tipo_identificacion.value = persona?.tipo_identificacion ?? tipo;
-            campos.identificacion.value = persona?.identificacion ?? (esDocumento ? termino : '');
-            campos.nombres.value = persona?.nombre ?? (esDocumento ? '' : termino);
-            if (!persona) {
-                (esDocumento ? campos.nombres : campos.identificacion).focus();
-                return;
-            }
-
-            const actual = new AbortController();
-            consulta = actual;
-            estado.textContent = 'Cargando datos de la persona…';
-            try {
-                const respuesta = await enviar(bloque.dataset.personaUrl, {q: persona.identificacion, tipo: persona.tipo_identificacion, exacta: true}, actual.signal);
-                if (!respuesta.ok) throw new Error();
-                const {data} = await respuesta.json();
-                if (actual.signal.aborted) return;
-                for (const nombre of ['nombres', 'apellidos', 'email', 'telefono', 'direccion']) campos[nombre].value = data[nombre] ?? '';
-                estado.textContent = '';
-                guardar.disabled = false;
-                guardar.focus();
-            } catch {
-                if (!actual.signal.aborted) estado.textContent = 'No se pudieron cargar los datos. Selecciona la persona de nuevo.';
-            }
+            Object.values(campos).forEach(campo => { campo.value = ''; });
+            campos.tipo_identificacion.value = numerico && termino.length === 13 ? 'ruc' : (esDocumento && !numerico ? 'pasaporte' : 'cedula');
+            campos.identificacion.value = esDocumento ? termino : '';
+            campos.nombres.value = esDocumento ? '' : termino;
+            (esDocumento ? campos.nombres : campos.identificacion).focus();
         }
 
-        abrirAlta.addEventListener('click', () => abrir());
         cancelar.addEventListener('click', () => {
             cerrar();
-            abrirAlta.focus();
+            selector.select2('open');
         });
-        window.jQuery?.(cliente).on('select2:selecting', (evento) => {
+        selector.on('select2:selecting', (evento) => {
             if (guardando) {
                 evento.preventDefault();
                 return;
             }
             const opcion = evento.params.args.data;
+            informar();
             if (!opcion.origen) return;
             evento.preventDefault();
-            window.jQuery(cliente).select2('close');
-            abrir(opcion);
+            selector.select2('close');
+            if (opcion.origen === 'persona') {
+                cerrar();
+                vincularPersonaDocumento(cliente, opcion, informar, seleccionarCliente);
+            } else {
+                abrirAlta(opcion);
+            }
         }).on('select2:select', cerrar);
 
         guardar.addEventListener('click', async () => {
-            if (guardando || (!persona && !Object.values(campos).every(campo => campo.reportValidity()))) return;
-            const datos = persona
-                ? {tipo_identificacion: persona.tipo_identificacion, identificacion: persona.identificacion, nombre: persona.nombre.slice(0, 160)}
-                : Object.fromEntries(Object.entries(campos).map(([nombre, campo]) => [nombre, campo.value.trim() || null]));
+            if (guardando || !Object.values(campos).every(campo => campo.reportValidity())) return;
+            const datos = Object.fromEntries(Object.entries(campos).map(([nombre, campo]) => [nombre, campo.value.trim() || null]));
             guardando = guardar.disabled = cancelar.disabled = true;
-            estado.textContent = 'Guardando cliente…';
+            estado.textContent = 'Guardando cliente.';
             try {
-                const respuesta = await enviar(bloque.dataset.facturaAltaCliente, datos);
+                const respuesta = await fetch(bloque.dataset.facturaAltaCliente, {
+                    method: 'POST',
+                    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': formulario.elements._token.value },
+                    body: JSON.stringify(datos),
+                });
                 const resultado = await respuesta.json();
                 if (!respuesta.ok) {
                     estado.textContent = Object.values(resultado.errors ?? {}).flat()[0] ?? resultado.message ?? 'No se pudo guardar el cliente.';
                     return;
                 }
-                const {id, identificacion, nombre} = resultado.data;
-                const opcion = [...cliente.options].find(item => item.value === String(id))
-                    ?? cliente.appendChild(new Option(identificacion + ' · ' + nombre, id));
-                opcion.selected = true;
-                cerrar();
-                cliente.dispatchEvent(new Event('change', {bubbles: true}));
+                seleccionarCliente(resultado.data);
             } catch {
                 estado.textContent = 'No se pudo guardar el cliente. Intenta de nuevo.';
             } finally {
@@ -497,7 +505,6 @@
     }
 
     for (const formulario of document.querySelectorAll('[data-compra]')) {
-        prepararProveedorCompra(formulario);
         actualizarCompra(formulario);
         formulario.addEventListener('input', () => actualizarCompra(formulario));
         formulario.addEventListener('change', () => actualizarCompra(formulario));
@@ -505,6 +512,7 @@
     prepararAltaProducto();
 
     document.addEventListener('DOMContentLoaded', () => {
+        document.querySelectorAll('[data-compra]').forEach(prepararProveedorCompra);
         document.querySelectorAll('[data-factura]').forEach(prepararAltaClienteFactura);
         window.jQuery?.(document)
             .on('select2:select select2:clear', '[data-retencion-origen]', function (evento) {

@@ -115,6 +115,14 @@ foreach (config('comercial') as $modulo => $datos) {
                     Route::get('documentos/proveedores/buscar', [ComercialController::class, 'buscarProveedorCompra'])
                         ->middleware([...$permisos('documentos', 'escribir'), 'throttle:60,1,proveedores-compra-buscar'])
                         ->name('documentos.proveedores.buscar');
+                    Route::post('documentos/proveedores/vincular-persona', [ComercialController::class, 'vincularPersonaProveedor'])
+                        ->middleware([...$permisos('documentos', 'escribir'), 'permiso:proveedores.lista,escribir', 'throttle:20,1,proveedores-compra-vincular'])
+                        ->name('documentos.proveedores.persona');
+                }
+                if ($modulo === 'ventas' && ! $api) {
+                    Route::post('documentos/clientes/vincular-persona', [ComercialController::class, 'vincularPersonaCliente'])
+                        ->middleware([...$permisos('documentos', 'escribir'), 'permiso:clientes.lista,escribir', 'throttle:20,1,clientes-factura-vincular'])
+                        ->name('documentos.clientes.persona');
                 }
                 if ($modulo === 'ventas') {
                     Route::get('documentos/clientes/buscar', [ComercialController::class, 'buscarClienteFactura'])

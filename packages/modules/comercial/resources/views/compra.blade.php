@@ -76,6 +76,7 @@
                         <div class="col-md-7">
                             <label class="form-label" for="compra-proveedor">Proveedor</label>
                             <select id="compra-proveedor" name="id_tercero" class="form-select" data-select2-min="0" data-compra-proveedor
+                                @can('permiso', ['proveedores.lista', 'escribir']) data-vincular-persona="{{ route('compras.documentos.proveedores.persona') }}" @endcan
                                 data-select2-url="{{ route('compras.documentos.proveedores.buscar') }}" data-select2-placeholder="Busca por nombre o identificación" required>
                                 <option value=""></option>
                                 @if ($proveedor)
@@ -84,12 +85,10 @@
                             </select>
                             <div class="d-flex flex-wrap gap-2 mt-2">
                                 @can('permiso', ['proveedores.lista', 'escribir'])
-                                    <a class="btn btn-sm btn-outline-primary" href="{{ route('proveedores.create', $importacion ? [
+                                    <a hidden href="{{ route('proveedores.create', $importacion ? [
                                         'tipo_identificacion' => 'ruc', 'identificacion' => $importacion['ruc_emisor'],
                                         'nombres' => Str::limit($importacion['proveedor'], 160, ''),
-                                    ] : []) }}" data-ajax-open="Nuevo proveedor" data-compra-proveedor-alta>
-                                        <i class="bi bi-person-plus me-1" aria-hidden="true"></i>Registrar proveedor
-                                    </a>
+                                    ] : []) }}" data-ajax-open="Nuevo proveedor" data-compra-proveedor-alta></a>
                                 @endcan
                                 @can('permiso', ['proveedores.lista', 'actualizar'])
                                     <a @class(['btn btn-sm btn-outline-secondary', 'd-none' => ! $proveedor]) href="{{ $proveedor ? route('proveedores.edit', $proveedor->id) : '#' }}"

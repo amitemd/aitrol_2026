@@ -37,13 +37,14 @@
                         <div class="col-lg-8">
                             <label class="form-label" for="factura-cliente">Cliente</label>
                             <select id="factura-cliente" name="id_tercero" class="form-select" required data-factura-cliente
+                                @can('permiso', ['clientes.lista', 'escribir']) data-vincular-persona="{{ route('ventas.documentos.clientes.persona') }}" @endcan
                                 data-contacto-url="{{ route('ventas.documentos.contacto', ['cliente' => '__CLIENTE__']) }}"
                                 data-select2-url="{{ route('ventas.documentos.clientes.buscar') }}" data-select2-min="0" data-select2-placeholder="Busca por nombre o identificación">
                                 <option value=""></option>
                                 @if ($cliente)<option value="{{ $cliente->id }}" selected>{{ $cliente->identificacion }} · {{ $cliente->nombre }}</option>@endif
                             </select>
                             @can('permiso', ['clientes.lista', 'escribir'])
-                                <button type="button" class="btn btn-sm btn-outline-primary mt-2" data-factura-registrar-cliente>Registrar cliente</button>
+                                <p class="form-text mb-0" role="status" data-factura-vincular-aviso hidden></p>
                             @endcan
                         </div>
                         <div class="col-sm-5 col-lg-4">
@@ -52,9 +53,8 @@
                                 min="{{ $periodo }}-01-01" max="{{ $cierre }}" value="{{ old('fecha', $fecha) }}">
                         </div>
                         @can('permiso', ['clientes.lista', 'escribir'])
-                            <fieldset class="col-12" data-factura-alta-cliente="{{ route('ventas.documentos.clientes.vincular') }}"
-                                data-persona-url="{{ route('personas.formularios.buscar', 'clientes') }}" hidden disabled>
-                                <legend class="h6" data-alta-cliente-titulo>Registrar cliente</legend>
+                            <fieldset class="col-12" data-factura-alta-cliente="{{ route('ventas.documentos.clientes.vincular') }}" hidden disabled>
+                                <legend class="h6">Registrar cliente</legend>
                                 <div class="row g-3">
                                     <div class="col-md-4">
                                         <label class="form-label" for="factura-alta-tipo">Tipo de identificación</label>

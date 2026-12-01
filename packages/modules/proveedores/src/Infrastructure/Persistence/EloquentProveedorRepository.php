@@ -105,18 +105,39 @@ final class EloquentProveedorRepository implements ProveedorRepository
                 'identificacion' => $identificacion->numero,
             ], ['nombre' => $nombre, 'direccion' => $direccion]);
 
-            $proveedor = new ProveedorModel([
-                'tipo_identificacion' => $identificacion->tipo->value,
-                'identificacion' => $identificacion->numero,
-                'nombre' => mb_substr($persona->nombreCompleto() ?: $nombre, 0, 160),
-                'email' => mb_strlen($persona->email ?? '') <= 254 ? $persona->email : null,
-                'telefono' => mb_strlen($persona->telefono ?? '') <= 30 ? $persona->telefono : null,
-                'direccion' => $persona->direccion ?? $direccion,
-                'activo' => true,
-            ]);
-            $proveedor->persona()->associate($persona);
-            $proveedor->save();
+            $this->crearVinculo($persona, $identificacion, $nombre, $direccion);
         });
+    }
+
+    public function vincularPersona(Persona $persona, IdentificacionFiscal $identificacion): Proveedor
+    {
+        return app(EmpresaActiva::class)->transaccion(function () use ($persona, $identificacion): Proveedor {
+            $existente = ProveedorModel::withTrashed()
+                ->where('tipo_identificacion', $identificacion->tipo->value)
+                ->where('identificacion', $identificacion->numero)->lockForUpdate()->first();
+            if ($existente !== null && (! $existente->activo || $existente->trashed())) {
+                throw new IdentificacionDuplicada('Esta persona ya tiene una ficha de proveedor inactiva o eliminada. Revisa la ficha antes de continuar.');
+            }
+
+            return $this->entidad($existente ?? $this->crearVinculo($persona, $identificacion));
+        });
+    }
+
+    private function crearVinculo(Persona $persona, IdentificacionFiscal $identificacion, string $nombre = '', ?string $direccion = null): ProveedorModel
+    {
+        $proveedor = new ProveedorModel([
+            'tipo_identificacion' => $identificacion->tipo->value,
+            'identificacion' => $identificacion->numero,
+            'nombre' => mb_substr($persona->nombreCompleto() ?: $nombre, 0, 160),
+            'email' => mb_strlen($persona->email ?? '') <= 254 ? $persona->email : null,
+            'telefono' => mb_strlen($persona->telefono ?? '') <= 30 ? $persona->telefono : null,
+            'direccion' => $persona->direccion ?? $direccion,
+            'activo' => true,
+        ]);
+        $proveedor->persona()->associate($persona);
+        $proveedor->save();
+
+        return $proveedor;
     }
 
     private function modelo(int $id, bool $bloquear = false): ProveedorModel

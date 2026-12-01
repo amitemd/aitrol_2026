@@ -2,7 +2,9 @@
 
 namespace Aitrol\Comercial\Infrastructure\Http;
 
+use Aitrol\Clientes\Application\DTOs\DatosCliente;
 use Aitrol\Clientes\Application\UseCases\ClientesService;
+use Aitrol\Clientes\Domain\ValueObjects\IdentificacionFiscal;
 use Aitrol\Clientes\Domain\ValueObjects\TipoIdentificacion;
 use Aitrol\Clientes\Infrastructure\Http\ClienteResource;
 use Aitrol\Clientes\Infrastructure\Http\GuardarClienteRequest;
@@ -12,6 +14,7 @@ use Aitrol\Comercial\Application\FirmaLocalFactura;
 use Aitrol\Contabilidad\Infrastructure\ContabilizacionOperativa;
 use Aitrol\Inventarios\Application\RepositorioInventario;
 use Aitrol\Inventarios\Domain\CantidadInventario as Cantidad;
+use Aitrol\Proveedores\Infrastructure\Http\ProveedorResource;
 use Aitrol\Proveedores\Infrastructure\Persistence\EloquentProveedorRepository;
 use Aitrol\Proveedores\Infrastructure\Persistence\ProveedorModel;
 use App\Models\Persona;
@@ -36,6 +39,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
 use stdClass;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -638,9 +642,10 @@ final readonly class ComercialController
             ], 200, $cabeceras);
         }
 
+        $etiquetaPersona = $request->routeIs('api.*') ? ' (Registrar como cliente)' : ' (Personas)';
         $resultados = $this->personasParaSeleccion($termino)->map(fn (Persona $persona): array => [
             'id' => 'persona:'.$persona->id, 'origen' => 'persona',
-            'text' => $persona->identificacion.' · '.$persona->nombreCompleto().' (Registrar como cliente)',
+            'text' => $persona->identificacion.' · '.$persona->nombreCompleto().$etiquetaPersona,
             'nombre' => $persona->nombreCompleto(), 'identificacion' => $persona->identificacion,
             'tipo_identificacion' => TipoIdentificacion::desdeCatalogo((int) $persona->id_tipo_identificacion)->value,
         ]);
@@ -654,6 +659,47 @@ final readonly class ComercialController
     public function vincularClienteFactura(GuardarClienteRequest $request, ClientesService $clientes): ClienteResource
     {
         return new ClienteResource($clientes->vincularParaFactura($request->datos()));
+    }
+
+    public function vincularPersonaCliente(Request $request, ClientesService $clientes): ClienteResource
+    {
+        [$persona, $identificacion] = $this->personaSeleccionada($request);
+
+        return new ClienteResource($clientes->vincularParaFactura(new DatosCliente(
+            $identificacion, mb_substr($persona->nombreCompleto(), 0, 160), null, null, null, true,
+        )));
+    }
+
+    public function vincularPersonaProveedor(Request $request, EloquentProveedorRepository $proveedores): ProveedorResource
+    {
+        [$persona, $identificacion] = $this->personaSeleccionada($request);
+        $token = $request->validate(['importacion_compra' => ['nullable', 'uuid']])['importacion_compra'] ?? null;
+        if ($token !== null) {
+            $importacion = $this->importacionCompra($request, $token);
+            if ($importacion === null || $identificacion->tipo !== TipoIdentificacion::Ruc || $identificacion->numero !== $importacion['ruc_emisor']) {
+                throw ValidationException::withMessages(['persona' => 'Selecciona al proveedor con el RUC del comprobante importado.']);
+            }
+        }
+
+        return new ProveedorResource($proveedores->vincularPersona($persona, $identificacion));
+    }
+
+    /** @return array{Persona, IdentificacionFiscal} */
+    private function personaSeleccionada(Request $request): array
+    {
+        $datos = $request->validate(['persona' => ['required', 'integer', 'min:1']]);
+        $persona = Persona::query()->whereIn('id_tipo_identificacion', [1, 2, 3])->find($datos['persona']);
+        if ($persona === null || blank($persona->nombreCompleto())) {
+            throw ValidationException::withMessages(['persona' => 'Selecciona una persona con nombre e identificación registrados.']);
+        }
+
+        try {
+            $identificacion = new IdentificacionFiscal(TipoIdentificacion::desdeCatalogo((int) $persona->id_tipo_identificacion), (string) $persona->identificacion);
+        } catch (InvalidArgumentException $error) {
+            throw ValidationException::withMessages(['persona' => $error->getMessage()]);
+        }
+
+        return [$persona, $identificacion];
     }
 
     public function buscarProveedorCompra(Request $request): JsonResponse
@@ -687,7 +733,7 @@ final readonly class ComercialController
         $resultados = $this->personasParaSeleccion($termino)->map(fn (Persona $persona): array => [
             'id' => 'persona:'.$persona->id,
             'origen' => 'persona',
-            'text' => $persona->identificacion.' · '.$persona->nombreCompleto().' (Registrar como proveedor)',
+            'text' => $persona->identificacion.' · '.$persona->nombreCompleto().' (Personas)',
             'identificacion' => $persona->identificacion,
             'tipo_identificacion' => TipoIdentificacion::desdeCatalogo((int) $persona->id_tipo_identificacion)->value,
         ]);
