@@ -63,15 +63,16 @@
         @foreach ($importes as $campo => [$etiqueta, $min, $max, $paso, $predeterminado])
             <div class="col-6 col-sm">
                 @php
-                    $ivaProducto = $campo === 'tasa' && ($compra ?? false) && !($importada ?? false)
-                        ? (\App\Services\FacturaVenta::IVA[$productoSeleccionado->iva_codigo ?? ''] ?? null) : null;
+                    $ivaDesdeFicha = $campo === 'tasa' && ($compra ?? false) && !($importada ?? false) && isset($productoSeleccionado);
+                    $ivaProducto = $ivaDesdeFicha ? (\App\Services\FacturaVenta::IVA[$productoSeleccionado->iva_codigo ?? ''] ?? null) : null;
+                    $ivaManual = $ivaDesdeFicha && $ivaProducto === null;
                 @endphp
                 <label class="form-label" for="com-{{ $indice }}-{{ $campo }}">{{ __($etiqueta) }}</label>
                 <input class="form-control" type="number" min="{{ $min }}" max="{{ $max }}" step="{{ $paso }}"
-                    id="com-{{ $indice }}-{{ $campo }}" name="lineas[{{ $indice }}][{{ $campo }}]" value="{{ $ivaProducto ?? $linea[$campo] ?? $predeterminado }}"
+                    id="com-{{ $indice }}-{{ $campo }}" name="lineas[{{ $indice }}][{{ $campo }}]" value="{{ $ivaProducto ?? $linea[$campo] ?? ($ivaManual ? '' : $predeterminado) }}"
                     @if ($compra ?? false) data-compra-campo="{{ $campo }}" @endif
                     @if ($retencion) data-retencion-campo="{{ $campo }}" @endif
-                    @required(in_array($campo, ['cantidad', 'precio', 'porcentaje_retencion'], true)) @readonly($campo === 'base_retencion' || ($importada ?? false) || $ivaProducto !== null)>
+                    @required($ivaManual || in_array($campo, ['cantidad', 'precio', 'porcentaje_retencion'], true)) @readonly($campo === 'base_retencion' || ($importada ?? false) || $ivaProducto !== null)>
             </div>
         @endforeach
         @if ($retencion)
