@@ -28,6 +28,8 @@ El inventario módulo por módulo y método por método está en [MIGRATION_PARI
 | `ImportarVademecum` | Comando identificado en `app/Console/Commands`. Falta comprobar su equivalente y la persistencia clínica PostgreSQL. |
 | Almacenamiento y servicios | Discos privados y públicos, S3 configurable, correo, SRI y Vicky identificados por configuración o referencias de código. Falta probar las integraciones con perfiles aislados. |
 
+El historial web de productos y personas distingue la espera en cola, la lectura del archivo, la revisión y el avance real por filas. Laravel y Rust comparten la actualización del historial y el aviso cuando una consulta de estado falla. Laravel muestra además el diagnóstico de la reserva de la cola por referencia en la columna **Siguiente paso**.
+
 ## Cambios de la entrega de selectores y contexto
 
 - Las 13 declaraciones HTML de `select` nativas tienen proveedor AJAX y se inicializan mediante Select2. Se agregaron los catálogos de opciones fijas y se preservaron los valores actuales y las elecciones guardadas.

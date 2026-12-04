@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Aitrol\Inventarios\Application\RepositorioInventario;
 use App\Jobs\ImportarProductos;
 use App\Services\EmpresaActiva;
+use App\Services\EstadoColaImportaciones;
 use App\Services\LectorExcel;
 use App\Services\PreparacionImportacionProductos;
 use Illuminate\Database\Query\Builder;
@@ -25,7 +26,11 @@ use Throwable;
 
 final class ProductoImportacionController extends Controller
 {
-    public function __construct(private readonly EmpresaActiva $empresa, private readonly PreparacionImportacionProductos $preparador) {}
+    public function __construct(
+        private readonly EmpresaActiva $empresa,
+        private readonly PreparacionImportacionProductos $preparador,
+        private readonly EstadoColaImportaciones $cola,
+    ) {}
 
     public function index(): View
     {
@@ -206,10 +211,12 @@ final class ProductoImportacionController extends Controller
 
     private function tareas(): array
     {
-        $consulta = $this->consulta()->latest();
+        $consulta = $this->consulta()->addSelect('confirmada_en')->latest();
+        $activas = (clone $consulta)->whereIn('estado', ['pendiente', 'preparando', 'procesando'])->get();
 
         return [
-            'activas' => (clone $consulta)->whereIn('estado', ['pendiente', 'preparando', 'procesando'])->get(),
+            'activas' => $activas,
+            'cola' => $this->cola->consultar($activas, ImportarProductos::class),
             'pendientes' => (clone $consulta)->where('estado', 'por_confirmar')->get(),
             'historial' => $consulta->whereIn('estado', ['completada', 'fallida'])->limit(20)->get(),
         ];

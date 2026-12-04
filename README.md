@@ -156,6 +156,10 @@ El plan base incluye la cuenta auxiliar de patrimonio `3.03 · Saldos iniciales 
 
 Si la pantalla indica que el archivo lleva tiempo en cola, revisa el trabajador `personas` y su registro. El Excel también reconoce `medida` y `precio_compra` como equivalentes de unidad y costo unitario inicial. En la revisión se indica cuántas filas tienen errores y cuáles serán omitidas si confirmas la carga.
 
+El historial de productos y personas se actualiza cada dos segundos mientras hay tareas activas y la pantalla está visible. **En cola** indica que aún no comienza el trabajo. **Leyendo el archivo** muestra actividad mientras se prepara el archivo. En productos, **Pendiente de revisión** muestra las filas detectadas y el enlace **Revisar y continuar**. **Importando** muestra el porcentaje y las filas procesadas. Si falla la actualización, el historial avisa y muestra el último estado recibido.
+
+En Laravel, **Siguiente paso** consulta la cola por referencia de importación. Distingue una tarea disponible, un reintento programado, una reserva sin avance o vencida y una referencia sin trabajo en la cola. La hora del último cambio ayuda a verificar si una tarea avanza. Si una importación confirmada sigue en cola, comprueba que el trabajador usa la conexión `personas` y la cola `importaciones-personas`.
+
 Para reconstruir una base local de pruebas, detén el trabajador y espera a que salga antes de ejecutar `migrate:fresh`. Este comando borra las tablas con sus datos y ejecuta las migraciones que crean `cache`, `cache_locks`, `jobs`, `job_batches`, `failed_jobs` y los historiales de importación. Cuando termine, vuelve a iniciar el trabajador.
 
 ```bash

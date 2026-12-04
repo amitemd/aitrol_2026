@@ -114,7 +114,7 @@ pub fn historial(clase: Clase, tareas: &[Tarea]) -> String {
         ""
     };
     let mut html = format!(
-        r#"<section class="card" {activo}><div class="card-header">
+        r#"<section class="card" data-importaciones-historial {activo}><div class="card-header">
         <h2 class="h5 mb-0">Historial de importaciones</h2></div>
         <div class="table-responsive"><table class="table align-middle mb-0"><thead><tr>
         <th scope="col">Archivo</th><th scope="col">Estado y avance</th><th scope="col">Tiempo restante</th>
@@ -124,6 +124,8 @@ pub fn historial(clase: Clase, tareas: &[Tarea]) -> String {
         html.push_str(r#"<tr><td colspan="4" class="p-4 text-center text-body-secondary">Todavía no hay importaciones.</td></tr>"#);
     }
     for t in tareas {
+        let mostrando_filas = t.total > 0
+            && matches!(t.estado.as_str(), "procesando" | "completada" | "fallida");
         let etiqueta = match t.estado.as_str() {
             "pendiente" => "En cola",
             "preparando" => "Leyendo el archivo",
@@ -138,8 +140,8 @@ pub fn historial(clase: Clase, tareas: &[Tarea]) -> String {
         if clase == Clase::Productos {
             write!(html, r#"<small class="d-block fw-normal text-body-secondary text-break">Referencia {}</small>"#, escapar(&t.id)).unwrap();
         }
-        write!(html, r#"</th><td class="importacion-avance"><div class="d-flex justify-content-between gap-2"><span>{etiqueta}</span>"#).unwrap();
-        if t.total > 0 {
+        write!(html, r#"</th><td class="importacion-avance"><div class="d-flex justify-content-between gap-2"><span class="fw-semibold">{etiqueta}</span>"#).unwrap();
+        if mostrando_filas {
             write!(
                 html,
                 r#"<span class="text-nowrap fw-semibold">{} %</span>"#,
@@ -157,21 +159,23 @@ pub fn historial(clase: Clase, tareas: &[Tarea]) -> String {
             "fallida" => "text-danger",
             _ => "",
         };
-        if t.total > 0 || activa(&t.estado) {
-            let valor = if t.total > 0 {
+        if mostrando_filas || matches!(t.estado.as_str(), "preparando" | "procesando") {
+            let valor = if mostrando_filas {
                 format!(r#"value="{}" max="{}""#, t.procesadas.min(t.total), t.total)
             } else {
                 String::new()
             };
             write!(html, r#"<progress class="importacion-barra w-100 d-block my-1 {color}" {valor} aria-label="{etiqueta}"></progress>"#).unwrap();
         }
-        if t.total > 0 {
+        if mostrando_filas {
             write!(
                 html,
                 r#"<small class="text-body-secondary">{} de {} filas procesadas</small>"#,
                 t.procesadas, t.total
             )
             .unwrap();
+        } else if t.estado == "por_confirmar" {
+            write!(html, r#"<small class="text-body-secondary">{} filas detectadas. Confirma para importar.</small>"#, t.total).unwrap();
         }
         if let Some(error) = &t.error {
             write!(
@@ -185,7 +189,7 @@ pub fn historial(clase: Clase, tareas: &[Tarea]) -> String {
         if clase == Clase::Productos && t.estado == "por_confirmar" && uuid_valido(&t.id) {
             write!(html, r#"<a class="btn btn-sm btn-outline-primary" href="{PRODUCTOS}/{}/revisar">Revisar y continuar</a>"#, t.id).unwrap();
         } else if t.estado == "procesando" && t.procesadas > 0 {
-            let estimado = t.segundos.unwrap_or(1).max(1) as u64
+            let estimado = t.segundos_etapa.unwrap_or(1).max(1) as u64
                 * t.total.saturating_sub(t.procesadas)
                 / t.procesadas;
             if estimado >= 60 {
@@ -195,8 +199,9 @@ pub fn historial(clase: Clase, tareas: &[Tarea]) -> String {
             }
         } else {
             html.push_str(match t.estado.as_str() {
+                "pendiente" if t.segundos_etapa.unwrap_or(0) >= 120 => r#"<span class="text-warning-emphasis">El archivo sigue en cola. Todavía no ha empezado a procesarse.</span>"#,
                 "pendiente" => "Esperando a que se procese",
-                "preparando" | "procesando" => "Calculando",
+                "procesando" => "Calculando con las primeras filas",
                 _ => "—",
             });
         }
@@ -356,5 +361,47 @@ fn elegida(html: &mut String, fila: Option<&(u64, String)>) {
             escapar(nombre)
         )
         .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distingue_espera_revision_y_avance_de_importacion() {
+        let mut tarea = Tarea {
+            id: "04e69edf-a6d9-4a8a-81dd-a606dc535bc6".into(),
+            archivo: "productos.xlsx".into(),
+            estado: "pendiente".into(),
+            total: 200,
+            procesadas: 0,
+            nuevas: 0,
+            existentes: 0,
+            omitidas: 0,
+            ingresos: 0,
+            error: None,
+            creada: None,
+            segundos_etapa: Some(120),
+        };
+        let html = historial(Clase::Productos, std::slice::from_ref(&tarea));
+        assert!(html.contains("El archivo sigue en cola"));
+        assert!(!html.contains("<progress"));
+
+        tarea.estado = "preparando".into();
+        let html = historial(Clase::Productos, std::slice::from_ref(&tarea));
+        assert!(html.contains("<progress") && !html.contains("max="));
+
+        tarea.estado = "por_confirmar".into();
+        let html = historial(Clase::Productos, std::slice::from_ref(&tarea));
+        assert!(html.contains("200 filas detectadas. Confirma para importar."));
+        assert!(html.contains("Revisar y continuar"));
+        assert!(!html.contains("<progress") && !html.contains("data-importaciones-activas"));
+
+        tarea.estado = "procesando".into();
+        tarea.procesadas = 50;
+        let html = historial(Clase::Productos, &[tarea]);
+        assert!(html.contains("25 %"));
+        assert!(html.contains(r#"value="50" max="200""#));
     }
 }

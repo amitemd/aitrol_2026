@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Jobs\ImportarPersonas;
+use App\Services\EstadoColaImportaciones;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -17,6 +18,8 @@ use Throwable;
 
 final class PersonaImportacionController extends Controller
 {
+    public function __construct(private readonly EstadoColaImportaciones $cola) {}
+
     public function index(): View
     {
         return view('configuracion::personas-importaciones', ['tareas' => $this->tareas()]);
@@ -86,12 +89,14 @@ final class PersonaImportacionController extends Controller
 
     private function tareas(): array
     {
-        $columnas = ['archivo', 'estado', 'total', 'procesadas', 'importadas', 'existentes', 'omitidas',
+        $columnas = ['id', 'archivo', 'estado', 'total', 'procesadas', 'importadas', 'existentes', 'omitidas',
             'procesadas_inicio', 'inicio_progreso', 'updated_at', 'created_at', 'error'];
         $consulta = DB::table('personas_importaciones')->select($columnas)->latest();
+        $activas = (clone $consulta)->whereIn('estado', ['pendiente', 'preparando', 'procesando'])->get();
 
         return [
-            'activas' => (clone $consulta)->whereIn('estado', ['pendiente', 'preparando', 'procesando'])->get(),
+            'activas' => $activas,
+            'cola' => $this->cola->consultar($activas, ImportarPersonas::class),
             'historial' => $consulta->whereIn('estado', ['completada', 'fallida'])->limit(20)->get(),
         ];
     }

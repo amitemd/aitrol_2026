@@ -20,7 +20,7 @@ pub struct Tarea {
     pub ingresos: u64,
     pub error: Option<String>,
     pub creada: Option<String>,
-    pub segundos: Option<i64>,
+    pub segundos_etapa: Option<i64>,
 }
 
 fn id_sql(db: &impl Consulta) -> &str {
@@ -30,9 +30,11 @@ fn id_sql(db: &impl Consulta) -> &str {
 pub fn historial(db: &mut Conexion, clase: Clase, ambito: u64) -> mysql::Result<Vec<Tarea>> {
     let id = id_sql(db);
     let fecha = db.sql("CAST(created_at AS CHAR)", "CAST(created_at AS TEXT)");
-    let segundos = db.sql(
-        "TIMESTAMPDIFF(SECOND, inicio_progreso, updated_at)",
-        "CAST(EXTRACT(EPOCH FROM (updated_at - inicio_progreso)) AS BIGINT)",
+    let segundos_etapa = db.sql(
+        "CASE WHEN estado = 'pendiente' THEN TIMESTAMPDIFF(SECOND, updated_at, UTC_TIMESTAMP())
+            ELSE TIMESTAMPDIFF(SECOND, inicio_progreso, updated_at) END",
+        "CAST(EXTRACT(EPOCH FROM CASE WHEN estado = 'pendiente' THEN (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - updated_at
+            ELSE updated_at - inicio_progreso END) AS BIGINT)",
     );
     let llave = clase.ambito();
     let tabla = clase.tabla();
@@ -43,7 +45,7 @@ pub fn historial(db: &mut Conexion, clase: Clase, ambito: u64) -> mysql::Result<
     };
     let filas = db.exec::<(String, String, String, u64, u64, u64, u64, u64, u64, Option<String>, Option<String>, Option<i64>), _>(
         format!("SELECT {id}, archivo, estado, COALESCE(total,0), COALESCE(procesadas,0), COALESCE(importadas,0),
-            COALESCE(existentes,0), COALESCE(omitidas,0), {ingresos}, error, {fecha}, {segundos}
+            COALESCE(existentes,0), COALESCE(omitidas,0), {ingresos}, error, {fecha}, {segundos_etapa}
             FROM {tabla} WHERE {llave} = ? ORDER BY CASE WHEN estado IN ('pendiente','preparando','procesando','por_confirmar') THEN 0 ELSE 1 END, created_at DESC LIMIT 30"),
         (ambito,),
     )?;
@@ -62,7 +64,7 @@ pub fn historial(db: &mut Conexion, clase: Clase, ambito: u64) -> mysql::Result<
                 ingresos,
                 error,
                 creada,
-                segundos,
+                segundos_etapa,
             )| Tarea {
                 id,
                 archivo,
@@ -75,7 +77,7 @@ pub fn historial(db: &mut Conexion, clase: Clase, ambito: u64) -> mysql::Result<
                 ingresos,
                 error,
                 creada,
-                segundos,
+                segundos_etapa,
             },
         )
         .collect())

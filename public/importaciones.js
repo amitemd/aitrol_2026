@@ -85,6 +85,11 @@
     if (!estado) {
         return;
     }
+    const aviso = document.createElement('p');
+    aviso.className = 'alert alert-warning mb-3';
+    aviso.setAttribute('role', 'status');
+    aviso.hidden = true;
+    estado.before(aviso);
     let ultimoEstado = estado.innerHTML.trim();
 
     async function actualizar() {
@@ -98,16 +103,25 @@
                     headers: { 'X-Requested-With': 'XMLHttpRequest' },
                     cache: 'no-store',
                     redirect: 'error',
+                    signal: AbortSignal.timeout(10000),
                 });
-                if (response.ok) {
-                    const contenido = (await response.text()).trim();
-                    if (contenido !== ultimoEstado) {
-                        estado.innerHTML = contenido;
-                        ultimoEstado = contenido;
-                    }
+                if (!response.ok) throw new Error();
+
+                const contenido = (await response.text()).trim();
+                if (contenido !== ultimoEstado) {
+                    const fragmento = document.createElement('template');
+                    fragmento.innerHTML = contenido;
+                    if (!fragmento.content.querySelector('[data-importaciones-historial]')) throw new Error();
+                    estado.replaceChildren(fragmento.content);
+                    ultimoEstado = contenido;
                 }
+                aviso.hidden = true;
+                aviso.textContent = '';
             } catch {
-                // El historial visible se conserva hasta la siguiente consulta.
+                if (aviso.hidden) {
+                    aviso.hidden = false;
+                    aviso.textContent = 'No se pudo actualizar el historial. Se muestra el último estado recibido. Volveremos a consultar automáticamente.';
+                }
             }
         }
 
