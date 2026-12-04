@@ -811,13 +811,6 @@ if (editorAntecedentes) {
 }
 
 const ficha = document.querySelector('[data-panel-activo]');
-const lateralClinico = ficha?.querySelector('.amb-indice-clinico');
-const seccionesClinicas = lateralClinico?.querySelector('.amb-ficha-secciones');
-const resumenClinico = lateralClinico?.querySelector('.amb-ficha-resumen');
-const fichaCompacta = ficha && window.matchMedia('(max-width: 820px)');
-if (fichaCompacta?.matches) {
-    seccionesClinicas.open = ficha.dataset.panelActivo === 'resumen';
-}
 let navegacionClinica;
 let consultaConteos;
 let conteosActualizados = false;
@@ -855,9 +848,9 @@ for (const destino of document.querySelectorAll('[data-ficha-fragmento]')) {
     cargarFicha(destino);
 }
 
-document.addEventListener('click', async (event) => {
+ficha?.addEventListener('click', async (event) => {
     const enlace = event.target.closest('a[data-panel-navegacion]');
-    if (!ficha || !enlace || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+    if (!enlace || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
         return;
     }
     event.preventDefault();
@@ -909,7 +902,6 @@ document.addEventListener('click', async (event) => {
             }
             tarjeta.href = destino;
             tarjeta.classList.toggle('amb-card-open', activa);
-            tarjeta.setAttribute('aria-expanded', String(activa));
             if (activa) {
                 tarjeta.setAttribute('aria-current', 'page');
                 tarjeta.setAttribute('aria-label', 'Cerrar ' + tarjeta.dataset.panelTitulo);
@@ -923,15 +915,16 @@ document.addEventListener('click', async (event) => {
         }
         prepararControlesClinicos(panel);
         window.history.replaceState(null, '', url);
-        if (fichaCompacta.matches) {
-            seccionesClinicas.open = false;
-            resumenClinico.open = false;
+        if (actual === 'resumen') {
+            document.getElementById('amb-titulo-ficha')?.focus({ preventScroll: true });
+            window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+            return;
         }
         const titulo = panel.querySelector('h2');
         titulo.tabIndex = -1;
         titulo.focus({ preventScroll: true });
         const limites = titulo.getBoundingClientRect();
-        const margen = fichaCompacta.matches ? lateralClinico.getBoundingClientRect().bottom : 10;
+        const margen = window.matchMedia('(max-width: 740px)').matches ? 62 : 10;
         if (limites.top < margen || limites.bottom > window.innerHeight) {
             panel.scrollIntoView({ block: 'start' });
         }

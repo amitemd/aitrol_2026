@@ -52,7 +52,7 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 - Rust admite PostgreSQL para agenda diaria y semanal, búsqueda, filtros, turnos, reprogramación, recepción ambulatoria, transiciones de atención, bitácora y recursos clínicos. Hospitalización abre el tablero, lista camas y consulta los censos de Hospitalización, UCI y UCIN.
 - De 54 entradas HTTP de Ambulatorio, Hospitalización y los catálogos ambulatorios, 13 tienen coincidencia estructural y 41 carecen de coincidencia automática. La prueba HTTP de Rust con PostgreSQL descartable verificó ambas entradas, camas y censo, agenda y turnos, bitácora, recursos, revisiones y separación de empresas. Pasaron 51 pruebas generales de Rust y la prueba del menú Laravel en SQLite.
 - La paridad clínica sigue parcial. En Ambulatorio faltan, entre otros flujos, el registro y autoguardado de historia clínica, recetas, antecedentes, adjuntos y catálogos clínicos. En Hospitalización faltan el ingreso de pacientes, los traslados y egresos, la gestión de camas y habitaciones, Emergencia, Cirugía y las solicitudes de servicios.
-- La ficha de Ambulatorio en Laravel conserva el resumen y las tarjetas desplegables al cambiar de sección. Los formularios de recetas se ajustan al ancho disponible incluso con nombres largos. La ficha nativa de Rust sigue limitada a datos del turno, transiciones y bitácora.
+- El formulario de Recetas en Ambulatorio se ajusta al ancho disponible incluso con nombres de medicamentos largos. Los formularios de recetas y su autoguardado siguen pendientes en Rust.
 
 ### Sucursales, acceso y documentos fiscales
 

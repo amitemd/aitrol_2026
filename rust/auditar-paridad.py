@@ -158,7 +158,7 @@ def matriz(rutas, nativas):
         "Las devoluciones y anulaciones de compras cotejadas conservan el vínculo con las recepciones y el asiento de origen. La anulación de la factura libera el saldo para un nuevo cotejo.",
         "El historial de importaciones de productos y personas distingue la cola, la lectura del archivo, la revisión y el avance por filas. Las vistas web comparten el aviso de actualización interrumpida.",
         "Los accesos nativos de Ambulatorio y Hospitalización admiten PostgreSQL. El inventario de rutas distingue los flujos clínicos disponibles de los que aún dependen de Laravel.",
-        "La ficha de Ambulatorio en Laravel mantiene el resumen y las secciones en un lateral desplegable. Los formularios de recetas y su autoguardado siguen pendientes en Rust.",
+        "El formulario de Recetas en Ambulatorio contiene los nombres largos de medicamentos. Los formularios de recetas y su autoguardado siguen pendientes en Rust.",
         "El Panel general muestra la evolución mensual en Área por defecto, incluye los doce meses cuando no hay movimientos y conserva el tipo de gráfico guardado.",
         "",
     ]

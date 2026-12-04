@@ -40,56 +40,51 @@
         </div>
     </section>
     <div class="amb-ficha-grid" data-panel-activo="{{ $panel }}" data-conteos-url="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'fragmento' => 'conteos']) }}">
-        <aside class="amb-indice-clinico" aria-label="Navegación y resumen de la ficha clínica">
-            <details class="amb-panel amb-ficha-lateral amb-ficha-resumen">
-                <summary class="amb-lateral-head">
-                    <span>@include('ambulatorio::icono', ['icono' => 'file-earmark-text']) Resumen clínico</span>
-                    <span class="amb-plus" aria-hidden="true"></span>
-                </summary>
-                <div class="amb-contexto-clinico amb-stack">
-                    <section class="amb-panel amb-patient-details">
-                        <div class="amb-panel-head">
-                            <h2>Datos principales del paciente</h2>
-                            @if($puedeEditarAntecedentes)
-                                <a class="amb-inline-action" data-panel-navegacion="antecedentes" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => 'antecedentes']) }}#panel-clinico">
-                                    @include('ambulatorio::icono', ['icono' => 'contact']) Editar datos clínicos
-                                </a>
+        <div class="amb-stack">
+            <div class="amb-contexto-clinico amb-stack">
+            <section class="amb-panel amb-patient-details">
+                <div class="amb-panel-head">
+                    <h2>Datos principales del paciente</h2>
+                    @if($puedeEditarAntecedentes)
+                        <a class="amb-inline-action" data-panel-navegacion="antecedentes" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => 'antecedentes']) }}#panel-clinico">
+                            @include('ambulatorio::icono', ['icono' => 'contact']) Editar datos clínicos
+                        </a>
+                    @endif
+                </div>
+                <div class="amb-patient-strip">
+                    <span><small>Atención</small><strong>{{ $tipos[$cita->tipo] }} · {{ \Illuminate\Support\Carbon::parse($cita->inicio)->format('d/m/Y H:i') }}</strong></span>
+                    <span><small>Profesional</small><strong>{{ $cita->profesional }}</strong></span>
+                    <span><small>Consultorio</small><strong>{{ $cita->consultorio ?: 'Sin asignar' }}</strong></span>
+                    <span><small>Seguro o convenio</small><strong>{{ $cita->seguro ?: 'Sin registrar' }}</strong>@if($cita->cortesia)<small>Cortesía</small>@endif</span>
+                </div>
+                <div data-ficha-alergias @unless($completa) data-ficha-fragmento="{{ $urlResumen }}" aria-busy="true" @endunless>
+                    @if($completa)
+                        @include('ambulatorio::ficha-alergias')
+                    @else
+                        @include('ambulatorio::ficha-cargando', ['mensaje' => 'Cargando información clínica…'])
+                    @endif
+                </div>
+                <details class="amb-filiacion">
+                    <summary><span>@include('ambulatorio::icono', ['icono' => 'contact']) Contacto y domicilio</span><span class="amb-plus" aria-hidden="true"></span></summary>
+                    <dl class="amb-filiacion-grid amb-filiacion-contacto">
+                        @foreach(['telefono' => 'Teléfono', 'celular' => 'Celular', 'email' => 'Correo electrónico'] as $campo => $etiqueta)
+                            <div @class(['amb-filiacion-correo' => $campo === 'email'])>
+                                <dt>{{ $etiqueta }}</dt>
+                                <dd>{{ filled($cita->{$campo}) && trim($cita->{$campo}) !== '.' ? $cita->{$campo} : 'Sin registrar' }}</dd>
+                            </div>
+                        @endforeach
+                    </dl>
+                    <dl class="amb-filiacion-grid amb-filiacion-domicilio">
+                        @foreach(['direccion' => 'Dirección', 'ciudad' => 'Ciudad', 'urbanizacion' => 'Urbanización', 'etapa' => 'Etapa', 'manzana' => 'Manzana', 'villa' => 'Villa', 'referencia' => 'Referencia'] as $campo => $etiqueta)
+                            @if($campo === 'direccion' || (filled($cita->{$campo}) && trim($cita->{$campo}) !== '.'))
+                                <div @class(['amb-filiacion-largo' => in_array($campo, ['direccion', 'referencia'], true)])>
+                                    <dt>{{ $etiqueta }}</dt>
+                                    <dd>{{ filled($cita->{$campo}) && trim($cita->{$campo}) !== '.' ? $cita->{$campo} : 'Sin registrar' }}</dd>
+                                </div>
                             @endif
-                        </div>
-                        <div class="amb-patient-strip">
-                            <span><small>Atención</small><strong>{{ $tipos[$cita->tipo] }} · {{ \Illuminate\Support\Carbon::parse($cita->inicio)->format('d/m/Y H:i') }}</strong></span>
-                            <span><small>Profesional</small><strong>{{ $cita->profesional }}</strong></span>
-                            <span><small>Consultorio</small><strong>{{ $cita->consultorio ?: 'Sin asignar' }}</strong></span>
-                            <span><small>Seguro o convenio</small><strong>{{ $cita->seguro ?: 'Sin registrar' }}</strong>@if($cita->cortesia)<small>Cortesía</small>@endif</span>
-                        </div>
-                        <div data-ficha-alergias @unless($completa) data-ficha-fragmento="{{ $urlResumen }}" aria-busy="true" @endunless>
-                            @if($completa)
-                                @include('ambulatorio::ficha-alergias')
-                            @else
-                                @include('ambulatorio::ficha-cargando', ['mensaje' => 'Cargando información clínica…'])
-                            @endif
-                        </div>
-                        <details class="amb-filiacion">
-                            <summary><span>@include('ambulatorio::icono', ['icono' => 'contact']) Contacto y domicilio</span><span class="amb-plus" aria-hidden="true"></span></summary>
-                            <dl class="amb-filiacion-grid amb-filiacion-contacto">
-                                @foreach(['telefono' => 'Teléfono', 'celular' => 'Celular', 'email' => 'Correo electrónico'] as $campo => $etiqueta)
-                                    <div @class(['amb-filiacion-correo' => $campo === 'email'])>
-                                        <dt>{{ $etiqueta }}</dt>
-                                        <dd>{{ filled($cita->{$campo}) && trim($cita->{$campo}) !== '.' ? $cita->{$campo} : 'Sin registrar' }}</dd>
-                                    </div>
-                                @endforeach
-                            </dl>
-                            <dl class="amb-filiacion-grid amb-filiacion-domicilio">
-                                @foreach(['direccion' => 'Dirección', 'ciudad' => 'Ciudad', 'urbanizacion' => 'Urbanización', 'etapa' => 'Etapa', 'manzana' => 'Manzana', 'villa' => 'Villa', 'referencia' => 'Referencia'] as $campo => $etiqueta)
-                                    @if($campo === 'direccion' || (filled($cita->{$campo}) && trim($cita->{$campo}) !== '.'))
-                                        <div @class(['amb-filiacion-largo' => in_array($campo, ['direccion', 'referencia'], true)])>
-                                            <dt>{{ $etiqueta }}</dt>
-                                            <dd>{{ filled($cita->{$campo}) && trim($cita->{$campo}) !== '.' ? $cita->{$campo} : 'Sin registrar' }}</dd>
-                                        </div>
-                                    @endif
-                                @endforeach
-                            </dl>
-                    </details>
+                        @endforeach
+                    </dl>
+                </details>
             </section>
             <div data-ficha-visita="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'fragmento' => 'visita']) }}">
                 @if($completa)
@@ -112,46 +107,40 @@
                 @if($completa)@include('ambulatorio::ficha-triaje')@endif
             </div>
             </div>
-            </details>
-            <details class="amb-panel amb-ficha-lateral amb-ficha-secciones" open>
-                <summary class="amb-lateral-head">
-                    <span>@include('ambulatorio::icono', ['icono' => 'grid']) Secciones clínicas</span>
-                    <span class="amb-plus" aria-hidden="true"></span>
-                </summary>
-                <nav aria-label="Secciones de la historia clínica" class="amb-card-grid">
-                    @foreach($tarjetas + ['proximos' => ['Próximos turnos', 'calendar', []]] as $id => [$titulo, $icono, $tiposTarjeta])
-                        <a @class(['amb-clinical-card', 'amb-card-open' => $id === $panel])
-                            data-panel-navegacion="{{ $id }}" data-panel-titulo="{{ $titulo }}"
-                            href="{{ $id === $panel ? route('ambulatorio.ficha', $cita->id) : route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => $id]).'#panel-clinico' }}"
-                            aria-controls="panel-clinico" aria-expanded="{{ $id === $panel ? 'true' : 'false' }}"
-                            @if($id === $panel) aria-current="page" aria-label="Cerrar {{ $titulo }}" @endif>
-                            <span class="amb-icon-tile">@include('ambulatorio::icono')</span>
-                            <span class="amb-clinical-label">
-                                <strong>{{ $titulo }}</strong>
-                                @if($id === 'cobertura')
-                                    <small>Documentos de esta atención</small>
-                                @elseif($tiposTarjeta === [])
-                                    <small>Ver agenda del paciente</small>
-                                @elseif($completa)
-                                    @php($cantidad = $conteos->only($tiposTarjeta)->sum())
-                                    <small data-ficha-conteo="{{ $id }}">{{ $cantidad }} {{ $cantidad === 1 ? 'registro' : 'registros' }}</small>
-                                @else
-                                    <small data-ficha-conteo="{{ $id }}">Cargando…</small>
-                                @endif
-                            </span>
-                            <span class="amb-plus amb-card-plus" aria-hidden="true"></span>
-                        </a>
-                    @endforeach
-                </nav>
-            </details>
-        </aside>
-        <div id="panel-clinico" @unless($completa) data-ficha-fragmento="{{ $urlPanel }}" aria-busy="true" @endunless>
-            @if($completa)
-                @include('ambulatorio::ficha-panel')
-            @else
-                @include('ambulatorio::ficha-cargando', ['mensaje' => 'Cargando sección clínica…'])
-            @endif
+            <div id="panel-clinico" @unless($completa) data-ficha-fragmento="{{ $urlPanel }}" aria-busy="true" @endunless>
+                @if($completa)
+                    @include('ambulatorio::ficha-panel')
+                @else
+                    @include('ambulatorio::ficha-cargando', ['mensaje' => 'Cargando sección clínica…'])
+                @endif
+            </div>
         </div>
+        <aside class="amb-stack amb-indice-clinico">
+            <section aria-label="Secciones de la historia clínica" class="amb-card-grid">
+                @foreach($tarjetas + ['proximos' => ['Próximos turnos', 'calendar', []]] as $id => [$titulo, $icono, $tiposTarjeta])
+                    <a @class(['amb-clinical-card', 'amb-card-open' => $id === $panel])
+                        data-panel-navegacion="{{ $id }}" data-panel-titulo="{{ $titulo }}"
+                        href="{{ $id === $panel ? route('ambulatorio.ficha', $cita->id) : route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => $id]).'#panel-clinico' }}"
+                        @if($id === $panel) aria-current="page" aria-label="Cerrar {{ $titulo }}" @endif>
+                        <span class="amb-clinical-head">
+                            <span class="amb-icon-tile">@include('ambulatorio::icono')</span>
+                            <strong>{{ $titulo }}</strong>
+                        </span>
+                        @if($id === 'cobertura')
+                            <small>Documentos de esta atención</small>
+                        @elseif($tiposTarjeta === [])
+                            <small>Ver agenda del paciente</small>
+                        @elseif($completa)
+                            @php($cantidad = $conteos->only($tiposTarjeta)->sum())
+                            <small data-ficha-conteo="{{ $id }}">{{ $cantidad }} {{ $cantidad === 1 ? 'registro' : 'registros' }}</small>
+                        @else
+                            <small data-ficha-conteo="{{ $id }}">Cargando…</small>
+                        @endif
+                        <span class="amb-plus amb-card-plus" aria-hidden="true"></span>
+                    </a>
+                @endforeach
+            </section>
+        </aside>
     </div>
     <dialog class="amb-antecedente-modal" data-antecedente-modal aria-labelledby="amb-antecedente-titulo"></dialog>
     <template data-antecedente-cargando>
