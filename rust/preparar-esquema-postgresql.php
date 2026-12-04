@@ -20,10 +20,12 @@ try {
     $fresh = in_array('--fresh', $argumentos, true);
     $estado = in_array('--estado', $argumentos, true);
     $opcionesAdmin = array_values(array_filter($argumentos, fn (string $argumento): bool => str_starts_with($argumento, '--superadmin=')));
-    $archivos = array_values(array_diff($argumentos, ['--aplicar', '--fresh', '--estado', ...$opcionesAdmin]));
-    if (count($archivos) !== 1 || count($opcionesAdmin) > 1 || ($fresh && ! $aplicar)
+    $opcionesBorrado = array_values(array_filter($argumentos, fn (string $argumento): bool => str_starts_with($argumento, '--confirmar-borrado=')));
+    $archivos = array_values(array_diff($argumentos, ['--aplicar', '--fresh', '--estado', ...$opcionesAdmin, ...$opcionesBorrado]));
+    if (count($archivos) !== 1 || count($opcionesAdmin) > 1 || count($opcionesBorrado) > 1
+        || ($opcionesBorrado !== [] && ! $fresh) || ($fresh && ! $aplicar)
         || ($estado && $aplicar) || ($opcionesAdmin !== [] && ! $aplicar)) {
-        throw new RuntimeException('Uso: php rust/preparar-esquema-postgresql.php <perfil> [--estado | --aplicar [--fresh] [--superadmin=correo]]');
+        throw new RuntimeException('Uso: php rust/preparar-esquema-postgresql.php <perfil> [--estado | --aplicar [--fresh [--confirmar-borrado=base]] [--superadmin=correo]]');
     }
     $correo = isset($opcionesAdmin[0]) ? strtolower(trim(substr($opcionesAdmin[0], strlen('--superadmin=')))) : null;
     if ($correo !== null && (strlen($correo) > 255 || ! filter_var($correo, FILTER_VALIDATE_EMAIL))) {
@@ -53,8 +55,10 @@ try {
         || $usuario === '' || ! in_array($ssl, ['disable', 'prefer', 'require', 'verify-ca', 'verify-full'], true)) {
         throw new RuntimeException('La preparación requiere un perfil PostgreSQL local para la base aitrol o aitrol_pruebas.');
     }
-    if ($fresh && $base !== 'aitrol_pruebas') {
-        throw new RuntimeException('El borrado completo solo está habilitado para aitrol_pruebas.');
+    $confirmacionBorrado = $opcionesBorrado[0] ?? null;
+    if ($fresh && ($base !== 'aitrol_pruebas' || $confirmacionBorrado !== null)
+        && $confirmacionBorrado !== "--confirmar-borrado={$base}") {
+        throw new RuntimeException("El borrado completo requiere --confirmar-borrado={$base}, tal como figura en el perfil.");
     }
     $clave = $perfil['DB_PASSWORD'] ?? '';
     $db = new PDO("pgsql:host={$host};port={$puerto};dbname={$base};sslmode={$ssl};connect_timeout=3", $usuario, $clave);
