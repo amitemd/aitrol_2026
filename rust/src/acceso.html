@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="{idioma}">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{titulo} · Aitrol</title>
+    <link rel="icon" href="/favicon.ico" sizes="any">
+    <link rel="stylesheet" href="/adminlte/css/adminlte.min.css">
+    <link rel="stylesheet" href="/aitrol-brand.css">
+    <link rel="stylesheet" href="/auth.css">
+</head>
+<body class="aitrol-access" data-bs-theme="dark">
+    <main class="access-shell">
+        <aside class="access-brand" data-bs-theme="dark" aria-label="Aitrol ERP administrativo">
+            <div class="access-logo">
+                <span class="aitrol-mark" aria-hidden="true">
+                    <img src="/aitrol-icon.png" width="96" height="96" alt="">
+                    <canvas data-aitrol-mark width="144" height="144" hidden></canvas>
+                </span>
+                <div>
+                    <strong class="aitrol-wordmark">Aitrol</strong>
+                    <span class="access-product">{producto}</span>
+                </div>
+            </div>
+            <div class="access-brand-copy">
+                <p class="access-brand-title">Tus empresas, bajo control.</p>
+                <p>Centraliza la administración de una o varias empresas.</p>
+            </div>
+            <canvas class="access-network" aria-hidden="true"></canvas>
+            <section class="access-showcase" aria-label="Áreas de gestión" data-auth-showcase>
+                <div class="access-showcase-frame" id="access-showcase-photos">{diapositivas}</div>
+                <div class="access-showcase-controls" data-showcase-controls hidden>
+                    <span class="access-showcase-label" data-showcase-label>Empresas</span>
+                    <div class="access-showcase-dots" role="group" aria-label="Elegir imagen">{selectores}</div>
+                    <button type="button" class="access-showcase-playback" data-showcase-playback>Pausar</button>
+                </div>
+            </section>
+        </aside>
+        <section class="access-main" aria-labelledby="access-title">
+            <div class="login-box">
+                <form class="d-flex justify-content-end gap-2 mb-3" method="POST" action="/idioma">
+                    <select class="form-select form-select-sm w-auto" name="idioma" aria-label="{etiqueta_idioma}">{idiomas}</select>
+                    <button type="submit" class="btn btn-sm btn-outline-secondary">{aplicar}</button>
+                </form>
+                {contenido}
+            </div>
+        </section>
+    </main>
+    <script src="/auth-showcase.js" defer></script>
+    <script src="/aitrol-brand.js" defer></script>
+    {script}
+</body>
+</html>

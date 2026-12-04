@@ -1,0 +1,242 @@
+{
+    "permisos": [
+        "hospitalizacion.index",
+        "hospitalizacion.recepcion",
+        "hospitalizacion.camas",
+        "hospitalizacion.ficha",
+        "hospitalizacion.servicios.emergencia",
+        "hospitalizacion.servicios.cirugia",
+        "hospitalizacion.servicios.laboratorio",
+        "hospitalizacion.servicios.farmacia",
+        "hospitalizacion.servicios.imagenes",
+        "hospitalizacion.servicios.ucin",
+        "hospitalizacion.servicios.uci",
+        "hospitalizacion.servicios.hospitalizacion",
+        "hospitalizacion.servicios.ordenes",
+        "hospitalizacion.servicios.interconsultas",
+        "hospitalizacion.servicios.banco-sangre",
+        "hospitalizacion.servicios.oncologia",
+        "hospitalizacion.servicios.enfermeria",
+        "hospitalizacion.servicios.nutricion",
+        "hospitalizacion.servicios.alta",
+        "hospitalizacion.servicios.odontologia",
+        "configuracion.catalogos-ambulatorio.index",
+        "ambulatorio.index",
+        "ambulatorio.ficha",
+        "rrhh",
+        "rrhh.panel.index",
+        "rrhh.empleados.index",
+        "rrhh.contratos.index",
+        "rrhh.organizacion.index",
+        "rrhh.asistencia.index",
+        "rrhh.permisos.index",
+        "rrhh.saldos-vacaciones.index",
+        "rrhh.conceptos.index",
+        "rrhh.novedades.index",
+        "rrhh.prestamos.index",
+        "rrhh.decimos.index",
+        "rrhh.nomina.index",
+        "rrhh.roles.index",
+        "rrhh.reclutamiento.index",
+        "rrhh.incorporacion.index",
+        "rrhh.desempeno.index",
+        "rrhh.capacitacion.index",
+        "rrhh.reportes.index",
+        "auditoria.logs.index",
+        "tributario",
+        "tributario.formulario-103.index",
+        "tributario.formulario-104.index",
+        "tributario.formulario-107.index",
+        "tributario.ats.index",
+        "tributario.declaraciones.index",
+        "tributario.documentos.index",
+        "tributario.procesos.index",
+        "contabilidad",
+        "contabilidad.reportes",
+        "contabilidad.asientos.index",
+        "contabilidad.cuentas.index",
+        "contabilidad.periodos.index",
+        "contabilidad.integraciones.index",
+        "contabilidad.centros-costos.index",
+        "contabilidad.reportes.libro-diario",
+        "contabilidad.reportes.mayorizacion",
+        "contabilidad.reportes.balance-comprobacion",
+        "contabilidad.reportes.estado-resultados",
+        "contabilidad.reportes.balance-financiero",
+        "contabilidad.reportes.flujo-caja",
+        "contabilidad.reportes.cambios-patrimonio",
+        "contabilidad.reportes.resultados-centros-costos",
+        "contabilidad.reportes.movimientos-centros-costos",
+        "caja-bancos",
+        "caja-bancos.cuentas.index",
+        "caja-bancos.movimientos.index",
+        "caja-bancos.transferencias.index",
+        "caja-bancos.depositos.index",
+        "caja-bancos.notas-debito.index",
+        "caja-bancos.notas-credito.index",
+        "caja-bancos.cierres.index",
+        "caja-bancos.extractos.index",
+        "caja-bancos.conciliacion.index",
+        "caja-bancos.reportes.index",
+        "ventas",
+        "ventas.documentos.index",
+        "ventas.cotizaciones.index",
+        "ventas.notas-credito.index",
+        "ventas.notas-debito.index",
+        "ventas.retenciones.index",
+        "ventas.anulaciones.index",
+        "ventas.reportes.index",
+        "compras",
+        "compras.documentos.index",
+        "compras.ordenes-compra.index",
+        "compras.notas-credito.index",
+        "compras.notas-debito.index",
+        "compras.retenciones.index",
+        "compras.anulaciones.index",
+        "compras.reportes.index",
+        "compras.aprobaciones.index",
+        "activos-fijos",
+        "activos-fijos.activos.index",
+        "activos-fijos.grupos.index",
+        "activos-fijos.tipos.index",
+        "activos-fijos.subtipos.index",
+        "activos-fijos.ubicaciones.index",
+        "activos-fijos.adquisiciones.index",
+        "activos-fijos.movimientos.index",
+        "activos-fijos.depreciaciones.index",
+        "activos-fijos.ordenes.index",
+        "activos-fijos.reportes.index",
+        "clientes",
+        "clientes.lista",
+        "pacientes.reportes",
+        "clientes.documentos",
+        "clientes.documentos.facturas",
+        "clientes.documentos.notas-de-venta",
+        "clientes.documentos.retenciones",
+        "clientes.documentos.notas-de-credito",
+        "clientes.documentos.notas-de-debito",
+        "clientes.documentos.comprobantes-de-pago",
+        "clientes.reportes.cuentas-por-cobrar",
+        "clientes.reportes.saldos-de-cartera",
+        "clientes.reportes.cartera-vencida",
+        "clientes.reportes.edad-de-cartera",
+        "clientes.reportes",
+        "proveedores",
+        "proveedores.lista",
+        "proveedores.documentos",
+        "proveedores.reportes",
+        "proveedores.documentos.facturas",
+        "proveedores.documentos.liquidaciones-de-compra",
+        "proveedores.documentos.retenciones",
+        "proveedores.documentos.notas-de-credito",
+        "proveedores.documentos.notas-de-debito",
+        "proveedores.documentos.comprobantes-de-pago",
+        "proveedores.reportes.cuentas-por-pagar",
+        "proveedores.reportes.saldos-por-proveedor",
+        "proveedores.reportes.pagos-vencidos",
+        "proveedores.reportes.antiguedad-de-saldos",
+        "inventarios",
+        "inventarios.productos.index",
+        "inventarios.bodegas.index",
+        "inventarios.existencias.index",
+        "inventarios.movimientos.index",
+        "inventarios.ajustes.index",
+        "inventarios.kardex.index",
+        "inventarios.reportes.index",
+        "inventarios.categorias.index",
+        "inventarios.plantillas-contables.index",
+        "inventarios.marcas.index",
+        "inventarios.unidades.index",
+        "empresas"
+    ],
+    "reglas": {
+        "clientes": [
+            "1.01.02.01",
+            "activo"
+        ],
+        "proveedores": [
+            "2.01.01.01",
+            "pasivo"
+        ],
+        "recepciones_por_facturar": [
+            "2.01.01.06",
+            "pasivo"
+        ],
+        "diferencias_precio_compras": [
+            "5.01.05",
+            "gasto"
+        ],
+        "ventas": [
+            "4.01.01",
+            "ingreso"
+        ],
+        "compras": [
+            "5.01.03",
+            "gasto"
+        ],
+        "impuesto_ventas": [
+            "2.01.03.01",
+            "pasivo"
+        ],
+        "impuesto_compras": [
+            "1.01.04.01",
+            "activo"
+        ],
+        "propinas_por_pagar": [
+            "2.01.01.05",
+            "pasivo"
+        ],
+        "retencion_ventas": [
+            "1.01.04.05",
+            "activo"
+        ],
+        "retencion_compras": [
+            "2.01.03.06",
+            "pasivo"
+        ],
+        "inventario": [
+            "1.01.03.01",
+            "activo"
+        ],
+        "costo_ventas": [
+            "5.01.01",
+            "gasto"
+        ],
+        "ajustes_inventario": [
+            "5.01.04",
+            "gasto"
+        ],
+        "puente_tesoreria": [
+            "1.01.06",
+            null
+        ],
+        "comisiones": [
+            "5.04.02",
+            "gasto"
+        ],
+        "abonos": [
+            "4.02.03",
+            "ingreso"
+        ],
+        "activo_fijo": [
+            "1.02.01.08",
+            "activo"
+        ],
+        "pasivo_activo": [
+            "2.01.01.07",
+            "pasivo"
+        ],
+        "depreciacion": [
+            "5.02.10",
+            "gasto"
+        ],
+        "depreciacion_acumulada": [
+            "1.02.02.06",
+            "activo"
+        ],
+        "baja_activo": [
+            "5.05.01",
+            "gasto"
+        ]
+    }
+}

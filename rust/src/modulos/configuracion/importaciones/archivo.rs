@@ -1,0 +1,513 @@
+use std::collections::HashMap;
+
+use miniz_oxide::inflate::decompress_to_vec_with_limit;
+
+pub type Fila = HashMap<String, String>;
+const FILAS: usize = 20_000;
+const XML_BYTES: usize = 48 * 1024 * 1024;
+const INVALIDO: &str = "El archivo Excel está dañado o usa un formato no compatible.";
+
+pub fn leer(bytes: &[u8], excel: bool, personas: bool) -> Result<Vec<Fila>, &'static str> {
+    if !excel {
+        return encabezados(csv(bytes)?, personas)
+            .ok_or("Se requieren las columnas Código, Nombre y Unidad.");
+    }
+    let zip = Libro::abrir(bytes)?;
+    let compartidos = zip
+        .entradas
+        .iter()
+        .find(|(nombre, _)| *nombre == "xl/sharedStrings.xml")
+        .map(|(_, entrada)| zip.xml(*entrada).and_then(|xml| cadenas(&xml)))
+        .transpose()?
+        .unwrap_or_default();
+    let mut presupuesto = XML_BYTES;
+    for &(nombre, entrada) in &zip.entradas {
+        if nombre.starts_with("xl/worksheets/")
+            && nombre.ends_with(".xml")
+            && !nombre["xl/worksheets/".len()..].contains('/')
+        {
+            presupuesto = presupuesto
+                .checked_sub(entrada.descomprimido)
+                .ok_or("El libro Excel supera el límite de procesamiento.")?;
+            if let Some(filas) = encabezados(hoja(&zip.xml(entrada)?, &compartidos)?, personas) {
+                return Ok(filas);
+            }
+        }
+    }
+    Err(if personas {
+        "Se requieren las columnas Identificación y Nombres."
+    } else {
+        "Se requieren las columnas Código, Nombre y Unidad."
+    })
+}
+
+fn encabezados(filas: Vec<Vec<String>>, personas: bool) -> Option<Vec<Fila>> {
+    let (indice, columnas) = filas.iter().take(30).enumerate().find_map(|(i, fila)| {
+        let crudas: Vec<_> = fila.iter().map(|s| normalizar(s)).collect();
+        let formato_legacy = [
+            "id",
+            "nombre1",
+            "nombre2",
+            "apellido1",
+            "apellido2",
+            "telefono1",
+            "telefono2",
+            "telefono3",
+        ]
+        .iter()
+        .all(|clave| crudas.iter().any(|s| s == clave));
+        let columnas: Vec<_> = crudas
+            .into_iter()
+            .map(|nombre| match nombre.as_str() {
+                "codigo_de_barras" | "codigo_barra" => "codigo_barras".into(),
+                "unidad_de_medida" | "medida" => "unidad".into(),
+                "tipo_de_producto" | "producto" => "tipo_producto".into(),
+                "precio_de_venta" => "precio_venta".into(),
+                "existencia_inicial" | "cantidad" => "cantidad_inicial".into(),
+                "costo_unitario" | "costo_inicial" | "precio_compra" => {
+                    "costo_unitario_inicial".into()
+                }
+                "fecha_de_vencimiento" | "fecha_expiracion" | "vencimiento" => {
+                    "fecha_vencimiento".into()
+                }
+                "cedula"
+                | "ruc"
+                | "pasaporte"
+                | "cedula_ruc"
+                | "cedula_o_ruc"
+                | "numero_documento"
+                | "numero_de_documento"
+                | "numero_identificacion"
+                | "numero_de_identificacion"
+                | "documento"
+                | "ci"
+                | "dni"
+                | "cedula_paciente" => "identificacion".into(),
+                "id" if personas && formato_legacy => "identificacion".into(),
+                "nombres"
+                | "nombre_completo"
+                | "nombres_completos"
+                | "nombres_y_apellidos"
+                | "nombres_persona"
+                | "nombre_paciente"
+                | "paciente" => "nombre".into(),
+                "apellidos" | "apellidos_persona" | "apellidos_paciente" => "apellido".into(),
+                "tipo_identificacion"
+                | "tipo_documento"
+                | "tipo_de_identificacion"
+                | "id_tipo_identificacion" => "tipo".into(),
+                "nombre1" | "nombre_1" => "primer_nombre".into(),
+                "nombre2" | "nombre_2" => "segundo_nombre".into(),
+                "apellido1" | "apellido_1" => "primer_apellido".into(),
+                "apellido2" | "apellido_2" => "segundo_apellido".into(),
+                "telefono1" | "telefono_fijo" => "telefono".into(),
+                "telefono2" | "telefono_movil" | "movil" => "celular".into(),
+                "correo" | "correo_electronico" | "e_mail" => "email".into(),
+                "domicilio" => "direccion".into(),
+                "fecha_de_nacimiento" | "fechanacimiento" | "f_nacimiento" => {
+                    "fecha_nacimiento".into()
+                }
+                _ => nombre,
+            })
+            .collect();
+        let tiene = |clave| columnas.iter().any(|s| s == clave);
+        let valida = if personas {
+            tiene("identificacion") && (tiene("nombre") || tiene("primer_nombre"))
+        } else {
+            tiene("codigo") && tiene("nombre") && tiene("unidad")
+        };
+        valida.then_some((i, columnas))
+    })?;
+    Some(
+        filas
+            .into_iter()
+            .skip(indice + 1)
+            .filter(|fila| fila.iter().any(|valor| !valor.trim().is_empty()))
+            .map(|fila| {
+                columnas
+                    .iter()
+                    .zip(fila)
+                    .filter(|(nombre, valor)| !nombre.is_empty() && !valor.trim().is_empty())
+                    .map(|(nombre, valor)| (nombre.clone(), valor.trim().to_owned()))
+                    .collect()
+            })
+            .collect(),
+    )
+}
+
+pub fn normalizar(valor: &str) -> String {
+    let ascii: String = valor
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'ä' => 'a',
+            'é' | 'è' | 'ë' => 'e',
+            'í' | 'ì' | 'ï' => 'i',
+            'ó' | 'ò' | 'ö' => 'o',
+            'ú' | 'ù' | 'ü' => 'u',
+            'ñ' => 'n',
+            _ => c,
+        })
+        .collect();
+    ascii
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("_")
+}
+
+fn csv(bytes: &[u8]) -> Result<Vec<Vec<String>>, &'static str> {
+    let texto = std::str::from_utf8(bytes)
+        .map_err(|_| "El CSV debe estar en UTF-8.")?
+        .trim_start_matches('\u{feff}');
+    let mut filas = Vec::new();
+    let mut fila = Vec::new();
+    let mut valor = String::new();
+    let mut citado = false;
+    let mut cerrado = false;
+    let mut caracteres = texto.chars().peekable();
+    while let Some(c) = caracteres.next() {
+        if citado {
+            if c == '"' {
+                if caracteres.next_if_eq(&'"').is_some() {
+                    valor.push('"');
+                } else {
+                    citado = false;
+                    cerrado = true;
+                }
+            } else {
+                valor.push(c);
+            }
+        } else {
+            match c {
+                '"' if valor.is_empty() && !cerrado => citado = true,
+                ';' | '\r' | '\n' => {
+                    fila.push(std::mem::take(&mut valor));
+                    cerrado = false;
+                    if c != ';' {
+                        if c == '\r' {
+                            caracteres.next_if_eq(&'\n');
+                        }
+                        filas.push(std::mem::take(&mut fila));
+                    }
+                }
+                '"' => return Err("Hay comillas inválidas en el CSV."),
+                _ if cerrado => return Err("Hay datos después de cerrar un campo entre comillas."),
+                _ => valor.push(c),
+            }
+        }
+        if fila.len() > 256 || filas.len() > FILAS + 30 {
+            return Err("El archivo supera el límite de filas o columnas.");
+        }
+    }
+    if citado {
+        return Err("Falta cerrar un campo entre comillas.");
+    }
+    if !fila.is_empty() || !valor.is_empty() {
+        fila.push(valor);
+        filas.push(fila);
+    }
+    Ok(filas)
+}
+
+#[derive(Clone, Copy)]
+struct Entrada {
+    inicio: usize,
+    comprimido: usize,
+    descomprimido: usize,
+    metodo: u16,
+}
+
+struct Libro<'a> {
+    datos: &'a [u8],
+    entradas: Vec<(&'a str, Entrada)>,
+}
+
+fn u16_en(b: &[u8], i: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?))
+}
+fn u32_en(b: &[u8], i: usize) -> Option<usize> {
+    Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?) as usize)
+}
+
+impl<'a> Libro<'a> {
+    fn abrir(datos: &'a [u8]) -> Result<Self, &'static str> {
+        let abrir = || -> Option<Self> {
+            let ultimo = datos.len().checked_sub(22)?;
+            let fin = (datos.len().saturating_sub(65_557)..=ultimo)
+                .rev()
+                .find(|&i| {
+                    datos.get(i..i + 4) == Some(b"PK\x05\x06")
+                        && u16_en(datos, i + 20)
+                            .is_some_and(|l| i + 22 + usize::from(l) == datos.len())
+                })?;
+            if u32_en(datos, fin + 4)? != 0 {
+                return None;
+            }
+            let cantidad = u16_en(datos, fin + 10)?;
+            if cantidad > 512 || cantidad != u16_en(datos, fin + 8)? {
+                return None;
+            }
+            let mut pos = u32_en(datos, fin + 16)?;
+            if pos.checked_add(u32_en(datos, fin + 12)?)? != fin {
+                return None;
+            }
+            let mut entradas = Vec::new();
+            for _ in 0..cantidad {
+                if datos.get(pos..pos + 4)? != b"PK\x01\x02" || u16_en(datos, pos + 8)? & 1 != 0 {
+                    return None;
+                }
+                let largo = usize::from(u16_en(datos, pos + 28)?);
+                let nombre = std::str::from_utf8(datos.get(pos + 46..pos + 46 + largo)?).ok()?;
+                let entrada = Entrada {
+                    inicio: u32_en(datos, pos + 42)?,
+                    comprimido: u32_en(datos, pos + 20)?,
+                    descomprimido: u32_en(datos, pos + 24)?,
+                    metodo: u16_en(datos, pos + 10)?,
+                };
+                entradas.push((nombre, entrada));
+                pos += 46
+                    + largo
+                    + usize::from(u16_en(datos, pos + 30)?)
+                    + usize::from(u16_en(datos, pos + 32)?);
+                if pos > fin {
+                    return None;
+                }
+            }
+            if !entradas
+                .iter()
+                .any(|(nombre, _)| *nombre == "xl/workbook.xml")
+            {
+                return None;
+            }
+            Some(Self { datos, entradas })
+        };
+        abrir().ok_or(INVALIDO)
+    }
+
+    fn xml(&self, e: Entrada) -> Result<String, &'static str> {
+        if e.descomprimido > XML_BYTES
+            || self.datos.get(e.inicio..e.inicio + 4) != Some(b"PK\x03\x04")
+        {
+            return Err(INVALIDO);
+        }
+        let inicio = e.inicio
+            + 30
+            + usize::from(u16_en(self.datos, e.inicio + 26).ok_or(INVALIDO)?)
+            + usize::from(u16_en(self.datos, e.inicio + 28).ok_or(INVALIDO)?);
+        let bytes = self
+            .datos
+            .get(inicio..inicio + e.comprimido)
+            .ok_or(INVALIDO)?;
+        let xml = match e.metodo {
+            0 => bytes.to_vec(),
+            8 => decompress_to_vec_with_limit(bytes, e.descomprimido).map_err(|_| INVALIDO)?,
+            _ => return Err(INVALIDO),
+        };
+        if xml.len() != e.descomprimido {
+            return Err(INVALIDO);
+        }
+        String::from_utf8(xml).map_err(|_| INVALIDO)
+    }
+}
+
+enum Nodo<'a> {
+    Inicio(&'a str, &'a str),
+    Fin(&'a str),
+    Texto(&'a str),
+}
+
+fn xml(
+    mut resto: &str,
+    mut ver: impl FnMut(Nodo<'_>) -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    while !resto.is_empty() {
+        let Some((texto, etiqueta)) = resto.split_once('<') else {
+            break;
+        };
+        if !texto.is_empty() {
+            ver(Nodo::Texto(texto))?;
+        }
+        if let Some(comentario) = etiqueta.strip_prefix("!--") {
+            resto = comentario.split_once("-->").ok_or(INVALIDO)?.1;
+            continue;
+        }
+        let (etiqueta, siguiente) = etiqueta.split_once('>').ok_or(INVALIDO)?;
+        resto = siguiente;
+        if etiqueta.starts_with('?') {
+            continue;
+        }
+        if etiqueta.starts_with('!') {
+            return Err(INVALIDO);
+        }
+        if let Some(fin) = etiqueta.strip_prefix('/') {
+            ver(Nodo::Fin(fin.trim().rsplit(':').next().ok_or(INVALIDO)?))?;
+        } else {
+            let vacio = etiqueta.ends_with('/');
+            let etiqueta = etiqueta.trim_end_matches('/').trim();
+            let corte = etiqueta.find(char::is_whitespace).unwrap_or(etiqueta.len());
+            let nombre = etiqueta[..corte].rsplit(':').next().ok_or(INVALIDO)?;
+            ver(Nodo::Inicio(nombre, &etiqueta[corte..]))?;
+            if vacio {
+                ver(Nodo::Fin(nombre))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn atributo<'a>(mut texto: &'a str, clave: &str) -> Option<&'a str> {
+    while !texto.trim().is_empty() {
+        let (nombre, valor) = texto.trim_start().split_once('=')?;
+        let valor = valor.trim_start();
+        let comilla = valor.chars().next()?;
+        if !matches!(comilla, '\'' | '"') {
+            return None;
+        }
+        let (valor, resto) = valor[1..].split_once(comilla)?;
+        if nombre.trim() == clave {
+            return Some(valor);
+        }
+        texto = resto;
+    }
+    None
+}
+
+fn entidades(texto: &str, salida: &mut String) -> Result<(), &'static str> {
+    let mut resto = texto;
+    while let Some((antes, entidad)) = resto.split_once('&') {
+        salida.push_str(antes);
+        let (entidad, despues) = entidad.split_once(';').ok_or(INVALIDO)?;
+        let valor = match entidad {
+            "amp" => '&',
+            "lt" => '<',
+            "gt" => '>',
+            "quot" => '"',
+            "apos" => '\'',
+            _ => {
+                let numero = if let Some(hex) = entidad.strip_prefix("#x") {
+                    u32::from_str_radix(hex, 16)
+                } else {
+                    entidad.strip_prefix('#').ok_or(INVALIDO)?.parse()
+                };
+                char::from_u32(numero.map_err(|_| INVALIDO)?)
+                    .filter(|c| *c != '\0')
+                    .ok_or(INVALIDO)?
+            }
+        };
+        salida.push(valor);
+        resto = despues;
+    }
+    salida.push_str(resto);
+    Ok(())
+}
+
+fn cadenas(datos: &str) -> Result<Vec<String>, &'static str> {
+    let mut cadenas = Vec::new();
+    let mut proxima = String::new();
+    let mut leer = false;
+    let mut fonetica = false;
+    xml(datos, |nodo| {
+        match nodo {
+            Nodo::Inicio("rPh", _) => fonetica = true,
+            Nodo::Fin("rPh") => fonetica = false,
+            Nodo::Inicio("t", _) if !fonetica => leer = true,
+            Nodo::Fin("t") => leer = false,
+            Nodo::Texto(s) if leer => entidades(s, &mut proxima)?,
+            Nodo::Fin("si") => cadenas.push(std::mem::take(&mut proxima)),
+            _ => {}
+        }
+        if cadenas.len() > 300_000 {
+            return Err("El libro contiene demasiadas cadenas.");
+        }
+        Ok(())
+    })?;
+    Ok(cadenas)
+}
+
+fn hoja(datos: &str, cadenas: &[String]) -> Result<Vec<Vec<String>>, &'static str> {
+    let mut filas = Vec::new();
+    let mut fila = Vec::new();
+    let mut tipo = String::new();
+    let mut valor = String::new();
+    let mut columna = 0;
+    let mut leer = false;
+    let mut dentro = false;
+    xml(datos, |nodo| {
+        match nodo {
+            Nodo::Inicio("row", _) => dentro = true,
+            Nodo::Inicio("c", attrs) if dentro => {
+                columna = atributo(attrs, "r")
+                    .and_then(|r| {
+                        let n = r
+                            .bytes()
+                            .take_while(u8::is_ascii_uppercase)
+                            .try_fold(0_usize, |n, b| {
+                                n.checked_mul(26)?.checked_add(usize::from(b - b'A' + 1))
+                            })?;
+                        n.checked_sub(1)
+                    })
+                    .unwrap_or(fila.len());
+                tipo.clear();
+                tipo.push_str(atributo(attrs, "t").unwrap_or(""));
+                valor.clear();
+            }
+            Nodo::Inicio("t" | "v", _) if dentro => leer = true,
+            Nodo::Fin("t" | "v") => leer = false,
+            Nodo::Texto(s) if leer => entidades(s, &mut valor)?,
+            Nodo::Fin("c") if dentro && columna < 256 => {
+                if fila.len() <= columna {
+                    fila.resize_with(columna + 1, String::new);
+                }
+                fila[columna] = match tipo.as_str() {
+                    "s" => cadenas
+                        .get(valor.parse::<usize>().map_err(|_| INVALIDO)?)
+                        .cloned()
+                        .ok_or(INVALIDO)?,
+                    "e" => String::new(),
+                    _ => std::mem::take(&mut valor),
+                };
+            }
+            Nodo::Fin("row") => {
+                dentro = false;
+                filas.push(std::mem::take(&mut fila));
+            }
+            _ => {}
+        }
+        if filas.len() > FILAS + 30 {
+            return Err("El archivo supera el límite de filas.");
+        }
+        Ok(())
+    })?;
+    Ok(filas)
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn usa_el_libro_original_y_lee_csv_citado() {
+        let plantilla = super::super::PLANTILLA;
+        assert!(leer(plantilla, true, false).is_ok());
+        let filas = leer(
+            "Código;Nombre;Unidad\r\nA1;\"Ejemplo; \"\"caja\"\"\";UND".as_bytes(),
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(filas[0]["nombre"], "Ejemplo; \"caja\"");
+    }
+
+    #[test]
+    fn interpreta_celdas_compartidas_y_texto_de_personas() {
+        let compartidas =
+            cadenas("<sst><si><t>Identificación</t></si><si><t>Nombres</t></si></sst>").unwrap();
+        let archivo = r#"<worksheet><sheetData><row><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>
+            <row><c r="A2" t="inlineStr"><is><t>0123456789</t></is></c>
+            <c r="B2" t="inlineStr"><is><t>Ana &amp; María</t></is></c></row></sheetData></worksheet>"#;
+        let filas = encabezados(hoja(archivo, &compartidas).unwrap(), true).unwrap();
+        assert_eq!(filas[0]["identificacion"], "0123456789");
+        assert_eq!(filas[0]["nombre"], "Ana & María");
+    }
+}

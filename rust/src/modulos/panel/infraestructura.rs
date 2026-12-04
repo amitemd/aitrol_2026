@@ -1,0 +1,572 @@
+use std::collections::{HashMap, HashSet};
+
+use crate::persistencia::Consulta;
+use aitrol::accesos::{
+    ContextoAutorizado, Credencial, Empresa, OrigenPermiso, ReglaPermiso, UsuarioAutenticado,
+};
+use serde_json::{Value, json};
+
+use super::{
+    aplicacion,
+    dominio::{Acceso, Cabecera, Datos, Indicador, Opcion, Producto, Sucursal},
+};
+
+pub struct Cuenta {
+    pub usuario: UsuarioAutenticado,
+    pub empresa: Option<Empresa>,
+    pub nombre: String,
+    pub correo: String,
+    pub foto: Option<String>,
+    nombre_empresa: Option<String>,
+    global: bool,
+    reglas: Vec<(String, String, bool, bool)>,
+}
+
+impl Cuenta {
+    pub(crate) fn es_global(&self) -> bool {
+        self.global && self.usuario.administrador
+    }
+
+    pub fn cargar(db: &mut impl Consulta, id: u64) -> mysql::Result<Option<Self>> {
+        type Fila = (
+            String,
+            String,
+            bool,
+            bool,
+            Option<u64>,
+            Option<u64>,
+            Option<String>,
+            Option<bool>,
+            Option<String>,
+        );
+        let fila: Option<Fila> = db.exec_first(
+            "SELECT u.name, u.email, u.is_admin, u.is_admin_global, u.id_empresa, e.id, COALESCE(NULLIF(e.nombre_comercial, ''), e.razon_social),
+                    e.configuracion_inicial_pendiente, u.foto
+             FROM users u LEFT JOIN erp_empresas e ON e.id = u.id_empresa AND e.deleted_at IS NULL
+             WHERE u.id = ? AND u.activo AND NOT u.debe_cambiar_clave",
+            (id,),
+        )?;
+        let Some((
+            nombre,
+            correo,
+            administrador,
+            global,
+            id_empresa,
+            id_empresa_activa,
+            nombre_empresa,
+            pendiente,
+            foto,
+        )) = fila
+        else {
+            return Ok(None);
+        };
+        let usuario = UsuarioAutenticado {
+            id,
+            id_empresa,
+            administrador,
+            debe_cambiar_clave: false,
+        };
+        let empresa = id_empresa_activa.map(|id| Empresa {
+            id,
+            configuracion_inicial_pendiente: pendiente.unwrap_or(true),
+        });
+        let mut reglas = Vec::new();
+        if let Some(empresa) = empresa.filter(|_| !administrador) {
+            reglas = db.exec(
+                "SELECT p.opcion, p.accion, pu.permitido, TRUE FROM permiso_usuario pu
+                 JOIN permisos p ON p.id = pu.id_permiso AND p.id_empresa = pu.id_empresa
+                 WHERE pu.id_usuario = ? AND pu.id_empresa = ?
+                 UNION ALL
+                 SELECT DISTINCT p.opcion, p.accion, TRUE, FALSE FROM rol_usuario ru
+                 JOIN permiso_rol pr ON pr.id_rol = ru.id_rol AND pr.id_empresa = ru.id_empresa
+                 JOIN permisos p ON p.id = pr.id_permiso AND p.id_empresa = pr.id_empresa
+                 WHERE ru.id_usuario = ? AND ru.id_empresa = ?",
+                (id, empresa.id, id, empresa.id),
+            )?;
+        }
+        Ok(Some(Self {
+            usuario,
+            empresa,
+            nombre,
+            correo,
+            foto,
+            nombre_empresa,
+            global,
+            reglas,
+        }))
+    }
+
+    pub(crate) fn permiso(&self, opcion: &str, accion: &str) -> bool {
+        let Ok(contexto) = ContextoAutorizado::validar(
+            self.usuario,
+            self.empresa,
+            Credencial::SesionWeb,
+            None,
+            "dashboard",
+        ) else {
+            return false;
+        };
+        if self.usuario.administrador {
+            return true;
+        }
+        let reglas: Vec<_> = self
+            .reglas
+            .iter()
+            .map(|(clave, accion, permitido, directo)| ReglaPermiso {
+                id_usuario: self.usuario.id,
+                id_empresa: contexto.id_empresa(),
+                opcion: clave,
+                accion,
+                origen: if *directo {
+                    OrigenPermiso::Directo
+                } else {
+                    OrigenPermiso::Rol
+                },
+                permitido: *permitido,
+            })
+            .collect();
+        contexto.permite(opcion, accion, &reglas)
+    }
+
+    fn muestra(&self, ruta: &str) -> bool {
+        if matches!(ruta, "ambulatorio.index" | "hospitalizacion.index") {
+            return false;
+        }
+        if self
+            .empresa
+            .is_some_and(|e| e.configuracion_inicial_pendiente)
+            && !aitrol::accesos::permite_configuracion_inicial(ruta)
+        {
+            return false;
+        }
+        match ruta {
+            "dashboard" => true,
+            "configuracion.mantenimiento.index" | "configuracion.personas.importaciones.index" => {
+                self.global && self.usuario.administrador
+            }
+            "configuracion.menu.index" | "configuracion.ubicaciones.index" => self.global,
+            "clientes.index" => self.permiso("clientes.lista", "leer"),
+            "clientes.create" => self.permiso("clientes.lista", "escribir"),
+            "proveedores.index" => self.permiso("proveedores.lista", "leer"),
+            "proveedores.create" => self.permiso("proveedores.lista", "escribir"),
+            "inventarios.transferencias.index" => {
+                self.permiso("inventarios.movimientos.index", "leer")
+            }
+            "configuracion.empresas.index" => self.permiso("empresas", "leer"),
+            _ => self.permiso(ruta, "leer"),
+        }
+    }
+
+    pub fn cabecera(
+        &self,
+        db: &mut impl Consulta,
+        seleccion: Option<(u64, u16)>,
+        anio: u16,
+    ) -> mysql::Result<Cabecera> {
+        let mut menu = self.menu(db)?;
+        let mut sucursales = Vec::new();
+        let mut ordenar_menu = false;
+        if let Some(empresa) = self.empresa {
+            sucursales = db.exec::<(u64, String), _>(
+                "SELECT id, nombre FROM erp_sucursales WHERE id_empresa = ? ORDER BY nombre, id",
+                (empresa.id,),
+            )?.into_iter().map(|(id, nombre)| Sucursal { id, nombre }).collect();
+            ordenar_menu = menu.iter().filter(|opcion| opcion.padre.is_none()).count() > 1
+                && !empresa.configuracion_inicial_pendiente
+                && existe(db, "menu_preferencias", None)?;
+            if ordenar_menu {
+                let orden: Option<String> = db.exec_first(
+                    "SELECT orden FROM menu_preferencias WHERE id_empresa = ? AND id_usuario = ?",
+                    (empresa.id, self.usuario.id),
+                )?;
+                if let Some(orden) =
+                    orden.and_then(|texto| serde_json::from_str::<Vec<u64>>(&texto).ok())
+                {
+                    aplicacion::ordenar_menu(&mut menu, &orden);
+                }
+            }
+        }
+        let (sucursal, periodo) = seleccion
+            .filter(|(id, periodo)| {
+                sucursales.iter().any(|s| s.id == *id) && (1900..=anio + 1).contains(periodo)
+            })
+            .map_or_else(
+                || ((sucursales.len() == 1).then(|| sucursales[0].id), anio),
+                |(id, periodo)| (Some(id), periodo),
+            );
+        let empresa_activa = self
+            .empresa
+            .is_some_and(|e| !e.configuracion_inicial_pendiente);
+        Ok(Cabecera {
+            clave_espacio: format!("{}:{}", self.usuario.id, self.empresa.map_or(0, |e| e.id)),
+            ambulatorio: empresa_activa && self.permiso("ambulatorio.index", "leer"),
+            hospitalizacion: empresa_activa && self.permiso("hospitalizacion.index", "leer"),
+            nombre: self.nombre.clone(),
+            correo: self.correo.clone(),
+            tiene_foto: self.foto.is_some(),
+            administrador: self.usuario.administrador,
+            empresa: self.nombre_empresa.clone(),
+            sucursales,
+            sucursal,
+            periodo,
+            anio,
+            menu,
+            ordenar_menu,
+        })
+    }
+
+    pub fn menu(&self, db: &mut impl Consulta) -> mysql::Result<Vec<Opcion>> {
+        let administrador = self.usuario.administrador && self.empresa.is_some();
+        let mut opciones: Vec<_> = db.exec::<(u64, Option<u64>, String, Option<String>, Option<String>, bool), _>(
+            "SELECT id, padre_id, nombre, ruta, icono, solo_administrador FROM menu WHERE activo ORDER BY orden, id", (),
+        )?.into_iter().map(|(id, padre, nombre, ruta, icono, solo_administrador)|
+            Opcion { id, padre, nombre, ruta, icono, solo_administrador }).collect();
+        opciones.retain(|opcion| {
+            (administrador || !opcion.solo_administrador)
+                && opcion.ruta.as_deref().is_none_or(|ruta| self.muestra(ruta))
+        });
+        if !administrador
+            || self
+                .empresa
+                .is_some_and(|e| e.configuracion_inicial_pendiente)
+        {
+            let padres: HashMap<_, _> = opciones
+                .iter()
+                .map(|opcion| (opcion.id, opcion.padre))
+                .collect();
+            let mut visibles = HashSet::new();
+            for opcion in opciones.iter().filter(|o| o.ruta.is_some()) {
+                let mut actual = Some(opcion.id);
+                while let Some(id) = actual.filter(|&id| visibles.insert(id)) {
+                    actual = padres.get(&id).copied().flatten();
+                }
+            }
+            opciones.retain(|opcion| visibles.contains(&opcion.id));
+        }
+        Ok(opciones)
+    }
+
+    pub fn datos(
+        &self,
+        db: &mut impl Consulta,
+        cabecera: &Cabecera,
+        hoy: &str,
+        cartera: [bool; 2],
+    ) -> mysql::Result<Datos> {
+        let mut datos = Datos {
+            preferencias: aplicacion::preferencias(&Value::Null, false).unwrap(),
+            personalizable: false,
+            indicadores: Vec::new(),
+            series: Vec::new(),
+            alertas: Vec::new(),
+            accesos: Vec::new(),
+            productos: None,
+        };
+        let Some(empresa) = self.empresa.filter(|e| !e.configuracion_inicial_pendiente) else {
+            return Ok(datos);
+        };
+        let e = empresa.id;
+        let u = self.usuario.id;
+        datos.personalizable = existe(db, "dashboard_preferencias", None)?;
+        if datos.personalizable {
+            let fila: Option<(String, String)> = db.exec_first(
+                "SELECT distribucion, grafico FROM dashboard_preferencias WHERE id_empresa = ? AND id_usuario = ?", (e, u),
+            )?;
+            if let Some((distribucion, grafico)) = fila {
+                datos.preferencias = aplicacion::preferencias(&json!({
+                    "distribucion": serde_json::from_str::<Value>(&distribucion).unwrap_or(Value::Null),
+                    "grafico": grafico,
+                }), false).unwrap();
+            }
+        }
+        let Some(s) = cabecera.sucursal else {
+            return Ok(datos);
+        };
+        let periodo = cabecera.periodo;
+        let desde = format!("{periodo}-01-01");
+        let hasta = format!("{}-01-01", periodo + 1);
+        for (id, permiso, titulo, icono) in [
+            (
+                "ventas",
+                "ventas.reportes.index",
+                "Ventas netas",
+                "bi-cart-check",
+            ),
+            (
+                "compras",
+                "compras.reportes.index",
+                "Compras netas",
+                "bi-bag-check",
+            ),
+        ] {
+            if !self.permiso(permiso, "leer") {
+                continue;
+            }
+            let mut valores = Vec::new();
+            if existe(db, "com_documentos", Some("id_sucursal"))? {
+                let entero = db.sql("SIGNED", "BIGINT");
+                let cifras = format!(
+                    "SELECT EXTRACT(MONTH FROM fecha), SUM(CASE WHEN tipo = 'notas-credito' THEN -CAST(total AS {entero}) ELSE total END)
+                     FROM com_documentos WHERE id_empresa = ? AND id_sucursal = ? AND modulo = ?
+                     AND anulado_at IS NULL AND fecha >= ? AND fecha < ?
+                     AND tipo IN ('documentos', 'notas-debito', 'notas-credito') GROUP BY EXTRACT(MONTH FROM fecha)");
+                let filas: Vec<(u8, i64)> = db.exec(cifras, (e, s, id, &desde, &hasta))?;
+                if !filas.is_empty() {
+                    let mut mensual = [0_i64; 12];
+                    for (mes, importe) in filas {
+                        if (1..=12).contains(&mes) {
+                            mensual[usize::from(mes - 1)] = importe;
+                        }
+                    }
+                    valores.push(("USD".into(), mensual.iter().sum()));
+                    datos.series.push(json!({ "id": id, "titulo": titulo, "valores": mensual.map(|v| v as f64 / 100.0) }));
+                }
+            }
+            datos.indicadores.push(Indicador {
+                id,
+                titulo,
+                icono,
+                valores,
+                nota: periodo.to_string(),
+            });
+        }
+        let usa_cuentas = (self.permiso("caja-bancos.cuentas.index", "leer")
+            || self.permiso("caja-bancos.cierres.index", "leer"))
+            && existe(db, "cb_cuentas", Some("id_sucursal"))?;
+        if self.permiso("caja-bancos.cuentas.index", "leer") {
+            let valores = if usa_cuentas {
+                db.exec("SELECT moneda, SUM(saldo) FROM cb_cuentas WHERE id_empresa = ? AND id_sucursal = ? AND activo GROUP BY moneda ORDER BY moneda", (e, s))?
+            } else {
+                Vec::new()
+            };
+            datos.indicadores.push(Indicador {
+                id: "bancos",
+                titulo: "Caja y bancos",
+                icono: "bi-bank",
+                valores,
+                nota: hoy.into(),
+            });
+        }
+        for (habilitada, id, permiso, titulo, icono, tabla, consulta) in [
+            (
+                cartera[0],
+                "cobrar",
+                "clientes.reportes.cuentas-por-cobrar",
+                "Cartera vencida",
+                "bi-receipt",
+                "vicky_cartera_cobrar",
+                "SELECT moneda, SUM(saldo_centavos) FROM vicky_cartera_cobrar WHERE id_empresa = ? AND saldo_centavos > 0 AND fecha_vencimiento < ? GROUP BY moneda ORDER BY moneda",
+            ),
+            (
+                cartera[1],
+                "pagar",
+                "proveedores.reportes.cuentas-por-pagar",
+                "Cuentas por pagar",
+                "bi-wallet2",
+                "vicky_cartera_pagar",
+                "SELECT moneda, SUM(saldo_centavos) FROM vicky_cartera_pagar WHERE id_empresa = ? AND saldo_centavos > 0 AND CAST(? AS CHAR(10)) IS NOT NULL GROUP BY moneda ORDER BY moneda",
+            ),
+        ] {
+            if !self.permiso(permiso, "leer") {
+                continue;
+            }
+            let mut valores = Vec::new();
+            let nota = if habilitada && existe(db, tabla, None)? {
+                valores = db.exec(consulta, (e, hoy))?;
+                if valores.is_empty() {
+                    valores.push(("USD".into(), 0));
+                }
+                format!("Consolidado de empresa · {hoy}")
+            } else {
+                "Fuente de cartera pendiente de conectar".into()
+            };
+            datos.indicadores.push(Indicador {
+                id,
+                titulo,
+                icono,
+                valores,
+                nota,
+            });
+        }
+        if self.permiso("inventarios.existencias.index", "leer")
+            && existe(db, "inv_bodegas", Some("id_sucursal"))?
+            && existe(db, "inv_existencias", None)?
+        {
+            let total = db
+                .exec_first(
+                    "SELECT COUNT(*) FROM inv_existencias x
+                 JOIN inv_productos p ON p.id = x.id_producto AND p.id_empresa = x.id_empresa
+                 JOIN inv_bodegas b ON b.id = x.id_bodega AND b.id_empresa = x.id_empresa
+                 WHERE x.id_empresa = ? AND b.id_sucursal = ? AND x.cantidad <= p.stock_minimo",
+                    (e, s),
+                )?
+                .unwrap_or(0);
+            datos
+                .alertas
+                .push(("Existencias en mínimo o por debajo", total));
+        }
+        if self.permiso("caja-bancos.cierres.index", "leer")
+            && usa_cuentas
+            && existe(db, "cb_cierres", None)?
+        {
+            let total = db.exec_first(
+                "SELECT COUNT(*) FROM cb_cierres c JOIN cb_cuentas a ON a.id = c.id_cuenta AND a.id_empresa = c.id_empresa
+                 WHERE a.id_empresa = ? AND a.id_sucursal = ? AND c.cerrado_at IS NULL", (e, s),
+            )?.unwrap_or(0);
+            datos.alertas.push(("Cajas con cierre pendiente", total));
+        }
+        for (ruta, nombre, icono, accion) in [
+            (
+                "ventas.documentos.index",
+                "Nueva factura",
+                "bi-cart-plus",
+                true,
+            ),
+            (
+                "compras.ordenes-compra.index",
+                "Nueva orden de compra",
+                "bi-clipboard-plus",
+                true,
+            ),
+            (
+                "caja-bancos.movimientos.index",
+                "Nuevo movimiento",
+                "bi-cash-stack",
+                true,
+            ),
+            ("ventas.documentos.index", "Ventas", "bi-cart-check", false),
+            (
+                "compras.ordenes-compra.index",
+                "Órdenes de compra",
+                "bi-clipboard-check",
+                false,
+            ),
+            (
+                "caja-bancos.cuentas.index",
+                "Caja y bancos",
+                "bi-bank",
+                false,
+            ),
+            (
+                "inventarios.productos.index",
+                "Productos",
+                "bi-box-seam",
+                false,
+            ),
+            ("clientes.index", "Clientes", "bi-people", false),
+        ] {
+            let permiso = if ruta == "clientes.index" {
+                "clientes.lista"
+            } else {
+                ruta
+            };
+            if self.permiso(permiso, if accion { "escribir" } else { "leer" }) {
+                datos.accesos.push(Acceso {
+                    ruta,
+                    nombre,
+                    icono,
+                    accion,
+                });
+            }
+        }
+        if self.permiso("inventarios.productos.index", "leer")
+            && existe(db, "inv_productos", Some("precio_venta"))?
+        {
+            let con_imagenes = existe(db, "inv_producto_imagenes", None)?;
+            datos.productos = Some(productos_recientes(db, e, con_imagenes)?);
+        }
+        Ok(datos)
+    }
+}
+
+fn productos_recientes(
+    db: &mut impl Consulta,
+    empresa: u64,
+    con_imagenes: bool,
+) -> mysql::Result<Vec<Producto>> {
+    let imagen = if con_imagenes {
+        "(SELECT i.id FROM inv_producto_imagenes i WHERE i.id_empresa = p.id_empresa AND i.id_producto = p.id ORDER BY i.orden, i.id LIMIT 1)"
+    } else {
+        "NULL"
+    };
+    let entero = db.sql("SIGNED", "BIGINT");
+    let consulta = format!(
+        "SELECT p.id, p.nombre, p.codigo, CAST(p.precio_venta * 100 AS {entero}) AS precio_centavos, {imagen}
+         FROM inv_productos p WHERE p.id_empresa = ? ORDER BY p.created_at DESC, p.id DESC LIMIT 4"
+    );
+    Ok(db
+        .exec::<(u64, String, String, Option<i64>, Option<u64>), _>(consulta, (empresa,))?
+        .into_iter()
+        .map(|(id, nombre, codigo, precio, imagen)| Producto {
+            id,
+            nombre,
+            codigo,
+            precio,
+            imagen,
+        })
+        .collect())
+}
+
+pub fn existe(db: &mut impl Consulta, tabla: &str, columna: Option<&str>) -> mysql::Result<bool> {
+    let esquema = db.sql("DATABASE()", "'public'");
+    match columna {
+        Some(columna) => db.exec_first(
+            format!("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema = {esquema} AND table_name = ? AND column_name = ?)"), (tabla, columna),
+        ),
+        None => db.exec_first(
+            format!("SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_schema = {esquema} AND table_name = ?)"), (tabla,),
+        ),
+    }.map(|resultado| resultado.unwrap_or(false))
+}
+
+pub fn fecha(db: &mut impl Consulta) -> mysql::Result<(String, u16)> {
+    let sql = db.sql(
+        "SELECT DATE_FORMAT(UTC_TIMESTAMP() - INTERVAL 5 HOUR, '%Y-%m-%d')",
+        "SELECT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'America/Guayaquil', 'YYYY-MM-DD')",
+    );
+    let hoy: String = db.exec_first(sql, ())?.unwrap();
+    let anio = hoy[..4].parse().expect("La base devuelve una fecha ISO");
+    Ok((hoy, anio))
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use mysql::{Conn, prelude::Queryable};
+
+    #[test]
+    #[ignore = "requiere MariaDB aislada y AITROL_PRUEBA_MYSQL"]
+    fn productos_recientes_convierte_decimales_y_conserva_precios_nulos() {
+        let configuracion =
+            serde_json::from_str(&std::env::var("AITROL_PRUEBA_MYSQL").unwrap()).unwrap();
+        let mut db =
+            Conn::new(crate::preferencias_mysql::opciones(&configuracion).unwrap()).unwrap();
+        db.query_drop(
+            "CREATE TEMPORARY TABLE inv_productos (
+                id BIGINT UNSIGNED, id_empresa BIGINT UNSIGNED, nombre VARCHAR(80), codigo VARCHAR(60),
+                precio_venta DECIMAL(12,2) NULL, created_at DATETIME
+             )",
+        ).unwrap();
+        db.query_drop(
+            "CREATE TEMPORARY TABLE inv_producto_imagenes (
+                id BIGINT UNSIGNED, id_empresa BIGINT UNSIGNED, id_producto BIGINT UNSIGNED, orden INT
+             )",
+        ).unwrap();
+        db.query_drop(
+            "INSERT INTO inv_productos VALUES
+                (1, 1, 'Sin precio', 'A', NULL, NOW()),
+                (2, 1, 'Precio cero', 'B', 0.00, NOW()),
+                (3, 1, 'Precio decimal', 'C', 19.95, NOW()),
+                (4, 2, 'Otra empresa', 'D', 27.70, NOW())",
+        )
+        .unwrap();
+        db.query_drop("INSERT INTO inv_producto_imagenes VALUES (1, 1, 3, 0)")
+            .unwrap();
+        let productos = productos_recientes(&mut db, 1, true).unwrap();
+        let precios: Vec<_> = productos.iter().map(|p| (p.precio, p.imagen)).collect();
+        assert_eq!(
+            precios,
+            [(Some(1995), Some(1)), (Some(0), None), (None, None)]
+        );
+    }
+}

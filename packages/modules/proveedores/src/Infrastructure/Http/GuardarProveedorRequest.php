@@ -2,10 +2,11 @@
 
 namespace Aitrol\Proveedores\Infrastructure\Http;
 
-use Aitrol\Proveedores\Application\DTOs\DatosProveedor;
 use Aitrol\Clientes\Domain\ValueObjects\IdentificacionFiscal;
 use Aitrol\Clientes\Domain\ValueObjects\TipoIdentificacion;
+use Aitrol\Proveedores\Application\DTOs\DatosProveedor;
 use App\Models\Persona;
+use App\Services\ReglaIdentificacionRust;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -14,13 +15,13 @@ use InvalidArgumentException;
 final class GuardarProveedorRequest extends FormRequest
 {
     /** @return array<string, mixed> */
-    public function rules(): array
+    public function rules(ReglaIdentificacionRust $identificacion): array
     {
         $soloWeb = Rule::excludeIf($this->routeIs('api.*'));
 
         return [
             'tipo_identificacion' => ['required', Rule::enum(TipoIdentificacion::class)],
-            'identificacion' => ['required', 'string', 'max:30'],
+            'identificacion' => ['bail', 'required', 'string', 'max:30', $identificacion->para($this->input('tipo_identificacion'))],
             'nombre' => ['required_without_all:nombres,primer_nombre', 'nullable', 'string', 'max:160'],
             'nombres' => ['nullable', 'string', 'max:160'],
             'apellidos' => ['nullable', 'string', 'max:100'],

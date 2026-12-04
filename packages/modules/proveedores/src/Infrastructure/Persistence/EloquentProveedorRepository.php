@@ -10,6 +10,7 @@ use Aitrol\Proveedores\Domain\ProveedorNoEncontrado;
 use Aitrol\Proveedores\Domain\Repositories\ProveedorRepository;
 use App\Models\Persona;
 use App\Services\EmpresaActiva;
+use App\Services\PaginacionDirectoriosRust;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 
@@ -29,6 +30,13 @@ final class EloquentProveedorRepository implements ProveedorRepository
 
     public function listar(?string $busqueda, int $pagina, int $porPagina): array
     {
+        $paginaRust = app(PaginacionDirectoriosRust::class)->paginar(
+            ProveedorModel::query()->with('persona:id,id_ciudad'), 'proveedores', $busqueda, $pagina, $porPagina,
+        );
+        if ($paginaRust !== null) {
+            return ['items' => array_map($this->entidad(...), $paginaRust['items']), 'total' => $paginaRust['total']];
+        }
+
         $consulta = ProveedorModel::query()->with('persona:id,id_ciudad');
         if ($busqueda !== null && $busqueda !== '') {
             $patron = '%'.$busqueda.'%';

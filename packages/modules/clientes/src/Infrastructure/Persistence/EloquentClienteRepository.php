@@ -10,6 +10,7 @@ use Aitrol\Clientes\Domain\ValueObjects\IdentificacionFiscal;
 use Aitrol\Clientes\Domain\ValueObjects\TipoIdentificacion;
 use App\Models\Persona;
 use App\Services\EmpresaActiva;
+use App\Services\PaginacionDirectoriosRust;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 
@@ -32,6 +33,13 @@ final class EloquentClienteRepository implements ClienteRepository
 
     public function listar(?string $busqueda, int $pagina, int $porPagina): array
     {
+        $paginaRust = app(PaginacionDirectoriosRust::class)->paginar(
+            ClienteModel::query()->with('persona'), 'clientes', $busqueda, $pagina, $porPagina,
+        );
+        if ($paginaRust !== null) {
+            return ['items' => array_map($this->entidad(...), $paginaRust['items']), 'total' => $paginaRust['total']];
+        }
+
         $query = ClienteModel::query()->with('persona')
             ->join('personas', 'personas.id', '=', 'erp_clientes.id_persona');
         if ($busqueda !== null && $busqueda !== '') {

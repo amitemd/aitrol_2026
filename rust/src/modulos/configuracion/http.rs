@@ -1,0 +1,228 @@
+use std::collections::HashMap;
+
+use axum::{
+    Form, Router,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Redirect, Response},
+    routing::{get, post},
+};
+
+use crate::{
+    modulos::panel::{
+        Cabecera,
+        infraestructura::{self, Cuenta},
+        presentacion,
+    },
+    nativo::{Estado, host_valido, id_sesion, idioma, origen_valido},
+    persistencia::{Conexion, Consulta},
+};
+
+use super::{
+    Paso, RUTA,
+    persistencia::{self, Error},
+    vista,
+};
+
+pub fn rutas() -> Router<Estado> {
+    Router::new()
+        .route(RUTA, get(inicio))
+        .route("/configuraciones/importaciones", get(inicio))
+        .route("/configuracion/importaciones/finalizar", post(finalizar))
+        .route(
+            "/configuracion/importaciones/{paso}",
+            get(editar).post(guardar),
+        )
+}
+
+pub fn mostrar(
+    db: &mut Conexion,
+    cuenta: &Cuenta,
+    cabecera: &Cabecera,
+    hoy: &str,
+    error: Option<&str>,
+) -> mysql::Result<String> {
+    let Some(empresa) = cuenta.empresa else {
+        return Ok(String::new());
+    };
+    let estado = if cuenta.usuario.administrador {
+        Some(persistencia::consultar(
+            db,
+            empresa.id,
+            cabecera.sucursal,
+            cabecera.sucursales.len(),
+            cabecera.sucursal_nombre(),
+            hoy,
+            cuenta.es_global(),
+        )?)
+    } else {
+        None
+    };
+    Ok(vista::inicio(
+        estado.as_ref(),
+        empresa.configuracion_inicial_pendiente,
+        error,
+    ))
+}
+
+async fn inicio(State(estado): State<Estado>, headers: HeaderMap) -> Response {
+    mostrar_pagina(&estado, &headers, None, None).await
+}
+
+async fn editar(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(clave): Path<String>,
+) -> Response {
+    let Some(paso) = Paso::desde(&clave) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    mostrar_pagina(&estado, &headers, Some(paso), None).await
+}
+
+async fn mostrar_pagina(
+    estado: &Estado,
+    headers: &HeaderMap,
+    paso: Option<Paso>,
+    mensaje: Option<&'static str>,
+) -> Response {
+    if !host_valido(estado, headers) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let Some(id) = id_sesion(estado, headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let base = estado.base.clone();
+    let idioma = idioma(estado, headers);
+    let contexto = estado.contexto(headers);
+    let resultado = tokio::task::spawn_blocking(move || {
+        let mut db = Conexion::abrir(base)?;
+        let Some(cuenta) = Cuenta::cargar(&mut db, id)? else {
+            return Ok(Redirect::to("/").into_response());
+        };
+        let Some(empresa) = cuenta.empresa else {
+            return Ok(Redirect::to("/").into_response());
+        };
+        if paso.is_some() && !cuenta.usuario.administrador {
+            return Ok(StatusCode::FORBIDDEN.into_response());
+        }
+        let (hoy, anio) = infraestructura::fecha(&mut db)?;
+        let cabecera = cuenta.cabecera(&mut db, seleccion(contexto, empresa.id), anio)?;
+        let (titulo, contenido) = if let Some(paso) = paso {
+            let ficha = persistencia::ficha(&mut db, empresa.id, cabecera.sucursal, paso)?;
+            (
+                paso.titulo(),
+                vista::editar(paso, &ficha, &cabecera, mensaje),
+            )
+        } else {
+            (
+                if empresa.configuracion_inicial_pendiente {
+                    "Configuración inicial"
+                } else {
+                    "Importaciones"
+                },
+                mostrar(&mut db, &cuenta, &cabecera, &hoy, mensaje)?,
+            )
+        };
+        let status = if mensaje.is_some() {
+            StatusCode::UNPROCESSABLE_ENTITY
+        } else {
+            StatusCode::OK
+        };
+        Ok::<_, mysql::Error>(
+            (
+                status,
+                presentacion::shell(
+                    &cabecera,
+                    idioma,
+                    titulo,
+                    paso.map_or("configuracion.importaciones.index", Paso::ruta_menu),
+                    &contenido,
+                ),
+            )
+                .into_response(),
+        )
+    })
+    .await;
+    resultado
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_else(|| StatusCode::SERVICE_UNAVAILABLE.into_response())
+}
+
+async fn guardar(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(clave): Path<String>,
+    Form(datos): Form<HashMap<String, String>>,
+) -> Response {
+    let Some(paso) = Paso::desde(&clave) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    escritura(&estado, &headers, Some(paso), datos).await
+}
+
+async fn finalizar(State(estado): State<Estado>, headers: HeaderMap) -> Response {
+    escritura(&estado, &headers, None, HashMap::new()).await
+}
+
+async fn escritura(
+    estado: &Estado,
+    headers: &HeaderMap,
+    paso: Option<Paso>,
+    datos: HashMap<String, String>,
+) -> Response {
+    if !origen_valido(estado, headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(id) = id_sesion(estado, headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let base = estado.base.clone();
+    let contexto = estado.contexto(headers);
+    let resultado = tokio::task::spawn_blocking(move || {
+        let mut db = Conexion::abrir(base)?;
+        db.escritura(|db| {
+            let Some(cuenta) = Cuenta::cargar(db, id)? else { return Ok(StatusCode::UNAUTHORIZED); };
+            let Some(empresa) = cuenta.empresa.filter(|_| cuenta.usuario.administrador) else {
+                return Ok(StatusCode::FORBIDDEN);
+            };
+            let pendiente: Option<bool> = db.exec_first(
+                "SELECT configuracion_inicial_pendiente FROM erp_empresas WHERE id = ? AND deleted_at IS NULL FOR UPDATE",
+                (empresa.id,))?;
+            let Some(pendiente) = pendiente else { return Ok(StatusCode::FORBIDDEN); };
+            let (hoy, anio) = infraestructura::fecha(db)?;
+            let cabecera = cuenta.cabecera(db, seleccion(contexto, empresa.id), anio)?;
+            if let Some(paso) = paso {
+                persistencia::guardar(db, empresa.id, cabecera.sucursal, id, paso, &datos)?;
+            } else if pendiente {
+                let estado = persistencia::consultar(db, empresa.id, cabecera.sucursal, cabecera.sucursales.len(),
+                    cabecera.sucursal_nombre(), &hoy, false)?;
+                persistencia::finalizar(db, empresa.id, &estado)?;
+            }
+            Ok(StatusCode::SEE_OTHER)
+        })
+    }).await;
+    match resultado {
+        Ok(Ok(StatusCode::SEE_OTHER)) => {
+            Redirect::to(if paso.is_some() { RUTA } else { "/" }).into_response()
+        }
+        Ok(Ok(status)) => status.into_response(),
+        Ok(Err(Error::Datos(mensaje))) => {
+            mostrar_pagina(estado, headers, paso, Some(mensaje)).await
+        }
+        _ => {
+            mostrar_pagina(
+                estado,
+                headers,
+                paso,
+                Some("No se pudo guardar. Revisa si el código ya existe o vuelve a intentarlo."),
+            )
+            .await
+        }
+    }
+}
+
+fn seleccion(contexto: Option<(u64, u64, u16)>, empresa: u64) -> Option<(u64, u16)> {
+    contexto.and_then(|(id, sucursal, periodo)| (id == empresa).then_some((sucursal, periodo)))
+}

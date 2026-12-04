@@ -15,6 +15,13 @@ return [
 
     'name' => env('APP_NAME', 'Laravel'),
 
+    'rust_binario' => env('AITROL_RUST_BINARIO'),
+    'rust_directorios' => env('AITROL_RUST_DIRECTORIOS', false),
+    'rust_credenciales' => env('AITROL_RUST_CREDENCIALES', false),
+    'rust_permisos' => env('AITROL_RUST_PERMISOS', false),
+    'rust_preferencias_panel' => env('AITROL_RUST_PREFERENCIAS_PANEL', false),
+    'rust_preferencias_mysql' => env('AITROL_RUST_PREFERENCIAS_MYSQL', false),
+
     /*
     |--------------------------------------------------------------------------
     | Application Environment

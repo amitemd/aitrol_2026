@@ -9,6 +9,8 @@ final class Accesos
 {
     private array $cargados = [];
 
+    public function __construct(private MotorRust $rust) {}
+
     public function permite(User $usuario, string $opcion, string $accion): bool
     {
         if ($usuario->id_empresa === null) {
@@ -19,8 +21,9 @@ final class Accesos
             return true;
         }
 
-        [$directos, $roles] = $this->cargados[$usuario->id] ??= $this->cargar($usuario);
-        foreach ([$directos, $roles] as $reglas) {
+        $empresa = (int) $usuario->id_empresa;
+        $reglasUsuario = $this->cargados[$empresa][$usuario->id] ??= $this->reglas($usuario);
+        foreach ($reglasUsuario as $reglas) {
             $nivel = $opcion;
             do {
                 if (isset($reglas[$nivel][$accion])) {
@@ -33,6 +36,25 @@ final class Accesos
         }
 
         return false;
+    }
+
+    private function reglas(User $usuario): array
+    {
+        [$directos, $roles] = $this->cargar($usuario);
+        if (! $this->rust->disponible() || ! config('app.rust_permisos')) {
+            return [$directos, $roles];
+        }
+
+        $resultado = $this->rust->ejecutar('resolver-permisos', [
+            'usuario' => (int) $usuario->id,
+            'empresa' => (int) $usuario->id_empresa,
+            'directos' => $directos,
+            'roles' => $roles,
+        ]);
+        $permisos = json_decode($resultado->output(), true);
+        abort_unless($resultado->successful() && is_array($permisos), 503, 'No se pudieron resolver los permisos.');
+
+        return [$permisos];
     }
 
     public function muestra(User $usuario, string $ruta): bool

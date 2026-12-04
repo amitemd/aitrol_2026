@@ -1,0 +1,604 @@
+use axum::{
+    Form, Router,
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Redirect, Response},
+    routing::{get, post},
+};
+use mysql::Conn;
+use mysql::prelude::Queryable;
+use std::collections::HashMap;
+
+use crate::{
+    modulos::panel::infraestructura::{Cuenta, fecha},
+    nativo::{Estado, host_valido, id_sesion, origen_valido},
+};
+
+use super::{
+    aplicacion,
+    dominio::{RECURSOS, RechazoTurno, Repositorio, Unidad, VistaAgenda},
+    mysql::MariaDb,
+    vista,
+};
+
+#[derive(Clone, Copy)]
+enum Pantalla {
+    Agenda,
+    Ficha(u64),
+    Recurso(usize),
+    Hospital,
+    Camas,
+    Censo(Unidad),
+}
+
+pub fn rutas() -> Router<Estado> {
+    [
+        ("/ambulatorio", Pantalla::Agenda),
+        ("/hospital", Pantalla::Hospital),
+        ("/hospital/recepcion", Pantalla::Camas),
+    ]
+    .into_iter()
+    .fold(Router::new(), |router, (ruta, pantalla)| {
+        router.route(
+            ruta,
+            get(move |State(estado), headers, Query(filtros)| {
+                cargar(estado, headers, filtros, pantalla)
+            }),
+        )
+    })
+    .route("/ambulatorio/buscar", post(buscar))
+    .route("/ambulatorio/turnos", post(agendar))
+    .route("/ambulatorio/turnos/{id}/reprogramar", post(reprogramar))
+    .route("/ambulatorio/turnos/{id}/recepcion", post(recepcion))
+    .route("/ambulatorio/turnos/{id}/atencion", post(atencion))
+    .route(
+        "/ambulatorio/turnos/{id}",
+        get(
+            |State(estado), headers, Path(id): Path<u64>, Query(filtros)| {
+                cargar(estado, headers, filtros, Pantalla::Ficha(id))
+            },
+        ),
+    )
+    .route(
+        "/ambulatorio/recursos/{tipo}",
+        get(
+            |State(estado), headers, Path(tipo): Path<String>, Query(filtros)| async move {
+                let Some(indice) = RECURSOS.iter().position(|(clave, _, _, _)| *clave == tipo)
+                else {
+                    return StatusCode::NOT_FOUND.into_response();
+                };
+                cargar(estado, headers, filtros, Pantalla::Recurso(indice)).await
+            },
+        )
+        .post(
+            |State(estado), headers, Path(tipo): Path<String>, Form(form)| {
+                guardar_recurso(estado, headers, tipo, None, form)
+            },
+        )
+        .layer(DefaultBodyLimit::max(65_536)),
+    )
+    .route(
+        "/ambulatorio/recursos/{tipo}/{id}",
+        post(
+            |State(estado), headers, Path((tipo, id)): Path<(String, u64)>, Form(form)| {
+                guardar_recurso(estado, headers, tipo, Some(id), form)
+            },
+        )
+        .put(
+            |State(estado), headers, Path((tipo, id)): Path<(String, u64)>, Form(form)| {
+                guardar_recurso(estado, headers, tipo, Some(id), form)
+            },
+        )
+        .layer(DefaultBodyLimit::max(65_536)),
+    )
+    .route(
+        "/hospital/servicios/{area}",
+        get(
+            |State(estado), headers, Path(area): Path<String>, Query(filtros)| async move {
+                let Some(unidad) = Unidad::desde(&area) else {
+                    return StatusCode::NOT_FOUND.into_response();
+                };
+                cargar(estado, headers, filtros, Pantalla::Censo(unidad)).await
+            },
+        ),
+    )
+}
+
+async fn guardar_recurso(
+    estado: Estado,
+    headers: HeaderMap,
+    tipo: String,
+    id: Option<u64>,
+    form: HashMap<String, String>,
+) -> Response {
+    if !origen_valido(&estado, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(actor) = id_sesion(&estado, &headers) else {
+        return Redirect::to("/login").into_response();
+    };
+    let Some(&(tipo, _, _, personal)) = RECURSOS.iter().find(|(clave, _, _, _)| *clave == tipo)
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some((nombre, detalle)) = aplicacion::recurso(&form, tipo) else {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Revisa el nombre y el detalle del recurso.",
+        )
+            .into_response();
+    };
+    let edicion = if let Some(id) = id {
+        let Some(revision) = form
+            .get("revision")
+            .and_then(|valor| valor.parse::<u64>().ok())
+            .filter(|&valor| valor > 0)
+        else {
+            return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+        };
+        Some((id, revision))
+    } else {
+        None
+    };
+    let accion = if edicion.is_some() {
+        "actualizar"
+    } else {
+        "escribir"
+    };
+    ejecutar_mutacion(
+        estado,
+        actor,
+        "ambulatorio.ficha",
+        accion,
+        move |db, empresa, _| {
+            let resultado = MariaDb(db)
+                .guardar_recurso(empresa, actor, tipo, personal, edicion, &nombre, &detalle)
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            Ok(match resultado {
+                Ok(()) => Redirect::to(&format!("/ambulatorio/recursos/{tipo}")).into_response(),
+                Err(RechazoTurno::RevisionObsoleta) => (
+                    StatusCode::CONFLICT,
+                    "El recurso cambió. Recarga la página antes de guardarlo.",
+                )
+                    .into_response(),
+                Err(_) => StatusCode::NOT_FOUND.into_response(),
+            })
+        },
+    )
+    .await
+}
+
+async fn buscar(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    if !origen_valido(&estado, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if id_sesion(&estado, &headers).is_none() {
+        return Redirect::to("/login").into_response();
+    }
+    let Some(filtros) = aplicacion::filtros(&form) else {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Revisa las fechas y los filtros de búsqueda.",
+        )
+            .into_response();
+    };
+    if !estado.guardar_busqueda_ambulatoria(&headers, filtros) {
+        return Redirect::to("/login").into_response();
+    }
+    Redirect::to("/ambulatorio?vista=busqueda#turnos").into_response()
+}
+
+async fn agendar(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    if !origen_valido(&estado, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(actor) = id_sesion(&estado, &headers) else {
+        return Redirect::to("/login").into_response();
+    };
+    let Some(reserva) = aplicacion::reserva(&form) else {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Revisa la identificación, el horario y los datos del turno.",
+        )
+            .into_response();
+    };
+    ejecutar_mutacion(
+        estado,
+        actor,
+        "ambulatorio.index",
+        "escribir",
+        move |db, empresa, _| {
+            let profesional = Cuenta::cargar(db, reserva.profesional)
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            if !profesional.is_some_and(|cuenta| {
+                cuenta.usuario.id_empresa == Some(empresa) && es_clinico(&cuenta)
+            }) {
+                return Ok((
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "Selecciona un profesional activo con permisos clínicos.",
+                )
+                    .into_response());
+            }
+            MariaDb(db)
+                .agendar(empresa, actor, reserva)
+                .map(|resultado| responder_turno(resultado.map(|_| ())))
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+        },
+    )
+    .await
+}
+
+async fn recepcion(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    if !origen_valido(&estado, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(actor) = id_sesion(&estado, &headers) else {
+        return Redirect::to("/login").into_response();
+    };
+    let Some(destino) = form
+        .get("estado")
+        .filter(|estado| {
+            matches!(
+                estado.as_str(),
+                "confirmado" | "espera" | "cancelado" | "ausente"
+            )
+        })
+        .cloned()
+    else {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    };
+    ejecutar_mutacion(
+        estado,
+        actor,
+        "ambulatorio.index",
+        "actualizar",
+        move |db, empresa, _| {
+            MariaDb(db)
+                .recepcion(empresa, actor, id, &destino)
+                .map(responder_turno)
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+        },
+    )
+    .await
+}
+
+async fn reprogramar(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    if !origen_valido(&estado, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(actor) = id_sesion(&estado, &headers) else {
+        return Redirect::to("/login").into_response();
+    };
+    let revision = form
+        .get("revision")
+        .and_then(|valor| valor.parse::<u64>().ok())
+        .filter(|&valor| valor > 0);
+    let (Some(revision), Some(horario)) = (revision, aplicacion::horario(&form)) else {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Revisa la fecha, duración y profesional del turno.",
+        )
+            .into_response();
+    };
+    ejecutar_mutacion(
+        estado,
+        actor,
+        "ambulatorio.index",
+        "actualizar",
+        move |db, empresa, _| {
+            let profesional = Cuenta::cargar(db, horario.profesional)
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            if !profesional.is_some_and(|cuenta| {
+                cuenta.usuario.id_empresa == Some(empresa) && es_clinico(&cuenta)
+            }) {
+                return Ok((
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "Selecciona un profesional activo con permisos clínicos.",
+                )
+                    .into_response());
+            }
+            MariaDb(db)
+                .reprogramar(empresa, actor, id, revision, horario)
+                .map(responder_turno)
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+        },
+    )
+    .await
+}
+
+async fn atencion(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    if !origen_valido(&estado, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(actor) = id_sesion(&estado, &headers) else {
+        return Redirect::to("/login").into_response();
+    };
+    let Some(destino) = form
+        .get("estado")
+        .filter(|destino| matches!(destino.as_str(), "atencion" | "atendido"))
+        .cloned()
+    else {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    };
+    ejecutar_mutacion(
+        estado,
+        actor,
+        "ambulatorio.ficha",
+        "actualizar",
+        move |db, empresa, cuenta| {
+            MariaDb(db)
+                .atencion(empresa, actor, id, &destino, cuenta.usuario.administrador)
+                .map(|resultado| match resultado {
+                    Ok(()) => Redirect::to(&format!("/ambulatorio/turnos/{id}")).into_response(),
+                    Err(error) => responder_turno(Err(error)),
+                })
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+        },
+    )
+    .await
+}
+
+async fn ejecutar_mutacion(
+    estado: Estado,
+    actor: u64,
+    opcion: &'static str,
+    accion: &'static str,
+    operacion: impl FnOnce(&mut Conn, u64, &Cuenta) -> Result<Response, StatusCode> + Send + 'static,
+) -> Response {
+    if !estado.base.es_maria() {
+        return (
+            StatusCode::NOT_IMPLEMENTED,
+            "El módulo clínico todavía requiere MariaDB.",
+        )
+            .into_response();
+    }
+    let resultado = tokio::task::spawn_blocking(move || {
+        let fallo = |_| StatusCode::SERVICE_UNAVAILABLE;
+        let mut db = estado.base.maria().and_then(Conn::new).map_err(fallo)?;
+        let cuenta = Cuenta::cargar(&mut db, actor)
+            .map_err(fallo)?
+            .ok_or(StatusCode::UNAUTHORIZED)?;
+        let empresa = cuenta
+            .empresa
+            .filter(|e| !e.configuracion_inicial_pendiente)
+            .ok_or(StatusCode::FORBIDDEN)?;
+        if !cuenta.permiso("ambulatorio.index", "leer")
+            || !cuenta.permiso(opcion, "leer")
+            || !cuenta.permiso(opcion, accion)
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        operacion(&mut db, empresa.id, &cuenta)
+    })
+    .await;
+    match resultado {
+        Ok(Ok(respuesta)) => respuesta,
+        Ok(Err(StatusCode::UNAUTHORIZED)) => Redirect::to("/login").into_response(),
+        Ok(Err(error)) => error.into_response(),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+fn responder_turno(resultado: Result<(), RechazoTurno>) -> Response {
+    let (estado, mensaje) = match resultado {
+        Ok(()) => return Redirect::to("/ambulatorio").into_response(),
+        Err(RechazoTurno::NoEncontrado) => (StatusCode::NOT_FOUND, "No se encontró el turno."),
+        Err(RechazoTurno::PersonaSinNombre) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Ingresa los nombres para registrar un paciente nuevo.",
+        ),
+        Err(RechazoTurno::CatalogoInvalido) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Selecciona una opción del catálogo de la empresa.",
+        ),
+        Err(RechazoTurno::Cruce) => (
+            StatusCode::CONFLICT,
+            "El paciente, el profesional o el consultorio ya tienen un turno en ese horario.",
+        ),
+        Err(RechazoTurno::TransicionInvalida) => (
+            StatusCode::CONFLICT,
+            "Cambió el estado del turno. Recarga la agenda.",
+        ),
+        Err(RechazoTurno::RevisionObsoleta) => (
+            StatusCode::CONFLICT,
+            "El turno cambió. Actualiza la agenda y vuelve a intentarlo.",
+        ),
+        Err(RechazoTurno::ProfesionalNoAutorizado) => (
+            StatusCode::FORBIDDEN,
+            "Solo el profesional responsable o un administrador puede cambiar el estado de la atención.",
+        ),
+        Err(RechazoTurno::RegistroClinicoIncompleto) => (
+            StatusCode::CONFLICT,
+            "Registra la nota de consulta o el informe del procedimiento antes de cerrar.",
+        ),
+    };
+    (estado, mensaje).into_response()
+}
+
+fn es_clinico(cuenta: &Cuenta) -> bool {
+    cuenta.permiso("ambulatorio.index", "leer")
+        && ["leer", "escribir", "actualizar"]
+            .into_iter()
+            .all(|accion| cuenta.permiso("ambulatorio.ficha", accion))
+}
+
+async fn cargar(
+    estado: Estado,
+    headers: HeaderMap,
+    filtros: HashMap<String, String>,
+    pantalla: Pantalla,
+) -> Response {
+    if !host_valido(&estado, &headers) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let Some(usuario) = id_sesion(&estado, &headers) else {
+        return Redirect::to("/login").into_response();
+    };
+    if !estado.base.es_maria() {
+        return (
+            StatusCode::NOT_IMPLEMENTED,
+            "El módulo clínico todavía requiere MariaDB.",
+        )
+            .into_response();
+    }
+    let pagina = filtros
+        .get("pagina")
+        .map_or(Some(1), |valor| valor.parse::<u32>().ok());
+    let Some(pagina) = pagina.filter(|&pagina| (1..=100_000).contains(&pagina)) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let modo = match filtros.get("vista").map(String::as_str) {
+        Some("semana") => VistaAgenda::Semana,
+        Some("laboratorio") => VistaAgenda::Laboratorio,
+        Some("busqueda") => match estado.busqueda_ambulatoria(&headers) {
+            Some(filtros) => VistaAgenda::Busqueda(filtros),
+            None => return Redirect::to("/ambulatorio").into_response(),
+        },
+        _ => VistaAgenda::Dia,
+    };
+    let bitacora = filtros
+        .get("panel")
+        .is_some_and(|valor| valor == "bitacora");
+    let resultado = tokio::task::spawn_blocking(move || {
+        let fallo = |_| StatusCode::SERVICE_UNAVAILABLE;
+        let mut db = estado.base.maria().and_then(Conn::new).map_err(fallo)?;
+        let cuenta = Cuenta::cargar(&mut db, usuario)
+            .map_err(fallo)?
+            .ok_or(StatusCode::UNAUTHORIZED)?;
+        let empresa = cuenta
+            .empresa
+            .filter(|e| !e.configuracion_inicial_pendiente)
+            .ok_or(StatusCode::FORBIDDEN)?;
+        let ambulatorio = cuenta.permiso("ambulatorio.index", "leer");
+        let ficha = ambulatorio && cuenta.permiso("ambulatorio.ficha", "leer");
+        let hospital = cuenta.permiso("hospitalizacion.index", "leer");
+        let recepcion = hospital && cuenta.permiso("hospitalizacion.recepcion", "leer");
+        let autorizado = match pantalla {
+            Pantalla::Agenda => ambulatorio && (!matches!(modo, VistaAgenda::Laboratorio) || ficha),
+            Pantalla::Ficha(_) | Pantalla::Recurso(_) => ficha,
+            Pantalla::Hospital => hospital,
+            Pantalla::Camas => recepcion,
+            Pantalla::Censo(unidad) => {
+                hospital
+                    && cuenta.permiso(
+                        &format!("hospitalizacion.servicios.{}", unidad.clave()),
+                        "leer",
+                    )
+            }
+        };
+        if !autorizado {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let (hoy, _) = fecha(&mut db).map_err(fallo)?;
+        let mut repo = MariaDb(&mut db);
+        let html = match pantalla {
+            Pantalla::Agenda => {
+                let ruta = modo.consulta_paginacion();
+                let laboratorio = matches!(modo, VistaAgenda::Laboratorio);
+                let mut agenda = repo
+                    .agenda(empresa.id, &hoy, modo, ficha, pagina)
+                    .map_err(fallo)?;
+                let escribir = cuenta.permiso("ambulatorio.index", "escribir");
+                let actualizar = cuenta.permiso("ambulatorio.index", "actualizar");
+                if !laboratorio {
+                    let candidatos: Vec<(u64, String)> = repo.0.exec(
+                        "SELECT id, name FROM users WHERE id_empresa = ? AND activo = 1 ORDER BY name, id",
+                        (empresa.id,),
+                    ).map_err(fallo)?;
+                    for (id, nombre) in candidatos {
+                        if Cuenta::cargar(repo.0, id).map_err(fallo)?.as_ref().is_some_and(es_clinico) {
+                            agenda.catalogos.profesionales.push((id, nombre));
+                        }
+                    }
+                }
+                vista::agenda(
+                    &cuenta.nombre,
+                    hospital,
+                    &hoy,
+                    agenda,
+                    ruta,
+                    laboratorio,
+                    ficha,
+                    escribir,
+                    actualizar,
+                    pagina,
+                )
+            }
+            Pantalla::Ficha(id) => {
+                let turno = repo
+                    .ficha(empresa.id, id)
+                    .map_err(fallo)?
+                    .ok_or(StatusCode::NOT_FOUND)?;
+                let eventos = if bitacora {
+                    Some(repo.bitacora(empresa.id, id).map_err(fallo)?)
+                } else {
+                    None
+                };
+                let puede_atender = cuenta.permiso("ambulatorio.ficha", "actualizar")
+                    && (cuenta.usuario.administrador || turno.id_profesional == usuario);
+                vista::ficha(&cuenta.nombre, hospital, &turno, eventos, puede_atender)
+            }
+            Pantalla::Recurso(indice) => {
+                let (tipo, titulo, _, personal) = RECURSOS[indice];
+                let recursos = repo
+                    .recursos(empresa.id, usuario, tipo, personal, pagina)
+                    .map_err(fallo)?;
+                vista::recursos(&cuenta.nombre, hospital, tipo, titulo, recursos, pagina,
+                    cuenta.permiso("ambulatorio.ficha", "escribir"),
+                    cuenta.permiso("ambulatorio.ficha", "actualizar"))
+            }
+            Pantalla::Hospital => {
+                let camas = recepcion
+                    .then(|| repo.indicadores(empresa.id))
+                    .transpose()
+                    .map_err(fallo)?;
+                vista::hospital(
+                    &cuenta.nombre,
+                    ambulatorio,
+                    &hoy,
+                    camas.as_deref(),
+                    |area| cuenta.permiso(&format!("hospitalizacion.servicios.{area}"), "leer"),
+                )
+            }
+            Pantalla::Camas => {
+                let camas = repo.camas(empresa.id, pagina).map_err(fallo)?;
+                vista::camas(&cuenta.nombre, ambulatorio, camas, pagina)
+            }
+            Pantalla::Censo(unidad) => {
+                let estancias = repo.censo(empresa.id, unidad, pagina).map_err(fallo)?;
+                vista::censo(&cuenta.nombre, ambulatorio, unidad, estancias, pagina)
+            }
+        };
+        Ok(html)
+    })
+    .await;
+    match resultado {
+        Ok(Ok(pagina)) => pagina.into_response(),
+        Ok(Err(StatusCode::UNAUTHORIZED)) => Redirect::to("/login").into_response(),
+        Ok(Err(error)) => error.into_response(),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}

@@ -27,11 +27,13 @@ return new class extends Migration
             $table->foreignId('id_persona')->nullable(false)->change();
         });
 
-        foreach (['erp_clientes_identificacion_empresa', 'erp_clientes_nombre_index'] as $indice) {
-            if (Schema::hasIndex('erp_clientes', $indice)) {
-                Schema::table('erp_clientes', fn (Blueprint $table) => $table->dropIndex($indice));
-            }
+        if (Schema::hasIndex('erp_clientes', 'erp_clientes_identificacion_empresa')) {
+            Schema::table('erp_clientes', fn (Blueprint $table) => $table->dropUnique('erp_clientes_identificacion_empresa'));
         }
+        if (Schema::hasIndex('erp_clientes', 'erp_clientes_nombre_index')) {
+            Schema::table('erp_clientes', fn (Blueprint $table) => $table->dropIndex('erp_clientes_nombre_index'));
+        }
+
         $columnas = array_values(array_intersect(self::COLUMNAS_DUPLICADAS, Schema::getColumnListing('erp_clientes')));
         if ($columnas !== []) {
             Schema::table('erp_clientes', fn (Blueprint $table) => $table->dropColumn($columnas));

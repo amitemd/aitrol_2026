@@ -6,6 +6,8 @@ use InvalidArgumentException;
 
 final readonly class IdentificacionFiscal
 {
+    public const MENSAJE_FORMATO = 'El número no tiene el formato del tipo de identificación seleccionado.';
+
     public string $numero;
 
     public function __construct(public TipoIdentificacion $tipo, string $numero)
@@ -18,7 +20,7 @@ final readonly class IdentificacionFiscal
         };
 
         if (preg_match($patron, $this->numero) !== 1) {
-            throw new InvalidArgumentException('El número no tiene el formato del tipo de identificación seleccionado.');
+            throw new InvalidArgumentException(self::MENSAJE_FORMATO);
         }
     }
 }

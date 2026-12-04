@@ -1,0 +1,106 @@
+#[derive(Clone, Copy)]
+pub enum Registro {
+    Venta,
+    Compra,
+    RetencionVenta,
+    RetencionCompra,
+}
+
+impl Registro {
+    pub fn permiso(self) -> &'static str {
+        match self {
+            Self::Venta => "ventas.documentos.index",
+            Self::Compra => "compras.documentos.index",
+            Self::RetencionVenta => "ventas.retenciones.index",
+            Self::RetencionCompra => "compras.retenciones.index",
+        }
+    }
+
+    pub fn origen(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Venta => ("ventas", "documentos"),
+            Self::Compra => ("compras", "documentos"),
+            Self::RetencionVenta => ("ventas", "retenciones"),
+            Self::RetencionCompra => ("compras", "retenciones"),
+        }
+    }
+
+    pub fn titulo(self) -> &'static str {
+        match self {
+            Self::Venta => "Facturas de venta",
+            Self::Compra => "Facturas de compra",
+            Self::RetencionVenta => "Retenciones de venta",
+            Self::RetencionCompra => "Retenciones de compra",
+        }
+    }
+}
+
+pub struct Ambito {
+    pub empresa: u64,
+    pub sucursal: u64,
+    pub periodo: u16,
+}
+
+pub struct Filtros<'a> {
+    pub desde: Option<&'a str>,
+    pub hasta: Option<&'a str>,
+    pub q: &'a str,
+    pub pagina: u64,
+    pub por_pagina: u64,
+}
+
+#[derive(Debug)]
+pub struct Documento {
+    pub id: u64,
+    pub numero: String,
+    pub fecha: String,
+    pub tercero: String,
+    pub subtotal: u64,
+    pub impuesto: u64,
+    pub total: u64,
+    pub anulado: bool,
+}
+
+pub struct Detalle {
+    pub documento: Documento,
+    pub observacion: Option<String>,
+    pub motivo: Option<String>,
+    pub anulado_el: Option<String>,
+    pub origen: Option<String>,
+    pub lineas: Vec<Linea>,
+}
+
+pub struct Linea {
+    pub descripcion: String,
+    pub bodega: Option<String>,
+    pub tipo_retencion: Option<String>,
+    pub codigo_retencion: Option<String>,
+    pub base_retencion: Option<u64>,
+    pub porcentaje_retencion: Option<u64>,
+    pub cantidad: u64,
+    pub precio: u64,
+    pub total: u64,
+}
+
+pub struct Pagina {
+    pub total: u64,
+    pub documentos: Vec<Documento>,
+}
+
+#[derive(Debug)]
+pub struct ErrorRepositorio;
+
+pub trait Repositorio {
+    fn listar(
+        &mut self,
+        registro: Registro,
+        ambito: &Ambito,
+        filtros: &Filtros<'_>,
+    ) -> Result<Pagina, ErrorRepositorio>;
+    fn detalle(
+        &mut self,
+        registro: Registro,
+        ambito: &Ambito,
+        id: u64,
+    ) -> Result<Option<Detalle>, ErrorRepositorio>;
+}

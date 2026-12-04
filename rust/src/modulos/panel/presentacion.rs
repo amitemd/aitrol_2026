@@ -1,0 +1,643 @@
+use std::fmt::Write;
+
+use axum::response::Html;
+use serde_json::json;
+
+use crate::vista_acceso::{IDIOMAS, escapar as e, texto};
+
+use super::{
+    aplicacion::ruta_nativa,
+    dominio::{Cabecera, Datos, GRAFICOS, Indicador, orden},
+};
+
+const PENDIENTE: &str = r#"aria-disabled="true" title="Disponible cuando se migre este módulo""#;
+const MOVER: &str = r#"<div class="dashboard-mover" data-dashboard-mover hidden>
+    <span data-dashboard-grip draggable="true" aria-hidden="true" title="Arrastrar para mover"><i class="bi bi-grip-vertical"></i></span>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-dashboard-step="-1" aria-label="Mover antes"><i class="bi bi-arrow-left" aria-hidden="true"></i></button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-dashboard-step="1" aria-label="Mover después"><i class="bi bi-arrow-right" aria-hidden="true"></i></button>
+</div>"#;
+
+pub fn shell(
+    c: &Cabecera,
+    idioma: &str,
+    titulo: &str,
+    activa: &str,
+    contenido: &str,
+) -> Html<String> {
+    let iniciales: String = c
+        .nombre
+        .split_whitespace()
+        .take(2)
+        .filter_map(|palabra| palabra.chars().next())
+        .flat_map(char::to_uppercase)
+        .collect();
+    let mut idiomas = String::new();
+    for (codigo, nombre) in IDIOMAS {
+        let activo = if idioma == codigo {
+            r#"aria-current="true""#
+        } else {
+            ""
+        };
+        write!(idiomas, r#"<button class="dropdown-item aitrol-profile-locale" type="submit" name="idioma" value="{codigo}" {activo}>{}</button>"#, e(nombre)).unwrap();
+    }
+    let mut navegacion = String::new();
+    menu(c, None, activa, idioma, &mut navegacion);
+    let contrato_menu = if c.ordenar_menu {
+        r#"data-menu-orden-url="/menu/preferencias" data-menu-orden-csrf="""#
+    } else {
+        ""
+    };
+    let scripts = if activa == "dashboard" {
+        r#"<script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.1/dist/chart.umd.min.js" integrity="sha256-hzZMwrKnamaEkp59a4Cxiol3lNs4QAyv8fzxeRxpJdI=" crossorigin="anonymous" defer></script>
+        <script src="/panel-administrativo.js" defer></script>"#
+    } else {
+        ""
+    };
+    let contexto = contexto(c);
+    let avatar = if c.tiene_foto {
+        r#"<img data-aitrol-avatar src="/cuenta/foto" alt="" hidden>"#
+    } else {
+        ""
+    };
+    let mut accesos_clinicos = String::new();
+    for (permitido, ruta, icono, etiqueta) in [
+        (
+            c.ambulatorio,
+            "/ambulatorio",
+            "bi-heart-pulse",
+            "Ambulatorio",
+        ),
+        (
+            c.hospitalizacion,
+            "/hospital",
+            "bi-hospital",
+            "Hospitalización",
+        ),
+    ] {
+        if permitido {
+            let contenido = format!(
+                r#"
+                <i class="bi {icono}" aria-hidden="true"></i><span>{}</span>
+                <i class="bi bi-arrow-up-right aitrol-profile-indicator" aria-hidden="true"></i>"#,
+                texto(idioma, etiqueta)
+            );
+            write!(accesos_clinicos, r#"<a class="dropdown-item aitrol-profile-option" href="{ruta}" target="_top">{contenido}</a>"#).unwrap();
+        }
+    }
+    let valores = [
+        ("accesos_clinicos", accesos_clinicos),
+        ("clave_espacio", e(&c.clave_espacio)),
+        ("ruta_activa", e(activa)),
+        ("anio", c.anio.to_string()),
+        ("derechos", texto(idioma, "All rights reserved.")),
+        (
+            "icono_rol",
+            if c.administrador {
+                "bi-shield-check"
+            } else {
+                "bi-person"
+            }
+            .into(),
+        ),
+        (
+            "icono_modal",
+            match activa {
+                "clientes.index" => "bi-people",
+                "proveedores.index" => "bi-truck",
+                _ => "bi-receipt",
+            }
+            .into(),
+        ),
+        ("idioma", idioma.replace('_', "-")),
+        ("titulo", texto(idioma, titulo)),
+        ("contexto", contexto),
+        ("nombre", e(&c.nombre)),
+        ("correo", e(&c.correo)),
+        ("iniciales", e(&iniciales)),
+        ("avatar", avatar.to_string()),
+        (
+            "rol",
+            texto(
+                idioma,
+                if c.administrador {
+                    "Administrador"
+                } else {
+                    "Usuario"
+                },
+            ),
+        ),
+        (
+            "idioma_actual",
+            IDIOMAS
+                .iter()
+                .find(|(codigo, _)| *codigo == idioma)
+                .map_or("Español", |(_, nombre)| nombre)
+                .to_string(),
+        ),
+        ("idiomas", idiomas),
+        ("navegacion", navegacion),
+        ("contrato_menu", contrato_menu.to_string()),
+        ("contenido", contenido.to_string()),
+        ("scripts", scripts.to_string()),
+    ];
+    let plantilla = include_str!("../../panel_nativo.html");
+    let mut html = String::with_capacity(plantilla.len() + contenido.len());
+    let mut resto = plantilla;
+    while let Some((antes, despues)) = resto.split_once("{{") {
+        html.push_str(antes);
+        let (clave, siguiente) = despues
+            .split_once("}}")
+            .expect("marca de plantilla cerrada");
+        html.push_str(
+            &valores
+                .iter()
+                .find(|(nombre, _)| *nombre == clave)
+                .expect("marca de plantilla conocida")
+                .1,
+        );
+        resto = siguiente;
+    }
+    html.push_str(resto);
+    Html(html)
+}
+
+fn contexto(c: &Cabecera) -> String {
+    let Some(empresa) = c.empresa.as_deref() else {
+        return String::new();
+    };
+    let mut sucursales = String::new();
+    let mut periodos = String::new();
+    if c.sucursal.is_none() {
+        sucursales
+            .push_str(r#"<option value="" selected disabled>Selecciona una sucursal</option>"#);
+    }
+    for sucursal in &c.sucursales {
+        let seleccionado = if c.sucursal == Some(sucursal.id) {
+            " selected"
+        } else {
+            ""
+        };
+        write!(
+            sucursales,
+            r#"<option value="{}"{seleccionado}>{}</option>"#,
+            sucursal.id,
+            e(&sucursal.nombre)
+        )
+        .unwrap();
+    }
+    for anio in (c.anio - 10..=c.anio)
+        .rev()
+        .chain((c.periodo < c.anio - 10 || c.periodo > c.anio).then_some(c.periodo))
+    {
+        let seleccionado = if c.periodo == anio { " selected" } else { "" };
+        write!(
+            periodos,
+            r#"<option value="{anio}"{seleccionado}>{anio}</option>"#
+        )
+        .unwrap();
+    }
+    let empresa = e(empresa);
+    let sucursal = e(c.sucursal_nombre().unwrap_or("Sucursal"));
+    let periodo = c.periodo;
+    format!(
+        r#"<li class="nav-item dropdown">
+        <button id="aitrol-contexto-toggle" class="nav-link aitrol-contexto" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
+            <i class="bi bi-buildings" aria-hidden="true"></i>
+            <span class="aitrol-contexto-empresa">{empresa}</span>
+            <span class="aitrol-contexto-sucursal">{sucursal}</span>
+            <span class="aitrol-contexto-periodo">{periodo}</span>
+            <i class="bi bi-chevron-down d-none d-lg-inline" aria-hidden="true"></i>
+        </button>
+        <div class="dropdown-menu dropdown-menu-end aitrol-contexto-menu p-3" aria-labelledby="aitrol-contexto-toggle">
+            <span class="text-body-secondary small">Empresa</span>
+            <strong class="d-block text-break mb-3">{empresa}</strong>
+            <form method="post" action="/contexto">
+                <label class="form-label" for="aitrol-contexto-sucursal">Sucursal</label>
+                <select class="form-select mb-3" id="aitrol-contexto-sucursal" name="id_sucursal" required>{sucursales}</select>
+                <label class="form-label" for="aitrol-contexto-periodo">Año del período</label>
+                <select class="form-select mb-3" id="aitrol-contexto-periodo" name="periodo" required>{periodos}</select>
+                <button class="btn btn-primary w-100" type="submit">Aplicar contexto</button>
+            </form>
+        </div>
+    </li>"#
+    )
+}
+
+fn menu(c: &Cabecera, padre: Option<u64>, activa: &str, idioma: &str, html: &mut String) {
+    for opcion in c.menu.iter().filter(|o| o.padre == padre) {
+        let raiz = padre.is_none();
+        let movible = raiz && c.ordenar_menu;
+        let hijos = opcion.ruta.is_none() && c.menu.iter().any(|o| o.padre == Some(opcion.id));
+        let abierto = hijos
+            && c.menu
+                .iter()
+                .any(|o| o.padre == Some(opcion.id) && o.ruta.as_deref() == Some(activa));
+        let seleccionado = abierto || opcion.ruta.as_deref() == Some(activa);
+        let datos = if raiz {
+            format!(r#" data-menu-principal="{}""#, opcion.id)
+        } else {
+            String::new()
+        };
+        let clase = if abierto { " menu-open" } else { "" };
+        write!(html, r#"<li class="nav-item{clase}"{datos}>"#).unwrap();
+        let activo = if seleccionado { " active" } else { "" };
+        let mover = if movible {
+            r#" data-menu-movible draggable="false" tabindex="0" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown""#
+        } else {
+            ""
+        };
+        let etiqueta = texto(idioma, &opcion.nombre);
+        let destino = match opcion
+            .ruta
+            .as_deref()
+            .and_then(|clave| ruta_nativa(clave).map(|url| (clave, url)))
+        {
+            Some((clave, url)) => format!(
+                r#"href="{url}" data-workspace-link="{}" data-workspace-label="{etiqueta}""#,
+                e(clave)
+            ),
+            None if hijos => format!(r##"href="#" aria-expanded="{abierto}""##),
+            None if opcion.ruta.is_some() => PENDIENTE.to_owned(),
+            None => String::new(),
+        };
+        let tag = if opcion.ruta.is_some() || hijos {
+            "a"
+        } else {
+            "div"
+        };
+        let icono = e(opcion.icono.as_deref().unwrap_or("bi-circle"));
+        let nombre = etiqueta;
+        let flecha = if hijos {
+            r#"<i class="nav-arrow bi bi-chevron-right" aria-hidden="true"></i>"#
+        } else {
+            ""
+        };
+        let asa = if movible {
+            r#"<i class="bi bi-grip-vertical menu-orden-agarre" aria-hidden="true"></i>"#
+        } else {
+            ""
+        };
+        let ruta = if opcion.ruta.is_some() {
+            " data-panel-search-item"
+        } else {
+            ""
+        };
+        write!(html, r#"<{tag} class="nav-link{activo}" {destino}{mover}{ruta}>{asa}<i class="nav-icon bi {icono}" aria-hidden="true"></i><p class="text-wrap text-break">{nombre} {flecha}</p></{tag}>"#).unwrap();
+        if hijos {
+            html.push_str(r#"<ul class="nav nav-treeview">"#);
+            menu(c, Some(opcion.id), activa, idioma, html);
+            html.push_str("</ul>");
+        }
+        html.push_str("</li>");
+    }
+}
+
+pub fn dashboard(c: &Cabecera, d: &Datos, idioma: &str) -> String {
+    let mut html = String::new();
+    let t = |s| texto(idioma, s);
+    let meses = [
+        "ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "sept.", "oct.", "nov.",
+        "dic.",
+    ];
+    let chart = e(&json!({ "meses": meses, "series": d.series }).to_string());
+    let preferencias = e(&d.preferencias.to_string());
+    let orden = e(&orden().to_string());
+    let guardar = if d.personalizable {
+        "/dashboard/preferencias"
+    } else {
+        ""
+    };
+    let sucursal = e(c.sucursal_nombre().unwrap_or("Selecciona una sucursal"));
+    let periodo = c.periodo;
+    write!(html, r#"<div class="app-content dashboard-admin" data-admin-dashboard data-preferences="{preferencias}"
+        data-default-order="{orden}" data-chart="{chart}" data-save-url="{guardar}" data-csrf=""
+        data-saved="Preferencias guardadas." data-save-error="No se pudieron guardar las preferencias. Inténtalo de nuevo."
+        data-chart-error="No se pudo cargar el gráfico." data-moved="Orden actualizado.">
+        <div class="container-fluid"><header class="dashboard-heading">
+        <div><h1>{}</h1><p>{sucursal} <span aria-hidden="true">·</span> {} {periodo}</p></div>"#,
+        t("Panel general"), t("Período")).unwrap();
+    let mover = if d.personalizable {
+        html.push_str(r#"<div class="dashboard-tools">
+            <button type="button" class="btn btn-outline-primary" data-dashboard-edit aria-expanded="false"><i class="bi bi-sliders2" aria-hidden="true"></i> Personalizar</button>
+            <div class="dashboard-tools" data-dashboard-edit-tools hidden>
+                <button type="button" class="btn btn-outline-secondary" data-dashboard-reset>Restablecer</button>
+                <button type="button" class="btn btn-outline-secondary" data-dashboard-cancel>Cancelar</button>
+                <button type="button" class="btn btn-primary" data-dashboard-save><i class="bi bi-check-lg" aria-hidden="true"></i> Guardar</button>
+            </div></div>"#);
+        MOVER
+    } else {
+        ""
+    };
+    html.push_str(r#"</header><p class="dashboard-status text-body-secondary small" data-dashboard-status role="status"></p>"#);
+    html.push_str(r#"<section class="dashboard-metrics" data-dashboard-lane="indicadores" aria-label="Indicadores">"#);
+    if let Some(ids) = d.preferencias["distribucion"]["indicadores"].as_array() {
+        for id in ids.iter().filter_map(|v| v.as_str()) {
+            if let Some(i) = d.indicadores.iter().find(|i| i.id == id) {
+                indicador(&mut html, i, mover, idioma);
+            }
+        }
+    }
+    html.push_str(r#"</section><section class="dashboard-panels" data-dashboard-lane="paneles" aria-label="Cuadros del panel">"#);
+    if let Some(ids) = d.preferencias["distribucion"]["paneles"].as_array() {
+        for id in ids.iter().filter_map(|v| v.as_str()) {
+            let (icono, titulo) = match id {
+                "tendencia" => ("bi-graph-up", "Evolución mensual"),
+                "alertas" => ("bi-bell", "Requiere atención"),
+                "accesos" => ("bi-grid", "Accesos rápidos"),
+                "productos" if d.productos.is_some() => {
+                    ("bi-box-seam", "Últimos productos registrados")
+                }
+                _ => continue,
+            };
+            write!(html, r#"<article class="dashboard-card dashboard-panel" data-dashboard-card="{id}">
+                <header class="dashboard-panel-heading"><h2><i class="bi {icono}" aria-hidden="true"></i> {}</h2>
+                <div class="dashboard-tools">"#, t(titulo)).unwrap();
+            if id == "tendencia" {
+                html.push_str(r#"<select class="form-select form-select-sm" data-dashboard-chart-type aria-label="Tipo de gráfico">"#);
+                for (id, nombre) in GRAFICOS {
+                    let seleccionado = if d.preferencias["grafico"].as_str() == Some(id) {
+                        " selected"
+                    } else {
+                        ""
+                    };
+                    write!(
+                        html,
+                        r#"<option value="{id}"{seleccionado}>{}</option>"#,
+                        t(nombre)
+                    )
+                    .unwrap();
+                }
+                html.push_str("</select>");
+            }
+            write!(
+                html,
+                r#"{mover}</div></header><div class="dashboard-panel-body">"#
+            )
+            .unwrap();
+            cuerpo_panel(&mut html, id, d, idioma);
+            html.push_str("</div></article>");
+        }
+    }
+    html.push_str("</section></div></div>");
+    html
+}
+
+fn indicador(html: &mut String, i: &Indicador, mover: &str, idioma: &str) {
+    let titulo = texto(idioma, i.titulo);
+    let nota = texto(idioma, &i.nota);
+    let (id, icono) = (i.id, i.icono);
+    let titulo = if matches!(id, "ventas" | "compras" | "bancos") {
+        format!("<a {PENDIENTE}>{titulo}</a>")
+    } else {
+        titulo
+    };
+    write!(html, r#"<article class="dashboard-card dashboard-metric" data-dashboard-card="{id}">
+        <div class="dashboard-metric-heading"><i class="bi {icono}" aria-hidden="true"></i><h2>{titulo}</h2></div>
+        <div class="dashboard-value">"#).unwrap();
+    if i.valores.is_empty() {
+        write!(
+            html,
+            r#"<span class="dashboard-empty">{}</span>"#,
+            texto(idioma, "Sin datos")
+        )
+        .unwrap();
+    }
+    for (moneda, valor) in &i.valores {
+        write!(
+            html,
+            "<div><small>{}</small> {}</div>",
+            e(moneda),
+            importe(*valor, idioma)
+        )
+        .unwrap();
+    }
+    write!(
+        html,
+        r#"</div><div class="dashboard-metric-footer"><span>{nota}</span>{mover}</div></article>"#
+    )
+    .unwrap();
+}
+
+fn cuerpo_panel(html: &mut String, id: &str, d: &Datos, idioma: &str) {
+    let t = |s| texto(idioma, s);
+    match id {
+        "tendencia" => {
+            html.push_str(r#"<div class="dashboard-chart">"#);
+            if d.series.is_empty() {
+                write!(
+                    html,
+                    r#"<p class="dashboard-empty dashboard-chart-empty">{}</p>"#,
+                    t("Sin datos comerciales para este período.")
+                )
+                .unwrap();
+            } else {
+                html.push_str(r#"<canvas id="sales-chart" role="img" aria-label="Evolución mensual de ventas y compras en USD"></canvas>
+                    <p class="dashboard-empty dashboard-chart-empty" data-dashboard-chart-error hidden></p>"#);
+            }
+            html.push_str("</div>");
+        }
+        "alertas" => {
+            html.push_str(r#"<ul class="dashboard-list">"#);
+            if d.alertas.is_empty() {
+                write!(
+                    html,
+                    r#"<li class="dashboard-empty">{}</li>"#,
+                    t("No hay alertas disponibles.")
+                )
+                .unwrap();
+            }
+            for (nombre, cantidad) in &d.alertas {
+                let clase = if *cantidad > 0 { " has-items" } else { "" };
+                write!(html, r#"<li><a {PENDIENTE}><span>{}</span><strong class="dashboard-alert-count{clase}">{cantidad}</strong></a></li>"#, t(nombre)).unwrap();
+            }
+            html.push_str("</ul>");
+        }
+        "accesos" => {
+            html.push_str(r#"<ul class="dashboard-links">"#);
+            if d.accesos.is_empty() {
+                write!(
+                    html,
+                    r#"<li class="dashboard-empty">{}</li>"#,
+                    t("No hay accesos disponibles.")
+                )
+                .unwrap();
+            }
+            for item in &d.accesos {
+                let destino = ruta_nativa(item.ruta)
+                    .filter(|_| !item.accion)
+                    .map_or_else(|| PENDIENTE.to_owned(), |url| format!(r#"href="{url}""#));
+                let flecha = if item.accion {
+                    "bi-plus-lg"
+                } else {
+                    "bi-arrow-up-right"
+                };
+                write!(
+                    html,
+                    r#"<li><a {destino}><i class="bi {}" aria-hidden="true"></i>{}
+                    <i class="bi {flecha}" aria-hidden="true"></i></a></li>"#,
+                    item.icono,
+                    t(item.nombre)
+                )
+                .unwrap();
+            }
+            html.push_str("</ul>");
+        }
+        "productos" => {
+            html.push_str(r#"<ul class="dashboard-list dashboard-products">"#);
+            if let Some(productos) = &d.productos {
+                if productos.is_empty() {
+                    write!(
+                        html,
+                        r#"<li class="dashboard-empty">{}</li>"#,
+                        t("Todavía no hay productos registrados.")
+                    )
+                    .unwrap();
+                }
+                for producto in productos {
+                    let valor = producto.precio.map_or_else(String::new, |p| {
+                        format!("<small>USD {}</small>", importe(p, idioma))
+                    });
+                    let imagen = producto.imagen.map_or_else(
+                        || r#"<i class="bi bi-box-seam" aria-hidden="true"></i>"#.into(),
+                        |id| format!(r#"<img width="40" height="40" class="rounded object-fit-contain" loading="lazy" alt="" src="/inventarios/productos/{}/imagen/{id}">"#, producto.id),
+                    );
+                    write!(html, r#"<li>{imagen}<a {PENDIENTE}>
+                        <span>{}</span><small class="text-body-secondary">{}</small></a>{valor}</li>"#, e(&producto.nombre), e(&producto.codigo)).unwrap();
+                }
+            }
+            write!(
+                html,
+                r#"</ul><a class="dashboard-list-more" {PENDIENTE}>{}</a>"#,
+                t("Ver todos los productos")
+            )
+            .unwrap();
+        }
+        _ => {}
+    }
+}
+
+fn importe(centavos: i64, idioma: &str) -> String {
+    let absoluto = centavos.unsigned_abs();
+    let signo = if centavos < 0 { "-" } else { "" };
+    let (miles, decimal) = match idioma {
+        "en" | "zh_CN" => (',', '.'),
+        "fr" => ('\u{202f}', ','),
+        _ => ('.', ','),
+    };
+    let entero = (absoluto / 100).to_string();
+    let mut agrupado = String::new();
+    for (indice, digito) in entero.chars().enumerate() {
+        if indice > 0 && (entero.len() - indice).is_multiple_of(3) {
+            agrupado.push(miles);
+        }
+        agrupado.push(digito);
+    }
+    format!("{signo}{agrupado}{decimal}{:02}", absoluto % 100)
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use crate::modulos::panel::{
+        aplicacion::preferencias,
+        dominio::{Opcion, Sucursal},
+    };
+    use serde_json::Value;
+
+    #[test]
+    fn panel_y_clientes_comparten_el_menu_y_los_componentes_de_aitrol() {
+        let opcion = |id, padre, nombre: &str, ruta: Option<&str>| Opcion {
+            id,
+            padre,
+            nombre: nombre.into(),
+            ruta: ruta.map(str::to_owned),
+            icono: None,
+            solo_administrador: false,
+        };
+        let mut cuenta = Cabecera {
+            clave_espacio: "1:1".into(),
+            ambulatorio: true,
+            hospitalizacion: true,
+            nombre: "<Alex> {{titulo}}".into(),
+            correo: "prueba@example.invalid".into(),
+            tiene_foto: true,
+            administrador: true,
+            empresa: Some("Empresa".into()),
+            sucursales: vec![Sucursal {
+                id: 1,
+                nombre: "Matriz".into(),
+            }],
+            sucursal: Some(1),
+            periodo: 2026,
+            anio: 2026,
+            menu: vec![
+                opcion(1, None, "Panel general", Some("dashboard")),
+                opcion(2, None, "Clientes", None),
+                opcion(3, Some(2), "Lista de clientes", Some("clientes.index")),
+                opcion(4, None, "Ventas", Some("ventas.documentos.index")),
+                opcion(5, None, "Inventario", Some("inventarios.productos.index")),
+                opcion(6, None, "Kardex", Some("inventarios.kardex.index")),
+            ],
+            ordenar_menu: true,
+        };
+        let datos = Datos {
+            preferencias: preferencias(&Value::Null, false).unwrap(),
+            personalizable: true,
+            indicadores: vec![Indicador {
+                id: "ventas",
+                titulo: "Ventas netas",
+                icono: "bi-cart-check",
+                valores: vec![("USD".into(), 2125)],
+                nota: "2026".into(),
+            }],
+            series: vec![json!({"id":"ventas","titulo":"Ventas netas","valores":[21.25]})],
+            alertas: vec![],
+            accesos: vec![],
+            productos: Some(vec![]),
+        };
+        let inicio = shell(
+            &cuenta,
+            "es",
+            "Panel general",
+            "dashboard",
+            &dashboard(&cuenta, &datos, "es"),
+        )
+        .0;
+        let clientes = shell(
+            &cuenta,
+            "es",
+            "Clientes",
+            "clientes.index",
+            "<h1>Clientes</h1>",
+        )
+        .0;
+        for html in [&inicio, &clientes] {
+            assert!(html.contains(r#"data-lte-toggle="sidebar-search""#));
+            assert!(html.contains(r#"aria-disabled="true""#));
+            assert!(html.contains(r#"href="/clientes""#));
+            assert!(html.contains(r#"<footer class="app-footer"#));
+            assert!(html.contains("Copyright &copy; 2026"));
+            assert!(html.contains(r#"href="/ventas/documentos""#));
+            assert!(html.contains(r#"href="/configuracion/importaciones/productos""#));
+            assert!(html.contains("&lt;Alex&gt; {{titulo}}"));
+            assert!(html.contains("aitrol-contexto-periodo"));
+        }
+        for marca in [
+            "sales-chart",
+            "dashboard-metrics",
+            "dashboard-products",
+            "data-dashboard-edit",
+            "21,25",
+        ] {
+            assert!(inicio.contains(marca), "{marca}");
+        }
+        assert!(clientes.contains("nav-item menu-open"));
+        assert!(inicio.contains(r#"href="/ambulatorio" target="_top""#));
+        assert!(inicio.contains(r#"href="/hospital" target="_top""#));
+        assert!(clientes.contains(r#"href="/hospital" target="_top""#));
+        cuenta.hospitalizacion = false;
+        let limitado = shell(&cuenta, "es", "Clientes", "clientes.index", "").0;
+        assert!(limitado.contains(r#"href="/ambulatorio" target="_top""#));
+        assert!(!limitado.contains(r#"href="/hospital" target="_top""#));
+    }
+}

@@ -4,7 +4,37 @@
         const boton = carga.querySelector('button[type="submit"]');
         const estadoCarga = carga.querySelector('[data-importacion-carga-estado]');
 
-        carga.addEventListener('submit', () => {
+        carga.addEventListener('submit', async (evento) => {
+            if (carga.hasAttribute('data-importacion-rust')) {
+                evento.preventDefault();
+                const campo = carga.elements.archivo;
+                const archivo = campo.files[0];
+                const error = carga.querySelector('[data-importacion-error]');
+                if (!archivo || boton.disabled) return;
+                error.hidden = true;
+                campo.classList.remove('is-invalid');
+                boton.disabled = true;
+                estadoCarga.hidden = false;
+                try {
+                    const respuesta = await fetch(carga.action, {
+                        method: 'POST',
+                        body: archivo,
+                        headers: { Accept: 'application/json', 'X-Aitrol-Archivo': encodeURIComponent(archivo.name) },
+                        cache: 'no-store',
+                        redirect: 'error',
+                    });
+                    const datos = await respuesta.json().catch(() => ({}));
+                    if (!respuesta.ok) throw new Error(datos.message || 'No se pudo cargar el archivo.');
+                    location.replace(carga.action);
+                } catch (fallo) {
+                    error.textContent = fallo.message || 'No se pudo cargar el archivo.';
+                    error.hidden = false;
+                    campo.classList.add('is-invalid');
+                    estadoCarga.hidden = true;
+                    boton.disabled = false;
+                }
+                return;
+            }
             boton.disabled = true;
             estadoCarga.hidden = false;
         });
@@ -27,7 +57,9 @@
         try {
             const respuesta = await fetch(formulario.action, {
                 method: 'POST',
-                body: new FormData(formulario),
+                body: formulario.hasAttribute('data-importacion-rust')
+                    ? new URLSearchParams(new FormData(formulario))
+                    : new FormData(formulario),
                 headers: { Accept: 'application/json' },
                 cache: 'no-store',
                 redirect: 'error',

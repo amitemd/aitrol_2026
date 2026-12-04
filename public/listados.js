@@ -164,10 +164,11 @@
         const buttons = [...form.querySelectorAll('button'), dialog.querySelector('.cliente-dialog-cerrar')];
         buttons.forEach((button) => { button.disabled = true; });
         try {
+            const data = new FormData(form);
             const response = await fetch(form.action, {
                 method: 'POST',
                 headers: { Accept: 'application/json' },
-                body: new FormData(form),
+                body: form.hasAttribute('data-ajax-urlencoded') ? new URLSearchParams(data) : data,
             });
 
             if ([401, 419].includes(response.status)) {

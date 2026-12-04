@@ -6,8 +6,9 @@ use App\Http\Middleware\RegistrarAuditoria;
 use App\Models\TokenAcceso;
 use App\Models\User;
 use App\Services\AuditoriaListado;
+use App\Services\MotorRust;
+use App\Services\ProveedorUsuariosRust;
 use App\Services\TrazaAuditoria;
-use Illuminate\Auth\EloquentUserProvider;
 use Illuminate\Auth\Events\Logout;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -49,7 +50,7 @@ class AppServiceProvider extends ServiceProvider
         ], AuditoriaListado::class);
         TrustProxies::at(config('seguridad.proxies', []));
         $this->limitesDeAcceso();
-        Auth::provider('usuarios-activos', fn ($app, $config) => (new EloquentUserProvider($app['hash'], $config['model']))
+        Auth::provider('usuarios-activos', fn ($app, $config) => (new ProveedorUsuariosRust($app['hash'], $config['model'], $app->make(MotorRust::class)))
             ->withQuery(fn ($consulta) => $consulta->where('activo', true)));
         Event::listen(MessageLogged::class, RegistrarAuditoria::registrarMensaje(...));
         Event::listen(Logout::class, RegistrarAuditoria::registrarSalida(...));

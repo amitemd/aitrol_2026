@@ -1,0 +1,292 @@
+use crate::persistencia::{Conexion, Consulta};
+use mysql::{Params, Value};
+
+use super::dominio::{
+    Ambito, Detalle, Documento, ErrorRepositorio, Filtros, Linea, Pagina, Registro, Repositorio,
+};
+
+pub struct DocumentosSql<'a>(pub &'a mut Conexion);
+
+impl Repositorio for DocumentosSql<'_> {
+    fn listar(
+        &mut self,
+        registro: Registro,
+        ambito: &Ambito,
+        filtros: &Filtros<'_>,
+    ) -> Result<Pagina, ErrorRepositorio> {
+        self.0
+            .lectura(|db| consultar(db, registro, ambito, filtros))
+            .map_err(|_| ErrorRepositorio)
+    }
+
+    fn detalle(
+        &mut self,
+        registro: Registro,
+        ambito: &Ambito,
+        id: u64,
+    ) -> Result<Option<Detalle>, ErrorRepositorio> {
+        self.0
+            .lectura(|db| buscar(db, registro, ambito, id))
+            .map_err(|_| ErrorRepositorio)
+    }
+}
+
+fn consultar(
+    db: &mut Conexion,
+    registro: Registro,
+    ambito: &Ambito,
+    filtros: &Filtros<'_>,
+) -> mysql::Result<Pagina> {
+    let (modulo, tipo) = registro.origen();
+    let inicio = format!("{:04}-01-01", ambito.periodo);
+    let fin = format!("{:04}-12-31", ambito.periodo);
+    let mut condiciones = String::from(
+        "WHERE id_empresa = ? AND id_sucursal = ? AND modulo = ? AND tipo = ? AND fecha BETWEEN ? AND ?",
+    );
+    let mut valores = vec![
+        ambito.empresa.into(),
+        ambito.sucursal.into(),
+        modulo.into(),
+        tipo.into(),
+        filtros
+            .desde
+            .map_or(inicio.as_str(), |d| d.max(&inicio))
+            .into(),
+        filtros.hasta.map_or(fin.as_str(), |h| h.min(&fin)).into(),
+    ];
+    if !filtros.q.is_empty() {
+        let patron = format!("%{}%", filtros.q);
+        condiciones.push_str(" AND (LOWER(numero) LIKE LOWER(?) OR LOWER(tercero) LIKE LOWER(?)");
+        valores.extend([Value::from(patron.as_str()), Value::from(patron.as_str())]);
+        if matches!(registro, Registro::Compra) {
+            condiciones.push_str(" OR numero = ?");
+            valores.push(filtros.q.into());
+            if let [a, b, c] = filtros.q.split('-').collect::<Vec<_>>().as_slice()
+                && [*a, *b, *c]
+                    .into_iter()
+                    .zip([3, 3, 9])
+                    .all(|(texto, largo)| {
+                        texto.len() == largo && texto.bytes().all(|x| x.is_ascii_digit())
+                    })
+            {
+                condiciones.push_str(" OR (LENGTH(numero) = 49 AND SUBSTR(numero, 9, 2) = '01' AND SUBSTR(numero, 24, 1) IN ('1','2') AND SUBSTR(numero, 25, 15) = ?)");
+                valores.push(format!("{a}{b}{c}").into());
+            }
+            if filtros.q.len() == 49 && filtros.q.bytes().all(|x| x.is_ascii_digit()) {
+                condiciones.push_str(db.sql(
+                    " OR JSON_UNQUOTE(JSON_EXTRACT(datos_factura, '$.clave_acceso')) = ?",
+                    " OR datos_factura->>'clave_acceso' = ?",
+                ));
+                valores.push(filtros.q.into());
+            }
+        }
+        condiciones.push(')');
+    }
+
+    let total: Option<u64> = db.exec_first(
+        format!("SELECT COUNT(*) FROM com_documentos {condiciones}"),
+        Params::Positional(valores.clone()),
+    )?;
+    valores.extend([
+        Value::from(filtros.por_pagina),
+        Value::from((filtros.pagina - 1) * filtros.por_pagina),
+    ]);
+    let fecha = db.sql(
+        "DATE_FORMAT(fecha, '%Y-%m-%d')",
+        "to_char(fecha, 'YYYY-MM-DD')",
+    );
+    let documentos = db.exec(
+        format!("SELECT id, numero, {fecha}, tercero, subtotal, impuesto, total, anulado_at IS NOT NULL
+            FROM com_documentos {condiciones} ORDER BY fecha DESC, id DESC LIMIT ? OFFSET ?"),
+        Params::Positional(valores),
+    )?.into_iter().map(|(id, numero, fecha, tercero, subtotal, impuesto, total, anulado)|
+        Documento { id, numero, fecha, tercero, subtotal, impuesto, total, anulado }).collect();
+    Ok(Pagina {
+        total: total.unwrap_or(0),
+        documentos,
+    })
+}
+
+fn buscar(
+    db: &mut Conexion,
+    registro: Registro,
+    ambito: &Ambito,
+    id: u64,
+) -> mysql::Result<Option<Detalle>> {
+    let (modulo, tipo) = registro.origen();
+    let inicio = format!("{:04}-01-01", ambito.periodo);
+    let fin = format!("{:04}-12-31", ambito.periodo);
+    type Cabecera = (
+        u64,
+        String,
+        String,
+        String,
+        u64,
+        u64,
+        u64,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let fecha = db.sql(
+        "DATE_FORMAT(d.fecha, '%Y-%m-%d')",
+        "to_char(d.fecha, 'YYYY-MM-DD')",
+    );
+    let anulado = db.sql(
+        "DATE_FORMAT(d.anulado_at, '%Y-%m-%d %H:%i:%s')",
+        "to_char(d.anulado_at, 'YYYY-MM-DD HH24:MI:SS')",
+    );
+    let cabecera: Option<Cabecera> = db.exec_first(
+        format!("SELECT d.id, d.numero, {fecha}, d.tercero, d.subtotal, d.impuesto, d.total,
+                d.observacion, d.motivo_anulacion, {anulado}, origen.numero
+         FROM com_documentos d
+         LEFT JOIN com_documentos origen ON origen.id = d.id_documento_origen
+            AND origen.id_empresa = d.id_empresa AND origen.id_sucursal = d.id_sucursal AND origen.modulo = d.modulo
+         WHERE d.id_empresa = ? AND d.id_sucursal = ? AND d.modulo = ? AND d.tipo = ?
+           AND d.fecha BETWEEN ? AND ? AND d.id = ?"),
+        (ambito.empresa, ambito.sucursal, modulo, tipo, inicio, fin, id),
+    )?;
+    let Some((
+        id,
+        numero,
+        fecha,
+        tercero,
+        subtotal,
+        impuesto,
+        total,
+        observacion,
+        motivo,
+        anulado_el,
+        origen,
+    )) = cabecera
+    else {
+        return Ok(None);
+    };
+    let lineas = db
+        .exec(
+            "SELECT l.descripcion, b.nombre, l.tipo_retencion, l.codigo_retencion,
+                l.base_retencion, l.porcentaje_retencion, l.cantidad, l.precio, l.total
+         FROM com_lineas l
+         LEFT JOIN inv_bodegas b ON b.id = l.id_bodega AND b.id_empresa = l.id_empresa
+         WHERE l.id_empresa = ? AND l.id_documento = ? ORDER BY l.id",
+            (ambito.empresa, id),
+        )?
+        .into_iter()
+        .map(
+            |(
+                descripcion,
+                bodega,
+                tipo_retencion,
+                codigo_retencion,
+                base_retencion,
+                porcentaje_retencion,
+                cantidad,
+                precio,
+                total,
+            )| Linea {
+                descripcion,
+                bodega,
+                tipo_retencion,
+                codigo_retencion,
+                base_retencion,
+                porcentaje_retencion,
+                cantidad,
+                precio,
+                total,
+            },
+        )
+        .collect();
+    Ok(Some(Detalle {
+        documento: Documento {
+            id,
+            numero,
+            fecha,
+            tercero,
+            subtotal,
+            impuesto,
+            total,
+            anulado: anulado_el.is_some(),
+        },
+        observacion,
+        motivo,
+        anulado_el,
+        origen,
+        lineas,
+    }))
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use mysql::{Conn, prelude::Queryable};
+
+    #[test]
+    #[ignore = "requiere MariaDB aislada y AITROL_PRUEBA_MYSQL"]
+    fn separa_empresa_sucursal_periodo_y_tipo() {
+        let config = serde_json::from_str(&std::env::var("AITROL_PRUEBA_MYSQL").unwrap()).unwrap();
+        let mut db = Conn::new(crate::preferencias_mysql::opciones(&config).unwrap()).unwrap();
+        db.query_drop(
+            "CREATE TEMPORARY TABLE com_documentos (
+            id BIGINT UNSIGNED, id_empresa BIGINT UNSIGNED, id_sucursal BIGINT UNSIGNED,
+            modulo VARCHAR(10), tipo VARCHAR(24), numero VARCHAR(60), fecha DATE,
+            tercero VARCHAR(255), subtotal BIGINT UNSIGNED, impuesto BIGINT UNSIGNED,
+            total BIGINT UNSIGNED, anulado_at DATETIME NULL, datos_factura JSON NULL
+        )",
+        )
+        .unwrap();
+        db.query_drop(
+            "INSERT INTO com_documentos VALUES
+            (1,7,1,'ventas','documentos','V1','2026-01-02','Cliente',12345,1852,14197,NULL,NULL),
+            (2,8,1,'ventas','documentos','V2','2026-01-03','Otra empresa',1,0,1,NULL,NULL),
+            (3,7,2,'ventas','documentos','V3','2026-01-03','Otra sucursal',1,0,1,NULL,NULL),
+            (4,7,1,'ventas','documentos','V4','2025-12-30','Otro período',1,0,1,NULL,NULL),
+            (5,7,1,'ventas','retenciones','RV1','2026-01-03','Cliente',99,0,99,NOW(),NULL),
+            (6,7,1,'compras','documentos','C1','2026-01-03','Proveedor',29,5,34,NULL,NULL),
+            (7,7,1,'compras','retenciones','RC1','2026-01-03','Proveedor',2,0,2,NULL,NULL)
+        ",
+        )
+        .unwrap();
+        let mut db = Conexion::Maria(db);
+        let ambito = Ambito {
+            empresa: 7,
+            sucursal: 1,
+            periodo: 2026,
+        };
+        let mut filtros = Filtros {
+            desde: None,
+            hasta: None,
+            q: "",
+            pagina: 1,
+            por_pagina: 20,
+        };
+        for (registro, numero, total, anulado) in [
+            (Registro::Venta, "V1", 14197, false),
+            (Registro::Compra, "C1", 34, false),
+            (Registro::RetencionVenta, "RV1", 99, true),
+            (Registro::RetencionCompra, "RC1", 2, false),
+        ] {
+            let pagina = consultar(&mut db, registro, &ambito, &filtros).unwrap();
+            assert_eq!(pagina.total, 1);
+            let d = &pagina.documentos[0];
+            assert_eq!(
+                (d.numero.as_str(), d.total, d.anulado),
+                (numero, total, anulado)
+            );
+        }
+        filtros.desde = Some("2026-01-03");
+        assert_eq!(
+            consultar(&mut db, Registro::Venta, &ambito, &filtros)
+                .unwrap()
+                .total,
+            0
+        );
+        filtros.q = "Proveedor";
+        assert_eq!(
+            consultar(&mut db, Registro::Compra, &ambito, &filtros)
+                .unwrap()
+                .total,
+            1
+        );
+    }
+}

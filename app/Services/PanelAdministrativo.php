@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
+use SensitiveParameter;
 
 final readonly class PanelAdministrativo
 {
@@ -18,13 +19,29 @@ final readonly class PanelAdministrativo
 
     public const GRAFICOS = ['line' => 'Líneas', 'bar' => 'Barras', 'scatter' => 'Dispersión', 'area' => 'Área'];
 
-    public function __construct(private EmpresaActiva $empresa) {}
+    public function __construct(private EmpresaActiva $empresa, private MotorRust $rust) {}
 
     public function preferencias(int $usuario): array
     {
-        $fila = $this->personalizable() ? DB::table('dashboard_preferencias')
+        $personalizable = $this->personalizable();
+        $baseRust = $personalizable && $this->usaPreferenciasRust() ? $this->basePreferenciasRust() : null;
+        if ($baseRust !== null) {
+            return $this->procesarPreferencias('leer', [], [
+                'base' => $baseRust,
+                'empresa' => $this->empresa->id(),
+                'usuario' => $usuario,
+            ]);
+        }
+
+        $fila = $personalizable ? DB::table('dashboard_preferencias')
             ->where('id_empresa', $this->empresa->id())->where('id_usuario', $usuario)->first() : null;
         $guardado = $fila ? json_decode($fila->distribucion, true) : [];
+        if ($this->usaPreferenciasRust()) {
+            return $this->procesarPreferencias('leer', [
+                'distribucion' => $guardado,
+                'grafico' => $fila->grafico ?? null,
+            ]);
+        }
         $distribucion = [];
         foreach (self::ORDEN as $grupo => $ids) {
             $vigentes = array_intersect($guardado[$grupo] ?? [], $ids);
@@ -35,6 +52,67 @@ final readonly class PanelAdministrativo
             'distribucion' => $distribucion,
             'grafico' => isset(self::GRAFICOS[$fila->grafico ?? '']) ? $fila->grafico : 'line',
         ];
+    }
+
+    /**
+     * @param  array{distribucion: array<string, list<string>>, grafico: string}  $datos
+     */
+    public function guardarPreferencias(int $usuario, array $datos): void
+    {
+        $empresa = $this->empresa->id();
+        if ($this->usaPreferenciasRust()) {
+            $baseRust = $this->basePreferenciasRust();
+            if ($baseRust !== null) {
+                $this->procesarPreferencias('guardar', $datos, [
+                    'base' => $baseRust,
+                    'empresa' => $empresa,
+                    'usuario' => $usuario,
+                ]);
+
+                return;
+            }
+            $datos = $this->procesarPreferencias('guardar', $datos);
+        }
+
+        DB::table('dashboard_preferencias')->upsert([[
+            'id_empresa' => $empresa,
+            'id_usuario' => $usuario,
+            'distribucion' => json_encode($datos['distribucion'], JSON_THROW_ON_ERROR),
+            'grafico' => $datos['grafico'],
+        ]], ['id_empresa', 'id_usuario'], ['distribucion', 'grafico']);
+    }
+
+    private function usaPreferenciasRust(): bool
+    {
+        return config('app.rust_preferencias_panel') && $this->rust->disponible();
+    }
+
+    /**
+     * @param  array{distribucion?: mixed, grafico?: ?string}  $datos
+     * @param  array<string, mixed>  $contexto
+     * @return array{distribucion: array<string, list<string>>, grafico: string}
+     */
+    private function procesarPreferencias(string $modo, array $datos, #[SensitiveParameter] array $contexto = []): array
+    {
+        $resultado = $this->rust->ejecutar('preferencias-panel', [
+            'modo' => $modo,
+            'orden' => self::ORDEN,
+            'graficos' => array_keys(self::GRAFICOS),
+            'preferencias' => $datos,
+        ] + $contexto);
+        abort_unless($resultado->successful(), 503, 'El panel no pudo procesar las preferencias.');
+
+        $preferencias = json_decode($resultado->output(), true);
+        abort_unless(is_array($preferencias['distribucion'] ?? null) && is_string($preferencias['grafico'] ?? null), 503, 'El panel no pudo procesar las preferencias.');
+        abort_if(isset($contexto['base']) && ($preferencias['almacenamiento'] ?? null) !== 'mysql', 503, 'El motor de Rust no confirmó la operación en MariaDB.');
+
+        return ['distribucion' => $preferencias['distribucion'], 'grafico' => $preferencias['grafico']];
+    }
+
+    /** @return array{host: string, puerto: int, base: string, usuario: string, clave: string}|null */
+    private function basePreferenciasRust(): ?array
+    {
+        return config('app.rust_preferencias_mysql') ? $this->rust->configuracionMysqlLocal() : null;
     }
 
     public function personalizable(): bool
