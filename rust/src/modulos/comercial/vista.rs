@@ -14,6 +14,7 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     let crear = match (registro, puede_crear) {
         (Registro::Compra, true) => r#"<a class="btn btn-primary ms-auto" href="/compras/documentos/crear"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva compra</a>"#,
         (Registro::Venta, true) => r#"<a class="btn btn-primary ms-auto" href="/ventas/documentos/crear"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva factura</a>"#,
+        (Registro::RetencionCompra, true) => r#"<a class="btn btn-primary ms-auto" href="/compras/retenciones/crear"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva retención</a>"#,
         _ => "",
     };
     let mut html = format!(
@@ -73,15 +74,59 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     html
 }
 
-pub fn formulario_compra(hoy: &str, periodo: u16) -> String {
+pub fn formulario_compra(hoy: &str, periodo: u16, puede_cotejar: bool) -> String {
     let fecha = if hoy.get(..4).is_some_and(|anio| anio.parse() == Ok(periodo)) {
         hoy.to_owned()
     } else { format!("{periodo}-01-01") };
     let pagos: String = super::compra::PAGOS.iter().map(|(codigo, texto)|
         format!(r#"<option value="{codigo}">{}</option>"#, escapar(texto))).collect();
+    let cotejo = if puede_cotejar {
+        r#"<label class="form-check mb-2"><input type="checkbox" class="form-check-input" data-cotejo-activar> Cotejar con recepciones de compra</label>
+        <fieldset class="ficha-bloque d-none mb-3" data-cotejo disabled>
+          <legend class="h6 mb-3">Orden y recepciones</legend>
+          <div class="row g-2 mb-3 align-items-end">
+            <label class="col-md">Buscar orden<input type="search" class="form-control mt-1" data-cotejo-busqueda maxlength="120" placeholder="Número de orden"></label>
+            <div class="col-md-auto"><button type="button" class="btn btn-outline-primary" data-cotejo-buscar>Buscar</button></div>
+            <label class="col-md">Orden de compra<select class="form-select mt-1" data-cotejo-orden data-select2-notificar required><option value="">Seleccionar orden</option></select></label>
+          </div>
+          <div class="d-grid gap-1" data-cotejo-recepciones></div>
+          <label class="form-label mt-3 w-100">Motivo de diferencias<textarea class="form-control mt-1" name="motivo_diferencia" rows="2" maxlength="500"></textarea></label>
+          <p class="small text-body-secondary mb-0">Indica el motivo si hay diferencias de precio, subtotal o IVA. Su aprobación requiere permiso contable.</p>
+        </fieldset>"#
+    } else { "" };
     format!(r#"<div class="app-content-header"><div class="container-fluid"><h1 class="fs-3 mb-0">Nueva compra</h1>
         <p class="text-body-secondary mb-0">Período {periodo} · USD</p></div></div>
         <div class="app-content"><div class="container-fluid">
+        <section class="card mb-3" data-compra-xml>
+          <div class="card-body d-grid gap-3">
+            <h2 class="h6 mb-0">Importar factura XML</h2>
+            <div class="alert alert-danger mb-0" role="alert" data-xml-error hidden></div>
+            <form data-xml-carga class="row g-2 align-items-end" action="/compras/documentos/importar-xml" method="post">
+              <label class="col-md">Archivo XML del proveedor<input type="file" class="form-control mt-1" accept=".xml,application/xml,text/xml" required></label>
+              <div class="col-md-auto"><button type="submit" class="btn btn-outline-primary">Revisar XML</button></div>
+            </form>
+            <form class="d-none" data-xml-confirmar method="post" action="/compras/documentos">
+              <p class="fw-semibold mb-2" data-xml-factura></p>
+              {cotejo}
+              <p class="small text-body-secondary" data-xml-ayuda>Los productos inventariables vinculados ingresan a la bodega principal. Las líneas sin producto se registran como gasto.</p>
+              <div class="table-responsive"><table class="table align-middle"><thead><tr>
+                <th>Concepto del XML</th><th class="text-end">Cantidad</th><th class="text-end">Precio</th><th class="text-end">Subtotal</th><th class="text-end">IVA</th><th data-xml-columna>Producto de Aitrol</th>
+              </tr></thead><tbody data-xml-lineas></tbody></table></div>
+              <template data-xml-fila><tr><td></td><td class="text-end"></td><td class="text-end"></td><td class="text-end"></td><td class="text-end"></td>
+                <td style="min-width: 15rem"><div data-xml-producto><select class="form-select" aria-label="Producto de la línea"
+                  data-select2-url="/compras/documentos/opciones/productos" data-select2-min="0" data-select2-placeholder="Sin producto · Gasto"><option value=""></option></select></div>
+                  <label class="d-none" data-cotejo-vinculo><span class="visually-hidden">Línea de la orden de compra</span>
+                    <select class="form-select" data-cotejo-linea data-select2-notificar disabled><option value="">Seleccionar línea de la orden</option></select>
+                    <small class="text-body-secondary" data-cotejo-saldo></small></label></td></tr></template>
+              <div class="row g-2 mb-3">
+                <label class="col-md-6 d-none" data-xml-pago>Forma de pago<select name="forma_pago" class="form-select mt-1"><option value="">Seleccionar</option>{pagos}</select></label>
+                <label class="col-md-6">Días de crédito<input name="plazo_dias" class="form-control mt-1" type="number" min="0" max="3650"></label>
+                <label class="col-12">Observación<textarea name="observacion" class="form-control mt-1" maxlength="500" rows="2"></textarea></label>
+              </div>
+              <button type="submit" class="btn btn-primary">Confirmar compra del XML</button>
+            </form>
+          </div>
+        </section>
         <form class="card" method="post" action="/compras/documentos" data-compra-nativa>
           <div class="card-body d-grid gap-3">
             <div class="alert alert-danger mb-0" role="alert" data-compra-error hidden></div>
@@ -179,6 +224,50 @@ pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)]) -> S
         </form></div></div>"#)
 }
 
+pub fn formulario_retencion(hoy: &str, periodo: u16, origen: Option<&(u64, String)>) -> String {
+    let fecha = if hoy.starts_with(&periodo.to_string()) { hoy.to_owned() } else { format!("{periodo}-12-31") };
+    let sustento: String = super::retencion::SUSTENTOS.iter().map(|(codigo, texto)|
+        format!(r#"<option value="{codigo}">{codigo} · {}</option>"#, escapar(texto))).collect();
+    let pagos: String = super::compra::PAGOS.iter().map(|(codigo, texto)|
+        format!(r#"<option value="{codigo}">{}</option>"#, escapar(texto))).collect();
+    let origen = origen.map_or_else(String::new, |(id, nombre)| format!(r#"<option value="{id}" selected>{}</option>"#, escapar(nombre)));
+    format!(r#"<div class="app-content-header"><div class="container-fluid">
+        <a class="text-decoration-none" href="/compras/retenciones"><i class="bi bi-arrow-left" aria-hidden="true"></i> Retenciones de compra</a>
+        <h1 class="fs-3 mb-0 mt-2">Nueva retención</h1>
+        <p class="text-body-secondary mb-0">Período {periodo} · USD</p></div></div>
+        <div class="app-content"><div class="container-fluid">
+        <form class="card" method="post" action="/compras/retenciones" data-retencion-nativa>
+          <div class="card-body d-grid gap-3">
+            <div class="alert alert-danger mb-0" role="alert" data-compra-error hidden></div>
+            <section class="ficha-bloque"><h2 class="h6">Sustento tributario</h2><div class="row g-3">
+              <label class="col-md-8">Factura de compra<select name="id_documento_origen" class="form-select mt-1" required
+                data-select2-url="/compras/retenciones/opciones/origenes" data-select2-min="0" data-select2-placeholder="Buscar por número o proveedor"><option value=""></option>{origen}</select></label>
+              <label class="col-md-4">Fecha de emisión<input name="fecha" type="date" class="form-control mt-1" required min="{periodo}-01-01" max="{fecha}" value="{fecha}"></label>
+              <label class="col-md-8">Código de sustento<select name="codigo_sustento" class="form-select mt-1" required><option value="">Seleccionar</option>{sustento}</select></label>
+              <label class="col-md-4">Parte relacionada<select name="parte_relacionada" class="form-select mt-1" required><option value="NO">No</option><option value="SI">Sí</option></select></label>
+              <label class="col-md-6">Tratamiento de las líneas sin IVA<select name="iva_cero" class="form-select mt-1">
+                <option value="">Seleccionar si aplica</option><option value="0">IVA 0 %</option><option value="6">No objeto de IVA</option><option value="7">Exento de IVA</option></select></label>
+              <label class="col-md-6">Forma de pago del sustento<select name="forma_pago" class="form-select mt-1"><option value="">Usar la forma de pago de la compra</option>{pagos}</select></label>
+            </div></section>
+            <section class="ficha-bloque"><div class="d-flex justify-content-between align-items-center gap-2 mb-2">
+              <h2 class="h6 mb-0">Conceptos de retención</h2><button class="btn btn-sm btn-outline-primary" type="button" data-compra-agregar>Agregar línea</button></div>
+              <p class="small text-body-secondary">La base de Renta se toma del subtotal de la compra y la base de IVA, del impuesto de la compra.</p>
+              <div class="d-grid gap-2" data-compra-lineas></div>
+              <template data-compra-plantilla><fieldset class="border rounded p-2 row g-2" data-comercial-linea>
+                <label class="col-md-3">Impuesto<select class="form-select mt-1" data-retencion-tipo data-retencion-campo="tipo_retencion" required><option value="renta">Renta</option><option value="iva">IVA</option></select></label>
+                <label class="col-md-5">Código<select class="form-select mt-1" data-retencion-campo="codigo_retencion" data-retencion-catalogo
+                  data-select2-url="/compras/retenciones/catalogo" data-select2-min="0" data-select2-placeholder="Buscar código vigente" required><option value=""></option></select></label>
+                <label class="col-md-2">Porcentaje<input class="form-control mt-1" type="number" data-retencion-campo="porcentaje_retencion" min="0" max="100" step="0.01" required></label>
+                <div class="col-md-2 d-flex align-items-end"><button class="btn btn-outline-danger" type="button" data-compra-quitar>Quitar línea</button></div>
+              </fieldset></template>
+            </section>
+            <label>Observación<textarea name="observacion" class="form-control mt-1" maxlength="500" rows="2"></textarea></label>
+          </div>
+          <div class="card-footer d-flex justify-content-end gap-2"><a href="/compras/retenciones" class="btn btn-outline-secondary">Cancelar</a>
+            <button type="submit" class="btn btn-primary">Generar retención</button></div>
+        </form></div></div>"#)
+}
+
 fn paso(html: &mut String, pagina: u64, etiqueta: &str) {
     write!(html, r#"<button type="submit" class="btn btn-sm btn-outline-secondary" name="page" value="{pagina}">{etiqueta}</button>"#).unwrap();
 }
@@ -187,14 +276,14 @@ fn importe(centavos: u64) -> String {
     format!("{},{:02}", centavos / 100, centavos % 100)
 }
 
-pub fn detalle(registro: Registro, ruta: &str, detalle: &Detalle) -> String {
+pub fn detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_actualizar: bool) -> String {
     let d = &detalle.documento;
     let retencion = matches!(
         registro,
         Registro::RetencionCompra | Registro::RetencionVenta
     );
     let tercero = match registro {
-        Registro::Compra | Registro::RetencionCompra => "Proveedor",
+        Registro::Compra | Registro::RetencionCompra | Registro::DevolucionCompra => "Proveedor",
         _ => "Cliente",
     };
     let (columna_base, columna_tasa) = if retencion {
@@ -203,9 +292,26 @@ pub fn detalle(registro: Registro, ruta: &str, detalle: &Detalle) -> String {
         ("Cantidad", "Precio unitario")
     };
     let numero = escapar(&d.numero);
+    let anular = if puede_actualizar && !d.anulado {
+        match registro {
+            Registro::Venta => format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular factura</a>"#, d.id),
+            Registro::RetencionCompra => format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular retención</a>"#, d.id),
+            Registro::Compra if detalle.compra_cotejada => format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular compra</a>"#, d.id),
+            Registro::DevolucionCompra => format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular devolución</a>"#, d.id),
+            _ => String::new(),
+        }
+    } else { String::new() };
+    let puede_descargar = matches!(registro, Registro::RetencionCompra) && detalle.xml_retencion
+        || matches!(registro, Registro::Compra) && detalle.xml_compra;
+    let xml = if puede_descargar {
+        format!(r#"<a class="btn btn-sm btn-outline-primary" href="{ruta}/{}/xml">Descargar XML</a>"#, d.id)
+    } else { String::new() };
+    let devoluciones = if detalle.compra_cotejada {
+        format!(r#"<a class="btn btn-sm btn-outline-primary" href="/compras/documentos/{}/devoluciones">Devoluciones</a>"#, d.id)
+    } else { String::new() };
     let mut html = format!(
         r#"<div class="app-content py-3"><div class="container-fluid">
-        <section class="card" data-ajax-form><h1 class="card-header fs-5">Documento {numero}</h1>
+        <section class="card" data-ajax-form><div class="card-header d-flex justify-content-between align-items-center gap-2"><h1 class="fs-5 mb-0">Documento {numero}</h1><div class="d-flex flex-wrap gap-2">{devoluciones}{xml}{anular}</div></div>
         <div class="card-body"><dl class="row">"#
     );
     let estado = if d.anulado { "Anulado" } else { "Vigente" };
@@ -233,7 +339,26 @@ pub fn detalle(registro: Registro, ruta: &str, detalle: &Detalle) -> String {
             .unwrap();
         }
     }
-    write!(html, r#"</dl><div class="table-responsive"><table class="table align-middle">
+    html.push_str("</dl>");
+    if let Some(cotejo) = &detalle.cotejo {
+        let diferencia = importe(cotejo.diferencia.unsigned_abs());
+        let signo = if cotejo.diferencia < 0 { "−" } else { "" };
+        write!(html,r#"<section class="border rounded p-3 mb-3"><h2 class="h6">Recepciones aplicadas</h2>
+            <p class="mb-2">Diferencia de mercancía USD {signo}{diferencia}</p>"#).unwrap();
+        if let Some(motivo) = &cotejo.motivo {
+            write!(html,r#"<p>Motivo de aprobación · {}</p>"#,escapar(motivo)).unwrap();
+        }
+        html.push_str(r#"<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr>
+            <th>Recepción</th><th>Concepto</th><th class="text-end">Cantidad</th>
+            <th class="text-end">Base aplicada</th><th class="text-end">IVA de recepción</th></tr></thead><tbody>"#);
+        for linea in &cotejo.aplicaciones {
+            write!(html,r#"<tr><th scope="row">{}</th><td>{}</td><td class="text-end">{}</td><td class="text-end">{}</td>
+                <td class="text-end">{}</td></tr>"#,escapar(&linea.numero),escapar(&linea.descripcion),
+                decimal(linea.cantidad,1000,3),importe(linea.subtotal),importe(linea.impuesto)).unwrap();
+        }
+        html.push_str("</tbody></table></div></section>");
+    }
+    write!(html, r#"<div class="table-responsive"><table class="table align-middle">
         <caption class="visually-hidden">Detalle del documento</caption>
         <thead><tr><th>Concepto</th><th class="text-end">{columna_base}</th>
         <th class="text-end">{columna_tasa}</th><th class="text-end">Total</th></tr></thead><tbody>"#).unwrap();
@@ -276,13 +401,114 @@ pub fn detalle(registro: Registro, ruta: &str, detalle: &Detalle) -> String {
         if retencion { "Total retenido" } else { "Total" },
         d.total,
     );
+    let volver = detalle.factura_devolucion.map_or_else(|| ruta.to_owned(), |factura| format!("/compras/documentos/{factura}/devoluciones"));
     write!(
         html,
         r#"</tfoot></table></div></div><div class="card-footer text-end">
-        <a href="{ruta}" class="btn btn-outline-secondary" data-ajax-close>Cerrar</a></div></section></div></div>"#
+        <a href="{volver}" class="btn btn-outline-secondary" data-ajax-close>Volver</a></div></section></div></div>"#
     )
     .unwrap();
     html
+}
+
+pub fn formulario_devolucion(id: u64, datos: &serde_json::Value, puede_devolver: bool) -> String {
+    let factura = &datos["factura"];
+    let proveedor = escapar(factura["proveedor"].as_str().unwrap_or_default());
+    let numero = escapar(factura["numero"].as_str().unwrap_or_default());
+    let lineas = datos["lineas"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let editar = puede_devolver && lineas.iter().any(|linea| linea["cantidad_disponible"].as_str().unwrap_or("0.000") != "0.000");
+    let ruta = format!("/compras/documentos/{id}/devoluciones");
+    let mut html = format!(r#"<div class="app-content-header"><div class="container-fluid">
+        <a class="text-decoration-none" href="/compras/documentos/{id}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Volver a la factura</a>
+        <h1 class="fs-3 mb-0 mt-2">Devoluciones de compra</h1><p class="text-body-secondary">{numero} · {proveedor}</p>
+        </div></div><div class="app-content"><div class="container-fluid">
+        <form class="card mb-3" action="{ruta}" method="post" data-devolucion-compra>
+        <div class="card-body d-grid gap-3"><h2 class="h6 mb-0">Mercancía facturada por recepción</h2>
+        <div class="alert alert-danger mb-0" role="alert" hidden></div>"#);
+    if editar {
+        html.push_str(r#"<div class="row g-3"><label class="col-md-5">Número de nota de crédito<input name="numero" class="form-control mt-1" maxlength="60" required></label>
+            <label class="col-md-7">Motivo<input name="motivo" class="form-control mt-1" maxlength="250" required></label></div>"#);
+    }
+    write!(html,r#"<div class="table-responsive"><table class="table align-middle mb-0"><thead><tr>
+        <th>Producto</th><th>Recepción</th><th>Bodega</th><th class="text-end">Facturado</th><th class="text-end">Disponible</th>{}</tr></thead><tbody>"#,
+        if editar { r#"<th class="text-end">Cantidad a devolver</th>"# } else { "" }).unwrap();
+    let mut indice = 0;
+    for linea in lineas {
+        let disponible = linea["cantidad_disponible"].as_str().unwrap_or("0.000");
+        write!(html,r#"<tr><th scope="row">{}</th><td>{}</td><td>{}</td><td class="text-end">{}</td><td class="text-end">{}</td>"#,
+            escapar(linea["descripcion"].as_str().unwrap_or_default()),
+            escapar(linea["numero_recepcion"].as_str().unwrap_or_default()),escapar(linea["bodega"].as_str().unwrap_or_default()),
+            escapar(linea["cantidad_facturada"].as_str().unwrap_or_default()),escapar(disponible)).unwrap();
+        if editar && disponible != "0.000" {
+            let linea = escapar(linea["id_linea_recepcion"].as_str().unwrap_or_default());
+            let maximo = escapar(disponible);
+            write!(html,r#"<td><input type="hidden" name="lineas[{indice}][id_linea_recepcion]" value="{linea}">
+                <input class="form-control text-end" type="number" name="lineas[{indice}][cantidad]"
+                    min="0.001" max="{maximo}" step="0.001" data-devolucion-cantidad="{linea}" aria-label="Cantidad a devolver"></td>"#).unwrap();
+            indice += 1;
+        } else if editar {
+            html.push_str("<td>—</td>");
+        }
+        html.push_str("</tr>");
+    }
+    html.push_str("</tbody></table></div></div>");
+    if editar {
+        html.push_str(r#"<div class="card-footer text-end"><button class="btn btn-primary" type="submit">Registrar devolución y nota de crédito</button></div>"#);
+    }
+    html.push_str(r#"</form><section class="card"><h2 class="h6 card-header mb-0">Notas de crédito de la compra</h2>
+        <div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Número</th><th>Fecha</th><th>Motivo</th>
+        <th class="text-end">Total</th><th>Estado</th></tr></thead><tbody>"#);
+    let notas = datos["notas"]["data"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    if notas.is_empty() {
+        html.push_str(r#"<tr><td colspan="5" class="text-body-secondary">Sin devoluciones registradas.</td></tr>"#);
+    }
+    for nota in notas {
+        let id_nota = escapar(nota["id"].as_str().unwrap_or_default());
+        let estado = if nota["anulada"] == true { "Anulada" } else { "Vigente" };
+        write!(html,r#"<tr><th scope="row"><a href="/compras/notas-credito/{id_nota}">{}</a></th>
+            <td>{}</td><td>{}</td><td class="text-end">{}</td><td>{estado}</td></tr>"#,
+            escapar(nota["numero"].as_str().unwrap_or_default()),escapar(nota["fecha"].as_str().unwrap_or_default()),
+            escapar(nota["motivo"].as_str().unwrap_or_default()),escapar(nota["total"].as_str().unwrap_or_default())).unwrap();
+    }
+    html.push_str("</tbody></table></div>");
+    let pagina = datos["notas"]["pagina"].as_u64().unwrap_or(1);
+    let mas = datos["notas"]["mas"] == true;
+    if pagina > 1 || mas {
+        html.push_str(r#"<div class="card-footer d-flex justify-content-end gap-2">"#);
+        if pagina > 1 {
+            write!(html,r#"<a class="btn btn-sm btn-outline-secondary" href="?page={}">Anterior</a>"#,pagina-1).unwrap();
+        }
+        if mas {
+            write!(html,r#"<a class="btn btn-sm btn-outline-secondary" href="?page={}">Siguiente</a>"#,pagina+1).unwrap();
+        }
+        html.push_str("</div>");
+    }
+    html.push_str("</section></div></div>");
+    html
+}
+
+pub fn formulario_anulacion(registro: Registro, ruta: &str, detalle: &Detalle) -> String {
+    let id = detalle.documento.id;
+    let numero = escapar(&detalle.documento.numero);
+    let (titulo, aviso) = match registro {
+        Registro::RetencionCompra => ("Anular retención", "La anulación restituye el saldo de la compra y revierte el asiento de retención si existe."),
+        Registro::Compra => ("Anular compra cotejada", "La anulación libera las cantidades aplicadas a las recepciones y revierte el asiento de compra."),
+        Registro::DevolucionCompra => ("Anular devolución", "La anulación devuelve las unidades a su bodega, habilita el saldo para devolver y revierte el asiento de la nota de crédito."),
+        _ => ("Anular factura", "La anulación repone los productos en su bodega y revierte el asiento contable."),
+    };
+    format!(r#"<div class="app-content py-3"><div class="container-fluid">
+        <form class="card" method="post" action="{ruta}/{id}/anular" data-anulacion-nativa>
+          <h1 class="card-header fs-5">{titulo} {numero}</h1>
+          <div class="card-body d-grid gap-3">
+            <div class="alert alert-danger mb-0" role="alert" hidden></div>
+            <p class="mb-0">{aviso}</p>
+            <label>Motivo de la anulación<textarea name="motivo" class="form-control mt-1" maxlength="250" required></textarea></label>
+          </div>
+          <div class="card-footer d-flex justify-content-end gap-2">
+            <a class="btn btn-outline-secondary" href="{ruta}/{id}">Volver al detalle</a>
+            <button class="btn btn-danger" type="submit">Confirmar anulación</button>
+          </div>
+        </form></div></div>"#)
 }
 
 fn pie(html: &mut String, titulo: &str, valor: u64) {

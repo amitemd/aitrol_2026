@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use aitrol::fiscal::{self, DatosEmision, IdentidadElectronica, TipoDocumento};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use super::{
     compra::{
@@ -268,7 +267,14 @@ fn registrar(
     };
     let total = subtotal + impuesto + propina;
     let reglas = reglas_venta(db, empresa, factura.fecha)?;
-    let identidad = identidad(db, ambito, factura.fecha, &ruc, fiscal)?;
+    let identidad = identidad(
+        db,
+        ambito,
+        factura.fecha,
+        &ruc,
+        fiscal,
+        TipoDocumento::Factura,
+    )?;
     let detalle_fiscal = json!({
         "emisor":{"ruc":ruc,"razon_social":razon_social,"direccion":direccion},
         "cliente":{"nombre":nombre,"identificacion":identificacion,"tipo_sri":tipo_sri,"direccion":dir,"telefono":telefono,"email":email},
@@ -305,14 +311,17 @@ fn registrar(
     let mut costos = BTreeMap::new();
     for (i, fila) in orden {
         let producto = fila.producto.unwrap();
-        let (operacion, costo) = salida(
+        let (operacion, costo) = super::movimientos::salida(
             db,
-            empresa,
-            usuario,
-            id,
-            producto,
-            fila.bodega.unwrap(),
-            fila.cantidad,
+            super::movimientos::Movimiento {
+                empresa,
+                usuario,
+                producto,
+                bodega: fila.bodega.unwrap(),
+                cantidad: fila.cantidad,
+                motivo: "Registro de venta",
+                referencia: &format!("ventas/{id}"),
+            },
         )?;
         lineas[i].operacion = Some(operacion);
         if costo > 0 {
@@ -375,12 +384,13 @@ fn identificacion_sri(tipo: u64, id: &str) -> Option<&'static str> {
     }
 }
 
-fn identidad(
+pub(super) fn identidad(
     db: &mut Conexion,
     ambito: &Ambito,
     fecha: &str,
     ruc: &str,
     config: Fiscal,
+    tipo: TipoDocumento,
 ) -> Result<IdentidadElectronica, Error> {
     let serie: Option<(Option<String>, Option<String>)> = db.exec_first(
         "SELECT establecimiento_sri,punto_emision_sri FROM erp_sucursales WHERE id_empresa = ? AND id = ? FOR UPDATE",
@@ -400,9 +410,13 @@ fn identidad(
         "numero REGEXP '^[0-9]{3}-[0-9]{3}-[0-9]{9}$'",
         "numero ~ '^[0-9]{3}-[0-9]{3}-[0-9]{9}$'",
     );
-    let previo: Option<String> = db.exec_first(format!("SELECT numero FROM com_documentos WHERE id_empresa = ? AND modulo = 'ventas'
-        AND tipo = 'documentos' AND emisor = 0 AND numero BETWEEN ? AND ? AND {formato} ORDER BY numero DESC LIMIT 1"),
-        (ambito.empresa, minimo, maximo))?;
+    let (modulo, seccion, emisor) = match tipo {
+        TipoDocumento::Factura => ("ventas", "documentos", "AND emisor = 0"),
+        TipoDocumento::Retencion => ("compras", "retenciones", ""),
+    };
+    let previo: Option<String> = db.exec_first(format!("SELECT numero FROM com_documentos WHERE id_empresa = ? AND modulo = ?
+        AND tipo = ? {emisor} AND numero BETWEEN ? AND ? AND {formato} ORDER BY numero DESC LIMIT 1"),
+        (ambito.empresa, modulo, seccion, minimo, maximo))?;
     let ultimo = previo
         .and_then(|numero| numero.get(8..)?.parse::<u32>().ok())
         .unwrap_or_default();
@@ -418,7 +432,7 @@ fn identidad(
     })?;
     fiscal::identidad(DatosEmision {
         fecha,
-        tipo: TipoDocumento::Factura,
+        tipo,
         ruc,
         ambiente: config.ambiente,
         establecimiento: &establecimiento,
@@ -570,38 +584,6 @@ fn reglas_venta(db: &mut Conexion, empresa: u64, fecha: &str) -> Result<Value, E
     })
 }
 
-fn salida(
-    db: &mut Conexion,
-    empresa: u64,
-    usuario: u64,
-    documento: u64,
-    producto: u64,
-    bodega: u64,
-    cantidad: u64,
-) -> Result<(u64, u64), Error> {
-    let (anterior, costo): (u64,u64) = db.exec_first(
-        "SELECT cantidad,costo_promedio FROM inv_existencias WHERE id_empresa = ? AND id_producto = ? AND id_bodega = ? FOR UPDATE",
-        (empresa,producto,bodega))?.unwrap_or_default();
-    let saldo = anterior.checked_sub(cantidad).ok_or(Error::Conflicto(
-        "Existencia insuficiente para registrar los productos en la bodega seleccionada.",
-    ))?;
-    let promedio = if saldo == 0 { 0 } else { costo };
-    let referencia = format!("ventas/{documento}");
-    let huella = format!("{:x}", Sha256::digest(json!({
-        "tipo":"salida","id_producto":producto,"id_bodega":bodega,"id_bodega_destino":null,
-        "cantidad":cantidad,"costo_unitario":null,"motivo":"Registro de venta","referencia":referencia
-    }).to_string().as_bytes()));
-    let marca = marca(db);
-    let operacion = insertar_id(db, &format!("INSERT INTO inv_operaciones (id_empresa,id_usuario,id_producto,id_bodega,tipo,cantidad,costo_unitario,motivo,referencia,huella,created_at)
-        VALUES (?,?,?,?,'salida',?,?,'Registro de venta',?,?,{marca})"), (empresa,usuario,producto,bodega,cantidad,costo,referencia,huella))?;
-    db.exec_drop("UPDATE inv_existencias SET cantidad = ?, costo_promedio = ? WHERE id_empresa = ? AND id_producto = ? AND id_bodega = ?",
-        (saldo,promedio,empresa,producto,bodega))?;
-    db.exec_drop("INSERT INTO inv_kardex (id_empresa,id_operacion,id_producto,id_bodega,variacion,saldo_anterior,saldo,costo_unitario,costo_promedio)
-        VALUES (?,?,?,?,?,?,?,?,?)", (empresa,operacion,producto,bodega,-(cantidad as i64),anterior,saldo,costo,promedio))?;
-    let valor = ((u128::from(cantidad) * u128::from(costo) + 50_000) / 100_000) as u64;
-    Ok((operacion, valor))
-}
-
 #[cfg(test)]
 mod pruebas {
     use super::*;
@@ -676,6 +658,9 @@ mod pruebas {
             "co_cuentas",
             "co_asientos",
             "co_lineas",
+            "cb_operaciones",
+            "com_firmas_facturas",
+            "com_sri_consultas",
         ] {
             db.exec_drop(
                 &format!("CREATE TEMP TABLE {tabla} (LIKE public.{tabla} INCLUDING ALL)"),
@@ -720,7 +705,8 @@ mod pruebas {
             inicio: 17,
         };
         let hoy = "2026-11-20";
-        let registrar = |db: &mut Conexion, datos| guardar(db, &ambito, 42, hoy, config, datos);
+        let registrar =
+            |db: &mut Conexion, datos: &Value| guardar(db, &ambito, 42, hoy, config, datos);
         let entrada = factura();
         let venta = registrar(&mut db, &entrada).unwrap();
         assert_eq!(
@@ -803,5 +789,58 @@ mod pruebas {
             .unwrap();
         let siguiente = registrar(&mut db, &entrada).unwrap();
         assert_eq!(siguiente.numero, "001-002-000000018");
+        let motivo = json!({"motivo":"Pedido cancelado"});
+        let anular = |db: &mut Conexion, ambito: &Ambito| {
+            super::super::anulacion::anular_venta(db, ambito, 42, hoy, venta.id, &motivo)
+        };
+        let otra_sucursal = Ambito {
+            empresa: 1,
+            sucursal: 12,
+            periodo: 2026,
+        };
+        assert_eq!(anular(&mut db, &otra_sucursal).unwrap(), None);
+        db.exec_drop("INSERT INTO cb_operaciones (id,id_empresa,id_factura_venta,tipo,fecha,moneda,importe,concepto)
+            VALUES (25,1,?,'ingreso','2026-11-20','USD',3482,'Cobro')", (venta.id,)).unwrap();
+        assert!(matches!(anular(&mut db, &ambito), Err(Error::Conflicto(_))));
+        db.exec_drop("DELETE FROM cb_operaciones WHERE id = 25", ())
+            .unwrap();
+        db.exec_drop("UPDATE co_periodos SET cerrado_at = CURRENT_TIMESTAMP", ())
+            .unwrap();
+        assert!(matches!(anular(&mut db, &ambito), Err(Error::Conflicto(_))));
+        assert_eq!(
+            db.exec_first::<bool, _>(
+                "SELECT anulado_at IS NULL FROM com_documentos WHERE id = ?",
+                (venta.id,)
+            )
+            .unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            db.exec_first::<u64, _>("SELECT cantidad FROM inv_existencias", ())
+                .unwrap(),
+            Some(990)
+        );
+        db.exec_drop("UPDATE co_periodos SET cerrado_at = NULL", ())
+            .unwrap();
+        assert_eq!(anular(&mut db, &ambito).unwrap(), Some(true));
+        assert!(matches!(anular(&mut db, &ambito), Err(Error::Conflicto(_))));
+        assert_eq!(
+            db.exec_first::<u64, _>("SELECT cantidad FROM inv_existencias", ())
+                .unwrap(),
+            Some(2995)
+        );
+        assert_eq!(
+            db.exec_first::<u64, _>(
+                "SELECT id_usuario_anulacion FROM com_documentos WHERE id = ?",
+                (venta.id,)
+            )
+            .unwrap(),
+            Some(42)
+        );
+        let revertidas: Vec<(u64,u64,u64)> = db.exec("SELECT l.id_cuenta,l.haber,l.debe FROM co_lineas l
+            JOIN co_asientos a ON a.id_empresa = l.id_empresa AND a.id = l.id_asiento
+            WHERE a.id_reversa_de = ? AND a.origen = 'comercial.anulacion' AND a.id_origen = ? ORDER BY l.id_cuenta",
+            (venta.asiento,venta.id)).unwrap();
+        assert_eq!(revertidas, partidas);
     }
 }

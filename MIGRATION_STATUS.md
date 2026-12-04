@@ -9,10 +9,10 @@ La copia de trabajo contiene Laravel 13 en la raíz, Rust en `rust/` y los recur
 | Módulos con paquete Laravel | 12, además de los flujos transversales de autenticación, administración, auditoría e integraciones. |
 | Acciones HTTP registradas por Laravel | 1.010 entradas de `route:list`. El inventario de funciones no HTTP continúa. |
 | Recursos localizados | 281 entradas API, 44 controladores en las carpetas HTTP revisadas, 219 vistas Blade, 100 archivos de migración, 2 jobs en `app/Jobs` y 52 archivos de pruebas Laravel en disco. |
-| Registros nativos de Rust | 139 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
-| Candidatos automáticos a equivalencia | 71 de 1.010 entradas de Laravel, un 7,03 % de cobertura estructural. |
-| Estado de los candidatos | 58 parciales y 13 bloqueados en PostgreSQL por el adaptador clínico de MariaDB. |
-| Entradas sin coincidencia automática | 939. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
+| Registros nativos de Rust | 176 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
+| Candidatos automáticos a equivalencia | 94 de 1.010 entradas de Laravel, un 9,31 % de cobertura estructural. |
+| Estado de los candidatos | 81 parciales y 13 bloqueados en PostgreSQL por el adaptador clínico de MariaDB. |
+| Entradas sin coincidencia automática | 916. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
 | Evidencia reciente | Servicio de los archivos locales de Select2, umbral de 20, contrato JSON del bloqueo y aislamiento de sucursales y preferencias en PostgreSQL. |
 | Verificación diferencial completa | 0 de 1.010 entradas. El porcentaje de implementación funcional queda pendiente de evaluar por flujo. |
 | Comparaciones visuales completas | 0. El comparador queda preparado para ejecutarse con las dos instancias y datos equivalentes. |
@@ -49,7 +49,7 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 - El detalle nativo lee la clave y el ambiente registrados, muestra el estado SRI persistido y recupera la serie de compras históricas cuyo número guardado es la clave. El cálculo nativo admite factura `01` y retención `07` y se cotejó con el dígito verificador de Laravel.
 - La suite general de Rust pasó 43 pruebas. En PostgreSQL descartable también pasaron las integraciones de sucursales, contexto, alta inicial, importación y el flujo HTTP con dos empresas. Ese flujo verificó inicio de sesión, elección de sucursal, panel, consulta de facturas, compras y retenciones, además del bloqueo comercial sin sucursal o con configuración pendiente.
 - Pasaron cinco pruebas de referencia de Laravel en SQLite en memoria, incluida la generación del XML ATS de retención con secuencial propio. Las respuestas del SRI de esa prueba se simularon localmente.
-- La emisión de facturas de venta y retenciones sigue pendiente en Rust. Requiere reservar el secuencial dentro de la misma transacción del documento y conservar sus efectos en inventario, cartera y contabilidad. También faltan la importación y validación completa de XML de compras, el XML de retenciones, la firma y la autorización en ambiente de pruebas.
+- Esta etapa dejó listo el cálculo de clave de acceso. El registro y la anulación de ventas se detallan en la entrega posterior.
 - La comparación visual y el cotejo completo de los mensajes HTTP de autenticación continúan pendientes.
 
 ### Compra manual y contabilización
@@ -58,4 +58,48 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 - Una sola transacción guarda el documento y sus líneas, registra las entradas de mercadería en la bodega principal de la empresa, actualiza el costo promedio y el kárdex, y genera el asiento cuando la contabilización está activa y vigente. El asiento queda vinculado al documento y se exige un período abierto y cuentas auxiliares de la empresa.
 - En PostgreSQL descartable, la prueba de una compra de USD 43,00 confirmó débitos de USD 20,00 a inventario, USD 20,00 a la cuenta del servicio y USD 3,00 a IVA, con un crédito de USD 43,00 a proveedores. También verificó documentos duplicados, proveedor ajeno, costo promedio y reversión ante regla contable faltante y período cerrado.
 - La prueba HTTP verificó formulario, guardado, respuesta ante duplicado, consulta del documento y bloqueo del guardado sin sucursal. Pasaron 44 pruebas generales de Rust y dos pruebas Laravel de referencia para la compra manual, serie, clave del proveedor y bodega principal.
-- Las compras importadas por XML, el cotejo con recepciones, las devoluciones y las anulaciones conservan sus flujos en Laravel. La validación visual diferencial y la paridad completa de la API con token están pendientes.
+- En esta entrega quedaron en Laravel las compras importadas por XML, el cotejo con recepciones, las devoluciones y las anulaciones. La validación visual diferencial y la paridad completa de la API con token están pendientes.
+
+### Facturas de venta y anulación local
+
+- La lista de ventas abre el formulario nativo de factura. Los selectores consultan clientes activos de la empresa y productos de su catálogo. Las bodegas pertenecen a la sucursal activa.
+- El guardado valida emisor, cliente, fecha, serie SRI, tarifas vigentes, pago y disponibilidad. Reserva el secuencial por empresa y punto de emisión, genera la clave de acceso de 49 dígitos y registra cabecera, líneas, IVA, descuento y propina. Para productos inventariables actualiza existencias y kárdex al costo promedio. Todo se confirma junto al asiento de cuentas por cobrar, ventas, impuestos, propinas y costo de ventas.
+- La anulación local requiere permiso de actualización y un motivo. Bloquea facturas con cobros activos o documentos vinculados vigentes. Las facturas firmadas o enviadas al SRI requieren el flujo tributario. La reposición, la anotación de anulación y el asiento de reversión se guardan juntos.
+- PostgreSQL descartable verificó la persistencia fiscal, las partidas por categoría y sus débitos y créditos, el kárdex y la reposición en bodega. También verificó el rechazo de un cliente de otra empresa, una bodega de otra sucursal, la falta de existencias, un cobro vigente y un período cerrado. Pasaron 45 pruebas generales de Rust, las integraciones de venta y compra en PostgreSQL y cuatro pruebas Laravel de referencia en SQLite en memoria. La integración HTTP confirmó formulario, aislamiento de clientes y bodegas, guardado con el secuencial de la sucursal, anulación y rechazo de una segunda anulación.
+- En esta entrega quedaron pendientes las retenciones, la importación de compras por XML, el cotejo de recepciones, las devoluciones, la anulación de compras y la firma y el envío al SRI. El avance posterior de retenciones se detalla a continuación. La selección de clientes en el formulario nativo exige que el cliente ya esté vinculado. El alta desde Personas, las facturas recurrentes, la paridad visual y las rutas API con token requieren una entrega posterior.
+
+### Retenciones de compras registradas manualmente
+
+- **Compras → Retenciones → Nueva retención** utiliza la factura de la sucursal activa, consulta el catálogo vigente y valida la fecha, el sustento, la identificación del proveedor y los importes retenidos acumulados. El subtotal de la compra es la base de Renta y el IVA de la compra es la base de retención de IVA.
+- La clave de acceso se genera como comprobante 07 y usa el secuencial de retenciones independiente de las facturas. El detalle permite descargar el XML ATS 2.0.0 y consultar su estado.
+- Cuando la contabilización aplica, la retención debita Proveedores y acredita Retenciones por pagar. El asiento, el XML y el documento se guardan juntos. La retención de importe cero conserva el XML y el comprobante.
+- La anulación local requiere el permiso de actualización y un motivo. Restituye el saldo de la compra y revierte el asiento cuando existe. Las retenciones firmadas o enviadas se gestionan en el flujo tributario.
+- En PostgreSQL con el esquema de Laravel se verificaron las bases de Renta e IVA, importes, XML y asientos, el bloqueo de otra sucursal, el límite acumulado, la anulación con asiento inverso y el rechazo de una retención en trámite tributario. La prueba HTTP confirmó el formulario, el catálogo, la descarga, el aislamiento entre empresas y la anulación. Pasaron 46 pruebas generales de Rust, cuatro integraciones PostgreSQL seleccionadas y dos pruebas de referencia Laravel en SQLite en memoria.
+- Esta entrega dejó pendientes las retenciones recibidas de clientes, las retenciones sobre compras importadas, el cotejo de recepciones, las devoluciones y la anulación de facturas de compra. El avance de importación y de retenciones sobre compras importadas se detalla a continuación. La firma, el envío al SRI, el cotejo visual y las rutas de API con token requieren su propia verificación.
+
+### Compras desde archivos XML
+
+- **Compras → Nueva compra → Importar factura XML** permite revisar una factura UTF-8 de hasta 1 MB, directa o dentro de un XML de autorización. Aitrol valida el comprador, la fecha, la serie, la clave de acceso, el IVA, los totales y los pagos.
+- La revisión sugiere productos de la empresa cuyo código coincide con el archivo. Al confirmar se vuelven a validar los datos del XML. El proveedor se identifica por RUC y se reutiliza o se crea vinculado a Personas dentro de la misma transacción de la compra.
+- Se guardan el archivo original, la clave, los pagos y las líneas del comprobante. Los productos inventariables vinculados ingresan a la bodega principal. El asiento se genera cuando aplica la contabilización automática.
+- El detalle descarga el XML conservado. La retención de compra reutiliza los códigos de IVA y los importes del archivo y los compara con la compra guardada.
+- En PostgreSQL descartable se verificaron el alta del proveedor, el archivo preservado, la tarifa del XML con un IVA distinto en el catálogo local, la entrada por bodega, el asiento, el rechazo de duplicados y la reversión por período cerrado. La prueba HTTP confirmó la vista previa, el guardado, la descarga aislada por empresa y la retención de una compra importada. Pasaron 48 pruebas generales de Rust, cuatro integraciones PostgreSQL seleccionadas y dos pruebas de referencia Laravel en SQLite en memoria.
+- La búsqueda en el SRI por clave de acceso, las retenciones recibidas de clientes, las devoluciones y la anulación de facturas de compra siguen pendientes en Rust. El cotejo se detalla en la entrega siguiente.
+
+### Cotejo de facturas XML con recepciones parciales
+
+- En **Compras → Nueva compra → Importar factura XML**, la opción **Cotejar con recepciones de compra** busca órdenes vigentes del RUC del comprobante y de la sucursal activa. Permite elegir hasta 25 recepciones registradas y vincular cada línea del XML a una línea de la orden.
+- Al confirmar se recalculan los saldos bajo el bloqueo de la empresa. El importe de cada aplicación se prorratea y se consume de la recepción más antigua a la más reciente. La factura puede consumir una parte de una recepción y dejar el remanente disponible para otra factura.
+- Se rechazan las cantidades superiores al saldo, las recepciones de otra orden o sucursal, los comprobantes duplicados y las facturas anteriores a las recepciones usadas. Las diferencias de precio, base o IVA requieren permiso contable y un motivo.
+- Se conservan el XML y sus importes, las relaciones de orden, las recepciones y el detalle aplicado. El asiento descarga las cuentas transitorias originales y registra servicios, diferencia de mercancía, IVA y proveedores según corresponda. La factura usa los movimientos de inventario ya registrados por las recepciones.
+- En PostgreSQL descartable se verificó una primera factura distribuida en dos recepciones y una segunda que agotó el saldo de una de ellas, la reversión ante período cerrado, el permiso contable de diferencias y las contrapartidas originales de dos recepciones con cuentas distintas. Existencias, movimientos y kárdex conservaron sus saldos y filas. La prueba HTTP confirmó la selección, el guardado y la trazabilidad. Pasaron 49 pruebas generales de Rust, dos integraciones PostgreSQL seleccionadas y ocho pruebas de referencia de Laravel en SQLite en memoria.
+- El detalle de la compra muestra las recepciones aplicadas, cantidades, bases, IVA de recepción y motivo de aprobación cuando existe. El flujo parte de recepciones existentes y contabilizadas. Las devoluciones y anulaciones de compras cotejadas se detallan a continuación.
+
+### Devoluciones y anulaciones de compras cotejadas
+
+- Desde el detalle de una **compra cotejada → Devoluciones**, Rust presenta la recepción, la bodega, la cantidad facturada y el saldo pendiente de devolver. Registra la nota de crédito contra la factura y vincula cada salida con la línea de recepción. Los importes se prorratean sobre la base y el IVA facturados, con control de redondeos y de cantidades ya devueltas.
+- El asiento de devolución reduce proveedores y el IVA de la factura original, acredita inventario al costo de salida y contabiliza la diferencia de precio cuando corresponde. Salidas, kárdex, nota y asiento se confirman en una sola transacción.
+- La anulación de una devolución repone las unidades al costo de la salida, revierte el asiento y reabre su saldo. La anulación de una compra cotejada revierte su asiento y libera las recepciones para otro cotejo. Se exige resolver pagos y documentos vinculados vigentes, y se bloquea la anulación de compras con activos capitalizados.
+- En PostgreSQL descartable se verificó la nota por USD 13,44, la salida desde la bodega original, el asiento con inventario, IVA, proveedores y diferencia de precio, y el rechazo de cantidades superiores al saldo. También se confirmó la reversión ante período cerrado, el bloqueo por devolución o pago vigente, la reposición al costo original y la reapertura de cantidades para un nuevo cotejo. Las ocho pruebas Laravel de referencia de recepciones pasaron en SQLite en memoria.
+- Pasaron 50 pruebas generales de Rust y cinco integraciones seleccionadas en PostgreSQL. La prueba HTTP autenticada recorrió el detalle de la compra, el registro de la devolución, el bloqueo con la nota vigente y la anulación de ambos documentos.
+- Los flujos aplican permisos de notas de crédito, inventario y actualización según la acción. Operan sobre recepciones ya registradas y contabilizadas. La creación y anulación nativas de recepciones siguen pendientes.

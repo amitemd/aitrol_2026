@@ -2,6 +2,7 @@
 pub enum Registro {
     Venta,
     Compra,
+    DevolucionCompra,
     RetencionVenta,
     RetencionCompra,
 }
@@ -11,6 +12,7 @@ impl Registro {
         match self {
             Self::Venta => "ventas.documentos.index",
             Self::Compra => "compras.documentos.index",
+            Self::DevolucionCompra => "compras.notas-credito.index",
             Self::RetencionVenta => "ventas.retenciones.index",
             Self::RetencionCompra => "compras.retenciones.index",
         }
@@ -20,6 +22,7 @@ impl Registro {
         match self {
             Self::Venta => ("ventas", "documentos"),
             Self::Compra => ("compras", "documentos"),
+            Self::DevolucionCompra => ("compras", "notas-credito"),
             Self::RetencionVenta => ("ventas", "retenciones"),
             Self::RetencionCompra => ("compras", "retenciones"),
         }
@@ -29,6 +32,7 @@ impl Registro {
         match self {
             Self::Venta => "Facturas de venta",
             Self::Compra => "Facturas de compra",
+            Self::DevolucionCompra => "Nota de crédito de compra",
             Self::RetencionVenta => "Retenciones de venta",
             Self::RetencionCompra => "Retenciones de compra",
         }
@@ -70,8 +74,27 @@ pub struct Detalle {
     pub clave_acceso: Option<String>,
     pub ambiente: Option<&'static str>,
     pub estado_sri: Option<String>,
+    pub xml_retencion: bool,
+    pub xml_compra: bool,
     pub numero_asiento: Option<u64>,
+    pub cotejo: Option<CotejoDetalle>,
+    pub compra_cotejada: bool,
+    pub factura_devolucion: Option<u64>,
     pub lineas: Vec<Linea>,
+}
+
+pub struct CotejoDetalle {
+    pub diferencia: i64,
+    pub motivo: Option<String>,
+    pub aplicaciones: Vec<AplicacionRecepcion>,
+}
+
+pub struct AplicacionRecepcion {
+    pub numero: String,
+    pub descripcion: String,
+    pub cantidad: u64,
+    pub subtotal: u64,
+    pub impuesto: u64,
 }
 
 pub struct Linea {

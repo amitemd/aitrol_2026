@@ -230,6 +230,31 @@ fn buscar(
             },
         )
         .collect();
+    let cotejo = if matches!(registro, Registro::Compra) && datos["cotejo"].is_object() {
+        let aplicaciones: Vec<(String,String,u64,u64,u64)> = db.exec("SELECT r.numero,l.descripcion,v.cantidad,v.subtotal,v.impuesto
+            FROM com_aplicaciones_recepcion v JOIN com_lineas l ON l.id_empresa = v.id_empresa AND l.id = v.id_linea_recepcion
+            JOIN com_documentos r ON r.id_empresa = l.id_empresa AND r.id = l.id_documento
+            WHERE v.id_empresa = ? AND v.id_factura = ? ORDER BY r.fecha,r.id,l.id", (ambito.empresa,id))?;
+        Some(super::dominio::CotejoDetalle {
+            diferencia: datos["cotejo"]["diferencia_mercaderia"].as_i64().unwrap_or_default(),
+            motivo: datos["cotejo"]["aprobacion"]["motivo"].as_str().map(str::to_owned),
+            aplicaciones: aplicaciones.into_iter().map(|(numero,descripcion,cantidad,subtotal,impuesto)|
+                super::dominio::AplicacionRecepcion {numero,descripcion,cantidad,subtotal,impuesto}).collect(),
+        })
+    } else { None };
+    let compra_cotejada = matches!(registro, Registro::Compra) &&
+        (cotejo.is_some() || (crate::modulos::panel::infraestructura::existe(db,"com_facturas_recepciones",None)? &&
+            db.exec_first::<u64,_>("SELECT id_factura FROM com_facturas_recepciones
+                WHERE id_empresa = ? AND id_factura = ? LIMIT 1",(ambito.empresa,id))?.is_some()));
+    let factura_devolucion = if matches!(registro, Registro::DevolucionCompra) {
+        db.exec_first::<u64,_>("SELECT n.id_documento_origen FROM com_documentos n
+            WHERE n.id_empresa = ? AND n.id_sucursal = ? AND n.id = ? AND n.id_documento_origen IS NOT NULL
+              AND EXISTS(SELECT 1 FROM com_lineas l WHERE l.id_empresa = n.id_empresa AND l.id_documento = n.id AND l.id_linea_recepcion IS NOT NULL)",
+            (ambito.empresa,ambito.sucursal,id))?
+    } else { None };
+    if matches!(registro, Registro::DevolucionCompra) && factura_devolucion.is_none() {
+        return Ok(None);
+    }
     Ok(Some(Detalle {
         documento: Documento {
             id,
@@ -248,7 +273,12 @@ fn buscar(
         clave_acceso,
         ambiente,
         estado_sri,
+        xml_compra: datos["xml_recibido"].as_str().is_some_and(|xml| !xml.is_empty()),
+        xml_retencion: ["xml_retencion", "xml_firmado"].iter().any(|clave| datos[*clave].as_str().is_some_and(|xml| !xml.is_empty())),
         numero_asiento,
+        cotejo,
+        compra_cotejada,
+        factura_devolucion,
         lineas,
     }))
 }

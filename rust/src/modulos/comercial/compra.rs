@@ -9,7 +9,7 @@ use crate::{
     persistencia::{Conexion, Consulta},
 };
 
-use super::dominio::Ambito;
+use super::{dominio::Ambito, xml_compra};
 
 pub const RUTA_COMPRA: &str = "/compras/documentos";
 pub const PAGOS: [(&str, &str); 8] = [
@@ -27,6 +27,7 @@ pub const PAGOS: [(&str, &str); 8] = [
 pub enum Error {
     Campo(String, String),
     Conflicto(&'static str),
+    SinPermiso,
     Base(mysql::Error),
 }
 
@@ -425,6 +426,11 @@ fn registrar(
     usuario: u64,
     entrada: Entrada<'_>,
 ) -> Result<Guardada, Error> {
+    bloquear_contexto(db, ambito)?;
+    registrar_en_contexto(db, ambito, usuario, entrada)
+}
+
+pub(super) fn bloquear_contexto(db: &mut Conexion, ambito: &Ambito) -> Result<(), Error> {
     let empresa = ambito.empresa;
     let activo: Option<bool> = db.exec_first(
         "SELECT configuracion_inicial_pendiente FROM erp_empresas
@@ -443,6 +449,16 @@ fn registrar(
     if sucursal.is_none() {
         return Err(Error::Conflicto("Selecciona una sucursal de tu empresa."));
     }
+    Ok(())
+}
+
+fn registrar_en_contexto(
+    db: &mut Conexion,
+    ambito: &Ambito,
+    usuario: u64,
+    entrada: Entrada<'_>,
+) -> Result<Guardada, Error> {
+    let empresa = ambito.empresa;
     let tercero: String = db.exec_first("SELECT nombre FROM erp_proveedores WHERE id_empresa = ? AND id = ? AND activo AND deleted_at IS NULL FOR UPDATE",
         (empresa, entrada.proveedor))?.ok_or_else(|| campo("id_tercero", "Selecciona un proveedor activo de tu empresa."))?;
     let serie = entrada.numero.replace('-', "");
@@ -516,6 +532,241 @@ fn registrar(
         impuesto,
         asiento,
     })
+}
+
+pub fn previsualizar_xml(db: &mut Conexion, ambito: &Ambito, xml: &str) -> Result<Value, Error> {
+    let factura = leer_xml(db, ambito, xml)?;
+    proveedor_existente(db, ambito.empresa, &factura)?;
+    let codigos: BTreeSet<_> = factura
+        .lineas
+        .iter()
+        .map(|linea| linea.codigo.to_lowercase())
+        .filter(|codigo| !codigo.is_empty() && codigo.chars().count() <= 128)
+        .collect();
+    let mut catalogo = BTreeMap::new();
+    if !codigos.is_empty() {
+        let marcas = vec!["?"; codigos.len()].join(",");
+        let parametros = mysql::Params::Positional(
+            std::iter::once(ambito.empresa.into())
+                .chain(codigos.into_iter().map(mysql::Value::from))
+                .collect(),
+        );
+        let productos: Vec<(u64,String,String)> = db.exec(format!("SELECT id,LOWER(codigo),CONCAT(codigo,' · ',nombre)
+            FROM inv_productos WHERE id_empresa = ? AND activo AND LOWER(codigo) IN ({marcas}) ORDER BY id"),parametros)?;
+        for (id, codigo, nombre) in productos {
+            catalogo.entry(codigo).or_insert((id, nombre));
+        }
+    }
+    let lineas: Vec<_> = factura.lineas.iter().map(|linea| {
+        let producto = catalogo.get(&linea.codigo.to_lowercase()).map(|(id,nombre)| json!({"id":id.to_string(),"nombre":nombre}));
+        json!({"codigo":linea.codigo,"descripcion":linea.descripcion,"cantidad":xml_compra::decimal(linea.cantidad,3),
+            "precio":xml_compra::decimal(linea.precio,4),"subtotal":xml_compra::decimal(linea.subtotal,2),
+            "iva":xml_compra::decimal(linea.impuesto,2),"producto":producto})
+    }).collect();
+    Ok(
+        json!({"numero":factura.numero,"fecha":factura.fecha,"ruc":factura.ruc,"proveedor":factura.proveedor,
+        "total":xml_compra::decimal(factura.subtotal + factura.impuesto,2),
+        "requiere_pago":factura.fiscal["pagos"].as_array().is_some_and(Vec::is_empty),"lineas":lineas}),
+    )
+}
+
+pub fn guardar_xml(
+    db: &mut Conexion,
+    ambito: &Ambito,
+    usuario: u64,
+    datos: &Value,
+) -> Result<Guardada, Error> {
+    let datos = datos
+        .as_object()
+        .ok_or_else(|| campo("xml_compra", "Selecciona una factura XML."))?;
+    if datos.contains_key("recepciones") || datos.contains_key("lineas_orden") {
+        return Err(campo(
+            "recepciones",
+            "Confirma desde el cotejo de la orden para aplicar la factura a sus recepciones.",
+        ));
+    }
+    let xml = datos
+        .get("xml_compra")
+        .and_then(Value::as_str)
+        .filter(|xml| !xml.is_empty())
+        .ok_or_else(|| campo("xml_compra", "Selecciona una factura XML."))?;
+    let asignaciones = datos
+        .get("productos")
+        .and_then(Value::as_array)
+        .filter(|ids| (1..=100).contains(&ids.len()))
+        .ok_or_else(|| {
+            campo(
+                "productos",
+                "Confirma la vinculación de todas las líneas del XML.",
+            )
+        })?
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            if id.is_null() {
+                return Ok(None);
+            }
+            numero(Some(id), 0)
+                .filter(|id| (1..=i64::MAX as u64).contains(id))
+                .map(Some)
+                .ok_or_else(|| {
+                    campo(
+                        format!("lineas.{i}.id_producto"),
+                        "Selecciona un producto activo o registra esta línea como gasto.",
+                    )
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let observacion = texto(datos, "observacion", 500)?;
+    let plazo = importe(datos, "plazo_dias", 0, 0, 3650, true)?;
+    let pago = texto(datos, "forma_pago", 2)?;
+    db.escritura(|db| {
+        bloquear_contexto(db, ambito)?;
+        let mut factura = leer_xml(db, ambito, xml)?;
+        if factura.lineas.len() != asignaciones.len() {
+            return Err(campo(
+                "productos",
+                "Conserva todas las líneas de la factura importada.",
+            ));
+        }
+        completar_pago_xml(&mut factura, pago, plazo)?;
+        let proveedor = match proveedor_existente(db, ambito.empresa, &factura)? {
+            Some(id) => id,
+            None => crear_proveedor_xml(db, ambito.empresa, usuario, &factura)?,
+        };
+        let lineas = factura
+            .lineas
+            .iter()
+            .zip(asignaciones)
+            .map(|(linea, producto)| Fila {
+                producto,
+                descripcion: Some(&linea.descripcion),
+                cantidad: linea.cantidad,
+                precio: linea.precio,
+                tasa: linea.tasa,
+                descuento: linea.descuento,
+            })
+            .collect();
+        let entrada = Entrada {
+            proveedor,
+            bodega: None,
+            numero: factura.numero,
+            fecha: &factura.fecha,
+            observacion,
+            usa_iva_producto: false,
+            fiscal: factura.fiscal,
+            lineas,
+        };
+        registrar_en_contexto(db, ambito, usuario, entrada)
+    })
+}
+
+pub(super) fn completar_pago_xml(
+    factura: &mut xml_compra::Factura,
+    pago: Option<&str>,
+    plazo: Option<u64>,
+) -> Result<(), Error> {
+    if factura.fiscal["pagos"]
+        .as_array()
+        .is_some_and(Vec::is_empty)
+    {
+        let pago = pago
+            .filter(|pago| PAGOS.iter().any(|(codigo, _)| codigo == pago))
+            .ok_or_else(|| campo("forma_pago", "Indica la forma de pago de la compra."))?;
+        factura.fiscal["forma_pago"] = json!(pago);
+    }
+    if let Some(plazo) = plazo {
+        factura.fiscal["plazo_dias"] = json!(plazo);
+    }
+    Ok(())
+}
+
+pub(super) fn leer_xml(
+    db: &mut Conexion,
+    ambito: &Ambito,
+    xml: &str,
+) -> Result<xml_compra::Factura, Error> {
+    let ruc: String = db
+        .exec_first(
+            "SELECT COALESCE(ruc,'') FROM erp_empresas WHERE id = ? AND deleted_at IS NULL",
+            (ambito.empresa,),
+        )?
+        .ok_or(Error::Conflicto("Selecciona una empresa activa."))?;
+    let factura = xml_compra::leer(xml, &ruc)?;
+    if factura.fecha[..4].parse() != Ok(ambito.periodo) {
+        return Err(campo(
+            "fecha",
+            format!(
+                "La fecha del XML debe pertenecer al período {}.",
+                ambito.periodo
+            ),
+        ));
+    }
+    let numero_xml = factura.numero.replace('-', "");
+    let duplicada: Option<u64> = db.exec_first(
+        "SELECT d.id FROM com_documentos d
+        JOIN erp_proveedores p ON p.id_empresa = d.id_empresa AND p.id = d.id_proveedor
+        WHERE d.id_empresa = ? AND d.modulo = 'compras' AND d.tipo = 'documentos'
+          AND p.tipo_identificacion = 'ruc' AND p.identificacion = ?
+          AND (d.numero = ? OR (LENGTH(d.numero) = 49 AND SUBSTR(d.numero,9,2) = '01'
+            AND SUBSTR(d.numero,24,1) IN ('1','2') AND SUBSTR(d.numero,25,15) = ?)) LIMIT 1",
+        (ambito.empresa, &factura.ruc, &factura.numero, numero_xml),
+    )?;
+    if duplicada.is_some() {
+        return Err(Error::Conflicto(
+            "Este comprobante ya está registrado como compra del proveedor.",
+        ));
+    }
+    Ok(factura)
+}
+
+fn proveedor_existente(
+    db: &mut Conexion,
+    empresa: u64,
+    factura: &xml_compra::Factura,
+) -> Result<Option<u64>, Error> {
+    let proveedor: Option<(u64,bool)> = db.exec_first("SELECT id,activo AND deleted_at IS NULL
+        FROM erp_proveedores WHERE id_empresa = ? AND tipo_identificacion = 'ruc' AND identificacion = ?",
+        (empresa,&factura.ruc))?;
+    match proveedor {
+        Some((_, false)) => Err(campo(
+            "id_tercero",
+            "El proveedor del XML está inactivo o eliminado. Revisa su ficha antes de continuar.",
+        )),
+        Some((id, true)) => Ok(Some(id)),
+        None => Ok(None),
+    }
+}
+
+fn crear_proveedor_xml(
+    db: &mut Conexion,
+    empresa: u64,
+    usuario: u64,
+    factura: &xml_compra::Factura,
+) -> Result<u64, Error> {
+    let marca = marca(db);
+    let ignorar = db.sql(
+        "ON DUPLICATE KEY UPDATE id = id",
+        "ON CONFLICT (id_tipo_identificacion,identificacion) DO NOTHING",
+    );
+    db.exec_drop(&format!("INSERT INTO personas (id_tipo_identificacion,identificacion,nombre,direccion,id_usuario_creacion,created_at,updated_at)
+        VALUES (2,?,?,?,?,{marca},{marca}) {ignorar}"), (&factura.ruc,&factura.proveedor,&factura.direccion,usuario))?;
+    let (persona,nombre,direccion,email,telefono): (u64,String,Option<String>,Option<String>,Option<String>) = db.exec_first(
+        "SELECT id,TRIM(CONCAT(nombre,' ',COALESCE(apellido,''))),direccion,email,telefono FROM personas
+         WHERE id_tipo_identificacion = 2 AND identificacion = ? FOR UPDATE", (&factura.ruc,))?
+         .ok_or_else(|| campo("id_tercero","Revisa la ficha de la persona del proveedor."))?;
+    let nombre = if nombre.is_empty() {
+        &factura.proveedor
+    } else {
+        &nombre
+    };
+    let nombre = nombre.chars().take(160).collect::<String>();
+    let direccion = direccion.as_ref().or(factura.direccion.as_ref());
+    let email = email.filter(|dato| dato.chars().count() <= 254);
+    let telefono = telefono.filter(|dato| dato.chars().count() <= 30);
+    insertar_id(db,&format!("INSERT INTO erp_proveedores (id_empresa,id_persona,tipo_identificacion,identificacion,nombre,direccion,email,telefono,activo,
+        created_at,updated_at) VALUES (?,?,'ruc',?,?,?,?,?,TRUE,{marca},{marca})"),
+        (empresa,persona,&factura.ruc,nombre,direccion,email,telefono)).map_err(Error::from)
 }
 
 fn entrada_stock(
@@ -806,6 +1057,7 @@ mod pruebas {
         .unwrap();
         for tabla in [
             "erp_empresas",
+            "personas",
             "erp_proveedores",
             "erp_sucursales",
             "inv_bodegas",
@@ -941,5 +1193,83 @@ mod pruebas {
                 .is_some()
         );
         assert_eq!(saldo(&mut db), (4000, 120000));
+
+        let xml = super::super::xml_compra::pruebas::autorizado();
+        let vista = previsualizar_xml(&mut db, &ambito, &xml).unwrap();
+        assert_eq!(vista["lineas"][0]["producto"]["id"], "4");
+        assert_eq!(vista["total"], "26.88");
+        assert_eq!(
+            db.exec_first::<u64, _>("SELECT COUNT(*) FROM personas", ())
+                .unwrap(),
+            Some(0)
+        );
+        let datos = json!({"xml_compra":xml,"productos":[4],"observacion":"Comprobante de prueba",
+            "lineas":[{"cantidad":999}],"fecha":"2026-12-31"});
+        let saldo_previo = saldo(&mut db);
+        db.exec_drop(
+            "UPDATE co_periodos SET cerrado_at = CURRENT_TIMESTAMP WHERE id = 9",
+            (),
+        )
+        .unwrap();
+        assert!(matches!(
+            guardar_xml(&mut db, &ambito, 42, &datos),
+            Err(Error::Conflicto(_))
+        ));
+        assert_eq!(saldo(&mut db), saldo_previo);
+        assert_eq!(
+            db.exec_first::<u64, _>("SELECT COUNT(*) FROM personas", ())
+                .unwrap(),
+            Some(0)
+        );
+        assert_eq!(
+            db.exec_first::<u64, _>("SELECT COUNT(*) FROM erp_proveedores", ())
+                .unwrap(),
+            Some(2)
+        );
+        db.exec_drop("UPDATE co_periodos SET cerrado_at = NULL WHERE id = 9", ())
+            .unwrap();
+        let importada = guardar_xml(&mut db, &ambito, 42, &datos).unwrap();
+        assert_eq!(
+            (
+                importada.numero.as_str(),
+                importada.subtotal,
+                importada.impuesto
+            ),
+            ("001-002-000000077", 2400, 288)
+        );
+        assert_eq!(saldo(&mut db).0, saldo_previo.0 + 2000);
+        let (fecha, fiscal, tasa): (String, String, u64) = db
+            .exec_first(
+                "SELECT CAST(d.fecha AS TEXT),d.datos_factura,l.tasa
+            FROM com_documentos d JOIN com_lineas l ON l.id_documento = d.id WHERE d.id = ?",
+                (importada.id,),
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!((fecha.as_str(), tasa), ("2026-01-15", 1200));
+        let fiscal: Value = serde_json::from_str(&fiscal).unwrap();
+        assert_eq!(fiscal["xml_recibido"], xml);
+        assert_eq!(fiscal["pagos"][0]["importe"], "26.88");
+        let partidas: Vec<(u64, u64, u64)> = db
+            .exec(
+                "SELECT id_cuenta,debe,haber FROM co_lineas
+            WHERE id_asiento = ? ORDER BY id_cuenta",
+                (importada.asiento.unwrap(),),
+            )
+            .unwrap();
+        assert_eq!(
+            partidas,
+            vec![(101, 2400, 0), (102, 288, 0), (103, 0, 2688)]
+        );
+        assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM erp_proveedores p JOIN personas s ON s.id = p.id_persona
+            WHERE p.id_empresa = 1 AND p.identificacion = '1792049504001' AND s.identificacion = p.identificacion",()).unwrap(),Some(1));
+        assert!(matches!(
+            guardar_xml(&mut db, &ambito, 42, &datos),
+            Err(Error::Conflicto(_))
+        ));
+        assert!(matches!(
+            previsualizar_xml(&mut db, &ambito, &xml),
+            Err(Error::Conflicto(_))
+        ));
     }
 }

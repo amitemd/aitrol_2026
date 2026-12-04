@@ -145,6 +145,10 @@ def matriz(rutas, nativas):
         "Las coincidencias son candidatos para revisión. Los alias, las rutas con parámetros opcionales y el comportamiento real se contrastan en ROUTE_PARITY.md.",
         "Las vistas son referencias directas detectadas y los servicios son importaciones del controlador. Las vistas indirectas, las delegaciones de negocio y la persistencia se verifican por flujo.",
         "Para el alcance de las pruebas de sucursales, contexto y documentos fiscales, consulta MIGRATION_STATUS.md.",
+        "El guardado web y la anulación local de facturas de venta tienen pruebas PostgreSQL de persistencia, asientos y reversión de inventario. El cotejo visual y la equivalencia de las rutas con token siguen pendientes.",
+        "La importación web de compras por XML y la retención sobre una compra importada tienen pruebas HTTP y PostgreSQL. Las pruebas verifican los importes, el archivo guardado, el aislamiento por empresa y la reversión ante fallos contables.",
+        "El cotejo XML con recepciones parciales deja aplicaciones y un asiento de cuentas por pagar sin duplicar el inventario. El flujo usa recepciones ya contabilizadas.",
+        "Las devoluciones y anulaciones de compras cotejadas conservan el vínculo con las recepciones y el asiento de origen. La anulación de la factura libera el saldo para un nuevo cotejo.",
         "",
     ]
     for fila in [encabezados, ("---",) * len(encabezados), *filas]:
