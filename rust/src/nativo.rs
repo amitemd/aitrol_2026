@@ -1226,6 +1226,10 @@ mod pruebas {
             assert!(panel.starts_with("HTTP/1.1 200") && panel.contains("Panel general") && panel.contains("Sur Uno"));
             let panel = peticion("GET", "/", &luis, "");
             assert!(panel.starts_with("HTTP/1.1 200") && panel.contains("Matriz Dos") && !panel.contains("Sur Uno"));
+            assert!(panel.contains(r#"<canvas id="sales-chart""#));
+            assert!(panel.contains(r#"value="area" selected"#));
+            let serie_vacia = serde_json::to_string(&[0.0; 12]).unwrap();
+            assert_eq!(panel.matches(&serie_vacia).count(), 2);
 
             let nueva = peticion("GET", "/configuraciones/sucursales/crear", &ana, "");
             assert!(nueva.starts_with("HTTP/1.1 200") && nueva.contains("Nueva sucursal"));

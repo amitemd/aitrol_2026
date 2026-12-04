@@ -4,6 +4,7 @@
 
     const opciones = panel.dataset;
     const inicial = JSON.parse(opciones.defaultOrder);
+    const graficoInicial = opciones.defaultChart || 'area';
     const selector = panel.querySelector('[data-dashboard-chart-type]');
     const estado = panel.querySelector('[data-dashboard-status]');
     const editar = panel.querySelector('[data-dashboard-edit]');
@@ -140,8 +141,8 @@
         mostrarOrden();
         if (selector) {
             const remoto = selector.hasAttribute('data-select2-notificar');
-            if (remoto && actual.grafico === 'line' && ![...selector.options].some(opcion => opcion.value === 'line')) {
-                selector.add(new Option(selector.dataset.lineasEtiqueta || 'Líneas', 'line'));
+            if (remoto && actual.grafico === graficoInicial && ![...selector.options].some(opcion => opcion.value === graficoInicial)) {
+                selector.add(new Option(selector.dataset.graficoInicialEtiqueta || 'Área', graficoInicial));
             }
             selector.value = actual.grafico;
             if (remoto) window.jQuery?.(selector).trigger('change.select2');
@@ -168,7 +169,7 @@
     });
     herramientas.querySelector('[data-dashboard-save]').addEventListener('click', guardar);
     herramientas.querySelector('[data-dashboard-reset]').addEventListener('click', () => {
-        restaurar({ distribucion: inicial, grafico: 'line' });
+        restaurar({ distribucion: inicial, grafico: graficoInicial });
         estado.textContent = opciones.moved;
     });
     herramientas.querySelector('[data-dashboard-cancel]').addEventListener('click', () => {

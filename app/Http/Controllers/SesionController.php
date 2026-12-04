@@ -71,6 +71,7 @@ final class SesionController extends Controller
             'personalizable' => $panel->personalizable(),
             'preferencias' => $panel->preferencias($usuario->id),
             'ordenInicial' => PanelAdministrativo::ORDEN,
+            'graficoInicial' => PanelAdministrativo::GRAFICO_INICIAL,
             'tiposGrafico' => PanelAdministrativo::GRAFICOS,
             'periodo' => $periodo,
             'sucursal' => $sucursal,

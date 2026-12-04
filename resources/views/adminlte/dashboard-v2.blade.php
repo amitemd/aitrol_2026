@@ -15,6 +15,7 @@
 <div class="app-content dashboard-admin" data-admin-dashboard
     data-preferences="{{ json_encode($preferencias, JSON_THROW_ON_ERROR) }}"
     data-default-order="{{ json_encode($ordenInicial, JSON_THROW_ON_ERROR) }}"
+    data-default-chart="{{ $graficoInicial }}"
     data-chart="{{ json_encode(compact('meses', 'series'), JSON_THROW_ON_ERROR) }}"
     data-save-url="{{ $personalizable ? route('dashboard.preferencias') : '' }}"
     data-csrf="{{ csrf_token() }}"
@@ -98,12 +99,8 @@
                         @case('tendencia')
                             <div class="dashboard-panel-body">
                                 <div class="dashboard-chart">
-                                    @if ($series !== [])
-                                        <canvas id="sales-chart" role="img" aria-label="{{ __('Evolución mensual de ventas y compras en USD') }}"></canvas>
-                                        <p class="dashboard-empty dashboard-chart-empty" data-dashboard-chart-error hidden></p>
-                                    @else
-                                        <p class="dashboard-empty dashboard-chart-empty">{{ __('Sin datos comerciales para este período.') }}</p>
-                                    @endif
+                                    <canvas id="sales-chart" role="img" aria-label="{{ __('Evolución mensual de ventas y compras en USD') }}"></canvas>
+                                    <p class="dashboard-empty dashboard-chart-empty" data-dashboard-chart-error hidden></p>
                                 </div>
                             </div>
                             @break
@@ -179,10 +176,8 @@
 @endsection
 
 @push('scripts')
-    @if ($series !== [])
-        <script nonce="{{ request()->attributes->get('csp_nonce') }}"
-                src="https://cdn.jsdelivr.net/npm/chart.js@4.6.1/dist/chart.umd.min.js"
-                integrity="sha256-hzZMwrKnamaEkp59a4Cxiol3lNs4QAyv8fzxeRxpJdI=" crossorigin="anonymous" defer></script>
-    @endif
+    <script nonce="{{ request()->attributes->get('csp_nonce') }}"
+            src="https://cdn.jsdelivr.net/npm/chart.js@4.6.1/dist/chart.umd.min.js"
+            integrity="sha256-hzZMwrKnamaEkp59a4Cxiol3lNs4QAyv8fzxeRxpJdI=" crossorigin="anonymous" defer></script>
     <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('panel-administrativo.js') }}?v={{ filemtime(public_path('panel-administrativo.js')) }}" defer></script>
 @endpush

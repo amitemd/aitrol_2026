@@ -3,6 +3,7 @@ use std::fmt::Write;
 use axum::response::Html;
 use serde_json::json;
 
+use crate::preferencias_panel::GRAFICO_INICIAL;
 use crate::vista_acceso::{IDIOMAS, escapar as e, texto};
 
 use super::{
@@ -365,7 +366,7 @@ pub fn dashboard(c: &Cabecera, d: &Datos, idioma: &str) -> String {
     let sucursal = e(c.sucursal_nombre().unwrap_or("Selecciona una sucursal"));
     let periodo = c.periodo;
     write!(html, r#"<div class="app-content dashboard-admin" data-admin-dashboard data-preferences="{preferencias}"
-        data-default-order="{orden}" data-chart="{chart}" data-save-url="{guardar}" data-csrf=""
+        data-default-order="{orden}" data-default-chart="{GRAFICO_INICIAL}" data-chart="{chart}" data-save-url="{guardar}" data-csrf=""
         data-saved="Preferencias guardadas." data-save-error="No se pudieron guardar las preferencias. Inténtalo de nuevo."
         data-chart-error="No se pudo cargar el gráfico." data-moved="Orden actualizado.">
         <div class="container-fluid"><header class="dashboard-heading">
@@ -410,7 +411,7 @@ pub fn dashboard(c: &Cabecera, d: &Datos, idioma: &str) -> String {
             if id == "tendencia" {
                 write!(html, r#"<select class="form-select form-select-sm" data-dashboard-chart-type data-select2-notificar
                     data-select2-url="/selectores/graficos" data-select2-min="0" data-select2-width="110px"
-                    data-lineas-etiqueta="{}" aria-label="Tipo de gráfico">"#, e(&t("Líneas"))).unwrap();
+                    data-grafico-inicial-etiqueta="{}" aria-label="Tipo de gráfico">"#, e(&t("Área"))).unwrap();
                 if let Some((id, nombre)) = GRAFICOS
                     .iter()
                     .find(|(id, _)| d.preferencias["grafico"].as_str() == Some(*id))
@@ -477,19 +478,10 @@ fn cuerpo_panel(html: &mut String, id: &str, d: &Datos, idioma: &str) {
     let t = |s| texto(idioma, s);
     match id {
         "tendencia" => {
-            html.push_str(r#"<div class="dashboard-chart">"#);
-            if d.series.is_empty() {
-                write!(
-                    html,
-                    r#"<p class="dashboard-empty dashboard-chart-empty">{}</p>"#,
-                    t("Sin datos comerciales para este período.")
-                )
-                .unwrap();
-            } else {
-                html.push_str(r#"<canvas id="sales-chart" role="img" aria-label="Evolución mensual de ventas y compras en USD"></canvas>
-                    <p class="dashboard-empty dashboard-chart-empty" data-dashboard-chart-error hidden></p>"#);
-            }
-            html.push_str("</div>");
+            html.push_str(r#"<div class="dashboard-chart">
+                    <canvas id="sales-chart" role="img" aria-label="Evolución mensual de ventas y compras en USD"></canvas>
+                    <p class="dashboard-empty dashboard-chart-empty" data-dashboard-chart-error hidden></p>
+                </div>"#);
         }
         "alertas" => {
             html.push_str(r#"<ul class="dashboard-list">"#);
@@ -680,6 +672,7 @@ mod pruebas {
         }
         for marca in [
             "sales-chart",
+            r#"value="area" selected"#,
             "dashboard-metrics",
             "dashboard-products",
             "data-dashboard-edit",

@@ -86,6 +86,8 @@ Laravel Sanctum protege los endpoints que usan tokens de API. La sesión web man
 
 El menú de usuario contiene **Ambulatorio** y **Hospitalización** para los perfiles con lectura en esas áreas. Si la empresa está en arranque, los accesos llevan a Configuración inicial. Rust con PostgreSQL ofrece agenda y turnos ambulatorios, tablero hospitalario, consulta de camas y censos de Hospitalización, UCI y UCIN. El alcance por flujo está en [Estado de migración](MIGRATION_STATUS.md).
 
+En **Panel general → Evolución mensual**, la vista inicial es **Área**. El gráfico muestra los doce meses en cero cuando el período no tiene movimientos comerciales y respeta las preferencias guardadas por empresa y usuario. **Personalizar → Restablecer** vuelve a la vista Área.
+
 ## Guía de navegación para Vicky
 
 Esta tabla es parte del funcionamiento del chat. Cada fila declara un destino, su nombre de ruta Laravel y las expresiones para encontrarlo. La ruta de pestaña abre la pantalla base. Una ruta modal identifica el formulario que se abre desde esa pantalla. Usa `—` cuando la acción solo requiere abrir una pestaña.

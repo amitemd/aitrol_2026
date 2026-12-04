@@ -317,16 +317,17 @@ impl Cuenta {
                      AND anulado_at IS NULL AND fecha >= ? AND fecha < ?
                      AND tipo IN ('documentos', 'notas-debito', 'notas-credito') GROUP BY EXTRACT(MONTH FROM fecha)");
                 let filas: Vec<(u8, i64)> = db.exec(cifras, (e, s, id, &desde, &hasta))?;
-                if !filas.is_empty() {
-                    let mut mensual = [0_i64; 12];
-                    for (mes, importe) in filas {
-                        if (1..=12).contains(&mes) {
-                            mensual[usize::from(mes - 1)] = importe;
-                        }
+                let hay_movimientos = !filas.is_empty();
+                let mut mensual = [0_i64; 12];
+                for (mes, importe) in filas {
+                    if (1..=12).contains(&mes) {
+                        mensual[usize::from(mes - 1)] = importe;
                     }
-                    valores.push(("USD".into(), mensual.iter().sum()));
-                    datos.series.push(json!({ "id": id, "titulo": titulo, "valores": mensual.map(|v| v as f64 / 100.0) }));
                 }
+                if hay_movimientos {
+                    valores.push(("USD".into(), mensual.iter().sum()));
+                }
+                datos.series.push(json!({ "id": id, "titulo": titulo, "valores": mensual.map(|v| v as f64 / 100.0) }));
             }
             datos.indicadores.push(Indicador {
                 id,

@@ -19,6 +19,8 @@ final readonly class PanelAdministrativo
 
     public const GRAFICOS = ['line' => 'Líneas', 'bar' => 'Barras', 'scatter' => 'Dispersión', 'area' => 'Área'];
 
+    public const GRAFICO_INICIAL = 'area';
+
     public function __construct(private EmpresaActiva $empresa, private MotorRust $rust) {}
 
     public function preferencias(int $usuario): array
@@ -50,7 +52,7 @@ final readonly class PanelAdministrativo
 
         return [
             'distribucion' => $distribucion,
-            'grafico' => isset(self::GRAFICOS[$fila->grafico ?? '']) ? $fila->grafico : 'line',
+            'grafico' => isset(self::GRAFICOS[$fila->grafico ?? '']) ? $fila->grafico : self::GRAFICO_INICIAL,
         ];
     }
 
@@ -138,10 +140,14 @@ final readonly class PanelAdministrativo
             if (! $this->permite($ruta)) {
                 continue;
             }
-            $mensual = Schema::hasColumn('com_documentos', 'id_sucursal')
-                ? $this->mensual($modulo, $sucursal, $desde, $hasta) : [];
-            if ($mensual !== []) {
-                $series[] = ['id' => $modulo, 'titulo' => __($titulo), 'valores' => array_map(fn (int $valor): float => $valor / 100, $mensual)];
+            $mensual = [];
+            if (Schema::hasColumn('com_documentos', 'id_sucursal')) {
+                $mensual = $this->mensual($modulo, $sucursal, $desde, $hasta);
+                $series[] = [
+                    'id' => $modulo,
+                    'titulo' => __($titulo),
+                    'valores' => array_map(fn (int $valor): float => $valor / 100, $mensual ?: array_fill(0, count($meses), 0)),
+                ];
             }
             $valores = $mensual === [] ? [] : ['USD' => array_sum($mensual)];
             $indicadores[$modulo] = [$titulo, $icono, $valores, (string) $periodo, route($ruta, compact('desde', 'hasta'))];

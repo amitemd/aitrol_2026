@@ -4,6 +4,8 @@ use serde_json::{Map, Value, json};
 
 use crate::preferencias_mysql::PreferenciasMysql;
 
+pub(crate) const GRAFICO_INICIAL: &str = "area";
+
 pub fn procesar(mut entrada: impl Read, salida: impl Write) -> io::Result<()> {
     let mut datos = Vec::new();
     entrada.by_ref().take(8193).read_to_end(&mut datos)?;
@@ -96,6 +98,11 @@ pub(crate) fn resolver(solicitud: &Value) -> io::Result<Value> {
         grafico.clone()
     } else if guardar {
         return Err(entrada_invalida());
+    } else if graficos
+        .iter()
+        .any(|tipo| tipo.as_str() == Some(GRAFICO_INICIAL))
+    {
+        json!(GRAFICO_INICIAL)
     } else {
         json!("line")
     };
@@ -131,6 +138,19 @@ mod pruebas {
                 "grafico": "line"
             })
         );
+    }
+
+    #[test]
+    fn inicia_en_area_y_conserva_un_tipo_guardado() {
+        let mut solicitud = json!({
+            "modo": "leer",
+            "orden": {"paneles": ["tendencia"]},
+            "graficos": ["line", "bar", "scatter", "area"],
+        });
+        assert_eq!(resolver(&solicitud).unwrap()["grafico"], "area");
+
+        solicitud["preferencias"] = json!({"grafico": "line"});
+        assert_eq!(resolver(&solicitud).unwrap()["grafico"], "line");
     }
 
     #[test]

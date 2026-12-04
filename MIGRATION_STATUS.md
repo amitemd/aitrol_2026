@@ -19,6 +19,8 @@ La copia de trabajo contiene Laravel 13 en la raíz, Rust en `rust/` y los recur
 
 El inventario módulo por módulo y método por método está en [MIGRATION_PARITY_MATRIX.md](MIGRATION_PARITY_MATRIX.md). [ROUTE_PARITY.md](ROUTE_PARITY.md) documenta cómo regenerarlo y los alias revisados.
 
+La evolución mensual del Panel general abre en Área desde el primer acceso en Laravel y Rust. Un período sin movimientos muestra doce meses en cero para las series autorizadas. Ambos conservan el tipo de gráfico guardado por el usuario. Las pruebas HTTP de Laravel y Rust verifican el caso sin movimientos en bases PostgreSQL descartables.
+
 ### Procesos fuera del router
 
 | Elemento Laravel | Punto de partida nativo |
