@@ -182,7 +182,7 @@ fn insertar_id(
             Consulta::exec_drop(maria, sql, parametros)?;
             Ok(maria.last_insert_id())
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         Conexion::Postgres(_) => db
             .exec_first(format!("{sql} RETURNING id"), parametros)?
             .ok_or_else(|| {

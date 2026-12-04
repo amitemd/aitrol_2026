@@ -21,7 +21,7 @@ use crate::{
 use axum::{
     Form, Router,
     extract::{DefaultBodyLimit, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post, put},
 };
@@ -152,6 +152,9 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
             "El modo nativo requiere 127.0.0.1 y un puerto fijo",
         ));
     }
+    let publico =
+        std::env::var("AITROL_PUBLIC_ORIGIN").unwrap_or_else(|_| format!("http://{direccion}"));
+    let (host, origen) = origen_publico(&publico)?;
     let archivo = std::env::var_os("AITROL_CONFIG_NATIVA")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| proyecto.join(".env"));
@@ -191,7 +194,7 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
             }))?
             .into(),
         ),
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         "pgsql" => {
             let obligatorio = |key| {
                 valores
@@ -210,8 +213,12 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
             }
             let biblioteca = std::env::var_os("AITROL_LIBPQ")
                 .map(std::path::PathBuf::from)
-                .or_else(|| valores.get("AITROL_LIBPQ").map(std::path::PathBuf::from))
+                .or_else(|| valores.get("AITROL_LIBPQ").map(std::path::PathBuf::from));
+            #[cfg(windows)]
+            let biblioteca = biblioteca
                 .ok_or_else(|| io::Error::other("Define AITROL_LIBPQ con la ruta a libpq.dll"))?;
+            #[cfg(target_os = "linux")]
+            let biblioteca = biblioteca.unwrap_or_else(|| "libpq.so.5".into());
             let ssl = valores.get("DB_SSLMODE").map_or("prefer", String::as_str);
             if !matches!(
                 ssl,
@@ -271,8 +278,8 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
                     matches!(valor.to_ascii_lowercase().as_str(), "true" | "(true)" | "1")
                 })
         }),
-        host: direccion.to_string(),
-        origen: format!("http://{direccion}"),
+        host,
+        origen,
         cookie: format!("aitrol_rust_{}", direccion.port()),
         hash_anonimo: hash_anonimo.into(),
         memoria: Arc::new(Mutex::new(Memoria::default())),
@@ -667,11 +674,47 @@ async fn salir(State(estado): State<Estado>, headers: HeaderMap) -> Response {
     con_cookie(Redirect::to("/").into_response(), &estado, "", 0)
 }
 
+fn origen_publico(texto: &str) -> io::Result<(String, String)> {
+    let invalido = || {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "AITROL_PUBLIC_ORIGIN debe ser un origen http o https sin ruta, parámetros ni credenciales",
+        )
+    };
+    let uri = texto.parse::<Uri>().map_err(|_| invalido())?;
+    let esquema = uri
+        .scheme_str()
+        .filter(|s| matches!(*s, "http" | "https"))
+        .ok_or_else(invalido)?;
+    let autoridad = uri.authority().ok_or_else(invalido)?;
+    let host = autoridad.host().to_ascii_lowercase();
+    let puerto = autoridad.port_u16();
+    let completo = puerto.map_or_else(|| host.clone(), |p| format!("{host}:{p}"));
+    if uri.path() != "/"
+        || uri.query().is_some()
+        || texto.contains('#')
+        || host.is_empty()
+        || host.contains('@')
+        || puerto == Some(0)
+        || !autoridad.as_str().eq_ignore_ascii_case(&completo)
+    {
+        return Err(invalido());
+    }
+    let defecto = if esquema == "https" { 443 } else { 80 };
+    let host = if puerto == Some(defecto) {
+        host
+    } else {
+        completo
+    };
+    let origen = format!("{esquema}://{host}");
+    Ok((host, origen))
+}
+
 pub(crate) fn host_valido(estado: &Estado, headers: &HeaderMap) -> bool {
     headers
         .get(header::HOST)
         .and_then(|valor| valor.to_str().ok())
-        == Some(&estado.host)
+        .is_some_and(|host| host.eq_ignore_ascii_case(&estado.host))
 }
 
 pub(crate) fn origen_valido(estado: &Estado, headers: &HeaderMap) -> bool {
@@ -712,8 +755,13 @@ fn cookie<'a>(headers: &'a HeaderMap, clave: &str) -> Option<&'a str> {
 
 fn con_cookie(mut respuesta: Response, estado: &Estado, token: &str, segundos: u64) -> Response {
     let cookie = format!(
-        "{}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={segundos}",
-        estado.cookie
+        "{}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={segundos}{}",
+        estado.cookie,
+        if estado.origen.starts_with("https://") {
+            "; Secure"
+        } else {
+            ""
+        }
     );
     respuesta
         .headers_mut()
@@ -769,8 +817,13 @@ async fn cambiar_idioma(
     };
     let mut respuesta = Redirect::to("/").into_response();
     let cookie = format!(
-        "{}_idioma={idioma}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000",
-        estado.cookie
+        "{}_idioma={idioma}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000{}",
+        estado.cookie,
+        if estado.origen.starts_with("https://") {
+            "; Secure"
+        } else {
+            ""
+        }
     );
     respuesta
         .headers_mut()
@@ -788,6 +841,38 @@ async fn recuperacion(State(estado): State<Estado>, headers: HeaderMap) -> Respo
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn el_origen_publico_es_independiente_del_puerto_interno() {
+        for (config, host, origen) in [
+            ("http://100.109.1.57", "100.109.1.57", "http://100.109.1.57"),
+            (
+                "https://AITROL.example:443/",
+                "aitrol.example",
+                "https://aitrol.example",
+            ),
+            (
+                "http://127.0.0.1:8086",
+                "127.0.0.1:8086",
+                "http://127.0.0.1:8086",
+            ),
+        ] {
+            assert_eq!(
+                origen_publico(config).unwrap(),
+                (host.into(), origen.into())
+            );
+        }
+        for config in [
+            "100.109.1.57",
+            "ftp://aitrol.example",
+            "https://aitrol.example/login",
+            "http://user@aitrol.example",
+            "http://aitrol.example?puerto=80",
+            "http://aitrol.example#login",
+        ] {
+            assert!(origen_publico(config).is_err(), "{config}");
+        }
+    }
 
     #[test]
     fn el_inicio_solo_acepta_el_origen_y_puerto_del_erp() {

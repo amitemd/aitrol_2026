@@ -134,7 +134,7 @@ pub(super) fn emitir_en(
             conexion.exec_drop(&sql, parametros)?;
             conexion.last_insert_id()
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         Conexion::Postgres(_) => db
             .exec_first::<u64, _>(format!("{sql} RETURNING id"), parametros)?
             .ok_or_else(|| {

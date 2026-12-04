@@ -1,18 +1,27 @@
-#![cfg(windows)]
-
 use std::{
     ffi::{CStr, CString, c_char, c_int, c_void},
     io,
-    os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
     ptr::{self, NonNull},
 };
 
+#[cfg(windows)]
+use std::os::windows::ffi::OsStrExt;
+
+#[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn LoadLibraryExW(nombre: *const u16, archivo: *mut c_void, flags: u32) -> *mut c_void;
     fn GetProcAddress(modulo: *mut c_void, nombre: *const c_char) -> *mut c_void;
     fn FreeLibrary(modulo: *mut c_void) -> c_int;
+}
+
+#[cfg(target_os = "linux")]
+#[link(name = "dl")]
+unsafe extern "C" {
+    fn dlopen(nombre: *const c_char, flags: c_int) -> *mut c_void;
+    fn dlsym(modulo: *mut c_void, nombre: *const c_char) -> *mut c_void;
+    fn dlclose(modulo: *mut c_void) -> c_int;
 }
 
 type Conectar =
@@ -36,6 +45,7 @@ type Tipo = unsafe extern "C" fn(*const c_void, c_int) -> u32;
 struct Biblioteca(NonNull<c_void>);
 
 impl Biblioteca {
+    #[cfg(windows)]
     fn abrir(ruta: &Path) -> io::Result<Self> {
         if !ruta.is_absolute() || !ruta.is_file() {
             return Err(io::Error::other(
@@ -54,16 +64,49 @@ impl Biblioteca {
             .ok_or_else(io::Error::last_os_error)
     }
 
+    #[cfg(target_os = "linux")]
+    fn abrir(ruta: &Path) -> io::Result<Self> {
+        use std::os::unix::ffi::OsStrExt;
+
+        let nombre = if ruta == Path::new("libpq.so.5") {
+            c"libpq.so.5".to_owned()
+        } else {
+            if !ruta.is_absolute() || !ruta.is_file() {
+                return Err(io::Error::other(
+                    "AITROL_LIBPQ debe indicar una ruta absoluta a libpq",
+                ));
+            }
+            CString::new(ruta.canonicalize()?.as_os_str().as_bytes())
+                .map_err(|_| io::Error::other("Ruta de libpq inválida"))?
+        };
+        // RTLD_NOW resuelve los símbolos al cargar. El ámbito local es el predeterminado.
+        let modulo = unsafe { dlopen(nombre.as_ptr(), 2) };
+        NonNull::new(modulo).map(Self).ok_or_else(|| {
+            io::Error::other("No se pudo cargar libpq. Instala el cliente PostgreSQL del sistema")
+        })
+    }
+
     fn simbolo(&self, nombre: &CStr) -> io::Result<NonNull<c_void>> {
         // El módulo vive durante toda la invocación de sus símbolos.
-        NonNull::new(unsafe { GetProcAddress(self.0.as_ptr(), nombre.as_ptr()) })
+        #[cfg(windows)]
+        let puntero = unsafe { GetProcAddress(self.0.as_ptr(), nombre.as_ptr()) };
+        #[cfg(target_os = "linux")]
+        let puntero = unsafe { dlsym(self.0.as_ptr(), nombre.as_ptr()) };
+        NonNull::new(puntero)
             .ok_or_else(|| io::Error::other("La biblioteca no exporta la API de libpq requerida"))
     }
 }
 
 impl Drop for Biblioteca {
     fn drop(&mut self) {
-        unsafe { FreeLibrary(self.0.as_ptr()) };
+        #[cfg(windows)]
+        unsafe {
+            FreeLibrary(self.0.as_ptr())
+        };
+        #[cfg(target_os = "linux")]
+        unsafe {
+            dlclose(self.0.as_ptr())
+        };
     }
 }
 
@@ -98,7 +141,7 @@ impl Drop for Recurso {
 }
 
 pub struct Conexion {
-    // Los campos se destruyen en orden. PQfinish se ejecuta antes de liberar la DLL.
+    // Los campos se destruyen en orden. PQfinish se ejecuta antes de liberar libpq.
     conexion: Recurso,
     biblioteca: Biblioteca,
 }

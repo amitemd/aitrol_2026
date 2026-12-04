@@ -8,7 +8,7 @@ use mysql::{
 #[derive(Clone)]
 pub enum Base {
     Maria(Opts),
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     Postgres(crate::postgresql::Configuracion),
 }
 
@@ -20,7 +20,7 @@ impl Base {
     pub fn maria(self) -> mysql::Result<Opts> {
         match self {
             Self::Maria(opciones) => Ok(opciones),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             Self::Postgres(_) => Err(mysql::Error::IoError(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "Esta operación todavía requiere MariaDB",
@@ -31,7 +31,7 @@ impl Base {
 
 pub enum Conexion {
     Maria(Conn),
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     Postgres(crate::postgresql::Conexion),
 }
 
@@ -39,7 +39,7 @@ impl Conexion {
     pub fn abrir(base: Base) -> mysql::Result<Self> {
         match base {
             Base::Maria(opciones) => Conn::new(opciones).map(Self::Maria),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             Base::Postgres(opciones) => crate::postgresql::Conexion::abrir(&opciones)
                 .map(Self::Postgres)
                 .map_err(mysql::Error::IoError),
@@ -73,7 +73,7 @@ impl Conexion {
     fn control_transaccion(&mut self, sql: &str) -> mysql::Result<()> {
         match self {
             Self::Maria(db) => db.query_drop(sql),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             Self::Postgres(_) => self.exec_drop(sql, ()),
         }
     }
@@ -137,7 +137,7 @@ impl Consulta for Conexion {
     fn sql<'a>(&self, maria: &'a str, _postgres: &'a str) -> &'a str {
         match self {
             Self::Maria(_) => maria,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             Self::Postgres(_) => _postgres,
         }
     }
@@ -149,7 +149,7 @@ impl Consulta for Conexion {
     ) -> mysql::Result<Vec<R>> {
         match self {
             Self::Maria(db) => Consulta::exec(db, sql, parametros),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             Self::Postgres(db) => {
                 let (sql, parametros) = preparar(sql.as_ref(), parametros.into())?;
                 db.ejecutar(&sql, &parametros)?
@@ -163,7 +163,7 @@ impl Consulta for Conexion {
     fn exec_drop<P: Into<Params>>(&mut self, sql: &str, parametros: P) -> mysql::Result<()> {
         match self {
             Self::Maria(db) => Consulta::exec_drop(db, sql, parametros),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             Self::Postgres(db) => {
                 let (sql, parametros) = preparar(sql, parametros.into())?;
                 db.ejecutar(&sql, &parametros)?;
@@ -173,7 +173,7 @@ impl Consulta for Conexion {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn preparar(sql: &str, parametros: Params) -> io::Result<(String, Vec<Option<std::ffi::CString>>)> {
     use std::{ffi::CString, fmt::Write};
 

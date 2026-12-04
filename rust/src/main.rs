@@ -7,7 +7,7 @@ mod openapi;
 mod personas;
 mod permisos;
 mod persistencia;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod postgresql;
 mod preferencias_mysql;
 mod preferencias_panel;
@@ -19,7 +19,7 @@ use std::{env, error::Error, io, net::SocketAddr, path::PathBuf, process::ExitCo
 use axum::{
     Router,
     body::Bytes,
-    extract::{ConnectInfo, OriginalUri, Request},
+    extract::{ConnectInfo, OriginalUri, Request, State},
     http::{HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
@@ -113,7 +113,7 @@ async fn servidor(nativo: bool) -> Result<(), Box<dyn Error>> {
         }
         routes = routes.merge(nativo::rutas(&project_root, address).await?);
     }
-    let routes = routes.layer(middleware::from_fn(response_headers))
+    let routes = routes.layer(middleware::from_fn_with_state(nativo, response_headers))
         .fallback(
             move |ConnectInfo(peer): ConnectInfo<SocketAddr>,
                   OriginalUri(uri): OriginalUri,
@@ -143,9 +143,12 @@ async fn servidor(nativo: bool) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-async fn response_headers(request: Request, next: Next) -> Response {
+async fn response_headers(State(nativo): State<bool>, request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
+    if nativo {
+        headers.insert("x-aitrol-runtime", HeaderValue::from_static("rust-native"));
+    }
     for (name, value) in [
         ("x-content-type-options", "nosniff"),
         ("x-frame-options", "SAMEORIGIN"),
