@@ -811,6 +811,24 @@ if (editorAntecedentes) {
 }
 
 const ficha = document.querySelector('[data-panel-activo]');
+const selectorSecciones = ficha?.querySelector('[data-selector-secciones]');
+selectorSecciones?.addEventListener('pointerenter', (event) => {
+    if (event.pointerType === 'mouse' && ficha.dataset.fichaVista === 'dividida') {
+        selectorSecciones.open = true;
+    }
+});
+selectorSecciones?.addEventListener('pointerleave', (event) => {
+    if (event.pointerType === 'mouse' && ficha.dataset.fichaVista === 'dividida' && !selectorSecciones.contains(document.activeElement)) {
+        selectorSecciones.open = false;
+    }
+});
+selectorSecciones?.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && selectorSecciones.open && ficha.dataset.fichaVista === 'dividida') {
+        event.preventDefault();
+        selectorSecciones.open = false;
+        selectorSecciones.querySelector('summary').focus();
+    }
+});
 let navegacionClinica;
 let consultaConteos;
 let conteosActualizados = false;
@@ -857,9 +875,11 @@ ficha?.addEventListener('click', async (event) => {
     const panel = document.getElementById('panel-clinico');
     const url = new URL(enlace.href);
     const actual = url.searchParams.get('panel') || 'resumen';
+    const dividida = actual !== 'resumen' && url.searchParams.get('vista') === 'dividida';
     if (actual === 'resumen') {
         url.hash = '';
         url.searchParams.delete('panel');
+        url.searchParams.delete('vista');
     }
     const fragmento = new URL(url);
     fragmento.searchParams.set('fragmento', 'panel');
@@ -890,24 +910,35 @@ ficha?.addEventListener('click', async (event) => {
         }
         panel.innerHTML = contenido;
         ficha.dataset.panelActivo = actual;
+        ficha.dataset.fichaVista = dividida ? 'dividida' : 'habitual';
+        selectorSecciones.open = !dividida;
         for (const tarjeta of ficha.querySelectorAll('.amb-clinical-card')) {
-            const activa = tarjeta.dataset.panelNavegacion === actual;
-            const destino = new URL(tarjeta.href);
-            if (activa) {
+            const principal = tarjeta.querySelector('.amb-card-principal');
+            const vista = tarjeta.querySelector('.amb-card-ver');
+            const id = principal.dataset.panelNavegacion;
+            const activa = id === actual;
+            const abierta = activa && !dividida;
+            const destino = new URL(principal.href);
+            if (abierta) {
                 destino.searchParams.delete('panel');
                 destino.hash = '';
             } else {
-                destino.searchParams.set('panel', tarjeta.dataset.panelNavegacion);
+                destino.searchParams.set('panel', id);
                 destino.hash = 'panel-clinico';
             }
-            tarjeta.href = destino;
+            principal.href = destino;
             tarjeta.classList.toggle('amb-card-open', activa);
-            if (activa) {
-                tarjeta.setAttribute('aria-current', 'page');
-                tarjeta.setAttribute('aria-label', 'Cerrar ' + tarjeta.dataset.panelTitulo);
+            if (abierta) {
+                principal.setAttribute('aria-current', 'page');
+                principal.setAttribute('aria-label', 'Cerrar ' + principal.dataset.panelTitulo);
             } else {
-                tarjeta.removeAttribute('aria-current');
-                tarjeta.removeAttribute('aria-label');
+                principal.removeAttribute('aria-current');
+                principal.removeAttribute('aria-label');
+            }
+            if (activa && dividida) {
+                vista.setAttribute('aria-current', 'page');
+            } else {
+                vista.removeAttribute('aria-current');
             }
         }
         for (const campo of document.querySelectorAll('.amb-patient-actions [name="panel"]')) {
@@ -924,7 +955,7 @@ ficha?.addEventListener('click', async (event) => {
         titulo.tabIndex = -1;
         titulo.focus({ preventScroll: true });
         const limites = titulo.getBoundingClientRect();
-        const margen = window.matchMedia('(max-width: 740px)').matches ? 62 : 10;
+        const margen = dividida ? 64 : window.matchMedia('(max-width: 740px)').matches ? 62 : 10;
         if (limites.top < margen || limites.bottom > window.innerHeight) {
             panel.scrollIntoView({ block: 'start' });
         }

@@ -1,0 +1,21 @@
+[Unit]
+Description=Procesa las importaciones de Personas y Productos de Aitrol (Laravel)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=apache
+Group=apache
+WorkingDirectory=/var/www/aitrol
+ExecStart=/usr/bin/php artisan queue:work personas --queue=importaciones-personas --timeout=900 --sleep=3 --memory=240 --no-interaction -v
+Restart=always
+RestartSec=5s
+TimeoutStopSec=16min
+UMask=0027
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

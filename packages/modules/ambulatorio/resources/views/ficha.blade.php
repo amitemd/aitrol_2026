@@ -39,9 +39,13 @@
             @endforeach
         </div>
     </section>
-    <div class="amb-ficha-grid" data-panel-activo="{{ $panel }}" data-conteos-url="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'fragmento' => 'conteos']) }}">
-        <div class="amb-stack">
-            <div class="amb-contexto-clinico amb-stack">
+    <div class="amb-ficha-grid" data-panel-activo="{{ $panel }}" data-ficha-vista="{{ $vistaDividida ? 'dividida' : 'habitual' }}"
+        data-conteos-url="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'fragmento' => 'conteos']) }}">
+        <div class="amb-stack amb-ficha-contenido">
+            <div id="resumen-paciente" class="amb-contexto-clinico amb-stack" role="region" aria-label="Resumen del paciente">
+            <div class="amb-panel amb-resumen-dividido"><div class="amb-panel-head">
+                <h2>Resumen del paciente</h2>
+            </div></div>
             <section class="amb-panel amb-patient-details">
                 <div class="amb-panel-head">
                     <h2>Datos principales del paciente</h2>
@@ -116,30 +120,46 @@
             </div>
         </div>
         <aside class="amb-stack amb-indice-clinico">
-            <section aria-label="Secciones de la historia clínica" class="amb-card-grid">
-                @foreach($tarjetas + ['proximos' => ['Próximos turnos', 'calendar', []]] as $id => [$titulo, $icono, $tiposTarjeta])
-                    <a @class(['amb-clinical-card', 'amb-card-open' => $id === $panel])
-                        data-panel-navegacion="{{ $id }}" data-panel-titulo="{{ $titulo }}"
-                        href="{{ $id === $panel ? route('ambulatorio.ficha', $cita->id) : route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => $id]).'#panel-clinico' }}"
-                        @if($id === $panel) aria-current="page" aria-label="Cerrar {{ $titulo }}" @endif>
-                        <span class="amb-clinical-head">
-                            <span class="amb-icon-tile">@include('ambulatorio::icono')</span>
-                            <strong>{{ $titulo }}</strong>
-                        </span>
-                        @if($id === 'cobertura')
-                            <small>Documentos de esta atención</small>
-                        @elseif($tiposTarjeta === [])
-                            <small>Ver agenda del paciente</small>
-                        @elseif($completa)
-                            @php($cantidad = $conteos->only($tiposTarjeta)->sum())
-                            <small data-ficha-conteo="{{ $id }}">{{ $cantidad }} {{ $cantidad === 1 ? 'registro' : 'registros' }}</small>
-                        @else
-                            <small data-ficha-conteo="{{ $id }}">Cargando…</small>
-                        @endif
-                        <span class="amb-plus amb-card-plus" aria-hidden="true"></span>
-                    </a>
-                @endforeach
-            </section>
+            <details class="amb-selector-secciones" data-selector-secciones @unless($vistaDividida) open @endunless>
+                <summary class="amb-selector-secciones-titulo">
+                    @include('ambulatorio::icono', ['icono' => 'grid'])
+                    <strong>Secciones clínicas</strong>
+                    @include('ambulatorio::icono', ['icono' => 'chevron-down'])
+                </summary>
+                <nav aria-label="Secciones de la historia clínica" class="amb-card-grid">
+                    @foreach($tarjetas + ['proximos' => ['Próximos turnos', 'calendar', []]] as $id => [$titulo, $icono, $tiposTarjeta])
+                        @php($abiertoHabitual = $id === $panel && !$vistaDividida)
+                        <div @class(['amb-clinical-card', 'amb-card-open' => $id === $panel])>
+                            <a class="amb-card-principal" data-panel-navegacion="{{ $id }}" data-panel-titulo="{{ $titulo }}"
+                                href="{{ $abiertoHabitual ? route('ambulatorio.ficha', $cita->id) : route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => $id]).'#panel-clinico' }}"
+                                aria-controls="panel-clinico" @if($abiertoHabitual) aria-current="page" aria-label="Cerrar {{ $titulo }}" @endif>
+                                <span class="amb-clinical-head">
+                                    <span class="amb-icon-tile">@include('ambulatorio::icono')</span>
+                                    <strong>{{ $titulo }}</strong>
+                                </span>
+                                @if($id === 'cobertura')
+                                    <small>Documentos de esta atención</small>
+                                @elseif($tiposTarjeta === [])
+                                    <small>Ver agenda del paciente</small>
+                                @elseif($completa)
+                                    @php($cantidad = $conteos->only($tiposTarjeta)->sum())
+                                    <small data-ficha-conteo="{{ $id }}">{{ $cantidad }} {{ $cantidad === 1 ? 'registro' : 'registros' }}</small>
+                                @else
+                                    <small data-ficha-conteo="{{ $id }}">Cargando…</small>
+                                @endif
+                                <span class="amb-plus amb-card-plus" aria-hidden="true"></span>
+                            </a>
+                            <a class="amb-card-ver" data-panel-navegacion="{{ $id }}"
+                                href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => $id, 'vista' => 'dividida']) }}#panel-clinico"
+                                aria-controls="panel-clinico" aria-label="Ver {{ $titulo }} junto al resumen" title="Ver junto al resumen"
+                                @if($vistaDividida && $id === $panel) aria-current="page" @endif>
+                                @include('ambulatorio::icono', ['icono' => 'eye'])
+                            </a>
+                        </div>
+                    @endforeach
+                </nav>
+            </details>
+            <a class="amb-btn amb-small amb-ir-resumen" href="#resumen-paciente">Resumen del paciente</a>
         </aside>
     </div>
     <dialog class="amb-antecedente-modal" data-antecedente-modal aria-labelledby="amb-antecedente-titulo"></dialog>

@@ -77,8 +77,9 @@
         <p><strong>Procedimiento:</strong> {{ $registro->procedimiento }}</p>
     @endif
     @if($registro->id_adjunto)
-        @if(in_array($panel, ['banco-imagenes', 'estudios'], true) && in_array($registro->adjunto_mime, ['image/jpeg', 'image/png'], true))
-            <img class="amb-estudio-img" src="{{ route('ambulatorio.adjunto', ['turno' => $registro->id_turno, 'registro' => $registro->id, 'vista' => 1]) }}" alt="{{ $registro->contenido['amb_titulo'] }}" loading="lazy">
+        @if((in_array($panel, ['banco-imagenes', 'estudios'], true) || (($vistaDividida ?? false) && $panel === 'imagenes'))
+            && in_array($registro->adjunto_mime, ['image/jpeg', 'image/png'], true))
+            <img class="amb-estudio-img" src="{{ route('ambulatorio.adjunto', ['turno' => $registro->id_turno, 'registro' => $registro->id, 'vista' => 1]) }}" alt="{{ $registro->contenido['amb_titulo'] ?? 'Imagen del estudio' }}" loading="lazy">
         @endif
         <a class="amb-inline-action" href="{{ route('ambulatorio.adjunto', ['turno' => $registro->id_turno, 'registro' => $registro->id]) }}">@include('ambulatorio::icono', ['icono' => 'download']) Descargar adjunto</a>
     @endif

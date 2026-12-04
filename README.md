@@ -88,6 +88,8 @@ El menú de usuario contiene **Ambulatorio** y **Hospitalización** para los per
 
 En **Ambulatorio → Recetas**, el selector de medicamentos se ajusta al ancho del formulario aunque el nombre sea largo.
 
+En las tarjetas de la ficha de **Ambulatorio**, **+** abre la sección habitual y el **ojo** muestra los registros junto al resumen del paciente. En esa vista, **Secciones clínicas** se despliega al pasar el mouse o al pulsar la barra. En móvil, el resumen queda debajo de la sección y la barra incluye un enlace directo.
+
 En **Panel general → Evolución mensual**, la vista inicial es **Área**. El gráfico muestra los doce meses en cero cuando el período no tiene movimientos comerciales y respeta las preferencias guardadas por empresa y usuario. **Personalizar → Restablecer** vuelve a la vista Área.
 
 ## Guía de navegación para Vicky
@@ -156,7 +158,7 @@ La migración completa la configuración de las empresas activas. Conserva los m
 
 En Inventarios → Productos, la ficha permite editar la fecha de vencimiento de referencia, el registro sanitario, el fabricante y las referencias externas. Usa Vencimiento hasta para filtrar por fecha. Busca por registro sanitario, código externo, ID externo o contenido del QR. Los identificadores externos son texto y pueden acompañarse del nombre del sistema de origen. Una fecha distinta por lote requiere control de lotes en inventario.
 
-Las importaciones de personas y productos se ejecutan en la cola `personas` con `php artisan queue:work personas --timeout=900 --no-interaction`. Productos acepta la plantilla Excel .xlsx o CSV UTF-8 separado por punto y coma, hasta 4 MB y 20.000 filas. Primero crea las categorías, unidades y marcas que faltan en la empresa. Espera la revisión cuando una categoría necesita plantilla o una fila tiene cantidad inicial positiva. Puedes crear una plantilla desde esa pantalla y volver a actualizar la lista. Los códigos existentes conservan su ficha y existencias.
+En Laravel, las importaciones de personas y productos comparten la conexión `personas` y la cola `importaciones-personas`. Productos acepta la plantilla Excel .xlsx o CSV UTF-8 separado por punto y coma, hasta 4 MB y 20.000 filas. Primero crea las categorías, unidades y marcas que faltan en la empresa. Espera la revisión cuando una categoría necesita plantilla o una fila tiene cantidad inicial positiva. Puedes crear una plantilla desde esa pantalla y volver a actualizar la lista. Los códigos existentes conservan su ficha y existencias.
 
 El plan base incluye la cuenta auxiliar de patrimonio `3.03 · Saldos iniciales por conciliar`. Al migrar existencias, puedes elegirla en **Cuenta de contrapartida de apertura**. Concilia su saldo con el balance de origen al completar la apertura.
 
@@ -164,9 +166,20 @@ Si la pantalla indica que el archivo lleva tiempo en cola, revisa el trabajador 
 
 El historial de productos y personas se actualiza cada dos segundos mientras hay tareas activas y la pantalla está visible. **En cola** indica que aún no comienza el trabajo. **Leyendo el archivo** muestra actividad mientras se prepara el archivo. En productos, **Pendiente de revisión** muestra las filas detectadas y el enlace **Revisar y continuar**. **Importando** muestra el porcentaje y las filas procesadas. Si falla la actualización, el historial avisa y muestra el último estado recibido.
 
-En Laravel, **Siguiente paso** consulta la cola por referencia de importación. Distingue una tarea disponible, un reintento programado, una reserva sin avance o vencida y una referencia sin trabajo en la cola. La hora del último cambio ayuda a verificar si una tarea avanza. Si una importación confirmada sigue en cola, comprueba que el trabajador usa la conexión `personas` y la cola `importaciones-personas`.
+En Laravel, **Siguiente paso** consulta la cola por referencia de importación. Distingue una tarea disponible, un reintento programado, una reserva sin avance o vencida y una referencia sin trabajo en la cola. La hora del último cambio ayuda a verificar si una tarea avanza. Busca la referencia en `storage/logs/laravel*.log` para ver si Personas quedó encolada, si el trabajador la tomó, cuántas filas leyó y cómo terminó.
 
-Para reconstruir una base local de pruebas, detén el trabajador y espera a que salga antes de ejecutar `migrate:fresh`. Este comando borra las tablas con sus datos y ejecuta las migraciones que crean `cache`, `cache_locks`, `jobs`, `job_batches`, `failed_jobs` y los historiales de importación. Cuando termine, vuelve a iniciar el trabajador.
+En AlmaLinux, si Aitrol está en `/var/www/aitrol` y PHP-FPM usa la cuenta `apache`, instala el servicio desde esa carpeta para que la cola se procese después de reiniciar el servidor.
+
+```bash
+sudo install -m 0644 bootstrap/aitrol-importaciones.service /etc/systemd/system/aitrol-importaciones.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now aitrol-importaciones.service
+sudo journalctl -u aitrol-importaciones.service -f
+```
+
+Para procesar los archivos ya en cola desde la consola, ejecuta desde el proyecto `sudo -u apache php artisan queue:work personas --queue=importaciones-personas --stop-when-empty --timeout=900 --no-interaction -v`.
+
+Para reconstruir una base local de pruebas, detén el trabajador y espera a que salga antes de ejecutar `migrate:fresh`. Si está supervisado por systemd, detén su servicio para que no se reinicie durante la operación. Este comando borra las tablas con sus datos y ejecuta las migraciones que crean `cache`, `cache_locks`, `jobs`, `job_batches`, `failed_jobs` y los historiales de importación. Cuando termine, vuelve a iniciar el trabajador.
 
 ```bash
 php artisan queue:restart --no-interaction

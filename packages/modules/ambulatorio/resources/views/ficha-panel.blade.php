@@ -2,7 +2,13 @@
     <div class="amb-panel-head">
         <h2>{{ $tarjetas[$panel][0] ?? match($panel) { 'bitacora' => 'Bitácora del turno', 'proximos' => 'Próximos turnos', 'historia' => 'Historia clínica del paciente', default => 'Resumen de la atención' } }}</h2>
         <div class="amb-panel-actions">
-            @if($panel !== 'resumen')<a class="amb-btn amb-small amb-btn-on-blue" data-panel-navegacion="resumen" href="{{ route('ambulatorio.ficha', $cita->id) }}">@include('ambulatorio::icono', ['icono' => 'grid']) Resumen</a>@endif
+            @if($vistaDividida ?? false)
+                <a class="amb-btn amb-small amb-btn-on-blue" data-panel-navegacion="{{ $panel }}" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => $panel] + request()->only('solo_visita', 'page', 'visitas', 'completa')) }}#panel-clinico">
+                    @include('ambulatorio::icono', ['icono' => 'grid']) Vista habitual
+                </a>
+            @elseif($panel !== 'resumen')
+                <a class="amb-btn amb-small amb-btn-on-blue" data-panel-navegacion="resumen" href="{{ route('ambulatorio.ficha', $cita->id) }}">@include('ambulatorio::icono', ['icono' => 'grid']) Resumen</a>
+            @endif
             @if($panel === 'historia')<button class="amb-btn amb-small amb-btn-on-blue" type="button" data-imprimir>@include('ambulatorio::icono', ['icono' => 'printer']) Imprimir esta página</button>@endif
         </div>
     </div>
@@ -35,7 +41,7 @@
         @if($soloEstaVisita ?? false)
             <div class="amb-clinical-status amb-visita-historial">
                 <span>Registros de esta visita</span>
-                <a class="amb-inline-action" data-panel-navegacion="{{ $panel }}" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => $panel]) }}#panel-clinico">Ver historial de la sección</a>
+                <a class="amb-inline-action" data-panel-navegacion="{{ $panel }}" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => $panel, 'vista' => ($vistaDividida ?? false) ? 'dividida' : null]) }}#panel-clinico">Ver historial de la sección</a>
             </div>
         @endif
         @if($tiposDisponibles !== [])
@@ -44,7 +50,7 @@
                     @include('ambulatorio::registro-form')
                 @endforeach
             </div>
-        @elseif(isset($tarjetas[$panel]))
+        @elseif(isset($tarjetas[$panel]) && !($vistaDividida ?? false))
             <div class="amb-clinical-status">
                 @if(!$escrituraClinica)
                     Tu acceso a esta atención es de lectura.
@@ -97,7 +103,7 @@
                 @forelse($recetaActual as $registro)
                     @include('ambulatorio::ficha-registro', [
                         'abierto' => false,
-                        'puedeRetirarReceta' => $cita->estado === 'atencion' && $escrituraClinica
+                        'puedeRetirarReceta' => !($vistaDividida ?? false) && $cita->estado === 'atencion' && $escrituraClinica
                             && (auth()->user()->is_admin || (int) $registro->id_usuario === (int) auth()->id()),
                     ])
                 @empty

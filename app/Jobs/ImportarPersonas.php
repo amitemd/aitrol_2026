@@ -9,6 +9,7 @@ use DateTimeImmutable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -36,11 +37,16 @@ final class ImportarPersonas implements ShouldQueue
             return;
         }
 
-        $disk = Storage::disk('local');
-        $archivo = self::ruta($this->importacion);
+        Log::info("Importación de personas [{$this->importacion}] tomada por el trabajador. Intento {$this->attempts()}.");
         $this->actualizar(['estado' => 'preparando']);
+        $ruta = Storage::disk('local')->path(self::ruta($this->importacion));
         try {
-            ['total' => $total, 'filas' => $filas, 'fechasDesde1904' => $fechasDesde1904] = $lector->leer($disk->path($archivo));
+            $archivo = @fopen($ruta, 'rb');
+            if ($archivo === false) {
+                throw new RuntimeException('El trabajador no puede abrir el archivo guardado. Comprueba que el Excel siga disponible y que tenga permiso de lectura.');
+            }
+            fclose($archivo);
+            ['total' => $total, 'filas' => $filas, 'fechasDesde1904' => $fechasDesde1904] = $lector->leer($ruta);
             if ($total === 0) {
                 throw new RuntimeException('La hoja tiene encabezados, pero no contiene filas de personas.');
             }
@@ -50,6 +56,7 @@ final class ImportarPersonas implements ShouldQueue
             return;
         }
 
+        Log::info("Importación de personas [{$this->importacion}] archivo leído. Filas detectadas: {$total}.");
         $procesadas = (int) $tarea->procesadas;
         $this->actualizar([
             'estado' => 'procesando', 'total' => $total,
@@ -81,6 +88,9 @@ final class ImportarPersonas implements ShouldQueue
 
     public function failed(?Throwable $error): void
     {
+        Log::error("Importación de personas [{$this->importacion}] agotó los intentos del trabajador.", [
+            'tipo_error' => $error === null ? null : $error::class,
+        ]);
         $this->terminar('fallida', 'La importación se interrumpió. Puede volver a cargar el archivo para procesar las filas pendientes.');
     }
 
@@ -96,9 +106,13 @@ final class ImportarPersonas implements ShouldQueue
 
     private function terminar(string $estado, ?string $error = null): void
     {
-        DB::table('personas_importaciones')->where('id', $this->importacion)->whereNotIn('estado', ['completada', 'fallida'])
+        $actualizadas = DB::table('personas_importaciones')->where('id', $this->importacion)->whereNotIn('estado', ['completada', 'fallida'])
             ->update(['estado' => $estado, 'error' => $error, 'updated_at' => now()]);
         Storage::disk('local')->delete(self::ruta($this->importacion));
+        if ($actualizadas > 0) {
+            Log::log($estado === 'fallida' ? 'warning' : 'info', "Importación de personas [{$this->importacion}] finalizó con estado {$estado}.",
+                $error === null ? [] : ['motivo' => $error]);
+        }
     }
 
     private function guardarLote(array $personas, int $cantidad): void

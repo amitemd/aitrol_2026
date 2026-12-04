@@ -191,7 +191,7 @@ final class AmbulatorioController
         if ($fragmento !== '' && ! $request->wantsJson()) {
             $request->session()->keep(['errors', '_old_input', 'estado_ok']);
 
-            return to_route('ambulatorio.ficha', ['turno' => $turno] + $request->only('panel', 'page', 'visitas', 'solo_visita', 'completa'));
+            return to_route('ambulatorio.ficha', ['turno' => $turno] + $request->only('panel', 'page', 'visitas', 'solo_visita', 'completa', 'vista'));
         }
 
         $cita = $fragmento === '' ? $this->consultas->ficha($turno) : $this->consultas->contextoFicha($turno);
@@ -214,14 +214,17 @@ final class AmbulatorioController
         $panel = $request->string('panel', 'resumen')->toString();
         abort_unless(in_array($panel, $this->panelesFicha(), true), 404);
         $completa = $request->boolean('completa');
+        $vistaDividida = $panel !== 'resumen' && $request->string('vista')->toString() === 'dividida';
         $soloEstaVisita = isset($tarjetas[$panel]) && ! in_array($panel, ['recetas', 'cobertura'], true) && $request->boolean('solo_visita');
-        $navegacion = ['turno' => $turno, 'panel' => $panel] + $request->only('page', 'visitas', 'solo_visita');
+        $consultaPagina = ['panel' => $panel] + ($vistaDividida ? ['vista' => 'dividida'] : [])
+            + $request->only('page', 'visitas', 'solo_visita');
+        $navegacion = ['turno' => $turno] + $consultaPagina;
 
         $responsable = $this->consultas->responsable($request->user(), $cita);
         $escritura = $responsable && Gate::allows('permiso', ['ambulatorio.ficha', 'escribir']);
         $puedeIniciar = $responsable && Gate::allows('permiso', ['ambulatorio.ficha', 'actualizar']);
         $vista = [
-            'cita' => $cita, 'panel' => $panel, 'tarjetas' => $tarjetas, 'completa' => $completa,
+            'cita' => $cita, 'panel' => $panel, 'tarjetas' => $tarjetas, 'completa' => $completa, 'vistaDividida' => $vistaDividida,
             'estados' => FlujoAmbulatorio::ESTADOS, 'tipos' => FlujoAmbulatorio::TIPOS,
             'acciones' => $puedeIniciar ? (FlujoAmbulatorio::ATENCION[$cita->estado] ?? []) : [],
             'puedeRegistrarLlegada' => isset(FlujoAmbulatorio::RECEPCION[$cita->estado]['espera'])
@@ -263,12 +266,12 @@ final class AmbulatorioController
 
         $tiposPanel = $tarjetas[$panel][2] ?? [];
         // Los enlaces del paginador vuelven a la ficha, no a la respuesta parcial.
-        $consultaPagina = ['panel' => $panel] + ($completa ? ['completa' => 1] : []) + $request->only('page', 'visitas', 'solo_visita');
+        $consultaPagina += $completa ? ['completa' => 1] : [];
         $registros = $tiposPanel !== [] || $panel === 'historia'
             ? $this->consultas->registros($cita->id_paciente, $tiposPanel, $panel === 'recetas' ? $turno : null, $soloEstaVisita || $panel === 'cobertura' ? $turno : null)
                 ->appends($consultaPagina)->fragment('panel-clinico')
             : null;
-        $tiposDisponibles = $escritura ? array_filter($tarjetas[$panel][2] ?? [],
+        $tiposDisponibles = $escritura && ! $vistaDividida ? array_filter($tarjetas[$panel][2] ?? [],
             fn (string $tipo): bool => FlujoAmbulatorio::permiteRegistro($cita->estado, $tipo)) : [];
         $ordenes = array_intersect($tiposDisponibles, array_keys(FlujoAmbulatorio::RESULTADOS)) !== []
             ? $this->consultas->ordenesPendientes($turno)

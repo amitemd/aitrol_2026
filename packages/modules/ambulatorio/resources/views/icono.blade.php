@@ -25,6 +25,12 @@
         @case('image')
             <rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="1.5"/><path d="m4 17 4-4 3 3 4-5 5 6"/>
             @break
+        @case('eye')
+            <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/>
+            @break
+        @case('chevron-down')
+            <path d="m6 9 6 6 6-6"/>
+            @break
         @case('shield-plus')
         @case('file-earmark-medical')
             <path d="M12 22c4-2 7-5 7-9V5l-7-3-7 3v8c0 4 3 7 7 9Z"/><path d="M12 8v7m-3.5-3.5h7"/>

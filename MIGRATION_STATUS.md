@@ -53,6 +53,7 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 - De 54 entradas HTTP de Ambulatorio, Hospitalización y los catálogos ambulatorios, 13 tienen coincidencia estructural y 41 carecen de coincidencia automática. La prueba HTTP de Rust con PostgreSQL descartable verificó ambas entradas, camas y censo, agenda y turnos, bitácora, recursos, revisiones y separación de empresas. Pasaron 51 pruebas generales de Rust y la prueba del menú Laravel en SQLite.
 - La paridad clínica sigue parcial. En Ambulatorio faltan, entre otros flujos, el registro y autoguardado de historia clínica, recetas, antecedentes, adjuntos y catálogos clínicos. En Hospitalización faltan el ingreso de pacientes, los traslados y egresos, la gestión de camas y habitaciones, Emergencia, Cirugía y las solicitudes de servicios.
 - El formulario de Recetas en Ambulatorio se ajusta al ancho disponible incluso con nombres de medicamentos largos. Los formularios de recetas y su autoguardado siguen pendientes en Rust.
+- Laravel ofrece una vista de consulta que muestra el resumen de la ficha junto con la sección elegida e incluye la vista previa de imágenes autorizadas. La ficha nativa de Rust todavía presenta los datos del turno y su bitácora.
 
 ### Sucursales, acceso y documentos fiscales
 

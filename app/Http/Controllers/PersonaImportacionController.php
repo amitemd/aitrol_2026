@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -64,6 +65,7 @@ final class PersonaImportacionController extends Controller
         $ruta = ImportarPersonas::ruta($id);
         $disk = Storage::disk('local');
         if ($disk->putFileAs(dirname($ruta), $archivo, basename($ruta)) === false) {
+            Log::warning("Importación de personas [{$id}] no pudo guardar el archivo.");
             throw ValidationException::withMessages(['archivo' => 'No se pudo guardar el archivo. Vuelva a intentarlo.']);
         }
 
@@ -80,8 +82,11 @@ final class PersonaImportacionController extends Controller
             });
         } catch (Throwable $error) {
             $disk->delete($ruta);
+            Log::error("Importación de personas [{$id}] no pudo encolar el trabajo.", ['tipo_error' => $error::class]);
             throw $error;
         }
+
+        Log::info("Importación de personas [{$id}] encolada en personas/importaciones-personas.", ['bytes' => $archivo->getSize()]);
 
         return to_route('configuracion.personas.importaciones.index')
             ->with('estado', 'Archivo recibido. Puede salir de esta pantalla y consultar el avance cuando vuelva.');
