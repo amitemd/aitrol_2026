@@ -29,7 +29,7 @@ python rust/auditar-paridad.py --php C:/tools/php84/php.exe --check
 | `GET /compras/retenciones/crear`, `GET /compras/retenciones/opciones/{catalogo}`, `GET /compras/retenciones/catalogo` y `POST /compras/retenciones` | Generar retención sobre una compra manual o importada | Búsqueda por sucursal, catálogo por fecha, bases e importes a partir de la factura de sustento, clave 07, XML ATS y asiento automático según configuración. La retención sobre compras importadas usa los códigos de IVA del XML. Sigue pendiente la API con token. |
 | `GET /compras/retenciones/{id}/xml`, `GET /compras/retenciones/{id}/anular` y `POST /compras/retenciones/{id}/anular` | Descargar XML y anular retención local | El documento queda con motivo y actor de anulación y el asiento correspondiente se revierte. Las retenciones firmadas o enviadas requieren el flujo tributario. |
 | `/configuraciones/importaciones/productos` | Rutas nativas de carga, historial, plantilla, revisión y confirmación | La integración PostgreSQL verifica el asiento de apertura y reversión del lote por fallo. |
-| `/ambulatorio` y `/hospital` | Rutas nativas con acceso condicionado | Los handlers clínicos requieren MariaDB. Pendiente trasladar su persistencia a PostgreSQL. |
+| `/ambulatorio`, `/hospital` y rutas clínicas nativas | Accesos del menú de usuario, agenda y turnos, tablero hospitalario y consulta de camas y censos | PostgreSQL y MariaDB. La paridad de historia clínica, recetas, admisión, traslados, egresos, Emergencia y Cirugía sigue pendiente. |
 
 El fallback con Laravel configurado se excluye del conteo nativo. Los patrones existentes solamente prueban el registro. Conserva las diferencias de middleware, métodos, redirecciones y esquemas JSON en las revisiones por flujo.
 

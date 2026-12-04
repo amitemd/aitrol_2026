@@ -1,14 +1,27 @@
-use mysql::{Conn, Params, Value, prelude::Queryable};
+use mysql::{Params, Value};
+use sha2::{Digest, Sha256};
 
-use super::dominio::{
-    Agenda, Cama, Estancia, FiltrosAgenda, Horario, IdentidadClinica, PanelFicha, RechazoTurno, RecursoClinico, RegistroClinico,
-    Repositorio, Reserva, Turno, Unidad, VistaAgenda, pasos_recepcion,
+use crate::{
+    modulos::empresas::insertar_id,
+    persistencia::{Conexion, Consulta},
 };
 
-pub struct MariaDb<'a>(pub &'a mut Conn);
+use super::dominio::{
+    Agenda, Cama, Estancia, FiltrosAgenda, Horario, IdentidadClinica, PanelFicha, RechazoTurno,
+    RecursoClinico, RegistroClinico, Repositorio, Reserva, Turno, Unidad, VistaAgenda,
+    pasos_recepcion,
+};
 
-const COLUMNAS_TURNO: &str = "
-    SELECT t.id, DATE_FORMAT(t.inicio, '%Y-%m-%dT%H:%i'), DATE_FORMAT(t.fin, '%H:%i'),
+pub struct DatosClinicos<'a>(pub &'a mut Conexion);
+
+fn columnas_turno(db: &Conexion) -> String {
+    let fechas = db.sql(
+        "DATE_FORMAT(t.inicio, '%Y-%m-%dT%H:%i'), DATE_FORMAT(t.fin, '%H:%i')",
+        "TO_CHAR(t.inicio, 'YYYY-MM-DD\"T\"HH24:MI'), TO_CHAR(t.fin, 'HH24:MI')",
+    );
+    format!(
+        "
+    SELECT t.id, {fechas},
            TRIM(CONCAT_WS(' ', p.nombre, p.apellido)), u.name, t.tipo, t.estado,
            COALESCE(NULLIF(t.especialidad, ''), t.consultorio, ''), COALESCE(t.seguro, ''),
            t.revision, t.id_profesional, t.consultorio
@@ -16,7 +29,9 @@ const COLUMNAS_TURNO: &str = "
     JOIN amb_pacientes a ON a.id = t.id_paciente AND a.id_empresa = t.id_empresa
     JOIN personas p ON p.id = a.id_persona
     JOIN users u ON u.id = t.id_profesional
-    WHERE t.id_empresa = ?";
+    WHERE t.id_empresa = ?"
+    )
+}
 const LABORATORIO_PENDIENTE: &str = "
     FROM amb_registros orden
     LEFT JOIN amb_registros resultado ON resultado.id_orden = orden.id
@@ -70,34 +85,36 @@ fn turno(
 }
 
 fn bloquear_agenda(
-    tx: &mut mysql::Transaction<'_>,
+    tx: &mut Conexion,
     empresa: u64,
     documento: &str,
     horarios: &[(u64, Option<&str>)],
 ) -> mysql::Result<()> {
     let mut recursos = Vec::with_capacity(horarios.len() * 2 + 1);
-    let clave: String = tx
-        .exec_first("SELECT CONCAT('paciente:', SHA2(?, 256))", (documento,))?
-        .expect("clave del paciente");
-    recursos.push(clave);
+    recursos.push(format!(
+        "paciente:{:x}",
+        Sha256::digest(documento.as_bytes())
+    ));
     for &(profesional, consultorio) in horarios {
         recursos.push(format!("medico:{profesional}"));
         if let Some(sala) = consultorio {
-            let clave: String = tx
-                .exec_first(
-                    "SELECT CONCAT('sala:', SHA2(?, 256))",
-                    (sala.trim().to_lowercase(),),
-                )?
-                .expect("clave del consultorio");
-            recursos.push(clave);
+            recursos.push(format!(
+                "sala:{:x}",
+                Sha256::digest(sala.trim().to_lowercase().as_bytes())
+            ));
         }
     }
     recursos.sort_unstable();
     recursos.dedup();
+    recursos.dedup();
     for recurso in recursos {
         tx.exec_drop(
-            "INSERT INTO amb_recursos_agenda (id_empresa, recurso) VALUES (?, ?)
-            ON DUPLICATE KEY UPDATE recurso = VALUES(recurso)",
+            tx.sql(
+                "INSERT INTO amb_recursos_agenda (id_empresa, recurso) VALUES (?, ?)
+                ON DUPLICATE KEY UPDATE recurso = VALUES(recurso)",
+                "INSERT INTO amb_recursos_agenda (id_empresa, recurso) VALUES (?, ?)
+                ON CONFLICT (id_empresa, recurso) DO UPDATE SET recurso = EXCLUDED.recurso",
+            ),
             (empresa, recurso),
         )?;
     }
@@ -105,18 +122,21 @@ fn bloquear_agenda(
 }
 
 fn existe_cruce(
-    tx: &mut mysql::Transaction<'_>,
+    tx: &mut Conexion,
     empresa: u64,
     paciente: u64,
     horario: &Horario,
     excluir: u64,
 ) -> mysql::Result<bool> {
+    let fin = fin_turno(tx);
     let cruce: Option<u64> = tx.exec_first(
-        "SELECT id FROM amb_turnos
+        format!(
+            "SELECT id FROM amb_turnos
          WHERE id_empresa = ? AND id <> ? AND estado NOT IN ('cancelado', 'ausente')
-         AND inicio < DATE_ADD(?, INTERVAL ? MINUTE) AND fin > ?
+         AND inicio < {fin} AND fin > ?
          AND (id_profesional = ? OR id_paciente = ? OR LOWER(TRIM(consultorio)) = ?)
-         LIMIT 1 FOR UPDATE",
+         LIMIT 1 FOR UPDATE"
+        ),
         (
             empresa,
             excluir,
@@ -134,7 +154,38 @@ fn existe_cruce(
     Ok(cruce.is_some())
 }
 
-impl MariaDb<'_> {
+fn fin_turno(db: &Conexion) -> &'static str {
+    db.sql(
+        "DATE_ADD(?, INTERVAL ? MINUTE)",
+        "CAST(? AS TIMESTAMP) + CAST(? AS INTEGER) * INTERVAL '1 minute'",
+    )
+}
+
+enum ErrorTransaccion {
+    Base(mysql::Error),
+    Rechazo(RechazoTurno),
+}
+
+impl From<mysql::Error> for ErrorTransaccion {
+    fn from(error: mysql::Error) -> Self {
+        Self::Base(error)
+    }
+}
+
+impl DatosClinicos<'_> {
+    fn transaccion<T>(
+        &mut self,
+        ejecutar: impl FnOnce(&mut Conexion) -> mysql::Result<Result<T, RechazoTurno>>,
+    ) -> mysql::Result<Result<T, RechazoTurno>> {
+        match self
+            .0
+            .escritura(|db| ejecutar(db)?.map_err(ErrorTransaccion::Rechazo))
+        {
+            Ok(valor) => Ok(Ok(valor)),
+            Err(ErrorTransaccion::Rechazo(error)) => Ok(Err(error)),
+            Err(ErrorTransaccion::Base(error)) => Err(error),
+        }
+    }
     pub fn reprogramar(
         &mut self,
         empresa: u64,
@@ -144,7 +195,7 @@ impl MariaDb<'_> {
         mut horario: Horario,
     ) -> mysql::Result<Result<(), RechazoTurno>> {
         type Anterior = (u64, u64, Option<String>, Option<u8>, Option<String>, u64);
-        let mut tx = self.0.start_transaction(mysql::TxOpts::default())?;
+        self.transaccion(|tx| {
         let anterior: Option<Anterior> = tx.exec_first(
             "SELECT t.id_paciente, t.id_profesional, t.consultorio, p.id_tipo_identificacion, p.identificacion, t.revision
              FROM amb_turnos t JOIN amb_pacientes a ON a.id = t.id_paciente AND a.id_empresa = t.id_empresa
@@ -169,7 +220,7 @@ impl MariaDb<'_> {
             documento.unwrap_or_default().to_uppercase()
         );
         bloquear_agenda(
-            &mut tx,
+            tx,
             empresa,
             &documento,
             &[
@@ -190,20 +241,21 @@ impl MariaDb<'_> {
         {
             return Ok(Err(RechazoTurno::RevisionObsoleta));
         }
-        if existe_cruce(&mut tx, empresa, paciente, &horario, id)? {
+        if existe_cruce(tx, empresa, paciente, &horario, id)? {
             return Ok(Err(RechazoTurno::Cruce));
         }
-        tx.exec_drop("UPDATE amb_turnos SET id_profesional = ?, inicio = ?, fin = DATE_ADD(?, INTERVAL ? MINUTE),
+        let fin = fin_turno(tx);
+        tx.exec_drop(&format!("UPDATE amb_turnos SET id_profesional = ?, inicio = ?, fin = {fin},
             consultorio = ?, estado = 'agendado', revision = revision + 1, updated_at = NOW()
-            WHERE id_empresa = ? AND id = ?",
+            WHERE id_empresa = ? AND id = ?"),
             (horario.profesional, &horario.inicio, &horario.inicio, horario.minutos, horario.consultorio, empresa, id))?;
         tx.exec_drop(
             "INSERT INTO amb_transiciones (id_turno, id_usuario, estado, created_at)
             VALUES (?, ?, 'reprogramado', NOW())",
             (id, actor),
         )?;
-        tx.commit()?;
         Ok(Ok(()))
+        })
     }
 
     pub fn agendar(
@@ -212,7 +264,7 @@ impl MariaDb<'_> {
         actor: u64,
         datos: Reserva,
     ) -> mysql::Result<Result<u64, RechazoTurno>> {
-        let mut tx = self.0.start_transaction(mysql::TxOpts::default())?;
+        self.transaccion(|tx| {
         let mut opciones = Vec::with_capacity(3);
         for (campo, nombre) in [
             ("consultorio", datos.consultorio),
@@ -245,7 +297,7 @@ impl MariaDb<'_> {
             consultorio,
         };
         bloquear_agenda(
-            &mut tx,
+            tx,
             empresa,
             &documento,
             &[(horario.profesional, horario.consultorio.as_deref())],
@@ -260,38 +312,40 @@ impl MariaDb<'_> {
                 let Some(nombres) = datos.nombres else {
                     return Ok(Err(RechazoTurno::PersonaSinNombre));
                 };
-                tx.exec_drop(
-                    "INSERT INTO personas (id_tipo_identificacion, identificacion, nombre, apellido, id_usuario_creacion, created_at, updated_at)
-                     VALUES (?, ?, ?, ?, ?, NOW(), NOW()) ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)",
+                let conflicto = tx.sql("ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)",
+                    "ON CONFLICT (id_tipo_identificacion, identificacion) DO UPDATE SET id = personas.id");
+                insertar_id(tx,
+                    &format!("INSERT INTO personas (id_tipo_identificacion, identificacion, nombre, apellido, id_usuario_creacion, created_at, updated_at)
+                     VALUES (?, ?, ?, ?, ?, NOW(), NOW()) {conflicto}"),
                     (datos.tipo_documento, &datos.documento, nombres, datos.apellidos, actor),
-                )?;
-                tx.last_insert_id().expect("persona insertada")
+                )?
             }
         };
-        tx.exec_drop(
-            "INSERT INTO amb_pacientes (id_empresa, id_persona, created_at, updated_at)
-             VALUES (?, ?, NOW(), NOW()) ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)",
+        let conflicto = tx.sql("ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)",
+            "ON CONFLICT (id_empresa, id_persona) DO UPDATE SET id = amb_pacientes.id");
+        let paciente = insertar_id(tx,
+            &format!("INSERT INTO amb_pacientes (id_empresa, id_persona, created_at, updated_at)
+             VALUES (?, ?, NOW(), NOW()) {conflicto}"),
             (empresa, persona),
         )?;
-        let paciente = tx.last_insert_id().expect("paciente vinculado");
-        if existe_cruce(&mut tx, empresa, paciente, &horario, 0)? {
+        if existe_cruce(tx, empresa, paciente, &horario, 0)? {
             return Ok(Err(RechazoTurno::Cruce));
         }
-        tx.exec_drop(
-            "INSERT INTO amb_turnos (id_empresa, id_creador, id_paciente, id_profesional, inicio, fin,
+        let fin = fin_turno(tx);
+        let id = insertar_id(tx,
+            &format!("INSERT INTO amb_turnos (id_empresa, id_creador, id_paciente, id_profesional, inicio, fin,
              tipo, estado, consultorio, especialidad, seguro, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, DATE_ADD(?, INTERVAL ? MINUTE), ?, 'agendado', ?, ?, ?, NOW(), NOW())",
+             VALUES (?, ?, ?, ?, ?, {fin}, ?, 'agendado', ?, ?, ?, NOW(), NOW())"),
             (empresa, actor, paciente, horario.profesional, &horario.inicio, &horario.inicio, horario.minutos,
              datos.tipo, horario.consultorio, especialidad, seguro),
         )?;
-        let id = tx.last_insert_id().expect("turno insertado");
         tx.exec_drop(
             "INSERT INTO amb_transiciones (id_turno, id_usuario, estado, created_at)
             VALUES (?, ?, 'agendado', NOW())",
             (id, actor),
         )?;
-        tx.commit()?;
         Ok(Ok(id))
+        })
     }
 
     pub fn recepcion(
@@ -323,7 +377,7 @@ impl MariaDb<'_> {
         destino: &str,
         clinica: Option<bool>,
     ) -> mysql::Result<Result<(), RechazoTurno>> {
-        let mut tx = self.0.start_transaction(mysql::TxOpts::default())?;
+        self.transaccion(|tx| {
         let turno: Option<(String, u64, String)> = tx.exec_first(
             "SELECT estado, id_profesional, tipo FROM amb_turnos WHERE id_empresa = ? AND id = ? FOR UPDATE",
             (empresa, id),
@@ -350,7 +404,7 @@ impl MariaDb<'_> {
             }
             if destino == "atendido" {
                 let registro: Option<u64> = tx.exec_first(
-                    "SELECT id FROM amb_registros WHERE id_turno = ? AND tipo = ? AND incompleto = 0 LIMIT 1",
+                    "SELECT id FROM amb_registros WHERE id_turno = ? AND tipo = ? AND NOT incompleto LIMIT 1",
                     (id, tipo),
                 )?;
                 if registro.is_none() {
@@ -368,63 +422,140 @@ impl MariaDb<'_> {
                 (id, actor, destino),
             )?;
         }
-        tx.commit()?;
         Ok(Ok(()))
+        })
     }
 
     pub fn ficha(&mut self, empresa: u64, id: u64) -> mysql::Result<Option<Turno>> {
+        let columnas = columnas_turno(self.0);
         let fila = self
             .0
-            .exec_first(format!("{COLUMNAS_TURNO} AND t.id = ?"), (empresa, id))?;
+            .exec_first(format!("{columnas} AND t.id = ?"), (empresa, id))?;
         Ok(fila.map(turno))
     }
 
-    #[allow(dead_code, reason = "Consulta pendiente de integrar en la ficha clínica")]
-    pub fn identidad_clinica(&mut self, empresa: u64, turno: u64) -> mysql::Result<Option<IdentidadClinica>> {
-        type Identidad = (Option<String>, Option<String>, Option<u32>, Option<u32>, Option<String>, Option<String>,
-            Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, bool);
-        let fila: Option<Identidad> = self.0.exec_first(
-            "SELECT p.identificacion, DATE_FORMAT(p.fecha_nacimiento, '%Y-%m-%d'),
+    #[allow(
+        dead_code,
+        reason = "Consulta pendiente de integrar en la ficha clínica"
+    )]
+    pub fn identidad_clinica(
+        &mut self,
+        empresa: u64,
+        turno: u64,
+    ) -> mysql::Result<Option<IdentidadClinica>> {
+        type Identidad = (
+            Option<String>,
+            Option<String>,
+            Option<u32>,
+            Option<u32>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            bool,
+        );
+        let edad = self.0.sql("DATE_FORMAT(p.fecha_nacimiento, '%Y-%m-%d'),
                     CASE WHEN p.fecha_nacimiento <= DATE(t.inicio) THEN TIMESTAMPDIFF(MONTH, p.fecha_nacimiento, DATE(t.inicio)) END,
-                    CASE WHEN p.fecha_nacimiento <= DATE(t.inicio) THEN DATEDIFF(t.inicio, p.fecha_nacimiento) END,
+                    CASE WHEN p.fecha_nacimiento <= DATE(t.inicio) THEN DATEDIFF(t.inicio, p.fecha_nacimiento) END",
+                    "TO_CHAR(p.fecha_nacimiento, 'YYYY-MM-DD'),
+                    CASE WHEN p.fecha_nacimiento <= CAST(t.inicio AS DATE) THEN
+                        CAST(EXTRACT(YEAR FROM AGE(CAST(t.inicio AS DATE), p.fecha_nacimiento)) * 12
+                            + EXTRACT(MONTH FROM AGE(CAST(t.inicio AS DATE), p.fecha_nacimiento)) AS INTEGER) END,
+                    CASE WHEN p.fecha_nacimiento <= CAST(t.inicio AS DATE) THEN CAST(t.inicio AS DATE) - p.fecha_nacimiento END");
+        let fila: Option<Identidad> = self.0.exec_first(
+            format!("SELECT p.identificacion, {edad},
                     p.telefono, p.celular, p.email, p.direccion, c.nombre, p.urbanizacion, p.etapa, t.cortesia
              FROM amb_turnos t JOIN amb_pacientes a ON a.id = t.id_paciente AND a.id_empresa = t.id_empresa
              JOIN personas p ON p.id = a.id_persona LEFT JOIN ciudades c ON c.id = p.id_ciudad
-             WHERE t.id_empresa = ? AND t.id = ?", (empresa, turno))?;
-        let Some((identificacion, nacimiento, meses_edad, dias_edad, telefono, celular, correo, direccion,
-            ciudad, urbanizacion, etapa, cortesia)) = fila else { return Ok(None); };
-        let (manzana, villa, referencia) = self.0.exec_first(
-            "SELECT p.manzana, p.villa, p.referencia FROM amb_turnos t
+             WHERE t.id_empresa = ? AND t.id = ?"), (empresa, turno))?;
+        let Some((
+            identificacion,
+            nacimiento,
+            meses_edad,
+            dias_edad,
+            telefono,
+            celular,
+            correo,
+            direccion,
+            ciudad,
+            urbanizacion,
+            etapa,
+            cortesia,
+        )) = fila
+        else {
+            return Ok(None);
+        };
+        let (manzana, villa, referencia) = self
+            .0
+            .exec_first(
+                "SELECT p.manzana, p.villa, p.referencia FROM amb_turnos t
              JOIN amb_pacientes a ON a.id = t.id_paciente AND a.id_empresa = t.id_empresa
              JOIN personas p ON p.id = a.id_persona WHERE t.id_empresa = ? AND t.id = ?",
-            (empresa, turno),
-        )?.unwrap_or_default();
-        Ok(Some(IdentidadClinica { identificacion, nacimiento, meses_edad, dias_edad, telefono, celular,
-            correo, direccion, ciudad, urbanizacion, etapa, manzana, villa, referencia, cortesia }))
+                (empresa, turno),
+            )?
+            .unwrap_or_default();
+        Ok(Some(IdentidadClinica {
+            identificacion,
+            nacimiento,
+            meses_edad,
+            dias_edad,
+            telefono,
+            celular,
+            correo,
+            direccion,
+            ciudad,
+            urbanizacion,
+            etapa,
+            manzana,
+            villa,
+            referencia,
+            cortesia,
+        }))
     }
 
-    #[allow(dead_code, reason = "Consulta pendiente de integrar en la ficha clínica")]
-    pub fn conteos_historia(&mut self, empresa: u64, turno: u64) -> mysql::Result<Vec<(String, u64)>> {
+    #[allow(
+        dead_code,
+        reason = "Consulta pendiente de integrar en la ficha clínica"
+    )]
+    pub fn conteos_historia(
+        &mut self,
+        empresa: u64,
+        turno: u64,
+    ) -> mysql::Result<Vec<(String, u64)>> {
         self.0.exec(
             "SELECT r.tipo, COUNT(*) FROM amb_turnos actual
              JOIN amb_turnos t ON t.id_empresa = actual.id_empresa AND t.id_paciente = actual.id_paciente
              JOIN amb_registros r ON r.id_turno = t.id
-             WHERE actual.id_empresa = ? AND actual.id = ? AND r.incompleto = 0 AND r.tipo <> 'receta_eliminada'
+             WHERE actual.id_empresa = ? AND actual.id = ? AND NOT r.incompleto AND r.tipo <> 'receta_eliminada'
              GROUP BY r.tipo",
             (empresa, turno),
         )
     }
 
-    #[allow(dead_code, reason = "Consulta pendiente de integrar en la ficha clínica")]
-    pub fn indice_historia(&mut self, empresa: u64, turno: u64, panel: &PanelFicha, pagina: u32)
-        -> mysql::Result<Vec<RegistroClinico>>
-    {
-        let mut sql = "SELECT t.id, r.tipo, DATE_FORMAT(r.created_at, '%d/%m/%Y %H:%i'), u.name
+    #[allow(
+        dead_code,
+        reason = "Consulta pendiente de integrar en la ficha clínica"
+    )]
+    pub fn indice_historia(
+        &mut self,
+        empresa: u64,
+        turno: u64,
+        panel: &PanelFicha,
+        pagina: u32,
+    ) -> mysql::Result<Vec<RegistroClinico>> {
+        let fecha = self.0.sql(
+            "DATE_FORMAT(r.created_at, '%d/%m/%Y %H:%i')",
+            "TO_CHAR(r.created_at, 'DD/MM/YYYY HH24:MI')",
+        );
+        let mut sql = format!("SELECT t.id, r.tipo, {fecha}, u.name
              FROM amb_turnos actual
              JOIN amb_turnos t ON t.id_empresa = actual.id_empresa AND t.id_paciente = actual.id_paciente
              JOIN amb_registros r ON r.id_turno = t.id
              JOIN users u ON u.id = r.id_usuario
-             WHERE actual.id_empresa = ? AND actual.id = ? AND r.incompleto = 0 AND r.tipo <> 'receta_eliminada'".to_owned();
+             WHERE actual.id_empresa = ? AND actual.id = ? AND NOT r.incompleto AND r.tipo <> 'receta_eliminada'");
         let mut valores = vec![Value::from(empresa), Value::from(turno)];
         match panel {
             PanelFicha::Resumen => sql.push_str(" AND t.id = actual.id"),
@@ -439,7 +570,17 @@ impl MariaDb<'_> {
         }
         sql.push_str(" ORDER BY r.id DESC LIMIT 16 OFFSET ?");
         valores.push(Value::from(u64::from(pagina - 1) * 15));
-        self.0.exec_map(sql, Params::Positional(valores), |(turno, tipo, fecha, autor)| RegistroClinico { turno, tipo, fecha, autor })
+        Ok(self
+            .0
+            .exec::<(u64, String, String, String), _>(sql, Params::Positional(valores))?
+            .into_iter()
+            .map(|(turno, tipo, fecha, autor)| RegistroClinico {
+                turno,
+                tipo,
+                fecha,
+                autor,
+            })
+            .collect())
     }
 
     pub fn bitacora(
@@ -447,11 +588,17 @@ impl MariaDb<'_> {
         empresa: u64,
         id: u64,
     ) -> mysql::Result<Vec<(String, String, String)>> {
+        let fecha = self.0.sql(
+            "DATE_FORMAT(b.created_at, '%d/%m/%Y %H:%i')",
+            "TO_CHAR(b.created_at, 'DD/MM/YYYY HH24:MI')",
+        );
         self.0.exec(
-            "SELECT DATE_FORMAT(b.created_at, '%d/%m/%Y %H:%i'), u.name, b.estado
+            format!(
+                "SELECT {fecha}, u.name, b.estado
              FROM amb_transiciones b JOIN amb_turnos t ON t.id = b.id_turno
              JOIN users u ON u.id = b.id_usuario
-             WHERE t.id_empresa = ? AND t.id = ? ORDER BY b.id DESC LIMIT 100",
+             WHERE t.id_empresa = ? AND t.id = ? ORDER BY b.id DESC LIMIT 100"
+            ),
             (empresa, id),
         )
     }
@@ -464,18 +611,21 @@ impl MariaDb<'_> {
         personal: bool,
         pagina: u32,
     ) -> mysql::Result<Vec<RecursoClinico>> {
-        self.0.exec_map(
+        let filas: Vec<(u64, String, String, u64)> = self.0.exec(
             "SELECT id, nombre, detalle, revision FROM amb_recursos_clinicos
-             WHERE id_empresa = ? AND tipo = ? AND (? = 0 OR id_usuario = ?)
+             WHERE id_empresa = ? AND tipo = ? AND (NOT ? OR id_usuario = ?)
              ORDER BY nombre, id LIMIT 21 OFFSET ?",
             (empresa, tipo, personal, usuario, u64::from(pagina - 1) * 20),
-            |(id, nombre, detalle, revision)| RecursoClinico {
+        )?;
+        Ok(filas
+            .into_iter()
+            .map(|(id, nombre, detalle, revision)| RecursoClinico {
                 id,
                 nombre,
                 detalle,
                 revision,
-            },
-        )
+            })
+            .collect())
     }
 
     pub fn guardar_recurso(
@@ -493,27 +643,28 @@ impl MariaDb<'_> {
                 VALUES (?, ?, ?, ?, ?, NOW(), NOW())", (empresa, usuario, tipo, nombre, detalle))?;
             return Ok(Ok(()));
         };
-        self.0.exec_drop(
-            "UPDATE amb_recursos_clinicos SET nombre = ?, detalle = ?, revision = revision + 1, updated_at = NOW()
-             WHERE id_empresa = ? AND tipo = ? AND id = ? AND revision = ? AND (? = 0 OR id_usuario = ?)",
-            (nombre, detalle, empresa, tipo, id, revision, personal, usuario),
-        )?;
-        if self.0.affected_rows() == 1 {
-            return Ok(Ok(()));
-        }
-        let visible: Option<u64> = self.0.exec_first(
-            "SELECT id FROM amb_recursos_clinicos WHERE id_empresa = ? AND tipo = ? AND id = ? AND (? = 0 OR id_usuario = ?)",
-            (empresa, tipo, id, personal, usuario),
-        )?;
-        Ok(Err(if visible.is_some() {
-            RechazoTurno::RevisionObsoleta
-        } else {
-            RechazoTurno::NoEncontrado
-        }))
+        self.transaccion(|tx| {
+            let actual: Option<u64> = tx.exec_first(
+                "SELECT revision FROM amb_recursos_clinicos WHERE id_empresa = ? AND tipo = ? AND id = ? AND (NOT ? OR id_usuario = ?) FOR UPDATE",
+                (empresa, tipo, id, personal, usuario),
+            )?;
+            let Some(actual) = actual else {
+                return Ok(Err(RechazoTurno::NoEncontrado));
+            };
+            if actual != revision {
+                return Ok(Err(RechazoTurno::RevisionObsoleta));
+            }
+            tx.exec_drop(
+                "UPDATE amb_recursos_clinicos SET nombre = ?, detalle = ?, revision = revision + 1, updated_at = NOW()
+                 WHERE id_empresa = ? AND id = ?",
+                (nombre, detalle, empresa, id),
+            )?;
+            Ok(Ok(()))
+        })
     }
 }
 
-impl Repositorio for MariaDb<'_> {
+impl Repositorio for DatosClinicos<'_> {
     type Error = mysql::Error;
 
     fn agenda(
@@ -531,7 +682,10 @@ impl Repositorio for MariaDb<'_> {
             _ => {
                 let hasta = if semana {
                     self.0.exec_first(
-                        "SELECT DATE_FORMAT(DATE_ADD(?, INTERVAL 6 DAY), '%Y-%m-%d')",
+                        self.0.sql(
+                            "SELECT DATE_FORMAT(DATE_ADD(?, INTERVAL 6 DAY), '%Y-%m-%d')",
+                            "SELECT TO_CHAR(CAST(? AS DATE) + 6, 'YYYY-MM-DD')",
+                        ),
                         (hoy,),
                     )?
                 } else {
@@ -545,14 +699,17 @@ impl Repositorio for MariaDb<'_> {
                 }
             }
         };
-        let mut sql = COLUMNAS_TURNO.to_owned();
+        let mut sql = columnas_turno(self.0);
         let mut valores = vec![Value::from(empresa)];
         if laboratorio {
             sql.push_str(&format!(
                 " AND EXISTS (SELECT 1 {LABORATORIO_PENDIENTE} AND orden.id_turno = t.id)"
             ));
         } else {
-            sql.push_str(" AND t.inicio >= ? AND t.inicio < DATE_ADD(?, INTERVAL 1 DAY)");
+            sql.push_str(self.0.sql(
+                " AND t.inicio >= ? AND t.inicio < DATE_ADD(?, INTERVAL 1 DAY)",
+                " AND t.inicio >= CAST(? AS DATE) AND t.inicio < CAST(? AS DATE) + 1",
+            ));
             valores.extend([Value::from(&filtros.desde), Value::from(&filtros.hasta)]);
         }
         for (condicion, valor) in [
@@ -578,14 +735,15 @@ impl Repositorio for MariaDb<'_> {
                 filtros.identificacion.as_ref().map(Value::from),
             ),
             (
-                " AND p.nombre LIKE ?",
+                self.0.sql(" AND p.nombre LIKE ?", " AND p.nombre ILIKE ?"),
                 filtros
                     .nombres
                     .as_ref()
                     .map(|valor| Value::from(format!("%{valor}%"))),
             ),
             (
-                " AND p.apellido LIKE ?",
+                self.0
+                    .sql(" AND p.apellido LIKE ?", " AND p.apellido ILIKE ?"),
                 filtros
                     .apellidos
                     .as_ref()
@@ -599,11 +757,21 @@ impl Repositorio for MariaDb<'_> {
         }
         sql.push_str(" ORDER BY t.inicio, t.id LIMIT 21 OFFSET ?");
         valores.push(Value::from(u64::from(pagina - 1) * 20));
-        let turnos = self.0.exec_map(sql, Params::Positional(valores), turno)?;
+        let turnos = self
+            .0
+            .exec::<FilaTurno, _>(sql, Params::Positional(valores))?
+            .into_iter()
+            .map(turno)
+            .collect();
         let conteos = self.0.exec(
-            "SELECT estado, COUNT(*) FROM amb_turnos
+            self.0.sql(
+                "SELECT estado, COUNT(*) FROM amb_turnos
              WHERE id_empresa = ? AND inicio >= ? AND inicio < DATE_ADD(?, INTERVAL 1 DAY)
              GROUP BY estado",
+                "SELECT estado, COUNT(*) FROM amb_turnos
+             WHERE id_empresa = ? AND inicio >= CAST(? AS DATE) AND inicio < CAST(? AS DATE) + 1
+             GROUP BY estado",
+            ),
             (empresa, hoy, hoy),
         )?;
         let pendientes = if ficha {
@@ -632,8 +800,15 @@ impl Repositorio for MariaDb<'_> {
             profesional_elegido,
             dia_semana: self
                 .0
-                .exec_first::<u8, _, _>("SELECT WEEKDAY(?)", (hoy,))?
-                .map_or(0, usize::from),
+                .exec_first::<u64, _>(
+                    self.0.sql(
+                        "SELECT WEEKDAY(?)",
+                        "SELECT CAST(EXTRACT(ISODOW FROM CAST(? AS DATE)) AS INTEGER) - 1",
+                    ),
+                    (hoy,),
+                )?
+                .and_then(|dia| usize::try_from(dia).ok())
+                .unwrap_or(0),
         })
     }
 
@@ -648,39 +823,56 @@ impl Repositorio for MariaDb<'_> {
     }
 
     fn camas(&mut self, empresa: u64, pagina: u32) -> mysql::Result<Vec<Cama>> {
-        self.0.exec_map(
+        let filas: Vec<(String, String, String, String)> = self.0.exec(
             "SELECT c.unidad, c.habitacion, c.codigo,
                     CASE WHEN e.id IS NOT NULL THEN 'ocupada' ELSE c.estado END
              FROM hosp_camas c
              LEFT JOIN hosp_estancias e ON e.id_cama = c.id AND e.id_empresa = c.id_empresa AND e.egreso_at IS NULL
              WHERE c.id_empresa = ? ORDER BY c.unidad, c.habitacion, c.codigo, c.id LIMIT 21 OFFSET ?",
             (empresa, u64::from(pagina - 1) * 20),
-            |(unidad, habitacion, codigo, estado)| Cama { unidad, habitacion, codigo, estado },
-        )
+        )?;
+        Ok(filas
+            .into_iter()
+            .map(|(unidad, habitacion, codigo, estado)| Cama {
+                unidad,
+                habitacion,
+                codigo,
+                estado,
+            })
+            .collect())
     }
 
     fn censo(&mut self, empresa: u64, unidad: Unidad, pagina: u32) -> mysql::Result<Vec<Estancia>> {
-        self.0.exec_map(
-            "SELECT TRIM(CONCAT_WS(' ', p.nombre, p.apellido)),
-                    DATE_FORMAT(e.ingreso_at, '%d/%m/%Y %H:%i'), c.codigo
+        let fecha = self.0.sql(
+            "DATE_FORMAT(e.ingreso_at, '%d/%m/%Y %H:%i')",
+            "TO_CHAR(e.ingreso_at, 'DD/MM/YYYY HH24:MI')",
+        );
+        let filas: Vec<(String, String, Option<String>)> = self.0.exec(
+            format!(
+                "SELECT TRIM(CONCAT_WS(' ', p.nombre, p.apellido)), {fecha}, c.codigo
              FROM hosp_estancias e
              JOIN personas p ON p.id = e.id_persona
              LEFT JOIN hosp_camas c ON c.id = e.id_cama AND c.id_empresa = e.id_empresa
              WHERE e.id_empresa = ? AND e.unidad = ? AND e.egreso_at IS NULL
-             ORDER BY e.ingreso_at DESC, e.id DESC LIMIT 21 OFFSET ?",
+             ORDER BY e.ingreso_at DESC, e.id DESC LIMIT 21 OFFSET ?"
+            ),
             (empresa, unidad.clave(), u64::from(pagina - 1) * 20),
-            |(paciente, ingreso, cama)| Estancia {
+        )?;
+        Ok(filas
+            .into_iter()
+            .map(|(paciente, ingreso, cama)| Estancia {
                 paciente,
                 ingreso,
                 cama,
-            },
-        )
+            })
+            .collect())
     }
 }
 
 #[cfg(test)]
 mod pruebas {
     use super::*;
+    use mysql::{Conn, prelude::Queryable};
 
     #[test]
     #[ignore = "requiere una instancia MariaDB aislada y AITROL_PRUEBA_MYSQL"]
@@ -730,7 +922,8 @@ mod pruebas {
             especialidad: None,
             seguro: None,
         };
-        let mut repo = MariaDb(&mut db);
+        let mut conexion = Conexion::Maria(db);
+        let mut repo = DatosClinicos(&mut conexion);
         let Ok(id) = repo.agendar(11, 7, reserva()).unwrap() else {
             panic!("no registró el turno");
         };

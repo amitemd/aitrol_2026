@@ -123,24 +123,21 @@
                             </div>
                         </li>
                         <li class="aitrol-profile-navigation">
-                            @if (Route::has('ambulatorio.index') && $cuenta->empresa && ! $cuenta->empresa->configuracion_inicial_pendiente)
-                                @can('permiso', ['ambulatorio.index', 'leer'])
-                                    <a class="dropdown-item aitrol-profile-option" href="{{ route('ambulatorio.index') }}">
-                                        <i class="bi bi-heart-pulse" aria-hidden="true"></i>
-                                        <span>{{ __('Ambulatorio') }}</span>
-                                        <i class="bi bi-arrow-up-right aitrol-profile-indicator" aria-hidden="true"></i>
-                                    </a>
-                                @endcan
-                            @endif
-                            @if (Route::has('hospitalizacion.index') && $cuenta->empresa && ! $cuenta->empresa->configuracion_inicial_pendiente)
-                                @can('permiso', ['hospitalizacion.index', 'leer'])
-                                    <a class="dropdown-item aitrol-profile-option" href="{{ route('hospitalizacion.index') }}">
-                                        <i class="bi bi-hospital" aria-hidden="true"></i>
-                                        <span>{{ __('Hospitalización') }}</span>
-                                        <i class="bi bi-arrow-up-right aitrol-profile-indicator" aria-hidden="true"></i>
-                                    </a>
-                                @endcan
-                            @endif
+                            @foreach (['ambulatorio.index' => ['bi-heart-pulse', 'Ambulatorio'], 'hospitalizacion.index' => ['bi-hospital', 'Hospitalización']] as $rutaClinica => [$iconoClinico, $areaClinica])
+                                @if ($cuenta->empresa && Route::has($rutaClinica))
+                                    @can('permiso', [$rutaClinica, 'leer'])
+                                        <a class="dropdown-item aitrol-profile-option" href="{{ route($cuenta->empresa->configuracion_inicial_pendiente ? 'dashboard' : $rutaClinica) }}" target="_top">
+                                            <i class="bi {{ $iconoClinico }}" aria-hidden="true"></i>
+                                            <span>{{ __($areaClinica) }}
+                                                @if ($cuenta->empresa->configuracion_inicial_pendiente)
+                                                    <small class="d-block text-body-secondary">{{ __('Requiere configuración inicial') }}</small>
+                                                @endif
+                                            </span>
+                                            <i class="bi bi-arrow-up-right aitrol-profile-indicator" aria-hidden="true"></i>
+                                        </a>
+                                    @endcan
+                                @endif
+                            @endforeach
                             <details class="aitrol-profile-language">
                                 <summary class="dropdown-item aitrol-profile-option">
                                     <i class="bi bi-translate" aria-hidden="true"></i>

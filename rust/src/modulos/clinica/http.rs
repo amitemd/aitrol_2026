@@ -5,8 +5,6 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
-use mysql::Conn;
-use mysql::prelude::Queryable;
 use std::collections::HashMap;
 
 use crate::{
@@ -15,12 +13,13 @@ use crate::{
         selectores,
     },
     nativo::{Estado, host_valido, id_sesion, origen_valido},
+    persistencia::{Conexion, Consulta},
 };
 
 use super::{
     aplicacion,
     dominio::{RECURSOS, RechazoTurno, Repositorio, Unidad, VistaAgenda},
-    mysql::MariaDb,
+    persistencia::DatosClinicos,
     vista,
 };
 
@@ -144,7 +143,7 @@ async fn buscar_opciones(
             let filas: Vec<(String, String)> = db
                 .exec(
                     format!(
-                "SELECT DISTINCT nombre, nombre AS etiqueta FROM amb_catalogos_agenda
+                        "SELECT DISTINCT nombre, nombre AS etiqueta FROM amb_catalogos_agenda
             WHERE id_empresa = ? AND campo = ? AND LOWER(nombre) LIKE ? ESCAPE '!'
             ORDER BY nombre LIMIT {limite} OFFSET ?"
                     ),
@@ -158,7 +157,7 @@ async fn buscar_opciones(
 }
 
 fn buscar_profesionales(
-    db: &mut Conn,
+    db: &mut Conexion,
     empresa: u64,
     patron: &str,
     salto: u64,
@@ -236,7 +235,7 @@ async fn guardar_recurso(
         "ambulatorio.ficha",
         accion,
         move |db, empresa, _| {
-            let resultado = MariaDb(db)
+            let resultado = DatosClinicos(db)
                 .guardar_recurso(empresa, actor, tipo, personal, edicion, &nombre, &detalle)
                 .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
             Ok(match resultado {
@@ -312,7 +311,7 @@ async fn agendar(
                 )
                     .into_response());
             }
-            MariaDb(db)
+            DatosClinicos(db)
                 .agendar(empresa, actor, reserva)
                 .map(|resultado| responder_turno(resultado.map(|_| ())))
                 .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
@@ -351,7 +350,7 @@ async fn recepcion(
         "ambulatorio.index",
         "actualizar",
         move |db, empresa, _| {
-            MariaDb(db)
+            DatosClinicos(db)
                 .recepcion(empresa, actor, id, &destino)
                 .map(responder_turno)
                 .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
@@ -400,7 +399,7 @@ async fn reprogramar(
                 )
                     .into_response());
             }
-            MariaDb(db)
+            DatosClinicos(db)
                 .reprogramar(empresa, actor, id, revision, horario)
                 .map(responder_turno)
                 .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
@@ -434,7 +433,7 @@ async fn atencion(
         "ambulatorio.ficha",
         "actualizar",
         move |db, empresa, cuenta| {
-            MariaDb(db)
+            DatosClinicos(db)
                 .atencion(empresa, actor, id, &destino, cuenta.usuario.administrador)
                 .map(|resultado| match resultado {
                     Ok(()) => Redirect::to(&format!("/ambulatorio/turnos/{id}")).into_response(),
@@ -451,18 +450,11 @@ async fn ejecutar_mutacion(
     actor: u64,
     opcion: &'static str,
     accion: &'static str,
-    operacion: impl FnOnce(&mut Conn, u64, &Cuenta) -> Result<Response, StatusCode> + Send + 'static,
+    operacion: impl FnOnce(&mut Conexion, u64, &Cuenta) -> Result<Response, StatusCode> + Send + 'static,
 ) -> Response {
-    if !estado.base.es_maria() {
-        return (
-            StatusCode::NOT_IMPLEMENTED,
-            "El módulo clínico todavía requiere MariaDB.",
-        )
-            .into_response();
-    }
     let resultado = tokio::task::spawn_blocking(move || {
         let fallo = |_| StatusCode::SERVICE_UNAVAILABLE;
-        let mut db = estado.base.maria().and_then(Conn::new).map_err(fallo)?;
+        let mut db = Conexion::abrir(estado.base).map_err(fallo)?;
         let cuenta = Cuenta::cargar(&mut db, actor)
             .map_err(fallo)?
             .ok_or(StatusCode::UNAUTHORIZED)?;
@@ -542,13 +534,6 @@ async fn cargar(
     let Some(usuario) = id_sesion(&estado, &headers) else {
         return Redirect::to("/login").into_response();
     };
-    if !estado.base.es_maria() {
-        return (
-            StatusCode::NOT_IMPLEMENTED,
-            "El módulo clínico todavía requiere MariaDB.",
-        )
-            .into_response();
-    }
     let pagina = filtros
         .get("pagina")
         .map_or(Some(1), |valor| valor.parse::<u32>().ok());
@@ -569,7 +554,7 @@ async fn cargar(
         .is_some_and(|valor| valor == "bitacora");
     let resultado = tokio::task::spawn_blocking(move || {
         let fallo = |_| StatusCode::SERVICE_UNAVAILABLE;
-        let mut db = estado.base.maria().and_then(Conn::new).map_err(fallo)?;
+        let mut db = Conexion::abrir(estado.base).map_err(fallo)?;
         let cuenta = Cuenta::cargar(&mut db, usuario)
             .map_err(fallo)?
             .ok_or(StatusCode::UNAUTHORIZED)?;
@@ -598,7 +583,7 @@ async fn cargar(
             return Err(StatusCode::FORBIDDEN);
         }
         let (hoy, _) = fecha(&mut db).map_err(fallo)?;
-        let mut repo = MariaDb(&mut db);
+        let mut repo = DatosClinicos(&mut db);
         let html = match pantalla {
             Pantalla::Agenda => {
                 let ruta = modo.consulta_paginacion();
@@ -640,9 +625,16 @@ async fn cargar(
                 let recursos = repo
                     .recursos(empresa.id, usuario, tipo, personal, pagina)
                     .map_err(fallo)?;
-                vista::recursos(&cuenta.nombre, hospital, tipo, titulo, recursos, pagina,
+                vista::recursos(
+                    &cuenta.nombre,
+                    hospital,
+                    tipo,
+                    titulo,
+                    recursos,
+                    pagina,
                     cuenta.permiso("ambulatorio.ficha", "escribir"),
-                    cuenta.permiso("ambulatorio.ficha", "actualizar"))
+                    cuenta.permiso("ambulatorio.ficha", "actualizar"),
+                )
             }
             Pantalla::Hospital => {
                 let camas = recepcion

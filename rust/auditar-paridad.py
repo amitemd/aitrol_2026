@@ -115,6 +115,12 @@ def matriz(rutas, nativas):
     fuentes = indice_php()
     conteo = Counter()
     filas = []
+    clinicas_probadas = {
+        "ambulatorio.index", "ambulatorio.ficha", "ambulatorio.turnos.store",
+        "ambulatorio.turnos.reprogramar", "ambulatorio.recepcion.update", "ambulatorio.atencion.update",
+        "ambulatorio.recursos.index", "ambulatorio.recursos.guardar", "ambulatorio.recursos.actualizar",
+        "hospitalizacion.index", "hospitalizacion.recepcion", "hospitalizacion.servicio",
+    }
     for entrada in rutas:
         modulo, controlador, vista, servicios = detalle_laravel(entrada, fuentes)
         metodos = entrada["method"].split("|")
@@ -126,14 +132,15 @@ def matriz(rutas, nativas):
         destino = ", ".join(sorted({dato[0] for dato in coincidencias})) or "—"
         handler = ", ".join(sorted(f"{fuente} ({funcion})" for _, fuente, funcion in coincidencias)) or "—"
         clinica = any("/clinica/" in fuente for _, fuente, _ in coincidencias)
-        estado = "BLOCKED" if clinica else "PARTIAL" if coincidencias else "NOT_STARTED"
+        estado = "PARTIAL" if coincidencias else "NOT_STARTED"
+        prueba = "HTTP Rust con PostgreSQL descartable" if clinica and entrada.get("name") in clinicas_probadas else "Sin prueba por ruta"
         conteo[estado] += 1
         identidad = json.dumps([entrada.get("domain"), entrada["method"], entrada["uri"], entrada.get("name")])
         codigo = sha256(identidad.encode()).hexdigest()[:12]
         filas.append((f"HTTP-{codigo}", modulo, url(entrada["uri"]), entrada["method"],
             controlador, vista, servicios, destino, handler, "Por revisar" if coincidencias else "—",
-            estado, "Pendiente", "Sin prueba por ruta",
-            "El handler clínico requiere MariaDB" if clinica else
+            estado, "Pendiente", prueba,
+            "Cotejar campos clínicos, pantallas y efectos con Laravel" if clinica else
             "Revisar comportamiento y efectos" if coincidencias else "Buscar alias o migrar"))
     encabezados = ("ID", "Módulo", "Ruta Laravel", "Método", "Controlador", "Vista", "Servicios del controlador",
         "Ruta Rust", "Handler", "Persistencia", "Estado funcional", "Estado visual", "Pruebas", "Pendientes")
@@ -141,7 +148,7 @@ def matriz(rutas, nativas):
         "# Matriz de paridad HTTP",
         "",
         f"Laravel registró {len(rutas)} entradas. Rust registra {len(nativas)} pares método y patrón, incluidos los HEAD automáticos de GET.",
-        f"Hay {conteo['PARTIAL']} candidatos con coincidencia estructural, {conteo['BLOCKED']} coincidencias clínicas bloqueadas en PostgreSQL y {conteo['NOT_STARTED']} entradas sin coincidencia automática.",
+        f"Hay {conteo['PARTIAL']} candidatos con coincidencia estructural y {conteo['NOT_STARTED']} entradas sin coincidencia automática.",
         "Las coincidencias son candidatos para revisión. Los alias, las rutas con parámetros opcionales y el comportamiento real se contrastan en ROUTE_PARITY.md.",
         "Las vistas son referencias directas detectadas y los servicios son importaciones del controlador. Las vistas indirectas, las delegaciones de negocio y la persistencia se verifican por flujo.",
         "Para el alcance de las pruebas de sucursales, contexto y documentos fiscales, consulta MIGRATION_STATUS.md.",
@@ -150,6 +157,7 @@ def matriz(rutas, nativas):
         "El cotejo XML con recepciones parciales deja aplicaciones y un asiento de cuentas por pagar sin duplicar el inventario. El flujo usa recepciones ya contabilizadas.",
         "Las devoluciones y anulaciones de compras cotejadas conservan el vínculo con las recepciones y el asiento de origen. La anulación de la factura libera el saldo para un nuevo cotejo.",
         "El historial de importaciones de productos y personas distingue la cola, la lectura del archivo, la revisión y el avance por filas. Las vistas web comparten el aviso de actualización interrumpida.",
+        "Los accesos nativos de Ambulatorio y Hospitalización admiten PostgreSQL. El inventario de rutas distingue los flujos clínicos disponibles de los que aún dependen de Laravel.",
         "",
     ]
     for fila in [encabezados, ("---",) * len(encabezados), *filas]:

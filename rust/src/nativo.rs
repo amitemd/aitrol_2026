@@ -1006,6 +1006,98 @@ mod pruebas {
 
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test]
+    #[ignore = "requiere la base PostgreSQL descartable aitrol_pruebas con las migraciones de Laravel"]
+    async fn accesos_clinicos_y_turnos_funcionan_en_postgresql() {
+        use std::io::{Read, Write};
+
+        let perfil = std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+        let valores: HashMap<_, _> = dotenvy::from_path_iter(perfil).unwrap().map(Result::unwrap).collect();
+        assert_eq!(valores["DB_HOST"], "127.0.0.1");
+        assert_eq!(valores["DB_DATABASE"], "aitrol_pruebas");
+        let base = Base::Postgres(crate::postgresql::Configuracion {
+            biblioteca: valores["AITROL_LIBPQ"].clone().into(),
+            host: valores["DB_HOST"].clone(),
+            puerto: valores["DB_PORT"].parse().unwrap(),
+            base: valores["DB_DATABASE"].clone(),
+            usuario: valores["DB_USERNAME"].clone(),
+            clave: valores["DB_PASSWORD"].clone(),
+            ssl: "disable".into(),
+        });
+        let mut db = Conexion::abrir(base.clone()).unwrap();
+        assert_eq!(db.exec_first::<String, _>("SELECT current_database()", ()).unwrap().as_deref(), Some("aitrol_pruebas"));
+        let sufijo = u64::from(std::process::id()) * 2;
+        let mut empresa = |numero, pendiente| -> (u64, u64) {
+            let empresa = db.exec_first::<u64, _>("INSERT INTO erp_empresas (ruc, razon_social, configuracion_inicial_pendiente)
+                VALUES (?, 'Clínica de prueba', ?) RETURNING id", (format!("8{:012}", sufijo + numero), pendiente)).unwrap().unwrap();
+            let usuario = db.exec_first::<u64, _>("INSERT INTO users (id_empresa,name,email,is_admin,password)
+                VALUES (?, 'Profesional de prueba', ?, TRUE, 'sesión sintética') RETURNING id",
+                (empresa, format!("clinica-{empresa}@example.invalid"))).unwrap().unwrap();
+            (empresa, usuario)
+        };
+        let (propia, profesional) = empresa(0_u64, false);
+        let (ajena, otro_profesional) = empresa(1_u64, false);
+        let fecha = db.exec_first::<String, _>("SELECT CAST(CURRENT_DATE AS TEXT)", ()).unwrap().unwrap();
+        db.exec_drop("INSERT INTO hosp_camas (id_empresa,unidad,habitacion,codigo,estado) VALUES
+            (?,'uci','Sala propia','CAMA-PROPIA','disponible'),(?,'uci','Sala ajena','CAMA-AJENA','disponible')", (propia, ajena)).unwrap();
+
+        let mut estado = estado_prueba();
+        estado.base = base.clone();
+        let cookie = |id| {
+            emitir_sesion(&estado, &HeaderMap::new(), id, false).headers()[header::SET_COOKIE]
+                .to_str().unwrap().split(';').next().unwrap().to_owned()
+        };
+        let sesion_propia = cookie(profesional);
+        let sesion_ajena = cookie(otro_profesional);
+        let app = Router::new().merge(crate::modulos::clinica::http::rutas()).with_state(estado);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let direccion = listener.local_addr().unwrap();
+        let servidor = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        tokio::task::spawn_blocking(move || {
+            let mut db = Conexion::abrir(base).unwrap();
+            let peticion = |metodo: &str, ruta: &str, cookie: &str, cuerpo: &str, estado: u16| {
+                let mut tcp = std::net::TcpStream::connect(direccion).unwrap();
+                tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                write!(tcp, "{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {cookie}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}", cuerpo.len()).unwrap();
+                let mut respuesta = String::new();
+                tcp.read_to_string(&mut respuesta).unwrap();
+                assert!(respuesta.starts_with(&format!("HTTP/1.1 {estado} ")), "{ruta}: {respuesta:.380}");
+                respuesta
+            };
+            peticion("GET", "/hospital", "", "", 303);
+            assert!(peticion("GET", "/hospital", &sesion_propia, "", 200).contains("Área médica y hospitalización"));
+            let camas = peticion("GET", "/hospital/recepcion", &sesion_propia, "", 200);
+            assert!(camas.contains("CAMA-PROPIA") && !camas.contains("CAMA-AJENA"));
+            peticion("GET", "/hospital/servicios/uci", &sesion_propia, "", 200);
+            peticion("GET", "/ambulatorio?vista=semana", &sesion_propia, "", 200);
+            let datos = format!("tipo_documento=3&amb_documento=PRUEBA{sufijo}&amb_nombre=PacienteFicticio&tipo=consulta&id_profesional={profesional}&inicio={fecha}T09%3A00&duracion=30");
+            peticion("POST", "/ambulatorio/turnos", &sesion_propia, &datos, 303);
+            peticion("POST", "/ambulatorio/turnos", &sesion_propia, &datos, 409);
+            let turno = db.exec_first::<u64, _>("SELECT id FROM amb_turnos WHERE id_empresa = ?", (propia,)).unwrap().unwrap();
+            let ruta = format!("/ambulatorio/turnos/{turno}");
+            peticion("GET", &ruta, &sesion_ajena, "", 404);
+            let datos = format!("revision=1&id_profesional={profesional}&inicio={fecha}T11%3A00&duracion=45");
+            peticion("POST", &format!("{ruta}/reprogramar"), &sesion_propia, &datos, 303);
+            peticion("POST", &format!("{ruta}/recepcion"), &sesion_propia, "estado=espera", 303);
+            peticion("POST", &format!("{ruta}/atencion"), &sesion_propia, "estado=atencion", 303);
+            peticion("POST", &format!("{ruta}/atencion"), &sesion_propia, "estado=atendido", 409);
+            let historial = peticion("GET", &format!("{ruta}?panel=bitacora"), &sesion_propia, "", 200);
+            assert!(historial.contains("PacienteFicticio") && historial.contains("reprogramado"));
+            assert!(peticion("GET", "/ambulatorio", &sesion_propia, "", 200).contains("PacienteFicticio"));
+            let recursos = "/ambulatorio/recursos/favoritos";
+            peticion("POST", recursos, &sesion_propia, "nombre=RecursoFicticio&detalle=Prueba", 303);
+            let recurso = db.exec_first::<u64, _>("SELECT id FROM amb_recursos_clinicos WHERE id_empresa=?", (propia,)).unwrap().unwrap();
+            let editar = format!("{recursos}/{recurso}");
+            peticion("PUT", &editar, &sesion_ajena, "revision=1&nombre=Ajeno&detalle=Prueba", 404);
+            peticion("PUT", &editar, &sesion_propia, "revision=1&nombre=RecursoEditado&detalle=Prueba", 303);
+            assert!(peticion("GET", recursos, &sesion_propia, "", 200).contains("RecursoEditado"));
+            db.exec_drop("UPDATE erp_empresas SET configuracion_inicial_pendiente=TRUE WHERE id=?", (propia,)).unwrap();
+            peticion("GET", "/ambulatorio", &sesion_propia, "", 403);
+        }).await.unwrap();
+        servidor.abort();
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test]
     #[ignore = "requiere la base descartable aitrol_pruebas_http del PostgreSQL local"]
     async fn acceso_sucursales_y_panel_respetan_la_empresa_en_postgresql() {
         use std::io::{Read, Write};

@@ -11,7 +11,7 @@ La copia de trabajo contiene Laravel 13 en la raíz, Rust en `rust/` y los recur
 | Recursos localizados | 281 entradas API, 44 controladores en las carpetas HTTP revisadas, 219 vistas Blade, 100 archivos de migración, 2 jobs en `app/Jobs` y 52 archivos de pruebas Laravel en disco. |
 | Registros nativos de Rust | 176 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
 | Candidatos automáticos a equivalencia | 94 de 1.010 entradas de Laravel, un 9,31 % de cobertura estructural. |
-| Estado de los candidatos | 81 parciales y 13 bloqueados en PostgreSQL por el adaptador clínico de MariaDB. |
+| Estado de los candidatos | 94 coincidencias parciales. Las 13 coincidencias clínicas tienen persistencia para PostgreSQL y requieren cotejo funcional. |
 | Entradas sin coincidencia automática | 916. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
 | Evidencia reciente | Servicio de los archivos locales de Select2, umbral de 20, contrato JSON del bloqueo y aislamiento de sucursales y preferencias en PostgreSQL. |
 | Verificación diferencial completa | 0 de 1.010 entradas. El porcentaje de implementación funcional queda pendiente de evaluar por flujo. |
@@ -42,7 +42,14 @@ El historial web de productos y personas distingue la espera en cola, la lectura
 
 ## Bloqueos y siguiente entrega
 
-El entorno local carece de la instalación de Playwright para ejecutar la comparación. Los handlers clínicos se registran en Rust, pero su persistencia MariaDB bloquea la verificación frente a PostgreSQL. Los efectos contables, documentos e integraciones que faltan por cotejar tienen sus matrices de apoyo.
+El entorno local carece de la instalación de Playwright para ejecutar la comparación. Los efectos contables, documentos e integraciones que faltan por cotejar tienen sus matrices de apoyo.
+
+### Accesos clínicos y PostgreSQL
+
+- El menú de usuario muestra **Ambulatorio** y **Hospitalización** según el permiso de lectura de la empresa activa. Durante el arranque, los accesos llevan a Configuración inicial. Al completar el arranque, abren `/ambulatorio` y `/hospital` directamente.
+- Rust admite PostgreSQL para agenda diaria y semanal, búsqueda, filtros, turnos, reprogramación, recepción ambulatoria, transiciones de atención, bitácora y recursos clínicos. Hospitalización abre el tablero, lista camas y consulta los censos de Hospitalización, UCI y UCIN.
+- De 54 entradas HTTP de Ambulatorio, Hospitalización y los catálogos ambulatorios, 13 tienen coincidencia estructural y 41 carecen de coincidencia automática. La prueba HTTP de Rust con PostgreSQL descartable verificó ambas entradas, camas y censo, agenda y turnos, bitácora, recursos, revisiones y separación de empresas. Pasaron 51 pruebas generales de Rust y la prueba del menú Laravel en SQLite.
+- La paridad clínica sigue parcial. En Ambulatorio faltan, entre otros flujos, el registro y autoguardado de historia clínica, recetas, antecedentes, adjuntos y catálogos clínicos. En Hospitalización faltan el ingreso de pacientes, los traslados y egresos, la gestión de camas y habitaciones, Emergencia, Cirugía y las solicitudes de servicios.
 
 ### Sucursales, acceso y documentos fiscales
 

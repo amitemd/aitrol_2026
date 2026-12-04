@@ -142,9 +142,14 @@ pub fn shell(
         ),
     ] {
         if permitido {
+            let (ruta, aviso) = if c.configuracion_inicial_pendiente {
+                ("/", r#"<small class="d-block text-body-secondary">Requiere configuración inicial</small>"#)
+            } else {
+                (ruta, "")
+            };
             let contenido = format!(
                 r#"
-                <i class="bi {icono}" aria-hidden="true"></i><span>{}</span>
+                <i class="bi {icono}" aria-hidden="true"></i><span>{}{aviso}</span>
                 <i class="bi bi-arrow-up-right aitrol-profile-indicator" aria-hidden="true"></i>"#,
                 texto(idioma, etiqueta)
             );
@@ -608,6 +613,7 @@ mod pruebas {
             clave_espacio: "1:1".into(),
             ambulatorio: true,
             hospitalizacion: true,
+            configuracion_inicial_pendiente: false,
             nombre: "<Alex> {{titulo}}".into(),
             correo: "prueba@example.invalid".into(),
             tiene_foto: true,
@@ -689,5 +695,9 @@ mod pruebas {
         let limitado = shell(&cuenta, "es", "Clientes", "clientes.index", "").0;
         assert!(limitado.contains(r#"href="/ambulatorio" target="_top""#));
         assert!(!limitado.contains(r#"href="/hospital" target="_top""#));
+        cuenta.configuracion_inicial_pendiente = true;
+        let pendiente = shell(&cuenta, "es", "Configuración inicial", "dashboard", "").0;
+        assert!(pendiente.contains("Requiere configuración inicial"));
+        assert!(!pendiente.contains(r#"href="/ambulatorio" target="_top""#));
     }
 }

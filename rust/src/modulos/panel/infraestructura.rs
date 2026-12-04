@@ -202,13 +202,11 @@ impl Cuenta {
                 || ((sucursales.len() == 1).then(|| sucursales[0].id), anio),
                 |(id, periodo)| (Some(id), periodo),
             );
-        let empresa_activa = self
-            .empresa
-            .is_some_and(|e| !e.configuracion_inicial_pendiente);
         Ok(Cabecera {
             clave_espacio: format!("{}:{}", self.usuario.id, self.empresa.map_or(0, |e| e.id)),
-            ambulatorio: empresa_activa && self.permiso("ambulatorio.index", "leer"),
-            hospitalizacion: empresa_activa && self.permiso("hospitalizacion.index", "leer"),
+            ambulatorio: self.permiso("ambulatorio.index", "leer"),
+            hospitalizacion: self.permiso("hospitalizacion.index", "leer"),
+            configuracion_inicial_pendiente: self.empresa.is_some_and(|e| e.configuracion_inicial_pendiente),
             nombre: self.nombre.clone(),
             correo: self.correo.clone(),
             tiene_foto: self.foto.is_some(),

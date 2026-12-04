@@ -31,6 +31,7 @@ pub struct Cabecera {
     pub clave_espacio: String,
     pub ambulatorio: bool,
     pub hospitalizacion: bool,
+    pub configuracion_inicial_pendiente: bool,
     pub nombre: String,
     pub correo: String,
     pub tiene_foto: bool,
