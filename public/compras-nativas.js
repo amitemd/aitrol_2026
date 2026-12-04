@@ -114,7 +114,9 @@
     }
 
     function agregarLinea() {
-        lineas.append(plantilla.content.cloneNode(true));
+        const linea = plantilla.content.cloneNode(true);
+        if (formulario.matches('[data-venta-nativa]')) lineas.prepend(linea);
+        else lineas.append(linea);
         prepararCampos();
     }
 

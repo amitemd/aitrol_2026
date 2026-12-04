@@ -619,9 +619,10 @@
                 }
             }
             const nuevaLinea = linea.firstElementChild;
-            if (formulario.matches('[data-compra]')) {
+            if (formulario.matches('[data-compra], [data-factura]')) {
                 contenedor.prepend(linea);
-                const producto = nuevaLinea.querySelector('[data-compra-producto]');
+                if (formulario.matches('[data-factura]')) actualizarProducto(nuevaLinea);
+                const producto = nuevaLinea.querySelector('[data-compra-producto], [data-factura-producto]');
                 requestAnimationFrame(() => {
                     if (!producto.isConnected) return;
                     const selector = window.jQuery?.(producto);
@@ -630,7 +631,6 @@
                 });
             } else {
                 contenedor.append(linea);
-                if (formulario.matches('[data-factura]')) actualizarProducto(nuevaLinea);
                 if (formulario.matches('[data-formulario-retencion]')) sugerirBaseRetencion(nuevaLinea);
                 nuevaLinea.querySelector('input')?.focus();
             }

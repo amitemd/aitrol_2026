@@ -3,8 +3,8 @@
         <h2>{{ $tarjetas[$panel][0] ?? match($panel) { 'bitacora' => 'Bitácora del turno', 'proximos' => 'Próximos turnos', 'historia' => 'Historia clínica del paciente', default => 'Resumen de la atención' } }}</h2>
         <div class="amb-panel-actions">
             @if($vistaDividida ?? false)
-                <a class="amb-btn amb-small amb-btn-on-blue" data-panel-navegacion="{{ $panel }}" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => $panel] + request()->only('solo_visita', 'page', 'visitas', 'completa')) }}#panel-clinico">
-                    @include('ambulatorio::icono', ['icono' => 'grid']) Vista habitual
+                <a class="amb-btn amb-small amb-btn-on-blue" data-cerrar-consulta href="{{ $urlTrabajo }}#panel-clinico">
+                    @include('ambulatorio::icono', ['icono' => 'x-circle']) Cerrar consulta
                 </a>
             @elseif($panel !== 'resumen')
                 <a class="amb-btn amb-small amb-btn-on-blue" data-panel-navegacion="resumen" href="{{ route('ambulatorio.ficha', $cita->id) }}">@include('ambulatorio::icono', ['icono' => 'grid']) Resumen</a>
@@ -41,7 +41,7 @@
         @if($soloEstaVisita ?? false)
             <div class="amb-clinical-status amb-visita-historial">
                 <span>Registros de esta visita</span>
-                <a class="amb-inline-action" data-panel-navegacion="{{ $panel }}" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => $panel, 'vista' => ($vistaDividida ?? false) ? 'dividida' : null]) }}#panel-clinico">Ver historial de la sección</a>
+                <a class="amb-inline-action" data-panel-navegacion="{{ $panel }}" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => $panel] + (($vistaDividida ?? false) ? ['vista' => 'dividida', 'principal' => $panelPrincipal] : [])) }}#{{ ($vistaDividida ?? false) ? 'panel-consulta' : 'panel-clinico' }}">Ver historial de la sección</a>
             </div>
         @endif
         @if($tiposDisponibles !== [])

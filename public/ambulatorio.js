@@ -811,25 +811,35 @@ if (editorAntecedentes) {
 }
 
 const ficha = document.querySelector('[data-panel-activo]');
-const selectorSecciones = ficha?.querySelector('[data-selector-secciones]');
-selectorSecciones?.addEventListener('pointerenter', (event) => {
-    if (event.pointerType === 'mouse' && ficha.dataset.fichaVista === 'dividida') {
-        selectorSecciones.open = true;
-    }
-});
-selectorSecciones?.addEventListener('pointerleave', (event) => {
-    if (event.pointerType === 'mouse' && ficha.dataset.fichaVista === 'dividida' && !selectorSecciones.contains(document.activeElement)) {
-        selectorSecciones.open = false;
-    }
-});
-selectorSecciones?.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && selectorSecciones.open && ficha.dataset.fichaVista === 'dividida') {
-        event.preventDefault();
-        selectorSecciones.open = false;
-        selectorSecciones.querySelector('summary').focus();
-    }
-});
-let navegacionClinica;
+const panelTrabajo = ficha?.querySelector('#panel-clinico');
+const panelConsulta = ficha?.querySelector('#panel-consulta');
+const selectoresFicha = ficha?.querySelectorAll('[data-selector-ficha]') ?? [];
+const avisoNavegacion = document.querySelector('[data-ficha-navegacion-aviso]');
+const navegacionesClinicas = new WeakMap();
+let urlTrabajo = ficha && new URL(ficha.dataset.urlTrabajo);
+for (const selector of selectoresFicha) {
+    selector.addEventListener('toggle', () => {
+        if (!selector.open || !ficha.dataset.panelConsulta) return;
+        for (const otro of selectoresFicha) {
+            if (otro !== selector) otro.open = false;
+        }
+    });
+    selector.addEventListener('pointerenter', (event) => {
+        if (event.pointerType === 'mouse' && ficha.dataset.panelConsulta) selector.open = true;
+    });
+    selector.addEventListener('pointerleave', (event) => {
+        if (event.pointerType === 'mouse' && ficha.dataset.panelConsulta && !selector.contains(document.activeElement)) {
+            selector.open = false;
+        }
+    });
+    selector.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && selector.open && ficha.dataset.panelConsulta) {
+            event.preventDefault();
+            selector.open = false;
+            selector.querySelector('summary').focus();
+        }
+    });
+}
 let consultaConteos;
 let conteosActualizados = false;
 
@@ -866,29 +876,78 @@ for (const destino of document.querySelectorAll('[data-ficha-fragmento]')) {
     cargarFicha(destino);
 }
 
+function actualizarNavFicha() {
+    const activo = ficha.dataset.panelActivo;
+    const consulta = ficha.dataset.panelConsulta;
+    ficha.dataset.fichaVista = consulta ? 'dividida' : 'habitual';
+    panelConsulta.hidden = !consulta;
+    for (const selector of selectoresFicha) selector.open = !consulta;
+    for (const tarjeta of ficha.querySelectorAll('.amb-clinical-card')) {
+        const principal = tarjeta.querySelector('.amb-card-principal');
+        const ver = tarjeta.querySelector('.amb-card-ver');
+        const id = principal.dataset.panelNavegacion;
+        const abierta = id === activo;
+        const consultada = id === consulta;
+        const destino = new URL(principal.href);
+        if (abierta) {
+            destino.searchParams.delete('panel');
+            destino.hash = '';
+            principal.setAttribute('aria-current', 'page');
+            principal.setAttribute('aria-label', 'Cerrar ' + principal.dataset.panelTitulo);
+        } else {
+            destino.searchParams.set('panel', id);
+            destino.hash = 'panel-clinico';
+            principal.removeAttribute('aria-current');
+            principal.removeAttribute('aria-label');
+        }
+        principal.href = destino;
+        const destinoConsulta = new URL(ver.href);
+        destinoConsulta.searchParams.set('principal', activo);
+        ver.href = destinoConsulta;
+        tarjeta.classList.toggle('amb-card-open', abierta || consultada);
+        if (consultada) ver.setAttribute('aria-current', 'page');
+        else ver.removeAttribute('aria-current');
+    }
+    for (const campo of document.querySelectorAll('.amb-patient-actions [name="panel"]')) campo.value = activo;
+    const cerrar = panelConsulta.querySelector('[data-cerrar-consulta]');
+    if (cerrar) cerrar.href = urlTrabajo;
+}
+
 ficha?.addEventListener('click', async (event) => {
-    const enlace = event.target.closest('a[data-panel-navegacion]');
+    const enlace = event.target.closest('a[data-panel-navegacion], a[data-cerrar-consulta], #panel-consulta [data-tabla-paginacion] a');
     if (!enlace || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
         return;
     }
     event.preventDefault();
-    const panel = document.getElementById('panel-clinico');
+    avisoNavegacion.hidden = true;
+    if (enlace.hasAttribute('data-cerrar-consulta')) {
+        navegacionesClinicas.get(panelConsulta)?.abort();
+        ficha.dataset.panelConsulta = '';
+        panelConsulta.replaceChildren();
+        panelConsulta.removeAttribute('aria-busy');
+        actualizarNavFicha();
+        window.history.replaceState(null, '', urlTrabajo);
+        enfocarPanelFicha(panelTrabajo);
+        return;
+    }
+
     const url = new URL(enlace.href);
     const actual = url.searchParams.get('panel') || 'resumen';
-    const dividida = actual !== 'resumen' && url.searchParams.get('vista') === 'dividida';
+    const consultar = actual !== 'resumen' && url.searchParams.get('vista') === 'dividida';
+    const panel = consultar ? panelConsulta : panelTrabajo;
+    if (consultar) url.searchParams.set('principal', ficha.dataset.panelActivo);
     if (actual === 'resumen') {
         url.hash = '';
         url.searchParams.delete('panel');
-        url.searchParams.delete('vista');
     }
     const fragmento = new URL(url);
     fragmento.searchParams.set('fragmento', 'panel');
     fragmento.hash = '';
-    navegacionClinica?.abort();
+    navegacionesClinicas.get(panel)?.abort();
     const solicitud = new AbortController();
-    navegacionClinica = solicitud;
+    navegacionesClinicas.set(panel, solicitud);
 
-    if (!(await Promise.all([...notasPendientes.values()].map((guardar) => guardar()))).every(Boolean) || solicitud.signal.aborted) {
+    if (!consultar && (!(await Promise.all([...notasPendientes.values()].map((guardar) => guardar()))).every(Boolean) || solicitud.signal.aborted)) {
         return;
     }
     panel.setAttribute('aria-busy', 'true');
@@ -901,7 +960,7 @@ ficha?.addEventListener('click', async (event) => {
         if (solicitud.signal.aborted) {
             return;
         }
-        if (notasPendientes.size > 0) {
+        if (!consultar && notasPendientes.size > 0) {
             return;
         }
         const $ = window.jQuery;
@@ -909,66 +968,44 @@ ficha?.addEventListener('click', async (event) => {
             $(panel.querySelectorAll('.select2-hidden-accessible')).select2('destroy');
         }
         panel.innerHTML = contenido;
-        ficha.dataset.panelActivo = actual;
-        ficha.dataset.fichaVista = dividida ? 'dividida' : 'habitual';
-        selectorSecciones.open = !dividida;
-        for (const tarjeta of ficha.querySelectorAll('.amb-clinical-card')) {
-            const principal = tarjeta.querySelector('.amb-card-principal');
-            const vista = tarjeta.querySelector('.amb-card-ver');
-            const id = principal.dataset.panelNavegacion;
-            const activa = id === actual;
-            const abierta = activa && !dividida;
-            const destino = new URL(principal.href);
-            if (abierta) {
-                destino.searchParams.delete('panel');
-                destino.hash = '';
-            } else {
-                destino.searchParams.set('panel', id);
-                destino.hash = 'panel-clinico';
-            }
-            principal.href = destino;
-            tarjeta.classList.toggle('amb-card-open', activa);
-            if (abierta) {
-                principal.setAttribute('aria-current', 'page');
-                principal.setAttribute('aria-label', 'Cerrar ' + principal.dataset.panelTitulo);
-            } else {
-                principal.removeAttribute('aria-current');
-                principal.removeAttribute('aria-label');
-            }
-            if (activa && dividida) {
-                vista.setAttribute('aria-current', 'page');
-            } else {
-                vista.removeAttribute('aria-current');
-            }
+        if (consultar) {
+            ficha.dataset.panelConsulta = actual;
+        } else {
+            ficha.dataset.panelActivo = actual;
+            urlTrabajo = url;
         }
-        for (const campo of document.querySelectorAll('.amb-patient-actions [name="panel"]')) {
-            campo.value = actual;
-        }
+        actualizarNavFicha();
         prepararControlesClinicos(panel);
-        window.history.replaceState(null, '', url);
-        if (actual === 'resumen') {
+        const ubicacion = !consultar && ficha.dataset.panelConsulta ? new URL(window.location.href) : url;
+        if (ficha.dataset.panelConsulta) ubicacion.searchParams.set('principal', ficha.dataset.panelActivo);
+        window.history.replaceState(null, '', ubicacion);
+        if (actual === 'resumen' && !ficha.dataset.panelConsulta) {
             document.getElementById('amb-titulo-ficha')?.focus({ preventScroll: true });
             window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
             return;
         }
-        const titulo = panel.querySelector('h2');
-        titulo.tabIndex = -1;
-        titulo.focus({ preventScroll: true });
-        const limites = titulo.getBoundingClientRect();
-        const margen = dividida ? 64 : window.matchMedia('(max-width: 740px)').matches ? 62 : 10;
-        if (limites.top < margen || limites.bottom > window.innerHeight) {
-            panel.scrollIntoView({ block: 'start' });
-        }
+        enfocarPanelFicha(panel);
     } catch {
-        if (!solicitud.signal.aborted && notasPendientes.size === 0) {
-            window.location.assign(url);
-        }
+        if (solicitud.signal.aborted) return;
+        avisoNavegacion.textContent = 'No se pudo abrir la sección. Vuelve a intentarlo.';
+        avisoNavegacion.hidden = false;
     } finally {
-        if (navegacionClinica === solicitud) {
+        if (navegacionesClinicas.get(panel) === solicitud) {
             panel.setAttribute('aria-busy', 'false');
         }
     }
 });
+
+function enfocarPanelFicha(panel) {
+    const titulo = panel.querySelector('h2');
+    if (!titulo) return;
+    titulo.tabIndex = -1;
+    titulo.focus({ preventScroll: true });
+    const limites = titulo.getBoundingClientRect();
+    if (limites.top < parseFloat(getComputedStyle(panel).scrollMarginTop) || limites.bottom > window.innerHeight) {
+        panel.scrollIntoView({ block: 'start' });
+    }
+}
 
 let consultaVisita;
 
@@ -995,15 +1032,15 @@ async function actualizarVisita() {
 }
 
 async function cargarFicha(destino) {
-    const panelInicial = ficha?.dataset.panelActivo;
+    const esPanel = destino === panelTrabajo || destino === panelConsulta;
     try {
         const respuesta = await fetch(destino.dataset.fichaFragmento, { headers, cache: 'no-store' });
         if (!respuesta.ok || respuesta.redirected) {
             throw new Error('Respuesta de ficha no disponible');
         }
         const contenido = await respuesta.json();
-        if (destino.id === 'panel-clinico') {
-            if (navegacionClinica || ficha?.dataset.panelActivo !== panelInicial) {
+        if (esPanel) {
+            if (navegacionesClinicas.has(destino) || (destino === panelConsulta && destino.hidden)) {
                 return;
             }
             destino.innerHTML = contenido.panel;
@@ -1019,12 +1056,12 @@ async function cargarFicha(destino) {
             }
         }
     } catch {
-        if (destino.id === 'panel-clinico' && navegacionClinica) {
+        if (esPanel && (navegacionesClinicas.has(destino) || destino.hidden)) {
             return;
         }
         destino.querySelector('[data-ficha-aviso]').textContent = 'No se pudo cargar esta información.';
         destino.querySelector('[data-ficha-alternativa]').hidden = false;
-        if (destino.id !== 'panel-clinico') {
+        if (!esPanel) {
             const antecedentes = document.querySelector('[data-ficha-antecedentes]');
             antecedentes.querySelector('[data-ficha-aviso]').textContent = 'No se pudieron cargar los antecedentes.';
             antecedentes.querySelector('[data-ficha-alternativa]').hidden = false;
@@ -1041,7 +1078,7 @@ async function cargarFicha(destino) {
             }
         }
     } finally {
-        if (destino.id !== 'panel-clinico' || !navegacionClinica) {
+        if (!esPanel || !navegacionesClinicas.has(destino)) {
             destino.setAttribute('aria-busy', 'false');
         }
     }

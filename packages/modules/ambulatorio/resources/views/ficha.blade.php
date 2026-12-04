@@ -24,14 +24,14 @@
             @if($puedeRegistrarLlegada)
                 <form method="post" action="{{ route('ambulatorio.recepcion.update', $cita->id) }}">
                     @csrf
-                    <input type="hidden" name="panel" value="{{ $panel }}">
+                    <input type="hidden" name="panel" value="{{ $panelPrincipal }}">
                     <button class="amb-btn amb-primary" name="estado" value="espera">@include('ambulatorio::icono', ['icono' => 'login']) Registrar llegada</button>
                 </form>
             @endif
             @foreach($acciones as $estado => $accion)
                 <form method="post" action="{{ route('ambulatorio.atencion.update', $cita->id) }}">
                     @csrf
-                    <input type="hidden" name="panel" value="{{ $panel }}">
+                    <input type="hidden" name="panel" value="{{ $panelPrincipal }}">
                     <button class="amb-btn amb-primary" name="estado" value="{{ $estado }}" @if($estado === 'atendido') data-confirm="¿Cerrar esta atención?" @endif>
                         @include('ambulatorio::icono', ['icono' => $estado === 'atendido' ? 'check' : 'play']) {{ $accion }}
                     </button>
@@ -39,13 +39,18 @@
             @endforeach
         </div>
     </section>
-    <div class="amb-ficha-grid" data-panel-activo="{{ $panel }}" data-ficha-vista="{{ $vistaDividida ? 'dividida' : 'habitual' }}"
+    <p class="amb-alert amb-error" role="status" data-ficha-navegacion-aviso hidden></p>
+    <div class="amb-ficha-grid" data-panel-activo="{{ $panelPrincipal }}" data-panel-consulta="{{ $vistaDividida ? $panel : '' }}"
+        data-ficha-vista="{{ $vistaDividida ? 'dividida' : 'habitual' }}" data-url-trabajo="{{ $urlTrabajo }}"
         data-conteos-url="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'fragmento' => 'conteos']) }}">
         <div class="amb-stack amb-ficha-contenido">
+            <details class="amb-selector-resumen" data-selector-ficha @unless($vistaDividida) open @endunless>
+            <summary class="amb-selector-secciones-titulo">
+                @include('ambulatorio::icono', ['icono' => 'contact'])
+                <strong>Resumen del paciente</strong>
+                @include('ambulatorio::icono', ['icono' => 'chevron-down'])
+            </summary>
             <div id="resumen-paciente" class="amb-contexto-clinico amb-stack" role="region" aria-label="Resumen del paciente">
-            <div class="amb-panel amb-resumen-dividido"><div class="amb-panel-head">
-                <h2>Resumen del paciente</h2>
-            </div></div>
             <section class="amb-panel amb-patient-details">
                 <div class="amb-panel-head">
                     <h2>Datos principales del paciente</h2>
@@ -111,8 +116,11 @@
                 @if($completa)@include('ambulatorio::ficha-triaje')@endif
             </div>
             </div>
-            <div id="panel-clinico" @unless($completa) data-ficha-fragmento="{{ $urlPanel }}" aria-busy="true" @endunless>
-                @if($completa)
+            </details>
+            <div id="panel-clinico" @unless($completa) data-ficha-fragmento="{{ $urlPrincipal }}" aria-busy="true" @endunless>
+                @if($completa && $vistaDividida)
+                    @include('ambulatorio::ficha-panel', $trabajo)
+                @elseif($completa)
                     @include('ambulatorio::ficha-panel')
                 @else
                     @include('ambulatorio::ficha-cargando', ['mensaje' => 'Cargando sección clínica…'])
@@ -120,7 +128,7 @@
             </div>
         </div>
         <aside class="amb-stack amb-indice-clinico">
-            <details class="amb-selector-secciones" data-selector-secciones @unless($vistaDividida) open @endunless>
+            <details class="amb-selector-secciones" data-selector-ficha @unless($vistaDividida) open @endunless>
                 <summary class="amb-selector-secciones-titulo">
                     @include('ambulatorio::icono', ['icono' => 'grid'])
                     <strong>Secciones clínicas</strong>
@@ -128,8 +136,8 @@
                 </summary>
                 <nav aria-label="Secciones de la historia clínica" class="amb-card-grid">
                     @foreach($tarjetas + ['proximos' => ['Próximos turnos', 'calendar', []]] as $id => [$titulo, $icono, $tiposTarjeta])
-                        @php($abiertoHabitual = $id === $panel && !$vistaDividida)
-                        <div @class(['amb-clinical-card', 'amb-card-open' => $id === $panel])>
+                        @php($abiertoHabitual = $id === $panelPrincipal)
+                        <div @class(['amb-clinical-card', 'amb-card-open' => $abiertoHabitual || ($vistaDividida && $id === $panel)])>
                             <a class="amb-card-principal" data-panel-navegacion="{{ $id }}" data-panel-titulo="{{ $titulo }}"
                                 href="{{ $abiertoHabitual ? route('ambulatorio.ficha', $cita->id) : route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => $id]).'#panel-clinico' }}"
                                 aria-controls="panel-clinico" @if($abiertoHabitual) aria-current="page" aria-label="Cerrar {{ $titulo }}" @endif>
@@ -150,8 +158,8 @@
                                 <span class="amb-plus amb-card-plus" aria-hidden="true"></span>
                             </a>
                             <a class="amb-card-ver" data-panel-navegacion="{{ $id }}"
-                                href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => $id, 'vista' => 'dividida']) }}#panel-clinico"
-                                aria-controls="panel-clinico" aria-label="Ver {{ $titulo }} junto al resumen" title="Ver junto al resumen"
+                                href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => $id, 'vista' => 'dividida', 'principal' => $panelPrincipal]) }}#panel-consulta"
+                                aria-controls="panel-consulta" aria-label="Consultar {{ $titulo }} en el panel derecho" title="Consultar en paralelo"
                                 @if($vistaDividida && $id === $panel) aria-current="page" @endif>
                                 @include('ambulatorio::icono', ['icono' => 'eye'])
                             </a>
@@ -159,8 +167,15 @@
                     @endforeach
                 </nav>
             </details>
-            <a class="amb-btn amb-small amb-ir-resumen" href="#resumen-paciente">Resumen del paciente</a>
         </aside>
+        <div id="panel-consulta" @unless($vistaDividida) hidden @endunless
+            @if($vistaDividida && !$completa) data-ficha-fragmento="{{ $urlPanel }}" aria-busy="true" @endif>
+            @if($vistaDividida && $completa)
+                @include('ambulatorio::ficha-panel')
+            @elseif($vistaDividida)
+                @include('ambulatorio::ficha-cargando', ['mensaje' => 'Cargando consulta clínica…', 'ancla' => 'panel-consulta'])
+            @endif
+        </div>
     </div>
     <dialog class="amb-antecedente-modal" data-antecedente-modal aria-labelledby="amb-antecedente-titulo"></dialog>
     <template data-antecedente-cargando>
