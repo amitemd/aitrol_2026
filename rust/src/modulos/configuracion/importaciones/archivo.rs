@@ -67,9 +67,17 @@ fn encabezados(filas: Vec<Vec<String>>, personas: bool) -> Option<Vec<Fila>> {
                 "costo_unitario" | "costo_inicial" | "precio_compra" => {
                     "costo_unitario_inicial".into()
                 }
-                "fecha_de_vencimiento" | "fecha_expiracion" | "vencimiento" => {
-                    "fecha_vencimiento".into()
+                "fecha_de_vencimiento"
+                | "fecha_expiracion"
+                | "fecha_de_expiracion"
+                | "vencimiento"
+                | "expiracion" => "fecha_vencimiento".into(),
+                "codigo_esterno" if !personas => "codigo_externo".into(),
+                "id_de_producto_externo" | "id_codigo_externo" if !personas => {
+                    "id_producto_externo".into()
                 }
+                "origen_externo" if !personas => "sistema_externo".into(),
+                "qr" if !personas => "codigo_qr".into(),
                 "cedula"
                 | "ruc"
                 | "pasaporte"

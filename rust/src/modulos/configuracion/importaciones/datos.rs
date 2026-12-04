@@ -1,7 +1,9 @@
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap};
 
 use super::{
     Clase,
+    apertura::{self, Apertura, Error, Seleccion},
     archivo::{Fila, normalizar},
 };
 use crate::persistencia::{Conexion, Consulta};
@@ -15,6 +17,7 @@ pub struct Tarea {
     pub nuevas: u64,
     pub existentes: u64,
     pub omitidas: u64,
+    pub ingresos: u64,
     pub error: Option<String>,
     pub creada: Option<String>,
     pub segundos: Option<i64>,
@@ -33,9 +36,14 @@ pub fn historial(db: &mut Conexion, clase: Clase, ambito: u64) -> mysql::Result<
     );
     let llave = clase.ambito();
     let tabla = clase.tabla();
-    let filas = db.exec::<(String, String, String, u64, u64, u64, u64, u64, Option<String>, Option<String>, Option<i64>), _>(
+    let ingresos = if clase == Clase::Productos {
+        "COALESCE(ingresos_iniciales,0)"
+    } else {
+        "0"
+    };
+    let filas = db.exec::<(String, String, String, u64, u64, u64, u64, u64, u64, Option<String>, Option<String>, Option<i64>), _>(
         format!("SELECT {id}, archivo, estado, COALESCE(total,0), COALESCE(procesadas,0), COALESCE(importadas,0),
-            COALESCE(existentes,0), COALESCE(omitidas,0), error, {fecha}, {segundos}
+            COALESCE(existentes,0), COALESCE(omitidas,0), {ingresos}, error, {fecha}, {segundos}
             FROM {tabla} WHERE {llave} = ? ORDER BY CASE WHEN estado IN ('pendiente','preparando','procesando','por_confirmar') THEN 0 ELSE 1 END, created_at DESC LIMIT 30"),
         (ambito,),
     )?;
@@ -51,6 +59,7 @@ pub fn historial(db: &mut Conexion, clase: Clase, ambito: u64) -> mysql::Result<
                 nuevas,
                 existentes,
                 omitidas,
+                ingresos,
                 error,
                 creada,
                 segundos,
@@ -63,6 +72,7 @@ pub fn historial(db: &mut Conexion, clase: Clase, ambito: u64) -> mysql::Result<
                 nuevas,
                 existentes,
                 omitidas,
+                ingresos,
                 error,
                 creada,
                 segundos,
@@ -89,21 +99,81 @@ pub fn crear(
     }
 }
 
-pub fn preparar(db: &mut Conexion, ambito: u64, id: &str, filas: &[Fila]) -> mysql::Result<()> {
-    let marca = super::super::persistencia::marca(db);
-    let stock = filas.iter().filter(|fila| tiene_existencias(fila)).count();
-    let json = json!({"rust_filas": filas, "filas_existencias": stock}).to_string();
-    db.exec_drop(&format!("UPDATE inv_importaciones SET preparacion = ?, total = ?, estado = 'por_confirmar', updated_at = {marca}
-        WHERE id = ? AND id_empresa = ? AND estado = 'preparando'"), (json, filas.len(), id, ambito))
+pub fn preparar(
+    db: &mut Conexion,
+    ambito: u64,
+    usuario: u64,
+    id: &str,
+    filas: &[Fila],
+) -> Result<(), Error> {
+    db.escritura(|db| {
+        bloquear_empresa(db, ambito)?;
+        preparar_en(db, ambito, usuario, id, filas)
+    })
 }
 
-fn tiene_existencias(fila: &Fila) -> bool {
-    fila.get("cantidad_inicial").is_some_and(|s| {
-        let valor = s.replace(',', ".");
-        valor
-            .parse::<f64>()
-            .map_or(true, |n| !n.is_finite() || n > 0.0)
-    })
+fn bloquear_empresa(db: &mut Conexion, empresa: u64) -> Result<(), Error> {
+    db.exec_first::<u64, _>(
+        "SELECT id FROM erp_empresas WHERE id = ? AND deleted_at IS NULL FOR UPDATE",
+        (empresa,),
+    )?
+    .ok_or(Error::Datos(
+        "No se encontró la empresa de esta importación.",
+    ))?;
+    Ok(())
+}
+
+fn preparar_en(
+    db: &mut Conexion,
+    empresa: u64,
+    usuario: u64,
+    id: &str,
+    filas: &[Fila],
+) -> Result<(), Error> {
+    let mut catalogos = Catalogos::cargar(db, empresa)?;
+    let mut categorias = BTreeMap::new();
+    let mut stock = 0;
+    let mut invalidas = 0;
+    let mut incidencias = Vec::new();
+    for (indice, fila) in filas.iter().enumerate() {
+        let apertura = match validar_fila(fila) {
+            Ok(datos) => datos,
+            Err(error) => {
+                invalidas += 1;
+                if incidencias.len() < 15 {
+                    incidencias.push(json!({"fila": indice + 1, "motivo": error}));
+                }
+                continue;
+            }
+        };
+        let codigo = fila["codigo"].to_uppercase();
+        if id_producto_por_codigo(db, empresa, &codigo)?.is_some() {
+            continue;
+        }
+        let con_stock = apertura.0 > 0;
+        stock += usize::from(con_stock);
+        for (campo, tabla) in [
+            ("unidad", "inv_unidades"),
+            ("marca", "inv_marcas"),
+            ("categoria", "inv_categorias"),
+        ] {
+            if let Some(nombre) = fila.get(campo) {
+                let (id, _, _) = catalogos.obtener(db, empresa, usuario, tabla, nombre)?;
+                if campo == "categoria" {
+                    categorias
+                        .entry(id)
+                        .and_modify(|valor| *valor |= con_stock)
+                        .or_insert(con_stock);
+                }
+            }
+        }
+    }
+    let marca = super::super::persistencia::marca(db);
+    let datos = json!({"rust_filas":filas, "rust_revision":true, "categorias":categorias, "filas_existencias":stock,
+        "filas_invalidas":invalidas,"incidencias":incidencias,"version":3}).to_string();
+    db.exec_drop(&format!("UPDATE inv_importaciones SET preparacion = ?, total = ?, estado = 'por_confirmar', updated_at = {marca}
+        WHERE id = ? AND id_empresa = ? AND estado IN ('preparando','por_confirmar')"), (datos, filas.len(), id, empresa))?;
+    Ok(())
 }
 
 pub fn preparada(
@@ -121,8 +191,20 @@ pub fn preparada(
     }))
 }
 
-pub fn confirmar(db: &mut Conexion, ambito: u64, id: &str) -> mysql::Result<Option<Vec<Fila>>> {
+pub enum Confirmacion {
+    Importar(Vec<Fila>, Option<Seleccion>),
+    Revalidada,
+}
+
+pub fn confirmar(
+    db: &mut Conexion,
+    ambito: u64,
+    usuario: u64,
+    id: &str,
+    formulario: &HashMap<String, String>,
+) -> Result<Option<Confirmacion>, Error> {
     db.escritura(|db| {
+        bloquear_empresa(db, ambito)?;
         if db
             .exec_first::<String, _>(
                 "SELECT estado FROM inv_importaciones WHERE id = ? AND id_empresa = ? FOR UPDATE",
@@ -138,18 +220,104 @@ pub fn confirmar(db: &mut Conexion, ambito: u64, id: &str) -> mysql::Result<Opti
         };
         let filas: Vec<Fila> = serde_json::from_value(datos["rust_filas"].clone())
             .map_err(|_| mysql::Error::IoError(std::io::Error::other("Preparación inválida")))?;
-        if filas.iter().any(tiene_existencias) {
-            return Ok(None);
+        if datos["rust_revision"] != true || formulario.get("revalidar").is_some_and(|s| s == "1") {
+            preparar_en(db, ambito, usuario, id, &filas)?;
+            return Ok(Some(Confirmacion::Revalidada));
         }
+        let seleccion = if datos["filas_existencias"].as_u64().unwrap_or(0) > 0 {
+            let opcion = |nombre| formulario.get(nombre).and_then(|s| s.parse().ok());
+            let seleccion = Seleccion {
+                bodega: opcion("id_bodega_apertura").ok_or(Error::Datos("Selecciona una bodega activa de tu empresa."))?,
+                cuenta: opcion("id_cuenta_apertura").ok_or(Error::Datos("Selecciona una cuenta auxiliar activa de patrimonio."))?,
+            };
+            apertura::validar(db, ambito, seleccion)?;
+            Some(seleccion)
+        } else {
+            None
+        };
         let marca = super::super::persistencia::marca(db);
+        for categoria in revision(db, ambito, &datos)?.categorias {
+            let campo = format!("plantillas[{}]", categoria.id);
+            if let Some(plantilla) = formulario.get(&campo).filter(|s| !s.is_empty()) {
+                let plantilla: u64 = plantilla.parse().map_err(|_| Error::Datos("Selecciona una plantilla activa."))?;
+                if db.exec_first::<u64,_>("SELECT id FROM inv_plantillas_contables WHERE id_empresa = ? AND id = ? AND activo", (ambito, plantilla))?.is_none() {
+                    return Err(Error::Datos("Selecciona una plantilla activa de tu empresa."));
+                }
+                db.exec_drop(&format!("UPDATE inv_categorias SET id_plantilla_contable = ?, id_usuario_modificacion = ?, updated_at = {marca} WHERE id_empresa = ? AND id = ?"),
+                    (plantilla, usuario, ambito, categoria.id))?;
+            }
+        }
+        if revision(db, ambito, &datos)?.categorias.iter().any(|c| !c.lista) {
+            return Err(Error::Datos("Completa las plantillas pendientes. Las categorías con existencias requieren una cuenta de inventario activa."));
+        }
         db.exec_drop(
             &format!(
                 "UPDATE inv_importaciones SET estado = 'procesando', inicio_progreso = {marca},
-            confirmada_en = {marca}, updated_at = {marca} WHERE id = ? AND id_empresa = ?"
+            id_bodega_apertura = ?, id_cuenta_apertura = ?, confirmada_en = {marca}, updated_at = {marca} WHERE id = ? AND id_empresa = ?"
             ),
-            (id, ambito),
+            (seleccion.map(|s| s.bodega), seleccion.map(|s| s.cuenta), id, ambito),
         )?;
-        Ok(Some(filas))
+        Ok(Some(Confirmacion::Importar(filas, seleccion)))
+    })
+}
+
+pub struct Categoria {
+    pub id: u64,
+    pub nombre: String,
+    pub activa: bool,
+    pub requiere_inventario: bool,
+    pub plantilla: Option<String>,
+    pub lista: bool,
+}
+
+pub struct Revision {
+    pub categorias: Vec<Categoria>,
+    pub plantillas: Vec<(u64, String)>,
+    pub bodegas: Vec<(u64, String, bool)>,
+    pub cuentas: Vec<(u64, String)>,
+}
+
+pub fn revision(db: &mut Conexion, empresa: u64, datos: &Value) -> mysql::Result<Revision> {
+    let mut categorias = Vec::new();
+    if let Some(referencias) = datos["categorias"].as_object() {
+        for (id, stock) in referencias {
+            let Ok(id) = id.parse::<u64>() else { continue };
+            let requiere_inventario = stock.as_bool() == Some(true);
+            let fila: Option<(String, bool, Option<String>, Option<String>)> = db.exec_first(
+                "SELECT c.nombre,c.activo,p.nombre,p.cuentas FROM inv_categorias c LEFT JOIN inv_plantillas_contables p
+                ON p.id = c.id_plantilla_contable AND p.id_empresa = c.id_empresa AND p.activo WHERE c.id_empresa = ? AND c.id = ?", (empresa,id),
+            )?;
+            let (nombre, activa, plantilla, cuentas) =
+                fila.unwrap_or_else(|| ("Categoría no disponible".into(), false, None, None));
+            let inventario = apertura::cuenta_inventario(cuentas.as_deref());
+            let lista = activa
+                && plantilla.is_some()
+                && (!requiere_inventario
+                    || if let Some(cuenta) = inventario {
+                        apertura::cuenta_valida(db, empresa, cuenta, "activo")?
+                    } else {
+                        false
+                    });
+            categorias.push(Categoria {
+                id,
+                nombre,
+                activa,
+                requiere_inventario,
+                plantilla,
+                lista,
+            });
+        }
+    }
+    categorias.sort_by(|a, b| a.nombre.cmp(&b.nombre));
+    let plantillas = db.exec("SELECT id,nombre FROM inv_plantillas_contables WHERE id_empresa = ? AND activo ORDER BY nombre", (empresa,))?;
+    let bodegas = db.exec("SELECT b.id,CONCAT(s.nombre,' · ',b.nombre),COALESCE(b.es_principal,FALSE) FROM inv_bodegas b
+        JOIN erp_sucursales s ON s.id = b.id_sucursal AND s.id_empresa = b.id_empresa WHERE b.id_empresa = ? AND b.activo ORDER BY s.nombre,b.nombre", (empresa,))?;
+    let cuentas = db.exec("SELECT id,CONCAT(codigo,' · ',nombre) FROM co_cuentas WHERE id_empresa = ? AND activo AND auxiliar AND NOT efectivo AND clase = 'patrimonio' ORDER BY codigo", (empresa,))?;
+    Ok(Revision {
+        categorias,
+        plantillas,
+        bodegas,
+        cuentas,
     })
 }
 
@@ -179,35 +347,50 @@ pub fn procesar(
     usuario: u64,
     id: &str,
     filas: &[Fila],
-) -> mysql::Result<()> {
+    seleccion: Option<Seleccion>,
+) -> Result<(), Error> {
     let tabla = clase.tabla();
     let llave = clase.ambito();
     let marca = super::super::persistencia::marca(db);
-    db.exec_drop(&format!("UPDATE {tabla} SET estado = 'procesando', total = ?, inicio_progreso = {marca}, updated_at = {marca}
-        WHERE id = ? AND {llave} = ? AND estado IN ('preparando','procesando')"), (filas.len(), id, ambito))?;
-    let mut catalogos = Catalogos::default();
-    for lote in filas.chunks(100) {
-        db.escritura(|db| -> mysql::Result<()> {
-            let (mut nuevas, mut existentes, mut omitidas) = (0, 0, 0);
-            for fila in lote {
+    if clase == Clase::Personas {
+        db.exec_drop(&format!("UPDATE {tabla} SET estado = 'procesando', total = ?, inicio_progreso = {marca}, updated_at = {marca}
+            WHERE id = ? AND {llave} = ? AND estado = 'preparando'"), (filas.len(), id, ambito))?;
+    }
+    for (indice_lote, lote) in filas.chunks(100).enumerate() {
+        let inicio = indice_lote * 100;
+        db.escritura(|db| -> Result<(), Error> {
+            if clase == Clase::Productos {
+                bloquear_empresa(db, ambito)?;
+            }
+            if db.exec_first::<u64,_>(format!("SELECT procesadas FROM {tabla} WHERE id = ? AND {llave} = ?
+                AND estado = 'procesando' FOR UPDATE"), (id, ambito))? != Some(inicio as u64) {
+                return Ok(());
+            }
+            let apertura = seleccion.map(|s| apertura::validar(db, ambito, s)).transpose()?;
+            let catalogos = if clase == Clase::Productos { Catalogos::cargar(db, ambito)? } else { Catalogos::default() };
+            let (mut nuevas, mut existentes, mut omitidas, mut ingresos) = (0, 0, 0, 0);
+            for (indice, fila) in lote.iter().enumerate() {
                 let resultado = match clase {
-                    Clase::Productos => producto(db, ambito, usuario, fila, &mut catalogos)?,
+                    Clase::Productos => producto(db, ambito, usuario, fila, &catalogos, apertura.as_ref(), id, inicio + indice + 1)?,
                     Clase::Personas => persona(db, usuario, fila)?,
                 };
                 match resultado {
                     FilaGuardada::Nueva => nuevas += 1,
+                    FilaGuardada::IngresoInicial => { nuevas += 1; ingresos += 1; }
                     FilaGuardada::Existente => existentes += 1,
                     FilaGuardada::Omitida => omitidas += 1,
                 }
             }
-            db.exec_drop(
-                &format!(
-                    "UPDATE {tabla} SET procesadas = procesadas + ?, importadas = importadas + ?,
-              existentes = existentes + ?, omitidas = omitidas + ?, updated_at = {marca}
-              WHERE id = ? AND {llave} = ? AND estado = 'procesando'"
-                ),
-                (lote.len(), nuevas, existentes, omitidas, id, ambito),
-            )
+            let mut parametros = vec![lote.len().into(), nuevas.into(), existentes.into(), omitidas.into()];
+            let stock = if clase == Clase::Productos {
+                parametros.push(ingresos.into());
+                ", ingresos_iniciales = ingresos_iniciales + ?"
+            } else { "" };
+            parametros.extend([mysql::Value::from(id), ambito.into()]);
+            db.exec_drop(&format!("UPDATE {tabla} SET procesadas = procesadas + ?, importadas = importadas + ?,
+                existentes = existentes + ?, omitidas = omitidas + ?{stock}, updated_at = {marca} WHERE id = ? AND {llave} = ?"),
+                mysql::Params::Positional(parametros))?;
+            Ok(())
         })?;
     }
     let limpiar = if clase == Clase::Productos {
@@ -218,17 +401,181 @@ pub fn procesar(
     db.exec_drop(
         &format!(
             "UPDATE {tabla} SET estado = 'completada', updated_at = {marca}{limpiar}
-        WHERE id = ? AND {llave} = ? AND estado = 'procesando'"
+        WHERE id = ? AND {llave} = ? AND estado = 'procesando' AND procesadas = total"
         ),
         (id, ambito),
-    )
+    )?;
+    Ok(())
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum FilaGuardada {
     Nueva,
+    IngresoInicial,
     Existente,
     Omitida,
+}
+
+fn decimal(
+    texto: Option<&String>,
+    escala: u32,
+    max: i64,
+    negativo_cero: bool,
+    redondear: bool,
+) -> Option<i64> {
+    let Some(texto) = texto else { return Some(0) };
+    let texto = texto.replace(',', ".");
+    let sin_signo = texto.trim_start_matches(['+', '-']);
+    if texto.len() - sin_signo.len() > 1 {
+        return None;
+    }
+    let (entero, fraccion) = sin_signo.split_once('.').unwrap_or((sin_signo, ""));
+    if sin_signo.is_empty()
+        || entero.is_empty() && fraccion.is_empty()
+        || !entero
+            .bytes()
+            .chain(fraccion.bytes())
+            .all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    if texto.starts_with('-') {
+        return (negativo_cero || entero.bytes().chain(fraccion.bytes()).all(|b| b == b'0'))
+            .then_some(0);
+    }
+    let entero = if entero.is_empty() {
+        0
+    } else {
+        entero.parse::<i64>().ok()?
+    };
+    let fraccion = fraccion.trim_end_matches('0');
+    if entero > max
+        || entero == max && !fraccion.is_empty()
+        || !redondear && fraccion.len() > escala as usize
+    {
+        return None;
+    }
+    let mut valor = entero * 10_i64.pow(escala);
+    for (pos, b) in fraccion.bytes().take(escala as usize).enumerate() {
+        valor += i64::from(b - b'0') * 10_i64.pow(escala - pos as u32 - 1);
+    }
+    if redondear
+        && fraccion
+            .as_bytes()
+            .get(escala as usize)
+            .is_some_and(|b| *b >= b'5')
+    {
+        valor += 1;
+    }
+    Some(valor)
+}
+
+fn validar_fila(fila: &Fila) -> Result<(i64, i64), &'static str> {
+    for (clave, max, error) in [
+        ("codigo", 60, "Revisa los campos de la fila: codigo."),
+        ("nombre", 255, "Revisa los campos de la fila: nombre."),
+        ("unidad", 30, "Revisa los campos de la fila: unidad."),
+        ("marca", 100, "Revisa los campos de la fila: marca."),
+        ("categoria", 100, "Revisa los campos de la fila: categoria."),
+        (
+            "codigo_barras",
+            80,
+            "Revisa los campos de la fila: codigo_barras.",
+        ),
+        (
+            "descripcion",
+            500,
+            "Revisa los campos de la fila: descripcion.",
+        ),
+        (
+            "registro_sanitario",
+            120,
+            "Revisa los campos de la fila: registro_sanitario.",
+        ),
+        (
+            "fabricante",
+            160,
+            "Revisa los campos de la fila: fabricante.",
+        ),
+        (
+            "codigo_externo",
+            120,
+            "Revisa los campos de la fila: codigo_externo.",
+        ),
+        (
+            "id_producto_externo",
+            120,
+            "Revisa los campos de la fila: id_producto_externo.",
+        ),
+        (
+            "sistema_externo",
+            100,
+            "Revisa los campos de la fila: sistema_externo.",
+        ),
+        (
+            "codigo_qr",
+            1024,
+            "Revisa los campos de la fila: codigo_qr.",
+        ),
+    ] {
+        if fila
+            .get(clave)
+            .map_or(matches!(clave, "codigo" | "nombre" | "unidad"), |s| {
+                s.contains('\0')
+                    || s.is_empty()
+                    || match clave {
+                        "codigo" => s.to_uppercase().chars().count() > max,
+                        "unidad" | "marca" | "categoria" => {
+                            s.split_whitespace()
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                                .chars()
+                                .count()
+                                > max
+                        }
+                        _ => s.chars().count() > max,
+                    }
+            })
+        {
+            return Err(error);
+        }
+    }
+    let tipo = fila.get("tipo_producto").map_or("producto", String::as_str);
+    if !matches!(tipo, "producto" | "no_inventariable" | "servicio") {
+        return Err("Revisa los campos de la fila: tipo_producto.");
+    }
+    if fila.contains_key("fecha_vencimiento")
+        && fecha(campo(fila, "fecha_vencimiento", 30)).is_none()
+    {
+        return Err("Revisa los campos de la fila: fecha_vencimiento.");
+    }
+    decimal(fila.get("precio_venta"), 2, 1_000_000, false, false)
+        .ok_or("Revisa los campos de la fila: precio_venta.")?;
+    let cantidad = decimal(fila.get("cantidad_inicial"), 3, 1_000_000, true, false)
+        .ok_or("Revisa los campos de la fila: cantidad_inicial.")?;
+    let costo = decimal(fila.get("costo_unitario_inicial"), 2, 100_000, false, true)
+        .ok_or("Revisa los campos de la fila: costo_unitario_inicial.")?
+        * 100;
+    if cantidad > 0 {
+        if tipo != "producto" || !fila.contains_key("categoria") {
+            return Err("La cantidad inicial requiere un producto inventariable con categoría.");
+        }
+        if (cantidad * costo + 50_000) / 100_000 < 1 {
+            return Err("Indica un costo unitario que dé un valor inicial de al menos USD 0,01.");
+        }
+    }
+    Ok((cantidad, costo))
+}
+
+fn id_producto_por_codigo(
+    db: &mut Conexion,
+    empresa: u64,
+    codigo: &str,
+) -> mysql::Result<Option<u64>> {
+    db.exec_first(
+        "SELECT id FROM inv_productos WHERE id_empresa = ? AND codigo = ?",
+        (empresa, codigo),
+    )
 }
 
 fn campo(fila: &Fila, clave: &str, max: usize) -> Option<String> {
@@ -369,10 +716,37 @@ fn persona(db: &mut Conexion, usuario: u64, fila: &Fila) -> mysql::Result<FilaGu
     insertar(db, &sql, valores)
 }
 
+type Catalogo = (u64, String, bool);
+
 #[derive(Default)]
-struct Catalogos(std::collections::HashMap<(&'static str, String), (u64, String)>);
+struct Catalogos(HashMap<(&'static str, String), Catalogo>);
 
 impl Catalogos {
+    fn cargar(db: &mut Conexion, empresa: u64) -> mysql::Result<Self> {
+        let mut registros = HashMap::new();
+        for tabla in ["inv_unidades", "inv_marcas", "inv_categorias"] {
+            for registro in db.exec::<Catalogo,_>(
+                format!("SELECT id,nombre,activo FROM {tabla} WHERE id_empresa = ? ORDER BY activo, id DESC"),
+                (empresa,),
+            )? {
+                registros.insert((tabla, Self::clave(&registro.1)), registro);
+            }
+        }
+        Ok(Self(registros))
+    }
+
+    fn clave(nombre: &str) -> String {
+        nombre
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    }
+
+    fn buscar(&self, tabla: &'static str, nombre: &str) -> Option<Catalogo> {
+        self.0.get(&(tabla, Self::clave(nombre))).cloned()
+    }
+
     fn obtener(
         &mut self,
         db: &mut Conexion,
@@ -380,37 +754,42 @@ impl Catalogos {
         usuario: u64,
         tabla: &'static str,
         nombre: &str,
-    ) -> mysql::Result<(u64, String)> {
-        let palabra = nombre.split_whitespace().collect::<Vec<_>>().join(" ");
-        let clave = (tabla, palabra.to_lowercase());
-        if let Some(registro) = self.0.get(&clave) {
-            return Ok(registro.clone());
+    ) -> mysql::Result<Catalogo> {
+        if let Some(registro) = self.buscar(tabla, nombre) {
+            return Ok(registro);
         }
-        let sql = format!(
-            "SELECT id, nombre FROM {tabla} WHERE id_empresa = ? AND (LOWER(nombre) = ? OR LOWER(codigo) = ?) ORDER BY id LIMIT 1"
-        );
-        let existente: Option<(u64, String)> =
-            db.exec_first(&sql, (empresa, &clave.1, &clave.1))?;
-        let valor = if let Some(valor) = existente {
-            valor
-        } else {
-            let marca = super::super::persistencia::marca(db);
-            let codigo = format!(
-                "IMP-{}",
-                super::identificador().ok_or_else(|| mysql::Error::IoError(
-                    std::io::Error::other("No se pudo crear código")
-                ))?
-            );
-            db.exec_drop(&format!("INSERT INTO {tabla} (id_empresa,codigo,nombre,id_usuario_creacion,created_at,updated_at)
-                VALUES (?,?,?,?,{marca},{marca})"), (empresa, &codigo, &palabra, usuario))?;
-            db.exec_first(
-                format!("SELECT id,nombre FROM {tabla} WHERE id_empresa = ? AND codigo = ?"),
+        let palabra = nombre.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut base: String = normalizar(&palabra)
+            .replace('_', "-")
+            .to_uppercase()
+            .chars()
+            .take(45)
+            .collect();
+        if base.is_empty() {
+            use sha2::{Digest, Sha256};
+            let huella = format!("{:x}", Sha256::digest(palabra.as_bytes()));
+            base = format!("IMP-{}", &huella[..16]);
+        }
+        let mut codigo = base.clone();
+        let mut sufijo = 2;
+        while db
+            .exec_first::<u64, _>(
+                format!("SELECT id FROM {tabla} WHERE id_empresa = ? AND codigo = ?"),
                 (empresa, &codigo),
             )?
-            .ok_or_else(|| mysql::Error::IoError(std::io::Error::other("Catálogo no registrado")))?
-        };
-        self.0.insert(clave, valor.clone());
-        Ok(valor)
+            .is_some()
+        {
+            codigo = format!("{base}-{sufijo}");
+            sufijo += 1;
+        }
+        let marca = super::super::persistencia::marca(db);
+        let id = crate::modulos::empresas::insertar_id(db,
+            &format!("INSERT INTO {tabla} (id_empresa,codigo,nombre,activo,id_usuario_creacion,created_at,updated_at)
+            VALUES (?,?,?,TRUE,?,{marca},{marca})"), (empresa,&codigo,&palabra,usuario))?;
+        let registro = (id, palabra.clone(), true);
+        self.0
+            .insert((tabla, palabra.to_lowercase()), registro.clone());
+        Ok(registro)
     }
 }
 
@@ -419,66 +798,78 @@ fn producto(
     empresa: u64,
     usuario: u64,
     fila: &Fila,
-    catalogos: &mut Catalogos,
-) -> mysql::Result<FilaGuardada> {
-    let (Some(codigo), Some(nombre), Some(unidad)) = (
-        campo(fila, "codigo", 61),
-        campo(fila, "nombre", 256),
-        campo(fila, "unidad", 31),
-    ) else {
+    catalogos: &Catalogos,
+    apertura: Option<&Apertura>,
+    importacion: &str,
+    indice: usize,
+) -> Result<FilaGuardada, Error> {
+    let Ok((cantidad, costo)) = validar_fila(fila) else {
         return Ok(FilaGuardada::Omitida);
     };
-    let codigo = codigo.to_uppercase();
-    if codigo.chars().count() > 60
-        || nombre.chars().count() > 255
-        || unidad.chars().count() > 30
-        || tiene_existencias(fila)
-    {
-        return Ok(FilaGuardada::Omitida);
+    let codigo = fila["codigo"].to_uppercase();
+    if id_producto_por_codigo(db, empresa, &codigo)?.is_some() {
+        return Ok(FilaGuardada::Existente);
     }
+    let nombre = &fila["nombre"];
     let tipo = fila.get("tipo_producto").map_or("producto", String::as_str);
-    if !matches!(tipo, "producto" | "no_inventariable" | "servicio") {
-        return Ok(FilaGuardada::Omitida);
-    }
     let precio = fila
         .get("precio_venta")
         .map(|valor| valor.replace(',', "."));
-    if precio.as_ref().is_some_and(|valor| {
-        let decimales = valor
-            .split_once('.')
-            .map_or("", |(_, d)| d)
-            .trim_end_matches('0');
-        decimales.len() > 2
-            || !valor
-                .parse::<f64>()
-                .is_ok_and(|n| (0.0..=1_000_000.0).contains(&n))
-    }) {
-        return Ok(FilaGuardada::Omitida);
-    }
     let barras = campo(fila, "codigo_barras", 80);
-    if db.exec_first::<bool,_>("SELECT EXISTS(SELECT 1 FROM inv_productos WHERE id_empresa = ? AND (codigo = ? OR codigo_barras = ?))",
-        (empresa, &codigo, &barras))? == Some(true) { return Ok(FilaGuardada::Existente); }
-    let (id_unidad, unidad) = catalogos.obtener(db, empresa, usuario, "inv_unidades", &unidad)?;
-    let categoria = campo(fila, "categoria", 100)
-        .map(|nombre| catalogos.obtener(db, empresa, usuario, "inv_categorias", &nombre))
-        .transpose()?;
-    let marca = campo(fila, "marca", 100)
-        .map(|nombre| catalogos.obtener(db, empresa, usuario, "inv_marcas", &nombre))
-        .transpose()?;
+    if let Some(barras) = &barras {
+        if db
+            .exec_first::<u64, _>(
+                "SELECT id FROM inv_productos WHERE id_empresa = ? AND codigo_barras = ?",
+                (empresa, barras),
+            )?
+            .is_some()
+        {
+            return Ok(FilaGuardada::Omitida);
+        }
+    }
+    let mut relaciones = Vec::new();
+    for (campo, tabla) in [
+        ("unidad", "inv_unidades"),
+        ("categoria", "inv_categorias"),
+        ("marca", "inv_marcas"),
+    ] {
+        let registro = if let Some(nombre) = fila.get(campo) {
+            let registro = catalogos.buscar(tabla, nombre).filter(|r| r.2);
+            if registro.is_none() {
+                return if cantidad > 0 {
+                    Err(Error::Datos(
+                        "Activa la unidad, categoría y marca de los productos con ingreso inicial.",
+                    ))
+                } else {
+                    Ok(FilaGuardada::Omitida)
+                };
+            }
+            registro
+        } else {
+            None
+        };
+        relaciones.push(registro);
+    }
+    let [Some((id_unidad, unidad, _)), categoria, marca]: [Option<Catalogo>; 3] =
+        relaciones.try_into().map_err(|_| Error::Base)?
+    else {
+        return Err(Error::Base);
+    };
+    let id_categoria = categoria.as_ref().map(|(id, _, _)| *id);
     let tiempo = super::super::persistencia::marca(db);
     let sql = format!("INSERT INTO inv_productos (id_empresa,codigo,nombre,unidad,id_unidad,categoria,id_categoria,marca,id_marca,tipo_producto,precio_venta,codigo_barras,
         descripcion,fecha_vencimiento,registro_sanitario,fabricante,codigo_externo,id_producto_externo,sistema_externo,codigo_qr,id_usuario_creacion,created_at,updated_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,{tiempo},{tiempo})");
     let valores = vec![
         empresa.into(),
-        codigo.into(),
+        (&codigo).into(),
         nombre.into(),
         unidad.into(),
         id_unidad.into(),
-        categoria.as_ref().map(|(_, n)| n.as_str()).into(),
-        categoria.map(|(id, _)| id).into(),
-        marca.as_ref().map(|(_, n)| n.as_str()).into(),
-        marca.map(|(id, _)| id).into(),
+        categoria.as_ref().map(|(_, n, _)| n.as_str()).into(),
+        id_categoria.into(),
+        marca.as_ref().map(|(_, n, _)| n.as_str()).into(),
+        marca.map(|(id, _, _)| id).into(),
         tipo.into(),
         precio.into(),
         barras.into(),
@@ -492,7 +883,28 @@ fn producto(
         campo(fila, "codigo_qr", 1024).into(),
         usuario.into(),
     ];
-    insertar(db, &sql, valores)
+    let resultado = insertar(db, &sql, valores)?;
+    if resultado != FilaGuardada::Nueva || cantidad == 0 {
+        return Ok(resultado);
+    }
+    let apertura = apertura.ok_or(Error::Datos(
+        "Confirma los datos del ingreso inicial de inventario.",
+    ))?;
+    let producto = id_producto_por_codigo(db, empresa, &codigo)?.ok_or(Error::Base)?;
+    apertura::registrar(
+        db,
+        empresa,
+        usuario,
+        apertura,
+        producto,
+        id_categoria.ok_or(Error::Base)?,
+        &codigo,
+        importacion,
+        indice,
+        cantidad,
+        costo,
+    )?;
+    Ok(FilaGuardada::IngresoInicial)
 }
 
 fn insertar(
@@ -552,6 +964,18 @@ mod pruebas {
         db.exec_drop("CREATE TEMP SEQUENCE importacion_prueba", ())
             .unwrap();
         for tabla in [
+            "erp_empresas",
+            "erp_sucursales",
+            "inv_plantillas_contables",
+            "inv_bodegas",
+            "co_cuentas",
+            "co_periodos",
+            "co_integraciones",
+            "inv_operaciones",
+            "inv_existencias",
+            "inv_kardex",
+            "co_asientos",
+            "co_lineas",
             "inv_importaciones",
             "personas_importaciones",
             "personas",
@@ -570,6 +994,8 @@ mod pruebas {
                 db.exec_drop(&format!("ALTER TABLE pg_temp.{tabla} ALTER COLUMN id SET DEFAULT nextval('pg_temp.importacion_prueba')"), ()).unwrap();
             }
         }
+        db.exec_drop("INSERT INTO pg_temp.erp_empresas (id,ruc,razon_social) VALUES (1001,'1111111111001','Prueba'),(1002,'2222222222001','Otra')", ()).unwrap();
+        db.exec_drop("INSERT INTO pg_temp.inv_plantillas_contables (id,id_empresa,codigo,nombre,cuentas) VALUES (10,1001,'P','Prueba','{}')", ()).unwrap();
         let productos = super::super::archivo::leer(
             "Código;Nombre;Unidad;Categoría;Marca;Precio de venta\nA1;Producto;Caja;Instrumental;Marca de prueba;12,25\nA1;Repetido;Caja;Instrumental;Marca de prueba;1".as_bytes(),
             false, false).unwrap();
@@ -584,16 +1010,42 @@ mod pruebas {
             false,
         )
         .unwrap();
-        preparar(&mut db, 1001, &id, &productos).unwrap();
+        preparar(&mut db, 1001, 2001, &id, &productos).unwrap();
         assert!(
             historial(&mut db, Clase::Productos, 1002)
                 .unwrap()
                 .is_empty()
         );
-        assert!(confirmar(&mut db, 1002, &id).unwrap().is_none());
-        let filas = confirmar(&mut db, 1001, &id).unwrap().unwrap();
-        assert!(confirmar(&mut db, 1001, &id).unwrap().is_none());
-        procesar(&mut db, Clase::Productos, 1001, 2001, &id, &filas).unwrap();
+        assert!(
+            confirmar(&mut db, 1002, 2001, &id, &HashMap::new())
+                .unwrap()
+                .is_none()
+        );
+        let categoria: u64 = db
+            .exec_first("SELECT id FROM pg_temp.inv_categorias", ())
+            .unwrap()
+            .unwrap();
+        let formulario = [(format!("plantillas[{categoria}]"), "10".to_owned())].into();
+        let Some(Confirmacion::Importar(filas, seleccion)) =
+            confirmar(&mut db, 1001, 2001, &id, &formulario).unwrap()
+        else {
+            panic!("Confirmación pendiente")
+        };
+        assert!(
+            confirmar(&mut db, 1001, 2001, &id, &formulario)
+                .unwrap()
+                .is_none()
+        );
+        procesar(
+            &mut db,
+            Clase::Productos,
+            1001,
+            2001,
+            &id,
+            &filas,
+            seleccion,
+        )
+        .unwrap();
         let tarea = historial(&mut db, Clase::Productos, 1001)
             .unwrap()
             .pop()
@@ -635,7 +1087,7 @@ mod pruebas {
             true,
         )
         .unwrap();
-        procesar(&mut db, Clase::Personas, 2001, 2001, &id, &personas).unwrap();
+        procesar(&mut db, Clase::Personas, 2001, 2001, &id, &personas, None).unwrap();
         let tarea = historial(&mut db, Clase::Personas, 2001)
             .unwrap()
             .pop()
@@ -662,8 +1114,25 @@ mod pruebas {
             (1001, r#"["personas:leer"]"#, true)
         );
 
+        for sql in [
+            "INSERT INTO pg_temp.erp_sucursales (id,id_empresa,codigo,nombre) VALUES (20,1001,'01','Matriz')",
+            "INSERT INTO pg_temp.inv_bodegas (id,id_empresa,id_sucursal,codigo,nombre,es_principal) VALUES (30,1001,20,'01','Principal',TRUE), (31,1001,20,'02','Secundaria',NULL)",
+            "INSERT INTO pg_temp.co_cuentas (id,id_empresa,codigo,nombre,clase) VALUES (40,1001,'1','Inventario','activo'), (41,1001,'3','Apertura','patrimonio'), (42,1002,'3','Otra empresa','patrimonio')",
+            "INSERT INTO pg_temp.co_periodos (id,id_empresa,nombre,desde,hasta) VALUES (50,1001,'Apertura','2000-01-01','2099-12-31')",
+            "INSERT INTO pg_temp.co_integraciones (id_empresa,activa,fecha_inicio,reglas,tesoreria) VALUES (1001,TRUE,'2000-01-01','{}','{}')",
+            "UPDATE pg_temp.inv_plantillas_contables SET cuentas = '{\"inventario\":40}' WHERE id = 10",
+        ] {
+            db.exec_drop(sql, ()).unwrap();
+        }
         let id = super::super::identificador().unwrap();
-        let stock = [[("cantidad_inicial".into(), "8".into())].into()];
+        let stock = super::super::archivo::leer(
+            "Código;Nombre;Unidad;Categoría;Cantidad inicial;Costo unitario inicial
+A2;Producto con stock;CÁPSULA;Instrumental;8;2,75"
+                .as_bytes(),
+            false,
+            false,
+        )
+        .unwrap();
         crear(
             &mut db,
             Clase::Productos,
@@ -674,7 +1143,126 @@ mod pruebas {
             true,
         )
         .unwrap();
-        preparar(&mut db, 1001, &id, &stock).unwrap();
-        assert!(confirmar(&mut db, 1001, &id).unwrap().is_none());
+        preparar(&mut db, 1001, 2001, &id, &stock).unwrap();
+        assert!(matches!(
+            confirmar(&mut db, 1001, 2001, &id, &HashMap::new()),
+            Err(Error::Datos(_))
+        ));
+        let mut formulario: HashMap<_, _> = [
+            ("id_bodega_apertura".into(), "30".into()),
+            ("id_cuenta_apertura".into(), "42".into()),
+        ]
+        .into();
+        assert!(matches!(
+            confirmar(&mut db, 1001, 2001, &id, &formulario),
+            Err(Error::Datos(_))
+        ));
+        let (nombre, datos) = preparada(&mut db, 1001, &id).unwrap().unwrap();
+        let configuracion = revision(&mut db, 1001, &datos).unwrap();
+        assert_eq!(configuracion.bodegas.len(), 2);
+        let html = super::super::vista::revision(
+            &id,
+            &nombre,
+            &datos,
+            &configuracion,
+            None,
+            &HashMap::new(),
+        );
+        assert!(html.contains("Plantillas contables por categoría"));
+        assert!(html.contains(r#"value="30" selected"#));
+        assert!(html.contains("Confirmar e importar"));
+        formulario.insert("id_cuenta_apertura".into(), "41".into());
+        let Some(Confirmacion::Importar(filas, seleccion)) =
+            confirmar(&mut db, 1001, 2001, &id, &formulario).unwrap()
+        else {
+            panic!("Confirmación pendiente");
+        };
+        db.exec_drop(
+            "ALTER TABLE pg_temp.co_lineas ADD CONSTRAINT fallo_linea CHECK (debe = 0)",
+            (),
+        )
+        .unwrap();
+        assert!(
+            procesar(
+                &mut db,
+                Clase::Productos,
+                1001,
+                2001,
+                &id,
+                &filas,
+                seleccion
+            )
+            .is_err()
+        );
+        assert!(
+            id_producto_por_codigo(&mut db, 1001, "A2")
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            db.exec_first::<u64, _>("SELECT COUNT(*) FROM pg_temp.inv_existencias", ())
+                .unwrap(),
+            Some(0)
+        );
+        db.exec_drop(
+            "ALTER TABLE pg_temp.co_lineas DROP CONSTRAINT fallo_linea",
+            (),
+        )
+        .unwrap();
+        procesar(
+            &mut db,
+            Clase::Productos,
+            1001,
+            2001,
+            &id,
+            &filas,
+            seleccion,
+        )
+        .unwrap();
+        procesar(
+            &mut db,
+            Clase::Productos,
+            1001,
+            2001,
+            &id,
+            &filas,
+            seleccion,
+        )
+        .unwrap();
+        let tarea = historial(&mut db, Clase::Productos, 1001)
+            .unwrap()
+            .into_iter()
+            .find(|t| t.id == id)
+            .unwrap();
+        assert_eq!(
+            (tarea.estado.as_str(), tarea.nuevas, tarea.ingresos),
+            ("completada", 1, 1)
+        );
+        assert_eq!(
+            db.exec_first::<(u64, u64), _>(
+                "SELECT cantidad,costo_promedio FROM pg_temp.inv_existencias",
+                ()
+            )
+            .unwrap(),
+            Some((8000, 27500))
+        );
+        assert_eq!(
+            db.exec_first::<(u64, u64), _>(
+                "SELECT saldo_anterior,saldo FROM pg_temp.inv_kardex",
+                ()
+            )
+            .unwrap(),
+            Some((0, 8000))
+        );
+        assert_eq!(db.exec_first::<(String,u64),_>("SELECT a.flujo,a.total FROM pg_temp.co_asientos a JOIN pg_temp.inv_operaciones o ON a.id_origen = o.id", ()).unwrap(),
+            Some(("apertura".into(),2200)));
+        assert_eq!(
+            db.exec::<(u64, u64, u64), _>(
+                "SELECT id_cuenta,debe,haber FROM pg_temp.co_lineas ORDER BY id_cuenta",
+                ()
+            )
+            .unwrap(),
+            vec![(40, 2200, 0), (41, 0, 2200)]
+        );
     }
 }

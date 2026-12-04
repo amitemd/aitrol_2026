@@ -178,13 +178,16 @@ pub fn editar(paso: Paso, ficha: &Ficha, cabecera: &Cabecera, error: Option<&str
     }
     if !ficha.registros.is_empty() {
         html.push_str(r#"<section class="card mb-3"><div class="card-header">Registros</div><ul class="list-group list-group-flush">"#);
-        for (_, nombre) in &ficha.registros {
-            write!(
-                html,
-                r#"<li class="list-group-item">{}</li>"#,
-                escapar(nombre)
-            )
-            .unwrap();
+        for (id, nombre) in &ficha.registros {
+            let nombre = escapar(nombre);
+            if ficha.categorias_inactivas.contains(id) {
+                write!(html, r#"<li class="list-group-item d-flex justify-content-between align-items-center gap-2"><span>{nombre}
+                    <small class="badge text-bg-secondary">Inactiva</small></span>
+                    <form method="post" action="{RUTA}/categorias">
+                    <button class="btn btn-outline-primary btn-sm" name="activar" value="{id}" type="submit">Activar</button></form></li>"#).unwrap();
+            } else {
+                write!(html, r#"<li class="list-group-item">{nombre}</li>"#).unwrap();
+            }
         }
         html.push_str("</ul></section>");
     }

@@ -1,8 +1,12 @@
 use crate::vista_acceso::escapar;
 use serde_json::Value;
-use std::fmt::Write;
+use std::{collections::HashMap, fmt::Write};
 
-use super::{Clase, PRODUCTOS, datos::Tarea, uuid_valido};
+use super::{
+    Clase, PRODUCTOS,
+    datos::{Revision, Tarea},
+    uuid_valido,
+};
 
 fn cabecera(titulo: &str, subtitulo: &str, icono: &str, retorno: &str, destino: &str) -> String {
     format!(
@@ -30,7 +34,7 @@ pub fn inicio(clase: Clase, tareas: &[Tarea], arranque: bool) -> String {
             "Archivo de productos",
             "Preparar importación",
             ".xlsx,.csv",
-            "Completa código, nombre y unidad. AITROL prepara las categorías, unidades y marcas. Hasta 4 MB y 20.000 filas. Los códigos existentes se conservan. También se aceptan CSV UTF-8 separados por punto y coma.",
+            "Completa código, nombre y unidad. Para cargar existencias, añade categoría, cantidad inicial y costo unitario en USD. AITROL prepara las categorías, unidades y marcas y te pide revisar las plantillas y los datos de apertura antes de registrar existencias. Hasta 4 MB y 20.000 filas. Los códigos existentes se conservan. También se aceptan CSV UTF-8 separados por punto y coma.",
         ),
         Clase::Personas => (
             "Configuración · Personas",
@@ -198,10 +202,24 @@ pub fn historial(clase: Clase, tareas: &[Tarea]) -> String {
         }
         write!(
             html,
-            "</td><td>{} / {} / {}</td></tr>",
+            "</td><td>{} / {} / {}",
             t.nuevas, t.existentes, t.omitidas
         )
         .unwrap();
+        if t.ingresos > 0 {
+            let etiqueta = if t.ingresos == 1 {
+                "ingreso inicial contabilizado"
+            } else {
+                "ingresos iniciales contabilizados"
+            };
+            write!(
+                html,
+                r#"<small class="d-block text-body-secondary">{} {etiqueta}</small>"#,
+                t.ingresos
+            )
+            .unwrap();
+        }
+        html.push_str("</td></tr>");
     }
     html.push_str("</tbody></table></div></section>");
     html
@@ -211,43 +229,154 @@ fn activa(estado: &str) -> bool {
     matches!(estado, "pendiente" | "preparando" | "procesando")
 }
 
-pub fn revision(id: &str, archivo: &str, preparacion: &Value) -> String {
+pub fn revision(
+    id: &str,
+    archivo: &str,
+    preparacion: &Value,
+    config: &Revision,
+    error: Option<&str>,
+    formulario: &HashMap<String, String>,
+) -> String {
     let mut html = cabecera(
         "Revisar importación de productos",
         "Configuración · Importaciones",
-        "bi-box-seam",
+        "bi-list-check",
         "Volver a Importar productos",
         PRODUCTOS,
     );
-    let filas = preparacion["rust_filas"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+    let total = preparacion["rust_filas"].as_array().map_or(0, Vec::len);
     let stock = preparacion["filas_existencias"]
         .as_u64()
         .unwrap_or_default();
-    write!(html, r#"<div class="app-content"><div class="container-fluid"><section class="card mb-4"><div class="card-body">
-        <h2 class="h5">{}</h2><p class="text-body-secondary">{} filas en el archivo.</p>"#, escapar(archivo), filas.len()).unwrap();
-    if stock > 0 {
-        html.push_str(r#"<p class="alert alert-warning" role="status">Este archivo incluye existencias iniciales. La contabilización de apertura está pendiente en Rust, por lo que el archivo no se puede confirmar.</p>"#);
-    } else {
-        write!(html, r#"<form action="{PRODUCTOS}/{id}/confirmar" method="post">
-            <button class="btn btn-primary" type="submit"><i class="bi bi-check-lg me-1" aria-hidden="true"></i> Confirmar importación</button></form>"#).unwrap();
+    let invalidas = preparacion["filas_invalidas"].as_u64().unwrap_or_default();
+    let revalidar = preparacion["rust_revision"] != true;
+    let archivo = escapar(archivo);
+    write!(html, r#"<div class="app-content"><div class="container-fluid">
+        <form method="post" action="{PRODUCTOS}/{id}/confirmar">
+        <section class="card mb-3"><div class="card-body"><h2 class="h5">{archivo}</h2>
+        <p class="text-body-secondary mb-0">{total} filas leídas. {stock} filas candidatas a un ingreso inicial.</p>"#).unwrap();
+    if revalidar {
+        html.push_str(r#"<p class="text-body-secondary mt-2 mb-0" role="status">Actualiza la revisión del archivo guardado con las reglas vigentes de cantidades y costos.</p>"#);
+    } else if invalidas > 0 {
+        write!(html, r#"<p class="text-warning-emphasis mt-2 mb-0" role="status">Filas con errores de validación: {invalidas}. Si confirmas esta carga, esas filas se omitirán. Puedes corregir el Excel y subirlo de nuevo.</p>"#).unwrap();
     }
-    html.push_str(r#"</div></section><section class="card"><div class="card-header"><h2 class="h5 mb-0">Vista previa</h2></div><div class="table-responsive"><table class="table mb-0">
-        <thead><tr><th>Código</th><th>Nombre</th><th>Unidad</th><th>Categoría</th></tr></thead><tbody>"#);
-    for fila in filas.iter().take(30) {
-        html.push_str("<tr>");
-        for campo in ["codigo", "nombre", "unidad", "categoria"] {
+    if let Some(error) = error {
+        write!(html, r#"<div class="alert alert-warning mt-3 mb-0" role="alert"><ul class="mb-0 ps-3"><li>{}</li></ul></div>"#, escapar(error)).unwrap();
+    }
+    if let Some(incidencias) = preparacion["incidencias"]
+        .as_array()
+        .filter(|i| !revalidar && !i.is_empty())
+    {
+        html.push_str(r#"<details class="mt-3"><summary>Observaciones del archivo</summary><ul class="small mb-0 ps-3">"#);
+        for incidencia in incidencias {
             write!(
                 html,
-                "<td>{}</td>",
-                escapar(fila[campo].as_str().unwrap_or("—"))
+                "<li>Registro {}. {}</li>",
+                incidencia["fila"].as_u64().unwrap_or_default(),
+                escapar(incidencia["motivo"].as_str().unwrap_or_default())
             )
             .unwrap();
         }
-        html.push_str("</tr>");
+        html.push_str("</ul></details>");
     }
-    html.push_str("</tbody></table></div></section></div></div>");
+    html.push_str("</div></section>");
+
+    if !revalidar && !config.categorias.is_empty() {
+        html.push_str(r#"<section class="card mb-3">
+        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <h2 class="h5 mb-0">Plantillas contables por categoría</h2>
+        <a href="/configuracion/importaciones/plantillas" target="_blank" rel="noopener" class="btn btn-outline-primary btn-sm">Crear plantilla</a>
+        </div><div class="list-group list-group-flush">"#);
+        for categoria in &config.categorias {
+            let id = categoria.id;
+            write!(html, r#"<div class="list-group-item"><label for="plantilla-{id}" class="form-label fw-semibold">{}</label>"#,
+                escapar(&categoria.nombre)).unwrap();
+            if categoria.lista {
+                write!(
+                    html,
+                    r#"<span class="badge text-bg-success ms-2">{}</span>"#,
+                    escapar(categoria.plantilla.as_deref().unwrap_or_default())
+                )
+                .unwrap();
+            } else if !categoria.activa {
+                html.push_str(r#"<p class="mb-0 small">Activa esta categoría desde <a href="/configuracion/importaciones/categorias" target="_blank" rel="noopener">Categorías</a>.</p>"#);
+            } else {
+                let campo = format!("plantillas[{id}]");
+                write!(html, r#"<select class="form-select" id="plantilla-{id}" name="{campo}"><option value="">Seleccionar plantilla activa</option>"#).unwrap();
+                for (id, nombre) in &config.plantillas {
+                    opcion(&mut html, *id, nombre, seleccionado(formulario, &campo));
+                }
+                html.push_str("</select>");
+                if categoria.requiere_inventario {
+                    html.push_str(r#"<small class="text-body-secondary">La plantilla debe incluir una cuenta auxiliar de inventario.</small>"#);
+                }
+            }
+            html.push_str("</div>");
+        }
+        write!(html, r#"</div><div class="card-footer"><a class="btn btn-outline-secondary btn-sm" href="{PRODUCTOS}/{id}/revisar">Actualizar plantillas</a></div></section>"#).unwrap();
+    }
+    if !revalidar && stock > 0 {
+        html.push_str(r#"<section class="card mb-3"><div class="card-header"><h2 class="h5 mb-0">Ingreso inicial de inventario</h2></div>
+        <div class="card-body row g-3"><div class="col-12 col-md-6">
+        <label class="form-label fw-semibold" for="bodega-apertura">Bodega</label>
+        <select class="form-select" id="bodega-apertura" name="id_bodega_apertura" required><option value="">Seleccionar bodega activa</option>"#);
+        let inicial = config
+            .bodegas
+            .iter()
+            .find(|(_, _, principal)| *principal)
+            .map(|(id, _, _)| *id);
+        let bodega = if formulario.contains_key("id_bodega_apertura") {
+            seleccionado(formulario, "id_bodega_apertura")
+        } else {
+            inicial
+        };
+        for (id, nombre, _) in &config.bodegas {
+            opcion(&mut html, *id, nombre, bodega);
+        }
+        html.push_str(r#"</select></div><div class="col-12 col-md-6">
+        <label class="form-label fw-semibold" for="cuenta-apertura">Cuenta de contrapartida de apertura</label>
+        <select class="form-select" id="cuenta-apertura" name="id_cuenta_apertura" required><option value="">Seleccionar cuenta de patrimonio</option>"#);
+        for (id, nombre) in &config.cuentas {
+            opcion(
+                &mut html,
+                *id,
+                nombre,
+                seleccionado(formulario, "id_cuenta_apertura"),
+            );
+        }
+        html.push_str(r#"</select></div><p class="col-12 small text-body-secondary mb-0">Cada ingreso debitará inventario y acreditará la cuenta de apertura seleccionada. Requiere <a href="/configuracion/importaciones/integracion">contabilización activa</a> y un <a href="/configuracion/importaciones/periodos">período abierto</a>.</p>
+        </div></section>"#);
+    }
+    let boton = if revalidar {
+        html.push_str(r#"<input type="hidden" name="revalidar" value="1">"#);
+        "Volver a validar"
+    } else if invalidas > 0 {
+        "Confirmar e importar filas válidas"
+    } else {
+        "Confirmar e importar"
+    };
+    write!(
+        html,
+        r#"<button class="btn btn-primary" type="submit">{boton}</button></form></div></div>"#
+    )
+    .unwrap();
     html
+}
+
+fn seleccionado(formulario: &HashMap<String, String>, campo: &str) -> Option<u64> {
+    formulario.get(campo)?.parse().ok()
+}
+
+fn opcion(html: &mut String, id: u64, nombre: &str, seleccionado: Option<u64>) {
+    let atributo = if seleccionado == Some(id) {
+        " selected"
+    } else {
+        ""
+    };
+    write!(
+        html,
+        r#"<option value="{id}"{atributo}>{}</option>"#,
+        escapar(nombre)
+    )
+    .unwrap();
 }

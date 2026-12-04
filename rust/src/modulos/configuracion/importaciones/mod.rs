@@ -1,16 +1,18 @@
+mod apertura;
 mod api;
 mod archivo;
 mod datos;
 mod vista;
 
 use axum::{
-    Json, Router,
+    Form, Json, Router,
     body::to_bytes,
-    extract::{Path, Request, State},
+    extract::{DefaultBodyLimit, Path, Request, State},
     http::{HeaderMap, StatusCode, header},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
 };
+use std::collections::HashMap;
 use tokio::sync::Semaphore;
 
 use crate::{
@@ -101,11 +103,18 @@ pub fn rutas() -> Router<Estado> {
         )
         .route(
             "/configuraciones/importaciones/productos/{id}/revisar",
-            get(|State(e), h, Path(id)| pagina(e, h, Clase::Productos, Pantalla::Revision(id))),
+            get(|State(e), h, Path(id)| {
+                pagina(
+                    e,
+                    h,
+                    Clase::Productos,
+                    Pantalla::Revision(id, None, HashMap::new()),
+                )
+            }),
         )
         .route(
             "/configuraciones/importaciones/productos/{id}/confirmar",
-            post(confirmar),
+            post(confirmar).layer(DefaultBodyLimit::max(128 * 1024)),
         )
         .route(
             "/configuraciones/personas/importaciones/token",
@@ -118,7 +127,7 @@ enum Pantalla {
     Inicio,
     Historial,
     Plantilla,
-    Revision(String),
+    Revision(String, Option<&'static str>, HashMap<String, String>),
 }
 
 fn permiso(cuenta: &Cuenta, clase: Clase) -> Option<u64> {
@@ -182,13 +191,14 @@ async fn pagina(estado: Estado, headers: HeaderMap, clase: Clase, seccion: Panta
                     .empresa
                     .is_some_and(|e| e.configuracion_inicial_pendiente),
             ),
-            Pantalla::Revision(id) if uuid_valido(&id) => {
+            Pantalla::Revision(id, error, formulario) if uuid_valido(&id) => {
                 let Some((nombre, filas)) = datos::preparada(&mut db, ambito, &id)? else {
                     return Ok(StatusCode::NOT_FOUND.into_response());
                 };
-                vista::revision(&id, &nombre, &filas)
+                let revision = datos::revision(&mut db, ambito, &filas)?;
+                vista::revision(&id, &nombre, &filas, &revision, error, &formulario)
             }
-            Pantalla::Revision(_) => return Ok(StatusCode::NOT_FOUND.into_response()),
+            Pantalla::Revision(..) => return Ok(StatusCode::NOT_FOUND.into_response()),
         };
         let (_, anio) = infraestructura::fecha(&mut db)?;
         let seleccion = contexto.and_then(|(empresa, sucursal, periodo)| {
@@ -295,8 +305,10 @@ async fn subir(estado: Estado, solicitud: Request, clase: Clase) -> Response {
             }
         };
         let resultado = match clase {
-            Clase::Productos => datos::preparar(&mut db, ambito, &trabajo, &filas),
-            Clase::Personas => datos::procesar(&mut db, clase, ambito, usuario, &trabajo, &filas),
+            Clase::Productos => datos::preparar(&mut db, ambito, usuario, &trabajo, &filas),
+            Clase::Personas => {
+                datos::procesar(&mut db, clase, ambito, usuario, &trabajo, &filas, None)
+            }
         };
         if resultado.is_err() {
             let _ = datos::fallar(
@@ -326,6 +338,7 @@ async fn confirmar(
     State(estado): State<Estado>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Form(formulario): Form<HashMap<String, String>>,
 ) -> Response {
     if !origen_valido(&estado, &headers) {
         return StatusCode::FORBIDDEN.into_response();
@@ -342,10 +355,13 @@ async fn confirmar(
             "Hay importaciones en curso. Vuelve a intentarlo.",
         );
     };
+    let base = estado.base.clone();
+    let trabajo = id.clone();
+    let campos = formulario.clone();
     let (confirmada, recepcion) = tokio::sync::oneshot::channel();
     tokio::task::spawn_blocking(move || {
         let _turno = turno;
-        let Ok(mut db) = Conexion::abrir(estado.base) else {
+        let Ok(mut db) = Conexion::abrir(base) else {
             return;
         };
         let Some(empresa) = Cuenta::cargar(&mut db, usuario)
@@ -353,31 +369,58 @@ async fn confirmar(
             .flatten()
             .and_then(|cuenta| permiso(&cuenta, Clase::Productos))
         else {
-            let _ = confirmada.send(StatusCode::FORBIDDEN);
+            let _ = confirmada.send(Ok(StatusCode::FORBIDDEN));
             return;
         };
-        let filas = match datos::confirmar(&mut db, empresa, &id) {
-            Ok(Some(filas)) => filas,
-            Ok(None) => {
-                let _ = confirmada.send(StatusCode::CONFLICT);
-                return;
-            }
-            Err(_) => return,
-        };
-        let _ = confirmada.send(StatusCode::SEE_OTHER);
-        if datos::procesar(&mut db, Clase::Productos, empresa, usuario, &id, &filas).is_err() {
-            let _ = datos::fallar(
-                &mut db,
-                Clase::Productos,
-                empresa,
-                &id,
-                "No se pudo terminar la importación.",
-            );
+        let (filas, seleccion) =
+            match datos::confirmar(&mut db, empresa, usuario, &trabajo, &campos) {
+                Ok(Some(datos::Confirmacion::Importar(filas, seleccion))) => (filas, seleccion),
+                Ok(Some(datos::Confirmacion::Revalidada)) => {
+                    let _ = confirmada.send(Ok(StatusCode::OK));
+                    return;
+                }
+                Ok(None) => {
+                    let _ = confirmada.send(Ok(StatusCode::CONFLICT));
+                    return;
+                }
+                Err(apertura::Error::Datos(mensaje)) => {
+                    let _ = confirmada.send(Err(mensaje));
+                    return;
+                }
+                Err(apertura::Error::Base) => return,
+            };
+        let _ = confirmada.send(Ok(StatusCode::SEE_OTHER));
+        if let Err(error) = datos::procesar(
+            &mut db,
+            Clase::Productos,
+            empresa,
+            usuario,
+            &trabajo,
+            &filas,
+            seleccion,
+        ) {
+            let mensaje = match error {
+                apertura::Error::Datos(mensaje) => mensaje,
+                apertura::Error::Base => "No se pudo terminar la importación.",
+            };
+            let _ = datos::fallar(&mut db, Clase::Productos, empresa, &trabajo, mensaje);
         }
     });
     match recepcion.await {
-        Ok(StatusCode::SEE_OTHER) => Redirect::to(PRODUCTOS).into_response(),
-        Ok(status) => status.into_response(),
+        Ok(Ok(StatusCode::SEE_OTHER)) => Redirect::to(PRODUCTOS).into_response(),
+        Ok(Ok(StatusCode::OK)) => {
+            Redirect::to(&format!("{PRODUCTOS}/{id}/revisar")).into_response()
+        }
+        Ok(Ok(status)) => status.into_response(),
+        Ok(Err(error)) => {
+            pagina(
+                estado,
+                headers,
+                Clase::Productos,
+                Pantalla::Revision(id, Some(error), formulario),
+            )
+            .await
+        }
         Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }

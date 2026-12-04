@@ -19,6 +19,7 @@ pub const CUENTAS_PRODUCTO: [(&str, &str, &str); 6] = [
 #[derive(Default)]
 pub struct Ficha {
     pub registros: Opciones,
+    pub categorias_inactivas: Vec<u64>,
     pub categorias: Opciones,
     pub plantillas: Opciones,
     pub unidades: Opciones,
@@ -280,6 +281,10 @@ pub fn ficha(
             (empresa,),
         )?;
     }
+    if paso == Paso::Categorias {
+        ficha.categorias_inactivas = db.exec(
+            "SELECT id FROM inv_categorias WHERE id_empresa = ? AND NOT activo", (empresa,))?;
+    }
     if matches!(paso, Paso::Plantillas | Paso::Productos) {
         ficha.categorias = opciones(
             db,
@@ -394,6 +399,12 @@ pub fn guardar(
                 VALUES (?,?,?,?,?,{auditoria})"), (empresa, texto("nombre", 100)?, desde, hasta, usuario))?;
         }
         Paso::Categorias => {
+            if datos.contains_key("activar") {
+                db.exec_drop(&format!("UPDATE inv_categorias SET activo = TRUE, id_usuario_modificacion = ?, updated_at = {marca}
+                    WHERE id_empresa = ? AND id = ? AND NOT activo"), (usuario, empresa, id("activar")?))?;
+                return Ok(());
+            }
+
             let plantilla = if leer("plantilla").is_empty() { None } else {
                 Some(elegir(db, empresa, "inv_plantillas_contables", id("plantilla")?)?.0)
             };
