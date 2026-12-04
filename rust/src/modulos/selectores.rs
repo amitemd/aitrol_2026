@@ -1,0 +1,168 @@
+use axum::{
+    Json, Router,
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use serde_json::json;
+use std::collections::HashMap;
+
+use crate::{
+    nativo::{Estado, host_valido, id_sesion, idioma},
+    persistencia::Conexion,
+    vista_acceso::{IDIOMAS, texto},
+};
+
+use super::{
+    clinica::dominio::{DIAS_SEMANA, ESTADOS, TIPOS},
+    panel,
+};
+
+pub const LIMITE: usize = 20;
+pub const IDENTIFICACION_CLIENTE: &[(&str, &str)] = &[
+    ("cedula", "Cédula"),
+    ("ruc", "RUC"),
+    ("pasaporte", "Pasaporte"),
+];
+
+pub fn rutas() -> Router<Estado> {
+    Router::new().route("/selectores/{catalogo}", get(catalogo))
+}
+
+async fn catalogo(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(catalogo): Path<String>,
+    Query(parametros): Query<HashMap<String, String>>,
+) -> Response {
+    if !host_valido(&estado, &headers) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let idioma = idioma(&estado, &headers);
+    let opciones: Vec<_> = match catalogo.as_str() {
+        "idiomas" => IDIOMAS.as_slice(),
+        "graficos" => panel::GRAFICOS.as_slice(),
+        "identificacion-cliente" => IDENTIFICACION_CLIENTE,
+        "identificacion-clinica" => &[("1", "Cédula"), ("3", "Pasaporte")],
+        "tipos-turno" => TIPOS,
+        "estados-turno" => ESTADOS,
+        "tipos-producto" => &[
+            ("producto", "Producto inventariable"),
+            ("no_inventariable", "Producto no inventariable"),
+            ("servicio", "Servicio sin inventario"),
+        ],
+        "tipos-tesoreria" => &[("caja", "Caja"), ("banco", "Banco")],
+        "dias-semana" => {
+            return filtrar(
+                DIAS_SEMANA
+                    .iter()
+                    .map(|&dia| (dia.to_owned(), dia.to_owned())),
+                &parametros,
+            );
+        }
+        "periodos" => {
+            if id_sesion(&estado, &headers).is_none() {
+                return StatusCode::UNAUTHORIZED.into_response();
+            }
+            let anio = tokio::task::spawn_blocking(move || {
+                let mut db = Conexion::abrir(estado.base)?;
+                panel::infraestructura::fecha(&mut db).map(|(_, anio)| anio)
+            })
+            .await;
+            let Ok(Ok(anio)) = anio else {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            };
+            return filtrar(
+                (anio - 10..=anio)
+                    .rev()
+                    .map(|anio| (anio.to_string(), anio.to_string())),
+                &parametros,
+            );
+        }
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    }
+    .iter()
+    .map(|&(id, etiqueta)| {
+        let etiqueta = if catalogo == "graficos" {
+            texto(idioma, etiqueta)
+        } else {
+            etiqueta.to_owned()
+        };
+        (id.to_owned(), etiqueta)
+    })
+    .collect();
+    filtrar(opciones.into_iter(), &parametros)
+}
+
+fn filtrar(
+    opciones: impl Iterator<Item = (String, String)>,
+    parametros: &HashMap<String, String>,
+) -> Response {
+    let termino = parametros.get("q").map_or("", |valor| valor.trim());
+    let pagina: usize = parametros
+        .get("page")
+        .map_or("1", String::as_str)
+        .parse()
+        .unwrap_or_default();
+    if termino.chars().count() > 120 || !(1..=1000).contains(&pagina) {
+        return respuesta(Vec::<(String, String)>::new());
+    }
+    let termino = sin_tildes(termino);
+    respuesta(
+        opciones
+            .filter(|(id, nombre)| {
+                sin_tildes(id).contains(&termino) || sin_tildes(nombre).contains(&termino)
+            })
+            .skip((pagina - 1) * LIMITE)
+            .take(LIMITE + 1)
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn sin_tildes(texto: &str) -> String {
+    texto
+        .to_lowercase()
+        .chars()
+        .map(|caracter| match caracter {
+            'á' => 'a',
+            'é' => 'e',
+            'í' => 'i',
+            'ó' => 'o',
+            'ú' | 'ü' => 'u',
+            _ => caracter,
+        })
+        .collect()
+}
+
+pub fn consulta(parametros: &HashMap<String, String>) -> Option<(String, u64)> {
+    let termino = parametros.get("q").map_or("", |valor| valor.trim());
+    let pagina: u64 = parametros
+        .get("page")
+        .map_or("1", String::as_str)
+        .parse()
+        .ok()?;
+    if termino.is_empty() || termino.chars().count() > 120 || !(1..=1000).contains(&pagina) {
+        return None;
+    }
+    let patron = termino
+        .to_lowercase()
+        .replace('!', "!!")
+        .replace('%', "!%")
+        .replace('_', "!_");
+    Some((format!("%{patron}%"), (pagina - 1) * LIMITE as u64))
+}
+
+pub fn respuesta(filas: Vec<(impl ToString, String)>) -> Response {
+    let mas = filas.len() > LIMITE;
+    let resultados: Vec<_> = filas
+        .into_iter()
+        .take(LIMITE)
+        .map(|(id, texto)| json!({"id": id.to_string(), "text": texto}))
+        .collect();
+    (
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(json!({"results": resultados, "pagination": {"more": mas}})),
+    )
+        .into_response()
+}

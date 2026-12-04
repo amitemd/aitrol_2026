@@ -10,7 +10,10 @@ use mysql::prelude::Queryable;
 use std::collections::HashMap;
 
 use crate::{
-    modulos::panel::infraestructura::{Cuenta, fecha},
+    modulos::{
+        panel::infraestructura::{Cuenta, fecha},
+        selectores,
+    },
     nativo::{Estado, host_valido, id_sesion, origen_valido},
 };
 
@@ -47,6 +50,7 @@ pub fn rutas() -> Router<Estado> {
         )
     })
     .route("/ambulatorio/buscar", post(buscar))
+    .route("/ambulatorio/selectores/{campo}", get(buscar_opciones))
     .route("/ambulatorio/turnos", post(agendar))
     .route("/ambulatorio/turnos/{id}/reprogramar", post(reprogramar))
     .route("/ambulatorio/turnos/{id}/recepcion", post(recepcion))
@@ -102,6 +106,87 @@ pub fn rutas() -> Router<Estado> {
             },
         ),
     )
+}
+
+async fn buscar_opciones(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(campo): Path<String>,
+    Query(parametros): Query<HashMap<String, String>>,
+) -> Response {
+    if !host_valido(&estado, &headers) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let Some(actor) = id_sesion(&estado, &headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    if !matches!(
+        campo.as_str(),
+        "profesionales" | "consultorio" | "especialidad" | "seguro"
+    ) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    ejecutar_mutacion(
+        estado,
+        actor,
+        "ambulatorio.index",
+        "leer",
+        move |db, empresa, _| {
+            let fallo = |_| StatusCode::SERVICE_UNAVAILABLE;
+            let Some((patron, salto)) = selectores::consulta(&parametros) else {
+                return Ok(selectores::respuesta(Vec::<(String, String)>::new()));
+            };
+            let limite = selectores::LIMITE + 1;
+            if campo == "profesionales" {
+                let filas = buscar_profesionales(db, empresa, &patron, salto).map_err(fallo)?;
+                return Ok(selectores::respuesta(filas));
+            }
+            let filas: Vec<(String, String)> = db
+                .exec(
+                    format!(
+                "SELECT DISTINCT nombre, nombre AS etiqueta FROM amb_catalogos_agenda
+            WHERE id_empresa = ? AND campo = ? AND LOWER(nombre) LIKE ? ESCAPE '!'
+            ORDER BY nombre LIMIT {limite} OFFSET ?"
+                    ),
+                    (empresa, campo, patron, salto),
+                )
+                .map_err(fallo)?;
+            Ok(selectores::respuesta(filas))
+        },
+    )
+    .await
+}
+
+fn buscar_profesionales(
+    db: &mut Conn,
+    empresa: u64,
+    patron: &str,
+    salto: u64,
+) -> mysql::Result<Vec<(u64, String)>> {
+    let mut filas = Vec::new();
+    let mut leidos = 0;
+    let mut autorizados = 0;
+    loop {
+        let candidatos: Vec<(u64,String)> = db.exec(
+            "SELECT id,name FROM users WHERE id_empresa = ? AND activo AND LOWER(name) LIKE ? ESCAPE '!'
+             ORDER BY name,id LIMIT 50 OFFSET ?", (empresa,patron,leidos))?;
+        if candidatos.is_empty() {
+            break;
+        }
+        leidos += candidatos.len() as u64;
+        for (id, nombre) in candidatos {
+            if Cuenta::cargar(db, id)?.as_ref().is_some_and(es_clinico) {
+                if autorizados >= salto {
+                    filas.push((id, nombre));
+                }
+                autorizados += 1;
+                if filas.len() > selectores::LIMITE {
+                    return Ok(filas);
+                }
+            }
+        }
+    }
+    Ok(filas)
 }
 
 async fn guardar_recurso(
@@ -518,22 +603,11 @@ async fn cargar(
             Pantalla::Agenda => {
                 let ruta = modo.consulta_paginacion();
                 let laboratorio = matches!(modo, VistaAgenda::Laboratorio);
-                let mut agenda = repo
+                let agenda = repo
                     .agenda(empresa.id, &hoy, modo, ficha, pagina)
                     .map_err(fallo)?;
                 let escribir = cuenta.permiso("ambulatorio.index", "escribir");
                 let actualizar = cuenta.permiso("ambulatorio.index", "actualizar");
-                if !laboratorio {
-                    let candidatos: Vec<(u64, String)> = repo.0.exec(
-                        "SELECT id, name FROM users WHERE id_empresa = ? AND activo = 1 ORDER BY name, id",
-                        (empresa.id,),
-                    ).map_err(fallo)?;
-                    for (id, nombre) in candidatos {
-                        if Cuenta::cargar(repo.0, id).map_err(fallo)?.as_ref().is_some_and(es_clinico) {
-                            agenda.catalogos.profesionales.push((id, nombre));
-                        }
-                    }
-                }
                 vista::agenda(
                     &cuenta.nombre,
                     hospital,

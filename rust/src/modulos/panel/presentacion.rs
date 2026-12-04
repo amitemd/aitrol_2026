@@ -166,33 +166,16 @@ fn contexto(c: &Cabecera) -> String {
         return String::new();
     };
     let mut sucursales = String::new();
-    let mut periodos = String::new();
-    if c.sucursal.is_none() {
-        sucursales
-            .push_str(r#"<option value="" selected disabled>Selecciona una sucursal</option>"#);
-    }
-    for sucursal in &c.sucursales {
-        let seleccionado = if c.sucursal == Some(sucursal.id) {
-            " selected"
-        } else {
-            ""
-        };
+    if let Some(sucursal) = c
+        .sucursales
+        .iter()
+        .find(|sucursal| Some(sucursal.id) == c.sucursal)
+    {
         write!(
             sucursales,
-            r#"<option value="{}"{seleccionado}>{}</option>"#,
+            r#"<option value="{}" selected>{}</option>"#,
             sucursal.id,
             e(&sucursal.nombre)
-        )
-        .unwrap();
-    }
-    for anio in (c.anio - 10..=c.anio)
-        .rev()
-        .chain((c.periodo < c.anio - 10 || c.periodo > c.anio).then_some(c.periodo))
-    {
-        let seleccionado = if c.periodo == anio { " selected" } else { "" };
-        write!(
-            periodos,
-            r#"<option value="{anio}"{seleccionado}>{anio}</option>"#
         )
         .unwrap();
     }
@@ -208,14 +191,14 @@ fn contexto(c: &Cabecera) -> String {
             <span class="aitrol-contexto-periodo">{periodo}</span>
             <i class="bi bi-chevron-down d-none d-lg-inline" aria-hidden="true"></i>
         </button>
-        <div class="dropdown-menu dropdown-menu-end aitrol-contexto-menu p-3" aria-labelledby="aitrol-contexto-toggle">
+        <div class="dropdown-menu dropdown-menu-end aitrol-contexto-menu p-3" data-select2-contenedor aria-labelledby="aitrol-contexto-toggle">
             <span class="text-body-secondary small">Empresa</span>
             <strong class="d-block text-break mb-3">{empresa}</strong>
             <form method="post" action="/contexto">
                 <label class="form-label" for="aitrol-contexto-sucursal">Sucursal</label>
-                <select class="form-select mb-3" id="aitrol-contexto-sucursal" name="id_sucursal" required>{sucursales}</select>
+                <select class="form-select mb-3" id="aitrol-contexto-sucursal" name="id_sucursal" required data-select2-url="/configuracion/selectores/sucursales" data-select2-placeholder="Buscar sucursal"><option value="">Buscar sucursal</option>{sucursales}</select>
                 <label class="form-label" for="aitrol-contexto-periodo">Año del período</label>
-                <select class="form-select mb-3" id="aitrol-contexto-periodo" name="periodo" required>{periodos}</select>
+                <select class="form-select mb-3" id="aitrol-contexto-periodo" name="periodo" required data-select2-url="/selectores/periodos" data-select2-min="0"><option value="{periodo}" selected>{periodo}</option></select>
                 <button class="btn btn-primary w-100" type="submit">Aplicar contexto</button>
             </form>
         </div>
@@ -303,7 +286,7 @@ pub fn dashboard(c: &Cabecera, d: &Datos, idioma: &str) -> String {
     let preferencias = e(&d.preferencias.to_string());
     let orden = e(&orden().to_string());
     let guardar = if d.personalizable {
-        "/dashboard/preferencias"
+        "/panel/preferencias"
     } else {
         ""
     };
@@ -353,19 +336,11 @@ pub fn dashboard(c: &Cabecera, d: &Datos, idioma: &str) -> String {
                 <header class="dashboard-panel-heading"><h2><i class="bi {icono}" aria-hidden="true"></i> {}</h2>
                 <div class="dashboard-tools">"#, t(titulo)).unwrap();
             if id == "tendencia" {
-                html.push_str(r#"<select class="form-select form-select-sm" data-dashboard-chart-type aria-label="Tipo de gráfico">"#);
-                for (id, nombre) in GRAFICOS {
-                    let seleccionado = if d.preferencias["grafico"].as_str() == Some(id) {
-                        " selected"
-                    } else {
-                        ""
-                    };
-                    write!(
-                        html,
-                        r#"<option value="{id}"{seleccionado}>{}</option>"#,
-                        t(nombre)
-                    )
-                    .unwrap();
+                write!(html, r#"<select class="form-select form-select-sm" data-dashboard-chart-type data-select2-notificar
+                    data-select2-url="/selectores/graficos" data-select2-min="0" data-select2-width="110px"
+                    data-lineas-etiqueta="{}" aria-label="Tipo de gráfico">"#, e(&t("Líneas"))).unwrap();
+                if let Some((id, nombre)) = GRAFICOS.iter().find(|(id, _)| d.preferencias["grafico"].as_str() == Some(*id)) {
+                    write!(html, r#"<option value="{id}" selected>{}</option>"#, e(&t(nombre))).unwrap();
                 }
                 html.push_str("</select>");
             }

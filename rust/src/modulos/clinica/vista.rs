@@ -47,8 +47,14 @@ fn documento(titulo: &str, cuerpo: String) -> Html<String> {
     Html(format!(
         r#"<!doctype html><html lang="es"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>{titulo} · Aitrol</title><link rel="stylesheet" href="/ambulatorio.css">
+        <title>{titulo} · Aitrol</title>
+        <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/select2@4.0.13/dist/css/select2.min.css">
+    <link rel="stylesheet" href="/adminlte/css/adminlte-select2.min.css">
+        <link rel="stylesheet" href="/ambulatorio.css">
         <link rel="stylesheet" href="/hospitalizacion.css">
+        <script src="https://code.jquery.com/jquery-3.7.1.min.js" integrity="sha256-/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=" crossorigin="anonymous" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/select2@4.0.13/dist/js/select2.min.js" defer></script>
+    <script src="/selectores.js" defer></script>
         <script defer src="/ambulatorio-nativo.js"></script></head><body>{cuerpo}</body></html>"#
     ))
 }
@@ -137,29 +143,37 @@ fn tarjeta(ruta: &str, titulo: &str, detalle: &str, clave: &str) -> String {
     )
 }
 
-fn selector<'a>(
+fn selector_fijo<'a>(
+    html: &mut String, campo: &str, titulo: &str, vacio: &str, catalogo: &str,
+    mut opciones: impl Iterator<Item = (&'a str, &'a str)>, seleccionado: Option<&str>,
+) {
+    let actual = opciones.find(|(id, _)| Some(*id) == seleccionado);
+    selector_remoto(html, campo, titulo, vacio, &format!("/selectores/{catalogo}"), actual, false);
+}
+
+fn selector_remoto(
     html: &mut String,
     campo: &str,
     titulo: &str,
     vacio: &str,
-    opciones: impl Iterator<Item = (&'a str, &'a str)>,
-    seleccionado: Option<&str>,
+    url: &str,
+    actual: Option<(&str, &str)>,
+    requerido: bool,
 ) {
+    let requerido = if requerido { " required" } else { "" };
+    let minimo = if url.starts_with("/selectores/") { 0 } else { 1 };
     write!(
         html,
-        r#"<label>{titulo}<select name="{campo}"><option value="">{vacio}</option>"#
+        r#"<label>{titulo}<select name="{campo}"{requerido}
+        data-select2-url="{url}" data-select2-min="{minimo}" data-select2-placeholder="{vacio}">
+        <option value="">{vacio}</option>"#
     )
     .unwrap();
-    for (clave, nombre) in opciones {
-        let seleccion = if seleccionado == Some(clave) {
-            " selected"
-        } else {
-            ""
-        };
+    if let Some((id, nombre)) = actual {
         write!(
             html,
-            r#"<option value="{}"{seleccion}>{}</option>"#,
-            escapar(clave),
+            r#"<option value="{}" selected>{}</option>"#,
+            escapar(id),
             escapar(nombre)
         )
         .unwrap();
@@ -182,62 +196,53 @@ fn filtros_agenda(html: &mut String, datos: &Agenda) {
         escapar(&filtros.hasta)
     )
     .unwrap();
-    selector(
+    selector_fijo(
         html,
         "tipo",
         "Tipo",
         "Todos",
+        "tipos-turno",
         TIPOS.iter().copied(),
         filtros.tipo.as_deref(),
     );
-    selector(
+    selector_fijo(
         html,
         "estado",
         "Estado",
         "Todos",
+        "estados-turno",
         ESTADOS.iter().copied(),
         filtros.estado.as_deref(),
     );
-    let profesionales: Vec<_> = datos
-        .catalogos
-        .profesionales
-        .iter()
-        .map(|(id, nombre)| (id.to_string(), nombre))
-        .collect();
     let profesional = filtros.profesional.map(|id| id.to_string());
-    selector(
+    selector_remoto(
         html,
         "id_profesional",
         "Profesional",
         "Todos",
-        profesionales
-            .iter()
-            .map(|(id, nombre)| (id.as_str(), nombre.as_str())),
-        profesional.as_deref(),
+        "/ambulatorio/selectores/profesionales",
+        profesional
+            .as_deref()
+            .zip(datos.profesional_elegido.as_deref()),
+        false,
     );
-    selector(
+    selector_remoto(
         html,
         "especialidad",
         "Especialidad",
         "Todas",
-        datos
-            .catalogos
-            .especialidades
-            .iter()
-            .map(|nombre| (nombre.as_str(), nombre.as_str())),
-        filtros.especialidad.as_deref(),
+        "/ambulatorio/selectores/especialidad",
+        filtros.especialidad.as_deref().map(|v| (v, v)),
+        false,
     );
-    selector(
+    selector_remoto(
         html,
         "seguro",
         "Seguro o convenio",
         "Todos",
-        datos
-            .catalogos
-            .seguros
-            .iter()
-            .map(|nombre| (nombre.as_str(), nombre.as_str())),
-        filtros.seguro.as_deref(),
+        "/ambulatorio/selectores/seguro",
+        filtros.seguro.as_deref().map(|v| (v, v)),
+        false,
     );
     for (campo, titulo, limite, valor) in [
         (
@@ -335,7 +340,7 @@ pub fn agenda(
     }
     html.push_str(r#"</div></section><div class="amb-stack">"#);
     if escribir && !laboratorio {
-        formulario_turno(&mut html, &datos);
+        formulario_turno(&mut html);
     }
     if !laboratorio {
         filtros_agenda(&mut html, &datos);
@@ -388,7 +393,7 @@ pub fn agenda(
                 if actualizar && !laboratorio && !pasos.is_empty() {
                     html.push_str(r#"<details class="amb-row-actions"><summary>Gestionar<span class="amb-plus" aria-hidden="true"></span></summary>"#);
                     if matches!(turno.estado.as_str(), "agendado" | "confirmado") {
-                        formulario_reprogramar(&mut html, turno, &datos);
+                        formulario_reprogramar(&mut html, turno);
                     }
                     for (estado, accion) in pasos {
                         let confirmar = if *estado == "espera" {
@@ -419,7 +424,7 @@ fn fecha_turno(inicio: &str) -> String {
     )
 }
 
-fn formulario_reprogramar(html: &mut String, turno: &Turno, datos: &Agenda) {
+fn formulario_reprogramar(html: &mut String, turno: &Turno) {
     let id = turno.id;
     let (inicio, fin) = (
         turno.inicio.rsplit('T').next().unwrap_or(""),
@@ -437,37 +442,28 @@ fn formulario_reprogramar(html: &mut String, turno: &Turno, datos: &Agenda) {
         .clamp(5, 480);
     write!(html, r#"<details class="amb-reschedule"><summary><span>{} Reprogramar</span><span class="amb-plus" aria-hidden="true"></span></summary>
         <form method="post" action="/ambulatorio/turnos/{id}/reprogramar" class="amb-form">
-        <input type="hidden" name="revision" value="{}">
-        <label>Profesional<select name="id_profesional" required><option value="">Seleccionar</option>"#,
-        icono("calendar"), turno.revision).unwrap();
-    for (id, nombre) in &datos.catalogos.profesionales {
-        let selected = if *id == turno.id_profesional {
-            " selected"
-        } else {
-            ""
-        };
-        write!(
-            html,
-            r#"<option value="{id}"{selected}>{}</option>"#,
-            escapar(nombre)
-        )
-        .unwrap();
-    }
-    write!(html, r#"</select></label>
-        <label>Fecha y hora<input name="inicio" type="datetime-local" value="{}" required></label>
+        <input type="hidden" name="revision" value="{}">"#, icono("calendar"), turno.revision).unwrap();
+    let profesional = turno.id_profesional.to_string();
+    selector_remoto(
+        html,
+        "id_profesional",
+        "Profesional",
+        "Seleccionar",
+        "/ambulatorio/selectores/profesionales",
+        Some((&profesional, &turno.profesional)),
+        true,
+    );
+    write!(html, r#"        <label>Fecha y hora<input name="inicio" type="datetime-local" value="{}" required></label>
         <label>Duración (min)<input name="duracion" type="number" min="5" max="480" value="{duracion}" required></label>"#,
         escapar(&turno.inicio)).unwrap();
-    selector(
+    selector_remoto(
         html,
         "consultorio",
         "Consultorio o quirófano",
         "Seleccionar",
-        datos
-            .catalogos
-            .consultorios
-            .iter()
-            .map(|nombre| (nombre.as_str(), nombre.as_str())),
-        turno.consultorio.as_deref(),
+        "/ambulatorio/selectores/consultorio",
+        turno.consultorio.as_deref().map(|v| (v, v)),
+        false,
     );
     html.push_str(r#"<button class="amb-btn amb-small" type="submit">Confirmar cambio</button></form></details>"#);
 }
@@ -514,52 +510,41 @@ fn fecha_calendario(hoy: &str, indice: usize) -> String {
     )
 }
 
-fn formulario_turno(html: &mut String, datos: &Agenda) {
+fn formulario_turno(html: &mut String) {
     html.push_str(r#"<details id="nuevo-turno" class="amb-panel amb-new">
         <summary class="amb-panel-head"><h2>Nuevo turno</h2><span class="amb-plus" aria-hidden="true"></span></summary>
         <form method="post" action="/ambulatorio/turnos" class="amb-form">
-        <label>Tipo de identificación<select name="tipo_documento"><option value="1">Cédula</option><option value="3">Pasaporte</option></select></label>
+        <label>Tipo de identificación<select name="tipo_documento" data-select2-url="/selectores/identificacion-clinica" data-select2-min="0"><option value="1" selected>Cédula</option></select></label>
         <label>Identificación<input name="amb_documento" maxlength="30" autocomplete="off" required></label>
         <label>Nombres<input name="amb_nombre" maxlength="255" autocomplete="off"></label>
         <label>Apellidos<input name="amb_apellido" maxlength="100" autocomplete="off"></label>
         <label>Fecha y hora<input name="inicio" type="datetime-local" required></label>
         <label>Duración (min)<input name="duracion" type="number" min="5" max="480" value="30" required></label>
-        <label>Profesional<select name="id_profesional" required><option value="">Seleccionar</option>"#);
-    for (id, nombre) in &datos.catalogos.profesionales {
-        write!(html, r#"<option value="{id}">{}</option>"#, escapar(nombre)).unwrap();
-    }
-    html.push_str("</select></label>");
-    selector(
+        "#);
+    selector_remoto(
+        html,
+        "id_profesional",
+        "Profesional",
+        "Seleccionar",
+        "/ambulatorio/selectores/profesionales",
+        None,
+        true,
+    );
+    selector_fijo(
         html,
         "tipo",
         "Tipo de atención",
         "Seleccionar",
+        "tipos-turno",
         TIPOS.iter().copied(),
         Some("consulta"),
     );
-    for (campo, etiqueta, opciones) in [
-        (
-            "consultorio",
-            "Consultorio o quirófano",
-            &datos.catalogos.consultorios,
-        ),
-        (
-            "especialidad",
-            "Especialidad",
-            &datos.catalogos.especialidades,
-        ),
-        ("seguro", "Seguro o convenio", &datos.catalogos.seguros),
+    for (campo, etiqueta) in [
+        ("consultorio", "Consultorio o quirófano"),
+        ("especialidad", "Especialidad"),
+        ("seguro", "Seguro o convenio"),
     ] {
-        selector(
-            html,
-            campo,
-            etiqueta,
-            "Seleccionar",
-            opciones
-                .iter()
-                .map(|nombre| (nombre.as_str(), nombre.as_str())),
-            None,
-        );
+        selector_remoto(html, campo, etiqueta, "Seleccionar", &format!("/ambulatorio/selectores/{campo}"), None, false);
     }
     html.push_str(r#"<button class="amb-btn amb-primary" type="submit">Agendar turno</button></form></details>"#);
 }
@@ -694,11 +679,12 @@ fn formulario_recurso(html: &mut String, tipo: &str, recurso: Option<&RecursoCli
         .unwrap();
     }
     if tipo == "horarios" {
-        selector(
+        selector_fijo(
             html,
             "nombre",
             "Día",
             "Seleccionar",
+            "dias-semana",
             DIAS_SEMANA.iter().map(|dia| (*dia, *dia)),
             nombre,
         );
@@ -914,7 +900,7 @@ mod pruebas {
             }],
             conteos: vec![("confirmado".into(), 1)],
             pendientes: Some(0),
-            catalogos: Default::default(),
+            profesional_elegido: None,
             dia_semana: 3,
         };
         let html = agenda(

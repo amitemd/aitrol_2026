@@ -1,0 +1,180 @@
+"""Genera el inventario reproducible de rutas desde Laravel y el router Axum."""
+
+import argparse
+from collections import Counter
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import subprocess
+
+
+RAIZ = Path(__file__).resolve().parent.parent
+METODOS = re.compile(r"\b(get|post|put|patch|delete|head|options)\s*\(\s*(?:([\w:]+)\s*(?=[),]))?")
+RUTA = re.compile(r'\.route\(\s*("[^"]*"|[A-Z_]+|ruta\b|&format!\("\{ruta\}/\{\{id\}\}"\)),')
+CADENA = re.compile(r'r(#+)".*?"\1|"(?:\\.|[^"\\])*"', re.DOTALL)
+
+
+def url(uri):
+    return "/" + uri.strip("/")
+
+
+def patron(uri):
+    return re.sub(r"\{[^}?]+(\??)\}", r"{parametro\1}", url(uri))
+
+
+def cerrar_expresion(codigo, inicio):
+    nivel = 1
+    for caracter in re.finditer(r"[()]", codigo[inicio:]):
+        nivel += 1 if caracter[0] == "(" else -1
+        if nivel == 0:
+            return inicio + caracter.start()
+    raise ValueError("Expresión .route sin cierre")
+
+
+def inventariar_rust():
+    inscritos = {}
+    archivos = sorted((RAIZ / "rust/src").rglob("*.rs"))
+    textos = {archivo: archivo.read_text(encoding="utf8") for archivo in archivos}
+    constantes = {
+        nombre: ruta
+        for codigo in textos.values()
+        for nombre, ruta in re.findall(r'const ([A-Z_]+): &str = "(/[^"]*)";', codigo)
+    }
+    for archivo, codigo in textos.items():
+        principal = codigo.split("#[cfg(test)]", 1)[0]
+        sin_cadenas = CADENA.sub(lambda coincidencia: " " * len(coincidencia[0]), principal)
+        rutas_generadas = re.findall(r'\("(/[^"]+)", (?:Registro|Pantalla)::\w+\)', principal)
+        if len(RUTA.findall(principal)) != len(re.findall(r"\.route\(", sin_cadenas)):
+            raise ValueError(f"Hay registros Axum sin reconocer en {archivo.relative_to(RAIZ)}")
+        for entrada in RUTA.finditer(principal):
+            linea = principal.count("\n", 0, entrada.start()) + 1
+            ruta = entrada[1]
+            if ruta.startswith('"'):
+                rutas = [json.loads(ruta)]
+            elif ruta in constantes:
+                rutas = [constantes[ruta]]
+            elif ruta == "ruta":
+                rutas = rutas_generadas
+            else:
+                rutas = [valor + "/{id}" for valor in rutas_generadas]
+            if not rutas:
+                raise ValueError(f"Ruta sin resolver en {archivo}:{linea}")
+            cuerpo = sin_cadenas[entrada.end():cerrar_expresion(sin_cadenas, entrada.end())]
+            for metodo in METODOS.finditer(cuerpo):
+                for valor in rutas:
+                    verbos = [metodo[1].upper()]
+                    if metodo[1] == "get":
+                        verbos.append("HEAD")
+                    for verbo in verbos:
+                        inscritos[verbo, patron(valor)] = (
+                            valor, f"{archivo.relative_to(RAIZ).as_posix()}:{linea}",
+                            metodo[2] or "cierre de la ruta",
+                        )
+    return inscritos
+
+
+def indice_php():
+    fuentes = {}
+    for raiz in ("app", "packages/modules"):
+        for archivo in (RAIZ / raiz).rglob("*.php"):
+            codigo = archivo.read_text(encoding="utf8")
+            clase = re.search(r"\bnamespace ([\w\\]+);[\s\S]*?\bclass (\w+)", codigo)
+            if clase:
+                fuentes[clase[1] + "\\" + clase[2]] = (archivo, codigo)
+    return fuentes
+
+
+def detalle_laravel(ruta, fuentes):
+    accion = ruta["action"]
+    clase, _, metodo = accion.lstrip("\\").partition("@")
+    modulo = clase.split("\\")[1] if clase.startswith("Aitrol\\") else (
+        ruta.get("name") or ruta["uri"].split("/")[0] or "aplicacion"
+    ).split(".")[0]
+    if clase not in fuentes:
+        return modulo, accion, "Por identificar", "Por revisar"
+    archivo, codigo = fuentes[clase]
+    destino = archivo.relative_to(RAIZ).as_posix()
+    if metodo:
+        destino += f"::{metodo}"
+    accion_fuente = re.search(
+        rf"\bfunction {re.escape(metodo or '__invoke')}\s*\([\s\S]*?(?=\n    (?:public|protected|private) |\Z)", codigo
+    )
+    vistas = re.findall(r"\bview\(\s*['\"]([\w.:/-]+)['\"]", accion_fuente[0]) if accion_fuente else []
+    servicios = re.findall(r"use ((?:App|Aitrol)\\[^;]*(?:Services|Application)\\[^;]+);", codigo)
+    return modulo, destino, ", ".join(dict.fromkeys(vistas)) or "—", ", ".join(
+        dict.fromkeys(servicio.split("\\")[-1] for servicio in servicios)
+    ) or "—"
+
+
+def celda(valor):
+    return str(valor).replace("|", "\\|").replace("\n", " ")
+
+
+def matriz(rutas, nativas):
+    fuentes = indice_php()
+    conteo = Counter()
+    filas = []
+    for entrada in rutas:
+        modulo, controlador, vista, servicios = detalle_laravel(entrada, fuentes)
+        metodos = entrada["method"].split("|")
+        coincidencias = {
+            nativas[metodo, patron(entrada["uri"])]
+            for metodo in metodos
+            if (metodo, patron(entrada["uri"])) in nativas
+        }
+        destino = ", ".join(sorted({dato[0] for dato in coincidencias})) or "—"
+        handler = ", ".join(sorted(f"{fuente} ({funcion})" for _, fuente, funcion in coincidencias)) or "—"
+        clinica = any("/clinica/" in fuente for _, fuente, _ in coincidencias)
+        estado = "BLOCKED" if clinica else "PARTIAL" if coincidencias else "NOT_STARTED"
+        conteo[estado] += 1
+        identidad = json.dumps([entrada.get("domain"), entrada["method"], entrada["uri"], entrada.get("name")])
+        codigo = sha256(identidad.encode()).hexdigest()[:12]
+        filas.append((f"HTTP-{codigo}", modulo, url(entrada["uri"]), entrada["method"],
+            controlador, vista, servicios, destino, handler, "Por revisar" if coincidencias else "—",
+            estado, "Pendiente", "Sin prueba por ruta",
+            "El handler clínico requiere MariaDB" if clinica else
+            "Revisar comportamiento y efectos" if coincidencias else "Buscar alias o migrar"))
+    encabezados = ("ID", "Módulo", "Ruta Laravel", "Método", "Controlador", "Vista", "Servicios del controlador",
+        "Ruta Rust", "Handler", "Persistencia", "Estado funcional", "Estado visual", "Pruebas", "Pendientes")
+    lineas = [
+        "# Matriz de paridad HTTP",
+        "",
+        f"Laravel registró {len(rutas)} entradas. Rust registra {len(nativas)} pares método y patrón, incluidos los HEAD automáticos de GET.",
+        f"Hay {conteo['PARTIAL']} candidatos con coincidencia estructural, {conteo['BLOCKED']} coincidencias clínicas bloqueadas en PostgreSQL y {conteo['NOT_STARTED']} entradas sin coincidencia automática.",
+        "Las coincidencias son candidatos para revisión. Los alias, las rutas con parámetros opcionales y el comportamiento real se contrastan en ROUTE_PARITY.md.",
+        "Las vistas son referencias directas detectadas y los servicios son importaciones del controlador. Las vistas indirectas, las delegaciones de negocio y la persistencia se verifican por flujo.",
+        "",
+    ]
+    for fila in [encabezados, ("---",) * len(encabezados), *filas]:
+        lineas.append("| " + " | ".join(map(celda, fila)) + " |")
+    return "\n".join(lineas) + "\n", conteo
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--php", default="php", help="PHP con el que arranca Laravel")
+    parser.add_argument("--rutas", type=Path, help="JSON de artisan route:list ya obtenido")
+    parser.add_argument("--salida", type=Path, default=RAIZ / "MIGRATION_PARITY_MATRIX.md")
+    parser.add_argument("--check", action="store_true", help="Compara el inventario actual con el documento guardado")
+    args = parser.parse_args()
+    if args.rutas:
+        rutas = json.loads(args.rutas.read_text(encoding="utf-8-sig"))
+    else:
+        proceso = subprocess.run(
+            [args.php, "artisan", "route:list", "--json", "--no-interaction"],
+            cwd=RAIZ, check=True, capture_output=True,
+        )
+        rutas = json.loads(proceso.stdout)
+    nativas = inventariar_rust()
+    salida, conteo = matriz(rutas, nativas)
+    print(json.dumps({"laravel": len(rutas), "rust": len(nativas), **conteo}))
+    if args.check:
+        if not args.salida.is_file() or args.salida.read_text(encoding="utf8") != salida:
+            raise SystemExit("Cambió el inventario HTTP. Revisa la diferencia y regenera la matriz.")
+    else:
+        args.salida.write_text(salida, encoding="utf8", newline="\n")
+
+
+if __name__ == "__main__":
+    main()

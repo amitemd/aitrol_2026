@@ -286,13 +286,15 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
         verificaciones: Arc::new(Semaphore::new(4)),
     };
     Ok(Router::new()
-        .route("/", get(pagina))
+        .route("/", get(pagina).post(ingresar))
         .route("/cuenta/foto", get(panel::imagenes::perfil))
         .route(
             "/inventarios/productos/{producto}/imagen/{imagen}",
             get(panel::imagenes::producto),
         )
         .route("/contexto", post(panel::http::contexto))
+        .merge(crate::modulos::selectores::rutas())
+        .route("/panel/preferencias", put(panel::http::preferencias))
         .route("/dashboard/preferencias", put(panel::http::preferencias))
         .route("/menu/preferencias", put(panel::http::ordenar_menu))
         .merge(crate::modulos::clientes::http::rutas())
@@ -842,6 +844,47 @@ async fn recuperacion(State(estado): State<Estado>, headers: HeaderMap) -> Respo
 mod pruebas {
     use super::*;
 
+    fn estado_prueba() -> Estado {
+        Estado {
+            base: Base::Maria(mysql::Opts::default()),
+            cartera: [false; 2],
+            archivos_privados: Default::default(),
+            host: "127.0.0.1:8083".into(),
+            origen: "http://127.0.0.1:8083".into(),
+            cookie: "aitrol_rust_8083".into(),
+            hash_anonimo: "".into(),
+            memoria: Arc::new(Mutex::new(Memoria::default())),
+            verificaciones: Arc::new(Semaphore::new(1)),
+        }
+    }
+
+    #[tokio::test]
+    async fn selectores_fijos_buscan_por_texto_y_protegen_el_periodo() {
+        use std::io::{Read, Write};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let direccion = listener.local_addr().unwrap();
+        let app = crate::modulos::selectores::rutas().with_state(estado_prueba());
+        let servidor = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let respuestas = tokio::task::spawn_blocking(move || {
+            ["identificacion-cliente?q=cedula", "periodos", "catalogo-inexistente"].map(|ruta| {
+                let mut cliente = std::net::TcpStream::connect(direccion).unwrap();
+                cliente.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+                write!(cliente, "GET /selectores/{ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nConnection: close\r\n\r\n").unwrap();
+                let mut respuesta = String::new();
+                cliente.read_to_string(&mut respuesta).unwrap();
+                respuesta
+            })
+        }).await.unwrap();
+        servidor.abort();
+        let (cabecera, datos) = respuestas[0].split_once("\r\n\r\n").unwrap();
+        assert!(cabecera.starts_with("HTTP/1.1 200"));
+        assert_eq!(serde_json::from_str::<serde_json::Value>(datos).unwrap(),
+            serde_json::json!({"results":[{"id":"cedula","text":"Cédula"}],"pagination":{"more":false}}));
+        assert!(respuestas[1].starts_with("HTTP/1.1 401"));
+        assert!(respuestas[2].starts_with("HTTP/1.1 404"));
+    }
+
     #[test]
     fn el_origen_publico_es_independiente_del_puerto_interno() {
         for (config, host, origen) in [
@@ -876,17 +919,7 @@ mod pruebas {
 
     #[test]
     fn el_inicio_solo_acepta_el_origen_y_puerto_del_erp() {
-        let estado = Estado {
-            base: Base::Maria(mysql::Opts::default()),
-            cartera: [false; 2],
-            archivos_privados: Default::default(),
-            host: "127.0.0.1:8083".into(),
-            origen: "http://127.0.0.1:8083".into(),
-            cookie: "aitrol_rust_8083".into(),
-            hash_anonimo: "".into(),
-            memoria: Arc::new(Mutex::new(Memoria::default())),
-            verificaciones: Arc::new(Semaphore::new(1)),
-        };
+        let estado = estado_prueba();
         let mut headers = HeaderMap::new();
         headers.insert(header::HOST, HeaderValue::from_static("127.0.0.1:8083"));
         for origen in ["null", "http://127.0.0.1:8082", "https://otro.example"] {

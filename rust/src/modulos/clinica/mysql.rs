@@ -1,7 +1,7 @@
 use mysql::{Conn, Params, Value, prelude::Queryable};
 
 use super::dominio::{
-    Agenda, Cama, CatalogosAgenda, Estancia, FiltrosAgenda, Horario, IdentidadClinica, PanelFicha, RechazoTurno, RecursoClinico, RegistroClinico,
+    Agenda, Cama, Estancia, FiltrosAgenda, Horario, IdentidadClinica, PanelFicha, RechazoTurno, RecursoClinico, RegistroClinico,
     Repositorio, Reserva, Turno, Unidad, VistaAgenda, pasos_recepcion,
 };
 
@@ -616,27 +616,20 @@ impl Repositorio for MariaDb<'_> {
         } else {
             None
         };
-        let mut catalogos = CatalogosAgenda::default();
-        if !laboratorio {
-            let opciones: Vec<(String, String)> = self.0.exec(
-                "SELECT campo, nombre FROM amb_catalogos_agenda WHERE id_empresa = ?
-                 AND campo IN ('especialidad', 'seguro', 'consultorio') ORDER BY nombre, id",
-                (empresa,),
-            )?;
-            for (campo, nombre) in opciones {
-                match campo.as_str() {
-                    "especialidad" => catalogos.especialidades.push(nombre),
-                    "seguro" => catalogos.seguros.push(nombre),
-                    _ => catalogos.consultorios.push(nombre),
-                }
-            }
-        }
+        let profesional_elegido = if let Some(id) = filtros.profesional {
+            self.0.exec_first(
+                "SELECT name FROM users WHERE id_empresa = ? AND id = ?",
+                (empresa, id),
+            )?
+        } else {
+            None
+        };
         Ok(Agenda {
             filtros,
             turnos,
             conteos,
             pendientes,
-            catalogos,
+            profesional_elegido,
             dia_semana: self
                 .0
                 .exec_first::<u8, _, _>("SELECT WEEKDAY(?)", (hoy,))?

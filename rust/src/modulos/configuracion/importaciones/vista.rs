@@ -235,7 +235,7 @@ pub fn revision(
     preparacion: &Value,
     config: &Revision,
     error: Option<&str>,
-    formulario: &HashMap<String, String>,
+    elegidas: &HashMap<String, (u64, String)>,
 ) -> String {
     let mut html = cabecera(
         "Revisar importación de productos",
@@ -302,10 +302,10 @@ pub fn revision(
                 html.push_str(r#"<p class="mb-0 small">Activa esta categoría desde <a href="/configuracion/importaciones/categorias" target="_blank" rel="noopener">Categorías</a>.</p>"#);
             } else {
                 let campo = format!("plantillas[{id}]");
-                write!(html, r#"<select class="form-select" id="plantilla-{id}" name="{campo}"><option value="">Seleccionar plantilla activa</option>"#).unwrap();
-                for (id, nombre) in &config.plantillas {
-                    opcion(&mut html, *id, nombre, seleccionado(formulario, &campo));
-                }
+                write!(html, r#"<select class="form-select" id="plantilla-{id}" name="{campo}"
+                    data-select2-url="/configuracion/selectores/plantillas" data-select2-placeholder="Seleccionar plantilla activa">
+                    <option value="">Seleccionar plantilla activa</option>"#).unwrap();
+                elegida(&mut html, elegidas.get(&campo));
                 html.push_str("</select>");
                 if categoria.requiere_inventario {
                     html.push_str(r#"<small class="text-body-secondary">La plantilla debe incluir una cuenta auxiliar de inventario.</small>"#);
@@ -319,31 +319,16 @@ pub fn revision(
         html.push_str(r#"<section class="card mb-3"><div class="card-header"><h2 class="h5 mb-0">Ingreso inicial de inventario</h2></div>
         <div class="card-body row g-3"><div class="col-12 col-md-6">
         <label class="form-label fw-semibold" for="bodega-apertura">Bodega</label>
-        <select class="form-select" id="bodega-apertura" name="id_bodega_apertura" required><option value="">Seleccionar bodega activa</option>"#);
-        let inicial = config
-            .bodegas
-            .iter()
-            .find(|(_, _, principal)| *principal)
-            .map(|(id, _, _)| *id);
-        let bodega = if formulario.contains_key("id_bodega_apertura") {
-            seleccionado(formulario, "id_bodega_apertura")
-        } else {
-            inicial
-        };
-        for (id, nombre, _) in &config.bodegas {
-            opcion(&mut html, *id, nombre, bodega);
-        }
+        <select class="form-select" id="bodega-apertura" name="id_bodega_apertura" required
+            data-select2-url="/configuracion/selectores/bodegas" data-select2-placeholder="Seleccionar bodega activa">
+            <option value="">Seleccionar bodega activa</option>"#);
+        elegida(&mut html, elegidas.get("id_bodega_apertura"));
         html.push_str(r#"</select></div><div class="col-12 col-md-6">
         <label class="form-label fw-semibold" for="cuenta-apertura">Cuenta de contrapartida de apertura</label>
-        <select class="form-select" id="cuenta-apertura" name="id_cuenta_apertura" required><option value="">Seleccionar cuenta de patrimonio</option>"#);
-        for (id, nombre) in &config.cuentas {
-            opcion(
-                &mut html,
-                *id,
-                nombre,
-                seleccionado(formulario, "id_cuenta_apertura"),
-            );
-        }
+        <select class="form-select" id="cuenta-apertura" name="id_cuenta_apertura" required
+            data-select2-url="/configuracion/selectores/cuentas?clase=patrimonio" data-select2-placeholder="Seleccionar cuenta de patrimonio">
+            <option value="">Seleccionar cuenta de patrimonio</option>"#);
+        elegida(&mut html, elegidas.get("id_cuenta_apertura"));
         html.push_str(r#"</select></div><p class="col-12 small text-body-secondary mb-0">Cada ingreso debitará inventario y acreditará la cuenta de apertura seleccionada. Requiere <a href="/configuracion/importaciones/integracion">contabilización activa</a> y un <a href="/configuracion/importaciones/periodos">período abierto</a>.</p>
         </div></section>"#);
     }
@@ -363,20 +348,13 @@ pub fn revision(
     html
 }
 
-fn seleccionado(formulario: &HashMap<String, String>, campo: &str) -> Option<u64> {
-    formulario.get(campo)?.parse().ok()
-}
-
-fn opcion(html: &mut String, id: u64, nombre: &str, seleccionado: Option<u64>) {
-    let atributo = if seleccionado == Some(id) {
-        " selected"
-    } else {
-        ""
-    };
-    write!(
-        html,
-        r#"<option value="{id}"{atributo}>{}</option>"#,
-        escapar(nombre)
-    )
-    .unwrap();
+fn elegida(html: &mut String, fila: Option<&(u64, String)>) {
+    if let Some((id, nombre)) = fila {
+        write!(
+            html,
+            r#"<option value="{id}" selected>{}</option>"#,
+            escapar(nombre)
+        )
+        .unwrap();
+    }
 }

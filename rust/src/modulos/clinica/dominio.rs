@@ -198,14 +198,6 @@ pub struct FiltrosAgenda {
     pub apellidos: Option<String>,
 }
 
-#[derive(Default)]
-pub struct CatalogosAgenda {
-    pub profesionales: Vec<(u64, String)>,
-    pub especialidades: Vec<String>,
-    pub seguros: Vec<String>,
-    pub consultorios: Vec<String>,
-}
-
 pub struct Cama {
     pub unidad: String,
     pub habitacion: String,
@@ -258,7 +250,7 @@ pub struct Agenda {
     pub turnos: Vec<Turno>,
     pub conteos: Vec<(String, u64)>,
     pub pendientes: Option<u64>,
-    pub catalogos: CatalogosAgenda,
+    pub profesional_elegido: Option<String>,
     pub dia_semana: usize,
 }
 

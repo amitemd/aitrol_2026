@@ -138,7 +138,14 @@
     function restaurar(preferencias) {
         actual = structuredClone(preferencias);
         mostrarOrden();
-        if (selector) selector.value = actual.grafico;
+        if (selector) {
+            const remoto = selector.hasAttribute('data-select2-notificar');
+            if (remoto && actual.grafico === 'line' && ![...selector.options].some(opcion => opcion.value === 'line')) {
+                selector.add(new Option(selector.dataset.lineasEtiqueta || 'Líneas', 'line'));
+            }
+            selector.value = actual.grafico;
+            if (remoto) window.jQuery?.(selector).trigger('change.select2');
+        }
         dibujar();
     }
 

@@ -272,9 +272,6 @@ pub struct Categoria {
 
 pub struct Revision {
     pub categorias: Vec<Categoria>,
-    pub plantillas: Vec<(u64, String)>,
-    pub bodegas: Vec<(u64, String, bool)>,
-    pub cuentas: Vec<(u64, String)>,
 }
 
 pub fn revision(db: &mut Conexion, empresa: u64, datos: &Value) -> mysql::Result<Revision> {
@@ -309,16 +306,71 @@ pub fn revision(db: &mut Conexion, empresa: u64, datos: &Value) -> mysql::Result
         }
     }
     categorias.sort_by(|a, b| a.nombre.cmp(&b.nombre));
-    let plantillas = db.exec("SELECT id,nombre FROM inv_plantillas_contables WHERE id_empresa = ? AND activo ORDER BY nombre", (empresa,))?;
-    let bodegas = db.exec("SELECT b.id,CONCAT(s.nombre,' · ',b.nombre),COALESCE(b.es_principal,FALSE) FROM inv_bodegas b
-        JOIN erp_sucursales s ON s.id = b.id_sucursal AND s.id_empresa = b.id_empresa WHERE b.id_empresa = ? AND b.activo ORDER BY s.nombre,b.nombre", (empresa,))?;
-    let cuentas = db.exec("SELECT id,CONCAT(codigo,' · ',nombre) FROM co_cuentas WHERE id_empresa = ? AND activo AND auxiliar AND NOT efectivo AND clase = 'patrimonio' ORDER BY codigo", (empresa,))?;
-    Ok(Revision {
-        categorias,
-        plantillas,
-        bodegas,
-        cuentas,
-    })
+    Ok(Revision { categorias })
+}
+
+pub fn selecciones(
+    db: &mut Conexion,
+    empresa: u64,
+    revision: &Revision,
+    datos: &Value,
+    formulario: &HashMap<String, String>,
+) -> mysql::Result<HashMap<String, (u64, String)>> {
+    let mut elegidas = HashMap::new();
+    let id = |campo: &str| {
+        formulario
+            .get(campo)
+            .and_then(|valor| valor.parse::<u64>().ok())
+    };
+    for categoria in revision
+        .categorias
+        .iter()
+        .filter(|categoria| categoria.activa && !categoria.lista)
+    {
+        let campo = format!("plantillas[{}]", categoria.id);
+        if let Some(id) = id(&campo) {
+            if let Some(fila) = db.exec_first(
+                "SELECT id,nombre FROM inv_plantillas_contables
+                WHERE id_empresa = ? AND id = ? AND activo",
+                (empresa, id),
+            )? {
+                elegidas.insert(campo, fila);
+            }
+        }
+    }
+    if datos["filas_existencias"].as_u64().unwrap_or_default() > 0 && datos["rust_revision"] == true
+    {
+        let campo = "id_bodega_apertura";
+        let filtro = if formulario.contains_key(campo) {
+            "b.id = ?"
+        } else {
+            "b.es_principal"
+        };
+        let mut parametros = vec![mysql::Value::from(empresa)];
+        if formulario.contains_key(campo) {
+            parametros.push(id(campo).into());
+        }
+        let fila = db.exec_first(
+            format!(
+                "SELECT b.id,CONCAT(s.nombre,' · ',b.nombre) FROM inv_bodegas b
+            JOIN erp_sucursales s ON s.id = b.id_sucursal AND s.id_empresa = b.id_empresa
+            WHERE b.id_empresa = ? AND b.activo AND {filtro} ORDER BY b.id LIMIT 1"
+            ),
+            mysql::Params::Positional(parametros),
+        )?;
+        if let Some(fila) = fila {
+            elegidas.insert(campo.into(), fila);
+        }
+        let campo = "id_cuenta_apertura";
+        if let Some(id) = id(campo) {
+            if let Some(fila) = db.exec_first("SELECT id,CONCAT(codigo,' · ',nombre) FROM co_cuentas
+                WHERE id_empresa = ? AND id = ? AND activo AND auxiliar AND NOT efectivo AND clase = 'patrimonio'",
+                (empresa,id))? {
+                elegidas.insert(campo.into(),fila);
+            }
+        }
+    }
+    Ok(elegidas)
 }
 
 pub fn fallar(
@@ -1125,6 +1177,44 @@ mod pruebas {
             db.exec_drop(sql, ()).unwrap();
         }
         let id = super::super::identificador().unwrap();
+        let buscar = super::super::super::persistencia::buscar_opciones;
+        let clase = [("clase".into(), "patrimonio".into())].into();
+        assert_eq!(
+            buscar(&mut db, 1001, None, "cuentas", &clase, "%3%", 0).unwrap(),
+            Some(vec![(41, "3 · Apertura".into())])
+        );
+        assert_eq!(
+            buscar(&mut db, 1001, None, "cuentas", &clase, "%inventario%", 0).unwrap(),
+            Some(vec![])
+        );
+        assert_eq!(
+            buscar(
+                &mut db,
+                1001,
+                None,
+                "bodegas",
+                &HashMap::new(),
+                "%matriz%",
+                0
+            )
+            .unwrap()
+            .unwrap()
+            .len(),
+            2
+        );
+        assert_eq!(
+            buscar(
+                &mut db,
+                1001,
+                None,
+                "plantillas",
+                &HashMap::new(),
+                "%prueba%",
+                20
+            )
+            .unwrap(),
+            Some(vec![])
+        );
         let stock = super::super::archivo::leer(
             "Código;Nombre;Unidad;Categoría;Cantidad inicial;Costo unitario inicial
 A2;Producto con stock;CÁPSULA;Instrumental;8;2,75"
@@ -1159,15 +1249,10 @@ A2;Producto con stock;CÁPSULA;Instrumental;8;2,75"
         ));
         let (nombre, datos) = preparada(&mut db, 1001, &id).unwrap().unwrap();
         let configuracion = revision(&mut db, 1001, &datos).unwrap();
-        assert_eq!(configuracion.bodegas.len(), 2);
-        let html = super::super::vista::revision(
-            &id,
-            &nombre,
-            &datos,
-            &configuracion,
-            None,
-            &HashMap::new(),
-        );
+        let elegidas = selecciones(&mut db, 1001, &configuracion, &datos, &HashMap::new()).unwrap();
+        assert_eq!(elegidas.len(), 1);
+        let html =
+            super::super::vista::revision(&id, &nombre, &datos, &configuracion, None, &elegidas);
         assert!(html.contains("Plantillas contables por categoría"));
         assert!(html.contains(r#"value="30" selected"#));
         assert!(html.contains("Confirmar e importar"));

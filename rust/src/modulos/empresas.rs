@@ -515,8 +515,7 @@ mod pruebas {
         let estado = consultar(&mut db);
         assert_eq!(estado.completos(), 8);
         assert!(vista::inicio(Some(&estado), true, None).contains("Entrar al sistema"));
-        let ficha =
-            persistencia::ficha(&mut db, empresa, Some(sucursal), Paso::Integracion).unwrap();
+        let ficha = persistencia::ficha(&mut db, empresa, Paso::Integracion).unwrap();
         let mut mapeo: HashMap<String, String> = ficha
             .integracion
             .reglas
@@ -536,7 +535,7 @@ mod pruebas {
             )
         })
         .unwrap();
-        let caja = persistencia::ficha(&mut db, empresa, Some(sucursal), Paso::Tesoreria).unwrap();
+        let caja = persistencia::ficha(&mut db, empresa, Paso::Tesoreria).unwrap();
         let (id_caja, id_cuenta) = caja.integracion.tesoreria.iter().next().unwrap();
         guardar(
             &mut db,

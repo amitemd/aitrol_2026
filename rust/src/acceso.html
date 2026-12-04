@@ -6,6 +6,8 @@
     <title>{titulo} · Aitrol</title>
     <link rel="icon" href="/favicon.ico" sizes="any">
     <link rel="stylesheet" href="/adminlte/css/adminlte.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/select2@4.0.13/dist/css/select2.min.css">
+    <link rel="stylesheet" href="/adminlte/css/adminlte-select2.min.css">
     <link rel="stylesheet" href="/aitrol-brand.css">
     <link rel="stylesheet" href="/auth.css">
 </head>
@@ -39,7 +41,7 @@
         <section class="access-main" aria-labelledby="access-title">
             <div class="login-box">
                 <form class="d-flex justify-content-end gap-2 mb-3" method="POST" action="/idioma">
-                    <select class="form-select form-select-sm w-auto" name="idioma" aria-label="{etiqueta_idioma}">{idiomas}</select>
+                    <select class="form-select form-select-sm w-auto" name="idioma" data-select2-url="/selectores/idiomas" data-select2-min="0" data-select2-width="110px" aria-label="{etiqueta_idioma}">{idiomas}</select>
                     <button type="submit" class="btn btn-sm btn-outline-secondary">{aplicar}</button>
                 </form>
                 {contenido}
@@ -47,6 +49,9 @@
         </section>
     </main>
     <script src="/auth-showcase.js" defer></script>
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js" integrity="sha256-/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=" crossorigin="anonymous" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/select2@4.0.13/dist/js/select2.min.js" defer></script>
+    <script src="/selectores.js" defer></script>
     <script src="/aitrol-brand.js" defer></script>
     {script}
 </body>

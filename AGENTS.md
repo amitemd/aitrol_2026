@@ -134,3 +134,10 @@ This project has domain-specific skills available in `**/skills/**`. You MUST ac
 - Run `vendor/bin/phpunit` to call the test runner directly. It accepts the same file path and `--filter=testName` arguments.
 
 </laravel-boost-guidelines>
+
+## Migración nativa de Aitrol
+
+- Trata Laravel 13 como referencia de comportamiento, interfaz y resultados. Conserva su código cuando migres un flujo a `rust/`.
+- Actualiza `MIGRATION_PARITY_MATRIX.md` y `MIGRATION_STATUS.md` con la evidencia del cambio. Una coincidencia de métodos y rutas inicia la revisión de paridad.
+- Verifica las escrituras relacionadas, permisos, aislamiento por empresa y resultados finales en una base de prueba descartable.
+- Ejecuta las pruebas sin migrar bases del usuario, publicar cambios a Git ni contactar servicios externos de producción.

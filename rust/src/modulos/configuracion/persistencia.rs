@@ -20,11 +20,7 @@ pub const CUENTAS_PRODUCTO: [(&str, &str, &str); 6] = [
 pub struct Ficha {
     pub registros: Opciones,
     pub categorias_inactivas: Vec<u64>,
-    pub categorias: Opciones,
-    pub plantillas: Opciones,
-    pub unidades: Opciones,
-    pub tesoreria: Opciones,
-    pub cuentas: Vec<Cuenta>,
+    pub cuentas_elegidas: Opciones,
     pub reglas: Vec<(String, Option<String>)>,
     pub integracion: Integracion,
 }
@@ -82,8 +78,51 @@ fn cuentas(db: &mut impl Consulta, empresa: u64) -> mysql::Result<Vec<Cuenta>> {
     db.exec("SELECT id, CONCAT(codigo, ' · ', nombre), clase, efectivo FROM co_cuentas WHERE id_empresa = ? AND activo AND auxiliar ORDER BY codigo", (empresa,))
 }
 
-fn opciones(db: &mut impl Consulta, consulta: &str, empresa: u64) -> mysql::Result<Opciones> {
-    db.exec(consulta, (empresa,))
+pub fn buscar_opciones(
+    db: &mut impl Consulta,
+    empresa: u64,
+    sucursal: Option<u64>,
+    catalogo: &str,
+    parametros: &HashMap<String, String>,
+    patron: &str,
+    salto: u64,
+) -> mysql::Result<Option<Opciones>> {
+    let (origen, nombre, codigo, filtro) = match catalogo {
+        "categorias" => ("inv_categorias c", "c.nombre", "c.codigo", "AND c.activo"),
+        "plantillas" => ("inv_plantillas_contables c", "c.nombre", "c.codigo", "AND c.activo"),
+        "unidades" => ("inv_unidades c", "c.nombre", "c.codigo", "AND c.activo"),
+        "sucursales" => ("erp_sucursales c", "c.nombre", "c.codigo", ""),
+        "bodegas" => ("inv_bodegas c JOIN erp_sucursales s ON s.id = c.id_sucursal AND s.id_empresa = c.id_empresa",
+            "CONCAT(s.nombre, ' · ', c.nombre)", "c.codigo", "AND c.activo"),
+        "tesoreria" => ("cb_cuentas c", "c.nombre", "c.codigo",
+            "AND c.activo AND c.moneda = 'USD' AND c.id_sucursal = COALESCE(
+                (SELECT id FROM erp_sucursales WHERE id = ? AND id_empresa = c.id_empresa),
+                (SELECT MIN(id) FROM erp_sucursales WHERE id_empresa = c.id_empresa HAVING COUNT(*) = 1))"),
+        "cuentas" => ("co_cuentas c", "CONCAT(c.codigo, ' · ', c.nombre)", "c.codigo",
+            "AND c.activo AND c.auxiliar AND c.efectivo = ? AND (? = '' OR c.clase = ?)"),
+        _ => return Ok(None),
+    };
+    let mut valores = vec![empresa.into()];
+    if catalogo == "cuentas" {
+        let clase = parametros.get("clase").map_or("", String::as_str);
+        let efectivo = parametros.get("efectivo").is_some_and(|valor| valor == "1");
+        let efectivo = db.sql(
+            if efectivo { "1" } else { "0" },
+            if efectivo { "true" } else { "false" },
+        );
+        valores.extend([efectivo.into(), clase.into(), clase.into()]);
+    }
+    if catalogo == "tesoreria" {
+        valores.push(sucursal.into());
+    }
+    valores.extend([patron.into(), patron.into(), salto.into()]);
+    let limite = super::super::selectores::LIMITE + 1;
+    let sql = format!(
+        "SELECT c.id, {nombre} FROM {origen} WHERE c.id_empresa = ? {filtro}
+        AND (LOWER({nombre}) LIKE ? ESCAPE '!' OR LOWER({codigo}) LIKE ? ESCAPE '!')
+        ORDER BY {nombre}, c.id LIMIT {limite} OFFSET ?"
+    );
+    db.exec(sql, mysql::Params::Positional(valores)).map(Some)
 }
 
 pub fn consultar(
@@ -254,12 +293,7 @@ pub fn consultar(
     })
 }
 
-pub fn ficha(
-    db: &mut impl Consulta,
-    empresa: u64,
-    sucursal: Option<u64>,
-    paso: Paso,
-) -> mysql::Result<Ficha> {
+pub fn ficha(db: &mut impl Consulta, empresa: u64, paso: Paso) -> mysql::Result<Ficha> {
     let mut ficha = Ficha::default();
     let tabla = match paso {
         Paso::Sucursales => "erp_sucursales",
@@ -283,36 +317,31 @@ pub fn ficha(
     }
     if paso == Paso::Categorias {
         ficha.categorias_inactivas = db.exec(
-            "SELECT id FROM inv_categorias WHERE id_empresa = ? AND NOT activo", (empresa,))?;
-    }
-    if matches!(paso, Paso::Plantillas | Paso::Productos) {
-        ficha.categorias = opciones(
-            db,
-            "SELECT id, nombre FROM inv_categorias WHERE id_empresa = ? AND activo ORDER BY nombre",
-            empresa,
+            "SELECT id FROM inv_categorias WHERE id_empresa = ? AND NOT activo",
+            (empresa,),
         )?;
-    }
-    if matches!(paso, Paso::Categorias | Paso::Plantillas) {
-        ficha.plantillas = opciones(
-            db,
-            "SELECT id, nombre FROM inv_plantillas_contables WHERE id_empresa = ? AND activo ORDER BY nombre",
-            empresa,
-        )?;
-    }
-    if paso == Paso::Productos {
-        ficha.unidades = opciones(
-            db,
-            "SELECT id, nombre FROM inv_unidades WHERE id_empresa = ? AND activo ORDER BY nombre",
-            empresa,
-        )?;
-    }
-    if matches!(paso, Paso::Plantillas | Paso::Integracion | Paso::Tesoreria) {
-        ficha.cuentas = cuentas(db, empresa)?;
     }
     if matches!(paso, Paso::Integracion | Paso::Tesoreria) {
         ficha.integracion = integracion(db, empresa)?;
+    }
+    if paso == Paso::Integracion {
         ficha.reglas = reglas()?;
-        ficha.tesoreria = db.exec("SELECT id, nombre FROM cb_cuentas WHERE id_empresa = ? AND id_sucursal = ? AND activo AND moneda = 'USD' ORDER BY nombre", (empresa, sucursal))?;
+        let ids: std::collections::BTreeSet<_> = ficha
+            .integracion
+            .reglas
+            .values()
+            .filter_map(|valor| cuenta_id(Some(valor)))
+            .collect();
+        if !ids.is_empty() {
+            let marcas = vec!["?"; ids.len()].join(",");
+            let parametros = std::iter::once(empresa)
+                .chain(ids)
+                .map(mysql::Value::from)
+                .collect();
+            ficha.cuentas_elegidas = db.exec(format!("SELECT id,CONCAT(codigo,' · ',nombre)
+                FROM co_cuentas WHERE id_empresa = ? AND activo AND auxiliar AND NOT efectivo AND id IN ({marcas})"),
+                mysql::Params::Positional(parametros))?;
+        }
     }
     Ok(ficha)
 }

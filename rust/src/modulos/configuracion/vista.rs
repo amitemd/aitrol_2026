@@ -4,7 +4,7 @@ use crate::{modulos::panel::Cabecera, vista_acceso::escapar};
 
 use super::{
     EstadoInicial, PASOS, Paso, RUTA,
-    persistencia::{CUENTAS_PRODUCTO, Ficha, Opciones},
+    persistencia::{CUENTAS_PRODUCTO, Ficha},
 };
 
 fn encabezado(titulo: &str, icono: &str) -> String {
@@ -160,18 +160,17 @@ pub fn editar(paso: Paso, ficha: &Ficha, cabecera: &Cabecera, error: Option<&str
         aviso(&mut html, error);
     }
     if paso == Paso::Sucursales && !cabecera.sucursales.is_empty() {
-        let sucursales = cabecera
-            .sucursales
-            .iter()
-            .map(|s| (s.id, s.nombre.clone()))
-            .collect();
+        let sucursal = cabecera
+            .sucursal
+            .zip(cabecera.sucursal_nombre())
+            .map(|(id, nombre)| (id, nombre.to_owned()));
         html.push_str(r#"<section class="card mb-3"><div class="card-body"><form method="post" action="/contexto" class="row g-3 align-items-end">"#);
         seleccionar(
             &mut html,
             "id_sucursal",
             "Sucursal activa",
-            &sucursales,
-            cabecera.sucursal,
+            "sucursales",
+            sucursal.as_ref(),
             "Selecciona una sucursal",
         );
         write!(html, r#"<input type="hidden" name="periodo" value="{}"><div class="col-12"><button class="btn btn-outline-primary">Seleccionar sucursal</button></div></form></div></section>"#, cabecera.periodo).unwrap();
@@ -223,7 +222,7 @@ pub fn editar(paso: Paso, ficha: &Ficha, cabecera: &Cabecera, error: Option<&str
                 &mut html,
                 "plantilla",
                 "Plantilla contable",
-                &ficha.plantillas,
+                "plantillas",
                 None,
                 "Sin plantilla",
             );
@@ -233,7 +232,7 @@ pub fn editar(paso: Paso, ficha: &Ficha, cabecera: &Cabecera, error: Option<&str
                 &mut html,
                 "categoria",
                 "Categoría",
-                &ficha.categorias,
+                "categorias",
                 None,
                 "Selecciona una categoría",
             );
@@ -241,18 +240,18 @@ pub fn editar(paso: Paso, ficha: &Ficha, cabecera: &Cabecera, error: Option<&str
                 &mut html,
                 "plantilla",
                 "Plantilla contable",
-                &ficha.plantillas,
+                "plantillas",
                 None,
                 "Crear una plantilla",
             );
             codigo_nombre(&mut html, false);
             for (clave, etiqueta, clase) in CUENTAS_PRODUCTO {
-                let cuentas = opciones_cuentas(ficha, Some(clase), false);
+                let fuente = format!("cuentas?clase={clase}");
                 seleccionar(
                     &mut html,
                     clave,
                     etiqueta,
-                    &cuentas,
+                    &fuente,
                     None,
                     "Selecciona una cuenta",
                 );
@@ -264,7 +263,7 @@ pub fn editar(paso: Paso, ficha: &Ficha, cabecera: &Cabecera, error: Option<&str
                 &mut html,
                 "categoria",
                 "Categoría",
-                &ficha.categorias,
+                "categorias",
                 None,
                 "Selecciona una categoría",
             );
@@ -272,12 +271,12 @@ pub fn editar(paso: Paso, ficha: &Ficha, cabecera: &Cabecera, error: Option<&str
                 &mut html,
                 "unidad",
                 "Unidad de medida",
-                &ficha.unidades,
+                "unidades",
                 None,
                 "Selecciona una unidad",
             );
-            html.push_str(r#"<div class="col-md-6"><label class="form-label" for="tipo">Tipo de producto</label><select class="form-select" id="tipo" name="tipo">
-                <option value="producto">Producto inventariable</option><option value="no_inventariable">Producto no inventariable</option><option value="servicio">Servicio sin inventario</option></select></div>"#);
+            html.push_str(r#"<div class="col-md-6"><label class="form-label" for="tipo">Tipo de producto</label><select class="form-select" id="tipo" name="tipo" data-select2-url="/selectores/tipos-producto" data-select2-min="0">
+                <option value="producto" selected>Producto inventariable</option></select></div>"#);
             campo(
                 &mut html,
                 "precio",
@@ -304,17 +303,21 @@ pub fn editar(paso: Paso, ficha: &Ficha, cabecera: &Cabecera, error: Option<&str
                 &format!(r#"value="{fecha}""#),
             );
             for (regla, clase) in &ficha.reglas {
-                let cuentas = opciones_cuentas(ficha, clase.as_deref(), false);
+                let fuente = format!("cuentas?clase={}", clase.as_deref().unwrap_or_default());
                 let seleccion = ficha
                     .integracion
                     .reglas
                     .get(regla)
-                    .and_then(serde_json::Value::as_u64);
+                    .and_then(|valor| valor.as_u64().or_else(|| valor.as_str()?.parse().ok()));
+                let seleccion = ficha
+                    .cuentas_elegidas
+                    .iter()
+                    .find(|(id, _)| Some(*id) == seleccion);
                 seleccionar(
                     &mut html,
                     regla,
                     &regla.replace('_', " "),
-                    &cuentas,
+                    &fuente,
                     seleccion,
                     "Selecciona una cuenta",
                 );
@@ -325,18 +328,17 @@ pub fn editar(paso: Paso, ficha: &Ficha, cabecera: &Cabecera, error: Option<&str
                 &mut html,
                 "caja",
                 "Caja o banco en USD",
-                &ficha.tesoreria,
+                "tesoreria",
                 None,
                 "Registrar una caja o banco",
             );
             codigo_nombre(&mut html, false);
-            html.push_str(r#"<div class="col-md-6"><label class="form-label" for="tipo">Tipo</label><select class="form-select" id="tipo" name="tipo"><option value="caja">Caja</option><option value="banco">Banco</option></select></div>"#);
-            let cuentas = opciones_cuentas(ficha, Some("activo"), true);
+            html.push_str(r#"<div class="col-md-6"><label class="form-label" for="tipo">Tipo</label><select class="form-select" id="tipo" name="tipo" data-select2-url="/selectores/tipos-tesoreria" data-select2-min="0"><option value="caja" selected>Caja</option></select></div>"#);
             seleccionar(
                 &mut html,
                 "cuenta",
                 "Cuenta contable de efectivo",
-                &cuentas,
+                "cuentas?clase=activo&efectivo=1",
                 None,
                 "Selecciona una cuenta de efectivo",
             );
@@ -377,34 +379,23 @@ fn seleccionar(
     html: &mut String,
     clave: &str,
     etiqueta: &str,
-    opciones: &Opciones,
-    actual: Option<u64>,
+    fuente: &str,
+    actual: Option<&(u64, String)>,
     vacio: &str,
 ) {
-    write!(
-        html,
+    write!(html,
         r#"<div class="col-md-6"><label class="form-label" for="{clave}">{}</label>
-        <select class="form-select" id="{clave}" name="{clave}"><option value="">{vacio}</option>"#,
-        escapar(etiqueta)
-    )
-    .unwrap();
-    for (id, nombre) in opciones {
-        let seleccionado = if actual == Some(*id) { "selected" } else { "" };
+        <select class="form-select" id="{clave}" name="{clave}" data-select2-url="/configuracion/selectores/{}"
+            data-select2-placeholder="{vacio}"><option value="">{vacio}</option>"#,
+        escapar(etiqueta), escapar(fuente)
+    ).unwrap();
+    if let Some((id, nombre)) = actual {
         write!(
             html,
-            r#"<option value="{id}" {seleccionado}>{}</option>"#,
+            r#"<option value="{id}" selected>{}</option>"#,
             escapar(nombre)
         )
         .unwrap();
     }
     html.push_str("</select></div>");
-}
-
-fn opciones_cuentas(ficha: &Ficha, clase: Option<&str>, efectivo: bool) -> Opciones {
-    ficha
-        .cuentas
-        .iter()
-        .filter(|c| clase.is_none_or(|clase| c.2 == clase) && c.3 == efectivo)
-        .map(|c| (c.0, c.1.clone()))
-        .collect()
 }

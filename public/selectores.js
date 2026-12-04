@@ -16,6 +16,7 @@
         const raiz = campo.ownerDocument.documentElement;
         const viewport = ventana.visualViewport;
         const dialogo = campo.closest('dialog');
+        const modal = campo.closest('.modal');
         const margen = 8;
         let cuadro = 0;
         let eventos;
@@ -92,6 +93,7 @@
             viewport?.addEventListener('scroll', programarPosicion, { passive: true, signal });
             viewport?.addEventListener('resize', programarPosicion, { passive: true, signal });
             dialogo?.addEventListener('close', () => instancia.close(), { signal });
+            modal?.addEventListener('hide.bs.modal', () => instancia.close(), { signal });
             capa.style.visibility = '';
             presencia = new IntersectionObserver(([entrada]) => {
                 capa.style.visibility = entrada.isIntersecting ? '' : 'hidden';
@@ -111,9 +113,10 @@
     function inicializar(select, configuracion = {}) {
         const campo = $(select);
         if (campo.data('select2')) return campo;
-        const contenedor = select.closest('dialog, [data-select2-contenedor]');
+        const contenedor = select.closest('dialog, .modal, [data-select2-contenedor]');
+        const teniaFoco = select === select.ownerDocument.activeElement;
         campo.select2({
-            width: '100%',
+            width: select.dataset.select2Width || '100%',
             language: {
                 noResults: () => 'No se encontraron resultados',
                 searching: () => 'Buscando…',
@@ -124,7 +127,14 @@
             ...(contenedor ? { dropdownParent: $(contenedor) } : {}),
             ...configuracion,
         });
-        anclarDesplegable(campo.data('select2'), select.hasAttribute('data-retencion-catalogo'));
+        const instancia = campo.data('select2');
+        anclarDesplegable(instancia, select.hasAttribute('data-retencion-catalogo'));
+        if (teniaFoco) instancia.selection.$selection[0].focus();
+        if (select.hasAttribute('data-select2-notificar')) {
+            campo.on('select2:select.aitrolNativo select2:clear.aitrolNativo', () => {
+                select.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+        }
 
         return campo;
     }
@@ -208,7 +218,7 @@
             }
             for (const node of change.removedNodes) {
                 if (!node.isConnected) recorrer(node, (select) => {
-                    if ($(select).data('select2')) $(select).select2('destroy');
+                    if ($(select).data('select2')) $(select).off('.aitrolNativo').select2('destroy');
                 });
             }
         }

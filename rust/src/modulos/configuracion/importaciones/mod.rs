@@ -196,7 +196,8 @@ async fn pagina(estado: Estado, headers: HeaderMap, clase: Clase, seccion: Panta
                     return Ok(StatusCode::NOT_FOUND.into_response());
                 };
                 let revision = datos::revision(&mut db, ambito, &filas)?;
-                vista::revision(&id, &nombre, &filas, &revision, error, &formulario)
+                let elegidas = datos::selecciones(&mut db, ambito, &revision, &filas, &formulario)?;
+                vista::revision(&id, &nombre, &filas, &revision, error, &elegidas)
             }
             Pantalla::Revision(..) => return Ok(StatusCode::NOT_FOUND.into_response()),
         };

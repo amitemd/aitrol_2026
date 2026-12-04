@@ -293,23 +293,10 @@ pub fn formulario(id: Option<u64>, edicion: &Edicion) -> String {
         write!(pestanas, r#"<button type="button" class="nav-link{clase}" data-ficha-tab="{clave}" aria-pressed="{activa}" aria-controls="ficha-{clave}" title="{nombre}">
             <i class="bi {icono}" aria-hidden="true"></i><span class="ficha-tab-etiqueta">{nombre}</span></button>"#).unwrap();
     }
-    let mut opciones = String::new();
-    for (valor, nombre) in [
-        ("cedula", "Cédula"),
-        ("ruc", "RUC"),
-        ("pasaporte", "Pasaporte"),
-    ] {
-        let seleccionado = if edicion.valor("tipo_identificacion") == valor {
-            " selected"
-        } else {
-            ""
-        };
-        write!(
-            opciones,
-            r#"<option value="{valor}"{seleccionado}>{nombre}</option>"#
-        )
-        .unwrap();
-    }
+    let (tipo, etiqueta) = crate::modulos::selectores::IDENTIFICACION_CLIENTE.iter()
+        .find(|(tipo, _)| *tipo == edicion.valor("tipo_identificacion")).copied()
+        .unwrap_or(crate::modulos::selectores::IDENTIFICACION_CLIENTE[0]);
+    let opciones = format!(r#"<option value="{tipo}" selected>{etiqueta}</option>"#);
     let mut nombre = String::new();
     for (clave, etiqueta, limite) in COMPONENTES {
         nombre.push_str(&campo(edicion, clave, etiqueta, limite, "text", "col-md-6"));
@@ -422,7 +409,7 @@ pub fn formulario(id: Option<u64>, edicion: &Edicion) -> String {
                     <h2 class="ficha-bloque-titulo fs-6"><i class="bi bi-person-vcard me-2"></i>Identificación</h2>
                     <div class="ficha-perfil"><div class="row g-3">
                         <div class="col-md-6"><label class="form-label" for="tipo_identificacion">Tipo de identificación</label>
-                            <select class="form-select" id="tipo_identificacion" name="tipo_identificacion" required>{opciones}</select></div>
+                            <select class="form-select" id="tipo_identificacion" name="tipo_identificacion" required data-select2-url="/selectores/identificacion-cliente" data-select2-min="0">{opciones}</select></div>
                         <div class="col-md-6"><label class="form-label" for="identificacion">Identificación</label>
                             <input class="form-control text-end" id="identificacion" name="identificacion" maxlength="30" value="{identificacion}" required autofocus></div>
                         {nombre}{anterior}{nacimiento}

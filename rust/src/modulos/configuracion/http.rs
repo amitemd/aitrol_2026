@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use axum::{
     Form, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -14,6 +14,7 @@ use crate::{
         infraestructura::{self, Cuenta},
         presentacion,
     },
+    modulos::selectores,
     nativo::{Estado, host_valido, id_sesion, idioma, origen_valido},
     persistencia::{Conexion, Consulta},
 };
@@ -29,10 +30,59 @@ pub fn rutas() -> Router<Estado> {
         .route(RUTA, get(inicio))
         .route("/configuraciones/importaciones", get(inicio))
         .route("/configuracion/importaciones/finalizar", post(finalizar))
+        .route("/configuracion/selectores/{catalogo}", get(buscar_opciones))
         .route(
             "/configuracion/importaciones/{paso}",
             get(editar).post(guardar),
         )
+}
+
+async fn buscar_opciones(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(catalogo): Path<String>,
+    Query(parametros): Query<HashMap<String, String>>,
+) -> Response {
+    if !host_valido(&estado, &headers) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let Some(usuario) = id_sesion(&estado, &headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let contexto = estado.contexto(&headers);
+    let resultado = tokio::task::spawn_blocking(move || -> Result<Response, StatusCode> {
+        let fallo = |_| StatusCode::SERVICE_UNAVAILABLE;
+        let mut db = Conexion::abrir(estado.base).map_err(fallo)?;
+        let cuenta = Cuenta::cargar(&mut db, usuario)
+            .map_err(fallo)?
+            .ok_or(StatusCode::UNAUTHORIZED)?;
+        let empresa = cuenta
+            .empresa
+            .filter(|_| cuenta.usuario.administrador || catalogo == "sucursales")
+            .ok_or(StatusCode::FORBIDDEN)?;
+        let Some((patron, salto)) = selectores::consulta(&parametros) else {
+            return Ok(selectores::respuesta(Vec::<(u64, String)>::new()));
+        };
+        let sucursal = seleccion(contexto, empresa.id).map(|(sucursal, _)| sucursal);
+        let filas = persistencia::buscar_opciones(
+            &mut db,
+            empresa.id,
+            sucursal,
+            &catalogo,
+            &parametros,
+            &patron,
+            salto,
+        )
+        .map_err(fallo)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+        Ok(selectores::respuesta(filas))
+    })
+    .await;
+    match resultado {
+        Ok(Ok(respuesta)) => respuesta,
+        Ok(Err(estado)) => estado.into_response(),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
 }
 
 pub fn mostrar(
@@ -109,7 +159,7 @@ async fn mostrar_pagina(
         let (hoy, anio) = infraestructura::fecha(&mut db)?;
         let cabecera = cuenta.cabecera(&mut db, seleccion(contexto, empresa.id), anio)?;
         let (titulo, contenido) = if let Some(paso) = paso {
-            let ficha = persistencia::ficha(&mut db, empresa.id, cabecera.sucursal, paso)?;
+            let ficha = persistencia::ficha(&mut db, empresa.id, paso)?;
             (
                 paso.titulo(),
                 vista::editar(paso, &ficha, &cabecera, mensaje),

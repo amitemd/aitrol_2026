@@ -244,15 +244,9 @@ pub fn recuperacion(idioma: &str) -> Html<String> {
 
 pub fn pagina(idioma: &str, titulo: &str, contenido: &str, script: &str) -> Html<String> {
     let mut idiomas = String::new();
-    for (codigo, nombre) in IDIOMAS {
-        let seleccionado = if codigo == idioma { " selected" } else { "" };
-        write!(
-            idiomas,
-            r#"<option value="{codigo}" lang="{}"{seleccionado}>{nombre}</option>"#,
-            codigo.replace('_', "-")
-        )
-        .unwrap();
-    }
+    let (codigo, nombre) = IDIOMAS.iter().find(|(codigo, _)| *codigo == idioma).copied().unwrap_or(IDIOMAS[0]);
+    write!(idiomas, r#"<option value="{codigo}" lang="{}" selected>{nombre}</option>"#,
+        codigo.replace('_', "-")).unwrap();
     let (diapositivas, selectores) = galeria();
     Html(
         traducir(
