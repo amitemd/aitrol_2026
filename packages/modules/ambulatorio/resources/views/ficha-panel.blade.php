@@ -2,7 +2,7 @@
     <div class="amb-panel-head">
         <h2>{{ $tarjetas[$panel][0] ?? match($panel) { 'bitacora' => 'Bitácora del turno', 'proximos' => 'Próximos turnos', 'historia' => 'Historia clínica del paciente', default => 'Resumen de la atención' } }}</h2>
         <div class="amb-panel-actions">
-            @if($panel !== 'resumen')<a class="amb-btn amb-small amb-btn-on-blue" data-panel-navegacion="resumen" href="{{ route('ambulatorio.ficha', $cita->id) }}">@include('ambulatorio::icono', ['icono' => 'grid']) Resumen</a>@endif
+            @if($panel !== 'resumen')<a class="amb-btn amb-small amb-btn-on-blue" data-panel-navegacion="resumen" href="{{ route('ambulatorio.ficha', $cita->id) }}">@include('ambulatorio::icono', ['icono' => 'x-circle']) Cerrar sección</a>@endif
             @if($panel === 'historia')<button class="amb-btn amb-small amb-btn-on-blue" type="button" data-imprimir>@include('ambulatorio::icono', ['icono' => 'printer']) Imprimir esta página</button>@endif
         </div>
     </div>
@@ -131,14 +131,14 @@
             @endforeach
         </ol>
         <div class="amb-resumen-acciones">
-            <a class="amb-btn amb-primary" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => $cita->tipo === 'consulta' ? 'consulta' : 'procedimientos']) }}#panel-clinico">
+            <a class="amb-btn amb-primary" data-panel-navegacion="{{ $cita->tipo === 'consulta' ? 'consulta' : 'procedimientos' }}" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => $cita->tipo === 'consulta' ? 'consulta' : 'procedimientos']) }}#panel-clinico">
                 @include('ambulatorio::icono', ['icono' => 'activity'])
                 <span>{{ $cita->tipo === 'consulta' ? 'Consultas y evoluciones' : 'Procedimientos' }}</span>
             </a>
-            <a class="amb-btn" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => 'bitacora']) }}#panel-clinico">
+            <a class="amb-btn" data-panel-navegacion="bitacora" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => 'bitacora']) }}#panel-clinico">
                 @include('ambulatorio::icono', ['icono' => 'clock']) <span>Bitácora del turno</span>
             </a>
-            <a class="amb-btn" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => 'historia']) }}#panel-clinico">
+            <a class="amb-btn" data-panel-navegacion="historia" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => 'historia']) }}#panel-clinico">
                 @include('ambulatorio::icono', ['icono' => 'file-earmark-text']) <span>Historia clínica</span>
             </a>
         </div>
