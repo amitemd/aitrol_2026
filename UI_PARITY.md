@@ -2,6 +2,8 @@
 
 Laravel carga su inicializador de Select2 desde `public/selectores.js`. El panel, el acceso y las pantallas clínicas de Rust usan los mismos recursos de Select2. Las vistas nativas entregan el valor actual y solicitan opciones por AJAX. Los catálogos de base consultan al escribir y las listas pequeñas se consultan al abrir.
 
+Rust sirve jQuery y Select2 desde el directorio público de la aplicación. Los catálogos dinámicos de menos de 20 registros se muestran al abrir el campo. Desde 20 registros se solicita un término de búsqueda y se devuelven páginas de hasta 20 resultados.
+
 | Flujo | Evidencia disponible | Comparación pendiente |
 | --- | --- | --- |
 | Plantillas contables y revisión de importación | Consulta paginada y HTML con bodega principal seleccionada. | Capturas de categorías, cuentas, búsqueda vacía y error de confirmación. |

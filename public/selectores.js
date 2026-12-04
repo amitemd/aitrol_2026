@@ -115,6 +115,7 @@
         if (campo.data('select2')) return campo;
         const contenedor = select.closest('dialog, .modal, [data-select2-contenedor]');
         const teniaFoco = select === select.ownerDocument.activeElement;
+        const { language, ...opciones } = configuracion;
         campo.select2({
             width: select.dataset.select2Width || '100%',
             language: {
@@ -123,9 +124,10 @@
                 loadingMore: () => 'Cargando más resultados…',
                 errorLoading: () => 'No se pudieron cargar los resultados',
                 inputTooShort: ({ minimum, input }) => 'Escribe ' + (minimum - input.length) + ' caracteres más',
+                ...language,
             },
             ...(contenedor ? { dropdownParent: $(contenedor) } : {}),
-            ...configuracion,
+            ...opciones,
         });
         const instancia = campo.data('select2');
         anclarDesplegable(instancia, select.hasAttribute('data-retencion-catalogo'));
@@ -143,6 +145,7 @@
         if (select.matches(geografico + ', [data-select2-nativo]') || select.closest('.swal2-container')) return;
         const url = select.dataset.select2Url;
         const retencion = select.hasAttribute('data-retencion-catalogo');
+        let requiereBusqueda = false;
         const datosRetencion = () => ({
             tipo: select.closest('[data-comercial-linea]').querySelector('[data-retencion-tipo]').value,
             fecha: select.form.elements.fecha.value,
@@ -150,11 +153,16 @@
         inicializar(select, url ? {
             ...(select.dataset.select2Placeholder ? { placeholder: select.dataset.select2Placeholder, allowClear: true } : {}),
             minimumInputLength: Number(select.dataset.select2Min || 1),
+            language: { noResults: () => requiereBusqueda ? 'Escribe para buscar' : 'No se encontraron resultados' },
             ajax: {
                 url,
                 dataType: 'json',
                 delay: 250,
                 data: (params) => ({ q: params.term ?? '', page: params.page ?? 1, ...(retencion ? datosRetencion() : {}) }),
+                processResults: (datos) => {
+                    requiereBusqueda = datos.searchRequired === true;
+                    return datos;
+                },
             },
             ...(retencion ? {
                 tags: true,

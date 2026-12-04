@@ -48,13 +48,13 @@ fn documento(titulo: &str, cuerpo: String) -> Html<String> {
         r#"<!doctype html><html lang="es"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1">
         <title>{titulo} · Aitrol</title>
-        <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/select2@4.0.13/dist/css/select2.min.css">
+        <link rel="stylesheet" href="/adminlte/css/select2-4.0.13.min.css">
     <link rel="stylesheet" href="/adminlte/css/adminlte-select2.min.css">
         <link rel="stylesheet" href="/ambulatorio.css">
         <link rel="stylesheet" href="/hospitalizacion.css">
-        <script src="https://code.jquery.com/jquery-3.7.1.min.js" integrity="sha256-/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=" crossorigin="anonymous" defer></script>
-    <script src="https://cdn.jsdelivr.net/npm/select2@4.0.13/dist/js/select2.min.js" defer></script>
-    <script src="/selectores.js" defer></script>
+        <script src="/adminlte/js/jquery-3.7.1.min.js" defer></script>
+    <script src="/adminlte/js/select2-4.0.13.full.min.js" defer></script>
+    <script src="/selectores.js?v=20261204" defer></script>
         <script defer src="/ambulatorio-nativo.js"></script></head><body>{cuerpo}</body></html>"#
     ))
 }
@@ -161,11 +161,10 @@ fn selector_remoto(
     requerido: bool,
 ) {
     let requerido = if requerido { " required" } else { "" };
-    let minimo = if url.starts_with("/selectores/") { 0 } else { 1 };
     write!(
         html,
         r#"<label>{titulo}<select name="{campo}"{requerido}
-        data-select2-url="{url}" data-select2-min="{minimo}" data-select2-placeholder="{vacio}">
+        data-select2-url="{url}" data-select2-min="0" data-select2-placeholder="{vacio}">
         <option value="">{vacio}</option>"#
     )
     .unwrap();

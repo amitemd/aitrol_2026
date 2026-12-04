@@ -1,0 +1,945 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use aitrol::fiscal;
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::{
+    modulos::{configuracion::persistencia::marca, empresas::insertar_id},
+    persistencia::{Conexion, Consulta},
+};
+
+use super::dominio::Ambito;
+
+pub const RUTA_COMPRA: &str = "/compras/documentos";
+pub const PAGOS: [(&str, &str); 8] = [
+    ("01", "Sin utilización del sistema financiero"),
+    ("15", "Compensación de deudas"),
+    ("16", "Tarjeta de débito"),
+    ("17", "Dinero electrónico"),
+    ("18", "Tarjeta prepago"),
+    ("19", "Tarjeta de crédito"),
+    ("20", "Otros con utilización del sistema financiero"),
+    ("21", "Endoso de títulos"),
+];
+
+#[derive(Debug)]
+pub enum Error {
+    Campo(String, String),
+    Conflicto(&'static str),
+    Base(mysql::Error),
+}
+
+impl From<mysql::Error> for Error {
+    fn from(error: mysql::Error) -> Self {
+        Self::Base(error)
+    }
+}
+
+pub(super) fn campo(campo: impl Into<String>, mensaje: impl Into<String>) -> Error {
+    Error::Campo(campo.into(), mensaje.into())
+}
+
+#[derive(Debug)]
+struct Entrada<'a> {
+    proveedor: u64,
+    bodega: Option<u64>,
+    numero: String,
+    fecha: &'a str,
+    observacion: Option<&'a str>,
+    usa_iva_producto: bool,
+    fiscal: Value,
+    lineas: Vec<Fila<'a>>,
+}
+
+#[derive(Debug)]
+struct Fila<'a> {
+    producto: Option<u64>,
+    descripcion: Option<&'a str>,
+    cantidad: u64,
+    precio: u64,
+    tasa: u64,
+    descuento: u64,
+}
+
+pub(super) fn texto<'a>(
+    datos: &'a Map<String, Value>,
+    nombre: &str,
+    limite: usize,
+) -> Result<Option<&'a str>, Error> {
+    match datos.get(nombre) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(valor)) => {
+            let valor = valor.trim();
+            if valor.chars().count() > limite || valor.contains('\0') {
+                return Err(campo(
+                    nombre,
+                    format!("Ingresa un texto de hasta {limite} caracteres."),
+                ));
+            }
+            Ok((!valor.is_empty()).then_some(valor))
+        }
+        _ => Err(campo(nombre, "Ingresa un valor de texto.")),
+    }
+}
+
+pub(super) fn requerido<'a>(
+    datos: &'a Map<String, Value>,
+    nombre: &str,
+    limite: usize,
+) -> Result<&'a str, Error> {
+    texto(datos, nombre, limite)?.ok_or_else(|| campo(nombre, "Completa este campo."))
+}
+
+pub(super) fn numero(valor: Option<&Value>, escala: u32) -> Option<u64> {
+    let texto = match valor? {
+        Value::String(texto) => texto.trim().to_owned(),
+        Value::Number(valor) => valor.to_string(),
+        _ => return None,
+    };
+    let texto = texto.strip_prefix('+').unwrap_or(&texto);
+    let (entero, fraccion) = texto.split_once('.').unwrap_or((texto, ""));
+    if (entero.is_empty() && fraccion.is_empty())
+        || (escala == 0 && texto.contains('.'))
+        || !entero.bytes().all(|digito| digito.is_ascii_digit())
+        || !fraccion.bytes().all(|digito| digito.is_ascii_digit())
+        || fraccion.len() > escala as usize
+    {
+        return None;
+    }
+    let entero: u64 = if entero.is_empty() {
+        0
+    } else {
+        entero.parse().ok()?
+    };
+    let fraccion_valor: u64 = if fraccion.is_empty() {
+        0
+    } else {
+        fraccion.parse().ok()?
+    };
+    entero
+        .checked_mul(10_u64.pow(escala))?
+        .checked_add(fraccion_valor * 10_u64.pow(escala - fraccion.len() as u32))
+}
+
+pub(super) fn importe(
+    datos: &Map<String, Value>,
+    nombre: &str,
+    escala: u32,
+    min: u64,
+    max: u64,
+    opcional: bool,
+) -> Result<Option<u64>, Error> {
+    let valor = datos
+        .get(nombre)
+        .filter(|v| !v.is_null() && !v.as_str().is_some_and(|s| s.trim().is_empty()));
+    if opcional && valor.is_none() {
+        return Ok(None);
+    }
+    numero(valor, escala)
+        .filter(|valor| (min..=max).contains(valor))
+        .map(Some)
+        .ok_or_else(|| {
+            campo(
+                nombre,
+                "Ingresa un valor dentro del rango y con la precisión permitida.",
+            )
+        })
+}
+
+fn validar(datos: &Value, periodo: u16) -> Result<Entrada<'_>, Error> {
+    let datos = datos
+        .as_object()
+        .ok_or_else(|| campo("documento", "Envia los datos de la compra."))?;
+    if datos
+        .get("importacion_compra")
+        .is_some_and(|dato| !dato.is_null() && dato.as_str() != Some(""))
+    {
+        return Err(campo(
+            "importacion_compra",
+            "Para conservar el XML, registra las compras importadas desde el flujo de Laravel.",
+        ));
+    }
+    let fecha = requerido(datos, "fecha", 10)?;
+    if !fiscal::fecha_iso_valida(fecha) || fecha[..4].parse() != Ok(periodo) {
+        return Err(campo(
+            "fecha",
+            format!("La fecha debe pertenecer al período {periodo}."),
+        ));
+    }
+    let proveedor = importe(datos, "id_tercero", 0, 1, i64::MAX as u64, false)?.unwrap();
+    let bodega = importe(datos, "id_bodega", 0, 1, i64::MAX as u64, true)?;
+    let anterior = texto(datos, "numero", 60)?;
+    let establecimiento = texto(datos, "establecimiento", 3)?;
+    let punto = texto(datos, "punto_emision", 3)?;
+    let secuencial = texto(datos, "secuencial", 9)?;
+    let clave = texto(datos, "clave_acceso", 49)?;
+    let usa_iva_producto = anterior.is_none()
+        || establecimiento.is_some()
+        || punto.is_some()
+        || secuencial.is_some()
+        || clave.is_some();
+    let numero = if usa_iva_producto {
+        let establecimiento = establecimiento
+            .filter(|s| fiscal::serie_valida(s))
+            .ok_or_else(|| {
+                campo(
+                    "establecimiento",
+                    "Ingresa los 3 dígitos del establecimiento.",
+                )
+            })?;
+        let punto = punto.filter(|s| fiscal::serie_valida(s)).ok_or_else(|| {
+            campo(
+                "punto_emision",
+                "Ingresa los 3 dígitos del punto de emisión.",
+            )
+        })?;
+        let secuencial = secuencial
+            .filter(|s| s.bytes().all(|digito| digito.is_ascii_digit()))
+            .and_then(|s| s.parse::<u32>().ok())
+            .filter(|n| *n > 0)
+            .ok_or_else(|| {
+                campo(
+                    "secuencial",
+                    "Ingresa un comprobante de 1 a 9 dígitos, mayor que cero.",
+                )
+            })?;
+        format!("{establecimiento}-{punto}-{secuencial:09}")
+    } else {
+        anterior.unwrap().to_uppercase()
+    };
+    if numero.chars().count() > 60 {
+        return Err(campo(
+            "numero",
+            "El número debe tener hasta 60 caracteres en mayúsculas.",
+        ));
+    }
+    let pago = requerido(datos, "forma_pago", 2)?;
+    if !PAGOS.iter().any(|(codigo, _)| *codigo == pago) {
+        return Err(campo("forma_pago", "Selecciona una forma de pago."));
+    }
+    let plazo = importe(datos, "plazo_dias", 0, 0, 3650, true)?;
+    let observacion = texto(datos, "observacion", 500)?;
+    let mut fiscal = json!({"forma_pago":pago});
+    if let Some(plazo) = plazo {
+        fiscal["plazo_dias"] = json!(plazo);
+    }
+    if let Some(clave) = clave {
+        if fiscal::numero_de_compra(clave).as_deref() != Some(&numero) {
+            return Err(campo(
+                "clave_acceso",
+                "Ingresa la clave de 49 dígitos de la factura del proveedor que corresponde al número ingresado.",
+            ));
+        }
+        fiscal["clave_acceso"] = json!(clave);
+    }
+    let lineas = datos
+        .get("lineas")
+        .and_then(Value::as_array)
+        .filter(|filas| (1..=100).contains(&filas.len()))
+        .ok_or_else(|| campo("lineas", "Agrega entre 1 y 100 líneas."))?;
+    let lineas = lineas
+        .iter()
+        .enumerate()
+        .map(|(indice, fila)| -> Result<Fila<'_>, Error> {
+            let fila = fila.as_object().ok_or_else(|| {
+                campo(format!("lineas.{indice}"), "Revisa los datos de la línea.")
+            })?;
+            if fila.keys().any(|clave| {
+                ![
+                    "id_producto",
+                    "descripcion",
+                    "cantidad",
+                    "precio",
+                    "tasa",
+                    "descuento",
+                ]
+                .contains(&clave.as_str())
+            }) {
+                return Err(campo(
+                    format!("lineas.{indice}"),
+                    "La línea contiene campos inválidos.",
+                ));
+            }
+            let error = |error| match error {
+                Error::Campo(c, m) => campo(format!("lineas.{indice}.{c}"), m),
+                otro => otro,
+            };
+            let producto =
+                importe(fila, "id_producto", 0, 1, i64::MAX as u64, true).map_err(error)?;
+            let descripcion = texto(fila, "descripcion", 255).map_err(error)?;
+            if usa_iva_producto && producto.is_none() {
+                return Err(campo(
+                    format!("lineas.{indice}.id_producto"),
+                    "Selecciona un producto o servicio del catálogo para calcular el IVA.",
+                ));
+            }
+            if producto.is_none() && descripcion.is_none() {
+                return Err(campo(
+                    format!("lineas.{indice}.descripcion"),
+                    "Indica un concepto o selecciona un producto.",
+                ));
+            }
+            Ok(Fila {
+                producto,
+                descripcion,
+                cantidad: importe(fila, "cantidad", 3, 1, 1_000_000_000, false)
+                    .map_err(error)?
+                    .unwrap(),
+                precio: importe(fila, "precio", 4, 1, 1_000_000_000, false)
+                    .map_err(error)?
+                    .unwrap(),
+                tasa: importe(fila, "tasa", 2, 0, 10_000, true)
+                    .map_err(error)?
+                    .unwrap_or(0),
+                descuento: importe(fila, "descuento", 2, 0, 10_000_000_000_000, true)
+                    .map_err(error)?
+                    .unwrap_or(0),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Entrada {
+        proveedor,
+        bodega,
+        numero,
+        fecha,
+        observacion,
+        usa_iva_producto,
+        fiscal,
+        lineas,
+    })
+}
+
+struct Linea {
+    producto: Option<u64>,
+    descripcion: String,
+    inventariable: bool,
+    cuenta_compra: Option<u64>,
+    cantidad: u64,
+    precio: u64,
+    tasa: u64,
+    subtotal: u64,
+    impuesto: u64,
+    descontada: bool,
+    operacion: Option<u64>,
+}
+
+pub(super) fn id_regla(valor: &Value) -> Option<u64> {
+    valor
+        .as_u64()
+        .or_else(|| valor.as_str()?.parse().ok())
+        .filter(|id| *id > 0)
+}
+
+fn preparar_lineas(
+    db: &mut Conexion,
+    empresa: u64,
+    entrada: &Entrada<'_>,
+) -> Result<Vec<Linea>, Error> {
+    let ids: BTreeSet<_> = entrada
+        .lineas
+        .iter()
+        .filter_map(|fila| fila.producto)
+        .collect();
+    let mut catalogo = BTreeMap::new();
+    if !ids.is_empty() {
+        let marcas = vec!["?"; ids.len()].join(",");
+        let parametros = mysql::Params::Positional(
+            std::iter::once(empresa)
+                .chain(ids)
+                .map(mysql::Value::from)
+                .collect(),
+        );
+        let iva = db.sql("CAST(p.iva_codigo AS CHAR)", "CAST(p.iva_codigo AS TEXT)");
+        let registros: Vec<(u64, String, String, Option<String>, Option<String>)> = db.exec(format!(
+            "SELECT p.id,p.nombre,COALESCE(p.tipo_producto,'producto'),{iva},COALESCE(t.cuentas,p.cuentas)
+            FROM inv_productos p LEFT JOIN inv_categorias c ON c.id_empresa = p.id_empresa AND c.id = p.id_categoria
+            LEFT JOIN inv_plantillas_contables t ON t.id_empresa = c.id_empresa AND t.id = c.id_plantilla_contable
+            WHERE p.id_empresa = ? AND p.activo AND p.id IN ({marcas})"), parametros)?;
+        catalogo.extend(
+            registros
+                .into_iter()
+                .map(|(id, nombre, tipo, iva, cuentas)| (id, (nombre, tipo, iva, cuentas))),
+        );
+    }
+    entrada.lineas.iter().enumerate().map(|(indice, fila)| {
+        let producto = fila.producto.map(|id| catalogo.get(&id).ok_or_else(||
+            campo(format!("lineas.{indice}.id_producto"), "Selecciona un producto activo de tu empresa."))).transpose()?;
+        let tasa = if entrada.usa_iva_producto {
+            match producto.and_then(|p| p.2.as_deref()) {
+                Some("0" | "6" | "7") => 0,
+                Some("2") => 1200,
+                Some("3") => 1400,
+                Some("4") => 1500,
+                Some("5") => 500,
+                Some("10") => 1300,
+                _ => return Err(campo(format!("lineas.{indice}.id_producto"), "Configura el IVA en la ficha del producto para continuar con la compra.")),
+            }
+        } else { fila.tasa };
+        let base = (fila.cantidad * fila.precio + 50_000) / 100_000;
+        if fila.descuento > base {
+            return Err(campo(format!("lineas.{indice}.descuento"), "El descuento no puede superar el importe de la línea."));
+        }
+        if base == 0 {
+            return Err(campo(format!("lineas.{indice}.precio"), "El subtotal de cada línea debe ser al menos 0.01."));
+        }
+        let subtotal = base - fila.descuento;
+        let cuenta_compra = producto.filter(|p| p.1 == "no_inventariable")
+            .and_then(|p| p.3.as_deref()).and_then(|texto| serde_json::from_str::<Value>(texto).ok())
+            .and_then(|mapa| id_regla(&mapa["compras"]));
+        Ok(Linea {
+            producto: fila.producto,
+            descripcion: fila.descripcion.or_else(|| producto.map(|p| p.0.as_str())).unwrap_or_default().into(),
+            inventariable: producto.is_some_and(|p| p.1 == "producto"),
+            cuenta_compra,
+            cantidad: fila.cantidad, precio: fila.precio, tasa, subtotal,
+            impuesto: (subtotal * tasa + 5000) / 10_000,
+            descontada: fila.descuento > 0,
+            operacion: None,
+        })
+    }).collect()
+}
+
+#[derive(Debug)]
+pub struct Guardada {
+    pub id: u64,
+    pub numero: String,
+    pub subtotal: u64,
+    pub impuesto: u64,
+    pub asiento: Option<u64>,
+}
+
+pub fn guardar(
+    db: &mut Conexion,
+    ambito: &Ambito,
+    usuario: u64,
+    datos: &Value,
+) -> Result<Guardada, Error> {
+    let entrada = validar(datos, ambito.periodo)?;
+    db.escritura(|db| registrar(db, ambito, usuario, entrada))
+}
+
+fn registrar(
+    db: &mut Conexion,
+    ambito: &Ambito,
+    usuario: u64,
+    entrada: Entrada<'_>,
+) -> Result<Guardada, Error> {
+    let empresa = ambito.empresa;
+    let activo: Option<bool> = db.exec_first(
+        "SELECT configuracion_inicial_pendiente FROM erp_empresas
+        WHERE id = ? AND deleted_at IS NULL FOR UPDATE",
+        (empresa,),
+    )?;
+    if activo != Some(false) {
+        return Err(Error::Conflicto(
+            "Completa la configuración inicial antes de registrar compras.",
+        ));
+    }
+    let sucursal: Option<u64> = db.exec_first(
+        "SELECT id FROM erp_sucursales WHERE id_empresa = ? AND id = ? FOR UPDATE",
+        (empresa, ambito.sucursal),
+    )?;
+    if sucursal.is_none() {
+        return Err(Error::Conflicto("Selecciona una sucursal de tu empresa."));
+    }
+    let tercero: String = db.exec_first("SELECT nombre FROM erp_proveedores WHERE id_empresa = ? AND id = ? AND activo AND deleted_at IS NULL FOR UPDATE",
+        (empresa, entrada.proveedor))?.ok_or_else(|| campo("id_tercero", "Selecciona un proveedor activo de tu empresa."))?;
+    let serie = entrada.numero.replace('-', "");
+    let serie = (entrada.numero.len() == 17
+        && serie.len() == 15
+        && serie.bytes().all(|b| b.is_ascii_digit()))
+    .then_some(&serie);
+    if db.exec_first::<u64, _>("SELECT id FROM com_documentos WHERE id_empresa = ? AND modulo = 'compras' AND tipo = 'documentos' AND emisor = ?
+        AND (numero = ? OR (LENGTH(numero) = 49 AND SUBSTR(numero,9,2) = '01' AND SUBSTR(numero,24,1) IN ('1','2') AND SUBSTR(numero,25,15) = ?)) LIMIT 1",
+        (empresa, entrada.proveedor, &entrada.numero, serie))?.is_some() {
+        return Err(Error::Conflicto("El número ya está registrado para este tipo de documento y emisor."));
+    }
+    let mut lineas = preparar_lineas(db, empresa, &entrada)?;
+    let bodega = if lineas.iter().any(|linea| linea.inventariable) {
+        let principal: u64 = db.exec_first(
+            "SELECT id FROM inv_bodegas WHERE id_empresa = ? AND activo AND es_principal LIMIT 1 FOR UPDATE", (empresa,))?
+            .ok_or_else(|| campo("id_bodega", "Registra una bodega principal activa para recibir la mercadería de esta compra."))?;
+        if entrada.bodega.is_some_and(|id| id != principal) {
+            return Err(campo(
+                "id_bodega",
+                "Selecciona la bodega principal de la empresa para recibir la compra.",
+            ));
+        }
+        Some(principal)
+    } else if entrada.bodega.is_some() {
+        return Err(campo(
+            "id_bodega",
+            "Agrega al menos un producto de inventario para usar una bodega.",
+        ));
+    } else {
+        None
+    };
+    let subtotal: u64 = lineas.iter().map(|linea| linea.subtotal).sum();
+    let impuesto: u64 = lineas.iter().map(|linea| linea.impuesto).sum();
+    let marca = marca(db);
+    let id = insertar_id(db, &format!("INSERT INTO com_documentos
+        (id_empresa,id_sucursal,modulo,tipo,numero,emisor,id_proveedor,tercero,fecha,id_bodega,subtotal,impuesto,total,observacion,datos_factura,id_usuario_creacion,created_at,updated_at)
+        VALUES (?,?, 'compras','documentos',?,?,?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),
+        mysql::Params::Positional(vec![empresa.into(),ambito.sucursal.into(),(&entrada.numero).into(),
+            entrada.proveedor.into(),entrada.proveedor.into(),tercero.into(),entrada.fecha.into(),bodega.into(),
+            subtotal.into(),impuesto.into(),(subtotal+impuesto).into(),entrada.observacion.into(),
+            entrada.fiscal.to_string().into(),usuario.into()]))?;
+    if let Some(bodega) = bodega {
+        let mut orden: Vec<_> = lineas
+            .iter_mut()
+            .filter(|linea| linea.inventariable)
+            .collect();
+        orden.sort_by_key(|linea| linea.producto);
+        for linea in orden {
+            linea.operacion = Some(entrada_stock(db, empresa, usuario, bodega, id, linea)?);
+        }
+    }
+    for linea in &lineas {
+        db.exec_drop("INSERT INTO com_lineas (id_empresa,id_documento,id_producto,id_operacion,descripcion,cantidad,precio,tasa,subtotal,impuesto,total)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)", (empresa, id, linea.producto, linea.operacion, &linea.descripcion,
+            linea.cantidad, linea.precio, linea.tasa, linea.subtotal, linea.impuesto, linea.subtotal + linea.impuesto))?;
+    }
+    let asiento = contabilizar(
+        db,
+        empresa,
+        usuario,
+        id,
+        &entrada,
+        &lineas,
+        (subtotal, impuesto),
+    )?;
+    Ok(Guardada {
+        id,
+        numero: entrada.numero,
+        subtotal,
+        impuesto,
+        asiento,
+    })
+}
+
+fn entrada_stock(
+    db: &mut Conexion,
+    empresa: u64,
+    usuario: u64,
+    bodega: u64,
+    documento: u64,
+    linea: &Linea,
+) -> Result<u64, Error> {
+    let producto = linea.producto.unwrap();
+    let (anterior, promedio): (u64, u64) = db
+        .exec_first(
+            "SELECT cantidad,costo_promedio FROM inv_existencias
+        WHERE id_empresa = ? AND id_producto = ? AND id_bodega = ? FOR UPDATE",
+            (empresa, producto, bodega),
+        )?
+        .unwrap_or_default();
+    let saldo = anterior
+        .checked_add(linea.cantidad)
+        .filter(|saldo| *saldo <= 1_000_000_000)
+        .ok_or_else(|| {
+            campo(
+                "cantidad",
+                "El movimiento supera el máximo de existencia admitido.",
+            )
+        })?;
+    let costo = if linea.descontada {
+        (linea.subtotal * 100_000 + linea.cantidad / 2) / linea.cantidad
+    } else {
+        linea.precio
+    };
+    let promedio = ((u128::from(anterior) * u128::from(promedio)
+        + u128::from(linea.cantidad) * u128::from(costo)
+        + u128::from(saldo / 2))
+        / u128::from(saldo)) as u64;
+    let referencia = format!("compras/{documento}");
+    let huella = format!("{:x}", Sha256::digest(json!({
+        "tipo":"entrada","id_producto":producto,"id_bodega":bodega,"id_bodega_destino":null,
+        "cantidad":linea.cantidad,"costo_unitario":costo,"motivo":"Registro de compra","referencia":referencia,
+    }).to_string().as_bytes()));
+    let marca = marca(db);
+    let operacion = insertar_id(db, &format!("INSERT INTO inv_operaciones (id_empresa,id_usuario,id_producto,id_bodega,tipo,cantidad,costo_unitario,motivo,referencia,huella,created_at)
+        VALUES (?,?,?,?,'entrada',?,?,'Registro de compra',?,?,{marca})"),
+        (empresa, usuario, producto, bodega, linea.cantidad, costo, referencia, huella))?;
+    let sql = db.sql(
+        "INSERT INTO inv_existencias (id_empresa,id_producto,id_bodega,cantidad,costo_promedio) VALUES (?,?,?,?,?)
+        ON DUPLICATE KEY UPDATE cantidad = VALUES(cantidad), costo_promedio = VALUES(costo_promedio)",
+        "INSERT INTO inv_existencias (id_empresa,id_producto,id_bodega,cantidad,costo_promedio) VALUES (?,?,?,?,?)
+        ON CONFLICT (id_empresa,id_producto,id_bodega) DO UPDATE SET cantidad = EXCLUDED.cantidad,costo_promedio = EXCLUDED.costo_promedio",
+    );
+    db.exec_drop(sql, (empresa, producto, bodega, saldo, promedio))?;
+    db.exec_drop("INSERT INTO inv_kardex (id_empresa,id_operacion,id_producto,id_bodega,variacion,saldo_anterior,saldo,costo_unitario,costo_promedio)
+        VALUES (?,?,?,?,?,?,?,?,?)", (empresa, operacion, producto, bodega, linea.cantidad, anterior, saldo, costo, promedio))?;
+    Ok(operacion)
+}
+
+fn contabilizar(
+    db: &mut Conexion,
+    empresa: u64,
+    usuario: u64,
+    doc: u64,
+    entrada: &Entrada<'_>,
+    lineas: &[Linea],
+    (subtotal, impuesto): (u64, u64),
+) -> Result<Option<u64>, Error> {
+    let inicio = db.sql("CAST(fecha_inicio AS CHAR)", "CAST(fecha_inicio AS TEXT)");
+    let Some((activa, inicio, reglas)): Option<(bool, Option<String>, String)> = db.exec_first(
+        format!(
+            "SELECT activa,{inicio},reglas FROM co_integraciones WHERE id_empresa = ? FOR UPDATE"
+        ),
+        (empresa,),
+    )?
+    else {
+        return Ok(None);
+    };
+    if !activa
+        || inicio
+            .as_deref()
+            .is_some_and(|inicio| entrada.fecha < inicio)
+        || (subtotal == 0 && impuesto == 0)
+    {
+        return Ok(None);
+    }
+    if inicio.is_none() {
+        return Err(campo(
+            "contabilidad",
+            "Configura una fecha de inicio para la contabilización automática.",
+        ));
+    }
+    let reglas: Value = serde_json::from_str(&reglas).map_err(|_| {
+        campo(
+            "contabilidad",
+            "Revisa las reglas de contabilización automática.",
+        )
+    })?;
+    let inventario: u64 = lineas
+        .iter()
+        .filter(|linea| linea.inventariable)
+        .map(|linea| linea.subtotal)
+        .sum();
+    let mut compras = subtotal - inventario;
+    let mut por_producto = BTreeMap::new();
+    for linea in lineas
+        .iter()
+        .filter(|linea| linea.cuenta_compra.is_some() && linea.subtotal > 0)
+    {
+        *por_producto
+            .entry((linea.producto.unwrap(), linea.cuenta_compra.unwrap()))
+            .or_insert(0) += linea.subtotal;
+        compras -= linea.subtotal;
+    }
+    let mut partidas = Vec::new();
+    let regla = |clave, importe, haber| partida(&reglas, clave, importe, haber);
+    partidas.extend(regla("inventario", inventario, false)?);
+    partidas.extend(
+        por_producto
+            .into_iter()
+            .map(|((_, cuenta), importe)| (cuenta, importe, 0)),
+    );
+    partidas.extend(regla("compras", compras, false)?);
+    partidas.extend(regla("impuesto_compras", impuesto, false)?);
+    partidas.extend(regla("proveedores", subtotal + impuesto, true)?);
+    publicar_asiento(
+        db,
+        empresa,
+        usuario,
+        doc,
+        entrada.fecha,
+        &format!("Compras · {}", entrada.numero),
+        partidas,
+    )
+    .map(Some)
+}
+
+pub(super) fn partida(
+    reglas: &Value,
+    clave: &str,
+    importe: u64,
+    haber: bool,
+) -> Result<Option<(u64, u64, u64)>, Error> {
+    if importe == 0 {
+        return Ok(None);
+    }
+    let id = id_regla(&reglas[clave]).ok_or_else(|| {
+        campo(
+            "contabilidad",
+            format!("Configura la regla contable «{clave}»."),
+        )
+    })?;
+    Ok(Some(if haber {
+        (id, 0, importe)
+    } else {
+        (id, importe, 0)
+    }))
+}
+
+pub(super) fn publicar_asiento(
+    db: &mut Conexion,
+    empresa: u64,
+    usuario: u64,
+    doc: u64,
+    fecha: &str,
+    concepto: &str,
+    partidas: Vec<(u64, u64, u64)>,
+) -> Result<u64, Error> {
+    let cuentas: BTreeSet<_> = partidas.iter().map(|p| p.0).collect();
+    let debe: u64 = partidas.iter().map(|p| p.1).sum();
+    let haber: u64 = partidas.iter().map(|p| p.2).sum();
+    if cuentas.len() < 2 || debe != haber {
+        return Err(campo(
+            "contabilidad",
+            "El asiento debe cuadrar y afectar al menos dos cuentas distintas.",
+        ));
+    }
+    let marcas = vec!["?"; cuentas.len()].join(",");
+    let parametros = mysql::Params::Positional(
+        std::iter::once(empresa)
+            .chain(cuentas.iter().copied())
+            .map(mysql::Value::from)
+            .collect(),
+    );
+    let auxiliares: Vec<(u64, String, bool)> = db.exec(
+        format!(
+            "SELECT id,clase,efectivo FROM co_cuentas
+        WHERE id_empresa = ? AND activo AND auxiliar AND id IN ({marcas}) ORDER BY id FOR UPDATE"
+        ),
+        parametros,
+    )?;
+    if auxiliares.len() != cuentas.len() || auxiliares.iter().any(|cuenta| cuenta.2) {
+        return Err(campo(
+            "contabilidad",
+            "Las partidas del asiento requieren cuentas auxiliares activas de la empresa sin efectivo.",
+        ));
+    }
+    let periodo: u64 = db
+        .exec_first(
+            "SELECT id FROM co_periodos WHERE id_empresa = ? AND cerrado_at IS NULL
+        AND desde <= ? AND hasta >= ? ORDER BY id LIMIT 1 FOR UPDATE",
+            (empresa, fecha, fecha),
+        )?
+        .ok_or(Error::Conflicto(
+            "La fecha debe pertenecer a un período contable abierto.",
+        ))?;
+    let numero: u64 = db
+        .exec_first(
+            "SELECT COALESCE(MAX(numero),0)+1 FROM co_asientos WHERE id_empresa = ?",
+            (empresa,),
+        )?
+        .unwrap_or(1);
+    let marca = marca(db);
+    let id = insertar_id(db, &format!("INSERT INTO co_asientos (id_empresa,id_periodo,numero,fecha,concepto,referencia,total,origen,id_origen,id_usuario_creacion,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,'comercial.documento',?,?,{marca},{marca})"), (empresa, periodo, numero, fecha,
+        concepto, format!("comercial.documento/{doc}"), debe, doc, usuario))?;
+    for (cuenta, debe, haber) in partidas {
+        let patrimonio = auxiliares
+            .iter()
+            .any(|a| a.0 == cuenta && a.1 == "patrimonio")
+            .then_some("otro");
+        db.exec_drop("INSERT INTO co_lineas (id_empresa,id_asiento,id_cuenta,debe,haber,movimiento_patrimonio)
+            VALUES (?,?,?,?,?,?)", (empresa, id, cuenta, debe, haber, patrimonio))?;
+    }
+    Ok(id)
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    fn compra(numero: &str) -> Value {
+        json!({
+            "fecha":"2026-01-15","establecimiento":"001","punto_emision":"002","secuencial":numero,
+            "id_tercero":3,"forma_pago":"20","plazo_dias":15,
+            "lineas":[
+                {"id_producto":4,"cantidad":"2","precio":"12.00","descuento":"4"},
+                {"id_producto":5,"cantidad":"1","precio":"20","tasa":"90"}
+            ]
+        })
+    }
+
+    #[test]
+    fn valida_serie_proveedor_periodo_y_precision_de_las_lineas() {
+        let datos = compra("5");
+        assert_eq!(validar(&datos, 2026).unwrap().numero, "001-002-000000005");
+        assert!(matches!(validar(&datos, 2025), Err(Error::Campo(c, _)) if c == "fecha"));
+        let mut invalida = datos.clone();
+        invalida["clave_acceso"] = json!("1501202607179001234500110010020000000050012345616");
+        assert!(matches!(validar(&invalida, 2026), Err(Error::Campo(c, _)) if c == "clave_acceso"));
+        invalida = datos.clone();
+        invalida["lineas"][0]["cantidad"] = json!("1.0001");
+        assert!(
+            matches!(validar(&invalida, 2026), Err(Error::Campo(c, _)) if c == "lineas.0.cantidad")
+        );
+        invalida = datos.clone();
+        invalida["forma_pago"] = json!("99");
+        assert!(matches!(validar(&invalida, 2026), Err(Error::Campo(c, _)) if c == "forma_pago"));
+        invalida = datos.clone();
+        invalida["lineas"][0]["id_producto"] = Value::Null;
+        assert!(
+            matches!(validar(&invalida, 2026), Err(Error::Campo(c, _)) if c == "lineas.0.id_producto")
+        );
+        invalida = datos;
+        invalida["clave_acceso"] = json!("1501202601179001234500110010020000000050012345618");
+        assert!(validar(&invalida, 2026).is_ok());
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    #[ignore = "requiere el esquema Laravel en el PostgreSQL local descartable aitrol_pruebas"]
+    fn compra_postgresql_guarda_y_revierte_inventario_y_asiento_juntos() {
+        use crate::{persistencia::Base, postgresql::Configuracion};
+        let perfil = std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+        let valores: BTreeMap<_, _> = dotenvy::from_path_iter(perfil)
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(valores["DB_HOST"], "127.0.0.1");
+        assert_eq!(valores["DB_DATABASE"], "aitrol_pruebas");
+        let mut db = Conexion::abrir(Base::Postgres(Configuracion {
+            biblioteca: valores["AITROL_LIBPQ"].clone().into(),
+            host: valores["DB_HOST"].clone(),
+            puerto: valores["DB_PORT"].parse().unwrap(),
+            base: valores["DB_DATABASE"].clone(),
+            usuario: valores["DB_USERNAME"].clone(),
+            clave: valores["DB_PASSWORD"].clone(),
+            ssl: "disable".into(),
+        }))
+        .unwrap();
+        for tabla in [
+            "erp_empresas",
+            "erp_proveedores",
+            "erp_sucursales",
+            "inv_bodegas",
+            "inv_productos",
+            "inv_categorias",
+            "inv_plantillas_contables",
+            "com_documentos",
+            "com_lineas",
+            "inv_operaciones",
+            "inv_existencias",
+            "inv_kardex",
+            "co_cuentas",
+            "co_periodos",
+            "co_integraciones",
+            "co_asientos",
+            "co_lineas",
+        ] {
+            db.exec_drop(
+                &format!("CREATE TEMP TABLE {tabla} (LIKE public.{tabla} INCLUDING ALL)"),
+                (),
+            )
+            .unwrap();
+        }
+        for sql in [
+            "INSERT INTO erp_empresas (id,ruc,razon_social,configuracion_inicial_pendiente)
+                VALUES (1,'1000000000001','Empresa 1',FALSE),(2,'1000000000002','Empresa 2',FALSE)",
+            "INSERT INTO erp_sucursales (id,id_empresa,codigo,nombre)
+                VALUES (11,1,'MATRIZ','Matriz'),(12,1,'SUR','Sur')",
+            "INSERT INTO erp_proveedores (id,id_empresa,id_persona,tipo_identificacion,identificacion,nombre,activo)
+                VALUES (3,1,3,'ruc','1700000000001','Proveedor A',TRUE),(6,2,6,'ruc','1700000000002','Proveedor ajeno',TRUE)",
+            "INSERT INTO inv_bodegas (id,id_empresa,id_sucursal,codigo,nombre,activo,es_principal)
+                VALUES (7,1,11,'001','Principal',TRUE,TRUE)",
+            "INSERT INTO inv_productos (id,id_empresa,codigo,nombre,unidad,tipo_producto,iva_codigo,activo,cuentas)
+                VALUES (4,1,'P','Producto','unidad','producto',4,TRUE,NULL),
+                (5,1,'S','Servicio','unidad','no_inventariable',0,TRUE,'{\"compras\":104}')",
+            "INSERT INTO co_cuentas (id,id_empresa,codigo,nombre,clase,activo,auxiliar,efectivo)
+                VALUES (101,1,'1','Inventario','activo',TRUE,TRUE,FALSE),
+                (102,1,'2','IVA compras','activo',TRUE,TRUE,FALSE),
+                (103,1,'3','Proveedores','pasivo',TRUE,TRUE,FALSE),
+                (104,1,'4','Servicio','gasto',TRUE,TRUE,FALSE),
+                (105,1,'5','Compras','gasto',TRUE,TRUE,FALSE)",
+            "INSERT INTO co_periodos (id,id_empresa,nombre,desde,hasta)
+                VALUES (9,1,'2026','2026-01-01','2026-12-31')",
+            "INSERT INTO co_integraciones (id_empresa,activa,fecha_inicio,reglas,tesoreria) VALUES
+                (1,TRUE,'2026-01-01','{\"inventario\":101,\"impuesto_compras\":102,\"proveedores\":103,\"compras\":105}','{}')",
+        ] { db.exec_drop(sql, ()).unwrap_or_else(|e| panic!("{sql}: {e}")); }
+
+        let ambito = Ambito {
+            empresa: 1,
+            sucursal: 12,
+            periodo: 2026,
+        };
+        let mut documento = compra("5");
+        documento["clave_acceso"] = json!("1501202601179001234500110010020000000050012345618");
+        let resultado = guardar(&mut db, &ambito, 42, &documento).unwrap();
+        assert_eq!(
+            (
+                resultado.numero.as_str(),
+                resultado.subtotal,
+                resultado.impuesto
+            ),
+            ("001-002-000000005", 4000, 300)
+        );
+        let cabecera: (u64,u64,u64,u64) = db.exec_first(
+            "SELECT id_sucursal,id_bodega,total,id_usuario_creacion FROM com_documentos WHERE id = ?", (resultado.id,)).unwrap().unwrap();
+        assert_eq!(cabecera, (12, 7, 4300, 42));
+        let asiento = resultado.asiento.unwrap();
+        let partida_doble: Vec<(u64,u64,u64)> = db.exec(
+            "SELECT id_cuenta,debe,haber FROM co_lineas WHERE id_asiento = ? ORDER BY id_cuenta", (asiento,)).unwrap();
+        assert_eq!(
+            partida_doble,
+            vec![
+                (101, 2000, 0),
+                (102, 300, 0),
+                (103, 0, 4300),
+                (104, 2000, 0)
+            ]
+        );
+        let referencia: (u64,u64,u64) = db.exec_first(
+            "SELECT id_origen,id_periodo,total FROM co_asientos WHERE id = ? AND origen = 'comercial.documento'", (asiento,)).unwrap().unwrap();
+        assert_eq!(referencia, (resultado.id, 9, 4300));
+        let saldo = |db: &mut Conexion| -> (u64, u64) {
+            db.exec_first("SELECT cantidad,costo_promedio FROM inv_existencias WHERE id_bodega = 7 AND id_producto = 4", ()).unwrap().unwrap()
+        };
+        assert_eq!(saldo(&mut db), (2000, 100000));
+        assert!(matches!(
+            guardar(&mut db, &ambito, 42, &documento),
+            Err(Error::Conflicto(_))
+        ));
+        let mut ajeno = compra("6");
+        ajeno["id_tercero"] = json!(6);
+        assert!(
+            matches!(guardar(&mut db,&ambito,42,&ajeno), Err(Error::Campo(c,_)) if c == "id_tercero")
+        );
+
+        db.exec_drop("UPDATE co_integraciones SET reglas = '{\"inventario\":101,\"proveedores\":103}' WHERE id_empresa = 1", ()).unwrap();
+        assert!(
+            matches!(guardar(&mut db,&ambito,42,&compra("6")), Err(Error::Campo(c,_)) if c == "contabilidad")
+        );
+        db.exec_drop("UPDATE co_integraciones SET reglas = '{\"inventario\":101,\"impuesto_compras\":102,\"proveedores\":103}' WHERE id_empresa = 1", ()).unwrap();
+        db.exec_drop(
+            "UPDATE co_periodos SET cerrado_at = CURRENT_TIMESTAMP WHERE id = 9",
+            (),
+        )
+        .unwrap();
+        assert!(matches!(
+            guardar(&mut db, &ambito, 42, &compra("6")),
+            Err(Error::Conflicto(_))
+        ));
+        assert_eq!(saldo(&mut db), (2000, 100000));
+        for (tabla, total) in [
+            ("com_documentos", 1),
+            ("com_lineas", 2),
+            ("co_asientos", 1),
+            ("inv_operaciones", 1),
+            ("inv_kardex", 1),
+        ] {
+            assert_eq!(
+                db.exec_first::<u64, _>(format!("SELECT COUNT(*) FROM {tabla}"), ())
+                    .unwrap(),
+                Some(total),
+                "{tabla}"
+            );
+        }
+        db.exec_drop("UPDATE co_periodos SET cerrado_at = NULL WHERE id = 9", ())
+            .unwrap();
+        let mut siguiente = compra("6");
+        siguiente["lineas"][0]["precio"] = json!(16);
+        assert!(
+            guardar(&mut db, &ambito, 42, &siguiente)
+                .unwrap()
+                .asiento
+                .is_some()
+        );
+        assert_eq!(saldo(&mut db), (4000, 120000));
+    }
+}

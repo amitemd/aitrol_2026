@@ -97,7 +97,7 @@ fn recurso_web(ruta: &str) -> Option<(&str, &'static str)> {
 #[cfg(test)]
 mod pruebas {
     use super::*;
-    use axum::body::to_bytes;
+    use axum::{body::to_bytes, http::StatusCode};
 
     #[tokio::test]
     async fn sirve_el_css_real_con_el_mismo_tamano_para_get_y_head() {
@@ -122,6 +122,22 @@ mod pruebas {
             tokio::fs::read(public.join("auth.css")).await.unwrap()
         );
         assert!(recursos.responder(&Method::POST, &ruta).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn sirve_select2_y_jquery_desde_el_origen_de_aitrol() {
+        let public = Path::new(env!("CARGO_MANIFEST_DIR")).join("../public");
+        let recursos = RecursosPublicos::abrir(&public).await.unwrap();
+        for (ruta, tipo) in [
+            ("/adminlte/js/jquery-3.7.1.min.js", "text/javascript; charset=utf-8"),
+            ("/adminlte/js/select2-4.0.13.full.min.js", "text/javascript; charset=utf-8"),
+            ("/adminlte/css/select2-4.0.13.min.css", "text/css; charset=utf-8"),
+        ] {
+            let respuesta = recursos.responder(&Method::GET, &ruta.parse().unwrap()).await.unwrap();
+            assert_eq!(respuesta.status(), StatusCode::OK);
+            assert_eq!(respuesta.headers()[header::CONTENT_TYPE], tipo);
+            assert!(!to_bytes(respuesta.into_body(), 120_000).await.unwrap().is_empty());
+        }
     }
 
     #[test]

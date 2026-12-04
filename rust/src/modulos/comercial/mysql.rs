@@ -1,4 +1,5 @@
 use crate::persistencia::{Conexion, Consulta};
+use aitrol::fiscal;
 use mysql::{Params, Value};
 
 use super::dominio::{
@@ -72,12 +73,12 @@ fn consultar(
                 condiciones.push_str(" OR (LENGTH(numero) = 49 AND SUBSTR(numero, 9, 2) = '01' AND SUBSTR(numero, 24, 1) IN ('1','2') AND SUBSTR(numero, 25, 15) = ?)");
                 valores.push(format!("{a}{b}{c}").into());
             }
-            if filtros.q.len() == 49 && filtros.q.bytes().all(|x| x.is_ascii_digit()) {
+            if let Some(clave) = fiscal::clave_de_acceso(filtros.q) {
                 condiciones.push_str(db.sql(
                     " OR JSON_UNQUOTE(JSON_EXTRACT(datos_factura, '$.clave_acceso')) = ?",
                     " OR datos_factura->>'clave_acceso' = ?",
                 ));
-                valores.push(filtros.q.into());
+                valores.push(clave.into());
             }
         }
         condiciones.push(')');
@@ -128,6 +129,7 @@ fn buscar(
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<String>,
     );
     let fecha = db.sql(
         "DATE_FORMAT(d.fecha, '%Y-%m-%d')",
@@ -139,7 +141,7 @@ fn buscar(
     );
     let cabecera: Option<Cabecera> = db.exec_first(
         format!("SELECT d.id, d.numero, {fecha}, d.tercero, d.subtotal, d.impuesto, d.total,
-                d.observacion, d.motivo_anulacion, {anulado}, origen.numero
+                d.observacion, d.motivo_anulacion, {anulado}, origen.numero, d.datos_factura
          FROM com_documentos d
          LEFT JOIN com_documentos origen ON origen.id = d.id_documento_origen
             AND origen.id_empresa = d.id_empresa AND origen.id_sucursal = d.id_sucursal AND origen.modulo = d.modulo
@@ -159,9 +161,40 @@ fn buscar(
         motivo,
         anulado_el,
         origen,
+        datos_factura,
     )) = cabecera
     else {
         return Ok(None);
+    };
+    let datos: serde_json::Value = datos_factura
+        .as_deref()
+        .and_then(|texto| serde_json::from_str(texto).ok())
+        .unwrap_or_default();
+    let clave_acceso = datos["clave_acceso"]
+        .as_str()
+        .and_then(fiscal::clave_de_acceso)
+        .or_else(|| matches!(registro, Registro::Compra).then(|| fiscal::clave_de_acceso(&numero)).flatten())
+        .map(str::to_owned);
+    let ambiente = match datos["ambiente"].as_str().or_else(|| clave_acceso.as_deref().map(|clave| &clave[23..24])) {
+        Some("1") => Some("Pruebas"),
+        Some("2") => Some("Producción"),
+        _ => None,
+    };
+    let consulta_sri: Option<String> = if clave_acceso.is_some() && crate::modulos::panel::infraestructura::existe(db, "com_sri_consultas", None)? {
+        db.exec_first("SELECT estado FROM com_sri_consultas WHERE id_empresa = ? AND id_documento = ? ORDER BY id DESC LIMIT 1", (ambito.empresa, id))?
+    } else {
+        None
+    };
+    let estado_sri = consulta_sri.or_else(|| datos["estado_retencion"].as_str().map(str::to_owned));
+    let numero_asiento = if crate::modulos::panel::infraestructura::existe(db, "co_asientos", None)? {
+        db.exec_first("SELECT numero FROM co_asientos WHERE id_empresa = ? AND origen = 'comercial.documento' AND id_origen = ?", (ambito.empresa, id))?
+    } else {
+        None
+    };
+    let numero = if matches!(registro, Registro::Compra) && fiscal::clave_de_acceso(&numero).is_some() {
+        fiscal::numero_de_compra(&numero).unwrap_or_else(|| "Serie sin registrar".into())
+    } else {
+        numero
     };
     let lineas = db
         .exec(
@@ -212,6 +245,10 @@ fn buscar(
         motivo,
         anulado_el,
         origen,
+        clave_acceso,
+        ambiente,
+        estado_sri,
+        numero_asiento,
         lineas,
     }))
 }

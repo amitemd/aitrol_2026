@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 use super::dominio::{GRAFICOS, Opcion, orden};
 
@@ -25,6 +26,20 @@ pub fn ordenar_menu(opciones: &mut [Opcion], orden: &[u64]) {
     });
 }
 
+pub fn orden_solicitado(datos: &Value) -> Option<Vec<u64>> {
+    let mut vistos = HashSet::new();
+    datos["orden"]
+        .as_array()?
+        .iter()
+        .map(|valor| {
+            let id = valor
+                .as_u64()
+                .or_else(|| valor.as_str()?.trim().parse().ok())?;
+            vistos.insert(id).then_some(id)
+        })
+        .collect()
+}
+
 pub fn ruta_nativa(ruta: &str) -> Option<&'static str> {
     match ruta {
         "dashboard" => Some("/"),
@@ -35,7 +50,7 @@ pub fn ruta_nativa(ruta: &str) -> Option<&'static str> {
         "configuracion.personas.importaciones.index" => {
             Some(crate::modulos::configuracion::importaciones::PERSONAS)
         }
-        "configuracion.sucursales.index" => Some("/configuracion/importaciones/sucursales"),
+        "configuracion.sucursales.index" => Some(crate::modulos::configuracion::sucursales::RUTA_SUCURSALES),
         "inventarios.bodegas.index" => Some("/configuracion/importaciones/bodegas"),
         "contabilidad.periodos.index" => Some("/configuracion/importaciones/periodos"),
         "inventarios.categorias.index" => Some("/configuracion/importaciones/categorias"),

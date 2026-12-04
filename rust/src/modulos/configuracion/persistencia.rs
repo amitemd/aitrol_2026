@@ -411,8 +411,18 @@ pub fn guardar(
             db.exec_drop(&format!("INSERT INTO {tabla} (id_empresa,codigo,nombre,id_usuario_creacion,created_at,updated_at)
                 VALUES (?,?,?,?,{auditoria})"), (empresa, texto("codigo", 30)?, texto("nombre", max)?, usuario))?;
         }
-        Paso::Sucursales => db.exec_drop(&format!("INSERT INTO erp_sucursales (id_empresa,codigo,nombre,id_usuario_creacion,created_at,updated_at)
-            VALUES (?,?,?,?,{auditoria})"), (empresa, texto("codigo", 20)?, texto("nombre", 120)?, usuario))?,
+        Paso::Sucursales => {
+            let codigo = texto("codigo", 30)?.to_ascii_uppercase();
+            if !codigo.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
+                return Err(Error::Datos("Ingresa un código de sucursal válido."));
+            }
+            let direccion = if leer("direccion").is_empty() { None } else { Some(texto("direccion", 255)?) };
+            if db.exec_first::<u64,_>("SELECT id FROM erp_sucursales WHERE id_empresa = ? AND codigo = ?", (empresa, &codigo))?.is_some() {
+                return Err(Error::Datos("El código ya existe en esta empresa."));
+            }
+            db.exec_drop(&format!("INSERT INTO erp_sucursales (id_empresa,codigo,nombre,direccion,id_usuario_creacion,created_at,updated_at)
+                VALUES (?,?,?,?,?,{auditoria})"), (empresa, codigo, texto("nombre", 120)?, direccion, usuario))?;
+        }
         Paso::Bodegas => db.exec_drop(&format!("INSERT INTO inv_bodegas (id_empresa,id_sucursal,codigo,nombre,id_usuario_creacion,created_at,updated_at)
             VALUES (?,?,?,?,?,{auditoria})"), (empresa, sucursal()?, texto("codigo", 60)?, texto("nombre", 160)?, usuario))?,
         Paso::Periodos => {

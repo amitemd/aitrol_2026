@@ -1,6 +1,7 @@
 pub mod http;
 pub mod importaciones;
 pub(super) mod persistencia;
+pub mod sucursales;
 pub mod vista;
 
 pub const RUTA: &str = "/configuracion/importaciones";

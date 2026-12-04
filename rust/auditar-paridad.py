@@ -144,6 +144,7 @@ def matriz(rutas, nativas):
         f"Hay {conteo['PARTIAL']} candidatos con coincidencia estructural, {conteo['BLOCKED']} coincidencias clínicas bloqueadas en PostgreSQL y {conteo['NOT_STARTED']} entradas sin coincidencia automática.",
         "Las coincidencias son candidatos para revisión. Los alias, las rutas con parámetros opcionales y el comportamiento real se contrastan en ROUTE_PARITY.md.",
         "Las vistas son referencias directas detectadas y los servicios son importaciones del controlador. Las vistas indirectas, las delegaciones de negocio y la persistencia se verifican por flujo.",
+        "Para el alcance de las pruebas de sucursales, contexto y documentos fiscales, consulta MIGRATION_STATUS.md.",
         "",
     ]
     for fila in [encabezados, ("---",) * len(encabezados), *filas]:

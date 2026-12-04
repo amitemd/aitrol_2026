@@ -1,0 +1,807 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use aitrol::fiscal::{self, DatosEmision, IdentidadElectronica, TipoDocumento};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use super::{
+    compra::{
+        Error, PAGOS, campo, id_regla, importe, numero, partida, publicar_asiento, requerido, texto,
+    },
+    dominio::Ambito,
+};
+use crate::{
+    modulos::{configuracion::persistencia::marca, empresas::insertar_id},
+    persistencia::{Conexion, Consulta},
+};
+
+pub const RUTA_VENTA: &str = "/ventas/documentos";
+pub const TARIFAS: [(u64, u64); 8] = [
+    (0, 0),
+    (2, 12),
+    (3, 14),
+    (4, 15),
+    (5, 5),
+    (6, 0),
+    (7, 0),
+    (10, 13),
+];
+
+#[derive(Clone, Copy)]
+pub(crate) struct Fiscal {
+    pub ambiente: u8,
+    pub inicio: u32,
+}
+
+pub struct Guardada {
+    pub id: u64,
+    pub numero: String,
+    pub clave_acceso: String,
+    pub subtotal: u64,
+    pub impuesto: u64,
+    pub total: u64,
+    pub asiento: u64,
+}
+
+struct Factura<'a> {
+    fecha: &'a str,
+    cliente: u64,
+    pago: &'a str,
+    plazo: u64,
+    observacion: Option<&'a str>,
+    propina: bool,
+    adicionales: Vec<Value>,
+    filas: Vec<Fila<'a>>,
+}
+
+struct Fila<'a> {
+    producto: Option<u64>,
+    bodega: Option<u64>,
+    descripcion: Option<&'a str>,
+    cantidad: u64,
+    precio: u64,
+    descuento: u64,
+    iva: Option<u64>,
+}
+
+struct Linea {
+    descripcion: String,
+    codigo: Option<String>,
+    iva: u64,
+    tasa: u64,
+    subtotal: u64,
+    impuesto: u64,
+    cuentas: Value,
+    operacion: Option<u64>,
+}
+
+fn validar<'a>(datos: &'a Value, ambito: &Ambito, hoy: &str) -> Result<Factura<'a>, Error> {
+    let datos = datos
+        .as_object()
+        .ok_or_else(|| campo("factura", "Completa la factura."))?;
+    let fecha = requerido(datos, "fecha", 10)?;
+    if !fiscal::fecha_iso_valida(fecha) || fecha > hoy || fecha[..4].parse() != Ok(ambito.periodo) {
+        return Err(campo(
+            "fecha",
+            "Elige una fecha del ejercicio seleccionado hasta el día de hoy.",
+        ));
+    }
+    for clave in ["id_bodega", "borrador", "frecuencia", "primera_fecha"] {
+        if datos
+            .get(clave)
+            .is_some_and(|v| !v.is_null() && v.as_str() != Some(""))
+        {
+            return Err(campo(
+                clave,
+                "Este campo no está disponible en el registro de factura individual.",
+            ));
+        }
+    }
+    let cliente = importe(datos, "id_tercero", 0, 1, i64::MAX as u64, false)?.unwrap();
+    let pago = requerido(datos, "forma_pago", 2)?;
+    if !PAGOS.iter().any(|(codigo, _)| *codigo == pago) {
+        return Err(campo("forma_pago", "Selecciona una forma de pago válida."));
+    }
+    let plazo = importe(datos, "plazo_dias", 0, 0, 3650, true)?.unwrap_or_default();
+    let observacion = texto(datos, "observacion", 500)?;
+    let propina = match datos.get("aplicar_propina") {
+        None | Some(Value::Bool(false)) => false,
+        Some(Value::Bool(true)) => true,
+        Some(v) => match numero(Some(v), 0) {
+            Some(0) => false,
+            Some(1) => true,
+            _ => {
+                return Err(campo(
+                    "aplicar_propina",
+                    "Elige si corresponde aplicar propina.",
+                ));
+            }
+        },
+    };
+    let mut adicionales = Vec::new();
+    if let Some(valor) = datos.get("informacion_adicional") {
+        let filas = valor.as_array().filter(|v| v.len() <= 5).ok_or_else(|| {
+            campo(
+                "informacion_adicional",
+                "Ingresa hasta cinco campos adicionales.",
+            )
+        })?;
+        for fila in filas {
+            let fila = fila
+                .as_object()
+                .filter(|m| m.keys().all(|k| matches!(k.as_str(), "nombre" | "valor")))
+                .ok_or_else(|| campo("informacion_adicional", "Revisa los campos adicionales."))?;
+            match (texto(fila, "nombre", 299)?, texto(fila, "valor", 299)?) {
+                (Some(nombre), Some(valor)) => {
+                    adicionales.push(json!({"nombre":nombre,"valor":valor}))
+                }
+                (None, None) => {}
+                _ => {
+                    return Err(campo(
+                        "informacion_adicional",
+                        "Completa el nombre y el valor de cada campo adicional.",
+                    ));
+                }
+            }
+        }
+    }
+    let filas = datos
+        .get("lineas")
+        .and_then(Value::as_array)
+        .filter(|v| (1..=100).contains(&v.len()))
+        .ok_or_else(|| campo("lineas", "Agrega entre una y cien líneas."))?;
+    let filas = filas
+        .iter()
+        .enumerate()
+        .map(|(i, fila)| {
+            let resultado = (|| {
+                let fila = fila
+                    .as_object()
+                    .filter(|m| {
+                        m.keys().all(|k| {
+                            matches!(
+                                k.as_str(),
+                                "id_producto"
+                                    | "id_bodega"
+                                    | "descripcion"
+                                    | "cantidad"
+                                    | "precio"
+                                    | "iva_codigo"
+                                    | "descuento"
+                            )
+                        })
+                    })
+                    .ok_or_else(|| campo("datos", "Revisa los campos de esta línea."))?;
+                Ok(Fila {
+                    producto: importe(fila, "id_producto", 0, 1, i64::MAX as u64, true)?,
+                    bodega: importe(fila, "id_bodega", 0, 1, i64::MAX as u64, true)?,
+                    descripcion: texto(fila, "descripcion", 255)?,
+                    cantidad: importe(fila, "cantidad", 3, 1, 1_000_000_000, false)?.unwrap(),
+                    precio: importe(fila, "precio", 4, 1, 1_000_000_000_000, false)?.unwrap(),
+                    descuento: importe(fila, "descuento", 2, 0, 10_000_000_000_000, true)?
+                        .unwrap_or_default(),
+                    iva: importe(fila, "iva_codigo", 0, 0, 10, true)?
+                        .map(|id| {
+                            TARIFAS
+                                .iter()
+                                .any(|t| t.0 == id)
+                                .then_some(id)
+                                .ok_or_else(|| {
+                                    campo("iva_codigo", "Selecciona un tratamiento de IVA válido.")
+                                })
+                        })
+                        .transpose()?,
+                })
+            })();
+            resultado.map_err(|error| match error {
+                Error::Campo(clave, mensaje) => campo(format!("lineas.{i}.{clave}"), mensaje),
+                error => error,
+            })
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    Ok(Factura {
+        fecha,
+        cliente,
+        pago,
+        plazo,
+        observacion,
+        propina,
+        adicionales,
+        filas,
+    })
+}
+
+pub fn guardar(
+    db: &mut Conexion,
+    ambito: &Ambito,
+    usuario: u64,
+    hoy: &str,
+    fiscal: Fiscal,
+    datos: &Value,
+) -> Result<Guardada, Error> {
+    let factura = validar(datos, ambito, hoy)?;
+    db.escritura(|db| registrar(db, ambito, usuario, fiscal, factura))
+}
+
+fn registrar(
+    db: &mut Conexion,
+    ambito: &Ambito,
+    usuario: u64,
+    fiscal: Fiscal,
+    factura: Factura<'_>,
+) -> Result<Guardada, Error> {
+    let empresa = ambito.empresa;
+    let (ruc, razon_social, direccion): (String, String, String) = db.exec_first(
+        "SELECT ruc,razon_social,COALESCE(direccion,'') FROM erp_empresas
+         WHERE id = ? AND activo AND NOT configuracion_inicial_pendiente AND deleted_at IS NULL FOR UPDATE", (empresa,)
+    )?.filter(|(ruc, razon, dir): &(String, String, String)| ruc.len() == 13 && ruc.bytes().all(|c| c.is_ascii_digit())
+        && !razon.trim().is_empty() && !dir.trim().is_empty()).ok_or_else(||
+        campo("emisor", "Configura el RUC, la razón social y la dirección de la empresa activa."))?;
+    let cliente: Option<(String, String, u64, Option<String>, Option<String>, Option<String>)> = db.exec_first(
+        "SELECT TRIM(CONCAT(COALESCE(p.nombre,''),' ',COALESCE(p.apellido,''))),COALESCE(p.identificacion,''),COALESCE(p.id_tipo_identificacion,0),p.direccion,p.telefono,p.email
+         FROM erp_clientes c JOIN personas p ON p.id = c.id_persona WHERE c.id_empresa = ? AND c.id = ? AND c.activo FOR UPDATE", (empresa, factura.cliente)
+    )?;
+    let invalido = || {
+        campo(
+            "id_tercero",
+            "Elige un cliente activo de la empresa con identificación fiscal válida.",
+        )
+    };
+    let (nombre, identificacion, tipo, dir, telefono, email) = cliente.ok_or_else(invalido)?;
+    let identificacion = identificacion.trim().to_ascii_uppercase();
+    let tipo_sri = identificacion_sri(tipo, &identificacion)
+        .filter(|_| !nombre.is_empty())
+        .ok_or_else(invalido)?;
+    let tarifas = tarifas(db, empresa, factura.fecha)?;
+    let mut lineas = factura
+        .filas
+        .iter()
+        .enumerate()
+        .map(|(i, fila)| preparar_linea(db, ambito, &tarifas, i, fila))
+        .collect::<Result<Vec<_>, _>>()?;
+    let subtotal = lineas.iter().map(|l| l.subtotal).sum::<u64>();
+    let impuesto = lineas.iter().map(|l| l.impuesto).sum::<u64>();
+    let propina = if factura.propina {
+        (subtotal + 5) / 10
+    } else {
+        0
+    };
+    let total = subtotal + impuesto + propina;
+    let reglas = reglas_venta(db, empresa, factura.fecha)?;
+    let identidad = identidad(db, ambito, factura.fecha, &ruc, fiscal)?;
+    let detalle_fiscal = json!({
+        "emisor":{"ruc":ruc,"razon_social":razon_social,"direccion":direccion},
+        "cliente":{"nombre":nombre,"identificacion":identificacion,"tipo_sri":tipo_sri,"direccion":dir,"telefono":telefono,"email":email},
+        "forma_pago":factura.pago,"plazo_dias":factura.plazo,"informacion_adicional":factura.adicionales,
+        "lineas":lineas.iter().zip(&factura.filas).map(|(l,f)| json!({
+            "iva_codigo":l.iva,"descuento":f.descuento as f64 / 100.0,"codigo_producto":l.codigo
+        })).collect::<Vec<_>>(),
+        "numero":identidad.numero,"clave_acceso":identidad.clave_acceso,"ambiente":fiscal.ambiente.to_string(),
+        "tipo_emision":"1","propina_centavos":propina,"total_pago_centavos":total
+    });
+    let marca = marca(db);
+    let id = insertar_id(db, &format!("INSERT INTO com_documentos
+        (id_empresa,id_sucursal,modulo,tipo,numero,emisor,id_cliente,tercero,fecha,subtotal,impuesto,propina,total,observacion,datos_factura,id_usuario_creacion,created_at,updated_at)
+        VALUES (?,?, 'ventas','documentos',?,0,?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),
+        mysql::Params::Positional(vec![empresa.into(),ambito.sucursal.into(),(&identidad.numero).into(),
+            factura.cliente.into(),nombre.into(),factura.fecha.into(),subtotal.into(),impuesto.into(),propina.into(),total.into(),
+            factura.observacion.into(),detalle_fiscal.to_string().into(),usuario.into()]))?;
+    let mut partidas = Vec::new();
+    for (clave, monto, haber) in [
+        ("clientes", total, false),
+        ("ventas", subtotal, true),
+        ("impuesto_ventas", impuesto, true),
+        ("propinas_por_pagar", propina, true),
+    ] {
+        partidas.extend(partida(&reglas, clave, monto, haber)?);
+    }
+    let mut orden = factura
+        .filas
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.bodega.is_some())
+        .collect::<Vec<_>>();
+    orden.sort_by_key(|(_, f)| (f.producto, f.bodega));
+    let mut costos = BTreeMap::new();
+    for (i, fila) in orden {
+        let producto = fila.producto.unwrap();
+        let (operacion, costo) = salida(
+            db,
+            empresa,
+            usuario,
+            id,
+            producto,
+            fila.bodega.unwrap(),
+            fila.cantidad,
+        )?;
+        lineas[i].operacion = Some(operacion);
+        if costo > 0 {
+            let cuentas = &lineas[i].cuentas;
+            let cuenta = |clave: &str| {
+                id_regla(&cuentas[clave])
+                    .or_else(|| id_regla(&reglas[clave]))
+                    .ok_or_else(|| {
+                        campo(
+                            "contabilidad",
+                            format!("Configura la regla contable «{clave}»."),
+                        )
+                    })
+            };
+            *costos
+                .entry((producto, cuenta("costo_ventas")?, cuenta("inventario")?))
+                .or_insert(0) += costo;
+        }
+    }
+    for ((_, cuenta_costo, cuenta_inventario), costo) in costos {
+        partidas.extend([(cuenta_costo, costo, 0), (cuenta_inventario, 0, costo)]);
+    }
+    for (linea, fila) in lineas.iter().zip(&factura.filas) {
+        db.exec_drop("INSERT INTO com_lineas (id_empresa,id_documento,id_producto,id_bodega,id_operacion,descripcion,cantidad,precio,tasa,subtotal,impuesto,total)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (empresa,id,fila.producto,fila.bodega,linea.operacion,&linea.descripcion,
+            fila.cantidad,fila.precio,linea.tasa,linea.subtotal,linea.impuesto,linea.subtotal + linea.impuesto))?;
+    }
+    let asiento = publicar_asiento(
+        db,
+        empresa,
+        usuario,
+        id,
+        factura.fecha,
+        &format!("Ventas · {}", identidad.numero),
+        partidas,
+    )?;
+    Ok(Guardada {
+        id,
+        numero: identidad.numero,
+        clave_acceso: identidad.clave_acceso,
+        subtotal,
+        impuesto,
+        total,
+        asiento,
+    })
+}
+
+fn identificacion_sri(tipo: u64, id: &str) -> Option<&'static str> {
+    let digitos = |cantidad| id.len() == cantidad && id.bytes().all(|c| c.is_ascii_digit());
+    match tipo {
+        1 if digitos(10) => Some("05"),
+        2 if digitos(13) && id != "9999999999999" => Some("04"),
+        3 if id.len() <= 30
+            && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') =>
+        {
+            Some("06")
+        }
+        _ => None,
+    }
+}
+
+fn identidad(
+    db: &mut Conexion,
+    ambito: &Ambito,
+    fecha: &str,
+    ruc: &str,
+    config: Fiscal,
+) -> Result<IdentidadElectronica, Error> {
+    let serie: Option<(Option<String>, Option<String>)> = db.exec_first(
+        "SELECT establecimiento_sri,punto_emision_sri FROM erp_sucursales WHERE id_empresa = ? AND id = ? FOR UPDATE",
+        (ambito.empresa, ambito.sucursal))?;
+    let (establecimiento, punto_emision) = match serie {
+        Some((Some(e), Some(p))) if fiscal::serie_valida(&e) && fiscal::serie_valida(&p) => (e, p),
+        _ => {
+            return Err(campo(
+                "emisor",
+                "Configura el establecimiento y el punto de emisión SRI de la sucursal activa.",
+            ));
+        }
+    };
+    let minimo = format!("{establecimiento}-{punto_emision}-000000001");
+    let maximo = format!("{establecimiento}-{punto_emision}-999999999");
+    let formato = db.sql(
+        "numero REGEXP '^[0-9]{3}-[0-9]{3}-[0-9]{9}$'",
+        "numero ~ '^[0-9]{3}-[0-9]{3}-[0-9]{9}$'",
+    );
+    let previo: Option<String> = db.exec_first(format!("SELECT numero FROM com_documentos WHERE id_empresa = ? AND modulo = 'ventas'
+        AND tipo = 'documentos' AND emisor = 0 AND numero BETWEEN ? AND ? AND {formato} ORDER BY numero DESC LIMIT 1"),
+        (ambito.empresa, minimo, maximo))?;
+    let ultimo = previo
+        .and_then(|numero| numero.get(8..)?.parse::<u32>().ok())
+        .unwrap_or_default();
+    if config.inicio == 0 || config.inicio > 999_999_999 || !matches!(config.ambiente, 1 | 2) {
+        return Err(campo(
+            "emisor",
+            "Revisa el ambiente y el secuencial inicial configurados para el SRI.",
+        ));
+    }
+    let mut bytes = [0; 8];
+    getrandom::fill(&mut bytes).map_err(|_| {
+        Error::Conflicto("No se pudo generar la identidad fiscal. Vuelve a intentar.")
+    })?;
+    fiscal::identidad(DatosEmision {
+        fecha,
+        tipo: TipoDocumento::Factura,
+        ruc,
+        ambiente: config.ambiente,
+        establecimiento: &establecimiento,
+        punto_emision: &punto_emision,
+        secuencial: config.inicio.max(ultimo + 1),
+        codigo_numerico: (u64::from_ne_bytes(bytes) % 100_000_000) as u32,
+    })
+    .ok_or_else(|| {
+        campo(
+            "emisor",
+            "Se agotó el secuencial del punto de emisión. Configura otro punto autorizado.",
+        )
+    })
+}
+
+pub fn tarifas(db: &mut Conexion, empresa: u64, fecha: &str) -> Result<BTreeMap<u64, u64>, Error> {
+    let valor = db.sql("CAST(valor AS CHAR)", "CAST(valor AS TEXT)");
+    let filas: Vec<(String, String, bool)> = db.exec(
+        format!(
+            "SELECT codigo,{valor},activo FROM erp_parametros_fiscales
+        WHERE id_empresa = ? AND concepto = 'iva' AND unidad = 'porcentaje' AND vigente_desde <= ?
+        ORDER BY vigente_desde DESC,id DESC"
+        ),
+        (empresa, fecha),
+    )?;
+    let mut tarifas = BTreeMap::from([(0, 0), (6, 0), (7, 0)]);
+    let mut vistos = BTreeSet::new();
+    for (codigo, valor, activo) in filas {
+        if let Ok(codigo) = codigo.parse::<u64>() {
+            if let Some((_, nominal)) = TARIFAS.iter().find(|t| t.0 == codigo) {
+                if vistos.insert(codigo) {
+                    if !activo {
+                        tarifas.remove(&codigo);
+                    } else if valor.parse::<f64>() == Ok(*nominal as f64) {
+                        tarifas.insert(codigo, *nominal);
+                    }
+                }
+            }
+        }
+    }
+    Ok(tarifas)
+}
+
+fn preparar_linea(
+    db: &mut Conexion,
+    ambito: &Ambito,
+    tarifas: &BTreeMap<u64, u64>,
+    i: usize,
+    fila: &Fila<'_>,
+) -> Result<Linea, Error> {
+    let campo = |clave, mensaje| campo(format!("lineas.{i}.{clave}"), mensaje);
+    let (nombre, codigo, iva, fisico, cuentas) = if let Some(id) = fila.producto {
+        let (nombre,codigo,tipo,iva,cuentas): (String,String,String,Option<u64>,Option<String>) = db.exec_first(
+            "SELECT p.nombre,p.codigo,p.tipo_producto,p.iva_codigo,COALESCE(t.cuentas,p.cuentas)
+             FROM inv_productos p LEFT JOIN inv_categorias c ON c.id_empresa = p.id_empresa AND c.id = p.id_categoria
+             LEFT JOIN inv_plantillas_contables t ON t.id_empresa = p.id_empresa AND t.id = c.id_plantilla_contable AND t.activo
+             WHERE p.id_empresa = ? AND p.id = ? AND p.activo", (ambito.empresa,id)
+        )?.ok_or_else(|| campo("id_producto", "Selecciona un producto o servicio activo de la empresa."))?;
+        let cuentas = cuentas
+            .map(|valor| serde_json::from_str(&valor))
+            .transpose()
+            .map_err(|_| campo("id_producto", "Revisa la plantilla contable del producto."))?
+            .unwrap_or(Value::Null);
+        (Some(nombre), Some(codigo), iva, tipo == "producto", cuentas)
+    } else {
+        (None, None, fila.iva, false, Value::Null)
+    };
+    if fisico {
+        let activo: Option<u64> = db.exec_first(
+            "SELECT id FROM inv_bodegas WHERE id_empresa = ? AND id_sucursal = ? AND id = ? AND activo FOR UPDATE",
+            (ambito.empresa,ambito.sucursal,fila.bodega))?;
+        if activo.is_none() {
+            return Err(campo(
+                "id_bodega",
+                "Selecciona una bodega activa de esta sucursal.",
+            ));
+        }
+    } else if fila.bodega.is_some() {
+        return Err(campo(
+            "id_bodega",
+            "La bodega corresponde a productos inventariables.",
+        ));
+    }
+    let iva = iva.ok_or_else(|| {
+        campo(
+            "iva_codigo",
+            "Indica el tratamiento de IVA del concepto o en la ficha del producto.",
+        )
+    })?;
+    let tasa = tarifas.get(&iva).copied().ok_or_else(|| {
+        campo(
+            "iva_codigo",
+            "Selecciona una tarifa vigente para la fecha de la factura.",
+        )
+    })? * 100;
+    let descripcion = fila
+        .descripcion
+        .map(str::to_owned)
+        .or(nombre)
+        .ok_or_else(|| campo("descripcion", "Ingresa el concepto de la línea."))?;
+    let base = ((u128::from(fila.cantidad) * u128::from(fila.precio) + 50_000) / 100_000) as u64;
+    let subtotal = base
+        .checked_sub(fila.descuento)
+        .ok_or_else(|| campo("descuento", "El descuento supera el importe de la línea."))?;
+    let impuesto = (subtotal * tasa + 5_000) / 10_000;
+    Ok(Linea {
+        descripcion,
+        codigo,
+        iva,
+        tasa,
+        subtotal,
+        impuesto,
+        cuentas,
+        operacion: None,
+    })
+}
+
+fn reglas_venta(db: &mut Conexion, empresa: u64, fecha: &str) -> Result<Value, Error> {
+    let inicio = db.sql("CAST(fecha_inicio AS CHAR)", "CAST(fecha_inicio AS TEXT)");
+    let configuracion: Option<(bool, Option<String>, String)> = db.exec_first(
+        format!(
+            "SELECT activa,{inicio},reglas FROM co_integraciones WHERE id_empresa = ? FOR UPDATE"
+        ),
+        (empresa,),
+    )?;
+    let (true, Some(inicio), reglas) = configuracion.ok_or_else(|| {
+        campo(
+            "contabilidad",
+            "Activa la contabilización automática para registrar facturas.",
+        )
+    })?
+    else {
+        return Err(campo(
+            "contabilidad",
+            "Activa la contabilización automática y configura su fecha de inicio.",
+        ));
+    };
+    if fecha < inicio.as_str() {
+        return Err(campo(
+            "contabilidad",
+            "La contabilización automática debe estar vigente desde la fecha de la factura.",
+        ));
+    }
+    serde_json::from_str(&reglas).map_err(|_| {
+        campo(
+            "contabilidad",
+            "Revisa las reglas de contabilización automática.",
+        )
+    })
+}
+
+fn salida(
+    db: &mut Conexion,
+    empresa: u64,
+    usuario: u64,
+    documento: u64,
+    producto: u64,
+    bodega: u64,
+    cantidad: u64,
+) -> Result<(u64, u64), Error> {
+    let (anterior, costo): (u64,u64) = db.exec_first(
+        "SELECT cantidad,costo_promedio FROM inv_existencias WHERE id_empresa = ? AND id_producto = ? AND id_bodega = ? FOR UPDATE",
+        (empresa,producto,bodega))?.unwrap_or_default();
+    let saldo = anterior.checked_sub(cantidad).ok_or(Error::Conflicto(
+        "Existencia insuficiente para registrar los productos en la bodega seleccionada.",
+    ))?;
+    let promedio = if saldo == 0 { 0 } else { costo };
+    let referencia = format!("ventas/{documento}");
+    let huella = format!("{:x}", Sha256::digest(json!({
+        "tipo":"salida","id_producto":producto,"id_bodega":bodega,"id_bodega_destino":null,
+        "cantidad":cantidad,"costo_unitario":null,"motivo":"Registro de venta","referencia":referencia
+    }).to_string().as_bytes()));
+    let marca = marca(db);
+    let operacion = insertar_id(db, &format!("INSERT INTO inv_operaciones (id_empresa,id_usuario,id_producto,id_bodega,tipo,cantidad,costo_unitario,motivo,referencia,huella,created_at)
+        VALUES (?,?,?,?,'salida',?,?,'Registro de venta',?,?,{marca})"), (empresa,usuario,producto,bodega,cantidad,costo,referencia,huella))?;
+    db.exec_drop("UPDATE inv_existencias SET cantidad = ?, costo_promedio = ? WHERE id_empresa = ? AND id_producto = ? AND id_bodega = ?",
+        (saldo,promedio,empresa,producto,bodega))?;
+    db.exec_drop("INSERT INTO inv_kardex (id_empresa,id_operacion,id_producto,id_bodega,variacion,saldo_anterior,saldo,costo_unitario,costo_promedio)
+        VALUES (?,?,?,?,?,?,?,?,?)", (empresa,operacion,producto,bodega,-(cantidad as i64),anterior,saldo,costo,promedio))?;
+    let valor = ((u128::from(cantidad) * u128::from(costo) + 50_000) / 100_000) as u64;
+    Ok((operacion, valor))
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    fn factura() -> Value {
+        json!({"fecha":"2026-11-20","id_tercero":3,"forma_pago":"20","aplicar_propina":true,
+            "informacion_adicional":[{"nombre":"Pedido","valor":"123"}],
+            "lineas":[{"id_producto":4,"id_bodega":7,"cantidad":"2.005","precio":"10","descuento":"1"},
+                       {"descripcion":"Consulta","cantidad":1,"precio":"10","iva_codigo":0}]})
+    }
+
+    #[test]
+    fn valida_empresa_fiscal_y_precision_de_factura() {
+        assert_eq!(identificacion_sri(3, "AB-819"), Some("06"));
+        assert_eq!(identificacion_sri(2, "9999999999999"), None);
+        assert_eq!(identificacion_sri(1, "0921234567"), Some("05"));
+        let ambito = Ambito {
+            empresa: 1,
+            sucursal: 11,
+            periodo: 2026,
+        };
+        let mut entrada = factura();
+        assert!(validar(&entrada, &ambito, "2026-11-20").is_ok());
+        entrada["lineas"][0]["precio"] = json!("1.00001");
+        assert!(
+            matches!(validar(&entrada,&ambito,"2026-11-20"), Err(Error::Campo(c,_)) if c == "lineas.0.precio")
+        );
+        assert!(
+            matches!(validar(&entrada,&ambito,"2026-11-19"), Err(Error::Campo(c,_)) if c == "fecha")
+        );
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    #[ignore = "requiere el esquema Laravel en el PostgreSQL local descartable aitrol_pruebas"]
+    fn venta_postgresql_guarda_clave_kardex_asiento_y_revierte_fallos() {
+        use crate::{persistencia::Base, postgresql::Configuracion};
+        let perfil = std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+        let v: BTreeMap<_, _> = dotenvy::from_path_iter(perfil)
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(v["DB_HOST"], "127.0.0.1");
+        assert_eq!(v["DB_DATABASE"], "aitrol_pruebas");
+        let mut db = Conexion::abrir(Base::Postgres(Configuracion {
+            biblioteca: v["AITROL_LIBPQ"].clone().into(),
+            host: v["DB_HOST"].clone(),
+            puerto: v["DB_PORT"].parse().unwrap(),
+            base: v["DB_DATABASE"].clone(),
+            usuario: v["DB_USERNAME"].clone(),
+            clave: v["DB_PASSWORD"].clone(),
+            ssl: "disable".into(),
+        }))
+        .unwrap();
+        for tabla in [
+            "erp_empresas",
+            "erp_sucursales",
+            "personas",
+            "erp_clientes",
+            "erp_parametros_fiscales",
+            "inv_productos",
+            "inv_bodegas",
+            "inv_plantillas_contables",
+            "inv_categorias",
+            "inv_existencias",
+            "inv_operaciones",
+            "inv_kardex",
+            "com_documentos",
+            "com_lineas",
+            "co_integraciones",
+            "co_periodos",
+            "co_cuentas",
+            "co_asientos",
+            "co_lineas",
+        ] {
+            db.exec_drop(
+                &format!("CREATE TEMP TABLE {tabla} (LIKE public.{tabla} INCLUDING ALL)"),
+                (),
+            )
+            .unwrap();
+        }
+        for sql in [
+            "INSERT INTO erp_empresas (id,ruc,razon_social,direccion,configuracion_inicial_pendiente)
+                VALUES (1,'1000000000001','Emisor','Matriz',FALSE),(2,'1000000000002','Otra','Matriz',FALSE)",
+            "INSERT INTO erp_sucursales (id,id_empresa,codigo,nombre,establecimiento_sri,punto_emision_sri)
+                VALUES (11,1,'MATRIZ','Matriz','001','002'),(12,1,'SUR','Sur','001','003')",
+            "INSERT INTO personas (id,nombre,apellido,identificacion,id_tipo_identificacion) VALUES
+                (3,'Ana','Paz','0921234567',1),(6,'Luis','Paz','0921234568',1)",
+            "INSERT INTO erp_clientes (id,id_empresa,id_persona,activo) VALUES (3,1,3,TRUE),(6,2,6,TRUE)",
+            "INSERT INTO erp_parametros_fiscales (id_empresa,concepto,codigo,nombre,unidad,valor,vigente_desde,activo)
+                VALUES (1,'iva','4','IVA','porcentaje',15,'2026-01-01',TRUE)",
+            "INSERT INTO inv_plantillas_contables (id,id_empresa,codigo,nombre,cuentas,activo)
+                VALUES (8,1,'MED','Medicamentos','{\"costo_ventas\":104,\"inventario\":105}',TRUE)",
+            "INSERT INTO inv_categorias (id,id_empresa,codigo,nombre,id_plantilla_contable,activo) VALUES (9,1,'MED','Medicamentos',8,TRUE)",
+            "INSERT INTO inv_productos (id,id_empresa,codigo,nombre,unidad,tipo_producto,iva_codigo,id_categoria,activo)
+                VALUES (4,1,'P','Producto','unidad','producto',4,9,TRUE)",
+            "INSERT INTO inv_bodegas (id,id_empresa,id_sucursal,codigo,nombre,activo) VALUES
+                (7,1,11,'001','Principal',TRUE),(8,1,12,'002','Sur',TRUE)",
+            "INSERT INTO inv_existencias (id_empresa,id_producto,id_bodega,cantidad,costo_promedio) VALUES (1,4,7,5000,25000)",
+            "INSERT INTO co_cuentas (id,id_empresa,codigo,nombre,clase,activo,auxiliar,efectivo)
+                VALUES (101,1,'1','Clientes','activo',TRUE,TRUE,FALSE),(102,1,'2','Ventas','ingreso',TRUE,TRUE,FALSE),
+                   (103,1,'3','IVA ventas','pasivo',TRUE,TRUE,FALSE),(104,1,'4','Costo venta','gasto',TRUE,TRUE,FALSE),
+                   (105,1,'5','Inventario','activo',TRUE,TRUE,FALSE),(106,1,'6','Propinas','pasivo',TRUE,TRUE,FALSE)",
+            "INSERT INTO co_periodos (id,id_empresa,nombre,desde,hasta) VALUES (9,1,'2026','2026-01-01','2026-12-31')",
+            "INSERT INTO co_integraciones (id_empresa,activa,fecha_inicio,reglas,tesoreria) VALUES
+                (1,TRUE,'2026-01-01','{\"clientes\":101,\"ventas\":102,\"impuesto_ventas\":103,\"propinas_por_pagar\":106}','{}')",
+        ] { db.exec_drop(sql,()).unwrap_or_else(|e| panic!("{sql}: {e}")); }
+
+        let ambito = Ambito {
+            empresa: 1,
+            sucursal: 11,
+            periodo: 2026,
+        };
+        let config = Fiscal {
+            ambiente: 1,
+            inicio: 17,
+        };
+        let hoy = "2026-11-20";
+        let registrar = |db: &mut Conexion, datos| guardar(db, &ambito, 42, hoy, config, datos);
+        let entrada = factura();
+        let venta = registrar(&mut db, &entrada).unwrap();
+        assert_eq!(
+            (&*venta.numero, venta.subtotal, venta.impuesto, venta.total),
+            ("001-002-000000017", 2905, 286, 3482)
+        );
+        assert_eq!(&venta.clave_acceso[..30], "201120260110000000000011001002");
+        assert_eq!(
+            fiscal::verificador(&venta.clave_acceso[..48]).unwrap() + b'0',
+            venta.clave_acceso.as_bytes()[48]
+        );
+        let (datos, propina): (String, u64) = db
+            .exec_first(
+                "SELECT datos_factura,propina FROM com_documentos WHERE id = ?",
+                (venta.id,),
+            )
+            .unwrap()
+            .unwrap();
+        let datos: Value = serde_json::from_str(&datos).unwrap();
+        assert_eq!(datos["cliente"]["nombre"], "Ana Paz");
+        assert_eq!(datos["clave_acceso"], venta.clave_acceso);
+        assert_eq!(propina, 291);
+        let partidas: Vec<(u64,u64,u64)> = db.exec(
+            "SELECT id_cuenta,debe,haber FROM co_lineas WHERE id_asiento = ? ORDER BY id_cuenta",(venta.asiento,)).unwrap();
+        assert_eq!(
+            partidas,
+            vec![
+                (101, 3482, 0),
+                (102, 0, 2905),
+                (103, 0, 286),
+                (104, 501, 0),
+                (105, 0, 501),
+                (106, 0, 291)
+            ]
+        );
+        let kardex: (i64, u64, u64) = db
+            .exec_first("SELECT variacion,saldo,costo_unitario FROM inv_kardex", ())
+            .unwrap()
+            .unwrap();
+        assert_eq!(kardex, (-2005, 2995, 25000));
+
+        let mut ajena = entrada.clone();
+        ajena["id_tercero"] = json!(6);
+        assert!(matches!(registrar(&mut db,&ajena),Err(Error::Campo(c,_)) if c == "id_tercero"));
+        ajena = entrada.clone();
+        ajena["lineas"][0]["id_bodega"] = json!(8);
+        assert!(
+            matches!(registrar(&mut db,&ajena),Err(Error::Campo(c,_)) if c == "lineas.0.id_bodega")
+        );
+        ajena["lineas"][0]["id_bodega"] = json!(7);
+        ajena["lineas"][0]["cantidad"] = json!("3");
+        assert!(matches!(
+            registrar(&mut db, &ajena),
+            Err(Error::Conflicto(_))
+        ));
+        db.exec_drop("UPDATE co_periodos SET cerrado_at = CURRENT_TIMESTAMP", ())
+            .unwrap();
+        assert!(matches!(
+            registrar(&mut db, &entrada),
+            Err(Error::Conflicto(_))
+        ));
+        for tabla in [
+            "com_documentos",
+            "inv_operaciones",
+            "inv_kardex",
+            "co_asientos",
+        ] {
+            assert_eq!(
+                db.exec_first::<u64, _>(format!("SELECT count(*) FROM {tabla}"), ())
+                    .unwrap(),
+                Some(1)
+            );
+        }
+        assert_eq!(
+            db.exec_first::<u64, _>("SELECT cantidad FROM inv_existencias", ())
+                .unwrap(),
+            Some(2995)
+        );
+        db.exec_drop("UPDATE co_periodos SET cerrado_at = NULL", ())
+            .unwrap();
+        let siguiente = registrar(&mut db, &entrada).unwrap();
+        assert_eq!(siguiente.numero, "001-002-000000018");
+    }
+}

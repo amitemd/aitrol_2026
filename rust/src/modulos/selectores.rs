@@ -135,14 +135,15 @@ fn sin_tildes(texto: &str) -> String {
         .collect()
 }
 
-pub fn consulta(parametros: &HashMap<String, String>) -> Option<(String, u64)> {
+pub fn consulta(parametros: &HashMap<String, String>) -> Option<(String, u64, bool)> {
     let termino = parametros.get("q").map_or("", |valor| valor.trim());
     let pagina: u64 = parametros
         .get("page")
         .map_or("1", String::as_str)
         .parse()
         .ok()?;
-    if termino.is_empty() || termino.chars().count() > 120 || !(1..=1000).contains(&pagina) {
+    let inicial = termino.is_empty();
+    if (inicial && pagina != 1) || termino.chars().count() > 120 || !(1..=1000).contains(&pagina) {
         return None;
     }
     let patron = termino
@@ -150,7 +151,18 @@ pub fn consulta(parametros: &HashMap<String, String>) -> Option<(String, u64)> {
         .replace('!', "!!")
         .replace('%', "!%")
         .replace('_', "!_");
-    Some((format!("%{patron}%"), (pagina - 1) * LIMITE as u64))
+    Some((format!("%{patron}%"), (pagina - 1) * LIMITE as u64, inicial))
+}
+
+pub fn respuesta_catalogo(filas: Vec<(impl ToString, String)>, inicial: bool) -> Response {
+    if inicial && filas.len() >= LIMITE {
+        return (
+            [(header::CACHE_CONTROL, "private, no-store")],
+            Json(json!({"results": [], "pagination": {"more": false}, "searchRequired": true})),
+        )
+            .into_response();
+    }
+    respuesta(filas)
 }
 
 pub fn respuesta(filas: Vec<(impl ToString, String)>) -> Response {
@@ -165,4 +177,35 @@ pub fn respuesta(filas: Vec<(impl ToString, String)>) -> Response {
         Json(json!({"results": resultados, "pagination": {"more": mas}})),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[tokio::test]
+    async fn abrir_el_catalogo_muestra_19_opciones_y_pide_buscar_desde_20() {
+        for (cantidad, inicial, visibles, buscar, mas) in [
+            (19, true, 19, false, false),
+            (20, true, 0, true, false),
+            (21, false, 20, false, true),
+        ] {
+            let opciones = (1..=cantidad)
+                .map(|id| (id, format!("Categoría {id}")))
+                .collect();
+            let cuerpo =
+                axum::body::to_bytes(respuesta_catalogo(opciones, inicial).into_body(), 8192)
+                    .await
+                    .unwrap();
+            let datos: serde_json::Value = serde_json::from_slice(&cuerpo).unwrap();
+            assert_eq!(datos["results"].as_array().unwrap().len(), visibles);
+            assert_eq!(datos["searchRequired"].as_bool().unwrap_or(false), buscar);
+            assert_eq!(datos["pagination"]["more"], mas);
+        }
+        assert_eq!(consulta(&HashMap::new()), Some(("%%".into(), 0, true)));
+        assert_eq!(
+            consulta(&[("q".into(), "%_".into()), ("page".into(), "2".into())].into()),
+            Some(("%!%!_%".into(), 20, false))
+        );
+    }
 }

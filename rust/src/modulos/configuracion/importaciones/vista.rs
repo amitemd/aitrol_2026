@@ -303,7 +303,7 @@ pub fn revision(
             } else {
                 let campo = format!("plantillas[{id}]");
                 write!(html, r#"<select class="form-select" id="plantilla-{id}" name="{campo}"
-                    data-select2-url="/configuracion/selectores/plantillas" data-select2-placeholder="Seleccionar plantilla activa">
+                    data-select2-min="0" data-select2-url="/configuracion/selectores/plantillas" data-select2-placeholder="Seleccionar plantilla activa">
                     <option value="">Seleccionar plantilla activa</option>"#).unwrap();
                 elegida(&mut html, elegidas.get(&campo));
                 html.push_str("</select>");
@@ -320,13 +320,13 @@ pub fn revision(
         <div class="card-body row g-3"><div class="col-12 col-md-6">
         <label class="form-label fw-semibold" for="bodega-apertura">Bodega</label>
         <select class="form-select" id="bodega-apertura" name="id_bodega_apertura" required
-            data-select2-url="/configuracion/selectores/bodegas" data-select2-placeholder="Seleccionar bodega activa">
+            data-select2-min="0" data-select2-url="/configuracion/selectores/bodegas" data-select2-placeholder="Seleccionar bodega activa">
             <option value="">Seleccionar bodega activa</option>"#);
         elegida(&mut html, elegidas.get("id_bodega_apertura"));
         html.push_str(r#"</select></div><div class="col-12 col-md-6">
         <label class="form-label fw-semibold" for="cuenta-apertura">Cuenta de contrapartida de apertura</label>
         <select class="form-select" id="cuenta-apertura" name="id_cuenta_apertura" required
-            data-select2-url="/configuracion/selectores/cuentas?clase=patrimonio" data-select2-placeholder="Seleccionar cuenta de patrimonio">
+            data-select2-min="0" data-select2-url="/configuracion/selectores/cuentas?clase=patrimonio" data-select2-placeholder="Seleccionar cuenta de patrimonio">
             <option value="">Seleccionar cuenta de patrimonio</option>"#);
         elegida(&mut html, elegidas.get("id_cuenta_apertura"));
         html.push_str(r#"</select></div><p class="col-12 small text-body-secondary mb-0">Cada ingreso debitará inventario y acreditará la cuenta de apertura seleccionada. Requiere <a href="/configuracion/importaciones/integracion">contabilización activa</a> y un <a href="/configuracion/importaciones/periodos">período abierto</a>.</p>

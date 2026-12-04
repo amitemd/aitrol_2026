@@ -1178,6 +1178,14 @@ mod pruebas {
         }
         let id = super::super::identificador().unwrap();
         let buscar = super::super::super::persistencia::buscar_opciones;
+        assert_eq!(
+            buscar(&mut db, 1001, None, "categorias", &HashMap::new(), "%%", 0).unwrap(),
+            Some(vec![(categoria, "Instrumental".into())])
+        );
+        assert_eq!(
+            buscar(&mut db, 1001, None, "plantillas", &HashMap::new(), "%%", 0).unwrap(),
+            Some(vec![(10, "Prueba".into())])
+        );
         let clase = [("clase".into(), "patrimonio".into())].into();
         assert_eq!(
             buscar(&mut db, 1001, None, "cuentas", &clase, "%3%", 0).unwrap(),

@@ -133,13 +133,13 @@ async fn buscar_opciones(
         "leer",
         move |db, empresa, _| {
             let fallo = |_| StatusCode::SERVICE_UNAVAILABLE;
-            let Some((patron, salto)) = selectores::consulta(&parametros) else {
+            let Some((patron, salto, inicial)) = selectores::consulta(&parametros) else {
                 return Ok(selectores::respuesta(Vec::<(String, String)>::new()));
             };
             let limite = selectores::LIMITE + 1;
             if campo == "profesionales" {
                 let filas = buscar_profesionales(db, empresa, &patron, salto).map_err(fallo)?;
-                return Ok(selectores::respuesta(filas));
+                return Ok(selectores::respuesta_catalogo(filas, inicial));
             }
             let filas: Vec<(String, String)> = db
                 .exec(
@@ -151,7 +151,7 @@ async fn buscar_opciones(
                     (empresa, campo, patron, salto),
                 )
                 .map_err(fallo)?;
-            Ok(selectores::respuesta(filas))
+            Ok(selectores::respuesta_catalogo(filas, inicial))
         },
     )
     .await

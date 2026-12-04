@@ -5,7 +5,97 @@ use crate::{modulos::panel::Cabecera, vista_acceso::escapar};
 use super::{
     EstadoInicial, PASOS, Paso, RUTA,
     persistencia::{CUENTAS_PRODUCTO, Ficha},
+    sucursales::{ErrorCampo, RUTA_SUCURSALES, Sucursal},
 };
+
+pub(super) fn listar_sucursales(registros: &[Sucursal]) -> String {
+    let mut html = encabezado("Sucursales", "bi-diagram-3");
+    write!(html, r#"<div class="d-flex justify-content-between gap-2 mb-3">
+        <a href="/configuraciones/importaciones" class="btn btn-outline-secondary btn-sm">Volver a Importaciones</a>
+        <a href="{RUTA_SUCURSALES}/crear" class="btn btn-primary" data-ajax-open="Nueva sucursal"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva sucursal</a></div>
+        <section class="card clientes-directorio" data-ajax-list><div class="table-responsive"><table class="table table-hover align-middle mb-0">
+        <thead><tr><th>Código</th><th>Nombre</th><th>Dirección</th><th>Serie SRI</th>
+        <th class="text-nowrap">Creado por</th><th class="text-nowrap">Creado el</th><th class="text-nowrap">Modificado por</th><th class="text-nowrap">Modificado el</th><th class="text-end">Acciones</th></tr></thead><tbody>"#).unwrap();
+    for (id, codigo, nombre, direccion, establecimiento, punto, creador, creacion, editor, edicion) in registros {
+        let serie = match (establecimiento, punto) {
+            (Some(establecimiento), Some(punto)) => format!("{}-{}", escapar(establecimiento), escapar(punto)),
+            _ => "Sin configurar".into(),
+        };
+        let fecha = |fecha: &Option<String>| {
+            let Some((anio, mes_dia)) = fecha.as_deref().and_then(|fecha| fecha.split_once('-')) else {
+                return String::from("—");
+            };
+            let Some((mes, dia)) = mes_dia.split_once('-') else { return "—".into(); };
+            escapar(&format!("{dia}/{mes}/{anio}"))
+        };
+        write!(html, r#"<tr><td>{}</td><th scope="row">{}</th><td>{}</td><td>{serie}</td>
+            <td>{}</td><td>{}</td><td>{}</td><td>{}</td>
+            <td class="text-end text-nowrap"><a class="btn btn-sm btn-outline-secondary" href="{RUTA_SUCURSALES}/{id}" data-ajax-open="Detalle de sucursal" aria-label="Detalle de sucursal"><i class="bi bi-eye" aria-hidden="true"></i></a>
+            <a class="btn btn-sm btn-outline-secondary" href="{RUTA_SUCURSALES}/{id}/editar" data-ajax-open="Editar sucursal" aria-label="Editar sucursal"><i class="bi bi-pencil" aria-hidden="true"></i></a></td></tr>"#,
+            escapar(codigo), escapar(nombre), escapar(direccion.as_deref().unwrap_or("Sin dirección")),
+            escapar(creador.as_deref().unwrap_or("—")), fecha(creacion), escapar(editor.as_deref().unwrap_or("—")), fecha(edicion)).unwrap();
+    }
+    if registros.is_empty() {
+        html.push_str(r#"<tr><td colspan="9" class="text-center py-5 text-body-secondary">Aún no hay sucursales registradas.</td></tr>"#);
+    }
+    write!(html, "</tbody></table></div><div class=\"card-footer small text-body-secondary\">{} registros</div></section></div></div>", registros.len()).unwrap();
+    html
+}
+
+pub(super) fn detalle_sucursal(registro: &Sucursal) -> String {
+    let (_, codigo, nombre, direccion, establecimiento, punto, ..) = registro;
+    let mut html = String::from(r#"<div class="app-content py-3"><div class="container-fluid"><div class="card" data-ajax-form>
+        <h1 class="card-header fs-5">Detalle de sucursal</h1><dl class="card-body row g-2 mb-0">"#);
+    for (campo, valor) in [("Código", Some(codigo.as_str())), ("Nombre", Some(nombre.as_str())),
+        ("Dirección", direccion.as_deref()), ("Establecimiento SRI", establecimiento.as_deref()),
+        ("Punto de emisión SRI", punto.as_deref())] {
+        write!(html, r#"<dt class="col-sm-5">{campo}</dt><dd class="col-sm-7">{}</dd>"#, escapar(valor.unwrap_or("—"))).unwrap();
+    }
+    write!(html, r#"</dl><div class="card-footer"><a href="{RUTA_SUCURSALES}" class="btn btn-outline-secondary" data-ajax-close>Volver</a></div></div></div></div>"#).unwrap();
+    html
+}
+
+pub(super) fn formulario_sucursal(
+    titulo: &str, registro: Option<&Sucursal>, invalido: Option<(&std::collections::HashMap<String, String>, &[ErrorCampo])>,
+) -> String {
+    let accion = registro.map_or_else(|| RUTA_SUCURSALES.to_owned(), |r| format!("{RUTA_SUCURSALES}/{}", r.0));
+    let mut html = format!(r#"<div class="app-content py-3"><div class="container-fluid">
+        <form class="card" method="post" action="{accion}" data-ajax-form data-ajax-urlencoded>
+        <h1 class="card-header fs-5">{titulo}</h1><div class="card-body">"#);
+    if registro.is_some() {
+        html.push_str(r#"<input type="hidden" name="_method" value="PUT">"#);
+    }
+    let campos = [
+        ("codigo", "Código interno", 30, registro.map(|r| r.1.as_str()), "required"),
+        ("nombre", "Nombre", 120, registro.map(|r| r.2.as_str()), "required"),
+        ("direccion", "Dirección", 255, registro.and_then(|r| r.3.as_deref()), ""),
+        ("establecimiento_sri", "Establecimiento SRI", 3, registro.and_then(|r| r.4.as_deref()), r#"inputmode="numeric" pattern="(?!000)[0-9]{3}" aria-describedby="sucursal-serie-ayuda""#),
+        ("punto_emision_sri", "Punto de emisión SRI", 3, registro.and_then(|r| r.5.as_deref()), r#"inputmode="numeric" pattern="(?!000)[0-9]{3}" aria-describedby="sucursal-serie-ayuda""#),
+    ];
+    html.push_str(r#"<section class="ficha-bloque"><h2 class="h6 mb-3">Identificación de la sucursal</h2><div class="row g-3">"#);
+    for (campo, etiqueta, longitud, valor, atributos) in campos {
+        if campo == "establecimiento_sri" {
+            html.push_str(r#"</div></section><section class="ficha-bloque mt-3"><h2 class="h6 mb-3">Facturación electrónica</h2><div class="row g-3">"#);
+        }
+        let principal = campo == "codigo" && registro.is_some_and(|r| r.1 == "PRINCIPAL");
+        let anterior = invalido.and_then(|(datos, _)| datos.get(campo)).map(String::as_str);
+        let valor = if principal { "PRINCIPAL" } else { anterior.or(valor).unwrap_or("") };
+        let error = invalido.and_then(|(_, errores)| errores.iter().find(|error| error.0 == campo));
+        let clase = if campo == "direccion" { "col-12" } else { "col-md-6" };
+        let readonly = if principal { "readonly" } else { "" };
+        let invalido = if error.is_some() { " is-invalid" } else { "" };
+        write!(html, r#"<div class="{clase}"><label class="form-label" for="sucursal-{campo}">{etiqueta}</label>
+            <input class="form-control{invalido}" id="sucursal-{campo}" name="{campo}" maxlength="{longitud}" value="{}" {atributos} {readonly}>"#, escapar(valor)).unwrap();
+        if let Some(error) = error {
+            write!(html, r#"<div class="invalid-feedback">{}</div>"#, escapar(error.1)).unwrap();
+        }
+        html.push_str("</div>");
+    }
+    write!(html, r#"</div><p class="form-text mb-0 mt-2" id="sucursal-serie-ayuda">Ambos campos requieren tres dígitos para facturar.</p></section>
+        </div><div class="card-footer d-flex justify-content-end gap-2"><a href="{RUTA_SUCURSALES}" class="btn btn-outline-secondary" data-ajax-close>Cancelar</a>
+        <button class="btn btn-primary" type="submit">Guardar sucursal</button></div></form></div></div>"#).unwrap();
+    html
+}
 
 fn encabezado(titulo: &str, icono: &str) -> String {
     format!(
@@ -110,15 +200,20 @@ pub fn inicio(estado: Option<&EstadoInicial>, arranque: bool, error: Option<&str
     html.push_str(r#"</div><section class="card"><div class="card-header"><h2 class="h5 mb-0">Datos para empezar a operar</h2></div>
         <div class="list-group list-group-flush">"#);
     for (paso, (listo, detalle)) in PASOS.into_iter().zip(&estado.pasos) {
+        let destino = if paso == Paso::Sucursales {
+            RUTA_SUCURSALES.to_owned()
+        } else {
+            format!("{RUTA}/{}", paso.clave())
+        };
         let (color, estado) = if *listo {
             ("success", "Configurado")
         } else {
             ("warning", "Pendiente")
         };
-        write!(html, r#"<a class="list-group-item list-group-item-action d-flex justify-content-between align-items-center gap-3" href="{RUTA}/{}">
+        write!(html, r#"<a class="list-group-item list-group-item-action d-flex justify-content-between align-items-center gap-3" href="{destino}">
           <span><strong class="d-block">{}</strong><small class="text-body-secondary">{}</small></span>
           <span class="d-flex align-items-center gap-2"><span class="badge text-bg-{color}">{estado}</span><i class="bi bi-chevron-right" aria-hidden="true"></i></span></a>"#,
-          paso.clave(), paso.titulo(), escapar(detalle)).unwrap();
+          paso.titulo(), escapar(detalle)).unwrap();
     }
     html.push_str("</div></section></div></div>");
     html
@@ -191,7 +286,7 @@ pub fn editar(paso: Paso, ficha: &Ficha, cabecera: &Cabecera, error: Option<&str
         html.push_str("</ul></section>");
     }
     if cabecera.sucursal.is_none() && matches!(paso, Paso::Bodegas | Paso::Tesoreria) {
-        write!(html, r#"<div class="alert alert-info">Selecciona una sucursal para continuar. <a href="{RUTA}/sucursales">Ir a sucursales</a></div></div></div>"#).unwrap();
+        write!(html, r#"<div class="alert alert-info">Selecciona una sucursal para continuar. <a href="{RUTA_SUCURSALES}">Ir a sucursales</a></div></div></div>"#).unwrap();
         return html;
     }
     let accion = paso.clave();
@@ -385,7 +480,7 @@ fn seleccionar(
 ) {
     write!(html,
         r#"<div class="col-md-6"><label class="form-label" for="{clave}">{}</label>
-        <select class="form-select" id="{clave}" name="{clave}" data-select2-url="/configuracion/selectores/{}"
+        <select class="form-select" id="{clave}" name="{clave}" data-select2-min="0" data-select2-url="/configuracion/selectores/{}"
             data-select2-placeholder="{vacio}"><option value="">{vacio}</option>"#,
         escapar(etiqueta), escapar(fuente)
     ).unwrap();

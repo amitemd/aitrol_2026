@@ -19,8 +19,8 @@ use crate::{
     vista_acceso,
 };
 use axum::{
-    Form, Router,
-    extract::{DefaultBodyLimit, State},
+    Form, Json, Router,
+    extract::{DefaultBodyLimit, FromRequest, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post, put},
@@ -35,6 +35,7 @@ const BLOQUEO: Duration = Duration::from_secs(300);
 pub(crate) struct Estado {
     pub(crate) base: Base,
     cartera: [bool; 2],
+    pub(crate) fiscal: crate::modulos::comercial::venta::Fiscal,
     pub(crate) archivos_privados: std::path::PathBuf,
     host: String,
     origen: String,
@@ -59,18 +60,31 @@ struct Sesion {
 }
 
 impl Memoria {
-    fn registrar_intento(&mut self, correo: &str, ahora: Instant) -> bool {
+    fn bloqueo(&mut self, correo: &str, ahora: Instant) -> Option<u64> {
+        self.intentos.retain(|_, (_, fin)| ahora < *fin);
         self.intentos
-            .retain(|_, (_, inicio)| ahora.duration_since(*inicio) < BLOQUEO);
+            .get(correo)
+            .filter(|(fallos, _)| *fallos >= 3)
+            .map(|(_, fin)| fin.duration_since(ahora).as_secs().max(1))
+    }
+
+    fn registrar_fallo(&mut self, correo: &str, ahora: Instant) -> Option<u64> {
+        if let Some(segundos) = self.bloqueo(correo, ahora) {
+            return Some(segundos);
+        }
         if self.intentos.len() >= 2048 && !self.intentos.contains_key(correo) {
-            return false;
+            return Some(BLOQUEO.as_secs());
         }
-        let (total, _) = self.intentos.entry(correo.into()).or_insert((0, ahora));
-        if *total >= 3 {
-            return false;
+        let (fallos, vence) = self
+            .intentos
+            .entry(correo.into())
+            .or_insert((0, ahora + BLOQUEO));
+        *fallos += 1;
+        if *fallos == 3 {
+            *vence = ahora + BLOQUEO;
+            return Some(BLOQUEO.as_secs());
         }
-        *total += 1;
-        true
+        None
     }
 
     fn usuario(&mut self, token: &str, ahora: Instant, pendiente: bool) -> Option<u64> {
@@ -141,6 +155,21 @@ impl Estado {
             && Instant::now() < sesion.fin
         {
             sesion.contexto = Some((empresa, sucursal, periodo));
+        }
+    }
+
+    fn recordar_sucursal_unica(
+        &self,
+        headers: &HeaderMap,
+        empresa: u64,
+        sucursal: u64,
+        periodo: u16,
+    ) {
+        if let Some(token) = token(self, headers)
+            && let Some(sesion) = self.memoria.lock().unwrap().sesiones.get_mut(token)
+            && Instant::now() < sesion.fin
+        {
+            sesion.contexto.get_or_insert((empresa, sucursal, periodo));
         }
     }
 }
@@ -267,8 +296,15 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
     .map_err(io::Error::other)?
     .map_err(|_| io::Error::other("No se pudo inicializar el verificador"))?;
 
+    let valor_fiscal = |clave, defecto: &str| {
+        std::env::var(clave).ok().or_else(|| valores.get(clave).cloned()).unwrap_or_else(|| defecto.into())
+    };
     let estado = Estado {
         base,
+        fiscal: crate::modulos::comercial::venta::Fiscal {
+            ambiente: valor_fiscal("SRI_AMBIENTE", "1").parse().unwrap_or_default(),
+            inicio: valor_fiscal("SRI_SECUENCIAL_INICIAL", "1").parse().unwrap_or_default(),
+        },
         archivos_privados: proyecto.join("storage/app/private"),
         cartera: ["VICKY_CARTERA_COBRAR", "VICKY_CARTERA_PAGAR"].map(|clave| {
             std::env::var(clave)
@@ -293,6 +329,10 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
             get(panel::imagenes::producto),
         )
         .route("/contexto", post(panel::http::contexto))
+        .route(
+            "/configuraciones/contexto-operativo",
+            get(panel::http::sucursal_de_trabajo).post(panel::http::contexto),
+        )
         .merge(crate::modulos::selectores::rutas())
         .route("/panel/preferencias", put(panel::http::preferencias))
         .route("/dashboard/preferencias", put(panel::http::preferencias))
@@ -304,7 +344,7 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
         .merge(crate::modulos::clinica::http::rutas())
         .merge(configuracion::http::rutas())
         .merge(configuracion::importaciones::rutas())
-        .route("/login", get(pagina).post(ingresar))
+        .route("/login", get(mostrar_login).post(ingresar))
         .route(
             "/establecer-contrasena",
             get(mostrar_cambio_inicial).post(guardar_cambio_inicial),
@@ -315,6 +355,75 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
         .route("/logout", post(salir))
         .layer(DefaultBodyLimit::max(4096))
         .with_state(estado))
+}
+
+async fn mostrar_login(State(estado): State<Estado>, headers: HeaderMap) -> Response {
+    if !host_valido(&estado, &headers) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    redireccion_web("/")
+}
+
+pub(crate) fn redireccion_web(destino: &'static str) -> Response {
+    (StatusCode::FOUND, [(header::LOCATION, destino)]).into_response()
+}
+
+pub(crate) fn espera_json(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::ACCEPT)
+        .and_then(|valor| valor.to_str().ok())
+        .is_some_and(|valor| {
+            valor.split(',').any(|parte| {
+                let tipo = parte.split(';').next().unwrap_or_default().trim();
+                tipo == "application/json" || tipo.ends_with("+json")
+            })
+        })
+}
+
+pub(crate) fn error_json(estado: StatusCode, campo: &str, mensaje: &str) -> Response {
+    (
+        estado,
+        Json(json!({"message": mensaje, "errors": {campo: [mensaje]}})),
+    )
+        .into_response()
+}
+
+pub(crate) async fn datos_web(req: Request) -> Result<HashMap<String, String>, Response> {
+    if req
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|valor| valor.to_str().ok())
+        .is_some_and(|valor| {
+            valor
+                .split(';')
+                .next()
+                .is_some_and(|tipo| tipo.trim() == "application/json")
+        })
+    {
+        let Json(datos) = Json::<serde_json::Value>::from_request(req, &())
+            .await
+            .map_err(IntoResponse::into_response)?;
+        let campos = datos
+            .as_object()
+            .ok_or_else(|| StatusCode::UNPROCESSABLE_ENTITY.into_response())?;
+        return Ok(campos
+            .iter()
+            .filter_map(|(campo, valor)| {
+                let valor = match valor {
+                    serde_json::Value::String(texto) => texto.clone(),
+                    serde_json::Value::Number(numero) if numero.is_i64() || numero.is_u64() => {
+                        numero.to_string()
+                    }
+                    _ => return None,
+                };
+                Some((campo.clone(), valor))
+            })
+            .collect());
+    }
+    Form::<HashMap<String, String>>::from_request(req, &())
+        .await
+        .map(|Form(datos)| datos)
+        .map_err(IntoResponse::into_response)
 }
 
 async fn pagina(State(estado): State<Estado>, headers: HeaderMap) -> Response {
@@ -334,17 +443,17 @@ async fn pagina(State(estado): State<Estado>, headers: HeaderMap) -> Response {
     let base = estado.base.clone();
     let cartera = estado.cartera;
     let seleccion = estado.contexto(&headers);
+    let sesion = estado.clone();
+    let cabeceras = headers.clone();
     match tokio::task::spawn_blocking(move || {
         let mut conexion = Conexion::abrir(base)?;
         let Some(cuenta) = Cuenta::cargar(&mut conexion, id)? else {
             return Ok(None);
         };
         if cuenta.usuario.id_empresa.is_none() {
-            return Ok(Some(vista_acceso::empresa_inicial(
-                idioma,
-                &HashMap::new(),
-                None,
-            )));
+            return Ok(Some(
+                vista_acceso::empresa_inicial(idioma, &HashMap::new(), None).into_response(),
+            ));
         }
         let (hoy, anio) = infraestructura::fecha(&mut conexion)?;
         let seleccion = seleccion.and_then(|(empresa, sucursal, periodo)| {
@@ -358,23 +467,25 @@ async fn pagina(State(estado): State<Estado>, headers: HeaderMap) -> Response {
             let titulo = "Configuración inicial";
             let contenido =
                 configuracion::http::mostrar(&mut conexion, &cuenta, &cabecera, &hoy, None)?;
-            return Ok(Some(panel::presentacion::shell(
-                &cabecera,
-                idioma,
-                titulo,
-                "dashboard",
-                &contenido,
-            )));
+            return Ok(Some(
+                panel::presentacion::shell(&cabecera, idioma, titulo, "dashboard", &contenido)
+                    .into_response(),
+            ));
+        }
+        if cabecera.sucursal.is_none() {
+            return Ok(Some(redireccion_web(panel::http::RUTA_CONTEXTO)));
+        }
+        if seleccion.is_none()
+            && let (Some(empresa), Some(sucursal)) = (cuenta.empresa, cabecera.sucursal)
+        {
+            sesion.recordar_sucursal_unica(&cabeceras, empresa.id, sucursal, cabecera.periodo);
         }
         let datos = cuenta.datos(&mut conexion, &cabecera, &hoy, cartera)?;
         let contenido = panel::presentacion::dashboard(&cabecera, &datos, idioma);
-        Ok::<_, mysql::Error>(Some(panel::presentacion::shell(
-            &cabecera,
-            idioma,
-            "Panel general",
-            "dashboard",
-            &contenido,
-        )))
+        Ok::<_, mysql::Error>(Some(
+            panel::presentacion::shell(&cabecera, idioma, "Panel general", "dashboard", &contenido)
+                .into_response(),
+        ))
     })
     .await
     {
@@ -450,17 +561,18 @@ async fn registrar_empresa(
     }
 }
 
-async fn ingresar(
-    State(estado): State<Estado>,
-    headers: HeaderMap,
-    Form(datos): Form<HashMap<String, String>>,
-) -> Response {
+async fn ingresar(State(estado): State<Estado>, headers: HeaderMap, req: Request) -> Response {
     if !origen_valido(&estado, &headers) {
         return origen_rechazado(&estado, &headers);
     }
     let idioma = idioma(&estado, &headers);
+    let json = espera_json(&headers);
+    let datos = match datos_web(req).await {
+        Ok(datos) => datos,
+        Err(error) => return error,
+    };
     let (Some(correo), Some(clave)) = (datos.get("email"), datos.get("password")) else {
-        return credenciales_invalidas(idioma);
+        return credenciales_invalidas(idioma, json);
     };
     let correo = correo.trim().to_owned();
     if correo.is_empty()
@@ -470,7 +582,7 @@ async fn ingresar(
         || clave.len() > 72
         || clave.as_bytes().contains(&0)
     {
-        return credenciales_invalidas(idioma);
+        return credenciales_invalidas(idioma, json);
     }
     let Ok(permiso) = estado.verificaciones.clone().try_acquire_owned() else {
         return formulario(
@@ -480,17 +592,13 @@ async fn ingresar(
         );
     };
     let llave = correo.to_lowercase();
-    if !estado
+    let bloqueo = estado
         .memoria
         .lock()
         .unwrap()
-        .registrar_intento(&llave, Instant::now())
-    {
-        return formulario(
-            StatusCode::TOO_MANY_REQUESTS,
-            idioma,
-            "Acceso bloqueado temporalmente. Intenta en cinco minutos.",
-        );
+        .bloqueo(&llave, Instant::now());
+    if let Some(segundos) = bloqueo {
+        return acceso_bloqueado(idioma, json, segundos);
     }
     let clave = clave.to_owned();
     let base = estado.base.clone();
@@ -511,7 +619,17 @@ async fn ingresar(
     }).await;
     let (id, cambio_pendiente) = match resultado {
         Ok(Ok(Some((id, _, cambio_pendiente)))) => (id, cambio_pendiente),
-        Ok(Ok(None)) => return credenciales_invalidas(idioma),
+        Ok(Ok(None)) => {
+            let bloqueo = estado
+                .memoria
+                .lock()
+                .unwrap()
+                .registrar_fallo(&llave, Instant::now());
+            return bloqueo.map_or_else(
+                || credenciales_invalidas(idioma, json),
+                |segundos| acceso_bloqueado(idioma, json, segundos),
+            );
+        }
         _ => {
             return formulario(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -560,11 +678,12 @@ async fn guardar_cambio_inicial(
             Some(("", "Hay demasiados intentos. Vuelve a intentarlo.")),
         );
     };
-    if !estado
+    if estado
         .memoria
         .lock()
         .unwrap()
-        .registrar_intento(&llave, Instant::now())
+        .bloqueo(&llave, Instant::now())
+        .is_some()
     {
         return vista_cambio(
             StatusCode::TOO_MANY_REQUESTS,
@@ -589,11 +708,18 @@ async fn guardar_cambio_inicial(
             drop(memoria);
             emitir_sesion(&estado, &headers, id, false)
         }
-        Ok(Ok(CambioInicial::Incorrecta)) => vista_cambio(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            idioma,
-            Some(("current_password", "La contraseña inicial es incorrecta.")),
-        ),
+        Ok(Ok(CambioInicial::Incorrecta)) => {
+            estado
+                .memoria
+                .lock()
+                .unwrap()
+                .registrar_fallo(&llave, Instant::now());
+            vista_cambio(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                idioma,
+                Some(("current_password", "La contraseña inicial es incorrecta.")),
+            )
+        }
         Ok(Ok(CambioInicial::SesionVencida)) => {
             if let Some(token) = token(&estado, &headers) {
                 estado.memoria.lock().unwrap().sesiones.remove(token);
@@ -771,12 +897,28 @@ fn con_cookie(mut respuesta: Response, estado: &Estado, token: &str, segundos: u
     respuesta
 }
 
-fn credenciales_invalidas(idioma: &str) -> Response {
-    formulario(
-        StatusCode::UNAUTHORIZED,
-        idioma,
-        "Las credenciales son incorrectas.",
-    )
+fn credenciales_invalidas(idioma: &str, json: bool) -> Response {
+    let mensaje = "Las credenciales son incorrectas.";
+    if json {
+        return error_json(StatusCode::UNPROCESSABLE_ENTITY, "email", mensaje);
+    }
+    formulario(StatusCode::UNAUTHORIZED, idioma, mensaje)
+}
+
+fn acceso_bloqueado(idioma: &str, json: bool, segundos: u64) -> Response {
+    let minutos = segundos.div_ceil(60);
+    let unidad = if minutos == 1 { "minuto" } else { "minutos" };
+    let mensaje =
+        format!("Acceso bloqueado temporalmente. Intenta de nuevo en {minutos} {unidad}.");
+    let mut respuesta = if json {
+        error_json(StatusCode::TOO_MANY_REQUESTS, "email", &mensaje)
+    } else {
+        formulario(StatusCode::TOO_MANY_REQUESTS, idioma, &mensaje)
+    };
+    respuesta
+        .headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from(segundos));
+    respuesta
 }
 
 fn formulario(estado: StatusCode, idioma: &str, mensaje: &str) -> Response {
@@ -848,6 +990,7 @@ mod pruebas {
         Estado {
             base: Base::Maria(mysql::Opts::default()),
             cartera: [false; 2],
+            fiscal: crate::modulos::comercial::venta::Fiscal { ambiente: 1, inicio: 1 },
             archivos_privados: Default::default(),
             host: "127.0.0.1:8083".into(),
             origen: "http://127.0.0.1:8083".into(),
@@ -856,6 +999,154 @@ mod pruebas {
             memoria: Arc::new(Mutex::new(Memoria::default())),
             verificaciones: Arc::new(Semaphore::new(1)),
         }
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test]
+    #[ignore = "requiere la base descartable aitrol_pruebas_http del PostgreSQL local"]
+    async fn acceso_sucursales_y_panel_respetan_la_empresa_en_postgresql() {
+        use std::io::{Read, Write};
+
+        let perfil = std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+        let valores: HashMap<_, _> = dotenvy::from_path_iter(perfil).unwrap().map(Result::unwrap).collect();
+        assert_eq!(valores["DB_HOST"], "127.0.0.1");
+        assert_eq!(valores["DB_DATABASE"], "aitrol_pruebas");
+        let base = Base::Postgres(crate::postgresql::Configuracion {
+            biblioteca: valores["AITROL_LIBPQ"].clone().into(),
+            host: valores["DB_HOST"].clone(),
+            puerto: valores["DB_PORT"].parse().unwrap(),
+            base: "aitrol_pruebas_http".into(),
+            usuario: valores["DB_USERNAME"].clone(),
+            clave: valores["DB_PASSWORD"].clone(),
+            ssl: "disable".into(),
+        });
+        let mut db = Conexion::abrir(base.clone()).unwrap();
+        assert_eq!(db.exec_first::<String, _>("SELECT current_database()", ()).unwrap().as_deref(), Some("aitrol_pruebas_http"));
+        for sql in [
+            "CREATE TABLE public.erp_empresas (id BIGINT PRIMARY KEY, razon_social TEXT NOT NULL, nombre_comercial TEXT, configuracion_inicial_pendiente BOOL NOT NULL, deleted_at TIMESTAMP)",
+            "INSERT INTO erp_empresas VALUES (1, 'Empresa Uno', NULL, FALSE, NULL), (2, 'Empresa Dos', NULL, FALSE, NULL)",
+            "CREATE TABLE public.users (id BIGINT PRIMARY KEY, id_empresa BIGINT, name TEXT NOT NULL, email TEXT NOT NULL, is_admin BOOL NOT NULL,
+                is_admin_global BOOL NOT NULL DEFAULT FALSE, activo BOOL NOT NULL DEFAULT TRUE, debe_cambiar_clave BOOL NOT NULL DEFAULT FALSE, foto TEXT, password TEXT)",
+            "CREATE TABLE public.menu (id BIGINT PRIMARY KEY, padre_id BIGINT, nombre TEXT NOT NULL, ruta TEXT, icono TEXT, solo_administrador BOOL, orden INTEGER, activo BOOL)",
+            "CREATE TABLE public.erp_sucursales (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, id_empresa BIGINT NOT NULL,
+                codigo VARCHAR(30) NOT NULL, nombre VARCHAR(120) NOT NULL, direccion VARCHAR(255), establecimiento_sri VARCHAR(3), punto_emision_sri VARCHAR(3),
+                id_usuario_creacion BIGINT, id_usuario_modificacion BIGINT, created_at TIMESTAMP, updated_at TIMESTAMP,
+                UNIQUE (id_empresa,codigo), UNIQUE (id_empresa,establecimiento_sri,punto_emision_sri))",
+            "INSERT INTO erp_sucursales (id_empresa,codigo,nombre) VALUES (1,'PRINCIPAL','Matriz Uno'),(1,'SUR','Sur Uno'),(2,'PRINCIPAL','Matriz Dos')",
+            "CREATE TABLE public.erp_proveedores (id BIGINT PRIMARY KEY,id_empresa BIGINT,nombre TEXT,identificacion TEXT,activo BOOL,deleted_at TIMESTAMP)",
+            "INSERT INTO erp_proveedores VALUES (3,1,'Proveedor Uno','1111111111001',TRUE,NULL)",
+            "CREATE TABLE public.com_documentos (id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, id_empresa BIGINT NOT NULL, id_sucursal BIGINT NOT NULL, modulo TEXT NOT NULL, tipo TEXT NOT NULL,
+                numero TEXT NOT NULL, fecha DATE NOT NULL, tercero TEXT NOT NULL, subtotal BIGINT NOT NULL, impuesto BIGINT NOT NULL, total BIGINT NOT NULL,
+                observacion TEXT, motivo_anulacion TEXT, anulado_at TIMESTAMP, id_documento_origen BIGINT, datos_factura JSON,
+                id_bodega BIGINT, id_proveedor BIGINT, emisor BIGINT, id_usuario_creacion BIGINT, created_at TIMESTAMP, updated_at TIMESTAMP)",
+            "CREATE TABLE public.com_lineas (id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, id_empresa BIGINT, id_documento BIGINT, descripcion TEXT, id_bodega BIGINT,
+                tipo_retencion TEXT, codigo_retencion TEXT, base_retencion BIGINT, porcentaje_retencion BIGINT, cantidad BIGINT, precio BIGINT, total BIGINT,
+                id_producto BIGINT, id_operacion BIGINT, tasa BIGINT, subtotal BIGINT, impuesto BIGINT)",
+            "CREATE TABLE public.co_integraciones (id_empresa BIGINT PRIMARY KEY, activa BOOL, fecha_inicio DATE, reglas JSON)",
+            "CREATE TABLE public.inv_bodegas (id BIGINT PRIMARY KEY, id_empresa BIGINT, nombre TEXT)",
+            "CREATE TABLE public.com_sri_consultas (id BIGINT PRIMARY KEY, id_empresa BIGINT, id_documento BIGINT, estado TEXT)",
+            "INSERT INTO com_sri_consultas VALUES (1,1,20,'AUTORIZADO')",
+            "INSERT INTO com_documentos (id,id_empresa,id_sucursal,modulo,tipo,numero,fecha,tercero,subtotal,impuesto,total,datos_factura) VALUES
+                (20,1,2,'ventas','documentos','001-002-000000005','2026-01-15','Cliente Uno',100,0,100,
+                '{\"clave_acceso\":\"1501202601179001234500110010020000000050012345618\",\"ambiente\":\"1\"}'),
+                (21,1,2,'compras','retenciones','001-002-000000005','2026-01-15','Proveedor Uno',100,0,100,
+                '{\"clave_acceso\":\"1501202607179001234500110010020000000050012345616\",\"ambiente\":\"1\"}'),
+                (22,1,2,'compras','documentos','1501202601179001234500110010020000000050012345618','2026-01-15','Proveedor Uno',100,0,100,NULL)",
+        ] { db.exec_drop(sql, ()).unwrap(); }
+        let clave = bcrypt::hash_with_result("Clave de prueba", 4).unwrap().format_for_version(bcrypt::Version::TwoY);
+        db.exec_drop("INSERT INTO users (id,id_empresa,name,email,is_admin,password) VALUES (4,1,'Ana','ana@example.test',TRUE,?),(5,2,'Luis','luis@example.test',TRUE,?)", (&clave, &clave)).unwrap();
+
+        let mut estado = estado_prueba();
+        estado.base = base.clone();
+        let app = Router::new()
+            .route("/", get(pagina).post(ingresar))
+            .route("/configuraciones/contexto-operativo", get(panel::http::sucursal_de_trabajo).post(panel::http::contexto))
+            .merge(configuracion::http::rutas())
+            .merge(crate::modulos::comercial::http::rutas())
+            .with_state(estado);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let direccion = listener.local_addr().unwrap();
+        let servidor = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        tokio::task::spawn_blocking(move || {
+            let sitio = "http://127.0.0.1:8083";
+            let peticion = |metodo: &str, ruta: &str, cookie: &str, cuerpo: &str| -> String {
+                let mut tcp = std::net::TcpStream::connect(direccion).unwrap();
+                tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                let accept = if cuerpo.is_empty() { "text/html" } else { "application/json" };
+                write!(tcp, "{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: {sitio}\r\nCookie: {cookie}\r\nAccept: {accept}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}", cuerpo.len()).unwrap();
+                let mut respuesta = String::new();
+                tcp.read_to_string(&mut respuesta).unwrap();
+                respuesta
+            };
+            let entrar = |email: &str| {
+                let respuesta = peticion("POST", "/", "", &json!({"email":email,"password":"Clave de prueba"}).to_string());
+                assert!(respuesta.starts_with("HTTP/1.1 303"), "{respuesta:.120}");
+                respuesta.lines().find_map(|linea| linea.strip_prefix("set-cookie: "))
+                    .and_then(|cookie| cookie.split(';').next()).unwrap().to_owned()
+            };
+            let ana = entrar("ana@example.test");
+            let luis = entrar("luis@example.test");
+            let inicio = peticion("GET", "/", &ana, "");
+            assert!(inicio.starts_with("HTTP/1.1 302") && inicio.contains("location: /configuraciones/contexto-operativo"));
+            let contexto = peticion("GET", "/configuraciones/contexto-operativo", &ana, "");
+            assert!(contexto.starts_with("HTTP/1.1 200") && contexto.contains("Elige tu sucursal"));
+            let ajena = peticion("POST", "/configuraciones/contexto-operativo", &ana, r#"{"id_sucursal":3,"periodo":2026}"#);
+            assert!(ajena.starts_with("HTTP/1.1 422") && ajena.contains("\"id_sucursal\""));
+            let seleccion = peticion("POST", "/configuraciones/contexto-operativo", &ana, r#"{"id_sucursal":2,"periodo":2026}"#);
+            assert!(seleccion.starts_with("HTTP/1.1 302"));
+            let panel = peticion("GET", "/", &ana, "");
+            assert!(panel.starts_with("HTTP/1.1 200") && panel.contains("Panel general") && panel.contains("Sur Uno"));
+            let panel = peticion("GET", "/", &luis, "");
+            assert!(panel.starts_with("HTTP/1.1 200") && panel.contains("Matriz Dos") && !panel.contains("Sur Uno"));
+
+            let nueva = peticion("GET", "/configuraciones/sucursales/crear", &ana, "");
+            assert!(nueva.starts_with("HTTP/1.1 200") && nueva.contains("Nueva sucursal"));
+            let alta = peticion("POST", "/configuraciones/sucursales", &ana,
+                r#"{"codigo":"este","nombre":"Este Uno","establecimiento_sri":"001","punto_emision_sri":"007"}"#);
+            assert!(alta.starts_with("HTTP/1.1 200") && alta.contains("Sucursal guardada."));
+            let editar = peticion("GET", "/configuraciones/sucursales/4/editar", &ana, "");
+            assert!(editar.starts_with("HTTP/1.1 200") && editar.contains("Este Uno"));
+            let cambio = peticion("PUT", "/configuraciones/sucursales/4", &ana, r#"{"codigo":"ESTE","nombre":"Este actualizado"}"#);
+            assert!(cambio.starts_with("HTTP/1.1 200"));
+            let detalle = peticion("GET", "/configuraciones/sucursales/4", &ana, "");
+            assert!(detalle.starts_with("HTTP/1.1 200") && detalle.contains("Este actualizado") && detalle.contains(">007<"));
+            let ajena = peticion("GET", "/configuraciones/sucursales/4", &luis, "");
+            assert!(ajena.starts_with("HTTP/1.1 404"));
+            let listado = peticion("GET", "/configuraciones/sucursales", &luis, "");
+            assert!(listado.starts_with("HTTP/1.1 200") && listado.contains("Matriz Dos") && !listado.contains("Este actualizado"));
+            let factura = peticion("GET", "/ventas/documentos/20", &ana, "");
+            assert!(factura.starts_with("HTTP/1.1 200") && factura.contains("1501202601179001234500110010020000000050012345618") && factura.contains(">AUTORIZADO<"));
+            assert!(peticion("GET", "/ventas/documentos/20", &luis, "").starts_with("HTTP/1.1 404"));
+            let retencion = peticion("GET", "/compras/retenciones/21", &ana, "");
+            assert!(retencion.starts_with("HTTP/1.1 200") && retencion.contains("1501202607179001234500110010020000000050012345616"));
+            let compra = peticion("GET", "/compras/documentos/22", &ana, "");
+            assert!(compra.starts_with("HTTP/1.1 200") && compra.contains(">Clave de acceso<"));
+            let alta = peticion("GET", "/compras/documentos/crear", &ana, "");
+            assert!(alta.starts_with("HTTP/1.1 200") && alta.contains("Registrar compra"));
+            let datos_compra = json!({
+                "numero":"DOC-HTTP","fecha":"2026-01-15","id_tercero":3,"forma_pago":"20",
+                "lineas":[{"descripcion":"Servicio HTTP","cantidad":"1","precio":"10.00","tasa":"15"}]
+            }).to_string();
+            let nueva = peticion("POST", "/compras/documentos", &ana, &datos_compra);
+            assert!(nueva.starts_with("HTTP/1.1 201") && nueva.contains("\"total\":\"11.50\""), "{nueva:.320}");
+            let duplicada = peticion("POST", "/compras/documentos", &ana, &datos_compra);
+            assert!(duplicada.starts_with("HTTP/1.1 409"));
+            let detalle = peticion("GET", "/compras/documentos/1", &ana, "");
+            assert!(detalle.starts_with("HTTP/1.1 200") && detalle.contains("DOC-HTTP") && detalle.contains("Servicio HTTP"));
+
+            let mut db = Conexion::abrir(base).unwrap();
+            db.exec_drop("UPDATE erp_empresas SET configuracion_inicial_pendiente = TRUE WHERE id = 1", ()).unwrap();
+            let bloqueo = peticion("GET", "/ventas/documentos/20", &ana, "");
+            assert!(bloqueo.starts_with("HTTP/1.1 302") && bloqueo.contains("location: /\r\n"));
+            db.exec_drop("DELETE FROM erp_sucursales WHERE id_empresa = 2", ()).unwrap();
+            let sin_sucursal = peticion("GET", "/compras/documentos", &luis, "");
+            assert!(sin_sucursal.starts_with("HTTP/1.1 302") && sin_sucursal.contains("location: /configuraciones/contexto-operativo"));
+            let bloqueo_post = peticion("POST", "/compras/documentos", &luis, &datos_compra);
+            assert!(bloqueo_post.starts_with("HTTP/1.1 409") && bloqueo_post.contains("\"id_sucursal\""));
+            let contexto = peticion("GET", "/configuraciones/contexto-operativo", &luis, "");
+            assert!(contexto.starts_with("HTTP/1.1 200") && contexto.contains("Configura tu primera sucursal"));
+        }).await.unwrap();
+        servidor.abort();
     }
 
     #[tokio::test]
@@ -879,8 +1170,10 @@ mod pruebas {
         servidor.abort();
         let (cabecera, datos) = respuestas[0].split_once("\r\n\r\n").unwrap();
         assert!(cabecera.starts_with("HTTP/1.1 200"));
-        assert_eq!(serde_json::from_str::<serde_json::Value>(datos).unwrap(),
-            serde_json::json!({"results":[{"id":"cedula","text":"Cédula"}],"pagination":{"more":false}}));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(datos).unwrap(),
+            serde_json::json!({"results":[{"id":"cedula","text":"Cédula"}],"pagination":{"more":false}})
+        );
         assert!(respuestas[1].starts_with("HTTP/1.1 401"));
         assert!(respuestas[2].starts_with("HTTP/1.1 404"));
     }
@@ -937,11 +1230,28 @@ mod pruebas {
     fn bloquea_al_tercer_intento_y_libera_al_vencer_el_plazo() {
         let mut memoria = Memoria::default();
         let ahora = Instant::now();
-        for _ in 0..3 {
-            assert!(memoria.registrar_intento("prueba@example.invalid", ahora));
-        }
-        assert!(!memoria.registrar_intento("prueba@example.invalid", ahora));
-        assert!(memoria.registrar_intento("prueba@example.invalid", ahora + BLOQUEO));
+        let correo = "prueba@example.invalid";
+        assert_eq!(memoria.registrar_fallo(correo, ahora), None);
+        assert_eq!(memoria.registrar_fallo(correo, ahora), None);
+        let tercero = ahora + Duration::from_secs(20);
+        assert_eq!(memoria.registrar_fallo(correo, tercero), Some(300));
+        assert_eq!(memoria.bloqueo(correo, ahora + BLOQUEO), Some(20));
+        assert_eq!(memoria.bloqueo(correo, tercero + BLOQUEO), None);
+    }
+
+    #[tokio::test]
+    async fn el_bloqueo_json_incluye_el_campo_de_validacion_y_el_tiempo_de_espera() {
+        let respuesta = acceso_bloqueado("es", true, 61);
+        assert_eq!(respuesta.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(respuesta.headers()[header::RETRY_AFTER], "61");
+        let cuerpo = axum::body::to_bytes(respuesta.into_body(), 4096)
+            .await
+            .unwrap();
+        let datos: serde_json::Value = serde_json::from_slice(&cuerpo).unwrap();
+        assert_eq!(
+            datos["errors"]["email"][0],
+            "Acceso bloqueado temporalmente. Intenta de nuevo en 2 minutos."
+        );
     }
 
     #[test]

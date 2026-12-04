@@ -67,6 +67,10 @@ pub struct Detalle {
     pub motivo: Option<String>,
     pub anulado_el: Option<String>,
     pub origen: Option<String>,
+    pub clave_acceso: Option<String>,
+    pub ambiente: Option<&'static str>,
+    pub estado_sri: Option<String>,
+    pub numero_asiento: Option<u64>,
     pub lineas: Vec<Linea>,
 }
 

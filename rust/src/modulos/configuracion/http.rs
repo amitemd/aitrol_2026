@@ -27,6 +27,7 @@ use super::{
 
 pub fn rutas() -> Router<Estado> {
     Router::new()
+        .merge(super::sucursales::rutas())
         .route(RUTA, get(inicio))
         .route("/configuraciones/importaciones", get(inicio))
         .route("/configuracion/importaciones/finalizar", post(finalizar))
@@ -60,7 +61,7 @@ async fn buscar_opciones(
             .empresa
             .filter(|_| cuenta.usuario.administrador || catalogo == "sucursales")
             .ok_or(StatusCode::FORBIDDEN)?;
-        let Some((patron, salto)) = selectores::consulta(&parametros) else {
+        let Some((patron, salto, inicial)) = selectores::consulta(&parametros) else {
             return Ok(selectores::respuesta(Vec::<(u64, String)>::new()));
         };
         let sucursal = seleccion(contexto, empresa.id).map(|(sucursal, _)| sucursal);
@@ -75,7 +76,7 @@ async fn buscar_opciones(
         )
         .map_err(fallo)?
         .ok_or(StatusCode::NOT_FOUND)?;
-        Ok(selectores::respuesta(filas))
+        Ok(selectores::respuesta_catalogo(filas, inicial))
     })
     .await;
     match resultado {
@@ -230,6 +231,8 @@ async fn escritura(
     };
     let base = estado.base.clone();
     let contexto = estado.contexto(headers);
+    let desde_contexto = paso == Some(Paso::Sucursales)
+        && datos.get("desde_contexto").is_some_and(|valor| valor == "1");
     let resultado = tokio::task::spawn_blocking(move || {
         let mut db = Conexion::abrir(base)?;
         db.escritura(|db| {
@@ -246,6 +249,9 @@ async fn escritura(
             if let Some(paso) = paso {
                 persistencia::guardar(db, empresa.id, cabecera.sucursal, id, paso, &datos)?;
             } else if pendiente {
+                if cabecera.sucursal.is_none() {
+                    return Err(Error::Datos("Selecciona una sucursal de tu empresa para completar la configuración inicial."));
+                }
                 let estado = persistencia::consultar(db, empresa.id, cabecera.sucursal, cabecera.sucursales.len(),
                     cabecera.sucursal_nombre(), &hoy, false)?;
                 persistencia::finalizar(db, empresa.id, &estado)?;
@@ -255,7 +261,7 @@ async fn escritura(
     }).await;
     match resultado {
         Ok(Ok(StatusCode::SEE_OTHER)) => {
-            Redirect::to(if paso.is_some() { RUTA } else { "/" }).into_response()
+            Redirect::to(if paso.is_some() && !desde_contexto { RUTA } else { "/" }).into_response()
         }
         Ok(Ok(status)) => status.into_response(),
         Ok(Err(Error::Datos(mensaje))) => {

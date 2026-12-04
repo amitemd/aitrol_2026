@@ -27,6 +27,18 @@ impl Cuenta {
         self.global && self.usuario.administrador
     }
 
+    pub fn nombre_empresa(&self) -> Option<&str> {
+        self.nombre_empresa.as_deref()
+    }
+
+    pub fn sucursales(&self, db: &mut impl Consulta) -> mysql::Result<Vec<Sucursal>> {
+        let Some(empresa) = self.empresa else { return Ok(Vec::new()); };
+        Ok(db.exec::<(u64, String), _>(
+            "SELECT id, nombre FROM erp_sucursales WHERE id_empresa = ? ORDER BY nombre, id",
+            (empresa.id,),
+        )?.into_iter().map(|(id, nombre)| Sucursal { id, nombre }).collect())
+    }
+
     pub fn cargar(db: &mut impl Consulta, id: u64) -> mysql::Result<Option<Self>> {
         type Fila = (
             String,
@@ -164,13 +176,9 @@ impl Cuenta {
         anio: u16,
     ) -> mysql::Result<Cabecera> {
         let mut menu = self.menu(db)?;
-        let mut sucursales = Vec::new();
+        let sucursales = self.sucursales(db)?;
         let mut ordenar_menu = false;
         if let Some(empresa) = self.empresa {
-            sucursales = db.exec::<(u64, String), _>(
-                "SELECT id, nombre FROM erp_sucursales WHERE id_empresa = ? ORDER BY nombre, id",
-                (empresa.id,),
-            )?.into_iter().map(|(id, nombre)| Sucursal { id, nombre }).collect();
             ordenar_menu = menu.iter().filter(|opcion| opcion.padre.is_none()).count() > 1
                 && !empresa.configuracion_inicial_pendiente
                 && existe(db, "menu_preferencias", None)?;

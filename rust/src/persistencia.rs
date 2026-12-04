@@ -265,6 +265,7 @@ tupla!(A, B, C, D, E, F);
 tupla!(A, B, C, D, E, F, G);
 tupla!(A, B, C, D, E, F, G, H);
 tupla!(A, B, C, D, E, F, G, H, I);
+tupla!(A, B, C, D, E, F, G, H, I, J);
 tupla!(A, B, C, D, E, F, G, H, I, J, K);
 tupla!(A, B, C, D, E, F, G, H, I, J, K, L);
 

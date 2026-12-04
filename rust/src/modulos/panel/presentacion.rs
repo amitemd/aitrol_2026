@@ -11,6 +11,73 @@ use super::{
 };
 
 const PENDIENTE: &str = r#"aria-disabled="true" title="Disponible cuando se migre este módulo""#;
+
+pub fn sucursal_de_trabajo(
+    idioma: &str,
+    empresa: &str,
+    sin_sucursales: bool,
+    administrador: bool,
+    pendiente: bool,
+    volver: bool,
+    anio: u16,
+    periodo: u16,
+    error: Option<&str>,
+) -> Html<String> {
+    let mut html = format!(r#"<p class="text-body-secondary mb-2">{}</p>"#, e(empresa));
+    if sin_sucursales {
+        html.push_str(r#"<h1 id="access-title">Configura tu primera sucursal</h1>"#);
+        if administrador {
+            html.push_str(r#"<p class="text-body-secondary mb-4">Registra la oficina o el establecimiento donde operarás.</p>
+            <form method="post" action="/configuraciones/sucursales">
+                <label class="form-label" for="inicio-sucursal-codigo">Código</label>
+                <input class="form-control mb-3" id="inicio-sucursal-codigo" name="codigo" maxlength="30" value="PRINCIPAL" required>
+                <label class="form-label" for="inicio-sucursal-nombre">Nombre</label>
+                <input class="form-control mb-3" id="inicio-sucursal-nombre" name="nombre" maxlength="120" required>
+                <label class="form-label" for="inicio-sucursal-direccion">Dirección</label>
+                <input class="form-control mb-3" id="inicio-sucursal-direccion" name="direccion" maxlength="255">
+                <button type="submit" class="btn btn-primary w-100">Crear sucursal y entrar</button>
+            </form>"#);
+        } else {
+            html.push_str(r#"<p class="text-body-secondary">Pide al administrador de tu empresa que registre la primera sucursal.</p>"#);
+        }
+    } else {
+        let ruta = super::http::RUTA_CONTEXTO;
+        write!(html, r#"<h1 id="access-title">Elige tu sucursal</h1>
+        <p class="text-body-secondary mb-4">Selecciona el establecimiento y el año en el que vas a trabajar.</p>
+        <form method="post" action="{ruta}">
+            <label class="form-label" for="inicio-contexto-sucursal">Sucursal</label>
+            <select id="inicio-contexto-sucursal" class="form-select mb-3" name="id_sucursal" required
+                data-select2-url="/configuracion/selectores/sucursales" data-select2-min="0" data-select2-placeholder="Selecciona una sucursal">
+                <option value="">Selecciona una sucursal</option>
+            </select>
+            <label class="form-label" for="inicio-contexto-periodo">Año del período</label>
+            <input id="inicio-contexto-periodo" class="form-control mb-3" type="number" name="periodo" min="1900"
+                max="{}" value="{periodo}" required>
+            <button type="submit" class="btn btn-primary w-100">Ingresar al sistema</button>
+        </form>"#, anio + 1).unwrap();
+    }
+    if let Some(error) = error {
+        write!(
+            html,
+            r#"<div class="alert alert-danger mt-3" role="alert">{}</div>"#,
+            e(error)
+        )
+        .unwrap();
+    }
+    if volver && administrador {
+        let (ruta, etiqueta) = if pendiente {
+            ("/", "Volver a Configuración inicial")
+        } else {
+            ("/configuracion/importaciones", "Volver a Importaciones")
+        };
+        write!(html, r#"<a class="btn btn-outline-secondary w-100 mt-3" href="{ruta}" target="_top">{etiqueta}</a>"#).unwrap();
+    }
+    html.push_str(
+        r#"<form method="post" class="mt-3 text-center" action="/logout">
+        <button type="submit" class="btn btn-link">Cerrar sesión</button></form>"#,
+    );
+    crate::vista_acceso::pagina(idioma, "Sucursal de trabajo · Aitrol", &html, "")
+}
 const MOVER: &str = r#"<div class="dashboard-mover" data-dashboard-mover hidden>
     <span data-dashboard-grip draggable="true" aria-hidden="true" title="Arrastrar para mover"><i class="bi bi-grip-vertical"></i></span>
     <button type="button" class="btn btn-sm btn-outline-secondary" data-dashboard-step="-1" aria-label="Mover antes"><i class="bi bi-arrow-left" aria-hidden="true"></i></button>
@@ -194,9 +261,9 @@ fn contexto(c: &Cabecera) -> String {
         <div class="dropdown-menu dropdown-menu-end aitrol-contexto-menu p-3" data-select2-contenedor aria-labelledby="aitrol-contexto-toggle">
             <span class="text-body-secondary small">Empresa</span>
             <strong class="d-block text-break mb-3">{empresa}</strong>
-            <form method="post" action="/contexto">
+            <form method="post" action="/configuraciones/contexto-operativo">
                 <label class="form-label" for="aitrol-contexto-sucursal">Sucursal</label>
-                <select class="form-select mb-3" id="aitrol-contexto-sucursal" name="id_sucursal" required data-select2-url="/configuracion/selectores/sucursales" data-select2-placeholder="Buscar sucursal"><option value="">Buscar sucursal</option>{sucursales}</select>
+                <select class="form-select mb-3" id="aitrol-contexto-sucursal" name="id_sucursal" required data-select2-min="0" data-select2-url="/configuracion/selectores/sucursales" data-select2-placeholder="Buscar sucursal"><option value="">Buscar sucursal</option>{sucursales}</select>
                 <label class="form-label" for="aitrol-contexto-periodo">Año del período</label>
                 <select class="form-select mb-3" id="aitrol-contexto-periodo" name="periodo" required data-select2-url="/selectores/periodos" data-select2-min="0"><option value="{periodo}" selected>{periodo}</option></select>
                 <button class="btn btn-primary w-100" type="submit">Aplicar contexto</button>
@@ -339,8 +406,16 @@ pub fn dashboard(c: &Cabecera, d: &Datos, idioma: &str) -> String {
                 write!(html, r#"<select class="form-select form-select-sm" data-dashboard-chart-type data-select2-notificar
                     data-select2-url="/selectores/graficos" data-select2-min="0" data-select2-width="110px"
                     data-lineas-etiqueta="{}" aria-label="Tipo de gráfico">"#, e(&t("Líneas"))).unwrap();
-                if let Some((id, nombre)) = GRAFICOS.iter().find(|(id, _)| d.preferencias["grafico"].as_str() == Some(*id)) {
-                    write!(html, r#"<option value="{id}" selected>{}</option>"#, e(&t(nombre))).unwrap();
+                if let Some((id, nombre)) = GRAFICOS
+                    .iter()
+                    .find(|(id, _)| d.preferencias["grafico"].as_str() == Some(*id))
+                {
+                    write!(
+                        html,
+                        r#"<option value="{id}" selected>{}</option>"#,
+                        e(&t(nombre))
+                    )
+                    .unwrap();
                 }
                 html.push_str("</select>");
             }
