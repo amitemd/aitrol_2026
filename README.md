@@ -88,7 +88,7 @@ El menú de usuario contiene **Ambulatorio** y **Hospitalización** para los per
 
 En **Ambulatorio → Recetas**, el selector de medicamentos se ajusta al ancho del formulario aunque el nombre sea largo.
 
-En la ficha de **Ambulatorio**, **+** abre la sección habitual. El **ojo** conserva esa sección a la izquierda y abre una consulta a la derecha. **Resumen del paciente** y **Secciones clínicas** quedan en barras desplegables arriba. Se abren al pasar el mouse o al pulsarlas. En móvil, los dos paneles se muestran uno debajo del otro.
+En la ficha de **Ambulatorio**, cada tarjeta muestra el último registro completo de su sección con un dato breve, la fecha y el profesional. **Próximos turnos** muestra la siguiente cita. **+** abre la sección habitual y el **ojo** conserva esa sección a la izquierda mientras abre una consulta a la derecha. **Resumen del paciente** y **Secciones clínicas** se despliegan al pasar el mouse o al pulsar sus barras. En móvil, los dos paneles se muestran uno debajo del otro.
 
 En **Nueva factura de venta**, cada línea nueva aparece al inicio de Productos y servicios. El formulario conserva ese orden al guardar.
 

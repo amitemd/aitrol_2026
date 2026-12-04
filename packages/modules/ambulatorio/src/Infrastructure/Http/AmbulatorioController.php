@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use stdClass;
 use Symfony\Component\HttpFoundation\Response;
 
 final class AmbulatorioController
@@ -207,9 +208,8 @@ final class AmbulatorioController
 
         $tarjetas = FlujoAmbulatorio::TARJETAS;
         if ($fragmento === 'conteos') {
-            $conteos = $this->consultas->resumenHistoria($cita->id_paciente);
-
-            return response()->json(['conteos' => array_map(fn (array $tarjeta): int => (int) $conteos->only($tarjeta[2])->sum(), $tarjetas)]);
+            return response()->json($this->resumenTarjetas($cita, $this->consultas->proximaVisita($cita->id_paciente, $turno)))
+                ->header('Cache-Control', 'private, no-store');
         }
         $panel = $request->string('panel', 'resumen')->toString();
         abort_unless(in_array($panel, $this->panelesFicha(), true), 404);
@@ -250,15 +250,15 @@ final class AmbulatorioController
         }
 
         if ($fragmento === 'resumen' || $completa) {
+            $proxima = $this->consultas->proximaVisita($cita->id_paciente, $turno);
             $vista += [
-                'conteos' => $this->consultas->resumenHistoria($cita->id_paciente),
                 'ultimoTriaje' => $panelPrincipal === 'triaje' && ! $vistaDividida ? null : $this->consultas->ultimoTriaje($cita->id_paciente),
                 'alergias' => $this->consultas->alergias($cita->id_paciente),
                 'antecedentesActuales' => $this->consultas->antecedentes($cita->id_paciente),
                 'notaVisita' => $this->consultas->consultaDelTurno($cita->id_paciente, $turno),
-                'proximaVisita' => $this->consultas->proximaVisita($cita->id_paciente, $turno),
+                'proximaVisita' => $proxima,
                 'respaldoVisita' => $this->consultas->coberturaDelTurno($cita->id_paciente, $turno),
-            ];
+            ] + $this->resumenTarjetas($cita, $proxima);
         }
         if ($fragmento === 'resumen') {
             return response()->json([
@@ -266,8 +266,9 @@ final class AmbulatorioController
                 'triaje' => view('ambulatorio::ficha-triaje', $vista)->render(),
                 'antecedentes' => view('ambulatorio::ficha-antecedentes', $vista)->render(),
                 'visita' => view('ambulatorio::ficha-visita', $vista)->render(),
-                'conteos' => array_map(fn (array $tarjeta): int => (int) $vista['conteos']->only($tarjeta[2])->sum(), $tarjetas),
-            ]);
+                'conteos' => $vista['conteos'],
+                'resumenes' => $vista['resumenes'],
+            ])->header('Cache-Control', 'private, no-store');
         }
 
         // Los enlaces del paginador vuelven a la ficha, no a la respuesta parcial.
@@ -328,6 +329,70 @@ final class AmbulatorioController
             'proximos' => $panel === 'proximos' ? $this->consultas->proximos($cita->id_paciente, $turno)->appends($consultaPagina)->fragment($ancla) : null,
         ];
 
+    }
+
+    /** @return array{conteos: array<string, int>, resumenes: array<string, array{detalle: string, fecha: string, autor: ?string}>} */
+    private function resumenTarjetas(stdClass $cita, ?stdClass $proxima): array
+    {
+        $registros = $this->consultas->resumenHistoria($cita->id_paciente, $cita->id);
+        $conteos = [];
+        $resumenes = [];
+
+        foreach (FlujoAmbulatorio::TARJETAS as $seccion => [, , $tipos]) {
+            $filas = $registros->only($tipos);
+            $conteos[$seccion] = (int) $filas->sum('total');
+            $ultimo = $filas->sortByDesc('id', SORT_NUMERIC)->first();
+            if ($ultimo === null) {
+                continue;
+            }
+
+            try {
+                $contenido = Crypt::decrypt($ultimo->contenido);
+            } catch (DecryptException) {
+                $contenido = [];
+            }
+
+            $resumenes[$seccion] = [
+                'detalle' => Str::limit(Str::squish($this->detalleTarjeta($ultimo->tipo, is_array($contenido) ? $contenido : [])), 120),
+                'fecha' => Carbon::parse($ultimo->created_at)->timezone(config('auditoria.zona_horaria'))->format('d/m/Y H:i'),
+                'autor' => $ultimo->autor,
+            ];
+        }
+        if ($proxima !== null) {
+            $resumenes['proximos'] = [
+                'detalle' => (FlujoAmbulatorio::TIPOS[$proxima->tipo] ?? 'Próximo turno').($proxima->consultorio ? ' · '.$proxima->consultorio : ''),
+                'fecha' => Carbon::parse($proxima->inicio)->format('d/m/Y H:i'),
+                'autor' => $proxima->profesional,
+            ];
+        }
+
+        return compact('conteos', 'resumenes');
+    }
+
+    private function detalleTarjeta(string $tipo, array $contenido): string
+    {
+        if ($tipo === 'triaje') {
+            $mediciones = [];
+            if (isset($contenido['amb_presion_sistolica'], $contenido['amb_presion_diastolica'])) {
+                $mediciones[] = 'PA '.$contenido['amb_presion_sistolica'].'/'.$contenido['amb_presion_diastolica'].' mmHg';
+            }
+            foreach (['amb_frecuencia_cardiaca' => 'FC', 'amb_saturacion' => 'SpO₂', 'amb_temperatura' => 'Temperatura', 'amb_peso' => 'Peso'] as $campo => $etiqueta) {
+                if (filled($contenido[$campo] ?? null)) {
+                    $mediciones[] = $etiqueta.' '.$contenido[$campo].' '.FlujoAmbulatorio::MEDICIONES_TRIAJE[$campo][1];
+                }
+            }
+            if ($mediciones !== []) {
+                return implode(' · ', array_slice($mediciones, 0, 3));
+            }
+        }
+
+        $detalle = match ($tipo) {
+            'consulta' => ($contenido['amb_diagnostico'] ?? '') ?: ($contenido['amb_motivo'] ?? null),
+            'cobertura' => $contenido['amb_entidad_derivadora'] ?? null,
+            default => $contenido['amb_titulo'] ?? null,
+        };
+
+        return filled($detalle) ? $detalle : FlujoAmbulatorio::REGISTROS[$tipo];
     }
 
     public function sugerencias(Request $request, string $tipo, RecursosClinicosSql $recursos): JsonResponse

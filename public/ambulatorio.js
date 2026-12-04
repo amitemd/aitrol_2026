@@ -300,7 +300,7 @@ function prepararNota(form) {
                 form.dataset.siguiente = nota.siguiente;
                 guardados = paquete.cambios;
                 paquete = null;
-                actualizarConteosFicha();
+                actualizarTarjetasFicha();
                 if (guardados === cambios) {
                     notasPendientes.delete(form);
                     estado.textContent = nota.incompleto ? 'Borrador guardado · completa los campos de la nota' : 'Guardado';
@@ -797,7 +797,7 @@ if (editorAntecedentes) {
             const { antecedentes } = await respuesta.json();
             editorAntecedentes.close();
             destino.innerHTML = antecedentes;
-            actualizarConteosFicha();
+            actualizarTarjetasFicha();
             [...destino.querySelectorAll('[data-editar-antecedente]')].find((boton) => boton.dataset.editarAntecedente === form.action)?.focus();
         } catch {
             error.textContent = 'No se confirmó el guardado. Inténtalo de nuevo.';
@@ -840,32 +840,43 @@ for (const selector of selectoresFicha) {
         }
     });
 }
-let consultaConteos;
-let conteosActualizados = false;
+let consultaTarjetas;
+let tarjetasActualizadas = false;
 
-function mostrarConteosFicha(conteos) {
-    for (const contador of document.querySelectorAll('[data-ficha-conteo]')) {
-        const total = conteos[contador.dataset.fichaConteo] ?? 0;
-        contador.textContent = total + (total === 1 ? ' registro' : ' registros');
+function mostrarTarjetasFicha({ conteos, resumenes = {} }) {
+    for (const tarjeta of ficha.querySelectorAll('[data-ficha-tarjeta]')) {
+        const seccion = tarjeta.dataset.fichaTarjeta;
+        const resumen = resumenes[seccion];
+        const ultimo = tarjeta.querySelector('[data-ficha-ultimo]');
+        const contador = tarjeta.querySelector('[data-ficha-conteo]');
+        ultimo.hidden = !resumen;
+        ultimo.querySelector('[data-ficha-detalle]').textContent = resumen?.detalle ?? '';
+        ultimo.querySelector('[data-ficha-meta]').textContent = resumen ? [resumen.fecha, resumen.autor].filter(Boolean).join(' · ') : '';
+        if (seccion === 'proximos') {
+            contador.textContent = resumen ? 'Próximo turno' : 'Sin turnos próximos';
+        } else {
+            const total = conteos[seccion] ?? 0;
+            contador.textContent = total === 0 ? 'Sin registros' : total + (total === 1 ? ' registro' : ' registros');
+        }
     }
 }
 
-async function actualizarConteosFicha() {
+async function actualizarTarjetasFicha() {
     if (!ficha?.dataset.conteosUrl) {
         return;
     }
-    consultaConteos?.abort();
+    consultaTarjetas?.abort();
     const solicitud = new AbortController();
-    consultaConteos = solicitud;
+    consultaTarjetas = solicitud;
     try {
         const respuesta = await fetch(ficha.dataset.conteosUrl, { headers, cache: 'no-store', signal: solicitud.signal });
         if (!respuesta.ok || respuesta.redirected) {
             return;
         }
-        const { conteos } = await respuesta.json();
+        const datos = await respuesta.json();
         if (!solicitud.signal.aborted) {
-            mostrarConteosFicha(conteos);
-            conteosActualizados = true;
+            mostrarTarjetasFicha(datos);
+            tarjetasActualizadas = true;
         }
     } catch {
         // El valor anterior sigue disponible hasta la próxima actualización.
@@ -1051,8 +1062,8 @@ async function cargarFicha(destino) {
             document.querySelector('[data-ficha-antecedentes]').innerHTML = contenido.antecedentes;
             if (!consultaVisita) document.querySelector('[data-ficha-visita]').innerHTML = contenido.visita;
 
-            if (!conteosActualizados) {
-                mostrarConteosFicha(contenido.conteos);
+            if (!tarjetasActualizadas) {
+                mostrarTarjetasFicha(contenido);
             }
         }
     } catch {
@@ -1071,9 +1082,9 @@ async function cargarFicha(destino) {
                 avisoVisita.textContent = 'No se pudo cargar la visita.';
                 visita.querySelector('[data-ficha-alternativa]').hidden = false;
             }
-            if (!consultaConteos) {
+            if (!tarjetasActualizadas) {
                 for (const contador of document.querySelectorAll('[data-ficha-conteo]')) {
-                    contador.textContent = 'Conteo no disponible';
+                    contador.textContent = 'Resumen no disponible';
                 }
             }
         }

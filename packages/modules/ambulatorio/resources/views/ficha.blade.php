@@ -135,8 +135,12 @@
                     @include('ambulatorio::icono', ['icono' => 'chevron-down'])
                 </summary>
                 <nav aria-label="Secciones de la historia clínica" class="amb-card-grid">
-                    @foreach($tarjetas + ['proximos' => ['Próximos turnos', 'calendar', []]] as $id => [$titulo, $icono, $tiposTarjeta])
-                        @php($abiertoHabitual = $id === $panelPrincipal)
+                    @foreach($tarjetas + ['proximos' => ['Próximos turnos', 'calendar']] as $id => [$titulo, $icono])
+                        @php
+                            $abiertoHabitual = $id === $panelPrincipal;
+                            $resumen = $resumenes[$id] ?? null;
+                            $cantidad = $conteos[$id] ?? 0;
+                        @endphp
                         <div @class(['amb-clinical-card', 'amb-card-open' => $abiertoHabitual || ($vistaDividida && $id === $panel)])>
                             <a class="amb-card-principal" data-panel-navegacion="{{ $id }}" data-panel-titulo="{{ $titulo }}"
                                 href="{{ $abiertoHabitual ? route('ambulatorio.ficha', $cita->id) : route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => $id]).'#panel-clinico' }}"
@@ -145,16 +149,21 @@
                                     <span class="amb-icon-tile">@include('ambulatorio::icono')</span>
                                     <strong>{{ $titulo }}</strong>
                                 </span>
-                                @if($id === 'cobertura')
-                                    <small>Documentos de esta atención</small>
-                                @elseif($tiposTarjeta === [])
-                                    <small>Ver agenda del paciente</small>
-                                @elseif($completa)
-                                    @php($cantidad = $conteos->only($tiposTarjeta)->sum())
-                                    <small data-ficha-conteo="{{ $id }}">{{ $cantidad }} {{ $cantidad === 1 ? 'registro' : 'registros' }}</small>
-                                @else
-                                    <small data-ficha-conteo="{{ $id }}">Cargando…</small>
-                                @endif
+                                <div class="amb-card-resumen" data-ficha-tarjeta="{{ $id }}">
+                                    <div class="amb-card-ultimo" data-ficha-ultimo @unless($resumen) hidden @endunless>
+                                        <strong data-ficha-detalle>{{ $resumen['detalle'] ?? '' }}</strong>
+                                        <span data-ficha-meta>{{ $resumen ? implode(' · ', array_filter([$resumen['fecha'], $resumen['autor']])) : '' }}</span>
+                                    </div>
+                                    <small data-ficha-conteo>
+                                        @if(!$completa)
+                                            Cargando…
+                                        @elseif($id === 'proximos')
+                                            {{ $resumen ? 'Próximo turno' : 'Sin turnos próximos' }}
+                                        @else
+                                            {{ $cantidad === 0 ? 'Sin registros' : ($cantidad === 1 ? '1 registro' : $cantidad.' registros') }}
+                                        @endif
+                                    </small>
+                                </div>
                                 <span class="amb-plus amb-card-plus" aria-hidden="true"></span>
                             </a>
                             <a class="amb-card-ver" data-panel-navegacion="{{ $id }}"

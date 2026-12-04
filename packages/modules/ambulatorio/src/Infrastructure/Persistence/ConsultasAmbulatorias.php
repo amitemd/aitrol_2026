@@ -88,9 +88,17 @@ final class ConsultasAmbulatorias
                 'p.urbanizacion', 'p.etapa', 'p.manzana', 'p.villa', 'p.referencia')->first();
     }
 
-    public function resumenHistoria(int $paciente): Collection
+    public function resumenHistoria(int $paciente, int $turno): Collection
     {
-        return $this->historico($paciente)->selectRaw('r.tipo, count(*) as total')->groupBy('r.tipo')->pluck('total', 'tipo');
+        $cobertura = FlujoAmbulatorio::TARJETAS['cobertura'][2];
+        $resumen = $this->historico($paciente)
+            ->where(fn (Builder $consulta) => $consulta->where('t.id', $turno)->orWhereNotIn('r.tipo', $cobertura))
+            ->selectRaw('r.tipo, count(*) as total, max(r.id) as ultimo')->groupBy('r.tipo');
+
+        return DB::table('amb_registros as registro')->joinSub($resumen, 'resumen', 'resumen.ultimo', '=', 'registro.id')
+            ->leftJoin('users as autor', 'autor.id', '=', 'registro.id_usuario')
+            ->get(['registro.id', 'registro.tipo', 'registro.contenido', 'registro.created_at', 'autor.name as autor', 'resumen.total'])
+            ->keyBy('tipo');
     }
 
     public function contextoFicha(int $turno): ?stdClass

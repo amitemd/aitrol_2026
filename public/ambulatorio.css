@@ -124,9 +124,8 @@ summary > .amb-icon { vertical-align: -3px; }
     }
     .amb-ficha-grid[data-ficha-vista="habitual"]:not([data-panel-activo="resumen"]) > div { display: contents; }
     .amb-ficha-grid[data-ficha-vista="habitual"]:not([data-panel-activo="resumen"]) #panel-clinico { order: 0; }
-    .amb-ficha-grid[data-ficha-vista="habitual"]:not([data-panel-activo="resumen"]) .amb-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .amb-ficha-grid[data-ficha-vista="habitual"]:not([data-panel-activo="resumen"]) .amb-clinical-card { min-height: 72px; }
-    .amb-ficha-grid[data-ficha-vista="habitual"]:not([data-panel-activo="resumen"]) .amb-clinical-card small { padding: 4px 8px; }
+    .amb-ficha-grid[data-ficha-vista="habitual"]:not([data-panel-activo="resumen"]) .amb-card-resumen { padding: 7px 8px; }
     .amb-ficha-grid[data-ficha-vista="habitual"]:not([data-panel-activo="resumen"]) .amb-patient-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .amb-stack { display: grid; gap: 13px; min-width: 0; }
@@ -218,7 +217,7 @@ details[open] > summary .amb-plus::after, [aria-current="page"] > .amb-plus::aft
 .amb-allergy > .amb-icon { margin-top: 2px; }
 .amb-allergy-note { background: #fff5ee; color: #802f25; border-color: #f0d2c6; }
 .amb-allergy a { margin-left: auto; flex: none; }
-.amb-card-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+.amb-card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 9px; }
 .amb-clinical-card { position: relative; display: block; min-height: 112px; overflow: hidden; color: var(--amb-ink); text-decoration: none; font-size: .86rem; overflow-wrap: anywhere; }
 .amb-card-principal { display: block; min-height: inherit; color: inherit; text-decoration: none; border-radius: inherit; }
 .amb-card-principal:hover { color: inherit; }
@@ -228,6 +227,11 @@ details[open] > summary .amb-plus::after, [aria-current="page"] > .amb-plus::aft
 .amb-clinical-head .amb-icon-tile { width: 24px; height: 24px; flex-basis: 24px; border-radius: 5px; background: #ffffff26; color: #fff; }
 .amb-clinical-head .amb-icon { width: 15px; height: 15px; }
 .amb-clinical-card small { display: block; padding: 9px; color: var(--amb-muted); }
+.amb-card-resumen { display: grid; gap: 5px; padding: 8px 9px; line-height: 1.3; }
+.amb-card-ultimo { display: grid; gap: 3px; }
+.amb-card-ultimo :is(strong, span) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.amb-card-ultimo span { color: var(--amb-muted); font-size: .78rem; }
+.amb-card-resumen small { padding: 0; }
 .amb-clinical-card:hover, .amb-clinical-card.amb-card-open { background: #eaf7fb; border-color: #65a3c0; }
 .amb-card-plus, .amb-card-ver {
     position: absolute; top: 8px; width: 31px; height: 31px; display: inline-grid; place-items: center;
@@ -456,7 +460,6 @@ body:has(#amb-medicamento) .select2-results__option { overflow-wrap: anywhere; }
 @media (max-width: 1060px) {
     .amb-agenda-shortcuts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .amb-ficha-grid { grid-template-columns: minmax(0, 1.2fr) minmax(310px, 1fr); }
-    .amb-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .amb-filters, .amb-new .amb-form { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .amb-turno-direccion { grid-column: auto; }
 }
@@ -466,7 +469,7 @@ body:has(#amb-medicamento) .select2-results__option { overflow-wrap: anywhere; }
     .amb-indice-clinico .amb-card-grid { display: flex; gap: 6px; }
     .amb-indice-clinico .amb-clinical-card { min-height: 0; flex: 0 0 auto; }
     .amb-indice-clinico .amb-clinical-head { min-height: 40px; }
-    .amb-indice-clinico .amb-clinical-card small { display: none; }
+    .amb-ficha-grid[data-ficha-vista="habitual"] .amb-indice-clinico .amb-clinical-card { flex-basis: min(15.5rem, 76vw); }
     .amb-indice-clinico :is(.amb-card-plus, .amb-card-ver) { top: 5px; }
     #panel-clinico { scroll-margin-top: 68px; }
     .amb-agenda-cards { grid-template-columns: minmax(0, 1fr); }
@@ -514,7 +517,7 @@ body:has(#amb-medicamento) .select2-results__option { overflow-wrap: anywhere; }
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 12.5rem), 1fr));
 }
 .amb-ficha-grid[data-ficha-vista="dividida"] .amb-card-grid .amb-clinical-card { min-height: 0; }
-.amb-ficha-grid[data-ficha-vista="dividida"] .amb-card-grid .amb-clinical-card small { display: block; padding: 4px 8px; }
+.amb-ficha-grid[data-ficha-vista="dividida"] .amb-card-resumen { padding: 7px 8px; }
 .amb-ficha-grid[data-ficha-vista="dividida"] .amb-patient-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .amb-ficha-grid[data-ficha-vista="dividida"] :is(#panel-clinico, #panel-consulta) {
     scroll-margin-top: calc(var(--amb-barra-secciones) + 16px);
