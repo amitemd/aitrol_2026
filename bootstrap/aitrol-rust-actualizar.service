@@ -1,0 +1,15 @@
+[Unit]
+Description=Compila y actualiza Aitrol en Rust
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=administrador
+WorkingDirectory=/var/www/html/aitrol
+CacheDirectory=aitrol-rust-actualizar
+RuntimeDirectory=aitrol-rust-actualizar
+ExecCondition=/usr/bin/systemctl is-active --quiet aitrol-rust.service
+ExecStart=/usr/bin/bash /var/www/html/aitrol/rust/actualizar-vps.sh
+# Compara el archivo en disco con el ejecutable que tiene abierto el proceso.
+ExecStartPost=+:/usr/bin/bash -ec 'pid=$(/usr/bin/systemctl show --property=MainPID --value aitrol-rust.service); if [[ "$pid" != 0 && ! "/proc/$pid/exe" -ef "%t/aitrol-rust-actualizar/binario" ]]; then /usr/bin/systemctl try-restart aitrol-rust.service; fi'
+TimeoutStartSec=30min
