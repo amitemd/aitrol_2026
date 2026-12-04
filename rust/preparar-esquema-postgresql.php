@@ -13,9 +13,10 @@ try {
     $argumentos = array_slice($argv, 1);
     $aplicar = in_array('--aplicar', $argumentos, true);
     $fresh = in_array('--fresh', $argumentos, true);
-    $archivos = array_values(array_diff($argumentos, ['--aplicar', '--fresh']));
-    if (count($archivos) !== 1 || ($fresh && ! $aplicar)) {
-        throw new RuntimeException('Uso: php -d extension=pdo_pgsql rust/preparar-esquema-postgresql.php <perfil> [--aplicar [--fresh]]');
+    $estado = in_array('--estado', $argumentos, true);
+    $archivos = array_values(array_diff($argumentos, ['--aplicar', '--fresh', '--estado']));
+    if (count($archivos) !== 1 || ($fresh && ! $aplicar) || ($estado && $aplicar)) {
+        throw new RuntimeException('Uso: php rust/preparar-esquema-postgresql.php <perfil> [--estado | --aplicar [--fresh]]');
     }
     if (! in_array('pgsql', PDO::getAvailableDrivers(), true)) {
         throw new RuntimeException('Activa pdo_pgsql con php -d extension=pdo_pgsql.');
@@ -31,22 +32,25 @@ try {
         throw new RuntimeException('El perfil de PostgreSQL tiene un formato inválido.');
     }
     $host = $perfil['DB_HOST'] ?? '';
-    $puerto = $perfil['DB_PORT'] ?? '';
+    $puerto = $perfil['DB_PORT'] ?? '5432';
     $base = $perfil['DB_DATABASE'] ?? '';
     $usuario = $perfil['DB_USERNAME'] ?? '';
     $ssl = $perfil['DB_SSLMODE'] ?? 'prefer';
-    if (($perfil['DB_CONNECTION'] ?? '') !== 'pgsql' || $base !== 'aitrol_pruebas'
+    if (($perfil['DB_CONNECTION'] ?? '') !== 'pgsql' || ! in_array($base, ['aitrol', 'aitrol_pruebas'], true)
         || ! in_array($host, ['127.0.0.1', '::1'], true)
         || ! ctype_digit($puerto) || (int) $puerto < 1 || (int) $puerto > 65535
         || $usuario === '' || ! in_array($ssl, ['disable', 'prefer', 'require', 'verify-ca', 'verify-full'], true)) {
-        throw new RuntimeException('La preparación requiere un perfil PostgreSQL local para la base aitrol_pruebas.');
+        throw new RuntimeException('La preparación requiere un perfil PostgreSQL local para la base aitrol o aitrol_pruebas.');
+    }
+    if ($fresh && $base !== 'aitrol_pruebas') {
+        throw new RuntimeException('El borrado completo solo está habilitado para aitrol_pruebas.');
     }
     $clave = $perfil['DB_PASSWORD'] ?? '';
     $db = new PDO("pgsql:host={$host};port={$puerto};dbname={$base};sslmode={$ssl};connect_timeout=3", $usuario, $clave);
-    $existe = $db->query("SELECT to_regclass('public.users') IS NOT NULL")->fetchColumn();
+    $conexion = $db->query("SELECT current_database(), to_regclass('public.users') IS NOT NULL")->fetch(PDO::FETCH_NUM);
     $db = null;
-    printf("PostgreSQL %s:%s, base %s. Tabla public.users %s.\n", $host, $puerto, $base, $existe ? 'presente' : 'pendiente');
-    if (! $aplicar) {
+    printf("PostgreSQL %s:%s, base %s. Tabla public.users %s.\n", $host, $puerto, $conexion[0], $conexion[1] ? 'presente' : 'pendiente');
+    if (! $aplicar && ! $estado) {
         exit(0);
     }
     $variables = [
@@ -66,9 +70,18 @@ try {
     }
     define('LARAVEL_START', microtime(true));
     $app = require $raiz.'/bootstrap/app.php';
-    exit($app->handleCommand(new ArgvInput([$argv[0], $fresh ? 'migrate:fresh' : 'migrate', '--database=pgsql', '--no-interaction'])));
+    $comando = match (true) {
+        $estado => 'migrate:status',
+        $fresh => 'migrate:fresh',
+        default => 'migrate',
+    };
+    $opciones = [$argv[0], $comando, '--database=pgsql', '--no-interaction'];
+    if ($aplicar) {
+        $opciones[] = '--force';
+    }
+    exit($app->handleCommand(new ArgvInput($opciones)));
 } catch (PDOException) {
-    fwrite(STDERR, "No se pudo comprobar la base PostgreSQL de pruebas. Revisa el servicio y el perfil.\n");
+    fwrite(STDERR, "No se pudo comprobar la base PostgreSQL. Revisa el servicio y el perfil.\n");
     exit(1);
 } catch (RuntimeException $error) {
     fwrite(STDERR, $error->getMessage().PHP_EOL);
