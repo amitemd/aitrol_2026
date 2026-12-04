@@ -220,10 +220,12 @@ final readonly class PanelAdministrativo
     /** @return list<int> */
     private function mensual(string $modulo, int $sucursal, string $desde, string $hasta): array
     {
-        $filas = DB::table('com_documentos')->where('id_empresa', $this->empresa->id())
+        $conexion = DB::connection();
+        $mes = $conexion->getDriverName() === 'pgsql' ? 'EXTRACT(MONTH FROM fecha)' : 'SUBSTR(fecha, 6, 2)';
+        $filas = $conexion->table('com_documentos')->where('id_empresa', $this->empresa->id())
             ->where('id_sucursal', $sucursal)->where('modulo', $modulo)->whereNull('anulado_at')
             ->whereBetween('fecha', [$desde, $hasta])->whereIn('tipo', ['documentos', 'notas-debito', 'notas-credito'])
-            ->select('tipo')->selectRaw('SUBSTR(fecha, 6, 2) AS mes, SUM(total) AS importe')
+            ->select('tipo')->selectRaw("$mes AS mes, SUM(total) AS importe")
             ->groupBy('tipo', 'mes')->get();
         if ($filas->isEmpty()) {
             return [];
