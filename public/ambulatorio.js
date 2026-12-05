@@ -252,6 +252,7 @@ function prepararNota(form) {
     const reintentar = form.querySelector('[data-nota-reintentar]');
     const nueva = form.querySelector('[data-nota-nueva]');
     const diagnosticos = form.querySelector('[data-cie10]');
+    const tipoDiagnostico = form.elements.amb_tipo_diagnostico;
     const medicamento = form.querySelector('[data-medicamentos]');
     const pauta = form.querySelector('[data-pauta-receta]');
     const cantidadLetras = form.querySelector('[data-cantidad-letras]');
@@ -400,6 +401,7 @@ function prepararNota(form) {
         campo.addEventListener('input', editar);
         campo.addEventListener('compositionend', editar);
     }
+    tipoDiagnostico?.addEventListener('change', programar);
     if (diagnosticos && $?.fn.select2) {
         const opciones = opcionesCie10(diagnosticos);
         $(diagnosticos).select2({

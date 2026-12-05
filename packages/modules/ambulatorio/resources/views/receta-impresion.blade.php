@@ -38,6 +38,9 @@
                 <div><dt>Identificación</dt><dd>{{ $cita->identificacion }}</dd></div>
                 <div><dt>Edad</dt><dd>{{ $edad ? $edad->y.' años'.($edad->y < 5 ? ', '.$edad->m.' meses' : '') : 'Sin registrar' }}</dd></div>
                 <div><dt>Diagnóstico</dt><dd>{{ $notaVisita['amb_diagnostico'] ?? 'Sin registrar' }}@if($diagnosticos !== []) ({{ implode(', ', $diagnosticos) }})@endif</dd></div>
+                @if(isset(\Aitrol\Ambulatorio\Domain\FlujoAmbulatorio::TIPOS_DIAGNOSTICO[$notaVisita['amb_tipo_diagnostico'] ?? '']))
+                    <div><dt>Tipo de diagnóstico</dt><dd>{{ \Aitrol\Ambulatorio\Domain\FlujoAmbulatorio::TIPOS_DIAGNOSTICO[$notaVisita['amb_tipo_diagnostico']] }}</dd></div>
+                @endif
                 <div><dt>Alergias</dt><dd>{{ $alergias ? implode(' · ', array_filter([$alergias['amb_titulo'] ?? '', $alergias['amb_detalle'] ?? ''])) : 'Sin información registrada' }}</dd></div>
             </dl>
         </section>

@@ -8,10 +8,15 @@
     @if($notaVisita !== [])
         <dl class="amb-visita-datos">
             @foreach(['amb_motivo' => 'Motivo de consulta', 'amb_enfermedad_actual' => 'Enfermedad actual', 'amb_revision_sistemas' => 'Revisión de sistemas',
-                'amb_examen' => 'Examen y hallazgos', 'amb_diagnostico' => 'Diagnóstico', 'amb_cie10' => 'CIE-10',
+                'amb_examen' => 'Examen y hallazgos', 'amb_diagnostico' => 'Diagnóstico',
+                'amb_tipo_diagnostico' => 'Tipo de diagnóstico', 'amb_cie10' => 'CIE-10',
                 'amb_plan' => 'Plan de atención', 'amb_control' => 'Próximo control e indicaciones', 'amb_signos_alarma' => 'Signos de alarma'] as $campo => $etiqueta)
                 @if(filled($notaVisita[$campo] ?? null))
-                    <div><dt>{{ $etiqueta }}</dt><dd>{{ is_array($notaVisita[$campo]) ? implode(', ', $notaVisita[$campo]) : $notaVisita[$campo] }}</dd></div>
+                    @php($valor = $notaVisita[$campo])
+                    <div><dt>{{ $etiqueta }}</dt><dd>{{ match ($campo) {
+                        'amb_tipo_diagnostico' => \Aitrol\Ambulatorio\Domain\FlujoAmbulatorio::TIPOS_DIAGNOSTICO[$valor] ?? 'Sin especificar',
+                        default => is_array($valor) ? implode(', ', $valor) : $valor,
+                    } }}</dd></div>
                 @endif
             @endforeach
         </dl>

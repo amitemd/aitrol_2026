@@ -20,6 +20,7 @@
             <label>Examen y hallazgos<textarea name="amb_examen" rows="3" maxlength="10000"></textarea></label>
             <label>Signos vitales<textarea name="amb_signos" rows="2" maxlength="1500"></textarea></label>
             <label>Diagnóstico<textarea name="amb_diagnostico" rows="2" maxlength="4000" required></textarea></label>
+            @include('ambulatorio::tipo-diagnostico', ['seleccion' => old('amb_tipo_diagnostico')])
             <label>Códigos CIE-10 separados por coma<input name="amb_cie10" maxlength="200"></label>
             <label>Plan y seguimiento<textarea name="amb_plan" rows="3" maxlength="10000" required></textarea></label>
         @elseif($tipoRegistro === 'triaje')

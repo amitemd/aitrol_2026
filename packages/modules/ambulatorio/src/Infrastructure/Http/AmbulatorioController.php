@@ -386,8 +386,14 @@ final class AmbulatorioController
             }
         }
 
+        if ($tipo === 'consulta' && filled($contenido['amb_diagnostico'] ?? null)) {
+            $tipoDiagnostico = FlujoAmbulatorio::TIPOS_DIAGNOSTICO[$contenido['amb_tipo_diagnostico'] ?? ''] ?? null;
+
+            return ($tipoDiagnostico === null ? '' : $tipoDiagnostico.' · ').$contenido['amb_diagnostico'];
+        }
+
         $detalle = match ($tipo) {
-            'consulta' => ($contenido['amb_diagnostico'] ?? '') ?: ($contenido['amb_motivo'] ?? null),
+            'consulta' => $contenido['amb_motivo'] ?? null,
             'cobertura' => $contenido['amb_entidad_derivadora'] ?? null,
             default => $contenido['amb_titulo'] ?? null,
         };
@@ -556,6 +562,7 @@ final class AmbulatorioController
             $reglas[$campo] = ['nullable', 'string', 'max:'.$longitud];
         }
         if ($tipo === 'consulta') {
+            $reglas['amb_tipo_diagnostico'] = ['nullable', 'string', Rule::in(array_keys(FlujoAmbulatorio::TIPOS_DIAGNOSTICO))];
             $reglas['amb_cie10'] = ['sometimes', 'array', 'list', 'max:20'];
             $reglas['amb_cie10.*'] = ['required', 'string', 'distinct', 'regex:/^[A-Z][0-9]{2}(?:[.][A-Z0-9]{1,2})?$/D'];
         }
@@ -584,6 +591,9 @@ final class AmbulatorioController
                 throw ValidationException::withMessages(['amb_cie10' => 'Selecciona códigos del catálogo CIE-10.']);
             }
             $contenido['amb_cie10'] = $codigos;
+            if (array_key_exists('amb_tipo_diagnostico', $datos)) {
+                $contenido['amb_tipo_diagnostico'] = $datos['amb_tipo_diagnostico'];
+            }
         }
         if ($tipo === 'receta') {
             foreach ([...FlujoAmbulatorio::CAMPOS_RECETA, 'amb_frecuencia_tipo', 'amb_intervalo_horas', 'amb_frecuencia', 'amb_total_tomas'] as $campo) {
@@ -663,6 +673,7 @@ final class AmbulatorioController
             'amb_motivo' => ['exclude_unless:tipo_registro,consulta', 'required', 'string', 'max:4000'],
             'amb_examen' => ['exclude_unless:tipo_registro,consulta', 'nullable', 'string', 'max:10000'],
             'amb_diagnostico' => ['exclude_unless:tipo_registro,consulta', 'required', 'string', 'max:4000'],
+            'amb_tipo_diagnostico' => ['exclude_unless:tipo_registro,consulta', 'nullable', 'string', Rule::in(array_keys(FlujoAmbulatorio::TIPOS_DIAGNOSTICO))],
             'amb_cie10' => ['exclude_unless:tipo_registro,consulta', 'nullable', 'string', 'max:200', 'regex:/^[A-Za-z][0-9]{2}(?:\.?[A-Za-z0-9]{1,4})?(?: *, *[A-Za-z][0-9]{2}(?:\.?[A-Za-z0-9]{1,4})?)*$/D'],
             'amb_signos' => ['exclude_unless:tipo_registro,consulta', 'nullable', 'string', 'max:1500'],
             'amb_plan' => ['exclude_unless:tipo_registro,consulta', 'required', 'string', 'max:10000'],

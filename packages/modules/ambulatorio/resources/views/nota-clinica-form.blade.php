@@ -51,6 +51,9 @@
                         @if($campo === 'amb_detalle' && !$receta) placeholder="CÓMO CAMBIÓ EL PACIENTE, HALLAZGOS NUEVOS Y AJUSTES AL PLAN" @endif>{{ $texto[$campo] ?? '' }}</textarea>
                 @endif
             </label>
+            @if($campo === 'amb_diagnostico')
+                @include('ambulatorio::tipo-diagnostico', ['seleccion' => $texto['amb_tipo_diagnostico'] ?? null])
+            @endif
         @endforeach
         <div class="amb-nota-pie">
             <span role="status" data-nota-estado>{{ $nota ? ($nota['incompleto'] ? 'Borrador guardado' : 'Guardado') : 'Autoguardado activo' }}</span>

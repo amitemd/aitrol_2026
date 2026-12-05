@@ -47,10 +47,15 @@
             @endforeach
         @endif
         @foreach(['amb_motivo' => 'Motivo', 'amb_enfermedad_actual' => 'Enfermedad actual', 'amb_revision_sistemas' => 'Revisión de órganos y sistemas',
-            'amb_examen' => 'Examen y hallazgos', 'amb_signos' => 'Signos vitales', 'amb_diagnostico' => 'Diagnóstico', 'amb_cie10' => 'CIE-10',
+            'amb_examen' => 'Examen y hallazgos', 'amb_signos' => 'Signos vitales', 'amb_diagnostico' => 'Diagnóstico',
+            'amb_tipo_diagnostico' => 'Tipo de diagnóstico', 'amb_cie10' => 'CIE-10',
             'amb_plan' => 'Plan y seguimiento', 'amb_control' => 'Próximo control e indicaciones', 'amb_signos_alarma' => 'Signos de alarma registrados', 'amb_detalle' => 'Detalle'] as $campo => $etiqueta)
             @if(filled($registro->contenido[$campo] ?? null))
-                <dt>{{ $etiqueta }}</dt><dd>{{ is_array($registro->contenido[$campo]) ? implode(', ', $registro->contenido[$campo]) : $registro->contenido[$campo] }}</dd>
+                @php($valor = $registro->contenido[$campo])
+                <dt>{{ $etiqueta }}</dt><dd>{{ match ($campo) {
+                    'amb_tipo_diagnostico' => \Aitrol\Ambulatorio\Domain\FlujoAmbulatorio::TIPOS_DIAGNOSTICO[$valor] ?? 'Sin especificar',
+                    default => is_array($valor) ? implode(', ', $valor) : $valor,
+                } }}</dd>
             @endif
         @endforeach
         @if($registro->tipo === 'cobertura')

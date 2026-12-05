@@ -187,6 +187,9 @@ final class AtencionAmbulatoria
             if ($tipo === 'receta') {
                 $entradaAnterior = array_intersect_key($entradaAnterior, $contenido);
             }
+            if ($tipo === 'consulta') {
+                $contenido += array_intersect_key($entradaAnterior, ['amb_tipo_diagnostico' => true]);
+            }
             if ($mismaNota && $anterior['revision'] === $revision + 1 && $entradaAnterior === $contenido) {
                 return ['revision' => $anterior['revision'], 'incompleto' => $anterior['incompleto']];
             }

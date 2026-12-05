@@ -191,6 +191,12 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
     let valores: HashMap<String, String> = dotenvy::from_path_iter(archivo)
         .and_then(Iterator::collect)
         .map_err(|_| io::Error::other("No se pudo leer la configuración local de la base"))?;
+    let origen_clinica = std::env::var("AITROL_CLINICA_LARAVEL_ORIGIN")
+        .ok()
+        .or_else(|| valores.get("AITROL_CLINICA_LARAVEL_ORIGIN").cloned())
+        .filter(|valor| !valor.is_empty())
+        .map(|valor| origen_clinica_laravel(&valor, &host))
+        .transpose()?;
     let motor = valores
         .get("DB_CONNECTION")
         .map(String::as_str)
@@ -343,7 +349,7 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
         .route("/proveedores", get(crate::modulos::proveedores::listar))
         .route("/proveedores/{id}", get(crate::modulos::proveedores::ficha))
         .merge(crate::modulos::comercial::http::rutas())
-        .merge(crate::modulos::clinica::http::rutas())
+        .merge(crate::modulos::clinica::http::rutas(origen_clinica))
         .merge(configuracion::http::rutas())
         .merge(configuracion::importaciones::rutas())
         .route("/login", get(mostrar_login).post(ingresar))
@@ -840,6 +846,19 @@ fn origen_publico(texto: &str) -> io::Result<(String, String)> {
     Ok((host, origen))
 }
 
+fn origen_clinica_laravel(texto: &str, host_nativo: &str) -> io::Result<String> {
+    let invalido = || io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "AITROL_CLINICA_LARAVEL_ORIGIN debe ser un origen HTTP o HTTPS con un host o puerto distinto al de Rust",
+    );
+    let (host, origen) = origen_publico(texto).map_err(|_| invalido())?;
+    if host == host_nativo {
+        return Err(invalido());
+    }
+
+    Ok(origen)
+}
+
 pub(crate) fn host_valido(estado: &Estado, headers: &HeaderMap) -> bool {
     headers
         .get(header::HOST)
@@ -1004,6 +1023,51 @@ mod pruebas {
         }
     }
 
+    #[tokio::test]
+    async fn ambulatorio_puede_abrir_la_ficha_de_laravel_sin_mover_hospitalizacion() {
+        use std::io::{Read, Write};
+
+        let origen = "https://clinica.example.invalid";
+        let app = crate::modulos::clinica::http::rutas(Some(origen.into()))
+            .with_state(estado_prueba());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let direccion = listener.local_addr().unwrap();
+        let servidor = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        tokio::task::spawn_blocking(move || {
+            let peticion = |metodo: &str, ruta: &str| {
+                let mut tcp = std::net::TcpStream::connect(direccion).unwrap();
+                tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                write!(tcp, "{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nConnection: close\r\n\r\n").unwrap();
+                let mut respuesta = String::new();
+                tcp.read_to_string(&mut respuesta).unwrap();
+                respuesta
+            };
+
+            for ruta in ["/ambulatorio", "/ambulatorio/turnos/7?panel=consulta&vista=dividida", "/ambulatorio/turnos/7/receta/imprimir", "/configuraciones/catalogos-ambulatorio"] {
+                let respuesta = peticion("GET", ruta);
+                assert!(respuesta.starts_with("HTTP/1.1 307 "), "{respuesta}");
+                assert!(respuesta.contains(&format!("location: {origen}{ruta}\r\n")));
+                assert!(!respuesta.contains("set-cookie:"));
+            }
+            let obsoleta = peticion("POST", "/ambulatorio/turnos/7/atencion");
+            assert!(obsoleta.starts_with("HTTP/1.1 409 "));
+            assert!(!obsoleta.contains("location:"));
+            let hospital = peticion("GET", "/hospital");
+            assert!(hospital.starts_with("HTTP/1.1 303 "));
+            assert!(hospital.contains("location: /login\r\n"));
+        }).await.unwrap();
+        servidor.abort();
+    }
+
+    #[test]
+    fn origen_de_la_clinica_laravel_requiere_un_destino_distinto() {
+        let host_nativo = "aitrol.example.invalid";
+        assert!(origen_clinica_laravel("https://aitrol.example.invalid:443", host_nativo).is_err());
+        assert!(origen_clinica_laravel("https://clinica.example.invalid/login", host_nativo).is_err());
+        assert!(origen_clinica_laravel("https://usuario@clinica.example.invalid", host_nativo).is_err());
+        assert_eq!(origen_clinica_laravel("http://aitrol.example.invalid:8000/", host_nativo).unwrap(), "http://aitrol.example.invalid:8000");
+    }
+
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test]
     #[ignore = "requiere la base PostgreSQL descartable aitrol_pruebas con las migraciones de Laravel"]
@@ -1048,7 +1112,7 @@ mod pruebas {
         };
         let sesion_propia = cookie(profesional);
         let sesion_ajena = cookie(otro_profesional);
-        let app = Router::new().merge(crate::modulos::clinica::http::rutas()).with_state(estado);
+        let app = Router::new().merge(crate::modulos::clinica::http::rutas(None)).with_state(estado);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let direccion = listener.local_addr().unwrap();
         let servidor = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });

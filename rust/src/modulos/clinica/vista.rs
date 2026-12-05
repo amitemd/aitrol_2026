@@ -561,6 +561,7 @@ pub fn ficha(
         html,
         r#"<section class="amb-panel"><div class="amb-panel-head"><h1>{}</h1>{}</div>
         <div class="amb-form"><p>{} – {} · {}</p><p>Profesional: {}</p><p>Estado: {}</p>
+        <p class="amb-muted">Esta vista muestra el turno y su bitácora. La historia clínica completa se abre en Aitrol Laravel.</p>
         <div class="amb-actions">{} {}"#,
         escapar(&turno.paciente),
         enlace("/ambulatorio", "Volver a la agenda"),

@@ -129,6 +129,8 @@ final class FlujoAmbulatorio
 
     public const VINCULADOS_A_PROCEDIMIENTO = ['evolucion_proc', 'orden_biopsia', 'imagen_clinica', 'estudio'];
 
+    public const TIPOS_DIAGNOSTICO = ['presuntivo' => 'Presuntivo', 'definitivo' => 'Definitivo'];
+
     public const NOTAS_AUTOGUARDADAS = [
         'consulta' => ['amb_motivo' => 4000, 'amb_enfermedad_actual' => 10000, 'amb_revision_sistemas' => 6000,
             'amb_examen' => 10000, 'amb_signos' => 1500, 'amb_diagnostico' => 4000, 'amb_plan' => 10000,

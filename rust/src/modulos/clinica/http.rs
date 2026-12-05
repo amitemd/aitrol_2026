@@ -1,9 +1,9 @@
 use axum::{
     Form, Router,
-    extract::{DefaultBodyLimit, Path, Query, State},
-    http::{HeaderMap, StatusCode},
+    extract::{DefaultBodyLimit, OriginalUri, Path, Query, State},
+    http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Redirect, Response},
-    routing::{get, post},
+    routing::{any, get, post},
 };
 use std::collections::HashMap;
 
@@ -33,9 +33,8 @@ enum Pantalla {
     Censo(Unidad),
 }
 
-pub fn rutas() -> Router<Estado> {
+pub fn rutas(origen_laravel: Option<String>) -> Router<Estado> {
     [
-        ("/ambulatorio", Pantalla::Agenda),
         ("/hospital", Pantalla::Hospital),
         ("/hospital/recepcion", Pantalla::Camas),
     ]
@@ -48,6 +47,52 @@ pub fn rutas() -> Router<Estado> {
             }),
         )
     })
+    .route(
+        "/hospital/servicios/{area}",
+        get(
+            |State(estado), headers, Path(area): Path<String>, Query(filtros)| async move {
+                let Some(unidad) = Unidad::desde(&area) else {
+                    return StatusCode::NOT_FOUND.into_response();
+                };
+                cargar(estado, headers, filtros, Pantalla::Censo(unidad)).await
+            },
+        ),
+    )
+    .merge(match origen_laravel {
+        Some(origen) => rutas_ambulatorio_laravel(origen),
+        None => rutas_ambulatorio_nativo(),
+    })
+}
+
+fn rutas_ambulatorio_laravel(origen: String) -> Router<Estado> {
+    let redirigir = move |metodo: Method, OriginalUri(uri): OriginalUri| {
+        let origen = origen.clone();
+        async move {
+            if !matches!(metodo, Method::GET | Method::HEAD) {
+                return (
+                    StatusCode::CONFLICT,
+                    "Ambulatorio está en Laravel. Vuelve a abrir la ficha para continuar allí.",
+                )
+                    .into_response();
+            }
+
+            let ruta = uri.path_and_query().map_or("/ambulatorio", |ruta| ruta.as_str());
+            Redirect::temporary(&format!("{origen}{ruta}")).into_response()
+        }
+    };
+
+    Router::new()
+        .route("/ambulatorio", any(redirigir.clone()))
+        .route("/ambulatorio/{*ruta}", any(redirigir.clone()))
+        .route("/configuraciones/catalogos-ambulatorio", any(redirigir))
+}
+
+fn rutas_ambulatorio_nativo() -> Router<Estado> {
+    Router::new()
+    .route(
+        "/ambulatorio",
+        get(|State(estado), headers, Query(filtros)| cargar(estado, headers, filtros, Pantalla::Agenda)),
+    )
     .route("/ambulatorio/buscar", post(buscar))
     .route("/ambulatorio/selectores/{campo}", get(buscar_opciones))
     .route("/ambulatorio/turnos", post(agendar))
@@ -93,17 +138,6 @@ pub fn rutas() -> Router<Estado> {
             },
         )
         .layer(DefaultBodyLimit::max(65_536)),
-    )
-    .route(
-        "/hospital/servicios/{area}",
-        get(
-            |State(estado), headers, Path(area): Path<String>, Query(filtros)| async move {
-                let Some(unidad) = Unidad::desde(&area) else {
-                    return StatusCode::NOT_FOUND.into_response();
-                };
-                cargar(estado, headers, filtros, Pantalla::Censo(unidad)).await
-            },
-        ),
     )
 }
 
