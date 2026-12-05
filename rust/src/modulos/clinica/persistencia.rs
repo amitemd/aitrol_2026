@@ -89,12 +89,16 @@ fn bloquear_agenda(
     empresa: u64,
     documento: &str,
     horarios: &[(u64, Option<&str>)],
+    reserva: Option<(u64, &str)>,
 ) -> mysql::Result<()> {
     let mut recursos = Vec::with_capacity(horarios.len() * 2 + 1);
     recursos.push(format!(
         "paciente:{:x}",
         Sha256::digest(documento.as_bytes())
     ));
+    if let Some((actor, clave)) = reserva {
+        recursos.push(format!("reserva:{:x}", Sha256::digest(format!("{actor}:{clave}").as_bytes())));
+    }
     for &(profesional, consultorio) in horarios {
         recursos.push(format!("medico:{profesional}"));
         if let Some(sala) = consultorio {
@@ -105,7 +109,6 @@ fn bloquear_agenda(
         }
     }
     recursos.sort_unstable();
-    recursos.dedup();
     recursos.dedup();
     for recurso in recursos {
         tx.exec_drop(
@@ -173,6 +176,21 @@ impl From<mysql::Error> for ErrorTransaccion {
 }
 
 impl DatosClinicos<'_> {
+    pub fn persona_documento(&mut self, tipo: u8, documento: &str) -> mysql::Result<Option<serde_json::Value>> {
+        let objeto = self.0.sql("JSON_OBJECT", "JSON_BUILD_OBJECT");
+        let fila: Option<String> = self.0.exec_first(
+            format!("SELECT {objeto}('nombre', p.nombre, 'apellido', p.apellido,
+              'fecha_nacimiento', p.fecha_nacimiento, 'email', p.email, 'telefono', p.telefono,
+              'celular', p.celular, 'direccion', p.direccion, 'ciudad', c.nombre,
+              'urbanizacion', p.urbanizacion, 'etapa', p.etapa, 'manzana', p.manzana, 'villa', p.villa,
+              'referencia', p.referencia)
+             FROM personas p LEFT JOIN ciudades c ON c.id = p.id_ciudad
+             WHERE p.id_tipo_identificacion = ? AND p.identificacion = ?"),
+            (tipo, documento),
+        )?;
+        fila.map(|valor| serde_json::from_str(&valor).map_err(|error| mysql::Error::IoError(std::io::Error::other(error))))
+            .transpose()
+    }
     fn transaccion<T>(
         &mut self,
         ejecutar: impl FnOnce(&mut Conexion) -> mysql::Result<Result<T, RechazoTurno>>,
@@ -205,10 +223,7 @@ impl DatosClinicos<'_> {
             return Ok(Err(RechazoTurno::NoEncontrado));
         };
         if let Some(nombre) = &horario.consultorio {
-            let canonico: Option<String> = tx.exec_first(
-                "SELECT nombre FROM amb_catalogos_agenda WHERE id_empresa = ? AND campo = 'consultorio' AND nombre = ?",
-                (empresa, nombre),
-            )?;
+            let canonico = super::catalogos::canonico(tx, empresa, "consultorio", nombre)?;
             let Some(canonico) = canonico else {
                 return Ok(Err(RechazoTurno::CatalogoInvalido));
             };
@@ -227,6 +242,7 @@ impl DatosClinicos<'_> {
                 (profesional, consultorio.as_deref()),
                 (horario.profesional, horario.consultorio.as_deref()),
             ],
+            None,
         )?;
         let actual: Option<(u64, String)> = tx.exec_first(
             "SELECT revision, estado FROM amb_turnos WHERE id_empresa = ? AND id = ? FOR UPDATE",
@@ -262,22 +278,18 @@ impl DatosClinicos<'_> {
         &mut self,
         empresa: u64,
         actor: u64,
-        datos: Reserva,
+        mut datos: Reserva,
     ) -> mysql::Result<Result<u64, RechazoTurno>> {
         self.transaccion(|tx| {
         let mut opciones = Vec::with_capacity(3);
         for (campo, nombre) in [
-            ("consultorio", datos.consultorio),
-            ("especialidad", datos.especialidad),
-            ("seguro", datos.seguro),
+            ("consultorio", datos.consultorio.as_deref()),
+            ("especialidad", datos.especialidad.as_deref()),
+            ("seguro", datos.seguro.as_deref()),
         ] {
             let canonico: Option<String> = match nombre {
                 Some(nombre) => {
-                    let valor = tx.exec_first(
-                        "SELECT nombre FROM amb_catalogos_agenda
-                        WHERE id_empresa = ? AND campo = ? AND nombre = ?",
-                        (empresa, campo, nombre),
-                    )?;
+                    let valor = super::catalogos::canonico(tx, empresa, campo, nombre)?;
                     if valor.is_none() {
                         return Ok(Err(RechazoTurno::CatalogoInvalido));
                     }
@@ -289,6 +301,20 @@ impl DatosClinicos<'_> {
         }
         let [consultorio, especialidad, seguro]: [Option<String>; 3] =
             opciones.try_into().expect("hay tres campos de catálogo");
+        if let Some((_, Some(nacimiento))) = datos.filiacion.iter().find(|(campo, _)| *campo == "fecha_nacimiento") {
+            let (hoy, _) = crate::modulos::panel::infraestructura::fecha(tx)?;
+            if nacimiento > &hoy { return Ok(Err(RechazoTurno::NacimientoFuturo)); }
+        }
+        let huella = datos.clave_reserva.as_ref().map(|_| {
+            let normalizada = serde_json::json!({
+                "documento": datos.documento, "tipo_documento": datos.tipo_documento,
+                "nombres": datos.nombres, "apellidos": datos.apellidos, "filiacion": datos.filiacion,
+                "editar_persona": datos.editar_persona, "cortesia": datos.cortesia,
+                "profesional": datos.profesional, "inicio": datos.inicio, "duracion": datos.minutos,
+                "tipo": datos.tipo, "consultorio": consultorio, "especialidad": especialidad, "seguro": seguro,
+            });
+            format!("{:x}", Sha256::digest(normalizada.to_string().as_bytes()))
+        });
         let documento = format!("{}:{}", datos.tipo_documento, datos.documento);
         let horario = Horario {
             profesional: datos.profesional,
@@ -301,26 +327,51 @@ impl DatosClinicos<'_> {
             empresa,
             &documento,
             &[(horario.profesional, horario.consultorio.as_deref())],
+            datos.clave_reserva.as_deref().map(|clave| (actor, clave)),
         )?;
+        let uuid = tx.sql("?", "CAST(? AS UUID)");
+        if let Some(clave) = &datos.clave_reserva
+            && let Some((id, anterior)) = tx.exec_first::<(u64, Option<String>), _>(
+                format!("SELECT id, huella_reserva FROM amb_turnos WHERE id_empresa = ? AND id_creador = ? AND clave_reserva = {uuid}"),
+                (empresa, actor, clave),
+            )?
+        {
+            return Ok(if anterior == huella { Ok(id) } else { Err(RechazoTurno::ReservaReutilizada) });
+        }
         let persona: Option<u64> = tx.exec_first(
             "SELECT id FROM personas WHERE id_tipo_identificacion = ? AND identificacion = ? FOR UPDATE",
             (datos.tipo_documento, &datos.documento),
         )?;
-        let persona = match persona {
-            Some(id) => id,
+        let (persona, creada) = match persona {
+            Some(id) => (id, false),
             None => {
-                let Some(nombres) = datos.nombres else {
+                let Some(nombres) = datos.nombres.as_deref() else {
                     return Ok(Err(RechazoTurno::PersonaSinNombre));
                 };
-                let conflicto = tx.sql("ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)",
-                    "ON CONFLICT (id_tipo_identificacion, identificacion) DO UPDATE SET id = personas.id");
-                insertar_id(tx,
-                    &format!("INSERT INTO personas (id_tipo_identificacion, identificacion, nombre, apellido, id_usuario_creacion, created_at, updated_at)
-                     VALUES (?, ?, ?, ?, ?, NOW(), NOW()) {conflicto}"),
-                    (datos.tipo_documento, &datos.documento, nombres, datos.apellidos, actor),
-                )?
+                let id = super::catalogos::insertar_nuevo(tx,
+                    "INSERT INTO personas (id_tipo_identificacion, identificacion, nombre, apellido, id_usuario_creacion, created_at, updated_at)
+                     VALUES (?, ?, ?, ?, ?, NOW(), NOW())",
+                    "(id_tipo_identificacion, identificacion)",
+                    (datos.tipo_documento, &datos.documento, nombres, &datos.apellidos, actor),
+                )?;
+                match id {
+                    Some(id) => (id, true),
+                    None => (tx.exec_first::<u64, _>(
+                        "SELECT id FROM personas WHERE id_tipo_identificacion = ? AND identificacion = ? FOR UPDATE",
+                        (datos.tipo_documento, &datos.documento),
+                    )?.ok_or_else(|| mysql::Error::IoError(std::io::Error::other("No se encontró la persona vinculada")))?, false)
+                }
             }
         };
+        if creada || datos.editar_persona {
+            if !creada && let Some(nombre) = datos.nombres.take() { datos.filiacion.push(("nombre", Some(nombre))); }
+            if !datos.filiacion.is_empty() {
+                let campos = datos.filiacion.iter().map(|(campo, _)| format!("{campo} = ?")).collect::<Vec<_>>().join(", ");
+                let mut valores: Vec<_> = datos.filiacion.into_iter().map(|(_, valor)| Value::from(valor)).collect();
+                valores.extend([Value::from(actor), Value::from(persona)]);
+                tx.exec_drop(&format!("UPDATE personas SET {campos}, id_usuario_modificacion = ?, updated_at = NOW() WHERE id = ?"), Params::Positional(valores))?;
+            }
+        }
         let conflicto = tx.sql("ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)",
             "ON CONFLICT (id_empresa, id_persona) DO UPDATE SET id = amb_pacientes.id");
         let paciente = insertar_id(tx,
@@ -334,10 +385,12 @@ impl DatosClinicos<'_> {
         let fin = fin_turno(tx);
         let id = insertar_id(tx,
             &format!("INSERT INTO amb_turnos (id_empresa, id_creador, id_paciente, id_profesional, inicio, fin,
-             tipo, estado, consultorio, especialidad, seguro, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, {fin}, ?, 'agendado', ?, ?, ?, NOW(), NOW())"),
-            (empresa, actor, paciente, horario.profesional, &horario.inicio, &horario.inicio, horario.minutos,
-             datos.tipo, horario.consultorio, especialidad, seguro),
+             tipo, estado, consultorio, especialidad, seguro, cortesia, clave_reserva, huella_reserva, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, {fin}, ?, 'agendado', ?, ?, ?, ?, {uuid}, ?, NOW(), NOW())"),
+            Params::Positional(vec![empresa.into(), actor.into(), paciente.into(), horario.profesional.into(),
+                (&horario.inicio).into(), horario.inicio.into(), horario.minutos.into(), datos.tipo.into(),
+                horario.consultorio.into(), especialidad.into(), seguro.into(), datos.cortesia.into(),
+                datos.clave_reserva.into(), huella.into()]),
         )?;
         tx.exec_drop(
             "INSERT INTO amb_transiciones (id_turno, id_usuario, estado, created_at)
@@ -933,18 +986,19 @@ mod pruebas {
                 id_empresa BIGINT UNSIGNED, id_creador BIGINT UNSIGNED, id_paciente BIGINT UNSIGNED,
                 id_profesional BIGINT UNSIGNED, inicio DATETIME, fin DATETIME,
                 tipo VARCHAR(20), estado VARCHAR(20), consultorio VARCHAR(80), especialidad VARCHAR(100),
-                seguro VARCHAR(100), revision INT DEFAULT 1, created_at DATETIME, updated_at DATETIME) ENGINE=InnoDB",
+                seguro VARCHAR(100), revision INT DEFAULT 1, cortesia BOOL DEFAULT 0, clave_reserva CHAR(36), huella_reserva CHAR(64),
+                created_at DATETIME, updated_at DATETIME) ENGINE=InnoDB",
             "CREATE TEMPORARY TABLE amb_transiciones (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
                 id_turno BIGINT UNSIGNED, id_usuario BIGINT UNSIGNED, estado VARCHAR(20), created_at DATETIME) ENGINE=InnoDB",
             "CREATE TEMPORARY TABLE amb_recursos_agenda (id_empresa BIGINT UNSIGNED, recurso VARCHAR(74),
                 PRIMARY KEY(id_empresa, recurso)) ENGINE=InnoDB",
-            "CREATE TEMPORARY TABLE amb_catalogos_agenda (id BIGINT UNSIGNED, id_empresa BIGINT UNSIGNED, campo VARCHAR(30), nombre VARCHAR(100))",
+            "CREATE TEMPORARY TABLE amb_catalogos_agenda (id BIGINT UNSIGNED, id_empresa BIGINT UNSIGNED, campo VARCHAR(30), nombre VARCHAR(100), clave_nombre CHAR(64))",
             "CREATE TEMPORARY TABLE amb_registros (id BIGINT UNSIGNED, id_turno BIGINT UNSIGNED, id_orden BIGINT UNSIGNED, tipo VARCHAR(30), incompleto BOOL DEFAULT 0)",
             "CREATE TEMPORARY TABLE amb_recursos_clinicos (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
              id_empresa BIGINT UNSIGNED, id_usuario BIGINT UNSIGNED, tipo VARCHAR(24), nombre VARCHAR(160),
              detalle TEXT, revision INT DEFAULT 1, created_at DATETIME, updated_at DATETIME) ENGINE=InnoDB",
             "INSERT INTO users VALUES (7, 'Profesional de prueba')",
-            "INSERT INTO amb_catalogos_agenda VALUES (1, 11, 'consultorio', 'Sala A')",
+            "INSERT INTO amb_catalogos_agenda VALUES (1, 11, 'consultorio', 'Sala A', SHA2('sala a', 256))",
         ] {
             db.query_drop(sql).unwrap();
         }
@@ -960,6 +1014,10 @@ mod pruebas {
             consultorio: Some("Sala A".into()),
             especialidad: None,
             seguro: None,
+            filiacion: Vec::new(),
+            editar_persona: false,
+            cortesia: false,
+            clave_reserva: None,
         };
         let mut conexion = Conexion::Maria(db);
         let mut repo = DatosClinicos(&mut conexion);

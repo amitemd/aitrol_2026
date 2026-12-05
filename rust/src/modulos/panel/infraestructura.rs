@@ -40,6 +40,14 @@ impl Cuenta {
     }
 
     pub fn cargar(db: &mut impl Consulta, id: u64) -> mysql::Result<Option<Self>> {
+        Self::cargar_con_estado(db, id, false)
+    }
+
+    pub(in crate::modulos) fn para_agenda(db: &mut impl Consulta, id: u64) -> mysql::Result<Option<Self>> {
+        Self::cargar_con_estado(db, id, true)
+    }
+
+    fn cargar_con_estado(db: &mut impl Consulta, id: u64, asignable: bool) -> mysql::Result<Option<Self>> {
         type Fila = (
             String,
             String,
@@ -55,8 +63,8 @@ impl Cuenta {
             "SELECT u.name, u.email, u.is_admin, u.is_admin_global, u.id_empresa, e.id, COALESCE(NULLIF(e.nombre_comercial, ''), e.razon_social),
                     e.configuracion_inicial_pendiente, u.foto
              FROM users u LEFT JOIN erp_empresas e ON e.id = u.id_empresa AND e.deleted_at IS NULL
-             WHERE u.id = ? AND u.activo AND NOT u.debe_cambiar_clave",
-            (id,),
+             WHERE u.id = ? AND u.activo AND (NOT u.debe_cambiar_clave OR ?)",
+            (id, asignable),
         )?;
         let Some((
             nombre,

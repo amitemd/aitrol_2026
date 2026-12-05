@@ -1,4 +1,5 @@
 mod aplicacion;
+mod catalogos;
 pub(crate) mod cifrado;
 mod consulta;
 pub(crate) mod dominio;

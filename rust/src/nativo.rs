@@ -1205,9 +1205,54 @@ mod pruebas {
             assert!(camas.contains("CAMA-PROPIA") && !camas.contains("CAMA-AJENA"));
             peticion("GET", "/hospital/servicios/uci", &sesion_propia, "", 200);
             peticion("GET", "/ambulatorio?vista=semana", &sesion_propia, "", 200);
-            let datos = format!("tipo_documento=3&amb_documento=PRUEBA{sufijo}&amb_nombre=PacienteFicticio&tipo=consulta&id_profesional={profesional}&inicio={fecha}T09%3A00&duracion=30");
+            let profesionales = peticion("GET", "/ambulatorio/selectores/profesionales?q=&page=1", &sesion_propia, "", 200);
+            assert!(profesionales.contains("Profesional de prueba"));
+            for campo in ["consultorio", "especialidad", "seguro"] {
+                let opciones = peticion("GET", &format!("/ambulatorio/selectores/{campo}?q=&page=1"), &sesion_propia, "", 200);
+                assert!(opciones.contains(r#""results":[]"#));
+            }
+            let agenda = peticion("GET", "/ambulatorio", &sesion_propia, "", 200);
+            assert!(agenda.contains("Crear consultorio") && agenda.contains("Crear especialidad") && agenda.contains("Crear profesional"));
+            assert!(agenda.contains("Fecha de nacimiento") && agenda.contains("Más datos del domicilio") && agenda.contains("Cortesía"));
+            assert!(agenda.contains(r#"<option value="procedimiento">Procedimiento</option>"#));
+            let catalogos = "/configuraciones/catalogos-ambulatorio";
+            peticion("GET", &format!("{catalogos}?campo=consultorio&quirofano=1"), &sesion_propia, "", 200);
+            for opcion in [
+                "campo=consultorio&nombre=Sala+de+prueba&es_quirofano=0",
+                "campo=consultorio&nombre=Sala+quirurgica&es_quirofano=1",
+                "campo=especialidad&nombre=Especialidad+de+prueba",
+                "campo=seguro&nombre=Convenio+de+prueba",
+            ] {
+                peticion("POST", catalogos, &sesion_propia, opcion, 303);
+            }
+            peticion("POST", catalogos, &sesion_propia, "campo=consultorio&nombre=SALA+de+prueba", 422);
+            let correo_profesional = format!("profesional-{sufijo}%40example.invalid");
+            let alta = format!("campo=profesional&nombre=Profesional+creado&correo={correo_profesional}&password=TemporalPruebaSolo01&password_confirmation=TemporalPruebaSolo01");
+            peticion("POST", catalogos, &sesion_propia, &alta, 303);
+            peticion("POST", catalogos, &sesion_propia, &alta, 422);
+            let (id_nuevo, debe_cambiar, es_admin) = db.exec_first::<(u64, bool, bool), _>(
+                "SELECT id, debe_cambiar_clave, is_admin FROM users WHERE email = ?", (correo_profesional.replace("%40", "@"),),
+            ).unwrap().unwrap();
+            assert!(debe_cambiar && !es_admin);
+            let opciones = peticion("GET", "/ambulatorio/catalogos/opciones", &sesion_propia, "", 200);
+            assert!(opciones.contains(&format!(r#""id":"{id_nuevo}","nombre":"Profesional creado""#)));
+            assert!(opciones.contains(r#""es_quirofano":true,"nombre":"Sala quirurgica""#));
+            let opciones_ajenas = peticion("GET", "/ambulatorio/catalogos/opciones", &sesion_ajena, "", 200);
+            assert!(!opciones_ajenas.contains("Profesional creado") && !opciones_ajenas.contains("Especialidad de prueba"));
+            let agenda = peticion("GET", "/ambulatorio", &sesion_propia, "", 200);
+            assert!(agenda.contains(r#"<optgroup label="Quirófanos">"#) && agenda.contains("Sala de prueba"));
+            let reserva = "aaaa1111-0000-4000-a000-000000000001";
+            let datos = format!("tipo_documento=3&amb_documento=PRUEBA{sufijo}&amb_nombre=PacienteFicticio&amb_apellido=Prueba&amb_email=persona%40example.invalid&amb_nacimiento=1985-04-10&amb_urbanizacion=Urb+ficticia&amb_direccion=Domicilio+ficticio&tipo=consulta&id_profesional={profesional}&inicio={fecha}T09%3A00&duracion=30&consultorio=SALA+DE+PRUEBA&especialidad=Especialidad+de+prueba&seguro=Convenio+de+prueba&cortesia=1&clave_reserva={reserva}");
             peticion("POST", "/ambulatorio/turnos", &sesion_propia, &datos, 303);
-            peticion("POST", "/ambulatorio/turnos", &sesion_propia, &datos, 409);
+            peticion("POST", "/ambulatorio/turnos", &sesion_propia, &datos, 303);
+            peticion("POST", "/ambulatorio/turnos", &sesion_propia, &datos.replace("duracion=30", "duracion=35"), 409);
+            peticion("POST", "/ambulatorio/turnos", &sesion_propia, &datos.replace(reserva, "aaaa1111-0000-4000-a000-000000000002"), 409);
+            let buscada = peticion("POST", "/ambulatorio/pacientes/identificar", &sesion_propia, &format!("tipo_documento=3&amb_documento=prueba{sufijo}"), 200);
+            assert!(buscada.contains(r#""nombre":"PacienteFicticio""#) && buscada.contains(r#""fecha_nacimiento":"1985-04-10""#) && buscada.contains("Domicilio ficticio"));
+            let documento = json!({"tipo_documento":3,"amb_documento":format!("PRUEBA{sufijo}")});
+            assert!(peticion("POST", "/ambulatorio/pacientes/identificar", &sesion_propia, &documento.to_string(), 200).contains("Urb ficticia"));
+            let guardado = db.exec_first::<(u64, bool), _>("SELECT id, cortesia FROM amb_turnos WHERE id_empresa = ?", (propia,)).unwrap().unwrap();
+            assert!(guardado.1);
             let turno = db.exec_first::<u64, _>("SELECT id FROM amb_turnos WHERE id_empresa = ?", (propia,)).unwrap().unwrap();
             let ruta = format!("/ambulatorio/turnos/{turno}");
             peticion("GET", &ruta, &sesion_ajena, "", 404);
@@ -1413,6 +1458,10 @@ mod pruebas {
             peticion("PUT", &editar, &sesion_ajena, "revision=1&nombre=Ajeno&detalle=Prueba", 404);
             peticion("PUT", &editar, &sesion_propia, "revision=1&nombre=RecursoEditado&detalle=Prueba", 303);
             assert!(peticion("GET", recursos, &sesion_propia, "", 200).contains("RecursoEditado"));
+            let seguimiento = format!("tipo_documento=3&amb_documento=PRUEBA{sufijo}&amb_nombre=PacienteEditado&amb_telefono=0900000001&editar_persona=1&tipo=consulta&id_profesional={id_nuevo}&inicio={fecha}T19%3A00&duracion=30");
+            peticion("POST", "/ambulatorio/turnos", &sesion_propia, &seguimiento, 303);
+            let ficha_persona = peticion("POST", "/ambulatorio/pacientes/identificar", &sesion_propia, &documento.to_string(), 200);
+            assert!(ficha_persona.contains("PacienteEditado") && ficha_persona.contains("0900000001") && ficha_persona.contains("Domicilio ficticio"));
             db.exec_drop("UPDATE erp_empresas SET configuracion_inicial_pendiente=TRUE WHERE id=?", (propia,)).unwrap();
             peticion("GET", "/ambulatorio", &sesion_propia, "", 403);
         }).await.unwrap();

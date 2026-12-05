@@ -5,6 +5,75 @@ use crate::modulos::comercial::http::fecha_valida;
 use super::dominio::{DIAS_SEMANA, ESTADOS, FiltrosAgenda, Horario, Reserva, TIPOS};
 
 pub fn reserva(form: &HashMap<String, String>) -> Option<Reserva> {
+    let (tipo_documento, documento) = documento(form)?;
+    let horario = horario(form)?;
+    let tipo = form
+        .get("tipo")
+        .filter(|tipo| TIPOS.iter().any(|(clave, _)| clave == *tipo))?
+        .clone();
+    let editar_persona = booleano(form, "editar_persona")?;
+    let cortesia = booleano(form, "cortesia")?;
+    let clave_reserva = opcional(form, "clave_reserva", 36)?;
+    if clave_reserva
+        .as_deref()
+        .is_some_and(|clave| !super::consulta::uuid_valido(clave))
+    {
+        return None;
+    }
+    let mut filiacion = Vec::new();
+    for (entrada, columna, maximo) in [
+        ("amb_nacimiento", "fecha_nacimiento", 10),
+        ("amb_email", "email", 500),
+        ("amb_telefono", "telefono", 100),
+        ("amb_celular", "celular", 100),
+        ("amb_direccion", "direccion", 255),
+        ("amb_urbanizacion", "urbanizacion", 100),
+        ("amb_etapa", "etapa", 100),
+        ("amb_manzana", "manzana", 100),
+        ("amb_villa", "villa", 100),
+        ("amb_referencia", "referencia", 1000),
+    ] {
+        if !form.contains_key(entrada) {
+            continue;
+        }
+        let valor = opcional(form, entrada, maximo)?;
+        if valor.as_ref().is_some_and(|valor| match entrada {
+            "amb_nacimiento" => !fecha_valida(valor) || valor.as_str() < "1000-01-01",
+            "amb_email" => !correo_valido(valor),
+            _ => false,
+        }) {
+            return None;
+        }
+        filiacion.push((columna, valor));
+    }
+    let nombres = opcional(form, "amb_nombre", 255)?;
+    let apellidos = opcional(form, "amb_apellido", 100)?;
+    if editar_persona && form.contains_key("amb_nombre") && nombres.is_none() {
+        return None;
+    }
+    if form.contains_key("amb_apellido") {
+        filiacion.push(("apellido", apellidos.clone()));
+    }
+    Some(Reserva {
+        tipo_documento,
+        documento,
+        profesional: horario.profesional,
+        minutos: horario.minutos,
+        tipo,
+        inicio: horario.inicio,
+        nombres,
+        apellidos,
+        consultorio: horario.consultorio,
+        especialidad: opcional(form, "especialidad", 100)?,
+        seguro: opcional(form, "seguro", 100)?,
+        filiacion,
+        editar_persona,
+        cortesia,
+        clave_reserva: clave_reserva.map(|clave| clave.to_ascii_lowercase()),
+    })
+}
+
+pub(super) fn documento(form: &HashMap<String, String>) -> Option<(u8, String)> {
     let tipo_documento = form.get("tipo_documento")?.parse().ok()?;
     let documento = form.get("amb_documento")?.trim().to_ascii_uppercase();
     let valido = match tipo_documento {
@@ -17,26 +86,28 @@ pub fn reserva(form: &HashMap<String, String>) -> Option<Reserva> {
         }
         _ => false,
     };
-    if !valido {
-        return None;
+    valido.then_some((tipo_documento, documento))
+}
+
+fn booleano(form: &HashMap<String, String>, campo: &str) -> Option<bool> {
+    match form.get(campo).map(String::as_str) {
+        None | Some("0") => Some(false),
+        Some("1") => Some(true),
+        _ => None,
     }
-    let horario = horario(form)?;
-    let tipo = form
-        .get("tipo")
-        .filter(|tipo| TIPOS.iter().any(|(clave, _)| clave == *tipo))?
-        .clone();
-    Some(Reserva {
-        tipo_documento,
-        documento,
-        profesional: horario.profesional,
-        minutos: horario.minutos,
-        tipo,
-        inicio: horario.inicio,
-        nombres: opcional(form, "amb_nombre", 255)?,
-        apellidos: opcional(form, "amb_apellido", 100)?,
-        consultorio: horario.consultorio,
-        especialidad: opcional(form, "especialidad", 100)?,
-        seguro: opcional(form, "seguro", 100)?,
+}
+
+pub(super) fn correo_valido(correo: &str) -> bool {
+    correo.rsplit_once('@').is_some_and(|(local, dominio)| {
+        !local.is_empty()
+            && !local.contains('@')
+            && !dominio.is_empty()
+            && !correo
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>'))
+            && dominio.split('.').all(|tramo| {
+                !tramo.is_empty() && tramo.chars().all(|c| c.is_alphanumeric() || c == '-')
+            })
     })
 }
 

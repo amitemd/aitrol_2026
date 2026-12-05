@@ -1,6 +1,6 @@
 use axum::{
     Form, Json, Router,
-    extract::{DefaultBodyLimit, OriginalUri, Path, Query, State},
+    extract::{DefaultBodyLimit, FromRequest, OriginalUri, Path, Query, Request, State},
     http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Redirect, Response},
     routing::{any, get, post},
@@ -12,12 +12,12 @@ use crate::{
         panel::infraestructura::{Cuenta, fecha},
         selectores,
     },
-    nativo::{Estado, error_json, host_valido, id_sesion, origen_valido},
+    nativo::{Estado, error_json, espera_json, host_valido, id_sesion, origen_valido},
     persistencia::{Conexion, Consulta},
 };
 
 use super::{
-    aplicacion, consulta, perfil, registro,
+    aplicacion, catalogos, consulta, perfil, registro,
     dominio::{PanelFicha, RECURSOS, RechazoTurno, Repositorio, Unidad, VistaAgenda},
     persistencia::DatosClinicos,
     vista,
@@ -94,8 +94,11 @@ fn rutas_ambulatorio_nativo() -> Router<Estado> {
         get(|State(estado), headers, Query(filtros)| cargar(estado, headers, filtros, Pantalla::Agenda)),
     )
     .route("/ambulatorio/buscar", post(buscar))
+    .route("/ambulatorio/pacientes/identificar", post(identificar_paciente))
     .route("/ambulatorio/selectores/{campo}", get(buscar_opciones))
-    .route("/ambulatorio/turnos", post(agendar))
+    .route("/ambulatorio/catalogos/opciones", get(opciones_agenda))
+    .route("/configuraciones/catalogos-ambulatorio", get(pagina_catalogos).post(guardar_catalogo).layer(DefaultBodyLimit::max(16 * 1024)))
+    .route("/ambulatorio/turnos", post(agendar).layer(DefaultBodyLimit::max(64 * 1024)))
     .route("/ambulatorio/turnos/{id}/reprogramar", post(reprogramar))
     .route("/ambulatorio/turnos/{id}/recepcion", post(recepcion))
     .route("/ambulatorio/turnos/{id}/atencion", post(atencion))
@@ -293,13 +296,14 @@ async fn buscar_opciones(
             };
             let limite = selectores::LIMITE + 1;
             if campo == "profesionales" {
-                let filas = buscar_profesionales(db, empresa, &patron, salto).map_err(fallo)?;
+                let filas = catalogos::profesionales(db, empresa, &patron).map_err(fallo)?
+                    .into_iter().skip(salto as usize).take(limite).collect();
                 return Ok(selectores::respuesta_catalogo(filas, inicial));
             }
             let filas: Vec<(String, String)> = db
                 .exec(
                     format!(
-                        "SELECT DISTINCT nombre, nombre AS etiqueta FROM amb_catalogos_agenda
+                        "SELECT nombre, nombre AS etiqueta FROM amb_catalogos_agenda
             WHERE id_empresa = ? AND campo = ? AND LOWER(nombre) LIKE ? ESCAPE '!'
             ORDER BY nombre LIMIT {limite} OFFSET ?"
                     ),
@@ -312,36 +316,91 @@ async fn buscar_opciones(
     .await
 }
 
-fn buscar_profesionales(
-    db: &mut Conexion,
-    empresa: u64,
-    patron: &str,
-    salto: u64,
-) -> mysql::Result<Vec<(u64, String)>> {
-    let mut filas = Vec::new();
-    let mut leidos = 0;
-    let mut autorizados = 0;
-    loop {
-        let candidatos: Vec<(u64,String)> = db.exec(
-            "SELECT id,name FROM users WHERE id_empresa = ? AND activo AND LOWER(name) LIKE ? ESCAPE '!'
-             ORDER BY name,id LIMIT 50 OFFSET ?", (empresa,patron,leidos))?;
-        if candidatos.is_empty() {
-            break;
-        }
-        leidos += candidatos.len() as u64;
-        for (id, nombre) in candidatos {
-            if Cuenta::cargar(db, id)?.as_ref().is_some_and(es_clinico) {
-                if autorizados >= salto {
-                    filas.push((id, nombre));
-                }
-                autorizados += 1;
-                if filas.len() > selectores::LIMITE {
-                    return Ok(filas);
-                }
+async fn opciones_agenda(State(estado): State<Estado>, headers: HeaderMap) -> Response {
+    if !host_valido(&estado, &headers) { return StatusCode::BAD_REQUEST.into_response(); }
+    let Some(actor) = id_sesion(&estado, &headers) else { return StatusCode::UNAUTHORIZED.into_response(); };
+    ejecutar_mutacion(estado, actor, "ambulatorio.index", "leer", |db, empresa, cuenta| {
+        let opciones = catalogos::Opciones::cargar(db, empresa, cuenta).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        Ok(([(axum::http::header::CACHE_CONTROL, "private, no-store")], Json(opciones.json())).into_response())
+    }).await
+}
+
+async fn pagina_catalogos(
+    State(estado): State<Estado>, headers: HeaderMap, Query(filtros): Query<HashMap<String, String>>,
+) -> Response {
+    if !host_valido(&estado, &headers) { return StatusCode::BAD_REQUEST.into_response(); }
+    let Some(actor) = id_sesion(&estado, &headers) else { return Redirect::to("/login").into_response(); };
+    let campo = filtros.get("campo").cloned().unwrap_or_else(|| "consultorio".into());
+    if campo != "profesional" && !catalogos::campo_valido(&campo) { return StatusCode::NOT_FOUND.into_response(); }
+    let pagina = filtros.get("pagina").map_or(Some(1), |valor| valor.parse::<u32>().ok());
+    let Some(pagina) = pagina.filter(|&pagina| (1..=100_000).contains(&pagina)) else { return StatusCode::BAD_REQUEST.into_response(); };
+    ejecutar_mutacion(estado, actor, catalogos::PERMISO, "leer", move |db, empresa, cuenta| {
+        if campo == "profesional" && !cuenta.usuario.administrador { return Err(StatusCode::FORBIDDEN); }
+        let opciones = catalogos::Opciones::cargar(db, empresa, cuenta).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let quirofano = filtros.get("quirofano").is_some_and(|valor| valor == "1");
+        let aviso = filtros.get("creado").filter(|valor| *valor == "1").map(|_| "Registro creado.");
+        Ok(catalogos::pagina(cuenta, &campo, &opciones, pagina, quirofano, aviso, None).into_response())
+    }).await
+}
+
+async fn guardar_catalogo(
+    State(estado): State<Estado>, headers: HeaderMap, Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    if !origen_valido(&estado, &headers) { return StatusCode::FORBIDDEN.into_response(); }
+    let Some(actor) = id_sesion(&estado, &headers) else { return Redirect::to("/login").into_response(); };
+    let campo = form.get("campo").cloned().unwrap_or_default();
+    if campo != "profesional" && !catalogos::campo_valido(&campo) { return StatusCode::NOT_FOUND.into_response(); }
+    ejecutar_mutacion(estado, actor, catalogos::PERMISO, "escribir", move |db, empresa, cuenta| {
+        let resultado = if campo == "profesional" {
+            if !cuenta.usuario.administrador { return Err(StatusCode::FORBIDDEN); }
+            catalogos::crear_profesional(db, empresa, &form)
+        } else {
+            catalogos::crear_opcion(db, empresa, &campo, &form)
+        };
+        match resultado {
+            Ok(()) => Ok(Redirect::to(&format!("/configuraciones/catalogos-ambulatorio?campo={campo}&creado=1")).into_response()),
+            Err(catalogos::Error::Campo(mensaje)) => {
+                let opciones = catalogos::Opciones::cargar(db, empresa, cuenta).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+                let quirofano = form.get("es_quirofano").is_some_and(|valor| valor == "1");
+                let pagina = catalogos::pagina(cuenta, &campo, &opciones, 1, quirofano, Some(mensaje), form.get("nombre").map(String::as_str));
+                Ok((StatusCode::UNPROCESSABLE_ENTITY, pagina).into_response())
             }
+            Err(catalogos::Error::Base) => Err(StatusCode::SERVICE_UNAVAILABLE),
         }
-    }
-    Ok(filas)
+    }).await
+}
+
+async fn identificar_paciente(
+    State(estado): State<Estado>, headers: HeaderMap, request: Request,
+) -> Response {
+    if !origen_valido(&estado, &headers) { return StatusCode::FORBIDDEN.into_response(); }
+    let Some(actor) = id_sesion(&estado, &headers) else { return StatusCode::UNAUTHORIZED.into_response(); };
+    let json = headers.get(axum::http::header::CONTENT_TYPE).and_then(|valor| valor.to_str().ok())
+        .is_some_and(|valor| valor.split(';').next().is_some_and(|tipo| tipo.trim() == "application/json"));
+    let form = if json {
+        let Json(datos) = match Json::<serde_json::Value>::from_request(request, &estado).await {
+            Ok(datos) => datos,
+            Err(error) => return error.into_response(),
+        };
+        let tipo = datos["tipo_documento"].as_str().map(str::to_owned)
+            .or_else(|| datos["tipo_documento"].as_u64().map(|tipo| tipo.to_string()));
+        [
+            ("tipo_documento".to_owned(), tipo.unwrap_or_default()),
+            ("amb_documento".to_owned(), datos["amb_documento"].as_str().unwrap_or_default().to_owned()),
+        ].into_iter().collect()
+    } else {
+        match Form::<HashMap<String, String>>::from_request(request, &estado).await {
+            Ok(Form(form)) => form,
+            Err(error) => return error.into_response(),
+        }
+    };
+    let Some((tipo, documento)) = aplicacion::documento(&form) else {
+        return error_json(StatusCode::UNPROCESSABLE_ENTITY, "amb_documento", "Revisa el tipo y número de identificación.");
+    };
+    ejecutar_mutacion(estado, actor, "ambulatorio.index", "escribir", move |db, _, _| {
+        let paciente = DatosClinicos(db).persona_documento(tipo, &documento).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        Ok(([(axum::http::header::CACHE_CONTROL, "private, no-store")], Json(serde_json::json!({"paciente":paciente}))).into_response())
+    }).await
 }
 
 async fn guardar_recurso(
@@ -437,6 +496,7 @@ async fn agendar(
     headers: HeaderMap,
     Form(form): Form<HashMap<String, String>>,
 ) -> Response {
+    let json = espera_json(&headers);
     if !origen_valido(&estado, &headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -444,6 +504,9 @@ async fn agendar(
         return Redirect::to("/login").into_response();
     };
     let Some(reserva) = aplicacion::reserva(&form) else {
+        if json {
+            return error_json(StatusCode::UNPROCESSABLE_ENTITY, "turno", "Revisa la identificación, los datos del paciente y el horario.");
+        }
         return (
             StatusCode::UNPROCESSABLE_ENTITY,
             "Revisa la identificación, el horario y los datos del turno.",
@@ -456,11 +519,14 @@ async fn agendar(
         "ambulatorio.index",
         "escribir",
         move |db, empresa, _| {
-            let profesional = Cuenta::cargar(db, reserva.profesional)
+            let profesional = Cuenta::para_agenda(db, reserva.profesional)
                 .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
             if !profesional.is_some_and(|cuenta| {
-                cuenta.usuario.id_empresa == Some(empresa) && es_clinico(&cuenta)
+                catalogos::profesional(&cuenta, empresa)
             }) {
+                if json {
+                    return Ok(error_json(StatusCode::UNPROCESSABLE_ENTITY, "id_profesional", "Selecciona un profesional activo con permisos clínicos."));
+                }
                 return Ok((
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "Selecciona un profesional activo con permisos clínicos.",
@@ -469,7 +535,16 @@ async fn agendar(
             }
             DatosClinicos(db)
                 .agendar(empresa, actor, reserva)
-                .map(|resultado| responder_turno(resultado.map(|_| ())))
+                .map(|resultado| {
+                    if !json { return responder_turno(resultado.map(|_| ())); }
+                    match resultado {
+                        Ok(_) => Json(serde_json::json!({"destino":"/ambulatorio?agendado=1#turnos","message":"Turno guardado."})).into_response(),
+                        Err(error) => {
+                            let (estado, mensaje) = mensaje_turno(error);
+                            error_json(estado, "turno", mensaje)
+                        }
+                    }
+                })
                 .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
         },
     )
@@ -544,10 +619,10 @@ async fn reprogramar(
         "ambulatorio.index",
         "actualizar",
         move |db, empresa, _| {
-            let profesional = Cuenta::cargar(db, horario.profesional)
+            let profesional = Cuenta::para_agenda(db, horario.profesional)
                 .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
             if !profesional.is_some_and(|cuenta| {
-                cuenta.usuario.id_empresa == Some(empresa) && es_clinico(&cuenta)
+                catalogos::profesional(&cuenta, empresa)
             }) {
                 return Ok((
                     StatusCode::UNPROCESSABLE_ENTITY,
@@ -618,7 +693,7 @@ async fn ejecutar_mutacion(
             .empresa
             .filter(|e| !e.configuracion_inicial_pendiente)
             .ok_or(StatusCode::FORBIDDEN)?;
-        if !cuenta.permiso("ambulatorio.index", "leer")
+        if (opcion.starts_with("ambulatorio.") && !cuenta.permiso("ambulatorio.index", "leer"))
             || !cuenta.permiso(opcion, "leer")
             || !cuenta.permiso(opcion, accion)
         {
@@ -636,46 +711,46 @@ async fn ejecutar_mutacion(
 }
 
 fn responder_turno(resultado: Result<(), RechazoTurno>) -> Response {
-    let (estado, mensaje) = match resultado {
-        Ok(()) => return Redirect::to("/ambulatorio").into_response(),
-        Err(RechazoTurno::NoEncontrado) => (StatusCode::NOT_FOUND, "No se encontró el turno."),
-        Err(RechazoTurno::PersonaSinNombre) => (
+    match resultado {
+        Ok(()) => Redirect::to("/ambulatorio").into_response(),
+        Err(error) => mensaje_turno(error).into_response(),
+    }
+}
+
+fn mensaje_turno(error: RechazoTurno) -> (StatusCode, &'static str) {
+    match error {
+        RechazoTurno::NoEncontrado => (StatusCode::NOT_FOUND, "No se encontró el turno."),
+        RechazoTurno::PersonaSinNombre => (
             StatusCode::UNPROCESSABLE_ENTITY,
             "Ingresa los nombres para registrar un paciente nuevo.",
         ),
-        Err(RechazoTurno::CatalogoInvalido) => (
+        RechazoTurno::CatalogoInvalido => (
             StatusCode::UNPROCESSABLE_ENTITY,
             "Selecciona una opción del catálogo de la empresa.",
         ),
-        Err(RechazoTurno::Cruce) => (
+        RechazoTurno::Cruce => (
             StatusCode::CONFLICT,
             "El paciente, el profesional o el consultorio ya tienen un turno en ese horario.",
         ),
-        Err(RechazoTurno::TransicionInvalida) => (
+        RechazoTurno::TransicionInvalida => (
             StatusCode::CONFLICT,
             "Cambió el estado del turno. Recarga la agenda.",
         ),
-        Err(RechazoTurno::RevisionObsoleta) => (
+        RechazoTurno::RevisionObsoleta => (
             StatusCode::CONFLICT,
             "El turno cambió. Actualiza la agenda y vuelve a intentarlo.",
         ),
-        Err(RechazoTurno::ProfesionalNoAutorizado) => (
+        RechazoTurno::ProfesionalNoAutorizado => (
             StatusCode::FORBIDDEN,
             "Solo el profesional responsable o un administrador puede cambiar el estado de la atención.",
         ),
-        Err(RechazoTurno::RegistroClinicoIncompleto) => (
+        RechazoTurno::RegistroClinicoIncompleto => (
             StatusCode::CONFLICT,
             "Registra la nota de consulta o el informe del procedimiento antes de cerrar.",
         ),
-    };
-    (estado, mensaje).into_response()
-}
-
-fn es_clinico(cuenta: &Cuenta) -> bool {
-    cuenta.permiso("ambulatorio.index", "leer")
-        && ["leer", "escribir", "actualizar"]
-            .into_iter()
-            .all(|accion| cuenta.permiso("ambulatorio.ficha", accion))
+        RechazoTurno::ReservaReutilizada => (StatusCode::CONFLICT, "Esta reserva ya se guardó con otros datos. Abre un nuevo turno."),
+        RechazoTurno::NacimientoFuturo => (StatusCode::UNPROCESSABLE_ENTITY, "La fecha de nacimiento debe ser de hoy o anterior."),
+    }
 }
 
 async fn cargar(
@@ -747,6 +822,7 @@ async fn cargar(
                     .map_err(fallo)?;
                 let escribir = cuenta.permiso("ambulatorio.index", "escribir");
                 let actualizar = cuenta.permiso("ambulatorio.index", "actualizar");
+                let opciones = catalogos::Opciones::cargar(repo.0, empresa.id, &cuenta).map_err(fallo)?;
                 vista::agenda(
                     &cuenta.nombre,
                     hospital,
@@ -758,6 +834,8 @@ async fn cargar(
                     escribir,
                     actualizar,
                     pagina,
+                    &opciones,
+                    filtros.get("agendado").is_some_and(|valor| valor == "1"),
                 )
             }
             Pantalla::Ficha(id) => {

@@ -350,6 +350,41 @@ body:has(#amb-medicamento) .select2-results__option { overflow-wrap: anywhere; }
 .amb-catalog-field .select2-container .select2-selection__rendered { color: var(--amb-ink); line-height: 36px; padding-left: 9px; }
 .amb-catalog-field .select2-container .select2-selection__arrow { height: 36px; }
 .amb-catalog-field .select2-container--focus .select2-selection { outline: 2px solid #167b94; outline-offset: 1px; }
+.amb-catalog-field .select2-container { display: block; max-width: 100%; }
+.amb-catalog-field .select2-selection__rendered {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.amb-new .amb-turno-form { grid-template-columns: minmax(0, 1fr); }
+.amb-turno-bloque {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    align-items: start;
+    min-width: 0;
+    margin: 0;
+    padding: 10px 12px 12px;
+    gap: 11px 12px;
+    border: 1px solid var(--amb-line);
+    border-radius: 9px;
+}
+.amb-turno-bloque legend { padding: 0 6px; color: var(--amb-accent); font-weight: 700; }
+.amb-turno-acciones {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+.amb-turno-form .amb-checkbox { display: inline-flex; align-items: center; gap: 7px; }
+.amb-turno-form .amb-checkbox input { width: auto; min-height: 0; }
+body:has(#nuevo-turno) .select2-dropdown { background: var(--amb-paper); border-color: #b9ceda; box-shadow: 0 6px 20px #162e4226; }
+body:has(#nuevo-turno) .select2-dropdown .select2-results__option { text-transform: none; }
+@media (max-width: 460px) {
+    .amb-turno-bloque { grid-template-columns: minmax(0, 1fr); }
+    .amb-turno-bloque .amb-turno-direccion { grid-column: auto; }
+}
 .amb-catalog-links { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: .81rem; }
 .amb-turno-estado { grid-column: 1 / -1; }
 .amb-turno-estado:empty { display: none; }

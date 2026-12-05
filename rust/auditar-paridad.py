@@ -120,6 +120,8 @@ def matriz(rutas, nativas):
         "ambulatorio.turnos.reprogramar", "ambulatorio.recepcion.update", "ambulatorio.atencion.update",
         "ambulatorio.catalogos.cie10", "ambulatorio.notas.autoguardar",
         "ambulatorio.registros.store", "ambulatorio.adjunto",
+        "ambulatorio.identificar", "ambulatorio.catalogos.opciones",
+        "configuracion.catalogos-ambulatorio.index", "configuracion.catalogos-ambulatorio.store",
         "ambulatorio.recursos.index", "ambulatorio.recursos.guardar", "ambulatorio.recursos.actualizar",
         "hospitalizacion.index", "hospitalizacion.recepcion", "hospitalizacion.servicio",
     }
@@ -161,6 +163,7 @@ def matriz(rutas, nativas):
         "Las devoluciones y anulaciones de compras cotejadas conservan el vínculo con las recepciones y el asiento de origen. La anulación de la factura libera el saldo para un nuevo cotejo.",
         "El historial de importaciones de productos y personas distingue la cola, la lectura del archivo, la revisión y el avance por filas. Las vistas web comparten el aviso de actualización interrumpida.",
         "Los accesos nativos de Ambulatorio y Hospitalización admiten PostgreSQL. El inventario de rutas distingue los flujos clínicos disponibles de los que aún dependen de Laravel.",
+        "Nuevo turno carga profesionales, consultorios, quirófanos, especialidades y seguros de la empresa. El flujo incluye búsqueda en Personas, edición explícita de la filiación, cortesía, altas de catálogo y reintentos de la reserva.",
         "El panel izquierdo concentra los formularios clínicos que habilitan el estado y los permisos del turno. Consultas y evoluciones guarda el diagnóstico, su tipo, el CIE-10 y el plan. En atenciones cerradas los datos nuevos se registran en una evolución.",
         "Rust valida el triaje y las órdenes pendientes, guarda adjuntos cifrados compatibles con Laravel y actualiza los perfiles y las observaciones de antecedentes. La pauta estructurada de recetas y los catálogos de sugerencias quedan pendientes.",
         "Las tarjetas de secciones clínicas conservan encabezados, acciones y filas alineadas en el resumen, la vista de trabajo y la vista dividida. Verificado en Edge entre 320 y 1900 píxeles.",

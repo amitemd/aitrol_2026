@@ -1,9 +1,9 @@
-document.querySelector('a[href="#nuevo-turno"]')?.addEventListener("click", () => {
-    const formulario = document.getElementById("nuevo-turno");
-    if (formulario instanceof HTMLDetailsElement) {
-        formulario.open = true;
-    }
-});
+const panelNuevoTurno = document.getElementById("nuevo-turno");
+if (panelNuevoTurno instanceof HTMLDetailsElement) {
+    const abrir = () => { if (location.hash === "#nuevo-turno") panelNuevoTurno.open = true; };
+    abrir();
+    window.addEventListener("hashchange", abrir);
+}
 
 document.addEventListener("submit", (evento) => {
     if (evento.submitter?.hasAttribute("data-confirmar-turno")
@@ -42,6 +42,211 @@ function claveNota() {
     const partes = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0"));
     for (const indice of [10, 8, 6, 4]) partes.splice(indice, 0, "-");
     return partes.join("");
+}
+
+const turnoNuevo = document.querySelector("[data-nuevo-turno]");
+if (turnoNuevo) {
+    const elementos = turnoNuevo.elements;
+    const tipo = elementos.namedItem("tipo_documento");
+    const documento = elementos.namedItem("amb_documento");
+    const nombres = elementos.namedItem("amb_nombre");
+    const editar = elementos.namedItem("editar_persona");
+    const boton = turnoNuevo.querySelector('button[type="submit"]');
+    const buscar = turnoNuevo.querySelector("[data-buscar-persona]");
+    const resultado = turnoNuevo.querySelector("[data-estado-busqueda]");
+    const estado = turnoNuevo.querySelector("[data-form-estado]");
+    const campos = Array.from(turnoNuevo.querySelectorAll("[data-persona]"));
+    let personaEncontrada = false;
+    let datosEncontrados;
+    let consultada;
+    let solicitud;
+    let guardando = false;
+    let actualizarCatalogos = false;
+    let refrescando = false;
+
+    const identificacion = () => documento.value.trim().toUpperCase();
+    const documentoValido = () => (tipo.value === "1" ? /^\d{10}$/ : /^[A-Z0-9-]{3,30}$/).test(identificacion());
+    function bloquearDatos() {
+        for (const campo of campos) campo.disabled = personaEncontrada && !editar.checked;
+        nombres.required = !personaEncontrada || editar.checked;
+        turnoNuevo.querySelector("#amb-editar-persona-ayuda").hidden = !editar.checked;
+    }
+    function reiniciarConsulta() {
+        solicitud?.abort();
+        buscar.disabled = false;
+        if (personaEncontrada) {
+            for (const campo of campos) campo.value = "";
+        }
+        personaEncontrada = false;
+        datosEncontrados = undefined;
+        consultada = undefined;
+        editar.checked = false;
+        editar.disabled = true;
+        nombres.required = false;
+        turnoNuevo.querySelector("[data-editar-persona-control]").hidden = true;
+        turnoNuevo.querySelector("[data-persona-ciudad]").hidden = true;
+        for (const campo of campos) campo.disabled = false;
+        turnoNuevo.querySelector("#amb-editar-persona-ayuda").hidden = true;
+        resultado.textContent = "";
+    }
+    async function identificar(explicita) {
+        if (!documentoValido()) {
+            if (explicita) {
+                resultado.textContent = "Revisa el tipo y número de identificación.";
+                documento.focus();
+            }
+            return;
+        }
+        const id = identificacion();
+        const actual = tipo.value + ":" + id;
+        if (actual === consultada || buscar.disabled) return;
+        documento.value = id;
+        solicitud = new AbortController();
+        const signal = solicitud.signal;
+        buscar.disabled = true;
+        resultado.textContent = "Buscando en Personas…";
+        try {
+            const respuesta = await fetch(turnoNuevo.dataset.identificar, {
+                method: "POST",
+                headers: {Accept: "application/json"},
+                body: new URLSearchParams({tipo_documento: tipo.value, amb_documento: id}),
+                signal,
+            });
+            if (!respuesta.ok) throw new Error();
+            const {paciente} = await respuesta.json();
+            if (signal.aborted) return;
+            consultada = actual;
+            personaEncontrada = Boolean(paciente);
+            datosEncontrados = paciente;
+            if (paciente) {
+                for (const campo of campos) campo.value = paciente[campo.dataset.persona] ?? "";
+            }
+            editar.disabled = !paciente;
+            turnoNuevo.querySelector("[data-editar-persona-control]").hidden = !paciente;
+            turnoNuevo.querySelector("[data-persona-ciudad]").hidden = !paciente?.ciudad;
+            bloquearDatos();
+            resultado.textContent = paciente
+                ? "Persona encontrada. Puedes agendar con estos datos o habilitar la edición."
+                : "Persona nueva. Completa sus datos para guardar el turno.";
+            if (explicita && !paciente) nombres.focus();
+        } catch {
+            if (!signal.aborted) resultado.textContent = "No se pudo consultar Personas. Usa Buscar para reintentar.";
+        } finally {
+            if (!signal.aborted) buscar.disabled = false;
+        }
+    }
+    function formatoDocumento() {
+        documento.inputMode = tipo.value === "1" ? "numeric" : "text";
+        documento.maxLength = tipo.value === "1" ? 10 : 30;
+        documento.pattern = tipo.value === "1" ? "[0-9]{10}" : "[A-Za-z0-9\\-]{3,30}";
+        documento.title = tipo.value === "1" ? "Ingresa los 10 dígitos de la cédula" : "Ingresa entre 3 y 30 letras, números o guiones";
+    }
+    formatoDocumento();
+    tipo.addEventListener("change", () => { reiniciarConsulta(); formatoDocumento(); });
+    documento.addEventListener("input", () => {
+        reiniciarConsulta();
+        if (tipo.value === "1" && documentoValido()) void identificar(false);
+    });
+    documento.addEventListener("keydown", (evento) => {
+        if (evento.key === "Enter") { evento.preventDefault(); void identificar(true); }
+    });
+    buscar.addEventListener("click", () => identificar(true));
+    editar.addEventListener("change", () => {
+        if (!editar.checked && datosEncontrados) {
+            for (const campo of campos) campo.value = datosEncontrados[campo.dataset.persona] ?? "";
+        }
+        bloquearDatos();
+    });
+    turnoNuevo.addEventListener("invalid", (evento) => {
+        const campo = evento.target;
+        if (campo.name !== "id_profesional" || !campo.classList.contains("select2-hidden-accessible")) return;
+        evento.preventDefault();
+        estado.textContent = "Selecciona un profesional.";
+        if (campo.options.length > 1) window.jQuery?.(campo).select2("open");
+    }, true);
+
+    async function recargarCatalogos() {
+        if (!actualizarCatalogos || refrescando || document.visibilityState === "hidden") return;
+        refrescando = true;
+        try {
+            const respuesta = await fetch(turnoNuevo.dataset.opciones, {headers: {Accept: "application/json"}, cache: "no-store"});
+            if (!respuesta.ok) return;
+            const datos = await respuesta.json();
+            for (const selector of document.querySelectorAll("[data-opcion-agenda]")) {
+                const tipo = selector.dataset.opcionAgenda;
+                const anterior = selector.selectedOptions[0];
+                const vacio = selector.options[0];
+                selector.replaceChildren(vacio);
+                const agregar = (opciones, destino) => {
+                    for (const opcion of opciones) destino.append(new Option(opcion.nombre, opcion.id ?? opcion.nombre));
+                };
+                if (tipo === "consultorio") {
+                    for (const [esQuirofano, nombre] of [[false, "Consultorios"], [true, "Quirófanos"]]) {
+                        const items = datos.consultorio.filter(item => item.es_quirofano === esQuirofano);
+                        if (!items.length) continue;
+                        const grupo = document.createElement("optgroup");
+                        grupo.label = nombre;
+                        agregar(items, grupo);
+                        selector.append(grupo);
+                    }
+                } else {
+                    agregar(datos[tipo], selector);
+                }
+                if (anterior && !Array.from(selector.options).some(opcion => opcion.value === anterior.value)) selector.append(anterior);
+                selector.value = anterior?.value ?? "";
+                window.jQuery?.(selector).trigger("change.select2");
+            }
+            for (const enlace of turnoNuevo.querySelectorAll("[data-alta-agenda]")) {
+                const tipo = enlace.dataset.altaAgenda;
+                if (tipo === "profesional") continue;
+                enlace.hidden = tipo === "consultorio" || tipo === "quirofano"
+                    ? datos.consultorio.some(item => item.es_quirofano === (tipo === "quirofano"))
+                    : datos[tipo].length > 0;
+            }
+            actualizarCatalogos = false;
+        } catch {
+            // Conserva las opciones que venían con la página y reintenta al recuperar el foco.
+        } finally {
+            refrescando = false;
+        }
+    }
+    for (const enlace of turnoNuevo.querySelectorAll("[data-alta-agenda]")) {
+        enlace.addEventListener("click", () => { actualizarCatalogos = true; });
+    }
+    window.addEventListener("focus", recargarCatalogos);
+    document.addEventListener("visibilitychange", recargarCatalogos);
+    turnoNuevo.addEventListener("submit", async (evento) => {
+        evento.preventDefault();
+        if (guardando) return;
+        guardando = true;
+        boton.disabled = true;
+        estado.textContent = "Guardando turno…";
+        elementos.namedItem("clave_reserva").value ||= claveNota();
+        try {
+            const respuesta = await fetch(turnoNuevo.action, {
+                method: "POST",
+                headers: {Accept: "application/json"},
+                body: new URLSearchParams(new FormData(turnoNuevo)),
+                redirect: "error",
+            });
+            const datos = await respuesta.json().catch(() => ({}));
+            if (!respuesta.ok || !datos.destino) throw new Error(datos.message || "No se pudo guardar el turno. Revisa los datos.");
+            estado.textContent = "Turno guardado.";
+            guardando = false;
+            const destino = new URL(datos.destino, location.href);
+            if (destino.origin !== location.origin) throw new Error("El turno se guardó. Vuelve a la agenda para verlo.");
+            if (destino.pathname === location.pathname && destino.search === location.search) {
+                history.replaceState(null, "", destino);
+                location.reload();
+            } else {
+                location.assign(destino);
+            }
+        } catch (error) {
+            estado.textContent = error instanceof TypeError ? "No se confirmó el guardado. Reintenta con los mismos datos." : error.message;
+            guardando = false;
+            boton.disabled = false;
+        }
+    });
 }
 
 let actualizandoFicha = 0;

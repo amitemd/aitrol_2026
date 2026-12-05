@@ -155,6 +155,10 @@ pub struct Reserva {
     pub consultorio: Option<String>,
     pub especialidad: Option<String>,
     pub seguro: Option<String>,
+    pub filiacion: Vec<(&'static str, Option<String>)>,
+    pub editar_persona: bool,
+    pub cortesia: bool,
+    pub clave_reserva: Option<String>,
 }
 
 pub enum RechazoTurno {
@@ -164,6 +168,8 @@ pub enum RechazoTurno {
     Cruce,
     TransicionInvalida,
     RevisionObsoleta,
+    ReservaReutilizada,
+    NacimientoFuturo,
     ProfesionalNoAutorizado,
     RegistroClinicoIncompleto,
 }
