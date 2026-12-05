@@ -36,6 +36,7 @@ pub struct RegistroClinico {
     pub tipo: String,
     pub fecha: String,
     pub autor: String,
+    pub contenido: Option<String>,
 }
 
 pub struct SeccionClinica {

@@ -34,3 +34,132 @@ for (const barra of barrasClinicas) {
         }
     });
 }
+
+function claveNota() {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const partes = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0"));
+    for (const indice of [10, 8, 6, 4]) partes.splice(indice, 0, "-");
+    return partes.join("");
+}
+
+let actualizandoFicha = 0;
+async function actualizarResumen() {
+    const revision = ++actualizandoFicha;
+    try {
+        const respuesta = await fetch(window.location.href, { cache: "no-store" });
+        if (!respuesta.ok || revision !== actualizandoFicha) return;
+        const nueva = new DOMParser().parseFromString(await respuesta.text(), "text/html");
+        if (revision !== actualizandoFicha) return;
+        for (const selector of ["[data-nota-resumen]", '[data-tarjeta-clinica="consulta"] .amb-card-resumen']) {
+            const reemplazo = nueva.querySelector(selector);
+            if (reemplazo) document.querySelector(selector)?.replaceWith(reemplazo);
+        }
+    } catch {
+        // El siguiente acceso a la ficha recuperará el resumen guardado.
+    }
+}
+
+for (const formulario of document.querySelectorAll("[data-nota-nativa]")) {
+    const clave = formulario.elements.namedItem("clave");
+    const revision = formulario.elements.namedItem("revision");
+    const estado = formulario.querySelector("[data-nota-estado]");
+    const reintentar = formulario.querySelector("[data-nota-reintentar]");
+    const nuevaEvolucion = formulario.querySelector("[data-evolucion-nueva]");
+    const cie10 = formulario.elements.namedItem("amb_cie10");
+    let temporizador;
+    let pendiente = false;
+    let guardando = false;
+    let fallo = false;
+    let borrador = Number(revision.value) > 0 && nuevaEvolucion !== null;
+    let envioSinConfirmar;
+
+    function actualizarBotones() {
+        reintentar.hidden = !fallo;
+        if (nuevaEvolucion) nuevaEvolucion.disabled = pendiente || guardando || borrador || fallo;
+    }
+
+    async function guardar() {
+        if ((!pendiente && !envioSinConfirmar) || guardando) return;
+        guardando = true;
+        fallo = false;
+        estado.textContent = "Guardando…";
+        actualizarBotones();
+        if (!envioSinConfirmar) {
+            pendiente = false;
+            clave.value ||= claveNota();
+            const campos = new FormData(formulario);
+            const datos = Object.fromEntries(campos);
+            datos.revision = Number(revision.value);
+            if (cie10) {
+                datos.amb_cie10 = campos.getAll("amb_cie10");
+                datos.amb_tipo_diagnostico ||= null;
+            }
+            envioSinConfirmar = JSON.stringify(datos);
+        }
+        try {
+            const respuesta = await fetch(formulario.action, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", Accept: "application/json" },
+                redirect: "error",
+                body: envioSinConfirmar,
+            });
+            const datos = await respuesta.json().catch(() => ({}));
+            if (!respuesta.ok) {
+                if (respuesta.status < 500) {
+                    envioSinConfirmar = undefined;
+                    pendiente = true;
+                }
+                throw new Error(datos.message || "No se pudo guardar. Reintenta o conserva el texto.");
+            }
+            revision.value = datos.revision;
+            envioSinConfirmar = undefined;
+            borrador = datos.incompleto;
+            estado.textContent = borrador ? "Borrador guardado. Completa los campos de la nota." : "Guardado.";
+            void actualizarResumen();
+        } catch (error) {
+            fallo = true;
+            estado.textContent = error instanceof TypeError
+                ? "Se perdió la conexión. Reintenta para guardar." : error.message;
+        } finally {
+            guardando = false;
+            actualizarBotones();
+            if (pendiente && !fallo) void guardar();
+        }
+    }
+
+    function programarGuardado() {
+        pendiente = true;
+        estado.textContent = "Cambios pendientes…";
+        actualizarBotones();
+        clearTimeout(temporizador);
+        temporizador = setTimeout(guardar, 850);
+    }
+
+    formulario.addEventListener("input", programarGuardado);
+    formulario.addEventListener("change", programarGuardado);
+    formulario.addEventListener("submit", (evento) => {
+        evento.preventDefault();
+        void guardar();
+    });
+    if (cie10 && window.jQuery) {
+        window.jQuery(cie10).on("select2:select select2:unselect select2:clear", programarGuardado);
+    }
+    reintentar.addEventListener("click", guardar);
+    nuevaEvolucion?.addEventListener("click", () => {
+        formulario.reset();
+        for (const campo of formulario.querySelectorAll("[data-nota-texto]")) campo.value = "";
+        clave.value = "";
+        revision.value = "0";
+        estado.textContent = "Los cambios se guardan automáticamente.";
+        formulario.querySelector("[data-nota-texto]").focus();
+    });
+    actualizarBotones();
+    window.addEventListener("beforeunload", (evento) => {
+        if (pendiente || guardando || fallo) {
+            evento.preventDefault();
+            evento.returnValue = "";
+        }
+    });
+}

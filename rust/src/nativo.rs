@@ -38,6 +38,7 @@ pub(crate) struct Estado {
     pub(crate) fiscal: crate::modulos::comercial::venta::Fiscal,
     pub(crate) inicio_retencion: u32,
     pub(crate) archivos_privados: std::path::PathBuf,
+    pub(crate) cifrado_clinico: Option<Arc<crate::modulos::clinica::cifrado::CifradoClinico>>,
     host: String,
     origen: String,
     cookie: String,
@@ -198,6 +199,28 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
         (&archivo != &env_proyecto).then_some(env_proyecto.as_path()),
         &host,
     )?;
+    let configuracion_proyecto: HashMap<_, _> = if archivo != env_proyecto {
+        dotenvy::from_path_iter(&env_proyecto)
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter(|(clave, _)| matches!(clave.as_str(), "APP_KEY" | "APP_PREVIOUS_KEYS"))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+    let configuracion_clave = |clave| {
+        std::env::var(clave).ok().or_else(|| valores.get(clave).cloned())
+            .or_else(|| configuracion_proyecto.get(clave).cloned())
+            .unwrap_or_default()
+    };
+    let clave = configuracion_clave("APP_KEY");
+    let cifrado_clinico = (!clave.is_empty()).then(|| {
+        crate::modulos::clinica::cifrado::CifradoClinico::nuevo(
+            &clave, &configuracion_clave("APP_PREVIOUS_KEYS"),
+        ).map(Arc::new).map_err(|_| io::Error::other("La configuración de cifrado clínico es inválida"))
+    }).transpose()?;
     let motor = valores
         .get("DB_CONNECTION")
         .map(String::as_str)
@@ -315,6 +338,7 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
         },
         inicio_retencion: valor_fiscal("SRI_SECUENCIAL_RETENCION", "1").parse().unwrap_or_default(),
         archivos_privados: proyecto.join("storage/app/private"),
+        cifrado_clinico,
         cartera: ["VICKY_CARTERA_COBRAR", "VICKY_CARTERA_PAGAR"].map(|clave| {
             std::env::var(clave)
                 .ok()
@@ -1040,6 +1064,7 @@ mod pruebas {
             fiscal: crate::modulos::comercial::venta::Fiscal { ambiente: 1, inicio: 1 },
             inicio_retencion: 1,
             archivos_privados: Default::default(),
+            cifrado_clinico: None,
             host: "127.0.0.1:8083".into(),
             origen: "http://127.0.0.1:8083".into(),
             cookie: "aitrol_rust_8083".into(),
@@ -1149,6 +1174,9 @@ mod pruebas {
 
         let mut estado = estado_prueba();
         estado.base = base.clone();
+        estado.cifrado_clinico = Some(Arc::new(
+            crate::modulos::clinica::cifrado::CifradoClinico::nuevo(&"A".repeat(32), "").unwrap(),
+        ));
         let cookie = |id| {
             emitir_sesion(&estado, &HeaderMap::new(), id, false).headers()[header::SET_COOKIE]
                 .to_str().unwrap().split(';').next().unwrap().to_owned()
@@ -1164,7 +1192,8 @@ mod pruebas {
             let peticion = |metodo: &str, ruta: &str, cookie: &str, cuerpo: &str, estado: u16| {
                 let mut tcp = std::net::TcpStream::connect(direccion).unwrap();
                 tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-                write!(tcp, "{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {cookie}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}", cuerpo.len()).unwrap();
+                let tipo = if cuerpo.starts_with('{') { "application/json" } else { "application/x-www-form-urlencoded" };
+                write!(tcp, "{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {cookie}\r\nContent-Type: {tipo}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}", cuerpo.len()).unwrap();
                 let mut respuesta = String::new();
                 tcp.read_to_string(&mut respuesta).unwrap();
                 assert!(respuesta.starts_with(&format!("HTTP/1.1 {estado} ")), "{ruta}: {respuesta:.380}");
@@ -1187,21 +1216,93 @@ mod pruebas {
             peticion("POST", &format!("{ruta}/recepcion"), &sesion_propia, "estado=espera", 303);
             peticion("POST", &format!("{ruta}/atencion"), &sesion_propia, "estado=atencion", 303);
             peticion("POST", &format!("{ruta}/atencion"), &sesion_propia, "estado=atendido", 409);
+            let php = |codigo, argumentos: &[&str]| {
+                let programa = std::env::var_os("AITROL_PRUEBA_PHP").unwrap_or_else(|| "php".into());
+                let proceso = std::process::Command::new(programa)
+                    .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
+                    .args(["-r", codigo, "--"]).args(argumentos).output().unwrap();
+                assert!(proceso.status.success(), "{}", String::from_utf8_lossy(&proceso.stderr));
+                String::from_utf8(proceso.stdout).unwrap()
+            };
+            let legado = php(r#"require 'vendor/autoload.php';
+                $cifrado = new Illuminate\Encryption\Encrypter(str_repeat('A', 32), 'AES-256-CBC');
+                echo $cifrado->encrypt(['amb_motivo' => 'MOTIVO DE LARAVEL', 'amb_cie10' => ['A00']]);"#, &[]);
+            let clave_nota = "11111111-1111-4111-a111-111111111111";
+            db.exec_drop("INSERT INTO amb_registros (id_turno, id_usuario, tipo, clave, contenido, created_at, incompleto, revision_nota)
+                VALUES (?, ?, 'consulta', CAST(? AS UUID), ?, CURRENT_TIMESTAMP, TRUE, 1)",
+                (turno, profesional, clave_nota, legado)).unwrap();
+            let editor = peticion("GET", &format!("{ruta}?panel=consulta"), &sesion_propia, "", 200);
+            assert!(editor.contains("MOTIVO DE LARAVEL") && editor.contains("A00 · COLERA"));
+            assert!(editor.contains(r#"name="amb_tipo_diagnostico""#) && editor.contains("Borrador guardado."));
+            let cie10 = peticion("GET", "/ambulatorio/catalogos/cie10?q=A00", &sesion_propia, "", 200);
+            assert!(cie10.contains(r#""id":"A00""#));
+            let destino = format!("{ruta}/notas");
+            let mut nota = json!({
+                "tipo_registro": "consulta", "clave": clave_nota, "revision": 1,
+                "amb_motivo": "Consulta de prueba <b>", "amb_diagnostico": "Diagnóstico de prueba",
+                "amb_plan": "Plan de prueba", "amb_cie10": ["A00"], "amb_tipo_diagnostico": "presuntivo",
+            });
+            peticion("POST", &destino, &sesion_ajena, &nota.to_string(), 404);
+            nota["amb_cie10"] = json!(["Z99.XX"]);
+            peticion("POST", &destino, &sesion_propia, &nota.to_string(), 422);
+            nota["amb_cie10"] = json!(["A00"]);
+            let guardada = peticion("POST", &destino, &sesion_propia, &nota.to_string(), 200);
+            assert!(guardada.contains(r#""incompleto":false,"revision":2"#));
+            assert!(peticion("POST", &destino, &sesion_propia, &nota.to_string(), 200).contains(r#""revision":2"#));
+            nota["amb_tipo_diagnostico"] = json!("definitivo");
+            peticion("POST", &destino, &sesion_propia, &nota.to_string(), 422);
+            let contenido = db.exec_first::<String, _>(
+                "SELECT contenido FROM amb_registros WHERE id_turno = ? AND tipo = 'consulta'", (turno,),
+            ).unwrap().unwrap();
+            let texto = php(r#"require 'vendor/autoload.php';
+                $cifrado = new Illuminate\Encryption\Encrypter(str_repeat('A', 32), 'AES-256-CBC');
+                echo json_encode($cifrado->decrypt($argv[1]), JSON_UNESCAPED_UNICODE);"#, &[&contenido]);
+            let contenido: serde_json::Value = serde_json::from_str(&texto).unwrap();
+            assert_eq!(contenido["amb_motivo"], "CONSULTA DE PRUEBA <B>");
+            assert_eq!(contenido["amb_tipo_diagnostico"], "presuntivo");
+            let cifrar = |datos: serde_json::Value| php(r#"require 'vendor/autoload.php';
+                $cifrado = new Illuminate\Encryption\Encrypter(str_repeat('A', 32), 'AES-256-CBC');
+                echo $cifrado->encrypt(json_decode($argv[1], true, flags: JSON_THROW_ON_ERROR));"#, &[&datos.to_string()]);
+            let triaje = cifrar(json!({"amb_presion_sistolica":"117","amb_presion_diastolica":"69","amb_saturacion":"98"}));
             db.exec_drop("INSERT INTO amb_registros (id_turno, id_usuario, tipo, clave, contenido, created_at, incompleto)
-                SELECT ?, ?, tipo, CAST(clave AS UUID), 'contenido-ficticio', CURRENT_TIMESTAMP, incompleto
-                  FROM (VALUES ('consulta','11111111-1111-4111-a111-111111111111',FALSE),
-                               ('triaje','22222222-2222-4222-a222-222222222222',FALSE),
-                               ('triaje','33333333-3333-4333-a333-333333333333',TRUE)) registro(tipo, clave, incompleto)",
+                VALUES (?, ?, 'triaje', '22222222-2222-4222-a222-222222222222', ?, CURRENT_TIMESTAMP, FALSE)",
+                (turno, profesional, triaje)).unwrap();
+            db.exec_drop("INSERT INTO amb_registros (id_turno, id_usuario, tipo, clave, contenido, created_at, incompleto)
+                VALUES (?, ?, 'triaje', '33333333-3333-4333-a333-333333333333', 'contenido-ficticio', CURRENT_TIMESTAMP, TRUE)",
                 (turno, profesional)).unwrap();
+            let antecedente = cifrar(json!({"amb_titulo":"Familiares","amb_detalle":"Antecedente ficticio"}));
+            db.exec_drop("INSERT INTO amb_registros (id_turno, id_usuario, tipo, clave, contenido, created_at, categoria_antecedente)
+                VALUES (?, ?, 'antecedentes', '55555555-5555-4555-a555-555555555555', ?, CURRENT_TIMESTAMP, 'familiares')",
+                (turno, profesional, antecedente)).unwrap();
+            let perfil = cifrar(json!({"sexo":"masculino","sangre":"A+"}));
+            db.exec_drop("INSERT INTO persona_perfiles_clinicos (id_empresa, id_persona, id_usuario, contenido, revision)
+                SELECT t.id_empresa, p.id_persona, ?, ?, 1 FROM amb_turnos t JOIN amb_pacientes p ON p.id = t.id_paciente
+                WHERE t.id = ?",
+                (profesional, perfil, turno)).unwrap();
+            let abierta = peticion("GET", &format!("{ruta}?panel=consulta"), &sesion_propia, "", 200);
+            assert!(abierta.contains("Antecedente ficticio") && abierta.contains("PA 117/69 mmHg") && abierta.contains("<dd>A+</dd>"));
+            let abierta_paralela = peticion("GET", &format!("{ruta}?panel=triaje&vista=dividida&principal=consulta"), &sesion_propia, "", 200);
+            let (izquierda, derecha) = abierta_paralela.split_once(r#"id="panel-consulta""#).unwrap();
+            assert!(izquierda.contains("data-nota-nativa") && derecha.contains("PA 117/69 mmHg"));
             db.exec_drop("UPDATE personas SET telefono='0990000000' WHERE identificacion=?", (format!("PRUEBA{sufijo}"),)).unwrap();
             db.exec_drop("INSERT INTO amb_turnos (id_empresa,id_paciente,id_profesional,id_creador,inicio,fin,tipo,estado,consultorio)
                 SELECT id_empresa,id_paciente,id_profesional,id_creador, inicio + INTERVAL '2 days', fin + INTERVAL '2 days',tipo,'agendado','Sala futura'
                   FROM amb_turnos WHERE id_empresa=? AND id=?", (propia, turno)).unwrap();
             peticion("POST", &format!("{ruta}/atencion"), &sesion_propia, "estado=atendido", 303);
+            nota["revision"] = json!(2);
+            peticion("POST", &destino, &sesion_propia, &nota.to_string(), 422);
+            let evolucion = json!({"tipo_registro":"evolucion","clave":"44444444-4444-4444-a444-444444444444",
+                "revision":0,"amb_titulo":"Evolución de prueba","amb_detalle":"Seguimiento de prueba"});
+            peticion("POST", &destino, &sesion_propia, &evolucion.to_string(), 200);
             let habitual = peticion("GET", &format!("{ruta}?panel=consulta"), &sesion_propia, "", 200);
             assert!(habitual.contains(r#"data-ficha-vista="habitual" data-panel-activo="consulta""#));
             assert!(habitual.contains("0990000000") && habitual.contains("Próximo turno programado"));
             assert!(habitual.contains("amb-card-plus") && habitual.contains("Consultar Triaje en el panel derecho"));
+            assert!(habitual.contains("CONSULTA DE PRUEBA &lt;B&gt;") && habitual.contains("Presuntivo"));
+            assert!(!habitual.contains(r#"name="amb_motivo""#));
+            let vista_nota = peticion("GET", &format!("{ruta}?panel=consulta&vista=dividida&principal=consulta"), &sesion_propia, "", 200);
+            let (_, derecha) = vista_nota.split_once(r#"id="panel-consulta""#).unwrap();
+            assert!(derecha.contains("DIAGNÓSTICO DE PRUEBA") && !derecha.contains("data-nota-nativa"));
             let en_paralelo = format!("{ruta}?panel=triaje&vista=dividida&principal=consulta");
             let vista = peticion("GET", &en_paralelo, &sesion_propia, "", 200);
             assert!(vista.contains(r#"data-ficha-vista="dividida" data-panel-activo="consulta""#));
@@ -1209,7 +1310,7 @@ mod pruebas {
             assert!(vista.contains(r#"class="amb-selector-secciones" data-selector-ficha>"#));
             let (trabajo, consulta) = vista.split_once(r#"id="panel-consulta""#).unwrap();
             assert!(trabajo.contains("<h2>Consultas y evoluciones</h2>") && consulta.contains("<h2>Triaje</h2>"));
-            assert_eq!(consulta.matches("Toma de triaje").count(), 1);
+            assert_eq!(consulta.matches("PA 117/69 mmHg").count(), 1);
             assert!(!vista.contains("contenido-ficticio"));
             peticion("GET", &en_paralelo, &sesion_ajena, "", 404);
             let historial = peticion("GET", &format!("{ruta}?panel=bitacora"), &sesion_propia, "", 200);

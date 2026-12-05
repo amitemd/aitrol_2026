@@ -118,6 +118,7 @@ def matriz(rutas, nativas):
     clinicas_probadas = {
         "ambulatorio.index", "ambulatorio.ficha", "ambulatorio.turnos.store",
         "ambulatorio.turnos.reprogramar", "ambulatorio.recepcion.update", "ambulatorio.atencion.update",
+        "ambulatorio.catalogos.cie10", "ambulatorio.notas.autoguardar",
         "ambulatorio.recursos.index", "ambulatorio.recursos.guardar", "ambulatorio.recursos.actualizar",
         "hospitalizacion.index", "hospitalizacion.recepcion", "hospitalizacion.servicio",
     }
@@ -160,7 +161,7 @@ def matriz(rutas, nativas):
         "El historial de importaciones de productos y personas distingue la cola, la lectura del archivo, la revisión y el avance por filas. Las vistas web comparten el aviso de actualización interrumpida.",
         "Los accesos nativos de Ambulatorio y Hospitalización admiten PostgreSQL. El inventario de rutas distingue los flujos clínicos disponibles de los que aún dependen de Laravel.",
         "El formulario de Recetas en Ambulatorio contiene los nombres largos de medicamentos. Los formularios de recetas y su autoguardado siguen pendientes en Rust.",
-        "La ficha nativa de Ambulatorio incluye la navegación paralela, el resumen del paciente, las tarjetas con el último registro, los próximos turnos y el índice de historia clínica. La lectura del contenido cifrado, los formularios y los adjuntos clínicos siguen en Laravel.",
+        "La ficha nativa de Ambulatorio incluye la navegación paralela, el resumen del paciente y las tarjetas con el último registro. Consultas y evoluciones usa el catálogo CIE-10, distingue diagnóstico presuntivo o definitivo y guarda notas cifradas compatibles con Laravel. Recetas y adjuntos conservan trabajo de migración pendiente.",
         "Rust puede dirigir Ambulatorio al origen de Laravel mediante `AITROL_CLINICA_LARAVEL_ORIGIN`, incluso si la base se configura en un perfil separado. La ficha de Laravel conserva los controles de trabajo y consulta paralela en atenciones cerradas.",
         "Nueva factura de venta coloca las líneas nuevas al inicio tanto en Laravel como en Rust.",
         "El Panel general muestra la evolución mensual en Área por defecto, incluye los doce meses cuando no hay movimientos y conserva el tipo de gráfico guardado.",

@@ -1,5 +1,5 @@
 use axum::{
-    Form, Router,
+    Form, Json, Router,
     extract::{DefaultBodyLimit, OriginalUri, Path, Query, State},
     http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Redirect, Response},
@@ -12,12 +12,12 @@ use crate::{
         panel::infraestructura::{Cuenta, fecha},
         selectores,
     },
-    nativo::{Estado, host_valido, id_sesion, origen_valido},
+    nativo::{Estado, error_json, host_valido, id_sesion, origen_valido},
     persistencia::{Conexion, Consulta},
 };
 
 use super::{
-    aplicacion,
+    aplicacion, consulta,
     dominio::{PanelFicha, RECURSOS, RechazoTurno, Repositorio, Unidad, VistaAgenda},
     persistencia::DatosClinicos,
     vista,
@@ -99,6 +99,11 @@ fn rutas_ambulatorio_nativo() -> Router<Estado> {
     .route("/ambulatorio/turnos/{id}/reprogramar", post(reprogramar))
     .route("/ambulatorio/turnos/{id}/recepcion", post(recepcion))
     .route("/ambulatorio/turnos/{id}/atencion", post(atencion))
+    .route("/ambulatorio/catalogos/cie10", get(buscar_cie10))
+    .route(
+        "/ambulatorio/turnos/{id}/notas",
+        post(guardar_nota).layer(DefaultBodyLimit::max(524_288)),
+    )
     .route(
         "/ambulatorio/turnos/{id}",
         get(
@@ -139,6 +144,59 @@ fn rutas_ambulatorio_nativo() -> Router<Estado> {
         )
         .layer(DefaultBodyLimit::max(65_536)),
     )
+}
+
+async fn buscar_cie10(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Query(mut parametros): Query<HashMap<String, String>>,
+) -> Response {
+    if !host_valido(&estado, &headers) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let Some(actor) = id_sesion(&estado, &headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let Some(termino) = parametros.remove("q").filter(|q| (2..=100).contains(&q.trim().chars().count())) else {
+        return error_json(StatusCode::UNPROCESSABLE_ENTITY, "q", "Escribe entre 2 y 100 caracteres.");
+    };
+    let pagina = parametros.get("page").map_or(Some(1), |pagina| pagina.parse::<u32>().ok());
+    let Some(pagina) = pagina.filter(|pagina| (1..=750).contains(pagina)) else {
+        return error_json(StatusCode::UNPROCESSABLE_ENTITY, "page", "La página del catálogo es inválida.");
+    };
+    ejecutar_mutacion(estado, actor, "ambulatorio.ficha", "escribir", move |db, _, _| {
+        consulta::buscar(db, &termino, pagina)
+            .map(|datos| Json(datos).into_response())
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+    }).await
+}
+
+async fn guardar_nota(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+    Json(datos): Json<serde_json::Value>,
+) -> Response {
+    if !origen_valido(&estado, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(actor) = id_sesion(&estado, &headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let estado_cifrado = estado.cifrado_clinico.clone();
+    ejecutar_mutacion(estado, actor, "ambulatorio.ficha", "escribir", move |db, empresa, cuenta| {
+        let respuesta = consulta::Solicitud::leer(datos).and_then(|nota| {
+            let cifrado = estado_cifrado.as_deref().ok_or(consulta::Error::Cifrado)?;
+            consulta::guardar(db, cifrado, empresa, id, actor, cuenta.usuario.administrador, nota)
+        });
+        Ok(match respuesta {
+            Ok((revision, incompleto)) => Json(serde_json::json!({"revision": revision, "incompleto": incompleto})).into_response(),
+            Err(error) => {
+                let (estado, campo, mensaje) = error.respuesta();
+                error_json(estado, campo, mensaje)
+            }
+        })
+    }).await
 }
 
 async fn buscar_opciones(
@@ -658,8 +716,41 @@ async fn cargar(
                 let proximos = repo.proximos(empresa.id, id, 1).map_err(fallo)?;
                 let puede_atender = cuenta.permiso("ambulatorio.ficha", "actualizar")
                     && (cuenta.usuario.administrador || turno.id_profesional == usuario);
+                let cifrado = estado.cifrado_clinico.as_deref();
+                let mut notas = super::ficha::NotasFicha::default();
+                if let Some(cifrado) = cifrado {
+                    notas.resumen = consulta::resumen(repo.0, cifrado, empresa.id, id).map_err(fallo)?;
+                    notas.perfil = repo.perfil_clinico(empresa.id, id).map_err(fallo)?
+                        .and_then(|contenido| cifrado.abrir(&contenido).ok());
+                    notas.antecedentes = repo.antecedentes(empresa.id, id).map_err(fallo)?
+                        .into_iter().filter_map(|(categoria, contenido)| {
+                            cifrado.abrir(&contenido).ok().map(|datos| (categoria, datos))
+                        }).collect();
+                    let puede_escribir = principal.clave() == "consulta"
+                        && cuenta.permiso("ambulatorio.ficha", "escribir")
+                        && (cuenta.usuario.administrador || turno.id_profesional == usuario);
+                    notas.editar_consulta = puede_escribir && consulta::Tipo::Consulta.editable(&turno.estado);
+                    notas.editar_evolucion = puede_escribir && consulta::Tipo::Evolucion.editable(&turno.estado);
+                    if notas.editar_consulta {
+                        match consulta::ultima(repo.0, cifrado, id, usuario, consulta::Tipo::Consulta) {
+                            Ok(nota) => notas.consulta = nota,
+                            Err(consulta::Error::Cifrado) => notas.error_consulta = true,
+                            Err(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
+                        }
+                    }
+                    if notas.editar_evolucion {
+                        match consulta::ultima(repo.0, cifrado, id, usuario, consulta::Tipo::Evolucion) {
+                            Ok(nota) => notas.evolucion = nota.filter(|nota| nota.incompleta),
+                            Err(consulta::Error::Cifrado) => notas.error_evolucion = true,
+                            Err(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
+                        }
+                    }
+                    if let Some(nota) = &notas.consulta {
+                        notas.codigos = consulta::describir(repo.0, &consulta::lista_codigos(&nota.datos["amb_cie10"])).map_err(fallo)?;
+                    }
+                }
                 super::ficha::pagina(&cuenta.nombre, hospital, &turno, &identidad, &trabajo,
-                    consulta.as_ref(), &conteos, proximos.first(), puede_atender)
+                    consulta.as_ref(), &conteos, proximos.first(), puede_atender, cifrado, &notas)
             }
             Pantalla::Recurso(indice) => {
                 let (tipo, titulo, _, personal) = RECURSOS[indice];
