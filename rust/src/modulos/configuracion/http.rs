@@ -28,6 +28,11 @@ use super::{
 pub fn rutas() -> Router<Estado> {
     Router::new()
         .merge(super::sucursales::rutas())
+        .merge(super::admin_menu::rutas())
+        .merge(super::roles::rutas())
+        .merge(super::usuarios::rutas())
+        .merge(super::auditoria::rutas())
+        .merge(super::ubicaciones::rutas())
         .route(RUTA, get(inicio))
         .route("/configuraciones/importaciones", get(inicio))
         .route("/configuracion/importaciones/finalizar", post(finalizar))

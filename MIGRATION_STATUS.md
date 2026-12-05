@@ -1,6 +1,6 @@
 # Estado de la migración
 
-## Inventario inicial
+## Inventario de la migración
 
 La copia de trabajo contiene Laravel 13 en la raíz, Rust en `rust/` y los recursos de ambos en `public/`. El respaldo `aitrol_2026 - copia` se conserva aparte. Comparé sus archivos de rutas, vistas y código con la copia activa. Las rutas de entrada y de consola y las vistas coinciden. Hay diferencias posteriores en servicios de acceso, panel, clientes, proveedores, configuración y una migración de identidades. El inventario reproducible toma el Laravel de la copia activa y registra el respaldo como referencia histórica.
 
@@ -9,11 +9,12 @@ La copia de trabajo contiene Laravel 13 en la raíz, Rust en `rust/` y los recur
 | Módulos con paquete Laravel | 12, además de los flujos transversales de autenticación, administración, auditoría e integraciones. |
 | Acciones HTTP registradas por Laravel | 1.010 entradas de `route:list`. El inventario de funciones no HTTP continúa. |
 | Recursos localizados | 281 entradas API, 44 controladores en las carpetas HTTP revisadas, 220 plantillas Blade, incluidas las parciales, 100 archivos de migración, 2 jobs en `app/Jobs` y 52 archivos de pruebas Laravel en disco. |
-| Registros nativos de Rust | 188 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
-| Candidatos automáticos a equivalencia | 102 de 1.010 entradas de Laravel, un 10,10 % de cobertura estructural. |
-| Estado de los candidatos | 102 coincidencias parciales. Las 21 coincidencias clínicas tienen persistencia para PostgreSQL y requieren cotejo funcional. |
-| Entradas sin coincidencia automática | 908. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
-| Evidencia reciente | Servicio de los archivos locales de Select2, umbral de 20, contrato JSON del bloqueo y aislamiento de sucursales y preferencias en PostgreSQL. |
+| Registros nativos de Rust | 274 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
+| Candidatos automáticos a equivalencia | 150 de 1.010 entradas de Laravel, un 14,85 % de cobertura estructural. |
+| Estado de los candidatos | 150 coincidencias parciales. La matriz registra las rutas con pruebas HTTP y el cotejo funcional pendiente. |
+| Entradas sin coincidencia automática | 860. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
+| Menú lateral | 27 de los 88 destinos configurables tienen un enlace nativo. El mapa incluye además 5 destinos fijos. |
+| Evidencia reciente | Plan de cuentas, períodos, centros de costos y tres reportes contables con el esquema PostgreSQL de Laravel. |
 | Verificación diferencial completa | 0 de 1.010 entradas. El porcentaje de implementación funcional queda pendiente de evaluar por flujo. |
 | Comparaciones visuales completas | 0. El comparador queda preparado para ejecutarse con las dos instancias y datos equivalentes. |
 
@@ -31,6 +32,28 @@ La evolución mensual del Panel general abre en Área desde el primer acceso en 
 | Almacenamiento y servicios | Discos privados y públicos, S3 configurable, correo, SRI y Vicky identificados por configuración o referencias de código. Falta probar las integraciones con perfiles aislados. |
 
 El historial web de productos y personas distingue la espera en cola, la lectura del archivo, la revisión y el avance real por filas. Laravel y Rust comparten la actualización del historial y el aviso cuando una consulta de estado falla. Laravel muestra además el diagnóstico de la reserva de la cola por referencia en la columna **Siguiente paso**.
+
+## Catálogos y reportes contables
+
+- **Plan de cuentas** conserva el árbol, la búsqueda, los saldos existentes y el detalle con auditoría. El alta propone el primer código auxiliar libre y vuelve a calcularlo bajo bloqueo al guardar. La empresa y el grupo activo determinan la clase contable. El servidor distingue la edición de auxiliares de la consulta de grupos.
+- **Períodos contables** lista, detalla, abre y cierra períodos. La apertura valida fechas y solapamientos. El cierre registra el motivo y el usuario y bloquea períodos futuros o ya cerrados. La escritura se coordina con los asientos mediante el bloqueo de empresa que usa Laravel.
+- **Centros de costos** permite buscar, consultar, crear y editar centros. Conserva código, descripción, estado, autor y fecha. Los permisos de lectura, creación y actualización se aplican junto con la empresa y la sucursal.
+- **Estado de situación financiera** consulta los asientos hasta la fecha de corte, presenta activos a la izquierda y pasivos y patrimonio a la derecha y conserva siete cuadros de totales. Calcula liquidez corriente, prueba ácida, liquidez inmediata, capital de trabajo y tres indicadores de endeudamiento y patrimonio. La vista permite imprimir y exportar en CSV.
+- **Balance de comprobación** presenta saldos de apertura y cierre y débitos y créditos del intervalo. **Estado de resultados** calcula ingresos, costos y gastos del intervalo. Ambos reportes tienen filtro de fechas, paginación y CSV.
+- Pasaron 56 pruebas generales de Rust y la integración HTTP con el esquema de Laravel en PostgreSQL descartable. La integración verificó permisos, aislamiento por empresa, código auxiliar libre, solapamiento y cierre de períodos, indicadores, saldos por fecha y el contenido de los tres CSV.
+- El inventario añade 27 coincidencias estructurales web. Las API contables con token, el registro y la reversión manual de asientos y los demás reportes contables quedan pendientes de migración o cotejo.
+- En Laravel con SQLite en memoria pasaron las dos pruebas de referencia del estado de situación y la de asientos con siete reportes. La prueba web de pantallas y cierre recibió HTTP 302 al abrir Asientos antes de probar el cierre.
+
+## Menú y administración nativa
+
+- El menú lateral abre las pantallas nativas de **Administrar menú**, **Roles y permisos**, **Usuarios**, **Ubicaciones**, **Catálogos de Ambulatorio** y **Bitácora** cuando corresponden al acceso del usuario. La estructura se carga del menú existente y respeta el orden personal guardado.
+- Esta etapa dejó 22 destinos configurables enlazados. La tabla de inventario incluye también los enlaces de las etapas posteriores.
+- Administrar menú usa el catálogo de destinos configurado en Laravel. Protege las opciones de sistema, valida el grupo padre y evita ciclos. En PostgreSQL, el orden máximo es 32767 por el tipo de la columna existente.
+- Rust guarda roles, asignaciones y permisos directos por empresa. Los usuarios se vinculan con Personas y las cuentas nuevas usan una clave temporal con cambio obligatorio. La invitación por correo, la carga de fotos y el cotejo visual de las pantallas siguen pendientes. La consulta de una foto existente usa el almacenamiento privado.
+- Ubicaciones mantiene el catálogo compartido de países, provincias y ciudades. Las altas quedan reservadas al administrador global. Los selectores dependientes recuperan la ubicación guardada y devuelven resultados paginados para buscar.
+- Bitácora lee los registros existentes y filtra por ámbito, nivel, módulo, usuario y fecha. La vista de sistema y la que reúne varias empresas se habilitan para administradores globales. El registro general de eventos en Rust y la auditoría del cambio de pestaña siguen pendientes.
+- Pasaron 56 pruebas generales y la integración HTTP seleccionada en PostgreSQL descartable. La integración verificó el alta, la edición y la separación por empresa, la jerarquía del menú, los permisos directos, los filtros de auditoría y las altas geográficas. Edge verificó los selectores dependientes de Ubicaciones con datos ficticios a 390 y 1600 píxeles.
+- Dos pruebas de referencia de accesos y ubicaciones en Laravel redirigieron con HTTP 302 antes de llegar al comportamiento bajo prueba. La referencia usa usuarios de prueba sin una empresa activa. La equivalencia diferencial sigue pendiente.
 
 ## Cambios de la entrega de selectores y contexto
 

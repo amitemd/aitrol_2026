@@ -455,7 +455,7 @@ fn decodificar_nombre(codificado: &str) -> Option<String> {
     .then_some(nombre)
 }
 
-fn identificador() -> Option<String> {
+pub(in crate::modulos) fn identificador() -> Option<String> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).ok()?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;

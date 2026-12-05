@@ -36,13 +36,15 @@ def inventariar_rust():
     inscritos = {}
     archivos = sorted((RAIZ / "rust/src").rglob("*.rs"))
     textos = {archivo: archivo.read_text(encoding="utf8") for archivo in archivos}
-    constantes = {
-        nombre: ruta
-        for codigo in textos.values()
-        for nombre, ruta in re.findall(r'const ([A-Z_]+): &str = "(/[^"]*)";', codigo)
-    }
+    declaracion = re.compile(r'const ([A-Z_]+): &str = "(/[^"]*)";')
+    rutas_por_constante = {}
+    for codigo in textos.values():
+        for nombre, ruta in declaracion.findall(codigo):
+            rutas_por_constante.setdefault(nombre, set()).add(ruta)
+    constantes = {nombre: next(iter(rutas)) for nombre, rutas in rutas_por_constante.items() if len(rutas) == 1}
     for archivo, codigo in textos.items():
         principal = codigo.split("#[cfg(test)]", 1)[0]
+        constantes_locales = constantes | dict(declaracion.findall(principal))
         sin_cadenas = CADENA.sub(lambda coincidencia: " " * len(coincidencia[0]), principal)
         rutas_generadas = re.findall(r'\("(/[^"]+)", (?:Registro|Pantalla)::\w+\)', principal)
         if len(RUTA.findall(principal)) != len(re.findall(r"\.route\(", sin_cadenas)):
@@ -52,8 +54,8 @@ def inventariar_rust():
             ruta = entrada[1]
             if ruta.startswith('"'):
                 rutas = [json.loads(ruta)]
-            elif ruta in constantes:
-                rutas = [constantes[ruta]]
+            elif ruta in constantes_locales:
+                rutas = [constantes_locales[ruta]]
             elif ruta == "ruta":
                 rutas = rutas_generadas
             else:
@@ -125,6 +127,15 @@ def matriz(rutas, nativas):
         "ambulatorio.recursos.index", "ambulatorio.recursos.guardar", "ambulatorio.recursos.actualizar",
         "hospitalizacion.index", "hospitalizacion.recepcion", "hospitalizacion.servicio",
     }
+    administracion_probada = {
+        "configuracion.menu.index", "configuracion.menu.store", "configuracion.menu.update",
+        "configuracion.menu.destroy", "configuracion.roles.index", "configuracion.roles.store",
+        "configuracion.roles.update", "configuracion.roles.destroy", "configuracion.usuarios.index",
+        "configuracion.usuarios.create", "configuracion.usuarios.store", "configuracion.usuarios.show",
+        "configuracion.usuarios.edit", "configuracion.usuarios.update", "configuracion.usuarios.foto",
+        "configuracion.usuarios.permisos", "configuracion.usuarios.permisos.update", "auditoria.logs.index",
+        "configuracion.ubicaciones.index", "configuracion.ubicaciones.store", "configuracion.ubicaciones.opciones",
+    }
     for entrada in rutas:
         modulo, controlador, vista, servicios = detalle_laravel(entrada, fuentes)
         metodos = entrada["method"].split("|")
@@ -137,7 +148,11 @@ def matriz(rutas, nativas):
         handler = ", ".join(sorted(f"{fuente} ({funcion})" for _, fuente, funcion in coincidencias)) or "—"
         clinica = any("/clinica/" in fuente for _, fuente, _ in coincidencias)
         estado = "PARTIAL" if coincidencias else "NOT_STARTED"
-        prueba = "HTTP Rust con PostgreSQL descartable" if clinica and entrada.get("name") in clinicas_probadas else "Sin prueba por ruta"
+        nombre = entrada.get("name")
+        contabilidad = any(fuente.startswith(("rust/src/modulos/contabilidad.rs:", "rust/src/modulos/contabilidad/"))
+                           for _, fuente, _ in coincidencias)
+        probada = (clinica and nombre in clinicas_probadas) or (coincidencias and nombre in administracion_probada) or contabilidad
+        prueba = "HTTP Rust con PostgreSQL descartable" if probada else "Sin prueba por ruta"
         conteo[estado] += 1
         identidad = json.dumps([entrada.get("domain"), entrada["method"], entrada["uri"], entrada.get("name")])
         codigo = sha256(identidad.encode()).hexdigest()[:12]
@@ -170,6 +185,8 @@ def matriz(rutas, nativas):
         "Rust puede dirigir Ambulatorio al origen de Laravel mediante `AITROL_CLINICA_LARAVEL_ORIGIN`, incluso si la base se configura en un perfil separado. La ficha de Laravel conserva los controles de trabajo y consulta paralela en atenciones cerradas.",
         "Nueva factura de venta coloca las líneas nuevas al inicio tanto en Laravel como en Rust.",
         "El Panel general muestra la evolución mensual en Área por defecto, incluye los doce meses cuando no hay movimientos y conserva el tipo de gráfico guardado.",
+        "Rust expone la administración de menú, roles, permisos, usuarios y ubicaciones, así como la consulta de la bitácora. Quedan pendientes la invitación por correo, la carga de fotos, el registro general de auditoría y el cotejo visual.",
+        "Contabilidad abre el Plan de cuentas, Períodos contables, Centros de costos, Estado de situación financiera, Balance de comprobación y Estado de resultados en Rust. Las pruebas en PostgreSQL descartable recorren las escrituras, el saldo de corte, los indicadores y las exportaciones CSV.",
         "",
     ]
     for fila in [encabezados, ("---",) * len(encabezados), *filas]:
@@ -183,6 +200,7 @@ def main():
     parser.add_argument("--rutas", type=Path, help="JSON de artisan route:list ya obtenido")
     parser.add_argument("--salida", type=Path, default=RAIZ / "MIGRATION_PARITY_MATRIX.md")
     parser.add_argument("--check", action="store_true", help="Compara el inventario actual con el documento guardado")
+    parser.add_argument("--catalogos-menu", action="store_true", help="Actualiza los catálogos de administración de menú y permisos usados por Rust")
     args = parser.parse_args()
     if args.rutas:
         rutas = json.loads(args.rutas.read_text(encoding="utf-8-sig"))
@@ -193,6 +211,25 @@ def main():
         )
         rutas = json.loads(proceso.stdout)
     nativas = inventariar_rust()
+    if args.catalogos_menu:
+        proceso = subprocess.run(
+            [args.php, "-r",
+             'require "vendor/autoload.php"; $app = require "bootstrap/app.php"; '
+             r'$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap(); '
+             'echo json_encode(["destinos" => config("menu.destinos") + config("clientes.secciones"), '
+             '"permisos" => config("accesos")], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);'],
+            cwd=RAIZ, check=True, capture_output=True,
+        )
+        datos = json.loads(proceso.stdout)
+        nombres = {ruta.get("name") for ruta in rutas}
+        datos["destinos"] = {ruta: nombre for ruta, nombre in datos["destinos"].items() if ruta in nombres}
+        catalogo = RAIZ / "rust/src/modulos/configuracion/catalogos-acceso.json"
+        contenido = json.dumps(datos, ensure_ascii=False, indent=2) + "\n"
+        if args.check:
+            if not catalogo.is_file() or catalogo.read_text(encoding="utf8") != contenido:
+                raise SystemExit("Cambió el catálogo de destinos o permisos de Laravel.")
+        else:
+            catalogo.write_text(contenido, encoding="utf8", newline="\n")
     salida, conteo = matriz(rutas, nativas)
     print(json.dumps({"laravel": len(rutas), "rust": len(nativas), **conteo}))
     if args.check:

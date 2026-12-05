@@ -92,7 +92,7 @@ pub(super) fn requerido<'a>(
     texto(datos, nombre, limite)?.ok_or_else(|| campo(nombre, "Completa este campo."))
 }
 
-pub(super) fn numero(valor: Option<&Value>, escala: u32) -> Option<u64> {
+pub(in crate::modulos) fn numero(valor: Option<&Value>, escala: u32) -> Option<u64> {
     let texto = match valor? {
         Value::String(texto) => texto.trim().to_owned(),
         Value::Number(valor) => valor.to_string(),

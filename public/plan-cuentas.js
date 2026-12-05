@@ -151,7 +151,7 @@
 
             const actual = new AbortController();
             consulta = actual;
-            const url = new URL(grupo.dataset.codigoAuxiliarUrl);
+            const url = new URL(grupo.dataset.codigoAuxiliarUrl, document.baseURI);
             url.searchParams.set('id_padre', grupo.value);
             ayuda.textContent = 'Consultando el primer código libre…';
             try {
@@ -171,6 +171,6 @@
         };
     }
 
-    document.querySelectorAll('[data-ajax-form]').forEach(prepararCodigo);
+    document.querySelectorAll('[data-ajax-form], [data-cuenta-formulario]').forEach(prepararCodigo);
     document.querySelector('[data-ajax-dialog]')?.addEventListener('aitrol:form-ready', (evento) => prepararCodigo(evento.target));
 })();

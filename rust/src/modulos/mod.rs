@@ -2,6 +2,7 @@ pub mod clientes;
 pub(crate) mod clinica;
 pub(crate) mod comercial;
 pub(crate) mod configuracion;
+pub(crate) mod contabilidad;
 pub(crate) mod directorios;
 pub(crate) mod empresas;
 pub(crate) mod panel;

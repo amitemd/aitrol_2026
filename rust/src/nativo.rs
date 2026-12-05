@@ -379,6 +379,7 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
         .route("/proveedores", get(crate::modulos::proveedores::listar))
         .route("/proveedores/{id}", get(crate::modulos::proveedores::ficha))
         .merge(crate::modulos::comercial::http::rutas())
+        .merge(crate::modulos::contabilidad::rutas())
         .merge(crate::modulos::clinica::http::rutas(origen_clinica))
         .merge(configuracion::http::rutas())
         .merge(configuracion::importaciones::rutas())
@@ -1183,7 +1184,11 @@ mod pruebas {
         };
         let sesion_propia = cookie(profesional);
         let sesion_ajena = cookie(otro_profesional);
-        let app = Router::new().merge(crate::modulos::clinica::http::rutas(None)).with_state(estado);
+        let app = Router::new()
+            .merge(crate::modulos::clinica::http::rutas(None))
+            .merge(crate::modulos::configuracion::http::rutas())
+            .merge(crate::modulos::contabilidad::rutas())
+            .with_state(estado);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let direccion = listener.local_addr().unwrap();
         let servidor = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -1193,12 +1198,113 @@ mod pruebas {
                 let mut tcp = std::net::TcpStream::connect(direccion).unwrap();
                 tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
                 let tipo = if cuerpo.starts_with('{') { "application/json" } else { "application/x-www-form-urlencoded" };
-                write!(tcp, "{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {cookie}\r\nContent-Type: {tipo}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}", cuerpo.len()).unwrap();
+                let acepta = if cuerpo.starts_with('{') && (ruta.starts_with("/configuraciones/usuarios") || ruta.starts_with("/contabilidad/asientos")) { "application/json" } else { "*/*" };
+                write!(tcp, "{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {cookie}\r\nAccept: {acepta}\r\nContent-Type: {tipo}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}", cuerpo.len()).unwrap();
                 let mut respuesta = String::new();
                 tcp.read_to_string(&mut respuesta).unwrap();
-                assert!(respuesta.starts_with(&format!("HTTP/1.1 {estado} ")), "{ruta}: {respuesta:.380}");
+                assert!(respuesta.starts_with(&format!("HTTP/1.1 {estado} ")), "{metodo} {ruta}, esperado {estado}: {respuesta:.380}");
                 respuesta
             };
+            crate::modulos::contabilidad::pruebas::catalogos_web(
+                &mut db, &peticion, (propia, profesional, &sesion_propia), (ajena, &sesion_ajena),
+            );
+            let usuarios = "/configuraciones/usuarios";
+            let roles = "/configuraciones/roles";
+            let menu = "/configuraciones/menu";
+            let bitacora = "/auditoria/bitacora";
+            let ubicaciones = "/configuraciones/ubicaciones";
+            let opciones = "/configuraciones/ubicaciones/opciones";
+            peticion("GET", usuarios, "", "", 303);
+            peticion("GET", menu, &sesion_propia, "", 403);
+            peticion("GET", ubicaciones, &sesion_propia, "", 403);
+            let paises = peticion("GET", &format!("{opciones}?nivel=pais&q=ecu"), &sesion_propia, "", 200);
+            assert!(paises.contains(r#""text":"Ecuador""#));
+            let sin_padre = peticion("GET", &format!("{opciones}?nivel=ciudad"), &sesion_propia, "", 200);
+            assert!(sin_padre.contains(r#""results":[]"#));
+            peticion("GET", &format!("{usuarios}/{otro_profesional}"), &sesion_propia, "", 404);
+            let alta_cuenta = format!("primer_nombre=Usuario&primer_apellido=Sintetico&email=usuario-{sufijo}%40example.invalid&password=TemporalPruebaSolo02&password_confirmation=TemporalPruebaSolo02&tipo_identificacion=pasaporte&identificacion=TEST-{sufijo}&telefono=0999999999");
+            assert!(peticion("GET", &format!("{usuarios}/crear"), &sesion_propia, "", 200).contains("Clave temporal"));
+            peticion("POST", usuarios, &sesion_propia, &alta_cuenta, 303);
+            peticion("POST", usuarios, &sesion_propia, &alta_cuenta, 422);
+            let (cuenta, persona, clave) = db.exec_first::<(u64, u64, String), _>(
+                "SELECT id, id_persona, password FROM users WHERE email = ? AND debe_cambiar_clave = TRUE AND is_admin = FALSE",
+                (format!("usuario-{sufijo}@example.invalid"),),
+            ).unwrap().unwrap();
+            assert!(bcrypt::verify("TemporalPruebaSolo02", &clave).unwrap());
+            assert!(peticion("GET", &format!("{usuarios}/{cuenta}"), &sesion_propia, "", 200).contains("0999999999"));
+            peticion("GET", &format!("{usuarios}/{cuenta}/editar"), &sesion_propia, "", 200);
+            peticion("GET", &format!("{usuarios}/{cuenta}/foto"), &sesion_propia, "", 404);
+            assert!(peticion("GET", &format!("{usuarios}?q=Usuario"), &sesion_propia, "", 200).contains("Usuario Sintetico"));
+            peticion("GET", &format!("{usuarios}/{cuenta}/editar"), &sesion_ajena, "", 404);
+            peticion("PUT", &format!("{usuarios}/{cuenta}"), &sesion_propia,
+                &format!("name=Usuario+Actualizado&email=usuario-{sufijo}%40example.invalid&activo=0"), 303);
+            assert_eq!(db.exec_first::<(bool, Option<u64>), _>("SELECT activo, id_persona FROM users WHERE id = ?", (cuenta,)).unwrap(), Some((false, Some(persona))));
+            let respuesta = peticion("PUT", &format!("{usuarios}/{cuenta}"), &sesion_propia,
+                &json!({"name":"Usuario actualizado","email":format!("usuario-{sufijo}@example.invalid"),"activo":false}).to_string(), 200);
+            let data: serde_json::Value = serde_json::from_str(respuesta.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(data["data"]["id_persona"], persona);
+            assert_eq!(data["data"]["telefono"], "0999999999");
+            let permiso = |db: &mut Conexion, empresa| db.exec_first::<u64, _>(
+                "INSERT INTO permisos (id_empresa, opcion, accion) VALUES (?, 'clientes.index', 'leer') RETURNING id",
+                (empresa,),
+            ).unwrap().unwrap();
+            let permiso_propio = permiso(&mut db, propia);
+            let permiso_ajeno = permiso(&mut db, ajena);
+            peticion("GET", roles, &sesion_propia, "", 200);
+            peticion("POST", roles, &sesion_propia, &format!("nombre=Ventas&permisos%5B%5D={permiso_ajeno}"), 422);
+            peticion("POST", roles, &sesion_propia, &format!("nombre=Ventas&permisos%5B%5D={permiso_propio}"), 303);
+            let rol = db.exec_first::<u64, _>("SELECT id FROM roles WHERE id_empresa = ? AND nombre = 'Ventas'", (propia,)).unwrap().unwrap();
+            peticion("PUT", &format!("{roles}/{rol}"), &sesion_ajena, "nombre=Ajeno", 404);
+            peticion("PUT", &format!("{roles}/{rol}"), &sesion_propia, &format!("nombre=Facturacion&permisos%5B%5D={permiso_propio}"), 303);
+            let accesos = format!("{usuarios}/{cuenta}/permisos");
+            peticion("GET", &accesos, &sesion_propia, "", 200);
+            peticion("PUT", &accesos, &sesion_propia, &format!("roles%5B%5D={rol}&directos%5B{permiso_propio}%5D=0"), 303);
+            assert_eq!(db.exec_first::<bool, _>("SELECT permitido FROM permiso_usuario WHERE id_empresa = ? AND id_usuario = ? AND id_permiso = ?", (propia, cuenta, permiso_propio)).unwrap(), Some(false));
+            let borrado = format!("{roles}/{rol}");
+            peticion("DELETE", &borrado, &sesion_propia, "", 303);
+            assert!(db.exec_first::<u64, _>("SELECT id_rol FROM rol_usuario WHERE id_rol = ?", (rol,)).unwrap().is_none());
+            db.exec_drop("INSERT INTO auditoria_eventos (id_empresa,nivel,origen,evento,solicitud,metodo,estado_http,created_at,modulo,usuario_nombre) VALUES
+                (?,'info','http','Evento propio', gen_random_uuid(), 'GET', 200, TIMESTAMP '2026-11-27 05:00:00', 'ventas','Operador Uno'),
+                (?,'warning','http','Evento ajeno', gen_random_uuid(), 'GET', 422, TIMESTAMP '2026-11-27 05:00:00', 'ventas','Operador Dos'),
+                (NULL,'error','aplicacion','Evento sistema', gen_random_uuid(), 'GET', 500, TIMESTAMP '2026-11-27 04:59:59', 'otros',NULL)",
+                (propia, ajena)).unwrap();
+            let propios = peticion("GET", &format!("{bitacora}?ambito=todas"), &sesion_propia, "", 200);
+            assert!(propios.contains("Evento propio") && !propios.contains("Evento ajeno") && !propios.contains("Evento sistema"));
+            db.exec_drop("UPDATE erp_empresas SET configuracion_inicial_pendiente = TRUE WHERE id = ?", (propia,)).unwrap();
+            peticion("GET", bitacora, &sesion_propia, "", 302);
+            peticion("GET", usuarios, &sesion_propia, "", 200);
+            db.exec_drop("UPDATE erp_empresas SET configuracion_inicial_pendiente = FALSE WHERE id = ?", (propia,)).unwrap();
+            db.exec_drop("UPDATE users SET is_admin_global = TRUE WHERE id = ?", (profesional,)).unwrap();
+            assert!(peticion("GET", ubicaciones, &sesion_propia, "", 200).contains("Explorar catálogo"));
+            peticion("POST", ubicaciones, &sesion_propia, "tipo=pais&nombre=Pueblo+de+prueba&codigo=xz", 303);
+            peticion("POST", ubicaciones, &sesion_propia, "tipo=pais&nombre=Duplicado&codigo=XZ", 422);
+            let pais = db.exec_first::<u64, _>("SELECT id FROM paises WHERE codigo = 'XZ'", ()).unwrap().unwrap();
+            peticion("POST", ubicaciones, &sesion_propia, &format!("tipo=provincia&nombre=Provincia+de+prueba&id_pais={pais}"), 303);
+            let provincia = db.exec_first::<u64, _>("SELECT id FROM provincias WHERE id_pais = ?", (pais,)).unwrap().unwrap();
+            peticion("POST", ubicaciones, &sesion_propia, &format!("tipo=ciudad&nombre=Ciudad+de+prueba&id_provincia={provincia}"), 303);
+            peticion("POST", ubicaciones, &sesion_propia, "tipo=ciudad&nombre=Sin+padre&id_provincia=999999999", 422);
+            let ciudad = db.exec_first::<u64, _>("SELECT id FROM ciudades WHERE id_provincia = ?", (provincia,)).unwrap().unwrap();
+            let jerarquia = peticion("GET", &format!("{opciones}?seleccion=1&ciudad={ciudad}"), &sesion_ajena, "", 200);
+            for etiqueta in ["Ciudad de prueba", "Provincia de prueba", "Pueblo de prueba"] {
+                assert!(jerarquia.contains(etiqueta));
+            }
+            let todos = peticion("GET", &format!("{bitacora}?ambito=todas&nivel=warning&modulo=ventas&usuario=operador&desde=2026-11-27&hasta=2026-11-27"), &sesion_propia, "", 200);
+            assert!(todos.contains("Evento ajeno") && !todos.contains("Evento propio") && !todos.contains("Evento sistema"));
+            let sistema = peticion("GET", &format!("{bitacora}?ambito=sistema"), &sesion_propia, "", 200);
+            assert!(sistema.contains("Evento sistema") && sistema.contains("26/11/2026 23:59:59") && !sistema.contains("Evento propio"));
+            let alta_grupo = |nombre| format!("nombre={nombre}&icono=bi-folder&orden=32000&activo=1&solo_administrador=0");
+            peticion("GET", &format!("{menu}?crear=1"), &sesion_propia, "", 200);
+            peticion("POST", menu, &sesion_propia, &alta_grupo("FueraDeRango").replace("32000", "65432"), 422);
+            peticion("POST", menu, &sesion_propia, &alta_grupo("GrupoSintetico"), 303);
+            let grupo = db.exec_first::<u64, _>("SELECT id FROM menu WHERE nombre = 'GrupoSintetico'", ()).unwrap().unwrap();
+            let alta_enlace = format!("{}&padre_id={grupo}&ruta=configuracion.roles.index", alta_grupo("EnlaceSintetico"));
+            peticion("POST", menu, &sesion_propia, &alta_enlace, 303);
+            let enlace = db.exec_first::<u64, _>("SELECT id FROM menu WHERE nombre = 'EnlaceSintetico'", ()).unwrap().unwrap();
+            peticion("PUT", &format!("{menu}/{grupo}"), &sesion_propia, &format!("{}&padre_id={grupo}", alta_grupo("GrupoSintetico")), 422);
+            peticion("DELETE", &format!("{menu}/{grupo}"), &sesion_propia, "", 422);
+            peticion("DELETE", &format!("{menu}/{enlace}"), &sesion_propia, "", 303);
+            peticion("DELETE", &format!("{menu}/{grupo}"), &sesion_propia, "", 303);
+            db.exec_drop("UPDATE users SET is_admin_global = FALSE WHERE id = ?", (profesional,)).unwrap();
             peticion("GET", "/hospital", "", "", 303);
             assert!(peticion("GET", "/hospital", &sesion_propia, "", 200).contains("Área médica y hospitalización"));
             let camas = peticion("GET", "/hospital/recepcion", &sesion_propia, "", 200);

@@ -90,7 +90,7 @@
                 }
                 const controlador = new AbortController();
                 pending = controlador;
-                const url = new URL(container.dataset.url);
+                const url = new URL(container.dataset.url, document.baseURI);
                 url.searchParams.set('seleccion', '1');
                 if (ciudadId) url.searchParams.set('ciudad', ciudadId);
                 else url.searchParams.set('pais', paisId);
@@ -126,7 +126,7 @@
             const controller = new AbortController();
             pending = controller;
             estado.textContent = 'Cargando ubicaciones…';
-            const url = new URL(container.dataset.url);
+            const url = new URL(container.dataset.url, document.baseURI);
             for (const [key, value] of Object.entries(params)) {
                 if (value) url.searchParams.set(key, value);
             }

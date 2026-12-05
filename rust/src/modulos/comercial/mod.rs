@@ -1,6 +1,6 @@
 mod anulacion;
 mod aplicacion;
-mod compra;
+pub(in crate::modulos) mod compra;
 mod cotejo;
 mod dominio;
 pub(crate) mod http;

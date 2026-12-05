@@ -340,7 +340,7 @@ async fn recibir_documento(estado: Estado, headers: HeaderMap, req: Request, reg
     atender(estado, headers, registro, ruta, peticion).await
 }
 
-fn formulario_a_documento(formulario: HashMap<String, String>) -> Result<Value, Response> {
+pub(in crate::modulos) fn formulario_a_documento(formulario: HashMap<String, String>) -> Result<Value, Response> {
     let mut filas = BTreeMap::<usize, serde_json::Map<String, Value>>::new();
     let mut datos = serde_json::Map::new();
     let invalido = || error_json(StatusCode::UNPROCESSABLE_ENTITY, "lineas", "Revisa las líneas del documento.");

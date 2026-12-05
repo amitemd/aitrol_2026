@@ -1,0 +1,284 @@
+use std::sync::LazyLock;
+
+use axum::{
+    Form, Json,
+    extract::{FromRequest, Request},
+    http::{HeaderMap, StatusCode, header},
+    response::{Html, IntoResponse, Redirect, Response},
+};
+use serde_json::{Map, Value, json};
+
+use crate::{
+    modulos::panel::{
+        infraestructura::{self, Cuenta},
+        presentacion,
+    },
+    nativo::{Estado, error_json, espera_json, host_valido, id_sesion, idioma, origen_valido},
+    persistencia::Conexion,
+    vista_acceso::escapar,
+};
+
+static CATALOGO: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("catalogos-acceso.json"))
+        .expect("catálogo de menú y accesos válido")
+});
+
+pub(super) fn destinos() -> &'static Map<String, Value> {
+    CATALOGO["destinos"].as_object().expect("destinos de menú")
+}
+
+pub(super) fn permiso_nombre(codigo: &str) -> &str {
+    CATALOGO["permisos"][codigo].as_str().unwrap_or(codigo)
+}
+
+#[derive(Debug)]
+pub(in crate::modulos) enum Error {
+    Estado(StatusCode),
+    Campo(&'static str, &'static str),
+    Conflicto(&'static str),
+    Base,
+}
+
+impl From<mysql::Error> for Error {
+    fn from(_: mysql::Error) -> Self {
+        Self::Base
+    }
+}
+
+impl Error {
+    pub(super) fn respuesta(self, json: bool) -> Response {
+        match self {
+            Self::Estado(StatusCode::UNAUTHORIZED) if !json => Redirect::to("/login").into_response(),
+            Self::Estado(estado) => estado.into_response(),
+            Self::Campo(campo, mensaje) if json => error_json(StatusCode::UNPROCESSABLE_ENTITY, campo, mensaje),
+            Self::Conflicto(mensaje) if json => (StatusCode::CONFLICT, Json(json!({"message": mensaje}))).into_response(),
+            Self::Conflicto(mensaje) => (StatusCode::CONFLICT, Html(escapar(mensaje))).into_response(),
+            Self::Campo(_, mensaje) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Html(format!(r#"<!doctype html><html lang="es"><meta charset="utf-8"><link rel="stylesheet" href="/adminlte/css/adminlte.min.css"><main class="container p-4"><p role="alert">{}</p><a href="/configuraciones/roles">Roles y permisos</a> · <a href="/configuraciones/menu">Administrar menú</a> · <a href="/configuraciones/usuarios">Usuarios</a></main>"#, escapar(mensaje))),
+            ).into_response(),
+            Self::Base => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::modulos) enum Acceso {
+    Empresa,
+    Global,
+    Lectura(&'static str),
+    Operativo(&'static str, &'static str),
+    Catalogo,
+}
+
+pub(in crate::modulos) struct Sesion {
+    pub cuenta: Cuenta,
+    pub empresa: u64,
+    pub json: bool,
+    idioma: &'static str,
+    contexto: Option<(u64, u64, u16)>,
+}
+
+impl Sesion {
+    pub(in crate::modulos) fn periodo(&self, db: &mut Conexion) -> Result<u16, Error> {
+        let (_, anio) = infraestructura::fecha(db)?;
+        Ok(self
+            .contexto
+            .filter(|(empresa, _, periodo)| {
+                *empresa == self.empresa && (1900..=anio + 1).contains(periodo)
+            })
+            .map_or(anio, |(_, _, periodo)| periodo))
+    }
+
+    pub(in crate::modulos) fn pagina(
+        &self,
+        db: &mut Conexion,
+        titulo: &str,
+        menu: &str,
+        contenido: &str,
+    ) -> Result<Response, Error> {
+        let (_, anio) = infraestructura::fecha(db)?;
+        let contexto = self
+            .contexto
+            .filter(|(empresa, _, _)| *empresa == self.empresa)
+            .map(|(_, sucursal, periodo)| (sucursal, periodo));
+        let cabecera = self.cuenta.cabecera(db, contexto, anio)?;
+        Ok(Html(presentacion::shell(
+            &cabecera,
+            self.idioma,
+            titulo,
+            menu,
+            contenido,
+        ))
+        .into_response())
+    }
+
+    pub(super) fn resultado(&self, destino: &str, mensaje: &str, cambia_menu: bool) -> Response {
+        if self.json {
+            let mut datos = json!({"message":mensaje});
+            if cambia_menu {
+                datos["menuChanged"] = json!(true);
+            }
+            Json(datos).into_response()
+        } else {
+            Redirect::to(destino).into_response()
+        }
+    }
+}
+
+pub(in crate::modulos) async fn ejecutar(
+    estado: Estado,
+    headers: HeaderMap,
+    acceso: Acceso,
+    escritura: bool,
+    operacion: impl FnOnce(&mut Conexion, Sesion) -> Result<Response, Error> + Send + 'static,
+) -> Response {
+    let json = espera_json(&headers);
+    if escritura && !origen_valido(&estado, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if !host_valido(&estado, &headers) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let Some(usuario) = id_sesion(&estado, &headers) else {
+        return Error::Estado(StatusCode::UNAUTHORIZED).respuesta(json);
+    };
+    let contexto = estado.contexto(&headers);
+    let idioma = idioma(&estado, &headers);
+    let resultado = tokio::task::spawn_blocking(move || {
+        let mut db = Conexion::abrir(estado.base)?;
+        let cuenta =
+            Cuenta::cargar(&mut db, usuario)?.ok_or(Error::Estado(StatusCode::UNAUTHORIZED))?;
+        let Some(empresa) = cuenta.empresa else {
+            return if json {
+                Err(Error::Estado(StatusCode::FORBIDDEN))
+            } else {
+                Ok(crate::nativo::redireccion_web("/"))
+            };
+        };
+        if let Acceso::Lectura(opcion) | Acceso::Operativo(opcion, _) = acceso {
+            if empresa.configuracion_inicial_pendiente
+                && !aitrol::accesos::permite_configuracion_inicial(opcion)
+            {
+                return if json {
+                    Err(Error::Estado(StatusCode::CONFLICT))
+                } else {
+                    Ok(crate::nativo::redireccion_web("/"))
+                };
+            }
+        }
+        if matches!(acceso, Acceso::Operativo(..)) {
+            let sucursales = cuenta.sucursales(&mut db)?;
+            let seleccion = contexto.filter(|(empresa_actual, sucursal, _)| {
+                *empresa_actual == empresa.id
+                    && sucursales.iter().any(|opcion| opcion.id == *sucursal)
+            });
+            if sucursales.len() != 1 && seleccion.is_none() {
+                return if json {
+                    Err(Error::Conflicto("Selecciona una sucursal para continuar."))
+                } else {
+                    Ok(crate::nativo::redireccion_web(
+                        "/configuraciones/contexto-operativo",
+                    ))
+                };
+            }
+        }
+        let autorizado = match acceso {
+            Acceso::Empresa => cuenta.usuario.administrador,
+            Acceso::Global => cuenta.es_global(),
+            Acceso::Lectura(opcion) => cuenta.permiso(opcion, "leer"),
+            Acceso::Operativo(opcion, accion) => cuenta.permiso(opcion, accion),
+            Acceso::Catalogo => true,
+        };
+        if !autorizado {
+            return Err(Error::Estado(StatusCode::FORBIDDEN));
+        }
+        operacion(
+            &mut db,
+            Sesion {
+                cuenta,
+                empresa: empresa.id,
+                json,
+                idioma,
+                contexto,
+            },
+        )
+    })
+    .await;
+    match resultado {
+        Ok(Ok(respuesta)) => respuesta,
+        Ok(Err(error)) => error.respuesta(json),
+        Err(_) => Error::Base.respuesta(json),
+    }
+}
+
+pub(in crate::modulos) async fn datos(request: Request) -> Result<Value, Response> {
+    let json = request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|valor| valor.to_str().ok())
+        .is_some_and(|valor| valor.split(';').next() == Some("application/json"));
+    if json {
+        let Json(datos) = Json::<Value>::from_request(request, &())
+            .await
+            .map_err(IntoResponse::into_response)?;
+        return Ok(datos);
+    }
+    let Form(campos) = Form::<Vec<(String, String)>>::from_request(request, &())
+        .await
+        .map_err(IntoResponse::into_response)?;
+    let mut datos = Map::new();
+    for (campo, valor) in campos {
+        if let Some(clave) = campo.strip_suffix("[]") {
+            let lista = datos.entry(clave).or_insert_with(|| json!([]));
+            let Some(lista) = lista.as_array_mut() else {
+                return Err(StatusCode::BAD_REQUEST.into_response());
+            };
+            lista.push(json!(valor));
+        } else if let Some((padre, hijo)) = campo
+            .strip_suffix(']')
+            .and_then(|campo| campo.split_once('['))
+        {
+            let mapa = datos.entry(padre).or_insert_with(|| json!({}));
+            let Some(mapa) = mapa.as_object_mut() else {
+                return Err(StatusCode::BAD_REQUEST.into_response());
+            };
+            mapa.insert(hijo.into(), json!(valor));
+        } else {
+            datos.insert(campo, json!(valor));
+        }
+    }
+    Ok(Value::Object(datos))
+}
+
+pub(in crate::modulos) fn entero(valor: &Value) -> Option<u64> {
+    valor.as_u64().or_else(|| valor.as_str()?.parse().ok())
+}
+
+pub(in crate::modulos) fn opcional<'a>(
+    valor: &'a Value,
+    campo: &'static str,
+    maximo: usize,
+) -> Result<Option<&'a str>, Error> {
+    match valor {
+        Value::Null => Ok(None),
+        Value::String(texto) if texto.trim().is_empty() => Ok(None),
+        Value::String(texto)
+            if texto.trim().chars().count() <= maximo && !texto.chars().any(char::is_control) =>
+        {
+            Ok(Some(texto.trim()))
+        }
+        _ => Err(Error::Campo(
+            campo,
+            "Revisa la longitud y el formato del campo.",
+        )),
+    }
+}
+
+pub(in crate::modulos) fn bandera(valor: &Value) -> Option<bool> {
+    valor.as_bool().or_else(|| match entero(valor) {
+        Some(0) => Some(false),
+        Some(1) => Some(true),
+        _ => None,
+    })
+}

@@ -46,10 +46,10 @@ impl Conexion {
         }
     }
 
-    pub fn lectura<T>(
+    pub fn lectura<T, E: From<mysql::Error>>(
         &mut self,
-        consulta: impl FnOnce(&mut Self) -> mysql::Result<T>,
-    ) -> mysql::Result<T> {
+        consulta: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E> {
         if let Self::Maria(db) = self {
             db.query_drop("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")?;
         }

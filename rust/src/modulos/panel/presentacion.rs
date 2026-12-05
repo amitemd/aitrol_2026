@@ -122,6 +122,12 @@ pub fn shell(
     let scripts = if activa == "dashboard" {
         r#"<script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.1/dist/chart.umd.min.js" integrity="sha256-hzZMwrKnamaEkp59a4Cxiol3lNs4QAyv8fzxeRxpJdI=" crossorigin="anonymous" defer></script>
         <script src="/panel-administrativo.js" defer></script>"#
+    } else if activa == "contabilidad.cuentas.index" {
+        r#"<script src="/plan-cuentas.js" defer></script>"#
+    } else if activa == "contabilidad.asientos.index" {
+        r#"<script src="/comercial.js" defer></script>"#
+    } else if activa == "contabilidad.reportes.balance-financiero" {
+        r#"<link rel="stylesheet" href="/balance-financiero.css"><script src="/balance-financiero.js" defer></script>"#
     } else {
         ""
     };

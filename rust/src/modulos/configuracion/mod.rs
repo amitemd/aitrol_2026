@@ -1,7 +1,13 @@
+pub(in crate::modulos) mod administracion;
+pub mod auditoria;
+pub mod admin_menu;
 pub mod http;
 pub mod importaciones;
 pub(super) mod persistencia;
+pub mod roles;
 pub mod sucursales;
+pub mod ubicaciones;
+pub mod usuarios;
 pub mod vista;
 
 pub const RUTA: &str = "/configuracion/importaciones";
