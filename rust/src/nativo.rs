@@ -185,18 +185,19 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
     let publico =
         std::env::var("AITROL_PUBLIC_ORIGIN").unwrap_or_else(|_| format!("http://{direccion}"));
     let (host, origen) = origen_publico(&publico)?;
+    let env_proyecto = proyecto.join(".env");
     let archivo = std::env::var_os("AITROL_CONFIG_NATIVA")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| proyecto.join(".env"));
-    let valores: HashMap<String, String> = dotenvy::from_path_iter(archivo)
+        .unwrap_or_else(|| env_proyecto.clone());
+    let valores: HashMap<String, String> = dotenvy::from_path_iter(&archivo)
         .and_then(Iterator::collect)
         .map_err(|_| io::Error::other("No se pudo leer la configuración local de la base"))?;
-    let origen_clinica = std::env::var("AITROL_CLINICA_LARAVEL_ORIGIN")
-        .ok()
-        .or_else(|| valores.get("AITROL_CLINICA_LARAVEL_ORIGIN").cloned())
-        .filter(|valor| !valor.is_empty())
-        .map(|valor| origen_clinica_laravel(&valor, &host))
-        .transpose()?;
+    let origen_clinica = configuracion_clinica_laravel(
+        std::env::var("AITROL_CLINICA_LARAVEL_ORIGIN").ok(),
+        &valores,
+        (&archivo != &env_proyecto).then_some(env_proyecto.as_path()),
+        &host,
+    )?;
     let motor = valores
         .get("DB_CONNECTION")
         .map(String::as_str)
@@ -329,6 +330,11 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
         memoria: Arc::new(Mutex::new(Memoria::default())),
         verificaciones: Arc::new(Semaphore::new(4)),
     };
+    if origen_clinica.is_some() {
+        eprintln!("Ambulatorio: ficha clínica completa en Laravel.");
+    } else {
+        eprintln!("Ambulatorio: ficha básica de Rust. Configura AITROL_CLINICA_LARAVEL_ORIGIN para abrir la historia completa.");
+    }
     Ok(Router::new()
         .route("/", get(pagina).post(ingresar))
         .route("/cuenta/foto", get(panel::imagenes::perfil))
@@ -846,6 +852,26 @@ fn origen_publico(texto: &str) -> io::Result<(String, String)> {
     Ok((host, origen))
 }
 
+fn configuracion_clinica_laravel(
+    entorno: Option<String>,
+    perfil: &HashMap<String, String>,
+    env_proyecto: Option<&Path>,
+    host_nativo: &str,
+) -> io::Result<Option<String>> {
+    const CLAVE: &str = "AITROL_CLINICA_LARAVEL_ORIGIN";
+    entorno
+        .or_else(|| perfil.get(CLAVE).cloned())
+        .or_else(|| {
+            dotenvy::from_path_iter(env_proyecto?)
+                .ok()?
+                .filter_map(Result::ok)
+                .find_map(|(clave, valor)| (clave == CLAVE).then_some(valor))
+        })
+        .filter(|valor| !valor.is_empty())
+        .map(|valor| origen_clinica_laravel(&valor, host_nativo))
+        .transpose()
+}
+
 fn origen_clinica_laravel(texto: &str, host_nativo: &str) -> io::Result<String> {
     let invalido = || io::Error::new(
         io::ErrorKind::InvalidInput,
@@ -1066,6 +1092,23 @@ mod pruebas {
         assert!(origen_clinica_laravel("https://clinica.example.invalid/login", host_nativo).is_err());
         assert!(origen_clinica_laravel("https://usuario@clinica.example.invalid", host_nativo).is_err());
         assert_eq!(origen_clinica_laravel("http://aitrol.example.invalid:8000/", host_nativo).unwrap(), "http://aitrol.example.invalid:8000");
+    }
+
+    #[test]
+    fn clinica_laravel_lee_el_env_del_proyecto_si_el_perfil_es_solo_de_base() {
+        let archivo = std::env::temp_dir().join(format!("aitrol-clinica-{}.env", std::process::id()));
+        std::fs::write(&archivo, "AITROL_CLINICA_LARAVEL_ORIGIN=https://clinica.example.invalid\n").unwrap();
+        let host = "aitrol.example.invalid";
+        let perfil = HashMap::new();
+        let proyecto = configuracion_clinica_laravel(None, &perfil, Some(&archivo), host);
+        let perfil_clinico = HashMap::from([("AITROL_CLINICA_LARAVEL_ORIGIN".into(), "https://perfil.example.invalid".into())]);
+        let desde_perfil = configuracion_clinica_laravel(None, &perfil_clinico, Some(&archivo), host);
+        let desactivada = configuracion_clinica_laravel(Some(String::new()), &perfil_clinico, Some(&archivo), host);
+        std::fs::remove_file(archivo).unwrap();
+
+        assert_eq!(proyecto.unwrap().as_deref(), Some("https://clinica.example.invalid"));
+        assert_eq!(desde_perfil.unwrap().as_deref(), Some("https://perfil.example.invalid"));
+        assert_eq!(desactivada.unwrap(), None);
     }
 
     #[cfg(any(windows, target_os = "linux"))]

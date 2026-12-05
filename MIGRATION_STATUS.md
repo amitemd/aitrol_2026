@@ -56,6 +56,7 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 - El formulario de Recetas en Ambulatorio se ajusta al ancho disponible incluso con nombres de medicamentos largos. Los formularios de recetas y su autoguardado siguen pendientes en Rust.
 - La ficha de Ambulatorio en Laravel conserva el panel de trabajo al abrir una consulta a la derecha. Las tarjetas clínicas muestran el último registro completo y el siguiente turno. Las pruebas en SQLite y PostgreSQL verificaron el autoguardado del diagnóstico presuntivo o definitivo y su aparición en el resumen y el historial. La ficha nativa de Rust todavía presenta los datos del turno y su bitácora.
 - La opción `AITROL_CLINICA_LARAVEL_ORIGIN` permite abrir Ambulatorio desde Rust en el origen de Laravel. La prueba HTTP verificó que el enlace conserva el turno y la sección seleccionada y que Hospitalización se sirve en Rust. La prueba clínica nativa pasó en PostgreSQL descartable con esa opción desactivada.
+- Rust busca la dirección clínica en el `.env` del proyecto cuando el perfil de base no la define. En una atención cerrada de prueba, Edge verificó la sección abierta con **+** y el panel paralelo con **ojo**. Con ambos paneles abiertos, **Resumen del paciente** y **Secciones clínicas** se despliegan al pasar el mouse sin desplazar el trabajo.
 - En Nueva factura de venta, Laravel y Rust colocan las nuevas líneas al inicio y las envían en el orden visible.
 
 ### Sucursales, acceso y documentos fiscales
