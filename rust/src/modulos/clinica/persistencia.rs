@@ -532,7 +532,7 @@ impl DatosClinicos<'_> {
              JOIN amb_registros r ON r.id = resumen.ultimo JOIN users u ON u.id = r.id_usuario"),
             (empresa, turno),
         )?.into_iter().map(|(turno, tipo, fecha, autor, total, id, contenido)| (
-            RegistroClinico { turno, tipo, fecha, autor, contenido: Some(contenido) }, total, id,
+            RegistroClinico { id, turno, tipo, fecha, autor, contenido: Some(contenido), adjunto: false, orden_resuelta: false }, total, id,
         )).collect())
     }
 
@@ -545,19 +545,9 @@ impl DatosClinicos<'_> {
         Ok(PanelClinico { panel, contenido, pagina })
     }
 
-    pub fn perfil_clinico(&mut self, empresa: u64, turno: u64) -> mysql::Result<Option<String>> {
-        self.0.exec_first(
-            "SELECT perfil.contenido FROM amb_turnos t
-             JOIN amb_pacientes p ON p.id = t.id_paciente AND p.id_empresa = t.id_empresa
-             JOIN persona_perfiles_clinicos perfil ON perfil.id_empresa = p.id_empresa AND perfil.id_persona = p.id_persona
-             WHERE t.id_empresa = ? AND t.id = ?",
-            (empresa, turno),
-        )
-    }
-
-    pub fn antecedentes(&mut self, empresa: u64, turno: u64) -> mysql::Result<Vec<(String, String)>> {
+    pub fn antecedentes(&mut self, empresa: u64, turno: u64) -> mysql::Result<Vec<(u64, String, String)>> {
         self.0.exec(
-            "SELECT r.categoria_antecedente, r.contenido FROM amb_registros r WHERE r.id IN (
+            "SELECT r.id, r.categoria_antecedente, r.contenido FROM amb_registros r WHERE r.id IN (
                 SELECT MAX(historia.id) FROM amb_turnos actual
                 JOIN amb_turnos t ON t.id_empresa = actual.id_empresa AND t.id_paciente = actual.id_paciente
                 JOIN amb_registros historia ON historia.id_turno = t.id
@@ -590,8 +580,9 @@ impl DatosClinicos<'_> {
             "DATE_FORMAT(DATE_SUB(r.created_at, INTERVAL 5 HOUR), '%d/%m/%Y %H:%i')",
             "TO_CHAR(r.created_at - INTERVAL '5 hours', 'DD/MM/YYYY HH24:MI')",
         );
-        let mut sql = format!("SELECT t.id, r.tipo, {fecha}, u.name,
-             CASE WHEN r.tipo IN ('consulta', 'evolucion', 'triaje', 'alergias', 'antecedentes') THEN r.contenido ELSE NULL END
+        let mut sql = format!("SELECT r.id, t.id, r.tipo, {fecha}, u.name, r.contenido,
+             EXISTS (SELECT 1 FROM amb_adjuntos a WHERE a.id_registro = r.id),
+             EXISTS (SELECT 1 FROM amb_registros resultado WHERE resultado.id_orden = r.id)
              FROM amb_turnos actual
              JOIN amb_turnos t ON t.id_empresa = actual.id_empresa AND t.id_paciente = actual.id_paciente
              JOIN amb_registros r ON r.id_turno = t.id
@@ -616,14 +607,17 @@ impl DatosClinicos<'_> {
         valores.push(Value::from(u64::from(pagina - 1) * 15));
         Ok(self
             .0
-            .exec::<(u64, String, String, String, Option<String>), _>(sql, Params::Positional(valores))?
+            .exec::<(u64, u64, String, String, String, String, bool, bool), _>(sql, Params::Positional(valores))?
             .into_iter()
-            .map(|(turno, tipo, fecha, autor, contenido)| RegistroClinico {
+            .map(|(id, turno, tipo, fecha, autor, contenido, adjunto, orden_resuelta)| RegistroClinico {
+                id,
                 turno,
                 tipo,
                 fecha,
                 autor,
-                contenido,
+                contenido: Some(contenido),
+                adjunto,
+                orden_resuelta,
             })
             .collect())
     }

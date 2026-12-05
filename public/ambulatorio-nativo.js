@@ -56,9 +56,84 @@ async function actualizarResumen() {
             const reemplazo = nueva.querySelector(selector);
             if (reemplazo) document.querySelector(selector)?.replaceWith(reemplazo);
         }
+        for (const panel of ["#panel-clinico", "#panel-consulta"]) {
+            const selector = `${panel} [data-historial-clinico="consulta"]`;
+            const historial = document.querySelector(selector);
+            const reemplazo = nueva.querySelector(selector);
+            if (!historial || !reemplazo) continue;
+            const abiertos = new Set(Array.from(historial.querySelectorAll("details[open]"),
+                detalle => detalle.closest("[data-registro-id]")?.dataset.registroId));
+            for (const detalle of reemplazo.querySelectorAll("[data-registro-id] > details")) {
+                detalle.open = abiertos.has(detalle.closest("[data-registro-id]").dataset.registroId);
+            }
+            historial.replaceWith(reemplazo);
+        }
     } catch {
         // El siguiente acceso a la ficha recuperará el resumen guardado.
     }
+}
+
+async function adjuntoClinico(archivo) {
+    if (archivo.size > 1536 * 1024) throw new Error("El archivo debe pesar hasta 1,5 MB.");
+    const datos = await new Promise((resolver, rechazar) => {
+        const lector = new FileReader();
+        lector.onload = () => resolver(lector.result);
+        lector.onerror = () => rechazar(new Error("No se pudo leer el archivo seleccionado."));
+        lector.readAsDataURL(archivo);
+    });
+    return datos.slice(datos.indexOf(",") + 1);
+}
+
+for (const formulario of document.querySelectorAll("[data-registro-clinico]")) {
+    const estado = formulario.querySelector("[data-registro-estado]");
+    const boton = formulario.querySelector('button[type="submit"]');
+    const categoria = formulario.elements.namedItem("categoria");
+    const clave = formulario.elements.namedItem("clave");
+    let guardando = false;
+
+    categoria?.addEventListener("change", () => {
+        const opcion = categoria.selectedOptions[0];
+        formulario.elements.namedItem("revision").value = opcion?.dataset.revision || "0";
+        formulario.elements.namedItem("amb_detalle").value = opcion?.dataset.detalle || "";
+        clave.value = "";
+    });
+    formulario.addEventListener("submit", async (evento) => {
+        evento.preventDefault();
+        if (guardando) return;
+        guardando = true;
+        boton.disabled = true;
+        estado.textContent = "Guardando…";
+        try {
+            clave.value ||= claveNota();
+            const datos = Object.fromEntries(new FormData(formulario));
+            const archivo = datos.archivo_clinico;
+            if (archivo instanceof File) {
+                datos.archivo_clinico = archivo.name ? await adjuntoClinico(archivo) : null;
+            }
+            const respuesta = await fetch(formulario.action, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", Accept: "application/json" },
+                redirect: "error",
+                body: JSON.stringify(datos),
+            });
+            const resultado = await respuesta.json().catch(() => ({}));
+            if (!respuesta.ok) throw new Error(resultado.message || "No se pudo guardar. Revisa los datos y vuelve a intentarlo.");
+            guardando = false;
+            estado.textContent = "Registro guardado.";
+            window.location.reload();
+        } catch (error) {
+            estado.textContent = error instanceof TypeError
+                ? "Se perdió la conexión. Reintenta para confirmar el registro." : error.message;
+            guardando = false;
+            boton.disabled = false;
+        }
+    });
+    window.addEventListener("beforeunload", (evento) => {
+        if (guardando) {
+            evento.preventDefault();
+            evento.returnValue = "";
+        }
+    });
 }
 
 for (const formulario of document.querySelectorAll("[data-nota-nativa]")) {
@@ -150,6 +225,12 @@ for (const formulario of document.querySelectorAll("[data-nota-nativa]")) {
     nuevaEvolucion?.addEventListener("click", () => {
         formulario.reset();
         for (const campo of formulario.querySelectorAll("[data-nota-texto]")) campo.value = "";
+        const clasificacion = formulario.elements.namedItem("amb_tipo_diagnostico");
+        if (clasificacion) clasificacion.value = "";
+        if (cie10) {
+            for (const opcion of cie10.options) opcion.selected = false;
+            window.jQuery?.(cie10).trigger("change.select2");
+        }
         clave.value = "";
         revision.value = "0";
         estado.textContent = "Los cambios se guardan automáticamente.";

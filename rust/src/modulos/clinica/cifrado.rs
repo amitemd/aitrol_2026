@@ -39,7 +39,24 @@ impl CifradoClinico {
     }
 
     pub(super) fn abrir(&self, contenido: &str) -> Result<Value, CifradoInvalido> {
-        if contenido.len() > MAX_CONTENIDO {
+        let plano = self.descifrar(contenido, MAX_CONTENIDO)?;
+        let mut lector = LectorPhp {
+            datos: &plano,
+            posicion: 0,
+        };
+        let valor = lector.valor(0)?;
+        if lector.posicion != plano.len() {
+            return Err(CifradoInvalido);
+        }
+        Ok(valor)
+    }
+
+    pub(super) fn descifrar(
+        &self,
+        contenido: &str,
+        maximo: usize,
+    ) -> Result<Vec<u8>, CifradoInvalido> {
+        if contenido.len() > maximo {
             return Err(CifradoInvalido);
         }
         let datos: Value =
@@ -58,18 +75,12 @@ impl CifradoClinico {
             .ok_or(CifradoInvalido)?;
         let iv: [u8; 16] = decodificar(iv)?.try_into().map_err(|_| CifradoInvalido)?;
         let mut bytes = decodificar(valor)?;
-        let plano = cbc::Decryptor::<Aes256>::new(clave.into(), (&iv).into())
+        let longitud = cbc::Decryptor::<Aes256>::new(clave.into(), (&iv).into())
             .decrypt_padded_mut::<Pkcs7>(&mut bytes)
-            .map_err(|_| CifradoInvalido)?;
-        let mut lector = LectorPhp {
-            datos: plano,
-            posicion: 0,
-        };
-        let valor = lector.valor(0)?;
-        if lector.posicion != plano.len() {
-            return Err(CifradoInvalido);
-        }
-        Ok(valor)
+            .map_err(|_| CifradoInvalido)?
+            .len();
+        bytes.truncate(longitud);
+        Ok(bytes)
     }
 
     pub(super) fn sellar<'a>(
@@ -79,14 +90,17 @@ impl CifradoClinico {
         let mut plano = format!("a:{}:{{", campos.len());
         for (campo, valor) in campos {
             cadena_php(&mut plano, campo);
-            escribir_php(&mut plano, valor)?;
+            escribir_php(&mut plano, valor, 0)?;
         }
         plano.push('}');
+        self.cifrar(plano.into_bytes())
+    }
+
+    pub(super) fn cifrar(&self, mut bytes: Vec<u8>) -> Result<String, CifradoInvalido> {
         let mut iv = [0u8; 16];
         getrandom::fill(&mut iv).map_err(|_| CifradoInvalido)?;
         let clave = &self.claves[0];
-        let longitud = plano.len();
-        let mut bytes = plano.into_bytes();
+        let longitud = bytes.len();
         bytes.resize(longitud + 16, 0);
         let valor = STANDARD.encode(
             cbc::Encryptor::<Aes256>::new(clave.into(), (&iv).into())
@@ -128,21 +142,35 @@ fn cadena_php(salida: &mut String, texto: &str) {
     write!(salida, "s:{}:\"{texto}\";", texto.len()).unwrap();
 }
 
-fn escribir_php(salida: &mut String, valor: &Value) -> Result<(), CifradoInvalido> {
+fn escribir_php(salida: &mut String, valor: &Value, nivel: u8) -> Result<(), CifradoInvalido> {
     use std::fmt::Write;
+    if nivel > 16 {
+        return Err(CifradoInvalido);
+    }
     match valor {
         Value::String(texto) => cadena_php(salida, texto),
         Value::Null => salida.push_str("N;"),
+        Value::Bool(valor) => write!(salida, "b:{};", u8::from(*valor)).unwrap(),
+        Value::Number(valor) => match valor.as_i64() {
+            Some(entero) => write!(salida, "i:{entero};").unwrap(),
+            None => write!(salida, "d:{valor};").unwrap(),
+        },
         Value::Array(elementos) => {
             write!(salida, "a:{}:{{", elementos.len()).unwrap();
             for (indice, elemento) in elementos.iter().enumerate() {
-                let texto = elemento.as_str().ok_or(CifradoInvalido)?;
                 write!(salida, "i:{indice};").unwrap();
-                cadena_php(salida, texto);
+                escribir_php(salida, elemento, nivel + 1)?;
             }
             salida.push('}');
         }
-        _ => return Err(CifradoInvalido),
+        Value::Object(elementos) => {
+            write!(salida, "a:{}:{{", elementos.len()).unwrap();
+            for (clave, elemento) in elementos {
+                cadena_php(salida, clave);
+                escribir_php(salida, elemento, nivel + 1)?;
+            }
+            salida.push('}');
+        }
     }
     Ok(())
 }

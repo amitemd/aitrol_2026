@@ -1214,7 +1214,29 @@ mod pruebas {
             let datos = format!("revision=1&id_profesional={profesional}&inicio={fecha}T11%3A00&duracion=45");
             peticion("POST", &format!("{ruta}/reprogramar"), &sesion_propia, &datos, 303);
             peticion("POST", &format!("{ruta}/recepcion"), &sesion_propia, "estado=espera", 303);
+            let vista_triaje = peticion("GET", &format!("{ruta}?panel=triaje&vista=dividida&principal=triaje"), &sesion_propia, "", 200);
+            let (izquierda, derecha) = vista_triaje.split_once(r#"id="panel-consulta""#).unwrap();
+            assert!(izquierda.contains("Guardar triaje") && izquierda.contains(r#"name="amb_saturacion""#));
+            assert!(!derecha.contains("data-registro-clinico"));
+            let registros = format!("{ruta}/registros");
+            let mut toma = json!({"tipo_registro":"triaje","clave":"aaaa0000-0000-4000-a000-000000000001",
+                "amb_presion_sistolica":"110","amb_presion_diastolica":"70","amb_saturacion":"101"});
+            peticion("POST", &registros, &sesion_propia, &toma.to_string(), 422);
+            toma["amb_saturacion"] = json!("98");
+            peticion("POST", &registros, &sesion_ajena, &toma.to_string(), 404);
+            peticion("POST", &registros, &sesion_propia, &toma.to_string(), 200);
+            peticion("POST", &registros, &sesion_propia, &toma.to_string(), 200);
+            let conteo = db.exec_first::<u64, _>(
+                "SELECT COUNT(*) FROM amb_registros WHERE id_turno = ? AND tipo = 'triaje'", (turno,),
+            ).unwrap();
+            assert_eq!(conteo, Some(1));
             peticion("POST", &format!("{ruta}/atencion"), &sesion_propia, "estado=atencion", 303);
+            let orden = json!({"tipo_registro":"orden_lab","clave":"aaaa0000-0000-4000-a000-000000000002",
+                "amb_titulo":"Orden ficticia","amb_detalle":"Detalle ficticio"});
+            peticion("POST", &registros, &sesion_propia, &orden.to_string(), 200);
+            let orden_id = db.exec_first::<u64, _>(
+                "SELECT id FROM amb_registros WHERE id_turno = ? AND tipo = 'orden_lab'", (turno,),
+            ).unwrap().unwrap();
             peticion("POST", &format!("{ruta}/atencion"), &sesion_propia, "estado=atendido", 409);
             let php = |codigo, argumentos: &[&str]| {
                 let programa = std::env::var_os("AITROL_PRUEBA_PHP").unwrap_or_else(|| "php".into());
@@ -1270,7 +1292,9 @@ mod pruebas {
             db.exec_drop("INSERT INTO amb_registros (id_turno, id_usuario, tipo, clave, contenido, created_at, incompleto)
                 VALUES (?, ?, 'triaje', '33333333-3333-4333-a333-333333333333', 'contenido-ficticio', CURRENT_TIMESTAMP, TRUE)",
                 (turno, profesional)).unwrap();
-            let antecedente = cifrar(json!({"amb_titulo":"Familiares","amb_detalle":"Antecedente ficticio"}));
+            let antecedente = cifrar(json!({"amb_categoria":"familiares","amb_titulo":"Familiares",
+                "amb_detalle":"Antecedente ficticio\nOBSERVACIÓN ANTERIOR", "amb_observacion":"OBSERVACIÓN ANTERIOR",
+                "amb_seleccion":{"Ejemplo ficticio":{"parentescos":["Padre"],"detalle":"Preservar"}}}));
             db.exec_drop("INSERT INTO amb_registros (id_turno, id_usuario, tipo, clave, contenido, created_at, categoria_antecedente)
                 VALUES (?, ?, 'antecedentes', '55555555-5555-4555-a555-555555555555', ?, CURRENT_TIMESTAMP, 'familiares')",
                 (turno, profesional, antecedente)).unwrap();
@@ -1291,15 +1315,81 @@ mod pruebas {
             peticion("POST", &format!("{ruta}/atencion"), &sesion_propia, "estado=atendido", 303);
             nota["revision"] = json!(2);
             peticion("POST", &destino, &sesion_propia, &nota.to_string(), 422);
-            let evolucion = json!({"tipo_registro":"evolucion","clave":"44444444-4444-4444-a444-444444444444",
-                "revision":0,"amb_titulo":"Evolución de prueba","amb_detalle":"Seguimiento de prueba"});
+            toma["clave"] = json!("aaaa0000-0000-4000-a000-000000000003");
+            peticion("POST", &registros, &sesion_propia, &toma.to_string(), 422);
+            let cerrada = peticion("GET", &format!("{ruta}?panel=triaje&vista=dividida&principal=triaje"), &sesion_propia, "", 200);
+            assert!(cerrada.contains("La atención está cerrada.") && !cerrada.contains("Guardar triaje"));
+            let perfil = peticion("GET", &format!("{ruta}?panel=antecedentes&vista=dividida&principal=antecedentes"), &sesion_propia, "", 200);
+            let (izquierda, derecha) = perfil.split_once(r#"id="panel-consulta""#).unwrap();
+            assert!(izquierda.contains("Actualizar sexo y grupo sanguíneo") && !derecha.contains("data-registro-clinico"));
+            let perfil = json!({"tipo_registro":"datos_clinicos","clave":"aaaa0000-0000-4000-a000-000000000009",
+                "amb_revision_datos_clinicos":1,"amb_sexo_registrado":"femenino","amb_grupo_sanguineo":"O+",
+                "amb_fuente_sangre":"documento"});
+            peticion("POST", &registros, &sesion_propia, &perfil.to_string(), 200);
+            peticion("POST", &registros, &sesion_propia, &perfil.to_string(), 200);
+            let mut desactualizado = perfil.clone();
+            desactualizado["clave"] = json!("aaaa0000-0000-4000-a000-000000000010");
+            peticion("POST", &registros, &sesion_propia, &desactualizado.to_string(), 422);
+            let id_antecedente = db.exec_first::<u64, _>(
+                "SELECT id FROM amb_registros WHERE id_turno = ? AND categoria_antecedente = 'familiares'", (turno,),
+            ).unwrap().unwrap();
+            let antecedente = json!({"tipo_registro":"antecedentes","clave":"aaaa0000-0000-4000-a000-000000000011",
+                "revision":id_antecedente,"categoria":"familiares","amb_detalle":"Nueva observación"});
+            peticion("POST", &registros, &sesion_propia, &antecedente.to_string(), 200);
+            peticion("POST", &registros, &sesion_propia, &antecedente.to_string(), 200);
+            let antecedente_guardado = peticion("GET", &format!("{ruta}?panel=antecedentes"), &sesion_propia, "", 200);
+            assert!(antecedente_guardado.contains("NUEVA OBSERVACIÓN") && antecedente_guardado.contains("Antecedente ficticio"));
+            assert!(antecedente_guardado.contains("<dd>O+</dd>") && antecedente_guardado.contains("<dd>Femenino</dd>"));
+            let cobertura = json!({"tipo_registro":"cobertura","clave":"aaaa0000-0000-4000-a000-000000000012",
+                "amb_revision_cobertura":0,"amb_entidad_derivadora":"Entidad ficticia","amb_referencia_derivacion":"Referencia de prueba"});
+            peticion("POST", &registros, &sesion_propia, &cobertura.to_string(), 200);
+            let cobertura = peticion("GET", &format!("{ruta}?panel=cobertura"), &sesion_propia, "", 200);
+            assert!(cobertura.contains(r#"name="amb_entidad_derivadora" maxlength="120" value="Entidad ficticia""#));
+            let mut evolucion = json!({"tipo_registro":"evolucion","clave":"44444444-4444-4444-a444-444444444444",
+                "revision":0,"amb_titulo":"Evolución de prueba","amb_detalle":"Seguimiento de prueba",
+                "amb_enfermedad_actual":"Historia actualizada","amb_revision_sistemas":"Revisión detallada",
+                "amb_examen":"Hallazgos observados","amb_signos":"Signos ficticios",
+                "amb_diagnostico":"Diagnóstico de seguimiento","amb_tipo_diagnostico":"definitivo",
+                "amb_cie10":["A00"],"amb_plan":"Seguimiento acordado","amb_control":"Control posterior",
+                "amb_signos_alarma":"Indicaciones inventadas"});
+            let completa = peticion("POST", &destino, &sesion_propia, &evolucion.to_string(), 200);
+            assert!(completa.contains(r#""incompleto":false,"revision":1"#));
+            evolucion["revision"] = json!(1);
+            evolucion.as_object_mut().unwrap().remove("amb_cie10");
+            evolucion.as_object_mut().unwrap().remove("amb_diagnostico");
+            evolucion["amb_detalle"] = json!("Seguimiento guardado");
             peticion("POST", &destino, &sesion_propia, &evolucion.to_string(), 200);
+            let resultado = json!({"tipo_registro":"resultado_lab","clave":"aaaa0000-0000-4000-a000-000000000004",
+                "amb_titulo":"Resultado ficticio","amb_detalle":"Detalle de resultado","id_orden":orden_id,
+                "archivo_clinico":"JVBERi0xLjQKJSVFT0YK"});
+            peticion("POST", &registros, &sesion_ajena, &resultado.to_string(), 404);
+            let mut invalido = resultado.clone();
+            invalido["archivo_clinico"] = json!("YWJj");
+            peticion("POST", &registros, &sesion_propia, &invalido.to_string(), 422);
+            peticion("POST", &registros, &sesion_propia, &resultado.to_string(), 200);
+            let mut duplicado = resultado.clone();
+            duplicado["clave"] = json!("aaaa0000-0000-4000-a000-000000000005");
+            peticion("POST", &registros, &sesion_propia, &duplicado.to_string(), 422);
+            let id_adjunto = db.exec_first::<u64, _>(
+                "SELECT id FROM amb_registros WHERE id_turno = ? AND id_orden = ?", (turno, orden_id),
+            ).unwrap().unwrap();
+            let ruta_adjunto = format!("{ruta}/adjuntos/{id_adjunto}");
+            peticion("GET", &ruta_adjunto, &sesion_ajena, "", 404);
+            assert!(peticion("GET", &ruta_adjunto, &sesion_propia, "", 200).ends_with("%PDF-1.4\n%%EOF\n"));
+            let cifrado_adjunto = db.exec_first::<String, _>(
+                "SELECT contenido FROM amb_adjuntos WHERE id_registro = ?", (id_adjunto,),
+            ).unwrap().unwrap();
+            assert_eq!(php(r#"require 'vendor/autoload.php';
+                $cifrado = new Illuminate\Encryption\Encrypter(str_repeat('A', 32), 'AES-256-CBC');
+                echo $cifrado->decryptString($argv[1]);"#, &[&cifrado_adjunto]), "JVBERi0xLjQKJSVFT0YK");
             let habitual = peticion("GET", &format!("{ruta}?panel=consulta"), &sesion_propia, "", 200);
             assert!(habitual.contains(r#"data-ficha-vista="habitual" data-panel-activo="consulta""#));
             assert!(habitual.contains("0990000000") && habitual.contains("Próximo turno programado"));
             assert!(habitual.contains("amb-card-plus") && habitual.contains("Consultar Triaje en el panel derecho"));
             assert!(habitual.contains("CONSULTA DE PRUEBA &lt;B&gt;") && habitual.contains("Presuntivo"));
             assert!(!habitual.contains(r#"name="amb_motivo""#));
+            assert!(habitual.contains(r#"name="amb_diagnostico""#) && habitual.contains("DIAGNÓSTICO DE SEGUIMIENTO"));
+            assert!(habitual.contains("SEGUIMIENTO ACORDADO") && habitual.contains("Definitivo") && habitual.contains("CIE-10"));
             let vista_nota = peticion("GET", &format!("{ruta}?panel=consulta&vista=dividida&principal=consulta"), &sesion_propia, "", 200);
             let (_, derecha) = vista_nota.split_once(r#"id="panel-consulta""#).unwrap();
             assert!(derecha.contains("DIAGNÓSTICO DE PRUEBA") && !derecha.contains("data-nota-nativa"));

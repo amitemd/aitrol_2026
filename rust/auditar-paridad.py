@@ -119,6 +119,7 @@ def matriz(rutas, nativas):
         "ambulatorio.index", "ambulatorio.ficha", "ambulatorio.turnos.store",
         "ambulatorio.turnos.reprogramar", "ambulatorio.recepcion.update", "ambulatorio.atencion.update",
         "ambulatorio.catalogos.cie10", "ambulatorio.notas.autoguardar",
+        "ambulatorio.registros.store", "ambulatorio.adjunto",
         "ambulatorio.recursos.index", "ambulatorio.recursos.guardar", "ambulatorio.recursos.actualizar",
         "hospitalizacion.index", "hospitalizacion.recepcion", "hospitalizacion.servicio",
     }
@@ -160,8 +161,8 @@ def matriz(rutas, nativas):
         "Las devoluciones y anulaciones de compras cotejadas conservan el vínculo con las recepciones y el asiento de origen. La anulación de la factura libera el saldo para un nuevo cotejo.",
         "El historial de importaciones de productos y personas distingue la cola, la lectura del archivo, la revisión y el avance por filas. Las vistas web comparten el aviso de actualización interrumpida.",
         "Los accesos nativos de Ambulatorio y Hospitalización admiten PostgreSQL. El inventario de rutas distingue los flujos clínicos disponibles de los que aún dependen de Laravel.",
-        "El formulario de Recetas en Ambulatorio contiene los nombres largos de medicamentos. Los formularios de recetas y su autoguardado siguen pendientes en Rust.",
-        "La ficha nativa de Ambulatorio incluye la navegación paralela, el resumen del paciente y las tarjetas con el último registro. Consultas y evoluciones usa el catálogo CIE-10, distingue diagnóstico presuntivo o definitivo y guarda notas cifradas compatibles con Laravel. Recetas y adjuntos conservan trabajo de migración pendiente.",
+        "El panel izquierdo concentra los formularios clínicos que habilitan el estado y los permisos del turno. Consultas y evoluciones guarda el diagnóstico, su tipo, el CIE-10 y el plan. En atenciones cerradas los datos nuevos se registran en una evolución.",
+        "Rust valida el triaje y las órdenes pendientes, guarda adjuntos cifrados compatibles con Laravel y actualiza los perfiles y las observaciones de antecedentes. La pauta estructurada de recetas y los catálogos de sugerencias quedan pendientes.",
         "Las tarjetas de secciones clínicas conservan encabezados, acciones y filas alineadas en el resumen, la vista de trabajo y la vista dividida. Verificado en Edge entre 320 y 1900 píxeles.",
         "Rust puede dirigir Ambulatorio al origen de Laravel mediante `AITROL_CLINICA_LARAVEL_ORIGIN`, incluso si la base se configura en un perfil separado. La ficha de Laravel conserva los controles de trabajo y consulta paralela en atenciones cerradas.",
         "Nueva factura de venta coloca las líneas nuevas al inicio tanto en Laravel como en Rust.",

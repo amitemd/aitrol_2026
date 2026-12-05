@@ -32,11 +32,14 @@ pub struct IdentidadClinica {
 }
 
 pub struct RegistroClinico {
+    pub id: u64,
     pub turno: u64,
     pub tipo: String,
     pub fecha: String,
     pub autor: String,
     pub contenido: Option<String>,
+    pub adjunto: bool,
+    pub orden_resuelta: bool,
 }
 
 pub struct SeccionClinica {

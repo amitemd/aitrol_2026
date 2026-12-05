@@ -17,7 +17,7 @@ use crate::{
 };
 
 use super::{
-    aplicacion, consulta,
+    aplicacion, consulta, perfil, registro,
     dominio::{PanelFicha, RECURSOS, RechazoTurno, Repositorio, Unidad, VistaAgenda},
     persistencia::DatosClinicos,
     vista,
@@ -104,6 +104,11 @@ fn rutas_ambulatorio_nativo() -> Router<Estado> {
         "/ambulatorio/turnos/{id}/notas",
         post(guardar_nota).layer(DefaultBodyLimit::max(524_288)),
     )
+    .route(
+        "/ambulatorio/turnos/{id}/registros",
+        post(guardar_registro).layer(DefaultBodyLimit::max(3 * 1024 * 1024)),
+    )
+    .route("/ambulatorio/turnos/{id}/adjuntos/{registro}", get(descargar_adjunto))
     .route(
         "/ambulatorio/turnos/{id}",
         get(
@@ -196,6 +201,65 @@ async fn guardar_nota(
                 error_json(estado, campo, mensaje)
             }
         })
+    }).await
+}
+
+async fn guardar_registro(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+    Json(datos): Json<serde_json::Value>,
+) -> Response {
+    if !origen_valido(&estado, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(actor) = id_sesion(&estado, &headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let cifrado = estado.cifrado_clinico.clone();
+    ejecutar_mutacion(estado, actor, "ambulatorio.ficha", "escribir", move |db, empresa, cuenta| {
+        let resultado = registro::Solicitud::leer(datos).and_then(|solicitud| {
+            let cifrado = cifrado.as_deref().ok_or(consulta::Error::Cifrado)?;
+            let panel = solicitud.panel.clave();
+            registro::guardar(db, cifrado, empresa, id, actor, cuenta.usuario.administrador, solicitud)?;
+            Ok(format!("/ambulatorio/turnos/{id}?panel={panel}#panel-clinico"))
+        });
+        Ok(match resultado {
+            Ok(destino) => Json(serde_json::json!({"destino": destino})).into_response(),
+            Err(error) => {
+                let (estado, campo, mensaje) = error.respuesta();
+                error_json(estado, campo, mensaje)
+            }
+        })
+    }).await
+}
+
+async fn descargar_adjunto(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path((id, archivo)): Path<(u64, u64)>,
+    Query(filtros): Query<HashMap<String, String>>,
+) -> Response {
+    if !host_valido(&estado, &headers) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let Some(actor) = id_sesion(&estado, &headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let cifrado = estado.cifrado_clinico.clone();
+    ejecutar_mutacion(estado, actor, "ambulatorio.ficha", "leer", move |db, empresa, _| {
+        let cifrado = cifrado.as_deref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        let (mime, bytes) = registro::adjunto(db, cifrado, empresa, id, archivo)
+            .map_err(|error| error.respuesta().0)?;
+        let extension = match mime { "image/png" => "png", "image/jpeg" => "jpg", _ => "pdf" };
+        let vista = mime.starts_with("image/") && filtros.get("vista").is_some_and(|valor| matches!(valor.as_str(), "1" | "true"));
+        let disposicion = if vista { "inline" } else { "attachment" };
+        Ok(([
+            ("content-type", mime.to_owned()),
+            ("content-disposition", format!("{disposicion}; filename=\"adjunto-clinico.{extension}\"")),
+            ("cache-control", "private, no-store".into()),
+            ("x-content-type-options", "nosniff".into()),
+        ], bytes).into_response())
     }).await
 }
 
@@ -717,20 +781,31 @@ async fn cargar(
                 let puede_atender = cuenta.permiso("ambulatorio.ficha", "actualizar")
                     && (cuenta.usuario.administrador || turno.id_profesional == usuario);
                 let cifrado = estado.cifrado_clinico.as_deref();
-                let mut notas = super::ficha::NotasFicha::default();
+                let mut notas = super::ficha::NotasFicha { estado: turno.estado.clone(), ..Default::default() };
                 if let Some(cifrado) = cifrado {
                     notas.resumen = consulta::resumen(repo.0, cifrado, empresa.id, id).map_err(fallo)?;
-                    notas.perfil = repo.perfil_clinico(empresa.id, id).map_err(fallo)?
-                        .and_then(|contenido| cifrado.abrir(&contenido).ok());
+                    let persona = perfil::persona(repo.0, empresa.id, id).map_err(|error| error.respuesta().0)?;
+                    notas.perfil = match perfil::leer(repo.0, cifrado, empresa.id, persona) {
+                        Ok(perfil) => Some(perfil),
+                        Err(consulta::Error::Cifrado) => None,
+                        Err(error) => return Err(error.respuesta().0),
+                    };
                     notas.antecedentes = repo.antecedentes(empresa.id, id).map_err(fallo)?
-                        .into_iter().filter_map(|(categoria, contenido)| {
+                        .into_iter().filter_map(|(_, categoria, contenido)| {
                             cifrado.abrir(&contenido).ok().map(|datos| (categoria, datos))
                         }).collect();
-                    let puede_escribir = principal.clave() == "consulta"
-                        && cuenta.permiso("ambulatorio.ficha", "escribir")
+                    let puede_escribir = cuenta.permiso("ambulatorio.ficha", "escribir")
                         && (cuenta.usuario.administrador || turno.id_profesional == usuario);
-                    notas.editar_consulta = puede_escribir && consulta::Tipo::Consulta.editable(&turno.estado);
-                    notas.editar_evolucion = puede_escribir && consulta::Tipo::Evolucion.editable(&turno.estado);
+                    notas.escritura = puede_escribir;
+                    notas.editar_consulta = puede_escribir && principal.clave() == "consulta" && consulta::Tipo::Consulta.editable(&turno.estado);
+                    notas.editar_evolucion = puede_escribir && principal.clave() == "consulta" && consulta::Tipo::Evolucion.editable(&turno.estado);
+                    if let (true, PanelFicha::Seccion(seccion)) = (puede_escribir, principal) {
+                        notas.tipos_registro = seccion.tipos.iter().copied()
+                            .filter(|tipo| !matches!(*tipo, "consulta" | "evolucion")
+                                && registro::permitido(tipo, &turno.estado)).collect();
+                        notas.opciones = registro::Opciones::cargar(repo.0, cifrado, empresa.id, id, &notas.tipos_registro)
+                            .map_err(|error| error.respuesta().0)?;
+                    }
                     if notas.editar_consulta {
                         match consulta::ultima(repo.0, cifrado, id, usuario, consulta::Tipo::Consulta) {
                             Ok(nota) => notas.consulta = nota,
@@ -747,6 +822,9 @@ async fn cargar(
                     }
                     if let Some(nota) = &notas.consulta {
                         notas.codigos = consulta::describir(repo.0, &consulta::lista_codigos(&nota.datos["amb_cie10"])).map_err(fallo)?;
+                    }
+                    if let Some(nota) = &notas.evolucion {
+                        notas.codigos_evolucion = consulta::describir(repo.0, &consulta::lista_codigos(&nota.datos["amb_cie10"])).map_err(fallo)?;
                     }
                 }
                 super::ficha::pagina(&cuenta.nombre, hospital, &turno, &identidad, &trabajo,

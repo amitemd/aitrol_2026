@@ -4,5 +4,7 @@ mod consulta;
 pub(crate) mod dominio;
 mod ficha;
 pub(crate) mod http;
+mod perfil;
 mod persistencia;
+mod registro;
 mod vista;

@@ -43,11 +43,12 @@ impl Tipo {
         }
     }
 
-    pub(super) fn campos(self) -> &'static [(&'static str, &'static str, usize, u8)] {
-        match self {
-            Self::Consulta => CAMPOS_CONSULTA,
-            Self::Evolucion => CAMPOS_EVOLUCION,
-        }
+    pub(super) fn campos(self) -> impl Iterator<Item = (&'static str, &'static str, usize, u8)> {
+        let (inicio, detalle) = match self {
+            Self::Consulta => (&[][..], CAMPOS_CONSULTA),
+            Self::Evolucion => (CAMPOS_EVOLUCION, &CAMPOS_CONSULTA[1..]),
+        };
+        inicio.iter().chain(detalle).copied()
     }
 
     pub(super) fn editable(self, estado: &str) -> bool {
@@ -144,7 +145,13 @@ impl Solicitud {
             ))?;
         let mut campos = Vec::new();
         let mut incompleta = false;
-        for &(clave, _, maximo, _) in tipo.campos() {
+        for (clave, _, maximo, _) in tipo.campos() {
+            if tipo == Tipo::Evolucion
+                && !matches!(clave, "amb_titulo" | "amb_detalle")
+                && valor.get(clave).is_none()
+            {
+                continue;
+            }
             let texto = if valor[clave].is_null() {
                 ""
             } else {
@@ -157,15 +164,15 @@ impl Solicitud {
                     ))?
                     .trim()
             };
-            if matches!(
-                clave,
-                "amb_motivo" | "amb_diagnostico" | "amb_plan" | "amb_titulo" | "amb_detalle"
-            ) {
+            if match tipo {
+                Tipo::Consulta => matches!(clave, "amb_motivo" | "amb_diagnostico" | "amb_plan"),
+                Tipo::Evolucion => matches!(clave, "amb_titulo" | "amb_detalle"),
+            } {
                 incompleta |= texto.is_empty();
             }
             campos.push((clave, json!(texto.to_uppercase())));
         }
-        if tipo == Tipo::Consulta {
+        if tipo == Tipo::Consulta || valor.get("amb_cie10").is_some() {
             let codigos = match valor.get("amb_cie10") {
                 None => Vec::new(),
                 Some(valor) => valor
@@ -189,19 +196,19 @@ impl Solicitud {
                 ));
             }
             campos.push(("amb_cie10", Value::Array(codigos)));
-            if let Some(clase) = valor.get("amb_tipo_diagnostico") {
-                if !clase.is_null()
-                    && !TIPOS_DIAGNOSTICO
-                        .iter()
-                        .any(|(clave, _)| clase.as_str() == Some(clave))
-                {
-                    return Err(Error::Campo(
-                        "amb_tipo_diagnostico",
-                        "Selecciona Presuntivo o Definitivo.",
-                    ));
-                }
-                campos.push(("amb_tipo_diagnostico", clase.clone()));
+        }
+        if let Some(clase) = valor.get("amb_tipo_diagnostico") {
+            if !clase.is_null()
+                && !TIPOS_DIAGNOSTICO
+                    .iter()
+                    .any(|(clave, _)| clase.as_str() == Some(clave))
+            {
+                return Err(Error::Campo(
+                    "amb_tipo_diagnostico",
+                    "Selecciona Presuntivo o Definitivo.",
+                ));
             }
+            campos.push(("amb_tipo_diagnostico", clase.clone()));
         }
         Ok(Self {
             tipo,
@@ -262,13 +269,7 @@ pub(super) fn guardar(
     mut nota: Solicitud,
 ) -> Result<(u32, bool), Error> {
     db.escritura(|db| {
-        let (estado, responsable) = db.exec_first::<(String, u64), _>(
-            "SELECT estado, id_profesional FROM amb_turnos WHERE id = ? AND id_empresa = ? FOR UPDATE",
-            (turno, empresa),
-        )?.ok_or(Error::NoEncontrado)?;
-        if responsable != actor && !administrador {
-            return Err(Error::Responsable);
-        }
+        let estado = bloquear_turno(db, empresa, turno, actor, administrador)?;
         if !nota.tipo.editable(&estado) {
             return Err(Error::Campo("tipo_registro", "El estado del turno no permite editar esta nota."));
         }
@@ -277,11 +278,13 @@ pub(super) fn guardar(
         let conflicto = Error::Campo("revision_nota", "La nota cambió en otra ventana. Copia el texto pendiente antes de recargar.");
         let clave_sql = db.sql("?", "CAST(? AS UUID)");
         if let Some(anterior) = misma {
-            if nota.tipo == Tipo::Consulta
-                && !nota.campos.iter().any(|(clave, _)| *clave == "amb_tipo_diagnostico")
-                && let Some(valor) = anterior.datos.get("amb_tipo_diagnostico")
-            {
-                nota.campos.push(("amb_tipo_diagnostico", valor.clone()));
+            let conservar = nota.tipo.campos().map(|(clave, _, _, _)| clave).chain(["amb_cie10", "amb_tipo_diagnostico"]);
+            for clave in conservar {
+                if !nota.campos.iter().any(|(campo, _)| *campo == clave)
+                    && let Some(valor) = anterior.datos.get(clave)
+                {
+                    nota.campos.push((clave, valor.clone()));
+                }
             }
             if anterior.revision == nota.revision + 1
                 && anterior.datos.as_object().is_some_and(|datos| datos.len() == nota.campos.len()
@@ -329,7 +332,24 @@ pub(super) fn guardar(
     })
 }
 
-fn uuid_valido(clave: &str) -> bool {
+pub(super) fn bloquear_turno(
+    db: &mut Conexion,
+    empresa: u64,
+    turno: u64,
+    actor: u64,
+    administrador: bool,
+) -> Result<String, Error> {
+    let (estado, responsable) = db.exec_first::<(String, u64), _>(
+        "SELECT estado, id_profesional FROM amb_turnos WHERE id = ? AND id_empresa = ? FOR UPDATE",
+        (turno, empresa),
+    )?.ok_or(Error::NoEncontrado)?;
+    if responsable != actor && !administrador {
+        return Err(Error::Responsable);
+    }
+    Ok(estado)
+}
+
+pub(super) fn uuid_valido(clave: &str) -> bool {
     clave.len() == 36
         && clave.bytes().enumerate().all(|(indice, byte)| {
             if matches!(indice, 8 | 13 | 18 | 23) {
@@ -357,6 +377,14 @@ fn codigo_valido(codigo: &str) -> bool {
 }
 
 pub(super) fn lista_codigos(datos: &Value) -> Vec<&str> {
+    if let Some(texto) = datos.as_str() {
+        return texto
+            .split(',')
+            .map(str::trim)
+            .filter(|codigo| !codigo.is_empty())
+            .take(20)
+            .collect();
+    }
     datos
         .as_array()
         .into_iter()
