@@ -14,6 +14,7 @@ El historial de importaciones de productos y personas distingue la cola, la lect
 Los accesos nativos de Ambulatorio y Hospitalización admiten PostgreSQL. El inventario de rutas distingue los flujos clínicos disponibles de los que aún dependen de Laravel.
 El formulario de Recetas en Ambulatorio contiene los nombres largos de medicamentos. Los formularios de recetas y su autoguardado siguen pendientes en Rust.
 La ficha nativa de Ambulatorio incluye la navegación paralela, el resumen del paciente y las tarjetas con el último registro. Consultas y evoluciones usa el catálogo CIE-10, distingue diagnóstico presuntivo o definitivo y guarda notas cifradas compatibles con Laravel. Recetas y adjuntos conservan trabajo de migración pendiente.
+Las tarjetas de secciones clínicas conservan encabezados, acciones y filas alineadas en el resumen, la vista de trabajo y la vista dividida. Verificado en Edge entre 320 y 1900 píxeles.
 Rust puede dirigir Ambulatorio al origen de Laravel mediante `AITROL_CLINICA_LARAVEL_ORIGIN`, incluso si la base se configura en un perfil separado. La ficha de Laravel conserva los controles de trabajo y consulta paralela en atenciones cerradas.
 Nueva factura de venta coloca las líneas nuevas al inicio tanto en Laravel como en Rust.
 El Panel general muestra la evolución mensual en Área por defecto, incluye los doce meses cuando no hay movimientos y conserva el tipo de gráfico guardado.

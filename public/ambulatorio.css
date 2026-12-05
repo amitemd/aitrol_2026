@@ -243,14 +243,6 @@ details[open] > summary .amb-plus::after, [aria-current="page"] > .amb-plus::aft
 .amb-card-ver:hover, .amb-card-ver[aria-current] { color: #075462; background: #dff6f4; border-color: #66b1b1; }
 .amb-card-ver .amb-icon { width: 16px; height: 16px; }
 .amb-selector-secciones-titulo { display: none; }
-@media (min-width: 1360px) {
-    [data-ficha-nativa][data-ficha-vista="habitual"]:not([data-panel-activo="resumen"]) .amb-card-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-}
-@media (1360px <= width < 1600px) {
-    [data-ficha-nativa][data-ficha-vista="habitual"]:not([data-panel-activo="resumen"]) .amb-clinical-head .amb-icon-tile { display: none; }
-}
 .amb-selector-resumen, #panel-consulta { min-width: 0; }
 .amb-create-list, .amb-record-list { padding: 13px 16px; display: grid; gap: 8px; }
 [data-panel-activo="recetas"] #panel-clinico :is(.amb-create-list, .amb-record-list, .amb-nota-form) { grid-template-columns: minmax(0, 1fr); }
@@ -550,6 +542,39 @@ body:has(#amb-medicamento) .select2-results__option { overflow-wrap: anywhere; }
 }
 @media (max-width: 420px) {
     .amb-ficha-grid[data-ficha-vista="dividida"] { --amb-barra-secciones: 60px; }
+}
+[data-ficha-nativa] .amb-selector-secciones > .amb-card-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+}
+[data-ficha-nativa] .amb-clinical-card {
+    --amb-cabecera-tarjeta: 4rem;
+    container-type: inline-size;
+}
+[data-ficha-nativa] .amb-clinical-head {
+    min-height: var(--amb-cabecera-tarjeta);
+    overflow-wrap: normal;
+}
+[data-ficha-nativa] :is(.amb-card-plus, .amb-card-ver) {
+    top: calc((var(--amb-cabecera-tarjeta) - 31px) / 2);
+}
+@media (min-width: 1360px) {
+    [data-ficha-nativa][data-ficha-vista="habitual"]:not([data-panel-activo="resumen"]) .amb-selector-secciones > .amb-card-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@container (max-width: 13.5rem) {
+    [data-ficha-nativa] .amb-clinical-head .amb-icon-tile { display: none; }
+    [data-ficha-nativa] .amb-card-principal > .amb-clinical-head {
+        padding-inline: 5px 68px;
+        font-size: .78rem;
+    }
+    [data-ficha-nativa] :is(.amb-card-plus, .amb-card-ver) {
+        top: calc((var(--amb-cabecera-tarjeta) - 28px) / 2);
+        width: 28px;
+        height: 28px;
+    }
+    [data-ficha-nativa] .amb-card-principal > .amb-card-plus { inset-inline-end: 37px; }
+    [data-ficha-nativa] .amb-card-ver { inset-inline-end: 5px; }
 }
 @media print {
     .amb-top, .amb-back, .amb-ficha-shortcuts, .amb-ficha-grid > aside, .amb-patient-actions,
