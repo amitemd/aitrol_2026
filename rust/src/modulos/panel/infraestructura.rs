@@ -33,10 +33,10 @@ impl Cuenta {
 
     pub fn sucursales(&self, db: &mut impl Consulta) -> mysql::Result<Vec<Sucursal>> {
         let Some(empresa) = self.empresa else { return Ok(Vec::new()); };
-        Ok(db.exec::<(u64, String), _>(
-            "SELECT id, nombre FROM erp_sucursales WHERE id_empresa = ? ORDER BY nombre, id",
+        Ok(db.exec::<(u64, String, String, Option<String>), _>(
+            "SELECT id, nombre, codigo, direccion FROM erp_sucursales WHERE id_empresa = ? ORDER BY nombre, id",
             (empresa.id,),
-        )?.into_iter().map(|(id, nombre)| Sucursal { id, nombre }).collect())
+        )?.into_iter().map(|(id, nombre, codigo, direccion)| Sucursal { id, nombre, codigo, direccion }).collect())
     }
 
     pub fn cargar(db: &mut impl Consulta, id: u64) -> mysql::Result<Option<Self>> {

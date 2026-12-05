@@ -5,6 +5,7 @@ Hay 94 candidatos con coincidencia estructural y 916 entradas sin coincidencia a
 Las coincidencias son candidatos para revisión. Los alias, las rutas con parámetros opcionales y el comportamiento real se contrastan en ROUTE_PARITY.md.
 Las vistas son referencias directas detectadas y los servicios son importaciones del controlador. Las vistas indirectas, las delegaciones de negocio y la persistencia se verifican por flujo.
 Para el alcance de las pruebas de sucursales, contexto y documentos fiscales, consulta MIGRATION_STATUS.md.
+La selección inicial de sucursal usa tarjetas y asigna el período actual en Laravel y Rust. Las pruebas HTTP cubren el aislamiento por empresa y el cambio posterior de período.
 El guardado web y la anulación local de facturas de venta tienen pruebas PostgreSQL de persistencia, asientos y reversión de inventario. El cotejo visual y la equivalencia de las rutas con token siguen pendientes.
 La importación web de compras por XML y la retención sobre una compra importada tienen pruebas HTTP y PostgreSQL. Las pruebas verifican los importes, el archivo guardado, el aislamiento por empresa y la reversión ante fallos contables.
 El cotejo XML con recepciones parciales deja aplicaciones y un asiento de cuentas por pagar sin duplicar el inventario. El flujo usa recepciones ya contabilizadas.

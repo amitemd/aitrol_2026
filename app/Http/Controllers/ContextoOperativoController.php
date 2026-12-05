@@ -21,8 +21,6 @@ final readonly class ContextoOperativoController
         return view('configuracion.contexto-operativo', [
             'empresa' => $request->user()->empresa,
             'sucursales' => $this->contexto->opciones(),
-            'periodo' => $this->contexto->periodo(),
-            'ultimoPeriodo' => $this->contexto->anioActual() + 1,
         ]);
     }
 
@@ -30,10 +28,10 @@ final readonly class ContextoOperativoController
     {
         $datos = $request->validate([
             'id_sucursal' => ['required', 'integer', 'min:1'],
-            'periodo' => $this->contexto->reglasPeriodo(),
+            'periodo' => ['sometimes', ...$this->contexto->reglasPeriodo()],
         ]);
 
-        $this->contexto->guardarSeleccion((int) $datos['id_sucursal'], (int) $datos['periodo']);
+        $this->contexto->guardarSeleccion((int) $datos['id_sucursal'], (int) ($datos['periodo'] ?? $this->contexto->anioActual()));
 
         return to_route('dashboard');
     }

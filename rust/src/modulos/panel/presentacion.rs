@@ -8,7 +8,7 @@ use crate::vista_acceso::{IDIOMAS, escapar as e, texto};
 
 use super::{
     aplicacion::ruta_nativa,
-    dominio::{Cabecera, Datos, GRAFICOS, Indicador, orden},
+    dominio::{Cabecera, Datos, GRAFICOS, Indicador, Sucursal, orden},
 };
 
 const PENDIENTE: &str = r#"aria-disabled="true" title="Disponible cuando se migre este módulo""#;
@@ -16,16 +16,14 @@ const PENDIENTE: &str = r#"aria-disabled="true" title="Disponible cuando se migr
 pub fn sucursal_de_trabajo(
     idioma: &str,
     empresa: &str,
-    sin_sucursales: bool,
+    sucursales: &[Sucursal],
     administrador: bool,
     pendiente: bool,
     volver: bool,
-    anio: u16,
-    periodo: u16,
     error: Option<&str>,
 ) -> Html<String> {
     let mut html = format!(r#"<p class="text-body-secondary mb-2">{}</p>"#, e(empresa));
-    if sin_sucursales {
+    if sucursales.is_empty() {
         html.push_str(r#"<h1 id="access-title">Configura tu primera sucursal</h1>"#);
         if administrador {
             html.push_str(r#"<p class="text-body-secondary mb-4">Registra la oficina o el establecimiento donde operarás.</p>
@@ -43,19 +41,25 @@ pub fn sucursal_de_trabajo(
         }
     } else {
         let ruta = super::http::RUTA_CONTEXTO;
-        write!(html, r#"<h1 id="access-title">Elige tu sucursal</h1>
-        <p class="text-body-secondary mb-4">Selecciona el establecimiento y el año en el que vas a trabajar.</p>
-        <form method="post" action="{ruta}">
-            <label class="form-label" for="inicio-contexto-sucursal">Sucursal</label>
-            <select id="inicio-contexto-sucursal" class="form-select mb-3" name="id_sucursal" required
-                data-select2-url="/configuracion/selectores/sucursales" data-select2-min="0" data-select2-placeholder="Selecciona una sucursal">
-                <option value="">Selecciona una sucursal</option>
-            </select>
-            <label class="form-label" for="inicio-contexto-periodo">Año del período</label>
-            <input id="inicio-contexto-periodo" class="form-control mb-3" type="number" name="periodo" min="1900"
-                max="{}" value="{periodo}" required>
-            <button type="submit" class="btn btn-primary w-100">Ingresar al sistema</button>
-        </form>"#, anio + 1).unwrap();
+        write!(html, r#"<div class="access-heading">
+            <h1 id="access-title">Elige tu sucursal</h1>
+        </div>
+        <form class="access-branches" method="post" action="{ruta}" aria-labelledby="access-title">"#).unwrap();
+        if volver {
+            html.push_str(r#"<input type="hidden" name="desde" value="importaciones">"#);
+        }
+        for sucursal in sucursales {
+            write!(html, r#"<button class="access-branch" type="submit" name="id_sucursal" value="{}">
+                <span class="access-branch-icon" aria-hidden="true"></span>
+                <span class="access-branch-copy">
+                    <strong>{}</strong>
+                    <span class="access-branch-code">{}</span>"#, sucursal.id, e(&sucursal.nombre), e(&sucursal.codigo)).unwrap();
+            if let Some(direccion) = sucursal.direccion.as_deref().filter(|texto| !texto.trim().is_empty()) {
+                write!(html, r#"<span class="access-branch-address">{}</span>"#, e(direccion)).unwrap();
+            }
+            html.push_str(r#"</span><span class="access-branch-arrow" aria-hidden="true">→</span></button>"#);
+        }
+        html.push_str("</form>");
     }
     if let Some(error) = error {
         write!(
@@ -614,6 +618,8 @@ mod pruebas {
             sucursales: vec![Sucursal {
                 id: 1,
                 nombre: "Matriz".into(),
+                codigo: "PRINCIPAL".into(),
+                direccion: None,
             }],
             sucursal: Some(1),
             periodo: 2026,

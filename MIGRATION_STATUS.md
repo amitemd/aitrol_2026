@@ -38,6 +38,7 @@ El historial web de productos y personas distingue la espera en cola, la lectura
 - La URL Laravel de preferencias del panel y el formulario de entrada en la raíz ya tienen un handler nativo. Sus pruebas diferenciales quedan pendientes.
 - Rust sirve jQuery 3.7.1 y Select2 4.0.13 desde el origen de Aitrol. La apertura sin texto devuelve el catálogo cuando tiene menos de 20 opciones. Desde 20 se pide escribir y la búsqueda devuelve hasta 20 resultados por página.
 - El panel envía a la pantalla de contexto cuando debe elegirse una sucursal. La validación rechaza sucursales ajenas. La ruta de Laravel acepta solicitudes de formulario y JSON.
+- Rust y Laravel presentan tarjetas para las sucursales de la empresa. La selección inicial guarda el año actual de Ecuador. Las pruebas HTTP con PostgreSQL descartable verificaron esa selección, el rechazo de una sucursal ajena y el cambio posterior de período.
 - El menú admite el orden vacío para restablecer solo la preferencia del usuario en su empresa. El bloqueo de credenciales devuelve JSON con el campo de error y el tiempo de espera.
 - Pasaron 39 pruebas nativas y las dos integraciones PostgreSQL con tablas temporales. Las pruebas comprueban la entrega de los archivos locales, la apertura con 19 y 20 opciones, la contabilización de inventario y el restablecimiento aislado del menú.
 - La línea base de Laravel se ejecutó en SQLite en memoria. Pasaron 6 de 12 pruebas de contexto y menú. Las seis fallas incluyen aserciones de menú y paginación y un documento de prueba que omite forma de pago e IVA.
@@ -54,7 +55,7 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 - La paridad clínica sigue parcial. En Ambulatorio faltan, entre otros flujos, el registro y autoguardado de historia clínica, recetas, antecedentes, adjuntos y catálogos clínicos. En Hospitalización faltan el ingreso de pacientes, los traslados y egresos, la gestión de camas y habitaciones, Emergencia, Cirugía y las solicitudes de servicios.
 - El formulario de Recetas en Ambulatorio se ajusta al ancho disponible incluso con nombres de medicamentos largos. Los formularios de recetas y su autoguardado siguen pendientes en Rust.
 - La ficha de Ambulatorio en Laravel conserva el panel de trabajo al abrir una consulta a la derecha. Las tarjetas clínicas muestran el último registro completo y el siguiente turno. Las pruebas en SQLite y PostgreSQL verificaron el autoguardado del diagnóstico presuntivo o definitivo y su aparición en el resumen y el historial. La ficha nativa de Rust todavía presenta los datos del turno y su bitácora.
-- La opción `AITROL_CLINICA_LARAVEL_ORIGIN` permite abrir Ambulatorio desde Rust en el origen de Laravel. Laravel autentica al usuario y procesa la edición clínica. El enlace conserva el turno y la sección seleccionada.
+- La opción `AITROL_CLINICA_LARAVEL_ORIGIN` permite abrir Ambulatorio desde Rust en el origen de Laravel. La prueba HTTP verificó que el enlace conserva el turno y la sección seleccionada y que Hospitalización se sirve en Rust. La prueba clínica nativa pasó en PostgreSQL descartable con esa opción desactivada.
 - En Nueva factura de venta, Laravel y Rust colocan las nuevas líneas al inicio y las envían en el orden visible.
 
 ### Sucursales, acceso y documentos fiscales

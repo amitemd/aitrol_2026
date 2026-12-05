@@ -36,7 +36,7 @@ async fn mostrar_sucursal(
     estado: &Estado,
     headers: &HeaderMap,
     volver: bool,
-    error: Option<(&'static str, u16)>,
+    error: Option<&'static str>,
 ) -> Response {
     if !host_valido(estado, headers) {
         return StatusCode::BAD_REQUEST.into_response();
@@ -55,29 +55,21 @@ async fn mostrar_sucursal(
         let Some(empresa) = cuenta.empresa else {
             return Ok(redireccion_web("/"));
         };
-        let (_, anio) = infraestructura::fecha(&mut db)?;
-        let seleccion = actual
-            .filter(|(id, _, _)| *id == empresa.id)
-            .map(|(_, sucursal, periodo)| (sucursal, periodo));
         let sucursales = cuenta.sucursales(&mut db)?;
-        let sucursal = seleccion.filter(|(id, _)| sucursales.iter().any(|s| s.id == *id));
-        if error.is_none() && (sucursal.is_some() || sucursales.len() == 1) {
+        let tiene_sucursal = actual.is_some_and(|(id_empresa, id_sucursal, _)| {
+            id_empresa == empresa.id && sucursales.iter().any(|s| s.id == id_sucursal)
+        });
+        if error.is_none() && (tiene_sucursal || sucursales.len() == 1) {
             return Ok(redireccion_web("/"));
         }
-        let periodo = error
-            .map(|(_, periodo)| periodo)
-            .or_else(|| sucursal.map(|(_, periodo)| periodo))
-            .unwrap_or(anio);
         let html = super::presentacion::sucursal_de_trabajo(
             idioma,
             cuenta.nombre_empresa().unwrap_or_default(),
-            sucursales.is_empty(),
+            &sucursales,
             cuenta.usuario.administrador,
             empresa.configuracion_inicial_pendiente,
             volver,
-            anio,
-            periodo,
-            error.map(|(mensaje, _)| mensaje),
+            error,
         );
         let codigo = if error.is_some() {
             StatusCode::UNPROCESSABLE_ENTITY
@@ -115,7 +107,7 @@ pub async fn contexto(State(estado): State<Estado>, headers: HeaderMap, req: Req
         .filter(|id| *id > 0);
     let periodo = datos
         .get("periodo")
-        .and_then(|anio| anio.trim().parse::<u16>().ok());
+        .map(|anio| anio.trim().parse::<u16>());
     let base = estado.base.clone();
     let resultado = tokio::task::spawn_blocking(move || {
         let mut db = Conexion::abrir(base)?;
@@ -125,15 +117,15 @@ pub async fn contexto(State(estado): State<Estado>, headers: HeaderMap, req: Req
             return Ok(None);
         };
         let validacion = validar_contexto(&mut db, empresa.id, sucursal, periodo, anio)?;
-        Ok::<_, mysql::Error>(Some((empresa.id, anio, validacion)))
+        Ok::<_, mysql::Error>(Some((empresa.id, validacion)))
     })
     .await;
     match resultado {
-        Ok(Ok(Some((empresa, _, Ok((sucursal, periodo)))))) => {
+        Ok(Ok(Some((empresa, Ok((sucursal, periodo)))))) => {
             estado.seleccionar_contexto(&headers, empresa, sucursal, periodo);
             redireccion_web("/")
         }
-        Ok(Ok(Some((_, anio, Err((campo, mensaje)))))) => {
+        Ok(Ok(Some((_, Err((campo, mensaje)))))) => {
             if json {
                 error_json(StatusCode::UNPROCESSABLE_ENTITY, campo, mensaje)
             } else {
@@ -141,7 +133,7 @@ pub async fn contexto(State(estado): State<Estado>, headers: HeaderMap, req: Req
                     &estado,
                     &headers,
                     datos.get("desde").is_some_and(|v| v == "importaciones"),
-                    Some((mensaje, periodo.unwrap_or(anio))),
+                    Some(mensaje),
                 )
                 .await
             }
@@ -155,7 +147,7 @@ fn validar_contexto(
     db: &mut impl Consulta,
     empresa: u64,
     sucursal: Option<u64>,
-    periodo: Option<u16>,
+    periodo: Option<Result<u16, std::num::ParseIntError>>,
     anio: u16,
 ) -> mysql::Result<Result<(u64, u16), (&'static str, &'static str)>> {
     let Some(sucursal) = sucursal else {
@@ -164,7 +156,7 @@ fn validar_contexto(
             "Selecciona una sucursal de tu empresa.",
         )));
     };
-    let Some(periodo) = periodo.filter(|valor| (1900..=anio + 1).contains(valor)) else {
+    let Some(periodo) = periodo.unwrap_or(Ok(anio)).ok().filter(|valor| (1900..=anio + 1).contains(valor)) else {
         return Ok(Err(("periodo", "Selecciona un año del período válido.")));
     };
     let valida: Option<u64> = db.exec_first(
@@ -349,15 +341,19 @@ mod pruebas {
         }
 
         assert_eq!(
-            validar_contexto(&mut db, 1, Some(101), Some(2025), 2026).unwrap(),
+            validar_contexto(&mut db, 1, Some(101), None, 2026).unwrap(),
+            Ok((101, 2026))
+        );
+        assert_eq!(
+            validar_contexto(&mut db, 1, Some(101), Some(Ok(2025)), 2026).unwrap(),
             Ok((101, 2025))
         );
         assert!(matches!(
-            validar_contexto(&mut db, 1, Some(201), Some(2025), 2026).unwrap(),
+            validar_contexto(&mut db, 1, Some(201), None, 2026).unwrap(),
             Err(("id_sucursal", _))
         ));
         assert!(matches!(
-            validar_contexto(&mut db, 1, Some(101), Some(2028), 2026).unwrap(),
+            validar_contexto(&mut db, 1, Some(101), Some(Ok(2028)), 2026).unwrap(),
             Err(("periodo", _))
         ));
         assert_eq!(

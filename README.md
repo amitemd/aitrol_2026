@@ -2,6 +2,8 @@
 
 Aitrol es un ERP administrativo multiempresa. Centraliza la operación comercial, financiera, contable, tributaria y de recursos humanos. Cada sesión trabaja con su empresa activa. Las pantallas operativas que aplican contexto usan también la sucursal y el período seleccionados.
 
+Al ingresar, elige tu sucursal desde su tarjeta. El sistema abre el período del año actual y permite cambiarlo desde la barra superior del panel.
+
 <!-- vicky:resumen -->
 Aitrol 2026 es un ERP administrativo multiempresa organizado en 10 módulos: Activos fijos, Caja y bancos, Clientes, Comercial, Configuración, Contabilidad, Inventarios, Proveedores, Recursos humanos y Tributario. Comercial reúne Ventas y Compras en un mismo paquete.
 

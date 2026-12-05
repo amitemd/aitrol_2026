@@ -25,6 +25,8 @@ pub struct Opcion {
 pub struct Sucursal {
     pub id: u64,
     pub nombre: String,
+    pub codigo: String,
+    pub direccion: Option<String>,
 }
 
 pub struct Cabecera {

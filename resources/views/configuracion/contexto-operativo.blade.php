@@ -23,23 +23,24 @@
             <p class="text-body-secondary">Pide al administrador de tu empresa que registre la primera sucursal.</p>
         @endcan
     @else
-        <h1 id="access-title">Elige tu sucursal</h1>
-        <p class="text-body-secondary mb-4">Selecciona el establecimiento y el año en el que vas a trabajar.</p>
-        <form method="POST" action="{{ route('configuracion.contexto.update') }}">
+        <div class="access-heading">
+            <h1 id="access-title">Elige tu sucursal</h1>
+        </div>
+        <form class="access-branches" method="POST" action="{{ route('configuracion.contexto.update') }}" aria-labelledby="access-title">
             @csrf
-            <label class="form-label" for="inicio-contexto-sucursal">{{ __('Sucursal') }}</label>
-            <select id="inicio-contexto-sucursal" class="form-select mb-3" name="id_sucursal" required>
-                <option value="">Selecciona una sucursal</option>
-                @foreach ($sucursales as $sucursal)
-                    <option value="{{ $sucursal->id }}" @selected((int) old('id_sucursal') === $sucursal->id)>
-                        {{ $sucursal->nombre }} · {{ $sucursal->codigo }}
-                    </option>
-                @endforeach
-            </select>
-            <label class="form-label" for="inicio-contexto-periodo">{{ __('Año del período') }}</label>
-            <input id="inicio-contexto-periodo" class="form-control mb-3" type="number" name="periodo" min="1900"
-                max="{{ $ultimoPeriodo }}" value="{{ old('periodo', $periodo) }}" required>
-            <button type="submit" class="btn btn-primary w-100">Ingresar al sistema</button>
+            @foreach ($sucursales as $sucursal)
+                <button class="access-branch" type="submit" name="id_sucursal" value="{{ $sucursal->id }}">
+                    <span class="access-branch-icon" aria-hidden="true"></span>
+                    <span class="access-branch-copy">
+                        <strong>{{ $sucursal->nombre }}</strong>
+                        <span class="access-branch-code">{{ $sucursal->codigo }}</span>
+                        @if (filled($sucursal->direccion))
+                            <span class="access-branch-address">{{ $sucursal->direccion }}</span>
+                        @endif
+                    </span>
+                    <span class="access-branch-arrow" aria-hidden="true">→</span>
+                </button>
+            @endforeach
         </form>
     @endif
     @if ($errors->any())

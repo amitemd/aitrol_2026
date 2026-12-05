@@ -1247,6 +1247,7 @@ mod pruebas {
         ] { db.exec_drop(sql, ()).unwrap(); }
         let clave = bcrypt::hash_with_result("Clave de prueba", 4).unwrap().format_for_version(bcrypt::Version::TwoY);
         db.exec_drop("INSERT INTO users (id,id_empresa,name,email,is_admin,password) VALUES (4,1,'Ana','ana@example.test',TRUE,?),(5,2,'Luis','luis@example.test',TRUE,?)", (&clave, &clave)).unwrap();
+        let anio_actual = db.exec_first::<String, _>("SELECT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'America/Guayaquil', 'YYYY')", ()).unwrap().unwrap();
 
         let mut estado = estado_prueba();
         estado.base = base.clone();
@@ -1282,12 +1283,21 @@ mod pruebas {
             assert!(inicio.starts_with("HTTP/1.1 302") && inicio.contains("location: /configuraciones/contexto-operativo"));
             let contexto = peticion("GET", "/configuraciones/contexto-operativo", &ana, "");
             assert!(contexto.starts_with("HTTP/1.1 200") && contexto.contains("Elige tu sucursal"));
-            let ajena = peticion("POST", "/configuraciones/contexto-operativo", &ana, r#"{"id_sucursal":3,"periodo":2026}"#);
+            assert_eq!(contexto.matches("class=\"access-branch\"").count(), 2);
+            assert!(contexto.contains("Matriz Uno") && contexto.contains("Sur Uno") && !contexto.contains("Matriz Dos"));
+            assert!(!contexto.contains("name=\"periodo\""));
+            let ajena = peticion("POST", "/configuraciones/contexto-operativo", &ana, r#"{"id_sucursal":3}"#);
             assert!(ajena.starts_with("HTTP/1.1 422") && ajena.contains("\"id_sucursal\""));
-            let seleccion = peticion("POST", "/configuraciones/contexto-operativo", &ana, r#"{"id_sucursal":2,"periodo":2026}"#);
+            let seleccion = peticion("POST", "/configuraciones/contexto-operativo", &ana, r#"{"id_sucursal":2}"#);
             assert!(seleccion.starts_with("HTTP/1.1 302"));
             let panel = peticion("GET", "/", &ana, "");
             assert!(panel.starts_with("HTTP/1.1 200") && panel.contains("Panel general") && panel.contains("Sur Uno"));
+            assert!(panel.contains(&format!("<span class=\"aitrol-contexto-periodo\">{anio_actual}</span>")));
+            let cambio = peticion("POST", "/configuraciones/contexto-operativo", &ana, r#"{"id_sucursal":2,"periodo":2025}"#);
+            assert!(cambio.starts_with("HTTP/1.1 302"));
+            assert!(peticion("GET", "/", &ana, "").contains("<span class=\"aitrol-contexto-periodo\">2025</span>"));
+            let cambio = peticion("POST", "/configuraciones/contexto-operativo", &ana, r#"{"id_sucursal":2,"periodo":2026}"#);
+            assert!(cambio.starts_with("HTTP/1.1 302"));
             let panel = peticion("GET", "/", &luis, "");
             assert!(panel.starts_with("HTTP/1.1 200") && panel.contains("Matriz Dos") && !panel.contains("Sur Uno"));
             assert!(panel.contains(r#"<canvas id="sales-chart""#));
