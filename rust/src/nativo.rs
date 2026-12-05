@@ -1187,8 +1187,33 @@ mod pruebas {
             peticion("POST", &format!("{ruta}/recepcion"), &sesion_propia, "estado=espera", 303);
             peticion("POST", &format!("{ruta}/atencion"), &sesion_propia, "estado=atencion", 303);
             peticion("POST", &format!("{ruta}/atencion"), &sesion_propia, "estado=atendido", 409);
+            db.exec_drop("INSERT INTO amb_registros (id_turno, id_usuario, tipo, clave, contenido, created_at, incompleto)
+                SELECT ?, ?, tipo, CAST(clave AS UUID), 'contenido-ficticio', CURRENT_TIMESTAMP, incompleto
+                  FROM (VALUES ('consulta','11111111-1111-4111-a111-111111111111',FALSE),
+                               ('triaje','22222222-2222-4222-a222-222222222222',FALSE),
+                               ('triaje','33333333-3333-4333-a333-333333333333',TRUE)) registro(tipo, clave, incompleto)",
+                (turno, profesional)).unwrap();
+            db.exec_drop("UPDATE personas SET telefono='0990000000' WHERE identificacion=?", (format!("PRUEBA{sufijo}"),)).unwrap();
+            db.exec_drop("INSERT INTO amb_turnos (id_empresa,id_paciente,id_profesional,id_creador,inicio,fin,tipo,estado,consultorio)
+                SELECT id_empresa,id_paciente,id_profesional,id_creador, inicio + INTERVAL '2 days', fin + INTERVAL '2 days',tipo,'agendado','Sala futura'
+                  FROM amb_turnos WHERE id_empresa=? AND id=?", (propia, turno)).unwrap();
+            peticion("POST", &format!("{ruta}/atencion"), &sesion_propia, "estado=atendido", 303);
+            let habitual = peticion("GET", &format!("{ruta}?panel=consulta"), &sesion_propia, "", 200);
+            assert!(habitual.contains(r#"data-ficha-vista="habitual" data-panel-activo="consulta""#));
+            assert!(habitual.contains("0990000000") && habitual.contains("Próximo turno programado"));
+            assert!(habitual.contains("amb-card-plus") && habitual.contains("Consultar Triaje en el panel derecho"));
+            let en_paralelo = format!("{ruta}?panel=triaje&vista=dividida&principal=consulta");
+            let vista = peticion("GET", &en_paralelo, &sesion_propia, "", 200);
+            assert!(vista.contains(r#"data-ficha-vista="dividida" data-panel-activo="consulta""#));
+            assert!(vista.contains(r#"class="amb-selector-resumen" data-selector-ficha>"#));
+            assert!(vista.contains(r#"class="amb-selector-secciones" data-selector-ficha>"#));
+            let (trabajo, consulta) = vista.split_once(r#"id="panel-consulta""#).unwrap();
+            assert!(trabajo.contains("<h2>Consultas y evoluciones</h2>") && consulta.contains("<h2>Triaje</h2>"));
+            assert_eq!(consulta.matches("Toma de triaje").count(), 1);
+            assert!(!vista.contains("contenido-ficticio"));
+            peticion("GET", &en_paralelo, &sesion_ajena, "", 404);
             let historial = peticion("GET", &format!("{ruta}?panel=bitacora"), &sesion_propia, "", 200);
-            assert!(historial.contains("PacienteFicticio") && historial.contains("reprogramado"));
+            assert!(historial.contains("PacienteFicticio") && historial.contains("Reprogramado"));
             assert!(peticion("GET", "/ambulatorio", &sesion_propia, "", 200).contains("PacienteFicticio"));
             let recursos = "/ambulatorio/recursos/favoritos";
             peticion("POST", recursos, &sesion_propia, "nombre=RecursoFicticio&detalle=Prueba", 303);

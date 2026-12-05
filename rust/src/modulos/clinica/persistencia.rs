@@ -7,8 +7,8 @@ use crate::{
 };
 
 use super::dominio::{
-    Agenda, Cama, Estancia, FiltrosAgenda, Horario, IdentidadClinica, PanelFicha, RechazoTurno,
-    RecursoClinico, RegistroClinico, Repositorio, Reserva, Turno, Unidad, VistaAgenda,
+    Agenda, Cama, ContenidoFicha, Estancia, FiltrosAgenda, Horario, IdentidadClinica, PanelClinico,
+    PanelFicha, RechazoTurno, RecursoClinico, RegistroClinico, Repositorio, Reserva, Turno, Unidad, VistaAgenda,
     pasos_recepcion,
 };
 
@@ -434,10 +434,6 @@ impl DatosClinicos<'_> {
         Ok(fila.map(turno))
     }
 
-    #[allow(
-        dead_code,
-        reason = "Consulta pendiente de integrar en la ficha clínica"
-    )]
     pub fn identidad_clinica(
         &mut self,
         empresa: u64,
@@ -516,29 +512,50 @@ impl DatosClinicos<'_> {
         }))
     }
 
-    #[allow(
-        dead_code,
-        reason = "Consulta pendiente de integrar en la ficha clínica"
-    )]
     pub fn conteos_historia(
         &mut self,
         empresa: u64,
         turno: u64,
-    ) -> mysql::Result<Vec<(String, u64)>> {
-        self.0.exec(
-            "SELECT r.tipo, COUNT(*) FROM amb_turnos actual
+    ) -> mysql::Result<Vec<(RegistroClinico, u64, u64)>> {
+        let fecha = self.0.sql(
+            "DATE_FORMAT(DATE_SUB(r.created_at, INTERVAL 5 HOUR), '%d/%m/%Y %H:%i')",
+            "TO_CHAR(r.created_at - INTERVAL '5 hours', 'DD/MM/YYYY HH24:MI')",
+        );
+        Ok(self.0.exec::<(u64, String, String, String, u64, u64), _>(
+            format!("SELECT r.id_turno, r.tipo, {fecha}, u.name, resumen.total, r.id
+             FROM (SELECT MAX(r.id) AS ultimo, COUNT(*) AS total FROM amb_turnos actual
              JOIN amb_turnos t ON t.id_empresa = actual.id_empresa AND t.id_paciente = actual.id_paciente
              JOIN amb_registros r ON r.id_turno = t.id
              WHERE actual.id_empresa = ? AND actual.id = ? AND NOT r.incompleto AND r.tipo <> 'receta_eliminada'
-             GROUP BY r.tipo",
+               AND (r.tipo NOT IN ('cobertura', 'respaldo_cobertura') OR t.id = actual.id)
+             GROUP BY r.tipo) resumen
+             JOIN amb_registros r ON r.id = resumen.ultimo JOIN users u ON u.id = r.id_usuario"),
             (empresa, turno),
-        )
+        )?.into_iter().map(|(turno, tipo, fecha, autor, total, id)| (
+            RegistroClinico { turno, tipo, fecha, autor }, total, id,
+        )).collect())
     }
 
-    #[allow(
-        dead_code,
-        reason = "Consulta pendiente de integrar en la ficha clínica"
-    )]
+    pub fn panel_ficha(&mut self, empresa: u64, turno: u64, panel: PanelFicha, pagina: u32) -> mysql::Result<PanelClinico> {
+        let contenido = match panel {
+            PanelFicha::Bitacora => ContenidoFicha::Bitacora(self.bitacora(empresa, turno)?),
+            PanelFicha::Proximos => ContenidoFicha::Proximos(self.proximos(empresa, turno, pagina)?),
+            _ => ContenidoFicha::Registros(self.indice_historia(empresa, turno, &panel, pagina)?),
+        };
+        Ok(PanelClinico { panel, contenido, pagina })
+    }
+
+    pub fn proximos(&mut self, empresa: u64, turno_id: u64, pagina: u32) -> mysql::Result<Vec<Turno>> {
+        let columnas = columnas_turno(self.0);
+        let ahora = self.0.sql("UTC_TIMESTAMP() - INTERVAL 5 HOUR", "CURRENT_TIMESTAMP AT TIME ZONE 'America/Guayaquil'");
+        Ok(self.0.exec::<FilaTurno, _>(format!("{columnas}
+            AND t.id_paciente = (SELECT id_paciente FROM amb_turnos WHERE id_empresa = ? AND id = ?)
+            AND t.id <> ? AND t.inicio >= {ahora} AND t.estado IN ('agendado', 'confirmado', 'espera')
+            ORDER BY t.inicio, t.id LIMIT 16 OFFSET ?"),
+            (empresa, empresa, turno_id, turno_id, u64::from(pagina - 1) * 15),
+        )?.into_iter().map(turno).collect())
+    }
+
     pub fn indice_historia(
         &mut self,
         empresa: u64,
@@ -547,8 +564,8 @@ impl DatosClinicos<'_> {
         pagina: u32,
     ) -> mysql::Result<Vec<RegistroClinico>> {
         let fecha = self.0.sql(
-            "DATE_FORMAT(r.created_at, '%d/%m/%Y %H:%i')",
-            "TO_CHAR(r.created_at, 'DD/MM/YYYY HH24:MI')",
+            "DATE_FORMAT(DATE_SUB(r.created_at, INTERVAL 5 HOUR), '%d/%m/%Y %H:%i')",
+            "TO_CHAR(r.created_at - INTERVAL '5 hours', 'DD/MM/YYYY HH24:MI')",
         );
         let mut sql = format!("SELECT t.id, r.tipo, {fecha}, u.name
              FROM amb_turnos actual
@@ -560,13 +577,16 @@ impl DatosClinicos<'_> {
         match panel {
             PanelFicha::Resumen => sql.push_str(" AND t.id = actual.id"),
             PanelFicha::Seccion(seccion) => {
+                if matches!(seccion.clave, "recetas" | "cobertura") {
+                    sql.push_str(" AND t.id = actual.id");
+                }
                 sql.push_str(" AND r.tipo IN (");
                 sql.push_str(&vec!["?"; seccion.tipos.len()].join(","));
                 sql.push(')');
                 valores.extend(seccion.tipos.iter().map(|&tipo| Value::from(tipo)));
             }
             PanelFicha::Historia => {}
-            PanelFicha::Bitacora => return Ok(Vec::new()),
+            PanelFicha::Bitacora | PanelFicha::Proximos => return Ok(Vec::new()),
         }
         sql.push_str(" ORDER BY r.id DESC LIMIT 16 OFFSET ?");
         valores.push(Value::from(u64::from(pagina - 1) * 15));

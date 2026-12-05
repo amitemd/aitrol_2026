@@ -8,7 +8,7 @@ use super::dominio::{
     pasos_recepcion,
 };
 
-fn dia(fecha: &str) -> String {
+pub(super) fn dia(fecha: &str) -> String {
     let partes: Vec<_> = fecha.split('-').collect();
     match partes.as_slice() {
         [anio, mes, dia] => format!("{dia}/{mes}/{anio}"),
@@ -43,7 +43,7 @@ fn cabecera_hospital(usuario: &str, ambulatorio: bool) -> String {
     )
 }
 
-fn documento(titulo: &str, cuerpo: String) -> Html<String> {
+pub(super) fn documento(titulo: &str, cuerpo: String) -> Html<String> {
     Html(format!(
         r#"<!doctype html><html lang="es"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -75,7 +75,7 @@ fn paginacion(html: &mut String, ruta: &str, pagina: u32, hay_mas: bool) {
     }
 }
 
-fn icono(clave: &str) -> String {
+pub(super) fn icono(clave: &str) -> String {
     let trazo = match clave {
         "calendar" => {
             r#"<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h3m3 0h2"/>"#
@@ -102,6 +102,11 @@ fn icono(clave: &str) -> String {
         "search" => r#"<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>"#,
         "x-circle" => r#"<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>"#,
         "arrow-left" => r#"<path d="M20 12H4m7-7-7 7 7 7"/>"#,
+        "chevron-down" => r#"<path d="m6 9 6 6 6-6"/>"#,
+        "eye" => r#"<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/>"#,
+        "contact" => r#"<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8" cy="10" r="2"/><path d="M5 16c0-3 6-3 6 0m3-6h4m-4 4h4"/>"#,
+        "image" => r#"<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="1.5"/><path d="m4 17 4-4 3 3 4-5 5 6"/>"#,
+        "shield-plus" => r#"<path d="M12 22c4-2 7-5 7-9V5l-7-3-7 3v8c0 4 3 7 7 9Z"/><path d="M12 8v7m-3.5-3.5h7"/>"#,
         _ => r#"<path d="M3 12h4l3-7 4 14 3-7h4"/>"#,
     };
     format!(
@@ -109,7 +114,7 @@ fn icono(clave: &str) -> String {
     )
 }
 
-fn cabecera_agenda(usuario: &str, hospital: bool) -> String {
+pub(super) fn cabecera_agenda(usuario: &str, hospital: bool) -> String {
     let hospital = if hospital {
         format!(
             r#"<a class="amb-exit amb-inline-action" href="/hospital">{} Hospitalización</a>"#,
@@ -130,7 +135,7 @@ fn cabecera_agenda(usuario: &str, hospital: bool) -> String {
     )
 }
 
-fn tarjeta(ruta: &str, titulo: &str, detalle: &str, clave: &str) -> String {
+pub(super) fn tarjeta(ruta: &str, titulo: &str, detalle: &str, clave: &str) -> String {
     format!(
         r#"<a class="amb-shortcut" href="{ruta}"><span class="amb-icon-tile">{}</span>
         <span><strong>{titulo}</strong>{}</span></a>"#,
@@ -264,7 +269,7 @@ fn filtros_agenda(html: &mut String, datos: &Agenda) {
     .unwrap();
 }
 
-fn etiqueta<'a>(opciones: &'a [(&str, &str)], clave: &'a str) -> &'a str {
+pub(super) fn etiqueta<'a>(opciones: &'a [(&str, &str)], clave: &'a str) -> &'a str {
     opciones
         .iter()
         .find(|(id, _)| *id == clave)
@@ -416,7 +421,7 @@ pub fn agenda(
     documento("Agenda ambulatoria", html)
 }
 
-fn fecha_turno(inicio: &str) -> String {
+pub(super) fn fecha_turno(inicio: &str) -> String {
     inicio.split_once('T').map_or_else(
         || escapar(inicio),
         |(fecha, hora)| format!("{} {}", dia(fecha), escapar(hora)),
@@ -546,66 +551,6 @@ fn formulario_turno(html: &mut String) {
         selector_remoto(html, campo, etiqueta, "Seleccionar", &format!("/ambulatorio/selectores/{campo}"), None, false);
     }
     html.push_str(r#"<button class="amb-btn amb-primary" type="submit">Agendar turno</button></form></details>"#);
-}
-
-pub fn ficha(
-    usuario: &str,
-    hospital: bool,
-    turno: &Turno,
-    eventos: Option<Vec<(String, String, String)>>,
-    puede_atender: bool,
-) -> Html<String> {
-    let mut html = cabecera_agenda(usuario, hospital);
-    let id = turno.id;
-    write!(
-        html,
-        r#"<section class="amb-panel"><div class="amb-panel-head"><h1>{}</h1>{}</div>
-        <div class="amb-form"><p>{} – {} · {}</p><p>Profesional: {}</p><p>Estado: {}</p>
-        <p class="amb-muted">Esta vista muestra el turno y su bitácora. La historia clínica completa se abre en Aitrol Laravel.</p>
-        <div class="amb-actions">{} {}"#,
-        escapar(&turno.paciente),
-        enlace("/ambulatorio", "Volver a la agenda"),
-        fecha_turno(&turno.inicio),
-        escapar(&turno.fin),
-        escapar(etiqueta(TIPOS, &turno.tipo)),
-        escapar(&turno.profesional),
-        escapar(etiqueta(ESTADOS, &turno.estado)),
-        enlace(&format!("/ambulatorio/turnos/{id}"), "Resumen"),
-        enlace(
-            &format!("/ambulatorio/turnos/{id}?panel=bitacora"),
-            "Bitácora"
-        ),
-    )
-    .unwrap();
-    if puede_atender {
-        let accion = match turno.estado.as_str() {
-            "espera" => Some(("atencion", "Iniciar atención")),
-            "atencion" => Some(("atendido", "Cerrar atención")),
-            _ => None,
-        };
-        if let Some((estado, texto)) = accion {
-            write!(html, r#"<form method="post" action="/ambulatorio/turnos/{id}/atencion">
-                <button class="amb-btn amb-primary" name="estado" value="{estado}" type="submit" data-confirmar-turno>{texto}</button>
-                </form>"#).unwrap();
-        }
-    }
-    html.push_str("</div></div></section>");
-    if let Some(eventos) = eventos {
-        html.push_str(r#"<section class="amb-panel"><header class="amb-panel-head"><h2>Bitácora del turno</h2></header><ul class="amb-form">"#);
-        for (fecha, profesional, estado) in eventos {
-            write!(
-                html,
-                "<li>{} · {} · {}</li>",
-                escapar(&fecha),
-                escapar(&profesional),
-                escapar(etiqueta(ESTADOS, &estado))
-            )
-            .unwrap();
-        }
-        html.push_str("</ul></section>");
-    }
-    html.push_str("</main></div>");
-    documento("Ficha clínica", html)
 }
 
 pub fn recursos(

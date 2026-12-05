@@ -13,7 +13,6 @@ pub struct Turno {
     pub consultorio: Option<String>,
 }
 
-#[allow(dead_code, reason = "Pendiente de integrar en la ficha clínica")]
 pub struct IdentidadClinica {
     pub identificacion: Option<String>,
     pub nacimiento: Option<String>,
@@ -32,7 +31,6 @@ pub struct IdentidadClinica {
     pub cortesia: bool,
 }
 
-#[allow(dead_code, reason = "Pendiente de integrar en la ficha clínica")]
 pub struct RegistroClinico {
     pub turno: u64,
     pub tipo: String,
@@ -40,7 +38,6 @@ pub struct RegistroClinico {
     pub autor: String,
 }
 
-#[allow(dead_code, reason = "Pendiente de integrar en la ficha clínica")]
 pub struct SeccionClinica {
     pub clave: &'static str,
     pub nombre: &'static str,
@@ -48,39 +45,39 @@ pub struct SeccionClinica {
     pub tipos: &'static [&'static str],
 }
 
-#[allow(dead_code, reason = "Pendiente de integrar en la ficha clínica")]
 pub const SECCIONES_CLINICAS: &[SeccionClinica] = &[
     SeccionClinica { clave: "triaje", nombre: "Triaje", icono: "activity", tipos: &["triaje"] },
     SeccionClinica { clave: "consulta", nombre: "Consultas y evoluciones", icono: "activity", tipos: &["consulta", "evolucion"] },
     SeccionClinica { clave: "recetas", nombre: "Recetas", icono: "capsule", tipos: &["receta"] },
     SeccionClinica { clave: "ordenes", nombre: "Órdenes e interconsultas", icono: "clipboard2-plus", tipos: &["orden_lab", "orden_imagen", "orden_proc", "interconsulta"] },
     SeccionClinica { clave: "laboratorio", nombre: "Laboratorio", icono: "droplet", tipos: &["resultado_lab"] },
-    SeccionClinica { clave: "imagenes", nombre: "Imágenes y estudios", icono: "file-earmark-text", tipos: &["resultado_imagen"] },
+    SeccionClinica { clave: "imagenes", nombre: "Imágenes y estudios", icono: "image", tipos: &["resultado_imagen"] },
     SeccionClinica { clave: "procedimientos", nombre: "Procedimientos", icono: "activity", tipos: &["procedimiento", "evolucion_proc"] },
-    SeccionClinica { clave: "biopsias", nombre: "Biopsias", icono: "file-earmark-text", tipos: &["orden_biopsia", "biopsia"] },
-    SeccionClinica { clave: "banco-imagenes", nombre: "Banco de imágenes", icono: "file-earmark-text", tipos: &["imagen_clinica"] },
+    SeccionClinica { clave: "biopsias", nombre: "Biopsias", icono: "shield-plus", tipos: &["orden_biopsia", "biopsia"] },
+    SeccionClinica { clave: "banco-imagenes", nombre: "Banco de imágenes", icono: "image", tipos: &["imagen_clinica"] },
     SeccionClinica { clave: "estudios", nombre: "Armar y visualizar estudios", icono: "file-earmark-text", tipos: &["estudio"] },
     SeccionClinica { clave: "externos", nombre: "Resultados externos", icono: "file-earmark-text", tipos: &["resultado_externo"] },
     SeccionClinica { clave: "documentos", nombre: "Epicrisis y protocolos", icono: "file-earmark-text", tipos: &["epicrisis", "protocolo"] },
-    SeccionClinica { clave: "antecedentes", nombre: "Antecedentes y alergias", icono: "clipboard2-plus", tipos: &["antecedentes", "alergias", "datos_clinicos"] },
+    SeccionClinica { clave: "antecedentes", nombre: "Antecedentes y alergias", icono: "shield-plus", tipos: &["antecedentes", "alergias", "datos_clinicos"] },
     SeccionClinica { clave: "cobertura", nombre: "Cobertura y respaldo", icono: "file-earmark-text", tipos: &["cobertura", "respaldo_cobertura"] },
 ];
 
-#[allow(dead_code, reason = "Pendiente de integrar en la ficha clínica")]
+#[derive(Clone, Copy)]
 pub enum PanelFicha {
     Resumen,
     Historia,
     Bitacora,
+    Proximos,
     Seccion(&'static SeccionClinica),
 }
 
-#[allow(dead_code, reason = "Pendiente de integrar en la ficha clínica")]
 impl PanelFicha {
     pub fn desde(clave: &str) -> Option<Self> {
         match clave {
             "resumen" => Some(Self::Resumen),
             "historia" => Some(Self::Historia),
             "bitacora" => Some(Self::Bitacora),
+            "proximos" => Some(Self::Proximos),
             _ => SECCIONES_CLINICAS.iter().find(|seccion| seccion.clave == clave).map(Self::Seccion),
         }
     }
@@ -90,9 +87,32 @@ impl PanelFicha {
             Self::Resumen => "resumen",
             Self::Historia => "historia",
             Self::Bitacora => "bitacora",
+            Self::Proximos => "proximos",
             Self::Seccion(seccion) => seccion.clave,
         }
     }
+
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Self::Resumen => "Resumen de la atención",
+            Self::Historia => "Historia clínica del paciente",
+            Self::Bitacora => "Bitácora del turno",
+            Self::Proximos => "Próximos turnos",
+            Self::Seccion(seccion) => seccion.nombre,
+        }
+    }
+}
+
+pub enum ContenidoFicha {
+    Registros(Vec<RegistroClinico>),
+    Bitacora(Vec<(String, String, String)>),
+    Proximos(Vec<Turno>),
+}
+
+pub struct PanelClinico {
+    pub panel: PanelFicha,
+    pub contenido: ContenidoFicha,
+    pub pagina: u32,
 }
 
 pub struct Horario {

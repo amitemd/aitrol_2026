@@ -18,7 +18,7 @@ use crate::{
 
 use super::{
     aplicacion,
-    dominio::{RECURSOS, RechazoTurno, Repositorio, Unidad, VistaAgenda},
+    dominio::{PanelFicha, RECURSOS, RechazoTurno, Repositorio, Unidad, VistaAgenda},
     persistencia::DatosClinicos,
     vista,
 };
@@ -570,6 +570,7 @@ async fn cargar(
     };
     let pagina = filtros
         .get("pagina")
+        .or_else(|| filtros.get("page"))
         .map_or(Some(1), |valor| valor.parse::<u32>().ok());
     let Some(pagina) = pagina.filter(|&pagina| (1..=100_000).contains(&pagina)) else {
         return StatusCode::BAD_REQUEST.into_response();
@@ -583,9 +584,6 @@ async fn cargar(
         },
         _ => VistaAgenda::Dia,
     };
-    let bitacora = filtros
-        .get("panel")
-        .is_some_and(|valor| valor == "bitacora");
     let resultado = tokio::task::spawn_blocking(move || {
         let fallo = |_| StatusCode::SERVICE_UNAVAILABLE;
         let mut db = Conexion::abrir(estado.base).map_err(fallo)?;
@@ -645,14 +643,23 @@ async fn cargar(
                     .ficha(empresa.id, id)
                     .map_err(fallo)?
                     .ok_or(StatusCode::NOT_FOUND)?;
-                let eventos = if bitacora {
-                    Some(repo.bitacora(empresa.id, id).map_err(fallo)?)
-                } else {
-                    None
-                };
+                let panel = PanelFicha::desde(filtros.get("panel").map_or("resumen", String::as_str))
+                    .ok_or(StatusCode::NOT_FOUND)?;
+                let dividida = !matches!(panel, PanelFicha::Resumen)
+                    && filtros.get("vista").is_some_and(|vista| vista == "dividida");
+                let principal = if dividida {
+                    PanelFicha::desde(filtros.get("principal").map_or("resumen", String::as_str))
+                        .ok_or(StatusCode::NOT_FOUND)?
+                } else { panel };
+                let trabajo = repo.panel_ficha(empresa.id, id, principal, if dividida { 1 } else { pagina }).map_err(fallo)?;
+                let consulta = dividida.then(|| repo.panel_ficha(empresa.id, id, panel, pagina)).transpose().map_err(fallo)?;
+                let identidad = repo.identidad_clinica(empresa.id, id).map_err(fallo)?.ok_or(StatusCode::NOT_FOUND)?;
+                let conteos = repo.conteos_historia(empresa.id, id).map_err(fallo)?;
+                let proximos = repo.proximos(empresa.id, id, 1).map_err(fallo)?;
                 let puede_atender = cuenta.permiso("ambulatorio.ficha", "actualizar")
                     && (cuenta.usuario.administrador || turno.id_profesional == usuario);
-                vista::ficha(&cuenta.nombre, hospital, &turno, eventos, puede_atender)
+                super::ficha::pagina(&cuenta.nombre, hospital, &turno, &identidad, &trabajo,
+                    consulta.as_ref(), &conteos, proximos.first(), puede_atender)
             }
             Pantalla::Recurso(indice) => {
                 let (tipo, titulo, _, personal) = RECURSOS[indice];
