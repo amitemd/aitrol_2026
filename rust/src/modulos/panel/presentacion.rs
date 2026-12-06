@@ -520,9 +520,12 @@ fn cuerpo_panel(html: &mut String, id: &str, d: &Datos, idioma: &str) {
                 .unwrap();
             }
             for item in &d.accesos {
-                let destino = ruta_nativa(item.ruta)
-                    .filter(|_| !item.accion)
-                    .map_or_else(|| PENDIENTE.to_owned(), |url| format!(r#"href="{url}""#));
+                let url = match (item.ruta, item.accion) {
+                    ("ventas.documentos.index", true) => Some("/ventas/documentos/crear"),
+                    (ruta, false) => ruta_nativa(ruta),
+                    _ => None,
+                };
+                let destino = url.map_or_else(|| PENDIENTE.to_owned(), |url| format!(r#"href="{url}""#));
                 let flecha = if item.accion {
                     "bi-plus-lg"
                 } else {
@@ -597,7 +600,7 @@ mod pruebas {
     use super::*;
     use crate::modulos::panel::{
         aplicacion::preferencias,
-        dominio::{Opcion, Sucursal},
+        dominio::{Acceso, Opcion, Sucursal},
     };
     use serde_json::Value;
 
@@ -637,6 +640,7 @@ mod pruebas {
                 opcion(4, None, "Ventas", Some("ventas.documentos.index")),
                 opcion(5, None, "Inventario", Some("inventarios.productos.index")),
                 opcion(6, None, "Kardex", Some("inventarios.kardex.index")),
+                opcion(7, None, "Conciliación", Some("caja-bancos.conciliacion.index")),
             ],
             ordenar_menu: true,
         };
@@ -652,7 +656,12 @@ mod pruebas {
             }],
             series: vec![json!({"id":"ventas","titulo":"Ventas netas","valores":[21.25]})],
             alertas: vec![],
-            accesos: vec![],
+            accesos: vec![Acceso {
+                ruta: "ventas.documentos.index",
+                nombre: "Nueva factura",
+                icono: "bi-cart-plus",
+                accion: true,
+            }],
             productos: Some(vec![]),
         };
         let inicio = shell(
@@ -679,6 +688,7 @@ mod pruebas {
             assert!(html.contains("Copyright &copy; 2026"));
             assert!(html.contains(r#"href="/ventas/documentos""#));
             assert!(html.contains(r#"href="/configuracion/importaciones/productos""#));
+            assert!(html.contains(r#"href="/inventarios/kardex""#));
             assert!(html.contains("&lt;Alex&gt; {{titulo}}"));
             assert!(html.contains("aitrol-contexto-periodo"));
         }
@@ -693,6 +703,7 @@ mod pruebas {
             assert!(inicio.contains(marca), "{marca}");
         }
         assert!(clientes.contains("nav-item menu-open"));
+        assert!(inicio.contains(r#"href="/ventas/documentos/crear""#));
         assert!(inicio.contains(r#"href="/ambulatorio" target="_top""#));
         assert!(inicio.contains(r#"href="/hospital" target="_top""#));
         assert!(clientes.contains(r#"href="/hospital" target="_top""#));

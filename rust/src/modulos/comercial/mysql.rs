@@ -246,7 +246,7 @@ fn buscar(
         (cotejo.is_some() || (crate::modulos::panel::infraestructura::existe(db,"com_facturas_recepciones",None)? &&
             db.exec_first::<u64,_>("SELECT id_factura FROM com_facturas_recepciones
                 WHERE id_empresa = ? AND id_factura = ? LIMIT 1",(ambito.empresa,id))?.is_some()));
-    let factura_devolucion = if matches!(registro, Registro::DevolucionCompra) {
+    let factura_devolucion = if matches!(registro, Registro::DevolucionCompra | Registro::NotaCreditoCompra) {
         db.exec_first::<u64,_>("SELECT n.id_documento_origen FROM com_documentos n
             WHERE n.id_empresa = ? AND n.id_sucursal = ? AND n.id = ? AND n.id_documento_origen IS NOT NULL
               AND EXISTS(SELECT 1 FROM com_lineas l WHERE l.id_empresa = n.id_empresa AND l.id_documento = n.id AND l.id_linea_recepcion IS NOT NULL)",

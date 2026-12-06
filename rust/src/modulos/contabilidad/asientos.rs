@@ -592,7 +592,7 @@ fn entrada_partidas(datos: &Value) -> Result<Vec<Partida>, Error> {
         .collect()
 }
 
-fn php_json_texto(texto: Option<&str>) -> String {
+pub(in crate::modulos) fn php_json_texto(texto: Option<&str>) -> String {
     let Some(texto) = texto else {
         return "null".into();
     };
@@ -907,6 +907,180 @@ fn insertar(
             VALUES (?,?,?,?,?,?,?,?)", (empresa,id,linea.cuenta,linea.debe,linea.haber,linea.detalle.as_deref(),linea.patrimonio.as_deref(),linea.centro))?;
     }
     Ok(id)
+}
+
+const ORIGEN_INVENTARIO: &str = "inventario.movimiento";
+
+pub(in crate::modulos) fn publicar_traslado(
+    db: &mut Conexion,
+    empresa: u64,
+    actor: u64,
+    operacion: u64,
+    valor: u64,
+    (origen, destino): ((u64, String), (u64, String)),
+) -> Result<(), Error> {
+    let (fecha, _) = crate::modulos::panel::infraestructura::fecha(db)?;
+    let vigente = db.exec_first::<bool, _>(
+        "SELECT activa AND fecha_inicio IS NOT NULL AND fecha_inicio <= CAST(? AS DATE)
+        FROM co_integraciones WHERE id_empresa=? FOR UPDATE",
+        (&fecha, empresa),
+    )?;
+    if vigente != Some(true) {
+        return Err(Error::Campo(
+            "cuenta_origen",
+            "La contabilización automática debe estar vigente en la fecha del movimiento.",
+        ));
+    }
+    if valor == 0 {
+        return Err(Error::Campo(
+            "cantidad",
+            "El movimiento debe tener un valor de al menos USD 0,01.",
+        ));
+    }
+    for (cuenta, campo) in [(origen.0, "cuenta_origen"), (destino.0, "cuenta_destino")] {
+        if db
+            .exec_first::<u64, _>(
+                "SELECT id FROM co_cuentas WHERE id_empresa=? AND id=? AND activo AND auxiliar
+            AND clase='activo' AND NOT efectivo FOR UPDATE",
+                (empresa, cuenta),
+            )?
+            .is_none()
+        {
+            return Err(Error::Campo(
+                campo,
+                "Selecciona una cuenta auxiliar de activo, activa y sin manejo de efectivo.",
+            ));
+        }
+    }
+    let lineas = [
+        Partida {
+            cuenta: destino.0,
+            debe: valor,
+            haber: 0,
+            detalle: Some(destino.1),
+            patrimonio: None,
+            centro: None,
+        },
+        Partida {
+            cuenta: origen.0,
+            debe: 0,
+            haber: valor,
+            detalle: Some(origen.1),
+            patrimonio: None,
+            centro: None,
+        },
+    ];
+    let id = insertar(
+        db,
+        empresa,
+        actor,
+        &Cabecera {
+            fecha: &fecha,
+            concepto: &format!("Transferencia de inventario N.º {operacion}"),
+            referencia: Some(&format!("{ORIGEN_INVENTARIO}/{operacion}")),
+            flujo: None,
+        },
+        &lineas,
+        (None, None),
+        None,
+    )?;
+    vincular_inventario(db, empresa, id, operacion)
+}
+
+pub(in crate::modulos) fn revertir_traslado(
+    db: &mut Conexion,
+    empresa: u64,
+    actor: u64,
+    (original, retorno): (u64, u64),
+    (completa, valor): (bool, u64),
+    motivo: &str,
+) -> Result<(), Error> {
+    let Some(id) = db.exec_first::<u64, _>(
+        "SELECT id FROM co_asientos WHERE id_empresa=? AND origen=? AND id_origen=?",
+        (empresa, ORIGEN_INVENTARIO, original),
+    )?
+    else {
+        return Ok(());
+    };
+    let asiento = asiento(db, empresa, id)?;
+    if asiento.reversion.is_some() || asiento.reversa_de.is_some() {
+        return Err(Error::Conflicto(
+            "El asiento del traslado ya fue revertido.",
+        ));
+    }
+    let (fecha, _) = crate::modulos::panel::infraestructura::fecha(db)?;
+    if fecha < asiento.fecha {
+        return Err(Error::Campo(
+            "fecha",
+            "La fecha de reversión debe ser igual o posterior al asiento original.",
+        ));
+    }
+    if !completa && valor == 0 {
+        return Ok(());
+    }
+    let detalle_parcial = format!("Revierte asiento N.º {}", asiento.numero);
+    let mut lineas: Vec<_> = partidas(db, empresa, id)?
+        .into_iter()
+        .map(|(cuenta, debe, haber, detalle, patrimonio, centro, ..)| {
+            let (debe, haber, detalle) = if completa {
+                (haber, debe, detalle)
+            } else {
+                (
+                    if haber > 0 { valor } else { 0 },
+                    if debe > 0 { valor } else { 0 },
+                    Some(detalle_parcial.clone()),
+                )
+            };
+            Partida {
+                cuenta,
+                debe,
+                haber,
+                detalle,
+                patrimonio,
+                centro,
+            }
+        })
+        .collect();
+    if !completa {
+        validar_partidas(db, empresa, &mut lineas, asiento.flujo.as_deref())?;
+    }
+    let concepto: String = format!("Reversión de traslado {original} · {motivo}")
+        .chars()
+        .take(250)
+        .collect();
+    let referencia = if completa {
+        format!("Reversión del asiento {}", asiento.numero)
+    } else {
+        format!("{ORIGEN_INVENTARIO}/{retorno}")
+    };
+    let reversa = insertar(
+        db,
+        empresa,
+        actor,
+        &Cabecera {
+            fecha: &fecha,
+            concepto: &concepto,
+            referencia: Some(&referencia),
+            flujo: asiento.flujo.as_deref(),
+        },
+        &lineas,
+        (None, None),
+        completa.then_some(id),
+    )?;
+    vincular_inventario(db, empresa, reversa, retorno)
+}
+
+fn vincular_inventario(
+    db: &mut Conexion,
+    empresa: u64,
+    asiento: u64,
+    operacion: u64,
+) -> Result<(), Error> {
+    db.exec_drop(
+        "UPDATE co_asientos SET origen=?,id_origen=? WHERE id_empresa=? AND id=?",
+        (ORIGEN_INVENTARIO, operacion, empresa, asiento),
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

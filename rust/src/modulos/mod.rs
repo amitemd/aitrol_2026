@@ -5,6 +5,7 @@ pub(crate) mod configuracion;
 pub(crate) mod contabilidad;
 pub(crate) mod directorios;
 pub(crate) mod empresas;
+pub(crate) mod inventarios;
 pub(crate) mod panel;
 pub(crate) mod proveedores;
 pub(crate) mod selectores;

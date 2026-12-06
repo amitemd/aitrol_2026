@@ -28,7 +28,7 @@ fn enlace(ruta: &str, etiqueta: &str) -> String {
     format!(r#"<a class="amb-btn amb-small" href="{ruta}">{etiqueta}</a>"#)
 }
 
-fn cabecera_hospital(usuario: &str, ambulatorio: bool) -> String {
+pub(super) fn cabecera_hospital(usuario: &str, ambulatorio: bool) -> String {
     let ambulatorio = if ambulatorio {
         enlace("/ambulatorio", "Ambulatorio")
     } else {
@@ -812,27 +812,52 @@ pub fn hospital(
     documento("Área médica y hospitalización", html)
 }
 
-pub fn camas(usuario: &str, ambulatorio: bool, camas: Vec<Cama>, pagina: u32) -> Html<String> {
+pub fn camas(usuario: &str, ambulatorio: bool, camas: Vec<Cama>, pagina: u32,
+    admitir: bool, configurar: bool, actualizar: bool, ficha: bool) -> Html<String> {
     let mut html = cabecera_hospital(usuario, ambulatorio);
     html.push_str(r#"<main class="amb-main hosp-main"><section class="amb-panel"><header class="amb-panel-head">
         <h1>Recepción y gestión de camas</h1><a href="/hospital">Volver a Hospitalización</a></header>"#);
+    if admitir || configurar {
+        html.push_str(r#"<div class="hosp-recepcion-acciones">"#);
+        if admitir {
+            html.push_str(r#"<a class="amb-button" href="/hospital/estancias/nueva">Nuevo ingreso</a>"#);
+        }
+        if configurar {
+            html.push_str(r#"<a class="amb-button" href="/hospital/configuracion/camas">Configurar camas y habitaciones</a>"#);
+        }
+        html.push_str("</div>");
+    }
     if camas.is_empty() {
         html.push_str(r#"<div class="amb-empty"><strong>Sin camas en esta página</strong></div>"#);
     } else {
         html.push_str(
             r#"<div class="amb-table-wrap"><table class="amb-table"><thead><tr>
-            <th>Unidad</th><th>Habitación</th><th>Cama</th><th>Estado</th></tr></thead><tbody>"#,
+            <th>Unidad</th><th>Habitación</th><th>Cama</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>"#,
         );
         for cama in camas.iter().take(20) {
             write!(
                 html,
-                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>",
                 escapar(&cama.unidad),
                 escapar(&cama.habitacion),
                 escapar(&cama.codigo),
                 escapar(&cama.estado)
             )
             .unwrap();
+            if let Some(estancia)=cama.estancia {
+                if ficha {
+                    write!(html,r#"<a class="amb-button" href="/hospital/estancias/{estancia}">Ver estancia</a>"#).unwrap();
+                }
+            } else if actualizar {
+                write!(html,r#"<form method="post" action="/hospital/recepcion/camas/{}"><label>Estado
+                    <select name="estado" required>"#,cama.id).unwrap();
+                for (estado,texto) in [("disponible","Disponible"),("limpieza","En limpieza"),("bloqueada","Bloqueada")] {
+                    let seleccionado=if estado==cama.estado {" selected"} else {""};
+                    write!(html,r#"<option value="{estado}"{seleccionado}>{texto}</option>"#).unwrap();
+                }
+                html.push_str(r#"</select></label> <button class="amb-button" type="submit">Actualizar</button></form>"#);
+            }
+            html.push_str("</td></tr>");
         }
         html.push_str("</tbody></table></div>");
     }
@@ -847,6 +872,7 @@ pub fn censo(
     unidad: Unidad,
     estancias: Vec<Estancia>,
     pagina: u32,
+    ficha: bool,
 ) -> Html<String> {
     let mut html = cabecera_hospital(usuario, ambulatorio);
     let nombre = unidad.nombre();
@@ -862,10 +888,12 @@ pub fn censo(
             <th>Paciente</th><th>Ingreso</th><th>Cama</th></tr></thead><tbody>"#,
         );
         for estancia in estancias.iter().take(20) {
+            let paciente=escapar(&estancia.paciente);
+            let celda=if ficha { format!(r#"<a href="/hospital/estancias/{}">{paciente}</a>"#,estancia.id) }
+                else { paciente };
             write!(
                 html,
-                "<tr><td>{}</td><td>{}</td><td>{}</td></tr>",
-                escapar(&estancia.paciente),
+                "<tr><td>{celda}</td><td>{}</td><td>{}</td></tr>",
                 escapar(&estancia.ingreso),
                 escapar(estancia.cama.as_deref().unwrap_or("Sin asignar"))
             )

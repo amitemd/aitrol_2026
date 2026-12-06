@@ -733,7 +733,7 @@ fn persistir_en(
     }
 }
 
-fn transaccion_empresa<T>(
+pub(super) fn transaccion_empresa<T>(
     db: &mut Conexion,
     empresa: u64,
     trabajo: impl FnOnce(&mut Conexion) -> Result<T, Error>,

@@ -37,6 +37,7 @@ pub(crate) struct Estado {
     cartera: [bool; 2],
     pub(crate) fiscal: crate::modulos::comercial::venta::Fiscal,
     pub(crate) inicio_retencion: u32,
+    pub(crate) inicio_guia_remision: u32,
     pub(crate) archivos_privados: std::path::PathBuf,
     pub(crate) cifrado_clinico: Option<Arc<crate::modulos::clinica::cifrado::CifradoClinico>>,
     host: String,
@@ -359,6 +360,7 @@ async fn rutas_con_base(
             inicio: valor_fiscal("SRI_SECUENCIAL_INICIAL", "1").parse().unwrap_or_default(),
         },
         inicio_retencion: valor_fiscal("SRI_SECUENCIAL_RETENCION", "1").parse().unwrap_or_default(),
+        inicio_guia_remision: valor_fiscal("SRI_SECUENCIAL_GUIA_REMISION", "1").parse().unwrap_or_default(),
         archivos_privados: proyecto.join("storage/app/private"),
         cifrado_clinico,
         cartera: ["VICKY_CARTERA_COBRAR", "VICKY_CARTERA_PAGAR"].map(|clave| {
@@ -402,6 +404,7 @@ async fn rutas_con_base(
         .route("/proveedores/{id}", get(crate::modulos::proveedores::ficha))
         .merge(crate::modulos::comercial::http::rutas())
         .merge(crate::modulos::contabilidad::rutas())
+        .merge(crate::modulos::inventarios::rutas())
         .merge(crate::modulos::clinica::http::rutas(origen_clinica))
         .merge(configuracion::http::rutas())
         .merge(configuracion::importaciones::rutas())
@@ -1091,6 +1094,7 @@ mod pruebas {
             base: Base::Maria(mysql::Opts::default()),
             cartera: [false; 2],
             fiscal: crate::modulos::comercial::venta::Fiscal { ambiente: 1, inicio: 1 },
+            inicio_guia_remision: 1,
             inicio_retencion: 1,
             archivos_privados: Default::default(),
             cifrado_clinico: None,
@@ -1216,6 +1220,9 @@ mod pruebas {
             .merge(crate::modulos::clinica::http::rutas(None))
             .merge(crate::modulos::configuracion::http::rutas())
             .merge(crate::modulos::contabilidad::rutas())
+            .merge(crate::modulos::inventarios::rutas())
+            .merge(crate::modulos::comercial::http::rutas())
+            .route("/configuraciones/contexto-operativo", post(panel::http::contexto))
             .with_state(estado);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let direccion = listener.local_addr().unwrap();
@@ -1226,15 +1233,16 @@ mod pruebas {
                 let mut tcp = std::net::TcpStream::connect(direccion).unwrap();
                 tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
                 let tipo = if cuerpo.starts_with('{') { "application/json" } else { "application/x-www-form-urlencoded" };
-                let acepta = if cuerpo.starts_with('{') && (ruta.starts_with("/configuraciones/usuarios") || ruta.starts_with("/contabilidad/asientos")) { "application/json" } else { "*/*" };
+                let acepta = if cuerpo.starts_with('{') && (ruta.starts_with("/configuraciones/usuarios") || ruta.starts_with("/contabilidad/asientos") || ruta.starts_with("/inventarios/") || ruta.starts_with("/compras/ordenes-compra/") || ruta.starts_with("/hospital/")) { "application/json" } else { "*/*" };
                 let credencial = if ruta.starts_with("/api/v1/contabilidad/") {
                     format!("Authorization: Bearer {cookie}")
                 } else {
                     format!("Cookie: {cookie}")
                 };
                 write!(tcp, "{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\n{credencial}\r\nAccept: {acepta}\r\nContent-Type: {tipo}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}", cuerpo.len()).unwrap();
-                let mut respuesta = String::new();
-                tcp.read_to_string(&mut respuesta).unwrap();
+                let mut respuesta = Vec::new();
+                tcp.read_to_end(&mut respuesta).unwrap();
+                let respuesta = String::from_utf8_lossy(&respuesta).into_owned();
                 assert!(respuesta.starts_with(&format!("HTTP/1.1 {estado} ")), "{metodo} {ruta}, esperado {estado}: {respuesta:.380}");
                 respuesta
             };
@@ -1601,6 +1609,56 @@ mod pruebas {
             peticion("POST", "/ambulatorio/turnos", &sesion_propia, &seguimiento, 303);
             let ficha_persona = peticion("POST", "/ambulatorio/pacientes/identificar", &sesion_propia, &documento.to_string(), 200);
             assert!(ficha_persona.contains("PacienteEditado") && ficha_persona.contains("0900000001") && ficha_persona.contains("Domicilio ficticio"));
+            crate::modulos::inventarios::pruebas::transferencias_web(
+                &mut db, &peticion, propia, &sesion_propia, &sesion_ajena,
+            );
+            crate::modulos::comercial::recepcion::pruebas::recepciones_web(
+                &mut db, &peticion, propia, &sesion_propia,
+            );
+            let cama = db.exec_first::<u64,_>("SELECT id FROM hosp_camas WHERE id_empresa=? AND codigo='CAMA-PROPIA'",(propia,)).unwrap().unwrap();
+            let ajena_cama = db.exec_first::<u64,_>("SELECT id FROM hosp_camas WHERE id_empresa=? AND codigo='CAMA-AJENA'",(ajena,)).unwrap().unwrap();
+            assert!(peticion("GET","/hospital/configuracion/camas",&sesion_propia,"",200).contains("Nueva sala o habitación"));
+            let sala = "unidad_habitacion=hospitalizacion&tipo_habitacion=sala&nombre_habitacion=Sala+de+prueba";
+            peticion("POST","/hospital/configuracion/habitaciones",&sesion_propia,sala,303);
+            peticion("POST","/hospital/configuracion/habitaciones",&sesion_propia,sala,422);
+            let habitacion = db.exec_first::<u64,_>("SELECT id FROM hosp_habitaciones WHERE id_empresa=? AND nombre='Sala de prueba'",(propia,)).unwrap().unwrap();
+            let nueva_cama = format!("id_habitacion={habitacion}&codigo=DESTINO");
+            peticion("POST","/hospital/recepcion/camas",&sesion_ajena,&nueva_cama,422);
+            peticion("POST","/hospital/recepcion/camas",&sesion_propia,&nueva_cama,303);
+            peticion("POST","/hospital/recepcion/camas",&sesion_propia,&nueva_cama,422);
+            let destino = db.exec_first::<u64,_>("SELECT id FROM hosp_camas WHERE id_empresa=? AND habitacion='Sala de prueba' AND codigo='DESTINO'",(propia,)).unwrap().unwrap();
+            assert!(peticion("GET","/hospital/estancias/nueva",&sesion_propia,"",200).contains("CAMA-PROPIA"));
+            let documento_hospital = format!("INGRESO-{sufijo}");
+            let identificar = json!({"tipo_documento":3,"hosp_documento":documento_hospital}).to_string();
+            assert!(peticion("POST","/hospital/recepcion/identificar",&sesion_propia,&identificar,200).contains(r#""persona":null"#));
+            let ingreso = format!("tipo_documento=3&hosp_documento={documento_hospital}&hosp_nombre=PacienteIngreso&unidad=uci&procedencia=emergencia&hosp_nacimiento=2000-01-01&hosp_motivo=MotivoHospitalario&hosp_sexo=F&hosp_sangre=A%2B&hosp_sangre_fuente=InformeClinico");
+            peticion("POST","/hospital/estancias",&sesion_propia,&format!("{ingreso}&id_cama={ajena_cama}"),404);
+            peticion("POST","/hospital/estancias",&sesion_propia,&format!("{ingreso}&id_cama={cama}"),303);
+            assert!(peticion("POST","/hospital/recepcion/identificar",&sesion_propia,&identificar,200).contains("PacienteIngreso"));
+            let (estancia, motivo, sangre, perfil_hospital) = db.exec_first::<(u64,String,String,String),_>(
+                "SELECT e.id,e.motivo,e.grupo_sanguineo,p.contenido FROM hosp_estancias e JOIN persona_perfiles_clinicos p
+                ON p.id_empresa=e.id_empresa AND p.id_persona=e.id_persona WHERE e.id_empresa=? AND e.id_cama=?",(propia,cama)).unwrap().unwrap();
+            let ficha = format!("/hospital/estancias/{estancia}");
+            let vista = peticion("GET",&ficha,&sesion_propia,"",200);
+            assert!(vista.contains("MotivoHospitalario") && vista.contains("Femenino") && vista.contains("InformeClinico"));
+            assert!(!motivo.contains("MotivoHospitalario"));
+            assert_eq!(php(r#"require 'vendor/autoload.php';
+                $c = new Illuminate\Encryption\Encrypter(str_repeat('A', 32), 'AES-256-CBC');
+                echo $c->decryptString($argv[1]).'|'.implode(',', $c->decrypt($argv[2])).'|'.$c->decrypt($argv[3])['sexo'];"#,
+                &[&motivo,&sangre,&perfil_hospital]), "MotivoHospitalario|A+,InformeClinico|femenino");
+            peticion("GET",&ficha,&sesion_ajena,"",404);
+            peticion("GET",&ficha,"","",303);
+            peticion("POST","/hospital/estancias",&sesion_propia,&format!("{ingreso}&unidad=hospitalizacion&id_cama={destino}").replace("unidad=uci&",""),422);
+            peticion("POST",&format!("/hospital/recepcion/camas/{cama}"),&sesion_propia,"estado=bloqueada",422);
+            peticion("POST",&format!("{ficha}/traslado"),&sesion_propia,&format!("id_cama={destino}"),303);
+            peticion("POST",&format!("{ficha}/egreso"),&sesion_propia,"egreso=alta&hosp_resumen=ResumenHospitalario",303);
+            assert!(peticion("GET",&ficha,&sesion_propia,"",200).contains("ResumenHospitalario"));
+            peticion("POST",&format!("{ficha}/egreso"),&sesion_propia,"egreso=alta&hosp_resumen=ResumenDuplicado",409);
+            let estados = db.exec::<String,_>("SELECT estado FROM hosp_camas WHERE id_empresa = ? AND id IN (?,?) ORDER BY id", (propia,cama,destino)).unwrap();
+            assert_eq!(estados, ["limpieza","limpieza"]);
+            let movimientos = db.exec::<(String,Option<u64>,Option<u64>),_>("SELECT tipo,cama_anterior,cama_destino FROM hosp_movimientos WHERE id_estancia=? ORDER BY id",(estancia,)).unwrap();
+            assert_eq!(movimientos,[("ingreso".into(),None,Some(cama)),("traslado".into(),Some(cama),Some(destino)),("egreso".into(),Some(destino),None)]);
+            peticion("POST",&format!("/hospital/recepcion/camas/{cama}"),&sesion_propia,"estado=disponible",303);
             db.exec_drop("UPDATE erp_empresas SET configuracion_inicial_pendiente=TRUE WHERE id=?", (propia,)).unwrap();
             peticion("GET", "/ambulatorio", &sesion_propia, "", 403);
         }).await.unwrap();

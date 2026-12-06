@@ -413,6 +413,7 @@ pub(super) fn identidad(
     let (modulo, seccion, emisor) = match tipo {
         TipoDocumento::Factura => ("ventas", "documentos", "AND emisor = 0"),
         TipoDocumento::Retencion => ("compras", "retenciones", ""),
+        TipoDocumento::GuiaRemision => return Err(campo("emisor", "Usa la numeración de guías de Inventarios.")),
     };
     let previo: Option<String> = db.exec_first(format!("SELECT numero FROM com_documentos WHERE id_empresa = ? AND modulo = ?
         AND tipo = ? {emisor} AND numero BETWEEN ? AND ? AND {formato} ORDER BY numero DESC LIMIT 1"),

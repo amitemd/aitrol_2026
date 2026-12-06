@@ -58,6 +58,7 @@ pub fn rutas(origen_laravel: Option<String>) -> Router<Estado> {
             },
         ),
     )
+    .merge(super::hospital::rutas())
     .merge(match origen_laravel {
         Some(origen) => rutas_ambulatorio_laravel(origen),
         None => rutas_ambulatorio_nativo(),
@@ -939,11 +940,16 @@ async fn cargar(
             }
             Pantalla::Camas => {
                 let camas = repo.camas(empresa.id, pagina).map_err(fallo)?;
-                vista::camas(&cuenta.nombre, ambulatorio, camas, pagina)
+                vista::camas(&cuenta.nombre, ambulatorio, camas, pagina,
+                    cuenta.permiso("hospitalizacion.recepcion", "escribir"),
+                    cuenta.permiso("hospitalizacion.camas", "escribir"),
+                    cuenta.permiso("hospitalizacion.camas", "actualizar"),
+                    cuenta.permiso("hospitalizacion.ficha", "leer"))
             }
             Pantalla::Censo(unidad) => {
                 let estancias = repo.censo(empresa.id, unidad, pagina).map_err(fallo)?;
-                vista::censo(&cuenta.nombre, ambulatorio, unidad, estancias, pagina)
+                vista::censo(&cuenta.nombre, ambulatorio, unidad, estancias, pagina,
+                    cuenta.permiso("hospitalizacion.ficha", "leer"))
             }
         };
         Ok(html)

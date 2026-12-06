@@ -449,3 +449,24 @@
     .hosp-home-service-grid { grid-template-columns: 1fr; }
     .hosp-home-service { min-height: 88px; }
 }
+
+.hosp-form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    align-items: start;
+    gap: .85rem;
+}
+
+.hosp-configuracion {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr));
+    padding: 1rem;
+}
+
+.hosp-buscar { align-self: end; }
+.hosp-aviso { grid-column: 1 / -1; margin: 0; color: var(--amb-ink); }
+.hosp-aviso:empty { display: none; }
+.hosp-recepcion-acciones { display: flex; flex-wrap: wrap; gap: .65rem; padding: .85rem 1rem; }
+.hosp-ficha-estancia { padding: 1rem; }
+.hosp-ficha-estancia dl { display: grid; grid-template-columns: minmax(8rem, auto) 1fr; gap: .35rem .85rem; margin-block: 1rem; }
+.hosp-ficha-estancia dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.hosp-ficha-estancia .amb-form { margin-block-end: 1rem; border: 1px solid #d5e3ec; border-radius: .65rem; }

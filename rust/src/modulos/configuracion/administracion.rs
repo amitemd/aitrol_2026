@@ -83,6 +83,7 @@ pub(in crate::modulos) enum Acceso {
     Global,
     Lectura(&'static str),
     Operativo(&'static str, &'static str),
+    OperativoAlguno(&'static str, &'static [&'static str]),
     Catalogo,
 }
 
@@ -92,9 +93,15 @@ pub(in crate::modulos) struct Sesion {
     pub json: bool,
     idioma: &'static str,
     contexto: Option<(u64, u64, u16)>,
+    sucursal_operativa: Option<u64>,
 }
 
 impl Sesion {
+    pub(in crate::modulos) fn sucursal(&self) -> Result<u64, Error> {
+        self.sucursal_operativa
+            .ok_or(Error::Conflicto("Selecciona una sucursal para continuar."))
+    }
+
     pub(in crate::modulos) fn periodo(&self, db: &mut Conexion) -> Result<u16, Error> {
         let (_, anio) = infraestructura::fecha(db)?;
         Ok(self
@@ -171,7 +178,7 @@ pub(in crate::modulos) async fn ejecutar(
                 Ok(crate::nativo::redireccion_web("/"))
             };
         };
-        if let Acceso::Lectura(opcion) | Acceso::Operativo(opcion, _) = acceso {
+        if let Acceso::Lectura(opcion) | Acceso::Operativo(opcion, _) | Acceso::OperativoAlguno(opcion, _) = acceso {
             if empresa.configuracion_inicial_pendiente
                 && !aitrol::accesos::permite_configuracion_inicial(opcion)
             {
@@ -182,13 +189,18 @@ pub(in crate::modulos) async fn ejecutar(
                 };
             }
         }
-        if matches!(acceso, Acceso::Operativo(..)) {
+        let mut sucursal_operativa = None;
+        if matches!(acceso, Acceso::Operativo(..) | Acceso::OperativoAlguno(..)) {
             let sucursales = cuenta.sucursales(&mut db)?;
             let seleccion = contexto.filter(|(empresa_actual, sucursal, _)| {
                 *empresa_actual == empresa.id
                     && sucursales.iter().any(|opcion| opcion.id == *sucursal)
             });
-            if sucursales.len() != 1 && seleccion.is_none() {
+            sucursal_operativa = seleccion.map(|(_, id, _)| id).or_else(|| match sucursales.as_slice() {
+                [unica] => Some(unica.id),
+                _ => None,
+            });
+            if sucursal_operativa.is_none() {
                 return if json {
                     Err(Error::Conflicto("Selecciona una sucursal para continuar."))
                 } else {
@@ -203,6 +215,7 @@ pub(in crate::modulos) async fn ejecutar(
             Acceso::Global => cuenta.es_global(),
             Acceso::Lectura(opcion) => cuenta.permiso(opcion, "leer"),
             Acceso::Operativo(opcion, accion) => cuenta.permiso(opcion, accion),
+            Acceso::OperativoAlguno(opcion, acciones) => acciones.iter().any(|accion| cuenta.permiso(opcion, accion)),
             Acceso::Catalogo => true,
         };
         if !autorizado {
@@ -216,6 +229,7 @@ pub(in crate::modulos) async fn ejecutar(
                 json,
                 idioma,
                 contexto,
+                sucursal_operativa,
             },
         )
     })

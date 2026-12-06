@@ -1,4 +1,4 @@
-pub(super) struct Nodo<'a> {
+pub(in crate::modulos) struct Nodo<'a> {
     nombre: &'a str,
     pub texto: String,
     pub hijos: Vec<Nodo<'a>>,
@@ -18,7 +18,7 @@ impl<'a> Nodo<'a> {
     }
 }
 
-pub(super) fn leer(xml: &str) -> Result<Nodo<'_>, &'static str> {
+pub(in crate::modulos) fn leer(xml: &str) -> Result<Nodo<'_>, &'static str> {
     if xml.len() > 1_048_576 || !xml.chars().all(caracter_xml) {
         return Err("El XML supera 1 MB o contiene caracteres inválidos.");
     }

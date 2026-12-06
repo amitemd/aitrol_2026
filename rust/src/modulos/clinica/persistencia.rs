@@ -915,8 +915,8 @@ impl Repositorio for DatosClinicos<'_> {
     }
 
     fn camas(&mut self, empresa: u64, pagina: u32) -> mysql::Result<Vec<Cama>> {
-        let filas: Vec<(String, String, String, String)> = self.0.exec(
-            "SELECT c.unidad, c.habitacion, c.codigo,
+        let filas: Vec<(u64, Option<u64>, String, String, String, String)> = self.0.exec(
+            "SELECT c.id, e.id, c.unidad, c.habitacion, c.codigo,
                     CASE WHEN e.id IS NOT NULL THEN 'ocupada' ELSE c.estado END
              FROM hosp_camas c
              LEFT JOIN hosp_estancias e ON e.id_cama = c.id AND e.id_empresa = c.id_empresa AND e.egreso_at IS NULL
@@ -925,7 +925,9 @@ impl Repositorio for DatosClinicos<'_> {
         )?;
         Ok(filas
             .into_iter()
-            .map(|(unidad, habitacion, codigo, estado)| Cama {
+            .map(|(id, estancia, unidad, habitacion, codigo, estado)| Cama {
+                id,
+                estancia,
                 unidad,
                 habitacion,
                 codigo,
@@ -939,9 +941,9 @@ impl Repositorio for DatosClinicos<'_> {
             "DATE_FORMAT(e.ingreso_at, '%d/%m/%Y %H:%i')",
             "TO_CHAR(e.ingreso_at, 'DD/MM/YYYY HH24:MI')",
         );
-        let filas: Vec<(String, String, Option<String>)> = self.0.exec(
+        let filas: Vec<(u64, String, String, Option<String>)> = self.0.exec(
             format!(
-                "SELECT TRIM(CONCAT_WS(' ', p.nombre, p.apellido)), {fecha}, c.codigo
+                "SELECT e.id, TRIM(CONCAT_WS(' ', p.nombre, p.apellido)), {fecha}, c.codigo
              FROM hosp_estancias e
              JOIN personas p ON p.id = e.id_persona
              LEFT JOIN hosp_camas c ON c.id = e.id_cama AND c.id_empresa = e.id_empresa
@@ -952,7 +954,8 @@ impl Repositorio for DatosClinicos<'_> {
         )?;
         Ok(filas
             .into_iter()
-            .map(|(paciente, ingreso, cama)| Estancia {
+            .map(|(id, paciente, ingreso, cama)| Estancia {
+                id,
                 paciente,
                 ingreso,
                 cama,

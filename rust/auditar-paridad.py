@@ -126,6 +126,9 @@ def matriz(rutas, nativas):
         "configuracion.catalogos-ambulatorio.index", "configuracion.catalogos-ambulatorio.store",
         "ambulatorio.recursos.index", "ambulatorio.recursos.guardar", "ambulatorio.recursos.actualizar",
         "hospitalizacion.index", "hospitalizacion.recepcion", "hospitalizacion.servicio",
+        "hospitalizacion.identificar", "hospitalizacion.camas.configurar", "hospitalizacion.habitaciones.store",
+        "hospitalizacion.camas.store", "hospitalizacion.camas.update", "hospitalizacion.estancias.store",
+        "hospitalizacion.ficha", "hospitalizacion.estancias.traslado", "hospitalizacion.estancias.egreso",
     }
     administracion_probada = {
         "configuracion.menu.index", "configuracion.menu.store", "configuracion.menu.update",
@@ -135,6 +138,10 @@ def matriz(rutas, nativas):
         "configuracion.usuarios.edit", "configuracion.usuarios.update", "configuracion.usuarios.foto",
         "configuracion.usuarios.permisos", "configuracion.usuarios.permisos.update", "auditoria.logs.index",
         "configuracion.ubicaciones.index", "configuracion.ubicaciones.store", "configuracion.ubicaciones.opciones",
+    }
+    comercio_probado = {
+        "ventas.cotizaciones", "ventas.notas-credito", "ventas.notas-debito",
+        "compras.ordenes-compra", "compras.notas-credito", "compras.notas-debito",
     }
     for entrada in rutas:
         modulo, controlador, vista, servicios = detalle_laravel(entrada, fuentes)
@@ -151,7 +158,13 @@ def matriz(rutas, nativas):
         nombre = entrada.get("name")
         contabilidad = any(fuente.startswith(("rust/src/modulos/contabilidad.rs:", "rust/src/modulos/contabilidad/"))
                            for _, fuente, _ in coincidencias)
-        probada = (clinica and nombre in clinicas_probadas) or (coincidencias and nombre in administracion_probada) or contabilidad
+        inventarios = any(fuente.startswith(("rust/src/modulos/inventarios.rs:", "rust/src/modulos/inventarios/consultas.rs:"))
+                          for _, fuente, _ in coincidencias)
+        comercio = bool(coincidencias and nombre and nombre.rsplit(".", 1)[0] in comercio_probado
+                        and nombre.rsplit(".", 1)[1] in {"index", "show"})
+        recepcion = any("/comercial/recepcion.rs:" in fuente and funcion in {"guardar", "anular"}
+                        for _, fuente, funcion in coincidencias)
+        probada = (clinica and nombre in clinicas_probadas) or (coincidencias and nombre in administracion_probada) or contabilidad or inventarios or comercio or recepcion
         prueba = "HTTP Rust con PostgreSQL descartable" if probada else "Sin prueba por ruta"
         conteo[estado] += 1
         identidad = json.dumps([entrada.get("domain"), entrada["method"], entrada["uri"], entrada.get("name")])
@@ -160,6 +173,8 @@ def matriz(rutas, nativas):
             controlador, vista, servicios, destino, handler, "Por revisar" if coincidencias else "—",
             estado, "Pendiente", prueba,
             "Cotejar campos clínicos, pantallas y efectos con Laravel" if clinica else
+            "Completar los tipos de movimiento, la guía electrónica y el cotejo visual donde corresponda" if inventarios else
+            "Cotejar la consulta y completar las acciones de escritura del módulo donde corresponda" if comercio else
             "Revisar comportamiento y efectos" if coincidencias else "Buscar alias o migrar"))
     encabezados = ("ID", "Módulo", "Ruta Laravel", "Método", "Controlador", "Vista", "Servicios del controlador",
         "Ruta Rust", "Handler", "Persistencia", "Estado funcional", "Estado visual", "Pruebas", "Pendientes")
@@ -175,9 +190,11 @@ def matriz(rutas, nativas):
         "El guardado web y la anulación local de facturas de venta tienen pruebas PostgreSQL de persistencia, asientos y reversión de inventario. El cotejo visual y la equivalencia de las rutas con token siguen pendientes.",
         "La importación web de compras por XML y la retención sobre una compra importada tienen pruebas HTTP y PostgreSQL. Las pruebas verifican los importes, el archivo guardado, el aislamiento por empresa y la reversión ante fallos contables.",
         "El cotejo XML con recepciones parciales deja aplicaciones y un asiento de cuentas por pagar sin duplicar el inventario. El flujo usa recepciones ya contabilizadas.",
+        "Rust registra y anula recepciones de compra desde el detalle de la orden. Actualiza el kárdex y contabiliza la cuenta transitoria en la misma transacción.",
         "Las devoluciones y anulaciones de compras cotejadas conservan el vínculo con las recepciones y el asiento de origen. La anulación de la factura libera el saldo para un nuevo cotejo.",
         "El historial de importaciones de productos y personas distingue la cola, la lectura del archivo, la revisión y el avance por filas. Las vistas web comparten el aviso de actualización interrumpida.",
         "Los accesos nativos de Ambulatorio y Hospitalización admiten PostgreSQL. El inventario de rutas distingue los flujos clínicos disponibles de los que aún dependen de Laravel.",
+        "Hospitalización registra ingresos, traslados, egresos, salas y camas. Los ingresos actualizan el perfil clínico cifrado compartido con Laravel.",
         "Nuevo turno carga profesionales, consultorios, quirófanos, especialidades y seguros de la empresa. El flujo incluye búsqueda en Personas, edición explícita de la filiación, cortesía, altas de catálogo y reintentos de la reserva.",
         "El panel izquierdo concentra los formularios clínicos que habilitan el estado y los permisos del turno. Consultas y evoluciones guarda el diagnóstico, su tipo, el CIE-10 y el plan. En atenciones cerradas los datos nuevos se registran en una evolución.",
         "Rust valida el triaje y las órdenes pendientes, guarda adjuntos cifrados compatibles con Laravel y actualiza los perfiles y las observaciones de antecedentes. La pauta estructurada de recetas y los catálogos de sugerencias quedan pendientes.",
@@ -190,6 +207,8 @@ def matriz(rutas, nativas):
         "La API v1 expone las consultas y las descargas CSV de los nueve reportes contables. Rust comprueba el token de Sanctum, la empresa del titular, el alcance contabilidad:leer y los permisos del reporte.",
         "Las rutas restantes de la API contable consultan y registran cuentas, centros de costos, períodos y asientos. También permiten editar catálogos, cerrar períodos, revertir asientos y configurar las reglas de contabilización. Los cambios exigen el alcance contabilidad:escribir y el permiso de la operación.",
         "Los comandos de terminal de credenciales, borradores recurrentes e importación local del vademécum FDA se registran en MIGRATION_STATUS.md. El inventario HTTP conserva sus totales.",
+        "Transferencias de inventario registra el kárdex, el asiento opcional, la recepción y las reversiones. Genera el XML de la guía, asigna el secuencial y la clave de acceso y descarga XML guardados. El PDF muestra la vista previa o el RIDE de una autorización guardada. Quedan pendientes la firma y el trámite ante el SRI.",
+        "El estado de la guía muestra el XML preparado y la bitácora de generación y anulación interna. El menú abre existencias, ajustes, Kárdex, reportes de inventario, cotizaciones, órdenes de compra y notas de débito y crédito. Los reportes de inventario exportan CSV.",
         "",
     ]
     for fila in [encabezados, ("---",) * len(encabezados), *filas]:

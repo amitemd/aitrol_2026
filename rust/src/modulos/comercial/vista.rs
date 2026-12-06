@@ -282,22 +282,23 @@ pub fn detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_actualiz
         registro,
         Registro::RetencionCompra | Registro::RetencionVenta
     );
-    let tercero = match registro {
-        Registro::Compra | Registro::RetencionCompra | Registro::DevolucionCompra => "Proveedor",
-        _ => "Cliente",
-    };
+    let tercero = if registro.origen().0 == "compras" { "Proveedor" } else { "Cliente" };
     let (columna_base, columna_tasa) = if retencion {
         ("Base", "Retención (%)")
     } else {
         ("Cantidad", "Precio unitario")
     };
     let numero = escapar(&d.numero);
+    let recepciones = if matches!(registro, Registro::OrdenCompra) {
+        format!(r#"<a class="btn btn-sm btn-outline-primary" href="{ruta}/{}/recepciones/gestionar">Recepciones</a>"#, d.id)
+    } else { String::new() };
     let anular = if puede_actualizar && !d.anulado {
         match registro {
             Registro::Venta => format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular factura</a>"#, d.id),
             Registro::RetencionCompra => format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular retención</a>"#, d.id),
             Registro::Compra if detalle.compra_cotejada => format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular compra</a>"#, d.id),
-            Registro::DevolucionCompra => format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular devolución</a>"#, d.id),
+            Registro::DevolucionCompra | Registro::NotaCreditoCompra if detalle.factura_devolucion.is_some() =>
+                format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular devolución</a>"#, d.id),
             _ => String::new(),
         }
     } else { String::new() };
@@ -311,7 +312,7 @@ pub fn detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_actualiz
     } else { String::new() };
     let mut html = format!(
         r#"<div class="app-content py-3"><div class="container-fluid">
-        <section class="card" data-ajax-form><div class="card-header d-flex justify-content-between align-items-center gap-2"><h1 class="fs-5 mb-0">Documento {numero}</h1><div class="d-flex flex-wrap gap-2">{devoluciones}{xml}{anular}</div></div>
+        <section class="card" data-ajax-form><div class="card-header d-flex justify-content-between align-items-center gap-2"><h1 class="fs-5 mb-0">Documento {numero}</h1><div class="d-flex flex-wrap gap-2">{recepciones}{devoluciones}{xml}{anular}</div></div>
         <div class="card-body"><dl class="row">"#
     );
     let estado = if d.anulado { "Anulado" } else { "Vigente" };

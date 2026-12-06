@@ -124,24 +124,42 @@ pub(super) fn guardar(
     cambios: &[(&str, Value)],
 ) -> Result<(), Error> {
     let persona = persona(db, empresa, turno)?;
+    let datos: Vec<_> = CAMPOS
+        .iter()
+        .map(|&(campo, clave)| {
+            let valor = cambios
+                .iter()
+                .find(|(nombre, _)| *nombre == clave)
+                .map_or(Value::Null, |(_, valor)| valor.clone());
+            (campo, valor)
+        })
+        .collect();
+    guardar_persona(db, cifrado, empresa, persona, actor, Some(revision), &datos)
+}
+
+pub(super) fn guardar_persona(
+    db: &mut Conexion,
+    cifrado: &CifradoClinico,
+    empresa: u64,
+    persona: u64,
+    actor: u64,
+    revision: Option<u64>,
+    cambios: &[(&str, Value)],
+) -> Result<(), Error> {
     db.exec_first::<u64, _>(
         "SELECT id FROM personas WHERE id = ? FOR UPDATE",
         (persona,),
     )?
     .ok_or(Error::NoEncontrado)?;
     let mut perfil = leer(db, cifrado, empresa, persona)?;
-    if perfil.revision != revision {
+    if revision.is_some_and(|revision| perfil.revision != revision) {
         return Err(Error::Campo(
             "amb_revision_datos_clinicos",
             "Los datos clínicos cambiaron. Recarga la ficha antes de guardar.",
         ));
     }
-    for &(campo, clave) in CAMPOS {
-        let valor = cambios
-            .iter()
-            .find(|(nombre, _)| *nombre == clave)
-            .map_or(Value::Null, |(_, valor)| valor.clone());
-        perfil.datos.insert(campo.into(), valor);
+    for (campo, valor) in cambios {
+        perfil.datos.insert((*campo).into(), valor.clone());
     }
     let contenido = cifrado
         .sellar(
@@ -166,7 +184,7 @@ pub(super) fn guardar(
             persona,
             actor,
             contenido,
-            revision.checked_add(1).ok_or(Error::Base)?,
+            perfil.revision.checked_add(1).ok_or(Error::Base)?,
         ),
     )?;
     Ok(())

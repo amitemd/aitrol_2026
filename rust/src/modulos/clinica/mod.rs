@@ -5,6 +5,7 @@ mod consulta;
 pub(crate) mod dominio;
 mod ficha;
 pub(crate) mod http;
+mod hospital;
 mod perfil;
 mod persistencia;
 mod registro;

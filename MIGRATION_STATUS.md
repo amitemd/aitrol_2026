@@ -9,12 +9,12 @@ La copia de trabajo contiene Laravel 13 en la raíz, Rust en `rust/` y los recur
 | Módulos con paquete Laravel | 12, además de los flujos transversales de autenticación, administración, auditoría e integraciones. |
 | Acciones HTTP registradas por Laravel | 1.010 entradas de `route:list`. El inventario de funciones no HTTP continúa. |
 | Recursos localizados | 281 entradas API, 44 controladores en las carpetas HTTP revisadas, 220 plantillas Blade, incluidas las parciales, 100 archivos de migración, 2 jobs en `app/Jobs` y 52 archivos de pruebas Laravel en disco. |
-| Registros nativos de Rust | 381 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
-| Candidatos automáticos a equivalencia | 209 de 1.010 entradas de Laravel, un 20,69 % de cobertura estructural. |
-| Estado de los candidatos | 209 coincidencias parciales. La matriz registra las rutas con pruebas HTTP y el cotejo funcional pendiente. |
-| Entradas sin coincidencia automática | 801. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
-| Menú lateral | 34 de los 88 destinos configurables tienen un enlace nativo. El mapa incluye además 5 destinos fijos. |
-| Evidencia reciente | Comandos nativos de terminal para credenciales, facturas programadas e importación local del vademécum FDA. |
+| Registros nativos de Rust | 452 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
+| Candidatos automáticos a equivalencia | 248 de 1.010 entradas de Laravel, un 24,55 % de cobertura estructural. |
+| Estado de los candidatos | 248 coincidencias parciales. La matriz registra las rutas con pruebas HTTP y el cotejo funcional pendiente. |
+| Entradas sin coincidencia automática | 762. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
+| Menú lateral | 46 de los 89 destinos configurables tienen un enlace nativo. El mapa incluye además 5 destinos fijos. |
+| Evidencia reciente | Registro y anulación de recepciones de compra. Ingreso, traslado, egreso, ficha y configuración de camas y habitaciones en Hospitalización. |
 | Verificación diferencial completa | 0 de 1.010 entradas. El porcentaje de implementación funcional queda pendiente de evaluar por flujo. |
 | Comparaciones visuales completas | 0. El comparador queda preparado para ejecutarse con las dos instancias y datos equivalentes. |
 
@@ -34,6 +34,26 @@ La evolución mensual del Panel general abre en Área desde el primer acceso en 
 | Almacenamiento y servicios | Discos privados y públicos, S3 configurable, correo, SRI y Vicky identificados por configuración o referencias de código. Falta probar las integraciones con perfiles aislados. |
 
 El historial web de productos y personas distingue la espera en cola, la lectura del archivo, la revisión y el avance real por filas. Laravel y Rust comparten la actualización del historial y el aviso cuando una consulta de estado falla. Laravel muestra además el diagnóstico de la reserva de la cola por referencia en la columna **Siguiente paso**.
+
+## Transferencias de inventario
+
+- El menú abre **Transferencias y guías de remisión** en Rust. La vista lista traslados entre bodegas de la empresa, filtra por el período activo, permite abrir el detalle del movimiento y muestra las partidas del kárdex.
+- El registro conserva el costo promedio de la bodega de origen y valora el ingreso en el destino. La clave de operación reconoce reintentos. Con cuentas contables autorizadas y un período abierto se registra el asiento en la misma transacción que el movimiento.
+- La confirmación de recepción registra al responsable, el resultado y las novedades desde la sucursal de destino. La reversión puede aplicarse a una parte o a todo el saldo pendiente y mantiene la trazabilidad con el traslado original. Se conserva el costo de salida y el redondeo acumulado del asiento. La reversión de todo el saldo invalida las guías internas pendientes de firma y conserva los XML firmados y autorizados.
+- La guía valida el transporte y las series SRI de origen y destino. Guarda el XML 1.1.0, el secuencial y la clave de acceso de 49 dígitos. La consulta permite descargar los XML disponibles e imprimir un borrador. El PDF reproduce la vista previa o el RIDE cuando hay una autorización guardada que coincide con la guía. Quedan pendientes la firma, el envío y la consulta al SRI.
+- La prueba de referencia de Laravel para transferencias valoradas pasó en SQLite en memoria con 131 aserciones y respuestas simuladas del SRI.
+- Pasaron 60 pruebas generales de Rust y la integración HTTP en PostgreSQL descartable con el esquema de Laravel. Esta integración comprobó el aislamiento por empresa y sucursal, la reversión ante un fallo contable, los reintentos, el redondeo de los asientos, la clave de la guía y la conservación del XML autorizado al revertir el traslado.
+- La integración HTTP también verificó la impresión del borrador, la apertura del PDF, la descarga del RIDE y el rechazo de una autorización perteneciente a otra guía. Se renderizaron y revisaron la vista previa y el RIDE con datos sintéticos.
+- Los formularios de alta de esta etapa son para transferencias. Los otros tipos de movimiento, la API de Inventarios y la comparación visual con Laravel continúan pendientes.
+- **Ver estado e historial** muestra el número, la clave de acceso, la disponibilidad de los XML y los eventos de preparación o anulación de la guía. La bitácora guarda fecha y usuario en la misma transacción que el cambio. Un reintento sobre el XML guardado conserva el documento y su historial.
+- El generador valida el XML con `roxmltree`. OpenSSL y el soporte TLS quedan como dependencias opcionales de `sri-emision`. El flujo actual termina en XML preparado y pendiente de firma.
+
+## Consultas adicionales del menú
+
+- **Ventas** abre las cotizaciones y las notas de crédito y débito existentes. **Compras** abre órdenes de compra y notas de crédito y débito. Cada pantalla lista los documentos de la sucursal y el período seleccionados y permite abrir el detalle.
+- **Inventarios** abre movimientos, ajustes, existencias, Kárdex y reportes. El reporte exporta el mismo filtro en CSV. El acceso rápido **Nueva factura** abre el formulario de ventas que ya está disponible en Rust.
+- Las nuevas opciones de documentos y ajustes cubren la consulta. El alta y la edición se completan al migrar cada operación.
+- La integración HTTP en PostgreSQL descartable verificó el historial sin duplicados, el aislamiento de guías y documentos, el filtro de existencias por sucursal, el CSV y la apertura de las nuevas listas y sus detalles.
 
 ## Comandos nativos de terminal
 
@@ -115,13 +135,20 @@ El historial web de productos y personas distingue la espera en cola, la lectura
 
 El entorno local carece de la instalación de Playwright para ejecutar la comparación. Los efectos contables, documentos e integraciones que faltan por cotejar tienen sus matrices de apoyo.
 
+- **ERP administrativo**. Completar altas, edición y aprobaciones de órdenes de compra, escrituras pendientes de Ventas e Inventarios, Caja y bancos, Activos fijos, Recursos humanos y flujos tributarios. Verificar la API con token, procesos de cola y reportes con casos de referencia por flujo.
+- **Hospitalización**. Completar Emergencia, la agenda quirúrgica y las solicitudes y resultados de servicios como Laboratorio, Farmacia, Imágenes y Enfermería. Migrar los filtros y el censo de egresados de Recepción.
+- **Ambulatorio**. Completar la receta estructurada, su impresión y los restantes flujos de secciones clínicas. Comparar vistas y resultados con los mismos datos de prueba en Laravel y Rust.
+
 ### Accesos clínicos y PostgreSQL
 
 - El menú de usuario muestra **Ambulatorio** y **Hospitalización** según el permiso de lectura de la empresa activa. Durante el arranque, los accesos llevan a Configuración inicial. Al completar el arranque, abren `/ambulatorio` y `/hospital` directamente.
-- Rust admite PostgreSQL para agenda diaria y semanal, búsqueda, filtros, turnos, reprogramación, recepción ambulatoria, transiciones de atención, bitácora y recursos clínicos. Hospitalización abre el tablero, lista camas y consulta los censos de Hospitalización, UCI y UCIN.
-- De 54 entradas HTTP de Ambulatorio, Hospitalización y los catálogos ambulatorios, 21 tienen coincidencia estructural y 33 carecen de coincidencia automática. La prueba HTTP de Rust con PostgreSQL descartable verifica accesos, agenda, autoguardado, triaje, perfil clínico, cobertura, antecedentes, órdenes vinculadas, adjuntos y separación de empresas.
+- Rust admite PostgreSQL para agenda diaria y semanal, búsqueda, filtros, turnos, reprogramación, recepción ambulatoria, transiciones de atención, bitácora y recursos clínicos. Hospitalización abre el tablero, lista camas y consulta los censos por unidad. Emergencia y Cirugía muestran el censo de su unidad.
+- De 54 entradas HTTP de Ambulatorio, Hospitalización y los catálogos ambulatorios, 30 tienen coincidencia estructural y 24 carecen de coincidencia automática. La prueba HTTP de Rust con PostgreSQL descartable verifica accesos, agenda, autoguardado, triaje, perfil clínico, cobertura, antecedentes, órdenes vinculadas, adjuntos y separación de empresas.
 - **Nuevo turno** carga los profesionales habilitados y los catálogos de la empresa al abrir la agenda. La búsqueda en Personas recupera la filiación y deja habilitar su edición. El turno conserva el indicador de cortesía y una referencia de reserva para reintentos. Las altas de catálogo se abren en otra pestaña y las opciones se actualizan al volver sin perder el formulario. El alta de profesionales está disponible para administradores y crea una cuenta de Ambulatorio con cambio obligatorio de contraseña.
-- La paridad clínica sigue parcial. En Ambulatorio están pendientes el selector de medicamentos, la pauta estructurada, la impresión y el retiro de recetas, el editor con selecciones estructuradas de antecedentes y los catálogos de sugerencias. Rust guarda la receta de texto libre y conserva las selecciones de antecedentes previamente registradas al actualizar su observación. En Hospitalización faltan el ingreso de pacientes, los traslados y egresos, la gestión de camas y habitaciones, Emergencia, Cirugía y las solicitudes de servicios.
+- La paridad clínica sigue parcial. En Ambulatorio están pendientes el selector de medicamentos, la pauta estructurada, la impresión y el retiro de recetas, el editor con selecciones estructuradas de antecedentes y los catálogos de sugerencias. Rust guarda la receta de texto libre y conserva las selecciones de antecedentes previamente registradas al actualizar su observación.
+- **Hospitalización → Recepción** busca por identificación, recupera o crea el registro en Personas y permite registrar el ingreso con responsable y cama. El motivo y el grupo sanguíneo se guardan con el cifrado de Laravel. El sexo registrado, el grupo sanguíneo y su fuente también actualizan el perfil clínico compartido.
+- La ficha registra traslados, egresos e historial de movimientos. El traslado y el egreso dejan la cama liberada en limpieza. Desde Recepción se registran salas y camas y se administra el estado de las camas libres según los permisos de la empresa.
+- En PostgreSQL descartable se verificaron el alta de un paciente, el bloqueo de ingresos duplicados, el aislamiento entre empresas, las transiciones de cama y la lectura del motivo, el grupo sanguíneo y el perfil cifrados por Rust con el descifrador de Laravel.
 - La ficha nativa de Ambulatorio ya abre la sección de trabajo con **+** y la consulta paralela con **ojo**. En vista dividida, **Resumen del paciente** y **Secciones clínicas** se pliegan y se abren con el mouse. Rust consulta la identidad, el contacto, los próximos turnos, la bitácora y el índice de registros completos por paciente y empresa. Las tarjetas muestran conteo, tipo del último registro, fecha y profesional.
 - La prueba HTTP en PostgreSQL descartable confirmó ambas vistas en un turno atendido, el cierre tras registrar una consulta completa, la exclusión de borradores y el bloqueo de solicitudes de otra empresa. Edge verificó los dos paneles y los bloques plegables con los mismos datos de prueba.
 - La vista de **Consultas y evoluciones** de Rust lee y autoguarda notas con el esquema existente. El diagnóstico admite **Presuntivo** y **Definitivo** y selección del catálogo CIE-10. La nota completa alimenta el resumen de la visita y se puede consultar desde el panel del ojo. El autoguardado protege las revisiones y acepta reintentos de la misma versión.
@@ -194,4 +221,11 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 - La anulación de una devolución repone las unidades al costo de la salida, revierte el asiento y reabre su saldo. La anulación de una compra cotejada revierte su asiento y libera las recepciones para otro cotejo. Se exige resolver pagos y documentos vinculados vigentes, y se bloquea la anulación de compras con activos capitalizados.
 - En PostgreSQL descartable se verificó la nota por USD 13,44, la salida desde la bodega original, el asiento con inventario, IVA, proveedores y diferencia de precio, y el rechazo de cantidades superiores al saldo. También se confirmó la reversión ante período cerrado, el bloqueo por devolución o pago vigente, la reposición al costo original y la reapertura de cantidades para un nuevo cotejo. Las ocho pruebas Laravel de referencia de recepciones pasaron en SQLite en memoria.
 - Pasaron 50 pruebas generales de Rust y cinco integraciones seleccionadas en PostgreSQL. La prueba HTTP autenticada recorrió el detalle de la compra, el registro de la devolución, el bloqueo con la nota vigente y la anulación de ambos documentos.
-- Los flujos aplican permisos de notas de crédito, inventario y actualización según la acción. Operan sobre recepciones ya registradas y contabilizadas. La creación y anulación nativas de recepciones siguen pendientes.
+- Los flujos aplican permisos de notas de crédito, inventario y actualización según la acción. Operan sobre recepciones ya registradas y contabilizadas.
+
+### Registro y anulación de recepciones de compra
+
+- **Compras → Órdenes de compra → Recepciones** permite recibir productos de la orden en una bodega de la sucursal activa. El formulario muestra el saldo de cada línea. Las recepciones parciales conservan los totales de base e IVA tras el redondeo. La clave de operación reconoce reintentos.
+- La recepción guarda el vínculo con la orden, aumenta existencias, registra el kárdex y contabiliza el débito a inventario y el crédito a mercadería recibida por facturar. Si falta la configuración contable o un período abierto, la operación se revierte entera.
+- La anulación exige motivo y bloquea recepciones vinculadas a facturas vigentes. Registra la salida al costo promedio, revierte el asiento original y contabiliza la diferencia de costo cuando corresponde. Las rutas de API con token, el cotejo sin XML y el alta y aprobación de órdenes todavía requieren trabajo.
+- Pasaron 60 pruebas generales de Rust y dos integraciones con PostgreSQL descartable, una HTTP y otra del cotejo XML parcial. La integración HTTP verificó reintentos, cantidades, bodega, sucursal, bloqueo por factura vinculada y las partidas de recepción, reversión y ajuste de costo. Las 15 pruebas de referencia de Laravel para recepciones parciales y Hospitalización pasaron en SQLite en memoria con 400 aserciones.

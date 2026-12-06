@@ -96,6 +96,12 @@ impl CifradoClinico {
         self.cifrar(plano.into_bytes())
     }
 
+    pub(super) fn sellar_valor(&self, valor: &Value) -> Result<String, CifradoInvalido> {
+        let mut plano = String::new();
+        escribir_php(&mut plano, valor, 0)?;
+        self.cifrar(plano.into_bytes())
+    }
+
     pub(super) fn cifrar(&self, mut bytes: Vec<u8>) -> Result<String, CifradoInvalido> {
         let mut iv = [0u8; 16];
         getrandom::fill(&mut iv).map_err(|_| CifradoInvalido)?;

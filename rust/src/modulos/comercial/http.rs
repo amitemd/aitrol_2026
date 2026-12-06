@@ -27,6 +27,12 @@ pub fn rutas() -> axum::Router<Estado> {
         ("/compras/documentos", Registro::Compra),
         ("/ventas/retenciones", Registro::RetencionVenta),
         ("/compras/retenciones", Registro::RetencionCompra),
+        ("/ventas/cotizaciones", Registro::CotizacionVenta),
+        ("/ventas/notas-credito", Registro::NotaCreditoVenta),
+        ("/ventas/notas-debito", Registro::NotaDebitoVenta),
+        ("/compras/ordenes-compra", Registro::OrdenCompra),
+        ("/compras/notas-credito", Registro::NotaCreditoCompra),
+        ("/compras/notas-debito", Registro::NotaDebitoCompra),
     ]
     .into_iter()
     .fold(axum::Router::new(), |router, (ruta, registro)| {
@@ -69,13 +75,13 @@ pub fn rutas() -> axum::Router<Estado> {
     .route("/compras/ordenes-compra/{orden}/recepciones/facturar", post(guardar_cotejo).layer(DefaultBodyLimit::max(3 * 1024 * 1024)))
     .route("/compras/documentos/{id}/devoluciones", get(seguimiento_devolucion).post(guardar_devolucion).layer(DefaultBodyLimit::max(32 * 1024)))
     .route("/compras/documentos/{id}/anular", get(formulario_anular_compra).post(anular_compra).layer(DefaultBodyLimit::max(4096)))
-    .route("/compras/notas-credito/{id}", get(detalle_devolucion))
     .route("/compras/notas-credito/{id}/anular", get(formulario_anular_devolucion).post(anular_devolucion).layer(DefaultBodyLimit::max(4096)))
     .route("/compras/documentos/crear", get(formulario_compra))
     .route("/compras/documentos/opciones/{catalogo}", get(opciones_compra))
     .route("/compras/documentos/importar-xml", post(revisar_xml_compra).layer(DefaultBodyLimit::max(3 * 1024 * 1024)))
     .route("/compras/documentos/{id}/xml", get(descargar_xml_compra))
     .route("/compras/documentos", post(guardar_compra).layer(DefaultBodyLimit::max(3 * 1024 * 1024)))
+    .merge(super::recepcion::rutas())
 }
 
 enum Peticion {
@@ -144,11 +150,6 @@ async fn guardar_devolucion(State(estado): State<Estado>, headers: HeaderMap, Pa
         }
     };
     atender(estado,headers,Registro::Compra,compra::RUTA_COMPRA,Peticion::GuardarDevolucion(id,datos)).await
-}
-
-async fn detalle_devolucion(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
-    atender(estado,headers,Registro::DevolucionCompra,RUTA_NOTAS_COMPRA,Peticion::Detalle(id)).await
 }
 
 async fn anular_compra(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>, req: Request) -> Response {
@@ -482,7 +483,7 @@ async fn atender(
                 .map_err(fallo)?
                 .ok_or(StatusCode::NOT_FOUND)?;
                 vista::detalle(registro, ruta, &detalle, cuenta.permiso(registro.permiso(), "actualizar")
-                    && (!matches!(registro, Registro::DevolucionCompra) || puede_reponer))
+                    && (!matches!(registro, Registro::DevolucionCompra | Registro::NotaCreditoCompra) || puede_reponer))
             }
             Peticion::FormularioCompra => vista::formulario_compra(&hoy, cabecera.periodo, puede_cotejar),
             Peticion::OpcionesCompra(catalogo, query) => {

@@ -449,3 +449,77 @@ for (const formulario of document.querySelectorAll("[data-nota-nativa]")) {
         }
     });
 }
+
+const ingresoHospitalario = document.querySelector("[data-hosp-ingreso]");
+if (ingresoHospitalario) {
+    const campos = ingresoHospitalario.elements;
+    const unidad = campos.namedItem("unidad");
+    const cama = campos.namedItem("id_cama");
+    const tipo = campos.namedItem("tipo_documento");
+    const documento = campos.namedItem("hosp_documento");
+    const botones = ingresoHospitalario.querySelector("[data-hosp-identificar]");
+    const aviso = ingresoHospitalario.querySelector("[data-hosp-resultado]");
+    const datosPaciente = {
+        nombre: campos.namedItem("hosp_nombre"),
+        apellido: campos.namedItem("hosp_apellido"),
+        nacimiento: campos.namedItem("hosp_nacimiento"),
+    };
+    let pacienteConsultado = false;
+
+    function filtrarCamas() {
+        for (const opcion of cama.options) {
+            if (!opcion.value) continue;
+            opcion.hidden = opcion.dataset.unidad !== unidad.value;
+            opcion.disabled = opcion.hidden;
+            if (opcion.disabled && opcion.selected) cama.value = "";
+        }
+        cama.required = Boolean(unidad.value && unidad.value !== "emergencia");
+        cama.options[0].textContent = unidad.value === "emergencia" ? "Sin asignar" : "Selecciona una cama";
+    }
+
+    function cambiarDocumento() {
+        aviso.textContent = "";
+        if (!pacienteConsultado) return;
+        for (const campo of Object.values(datosPaciente)) campo.value = "";
+        pacienteConsultado = false;
+    }
+
+    unidad.addEventListener("change", filtrarCamas);
+    tipo.addEventListener("change", cambiarDocumento);
+    documento.addEventListener("input", cambiarDocumento);
+    filtrarCamas();
+
+    botones.addEventListener("click", async () => {
+        if (!documento.reportValidity()) return;
+        const identificacion = {tipo_documento: tipo.value, hosp_documento: documento.value.trim()};
+        botones.disabled = true;
+        aviso.textContent = "Buscando paciente…";
+        try {
+            const respuesta = await fetch("/hospital/recepcion/identificar", {
+                method: "POST",
+                headers: {"Content-Type": "application/json", Accept: "application/json"},
+                cache: "no-store",
+                body: JSON.stringify(identificacion),
+            });
+            const datos = await respuesta.json();
+            if (documento.value.trim() !== identificacion.hosp_documento || tipo.value !== identificacion.tipo_documento) return;
+            if (!respuesta.ok) {
+                aviso.textContent = datos.message || "Revisa la identificación y vuelve a buscar.";
+                return;
+            }
+            if (!datos.persona) {
+                aviso.textContent = "Paciente nuevo. Completa sus datos para registrar el ingreso.";
+                datosPaciente.nombre.focus();
+                return;
+            }
+            for (const [clave, campo] of Object.entries(datosPaciente)) campo.value = datos.persona[clave] ?? "";
+            pacienteConsultado = true;
+            aviso.textContent = "Paciente encontrado. Completa los datos del ingreso.";
+            unidad.focus();
+        } catch {
+            aviso.textContent = "No se pudo consultar al paciente. Vuelve a intentarlo.";
+        } finally {
+            botones.disabled = false;
+        }
+    });
+}

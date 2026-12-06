@@ -6,12 +6,13 @@ mod dominio;
 pub(crate) mod http;
 mod devolucion;
 mod movimientos;
+pub(crate) mod recepcion;
 mod mysql;
 mod retencion;
 pub(crate) mod venta;
 mod vista;
 
-mod xml;
+pub(in crate::modulos) mod xml;
 mod xml_compra;
 
 #[cfg(test)]

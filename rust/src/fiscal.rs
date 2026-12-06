@@ -2,6 +2,7 @@
 pub enum TipoDocumento {
     Factura,
     Retencion,
+    GuiaRemision,
 }
 
 impl TipoDocumento {
@@ -9,6 +10,7 @@ impl TipoDocumento {
         match self {
             Self::Factura => "01",
             Self::Retencion => "07",
+            Self::GuiaRemision => "06",
         }
     }
 }

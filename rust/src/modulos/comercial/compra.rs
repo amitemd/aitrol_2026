@@ -933,6 +933,19 @@ pub(super) fn publicar_asiento(
     concepto: &str,
     partidas: Vec<(u64, u64, u64)>,
 ) -> Result<u64, Error> {
+    publicar_asiento_con_origen(db, empresa, usuario, doc, fecha, concepto, partidas, "comercial.documento")
+}
+
+pub(super) fn publicar_asiento_con_origen(
+    db: &mut Conexion,
+    empresa: u64,
+    usuario: u64,
+    doc: u64,
+    fecha: &str,
+    concepto: &str,
+    partidas: Vec<(u64, u64, u64)>,
+    origen: &str,
+) -> Result<u64, Error> {
     let cuentas: BTreeSet<_> = partidas.iter().map(|p| p.0).collect();
     let debe: u64 = partidas.iter().map(|p| p.1).sum();
     let haber: u64 = partidas.iter().map(|p| p.2).sum();
@@ -979,8 +992,8 @@ pub(super) fn publicar_asiento(
         .unwrap_or(1);
     let marca = marca(db);
     let id = insertar_id(db, &format!("INSERT INTO co_asientos (id_empresa,id_periodo,numero,fecha,concepto,referencia,total,origen,id_origen,id_usuario_creacion,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,'comercial.documento',?,?,{marca},{marca})"), (empresa, periodo, numero, fecha,
-        concepto, format!("comercial.documento/{doc}"), debe, doc, usuario))?;
+        VALUES (?,?,?,?,?,?,?,?,?,?,{marca},{marca})"), (empresa, periodo, numero, fecha,
+        concepto, format!("{origen}/{doc}"), debe, origen, doc, usuario))?;
     for (cuenta, debe, haber) in partidas {
         let patrimonio = auxiliares
             .iter()

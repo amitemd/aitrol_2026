@@ -229,6 +229,8 @@ pub struct FiltrosAgenda {
 }
 
 pub struct Cama {
+    pub id: u64,
+    pub estancia: Option<u64>,
     pub unidad: String,
     pub habitacion: String,
     pub codigo: String,
@@ -236,6 +238,7 @@ pub struct Cama {
 }
 
 pub struct Estancia {
+    pub id: u64,
     pub paciente: String,
     pub ingreso: String,
     pub cama: Option<String>,
@@ -243,34 +246,42 @@ pub struct Estancia {
 
 #[derive(Clone, Copy)]
 pub enum Unidad {
+    Emergencia,
     Hospitalizacion,
     Uci,
     Ucin,
+    Cirugia,
 }
 
 impl Unidad {
     pub fn desde(clave: &str) -> Option<Self> {
         match clave {
+            "emergencia" => Some(Self::Emergencia),
             "hospitalizacion" => Some(Self::Hospitalizacion),
             "uci" => Some(Self::Uci),
             "ucin" => Some(Self::Ucin),
+            "cirugia" => Some(Self::Cirugia),
             _ => None,
         }
     }
 
     pub fn clave(self) -> &'static str {
         match self {
+            Self::Emergencia => "emergencia",
             Self::Hospitalizacion => "hospitalizacion",
             Self::Uci => "uci",
             Self::Ucin => "ucin",
+            Self::Cirugia => "cirugia",
         }
     }
 
     pub fn nombre(self) -> &'static str {
         match self {
+            Self::Emergencia => "Emergencia",
             Self::Hospitalizacion => "Hospitalización",
             Self::Uci => "UCI",
             Self::Ucin => "UCIN",
+            Self::Cirugia => "Cirugía",
         }
     }
 }

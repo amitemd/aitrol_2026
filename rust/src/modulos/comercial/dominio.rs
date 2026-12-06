@@ -2,6 +2,12 @@
 pub enum Registro {
     Venta,
     Compra,
+    CotizacionVenta,
+    NotaCreditoVenta,
+    NotaDebitoVenta,
+    OrdenCompra,
+    NotaCreditoCompra,
+    NotaDebitoCompra,
     DevolucionCompra,
     RetencionVenta,
     RetencionCompra,
@@ -12,7 +18,12 @@ impl Registro {
         match self {
             Self::Venta => "ventas.documentos.index",
             Self::Compra => "compras.documentos.index",
-            Self::DevolucionCompra => "compras.notas-credito.index",
+            Self::CotizacionVenta => "ventas.cotizaciones.index",
+            Self::NotaCreditoVenta => "ventas.notas-credito.index",
+            Self::NotaDebitoVenta => "ventas.notas-debito.index",
+            Self::OrdenCompra => "compras.ordenes-compra.index",
+            Self::NotaCreditoCompra | Self::DevolucionCompra => "compras.notas-credito.index",
+            Self::NotaDebitoCompra => "compras.notas-debito.index",
             Self::RetencionVenta => "ventas.retenciones.index",
             Self::RetencionCompra => "compras.retenciones.index",
         }
@@ -22,7 +33,12 @@ impl Registro {
         match self {
             Self::Venta => ("ventas", "documentos"),
             Self::Compra => ("compras", "documentos"),
-            Self::DevolucionCompra => ("compras", "notas-credito"),
+            Self::CotizacionVenta => ("ventas", "cotizaciones"),
+            Self::NotaCreditoVenta => ("ventas", "notas-credito"),
+            Self::NotaDebitoVenta => ("ventas", "notas-debito"),
+            Self::OrdenCompra => ("compras", "ordenes-compra"),
+            Self::NotaCreditoCompra | Self::DevolucionCompra => ("compras", "notas-credito"),
+            Self::NotaDebitoCompra => ("compras", "notas-debito"),
             Self::RetencionVenta => ("ventas", "retenciones"),
             Self::RetencionCompra => ("compras", "retenciones"),
         }
@@ -32,6 +48,12 @@ impl Registro {
         match self {
             Self::Venta => "Facturas de venta",
             Self::Compra => "Facturas de compra",
+            Self::CotizacionVenta => "Cotizaciones de venta",
+            Self::NotaCreditoVenta => "Notas de crédito de venta",
+            Self::NotaDebitoVenta => "Notas de débito de venta",
+            Self::OrdenCompra => "Órdenes de compra",
+            Self::NotaCreditoCompra => "Notas de crédito de compra",
+            Self::NotaDebitoCompra => "Notas de débito de compra",
             Self::DevolucionCompra => "Nota de crédito de compra",
             Self::RetencionVenta => "Retenciones de venta",
             Self::RetencionCompra => "Retenciones de compra",

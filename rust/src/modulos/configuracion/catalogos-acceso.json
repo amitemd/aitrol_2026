@@ -66,6 +66,7 @@
     "inventarios.bodegas.index": "Bodegas",
     "inventarios.existencias.index": "Existencias",
     "inventarios.movimientos.index": "Movimientos",
+    "inventarios.transferencias.index": "Transferencias y guías de remisión",
     "inventarios.ajustes.index": "Ajustes",
     "inventarios.kardex.index": "Kardex",
     "inventarios.reportes.index": "Reportes",
