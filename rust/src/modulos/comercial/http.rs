@@ -75,6 +75,10 @@ pub fn rutas() -> axum::Router<Estado> {
     .route("/ventas/documentos/{id}/anular", get(formulario_anulacion).post(anular_venta).layer(DefaultBodyLimit::max(4096)))
     .route("/ventas/documentos/crear", get(formulario_venta))
     .route("/ventas/documentos/{id}/trazabilidad", get(trazabilidad_venta))
+    .route("/ventas/documentos/{id}/sri", get(log_sri))
+    .route("/ventas/documentos/{id}/sri/xml", get(xml_sri))
+    .route("/ventas/documentos/{id}/contabilizar", post(contabilizar_venta).layer(DefaultBodyLimit::max(4096)))
+    .route("/ventas/documentos/{id}/cobro", get(formulario_cobro).post(guardar_cobro).layer(DefaultBodyLimit::max(8192)))
     .route("/compras/documentos/{id}/trazabilidad", get(trazabilidad_compra))
     .route("/ventas/documentos/opciones/{catalogo}", get(opciones_venta))
     .route("/ventas/documentos", post(guardar_venta).layer(DefaultBodyLimit::max(128 * 1024)))
@@ -87,6 +91,7 @@ pub fn rutas() -> axum::Router<Estado> {
     .route("/compras/documentos/opciones/{catalogo}", get(opciones_compra))
     .route("/compras/documentos/importar-xml", post(revisar_xml_compra).layer(DefaultBodyLimit::max(3 * 1024 * 1024)))
     .route("/compras/documentos/{id}/xml", get(descargar_xml_compra))
+    .route("/compras/documentos/{id}/respaldo", get(formulario_respaldo).post(guardar_respaldo).layer(DefaultBodyLimit::max(14 * 1024 * 1024)))
     .route("/compras/documentos/{id}/respaldo/archivo", get(archivo_respaldo))
     .route("/compras/documentos", post(guardar_compra).layer(DefaultBodyLimit::max(3 * 1024 * 1024)))
     .merge(super::recepcion::rutas())
@@ -97,6 +102,11 @@ enum Peticion {
     Listado(HashMap<String, String>),
     Detalle(u64),
     Trazabilidad(u64),
+    LogSri(u64),
+    XmlSri(u64),
+    ContabilizarVenta(u64),
+    FormularioCobro(u64),
+    GuardarCobro(u64, Value),
     FormularioCompra,
     OpcionesCompra(String, HashMap<String, String>),
     GuardarCompra(Value),
@@ -114,6 +124,8 @@ enum Peticion {
     CatalogoRetenciones(HashMap<String, String>),
     XmlRetencion(u64),
     ArchivoRespaldo(u64, bool),
+    FormularioRespaldo(u64),
+    GuardarRespaldo(u64, Value),
     GuardarRetencion(Value),
     FormularioAnulacion(u64),
     AnularDocumento(u64, Value),
@@ -331,6 +343,62 @@ async fn archivo_respaldo(
     atender(estado, headers, Registro::Compra, compra::RUTA_COMPRA, Peticion::ArchivoRespaldo(id, descargar)).await
 }
 
+async fn contabilizar_venta(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if !origen_valido(&estado, &headers) { return StatusCode::FORBIDDEN.into_response(); }
+    let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
+    atender(estado, headers, Registro::Venta, venta::RUTA_VENTA, Peticion::ContabilizarVenta(id)).await
+}
+
+async fn log_sri(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
+    atender(estado,headers,Registro::Venta,venta::RUTA_VENTA,Peticion::LogSri(id)).await
+}
+
+async fn xml_sri(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
+    atender(estado,headers,Registro::Venta,venta::RUTA_VENTA,Peticion::XmlSri(id)).await
+}
+
+async fn formulario_cobro(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
+    atender(estado, headers, Registro::Venta, venta::RUTA_VENTA, Peticion::FormularioCobro(id)).await
+}
+
+async fn guardar_cobro(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>, req: Request) -> Response {
+    if !origen_valido(&estado, &headers) { return StatusCode::FORBIDDEN.into_response(); }
+    if id_sesion(&estado, &headers).is_none() { return sin_sesion(&headers); }
+    let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
+    let datos = if req.headers().get(axum::http::header::CONTENT_TYPE).and_then(|v|v.to_str().ok())
+        .is_some_and(|v|v.split(';').next()==Some("application/json")) {
+        match Json::<Value>::from_request(req,&()).await {
+            Ok(Json(datos))=>datos,
+            Err(error)=>return error.into_response(),
+        }
+    } else {
+        match datos_web(req).await {
+            Ok(datos)=>json!(datos),
+            Err(error)=>return error,
+        }
+    };
+    atender(estado,headers,Registro::Venta,venta::RUTA_VENTA,Peticion::GuardarCobro(id,datos)).await
+}
+
+async fn formulario_respaldo(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
+    atender(estado, headers, Registro::Compra, compra::RUTA_COMPRA, Peticion::FormularioRespaldo(id)).await
+}
+
+async fn guardar_respaldo(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>, req: Request) -> Response {
+    if !origen_valido(&estado, &headers) { return StatusCode::FORBIDDEN.into_response(); }
+    if id_sesion(&estado, &headers).is_none() { return sin_sesion(&headers); }
+    let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
+    let Json(datos) = match Json::<Value>::from_request(req, &()).await {
+        Ok(datos) => datos,
+        Err(error) => return error.into_response(),
+    };
+    atender(estado, headers, Registro::Compra, compra::RUTA_COMPRA, Peticion::GuardarRespaldo(id, datos)).await
+}
+
 async fn formulario_anulacion(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
     let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
     atender(estado, headers, Registro::Venta, venta::RUTA_VENTA, Peticion::FormularioAnulacion(id)).await
@@ -498,14 +566,23 @@ async fn atender(
         let es_escritura = matches!(peticion, Peticion::FormularioCompra | Peticion::OpcionesCompra(..) | Peticion::GuardarCompra(_) | Peticion::RevisarXmlCompra(_) | Peticion::SeguimientoCotejo(_) | Peticion::GuardarCotejo(..)
             | Peticion::FormularioVenta | Peticion::OpcionesVenta(..) | Peticion::GuardarVenta(_)
             | Peticion::FormularioRetencion(_) | Peticion::OpcionesRetencion(..) | Peticion::CatalogoRetenciones(_) | Peticion::GuardarRetencion(_));
-        let accion = if matches!(peticion, Peticion::FormularioAnulacion(_) | Peticion::AnularDocumento(..)) {
+        let subir_respaldo = matches!(peticion, Peticion::FormularioRespaldo(_) | Peticion::GuardarRespaldo(..));
+        let contabilizar_venta = matches!(peticion, Peticion::ContabilizarVenta(_));
+        let accion = if subir_respaldo || contabilizar_venta || matches!(peticion, Peticion::FormularioAnulacion(_) | Peticion::AnularDocumento(..)) {
             "actualizar"
         } else if es_escritura {
             "escribir"
         } else {
             "leer"
         };
-        if !cuenta.permiso(registro.permiso(), accion) {
+        if !cuenta.permiso(registro.permiso(), accion) || (subir_respaldo && !cuenta.permiso(registro.permiso(),"leer")) {
+            return Err(Fallo::Http(StatusCode::FORBIDDEN));
+        }
+        if contabilizar_venta && !cuenta.permiso("contabilidad.asientos.index","escribir") {
+            return Err(Fallo::Http(StatusCode::FORBIDDEN));
+        }
+        let puede_cobrar=cuenta.permiso("caja-bancos.movimientos.index","escribir");
+        if matches!(peticion, Peticion::FormularioCobro(_) | Peticion::GuardarCobro(..)) && !puede_cobrar {
             return Err(Fallo::Http(StatusCode::FORBIDDEN));
         }
         let puede_cotejar = cuenta.permiso("compras.ordenes-compra.index","leer");
@@ -541,9 +618,12 @@ async fn atender(
                     crear:cuenta.permiso(registro.permiso(),"escribir"),
                     actualizar:cuenta.permiso(registro.permiso(),"actualizar"),
                     asiento:cuenta.permiso("contabilidad.asientos.index","leer"),
+                    contabilizar:cuenta.permiso("contabilidad.asientos.index","escribir") && cuenta.permiso(registro.permiso(),"actualizar"),
+                    cobrar:puede_cobrar,
                     retencion:cuenta.permiso(if matches!(registro,Registro::Venta) {"ventas.retenciones.index"} else {"compras.retenciones.index"},"escribir"),
                     devolucion:puede_devolver,
                     recepcion:puede_cotejar,
+                    aprobaciones:cuenta.permiso("compras.aprobaciones.index","leer"),
                 })
             }
             Peticion::Detalle(id) => {
@@ -563,9 +643,45 @@ async fn atender(
                 let detalle = aplicacion::detalle(&mut repositorio,&contexto,cabecera.periodo,registro,id)
                     .map_err(fallo)?.ok_or(StatusCode::NOT_FOUND)?;
                 let ambito=Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};
-                super::trazabilidad::pagina(&mut db, &ambito, registro, ruta, &detalle,
-                    cuenta.permiso("contabilidad.asientos.index","leer"),
-                    cuenta.permiso("inventarios.movimientos.index","leer")).map_err(error_db)?
+                super::trazabilidad::pagina(&mut db, &ambito, registro, ruta, &detalle, &cuenta).map_err(error_db)?
+            }
+            Peticion::LogSri(id) => {
+                let detalle=aplicacion::detalle(&mut repositorio,&contexto,cabecera.periodo,registro,id)
+                    .map_err(fallo)?.ok_or(StatusCode::NOT_FOUND)?;
+                super::sri::log(&mut db,empresa.id,&detalle).map_err(error_db)?
+            }
+            Peticion::XmlSri(id) => {
+                if aplicacion::detalle(&mut repositorio,&contexto,cabecera.periodo,registro,id).map_err(fallo)?.is_none() {
+                    return Err(StatusCode::NOT_FOUND.into());
+                }
+                return super::sri::xml(&mut db,empresa.id,id).map_err(|error|error_db(error).into());
+            }
+            Peticion::ContabilizarVenta(documento) => {
+                let ambito=Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};
+                let asiento=venta::contabilizar_registrada(&mut db,&ambito,id,documento)
+                    .map_err(Fallo::Guardado)?.ok_or(StatusCode::NOT_FOUND)?;
+                if !json { return Ok(axum::response::Redirect::to(ruta).into_response()); }
+                return Ok(Json(json!({"message":"Asiento de la factura registrado.","data":{"id_asiento":asiento}})).into_response());
+            }
+            Peticion::FormularioCobro(documento) => {
+                let detalle=aplicacion::detalle(&mut repositorio,&contexto,cabecera.periodo,registro,documento)
+                    .map_err(fallo)?.ok_or(StatusCode::NOT_FOUND)?;
+                if detalle.documento.anulado || detalle.numero_asiento.is_none() {return Err(StatusCode::CONFLICT.into());}
+                let ambito=Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};
+                let ajuste=super::cobro::saldos(&mut db,&ambito,&[documento]).map_err(error_db)?
+                    .get(&documento).copied().unwrap_or(0);
+                let saldo=i128::from(detalle.documento.total)+ajuste;
+                if saldo<=0 {return Err(StatusCode::CONFLICT.into());}
+                let cuentas=super::cobro::cuentas(&mut db,&ambito).map_err(error_db)?;
+                let clave=super::cobro::clave_nueva().map_err(Fallo::Guardado)?;
+                vista::formulario_cobro(&detalle.documento,&hoy,saldo.min(i128::from(u64::MAX)) as u64,&cuentas,&clave)
+            }
+            Peticion::GuardarCobro(documento,datos) => {
+                let ambito=Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};
+                let operacion=super::cobro::guardar(&mut db,&ambito,documento,id,&hoy,&datos)
+                    .map_err(Fallo::Guardado)?.ok_or(StatusCode::NOT_FOUND)?;
+                if !json { return Ok(axum::response::Redirect::to(ruta).into_response()); }
+                return Ok(Json(json!({"message":"Cobro registrado en Caja y bancos.","data":{"id":operacion}})).into_response());
             }
             Peticion::FormularioCompra => vista::formulario_compra(&hoy, cabecera.periodo, puede_cotejar),
             Peticion::OpcionesCompra(catalogo, query) => {
@@ -715,6 +831,25 @@ async fn atender(
                 let datos: Value = datos.and_then(|datos| serde_json::from_str(&datos).ok()).ok_or(StatusCode::NOT_FOUND)?;
                 return super::respaldo::respuesta(&archivos_privados, empresa.id, id, &datos["respaldo_compra"], descargar)
                     .map_err(Fallo::Http);
+            }
+            Peticion::FormularioRespaldo(id) => {
+                let detalle = aplicacion::detalle(&mut repositorio,&contexto,cabecera.periodo,registro,id)
+                    .map_err(fallo)?.ok_or(StatusCode::NOT_FOUND)?;
+                let fiscal: Option<String> = db.exec_first("SELECT datos_factura FROM com_documentos
+                    WHERE id_empresa=? AND id=? AND datos_factura IS NOT NULL",(empresa.id,id)).map_err(error_db)?;
+                let fiscal: Value = fiscal.and_then(|datos| serde_json::from_str(&datos).ok()).unwrap_or_default();
+                if fiscal["respaldo_compra"]["ruta"].as_str().is_some_and(|ruta| !ruta.is_empty()) {
+                    return Err(StatusCode::CONFLICT.into());
+                }
+                vista::formulario_respaldo(&detalle.documento)
+            }
+            Peticion::GuardarRespaldo(id, datos) => {
+                if aplicacion::detalle(&mut repositorio,&contexto,cabecera.periodo,registro,id).map_err(fallo)?.is_none() {
+                    return Err(StatusCode::NOT_FOUND.into());
+                }
+                let ambito=Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};
+                super::respaldo::guardar(&mut db,&archivos_privados,&ambito,id,&datos).map_err(Fallo::Guardado)?;
+                return Ok((StatusCode::CREATED,Json(json!({"message":"Archivo de respaldo guardado.","data":{"id":id}}))).into_response());
             }
             Peticion::GuardarRetencion(datos) => {
                 let ambito = Ambito { empresa: contexto.id_empresa(),

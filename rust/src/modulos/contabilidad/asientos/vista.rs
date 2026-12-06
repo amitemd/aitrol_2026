@@ -74,7 +74,7 @@ fn etiqueta<'a>(opciones: &'static [(&str, &str)], codigo: &'a str) -> &'a str {
 
 pub(super) fn detalle(asiento: &Asiento, partidas: &[FilaPartida], revertir: bool) -> String {
     let mut html = format!(
-        r#"<section class="card"><h1 class="card-header h5">Asiento {}</h1><div class="card-body"><dl class="row">"#,
+        r#"<section class="card" data-ajax-form><h1 class="card-header h5">Asiento {}</h1><div class="card-body"><dl class="row">"#,
         asiento.numero
     );
     for (etiqueta, valor) in [

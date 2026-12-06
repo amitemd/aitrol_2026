@@ -17,16 +17,6 @@ impl Base {
         matches!(self, Self::Maria(_))
     }
 
-    pub fn maria(self) -> mysql::Result<Opts> {
-        match self {
-            Self::Maria(opciones) => Ok(opciones),
-            #[cfg(any(windows, target_os = "linux"))]
-            Self::Postgres(_) => Err(mysql::Error::IoError(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "Esta operación todavía requiere MariaDB",
-            ))),
-        }
-    }
 }
 
 pub enum Conexion {

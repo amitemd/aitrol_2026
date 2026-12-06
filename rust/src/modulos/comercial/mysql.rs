@@ -108,6 +108,8 @@ fn consultar(
     )?;
     let ids: Vec<_> = filas.iter().map(|fila| fila.0).collect();
     let asientos=referencias(db,ambito.empresa,&ids)?;
+    let saldos=if matches!(registro,Registro::Venta) { super::cobro::saldos(db,ambito,&ids)? } else { BTreeMap::new() };
+    let estados=if matches!(registro,Registro::Venta) { super::sri::estados(db,ambito.empresa,&ids)? } else { BTreeMap::new() };
     let cotejadas = if matches!(registro,Registro::Compra) && !ids.is_empty()
         && crate::modulos::panel::infraestructura::existe(db,"com_facturas_recepciones",None)? {
         let marcas=vec!["?";ids.len()].join(",");
@@ -122,6 +124,7 @@ fn consultar(
         if matches!(registro,Registro::Compra) && fiscal::clave_de_acceso(&numero).is_some()
             && let Some(serie)=fiscal::numero_de_compra(&numero) { numero=serie; }
         let xml = match registro {
+            Registro::Venta => estados.get(&id).is_some_and(|(_,xml)|*xml),
             Registro::Compra => datos["xml_recibido"].as_str().is_some_and(|s|!s.is_empty()),
             Registro::RetencionCompra | Registro::RetencionVenta =>
                 ["xml_firmado","xml_retencion"].iter().any(|campo|datos[campo].as_str().is_some_and(|s|!s.is_empty())),
@@ -129,7 +132,10 @@ fn consultar(
         };
         Documento { id, numero, fecha, tercero, subtotal, impuesto, total, anulado,
             acciones: DatosAcciones { asiento,reversion,estado_aprobacion,clave_compra,xml,
-                respaldo: datos["respaldo_compra"]["ruta"].as_str().is_some_and(|s|!s.is_empty()),cotejada:cotejadas.contains(&id) } }
+                respaldo: datos["respaldo_compra"]["ruta"].as_str().is_some_and(|s|!s.is_empty()),cotejada:cotejadas.contains(&id),
+                saldo_cobro:i128::from(total)+saldos.get(&id).copied().unwrap_or(0),
+                estado_sri:(matches!(registro,Registro::Venta) && (estados.contains_key(&id) || datos["clave_acceso"].as_str().and_then(fiscal::clave_de_acceso).is_some()))
+                    .then(||estados.get(&id).map_or_else(||"PENDIENTE".to_owned(),|(estado,_)|estado.clone())) } }
     }).collect();
     Ok(Pagina {
         total: total.unwrap_or(0),
@@ -228,7 +234,8 @@ fn buscar(
         Some("2") => Some("Producción"),
         _ => None,
     };
-    let consulta_sri: Option<String> = if clave_acceso.is_some() && crate::modulos::panel::infraestructura::existe(db, "com_sri_consultas", None)? {
+    let consulta_sri: Option<String> = if (clave_acceso.is_some() || matches!(registro,Registro::Venta | Registro::RetencionVenta))
+        && crate::modulos::panel::infraestructura::existe(db, "com_sri_consultas", None)? {
         db.exec_first("SELECT estado FROM com_sri_consultas WHERE id_empresa = ? AND id_documento = ? ORDER BY id DESC LIMIT 1", (ambito.empresa, id))?
     } else {
         None

@@ -292,15 +292,7 @@ fn registrar(
         mysql::Params::Positional(vec![empresa.into(),ambito.sucursal.into(),(&identidad.numero).into(),
             factura.cliente.into(),nombre.into(),factura.fecha.into(),subtotal.into(),impuesto.into(),propina.into(),total.into(),
             factura.observacion.into(),detalle_fiscal.to_string().into(),usuario.into()]))?;
-    let mut partidas = Vec::new();
-    for (clave, monto, haber) in [
-        ("clientes", total, false),
-        ("ventas", subtotal, true),
-        ("impuesto_ventas", impuesto, true),
-        ("propinas_por_pagar", propina, true),
-    ] {
-        partidas.extend(partida(&reglas, clave, monto, haber)?);
-    }
+    let mut partidas = partidas_cabecera(&reglas, total, subtotal, impuesto, propina)?;
     let mut orden = factura
         .filas
         .iter()
@@ -325,19 +317,9 @@ fn registrar(
         )?;
         lineas[i].operacion = Some(operacion);
         if costo > 0 {
-            let cuentas = &lineas[i].cuentas;
-            let cuenta = |clave: &str| {
-                id_regla(&cuentas[clave])
-                    .or_else(|| id_regla(&reglas[clave]))
-                    .ok_or_else(|| {
-                        campo(
-                            "contabilidad",
-                            format!("Configura la regla contable «{clave}»."),
-                        )
-                    })
-            };
+            let (cuenta_costo, cuenta_inventario) = cuentas_costo(&lineas[i].cuentas, &reglas)?;
             *costos
-                .entry((producto, cuenta("costo_ventas")?, cuenta("inventario")?))
+                .entry((producto, cuenta_costo, cuenta_inventario))
                 .or_insert(0) += costo;
         }
     }
@@ -366,6 +348,65 @@ fn registrar(
         impuesto,
         total,
         asiento,
+    })
+}
+
+fn partidas_cabecera(reglas: &Value, total: u64, subtotal: u64, impuesto: u64, propina: u64) -> Result<Vec<(u64,u64,u64)>,Error> {
+    let mut partidas=Vec::new();
+    for (clave,monto,haber) in [
+        ("clientes",total,false), ("ventas",subtotal,true),
+        ("impuesto_ventas",impuesto,true), ("propinas_por_pagar",propina,true),
+    ] {
+        partidas.extend(partida(reglas,clave,monto,haber)?);
+    }
+    Ok(partidas)
+}
+
+fn cuentas_costo(cuentas: &Value, reglas: &Value) -> Result<(u64,u64),Error> {
+    let cuenta = |clave:&str| id_regla(&cuentas[clave]).or_else(||id_regla(&reglas[clave]))
+        .ok_or_else(||campo("contabilidad",format!("Configura la regla contable «{clave}».")));
+    Ok((cuenta("costo_ventas")?,cuenta("inventario")?))
+}
+
+pub(super) fn contabilizar_registrada(db: &mut Conexion, ambito: &Ambito, usuario: u64, documento: u64) -> Result<Option<u64>, Error> {
+    db.escritura(|db| {
+        super::compra::bloquear_contexto(db, ambito)?;
+        let empresa=ambito.empresa;
+        let fecha_sql=db.sql("CAST(fecha AS CHAR)","CAST(fecha AS TEXT)");
+        let factura: Option<(String,String,u64,u64,u64,u64,bool)>=db.exec_first(format!(
+            "SELECT numero,{fecha_sql},total,subtotal,impuesto,propina,anulado_at IS NOT NULL FROM com_documentos
+             WHERE id_empresa=? AND id_sucursal=? AND id=? AND modulo='ventas' AND tipo='documentos'
+             AND fecha BETWEEN ? AND ? FOR UPDATE"),
+            (empresa,ambito.sucursal,documento,format!("{}-01-01",ambito.periodo),format!("{}-12-31",ambito.periodo)))?;
+        let Some((numero,fecha,total,subtotal,impuesto,propina,anulada))=factura else {return Ok(None);};
+        if anulada {return Err(Error::Conflicto("La factura está anulada."));}
+        if let Some(asiento)=db.exec_first("SELECT id FROM co_asientos WHERE id_empresa=? AND origen='comercial.documento' AND id_origen=?",
+            (empresa,documento))? {return Ok(Some(asiento));}
+        let reglas=reglas_venta(db,empresa,&fecha)?;
+        let mut partidas=partidas_cabecera(&reglas,total,subtotal,impuesto,propina)?;
+        let movimientos:Vec<(u64,Option<u64>,Option<u64>,Option<String>,Option<String>)>=db.exec(
+            "SELECT l.id,m.cantidad,m.costo_unitario,COALESCE(t.cuentas,p.cuentas),m.tipo FROM com_lineas l
+             LEFT JOIN inv_operaciones m ON m.id_empresa=l.id_empresa AND m.id=l.id_operacion AND m.id_producto=l.id_producto
+             LEFT JOIN inv_productos p ON p.id_empresa=l.id_empresa AND p.id=l.id_producto
+             LEFT JOIN inv_categorias c ON c.id_empresa=p.id_empresa AND c.id=p.id_categoria
+             LEFT JOIN inv_plantillas_contables t ON t.id_empresa=c.id_empresa AND t.id=c.id_plantilla_contable AND t.activo
+             WHERE l.id_empresa=? AND l.id_documento=? AND l.id_operacion IS NOT NULL ORDER BY l.id",
+            (empresa,documento))?;
+        let mut costos=BTreeMap::new();
+        for (_,cantidad,unitario,cuentas,tipo) in movimientos {
+            let (Some(cantidad),Some(unitario),Some("salida"))=(cantidad,unitario,tipo.as_deref()) else {
+                return Err(Error::Conflicto("Revisa las salidas de inventario asociadas a la factura."));
+            };
+            let costo=super::movimientos::valor(cantidad,unitario);
+            if costo==0 {continue;}
+            let cuentas:Value=serde_json::from_str(cuentas.as_deref().unwrap_or("null")).map_err(|_|campo("contabilidad","Revisa las cuentas de inventario del producto."))?;
+            *costos.entry(cuentas_costo(&cuentas,&reglas)?).or_insert(0)+=costo;
+        }
+        for ((costo,inventario),monto) in costos {
+            partidas.extend([(costo,monto,0),(inventario,0,monto)]);
+        }
+        if partidas.is_empty() {return Err(campo("contabilidad","La factura no tiene importes para generar un asiento."));}
+        publicar_asiento(db,empresa,usuario,documento,&fecha,&format!("Ventas · {numero}"),partidas).map(Some)
     })
 }
 

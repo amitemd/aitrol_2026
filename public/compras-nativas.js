@@ -1,5 +1,49 @@
 (() => {
     'use strict';
+    const formulario = document.querySelector('[data-respaldo-compra], [data-cobro-venta]');
+    if (!formulario) return;
+    const aviso = formulario.querySelector('[data-respaldo-error]');
+    const guardar = formulario.querySelector('button[type="submit"]');
+    formulario.addEventListener('submit', async (evento) => {
+        evento.preventDefault();
+        if (guardar.disabled) return;
+        aviso.hidden = true;
+        guardar.disabled = true;
+        try {
+            let datos = Object.fromEntries(new FormData(formulario));
+            if (formulario.matches('[data-respaldo-compra]')) {
+                const archivo = formulario.elements.archivo.files[0];
+                if (!archivo || archivo.size > 10 * 1024 * 1024) {
+                    throw new Error('Selecciona un archivo de hasta 10 MB.');
+                }
+                const contenido = await new Promise((resolve, reject) => {
+                    const lector = new FileReader();
+                    lector.onload = () => resolve(lector.result.split(',')[1]);
+                    lector.onerror = () => reject(new Error('No se pudo leer el archivo seleccionado.'));
+                    lector.readAsDataURL(archivo);
+                });
+                datos = { archivo: contenido };
+            }
+            const respuesta = await fetch(formulario.action, {
+                method: 'POST',
+                headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+                body: JSON.stringify(datos),
+            });
+            const resultado = await respuesta.json().catch(() => ({}));
+            if (!respuesta.ok) {
+                throw new Error(Object.values(resultado.errors ?? {}).flat().join(' ') || resultado.message || 'No se pudo guardar la operación.');
+            }
+            window.location.assign(formulario.matches('[data-cobro-venta]') ? '/ventas/documentos' : '/compras/documentos');
+        } catch (error) {
+            aviso.textContent = error.message;
+            aviso.hidden = false;
+            guardar.disabled = false;
+        }
+    });
+})();
+
+(() => {
+    'use strict';
 
     const anulacion = document.querySelector('[data-anulacion-nativa]');
     if (anulacion) {

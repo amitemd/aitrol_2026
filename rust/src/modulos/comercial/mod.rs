@@ -1,5 +1,6 @@
 mod anulacion;
 mod aplicacion;
+mod cobro;
 pub(in crate::modulos) mod compra;
 mod cotejo;
 mod dominio;
@@ -12,6 +13,7 @@ mod mysql;
 mod retencion;
 mod trazabilidad;
 mod respaldo;
+mod sri;
 pub(crate) mod venta;
 mod vista;
 
@@ -20,3 +22,5 @@ mod xml_compra;
 
 #[cfg(test)]
 pub(crate) use xml_compra::pruebas::comprobante as comprobante_xml_prueba;
+#[cfg(test)]
+pub(crate) use trazabilidad::pruebas::comprobantes_web;

@@ -9,12 +9,12 @@ La copia de trabajo contiene Laravel 13 en la raíz, Rust en `rust/` y los recur
 | Módulos con paquete Laravel | 12, además de los flujos transversales de autenticación, administración, auditoría e integraciones. |
 | Acciones HTTP registradas por Laravel | 1.010 entradas de `route:list`. El inventario de funciones no HTTP continúa. |
 | Recursos localizados | 281 entradas API, 44 controladores en las carpetas HTTP revisadas, 220 plantillas Blade, incluidas las parciales, 100 archivos de migración, 2 jobs en `app/Jobs` y 52 archivos de pruebas Laravel en disco. |
-| Registros nativos de Rust | 482 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
-| Candidatos automáticos a equivalencia | 266 de 1.010 entradas de Laravel, un 26,34 % de cobertura estructural. |
-| Estado de los candidatos | 266 coincidencias parciales. La matriz registra las rutas con pruebas HTTP y el cotejo funcional pendiente. |
-| Entradas sin coincidencia automática | 744. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
-| Menú lateral | 46 de los 89 destinos configurables tienen un enlace nativo. El mapa incluye además 5 destinos fijos. |
-| Evidencia reciente | Órdenes de compra y aprobaciones. Solicitudes de servicios hospitalarios, cola de Emergencia y recetas ambulatorias estructuradas. |
+| Registros nativos de Rust | 518 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
+| Candidatos automáticos a equivalencia | 286 de 1.010 entradas de Laravel, un 28,32 % de cobertura estructural. |
+| Estado de los candidatos | 286 coincidencias parciales. La matriz registra las rutas con pruebas HTTP y el cotejo funcional pendiente. |
+| Entradas sin coincidencia automática | 724. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
+| Menú lateral | 47 de los 89 destinos configurables tienen un enlace nativo. El mapa incluye además 9 destinos directos. |
+| Evidencia reciente | Menús de Ventas y Compras, directorios, cobros, retenciones recibidas, respaldos y consulta del historial SRI. |
 | Verificación diferencial completa | 0 de 1.010 entradas. El porcentaje de implementación funcional queda pendiente de evaluar por flujo. |
 | Comparaciones visuales completas | 0. El comparador queda preparado para ejecutarse con las dos instancias y datos equivalentes. |
 
@@ -234,6 +234,15 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 
 - **Compras → Órdenes de compra → Nueva orden** selecciona proveedor, productos y servicios activos de la empresa. Valida fecha y período, cantidades, precios, IVA y descuentos. Guarda el documento y sus partidas. Las existencias y la contabilidad se actualizan al registrar la recepción.
 - La política establece el umbral de aprobación por empresa. Las órdenes que alcanzan el umbral quedan pendientes y requieren otra persona con permiso de aprobación. La bandeja filtra por estado. La decisión guarda al responsable y el rechazo requiere motivo. Cuando la orden rechazada procede de una solicitud convertida, se libera el presupuesto asociado.
+
+### Menús de Ventas, Compras, Clientes y Proveedores
+
+- Las facturas en Rust tienen un menú por comprobante. Debajo del número aparecen el asiento y su reversión cuando existen. La compra también muestra la clave de acceso. Ventas muestra el saldo vigente y el estado SRI registrado.
+- Desde Ventas se abre el asiento, se puede contabilizar una factura pendiente, se registra un cobro en una cuenta de Caja y bancos y se agrega una retención recibida manualmente. La trazabilidad reúne movimientos de inventario, documentos vinculados, asientos, cobros y saldo. El historial SRI consulta los eventos locales y permite descargar el XML autorizado cuando está guardado.
+- Desde Compras se abre la trazabilidad, el asiento y la generación de retenciones. El menú admite respaldos PDF, JPG, PNG y WebP en almacenamiento privado. Para las compras cotejadas se ofrecen la devolución y la anulación según los permisos.
+- Clientes y Proveedores comparten el diseño de listado y el menú de detalle, edición y eliminación lógica. Se puede dar de alta una ficha o editarla en PostgreSQL. Ambos directorios vinculan la identificación con Personas y el estado de cuenta del cliente calcula el saldo a la fecha de corte.
+- Pasaron 60 pruebas generales de Rust y la integración HTTP en PostgreSQL descartable. La integración comprobó alta, edición, baja lógica, reutilización de Personas, aislamiento por empresa, contabilización de la factura, cargo a Caja y bancos, abono a clientes, rechazo de caja cerrada, reintentos del cobro, retención y reversión, trazabilidad, carga y descarga del respaldo, historial SRI y descarga del XML autorizado guardado.
+- Quedan pendientes la comparación visual completa, la anulación con nota de crédito fiscal de Venta, la anulación general de compras sin cotejo, la importación de XML de retenciones recibidas, el PDF fiscal de Ventas y los reportes de cartera y pagos a proveedores que todavía dependen de Laravel.
 
 ### Solicitudes hospitalarias y Emergencia
 

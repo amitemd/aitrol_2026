@@ -991,6 +991,21 @@ pub(super) fn publicar_asiento_con_origen(
     partidas: Vec<(u64, u64, u64)>,
     origen: &str,
 ) -> Result<u64, Error> {
+    asiento_operativo(db, empresa, usuario, doc, fecha, concepto, partidas, origen, None)
+}
+
+pub(super) fn publicar_cobro(
+    db: &mut Conexion, empresa: u64, usuario: u64, operacion: u64, fecha: &str, concepto: &str,
+    importe: u64, efectivo: u64, cliente: u64,
+) -> Result<u64, Error> {
+    asiento_operativo(db, empresa, usuario, operacion, fecha, concepto,
+        vec![(efectivo,importe,0),(cliente,0,importe)], "tesoreria.operacion", Some(efectivo))
+}
+
+fn asiento_operativo(
+    db: &mut Conexion, empresa: u64, usuario: u64, doc: u64, fecha: &str, concepto: &str,
+    partidas: Vec<(u64,u64,u64)>, origen: &str, efectivo: Option<u64>,
+) -> Result<u64, Error> {
     let cuentas: BTreeSet<_> = partidas.iter().map(|p| p.0).collect();
     let debe: u64 = partidas.iter().map(|p| p.1).sum();
     let haber: u64 = partidas.iter().map(|p| p.2).sum();
@@ -1014,10 +1029,13 @@ pub(super) fn publicar_asiento_con_origen(
         ),
         parametros,
     )?;
-    if auxiliares.len() != cuentas.len() || auxiliares.iter().any(|cuenta| cuenta.2) {
+    if auxiliares.len() != cuentas.len()
+        || auxiliares.iter().any(|cuenta| cuenta.2 != (efectivo == Some(cuenta.0)))
+        || efectivo.is_some() && auxiliares.iter().any(|cuenta| cuenta.1 != "activo") {
         return Err(campo(
             "contabilidad",
-            "Las partidas del asiento requieren cuentas auxiliares activas de la empresa sin efectivo.",
+            if efectivo.is_some() {"Configura una cuenta de efectivo y una cuenta por cobrar de activo, auxiliares y activas."}
+            else {"Las partidas del asiento requieren cuentas auxiliares activas de la empresa sin efectivo."},
         ));
     }
     let periodo: u64 = db
@@ -1036,9 +1054,16 @@ pub(super) fn publicar_asiento_con_origen(
         )?
         .unwrap_or(1);
     let marca = marca(db);
-    let id = insertar_id(db, &format!("INSERT INTO co_asientos (id_empresa,id_periodo,numero,fecha,concepto,referencia,total,origen,id_origen,id_usuario_creacion,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,{marca},{marca})"), (empresa, periodo, numero, fecha,
-        concepto, format!("{origen}/{doc}"), debe, origen, doc, usuario))?;
+    let flujo = efectivo.map(|_| "operacion");
+    let id = if let Some(flujo) = flujo {
+        insertar_id(db,&format!("INSERT INTO co_asientos (id_empresa,id_periodo,numero,fecha,concepto,referencia,total,origen,id_origen,
+            id_usuario_creacion,flujo,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),
+            (empresa,periodo,numero,fecha,concepto,format!("{origen}/{doc}"),debe,origen,doc,usuario,flujo))?
+    } else {
+        insertar_id(db,&format!("INSERT INTO co_asientos (id_empresa,id_periodo,numero,fecha,concepto,referencia,total,origen,id_origen,
+            id_usuario_creacion,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),
+            (empresa,periodo,numero,fecha,concepto,format!("{origen}/{doc}"),debe,origen,doc,usuario))?
+    };
     for (cuenta, debe, haber) in partidas {
         let patrimonio = auxiliares
             .iter()

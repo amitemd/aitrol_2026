@@ -1,6 +1,9 @@
 use mysql::{Params, Value};
 
-use crate::{modulos::configuracion::persistencia::marca, persistencia::{Conexion, Consulta}};
+use crate::{
+    modulos::configuracion::persistencia::marca,
+    persistencia::{Conexion, Consulta},
+};
 
 use super::dominio::{
     COMPONENTES, DatosCliente, Edicion, ErrorEscritura, EscrituraClientes, PERFIL_PERSONA,
@@ -67,7 +70,12 @@ impl<D: crate::persistencia::Consulta> ClientesLectura<'_, D> {
     }
 }
 
-pub(in crate::modulos) fn edicion(db: &mut Conexion, empresa: u64, id: u64, proveedor: bool) -> mysql::Result<Option<Edicion>> {
+pub(in crate::modulos) fn edicion(
+    db: &mut Conexion,
+    empresa: u64,
+    id: u64,
+    proveedor: bool,
+) -> mysql::Result<Option<Edicion>> {
     let columnas: Vec<_> = COMPONENTES
         .into_iter()
         .chain(PERFIL_PERSONA)
@@ -92,16 +100,27 @@ pub(in crate::modulos) fn edicion(db: &mut Conexion, empresa: u64, id: u64, prov
         "COALESCE(p.nombre,c.nombre), p.apellido, COALESCE(p.email,c.email), COALESCE(p.telefono,c.telefono),
          CASE c.tipo_identificacion WHEN 'cedula' THEN '1' WHEN 'ruc' THEN '2' ELSE '3' END, c.identificacion".to_owned())
     } else {
-        (TABLAS, format!("p.nombre, p.apellido, p.email, p.telefono, CAST(p.id_tipo_identificacion AS {texto}), p.identificacion"))
+        (
+            TABLAS,
+            format!(
+                "p.nombre, p.apellido, p.email, p.telefono, CAST(p.id_tipo_identificacion AS {texto}), p.identificacion"
+            ),
+        )
     };
-    let sql = format!("SELECT {arreglo}({}, {campos}, CASE WHEN c.activo THEN '1' ELSE '0' END,
+    let sql = format!(
+        "SELECT {arreglo}({}, {campos}, CASE WHEN c.activo THEN '1' ELSE '0' END,
             CAST(c.perfil AS {texto}), p.foto, CAST(c.documentos AS {texto}))
             {tablas} WHERE {ALCANCE} AND c.id = ?",
-            columnas[..COMPONENTES.len() + PERFIL_PERSONA.len()].iter()
-                .map(|clave| format!("CAST(p.{clave} AS {texto})")).collect::<Vec<_>>().join(", "));
+        columnas[..COMPONENTES.len() + PERFIL_PERSONA.len()]
+            .iter()
+            .map(|clave| format!("CAST(p.{clave} AS {texto})"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
     db.exec_first::<String, _>(sql, (empresa, id))?
         .map(|fila| {
-            let valores: Vec<Option<String>> = serde_json::from_str(&fila).map_err(|_| ErrorRepositorio)?;
+            let valores: Vec<Option<String>> =
+                serde_json::from_str(&fila).map_err(|_| ErrorRepositorio)?;
             let mut edicion = Edicion::default();
             for (clave, valor) in columnas.iter().zip(valores) {
                 if let Some(mut valor) = valor {
@@ -110,7 +129,8 @@ pub(in crate::modulos) fn edicion(db: &mut Conexion, empresa: u64, id: u64, prov
                             "1" => "cedula",
                             "2" => "ruc",
                             _ => "pasaporte",
-                        }.to_owned();
+                        }
+                        .to_owned();
                     }
                     edicion.campos.insert((*clave).to_owned(), valor);
                 }
@@ -141,7 +161,8 @@ impl EscrituraClientes for ClientesSql<'_> {
         id: Option<u64>,
         datos: DatosCliente,
     ) -> Result<(), ErrorEscritura> {
-        self.0.escritura(|tx| guardar(tx, empresa, usuario, id, datos))
+        self.0
+            .escritura(|tx| guardar(tx, empresa, usuario, id, datos))
     }
 
     fn eliminar(&mut self, empresa: u64, id: u64) -> Result<(), ErrorEscritura> {
@@ -149,9 +170,18 @@ impl EscrituraClientes for ClientesSql<'_> {
     }
 }
 
-pub(in crate::modulos) fn eliminar(db: &mut Conexion, empresa: u64, id: u64, proveedor: bool) -> Result<(), ErrorEscritura> {
-        let tabla = if proveedor { "erp_proveedores" } else { "erp_clientes" };
-        db.escritura(|tx| {
+pub(in crate::modulos) fn eliminar(
+    db: &mut Conexion,
+    empresa: u64,
+    id: u64,
+    proveedor: bool,
+) -> Result<(), ErrorEscritura> {
+    let tabla = if proveedor {
+        "erp_proveedores"
+    } else {
+        "erp_clientes"
+    };
+    db.escritura(|tx| {
             let existe: Option<u64> = tx.exec_first(
                 format!("SELECT id FROM {tabla} WHERE id_empresa = ? AND id = ? AND deleted_at IS NULL FOR UPDATE"),
                 (empresa, id),
@@ -164,88 +194,114 @@ pub(in crate::modulos) fn eliminar(db: &mut Conexion, empresa: u64, id: u64, pro
         })
 }
 
-fn guardar(tx: &mut Conexion, empresa: u64, usuario: u64, id: Option<u64>, datos: DatosCliente) -> Result<(), ErrorEscritura> {
-        let marca = marca(tx);
-        let perfil = if let Some(id) = id {
-            let fila: Option<(u64, Option<String>)> = tx.exec_first(
+fn guardar(
+    tx: &mut Conexion,
+    empresa: u64,
+    usuario: u64,
+    id: Option<u64>,
+    datos: DatosCliente,
+) -> Result<(), ErrorEscritura> {
+    let marca = marca(tx);
+    let perfil = if let Some(id) = id {
+        let fila: Option<(u64, Option<String>)> = tx.exec_first(
                 "SELECT id, perfil FROM erp_clientes WHERE id_empresa = ? AND id = ? AND deleted_at IS NULL FOR UPDATE",
                 (empresa, id),
             ).map_err(error_escritura)?;
-            let (_, perfil) = fila.ok_or(ErrorEscritura::NoExiste)?;
-            perfil
-        } else {
-            None
-        };
-        let mut perfil = match perfil {
-            Some(perfil) => serde_json::from_str::<serde_json::Value>(&perfil)
-                .map_err(|_| ErrorEscritura::Almacenamiento)?,
-            None => serde_json::json!({}),
-        };
-        if perfil.as_array().is_some_and(Vec::is_empty) || perfil.is_null() {
-            perfil = serde_json::json!({});
-        }
+        let (_, perfil) = fila.ok_or(ErrorEscritura::NoExiste)?;
         perfil
-            .as_object_mut()
-            .ok_or(ErrorEscritura::Almacenamiento)?
-            .extend(datos.perfil.as_object().expect("perfil validado").clone());
-        let persona = persona_por_identificacion(tx,
-            datos.tipo, &datos.identificacion, datos.persona[0].1.as_deref().unwrap_or_default(), usuario)?;
-        let duplicado: Option<u64> = tx
-            .exec_first(
-                "SELECT id FROM erp_clientes WHERE id_empresa = ? AND id_persona = ?
+    } else {
+        None
+    };
+    let mut perfil = match perfil {
+        Some(perfil) => serde_json::from_str::<serde_json::Value>(&perfil)
+            .map_err(|_| ErrorEscritura::Almacenamiento)?,
+        None => serde_json::json!({}),
+    };
+    if perfil.as_array().is_some_and(Vec::is_empty) || perfil.is_null() {
+        perfil = serde_json::json!({});
+    }
+    perfil
+        .as_object_mut()
+        .ok_or(ErrorEscritura::Almacenamiento)?
+        .extend(datos.perfil.as_object().expect("perfil validado").clone());
+    let persona = persona_por_identificacion(
+        tx,
+        datos.tipo,
+        &datos.identificacion,
+        datos.persona[0].1.as_deref().unwrap_or_default(),
+        usuario,
+    )?;
+    let duplicado: Option<u64> = tx
+        .exec_first(
+            "SELECT id FROM erp_clientes WHERE id_empresa = ? AND id_persona = ?
              AND id <> ? LIMIT 1 FOR UPDATE",
-                (empresa, persona, id.unwrap_or(0)),
-            )
-            .map_err(error_escritura)?;
-        if duplicado.is_some() {
-            return Err(ErrorEscritura::Duplicado);
-        }
-        let perfil = perfil.to_string();
-        if let Some(id) = id {
-            tx.exec_drop(
+            (empresa, persona, id.unwrap_or(0)),
+        )
+        .map_err(error_escritura)?;
+    if duplicado.is_some() {
+        return Err(ErrorEscritura::Duplicado);
+    }
+    let perfil = perfil.to_string();
+    if let Some(id) = id {
+        tx.exec_drop(
                 &format!("UPDATE erp_clientes SET id_persona = ?, activo = ?, perfil = ?, id_usuario_modificacion = ?,
                     updated_at = {marca} WHERE id_empresa = ? AND id = ?"),
                 (persona, datos.activo, &perfil, usuario, empresa, id),
             ).map_err(error_escritura)?;
-        } else {
-            tx.exec_drop(
+    } else {
+        tx.exec_drop(
                 &format!("INSERT INTO erp_clientes (id_empresa, id_persona, activo, perfil, id_usuario_creacion, created_at, updated_at)
                     VALUES (?, ?, ?, ?, ?, {marca}, {marca})"),
                 (empresa, persona, datos.activo, &perfil, usuario),
             ).map_err(error_escritura)?;
-        }
-        actualizar_persona(tx, persona, usuario, datos.persona)?;
-        Ok(())
+    }
+    actualizar_persona(tx, persona, usuario, datos.persona)?;
+    Ok(())
 }
 
 pub(in crate::modulos) fn actualizar_persona(
-    tx: &mut Conexion, persona: u64, usuario: u64, campos: Vec<(&'static str, Option<String>)>,
+    tx: &mut Conexion,
+    persona: u64,
+    usuario: u64,
+    campos: Vec<(&'static str, Option<String>)>,
 ) -> mysql::Result<()> {
-        let marca = marca(tx);
-        let asignaciones = campos
-            .iter()
-            .map(|(clave, _)| format!("{clave} = ?"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let parametros = campos
-            .into_iter()
-            .map(|(_, valor)| Value::from(valor))
-            .chain([Value::from(usuario), Value::from(persona)])
-            .collect();
-        tx.exec_drop(
+    let marca = marca(tx);
+    let asignaciones = campos
+        .iter()
+        .map(|(clave, _)| format!("{clave} = ?"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let parametros = campos
+        .into_iter()
+        .map(|(_, valor)| Value::from(valor))
+        .chain([Value::from(usuario), Value::from(persona)])
+        .collect();
+    tx.exec_drop(
             &format!("UPDATE personas SET {asignaciones}, id_usuario_modificacion = ?, updated_at = {marca} WHERE id = ?"),
             Params::Positional(parametros),
         )
 }
 
 pub(in crate::modulos) fn persona_por_identificacion(
-    db: &mut Conexion, tipo: u64, identificacion: &str, nombre: &str, usuario: u64,
+    db: &mut Conexion,
+    tipo: u64,
+    identificacion: &str,
+    nombre: &str,
+    usuario: u64,
 ) -> mysql::Result<u64> {
     let marca = marca(db);
-    let conflicto = db.sql("ON DUPLICATE KEY UPDATE id = id", "ON CONFLICT (id_tipo_identificacion, identificacion) DO NOTHING");
-    db.exec_drop(&format!("INSERT INTO personas (id_tipo_identificacion,identificacion,nombre,
+    let conflicto = db.sql(
+        "ON DUPLICATE KEY UPDATE id = id",
+        "ON CONFLICT (id_tipo_identificacion, identificacion) DO NOTHING",
+    );
+    db.exec_drop(
+        &format!(
+            "INSERT INTO personas (id_tipo_identificacion,identificacion,nombre,
         id_usuario_creacion,id_usuario_modificacion,created_at,updated_at)
-        VALUES (?,?,?,?,?,{marca},{marca}) {conflicto}"), (tipo, identificacion, nombre, usuario, usuario))?;
+        VALUES (?,?,?,?,?,{marca},{marca}) {conflicto}"
+        ),
+        (tipo, identificacion, nombre, usuario, usuario),
+    )?;
     db.exec_first("SELECT id FROM personas WHERE id_tipo_identificacion = ? AND identificacion = ? FOR UPDATE",
         (tipo, identificacion))?.ok_or(mysql::Error::DriverError(mysql::DriverError::UnexpectedPacket))
 }
@@ -258,7 +314,9 @@ impl From<mysql::Error> for ErrorEscritura {
 
 fn error_escritura(error: mysql::Error) -> ErrorEscritura {
     match error {
-        mysql::Error::MySqlError(error) if error.code == 1062 || error.state == "23505" => ErrorEscritura::Duplicado,
+        mysql::Error::MySqlError(error) if error.code == 1062 || error.state == "23505" => {
+            ErrorEscritura::Duplicado
+        }
         _ => ErrorEscritura::Almacenamiento,
     }
 }
@@ -376,8 +434,8 @@ fn cliente(fila: Fila) -> Cliente {
 
 #[cfg(test)]
 mod pruebas {
-    use mysql::{Conn, prelude::Queryable};
     use super::*;
+    use mysql::{Conn, prelude::Queryable};
 
     #[test]
     #[ignore = "requiere una instancia de MariaDB aislada"]
@@ -490,7 +548,7 @@ mod pruebas {
             "INSERT INTO cb_operaciones VALUES (1,7,1,1,NULL,'2026-01-03','ingreso',3000),
                 (2,7,1,1,NULL,'2026-01-03','ingreso',2500), (3,7,1,1,2,'2026-01-04','reversa',2500)",
         ] {
-            db.query_drop(sql).unwrap();
+            db.exec_drop(sql, ()).unwrap();
         }
         let reporte = super::super::cartera::estado(
             db,

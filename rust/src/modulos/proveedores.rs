@@ -18,8 +18,12 @@ use super::{
         aplicacion,
         dominio::{Cliente as Registro, DatosCliente, Edicion, ErrorEscritura, Filtros, Pagina},
         http::filtros,
-        infraestructura::{actualizar_persona, edicion, eliminar as borrar, persona_por_identificacion},
-        presentacion::{Acciones, Directorio as Vista, formulario_directorio, render_ficha, render_listado},
+        infraestructura::{
+            actualizar_persona, edicion, eliminar as borrar, persona_por_identificacion,
+        },
+        presentacion::{
+            Acciones, Directorio as Vista, formulario_directorio, render_ficha, render_listado,
+        },
     },
     configuracion::persistencia::marca,
     directorios::{Consulta, Directorio, paginar},
@@ -45,8 +49,11 @@ enum Peticion {
 pub fn rutas() -> Router<Estado> {
     Router::new()
         .route("/proveedores", get(listar).post(crear))
-        .route("/proveedores/crear", get(nuevo))
-        .route("/proveedores/{id}", get(ficha).post(actualizar))
+        .route("/proveedores/create", get(nuevo))
+        .route(
+            "/proveedores/{id}",
+            get(ficha).post(actualizar).put(actualizar).delete(eliminar),
+        )
         .route("/proveedores/{id}/edit", get(editar))
         .route("/proveedores/{id}/eliminar", post(eliminar))
         .layer(DefaultBodyLimit::max(128 * 1024))
@@ -61,18 +68,27 @@ async fn editar(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path
 }
 
 async fn crear(
-    State(estado): State<Estado>, headers: HeaderMap, Form(formulario): Form<HashMap<String, String>>,
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Form(formulario): Form<HashMap<String, String>>,
 ) -> Response {
     modificar(estado, headers, None, Some(formulario)).await
 }
 
 async fn actualizar(
-    State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<u64>, Form(formulario): Form<HashMap<String, String>>,
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+    Form(formulario): Form<HashMap<String, String>>,
 ) -> Response {
     modificar(estado, headers, Some(id), Some(formulario)).await
 }
 
-async fn eliminar(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<u64>) -> Response {
+async fn eliminar(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+) -> Response {
     modificar(estado, headers, Some(id), None).await
 }
 
@@ -173,12 +189,17 @@ async fn responder(estado: Estado, headers: HeaderMap, peticion: Peticion) -> Re
             }
             Peticion::Editar(id) => {
                 let datos = if let Some(id) = id {
-                    edicion(&mut db, contexto.id_empresa(), id, true).map_err(db_error)?
+                    edicion(&mut db, contexto.id_empresa(), id, true)
+                        .map_err(db_error)?
                         .ok_or(StatusCode::NOT_FOUND)?
                 } else {
                     Edicion::default()
                 };
-                let titulo = if id.is_some() { "Editar proveedor" } else { "Nuevo proveedor" };
+                let titulo = if id.is_some() {
+                    "Editar proveedor"
+                } else {
+                    "Nuevo proveedor"
+                };
                 (titulo, formulario_directorio(id, &datos, &VISTA))
             }
         };
@@ -203,7 +224,10 @@ async fn responder(estado: Estado, headers: HeaderMap, peticion: Peticion) -> Re
 }
 
 async fn modificar(
-    estado: Estado, headers: HeaderMap, id: Option<u64>, formulario: Option<HashMap<String, String>>,
+    estado: Estado,
+    headers: HeaderMap,
+    id: Option<u64>,
+    formulario: Option<HashMap<String, String>>,
 ) -> Response {
     if !origen_valido(&estado, &headers) {
         return StatusCode::FORBIDDEN.into_response();
@@ -211,7 +235,9 @@ async fn modificar(
     let Some(usuario) = id_sesion(&estado, &headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    let ajax = headers.get(header::ACCEPT).and_then(|valor| valor.to_str().ok())
+    let ajax = headers
+        .get(header::ACCEPT)
+        .and_then(|valor| valor.to_str().ok())
         .is_some_and(|valor| valor.contains("application/json"));
     let (accion, mensaje) = match (id, formulario.is_some()) {
         (_, false) => ("eliminar", "Proveedor eliminado del listado."),
@@ -220,13 +246,30 @@ async fn modificar(
     };
     let base = estado.base.clone();
     let resultado = tokio::task::spawn_blocking(move || {
-        let disponible = |_| (StatusCode::SERVICE_UNAVAILABLE, "", "No se pudo guardar el cambio.");
+        let disponible = |_| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "",
+                "No se pudo guardar el cambio.",
+            )
+        };
         let mut db = Conexion::abrir(base).map_err(disponible)?;
-        let cuenta = panel::Cuenta::cargar(&mut db, usuario).map_err(disponible)?
-            .ok_or((StatusCode::UNAUTHORIZED, "", "Tu sesión venció. Vuelve a iniciar sesión."))?;
-        let empresa = cuenta.empresa.filter(|e| !e.configuracion_inicial_pendiente)
+        let cuenta = panel::Cuenta::cargar(&mut db, usuario)
+            .map_err(disponible)?
+            .ok_or((
+                StatusCode::UNAUTHORIZED,
+                "",
+                "Tu sesión venció. Vuelve a iniciar sesión.",
+            ))?;
+        let empresa = cuenta
+            .empresa
+            .filter(|e| !e.configuracion_inicial_pendiente)
             .filter(|_| cuenta.permiso("proveedores.lista", accion))
-            .ok_or((StatusCode::FORBIDDEN, "", "Tu cuenta no tiene permiso para realizar esta acción."))?;
+            .ok_or((
+                StatusCode::FORBIDDEN,
+                "",
+                "Tu cuenta no tiene permiso para realizar esta acción.",
+            ))?;
         let resultado = if let Some(formulario) = formulario {
             let mut datos = aplicacion::validar(&formulario)
                 .map_err(|(campo, mensaje)| (StatusCode::UNPROCESSABLE_ENTITY, campo, mensaje))?;
@@ -234,29 +277,63 @@ async fn modificar(
             for campo in ["ciudad", "provincia"] {
                 if let Some(valor) = formulario.get(campo).map(|v| v.trim()) {
                     if valor.chars().count() > 100 {
-                        return Err((StatusCode::UNPROCESSABLE_ENTITY, campo, "El valor excede la longitud permitida."));
+                        return Err((
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            campo,
+                            "El valor excede la longitud permitida.",
+                        ));
                     }
-                    perfil[campo] = if valor.is_empty() { Value::Null } else { json!(valor) };
+                    perfil[campo] = if valor.is_empty() {
+                        Value::Null
+                    } else {
+                        json!(valor)
+                    };
                 }
             }
             datos.perfil = perfil;
-            datos.persona.retain(|(campo, _)| matches!(*campo,"nombre" | "apellido") || formulario.contains_key(*campo));
+            datos.persona.retain(|(campo, _)| {
+                matches!(*campo, "nombre" | "apellido") || formulario.contains_key(*campo)
+            });
             db.escritura(|db| guardar(db, empresa.id, usuario, id, datos))
         } else {
-            borrar(&mut db, empresa.id, id.expect("la ruta recibe un proveedor"), true)
+            borrar(
+                &mut db,
+                empresa.id,
+                id.expect("la ruta recibe un proveedor"),
+                true,
+            )
         };
         resultado.map_err(|error| match error {
             ErrorEscritura::NoExiste => (StatusCode::NOT_FOUND, "", "Proveedor no encontrado."),
-            ErrorEscritura::Duplicado => (StatusCode::UNPROCESSABLE_ENTITY, "identificacion", "Ya existe un proveedor con esta identificación."),
-            ErrorEscritura::Almacenamiento => (StatusCode::SERVICE_UNAVAILABLE, "", "No se pudo guardar el cambio."),
+            ErrorEscritura::Duplicado => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "identificacion",
+                "Ya existe un proveedor con esta identificación.",
+            ),
+            ErrorEscritura::Almacenamiento => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "",
+                "No se pudo guardar el cambio.",
+            ),
         })
-    }).await;
+    })
+    .await;
     match resultado {
         Ok(Ok(())) if !ajax => Redirect::to("/proveedores").into_response(),
-        Ok(Ok(())) => (if id.is_none() { StatusCode::CREATED } else { StatusCode::OK }, Json(json!({"message": mensaje}))).into_response(),
+        Ok(Ok(())) => (
+            if id.is_none() {
+                StatusCode::CREATED
+            } else {
+                StatusCode::OK
+            },
+            Json(json!({"message": mensaje})),
+        )
+            .into_response(),
         Ok(Err((codigo, campo, mensaje))) => {
             let mut cuerpo = json!({"message": mensaje});
-            if !campo.is_empty() { cuerpo["errors"] = json!({campo: [mensaje]}); }
+            if !campo.is_empty() {
+                cuerpo["errors"] = json!({campo: [mensaje]});
+            }
             (codigo, Json(cuerpo)).into_response()
         }
         Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
@@ -264,28 +341,53 @@ async fn modificar(
 }
 
 fn guardar(
-    db: &mut Conexion, empresa: u64, usuario: u64, id: Option<u64>, datos: DatosCliente,
+    db: &mut Conexion,
+    empresa: u64,
+    usuario: u64,
+    id: Option<u64>,
+    datos: DatosCliente,
 ) -> Result<(), ErrorEscritura> {
-    let tipo = match datos.tipo { 1 => "cedula", 2 => "ruc", _ => "pasaporte" };
+    let tipo = match datos.tipo {
+        1 => "cedula",
+        2 => "ruc",
+        _ => "pasaporte",
+    };
     let marca = marca(db);
     let mut perfil = serde_json::Map::new();
     if let Some(id) = id {
-        let anterior: Option<(u64, Option<String>)> = db.exec_first("SELECT id,perfil FROM erp_proveedores
-            WHERE id_empresa = ? AND id = ? AND deleted_at IS NULL FOR UPDATE", (empresa,id))?;
+        let anterior: Option<(u64, Option<String>)> = db.exec_first(
+            "SELECT id,perfil FROM erp_proveedores
+            WHERE id_empresa = ? AND id = ? AND deleted_at IS NULL FOR UPDATE",
+            (empresa, id),
+        )?;
         let (_, anterior) = anterior.ok_or(ErrorEscritura::NoExiste)?;
         if let Some(anterior) = anterior {
-            let valor: Value = serde_json::from_str(&anterior).map_err(|_| ErrorEscritura::Almacenamiento)?;
-            if let Some(campos) = valor.as_object() { perfil = campos.clone(); }
+            let valor: Value =
+                serde_json::from_str(&anterior).map_err(|_| ErrorEscritura::Almacenamiento)?;
+            if let Some(campos) = valor.as_object() {
+                perfil = campos.clone();
+            }
         }
     }
-    let campo = |clave| datos.persona.iter().find(|(campo, _)| *campo == clave).and_then(|(_,v)| v.as_deref());
+    let campo = |clave| {
+        datos
+            .persona
+            .iter()
+            .find(|(campo, _)| *campo == clave)
+            .and_then(|(_, v)| v.as_deref())
+    };
     let nombres = campo("nombre").unwrap_or_default();
-    let nombre = format!("{nombres} {}", campo("apellido").unwrap_or_default()).trim_end().to_owned();
-    let persona = persona_por_identificacion(db, datos.tipo, &datos.identificacion, nombres, usuario)?;
+    let nombre = format!("{nombres} {}", campo("apellido").unwrap_or_default())
+        .trim_end()
+        .to_owned();
+    let persona =
+        persona_por_identificacion(db, datos.tipo, &datos.identificacion, nombres, usuario)?;
     let duplicado: Option<u64> = db.exec_first("SELECT id FROM erp_proveedores
         WHERE id_empresa = ? AND tipo_identificacion = ? AND identificacion = ? AND id <> ? LIMIT 1",
         (empresa,tipo,&datos.identificacion,id.unwrap_or(0)))?;
-    if duplicado.is_some() { return Err(ErrorEscritura::Duplicado); }
+    if duplicado.is_some() {
+        return Err(ErrorEscritura::Duplicado);
+    }
     perfil.extend(datos.perfil.as_object().expect("perfil validado").clone());
     let perfil = Value::Object(perfil).to_string();
     let (correo, telefono, direccion) = (campo("email"), campo("telefono"), campo("direccion"));

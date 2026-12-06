@@ -1175,6 +1175,7 @@ mod pruebas {
         use std::io::{Read, Write};
 
         let perfil = std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+        let archivos_pruebas = std::path::Path::new(&perfil).parent().unwrap().join("archivos-privados");
         let valores: HashMap<_, _> = dotenvy::from_path_iter(perfil).unwrap().map(Result::unwrap).collect();
         assert_eq!(valores["DB_HOST"], "127.0.0.1");
         assert_eq!(valores["DB_DATABASE"], "aitrol_pruebas");
@@ -1209,6 +1210,7 @@ mod pruebas {
 
         let mut estado = estado_prueba();
         estado.base = base.clone();
+        estado.archivos_privados = archivos_pruebas;
         estado.cifrado_clinico = Some(Arc::new(
             crate::modulos::clinica::cifrado::CifradoClinico::nuevo(&"A".repeat(32), "").unwrap(),
         ));
@@ -1225,6 +1227,8 @@ mod pruebas {
             .merge(crate::modulos::contabilidad::rutas())
             .merge(crate::modulos::inventarios::rutas())
             .merge(crate::modulos::comercial::http::rutas())
+            .merge(crate::modulos::clientes::http::rutas())
+            .merge(crate::modulos::proveedores::rutas())
             .route("/configuraciones/contexto-operativo", post(panel::http::contexto))
             .with_state(estado);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1236,7 +1240,7 @@ mod pruebas {
                 let mut tcp = std::net::TcpStream::connect(direccion).unwrap();
                 tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
                 let tipo = if cuerpo.starts_with('{') { "application/json" } else { "application/x-www-form-urlencoded" };
-                let acepta = if cuerpo.starts_with('{') && (ruta.starts_with("/configuraciones/usuarios") || ruta.starts_with("/contabilidad/asientos") || ruta.starts_with("/inventarios/") || ruta.starts_with("/compras/ordenes-compra") || ruta.starts_with("/hospital/")) { "application/json" } else { "*/*" };
+                let acepta = if cuerpo.starts_with('{') && (ruta.starts_with("/configuraciones/usuarios") || ruta.starts_with("/contabilidad/asientos") || ruta.starts_with("/inventarios/") || ruta.starts_with("/compras/ordenes-compra") || ruta.starts_with("/ventas/retenciones") || ruta.ends_with("/respaldo") || ruta.ends_with("/cobro") || ruta.ends_with("/contabilizar") || ruta.starts_with("/hospital/")) { "application/json" } else { "*/*" };
                 let credencial = if ruta.starts_with("/api/v1/contabilidad/") {
                     format!("Authorization: Bearer {cookie}")
                 } else {
@@ -1687,6 +1691,41 @@ mod pruebas {
             let cancelar=format!("{ordenes}/{rechazada}/aprobacion");
             peticion("POST",&cancelar,&sesion_revisor,"decision=rechazada",422);
             peticion("POST",&cancelar,&sesion_revisor,"decision=rechazada&motivo=Presupuesto+revisado",303);
+            let contacto = format!("tipo_identificacion=pasaporte&identificacion=COM{sufijo}&nombres=Contacto+de+prueba&activo=1");
+            peticion("GET","/clientes/create",&sesion_propia,"",200);
+            peticion("POST","/clientes",&sesion_propia,&contacto,303);
+            peticion("POST","/clientes",&sesion_propia,&contacto,422);
+            peticion("GET","/proveedores/create",&sesion_propia,"",200);
+            peticion("POST","/proveedores",&sesion_propia,&format!("{contacto}&ciudad=Guayaquil"),303);
+            let (cliente, proveedor_ficha) = db.exec_first::<(u64,u64),_>(
+                "SELECT c.id,p.id FROM erp_clientes c JOIN erp_proveedores p ON p.id_persona=c.id_persona AND p.id_empresa=c.id_empresa
+                WHERE c.id_empresa=? AND p.identificacion=?", (propia,format!("COM{sufijo}")),
+            ).unwrap().unwrap();
+            let cliente_url=format!("/clientes/{cliente}");
+            let proveedor_url=format!("/proveedores/{proveedor_ficha}");
+            let clientes=peticion("GET","/clientes",&sesion_propia,"",200);
+            assert!(clientes.contains(&format!("{cliente_url}/edit")) && clientes.contains(&format!("{cliente_url}/estado-de-cuenta")));
+            let proveedores=peticion("GET","/proveedores",&sesion_propia,"",200);
+            assert!(proveedores.contains(&format!("{proveedor_url}/edit")) && proveedores.contains(&format!("{proveedor_url}/eliminar")));
+            assert!(peticion("GET",&format!("{cliente_url}/edit"),&sesion_propia,"",200).contains("Contacto de prueba"));
+            assert!(peticion("GET",&format!("{proveedor_url}/edit"),&sesion_propia,"",200).contains("Guayaquil"));
+            peticion("GET",&format!("{proveedor_url}/edit"),&sesion_ajena,"",404);
+            peticion("POST",&proveedor_url,&sesion_ajena,&contacto,404);
+            peticion("POST",&proveedor_url,&sesion_propia,&format!("{contacto}&ciudad=Duran"),303);
+            assert!(peticion("GET",&format!("{proveedor_url}/edit"),&sesion_propia,"",200).contains("Duran"));
+
+            let venta = db.exec_first::<u64,_>("INSERT INTO com_documentos
+                (id_empresa,id_sucursal,modulo,tipo,numero,emisor,id_cliente,tercero,fecha,subtotal,impuesto,total)
+                VALUES (?,?,'ventas','documentos','VENTA-CTX',0,?,'Contacto de prueba',?,10000,1500,11500) RETURNING id",
+                (propia,sucursal,cliente,&hoy)).unwrap().unwrap();
+            crate::modulos::comercial::comprobantes_web(
+                &mut db,&peticion,(propia,sucursal,venta),&hoy,(&sesion_propia,&sesion_ajena),
+            );
+            let cartera=peticion("GET",&format!("{cliente_url}/estado-de-cuenta"),&sesion_propia,"",200);
+            assert!(cartera.contains("VENTA-CTX") && cartera.contains("USD 99.50"));
+            peticion("POST",&format!("{proveedor_url}/eliminar"),&sesion_propia,"",303);
+            peticion("GET",&proveedor_url,&sesion_propia,"",404);
+            peticion("POST",&format!("{cliente_url}/eliminar"),&sesion_propia,"",303);
             let cama = db.exec_first::<u64,_>("SELECT id FROM hosp_camas WHERE id_empresa=? AND codigo='CAMA-PROPIA'",(propia,)).unwrap().unwrap();
             let ajena_cama = db.exec_first::<u64,_>("SELECT id FROM hosp_camas WHERE id_empresa=? AND codigo='CAMA-AJENA'",(ajena,)).unwrap().unwrap();
             assert!(peticion("GET","/hospital/configuracion/camas",&sesion_propia,"",200).contains("Nueva sala o habitación"));

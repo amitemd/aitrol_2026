@@ -9,9 +9,12 @@ pub struct Acciones {
     pub crear: bool,
     pub actualizar: bool,
     pub asiento: bool,
+    pub contabilizar: bool,
+    pub cobrar: bool,
     pub retencion: bool,
     pub devolucion: bool,
     pub recepcion: bool,
+    pub aprobaciones: bool,
 }
 
 pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &Pagina, acciones: &Acciones) -> String {
@@ -21,6 +24,14 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     let hasta = escapar(filtros.hasta.unwrap_or_default());
     let por_pagina = filtros.por_pagina;
     let total = pagina.total;
+    let (tercero, subtitulo) = if registro.origen().0 == "ventas" { ("Cliente","Ventas") } else { ("Proveedor","Compras") };
+    let numero_titulo = if matches!(registro,Registro::Compra) { "Número de comprobante" } else { "Número" };
+    let buscar_texto = if matches!(registro,Registro::Compra) { "Número, clave de acceso o proveedor" }
+        else if registro.origen().0 == "ventas" { "Número o cliente" } else { "Número o proveedor" };
+    let limpiar = if !filtros.q.is_empty() || filtros.desde.is_some() || filtros.hasta.is_some() {
+        format!(r#"<a class="btn btn-outline-secondary" href="{ruta}" data-ajax-list-link>Limpiar</a>"#)
+    } else { String::new() };
+    let registros=if total==1 {"documento"}else{"documentos"};
     let crear = match (registro, acciones.crear) {
         (Registro::Compra, true) => r#"<a class="btn btn-primary ms-auto" href="/compras/documentos/crear"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva compra</a>"#,
         (Registro::Venta, true) => r#"<a class="btn btn-primary ms-auto" href="/ventas/documentos/crear"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva factura</a>"#,
@@ -29,25 +40,27 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
         (Registro::OrdenCompra, true) => r#"<a class="btn btn-primary ms-auto" href="/compras/ordenes-compra/crear">Nueva orden</a>"#,
         _ => "",
     };
-    let aprobaciones = if matches!(registro, Registro::OrdenCompra) {
+    let aprobaciones = if matches!(registro, Registro::OrdenCompra) && acciones.aprobaciones {
         r#"<a class="btn btn-outline-primary" href="/compras/ordenes-compra/aprobaciones">Aprobaciones</a>"#
     } else { "" };
     let mut html = format!(
         r#"<div class="app-content-header clientes-cabecera">
       <div class="container-fluid d-flex gap-3 align-items-center"><span class="clientes-icono" aria-hidden="true"><i class="bi bi-receipt"></i></span>
-      <h1 class="mb-0 fs-3 fw-semibold">{titulo}</h1>{crear}{aprobaciones}</div></div>
-      <div class="app-content"><div class="container-fluid"><div class="card clientes-directorio">
-      <div class="card-header bg-body"><form method="get" class="d-flex flex-wrap align-items-end gap-2" role="search">
-        <div><label class="form-label" for="q">Buscar</label><input class="form-control" id="q" type="search" name="q" value="{q}" placeholder="Número o tercero"></div>
-        <div><label class="form-label" for="desde">Desde</label><input class="form-control" id="desde" type="date" name="desde" value="{desde}"></div>
-        <div><label class="form-label" for="hasta">Hasta</label><input class="form-control" id="hasta" type="date" name="hasta" value="{hasta}"></div>
-        <input type="hidden" name="per_page" value="{por_pagina}"><button class="btn btn-outline-primary" type="submit">Buscar</button>
-      </form></div>
-      <div class="table-responsive"><table class="table table-hover align-middle mb-0">
-      <thead class="clientes-tabla-cabecera"><tr><th>Número</th><th>Fecha</th><th>Tercero</th><th class="text-end">Subtotal</th><th class="text-end">Impuesto</th><th class="text-end">Total</th><th>Estado</th><th scope="col"><span class="visually-hidden">Acciones</span></th></tr></thead><tbody>"#
+      <div><h1 class="mb-0 fs-3 fw-semibold">{titulo}</h1><small class="text-body-secondary">{subtitulo}</small></div>{crear}{aprobaciones}</div></div>
+      <div class="app-content"><div class="container-fluid"><div class="card clientes-directorio" data-ajax-list>
+      <form action="{ruta}" method="get" class="row g-2 align-items-end m-0 p-3 border-bottom" role="search" data-ajax-search>
+        <div class="col-12 col-sm-5 col-lg-4"><label class="form-label" for="q">Buscar</label>
+          <input class="form-control" id="q" type="search" name="q" value="{q}" maxlength="120" placeholder="{buscar_texto}"></div>
+        <div class="col-6 col-sm-3 col-lg-auto"><label class="form-label" for="desde">Desde</label><input class="form-control" id="desde" type="date" name="desde" value="{desde}"></div>
+        <div class="col-6 col-sm-3 col-lg-auto"><label class="form-label" for="hasta">Hasta</label><input class="form-control" id="hasta" type="date" name="hasta" value="{hasta}"></div>
+        <div class="col-auto d-flex gap-2"><input type="hidden" name="per_page" value="{por_pagina}"><button class="btn btn-outline-primary" type="submit">Filtrar</button>{limpiar}</div>
+      </form>
+      <div class="px-3 py-2 small text-body-secondary border-bottom">{total} {registros}</div>
+      <div class="table-responsive"><table class="table table-hover align-middle mb-0"><caption class="visually-hidden">{titulo}</caption>
+      <thead class="clientes-tabla-cabecera"><tr><th>{numero_titulo}</th><th>Fecha</th><th>{tercero}</th><th class="text-end">Total</th><th>Estado</th><th scope="col" class="text-end">Acciones</th></tr></thead><tbody>"#
     );
     if pagina.documentos.is_empty() {
-        html.push_str(r#"<tr><td colspan="8" class="text-center p-4">No hay documentos para los filtros seleccionados.</td></tr>"#);
+        html.push_str(r#"<tr><td colspan="6" class="text-center p-4">No hay documentos para los filtros seleccionados.</td></tr>"#);
     }
     for d in &pagina.documentos {
         let (estado, clase) = match (d.anulado,d.acciones.estado_aprobacion.as_deref()) {
@@ -61,6 +74,24 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
         if let Some(clave)=&d.acciones.clave_compra {
             write!(referencia,r#"<small class="d-block fw-normal text-body-secondary text-break">Clave: {}</small>"#,escapar(clave)).unwrap();
         }
+        let mut estado_adicional=String::new();
+        if matches!(registro,Registro::Venta) && !d.anulado {
+            let saldo=d.acciones.saldo_cobro;
+            let etiqueta=match saldo.cmp(&0) {
+                std::cmp::Ordering::Less=>"Saldo a favor",
+                std::cmp::Ordering::Equal=>"Saldada",
+                std::cmp::Ordering::Greater=>"Por cobrar",
+            };
+            write!(estado_adicional,r#"<small class="d-block text-body-secondary mt-1">{etiqueta}</small>"#).unwrap();
+            if saldo!=0 {
+                write!(estado_adicional,r#"<small class="d-block text-body-secondary">USD {}</small>"#,
+                    importe(saldo.unsigned_abs().min(u128::from(u64::MAX)) as u64)).unwrap();
+            }
+        }
+        if let Some(sri)=&d.acciones.estado_sri {
+            let (etiqueta,clase)=super::sri::etiqueta(sri);
+            write!(estado_adicional,r#"<span class="badge {clase} mt-1">SRI · {}</span>"#,escapar(etiqueta)).unwrap();
+        }
         if d.acciones.asiento.is_some() || d.acciones.reversion.is_some() {
             let numero=d.acciones.asiento.map(|(_,n)|format!("Asiento N.º {n}"));
             let reversion=d.acciones.reversion.map(|(_,n)|format!("Reversión N.º {n}"));
@@ -71,8 +102,8 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
         write!(
             html,
             r#"<tr><th scope="row"><a href="{ruta}/{}" data-ajax-open="Detalle del documento">{}</a>{referencia}</th><td class="text-nowrap">{}</td><td>{}</td>
-            <td class="text-end">{}</td><td class="text-end">{}</td><td class="text-end">{}</td>
-            <td><span class="badge rounded-pill {clase}">{estado}</span></td>
+            <td class="text-end">{}</td>
+            <td><span class="badge rounded-pill {clase}">{estado}</span>{estado_adicional}</td>
             <td class="text-end"><div class="d-inline-flex gap-1 align-items-center"><a href="{ruta}/{}" class="btn btn-sm btn-outline-secondary accion-fila-icono"
                 title="Ver detalle" aria-label="Ver detalle" data-ajax-open="Detalle del documento">
                 <i class="bi bi-eye" aria-hidden="true"></i></a>{menu}</div></td></tr>"#,
@@ -80,8 +111,6 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
             escapar(&d.numero),
             escapar(&d.fecha),
             escapar(&d.tercero),
-            importe(d.subtotal),
-            importe(d.impuesto),
             importe(d.total),
             d.id,
         )
@@ -111,6 +140,9 @@ fn menu_documento(registro:Registro,ruta:&str,d:&Documento,acciones:&Acciones)->
         write!(menu,r#"<a href="{}" class="dropdown-item d-flex gap-2 align-items-center"{apertura}><i class="bi {icono}" aria-hidden="true"></i>{}</a>"#,
             escapar(destino),escapar(etiqueta)).unwrap();
     };
+    if matches!(registro,Registro::Venta) && acciones.cobrar && d.acciones.asiento.is_some() && !d.anulado && d.acciones.saldo_cobro>0 {
+        agregar(&mut menu,&format!("{base}/cobro"),"Registrar cobro","bi-cash-coin",false);
+    }
     if matches!(registro,Registro::Venta|Registro::Compra) {
         agregar(&mut menu,&format!("{base}/trazabilidad"),"Ver trazabilidad","bi-diagram-3",true);
         if !d.anulado && acciones.retencion {
@@ -122,18 +154,28 @@ fn menu_documento(registro:Registro,ruta:&str,d:&Documento,acciones:&Acciones)->
     }
     if let Some((id_asiento,_))=d.acciones.asiento.filter(|_|acciones.asiento) {
         agregar(&mut menu,&format!("/contabilidad/asientos/{id_asiento}"),"Ver asiento","bi-journal-text",true);
+    } else if matches!(registro,Registro::Venta) && d.acciones.asiento.is_none() && !d.anulado && acciones.contabilizar {
+        write!(menu,r#"<form method="post" action="{base}/contabilizar" data-ajax-action data-ajax-urlencoded
+          data-accion-confirmar="¿Generar el asiento de esta factura?"><button class="dropdown-item d-flex gap-2 align-items-center" type="submit">
+          <i class="bi bi-journal-plus" aria-hidden="true"></i>Generar asiento</button></form>"#).unwrap();
     }
     if matches!(registro,Registro::Compra) && d.acciones.respaldo {
         agregar(&mut menu,&format!("{base}/respaldo/archivo"),"Ver archivo","bi-file-earmark-text",false);
+    } else if matches!(registro,Registro::Compra) && acciones.actualizar {
+        agregar(&mut menu,&format!("{base}/respaldo"),"Subir archivo","bi-upload",false);
     }
     if d.acciones.xml {
-        agregar(&mut menu,&format!("{base}/xml"),"Descargar XML","bi-download",false);
+        let sufijo=if matches!(registro,Registro::Venta) { "sri/xml" } else { "xml" };
+        agregar(&mut menu,&format!("{base}/{sufijo}"),"Descargar XML","bi-download",false);
+    }
+    if d.acciones.estado_sri.is_some() {
+        agregar(&mut menu,&format!("{base}/sri"),"Ver log del SRI","bi-clock-history",true);
     }
     if matches!(registro,Registro::Compra) && d.acciones.cotejada && acciones.devolucion && !d.anulado {
-        agregar(&mut menu,&format!("{base}/devoluciones"),"Devoluciones de mercadería","bi-box-arrow-up-right",true);
+        agregar(&mut menu,&format!("{base}/devoluciones"),"Devoluciones de mercadería","bi-box-arrow-up-right",false);
     }
     if matches!(registro,Registro::OrdenCompra) && acciones.recepcion {
-        if d.acciones.estado_aprobacion.is_some() {
+        if acciones.aprobaciones && d.acciones.estado_aprobacion.is_some() {
             agregar(&mut menu,&format!("{base}/aprobacion"),"Revisar aprobación","bi-clipboard-check",false);
         }
         agregar(&mut menu,&format!("{base}/recepciones/gestionar"),"Recepciones de la orden","bi-box-arrow-in-down",false);
@@ -146,9 +188,49 @@ fn menu_documento(registro:Registro,ruta:&str,d:&Documento,acciones:&Acciones)->
     if acciones.actualizar && anulable && !d.anulado {
         if !menu.is_empty(){menu.push_str(r#"<hr class="dropdown-divider my-1">"#);}
         let etiqueta=if matches!(registro,Registro::Venta|Registro::Compra) {"Anular factura"} else {"Anular retención"};
-        agregar(&mut menu,&format!("{base}/anular"),etiqueta,"bi-x-circle",true);
+        agregar(&mut menu,&format!("{base}/anular"),etiqueta,"bi-x-circle",false);
     }
     crate::modulos::clientes::presentacion::menu_contextual(&format!("acciones-comercial-{id}"),&menu)
+}
+
+pub(super) fn formulario_respaldo(d: &Documento) -> String {
+    format!(r#"<div class="app-content-header"><div class="container-fluid">
+        <a href="/compras/documentos" class="text-decoration-none"><i class="bi bi-arrow-left" aria-hidden="true"></i> Facturas de compra</a>
+        <h1 class="fs-3 mt-2 mb-0">Adjuntar respaldo de compra</h1></div></div>
+        <div class="app-content"><div class="container-fluid">
+        <form method="post" action="/compras/documentos/{}/respaldo" class="card" data-respaldo-compra>
+          <div class="card-body"><p class="fw-semibold">{} · {}</p><div class="alert alert-danger" role="alert" hidden data-respaldo-error></div>
+            <label class="form-label" for="respaldo-archivo">Archivo de respaldo</label>
+            <input type="file" name="archivo" id="respaldo-archivo" class="form-control" accept="application/pdf,image/jpeg,image/png,image/webp" required>
+            <p class="form-text mb-0">PDF, JPG, PNG o WebP de hasta 10 MB.</p>
+          </div><div class="card-footer d-flex justify-content-end gap-2">
+            <a href="/compras/documentos" class="btn btn-outline-secondary">Cancelar</a>
+            <button type="submit" class="btn btn-primary">Guardar respaldo</button>
+          </div></form></div></div>"#,d.id,escapar(&d.numero),escapar(&d.tercero))
+}
+
+pub(super) fn formulario_cobro(d: &Documento, hoy: &str, saldo: u64, cuentas: &[(u64,String,String)], clave: &str) -> String {
+    let opciones=cuentas.iter().map(|(id,codigo,nombre)|format!(r#"<option value="{id}">{} · {}</option>"#,escapar(codigo),escapar(nombre))).collect::<String>();
+    let deshabilitado=if cuentas.is_empty() { " disabled" } else { "" };
+    let aviso=if cuentas.is_empty() { r#"<p class="alert alert-warning">Configura una caja o cuenta bancaria en USD para esta sucursal.</p>"# } else { "" };
+    let maximo=super::xml_compra::decimal(saldo.min(10_000_000_000),2);
+    format!(r#"<div class="app-content-header"><div class="container-fluid">
+        <a href="/ventas/documentos" class="text-decoration-none"><i class="bi bi-arrow-left" aria-hidden="true"></i> Facturas de venta</a>
+        <h1 class="fs-3 mt-2 mb-0">Registrar cobro</h1></div></div>
+        <div class="app-content"><div class="container-fluid">
+        <form method="post" action="/ventas/documentos/{}/cobro" class="card" data-cobro-venta>
+          <div class="card-body"><p class="fw-semibold">{} · {}</p><p>Saldo pendiente <strong>USD {}</strong></p>{aviso}
+            <div class="alert alert-danger" role="alert" hidden data-respaldo-error></div>
+            <input type="hidden" name="clave_operacion" value="{clave}">
+            <div class="row g-3"><label class="col-md-6">Caja o banco<select class="form-select mt-1" name="id_cuenta" required>
+              <option value="">Selecciona una cuenta</option>{opciones}</select></label>
+            <label class="col-md-3">Fecha<input type="date" class="form-control mt-1" name="fecha" value="{hoy}" max="{hoy}" min="{}" required></label>
+            <label class="col-md-3">Importe USD<input type="number" class="form-control mt-1" name="importe" value="{maximo}" min="0.01" max="{maximo}" step="0.01" required></label>
+            <label class="col-12">Referencia<input class="form-control mt-1" name="referencia" maxlength="120" required></label></div>
+          </div><div class="card-footer d-flex justify-content-end gap-2">
+            <a href="/ventas/documentos" class="btn btn-outline-secondary">Cancelar</a>
+            <button type="submit" class="btn btn-primary"{deshabilitado}>Registrar cobro</button>
+          </div></form></div></div>"#,d.id,escapar(&d.numero),escapar(&d.tercero),importe(saldo),escapar(&d.fecha))
 }
 
 pub fn formulario_compra(hoy: &str, periodo: u16, puede_cotejar: bool) -> String {

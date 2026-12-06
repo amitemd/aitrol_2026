@@ -97,6 +97,8 @@ pub struct DatosAcciones {
     pub xml: bool,
     pub respaldo: bool,
     pub cotejada: bool,
+    pub saldo_cobro: i128,
+    pub estado_sri: Option<String>,
 }
 
 pub struct Detalle {

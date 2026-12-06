@@ -1,7 +1,7 @@
 use std::{collections::HashMap, fmt::Write};
 
-use axum::http::StatusCode;
 use crate::persistencia::{Conexion, Consulta};
+use axum::http::StatusCode;
 
 use crate::{
     modulos::{comercial::http::fecha_valida, panel::infraestructura::fecha},
@@ -15,10 +15,13 @@ fn facturas(db: &Conexion) -> String {
         "f.fecha + COALESCE(NULLIF(f.datos_factura->>'plazo_dias', 'null')::integer, 0)",
     );
     let texto = db.sql("CHAR", "TEXT");
-    let fin_dia = db.sql("DATE_ADD(cfg.corte, INTERVAL 29 HOUR)", "cfg.corte + INTERVAL '29 hours'");
+    let fin_dia = db.sql(
+        "DATE_ADD(cfg.corte, INTERVAL 29 HOUR)",
+        "cfg.corte + INTERVAL '29 hours'",
+    );
     format!("
 WITH cfg AS (SELECT CAST(? AS {entero}) AS empresa, CAST(? AS {entero}) AS sucursal,
-    CAST(? AS {entero}) AS cliente, CAST(? AS DATE) AS corte, CONCAT('%', ?, '%') AS patron,
+    CAST(? AS {entero}) AS cliente, CAST(? AS DATE) AS corte, CONCAT('%', CAST(? AS {texto}), '%') AS patron,
     LOWER(CAST(? AS {texto})) AS identificacion, LOWER(CAST(? AS {texto})) AS nombre),
 facturas AS (
     SELECT f.id, f.numero, f.fecha, CAST(f.total AS {entero}) AS total,
@@ -93,7 +96,15 @@ pub fn estado(
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
     let q_normalizado = q.to_lowercase();
-    let valores = (empresa, *sucursal, cliente, corte, q_normalizado.as_str(), identificacion.as_str(), nombre.as_str());
+    let valores = (
+        empresa,
+        *sucursal,
+        cliente,
+        corte,
+        q_normalizado.as_str(),
+        identificacion.as_str(),
+        nombre.as_str(),
+    );
     let consulta = facturas(db);
     let entero = db.sql("SIGNED", "BIGINT");
     let sql_resumen = format!(
@@ -106,8 +117,14 @@ pub fn estado(
         .map_err(unavailable)?
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let inicio = (pagina - 1) * 25;
-    let emision = db.sql("DATE_FORMAT(fecha,'%d/%m/%Y')", "to_char(fecha, 'DD/MM/YYYY')");
-    let vence = db.sql("DATE_FORMAT(vence,'%d/%m/%Y')", "to_char(vence, 'DD/MM/YYYY')");
+    let emision = db.sql(
+        "DATE_FORMAT(fecha,'%d/%m/%Y')",
+        "to_char(fecha, 'DD/MM/YYYY')",
+    );
+    let vence = db.sql(
+        "DATE_FORMAT(vence,'%d/%m/%Y')",
+        "to_char(vence, 'DD/MM/YYYY')",
+    );
     let sql_filas = format!("{consulta} SELECT numero, {emision}, {vence}, total,
         CAST(debitos AS {entero}), CAST(creditos AS {entero}), CAST(retenido AS {entero}), CAST(cobrado AS {entero}), CAST(saldo AS {entero})
         FROM saldos ORDER BY fecha DESC,id DESC LIMIT 25 OFFSET {inicio}");
