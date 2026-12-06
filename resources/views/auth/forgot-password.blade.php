@@ -8,7 +8,7 @@
         @if ($correoDisponible)
             <p>Ingresa el correo de tu cuenta para recibir un enlace de recuperación.</p>
         @else
-            <p>Solicita al administrador de Aitrol un enlace de recuperación para tu cuenta.</p>
+            <p>Solicita al administrador de Aitrol un código de recuperación para tu cuenta.</p>
         @endif
     </header>
 
@@ -27,6 +27,7 @@
                 @error('email') <p id="email-error" class="access-error">{{ $message }}</p> @enderror
             </div>
             <button class="btn btn-primary access-button" type="submit">Enviar enlace</button>
+            <a class="access-back" href="{{ route('password.request', ['modo' => 'codigo']) }}">Usar código de recuperación</a>
             <a class="access-back" href="{{ route('dashboard') }}">Volver al inicio de sesión</a>
         </form>
     @else
@@ -34,7 +35,7 @@
             @error('email')
                 <p class="access-error" role="alert">{{ $message }}</p>
             @enderror
-            <p class="access-status access-status-info">La recuperación por correo aún no está configurada.</p>
+            <a class="btn btn-primary access-button" href="{{ route('password.request', ['modo' => 'codigo']) }}">Usar código de recuperación</a>
             <a class="access-back" href="{{ route('dashboard') }}">Volver al inicio de sesión</a>
         </div>
     @endif

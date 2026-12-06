@@ -20,6 +20,10 @@ La copia de trabajo contiene Laravel 13 en la raíz, Rust en `rust/` y los recur
 
 El inventario módulo por módulo y método por método está en [MIGRATION_PARITY_MATRIX.md](MIGRATION_PARITY_MATRIX.md). [ROUTE_PARITY.md](ROUTE_PARITY.md) documenta cómo regenerarlo y los alias revisados.
 
+Las dos instalaciones PHP usan Laravel 13.44.1 y registran las mismas 1.010 rutas, incluidas 651 rutas web administrativas. Coinciden el método, la URI, el nombre, el controlador y los middleware declarados. En 406 archivos PHP y Blade compartidos del alcance revisado hay 19 con diferencias de contenido. La instalación principal tiene además cinco servicios propios relacionados con la integración con Rust y la cola de importaciones.
+
+Las instalaciones PHP permiten pegar un código de recuperación de un solo uso en la pantalla de acceso. El comando de terminal existente lo emite con la opción `--codigo` y no envía correo. La misma cuenta y el código deben coincidir para cambiar la contraseña. La pantalla equivalente de Rust sigue pendiente.
+
 La evolución mensual del Panel general abre en Área desde el primer acceso en Laravel y Rust. Un período sin movimientos muestra doce meses en cero para las series autorizadas. Ambos conservan el tipo de gráfico guardado por el usuario. Las pruebas HTTP de Laravel y Rust verifican el caso sin movimientos en bases PostgreSQL descartables.
 
 ### Procesos fuera del router

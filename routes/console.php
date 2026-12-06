@@ -205,22 +205,30 @@ Artisan::command('aitrol:usuario-crear {email} {nombre} {--administrador : Crear
     return 0;
 })->purpose('Crear un usuario del ERP');
 
-Artisan::command('aitrol:enlace-recuperacion {email}', function (): int {
-    $usuario = User::query()->where('email', $this->argument('email'))->first();
+Artisan::command('aitrol:enlace-recuperacion {email} {--codigo : Mostrar solo el código para pegarlo en Aitrol}', function (): int {
+    $email = Str::lower(trim((string) $this->argument('email')));
+    $usuario = User::query()->whereRaw('LOWER(email) = ?', [$email])->where('activo', true)->first();
 
     if ($usuario === null) {
-        $this->error('No se encontró una cuenta con ese correo.');
+        $this->error('No se encontró una cuenta activa con ese correo.');
 
         return 1;
     }
 
-    $notificacion = new ResetPassword(Password::createToken($usuario));
+    $token = Password::createToken($usuario);
+    if ($this->option('codigo')) {
+        $this->line($token);
+
+        return 0;
+    }
+
+    $notificacion = new ResetPassword($token);
 
     $this->info('Abre este enlace para definir una nueva contraseña. Es de un solo uso.');
     $this->line($notificacion->toMail($usuario)->actionUrl);
 
     return 0;
-})->purpose('Generar un enlace de recuperación desde la consola');
+})->purpose('Generar un enlace o un código de recuperación desde la consola');
 
 Artisan::command('personas:token {email} {nombre} {--dias=90}', function (): int {
     $usuario = User::query()->where('email', $this->argument('email'))

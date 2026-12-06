@@ -22,8 +22,16 @@ final class RecuperacionClaveController extends Controller
 {
     public function __construct(private readonly CorreoDeAcceso $correo) {}
 
-    public function create(): View
+    public function create(Request $request): View|Response
     {
+        if ($request->query('modo') === 'codigo') {
+            return response()->view('auth.reset-password', [
+                'token' => '',
+                'email' => '',
+                'usaCodigo' => true,
+            ])->header('Cache-Control', 'no-store');
+        }
+
         return view('auth.forgot-password', ['correoDisponible' => $this->correo->disponible()]);
     }
 
@@ -77,8 +85,12 @@ final class RecuperacionClaveController extends Controller
         });
 
         if ($resultado !== Password::PasswordReset) {
-            return to_route('password.request')->withErrors([
-                'email' => 'El enlace es inválido o ha vencido. Solicita uno nuevo.',
+            $usaCodigo = $request->query('modo') === 'codigo';
+
+            return to_route('password.request', $usaCodigo ? ['modo' => 'codigo'] : [])->withErrors([
+                'email' => $usaCodigo
+                    ? 'El código es inválido o ha vencido. Solicita uno nuevo.'
+                    : 'El enlace es inválido o ha vencido. Solicita uno nuevo.',
             ]);
         }
 
