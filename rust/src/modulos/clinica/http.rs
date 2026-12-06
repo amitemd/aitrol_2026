@@ -3,7 +3,7 @@ use axum::{
     extract::{DefaultBodyLimit, FromRequest, OriginalUri, Path, Query, Request, State},
     http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Redirect, Response},
-    routing::{any, get, post},
+    routing::{any, delete, get, post},
 };
 use std::collections::HashMap;
 
@@ -51,14 +51,18 @@ pub fn rutas(origen_laravel: Option<String>) -> Router<Estado> {
         "/hospital/servicios/{area}",
         get(
             |State(estado), headers, Path(area): Path<String>, Query(filtros)| async move {
-                let Some(unidad) = Unidad::desde(&area) else {
-                    return StatusCode::NOT_FOUND.into_response();
-                };
-                cargar(estado, headers, filtros, Pantalla::Censo(unidad)).await
+                if matches!(area.as_str(), "emergencia" | "cirugia") {
+                    let unidad = Unidad::desde(&area).expect("unidad hospitalaria");
+                    cargar(estado, headers, filtros, Pantalla::Censo(unidad)).await
+                } else {
+                    super::servicios::bandeja(estado, headers, area, filtros).await
+                }
             },
         ),
     )
     .merge(super::hospital::rutas())
+    .merge(super::servicios::rutas())
+    .merge(super::emergencia::rutas())
     .merge(match origen_laravel {
         Some(origen) => rutas_ambulatorio_laravel(origen),
         None => rutas_ambulatorio_nativo(),
@@ -104,6 +108,9 @@ fn rutas_ambulatorio_nativo() -> Router<Estado> {
     .route("/ambulatorio/turnos/{id}/recepcion", post(recepcion))
     .route("/ambulatorio/turnos/{id}/atencion", post(atencion))
     .route("/ambulatorio/catalogos/cie10", get(buscar_cie10))
+    .route("/ambulatorio/catalogos/medicamentos", get(buscar_medicamentos))
+    .route("/ambulatorio/turnos/{id}/recetas/{registro}", delete(retirar_receta))
+    .route("/ambulatorio/turnos/{id}/receta/imprimir", get(imprimir_receta))
     .route(
         "/ambulatorio/turnos/{id}/notas",
         post(guardar_nota).layer(DefaultBodyLimit::max(524_288)),
@@ -264,6 +271,46 @@ async fn descargar_adjunto(
             ("cache-control", "private, no-store".into()),
             ("x-content-type-options", "nosniff".into()),
         ], bytes).into_response())
+    }).await
+}
+
+async fn buscar_medicamentos(State(estado):State<Estado>,headers:HeaderMap,Query(q):Query<HashMap<String,String>>) -> Response {
+    if !host_valido(&estado,&headers) {return StatusCode::BAD_REQUEST.into_response();}
+    let Some(actor)=id_sesion(&estado,&headers) else {return StatusCode::UNAUTHORIZED.into_response();};
+    let termino=q.get("q").cloned().unwrap_or_default();
+    if !(2..=80).contains(&termino.trim().chars().count()){return error_json(StatusCode::UNPROCESSABLE_ENTITY,"q","Ingresa entre 2 y 80 caracteres.");}
+    let pagina=match q.get("page") {
+        None=>1,
+        Some(pagina)=>match pagina.parse().ok().filter(|pagina|(1..=1000).contains(pagina)){
+            Some(pagina)=>pagina,
+            None=>return error_json(StatusCode::UNPROCESSABLE_ENTITY,"page","Selecciona una página válida."),
+        },
+    };
+    ejecutar_mutacion(estado,actor,"ambulatorio.ficha","escribir",move |db,empresa,_|{
+        super::receta::buscar(db,empresa,&termino,pagina).map_err(|e|e.respuesta().0)
+    }).await
+}
+
+async fn retirar_receta(State(estado):State<Estado>,headers:HeaderMap,Path((id,registro)):Path<(u64,u64)>) -> Response {
+    if !origen_valido(&estado,&headers){return StatusCode::FORBIDDEN.into_response();}
+    let Some(actor)=id_sesion(&estado,&headers)else{return StatusCode::UNAUTHORIZED.into_response();};
+    let cifrado=estado.cifrado_clinico.clone();
+    ejecutar_mutacion(estado,actor,"ambulatorio.ficha","escribir",move |db,empresa,cuenta|{
+        let cifrado=cifrado.as_deref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        Ok(match super::receta::retirar(db,cifrado,empresa,id,registro,actor,cuenta.usuario.administrador) {
+            Ok(())=>StatusCode::NO_CONTENT.into_response(),
+            Err(error)=>{let (estado,campo,mensaje)=error.respuesta();error_json(estado,campo,mensaje)}
+        })
+    }).await
+}
+
+async fn imprimir_receta(State(estado):State<Estado>,headers:HeaderMap,Path(id):Path<u64>) -> Response {
+    if !host_valido(&estado,&headers){return StatusCode::BAD_REQUEST.into_response();}
+    let Some(actor)=id_sesion(&estado,&headers)else{return Redirect::to("/login").into_response();};
+    let cifrado=estado.cifrado_clinico.clone();
+    ejecutar_mutacion(estado,actor,"ambulatorio.ficha","leer",move |db,empresa,_|{
+        let cifrado=cifrado.as_deref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        super::receta::imprimir(db,cifrado,empresa,id).map_err(|error|error.respuesta().0)
     }).await
 }
 
@@ -860,7 +907,8 @@ async fn cargar(
                 let puede_atender = cuenta.permiso("ambulatorio.ficha", "actualizar")
                     && (cuenta.usuario.administrador || turno.id_profesional == usuario);
                 let cifrado = estado.cifrado_clinico.as_deref();
-                let mut notas = super::ficha::NotasFicha { estado: turno.estado.clone(), ..Default::default() };
+                let mut notas = super::ficha::NotasFicha { estado: turno.estado.clone(), actor: usuario,
+                    administrador: cuenta.usuario.administrador, ..Default::default() };
                 if let Some(cifrado) = cifrado {
                     notas.resumen = consulta::resumen(repo.0, cifrado, empresa.id, id).map_err(fallo)?;
                     let persona = perfil::persona(repo.0, empresa.id, id).map_err(|error| error.respuesta().0)?;

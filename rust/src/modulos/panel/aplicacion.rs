@@ -95,6 +95,7 @@ pub fn ruta_nativa(ruta: &str) -> Option<&'static str> {
         "ventas.notas-credito.index" => Some("/ventas/notas-credito"),
         "ventas.notas-debito.index" => Some("/ventas/notas-debito"),
         "compras.ordenes-compra.index" => Some("/compras/ordenes-compra"),
+        "compras.aprobaciones.index" => Some("/compras/ordenes-compra/aprobaciones"),
         "compras.notas-credito.index" => Some("/compras/notas-credito"),
         "compras.notas-debito.index" => Some("/compras/notas-debito"),
         _ => None,

@@ -1,48 +1,60 @@
 use std::{collections::HashMap, fmt::Write};
 
 use axum::http::StatusCode;
-use mysql::{Conn, params, prelude::Queryable};
+use crate::persistencia::{Conexion, Consulta};
 
 use crate::{
     modulos::{comercial::http::fecha_valida, panel::infraestructura::fecha},
     vista_acceso::escapar,
 };
 
-const FACTURAS: &str = "
-WITH facturas AS (
-    SELECT f.id, f.numero, f.fecha, CAST(f.total AS SIGNED) AS total,
-           DATE_ADD(f.fecha, INTERVAL COALESCE(CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(f.datos_factura, '$.plazo_dias')), 'null') AS SIGNED), 0) DAY) AS vence
-    FROM com_documentos f
-    WHERE f.id_empresa = :empresa AND f.id_sucursal = :sucursal AND f.id_cliente = :cliente
-      AND f.modulo = 'ventas' AND f.tipo = 'documentos' AND f.fecha <= :corte
-      AND (f.anulado_at IS NULL OR f.anulado_at >= DATE_ADD(:corte, INTERVAL 29 HOUR))
-      AND (:busqueda = '' OR f.numero LIKE CONCAT('%', :busqueda, '%') OR f.tercero LIKE CONCAT('%', :busqueda, '%')
-           OR :identificacion LIKE CONCAT('%', :busqueda, '%') OR :nombre LIKE CONCAT('%', :busqueda, '%'))
+fn facturas(db: &Conexion) -> String {
+    let entero = db.sql("SIGNED", "BIGINT");
+    let vencimiento = db.sql(
+        "DATE_ADD(f.fecha, INTERVAL COALESCE(CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(f.datos_factura, '$.plazo_dias')), 'null') AS SIGNED), 0) DAY)",
+        "f.fecha + COALESCE(NULLIF(f.datos_factura->>'plazo_dias', 'null')::integer, 0)",
+    );
+    let texto = db.sql("CHAR", "TEXT");
+    let fin_dia = db.sql("DATE_ADD(cfg.corte, INTERVAL 29 HOUR)", "cfg.corte + INTERVAL '29 hours'");
+    format!("
+WITH cfg AS (SELECT CAST(? AS {entero}) AS empresa, CAST(? AS {entero}) AS sucursal,
+    CAST(? AS {entero}) AS cliente, CAST(? AS DATE) AS corte, CONCAT('%', ?, '%') AS patron,
+    LOWER(CAST(? AS {texto})) AS identificacion, LOWER(CAST(? AS {texto})) AS nombre),
+facturas AS (
+    SELECT f.id, f.numero, f.fecha, CAST(f.total AS {entero}) AS total,
+           {vencimiento} AS vence
+    FROM com_documentos f CROSS JOIN cfg
+    WHERE f.id_empresa = cfg.empresa AND f.id_sucursal = cfg.sucursal AND f.id_cliente = cfg.cliente
+      AND f.modulo = 'ventas' AND f.tipo = 'documentos' AND f.fecha <= cfg.corte
+      AND (f.anulado_at IS NULL OR f.anulado_at >= {fin_dia})
+      AND (LOWER(f.numero) LIKE cfg.patron OR LOWER(f.tercero) LIKE cfg.patron
+           OR cfg.identificacion LIKE cfg.patron OR cfg.nombre LIKE cfg.patron)
 ), ajustes AS (
     SELECT d.id_documento_origen AS factura,
            SUM(CASE WHEN d.tipo = 'notas-debito' THEN d.total ELSE 0 END) AS debitos,
            SUM(CASE WHEN d.tipo = 'notas-credito' THEN d.total ELSE 0 END) AS creditos,
            SUM(CASE WHEN d.tipo = 'retenciones' THEN d.total ELSE 0 END) AS retenido
-    FROM com_documentos d JOIN facturas f ON f.id = d.id_documento_origen
-    WHERE d.id_empresa = :empresa AND d.modulo = 'ventas' AND d.tipo IN ('notas-debito','notas-credito','retenciones')
-      AND d.fecha <= :corte AND (d.anulado_at IS NULL OR d.anulado_at >= DATE_ADD(:corte, INTERVAL 29 HOUR))
+    FROM com_documentos d JOIN facturas f ON f.id = d.id_documento_origen CROSS JOIN cfg
+    WHERE d.id_empresa = cfg.empresa AND d.modulo = 'ventas' AND d.tipo IN ('notas-debito','notas-credito','retenciones')
+      AND d.fecha <= cfg.corte AND (d.anulado_at IS NULL OR d.anulado_at >= {fin_dia})
     GROUP BY d.id_documento_origen
 ), cobros AS (
     SELECT op.id_factura_venta AS factura, SUM(op.importe) AS cobrado
-    FROM cb_operaciones op JOIN facturas f ON f.id = op.id_factura_venta
-    WHERE op.id_empresa = :empresa AND op.id_sucursal = :sucursal AND op.tipo = 'ingreso' AND op.fecha <= :corte
+    FROM cb_operaciones op JOIN facturas f ON f.id = op.id_factura_venta CROSS JOIN cfg
+    WHERE op.id_empresa = cfg.empresa AND op.id_sucursal = cfg.sucursal AND op.tipo = 'ingreso' AND op.fecha <= cfg.corte
       AND NOT EXISTS (SELECT 1 FROM cb_operaciones r WHERE r.id_empresa = op.id_empresa
-          AND r.id_reversa_de = op.id AND r.fecha <= :corte)
+          AND r.id_reversa_de = op.id AND r.fecha <= cfg.corte)
     GROUP BY op.id_factura_venta
 ), saldos AS (
     SELECT f.*, COALESCE(a.debitos,0) AS debitos, COALESCE(a.creditos,0) AS creditos,
            COALESCE(a.retenido,0) AS retenido, COALESCE(c.cobrado,0) AS cobrado,
            f.total + COALESCE(a.debitos,0) - COALESCE(a.creditos,0) - COALESCE(a.retenido,0) - COALESCE(c.cobrado,0) AS saldo
     FROM facturas f LEFT JOIN ajustes a ON a.factura = f.id LEFT JOIN cobros c ON c.factura = f.id
-) ";
+) ")
+}
 
 pub fn estado(
-    db: &mut Conn,
+    db: &mut Conexion,
     empresa: u64,
     seleccion: Option<(u64, u64, u16)>,
     cliente: u64,
@@ -56,15 +68,15 @@ pub fn estado(
             (Some(sucursal), periodo)
         });
     let sucursales: Vec<(u64, String)> = db.exec(
-        "SELECT id, nombre FROM erp_sucursales WHERE id_empresa = ? AND (? IS NULL OR id = ?) LIMIT 2",
-        (empresa, sucursal, sucursal),
+        "SELECT id, nombre FROM erp_sucursales WHERE id_empresa = ? AND (? = 0 OR id = ?) LIMIT 2",
+        (empresa, sucursal.unwrap_or(0), sucursal.unwrap_or(0)),
     ).map_err(unavailable)?;
     let [(sucursal, nombre_sucursal)] = sucursales.as_slice() else {
         return Err(StatusCode::CONFLICT);
     };
     let (nombre, identificacion): (String, String) = db.exec_first(
         "SELECT TRIM(CONCAT(p.nombre, ' ', COALESCE(p.apellido, ''))), p.identificacion
-         FROM erp_clientes c JOIN personas p ON p.id = c.id_persona WHERE c.id = ? AND c.id_empresa = ?",
+         FROM erp_clientes c JOIN personas p ON p.id = c.id_persona WHERE c.id = ? AND c.id_empresa = ? AND c.deleted_at IS NULL",
         (cliente, empresa),
     ).map_err(unavailable)?.ok_or(StatusCode::NOT_FOUND)?;
     let cierre = format!("{periodo:04}-12-31");
@@ -80,20 +92,24 @@ pub fn estado(
     if !fecha_valida(corte) || corte > limite || q.chars().count() > 120 {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
-    let valores = params! {"empresa" => empresa, "sucursal" => *sucursal, "cliente" => cliente, "corte" => corte,
-    "busqueda" => q, "identificacion" => &identificacion, "nombre" => &nombre};
+    let q_normalizado = q.to_lowercase();
+    let valores = (empresa, *sucursal, cliente, corte, q_normalizado.as_str(), identificacion.as_str(), nombre.as_str());
+    let consulta = facturas(db);
+    let entero = db.sql("SIGNED", "BIGINT");
     let sql_resumen = format!(
-        "{FACTURAS} SELECT COUNT(*), CAST(COALESCE(SUM(GREATEST(saldo,0)),0) AS SIGNED),
-        CAST(COALESCE(SUM(CASE WHEN vence < :corte THEN GREATEST(saldo,0) ELSE 0 END),0) AS SIGNED),
-        CAST(COALESCE(SUM(GREATEST(-saldo,0)),0) AS SIGNED) FROM saldos"
+        "{consulta} SELECT COUNT(*), CAST(COALESCE(SUM(GREATEST(saldo,0)),0) AS {entero}),
+        CAST(COALESCE(SUM(CASE WHEN vence < cfg.corte THEN GREATEST(saldo,0) ELSE 0 END),0) AS {entero}),
+        CAST(COALESCE(SUM(GREATEST(-saldo,0)),0) AS {entero}) FROM saldos CROSS JOIN cfg"
     );
     let (total, pendiente, vencido, a_favor): (u64, i64, i64, i64) = db
-        .exec_first(sql_resumen, valores.clone())
+        .exec_first(sql_resumen, valores)
         .map_err(unavailable)?
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let inicio = (pagina - 1) * 25;
-    let sql_filas = format!("{FACTURAS} SELECT numero, DATE_FORMAT(fecha,'%d/%m/%Y'), DATE_FORMAT(vence,'%d/%m/%Y'), total,
-        CAST(debitos AS SIGNED), CAST(creditos AS SIGNED), CAST(retenido AS SIGNED), CAST(cobrado AS SIGNED), CAST(saldo AS SIGNED)
+    let emision = db.sql("DATE_FORMAT(fecha,'%d/%m/%Y')", "to_char(fecha, 'DD/MM/YYYY')");
+    let vence = db.sql("DATE_FORMAT(vence,'%d/%m/%Y')", "to_char(vence, 'DD/MM/YYYY')");
+    let sql_filas = format!("{consulta} SELECT numero, {emision}, {vence}, total,
+        CAST(debitos AS {entero}), CAST(creditos AS {entero}), CAST(retenido AS {entero}), CAST(cobrado AS {entero}), CAST(saldo AS {entero})
         FROM saldos ORDER BY fecha DESC,id DESC LIMIT 25 OFFSET {inicio}");
     type Fila = (String, String, String, i64, i64, i64, i64, i64, i64);
     let filas: Vec<Fila> = db.exec(sql_filas, valores).map_err(unavailable)?;

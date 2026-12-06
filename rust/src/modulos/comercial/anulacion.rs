@@ -141,6 +141,29 @@ pub fn anular_retencion_compra(
     id: u64,
     datos: &Value,
 ) -> Result<Option<bool>, Error> {
+    anular_retencion(db, ambito, usuario, hoy, id, datos, "compras")
+}
+
+pub(super) fn anular_retencion_recibida(
+    db: &mut Conexion,
+    ambito: &Ambito,
+    usuario: u64,
+    hoy: &str,
+    id: u64,
+    datos: &Value,
+) -> Result<Option<bool>, Error> {
+    anular_retencion(db, ambito, usuario, hoy, id, datos, "ventas")
+}
+
+fn anular_retencion(
+    db: &mut Conexion,
+    ambito: &Ambito,
+    usuario: u64,
+    hoy: &str,
+    id: u64,
+    datos: &Value,
+    modulo: &str,
+) -> Result<Option<bool>, Error> {
     let datos = datos
         .as_object()
         .ok_or_else(|| campo("motivo", "Ingresa el motivo de la anulación."))?;
@@ -154,9 +177,9 @@ pub fn anular_retencion_compra(
         }
         let fecha = db.sql("CAST(fecha AS CHAR)", "CAST(fecha AS TEXT)");
         let documento: Option<(String,bool,Option<String>)> = db.exec_first(format!("SELECT {fecha},anulado_at IS NOT NULL,datos_factura
-            FROM com_documentos WHERE id_empresa = ? AND id_sucursal = ? AND id = ? AND modulo = 'compras' AND tipo = 'retenciones'
+            FROM com_documentos WHERE id_empresa = ? AND id_sucursal = ? AND id = ? AND modulo = ? AND tipo = 'retenciones'
             AND fecha >= ? AND fecha <= ? FOR UPDATE"),
-            (empresa, ambito.sucursal, id, format!("{}-01-01", ambito.periodo), format!("{}-12-31", ambito.periodo)))?;
+            (empresa, ambito.sucursal, id, modulo, format!("{}-01-01", ambito.periodo), format!("{}-12-31", ambito.periodo)))?;
         let Some((fecha, anulado, fiscal)) = documento else { return Ok(None); };
         if anulado {
             return Err(Error::Conflicto("La retención ya está anulada."));

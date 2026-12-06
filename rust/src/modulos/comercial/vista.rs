@@ -2,25 +2,40 @@ use std::fmt::Write;
 
 use crate::vista_acceso::escapar;
 
-use super::dominio::{Detalle, Filtros, Pagina, Registro};
+use super::dominio::{Detalle, Documento, Filtros, Pagina, Registro};
 
-pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &Pagina, puede_crear: bool) -> String {
+#[derive(Default)]
+pub struct Acciones {
+    pub crear: bool,
+    pub actualizar: bool,
+    pub asiento: bool,
+    pub retencion: bool,
+    pub devolucion: bool,
+    pub recepcion: bool,
+}
+
+pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &Pagina, acciones: &Acciones) -> String {
     let titulo = registro.titulo();
     let q = escapar(filtros.q);
     let desde = escapar(filtros.desde.unwrap_or_default());
     let hasta = escapar(filtros.hasta.unwrap_or_default());
     let por_pagina = filtros.por_pagina;
     let total = pagina.total;
-    let crear = match (registro, puede_crear) {
+    let crear = match (registro, acciones.crear) {
         (Registro::Compra, true) => r#"<a class="btn btn-primary ms-auto" href="/compras/documentos/crear"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva compra</a>"#,
         (Registro::Venta, true) => r#"<a class="btn btn-primary ms-auto" href="/ventas/documentos/crear"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva factura</a>"#,
         (Registro::RetencionCompra, true) => r#"<a class="btn btn-primary ms-auto" href="/compras/retenciones/crear"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva retención</a>"#,
+        (Registro::RetencionVenta, true) => r#"<a class="btn btn-primary ms-auto" href="/ventas/retenciones/crear"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva retención</a>"#,
+        (Registro::OrdenCompra, true) => r#"<a class="btn btn-primary ms-auto" href="/compras/ordenes-compra/crear">Nueva orden</a>"#,
         _ => "",
     };
+    let aprobaciones = if matches!(registro, Registro::OrdenCompra) {
+        r#"<a class="btn btn-outline-primary" href="/compras/ordenes-compra/aprobaciones">Aprobaciones</a>"#
+    } else { "" };
     let mut html = format!(
         r#"<div class="app-content-header clientes-cabecera">
       <div class="container-fluid d-flex gap-3 align-items-center"><span class="clientes-icono" aria-hidden="true"><i class="bi bi-receipt"></i></span>
-      <h1 class="mb-0 fs-3 fw-semibold">{titulo}</h1>{crear}</div></div>
+      <h1 class="mb-0 fs-3 fw-semibold">{titulo}</h1>{crear}{aprobaciones}</div></div>
       <div class="app-content"><div class="container-fluid"><div class="card clientes-directorio">
       <div class="card-header bg-body"><form method="get" class="d-flex flex-wrap align-items-end gap-2" role="search">
         <div><label class="form-label" for="q">Buscar</label><input class="form-control" id="q" type="search" name="q" value="{q}" placeholder="Número o tercero"></div>
@@ -35,19 +50,32 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
         html.push_str(r#"<tr><td colspan="8" class="text-center p-4">No hay documentos para los filtros seleccionados.</td></tr>"#);
     }
     for d in &pagina.documentos {
-        let (estado, clase) = if d.anulado {
-            ("Anulado", "text-bg-danger")
-        } else {
-            ("Registrado", "text-bg-success")
+        let (estado, clase) = match (d.anulado,d.acciones.estado_aprobacion.as_deref()) {
+            (true,_) => ("Anulado", "text-bg-secondary"),
+            (false,Some("pendiente")) => ("Pendiente de aprobación", "text-bg-warning"),
+            (false,Some("rechazada")) => ("Rechazada", "text-bg-danger"),
+            (false,Some("aprobada")) => ("Aprobada", "text-bg-success"),
+            _ => ("Vigente", "text-bg-success"),
         };
+        let mut referencia=String::new();
+        if let Some(clave)=&d.acciones.clave_compra {
+            write!(referencia,r#"<small class="d-block fw-normal text-body-secondary text-break">Clave: {}</small>"#,escapar(clave)).unwrap();
+        }
+        if d.acciones.asiento.is_some() || d.acciones.reversion.is_some() {
+            let numero=d.acciones.asiento.map(|(_,n)|format!("Asiento N.º {n}"));
+            let reversion=d.acciones.reversion.map(|(_,n)|format!("Reversión N.º {n}"));
+            write!(referencia,r#"<small class="d-block fw-normal text-body-secondary">{}</small>"#,
+                [numero,reversion].into_iter().flatten().collect::<Vec<_>>().join(" · ")).unwrap();
+        }
+        let menu=menu_documento(registro,ruta,d,acciones);
         write!(
             html,
-            r#"<tr><th scope="row"><a href="{ruta}/{}" data-ajax-open="Detalle del documento">{}</a></th><td>{}</td><td>{}</td>
+            r#"<tr><th scope="row"><a href="{ruta}/{}" data-ajax-open="Detalle del documento">{}</a>{referencia}</th><td class="text-nowrap">{}</td><td>{}</td>
             <td class="text-end">{}</td><td class="text-end">{}</td><td class="text-end">{}</td>
-            <td><span class="badge {clase}">{estado}</span></td>
-            <td class="text-end"><a href="{ruta}/{}" class="btn btn-sm btn-outline-secondary accion-fila-icono"
+            <td><span class="badge rounded-pill {clase}">{estado}</span></td>
+            <td class="text-end"><div class="d-inline-flex gap-1 align-items-center"><a href="{ruta}/{}" class="btn btn-sm btn-outline-secondary accion-fila-icono"
                 title="Ver detalle" aria-label="Ver detalle" data-ajax-open="Detalle del documento">
-                <i class="bi bi-eye" aria-hidden="true"></i></a></td></tr>"#,
+                <i class="bi bi-eye" aria-hidden="true"></i></a>{menu}</div></td></tr>"#,
             d.id,
             escapar(&d.numero),
             escapar(&d.fecha),
@@ -72,6 +100,55 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     }
     html.push_str("</form></div></div></div></div>");
     html
+}
+
+fn menu_documento(registro:Registro,ruta:&str,d:&Documento,acciones:&Acciones)->String {
+    let id=d.id;
+    let base=format!("{ruta}/{id}");
+    let mut menu=String::new();
+    let agregar=|menu:&mut String,destino:&str,etiqueta:&str,icono:&str,modal:bool|{
+        let apertura=if modal {format!(r#" data-ajax-open="{}""#,escapar(etiqueta))}else{String::new()};
+        write!(menu,r#"<a href="{}" class="dropdown-item d-flex gap-2 align-items-center"{apertura}><i class="bi {icono}" aria-hidden="true"></i>{}</a>"#,
+            escapar(destino),escapar(etiqueta)).unwrap();
+    };
+    if matches!(registro,Registro::Venta|Registro::Compra) {
+        agregar(&mut menu,&format!("{base}/trazabilidad"),"Ver trazabilidad","bi-diagram-3",true);
+        if !d.anulado && acciones.retencion {
+            let (url,etiqueta)=if matches!(registro,Registro::Venta) {
+                ("/ventas/retenciones/crear","Agregar retención")
+            }else{("/compras/retenciones/crear","Generar retención")};
+            agregar(&mut menu,&format!("{url}?origen={id}"),etiqueta,"bi-percent",false);
+        }
+    }
+    if let Some((id_asiento,_))=d.acciones.asiento.filter(|_|acciones.asiento) {
+        agregar(&mut menu,&format!("/contabilidad/asientos/{id_asiento}"),"Ver asiento","bi-journal-text",true);
+    }
+    if matches!(registro,Registro::Compra) && d.acciones.respaldo {
+        agregar(&mut menu,&format!("{base}/respaldo/archivo"),"Ver archivo","bi-file-earmark-text",false);
+    }
+    if d.acciones.xml {
+        agregar(&mut menu,&format!("{base}/xml"),"Descargar XML","bi-download",false);
+    }
+    if matches!(registro,Registro::Compra) && d.acciones.cotejada && acciones.devolucion && !d.anulado {
+        agregar(&mut menu,&format!("{base}/devoluciones"),"Devoluciones de mercadería","bi-box-arrow-up-right",true);
+    }
+    if matches!(registro,Registro::OrdenCompra) && acciones.recepcion {
+        if d.acciones.estado_aprobacion.is_some() {
+            agregar(&mut menu,&format!("{base}/aprobacion"),"Revisar aprobación","bi-clipboard-check",false);
+        }
+        agregar(&mut menu,&format!("{base}/recepciones/gestionar"),"Recepciones de la orden","bi-box-arrow-in-down",false);
+    }
+    let anulable=match registro {
+        Registro::Venta|Registro::RetencionCompra|Registro::RetencionVenta=>true,
+        Registro::Compra=>d.acciones.cotejada,
+        _=>false,
+    };
+    if acciones.actualizar && anulable && !d.anulado {
+        if !menu.is_empty(){menu.push_str(r#"<hr class="dropdown-divider my-1">"#);}
+        let etiqueta=if matches!(registro,Registro::Venta|Registro::Compra) {"Anular factura"} else {"Anular retención"};
+        agregar(&mut menu,&format!("{base}/anular"),etiqueta,"bi-x-circle",true);
+    }
+    crate::modulos::clientes::presentacion::menu_contextual(&format!("acciones-comercial-{id}"),&menu)
 }
 
 pub fn formulario_compra(hoy: &str, periodo: u16, puede_cotejar: bool) -> String {
@@ -224,6 +301,42 @@ pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)]) -> S
         </form></div></div>"#)
 }
 
+pub(super) fn formulario_retencion_recibida(hoy: &str, periodo: u16, origen: Option<&(u64, String)>) -> String {
+    let fecha = if hoy.get(..4).is_some_and(|anio| anio.parse() == Ok(periodo)) { hoy.to_owned() } else { format!("{periodo}-01-01") };
+    let origen = origen.map(|(id,texto)| format!(r#"<option value="{id}" selected>{}</option>"#, escapar(texto))).unwrap_or_default();
+    format!(r#"<div class="app-content-header"><div class="container-fluid">
+        <a href="/ventas/retenciones" class="text-decoration-none"><i class="bi bi-arrow-left" aria-hidden="true"></i> Retenciones de venta</a>
+        <h1 class="fs-3 mt-2 mb-0">Registrar retención recibida</h1></div></div>
+      <div class="app-content"><div class="container-fluid">
+      <form class="card" method="post" action="/ventas/retenciones" data-retencion-nativa>
+        <div class="card-body">
+          <div class="alert alert-danger" data-compra-error hidden role="alert"></div>
+          <div class="row g-3">
+            <label class="col-md-6">Factura de origen<select class="form-select mt-1" name="id_documento_origen" required
+              data-select2-url="/ventas/retenciones/opciones/origenes" data-select2-min="0" data-select2-placeholder="Buscar por número o cliente"><option value=""></option>{origen}</select></label>
+            <label class="col-md-3">Número de retención<input class="form-control mt-1" name="numero" required maxlength="60"></label>
+            <label class="col-md-3">Fecha<input type="date" class="form-control mt-1" name="fecha" value="{fecha}" min="{periodo}-01-01" max="{hoy}" required></label>
+            <label class="col-12">Observación<textarea class="form-control mt-1" name="observacion" maxlength="500" rows="2"></textarea></label>
+          </div>
+          <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mt-4 mb-2">
+            <h2 class="h6 mb-0">Conceptos de retención</h2>
+            <button class="btn btn-sm btn-outline-primary" type="button" data-compra-agregar>Agregar línea</button></div>
+          <div data-compra-lineas></div>
+          <template data-compra-plantilla><fieldset class="row g-2 border rounded mx-0 p-2 mb-2 align-items-end">
+            <label class="col-md-2">Impuesto<select class="form-select mt-1" data-retencion-campo="tipo_retencion" required>
+              <option value="renta">Renta</option><option value="iva">IVA</option></select></label>
+            <label class="col-md-2">Código<input class="form-control mt-1" data-retencion-campo="codigo_retencion" maxlength="32" required></label>
+            <label class="col-md-5">Descripción<input class="form-control mt-1" data-retencion-campo="descripcion" maxlength="255" required></label>
+            <label class="col-md-2">Porcentaje<input type="number" class="form-control mt-1" data-retencion-campo="porcentaje_retencion" min="0.01" max="100" step="0.01" required></label>
+            <div class="col-md-1"><button type="button" class="btn btn-outline-danger" data-compra-quitar aria-label="Quitar línea"><i class="bi bi-trash" aria-hidden="true"></i></button></div>
+          </fieldset></template>
+          <p class="small text-body-secondary mb-0">La base se toma de la factura de origen según el impuesto seleccionado.</p>
+        </div>
+        <div class="card-footer d-flex justify-content-end gap-2"><a href="/ventas/retenciones" class="btn btn-outline-secondary">Cancelar</a>
+          <button type="submit" class="btn btn-primary">Registrar retención</button></div>
+      </form></div></div>"#)
+}
+
 pub fn formulario_retencion(hoy: &str, periodo: u16, origen: Option<&(u64, String)>) -> String {
     let fecha = if hoy.starts_with(&periodo.to_string()) { hoy.to_owned() } else { format!("{periodo}-12-31") };
     let sustento: String = super::retencion::SUSTENTOS.iter().map(|(codigo, texto)|
@@ -272,7 +385,7 @@ fn paso(html: &mut String, pagina: u64, etiqueta: &str) {
     write!(html, r#"<button type="submit" class="btn btn-sm btn-outline-secondary" name="page" value="{pagina}">{etiqueta}</button>"#).unwrap();
 }
 
-fn importe(centavos: u64) -> String {
+pub(super) fn importe(centavos: u64) -> String {
     format!("{},{:02}", centavos / 100, centavos % 100)
 }
 
@@ -290,19 +403,20 @@ pub fn detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_actualiz
     };
     let numero = escapar(&d.numero);
     let recepciones = if matches!(registro, Registro::OrdenCompra) {
-        format!(r#"<a class="btn btn-sm btn-outline-primary" href="{ruta}/{}/recepciones/gestionar">Recepciones</a>"#, d.id)
+        format!(r#"<a class="btn btn-sm btn-outline-primary" href="{ruta}/{id}/aprobacion">Aprobación</a>
+            <a class="btn btn-sm btn-outline-primary" href="{ruta}/{id}/recepciones/gestionar">Recepciones</a>"#, id=d.id)
     } else { String::new() };
     let anular = if puede_actualizar && !d.anulado {
         match registro {
             Registro::Venta => format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular factura</a>"#, d.id),
-            Registro::RetencionCompra => format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular retención</a>"#, d.id),
+            Registro::RetencionCompra | Registro::RetencionVenta => format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular retención</a>"#, d.id),
             Registro::Compra if detalle.compra_cotejada => format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular compra</a>"#, d.id),
             Registro::DevolucionCompra | Registro::NotaCreditoCompra if detalle.factura_devolucion.is_some() =>
                 format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular devolución</a>"#, d.id),
             _ => String::new(),
         }
     } else { String::new() };
-    let puede_descargar = matches!(registro, Registro::RetencionCompra) && detalle.xml_retencion
+    let puede_descargar = matches!(registro, Registro::RetencionCompra | Registro::RetencionVenta) && detalle.xml_retencion
         || matches!(registro, Registro::Compra) && detalle.xml_compra;
     let xml = if puede_descargar {
         format!(r#"<a class="btn btn-sm btn-outline-primary" href="{ruta}/{}/xml">Descargar XML</a>"#, d.id)
@@ -493,6 +607,7 @@ pub fn formulario_anulacion(registro: Registro, ruta: &str, detalle: &Detalle) -
     let numero = escapar(&detalle.documento.numero);
     let (titulo, aviso) = match registro {
         Registro::RetencionCompra => ("Anular retención", "La anulación restituye el saldo de la compra y revierte el asiento de retención si existe."),
+        Registro::RetencionVenta => ("Anular retención", "La anulación restituye el saldo de la factura y revierte el asiento de retención si existe."),
         Registro::Compra => ("Anular compra cotejada", "La anulación libera las cantidades aplicadas a las recepciones y revierte el asiento de compra."),
         Registro::DevolucionCompra => ("Anular devolución", "La anulación devuelve las unidades a su bodega, habilita el saldo para devolver y revierte el asiento de la nota de crédito."),
         _ => ("Anular factura", "La anulación repone los productos en su bodega y revierte el asiento contable."),

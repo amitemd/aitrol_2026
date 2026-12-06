@@ -234,12 +234,17 @@ fn validar(datos: &Value, periodo: u16) -> Result<Entrada<'_>, Error> {
         }
         fiscal["clave_acceso"] = json!(clave);
     }
+    let lineas = validar_lineas(datos, usa_iva_producto)?;
+    Ok(Entrada { proveedor, bodega, numero, fecha, observacion, usa_iva_producto, fiscal, lineas })
+}
+
+fn validar_lineas(datos: &Map<String, Value>, usa_iva_producto: bool) -> Result<Vec<Fila<'_>>, Error> {
     let lineas = datos
         .get("lineas")
         .and_then(Value::as_array)
         .filter(|filas| (1..=100).contains(&filas.len()))
         .ok_or_else(|| campo("lineas", "Agrega entre 1 y 100 líneas."))?;
-    let lineas = lineas
+    lineas
         .iter()
         .enumerate()
         .map(|(indice, fila)| -> Result<Fila<'_>, Error> {
@@ -298,17 +303,7 @@ fn validar(datos: &Value, periodo: u16) -> Result<Entrada<'_>, Error> {
                     .unwrap_or(0),
             })
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Entrada {
-        proveedor,
-        bodega,
-        numero,
-        fecha,
-        observacion,
-        usa_iva_producto,
-        fiscal,
-        lineas,
-    })
+        .collect()
 }
 
 struct Linea {
@@ -408,6 +403,56 @@ pub struct Guardada {
     pub subtotal: u64,
     pub impuesto: u64,
     pub asiento: Option<u64>,
+}
+
+pub(super) fn guardar_orden(
+    db: &mut Conexion, ambito: &Ambito, usuario: u64, responsable: &str, datos: &Value,
+) -> Result<(u64, bool), Error> {
+    let datos = datos.as_object().ok_or_else(|| campo("orden", "Completa los datos de la orden."))?;
+    let fecha = requerido(datos,"fecha",10)?;
+    if !fiscal::fecha_iso_valida(fecha) || fecha[..4].parse() != Ok(ambito.periodo) {
+        return Err(campo("fecha", format!("La fecha debe pertenecer al período {}.",ambito.periodo)));
+    }
+    let proveedor = importe(datos,"id_tercero",0,1,i64::MAX as u64,false)?.unwrap();
+    let numero = requerido(datos,"numero",60)?.to_uppercase();
+    if numero.chars().count()>60 {return Err(campo("numero","Usa hasta 60 caracteres en mayúsculas."));}
+    let entrada = Entrada { proveedor, bodega:None, numero, fecha, observacion:texto(datos,"observacion",500)?,
+        usa_iva_producto:false, fiscal:Value::Null, lineas:validar_lineas(datos,false)? };
+    let empresa=ambito.empresa;
+    db.escritura(|db| {
+        bloquear_contexto(db,ambito)?;
+        let tercero: String = db.exec_first("SELECT nombre FROM erp_proveedores
+            WHERE id_empresa=? AND id=? AND activo AND deleted_at IS NULL FOR UPDATE",(empresa,proveedor))?
+            .ok_or_else(|| campo("id_tercero","Selecciona un proveedor activo de tu empresa."))?;
+        if db.exec_first::<u64,_>("SELECT id FROM com_documentos WHERE id_empresa=? AND modulo='compras' AND
+            tipo='ordenes-compra' AND emisor=? AND numero=? LIMIT 1",(empresa,proveedor,&entrada.numero))?.is_some() {
+            return Err(Error::Conflicto("El proveedor ya tiene una orden con ese número."));
+        }
+        let lineas = preparar_lineas(db,empresa,&entrada)?;
+        let subtotal:u64=lineas.iter().map(|linea|linea.subtotal).sum();
+        let impuesto:u64=lineas.iter().map(|linea|linea.impuesto).sum();
+        let total=subtotal+impuesto;
+        let umbral:Option<u64>=db.exec_first("SELECT monto_minimo FROM com_politicas_aprobacion_compra
+            WHERE id_empresa=? AND activa AND monto_minimo<=? FOR UPDATE",(empresa,total))?;
+        let estado=umbral.map(|_|"pendiente");
+        let marca=marca(db);
+        let id=insertar_id(db,&format!("INSERT INTO com_documentos (id_empresa,id_sucursal,modulo,tipo,numero,emisor,id_proveedor,
+            tercero,fecha,subtotal,impuesto,total,observacion,id_usuario_creacion,estado_aprobacion,created_at,updated_at)
+            VALUES (?,?,'compras','ordenes-compra',?,?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),
+            mysql::Params::Positional(vec![empresa.into(),ambito.sucursal.into(),entrada.numero.into(),proveedor.into(),
+                proveedor.into(),tercero.into(),fecha.into(),subtotal.into(),impuesto.into(),total.into(),entrada.observacion.into(),
+                usuario.into(),estado.into()]))?;
+        for linea in lineas {
+            db.exec_drop("INSERT INTO com_lineas (id_empresa,id_documento,id_producto,descripcion,cantidad,precio,tasa,subtotal,impuesto,total)
+                VALUES (?,?,?,?,?,?,?,?,?,?)",(empresa,id,linea.producto,linea.descripcion,linea.cantidad,linea.precio,linea.tasa,
+                linea.subtotal,linea.impuesto,linea.subtotal+linea.impuesto))?;
+        }
+        if let Some(umbral)=umbral {
+            db.exec_drop(&format!("INSERT INTO com_decisiones_orden_compra (id_empresa,id_orden,estado,id_usuario,responsable,monto_minimo,created_at)
+                VALUES (?,?,'pendiente',?,?,?,{marca})"),(empresa,id,usuario,responsable,umbral))?;
+        }
+        Ok((id,umbral.is_some()))
+    })
 }
 
 pub fn guardar(

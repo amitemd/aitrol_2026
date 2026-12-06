@@ -9,12 +9,12 @@ La copia de trabajo contiene Laravel 13 en la raíz, Rust en `rust/` y los recur
 | Módulos con paquete Laravel | 12, además de los flujos transversales de autenticación, administración, auditoría e integraciones. |
 | Acciones HTTP registradas por Laravel | 1.010 entradas de `route:list`. El inventario de funciones no HTTP continúa. |
 | Recursos localizados | 281 entradas API, 44 controladores en las carpetas HTTP revisadas, 220 plantillas Blade, incluidas las parciales, 100 archivos de migración, 2 jobs en `app/Jobs` y 52 archivos de pruebas Laravel en disco. |
-| Registros nativos de Rust | 452 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
-| Candidatos automáticos a equivalencia | 248 de 1.010 entradas de Laravel, un 24,55 % de cobertura estructural. |
-| Estado de los candidatos | 248 coincidencias parciales. La matriz registra las rutas con pruebas HTTP y el cotejo funcional pendiente. |
-| Entradas sin coincidencia automática | 762. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
+| Registros nativos de Rust | 482 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
+| Candidatos automáticos a equivalencia | 266 de 1.010 entradas de Laravel, un 26,34 % de cobertura estructural. |
+| Estado de los candidatos | 266 coincidencias parciales. La matriz registra las rutas con pruebas HTTP y el cotejo funcional pendiente. |
+| Entradas sin coincidencia automática | 744. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
 | Menú lateral | 46 de los 89 destinos configurables tienen un enlace nativo. El mapa incluye además 5 destinos fijos. |
-| Evidencia reciente | Registro y anulación de recepciones de compra. Ingreso, traslado, egreso, ficha y configuración de camas y habitaciones en Hospitalización. |
+| Evidencia reciente | Órdenes de compra y aprobaciones. Solicitudes de servicios hospitalarios, cola de Emergencia y recetas ambulatorias estructuradas. |
 | Verificación diferencial completa | 0 de 1.010 entradas. El porcentaje de implementación funcional queda pendiente de evaluar por flujo. |
 | Comparaciones visuales completas | 0. El comparador queda preparado para ejecutarse con las dos instancias y datos equivalentes. |
 
@@ -135,17 +135,17 @@ El historial web de productos y personas distingue la espera en cola, la lectura
 
 El entorno local carece de la instalación de Playwright para ejecutar la comparación. Los efectos contables, documentos e integraciones que faltan por cotejar tienen sus matrices de apoyo.
 
-- **ERP administrativo**. Completar altas, edición y aprobaciones de órdenes de compra, escrituras pendientes de Ventas e Inventarios, Caja y bancos, Activos fijos, Recursos humanos y flujos tributarios. Verificar la API con token, procesos de cola y reportes con casos de referencia por flujo.
-- **Hospitalización**. Completar Emergencia, la agenda quirúrgica y las solicitudes y resultados de servicios como Laboratorio, Farmacia, Imágenes y Enfermería. Migrar los filtros y el censo de egresados de Recepción.
-- **Ambulatorio**. Completar la receta estructurada, su impresión y los restantes flujos de secciones clínicas. Comparar vistas y resultados con los mismos datos de prueba en Laravel y Rust.
+- **ERP administrativo**. Completar edición y anulación de órdenes de compra, solicitud previa y presupuestos, operaciones de Ventas e Inventarios, Caja y bancos, Activos fijos, Recursos humanos y flujos tributarios. Verificar la API con token, procesos de cola y reportes con casos de referencia por flujo.
+- **Hospitalización**. Migrar la agenda quirúrgica con quirófanos, disponibilidad, reprogramación y etapas. Completar el autoguardado visual y la consulta de secciones de Emergencia, y los filtros y el censo de egresados de Recepción.
+- **Ambulatorio**. Completar el autoguardado y edición de borradores de receta, los flujos restantes de secciones clínicas y el cotejo visual de ficha e impresión con Laravel.
 
 ### Accesos clínicos y PostgreSQL
 
 - El menú de usuario muestra **Ambulatorio** y **Hospitalización** según el permiso de lectura de la empresa activa. Durante el arranque, los accesos llevan a Configuración inicial. Al completar el arranque, abren `/ambulatorio` y `/hospital` directamente.
-- Rust admite PostgreSQL para agenda diaria y semanal, búsqueda, filtros, turnos, reprogramación, recepción ambulatoria, transiciones de atención, bitácora y recursos clínicos. Hospitalización abre el tablero, lista camas y consulta los censos por unidad. Emergencia y Cirugía muestran el censo de su unidad.
-- De 54 entradas HTTP de Ambulatorio, Hospitalización y los catálogos ambulatorios, 30 tienen coincidencia estructural y 24 carecen de coincidencia automática. La prueba HTTP de Rust con PostgreSQL descartable verifica accesos, agenda, autoguardado, triaje, perfil clínico, cobertura, antecedentes, órdenes vinculadas, adjuntos y separación de empresas.
+- Rust admite PostgreSQL para agenda diaria y semanal, búsqueda, filtros, turnos, reprogramación, recepción ambulatoria, transiciones de atención, bitácora y recursos clínicos. Hospitalización abre el tablero, lista camas y consulta los censos por unidad. Cirugía muestra el censo y permite las solicitudes del servicio.
+- De 54 entradas HTTP de Ambulatorio, Hospitalización y los catálogos ambulatorios, 40 tienen coincidencia estructural y 14 carecen de coincidencia automática. La prueba HTTP de Rust con PostgreSQL descartable verifica accesos, agenda, autoguardado, triaje, perfil clínico, cobertura, antecedentes, órdenes vinculadas, adjuntos y separación de empresas.
 - **Nuevo turno** carga los profesionales habilitados y los catálogos de la empresa al abrir la agenda. La búsqueda en Personas recupera la filiación y deja habilitar su edición. El turno conserva el indicador de cortesía y una referencia de reserva para reintentos. Las altas de catálogo se abren en otra pestaña y las opciones se actualizan al volver sin perder el formulario. El alta de profesionales está disponible para administradores y crea una cuenta de Ambulatorio con cambio obligatorio de contraseña.
-- La paridad clínica sigue parcial. En Ambulatorio están pendientes el selector de medicamentos, la pauta estructurada, la impresión y el retiro de recetas, el editor con selecciones estructuradas de antecedentes y los catálogos de sugerencias. Rust guarda la receta de texto libre y conserva las selecciones de antecedentes previamente registradas al actualizar su observación.
+- La paridad clínica sigue parcial. En Ambulatorio están pendientes el editor con selecciones estructuradas de antecedentes y los catálogos de sugerencias. Rust conserva las recetas históricas de texto libre y las selecciones de antecedentes previamente registradas al actualizar su observación.
 - **Hospitalización → Recepción** busca por identificación, recupera o crea el registro en Personas y permite registrar el ingreso con responsable y cama. El motivo y el grupo sanguíneo se guardan con el cifrado de Laravel. El sexo registrado, el grupo sanguíneo y su fuente también actualizan el perfil clínico compartido.
 - La ficha registra traslados, egresos e historial de movimientos. El traslado y el egreso dejan la cama liberada en limpieza. Desde Recepción se registran salas y camas y se administra el estado de las camas libres según los permisos de la empresa.
 - En PostgreSQL descartable se verificaron el alta de un paciente, el bloqueo de ingresos duplicados, el aislamiento entre empresas, las transiciones de cama y la lectura del motivo, el grupo sanguíneo y el perfil cifrados por Rust con el descifrador de Laravel.
@@ -227,5 +227,22 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 
 - **Compras → Órdenes de compra → Recepciones** permite recibir productos de la orden en una bodega de la sucursal activa. El formulario muestra el saldo de cada línea. Las recepciones parciales conservan los totales de base e IVA tras el redondeo. La clave de operación reconoce reintentos.
 - La recepción guarda el vínculo con la orden, aumenta existencias, registra el kárdex y contabiliza el débito a inventario y el crédito a mercadería recibida por facturar. Si falta la configuración contable o un período abierto, la operación se revierte entera.
-- La anulación exige motivo y bloquea recepciones vinculadas a facturas vigentes. Registra la salida al costo promedio, revierte el asiento original y contabiliza la diferencia de costo cuando corresponde. Las rutas de API con token, el cotejo sin XML y el alta y aprobación de órdenes todavía requieren trabajo.
+- La anulación exige motivo y bloquea recepciones vinculadas a facturas vigentes. Registra la salida al costo promedio, revierte el asiento original y contabiliza la diferencia de costo cuando corresponde. Las rutas de API con token y el cotejo sin XML todavía requieren trabajo.
 - Pasaron 60 pruebas generales de Rust y dos integraciones con PostgreSQL descartable, una HTTP y otra del cotejo XML parcial. La integración HTTP verificó reintentos, cantidades, bodega, sucursal, bloqueo por factura vinculada y las partidas de recepción, reversión y ajuste de costo. Las 15 pruebas de referencia de Laravel para recepciones parciales y Hospitalización pasaron en SQLite en memoria con 400 aserciones.
+
+### Órdenes de compra y aprobación
+
+- **Compras → Órdenes de compra → Nueva orden** selecciona proveedor, productos y servicios activos de la empresa. Valida fecha y período, cantidades, precios, IVA y descuentos. Guarda el documento y sus partidas. Las existencias y la contabilidad se actualizan al registrar la recepción.
+- La política establece el umbral de aprobación por empresa. Las órdenes que alcanzan el umbral quedan pendientes y requieren otra persona con permiso de aprobación. La bandeja filtra por estado. La decisión guarda al responsable y el rechazo requiere motivo. Cuando la orden rechazada procede de una solicitud convertida, se libera el presupuesto asociado.
+
+### Solicitudes hospitalarias y Emergencia
+
+- Desde la ficha de estancia o la bandeja de cada servicio se registran solicitudes de Laboratorio, Farmacia, Imágenes, Enfermería y otros servicios clínicos. Las transiciones conservan autor y fecha. El resultado o motivo de cancelación se guardan cifrados en el formato de Laravel.
+- La cola de Emergencia filtra pacientes por fase y muestra prioridad y salidas. La cronología se vincula con cada ingreso a la unidad. El registro valida el movimiento y la revisión anterior, conserva Glasgow y la clasificación registrada y exige justificar cambios de prioridad respecto a la sugerida por las reglas existentes.
+
+### Receta ambulatoria estructurada
+
+- La ficha consulta medicamentos del inventario de la empresa y del vademécum, valida la pauta y calcula la cantidad a dispensar. Conserva la cantidad en letras y vincula el producto al confirmar el registro. La impresión reutiliza la hoja A4 de Laravel, agrupa los medicamentos de la visita por profesional e incluye identificación, edad, diagnóstico, alergias y espacios para firma. El retiro durante la atención conserva el medicamento y su historial cifrado.
+- Las pantallas se contrastaron con los campos y reglas de Laravel. La comparación visual completa en navegador queda pendiente.
+- Pasaron 60 pruebas generales de Rust y una integración HTTP con PostgreSQL descartable. La integración verificó la aprobación independiente, las transiciones de solicitudes y Emergencia, la pauta y el retiro de medicamentos, el acceso entre empresas y la hoja de impresión con los datos de la receta.
+- La comparación con Laravel ejecutó 31 pruebas en SQLite en memoria. Pasaron 30. La prueba de filiación y cobertura crea solo `amb_turnos` y `amb_registros`, y falla cuando Laravel consulta `amb_pacientes` en ese esquema de prueba.

@@ -1,9 +1,10 @@
 use crate::persistencia::{Conexion, Consulta};
 use aitrol::fiscal;
 use mysql::{Params, Value};
+use std::collections::BTreeMap;
 
 use super::dominio::{
-    Ambito, Detalle, Documento, ErrorRepositorio, Filtros, Linea, Pagina, Registro, Repositorio,
+    Ambito, DatosAcciones, Detalle, Documento, ErrorRepositorio, Filtros, Linea, Pagina, Registro, Repositorio,
 };
 
 pub struct DocumentosSql<'a>(pub &'a mut Conexion);
@@ -96,16 +97,63 @@ fn consultar(
         "DATE_FORMAT(fecha, '%Y-%m-%d')",
         "to_char(fecha, 'YYYY-MM-DD')",
     );
-    let documentos = db.exec(
-        format!("SELECT id, numero, {fecha}, tercero, subtotal, impuesto, total, anulado_at IS NOT NULL
+    let aprobacion = if matches!(registro,Registro::OrdenCompra)
+        && crate::modulos::panel::infraestructura::existe(db,"com_documentos",Some("estado_aprobacion"))? {
+        "estado_aprobacion"
+    } else { "NULL" };
+    let filas: Vec<(u64,String,String,String,u64,u64,u64,bool,Option<String>,Option<String>)> = db.exec(
+        format!("SELECT id, numero, {fecha}, tercero, subtotal, impuesto, total, anulado_at IS NOT NULL,datos_factura,{aprobacion}
             FROM com_documentos {condiciones} ORDER BY fecha DESC, id DESC LIMIT ? OFFSET ?"),
         Params::Positional(valores),
-    )?.into_iter().map(|(id, numero, fecha, tercero, subtotal, impuesto, total, anulado)|
-        Documento { id, numero, fecha, tercero, subtotal, impuesto, total, anulado }).collect();
+    )?;
+    let ids: Vec<_> = filas.iter().map(|fila| fila.0).collect();
+    let asientos=referencias(db,ambito.empresa,&ids)?;
+    let cotejadas = if matches!(registro,Registro::Compra) && !ids.is_empty()
+        && crate::modulos::panel::infraestructura::existe(db,"com_facturas_recepciones",None)? {
+        let marcas=vec!["?";ids.len()].join(",");
+        db.exec::<u64,_>(format!("SELECT DISTINCT id_factura FROM com_facturas_recepciones WHERE id_empresa=? AND id_factura IN ({marcas})"),
+            Params::Positional(std::iter::once(ambito.empresa).chain(ids.iter().copied()).map(Value::from).collect()))?
+    } else { Vec::new() };
+    let documentos = filas.into_iter().map(|(id, mut numero, fecha, tercero, subtotal, impuesto, total, anulado, fiscal, estado_aprobacion)| {
+        let datos: serde_json::Value = fiscal.as_deref().and_then(|texto|serde_json::from_str(texto).ok()).unwrap_or_default();
+        let (asiento,reversion)=asientos.get(&id).copied().unwrap_or_default();
+        let clave_compra = matches!(registro,Registro::Compra).then(||
+            datos["clave_acceso"].as_str().and_then(fiscal::clave_de_acceso).or_else(||fiscal::clave_de_acceso(&numero))).flatten().map(str::to_owned);
+        if matches!(registro,Registro::Compra) && fiscal::clave_de_acceso(&numero).is_some()
+            && let Some(serie)=fiscal::numero_de_compra(&numero) { numero=serie; }
+        let xml = match registro {
+            Registro::Compra => datos["xml_recibido"].as_str().is_some_and(|s|!s.is_empty()),
+            Registro::RetencionCompra | Registro::RetencionVenta =>
+                ["xml_firmado","xml_retencion"].iter().any(|campo|datos[campo].as_str().is_some_and(|s|!s.is_empty())),
+            _=>false,
+        };
+        Documento { id, numero, fecha, tercero, subtotal, impuesto, total, anulado,
+            acciones: DatosAcciones { asiento,reversion,estado_aprobacion,clave_compra,xml,
+                respaldo: datos["respaldo_compra"]["ruta"].as_str().is_some_and(|s|!s.is_empty()),cotejada:cotejadas.contains(&id) } }
+    }).collect();
     Ok(Pagina {
         total: total.unwrap_or(0),
         documentos,
     })
+}
+
+type Referencia = (Option<(u64,u64)>, Option<(u64,u64)>);
+
+pub(super) fn referencias(db:&mut Conexion,empresa:u64,ids:&[u64])->mysql::Result<BTreeMap<u64,Referencia>> {
+    let mut referencias=BTreeMap::<u64,Referencia>::new();
+    if ids.is_empty() || !crate::modulos::panel::infraestructura::existe(db,"co_asientos",None)? {
+        return Ok(referencias);
+    }
+    let marcas=vec!["?";ids.len()].join(",");
+    let parametros=Params::Positional(std::iter::once(empresa).chain(ids.iter().copied()).map(Value::from).collect());
+    let filas:Vec<(u64,String,u64,u64)>=db.exec(format!("SELECT id_origen,origen,id,numero FROM co_asientos WHERE id_empresa=?
+        AND id_origen IN ({marcas}) AND origen IN ('comercial.documento','comercial.anulacion','comercial.recepcion','comercial.anulacion-recepcion') ORDER BY id DESC"),parametros)?;
+    for (documento,origen,id,numero) in filas {
+        let (asiento,reversion)=referencias.entry(documento).or_default();
+        if matches!(origen.as_str(),"comercial.anulacion" | "comercial.anulacion-recepcion") {reversion.get_or_insert((id,numero));}
+        else {asiento.get_or_insert((id,numero));}
+    }
+    Ok(referencias)
 }
 
 fn buscar(
@@ -265,6 +313,7 @@ fn buscar(
             impuesto,
             total,
             anulado: anulado_el.is_some(),
+            acciones: DatosAcciones::default(),
         },
         observacion,
         motivo,

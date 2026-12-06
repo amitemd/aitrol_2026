@@ -626,3 +626,5 @@ body:has(#nuevo-turno) .select2-dropdown .select2-results__option { text-transfo
     .amb-panel { box-shadow: none; }
     .amb-record { break-inside: avoid; }
 }
+
+.amb-form [data-pauta-personalizada][hidden], .amb-form [data-pauta-horas][hidden] { display: none; }

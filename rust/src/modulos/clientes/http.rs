@@ -11,7 +11,6 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
-use mysql::Conn;
 
 use crate::{
     modulos::panel::{infraestructura as panel, presentacion as vista_panel},
@@ -22,7 +21,7 @@ use crate::{
 use super::{
     aplicacion::{self, ConsultarClientes, ErrorConsulta},
     dominio::{Edicion, ErrorEscritura, EscrituraClientes, Filtros},
-    infraestructura::{ClientesLectura, ClientesMysql},
+    infraestructura::{ClientesLectura, ClientesSql},
     presentacion,
 };
 
@@ -230,15 +229,6 @@ async fn modificar(
     let Some(usuario) = id_sesion(&estado, &headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    if !estado.base.es_maria() {
-        return (
-            StatusCode::NOT_IMPLEMENTED,
-            Json(serde_json::json!({
-                "message": "La escritura de clientes todavía requiere MariaDB."
-            })),
-        )
-            .into_response();
-    }
     let ajax = headers
         .get(header::ACCEPT)
         .and_then(|valor| valor.to_str().ok())
@@ -257,7 +247,7 @@ async fn modificar(
                 "No se pudo guardar el cambio.",
             )
         };
-        let mut conexion = base.maria().and_then(Conn::new).map_err(disponible)?;
+        let mut conexion = Conexion::abrir(base).map_err(disponible)?;
         let cuenta = panel::Cuenta::cargar(&mut conexion, usuario)
             .map_err(disponible)?
             .ok_or((
@@ -274,7 +264,7 @@ async fn modificar(
                 "",
                 "Tu cuenta no tiene permiso para realizar esta acción.",
             ))?;
-        let mut repo = ClientesMysql(&mut conexion);
+        let mut repo = ClientesSql(&mut conexion);
         let resultado = match datos {
             Some(datos) => {
                 let datos = aplicacion::validar(&datos).map_err(|(campo, mensaje)| {
@@ -336,21 +326,16 @@ async fn procesar(
     let base = estado.base.clone();
     let seleccion = estado.contexto(&headers);
     let resultado = tokio::task::spawn_blocking(move || -> Result<_, StatusCode> {
-        let maria = base.es_maria();
-        if !maria && matches!(consulta, Consulta::Editar(_) | Consulta::EstadoCuenta(..)) {
-            return Err(StatusCode::NOT_IMPLEMENTED);
-        }
         let mut conexion = Conexion::abrir(base).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         let cuenta = Cuenta::cargar(&mut conexion, id, ruta)?;
         let cuenta_panel = panel::Cuenta::cargar(&mut conexion, id)
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
             .ok_or(StatusCode::UNAUTHORIZED)?;
         let acciones = presentacion::Acciones {
-            crear: maria && cuenta_panel.permiso("clientes.lista", "escribir"),
-            editar: maria && cuenta_panel.permiso("clientes.lista", "actualizar"),
-            eliminar: maria && cuenta_panel.permiso("clientes.lista", "eliminar"),
-            estado_cuenta: maria
-                && cuenta_panel.permiso("clientes.reportes.cuentas-por-cobrar", "leer"),
+            crear: cuenta_panel.permiso("clientes.lista", "escribir"),
+            editar: cuenta_panel.permiso("clientes.lista", "actualizar"),
+            eliminar: cuenta_panel.permiso("clientes.lista", "eliminar"),
+            estado_cuenta: cuenta_panel.permiso("clientes.reportes.cuentas-por-cobrar", "leer"),
         };
         let filas = cuenta.cargar_reglas(&mut conexion)?;
         let reglas = cuenta.reglas(&filas);
@@ -388,10 +373,7 @@ async fn procesar(
                 }
                 let edicion = match id {
                     Some(id) => {
-                        let Conexion::Maria(db) = &mut conexion else {
-                            return Err(StatusCode::NOT_IMPLEMENTED);
-                        };
-                        ClientesMysql(db)
+                        ClientesSql(&mut conexion)
                             .editar(cuenta.contexto.id_empresa(), id)
                             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
                             .ok_or(StatusCode::NOT_FOUND)?
@@ -411,11 +393,8 @@ async fn procesar(
                 if !acciones.estado_cuenta {
                     return Err(StatusCode::FORBIDDEN);
                 }
-                let Conexion::Maria(db) = &mut conexion else {
-                    return Err(StatusCode::NOT_IMPLEMENTED);
-                };
                 let contenido = super::cartera::estado(
-                    db,
+                    &mut conexion,
                     cuenta.contexto.id_empresa(),
                     seleccion,
                     cliente,

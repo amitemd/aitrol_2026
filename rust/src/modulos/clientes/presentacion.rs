@@ -78,8 +78,9 @@ pub(in crate::modulos) fn render_listado(
     pagina: &Pagina,
     filtros: &Filtros,
     directorio: &Directorio,
+    acciones: Acciones,
 ) -> String {
-    directorio_listado(pagina, filtros, directorio, Acciones::default())
+    directorio_listado(pagina, filtros, directorio, acciones)
 }
 
 fn directorio_listado(
@@ -137,7 +138,7 @@ fn directorio_listado(
         write!(filas, r#"<td class="text-end"><div class="d-inline-flex gap-1 align-items-center">
             <a class="btn btn-sm btn-outline-secondary accion-fila-icono" href="{ruta}/{id}" data-ajax-open="Detalle de {singular}"
             aria-label="Detalle de {singular}" title="Ver detalle"><i class="bi bi-eye" aria-hidden="true"></i></a>{}</div></td></tr>"#,
-            menu_fila(cliente, acciones)).unwrap();
+            menu_fila(cliente, directorio, acciones)).unwrap();
     }
     let buscando = !filtros.busqueda.is_empty();
     if filas.is_empty() {
@@ -172,10 +173,11 @@ fn directorio_listado(
     } else {
         String::new()
     };
+    let crear = if acciones.crear {
+        format!(r#"<a href="{ruta}/create" class="btn btn-primary listado-cabecera-alta" data-ajax-open="Nuevo {singular}" aria-label="Nuevo {singular}"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nuevo {singular}</span></a>"#)
+    } else { String::new() };
     LISTADO
-        .replace("{crear}", if acciones.crear {
-            r#"<a href="/clientes/create" class="btn btn-primary listado-cabecera-alta" data-ajax-open="Nuevo cliente" aria-label="Nuevo cliente"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nuevo cliente</span></a>"#
-        } else { "" })
+        .replace("{crear}", &crear)
         .replace("{icono}", icono)
         .replace("{titulo}", titulo)
         .replace("{plural}", plural)
@@ -188,18 +190,24 @@ fn directorio_listado(
         .replace("{busqueda}", &escapar(&filtros.busqueda))
 }
 
-fn menu_fila(cliente: &Cliente, acciones: Acciones) -> String {
-    if !(acciones.editar || acciones.estado_cuenta || acciones.eliminar) {
+pub(in crate::modulos) fn menu_contextual(id: &str, contenido: &str) -> String {
+    if contenido.is_empty() {
         return String::new();
     }
-    let id = cliente.id;
-    let mut menu = format!(
-        r#"<button type="button" class="btn btn-sm btn-outline-secondary accion-fila-icono" popovertarget="acciones-cliente-{id}"
+    let id = escapar(id);
+    format!(
+        r#"<button type="button" class="btn btn-sm btn-outline-secondary accion-fila-icono" popovertarget="{id}"
         aria-label="Opciones" title="Opciones" data-acciones-boton><i class="bi bi-list-ul" aria-hidden="true"></i></button>
-        <div id="acciones-cliente-{id}" popover="auto" data-acciones-menu class="acciones-fila-menu text-start" role="group" aria-label="Acciones del registro">"#
-    );
+        <div id="{id}" popover="auto" data-acciones-menu class="acciones-fila-menu text-start" role="group" aria-label="Acciones del registro">{contenido}</div>"#
+    )
+}
+
+fn menu_fila(cliente: &Cliente, directorio: &Directorio, acciones: Acciones) -> String {
+    let id = cliente.id;
+    let Directorio { ruta, singular, plural, .. } = *directorio;
+    let mut menu = String::new();
     if acciones.editar {
-        write!(menu, r#"<a class="dropdown-item d-flex gap-2 align-items-center" href="/clientes/{id}/edit" data-ajax-open="Editar cliente">
+        write!(menu, r#"<a class="dropdown-item d-flex gap-2 align-items-center" href="{ruta}/{id}/edit" data-ajax-open="Editar {singular}">
             <i class="bi bi-pencil" aria-hidden="true"></i>Editar</a>"#).unwrap();
         if acciones.estado_cuenta || acciones.eliminar {
             menu.push_str(r#"<hr class="dropdown-divider my-1">"#);
@@ -211,11 +219,10 @@ fn menu_fila(cliente: &Cliente, acciones: Acciones) -> String {
             <i class="bi bi-wallet2" aria-hidden="true"></i>Estado de cuenta</a>"#).unwrap();
     }
     if acciones.eliminar {
-        write!(menu, r#"<form method="post" action="/clientes/{id}/eliminar" data-ajax-action data-ajax-urlencoded data-accion-confirmar="¿Eliminar cliente {}?">
+        write!(menu, r#"<form method="post" action="{ruta}/{id}/eliminar" data-ajax-action data-ajax-urlencoded data-accion-confirmar="¿Eliminar {singular} {}?">
             <button type="submit" class="dropdown-item d-flex gap-2 align-items-center text-danger"><i class="bi bi-trash3" aria-hidden="true"></i>Eliminar</button></form>"#, escapar(&cliente.nombre)).unwrap();
     }
-    menu.push_str("</div>");
-    menu
+    menu_contextual(&format!("acciones-{plural}-{id}"), &menu)
 }
 
 fn paginacion(pagina: &Pagina, filtros: &Filtros, ruta: &str) -> String {
@@ -274,12 +281,15 @@ pub fn ficha(cliente: &Cliente, estado_cuenta: bool, tiene_foto: bool) -> String
 }
 
 pub fn formulario(id: Option<u64>, edicion: &Edicion) -> String {
-    let titulo = if id.is_some() {
-        "Editar cliente"
-    } else {
-        "Nuevo cliente"
-    };
-    let url = id.map_or_else(|| "/clientes".to_owned(), |id| format!("/clientes/{id}"));
+    formulario_directorio(id, edicion, &CLIENTES)
+}
+
+pub(in crate::modulos) fn formulario_directorio(id: Option<u64>, edicion: &Edicion, vista: &Directorio) -> String {
+    let Directorio { ruta, singular, .. } = *vista;
+    let cliente = ruta == "/clientes";
+    let verbo = if id.is_some() { "Editar" } else { "Nuevo" };
+    let titulo = format!("{verbo} {singular}");
+    let url = id.map_or_else(|| ruta.to_owned(), |id| format!("{ruta}/{id}"));
     let mut pestanas = String::new();
     let paneles = [
         ("generales", "Datos generales", "bi-person-vcard"),
@@ -288,6 +298,8 @@ pub fn formulario(id: Option<u64>, edicion: &Edicion) -> String {
         ("documentos", "Documentos", "bi-folder2-open"),
     ];
     for (clave, nombre, icono) in paneles {
+        if !cliente && clave == "documentos" { continue; }
+        let nombre = if !cliente && clave == "distribucion" { "Ubicación" } else { nombre };
         let activa = clave == "generales";
         let clase = if activa { " active" } else { "" };
         write!(pestanas, r#"<button type="button" class="nav-link{clase}" data-ficha-tab="{clave}" aria-pressed="{activa}" aria-controls="ficha-{clave}" title="{nombre}">
@@ -340,7 +352,7 @@ pub fn formulario(id: Option<u64>, edicion: &Edicion) -> String {
     }
     let plantilla_contacto = contacto("__indice__", &serde_json::Value::Null);
     let mut archivos = String::new();
-    if let Some(id) = id {
+    if let Some(id) = id.filter(|_| cliente) {
         if let Ok(documentos) =
             serde_json::from_str::<Vec<serde_json::Value>>(edicion.valor("documentos"))
         {
@@ -360,7 +372,7 @@ pub fn formulario(id: Option<u64>, edicion: &Edicion) -> String {
         archivos.push_str(r#"<li class="list-group-item px-0 text-body-secondary">Todavía no hay archivos adjuntos.</li>"#);
     }
     let foto = id
-        .filter(|_| edicion.valor("foto").starts_with("clientes/fotos/"))
+        .filter(|_| cliente && edicion.valor("foto").starts_with("clientes/fotos/"))
         .map_or_else(
             || r#"<i class="bi bi-person" aria-hidden="true"></i>"#.to_owned(),
             |id| format!(r#"<img src="/clientes/{id}/foto" alt="Foto del cliente">"#),
@@ -373,7 +385,8 @@ pub fn formulario(id: Option<u64>, edicion: &Edicion) -> String {
         };
         distribucion.push_str(&campo(edicion, clave, etiqueta, limite, "text", ancho));
     }
-    distribucion.push_str(&campo(
+    if cliente {
+        distribucion.push_str(&campo(
         edicion,
         "zona",
         "Zona de distribución",
@@ -385,7 +398,16 @@ pub fn formulario(id: Option<u64>, edicion: &Edicion) -> String {
         let valor = escapar(edicion.valor(clave));
         write!(distribucion, r#"<div class="col-md-6"><label class="form-label" for="{clave}">{etiqueta}</label>
             <input class="form-control" id="{clave}" name="{clave}" type="number" min="-{maximo}" max="{maximo}" step="any" value="{valor}"></div>"#).unwrap();
+        }
+    } else {
+        distribucion.push_str(&campo(edicion, "ciudad", "Ciudad", 100, "text", "col-md-6"));
+        distribucion.push_str(&campo(edicion, "provincia", "Provincia", 100, "text", "col-md-6"));
     }
+    let titulo_ubicacion = if cliente { "Distribución" } else { "Ubicación" };
+    let documentos = if cliente { format!(r#"<section id="ficha-documentos" class="ficha-bloque" data-ficha-panel="documentos" aria-label="Documentos" hidden>
+        <h2 class="ficha-bloque-titulo fs-6"><i class="bi bi-folder2-open me-2"></i>Documentos</h2>
+        <h3 class="fs-6 fw-semibold">Archivos del cliente</h3><ul class="list-group list-group-flush">{archivos}</ul>
+        </section>"#) } else { String::new() };
     for (clave, etiqueta, limite, tipo) in [
         ("email", "Correo electrónico", 254, "email"),
         ("telefono", "Teléfono", 30, "tel"),
@@ -416,12 +438,12 @@ pub fn formulario(id: Option<u64>, edicion: &Edicion) -> String {
                         <div class="col-12"><label class="form-label" for="observacion">Observación</label>
                             <textarea id="observacion" name="observacion" class="form-control" rows="2" maxlength="3000">{observacion}</textarea></div>
                     </div><aside class="ficha-perfil-foto"><div class="ficha-adjunto ficha-adjunto-foto pb-3">
-                        <div class="ficha-adjunto-encabezado"><strong>Foto del cliente</strong></div>
+                        <div class="ficha-adjunto-encabezado"><strong>Foto del {singular}</strong></div>
                         <div class="ficha-foto">{foto}</div>
                     </div></aside></div>
                 </section>
-                <section id="ficha-distribucion" class="ficha-bloque" data-ficha-panel="distribucion" aria-label="Distribución" hidden>
-                    <h2 class="ficha-bloque-titulo fs-6"><i class="bi bi-signpost-2 me-2"></i>Distribución</h2>
+                <section id="ficha-distribucion" class="ficha-bloque" data-ficha-panel="distribucion" aria-label="{titulo_ubicacion}" hidden>
+                    <h2 class="ficha-bloque-titulo fs-6"><i class="bi bi-signpost-2 me-2"></i>{titulo_ubicacion}</h2>
                     <div class="row g-3">{distribucion}</div></section>
                 <section id="ficha-contactos" class="ficha-bloque" data-ficha-panel="contactos" aria-label="Contactos" hidden>
                     <h2 class="ficha-bloque-titulo fs-6"><i class="bi bi-person-lines-fill me-2"></i>Datos de contacto</h2>
@@ -429,18 +451,15 @@ pub fn formulario(id: Option<u64>, edicion: &Edicion) -> String {
                     <div class="d-flex justify-content-between align-items-center mt-4 mb-2"><h3 class="fs-6 fw-semibold mb-0">Contactos adicionales</h3>
                         <button type="button" class="btn btn-sm btn-outline-primary" data-ficha-contacto-agregar><i class="bi bi-person-plus me-1"></i>Agregar contacto</button></div>
                     <div data-ficha-contactos>{adicionales}</div><template data-ficha-contacto-template>{plantilla_contacto}</template></section>
-                <section id="ficha-documentos" class="ficha-bloque" data-ficha-panel="documentos" aria-label="Documentos" hidden>
-                    <h2 class="ficha-bloque-titulo fs-6"><i class="bi bi-folder2-open me-2"></i>Documentos</h2>
-                    <h3 class="fs-6 fw-semibold">Archivos del cliente</h3><ul class="list-group list-group-flush">{archivos}</ul>
-                </section>
+                {documentos}
             </div>
             <div class="card-footer d-flex flex-wrap align-items-center gap-2 ficha-acciones">
                 <div class="me-auto"><label class="form-check form-switch ficha-estado">
                     <input type="checkbox" name="activo" value="1" class="form-check-input" role="switch" aria-label="Activo"{checked}>
                     <span class="ficha-estado-activo" aria-hidden="true">Activo</span><span class="ficha-estado-inactivo" aria-hidden="true">Inactivo</span>
                 </label></div>
-                <a href="/clientes" class="btn btn-outline-secondary" data-ajax-close>Cancelar</a>
-                <button type="submit" class="btn btn-primary"><i class="bi bi-check2 me-1" aria-hidden="true"></i>Guardar cliente</button>
+                <a href="{ruta}" class="btn btn-outline-secondary" data-ajax-close>Cancelar</a>
+                <button type="submit" class="btn btn-primary"><i class="bi bi-check2 me-1" aria-hidden="true"></i>Guardar {singular}</button>
             </div>
         </form></div></div>"#
     )

@@ -6,9 +6,12 @@ mod dominio;
 pub(crate) mod http;
 mod devolucion;
 mod movimientos;
+mod orden;
 pub(crate) mod recepcion;
 mod mysql;
 mod retencion;
+mod trazabilidad;
+mod respaldo;
 pub(crate) mod venta;
 mod vista;
 

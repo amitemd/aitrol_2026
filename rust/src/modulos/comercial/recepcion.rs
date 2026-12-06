@@ -109,13 +109,10 @@ fn exigir_operacion(sesion: &Sesion) -> Result<(), Error> {
         .ok_or(Error::Estado(StatusCode::FORBIDDEN))
 }
 
-fn compatibilidad(error: compra::Error) -> Error {
+pub(super) fn compatibilidad(error: compra::Error) -> Error {
     match error {
         compra::Error::Conflicto(mensaje) => Error::Conflicto(mensaje),
-        compra::Error::Campo(_, _) => Error::Campo(
-            "recepcion",
-            "Revisa los productos, la bodega y las cuentas contables de la recepción.",
-        ),
+        compra::Error::Campo(campo, mensaje) => Error::CampoDetallado(campo, mensaje),
         compra::Error::SinPermiso => Error::Estado(StatusCode::FORBIDDEN),
         compra::Error::Base(error) => error.into(),
     }

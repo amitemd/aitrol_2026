@@ -77,7 +77,7 @@ pub(super) fn rutas() -> Router<Estado> {
         .layer(DefaultBodyLimit::max(64 * 1024))
 }
 
-fn exigir(sesion: &Sesion, opcion: &str, accion: &str) -> Result<(), Error> {
+pub(super) fn exigir(sesion: &Sesion, opcion: &str, accion: &str) -> Result<(), Error> {
     if sesion.cuenta.permiso("hospitalizacion.index", "leer")
         && sesion.cuenta.permiso(opcion, accion)
     {
@@ -87,7 +87,7 @@ fn exigir(sesion: &Sesion, opcion: &str, accion: &str) -> Result<(), Error> {
     }
 }
 
-fn texto<'a>(
+pub(super) fn texto<'a>(
     datos: &'a Value,
     campo: &'static str,
     limite: usize,
@@ -102,11 +102,11 @@ fn texto<'a>(
     }
 }
 
-fn requerido<'a>(datos: &'a Value, campo: &'static str, limite: usize) -> Result<&'a str, Error> {
+pub(super) fn requerido<'a>(datos: &'a Value, campo: &'static str, limite: usize) -> Result<&'a str, Error> {
     texto(datos, campo, limite)?.ok_or(Error::Campo(campo, "Completa este campo."))
 }
 
-fn id_valido(valor: &Value, campo: &'static str) -> Result<Option<u64>, Error> {
+pub(super) fn id_valido(valor: &Value, campo: &'static str) -> Result<Option<u64>, Error> {
     if valor.is_null() || valor.as_str() == Some("") {
         return Ok(None);
     }
@@ -116,7 +116,7 @@ fn id_valido(valor: &Value, campo: &'static str) -> Result<Option<u64>, Error> {
         .ok_or(Error::Campo(campo, "Selecciona un registro válido."))
 }
 
-fn id_ruta(valor: &str) -> Result<u64, Error> {
+pub(super) fn id_ruta(valor: &str) -> Result<u64, Error> {
     valor
         .parse()
         .ok()
@@ -124,7 +124,7 @@ fn id_ruta(valor: &str) -> Result<u64, Error> {
         .ok_or(Error::Estado(StatusCode::NOT_FOUND))
 }
 
-fn opcion<'a>(
+pub(super) fn opcion<'a>(
     datos: &'a Value,
     campo: &'static str,
     opciones: &[(&str, &str)],
@@ -431,7 +431,7 @@ fn cama_disponible(db: &mut Conexion, empresa: u64, cama: u64) -> Result<String,
     Ok(unidad)
 }
 
-fn abierta(db: &mut Conexion, empresa: u64, id: u64) -> Result<(String, Option<u64>), Error> {
+pub(super) fn abierta(db: &mut Conexion, empresa: u64, id: u64) -> Result<(String, Option<u64>), Error> {
     let (unidad, cama, cerrada): (String, Option<u64>, bool) = db
         .exec_first(
             "SELECT unidad,id_cama,egreso_at IS NOT NULL
@@ -606,6 +606,7 @@ async fn ficha(
             html.push_str(r#"</select></label><label>Resumen de alta<textarea name="hosp_resumen" maxlength="12000" required></textarea></label>
                 <button class="amb-button" type="submit">Registrar egreso</button></form>"#);
         }
+        super::servicios::enlaces_estancia(&sesion,id,&unidad,&mut html);
         html.push_str(r#"<h2>Movimientos de la estancia</h2><div class="amb-table-wrap"><table class="amb-table">
             <thead><tr><th>Fecha</th><th>Movimiento</th><th>Unidad</th><th>Desde</th><th>Hacia</th><th>Usuario</th></tr></thead><tbody>"#);
         type Movimiento=(String,String,String,Option<String>,Option<String>,String);
@@ -637,14 +638,14 @@ fn resultado(sesion: &Sesion, id: u64, mensaje: &str, ficha: bool) -> Response {
     }
 }
 
-fn etiqueta<'a>(opciones: &[(&str, &'a str)], valor: &'a str) -> &'a str {
+pub(super) fn etiqueta<'a>(opciones: &[(&str, &'a str)], valor: &'a str) -> &'a str {
     opciones
         .iter()
         .find(|(clave, _)| *clave == valor)
         .map_or(valor, |(_, texto)| *texto)
 }
 
-fn opciones(html: &mut String, opciones: &[(&str, &str)]) {
+pub(super) fn opciones(html: &mut String, opciones: &[(&str, &str)]) {
     for (clave, texto) in opciones {
         write!(html, r#"<option value="{clave}">{texto}</option>"#).unwrap();
     }
@@ -669,7 +670,7 @@ fn camas(html: &mut String, db: &mut Conexion, empresa: u64) -> Result<(), Error
     Ok(())
 }
 
-fn inicio(sesion: &Sesion, titulo: &str, volver: &str, etiqueta: &str) -> String {
+pub(super) fn inicio(sesion: &Sesion, titulo: &str, volver: &str, etiqueta: &str) -> String {
     let cabecera = cabecera_hospital(
         &sesion.cuenta.nombre,
         sesion.cuenta.permiso("ambulatorio.index", "leer"),
@@ -680,7 +681,7 @@ fn inicio(sesion: &Sesion, titulo: &str, volver: &str, etiqueta: &str) -> String
     )
 }
 
-fn cerrar(titulo: &str, mut html: String) -> Response {
+pub(super) fn cerrar(titulo: &str, mut html: String) -> Response {
     html.push_str("</section></main>");
     (
         [(header::CACHE_CONTROL, "private, no-store")],

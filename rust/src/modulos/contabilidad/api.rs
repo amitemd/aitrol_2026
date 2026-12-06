@@ -343,6 +343,9 @@ fn error(error: Error) -> Response {
         Error::CampoAnidado(campo, mensaje) => {
             error_json(StatusCode::UNPROCESSABLE_ENTITY, &campo, mensaje)
         }
+        Error::CampoDetallado(campo, mensaje) => {
+            error_json(StatusCode::UNPROCESSABLE_ENTITY, &campo, &mensaje)
+        }
         Error::Estado(estado) => error_http(estado),
         Error::Conflicto(mensaje) => aviso(StatusCode::CONFLICT, mensaje),
         Error::Base => error_http(StatusCode::SERVICE_UNAVAILABLE),

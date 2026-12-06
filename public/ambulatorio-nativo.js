@@ -523,3 +523,62 @@ if (ingresoHospitalario) {
         }
     });
 }
+
+for (const pauta of document.querySelectorAll("[data-pauta-receta]")) {
+    const form = pauta.closest("form");
+    const campos = form.elements;
+    const medicamento = campos.namedItem("amb_medicamento");
+    const total = form.querySelector("[data-pauta-total]");
+    window.jQuery?.(medicamento)?.select2?.({
+        width: "100%", minimumInputLength: 2, placeholder: "Buscar medicamento",
+        ajax: {
+            url: "/ambulatorio/catalogos/medicamentos", delay: 250,
+            data: params => ({q: params.term, page: params.page ?? 1}),
+        },
+    });
+
+    function actualizar() {
+        const personalizada = campos.namedItem("amb_frecuencia_tipo").value === "personalizada";
+        for (const label of pauta.querySelectorAll("[data-pauta-personalizada], [data-pauta-horas]")) {
+            const mostrar = personalizada === label.hasAttribute("data-pauta-personalizada");
+            const campo = label.querySelector("input");
+            label.hidden = !mostrar;
+            campo.disabled = !mostrar;
+            campo.required = mostrar;
+        }
+        const dias = campos.namedItem("amb_duracion_dias").valueAsNumber;
+        const dosis = campos.namedItem("amb_dosis").valueAsNumber;
+        const intervalo = campos.namedItem("amb_intervalo_horas").valueAsNumber;
+        const tomas = personalizada ? campos.namedItem("amb_total_tomas").valueAsNumber : dias * 24 / intervalo;
+        const valor = Math.round(dosis * 1000) * tomas / 1000;
+        const unidad = campos.namedItem("amb_unidad_dosis").selectedOptions[0];
+        total.textContent = Number.isInteger(tomas) && valor > 0 && valor <= 999999 && unidad?.value
+            ? "Cantidad a dispensar " + new Intl.NumberFormat("es-EC", {maximumFractionDigits: 3}).format(valor) + " " + unidad.textContent
+            : (dias > 0 && intervalo > 0 && !personalizada && !Number.isInteger(tomas))
+                ? "El intervalo debe dar un número entero de tomas durante la duración indicada."
+                : "";
+    }
+    pauta.addEventListener("input", actualizar);
+    pauta.addEventListener("change", actualizar);
+    actualizar();
+}
+
+document.querySelector("[data-imprimir-receta]")?.addEventListener("click", () => window.print());
+
+document.addEventListener("click", async evento => {
+    const boton = evento.target.closest?.("[data-retirar-receta]");
+    if (!boton || boton.disabled || !window.confirm("¿Retirar este medicamento de la receta?")) return;
+    const estado = boton.parentElement.querySelector("[data-estado-retiro]");
+    boton.disabled = true;
+    try {
+        const respuesta = await fetch(boton.dataset.retirarReceta, {method: "DELETE", headers: {Accept: "application/json"}});
+        if (respuesta.status !== 204) {
+            const resultado = await respuesta.json().catch(() => ({}));
+            throw new Error(resultado.message || "No se pudo retirar el medicamento.");
+        }
+        window.location.reload();
+    } catch (error) {
+        estado.textContent = error.message;
+        boton.disabled = false;
+    }
+});

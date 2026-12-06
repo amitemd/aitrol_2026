@@ -574,8 +574,8 @@ impl DatosClinicos<'_> {
             "DATE_FORMAT(DATE_SUB(r.created_at, INTERVAL 5 HOUR), '%d/%m/%Y %H:%i')",
             "TO_CHAR(r.created_at - INTERVAL '5 hours', 'DD/MM/YYYY HH24:MI')",
         );
-        Ok(self.0.exec::<(u64, String, String, String, u64, u64, String), _>(
-            format!("SELECT r.id_turno, r.tipo, {fecha}, u.name, resumen.total, r.id, r.contenido
+        Ok(self.0.exec::<(u64, String, String, String, u64, u64, String, u64), _>(
+            format!("SELECT r.id_turno, r.tipo, {fecha}, u.name, resumen.total, r.id, r.contenido, r.id_usuario
              FROM (SELECT MAX(r.id) AS ultimo, COUNT(*) AS total FROM amb_turnos actual
              JOIN amb_turnos t ON t.id_empresa = actual.id_empresa AND t.id_paciente = actual.id_paciente
              JOIN amb_registros r ON r.id_turno = t.id
@@ -584,8 +584,8 @@ impl DatosClinicos<'_> {
              GROUP BY r.tipo) resumen
              JOIN amb_registros r ON r.id = resumen.ultimo JOIN users u ON u.id = r.id_usuario"),
             (empresa, turno),
-        )?.into_iter().map(|(turno, tipo, fecha, autor, total, id, contenido)| (
-            RegistroClinico { id, turno, tipo, fecha, autor, contenido: Some(contenido), adjunto: false, orden_resuelta: false }, total, id,
+        )?.into_iter().map(|(turno, tipo, fecha, autor, total, id, contenido, autor_id)| (
+            RegistroClinico { id, turno, tipo, fecha, autor, autor_id, contenido: Some(contenido), adjunto: false, orden_resuelta: false }, total, id,
         )).collect())
     }
 
@@ -635,7 +635,7 @@ impl DatosClinicos<'_> {
         );
         let mut sql = format!("SELECT r.id, t.id, r.tipo, {fecha}, u.name, r.contenido,
              EXISTS (SELECT 1 FROM amb_adjuntos a WHERE a.id_registro = r.id),
-             EXISTS (SELECT 1 FROM amb_registros resultado WHERE resultado.id_orden = r.id)
+             EXISTS (SELECT 1 FROM amb_registros resultado WHERE resultado.id_orden = r.id), r.id_usuario
              FROM amb_turnos actual
              JOIN amb_turnos t ON t.id_empresa = actual.id_empresa AND t.id_paciente = actual.id_paciente
              JOIN amb_registros r ON r.id_turno = t.id
@@ -660,14 +660,15 @@ impl DatosClinicos<'_> {
         valores.push(Value::from(u64::from(pagina - 1) * 15));
         Ok(self
             .0
-            .exec::<(u64, u64, String, String, String, String, bool, bool), _>(sql, Params::Positional(valores))?
+            .exec::<(u64, u64, String, String, String, String, bool, bool, u64), _>(sql, Params::Positional(valores))?
             .into_iter()
-            .map(|(id, turno, tipo, fecha, autor, contenido, adjunto, orden_resuelta)| RegistroClinico {
+            .map(|(id, turno, tipo, fecha, autor, contenido, adjunto, orden_resuelta, autor_id)| RegistroClinico {
                 id,
                 turno,
                 tipo,
                 fecha,
                 autor,
+                autor_id,
                 contenido: Some(contenido),
                 adjunto,
                 orden_resuelta,

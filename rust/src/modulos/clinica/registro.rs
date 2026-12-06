@@ -357,6 +357,8 @@ impl Solicitud {
                     ),
                 ));
             }
+            "receta" if datos["amb_medicamento"].as_str().is_some_and(|s|!s.trim().is_empty()) =>
+                super::receta::pauta(&datos,&mut campos)?,
             _ => {
                 campos.push(("amb_titulo", json!(texto(&datos, "amb_titulo", 180, true)?)));
                 campos.push((
@@ -391,7 +393,7 @@ impl Solicitud {
     }
 }
 
-fn texto<'a>(
+pub(super) fn texto<'a>(
     datos: &'a Value,
     campo: &'static str,
     maximo: usize,
@@ -525,7 +527,9 @@ pub(super) fn guardar(
         if let Some((tipo, orden, procedimiento, categoria, datos, huella)) = anterior {
             let datos = cifrado.abrir(&datos).map_err(|_| Error::Cifrado)?;
             let mismo = datos.as_object().is_some_and(|datos| {
-                (solicitud.categoria.is_some() || datos.len() == solicitud.campos.len()) &&
+                (solicitud.categoria.is_some() || datos.len() == solicitud.campos.len() ||
+                    (solicitud.tipo == "receta" && datos.contains_key("medicamento")
+                     && datos.len() == solicitud.campos.len()+2)) &&
                     solicitud.campos.iter().all(|(campo, valor)| datos.get(*campo) == Some(valor))
             });
             if mismo && tipo == solicitud.tipo && orden == solicitud.orden && procedimiento == solicitud.procedimiento
@@ -605,6 +609,12 @@ pub(super) fn guardar(
         }
         if solicitud.tipo == "datos_clinicos" {
             perfil::guardar(db, cifrado, empresa, turno, actor, solicitud.revision, &solicitud.campos)?;
+        }
+        if let Some(selector) = solicitud.campos.iter().find(|(campo,_)|*campo=="amb_medicamento")
+            .and_then(|(_,valor)|valor.as_str()) {
+            let medicamento=super::receta::medicamento(db,empresa,actor,selector)?;
+            solicitud.campos.push(("amb_titulo",medicamento["nombre"].clone()));
+            solicitud.campos.push(("medicamento",medicamento));
         }
         let contenido = cifrado.sellar(solicitud.campos.iter().map(|(campo, valor)| (*campo, valor)))
             .map_err(|_| Error::Cifrado)?;

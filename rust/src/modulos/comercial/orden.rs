@@ -1,0 +1,403 @@
+use std::{collections::HashMap, fmt::Write};
+
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Redirect, Response},
+    routing::{get, post},
+};
+use serde_json::json;
+
+use super::{compra, dominio::Ambito, recepcion::compatibilidad};
+use crate::{
+    modulos::{
+        configuracion::{
+            administracion::{self, Acceso, Error, Sesion},
+            persistencia::marca,
+        },
+        contabilidad::transaccion_empresa,
+        panel::infraestructura::fecha,
+    },
+    nativo::Estado,
+    persistencia::{Conexion, Consulta},
+    vista_acceso::escapar as e,
+};
+
+const ORDEN: &str = "compras.ordenes-compra.index";
+const APROBACION: &str = "compras.aprobaciones.index";
+const RUTA_ORDENES: &str = "/compras/ordenes-compra";
+const ESTADOS: &[(&str, &str)] = &[
+    ("pendiente", "Pendiente de aprobación"),
+    ("aprobada", "Aprobada"),
+    ("rechazada", "Rechazada"),
+    ("anulada", "Anulada"),
+];
+
+pub(super) fn rutas() -> Router<Estado> {
+    Router::new()
+        .route("/compras/ordenes-compra/crear", get(nueva))
+        .route("/compras/ordenes-compra", post(guardar))
+        .route("/compras/ordenes-compra/opciones/{catalogo}", get(opciones))
+        .route("/compras/ordenes-compra/aprobaciones", get(bandeja))
+        .route(
+            "/compras/ordenes-compra/{orden}/aprobacion",
+            get(detalle).post(decidir),
+        )
+        .route(
+            "/compras/ordenes-compra/politica-aprobacion",
+            get(politica).put(guardar_politica).post(guardar_politica),
+        )
+        .layer(DefaultBodyLimit::max(128 * 1024))
+}
+
+async fn nueva(State(estado): State<Estado>, headers: HeaderMap) -> Response {
+    administracion::ejecutar(estado,headers,Acceso::Operativo(ORDEN,"escribir"),false,|db,sesion| {
+        let periodo=sesion.periodo(db)?;
+        let (hoy,anio)=fecha(db)?;
+        let emision=if periodo==anio {hoy} else {format!("{periodo}-01-01")};
+        let html=format!(r#"<div class="app-content py-3"><div class="container-fluid">
+          <a class="btn btn-sm btn-outline-secondary mb-3" href="{RUTA_ORDENES}">Volver a órdenes</a>
+          <form class="card" method="post" action="{RUTA_ORDENES}" data-orden-compra>
+            <h1 class="card-header h5">Nueva orden de compra</h1><div class="card-body">
+            <div class="row g-3 mb-3">
+              <label class="col-md-3">Número<input class="form-control" name="numero" required maxlength="60"></label>
+              <label class="col-md-3">Fecha<input class="form-control" type="date" name="fecha" required value="{emision}" min="{periodo}-01-01" max="{periodo}-12-31"></label>
+              <label class="col-md-6">Proveedor<select class="form-select" name="id_tercero" required data-orden-catalogo="proveedores"><option></option></select></label>
+            </div><div data-orden-lineas>{}</div><button class="btn btn-outline-primary my-3" type="button" data-orden-agregar>Agregar línea</button>
+            <template data-orden-plantilla>{}</template>
+            <label class="d-block">Observación<textarea class="form-control" name="observacion" rows="2" maxlength="500"></textarea></label>
+            <p class="mt-3 mb-2" role="status" data-orden-total></p>
+            <p role="alert" data-orden-error hidden></p>
+            <button class="btn btn-primary" type="submit">Guardar orden</button>
+          </div></form></div></div>"#,fila(),fila());
+        sesion.pagina(db,"Nueva orden de compra",ORDEN,&html)
+    }).await
+}
+
+fn fila() -> &'static str {
+    r#"<fieldset class="border rounded p-3 mb-2" data-orden-linea>
+      <div class="row g-2">
+        <label class="col-md-5">Producto o servicio<select class="form-select" data-orden-catalogo="productos" data-orden-campo="id_producto"><option></option></select></label>
+        <label class="col-md-7">Concepto<input class="form-control" data-orden-campo="descripcion" maxlength="255"></label>
+        <label class="col-md">Cantidad<input class="form-control" data-orden-campo="cantidad" type="number" min="0.001" max="1000000" step="0.001" value="1" required></label>
+        <label class="col-md">Precio unitario<input class="form-control" data-orden-campo="precio" type="number" min="0.0001" max="100000" step="0.0001" required></label>
+        <label class="col-md">IVA (%)<input class="form-control" data-orden-campo="tasa" type="number" min="0" max="100" step="0.01" value="0"></label>
+        <label class="col-md">Descuento USD<input class="form-control" data-orden-campo="descuento" type="number" min="0" step="0.01" value="0"></label>
+        <div class="col-md-auto align-self-end"><button class="btn btn-outline-danger" data-orden-quitar type="button">Quitar línea</button></div>
+      </div></fieldset>"#
+}
+
+async fn opciones(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(catalogo): Path<String>,
+    Query(filtros): Query<HashMap<String, String>>,
+) -> Response {
+    administracion::ejecutar(estado,headers,Acceso::Operativo(ORDEN,"escribir"),false,move |db,sesion| {
+        let base=match catalogo.as_str() {
+            "proveedores"=>"SELECT id,CONCAT(nombre,' · ',identificacion) FROM erp_proveedores WHERE id_empresa=? AND activo AND deleted_at IS NULL AND
+                (LOWER(nombre) LIKE ? OR LOWER(identificacion) LIKE ?) ORDER BY nombre,id",
+            "productos"=>"SELECT id,CONCAT(codigo,' · ',nombre) FROM inv_productos WHERE id_empresa=? AND activo AND
+                (LOWER(nombre) LIKE ? OR LOWER(codigo) LIKE ?) ORDER BY nombre,id",
+            _=>return Err(Error::Estado(StatusCode::NOT_FOUND)),
+        };
+        let texto=filtros.get("q").map_or("",String::as_str).trim();
+        if texto.chars().count()>120 {return Err(Error::Campo("q","Usa hasta 120 caracteres."));}
+        let patron=format!("%{}%",texto.to_lowercase().replace(['%','_','\\']," "));
+        let pagina=filtros.get("page").and_then(|p|p.parse::<u64>().ok()).unwrap_or(1).clamp(1,1000);
+        let filas:Vec<(u64,String)>=db.exec(format!("{base} LIMIT 21 OFFSET ?"),(sesion.empresa,&patron,&patron,(pagina-1)*20))?;
+        let results:Vec<_>=filas.iter().take(20).map(|(id,texto)|json!({"id":id.to_string(),"text":texto})).collect();
+        Ok(Json(json!({"results":results,"pagination":{"more":filas.len()>20}})).into_response())
+    }).await
+}
+
+async fn guardar(State(estado): State<Estado>, headers: HeaderMap, request: Request) -> Response {
+    let datos = match administracion::datos(request).await {
+        Ok(datos) => datos,
+        Err(respuesta) => return respuesta,
+    };
+    administracion::ejecutar(
+        estado,
+        headers,
+        Acceso::Operativo(ORDEN, "escribir"),
+        true,
+        move |db, sesion| {
+            let ambito = Ambito {
+                empresa: sesion.empresa,
+                sucursal: sesion.sucursal()?,
+                periodo: sesion.periodo(db)?,
+            };
+            let (id, pendiente) = compra::guardar_orden(
+                db,
+                &ambito,
+                sesion.cuenta.usuario.id,
+                &sesion.cuenta.nombre,
+                &datos,
+            )
+            .map_err(compatibilidad)?;
+            let ruta = if pendiente {
+                format!("{RUTA_ORDENES}/{id}/aprobacion")
+            } else {
+                format!("{RUTA_ORDENES}/{id}")
+            };
+            Ok(if sesion.json {
+                (
+                    StatusCode::CREATED,
+                    Json(json!({"data":{"id":id,"pendiente":pendiente,"url":ruta}})),
+                )
+                    .into_response()
+            } else {
+                Redirect::to(&ruta).into_response()
+            })
+        },
+    )
+    .await
+}
+
+fn estado_etiqueta(estado: &str) -> &str {
+    ESTADOS
+        .iter()
+        .find(|(clave, _)| *clave == estado)
+        .map_or("Aprobación no requerida", |(_, valor)| *valor)
+}
+
+async fn bandeja(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Query(filtros): Query<HashMap<String, String>>,
+) -> Response {
+    administracion::ejecutar(estado,headers,Acceso::Operativo(ORDEN,"leer"),false,move |db,sesion| {
+        let estado=filtros.get("estado").map_or("pendiente",String::as_str);
+        let q=filtros.get("q").map_or("",String::as_str).trim();
+        if !ESTADOS.iter().any(|(clave,_)| *clave==estado) || q.chars().count()>120 {
+            return Err(Error::Campo("estado","Revisa los filtros de la bandeja."));
+        }
+        let patron=format!("%{}%",q.to_lowercase().replace(['%','_','\\']," "));
+        let offset=filtros.get("pagina").and_then(|p|p.parse::<u64>().ok()).unwrap_or(1).clamp(1,100000);
+        let fecha=db.sql("CAST(fecha AS CHAR)","CAST(fecha AS TEXT)");
+        let orden=if estado=="pendiente" {"ASC"} else {"DESC"};
+        let filas: Vec<(u64,String,String,String,u64)>=db.exec(format!(
+            "SELECT id,numero,{fecha},tercero,total FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND modulo='compras'
+             AND tipo='ordenes-compra' AND estado_aprobacion IS NOT NULL AND
+             ((?='anulada' AND anulado_at IS NOT NULL) OR (anulado_at IS NULL AND estado_aprobacion=?))
+             AND (LOWER(numero) LIKE ? OR LOWER(tercero) LIKE ?) ORDER BY id {orden} LIMIT 26 OFFSET ?"),
+             (sesion.empresa,sesion.sucursal()?,estado,estado,&patron,&patron,25*(offset-1)))?;
+        let mut html=format!(r#"<div class="app-content py-3"><div class="container-fluid"><a href="{RUTA_ORDENES}">Volver a órdenes</a>
+            <h1 class="h4 mt-2">Aprobaciones de compras</h1>"#);
+        if sesion.cuenta.usuario.administrador {
+            write!(html,r#"<a class="btn btn-outline-primary mb-3" href="{RUTA_ORDENES}/politica-aprobacion">Política de aprobación</a>"#).unwrap();
+        }
+        html.push_str(r#"<div class="card"><form class="card-header d-flex gap-2 align-items-end flex-wrap" method="get">
+          <label>Estado<select class="form-select" name="estado">"#);
+        for (clave,etiqueta) in ESTADOS {
+            let seleccionado=if estado==*clave {" selected"}else{""};
+            write!(html,r#"<option value="{clave}"{seleccionado}>{etiqueta}</option>"#).unwrap();
+        }
+        write!(html,r#"</select></label><label>Buscar<input class="form-control" name="q" maxlength="120" value="{}"></label>
+          <button class="btn btn-primary">Filtrar</button></form><div class="table-responsive"><table class="table mb-0">
+          <thead><tr><th>Número</th><th>Fecha</th><th>Proveedor</th><th>Total USD</th><th>Acción</th></tr></thead><tbody>"#,e(q)).unwrap();
+        if filas.is_empty() {html.push_str(r#"<tr><td colspan="5">Sin órdenes para esta selección.</td></tr>"#);}
+        for (id,numero,fecha,tercero,total) in filas.iter().take(25) {
+            write!(html,r#"<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td><a href="{RUTA_ORDENES}/{id}/aprobacion">Ver aprobación</a></td></tr>"#,
+                e(numero),e(fecha),e(tercero),super::xml_compra::decimal(*total,2)).unwrap();
+        }
+        html.push_str("</tbody></table></div></div>");
+        for (pagina,nombre) in [(offset-1,"Anterior"),(offset+1,"Siguiente")] {
+            if (nombre=="Anterior" && offset>1) || (nombre=="Siguiente" && filas.len()>25) {
+                let q:String=q.bytes().map(|byte|format!("%{byte:02X}")).collect();
+                write!(html,r#"<a class="btn btn-sm btn-outline-secondary my-2 me-2" href="?estado={estado}&amp;q={q}&amp;pagina={pagina}">{nombre}</a>"#).unwrap();
+            }
+        }
+        html.push_str("</div></div>");
+        sesion.pagina(db,"Aprobaciones de compras",ORDEN,&html)
+    }).await
+}
+
+struct Revision {
+    numero: String,
+    tercero: String,
+    total: u64,
+    autor: Option<u64>,
+    estado: String,
+    solicitud: Option<u64>,
+}
+fn revision(
+    db: &mut Conexion,
+    sesion: &Sesion,
+    id: u64,
+    bloquear: bool,
+) -> Result<Revision, Error> {
+    let sql="SELECT numero,tercero,total,id_usuario_creacion,
+        CASE WHEN anulado_at IS NOT NULL THEN 'anulada' ELSE COALESCE(estado_aprobacion,'no_requerida') END,
+        id_solicitud_compra FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=? AND modulo='compras' AND tipo='ordenes-compra'";
+    let bloqueo = if bloquear { " FOR UPDATE" } else { "" };
+    let (numero, tercero, total, autor, estado, solicitud) = db
+        .exec_first(
+            format!("{sql}{bloqueo}"),
+            (sesion.empresa, sesion.sucursal()?, id),
+        )?
+        .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+    Ok(Revision {
+        numero,
+        tercero,
+        total,
+        autor,
+        estado,
+        solicitud,
+    })
+}
+fn id_orden(orden: &str) -> Result<u64, Error> {
+    orden
+        .parse()
+        .ok()
+        .filter(|id| (1..=i64::MAX as u64).contains(id))
+        .ok_or(Error::Estado(StatusCode::NOT_FOUND))
+}
+
+async fn detalle(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(orden): Path<String>,
+) -> Response {
+    administracion::ejecutar(estado,headers,Acceso::Operativo(ORDEN,"leer"),false,move |db,sesion| {
+        let id=id_orden(&orden)?;
+        let orden=revision(db,&sesion,id,false)?;
+        let empresa=sesion.empresa;
+        let fecha=db.sql("CAST(created_at AS CHAR)","CAST(created_at AS TEXT)");
+        let historial: Vec<(String,String,Option<String>,Option<u64>,String)>=db.exec(format!(
+            "SELECT estado,responsable,motivo,monto_minimo,{fecha} FROM com_decisiones_orden_compra WHERE id_empresa=? AND id_orden=? ORDER BY id"),(empresa,id))?;
+        let lineas:Vec<(String,u64,u64,u64)>=db.exec("SELECT descripcion,cantidad,precio,total FROM com_lineas
+            WHERE id_empresa=? AND id_documento=? ORDER BY id",(empresa,id))?;
+        let dec=super::xml_compra::decimal;
+        let mut html=format!(r#"<div class="app-content py-3"><div class="container-fluid"><a href="{RUTA_ORDENES}/aprobaciones">Volver a aprobaciones</a>
+            <section class="card my-3"><header class="card-header"><h1 class="h5">Orden {}</h1>
+            <p class="mb-0">{} · USD {} · <strong>{}</strong></p></header><div class="card-body"><a href="{RUTA_ORDENES}/{id}">Ver documento</a>
+            <div class="table-responsive"><table class="table mt-3"><thead><tr><th>Concepto</th><th>Cantidad</th><th>Precio</th><th>Total</th></tr></thead><tbody>"#,
+            e(&orden.numero),e(&orden.tercero),dec(orden.total,2),estado_etiqueta(&orden.estado));
+        for (descripcion,cantidad,precio,total) in lineas {
+            write!(html,"<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",e(&descripcion),dec(cantidad,3),dec(precio,4),dec(total,2)).unwrap();
+        }
+        html.push_str("</tbody></table></div><h2 class=\"h6\">Historial de aprobación</h2><ul>");
+        for (estado,responsable,motivo,umbral,fecha) in historial {
+            write!(html,"<li>{} · {} · {}",estado_etiqueta(&estado),e(&responsable),e(&fecha)).unwrap();
+            if let Some(umbral)=umbral {write!(html," · Umbral USD {}",dec(umbral,2)).unwrap();}
+            if let Some(motivo)=motivo {write!(html,"<p>{}</p>",e(&motivo)).unwrap();}
+            html.push_str("</li>");
+        }
+        html.push_str("</ul>");
+        if orden.estado=="pendiente" && sesion.cuenta.permiso(APROBACION,"actualizar") {
+            if orden.autor==Some(sesion.cuenta.usuario.id) {
+                html.push_str(r#"<p class="alert alert-info">La revisión corresponde a otra persona con permiso de aprobación.</p>"#);
+            } else {
+                write!(html,r#"<form method="post" action="{RUTA_ORDENES}/{id}/aprobacion">
+                    <label class="d-block mb-2">Motivo de la decisión<textarea name="motivo" class="form-control" maxlength="500"></textarea></label>
+                    <button class="btn btn-primary" name="decision" value="aprobada">Aprobar orden</button>
+                    <button class="btn btn-outline-danger" name="decision" value="rechazada">Rechazar orden</button></form>"#).unwrap();
+            }
+        }
+        html.push_str("</div></section></div></div>");
+        sesion.pagina(db,"Aprobación de orden",ORDEN,&html)
+    }).await
+}
+
+async fn decidir(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(orden): Path<String>,
+    request: Request,
+) -> Response {
+    let datos = match administracion::datos(request).await {
+        Ok(datos) => datos,
+        Err(respuesta) => return respuesta,
+    };
+    administracion::ejecutar(estado,headers,Acceso::Operativo(ORDEN,"leer"),true,move |db,sesion| {
+        if !sesion.cuenta.permiso(APROBACION,"actualizar") {return Err(Error::Estado(StatusCode::FORBIDDEN));}
+        let id=id_orden(&orden)?;
+        let decision=datos["decision"].as_str().filter(|d|matches!(*d,"aprobada"|"rechazada"))
+            .ok_or(Error::Campo("decision","Selecciona aprobar o rechazar."))?;
+        let motivo=administracion::opcional(&datos["motivo"],"motivo",500)?;
+        if decision=="rechazada" && motivo.is_none() {return Err(Error::Campo("motivo","Indica el motivo del rechazo."));}
+        let empresa=sesion.empresa;
+        let actor=sesion.cuenta.usuario.id;
+        let responsable=&sesion.cuenta.nombre;
+        transaccion_empresa(db,empresa,|db| {
+            let actual=revision(db,&sesion,id,true)?;
+            if actual.estado!="pendiente" {return Err(Error::Conflicto("La orden no está pendiente de aprobación."));}
+            if actual.autor==Some(actor) {return Err(Error::Estado(StatusCode::FORBIDDEN));}
+            let marca=marca(db);
+            db.exec_drop(&format!("UPDATE com_documentos SET estado_aprobacion=?,updated_at={marca} WHERE id_empresa=? AND id=?"),
+                (decision,empresa,id))?;
+            db.exec_drop(&format!("INSERT INTO com_decisiones_orden_compra (id_empresa,id_orden,estado,motivo,id_usuario,responsable,created_at)
+                VALUES (?,?,?,?,?,?,{marca})"),(empresa,id,decision,motivo,actor,responsable))?;
+            if decision=="rechazada" && let Some(solicitud)=actual.solicitud {
+                let sucursal=sesion.sucursal()?;
+                let estado: Option<String>=db.exec_first("SELECT estado FROM com_solicitudes_compra
+                    WHERE id_empresa=? AND id_sucursal=? AND id=? FOR UPDATE",(empresa,sucursal,solicitud))?;
+                match estado.as_deref() {
+                    Some("cancelada") => {}
+                    Some("convertida") => {
+                        db.exec_drop(&format!("UPDATE com_solicitudes_compra SET estado='cancelada',updated_at={marca}
+                           WHERE id_empresa=? AND id_sucursal=? AND id=?"),(empresa,sucursal,solicitud))?;
+                        db.exec_drop(&format!("INSERT INTO com_eventos_solicitud_compra (id_empresa,id_solicitud,id_usuario,responsable,estado,motivo,created_at)
+                           VALUES (?,?,?,?,'cancelada',?,{marca})"),(empresa,solicitud,actor,responsable,motivo))?;
+                    }
+                    _ => return Err(Error::Conflicto("El estado de la solicitud cambió. Consulta su detalle.")),
+                }
+            }
+            Ok(())
+        })?;
+        Ok(if sesion.json {Json(json!({"data":{"id":id,"estado":decision}})).into_response()}
+            else {Redirect::to(&format!("{RUTA_ORDENES}/{id}/aprobacion")).into_response()})
+    }).await
+}
+
+const RUTA_POLITICA: &str = "/compras/ordenes-compra/politica-aprobacion";
+
+async fn politica(State(estado): State<Estado>, headers: HeaderMap) -> Response {
+    administracion::ejecutar(estado,headers,Acceso::Empresa,false,|db,sesion| {
+        let (activa,monto):(bool,u64)=db.exec_first("SELECT activa,monto_minimo FROM com_politicas_aprobacion_compra WHERE id_empresa=?",
+            (sesion.empresa,))?.unwrap_or_default();
+        let (si,no)=if activa {(" selected","")}else{(""," selected")};
+        let monto=super::xml_compra::decimal(monto,2);
+        let html=format!(r#"<div class="app-content py-3"><div class="container-fluid"><a href="{RUTA_ORDENES}/aprobaciones">Volver a aprobaciones</a>
+            <form class="card my-3" action="{RUTA_POLITICA}" method="post">
+              <h1 class="card-header h5">Política de aprobación</h1>
+              <div class="card-body"><p>Las órdenes que alcancen el monto mínimo requieren la revisión de otra persona.</p>
+              <label>Estado<select class="form-select" name="activa"><option value="1"{si}>Activa</option><option value="0"{no}>Inactiva</option></select></label>
+              <label class="d-block my-3">Monto mínimo USD<input class="form-control" type="number" name="monto_minimo" min="0"
+                max="10000000000000" step="0.01" value="{monto}"></label>
+              <button class="btn btn-primary">Guardar política</button></div></form></div></div>"#);
+        sesion.pagina(db,"Política de aprobación",ORDEN,&html)
+    }).await
+}
+
+async fn guardar_politica(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    let datos = match administracion::datos(request).await {
+        Ok(datos) => datos,
+        Err(respuesta) => return respuesta,
+    };
+    administracion::ejecutar(estado,headers,Acceso::Empresa,true,move |db,sesion| {
+        let activa=datos["activa"].as_bool().or_else(|| match administracion::entero(&datos["activa"]) {Some(0)=>Some(false),Some(1)=>Some(true),_=>None})
+            .ok_or(Error::Campo("activa","Selecciona el estado de la política."))?;
+        let monto=if !activa && (datos["monto_minimo"].is_null() || datos["monto_minimo"].as_str()==Some("")) {0}
+            else {compra::numero(datos.get("monto_minimo"),2).filter(|monto|*monto<=1_000_000_000_000_000)
+                .ok_or(Error::Campo("monto_minimo","Indica un monto válido con hasta dos decimales."))?};
+        let empresa=sesion.empresa;
+        transaccion_empresa(db,empresa,|db| {
+            let marca=marca(db);
+            let actualizar=db.sql("ON DUPLICATE KEY UPDATE activa=VALUES(activa),monto_minimo=VALUES(monto_minimo),id_usuario=VALUES(id_usuario),updated_at=VALUES(updated_at)",
+                "ON CONFLICT (id_empresa) DO UPDATE SET activa=EXCLUDED.activa,monto_minimo=EXCLUDED.monto_minimo,id_usuario=EXCLUDED.id_usuario,updated_at=EXCLUDED.updated_at");
+            db.exec_drop(&format!("INSERT INTO com_politicas_aprobacion_compra
+                (id_empresa,activa,monto_minimo,id_usuario,created_at,updated_at) VALUES (?,?,?,?,{marca},{marca}) {actualizar}"),
+                (empresa,activa,monto,sesion.cuenta.usuario.id))?;
+            Ok(())
+        })?;
+        Ok(if sesion.json {Json(json!({"data":{"activa":activa,"monto_minimo":super::xml_compra::decimal(monto,2)}})).into_response()}
+            else {Redirect::to(RUTA_POLITICA).into_response()})
+    }).await
+}

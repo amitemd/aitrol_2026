@@ -42,6 +42,7 @@ pub(in crate::modulos) enum Error {
     Estado(StatusCode),
     Campo(&'static str, &'static str),
     CampoAnidado(String, &'static str),
+    CampoDetallado(String, String),
     Conflicto(&'static str),
     Base,
 }
@@ -66,6 +67,8 @@ impl Error {
             Self::Estado(estado) => estado.into_response(),
             Self::Campo(campo, mensaje) if json => error_json(StatusCode::UNPROCESSABLE_ENTITY, campo, mensaje),
             Self::CampoAnidado(campo, mensaje) if json => error_json(StatusCode::UNPROCESSABLE_ENTITY, &campo, mensaje),
+            Self::CampoDetallado(campo, mensaje) if json => error_json(StatusCode::UNPROCESSABLE_ENTITY, &campo, &mensaje),
+            Self::CampoDetallado(_, mensaje) => (StatusCode::UNPROCESSABLE_ENTITY, Html(escapar(&mensaje))).into_response(),
             Self::Conflicto(mensaje) if json => (StatusCode::CONFLICT, Json(json!({"message": mensaje}))).into_response(),
             Self::Conflicto(mensaje) => (StatusCode::CONFLICT, Html(escapar(mensaje))).into_response(),
             Self::Campo(_, mensaje) | Self::CampoAnidado(_, mensaje) => (

@@ -1201,6 +1201,9 @@ mod pruebas {
         };
         let (propia, profesional) = empresa(0_u64, false);
         let (ajena, otro_profesional) = empresa(1_u64, false);
+        let revisor = db.exec_first::<u64,_>("INSERT INTO users (id_empresa,name,email,is_admin,password)
+            VALUES (?,'Revisor de prueba',?,TRUE,'sesión sintética') RETURNING id",
+            (propia,format!("revisor-{propia}@example.invalid"))).unwrap().unwrap();
         let fecha = db.exec_first::<String, _>("SELECT CAST(CURRENT_DATE AS TEXT)", ()).unwrap().unwrap();
         db.exec_drop("INSERT INTO hosp_camas (id_empresa,unidad,habitacion,codigo,estado) VALUES
             (?,'uci','Sala propia','CAMA-PROPIA','disponible'),(?,'uci','Sala ajena','CAMA-AJENA','disponible')", (propia, ajena)).unwrap();
@@ -1216,6 +1219,7 @@ mod pruebas {
         };
         let sesion_propia = cookie(profesional);
         let sesion_ajena = cookie(otro_profesional);
+        let sesion_revisor = cookie(revisor);
         let app = Router::new()
             .merge(crate::modulos::clinica::http::rutas(None))
             .merge(crate::modulos::configuracion::http::rutas())
@@ -1233,7 +1237,7 @@ mod pruebas {
                 let mut tcp = std::net::TcpStream::connect(direccion).unwrap();
                 tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
                 let tipo = if cuerpo.starts_with('{') { "application/json" } else { "application/x-www-form-urlencoded" };
-                let acepta = if cuerpo.starts_with('{') && (ruta.starts_with("/configuraciones/usuarios") || ruta.starts_with("/contabilidad/asientos") || ruta.starts_with("/inventarios/") || ruta.starts_with("/compras/ordenes-compra/") || ruta.starts_with("/hospital/")) { "application/json" } else { "*/*" };
+                let acepta = if cuerpo.starts_with('{') && (ruta.starts_with("/configuraciones/usuarios") || ruta.starts_with("/contabilidad/asientos") || ruta.starts_with("/inventarios/") || ruta.starts_with("/compras/ordenes-compra") || ruta.starts_with("/hospital/")) { "application/json" } else { "*/*" };
                 let credencial = if ruta.starts_with("/api/v1/contabilidad/") {
                     format!("Authorization: Bearer {cookie}")
                 } else {
@@ -1438,6 +1442,44 @@ mod pruebas {
                 assert!(proceso.status.success(), "{}", String::from_utf8_lossy(&proceso.stderr));
                 String::from_utf8(proceso.stdout).unwrap()
             };
+            let medicamento: u64 = db.exec_first("INSERT INTO amb_vademecum (fuente,referencia,nombre,generico,composicion,
+                presentacion,concentracion,vigente) VALUES ('IECED',?,'MEDICAMENTO SINTÉTICO','PRUEBA','PRUEBA','FICTICIA','1 MG',TRUE) RETURNING id",
+                (format!("PRUEBA-{sufijo}"),)).unwrap().unwrap();
+            let opciones = peticion("GET","/ambulatorio/catalogos/medicamentos?q=medicamento+sint%C3%A9tico",&sesion_propia,"",200);
+            assert!(opciones.contains(&format!("vademecum:{medicamento}")));
+            let vista_recetas=peticion("GET",&format!("{ruta}?panel=recetas"),&sesion_propia,"",200);
+            assert!(vista_recetas.contains("amb_unidad_dosis") && vista_recetas.contains("data-pauta-receta"));
+            let mut receta = json!({"tipo_registro":"receta","clave":"aaaa0000-0000-4000-a000-000000000091",
+                "amb_medicamento":format!("vademecum:{medicamento}"),"amb_dosis":"1","amb_unidad_dosis":"mililitros",
+                "amb_via":"Registrada en prueba","amb_frecuencia_tipo":"horas","amb_intervalo_horas":"5","amb_duracion_dias":"15",
+                "amb_detalle":"Indicación ficticia"});
+            receta["amb_duracion_dias"]=json!("1");
+            peticion("POST",&registros,&sesion_propia,&receta.to_string(),422);
+            receta["amb_duracion_dias"]=json!("15");
+            receta["amb_intervalo_horas"]=json!("8");
+            peticion("POST",&registros,&sesion_propia,&receta.to_string(),200);
+            peticion("POST",&registros,&sesion_propia,&receta.to_string(),200);
+            let (registro_receta,contenido)=db.exec_first::<(u64,String),_>(
+                "SELECT id,contenido FROM amb_registros WHERE id_turno=? AND tipo='receta'",(turno,)).unwrap().unwrap();
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM inv_productos WHERE id_empresa=? AND id_vademecum=?",
+                (propia,medicamento)).unwrap(),Some(1));
+            assert_eq!(php(r#"require 'vendor/autoload.php';
+                $cifrado = new Illuminate\Encryption\Encrypter(str_repeat('A', 32), 'AES-256-CBC');
+                $receta = $cifrado->decrypt($argv[1]); echo $receta['amb_cantidad'].'|'.$receta['amb_cantidad_letras'];"#,
+                &[&contenido]),"45|CUARENTA Y CINCO");
+            let imprimir=format!("{ruta}/receta/imprimir");
+            let vista=peticion("GET",&imprimir,&sesion_propia,"",200);
+            assert!(vista.contains("CUARENTA Y CINCO") && vista.contains("private, no-store")
+                && vista.contains("/receta-impresion.css") && vista.contains("Vista previa")
+                && vista.contains("Firma y sello del prescriptor"));
+            peticion("GET",&imprimir,&sesion_ajena,"",404);
+            let retirar=format!("{ruta}/recetas/{registro_receta}");
+            peticion("DELETE",&retirar,&sesion_ajena,"",404);
+            peticion("DELETE",&retirar,&sesion_propia,"",204);
+            peticion("DELETE",&retirar,&sesion_propia,"",204);
+            peticion("GET",&imprimir,&sesion_propia,"",404);
+            assert_eq!(db.exec_first::<(String,bool),_>("SELECT tipo,incompleto FROM amb_registros WHERE id=?",(registro_receta,)).unwrap(),
+                Some(("receta_eliminada".into(),true)));
             let legado = php(r#"require 'vendor/autoload.php';
                 $cifrado = new Illuminate\Encryption\Encrypter(str_repeat('A', 32), 'AES-256-CBC');
                 echo $cifrado->encrypt(['amb_motivo' => 'MOTIVO DE LARAVEL', 'amb_cie10' => ['A00']]);"#, &[]);
@@ -1615,6 +1657,37 @@ mod pruebas {
             crate::modulos::comercial::recepcion::pruebas::recepciones_web(
                 &mut db, &peticion, propia, &sesion_propia,
             );
+            let ordenes="/compras/ordenes-compra";
+            let sucursal=db.exec_first::<u64,_>("SELECT id_sucursal FROM inv_bodegas WHERE id_empresa=? AND codigo='ORIGEN PRUEBA'",(propia,)).unwrap().unwrap();
+            let proveedor=db.exec_first::<u64,_>("SELECT id FROM erp_proveedores WHERE id_empresa=? AND nombre='Proveedor sintético'",(propia,)).unwrap().unwrap();
+            let producto=db.exec_first::<u64,_>("SELECT id FROM inv_productos WHERE id_empresa=? AND codigo='REC-TEST'",(propia,)).unwrap().unwrap();
+            peticion("POST","/configuraciones/contexto-operativo",&sesion_revisor,&format!("id_sucursal={sucursal}"),302);
+            assert!(peticion("GET",&format!("{ordenes}/crear"),&sesion_propia,"",200).contains("data-orden-compra"));
+            assert!(peticion("GET",&format!("{ordenes}/opciones/productos?q=producto"),&sesion_propia,"",200).contains("Producto por recibir"));
+            let politica=format!("{ordenes}/politica-aprobacion");
+            peticion("PUT",&politica,&sesion_propia,"activa=1&monto_minimo=10",303);
+            let (hoy,_) = crate::modulos::panel::infraestructura::fecha(&mut db).unwrap();
+            let orden = |numero| json!({"numero":numero,"fecha":hoy,"id_tercero":proveedor,
+                "lineas":[{"id_producto":producto,"cantidad":"2","precio":"5","tasa":"15"}]});
+            peticion("POST",ordenes,&sesion_propia,&orden("OC-RUST-NUEVA").to_string(),201);
+            peticion("POST",ordenes,&sesion_propia,&orden("OC-RUST-NUEVA").to_string(),409);
+            let id_orden=db.exec_first::<u64,_>("SELECT id FROM com_documentos WHERE id_empresa=? AND numero='OC-RUST-NUEVA' AND estado_aprobacion='pendiente'",
+                (propia,)).unwrap().unwrap();
+            assert!(peticion("GET",&format!("{ordenes}/aprobaciones"),&sesion_revisor,"",200).contains("OC-RUST-NUEVA"));
+            let decision=format!("{ordenes}/{id_orden}/aprobacion");
+            peticion("POST",&decision,&sesion_propia,"decision=aprobada",403);
+            peticion("POST",&decision,&sesion_revisor,"decision=aprobada",303);
+            peticion("POST",&decision,&sesion_revisor,"decision=aprobada",409);
+            assert_eq!(db.exec::<String,_>("SELECT estado FROM com_decisiones_orden_compra WHERE id_empresa=? AND id_orden=? ORDER BY id",
+                (propia,id_orden)).unwrap(),["pendiente","aprobada"]);
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM com_lineas WHERE id_empresa=? AND id_documento=? AND id_operacion IS NOT NULL",
+                (propia,id_orden)).unwrap(),Some(0));
+            peticion("POST",ordenes,&sesion_propia,&orden("OC-RUST-RECHAZADA").to_string(),201);
+            let rechazada=db.exec_first::<u64,_>("SELECT id FROM com_documentos WHERE id_empresa=? AND numero='OC-RUST-RECHAZADA'",
+                (propia,)).unwrap().unwrap();
+            let cancelar=format!("{ordenes}/{rechazada}/aprobacion");
+            peticion("POST",&cancelar,&sesion_revisor,"decision=rechazada",422);
+            peticion("POST",&cancelar,&sesion_revisor,"decision=rechazada&motivo=Presupuesto+revisado",303);
             let cama = db.exec_first::<u64,_>("SELECT id FROM hosp_camas WHERE id_empresa=? AND codigo='CAMA-PROPIA'",(propia,)).unwrap().unwrap();
             let ajena_cama = db.exec_first::<u64,_>("SELECT id FROM hosp_camas WHERE id_empresa=? AND codigo='CAMA-AJENA'",(ajena,)).unwrap().unwrap();
             assert!(peticion("GET","/hospital/configuracion/camas",&sesion_propia,"",200).contains("Nueva sala o habitación"));
@@ -1651,6 +1724,28 @@ mod pruebas {
             peticion("POST","/hospital/estancias",&sesion_propia,&format!("{ingreso}&unidad=hospitalizacion&id_cama={destino}").replace("unidad=uci&",""),422);
             peticion("POST",&format!("/hospital/recepcion/camas/{cama}"),&sesion_propia,"estado=bloqueada",422);
             peticion("POST",&format!("{ficha}/traslado"),&sesion_propia,&format!("id_cama={destino}"),303);
+            let lab="/hospital/servicios/laboratorio";
+            assert!(peticion("GET",&format!("{lab}?estancia={estancia}"),&sesion_propia,"",200).contains("Tipo de muestra"));
+            let tarea = format!("estancia={estancia}&clave=aaaa0000-0000-4000-a000-000000000092&prioridad=urgente&hosp_titulo=Analisis+de+prueba&hosp_detalle=Datos+ficticios&hosp_campos%5Bmuestra%5D=Sintetica");
+            peticion("POST","/hospital/servicios/uci/solicitudes",&sesion_propia,&tarea,422);
+            peticion("POST",&format!("{lab}/solicitudes"),&sesion_ajena,&tarea,404);
+            peticion("POST",&format!("{lab}/solicitudes"),&sesion_propia,&tarea,303);
+            peticion("POST",&format!("{lab}/solicitudes"),&sesion_propia,&tarea,303);
+            let (solicitud,contenido)=db.exec_first::<(u64,String),_>(
+                "SELECT id,contenido FROM hosp_solicitudes WHERE id_estancia=? AND area='laboratorio'",(estancia,)).unwrap().unwrap();
+            assert_eq!(php(r#"require 'vendor/autoload.php';
+                $c = new Illuminate\Encryption\Encrypter(str_repeat('A', 32), 'AES-256-CBC');
+                echo $c->decrypt($argv[1])['campos']['muestra'];"#,&[&contenido]),"Sintetica");
+            let detalle_lab=format!("{lab}/solicitudes/{solicitud}");
+            peticion("GET",&detalle_lab,&sesion_ajena,"",404);
+            peticion("GET",&format!("/hospital/servicios/farmacia/solicitudes/{solicitud}"),&sesion_propia,"",404);
+            peticion("POST",&detalle_lab,&sesion_propia,"estado=completada&hosp_resultado=resultado",422);
+            peticion("POST",&detalle_lab,&sesion_propia,"estado=en_atencion",303);
+            peticion("POST",&detalle_lab,&sesion_propia,"estado=completada&hosp_resultado=Resultado+de+prueba",303);
+            assert!(peticion("GET",&detalle_lab,&sesion_propia,"",200).contains("Resultado de prueba"));
+            assert!(peticion("GET","/hospital/servicios/ordenes?estado=completada",&sesion_propia,"",200).contains("Analisis de prueba"));
+            assert_eq!(db.exec::<String,_>("SELECT estado FROM hosp_solicitud_eventos WHERE id_solicitud=? ORDER BY id",(solicitud,)).unwrap(),
+                ["pendiente","en_atencion","completada"]);
             peticion("POST",&format!("{ficha}/egreso"),&sesion_propia,"egreso=alta&hosp_resumen=ResumenHospitalario",303);
             assert!(peticion("GET",&ficha,&sesion_propia,"",200).contains("ResumenHospitalario"));
             peticion("POST",&format!("{ficha}/egreso"),&sesion_propia,"egreso=alta&hosp_resumen=ResumenDuplicado",409);
@@ -1659,6 +1754,32 @@ mod pruebas {
             let movimientos = db.exec::<(String,Option<u64>,Option<u64>),_>("SELECT tipo,cama_anterior,cama_destino FROM hosp_movimientos WHERE id_estancia=? ORDER BY id",(estancia,)).unwrap();
             assert_eq!(movimientos,[("ingreso".into(),None,Some(cama)),("traslado".into(),Some(cama),Some(destino)),("egreso".into(),Some(destino),None)]);
             peticion("POST",&format!("/hospital/recepcion/camas/{cama}"),&sesion_propia,"estado=disponible",303);
+            let ingreso_urgente=format!("tipo_documento=3&hosp_documento=EMER-{sufijo}&hosp_nombre=UrgenciaFicticia&unidad=emergencia&procedencia=emergencia&hosp_motivo=PruebaClinica");
+            peticion("POST","/hospital/estancias",&sesion_propia,&ingreso_urgente,303);
+            let (urgente,movimiento)=db.exec_first::<(u64,u64),_>(
+                "SELECT e.id,m.id FROM hosp_estancias e JOIN hosp_movimientos m ON m.id_estancia=e.id
+                 WHERE e.id_empresa=? AND e.unidad='emergencia' AND m.tipo='ingreso'",(propia,)).unwrap().unwrap();
+            let emergencia="/hospital/servicios/emergencia";
+            assert!(peticion("GET",emergencia,&sesion_propia,"",200).contains("UrgenciaFicticia"));
+            let ficha_emergencia=format!("{emergencia}?estancia={urgente}");
+            assert!(peticion("GET",&ficha_emergencia,&sesion_propia,"",200).contains("Apertura ocular"));
+            peticion("GET",&ficha_emergencia,&sesion_ajena,"",404);
+            let ruta_evento=format!("{emergencia}/{urgente}/eventos");
+            let triaje=format!("accion=triaje&movimiento={movimiento}&anterior=0&clave=aaaa0000-0000-4000-a000-000000000093&nivel=3&hosp_clasificacion%5Bhallazgo%5D=2");
+            peticion("POST",&ruta_evento,&sesion_propia,&triaje,422);
+            let triaje=format!("{triaje}&hosp_clasificacion%5Bjustificacion%5D=Justificacion+ficticia");
+            peticion("POST",&ruta_evento,&sesion_propia,&triaje,303);
+            peticion("POST",&ruta_evento,&sesion_propia,&triaje,303);
+            let anterior=db.exec_first::<u64,_>("SELECT id FROM hosp_emergencia_eventos WHERE id_movimiento=? AND tipo='triaje'",(movimiento,)).unwrap().unwrap();
+            let valorar=format!("accion=valoracion&movimiento={movimiento}&anterior={anterior}&clave=aaaa0000-0000-4000-a000-000000000094&hosp_campos%5Bdiagnostico%5D=Registro+ficticio");
+            peticion("POST",&ruta_evento,&sesion_propia,&valorar,303);
+            let control=format!("accion=observacion&movimiento={movimiento}&anterior={anterior}&clave=aaaa0000-0000-4000-a000-000000000095&hosp_campos%5Bplan%5D=Control+ficticio");
+            peticion("POST",&ruta_evento,&sesion_propia,&control,422);
+            let ultimo=db.exec_first::<u64,_>("SELECT id FROM hosp_emergencia_eventos WHERE id_movimiento=? AND tipo='valoracion'",(movimiento,)).unwrap().unwrap();
+            peticion("POST",&ruta_evento,&sesion_propia,&control.replace(&format!("anterior={anterior}&"),&format!("anterior={ultimo}&")),303);
+            assert!(peticion("GET",&ficha_emergencia,&sesion_propia,"",200).contains("CONTROL FICTICIO"));
+            assert_eq!(db.exec::<String,_>("SELECT fase FROM hosp_emergencia_eventos WHERE id_movimiento=? ORDER BY id",(movimiento,)).unwrap(),
+                ["espera","atencion","observacion"]);
             db.exec_drop("UPDATE erp_empresas SET configuracion_inicial_pendiente=TRUE WHERE id=?", (propia,)).unwrap();
             peticion("GET", "/ambulatorio", &sesion_propia, "", 403);
         }).await.unwrap();

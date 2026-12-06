@@ -85,6 +85,18 @@ pub struct Documento {
     pub impuesto: u64,
     pub total: u64,
     pub anulado: bool,
+    pub acciones: DatosAcciones,
+}
+
+#[derive(Debug, Default)]
+pub struct DatosAcciones {
+    pub asiento: Option<(u64, u64)>,
+    pub reversion: Option<(u64, u64)>,
+    pub estado_aprobacion: Option<String>,
+    pub clave_compra: Option<String>,
+    pub xml: bool,
+    pub respaldo: bool,
+    pub cotejada: bool,
 }
 
 pub struct Detalle {

@@ -67,8 +67,15 @@ pub fn rutas() -> axum::Router<Estado> {
     .route("/compras/retenciones/{id}/xml", get(xml_retencion))
     .route("/compras/retenciones/{id}/anular", get(formulario_anulacion_retencion).post(anular_retencion).layer(DefaultBodyLimit::max(4096)))
     .route("/compras/retenciones", post(guardar_retencion).layer(DefaultBodyLimit::max(128 * 1024)))
+    .route("/ventas/retenciones/crear", get(formulario_retencion_recibida))
+    .route("/ventas/retenciones/opciones/{catalogo}", get(opciones_retencion_recibida))
+    .route("/ventas/retenciones/{id}/xml", get(xml_retencion_recibida))
+    .route("/ventas/retenciones/{id}/anular", get(formulario_anulacion_retencion_recibida).post(anular_retencion_recibida).layer(DefaultBodyLimit::max(4096)))
+    .route("/ventas/retenciones", post(guardar_retencion_recibida).layer(DefaultBodyLimit::max(128 * 1024)))
     .route("/ventas/documentos/{id}/anular", get(formulario_anulacion).post(anular_venta).layer(DefaultBodyLimit::max(4096)))
     .route("/ventas/documentos/crear", get(formulario_venta))
+    .route("/ventas/documentos/{id}/trazabilidad", get(trazabilidad_venta))
+    .route("/compras/documentos/{id}/trazabilidad", get(trazabilidad_compra))
     .route("/ventas/documentos/opciones/{catalogo}", get(opciones_venta))
     .route("/ventas/documentos", post(guardar_venta).layer(DefaultBodyLimit::max(128 * 1024)))
     .route("/compras/ordenes-compra/{orden}/recepciones", get(seguimiento_cotejo))
@@ -80,13 +87,16 @@ pub fn rutas() -> axum::Router<Estado> {
     .route("/compras/documentos/opciones/{catalogo}", get(opciones_compra))
     .route("/compras/documentos/importar-xml", post(revisar_xml_compra).layer(DefaultBodyLimit::max(3 * 1024 * 1024)))
     .route("/compras/documentos/{id}/xml", get(descargar_xml_compra))
+    .route("/compras/documentos/{id}/respaldo/archivo", get(archivo_respaldo))
     .route("/compras/documentos", post(guardar_compra).layer(DefaultBodyLimit::max(3 * 1024 * 1024)))
     .merge(super::recepcion::rutas())
+    .merge(super::orden::rutas())
 }
 
 enum Peticion {
     Listado(HashMap<String, String>),
     Detalle(u64),
+    Trazabilidad(u64),
     FormularioCompra,
     OpcionesCompra(String, HashMap<String, String>),
     GuardarCompra(Value),
@@ -103,6 +113,7 @@ enum Peticion {
     OpcionesRetencion(String, HashMap<String, String>),
     CatalogoRetenciones(HashMap<String, String>),
     XmlRetencion(u64),
+    ArchivoRespaldo(u64, bool),
     GuardarRetencion(Value),
     FormularioAnulacion(u64),
     AnularDocumento(u64, Value),
@@ -116,6 +127,16 @@ enum Fallo {
 }
 
 const RUTA_NOTAS_COMPRA: &str = "/compras/notas-credito";
+
+async fn trazabilidad_venta(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    let Some(id)=id_documento(&id) else {return StatusCode::NOT_FOUND.into_response();};
+    atender(estado,headers,Registro::Venta,venta::RUTA_VENTA,Peticion::Trazabilidad(id)).await
+}
+
+async fn trazabilidad_compra(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    let Some(id)=id_documento(&id) else {return StatusCode::NOT_FOUND.into_response();};
+    atender(estado,headers,Registro::Compra,compra::RUTA_COMPRA,Peticion::Trazabilidad(id)).await
+}
 
 async fn seguimiento_devolucion(
     State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>,
@@ -265,6 +286,51 @@ async fn guardar_retencion(State(estado): State<Estado>, headers: HeaderMap, req
     recibir_documento(estado, headers, req, Registro::RetencionCompra).await
 }
 
+async fn formulario_retencion_recibida(
+    State(estado): State<Estado>, headers: HeaderMap, Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let origen = match query.get("origen") {
+        Some(valor) => match id_documento(valor) {
+            Some(id) => Some(id),
+            None => return StatusCode::NOT_FOUND.into_response(),
+        },
+        None => None,
+    };
+    atender(estado, headers, Registro::RetencionVenta, retencion::RUTA_RETENCION_VENTA, Peticion::FormularioRetencion(origen)).await
+}
+
+async fn opciones_retencion_recibida(
+    State(estado): State<Estado>, headers: HeaderMap, Path(catalogo): Path<String>, Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    atender(estado, headers, Registro::RetencionVenta, retencion::RUTA_RETENCION_VENTA, Peticion::OpcionesRetencion(catalogo, query)).await
+}
+
+async fn xml_retencion_recibida(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
+    atender(estado, headers, Registro::RetencionVenta, retencion::RUTA_RETENCION_VENTA, Peticion::XmlRetencion(id)).await
+}
+
+async fn formulario_anulacion_retencion_recibida(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
+    atender(estado, headers, Registro::RetencionVenta, retencion::RUTA_RETENCION_VENTA, Peticion::FormularioAnulacion(id)).await
+}
+
+async fn anular_retencion_recibida(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>, req: Request) -> Response {
+    recibir_anulacion(estado, headers, &id, req, Registro::RetencionVenta, retencion::RUTA_RETENCION_VENTA).await
+}
+
+async fn guardar_retencion_recibida(State(estado): State<Estado>, headers: HeaderMap, req: Request) -> Response {
+    recibir_documento(estado, headers, req, Registro::RetencionVenta).await
+}
+
+async fn archivo_respaldo(
+    State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>, Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
+    let descargar = query.get("descargar").is_some_and(|v| matches!(v.as_str(), "1" | "true"));
+    atender(estado, headers, Registro::Compra, compra::RUTA_COMPRA, Peticion::ArchivoRespaldo(id, descargar)).await
+}
+
 async fn formulario_anulacion(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
     let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
     atender(estado, headers, Registro::Venta, venta::RUTA_VENTA, Peticion::FormularioAnulacion(id)).await
@@ -336,6 +402,7 @@ async fn recibir_documento(estado: Estado, headers: HeaderMap, req: Request, reg
     let (ruta, peticion) = match registro {
         Registro::Venta => (venta::RUTA_VENTA, Peticion::GuardarVenta(datos)),
         Registro::RetencionCompra => (retencion::RUTA_RETENCION_COMPRA, Peticion::GuardarRetencion(datos)),
+        Registro::RetencionVenta => (retencion::RUTA_RETENCION_VENTA, Peticion::GuardarRetencion(datos)),
         _ => (compra::RUTA_COMPRA, Peticion::GuardarCompra(datos)),
     };
     atender(estado, headers, registro, ruta, peticion).await
@@ -397,6 +464,7 @@ async fn atender(
     let json = espera_json(&headers);
     let base = estado.base.clone();
     let fiscal = estado.fiscal;
+    let archivos_privados = estado.archivos_privados.clone();
     let fiscal_retencion = venta::Fiscal { inicio: estado.inicio_retencion, ..fiscal };
     let resultado = tokio::task::spawn_blocking(move || {
         let error_db = |_| StatusCode::SERVICE_UNAVAILABLE;
@@ -469,8 +537,14 @@ async fn atender(
                     &filtros,
                 )
                 .map_err(fallo)?;
-                vista::listado(registro, ruta, &filtros, &pagina,
-                    cuenta.permiso(registro.permiso(), "escribir"))
+                vista::listado(registro, ruta, &filtros, &pagina, &vista::Acciones {
+                    crear:cuenta.permiso(registro.permiso(),"escribir"),
+                    actualizar:cuenta.permiso(registro.permiso(),"actualizar"),
+                    asiento:cuenta.permiso("contabilidad.asientos.index","leer"),
+                    retencion:cuenta.permiso(if matches!(registro,Registro::Venta) {"ventas.retenciones.index"} else {"compras.retenciones.index"},"escribir"),
+                    devolucion:puede_devolver,
+                    recepcion:puede_cotejar,
+                })
             }
             Peticion::Detalle(id) => {
                 let detalle = aplicacion::detalle(
@@ -484,6 +558,14 @@ async fn atender(
                 .ok_or(StatusCode::NOT_FOUND)?;
                 vista::detalle(registro, ruta, &detalle, cuenta.permiso(registro.permiso(), "actualizar")
                     && (!matches!(registro, Registro::DevolucionCompra | Registro::NotaCreditoCompra) || puede_reponer))
+            }
+            Peticion::Trazabilidad(id) => {
+                let detalle = aplicacion::detalle(&mut repositorio,&contexto,cabecera.periodo,registro,id)
+                    .map_err(fallo)?.ok_or(StatusCode::NOT_FOUND)?;
+                let ambito=Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};
+                super::trazabilidad::pagina(&mut db, &ambito, registro, ruta, &detalle,
+                    cuenta.permiso("contabilidad.asientos.index","leer"),
+                    cuenta.permiso("inventarios.movimientos.index","leer")).map_err(error_db)?
             }
             Peticion::FormularioCompra => vista::formulario_compra(&hoy, cabecera.periodo, puede_cotejar),
             Peticion::OpcionesCompra(catalogo, query) => {
@@ -570,14 +652,21 @@ async fn atender(
                 }))).into_response());
             }
             Peticion::FormularioRetencion(origen) => {
+                let modulo = registro.origen().0;
                 let sucursal = contexto.id_sucursal().ok_or(Fallo::Sucursal)?;
                 let origen = if let Some(id) = origen {
                     let opcion: (u64, String) = db.exec_first("SELECT id,CONCAT(numero,' · ',tercero) FROM com_documentos
-                        WHERE id_empresa = ? AND id_sucursal = ? AND id = ? AND modulo = 'compras' AND tipo = 'documentos' AND anulado_at IS NULL",
-                        (empresa.id,sucursal,id)).map_err(error_db)?.ok_or(StatusCode::NOT_FOUND)?;
+                        WHERE id_empresa = ? AND id_sucursal = ? AND id = ? AND modulo = ? AND tipo = 'documentos' AND anulado_at IS NULL
+                          AND (modulo = 'compras' OR fecha BETWEEN ? AND ?)",
+                        (empresa.id,sucursal,id,modulo,format!("{}-01-01",cabecera.periodo),format!("{}-12-31",cabecera.periodo)))
+                        .map_err(error_db)?.ok_or(StatusCode::NOT_FOUND)?;
                     Some(opcion)
                 } else { None };
-                vista::formulario_retencion(&hoy, cabecera.periodo, origen.as_ref())
+                if matches!(registro, Registro::RetencionVenta) {
+                    vista::formulario_retencion_recibida(&hoy, cabecera.periodo, origen.as_ref())
+                } else {
+                    vista::formulario_retencion(&hoy, cabecera.periodo, origen.as_ref())
+                }
             }
             Peticion::OpcionesRetencion(catalogo, query) => {
                 use crate::modulos::selectores;
@@ -587,9 +676,11 @@ async fn atender(
                 };
                 let sucursal = contexto.id_sucursal().ok_or(Fallo::Sucursal)?;
                 let opciones: Vec<(u64, String)> = db.exec("SELECT id,CONCAT(numero,' · ',tercero) FROM com_documentos
-                    WHERE id_empresa = ? AND id_sucursal = ? AND modulo = 'compras' AND tipo = 'documentos' AND anulado_at IS NULL
+                    WHERE id_empresa = ? AND id_sucursal = ? AND modulo = ? AND tipo = 'documentos' AND anulado_at IS NULL
+                    AND (modulo = 'compras' OR fecha BETWEEN ? AND ?)
                     AND (LOWER(numero) LIKE ? ESCAPE '!' OR LOWER(tercero) LIKE ? ESCAPE '!') ORDER BY fecha DESC,id DESC LIMIT 21 OFFSET ?",
-                    (empresa.id,sucursal,&patron,&patron,salto)).map_err(error_db)?;
+                    (empresa.id,sucursal,registro.origen().0,format!("{}-01-01",cabecera.periodo),format!("{}-12-31",cabecera.periodo),
+                        &patron,&patron,salto)).map_err(error_db)?;
                 return Ok(selectores::respuesta_catalogo(opciones,inicial));
             }
             Peticion::CatalogoRetenciones(query) => {
@@ -600,9 +691,9 @@ async fn atender(
                     .map_err(fallo)?.is_none() { return Err(StatusCode::NOT_FOUND.into()); }
                 let sucursal = contexto.id_sucursal().ok_or(Fallo::Sucursal)?;
                 let fiscal: Option<String> = db.exec_first("SELECT datos_factura FROM com_documentos
-                    WHERE id_empresa = ? AND id_sucursal = ? AND id = ? AND modulo = 'compras' AND tipo = 'retenciones' AND datos_factura IS NOT NULL",
-                    (empresa.id,sucursal,id)).map_err(error_db)?;
-                let fiscal: Value = fiscal.and_then(|valor| serde_json::from_str(&valor).ok()).ok_or(StatusCode::NOT_FOUND)?;
+                    WHERE id_empresa = ? AND id_sucursal = ? AND id = ? AND modulo = ? AND tipo = 'retenciones' AND datos_factura IS NOT NULL",
+                    (empresa.id,sucursal,id,registro.origen().0)).map_err(error_db)?;
+                let fiscal: Value = fiscal.and_then(|valor| serde_json::from_str(&valor).ok()).unwrap_or(Value::Null);
                 let autorizado: Option<String> = db.exec_first("SELECT xml_autorizado FROM com_sri_consultas
                     WHERE id_empresa = ? AND id_documento = ? AND estado = 'AUTORIZADO' AND xml_autorizado IS NOT NULL
                     ORDER BY id DESC LIMIT 1", (empresa.id,id)).map_err(error_db)?;
@@ -615,9 +706,26 @@ async fn atender(
                     (axum::http::header::CACHE_CONTROL,"private, no-store"),
                 ],xml.to_owned()).into_response());
             }
+            Peticion::ArchivoRespaldo(id, descargar) => {
+                if aplicacion::detalle(&mut repositorio,&contexto,cabecera.periodo,registro,id).map_err(fallo)?.is_none() {
+                    return Err(StatusCode::NOT_FOUND.into());
+                }
+                let datos: Option<String> = db.exec_first("SELECT datos_factura FROM com_documentos
+                    WHERE id_empresa = ? AND id = ? AND datos_factura IS NOT NULL", (empresa.id,id)).map_err(error_db)?;
+                let datos: Value = datos.and_then(|datos| serde_json::from_str(&datos).ok()).ok_or(StatusCode::NOT_FOUND)?;
+                return super::respaldo::respuesta(&archivos_privados, empresa.id, id, &datos["respaldo_compra"], descargar)
+                    .map_err(Fallo::Http);
+            }
             Peticion::GuardarRetencion(datos) => {
                 let ambito = Ambito { empresa: contexto.id_empresa(),
                     sucursal: contexto.id_sucursal().ok_or(Fallo::Sucursal)?, periodo: cabecera.periodo };
+                if matches!(registro, Registro::RetencionVenta) {
+                    let guardada = retencion::guardar_recibida(&mut db, &ambito, id, &hoy, &datos).map_err(Fallo::Guardado)?;
+                    if !json { return Ok(axum::response::Redirect::to(&format!("{ruta}/{guardada}")).into_response()); }
+                    return Ok((StatusCode::CREATED, Json(json!({
+                        "message":"Retención recibida registrada.", "data":{"id":guardada}
+                    }))).into_response());
+                }
                 let guardada = retencion::guardar(&mut db, &ambito, id, &hoy, fiscal_retencion, &datos).map_err(Fallo::Guardado)?;
                 if !json { return Ok(axum::response::Redirect::to(&format!("{ruta}/{}", guardada.id)).into_response()); }
                 return Ok(Json(json!({
@@ -659,6 +767,7 @@ async fn atender(
                 };
                 let (resultado, mensaje) = match registro {
                     Registro::RetencionCompra => (anulacion::anular_retencion_compra(&mut db,&ambito,id,&hoy,documento,&datos), "Retención anulada."),
+                    Registro::RetencionVenta => (anulacion::anular_retencion_recibida(&mut db,&ambito,id,&hoy,documento,&datos), "Retención anulada."),
                     Registro::Compra => (anulacion::anular_compra_cotejada(&mut db,&ambito,id,&hoy,documento,&datos), "Compra anulada."),
                     Registro::DevolucionCompra => (anulacion::anular_devolucion_compra(&mut db,&ambito,id,&hoy,documento,&datos), "Devolución anulada."),
                     _ => (anulacion::anular_venta(&mut db,&ambito,id,&hoy,documento,&datos), "Factura anulada."),

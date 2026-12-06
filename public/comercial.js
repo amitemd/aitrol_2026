@@ -782,3 +782,113 @@
         });
     }
 })();
+
+(() => {
+    const moneda = new Intl.NumberFormat("es-EC", {style: "currency", currency: "USD"});
+    const inicializados = new WeakSet();
+
+    function preparar(formulario) {
+        if (inicializados.has(formulario)) return;
+        inicializados.add(formulario);
+        const lista = formulario.querySelector("[data-orden-lineas]");
+        const plantilla = formulario.querySelector("[data-orden-plantilla]");
+        const agregar = formulario.querySelector("[data-orden-agregar]");
+        const error = formulario.querySelector("[data-orden-error]");
+        const total = formulario.querySelector("[data-orden-total]");
+
+        function catalogos(contenedor) {
+            if (!window.jQuery?.fn.select2) return;
+            for (const campo of contenedor.querySelectorAll("[data-orden-catalogo]:not(.select2-hidden-accessible)")) {
+                window.jQuery(campo).select2({
+                    width: "100%", placeholder: "Buscar", allowClear: true,
+                    ajax: {url: "/compras/ordenes-compra/opciones/" + campo.dataset.ordenCatalogo, delay: 250,
+                        data: params => ({q: params.term ?? "", page: params.page ?? 1}),
+                    },
+                });
+            }
+        }
+
+        function filas() { return [...lista.querySelectorAll("[data-orden-linea]")]; }
+
+        function recalcular() {
+            let base = 0n;
+            let iva = 0n;
+            for (const fila of filas()) {
+                const leer = (campo, escala) => {
+                    const dato = fila.querySelector('[data-orden-campo="' + campo + '"]');
+                    const entero = Math.round(dato.valueAsNumber * escala);
+                    return Number.isSafeInteger(entero) && entero > 0 ? BigInt(entero) : 0n;
+                };
+                const bruto = (leer("cantidad", 1000) * leer("precio", 10000) + 50000n) / 100000n;
+                const descuento = leer("descuento", 100);
+                const neto = bruto > descuento ? bruto - descuento : 0n;
+                base += neto;
+                iva += (neto * leer("tasa", 100) + 5000n) / 10000n;
+            }
+            total.textContent = "Total estimado " + moneda.format(Number(base + iva) / 100);
+        }
+
+        function actualizarFilas() {
+            const actuales = filas();
+            for (const fila of actuales) fila.querySelector("[data-orden-quitar]").disabled = actuales.length === 1;
+            agregar.disabled = actuales.length >= 100;
+            recalcular();
+        }
+
+        catalogos(formulario);
+        actualizarFilas();
+        formulario.addEventListener("input", recalcular);
+        agregar.addEventListener("click", () => {
+            const nueva = plantilla.content.cloneNode(true);
+            lista.append(nueva);
+            const fila = filas().at(-1);
+            catalogos(fila);
+            actualizarFilas();
+            fila.querySelector('input[data-orden-campo="descripcion"]').focus();
+        });
+        lista.addEventListener("click", evento => {
+            const quitar = evento.target.closest("[data-orden-quitar]");
+            if (!quitar || filas().length === 1) return;
+            const fila = quitar.closest("[data-orden-linea]");
+            const selector = fila.querySelector(".select2-hidden-accessible");
+            if (selector) window.jQuery(selector).select2("destroy");
+            fila.remove();
+            actualizarFilas();
+            agregar.focus();
+        });
+
+        formulario.addEventListener("submit", async evento => {
+            evento.preventDefault();
+            const boton = formulario.querySelector('button[type="submit"]');
+            if (boton.disabled) return;
+            error.hidden = true;
+            const datos = Object.fromEntries(new FormData(formulario));
+            datos.lineas = filas().map(fila => Object.fromEntries([...fila.querySelectorAll("[data-orden-campo]")]
+                .map(campo => [campo.dataset.ordenCampo, campo.value])));
+            boton.disabled = true;
+            try {
+                const respuesta = await fetch(formulario.action, {
+                    method: "POST", headers: {Accept: "application/json", "Content-Type": "application/json"},
+                    body: JSON.stringify(datos),
+                });
+                const resultado = await respuesta.json().catch(() => ({}));
+                if (!respuesta.ok || !resultado.data?.url) {
+                    error.textContent = Object.values(resultado.errors ?? {}).flat()[0] ?? resultado.message ?? "No se pudo guardar la orden.";
+                    error.hidden = false;
+                    return;
+                }
+                window.location.assign(resultado.data.url);
+            } catch {
+                error.textContent = "No se pudo confirmar el guardado. Consulta las órdenes antes de repetirlo.";
+                error.hidden = false;
+            } finally {
+                boton.disabled = false;
+            }
+        });
+    }
+
+    document.querySelectorAll("[data-orden-compra]").forEach(preparar);
+    document.addEventListener("aitrol:form-ready", ({target}) => {
+        if (target.matches("[data-orden-compra]")) preparar(target);
+    });
+})();

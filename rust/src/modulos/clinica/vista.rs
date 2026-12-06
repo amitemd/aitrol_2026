@@ -802,7 +802,7 @@ pub fn hospital(
             <span class="hosp-service-icon" aria-hidden="true">+</span>
             <span class="hosp-service-copy"><strong>{nombre}</strong><small>{descripcion}</small></span>"#
         );
-        if Unidad::desde(area).is_some() {
+        if Unidad::desde(area).is_some() || super::servicios::habilitado(area) {
             write!(html, r#"<li><a class="hosp-home-service hosp-azul" href="/hospital/servicios/{area}">{contenido}</a></li>"#).unwrap();
         } else {
             write!(html, r#"<li><div class="hosp-home-service hosp-azul" aria-disabled="true">{contenido}</div></li>"#).unwrap();
@@ -878,6 +878,9 @@ pub fn censo(
     let nombre = unidad.nombre();
     write!(html, r#"<main class="amb-main hosp-main"><section class="amb-panel"><header class="amb-panel-head">
         <h1>{nombre} · Censo de pacientes</h1><a href="/hospital">Volver a Hospitalización</a></header>"#).unwrap();
+    if matches!(unidad.clave(), "emergencia" | "cirugia") {
+        write!(html,r#"<div class="hosp-recepcion-acciones"><a class="amb-button" href="/hospital/servicios/{}/registros">Solicitudes y resultados</a></div>"#,unidad.clave()).unwrap();
+    }
     if estancias.is_empty() {
         html.push_str(
             r#"<div class="amb-empty"><strong>Sin estancias activas en esta página</strong></div>"#,

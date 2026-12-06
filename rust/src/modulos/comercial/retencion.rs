@@ -14,6 +14,92 @@ use crate::{
 };
 
 pub const RUTA_RETENCION_COMPRA: &str = "/compras/retenciones";
+pub const RUTA_RETENCION_VENTA: &str = "/ventas/retenciones";
+
+pub(super) fn guardar_recibida(
+    db: &mut Conexion,
+    ambito: &Ambito,
+    usuario: u64,
+    hoy: &str,
+    datos: &Value,
+) -> Result<u64, Error> {
+    let datos = datos.as_object().ok_or_else(|| campo("retencion", "Completa la retención."))?;
+    let numero = requerido(datos, "numero", 60)?;
+    let fecha = requerido(datos, "fecha", 10)?;
+    if !fiscal::fecha_iso_valida(fecha) || fecha > hoy || fecha[..4].parse() != Ok(ambito.periodo) {
+        return Err(campo("fecha", "Elige una fecha del ejercicio seleccionado hasta el día de hoy."));
+    }
+    let origen = importe(datos, "id_documento_origen", 0, 1, i64::MAX as u64, false)?.unwrap();
+    let observacion = texto(datos, "observacion", 500)?;
+    let filas = datos.get("lineas").and_then(Value::as_array).filter(|f| (1..=100).contains(&f.len()))
+        .ok_or_else(|| campo("lineas", "Agrega entre una y cien líneas de retención."))?;
+    db.escritura(|db| {
+        super::compra::bloquear_contexto(db, ambito)?;
+        let empresa = ambito.empresa;
+        let sucursal = ambito.sucursal;
+        let fecha_sql = db.sql("CAST(fecha AS CHAR)", "CAST(fecha AS TEXT)");
+        let factura: Option<(u64, String, String, u64, u64, u64)> = db.exec_first(
+            format!("SELECT id_cliente,tercero,{fecha_sql},subtotal,impuesto,total FROM com_documentos
+                WHERE id_empresa = ? AND id_sucursal = ? AND id = ? AND modulo = 'ventas' AND tipo = 'documentos'
+                AND id_cliente IS NOT NULL AND anulado_at IS NULL AND fecha >= ? FOR UPDATE"),
+            (empresa, sucursal, origen, format!("{}-01-01", ambito.periodo)),
+        )?;
+        let (cliente, tercero, fecha_factura, subtotal, impuesto, valor) = factura.ok_or_else(|| {
+            campo("id_documento_origen", "Selecciona una factura de venta vigente del ejercicio y la sucursal activos.")
+        })?;
+        if fecha < fecha_factura.as_str() {
+            return Err(campo("fecha", "La retención debe tener fecha igual o posterior a la factura."));
+        }
+        let duplicada: Option<u64> = db.exec_first("SELECT id FROM com_documentos
+            WHERE id_empresa = ? AND modulo = 'ventas' AND tipo = 'retenciones' AND id_cliente = ? AND numero = ? LIMIT 1",
+            (empresa, cliente, numero))?;
+        if duplicada.is_some() {
+            return Err(campo("numero", "Ya se registró una retención de este cliente con ese número."));
+        }
+        let mut lineas = Vec::with_capacity(filas.len());
+        let mut total = 0u64;
+        for (i, fila) in filas.iter().enumerate() {
+            let invalidar = |nombre, mensaje| campo(format!("lineas.{i}.{nombre}"), mensaje);
+            let datos = fila.as_object().ok_or_else(|| invalidar("descripcion", "Revisa esta línea."))?;
+            let preparar = || {
+                let descripcion = requerido(datos, "descripcion", 255)?;
+                let codigo = requerido(datos, "codigo_retencion", 32)?;
+                let tipo = requerido(datos, "tipo_retencion", 5)?;
+                let base = match tipo { "renta" => subtotal, "iva" => impuesto, _ => 0 };
+                if base == 0 {
+                    return Err(campo("tipo_retencion", "La factura de origen no tiene base para este tipo de retención."));
+                }
+                let tasa = importe(datos, "porcentaje_retencion", 2, 1, 10_000, false)?.unwrap();
+                let retenido = ((u128::from(base) * u128::from(tasa) + 5000) / 10_000) as u64;
+                if retenido == 0 {
+                    return Err(campo("porcentaje_retencion", "El importe retenido debe ser al menos 0.01."));
+                }
+                Ok((descripcion, Linea { tipo, codigo, tasa, base, retenido }))
+            };
+            let linea = preparar().map_err(|e| match e {
+                Error::Campo(clave, mensaje) => campo(format!("lineas.{i}.{clave}"), mensaje),
+                e => e,
+            })?;
+            total = total.checked_add(linea.1.retenido).filter(|n| *n <= i64::MAX as u64)
+                .ok_or_else(|| campo("lineas", "El total de la retención excede el importe permitido."))?;
+            lineas.push(linea);
+        }
+        validar_saldo(db, ambito, "ventas", origen, valor, total)?;
+        let marca = marca(db);
+        let id = insertar_id(db, &format!("INSERT INTO com_documentos
+            (id_empresa,id_sucursal,modulo,tipo,numero,emisor,id_cliente,tercero,fecha,id_documento_origen,subtotal,
+             impuesto,total,observacion,id_usuario_creacion,created_at,updated_at)
+            VALUES (?,?,'ventas','retenciones',?,?,?,?,?,?,?,0,?,?,?,{marca},{marca})"),
+            (empresa,sucursal,numero,cliente,cliente,tercero,fecha,origen,total,total,observacion,usuario))?;
+        for (descripcion, linea) in lineas {
+            db.exec_drop("INSERT INTO com_lineas (id_empresa,id_documento,descripcion,tipo_retencion,codigo_retencion,base_retencion,
+                porcentaje_retencion,cantidad,precio,tasa,subtotal,impuesto,total) VALUES (?,?,?,?,?,?,?,1000,?,0,?,0,?)",
+                (empresa,id,descripcion,linea.tipo,linea.codigo,linea.base,linea.tasa,linea.retenido * 100,linea.retenido,linea.retenido))?;
+        }
+        contabilizar(db, ambito, usuario, id, fecha, origen, &fecha_factura, total, numero, true)?;
+        Ok(id)
+    })
+}
 pub const SUSTENTOS: [(&str, &str); 6] = [
     ("01", "Crédito tributario de IVA"),
     ("02", "Costo o gasto para impuesto a la renta"),
@@ -203,7 +289,7 @@ fn registrar(
     }
     calcular_lineas(db, &mut solicitud, &compra)?;
     let total: u64 = solicitud.lineas.iter().map(|fila| fila.retenido).sum();
-    validar_saldo(db, ambito, solicitud.origen, compra.total, total)?;
+    validar_saldo(db, ambito, "compras", solicitud.origen, compra.total, total)?;
     let impuestos = impuestos_sustento(db, empresa, &emisor.ruc, &compra, solicitud.iva_cero)?;
     let pagos = pagos_sustento(&compra, solicitud.forma_pago)?;
     let identidad = identidad(
@@ -246,10 +332,12 @@ fn registrar(
         ambito,
         usuario,
         id,
-        &solicitud,
+        solicitud.fecha,
+        solicitud.origen,
         &compra.fecha,
         total,
         &identidad.numero,
+        false,
     )?;
     Ok(Guardada {
         id,
@@ -400,13 +488,14 @@ fn calcular_lineas(
 fn validar_saldo(
     db: &mut Conexion,
     ambito: &Ambito,
+    modulo: &str,
     origen: u64,
     valor: u64,
     retencion: u64,
 ) -> Result<(), Error> {
     let documentos: Vec<(String,u64)> = db.exec("SELECT tipo,total FROM com_documentos WHERE id_empresa = ? AND id_sucursal = ?
-        AND modulo = 'compras' AND id_documento_origen = ? AND anulado_at IS NULL ORDER BY id FOR UPDATE",
-        (ambito.empresa,ambito.sucursal,origen))?;
+        AND modulo = ? AND id_documento_origen = ? AND anulado_at IS NULL ORDER BY id FOR UPDATE",
+        (ambito.empresa,ambito.sucursal,modulo,origen))?;
     let mut neto = i128::from(valor);
     let mut retenido = i128::from(retencion);
     for (tipo, total) in documentos {
@@ -534,10 +623,12 @@ fn contabilizar(
     ambito: &Ambito,
     usuario: u64,
     id: u64,
-    solicitud: &Solicitud<'_>,
-    fecha_compra: &str,
+    fecha_retencion: &str,
+    origen: u64,
+    fecha_origen: &str,
     total: u64,
     numero: &str,
+    venta: bool,
 ) -> Result<Option<u64>, Error> {
     if total == 0 {
         return Ok(None);
@@ -559,17 +650,17 @@ fn contabilizar(
             "Configura la fecha de inicio de la contabilización automática.",
         )
     })?;
-    if solicitud.fecha < inicio.as_str() {
+    if fecha_retencion < inicio.as_str() {
         return Ok(None);
     }
     let asiento: Option<u64> = db.exec_first(
         "SELECT id FROM co_asientos WHERE id_empresa = ? AND origen = 'comercial.documento'
         AND id_origen = ?",
-        (ambito.empresa, solicitud.origen),
+        (ambito.empresa, origen),
     )?;
-    if asiento.is_none() && fecha_compra >= inicio.as_str() {
+    if asiento.is_none() && fecha_origen >= inicio.as_str() {
         return Err(Error::Conflicto(
-            "La factura de compra aún no tiene un asiento contable.",
+            "La factura de sustento aún no tiene un asiento contable.",
         ));
     }
     let reglas: Value = serde_json::from_str(&reglas).map_err(|_| {
@@ -579,15 +670,20 @@ fn contabilizar(
         )
     })?;
     let mut partidas = Vec::with_capacity(2);
-    partidas.extend(partida(&reglas, "proveedores", total, false)?);
-    partidas.extend(partida(&reglas, "retencion_compras", total, true)?);
+    let (debito, credito, modulo) = if venta {
+        ("retencion_ventas", "clientes", "Ventas")
+    } else {
+        ("proveedores", "retencion_compras", "Compras")
+    };
+    partidas.extend(partida(&reglas, debito, total, false)?);
+    partidas.extend(partida(&reglas, credito, total, true)?);
     publicar_asiento(
         db,
         ambito.empresa,
         usuario,
         id,
-        solicitud.fecha,
-        &format!("Compras · {numero}"),
+        fecha_retencion,
+        &format!("{modulo} · {numero}"),
         partidas,
     )
     .map(Some)

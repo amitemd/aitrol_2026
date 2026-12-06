@@ -8,7 +8,7 @@ use crate::vista_acceso::escapar;
 use super::{
     cifrado::CifradoClinico,
     consulta::{Nota, TIPOS_DIAGNOSTICO, Tipo, lista_codigos},
-    perfil, registro,
+    perfil, receta, registro,
     dominio::{
         ContenidoFicha, ESTADOS, IdentidadClinica, PanelClinico, PanelFicha, RegistroClinico,
         SECCIONES_CLINICAS, TIPOS, Turno,
@@ -30,6 +30,8 @@ pub(super) struct NotasFicha {
     pub codigos: Vec<(String, String)>,
     pub codigos_evolucion: Vec<(String, String)>,
     pub escritura: bool,
+    pub actor: u64,
+    pub administrador: bool,
     pub estado: String,
     pub tipos_registro: Vec<&'static str>,
     pub opciones: registro::Opciones,
@@ -478,6 +480,9 @@ fn panel_html(
             if registros.is_empty() {
                 html.push_str(r#"<p class="amb-muted">No hay registros en esta sección.</p>"#);
             } else {
+                if seleccion.panel.clave()=="recetas" && cifrado.is_some() {
+                    write!(html,r#"<a class="amb-btn amb-small" href="/ambulatorio/turnos/{id}/receta/imprimir" target="_blank" rel="noopener">Imprimir receta</a>"#).unwrap();
+                }
                 for registro in registros.iter().take(15) {
                     let datos = abrir_registro(registro, cifrado);
                     let tipo = match registro.tipo.as_str() {
@@ -498,6 +503,9 @@ fn panel_html(
                     } else if let Some(datos) = &datos {
                         if registro.tipo == "triaje" {
                             mediciones_triaje(&mut html, datos);
+                        }
+                        if registro.tipo == "receta" {
+                            receta::detalle_pauta(&mut html, datos);
                         }
                         if let Some(texto) = datos["amb_detalle"].as_str().filter(|texto| !texto.is_empty()) {
                             write!(html, r#"<p class="amb-triaje-nota">{}</p>"#, escapar(texto)).unwrap();
@@ -533,6 +541,12 @@ fn panel_html(
                             url(registro.turno, seleccion.panel, None, 1)
                         )
                         .unwrap();
+                    }
+                    if registro.tipo=="receta" && seleccion.panel.clave()=="recetas" && !derecha && notas.escritura
+                        && notas.estado=="atencion" && (notas.administrador || notas.actor==registro.autor_id)
+                    {
+                        write!(html,r#"<button type="button" class="amb-btn amb-small" data-retirar-receta="/ambulatorio/turnos/{id}/recetas/{}">
+                            Retirar medicamento</button><small role="status" data-estado-retiro></small>"#,registro.id).unwrap();
                     }
                     html.push_str("</article>");
                 }
@@ -716,13 +730,27 @@ fn formulario_registro(html: &mut String, turno: u64, tipo: &str, opciones: &reg
             }
             html.push_str(r#"</select></label><label>Observación<textarea name="amb_detalle" rows="5" maxlength="16000"></textarea></label>"#);
         }
+        "receta" => {
+            html.push_str(r#"<label>Medicamento<select name="amb_medicamento" data-medicamento-receta required><option></option></select></label>
+                <div class="amb-triaje-form" data-pauta-receta>
+                <label>Dosis por toma<input type="number" name="amb_dosis" min="0.001" max="999999" step="0.001" required></label>"#);
+            html.push_str(r#"<label>Unidad de dosis<select name="amb_unidad_dosis" required><option value="">Selecciona</option>"#);
+            for (codigo,etiqueta) in receta::UNIDADES {write!(html,r#"<option value="{codigo}">{etiqueta}</option>"#).unwrap();}
+            html.push_str(r#"</select></label><label>Vía de administración<input name="amb_via" maxlength="80" required></label>
+                <label>Frecuencia<select name="amb_frecuencia_tipo"><option value="horas">Intervalo en horas</option><option value="personalizada">Personalizada</option></select></label>
+                <label data-pauta-horas>Intervalo en horas<input type="number" name="amb_intervalo_horas" min="1" max="8760" required></label>
+                <label data-pauta-personalizada hidden>Frecuencia indicada<input name="amb_frecuencia" maxlength="200" disabled></label>
+                <label data-pauta-personalizada hidden>Total de tomas<input type="number" name="amb_total_tomas" min="1" max="87600" disabled></label>
+                <label>Duración en días<input type="number" name="amb_duracion_dias" min="1" max="3650" required></label></div>
+                <p class="amb-inline-status" role="status" data-pauta-total></p>
+                <label>Indicaciones adicionales<textarea name="amb_detalle" maxlength="16000" rows="3"></textarea></label>"#);
+        }
         _ => {
             if tipo == "procedimiento" {
                 selector_registro(html, "Tipo de procedimiento", "subtipo_procedimiento", false, registro::SUBTIPOS.iter().copied());
             }
-            let (titulo, detalle) = if tipo == "receta" { ("Medicamento", "Dosis, vía, frecuencia, duración e indicaciones") } else { ("Título", "Detalle") };
-            write!(html, r#"<label>{titulo}<input name="amb_titulo" maxlength="180" required></label>
-                <label>{detalle}<textarea name="amb_detalle" rows="5" maxlength="16000" required></textarea></label>"#).unwrap();
+            html.push_str(r#"<label>Título<input name="amb_titulo" maxlength="180" required></label>
+                <label>Detalle<textarea name="amb_detalle" rows="5" maxlength="16000" required></textarea></label>"#);
         }
     }
     if registro::admite_archivo(tipo) {

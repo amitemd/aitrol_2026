@@ -129,6 +129,9 @@ def matriz(rutas, nativas):
         "hospitalizacion.identificar", "hospitalizacion.camas.configurar", "hospitalizacion.habitaciones.store",
         "hospitalizacion.camas.store", "hospitalizacion.camas.update", "hospitalizacion.estancias.store",
         "hospitalizacion.ficha", "hospitalizacion.estancias.traslado", "hospitalizacion.estancias.egreso",
+        "hospitalizacion.solicitudes.store", "hospitalizacion.solicitudes.show", "hospitalizacion.solicitudes.update",
+        "hospitalizacion.emergencia.index", "hospitalizacion.emergencia.eventos.store",
+        "ambulatorio.catalogos.medicamentos", "ambulatorio.recetas.imprimir", "ambulatorio.recetas.destroy",
     }
     administracion_probada = {
         "configuracion.menu.index", "configuracion.menu.store", "configuracion.menu.update",
@@ -164,7 +167,10 @@ def matriz(rutas, nativas):
                         and nombre.rsplit(".", 1)[1] in {"index", "show"})
         recepcion = any("/comercial/recepcion.rs:" in fuente and funcion in {"guardar", "anular"}
                         for _, fuente, funcion in coincidencias)
-        probada = (clinica and nombre in clinicas_probadas) or (coincidencias and nombre in administracion_probada) or contabilidad or inventarios or comercio or recepcion
+        orden = any("/comercial/orden.rs:" in fuente and funcion in {
+            "nueva", "guardar", "opciones", "bandeja", "decidir", "guardar_politica"
+        } for _, fuente, funcion in coincidencias)
+        probada = (clinica and nombre in clinicas_probadas) or (coincidencias and nombre in administracion_probada) or contabilidad or inventarios or comercio or recepcion or orden
         prueba = "HTTP Rust con PostgreSQL descartable" if probada else "Sin prueba por ruta"
         conteo[estado] += 1
         identidad = json.dumps([entrada.get("domain"), entrada["method"], entrada["uri"], entrada.get("name")])
@@ -191,13 +197,15 @@ def matriz(rutas, nativas):
         "La importación web de compras por XML y la retención sobre una compra importada tienen pruebas HTTP y PostgreSQL. Las pruebas verifican los importes, el archivo guardado, el aislamiento por empresa y la reversión ante fallos contables.",
         "El cotejo XML con recepciones parciales deja aplicaciones y un asiento de cuentas por pagar sin duplicar el inventario. El flujo usa recepciones ya contabilizadas.",
         "Rust registra y anula recepciones de compra desde el detalle de la orden. Actualiza el kárdex y contabiliza la cuenta transitoria en la misma transacción.",
+        "Rust registra órdenes de compra y aplica una política de aprobación por monto. El historial conserva al autor, al revisor y el resultado de la decisión.",
         "Las devoluciones y anulaciones de compras cotejadas conservan el vínculo con las recepciones y el asiento de origen. La anulación de la factura libera el saldo para un nuevo cotejo.",
         "El historial de importaciones de productos y personas distingue la cola, la lectura del archivo, la revisión y el avance por filas. Las vistas web comparten el aviso de actualización interrumpida.",
         "Los accesos nativos de Ambulatorio y Hospitalización admiten PostgreSQL. El inventario de rutas distingue los flujos clínicos disponibles de los que aún dependen de Laravel.",
         "Hospitalización registra ingresos, traslados, egresos, salas y camas. Los ingresos actualizan el perfil clínico cifrado compartido con Laravel.",
+        "Los servicios hospitalarios registran solicitudes, resultados y transiciones. La cola de Emergencia conserva la prioridad y la cronología por ingreso.",
         "Nuevo turno carga profesionales, consultorios, quirófanos, especialidades y seguros de la empresa. El flujo incluye búsqueda en Personas, edición explícita de la filiación, cortesía, altas de catálogo y reintentos de la reserva.",
         "El panel izquierdo concentra los formularios clínicos que habilitan el estado y los permisos del turno. Consultas y evoluciones guarda el diagnóstico, su tipo, el CIE-10 y el plan. En atenciones cerradas los datos nuevos se registran en una evolución.",
-        "Rust valida el triaje y las órdenes pendientes, guarda adjuntos cifrados compatibles con Laravel y actualiza los perfiles y las observaciones de antecedentes. La pauta estructurada de recetas y los catálogos de sugerencias quedan pendientes.",
+        "Rust valida el triaje y las órdenes pendientes, guarda adjuntos cifrados compatibles con Laravel y actualiza los perfiles y las observaciones de antecedentes. La receta estructurada consulta el catálogo, calcula la cantidad a dispensar y tiene impresión y retiro.",
         "Las tarjetas de secciones clínicas conservan encabezados, acciones y filas alineadas en el resumen, la vista de trabajo y la vista dividida. Verificado en Edge entre 320 y 1900 píxeles.",
         "Rust puede dirigir Ambulatorio al origen de Laravel mediante `AITROL_CLINICA_LARAVEL_ORIGIN`, incluso si la base se configura en un perfil separado. La ficha de Laravel conserva los controles de trabajo y consulta paralela en atenciones cerradas.",
         "Nueva factura de venta coloca las líneas nuevas al inicio tanto en Laravel como en Rust.",
