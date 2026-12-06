@@ -9,6 +9,7 @@ Rust sirve jQuery y Select2 desde el directorio público de la aplicación. Los 
 | Plantillas contables y revisión de importación | Consulta paginada y HTML con bodega principal seleccionada. | Capturas de categorías, cuentas, búsqueda vacía y error de confirmación. |
 | Ficha de cliente | El desplegable se ancla al diálogo y conserva la identificación elegida. | Navegación de teclado, formato responsive y enfoque al reabrir después de un error. |
 | Acceso y panel | Recursos compartidos, idioma, año, sucursal y tipo de gráfico con AJAX. | Comparación del login y dashboard en claro y oscuro. |
+| Trazabilidad de ventas y compras | El CSS coincide byte por byte con `aitrol_2026 - copia`. El bloque JavaScript del diagrama coincide y el HTML nativo publica sus mismos selectores, tarjetas, flechas y recorrido. | Capturas equivalentes del diálogo plegado y abierto, recorrido, foco, movimientos y detalle de conciliación. |
 | Ambulatorio | Plantillas nativas con Select2 y búsqueda por empresa en el motor actual. | Flujos completos de agenda y diálogo con PostgreSQL. |
 
 Compara escritorio, laptop, tablet y móvil con los mismos datos. Fija idioma, resolución, escalado, fechas y estado de animación antes de capturar. El aspecto visual sigue pendiente de verificación con ambos sistemas ejecutándose.

@@ -39,6 +39,33 @@ La evolución mensual del Panel general abre en Área desde el primer acceso en 
 
 El historial web de productos y personas distingue la espera en cola, la lectura del archivo, la revisión y el avance real por filas. Laravel y Rust comparten la actualización del historial y el aviso cuando una consulta de estado falla. Laravel muestra además el diagnóstico de la reserva de la cola por referencia en la columna **Siguiente paso**.
 
+## Revisión administrativa de aitrol_2026 - copia
+
+El inventario se obtuvo de `php artisan route:list --json` ejecutado sobre `aitrol_2026 - copia` y se cruzó con los registros Axum. Los conteos de esta revisión toman las rutas web de los 12 prefijos de la tabla. Excluyen API, configuración ambulatoria y rutas transversales, que conservan su inventario general. Una coincidencia exige URI y al menos un método HTTP común.
+
+| Módulo | Rutas de Laravel | Con ruta candidata en Rust |
+| --- | ---: | ---: |
+| Activos fijos | 56 | 0 |
+| Auditoría | 2 | 1 |
+| Caja y bancos | 72 | 2 |
+| Clientes | 20 | 10 |
+| Compras | 71 | 44 |
+| Configuraciones | 55 | 39 |
+| Contabilidad | 50 | 50 |
+| Inventarios | 74 | 16 |
+| Proveedores | 21 | 7 |
+| Recursos humanos | 105 | 0 |
+| Tributario | 62 | 0 |
+| Ventas | 60 | 26 |
+| **Total** | **648** | **195** |
+
+Quedan 453 rutas de la muestra sin coincidencia por URI y método. La cobertura estructural es 30,09 %. Las coincidencias requieren cotejar reglas de negocio, permisos, resultados y presentación antes de asignarles paridad.
+
+- **Trazabilidad de ventas y compras.** Se trasladó el árbol plegable con factura, documentos asociados, asientos, reversos, inventario, conceptos y cobros, más el directorio de documentos y el recorrido por fecha. Se reutilizan las clases, las hojas de estilo y la función JavaScript de Laravel que dibuja las conexiones y resalta sus destinos. El importe pendiente reutiliza el cálculo de cobros de Rust.
+- **Caja y bancos.** Se agregaron los detalles de movimientos y conciliación accesibles desde el cobro. Conservan permisos de lectura y alcance por empresa y sucursal. El módulo transversal todavía requiere sus listados y operaciones.
+- **Pruebas.** Pasaron 61 pruebas generales de Rust y la integración HTTP en PostgreSQL descartable con dos empresas. La integración comprobó retención y reversión, cobro, conciliación, enlaces y respuestas 404 desde otra empresa. La prueba de referencia de la nota de crédito de Laravel pasó en SQLite en memoria con 12 aserciones. El cotejo visual en navegador sigue pendiente.
+- **Siguiente entrega administrativa.** Portar los listados de ingresos y egresos y de conciliación, con los filtros de cuenta, fechas, estado y búsqueda de la copia de Laravel. Verificar que sus resultados y enlaces coincidan en un escenario con dos sucursales.
+
 ## Transferencias de inventario
 
 - El menú abre **Transferencias y guías de remisión** en Rust. La vista lista traslados entre bodegas de la empresa, filtra por el período activo, permite abrir el detalle del movimiento y muestra las partidas del kárdex.

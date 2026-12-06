@@ -586,7 +586,7 @@ async fn pantalla(
             for (id,numero,fecha,total,anulada,bodega) in historial {
                 let vinculada = !anulada && facturada(db,empresa,id)?;
                 let estado = if anulada { "Anulada" } else if vinculada { "Con facturas vinculadas" } else { "Registrada" };
-                let _ = write!(html,"<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{estado}</td><td>",
+                let _ = write!(html,"<tr id=\"recepcion-{id}\"><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{estado}</td><td>",
                     e(&numero),e(&fecha),e(bodega.as_deref().unwrap_or("—")),decimal(total,2));
                 if editable && !anulada && !vinculada {
                     let _ = write!(html,r#"<details><summary>Anular</summary>

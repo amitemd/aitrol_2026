@@ -1,4 +1,7 @@
-use std::{collections::BTreeSet, fmt::Write};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+};
 
 use super::{
     dominio::{Ambito, Detalle, Registro},
@@ -11,8 +14,43 @@ use crate::{
     vista_acceso::escapar as e,
 };
 
-type Vinculado = (u64, String, String, String, u64, bool);
-type Movimiento = (u64, String, u64, u64, Option<String>);
+#[path = "diagrama_trazabilidad.rs"]
+mod diagrama;
+
+type Vinculado = (
+    u64,
+    String,
+    String,
+    String,
+    u64,
+    Option<String>,
+    String,
+    Option<u64>,
+);
+type Movimiento = (
+    u64,
+    u64,
+    bool,
+    String,
+    u64,
+    u64,
+    Option<String>,
+    String,
+    String,
+    String,
+);
+type Cobro = (
+    u64,
+    String,
+    u64,
+    bool,
+    Option<String>,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<u64>,
+);
+type Concepto = (String, u64, u64, Option<String>, Option<String>);
 
 pub(super) fn pagina(
     db: &mut Conexion,
@@ -35,7 +73,20 @@ pub(super) fn pagina(
         "Trazabilidad de la compra"
     };
     let fecha = db.sql("CAST(d.fecha AS CHAR)", "CAST(d.fecha AS TEXT)");
-    let columnas = format!("d.id,d.tipo,d.numero,{fecha},d.total,d.anulado_at IS NOT NULL");
+    let alta = hora_local(db, "d.created_at");
+    let anulacion = hora_local(db, "d.anulado_at");
+    let columnas = format!(
+        "d.id,d.tipo,d.numero,{fecha},d.total,{anulacion},COALESCE({alta},''),d.id_documento_origen"
+    );
+    let (creado, usuario, anulada): (String, Option<u64>, Option<String>) = db
+        .exec_first(
+            format!(
+                "SELECT COALESCE({alta},''),d.id_usuario_creacion,{anulacion} FROM com_documentos d
+            WHERE d.id_empresa=? AND d.id_sucursal=? AND d.id=?"
+            ),
+            (empresa, sucursal, d.id),
+        )?
+        .unwrap_or_default();
     let mut vinculados:Vec<Vinculado>=db.exec(format!("SELECT {columnas} FROM com_documentos d
         WHERE d.id_empresa=? AND d.id_sucursal=? AND d.modulo=? AND d.id_documento_origen=? ORDER BY d.fecha,d.id"),
         (empresa,sucursal,modulo,d.id))?;
@@ -53,15 +104,26 @@ pub(super) fn pagina(
     let asientos = referencias(db, empresa, &ids)?;
     let (asiento, reversion) = asientos.get(&d.id).copied().unwrap_or_default();
     let movimientos = movimientos(db, empresa, &ids)?;
-    let cobros = if venta && existe(db, "cb_operaciones", Some("id_factura_venta"))? {
-        let fecha = db.sql("CAST(m.fecha AS CHAR)", "CAST(m.fecha AS TEXT)");
-        db.exec::<(String,u64,bool),_>(format!("SELECT {fecha},m.importe,EXISTS(SELECT 1 FROM cb_operaciones r
-            WHERE r.id_empresa=m.id_empresa AND r.id_reversa_de=m.id)
-            FROM cb_operaciones m WHERE m.id_empresa=? AND m.id_sucursal=? AND m.id_factura_venta=? AND m.tipo='ingreso'
-            ORDER BY m.fecha,m.id"),(empresa,sucursal,d.id))?
+    let cobros = if venta {
+        cobros(db, ambito, d.id)?
     } else {
         Vec::new()
     };
+    let conceptos: Vec<Concepto> = db.exec(
+        "SELECT l.descripcion,l.cantidad,l.total,p.tipo_producto,p.codigo FROM com_lineas l
+         LEFT JOIN inv_productos p ON p.id_empresa=l.id_empresa AND p.id=l.id_producto
+         WHERE l.id_empresa=? AND l.id_documento=? ORDER BY l.id",
+        (empresa, d.id),
+    )?;
+    let fechas_asientos = fechas_asientos(
+        db,
+        empresa,
+        asientos
+            .values()
+            .flat_map(|(a, r)| a.iter().chain(r))
+            .map(|(id, _)| *id)
+            .collect(),
+    )?;
     let mut html = format!(
         r#"<div class="app-content py-3"><div class="container-fluid"><section class="card" data-ajax-form>
         <h1 class="card-header fs-5">{titulo}</h1><div class="card-body">
@@ -75,41 +137,27 @@ pub(super) fn pagina(
     );
     write!(
         html,
-        r#"<dt class="col-sm-4">Emisión</dt><dd class="col-sm-8">{}</dd>
+        r#"<dt class="col-sm-4">Registro</dt><dd class="col-sm-8">{}</dd>
         <dt class="col-sm-4">Asiento</dt><dd class="col-sm-8">{asiento_html}</dd>"#,
-        e(&d.fecha)
+        e(if creado.is_empty() { &d.fecha } else { &creado })
     )
     .unwrap();
-    if venta && !d.anulado {
-        let mut saldo = i128::from(d.total);
-        for (_, tipo, _, _, monto, anulado) in &vinculados {
-            if *anulado {
-                continue;
-            }
-            let monto = i128::from(*monto);
-            saldo += match tipo.as_str() {
-                "notas-debito" => monto,
-                "notas-credito" | "retenciones" => -monto,
-                _ => 0,
-            };
-        }
-        saldo -= cobros
-            .iter()
-            .filter(|c| !c.2)
-            .map(|c| i128::from(c.1))
-            .sum::<i128>();
-        let titulo = if saldo < 0 {
-            "Saldo a favor"
-        } else {
-            "Saldo por cobrar"
-        };
+    let saldo = if venta && !d.anulado {
+        let ajuste = super::cobro::saldos(db, ambito, &[d.id])?
+            .remove(&d.id)
+            .unwrap_or_default();
+        let saldo = i128::from(d.total) + ajuste;
+        let (titulo, monto) = saldo_visible(saldo);
         write!(
             html,
             r#"<dt class="col-sm-4">{titulo}</dt><dd class="col-sm-8">USD {}</dd>"#,
-            importe(saldo.unsigned_abs().min(u128::from(u64::MAX)) as u64)
+            monto
         )
         .unwrap();
-    }
+        Some(saldo)
+    } else {
+        None
+    };
     if let Some(anulado) = &detalle.anulado_el {
         let motivo = detalle.motivo.as_deref().unwrap_or("—");
         let reversion = reversion.map_or_else(|| "—".into(), |a| referencia(a, ver_asiento));
@@ -146,39 +194,23 @@ pub(super) fn pagina(
     if vinculados.is_empty() {
         html.push_str(r#"<li class="list-group-item px-0 text-body-secondary">Sin notas, retenciones ni recepciones vinculadas.</li>"#);
     }
-    for (id, tipo, numero, fecha, total, anulado) in vinculados {
-        let etiqueta = match tipo.as_str() {
-            "retenciones" => "Retención",
-            "notas-credito" => "Nota de crédito",
-            "notas-debito" => "Nota de débito",
-            "recepciones" => "Recepción de mercadería",
-            "ordenes-compra" => "Orden de compra",
-            _ => "Documento",
-        };
-        let detalle = matches!(
-            tipo.as_str(),
-            "retenciones" | "notas-credito" | "notas-debito" | "ordenes-compra" | "documentos"
-        ) && fecha.get(..4).and_then(|a| a.parse::<u16>().ok())
-            == Some(ambito.periodo)
-            && cuenta.permiso(&format!("{modulo}.{tipo}.index"), "leer");
-        let numero = if detalle {
-            format!(
-                r#"<a href="/{modulo}/{tipo}/{id}" data-ajax-modal-page>{}</a>"#,
-                e(&numero)
-            )
-        } else {
-            e(&numero)
-        };
+    for documento @ (id, tipo, _, fecha, total, anulado, ..) in &vinculados {
+        let (etiqueta, _, _) = metadatos(tipo);
+        let numero = enlace_documento(documento, modulo, ambito.periodo, cuenta, false);
         write!(
             html,
             r#"<li class="list-group-item px-0"><strong>{numero}</strong> · {etiqueta} · USD {}
             <small class="d-block text-body-secondary">{} · {}"#,
-            importe(total),
-            e(&fecha),
-            if anulado { "Anulado" } else { "Vigente" }
+            importe(*total),
+            e(fecha),
+            if anulado.is_some() {
+                "Anulado"
+            } else {
+                "Vigente"
+            }
         )
         .unwrap();
-        if let Some(asiento) = asientos.get(&id).and_then(|a| a.0) {
+        if let Some(asiento) = asientos.get(id).and_then(|a| a.0) {
             write!(html, " · {}", referencia(asiento, ver_asiento)).unwrap();
         }
         html.push_str("</small></li>");
@@ -187,37 +219,70 @@ pub(super) fn pagina(
     if !movimientos.is_empty() {
         html.push_str(r#"<h2 class="h6 mt-3">Movimientos de inventario</h2><div class="table-responsive"><table class="table table-sm">
             <thead><tr><th>Movimiento</th><th>Tipo</th><th>Bodega</th><th class="text-end">Cantidad</th><th class="text-end">Costo unitario</th></tr></thead><tbody>"#);
-        for (id, tipo, cantidad, costo, bodega) in movimientos {
+        let mut mostrados = BTreeSet::new();
+        for (_, id, _, tipo, cantidad, costo, bodega, ..) in &movimientos {
+            if !mostrados.insert(id) {
+                continue;
+            }
             let enlace = if ver_inventario {
                 format!(r#"<a href="/inventarios/movimientos/{id}">#{id}</a>"#)
             } else {
                 format!("#{id}")
             };
             write!(html,r#"<tr><td>{enlace}</td><td>{}</td><td>{}</td><td class="text-end">{}</td><td class="text-end">{}</td></tr>"#,
-                e(&tipo),e(bodega.as_deref().unwrap_or("—")),super::xml_compra::decimal(cantidad,3),super::xml_compra::decimal(costo,4)).unwrap();
+                e(tipo),e(bodega.as_deref().unwrap_or("-")),super::xml_compra::decimal(*cantidad,3),super::xml_compra::decimal(*costo,4)).unwrap();
         }
         html.push_str("</tbody></table></div>");
     }
-    if !cobros.is_empty() {
+    if cobros.iter().any(|cobro| !cobro.3) {
         html.push_str(r#"<h2 class="h6 mt-3">Cobros registrados</h2><ul class="list-group list-group-flush">"#);
-        for (fecha, importe_cobro, revertido) in cobros {
+        for cobro in cobros.iter().filter(|cobro| !cobro.3) {
+            let (_, fecha, importe_cobro, _, _, _, destino, ..) = cobro;
+            let enlaces = enlaces_cobro(cobro, cuenta);
             write!(
                 html,
-                r#"<li class="list-group-item px-0">USD {} · {}{}</li>"#,
-                importe(importe_cobro),
-                e(&fecha),
-                if revertido { " · Revertido" } else { "" }
+                r#"<li class="list-group-item px-0">USD {} · {} · {}<small class="d-block text-body-secondary">{} · {}</small>{enlaces}</li>"#,
+                importe(*importe_cobro), e(fecha), e(&referencia_cobro(cobro)),
+                e(destino.as_deref().unwrap_or("—")), estado_cobro(cobro)
             )
             .unwrap();
         }
         html.push_str("</ul>");
     }
-    write!(html,r#"</div><div class="card-footer text-end"><a class="btn btn-outline-secondary" href="{ruta}" data-ajax-close>Cerrar</a>
+    diagrama::renderizar(
+        &mut html,
+        diagrama::Datos {
+            factura: d,
+            venta,
+            modulo,
+            cuenta,
+            periodo: ambito.periodo,
+            saldo,
+            creado: &creado,
+            usuario,
+            anulada: anulada.as_deref(),
+            vinculados: &vinculados,
+            movimientos: &movimientos,
+            cobros: &cobros,
+            conceptos: &conceptos,
+            asientos: &asientos,
+            fechas_asientos: &fechas_asientos,
+        },
+    );
+    let devoluciones = if !venta && vinculados.iter().any(|v| v.1 == "recepciones") {
+        format!(
+            r#"<a class="btn btn-outline-primary me-1" href="/compras/documentos/{}/devoluciones">Devoluciones de mercadería</a>"#,
+            d.id
+        )
+    } else {
+        String::new()
+    };
+    write!(html,r#"</div><div class="card-footer text-end">{devoluciones}<a class="btn btn-outline-secondary" href="{ruta}" data-ajax-close>Cerrar</a>
        </div></section></div></div>"#).unwrap();
     Ok(html)
 }
 
-fn referencia((id, numero): (u64, u64), permiso: bool) -> String {
+pub(super) fn referencia((id, numero): (u64, u64), permiso: bool) -> String {
     if permiso {
         format!(
             r#"<a href="/contabilidad/asientos/{id}" data-ajax-modal-page>Asiento N.º {numero}</a>"#
@@ -227,12 +292,164 @@ fn referencia((id, numero): (u64, u64), permiso: bool) -> String {
     }
 }
 
+fn saldo_visible(saldo: i128) -> (&'static str, String) {
+    let etiqueta = if saldo < 0 {
+        "Saldo a favor"
+    } else {
+        "Saldo por cobrar"
+    };
+    (
+        etiqueta,
+        importe(saldo.unsigned_abs().min(u128::from(u64::MAX)) as u64),
+    )
+}
+
+fn metadatos(tipo: &str) -> (&'static str, &'static str, &'static str) {
+    match tipo {
+        "retenciones" => ("Retención", "bi-percent", "retencion"),
+        "notas-credito" => ("Nota de crédito", "bi-file-earmark-minus", "credito"),
+        "notas-debito" => ("Nota de débito", "bi-file-earmark-plus", "debito"),
+        "recepciones" => ("Recepción de compra", "bi-box-arrow-in-down", "documento"),
+        "ordenes-compra" => ("Orden de compra", "bi-clipboard", "documento"),
+        _ => ("Documento vinculado", "bi-file-earmark-text", "documento"),
+    }
+}
+
+fn enlace_documento(
+    (id, tipo, numero, fecha, _, _, _, origen): &Vinculado,
+    modulo: &str,
+    periodo: u16,
+    cuenta: &Cuenta,
+    pestana: bool,
+) -> String {
+    if tipo == "recepciones"
+        && modulo == "compras"
+        && cuenta.permiso("compras.ordenes-compra.index", "leer")
+        && let Some(orden) = origen
+    {
+        return format!(
+            r#"<a href="/compras/ordenes-compra/{orden}/recepciones/gestionar#recepcion-{id}">{}</a>"#,
+            e(numero)
+        );
+    }
+    if matches!(
+        tipo.as_str(),
+        "retenciones" | "notas-credito" | "notas-debito" | "ordenes-compra" | "documentos"
+    ) && fecha.get(..4).and_then(|a| a.parse::<u16>().ok()) == Some(periodo)
+        && cuenta.permiso(&format!("{modulo}.{tipo}.index"), "leer")
+    {
+        let atributos = if pestana {
+            r#"target="_blank" rel="noopener""#
+        } else {
+            "data-ajax-modal-page"
+        };
+        return format!(
+            r#"<a href="/{modulo}/{tipo}/{id}" {atributos}>{}</a>"#,
+            e(numero)
+        );
+    }
+    format!("<strong>{}</strong>", e(numero))
+}
+
+fn referencia_cobro(cobro: &Cobro) -> String {
+    cobro
+        .4
+        .as_deref()
+        .filter(|valor| !valor.is_empty())
+        .map_or_else(|| format!("N.º {}", cobro.0), str::to_owned)
+}
+
+fn estado_cobro(cobro: &Cobro) -> &str {
+    match (cobro.7.as_deref(), cobro.8) {
+        (Some("caja"), _) => "Cobrado en caja",
+        (_, Some(_)) => "Conciliado",
+        (Some(_), None) => "Pendiente de conciliación",
+        _ => "Cobro registrado",
+    }
+}
+
+fn enlaces_cobro(cobro: &Cobro, cuenta: &Cuenta) -> String {
+    let mut enlaces = String::new();
+    if cuenta.permiso("caja-bancos.movimientos.index", "leer") {
+        write!(enlaces, r#"<a class="me-2" href="/caja-bancos/movimientos/{}" data-ajax-modal-page>Ver ingreso</a>"#, cobro.0).unwrap();
+    }
+    if let Some(id) = cobro.8
+        && cuenta.permiso("caja-bancos.conciliacion.index", "leer")
+    {
+        write!(
+            enlaces,
+            r#"<a href="/caja-bancos/conciliacion/{id}" data-ajax-modal-page>Ver conciliación</a>"#
+        )
+        .unwrap();
+    }
+    enlaces
+}
+
+fn cobros(db: &mut Conexion, ambito: &Ambito, id: u64) -> mysql::Result<Vec<Cobro>> {
+    if !existe(db, "cb_operaciones", Some("id_factura_venta"))? {
+        return Ok(Vec::new());
+    }
+    let fecha = db.sql("CAST(m.fecha AS CHAR)", "CAST(m.fecha AS TEXT)");
+    let alta = hora_local(db, "m.created_at");
+    db.exec(format!("SELECT m.id,{fecha},m.importe,EXISTS(SELECT 1 FROM cb_operaciones r
+        WHERE r.id_empresa=m.id_empresa AND r.id_reversa_de=m.id),m.referencia,COALESCE({alta},''),c.nombre,c.tipo,x.id
+        FROM cb_operaciones m
+        LEFT JOIN cb_asientos a ON a.id_empresa=m.id_empresa AND a.id_operacion=m.id AND a.id=(
+            SELECT MIN(p.id) FROM cb_asientos p WHERE p.id_empresa=m.id_empresa AND p.id_operacion=m.id)
+        LEFT JOIN cb_cuentas c ON c.id_empresa=a.id_empresa AND c.id=a.id_cuenta AND c.id_sucursal=m.id_sucursal
+        LEFT JOIN cb_lineas_extracto x ON x.id_empresa=c.id_empresa AND x.id_cuenta=c.id AND x.id_asiento=a.id
+        WHERE m.id_empresa=? AND m.id_sucursal=? AND m.id_factura_venta=? AND m.tipo='ingreso'
+        ORDER BY m.fecha,m.id,a.id"), (ambito.empresa,ambito.sucursal,id))
+}
+
+fn fechas_asientos(
+    db: &mut Conexion,
+    empresa: u64,
+    ids: Vec<u64>,
+) -> mysql::Result<BTreeMap<u64, (String, String)>> {
+    if ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let fecha = db.sql("CAST(fecha AS CHAR)", "CAST(fecha AS TEXT)");
+    let alta = hora_local(db, "created_at");
+    let (marcas, valores) = parametros(empresa, &ids);
+    let filas: Vec<(u64, String, Option<String>)> = db.exec(
+        format!(
+            "SELECT id,{fecha},{alta} FROM co_asientos WHERE id_empresa=? AND id IN ({marcas})"
+        ),
+        valores,
+    )?;
+    Ok(filas
+        .into_iter()
+        .map(|(id, fecha, alta)| (id, (fecha, alta.unwrap_or_default())))
+        .collect())
+}
+
 fn movimientos(db: &mut Conexion, empresa: u64, ids: &[u64]) -> mysql::Result<Vec<Movimiento>> {
     if !existe(db, "inv_operaciones", None)?
         || !existe(db, "com_lineas", Some("id_operacion_reversa"))?
     {
         return Ok(Vec::new());
     }
+    let (marcas, valores) = parametros(empresa, ids);
+    let fecha = hora_local(db, "m.created_at");
+    db.exec(format!("SELECT DISTINCT l.id_documento,m.id,CASE WHEN m.id=l.id_operacion_reversa THEN TRUE ELSE FALSE END,
+        m.tipo,m.cantidad,m.costo_unitario,b.nombre,{fecha},p.nombre,p.codigo FROM com_lineas l
+        JOIN inv_operaciones m ON m.id_empresa=l.id_empresa AND (m.id=l.id_operacion OR m.id=l.id_operacion_reversa)
+        JOIN inv_productos p ON p.id_empresa=m.id_empresa AND p.id=m.id_producto
+        LEFT JOIN inv_bodegas b ON b.id_empresa=m.id_empresa AND b.id=m.id_bodega
+        WHERE l.id_empresa=? AND l.id_documento IN ({marcas}) ORDER BY l.id_documento,m.id"),valores)
+}
+
+fn hora_local(db: &Conexion, columna: &str) -> String {
+    db.sql(
+        &format!("CAST({columna} - INTERVAL 5 HOUR AS CHAR)"),
+        &format!("CAST({columna} - INTERVAL '5 hours' AS TEXT)"),
+    )
+    .to_owned()
+}
+
+fn parametros(empresa: u64, ids: &[u64]) -> (String, mysql::Params) {
     let marcas = vec!["?"; ids.len()].join(",");
     let valores = mysql::Params::Positional(
         std::iter::once(empresa)
@@ -240,10 +457,7 @@ fn movimientos(db: &mut Conexion, empresa: u64, ids: &[u64]) -> mysql::Result<Ve
             .map(mysql::Value::from)
             .collect(),
     );
-    db.exec(format!("SELECT DISTINCT m.id,m.tipo,m.cantidad,m.costo_unitario,b.nombre FROM com_lineas l
-        JOIN inv_operaciones m ON m.id_empresa=l.id_empresa AND (m.id=l.id_operacion OR m.id=l.id_operacion_reversa)
-        LEFT JOIN inv_bodegas b ON b.id_empresa=m.id_empresa AND b.id=m.id_bodega
-        WHERE l.id_empresa=? AND l.id_documento IN ({marcas}) ORDER BY m.id"),valores)
+    (marcas, valores)
 }
 
 #[cfg(test)]
@@ -349,6 +563,14 @@ pub(crate) mod pruebas {
             html.contains("RET-CTX")
                 && html.contains("Saldo por cobrar")
                 && html.contains("Asiento N.º")
+                && html.contains("data-trazabilidad-diagrama")
+                && html.contains("Documentos relacionados")
+                && html.contains("Flujo de trazabilidad")
+                && html.contains("/archivo-documentos.css")
+                && html.contains("/comercial.js")
+                && html.contains(&format!(r##"href="#traza-ventas-{venta}-documento-{id}""##))
+                && html.contains(&format!(r#"id="traza-ventas-{venta}-documento-{id}""#))
+                && html.contains(&format!("/ventas/retenciones/{id}"))
         );
         let anular = format!("/ventas/retenciones/{id}/anular");
         peticion("GET", &anular, sesion, "", 200);
@@ -386,7 +608,54 @@ pub(crate) mod pruebas {
              WHERE a.id_empresa=? AND a.origen='tesoreria.operacion' AND op.id_factura_venta=? ORDER BY l.id",
             (empresa,venta)).unwrap();
         assert_eq!(cuentas, [(efectivo, 1550, 0), (cliente, 0, 1550)]);
-        assert!(peticion("GET", &trace, sesion, "", 200).contains("Cobros registrados"));
+        let html = peticion("GET", &trace, sesion, "", 200);
+        for texto in [
+            "Cobros registrados",
+            "Cobro de prueba",
+            "Pendiente de conciliación",
+            "Pago recibido",
+            "Asiento de reversión",
+            "Anulación",
+        ] {
+            assert!(html.contains(texto), "Falta en la trazabilidad: {texto}");
+        }
+        let (id_cobro, partida): (u64,u64) = db.exec_first(
+            "SELECT m.id,a.id FROM cb_operaciones m JOIN cb_asientos a ON a.id_empresa=m.id_empresa AND a.id_operacion=m.id
+             WHERE m.id_empresa=? AND m.id_factura_venta=? AND m.tipo='ingreso'", (empresa,venta),
+        ).unwrap().unwrap();
+        let movimiento = format!("/caja-bancos/movimientos/{id_cobro}");
+        assert!(html.contains(&movimiento));
+        assert!(
+            peticion("GET", &movimiento, sesion, "", 200)
+                .contains("Movimientos en el libro de cuentas")
+        );
+        peticion("GET", &movimiento, ajena, "", 404);
+        let extracto: u64 = db
+            .exec_first(
+                "INSERT INTO cb_extractos (id_empresa,id_cuenta,nombre,importadas,omitidas)
+             VALUES (?,?,'Extracto de prueba',1,0) RETURNING id",
+                (empresa, banco),
+            )
+            .unwrap()
+            .unwrap();
+        let conciliada: u64 = db.exec_first(
+            "INSERT INTO cb_lineas_extracto (id_empresa,id_extracto,id_cuenta,id_asiento,fecha,referencia,descripcion,importe)
+             VALUES (?,?,?,?,?,'REF-CTX','Abono del banco',1550) RETURNING id", (empresa,extracto,banco,partida,hoy),
+        ).unwrap().unwrap();
+        db.exec_drop(
+            "INSERT INTO cb_conciliaciones (id_empresa,id_linea_extracto,id_asiento,accion,motivo)
+             VALUES (?,?,?,'conciliar','Conciliación de prueba')",
+            (empresa, conciliada, partida),
+        )
+        .unwrap();
+        let conciliacion = format!("/caja-bancos/conciliacion/{conciliada}");
+        let html = peticion("GET", &trace, sesion, "", 200);
+        assert!(html.contains(&conciliacion) && html.contains("Conciliado"));
+        let detalle = peticion("GET", &conciliacion, sesion, "", 200);
+        assert!(
+            detalle.contains("Historial de conciliación") && detalle.contains("Abono del banco")
+        );
+        peticion("GET", &conciliacion, ajena, "", 404);
         db.exec_drop("INSERT INTO com_sri_consultas (id_empresa,id_documento,estado,mensajes,xml_autorizado,created_at)
             VALUES (?,?,'AUTORIZADO',?,? ,CURRENT_TIMESTAMP)",
             (empresa,venta,json!([{"mensaje":"Historial sintético del comprobante"}]).to_string(),"<autorizacion/>")).unwrap();

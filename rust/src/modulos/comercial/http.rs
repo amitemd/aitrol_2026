@@ -74,6 +74,8 @@ pub fn rutas() -> axum::Router<Estado> {
     .route("/ventas/retenciones", post(guardar_retencion_recibida).layer(DefaultBodyLimit::max(128 * 1024)))
     .route("/ventas/documentos/{id}/anular", get(formulario_anulacion).post(anular_venta).layer(DefaultBodyLimit::max(4096)))
     .route("/ventas/documentos/crear", get(formulario_venta))
+    .route("/caja-bancos/movimientos/{registro}", get(super::tesoreria::movimiento))
+    .route("/caja-bancos/conciliacion/{registro}", get(super::tesoreria::conciliacion))
     .route("/ventas/documentos/{id}/trazabilidad", get(trazabilidad_venta))
     .route("/ventas/documentos/{id}/sri", get(log_sri))
     .route("/ventas/documentos/{id}/sri/xml", get(xml_sri))
@@ -503,7 +505,7 @@ impl From<StatusCode> for Fallo {
     }
 }
 
-fn id_documento(id: &str) -> Option<u64> {
+pub(super) fn id_documento(id: &str) -> Option<u64> {
     if id.is_empty()
         || id.len() > 18
         || id.starts_with('0')

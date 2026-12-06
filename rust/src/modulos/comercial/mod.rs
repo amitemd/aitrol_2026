@@ -14,6 +14,7 @@ mod retencion;
 mod trazabilidad;
 mod respaldo;
 mod sri;
+mod tesoreria;
 pub(crate) mod venta;
 mod vista;
 
