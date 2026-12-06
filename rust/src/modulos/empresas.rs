@@ -172,7 +172,7 @@ fn registrar_en(db: &mut Conexion, usuario: u64, datos: Registro<'_>) -> Result<
     Ok(())
 }
 
-pub(super) fn insertar_id(
+pub(crate) fn insertar_id(
     db: &mut Conexion,
     sql: &str,
     parametros: impl Into<mysql::Params>,

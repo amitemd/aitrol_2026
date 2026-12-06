@@ -13,6 +13,13 @@ pub fn leer(bytes: &[u8], excel: bool, personas: bool) -> Result<Vec<Fila>, &'st
             .ok_or("Se requieren las columnas Código, Nombre y Unidad.");
     }
     let zip = Libro::abrir(bytes)?;
+    if !zip
+        .entradas
+        .iter()
+        .any(|(nombre, _)| *nombre == "xl/workbook.xml")
+    {
+        return Err(INVALIDO);
+    }
     let compartidos = zip
         .entradas
         .iter()
@@ -282,20 +289,17 @@ impl<'a> Libro<'a> {
                     return None;
                 }
             }
-            if !entradas
-                .iter()
-                .any(|(nombre, _)| *nombre == "xl/workbook.xml")
-            {
-                return None;
-            }
             Some(Self { datos, entradas })
         };
         abrir().ok_or(INVALIDO)
     }
 
     fn xml(&self, e: Entrada) -> Result<String, &'static str> {
-        if e.descomprimido > XML_BYTES
-            || self.datos.get(e.inicio..e.inicio + 4) != Some(b"PK\x03\x04")
+        String::from_utf8(self.descomprimir(e, XML_BYTES)?).map_err(|_| INVALIDO)
+    }
+
+    fn descomprimir(&self, e: Entrada, limite: usize) -> Result<Vec<u8>, &'static str> {
+        if e.descomprimido > limite || self.datos.get(e.inicio..e.inicio + 4) != Some(b"PK\x03\x04")
         {
             return Err(INVALIDO);
         }
@@ -315,8 +319,40 @@ impl<'a> Libro<'a> {
         if xml.len() != e.descomprimido {
             return Err(INVALIDO);
         }
-        String::from_utf8(xml).map_err(|_| INVALIDO)
+        Ok(xml)
     }
+}
+
+pub(crate) fn archivos_zip<const N: usize>(
+    datos: &[u8],
+    nombres: [&str; N],
+    limite: usize,
+) -> Result<[Vec<u8>; N], &'static str> {
+    let zip = Libro::abrir(datos).map_err(|_| "El archivo ZIP no es válido.")?;
+    let mut restante = limite;
+    let mut archivos = Vec::with_capacity(N);
+    for buscado in nombres {
+        let mut entradas = zip.entradas.iter().filter(|(nombre, _)| {
+            nombre
+                .rsplit('/')
+                .next()
+                .is_some_and(|nombre| nombre.eq_ignore_ascii_case(buscado))
+        });
+        let (_, entrada) = entradas
+            .next()
+            .ok_or("Falta un archivo requerido en el ZIP.")?;
+        if entradas.next().is_some() {
+            return Err("El ZIP contiene archivos requeridos duplicados.");
+        }
+        let contenido = zip
+            .descomprimir(*entrada, restante)
+            .map_err(|_| "El ZIP está dañado o supera el límite de procesamiento.")?;
+        restante -= contenido.len();
+        archivos.push(contenido);
+    }
+    archivos
+        .try_into()
+        .map_err(|_| "No se pudieron recuperar los archivos del ZIP.")
 }
 
 enum Nodo<'a> {

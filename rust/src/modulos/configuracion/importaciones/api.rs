@@ -109,39 +109,7 @@ pub(super) fn emitir_en(
     empresa: u64,
     nombre: &str,
 ) -> mysql::Result<String> {
-    let mut aleatorio = [0; 32];
-    getrandom::fill(&mut aleatorio)
-        .map_err(|_| mysql::Error::IoError(std::io::Error::other("No se pudo generar el token")))?;
-    let secreto: String = aleatorio.iter().map(|b| format!("{b:02x}")).collect();
-    let clave = format!("{:x}", Sha256::digest(secreto.as_bytes()));
-    let marca = super::super::persistencia::marca(db);
-    let vence = db.sql(
-        "UTC_TIMESTAMP() + INTERVAL 90 DAY",
-        "(CURRENT_TIMESTAMP AT TIME ZONE 'UTC') + INTERVAL '90 days'",
-    );
-    let sql = format!("INSERT INTO personal_access_tokens (id_empresa,tokenable_type,tokenable_id,name,token,abilities,expires_at,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,{vence},{marca},{marca})");
-    let parametros = (
-        empresa,
-        USUARIO,
-        usuario,
-        nombre,
-        clave,
-        json!([PERMISO]).to_string(),
-    );
-    let id = match db {
-        Conexion::Maria(conexion) => {
-            conexion.exec_drop(&sql, parametros)?;
-            conexion.last_insert_id()
-        }
-        #[cfg(any(windows, target_os = "linux"))]
-        Conexion::Postgres(_) => db
-            .exec_first::<u64, _>(format!("{sql} RETURNING id"), parametros)?
-            .ok_or_else(|| {
-                mysql::Error::IoError(std::io::Error::other("No se pudo registrar el token"))
-            })?,
-    };
-    Ok(format!("{id}|{secreto}"))
+    crate::credenciales::emitir_token(db, usuario, Some(empresa), nombre, &[PERMISO.into()], 90)
 }
 
 pub async fn consultar(

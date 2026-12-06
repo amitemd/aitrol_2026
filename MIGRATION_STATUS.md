@@ -9,12 +9,12 @@ La copia de trabajo contiene Laravel 13 en la raíz, Rust en `rust/` y los recur
 | Módulos con paquete Laravel | 12, además de los flujos transversales de autenticación, administración, auditoría e integraciones. |
 | Acciones HTTP registradas por Laravel | 1.010 entradas de `route:list`. El inventario de funciones no HTTP continúa. |
 | Recursos localizados | 281 entradas API, 44 controladores en las carpetas HTTP revisadas, 220 plantillas Blade, incluidas las parciales, 100 archivos de migración, 2 jobs en `app/Jobs` y 52 archivos de pruebas Laravel en disco. |
-| Registros nativos de Rust | 274 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
-| Candidatos automáticos a equivalencia | 150 de 1.010 entradas de Laravel, un 14,85 % de cobertura estructural. |
-| Estado de los candidatos | 150 coincidencias parciales. La matriz registra las rutas con pruebas HTTP y el cotejo funcional pendiente. |
-| Entradas sin coincidencia automática | 860. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
-| Menú lateral | 27 de los 88 destinos configurables tienen un enlace nativo. El mapa incluye además 5 destinos fijos. |
-| Evidencia reciente | Plan de cuentas, períodos, centros de costos y tres reportes contables con el esquema PostgreSQL de Laravel. |
+| Registros nativos de Rust | 381 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
+| Candidatos automáticos a equivalencia | 209 de 1.010 entradas de Laravel, un 20,69 % de cobertura estructural. |
+| Estado de los candidatos | 209 coincidencias parciales. La matriz registra las rutas con pruebas HTTP y el cotejo funcional pendiente. |
+| Entradas sin coincidencia automática | 801. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
+| Menú lateral | 34 de los 88 destinos configurables tienen un enlace nativo. El mapa incluye además 5 destinos fijos. |
+| Evidencia reciente | Comandos nativos de terminal para credenciales, facturas programadas e importación local del vademécum FDA. |
 | Verificación diferencial completa | 0 de 1.010 entradas. El porcentaje de implementación funcional queda pendiente de evaluar por flujo. |
 | Comparaciones visuales completas | 0. El comparador queda preparado para ejecutarse con las dos instancias y datos equivalentes. |
 
@@ -27,11 +27,21 @@ La evolución mensual del Panel general abre en Área desde el primer acceso en 
 | Elemento Laravel | Punto de partida nativo |
 | --- | --- |
 | `ImportarProductos` y `ImportarPersonas` | Módulo nativo `configuracion/importaciones`. Quedan por verificar colas, reinicio y reanudación. |
-| `aitrol:facturas-programar` y mantenimiento programado | Identificados en `routes/console.php` y `bootstrap`. Sus equivalentes nativos quedan pendientes de auditoría. |
-| `ImportarVademecum` | Comando identificado en `app/Console/Commands`. Falta comprobar su equivalente y la persistencia clínica PostgreSQL. |
+| `aitrol:facturas-programar` | Disponible en el ejecutable Rust. Prepara borradores vencidos. La configuración del programador sigue pendiente. |
+| Emisión y revocación de tokens | Los 20 comandos existentes de los diez grupos se ejecutan en Rust con la tabla y huellas que comparte Sanctum. |
+| `ambulatorio:vademecum-fda` | Disponible en Rust con un ZIP local. Queda pendiente la descarga automática. |
+| Mantenimiento de servidor | `aitrol:mantenimiento-procesar` y sus operaciones de despliegue siguen en Laravel. |
 | Almacenamiento y servicios | Discos privados y públicos, S3 configurable, correo, SRI y Vicky identificados por configuración o referencias de código. Falta probar las integraciones con perfiles aislados. |
 
 El historial web de productos y personas distingue la espera en cola, la lectura del archivo, la revisión y el avance real por filas. Laravel y Rust comparten la actualización del historial y el aviso cuando una consulta de estado falla. Laravel muestra además el diagnóstico de la reserva de la cola por referencia en la columna **Siguiente paso**.
+
+## Comandos nativos de terminal
+
+- Se incorporan los pares `token` y `revocar-token` de Personas, Clientes, Proveedores, Usuarios, Inventarios, Comercial, Activos fijos, Caja y bancos, Contabilidad y Tributario. Mantienen los alcances y vencimientos por módulo. La emisión guarda la huella SHA-256 y devuelve la credencial una vez. La revocación comprueba el titular y el alcance del módulo.
+- `aitrol:facturas-programar` consulta la fecha de Guayaquil, bloquea cada recurrencia, prepara el borrador y avanza la fecha en la misma transacción. Conserva el día original en frecuencias mensuales y anuales y recupera fechas que ya tienen un borrador. La confirmación del borrador y la recurrencia desde la interfaz mantienen su estado de migración previo.
+- `ambulatorio:vademecum-fda <ndctext.zip>` lee el ZIP local, actualiza las presentaciones humanas de la FDA y conserva la vigencia anterior si el lote falla. El importador conserva las filas de otras fuentes.
+- Pasaron 60 pruebas generales de Rust y tres integraciones en PostgreSQL descartable. Se verificaron la huella, vigencia y revocación de credenciales, el salto de enero a febrero en año bisiesto, la recuperación de borradores existentes y la reversión ante un lote de vademécum inválido. El ejecutable también importó un ZIP comprimido desde la terminal. Pasaron dos pruebas de referencia de Laravel con 26 aserciones.
+- Los comandos usan el perfil `AITROL_CONFIG_NATIVA`, o el `.env` del proyecto cuando no se indica un perfil. Quedan pendientes la restauración del menú, la importación GeoNames, la creación e invitación de usuarios, la recuperación de contraseñas, el mantenimiento programado y el gestor de migraciones de esquema.
 
 ## Catálogos y reportes contables
 
@@ -41,8 +51,43 @@ El historial web de productos y personas distingue la espera en cola, la lectura
 - **Estado de situación financiera** consulta los asientos hasta la fecha de corte, presenta activos a la izquierda y pasivos y patrimonio a la derecha y conserva siete cuadros de totales. Calcula liquidez corriente, prueba ácida, liquidez inmediata, capital de trabajo y tres indicadores de endeudamiento y patrimonio. La vista permite imprimir y exportar en CSV.
 - **Balance de comprobación** presenta saldos de apertura y cierre y débitos y créditos del intervalo. **Estado de resultados** calcula ingresos, costos y gastos del intervalo. Ambos reportes tienen filtro de fechas, paginación y CSV.
 - Pasaron 56 pruebas generales de Rust y la integración HTTP con el esquema de Laravel en PostgreSQL descartable. La integración verificó permisos, aislamiento por empresa, código auxiliar libre, solapamiento y cierre de períodos, indicadores, saldos por fecha y el contenido de los tres CSV.
-- El inventario añade 27 coincidencias estructurales web. Las API contables con token, el registro y la reversión manual de asientos y los demás reportes contables quedan pendientes de migración o cotejo.
+- Esta etapa añadió 27 coincidencias estructurales web. Los asientos manuales y dos reportes adicionales se registran en la etapa siguiente.
 - En Laravel con SQLite en memoria pasaron las dos pruebas de referencia del estado de situación y la de asientos con siete reportes. La prueba web de pantallas y cierre recibió HTTP 302 al abrir Asientos antes de probar el cierre.
+
+## Asientos manuales, Libro diario, Mayorización y reglas contables
+
+- **Asientos contables** lista el período activo, muestra las partidas y registra operaciones de 2 a 100 partidas. Valida la partida doble en centavos, las cuentas auxiliares activas, los centros de costos, los movimientos patrimoniales y la clasificación del efectivo. El número y las partidas se guardan en la misma transacción que la cabecera.
+- Las claves de operación reconocen reintentos del mismo asiento. Una prueba comprobó la huella de Laravel para texto con acentos y barras. El servidor bloquea claves reutilizadas con otros importes o conceptos.
+- La reversión de un asiento manual invierte Debe y Haber y conserva centro, detalle y clasificación patrimonial. Vincula ambos asientos y evita una nueva reversión. Las operaciones automáticas se revierten desde su módulo de origen.
+- **Libro diario** y **Mayorización** consultan por fechas y exportan CSV. Mayorización acepta una cuenta o todas y parte del saldo previo al intervalo. Los totales y las páginas comparten una lectura consistente.
+- **Contabilización automática** edita las reglas y la fecha de inicio. Valida la clase y el carácter de efectivo de las cuentas, comprueba que las cajas estén en USD y evita asignarles la misma cuenta de efectivo. Lee configuraciones previas de Laravel con mapas vacíos.
+- Esta etapa añadió 15 coincidencias estructurales web. Los cuatro reportes restantes del menú se incorporan en la etapa siguiente.
+- La prueba de referencia de Laravel para asientos y siete reportes pasó con SQLite en memoria. La prueba de contabilización operativa recibió HTTP 422 al crear la caja de prueba porque faltaba el identificador de sucursal.
+- Pasaron 57 pruebas generales de Rust y la integración HTTP con PostgreSQL descartable. Se verificaron el bloqueo de períodos cerrados, la reversión con una cuenta inactiva, la reapertura del detalle de asientos, la paginación del Diario, los totales y saldos de Mayorización y el guardado de las reglas.
+- También pasó la prueba de regresión de sucursales, panel y documentos comerciales en una base PostgreSQL descartable independiente.
+
+## Flujo de caja, patrimonio y centros de costos
+
+- **Estado de flujo de caja** calcula los saldos inicial y final y agrupa las entradas y salidas por el efectivo neto de cada asiento. Los traspasos quedan fuera de las actividades y el cuadro de diferencia identifica el movimiento del efectivo sin clasificación reportable.
+- **Estado de cambios en el patrimonio** toma las clasificaciones de cada partida, separa los movimientos del período y conserva la fila del resultado acumulado pendiente de traspaso.
+- **Resultados y movimientos por centro de costos** consultan todos los centros de la empresa, uno específico o las partidas sin asignación. Los centros inactivos quedan disponibles para consultar el histórico. Los totales cubren todo el filtro y el CSV incluye todas las filas.
+- Pasaron las 57 pruebas generales de Rust y la integración HTTP con PostgreSQL descartable. La integración verificó las ocho rutas, la diferencia de efectivo, los aportes y el resultado acumulado, la paginación, el CSV completo y el rechazo de un centro de otra empresa. La prueba de referencia de Laravel para resultados, movimientos y reversiones por centro pasó con SQLite en memoria y 28 aserciones.
+- El menú de Contabilidad incorpora los cuatro destinos. Las ocho rutas de consulta y descarga web se suman a la matriz. La comparación visual y la prueba de estos reportes en MySQL quedan pendientes.
+
+## API de reportes contables
+
+- Las 18 rutas de consulta y exportación de los nueve reportes operan en `/api/v1/contabilidad/reportes`. Los importes se devuelven como cadenas decimales en JSON. Los informes que admiten paginación incluyen enlaces y totales del filtro completo. El balance financiero devuelve los indicadores al corte y la Mayorización exige elegir una cuenta para descargar el CSV.
+- Rust usa los tokens Sanctum guardados por Laravel. Verifica vencimiento, usuario activo, empresa del titular, configuración inicial, alcance `contabilidad:leer` o comodín, y permiso de cada reporte. El límite de 60 solicitudes por minuto y usuario se aplica en cada proceso Rust.
+- Pasaron las 58 pruebas generales de Rust y la integración HTTP de las 18 rutas en PostgreSQL descartable. La integración verificó los importes y las descargas, la paginación, el saldo acumulado de Mayorización y el rechazo por token vencido, revocado, de otra empresa, sin alcance o sin permiso. También verificó el bloqueo por configuración inicial pendiente y el registro del último uso del token.
+- Las dos pruebas de referencia de Laravel para reportes contables y centros de costos pasaron con SQLite en memoria y 74 aserciones.
+
+## API de operaciones contables
+
+- Rust incorpora las 18 rutas de cuentas, centros de costos, períodos, asientos e integración contable. Junto a los reportes, el inventario ubica las 36 entradas de la API v1 de Contabilidad en el router nativo.
+- Las consultas devuelven los datos y la auditoría del registro. Los listados conservan la búsqueda y la paginación. El listado de asientos mantiene el período en los enlaces cuando el cliente lo envía.
+- Las escrituras reutilizan las transacciones de las pantallas web y exigen `contabilidad:escribir` y el permiso de alta o actualización. El alta devuelve el registro creado y la cabecera `Location`. Los asientos conservan la clave de operación, el balance Debe/Haber, los centros de costos y el vínculo de reversión. El cierre del período impide registrar nuevas partidas en sus fechas.
+- Pasaron las 58 pruebas generales de Rust y la integración HTTP en PostgreSQL descartable. La integración recorrió las 18 rutas incorporadas y las 18 de reportes. Verificó la auditoría, los permisos de alta y actualización, el rechazo de recursos de otra empresa, el reintento de un asiento, la reversión con el mismo centro de costos y el bloqueo después del cierre.
+- Tres pruebas Laravel de referencia pasaron con SQLite en memoria y 97 aserciones. El cotejo integral de respuestas entre ambas aplicaciones y la ejecución en MySQL de estas rutas quedan pendientes.
 
 ## Menú y administración nativa
 

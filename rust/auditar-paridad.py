@@ -186,7 +186,10 @@ def matriz(rutas, nativas):
         "Nueva factura de venta coloca las líneas nuevas al inicio tanto en Laravel como en Rust.",
         "El Panel general muestra la evolución mensual en Área por defecto, incluye los doce meses cuando no hay movimientos y conserva el tipo de gráfico guardado.",
         "Rust expone la administración de menú, roles, permisos, usuarios y ubicaciones, así como la consulta de la bitácora. Quedan pendientes la invitación por correo, la carga de fotos, el registro general de auditoría y el cotejo visual.",
-        "Contabilidad abre el Plan de cuentas, Períodos contables, Centros de costos, Estado de situación financiera, Balance de comprobación y Estado de resultados en Rust. Las pruebas en PostgreSQL descartable recorren las escrituras, el saldo de corte, los indicadores y las exportaciones CSV.",
+        "Contabilidad abre los catálogos y los nueve reportes web en Rust. La integración con PostgreSQL descartable recorre el registro idempotente y la reversión de asientos manuales, las reglas de contabilización automática, el flujo de caja, los cambios en el patrimonio y los resultados y movimientos por centro de costos.",
+        "La API v1 expone las consultas y las descargas CSV de los nueve reportes contables. Rust comprueba el token de Sanctum, la empresa del titular, el alcance contabilidad:leer y los permisos del reporte.",
+        "Las rutas restantes de la API contable consultan y registran cuentas, centros de costos, períodos y asientos. También permiten editar catálogos, cerrar períodos, revertir asientos y configurar las reglas de contabilización. Los cambios exigen el alcance contabilidad:escribir y el permiso de la operación.",
+        "Los comandos de terminal de credenciales, borradores recurrentes e importación local del vademécum FDA se registran en MIGRATION_STATUS.md. El inventario HTTP conserva sus totales.",
         "",
     ]
     for fila in [encabezados, ("---",) * len(encabezados), *filas]:
@@ -217,7 +220,7 @@ def main():
              'require "vendor/autoload.php"; $app = require "bootstrap/app.php"; '
              r'$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap(); '
              'echo json_encode(["destinos" => config("menu.destinos") + config("clientes.secciones"), '
-             '"permisos" => config("accesos")], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);'],
+             '"permisos" => config("accesos"), "reglas_contables" => config("contabilidad.reglas")], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);'],
             cwd=RAIZ, check=True, capture_output=True,
         )
         datos = json.loads(proceso.stdout)

@@ -1,15 +1,17 @@
 use std::{collections::HashMap, fmt::Write};
 
 use axum::{
-    Extension, Router,
+    Extension, Json, Router,
     extract::{Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
 };
 use mysql::{Params, Value as Sql};
+use serde_json::json;
 
 use super::{
+    api,
     asientos::RUTA_ASIENTOS,
     balance::{celda_csv, decimal, fecha_corte},
     opciones_cuentas,
@@ -62,6 +64,14 @@ pub(super) fn rutas() -> Router<Estado> {
             "/contabilidad/reportes/libro-diario/exportar",
             get(exportar),
         )
+        .route(
+            "/api/v1/contabilidad/reportes/libro-diario",
+            get(indice_api),
+        )
+        .route(
+            "/api/v1/contabilidad/reportes/libro-diario/exportar",
+            get(exportar_api),
+        )
         .layer(Extension(Libro::Diario));
     let mayor = Router::new()
         .route(RUTA_MAYOR, get(indice))
@@ -70,6 +80,14 @@ pub(super) fn rutas() -> Router<Estado> {
             get(exportar),
         )
         .route(RUTA_OPCIONES, get(opciones))
+        .route(
+            "/api/v1/contabilidad/reportes/mayorizacion",
+            get(indice_api),
+        )
+        .route(
+            "/api/v1/contabilidad/reportes/mayorizacion/exportar",
+            get(exportar_api),
+        )
         .layer(Extension(Libro::Mayor));
     diario.merge(mayor)
 }
@@ -107,6 +125,123 @@ async fn exportar(
     atender(estado, headers, libro, q, true).await
 }
 
+async fn indice_api(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Extension(libro): Extension<Libro>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    atender_api(estado, headers, libro, q, false).await
+}
+
+async fn exportar_api(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Extension(libro): Extension<Libro>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    atender_api(estado, headers, libro, q, true).await
+}
+
+async fn atender_api(
+    estado: Estado,
+    headers: HeaderMap,
+    libro: Libro,
+    q: HashMap<String, String>,
+    exportar: bool,
+) -> Response {
+    api::leer(
+        estado,
+        headers,
+        libro.permiso(),
+        move |db, empresa, origen| {
+            let f = api::Filtros::leer(db, &q)?;
+            let mayor = libro == Libro::Mayor;
+            if mayor && f.cuenta.is_none() {
+                if exportar {
+                    return Err(Error::Campo(
+                        "id_cuenta",
+                        "Selecciona una cuenta contable para exportar el mayor.",
+                    ));
+                }
+                return Ok(Json(api::respuesta_reporte(
+                    json!({"data": []}),
+                    Some(&f.desde),
+                    &f.hasta,
+                    true,
+                    [],
+                ))
+                .into_response());
+            }
+            let filtros = Filtros {
+                desde: &f.desde,
+                hasta: &f.hasta,
+                cuenta: f.cuenta.filter(|_| mayor),
+                pagina: f.pagina,
+                limite: f.limite,
+                json: !exportar,
+            };
+            db.lectura(|db| {
+                if let Some(cuenta) = filtros.cuenta {
+                    db.exec_first::<u64, _>(
+                        "SELECT id FROM co_cuentas WHERE id_empresa=? AND id=?",
+                        (empresa, cuenta),
+                    )?
+                    .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+                }
+                let filas = consultar(db, empresa, libro, &filtros, exportar)?;
+                if exportar {
+                    return Ok(api::descargar_csv(libro.ruta(), csv(libro, &filas)?));
+                }
+                let (apertura, debe, haber, cierre) = resumen(db, empresa, libro, &filtros)?;
+                let totales = [
+                    ("apertura", apertura),
+                    ("debe", debe),
+                    ("haber", haber),
+                    ("cierre", cierre),
+                ];
+                let mut datos = Vec::new();
+                for (fecha, numero, _, codigo, cuenta, concepto, debe, haber, acumulado, extra) in
+                    filas.into_iter().take(f.limite)
+                {
+                    let mut fila = api::leer_metadatos(extra.as_deref().ok_or(Error::Base)?)?;
+                    fila["fecha"] = json!(fecha);
+                    fila["numero"] = json!(numero);
+                    fila["codigo"] = json!(codigo);
+                    fila["cuenta"] = json!(cuenta);
+                    fila["concepto"] = json!(concepto);
+                    fila["debe"] = json!(decimal(i128::from(debe)));
+                    fila["haber"] = json!(decimal(i128::from(haber)));
+                    if mayor {
+                        fila["saldo"] = json!(saldo(acumulado.as_deref())?);
+                    }
+                    datos.push(fila);
+                }
+                let (mut parametros, cuenta) = parametros(empresa, &filtros);
+                parametros.push(f.desde.as_str().into());
+                let total = db
+                    .exec_first::<u64, _>(
+                        format!("SELECT COUNT(*) {PARTIDAS}{cuenta} AND a.fecha>=CAST(? AS DATE)"),
+                        Params::Positional(parametros),
+                    )?
+                    .ok_or(Error::Base)?;
+                let datos = f.pagina_json(origen, libro.ruta(), total, datos);
+                let inicio = if mayor { 0 } else { 1 };
+                let fin = if mayor { 4 } else { 3 };
+                Ok(Json(api::respuesta_reporte(
+                    datos,
+                    Some(&f.desde),
+                    &f.hasta,
+                    false,
+                    totales[inicio..fin].iter().copied(),
+                ))
+                .into_response())
+            })
+        },
+    )
+    .await
+}
+
 type Fila = (
     String,
     u64,
@@ -117,6 +252,7 @@ type Fila = (
     u64,
     u64,
     Option<String>,
+    Option<String>,
 );
 type Totales = (i128, i128, i128, i128);
 
@@ -126,6 +262,7 @@ struct Filtros<'a> {
     cuenta: Option<u64>,
     pagina: usize,
     limite: usize,
+    json: bool,
 }
 
 async fn atender(
@@ -147,7 +284,7 @@ async fn atender(
             Some(db.exec_first::<String,_>("SELECT CONCAT(codigo,' · ',nombre) FROM co_cuentas WHERE id_empresa=? AND id=?",
                 (sesion.empresa,cuenta))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?)
         } else { None };
-        let filtros = Filtros {desde,hasta:&hasta,cuenta,pagina,limite};
+        let filtros = Filtros {desde,hasta:&hasta,cuenta,pagina,limite, json: false};
         // Las cifras de resumen y el detalle paginado deben corresponder al mismo corte de la consulta.
         let (filas,totales) = db.lectura(|db| {
             let filas = consultar(db,sesion.empresa,libro,&filtros,exportar)?;
@@ -170,6 +307,7 @@ async fn atender(
 const PARTIDAS: &str = "FROM co_lineas l
     JOIN co_asientos a ON a.id_empresa=l.id_empresa AND a.id=l.id_asiento
     JOIN co_cuentas c ON c.id_empresa=l.id_empresa AND c.id=l.id_cuenta
+    LEFT JOIN co_centros_costos cc ON cc.id_empresa=l.id_empresa AND cc.id=l.id_centro_costo
     WHERE l.id_empresa=? AND a.fecha<=CAST(? AS DATE)";
 const SALDO: &str = "CAST(l.debe AS DECIMAL(30,0))-CAST(l.haber AS DECIMAL(30,0))";
 
@@ -193,11 +331,17 @@ fn consultar(
     let (mut valores, cuenta) = parametros(empresa, filtros);
     let texto = db.sql("CHAR", "TEXT");
     let campos = "a.fecha,a.numero,a.id AS id_asiento,c.codigo,c.nombre,a.concepto,l.debe,l.haber";
+    let extra = if filtros.json {
+        api::metadatos_partida(db)
+    } else {
+        "NULL".into()
+    };
     let mut sql=match libro {
-        Libro::Diario=>format!("SELECT CAST(a.fecha AS {texto}),a.numero,a.id,c.codigo,c.nombre,a.concepto,l.debe,l.haber,NULL
+        Libro::Diario=>format!("SELECT CAST(a.fecha AS {texto}),a.numero,a.id,c.codigo,c.nombre,a.concepto,l.debe,l.haber,NULL,{extra}
             {PARTIDAS} AND a.fecha>=CAST(? AS DATE) ORDER BY a.fecha,a.numero,l.id"),
-        Libro::Mayor=>format!("SELECT CAST(fecha AS {texto}),numero,id_asiento,codigo,nombre,concepto,debe,haber,CAST(saldo AS {texto})
+        Libro::Mayor=>format!("SELECT CAST(fecha AS {texto}),numero,id_asiento,codigo,nombre,concepto,debe,haber,CAST(saldo AS {texto}),extra
             FROM (SELECT {campos},c.id AS cuenta,l.id,
+                {extra} AS extra,
                 SUM({SALDO}) OVER(PARTITION BY c.id ORDER BY a.fecha,a.numero,l.id ROWS UNBOUNDED PRECEDING) AS saldo
                 {PARTIDAS}{cuenta}) mayor WHERE fecha>=CAST(? AS DATE) ORDER BY codigo,cuenta,fecha,numero,id"),
     };
@@ -252,7 +396,7 @@ fn csv(libro: Libro, filas: &[Fila]) -> Result<String, Error> {
         write!(csv, ";{}", celda_csv("Saldo deudor / acreedor")).unwrap();
     }
     csv.push('\n');
-    for (fecha, numero, _, codigo, nombre, concepto, debe, haber, acumulado) in filas {
+    for (fecha, numero, _, codigo, nombre, concepto, debe, haber, acumulado, _) in filas {
         write!(
             csv,
             "{fecha};{numero};{};{};{};{};{}",
@@ -286,6 +430,7 @@ fn vista(
         cuenta,
         pagina,
         limite,
+        ..
     } = f;
     let consultar_cuenta = cuenta.map_or_else(String::new, |id| format!("&amp;id_cuenta={id}"));
     let mut html = format!(
@@ -336,7 +481,7 @@ fn vista(
         html.push_str(r#"<th class="text-end">Saldo deudor / acreedor</th>"#);
     }
     html.push_str("</tr></thead><tbody>");
-    for (fecha, numero, id, codigo, nombre, concepto, debe, haber, acumulado) in
+    for (fecha, numero, id, codigo, nombre, concepto, debe, haber, acumulado, _) in
         filas.iter().take(*limite)
     {
         let numero = if ver_asientos {

@@ -25,7 +25,7 @@ pub struct Ficha {
     pub integracion: Integracion,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Integracion {
     pub activa: bool,
     pub fecha: Option<String>,
@@ -52,7 +52,7 @@ fn cuenta_id(valor: Option<&Value>) -> Option<u64> {
     valor.and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
 }
 
-fn integracion(db: &mut impl Consulta, empresa: u64) -> mysql::Result<Integracion> {
+pub fn integracion(db: &mut impl Consulta, empresa: u64) -> mysql::Result<Integracion> {
     let fecha = db.sql("CAST(fecha_inicio AS CHAR)", "CAST(fecha_inicio AS TEXT)");
     let fila: Option<(bool, Option<String>, String, String)> = db.exec_first(
         format!(
@@ -64,7 +64,11 @@ fn integracion(db: &mut impl Consulta, empresa: u64) -> mysql::Result<Integracio
         return Ok(Integracion::default());
     };
     let leer = |json: String| -> mysql::Result<Map<String, Value>> {
-        serde_json::from_str(&json).map_err(|_| error("Mapeo contable inválido"))
+        match serde_json::from_str::<Value>(&json) {
+            Ok(Value::Object(datos)) => Ok(datos),
+            Ok(Value::Array(datos)) if datos.is_empty() => Ok(Map::new()),
+            _ => Err(error("Mapeo contable inválido")),
+        }
     };
     Ok(Integracion {
         activa,
@@ -562,7 +566,7 @@ fn elegir(
     .ok_or(Error::Datos("Selecciona un registro activo de tu empresa."))
 }
 
-fn guardar_integracion(
+pub fn guardar_integracion(
     db: &mut impl Consulta,
     empresa: u64,
     usuario: u64,

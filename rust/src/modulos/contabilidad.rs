@@ -17,9 +17,13 @@ use super::{
     configuracion::administracion::{self, Acceso, Error, Sesion, bandera, entero, opcional},
     empresas::insertar_id,
 };
+mod api;
 pub(crate) mod asientos;
 pub(crate) mod balance;
+mod catalogos_api;
+pub(crate) mod integracion;
 pub(crate) mod libros;
+pub(crate) mod otros_reportes;
 pub(crate) mod reportes_periodo;
 use crate::{
     nativo::Estado,
@@ -75,9 +79,12 @@ pub fn rutas() -> Router<Estado> {
     cuentas
         .merge(periodos)
         .merge(centros)
+        .merge(catalogos_api::rutas())
         .merge(asientos::rutas())
         .merge(balance::rutas())
+        .merge(integracion::rutas())
         .merge(libros::rutas())
+        .merge(otros_reportes::rutas())
         .merge(reportes_periodo::rutas())
 }
 
@@ -452,7 +459,7 @@ async fn recibir(
             id,
             &datos,
         ) {
-            Ok(codigo) => {
+            Ok((_, codigo)) => {
                 let mensaje = match (id, codigo) {
                     (Some(_), _) => "Cambio registrado.".into(),
                     (None, Some(codigo)) => format!("Cuenta auxiliar {codigo} guardada."),
@@ -702,17 +709,28 @@ fn persistir(
     actor: u64,
     id: Option<u64>,
     datos: &Value,
-) -> Result<Option<String>, Error> {
+) -> Result<(u64, Option<String>), Error> {
     transaccion_empresa(db, empresa, |db| {
-        let anterior = id.map(|id| fila(db, empresa, seccion, id)).transpose()?;
-        match seccion {
-            Seccion::Cuentas => guardar_cuenta(db, empresa, actor, anterior.as_ref(), datos),
-            Seccion::Periodos => {
-                guardar_periodo(db, empresa, actor, anterior.as_ref(), datos).map(|()| None)
-            }
-            Seccion::Centros => guardar_centro(db, empresa, actor, id, datos).map(|()| None),
-        }
+        persistir_en(db, seccion, empresa, actor, id, datos)
     })
+}
+
+fn persistir_en(
+    db: &mut Conexion,
+    seccion: Seccion,
+    empresa: u64,
+    actor: u64,
+    id: Option<u64>,
+    datos: &Value,
+) -> Result<(u64, Option<String>), Error> {
+    let anterior = id.map(|id| fila(db, empresa, seccion, id)).transpose()?;
+    match seccion {
+        Seccion::Cuentas => guardar_cuenta(db, empresa, actor, anterior.as_ref(), datos),
+        Seccion::Periodos => {
+            guardar_periodo(db, empresa, actor, anterior.as_ref(), datos).map(|id| (id, None))
+        }
+        Seccion::Centros => guardar_centro(db, empresa, actor, id, datos).map(|id| (id, None)),
+    }
 }
 
 fn transaccion_empresa<T>(
@@ -751,12 +769,15 @@ fn guardar_cuenta(
     actor: u64,
     anterior: Option<&Value>,
     datos: &Value,
-) -> Result<Option<String>, Error> {
+) -> Result<(u64, Option<String>), Error> {
     let nombre = obligatorio(&datos["nombre"], "nombre", 160)?
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
     let activo = activo(datos, anterior.is_some())?;
+    if anterior.is_some_and(|fila| !Seccion::Cuentas.modificable(fila)) {
+        return Err(Error::Estado(StatusCode::FORBIDDEN));
+    }
     let id = anterior.and_then(|fila| entero(&fila["id"]));
     let nombres: Vec<String> = db.exec(
         "SELECT nombre FROM co_cuentas WHERE id_empresa = ? AND id <> ?",
@@ -773,9 +794,6 @@ fn guardar_cuenta(
         ));
     }
     if let Some(anterior) = anterior {
-        if !Seccion::Cuentas.modificable(anterior) {
-            return Err(Error::Estado(StatusCode::FORBIDDEN));
-        }
         let id = id.ok_or(Error::Base)?;
         let codigo = codigo(datos)?;
         codigo_libre(db, Seccion::Cuentas, empresa, Some(id), &codigo)?;
@@ -789,7 +807,7 @@ fn guardar_cuenta(
         }
         db.exec_drop("UPDATE co_cuentas SET codigo = ?, nombre = ?, activo = ?, id_usuario_modificacion = ?, updated_at = CURRENT_TIMESTAMP
             WHERE id_empresa = ? AND id = ?", (&codigo, nombre, activo, actor, empresa, id))?;
-        return Ok(None);
+        return Ok((id, None));
     }
     let padre_id = id_padre(&datos["id_padre"])?;
     let padre = fila(db, empresa, Seccion::Cuentas, padre_id)?;
@@ -832,10 +850,10 @@ fn guardar_cuenta(
         codigo(datos)?
     };
     codigo_libre(db, Seccion::Cuentas, empresa, None, &codigo)?;
-    db.exec_drop("INSERT INTO co_cuentas (id_empresa, id_padre, codigo, nombre, clase, auxiliar, efectivo, activo,
+    let id = insertar_id(db, "INSERT INTO co_cuentas (id_empresa, id_padre, codigo, nombre, clase, auxiliar, efectivo, activo,
         id_usuario_creacion, created_at, updated_at) VALUES (?, ?, ?, ?, ?, TRUE, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
         (empresa, padre_id, &codigo, nombre, clase, efectivo, activo, actor))?;
-    Ok(automatico.then_some(codigo))
+    Ok((id, automatico.then_some(codigo)))
 }
 
 fn guardar_periodo(
@@ -844,7 +862,7 @@ fn guardar_periodo(
     actor: u64,
     anterior: Option<&Value>,
     datos: &Value,
-) -> Result<(), Error> {
+) -> Result<u64, Error> {
     if let Some(anterior) = anterior {
         let motivo = descripcion(&datos["motivo"], "motivo", 250)?
             .ok_or(Error::Campo("motivo", "Ingresa el motivo del cierre."))?;
@@ -864,7 +882,7 @@ fn guardar_periodo(
         let id = entero(&anterior["id"]).ok_or(Error::Base)?;
         db.exec_drop("UPDATE co_periodos SET cerrado_at = CURRENT_TIMESTAMP, motivo_cierre = ?, id_usuario_modificacion = ?, updated_at = CURRENT_TIMESTAMP
             WHERE id_empresa = ? AND id = ?", (motivo, actor, empresa, id))?;
-        return Ok(());
+        return Ok(id);
     }
     let fecha = |campo| {
         datos[campo]
@@ -884,9 +902,8 @@ fn guardar_periodo(
     if db.exec_first::<bool, _>("SELECT EXISTS(SELECT 1 FROM co_periodos WHERE id_empresa = ? AND desde <= CAST(? AS DATE) AND hasta >= CAST(? AS DATE))", (empresa, hasta, desde))? == Some(true) {
         return Err(Error::Conflicto("Existe un período que se superpone a esas fechas."));
     }
-    db.exec_drop("INSERT INTO co_periodos (id_empresa, nombre, desde, hasta, id_usuario_creacion, created_at, updated_at)
-        VALUES (?, ?, CAST(? AS DATE), CAST(? AS DATE), ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", (empresa, nombre, desde, hasta, actor))?;
-    Ok(())
+    Ok(insertar_id(db, "INSERT INTO co_periodos (id_empresa, nombre, desde, hasta, id_usuario_creacion, created_at, updated_at)
+        VALUES (?, ?, CAST(? AS DATE), CAST(? AS DATE), ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", (empresa, nombre, desde, hasta, actor))?)
 }
 
 fn guardar_centro(
@@ -895,7 +912,7 @@ fn guardar_centro(
     actor: u64,
     id: Option<u64>,
     datos: &Value,
-) -> Result<(), Error> {
+) -> Result<u64, Error> {
     let codigo = codigo(datos)?;
     if !codigo
         .as_bytes()
@@ -918,13 +935,14 @@ fn guardar_centro(
     let activo = activo(datos, id.is_some())?;
     codigo_libre(db, Seccion::Centros, empresa, id, &codigo)?;
     if let Some(id) = id {
-        db.exec_drop("UPDATE co_centros_costos SET codigo = ?, nombre = ?, descripcion = ?, activo = ?, id_usuario_modificacion = ?, updated_at = CURRENT_TIMESTAMP
-            WHERE id_empresa = ? AND id = ?", (codigo, nombre, descripcion, activo, actor, empresa, id))?;
+        db.exec_drop("UPDATE co_centros_costos SET codigo = ?, nombre = ?,
+            descripcion = CASE WHEN ? THEN ? ELSE descripcion END, activo = ?, id_usuario_modificacion = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id_empresa = ? AND id = ?", (codigo, nombre, datos.get("descripcion").is_some(), descripcion, activo, actor, empresa, id))?;
+        Ok(id)
     } else {
-        insertar_id(db, "INSERT INTO co_centros_costos (id_empresa, codigo, nombre, descripcion, activo, id_usuario_creacion, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", (empresa, codigo, nombre, descripcion, activo, actor))?;
+        Ok(insertar_id(db, "INSERT INTO co_centros_costos (id_empresa, codigo, nombre, descripcion, activo, id_usuario_creacion, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", (empresa, codigo, nombre, descripcion, activo, actor))?)
     }
-    Ok(())
 }
 
 fn listado(
@@ -1312,6 +1330,9 @@ fn mostrar_formulario(
 }
 
 #[cfg(test)]
+mod pruebas_api;
+
+#[cfg(test)]
 pub(crate) mod pruebas {
     use super::*;
 
@@ -1600,7 +1621,8 @@ pub(crate) mod pruebas {
             (otra_empresa,),
         )
         .unwrap();
-        super::balance::pruebas::balance_web(db, pedir, empresa, sesion, periodo);
+        super::balance::pruebas::balance_web(db, pedir, empresa, sesion, periodo, actor);
         super::asientos::pruebas::asientos_web(db, pedir, empresa, actor, sesion, otra_sesion);
+        super::pruebas_api::operaciones(db, pedir, empresa, otra_empresa);
     }
 }

@@ -1,20 +1,24 @@
 use std::{collections::HashMap, fmt::Write};
 
 use axum::{
-    Extension, Router,
+    Extension, Json, Router,
     extract::{Query, State},
     http::{HeaderMap, header},
     response::{IntoResponse, Response},
     routing::get,
 };
 
-use super::balance::{celda_csv, decimal, fecha_corte};
+use super::{
+    api,
+    balance::{celda_csv, decimal, fecha_corte},
+};
 use crate::{
     modulos::configuracion::administracion::{self, Acceso, Error},
     nativo::Estado,
     persistencia::{Conexion, Consulta},
     vista_acceso::escapar as e,
 };
+use serde_json::{Value, json};
 
 pub const RUTA_COMPROBACION: &str = "/contabilidad/reportes/balance-comprobacion";
 pub const RUTA_RESULTADOS: &str = "/contabilidad/reportes/estado-resultados";
@@ -74,12 +78,28 @@ pub(super) fn rutas() -> Router<Estado> {
             "/contabilidad/reportes/balance-comprobacion/exportar",
             get(exportar),
         )
+        .route(
+            "/api/v1/contabilidad/reportes/balance-comprobacion",
+            get(indice_api),
+        )
+        .route(
+            "/api/v1/contabilidad/reportes/balance-comprobacion/exportar",
+            get(exportar_api),
+        )
         .layer(Extension(Reporte::Comprobacion));
     let resultados = Router::new()
         .route(RUTA_RESULTADOS, get(indice))
         .route(
             "/contabilidad/reportes/estado-resultados/exportar",
             get(exportar),
+        )
+        .route(
+            "/api/v1/contabilidad/reportes/estado-resultados",
+            get(indice_api),
+        )
+        .route(
+            "/api/v1/contabilidad/reportes/estado-resultados/exportar",
+            get(exportar_api),
         )
         .layer(Extension(Reporte::Resultados));
     comprobacion.merge(resultados)
@@ -92,6 +112,68 @@ async fn indice(
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
     atender(estado, headers, reporte, q, false).await
+}
+
+async fn indice_api(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Extension(reporte): Extension<Reporte>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    atender_api(estado, headers, reporte, q, false).await
+}
+
+async fn exportar_api(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Extension(reporte): Extension<Reporte>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    atender_api(estado, headers, reporte, q, true).await
+}
+
+async fn atender_api(
+    estado: Estado,
+    headers: HeaderMap,
+    reporte: Reporte,
+    q: HashMap<String, String>,
+    exportar: bool,
+) -> Response {
+    api::leer(
+        estado,
+        headers,
+        reporte.permiso(),
+        move |db, empresa, origen| {
+            let f = api::Filtros::leer(db, &q)?;
+            let filas = consultar(db, empresa, reporte, &f.desde, &f.hasta)?;
+            if exportar {
+                return Ok(api::descargar_csv(reporte.ruta(), csv(reporte, &filas)));
+            }
+            let importes = totales(reporte, &filas)?;
+            let comprobacion = matches!(reporte, Reporte::Comprobacion);
+            let campos = if comprobacion {
+                &["apertura", "debe", "haber", "cierre"][..]
+            } else {
+                &["ingresos", "gastos", "resultado"]
+            };
+            let data = filas
+                .iter()
+                .skip((f.pagina - 1) * f.limite)
+                .take(f.limite)
+                .map(|fila| fila.json(if comprobacion { "cierre" } else { "importe" }))
+                .collect();
+            let data = f.pagina_json(origen, reporte.ruta(), filas.len() as u64, data);
+            Ok(Json(api::respuesta_reporte(
+                data,
+                Some(&f.desde),
+                &f.hasta,
+                false,
+                campos.iter().copied().zip(importes),
+            ))
+            .into_response())
+        },
+    )
+    .await
 }
 
 async fn exportar(
@@ -163,10 +245,21 @@ pub(super) fn paginar(q: &HashMap<String, String>) -> Result<(usize, usize), Err
 }
 
 struct Fila {
+    id: u64,
     codigo: String,
     nombre: String,
     clase: String,
     saldo: [i128; 4],
+}
+
+impl Fila {
+    fn json(&self, campo: &str) -> Value {
+        let [apertura, debe, haber, importe] = self.saldo;
+        let mut fila = json!({"id": self.id, "codigo": self.codigo, "cuenta": self.nombre, "clase": self.clase,
+            "apertura": decimal(apertura), "debe": decimal(debe), "haber": decimal(haber)});
+        fila[campo] = json!(decimal(importe));
+        fila
+    }
 }
 
 fn consultar(
@@ -176,8 +269,6 @@ fn consultar(
     desde: &str,
     hasta: &str,
 ) -> Result<Vec<Fila>, Error> {
-    type FilaSql = (String, String, String, String, String, String);
-    let texto = db.sql("CHAR", "TEXT");
     let (clases, orden) = match reporte {
         Reporte::Comprobacion => ("", "c.codigo, c.id"),
         Reporte::Resultados => (
@@ -185,8 +276,34 @@ fn consultar(
             "c.clase DESC, c.codigo, c.id",
         ),
     };
+    let mut filas = consultar_cuentas(db, empresa, desde, hasta, clases, orden)?;
+    if matches!(reporte, Reporte::Resultados) {
+        filas.retain(|fila| fila.saldo[1] != 0 || fila.saldo[2] != 0);
+        for fila in &mut filas {
+            let [_, debe, haber, _] = fila.saldo;
+            fila.saldo[3] = if fila.clase == "ingreso" {
+                haber.checked_sub(debe)
+            } else {
+                debe.checked_sub(haber)
+            }
+            .ok_or(Error::Base)?;
+        }
+    }
+    Ok(filas)
+}
+
+fn consultar_cuentas(
+    db: &mut Conexion,
+    empresa: u64,
+    desde: &str,
+    hasta: &str,
+    clases: &str,
+    orden: &str,
+) -> Result<Vec<Fila>, Error> {
+    type FilaSql = (u64, String, String, String, String, String, String);
+    let texto = db.sql("CHAR", "TEXT");
     let datos: Vec<FilaSql> = db.exec(format!(
-        "SELECT c.codigo, c.nombre, c.clase,
+        "SELECT c.id,c.codigo, c.nombre, c.clase,
               CAST(SUM(CASE WHEN a.fecha < CAST(? AS DATE) THEN CAST(l.debe AS DECIMAL(30,0)) - CAST(l.haber AS DECIMAL(30,0)) ELSE 0 END) AS {texto}),
               CAST(SUM(CASE WHEN a.fecha >= CAST(? AS DATE) THEN l.debe ELSE 0 END) AS {texto}),
               CAST(SUM(CASE WHEN a.fecha >= CAST(? AS DATE) THEN l.haber ELSE 0 END) AS {texto})
@@ -197,34 +314,56 @@ fn consultar(
          GROUP BY c.id, c.codigo, c.nombre, c.clase ORDER BY {orden}"), (desde, desde, desde, empresa, hasta))?;
     let numero = |texto: &str| texto.parse::<i128>().map_err(|_| Error::Base);
     let mut filas = Vec::with_capacity(datos.len());
-    for (codigo, nombre, clase, apertura, debe, haber) in datos {
+    for (id, codigo, nombre, clase, apertura, debe, haber) in datos {
         let (apertura, debe, haber) = (numero(&apertura)?, numero(&debe)?, numero(&haber)?);
-        let saldo = match reporte {
-            Reporte::Comprobacion => {
-                let cierre = apertura
-                    .checked_add(debe)
-                    .and_then(|total| total.checked_sub(haber))
-                    .ok_or(Error::Base)?;
-                [apertura, debe, haber, cierre]
-            }
-            Reporte::Resultados if debe == 0 && haber == 0 => continue,
-            Reporte::Resultados => {
-                let importe = if clase == "ingreso" {
-                    haber.checked_sub(debe)
-                } else {
-                    debe.checked_sub(haber)
-                };
-                [importe.ok_or(Error::Base)?, 0, 0, 0]
-            }
-        };
+        let cierre = apertura
+            .checked_add(debe)
+            .and_then(|total| total.checked_sub(haber))
+            .ok_or(Error::Base)?;
         filas.push(Fila {
+            id,
             codigo,
             nombre,
             clase,
-            saldo,
+            saldo: [apertura, debe, haber, cierre],
         });
     }
     Ok(filas)
+}
+
+pub(super) fn filas_situacion(
+    db: &mut Conexion,
+    empresa: u64,
+    f: &api::Filtros,
+) -> Result<(u64, Vec<Value>), Error> {
+    let mut filas = consultar_cuentas(
+        db,
+        empresa,
+        &f.hasta,
+        &f.hasta,
+        "AND c.clase IN ('activo','pasivo','patrimonio')",
+        "c.clase,c.codigo,c.id",
+    )?;
+    filas.retain(|fila| fila.saldo[3] != 0);
+    let data = filas
+        .iter_mut()
+        .skip((f.pagina - 1) * f.limite)
+        .take(f.limite)
+        .map(|fila| {
+            if fila.clase != "activo" {
+                fila.saldo[3] = -fila.saldo[3];
+            }
+            fila.json("importe")
+        })
+        .collect();
+    Ok((filas.len() as u64, data))
+}
+
+fn importes(reporte: Reporte, fila: &Fila) -> &[i128] {
+    match reporte {
+        Reporte::Comprobacion => &fila.saldo,
+        Reporte::Resultados => &fila.saldo[3..],
+    }
 }
 
 fn totales(reporte: Reporte, filas: &[Fila]) -> Result<[i128; 4], Error> {
@@ -242,7 +381,7 @@ fn totales(reporte: Reporte, filas: &[Fila]) -> Result<[i128; 4], Error> {
             }
             Reporte::Resultados => sumar(
                 &mut totales[usize::from(fila.clase == "gasto")],
-                fila.saldo[0],
+                fila.saldo[3],
             )?,
         }
     }
@@ -267,7 +406,7 @@ fn csv(reporte: Reporte, filas: &[Fila]) -> String {
             celda_csv(&fila.clase)
         )
         .unwrap();
-        for importe in &fila.saldo[..reporte.columnas().len()] {
+        for importe in importes(reporte, fila) {
             write!(csv, ";{}", decimal(*importe)).unwrap();
         }
         csv.push('\n');
@@ -320,7 +459,7 @@ fn vista(
             e(&fila.clase)
         )
         .unwrap();
-        for monto in &fila.saldo[..reporte.columnas().len()] {
+        for monto in importes(reporte, fila) {
             write!(html, r#"<td class="text-end">{}</td>"#, decimal(*monto)).unwrap();
         }
         html.push_str("</tr>");

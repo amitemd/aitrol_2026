@@ -1,6 +1,6 @@
 mod apertura;
 mod api;
-mod archivo;
+pub(crate) mod archivo;
 mod datos;
 mod vista;
 

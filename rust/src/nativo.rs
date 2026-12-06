@@ -176,6 +176,18 @@ impl Estado {
     }
 }
 
+pub(crate) fn perfil_local(proyecto: &Path) -> std::path::PathBuf {
+    std::env::var_os("AITROL_CONFIG_NATIVA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| proyecto.join(".env"))
+}
+
+pub(crate) fn leer_perfil(archivo: &Path) -> io::Result<HashMap<String, String>> {
+    dotenvy::from_path_iter(archivo)
+        .and_then(Iterator::collect)
+        .map_err(|_| io::Error::other("No se pudo leer la configuración local de la base"))
+}
+
 pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router> {
     if direccion.ip() != IpAddr::V4(Ipv4Addr::LOCALHOST) || direccion.port() == 0 {
         return Err(io::Error::new(
@@ -187,12 +199,8 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
         std::env::var("AITROL_PUBLIC_ORIGIN").unwrap_or_else(|_| format!("http://{direccion}"));
     let (host, origen) = origen_publico(&publico)?;
     let env_proyecto = proyecto.join(".env");
-    let archivo = std::env::var_os("AITROL_CONFIG_NATIVA")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| env_proyecto.clone());
-    let valores: HashMap<String, String> = dotenvy::from_path_iter(&archivo)
-        .and_then(Iterator::collect)
-        .map_err(|_| io::Error::other("No se pudo leer la configuración local de la base"))?;
+    let archivo = perfil_local(proyecto);
+    let valores = leer_perfil(&archivo)?;
     let origen_clinica = configuracion_clinica_laravel(
         std::env::var("AITROL_CLINICA_LARAVEL_ORIGIN").ok(),
         &valores,
@@ -221,6 +229,25 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
             &clave, &configuracion_clave("APP_PREVIOUS_KEYS"),
         ).map(Arc::new).map_err(|_| io::Error::other("La configuración de cifrado clínico es inválida"))
     }).transpose()?;
+    let base = configurar_base(&valores)?;
+    if !base.es_maria() {
+        let probar = base.clone();
+        tokio::task::spawn_blocking(move || -> mysql::Result<()> {
+            let mut db = Conexion::abrir(probar)?;
+            let existe: Option<bool> = db.exec_first("SELECT to_regclass('public.users') IS NOT NULL", ())?;
+            if existe != Some(true) {
+                return Err(mysql::Error::IoError(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "PostgreSQL está conectado. Falta el esquema de Aitrol (public.users).",
+                )));
+            }
+            Ok(())
+        }).await.map_err(io::Error::other)?.map_err(io::Error::other)?;
+    }
+    rutas_con_base(proyecto, direccion, host, origen, origen_clinica, valores, base, cifrado_clinico).await
+}
+
+pub(crate) fn configurar_base(valores: &HashMap<String, String>) -> io::Result<Base> {
     let motor = valores
         .get("DB_CONNECTION")
         .map(String::as_str)
@@ -246,14 +273,14 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
         )
         .map_err(|_| io::Error::other("DB_PORT inválido"))?;
     let clave = valores.get("DB_PASSWORD").map(String::as_str).unwrap_or("");
-    let base = match motor {
-        "mysql" | "mariadb" => Base::Maria(
+    match motor {
+        "mysql" | "mariadb" => Ok(Base::Maria(
             crate::preferencias_mysql::opciones(&json!({
             "host": valores.get("DB_HOST"), "puerto": puerto, "base": valores.get("DB_DATABASE"),
             "usuario": valores.get("DB_USERNAME"), "clave": clave,
             }))?
             .into(),
-        ),
+        )),
         #[cfg(any(windows, target_os = "linux"))]
         "pgsql" => {
             let obligatorio = |key| {
@@ -286,7 +313,7 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
             ) {
                 return Err(io::Error::other("DB_SSLMODE inválido para PostgreSQL"));
             }
-            let base = Base::Postgres(crate::postgresql::Configuracion {
+            Ok(Base::Postgres(crate::postgresql::Configuracion {
                 biblioteca,
                 host,
                 puerto,
@@ -294,31 +321,26 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
                 usuario: obligatorio("DB_USERNAME")?,
                 clave: clave.into(),
                 ssl: ssl.into(),
-            });
-            let probar = base.clone();
-            tokio::task::spawn_blocking(move || -> mysql::Result<()> {
-                let mut db = Conexion::abrir(probar)?;
-                let existe: Option<bool> =
-                    db.exec_first("SELECT to_regclass('public.users') IS NOT NULL", ())?;
-                if existe != Some(true) {
-                    return Err(mysql::Error::IoError(io::Error::new(
-                        io::ErrorKind::NotFound,
-                        "PostgreSQL está conectado. Falta el esquema de Aitrol (public.users).",
-                    )));
-                }
-                Ok(())
-            })
-            .await
-            .map_err(io::Error::other)?
-            .map_err(io::Error::other)?;
-            base
+            }))
         }
         _ => {
-            return Err(io::Error::other(
+            Err(io::Error::other(
                 "Motor de base sin soporte en este ejecutable",
-            ));
+            ))
         }
-    };
+    }
+}
+
+async fn rutas_con_base(
+    proyecto: &Path,
+    direccion: SocketAddr,
+    host: String,
+    origen: String,
+    origen_clinica: Option<String>,
+    valores: HashMap<String, String>,
+    base: Base,
+    cifrado_clinico: Option<Arc<crate::modulos::clinica::cifrado::CifradoClinico>>,
+) -> io::Result<Router> {
     let hash_anonimo = tokio::task::spawn_blocking(|| {
         bcrypt::hash_with_result("cuenta ausente", 12)
             .map(|hash| hash.format_for_version(bcrypt::Version::TwoY))
@@ -917,6 +939,12 @@ pub(crate) fn host_valido(estado: &Estado, headers: &HeaderMap) -> bool {
         .is_some_and(|host| host.eq_ignore_ascii_case(&estado.host))
 }
 
+impl Estado {
+    pub(crate) fn origen_publico(&self) -> &str {
+        &self.origen
+    }
+}
+
 pub(crate) fn origen_valido(estado: &Estado, headers: &HeaderMap) -> bool {
     host_valido(estado, headers)
         && headers
@@ -1199,7 +1227,12 @@ mod pruebas {
                 tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
                 let tipo = if cuerpo.starts_with('{') { "application/json" } else { "application/x-www-form-urlencoded" };
                 let acepta = if cuerpo.starts_with('{') && (ruta.starts_with("/configuraciones/usuarios") || ruta.starts_with("/contabilidad/asientos")) { "application/json" } else { "*/*" };
-                write!(tcp, "{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {cookie}\r\nAccept: {acepta}\r\nContent-Type: {tipo}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}", cuerpo.len()).unwrap();
+                let credencial = if ruta.starts_with("/api/v1/contabilidad/") {
+                    format!("Authorization: Bearer {cookie}")
+                } else {
+                    format!("Cookie: {cookie}")
+                };
+                write!(tcp, "{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\n{credencial}\r\nAccept: {acepta}\r\nContent-Type: {tipo}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}", cuerpo.len()).unwrap();
                 let mut respuesta = String::new();
                 tcp.read_to_string(&mut respuesta).unwrap();
                 assert!(respuesta.starts_with(&format!("HTTP/1.1 {estado} ")), "{metodo} {ruta}, esperado {estado}: {respuesta:.380}");

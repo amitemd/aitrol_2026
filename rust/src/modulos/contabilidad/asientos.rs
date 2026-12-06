@@ -8,7 +8,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
-    routing::get,
+    routing::{get, post},
 };
 use mysql::{Params, Value as Sql};
 use serde_json::{Value, json};
@@ -31,6 +31,7 @@ use crate::{
     persistencia::{Conexion, Consulta},
 };
 
+mod api_http;
 mod vista;
 
 pub const RUTA_ASIENTOS: &str = "/contabilidad/asientos";
@@ -61,6 +62,18 @@ pub(super) fn rutas() -> Router<Estado> {
         .route(
             "/contabilidad/asientos/{registro}/revertir",
             get(formulario_reversion).post(revertir),
+        )
+        .route(
+            "/api/v1/contabilidad/asientos",
+            get(api_http::indice).post(api_http::guardar),
+        )
+        .route(
+            "/api/v1/contabilidad/asientos/{registro}",
+            get(api_http::detalle),
+        )
+        .route(
+            "/api/v1/contabilidad/asientos/{registro}/revertir",
+            post(api_http::revertir),
         )
         .layer(DefaultBodyLimit::max(192 * 1024))
 }
@@ -174,13 +187,15 @@ impl Asiento {
     }
 }
 
+const ASIENTOS: &str = "FROM co_asientos a
+    JOIN co_periodos p ON p.id_empresa=a.id_empresa AND p.id=a.id_periodo
+    LEFT JOIN co_asientos r ON r.id_empresa=a.id_empresa AND r.id_reversa_de=a.id
+    WHERE a.id_empresa = ?";
+
 fn consulta_asientos(db: &Conexion) -> String {
     let texto = db.sql("CHAR", "TEXT");
     format!("SELECT a.id,a.numero,CAST(a.fecha AS {texto}),a.concepto,a.referencia,a.total,p.nombre,a.origen,
-        a.id_reversa_de,r.id,a.flujo,a.id_origen FROM co_asientos a
-        JOIN co_periodos p ON p.id_empresa=a.id_empresa AND p.id=a.id_periodo
-        LEFT JOIN co_asientos r ON r.id_empresa=a.id_empresa AND r.id_reversa_de=a.id
-        WHERE a.id_empresa = ?")
+        a.id_reversa_de,r.id,a.flujo,a.id_origen {ASIENTOS}")
 }
 
 fn asiento(db: &mut Conexion, empresa: u64, id: u64) -> Result<Asiento, Error> {
@@ -375,12 +390,14 @@ async fn guardar(State(estado): State<Estado>, headers: HeaderMap, request: Requ
                     "Registro guardado."
                 },
             )),
-            Err(Error::Campo(_, mensaje)) if !sesion.json => mostrar_nuevo(
-                db,
-                &sesion,
-                &datos,
-                Some((StatusCode::UNPROCESSABLE_ENTITY, mensaje)),
-            ),
+            Err(Error::Campo(_, mensaje) | Error::CampoAnidado(_, mensaje)) if !sesion.json => {
+                mostrar_nuevo(
+                    db,
+                    &sesion,
+                    &datos,
+                    Some((StatusCode::UNPROCESSABLE_ENTITY, mensaje)),
+                )
+            }
             Err(Error::Conflicto(mensaje)) if !sesion.json => {
                 mostrar_nuevo(db, &sesion, &datos, Some((StatusCode::CONFLICT, mensaje)))
             }
@@ -502,7 +519,9 @@ fn entrada_partidas(datos: &Value) -> Result<Vec<Partida>, Error> {
         .ok_or(Error::Campo("lineas", "Ingresa entre 2 y 100 partidas."))?;
     filas
         .iter()
-        .map(|fila| {
+        .enumerate()
+        .map(|(indice, fila)| {
+            let campo = |campo| format!("lineas.{indice}.{campo}");
             if !fila.as_object().is_some_and(|fila| {
                 fila.keys().all(|campo| {
                     [
@@ -516,39 +535,51 @@ fn entrada_partidas(datos: &Value) -> Result<Vec<Partida>, Error> {
                     .contains(&campo.as_str())
                 })
             }) {
-                return Err(Error::Campo("lineas", "Revisa los campos de las partidas."));
+                return Err(Error::CampoAnidado(
+                    format!("lineas.{indice}"),
+                    "Revisa los campos de las partidas.",
+                ));
             }
             let cuenta = entero(&fila["id_cuenta"])
                 .and_then(validar_id)
-                .ok_or(Error::Campo(
-                    "lineas",
-                    "Selecciona una cuenta auxiliar para cada partida.",
-                ))?;
+                .ok_or_else(|| {
+                    Error::CampoAnidado(
+                        campo("id_cuenta"),
+                        "Selecciona una cuenta auxiliar para cada partida.",
+                    )
+                })?;
             let centro = match &fila["id_centro_costo"] {
                 Value::Null => None,
                 Value::String(valor) if valor.trim().is_empty() => None,
-                valor => Some(entero(valor).and_then(validar_id).ok_or(Error::Campo(
-                    "lineas",
-                    "Selecciona un centro de costos válido.",
-                ))?),
+                valor => Some(entero(valor).and_then(validar_id).ok_or_else(|| {
+                    Error::CampoAnidado(
+                        campo("id_centro_costo"),
+                        "Selecciona un centro de costos válido.",
+                    )
+                })?),
             };
-            let importe = |campo| {
-                let valor = &fila[campo];
+            let importe = |nombre| {
+                let valor = &fila[nombre];
                 if valor.is_null() || valor.as_str().is_some_and(|texto| texto.trim().is_empty()) {
                     return Ok(0);
                 }
                 numero(Some(valor), 2)
                     .filter(|valor| *valor <= 100_000_000_000)
-                    .ok_or(Error::Campo(
-                        "lineas",
-                        "Usa importes entre 0 y 1000000000 USD con hasta dos decimales.",
-                    ))
+                    .ok_or_else(|| {
+                        Error::CampoAnidado(
+                            campo(nombre),
+                            "Usa importes entre 0 y 1000000000 USD con hasta dos decimales.",
+                        )
+                    })
             };
             let debe = importe("debe")?;
             let haber = importe("haber")?;
-            let detalle = descripcion(&fila["detalle"], "lineas", 250)?.map(str::to_owned);
-            let patrimonio =
-                opcion(&fila["movimiento_patrimonio"], "lineas", PATRIMONIO)?.map(str::to_owned);
+            let detalle = descripcion(&fila["detalle"], "lineas", 250)
+                .map_err(|error| error.con_ruta(campo("detalle")))?
+                .map(str::to_owned);
+            let patrimonio = opcion(&fila["movimiento_patrimonio"], "lineas", PATRIMONIO)
+                .map_err(|error| error.con_ruta(campo("movimiento_patrimonio")))?
+                .map(str::to_owned);
             Ok(Partida {
                 cuenta,
                 debe,
@@ -707,23 +738,30 @@ fn validar_partidas(
     let centros: HashSet<u64> = partidas.iter().filter_map(|linea| linea.centro).collect();
     if !centros.is_empty() {
         let (marcas, parametros) = parametros_ids(empresa, &centros);
-        let validos: Vec<u64> = db.exec(format!("SELECT id FROM co_centros_costos WHERE id_empresa=? AND activo AND id IN ({marcas})"),parametros)?;
-        if centros.len() != validos.len() {
-            return Err(Error::Campo(
-                "lineas",
+        let validos: HashSet<u64> = db.exec::<u64, _>(format!("SELECT id FROM co_centros_costos WHERE id_empresa=? AND activo AND id IN ({marcas})"),parametros)?
+            .into_iter().collect();
+        if let Some(indice) = partidas.iter().position(|partida| {
+            partida
+                .centro
+                .is_some_and(|centro| !validos.contains(&centro))
+        }) {
+            return Err(Error::CampoAnidado(
+                format!("lineas.{indice}.id_centro_costo"),
                 "Selecciona un centro de costos activo de tu empresa.",
             ));
         }
     }
     let (mut debe, mut haber, mut efectivo, mut lineas_efectivo) = (0, 0, 0i128, 0);
-    for linea in partidas.iter_mut() {
-        let (clase, es_efectivo) = cuentas.get(&linea.cuenta).ok_or(Error::Campo(
-            "lineas",
-            "Selecciona una cuenta auxiliar activa de tu empresa.",
-        ))?;
+    for (indice, linea) in partidas.iter_mut().enumerate() {
+        let (clase, es_efectivo) = cuentas.get(&linea.cuenta).ok_or_else(|| {
+            Error::CampoAnidado(
+                format!("lineas.{indice}.id_cuenta"),
+                "Selecciona una cuenta auxiliar activa de tu empresa.",
+            )
+        })?;
         if (linea.debe > 0) == (linea.haber > 0) {
-            return Err(Error::Campo(
-                "lineas",
+            return Err(Error::CampoAnidado(
+                format!("lineas.{indice}.debe"),
                 "Cada línea debe tener un importe positivo en Debe o en Haber.",
             ));
         }
@@ -741,8 +779,8 @@ fn validar_partidas(
                     .into()
             });
         } else if linea.patrimonio.is_some() {
-            return Err(Error::Campo(
-                "lineas",
+            return Err(Error::CampoAnidado(
+                format!("lineas.{indice}.movimiento_patrimonio"),
                 "La clasificación solo corresponde a cuentas de patrimonio.",
             ));
         }
@@ -1041,5 +1079,8 @@ pub(super) mod pruebas {
         pedir("POST", RUTA_ASIENTOS, sesion, &formulario, 303);
         assert_eq!(db.exec_first::<u64,_>("SELECT total FROM co_asientos WHERE id_empresa=? AND concepto='Asiento de formulario'",
             (empresa,)).unwrap(),Some(300));
+        crate::modulos::contabilidad::integracion::pruebas::configuracion_web(
+            db, pedir, empresa, actor, sesion, efectivo,
+        );
     }
 }

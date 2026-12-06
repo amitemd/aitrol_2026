@@ -4,8 +4,41 @@ use std::{
 };
 
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
-use crate::persistencia::{Conexion, Consulta};
+use crate::{
+    modulos::empresas::insertar_id,
+    persistencia::{Conexion, Consulta},
+};
+
+pub(crate) const TIPO_USUARIO: &str = r"App\Models\User";
+
+pub(crate) fn emitir_token(
+    db: &mut Conexion,
+    usuario: u64,
+    empresa: Option<u64>,
+    nombre: &str,
+    alcances: &[String],
+    dias: u16,
+) -> mysql::Result<String> {
+    let mut aleatorio = [0; 32];
+    getrandom::fill(&mut aleatorio)
+        .map_err(|_| mysql::Error::IoError(io::Error::other("No se pudo generar el token")))?;
+    let secreto: String = aleatorio.iter().map(|byte| format!("{byte:02x}")).collect();
+    let huella = format!("{:x}", Sha256::digest(secreto.as_bytes()));
+    let marca = db.sql("UTC_TIMESTAMP()", "(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')");
+    let vence = db.sql(
+        "UTC_TIMESTAMP() + INTERVAL ? DAY",
+        "(CURRENT_TIMESTAMP AT TIME ZONE 'UTC') + CAST(? AS INTEGER) * INTERVAL '1 day'",
+    );
+    let id = insertar_id(db, &format!(
+        "INSERT INTO personal_access_tokens
+        (id_empresa,tokenable_type,tokenable_id,name,token,abilities,expires_at,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,{vence},{marca},{marca})"),
+        (empresa, TIPO_USUARIO, usuario, nombre, huella, serde_json::json!(alcances).to_string(), dias),
+    )?;
+    Ok(format!("{id}|{secreto}"))
+}
 
 pub(crate) type ErrorClave = (&'static str, &'static str);
 

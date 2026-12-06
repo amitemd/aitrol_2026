@@ -1,13 +1,15 @@
 use std::{collections::HashMap, fmt::Write};
 
 use axum::{
-    Router,
+    Json, Router,
     extract::{Query, State},
     http::{HeaderMap, header},
     response::{IntoResponse, Response},
     routing::get,
 };
+use serde_json::{Value, json};
 
+use super::{api, reportes_periodo::filas_situacion};
 use crate::{
     modulos::configuracion::administracion::{self, Acceso, Error},
     nativo::Estado,
@@ -20,10 +22,101 @@ const CLAVE: &str = "contabilidad.reportes.balance-financiero";
 const TITULO: &str = "Estado de situación financiera";
 
 pub(super) fn rutas() -> Router<Estado> {
-    Router::new().route(RUTA_BALANCE, get(reporte)).route(
-        "/contabilidad/reportes/balance-financiero/exportar",
-        get(exportar),
-    )
+    Router::new()
+        .route(RUTA_BALANCE, get(reporte))
+        .route(
+            "/contabilidad/reportes/balance-financiero/exportar",
+            get(exportar),
+        )
+        .route(
+            "/api/v1/contabilidad/reportes/balance-financiero",
+            get(reporte_api),
+        )
+        .route(
+            "/api/v1/contabilidad/reportes/balance-financiero/exportar",
+            get(exportar_api),
+        )
+}
+
+async fn reporte_api(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    atender_api(estado, headers, q, false).await
+}
+
+async fn exportar_api(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    atender_api(estado, headers, q, true).await
+}
+
+async fn atender_api(
+    estado: Estado,
+    headers: HeaderMap,
+    q: HashMap<String, String>,
+    exportar: bool,
+) -> Response {
+    api::leer(estado, headers, CLAVE, move |db, empresa, origen| {
+        let f = api::Filtros::leer(db, &q)?;
+        db.lectura(|db| {
+            let cuentas = consultar(db, empresa, &f.hasta)?;
+            if exportar {
+                return Ok(api::descargar_csv(RUTA_BALANCE, csv(&cuentas)));
+            }
+            let balance = Balance::nuevo(&cuentas)?;
+            let (total, datos) = filas_situacion(db, empresa, &f)?;
+            let datos = f.pagina_json(origen, RUTA_BALANCE, total, datos);
+            let claves = [
+                "activos",
+                "pasivos",
+                "patrimonio_registrado",
+                "resultado_acumulado",
+                "patrimonio",
+                "pasivo_patrimonio",
+                "diferencia",
+            ];
+            let mut respuesta = api::respuesta_reporte(
+                datos,
+                None,
+                &f.hasta,
+                false,
+                claves.into_iter().zip(balance.montos),
+            );
+            let indicadores = [
+                "liquidez_corriente",
+                "prueba_acida",
+                "liquidez_inmediata",
+                "capital_trabajo",
+                "endeudamiento",
+                "endeudamiento_patrimonial",
+                "proporcion_patrimonio",
+            ];
+            respuesta["indicadores"] = Value::Object(
+                indicadores
+                    .into_iter()
+                    .zip(valores_indicadores(&balance))
+                    .map(|(clave, valor)| {
+                        (
+                            clave.to_owned(),
+                            valor.map_or(Value::Null, |valor| {
+                                if clave == "capital_trabajo" {
+                                    json!(decimal(valor))
+                                } else {
+                                    json!(valor as f64 / 100.0)
+                                }
+                            }),
+                        )
+                    })
+                    .collect(),
+            );
+            Ok(Json(respuesta).into_response())
+        })
+    })
+    .await
 }
 
 async fn reporte(
@@ -430,62 +523,65 @@ fn imprimir_ramas(html: &mut String, balance: &Balance<'_>, clase: &str) {
     }
 }
 
-fn indicadores(html: &mut String, balance: &Balance<'_>) {
+fn valores_indicadores(balance: &Balance<'_>) -> [Option<i128>; 7] {
     let activo = balance.grupo("activo", "1.01");
     let pasivo = balance.grupo("pasivo", "2.01");
     let inventario = balance.grupo("activo", "1.01.03");
     let efectivo = balance.grupo("activo", "1.01.01");
     let [activos, pasivos, _, _, patrimonio, _, _] = balance.montos;
+    [
+        razon(activo, pasivo, 1),
+        razon(
+            activo.zip(inventario).and_then(|(a, i)| a.checked_sub(i)),
+            pasivo,
+            1,
+        ),
+        razon(efectivo, pasivo, 1),
+        activo.zip(pasivo).and_then(|(a, p)| a.checked_sub(p)),
+        razon(Some(pasivos), Some(activos), 100),
+        razon(Some(pasivos), Some(patrimonio), 1),
+        razon(Some(patrimonio), Some(activos), 100),
+    ]
+}
+
+fn indicadores(html: &mut String, balance: &Balance<'_>) {
     let tarjetas = [
         (
             "Liquidez corriente",
             "Activo corriente ÷ pasivo corriente",
             "veces",
-            razon(activo, pasivo, 1),
         ),
         (
             "Prueba ácida",
             "(Activo corriente − inventarios) ÷ pasivo corriente",
             "veces",
-            razon(
-                activo.zip(inventario).and_then(|(a, i)| a.checked_sub(i)),
-                pasivo,
-                1,
-            ),
         ),
         (
             "Liquidez inmediata",
             "Efectivo y equivalentes ÷ pasivo corriente",
             "veces",
-            razon(efectivo, pasivo, 1),
         ),
         (
             "Capital de trabajo",
             "Activo corriente − pasivo corriente",
             "USD",
-            activo.zip(pasivo).and_then(|(a, p)| a.checked_sub(p)),
         ),
-        (
-            "Endeudamiento",
-            "Pasivo total ÷ activo total",
-            "%",
-            razon(Some(pasivos), Some(activos), 100),
-        ),
+        ("Endeudamiento", "Pasivo total ÷ activo total", "%"),
         (
             "Pasivo sobre patrimonio",
             "Pasivo total ÷ patrimonio total",
             "veces",
-            razon(Some(pasivos), Some(patrimonio), 1),
         ),
         (
             "Patrimonio sobre activos",
             "Patrimonio total ÷ activo total",
             "%",
-            razon(Some(patrimonio), Some(activos), 100),
         ),
     ];
     html.push_str(r#"<section class="balance-indicadores p-3 p-lg-4 border-top"><h2 class="h5 mb-3">Indicadores financieros al corte</h2><dl class="row g-2 mb-0">"#);
-    for (etiqueta, formula, unidad, valor) in tarjetas {
+    for ((etiqueta, formula, unidad), valor) in
+        tarjetas.into_iter().zip(valores_indicadores(balance))
+    {
         let valor = valor.map_or_else(
             || "No aplica".into(),
             |valor| {
@@ -509,6 +605,7 @@ pub(super) mod pruebas {
         empresa: u64,
         sesion: &str,
         periodo: u64,
+        usuario: u64,
     ) {
         let cuenta = |db: &mut Conexion, codigo, nombre, clase, padre: Option<u64>| {
             db.exec_first::<u64, _>(
@@ -693,5 +790,172 @@ pub(super) mod pruebas {
             200,
         );
         assert!(opciones.contains("=Efectivo ficticio"));
+
+        use crate::modulos::contabilidad::otros_reportes::{
+            RUTA_CAJA, RUTA_MOVIMIENTOS, RUTA_PATRIMONIO, RUTA_RESULTADOS,
+        };
+        let fechas = "?desde=2020-06-01&hasta=2020-07-31";
+        db.exec_drop(
+            "UPDATE co_cuentas SET efectivo=TRUE WHERE id_empresa=? AND id=?",
+            (empresa, efectivo),
+        )
+        .unwrap();
+        db.exec_drop(
+            "UPDATE co_asientos SET flujo='operacion' WHERE id_empresa=? AND id=?",
+            (empresa, posterior),
+        )
+        .unwrap();
+        let centro: u64 = db
+            .exec_first(
+                "INSERT INTO co_centros_costos (id_empresa,codigo,nombre,activo)
+             VALUES (?,'DEMO','Centro de prueba',FALSE) RETURNING id",
+                (empresa,),
+            )
+            .unwrap()
+            .unwrap();
+        let ajeno: u64 = db.exec_first(
+            "INSERT INTO co_centros_costos (id_empresa,codigo,nombre)
+             SELECT id,'DEMO','Centro de otra empresa' FROM erp_empresas WHERE id<>? ORDER BY id LIMIT 1 RETURNING id",
+            (empresa,),
+        ).unwrap().unwrap();
+        db.exec_drop(
+            "UPDATE co_lineas SET id_centro_costo=? WHERE id_empresa=? AND id_asiento=? AND id_cuenta=?",
+            (centro, empresa, posterior, ingreso),
+        ).unwrap();
+        let gasto = cuenta(db, "5.01", "Gasto de prueba", "gasto", None);
+        let egreso = asiento(db, 3, "2020-07-02", 3_000);
+        let aporte = asiento(db, 4, "2020-07-03", 4_000);
+        let traslado = asiento(db, 5, "2020-07-04", 2_000);
+        for (id, flujo) in [
+            (egreso, "operacion"),
+            (aporte, "financiacion"),
+            (traslado, "traslado"),
+        ] {
+            db.exec_drop(
+                "UPDATE co_asientos SET flujo=? WHERE id_empresa=? AND id=?",
+                (flujo, empresa, id),
+            )
+            .unwrap();
+        }
+        for (id, cuenta, debe, haber, asignado) in [
+            (egreso, efectivo, 1000_u64, 0_u64, None),
+            (egreso, efectivo, 0, 3000, None),
+            (egreso, gasto, 2000, 0, Some(centro)),
+            (aporte, efectivo, 4000, 0, None),
+            (aporte, patrimonio, 0, 4000, None),
+            (traslado, efectivo, 2000, 0, None),
+            (traslado, inventario, 0, 2000, None),
+        ] {
+            db.exec_drop("INSERT INTO co_lineas (id_empresa,id_asiento,id_cuenta,debe,haber,id_centro_costo) VALUES (?,?,?,?,?,?)",
+                (empresa, id, cuenta, debe, haber, asignado)).unwrap();
+        }
+        db.exec_drop(
+            "UPDATE co_lineas SET movimiento_patrimonio='aporte' WHERE id_empresa=? AND id_asiento=? AND id_cuenta=?",
+            (empresa, aporte, patrimonio),
+        ).unwrap();
+        let html = pedir("GET", &format!("{RUTA_CAJA}{fechas}"), sesion, "", 200);
+        assert!(html.contains("Saldo inicial") && html.contains("500.00 USD"));
+        assert!(
+            html.contains("690.00 USD")
+                && html.contains("190.00 USD")
+                && html.contains("20.00 USD")
+        );
+        let csv = pedir(
+            "GET",
+            &format!("{RUTA_CAJA}/exportar{fechas}"),
+            sesion,
+            "",
+            200,
+        );
+        assert!(
+            csv.contains("operacion;150.00;20.00;130.00")
+                && csv.contains("financiacion;40.00;0.00;40.00")
+        );
+        assert!(!csv.contains("traslado"));
+        let html = pedir(
+            "GET",
+            &format!("{RUTA_PATRIMONIO}{fechas}"),
+            sesion,
+            "",
+            200,
+        );
+        assert!(
+            html.contains("Resultado acumulado pendiente de traspaso")
+                && html.contains("670.00 USD")
+        );
+        let csv = pedir(
+            "GET",
+            &format!("{RUTA_PATRIMONIO}/exportar{fechas}"),
+            sesion,
+            "",
+            200,
+        );
+        assert!(csv.contains(
+            "3.01;\"Patrimonio registrado\";300.00;40.00;0.00;0.00;0.00;0.00;0.00;;340.00"
+        ));
+        assert!(csv.contains("200.00;;;;;;;130.00;330.00"));
+        let html = pedir(
+            "GET",
+            &format!("{RUTA_RESULTADOS}{fechas}&id_centro_costo={centro}"),
+            sesion,
+            "",
+            200,
+        );
+        assert!(
+            html.contains("130.00 USD") && html.contains(&format!("value=\"{centro}\" selected"))
+        );
+        assert!(!html.contains("Centro de otra empresa"));
+        let csv = pedir(
+            "GET",
+            &format!("{RUTA_RESULTADOS}/exportar{fechas}"),
+            sesion,
+            "",
+            200,
+        );
+        assert!(csv.contains("DEMO;\"Centro de prueba\";150.00;20.00;130.00"));
+        let html = pedir(
+            "GET",
+            &format!("{RUTA_MOVIMIENTOS}{fechas}&id_centro_costo={centro}&per_page=1"),
+            sesion,
+            "",
+            200,
+        );
+        assert!(
+            html.contains("Siguiente") && html.contains("150.00 USD") && html.contains("20.00 USD")
+        );
+        assert!(!html.contains("Gasto de prueba"));
+        let html = pedir(
+            "GET",
+            &format!("{RUTA_MOVIMIENTOS}{fechas}&id_centro_costo={centro}&per_page=1&page=2"),
+            sesion,
+            "",
+            200,
+        );
+        assert!(
+            html.contains("Anterior")
+                && html.contains("Gasto de prueba")
+                && !html.contains("Ingresos de prueba")
+        );
+        let csv = pedir(
+            "GET",
+            &format!("{RUTA_MOVIMIENTOS}/exportar{fechas}&id_centro_costo=0&per_page=1"),
+            sesion,
+            "",
+            200,
+        );
+        assert!(
+            csv.contains("2020-07-01;2;;\"Sin centro asignado\"") && csv.contains("2020-07-04;5")
+        );
+        assert!(!csv.contains("Centro de prueba"));
+        for ruta in [RUTA_RESULTADOS, RUTA_MOVIMIENTOS] {
+            pedir(
+                "GET",
+                &format!("{ruta}{fechas}&id_centro_costo={ajeno}"),
+                sesion,
+                "",
+                404,
+            );
+        }
+        super::super::api::pruebas::reportes(db, pedir, empresa, usuario, centro, ajeno);
     }
 }

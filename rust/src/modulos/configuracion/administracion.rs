@@ -31,10 +31,17 @@ pub(super) fn permiso_nombre(codigo: &str) -> &str {
     CATALOGO["permisos"][codigo].as_str().unwrap_or(codigo)
 }
 
+pub(in crate::modulos) fn reglas_contables() -> &'static Map<String, Value> {
+    CATALOGO["reglas_contables"]
+        .as_object()
+        .expect("reglas de contabilización")
+}
+
 #[derive(Debug)]
 pub(in crate::modulos) enum Error {
     Estado(StatusCode),
     Campo(&'static str, &'static str),
+    CampoAnidado(String, &'static str),
     Conflicto(&'static str),
     Base,
 }
@@ -46,14 +53,22 @@ impl From<mysql::Error> for Error {
 }
 
 impl Error {
+    pub(in crate::modulos) fn con_ruta(self, ruta: String) -> Self {
+        match self {
+            Self::Campo(_, mensaje) => Self::CampoAnidado(ruta, mensaje),
+            otro => otro,
+        }
+    }
+
     pub(super) fn respuesta(self, json: bool) -> Response {
         match self {
             Self::Estado(StatusCode::UNAUTHORIZED) if !json => Redirect::to("/login").into_response(),
             Self::Estado(estado) => estado.into_response(),
             Self::Campo(campo, mensaje) if json => error_json(StatusCode::UNPROCESSABLE_ENTITY, campo, mensaje),
+            Self::CampoAnidado(campo, mensaje) if json => error_json(StatusCode::UNPROCESSABLE_ENTITY, &campo, mensaje),
             Self::Conflicto(mensaje) if json => (StatusCode::CONFLICT, Json(json!({"message": mensaje}))).into_response(),
             Self::Conflicto(mensaje) => (StatusCode::CONFLICT, Html(escapar(mensaje))).into_response(),
-            Self::Campo(_, mensaje) => (
+            Self::Campo(_, mensaje) | Self::CampoAnidado(_, mensaje) => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 Html(format!(r#"<!doctype html><html lang="es"><meta charset="utf-8"><link rel="stylesheet" href="/adminlte/css/adminlte.min.css"><main class="container p-4"><p role="alert">{}</p><a href="/configuraciones/roles">Roles y permisos</a> · <a href="/configuraciones/menu">Administrar menú</a> · <a href="/configuraciones/usuarios">Usuarios</a></main>"#, escapar(mensaje))),
             ).into_response(),

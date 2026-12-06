@@ -1,3 +1,4 @@
+mod consola;
 mod credenciales;
 mod identificacion;
 mod laravel;
@@ -49,6 +50,9 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         }
         Some(comando) if comando == "resolver-permisos" && argumentos.next().is_none() => {
             permisos::resolver(io::stdin().lock(), io::stdout().lock())?;
+        }
+        Some(comando) if consola::reconoce(&comando) => {
+            return Ok(consola::ejecutar(&comando, argumentos)?);
         }
         Some(_) => return Err(io::Error::new(io::ErrorKind::InvalidInput, "Comando desconocido").into()),
     }
