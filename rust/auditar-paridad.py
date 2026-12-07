@@ -32,6 +32,20 @@ def cerrar_expresion(codigo, inicio):
     raise ValueError("Expresión .route sin cierre")
 
 
+def expandir_rutas_de_tesoreria(ruta, codigo):
+    if ruta.startswith("/caja-bancos/{seccion}"):
+        secciones = re.findall(r'Seccion::\w+,\s*"([^"]+)",\s*"/caja-bancos/[^"]+"', codigo)
+        excluidas = {
+            "/caja-bancos/{seccion}/filtros/cuentas": {"cuentas"},
+            "/caja-bancos/{seccion}/{registro}": {"reportes", "movimientos", "conciliacion"},
+        }.get(ruta, set())
+        return [ruta.replace("{seccion}", seccion) for seccion in secciones if seccion not in excluidas]
+    if ruta == "/caja-bancos/conciliacion/{registro}/{accion}":
+        acciones = re.findall(r'"([a-z]+)"\s*=>\s*Some\(Self::(?:Conciliar|Desconciliar)\)', codigo)
+        return [ruta.replace("{accion}", accion) for accion in acciones]
+    return [ruta]
+
+
 def inventariar_rust():
     inscritos = {}
     archivos = sorted((RAIZ / "rust/src").rglob("*.rs"))
@@ -53,7 +67,7 @@ def inventariar_rust():
             linea = principal.count("\n", 0, entrada.start()) + 1
             ruta = entrada[1]
             if ruta.startswith('"'):
-                rutas = [json.loads(ruta)]
+                rutas = expandir_rutas_de_tesoreria(json.loads(ruta), principal)
             elif ruta in constantes_locales:
                 rutas = [constantes_locales[ruta]]
             elif ruta == "ruta":
@@ -146,6 +160,18 @@ def matriz(rutas, nativas):
         "ventas.cotizaciones", "ventas.notas-credito", "ventas.notas-debito",
         "compras.ordenes-compra", "compras.notas-credito", "compras.notas-debito",
     }
+    tesoreria_probada = {
+        f"caja-bancos.{seccion}.index" for seccion in (
+            "cuentas", "movimientos", "transferencias", "depositos", "notas-debito",
+            "notas-credito", "cierres", "extractos", "conciliacion", "reportes",
+        )
+    } | {
+        "caja-bancos.movimientos.show", "caja-bancos.movimientos.filtro-cuentas",
+        "caja-bancos.conciliacion.show", "caja-bancos.conciliacion.candidatos",
+        "caja-bancos.conciliacion.conciliar.formulario", "caja-bancos.conciliacion.conciliar",
+        "caja-bancos.conciliacion.desconciliar", "caja-bancos.reportes.exportar",
+        "caja-bancos.cuentas.show",
+    }
     for entrada in rutas:
         modulo, controlador, vista, servicios = detalle_laravel(entrada, fuentes)
         metodos = entrada["method"].split("|")
@@ -170,7 +196,7 @@ def matriz(rutas, nativas):
         orden = any("/comercial/orden.rs:" in fuente and funcion in {
             "nueva", "guardar", "opciones", "bandeja", "decidir", "guardar_politica"
         } for _, fuente, funcion in coincidencias)
-        probada = (clinica and nombre in clinicas_probadas) or (coincidencias and nombre in administracion_probada) or contabilidad or inventarios or comercio or recepcion or orden
+        probada = (clinica and nombre in clinicas_probadas) or (coincidencias and nombre in administracion_probada | tesoreria_probada) or contabilidad or inventarios or comercio or recepcion or orden
         prueba = "HTTP Rust con PostgreSQL descartable" if probada else "Sin prueba por ruta"
         conteo[estado] += 1
         identidad = json.dumps([entrada.get("domain"), entrada["method"], entrada["uri"], entrada.get("name")])
@@ -211,6 +237,7 @@ def matriz(rutas, nativas):
         "Rust puede dirigir Ambulatorio al origen de Laravel mediante `AITROL_CLINICA_LARAVEL_ORIGIN`, incluso si la base se configura en un perfil separado. La ficha de Laravel conserva los controles de trabajo y consulta paralela en atenciones cerradas.",
         "Nueva factura de venta coloca las líneas nuevas al inicio tanto en Laravel como en Rust.",
         "Los listados de Ventas y Compras muestran su menú contextual, el asiento y su reversión. Rust permite consultar la trazabilidad, registrar cobros y retenciones recibidas, generar el asiento pendiente y adjuntar respaldos de compra. El historial SRI lee los eventos almacenados.",
+        "Caja y bancos admite los diez listados web, sus detalles, el libro con CSV y las operaciones de conciliar y desconciliar. Restan las otras escrituras y la API con token.",
         "Clientes y Proveedores permiten el alta, la edición y la eliminación lógica en PostgreSQL. El estado de cuenta del cliente incluye las notas, retenciones y cobros de su sucursal.",
         "El Panel general muestra la evolución mensual en Área por defecto, incluye los doce meses cuando no hay movimientos y conserva el tipo de gráfico guardado.",
         "Rust expone la administración de menú, roles, permisos, usuarios y ubicaciones, así como la consulta de la bitácora. Quedan pendientes la invitación por correo, la carga de fotos, el registro general de auditoría y el cotejo visual.",

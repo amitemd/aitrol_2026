@@ -15,6 +15,7 @@ mod trazabilidad;
 mod respaldo;
 mod sri;
 mod tesoreria;
+pub(crate) use tesoreria::listados::ruta_menu as ruta_tesoreria;
 pub(crate) mod venta;
 mod vista;
 

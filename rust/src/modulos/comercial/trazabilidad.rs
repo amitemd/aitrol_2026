@@ -649,16 +649,48 @@ pub(crate) mod pruebas {
             .unwrap()
             .unwrap();
         let conciliada: u64 = db.exec_first(
-            "INSERT INTO cb_lineas_extracto (id_empresa,id_extracto,id_cuenta,id_asiento,fecha,referencia,descripcion,importe)
-             VALUES (?,?,?,?,?,'REF-CTX','Abono del banco',1550) RETURNING id", (empresa,extracto,banco,partida,hoy),
+            "INSERT INTO cb_lineas_extracto (id_empresa,id_extracto,id_cuenta,fecha,referencia,descripcion,importe)
+             VALUES (?,?,?,?,'REF-CTX','Abono del banco',1550) RETURNING id", (empresa,extracto,banco,hoy),
         ).unwrap().unwrap();
-        db.exec_drop(
-            "INSERT INTO cb_conciliaciones (id_empresa,id_linea_extracto,id_asiento,accion,motivo)
-             VALUES (?,?,?,'conciliar','Conciliación de prueba')",
-            (empresa, conciliada, partida),
-        )
-        .unwrap();
         let conciliacion = format!("/caja-bancos/conciliacion/{conciliada}");
+        let pendientes = format!("/caja-bancos/conciliacion?id_extracto={extracto}&conciliado=0");
+        assert!(peticion("GET", &pendientes, sesion, "", 200).contains("Abono del banco"));
+        assert!(!peticion("GET", &pendientes, ajena, "", 200).contains("Abono del banco"));
+        assert!(peticion("GET", &format!("{conciliacion}/candidatos?q=cobro"), sesion, "", 200).contains("Cobro de prueba"));
+        assert!(peticion("GET", &format!("{conciliacion}/conciliar"), sesion, "", 200).contains("Movimiento del libro"));
+        peticion("POST", &format!("{conciliacion}/conciliar"), sesion, "id_asiento=999999", 422);
+        let campos = format!("id_asiento={partida}");
+        peticion("POST", &format!("{conciliacion}/conciliar"), ajena, &campos, 404);
+        peticion("POST", &format!("{conciliacion}/conciliar"), sesion, &campos, 303);
+        peticion("POST", &format!("{conciliacion}/conciliar"), sesion, &campos, 409);
+        assert!(!peticion("GET", &pendientes, sesion, "", 200).contains("Abono del banco"));
+        peticion("POST", &format!("{conciliacion}/desconciliar"), sesion, "motivo=", 422);
+        peticion("POST", &format!("{conciliacion}/desconciliar"), sesion, "motivo=Correccion+de+prueba", 303);
+        assert!(peticion("GET", &pendientes, sesion, "", 200).contains("Abono del banco"));
+        assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM cb_conciliaciones WHERE id_empresa=? AND id_linea_extracto=?",
+            (empresa,conciliada)).unwrap(),Some(2));
+        peticion("POST", &format!("{conciliacion}/conciliar"), sesion, &campos, 303);
+        for ruta in ["cuentas","movimientos","transferencias","depositos","notas-debito","notas-credito","cierres","extractos","conciliacion","reportes"] {
+            peticion("GET", &format!("/caja-bancos/{ruta}"), sesion, "", 200);
+        }
+        let cobros = format!("/caja-bancos/movimientos?id_cuenta={banco}&desde={hoy}&hasta={hoy}&q=Cobro");
+        let listado = peticion("GET", &cobros, sesion, "", 200);
+        assert!(listado.contains("Cobro de factura VENTA-CTX") && listado.contains(&movimiento) && listado.contains("Banco de pruebas"));
+        assert!(!peticion("GET", &cobros, ajena, "", 200).contains("Cobro de factura VENTA-CTX"));
+        let opciones = peticion("GET","/caja-bancos/movimientos/filtros/cuentas?q=Banco",sesion,"",200);
+        assert!(opciones.contains("Banco de pruebas"));
+        let otra_cuenta: u64 = db.exec_first(
+            "INSERT INTO cb_cuentas (id_empresa,id_sucursal,codigo,nombre,tipo,moneda)
+             SELECT id_empresa,id,'BANCO-PRUEBA-OTRA-SUC','Reserva de otra sucursal','banco','USD'
+             FROM erp_sucursales WHERE id_empresa=? AND id<>? ORDER BY id LIMIT 1 RETURNING id",
+            (empresa,sucursal),
+        ).unwrap().unwrap();
+        assert!(!peticion("GET","/caja-bancos/movimientos/filtros/cuentas?q=Reserva",sesion,"",200).contains("Reserva de otra sucursal"));
+        peticion("GET",&format!("/caja-bancos/cuentas/{otra_cuenta}"),sesion,"",404);
+        let resumen = peticion("GET", &format!("/caja-bancos/reportes?id_cuenta={banco}"), sesion, "", 200);
+        assert!(resumen.contains("Entradas USD") && resumen.contains("15,50"));
+        let csv=peticion("GET", &format!("/caja-bancos/reportes/exportar?id_cuenta={banco}"), sesion, "", 200);
+        assert!(csv.contains("libro-caja-bancos.csv") && csv.contains("Cobro de prueba") && csv.contains("15.50"));
         let html = peticion("GET", &trace, sesion, "", 200);
         assert!(html.contains(&conciliacion) && html.contains("Conciliado"));
         let detalle = peticion("GET", &conciliacion, sesion, "", 200);

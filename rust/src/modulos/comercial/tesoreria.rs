@@ -17,6 +17,15 @@ use crate::{
     vista_acceso::escapar as e,
 };
 
+#[path = "conciliacion_tesoreria.rs"]
+mod conciliaciones;
+#[path = "listados_tesoreria.rs"]
+pub(super) mod listados;
+
+pub(super) fn rutas() -> axum::Router<Estado> {
+    listados::rutas().merge(conciliaciones::rutas())
+}
+
 pub(super) async fn movimiento(
     State(estado): State<Estado>,
     headers: HeaderMap,
@@ -125,12 +134,30 @@ fn datos_movimiento(
     cuenta: &Cuenta,
     id: u64,
 ) -> mysql::Result<Option<String>> {
+    detalle_operacion(
+        db,
+        ambito,
+        cuenta,
+        id,
+        "'ingreso','egreso','reversa'",
+        "/caja-bancos/movimientos",
+    )
+}
+
+fn detalle_operacion(
+    db: &mut Conexion,
+    ambito: &Ambito,
+    cuenta: &Cuenta,
+    id: u64,
+    tipos: &str,
+    ruta: &str,
+) -> mysql::Result<Option<String>> {
     let fecha = db.sql("CAST(m.fecha AS CHAR)", "CAST(m.fecha AS TEXT)");
     let fila: Option<(String, String, String, Option<String>, u64, String, bool, Option<u64>, Option<u64>)> =
         db.exec_first(format!("SELECT {fecha},m.tipo,m.concepto,m.referencia,m.importe,m.moneda,
             EXISTS(SELECT 1 FROM cb_operaciones r WHERE r.id_empresa=m.id_empresa AND r.id_reversa_de=m.id),
             m.id_reversa_de,m.id_factura_venta FROM cb_operaciones m
-            WHERE m.id_empresa=? AND m.id_sucursal=? AND m.id=? AND m.tipo IN ('ingreso','egreso','reversa')"),
+            WHERE m.id_empresa=? AND m.id_sucursal=? AND m.id=? AND m.tipo IN ({tipos})"),
             (ambito.empresa,ambito.sucursal,id))?;
     let Some((fecha, tipo, concepto, referencia, total, moneda, revertido, reversa, factura)) =
         fila
@@ -179,7 +206,7 @@ fn datos_movimiento(
         .unwrap();
     }
     html.push_str("</tbody></table></div>");
-    cerrar(&mut html, factura, cuenta);
+    cerrar(&mut html, factura, cuenta, ruta);
     Ok(Some(html))
 }
 
@@ -264,7 +291,7 @@ fn datos_conciliacion(
         }
         html.push_str("</ul>");
     }
-    cerrar(&mut html, factura, cuenta);
+    cerrar(&mut html, factura, cuenta, "/caja-bancos/conciliacion");
     Ok(Some(html))
 }
 
@@ -300,11 +327,11 @@ fn campos(html: &mut String, campos: impl IntoIterator<Item = (&'static str, Str
     }
 }
 
-fn cerrar(html: &mut String, factura: Option<u64>, cuenta: &Cuenta) {
+fn cerrar(html: &mut String, factura: Option<u64>, cuenta: &Cuenta, listado: &str) {
     let ruta = factura
         .filter(|_| cuenta.permiso("ventas.documentos.index", "leer"))
         .map_or_else(
-            || "/".into(),
+            || listado.into(),
             |id| format!("/ventas/documentos/{id}/trazabilidad"),
         );
     write!(html, r#"</div><div class="card-footer text-end"><a class="btn btn-outline-secondary" href="{ruta}" data-ajax-close>Cerrar</a></div></section></div></div>"#).unwrap();

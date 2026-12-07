@@ -680,7 +680,7 @@ mod pruebas {
         .0;
         for html in [&inicio, &clientes] {
             assert!(html.contains(r#"data-lte-toggle="sidebar-search""#));
-            assert!(html.contains(r#"aria-disabled="true""#));
+            assert!(html.contains(r#"href="/caja-bancos/conciliacion""#));
             assert!(html.contains(r#"href="/clientes""#));
             assert!(html.contains(r#"<footer class="app-footer"#));
             assert!(html.contains("Copyright &copy; 2026"));

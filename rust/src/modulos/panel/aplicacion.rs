@@ -41,6 +41,9 @@ pub fn orden_solicitado(datos: &Value) -> Option<Vec<u64>> {
 }
 
 pub fn ruta_nativa(ruta: &str) -> Option<&'static str> {
+    if let Some(destino) = crate::modulos::comercial::ruta_tesoreria(ruta) {
+        return Some(destino);
+    }
     match ruta {
         "dashboard" => Some("/"),
         "configuracion.importaciones.index" => Some("/configuracion/importaciones"),
@@ -83,7 +86,6 @@ pub fn ruta_nativa(ruta: &str) -> Option<&'static str> {
         "inventarios.unidades.index" => Some("/configuracion/importaciones/unidades"),
         "inventarios.plantillas-contables.index" => Some("/configuracion/importaciones/plantillas"),
         "contabilidad.integraciones.index" => Some(crate::modulos::contabilidad::integracion::RUTA_INTEGRACION),
-        "caja-bancos.cuentas.index" => Some("/configuracion/importaciones/tesoreria"),
         "clientes.index" => Some("/clientes"),
         "clientes.create" => Some("/clientes/create"),
         "proveedores.index" => Some("/proveedores"),

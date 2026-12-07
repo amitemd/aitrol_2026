@@ -9,12 +9,12 @@ La copia de trabajo contiene Laravel 13 en la raíz, Rust en `rust/` y los recur
 | Módulos con paquete Laravel | 12, además de los flujos transversales de autenticación, administración, auditoría e integraciones. |
 | Acciones HTTP registradas por Laravel | 1.010 entradas de `route:list`. El inventario de funciones no HTTP continúa. |
 | Recursos localizados | 281 entradas API, 44 controladores en las carpetas HTTP revisadas, 220 plantillas Blade, incluidas las parciales, 100 archivos de migración, 2 jobs en `app/Jobs` y 52 archivos de pruebas Laravel en disco. |
-| Registros nativos de Rust | 518 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
-| Candidatos automáticos a equivalencia | 286 de 1.010 entradas de Laravel, un 28,32 % de cobertura estructural. |
-| Estado de los candidatos | 286 coincidencias parciales. La matriz registra las rutas con pruebas HTTP y el cotejo funcional pendiente. |
-| Entradas sin coincidencia automática | 724. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
-| Menú lateral | 47 de los 89 destinos configurables tienen un enlace nativo. El mapa incluye además 9 destinos directos. |
-| Evidencia reciente | Menús de Ventas y Compras, directorios, cobros, retenciones recibidas, respaldos y consulta del historial SRI. |
+| Registros nativos de Rust | 584 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
+| Candidatos automáticos a equivalencia | 319 de 1.010 entradas de Laravel, un 31,58 % de cobertura estructural. |
+| Estado de los candidatos | 319 coincidencias parciales. La matriz registra las rutas con pruebas HTTP y el cotejo funcional pendiente. |
+| Entradas sin coincidencia automática | 691. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
+| Menú lateral | El mapa nativo incluye los diez listados de Caja y bancos. |
+| Evidencia reciente | Consultas y conciliación de Caja y bancos, libro con CSV y trazabilidad de Ventas y Compras. |
 | Verificación diferencial completa | 0 de 1.010 entradas. El porcentaje de implementación funcional queda pendiente de evaluar por flujo. |
 | Comparaciones visuales completas | 0. El comparador queda preparado para ejecutarse con las dos instancias y datos equivalentes. |
 
@@ -47,7 +47,7 @@ El inventario se obtuvo de `php artisan route:list --json` ejecutado sobre `aitr
 | --- | ---: | ---: |
 | Activos fijos | 56 | 0 |
 | Auditoría | 2 | 1 |
-| Caja y bancos | 72 | 2 |
+| Caja y bancos | 72 | 34 |
 | Clientes | 20 | 10 |
 | Compras | 71 | 44 |
 | Configuraciones | 55 | 39 |
@@ -57,14 +57,15 @@ El inventario se obtuvo de `php artisan route:list --json` ejecutado sobre `aitr
 | Recursos humanos | 105 | 0 |
 | Tributario | 62 | 0 |
 | Ventas | 60 | 26 |
-| **Total** | **648** | **195** |
+| **Total** | **648** | **227** |
 
-Quedan 453 rutas de la muestra sin coincidencia por URI y método. La cobertura estructural es 30,09 %. Las coincidencias requieren cotejar reglas de negocio, permisos, resultados y presentación antes de asignarles paridad.
+Quedan 421 rutas de la muestra sin coincidencia por URI y método. La cobertura estructural es 35,03 %. Las coincidencias requieren cotejar reglas de negocio, permisos, resultados y presentación antes de asignarles paridad.
 
 - **Trazabilidad de ventas y compras.** Se trasladó el árbol plegable con factura, documentos asociados, asientos, reversos, inventario, conceptos y cobros, más el directorio de documentos y el recorrido por fecha. Se reutilizan las clases, las hojas de estilo y la función JavaScript de Laravel que dibuja las conexiones y resalta sus destinos. El importe pendiente reutiliza el cálculo de cobros de Rust.
-- **Caja y bancos.** Se agregaron los detalles de movimientos y conciliación accesibles desde el cobro. Conservan permisos de lectura y alcance por empresa y sucursal. El módulo transversal todavía requiere sus listados y operaciones.
-- **Pruebas.** Pasaron 61 pruebas generales de Rust y la integración HTTP en PostgreSQL descartable con dos empresas. La integración comprobó retención y reversión, cobro, conciliación, enlaces y respuestas 404 desde otra empresa. La prueba de referencia de la nota de crédito de Laravel pasó en SQLite en memoria con 12 aserciones. En navegador se abrió **Ver trazabilidad** desde el listado de ambos sistemas con una misma venta sintética. Ambos modales pasaron de 736 px contraídos a 1168 px desplegados y mostraron las mismas ramas y conexiones. Los tamaños móviles y los casos de compra siguen pendientes.
-- **Siguiente entrega administrativa.** Portar los listados de ingresos y egresos y de conciliación, con los filtros de cuenta, fechas, estado y búsqueda de la copia de Laravel. Verificar que sus resultados y enlaces coincidan en un escenario con dos sucursales.
+- **Caja y bancos.** Los diez listados web y los nueve detalles navegan desde el menú de Rust. Los listados usan búsqueda, paginación y los filtros aplicables de cuenta, fecha, estado y extracto. Los estados de conciliación, el libro por moneda y su CSV se consultan con la empresa y sucursal activas. Conciliar y desconciliar exigen permiso de actualización, bloquean la cuenta y el extracto y guardan el historial en la misma transacción. Para conciliar se valida la partida por cuenta, importe, signo y disponibilidad.
+- **Verificación de Caja y bancos.** Pasaron las 61 pruebas generales y la integración HTTP en PostgreSQL descartable. La integración abrió los diez listados y probó filtros, aislamiento por empresa y sucursal, totales, CSV, conciliación, reversión y auditoría. En navegador se verificó la apertura desde el menú, el selector de cuentas y la fila del extracto con sus acciones. Sigue pendiente la comparación visual con Laravel.
+- **Pruebas de trazabilidad comercial.** Pasaron 61 pruebas generales de Rust y la integración HTTP en PostgreSQL descartable con dos empresas. La integración comprobó retención y reversión, cobro, conciliación, enlaces y respuestas 404 desde otra empresa. La prueba de referencia de la nota de crédito de Laravel pasó en SQLite en memoria con 12 aserciones. En navegador se abrió **Ver trazabilidad** desde el listado de ambos sistemas con una misma venta sintética. Ambos modales pasaron de 736 px contraídos a 1168 px desplegados y mostraron las mismas ramas y conexiones. Los tamaños móviles y los casos de compra siguen pendientes.
+- **Siguiente entrega administrativa.** Migrar el alta y edición de cuentas, las aperturas y cierres, la importación de extractos y el registro y reversión de operaciones de tesorería. Después quedan la API con token y los módulos de Activos fijos, Recursos humanos y Tributario, junto con las rutas pendientes de los módulos con implementación parcial.
 
 ## Transferencias de inventario
 

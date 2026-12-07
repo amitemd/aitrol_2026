@@ -76,6 +76,7 @@ pub fn rutas() -> axum::Router<Estado> {
     .route("/ventas/documentos/crear", get(formulario_venta))
     .route("/caja-bancos/movimientos/{registro}", get(super::tesoreria::movimiento))
     .route("/caja-bancos/conciliacion/{registro}", get(super::tesoreria::conciliacion))
+    .merge(super::tesoreria::rutas())
     .route("/ventas/documentos/{id}/trazabilidad", get(trazabilidad_venta))
     .route("/ventas/documentos/{id}/sri", get(log_sri))
     .route("/ventas/documentos/{id}/sri/xml", get(xml_sri))
