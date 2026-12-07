@@ -1,4 +1,10 @@
-use std::{collections::HashMap, fmt::Write};
+use std::{
+    collections::HashMap,
+    fmt::Write,
+    fs::{self, OpenOptions},
+    io::Write as _,
+    path::{Path as ArchivoPath, PathBuf},
+};
 
 use axum::{
     Router,
@@ -21,7 +27,7 @@ use crate::{
             infraestructura::{self, Cuenta},
         },
     },
-    nativo::{Estado, host_valido, id_sesion},
+    nativo::{Estado, host_valido, id_sesion, origen_valido},
     persistencia::{Conexion, Consulta},
     vista_acceso::escapar as e,
 };
@@ -32,6 +38,8 @@ pub const RUTA_USUARIOS: &str = "/configuraciones/usuarios";
 use RUTA_USUARIOS as RUTA;
 const CLAVE: &str = "configuracion.usuarios.index";
 const POR_PAGINA: u64 = 20;
+const LIMITE_FOTO: usize = 10 * 1024 * 1024;
+const CARPETA_FOTOS: &str = "usuarios/fotos";
 const PERFILES: &[(&str, &str, &str, usize)] = &[
     ("primer_nombre", "primer_nombre", "Primer nombre", 80),
     ("segundo_nombre", "segundo_nombre", "Segundo nombre", 80),
@@ -75,7 +83,7 @@ pub fn rutas() -> Router<Estado> {
         )
         .route("/configuraciones/usuarios/{usuario}/editar", get(editar))
         .route("/configuraciones/usuarios/{usuario}/foto", get(foto))
-        .layer(DefaultBodyLimit::max(64 * 1024))
+        .layer(DefaultBodyLimit::max(LIMITE_FOTO.div_ceil(3) * 4 + 64 * 1024))
 }
 
 struct Usuario {
@@ -276,7 +284,7 @@ async fn foto(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<u
             return Err(Error::Estado(StatusCode::FORBIDDEN));
         }
         ruta.and_then(|ruta| {
-            imagenes::leer(&estado.archivos_privados, "usuarios/fotos", &ruta, false)
+            imagenes::leer(&estado.archivos_privados, CARPETA_FOTOS, &ruta, false)
         })
         .ok_or(Error::Estado(StatusCode::NOT_FOUND))
     })
@@ -315,6 +323,15 @@ async fn guardar(
     id: Option<u64>,
     request: Request,
 ) -> Response {
+    if !host_valido(&estado, &headers) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    if !origen_valido(&estado, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if id_sesion(&estado, &headers).is_none() {
+        return Error::Estado(StatusCode::UNAUTHORIZED).respuesta(crate::nativo::espera_json(&headers));
+    }
     let formulario = id.is_some() && request.method() == Method::POST;
     let datos = match administracion::datos(request).await {
         Ok(datos) => datos,
@@ -323,9 +340,10 @@ async fn guardar(
     if formulario && datos["_method"].as_str() != Some("PUT") {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
+    let archivos = estado.archivos_privados.clone();
     administracion::ejecutar(estado, headers, Acceso::Empresa, true, move |db, sesion| {
-        match persistir(db, &sesion, id, &datos) {
-            Ok(usuario_id) if sesion.json => {
+        match persistir(db, &sesion, id, &datos, &archivos) {
+            Ok((usuario_id, foto_nueva)) if sesion.json => {
                 let mensaje = if id.is_none() {
                     "Usuario creado."
                 } else {
@@ -344,10 +362,15 @@ async fn guardar(
                 for (campo, _, _, _) in PERFILES {
                     resultado[*campo] = perfil[*campo].clone();
                 }
+                let mut respuesta = json!({"data":resultado,"message":mensaje});
+                if let Some(foto_nueva) = foto_nueva.filter(|_| usuario_id == sesion.cuenta.usuario.id) {
+                    let version = foto_nueva.rsplit('/').next().unwrap_or_default();
+                    respuesta["avatarActualizado"] = json!(format!("/cuenta/foto?v={version}"));
+                }
                 Ok((
                     codigo,
                     [(header::CACHE_CONTROL, "no-store")],
-                    axum::Json(json!({"data":resultado,"message":mensaje})),
+                    axum::Json(respuesta),
                 )
                     .into_response())
             }
@@ -446,7 +469,10 @@ fn persistir(
     sesion: &Sesion,
     id: Option<u64>,
     datos: &Value,
-) -> Result<u64, Error> {
+    archivos: &ArchivoPath,
+) -> Result<(u64, Option<String>), Error> {
+    let foto = super::empresas::archivo(datos, "foto", LIMITE_FOTO)?
+        .map(|(_, bytes)| preparar_foto(bytes)).transpose()?;
     let correo_cuenta = opcional(&datos["email"], "email", 255)?
         .filter(|texto| correo(texto))
         .ok_or(Error::Campo(
@@ -541,7 +567,8 @@ fn persistir(
     };
     let actor = sesion.cuenta.usuario.id;
     let empresa = sesion.empresa;
-    db.escritura(|db| {
+    let mut foto_guardada = None;
+    let resultado = db.escritura(|db| {
         db.exec_first::<u64, _>("SELECT id FROM erp_empresas WHERE id = ? FOR UPDATE", (empresa,))?
             .ok_or(Error::Estado(StatusCode::FORBIDDEN))?;
         let anterior = id.map(|id| usuario(db, empresa, id, true)).transpose()?;
@@ -610,7 +637,7 @@ fn persistir(
         if let Some(ciudad) = ciudad.filter(|ciudad| !vincula_existente || ciudad.is_some()) {
             db.exec_drop("UPDATE personas SET id_ciudad = ?, id_usuario_modificacion = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (ciudad, actor, persona_id))?;
         }
-        if let Some(anterior) = anterior {
+        let (usuario_id, foto_anterior) = if let Some(anterior) = anterior {
             db.exec_drop("UPDATE users SET name = ?, email = ?, activo = ?, id_persona = ?,
                 email_verified_at = CASE WHEN ? THEN NULL ELSE email_verified_at END,
                 remember_token = CASE WHEN ? THEN NULL ELSE remember_token END, updated_at = CURRENT_TIMESTAMP
@@ -621,13 +648,69 @@ fn persistir(
             if !activo && anterior.activo {
                 db.exec_drop("DELETE FROM personal_access_tokens WHERE id_empresa = ? AND tokenable_id = ? AND tokenable_type = ?", (empresa, anterior.id, "App\\Models\\User"))?;
             }
-            Ok(anterior.id)
+            (anterior.id, anterior.foto)
         } else {
-            Ok(insertar_id(db, "INSERT INTO users (id_empresa, id_persona, name, email, password, is_admin, is_admin_global, activo,
+            let usuario_id = insertar_id(db, "INSERT INTO users (id_empresa, id_persona, name, email, password, is_admin, is_admin_global, activo,
                 debe_cambiar_clave, created_at, updated_at) VALUES (?, ?, ?, ?, ?, FALSE, FALSE, ?, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-                (empresa, persona_id, &nombre, &correo_cuenta, hash, activo))?)
+                (empresa, persona_id, &nombre, &correo_cuenta, hash, activo))?;
+            (usuario_id, None)
+        };
+        if let Some((extension, bytes)) = &foto {
+            let guardada = guardar_foto(archivos, extension, bytes)?;
+            foto_guardada = Some(guardada);
+            let ruta = &foto_guardada.as_ref().expect("se guardó la foto").0;
+            db.exec_drop("UPDATE users SET foto = ? WHERE id_empresa = ? AND id = ?", (ruta, empresa, usuario_id))?;
         }
-    })
+        Ok((usuario_id, foto_anterior))
+    });
+    match (resultado, foto_guardada) {
+        (Ok((id, anterior)), Some((ruta, _))) => {
+            if let Some(anterior) = anterior.and_then(|ruta| imagenes::ruta_segura(archivos, CARPETA_FOTOS, &ruta)) {
+                let _ = fs::remove_file(anterior);
+            }
+            Ok((id, Some(ruta)))
+        }
+        (Ok((id, _)), None) => Ok((id, None)),
+        (Err(error), guardada) => {
+            if let Some((_, path)) = guardada {
+                let _ = fs::remove_file(path);
+            }
+            Err(error)
+        }
+    }
+}
+
+fn preparar_foto(bytes: Vec<u8>) -> Result<(&'static str, Vec<u8>), Error> {
+    let extension = match super::empresas::formato_imagen(&bytes).map(|(tipo, _, _)| tipo) {
+        Some("image/png") => "png",
+        Some("image/jpeg") => "jpg",
+        Some("image/webp") => "webp",
+        _ => return Err(Error::Campo("foto", "Selecciona una imagen válida en formato JPG, PNG o WebP.")),
+    };
+    Ok((extension, bytes))
+}
+
+fn guardar_foto(archivos: &ArchivoPath, extension: &str, bytes: &[u8]) -> Result<(String, PathBuf), Error> {
+    let error = |_| Error::Conflicto("No se pudo guardar la foto en el almacenamiento privado.");
+    fs::create_dir_all(archivos).map_err(error)?;
+    let raiz = archivos.canonicalize().map_err(error)?;
+    let carpeta = raiz.join(CARPETA_FOTOS);
+    fs::create_dir_all(&carpeta).map_err(error)?;
+    if carpeta.canonicalize().map_err(error)? != carpeta {
+        return Err(Error::Conflicto("El directorio de fotos de usuario no está disponible."));
+    }
+    let mut aleatorio = [0u8; 24];
+    getrandom::fill(&mut aleatorio).map_err(|_| Error::Base)?;
+    let nombre = aleatorio.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let nombre = format!("{nombre}.{extension}");
+    let destino = carpeta.join(&nombre);
+    let mut salida = OpenOptions::new().create_new(true).write(true).open(&destino).map_err(error)?;
+    if let Err(fallo) = salida.write_all(bytes).and_then(|()| salida.sync_all()) {
+        drop(salida);
+        let _ = fs::remove_file(&destino);
+        return Err(error(fallo));
+    }
+    Ok((format!("{CARPETA_FOTOS}/{nombre}"), destino))
 }
 
 fn tipo_cuenta(cuenta: &Usuario) -> &'static str {
@@ -746,6 +829,9 @@ fn mostrar_formulario(
         }
         valores["email"] = json!(cuenta.correo);
         valores["activo"] = json!(cuenta.activo);
+        if cuenta.foto.is_some() {
+            valores["foto_url"] = json!(format!("{RUTA}/{}/foto", cuenta.id));
+        }
         if let Some((tipo, _, _)) = TIPOS
             .iter()
             .find(|(_, id, _)| valores["id_tipo_identificacion"].as_u64() == Some(*id))
@@ -755,7 +841,7 @@ fn mostrar_formulario(
     }
     if let Some(datos) = entrada.and_then(Value::as_object) {
         for (campo, valor) in datos {
-            if !campo.starts_with("password") {
+            if !campo.starts_with("password") && !matches!(campo.as_str(), "foto" | "foto_url") {
                 valores[campo] = valor.clone();
             }
         }
@@ -768,6 +854,9 @@ fn mostrar_formulario(
     let permite_estado = cuenta.as_ref().is_none_or(|cuenta| {
         cuenta.id != sesion.cuenta.usuario.id && (!cuenta.global || sesion.cuenta.es_global())
     });
+    if !permite_estado && let Some(cuenta) = &cuenta {
+        valores["activo"] = json!(cuenta.activo);
+    }
     let html = formulario_html(
         id,
         &valores,
@@ -794,7 +883,8 @@ fn formulario_html(
         <h1 class="fs-3 mb-0">{titulo}</h1></div></div>
         <div class="app-content"><div class="container-fluid"><div class="row"><div class="col-xl-9 col-lg-11">
         <form class="card shadow-sm" method="post" action="{accion}" data-ajax-form data-ajax-action
-        data-ajax-urlencoded data-usuario-form data-ajax-destino="{RUTA}?estado=guardado"><div class="card-body">"#
+        enctype="multipart/form-data" data-ajax-archivos-json data-usuario-form
+        data-ajax-destino="{RUTA}?estado=guardado"><div class="card-body">"#
     );
     if id.is_some() {
         html.push_str(r#"<input type="hidden" name="_method" value="PUT">"#);
@@ -814,7 +904,7 @@ fn formulario_html(
             <i class="bi bi-geo-alt" aria-hidden="true"></i> Ubicación</button></div>
         <section id="usuario-generales" role="tabpanel" aria-labelledby="usuario-tab-generales" class="ficha-bloque" data-usuario-panel="generales">
         <h2 class="h6 mb-3"><i class="bi bi-person-vcard me-1" aria-hidden="true"></i> Identificación y acceso</h2>"#);
-    write!(html, r#"<div class="row g-3">
+    write!(html, r#"<div class="ficha-perfil"><div class="row g-3">
         <div class="col-md-6"><label for="email" class="form-label fw-semibold">Correo electrónico</label>
         <input id="email" class="form-control" type="email" name="email" maxlength="255" autocomplete="off" aria-describedby="correo-ingreso" required value="{}">
         <div id="correo-ingreso" class="form-text">Este correo se usa para iniciar sesión y recuperar la contraseña.</div></div>"#,
@@ -851,6 +941,8 @@ fn formulario_html(
         )
     };
     campos_perfil(&mut html, valores, |campo| !es_direccion(campo));
+    html.push_str("</div>");
+    foto_formulario(&mut html, valores["foto_url"].as_str());
     let ciudad = entero(&valores["id_ciudad"])
         .map(|id| id.to_string())
         .unwrap_or_default();
@@ -865,20 +957,33 @@ fn formulario_html(
         </div><p class="form-text mb-0" data-ubicacion-estado role="status"></p></div>"#).unwrap();
     campos_perfil(&mut html, valores, es_direccion);
     html.push_str(r#"</div></section></div><div class="card-footer ficha-acciones d-flex flex-wrap gap-2 align-items-center">"#);
-    if permite_estado {
-        let seleccionado = if bandera(&valores["activo"]).unwrap_or(true) {
-            " checked"
-        } else {
-            ""
-        };
-        write!(html,r#"<label class="form-check form-switch ficha-estado"><input type="hidden" name="activo" value="0">
-            <input class="form-check-input" type="checkbox" name="activo" value="1" role="switch" aria-label="Activo"{seleccionado}>
-            <span class="ficha-estado-activo" aria-hidden="true">Activo</span><span class="ficha-estado-inactivo" aria-hidden="true">Inactivo</span></label>"#).unwrap();
-    }
+    let seleccionado = if bandera(&valores["activo"]).unwrap_or(true) { " checked" } else { "" };
+    let (valor_inactivo, estado) = if permite_estado {
+        (r#"<input type="hidden" name="activo" value="0">"#, r#" name="activo" value="1""#)
+    } else {
+        ("", r#" disabled title="El estado de esta cuenta está protegido""#)
+    };
+    write!(html,r#"<label class="form-check form-switch ficha-estado">{valor_inactivo}
+        <input class="form-check-input" type="checkbox" role="switch" aria-label="Activo"{estado}{seleccionado}>
+        <span class="ficha-estado-activo" aria-hidden="true">Activo</span><span class="ficha-estado-inactivo" aria-hidden="true">Inactivo</span></label>"#).unwrap();
     write!(html, r#"<div class="ms-auto d-flex gap-2"><a class="btn btn-outline-secondary" href="{RUTA}" data-ajax-close>Cancelar</a>
         <button class="btn btn-primary"><i class="bi bi-check2 me-1" aria-hidden="true"></i>{}</button>
         </div></div></form></div></div></div></div>"#,if id.is_some() {"Guardar cambios"} else {"Crear usuario"}).unwrap();
     html
+}
+
+fn foto_formulario(html: &mut String, url: Option<&str>) {
+    let fuente = url.map_or_else(|| "hidden".into(), |url| format!(r#"src="{}""#, e(url)));
+    let accion = if url.is_some() { "Cambiar fotografía" } else { "Seleccionar imagen" };
+    write!(html, r#"<aside class="ficha-perfil-foto"><div class="ficha-adjunto ficha-adjunto-foto" data-ficha-adjunto>
+        <div class="ficha-adjunto-encabezado"><strong id="foto-titulo">Foto del usuario</strong></div>
+        <div class="ficha-foto" aria-hidden="true"><i class="bi bi-person"></i><img data-adjunto-vista {fuente} alt=""></div>
+        <label class="ficha-adjunto-selector"><input type="file" id="foto" name="foto" class="visually-hidden"
+            accept="image/jpeg,image/png,image/webp" data-adjunto-max="{LIMITE_FOTO}" aria-labelledby="foto-titulo foto-accion" aria-describedby="foto-ayuda">
+        <span class="ficha-adjunto-accion" id="foto-accion"><i class="bi bi-camera" aria-hidden="true"></i>{accion}</span></label>
+        <small id="foto-ayuda" class="ficha-adjunto-ayuda">JPG, PNG o WebP · máximo 10 MB</small>
+        <div class="ficha-adjunto-seleccion" data-adjunto-seleccion hidden><ul class="list-unstyled mb-0" data-adjunto-lista aria-live="polite"></ul>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-adjunto-limpiar>Quitar selección</button></div></div></aside>"#).unwrap();
 }
 
 fn campos_perfil(html: &mut String, valores: &Value, incluir: impl Fn(&str) -> bool) {
@@ -921,10 +1026,13 @@ mod pruebas_vista {
         let busqueda_codificada = super::codificar_consulta("prueba");
         assert!(listado.contains(&format!("?q={busqueda_codificada}&amp;page=2")));
         let nuevo = formulario_html(None, &json!({}), None, true, None, "Nuevo usuario");
-        assert!(nuevo.contains("data-ajax-form") && nuevo.contains("data-ajax-urlencoded"));
+        assert!(nuevo.contains("data-ajax-form") && nuevo.contains("data-ajax-archivos-json"));
+        assert!(nuevo.contains(r#"type="file" id="foto" name="foto""#));
         assert!(
             nuevo.contains(r#"name="password_confirmation""#) && nuevo.contains("data-ajax-close")
         );
+        assert!(nuevo.contains(r#"type="hidden" name="activo" value="0""#));
+        assert!(nuevo.contains(r#"name="activo" value="1" checked"#));
         let editar = formulario_html(
             Some(42),
             &json!({"id_ciudad":7,"email":"usuario@example.test"}),
@@ -939,5 +1047,6 @@ mod pruebas_vista {
                 && editar.contains(r#"data-ciudad="7""#)
         );
         assert!(!editar.contains(r#"name="password""#) && !editar.contains(r#"name="activo""#));
+        assert!(editar.contains(r#"role="switch" aria-label="Activo" disabled"#));
     }
 }

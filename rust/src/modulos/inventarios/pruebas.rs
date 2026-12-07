@@ -1,6 +1,64 @@
 use super::*;
 use crate::persistencia::Conexion;
 
+pub(crate) fn catalogos_web(
+    db: &mut Conexion,
+    pedir: &impl Fn(&str, &str, &str, &str, u16) -> String,
+    usuario: u64,
+    otra_sucursal: u64,
+    sesion: &str,
+    ajena: &str,
+) {
+    let empresa = db.exec_first::<u64,_>("SELECT id_empresa FROM users WHERE id = ?",(usuario,)).unwrap().unwrap();
+    let actual = db.exec_first::<u64,_>("SELECT id FROM erp_sucursales WHERE id_empresa = ? AND codigo = 'PRINCIPAL'",(empresa,)).unwrap().unwrap();
+    let cambiar = |id| {
+        pedir("POST", "/configuraciones/contexto-operativo", sesion, &format!("id_sucursal={id}"), 302);
+    };
+    for ruta in ["/inventarios/bodegas","/inventarios/categorias","/inventarios/marcas","/inventarios/unidades","/inventarios/plantillas-contables"] {
+        assert!(pedir("GET",ruta,sesion,"",200).contains("Modificado por"));
+        assert!(pedir("GET",&format!("{ruta}/crear"),sesion,"",200).contains("inv-codigo"));
+    }
+    let catalogo = |db: &mut Conexion, tabla, codigo| {
+        db.exec_first::<u64,_>(format!("SELECT id FROM {tabla} WHERE id_empresa = ? AND codigo = ?"),(empresa,codigo)).unwrap().unwrap()
+    };
+    let marca = "/inventarios/marcas";
+    pedir("POST",marca,sesion,"codigo=marca-rust&nombre=Marca+Prueba",303);
+    let id_marca = catalogo(db,"inv_marcas","MARCA-RUST");
+    let ficha_marca = format!("{marca}/{id_marca}");
+    pedir("GET",&ficha_marca,ajena,"",404);
+    pedir("PUT",&ficha_marca,sesion,"codigo=MARCA-RUST&nombre=Marca+Editada&activo=1",303);
+    assert!(pedir("GET",&ficha_marca,sesion,"",200).contains("Marca Editada"));
+    pedir("PATCH",&format!("{ficha_marca}/estado"),sesion,"activo=0",303);
+    assert!(!pedir("GET",&format!("{marca}?activo=1"),sesion,"",200).contains("Marca Editada"));
+
+    let bodegas = "/inventarios/bodegas";
+    pedir("POST",bodegas,sesion,"codigo=BOD-1&nombre=Bodega+Uno",303);
+    let primera = catalogo(db,"inv_bodegas","BOD-1");
+    let ficha = format!("{bodegas}/{primera}");
+    pedir("PATCH",&format!("{ficha}/estado"),sesion,"activo=0",422);
+    cambiar(otra_sucursal);
+    pedir("GET",&ficha,sesion,"",404);
+    pedir("POST",bodegas,sesion,"codigo=BOD-2&nombre=Bodega+Dos&es_principal=1",303);
+    let nueva = catalogo(db,"inv_bodegas","BOD-2");
+    assert_eq!(db.exec_first::<u64,_>("SELECT id FROM inv_bodegas WHERE id_empresa = ? AND es_principal = TRUE",(empresa,)).unwrap(),Some(nueva));
+    cambiar(actual);
+    pedir("PATCH",&format!("{ficha}/estado"),sesion,"activo=0",303);
+    assert!(pedir("GET",&format!("{bodegas}/opciones/bodegas?activo=0"),sesion,"",200).contains("BOD-1"));
+
+    let categorias = "/inventarios/categorias";
+    pedir("POST",categorias,sesion,"codigo=CAT-RUST&nombre=Insumos+Prueba",303);
+    let categoria = catalogo(db,"inv_categorias","CAT-RUST");
+    pedir("POST",categorias,sesion,"codigo=CAT-DUP&nombre=insumos++prueba",422);
+    let cuenta = crate::modulos::empresas::insertar_id(db,"INSERT INTO co_cuentas (id_empresa,codigo,nombre,clase,auxiliar,activo)
+        VALUES (?,'INV-RUST','Inventario prueba','activo',TRUE,TRUE)",(empresa,)).unwrap();
+    let plantillas = "/inventarios/plantillas-contables";
+    pedir("POST",plantillas,sesion,&format!("codigo=PL-RUST&nombre=Plantilla+Prueba&cuentas%5Bventas%5D={cuenta}"),422);
+    pedir("POST",plantillas,sesion,&format!("codigo=PL-RUST&nombre=Plantilla+Prueba&cuentas%5Binventario%5D={cuenta}&id_categorias%5B%5D={categoria}"),303);
+    let plantilla = catalogo(db,"inv_plantillas_contables","PL-RUST");
+    assert_eq!(db.exec_first::<u64,_>("SELECT id_plantilla_contable FROM inv_categorias WHERE id = ?",(categoria,)).unwrap(),Some(plantilla));
+    assert!(pedir("GET",&format!("{plantillas}/{plantilla}"),sesion,"",200).contains("Insumos Prueba"));
+}
+
 pub(crate) fn transferencias_web(
     db: &mut Conexion,
     pedir: &impl Fn(&str, &str, &str, &str, u16) -> String,

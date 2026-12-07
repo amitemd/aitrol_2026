@@ -9,12 +9,12 @@ La copia de trabajo contiene Laravel 13 en la raíz, Rust en `rust/` y los recur
 | Módulos con paquete Laravel | 12, además de los flujos transversales de autenticación, administración, auditoría e integraciones. |
 | Acciones HTTP registradas por Laravel | 1.010 entradas de `route:list`. El inventario de funciones no HTTP continúa. |
 | Recursos localizados | 281 entradas API, 44 controladores en las carpetas HTTP revisadas, 220 plantillas Blade, incluidas las parciales, 100 archivos de migración, 2 jobs en `app/Jobs` y 52 archivos de pruebas Laravel en disco. |
-| Registros nativos de Rust | 1.031 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
-| Candidatos automáticos a equivalencia | 554 de 1.010 entradas de Laravel, un 54,85 % de coincidencia estructural. |
-| Estado de los candidatos | 554 coincidencias parciales. La matriz registra las rutas con pruebas HTTP y el cotejo funcional pendiente. |
-| Entradas sin coincidencia automática | 456. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
-| Menú lateral | El mapa nativo incluye los diez listados de Caja y bancos y las dieciocho secciones de Recursos humanos. |
-| Evidencia reciente | Migración web de Recursos humanos con las plantillas del respaldo como referencia. |
+| Registros nativos de Rust | 1.106 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
+| Candidatos automáticos a equivalencia | 594 de 1.010 entradas de Laravel, un 58,81 % de coincidencia estructural. |
+| Estado de los candidatos | 594 coincidencias parciales. La matriz registra las rutas con pruebas HTTP y el cotejo funcional pendiente. |
+| Entradas sin coincidencia automática | 416. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
+| Menú lateral | El mapa nativo incluye los diez listados de Caja y bancos, las dieciocho secciones de Recursos humanos y los cinco catálogos de Inventarios. |
+| Evidencia reciente | Migración web de Recursos humanos y catálogos de Inventarios con las plantillas del respaldo como referencia. |
 | Verificación diferencial completa | 0 de 1.010 entradas. El porcentaje de implementación funcional queda pendiente de evaluar por flujo. |
 | Comparaciones visuales completas | 0. El comparador queda preparado para ejecutarse con las dos instancias y datos equivalentes. |
 
@@ -54,16 +54,39 @@ El inventario se obtuvo de `php artisan route:list --json` ejecutado sobre `aitr
 | Compras | 71 | 49 |
 | Configuraciones | 55 | 50 |
 | Contabilidad | 50 | 50 |
-| Inventarios | 75 | 17 |
+| Inventarios | 75 | 57 |
 | Proveedores | 21 | 12 |
 | Recursos humanos | 105 | 105 |
 | Tributario | 62 | 0 |
 | Ventas | 60 | 30 |
-| **Total** | **649** | **462** |
+| **Total** | **649** | **502** |
 
-Quedan 187 rutas de la muestra sin coincidencia por URI y método. La coincidencia estructural es 71,19 %. Las coincidencias requieren cotejar reglas de negocio, permisos, resultados y presentación antes de asignarles paridad.
+Quedan 147 rutas de la muestra sin coincidencia por URI y método. La coincidencia estructural es 77,35 %. Las coincidencias requieren cotejar reglas de negocio, permisos, resultados y presentación antes de asignarles paridad.
 
 Rust sirve las 18 secciones de Recursos humanos. Los encabezados, las columnas, los filtros, los formularios, las fichas y los controles de nómina reproducen la estructura Blade de la copia. Las operaciones nativas conservan el alcance por empresa y sucursal, los permisos por acción, los cruces de contratos y vacaciones, el saldo de préstamos y el cierre transaccional de nómina con roles y CSV. Queda pendiente el cotejo visual en navegador entre las dos versiones.
+
+Inventarios abre Bodegas, Categorías, Marcas, Unidades de medida y Plantillas contables en sus rutas administrativas. Cada catálogo incluye búsqueda, auditoría, alta, detalle, edición, cambio de estado y selectores. El traslado conserva la bodega principal de la empresa, las cuentas auxiliares por clase y la asignación de categorías a una plantilla. Las reglas de guardado se cotejaron con el servicio de inventario de Laravel y la presentación se trasladó desde las plantillas del respaldo.
+
+Los selectores de los modales que se abren sobre el espacio de trabajo conservan una sola instancia. Las pruebas de Edge cubren controles estáticos, resultados remotos, ubicación en cascada, reapertura y límites de pantalla.
+
+La ficha de Usuarios mantiene visible el interruptor Activo/Inactivo. El estado se guarda al editar otra cuenta con permiso y se muestra bloqueado al editar la propia cuenta o una cuenta global protegida. En Datos generales se puede añadir o cambiar la foto JPG, PNG o WebP de hasta 10 MB con vista previa y almacenamiento privado.
+
+Pasaron 71 pruebas de Rust y una integración HTTP ejecutada aparte sobre PostgreSQL descartable. La integración comprobó la nómina, los catálogos de Inventarios, el filtro de estado, el guardado de ambos estados de usuario y el rechazo al intentar desactivar la cuenta propia. También verificó el rechazo de una foto inválida, la carga y sustitución de una foto válida, la actualización del avatar y el rechazo a leer la foto desde otra empresa. En Edge se comprobó la vista previa, quitar la selección y enviar la foto desde el modal.
+
+### Carga de archivos en formularios de la copia Laravel
+
+| Pantalla | Carga revisada en Rust |
+| --- | --- |
+| Usuarios | Foto con vista previa, sustitución y lectura con acceso por empresa. |
+| Empresas | Logo y selección de certificado. El guardado de certificados requiere una compilación con soporte de firma. |
+| Caja y bancos | Importación de extractos CSV. |
+| Compras | Lectura de factura XML y respaldo PDF, JPG, PNG o WebP. |
+| Ambulatorio | Adjuntos PDF e imágenes JPG o PNG en los registros clínicos correspondientes. |
+| Importaciones | Catálogo de productos por XLSX o CSV y Personas por XLSX. |
+| Clientes y Proveedores | Pendiente cargar fotos y adjuntar documentos desde la ficha. La ficha de Clientes ya consulta los archivos guardados. |
+| Productos | Pendiente cargar, ordenar y reemplazar las fotos de la galería. |
+| Tributario | Pendiente el formulario de documentos de respaldo y la carga de archivos. |
+| Ventas | Pendiente la carga de XML de retenciones recibidas. |
 
 El respaldo contiene 859 archivos en los directorios de aplicación, configuración, migraciones, idiomas, módulos, recursos públicos, plantillas, rutas y pruebas. Todos tienen una ruta equivalente en el proyecto activo. Hay 53 archivos de contenido distinto y se conservan las versiones activas durante el traslado de funciones a Rust.
 

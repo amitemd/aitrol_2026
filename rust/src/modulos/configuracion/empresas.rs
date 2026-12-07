@@ -331,7 +331,7 @@ fn bandera(datos: &Value, obligatoria: bool) -> Result<Option<bool>, Error> {
     }
 }
 
-fn archivo<'a>(
+pub(super) fn archivo<'a>(
     datos: &'a Value,
     campo: &'static str,
     limite: usize,
@@ -430,6 +430,11 @@ pub(crate) fn url_logo(mime: Option<&str>, logo: Option<&str>) -> Option<String>
 }
 
 fn validar_logo(bytes: &[u8]) -> Option<&'static str> {
+    let (mime, ancho, alto) = formato_imagen(bytes)?;
+    (ancho <= 2048 && alto <= 2048).then_some(mime)
+}
+
+pub(super) fn formato_imagen(bytes: &[u8]) -> Option<(&'static str, u32, u32)> {
     let (mime, ancho, alto) = match bytes {
         [
             137,
@@ -478,7 +483,7 @@ fn validar_logo(bytes: &[u8]) -> Option<&'static str> {
         }
         _ => return None,
     };
-    ((1..=2048).contains(&ancho) && (1..=2048).contains(&alto)).then_some(mime)
+    (ancho > 0 && alto > 0).then_some((mime, ancho, alto))
 }
 
 fn dimensiones_jpeg(mut segmentos: &[u8]) -> Option<(u32, u32)> {

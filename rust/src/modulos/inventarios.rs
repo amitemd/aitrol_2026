@@ -16,6 +16,7 @@ use crate::{
 };
 
 pub(super) mod consultas;
+pub(super) mod catalogos;
 mod guia_emision;
 mod guia_estado;
 mod guia_pdf;
@@ -39,6 +40,7 @@ pub fn rutas() -> Router<Estado> {
         .route(AJUSTES, get(ajustes))
         .route("/inventarios/ajustes/{registro}", get(detalle_ajuste))
         .merge(consultas::rutas())
+        .merge(catalogos::rutas())
         .route("/inventarios/movimientos/crear", get(crear))
         .route(
             "/inventarios/movimientos/opciones/{catalogo}",

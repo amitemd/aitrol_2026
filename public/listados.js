@@ -331,6 +331,7 @@
         if (saving) event.preventDefault();
     });
     dialog.addEventListener('close', () => {
+        if (dialog.open) return;
         formRequest?.abort();
         body.replaceChildren();
         if (host) dialogHome.append(dialog);

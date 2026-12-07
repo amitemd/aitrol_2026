@@ -55,7 +55,7 @@ pub(super) fn documento(titulo: &str, cuerpo: String) -> Html<String> {
         <link rel="stylesheet" href="/hospitalizacion.css">
         <script src="/adminlte/js/jquery-3.7.1.min.js" defer></script>
     <script src="/adminlte/js/select2-4.0.13.full.min.js" defer></script>
-    <script src="/selectores.js?v=20261204" defer></script>
+    <script src="/selectores.js?v=20261207" defer></script>
         <script defer src="/ambulatorio-nativo.js"></script></head><body>{cuerpo}</body></html>"#
     ))
 }

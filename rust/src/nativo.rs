@@ -1177,6 +1177,7 @@ mod pruebas {
         use std::io::{Read, Write};
 
         let perfil = std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+        let archivos = std::path::Path::new(&perfil).parent().unwrap().join("archivos-privados");
         let valores: HashMap<_, _> = dotenvy::from_path_iter(perfil)
             .unwrap()
             .map(Result::unwrap)
@@ -1186,6 +1187,7 @@ mod pruebas {
         let base = configurar_base(&valores).unwrap();
         let mut estado = estado_prueba();
         estado.base = base.clone();
+        estado.archivos_privados = archivos.clone();
         let mut db = Conexion::abrir(base.clone()).unwrap();
         let id = |a| {
             emitir_sesion(&estado, &HeaderMap::new(), a, false).headers()[header::SET_COOKIE]
@@ -1196,7 +1198,10 @@ mod pruebas {
         let (sesion, sesion_ajena, solo_lectura) = (id(propio), id(ajeno), id(lector));
         let servidor = Router::new()
             .merge(crate::modulos::rrhh::rutas())
+            .merge(crate::modulos::inventarios::rutas())
+            .merge(crate::modulos::configuracion::http::rutas())
             .route("/configuraciones/contexto-operativo", post(panel::http::contexto))
+            .route("/cuenta/foto", get(panel::imagenes::perfil))
             .with_state(estado);
         let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let direccion = socket.local_addr().unwrap();
@@ -1219,6 +1224,46 @@ mod pruebas {
                 respuesta
             };
             crate::modulos::rrhh::pruebas::flujo(&mut db, &pedir, propio, segunda, &sesion, &sesion_ajena, &solo_lectura);
+            crate::modulos::inventarios::pruebas::catalogos_web(&mut db, &pedir, propio, segunda, &sesion, &sesion_ajena);
+            let usuarios = "/configuraciones/usuarios";
+            let correo = |db: &mut Conexion, id| db.exec_first::<String,_>("SELECT email FROM users WHERE id = ?", (id,))
+                .unwrap().unwrap().replace('@', "%40");
+            let lector_ficha = format!("{usuarios}/{lector}");
+            let lector_email = correo(&mut db, lector);
+            pedir("PUT", &lector_ficha, &sesion, &format!("name=Lector&email={lector_email}&activo=0"), 303);
+            assert_eq!(db.exec_first::<bool,_>("SELECT activo FROM users WHERE id = ?", (lector,)).unwrap(), Some(false));
+            let editar = format!("{lector_ficha}/editar");
+            let inactivo = pedir("GET", &editar, &sesion, "", 200);
+            assert!(inactivo.contains(r#"name="activo" value="1">"#));
+            pedir("PUT", &lector_ficha, &sesion, &format!("name=Lector&email={lector_email}&activo=0&activo=1"), 303);
+            assert_eq!(db.exec_first::<bool,_>("SELECT activo FROM users WHERE id = ?", (lector,)).unwrap(), Some(true));
+            assert!(pedir("GET", &editar, &sesion, "", 200).contains(r#"name="activo" value="1" checked"#));
+            let propia = format!("{usuarios}/{propio}");
+            let estado_propio = pedir("GET", &format!("{propia}/editar"), &sesion, "", 200);
+            assert!(estado_propio.contains(r#"role="switch" aria-label="Activo" disabled"#));
+            let propio_email = correo(&mut db, propio);
+            pedir("PUT", &propia, &sesion, &format!("name=Admin&email={propio_email}&activo=0"), 422);
+            assert_eq!(db.exec_first::<bool,_>("SELECT activo FROM users WHERE id = ?", (propio,)).unwrap(), Some(true));
+
+            let foto = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jrXkAAAAASUVORK5CYII=";
+            let formulario_foto = |imagen| json!({"_method":"PUT", "name":"Admin",
+                "email":propio_email.replace("%40","@"),"foto":{"nombre":"foto.png","base64":imagen}}).to_string();
+            assert!(pedir("GET", &format!("{propia}/editar"), &sesion, "", 200).contains("Foto del usuario"));
+            pedir("POST", &propia, &sesion, &formulario_foto("YXJjaGl2byBpbnZhbGlkbw=="), 422);
+            let ruta_archivo = |db: &mut Conexion| db.exec_first::<String,_>("SELECT foto FROM users WHERE id = ?",(propio,)).unwrap().unwrap();
+            let respuesta = pedir("POST", &propia, &sesion, &formulario_foto(foto), 200);
+            assert!(respuesta.contains("avatarActualizado") && respuesta.contains("/cuenta/foto?v="));
+            let primera = ruta_archivo(&mut db);
+            assert!(archivos.join(&primera).is_file());
+            let foto_url = format!("{propia}/foto");
+            assert!(pedir("GET", &foto_url, &sesion, "", 200).contains("content-type: image/png"));
+            pedir("GET", &foto_url, &sesion_ajena, "", 404);
+            assert!(pedir("GET", "/cuenta/foto", &sesion, "", 200).contains("content-type: image/png"));
+            assert!(pedir("GET", &format!("{propia}/editar"), &sesion, "", 200).contains("Cambiar fotografía"));
+            pedir("POST", &propia, &sesion, &formulario_foto(foto), 200);
+            let segunda = ruta_archivo(&mut db);
+            assert_ne!(primera, segunda);
+            assert!(!archivos.join(primera).exists() && archivos.join(segunda).is_file());
         }).await.unwrap();
         servidor.abort();
     }

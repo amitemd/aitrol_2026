@@ -3,9 +3,12 @@
 
     const formato = new Intl.NumberFormat('es-EC', { maximumFractionDigits: 1 });
     const preparadas = new WeakSet();
+    const propietarioDialogo = Symbol.for('aitrol.dialogo.propietario');
 
     function preparar(contenedor) {
         for (const tarjeta of contenedor.querySelectorAll('[data-ficha-adjunto]')) {
+            const propietario = tarjeta.closest('[data-ajax-dialog]')?.[propietarioDialogo];
+            if (propietario && propietario !== window) continue;
             if (preparadas.has(tarjeta)) continue;
             preparadas.add(tarjeta);
             const campo = tarjeta.querySelector('input[type="file"]');

@@ -1,7 +1,10 @@
 (() => {
     const initialized = new WeakSet();
+    const propietarioDialogo = Symbol.for('aitrol.dialogo.propietario');
 
     function setup(container) {
+        const propietario = container.closest('[data-ajax-dialog]')?.[propietarioDialogo];
+        if (propietario && propietario !== window) return;
         if (initialized.has(container)) return;
         initialized.add(container);
 
@@ -58,16 +61,19 @@
 
             function preseleccionar(select, dato, activo) {
                 if (!select) return;
-                if (dato) select.append(new Option(dato.text, dato.id, true, true));
-                $(select).prop('disabled', !activo).trigger('change.select2');
+                const valor = dato == null ? '' : String(dato.id);
+                if (dato && !Array.from(select.options).some(opcion => opcion.value === valor)) {
+                    select.add(new Option(dato.text, valor));
+                }
+                $(select).val(valor).prop('disabled', !activo).trigger('change.select2');
             }
 
             $(pais).prop('disabled', false);
             configurar(pais, 'pais');
             configurar(provincia, 'provincia', 'pais');
             configurar(ciudad, 'ciudad', 'provincia');
-            restablecer(provincia, false);
-            restablecer(ciudad, false);
+            $(provincia).prop('disabled', !pais.value);
+            $(ciudad).prop('disabled', !provincia?.value);
             let cambioManual = false;
             $(pais).on('change.ubicacion', () => {
                 cambioManual = true;
@@ -104,7 +110,7 @@
                     preseleccionar(provincia, datos.provincia, Boolean(datos.pais));
                     preseleccionar(ciudad, datos.ciudad, Boolean(datos.provincia));
                 } catch {
-                    if (!controlador.signal.aborted && !cambioManual) estado.textContent = 'No se pudo recuperar la ubicación seleccionada.';
+                    if (!controlador.signal.aborted && !cambioManual && estado) estado.textContent = 'No se pudo recuperar la ubicación seleccionada.';
                 }
             }
             container.addEventListener('aitrol:persona-ciudad', ({ detail }) => cargarSeleccion(detail));

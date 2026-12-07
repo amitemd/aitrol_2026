@@ -127,15 +127,15 @@ pub fn shell(
     } else if activa == "contabilidad.reportes.balance-financiero" {
         r#"<link rel="stylesheet" href="/balance-financiero.css"><script src="/balance-financiero.js" defer></script>"#
     } else if activa == "configuracion.usuarios.index" {
-        r#"<script src="/usuarios-form.js" defer></script>"#
+        r#"<script src="/usuarios-form.js?v=20261207" defer></script><script src="/adjuntos.js?v=20261207" defer></script>"#
     } else if activa == "rrhh.empleados.index" {
-        r#"<script src="/usuarios-form.js" defer></script><script src="/identificacion-persona.js" defer></script>"#
+        r#"<script src="/usuarios-form.js?v=20261207" defer></script><script src="/identificacion-persona.js" defer></script>"#
     } else if activa == "rrhh.contratos.index" {
-        r#"<script src="/usuarios-form.js" defer></script>"#
+        r#"<script src="/usuarios-form.js?v=20261207" defer></script>"#
     } else if activa == "configuracion.empresas.index" {
-        r#"<script src="/usuarios-form.js" defer></script><script src="/adjuntos.js" defer></script>"#
+        r#"<script src="/usuarios-form.js?v=20261207" defer></script><script src="/adjuntos.js?v=20261207" defer></script>"#
     } else if activa == "caja-bancos.extractos.index" {
-        r#"<script src="/adjuntos.js" defer></script>"#
+        r#"<script src="/adjuntos.js?v=20261207" defer></script>"#
     } else {
         ""
     };
@@ -143,7 +143,7 @@ pub fn shell(
     let avatar = if c.tiene_foto {
         r#"<img data-aitrol-avatar src="/cuenta/foto" alt="" hidden>"#
     } else {
-        ""
+        r#"<img data-aitrol-avatar alt="" hidden>"#
     };
     let mut accesos_clinicos = String::new();
     for (permitido, ruta, icono, etiqueta) in [
@@ -200,7 +200,8 @@ pub fn shell(
                 "configuracion.empresas.parametros" => "bi-percent",
                 _ => crate::modulos::comercial::icono_tesoreria(activa)
                     .or_else(||crate::modulos::activos_fijos::icono_menu(activa))
-                    .or_else(|| crate::modulos::rrhh::icono_menu(activa)).unwrap_or("bi-receipt"),
+                    .or_else(|| crate::modulos::rrhh::icono_menu(activa))
+                    .or_else(|| crate::modulos::inventarios::catalogos::icono_menu(activa)).unwrap_or("bi-receipt"),
             }
             .into(),
         ),

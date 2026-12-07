@@ -2,8 +2,11 @@
     'use strict';
 
     const formulariosPreparados = new WeakSet();
+    const propietarioDialogo = Symbol.for('aitrol.dialogo.propietario');
 
     function setup(form) {
+        const propietario = form.closest('[data-ajax-dialog]')?.[propietarioDialogo];
+        if (propietario && propietario !== window) return;
         const tablist = form.querySelector('.usuario-tabs');
         if (!tablist || formulariosPreparados.has(form)) return;
         formulariosPreparados.add(form);
@@ -48,7 +51,8 @@
         }, true);
 
         const invalid = form.querySelector('.is-invalid')?.closest('[data-usuario-panel]');
-        select(invalid?.dataset.usuarioPanel ?? 'generales');
+        const inicial = tabs.find(tab => tab.classList.contains('active')) ?? tabs[0];
+        select(invalid?.dataset.usuarioPanel ?? inicial?.dataset.usuarioTab);
         tablist.hidden = false;
 
         if (form.hasAttribute('data-ficha-producto')) {

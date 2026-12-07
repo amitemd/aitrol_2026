@@ -1,10 +1,19 @@
 (() => {
     'use strict';
 
+    const propietarioDialogo = Symbol.for('aitrol.dialogo.propietario');
+    const dialogoListado = document.querySelector('[data-ajax-dialog]');
+    if (dialogoListado) dialogoListado[propietarioDialogo] = window;
+
     const $ = window.jQuery;
     if (!$?.fn.select2) return;
 
     const geografico = '[data-ubicacion-pais], [data-ubicacion-provincia], [data-ubicacion-ciudad]';
+
+    function pertenece(campo) {
+        const propietario = campo.closest('[data-ajax-dialog]')?.[propietarioDialogo];
+        return propietario ? propietario === window : campo.ownerDocument === document;
+    }
 
     function anclarDesplegable(instancia, retencion) {
         const adaptador = instancia.dropdown;
@@ -66,7 +75,7 @@
         }
 
         function programarPosicion(evento) {
-            if (cuadro || (evento?.target instanceof Node && menu.contains(evento.target))) return;
+            if (cuadro || (evento?.target instanceof ventana.Node && menu.contains(evento.target))) return;
             cuadro = ventana.requestAnimationFrame(() => {
                 cuadro = 0;
                 posicionar();
@@ -92,8 +101,15 @@
             ventana.addEventListener('resize', programarPosicion, { passive: true, signal });
             viewport?.addEventListener('scroll', programarPosicion, { passive: true, signal });
             viewport?.addEventListener('resize', programarPosicion, { passive: true, signal });
-            dialogo?.addEventListener('close', () => instancia.close(), { signal });
+            dialogo?.addEventListener('close', () => {
+                if (!dialogo.open) instancia.close();
+            }, { signal });
             modal?.addEventListener('hide.bs.modal', () => instancia.close(), { signal });
+            if (ventana !== window) {
+                campo.ownerDocument.addEventListener('pointerdown', (evento) => {
+                    if (!campo.contains(evento.target) && !capa.contains(evento.target)) instancia.close();
+                }, { capture: true, signal });
+            }
             capa.style.visibility = '';
             presencia = new IntersectionObserver(([entrada]) => {
                 capa.style.visibility = entrada.isIntersecting ? '' : 'hidden';
@@ -111,6 +127,7 @@
     }
 
     function inicializar(select, configuracion = {}) {
+        if (!pertenece(select)) return null;
         const campo = $(select);
         if (campo.data('select2')) return campo;
         const contenedor = select.closest('dialog, .modal, [data-select2-contenedor]');
@@ -131,6 +148,7 @@
         });
         const instancia = campo.data('select2');
         anclarDesplegable(instancia, select.hasAttribute('data-retencion-catalogo'));
+        campo.on('focus.aitrolNativo', () => instancia.selection.$selection[0].focus());
         if (teniaFoco) instancia.selection.$selection[0].focus();
         if (select.hasAttribute('data-select2-notificar')) {
             campo.on('select2:select.aitrolNativo select2:clear.aitrolNativo', () => {
@@ -142,7 +160,7 @@
     }
 
     function preparar(select) {
-        if (select.matches(geografico + ', [data-select2-nativo]') || select.closest('.swal2-container')) return;
+        if (!pertenece(select) || select.matches(geografico + ', [data-select2-nativo]') || select.closest('.swal2-container')) return;
         const url = select.dataset.select2Url;
         const retencion = select.hasAttribute('data-retencion-catalogo');
         let requiereBusqueda = false;
@@ -197,29 +215,35 @@
         }
     }
 
-    $(document).on('select2:select select2:clear', '[data-retencion-catalogo]', function (evento) {
-        completarRetencion(this, evento.params?.data);
-    });
     function limpiarCodigo(select) {
         $(select).val('').trigger('change');
         completarRetencion(select);
     }
-    $(document).on('change', '[data-retencion-tipo]', function () {
-        limpiarCodigo(this.closest('[data-comercial-linea]').querySelector('[data-retencion-catalogo]'));
-    });
-    $(document).on('change', 'form [name="fecha"]', function () {
-        this.form.querySelectorAll('[data-retencion-catalogo]').forEach(limpiarCodigo);
-    });
+
+    function eventosRetencion(raiz, dialogo) {
+        const corresponde = (campo) => campo.closest('[data-ajax-dialog]') === dialogo;
+        $(raiz).on('select2:select select2:clear', '[data-retencion-catalogo]', function (evento) {
+            if (corresponde(this)) completarRetencion(this, evento.params?.data);
+        });
+        $(raiz).on('change', '[data-retencion-tipo]', function () {
+            if (corresponde(this)) limpiarCodigo(this.closest('[data-comercial-linea]').querySelector('[data-retencion-catalogo]'));
+        });
+        $(raiz).on('change', 'form [name="fecha"]', function () {
+            if (corresponde(this)) this.form.querySelectorAll('[data-retencion-catalogo]').forEach(limpiarCodigo);
+        });
+    }
+    eventosRetencion(document, null);
+    if (dialogoListado) eventosRetencion(dialogoListado, dialogoListado);
 
     window.aitrolSelect2 = inicializar;
     document.querySelectorAll('select').forEach(preparar);
     function recorrer(node, accion) {
-        if (!(node instanceof Element)) return;
+        if (node.nodeType !== Node.ELEMENT_NODE) return;
         if (node.matches('select')) accion(node);
         else node.querySelectorAll('select').forEach(accion);
     }
 
-    new MutationObserver((changes) => {
+    const observador = new MutationObserver((changes) => {
         for (const change of changes) {
             for (const node of change.addedNodes) {
                 if (node.isConnected) recorrer(node, preparar);
@@ -230,5 +254,8 @@
                 });
             }
         }
-    }).observe(document.body, { childList: true, subtree: true });
+    });
+    const opciones = { childList: true, subtree: true };
+    observador.observe(document.body, opciones);
+    if (dialogoListado) observador.observe(dialogoListado, opciones);
 })();

@@ -1,6 +1,6 @@
 use std::{
     io::Read,
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
 };
 
 use crate::persistencia::{Conexion, Consulta};
@@ -80,6 +80,19 @@ pub(crate) fn leer(
     ruta: &str,
     pdf: bool,
 ) -> Option<(&'static str, Vec<u8>)> {
+    let esperado = ruta_segura(raiz, directorio, ruta)?;
+    const LIMITE: u64 = 10 * 1024 * 1024;
+    let mut archivo = std::fs::File::open(esperado).ok()?.take(LIMITE + 1);
+    let mut bytes = Vec::new();
+    archivo.read_to_end(&mut bytes).ok()?;
+    if bytes.len() > LIMITE as usize {
+        return None;
+    }
+    let tipo = tipo(&bytes, pdf)?;
+    Some((tipo, bytes))
+}
+
+pub(crate) fn ruta_segura(raiz: &Path, directorio: &str, ruta: &str) -> Option<PathBuf> {
     let directorio = Path::new(directorio);
     let ruta = Path::new(ruta);
     let archivo = ruta.strip_prefix(directorio).ok()?;
@@ -92,14 +105,11 @@ pub(crate) fn leer(
     if std::fs::canonicalize(&esperado).ok()? != esperado {
         return None;
     }
-    const LIMITE: u64 = 10 * 1024 * 1024;
-    let mut archivo = std::fs::File::open(esperado).ok()?.take(LIMITE + 1);
-    let mut bytes = Vec::new();
-    archivo.read_to_end(&mut bytes).ok()?;
-    if bytes.len() > LIMITE as usize {
-        return None;
-    }
-    let tipo = match bytes.as_slice() {
+    Some(esperado)
+}
+
+fn tipo(bytes: &[u8], pdf: bool) -> Option<&'static str> {
+    Some(match bytes {
         [b'%', b'P', b'D', b'F', b'-', ..] if pdf => "application/pdf",
         [0xff, 0xd8, 0xff, ..] => "image/jpeg",
         [137, 80, 78, 71, 13, 10, 26, 10, ..] => "image/png",
@@ -119,6 +129,5 @@ pub(crate) fn leer(
             ..,
         ] => "image/webp",
         _ => return None,
-    };
-    Some((tipo, bytes))
+    })
 }
