@@ -745,7 +745,16 @@ pub(crate) mod pruebas {
             VALUES (?,?,'compras','documentos','COMPRA-CTX',0,'Proveedor de prueba',?,10000,0,10000) RETURNING id",
             (empresa,sucursal,hoy)).unwrap().unwrap();
         let lista = peticion("GET", "/compras/documentos", sesion, "", 200);
-        assert!(lista.contains("COMPRA-CTX") && lista.contains("Generar retención"));
+        assert!(lista.contains("COMPRA-CTX") && lista.contains("Generar retención")
+            && lista.contains("Creado por") && lista.contains("Factura de compra COMPRA-CTX"));
+        let visor_venta = peticion("GET", &format!("/ventas/documentos/{venta}"), sesion, "", 200);
+        assert!(visor_venta.contains("visor-factura") && visor_venta.contains("Facturar a")
+            && visor_venta.contains("USD 99.50"));
+        let visor_compra = format!("/compras/documentos/{compra}");
+        let sin_respaldo = peticion("GET", &visor_compra, sesion, "", 200);
+        assert!(sin_respaldo.contains("visor-factura") && sin_respaldo.contains("Comprador")
+            && !sin_respaldo.contains("visor-factura__respaldo"));
+        peticion("GET", &format!("{visor_compra}?respaldo=1"), sesion, "", 404);
         assert!(
             peticion(
                 "GET",
@@ -768,9 +777,11 @@ pub(crate) mod pruebas {
         assert!(
             archivo.contains("content-type: application/pdf") && archivo.ends_with("%PDF-1.7\n")
         );
-        assert!(
-            peticion("GET", "/compras/documentos", sesion, "", 200)
-                .contains(&format!("{respaldo}/archivo"))
-        );
+        let vista_respaldo = format!("{visor_compra}?respaldo=1");
+        assert!(peticion("GET", "/compras/documentos", sesion, "", 200).contains(&vista_respaldo));
+        let visor_con_respaldo = peticion("GET", &vista_respaldo, sesion, "", 200);
+        assert!(visor_con_respaldo.contains("visor-factura__pdf")
+            && visor_con_respaldo.contains(&format!("{respaldo}/archivo?descargar=1")));
+        peticion("GET", &vista_respaldo, ajena, "", 404);
     }
 }

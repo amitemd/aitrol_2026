@@ -99,6 +99,8 @@ pub struct DatosAcciones {
     pub cotejada: bool,
     pub saldo_cobro: i128,
     pub estado_sri: Option<String>,
+    pub mostrar_estado_sri: bool,
+    pub auditoria: [Option<String>; 4],
 }
 
 pub struct Detalle {
@@ -112,6 +114,7 @@ pub struct Detalle {
     pub estado_sri: Option<String>,
     pub xml_retencion: bool,
     pub xml_compra: bool,
+    pub respaldo_mime: Option<String>,
     pub numero_asiento: Option<u64>,
     pub cotejo: Option<CotejoDetalle>,
     pub compra_cotejada: bool,

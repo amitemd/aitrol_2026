@@ -12,13 +12,19 @@ use super::{
     dominio::{Ambito, Detalle, Registro},
 };
 
+pub(super) struct Opciones<'a> {
+    pub volver: &'a str,
+    pub asiento: bool,
+    pub documentos: bool,
+    pub respaldo: Option<&'a str>,
+}
+
 pub(super) fn factura(
     db: &mut Conexion,
     ambito: &Ambito,
     detalle: &Detalle,
     registro: Registro,
-    ver_asiento: bool,
-    ver_documentos: bool,
+    opciones: Opciones<'_>,
 ) -> mysql::Result<String> {
     let d = &detalle.documento;
     let compra = matches!(registro, Registro::Compra);
@@ -61,7 +67,12 @@ pub(super) fn factura(
             .unwrap_or(0);
         Some(i128::from(d.total) + ajuste)
     };
-    let emisor = &datos["emisor"];
+    let emisor_xml = if compra {
+        datos["xml_recibido"].as_str().and_then(emisor_xml)
+    } else {
+        None
+    };
+    let emisor = emisor_xml.as_ref().unwrap_or(&datos["emisor"]);
     type Proveedor = (Option<String>, Option<String>, Option<String>);
     let proveedor: Option<Proveedor> = if compra {
         db.exec_first(
@@ -197,20 +208,19 @@ pub(super) fn factura(
         texto(&datos["plazo_dias"]).as_deref(),
     );
     campo(&mut comprobante, "Ambiente SRI", detalle.ambiente);
-    campo(
-        &mut comprobante,
-        "Estado SRI",
-        detalle.estado_sri.as_deref(),
-    );
-    if ver_asiento {
-        campo(
-            &mut comprobante,
-            "Contabilidad",
-            detalle
-                .numero_asiento
-                .map(|n| format!("Asiento N.º {n}"))
-                .as_deref(),
-        );
+    if opciones.asiento {
+        let asientos = super::mysql::referencias(db, ambito.empresa, &[d.id])?;
+        if let Some((original, reversion)) = asientos.get(&d.id) {
+            let referencias = [
+                original.map(|(_, n)| format!("Asiento N.º {n}")),
+                reversion.map(|(_, n)| format!("Reversión N.º {n}")),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+            campo(&mut comprobante, "Contabilidad", Some(&referencias));
+        }
     }
     campo(
         &mut comprobante,
@@ -279,7 +289,7 @@ pub(super) fn factura(
         );
     }
     let total = decimal(d.total.into(), 100, 2);
-    let archivo = if compra && ver_documentos && detalle.xml_compra {
+    let archivo = if compra && opciones.documentos && detalle.xml_compra {
         format!(
             r#"<a class="btn btn-sm btn-outline-primary mt-2" href="/compras/documentos/{}/xml">Descargar XML</a>"#,
             d.id
@@ -287,17 +297,83 @@ pub(super) fn factura(
     } else {
         String::new()
     };
+    let mut sri = String::new();
+    if !compra && detalle.clave_acceso.is_some() {
+        let (etiqueta, clase) =
+            super::sri::etiqueta(detalle.estado_sri.as_deref().unwrap_or("PENDIENTE"));
+        write!(sri,r#"<div class="d-flex flex-wrap align-items-center gap-2 my-2"><span class="badge {clase}">SRI · {}</span>"#,e(etiqueta)).unwrap();
+        if opciones.documentos {
+            let id = d.id;
+            if super::sri::estados(db, ambito.empresa, &[id])?
+                .get(&id)
+                .is_some_and(|(estado, tiene_xml)| estado == "AUTORIZADO" && *tiene_xml)
+            {
+                write!(sri,r#"<a class="btn btn-sm btn-outline-primary" href="/ventas/documentos/{id}/sri/xml">Descargar XML</a>"#).unwrap();
+            }
+            write!(sri,r#"<a class="btn btn-sm btn-outline-secondary" href="/ventas/documentos/{id}/sri">Ver log</a>"#).unwrap();
+        }
+        sri.push_str("</div>");
+    }
+    let respaldo = opciones
+        .respaldo
+        .map_or_else(String::new, |mime| vista_respaldo(d.id, mime));
+    let mut cotejo = String::new();
+    super::vista::cotejo_detalle(&mut cotejo, detalle);
+    let volver = e(opciones.volver);
     Ok(format!(
-        r#"<div class="app-content"><div class="container-fluid"><article class="archivo-documentos__hoja visor-factura" data-bs-theme="light" data-ajax-form>
+        r#"<div class="app-content py-3"><div class="container-fluid">
+        <h1 class="visually-hidden">{tipo} {numero}</h1><article class="archivo-documentos__hoja visor-factura" data-bs-theme="light" data-ajax-form>
         <header class="visor-factura__encabezado"><div><div class="visor-factura__emisor">{logo}<h3>{nombre_emisor}</h3></div><dl class="visor-factura__ficha mt-2">{ficha}</dl></div>
         <div><span class="visor-factura__tipo">{tipo}</span><p class="visor-factura__numero">{numero}</p><dl class="visor-factura__ficha">{emision}</dl></div></header>
         <div class="visor-factura__datos"><section><h3>{comprador}</h3><p class="fw-semibold mb-1">{nombre_cliente}</p>{cliente}</section>
-        <section><h3>Datos del comprobante</h3><dl class="visor-factura__ficha">{comprobante}</dl>{archivo}</section></div>
+        <section><h3>Datos del comprobante</h3><dl class="visor-factura__ficha">{comprobante}</dl>{archivo}{sri}</section></div>
         <div class="table-responsive visor-factura__detalle"><table class="table align-middle mb-0"><caption class="visually-hidden">Productos y servicios facturados</caption>
         <thead><tr><th>Código</th><th>Descripción</th><th class="text-end">Cantidad</th><th class="text-end">Precio unitario</th><th class="text-end">Total</th></tr></thead><tbody>{lineas}</tbody></table></div>
         <footer class="visor-factura__pie">{adicional}<dl class="visor-factura__totales">{totales}<div class="visor-factura__gran-total"><dt>Total</dt><dd>USD {total}</dd></div></dl></footer>
-        </article></div></div>"#
+        {cotejo}{respaldo}</article>
+        <div class="d-flex justify-content-center mt-3"><a href="{volver}" class="btn btn-outline-secondary">Cerrar</a></div></div></div>"#
     ))
+}
+
+fn vista_respaldo(id: u64, mime: &str) -> String {
+    let ruta = format!("/compras/documentos/{id}/respaldo/archivo");
+    let vista = if mime == "application/pdf" {
+        format!(
+            r#"<iframe class="visor-factura__pdf" src="{ruta}" title="PDF de respaldo de la compra" loading="lazy"></iframe>"#
+        )
+    } else {
+        format!(
+            r#"<img class="img-fluid d-block mx-auto" src="{ruta}" alt="Archivo de respaldo de la compra" loading="lazy">"#
+        )
+    };
+    format!(
+        r#"<section class="visor-factura__respaldo"><div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+        <h3 class="h6 mb-0">Archivo de respaldo</h3><a class="btn btn-sm btn-outline-primary" href="{ruta}?descargar=1">Descargar archivo</a></div>{vista}</section>"#
+    )
+}
+
+fn emisor_xml(xml: &str) -> Option<Value> {
+    let raiz = super::xml::leer(xml).ok()?;
+    let comprobante;
+    let factura = if raiz.nombre() == "autorizacion" {
+        comprobante = super::xml::leer(raiz.valor("comprobante")).ok()?;
+        &comprobante
+    } else {
+        &raiz
+    };
+    if factura.nombre() != "factura" {
+        return None;
+    }
+    let datos = factura.hijo("infoTributaria")?;
+    let sucursal = factura
+        .hijo("infoFactura")
+        .map_or("", |info| info.valor("dirEstablecimiento"));
+    Some(serde_json::json!({
+        "razon_social": datos.valor("razonSocial"),
+        "ruc": datos.valor("ruc"),
+        "direccion": datos.valor("dirMatriz"),
+        "sucursal": sucursal,
+    }))
 }
 
 fn campo(html: &mut String, etiqueta: &str, valor: Option<&str>) {

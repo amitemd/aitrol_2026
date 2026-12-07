@@ -52,11 +52,14 @@ pub fn rutas() -> axum::Router<Estado> {
                 axum::routing::get(
                     move |State(estado): State<Estado>,
                           headers: HeaderMap,
+                          Query(q): Query<HashMap<String, String>>,
                           Path(id): Path<String>| async move {
                         let Some(id) = id_documento(&id) else {
                             return StatusCode::NOT_FOUND.into_response();
                         };
-                        atender(estado, headers, registro, ruta, Peticion::Detalle(id)).await
+                        let respaldo = matches!(registro, Registro::Compra)
+                            && q.get("respaldo").is_some_and(|valor| matches!(valor.as_str(), "1" | "true" | "on" | "yes"));
+                        atender(estado, headers, registro, ruta, Peticion::Detalle(id, respaldo)).await
                     },
                 ),
             )
@@ -134,7 +137,7 @@ enum Peticion {
     Listado(HashMap<String, String>),
     ArchivoDirectorio(&'static str,&'static str,&'static str,HashMap<String,String>),
     DetalleArchivoDirectorio(&'static str,&'static str,u64),
-    Detalle(u64),
+    Detalle(u64, bool),
     Trazabilidad(u64),
     LogSri(u64),
     XmlSri(u64),
@@ -654,8 +657,10 @@ async fn atender(
                     .map_err(fallo)?.ok_or(StatusCode::NOT_FOUND)?;
                 if matches!(registro, Registro::Venta | Registro::Compra) {
                     let ambito = Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};
-                    super::archivo_clientes::factura(&mut db,&ambito,&detalle,registro,
-                        cuenta.permiso("contabilidad.asientos.index","leer"),cuenta.permiso(registro.permiso(),"leer")).map_err(error_db)?
+                    super::archivo_clientes::factura(&mut db,&ambito,&detalle,registro,super::archivo_clientes::Opciones {
+                        volver: ruta, asiento: cuenta.permiso("contabilidad.asientos.index","leer"),
+                        documentos: cuenta.permiso(registro.permiso(),"leer"), respaldo: None,
+                    }).map_err(error_db)?
                 } else {
                     let ruta = if registro.origen().0 == "compras" {"/compras/retenciones"} else {"/ventas/retenciones"};
                     vista::detalle_archivo_clientes(registro, ruta, &detalle,
@@ -684,7 +689,7 @@ async fn atender(
                     aprobaciones:cuenta.permiso("compras.aprobaciones.index","leer"),
                 })
             }
-            Peticion::Detalle(id) => {
+            Peticion::Detalle(id, ver_respaldo) => {
                 let detalle = aplicacion::detalle(
                     &mut repositorio,
                     &contexto,
@@ -694,8 +699,18 @@ async fn atender(
                 )
                 .map_err(fallo)?
                 .ok_or(StatusCode::NOT_FOUND)?;
-                vista::detalle(registro, ruta, &detalle, cuenta.permiso(registro.permiso(), "actualizar")
-                    && (!matches!(registro, Registro::DevolucionCompra | Registro::NotaCreditoCompra) || puede_reponer))
+                if matches!(registro, Registro::Venta | Registro::Compra) {
+                    let respaldo = if ver_respaldo {
+                        Some(detalle.respaldo_mime.as_deref().ok_or(StatusCode::NOT_FOUND)?)
+                    } else { None };
+                    let ambito = Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};
+                    super::archivo_clientes::factura(&mut db,&ambito,&detalle,registro,super::archivo_clientes::Opciones {
+                        volver: ruta, asiento: cuenta.permiso("contabilidad.asientos.index","leer"), documentos: true, respaldo,
+                    }).map_err(error_db)?
+                } else {
+                    vista::detalle(registro, ruta, &detalle, cuenta.permiso(registro.permiso(), "actualizar")
+                        && (!matches!(registro, Registro::DevolucionCompra | Registro::NotaCreditoCompra) || puede_reponer))
+                }
             }
             Peticion::Trazabilidad(id) => {
                 let detalle = aplicacion::detalle(&mut repositorio,&contexto,cabecera.periodo,registro,id)

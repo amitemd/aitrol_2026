@@ -108,6 +108,9 @@ fn consultar(
     )?;
     let ids: Vec<_> = filas.iter().map(|fila| fila.0).collect();
     let asientos=referencias(db,ambito.empresa,&ids)?;
+    let mut autores = if matches!(registro, Registro::Venta | Registro::Compra) {
+        auditoria_facturas(db, ambito, &ids)?
+    } else { BTreeMap::new() };
     let saldos=if matches!(registro,Registro::Venta) { super::cobro::saldos(db,ambito,&ids)? } else { BTreeMap::new() };
     let estados=if matches!(registro,Registro::Venta) { super::sri::estados(db,ambito.empresa,&ids)? } else { BTreeMap::new() };
     let cotejadas = if matches!(registro,Registro::Compra) && !ids.is_empty()
@@ -118,6 +121,7 @@ fn consultar(
     } else { Vec::new() };
     let documentos = filas.into_iter().map(|(id, mut numero, fecha, tercero, subtotal, impuesto, total, anulado, fiscal, estado_aprobacion)| {
         let datos: serde_json::Value = fiscal.as_deref().and_then(|texto|serde_json::from_str(texto).ok()).unwrap_or_default();
+        let tiene_clave = datos["clave_acceso"].as_str().and_then(fiscal::clave_de_acceso).is_some();
         let (asiento,reversion)=asientos.get(&id).copied().unwrap_or_default();
         let clave_compra = matches!(registro,Registro::Compra).then(||
             datos["clave_acceso"].as_str().and_then(fiscal::clave_de_acceso).or_else(||fiscal::clave_de_acceso(&numero))).flatten().map(str::to_owned);
@@ -134,8 +138,10 @@ fn consultar(
             acciones: DatosAcciones { asiento,reversion,estado_aprobacion,clave_compra,xml,
                 respaldo: datos["respaldo_compra"]["ruta"].as_str().is_some_and(|s|!s.is_empty()),cotejada:cotejadas.contains(&id),
                 saldo_cobro:i128::from(total)+saldos.get(&id).copied().unwrap_or(0),
-                estado_sri:(matches!(registro,Registro::Venta) && (estados.contains_key(&id) || datos["clave_acceso"].as_str().and_then(fiscal::clave_de_acceso).is_some()))
-                    .then(||estados.get(&id).map_or_else(||"PENDIENTE".to_owned(),|(estado,_)|estado.clone())) } }
+                estado_sri:(matches!(registro,Registro::Venta) && (estados.contains_key(&id) || tiene_clave))
+                    .then(||estados.get(&id).map_or_else(||"PENDIENTE".to_owned(),|(estado,_)|estado.clone())),
+                mostrar_estado_sri: matches!(registro,Registro::Venta) && tiene_clave,
+                auditoria: autores.remove(&id).unwrap_or_default() } }
     }).collect();
     Ok(Pagina {
         total: total.unwrap_or(0),
@@ -144,6 +150,21 @@ fn consultar(
 }
 
 type Referencia = (Option<(u64,u64)>, Option<(u64,u64)>);
+
+fn auditoria_facturas(db: &mut Conexion, ambito: &Ambito, ids: &[u64]) -> mysql::Result<BTreeMap<u64,[Option<String>;4]>> {
+    if ids.is_empty() { return Ok(BTreeMap::new()); }
+    let marcas = vec!["?"; ids.len()].join(",");
+    let p = Params::Positional([ambito.empresa,ambito.sucursal].into_iter().chain(ids.iter().copied()).map(Value::from).collect());
+    let creada = db.sql("DATE_FORMAT(d.created_at - INTERVAL 5 HOUR,'%d/%m/%Y')","to_char(d.created_at - INTERVAL '5 hours','DD/MM/YYYY')");
+    let editada = db.sql("DATE_FORMAT(d.updated_at - INTERVAL 5 HOUR,'%d/%m/%Y')","to_char(d.updated_at - INTERVAL '5 hours','DD/MM/YYYY')");
+    type Fila = (u64, Option<String>, Option<String>, Option<String>, Option<String>);
+    let filas: Vec<Fila> = db.exec(format!("SELECT d.id,creador.name,{creada},editor.name,
+        CASE WHEN d.id_usuario_anulacion IS NULL AND d.updated_at=d.created_at THEN NULL ELSE {editada} END
+        FROM com_documentos d LEFT JOIN users creador ON creador.id=d.id_usuario_creacion AND creador.id_empresa=d.id_empresa
+        LEFT JOIN users editor ON editor.id=d.id_usuario_anulacion AND editor.id_empresa=d.id_empresa
+        WHERE d.id_empresa=? AND d.id_sucursal=? AND d.id IN ({marcas})"), p)?;
+    Ok(filas.into_iter().map(|(id,creador,creada,editor,editada)| (id,[creador,creada,editor,editada])).collect())
+}
 
 pub(super) fn referencias(db:&mut Conexion,empresa:u64,ids:&[u64])->mysql::Result<BTreeMap<u64,Referencia>> {
     let mut referencias=BTreeMap::<u64,Referencia>::new();
@@ -330,6 +351,11 @@ fn buscar(
         ambiente,
         estado_sri,
         xml_compra: datos["xml_recibido"].as_str().is_some_and(|xml| !xml.is_empty()),
+        respaldo_mime: datos["respaldo_compra"]["ruta"].as_str()
+            .filter(|ruta| !ruta.is_empty())
+            .and_then(|_| datos["respaldo_compra"]["mime"].as_str())
+            .filter(|mime| matches!(*mime, "application/pdf" | "image/jpeg" | "image/png" | "image/webp"))
+            .map(str::to_owned),
         xml_retencion: ["xml_retencion", "xml_firmado"].iter().any(|clave| datos[*clave].as_str().is_some_and(|xml| !xml.is_empty())),
         numero_asiento,
         cotejo,
@@ -370,6 +396,9 @@ mod pruebas {
         ",
         )
         .unwrap();
+        db.query_drop("ALTER TABLE com_documentos ADD id_usuario_creacion BIGINT, ADD id_usuario_anulacion BIGINT,
+            ADD created_at DATETIME, ADD updated_at DATETIME").unwrap();
+        db.query_drop("CREATE TEMPORARY TABLE users (id BIGINT, id_empresa BIGINT, name VARCHAR(100))").unwrap();
         let mut db = Conexion::Maria(db);
         let ambito = Ambito {
             empresa: 7,

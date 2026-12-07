@@ -18,7 +18,13 @@ pub struct Acciones {
 }
 
 pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &Pagina, acciones: &Acciones) -> String {
-    let titulo = registro.titulo();
+    let factura = matches!(registro, Registro::Venta | Registro::Compra);
+    let titulo = match registro {
+        Registro::Venta => "Lista de ventas",
+        Registro::Compra => "Lista de compras",
+        _ => registro.titulo(),
+    };
+    let icono = if factura {"bi-receipt-cutoff"} else {"bi-receipt"};
     let q = escapar(filtros.q);
     let desde = escapar(filtros.desde.unwrap_or_default());
     let hasta = escapar(filtros.hasta.unwrap_or_default());
@@ -32,9 +38,10 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
         format!(r#"<a class="btn btn-outline-secondary" href="{ruta}" data-ajax-list-link>Limpiar</a>"#)
     } else { String::new() };
     let registros=if total==1 {"documento"}else{"documentos"};
+    let total_visible = |valor: u64| if factura { super::reportes_web::decimal(valor.into(),2) } else { importe(valor) };
     let crear = match (registro, acciones.crear) {
-        (Registro::Compra, true) => r#"<a class="btn btn-primary ms-auto" href="/compras/documentos/crear"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva compra</a>"#,
-        (Registro::Venta, true) => r#"<a class="btn btn-primary ms-auto" href="/ventas/documentos/crear"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva factura</a>"#,
+        (Registro::Compra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/documentos/crear" data-workspace-link="compras.documentos.create" data-workspace-label="Nueva compra" data-workspace-forward aria-label="Nueva compra"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva compra</span></a>"#,
+        (Registro::Venta, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/ventas/documentos/crear" data-workspace-link="ventas.documentos.create" data-workspace-label="Nueva factura" data-workspace-forward aria-label="Nueva factura"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva factura</span></a>"#,
         (Registro::RetencionCompra, true) => r#"<a class="btn btn-primary ms-auto" href="/compras/retenciones/crear"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva retención</a>"#,
         (Registro::RetencionVenta, true) => r#"<a class="btn btn-primary ms-auto" href="/ventas/retenciones/crear"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva retención</a>"#,
         (Registro::OrdenCompra, true) => r#"<a class="btn btn-primary ms-auto" href="/compras/ordenes-compra/crear">Nueva orden</a>"#,
@@ -43,10 +50,14 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     let aprobaciones = if matches!(registro, Registro::OrdenCompra) && acciones.aprobaciones {
         r#"<a class="btn btn-outline-primary" href="/compras/ordenes-compra/aprobaciones">Aprobaciones</a>"#
     } else { "" };
+    let titulos_auditoria = if factura {
+        "<th>Creado por</th><th>Creado el</th><th>Modificado por</th><th>Modificado el</th>"
+    } else { "" };
     let mut html = format!(
         r#"<div class="app-content-header clientes-cabecera">
-      <div class="container-fluid d-flex gap-3 align-items-center"><span class="clientes-icono" aria-hidden="true"><i class="bi bi-receipt"></i></span>
-      <div><h1 class="mb-0 fs-3 fw-semibold">{titulo}</h1><small class="text-body-secondary">{subtitulo}</small></div>{crear}{aprobaciones}</div></div>
+      <div class="container-fluid d-flex flex-nowrap flex-md-wrap align-items-center justify-content-between gap-2 gap-md-3">
+      <div class="d-flex align-items-center gap-2 gap-md-3 listado-cabecera-titulo"><span class="clientes-icono" aria-hidden="true"><i class="bi {icono}"></i></span>
+      <div><h1 class="mb-0 fs-3 fw-semibold">{titulo}</h1><p class="mb-0 text-body-secondary">{subtitulo}</p></div></div>{crear}{aprobaciones}</div></div>
       <div class="app-content"><div class="container-fluid"><div class="card clientes-directorio" data-ajax-list>
       <form action="{ruta}" method="get" class="row g-2 align-items-end m-0 p-3 border-bottom" role="search" data-ajax-search>
         <div class="col-12 col-sm-5 col-lg-4"><label class="form-label" for="q">Buscar</label>
@@ -57,10 +68,11 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
       </form>
       <div class="px-3 py-2 small text-body-secondary border-bottom">{total} {registros}</div>
       <div class="table-responsive"><table class="table table-hover align-middle mb-0"><caption class="visually-hidden">{titulo}</caption>
-      <thead class="clientes-tabla-cabecera"><tr><th>{numero_titulo}</th><th>Fecha</th><th>{tercero}</th><th class="text-end">Total</th><th>Estado</th><th scope="col" class="text-end">Acciones</th></tr></thead><tbody>"#
+      <thead class="clientes-tabla-cabecera"><tr><th>{numero_titulo}</th><th>Fecha</th><th>{tercero}</th><th class="text-end">Total</th><th>Estado</th>{titulos_auditoria}<th scope="col" class="text-end">Acciones</th></tr></thead><tbody>"#
     );
     if pagina.documentos.is_empty() {
-        html.push_str(r#"<tr><td colspan="6" class="text-center p-4">No hay documentos para los filtros seleccionados.</td></tr>"#);
+        let columnas = if factura { 10 } else { 6 };
+        write!(html,r#"<tr><td colspan="{columnas}" class="text-center p-4 text-body-secondary">No hay documentos para los filtros seleccionados.</td></tr>"#).unwrap();
     }
     for d in &pagina.documentos {
         let (estado, clase) = match (d.anulado,d.acciones.estado_aprobacion.as_deref()) {
@@ -82,13 +94,10 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
                 std::cmp::Ordering::Equal=>"Saldada",
                 std::cmp::Ordering::Greater=>"Por cobrar",
             };
-            write!(estado_adicional,r#"<small class="d-block text-body-secondary mt-1">{etiqueta}</small>"#).unwrap();
-            if saldo!=0 {
-                write!(estado_adicional,r#"<small class="d-block text-body-secondary">USD {}</small>"#,
-                    importe(saldo.unsigned_abs().min(u128::from(u64::MAX)) as u64)).unwrap();
-            }
+            let monto = if saldo == 0 {String::new()} else {format!(" · USD {}",super::reportes_web::decimal(saldo.abs(),2))};
+            write!(estado_adicional,r#"<small class="d-block text-body-secondary mt-1">{etiqueta}{monto}</small>"#).unwrap();
         }
-        if let Some(sri)=&d.acciones.estado_sri {
+        if let Some(sri)=d.acciones.estado_sri.as_deref().filter(|_| d.acciones.mostrar_estado_sri) {
             let (etiqueta,clase)=super::sri::etiqueta(sri);
             write!(estado_adicional,r#"<span class="badge {clase} mt-1">SRI · {}</span>"#,escapar(etiqueta)).unwrap();
         }
@@ -98,36 +107,82 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
             write!(referencia,r#"<small class="d-block fw-normal text-body-secondary">{}</small>"#,
                 [numero,reversion].into_iter().flatten().collect::<Vec<_>>().join(" · ")).unwrap();
         }
+        let mut auditoria = String::new();
+        if factura {
+            for celda in &d.acciones.auditoria {
+                write!(auditoria,r#"<td class="text-nowrap">{}</td>"#,escapar(celda.as_deref().unwrap_or("—"))).unwrap();
+            }
+        }
+        let detalle = match registro {
+            Registro::Venta => format!("Factura {}",escapar(&d.numero)),
+            Registro::Compra => format!("Factura de compra {}",escapar(&d.numero)),
+            _ => "Detalle del documento".to_owned(),
+        };
         let menu=menu_documento(registro,ruta,d,acciones);
         write!(
             html,
-            r#"<tr><th scope="row"><a href="{ruta}/{}" data-ajax-open="Detalle del documento">{}</a>{referencia}</th><td class="text-nowrap">{}</td><td>{}</td>
+            r#"<tr><th scope="row"><a href="{ruta}/{}" data-ajax-open="{detalle}">{}</a>{referencia}</th><td class="text-nowrap">{}</td><td>{}</td>
             <td class="text-end">{}</td>
-            <td><span class="badge rounded-pill {clase}">{estado}</span>{estado_adicional}</td>
+            <td><span class="badge rounded-pill {clase}">{estado}</span>{estado_adicional}</td>{auditoria}
             <td class="text-end"><div class="d-inline-flex gap-1 align-items-center"><a href="{ruta}/{}" class="btn btn-sm btn-outline-secondary accion-fila-icono"
-                title="Ver detalle" aria-label="Ver detalle" data-ajax-open="Detalle del documento">
+                title="Ver detalle" aria-label="{detalle}" data-ajax-open="{detalle}">
                 <i class="bi bi-eye" aria-hidden="true"></i></a>{menu}</div></td></tr>"#,
             d.id,
             escapar(&d.numero),
             escapar(&d.fecha),
             escapar(&d.tercero),
-            importe(d.total),
+            total_visible(d.total),
             d.id,
         )
         .unwrap();
     }
-    write!(html, r#"</tbody></table></div><div class="card-footer d-flex flex-wrap gap-2 align-items-center">
-        <span class="me-auto">{total} documentos · Página {}</span>
-        <form method="get" class="d-flex gap-2"><input type="hidden" name="q" value="{q}">
-        <input type="hidden" name="desde" value="{desde}"><input type="hidden" name="hasta" value="{hasta}">
-        <input type="hidden" name="per_page" value="{por_pagina}">"#, filtros.pagina).unwrap();
-    if filtros.pagina > 1 {
-        paso(&mut html, filtros.pagina - 1, "Anterior");
+    let paginacion = paginacion_documentos(ruta,filtros,pagina);
+    write!(html,r#"</tbody></table></div><div class="card-footer">{paginacion}</div></div></div></div>"#).unwrap();
+    html
+}
+
+fn paginacion_documentos(ruta: &str, filtros: &Filtros<'_>, pagina: &Pagina) -> String {
+    let p = filtros.pagina;
+    let n = pagina.total;
+    let inicio = (p - 1) * filtros.por_pagina;
+    let resumen = match pagina.documentos.len() {
+        0 if n == 0 => "0 registros".into(),
+        0 => "No hay registros en esta página".into(),
+        _ if n == 1 => "Mostrando 1 de 1 registro".into(),
+        cantidad => format!("Mostrando {}-{} de {n} registros",inicio+1,inicio+cantidad as u64),
+    };
+    let mut html = format!(r#"<div class="d-flex flex-wrap align-items-center justify-content-between gap-2" data-tabla-paginacion><p class="tabla-resumen" role="status">{resumen}</p>"#);
+    let ultima = n.div_ceil(filtros.por_pagina).min(1_000_000);
+    if ultima > 1 {
+        let q = super::reportes_web::codificar(filtros.q);
+        let desde = filtros.desde.unwrap_or("");
+        let hasta = filtros.hasta.unwrap_or("");
+        let por_pagina = filtros.por_pagina;
+        let enlace = |pagina| format!("{ruta}?q={q}&amp;desde={desde}&amp;hasta={hasta}&amp;per_page={por_pagina}&amp;page={pagina}");
+        html.push_str(r#"<nav aria-label="Paginación de registros"><ul class="pagination pagination-sm mb-0">"#);
+        if p > 1 {
+            write!(html,r#"<li class="page-item"><a class="page-link" href="{}" rel="prev" aria-label="Anterior">&lt;</a></li>"#,enlace(p-1)).unwrap();
+        } else {html.push_str(r#"<li class="page-item disabled"><span class="page-link" aria-disabled="true">&lt;</span></li>"#);}
+        let paginas: std::collections::BTreeSet<_> = [1,2,ultima-1,ultima].into_iter()
+            .chain(p.saturating_sub(3).max(1)..=p.saturating_add(3).min(ultima)).collect();
+        let mut anterior = 0;
+        for numero in paginas {
+            if numero > anterior + 1 {
+                html.push_str(r#"<li class="page-item disabled d-none d-sm-block" aria-hidden="true"><span class="page-link">...</span></li>"#);
+            }
+            if numero == p {
+                write!(html,r#"<li class="page-item active" aria-current="page"><span class="page-link">{numero}</span></li>"#).unwrap();
+            } else {
+                write!(html,r#"<li class="page-item d-none d-sm-block"><a class="page-link" href="{}">{numero}</a></li>"#,enlace(numero)).unwrap();
+            }
+            anterior = numero;
+        }
+        if p < ultima {
+            write!(html,r#"<li class="page-item"><a class="page-link" href="{}" rel="next" aria-label="Siguiente">&gt;</a></li>"#,enlace(p+1)).unwrap();
+        } else {html.push_str(r#"<li class="page-item disabled"><span class="page-link" aria-disabled="true">&gt;</span></li>"#);}
+        html.push_str("</ul></nav>");
     }
-    if filtros.pagina < total.div_ceil(por_pagina) && filtros.pagina < 1_000_000 {
-        paso(&mut html, filtros.pagina + 1, "Siguiente");
-    }
-    html.push_str("</form></div></div></div></div>");
+    html.push_str("</div>");
     html
 }
 
@@ -160,7 +215,8 @@ fn menu_documento(registro:Registro,ruta:&str,d:&Documento,acciones:&Acciones)->
           <i class="bi bi-journal-plus" aria-hidden="true"></i>Generar asiento</button></form>"#).unwrap();
     }
     if matches!(registro,Registro::Compra) && d.acciones.respaldo {
-        agregar(&mut menu,&format!("{base}/respaldo/archivo"),"Ver archivo","bi-file-earmark-text",false);
+        let numero=escapar(&d.numero);
+        write!(menu,r#"<a href="{base}?respaldo=1" class="dropdown-item d-flex gap-2 align-items-center" data-ajax-open="Respaldo de compra {numero}"><i class="bi bi-file-earmark-text" aria-hidden="true"></i>Ver archivo</a>"#).unwrap();
     } else if matches!(registro,Registro::Compra) && acciones.actualizar {
         agregar(&mut menu,&format!("{base}/respaldo"),"Subir archivo","bi-upload",false);
     }
@@ -463,10 +519,6 @@ pub fn formulario_retencion(hoy: &str, periodo: u16, origen: Option<&(u64, Strin
         </form></div></div>"#)
 }
 
-fn paso(html: &mut String, pagina: u64, etiqueta: &str) {
-    write!(html, r#"<button type="submit" class="btn btn-sm btn-outline-secondary" name="page" value="{pagina}">{etiqueta}</button>"#).unwrap();
-}
-
 pub(super) fn importe(centavos: u64) -> String {
     format!("{},{:02}", centavos / 100, centavos % 100)
 }
@@ -597,24 +649,7 @@ fn contenido_detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_ac
         }
     }
     html.push_str("</dl>");
-    if let Some(cotejo) = &detalle.cotejo {
-        let diferencia = importe(cotejo.diferencia.unsigned_abs());
-        let signo = if cotejo.diferencia < 0 { "−" } else { "" };
-        write!(html,r#"<section class="border rounded p-3 mb-3"><h2 class="h6">Recepciones aplicadas</h2>
-            <p class="mb-2">Diferencia de mercancía USD {signo}{diferencia}</p>"#).unwrap();
-        if let Some(motivo) = &cotejo.motivo {
-            write!(html,r#"<p>Motivo de aprobación · {}</p>"#,escapar(motivo)).unwrap();
-        }
-        html.push_str(r#"<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr>
-            <th>Recepción</th><th>Concepto</th><th class="text-end">Cantidad</th>
-            <th class="text-end">Base aplicada</th><th class="text-end">IVA de recepción</th></tr></thead><tbody>"#);
-        for linea in &cotejo.aplicaciones {
-            write!(html,r#"<tr><th scope="row">{}</th><td>{}</td><td class="text-end">{}</td><td class="text-end">{}</td>
-                <td class="text-end">{}</td></tr>"#,escapar(&linea.numero),escapar(&linea.descripcion),
-                decimal(linea.cantidad,1000,3),importe(linea.subtotal),importe(linea.impuesto)).unwrap();
-        }
-        html.push_str("</tbody></table></div></section>");
-    }
+    cotejo_detalle(&mut html,detalle);
     write!(html, r#"<div class="table-responsive"><table class="table align-middle">
         <caption class="visually-hidden">Detalle del documento</caption>
         <thead><tr><th>Concepto</th><th class="text-end">{columna_base}</th>
@@ -666,6 +701,27 @@ fn contenido_detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_ac
     )
     .unwrap();
     html
+}
+
+pub(super) fn cotejo_detalle(html: &mut String, detalle: &Detalle) {
+    if let Some(cotejo) = &detalle.cotejo {
+        let diferencia = importe(cotejo.diferencia.unsigned_abs());
+        let signo = if cotejo.diferencia < 0 { "−" } else { "" };
+        write!(html,r#"<section class="border rounded p-3 mb-3"><h2 class="h6">Recepciones aplicadas</h2>
+            <p class="mb-2">Diferencia de mercancía USD {signo}{diferencia}</p>"#).unwrap();
+        if let Some(motivo) = &cotejo.motivo {
+            write!(html,r#"<p>Motivo de aprobación · {}</p>"#,escapar(motivo)).unwrap();
+        }
+        html.push_str(r#"<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr>
+            <th>Recepción</th><th>Concepto</th><th class="text-end">Cantidad</th>
+            <th class="text-end">Base aplicada</th><th class="text-end">IVA de recepción</th></tr></thead><tbody>"#);
+        for linea in &cotejo.aplicaciones {
+            write!(html,r#"<tr><th scope="row">{}</th><td>{}</td><td class="text-end">{}</td><td class="text-end">{}</td>
+                <td class="text-end">{}</td></tr>"#,escapar(&linea.numero),escapar(&linea.descripcion),
+                decimal(linea.cantidad,1000,3),importe(linea.subtotal),importe(linea.impuesto)).unwrap();
+        }
+        html.push_str("</tbody></table></div></section>");
+    }
 }
 
 pub fn formulario_devolucion(id: u64, datos: &serde_json::Value, puede_devolver: bool) -> String {
