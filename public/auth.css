@@ -211,43 +211,68 @@
 .access-heading h1 { margin: 0 0 .55rem; color: #f6faff; font-size: clamp(1.8rem, 3.1vw, 2.3rem); line-height: 1.12; letter-spacing: -.045em; }
 .access-heading p { margin: 0; color: var(--access-muted); line-height: 1.55; }
 
+.access-shell:has(.access-branches) {
+    width: min(100%, 86rem);
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+}
+.access-shell:has(.access-branches) .access-main {
+    padding: clamp(1.1rem, 3vw, 2.75rem);
+    background: radial-gradient(ellipse at top right, #234163 0%, transparent 65%), #101d30;
+}
+.login-box:has(.access-branches) {
+    width: 100%;
+    padding: clamp(1.25rem, 2.65vw, 2.35rem);
+    background: linear-gradient(145deg, #172a42, #111f32 72%);
+}
+.login-box:has(.access-branches) .access-heading {
+    margin-bottom: 1.35rem;
+}
+.login-box:has(.access-branches) .access-heading::before {
+    margin-bottom: .8rem;
+}
+.login-box:has(.access-branches) form[action$="logout"] {
+    padding-top: .85rem;
+    border-top: 1px solid var(--access-stroke);
+}
+
 .access-branches {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13.75rem), 1fr));
-    gap: .7rem;
-    margin: -.25rem;
-    padding: .25rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11.25rem), 1fr));
+    gap: .85rem;
+    margin: -.3rem;
+    padding: .3rem;
 }
 .access-branch {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
-    gap: .7rem;
-    min-height: 5.1rem;
-    padding: .78rem;
-    border: 1px solid #5e8fb875;
-    border-radius: .85rem;
-    background: radial-gradient(ellipse at 0 0, #1c4167, transparent 75%), #0e2035;
-    box-shadow: inset 0 1px #accfff19, 0 .2rem .5rem #030a142e;
-    color: #edf6ff;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto 1fr;
+    align-items: start;
+    gap: .85rem;
+    min-width: 0;
+    padding: 1rem;
+    border: 1px solid #5e8fb86b;
+    border-radius: .95rem;
+    background: linear-gradient(145deg, #1b3957, #13263d 72%);
+    box-shadow: inset 0 1px #d1eaff14, 0 .3rem .75rem #030a143d;
+    color: #f2f8ff;
     text-align: start;
     cursor: pointer;
 }
 .access-branch:hover, .access-branch:focus-visible {
     border-color: var(--access-accent);
-    background: radial-gradient(ellipse at 0 0, #255683, transparent 78%), #142d48;
-    box-shadow: inset 0 1px #accfff29, 0 0 1.05rem #519ce337;
+    background: linear-gradient(145deg, #234b70, #162e49 72%);
+    box-shadow: inset 0 1px #d1eaff2b, 0 .4rem 1rem #071a30aa;
 }
 .access-branch:focus-visible { outline: 2px solid #b6dcff; outline-offset: 2px; }
 .access-branch-icon {
     display: grid;
     place-items: center;
-    width: 2.35rem;
+    width: 2.5rem;
     aspect-ratio: 1;
     border: 1px solid #78bafa59;
-    border-radius: .65rem;
-    background: #173855;
-    color: #93d2ff;
+    border-radius: .72rem;
+    background: #0f2944;
+    color: #9fd8ff;
 }
 .access-branch-icon::before {
     width: .9rem;
@@ -258,20 +283,54 @@
         radial-gradient(circle, currentColor 1px, transparent 1.4px) .05rem .03rem / .3rem .34rem;
     content: "";
 }
-.access-branch-copy { display: grid; gap: .25rem; line-height: 1.25; overflow-wrap: anywhere; }
-.access-branch-code { color: #9acbf3; font-size: .74rem; }
-.access-branch-address { color: var(--access-muted); font-size: .79rem; }
-.access-branch-arrow { color: var(--access-accent); font-size: 1.2rem; }
+.access-branch-copy {
+    grid-column: 1 / -1;
+    display: grid;
+    justify-items: start;
+    align-content: start;
+    gap: .4rem;
+    overflow-wrap: anywhere;
+}
+.access-branch-copy strong { font-size: 1.05rem; line-height: 1.25; }
+.access-branch-code {
+    padding: .18rem .48rem;
+    border: 1px solid #83bdff34;
+    border-radius: .36rem;
+    background: #0c1d32a8;
+    color: #bee2ff;
+    font-size: .75rem;
+    font-weight: 650;
+    line-height: 1.2;
+}
+.access-branch-address { color: #c0cfe0; font-size: .84rem; line-height: 1.42; }
+.access-branch-arrow {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: center;
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: .62rem;
+    background: #84c1ff14;
+    color: #b4ddff;
+    font-size: 1.05rem;
+    line-height: 1;
+}
+.access-branch:is(:hover, :focus-visible) .access-branch-arrow {
+    background: #aedaff;
+    color: #122a46;
+}
 
 @media (width >= 768px) {
-    .access-branches { max-height: min(50vh, 27rem); overflow: auto; scrollbar-width: thin; }
+    .access-branches { max-height: max(13.5rem, min(54dvh, 31rem)); overflow-y: auto; scrollbar-width: thin; }
 }
-@media (width >= 1200px) {
-    .access-shell:has(.access-branches) {
-        width: min(100%, 76rem);
-        grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr);
-    }
-    .login-box:has(.access-branches) { width: 100%; }
+@media (768px <= width < 1000px) {
+    .access-shell:has(.access-branches) { grid-template-columns: minmax(0, 35fr) minmax(0, 65fr); }
+    .access-branches { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr)); }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .access-branch, .access-branch-arrow { transition: border-color .18s ease, box-shadow .18s ease, background-color .18s ease, color .18s ease; }
 }
 
 .access-form { display: grid; gap: 1rem; }
@@ -415,7 +474,7 @@
         padding: clamp(.75rem, 4vw, 1.5rem);
     }
 
-    .access-shell {
+    .access-shell, .access-shell:has(.access-branches) {
         grid-template-columns: minmax(0, 1fr);
         width: min(100%, 28rem);
         min-height: auto;
@@ -445,13 +504,13 @@
 
     .access-product { margin-top: .15rem; }
 
-    .access-main {
+    .access-main, .access-shell:has(.access-branches) .access-main {
         padding: clamp(.85rem, 4vw, 1.5rem);
         border-inline-start: 0;
         border-top: 1px solid var(--access-stroke);
     }
 
-    .login-box {
+    .login-box, .login-box:has(.access-branches) {
         width: 100%;
         padding: clamp(.85rem, 4vw, 1.4rem);
     }
@@ -460,4 +519,8 @@
     .access-heading::before { margin-bottom: .8rem; }
     .access-field input { font-size: 1rem; }
     .access-back { padding-block: .45rem; }
+}
+
+@media (width < 520px) {
+    .access-branches { grid-template-columns: minmax(0, 1fr); }
 }
