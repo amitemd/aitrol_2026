@@ -127,7 +127,7 @@ pub(super) fn pagina(
     let mut html = format!(
         r#"<div class="app-content py-3"><div class="container-fluid"><section class="card" data-ajax-form>
         <h1 class="card-header fs-5">{titulo}</h1><div class="card-body">
-        <p class="fw-semibold mb-3">{} · {}</p><dl class="row">"#,
+        <p class="fw-semibold">{} · {}</p><dl class="row">"#,
         e(&d.numero),
         e(&d.tercero)
     );
@@ -170,6 +170,7 @@ pub(super) fn pagina(
         )
         .unwrap();
     }
+    resumen_inventario(&mut html, &movimientos, d.id, ver_inventario);
     html.push_str("</dl>");
     if let Some(cotejo) = &detalle.cotejo {
         html.push_str(r#"<h2 class="h6">Mercadería aplicada a esta factura</h2><div class="table-responsive"><table class="table table-sm"><thead><tr>
@@ -189,10 +190,10 @@ pub(super) fn pagina(
         }
     }
     html.push_str(
-        r#"<h2 class="h6 mt-3">Documentos vinculados</h2><ul class="list-group list-group-flush">"#,
+        r#"<h2 class="h6">Documentos vinculados</h2><ul class="list-group list-group-flush">"#,
     );
     if vinculados.is_empty() {
-        html.push_str(r#"<li class="list-group-item px-0 text-body-secondary">Sin notas, retenciones ni recepciones vinculadas.</li>"#);
+        html.push_str(r#"<li class="list-group-item px-0 text-body-secondary">Sin notas ni retenciones vinculadas.</li>"#);
     }
     for documento @ (id, tipo, _, fecha, total, anulado, ..) in &vinculados {
         let (etiqueta, _, _) = metadatos(tipo);
@@ -216,24 +217,6 @@ pub(super) fn pagina(
         html.push_str("</small></li>");
     }
     html.push_str("</ul>");
-    if !movimientos.is_empty() {
-        html.push_str(r#"<h2 class="h6 mt-3">Movimientos de inventario</h2><div class="table-responsive"><table class="table table-sm">
-            <thead><tr><th>Movimiento</th><th>Tipo</th><th>Bodega</th><th class="text-end">Cantidad</th><th class="text-end">Costo unitario</th></tr></thead><tbody>"#);
-        let mut mostrados = BTreeSet::new();
-        for (_, id, _, tipo, cantidad, costo, bodega, ..) in &movimientos {
-            if !mostrados.insert(id) {
-                continue;
-            }
-            let enlace = if ver_inventario {
-                format!(r#"<a href="/inventarios/movimientos/{id}">#{id}</a>"#)
-            } else {
-                format!("#{id}")
-            };
-            write!(html,r#"<tr><td>{enlace}</td><td>{}</td><td>{}</td><td class="text-end">{}</td><td class="text-end">{}</td></tr>"#,
-                e(tipo),e(bodega.as_deref().unwrap_or("-")),super::xml_compra::decimal(*cantidad,3),super::xml_compra::decimal(*costo,4)).unwrap();
-        }
-        html.push_str("</tbody></table></div>");
-    }
     if cobros.iter().any(|cobro| !cobro.3) {
         html.push_str(r#"<h2 class="h6 mt-3">Cobros registrados</h2><ul class="list-group list-group-flush">"#);
         for cobro in cobros.iter().filter(|cobro| !cobro.3) {
@@ -280,6 +263,33 @@ pub(super) fn pagina(
     write!(html,r#"</div><div class="card-footer text-end">{devoluciones}<a class="btn btn-outline-secondary" href="{ruta}" data-ajax-close>Cerrar</a>
        </div></section></div></div>"#).unwrap();
     Ok(html)
+}
+
+fn resumen_inventario(html: &mut String, movimientos: &[Movimiento], factura: u64, permiso: bool) {
+    let referencias = |reversa| {
+        movimientos.iter()
+            .filter(|m| m.0 == factura && m.2 == reversa)
+            .map(|m| m.1)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|id| if permiso {
+                format!(r#"<a href="/inventarios/movimientos/{id}">{id}</a>"#)
+            } else {
+                id.to_string()
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let originales = referencias(false);
+    let reversas = referencias(true);
+    if originales.is_empty() && reversas.is_empty() {
+        return;
+    }
+    write!(html, r#"<dt class="col-sm-4">Movimientos de inventario</dt><dd class="col-sm-8">{originales}"#).unwrap();
+    if !reversas.is_empty() {
+        write!(html, r#"<span class="d-block">Reversiones: {reversas}</span>"#).unwrap();
+    }
+    html.push_str("</dd>");
 }
 
 pub(super) fn referencia((id, numero): (u64, u64), permiso: bool) -> String {
@@ -563,7 +573,7 @@ pub(crate) mod pruebas {
             html.contains("RET-CTX")
                 && html.contains("Saldo por cobrar")
                 && html.contains("Asiento N.º")
-                && html.contains("data-trazabilidad-diagrama")
+                && html.contains(r#"<details class="trazabilidad-diagrama" data-trazabilidad-diagrama>"#)
                 && html.contains("Documentos relacionados")
                 && html.contains("Flujo de trazabilidad")
                 && html.contains("/archivo-documentos.css")

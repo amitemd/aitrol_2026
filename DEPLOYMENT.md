@@ -4,6 +4,19 @@ En Windows, `rust/iniciar.ps1` admite un perfil PostgreSQL y un puerto. En AlmaL
 
 Comprueba `systemctl status aitrol-rust.service`, el registro del actualizador y el encabezado HTTP `x-aitrol-runtime: rust-native`. Realiza la aceptación con un perfil de base separado del entorno real. La matriz de paridad y las pruebas de integración forman parte de la comprobación previa a producción. Mantén disponible Laravel hasta la aceptación y autorización de cambio.
 
+Si **Ver trazabilidad** muestra «Emisión» y la tabla de inventario antigua, revisa qué binario atiende la instancia. Desde el árbol que usa el actualizador, publica la revisión aprobada y comprueba el proceso en ejecución.
+
+```bash
+cd /var/www/html/aitrol
+git pull --ff-only
+sudo systemctl start aitrol-rust-actualizar.service
+sudo journalctl -u aitrol-rust-actualizar.service -n 30 --no-pager
+pid=$(systemctl show -p MainPID --value aitrol-rust.service)
+sudo grep -aqF 'data-trazabilidad-diagrama' "/proc/$pid/exe" && echo 'Diagrama incluido en el binario activo'
+```
+
+Recarga el ERP y abre **Ventas → Lista de ventas → Opciones → Ver trazabilidad**. La barra **Diagrama de trazabilidad** debe aparecer contraída y ensanchar el modal al abrirla.
+
 Para usar la ficha clínica completa mientras se completa la migración de Ambulatorio, publica Laravel en un origen accesible desde el navegador. Configura `AITROL_CLINICA_LARAVEL_ORIGIN` en el servicio Rust, en el perfil `AITROL_CONFIG_NATIVA` o en el `.env` del proyecto, en ese orden de precedencia. El valor es un origen HTTP o HTTPS sin ruta, como `https://clinica.example.invalid`. Debe usar un host o puerto distinto al de Rust. Laravel debe apuntar a la base que contiene las atenciones y conservar la `APP_KEY` con la que se cifraron los registros clínicos.
 
 Al reiniciar Rust con esa configuración, el menú de Ambulatorio y los enlaces de turnos abren Laravel. Allí se inicia sesión con los permisos clínicos habituales. Verifica que el turno abra **Historia clínica**, y que **Consultas y evoluciones** muestre **Tipo de diagnóstico** al editar una nota. Hospitalización sigue disponible en Rust.
