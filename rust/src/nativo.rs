@@ -403,6 +403,7 @@ async fn rutas_con_base(
         .merge(crate::modulos::proveedores::rutas())
         .merge(crate::modulos::comercial::http::rutas())
         .merge(crate::modulos::activos_fijos::rutas())
+        .merge(crate::modulos::rrhh::rutas())
         .merge(crate::modulos::contabilidad::rutas())
         .merge(crate::modulos::inventarios::rutas())
         .merge(crate::modulos::clinica::http::rutas(origen_clinica))
@@ -1167,6 +1168,59 @@ mod pruebas {
         assert_eq!(proyecto.unwrap().as_deref(), Some("https://clinica.example.invalid"));
         assert_eq!(desde_perfil.unwrap().as_deref(), Some("https://perfil.example.invalid"));
         assert_eq!(desactivada.unwrap(), None);
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test]
+    #[ignore = "requiere la base PostgreSQL descartable aitrol_pruebas con las migraciones de Laravel"]
+    async fn rrhh_funciona_en_postgresql() {
+        use std::io::{Read, Write};
+
+        let perfil = std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+        let valores: HashMap<_, _> = dotenvy::from_path_iter(perfil)
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(valores["DB_HOST"], "127.0.0.1");
+        assert_eq!(valores["DB_DATABASE"], "aitrol_pruebas");
+        let base = configurar_base(&valores).unwrap();
+        let mut estado = estado_prueba();
+        estado.base = base.clone();
+        let mut db = Conexion::abrir(base.clone()).unwrap();
+        let id = |a| {
+            emitir_sesion(&estado, &HeaderMap::new(), a, false).headers()[header::SET_COOKIE]
+                .to_str().unwrap().split(';').next().unwrap().to_owned()
+        };
+        let (propio, ajeno, lector, segunda) = crate::modulos::rrhh::pruebas::datos(&mut db);
+        drop(db);
+        let (sesion, sesion_ajena, solo_lectura) = (id(propio), id(ajeno), id(lector));
+        let servidor = Router::new()
+            .merge(crate::modulos::rrhh::rutas())
+            .route("/configuraciones/contexto-operativo", post(panel::http::contexto))
+            .with_state(estado);
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let direccion = socket.local_addr().unwrap();
+        let servidor = tokio::spawn(async move { axum::serve(socket, servidor).await.unwrap() });
+        tokio::task::spawn_blocking(move || {
+            let mut db = Conexion::abrir(base).unwrap();
+            let pedir = |metodo: &str, ruta: &str, cookie: &str, cuerpo: &str, codigo: u16| {
+                let mut tcp = std::net::TcpStream::connect(direccion).unwrap();
+                tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                let (tipo, acepta) = if cuerpo.starts_with('{') {
+                    ("application/json", "application/json")
+                } else {
+                    ("application/x-www-form-urlencoded", "text/html")
+                };
+                write!(tcp, "{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {cookie}\r\nAccept: {acepta}\r\nContent-Type: {tipo}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}", cuerpo.len()).unwrap();
+                let mut respuesta = Vec::new();
+                tcp.read_to_end(&mut respuesta).unwrap();
+                let respuesta = String::from_utf8_lossy(&respuesta).into_owned();
+                assert!(respuesta.starts_with(&format!("HTTP/1.1 {codigo} ")), "{metodo} {ruta}, esperado {codigo}: {respuesta:.750}");
+                respuesta
+            };
+            crate::modulos::rrhh::pruebas::flujo(&mut db, &pedir, propio, segunda, &sesion, &sesion_ajena, &solo_lectura);
+        }).await.unwrap();
+        servidor.abort();
     }
 
     #[cfg(any(windows, target_os = "linux"))]

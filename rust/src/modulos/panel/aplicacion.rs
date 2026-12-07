@@ -41,6 +41,9 @@ pub fn orden_solicitado(datos: &Value) -> Option<Vec<u64>> {
 }
 
 pub fn ruta_nativa(ruta: &str) -> Option<&'static str> {
+    if let Some(destino) = crate::modulos::rrhh::ruta_menu(ruta) {
+        return Some(destino);
+    }
     if let Some(destino) = crate::modulos::activos_fijos::ruta_menu(ruta) {
         return Some(destino);
     }

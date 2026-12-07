@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 
 use crate::{
     modulos::{
+        clientes::presentacion::menu_contextual,
+        comercial::{codificar_consulta, paginacion_tabla},
         empresas::insertar_id,
         panel::{
             imagenes,
@@ -29,6 +31,7 @@ use super::administracion::{self, Acceso, Error, Sesion, bandera, entero, opcion
 pub const RUTA_USUARIOS: &str = "/configuraciones/usuarios";
 use RUTA_USUARIOS as RUTA;
 const CLAVE: &str = "configuracion.usuarios.index";
+const POR_PAGINA: u64 = 20;
 const PERFILES: &[(&str, &str, &str, usize)] = &[
     ("primer_nombre", "primer_nombre", "Primer nombre", 80),
     ("segundo_nombre", "segundo_nombre", "Segundo nombre", 80),
@@ -180,18 +183,20 @@ async fn indice(
                     .replace('%', "!%")
                     .replace('_', "!_")
             );
-            let filas: Vec<FilaUsuario> = db.exec(
-                format!(
-                    "SELECT {COLUMNAS} FROM users WHERE id_empresa = ? AND
-                (LOWER(name) LIKE ? ESCAPE '!' OR LOWER(email) LIKE ? ESCAPE '!')
-                ORDER BY name, id LIMIT 21 OFFSET ?"
-                ),
-                (sesion.empresa, &patron, &patron, (pagina - 1) * 20),
-            )?;
+            let origen = "FROM users WHERE id_empresa = ? AND (LOWER(name) LIKE ? ESCAPE '!' OR LOWER(email) LIKE ? ESCAPE '!')";
+            let (total, filas) = db.lectura::<_, Error>(|db| {
+                let total = db.exec_first::<u64,_>(format!("SELECT COUNT(*) {origen}"),
+                    (sesion.empresa,&patron,&patron))?.unwrap_or(0);
+                let filas = db.exec::<FilaUsuario,_>(format!("SELECT {COLUMNAS} {origen} ORDER BY name,id LIMIT ? OFFSET ?"),
+                    (sesion.empresa,&patron,&patron,POR_PAGINA,(pagina-1)*POR_PAGINA))?;
+                Ok((total,filas))
+            })?;
             let html = lista(
                 &filas,
                 busqueda,
                 pagina,
+                total,
+                sesion.cuenta.es_global(),
                 filtros
                     .get("estado")
                     .is_some_and(|estado| estado == "guardado"),
@@ -228,21 +233,25 @@ async fn detalle(
     administracion::ejecutar(estado, headers, Acceso::Empresa, false, move |db, sesion| {
         let cuenta = usuario(db, sesion.empresa, id, false)?;
         let perfil = perfil(db, cuenta.persona)?;
-        let mut html = String::from(r#"<h1 class="h4">Detalle de usuario</h1><section class="card"><div class="card-body">"#);
-        if cuenta.foto.is_some() {
-            write!(html, r#"<img width="96" height="96" class="rounded mb-3 object-fit-cover" src="{RUTA}/{id}/foto" alt="Foto del usuario">"#).unwrap();
-        }
-        html.push_str("<dl>");
+        let mut html = String::from(r#"<div class="app-content py-3"><div class="container-fluid"><section class="card" data-ajax-form>
+            <h1 class="card-header fs-5">Detalle de usuario</h1><div class="card-body">
+            <div class="row gx-3 flex-nowrap align-items-start"><div class="col"><dl class="row mb-0">"#);
         for (etiqueta, valor) in [
             ("Nombre", cuenta.nombre.as_str()), ("Correo electrónico", cuenta.correo.as_str()),
             ("Tipo de cuenta", tipo_cuenta(&cuenta)), ("Estado", estado_cuenta(&cuenta)),
             ("Identificación", perfil["identificacion"].as_str().unwrap_or("—")),
             ("Teléfono", perfil["telefono"].as_str().unwrap_or("—")),
         ] {
-            write!(html, "<dt>{etiqueta}</dt><dd>{}</dd>", e(valor)).unwrap();
+            write!(html, r#"<dt class="col-sm-5">{etiqueta}</dt><dd class="col-sm-7 text-break">{}</dd>"#, e(valor)).unwrap();
         }
-        write!(html, r#"</dl><a class="btn btn-outline-secondary" href="{RUTA}">Volver</a>
-            <a class="btn btn-outline-primary" href="{RUTA}/{id}/editar">Editar</a></div></section>"#).unwrap();
+        html.push_str("</dl></div>");
+        if cuenta.foto.is_some() {
+            write!(html, r#"<div class="col-auto"><img width="144" height="144" class="d-block ficha-detalle-foto" src="{RUTA}/{id}/foto" alt="Foto del usuario"></div>"#).unwrap();
+        }
+        write!(html, r#"</div></div><div class="card-footer d-flex justify-content-end gap-2">
+            <a class="btn btn-outline-secondary" href="{RUTA}" data-ajax-close>Cerrar</a>
+            <a class="btn btn-outline-primary" href="{RUTA}/{id}/editar" data-ajax-open="Editar usuario" data-ajax-modal-page>Editar</a>
+            </div></section></div></div>"#).unwrap();
         sesion.pagina(db, "Detalle de usuario", CLAVE, &html)
     }).await
 }
@@ -637,50 +646,85 @@ fn estado_cuenta(cuenta: &Usuario) -> &'static str {
     }
 }
 
-fn lista(filas: &[FilaUsuario], busqueda: &str, pagina: u64, guardado: bool) -> String {
-    let mut html = String::new();
-    write!(html, r#"<div class="d-flex align-items-center justify-content-between mb-3"><h1 class="h4 mb-0">Usuarios</h1>
-        <a class="btn btn-primary" href="{RUTA}/crear">Nuevo usuario</a></div>"#).unwrap();
+fn lista(
+    filas: &[FilaUsuario],
+    busqueda: &str,
+    pagina: u64,
+    total: u64,
+    importar: bool,
+    guardado: bool,
+) -> String {
+    let mut html = format!(
+        r#"<div class="app-content-header clientes-cabecera">
+        <div class="container-fluid d-flex flex-nowrap flex-md-wrap align-items-center justify-content-between gap-2 gap-md-3">
+        <div class="d-flex align-items-center gap-2 gap-md-3 listado-cabecera-titulo">
+        <span class="clientes-icono" aria-hidden="true"><i class="bi bi-person-gear"></i></span>
+        <div><h1 class="mb-0 fs-3 fw-semibold">Usuarios</h1><p class="mb-0 text-body-secondary">Configuración</p></div></div>
+        <a class="btn btn-primary listado-cabecera-alta" href="{RUTA}/crear" data-ajax-open="Nuevo usuario" aria-label="Nuevo usuario">
+            <i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nuevo usuario</span></a>
+        </div></div><div class="app-content"><div class="container-fluid">"#
+    );
+    if importar {
+        write!(html,r#"<div class="d-flex justify-content-end mb-3"><a class="btn btn-outline-primary" href="{}">
+            <i class="bi bi-file-earmark-arrow-up me-1" aria-hidden="true"></i> Importar personas</a></div>"#,
+            super::importaciones::PERSONAS).unwrap();
+    }
     if guardado {
         html.push_str(r#"<p class="alert alert-success" role="status">Usuario guardado.</p>"#);
     }
-    write!(html, r#"<section class="card"><div class="card-body"><form method="get" class="d-flex gap-2 mb-3">
-        <input type="search" class="form-control" placeholder="Buscar por nombre o correo" name="q" maxlength="160" aria-label="Buscar usuarios" value="{}">
-        <button class="btn btn-outline-primary">Buscar</button></form><div class="table-responsive"><table class="table align-middle">
-        <thead><tr><th>Nombre</th><th>Correo electrónico</th><th>Cuenta</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>"#, e(busqueda)).unwrap();
-    for cuenta in filas.iter().take(20).cloned().map(Usuario::from) {
-        let id = cuenta.id;
+    write!(html,r#"<section class="card clientes-directorio" data-ajax-list><div class="card-header bg-body p-3">
+        <form method="get" action="{RUTA}" data-ajax-search role="search" class="d-flex flex-wrap gap-2">
+        <label class="visually-hidden" for="q">Buscar en el listado</label>
+        <div class="input-group clientes-busqueda"><span class="input-group-text bg-body-tertiary"><i class="bi bi-search" aria-hidden="true"></i></span>
+        <input type="search" id="q" class="form-control" placeholder="Nombre o correo electrónico" name="q" maxlength="160" value="{}">
+        <button class="btn btn-outline-primary">Buscar</button></div>"#,e(busqueda)).unwrap();
+    if !busqueda.is_empty() {
         write!(
             html,
-            r#"<tr><td><a href="{RUTA}/{id}">{}</a></td><td>{}</td><td>{}</td><td>{}</td>
-            <td><a href="{RUTA}/{id}/editar">Editar</a>"#,
-            e(&cuenta.nombre),
-            e(&cuenta.correo),
-            tipo_cuenta(&cuenta),
-            estado_cuenta(&cuenta)
+            r#"<a href="{RUTA}" class="btn btn-outline-secondary" data-ajax-list-link>Limpiar</a>"#
         )
         .unwrap();
+    }
+    write!(html,r#"</form></div><div class="small text-body-secondary px-3 py-2 border-bottom">{total} cuentas registradas</div>
+        <div class="table-responsive"><table class="table align-middle table-hover mb-0">
+        <thead class="clientes-tabla-cabecera"><tr><th scope="col">Nombre</th><th scope="col">Correo electrónico</th>
+        <th scope="col">Tipo de cuenta</th><th scope="col">Estado</th><th scope="col"><span class="visually-hidden">Acciones</span></th></tr></thead><tbody>"#).unwrap();
+    for cuenta in filas.iter().cloned().map(Usuario::from) {
+        let id = cuenta.id;
+        let clase = match (cuenta.activo, cuenta.pendiente) {
+            (true, true) => "text-warning-emphasis bg-warning-subtle",
+            (true, false) => "text-success-emphasis bg-success-subtle",
+            _ => "text-secondary-emphasis bg-secondary-subtle",
+        };
+        let mut acciones = format!(
+            r#"<a href="{RUTA}/{id}/editar" class="dropdown-item d-flex gap-2 align-items-center" data-ajax-open="Editar usuario">
+            <i class="bi bi-pencil" aria-hidden="true"></i>Editar</a>"#
+        );
         if !cuenta.administrador {
-            write!(html, r#" · <a href="{RUTA}/{id}/permisos">Permisos</a>"#).unwrap();
+            write!(acciones,r#"<hr class="dropdown-divider my-1"><a href="{RUTA}/{id}/permisos" class="dropdown-item d-flex gap-2 align-items-center">
+                <i class="bi bi-shield-lock" aria-hidden="true"></i>Permisos</a>"#).unwrap();
         }
-        html.push_str("</td></tr>");
+        let menu = menu_contextual(&format!("acciones-usuario-{id}"), &acciones);
+        write!(html,r#"<tr><th scope="row">{}</th><td>{}</td>
+            <td><span class="badge rounded-pill text-bg-light">{}</span></td><td><span class="badge rounded-pill {clase}">{}</span></td>
+            <td class="text-end"><div class="d-inline-flex gap-1 align-items-center"><a href="{RUTA}/{id}"
+            class="btn btn-sm btn-outline-secondary accion-fila-icono" data-ajax-open="Detalle de usuario" title="Ver detalle" aria-label="Detalle de usuario">
+            <i class="bi bi-eye" aria-hidden="true"></i></a>{menu}</div></td></tr>"#,
+            e(&cuenta.nombre),e(&cuenta.correo),tipo_cuenta(&cuenta),estado_cuenta(&cuenta)).unwrap();
     }
     if filas.is_empty() {
-        html.push_str(r#"<tr><td colspan="5">No se encontraron usuarios.</td></tr>"#);
+        html.push_str(r#"<tr><td colspan="5" class="text-center text-body-secondary p-4">No hay usuarios registrados.</td></tr>"#);
     }
     html.push_str("</tbody></table></div>");
-    if pagina > 1 || filas.len() > 20 {
-        write!(html, r#"<form method="get" class="d-flex align-items-center gap-2"><input type="hidden" name="q" value="{}">"#, e(busqueda)).unwrap();
-        if pagina > 1 {
-            write!(html, r#"<button class="btn btn-outline-secondary" name="page" value="{}">Anterior</button>"#, pagina - 1).unwrap();
-        }
-        write!(html, "<span>Página {pagina}</span>").unwrap();
-        if filas.len() > 20 && pagina < 1_000_000 {
-            write!(html, r#"<button class="btn btn-outline-secondary" name="page" value="{}">Siguiente</button>"#, pagina + 1).unwrap();
-        }
-        html.push_str("</form>");
-    }
-    html.push_str("</div></section>");
+    let buscar = codificar_consulta(busqueda);
+    let paginas = paginacion_tabla(pagina, total, POR_PAGINA, filas.len(), |p| {
+        format!("{RUTA}?q={buscar}&amp;page={p}")
+    });
+    write!(
+        html,
+        r#"<div class="card-footer">{paginas}</div></section></div></div>"#
+    )
+    .unwrap();
     html
 }
 
@@ -716,15 +760,41 @@ fn mostrar_formulario(
             }
         }
     }
-    let valor = |campo: &str| valores[campo].as_str().unwrap_or_default();
     let titulo = if id.is_some() {
         "Editar usuario"
     } else {
         "Nuevo usuario"
     };
+    let permite_estado = cuenta.as_ref().is_none_or(|cuenta| {
+        cuenta.id != sesion.cuenta.usuario.id && (!cuenta.global || sesion.cuenta.es_global())
+    });
+    let html = formulario_html(
+        id,
+        &valores,
+        identificacion_vinculada.as_deref(),
+        permite_estado,
+        error,
+        titulo,
+    );
+    sesion.pagina(db, titulo, CLAVE, &html)
+}
+
+fn formulario_html(
+    id: Option<u64>,
+    valores: &Value,
+    identificacion_vinculada: Option<&str>,
+    permite_estado: bool,
+    error: Option<&str>,
+    titulo: &str,
+) -> String {
+    let valor = |campo: &str| valores[campo].as_str().unwrap_or_default();
     let accion = id.map_or_else(|| RUTA.to_string(), |id| format!("{RUTA}/{id}"));
     let mut html = format!(
-        r#"<h1 class="h4">{titulo}</h1><form class="card" method="post" action="{accion}"><div class="card-body">"#
+        r#"<div class="app-content-header"><div class="container-fluid"><a href="{RUTA}" class="small text-decoration-none">Usuarios</a>
+        <h1 class="fs-3 mb-0">{titulo}</h1></div></div>
+        <div class="app-content"><div class="container-fluid"><div class="row"><div class="col-xl-9 col-lg-11">
+        <form class="card shadow-sm" method="post" action="{accion}" data-ajax-form data-ajax-action
+        data-ajax-urlencoded data-usuario-form data-ajax-destino="{RUTA}?estado=guardado"><div class="card-body">"#
     );
     if id.is_some() {
         html.push_str(r#"<input type="hidden" name="_method" value="PUT">"#);
@@ -737,17 +807,26 @@ fn mostrar_formulario(
         )
         .unwrap();
     }
+    html.push_str(r#"<div class="nav nav-pills ficha-tabs usuario-tabs" role="tablist" aria-label="Ficha del usuario" hidden>
+        <button type="button" class="nav-link" role="tab" id="usuario-tab-generales" aria-controls="usuario-generales" data-usuario-tab="generales">
+            <i class="bi bi-person-vcard" aria-hidden="true"></i> Datos generales</button>
+        <button type="button" class="nav-link" role="tab" id="usuario-tab-ubicacion" aria-controls="usuario-ubicacion" data-usuario-tab="ubicacion">
+            <i class="bi bi-geo-alt" aria-hidden="true"></i> Ubicación</button></div>
+        <section id="usuario-generales" role="tabpanel" aria-labelledby="usuario-tab-generales" class="ficha-bloque" data-usuario-panel="generales">
+        <h2 class="h6 mb-3"><i class="bi bi-person-vcard me-1" aria-hidden="true"></i> Identificación y acceso</h2>"#);
     write!(html, r#"<div class="row g-3">
-        <label class="col-md-6">Correo de acceso<input class="form-control" type="email" name="email" maxlength="255" required value="{}"></label>"#,
+        <div class="col-md-6"><label for="email" class="form-label fw-semibold">Correo electrónico</label>
+        <input id="email" class="form-control" type="email" name="email" maxlength="255" autocomplete="off" aria-describedby="correo-ingreso" required value="{}">
+        <div id="correo-ingreso" class="form-text">Este correo se usa para iniciar sesión y recuperar la contraseña.</div></div>"#,
         e(valor("email"))).unwrap();
     if id.is_none() {
         html.push_str(r#"<label class="col-md-6">Clave temporal<input class="form-control" type="password" autocomplete="new-password" name="password" minlength="12" maxlength="72" required></label>
             <label class="col-md-6">Confirmar clave temporal<input class="form-control" type="password" autocomplete="new-password" name="password_confirmation" minlength="12" maxlength="72" required></label>"#);
     }
     if let Some(identificacion) = identificacion_vinculada {
-        write!(html, r#"<label class="col-md-6">Identificación vinculada<input class="form-control" value="{}" readonly></label>"#, e(&identificacion)).unwrap();
+        write!(html, r#"<label class="col-md-6">Identificación vinculada<input class="form-control" value="{}" readonly></label>"#, e(identificacion)).unwrap();
     } else {
-        html.push_str(r#"<label class="col-md-4">Tipo de identificación<select class="form-select" name="tipo_identificacion"><option value="">Seleccionar</option>"#);
+        html.push_str(r#"<label class="col-md-4">Tipo de identificación<select class="form-select" name="tipo_identificacion" data-select2-nativo><option value="">Seleccionar</option>"#);
         for (tipo, _, etiqueta) in TIPOS {
             let seleccionado = if valor("tipo_identificacion") == *tipo {
                 " selected"
@@ -762,31 +841,49 @@ fn mostrar_formulario(
         }
         write!(html, r#"</select></label><label class="col-md-4">Identificación<input class="form-control" name="identificacion" maxlength="30" value="{}"></label>"#, e(valor("identificacion"))).unwrap();
     }
-    let permite_estado = cuenta.as_ref().is_none_or(|cuenta| {
-        cuenta.id != sesion.cuenta.usuario.id && (!cuenta.global || sesion.cuenta.es_global())
-    });
+    write!(html, r#"<label class="col-md-6">Nombres registrados<input class="form-control" name="nombres" maxlength="255" value="{}"></label>
+        <label class="col-md-6">Apellidos registrados<input class="form-control" name="apellidos" maxlength="100" value="{}"></label>"#,
+        e(valor("nombres")), e(valor("apellidos"))).unwrap();
+    let es_direccion = |campo: &str| {
+        matches!(
+            campo,
+            "direccion" | "urbanizacion" | "etapa" | "manzana" | "villa" | "referencia"
+        )
+    };
+    campos_perfil(&mut html, valores, |campo| !es_direccion(campo));
+    let ciudad = entero(&valores["id_ciudad"])
+        .map(|id| id.to_string())
+        .unwrap_or_default();
+    let ubicaciones = super::ubicaciones::OPCIONES_UBICACIONES;
+    write!(html, r#"</div></section>
+        <section id="usuario-ubicacion" role="tabpanel" aria-labelledby="usuario-tab-ubicacion" class="ficha-bloque" data-usuario-panel="ubicacion">
+        <h2 class="h6 mb-3"><i class="bi bi-geo-alt me-1" aria-hidden="true"></i> Ubicación</h2>
+        <div class="row g-3"><div class="col-12" data-ubicacion data-url="{ubicaciones}" data-ciudad="{ciudad}"><div class="row g-3">
+        <label class="col-md-4">País<select class="form-select" data-ubicacion-pais><option value="">Seleccionar</option></select></label>
+        <label class="col-md-4">Provincia o estado<select class="form-select" data-ubicacion-provincia disabled><option value="">Seleccionar</option></select></label>
+        <label class="col-md-4">Ciudad<select class="form-select" name="id_ciudad" data-ubicacion-ciudad disabled><option value="">Seleccionar</option></select></label>
+        </div><p class="form-text mb-0" data-ubicacion-estado role="status"></p></div>"#).unwrap();
+    campos_perfil(&mut html, valores, es_direccion);
+    html.push_str(r#"</div></section></div><div class="card-footer ficha-acciones d-flex flex-wrap gap-2 align-items-center">"#);
     if permite_estado {
         let seleccionado = if bandera(&valores["activo"]).unwrap_or(true) {
             " checked"
         } else {
             ""
         };
-        write!(html, r#"<label class="col-md-4 align-self-end pb-2"><input type="hidden" name="activo" value="0"><input class="form-check-input me-2" type="checkbox" name="activo" value="1"{seleccionado}>Activo</label>"#).unwrap();
+        write!(html,r#"<label class="form-check form-switch ficha-estado"><input type="hidden" name="activo" value="0">
+            <input class="form-check-input" type="checkbox" name="activo" value="1" role="switch" aria-label="Activo"{seleccionado}>
+            <span class="ficha-estado-activo" aria-hidden="true">Activo</span><span class="ficha-estado-inactivo" aria-hidden="true">Inactivo</span></label>"#).unwrap();
     }
-    let ciudad = entero(&valores["id_ciudad"])
-        .map(|id| id.to_string())
-        .unwrap_or_default();
-    let ubicaciones = super::ubicaciones::OPCIONES_UBICACIONES;
-    write!(html, r#"<div class="col-12" data-ubicacion data-url="{ubicaciones}" data-ciudad="{ciudad}"><div class="row g-3">
-        <label class="col-md-4">País<select class="form-select" data-ubicacion-pais><option value="">Seleccionar</option></select></label>
-        <label class="col-md-4">Provincia o estado<select class="form-select" data-ubicacion-provincia disabled><option value="">Seleccionar</option></select></label>
-        <label class="col-md-4">Ciudad<select class="form-select" name="id_ciudad" data-ubicacion-ciudad disabled><option value="">Seleccionar</option></select></label>
-        </div><p class="form-text mb-0" data-ubicacion-estado role="status"></p></div>"#).unwrap();
-    write!(html, r#"<label class="col-md-6">Nombres registrados<input class="form-control" name="nombres" maxlength="255" value="{}"></label>
-        <label class="col-md-6">Apellidos registrados<input class="form-control" name="apellidos" maxlength="100" value="{}"></label>"#,
-        e(valor("nombres")), e(valor("apellidos"))).unwrap();
-    for (campo, _, etiqueta, maximo) in PERFILES {
-        let texto = e(valor(campo));
+    write!(html, r#"<div class="ms-auto d-flex gap-2"><a class="btn btn-outline-secondary" href="{RUTA}" data-ajax-close>Cancelar</a>
+        <button class="btn btn-primary"><i class="bi bi-check2 me-1" aria-hidden="true"></i>{}</button>
+        </div></div></form></div></div></div></div>"#,if id.is_some() {"Guardar cambios"} else {"Crear usuario"}).unwrap();
+    html
+}
+
+fn campos_perfil(html: &mut String, valores: &Value, incluir: impl Fn(&str) -> bool) {
+    for (campo, _, etiqueta, maximo) in PERFILES.iter().filter(|(campo, _, _, _)| incluir(campo)) {
+        let texto = e(valores[*campo].as_str().unwrap_or_default());
         if ["observacion", "referencia"].contains(campo) {
             write!(html, r#"<label class="col-md-6">{etiqueta}<textarea class="form-control" name="{campo}" maxlength="{maximo}">{texto}</textarea></label>"#).unwrap();
         } else {
@@ -798,7 +895,49 @@ fn mostrar_formulario(
             write!(html, r#"<label class="col-md-6">{etiqueta}<input class="form-control" type="{tipo}" name="{campo}" maxlength="{maximo}" value="{texto}"></label>"#).unwrap();
         }
     }
-    write!(html, r#"</div></div><div class="card-footer d-flex justify-content-end gap-2"><a class="btn btn-outline-secondary" href="{RUTA}">Cancelar</a>
-        <button class="btn btn-primary">Guardar</button></div></form>"#).unwrap();
-    sesion.pagina(db, titulo, CLAVE, &html)
+}
+
+#[cfg(test)]
+mod pruebas_vista {
+    use super::*;
+
+    #[test]
+    fn alta_y_edicion_se_abren_desde_la_tabla_en_la_ficha_modal() {
+        let fila = (
+            42,
+            "Persona de prueba".into(),
+            "usuario@example.test".into(),
+            false,
+            false,
+            true,
+            false,
+            None,
+            None,
+        );
+        let listado = lista(&[fila], "prueba", 1, 23, false, false);
+        assert!(listado.contains("data-ajax-list") && listado.contains("23 cuentas registradas"));
+        assert!(listado.contains(r#"/usuarios/crear" data-ajax-open="Nuevo usuario""#));
+        assert!(listado.contains(r#"/usuarios/42/editar" class="dropdown-item d-flex gap-2 align-items-center" data-ajax-open="Editar usuario""#));
+        let busqueda_codificada = super::codificar_consulta("prueba");
+        assert!(listado.contains(&format!("?q={busqueda_codificada}&amp;page=2")));
+        let nuevo = formulario_html(None, &json!({}), None, true, None, "Nuevo usuario");
+        assert!(nuevo.contains("data-ajax-form") && nuevo.contains("data-ajax-urlencoded"));
+        assert!(
+            nuevo.contains(r#"name="password_confirmation""#) && nuevo.contains("data-ajax-close")
+        );
+        let editar = formulario_html(
+            Some(42),
+            &json!({"id_ciudad":7,"email":"usuario@example.test"}),
+            Some("123"),
+            false,
+            None,
+            "Editar usuario",
+        );
+        assert!(editar.contains(r#"name="_method" value="PUT""#));
+        assert!(
+            editar.contains(r#"data-usuario-panel="ubicacion""#)
+                && editar.contains(r#"data-ciudad="7""#)
+        );
+        assert!(!editar.contains(r#"name="password""#) && !editar.contains(r#"name="activo""#));
+    }
 }

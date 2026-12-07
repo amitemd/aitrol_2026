@@ -9,12 +9,12 @@ La copia de trabajo contiene Laravel 13 en la raíz, Rust en `rust/` y los recur
 | Módulos con paquete Laravel | 12, además de los flujos transversales de autenticación, administración, auditoría e integraciones. |
 | Acciones HTTP registradas por Laravel | 1.010 entradas de `route:list`. El inventario de funciones no HTTP continúa. |
 | Recursos localizados | 281 entradas API, 44 controladores en las carpetas HTTP revisadas, 220 plantillas Blade, incluidas las parciales, 100 archivos de migración, 2 jobs en `app/Jobs` y 52 archivos de pruebas Laravel en disco. |
-| Registros nativos de Rust | 835 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
-| Candidatos automáticos a equivalencia | 448 de 1.010 entradas de Laravel, un 44,36 % de cobertura estructural. |
-| Estado de los candidatos | 448 coincidencias parciales. La matriz registra las rutas con pruebas HTTP y el cotejo funcional pendiente. |
-| Entradas sin coincidencia automática | 562. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
-| Menú lateral | El mapa nativo incluye los diez listados de Caja y bancos. |
-| Evidencia reciente | Consultas y conciliación de Caja y bancos, libro con CSV y trazabilidad de Ventas y Compras. |
+| Registros nativos de Rust | 1.031 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
+| Candidatos automáticos a equivalencia | 554 de 1.010 entradas de Laravel, un 54,85 % de coincidencia estructural. |
+| Estado de los candidatos | 554 coincidencias parciales. La matriz registra las rutas con pruebas HTTP y el cotejo funcional pendiente. |
+| Entradas sin coincidencia automática | 456. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
+| Menú lateral | El mapa nativo incluye los diez listados de Caja y bancos y las dieciocho secciones de Recursos humanos. |
+| Evidencia reciente | Migración web de Recursos humanos con las plantillas del respaldo como referencia. |
 | Verificación diferencial completa | 0 de 1.010 entradas. El porcentaje de implementación funcional queda pendiente de evaluar por flujo. |
 | Comparaciones visuales completas | 0. El comparador queda preparado para ejecutarse con las dos instancias y datos equivalentes. |
 
@@ -23,6 +23,8 @@ El inventario módulo por módulo y método por método está en [MIGRATION_PARI
 Las dos instalaciones PHP usan Laravel 13.44.1 y registran las mismas 1.010 rutas, incluidas 651 rutas web administrativas. Coinciden el método, la URI, el nombre, el controlador y los middleware declarados. En 406 archivos PHP y Blade compartidos del alcance revisado hay 19 con diferencias de contenido. La instalación principal tiene además cinco servicios propios relacionados con la integración con Rust y la cola de importaciones.
 
 Las instalaciones PHP permiten pegar un código de recuperación de un solo uso en la pantalla de acceso. El comando de terminal existente lo emite con la opción `--codigo` y no envía correo. La misma cuenta y el código deben coincidir para cambiar la contraseña. La pantalla equivalente de Rust sigue pendiente.
+
+En la revisión del 7 de diciembre de 2026 se recalculó el inventario desde la copia Laravel. Fuera de la API v1 coincidieron 412 de 729 entradas. En la API v1 coincidieron 37 de 281, con 36 de Contabilidad y una de Personas. Pasaron 71 pruebas de Rust. Las 19 pruebas dependientes de infraestructura quedaron fuera de esta ejecución.
 
 La evolución mensual del Panel general abre en Área desde el primer acceso en Laravel y Rust. Un período sin movimientos muestra doce meses en cero para las series autorizadas. Ambos conservan el tipo de gráfico guardado por el usuario. Las pruebas HTTP de Laravel y Rust verifican el caso sin movimientos en bases PostgreSQL descartables.
 
@@ -52,14 +54,16 @@ El inventario se obtuvo de `php artisan route:list --json` ejecutado sobre `aitr
 | Compras | 71 | 49 |
 | Configuraciones | 55 | 50 |
 | Contabilidad | 50 | 50 |
-| Inventarios | 74 | 16 |
+| Inventarios | 75 | 17 |
 | Proveedores | 21 | 12 |
-| Recursos humanos | 105 | 0 |
+| Recursos humanos | 105 | 105 |
 | Tributario | 62 | 0 |
 | Ventas | 60 | 30 |
-| **Total** | **648** | **356** |
+| **Total** | **649** | **462** |
 
-Quedan 292 rutas de la muestra sin coincidencia por URI y método. La cobertura estructural es 54,94 %. Las coincidencias requieren cotejar reglas de negocio, permisos, resultados y presentación antes de asignarles paridad.
+Quedan 187 rutas de la muestra sin coincidencia por URI y método. La coincidencia estructural es 71,19 %. Las coincidencias requieren cotejar reglas de negocio, permisos, resultados y presentación antes de asignarles paridad.
+
+Rust sirve las 18 secciones de Recursos humanos. Los encabezados, las columnas, los filtros, los formularios, las fichas y los controles de nómina reproducen la estructura Blade de la copia. Las operaciones nativas conservan el alcance por empresa y sucursal, los permisos por acción, los cruces de contratos y vacaciones, el saldo de préstamos y el cierre transaccional de nómina con roles y CSV. Queda pendiente el cotejo visual en navegador entre las dos versiones.
 
 El respaldo contiene 859 archivos en los directorios de aplicación, configuración, migraciones, idiomas, módulos, recursos públicos, plantillas, rutas y pruebas. Todos tienen una ruta equivalente en el proyecto activo. Hay 53 archivos de contenido distinto y se conservan las versiones activas durante el traslado de funciones a Rust.
 
@@ -81,6 +85,7 @@ El respaldo contiene 859 archivos en los directorios de aplicación, configuraci
 - **Comparación de vistas con la copia Laravel.** En Caja y bancos se trasladaron el encabezado adaptable, el menú de acciones por fila, los distintivos de estado, la paginación, las fechas de auditoría de Guayaquil y las referencias a asientos. Se cotejaron el orden de campos y las etiquetas de los detalles, el interruptor de cuentas, los formularios de caja y conciliación y el selector de extractos. En Empresas se igualaron el estado del listado y la presentación del detalle con logo. Pasaron 64 pruebas de Rust, incluida la comprobación de acciones por permiso y estado, y las dos pruebas de Laravel con 66 aserciones. La comparación se hizo sobre las plantillas y los componentes de la copia. Queda pendiente el cotejo pixel a pixel con ambas aplicaciones autenticadas sobre los mismos datos.
 - **Movimientos manuales de Caja y bancos.** Rust abre los formularios y selectores nativos de ingresos, egresos, transferencias, depósitos y notas bancarias. El registro valida empresa y sucursal, moneda, apertura de caja, saldo y fecha. Los reintentos reconocen la operación original y rechazan cambios con la misma clave. La reversión conserva el movimiento original y exige desconciliar primero las partidas vinculadas. El movimiento, sus partidas, los saldos y el asiento contable aplicable se guardan en una sola transacción. Queda pendiente la prueba de persistencia de este flujo sobre una base descartable.
 - **Activos fijos web.** Rust abre los diez destinos desde el menú. Incluye catálogos jerárquicos, alta y edición de bienes, adquisiciones, traslados, asignaciones, bajas, depreciación consecutiva, órdenes de mantenimiento y reportes con CSV. Las escrituras verifican el contexto de empresa y sucursal, el estado de los bienes y las vinculaciones. Alta, baja y depreciación publican sus asientos en la misma transacción cuando la integración está vigente. La desactivación de un subtipo o ubicación revisa los bienes activos de todas las sucursales de la empresa. Quedan pendientes el cotejo en navegador, la integración de persistencia en Rust con una base descartable y el API con token.
+- **Referencia de Activos fijos.** Pasaron dos pruebas de Laravel con 70 aserciones en SQLite en memoria. La copia temporal de la prueba recibió una sucursal por empresa y vinculó la compra sintética con su sucursal. Las pruebas verificaron formularios y selectores, alta, traslados, asignación, mantenimiento, baja, depreciación, CSV y aislamiento entre empresas en Laravel.
 - **Pendientes administrativos.** Quedan las API de Activos fijos y Caja y bancos con token y los módulos de Recursos humanos y Tributario, junto con las rutas pendientes de los módulos con implementación parcial.
 
 ## Transferencias de inventario
@@ -163,6 +168,7 @@ El respaldo contiene 859 archivos en los directorios de aplicación, configuraci
 - Esta etapa dejó 22 destinos configurables enlazados. La tabla de inventario incluye también los enlaces de las etapas posteriores.
 - Administrar menú usa el catálogo de destinos configurado en Laravel. Protege las opciones de sistema, valida el grupo padre y evita ciclos. En PostgreSQL, el orden máximo es 32767 por el tipo de la columna existente.
 - Rust guarda roles, asignaciones y permisos directos por empresa. Los usuarios se vinculan con Personas y las cuentas nuevas usan una clave temporal con cambio obligatorio. La invitación por correo, la carga de fotos y el cotejo visual de las pantallas siguen pendientes. La consulta de una foto existente usa el almacenamiento privado.
+- **Vista de Usuarios.** La tabla nativa recupera la cabecera, la búsqueda, la paginación y las acciones de la vista Laravel 13. Crear y editar abren el formulario sobre la tabla con las pestañas Datos generales y Ubicación. La prueba de vista comprueba los atributos del modal, la acción de guardado, la búsqueda y la paginación. Quedan pendientes la comprobación en navegador y la comparación de las escrituras con una base descartable.
 - Ubicaciones mantiene el catálogo compartido de países, provincias y ciudades. Las altas quedan reservadas al administrador global. Los selectores dependientes recuperan la ubicación guardada y devuelven resultados paginados para buscar.
 - Bitácora lee los registros existentes y filtra por ámbito, nivel, módulo, usuario y fecha. La vista de sistema y la que reúne varias empresas se habilitan para administradores globales. El registro general de eventos en Rust y la auditoría del cambio de pestaña siguen pendientes.
 - Pasaron 56 pruebas generales y la integración HTTP seleccionada en PostgreSQL descartable. La integración verificó el alta, la edición y la separación por empresa, la jerarquía del menú, los permisos directos, los filtros de auditoría y las altas geográficas. Edge verificó los selectores dependientes de Ubicaciones con datos ficticios a 390 y 1600 píxeles.

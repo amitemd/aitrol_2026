@@ -24,6 +24,7 @@ pub(crate) use tesoreria::listados::icono_menu as icono_tesoreria;
 pub(crate) mod venta;
 mod vista;
 pub(in crate::modulos) use vista::paginacion_tabla;
+pub(in crate::modulos) use reportes_web::codificar as codificar_busqueda;
 pub(in crate::modulos) use reportes_web::codificar as codificar_consulta;
 
 pub(in crate::modulos) mod xml;

@@ -165,5 +165,9 @@
     }
 
     setupAll(document);
-    document.addEventListener('aitrol:form-ready', (event) => setupAll(event.target));
+    function prepararFicha(event) {
+        setupAll(event.target);
+    }
+    document.addEventListener('aitrol:form-ready', prepararFicha);
+    document.querySelector('[data-ajax-dialog]')?.addEventListener('aitrol:form-ready', prepararFicha);
 })();

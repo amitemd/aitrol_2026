@@ -126,6 +126,12 @@ pub fn shell(
         r#"<script src="/plan-cuentas.js" defer></script>"#
     } else if activa == "contabilidad.reportes.balance-financiero" {
         r#"<link rel="stylesheet" href="/balance-financiero.css"><script src="/balance-financiero.js" defer></script>"#
+    } else if activa == "configuracion.usuarios.index" {
+        r#"<script src="/usuarios-form.js" defer></script>"#
+    } else if activa == "rrhh.empleados.index" {
+        r#"<script src="/usuarios-form.js" defer></script><script src="/identificacion-persona.js" defer></script>"#
+    } else if activa == "rrhh.contratos.index" {
+        r#"<script src="/usuarios-form.js" defer></script>"#
     } else if activa == "configuracion.empresas.index" {
         r#"<script src="/usuarios-form.js" defer></script><script src="/adjuntos.js" defer></script>"#
     } else if activa == "caja-bancos.extractos.index" {
@@ -189,10 +195,12 @@ pub fn shell(
             match activa {
                 "clientes.index" => "bi-people",
                 "proveedores.index" => "bi-truck",
+                "configuracion.usuarios.index" => "bi-person-vcard",
                 "configuracion.empresas.index" => "bi-buildings",
                 "configuracion.empresas.parametros" => "bi-percent",
                 _ => crate::modulos::comercial::icono_tesoreria(activa)
-                    .or_else(||crate::modulos::activos_fijos::icono_menu(activa)).unwrap_or("bi-receipt"),
+                    .or_else(||crate::modulos::activos_fijos::icono_menu(activa))
+                    .or_else(|| crate::modulos::rrhh::icono_menu(activa)).unwrap_or("bi-receipt"),
             }
             .into(),
         ),
