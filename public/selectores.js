@@ -1,6 +1,33 @@
 (() => {
     'use strict';
 
+    const selectMejorado = 'select.select2-hidden-accessible';
+    document.addEventListener('mousedown', (evento) => {
+        if (evento.target.matches?.(selectMejorado)) evento.preventDefault();
+    }, true);
+
+    document.addEventListener('click', (evento) => {
+        const objetivo = evento.target;
+        if (objetivo.matches?.(selectMejorado)) {
+            evento.preventDefault();
+            return;
+        }
+
+        const select = objetivo.closest?.('label')?.control;
+        if (!select?.matches(selectMejorado) || objetivo.closest('a[href], button, input, select, textarea')) return;
+
+        // Select2 coloca su control visible dentro de la etiqueta en los formularios que envuelven el select.
+        // El clic en ese control activaría también el desplegable nativo por defecto.
+        evento.preventDefault();
+        const visible = select.nextElementSibling;
+        if (!select.disabled && visible?.matches('.select2-container') && !visible.contains(objetivo)) {
+            const buscador = select.multiple && visible.querySelector('.select2-search__field');
+            (buscador || visible.querySelector('.select2-selection'))?.focus();
+        }
+    }, true);
+
+    if (document.currentScript?.hasAttribute('data-select2-solo-etiquetas')) return;
+
     const propietarioDialogo = Symbol.for('aitrol.dialogo.propietario');
     const dialogoListado = document.querySelector('[data-ajax-dialog]');
     if (dialogoListado) dialogoListado[propietarioDialogo] = window;

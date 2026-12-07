@@ -69,6 +69,8 @@ Inventarios abre Bodegas, Categorías, Marcas, Unidades de medida y Plantillas c
 
 Los selectores de los modales que se abren sobre el espacio de trabajo conservan una sola instancia. Las pruebas de Edge cubren controles estáticos, resultados remotos, ubicación en cascada, reapertura y límites de pantalla.
 
+La protección compartida de Select2 evita que una etiqueta active el desplegable nativo al pulsar el control visible. Abarca los formularios administrativos, los diálogos del espacio de trabajo y las vistas clínicas con configuración propia. En Edge se comprobó la apertura con clic real y teclado en el modal de Usuarios.
+
 La ficha de Usuarios mantiene visible el interruptor Activo/Inactivo. El estado se guarda al editar otra cuenta con permiso y se muestra bloqueado al editar la propia cuenta o una cuenta global protegida. En Datos generales se puede añadir o cambiar la foto JPG, PNG o WebP de hasta 10 MB con vista previa y almacenamiento privado.
 
 Pasaron 71 pruebas de Rust y una integración HTTP ejecutada aparte sobre PostgreSQL descartable. La integración comprobó la nómina, los catálogos de Inventarios, el filtro de estado, el guardado de ambos estados de usuario y el rechazo al intentar desactivar la cuenta propia. También verificó el rechazo de una foto inválida, la carga y sustitución de una foto válida, la actualización del avatar y el rechazo a leer la foto desde otra empresa. En Edge se comprobó la vista previa, quitar la selección y enviar la foto desde el modal.
