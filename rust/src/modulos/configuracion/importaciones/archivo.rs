@@ -9,7 +9,7 @@ const INVALIDO: &str = "El archivo Excel está dañado o usa un formato no compa
 
 pub fn leer(bytes: &[u8], excel: bool, personas: bool) -> Result<Vec<Fila>, &'static str> {
     if !excel {
-        return encabezados(csv(bytes)?, personas)
+        return encabezados(csv(bytes, ';')?, personas)
             .ok_or("Se requieren las columnas Código, Nombre y Unidad.");
     }
     let zip = Libro::abrir(bytes)?;
@@ -171,7 +171,7 @@ pub fn normalizar(valor: &str) -> String {
         .join("_")
 }
 
-fn csv(bytes: &[u8]) -> Result<Vec<Vec<String>>, &'static str> {
+pub(crate) fn csv(bytes: &[u8], separador: char) -> Result<Vec<Vec<String>>, &'static str> {
     let texto = std::str::from_utf8(bytes)
         .map_err(|_| "El CSV debe estar en UTF-8.")?
         .trim_start_matches('\u{feff}');
@@ -196,10 +196,10 @@ fn csv(bytes: &[u8]) -> Result<Vec<Vec<String>>, &'static str> {
         } else {
             match c {
                 '"' if valor.is_empty() && !cerrado => citado = true,
-                ';' | '\r' | '\n' => {
+                _ if c == separador || matches!(c, '\r' | '\n') => {
                     fila.push(std::mem::take(&mut valor));
                     cerrado = false;
-                    if c != ';' {
+                    if c != separador {
                         if c == '\r' {
                             caracteres.next_if_eq(&'\n');
                         }

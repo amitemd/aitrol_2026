@@ -142,23 +142,25 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
 }
 
 fn paginacion_documentos(ruta: &str, filtros: &Filtros<'_>, pagina: &Pagina) -> String {
-    let p = filtros.pagina;
-    let n = pagina.total;
-    let inicio = (p - 1) * filtros.por_pagina;
-    let resumen = match pagina.documentos.len() {
+    let q = super::reportes_web::codificar(filtros.q);
+    let desde = filtros.desde.unwrap_or("");
+    let hasta = filtros.hasta.unwrap_or("");
+    let por_pagina = filtros.por_pagina;
+    paginacion_tabla(filtros.pagina,pagina.total,por_pagina,pagina.documentos.len(),
+        |pagina| format!("{ruta}?q={q}&amp;desde={desde}&amp;hasta={hasta}&amp;per_page={por_pagina}&amp;page={pagina}"))
+}
+
+pub(in crate::modulos) fn paginacion_tabla(p: u64, n: u64, por_pagina: u64, cantidad: usize, enlace: impl Fn(u64) -> String) -> String {
+    let inicio = (p - 1) * por_pagina;
+    let resumen = match cantidad {
         0 if n == 0 => "0 registros".into(),
         0 => "No hay registros en esta página".into(),
         _ if n == 1 => "Mostrando 1 de 1 registro".into(),
         cantidad => format!("Mostrando {}-{} de {n} registros",inicio+1,inicio+cantidad as u64),
     };
     let mut html = format!(r#"<div class="d-flex flex-wrap align-items-center justify-content-between gap-2" data-tabla-paginacion><p class="tabla-resumen" role="status">{resumen}</p>"#);
-    let ultima = n.div_ceil(filtros.por_pagina).min(1_000_000);
+    let ultima = n.div_ceil(por_pagina).min(1_000_000);
     if ultima > 1 {
-        let q = super::reportes_web::codificar(filtros.q);
-        let desde = filtros.desde.unwrap_or("");
-        let hasta = filtros.hasta.unwrap_or("");
-        let por_pagina = filtros.por_pagina;
-        let enlace = |pagina| format!("{ruta}?q={q}&amp;desde={desde}&amp;hasta={hasta}&amp;per_page={por_pagina}&amp;page={pagina}");
         html.push_str(r#"<nav aria-label="Paginación de registros"><ul class="pagination pagination-sm mb-0">"#);
         if p > 1 {
             write!(html,r#"<li class="page-item"><a class="page-link" href="{}" rel="prev" aria-label="Anterior">&lt;</a></li>"#,enlace(p-1)).unwrap();

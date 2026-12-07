@@ -1,3 +1,4 @@
+pub(crate) mod activos_fijos;
 pub mod clientes;
 pub(crate) mod clinica;
 pub(crate) mod comercial;

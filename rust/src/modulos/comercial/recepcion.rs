@@ -109,7 +109,7 @@ fn exigir_operacion(sesion: &Sesion) -> Result<(), Error> {
         .ok_or(Error::Estado(StatusCode::FORBIDDEN))
 }
 
-pub(super) fn compatibilidad(error: compra::Error) -> Error {
+pub(in crate::modulos) fn compatibilidad(error: compra::Error) -> Error {
     match error {
         compra::Error::Conflicto(mensaje) => Error::Conflicto(mensaje),
         compra::Error::Campo(campo, mensaje) => Error::CampoDetallado(campo, mensaje),

@@ -33,7 +33,20 @@ def cerrar_expresion(codigo, inicio):
 
 
 def expandir_rutas_de_tesoreria(ruta, codigo):
+    if ruta.startswith("/activos-fijos/{seccion}"):
+        secciones = re.findall(r'\(\s*"([a-z]+)",\s*"[^"]+",\s*"bi-[^"]+",\s*"[^"]*"\s*,?\s*\)', codigo)
+        if ruta.endswith("/{registro}"):
+            secciones = [s for s in secciones if s != "reportes"]
+        elif ruta.endswith("/{registro}/editar"):
+            secciones = [s for s in secciones if s in {"activos", "grupos", "tipos", "subtipos", "ubicaciones", "ordenes"}]
+        elif ruta.endswith("/crear") or ruta.endswith("/opciones/{origen}"):
+            secciones = [s for s in secciones if s not in {"adquisiciones", "reportes"}]
+        return [ruta.replace("{seccion}", s) for s in secciones]
     if ruta.startswith("/caja-bancos/{seccion}"):
+        if ruta in ("/caja-bancos/{seccion}/crear", "/caja-bancos/{seccion}/opciones/{tipo}",
+                    "/caja-bancos/{seccion}/{registro}/revertir"):
+            secciones = re.findall(r'clave:\s*"([^"]+)",\s*ruta:', codigo)
+            return [ruta.replace("{seccion}", seccion) for seccion in secciones]
         secciones = re.findall(r'Seccion::\w+,\s*"([^"]+)",\s*"/caja-bancos/[^"]+"', codigo)
         excluidas = {
             "/caja-bancos/{seccion}/filtros/cuentas": {"cuentas"},
@@ -44,6 +57,21 @@ def expandir_rutas_de_tesoreria(ruta, codigo):
         acciones = re.findall(r'"([a-z]+)"\s*=>\s*Some\(Self::(?:Conciliar|Desconciliar)\)', codigo)
         return [ruta.replace("{accion}", accion) for accion in acciones]
     return [ruta]
+
+
+def metodo_de_tesoreria_disponible(ruta, metodo, valor):
+    if ruta == "/activos-fijos/{seccion}" and metodo == "post":
+        return valor.rsplit("/", 1)[-1] not in {"adquisiciones", "reportes"}
+    if ruta == "/activos-fijos/{seccion}/{registro}" and metodo in {"put", "post"}:
+        return valor.split("/")[2] in {"activos", "grupos", "tipos", "subtipos", "ubicaciones", "ordenes"}
+    if ruta == "/caja-bancos/{seccion}" and metodo == "post":
+        return valor.rsplit("/", 1)[-1] in {
+            "cuentas", "cierres", "extractos", "movimientos", "transferencias", "depositos",
+            "notas-debito", "notas-credito",
+        }
+    if ruta == "/caja-bancos/{seccion}/{registro}" and metodo in {"put", "post"}:
+        return valor == "/caja-bancos/cuentas/{registro}"
+    return True
 
 
 def inventariar_rust():
@@ -59,6 +87,8 @@ def inventariar_rust():
     for archivo, codigo in textos.items():
         principal = codigo.split("#[cfg(test)]", 1)[0]
         constantes_locales = constantes | dict(declaracion.findall(principal))
+        if archivo.relative_to(RAIZ).as_posix() == "rust/src/modulos/configuracion/http.rs":
+            constantes_locales.update(declaracion.findall(textos[archivo.with_name("mod.rs")]))
         sin_cadenas = CADENA.sub(lambda coincidencia: " " * len(coincidencia[0]), principal)
         rutas_generadas = re.findall(r'\("(/[^"]+)", (?:Registro|Pantalla)::\w+\)', principal)
         if len(RUTA.findall(principal)) != len(re.findall(r"\.route\(", sin_cadenas)):
@@ -67,7 +97,8 @@ def inventariar_rust():
             linea = principal.count("\n", 0, entrada.start()) + 1
             ruta = entrada[1]
             if ruta.startswith('"'):
-                rutas = expandir_rutas_de_tesoreria(json.loads(ruta), principal)
+                ruta = json.loads(ruta)
+                rutas = expandir_rutas_de_tesoreria(ruta, principal)
             elif ruta in constantes_locales:
                 rutas = [constantes_locales[ruta]]
             elif ruta == "ruta":
@@ -84,6 +115,8 @@ def inventariar_rust():
             cuerpo = sin_cadenas[entrada.end():cerrar_expresion(sin_cadenas, entrada.end())]
             for metodo in METODOS.finditer(cuerpo):
                 for valor in rutas:
+                    if not metodo_de_tesoreria_disponible(ruta, metodo[1], valor):
+                        continue
                     verbos = [metodo[1].upper()]
                     if metodo[1] == "get":
                         verbos.append("HEAD")
@@ -254,7 +287,9 @@ def matriz(rutas, nativas):
         "Rust puede dirigir Ambulatorio al origen de Laravel mediante `AITROL_CLINICA_LARAVEL_ORIGIN`, incluso si la base se configura en un perfil separado. La ficha de Laravel conserva los controles de trabajo y consulta paralela en atenciones cerradas.",
         "Nueva factura de venta coloca las líneas nuevas al inicio tanto en Laravel como en Rust.",
         "Los listados de Ventas y Compras muestran su menú contextual, el asiento y su reversión. Rust permite consultar la trazabilidad, registrar cobros y retenciones recibidas, generar el asiento pendiente y adjuntar respaldos de compra. El historial SRI lee los eventos almacenados.",
-        "Caja y bancos admite los diez listados web, sus detalles, el libro con CSV y las operaciones de conciliar y desconciliar. Restan las otras escrituras y la API con token.",
+        "Caja y bancos registra las 72 rutas web de la referencia. Rust incorpora movimientos manuales, transferencias, depósitos, notas bancarias y sus reversiones, además de las consultas y escrituras anteriores. Siguen pendientes la integración completa del nuevo flujo con una base descartable, el cotejo visual y la API con token.",
+        "El cotejo de plantillas de Caja y bancos con aitrol_2026 - copia cubre encabezados, menú de acciones, paginación, estados, auditoría, detalles y formularios disponibles. Empresas replica el estado del listado y la ficha con logo. Queda pendiente la comparación visual con ambas aplicaciones autenticadas.",
+        "Activos fijos tiene los diez destinos del menú y 56 coincidencias web por ruta y método. Rust incorpora catálogos, registro, adquisiciones, movimientos y bajas, depreciación, mantenimiento y CSV. La integración con una base descartable, el cotejo visual y la API con token siguen pendientes.",
         "Clientes y Proveedores permiten el alta, la edición y la eliminación lógica en PostgreSQL. El estado de cuenta del cliente incluye las notas, retenciones y cobros de su sucursal.",
         "El Panel general muestra la evolución mensual en Área por defecto, incluye los doce meses cuando no hay movimientos y conserva el tipo de gráfico guardado.",
         "Rust expone la administración de menú, roles, permisos, usuarios y ubicaciones, así como la consulta de la bitácora. Quedan pendientes la invitación por correo, la carga de fotos, el registro general de auditoría y el cotejo visual.",

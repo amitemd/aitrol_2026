@@ -58,8 +58,8 @@ impl Accion {
     }
     fn etiqueta(self) -> &'static str {
         match self {
-            Self::Conciliar => "Conciliar",
-            Self::Desconciliar => "Desconciliar",
+            Self::Conciliar => "Conciliar movimiento",
+            Self::Desconciliar => "Desconciliar movimiento",
         }
     }
 }
@@ -71,18 +71,18 @@ struct Linea {
     referencia: String,
     fecha: String,
     descripcion: String,
-    banco: String,
+    moneda: String,
 }
 
 fn linea(db: &mut Conexion, contexto: &Ambito, id: u64, bloquear: bool) -> Result<Linea, Error> {
     let fecha = db.sql("CAST(x.fecha AS CHAR)", "CAST(x.fecha AS TEXT)");
     let bloqueo = if bloquear { "FOR UPDATE" } else { "" };
     let r:Option<(u64,Option<u64>,i64,String,String,String,String)>=db.exec_first(
-        format!("SELECT x.id_cuenta,x.id_asiento,x.importe,x.referencia,{fecha},x.descripcion,c.nombre
+        format!("SELECT x.id_cuenta,x.id_asiento,x.importe,x.referencia,{fecha},x.descripcion,c.moneda
             FROM cb_lineas_extracto x JOIN cb_cuentas c ON c.id_empresa=x.id_empresa AND c.id=x.id_cuenta
             WHERE x.id_empresa=? AND c.id_sucursal=? AND x.id=? {bloqueo}"),
         (contexto.empresa,contexto.sucursal,id))?;
-    let (cuenta, asiento, importe, referencia, fecha, descripcion, banco) =
+    let (cuenta, asiento, importe, referencia, fecha, descripcion, moneda) =
         r.ok_or(NO_ENCONTRADO)?;
     Ok(Linea {
         cuenta,
@@ -91,7 +91,7 @@ fn linea(db: &mut Conexion, contexto: &Ambito, id: u64, bloquear: bool) -> Resul
         referencia,
         fecha,
         descripcion,
-        banco,
+        moneda,
     })
 }
 
@@ -148,20 +148,19 @@ async fn formulario(
         let linea=linea(db,&contexto,id,false)?;
         validar(accion,&linea)?;
         let titulo=accion.etiqueta();
-        let campo=match accion {
-            Accion::Conciliar=>format!(r#"<label for="cb-partida" class="form-label">Movimiento del libro</label>
-                <select class="form-select" id="cb-partida" name="id_asiento" data-select2-url="{RUTA_CONCILIACION_BANCARIA}/{id}/candidatos"
-                data-select2-min="0" data-select2-placeholder="Selecciona un movimiento" required><option value=""></option></select>"#),
-            Accion::Desconciliar=>r#"<label for="cb-motivo" class="form-label">Motivo</label>
-                <textarea class="form-control" id="cb-motivo" name="motivo" maxlength="250" required></textarea>"#.into(),
+        let campos=match accion {
+            Accion::Conciliar=>format!(r#"<p class="mb-0"><strong>{} · {} {}</strong><br>{}</p>
+                <div class="col-12"><label for="cb-id_asiento" class="form-label">Movimiento del libro</label>
+                <select class="form-select" id="cb-id_asiento" name="id_asiento" required
+                data-select2-url="{RUTA_CONCILIACION_BANCARIA}/{id}/candidatos" data-select2-min="0"><option value="">Seleccionar</option></select>
+                <div class="form-text">Se muestran los movimientos pendientes de la misma cuenta con importe y signo iguales.</div></div>"#,
+                e(&linea.referencia), super::importe_signado(linea.importe), e(&linea.moneda), e(&linea.descripcion)),
+            Accion::Desconciliar=>r#"<div class="col-12"><p class="text-body-secondary">La línea bancaria y el movimiento quedarán disponibles para una nueva conciliación.</p>
+                <label for="cb-motivo" class="form-label">Motivo</label>
+                <textarea class="form-control" id="cb-motivo" name="motivo" maxlength="250" rows="3" required></textarea></div>"#.into(),
         };
-        let html=format!(r#"<div class="app-content py-3"><div class="container-fluid">
-            <form method="post" action="{RUTA_CONCILIACION_BANCARIA}/{id}/{clave}" class="card" data-ajax-form data-ajax-urlencoded>
-            <h1 class="card-header fs-5">{titulo}</h1><div class="card-body">
-            <p class="fw-semibold mb-1">{} · {}</p><p class="text-body-secondary">{} · {} · {}</p>{campo}</div>
-            <div class="card-footer d-flex gap-2 justify-content-end">
-            <a class="btn btn-outline-secondary" href="{RUTA_CONCILIACION_BANCARIA}" data-ajax-close>Cancelar</a><button class="btn btn-primary">{titulo}</button></div>
-            </form></div></div>"#,e(&linea.banco),e(&linea.referencia),e(&linea.fecha),e(&linea.descripcion),super::importe_signado(linea.importe));
+        let html=super::cuentas::formulario(titulo,RUTA_CONCILIACION_BANCARIA,
+            &format!("{RUTA_CONCILIACION_BANCARIA}/{id}/{clave}"),&campos,"Confirmar",None);
         sesion.pagina(db,titulo,PERMISO,&html)
     }).await
 }

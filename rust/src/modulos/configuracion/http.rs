@@ -36,6 +36,7 @@ pub fn rutas() -> Router<Estado> {
         .merge(super::ubicaciones::rutas())
         .route(RUTA, get(inicio))
         .route("/configuraciones/importaciones", get(inicio))
+        .route("/configuraciones/importaciones/finalizar", post(finalizar))
         .route("/configuracion/importaciones/finalizar", post(finalizar))
         .route("/configuracion/selectores/{catalogo}", get(buscar_opciones))
         .route(

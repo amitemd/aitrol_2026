@@ -6,7 +6,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-use super::{dominio::Ambito, http::id_documento, vista::importe};
+use super::{dominio::Ambito, http::id_documento};
 use crate::{
     modulos::panel::{
         infraestructura::{self, Cuenta},
@@ -19,11 +19,18 @@ use crate::{
 
 #[path = "conciliacion_tesoreria.rs"]
 mod conciliaciones;
+#[path = "cuentas_tesoreria.rs"]
+mod cuentas;
+#[path = "operaciones_tesoreria.rs"]
+mod operaciones;
 #[path = "listados_tesoreria.rs"]
 pub(super) mod listados;
 
 pub(super) fn rutas() -> axum::Router<Estado> {
-    listados::rutas().merge(conciliaciones::rutas())
+    listados::rutas()
+        .merge(conciliaciones::rutas())
+        .merge(cuentas::rutas())
+        .merge(operaciones::rutas())
 }
 
 pub(super) async fn movimiento(
@@ -61,7 +68,7 @@ async fn atender(
     headers: HeaderMap,
     id: &str,
     permiso: &'static str,
-    vista: fn(&mut Conexion, &Ambito, &Cuenta, u64) -> mysql::Result<Option<String>>,
+    vista: fn(&mut Conexion, &Ambito, u64) -> mysql::Result<Option<String>>,
 ) -> Response {
     if !host_valido(&estado, &headers) {
         return StatusCode::BAD_REQUEST.into_response();
@@ -107,7 +114,7 @@ async fn atender(
             sucursal,
             periodo: cabecera.periodo,
         };
-        let contenido = vista(&mut db, &ambito, &cuenta, id)
+        let contenido = vista(&mut db, &ambito, id)
             .map_err(error_db)?
             .ok_or(StatusCode::NOT_FOUND)?;
         Ok(shell(
@@ -128,16 +135,10 @@ async fn atender(
     }
 }
 
-fn datos_movimiento(
-    db: &mut Conexion,
-    ambito: &Ambito,
-    cuenta: &Cuenta,
-    id: u64,
-) -> mysql::Result<Option<String>> {
+fn datos_movimiento(db: &mut Conexion, ambito: &Ambito, id: u64) -> mysql::Result<Option<String>> {
     detalle_operacion(
         db,
         ambito,
-        cuenta,
         id,
         "'ingreso','egreso','reversa'",
         "/caja-bancos/movimientos",
@@ -147,43 +148,45 @@ fn datos_movimiento(
 fn detalle_operacion(
     db: &mut Conexion,
     ambito: &Ambito,
-    cuenta: &Cuenta,
     id: u64,
     tipos: &str,
     ruta: &str,
 ) -> mysql::Result<Option<String>> {
     let fecha = db.sql("CAST(m.fecha AS CHAR)", "CAST(m.fecha AS TEXT)");
-    let fila: Option<(String, String, String, Option<String>, u64, String, bool, Option<u64>, Option<u64>)> =
+    let fila: Option<(String, String, String, Option<String>, i64, String, Option<u64>, Option<u64>)> =
         db.exec_first(format!("SELECT {fecha},m.tipo,m.concepto,m.referencia,m.importe,m.moneda,
-            EXISTS(SELECT 1 FROM cb_operaciones r WHERE r.id_empresa=m.id_empresa AND r.id_reversa_de=m.id),
-            m.id_reversa_de,m.id_factura_venta FROM cb_operaciones m
+            (SELECT r.id FROM cb_operaciones r WHERE r.id_empresa=m.id_empresa
+             AND r.id_sucursal=m.id_sucursal AND r.id_reversa_de=m.id LIMIT 1),m.id_reversa_de FROM cb_operaciones m
             WHERE m.id_empresa=? AND m.id_sucursal=? AND m.id=? AND m.tipo IN ({tipos})"),
             (ambito.empresa,ambito.sucursal,id))?;
-    let Some((fecha, tipo, concepto, referencia, total, moneda, revertido, reversa, factura)) =
-        fila
-    else {
+    let Some((fecha, tipo, concepto, referencia, total, moneda, reversion, reversa)) = fila else {
         return Ok(None);
     };
-    let asientos: Vec<(String, i64, u64, u64)> = db.exec(
+    let asientos: Vec<(String, i64, i64, i64)> = db.exec(
         "SELECT c.nombre,a.variacion,a.saldo_anterior,a.saldo FROM cb_asientos a
          JOIN cb_cuentas c ON c.id_empresa=a.id_empresa AND c.id=a.id_cuenta
          WHERE a.id_empresa=? AND c.id_sucursal=? AND a.id_operacion=? ORDER BY a.id",
         (ambito.empresa, ambito.sucursal, id),
     )?;
-    let mut html = cabecera(db, ambito, cuenta, Some(id))?;
+    let mut html = cabecera(db, ambito, Some(id), reversion)?;
     campos(
         &mut html,
         [
             ("N.º de operación", id.to_string()),
             ("Fecha", fecha),
-            ("Tipo", tipo),
+            ("Tipo", listados::nombre_tipo(&tipo).into()),
             ("Concepto", concepto),
             ("Referencia", referencia.unwrap_or_else(|| "—".into())),
-            ("Importe", importe(total)),
+            ("Importe", importe_signado(total)),
             ("Moneda", moneda),
             (
                 "Estado",
-                if revertido { "Revertido" } else { "Vigente" }.into(),
+                if reversion.is_some() {
+                    "Revertido"
+                } else {
+                    "Registrado"
+                }
+                .into(),
             ),
             (
                 "Revierte la operación",
@@ -200,43 +203,32 @@ fn detalle_operacion(
             r#"<tr><th scope="row">{}</th><td>{}</td><td>{}</td><td>{}</td></tr>"#,
             e(&nombre),
             importe_signado(variacion),
-            importe(anterior),
-            importe(saldo)
+            importe_signado(anterior),
+            importe_signado(saldo)
         )
         .unwrap();
     }
     html.push_str("</tbody></table></div>");
-    cerrar(&mut html, factura, cuenta, ruta);
+    cerrar(&mut html, ruta);
     Ok(Some(html))
 }
 
 fn datos_conciliacion(
     db: &mut Conexion,
     ambito: &Ambito,
-    cuenta: &Cuenta,
     id: u64,
 ) -> mysql::Result<Option<String>> {
     let fecha = db.sql("CAST(x.fecha AS CHAR)", "CAST(x.fecha AS TEXT)");
-    let fila: Option<(String,String,u64,String,String,i64,String,Option<u64>,Option<u64>,Option<u64>)> =
+    let fila: Option<(String,String,u64,String,String,i64,String,Option<u64>,Option<u64>)> =
         db.exec_first(format!("SELECT {fecha},c.nombre,x.id_extracto,x.referencia,x.descripcion,x.importe,
-            c.moneda,x.id_asiento,m.id,m.id_factura_venta FROM cb_lineas_extracto x
+            c.moneda,x.id_asiento,m.id FROM cb_lineas_extracto x
             JOIN cb_cuentas c ON c.id_empresa=x.id_empresa AND c.id=x.id_cuenta
             LEFT JOIN cb_asientos a ON a.id_empresa=x.id_empresa AND a.id=x.id_asiento AND a.id_cuenta=c.id
             LEFT JOIN cb_operaciones m ON m.id_empresa=a.id_empresa AND m.id=a.id_operacion AND m.id_sucursal=c.id_sucursal
             WHERE x.id_empresa=? AND c.id_sucursal=? AND x.id=?"),
             (ambito.empresa,ambito.sucursal,id))?;
-    let Some((
-        fecha,
-        nombre,
-        extracto,
-        referencia,
-        descripcion,
-        total,
-        moneda,
-        asiento,
-        operacion,
-        factura,
-    )) = fila
+    let Some((fecha, nombre, extracto, referencia, descripcion, total, moneda, asiento, operacion)) =
+        fila
     else {
         return Ok(None);
     };
@@ -248,7 +240,7 @@ fn datos_conciliacion(
         ),
         (ambito.empresa, id),
     )?;
-    let mut html = cabecera(db, ambito, cuenta, operacion)?;
+    let mut html = cabecera(db, ambito, operacion, None)?;
     campos(
         &mut html,
         [
@@ -291,53 +283,75 @@ fn datos_conciliacion(
         }
         html.push_str("</ul>");
     }
-    cerrar(&mut html, factura, cuenta, "/caja-bancos/conciliacion");
+    cerrar(&mut html, "/caja-bancos/conciliacion");
     Ok(Some(html))
 }
 
 fn cabecera(
     db: &mut Conexion,
     ambito: &Ambito,
-    cuenta: &Cuenta,
     operacion: Option<u64>,
+    reversion: Option<u64>,
 ) -> mysql::Result<String> {
     let mut html = String::from(
         r#"<div class="app-content py-3"><div class="container-fluid">
         <section class="card" data-ajax-form><h1 class="card-header fs-5">Detalle del registro</h1><div class="card-body"><dl class="row">"#,
     );
-    if let Some(operacion) = operacion
-        && let Some((id,numero)) = db.exec_first::<(u64,u64),_>(
-            "SELECT id,numero FROM co_asientos WHERE id_empresa=? AND origen='tesoreria.operacion' AND id_origen=?
-             ORDER BY id DESC LIMIT 1", (ambito.empresa,operacion))?
-    {
-        let enlace = super::trazabilidad::referencia((id,numero), cuenta.permiso("contabilidad.asientos.index", "leer"));
-        write!(html, r#"<dt class="col-sm-5">Contabilidad</dt><dd class="col-sm-7">{enlace}</dd>"#).unwrap();
+    if let Some(operacion) = operacion {
+        let numero = |db: &mut Conexion, id| {
+            db.exec_first::<u64,_>(
+            "SELECT numero FROM co_asientos WHERE id_empresa=? AND origen='tesoreria.operacion' AND id_origen=?",
+            (ambito.empresa,id))
+        };
+        let original = numero(db, operacion)?;
+        let reversion = reversion.map(|id| numero(db, id)).transpose()?.flatten();
+        if original.is_some() {
+            html.push_str(r#"<dt class="col-sm-5">Contabilidad</dt><dd class="col-sm-7">"#);
+            referencias_contables(&mut html, original, reversion);
+            html.push_str("</dd>");
+        }
     }
     Ok(html)
 }
 
 fn campos(html: &mut String, campos: impl IntoIterator<Item = (&'static str, String)>) {
     for (etiqueta, valor) in campos {
+        let valor = if etiqueta == "Estado" {
+            listados::estado_visible(&valor)
+        } else {
+            e(&valor)
+        };
         write!(
             html,
-            r#"<dt class="col-sm-5">{etiqueta}</dt><dd class="col-sm-7">{}</dd>"#,
-            e(&valor)
+            r#"<dt class="col-sm-5">{etiqueta}</dt><dd class="col-sm-7">{valor}</dd>"#,
         )
         .unwrap();
     }
 }
 
-fn cerrar(html: &mut String, factura: Option<u64>, cuenta: &Cuenta, listado: &str) {
-    let ruta = factura
-        .filter(|_| cuenta.permiso("ventas.documentos.index", "leer"))
-        .map_or_else(
-            || listado.into(),
-            |id| format!("/ventas/documentos/{id}/trazabilidad"),
-        );
+fn cerrar(html: &mut String, ruta: &str) {
     write!(html, r#"</div><div class="card-footer text-end"><a class="btn btn-outline-secondary" href="{ruta}" data-ajax-close>Cerrar</a></div></section></div></div>"#).unwrap();
 }
 
 fn importe_signado(valor: i64) -> String {
     let signo = if valor < 0 { "−" } else { "" };
-    format!("{signo}{}", importe(valor.unsigned_abs()))
+    let centavos = valor.unsigned_abs();
+    format!("{signo}{}.{:02}", centavos / 100, centavos % 100)
+}
+
+fn referencias_contables(html: &mut String, original: Option<u64>, reversion: Option<u64>) {
+    if original.is_none() && reversion.is_none() {
+        return;
+    }
+    html.push_str(r#"<small class="d-block fw-normal text-body-secondary">"#);
+    if let Some(numero) = original {
+        write!(html, "Asiento N.º {numero}").unwrap();
+    }
+    if let Some(numero) = reversion {
+        if original.is_some() {
+            html.push_str(r#" <span aria-hidden="true">·</span> "#);
+        }
+        write!(html, "Reversión N.º {numero}").unwrap();
+    }
+    html.push_str("</small>");
 }

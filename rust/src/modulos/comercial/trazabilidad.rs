@@ -715,7 +715,7 @@ pub(crate) mod pruebas {
         assert!(!peticion("GET","/caja-bancos/movimientos/filtros/cuentas?q=Reserva",sesion,"",200).contains("Reserva de otra sucursal"));
         peticion("GET",&format!("/caja-bancos/cuentas/{otra_cuenta}"),sesion,"",404);
         let resumen = peticion("GET", &format!("/caja-bancos/reportes?id_cuenta={banco}"), sesion, "", 200);
-        assert!(resumen.contains("Entradas USD") && resumen.contains("15,50"));
+        assert!(resumen.contains("Entradas USD") && resumen.contains("15.50"));
         let csv=peticion("GET", &format!("/caja-bancos/reportes/exportar?id_cuenta={banco}"), sesion, "", 200);
         assert!(csv.contains("libro-caja-bancos.csv") && csv.contains("Cobro de prueba") && csv.contains("15.50"));
         let html = peticion("GET", &trace, sesion, "", 200);

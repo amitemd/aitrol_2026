@@ -223,6 +223,13 @@ pub(super) fn revertir_asiento_con_origen(
     motivo: &str,
     origenes: (&str, &str),
 ) -> Result<bool, Error> {
+    revertir_asiento_vinculado(db, empresa, usuario, hoy, documento, motivo, origenes, documento)
+}
+
+pub(super) fn revertir_asiento_vinculado(
+    db: &mut Conexion, empresa: u64, usuario: u64, hoy: &str, documento: u64,
+    motivo: &str, origenes: (&str, &str), id_reversion: u64,
+) -> Result<bool, Error> {
     let fecha = db.sql("CAST(fecha AS CHAR)", "CAST(fecha AS TEXT)");
     let original: Option<(u64, u64, u64, Option<String>, String, Option<u64>)> = db.exec_first(
         format!(
@@ -267,7 +274,7 @@ pub(super) fn revertir_asiento_con_origen(
     let id = insertar_id(db, &format!("INSERT INTO co_asientos
         (id_empresa,id_periodo,numero,fecha,concepto,referencia,total,flujo,origen,id_origen,id_reversa_de,id_usuario_creacion,created_at,updated_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),
-        (empresa,periodo,numero,hoy,motivo,format!("Reversión del asiento {numero_original}"),total,flujo,origenes.1,documento,original,usuario))?;
+        (empresa,periodo,numero,hoy,motivo,format!("Reversión del asiento {numero_original}"),total,flujo,origenes.1,id_reversion,original,usuario))?;
     db.exec_drop("INSERT INTO co_lineas (id_empresa,id_asiento,id_cuenta,debe,haber,detalle,id_centro_costo,movimiento_patrimonio)
         SELECT id_empresa,?,id_cuenta,haber,debe,detalle,id_centro_costo,movimiento_patrimonio FROM co_lineas
         WHERE id_empresa = ? AND id_asiento = ? ORDER BY id", (id,empresa,original))?;

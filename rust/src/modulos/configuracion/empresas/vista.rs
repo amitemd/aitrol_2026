@@ -75,10 +75,12 @@ pub(super) fn listado(
             String::new()
         };
         write!(html, r#"<tr><th scope="row">{}{comercial}</th><td class="text-nowrap">{}</td><td>{contacto}</td>
-        <td>{}</td><td class="text-end"><div class="d-inline-flex gap-1 align-items-center">
+        <td><span class="badge {}">{}</span></td><td class="text-end"><div class="d-inline-flex gap-1 align-items-center">
         <a href="{RUTA}/{id}" class="btn btn-sm btn-outline-secondary accion-fila-icono" data-ajax-open="Detalle de empresa"
         title="Ver detalle" aria-label="Detalle de empresa"><i class="bi bi-eye" aria-hidden="true"></i></a>{editar}
-        </div></td></tr>"#, e(&registro.razon), e(&registro.ruc), estado(registro.activa, "Activa", "Inactiva")).unwrap();
+        </div></td></tr>"#, e(&registro.razon), e(&registro.ruc),
+            if registro.activa {"text-bg-success"} else {"text-bg-secondary"},
+            if registro.activa {"Activa"} else {"Inactiva"}).unwrap();
     } else {
         html.push_str(r#"<tr><td colspan="5" class="p-4 text-center text-body-secondary">Todavía no hay empresas registradas.</td></tr>"#);
     }
@@ -142,7 +144,7 @@ pub(super) fn detalle(empresa: &Empresa) -> String {
     .collect();
     let logo = if empresa.tiene_logo {
         format!(
-            r#"<div class="col-auto"><img class="d-block ficha-detalle-foto" src="{RUTA}/{}/logo" alt="Logo de la empresa" width="144" height="144" decoding="async"></div>"#,
+            r#"<div class="col-auto"><img class="d-block ficha-detalle-foto" src="{RUTA}/{}/logo" alt="Imagen de Detalle de empresa" width="144" height="144" decoding="async"></div>"#,
             empresa.id
         )
     } else {
@@ -152,7 +154,7 @@ pub(super) fn detalle(empresa: &Empresa) -> String {
         r#"<div class="app-content py-3"><div class="container-fluid">
     <section class="card" data-ajax-form><h1 class="card-header fs-5">Detalle de empresa</h1>
     <div class="card-body"><div class="row gx-3 flex-nowrap align-items-start"><div class="col"><dl class="row mb-0">{campos}</dl></div>{logo}</div></div>
-    <div class="card-footer d-flex justify-content-end"><a href="{RUTA}" class="btn btn-outline-secondary" data-ajax-close>Cerrar</a></div></section></div></div>"#
+    <div class="card-footer d-flex justify-content-end gap-2"><a href="{RUTA}" class="btn btn-outline-secondary" data-ajax-close>Cerrar</a></div></section></div></div>"#
     )
 }
 

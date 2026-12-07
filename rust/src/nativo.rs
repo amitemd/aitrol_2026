@@ -402,6 +402,7 @@ async fn rutas_con_base(
         .merge(crate::modulos::clientes::http::rutas())
         .merge(crate::modulos::proveedores::rutas())
         .merge(crate::modulos::comercial::http::rutas())
+        .merge(crate::modulos::activos_fijos::rutas())
         .merge(crate::modulos::contabilidad::rutas())
         .merge(crate::modulos::inventarios::rutas())
         .merge(crate::modulos::clinica::http::rutas(origen_clinica))

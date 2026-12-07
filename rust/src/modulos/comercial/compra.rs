@@ -123,7 +123,7 @@ pub(in crate::modulos) fn numero(valor: Option<&Value>, escala: u32) -> Option<u
         .checked_add(fraccion_valor * 10_u64.pow(escala - fraccion.len() as u32))
 }
 
-pub(super) fn importe(
+pub(in crate::modulos) fn importe(
     datos: &Map<String, Value>,
     nombre: &str,
     escala: u32,
@@ -320,7 +320,7 @@ struct Linea {
     operacion: Option<u64>,
 }
 
-pub(super) fn id_regla(valor: &Value) -> Option<u64> {
+pub(in crate::modulos) fn id_regla(valor: &Value) -> Option<u64> {
     valor
         .as_u64()
         .or_else(|| valor.as_str()?.parse().ok())
@@ -991,7 +991,7 @@ pub(super) fn publicar_asiento_con_origen(
     partidas: Vec<(u64, u64, u64)>,
     origen: &str,
 ) -> Result<u64, Error> {
-    asiento_operativo(db, empresa, usuario, doc, fecha, concepto, partidas, origen, None)
+    asiento_operativo(db, empresa, usuario, doc, fecha, concepto, partidas, origen, &[], None, false)
 }
 
 pub(super) fn publicar_cobro(
@@ -999,12 +999,13 @@ pub(super) fn publicar_cobro(
     importe: u64, efectivo: u64, cliente: u64,
 ) -> Result<u64, Error> {
     asiento_operativo(db, empresa, usuario, operacion, fecha, concepto,
-        vec![(efectivo,importe,0),(cliente,0,importe)], "tesoreria.operacion", Some(efectivo))
+        vec![(efectivo,importe,0),(cliente,0,importe)], "tesoreria.operacion", &[efectivo], Some("operacion"), true)
 }
 
-fn asiento_operativo(
+pub(in crate::modulos) fn asiento_operativo(
     db: &mut Conexion, empresa: u64, usuario: u64, doc: u64, fecha: &str, concepto: &str,
-    partidas: Vec<(u64,u64,u64)>, origen: &str, efectivo: Option<u64>,
+    partidas: Vec<(u64,u64,u64)>, origen: &str, efectivo: &[u64], flujo: Option<&str>,
+    exigir_activos: bool,
 ) -> Result<u64, Error> {
     let cuentas: BTreeSet<_> = partidas.iter().map(|p| p.0).collect();
     let debe: u64 = partidas.iter().map(|p| p.1).sum();
@@ -1030,13 +1031,19 @@ fn asiento_operativo(
         parametros,
     )?;
     if auxiliares.len() != cuentas.len()
-        || auxiliares.iter().any(|cuenta| cuenta.2 != (efectivo == Some(cuenta.0)))
-        || efectivo.is_some() && auxiliares.iter().any(|cuenta| cuenta.1 != "activo") {
+        || auxiliares.iter().any(|cuenta| cuenta.2 != efectivo.contains(&cuenta.0))
+        || exigir_activos && auxiliares.iter().any(|cuenta| cuenta.1 != "activo") {
         return Err(campo(
             "contabilidad",
-            if efectivo.is_some() {"Configura una cuenta de efectivo y una cuenta por cobrar de activo, auxiliares y activas."}
+            if exigir_activos {"Configura una cuenta de efectivo y una cuenta por cobrar de activo, auxiliares y activas."}
+            else if flujo.is_some() {"Revisa las cuentas auxiliares de efectivo y las contrapartidas de tesorería."}
             else {"Las partidas del asiento requieren cuentas auxiliares activas de la empresa sin efectivo."},
         ));
+    }
+    if flujo == Some("apertura")
+        && auxiliares.iter().any(|(_, clase, _)| matches!(clase.as_str(), "ingreso" | "gasto"))
+    {
+        return Err(campo("flujo_contable","Una apertura solo puede usar cuentas de activo, pasivo y patrimonio."));
     }
     let periodo: u64 = db
         .exec_first(
@@ -1054,7 +1061,6 @@ fn asiento_operativo(
         )?
         .unwrap_or(1);
     let marca = marca(db);
-    let flujo = efectivo.map(|_| "operacion");
     let id = if let Some(flujo) = flujo {
         insertar_id(db,&format!("INSERT INTO co_asientos (id_empresa,id_periodo,numero,fecha,concepto,referencia,total,origen,id_origen,
             id_usuario_creacion,flujo,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),
@@ -1068,7 +1074,7 @@ fn asiento_operativo(
         let patrimonio = auxiliares
             .iter()
             .any(|a| a.0 == cuenta && a.1 == "patrimonio")
-            .then_some("otro");
+            .then_some(if flujo == Some("apertura") { "apertura" } else { "otro" });
         db.exec_drop("INSERT INTO co_lineas (id_empresa,id_asiento,id_cuenta,debe,haber,movimiento_patrimonio)
             VALUES (?,?,?,?,?,?)", (empresa, id, cuenta, debe, haber, patrimonio))?;
     }

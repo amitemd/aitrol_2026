@@ -337,7 +337,7 @@ pub(super) fn decimal(valor: i128, decimales: usize) -> String {
     )
 }
 
-pub(super) fn codificar(q: &str) -> String {
+pub(in crate::modulos) fn codificar(q: &str) -> String {
     q.bytes().map(|b| format!("%{b:02X}")).collect()
 }
 

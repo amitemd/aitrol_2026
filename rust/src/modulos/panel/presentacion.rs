@@ -128,6 +128,8 @@ pub fn shell(
         r#"<link rel="stylesheet" href="/balance-financiero.css"><script src="/balance-financiero.js" defer></script>"#
     } else if activa == "configuracion.empresas.index" {
         r#"<script src="/usuarios-form.js" defer></script><script src="/adjuntos.js" defer></script>"#
+    } else if activa == "caja-bancos.extractos.index" {
+        r#"<script src="/adjuntos.js" defer></script>"#
     } else {
         ""
     };
@@ -189,7 +191,8 @@ pub fn shell(
                 "proveedores.index" => "bi-truck",
                 "configuracion.empresas.index" => "bi-buildings",
                 "configuracion.empresas.parametros" => "bi-percent",
-                _ => "bi-receipt",
+                _ => crate::modulos::comercial::icono_tesoreria(activa)
+                    .or_else(||crate::modulos::activos_fijos::icono_menu(activa)).unwrap_or("bi-receipt"),
             }
             .into(),
         ),

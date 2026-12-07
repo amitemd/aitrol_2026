@@ -9,10 +9,10 @@ La copia de trabajo contiene Laravel 13 en la raíz, Rust en `rust/` y los recur
 | Módulos con paquete Laravel | 12, además de los flujos transversales de autenticación, administración, auditoría e integraciones. |
 | Acciones HTTP registradas por Laravel | 1.010 entradas de `route:list`. El inventario de funciones no HTTP continúa. |
 | Recursos localizados | 281 entradas API, 44 controladores en las carpetas HTTP revisadas, 220 plantillas Blade, incluidas las parciales, 100 archivos de migración, 2 jobs en `app/Jobs` y 52 archivos de pruebas Laravel en disco. |
-| Registros nativos de Rust | 584 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
-| Candidatos automáticos a equivalencia | 319 de 1.010 entradas de Laravel, un 31,58 % de cobertura estructural. |
-| Estado de los candidatos | 319 coincidencias parciales. La matriz registra las rutas con pruebas HTTP y el cotejo funcional pendiente. |
-| Entradas sin coincidencia automática | 691. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
+| Registros nativos de Rust | 835 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
+| Candidatos automáticos a equivalencia | 448 de 1.010 entradas de Laravel, un 44,36 % de cobertura estructural. |
+| Estado de los candidatos | 448 coincidencias parciales. La matriz registra las rutas con pruebas HTTP y el cotejo funcional pendiente. |
+| Entradas sin coincidencia automática | 562. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
 | Menú lateral | El mapa nativo incluye los diez listados de Caja y bancos. |
 | Evidencia reciente | Consultas y conciliación de Caja y bancos, libro con CSV y trazabilidad de Ventas y Compras. |
 | Verificación diferencial completa | 0 de 1.010 entradas. El porcentaje de implementación funcional queda pendiente de evaluar por flujo. |
@@ -45,21 +45,23 @@ El inventario se obtuvo de `php artisan route:list --json` ejecutado sobre `aitr
 
 | Módulo | Rutas de Laravel | Con ruta candidata en Rust |
 | --- | ---: | ---: |
-| Activos fijos | 56 | 0 |
+| Activos fijos | 56 | 56 |
 | Auditoría | 2 | 1 |
-| Caja y bancos | 72 | 34 |
+| Caja y bancos | 72 | 72 |
 | Clientes | 20 | 20 |
 | Compras | 71 | 49 |
-| Configuraciones | 55 | 39 |
+| Configuraciones | 55 | 50 |
 | Contabilidad | 50 | 50 |
 | Inventarios | 74 | 16 |
 | Proveedores | 21 | 12 |
 | Recursos humanos | 105 | 0 |
 | Tributario | 62 | 0 |
 | Ventas | 60 | 30 |
-| **Total** | **648** | **251** |
+| **Total** | **648** | **356** |
 
-Quedan 397 rutas de la muestra sin coincidencia por URI y método. La cobertura estructural es 38,73 %. Las coincidencias requieren cotejar reglas de negocio, permisos, resultados y presentación antes de asignarles paridad.
+Quedan 292 rutas de la muestra sin coincidencia por URI y método. La cobertura estructural es 54,94 %. Las coincidencias requieren cotejar reglas de negocio, permisos, resultados y presentación antes de asignarles paridad.
+
+El respaldo contiene 859 archivos en los directorios de aplicación, configuración, migraciones, idiomas, módulos, recursos públicos, plantillas, rutas y pruebas. Todos tienen una ruta equivalente en el proyecto activo. Hay 53 archivos de contenido distinto y se conservan las versiones activas durante el traslado de funciones a Rust.
 
 - **Trazabilidad de ventas y compras.** Se trasladó el árbol plegable con factura, documentos asociados, asientos, reversos, inventario, conceptos y cobros, más el directorio de documentos y el recorrido por fecha. Se reutilizan las clases, las hojas de estilo y la función JavaScript de Laravel que dibuja las conexiones y resalta sus destinos. El importe pendiente reutiliza el cálculo de cobros de Rust.
 - **Documentos y reportes de Clientes.** El menú enlaza los archivos de facturas, retenciones, notas de crédito y débito, el listado de comprobantes y los cuatro reportes de cartera. Se conservan los permisos de lectura por opción. Los documentos y los cobros se filtran por empresa, sucursal y período. Los reportes calculan saldos históricos, días de vencimiento y movimientos al corte, y enlazan al estado de cuenta y al formulario de cobro cuando el usuario tiene permiso. Notas de venta conserva la vista informativa de Laravel. La comparación visual completa sigue pendiente.
@@ -73,7 +75,13 @@ Quedan 397 rutas de la muestra sin coincidencia por URI y método. La cobertura 
 - **Caja y bancos.** Los diez listados web y los nueve detalles navegan desde el menú de Rust. Los listados usan búsqueda, paginación y los filtros aplicables de cuenta, fecha, estado y extracto. Los estados de conciliación, el libro por moneda y su CSV se consultan con la empresa y sucursal activas. Conciliar y desconciliar exigen permiso de actualización, bloquean la cuenta y el extracto y guardan el historial en la misma transacción. Para conciliar se valida la partida por cuenta, importe, signo y disponibilidad.
 - **Verificación de Caja y bancos.** Pasaron las 61 pruebas generales y la integración HTTP en PostgreSQL descartable. La integración abrió los diez listados y probó filtros, aislamiento por empresa y sucursal, totales, CSV, conciliación, reversión y auditoría. En navegador se verificó la apertura desde el menú, el selector de cuentas y la fila del extracto con sus acciones. Sigue pendiente la comparación visual con Laravel.
 - **Pruebas de trazabilidad comercial.** Pasaron 61 pruebas generales de Rust y la integración HTTP en PostgreSQL descartable con dos empresas. La integración comprobó retención y reversión, cobro, conciliación, enlaces y respuestas 404 desde otra empresa. La prueba de referencia de la nota de crédito de Laravel pasó en SQLite en memoria con 12 aserciones. En navegador se abrió **Ver trazabilidad** desde el listado de ambos sistemas con una misma venta sintética. Ambos modales pasaron de 736 px contraídos a 1168 px desplegados y mostraron las mismas ramas y conexiones. Los tamaños móviles y los casos de compra siguen pendientes.
-- **Siguiente entrega administrativa.** Migrar el alta y edición de cuentas, las aperturas y cierres, la importación de extractos y el registro y reversión de operaciones de tesorería. Después quedan la API con token y los módulos de Activos fijos, Recursos humanos y Tributario, junto con las rutas pendientes de los módulos con implementación parcial.
+- **Escrituras web de Caja y bancos.** Los listados de Rust enlazan el alta y la edición de cuentas, la apertura y el cierre de caja y la importación de extractos. Las escrituras usan el contexto activo de empresa y sucursal. El cierre conserva el saldo del libro y exige justificar diferencias. La importación valida referencias e importes y registra el extracto en una transacción. Se probaron la lectura de CSV, los importes exactos y el rechazo de valores inválidos. La integración de estas escrituras con MariaDB descartable quedó pendiente por el bloqueo de la conexión local.
+- **Verificación de esta etapa.** Pasaron 63 pruebas Rust, incluida la composición del router comercial. Quedaron fuera tres pruebas de sockets locales y 19 integraciones marcadas como dependientes de infraestructura. En Laravel de referencia pasaron dos pruebas de Caja y bancos con 66 aserciones en SQLite en memoria. Para esas pruebas se agregó una sucursal a cada empresa en una copia temporal de los datos de prueba y se redirigió la compilación de Blade.
+- **Configuración inicial.** La URL plural de Laravel para finalizar el asistente abre la misma operación nativa que la URL singular de Rust y mantiene sus comprobaciones de permisos y configuración.
+- **Comparación de vistas con la copia Laravel.** En Caja y bancos se trasladaron el encabezado adaptable, el menú de acciones por fila, los distintivos de estado, la paginación, las fechas de auditoría de Guayaquil y las referencias a asientos. Se cotejaron el orden de campos y las etiquetas de los detalles, el interruptor de cuentas, los formularios de caja y conciliación y el selector de extractos. En Empresas se igualaron el estado del listado y la presentación del detalle con logo. Pasaron 64 pruebas de Rust, incluida la comprobación de acciones por permiso y estado, y las dos pruebas de Laravel con 66 aserciones. La comparación se hizo sobre las plantillas y los componentes de la copia. Queda pendiente el cotejo pixel a pixel con ambas aplicaciones autenticadas sobre los mismos datos.
+- **Movimientos manuales de Caja y bancos.** Rust abre los formularios y selectores nativos de ingresos, egresos, transferencias, depósitos y notas bancarias. El registro valida empresa y sucursal, moneda, apertura de caja, saldo y fecha. Los reintentos reconocen la operación original y rechazan cambios con la misma clave. La reversión conserva el movimiento original y exige desconciliar primero las partidas vinculadas. El movimiento, sus partidas, los saldos y el asiento contable aplicable se guardan en una sola transacción. Queda pendiente la prueba de persistencia de este flujo sobre una base descartable.
+- **Activos fijos web.** Rust abre los diez destinos desde el menú. Incluye catálogos jerárquicos, alta y edición de bienes, adquisiciones, traslados, asignaciones, bajas, depreciación consecutiva, órdenes de mantenimiento y reportes con CSV. Las escrituras verifican el contexto de empresa y sucursal, el estado de los bienes y las vinculaciones. Alta, baja y depreciación publican sus asientos en la misma transacción cuando la integración está vigente. La desactivación de un subtipo o ubicación revisa los bienes activos de todas las sucursales de la empresa. Quedan pendientes el cotejo en navegador, la integración de persistencia en Rust con una base descartable y el API con token.
+- **Pendientes administrativos.** Quedan las API de Activos fijos y Caja y bancos con token y los módulos de Recursos humanos y Tributario, junto con las rutas pendientes de los módulos con implementación parcial.
 
 ## Transferencias de inventario
 

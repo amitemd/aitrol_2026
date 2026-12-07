@@ -2,7 +2,7 @@ use std::{collections::HashMap, fmt::Write};
 
 use axum::{
     Router,
-    extract::{Path, Query, State},
+    extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
@@ -11,11 +11,12 @@ use mysql::{Params, Value as Sql};
 use serde_json::Value;
 
 use super::{
-    super::{dominio::Ambito, http::id_documento},
+    super::{dominio::Ambito, http::id_documento, vista::paginacion_tabla},
     importe_signado,
 };
 use crate::{
     modulos::{
+        clientes::presentacion::menu_contextual,
         configuracion::administracion::{self, Acceso, Error, Sesion},
         selectores,
     },
@@ -128,10 +129,27 @@ pub(crate) fn ruta_menu(clave: &str) -> Option<&'static str> {
         .map(|pantalla| pantalla.2)
 }
 
+pub(crate) fn icono_menu(clave: &str) -> Option<&'static str> {
+    PANTALLAS
+        .iter()
+        .find(|pantalla| pantalla.3 == clave)
+        .map(|pantalla| pantalla.5)
+}
+
 pub(super) fn rutas() -> Router<Estado> {
     Router::new()
-        .route("/caja-bancos/{seccion}", get(indice))
-        .route("/caja-bancos/{seccion}/{registro}", get(detalle))
+        .route(
+            "/caja-bancos/{seccion}",
+            get(indice)
+                .post(super::cuentas::crear)
+                .layer(DefaultBodyLimit::max(super::cuentas::LIMITE_FORMULARIO)),
+        )
+        .route(
+            "/caja-bancos/{seccion}/{registro}",
+            get(detalle)
+                .put(super::cuentas::actualizar)
+                .post(super::cuentas::actualizar),
+        )
         .route("/caja-bancos/{seccion}/filtros/cuentas", get(opciones))
         .route("/caja-bancos/reportes/exportar", get(exportar))
 }
@@ -246,10 +264,57 @@ impl Seccion {
                 ("Moneda", "r.moneda", T),
                 (
                     "Estado",
-                    "CASE WHEN EXISTS(SELECT 1 FROM cb_operaciones x WHERE x.id_empresa=r.id_empresa AND x.id_sucursal=r.id_sucursal AND x.id_reversa_de=r.id) THEN 'Revertido' ELSE 'Vigente' END",
+                    "CASE WHEN EXISTS(SELECT 1 FROM cb_operaciones x WHERE x.id_empresa=r.id_empresa AND x.id_sucursal=r.id_sucursal AND x.id_reversa_de=r.id) THEN 'Revertido' ELSE 'Registrado' END",
                     T,
                 ),
             ],
+        }
+    }
+
+    fn columnas_detalle(self) -> Vec<Columna> {
+        let columnas = self.columnas();
+        match self {
+            Self::Cuentas => vec![
+                columnas[0],
+                columnas[1],
+                columnas[2],
+                columnas[4],
+                columnas[3],
+                ("Últimos dígitos", "c.ultimos_digitos", T),
+                columnas[5],
+                columnas[6],
+            ],
+            Self::Cierres => columnas[..7]
+                .iter()
+                .copied()
+                .chain([("Observación", "r.observacion", T), columnas[7]])
+                .collect(),
+            Self::Extractos => vec![
+                ("N.º de extracto", "r.id", T),
+                ("Nombre", "r.nombre", T),
+                columnas[2],
+                ("Moneda", "c.moneda", T),
+                columnas[3],
+                ("Líneas importadas", "r.importadas", T),
+                ("Líneas duplicadas", "r.omitidas", T),
+            ],
+            _ => columnas.to_vec(),
+        }
+    }
+
+    fn referencias(self) -> &'static [&'static str] {
+        match self {
+            Self::Conciliacion => &[
+                "(SELECT co.numero FROM cb_asientos a JOIN co_asientos co ON co.id_empresa=a.id_empresa AND co.origen='tesoreria.operacion' AND co.id_origen=a.id_operacion WHERE a.id_empresa=r.id_empresa AND a.id=r.id_asiento AND a.id_cuenta=c.id LIMIT 1)",
+            ],
+            Self::Libro => &[
+                "(SELECT co.numero FROM co_asientos co WHERE co.id_empresa=m.id_empresa AND co.origen='tesoreria.operacion' AND co.id_origen=m.id LIMIT 1)",
+            ],
+            s if s.tipos().is_some() => &[
+                "(SELECT co.numero FROM co_asientos co WHERE co.id_empresa=r.id_empresa AND co.origen='tesoreria.operacion' AND co.id_origen=r.id LIMIT 1)",
+                "(SELECT co.numero FROM cb_operaciones x JOIN co_asientos co ON co.id_empresa=x.id_empresa AND co.origen='tesoreria.operacion' AND co.id_origen=x.id WHERE x.id_empresa=r.id_empresa AND x.id_sucursal=r.id_sucursal AND x.id_reversa_de=r.id LIMIT 1)",
+            ],
+            _ => &[],
         }
     }
 }
@@ -550,8 +615,17 @@ fn datos(
         valores,
     } = consulta;
     let auditoria = if auditoria {
+        let (formato, mascara, diferencia) = db
+            .sql("maria", "postgres")
+            .eq("maria")
+            .then_some(("DATE_FORMAT", "%Y-%m-%d", "INTERVAL 5 HOUR"))
+            .unwrap_or(("to_char", "YYYY-MM-DD", "INTERVAL '5 hours'"));
         format!(
-            ",(SELECT u.name FROM users u WHERE u.id={tabla}.id_usuario_creacion),{tabla}.created_at,(SELECT u.name FROM users u WHERE u.id={tabla}.id_usuario_modificacion),{tabla}.updated_at"
+            ",(SELECT u.name FROM users u WHERE u.id={tabla}.id_usuario_creacion),
+            {formato}({tabla}.created_at - {diferencia},'{mascara}'),
+            (SELECT u.name FROM users u WHERE u.id={tabla}.id_usuario_modificacion),
+            CASE WHEN {tabla}.id_usuario_modificacion IS NULL AND {tabla}.updated_at={tabla}.created_at THEN NULL
+                ELSE {formato}({tabla}.updated_at - {diferencia},'{mascara}') END"
         )
     } else {
         String::new()
@@ -621,7 +695,12 @@ async fn indice(
                         Params::Positional(consulta.valores.clone()),
                     )?
                     .unwrap_or_default();
-                let campos: Vec<_> = seccion.columnas().iter().map(|c| c.1).collect();
+                let campos: Vec<_> = seccion
+                    .columnas()
+                    .iter()
+                    .map(|c| c.1)
+                    .chain(seccion.referencias().iter().copied())
+                    .collect();
                 let filas = datos(
                     db,
                     &consulta,
@@ -645,6 +724,7 @@ async fn indice(
             let html = listado(
                 seccion,
                 ruta,
+                permiso,
                 titulo,
                 icono,
                 &filtros,
@@ -654,7 +734,7 @@ async fn indice(
                 &resumen,
                 &sesion,
             );
-            sesion.pagina(db, titulo, permiso, &html)
+            sesion.pagina(db, &format!("{titulo} | Caja y bancos"), permiso, &html)
         },
     )
     .await
@@ -699,22 +779,17 @@ async fn detalle(
     administracion::ejecutar(estado,headers,Acceso::Operativo(permiso,"leer"),false,move |db,sesion| {
         let contexto=ambito(db,&sesion)?;
         let html=if let Some(tipos)=seccion.tipos() {
-            super::detalle_operacion(db,&contexto,&sesion.cuenta,id,tipos,ruta)?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?
+            super::detalle_operacion(db,&contexto,id,tipos,ruta)?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?
         } else {
             let filtros=Filtros::leer(HashMap::new(),seccion)?;
             let consulta=seleccion(seccion,&contexto,&filtros,Some(id));
-            let adicionales: &[Columna] = match seccion {
-                Seccion::Cuentas => &[("Últimos dígitos","c.ultimos_digitos",T)],
-                Seccion::Cierres => &[("Observación","r.observacion",T)],
-                _ => &[],
-            };
-            let columnas:Vec<_>=seccion.columnas().iter().chain(adicionales).collect();
+            let columnas=seccion.columnas_detalle();
             let campos:Vec<_>=columnas.iter().map(|c|c.1).collect();
             let Some((_,fila))=datos(db,&consulta,&campos,false,1,0)?.pop() else {return Err(Error::Estado(StatusCode::NOT_FOUND));};
             let mut html=String::from(r#"<div class="app-content py-3"><div class="container-fluid"><section class="card" data-ajax-form>
                 <h1 class="card-header fs-5">Detalle del registro</h1><div class="card-body"><dl class="row">"#);
             for (columna,valor) in columnas.into_iter().zip(&fila) {
-                write!(html,r#"<dt class="col-sm-5">{}</dt><dd class="col-sm-7">{}</dd>"#,columna.0,e(&presentar(columna.2,valor))).unwrap();
+                write!(html,r#"<dt class="col-sm-5">{}</dt><dd class="col-sm-7">{}</dd>"#,columna.0,valor_visible(seccion,columna.0,columna.2,valor)).unwrap();
             }
             write!(html,r#"</dl></div><div class="card-footer text-end"><a class="btn btn-outline-secondary" href="{ruta}" data-ajax-close>Cerrar</a></div></section></div></div>"#).unwrap();
             html
@@ -749,7 +824,7 @@ async fn exportar(
                         if i>0 {salida.push(';');}
                         let valor=match i {
                             2=>presentar(M,v),
-                            6..=8=>presentar(D,v).replace(',',".").replace('−',"-"),
+                            6..=8=>presentar(D,v),
                             _ if v.is_null()=>String::new(),
                             _=>presentar(T,v),
                         };
@@ -787,28 +862,32 @@ fn presentar(formato: Formato, valor: &Value) -> String {
             .as_i64()
             .map(importe_signado)
             .unwrap_or_else(|| "—".into()),
-        M => match valor.as_str().unwrap_or_default() {
-            "ingreso" => "Ingreso",
-            "egreso" => "Egreso",
-            "reversa" => "Reversión",
-            "transferencia" => "Transferencia",
-            "deposito" => "Depósito de caja",
-            "debito" => "Débito bancario",
-            "credito" => "Crédito bancario",
-            "caja" => "Caja",
-            "banco" => "Banco",
-            otro => otro,
-        }
-        .into(),
+        M => nombre_tipo(valor.as_str().unwrap_or_default()).into(),
         T => valor
             .as_str()
             .map_or_else(|| valor.to_string(), |s| s.into()),
     }
 }
 
+pub(super) fn nombre_tipo(tipo: &str) -> &str {
+    match tipo {
+        "ingreso" => "Ingreso",
+        "egreso" => "Egreso",
+        "reversa" => "Reversión",
+        "transferencia" => "Transferencia",
+        "deposito" => "Depósito de caja",
+        "debito" => "Débito bancario",
+        "credito" => "Crédito bancario",
+        "caja" => "Caja",
+        "banco" => "Banco",
+        otro => otro,
+    }
+}
+
 fn listado(
     seccion: Seccion,
     ruta: &str,
+    permiso: &str,
     titulo: &str,
     icono: &str,
     f: &Filtros,
@@ -820,19 +899,36 @@ fn listado(
 ) -> String {
     let columnas = seccion.columnas();
     let libro = seccion == Seccion::Libro;
+    let editar = sesion.cuenta.permiso(permiso, "actualizar");
+    let ver_lineas = sesion
+        .cuenta
+        .permiso("caja-bancos.conciliacion.index", "leer");
     let mut html = format!(
-        r#"<div class="app-content-header clientes-cabecera"><div class="container-fluid d-flex align-items-center gap-3">
+        r#"<div class="app-content-header clientes-cabecera">
+        <div class="container-fluid d-flex flex-nowrap flex-md-wrap align-items-center justify-content-between gap-2 gap-md-3">
+        <div class="d-flex align-items-center gap-2 gap-md-3 listado-cabecera-titulo">
         <span class="clientes-icono" aria-hidden="true"><i class="bi {icono}"></i></span>
-        <div><h1 class="mb-0 fs-3 fw-semibold">{titulo}</h1><small class="text-body-secondary">Caja y bancos</small></div>"#
+        <div><h1 class="mb-0 fs-3 fw-semibold">{titulo}</h1><p class="mb-0 text-body-secondary">Caja y bancos</p></div></div>"#
     );
-    if seccion == Seccion::Cuentas
-        && sesion
-            .cuenta
-            .permiso("caja-bancos.cuentas.index", "escribir")
+    let alta = match seccion {
+        Seccion::Cuentas => Some("Nueva cuenta"),
+        Seccion::Cierres => Some("Abrir caja"),
+        Seccion::Extractos => Some("Importar extracto"),
+        _ => super::operaciones::alta(ruta.trim_start_matches("/caja-bancos/")),
+    };
+    if let Some(alta) = alta
+        && sesion.cuenta.permiso(permiso, "escribir")
     {
-        html.push_str(r#"<a class="btn btn-primary ms-auto" href="/configuracion/importaciones/tesoreria">Configurar caja o banco</a>"#);
+        write!(html,r#"<a class="btn btn-primary listado-cabecera-alta" href="{ruta}/crear" data-ajax-open="{alta}" aria-label="{alta}">
+            <i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">{alta}</span></a>"#).unwrap();
     }
-    write!(html,r#"</div></div><div class="app-content"><div class="container-fluid"><div class="card clientes-directorio" data-ajax-list>
+    html.push_str("</div>");
+    if seccion == Seccion::Cuentas && sesion.cuenta.usuario.administrador {
+        html.push_str(r#"<div class="container-fluid mt-2">
+            <a class="btn btn-sm btn-outline-secondary" href="/configuraciones/importaciones">
+            <i class="bi bi-arrow-left me-1" aria-hidden="true"></i> Volver a Importaciones</a></div>"#);
+    }
+    write!(html,r#"</div><div class="app-content"><div class="container-fluid"><div class="card clientes-directorio" data-ajax-list>
         <form action="{ruta}" data-ajax-search method="GET" class="row g-2 align-items-end m-0 p-3 border-bottom" role="search">
         <div class="col-12 col-sm-4 col-lg-3"><label for="cb-q" class="form-label">Buscar</label>
         <input id="cb-q" name="q" class="form-control" maxlength="120" value="{}"></div>"#,e(&f.q)).unwrap();
@@ -884,8 +980,15 @@ fn listado(
                 <input id="cb-{campo}" name="{campo}" type="date" class="form-control" value="{}"></div>"#,e(valor.unwrap_or_default())).unwrap();
         }
     }
-    write!(html,r#"<input type="hidden" name="per_page" value="{}"><div class="col-auto d-flex flex-wrap gap-2">
-        <button class="btn btn-outline-primary">Filtrar</button>"#,f.limite).unwrap();
+    if f.limite != 20 {
+        write!(
+            html,
+            r#"<input type="hidden" name="per_page" value="{}">"#,
+            f.limite
+        )
+        .unwrap();
+    }
+    html.push_str(r#"<div class="col-auto d-flex flex-wrap gap-2"><button class="btn btn-outline-primary">Filtrar</button>"#);
     if !f.url.is_empty() {
         write!(
             html,
@@ -911,12 +1014,12 @@ fn listado(
         <div class="table-responsive"><table class="table table-hover align-middle mb-0">
         <caption class="visually-hidden">{titulo}</caption><thead class="clientes-tabla-cabecera"><tr>"#,
         if total==1 {"registro"} else {"registros"}).unwrap();
-    for (titulo, _, formato) in columnas {
-        write!(html, "<th scope=\"col\"{}>{titulo}</th>", alinear(*formato)).unwrap();
+    for (titulo, _, _) in columnas {
+        write!(html, "<th scope=\"col\">{titulo}</th>").unwrap();
     }
     if !libro {
-        html.push_str(r#"<th scope="col">Creado por</th><th scope="col">Creado el</th>
-            <th scope="col">Modificado por</th><th scope="col">Modificado el</th><th scope="col" class="text-end">Acciones</th>"#);
+        html.push_str(r#"<th scope="col" class="text-nowrap">Creado por</th><th scope="col" class="text-nowrap">Creado el</th>
+            <th scope="col" class="text-nowrap">Modificado por</th><th scope="col" class="text-nowrap">Modificado el</th><th scope="col" class="text-end">Acciones</th>"#);
     }
     html.push_str("</tr></thead><tbody>");
     if filas.is_empty() {
@@ -927,76 +1030,215 @@ fn listado(
     }
     for (id, fila) in filas {
         html.push_str("<tr>");
-        for ((_, _, formato), valor) in columnas.iter().zip(fila) {
+        let (valores, adicionales) = fila.split_at(columnas.len());
+        let (referencias, auditoria) = adicionales.split_at(seccion.referencias().len());
+        for ((titulo, _, formato), valor) in columnas.iter().zip(valores) {
             write!(
                 html,
-                "<td{}>{}</td>",
-                alinear(*formato),
-                e(&presentar(*formato, valor))
+                "<td>{}",
+                valor_visible(seccion, titulo, *formato, valor)
             )
             .unwrap();
-        }
-        for valor in fila.iter().skip(columnas.len()) {
-            write!(html, "<td>{}</td>", e(&presentar(T, valor))).unwrap();
-        }
-        if !libro {
-            write!(html,r#"<td class="text-end text-nowrap"><a class="btn btn-sm btn-outline-secondary" href="{ruta}/{id}"
-                data-ajax-open="Detalle del registro" aria-label="Ver detalle"><i class="bi bi-eye" aria-hidden="true"></i></a>"#).unwrap();
-            if seccion == Seccion::Extractos
-                && sesion
-                    .cuenta
-                    .permiso("caja-bancos.conciliacion.index", "leer")
-            {
-                write!(html,r#"<a class="btn btn-sm btn-outline-secondary ms-1" href="/caja-bancos/conciliacion?id_extracto={id}">Ver líneas</a>"#).unwrap();
-            }
-            if seccion == Seccion::Conciliacion
-                && sesion
-                    .cuenta
-                    .permiso("caja-bancos.conciliacion.index", "actualizar")
-            {
-                let (accion, etiqueta) =
-                    if fila.get(columnas.len() - 1).and_then(Value::as_str) == Some("Conciliado") {
-                        ("desconciliar", "Desconciliar")
-                    } else {
-                        ("conciliar", "Conciliar")
-                    };
-                write!(html,r#"<a class="btn btn-sm btn-outline-secondary ms-1" href="{ruta}/{id}/{accion}" data-ajax-open="{etiqueta}">{etiqueta}</a>"#).unwrap();
+            if matches!(*titulo, "Concepto" | "Referencia") {
+                super::referencias_contables(
+                    &mut html,
+                    referencias.first().and_then(Value::as_u64),
+                    referencias.get(1).and_then(Value::as_u64),
+                );
             }
             html.push_str("</td>");
         }
+        for (indice, valor) in auditoria.iter().enumerate() {
+            let celda = if indice % 2 == 0 {
+                e(&presentar(T, valor))
+            } else {
+                fecha_auditoria(valor)
+            };
+            write!(html, r#"<td class="text-nowrap">{celda}</td>"#).unwrap();
+        }
+        if !libro {
+            acciones_fila(&mut html, seccion, ruta, *id, valores, editar, ver_lineas);
+        }
         html.push_str("</tr>");
     }
-    write!(html,r#"</tbody></table></div><div class="card-footer d-flex gap-2 align-items-center"><span class="me-auto">Página {}</span>"#,f.pagina).unwrap();
     let consulta = if f.url.is_empty() {
         String::new()
     } else {
         format!("{}&amp;", e(&f.url))
     };
-    if f.pagina > 1 {
-        paso(&mut html, ruta, &consulta, f.pagina - 1, "Anterior");
-    }
-    if f.pagina < total.div_ceil(f.limite).min(100_000) {
-        paso(&mut html, ruta, &consulta, f.pagina + 1, "Siguiente");
-    }
-    html.push_str("</div></div></div></div>");
+    let paginas = paginacion_tabla(f.pagina, total, f.limite, filas.len(), |pagina| {
+        format!("{ruta}?{consulta}page={pagina}")
+    });
+    write!(
+        html,
+        r#"</tbody></table></div><div class="card-footer">{paginas}</div></div></div></div>"#
+    )
+    .unwrap();
     html
 }
 
-fn paso(html: &mut String, ruta: &str, consulta: &str, pagina: u64, etiqueta: &str) {
-    write!(html,r#"<a class="btn btn-sm btn-outline-secondary" href="{ruta}?{consulta}page={pagina}" data-ajax-list-link>{etiqueta}</a>"#).unwrap();
+fn acciones_fila(
+    html: &mut String,
+    seccion: Seccion,
+    ruta: &str,
+    id: u64,
+    fila: &[Value],
+    editar: bool,
+    ver_lineas: bool,
+) {
+    let menu = match (seccion, editar) {
+        (Seccion::Extractos, _) if ver_lineas => format!(
+            r#"<a class="dropdown-item d-flex gap-2 align-items-center"
+            href="/caja-bancos/conciliacion?id_extracto={id}" data-workspace-link="caja-bancos.conciliacion.index"
+            data-workspace-label="Conciliación bancaria"><i class="bi bi-list-ul" aria-hidden="true"></i>Ver líneas</a>"#
+        ),
+        _ => {
+            let accion = match (seccion, editar) {
+                (Seccion::Cuentas, true) => Some(("editar", "Editar", "bi-pencil")),
+                (Seccion::Cierres, true) if fila.get(2).is_some_and(Value::is_null) => {
+                    Some(("cerrar", "Cerrar caja", "bi-lock"))
+                }
+                (Seccion::Conciliacion, true)
+                    if fila.last().and_then(Value::as_str) == Some("Conciliado") =>
+                {
+                    Some(("desconciliar", "Desconciliar", "bi-unlock"))
+                }
+                (Seccion::Conciliacion, true) => {
+                    Some(("conciliar", "Conciliar", "bi-check2-square"))
+                }
+                (seccion, true)
+                    if seccion.tipos().is_some()
+                        && fila.get(1).and_then(Value::as_str) != Some("reversa")
+                        && fila.last().and_then(Value::as_str) == Some("Registrado") =>
+                {
+                    Some(("revertir", "Revertir", "bi-arrow-counterclockwise"))
+                }
+                _ => None,
+            };
+            accion.map_or_else(String::new, |(accion, etiqueta, icono)| format!(r#"<a class="dropdown-item d-flex gap-2 align-items-center"
+                href="{ruta}/{id}/{accion}" data-ajax-open="{etiqueta}"><i class="bi {icono}" aria-hidden="true"></i>{etiqueta}</a>"#))
+        }
+    };
+    let clave = ruta.trim_start_matches("/caja-bancos/");
+    let menu = menu_contextual(&format!("acciones-caja-bancos-{clave}-{id}"), &menu);
+    write!(html,r#"<td class="text-end text-nowrap"><div class="d-inline-flex gap-1 align-items-center">
+        <a href="{ruta}/{id}" class="btn btn-sm btn-outline-secondary accion-fila-icono"
+        data-ajax-open="Ver detalle" title="Ver detalle" aria-label="Ver detalle"><i class="bi bi-eye" aria-hidden="true"></i></a>
+        {menu}</div></td>"#).unwrap();
 }
 
-fn alinear(formato: Formato) -> &'static str {
-    if matches!(formato, D) {
-        r#" class="text-end""#
-    } else {
-        ""
+fn valor_visible(seccion: Seccion, titulo: &str, formato: Formato, valor: &Value) -> String {
+    if titulo == "Estado" {
+        return estado_visible(valor.as_str().unwrap_or("-"));
     }
+    if seccion == Seccion::Cierres && titulo == "Cierre" && valor.is_null() {
+        return estado_visible("Abierta");
+    }
+    e(&presentar(formato, valor))
+}
+
+pub(super) fn estado_visible(estado: &str) -> String {
+    let color = match estado {
+        "Activo" | "Conciliado" | "Registrado" | "Abierta" => "success",
+        "Inactivo" | "Revertido" => "secondary",
+        "Pendiente" => "warning",
+        _ => return e(estado),
+    };
+    format!(r#"<span class="badge rounded-pill text-bg-{color}">{estado}</span>"#)
 }
 
 fn total_decimal(valor: &str) -> String {
     let Ok(valor) = valor.parse::<u128>() else {
         return "—".into();
     };
-    format!("{},{:02}", valor / 100, valor % 100)
+    format!("{}.{:02}", valor / 100, valor % 100)
+}
+
+fn fecha_auditoria(valor: &Value) -> String {
+    let Some(fecha) = valor
+        .as_str()
+        .filter(|s| aitrol::fiscal::fecha_iso_valida(s))
+    else {
+        return "-".into();
+    };
+    format!(
+        r#"<time datetime="{fecha}">{}/{}/{}</time>"#,
+        &fecha[8..10],
+        &fecha[5..7],
+        &fecha[..4]
+    )
+}
+
+#[cfg(test)]
+mod pruebas_vista {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn las_acciones_de_fila_requieren_permiso_y_respetan_el_estado() {
+        let acciones = |seccion, ruta, datos: Vec<Value>, editar, lineas| {
+            let mut html = String::new();
+            acciones_fila(&mut html, seccion, ruta, 42, &datos, editar, lineas);
+            html
+        };
+        let cierres = "/caja-bancos/cierres";
+        let abierto = vec![Value::Null; 3];
+        assert!(
+            acciones(Seccion::Cierres, cierres, abierto.clone(), true, false)
+                .contains("/42/cerrar")
+        );
+        assert!(!acciones(Seccion::Cierres, cierres, abierto, false, false).contains("popover"));
+        assert!(
+            !acciones(
+                Seccion::Cierres,
+                cierres,
+                vec![Value::Null, Value::Null, json!("2026-12-06")],
+                true,
+                false
+            )
+            .contains("/42/cerrar")
+        );
+        let conciliacion = "/caja-bancos/conciliacion";
+        assert!(
+            acciones(
+                Seccion::Conciliacion,
+                conciliacion,
+                vec![json!("Conciliado")],
+                true,
+                false
+            )
+            .contains("/42/desconciliar")
+        );
+        assert!(
+            acciones(
+                Seccion::Conciliacion,
+                conciliacion,
+                vec![json!("Pendiente")],
+                true,
+                false
+            )
+            .contains("/42/conciliar")
+        );
+        assert!(
+            acciones(
+                Seccion::Extractos,
+                "/caja-bancos/extractos",
+                vec![],
+                false,
+                true
+            )
+            .contains("?id_extracto=42")
+        );
+        assert!(
+            !acciones(
+                Seccion::Extractos,
+                "/caja-bancos/extractos",
+                vec![],
+                false,
+                false
+            )
+            .contains("Ver líneas")
+        );
+    }
 }
