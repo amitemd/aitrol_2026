@@ -2,9 +2,12 @@
     'use strict';
 
     const formato = new Intl.NumberFormat('es-EC', { maximumFractionDigits: 1 });
+    const preparadas = new WeakSet();
 
     function preparar(contenedor) {
         for (const tarjeta of contenedor.querySelectorAll('[data-ficha-adjunto]')) {
+            if (preparadas.has(tarjeta)) continue;
+            preparadas.add(tarjeta);
             const campo = tarjeta.querySelector('input[type="file"]');
             const seleccion = tarjeta.querySelector('[data-adjunto-seleccion]');
             const lista = tarjeta.querySelector('[data-adjunto-lista]');
@@ -39,7 +42,20 @@
                 seleccion.hidden = campo.files.length === 0;
                 if (!vista) return;
                 revocar();
-                if (campo.files[0]?.type.startsWith('image/')) temporal = URL.createObjectURL(campo.files[0]);
+                const archivo = campo.files[0];
+                if (archivo?.type.startsWith('image/') && campo.closest('[data-ajax-archivos-json]')) {
+                    if (archivo.size <= Number(campo.dataset.adjuntoMax)) {
+                        const lector = new FileReader();
+                        lector.onload = () => {
+                            if (campo.files[0] !== archivo) return;
+                            vista.src = lector.result;
+                            vista.hidden = false;
+                        };
+                        lector.readAsDataURL(archivo);
+                    }
+                } else if (archivo?.type.startsWith('image/')) {
+                    temporal = URL.createObjectURL(archivo);
+                }
                 const fuente = temporal ?? original;
                 if (fuente) vista.src = fuente;
                 else vista.removeAttribute('src');
@@ -57,4 +73,5 @@
 
     preparar(document);
     document.addEventListener('aitrol:form-ready', (evento) => preparar(evento.target));
+    document.querySelector('[data-ajax-dialog]')?.addEventListener('aitrol:form-ready', (evento) => preparar(evento.target));
 })();

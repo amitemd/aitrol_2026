@@ -1,15 +1,27 @@
 use axum::{
     Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, State},
-    http::{HeaderMap, StatusCode},
-    response::Response,
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
+    http::{HeaderMap, Method, StatusCode, header},
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 
+use serde_json::Value;
+use std::collections::HashMap;
+
 use super::administracion::{self, Acceso, Error};
-use crate::{nativo::Estado, persistencia::Consulta, vista_acceso::escapar as e};
+use crate::{
+    nativo::Estado,
+    persistencia::{Conexion, Consulta},
+    vista_acceso::escapar as e,
+};
+
+mod firma;
+mod fiscal;
+mod vista;
+pub(crate) use fiscal::RUTA as RUTA_FISCAL;
 
 pub const RUTA_EMPRESAS: &str = "/configuraciones/empresas";
 const RUTA_LOGO: &str = "/configuraciones/empresas/logo";
@@ -17,76 +29,396 @@ const MENU: &str = "configuracion.empresas.index";
 const LIMITE_LOGO: usize = 1024 * 1024;
 
 pub fn rutas() -> Router<Estado> {
-    Router::new().route(RUTA_EMPRESAS, get(indice)).route(
-        RUTA_LOGO,
-        post(guardar_logo).layer(DefaultBodyLimit::max(LIMITE_LOGO)),
-    )
+    Router::new()
+        .route(RUTA_EMPRESAS, get(indice))
+        .route(
+            "/configuraciones/empresas/{id}",
+            get(detalle)
+                .put(guardar)
+                .post(guardar)
+                .layer(DefaultBodyLimit::max(2 * 1024 * 1024 + 8192)),
+        )
+        .route("/configuraciones/empresas/{id}/editar", get(editar))
+        .route("/configuraciones/empresas/{id}/logo", get(ver_logo))
+        .route(
+            RUTA_LOGO,
+            post(guardar_logo).layer(DefaultBodyLimit::max(LIMITE_LOGO)),
+        )
+        .merge(fiscal::rutas())
 }
 
-async fn indice(State(estado): State<Estado>, headers: HeaderMap) -> Response {
-    administracion::ejecutar(estado, headers, Acceso::Lectura("empresas"), false, |db, sesion| {
-        let (nombre, mime, logo): (String, Option<String>, Option<String>) = db
-            .exec_first(
-                "SELECT e.razon_social, i.logo_mime, i.logo FROM erp_empresas e
-                 LEFT JOIN erp_identidad_empresas i ON i.id_empresa=e.id WHERE e.id=?",
-                (sesion.empresa,),
-            )?
-            .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
-        let nombre = e(&nombre);
-        let vista_previa = url_logo(mime.as_deref(), logo.as_deref()).map_or_else(
-            || "<p class=\"text-body-secondary\">La empresa aún no tiene un logo.</p>".to_string(),
-            |url| format!(r#"<img class="visor-factura__logo mb-3" src="{}" alt="Logo de {nombre}">"#, e(&url)),
-        );
-        let formulario = if sesion.cuenta.permiso("empresas", "actualizar") {
-            format!(r#"<form action="{RUTA_LOGO}" method="post" data-empresa-logo>
-                <label for="empresa-logo" class="form-label">Archivo del logo</label>
-                <input class="form-control" id="empresa-logo" type="file" name="logo"
-                       accept="image/png,image/jpeg,image/webp" aria-describedby="empresa-logo-ayuda" required>
-                <div class="form-text" id="empresa-logo-ayuda">PNG, JPEG o WebP. Hasta 1 MB y 2048 × 2048 píxeles.</div>
-                <button type="submit" class="btn btn-primary mt-3">Guardar logo</button>
-                <p class="mt-3 mb-0" role="status" hidden></p>
-            </form>"#)
-        } else {
-            String::new()
-        };
-        sesion.pagina(
-            db, "Empresas", MENU,
-            &format!(r#"<section class="card"><div class="card-body">
-                <h2 class="h5">Logo de la empresa</h2><p>{nombre}</p>
-                <div data-empresa-logo-vista="Logo de {nombre}">{vista_previa}</div>{formulario}
-            </div></section>"#),
-        )
+struct Empresa {
+    id: u64,
+    razon: String,
+    comercial: Option<String>,
+    ruc: String,
+    correo: Option<String>,
+    telefono: Option<String>,
+    direccion: Option<String>,
+    activa: bool,
+    tiene_logo: bool,
+    vencimiento: Option<String>,
+    firma_vigente: bool,
+}
+
+fn empresa(db: &mut Conexion, id: u64) -> Result<Empresa, Error> {
+    let fecha = db.sql(
+        "DATE_FORMAT(DATE_SUB(i.firma_vence, INTERVAL 5 HOUR), '%d/%m/%Y')",
+        "TO_CHAR(i.firma_vence - INTERVAL '5 hours', 'DD/MM/YYYY')",
+    );
+    let ahora = super::persistencia::marca(db);
+    let fila = db.exec_first(
+        format!("SELECT e.id, e.razon_social, e.nombre_comercial, e.ruc, e.email,
+            e.telefono, e.direccion, e.activo, COALESCE(i.logo_mime IN ('image/png','image/jpeg','image/webp') AND i.logo <> '', FALSE),
+            {fecha}, COALESCE(i.firma_vence > {ahora}, FALSE)
+            FROM erp_empresas e LEFT JOIN erp_identidad_empresas i ON e.id=i.id_empresa
+            WHERE e.id=? AND e.deleted_at IS NULL LIMIT 1"),
+        (id,),
+    )?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+    let (
+        id,
+        razon,
+        comercial,
+        ruc,
+        correo,
+        telefono,
+        direccion,
+        activa,
+        tiene_logo,
+        vencimiento,
+        firma_vigente,
+    ) = fila;
+    Ok(Empresa {
+        id,
+        razon,
+        comercial,
+        ruc,
+        correo,
+        telefono,
+        direccion,
+        activa,
+        tiene_logo,
+        vencimiento,
+        firma_vigente,
+    })
+}
+
+async fn indice(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Query(filtros): Query<HashMap<String, String>>,
+) -> Response {
+    administracion::ejecutar(
+        estado,
+        headers,
+        Acceso::Lectura("empresas"),
+        false,
+        move |db, sesion| {
+            let q = filtros.get("q").map_or("", |valor| valor.trim());
+            if q.chars().count() > 160 {
+                return Err(Error::Campo(
+                    "q",
+                    "La búsqueda admite hasta 160 caracteres.",
+                ));
+            }
+            let registro = empresa(db, sesion.empresa)?;
+            let coincide = if q.is_empty() {
+                true
+            } else {
+                let patron = format!("%{q}%");
+                db.exec_first::<u64, _>(
+                    "SELECT id FROM erp_empresas WHERE id=? AND (LOWER(razon_social) LIKE LOWER(?)
+                 OR LOWER(nombre_comercial) LIKE LOWER(?) OR ruc LIKE ?)",
+                    (sesion.empresa, &patron, &patron, &patron),
+                )?
+                .is_some()
+            };
+            let pagina = filtros
+                .get("page")
+                .and_then(|valor| valor.parse::<u64>().ok())
+                .unwrap_or(1);
+            sesion.pagina(
+                db,
+                "Empresas",
+                MENU,
+                &vista::listado(
+                    (coincide && pagina <= 1).then_some(&registro),
+                    usize::from(coincide),
+                    q,
+                    sesion.cuenta.permiso("empresas", "actualizar"),
+                    filtros
+                        .get("estado")
+                        .is_some_and(|valor| valor == "guardado"),
+                ),
+            )
+        },
+    )
+    .await
+}
+
+fn verificar_empresa(activa: u64, id: u64) -> Result<(), Error> {
+    if id != activa {
+        return Err(Error::Estado(StatusCode::NOT_FOUND));
+    }
+    Ok(())
+}
+
+async fn detalle(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+) -> Response {
+    administracion::ejecutar(
+        estado,
+        headers,
+        Acceso::Lectura("empresas"),
+        false,
+        move |db, sesion| {
+            verificar_empresa(sesion.empresa, id)?;
+            let registro = empresa(db, id)?;
+            sesion.pagina(db, "Detalle de empresa", MENU, &vista::detalle(&registro))
+        },
+    )
+    .await
+}
+
+async fn editar(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<u64>) -> Response {
+    administracion::ejecutar(
+        estado,
+        headers,
+        Acceso::Permiso("empresas", "actualizar"),
+        false,
+        move |db, sesion| {
+            verificar_empresa(sesion.empresa, id)?;
+            let registro = empresa(db, id)?;
+            sesion.pagina(
+                db,
+                "Editar empresa",
+                MENU,
+                &vista::editar(
+                    &registro,
+                    sesion.cuenta.usuario.administrador,
+                    sesion.cuenta.permiso("contabilidad.periodos.index", "leer"),
+                ),
+            )
+        },
+    )
+    .await
+}
+
+async fn ver_logo(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+) -> Response {
+    administracion::ejecutar(
+        estado,
+        headers,
+        Acceso::Lectura("empresas"),
+        false,
+        move |db, sesion| {
+            verificar_empresa(sesion.empresa, id)?;
+            let (mime, logo): (String, String) = db
+                .exec_first(
+                    "SELECT logo_mime, logo FROM erp_identidad_empresas WHERE id_empresa=?
+             AND logo IS NOT NULL AND logo_mime IN ('image/jpeg','image/png','image/webp') LIMIT 1",
+                    (id,),
+                )?
+                .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+            let bytes = STANDARD
+                .decode(logo)
+                .ok()
+                .filter(|bytes| !bytes.is_empty())
+                .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+            Ok((
+                [
+                    (header::CONTENT_TYPE, mime.as_str()),
+                    (header::CACHE_CONTROL, "private, no-store"),
+                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                ],
+                bytes,
+            )
+                .into_response())
+        },
+    )
+    .await
+}
+
+fn bloquear_empresa(db: &mut Conexion, id: u64) -> Result<(), Error> {
+    db.exec_first::<u64, _>(
+        "SELECT id FROM erp_empresas WHERE id=? AND deleted_at IS NULL FOR UPDATE",
+        (id,),
+    )?
+    .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+    Ok(())
+}
+
+fn requerido<'a>(datos: &'a Value, campo: &'static str, limite: usize) -> Result<&'a str, Error> {
+    administracion::opcional(&datos[campo], campo, limite)?
+        .ok_or(Error::Campo(campo, "Este campo es obligatorio."))
+}
+
+async fn guardar(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+    request: Request,
+) -> Response {
+    let post = request.method() == Method::POST;
+    let datos = match administracion::datos(request).await {
+        Ok(datos) => datos,
+        Err(error) => return error,
+    };
+    if post && datos["_method"].as_str() != Some("PUT") {
+        return StatusCode::METHOD_NOT_ALLOWED.into_response();
+    }
+    let cifrado = estado.cifrado_clinico.clone();
+    administracion::ejecutar(estado, headers, Acceso::Permiso("empresas", "actualizar"), true, move |db, sesion| {
+        verificar_empresa(sesion.empresa, id)?;
+        let ruc = requerido(&datos, "ruc", 13)?;
+        if ruc.len() != 13 || !ruc.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(Error::Campo("ruc", "El RUC debe contener 13 dígitos."));
+        }
+        let razon = requerido(&datos, "razon_social", 160)?;
+        let comercial = administracion::opcional(&datos["nombre_comercial"], "nombre_comercial", 160)?;
+        let correo = administracion::opcional(&datos["email"], "email", 254)?;
+        if correo.is_some_and(|correo| !super::usuarios::correo(correo)) {
+            return Err(Error::Campo("email", "Ingresa un correo electrónico válido."));
+        }
+        let telefono = administracion::opcional(&datos["telefono"], "telefono", 30)?;
+        let direccion = administracion::opcional(&datos["direccion"], "direccion", 255)?;
+        let activa = bandera(&datos, false)?;
+        let logo = archivo(&datos, "logo", LIMITE_LOGO)?
+            .map(|(_, bytes)| preparar_logo(&bytes)).transpose()?;
+        let firma = archivo(&datos, "firma", 512 * 1024)?
+            .map(|(nombre, bytes)| firma::preparar(nombre, bytes, &datos, cifrado.as_deref())).transpose()?;
+        let fecha = super::persistencia::marca(db);
+        db.escritura(|db| {
+            bloquear_empresa(db, id)?;
+            let bloqueo = db.sql("", "SELECT 1 FROM pg_advisory_xact_lock(hashtext('aitrol:empresas:ruc'), hashtext(?))");
+            if !bloqueo.is_empty() {
+                db.exec_drop(bloqueo, (ruc,))?;
+            }
+            let duplicado = Error::Campo("ruc", "Ya existe una empresa con ese RUC.");
+            if db.exec_first::<u64, _>("SELECT id FROM erp_empresas WHERE ruc=? AND id<>? LIMIT 1", (ruc,id))?.is_some() {
+                return Err(duplicado);
+            }
+            let resultado = db.exec_drop(&format!("UPDATE erp_empresas SET ruc=?, razon_social=?, nombre_comercial=?,
+                email=?, telefono=?, direccion=?, activo=COALESCE(?,activo), updated_at={fecha} WHERE id=?"),
+                (ruc, razon, comercial, correo, telefono, direccion, activa, id));
+            match resultado {
+                Err(mysql::Error::MySqlError(error)) if error.code == 1062 => return Err(duplicado),
+                Err(error) => return Err(error.into()),
+                Ok(()) => {}
+            }
+            if logo.is_some() || firma.is_some() {
+                guardar_identidad(db, id, logo, firma)?;
+            }
+            Ok::<_, Error>(())
+        })?;
+        Ok(sesion.resultado("/configuraciones/empresas?estado=guardado", "Empresa actualizada.", false))
     }).await
+}
+
+fn bandera(datos: &Value, obligatoria: bool) -> Result<Option<bool>, Error> {
+    match datos.get("activo") {
+        None if !obligatoria => Ok(None),
+        Some(valor) => administracion::bandera(valor).map(Some).ok_or(Error::Campo(
+            "activo",
+            "El estado debe ser activo o inactivo.",
+        )),
+        None => Err(Error::Campo("activo", "Selecciona el estado.")),
+    }
+}
+
+fn archivo<'a>(
+    datos: &'a Value,
+    campo: &'static str,
+    limite: usize,
+) -> Result<Option<(&'a str, Vec<u8>)>, Error> {
+    let Some(datos) = datos.get(campo).filter(|dato| !dato.is_null()) else {
+        return Ok(None);
+    };
+    let error = || {
+        Error::Campo(
+            campo,
+            "El archivo es inválido o supera el tamaño permitido.",
+        )
+    };
+    let nombre = datos["nombre"].as_str().ok_or_else(error)?;
+    let codificado = datos["base64"]
+        .as_str()
+        .filter(|texto| texto.len() <= limite.div_ceil(3) * 4)
+        .ok_or_else(error)?;
+    let bytes = STANDARD
+        .decode(codificado)
+        .ok()
+        .filter(|bytes| !bytes.is_empty() && bytes.len() <= limite)
+        .ok_or_else(error)?;
+    Ok(Some((nombre, bytes)))
 }
 
 async fn guardar_logo(State(estado): State<Estado>, headers: HeaderMap, bytes: Bytes) -> Response {
-    administracion::ejecutar(estado, headers, Acceso::Lectura("empresas"), true, move |db, sesion| {
-        if !sesion.cuenta.permiso("empresas", "actualizar") {
-            return Err(Error::Estado(StatusCode::FORBIDDEN));
-        }
-        let mime = validar_logo(&bytes)
-            .ok_or(Error::Campo("logo", "Selecciona una imagen PNG, JPEG o WebP de hasta 2048 × 2048 píxeles."))?;
-        let logo = STANDARD.encode(bytes);
-        db.escritura(|db| {
-            db.exec_first::<u64, _>(
-                "SELECT id FROM erp_empresas WHERE id=? AND deleted_at IS NULL FOR UPDATE",
-                (sesion.empresa,),
-            )?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
-            let existe = db.exec_first::<u64, _>(
-                "SELECT id_empresa FROM erp_identidad_empresas WHERE id_empresa=? FOR UPDATE",
-                (sesion.empresa,),
-            )?.is_some();
-            let fecha = super::persistencia::marca(db);
-            let sql = if existe {
-                format!("UPDATE erp_identidad_empresas SET logo=?, logo_mime=?, updated_at={fecha} WHERE id_empresa=?")
-            } else {
-                format!("INSERT INTO erp_identidad_empresas (logo, logo_mime, updated_at, id_empresa) VALUES (?, ?, {fecha}, ?)")
-            };
-            db.exec_drop(&sql, (logo, mime, sesion.empresa))?;
-            Ok::<_, Error>(())
-        })?;
-        Ok(sesion.resultado(RUTA_EMPRESAS, "Logo guardado.", false))
-    }).await
+    administracion::ejecutar(
+        estado,
+        headers,
+        Acceso::Lectura("empresas"),
+        true,
+        move |db, sesion| {
+            if !sesion.cuenta.permiso("empresas", "actualizar") {
+                return Err(Error::Estado(StatusCode::FORBIDDEN));
+            }
+            let logo = preparar_logo(&bytes)?;
+            db.escritura(|db| {
+                bloquear_empresa(db, sesion.empresa)?;
+                guardar_identidad(db, sesion.empresa, Some(logo), None)
+            })?;
+            Ok(sesion.resultado(RUTA_EMPRESAS, "Logo guardado.", false))
+        },
+    )
+    .await
+}
+
+fn preparar_logo(bytes: &[u8]) -> Result<(&'static str, String), Error> {
+    let mime = validar_logo(bytes).ok_or(Error::Campo(
+        "logo",
+        "Selecciona una imagen PNG, JPEG o WebP de hasta 2048 × 2048 píxeles.",
+    ))?;
+    Ok((mime, STANDARD.encode(bytes)))
+}
+
+fn guardar_identidad(
+    db: &mut Conexion,
+    id: u64,
+    logo: Option<(&'static str, String)>,
+    firma: Option<firma::Firma>,
+) -> Result<(), Error> {
+    let existe = db
+        .exec_first::<u64, _>(
+            "SELECT id_empresa FROM erp_identidad_empresas WHERE id_empresa=? FOR UPDATE",
+            (id,),
+        )?
+        .is_some();
+    let fecha = super::persistencia::marca(db);
+    if !existe {
+        db.exec_drop(
+            "INSERT INTO erp_identidad_empresas (id_empresa) VALUES (?)",
+            (id,),
+        )?;
+    }
+    if let Some((mime, logo)) = logo {
+        db.exec_drop(&format!("UPDATE erp_identidad_empresas SET logo=?, logo_mime=?, updated_at={fecha} WHERE id_empresa=?"),
+            (logo, mime, id))?;
+    }
+    if let Some(firma) = firma {
+        let vence = db.sql(
+            "TIMESTAMPADD(SECOND, ?, '1970-01-01 00:00:00')",
+            "(to_timestamp(CAST(? AS double precision)) AT TIME ZONE 'UTC')",
+        );
+        db.exec_drop(&format!("UPDATE erp_identidad_empresas SET certificado_cifrado=?, firma_vence={vence}, updated_at={fecha} WHERE id_empresa=?"),
+            (firma.cifrada, firma.vence, id))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn url_logo(mime: Option<&str>, logo: Option<&str>) -> Option<String> {

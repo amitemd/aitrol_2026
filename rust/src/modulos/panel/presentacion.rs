@@ -127,7 +127,7 @@ pub fn shell(
     } else if activa == "contabilidad.reportes.balance-financiero" {
         r#"<link rel="stylesheet" href="/balance-financiero.css"><script src="/balance-financiero.js" defer></script>"#
     } else if activa == "configuracion.empresas.index" {
-        r#"<script src="/empresa-logo.js" defer></script>"#
+        r#"<script src="/usuarios-form.js" defer></script><script src="/adjuntos.js" defer></script>"#
     } else {
         ""
     };
@@ -187,6 +187,8 @@ pub fn shell(
             match activa {
                 "clientes.index" => "bi-people",
                 "proveedores.index" => "bi-truck",
+                "configuracion.empresas.index" => "bi-buildings",
+                "configuracion.empresas.parametros" => "bi-percent",
                 _ => "bi-receipt",
             }
             .into(),

@@ -85,6 +85,7 @@ pub(in crate::modulos) enum Acceso {
     Empresa,
     Global,
     Lectura(&'static str),
+    Permiso(&'static str, &'static str),
     Operativo(&'static str, &'static str),
     OperativoAlguno(&'static str, &'static [&'static str]),
     Catalogo,
@@ -181,7 +182,7 @@ pub(in crate::modulos) async fn ejecutar(
                 Ok(crate::nativo::redireccion_web("/"))
             };
         };
-        if let Acceso::Lectura(opcion) | Acceso::Operativo(opcion, _) | Acceso::OperativoAlguno(opcion, _) = acceso {
+        if let Acceso::Lectura(opcion) | Acceso::Permiso(opcion, _) | Acceso::Operativo(opcion, _) | Acceso::OperativoAlguno(opcion, _) = acceso {
             if empresa.configuracion_inicial_pendiente
                 && !aitrol::accesos::permite_configuracion_inicial(opcion)
             {
@@ -217,6 +218,7 @@ pub(in crate::modulos) async fn ejecutar(
             Acceso::Empresa => cuenta.usuario.administrador,
             Acceso::Global => cuenta.es_global(),
             Acceso::Lectura(opcion) => cuenta.permiso(opcion, "leer"),
+            Acceso::Permiso(opcion, accion) => cuenta.permiso(opcion, accion),
             Acceso::Operativo(opcion, accion) => cuenta.permiso(opcion, accion),
             Acceso::OperativoAlguno(opcion, acciones) => acciones.iter().any(|accion| cuenta.permiso(opcion, accion)),
             Acceso::Catalogo => true,

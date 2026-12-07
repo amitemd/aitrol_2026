@@ -4,6 +4,8 @@ En Windows, `rust/iniciar.ps1` admite un perfil PostgreSQL y un puerto. En AlmaL
 
 Comprueba `systemctl status aitrol-rust.service`, el registro del actualizador y el encabezado HTTP `x-aitrol-runtime: rust-native`. Realiza la aceptación con un perfil de base separado del entorno real. La matriz de paridad y las pruebas de integración forman parte de la comprobación previa a producción. Mantén disponible Laravel hasta la aceptación y autorización de cambio.
 
+Para cargar certificados P12 o PFX desde **Configuración → Empresas**, la compilación necesita la funcionalidad Cargo `sri-emision` y las bibliotecas de desarrollo de OpenSSL. En el VPS con actualización automática, configura `Environment=AITROL_RUST_FEATURES=sri-emision` en la sección `[Service]` de un archivo de extensión de `aitrol-rust-actualizar.service`. El servicio principal debe usar la misma `APP_KEY` configurada en Laravel para mantener la compatibilidad del certificado cifrado. Comprueba la carga con un certificado de prueba en un perfil aislado antes de reemplazar uno en producción.
+
 Si **Ver trazabilidad** muestra «Emisión» y la tabla de inventario antigua, revisa qué binario atiende la instancia. Desde el árbol que usa el actualizador, publica la revisión aprobada y comprueba el proceso en ejecución.
 
 ```bash

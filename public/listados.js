@@ -165,10 +165,36 @@
         buttons.forEach((button) => { button.disabled = true; });
         try {
             const data = new FormData(form);
+            const headers = { Accept: 'application/json' };
+            let payload = form.hasAttribute('data-ajax-urlencoded') ? new URLSearchParams(data) : data;
+            if (form.hasAttribute('data-ajax-archivos-json')) {
+                const campos = {};
+                for (const [campo, valor] of data) {
+                    if (typeof valor === 'string') {
+                        campos[campo] = valor;
+                    } else if (valor.name) {
+                        const limite = Number(form.elements.namedItem(campo)?.dataset.adjuntoMax);
+                        if (!valor.size || valor.size > limite) {
+                            const mensaje = 'El archivo está vacío o supera el tamaño permitido.';
+                            showErrors([mensaje], form, { [campo]: [mensaje] });
+                            return;
+                        }
+                        const url = await new Promise((resolver, rechazar) => {
+                            const lector = new FileReader();
+                            lector.onload = () => resolver(lector.result);
+                            lector.onerror = () => rechazar(lector.error);
+                            lector.readAsDataURL(valor);
+                        });
+                        campos[campo] = { nombre: valor.name, base64: url.split(',')[1] };
+                    }
+                }
+                headers['Content-Type'] = 'application/json';
+                payload = JSON.stringify(campos);
+            }
             const response = await fetch(form.action, {
                 method: 'POST',
-                headers: { Accept: 'application/json' },
-                body: form.hasAttribute('data-ajax-urlencoded') ? new URLSearchParams(data) : data,
+                headers,
+                body: payload,
             });
 
             if ([401, 419].includes(response.status)) {
@@ -188,6 +214,10 @@
                 return;
             }
             if (!response.ok) throw new Error();
+            if (!dialog.open && form.dataset.ajaxDestino) {
+                location.assign(form.dataset.ajaxDestino);
+                return;
+            }
 
             if (dialog.open && result.modalUrl) {
                 const url = new URL(result.modalUrl, location.href);

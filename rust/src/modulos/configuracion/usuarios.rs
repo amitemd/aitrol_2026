@@ -359,7 +359,7 @@ async fn guardar(
     .await
 }
 
-fn correo(valor: &str) -> bool {
+pub(super) fn correo(valor: &str) -> bool {
     valor.rsplit_once('@').is_some_and(|(local, dominio)| {
         !local.is_empty()
             && !local.contains('@')

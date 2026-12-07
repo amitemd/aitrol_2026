@@ -102,7 +102,7 @@ impl CifradoClinico {
         self.cifrar(plano.into_bytes())
     }
 
-    pub(super) fn cifrar(&self, mut bytes: Vec<u8>) -> Result<String, CifradoInvalido> {
+    pub(crate) fn cifrar(&self, mut bytes: Vec<u8>) -> Result<String, CifradoInvalido> {
         let mut iv = [0u8; 16];
         getrandom::fill(&mut iv).map_err(|_| CifradoInvalido)?;
         let clave = &self.claves[0];
