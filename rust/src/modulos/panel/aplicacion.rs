@@ -59,6 +59,7 @@ pub fn ruta_nativa(ruta: &str) -> Option<&'static str> {
             Some(crate::modulos::configuracion::importaciones::PERSONAS)
         }
         "configuracion.sucursales.index" => Some(crate::modulos::configuracion::sucursales::RUTA_SUCURSALES),
+        "configuracion.empresas.index" => Some(crate::modulos::configuracion::empresas::RUTA_EMPRESAS),
         "configuracion.menu.index" => Some(crate::modulos::configuracion::admin_menu::RUTA_ADMIN_MENU),
         "configuracion.roles.index" => Some(crate::modulos::configuracion::roles::RUTA_ROLES),
         "configuracion.usuarios.index" => Some(crate::modulos::configuracion::usuarios::RUTA_USUARIOS),

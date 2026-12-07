@@ -126,6 +126,8 @@ pub fn shell(
         r#"<script src="/plan-cuentas.js" defer></script>"#
     } else if activa == "contabilidad.reportes.balance-financiero" {
         r#"<link rel="stylesheet" href="/balance-financiero.css"><script src="/balance-financiero.js" defer></script>"#
+    } else if activa == "configuracion.empresas.index" {
+        r#"<script src="/empresa-logo.js" defer></script>"#
     } else {
         ""
     };

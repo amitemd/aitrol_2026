@@ -142,7 +142,7 @@ pub fn permite_configuracion_inicial(ruta: &str) -> bool {
         "index", "create", "store", "show", "edit", "update", "destroy", "foto", "documento",
     ];
 
-    matches!(ruta, "dashboard" | "personas.formularios.buscar" | "auditoria.navegacion" | "personas.consultar")
+    matches!(ruta, "dashboard" | "empresas" | "personas.formularios.buscar" | "auditoria.navegacion" | "personas.consultar")
         || PREFIJOS.iter().any(|prefijo| ruta.starts_with(prefijo))
         || ruta.split_once('.').is_some_and(|(catalogo, operacion)| {
             matches!(catalogo, "clientes" | "proveedores") && OPERACIONES_CATALOGO.contains(&operacion)

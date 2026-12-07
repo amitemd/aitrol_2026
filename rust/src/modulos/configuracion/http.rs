@@ -28,6 +28,7 @@ use super::{
 pub fn rutas() -> Router<Estado> {
     Router::new()
         .merge(super::sucursales::rutas())
+        .merge(super::empresas::rutas())
         .merge(super::admin_menu::rutas())
         .merge(super::roles::rutas())
         .merge(super::usuarios::rutas())

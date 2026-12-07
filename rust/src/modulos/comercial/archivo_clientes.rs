@@ -103,22 +103,20 @@ pub(super) fn factura(
                 telefono.as_deref(),
             )
         };
-    let logo = mime
-        .zip(logo)
-        .filter(|(mime, logo)| {
-            !compra
-                && matches!(mime.as_str(), "image/jpeg" | "image/png" | "image/webp")
-                && !logo.is_empty()
-        })
-        .map_or_else(String::new, |(mime, logo)| {
-            format!(
-                r#"<img class="visor-factura__logo" src="data:{mime};base64,{}" alt="">"#,
-                e(&logo)
-            )
-        });
     let nombre_emisor = e(emisor["razon_social"]
         .as_str()
         .unwrap_or(nombre_predeterminado));
+    let logo = if compra {
+        String::new()
+    } else {
+        crate::modulos::configuracion::empresas::url_logo(mime.as_deref(), logo.as_deref())
+            .map_or_else(String::new, |url| {
+                format!(
+                    r#"<img class="visor-factura__logo" src="{}" alt="Logo de {nombre_emisor}">"#,
+                    e(&url)
+                )
+            })
+    };
     let mut ficha = String::new();
     for (etiqueta, valor) in [
         ("RUC", emisor["ruc"].as_str().or(ruc_emisor)),
