@@ -44,6 +44,11 @@ pub fn ruta_nativa(ruta: &str) -> Option<&'static str> {
     if let Some(destino) = crate::modulos::comercial::ruta_tesoreria(ruta) {
         return Some(destino);
     }
+    if let Some(destino) = crate::modulos::clientes::http::ruta_menu(ruta)
+        .or_else(|| crate::modulos::comercial::http::ruta_archivo_directorios(ruta))
+    {
+        return Some(destino);
+    }
     match ruta {
         "dashboard" => Some("/"),
         "configuracion.importaciones.index" => Some("/configuracion/importaciones"),
@@ -89,6 +94,7 @@ pub fn ruta_nativa(ruta: &str) -> Option<&'static str> {
         "clientes.index" => Some("/clientes"),
         "clientes.create" => Some("/clientes/create"),
         "proveedores.index" => Some("/proveedores"),
+        "proveedores.documentos.liquidaciones-de-compra" => Some("/proveedores/documentos/liquidaciones-de-compra"),
         "proveedores.create" => Some("/proveedores/create"),
         "ventas.documentos.index" => Some("/ventas/documentos"),
         "ventas.documentos.create" => Some("/ventas/documentos/crear"),
@@ -101,11 +107,15 @@ pub fn ruta_nativa(ruta: &str) -> Option<&'static str> {
         "ventas.cotizaciones.index" => Some("/ventas/cotizaciones"),
         "ventas.notas-credito.index" => Some("/ventas/notas-credito"),
         "ventas.notas-debito.index" => Some("/ventas/notas-debito"),
+        "ventas.anulaciones.index" => Some("/ventas/anulaciones"),
+        "ventas.reportes.index" => Some("/ventas/reportes"),
         "compras.ordenes-compra.index" => Some("/compras/ordenes-compra"),
         "compras.ordenes-compra.create" => Some("/compras/ordenes-compra/crear"),
         "compras.aprobaciones.index" => Some("/compras/ordenes-compra/aprobaciones"),
         "compras.notas-credito.index" => Some("/compras/notas-credito"),
         "compras.notas-debito.index" => Some("/compras/notas-debito"),
+        "compras.anulaciones.index" => Some("/compras/anulaciones"),
+        "compras.reportes.index" => Some("/compras/reportes"),
         _ => None,
     }
 }

@@ -1,7 +1,9 @@
 mod anulacion;
 mod aplicacion;
+mod archivo_clientes;
 mod cobro;
 pub(in crate::modulos) mod compra;
+mod compras_pendientes;
 mod cotejo;
 mod dominio;
 pub(crate) mod http;
@@ -13,6 +15,7 @@ mod mysql;
 mod retencion;
 mod trazabilidad;
 mod respaldo;
+mod reportes_web;
 mod sri;
 mod tesoreria;
 pub(crate) use tesoreria::listados::ruta_menu as ruta_tesoreria;

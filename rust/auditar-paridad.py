@@ -11,7 +11,7 @@ import subprocess
 
 RAIZ = Path(__file__).resolve().parent.parent
 METODOS = re.compile(r"\b(get|post|put|patch|delete|head|options)\s*\(\s*(?:([\w:]+)\s*(?=[),]))?")
-RUTA = re.compile(r'\.route\(\s*("[^"]*"|[A-Z_]+|ruta\b|&format!\("\{ruta\}/\{\{id\}\}"\)),')
+RUTA = re.compile(r'\.route\(\s*("[^"]*"|[A-Z_]+|ruta(?:_archivo|_reporte)?\b|&format!\("\{ruta(?:_archivo)?\}/\{\{id\}\}"\)),')
 CADENA = re.compile(r'r(#+)".*?"\1|"(?:\\.|[^"\\])*"', re.DOTALL)
 
 
@@ -72,6 +72,11 @@ def inventariar_rust():
                 rutas = [constantes_locales[ruta]]
             elif ruta == "ruta":
                 rutas = rutas_generadas
+            elif ruta in ("ruta_archivo", "ruta_reporte") or ruta.startswith('&format!("{ruta_archivo}'):
+                grupo = "reportes" if ruta == "ruta_reporte" else "documentos"
+                rutas = sorted(set(re.findall(rf'\("(?:clientes|proveedores)\.{grupo}\.[^"]+",\s*"(/(?:clientes|proveedores)/{grupo}/[^"]+)"', principal)))
+                if ruta.startswith("&format!"):
+                    rutas = [valor + "/{id}" for valor in rutas]
             else:
                 rutas = [valor + "/{id}" for valor in rutas_generadas]
             if not rutas:
@@ -172,6 +177,16 @@ def matriz(rutas, nativas):
         "caja-bancos.conciliacion.desconciliar", "caja-bancos.reportes.exportar",
         "caja-bancos.cuentas.show",
     }
+    clientes_navegacion = {
+        "clientes.documentos." + seccion for seccion in (
+            "facturas", "notas-de-venta", "retenciones", "notas-de-credito",
+            "notas-de-debito", "comprobantes-de-pago",
+        )
+    } | {
+        "clientes.reportes." + seccion for seccion in (
+            "cuentas-por-cobrar", "saldos-de-cartera", "cartera-vencida", "edad-de-cartera",
+        )
+    } | {"clientes.estado-cuenta"}
     for entrada in rutas:
         modulo, controlador, vista, servicios = detalle_laravel(entrada, fuentes)
         metodos = entrada["method"].split("|")
@@ -198,6 +213,8 @@ def matriz(rutas, nativas):
         } for _, fuente, funcion in coincidencias)
         probada = (clinica and nombre in clinicas_probadas) or (coincidencias and nombre in administracion_probada | tesoreria_probada) or contabilidad or inventarios or comercio or recepcion or orden
         prueba = "HTTP Rust con PostgreSQL descartable" if probada else "Sin prueba por ruta"
+        if coincidencias and nombre in clientes_navegacion:
+            prueba = "Navegador con PostgreSQL descartable"
         conteo[estado] += 1
         identidad = json.dumps([entrada.get("domain"), entrada["method"], entrada["uri"], entrada.get("name")])
         codigo = sha256(identidad.encode()).hexdigest()[:12]

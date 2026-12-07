@@ -61,6 +61,8 @@ pub fn rutas() -> axum::Router<Estado> {
                 ),
             )
     })
+    .merge(rutas_archivo_directorios())
+    .merge(super::reportes_web::rutas())
     .route("/compras/retenciones/crear", get(formulario_retencion))
     .route("/compras/retenciones/opciones/{catalogo}", get(opciones_retencion))
     .route("/compras/retenciones/catalogo", get(catalogo_retenciones))
@@ -101,8 +103,37 @@ pub fn rutas() -> axum::Router<Estado> {
     .merge(super::orden::rutas())
 }
 
+const ARCHIVOS_DIRECTORIOS: [(&str,&str,&str,&str,Registro); 8] = [
+    ("clientes.documentos.facturas","/clientes/documentos/facturas","Facturas","Factura",Registro::Venta),
+    ("clientes.documentos.retenciones","/clientes/documentos/retenciones","Retenciones","Retención",Registro::RetencionVenta),
+    ("clientes.documentos.notas-de-credito","/clientes/documentos/notas-de-credito","Notas de crédito","Nota de crédito",Registro::NotaCreditoVenta),
+    ("clientes.documentos.notas-de-debito","/clientes/documentos/notas-de-debito","Notas de débito","Nota de débito",Registro::NotaDebitoVenta),
+    ("proveedores.documentos.facturas","/proveedores/documentos/facturas","Facturas","Factura de compra",Registro::Compra),
+    ("proveedores.documentos.retenciones","/proveedores/documentos/retenciones","Retenciones","Retención",Registro::RetencionCompra),
+    ("proveedores.documentos.notas-de-credito","/proveedores/documentos/notas-de-credito","Notas de crédito","Nota de crédito",Registro::NotaCreditoCompra),
+    ("proveedores.documentos.notas-de-debito","/proveedores/documentos/notas-de-debito","Notas de débito","Nota de débito",Registro::NotaDebitoCompra),
+];
+
+pub(crate) fn ruta_archivo_directorios(clave: &str) -> Option<&'static str> {
+    ARCHIVOS_DIRECTORIOS.iter().find(|archivo| archivo.0 == clave).map(|archivo| archivo.1)
+}
+
+fn rutas_archivo_directorios() -> axum::Router<Estado> {
+    ARCHIVOS_DIRECTORIOS.into_iter().fold(axum::Router::new(), |router,(permiso,ruta_archivo,titulo,tipo,registro)| {
+        router.route(ruta_archivo, get(move |State(estado): State<Estado>, headers: HeaderMap,
+            Query(q): Query<HashMap<String,String>>| {
+            atender(estado,headers,registro,ruta_archivo,Peticion::ArchivoDirectorio(permiso,titulo,tipo,q))
+        })).route(&format!("{ruta_archivo}/{{id}}"),get(move |State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>| async move {
+            let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
+            atender(estado,headers,registro,ruta_archivo,Peticion::DetalleArchivoDirectorio(permiso,titulo,id)).await
+        }))
+    })
+}
+
 enum Peticion {
     Listado(HashMap<String, String>),
+    ArchivoDirectorio(&'static str,&'static str,&'static str,HashMap<String,String>),
+    DetalleArchivoDirectorio(&'static str,&'static str,u64),
     Detalle(u64),
     Trazabilidad(u64),
     LogSri(u64),
@@ -558,12 +589,16 @@ async fn atender(
             id,
             id_empresa: empresa.id,
         });
+        let (permiso,titulo) = match &peticion {
+            Peticion::ArchivoDirectorio(permiso,titulo,..) | Peticion::DetalleArchivoDirectorio(permiso,titulo,_) => (*permiso,*titulo),
+            _ => (registro.permiso(),registro.titulo()),
+        };
         let contexto = ContextoAutorizado::validar(
             cuenta.usuario,
             Some(empresa),
             Credencial::SesionWeb,
             sucursal,
-            registro.permiso(),
+            permiso,
         )
         .map_err(|_| Fallo::Sucursal)?;
         let es_escritura = matches!(peticion, Peticion::FormularioCompra | Peticion::OpcionesCompra(..) | Peticion::GuardarCompra(_) | Peticion::RevisarXmlCompra(_) | Peticion::SeguimientoCotejo(_) | Peticion::GuardarCotejo(..)
@@ -578,7 +613,7 @@ async fn atender(
         } else {
             "leer"
         };
-        if !cuenta.permiso(registro.permiso(), accion) || (subir_respaldo && !cuenta.permiso(registro.permiso(),"leer")) {
+        if !cuenta.permiso(permiso, accion) || (subir_respaldo && !cuenta.permiso(registro.permiso(),"leer")) {
             return Err(Fallo::Http(StatusCode::FORBIDDEN));
         }
         if contabilizar_venta && !cuenta.permiso("contabilidad.asientos.index","escribir") {
@@ -607,6 +642,26 @@ async fn atender(
             aplicacion::Error::Almacenamiento => Fallo::Http(StatusCode::SERVICE_UNAVAILABLE),
         };
         let contenido = match peticion {
+            Peticion::ArchivoDirectorio(_,_,tipo,q) => {
+                let mut filtros = filtros(&q).filter(|f| f.q.chars().count() <= 120 && f.pagina <= 100_000)
+                    .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+                filtros.por_pagina = 12;
+                let pagina = aplicacion::listar(&mut repositorio,&contexto,cabecera.periodo,registro,&filtros).map_err(fallo)?;
+                vista::archivo_directorio(ruta,titulo,tipo,registro.origen().0 == "compras",&filtros,&pagina)
+            }
+            Peticion::DetalleArchivoDirectorio(_,_,id) => {
+                let detalle = aplicacion::detalle(&mut repositorio,&contexto,cabecera.periodo,registro,id)
+                    .map_err(fallo)?.ok_or(StatusCode::NOT_FOUND)?;
+                if matches!(registro, Registro::Venta | Registro::Compra) {
+                    let ambito = Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};
+                    super::archivo_clientes::factura(&mut db,&ambito,&detalle,registro,
+                        cuenta.permiso("contabilidad.asientos.index","leer"),cuenta.permiso(registro.permiso(),"leer")).map_err(error_db)?
+                } else {
+                    let ruta = if registro.origen().0 == "compras" {"/compras/retenciones"} else {"/ventas/retenciones"};
+                    vista::detalle_archivo_clientes(registro, ruta, &detalle,
+                        matches!(registro,Registro::RetencionVenta | Registro::RetencionCompra) && cuenta.permiso(registro.permiso(),"leer"))
+                }
+            }
             Peticion::Listado(q) => {
                 let filtros = filtros(&q).ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
                 let pagina = aplicacion::listar(
@@ -966,7 +1021,7 @@ async fn atender(
                 }))).into_response());
             }
         };
-        Ok(shell(&cabecera, idioma, registro.titulo(), registro.permiso(), &contenido).into_response())
+        Ok(shell(&cabecera, idioma, titulo, permiso, &contenido).into_response())
     })
     .await;
     match resultado {
@@ -1010,7 +1065,7 @@ fn sin_sesion(headers: &HeaderMap) -> Response {
     }
 }
 
-fn filtros(datos: &HashMap<String, String>) -> Option<Filtros<'_>> {
+pub(super) fn filtros(datos: &HashMap<String, String>) -> Option<Filtros<'_>> {
     let desde = datos
         .get("desde")
         .map(String::as_str)

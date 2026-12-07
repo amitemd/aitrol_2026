@@ -48,20 +48,25 @@ El inventario se obtuvo de `php artisan route:list --json` ejecutado sobre `aitr
 | Activos fijos | 56 | 0 |
 | Auditoría | 2 | 1 |
 | Caja y bancos | 72 | 34 |
-| Clientes | 20 | 10 |
-| Compras | 71 | 44 |
+| Clientes | 20 | 20 |
+| Compras | 71 | 49 |
 | Configuraciones | 55 | 39 |
 | Contabilidad | 50 | 50 |
 | Inventarios | 74 | 16 |
-| Proveedores | 21 | 7 |
+| Proveedores | 21 | 12 |
 | Recursos humanos | 105 | 0 |
 | Tributario | 62 | 0 |
-| Ventas | 60 | 26 |
-| **Total** | **648** | **227** |
+| Ventas | 60 | 30 |
+| **Total** | **648** | **251** |
 
-Quedan 421 rutas de la muestra sin coincidencia por URI y método. La cobertura estructural es 35,03 %. Las coincidencias requieren cotejar reglas de negocio, permisos, resultados y presentación antes de asignarles paridad.
+Quedan 397 rutas de la muestra sin coincidencia por URI y método. La cobertura estructural es 38,73 %. Las coincidencias requieren cotejar reglas de negocio, permisos, resultados y presentación antes de asignarles paridad.
 
 - **Trazabilidad de ventas y compras.** Se trasladó el árbol plegable con factura, documentos asociados, asientos, reversos, inventario, conceptos y cobros, más el directorio de documentos y el recorrido por fecha. Se reutilizan las clases, las hojas de estilo y la función JavaScript de Laravel que dibuja las conexiones y resalta sus destinos. El importe pendiente reutiliza el cálculo de cobros de Rust.
+- **Documentos y reportes de Clientes.** El menú enlaza los archivos de facturas, retenciones, notas de crédito y débito, el listado de comprobantes y los cuatro reportes de cartera. Se conservan los permisos de lectura por opción. Los documentos y los cobros se filtran por empresa, sucursal y período. Los reportes calculan saldos históricos, días de vencimiento y movimientos al corte, y enlazan al estado de cuenta y al formulario de cobro cuando el usuario tiene permiso. Notas de venta conserva la vista informativa de Laravel. La comparación visual completa sigue pendiente.
+- **Verificación de Clientes.** Pasaron las 61 pruebas generales de Rust y 11 consultas HTTP dirigidas en PostgreSQL descartable. Las consultas validaron el saldo de la factura, el corte, comprobantes, permisos y aislamiento entre dos empresas y dos sucursales. En navegador se abrieron los diez destinos y la pestaña de estado de cuenta. La integración general con PostgreSQL se detuvo antes de Clientes en la actualización de un centro de costos. La evidencia de Clientes procede de las consultas dirigidas y de la navegación de prueba.
+- **Menú administrativo.** El cruce del menú activo de la base descartable, las rutas de aitrol_2026 - copia y los destinos de Rust da 75 enlaces nativos de 118 destinos administrativos. Faltan 43 enlaces, diez de Activos fijos, dieciocho de Recursos humanos, siete de Tributario, cinco de Proveedores, dos de Configuración y Documentación API. El conteo refleja navegación. La comprobación funcional se registra por ruta.
+- **Ventas, Compras y Proveedores.** Se habilitaron Anulaciones y Reportes de Ventas y Compras, incluidas las vistas de detalle, la exportación CSV y Compras pendientes. Proveedores abre los archivos de facturas, retenciones y notas de crédito y débito. Liquidaciones de compra conserva la vista informativa de la versión original.
+- **Verificación de esta entrega.** Pasaron 62 pruebas generales de Rust y 22 comprobaciones HTTP con PostgreSQL descartable. Las consultas verificaron CSV, vigencia, neto, cantidades pendientes, comprobantes, permisos y aislamiento por empresa. En navegador se abrieron Anulaciones de Ventas, Reportes de Compras, Compras pendientes y la factura de compra desde Proveedores. Queda pendiente la comparación visual completa contra Laravel.
 - **Caja y bancos.** Los diez listados web y los nueve detalles navegan desde el menú de Rust. Los listados usan búsqueda, paginación y los filtros aplicables de cuenta, fecha, estado y extracto. Los estados de conciliación, el libro por moneda y su CSV se consultan con la empresa y sucursal activas. Conciliar y desconciliar exigen permiso de actualización, bloquean la cuenta y el extracto y guardan el historial en la misma transacción. Para conciliar se valida la partida por cuenta, importe, signo y disponibilidad.
 - **Verificación de Caja y bancos.** Pasaron las 61 pruebas generales y la integración HTTP en PostgreSQL descartable. La integración abrió los diez listados y probó filtros, aislamiento por empresa y sucursal, totales, CSV, conciliación, reversión y auditoría. En navegador se verificó la apertura desde el menú, el selector de cuentas y la fila del extracto con sus acciones. Sigue pendiente la comparación visual con Laravel.
 - **Pruebas de trazabilidad comercial.** Pasaron 61 pruebas generales de Rust y la integración HTTP en PostgreSQL descartable con dos empresas. La integración comprobó retención y reversión, cobro, conciliación, enlaces y respuestas 404 desde otra empresa. La prueba de referencia de la nota de crédito de Laravel pasó en SQLite en memoria con 12 aserciones. En navegador se abrió **Ver trazabilidad** desde el listado de ambos sistemas con una misma venta sintética. Ambos modales pasaron de 736 px contraídos a 1168 px desplegados y mostraron las mismas ramas y conexiones. Los tamaños móviles y los casos de compra siguen pendientes.

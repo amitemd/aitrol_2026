@@ -538,24 +538,25 @@ mod pruebas {
                 id_documento_origen BIGINT, numero VARCHAR(30), fecha DATE, total BIGINT, datos_factura JSON,
                 anulado_at DATETIME, modulo VARCHAR(20), tipo VARCHAR(20), tercero VARCHAR(100))",
             "CREATE TABLE cb_operaciones (id BIGINT, id_empresa BIGINT, id_sucursal BIGINT, id_factura_venta BIGINT,
-                id_reversa_de BIGINT, fecha DATE, tipo VARCHAR(20), importe BIGINT)",
+                id_reversa_de BIGINT, fecha DATE, tipo VARCHAR(20), importe BIGINT, referencia VARCHAR(100), concepto VARCHAR(100))",
             r#"INSERT INTO com_documentos VALUES
                 (1,7,1,10,NULL,'001-001-0001','2026-01-01',10000,'{"plazo_dias":2}',NULL,'ventas','documentos','Ana'),
                 (2,7,1,10,1,'RET-1','2026-01-02',500,NULL,NULL,'ventas','retenciones','Ana'),
                 (3,7,1,10,1,'NC-1','2026-01-02',1000,NULL,NULL,'ventas','notas-credito','Ana'),
                 (4,7,1,10,1,'ND-1','2026-01-02',200,NULL,'2026-01-03 03:00:00','ventas','notas-debito','Ana'),
                 (5,7,2,10,NULL,'OTRA-SUCURSAL','2026-01-01',99999,NULL,NULL,'ventas','documentos','Ana')"#,
-            "INSERT INTO cb_operaciones VALUES (1,7,1,1,NULL,'2026-01-03','ingreso',3000),
-                (2,7,1,1,NULL,'2026-01-03','ingreso',2500), (3,7,1,1,2,'2026-01-04','reversa',2500)",
+            "INSERT INTO cb_operaciones VALUES (1,7,1,1,NULL,'2026-01-03','ingreso',3000,'REF-1','Cobro'),
+                (2,7,1,1,NULL,'2026-01-03','ingreso',2500,'REF-2','Cobro'), (3,7,1,1,2,'2026-01-04','reversa',2500,NULL,'Reversa')",
         ] {
             db.exec_drop(sql, ()).unwrap();
         }
-        let reporte = super::super::cartera::estado(
+        let reporte = super::super::cartera::reporte(
             db,
             7,
-            Some((7, 1, 2026)),
-            10,
+            1, 2026, "Matriz",
+            super::super::cartera::Reporte::Estado(10),
             &std::collections::HashMap::from([("corte".into(), "2026-02-01".into())]),
+            true, false,
         )
         .unwrap();
         assert!(reporte.contains("USD 55.00"));

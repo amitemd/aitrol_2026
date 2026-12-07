@@ -471,7 +471,67 @@ pub(super) fn importe(centavos: u64) -> String {
     format!("{},{:02}", centavos / 100, centavos % 100)
 }
 
+pub(super) fn archivo_directorio(ruta: &str, titulo: &str, tipo: &str, compra: bool, filtros: &Filtros<'_>, pagina: &Pagina) -> String {
+    let q = escapar(filtros.q);
+    let (grupo, tercero) = if compra {("Proveedores","proveedor")} else {("Clientes","cliente")};
+    let desde = filtros.desde.unwrap_or("");
+    let hasta = filtros.hasta.unwrap_or("");
+    let limpiar = if q.is_empty() && desde.is_empty() && hasta.is_empty() { String::new() } else {
+        format!(r#"<a class="btn btn-outline-secondary" href="{ruta}">Limpiar</a>"#)
+    };
+    let mut tarjetas = String::new();
+    for doc in &pagina.documentos {
+        let numero = escapar(&doc.numero);
+        let tercero = escapar(&doc.tercero);
+        let id = doc.id;
+        let fecha = escapar(&doc.fecha);
+        let fecha_visible = doc.fecha.split('-').rev().collect::<Vec<_>>().join("/");
+        let (estado,color) = if doc.anulado {("Anulado","secondary")} else {("Vigente","success")};
+        let total = format!("{}.{:02}",doc.total / 100,doc.total % 100);
+        write!(tarjetas,r#"<div class="archivo-documentos__ficha"><a class="card archivo-documentos__tarjeta mb-0 text-decoration-none"
+            href="{ruta}/{id}" data-ajax-open="{tipo} {numero}" aria-haspopup="dialog">
+            <span class="archivo-documentos__portada" aria-hidden="true"><i class="bi bi-file-earmark-pdf"></i></span>
+            <span class="archivo-documentos__datos"><span class="small archivo-documentos__tipo">{tipo}</span>
+            <strong class="d-block text-break">{numero}</strong><span class="small text-body-secondary text-break">{tercero}</span>
+            <span class="small text-body-secondary">Emisión <time datetime="{fecha}">{fecha_visible}</time></span>
+            <span class="archivo-documentos__pie"><span class="badge rounded-pill text-bg-{color}">{estado}</span>
+            <strong class="archivo-documentos__total">USD {total}</strong></span></span></a></div>"#).unwrap();
+    }
+    if tarjetas.is_empty() {
+        tarjetas.push_str(r#"<div class="card archivo-documentos__vacio"><p class="card-body text-center text-body-secondary mb-0">No hay documentos para los filtros y el contexto seleccionados.</p></div>"#);
+    }
+    let mut paginacion = String::new();
+    let q_url: String = filtros.q.bytes().map(|byte| format!("%{byte:02X}")).collect();
+    let p = filtros.pagina;
+    for (mostrar,destino,etiqueta) in [(p > 1,p - 1,"Anterior"),(p * filtros.por_pagina < pagina.total,p + 1,"Siguiente")] {
+        if mostrar {
+            write!(paginacion,r#"<a class="btn btn-sm btn-outline-secondary" href="{ruta}?q={q_url}&amp;desde={desde}&amp;hasta={hasta}&amp;page={destino}">{etiqueta}</a>"#).unwrap();
+        }
+    }
+    let total = pagina.total;
+    let etiqueta = if total == 1 {"documento"} else {"documentos"};
+    format!(r#"<div class="app-content-header clientes-cabecera"><div class="container-fluid d-flex align-items-center gap-3">
+        <span class="clientes-icono"><i class="bi bi-file-earmark-text"></i></span>
+        <div><h1 class="mb-0 fs-3 fw-semibold">{titulo}</h1><p class="mb-0 text-body-secondary">{grupo} / Documentos</p></div></div></div>
+        <div class="app-content archivo-documentos" data-archivo-documentos><div class="container-fluid"><form method="get" action="{ruta}" class="card card-body mb-3">
+        <div class="row g-3 align-items-end"><div class="col-sm-12 col-lg-5"><label class="form-label" for="archivo-busqueda">Buscar</label>
+        <input id="archivo-busqueda" type="search" class="form-control" name="q" value="{q}" maxlength="120" placeholder="Número o {tercero}"></div>
+        <div class="col-sm-5 col-lg-2"><label class="form-label" for="archivo-desde">Desde</label><input id="archivo-desde" class="form-control" type="date" name="desde" value="{desde}"></div>
+        <div class="col-sm-5 col-lg-2"><label class="form-label" for="archivo-hasta">Hasta</label><input id="archivo-hasta" class="form-control" type="date" name="hasta" value="{hasta}"></div>
+        <div class="col-auto d-flex gap-2"><button class="btn btn-outline-primary">Filtrar</button>{limpiar}</div></div></form>
+        <p class="small text-body-secondary mb-2">{total} {etiqueta}</p><div class="archivo-documentos__cuadricula">{tarjetas}</div>
+        <div class="mt-3 pagination gap-2">{paginacion}</div></div></div>"#)
+}
+
+pub(super) fn detalle_archivo_clientes(registro: Registro, ruta: &str, detalle: &Detalle, xml: bool) -> String {
+    contenido_detalle(registro,ruta,detalle,false,xml)
+}
+
 pub fn detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_actualizar: bool) -> String {
+    contenido_detalle(registro,ruta,detalle,puede_actualizar,true)
+}
+
+fn contenido_detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_actualizar: bool, mostrar_xml: bool) -> String {
     let d = &detalle.documento;
     let retencion = matches!(
         registro,
@@ -500,7 +560,7 @@ pub fn detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_actualiz
     } else { String::new() };
     let puede_descargar = matches!(registro, Registro::RetencionCompra | Registro::RetencionVenta) && detalle.xml_retencion
         || matches!(registro, Registro::Compra) && detalle.xml_compra;
-    let xml = if puede_descargar {
+    let xml = if mostrar_xml && puede_descargar {
         format!(r#"<a class="btn btn-sm btn-outline-primary" href="{ruta}/{}/xml">Descargar XML</a>"#, d.id)
     } else { String::new() };
     let devoluciones = if detalle.compra_cotejada {

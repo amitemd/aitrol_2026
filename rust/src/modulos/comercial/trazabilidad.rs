@@ -618,6 +618,33 @@ pub(crate) mod pruebas {
              WHERE a.id_empresa=? AND a.origen='tesoreria.operacion' AND op.id_factura_venta=? ORDER BY l.id",
             (empresa,venta)).unwrap();
         assert_eq!(cuentas, [(efectivo, 1550, 0), (cliente, 0, 1550)]);
+        let archivo = "/clientes/documentos/facturas";
+        let tarjetas = peticion("GET", &format!("{archivo}?q=VENTA-CTX&desde={hoy}&hasta={hoy}"), sesion, "", 200);
+        assert!(tarjetas.contains("archivo-documentos__tarjeta") && tarjetas.contains(&format!("{archivo}/{venta}")));
+        assert!(peticion("GET", &format!("{archivo}/{venta}"), sesion, "", 200).contains("VENTA-CTX"));
+        peticion("GET", &format!("{archivo}/{venta}"), ajena, "", 404);
+        let retenciones = peticion("GET", "/clientes/documentos/retenciones?q=RET-CTX", sesion, "", 200);
+        assert!(retenciones.contains("RET-CTX") && retenciones.contains("Anulado"));
+        for (ruta,titulo) in [
+            ("notas-de-credito","Notas de crédito"),
+            ("notas-de-debito","Notas de débito"),
+            ("notas-de-venta","Esta sección aún no está conectada"),
+        ] {
+            assert!(peticion("GET",&format!("/clientes/documentos/{ruta}"),sesion,"",200).contains(titulo));
+        }
+        let recibo = peticion("GET","/clientes/documentos/comprobantes-de-pago?q=Cobro",sesion,"",200);
+        assert!(recibo.contains("VENTA-CTX") && recibo.contains("15.50") && recibo.contains("Registrado"));
+        assert!(!peticion("GET","/clientes/documentos/comprobantes-de-pago?q=Cobro",ajena,"",200).contains("VENTA-CTX"));
+        let por_cobrar = peticion("GET","/clientes/reportes/cuentas-por-cobrar?q=VENTA-CTX",sesion,"",200);
+        assert!(por_cobrar.contains("VENTA-CTX") && por_cobrar.contains("USD 99.50") && por_cobrar.contains(&cobro));
+        assert!(!peticion("GET","/clientes/reportes/cuentas-por-cobrar?q=VENTA-CTX",ajena,"",200).contains("VENTA-CTX"));
+        let saldos = peticion("GET","/clientes/reportes/saldos-de-cartera?q=VENTA-CTX",sesion,"",200);
+        assert!(saldos.contains("Saldo neto") && saldos.contains("USD 99.50") && !saldos.contains(&cobro));
+        let edad = peticion("GET","/clientes/reportes/edad-de-cartera?q=VENTA-CTX",sesion,"",200);
+        assert!(edad.contains("Más de 90 días") && edad.contains("USD 99.50"));
+        let vencida = peticion("GET","/clientes/reportes/cartera-vencida?q=VENTA-CTX",sesion,"",200);
+        assert!(vencida.contains("No hay registros para esta consulta."));
+        peticion("GET","/clientes/reportes/cuentas-por-cobrar?corte=2099-01-01",sesion,"",422);
         let html = peticion("GET", &trace, sesion, "", 200);
         for texto in [
             "Cobros registrados",

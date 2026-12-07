@@ -56,7 +56,19 @@ pub fn rutas() -> Router<Estado> {
         )
         .route("/proveedores/{id}/edit", get(editar))
         .route("/proveedores/{id}/eliminar", post(eliminar))
+        .route("/proveedores/documentos/liquidaciones-de-compra", get(liquidaciones))
         .layer(DefaultBodyLimit::max(128 * 1024))
+}
+
+async fn liquidaciones(State(estado): State<Estado>, headers: HeaderMap) -> Response {
+    use crate::modulos::configuracion::administracion::{self, Acceso};
+    const PERMISO: &str = "proveedores.documentos.liquidaciones-de-compra";
+    const TITULO: &str = "Liquidaciones de compra";
+    administracion::ejecutar(estado,headers,Acceso::Lectura(PERMISO),false,|db,sesion| {
+        sesion.pagina(db,TITULO,PERMISO,r#"<div class="app-content-header"><div class="container-fluid"><p class="text-body-secondary mb-1">Proveedores / Documentos</p>
+            <h1 class="fs-3 mb-0">Liquidaciones de compra</h1></div></div><div class="app-content"><div class="container-fluid"><div class="card"><div class="card-body">
+            <p class="mb-0 text-body-secondary">Esta sección aún no está conectada a una fuente de datos.</p></div></div></div></div>"#)
+    }).await
 }
 
 async fn nuevo(State(estado): State<Estado>, headers: HeaderMap) -> Response {

@@ -20,6 +20,7 @@ use crate::{
 
 use super::{
     aplicacion::{self, ConsultarClientes, ErrorConsulta},
+    cartera::Reporte,
     dominio::{Edicion, ErrorEscritura, EscrituraClientes, Filtros},
     infraestructura::{ClientesLectura, ClientesSql},
     presentacion,
@@ -107,11 +108,39 @@ enum Consulta {
     Listado(Filtros),
     Ficha(u64),
     Editar(Option<u64>),
-    EstadoCuenta(u64, HashMap<String, String>),
+    Cartera(Reporte, HashMap<String, String>),
+    Comprobantes(HashMap<String, String>),
+    NotasVenta,
+}
+
+const REPORTES: [(&str, &str, Reporte); 4] = [
+    ("clientes.reportes.cuentas-por-cobrar", "/clientes/reportes/cuentas-por-cobrar", Reporte::PorCobrar),
+    ("clientes.reportes.saldos-de-cartera", "/clientes/reportes/saldos-de-cartera", Reporte::Saldos),
+    ("clientes.reportes.cartera-vencida", "/clientes/reportes/cartera-vencida", Reporte::Vencida),
+    ("clientes.reportes.edad-de-cartera", "/clientes/reportes/edad-de-cartera", Reporte::Edad),
+];
+const COMPROBANTES: &str = "clientes.documentos.comprobantes-de-pago";
+const NOTAS_VENTA: &str = "clientes.documentos.notas-de-venta";
+
+pub(crate) fn ruta_menu(clave: &str) -> Option<&'static str> {
+    match clave {
+        COMPROBANTES => Some("/clientes/documentos/comprobantes-de-pago"),
+        NOTAS_VENTA => Some("/clientes/documentos/notas-de-venta"),
+        _ => REPORTES.iter().find(|(permiso,_,_)| *permiso == clave).map(|(_,ruta,_)| *ruta),
+    }
 }
 
 pub fn rutas() -> Router<Estado> {
-    Router::new()
+    REPORTES.into_iter().fold(Router::new(), |router,(clave,ruta_reporte,reporte)| {
+        router.route(ruta_reporte, get(move |State(estado): State<Estado>, headers: HeaderMap,
+            Query(filtros): Query<HashMap<String,String>>| {
+            procesar(estado,headers,clave,Consulta::Cartera(reporte,filtros))
+        }))
+    })
+        .route("/clientes/documentos/comprobantes-de-pago", get(|State(estado): State<Estado>, headers: HeaderMap,
+            Query(filtros): Query<HashMap<String,String>>| procesar(estado,headers,COMPROBANTES,Consulta::Comprobantes(filtros))))
+        .route("/clientes/documentos/notas-de-venta", get(|State(estado): State<Estado>, headers: HeaderMap|
+            procesar(estado,headers,NOTAS_VENTA,Consulta::NotasVenta)))
         .route("/clientes", get(listar).post(crear))
         .route("/clientes/create", get(formulario_alta))
         .route(
@@ -187,7 +216,7 @@ async fn estado_cuenta(
         estado,
         headers,
         "clientes.estado-cuenta",
-        Consulta::EstadoCuenta(id, filtros),
+        Consulta::Cartera(Reporte::Estado(id), filtros),
     )
     .await
 }
@@ -337,6 +366,14 @@ async fn procesar(
             eliminar: cuenta_panel.permiso("clientes.lista", "eliminar"),
             estado_cuenta: cuenta_panel.permiso("clientes.reportes.cuentas-por-cobrar", "leer"),
         };
+        let (_, anio) = panel::fecha(&mut conexion).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let seleccion = seleccion.and_then(|(empresa, sucursal, periodo)| {
+            (cuenta_panel.usuario.id_empresa == Some(empresa)).then_some((sucursal, periodo))
+        });
+        let cabecera = cuenta_panel
+            .cabecera(&mut conexion, seleccion, anio)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let empresa = cuenta.contexto.id_empresa();
         let filas = cuenta.cargar_reglas(&mut conexion)?;
         let reglas = cuenta.reglas(&filas);
         let mut clientes =
@@ -389,27 +426,37 @@ async fn procesar(
                     presentacion::formulario(id, &edicion),
                 )
             }
-            Consulta::EstadoCuenta(cliente, filtros) => {
-                if !acciones.estado_cuenta {
+            Consulta::Cartera(reporte, filtros) => {
+                let permiso = if matches!(reporte, Reporte::Estado(_)) { REPORTES[0].0 } else { ruta };
+                if !cuenta_panel.permiso(permiso, "leer") {
                     return Err(StatusCode::FORBIDDEN);
                 }
-                let contenido = super::cartera::estado(
-                    &mut conexion,
-                    cuenta.contexto.id_empresa(),
-                    seleccion,
-                    cliente,
-                    &filtros,
+                let contenido = super::cartera::reporte(
+                    &mut conexion, empresa, cabecera.sucursal.ok_or(StatusCode::CONFLICT)?, cabecera.periodo,
+                    cabecera.sucursal_nombre().unwrap_or(""), reporte, &filtros, acciones.estado_cuenta,
+                    cuenta_panel.permiso("ventas.documentos.index","leer")
+                        && cuenta_panel.permiso("caja-bancos.movimientos.index","escribir"),
                 )?;
-                ("Estado de cuenta", contenido)
+                (reporte.titulo(), contenido)
+            }
+            Consulta::Comprobantes(filtros) => {
+                if !cuenta_panel.permiso(ruta, "leer") {
+                    return Err(StatusCode::FORBIDDEN);
+                }
+                ("Comprobantes de pago", super::comprobantes::listado(
+                    &mut conexion, empresa, cabecera.sucursal.ok_or(StatusCode::CONFLICT)?, cabecera.periodo,
+                    cabecera.sucursal_nombre().unwrap_or(""), &filtros, acciones.estado_cuenta,
+                    cuenta_panel.permiso("caja-bancos.movimientos.index","leer"),
+                )?)
+            }
+            Consulta::NotasVenta => {
+                if !cuenta_panel.permiso(ruta, "leer") {
+                    return Err(StatusCode::FORBIDDEN);
+                }
+                ("Notas de venta", r#"<div class="app-content-header"><div class="container-fluid"><p class="text-body-secondary mb-1">Clientes / Documentos</p><h1 class="fs-3 mb-0">Notas de venta</h1></div></div>
+                    <div class="app-content"><div class="container-fluid"><div class="card"><div class="card-body"><p class="mb-0 text-body-secondary">Esta sección aún no está conectada a una fuente de datos.</p></div></div></div></div>"#.into())
             }
         };
-        let (_, anio) = panel::fecha(&mut conexion).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        let seleccion = seleccion.and_then(|(empresa, sucursal, periodo)| {
-            (cuenta_panel.usuario.id_empresa == Some(empresa)).then_some((sucursal, periodo))
-        });
-        let cabecera = cuenta_panel
-            .cabecera(&mut conexion, seleccion, anio)
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         Ok((cabecera, titulo, contenido))
     })
     .await;
@@ -418,7 +465,7 @@ async fn procesar(
             &cabecera,
             idioma(&estado, &headers),
             titulo,
-            "clientes.index",
+            if matches!(ruta, "clientes.index" | "clientes.show" | "clientes.create" | "clientes.edit" | "clientes.estado-cuenta") { "clientes.index" } else { ruta },
             &contenido,
         )
         .into_response(),
@@ -434,6 +481,11 @@ async fn procesar(
         Ok(Err(StatusCode::FORBIDDEN)) => (
             StatusCode::FORBIDDEN,
             "No tienes permiso para consultar clientes.",
+        )
+            .into_response(),
+        Ok(Err(StatusCode::UNPROCESSABLE_ENTITY)) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Revisa la fecha de corte y los filtros de búsqueda.",
         )
             .into_response(),
         Ok(Err(StatusCode::CONFLICT)) => (
