@@ -85,6 +85,9 @@ final readonly class VickyAcciones
         if ($reportes !== []) {
             $opciones[] = 'Consultar informes de '.implode(', ', $reportes).'.';
         }
+        if (Gate::allows('permiso', [VickyReportes::PERMISOS['pagar'], 'leer'])) {
+            $opciones[] = 'Consultar tu deuda pendiente con proveedores. Prueba «¿Cuánto debo en total?» o «¿Cuánto le debo a Proveedor Ejemplo?». También puedes pedir «Quiero registrar un pago a un proveedor» para abrir el flujo.';
+        }
         if (Gate::allows('permiso', ['contabilidad.asientos.index', 'leer'])) {
             $opciones[] = 'Verificar asientos descuadrados y mostrar la diferencia entre Debe y Haber.';
         }

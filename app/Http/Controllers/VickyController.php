@@ -242,8 +242,14 @@ final class VickyController extends Controller
             $tipo = 'operativa';
         }
 
-        if ($tipo === null && $fechas !== [] && preg_match('/^\s*¿?\s*(?:y\s+)?(?:en |del? |desde |el |la |este |esta |ultimos |ayer|hoy|\d)/', $texto)) {
-            $tipo = $datos['tema_anterior'] ?? null;
+        $temaAnterior = $datos['tema_anterior'] ?? null;
+        if ($tipo === null && $temaAnterior !== null) {
+            $continuacionConFecha = $fechas !== [] && preg_match('/^\s*¿?\s*(?:y\s+)?(?:en |del? |desde |el |la |este |esta |ultimos |ayer|hoy|\d)/', $texto);
+            $totalCartera = in_array($temaAnterior, ['cobrar', 'pagar'], true)
+                && preg_match('/\A[¿?\s]*(?:y\s+)?(?:el total|en total|cuanto en total)[?!.\s]*\z/u', $texto);
+            if ($continuacionConFecha || $totalCartera) {
+                $tipo = $temaAnterior;
+            }
         }
         $actividadIniciada = false;
         $iniciarActividad = function (?array $ambito = null) use ($core, $id, $empresa, &$actividadIniciada): void {
@@ -300,11 +306,16 @@ final class VickyController extends Controller
         if ($tipo === 'banco' && $fechas !== [] && $fechas !== $this->fechas($hoy, $hoy)) {
             return response()->json(['respuesta' => 'Puedo consultar el saldo bancario actual en libros. El saldo histórico queda fuera de este informe.']);
         }
+        if (in_array($tipo, ['cobrar', 'pagar'], true) && $fechas === $this->fechas($hoy, $hoy)
+            && preg_match('/\b(?:cuanto|que) (?:le )?(?:debo|me deben?)\b.*\bhoy\s*[?!.]*$/', $texto)
+            && ! preg_match('/\b(?:vencen?|vencimientos?|vencid[oa]s?)\b/', $texto)) {
+            $fechas = [];
+        }
         if (in_array($tipo, ['cobrar', 'pagar'], true) && preg_match('/\bvencid(?:[oa]s?)\b/', $texto)) {
             $ayer = $hoy->subDay()->toDateString();
             $fechas = ['desde' => $fechas['desde'] ?? '0001-01-01', 'hasta' => min($fechas['hasta'] ?? $ayer, $ayer)];
         }
-        if ($fechas === [] && in_array($tipo, ['ventas', 'compras', 'cobrar'], true)) {
+        if ($fechas === [] && in_array($tipo, ['ventas', 'compras'], true)) {
             $fechas = $this->fechas($hoy->startOfMonth(), $hoy->endOfMonth());
         }
         $tercero = $this->tercero($tipo, $pregunta, $tercero);
@@ -326,9 +337,17 @@ final class VickyController extends Controller
         } catch (QueryException $error) {
             $estado = 'failed';
             Log::warning('vicky.reportes.consulta_fallida', [
+                'request_id' => $id,
+                'informe' => $tipo,
                 'conexion' => $error->getConnectionName(),
                 'codigo' => $error->getCode(),
             ]);
+
+            if (in_array($tipo, ['cobrar', 'pagar'], true)) {
+                $titulo = $tipo === 'pagar' ? 'Cuentas por pagar' : 'Cuentas por cobrar';
+
+                return response()->json(['message' => "No pude consultar {$titulo} en Aitrol. Abre el informe del módulo para verificar si la cartera está disponible.", 'consulta_id' => $id], 503);
+            }
 
             return response()->json(['message' => 'La fuente de lectura del informe no está disponible. Revisa la conexión y sus permisos.'], 503);
         }
@@ -381,8 +400,8 @@ final class VickyController extends Controller
         }
 
         $patrones = [
-            'cobrar' => '/\b(?:cobrar|(?:cuanto|que) cobro|me deben|cartera (?:de clientes|vencida))\b/',
-            'pagar' => '/\b(?:por pagar|pagos vencidos|(?:debo|deuda|adeudo|debe)\b.*\bproveedor(?:es)?|(?:cuanto|que) (?:le )?debo(?=\s+a(?:l)?\b|\s*[?!.]?\s*$))\b/',
+            'cobrar' => '/\b(?:cobrar|(?:cuanto|que) cobro|me deben|(?:cuanto|que) me debe|cartera (?:de clientes|vencida))\b/',
+            'pagar' => '/\b(?:por pagar|pagos vencidos|facturas? pendientes? de pago|(?:debo|deuda|adeudo|debe)\b.*\bproveedor(?:es)?|(?:cuanto|que) (?:le )?debo(?=\s+(?:al?|en total|actualmente|hoy|este mes|este ano|esta semana)\b|\s*[?!.]?\s*$))\b/',
             'banco' => '/\b(?:bancari[oa]s?|bancos?)\b/',
             'compras' => '/\b(?:compras?|compre)\b/',
             'ventas' => '/\b(?:ventas?|vendi|vendimos|vendido|facture|facturamos)\b/',
@@ -483,8 +502,8 @@ final class VickyController extends Controller
     {
         $patron = match ($tipo) {
             'banco' => '/\bbanco\s+(.+?)(?:\s+(?:hoy|actualmente|ahora)\b|[?.!,;]|$)/iu',
-            'pagar' => '/\b(?:proveedor\s+|le debo a\s+|debo a\s+)(.+?)(?:\s+(?:este mes|el mes|en \d|desde|entre)\b|[?.!,;]|$)/iu',
-            'cobrar' => '/\bcliente\s+(.+?)(?:\s+(?:este mes|el mes|en \d|desde|entre)\b|[?.!,;]|$)/iu',
+            'pagar' => '/\b(?:debo (?:al|a)\s+(?:(?:el )?proveedor\s+)?|proveedor\s+)([^?.!,;]+?)(?=\s+(?:en total|hoy|actualmente|este mes|este año|el mes|en \d|desde|entre)\b|[?.!,;]|$)/iu',
+            'cobrar' => '/\b(?:me debe\s+(?:el cliente\s+)?(?!hoy\b|en total\b|actualmente\b)|cliente\s+)([^?.!,;]+?)(?=\s+(?:en total|hoy|actualmente|este mes|este año|el mes|en \d|desde|entre)\b|[?.!,;]|$)/iu',
             default => null,
         };
         $tercero = $patron !== null && preg_match($patron, $pregunta, $captura) ? $captura[1] : $interpretado;

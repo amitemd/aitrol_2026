@@ -2,12 +2,17 @@
 
 namespace App\Services;
 
+use Aitrol\Clientes\Infrastructure\Persistence\CarteraClientes;
 use Aitrol\Comercial\Application\DocumentosComerciales;
+use Aitrol\Proveedores\Infrastructure\Persistence\CarteraProveedores;
+use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
 
 final readonly class VickyReportes
 {
@@ -22,6 +27,8 @@ final readonly class VickyReportes
     public function __construct(
         private EmpresaActiva $empresa,
         private DocumentosComerciales $documentos,
+        private CarteraClientes $clientes,
+        private CarteraProveedores $proveedores,
     ) {}
 
     /** @param array{desde?: string, hasta?: string} $fechas */
@@ -87,19 +94,39 @@ final readonly class VickyReportes
     private function cartera(string $tipo, array $fechas, ?string $tercero): array
     {
         $titulo = $tipo === 'cobrar' ? 'Cuentas por cobrar' : 'Cuentas por pagar';
-        if (! config('services.vicky.cartera_'.$tipo)) {
-            return [
-                'respuesta' => "{$titulo} aún no tiene una fuente de saldos y vencimientos conectada en Aitrol. El importe pendiente queda sin determinar.",
-                'estado_informe' => 'failed',
-            ];
+        if (config('services.vicky.cartera_'.$tipo)) {
+            try {
+                return $this->resumirCartera($this->tabla('vicky_cartera_'.$tipo), $titulo, $fechas, $tercero, 'empresa activa');
+            } catch (QueryException $error) {
+                Log::warning('vicky.cartera.vista_no_disponible', [
+                    'informe' => $tipo,
+                    'conexion' => $error->getConnectionName(),
+                    'codigo' => $error->getCode(),
+                ]);
+            }
         }
 
-        $consulta = $this->tabla('vicky_cartera_'.$tipo)->where('saldo_centavos', '>', 0);
+        $corte = CarbonImmutable::today('America/Guayaquil');
+        $facturas = $tipo === 'cobrar'
+            ? $this->clientes->facturas($corte, null, null)
+            : $this->proveedores->facturas($corte);
+        $facturas->select('tercero', 'vencimiento as fecha_vencimiento', 'saldo as saldo_centavos')->selectRaw("'USD' AS moneda");
+        $consulta = $facturas->getConnection()->query()->fromSub($facturas, 'cartera_vicky');
+
+        return $this->resumirCartera($consulta, $titulo, $fechas, $tercero, 'sucursal activa') + [
+            'sugerencias' => [['titulo' => 'Abrir '.$titulo, 'ruta' => self::PERMISOS[$tipo], 'url' => route(self::PERMISOS[$tipo])]],
+        ];
+    }
+
+    /** @param array{desde?: string, hasta?: string} $fechas */
+    private function resumirCartera(Builder $consulta, string $titulo, array $fechas, ?string $tercero, string $alcance): array
+    {
+        $consulta->where('saldo_centavos', '>', 0);
         if ($fechas !== []) {
             $consulta->whereBetween('fecha_vencimiento', [$fechas['desde'], $fechas['hasta']]);
         }
         if ($tercero !== null) {
-            $consulta->whereRaw("tercero LIKE ? ESCAPE '!'", [$this->patron($tercero)]);
+            $consulta->whereRaw("LOWER(tercero) LIKE LOWER(?) ESCAPE '!'", [$this->patron($tercero)]);
             $coincidencias = (clone $consulta)->select('tercero')->distinct()->orderBy('tercero')->limit(2)->pluck('tercero');
             if ($coincidencias->count() > 1) {
                 return [
@@ -111,7 +138,7 @@ final readonly class VickyReportes
         $totales = (clone $consulta)->select('moneda')->selectRaw('SUM(saldo_centavos) AS saldo')
             ->groupBy('moneda')->orderBy('moneda')->get();
         if ($totales->isEmpty()) {
-            return ['respuesta' => "No encontré saldos pendientes en {$titulo} para ese filtro."];
+            return ['respuesta' => "No encontré saldos pendientes en {$titulo} para ese filtro en la {$alcance}."];
         }
         $detalle = $consulta->select('tercero', 'moneda', 'fecha_vencimiento')->selectRaw('SUM(saldo_centavos) AS saldo')
             ->groupBy('tercero', 'moneda', 'fecha_vencimiento')->orderBy('fecha_vencimiento')
@@ -123,7 +150,7 @@ final readonly class VickyReportes
         $periodo = $fechas === [] ? 'todos los vencimientos' : 'vencimientos del '.$this->periodo($fechas);
         $limite = $detalle->count() > 100 ? ' El detalle muestra las primeras 100 filas.' : '';
 
-        return $this->reporte("{$titulo}, {$periodo}. Saldo pendiente actual: {$saldos}.{$limite}", "{$titulo} · {$periodo}",
+        return $this->reporte("{$titulo} de la {$alcance}, {$periodo}. Saldo pendiente actual: {$saldos}.{$limite}", "{$titulo} · {$periodo}",
             ['Tercero', 'Vencimiento', 'Pendiente'], $filas);
     }
 

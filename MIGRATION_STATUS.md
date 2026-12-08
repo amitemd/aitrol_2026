@@ -223,6 +223,7 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 - **ERP administrativo**. Completar edición y anulación de órdenes de compra, solicitud previa y presupuestos, operaciones de Ventas e Inventarios, Caja y bancos, Activos fijos, Recursos humanos y flujos tributarios. Verificar la API con token, procesos de cola y reportes con casos de referencia por flujo.
 - **Hospitalización**. Migrar la agenda quirúrgica con quirófanos, disponibilidad, reprogramación y etapas. Completar el autoguardado visual y la consulta de secciones de Emergencia, y los filtros y el censo de egresados de Recepción.
 - **Ambulatorio**. Completar el autoguardado y edición de borradores de receta, los flujos restantes de secciones clínicas y el cotejo visual de ficha e impresión con Laravel.
+- **Vicky**. En Laravel, `/asistente/vicky` usa la cartera del módulo en la sucursal activa si la vista opcional de empresa está deshabilitada o falla. Las consultas conservan el permiso del informe y las solicitudes de cobro y pago enlazan al módulo correspondiente. Pasaron 93 pruebas de Vicky y los cálculos de cartera en SQLite descartable. La ruta nativa y su cotejo diferencial siguen pendientes.
 
 ### Accesos clínicos y PostgreSQL
 

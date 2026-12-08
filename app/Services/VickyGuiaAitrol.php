@@ -36,6 +36,12 @@ final class VickyGuiaAitrol
         $verbos = ['creo' => 'crear', 'registro' => 'registrar', 'agrego' => 'agregar'];
         $texto = preg_replace_callback('/^(creo|registro(?! de\b)|agrego)\b/', fn (array $coincidencia): string => $verbos[$coincidencia[1]], $texto);
         $consulta = $this->frase($texto);
+        if (preg_match('/^(?:(?:registrar|hacer) pago (?:a |de )?|pagar (?:a )?)proveedores?$/', $consulta)) {
+            $consulta = 'pagar proveedor';
+        }
+        if (preg_match('/^(?:(?:registrar|hacer) cobro (?:de )?|cobrar )facturas?(?: de venta)?$/', $consulta)) {
+            $consulta = 'cuentas por cobrar';
+        }
 
         [$candidatos, $puntaje] = $this->buscarDestinos($readme, $consulta);
         if ($nombreSuelto && $puntaje === 0) {
