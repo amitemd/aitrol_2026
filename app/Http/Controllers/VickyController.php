@@ -277,8 +277,12 @@ final class VickyController extends Controller
             }
 
             return response()->json($resultado);
-        } catch (QueryException) {
+        } catch (QueryException $error) {
             $estado = 'failed';
+            Log::warning('vicky.reportes.consulta_fallida', [
+                'conexion' => $error->getConnectionName(),
+                'codigo' => $error->getCode(),
+            ]);
 
             return response()->json(['message' => 'La fuente de lectura del informe no está disponible. Revisa la conexión y sus permisos.'], 503);
         }

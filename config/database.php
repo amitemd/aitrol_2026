@@ -1,8 +1,28 @@
 <?php
 
+use Illuminate\Support\ConfigurationUrlParser;
 use Illuminate\Support\Str;
 use Pdo\Mysql;
 use Pdo\Sqlite;
+
+$postgres = [
+    'driver' => 'pgsql',
+    'url' => env('DB_URL'),
+    'host' => env('DB_HOST', '127.0.0.1'),
+    'port' => env('DB_PORT', '5432'),
+    'database' => env('DB_DATABASE', 'laravel'),
+    'username' => env('DB_USERNAME', 'root'),
+    'password' => env('DB_PASSWORD', ''),
+    'charset' => env('DB_CHARSET', 'utf8'),
+    'prefix' => '',
+    'prefix_indexes' => true,
+    'search_path' => 'public',
+    'sslmode' => env('DB_SSLMODE', 'prefer'),
+];
+
+$postgresVicky = env('DB_CONNECTION') === 'pgsql'
+    ? (new ConfigurationUrlParser)->parseConfiguration($postgres)
+    : $postgres;
 
 return [
 
@@ -53,9 +73,31 @@ return [
             'prefix' => '',
             'strict' => true,
             'options' => extension_loaded('pdo_mysql') ? array_filter([
+                Mysql::ATTR_TIMEOUT => 5,
                 Mysql::ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
                 Mysql::ATTR_INIT_COMMAND => 'SET SESSION TRANSACTION READ ONLY',
             ]) : [],
+        ],
+
+        'vicky_pgsql' => [
+            'driver' => 'pgsql',
+            'host' => env('VICKY_PGSQL_HOST', $postgresVicky['host']),
+            'port' => env('VICKY_PGSQL_PORT', $postgresVicky['port']),
+            'database' => env('VICKY_PGSQL_DATABASE', $postgresVicky['database']),
+            'username' => env('VICKY_PGSQL_USERNAME', $postgresVicky['username']),
+            'password' => env('VICKY_PGSQL_PASSWORD', $postgresVicky['password']),
+            'charset' => $postgresVicky['charset'],
+            'prefix' => '',
+            'search_path' => $postgresVicky['search_path'],
+            'sslmode' => env('VICKY_PGSQL_SSLMODE', $postgresVicky['sslmode']),
+            'sslrootcert' => $postgresVicky['sslrootcert'] ?? null,
+            'sslcert' => $postgresVicky['sslcert'] ?? null,
+            'sslkey' => $postgresVicky['sslkey'] ?? null,
+            'options' => [PDO::ATTR_TIMEOUT => 5],
+            'server_options' => [
+                'default_transaction_read_only' => 'on',
+                'statement_timeout' => '8000',
+            ],
         ],
 
         'sqlite' => [
@@ -110,20 +152,7 @@ return [
             ]) : [],
         ],
 
-        'pgsql' => [
-            'driver' => 'pgsql',
-            'url' => env('DB_URL'),
-            'host' => env('DB_HOST', '127.0.0.1'),
-            'port' => env('DB_PORT', '5432'),
-            'database' => env('DB_DATABASE', 'laravel'),
-            'username' => env('DB_USERNAME', 'root'),
-            'password' => env('DB_PASSWORD', ''),
-            'charset' => env('DB_CHARSET', 'utf8'),
-            'prefix' => '',
-            'prefix_indexes' => true,
-            'search_path' => 'public',
-            'sslmode' => env('DB_SSLMODE', 'prefer'),
-        ],
+        'pgsql' => $postgres,
 
         'sqlsrv' => [
             'driver' => 'sqlsrv',

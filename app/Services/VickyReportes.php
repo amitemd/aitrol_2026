@@ -152,7 +152,13 @@ final readonly class VickyReportes
 
     private function conexion(): ConnectionInterface
     {
-        return DB::connection(config('database.default') === 'sqlite' ? 'vicky_sqlite' : 'vicky_mysql');
+        $conexion = config('database.default');
+
+        return DB::connection(match (config("database.connections.{$conexion}.driver")) {
+            'sqlite' => 'vicky_sqlite',
+            'pgsql' => 'vicky_pgsql',
+            default => 'vicky_mysql',
+        });
     }
 
     private function patron(string $texto): string
