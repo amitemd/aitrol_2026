@@ -73,9 +73,9 @@ final class VickyCore
             if ($tema !== null) {
                 $datos['topic'] = $tema;
             }
-        if ($temaRelacionado !== null) {
-            $datos['relatedTopic'] = $temaRelacionado;
-        }
+            if ($temaRelacionado !== null) {
+                $datos['relatedTopic'] = $temaRelacionado;
+            }
             $respuesta = Http::acceptJson()->asJson()->withToken($conexion['token'])->withoutRedirecting()
                 ->connectTimeout(1)->timeout(32)
                 ->post($conexion['url'].'/v1/business/consult/aitrol_2026', $datos);
@@ -242,7 +242,7 @@ final class VickyCore
             return null;
         }
         $url = rtrim($url, '/');
-        if (! $this->urlPermitida($url) || ! preg_match('/\A[A-Za-z0-9_-]{40,128}\z/', $token)) {
+        if (! $this->urlPermitida($url, ! $faltaUrl) || ! preg_match('/\A[A-Za-z0-9_-]{40,128}\z/', $token)) {
             return null;
         }
 
@@ -264,7 +264,7 @@ final class VickyCore
             : ! str_starts_with($archivo, $prefijo);
     }
 
-    private function urlPermitida(string $url): bool
+    private function urlPermitida(string $url, bool $configurada): bool
     {
         $partes = parse_url($url);
         if (! is_array($partes) || ! isset($partes['scheme'], $partes['host'])
@@ -277,7 +277,8 @@ final class VickyCore
             || ($partes['scheme'] === 'http' && (
                 in_array($partes['host'], ['localhost', '127.0.0.1', '[::1]'], true)
                 || (filter_var($partes['host'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)
-                    && preg_match('/\A100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./', $partes['host']))
+                    && (preg_match('/\A100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./', $partes['host'])
+                        || ($configurada && preg_match('/\A(?:10|172\.(?:1[6-9]|2\d|3[01])|192\.168)\./', $partes['host']))))
             ));
     }
 }

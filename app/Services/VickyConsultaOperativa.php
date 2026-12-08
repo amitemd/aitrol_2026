@@ -114,7 +114,7 @@ final readonly class VickyConsultaOperativa
         $fuentes = implode('|', array_map(fn (string $nombre): string => preg_quote($nombre, '/'), array_keys(self::FUENTES_DIRECTAS)));
         $patron = '/^(?:(?:dame|muestrame) (?:(?:un|una|el|la) )?)?(cuant[oa]s|total de|cantidad de|lista de|listado de|listar|muestrame|reporte de)'
             .' (?:(?:tenemos|tengo|hay) )?(?:los |las |de )?('.$fuentes.')'
-            .'(?: (activos|activas|inactivos|inactivas))?(?: (?:tengo|tenemos|hay|registrados|registradas))?(?: '.$periodo.')?$/D';
+            .'(?: (activos|activas|inactivos|inactivas))?(?: (?:tengo|tenemos|hay|registrados|registradas))?(?: (?:actualmente|en este momento|'.$periodo.'))?$/D';
         if (! preg_match($patron, $texto, $partes)) {
             return null;
         }
