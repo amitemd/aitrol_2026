@@ -3,7 +3,7 @@
   <span>Vicky</span>
 </button>
 
-<dialog class="vicky-dialog" id="vicky-chat" aria-labelledby="vicky-title" data-endpoint="{{ route('vicky.consultar') }}" data-valoracion="{{ route('vicky.valorar') }}">
+<dialog class="vicky-dialog" id="vicky-chat" aria-labelledby="vicky-title" data-endpoint="{{ route('vicky.consultar') }}" data-valoracion="{{ route('vicky.valorar') }}" data-correo="{{ route('vicky.correo') }}">
   <header class="vicky-heading">
     <span class="vicky-icon" aria-hidden="true"><i class="bi bi-stars"></i></span>
     <div class="vicky-heading-text">
@@ -18,7 +18,7 @@
     </button>
   </header>
   <div class="vicky-actions">
-    <span class="vicky-access"><i class="bi bi-shield-check" aria-hidden="true"></i> Solo lectura</span>
+    <span class="vicky-access"><i class="bi bi-shield-check" aria-hidden="true"></i> Consultas y acciones autorizadas</span>
     <div class="vicky-shortcuts" role="group" aria-label="Consultas rápidas">
       @can('permiso', ['ventas.reportes.index', 'leer'])
         <button type="button" data-vicky-question="¿Cuánto vendí este mes?"><i class="bi bi-bar-chart" aria-hidden="true"></i> Ventas del mes</button>
@@ -49,6 +49,14 @@
       @endif
       <button type="button" data-vicky-question="Dame tres ideas para aumentar las ventas."><i class="bi bi-lightbulb" aria-hidden="true"></i> Estrategia de ventas</button>
       <button type="button" data-vicky-question="¿Puedes crear una agenda?"><i class="bi bi-calendar3" aria-hidden="true"></i> Borrador de agenda</button>
+      @can('permiso', ['contabilidad.reportes.estado-resultados', 'leer'])
+        <button type="button" data-vicky-question="Dame un estado de resultados del año">Estado de resultados</button>
+      @endcan
+      @if (config('services.vicky.correo'))
+        @can('administrar-configuracion')
+          <button type="button" data-vicky-question="Preparar correo">Preparar correo</button>
+        @endcan
+      @endif
     </div>
   </div>
   <section class="vicky-conversation" role="log" aria-label="Conversación" aria-relevant="additions text">
@@ -62,7 +70,25 @@
     @csrf
     <label class="visually-hidden" for="vicky-pregunta">Pregunta para Vicky</label>
     <textarea id="vicky-pregunta" rows="2" maxlength="1000" placeholder="Escribe una pregunta…" required></textarea>
-    <button class="vicky-send" type="submit">Preguntar <i class="bi bi-arrow-up-right" aria-hidden="true"></i></button>
+    <div class="vicky-input-actions">
+      @if (config('services.vicky.voz'))
+        <button class="vicky-dictar" type="button" data-vicky-voz aria-pressed="false" aria-label="Dictar pregunta" hidden>
+          <i class="bi bi-mic" aria-hidden="true"></i>
+        </button>
+      @endif
+      <button class="vicky-send" type="submit">Preguntar <i class="bi bi-arrow-up-right" aria-hidden="true"></i></button>
+    </div>
     <small>Ctrl + Enter para enviar</small>
+    <span class="vicky-voz-estado" data-vicky-voz-estado role="status"></span>
   </form>
+  <template data-vicky-correo>
+    <form class="vicky-correo">
+      <label>Para <input name="destinatario" type="email" maxlength="254" autocomplete="off" required></label>
+      <label>Asunto <input name="asunto" maxlength="160" required></label>
+      <label>Mensaje <textarea name="mensaje" rows="4" maxlength="5000" required></textarea></label>
+      <label><input name="confirmado" type="checkbox" value="1" required> Revisé el destinatario y el contenido.</label>
+      <button type="submit" class="vicky-send">Enviar correo</button>
+      <span role="status"></span>
+    </form>
+  </template>
 </dialog>

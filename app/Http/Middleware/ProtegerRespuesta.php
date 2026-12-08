@@ -17,7 +17,10 @@ final class ProtegerRespuesta
         $response->headers->set('X-Content-Type-Options', 'nosniff');
         $response->headers->set('X-Frame-Options', 'SAMEORIGIN');
         $response->headers->set('Referrer-Policy', 'same-origin');
-        $response->headers->set('Permissions-Policy', 'camera=(), microphone=(), payment=(), usb=()');
+        $vozVicky = $request->attributes->get('vicky_voz') && ($request->isSecure()
+            || in_array($request->getHost(), ['localhost', '127.0.0.1', '[::1]'], true));
+        $microfono = $vozVicky ? '(self)' : '()';
+        $response->headers->set('Permissions-Policy', "camera=(), microphone={$microfono}, payment=(), usb=()");
         $response->headers->set('Cache-Control', 'private, no-store');
 
         if ($request->isSecure() && config('seguridad.exigir_https')) {

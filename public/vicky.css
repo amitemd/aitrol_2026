@@ -161,6 +161,16 @@ body:has(.vicky-dialog[open]) { overflow: hidden; }
 .vicky-form textarea { width: 100%; min-height: 3.3rem; max-height: 8rem; resize: vertical; border: 1px solid #b7addd; border-radius: .8rem; padding: .65rem .8rem; color: var(--vicky-ink); background: #fff; }
 .vicky-form small { grid-column: 1 / -1; color: var(--vicky-muted); }
 .vicky-send { border: 0; border-radius: .8rem; padding: .8rem 1rem; font-weight: 650; background: var(--vicky-accent); color: #fff; white-space: nowrap; }
+.vicky-input-actions { display: flex; align-items: center; gap: .35rem; }
+.vicky-dictar { min-height: 2.75rem; padding: .45rem .7rem; border: 1px solid var(--vicky-line); border-radius: .75rem; color: var(--vicky-accent); background: #f4f0ff; }
+.vicky-dictar[aria-pressed="true"] { color: #fff; background: var(--vicky-accent); }
+.vicky-voz-estado { grid-column: 1 / -1; color: var(--vicky-muted); font-size: .8rem; }
+.vicky-voz-estado:empty { display: none; }
+.vicky-correo { display: grid; gap: .55rem; margin-top: .75rem; }
+.vicky-correo label { display: grid; gap: .25rem; }
+.vicky-correo label:has(input[type="checkbox"]) { display: flex; align-items: baseline; }
+.vicky-correo :is(input:not([type="checkbox"]), textarea) { width: 100%; padding: .45rem .65rem; border: 1px solid var(--vicky-line); border-radius: .55rem; background: #fff; color: var(--vicky-ink); }
+.vicky-correo button { justify-self: start; }
 
 @media (max-width: 575px) {
   .vicky-dialog { width: calc(100vw - .8rem); height: calc(100dvh - .8rem); border-radius: .95rem; }

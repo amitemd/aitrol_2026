@@ -73,7 +73,7 @@
                         @include('ambulatorio::ficha-cargando', ['mensaje' => 'Cargando información clínica…'])
                     @endif
                 </div>
-                <details class="amb-filiacion">
+                <details class="amb-filiacion" @if(request()->boolean('contacto')) open @endif>
                     <summary><span>@include('ambulatorio::icono', ['icono' => 'contact']) Contacto y domicilio</span><span class="amb-plus" aria-hidden="true"></span></summary>
                     <dl class="amb-filiacion-grid amb-filiacion-contacto">
                         @foreach(['telefono' => 'Teléfono', 'celular' => 'Celular', 'email' => 'Correo electrónico'] as $campo => $etiqueta)
@@ -93,6 +93,22 @@
                             @endif
                         @endforeach
                     </dl>
+                    @if($escrituraClinica)
+                        <details @if(request()->boolean('contacto')) open @endif>
+                            <summary>Editar contacto y domicilio</summary>
+                            <form method="post" action="{{ route('ambulatorio.contacto.update', ['turno' => $cita->id]) }}" class="amb-stack">
+                                @csrf
+                                @method('PUT')
+                                @foreach(['telefono' => ['Teléfono', 'tel', 30], 'celular' => ['Celular', 'tel', 30], 'email' => ['Correo electrónico', 'email', 254], 'direccion' => ['Dirección', 'text', 255], 'referencia' => ['Referencia', 'text', 255]] as $campo => [$etiqueta, $tipo, $maximo])
+                                    <label>{{ $etiqueta }}
+                                        <input class="form-control" name="{{ $campo }}" type="{{ $tipo }}" maxlength="{{ $maximo }}" value="{{ old($campo, $cita->{$campo}) }}">
+                                        @error($campo)<span class="text-danger">{{ $message }}</span>@enderror
+                                    </label>
+                                @endforeach
+                                <button class="amb-button" type="submit">Guardar contacto</button>
+                            </form>
+                        </details>
+                    @endif
                 </details>
             </section>
             <div data-ficha-visita="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'fragmento' => 'visita']) }}">

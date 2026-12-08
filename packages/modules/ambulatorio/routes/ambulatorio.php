@@ -19,6 +19,8 @@ Route::prefix('ambulatorio')->name('ambulatorio.')
         Route::post('/turnos/{turno}/reprogramar', 'reprogramar')->whereNumber('turno')->middleware('permiso:ambulatorio.index,actualizar')->name('turnos.reprogramar');
         Route::post('/turnos/{turno}/recepcion', 'recepcion')->whereNumber('turno')->middleware('permiso:ambulatorio.index,actualizar')->name('recepcion.update');
         Route::get('/turnos/{turno}', 'ficha')->whereNumber('turno')->middleware('permiso:ambulatorio.ficha,leer')->name('ficha');
+        Route::put('/turnos/{turno}/contacto', 'actualizarContacto')->whereNumber('turno')
+            ->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir'])->name('contacto.update');
         Route::post('/turnos/{turno}/atencion', 'atencion')->whereNumber('turno')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,actualizar'])->name('atencion.update');
         Route::post('/turnos/{turno}/registros', 'registrar')->whereNumber('turno')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir'])->name('registros.store');
         Route::post('/turnos/{turno}/notas', 'autoguardarNota')->whereNumber('turno')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir'])->name('notas.autoguardar');

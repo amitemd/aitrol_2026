@@ -9,6 +9,7 @@ use Aitrol\Ambulatorio\Domain\FlujoAmbulatorio;
 use Aitrol\Ambulatorio\Infrastructure\Persistence\CatalogosAgendaSql;
 use Aitrol\Ambulatorio\Infrastructure\Persistence\ConsultasAmbulatorias;
 use Aitrol\Ambulatorio\Infrastructure\Persistence\RecursosClinicosSql;
+use App\Models\Persona;
 use App\Models\User;
 use App\Services\EmpresaActiva;
 use Illuminate\Contracts\Encryption\DecryptException;
@@ -18,6 +19,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -182,6 +184,28 @@ final class AmbulatorioController
 
         return to_route('ambulatorio.ficha', ['turno' => $turno, 'panel' => $datos['panel'] ?? 'resumen'])
             ->with('estado_ok', 'Estado de la atención actualizado.');
+    }
+
+    public function actualizarContacto(Request $request, int $turno): RedirectResponse
+    {
+        $cita = $this->consultas->contextoFicha($turno);
+        abort_if($cita === null, 404);
+        abort_unless($this->consultas->responsable($request->user(), $cita), 403);
+        $datos = $request->validate([
+            'telefono' => ['present', 'nullable', 'string', 'max:30'],
+            'celular' => ['present', 'nullable', 'string', 'max:30'],
+            'email' => ['present', 'nullable', 'email:rfc', 'max:254'],
+            'direccion' => ['present', 'nullable', 'string', 'max:255'],
+            'referencia' => ['present', 'nullable', 'string', 'max:255'],
+        ]);
+        $empresa = $this->empresa->id();
+        $this->empresa->transaccion(function () use ($cita, $datos, $empresa): void {
+            $idPersona = DB::table('amb_pacientes')->where('id_empresa', $empresa)->where('id', $cita->id_paciente)->value('id_persona');
+            $persona = Persona::query()->lockForUpdate()->findOrFail($idPersona);
+            $persona->fill($datos)->save();
+        });
+
+        return to_route('ambulatorio.ficha', ['turno' => $turno, 'contacto' => 1])->with('estado_ok', 'Contacto del paciente actualizado.');
     }
 
     public function ficha(Request $request, int $turno): View|JsonResponse|RedirectResponse

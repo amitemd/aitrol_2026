@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\EmpresaActiva;
+use App\Services\VickyAcciones;
 use App\Services\VickyConsultaOperativa;
 use App\Services\VickyCore;
 use App\Services\VickyGuia;
@@ -14,11 +15,14 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Mail\Message;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 use Throwable;
 
 final class VickyController extends Controller
@@ -38,13 +42,14 @@ final class VickyController extends Controller
         VickyCore $core,
         EmpresaActiva $empresaActiva,
         VickyGuiaAitrol $guiaAitrol,
+        VickyAcciones $acciones,
     ): JsonResponse {
         $datos = $request->validate([
             'pregunta' => ['required', 'string', 'max:1000'],
             'tema_anterior' => ['nullable', 'string', Rule::in(array_keys(VickyReportes::PERMISOS))],
             'guia_anterior' => ['nullable', 'uuid'],
         ]);
-        $respuestaSocial = $this->respuestaSocial($datos['pregunta']);
+        $respuestaSocial = $this->respuestaSocial($datos['pregunta'], $acciones);
         if ($respuestaSocial !== null) {
             return response()->json(['respuesta' => $respuestaSocial]);
         }
@@ -55,11 +60,19 @@ final class VickyController extends Controller
         $ambito = null;
 
         try {
-            return $this->responder($request, $datos, $reportes, $modelo, $operativa, $core, $guiaAitrol, $empresa, $id, $estado, $ambito);
+            return $this->responder($request, $datos, $reportes, $modelo, $operativa, $core, $guiaAitrol, $acciones, $empresa, $id, $estado, $ambito);
         } catch (AuthorizationException $error) {
             $estado = 'rejected';
 
             throw $error;
+        } catch (QueryException $error) {
+            $estado = 'failed';
+            Log::warning('vicky.acciones.consulta_fallida', [
+                'conexion' => $error->getConnectionName(),
+                'codigo' => $error->getCode(),
+            ]);
+
+            return response()->json(['message' => 'La consulta no pudo completarse. Revisa la conexión de datos de Aitrol.'], 503);
         } catch (Throwable $error) {
             $estado = 'failed';
 
@@ -76,14 +89,14 @@ final class VickyController extends Controller
         }
     }
 
-    private function respuestaSocial(string $pregunta): ?string
+    private function respuestaSocial(string $pregunta, VickyAcciones $acciones): ?string
     {
         $texto = Str::lower(Str::ascii($pregunta));
         $social = Str::squish(preg_replace('/[^a-z ]+/', ' ', $texto));
         $saludo = '(?:hola(?: vicky)?|buenos dias|buenas tardes|buenas noches)';
-        $ayuda = '(?:(?:en )?que (?:puedes hacer|me puedes ayudar)|como (?:me )?puedes ayudar)';
+        $ayuda = '(?:(?:en )?que (?:puedes hacer|me puedes ayudar|puede hacer vicky)|como (?:me )?puedes ayudar)';
         if (preg_match('/\A(?:'.$saludo.'(?: '.$ayuda.')?|'.$ayuda.')\z/', $social)) {
-            return 'Puedo orientarte sobre módulos de Aitrol, darte ejemplos y pasos, preparar listas de verificación y redactar borradores de agenda o actas. También puedo consultar reportes permitidos. ¿Qué necesitas?';
+            return $acciones->capacidades();
         }
 
         return preg_match('/\A(?:muchas )?gracias(?: vicky| por la ayuda)?\z/', $social)
@@ -128,6 +141,29 @@ final class VickyController extends Controller
         };
     }
 
+    public function enviarCorreo(Request $request, EmpresaActiva $empresa): JsonResponse
+    {
+        abort_unless(config('services.vicky.correo'), 403, 'El envío de correo desde Vicky está deshabilitado.');
+        Gate::authorize('administrar-configuracion');
+        $datos = $request->validate([
+            'destinatario' => ['required', 'email:rfc', 'max:254', 'not_regex:/[\r\n,;]/'],
+            'asunto' => ['required', 'string', 'max:160', 'not_regex:/[\r\n]/'],
+            'mensaje' => ['required', 'string', 'max:5000'],
+            'confirmado' => ['accepted'],
+        ]);
+        $transporte = config('mail.default');
+        abort_unless(config("mail.mailers.{$transporte}.transport") === 'smtp', 503, 'Configura un transporte SMTP para enviar correos desde Aitrol.');
+        try {
+            $correo = Mail::mailer($transporte)->raw($datos['mensaje'], fn (Message $mensaje) => $mensaje->to($datos['destinatario'])->subject($datos['asunto']));
+        } catch (TransportExceptionInterface) {
+            return response()->json(['message' => 'El servidor de correo no confirmó el envío. Revisa el buzón antes de reintentar.'], 503);
+        }
+        abort_if($correo === null, 503, 'El correo no fue aceptado para envío.');
+        Log::info('vicky.correo.enviado', ['empresa' => $empresa->id(), 'usuario' => $request->user()->getAuthIdentifier()]);
+
+        return response()->json(['enviado' => true]);
+    }
+
     /**
      * @param  array{pregunta: string, tema_anterior?: string|null, guia_anterior?: string|null}  $datos
      * @param  array{workflow: string, operation: string}|null  $ambito
@@ -140,6 +176,7 @@ final class VickyController extends Controller
         VickyConsultaOperativa $operativa,
         VickyCore $core,
         VickyGuiaAitrol $guiaAitrol,
+        VickyAcciones $acciones,
         int $empresa,
         string $id,
         string &$estado,
@@ -149,6 +186,12 @@ final class VickyController extends Controller
         $texto = Str::lower(Str::ascii($pregunta));
         if (preg_match('/\b(?:users|contrasenas?|passwords?|tokens? de acceso|sesiones? activas|tabla personas)\b/', $texto)) {
             return response()->json(['message' => 'La información de usuarios y acceso está fuera de los reportes de Vicky.'], 403);
+        }
+        $accion = $acciones->responder($pregunta);
+        if ($accion !== null) {
+            $estado = 'completed';
+
+            return response()->json($accion)->header('Cache-Control', 'private, no-store');
         }
         $destino = $guiaAitrol->responder($pregunta);
         if ($destino !== null) {
@@ -212,6 +255,9 @@ final class VickyController extends Controller
         };
 
         if ($tipo === null || $tipo === 'desglose') {
+            if (preg_match('/\b(?:pacientes?|personas?|direccion|domicilio|diagnostico|cedula|historia clinica|destinatario)\b/', $texto)) {
+                return response()->json(['respuesta' => 'Para estas consultas usa las opciones directas. Por ejemplo, «Cuántos pacientes tengo», «Buscar persona» o «Editar paciente» seguido de su identificación.']);
+            }
             $iniciarActividad();
             $interpretacion = $modelo->interpretar($pregunta, $hoy->toDateString(), $operativa->catalogoVisible());
             if ($interpretacion === null) {

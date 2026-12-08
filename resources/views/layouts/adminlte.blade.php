@@ -146,6 +146,7 @@
   @endif
   @auth
     @if (auth()->user()->id_empresa && ! auth()->user()->empresa?->configuracion_inicial_pendiente)
+      @php(request()->attributes->set('vicky_voz', config('services.vicky.voz')))
       <template data-vicky-widget>
         @include('partials.vicky')
       </template>

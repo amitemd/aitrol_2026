@@ -10,7 +10,9 @@
   const welcome = chat.querySelector('.vicky-welcome');
   const form = chat.querySelector('.vicky-form');
   const input = form.querySelector('textarea');
-  const send = form.querySelector('button');
+  const send = form.querySelector('button[type="submit"]');
+  const voiceButton = form.querySelector('[data-vicky-voz]');
+  const voiceStatus = form.querySelector('[data-vicky-voz-estado]');
   const shortcuts = [...chat.querySelectorAll('[data-vicky-question]')];
   const csrf = form.querySelector('[name="_token"]').value;
   let activeRequest = null;
@@ -201,6 +203,10 @@
 
     function openDestination() {
       chat.close('navigate');
+      if (destination.directo) {
+        location.assign(link.href);
+        return;
+      }
       const opened = !window.dispatchEvent(new CustomEvent('aitrol:abrir-destino', {
         cancelable: true,
         detail: { key: destination.ruta, label: destination.titulo, url, form },
@@ -216,6 +222,83 @@
     message.append(link);
     conversation.scrollTop = conversation.scrollHeight;
     if (destination.abrir && chat.open) openDestination();
+  }
+
+  function addMailComposer(message) {
+    const fields = chat.querySelector('[data-vicky-correo]').content.cloneNode(true);
+    const composer = fields.querySelector('form');
+    const submit = composer.querySelector('button');
+    const status = composer.querySelector('[role="status"]');
+    composer.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      submit.disabled = true;
+      status.textContent = 'Enviando…';
+      try {
+        const response = await fetch(chat.dataset.correo, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+          body: JSON.stringify(Object.fromEntries(new FormData(composer))),
+        });
+        const payload = await response.json().catch(() => null);
+        if (response.ok && payload?.enviado) {
+          status.textContent = 'Correo aceptado para envío.';
+        } else {
+          status.textContent = payload?.message || 'No se confirmó el envío. Revisa el buzón antes de preparar otro correo.';
+          if (response.status === 422 || response.status === 429) submit.disabled = false;
+        }
+      } catch {
+        status.textContent = 'No se confirmó el envío. Revisa el buzón antes de preparar otro correo.';
+      }
+    });
+    composer.addEventListener('input', (event) => {
+      if (event.target !== composer.elements.confirmado) composer.elements.confirmado.checked = false;
+    });
+    message.append(fields);
+    conversation.scrollTop = conversation.scrollHeight;
+  }
+
+  const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let recognition = null;
+  if (voiceButton && voiceStatus) {
+    voiceButton.hidden = false;
+    voiceButton.addEventListener('click', () => {
+      if (recognition) {
+        recognition.stop();
+        return;
+      }
+      if (!window.isSecureContext || !Speech || !('processLocally' in Speech.prototype)) {
+        voiceStatus.textContent = 'El dictado local necesita un navegador compatible y acceso por HTTPS o localhost.';
+        return;
+      }
+      const attempt = new Speech();
+      attempt.lang = 'es-EC';
+      attempt.processLocally = true;
+      attempt.onresult = (event) => {
+        if (!chat.open) return;
+        const transcript = event.results[event.resultIndex][0].transcript.trim();
+        input.value = [input.value.trim(), transcript].filter(Boolean).join(' ').slice(0, input.maxLength);
+        voiceStatus.textContent = 'Revisa la pregunta dictada antes de enviarla.';
+        input.focus();
+      };
+      attempt.onerror = () => {
+        if (chat.open) voiceStatus.textContent = 'El dictado local no está disponible. Revisa el permiso del micrófono y el idioma instalado.';
+      };
+      attempt.onend = () => {
+        recognition = null;
+        voiceButton.setAttribute('aria-pressed', 'false');
+        if (voiceStatus.textContent === 'Escuchando…') voiceStatus.textContent = '';
+      };
+      try {
+        attempt.start();
+        recognition = attempt;
+        voiceButton.setAttribute('aria-pressed', 'true');
+        voiceStatus.textContent = 'Escuchando…';
+      } catch {
+        voiceStatus.textContent = 'El navegador no pudo iniciar el dictado local.';
+      }
+    });
   }
 
   function setBusy(busy) {
@@ -359,6 +442,7 @@
   async function ask(question) {
     question = question.trim();
     if (!question || activeRequest) return;
+    recognition?.abort();
 
     const controller = new AbortController();
     activeRequest = controller;
@@ -392,6 +476,7 @@
       previousTopic = payload.tema ?? null;
       previousGuide = payload.consulta_id ?? null;
       const reply = addMessage(payload.respuesta, 'assistant');
+      if (payload.componer_correo) addMailComposer(reply);
       if (payload.reporte) addReport(reply, payload.reporte);
       if (payload.destino) addDestination(reply, payload.destino);
       if (Array.isArray(payload.sugerencias)) {
@@ -418,6 +503,7 @@
   });
   chat.querySelector('[data-vicky-close]').addEventListener('click', () => chat.close());
   chat.addEventListener('close', () => {
+    recognition?.abort();
     if (chat.returnValue !== 'navigate') launcher.focus();
   });
   chat.querySelector('[data-vicky-reset]').addEventListener('click', () => {

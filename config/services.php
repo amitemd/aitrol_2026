@@ -45,6 +45,8 @@ return [
         'cartera_cobrar' => env('VICKY_CARTERA_COBRAR', false),
         'cartera_pagar' => env('VICKY_CARTERA_PAGAR', false),
         'pacientes' => env('VICKY_PACIENTES', false),
+        'correo' => env('VICKY_CORREO', false),
+        'voz' => env('VICKY_VOZ', true),
     ],
 
 ];

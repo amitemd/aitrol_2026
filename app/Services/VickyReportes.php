@@ -132,6 +132,9 @@ final readonly class VickyReportes
         $tabla = config("vicky-reportes.{$fuente}.tabla");
         abort_unless(is_string($tabla), 404);
 
+        if ($fuente === 'pacientes') {
+            return $this->pacientes($tabla);
+        }
         $consulta = $this->tabla($tabla);
         if ($fuente !== 'clientes') {
             return $consulta;
@@ -143,6 +146,26 @@ final readonly class VickyReportes
             ->selectRaw("TRIM(CONCAT(persona.nombre, ' ', COALESCE(persona.apellido, ''))) AS nombre");
 
         return $consulta->getConnection()->query()->fromSub($clientes, 'clientes');
+    }
+
+    private function pacientes(string $vista): Builder
+    {
+        $conexion = $this->conexion();
+        $esquema = $conexion->getSchemaBuilder();
+        if ($esquema->hasTable($vista) || $esquema->hasView($vista)) {
+            return $this->tabla($vista);
+        }
+        $empresa = $this->empresa->id();
+        $vinculos = $conexion->table('amb_pacientes')->where('id_empresa', $empresa)
+            ->select('id_persona')->selectRaw('created_at as fecha_registro')
+            ->unionAll($conexion->table('hosp_estancias')->where('id_empresa', $empresa)
+                ->select('id_persona')->selectRaw('ingreso_at as fecha_registro'));
+        $registro = $conexion->query()->fromSub($vinculos, 'vinculos')
+            ->join('personas as persona', 'persona.id', '=', 'vinculos.id_persona')
+            ->selectRaw("persona.identificacion AS codigo, TRIM(CONCAT(persona.nombre, ' ', COALESCE(persona.apellido, ''))) AS nombre, 'activo' AS estado, MIN(vinculos.fecha_registro) AS fecha_registro")
+            ->groupBy('persona.id', 'persona.identificacion', 'persona.nombre', 'persona.apellido');
+
+        return $conexion->query()->fromSub($registro, 'pacientes');
     }
 
     private function tabla(string $tabla): Builder

@@ -38,6 +38,8 @@ Route::middleware(['auth', 'auth.session'])->group(function (): void {
         ->middleware(['empresa', 'throttle:12,1'])->name('vicky.consultar');
     Route::post('/asistente/vicky/valoracion', [VickyController::class, 'valorar'])
         ->middleware(['empresa', 'throttle:12,1'])->name('vicky.valorar');
+    Route::post('/asistente/vicky/correo', [VickyController::class, 'enviarCorreo'])
+        ->middleware(['empresa', 'throttle:5,1'])->name('vicky.correo');
     Route::get('/auditoria/bitacora', [AuditoriaController::class, 'index'])
         ->middleware(['empresa', 'permiso:auditoria.logs.index,leer'])->name('auditoria.logs.index');
     Route::post('/auditoria/navegacion', [AuditoriaController::class, 'navegacion'])
