@@ -110,6 +110,7 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11.26.25/dist/sweetalert2.min.css" crossorigin="anonymous">
   @auth
     <link rel="stylesheet" href="{{ asset('vicky.css').'?v='.filemtime(public_path('vicky.css')) }}" />
+    <link rel="stylesheet" href="{{ asset('faustito.css') }}" />
   @endauth
 </head>
 
@@ -150,6 +151,7 @@
       </template>
       <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('vicky.js').'?v='.filemtime(public_path('vicky.js')) }}" defer></script>
     @endif
+    <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('faustito.js') }}" defer></script>
   @endauth
   <!--begin::Script-->
   <!--begin::Third Party Plugin(OverlayScrollbars)-->

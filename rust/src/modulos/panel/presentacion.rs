@@ -699,6 +699,8 @@ mod pruebas {
             assert!(html.contains(r#"href="/caja-bancos/conciliacion""#));
             assert!(html.contains(r#"href="/clientes""#));
             assert!(html.contains(r#"<footer class="app-footer"#));
+            assert!(html.contains(r#"href="/faustito.css""#));
+            assert!(html.contains(r#"src="/faustito.js" defer"#));
             assert!(html.contains("Copyright &copy; 2026"));
             assert!(html.contains(r#"href="/ventas/documentos""#));
             assert!(html.contains(r#"href="/configuracion/importaciones/productos""#));
