@@ -265,6 +265,13 @@
 .hosp-main--estancia .hosp-episode h2 { font-size: clamp(1.35rem, 2vw, 1.9rem); }
 .hosp-espacio-estancia > #panel-consulta:empty,
 .hosp-espacio-estancia #panel-clinico:empty { display: none; }
+.hosp-solo-consulta .amb-selector-resumen { text-decoration: none; }
+.hosp-solo-consulta .amb-selector-resumen:hover { background: #edf7fa; }
+@media (max-width: 740px) {
+    .hosp-espacio-estancia.hosp-solo-consulta[data-ficha-vista="dividida"] {
+        grid-template-areas: "resumen indice" "consulta consulta" "panel panel";
+    }
+}
 .hosp-espacio-estancia .amb-clinical-card { min-height: 92px; }
 .hosp-espacio-estancia .hosp-card-edita > .amb-clinical-head { padding-inline-end: 78px; }
 .hosp-espacio-estancia .hosp-card-edita > .amb-card-plus { inset-inline-end: 42px; }
@@ -274,16 +281,20 @@
 .hosp-panel-estancia > .amb-panel-head h2 { display: flex; align-items: center; gap: 8px; }
 .hosp-panel-contenido { display: grid; gap: 10px; min-width: 0; padding: clamp(10px, 1.2vw, 16px); overflow-wrap: anywhere; }
 .hosp-panel-contenido > .amb-form { padding: 0; }
-.hosp-panel-contenido dl { display: grid; gap: 3px; margin: 0; }
-.hosp-panel-contenido dt { color: var(--amb-muted); font-size: .85rem; }
-.hosp-panel-contenido dd { margin: 0 0 7px; white-space: pre-wrap; }
-.hosp-registro-panel { display: grid; gap: 5px; padding: 10px 12px; border: 1px solid var(--amb-line); border-radius: 8px; }
-.hosp-registro-panel small { color: var(--amb-muted); }
-.hosp-registro-panel details { padding-block: 4px; }
-.hosp-registro-panel details[open] dl { margin-block-start: 8px; }
+.hosp-registros-lista { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.hosp-registro-panel { display: grid; gap: 10px; min-width: 0; }
+.hosp-registro-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
+.hosp-registro-etiquetas { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.hosp-registro-datos { margin: 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+.hosp-registro-mediciones { grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr)); }
+.hosp-registro-datos dd, .hosp-registro-nota { white-space: pre-wrap; }
+.hosp-registro-nota { margin: 0; }
+.hosp-registro-resultado { display: grid; gap: 4px; padding-block-start: 8px; border-block-start: 1px solid var(--amb-line); }
+.hosp-registro-panel .amb-inline-action { justify-self: start; }
+.hosp-glasgow-registrado { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.hosp-glasgow-registrado .hosp-nivel-badge { color: var(--nivel-letra, #375466); }
 .hosp-filtros-panel { padding: 8px 10px; border: 1px solid var(--amb-line); border-radius: 8px; }
 .hosp-filtros-panel .amb-form { padding: 8px 0 0; }
-.hosp-panel-contenido .hosp-timeline { display: grid; gap: 8px; padding: 0; list-style-position: inside; }
 .hosp-estancia-resumen { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr)); }
 [data-emergencia-nuevo]:empty { display: none; }
 .hosp-bed-preview {

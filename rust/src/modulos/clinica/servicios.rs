@@ -359,11 +359,19 @@ pub(super) fn espacio_estancia(
     let paralelo = consulta.map(|s| s.clave);
     let abierta = if dividida { "" } else { " open" };
     let modo = if dividida { "dividida" } else { "habitual" };
-    write!(html, r#"<div id="espacio-estancia" class="amb-ficha-grid hosp-espacio-estancia" data-ficha-nativa data-ficha-vista="{modo}" data-panel-activo="resumen">
-        <div class="amb-stack amb-ficha-contenido"><details class="amb-selector-resumen" data-selector-ficha{abierta}>
+    let solo_consulta = trabajo.is_none() && consulta.is_some();
+    let clase_consulta = if solo_consulta { " hosp-solo-consulta" } else { "" };
+    write!(html, r#"<div id="espacio-estancia" class="amb-ficha-grid hosp-espacio-estancia{clase_consulta}" data-ficha-nativa data-ficha-vista="{modo}" data-panel-activo="resumen">
+        <div class="amb-stack amb-ficha-contenido">"#).unwrap();
+    if solo_consulta {
+        write!(html, r##"<a class="amb-selector-resumen amb-selector-secciones-titulo" href="#panel-clinico">
+            {} Resumen de la estancia {}</a>"##, super::vista::icono("contact"), super::vista::icono("chevron-down")).unwrap();
+    } else {
+        write!(html, r#"<details class="amb-selector-resumen" data-selector-ficha{abierta}>
         {}<div class="amb-contexto-clinico amb-stack" role="region" aria-label="Resumen de la estancia">{resumen}</div></details>"#,
-        super::ficha::barra("contact", "Resumen de la estancia")).unwrap();
-    html.push_str(r#"<div id="panel-clinico">"#);
+            super::ficha::barra("contact", "Resumen de la estancia")).unwrap();
+    }
+    html.push_str(r#"<div id="panel-clinico" class="amb-stack">"#);
     if let Some(seccion) = trabajo {
         let cerrar = vista.url(None, paralelo);
         abrir_panel(html, seccion.titulo, "Cerrar edición", &cerrar, seccion.icono);
@@ -373,6 +381,8 @@ pub(super) fn espacio_estancia(
             formulario(html, servicio(seccion.clave)?, id, &vista.base, paralelo)?;
         }
         html.push_str("</div></section>");
+    } else if solo_consulta {
+        html.push_str(resumen);
     }
     write!(html, r#"</div></div><aside class="amb-stack amb-indice-clinico">
         <details class="amb-selector-secciones" data-selector-ficha{abierta}>{}
@@ -384,7 +394,7 @@ pub(super) fn espacio_estancia(
     html.push_str(r#"</nav></details></aside><div id="panel-consulta">"#);
     if let Some(seccion) = consulta {
         let cerrar = vista.url(principal, None);
-        abrir_panel(html, seccion.titulo, "Cerrar consulta", &cerrar, seccion.icono);
+        abrir_panel(html, seccion.titulo, "Cerrar consulta", &cerrar, "eye");
         if propias.iter().any(|s| s.clave == seccion.clave) {
             html.push_str(lectura);
         } else {
@@ -398,8 +408,30 @@ pub(super) fn espacio_estancia(
 
 fn abrir_panel(html: &mut String, titulo: &str, cerrar: &str, url: &str, icono: &str) {
     write!(html, r#"<section class="amb-panel hosp-panel-estancia"><div class="amb-panel-head">
-        <h2>{} {}</h2><a class="amb-btn amb-small amb-btn-on-blue" href="{}#espacio-estancia">{cerrar}</a></div>
-        <div class="hosp-panel-contenido">"#, super::vista::icono(icono), e(titulo), e(url)).unwrap();
+        <h2>{} {}</h2><a class="amb-btn amb-small amb-btn-on-blue" href="{}#espacio-estancia">{} {cerrar}</a></div>
+        <div class="hosp-panel-contenido">"#, super::vista::icono(icono), e(titulo), e(url), super::vista::icono("x-circle")).unwrap();
+}
+
+pub(super) fn campo_registro(html: &mut String, titulo: &str, valor: &str, unidad: &str) {
+    write!(html, "<div><dt>{}</dt><dd>{}", e(titulo), e(valor)).unwrap();
+    if !unidad.is_empty() {
+        write!(html, " <span>{}</span>", e(unidad)).unwrap();
+    }
+    html.push_str("</dd></div>");
+}
+
+fn detalle_solicitud(html: &mut String, configuracion: &Servicio, datos: &Value) {
+    write!(html, r#"<p class="hosp-registro-nota">{}</p>"#,
+        e(datos["detalle"].as_str().unwrap_or("Contenido cifrado no disponible."))).unwrap();
+    let mut campos = String::new();
+    for (clave, etiqueta) in configuracion.campos {
+        if let Some(valor) = datos["campos"][clave].as_str().filter(|valor| !valor.trim().is_empty()) {
+            campo_registro(&mut campos, etiqueta, valor, "");
+        }
+    }
+    if !campos.is_empty() {
+        write!(html, r#"<dl class="amb-measurements hosp-registro-datos">{campos}</dl>"#).unwrap();
+    }
 }
 
 fn tarjeta_estancia(html: &mut String, vista: &VistaEstancia<'_>, s: &SeccionEstancia, principal: Option<&str>, paralelo: Option<&str>) {
@@ -484,22 +516,23 @@ fn registros_estancia(
     for (solicitud, area, estado, prioridad, contenido, fecha, resultado) in filas.iter().take(15) {
         let config = servicio(area)?;
         let datos = leer(cifrado, contenido);
-        write!(html, r#"<article class="hosp-registro-panel"><strong>{}</strong><small>{} · {} · {}</small>
-            <details><summary>Ver detalle</summary><dl><dt>Detalle</dt><dd>{}</dd>"#,
+        write!(html, r#"<article class="amb-record hosp-registro-panel"><header class="hosp-registro-head">
+            <strong>{}</strong><small>{}</small></header><div class="hosp-registro-etiquetas">
+            <span class="amb-badge">{}</span><span class="amb-badge">{}</span>"#,
             e(datos["titulo"].as_str().unwrap_or("Solicitud")), listado::fecha_visible(fecha),
-            e(etiqueta(TAREAS, estado)), e(etiqueta(PRIORIDADES, prioridad)),
-            e(datos["detalle"].as_str().unwrap_or("Contenido cifrado no disponible."))).unwrap();
-        for (clave, etiqueta) in config.campos {
-            if let Some(valor) = datos["campos"][clave].as_str() {
-                write!(html, "<dt>{etiqueta}</dt><dd>{}</dd>", e(valor)).unwrap();
-            }
+            e(etiqueta(TAREAS, estado)), e(etiqueta(PRIORIDADES, prioridad))).unwrap();
+        if agrupada {
+            write!(html, "<small>{}</small>", e(config.titulo)).unwrap();
         }
+        html.push_str("</div>");
+        detalle_solicitud(html, config, &datos);
         if let Some(resultado) = resultado {
             let texto = cifrado.and_then(|c| c.descifrar(resultado, 100_000).ok()).and_then(|b| String::from_utf8(b).ok());
             let titulo = if estado == "cancelada" { "Motivo de cancelación" } else { config.resultado };
-            write!(html, "<dt>{titulo}</dt><dd>{}</dd>", e(texto.as_deref().unwrap_or("Contenido cifrado no disponible."))).unwrap();
+            write!(html, r#"<div class="hosp-registro-resultado"><strong>{}</strong><p class="hosp-registro-nota">{}</p></div>"#,
+                e(titulo), e(texto.as_deref().unwrap_or("Contenido cifrado no disponible."))).unwrap();
         }
-        write!(html, r#"</dl></details><a class="amb-inline-action" href="{}">Abrir ficha del registro</a></article>"#, ficha(area, *solicitud)).unwrap();
+        write!(html, r#"<a class="amb-inline-action" href="{}">Abrir ficha del registro</a></article>"#, ficha(area, *solicitud)).unwrap();
     }
     let base = vista.url(principal, Some(area));
     let base = filtros.map_or_else(|| e(&base), |filtros| {
@@ -988,12 +1021,11 @@ async fn detalle(
         html.push_str(&super::vista::encabezado_estancia(&paciente, &[
             ("Prioridad", etiqueta(PRIORIDADES, &prioridad)), ("Estado", etiqueta(TAREAS, &estado)),
         ], &enlaces));
-        write!(html,r#"<div class="hosp-module-split"><div class="hosp-ficha-estancia hosp-module-card"><h2>{}</h2><dl><dt>Detalle</dt><dd>{}</dd>"#,
-            e(contenido["titulo"].as_str().unwrap_or("Solicitud")),e(contenido["detalle"].as_str().unwrap_or("Contenido cifrado no disponible."))).unwrap();
-        for (clave,etiqueta) in config.campos {
-            if let Some(valor)=contenido["campos"][clave].as_str() { write!(html,"<dt>{etiqueta}</dt><dd>{}</dd>",e(valor)).unwrap(); }
-        }
-        html.push_str("</dl>");
+        write!(html,r#"<div class="hosp-module-split"><section class="amb-panel hosp-panel-estancia"><div class="amb-panel-head"><h2>{}</h2></div>
+            <div class="hosp-panel-contenido"><article class="amb-record hosp-registro-panel">"#,
+            e(contenido["titulo"].as_str().unwrap_or("Solicitud"))).unwrap();
+        detalle_solicitud(&mut html, config, &contenido);
+        html.push_str("</article>");
         let transiciones=transiciones(&estado);
         if !transiciones.is_empty() && cifrado.is_some() && sesion.cuenta.permiso(&permiso(&area),"actualizar") {
             write!(html,r#"<form class="amb-form" action="{}" method="post"><label>Nuevo estado<select name="estado" required>"#,ficha(&area,id)).unwrap();
@@ -1001,19 +1033,21 @@ async fn detalle(
             write!(html,r#"</select></label><label>{} o motivo de cancelación<textarea name="hosp_resultado" maxlength="12000"></textarea></label>
                 <button class="amb-btn hosp-btn-action" type="submit">Actualizar estado</button></form>"#,config.resultado).unwrap();
         }
-        html.push_str(r#"</div><section class="hosp-ficha-estancia hosp-module-card"><h2>Historial</h2><ol class="hosp-timeline">"#);
+        html.push_str(r#"</div></section><section class="amb-panel hosp-panel-estancia"><div class="amb-panel-head"><h2>Historial</h2></div>
+            <div class="hosp-panel-contenido"><ol class="hosp-registros-lista" role="list">"#);
         let eventos:Vec<(String,Option<String>,String,String)>=db.exec("SELECT h.estado,h.detalle,CONCAT_WS('',h.created_at),u.name
             FROM hosp_solicitud_eventos h JOIN users u ON u.id=h.id_usuario WHERE h.id_solicitud=? ORDER BY h.id",(id,))?;
         for (evento,resultado,fecha,actor) in eventos {
-            write!(html,"<li><strong>{}</strong> · {} · {}",e(etiqueta(TAREAS,&evento)),e(&fecha),e(&actor)).unwrap();
+            write!(html,r#"<li class="amb-record hosp-registro-panel"><header class="hosp-registro-head"><strong>{}</strong><small>{} · {}</small></header>"#,
+                e(etiqueta(TAREAS,&evento)),e(&actor),listado::fecha_visible(&fecha)).unwrap();
             if let Some(resultado)=resultado {
                 let resultado=cifrado.as_deref().and_then(|c|c.descifrar(&resultado,100_000).ok())
                     .and_then(|bytes|String::from_utf8(bytes).ok());
-                write!(html,r#"<p style="white-space:pre-wrap">{}</p>"#,e(resultado.as_deref().unwrap_or("Contenido cifrado no disponible."))).unwrap();
+                write!(html,r#"<p class="hosp-registro-nota">{}</p>"#,e(resultado.as_deref().unwrap_or("Contenido cifrado no disponible."))).unwrap();
             }
             html.push_str("</li>");
         }
-        html.push_str("</ol></section></div>");
+        html.push_str("</ol></div></section></div>");
         Ok(cerrar(config.titulo,html))
     }).await
 }

@@ -938,13 +938,17 @@ async fn ficha(
         }
         lectura.push_str("</tbody></table></div>");
         } else if vista.consulta == Some("alta") && sesion.cuenta.permiso(ALTAS,"leer") {
-            let estado = egreso.as_deref().unwrap_or("Estancia activa");
+            let estado = egreso.as_deref().map_or_else(|| "Estancia activa".into(), listado::fecha_visible);
             let clase = tipo.as_deref().map_or("Pendiente", |t| etiqueta(EGRESOS,t));
-            write!(lectura,"<dl><dt>Egreso</dt><dd>{}</dd><dt>Tipo de egreso</dt><dd>{}</dd>",e(estado),e(clase)).unwrap();
-            if let Some(nota)=resumen_alta.as_ref() {
-                write!(lectura,"<dt>Resumen de alta</dt><dd>{}</dd>",e(&abrir(nota))).unwrap();
-            }
+            write!(lectura, r#"<article class="amb-record hosp-registro-panel"><dl class="amb-measurements hosp-registro-datos">
+                <div><dt>Egreso</dt><dd>{estado}</dd></div>"#).unwrap();
+            super::servicios::campo_registro(&mut lectura, "Tipo de egreso", clase, "");
             lectura.push_str("</dl>");
+            if let Some(nota)=resumen_alta.as_ref() {
+                write!(lectura, r#"<div class="hosp-registro-resultado"><strong>Resumen de alta</strong>
+                    <p class="hosp-registro-nota">{}</p></div>"#, e(&abrir(nota))).unwrap();
+            }
+            lectura.push_str("</article>");
         }
         super::servicios::espacio_estancia(db, &sesion, id, &unidad, egreso.is_none(), cifrado.as_deref(),
             None, &vista, &resumen, &propias, &editor, &lectura, &mut html)?;

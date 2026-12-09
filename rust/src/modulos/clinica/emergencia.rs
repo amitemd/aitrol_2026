@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use super::hospital::{
     cerrar, etiqueta, exigir, id_ruta, id_valido, opcion, requerido, texto,
 };
-use super::servicios::{SeccionEstancia, VistaEstancia};
+use super::servicios::{SeccionEstancia, VistaEstancia, campo_registro};
 use crate::{
     modulos::{
         configuracion::{
@@ -88,6 +88,12 @@ const TRIAGE: &[(&str, &str)] = &[
     ("temp", "Temperatura (°C)"),
     ("spo2", "Saturación de oxígeno (%)"),
     ("toma", "Hora de toma"),
+];
+const MEDICIONES_TRIAJE: &[(&str, &str, &str)] = &[
+    ("fc", "Frecuencia cardíaca", "lpm"),
+    ("fr", "Frecuencia respiratoria", "rpm"),
+    ("spo2", "Saturación de oxígeno", "%"),
+    ("temp", "Temperatura", "°C"),
 ];
 const GLASGOW: &[(&str, &str, &[(&str, &str)])] = &[
     (
@@ -267,26 +273,20 @@ async fn pantalla(
             let mut lectura = String::new();
             if let Some(tipo) = vista.consulta.filter(|clave| *clave == "ed-historial" || SECCIONES.iter().any(|(panel, _, _)| panel == clave)) {
                 let filtro = SECCIONES.iter().find_map(|(clave, accion, _)| (*clave == tipo).then_some(*accion)).unwrap_or_default();
-                lectura.push_str(r#"<ol class="hosp-timeline">"#);
-            let eventos:Vec<(String,String,Option<u8>,String,String)>=db.exec("SELECT h.tipo,h.contenido,h.nivel,u.name,CONCAT_WS('',h.created_at)
-                FROM hosp_emergencia_eventos h JOIN users u ON u.id=h.id_usuario WHERE h.id_movimiento=? AND (?='' OR h.tipo=?)
-                ORDER BY h.id DESC LIMIT 16 OFFSET ?",
-                (ingreso.movimiento,filtro,filtro,(vista.pagina-1)*15))?;
-            for (tipo,contenido,nivel,autor,fecha) in eventos.iter().take(15) {
-                let datos=cifrado.as_deref().and_then(|c|c.abrir(contenido).ok()).unwrap_or_default();
-                write!(lectura,r#"<li class="hosp-registro-panel"><strong>{}</strong><small>{} · {}</small>"#,etiqueta(EVENTOS,tipo),e(autor),super::listado::fecha_visible(fecha)).unwrap();
-                if let Some(nivel)=nivel { prioridad_badge(&mut lectura,*nivel); }
-                if let Some(nota)=datos["nota"].as_str(){write!(lectura,"<p>{}</p>",e(nota)).unwrap();}
-                lectura.push_str("<dl>");
-                for (campo,etiqueta) in campos(tipo) {
-                    if let Some(valor)=datos["campos"][campo].as_str(){write!(lectura,"<dt>{etiqueta}</dt><dd>{}</dd>",e(valor)).unwrap();}
+                let eventos:Vec<(String,String,Option<u8>,String,String)>=db.exec("SELECT h.tipo,h.contenido,h.nivel,u.name,CONCAT_WS('',h.created_at)
+                    FROM hosp_emergencia_eventos h JOIN users u ON u.id=h.id_usuario WHERE h.id_movimiento=? AND (?='' OR h.tipo=?)
+                    ORDER BY h.id DESC LIMIT 16 OFFSET ?",
+                    (ingreso.movimiento,filtro,filtro,(vista.pagina-1)*15))?;
+                if eventos.is_empty() {
+                    super::listado::vacio(&mut lectura, "Aún no hay registros para esta sección.", "activity");
+                } else {
+                    lectura.push_str(r#"<ol class="hosp-registros-lista" role="list">"#);
+                    for (tipo, contenido, nivel, autor, fecha) in eventos.iter().take(15) {
+                        let datos = cifrado.as_deref().and_then(|c| c.abrir(contenido).ok()).unwrap_or_default();
+                        registro_evento(&mut lectura, tipo, *nivel, autor, fecha, &datos);
+                    }
+                    lectura.push_str("</ol>");
                 }
-                glasgow_registrado(&mut lectura,&datos["glasgow"]);
-                if let Some(justificacion)=datos["clasificacion"]["justificacion"].as_str(){write!(lectura,"<dt>Justificación de prioridad</dt><dd>{}</dd>",e(justificacion)).unwrap();}
-                lectura.push_str("</dl></li>");
-            }
-                if eventos.is_empty(){lectura.push_str("<li>Aún no hay registros para esta sección.</li>");}
-                lectura.push_str("</ol>");
                 let base = e(&vista.url(vista.trabajo.filter(|clave| super::servicios::seleccion_segura(Some(clave)).is_some()), Some(tipo)));
                 for (visible, pagina, titulo) in [(vista.pagina > 1, vista.pagina - 1, "Anterior"), (eventos.len()>15, vista.pagina + 1, "Siguiente")] {
                     if visible { write!(lectura,r#"<a class="amb-btn amb-small" href="{base}&amp;pagina_panel={pagina}#panel-consulta">{titulo}</a>"#).unwrap(); }
@@ -367,6 +367,72 @@ fn prioridad_badge(html: &mut String, nivel: u8) {
     }
 }
 
+fn registro_evento(html: &mut String, tipo: &str, nivel: Option<u8>, autor: &str, fecha: &str, datos: &Value) {
+    let valores = &datos["campos"];
+    let valor = |clave: &str| valores[clave].as_str().filter(|texto| !texto.trim().is_empty());
+    let triaje = tipo == "triaje";
+    let mut titulo = Vec::new();
+    let mut mediciones = String::new();
+    if triaje {
+        for (clave, abreviatura, unidad) in [("pa", "PA", "mmHg"), ("fc", "FC", "lpm"), ("spo2", "SpO₂", "%")] {
+            if let Some(texto) = valor(clave) {
+                titulo.push(format!("{abreviatura} {texto} {unidad}"));
+            }
+        }
+        if let Some(texto) = valor("pa") {
+            match texto.split_once('/') {
+                Some((sistolica, diastolica)) if !sistolica.trim().is_empty() && !diastolica.trim().is_empty() => {
+                    campo_registro(&mut mediciones, "Presión sistólica", sistolica.trim(), "mmHg");
+                    campo_registro(&mut mediciones, "Presión diastólica", diastolica.trim(), "mmHg");
+                }
+                _ => campo_registro(&mut mediciones, "Presión arterial", texto, "mmHg"),
+            }
+        }
+        for (clave, etiqueta, unidad) in MEDICIONES_TRIAJE {
+            if let Some(texto) = valor(clave) {
+                campo_registro(&mut mediciones, etiqueta, texto, unidad);
+            }
+        }
+        if let Some(toma) = valor("toma") {
+            write!(mediciones, "<div><dt>Hora de toma</dt><dd>{}</dd></div>", super::listado::fecha_visible(toma)).unwrap();
+        }
+        glasgow_registrado(&mut mediciones, &datos["glasgow"]);
+    } else {
+        for (clave, etiqueta) in campos(tipo) {
+            if let Some(texto) = valor(clave) {
+                campo_registro(&mut mediciones, etiqueta, texto, "");
+            }
+        }
+    }
+    let tipo_visible = etiqueta(EVENTOS, tipo);
+    let con_resumen = !titulo.is_empty();
+    let titulo = if con_resumen { titulo.join(" · ") } else { tipo_visible.to_owned() };
+    write!(html, r#"<li class="amb-record hosp-registro-panel"><header class="hosp-registro-head">
+        <strong>{}</strong><small>{} · {}</small></header>"#,
+        e(&titulo), e(autor), super::listado::fecha_visible(fecha)).unwrap();
+    if con_resumen || nivel.is_some() {
+        html.push_str(r#"<div class="hosp-registro-etiquetas">"#);
+        if con_resumen {
+            write!(html, "<small>{tipo_visible}</small>").unwrap();
+        }
+        if let Some(nivel) = nivel {
+            prioridad_badge(html, nivel);
+        }
+        html.push_str("</div>");
+    }
+    if !mediciones.is_empty() {
+        let clase = if triaje { " hosp-registro-mediciones" } else { "" };
+        write!(html, r#"<dl class="amb-measurements hosp-registro-datos{clase}">{mediciones}</dl>"#).unwrap();
+    }
+    if let Some(justificacion) = datos["clasificacion"]["justificacion"].as_str() {
+        write!(html, r#"<p class="hosp-registro-nota"><strong>Justificación de prioridad</strong> {}</p>"#, e(justificacion)).unwrap();
+    }
+    if let Some(nota) = datos["nota"].as_str() {
+        write!(html, r#"<p class="hosp-registro-nota">{}</p>"#, e(nota)).unwrap();
+    }
+    html.push_str("</li>");
+}
+
 fn glasgow_registrado(html: &mut String, datos: &Value) {
     if !datos.is_object() { return; }
     let componente = |clave: &str| datos[clave].as_u64().map(|n| n.to_string())
@@ -374,14 +440,14 @@ fn glasgow_registrado(html: &mut String, datos: &Value) {
     let ocular = componente("ocular");
     let verbal = componente("verbal");
     let motora = componente("motora");
-    html.push_str("<dt>Escala de Glasgow</dt><dd>");
+    html.push_str(r#"<div><dt>Escala de Glasgow</dt><dd class="hosp-glasgow-registrado">"#);
     if let Some(total) = datos["total"].as_u64()
         && let Some((_, _, color)) = RANGOS_GLASGOW.iter().find(|(desde, hasta, _)| (*desde..=*hasta).contains(&total)) {
         write!(html, r#"<span class="hosp-nivel-badge" data-nivel="{color}">{total}/15</span> "#).unwrap();
     } else {
-        html.push_str("Sin total · ");
+        html.push_str("Sin total ");
     }
-    write!(html, "E {} · V {} · M {}</dd>", e(&ocular), e(&verbal), e(&motora)).unwrap();
+    write!(html, "<span>E {} · V {} · M {}</span></dd></div>", e(&ocular), e(&verbal), e(&motora)).unwrap();
 }
 
 fn formulario(
@@ -852,5 +918,17 @@ mod pruebas {
         let mut incompleto = datos;
         incompleto["hosp_campos"]["pa_diastolica"] = json!("");
         assert!(matches!(contenido(&incompleto,"triaje"),Err(Error::Campo("hosp_campos[pa_diastolica]",_))));
+    }
+
+    #[test]
+    fn consulta_de_triaje_conserva_la_presion_historica_sin_inventar_valores() {
+        let mut html = String::new();
+        registro_evento(&mut html, "triaje", None, "Profesional", "2026-12-09 10:30:00",
+            &json!({"campos":{"pa":"115", "fc":""}, "nota":"Observación <prueba>"}));
+        assert!(html.contains("<dt>Presión arterial</dt><dd>115 <span>mmHg</span>"));
+        assert!(!html.contains("Presión diastólica"));
+        assert!(!html.contains("Frecuencia cardíaca"));
+        assert!(html.contains("09/12/2026 10:30"));
+        assert!(html.contains("Observación &lt;prueba&gt;"));
     }
 }
