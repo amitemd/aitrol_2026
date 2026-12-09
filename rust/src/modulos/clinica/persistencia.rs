@@ -611,6 +611,18 @@ impl DatosClinicos<'_> {
         )
     }
 
+    pub fn alergias(&mut self, empresa: u64, turno: u64) -> mysql::Result<Vec<(String, String)>> {
+        self.0.exec(
+            "SELECT r.tipo,r.contenido FROM amb_turnos actual
+            JOIN amb_turnos t ON t.id_empresa=actual.id_empresa AND t.id_paciente=actual.id_paciente
+            JOIN amb_registros r ON r.id_turno=t.id
+            WHERE actual.id_empresa=? AND actual.id=? AND NOT r.incompleto
+              AND (r.tipo='alergias' OR r.categoria_antecedente='alergicos')
+            ORDER BY r.id DESC",
+            (empresa, turno),
+        )
+    }
+
     pub fn proximos(&mut self, empresa: u64, turno_id: u64, pagina: u32) -> mysql::Result<Vec<Turno>> {
         let columnas = columnas_turno(self.0);
         let ahora = self.0.sql("UTC_TIMESTAMP() - INTERVAL 5 HOUR", "CURRENT_TIMESTAMP AT TIME ZONE 'America/Guayaquil'");

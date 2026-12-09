@@ -292,7 +292,7 @@ pub(super) fn pagina(
                 <p class="amb-muted">La cuenta tendrá permisos clínicos de Ambulatorio y deberá cambiar la contraseña en el primer acceso.</p>"#);
         } else if campo == "consultorio" {
             let seleccion = if quirofano { " selected" } else { "" };
-            write!(html, r#"<label>Tipo de espacio<select name="es_quirofano" data-select2-nativo>
+            write!(html, r#"<label>Tipo de espacio<select name="es_quirofano">
                 <option value="0">Consultorio</option><option value="1"{seleccion}>Quirófano</option></select></label>"#).unwrap();
         }
         if let Some(mensaje) = mensaje {

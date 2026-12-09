@@ -21,6 +21,7 @@ pub(super) struct NotasFicha {
     pub resumen: Option<Value>,
     pub perfil: Option<perfil::Perfil>,
     pub antecedentes: Vec<(String, Value)>,
+    pub alergias: Option<Vec<String>>,
     pub consulta: Option<Nota>,
     pub evolucion: Option<Nota>,
     pub editar_consulta: bool,
@@ -74,7 +75,7 @@ pub(super) fn pagina(
         <div class="amb-stack amb-ficha-contenido"><details class="amb-selector-resumen" data-selector-ficha{abierta}>
         {}<div id="resumen-paciente" class="amb-contexto-clinico amb-stack" role="region" aria-label="Resumen del paciente">"#,
         principal.clave(), barra("contact", "Resumen del paciente")).unwrap();
-    resumen_paciente(&mut html, turno, identidad, proximo, notas, cifrado, conteos, paralelo);
+    resumen_paciente(&mut html, turno, identidad, proximo, notas, paralelo);
     antecedentes_paciente(&mut html, turno.id, &notas.antecedentes);
     if let Some((triaje, _, _)) = conteos.iter().find(|(registro, _, _)| registro.tipo == "triaje")
         && let Some(datos) = abrir_registro(triaje, cifrado)
@@ -318,8 +319,6 @@ fn resumen_paciente(
     datos: &IdentidadClinica,
     proximo: Option<&Turno>,
     notas: &NotasFicha,
-    cifrado: Option<&CifradoClinico>,
-    conteos: &[(RegistroClinico, u64, u64)],
     paralelo: Option<PanelFicha>,
 ) {
     let atencion = format!(
@@ -353,16 +352,30 @@ fn resumen_paciente(
     if datos.cortesia {
         html.push_str("<span>Cortesía</span>");
     }
-    let alergias = conteos.iter().find(|(registro, _, _)| registro.tipo == "alergias")
-        .and_then(|(registro, _, _)| abrir_registro(registro, cifrado));
-    let texto = alergias.as_ref().map(|datos| ["amb_titulo", "amb_detalle"].into_iter()
-        .filter_map(|clave| datos[clave].as_str().filter(|dato| !dato.is_empty()))
-        .collect::<Vec<_>>().join(" · "));
-    write!(html, r#"</div><div class="amb-allergy">{}<div><strong>Alergias</strong><p>{}</p></div>
-        <a class="amb-inline-action" href="/ambulatorio/turnos/{}?panel=antecedentes#panel-clinico">Ver alergias e historial</a></div>
+    let alergias = notas.alergias.as_deref().unwrap_or_default();
+    let destacado = if alergias.is_empty() { "" } else { " amb-allergy-note" };
+    write!(html, r#"</div><div class="amb-allergy{destacado}">{}<div><strong>Alergias</strong>"#,
+        icono("shield-plus")).unwrap();
+    if !alergias.is_empty() {
+        html.push_str(r#"<ul class="amb-allergy-list">"#);
+        for alergia in alergias {
+            write!(html, "<li>{}</li>", escapar(alergia)).unwrap();
+        }
+        html.push_str("</ul>");
+    } else if notas.alergias.is_some() {
+        html.push_str("<p>Sin información disponible.</p>");
+    } else {
+        html.push_str("<p>El registro de alergias no está disponible.</p>");
+    }
+    let panel = PanelFicha::desde("antecedentes").unwrap();
+    let ruta = url(turno.id, panel, paralelo, 1);
+    html.push_str(r#"</div><div class="amb-allergy-actions">"#);
+    if notas.escritura && registro::permitido("alergias", &turno.estado) {
+        write!(html, r#"<a class="amb-inline-action" href="{ruta}#agregar-alergia">Agregar alergia</a>"#).unwrap();
+    }
+    write!(html, r#"<a class="amb-inline-action" href="{ruta}#panel-clinico">Ver alergias e historial</a></div></div>
         <details class="amb-filiacion"><summary><span>{} Contacto y domicilio</span><span class="amb-plus" aria-hidden="true"></span></summary><dl class="amb-filiacion-grid">"#,
-        icono("shield-plus"), escapar(texto.as_deref().filter(|texto| !texto.is_empty()).unwrap_or("Sin información disponible.")),
-        turno.id, icono("contact")).unwrap();
+        icono("contact")).unwrap();
     for (etiqueta, valor) in [
         ("Teléfono", &datos.telefono),
         ("Celular", &datos.celular),
@@ -622,6 +635,9 @@ fn abrir_registro(registro: &RegistroClinico, cifrado: Option<&CifradoClinico>) 
 }
 
 fn titulo_registro(tipo: &str, datos: &Value) -> Option<String> {
+    if tipo == "alergias" {
+        return registro::titulo_alergia(datos);
+    }
     if tipo == "triaje" {
         let presion = datos["amb_presion_sistolica"].as_str().zip(datos["amb_presion_diastolica"].as_str())?;
         let mut titulo = format!("PA {}/{} mmHg", presion.0, presion.1);
@@ -657,13 +673,14 @@ fn mediciones_triaje(html: &mut String, datos: &Value) {
 fn formulario_registro(html: &mut String, turno: u64, tipo: &str, opciones: &registro::Opciones, perfil: Option<&perfil::Perfil>) {
     let titulo = match tipo {
         "triaje" => "Registrar triaje".into(),
+        "alergias" => "Agregar alergia".into(),
         "receta" => "Nueva receta".into(),
         "cobertura" => "Registrar o actualizar cobertura".into(),
         "datos_clinicos" => "Actualizar sexo y grupo sanguíneo".into(),
         "respaldo_cobertura" => "Adjuntar documento de respaldo".into(),
         _ => format!("Agregar {}", registro_nombre(tipo).to_lowercase()),
     };
-    let abierta = if tipo == "triaje" { " open" } else { "" };
+    let abierta = if matches!(tipo, "triaje" | "alergias") { " open" } else { "" };
     write!(html, r#"<details class="amb-create"{abierta}><summary><span>{} {titulo}</span><span class="amb-plus" aria-hidden="true"></span></summary>"#, icono("clipboard2-plus")).unwrap();
     let orden = registro::orden_de(tipo);
     if orden.is_some_and(|orden| tipo != "procedimiento" && opciones.del_tipo(orden).next().is_none()) {
@@ -678,7 +695,8 @@ fn formulario_registro(html: &mut String, turno: u64, tipo: &str, opciones: &reg
         html.push_str(r#"<p class="amb-clinical-status">No se pudo abrir el perfil para edición.</p></details>"#);
         return;
     }
-    write!(html, r#"<form method="post" action="/ambulatorio/turnos/{turno}/registros" class="amb-form" data-registro-clinico>
+    let ancla = if tipo == "alergias" { r#" id="agregar-alergia""# } else { "" };
+    write!(html, r#"<form{ancla} method="post" action="/ambulatorio/turnos/{turno}/registros" class="amb-form" data-registro-clinico>
         <input type="hidden" name="tipo_registro" value="{tipo}">
         <input type="hidden" name="clave" value="">"#).unwrap();
     if let Some(orden) = orden {
@@ -720,9 +738,14 @@ fn formulario_registro(html: &mut String, turno: u64, tipo: &str, opciones: &reg
             selector_registro(html, "Tipo de documento", "amb_tipo_respaldo", true, registro::RESPALDOS.iter().copied());
             html.push_str(r#"<label>Observaciones<textarea name="amb_detalle" rows="3" maxlength="16000"></textarea></label>"#);
         }
+        "alergias" => {
+            selector_registro(html, "Tipo de alergia", "amb_tipo_alergia", true, registro::TIPOS_ALERGIA.iter().copied());
+            html.push_str(r#"<label>Alérgeno<input name="amb_titulo" maxlength="180" required></label>
+                <label>Reacción u observaciones<textarea name="amb_detalle" rows="3" maxlength="2000"></textarea></label>"#);
+        }
         "antecedentes" => {
             html.push_str(r#"<input type="hidden" name="revision" value="0">
-                <label>Categoría<select name="categoria" required><option value="">Selecciona una categoría</option>"#);
+                <label>Categoría<select name="categoria" data-select2-notificar required><option value="">Selecciona una categoría</option>"#);
             for &(clave, etiqueta) in registro::CATEGORIAS {
                 let (revision, detalle) = opciones.antecedentes.iter().find(|(_, categoria, _)| categoria == clave)
                     .map_or((0, ""), |(id, _, datos)| (*id, datos["amb_observacion"].as_str().or_else(|| datos["amb_detalle"].as_str()).unwrap_or_default()));
@@ -731,13 +754,14 @@ fn formulario_registro(html: &mut String, turno: u64, tipo: &str, opciones: &reg
             html.push_str(r#"</select></label><label>Observación<textarea name="amb_detalle" rows="5" maxlength="16000"></textarea></label>"#);
         }
         "receta" => {
-            html.push_str(r#"<label>Medicamento<select name="amb_medicamento" data-medicamento-receta required><option></option></select></label>
+            html.push_str(r#"<label>Medicamento<select name="amb_medicamento" data-select2-url="/ambulatorio/catalogos/medicamentos"
+                data-select2-min="2" data-select2-placeholder="Buscar medicamento" required><option></option></select></label>
                 <div class="amb-triaje-form" data-pauta-receta>
                 <label>Dosis por toma<input type="number" name="amb_dosis" min="0.001" max="999999" step="0.001" required></label>"#);
-            html.push_str(r#"<label>Unidad de dosis<select name="amb_unidad_dosis" required><option value="">Selecciona</option>"#);
+            html.push_str(r#"<label>Unidad de dosis<select name="amb_unidad_dosis" data-select2-notificar required><option value="">Selecciona</option>"#);
             for (codigo,etiqueta) in receta::UNIDADES {write!(html,r#"<option value="{codigo}">{etiqueta}</option>"#).unwrap();}
             html.push_str(r#"</select></label><label>Vía de administración<input name="amb_via" maxlength="80" required></label>
-                <label>Frecuencia<select name="amb_frecuencia_tipo"><option value="horas">Intervalo en horas</option><option value="personalizada">Personalizada</option></select></label>
+                <label>Frecuencia<select name="amb_frecuencia_tipo" data-select2-notificar><option value="horas">Intervalo en horas</option><option value="personalizada">Personalizada</option></select></label>
                 <label data-pauta-horas>Intervalo en horas<input type="number" name="amb_intervalo_horas" min="1" max="8760" required></label>
                 <label data-pauta-personalizada hidden>Frecuencia indicada<input name="amb_frecuencia" maxlength="200" disabled></label>
                 <label data-pauta-personalizada hidden>Total de tomas<input type="number" name="amb_total_tomas" min="1" max="87600" disabled></label>

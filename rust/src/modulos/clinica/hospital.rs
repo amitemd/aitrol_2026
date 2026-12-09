@@ -262,7 +262,7 @@ async fn nueva(State(estado): State<Estado>, headers: HeaderMap, Query(filtros):
             return Ok(cerrar("Nuevo ingreso",html));
         }
         html.push_str(r#"<form method="post" action="/hospital/estancias" class="amb-form" data-hosp-ingreso>
-            <div class="hosp-form-grid"><label>Tipo de identificación<select name="tipo_documento" required><option value="1">Cédula</option>
+            <div class="hosp-form-grid"><label>Tipo de identificación<select name="tipo_documento" data-select2-notificar required><option value="1">Cédula</option>
                 <option value="3">Pasaporte</option></select></label>
             <label>Identificación<input name="hosp_documento" maxlength="30" autocomplete="off" required></label>
             <div class="hosp-buscar"><button class="amb-btn hosp-btn-action" type="button" data-hosp-identificar>Buscar paciente</button></div>
@@ -270,7 +270,7 @@ async fn nueva(State(estado): State<Estado>, headers: HeaderMap, Query(filtros):
             <label>Nombres<input name="hosp_nombre" maxlength="100"></label>
             <label>Apellidos<input name="hosp_apellido" maxlength="100"></label>
             <label>Fecha de nacimiento<input name="hosp_nacimiento" type="date"></label>
-            <label>Unidad de ingreso<select name="unidad" required><option value="">Selecciona</option>"#);
+            <label>Unidad de ingreso<select name="unidad" data-select2-notificar required><option value="">Selecciona</option>"#);
         let unidad = listado::opcion(&filtros, "unidad", UNIDADES)?;
         for (clave, nombre) in UNIDADES {
             let seleccionado = if unidad == *clave { " selected" } else { "" };

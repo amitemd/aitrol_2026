@@ -63,7 +63,7 @@ pub const SECCIONES_CLINICAS: &[SeccionClinica] = &[
     SeccionClinica { clave: "estudios", nombre: "Armar y visualizar estudios", icono: "file-earmark-text", tipos: &["estudio"] },
     SeccionClinica { clave: "externos", nombre: "Resultados externos", icono: "file-earmark-text", tipos: &["resultado_externo"] },
     SeccionClinica { clave: "documentos", nombre: "Epicrisis y protocolos", icono: "file-earmark-text", tipos: &["epicrisis", "protocolo"] },
-    SeccionClinica { clave: "antecedentes", nombre: "Antecedentes y alergias", icono: "shield-plus", tipos: &["antecedentes", "alergias", "datos_clinicos"] },
+    SeccionClinica { clave: "antecedentes", nombre: "Antecedentes y alergias", icono: "shield-plus", tipos: &["alergias", "antecedentes", "datos_clinicos"] },
     SeccionClinica { clave: "cobertura", nombre: "Cobertura y respaldo", icono: "file-earmark-text", tipos: &["cobertura", "respaldo_cobertura"] },
 ];
 

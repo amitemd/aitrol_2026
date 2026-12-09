@@ -921,6 +921,7 @@ async fn cargar(
                         .into_iter().filter_map(|(_, categoria, contenido)| {
                             cifrado.abrir(&contenido).ok().map(|datos| (categoria, datos))
                         }).collect();
+                    notas.alergias = registro::resumen_alergias(&mut repo, cifrado, empresa.id, id).ok();
                     let puede_escribir = cuenta.permiso("ambulatorio.ficha", "escribir")
                         && (cuenta.usuario.administrador || turno.id_profesional == usuario);
                     notas.escritura = puede_escribir;

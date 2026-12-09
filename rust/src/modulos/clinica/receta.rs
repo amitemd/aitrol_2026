@@ -504,9 +504,9 @@ pub(super) fn imprimir(
         "DATE_FORMAT(t.inicio,'%d/%m/%Y')",
         "TO_CHAR(t.inicio, 'DD/MM/YYYY')",
     );
-    let (paciente,documento,empresa_nombre,id_paciente,estado,visita):(String,String,String,u64,String,String)=db.exec_first(format!(
+    let (paciente,documento,empresa_nombre,estado,visita):(String,String,String,String,String)=db.exec_first(format!(
         "SELECT TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),p.identificacion,COALESCE(NULLIF(em.nombre_comercial,''),em.razon_social),
-        t.id_paciente,t.estado,{visita}
+        t.estado,{visita}
         FROM amb_turnos t JOIN erp_empresas em ON em.id=t.id_empresa JOIN amb_pacientes ap ON ap.id=t.id_paciente AND ap.id_empresa=t.id_empresa
         JOIN personas p ON p.id=ap.id_persona WHERE t.id_empresa=? AND t.id=?"),(empresa,turno))?.ok_or(Error::NoEncontrado)?;
     let fecha = db.sql(
@@ -554,9 +554,9 @@ pub(super) fn imprimir(
         e(&paciente),
         e(&documento)
     );
-    let alergias:Option<String>=db.exec_first("SELECT r.contenido FROM amb_registros r JOIN amb_turnos t ON t.id=r.id_turno
-        WHERE t.id_empresa=? AND t.id_paciente=? AND r.categoria_antecedente='alergicos' AND NOT r.incompleto ORDER BY r.id DESC LIMIT 1",
-        (empresa,id_paciente))?;
+    let alergias = super::registro::resumen_alergias(
+        &mut super::persistencia::DatosClinicos(db), cifrado, empresa, turno,
+    )?;
     let consulta:Option<String>=db.exec_first("SELECT contenido FROM amb_registros WHERE id_turno=? AND tipo='consulta' AND NOT incompleto ORDER BY id DESC LIMIT 1",(turno,))?;
     let abrir = |contenido: Option<String>| {
         contenido
@@ -565,7 +565,6 @@ pub(super) fn imprimir(
             .map(Option::unwrap_or_default)
     };
     let nota = abrir(consulta)?;
-    let alergias = abrir(alergias)?;
     let codigos = super::consulta::lista_codigos(&nota);
     let diagnostico = nota["amb_diagnostico"]
         .as_str()
@@ -592,22 +591,14 @@ pub(super) fn imprimir(
         )
         .unwrap();
     }
-    let alergias = ["amb_titulo", "amb_detalle"]
-        .into_iter()
-        .filter_map(|c| alergias[c].as_str().filter(|s| !s.is_empty()))
-        .collect::<Vec<_>>()
-        .join(" · ");
-    let alergias = if alergias.is_empty() {
-        "Sin información registrada"
+    if alergias.is_empty() {
+        html.push_str("<div><dt>Alergias</dt><dd>Sin información registrada</dd></div>");
     } else {
-        &alergias
-    };
-    write!(
-        html,
-        "<div><dt>Alergias</dt><dd>{}</dd></div></dl></section>",
-        e(alergias)
-    )
-    .unwrap();
+        for alergia in alergias {
+            write!(html, "<div><dt>Alergia</dt><dd>{}</dd></div>", e(&alergia)).unwrap();
+        }
+    }
+    html.push_str("</dl></section>");
     const FIRMA: &str = r#"</ol><footer class="receta-firma"><span>Ciudad y fecha de prescripción</span><span>Vigencia</span>
         <span>Registro profesional ACESS</span><span>Firma y sello del prescriptor</span></footer></section>"#;
     let mut anterior = None;

@@ -197,6 +197,8 @@ const dialogoCamas = tableroCamas?.querySelector("[data-hosp-bed-dialog]");
 if (dialogoCamas) {
     const formulario = dialogoCamas.querySelector("form");
     const destino = formulario.elements.id_habitacion;
+    const gruposDestino = [...destino.querySelectorAll("optgroup")];
+    const textoDestino = destino.options[0].text;
     const contexto = formulario.querySelector("[data-hosp-bed-move-context]");
     const error = formulario.querySelector("[data-hosp-bed-move-error]");
     const cancelar = formulario.querySelector("[data-hosp-bed-cancel]");
@@ -213,8 +215,13 @@ if (dialogoCamas) {
         formulario.elements.unidad_origen.value = unidad;
         formulario.elements.habitacion_origen.value = habitacion;
         const origen = boton.closest("[data-hosp-bed-room]")?.dataset.hospBedRoom;
-        for (const opcion of destino.options) opcion.disabled = opcion.value === origen;
+        const grupos = gruposDestino.map(grupo => grupo.cloneNode(true));
+        for (const grupo of grupos) {
+            for (const opcion of grupo.children) opcion.disabled = opcion.value === origen;
+        }
+        destino.replaceChildren(new Option(textoDestino, ""), ...grupos);
         destino.value = idDestino;
+        window.jQuery?.(destino).trigger("change.select2");
         contexto.textContent = "Cama " + codigo + " · " + habitacion;
         error.hidden = true;
         dialogoCamas.showModal();
@@ -1023,6 +1030,7 @@ if (ingresoHospitalario) {
     const campos = ingresoHospitalario.elements;
     const unidad = campos.namedItem("unidad");
     const cama = campos.namedItem("id_cama");
+    const opcionesCama = [...cama.options].slice(1);
     const tipo = campos.namedItem("tipo_documento");
     const documento = campos.namedItem("hosp_documento");
     const botones = ingresoHospitalario.querySelector("[data-hosp-identificar]");
@@ -1035,14 +1043,13 @@ if (ingresoHospitalario) {
     let pacienteConsultado = false;
 
     function filtrarCamas() {
-        for (const opcion of cama.options) {
-            if (!opcion.value) continue;
-            opcion.hidden = opcion.dataset.unidad !== unidad.value;
-            opcion.disabled = opcion.hidden;
-            if (opcion.disabled && opcion.selected) cama.value = "";
-        }
+        const anterior = cama.value;
+        const disponibles = opcionesCama.filter(opcion => opcion.dataset.unidad === unidad.value);
+        const etiqueta = unidad.value === "emergencia" ? "Sin asignar" : "Selecciona una cama";
+        cama.replaceChildren(new Option(etiqueta, ""), ...disponibles.map(opcion => new Option(opcion.text, opcion.value)));
+        cama.value = disponibles.some(opcion => opcion.value === anterior) ? anterior : "";
         cama.required = Boolean(unidad.value && unidad.value !== "emergencia");
-        cama.options[0].textContent = unidad.value === "emergencia" ? "Sin asignar" : "Selecciona una cama";
+        window.jQuery?.(cama).trigger("change.select2");
     }
 
     function cambiarDocumento() {
@@ -1095,15 +1102,7 @@ if (ingresoHospitalario) {
 for (const pauta of document.querySelectorAll("[data-pauta-receta]")) {
     const form = pauta.closest("form");
     const campos = form.elements;
-    const medicamento = campos.namedItem("amb_medicamento");
     const total = form.querySelector("[data-pauta-total]");
-    window.jQuery?.(medicamento)?.select2?.({
-        width: "100%", minimumInputLength: 2, placeholder: "Buscar medicamento",
-        ajax: {
-            url: "/ambulatorio/catalogos/medicamentos", delay: 250,
-            data: params => ({q: params.term, page: params.page ?? 1}),
-        },
-    });
 
     function actualizar() {
         const personalizada = campos.namedItem("amb_frecuencia_tipo").value === "personalizada";

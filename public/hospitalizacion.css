@@ -418,10 +418,6 @@
 .hosp-inline-form > a { align-self: center; }
 .hosp-row-form select { min-height: 32px; max-width: 11rem; border: 1px solid var(--amb-line); border-radius: 6px; padding: 3px 5px; background: #fff; }
 .hosp-room-config { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 14px; align-items: start; }
-.hosp-main .select2-container { min-width: 0; max-width: 100%; }
-.hosp-main .select2-container--default .select2-selection--single { height: 38px; padding-block: 0; padding-inline-start: 9px; }
-.hosp-main .select2-container--default .select2-selection--single .select2-selection__rendered { line-height: 36px; font-size: .9rem; }
-.hosp-main .select2-container--focus .select2-selection--single { outline: 2px solid #237990; outline-offset: 1px; }
 .hosp-row-form .select2-container { min-width: 10rem; max-width: 12rem; }
 .hosp-main .hosp-row-form select.select2-hidden-accessible { min-height: 0; padding: 0; }
 .hosp-status { display: inline-flex; align-items: center; border-radius: 999px; padding: 3px 8px; background: #ecf1f6; color: #344e62; font-size: .79rem; font-weight: 650; white-space: nowrap; }

@@ -69,11 +69,52 @@ pub(super) const CATEGORIAS: &[(&str, &str)] = &[
         "Observaciones administrativas",
     ),
 ];
+pub(super) const TIPOS_ALERGIA: &[(&str, &str)] = &[
+    ("medicamentos", "Medicamentos"),
+    ("alimentos", "Alimentos"),
+    ("ambientales", "Ambientales"),
+    ("contacto", "De contacto"),
+    ("picaduras", "Picaduras de insectos"),
+    ("otras", "Otras"),
+];
 pub(super) const MAX_ARCHIVO: usize = 1536 * 1024;
+
+pub(super) fn titulo_alergia(datos: &Value) -> Option<String> {
+    let alergeno = datos["amb_titulo"].as_str().map(str::trim).filter(|texto| !texto.is_empty())?;
+    Some(opcion(datos, "amb_tipo_alergia", TIPOS_ALERGIA)
+        .map_or_else(|| alergeno.to_owned(), |(_, tipo)| format!("{tipo} · {alergeno}")))
+}
+
+pub(super) fn resumen_alergias(
+    repo: &mut super::persistencia::DatosClinicos<'_>,
+    cifrado: &CifradoClinico,
+    empresa: u64,
+    turno: u64,
+) -> Result<Vec<String>, Error> {
+    let mut legado_incluido = false;
+    let mut alergias = Vec::new();
+    for (tipo, contenido) in repo.alergias(empresa, turno)? {
+        if tipo != "alergias" {
+            if legado_incluido {
+                continue;
+            }
+            legado_incluido = true;
+        }
+        let datos = cifrado.abrir(&contenido).map_err(|_| Error::Cifrado)?;
+        let detalle = datos["amb_detalle"].as_str().or_else(|| datos["amb_observacion"].as_str())
+            .filter(|texto| !texto.is_empty());
+        let resumen = titulo_alergia(&datos).into_iter().chain(detalle.map(str::to_owned))
+            .collect::<Vec<_>>().join(" · ");
+        if !resumen.is_empty() {
+            alergias.push(resumen);
+        }
+    }
+    Ok(alergias)
+}
 
 pub(super) fn permitido(tipo: &str, estado: &str) -> bool {
     match tipo {
-        "antecedentes" | "datos_clinicos" | "cobertura" | "respaldo_cobertura" => matches!(
+        "antecedentes" | "alergias" | "datos_clinicos" | "cobertura" | "respaldo_cobertura" => matches!(
             estado,
             "agendado" | "confirmado" | "espera" | "atencion" | "atendido"
         ),
@@ -357,6 +398,13 @@ impl Solicitud {
                     ),
                 ));
             }
+            "alergias" if datos.get("amb_tipo_alergia").is_some() => {
+                let (tipo, _) = opcion(&datos, "amb_tipo_alergia", TIPOS_ALERGIA)
+                    .ok_or(Error::Campo("amb_tipo_alergia", "Selecciona el tipo de alergia."))?;
+                campos.push(("amb_tipo_alergia", json!(tipo)));
+                campos.push(("amb_titulo", json!(texto(&datos, "amb_titulo", 180, true)?)));
+                campos.push(("amb_detalle", json!(texto(&datos, "amb_detalle", 2000, false)?)));
+            }
             "receta" if datos["amb_medicamento"].as_str().is_some_and(|s|!s.trim().is_empty()) =>
                 super::receta::pauta(&datos,&mut campos)?,
             _ => {
@@ -424,6 +472,33 @@ fn opcion(
         .iter()
         .copied()
         .find(|(clave, _)| datos[campo].as_str() == Some(clave))
+}
+
+#[cfg(test)]
+mod pruebas_alergias {
+    use super::*;
+
+    #[test]
+    fn la_alergia_tipificada_requiere_categoria_y_alergeno() {
+        let mut datos = json!({
+            "tipo_registro": "alergias", "clave": "aaaa0000-0000-4000-a000-000000000023",
+            "amb_tipo_alergia": "contacto", "amb_titulo": "  Látex  "
+        });
+        let registro = Solicitud::leer(datos.clone()).unwrap();
+        assert_eq!(registro.campos, vec![
+            ("amb_tipo_alergia", json!("contacto")), ("amb_titulo", json!("Látex")),
+            ("amb_detalle", Value::Null),
+        ]);
+        assert_eq!(titulo_alergia(&datos).as_deref(), Some("De contacto · Látex"));
+        assert!(permitido("alergias", "atendido"));
+        assert!(!permitido("alergias", "cancelado"));
+        datos["amb_tipo_alergia"] = json!("inventado");
+        assert!(matches!(Solicitud::leer(datos.clone()), Err(Error::Campo("amb_tipo_alergia", _))));
+        datos["amb_tipo_alergia"] = json!("contacto");
+        datos["amb_titulo"] = json!("");
+        assert!(matches!(Solicitud::leer(datos), Err(Error::Campo("amb_titulo", _))));
+        assert_eq!(titulo_alergia(&json!({"amb_titulo":"Registro anterior"})).as_deref(), Some("Registro anterior"));
+    }
 }
 
 fn referencia(datos: &Value, campo: &'static str, requerido: bool) -> Result<Option<u64>, Error> {

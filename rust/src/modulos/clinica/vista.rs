@@ -173,7 +173,8 @@ fn selector_fijo<'a>(
     html: &mut String, campo: &str, titulo: &str, vacio: Option<&str>,
     opciones: impl Iterator<Item = (&'a str, &'a str)>, seleccionado: Option<&str>,
 ) {
-    write!(html, r#"<label>{titulo}<select name="{campo}" data-select2-nativo>"#).unwrap();
+    let notificar = if campo == "tipo_documento" { " data-select2-notificar" } else { "" };
+    write!(html, r#"<label>{titulo}<select name="{campo}"{notificar}>"#).unwrap();
     if let Some(vacio) = vacio { opcion(html, "", vacio, false); }
     for (id, nombre) in opciones { opcion(html, id, nombre, Some(id) == seleccionado); }
     html.push_str("</select></label>");

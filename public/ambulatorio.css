@@ -222,7 +222,10 @@ details[open] > summary .amb-plus::after, [aria-current="page"] > .amb-plus::aft
 .amb-allergy { display: flex; align-items: start; gap: 12px; background: #f9fcfd; border: 1px solid var(--amb-line); padding: 13px 15px; border-radius: 9px; overflow-wrap: anywhere; }
 .amb-allergy > .amb-icon { margin-top: 2px; }
 .amb-allergy-note { background: #fff5ee; color: #802f25; border-color: #f0d2c6; }
-.amb-allergy a { margin-left: auto; flex: none; }
+.amb-allergy > :is(a, .amb-allergy-actions) { margin-inline-start: auto; }
+.amb-allergy-actions { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.amb-allergy-list { margin: 3px 0 0; padding-inline-start: 18px; }
+#agregar-alergia { scroll-margin-top: 14px; }
 .amb-card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 9px; }
 .amb-clinical-card { position: relative; display: block; min-height: 112px; overflow: hidden; color: var(--amb-ink); text-decoration: none; font-size: .86rem; overflow-wrap: anywhere; }
 .amb-card-principal { display: block; min-height: inherit; color: inherit; text-decoration: none; border-radius: inherit; }
@@ -301,9 +304,6 @@ details[open] > summary .amb-plus::after, [aria-current="page"] > .amb-plus::aft
 .amb-cie10:has(> #amb-medicamento) { min-inline-size: 0; }
 #amb-medicamento + .select2-container { min-inline-size: 0; max-inline-size: 100%; }
 body:has(#amb-medicamento) .select2-results__option { overflow-wrap: anywhere; }
-.amb-cie10 .select2-selection--single { min-height: 40px; border-color: #c7d7e1; border-radius: 7px; }
-.amb-cie10 .select2-selection--single :is(.select2-selection__rendered, .select2-selection__arrow) { line-height: 38px; height: 38px; }
-.amb-form .amb-cie10 > .select2-hidden-accessible { pointer-events: none; }
 .amb-btn.amb-btn-on-blue { color: #fff; background: #ffffff14; border-color: #ffffff59; font-size: .85rem; }
 .amb-btn.amb-btn-on-blue:hover { color: #fff; background: #ffffff30; border-color: #ffffff96; }
 .amb-btn.amb-btn-on-blue:focus-visible { outline-color: #fff; }
@@ -351,18 +351,6 @@ body:has(#amb-medicamento) .select2-results__option { overflow-wrap: anywhere; }
 .amb-turno-direccion { grid-column: span 2; }
 .amb-catalog-field { min-width: 0; position: relative; }
 .amb-catalog-field > label { margin-bottom: 4px; }
-.amb-catalog-field > select.select2-hidden-accessible { pointer-events: none; }
-.amb-catalog-field .select2-container .select2-selection--single { height: 38px; border: 1px solid #c7d7e1; border-radius: 7px; }
-.amb-catalog-field .select2-container .select2-selection__rendered { color: var(--amb-ink); line-height: 36px; padding-left: 9px; }
-.amb-catalog-field .select2-container .select2-selection__arrow { height: 36px; }
-.amb-catalog-field .select2-container--focus .select2-selection { outline: 2px solid #167b94; outline-offset: 1px; }
-.amb-catalog-field .select2-container { display: block; max-width: 100%; }
-.amb-catalog-field .select2-selection__rendered {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
 /* El tema de Select2 usa variables de Bootstrap. Las vistas clínicas cargan su propia paleta. */
 .select2-container--default {
     --bs-body-color: var(--amb-ink);
@@ -378,6 +366,35 @@ body:has(#amb-medicamento) .select2-results__option { overflow-wrap: anywhere; }
     --bs-box-shadow: 0 6px 20px #162e4226;
     --bs-box-shadow-inset: inset 0 1px 2px #162e420a;
 }
+select.select2-hidden-accessible { pointer-events: none; }
+select.select2-hidden-accessible + .select2-container { display: block; min-width: 0; max-width: 100%; }
+.select2-container--default .select2-selection--single {
+    display: flex;
+    align-items: center;
+    height: 38px;
+    padding: 0 2.25rem 0 9px;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius);
+    font: inherit;
+    font-weight: 400;
+    line-height: 1.35;
+}
+.select2-container--default .select2-selection--single .select2-selection__rendered {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    color: var(--amb-ink);
+    line-height: inherit;
+}
+.select2-container--default .select2-selection--single .select2-selection__arrow {
+    top: 0;
+    right: 6px;
+    height: 100%;
+}
+.select2-container--default .select2-selection--single .select2-selection__clear { line-height: inherit; }
+.select2-container--default .select2-selection--multiple { min-height: 38px; align-content: center; }
+.select2-container--default .select2-dropdown { background-color: var(--amb-paper); }
+.select2-container--default .select2-results__option[aria-selected] { padding-block: 7px; line-height: 1.35; }
 .amb-new .amb-turno-form { grid-template-columns: minmax(0, 1fr); }
 .amb-turno-bloque {
     display: grid;
@@ -537,7 +554,7 @@ body:has(#amb-medicamento) .select2-results__option { overflow-wrap: anywhere; }
 }
 @media (max-width: 460px) {
     .amb-hero, .amb-allergy { flex-wrap: wrap; }
-    .amb-allergy a { margin-left: 0; }
+    .amb-allergy > :is(a, .amb-allergy-actions) { margin-inline-start: 0; }
     .amb-user { max-width: 135px; }
     .amb-patient-strip { padding-inline: 10px; }
     .amb-agenda-shortcuts .amb-shortcut { align-items: start; flex-direction: column; padding: 10px; gap: 6px; }

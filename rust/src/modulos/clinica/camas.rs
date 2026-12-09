@@ -706,7 +706,7 @@ fn dialogo_movimiento(html: &mut String, mapa: &Mapa) {
             <p data-hosp-bed-move-context></p>
             <input type="hidden" name="unidad_origen">
             <input type="hidden" name="habitacion_origen">
-            <label>Sala o habitación de destino<select name="id_habitacion" data-select2-nativo required>
+            <label>Sala o habitación de destino<select name="id_habitacion" required>
                 <option value="">Selecciona un destino</option>"#);
     for piso in mapa.pisos.iter().map(Some).chain(std::iter::once(None)) {
         let mut habitaciones = mapa
