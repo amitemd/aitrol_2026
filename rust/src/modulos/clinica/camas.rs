@@ -184,67 +184,7 @@ pub(super) fn vista(
         "recepcion",
         "Recepción y gestión de camas",
     );
-    let mut conteos = HashMap::new();
-    for cama in mapa.espacios.iter().flat_map(|espacio| &espacio.camas) {
-        *conteos.entry(cama.estado.as_str()).or_insert(0u64) += 1;
-    }
-    let disponibles = format!(
-        "{} disponibles",
-        conteos.get("disponible").copied().unwrap_or(0)
-    );
-    let ocupadas = format!("{} ocupadas", conteos.get("ocupada").copied().unwrap_or(0));
-    let limpieza = format!(
-        "{} en limpieza",
-        conteos.get("limpieza").copied().unwrap_or(0)
-    );
-    let bloqueadas = format!(
-        "{} bloqueadas",
-        conteos.get("bloqueada").copied().unwrap_or(0)
-    );
-    let mut accesos = vec![
-        (
-            "/hospital/recepcion?estado=disponible",
-            "Camas disponibles",
-            disponibles.as_str(),
-            "bed",
-        ),
-        (
-            "/hospital/recepcion?estado=ocupada",
-            "Camas ocupadas",
-            ocupadas.as_str(),
-            "users",
-        ),
-        (
-            "/hospital/recepcion?estado=limpieza",
-            "En limpieza",
-            limpieza.as_str(),
-            "clock",
-        ),
-        (
-            "/hospital/recepcion?estado=bloqueada",
-            "Camas bloqueadas",
-            bloqueadas.as_str(),
-            "x-circle",
-        ),
-    ];
-    if permisos.crear {
-        accesos.push(("#nuevo-piso", "Nuevo piso", "Registrar un piso", "plus"));
-        accesos.push((
-            "#nueva-habitacion",
-            "Nueva sala o habitación",
-            "Agregar un espacio al mapa",
-            "grid",
-        ));
-    }
-    listado::accesos(
-        &mut html,
-        (
-            "Ocupación hospitalaria",
-            "Disponibilidad de camas por piso y unidad",
-            "bed",
-        ),
-        &accesos,
-    );
+    resumen_ocupacion(&mut html, mapa, estado);
     if permisos.crear {
         formularios(&mut html, &mapa.pisos);
     }
@@ -280,7 +220,8 @@ pub(super) fn vista(
         ],
         None,
     );
-    listado::resultados(&mut html, "Mapa de camas", "");
+    write!(html, r#"<section id="resultados-hospitalarios" class="amb-panel hosp-listado-resultados hosp-bed-map">
+        <header class="amb-panel-head"><h2>{} Mapa de camas</h2></header>"#, icono("grid")).unwrap();
     let destinos = if permisos.actualizar {
         mapa.espacios
             .iter()
@@ -364,9 +305,9 @@ pub(super) fn vista(
         write!(
             tablero,
             r#"<section class="hosp-bed-floor" id="{destino}">
-            <header class="hosp-bed-floor-head"><div class="hosp-bed-floor-heading"><h3>{} {nombre}</h3>
-            <div class="hosp-bed-floor-stats"><small>{visibles} {}</small><small>{libres} disponibles</small>
-            <small>{ocupadas} ocupadas</small></div></div>"#,
+            <header class="hosp-bed-floor-head"><div class="hosp-bed-floor-heading"><h3><span>{}</span>{nombre}</h3>
+            <div class="hosp-bed-floor-stats"><small>{visibles} {}</small><small data-estado="disponible">{libres} disponibles</small>
+            <small data-estado="ocupada">{ocupadas} ocupadas</small></div></div>"#,
             icono("hospital"),
             if visibles == 1 { "cama" } else { "camas" }
         )
@@ -396,29 +337,89 @@ pub(super) fn vista(
     if tablero.is_empty() {
         listado::vacio(&mut html, "Sin camas para estos filtros", "bed");
     } else {
-        html.push_str(r#"<div class="hosp-bed-board" data-hosp-bed-board>"#);
+        write!(
+            html,
+            r#"<div class="hosp-bed-board" data-hosp-bed-board>
+            <div class="hosp-bed-map-toolbar"><span>{} Pisos</span>
+            <nav class="hosp-bed-floors" aria-label="Ir a un piso">{navegacion}</nav></div>"#,
+            icono("hospital")
+        )
+        .unwrap();
         dialogo_detalle(&mut html);
         if movimientos_visibles {
-            html.push_str(r#"<p class="hosp-bed-instructions">Selecciona una cama para ver su ficha. Para reubicarla, arrástrala o usa «Mover».</p>"#);
+            write!(html, r#"<p class="hosp-bed-instructions">{} Selecciona una cama para ver su ficha. Arrástrala o usa «Mover» para reubicarla.</p>"#, icono("grip")).unwrap();
             dialogo_movimiento(&mut html, mapa);
         }
-        write!(html, r#"<nav class="hosp-bed-floors" aria-label="Ir a un piso">{navegacion}</nav>{tablero}</div>"#).unwrap();
+        html.push_str(&tablero);
+        html.push_str("</div>");
     }
     html.push_str("</section></section></main>");
     documento("Gestión de camas", html)
 }
 
+fn resumen_ocupacion(html: &mut String, mapa: &Mapa, estado: &str) {
+    let indicadores = [
+        ("disponible", "Disponibles", "bed"),
+        ("ocupada", "Ocupadas", "users"),
+        ("limpieza", "En limpieza", "clock"),
+        ("bloqueada", "Bloqueadas", "x-circle"),
+    ];
+    let mut conteos = HashMap::new();
+    for cama in mapa.espacios.iter().flat_map(|espacio| &espacio.camas) {
+        *conteos.entry(cama.estado.as_str()).or_insert(0u64) += 1;
+    }
+    let total = conteos.values().sum::<u64>();
+    let ocupadas = conteos.get("ocupada").copied().unwrap_or(0);
+    let porcentaje = (ocupadas * 100 + total / 2).checked_div(total).unwrap_or(0);
+    write!(
+        html,
+        r#"<section class="hosp-bed-overview" aria-labelledby="hosp-bed-overview-title">
+        <div class="hosp-bed-overview-primary">
+            <h2 id="hosp-bed-overview-title">{} Ocupación hospitalaria</h2>
+            <div class="hosp-bed-capacity"><strong>{porcentaje}<small>%</small></strong>
+            <span>{ocupadas} de {total} camas ocupadas</span></div>
+            <div class="hosp-bed-segments" aria-hidden="true">"#,
+        icono("hospital")
+    )
+    .unwrap();
+    for (clave, _, _) in indicadores {
+        if let Some(cantidad) = conteos.get(clave) {
+            write!(
+                html,
+                r#"<span data-estado="{clave}" style="--hosp-bed-share:{cantidad}"></span>"#
+            )
+            .unwrap();
+        }
+    }
+    html.push_str(
+        r#"</div></div><nav class="hosp-bed-metrics" aria-label="Filtrar camas por estado">"#,
+    );
+    for (clave, titulo, simbolo) in indicadores {
+        let cantidad = conteos.get(clave).copied().unwrap_or(0);
+        let activo = if estado == clave {
+            r#" aria-current="true""#
+        } else {
+            ""
+        };
+        write!(html, r##"<a class="hosp-bed-metric" href="{RUTA}?estado={clave}#resultados-hospitalarios" data-estado="{clave}"{activo}>
+            <span class="hosp-bed-metric-icons"><span>{}</span>{}</span>
+            <strong>{cantidad}</strong><span>{titulo}</span></a>"##,
+            icono(simbolo), icono("arrow-right")).unwrap();
+    }
+    html.push_str("</nav></section>");
+}
+
 fn formularios(html: &mut String, pisos: &[Piso]) {
     write!(html, r#"<div class="hosp-bed-create">
-        <details class="amb-panel" id="nuevo-piso"{}><summary>{} Nuevo piso</summary>
+        <details class="amb-panel" id="nuevo-piso"{}><summary><span class="hosp-bed-create-icon">{}</span> Nuevo piso {}</summary>
             <form class="amb-form" method="post" action="/hospital/configuracion/pisos">
                 <label>Nombre del piso<input name="nombre_piso" maxlength="40" required></label>
                 <label>Orden en el mapa<input type="number" name="orden" min="0" max="9999" value="0" required></label>
                 <button class="amb-btn hosp-btn-action" type="submit">Registrar piso</button>
             </form>
         </details>
-        <details class="amb-panel" id="nueva-habitacion"><summary>{} Nueva sala o habitación</summary>"#,
-        if pisos.is_empty() { " open" } else { "" }, icono("plus"), icono("plus")).unwrap();
+        <details class="amb-panel" id="nueva-habitacion"><summary><span class="hosp-bed-create-icon">{}</span> Nueva sala o habitación {}</summary>"#,
+        if pisos.is_empty() { " open" } else { "" }, icono("plus"), icono("chevron-down"), icono("grid"), icono("chevron-down")).unwrap();
     if pisos.is_empty() {
         html.push_str(r#"<p class="hosp-bed-empty">Registra un piso para agregar sus salas o habitaciones.</p>"#);
     } else {
@@ -456,15 +457,24 @@ fn tarjeta_espacio(
     let destino = espacio
         .id
         .map_or_else(String::new, |id| format!(r#" data-hosp-bed-room="{id}""#));
+    let simbolo = match espacio.unidad.as_str() {
+        "emergencia" => "ambulance",
+        "uci" | "ucin" => "hospital",
+        "cirugia" => "medkit",
+        _ => "bed",
+    };
     write!(
         html,
-        r#"<article class="hosp-bed-room"{destino}><header><span class="hosp-bed-room-icon">{}</span>
-        <div class="hosp-bed-room-title"><small>{} · {}</small><h4>{}</h4></div>
-        <small class="hosp-bed-occupancy">{ocupadas}/{total} ocupadas</small></header>"#,
-        icono("grid"),
+        r#"<article class="hosp-bed-room" data-hosp-espacio="{}"{destino}><header><span class="hosp-bed-room-icon">{}</span>
+        <div class="hosp-bed-room-title"><small>{}</small><h4>{}</h4></div>
+        <span class="hosp-area-badge">{}</span>
+        <small class="hosp-bed-occupancy">{ocupadas}/{total} ocupadas</small>
+        <small class="hosp-bed-drop-label">Suelta para mover</small></header>"#,
+        e(&espacio.unidad),
+        icono(simbolo),
         e(etiqueta(TIPOS, &espacio.tipo)),
-        e(etiqueta(UNIDADES, &espacio.unidad)),
-        e(&espacio.nombre)
+        e(&espacio.nombre),
+        e(etiqueta(UNIDADES, &espacio.unidad))
     )
     .unwrap();
     if total > 0 {

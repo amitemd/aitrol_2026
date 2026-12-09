@@ -334,7 +334,12 @@ pub(super) fn pagina(
         html.push_str(r#"<p class="amb-muted">Todavía no hay registros en esta página.</p>"#);
     }
     for (nombre, clase) in filas.iter().skip(salto).take(25) {
-        write!(html, r#"<article class="amb-record amb-visita-historial"><strong>{}</strong><small>{clase}</small></article>"#, escapar(nombre)).unwrap();
+        write!(html, r#"<article class="amb-record amb-visita-historial"><strong>{}</strong>"#, escapar(nombre)).unwrap();
+        if !clase.is_empty() {
+            let espacio = if *clase == "Quirófano" { "quirofano" } else { "consultorio" };
+            write!(html, r#"<small class="hosp-area-badge" data-hosp-espacio="{espacio}">{clase}</small>"#).unwrap();
+        }
+        html.push_str("</article>");
     }
     html.push_str("</div>");
     vista::paginacion(
