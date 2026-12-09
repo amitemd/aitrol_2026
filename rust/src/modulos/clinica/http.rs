@@ -983,7 +983,7 @@ async fn cargar(
                     ambulatorio,
                     &hoy,
                     camas.as_deref(),
-                    |area| cuenta.permiso(&format!("hospitalizacion.servicios.{area}"), "leer"),
+                    |area| cuenta.permiso(&super::servicios::permiso(area), "leer"),
                 )
             }
             Pantalla::Camas => {

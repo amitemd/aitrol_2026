@@ -16,6 +16,8 @@
         "hospitalizacion.servicios.interconsultas",
         "hospitalizacion.servicios.banco-sangre",
         "hospitalizacion.servicios.oncologia",
+        "hospitalizacion.servicios.radioterapia",
+        "hospitalizacion.servicios.quimioterapia",
         "hospitalizacion.servicios.enfermeria",
         "hospitalizacion.servicios.nutricion",
         "hospitalizacion.servicios.alta",

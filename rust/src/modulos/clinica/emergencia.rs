@@ -10,7 +10,7 @@ use axum::{
 use serde_json::{Map, Value, json};
 
 use super::hospital::{
-    cerrar, etiqueta, exigir, id_ruta, id_valido, inicio, opcion, opciones, requerido, texto,
+    cerrar, etiqueta, exigir, id_ruta, id_valido, opcion, opciones, requerido, texto,
 };
 use crate::{
     modulos::{
@@ -194,7 +194,7 @@ async fn pantalla(
     let cifrado = estado.cifrado_clinico.clone();
     administracion::ejecutar(estado,headers,Acceso::Lectura(PERMISO),false,move |db,sesion|{
         exigir(&sesion,PERMISO,"leer")?;
-        let mut html=inicio(&sesion,"Emergencia","/hospital","Volver a Hospitalización");
+        let mut html=super::hospital::inicio_modulo(&sesion,"emergencia","Emergencia","/hospital","Volver a Hospitalización");
         let id=id_valido(&json!(q.get("estancia")),"estancia")?;
         let pagina=q.get("pagina").and_then(|p|p.parse::<u64>().ok()).unwrap_or(1).clamp(1,10000);
         if let Some(id)=id {
@@ -202,13 +202,15 @@ async fn pantalla(
             let (anterior,fase,nivel)=ultimo(db,ingreso.movimiento)?;
             let autorizado=sesion.cuenta.permiso(PERMISO,"escribir");
             let puede_registrar=ingreso.activo && cifrado.is_some() && autorizado;
-            write!(html,r#"<div class="hosp-ficha-estancia"><a href="{RUTA_EMERGENCIA}">Volver a la cola</a>
-                <h2>{}</h2><p>{} · {}</p>"#,e(&ingreso.paciente),etiqueta(FASES,&fase),
-                prioridad(nivel).unwrap_or("Sin nivel")).unwrap();
-            if sesion.cuenta.permiso("hospitalizacion.ficha","leer") {
-                write!(html,r#"<a class="amb-button" href="/hospital/estancias/{id}">Ficha, traslado y egreso</a>"#).unwrap();
-                super::servicios::enlaces_estancia(&sesion,id,"emergencia",&mut html);
+            let puede_ver_ficha = sesion.cuenta.permiso("hospitalizacion.ficha", "leer");
+            let mut enlaces = format!(r#"<a class="amb-btn amb-btn-on-blue" href="{RUTA_EMERGENCIA}">Volver a la cola</a>"#);
+            if puede_ver_ficha {
+                write!(enlaces, r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}">Ficha, traslado y egreso</a>"#).unwrap();
             }
+            html.push_str(&super::vista::encabezado_estancia(&ingreso.paciente, &[
+                ("Fase", etiqueta(FASES, &fase)), ("Prioridad", prioridad(nivel).unwrap_or("Sin nivel")),
+            ], &enlaces));
+            html.push_str(r#"<div class="hosp-module-split"><div class="hosp-ficha-estancia hosp-module-card">"#);
             if puede_registrar {
                 html.push_str(r#"<nav class="hosp-recepcion-acciones" aria-label="Acciones de Emergencia">"#);
                 for accion in acciones(&fase) {
@@ -240,6 +242,10 @@ async fn pantalla(
             if eventos.is_empty(){html.push_str("<li>Aún no hay registros para este ingreso.</li>");}
             html.push_str("</ol>");
             paginar(&mut html,&format!("{RUTA_EMERGENCIA}?estancia={id}&amp;"),pagina,eventos.len()>15);
+            html.push_str("</div>");
+            if puede_ver_ficha {
+                super::servicios::enlaces_estancia(db, &sesion, id, "emergencia", ingreso.activo && cifrado.is_some(), &mut html)?;
+            }
             html.push_str("</div>");
         } else {
             let fase=q.get("fase").map(String::as_str).filter(|s|!s.is_empty());

@@ -1,8 +1,8 @@
-use std::fmt::Write;
+use std::{collections::HashMap, fmt::Write};
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, Request, State},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -61,6 +61,7 @@ const EGRESOS: &[(&str, &str)] = &[
 
 pub(super) fn rutas() -> Router<Estado> {
     Router::new()
+        .route("/hospital/servicios/alta", get(altas))
         .route("/hospital/estancias/nueva", get(nueva))
         .route("/hospital/recepcion/identificar", post(identificar))
         .route("/hospital/configuracion/camas", get(configurar_camas))
@@ -75,6 +76,52 @@ pub(super) fn rutas() -> Router<Estado> {
         .route("/hospital/estancias/{estancia}/egreso", post(egresar))
         .route("/hospital/recepcion/camas/{cama}", post(estado_cama))
         .layer(DefaultBodyLimit::max(64 * 1024))
+}
+
+async fn altas(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Query(filtros): Query<HashMap<String, String>>,
+) -> Response {
+    administracion::ejecutar(estado, headers, Acceso::Lectura(ALTAS), false, move |db, sesion| {
+        exigir(&sesion, ALTAS, "leer")?;
+        let egresados = match filtros.get("censo").map(String::as_str) {
+            None | Some("egresados") => true,
+            Some("activos") => false,
+            _ => return Err(Error::Campo("censo", "Selecciona estancias activas o egresadas.")),
+        };
+        let pagina = filtros.get("pagina").and_then(|p| p.parse::<u32>().ok()).unwrap_or(1).clamp(1, 10_000);
+        type Fila = (u64, String, String, String, Option<String>, Option<String>);
+        let filas: Vec<Fila> = db.exec(
+            "SELECT e.id, TRIM(CONCAT_WS(' ',p.nombre,p.apellido)), e.unidad, e.ingreso_at, e.egreso_at, e.egreso
+             FROM hosp_estancias e JOIN personas p ON p.id=e.id_persona WHERE e.id_empresa=?
+             AND (e.egreso_at IS NOT NULL)=? ORDER BY COALESCE(e.egreso_at,e.ingreso_at) DESC,e.id DESC LIMIT 26 OFFSET ?",
+            (sesion.empresa, egresados, 25 * (pagina - 1)),
+        )?;
+        let mut html = inicio_modulo(&sesion, "alta", "Altas", "/hospital", "Volver a Hospitalización");
+        html.push_str(r#"<div class="hosp-recepcion-acciones"><a class="amb-button" href="?censo=egresados">Egresadas</a>
+            <a class="amb-button" href="?censo=activos">Activas</a></div><div class="amb-table-wrap"><table class="amb-table">
+            <thead><tr><th>Paciente</th><th>Unidad</th><th>Ingreso</th><th>Egreso</th><th>Tipo de egreso</th></tr></thead><tbody>"#);
+        let puede_ver_ficha = sesion.cuenta.permiso(FICHA, "leer");
+        if filas.is_empty() {
+            html.push_str(r#"<tr><td colspan="5">Sin estancias para esta selección.</td></tr>"#);
+        }
+        for (id, paciente, unidad, ingreso, egreso, tipo) in filas.iter().take(25) {
+            let nombre = e(paciente);
+            let paciente = if puede_ver_ficha {
+                format!(r#"<a href="/hospital/estancias/{id}">{nombre}</a>"#)
+            } else {
+                nombre
+            };
+            write!(html, "<tr><td>{paciente}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                e(etiqueta(UNIDADES, unidad)), e(ingreso), e(egreso.as_deref().unwrap_or("—")),
+                e(tipo.as_deref().map_or("—", |tipo| etiqueta(EGRESOS, tipo)))).unwrap();
+        }
+        html.push_str("</tbody></table></div>");
+        let censo = if egresados { "egresados" } else { "activos" };
+        super::vista::paginacion(&mut html, &format!("/hospital/servicios/alta?censo={censo}&amp;"), pagina, filas.len() > 25);
+        Ok(cerrar("Altas", html))
+    }).await
 }
 
 pub(super) fn exigir(sesion: &Sesion, opcion: &str, accion: &str) -> Result<(), Error> {
@@ -581,7 +628,14 @@ async fn ficha(
             .map(|perfil| Value::Object(perfil.datos)).unwrap_or_default();
         let sexo = perfil["sexo"].as_str().map_or("Sin registrar",|sexo| etiqueta(perfil::SEXOS,sexo));
         let sangre = perfil["sangre"].as_str().unwrap_or("Sin registrar");
-        write!(html,r#"<div class="hosp-ficha-estancia"><h2>{}</h2><dl>"#,e(&paciente)).unwrap();
+        let acciones = if sesion.cuenta.permiso("hospitalizacion.servicios.ordenes", "leer") {
+            format!(r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/servicios/ordenes?estancia={id}">Órdenes</a>
+                <a class="amb-btn amb-btn-on-blue" href="/hospital/servicios/resultados?estancia={id}">Resultados</a>"#)
+        } else { String::new() };
+        html.push_str(&super::vista::encabezado_estancia(&paciente, &[
+            ("Unidad", etiqueta(UNIDADES, &unidad)), ("Estado", if egreso.is_some() { "Egresada" } else { "Activa" }),
+        ], &acciones));
+        html.push_str(r#"<div class="hosp-module-split"><section class="hosp-ficha-estancia hosp-module-card"><h2>Datos principales de la estancia</h2><dl>"#);
         for (nombre,valor) in [("Identificación",identificacion),("Unidad",etiqueta(UNIDADES,&unidad).into()),
             ("Cama",cama.filter(|v|!v.is_empty()).unwrap_or_else(||"Sin asignar".into())),("Ingreso",ingreso),
             ("Procedencia",etiqueta(PROCEDENCIAS,&procedencia).into()),("Sexo registrado",sexo.into()),
@@ -606,7 +660,9 @@ async fn ficha(
             html.push_str(r#"</select></label><label>Resumen de alta<textarea name="hosp_resumen" maxlength="12000" required></textarea></label>
                 <button class="amb-button" type="submit">Registrar egreso</button></form>"#);
         }
-        super::servicios::enlaces_estancia(&sesion,id,&unidad,&mut html);
+        html.push_str("</section>");
+        super::servicios::enlaces_estancia(db, &sesion, id, &unidad, egreso.is_none() && cifrado.is_some(), &mut html)?;
+        html.push_str(r#"</div><div class="hosp-ficha-estancia">"#);
         html.push_str(r#"<h2>Movimientos de la estancia</h2><div class="amb-table-wrap"><table class="amb-table">
             <thead><tr><th>Fecha</th><th>Movimiento</th><th>Unidad</th><th>Desde</th><th>Hacia</th><th>Usuario</th></tr></thead><tbody>"#);
         type Movimiento=(String,String,String,Option<String>,Option<String>,String);
@@ -671,14 +727,16 @@ fn camas(html: &mut String, db: &mut Conexion, empresa: u64) -> Result<(), Error
 }
 
 pub(super) fn inicio(sesion: &Sesion, titulo: &str, volver: &str, etiqueta: &str) -> String {
+    inicio_modulo(sesion, "", titulo, volver, etiqueta)
+}
+
+pub(super) fn inicio_modulo(sesion: &Sesion, area: &str, titulo: &str, volver: &str, etiqueta: &str) -> String {
     let cabecera = cabecera_hospital(
         &sesion.cuenta.nombre,
         sesion.cuenta.permiso("ambulatorio.index", "leer"),
     );
-    format!(
-        r#"{cabecera}<main class="amb-main hosp-main"><section class="amb-panel"><header class="amb-panel-head">
-        <h1>{titulo}</h1><a href="{volver}">{etiqueta}</a></header>"#
-    )
+    let portada = super::vista::portada_modulo(area, titulo, volver, etiqueta);
+    format!(r#"{cabecera}<main class="amb-main hosp-main">{portada}<section class="amb-panel hosp-module-panel">"#)
 }
 
 pub(super) fn cerrar(titulo: &str, mut html: String) -> Response {

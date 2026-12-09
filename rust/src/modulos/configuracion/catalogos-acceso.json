@@ -107,6 +107,8 @@
     "hospitalizacion.servicios.interconsultas": "Hospitalización · Interconsultas",
     "hospitalizacion.servicios.banco-sangre": "Hospitalización · Banco de sangre",
     "hospitalizacion.servicios.oncologia": "Hospitalización · Interconsultas oncológicas",
+    "hospitalizacion.servicios.radioterapia": "Hospitalización · Radioterapia",
+    "hospitalizacion.servicios.quimioterapia": "Hospitalización · Quimioterapia",
     "hospitalizacion.servicios.enfermeria": "Hospitalización · Enfermería",
     "hospitalizacion.servicios.nutricion": "Hospitalización · Nutrición y dietas",
     "hospitalizacion.servicios.alta": "Hospitalización · Altas",

@@ -103,6 +103,15 @@ pub(super) fn icono(clave: &str) -> String {
         "search" => r#"<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>"#,
         "x-circle" => r#"<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>"#,
         "arrow-left" => r#"<path d="M20 12H4m7-7-7 7 7 7"/>"#,
+        "arrow-right" => r#"<path d="M4 12h16m-7-7 7 7-7 7"/>"#,
+        "ambulance" => r#"<path d="M5 18H3V6h12v12H9m6-9h3l3 4v5h-2M15 18h-1M7 9h4m-2-2v4"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>"#,
+        "bed" => r#"<path d="M3 19V6m18 13v-7a3 3 0 0 0-3-3h-7v7m-8 0h18M3 12h8"/><circle cx="7" cy="9" r="2"/>"#,
+        "medkit" => r#"<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m-4 3v7m-3.5-3.5h7"/>"#,
+        "hospital" => r#"<path d="M3 21h18M5 21V4h14v17M10 21v-5h4v5M9 7v5m6-5v5m-6-2.5h6"/>"#,
+        "blood-drop" => r#"<path d="M12 3c2 4 6 7 6 12a6 6 0 0 1-12 0c0-5 4-8 6-12Zm-3 12a3 3 0 0 0 3 3"/>"#,
+        "target" => r#"<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>"#,
+        "tooth" => r#"<path d="M12 5C8 2 4 4 4 9c0 3 2 5 3 9 .6 3 3 3 3.7 0l.5-3a.8.8 0 0 1 1.6 0l.5 3c.7 3 3.1 3 3.7 0 1-4 3-6 3-9 0-5-4-7-8-4Zm0 0 2 1"/>"#,
+        "person-medical" => r#"<circle cx="10" cy="7" r="3"/><path d="M3 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2m2-9v6m-3-3h6"/>"#,
         "chevron-down" => r#"<path d="m6 9 6 6 6-6"/>"#,
         "eye" => r#"<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/>"#,
         "contact" => r#"<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8" cy="10" r="2"/><path d="M5 16c0-3 6-3 6 0m3-6h4m-4 4h4"/>"#,
@@ -716,60 +725,103 @@ fn formulario_recurso(html: &mut String, tipo: &str, recurso: Option<&RecursoCli
     }
     html.push_str(r#"<button class="amb-btn amb-primary" type="submit">Guardar</button></form>"#);
 }
-const AREAS: &[(&str, &str, &str)] = &[
-    ("emergencia", "Emergencia", "Triaje y observación"),
+const AREAS: &[(&str, &str, &str, &str, &str)] = &[
+    ("emergencia", "Emergencia", "Triaje y observación", "ambulance", "rojo"),
     (
         "cirugia",
         "Cirugía",
         "Programación y seguimiento quirúrgico",
+        "bed",
+        "azul",
     ),
     (
         "laboratorio",
         "Laboratorio",
         "Solicitudes, muestras y resultados",
+        "droplet",
+        "morado",
     ),
-    ("farmacia", "Farmacia", "Solicitudes y dispensación"),
-    ("imagenes", "Imágenes", "Solicitudes e informes"),
-    ("ucin", "UCIN", "Cuidados intensivos neonatales"),
-    ("uci", "UCI", "Cuidados intensivos"),
+    ("farmacia", "Farmacia", "Solicitudes y dispensación", "medkit", "verde"),
+    ("imagenes", "Imágenes", "Solicitudes e informes", "image", "cian"),
+    ("ucin", "UCIN", "Cuidados intensivos neonatales", "activity", "rosa"),
+    ("uci", "UCI", "Cuidados intensivos", "activity", "naranja"),
     (
         "hospitalizacion",
         "Hospitalización",
         "Censo y evolución de pacientes",
+        "hospital",
+        "verde",
     ),
+    ("enfermeria", "Enfermería", "Cuidados y entregas de turno", "activity", "verde"),
     (
         "ordenes",
-        "Órdenes y resultados",
+        "Órdenes clínicas",
         "Seguimiento de solicitudes clínicas",
+        "clipboard2-plus",
+        "azul",
     ),
+    ("resultados", "Resultados clínicos", "Informes y respuestas de los servicios", "file-earmark-text", "cian"),
     (
         "interconsultas",
         "Interconsultas",
         "Solicitudes y respuestas de especialistas",
+        "person-medical",
+        "morado",
     ),
     (
         "banco-sangre",
         "Banco de sangre",
         "Solicitudes transfusionales",
+        "blood-drop",
+        "rojo",
     ),
     (
         "oncologia",
         "Interconsultas oncológicas",
         "Evaluación y respuesta de oncología",
+        "medkit",
+        "verde",
     ),
-    ("enfermeria", "Enfermería", "Cuidados y entregas de turno"),
+    ("radioterapia", "Radioterapia", "Solicitudes, simulación y seguimiento de sesiones", "target", "morado"),
+    ("quimioterapia", "Quimioterapia", "Solicitudes y seguimiento de ciclos", "droplet", "verde"),
     (
         "nutricion",
         "Nutrición y dietas",
         "Valoración y seguimiento nutricional",
+        "clipboard2-plus",
+        "naranja",
     ),
-    ("alta", "Altas", "Epicrisis y egreso hospitalario"),
+    ("alta", "Altas", "Epicrisis y egreso hospitalario", "file-earmark-text", "azul"),
     (
         "odontologia",
         "Odontología",
         "Valoración bucodental y procedimientos",
+        "tooth",
+        "cian",
     ),
 ];
+
+pub(super) fn portada_modulo(area: &str, titulo: &str, volver: &str, etiqueta: &str) -> String {
+    let (descripcion, simbolo, tono) = AREAS.iter()
+        .find(|(clave, ..)| *clave == area)
+        .map(|(_, _, descripcion, simbolo, tono)| (*descripcion, *simbolo, *tono))
+        .unwrap_or(if area == "recepcion" { ("Ingreso, ocupación y asignación de camas", "bed", "azul") }
+            else { ("", "hospital", "verde") });
+    format!(r#"<section class="amb-hero hosp-module-hero hosp-{tono}">
+        <div class="hosp-module-heading"><span class="hosp-module-icon">{}</span>
+        <div><small>Área médica y hospitalización</small><h1>{}</h1><p>{descripcion}</p></div></div>
+        <nav class="hosp-module-actions" aria-label="Navegación del módulo"><a class="amb-btn amb-btn-on-blue" href="{}">{}</a></nav>
+        </section>"#, icono(simbolo), escapar(titulo), escapar(volver), escapar(etiqueta))
+}
+
+pub(super) fn encabezado_estancia(paciente: &str, datos: &[(&str, &str)], enlaces: &str) -> String {
+    let mut html = format!(r#"<section class="hosp-episode"><div><small>Estancia hospitalaria</small><h2>{}</h2><ul>"#, escapar(paciente));
+    for &(etiqueta, valor) in datos {
+        write!(html, "<li>{} <strong>{}</strong></li>", escapar(etiqueta), escapar(valor)).unwrap();
+    }
+    write!(html, r#"</ul></div><div class="hosp-module-actions">{enlaces}</div></section>"#).unwrap();
+    html
+}
 
 pub fn hospital(
     usuario: &str,
@@ -782,31 +834,25 @@ pub fn hospital(
     write!(html, r#"<main class="amb-main hosp-main hosp-main--home">
         <section class="amb-hero hosp-home-hero"><div class="hosp-home-title"><h1>Área médica y hospitalización</h1>
         <p>Consulta la ocupación de camas y los servicios de tu perfil.</p></div>
-        <div class="hosp-jornada"><div><small>Jornada hospitalaria</small><strong>{}</strong></div></div></section>
-        <div class="hosp-home-grid {}">"#, dia(hoy), if camas.is_none() { "hosp-without-reception" } else { "" }).unwrap();
+        <div class="hosp-jornada">{}<div><small>Jornada hospitalaria</small><strong>{}</strong></div></div></section>
+        <div class="hosp-home-grid {}">"#, icono("calendar"), dia(hoy), if camas.is_none() { "hosp-without-reception" } else { "" }).unwrap();
     if let Some(camas) = camas {
         write!(html, r#"<a class="hosp-reception-card" href="/hospital/recepcion">
-            <span class="hosp-reception-icon" aria-hidden="true">+</span>
+            <span class="hosp-reception-icon">{}</span>
             <div class="hosp-reception-intro"><h2>Recepción y gestión de camas</h2><p>Consulta la ocupación por unidad.</p></div>
             <div class="hosp-home-stats">
             <div><strong>{}</strong><small class="hosp-stat-available">Disponibles</small></div>
             <div><strong>{}</strong><small class="hosp-stat-occupied">Ocupadas</small></div>
             <div><strong>{}</strong><small class="hosp-stat-cleaning">En limpieza</small></div>
             </div><span class="hosp-reception-link">Ver camas →</span></a>"#,
-            total(camas, "disponible"), total(camas, "ocupada"), total(camas, "limpieza")).unwrap();
+            icono("bed"), total(camas, "disponible"), total(camas, "ocupada"), total(camas, "limpieza")).unwrap();
     }
     html.push_str(r#"<section class="hosp-home-services"><div class="hosp-home-services-head"><h2>Servicios hospitalarios</h2></div><ul class="hosp-home-service-grid">"#);
-    for &(area, nombre, descripcion) in AREAS.iter().filter(|(area, _, _)| permitido(area)) {
-        let contenido = format!(
-            r#"
-            <span class="hosp-service-icon" aria-hidden="true">+</span>
-            <span class="hosp-service-copy"><strong>{nombre}</strong><small>{descripcion}</small></span>"#
-        );
-        if Unidad::desde(area).is_some() || super::servicios::habilitado(area) {
-            write!(html, r#"<li><a class="hosp-home-service hosp-azul" href="/hospital/servicios/{area}">{contenido}</a></li>"#).unwrap();
-        } else {
-            write!(html, r#"<li><div class="hosp-home-service hosp-azul" aria-disabled="true">{contenido}</div></li>"#).unwrap();
-        }
+    for &(area, nombre, descripcion, simbolo, tono) in AREAS.iter().filter(|(area, ..)| permitido(area)) {
+        write!(html, r#"<li><a class="hosp-home-service hosp-{tono}" href="/hospital/servicios/{area}">
+            <span class="hosp-service-icon">{}</span>
+            <span class="hosp-service-copy"><strong>{nombre}</strong><small>{descripcion}</small></span>
+            <span class="hosp-chevron">{}</span></a></li>"#, icono(simbolo), icono("arrow-right")).unwrap();
     }
     html.push_str("</ul></section></div></main>");
     documento("Área médica y hospitalización", html)
@@ -815,8 +861,8 @@ pub fn hospital(
 pub fn camas(usuario: &str, ambulatorio: bool, camas: Vec<Cama>, pagina: u32,
     admitir: bool, configurar: bool, actualizar: bool, ficha: bool) -> Html<String> {
     let mut html = cabecera_hospital(usuario, ambulatorio);
-    html.push_str(r#"<main class="amb-main hosp-main"><section class="amb-panel"><header class="amb-panel-head">
-        <h1>Recepción y gestión de camas</h1><a href="/hospital">Volver a Hospitalización</a></header>"#);
+    write!(html, r#"<main class="amb-main hosp-main">{}<section class="amb-panel hosp-module-panel"><header class="amb-panel-head">
+        <h2>Camas por unidad</h2></header>"#, portada_modulo("recepcion", "Recepción y gestión de camas", "/hospital", "Volver a Hospitalización")).unwrap();
     if admitir || configurar {
         html.push_str(r#"<div class="hosp-recepcion-acciones">"#);
         if admitir {
@@ -876,8 +922,8 @@ pub fn censo(
 ) -> Html<String> {
     let mut html = cabecera_hospital(usuario, ambulatorio);
     let nombre = unidad.nombre();
-    write!(html, r#"<main class="amb-main hosp-main"><section class="amb-panel"><header class="amb-panel-head">
-        <h1>{nombre} · Censo de pacientes</h1><a href="/hospital">Volver a Hospitalización</a></header>"#).unwrap();
+    write!(html, r#"<main class="amb-main hosp-main">{}<section class="amb-panel hosp-module-panel"><header class="amb-panel-head">
+        <h2>Censo de pacientes</h2></header>"#, portada_modulo(unidad.clave(), nombre, "/hospital", "Volver a Hospitalización")).unwrap();
     if matches!(unidad.clave(), "emergencia" | "cirugia") {
         write!(html,r#"<div class="hosp-recepcion-acciones"><a class="amb-button" href="/hospital/servicios/{}/registros">Solicitudes y resultados</a></div>"#,unidad.clave()).unwrap();
     }
@@ -981,5 +1027,19 @@ mod pruebas {
         assert!(!html.contains("<strong>Emergencia</strong>"));
         assert!(!html.contains(r#"href="/hospital/recepcion""#));
         assert!(!html.contains(r#"href="/ambulatorio""#));
+    }
+
+    #[test]
+    fn muestra_iconos_y_accesos_del_catalogo_hospitalario() {
+        let html = hospital("Usuario", true, "2026-12-09", Some(&[]), |_| true).0;
+        for (area, _, _, icono, tono) in AREAS {
+            let tarjeta = format!(r#"class="hosp-home-service hosp-{tono}" href="/hospital/servicios/{area}">"#);
+            let contenido = html.split_once(&tarjeta).unwrap().1.split_once("</li>").unwrap().0;
+            assert!(contenido.contains(&super::icono(icono)));
+        }
+        assert!(html.contains(&format!(r#"<span class="hosp-reception-icon">{}"#, icono("bed"))));
+        assert!(!html.contains("aria-disabled"));
+        let portada = portada_modulo("cirugia", "Cirugía", "/hospital", "Volver");
+        assert!(portada.contains("Programación y seguimiento quirúrgico"));
     }
 }

@@ -1454,7 +1454,10 @@ mod pruebas {
             peticion("DELETE", &format!("{menu}/{grupo}"), &sesion_propia, "", 303);
             db.exec_drop("UPDATE users SET is_admin_global = FALSE WHERE id = ?", (profesional,)).unwrap();
             peticion("GET", "/hospital", "", "", 303);
-            assert!(peticion("GET", "/hospital", &sesion_propia, "", 200).contains("Área médica y hospitalización"));
+            let portada = peticion("GET", "/hospital", &sesion_propia, "", 200);
+            for enlace in ["Área médica y hospitalización", "/hospital/servicios/resultados", "/hospital/servicios/radioterapia", "/hospital/servicios/quimioterapia", "/hospital/servicios/alta"] {
+                assert!(portada.contains(enlace));
+            }
             let camas = peticion("GET", "/hospital/recepcion", &sesion_propia, "", 200);
             assert!(camas.contains("CAMA-PROPIA") && !camas.contains("CAMA-AJENA"));
             peticion("GET", "/hospital/servicios/uci", &sesion_propia, "", 200);
@@ -1922,6 +1925,110 @@ mod pruebas {
             peticion("GET", "/ambulatorio", &sesion_propia, "", 403);
         }).await.unwrap();
         servidor.abort();
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test]
+    #[ignore = "requiere PostgreSQL local descartable aitrol_pruebas"]
+    async fn servicios_hospitalarios_comparten_la_estancia_en_postgresql() {
+        use std::io::{Read, Write};
+
+        let perfil = std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+        let valores: HashMap<_, _> = dotenvy::from_path_iter(perfil).unwrap().map(Result::unwrap).collect();
+        assert_eq!(valores["DB_HOST"], "127.0.0.1");
+        assert_eq!(valores["DB_DATABASE"], "aitrol_pruebas");
+        let base = Base::Postgres(crate::postgresql::Configuracion {
+            biblioteca: valores["AITROL_LIBPQ"].clone().into(),
+            host: valores["DB_HOST"].clone(),
+            puerto: valores["DB_PORT"].parse().unwrap(),
+            base: valores["DB_DATABASE"].clone(),
+            usuario: valores["DB_USERNAME"].clone(),
+            clave: valores["DB_PASSWORD"].clone(),
+            ssl: "disable".into(),
+        });
+        let mut db = Conexion::abrir(base.clone()).unwrap();
+        let mut empresa = |indice| {
+            let ruc = format!("7{:012}", 10 * std::process::id() + indice);
+            db.exec_first::<u64,_>("INSERT INTO erp_empresas (ruc,razon_social,configuracion_inicial_pendiente)
+                VALUES (?,'Hospital de prueba',FALSE) RETURNING id", (ruc,)).unwrap().unwrap()
+        };
+        let propia = empresa(1);
+        let ajena = empresa(2);
+        let mut usuario = |empresa, administrador| {
+            db.exec_first::<u64,_>("INSERT INTO users (id_empresa,name,email,is_admin,password)
+                VALUES (?,'Profesional ficticio',?,?,'sesión sintética') RETURNING id",
+                (empresa, format!("hosp-{empresa}-{administrador}@example.invalid"), administrador)).unwrap().unwrap()
+        };
+        let propia_admin = usuario(propia, true);
+        let ajena_admin = usuario(ajena, true);
+        let restringida = usuario(propia, false);
+        let mut estado = estado_prueba();
+        estado.base = base.clone();
+        estado.cifrado_clinico = Some(Arc::new(
+            crate::modulos::clinica::cifrado::CifradoClinico::nuevo(&"A".repeat(32), "").unwrap(),
+        ));
+        let sesion = |id| emitir_sesion(&estado, &HeaderMap::new(), id, false).headers()[header::SET_COOKIE]
+            .to_str().unwrap().split(';').next().unwrap().to_owned();
+        let propia_sesion = sesion(propia_admin);
+        let ajena_sesion = sesion(ajena_admin);
+        let restringida_sesion = sesion(restringida);
+        let app = crate::modulos::clinica::http::rutas(None).with_state(estado);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let direccion = listener.local_addr().unwrap();
+        let servidor = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let resultado = tokio::task::spawn_blocking(move || {
+            let mut db = Conexion::abrir(base).unwrap();
+            let peticion = |metodo: &str, ruta: &str, cookie: &str, cuerpo: &str, esperado: u16| {
+                let mut tcp = std::net::TcpStream::connect(direccion).unwrap();
+                tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                write!(tcp, "{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {cookie}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}", cuerpo.len()).unwrap();
+                let mut respuesta = String::new();
+                tcp.read_to_string(&mut respuesta).unwrap();
+                assert!(respuesta.starts_with(&format!("HTTP/1.1 {esperado} ")), "{metodo} {ruta}: {respuesta:.300}");
+                respuesta
+            };
+            let portada = peticion("GET", "/hospital", &propia_sesion, "", 200);
+            let rt = "/hospital/servicios/radioterapia";
+            let qt = "/hospital/servicios/quimioterapia";
+            let resultados = "/hospital/servicios/resultados";
+            let altas = "/hospital/servicios/alta";
+            for ruta in [rt, qt, resultados, altas] {
+                assert!(portada.contains(ruta));
+                peticion("GET", ruta, &restringida_sesion, "", 403);
+            }
+            let ingreso = format!("tipo_documento=3&hosp_documento=HOSP-TEST-{propia}&hosp_nombre=PacienteFicticio&unidad=emergencia&procedencia=emergencia&hosp_motivo=Ensayo");
+            peticion("POST", "/hospital/estancias", &propia_sesion, &ingreso, 303);
+            let estancia = db.exec_first::<u64,_>("SELECT id FROM hosp_estancias WHERE id_empresa=?", (propia,)).unwrap().unwrap();
+            let ficha = format!("/hospital/estancias/{estancia}");
+            for (ruta, etiqueta, titulo, clave) in [
+                (rt, "Referencia del plan aprobado", "Seguimiento+RT", "aaaa0000-0000-4000-a000-000000000097"),
+                (qt, "Referencia del protocolo aprobado", "Seguimiento+QT", "aaaa0000-0000-4000-a000-000000000098"),
+            ] {
+                let panel = peticion("GET", &format!("{ruta}?estancia={estancia}"), &propia_sesion, "", 200);
+                assert!(panel.contains(etiqueta) && panel.contains("Abrir ficha de estancia"));
+                let datos = format!("estancia={estancia}&clave={clave}&prioridad=normal&hosp_titulo={titulo}&hosp_detalle=Solicitud+de+prueba");
+                peticion("POST", &format!("{ruta}/solicitudes"), &ajena_sesion, &datos, 404);
+                peticion("POST", &format!("{ruta}/solicitudes"), &propia_sesion, &datos, 303);
+                peticion("POST", &format!("{ruta}/solicitudes"), &propia_sesion, &datos, 303);
+            }
+            let solicitudes = db.exec::<(u64,String),_>("SELECT id,area FROM hosp_solicitudes WHERE id_estancia=? ORDER BY id", (estancia,)).unwrap();
+            assert_eq!(solicitudes.iter().map(|(_, area)| area.as_str()).collect::<Vec<_>>(), ["radioterapia", "quimioterapia"]);
+            let detalle = format!("{rt}/solicitudes/{}", solicitudes[0].0);
+            peticion("GET", &detalle, &ajena_sesion, "", 404);
+            peticion("POST", &detalle, &propia_sesion, "estado=en_atencion", 303);
+            peticion("POST", &detalle, &propia_sesion, "estado=completada&hosp_resultado=Resultado+RT", 303);
+            assert!(peticion("GET", &detalle, &propia_sesion, "", 200).contains("Resultado RT"));
+            let lista = peticion("GET", &format!("{resultados}?estancia={estancia}&estado=pendiente"), &propia_sesion, "", 200);
+            assert!(lista.contains("Seguimiento RT") && !lista.contains("Seguimiento QT"));
+            peticion("GET", &format!("{resultados}?estancia={estancia}"), &ajena_sesion, "", 404);
+            let panel = peticion("GET", &ficha, &propia_sesion, "", 200);
+            assert!(panel.contains(&format!("{qt}?estancia={estancia}#nueva-solicitud")) && panel.contains("0 abiertas · 1 completadas"));
+            peticion("POST", &format!("{ficha}/egreso"), &propia_sesion, "egreso=alta&hosp_resumen=Resumen+ficticio", 303);
+            assert!(peticion("GET", altas, &propia_sesion, "", 200).contains(&ficha));
+            assert!(!peticion("GET", altas, &ajena_sesion, "", 200).contains(&ficha));
+        }).await;
+        servidor.abort();
+        resultado.unwrap();
     }
 
     #[cfg(any(windows, target_os = "linux"))]
