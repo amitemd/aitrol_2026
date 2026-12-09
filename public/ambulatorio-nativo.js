@@ -390,22 +390,24 @@ document.addEventListener("submit", async (evento) => {
     }
 });
 
-const barrasClinicas = document.querySelectorAll('[data-ficha-nativa][data-ficha-vista="dividida"] [data-selector-ficha]');
+const barrasClinicas = document.querySelectorAll("[data-ficha-nativa] [data-selector-ficha]");
 for (const barra of barrasClinicas) {
+    const ficha = barra.closest("[data-ficha-nativa]");
+    const vistaDividida = () => ficha.dataset.fichaVista === "dividida";
     barra.addEventListener("toggle", () => {
-        if (!barra.open) return;
-        for (const otra of barrasClinicas) {
+        if (!vistaDividida() || !barra.open) return;
+        for (const otra of ficha.querySelectorAll("[data-selector-ficha]")) {
             if (otra !== barra) otra.open = false;
         }
     });
     barra.addEventListener("pointerenter", (evento) => {
-        if (evento.pointerType === "mouse") barra.open = true;
+        if (vistaDividida() && evento.pointerType === "mouse") barra.open = true;
     });
     barra.addEventListener("pointerleave", (evento) => {
-        if (evento.pointerType === "mouse" && !barra.contains(document.activeElement)) barra.open = false;
+        if (vistaDividida() && evento.pointerType === "mouse" && !barra.contains(document.activeElement)) barra.open = false;
     });
     barra.addEventListener("keydown", (evento) => {
-        if (evento.key === "Escape" && barra.open) {
+        if (vistaDividida() && evento.key === "Escape" && barra.open) {
             evento.preventDefault();
             barra.open = false;
             barra.querySelector("summary").focus();
@@ -423,6 +425,8 @@ if (estanciaClinica) {
         if (!formulario || typeof DOMParser !== "function") return;
         const destino = new URL(enlace.href);
         if (destino.origin !== location.origin || destino.pathname !== location.pathname) return;
+        const seccionAnterior = estanciaClinica.querySelector('.amb-card-ver[aria-expanded="true"]')
+            ?.closest("[data-seccion-hospitalaria]")?.dataset.seccionHospitalaria;
         evento.preventDefault();
         consultaEnCurso?.abort();
         const peticion = new AbortController();
@@ -435,18 +439,21 @@ if (estanciaClinica) {
             for (const selector of ["#panel-consulta", ".amb-card-grid", "#panel-clinico .amb-panel-head"]) {
                 estanciaClinica.querySelector(selector).replaceWith(nueva.querySelector(selector));
             }
+            estanciaClinica.dataset.fichaVista = nueva.dataset.fichaVista;
+            for (const selector of [".amb-selector-resumen", ".amb-selector-secciones"]) {
+                estanciaClinica.querySelector(selector).open = nueva.querySelector(selector).open;
+            }
             const consulta = formulario.elements.namedItem("consulta_estancia");
             if (consulta) consulta.value = destino.searchParams.get("consulta") || "";
             history.pushState(null, "", destino);
-            const barra = estanciaClinica.querySelector(".amb-selector-secciones");
-            barra.open = false;
             const titulo = estanciaClinica.querySelector("#panel-consulta h2");
             if (titulo) {
                 titulo.tabIndex = -1;
                 titulo.focus({ preventScroll: true });
                 titulo.closest("#panel-consulta").scrollIntoView({ block: "nearest" });
-            } else {
-                barra.querySelector("summary").focus();
+            } else if (seccionAnterior) {
+                estanciaClinica.querySelector(`[data-seccion-hospitalaria="${CSS.escape(seccionAnterior)}"] .amb-card-ver`)
+                    ?.focus({ preventScroll: true });
             }
         } catch (error) {
             if (error.name !== "AbortError") location.assign(destino);

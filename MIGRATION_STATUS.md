@@ -343,6 +343,7 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 ### Solicitudes hospitalarias y Emergencia
 
 - Las consultas de estancia usan las tarjetas de Ambulatorio. El resumen queda visible al abrir solo la consulta y los dos paneles conservan acciones independientes. Triaje y cronología muestran el encabezado con autor y fecha, la presión separada, los signos vitales, Glasgow y la nota. Solicitudes, resultados y altas comparten la presentación. Se verificaron 18 vistas de servicio y el aislamiento entre empresas en MariaDB descartable, y la distribución de Triaje en Edge a 1440 y 390 px.
+- Las secciones hospitalarias se mantienen visibles con solo el editor o la consulta abiertos. Al abrir los dos se pliegan en barras y vuelven a mostrarse al cerrar cualquiera de los paneles. Edge a 1440 y 390 px verificó los dos órdenes de apertura y que el editor conserva el borrador al abrir y cerrar la consulta.
 
 - Desde la ficha de estancia o la bandeja de cada servicio se registran solicitudes de Laboratorio, Farmacia, Imágenes, Enfermería y otros servicios clínicos. Las transiciones conservan autor y fecha. El resultado o motivo de cancelación se guardan cifrados en el formato de Laravel.
 - La ficha de estancia y las atenciones por servicio reutilizan la cuadrícula de Ambulatorio a todo el ancho. El botón **+** abre el registro a la izquierda y el ojo abre la consulta a la derecha. Las selecciones son independientes y pueden mostrar la misma sección. Los controles respetan los permisos y la empresa activa.

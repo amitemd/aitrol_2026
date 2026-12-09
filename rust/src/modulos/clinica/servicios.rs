@@ -354,7 +354,7 @@ pub(super) fn espacio_estancia(
     let buscar = |clave: Option<&str>| propias.iter().chain(&secciones).find(|s| Some(s.clave) == clave);
     let trabajo = buscar(vista.trabajo).filter(|s| s.escritura);
     let consulta = buscar(vista.consulta);
-    let dividida = trabajo.is_some() || consulta.is_some();
+    let dividida = trabajo.is_some() && consulta.is_some();
     let principal = trabajo.map(|s| s.clave);
     let paralelo = consulta.map(|s| s.clave);
     let abierta = if dividida { "" } else { " open" };
@@ -362,16 +362,9 @@ pub(super) fn espacio_estancia(
     let solo_consulta = trabajo.is_none() && consulta.is_some();
     let clase_consulta = if solo_consulta { " hosp-solo-consulta" } else { "" };
     write!(html, r#"<div id="espacio-estancia" class="amb-ficha-grid hosp-espacio-estancia{clase_consulta}" data-ficha-nativa data-ficha-vista="{modo}" data-panel-activo="resumen">
-        <div class="amb-stack amb-ficha-contenido">"#).unwrap();
-    if solo_consulta {
-        write!(html, r##"<a class="amb-selector-resumen amb-selector-secciones-titulo" href="#panel-clinico">
-            {} Resumen de la estancia {}</a>"##, super::vista::icono("contact"), super::vista::icono("chevron-down")).unwrap();
-    } else {
-        write!(html, r#"<details class="amb-selector-resumen" data-selector-ficha{abierta}>
-        {}<div class="amb-contexto-clinico amb-stack" role="region" aria-label="Resumen de la estancia">{resumen}</div></details>"#,
-            super::ficha::barra("contact", "Resumen de la estancia")).unwrap();
-    }
-    html.push_str(r#"<div id="panel-clinico" class="amb-stack">"#);
+        <div class="amb-stack amb-ficha-contenido"><details class="amb-selector-resumen" data-selector-ficha{abierta}>
+        {}<div class="amb-contexto-clinico amb-stack" role="region" aria-label="Resumen de la estancia">{resumen}</div></details>
+        <div id="panel-clinico">"#, super::ficha::barra("contact", "Resumen de la estancia")).unwrap();
     if let Some(seccion) = trabajo {
         let cerrar = vista.url(None, paralelo);
         abrir_panel(html, seccion.titulo, "Cerrar edición", &cerrar, seccion.icono);
@@ -381,8 +374,6 @@ pub(super) fn espacio_estancia(
             formulario(html, servicio(seccion.clave)?, id, &vista.base, paralelo)?;
         }
         html.push_str("</div></section>");
-    } else if solo_consulta {
-        html.push_str(resumen);
     }
     write!(html, r#"</div></div><aside class="amb-stack amb-indice-clinico">
         <details class="amb-selector-secciones" data-selector-ficha{abierta}>{}
@@ -440,9 +431,9 @@ fn tarjeta_estancia(html: &mut String, vista: &VistaEstancia<'_>, s: &SeccionEst
     let seleccion = if editando || consultando { " amb-card-open" } else { "" };
     let controles = if s.escritura { " hosp-card-edita" } else { "" };
     let icono = super::vista::icono(s.icono);
-    write!(html, r#"<article class="amb-clinical-card{seleccion}{controles}"><div class="amb-clinical-head">
+    write!(html, r#"<article class="amb-clinical-card{seleccion}{controles}" data-seccion-hospitalaria="{}"><div class="amb-clinical-head">
         <span class="amb-icon-tile">{icono}</span><strong>{}</strong></div><div class="amb-card-resumen"><small>{}</small></div>"#,
-        e(s.titulo), e(&s.resumen)).unwrap();
+        e(s.clave), e(s.titulo), e(&s.resumen)).unwrap();
     if s.escritura {
         let url = vista.url((!editando).then_some(s.clave), paralelo);
         let (accion, ancla) = if editando { ("Cerrar edición de", "espacio-estancia") } else { ("Registrar en", "panel-clinico") };

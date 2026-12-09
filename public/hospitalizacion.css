@@ -265,11 +265,20 @@
 .hosp-main--estancia .hosp-episode h2 { font-size: clamp(1.35rem, 2vw, 1.9rem); }
 .hosp-espacio-estancia > #panel-consulta:empty,
 .hosp-espacio-estancia #panel-clinico:empty { display: none; }
-.hosp-solo-consulta .amb-selector-resumen { text-decoration: none; }
-.hosp-solo-consulta .amb-selector-resumen:hover { background: #edf7fa; }
+.hosp-espacio-estancia[data-ficha-vista="habitual"] #panel-clinico { order: -1; }
+.hosp-espacio-estancia.hosp-solo-consulta {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: "ficha consulta" "indice consulta";
+    grid-template-rows: auto 1fr;
+}
+.hosp-solo-consulta > .amb-ficha-contenido { grid-area: ficha; }
+.hosp-solo-consulta > .amb-indice-clinico { grid-area: indice; }
+.hosp-solo-consulta > #panel-consulta { grid-area: consulta; }
 @media (max-width: 740px) {
-    .hosp-espacio-estancia.hosp-solo-consulta[data-ficha-vista="dividida"] {
-        grid-template-areas: "resumen indice" "consulta consulta" "panel panel";
+    .hosp-espacio-estancia.hosp-solo-consulta {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas: "indice" "consulta" "ficha";
+        grid-template-rows: auto;
     }
 }
 .hosp-espacio-estancia .amb-clinical-card { min-height: 92px; }
