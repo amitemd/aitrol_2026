@@ -259,6 +259,14 @@ pub(super) fn vista(
         None,
     );
     listado::resultados(&mut html, "Mapa de camas", "");
+    let destinos = if permisos.actualizar {
+        mapa.espacios
+            .iter()
+            .filter(|espacio| espacio.id.is_some())
+            .count()
+    } else {
+        0
+    };
 
     let consulta = filtro
         .q
@@ -267,7 +275,9 @@ pub(super) fn vista(
         .join(" ")
         .to_lowercase();
     let filtro_activo = !consulta.is_empty() || !unidad.is_empty() || !estado.is_empty();
-    let mut pisos_visibles = 0;
+    let mut navegacion = String::new();
+    let mut tablero = String::new();
+    let mut movimientos_visibles = false;
     for nivel in mapa.pisos.iter().map(Some).chain(std::iter::once(None)) {
         let id_piso = nivel.map(|nivel| nivel.id);
         let nombre = nivel.map_or("Sin piso asignado", |nivel| nivel.nombre.as_str());
@@ -281,6 +291,8 @@ pub(super) fn vista(
         }
         let mut habitaciones = String::new();
         let mut visibles = 0;
+        let mut libres = 0;
+        let mut ocupadas = 0;
         for espacio in mapa.espacios.iter().filter(|espacio| {
             espacio.piso == id_piso && (unidad.is_empty() || espacio.unidad == unidad)
         }) {
@@ -300,42 +312,74 @@ pub(super) fn vista(
                 continue;
             }
             visibles += camas.len();
-            tarjeta_espacio(&mut habitaciones, espacio, &mapa.pisos, &camas, &permisos);
+            libres += camas
+                .iter()
+                .filter(|cama| cama.estado == "disponible")
+                .count();
+            ocupadas += camas.iter().filter(|cama| cama.estado == "ocupada").count();
+            let permite_mover = destinos > usize::from(espacio.id.is_some());
+            movimientos_visibles |=
+                permite_mover && camas.iter().any(|cama| cama.estado != "ocupada");
+            tarjeta_espacio(
+                &mut habitaciones,
+                espacio,
+                &mapa.pisos,
+                &camas,
+                &permisos,
+                permite_mover,
+            );
         }
         if habitaciones.is_empty() && (nivel.is_none() || filtro_activo) {
             continue;
         }
-        pisos_visibles += 1;
         let destino = id_piso.map_or_else(|| "sin-piso".into(), |id| format!("piso-{id}"));
+        let nombre = e(nombre);
         write!(
-            html,
+            navegacion,
+            r##"<a class="amb-btn amb-small" href="#{destino}">{nombre}</a>"##
+        )
+        .unwrap();
+        write!(
+            tablero,
             r#"<section class="hosp-bed-floor" id="{destino}">
-            <header class="hosp-bed-floor-head"><div><h3>{} {}</h3><small>{visibles} {}</small></div>"#,
+            <header class="hosp-bed-floor-head"><div class="hosp-bed-floor-heading"><h3>{} {nombre}</h3>
+            <div class="hosp-bed-floor-stats"><small>{visibles} {}</small><small>{libres} disponibles</small>
+            <small>{ocupadas} ocupadas</small></div></div>"#,
             icono("hospital"),
-            e(nombre),
             if visibles == 1 { "cama" } else { "camas" }
         )
         .unwrap();
         if let Some(nivel) = nivel.filter(|_| permisos.actualizar) {
-            write!(html, r#"<details class="hosp-bed-action"><summary>Editar piso</summary>
+            write!(tablero, r#"<details class="hosp-bed-action"><summary>Editar piso</summary>
                 <form class="amb-form" method="post" action="/hospital/configuracion/pisos/{}">
                     <label>Nombre del piso<input name="nombre_piso" maxlength="40" value="{}" required></label>
                     <label>Orden en el mapa<input type="number" name="orden" min="0" max="9999" value="{}" required></label>
-                    <button class="amb-button amb-button--primary">Guardar piso</button>
+                    <button class="amb-btn hosp-btn-action" type="submit">Guardar piso</button>
                 </form></details>"#, nivel.id, e(&nivel.nombre), nivel.orden).unwrap();
         }
-        html.push_str("</header>");
+        tablero.push_str("</header>");
         if habitaciones.is_empty() {
-            html.push_str(
+            tablero.push_str(
                 r#"<p class="hosp-bed-empty">Este piso aún no tiene salas ni habitaciones.</p>"#,
             );
         } else {
-            write!(html, r#"<div class="hosp-bed-rooms">{habitaciones}</div>"#).unwrap();
+            write!(
+                tablero,
+                r#"<div class="hosp-bed-rooms">{habitaciones}</div>"#
+            )
+            .unwrap();
         }
-        html.push_str("</section>");
+        tablero.push_str("</section>");
     }
-    if pisos_visibles == 0 {
+    if tablero.is_empty() {
         listado::vacio(&mut html, "Sin camas para estos filtros", "bed");
+    } else {
+        html.push_str(r#"<div class="hosp-bed-board" data-hosp-bed-board>"#);
+        if movimientos_visibles {
+            html.push_str(r#"<p class="hosp-bed-instructions">Arrastra una cama sin paciente a otra habitación o usa «Mover cama».</p>"#);
+            dialogo_movimiento(&mut html, mapa);
+        }
+        write!(html, r#"<nav class="hosp-bed-floors" aria-label="Ir a un piso">{navegacion}</nav>{tablero}</div>"#).unwrap();
     }
     html.push_str("</section></section></main>");
     documento("Gestión de camas", html)
@@ -347,7 +391,7 @@ fn formularios(html: &mut String, pisos: &[Piso]) {
             <form class="amb-form" method="post" action="/hospital/configuracion/pisos">
                 <label>Nombre del piso<input name="nombre_piso" maxlength="40" required></label>
                 <label>Orden en el mapa<input type="number" name="orden" min="0" max="9999" value="0" required></label>
-                <button class="amb-button amb-button--primary">Registrar piso</button>
+                <button class="amb-btn hosp-btn-action" type="submit">Registrar piso</button>
             </form>
         </details>
         <details class="amb-panel" id="nueva-habitacion"><summary>{} Nueva sala o habitación</summary>"#,
@@ -367,7 +411,7 @@ fn formularios(html: &mut String, pisos: &[Piso]) {
         html.push_str(r#"</select></label><label>Tipo<select name="tipo_habitacion" required>"#);
         opciones(html, TIPOS);
         html.push_str(r#"</select></label><label>Nombre<input name="nombre_habitacion" maxlength="40" required></label>
-            <button class="amb-button amb-button--primary">Registrar sala o habitación</button></form>"#);
+            <button class="amb-btn hosp-btn-action" type="submit">Registrar sala o habitación</button></form>"#);
     }
     html.push_str("</details></div>");
 }
@@ -378,23 +422,37 @@ fn tarjeta_espacio(
     pisos: &[Piso],
     camas: &[&Cama],
     permisos: &Permisos,
+    permite_mover: bool,
 ) {
+    let total = espacio.camas.len();
+    let ocupadas = espacio
+        .camas
+        .iter()
+        .filter(|cama| cama.estado == "ocupada")
+        .count();
+    let destino = espacio
+        .id
+        .map_or_else(String::new, |id| format!(r#" data-hosp-bed-room="{id}""#));
     write!(
         html,
-        r#"<article class="hosp-bed-room"><header><span class="hosp-bed-room-icon">{}</span>
-        <div><small>{} · {}</small><h4>{}</h4></div></header>"#,
+        r#"<article class="hosp-bed-room"{destino}><header><span class="hosp-bed-room-icon">{}</span>
+        <div class="hosp-bed-room-title"><small>{} · {}</small><h4>{}</h4></div>
+        <small class="hosp-bed-occupancy">{ocupadas}/{total} ocupadas</small></header>"#,
         icono("grid"),
         e(etiqueta(TIPOS, &espacio.tipo)),
         e(etiqueta(UNIDADES, &espacio.unidad)),
         e(&espacio.nombre)
     )
     .unwrap();
+    if total > 0 {
+        write!(html, r#"<meter class="hosp-bed-meter" min="0" max="{total}" value="{ocupadas}" aria-label="Ocupación de la sala">{ocupadas} de {total}</meter>"#).unwrap();
+    }
     if camas.is_empty() {
         html.push_str(r#"<p class="hosp-bed-empty">Sin camas registradas.</p>"#);
     } else {
         html.push_str(r#"<ul class="hosp-bed-grid">"#);
         for cama in camas {
-            tarjeta_cama(html, cama, permisos.actualizar);
+            tarjeta_cama(html, cama, espacio, permisos.actualizar, permite_mover);
         }
         html.push_str("</ul>");
     }
@@ -410,14 +468,14 @@ fn tarjeta_espacio(
             )
             .unwrap();
             opciones(html, ESTADOS_OPERATIVOS);
-            html.push_str(r#"</select></label><button class="amb-button amb-button--primary">Registrar cama</button></form></details>"#);
+            html.push_str(r#"</select></label><button class="amb-btn hosp-btn-action" type="submit">Registrar cama</button></form></details>"#);
         }
         if permisos.actualizar && !pisos.is_empty() {
             write!(html, r#"<details class="hosp-bed-action"><summary>Editar ubicación</summary>
                 <form class="amb-form" method="post" action="/hospital/configuracion/habitaciones/{id}">
                     <label>Piso<select name="id_piso" required><option value="">Selecciona</option>"#).unwrap();
             opciones_pisos(html, pisos, espacio.piso);
-            html.push_str(r#"</select></label><button class="amb-button amb-button--primary">Guardar ubicación</button></form></details>"#);
+            html.push_str(r#"</select></label><button class="amb-btn hosp-btn-action" type="submit">Guardar ubicación</button></form></details>"#);
         }
     } else if permisos.crear && !pisos.is_empty() {
         write!(
@@ -434,17 +492,26 @@ fn tarjeta_espacio(
         opciones_pisos(html, pisos, None);
         html.push_str(r#"</select></label><label>Tipo<select name="tipo_habitacion" required>"#);
         opciones(html, TIPOS);
-        html.push_str(r#"</select></label><button class="amb-button amb-button--primary">Registrar ubicación</button></form></details>"#);
+        html.push_str(r#"</select></label><button class="amb-btn hosp-btn-action" type="submit">Registrar ubicación</button></form></details>"#);
     }
     html.push_str("</article>");
 }
 
-fn tarjeta_cama(html: &mut String, cama: &Cama, actualizar: bool) {
+fn tarjeta_cama(
+    html: &mut String,
+    cama: &Cama,
+    espacio: &Espacio,
+    actualizar: bool,
+    permite_mover: bool,
+) {
     let estado = etiqueta(CAMAS_ESTADOS, &cama.estado);
+    let movible = permite_mover && cama.estado != "ocupada";
+    let arrastre = if movible { r#" draggable="true""# } else { "" };
     write!(
         html,
-        r#"<li class="hosp-bed" id="cama-{}" data-estado="{}">
-        <span class="hosp-bed-icon">{}</span><strong>{}</strong><small>{}</small>"#,
+        r#"<li class="hosp-bed" id="cama-{}" data-estado="{}" tabindex="-1">
+        <div class="hosp-bed-tile"{arrastre}><span class="hosp-bed-icon">{}</span>
+        <div class="hosp-bed-label"><strong>{}</strong><small>{}</small></div>"#,
         cama.id,
         e(&cama.estado),
         icono("bed"),
@@ -452,12 +519,18 @@ fn tarjeta_cama(html: &mut String, cama: &Cama, actualizar: bool) {
         e(estado)
     )
     .unwrap();
+    if movible {
+        write!(html, r#"<button class="amb-btn amb-small hosp-bed-move" type="button" data-hosp-move="{}"
+            data-codigo="{}" data-unidad="{}" data-habitacion="{}" aria-label="Mover cama {}">{} Mover</button>"#,
+            cama.id, e(&cama.codigo), e(&espacio.unidad), e(&espacio.nombre), e(&cama.codigo), icono("grip")).unwrap();
+    }
+    html.push_str("</div>");
     if actualizar && cama.estado != "ocupada" {
         if cama.estado == "limpieza" {
             write!(html, r#"<form class="hosp-bed-release" method="post" action="/hospital/recepcion/camas/{}">
                 <input type="hidden" name="estado_anterior" value="limpieza">
                 <input type="hidden" name="estado" value="disponible">
-                <button class="amb-button" type="submit">Confirmar limpieza y liberar</button>
+                <button class="amb-btn hosp-btn-action" type="submit">Confirmar limpieza y liberar</button>
             </form>"#, cama.id).unwrap();
         }
         write!(
@@ -485,9 +558,50 @@ fn tarjeta_cama(html: &mut String, cama: &Cama, actualizar: bool) {
             )
             .unwrap();
         }
-        html.push_str(r#"</select></label><button class="amb-button" type="submit">Actualizar</button></form></details>"#);
+        html.push_str(r#"</select></label><button class="amb-btn hosp-btn-action" type="submit">Actualizar</button></form></details>"#);
     }
     html.push_str("</li>");
+}
+
+fn dialogo_movimiento(html: &mut String, mapa: &Mapa) {
+    html.push_str(r#"<dialog class="hosp-bed-dialog" data-hosp-bed-dialog aria-labelledby="hosp-bed-move-title">
+        <form class="amb-form" method="post">
+            <h3 id="hosp-bed-move-title">Mover cama</h3>
+            <p data-hosp-bed-move-context></p>
+            <input type="hidden" name="unidad_origen">
+            <input type="hidden" name="habitacion_origen">
+            <label>Sala o habitación de destino<select name="id_habitacion" data-select2-nativo required>
+                <option value="">Selecciona un destino</option>"#);
+    for piso in mapa.pisos.iter().map(Some).chain(std::iter::once(None)) {
+        let mut habitaciones = mapa
+            .espacios
+            .iter()
+            .filter(|espacio| espacio.piso == piso.map(|piso| piso.id))
+            .filter_map(|espacio| espacio.id.map(|id| (id, espacio)))
+            .peekable();
+        if habitaciones.peek().is_none() {
+            continue;
+        }
+        write!(
+            html,
+            r#"<optgroup label="{}">"#,
+            e(piso.map_or("Sin piso asignado", |piso| piso.nombre.as_str()))
+        )
+        .unwrap();
+        for (id, espacio) in habitaciones {
+            write!(
+                html,
+                r#"<option value="{id}">{} · {}</option>"#,
+                e(etiqueta(UNIDADES, &espacio.unidad)),
+                e(&espacio.nombre)
+            )
+            .unwrap();
+        }
+        html.push_str("</optgroup>");
+    }
+    html.push_str(r#"</select></label><p role="alert" class="hosp-bed-move-error" data-hosp-bed-move-error hidden></p>
+        <div class="hosp-bed-dialog-actions"><button class="amb-btn" type="button" data-hosp-bed-cancel>Cancelar</button>
+        <button class="amb-btn hosp-btn-action" type="submit">Mover cama</button></div></form></dialog>"#);
 }
 
 #[cfg(test)]
@@ -502,25 +616,35 @@ mod pruebas {
                 nombre: "Segundo piso".into(),
                 orden: 2,
             }],
-            espacios: vec![Espacio {
-                id: Some(8),
-                piso: Some(7),
-                unidad: "uci".into(),
-                nombre: "Sala <Norte>".into(),
-                tipo: "sala".into(),
-                camas: vec![
-                    Cama {
-                        id: 9,
-                        codigo: "NORTE-1".into(),
-                        estado: "ocupada".into(),
-                    },
-                    Cama {
-                        id: 10,
-                        codigo: "NORTE-2".into(),
-                        estado: "limpieza".into(),
-                    },
-                ],
-            }],
+            espacios: vec![
+                Espacio {
+                    id: Some(8),
+                    piso: Some(7),
+                    unidad: "uci".into(),
+                    nombre: "Sala <Norte>".into(),
+                    tipo: "sala".into(),
+                    camas: vec![
+                        Cama {
+                            id: 9,
+                            codigo: "NORTE-1".into(),
+                            estado: "ocupada".into(),
+                        },
+                        Cama {
+                            id: 10,
+                            codigo: "NORTE-2".into(),
+                            estado: "limpieza".into(),
+                        },
+                    ],
+                },
+                Espacio {
+                    id: Some(11),
+                    piso: None,
+                    unidad: "hospitalizacion".into(),
+                    nombre: "Sala Sur".into(),
+                    tipo: "sala".into(),
+                    camas: Vec::new(),
+                },
+            ],
         };
         let filtro = Filtros {
             q: "",
@@ -542,6 +666,8 @@ mod pruebas {
         assert!(html.contains("Sala &lt;Norte&gt;"));
         assert!(html.contains("NORTE-2") && !html.contains("NORTE-1"));
         assert!(html.contains("Confirmar limpieza y liberar") && html.contains("Agregar cama"));
+        assert!(html.contains(r#"data-hosp-move="10""#));
+        assert!(html.contains(r#"<option value="11">Hospitalización · Sala Sur</option>"#));
         assert!(!html.contains("/hospital/estancias/"));
 
         let consulta = vista(
@@ -557,8 +683,26 @@ mod pruebas {
         )
         .0;
         assert!(consulta.contains(r#"id="cama-9" data-estado="ocupada""#));
+        assert!(!consulta.contains("data-hosp-bed-dialog"));
         assert!(
             !consulta.contains("<summary>Agregar cama") && !consulta.contains("Cambiar estado")
         );
+        let edicion = vista(
+            "Usuario",
+            false,
+            &mapa,
+            &filtro,
+            ("", "", ""),
+            Permisos {
+                crear: false,
+                actualizar: true,
+            },
+        )
+        .0;
+        assert!(
+            edicion.contains(r#"data-hosp-move="10""#)
+                && !edicion.contains(r#"data-hosp-move="9""#)
+        );
+        assert!(edicion.contains("1/2 ocupadas"));
     }
 }

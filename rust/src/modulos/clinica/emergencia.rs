@@ -218,7 +218,7 @@ async fn pantalla(
             if puede_registrar {
                 html.push_str(r#"<nav class="hosp-recepcion-acciones" aria-label="Acciones de Emergencia">"#);
                 for accion in acciones(&fase) {
-                    write!(html,r#"<a class="amb-button" href="{RUTA_EMERGENCIA}?estancia={id}&amp;panel={accion}">{}</a>"#,etiqueta(EVENTOS,accion)).unwrap();
+                    write!(html,r#"<a class="amb-btn amb-small" href="{RUTA_EMERGENCIA}?estancia={id}&amp;panel={accion}">{}</a>"#,etiqueta(EVENTOS,accion)).unwrap();
                 }
                 html.push_str("</nav>");
                 if let Some(accion)=q.get("panel").map(String::as_str).or_else(|| if fase=="sin_triaje" {Some("triaje")}else{None})
@@ -314,7 +314,7 @@ fn paginar(html: &mut String, base: &str, pagina: u64, mas: bool) {
     if pagina > 1 {
         write!(
             html,
-            r#"<a class="amb-button" href="{base}pagina={}">Anterior</a>"#,
+            r#"<a class="amb-btn amb-small" href="{base}pagina={}">Anterior</a>"#,
             pagina - 1
         )
         .unwrap();
@@ -322,7 +322,7 @@ fn paginar(html: &mut String, base: &str, pagina: u64, mas: bool) {
     if mas {
         write!(
             html,
-            r#"<a class="amb-button" href="{base}pagina={}">Siguiente</a>"#,
+            r#"<a class="amb-btn amb-small" href="{base}pagina={}">Siguiente</a>"#,
             pagina + 1
         )
         .unwrap();
@@ -382,7 +382,7 @@ fn formulario(
         ""
     };
     write!(html,r#"<label>Nota clínica<textarea name="hosp_detalle" maxlength="6000"{obligatorio}></textarea></label>
-        <button class="amb-button">Guardar registro</button></form>"#).unwrap();
+        <button class="amb-btn hosp-btn-action" type="submit">Guardar registro</button></form>"#).unwrap();
     Ok(())
 }
 fn selector(html: &mut String, nombre: &str, titulo: &str, lista: &[(&str, &str)]) {

@@ -1859,6 +1859,18 @@ mod pruebas {
             assert!(vista.contains("Segundo nivel") && vista.contains("DESTINO") && !vista.contains("CAMA-PROPIA"));
             assert!(!vista.contains("/hospital/estancias/nueva"));
             peticion("GET",&format!("{mapa}?piso={piso}"),&sesion_ajena,"",422);
+            let mover = format!("{mapa}/camas/{cama}/mover");
+            let cambio = format!("id_habitacion={habitacion}&unidad_origen=uci&habitacion_origen=Sala+propia");
+            peticion("POST",&mover,&sesion_ajena,&cambio,404);
+            peticion("POST",&mover,&sesion_propia,&cambio.replace("Sala+propia","Origen+incorrecto"),409);
+            peticion("POST",&mover,&sesion_propia,&cambio,303);
+            peticion("POST",&mover,&sesion_propia,&cambio,303);
+            assert_eq!(db.exec_first::<(String,String,String),_>(
+                "SELECT unidad,habitacion,estado FROM hosp_camas WHERE id_empresa=? AND id=?",(propia,cama)).unwrap(),
+                Some(("hospitalizacion".into(),"Sala de prueba".into(),"disponible".into())));
+            peticion("POST",habitaciones,&sesion_propia,&format!("unidad_habitacion=uci&tipo_habitacion=sala&nombre_habitacion=Sala+propia&id_piso={piso}"),303);
+            let origen = db.exec_first::<u64,_>("SELECT id FROM hosp_habitaciones WHERE id_empresa=? AND nombre='Sala propia'",(propia,)).unwrap().unwrap();
+            peticion("POST",&mover,&sesion_propia,&format!("id_habitacion={origen}&unidad_origen=hospitalizacion&habitacion_origen=Sala+de+prueba"),303);
             assert!(peticion("GET","/hospital/estancias/nueva",&sesion_propia,"",200).contains("CAMA-PROPIA"));
             let documento_hospital = format!("INGRESO-{sufijo}");
             let identificar = json!({"tipo_documento":3,"hosp_documento":documento_hospital}).to_string();
@@ -1882,6 +1894,7 @@ mod pruebas {
             peticion("GET",&ficha,"","",303);
             peticion("POST","/hospital/estancias",&sesion_propia,&format!("{ingreso}&unidad=hospitalizacion&id_cama={destino}").replace("unidad=uci&",""),422);
             peticion("POST",&format!("/hospital/recepcion/camas/{cama}"),&sesion_propia,"estado=bloqueada",422);
+            peticion("POST",&mover,&sesion_propia,&cambio,409);
             peticion("POST",&format!("{ficha}/traslado"),&sesion_propia,&format!("id_cama={destino}"),303);
             let lab="/hospital/servicios/laboratorio";
             assert!(peticion("GET",&format!("{lab}?estancia={estancia}"),&sesion_propia,"",200).contains("Tipo de muestra"));

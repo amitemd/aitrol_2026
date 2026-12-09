@@ -79,6 +79,7 @@ pub(super) fn rutas() -> Router<Estado> {
         .route("/hospital/estancias/{estancia}/traslado", post(trasladar))
         .route("/hospital/estancias/{estancia}/egreso", post(egresar))
         .route("/hospital/recepcion/camas/{cama}", post(estado_cama))
+        .route("/hospital/recepcion/camas/{cama}/mover", post(mover_cama))
         .layer(DefaultBodyLimit::max(64 * 1024))
 }
 
@@ -260,7 +261,7 @@ async fn nueva(State(estado): State<Estado>, headers: HeaderMap, Query(filtros):
             <div class="hosp-form-grid"><label>Tipo de identificación<select name="tipo_documento" required><option value="1">Cédula</option>
                 <option value="3">Pasaporte</option></select></label>
             <label>Identificación<input name="hosp_documento" maxlength="30" autocomplete="off" required></label>
-            <div class="hosp-buscar"><button class="amb-button" type="button" data-hosp-identificar>Buscar paciente</button></div>
+            <div class="hosp-buscar"><button class="amb-btn hosp-btn-action" type="button" data-hosp-identificar>Buscar paciente</button></div>
             <p class="hosp-aviso" role="status" data-hosp-resultado></p>
             <label>Nombres<input name="hosp_nombre" maxlength="100"></label>
             <label>Apellidos<input name="hosp_apellido" maxlength="100"></label>
@@ -285,7 +286,7 @@ async fn nueva(State(estado): State<Estado>, headers: HeaderMap, Query(filtros):
         for grupo in perfil::GRUPOS { write!(html,r#"<option>{grupo}</option>"#).unwrap(); }
         html.push_str(r#"</select></label><label>Fuente del grupo sanguíneo<input name="hosp_sangre_fuente" maxlength="200"></label>
             </div><label>Motivo de ingreso<textarea name="hosp_motivo" maxlength="4000" required></textarea></label>
-            <button class="amb-button amb-button--primary" type="submit">Registrar ingreso</button></form>"#);
+            <button class="amb-btn hosp-btn-action" type="submit">Registrar ingreso</button></form>"#);
         Ok(cerrar("Nuevo ingreso",html))
     }).await
 }
@@ -668,6 +669,60 @@ async fn egresar(
     }).await
 }
 
+async fn mover_cama(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(registro): Path<String>,
+    request: Request,
+) -> Response {
+    let datos = match administracion::datos(request).await {
+        Ok(datos) => datos,
+        Err(respuesta) => return respuesta,
+    };
+    administracion::ejecutar(estado, headers, Acceso::Lectura(RECEPCION), true, move |db, sesion| {
+        exigir(&sesion, CAMAS, "actualizar")?;
+        let cama = id_ruta(&registro)?;
+        let destino = id_valido(&datos["id_habitacion"], "id_habitacion")?
+            .ok_or(Error::Campo("id_habitacion", "Selecciona la sala o habitación de destino."))?;
+        let unidad_origen = requerido(&datos, "unidad_origen", 24)?;
+        let habitacion_origen = requerido(&datos, "habitacion_origen", 40)?;
+        let empresa = sesion.empresa;
+        transaccion_empresa(db, empresa, |db| {
+            let (unidad, habitacion, codigo, ocupada): (String, String, String, bool) = db.exec_first(
+                "SELECT c.unidad,c.habitacion,c.codigo,c.estado='ocupada' OR EXISTS (
+                    SELECT 1 FROM hosp_estancias e WHERE e.id_empresa=c.id_empresa
+                    AND e.id_cama=c.id AND e.egreso_at IS NULL)
+                 FROM hosp_camas c WHERE c.id_empresa=? AND c.id=? FOR UPDATE",
+                (empresa,cama),
+            )?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+            if ocupada {
+                return Err(Error::Conflicto("La cama está ocupada. Gestiona el traslado desde la ficha de estancia."));
+            }
+            let (unidad_destino, habitacion_destino): (String, String) = db.exec_first(
+                "SELECT unidad,nombre FROM hosp_habitaciones WHERE id_empresa=? AND id=?",
+                (empresa,destino),
+            )?.ok_or(Error::Campo("id_habitacion", "Selecciona una sala o habitación de esta empresa."))?;
+            if unidad == unidad_destino && habitacion == habitacion_destino {
+                return Ok(());
+            }
+            if unidad != unidad_origen || habitacion != habitacion_origen {
+                return Err(Error::Conflicto("La ubicación de la cama cambió. Actualiza el mapa antes de moverla."));
+            }
+            if db.exec_first::<u64,_>(
+                "SELECT id FROM hosp_camas WHERE id_empresa=? AND unidad=? AND habitacion=? AND codigo=?",
+                (empresa,&unidad_destino,&habitacion_destino,&codigo),
+            )?.is_some() {
+                return Err(Error::Campo("id_habitacion", "Ya hay una cama con ese código en el destino."));
+            }
+            let marca = marca(db);
+            db.exec_drop(&format!("UPDATE hosp_camas SET unidad=?,habitacion=?,updated_at={marca}
+                WHERE id_empresa=? AND id=?"), (unidad_destino,habitacion_destino,empresa,cama))?;
+            Ok(())
+        })?;
+        Ok(resultado_camas(&sesion, "Cama movida.", &format!("cama-{cama}")))
+    }).await
+}
+
 async fn estado_cama(
     State(estado): State<Estado>,
     headers: HeaderMap,
@@ -745,14 +800,14 @@ async fn ficha(
             write!(html,r#"<form class="amb-form" method="post" action="/hospital/estancias/{id}/traslado"><label>Cama de destino
                 <select name="id_cama" required><option value="">Selecciona una cama disponible</option>"#).unwrap();
             camas(&mut html,db,sesion.empresa)?;
-            html.push_str(r#"</select></label><button class="amb-button" type="submit">Registrar traslado</button></form>"#);
+            html.push_str(r#"</select></label><button class="amb-btn hosp-btn-action" type="submit">Registrar traslado</button></form>"#);
         }
         if egreso.is_none() && cifrado.is_some() && sesion.cuenta.permiso(ALTAS,"leer") && sesion.cuenta.permiso(ALTAS,"actualizar") {
             write!(html,r#"<form class="amb-form" method="post" action="/hospital/estancias/{id}/egreso"><label>Tipo de egreso
                 <select name="egreso" required><option value="">Selecciona</option>"#).unwrap();
             opciones(&mut html,EGRESOS);
             html.push_str(r#"</select></label><label>Resumen de alta<textarea name="hosp_resumen" maxlength="12000" required></textarea></label>
-                <button class="amb-button" type="submit">Registrar egreso</button></form>"#);
+                <button class="amb-btn hosp-btn-action" type="submit">Registrar egreso</button></form>"#);
         }
         html.push_str("</section>");
         super::servicios::enlaces_estancia(db, &sesion, id, &unidad, egreso.is_none() && cifrado.is_some(), &mut html)?;

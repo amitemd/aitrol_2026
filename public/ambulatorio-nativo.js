@@ -10,6 +10,118 @@ if (panelesCreacion.length) {
     window.addEventListener("hashchange", abrir);
 }
 
+const tableroCamas = document.querySelector("[data-hosp-bed-board]");
+const dialogoCamas = tableroCamas?.querySelector("[data-hosp-bed-dialog]");
+if (dialogoCamas) {
+    const formulario = dialogoCamas.querySelector("form");
+    const destino = formulario.elements.id_habitacion;
+    const contexto = formulario.querySelector("[data-hosp-bed-move-context]");
+    const error = formulario.querySelector("[data-hosp-bed-move-error]");
+    const cancelar = formulario.querySelector("[data-hosp-bed-cancel]");
+    const confirmar = formulario.querySelector('button[type="submit"]');
+    const habitaciones = [...tableroCamas.querySelectorAll("[data-hosp-bed-room]")];
+    let arrastrada;
+    let accion;
+
+    function abrirMovimiento(boton, idDestino = "") {
+        if (dialogoCamas.open) return;
+        accion = boton;
+        const { hospMove: cama, codigo, unidad, habitacion } = boton.dataset;
+        formulario.action = "/hospital/recepcion/camas/" + cama + "/mover";
+        formulario.elements.unidad_origen.value = unidad;
+        formulario.elements.habitacion_origen.value = habitacion;
+        const origen = boton.closest("[data-hosp-bed-room]")?.dataset.hospBedRoom;
+        for (const opcion of destino.options) opcion.disabled = opcion.value === origen;
+        destino.value = idDestino;
+        contexto.textContent = "Cama " + codigo + " · " + habitacion;
+        error.hidden = true;
+        dialogoCamas.showModal();
+        (idDestino ? confirmar : destino).focus();
+    }
+
+    function limpiarArrastre() {
+        arrastrada = undefined;
+        for (const sala of habitaciones) {
+            sala.removeAttribute("data-hosp-bed-ready");
+            sala.removeAttribute("data-hosp-bed-over");
+        }
+    }
+
+    tableroCamas.addEventListener("click", (evento) => {
+        const boton = evento.target.closest("[data-hosp-move]");
+        if (boton) abrirMovimiento(boton);
+    });
+    tableroCamas.addEventListener("dragstart", (evento) => {
+        const boton = evento.target.closest(".hosp-bed-tile[draggable]")?.querySelector("[data-hosp-move]");
+        if (!boton || !evento.dataTransfer) return;
+        arrastrada = boton;
+        evento.dataTransfer.setData("text/plain", boton.dataset.hospMove);
+        evento.dataTransfer.effectAllowed = "move";
+        const origen = boton.closest("[data-hosp-bed-room]");
+        for (const sala of habitaciones) sala.toggleAttribute("data-hosp-bed-ready", sala !== origen);
+    });
+    tableroCamas.addEventListener("dragend", limpiarArrastre);
+    tableroCamas.addEventListener("dragover", (evento) => {
+        if (!arrastrada) return;
+        evento.preventDefault();
+        const sala = evento.target.closest("[data-hosp-bed-ready]");
+        for (const opcion of habitaciones) opcion.toggleAttribute("data-hosp-bed-over", opcion === sala);
+        if (evento.dataTransfer) evento.dataTransfer.dropEffect = sala ? "move" : "none";
+    });
+    tableroCamas.addEventListener("dragleave", (evento) => {
+        const sala = evento.target.closest("[data-hosp-bed-over]");
+        if (sala && !sala.contains(evento.relatedTarget)) sala.removeAttribute("data-hosp-bed-over");
+    });
+    tableroCamas.addEventListener("drop", (evento) => {
+        if (!arrastrada) return;
+        evento.preventDefault();
+        const sala = evento.target.closest("[data-hosp-bed-ready]");
+        const boton = arrastrada;
+        limpiarArrastre();
+        if (sala) abrirMovimiento(boton, sala.dataset.hospBedRoom);
+    });
+
+    cancelar.addEventListener("click", () => dialogoCamas.close());
+    dialogoCamas.addEventListener("cancel", (evento) => {
+        if (confirmar.disabled) evento.preventDefault();
+    });
+    dialogoCamas.addEventListener("close", () => accion?.focus());
+    formulario.addEventListener("submit", async (evento) => {
+        evento.preventDefault();
+        if (confirmar.disabled) return;
+        const datos = new URLSearchParams(new FormData(formulario));
+        error.hidden = true;
+        confirmar.disabled = cancelar.disabled = destino.disabled = true;
+        formulario.setAttribute("aria-busy", "true");
+        try {
+            const respuesta = await fetch(formulario.action, {
+                method: "POST",
+                headers: { Accept: "application/json" },
+                body: datos,
+                signal: AbortSignal.timeout(15000),
+            });
+            if (respuesta.ok) {
+                const url = "/hospital/recepcion#cama-" + accion.dataset.hospMove;
+                if (window.location.search) {
+                    window.location.assign(url);
+                } else {
+                    history.replaceState(null, "", url);
+                    window.location.reload();
+                }
+                return;
+            }
+            const detalle = await respuesta.json().catch(() => null);
+            error.textContent = detalle?.message || "No se pudo mover la cama. Actualiza el mapa e intenta de nuevo.";
+        } catch {
+            error.textContent = "No se recibió confirmación. Actualiza el mapa para verificar la ubicación de la cama.";
+        } finally {
+            confirmar.disabled = cancelar.disabled = destino.disabled = false;
+            formulario.removeAttribute("aria-busy");
+        }
+        error.hidden = false;
+    });
+}
+
 document.addEventListener("submit", (evento) => {
     if (evento.submitter?.hasAttribute("data-confirmar-turno")
         && !window.confirm(`¿${evento.submitter.textContent.trim()}?`)) {

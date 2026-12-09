@@ -84,6 +84,7 @@ pub(super) fn icono(clave: &str) -> String {
         "grid" => {
             r#"<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 9h16M9 9v11m6-11v11"/>"#
         }
+        "grip" => r#"<path d="M12 3v18M3 12h18M9 6l3-3 3 3m-6 12 3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3"/>"#,
         "droplet" => {
             r#"<path d="M10 3h4m-3 0v7L5 18a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-6-8V3M8 15h8"/>"#
         }

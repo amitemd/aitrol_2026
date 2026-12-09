@@ -495,7 +495,7 @@ fn paginas(html: &mut String, base: &str, pagina: u32, siguiente: bool, param: &
     if pagina > 1 {
         write!(
             html,
-            r#"<a class="amb-button" href="{base}{param}={}">Anterior</a>"#,
+            r#"<a class="amb-btn amb-small" href="{base}{param}={}">Anterior</a>"#,
             pagina - 1
         )
         .unwrap();
@@ -503,7 +503,7 @@ fn paginas(html: &mut String, base: &str, pagina: u32, siguiente: bool, param: &
     if siguiente {
         write!(
             html,
-            r#"<a class="amb-button" href="{base}{param}={}">Siguiente</a>"#,
+            r#"<a class="amb-btn amb-small" href="{base}{param}={}">Siguiente</a>"#,
             pagina + 1
         )
         .unwrap();
@@ -526,7 +526,7 @@ fn formulario(html: &mut String, servicio: &Servicio, estancia: u64) -> Result<(
         };
         write!(html,r#"<label>{titulo}<input type="{tipo}" name="hosp_campos[{clave}]" maxlength="240"></label>"#).unwrap();
     }
-    html.push_str(r#"</div><button class="amb-button">Registrar solicitud</button></form>"#);
+    html.push_str(r#"</div><button class="amb-btn hosp-btn-action" type="submit">Registrar solicitud</button></form>"#);
     Ok(())
 }
 
@@ -765,7 +765,7 @@ async fn detalle(
             write!(html,r#"<form class="amb-form" action="{}" method="post"><label>Nuevo estado<select name="estado" required>"#,ficha(&area,id)).unwrap();
             opciones(&mut html,transiciones);
             write!(html,r#"</select></label><label>{} o motivo de cancelación<textarea name="hosp_resultado" maxlength="12000"></textarea></label>
-                <button class="amb-button">Actualizar estado</button></form>"#,config.resultado).unwrap();
+                <button class="amb-btn hosp-btn-action" type="submit">Actualizar estado</button></form>"#,config.resultado).unwrap();
         }
         html.push_str(r#"</div><section class="hosp-ficha-estancia hosp-module-card"><h2>Historial</h2><ol class="hosp-timeline">"#);
         let eventos:Vec<(String,Option<String>,String,String)>=db.exec("SELECT h.estado,h.detalle,h.created_at,u.name
