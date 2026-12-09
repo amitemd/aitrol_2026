@@ -356,6 +356,22 @@ body:has(#amb-medicamento) .select2-results__option { overflow-wrap: anywhere; }
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+/* El tema de Select2 usa variables de Bootstrap. Las vistas clínicas cargan su propia paleta. */
+.select2-container--default {
+    --bs-body-color: var(--amb-ink);
+    --bs-body-bg: var(--amb-paper);
+    --bs-emphasis-color: var(--amb-ink);
+    --bs-secondary-color: var(--amb-muted);
+    --bs-secondary-bg: #edf3f6;
+    --bs-tertiary-bg: #edf5fa;
+    --bs-border-color: #c7d7e1;
+    --bs-border-width: 1px;
+    --bs-border-radius: 7px;
+    --bs-border-radius-sm: 5px;
+    --bs-box-shadow: 0 6px 20px #162e4226;
+    --bs-box-shadow-inset: inset 0 1px 2px #162e420a;
+}
 .amb-new .amb-turno-form { grid-template-columns: minmax(0, 1fr); }
 .amb-turno-bloque {
     display: grid;
@@ -379,8 +395,6 @@ body:has(#amb-medicamento) .select2-results__option { overflow-wrap: anywhere; }
 }
 .amb-turno-form .amb-checkbox { display: inline-flex; align-items: center; gap: 7px; }
 .amb-turno-form .amb-checkbox input { width: auto; min-height: 0; }
-body:has(#nuevo-turno) .select2-dropdown { background: var(--amb-paper); border-color: #b9ceda; box-shadow: 0 6px 20px #162e4226; }
-body:has(#nuevo-turno) .select2-dropdown .select2-results__option { text-transform: none; }
 @media (max-width: 460px) {
     .amb-turno-bloque { grid-template-columns: minmax(0, 1fr); }
     .amb-turno-bloque .amb-turno-direccion { grid-column: auto; }

@@ -175,7 +175,7 @@ pub(super) fn filtros(
     )
     .unwrap();
     for &(campo, titulo, valores, seleccionado) in selectores {
-        write!(html, r#"<label>{titulo}<select name="{campo}">"#).unwrap();
+        write!(html, r#"<label>{titulo}<select name="{campo}" data-minimum-results-for-search="8">"#).unwrap();
         for &(valor, etiqueta) in valores {
             write!(
                 html,
