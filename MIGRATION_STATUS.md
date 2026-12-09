@@ -7,15 +7,15 @@ La copia de trabajo contiene Laravel 13 en la raíz, Rust en `rust/` y los recur
 | Medida | Resultado |
 | --- | --- |
 | Módulos con paquete Laravel | 12, además de los flujos transversales de autenticación, administración, auditoría e integraciones. |
-| Acciones HTTP registradas por Laravel | 1.010 entradas de `route:list`. El inventario de funciones no HTTP continúa. |
+| Acciones HTTP registradas por Laravel | 1.012 entradas de `route:list` en la revisión actual. El inventario de funciones no HTTP continúa. |
 | Recursos localizados | 281 entradas API, 44 controladores en las carpetas HTTP revisadas, 220 plantillas Blade, incluidas las parciales, 100 archivos de migración, 2 jobs en `app/Jobs` y 52 archivos de pruebas Laravel en disco. |
-| Registros nativos de Rust | 1.106 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
-| Candidatos automáticos a equivalencia | 594 de 1.010 entradas de Laravel, un 58,81 % de coincidencia estructural. |
-| Estado de los candidatos | 594 coincidencias parciales. La matriz registra las rutas con pruebas HTTP y el cotejo funcional pendiente. |
-| Entradas sin coincidencia automática | 416. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
+| Registros nativos de Rust | 1.116 pares de método y patrón, incluyendo HEAD y rutas de soporte propias. |
+| Candidatos automáticos a equivalencia | 595 de 1.012 entradas de Laravel. |
+| Estado de los candidatos | 595 coincidencias estructurales con cotejo funcional por flujo. |
+| Entradas sin coincidencia automática | 417. Incluyen posibles alias, rutas pendientes y entradas de framework por clasificar. |
 | Menú lateral | El mapa nativo incluye los diez listados de Caja y bancos, las dieciocho secciones de Recursos humanos y los cinco catálogos de Inventarios. |
 | Evidencia reciente | Migración web de Recursos humanos y catálogos de Inventarios con las plantillas del respaldo como referencia. |
-| Verificación diferencial completa | 0 de 1.010 entradas. El porcentaje de implementación funcional queda pendiente de evaluar por flujo. |
+| Verificación diferencial completa | La revisión estructural actual requiere cotejo funcional por flujo. |
 | Comparaciones visuales completas | 0. El comparador queda preparado para ejecutarse con las dos instancias y datos equivalentes. |
 
 El inventario módulo por módulo y método por método está en [MIGRATION_PARITY_MATRIX.md](MIGRATION_PARITY_MATRIX.md). [ROUTE_PARITY.md](ROUTE_PARITY.md) documenta cómo regenerarlo y los alias revisados.
@@ -223,7 +223,8 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 - **ERP administrativo**. Completar edición y anulación de órdenes de compra, solicitud previa y presupuestos, operaciones de Ventas e Inventarios, Caja y bancos, Activos fijos, Recursos humanos y flujos tributarios. Verificar la API con token, procesos de cola y reportes con casos de referencia por flujo.
 - **Hospitalización**. Migrar la agenda quirúrgica con quirófanos, disponibilidad, reprogramación y etapas. Completar el autoguardado visual y la consulta de secciones de Emergencia, y los filtros y el censo de egresados de Recepción.
 - **Ambulatorio**. Completar el autoguardado y edición de borradores de receta, los flujos restantes de secciones clínicas y el cotejo visual de ficha e impresión con Laravel.
-- **Vicky**. En Laravel, `/asistente/vicky` usa la cartera del módulo en la sucursal activa si la vista opcional de empresa está deshabilitada o falla. Las consultas conservan el permiso del informe y las solicitudes de cobro y pago enlazan al módulo correspondiente. Pasaron 93 pruebas de Vicky y los cálculos de cartera en SQLite descartable. La ruta nativa y su cotejo diferencial siguen pendientes.
+- **Vicky**. El panel administrativo de Rust carga el asistente y atiende `POST /asistente/vicky` en el mismo origen del navegador. La consulta nativa usa sesión, empresa, permisos y sucursal cuando corresponde. Ventas, compras, bancos, cartera, directorios y contabilidad se consultan localmente. Las guías de módulos admiten Vicky Core por HTTP en red privada, con un identificador de empresa derivado y sin enviar la pregunta libre ni datos del ERP. Quedan pendientes la paridad de interpretación libre, valoración y correo.
+- La prueba HTTP con MariaDB descartable verificó el origen público leído desde el perfil, la sesión, el rechazo de otro origen, ventas y cartera. Una instancia local simulada verificó el protocolo de Vicky Core y Edge verificó que el botón abre el chat y muestra la respuesta.
 
 ### Accesos clínicos y PostgreSQL
 
@@ -346,7 +347,7 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 - La cola de Emergencia filtra pacientes por fase y muestra prioridad y salidas. La cronología se vincula con cada ingreso a la unidad. El registro valida el movimiento y la revisión anterior, conserva Glasgow y la clasificación registrada y exige justificar cambios de prioridad respecto a la sugerida por las reglas existentes.
 - Triaje muestra en vivo los componentes de Glasgow y el total cuando las tres respuestas son evaluables. Usa la paleta de Aitrol Borja para los rangos 3–8, 9–12, 13–14 y 15. La prioridad clínica conserva su selección y validación. Pasaron 75 pruebas generales de Rust. La prueba HTTP en MariaDB descartable comprobó la vista dividida en 16 servicios y el guardado y la consulta del Glasgow registrado.
 - En Edge a 1440 y 390 píxeles se verificaron la disposición de los paneles, el cálculo y los colores de Glasgow. La prueba de cambio de panel usó respuestas HTML capturadas de Rust y confirmó que el formulario de edición conserva lo escrito.
-- Los formularios clínicos nativos muestran avisos y confirmaciones con SweetAlert2 y conservan los datos ante errores de guardado. Emergencia indica el campo que requiere corrección y acepta la coma decimal en los signos vitales numéricos. Triaje y Valoración guardan cambios válidos sobre el mismo registro y recuperan la última edición propia al recargar.
+- Los formularios clínicos nativos muestran avisos y confirmaciones con SweetAlert2 y conservan los datos ante errores de guardado. Emergencia indica el campo que requiere corrección y acepta la coma decimal en los signos vitales numéricos. Triaje y Valoración guardan cambios válidos sobre el mismo registro y recuperan la última edición propia al recargar. La presión sistólica y diastólica se introducen en campos separados y se conservan en el formato histórico del registro.
 - Los datos principales de la estancia se distribuyen en una cuadrícula y el motivo y el egreso tienen su propio resumen. El mapa de camas muestra paciente, ubicación, ingreso y procedencia al pasar por una cama ocupada si el usuario tiene permiso para consultar la ficha. Las tarjetas hospitalarias comparten los controles de Ambulatorio e identifican cada servicio con su icono.
 - La prueba HTTP con MariaDB descartable comprobó el rechazo por campo, el guardado sin duplicados, la recuperación del triaje y el aislamiento entre empresas al consultar una cama. En Edge se verificaron la alerta del formulario, el autoguardado, la vista rápida de la cama y la distribución de los datos principales a 1440 y 390 píxeles.
 

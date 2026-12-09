@@ -463,6 +463,12 @@ for (const formulario of document.querySelectorAll("[data-emergencia-autoguardad
     let guardando = false;
     let pendiente;
     let temporizador;
+    const presion = [...formulario.querySelectorAll("[data-emergencia-presion]")];
+    function requerirParDePresion() {
+        const iniciada = presion.some(campo => campo.value.trim());
+        for (const campo of presion) campo.required = iniciada;
+    }
+    requerirParDePresion();
 
     async function refrescarEstancia() {
         const actual = location.href;
@@ -537,6 +543,7 @@ for (const formulario of document.querySelectorAll("[data-emergencia-autoguardad
     }
 
     function programar() {
+        requerirParDePresion();
         cambio += 1;
         estado.textContent = "Cambios pendientes…";
         clearTimeout(temporizador);

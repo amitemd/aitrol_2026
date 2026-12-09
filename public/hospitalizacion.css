@@ -427,7 +427,7 @@
 .hosp-main, .hosp-top, body:has(.hosp-main) .select2-container--open .select2-results { text-transform: uppercase; }
 .hosp-main input, .hosp-main textarea, .hosp-main select { text-transform: inherit; }
 .hosp-main .hosp-unit-symbol { text-transform: none; }
-.hosp-main input:is([type="number"], [name="hosp_campos[pa]"]),
+.hosp-main input:is([type="number"], [data-emergencia-presion]),
 .hosp-main .hosp-numeric { text-align: end; font-variant-numeric: tabular-nums; }
 .hosp-main .hosp-ed-time { text-align: end; }
 

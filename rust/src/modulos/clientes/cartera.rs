@@ -8,20 +8,36 @@ use crate::{
     vista_acceso::escapar,
 };
 
-fn facturas(db: &Conexion) -> String {
+fn facturas(db: &Conexion, buscar: bool) -> String {
     let entero = db.sql("SIGNED", "BIGINT");
     let vencimiento = db.sql(
         "DATE_ADD(f.fecha, INTERVAL COALESCE(CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(f.datos_factura, '$.plazo_dias')), 'null') AS SIGNED), 0) DAY)",
         "f.fecha + COALESCE(NULLIF(f.datos_factura->>'plazo_dias', 'null')::integer, 0)",
     );
-    let texto = db.sql("CHAR", "TEXT");
+    let (patron, filtro) = if buscar {
+        let texto = db.sql("CHAR", "TEXT");
+        (
+            format!(", CONCAT('%', CAST(? AS {texto}), '%') AS patron"),
+            db.sql(
+                "AND (CONVERT(LOWER(f.numero) USING utf8mb4) COLLATE utf8mb4_unicode_ci LIKE CONVERT(cfg.patron USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                   OR CONVERT(LOWER(f.tercero) USING utf8mb4) COLLATE utf8mb4_unicode_ci LIKE CONVERT(cfg.patron USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                   OR CONVERT(LOWER(p.identificacion) USING utf8mb4) COLLATE utf8mb4_unicode_ci LIKE CONVERT(cfg.patron USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                   OR CONVERT(LOWER(TRIM(CONCAT(p.nombre, ' ', COALESCE(p.apellido, '')))) USING utf8mb4) COLLATE utf8mb4_unicode_ci LIKE CONVERT(cfg.patron USING utf8mb4) COLLATE utf8mb4_unicode_ci)",
+                "AND (LOWER(f.numero) LIKE cfg.patron OR LOWER(f.tercero) LIKE cfg.patron
+               OR LOWER(p.identificacion) LIKE cfg.patron
+               OR LOWER(TRIM(CONCAT(p.nombre, ' ', COALESCE(p.apellido, '')))) LIKE cfg.patron)",
+            ),
+        )
+    } else {
+        (String::new(), "")
+    };
     let fin_dia = db.sql(
         "DATE_ADD(cfg.corte, INTERVAL 29 HOUR)",
         "cfg.corte + INTERVAL '29 hours'",
     );
     format!("
 WITH cfg AS (SELECT CAST(? AS {entero}) AS empresa, CAST(? AS {entero}) AS sucursal,
-    CAST(? AS {entero}) AS cliente, CAST(? AS DATE) AS corte, CONCAT('%', CAST(? AS {texto}), '%') AS patron),
+    CAST(? AS {entero}) AS cliente, CAST(? AS DATE) AS corte{patron}),
 facturas AS (
     SELECT f.id, f.numero, f.fecha, CAST(f.total AS {entero}) AS total,
            {vencimiento} AS vence, f.id_cliente,
@@ -33,9 +49,7 @@ facturas AS (
     WHERE f.id_empresa = cfg.empresa AND f.id_sucursal = cfg.sucursal AND (cfg.cliente = 0 OR f.id_cliente = cfg.cliente)
       AND f.modulo = 'ventas' AND f.tipo = 'documentos' AND f.fecha <= cfg.corte
       AND (f.anulado_at IS NULL OR f.anulado_at >= {fin_dia})
-      AND (LOWER(f.numero) LIKE cfg.patron OR LOWER(f.tercero) LIKE cfg.patron
-           OR LOWER(p.identificacion) LIKE cfg.patron
-           OR LOWER(TRIM(CONCAT(p.nombre, ' ', COALESCE(p.apellido, '')))) LIKE cfg.patron)
+      {filtro}
 ), movimientos AS (
     SELECT d.id_documento_origen AS factura, d.fecha, d.tipo, d.numero AS referencia, d.total AS importe
     FROM com_documentos d JOIN facturas f ON f.id = d.id_documento_origen CROSS JOIN cfg
@@ -63,12 +77,12 @@ facturas AS (
 }
 
 pub(in crate::modulos) fn saldo_pendiente(db: &mut Conexion, empresa: u64, sucursal: u64, corte: &str) -> mysql::Result<i64> {
-    let consulta = facturas(db);
+    let consulta = facturas(db, false);
     let entero = db.sql("SIGNED", "BIGINT");
-    Ok(db.exec_first::<(i64,), _>(
+    Ok(db.exec_first::<i64, _>(
         format!("{consulta} SELECT CAST(COALESCE(SUM(GREATEST(saldo,0)),0) AS {entero}) FROM saldos"),
-        (empresa, sucursal, 0u64, corte, ""),
-    )?.map_or(0, |(saldo,)| saldo))
+        (empresa, sucursal, 0u64, corte),
+    )?.unwrap_or(0))
 }
 
 #[derive(Clone, Copy)]
@@ -160,7 +174,7 @@ pub(super) fn reporte(
     };
     let q_normalizado = q.to_lowercase();
     let valores = (empresa, sucursal, cliente, corte, q_normalizado.as_str());
-    let consulta = facturas(db);
+    let consulta = facturas(db, true);
     let entero = db.sql("SIGNED", "BIGINT");
     let cast = |expr: &str| format!("CAST(({expr}) AS {entero})");
     let pendiente = "SUM(GREATEST(saldo,0))";

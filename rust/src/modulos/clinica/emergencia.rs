@@ -404,6 +404,19 @@ fn formulario(
         <input type="hidden" name="consulta_estancia" value="{}">"#,etiqueta(EVENTOS,accion),e(consulta.unwrap_or_default())).unwrap();
     if accion == "triaje" { html.push_str(r#"<div class="hosp-form-grid">"#); }
     for (campo, titulo) in campos(accion) {
+        if *campo == "pa" {
+            let presion = guardado["campos"]["pa"].as_str().and_then(|valor| valor.split_once('/'));
+            let (sistolica, diastolica) = presion.unwrap_or_default();
+            for (nombre, etiqueta, valor) in [
+                ("pa_sistolica", "Presión sistólica (mmHg)", sistolica),
+                ("pa_diastolica", "Presión diastólica (mmHg)", diastolica),
+            ] {
+                write!(html,r#"<label>{etiqueta}<input name="hosp_campos[{nombre}]" type="text" inputmode="numeric"
+                    pattern="[0-9]{{1,3}}" maxlength="3" title="Escribe el valor con hasta tres dígitos." value="{}" data-emergencia-presion></label>"#,
+                    e(valor.trim())).unwrap();
+            }
+            continue;
+        }
         let tipo = if *campo == "toma" {
             "datetime-local"
         } else {
@@ -415,7 +428,6 @@ fn formulario(
             ""
         };
         let formato = match *campo {
-            "pa" => r#" placeholder="Ej. 120/80" title="Escribe la presión sistólica y diastólica separadas por una barra, por ejemplo 120/80." pattern="[0-9]{1,3} */ *[0-9]{1,3}""#,
             "fc" | "fr" | "temp" | "spo2" => r#" inputmode="decimal""#,
             _ => "",
         };
@@ -563,7 +575,15 @@ fn contenido(datos: &Value, accion: &str) -> Result<(Value, Option<u8>), Error> 
         let entradas = datos["hosp_campos"]
             .as_object()
             .ok_or(Error::Campo("hosp_campos", "Revisa los campos clínicos."))?;
+        let presion = if accion == "triaje" {
+            presion_separada(entradas)?
+        } else {
+            None
+        };
         for (clave, dato) in entradas {
+            if accion == "triaje" && matches!(clave.as_str(), "pa_sistolica" | "pa_diastolica") {
+                continue;
+            }
             if !requeridos(clave) {
                 return Err(Error::Campo(
                     "hosp_campos",
@@ -589,6 +609,12 @@ fn contenido(datos: &Value, accion: &str) -> Result<(Value, Option<u8>), Error> 
                     dato.to_uppercase()
                 }),
             );
+        }
+        if let Some(presion) = presion {
+            if valores.get("pa").is_some_and(|valor| valor.as_str() != Some(presion.as_str())) {
+                return Err(Error::Campo("hosp_campos[pa_sistolica]", "Revisa que los valores de presión arterial coincidan."));
+            }
+            valores.insert("pa".into(),json!(presion));
         }
     }
     if (accion == "evolucion" || (accion == "valoracion" && valores.is_empty())) && nota.is_none() {
@@ -739,7 +765,7 @@ fn signo_vital(campo: &str, dato: &str) -> Result<String, Error> {
     if campo == "pa" {
         if let Some((sistolica, diastolica)) = dato.split_once('/') {
             let partes = [sistolica.trim(), diastolica.trim()];
-            if partes.iter().all(|v| (1..=3).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_digit())) {
+            if partes.iter().all(|v| valor_presion_valido(v)) {
                 return Ok(partes.join("/"));
             }
         }
@@ -763,6 +789,29 @@ fn signo_vital(campo: &str, dato: &str) -> Result<String, Error> {
         return Err(Error::Campo("hosp_campos[toma]", "Selecciona una fecha y hora de toma válidas."));
     }
     Ok(dato.into())
+}
+
+fn valor_presion_valido(valor: &str) -> bool {
+    (1..=3).contains(&valor.len()) && valor.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn presion_separada(campos: &Map<String, Value>) -> Result<Option<String>, Error> {
+    let leer = |clave: &str| match campos.get(clave) {
+        None | Some(Value::Null) => Some(""),
+        Some(valor) => valor.as_str().map(str::trim),
+    };
+    let sistolica = leer("pa_sistolica").ok_or(Error::Campo("hosp_campos[pa_sistolica]", "Escribe la presión sistólica con hasta tres dígitos."))?;
+    let diastolica = leer("pa_diastolica").ok_or(Error::Campo("hosp_campos[pa_diastolica]", "Escribe la presión diastólica con hasta tres dígitos."))?;
+    if sistolica.is_empty() && diastolica.is_empty() {
+        return Ok(None);
+    }
+    if !valor_presion_valido(sistolica) {
+        return Err(Error::Campo("hosp_campos[pa_sistolica]", "Completa la presión sistólica con hasta tres dígitos."));
+    }
+    if !valor_presion_valido(diastolica) {
+        return Err(Error::Campo("hosp_campos[pa_diastolica]", "Completa la presión diastólica con hasta tres dígitos."));
+    }
+    Ok(Some(format!("{sistolica}/{diastolica}")))
 }
 
 #[cfg(test)]
@@ -792,5 +841,16 @@ mod pruebas {
             let datos = json!({"nivel":"3", "hosp_campos":{(clave):valor}});
             assert!(matches!(contenido(&datos, "triaje"), Err(Error::Campo(esperado, _)) if esperado == campo));
         }
+    }
+
+    #[test]
+    fn triaje_guarda_la_presion_en_dos_cuadros_con_el_formato_historico() {
+        let datos = json!({"nivel":"3","hosp_campos":{"pa_sistolica":"115","pa_diastolica":"70"}});
+        let (registro, _) = contenido(&datos, "triaje").unwrap();
+        assert_eq!(registro["campos"],json!({"pa":"115/70"}));
+
+        let mut incompleto = datos;
+        incompleto["hosp_campos"]["pa_diastolica"] = json!("");
+        assert!(matches!(contenido(&incompleto,"triaje"),Err(Error::Campo("hosp_campos[pa_diastolica]",_))));
     }
 }

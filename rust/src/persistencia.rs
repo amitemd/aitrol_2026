@@ -232,7 +232,7 @@ macro_rules! escalar {
     )+};
 }
 
-escalar!(bool, u64, String);
+escalar!(bool, i64, u64, String);
 
 macro_rules! tupla {
     ($($tipo:ident),+) => {

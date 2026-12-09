@@ -208,6 +208,12 @@ async fn consultar(State(estado): State<Estado>, headers: HeaderMap, solicitud: 
             None => Json(enlace("Vicky Core requiere configuración. Puedes abrir el módulo para consultar sus opciones.", link)).into_response(),
         };
     }
+    if respuesta.status() == StatusCode::SERVICE_UNAVAILABLE {
+        return crate::nativo::error_json(
+            StatusCode::SERVICE_UNAVAILABLE, "pregunta",
+            "No pude leer los datos de Aitrol para esta consulta.",
+        );
+    }
     respuesta
 }
 
@@ -361,7 +367,8 @@ fn responder(db: &mut Conexion, sesion: &Sesion, configuracion: &Configuracion, 
             } else if cobrar {
                 let sucursal = sesion.sucursal()?;
                 let (hoy, _) = infraestructura::fecha(db)?;
-                let total = super::clientes::cartera::saldo_pendiente(db,empresa,sucursal,&hoy)?;
+                let total = super::clientes::cartera::saldo_pendiente(db,empresa,sucursal,&hoy)
+                    .map_err(|error| registrar_error_cartera("clientes", error))?;
                 enlace(&format!("{titulo} en la sucursal activa al {hoy}: **{}**.",importe(total.into(),"USD")),COBRAR)
             } else {
                 let (hoy, _) = infraestructura::fecha(db)?;
@@ -414,7 +421,17 @@ fn saldo_proveedores(db: &mut Conexion, empresa: u64, sucursal: u64, fecha: &str
     SELECT CAST(COALESCE(SUM(GREATEST(f.importe+COALESCE(a.total,0)-COALESCE(p.total,0),0)),0) AS {entero})
     FROM contabilizados f LEFT JOIN ajustes a ON a.factura=f.id LEFT JOIN pagos p ON p.factura=f.id
     WHERE f.tipo='documentos'");
-    Ok(db.exec_first::<(i64,),_>(sql,(empresa,sucursal,fecha))?.ok_or(Error::Base)?.0)
+    db.exec_first::<i64,_>(sql,(empresa,sucursal,fecha))
+        .map_err(|error| registrar_error_cartera("proveedores", error))?.ok_or(Error::Base)
+}
+
+fn registrar_error_cartera(modulo: &str, error: mysql::Error) -> Error {
+    match error {
+        mysql::Error::MySqlError(error) => eprintln!("Vicky: cartera de {modulo}, error de base {} ({})",error.code,error.state),
+        mysql::Error::FromRowError(fila) => eprintln!("Vicky: cartera de {modulo}, tipo de resultado incompatible en {} columnas",fila.len()),
+        _ => eprintln!("Vicky: no se pudo leer la cartera de {modulo}"),
+    }
+    Error::Base
 }
 
 fn importe(total: i128, moneda: &str) -> String {
@@ -448,4 +465,40 @@ pub(super) fn widget<'a>(administrador: bool, rutas: impl Iterator<Item = &'a st
     }
     atajos.push_str(r#"<button type="button" data-vicky-question="Estado de Vicky"><i class="bi bi-info-circle" aria-hidden="true"></i> Estado de Vicky</button>"#);
     include_str!("vicky.html").replace("__ATAJOS__", &atajos)
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use axum::{Json, extract::Request};
+
+    #[test]
+    fn separa_consultas_locales_de_las_guias_en_core() {
+        assert!(matches!(reconocer("¿Cuánto debo en total?"), ConsultaVicky::Cartera(false)));
+        assert!(matches!(reconocer("¿Cuánto me deben?"), ConsultaVicky::Cartera(true)));
+        assert!(matches!(reconocer("¿Cuánto vendí este año?"), ConsultaVicky::Comercial(true, true)));
+        assert!(matches!(reconocer("Edita un paciente"), ConsultaVicky::Ayuda));
+        assert!(matches!(reconocer("¿Cómo funciona Contabilidad?"), ConsultaVicky::Guia("accounting", _)));
+        assert!(Core::nuevo("http://192.168.66.21:43110", "a".repeat(40)).is_some());
+        assert!(Core::nuevo("http://100.106.113.53:43110", "a".repeat(40)).is_some());
+        assert!(Core::nuevo("http://publico.example:43110", "a".repeat(40)).is_none());
+        assert!(Core::nuevo("http://127.0.0.1:43110/otra-ruta", "a".repeat(40)).is_none());
+    }
+
+    #[tokio::test]
+    async fn core_recibe_una_guia_sin_datos_clinicos_ni_pregunta_libre() {
+        let endpoint = Router::new().route("/v1/business/consult/aitrol_2026", post(|req: Request| async move {
+            assert_eq!(req.headers()[header::AUTHORIZATION], format!("Bearer {}", "a".repeat(40)));
+            let datos: Value = serde_json::from_slice(&to_bytes(req.into_body(),4096).await.unwrap()).unwrap();
+            assert_eq!(datos["workflow"], "accounting");
+            assert_eq!(datos["tenantKey"].as_str().unwrap().len(), 64);
+            assert_eq!(datos.as_object().unwrap().len(), 3);
+            Json(json!({"answer":"Guía sintética de contabilidad"}))
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}",listener.local_addr().unwrap());
+        let servidor = tokio::spawn(async move { axum::serve(listener,endpoint).await.unwrap(); });
+        assert_eq!(Core::nuevo(&url, "a".repeat(40)).unwrap().preguntar(19,"accounting").await.unwrap(),"Guía sintética de contabilidad");
+        servidor.abort();
+    }
 }
