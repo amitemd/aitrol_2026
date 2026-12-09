@@ -6,11 +6,11 @@ use crate::{
     persistencia::{Conexion, Consulta},
 };
 
-use super::dominio::{
+use super::{listado, dominio::{
     Agenda, Cama, ContenidoFicha, Estancia, FiltrosAgenda, Horario, IdentidadClinica, PanelClinico,
     PanelFicha, RechazoTurno, RecursoClinico, RegistroClinico, Repositorio, Reserva, Turno, Unidad, VistaAgenda,
     pasos_recepcion,
-};
+}};
 
 pub struct DatosClinicos<'a>(pub &'a mut Conexion);
 
@@ -915,15 +915,18 @@ impl Repositorio for DatosClinicos<'_> {
         )
     }
 
-    fn camas(&mut self, empresa: u64, pagina: u32) -> mysql::Result<Vec<Cama>> {
-        let filas: Vec<(u64, Option<u64>, String, String, String, String)> = self.0.exec(
-            "SELECT c.id, e.id, c.unidad, c.habitacion, c.codigo,
-                    CASE WHEN e.id IS NOT NULL THEN 'ocupada' ELSE c.estado END
+    fn camas(&mut self, empresa: u64, filtro: &listado::Filtros<'_>, unidad: &str, estado: &str, pagina: u32) -> mysql::Result<Vec<Cama>> {
+        let mut sql = String::from("SELECT camas.id,camas.estancia,camas.unidad,camas.habitacion,camas.codigo,camas.estado FROM (
+            SELECT c.id, e.id AS estancia, c.unidad, c.habitacion, c.codigo,
+                    CASE WHEN e.id IS NOT NULL THEN 'ocupada' ELSE c.estado END AS estado
              FROM hosp_camas c
              LEFT JOIN hosp_estancias e ON e.id_cama = c.id AND e.id_empresa = c.id_empresa AND e.egreso_at IS NULL
-             WHERE c.id_empresa = ? ORDER BY c.unidad, c.habitacion, c.codigo, c.id LIMIT 21 OFFSET ?",
-            (empresa, u64::from(pagina - 1) * 20),
-        )?;
+             WHERE c.id_empresa = ? AND (?='' OR c.unidad=?)) camas WHERE (?='' OR camas.estado=?)");
+        let mut params = vec![empresa.into(), unidad.into(), unidad.into(), estado.into(), estado.into()];
+        filtro.aplicar(&mut sql, &mut params, "LOWER(CONCAT_WS(' ',camas.codigo,camas.habitacion))", None);
+        sql.push_str(" ORDER BY camas.unidad,camas.habitacion,camas.codigo,camas.id LIMIT 21 OFFSET ?");
+        params.push((u64::from(pagina - 1) * 20).into());
+        let filas: Vec<(u64, Option<u64>, String, String, String, String)> = self.0.exec(sql, Params::Positional(params))?;
         Ok(filas
             .into_iter()
             .map(|(id, estancia, unidad, habitacion, codigo, estado)| Cama {
@@ -937,22 +940,21 @@ impl Repositorio for DatosClinicos<'_> {
             .collect())
     }
 
-    fn censo(&mut self, empresa: u64, unidad: Unidad, pagina: u32) -> mysql::Result<Vec<Estancia>> {
+    fn censo(&mut self, empresa: u64, unidad: Unidad, filtro: &listado::Filtros<'_>, egresadas: bool, pagina: u32) -> mysql::Result<Vec<Estancia>> {
         let fecha = self.0.sql(
             "DATE_FORMAT(e.ingreso_at, '%d/%m/%Y %H:%i')",
             "TO_CHAR(e.ingreso_at, 'DD/MM/YYYY HH24:MI')",
         );
-        let filas: Vec<(u64, String, String, Option<String>)> = self.0.exec(
-            format!(
-                "SELECT e.id, TRIM(CONCAT_WS(' ', p.nombre, p.apellido)), {fecha}, c.codigo
+        let mut sql = format!("SELECT e.id, TRIM(CONCAT_WS(' ', p.nombre, p.apellido)), {fecha}, c.codigo
              FROM hosp_estancias e
              JOIN personas p ON p.id = e.id_persona
              LEFT JOIN hosp_camas c ON c.id = e.id_cama AND c.id_empresa = e.id_empresa
-             WHERE e.id_empresa = ? AND e.unidad = ? AND e.egreso_at IS NULL
-             ORDER BY e.ingreso_at DESC, e.id DESC LIMIT 21 OFFSET ?"
-            ),
-            (empresa, unidad.clave(), u64::from(pagina - 1) * 20),
-        )?;
+             WHERE e.id_empresa = ? AND e.unidad = ? AND (e.egreso_at IS NOT NULL)=?");
+        let mut params = vec![empresa.into(), unidad.clave().into(), egresadas.into()];
+        filtro.aplicar(&mut sql, &mut params, listado::PACIENTE, Some("e.ingreso_at"));
+        sql.push_str(" ORDER BY e.ingreso_at DESC,e.id DESC LIMIT 21 OFFSET ?");
+        params.push((u64::from(pagina - 1) * 20).into());
+        let filas: Vec<(u64, String, String, Option<String>)> = self.0.exec(sql, Params::Positional(params))?;
         Ok(filas
             .into_iter()
             .map(|(id, paciente, ingreso, cama)| Estancia {

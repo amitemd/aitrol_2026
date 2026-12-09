@@ -271,6 +271,21 @@
 .hosp-timeline { margin: 0; padding-inline-start: 18px; }
 .hosp-timeline li { padding-block: 6px; overflow-wrap: anywhere; }
 .hosp-result-source { display: block; color: #425c70; }
+.hosp-main--listado { width: 100%; padding-inline: clamp(12px, 1.5vw, 28px); gap: 14px; }
+.hosp-main--listado .hosp-module-hero { margin-bottom: 0; }
+.hosp-listado { display: grid; gap: 12px; min-width: 0; }
+.hosp-listado-accesos .amb-calendar { min-height: 100%; }
+.hosp-listado-accesos .amb-calendar-head strong { font-size: 1.12rem; }
+.hosp-listado-filtros { grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); }
+.hosp-listado-resultados > .amb-panel-head {
+    background: var(--amb-gradient);
+    color: #fff;
+    border-radius: 10px 10px 0 0;
+}
+.hosp-listado-resultados > .amb-panel-head > span { color: #e3f4f8; }
+.hosp-listado-resultados .amb-table td { vertical-align: middle; }
+.hosp-listado-resultados > nav { border-top: 1px solid var(--amb-line); }
+.hosp-listado-resultados, #filtros-hospitalarios, #seleccionar-estancia { scroll-margin-top: 12px; }
 @media (max-width: 850px) {
     .hosp-module-split { grid-template-columns: 1fr; }
 }

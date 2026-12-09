@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     cifrado::CifradoClinico,
+    listado,
     hospital::{
         abierta, cerrar, etiqueta, exigir, id_ruta, id_valido, inicio_modulo, opcion, opciones, requerido,
         texto,
@@ -336,14 +337,17 @@ pub(super) async fn bandeja(
         let titulo_general = if resultados { "Resultados clínicos" } else { "Órdenes clínicas" };
         let titulo = individual.map_or(titulo_general, |s| s.titulo);
         let base = registros(&area);
-        let mut html = inicio_modulo(&sesion, &area, titulo, "/hospital", "Volver a Hospitalización");
         let estancia = id_valido(&json!(filtros.get("estancia")),"estancia")?;
-        let estado_filtro = if resultados { Some("completada") } else {
-            filtros.get("estado").map(String::as_str).filter(|s| !s.is_empty())
+        let filtro = listado::Filtros::leer(&filtros)?;
+        let mut html = if estancia.is_some() {
+            inicio_modulo(&sesion, &area, titulo, "/hospital", "Volver a Hospitalización")
+        } else {
+            super::vista::entrada_listado(&sesion.cuenta.nombre, sesion.cuenta.permiso("ambulatorio.index", "leer"), &area, titulo)
         };
-        if estado_filtro.is_some_and(|estado| !TAREAS.iter().any(|(clave,_)| *clave == estado)) {
-            return Err(Error::Campo("estado","Selecciona un estado válido."));
-        }
+        let estados = [("", "Todos")].into_iter().chain(TAREAS.iter().copied()).collect::<Vec<_>>();
+        let prioridades = [("", "Todas")].into_iter().chain(PRIORIDADES.iter().copied()).collect::<Vec<_>>();
+        let estado_filtro = if resultados { "completada" } else { listado::opcion(&filtros,"estado",&estados)? };
+        let prioridad_filtro = listado::opcion(&filtros, "prioridad", &prioridades)?;
         let egresados = match filtros.get("censo").map(String::as_str) {
             None|Some("activos"|"") => false,
             Some("egresados") => true,
@@ -354,6 +358,7 @@ pub(super) async fn bandeja(
         let unidad = restringido(&area).then_some(area.as_str());
         let se_puede_elegir = sesion.cuenta.permiso("hospitalizacion.ficha","leer") || (puede_solicitar && unidad.is_none());
         let mut con_editor = false;
+        let mut selector_estancia = String::new();
         if let Some(estancia) = estancia {
             let paciente: Option<(String,String,bool)> = db.exec_first("SELECT TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),e.unidad,e.egreso_at IS NOT NULL
                 FROM hosp_estancias e JOIN personas p ON p.id=e.id_persona WHERE e.id_empresa=? AND e.id=?",
@@ -378,70 +383,110 @@ pub(super) async fn bandeja(
                 html.push_str(r#"</section><section class="hosp-module-card" aria-label="Solicitudes registradas">"#);
             }
         } else if !resultados && (se_puede_elegir || unidad.is_some()) {
-            let filas: Vec<(u64,String,String)> = db.exec("SELECT e.id,TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),e.unidad
+            let mut sql = String::from("SELECT e.id,TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),e.unidad
                 FROM hosp_estancias e JOIN personas p ON p.id=e.id_persona WHERE e.id_empresa=? AND (e.egreso_at IS NOT NULL)=?
-                AND (COALESCE(?, '')='' OR e.unidad=?) ORDER BY e.id DESC LIMIT 26 OFFSET ?",
-                (sesion.empresa,egresados,unidad,unidad,25*(pagina-1)))?;
-            write!(html,r#"<div class="hosp-ficha-estancia"><h2>Censo de pacientes</h2><a href="{base}?censo=activos">Activos</a> ·
-                <a href="{base}?censo=egresados">Egresados</a><ul>"#).unwrap();
-            for (id,paciente,ubicacion) in filas.iter().take(25) {
-                if se_puede_elegir || sesion.cuenta.permiso(&permiso(&area),"escribir") {
-                    write!(html,r#"<li><a href="{base}?estancia={id}">{}</a> · {}</li>"#,e(paciente),e(ubicacion)).unwrap();
-                } else {
-                    write!(html,"<li>{} · {}</li>",e(paciente),e(ubicacion)).unwrap();
-                }
+                AND (COALESCE(?, '')='' OR e.unidad=?)");
+            let mut parametros = vec![sesion.empresa.into(), egresados.into(), unidad.into(), unidad.into()];
+            filtro.aplicar(&mut sql, &mut parametros, listado::PACIENTE, None);
+            sql.push_str(" ORDER BY e.id DESC LIMIT 26 OFFSET ?");
+            parametros.push((25 * (pagina - 1)).into());
+            let filas: Vec<(u64,String,String)> = db.exec(sql,mysql::Params::Positional(parametros))?;
+            let activos = filtro.url(&base, &[("censo", "activos"), ("estado", estado_filtro), ("prioridad", prioridad_filtro)]);
+            let egresos = filtro.url(&base, &[("censo", "egresados"), ("estado", estado_filtro), ("prioridad", prioridad_filtro)]);
+            write!(selector_estancia,r#"<section class="amb-panel" id="seleccionar-estancia"><div class="amb-panel-head"><h2>Seleccionar estancia</h2>
+                <div class="amb-actions"><a class="amb-btn amb-small" href="{activos}#seleccionar-estancia">Activas</a>
+                <a class="amb-btn amb-small" href="{egresos}#seleccionar-estancia">Egresadas</a></div></div>"#).unwrap();
+            if filas.is_empty() {
+                listado::vacio(&mut selector_estancia, "Sin estancias para esta selección.", "users");
+            } else {
+                selector_estancia.push_str(r#"<div class="amb-table-wrap"><table class="amb-table"><thead><tr><th>Paciente</th><th>Unidad</th><th>Acción</th></tr></thead><tbody>"#);
             }
-            html.push_str("</ul>");
-            paginas(&mut html,&format!("{base}?censo={}&",if egresados{"egresados"}else{"activos"}),pagina,filas.len()>25,"pagina");
-            html.push_str("</div>");
+            for (id,paciente,ubicacion) in filas.iter().take(25) {
+                let accion = if se_puede_elegir || sesion.cuenta.permiso(&permiso(&area),"escribir") {
+                    format!(r#"<a class="amb-btn amb-small" href="{base}?estancia={id}">Abrir estancia</a>"#)
+                } else {
+                    "—".into()
+                };
+                write!(selector_estancia,"<tr><td>{}</td><td>{}</td><td>{accion}</td></tr>",e(paciente),e(unidad_visible(ubicacion))).unwrap();
+            }
+            if !filas.is_empty() { selector_estancia.push_str("</tbody></table></div>"); }
+            super::vista::paginacion(&mut selector_estancia, if egresados { &egresos } else { &activos }, pagina, filas.len() > 25);
+            selector_estancia.push_str("</section>");
         }
         let pag_solicitudes = filtros.get("pagina_solicitudes").and_then(|p|p.parse::<u32>().ok()).unwrap_or(1).clamp(1,10000);
-        if resultados {
-            let contexto = estancia.map_or_else(String::new, |id| format!("?estancia={id}"));
-            write!(html,r#"<div class="hosp-recepcion-acciones"><a class="amb-button" href="/hospital/servicios/ordenes{contexto}">Ver órdenes clínicas</a></div>"#).unwrap();
-        } else {
-            write!(html,r#"<form class="amb-form" action="{base}" method="get"><label>Estado de las solicitudes<select name="estado"><option value="">Todos</option>"#).unwrap();
-            for (clave,texto) in TAREAS {
-                let seleccionado = if estado_filtro == Some(*clave) { " selected" } else { "" };
-                write!(html,r#"<option value="{clave}"{seleccionado}>{texto}</option>"#).unwrap();
+        if estancia.is_none() {
+            let pendientes = format!("{base}?estado=pendiente");
+            let terminadas = format!("{base}?estado=completada");
+            let mut accesos = vec![("#filtros-hospitalarios", "Buscar paciente", "Filtrar por nombre, identificación o fecha", "search")];
+            if resultados {
+                accesos.push(("/hospital/servicios/ordenes", "Órdenes clínicas", "Consultar las solicitudes de origen", "clipboard2-plus"));
+            } else {
+                accesos.push((&pendientes, "Pendientes", "Solicitudes por atender", "clock"));
+                accesos.push((&terminadas, "Completadas", "Consultar registros cerrados", "file-earmark-text"));
             }
-            html.push_str("</select></label>");
-            if let Some(id)=estancia { write!(html,r#"<input type="hidden" name="estancia" value="{id}">"#).unwrap(); }
-            html.push_str(r#"<button class="amb-button">Filtrar solicitudes</button></form>"#);
+            if !selector_estancia.is_empty() {
+                accesos.push(("#seleccionar-estancia", "Seleccionar estancia", "Abrir la atención de un paciente", "users"));
+            }
+            if area == "ordenes" {
+                accesos.push(("/hospital/servicios/resultados", "Resultados clínicos", "Consultar informes completados", "file-earmark-text"));
+            }
+            let (nombre, detalle, simbolo) = super::vista::ficha_listado(&area);
+            listado::accesos(&mut html, (nombre, detalle, simbolo), &accesos);
         }
-        html.push_str(r#"<div class="amb-table-wrap"><table class="amb-table"><thead><tr>
-            <th>Paciente</th><th>Solicitud</th><th>Prioridad</th><th>Estado</th><th>Acción</th></tr></thead><tbody>"#);
+        let mut selectores = vec![("prioridad", "Prioridad", prioridades.as_slice(), prioridad_filtro)];
+        if !resultados { selectores.push(("estado", "Estado", estados.as_slice(), estado_filtro)); }
+        if !selector_estancia.is_empty() {
+            const CENSOS: &[(&str, &str)] = &[("activos", "Activas"), ("egresados", "Egresadas")];
+            selectores.push(("censo", "Estancias para seleccionar", CENSOS, if egresados { "egresados" } else { "activos" }));
+        }
+        listado::filtros(&mut html, &base, &filtro, "Paciente o identificación", true, &selectores, estancia);
+        let (nombre, _, simbolo) = super::vista::ficha_listado(&area);
+        listado::resultados(&mut html, nombre, &filtro.periodo());
         if !visibles.is_empty() {
             let marcas = vec!["?";visibles.len()].join(",");
             let orden = if resultados { "s.updated_at DESC,s.id DESC" }
                 else { "CASE s.prioridad WHEN 'urgente' THEN 0 WHEN 'prioritaria' THEN 1 ELSE 2 END,s.id DESC" };
-            let sql=format!("SELECT s.id,s.area,s.estado,s.prioridad,s.contenido,TRIM(CONCAT_WS(' ',p.nombre,p.apellido))
+            let fecha = if resultados { "s.updated_at" } else { "s.created_at" };
+            let mut sql=format!("SELECT s.id,s.area,s.estado,s.prioridad,s.contenido,TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),{fecha}
                 FROM hosp_solicitudes s JOIN hosp_estancias e ON e.id=s.id_estancia JOIN personas p ON p.id=e.id_persona
                 WHERE e.id_empresa=? AND s.area IN ({marcas}) AND (COALESCE(?,0)=0 OR e.id=?)
-                AND (COALESCE(?,'')='' OR s.estado=?) ORDER BY {orden} LIMIT 26 OFFSET ?");
+                AND (?='' OR s.estado=?) AND (?='' OR s.prioridad=?)");
             let mut params = vec![mysql::Value::from(sesion.empresa)];
             params.extend(visibles.into_iter().map(mysql::Value::from));
-            params.extend([estancia.into(),estancia.into(),estado_filtro.into(),estado_filtro.into(),(25*(pag_solicitudes-1)).into()]);
-            let filas: Vec<(u64,String,String,String,String,String)> = db.exec(sql,mysql::Params::Positional(params))?;
+            params.extend([estancia.into(),estancia.into(),estado_filtro.into(),estado_filtro.into(),prioridad_filtro.into(),prioridad_filtro.into()]);
+            filtro.aplicar(&mut sql, &mut params, listado::PACIENTE, Some(fecha));
+            write!(sql," ORDER BY {orden} LIMIT 26 OFFSET ?").unwrap();
+            params.push((25*(pag_solicitudes-1)).into());
+            let filas: Vec<(u64,String,String,String,String,String,Option<String>)> = db.exec(sql,mysql::Params::Positional(params))?;
             let (vacio, accion) = if resultados { ("Sin resultados para esta selección.", "Ver resultado") }
                 else { ("Sin solicitudes para esta selección.", "Ver solicitud") };
-            if filas.is_empty() { write!(html,r#"<tr><td colspan="5">{vacio}</td></tr>"#).unwrap(); }
-            for (id,area,estado,prioridad,cifrado_fila,paciente) in filas.iter().take(25) {
+            if filas.is_empty() {
+                listado::vacio(&mut html, vacio, simbolo);
+            } else {
+                let asunto = individual.map_or("Solicitud de origen", |servicio| servicio.asunto);
+                let fecha = if resultados { "Fecha del resultado" } else { "Fecha de solicitud" };
+                write!(html,r#"<div class="amb-table-wrap"><table class="amb-table"><thead><tr><th>{fecha}</th><th>Paciente</th><th>{asunto}</th><th>Prioridad</th><th>Estado</th><th>Acción</th></tr></thead><tbody>"#).unwrap();
+            }
+            for (id,area,estado,prioridad,cifrado_fila,paciente,fecha) in filas.iter().take(25) {
                 let contenido=leer(cifrado.as_deref(),cifrado_fila);
                 let asunto=contenido["titulo"].as_str().unwrap_or("Contenido cifrado");
                 let origen = if individual.is_none() {
                     format!(r#"<small class="hosp-result-source">{}</small>"#, e(servicio(area)?.titulo))
                 } else { String::new() };
-                write!(html,r#"<tr><td>{}</td><td>{}{origen}</td><td>{}</td><td>{}</td><td><a href="{}">{accion}</a></td></tr>"#,
-                    e(paciente),e(asunto),e(etiqueta(PRIORIDADES,prioridad)),e(etiqueta(TAREAS,estado)),ficha(area,*id)).unwrap();
+                write!(html,r#"<tr><td>{}</td><td><strong>{}</strong></td><td>{}{origen}</td><td>{}</td><td><span class="amb-badge">{}</span></td><td><a class="amb-btn amb-small" href="{}">{accion}</a></td></tr>"#,
+                    listado::fecha_visible(fecha.as_deref().unwrap_or("—")),e(paciente),e(asunto),e(etiqueta(PRIORIDADES,prioridad)),e(etiqueta(TAREAS,estado)),ficha(area,*id)).unwrap();
             }
-            html.push_str("</tbody></table></div>");
-            let id=estancia.map_or(String::new(),|id|format!("&amp;estancia={id}"));
-            paginas(&mut html,&format!("{base}?estado={}{id}&amp;",estado_filtro.unwrap_or("")),pag_solicitudes,filas.len()>25,"pagina_solicitudes");
+            if !filas.is_empty() { html.push_str("</tbody></table></div>"); }
+            let id = estancia.map_or_else(String::new, |id| id.to_string());
+            let censo = if egresados { "egresados" } else { "" };
+            let url = filtro.url(&base, &[("estado", estado_filtro), ("prioridad", prioridad_filtro), ("estancia", &id), ("censo", censo)]);
+            paginas(&mut html,&url,pag_solicitudes,filas.len()>25,"pagina_solicitudes");
         } else {
-            html.push_str(r#"<tr><td colspan="5">Sin servicios disponibles.</td></tr></tbody></table></div>"#);
+            listado::vacio(&mut html, "Sin servicios disponibles.", simbolo);
         }
+        html.push_str("</section>");
         if con_editor { html.push_str("</section></div>"); }
+        html.push_str(&selector_estancia);
         Ok(cerrar(titulo,html))
     }).await
 }

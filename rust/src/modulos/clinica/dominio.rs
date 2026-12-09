@@ -328,12 +328,14 @@ pub trait Repositorio {
 
     fn indicadores(&mut self, empresa: u64) -> Result<Vec<(String, u64)>, Self::Error>;
 
-    fn camas(&mut self, empresa: u64, pagina: u32) -> Result<Vec<Cama>, Self::Error>;
+    fn camas(&mut self, empresa: u64, filtro: &super::listado::Filtros<'_>, unidad: &str, estado: &str, pagina: u32) -> Result<Vec<Cama>, Self::Error>;
 
     fn censo(
         &mut self,
         empresa: u64,
         unidad: Unidad,
+        filtro: &super::listado::Filtros<'_>,
+        egresadas: bool,
         pagina: u32,
     ) -> Result<Vec<Estancia>, Self::Error>;
 }

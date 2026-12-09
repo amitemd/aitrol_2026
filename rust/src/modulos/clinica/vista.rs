@@ -801,6 +801,33 @@ const AREAS: &[(&str, &str, &str, &str, &str)] = &[
     ),
 ];
 
+pub(super) fn ficha_listado(area: &str) -> (&'static str, &'static str, &'static str) {
+    let nombre = match area {
+        "emergencia" => "Solicitudes de Emergencia",
+        "cirugia" => "Solicitudes quirúrgicas",
+        "laboratorio" => "Pedidos de laboratorio",
+        "farmacia" => "Solicitudes de dispensación",
+        "imagenes" => "Estudios de imágenes",
+        "ucin" => "Seguimiento neonatal",
+        "uci" => "Seguimiento en cuidados intensivos",
+        "hospitalizacion" => "Evolución de pacientes hospitalizados",
+        "ordenes" => "Órdenes clínicas",
+        "resultados" => "Resultados clínicos",
+        "interconsultas" => "Solicitudes a especialistas",
+        "banco-sangre" => "Solicitudes transfusionales",
+        "oncologia" => "Interconsultas de oncología",
+        "radioterapia" => "Solicitudes y seguimiento radioterápico",
+        "quimioterapia" => "Solicitudes y seguimiento de ciclos",
+        "enfermeria" => "Cuidados y entregas de turno",
+        "nutricion" => "Dietas y valoraciones nutricionales",
+        "odontologia" => "Valoraciones y procedimientos dentales",
+        _ => "Solicitudes del servicio",
+    };
+    let (descripcion, simbolo) = AREAS.iter().find(|(clave, ..)| *clave == area)
+        .map_or(("", "clipboard2-plus"), |(_, _, detalle, icono, _)| (*detalle, *icono));
+    (nombre, descripcion, simbolo)
+}
+
 pub(super) fn portada_modulo(area: &str, titulo: &str, volver: &str, etiqueta: &str) -> String {
     let (descripcion, simbolo, tono) = AREAS.iter()
         .find(|(clave, ..)| *clave == area)
@@ -821,6 +848,12 @@ pub(super) fn encabezado_estancia(paciente: &str, datos: &[(&str, &str)], enlace
     }
     write!(html, r#"</ul></div><div class="hosp-module-actions">{enlaces}</div></section>"#).unwrap();
     html
+}
+
+pub(super) fn entrada_listado(usuario: &str, ambulatorio: bool, area: &str, titulo: &str) -> String {
+    let cabecera = cabecera_hospital(usuario, ambulatorio);
+    let portada = portada_modulo(area, titulo, "/hospital", "Volver a Hospitalización");
+    format!(r#"{cabecera}<main class="amb-main hosp-main hosp-main--listado">{portada}<section class="hosp-listado">"#)
 }
 
 pub fn hospital(
@@ -858,23 +891,31 @@ pub fn hospital(
     documento("Área médica y hospitalización", html)
 }
 
-pub fn camas(usuario: &str, ambulatorio: bool, camas: Vec<Cama>, pagina: u32,
-    admitir: bool, configurar: bool, actualizar: bool, ficha: bool) -> Html<String> {
-    let mut html = cabecera_hospital(usuario, ambulatorio);
-    write!(html, r#"<main class="amb-main hosp-main">{}<section class="amb-panel hosp-module-panel"><header class="amb-panel-head">
-        <h2>Camas por unidad</h2></header>"#, portada_modulo("recepcion", "Recepción y gestión de camas", "/hospital", "Volver a Hospitalización")).unwrap();
-    if admitir || configurar {
-        html.push_str(r#"<div class="hosp-recepcion-acciones">"#);
-        if admitir {
-            html.push_str(r#"<a class="amb-button" href="/hospital/estancias/nueva">Nuevo ingreso</a>"#);
-        }
-        if configurar {
-            html.push_str(r#"<a class="amb-button" href="/hospital/configuracion/camas">Configurar camas y habitaciones</a>"#);
-        }
-        html.push_str("</div>");
-    }
+pub(super) struct AccionesCamas { pub admitir: bool, pub configurar: bool, pub actualizar: bool, pub ficha: bool }
+
+pub(super) fn camas(usuario: &str, ambulatorio: bool, camas: Vec<Cama>, pagina: u32,
+    filtro: &super::listado::Filtros<'_>, (unidad, estado): (&str, &str), conteos: &[(String,u64)], acciones: AccionesCamas) -> Html<String> {
+    use super::{hospital::UNIDADES, listado};
+    let ruta = "/hospital/recepcion";
+    let mut html = entrada_listado(usuario, ambulatorio, "recepcion", "Recepción y gestión de camas");
+    let libres = format!("{} disponibles", total(conteos,"disponible"));
+    let ocupadas = format!("{} ocupadas", total(conteos,"ocupada"));
+    let limpieza = format!("{} en limpieza", total(conteos,"limpieza"));
+    let mut accesos = vec![
+        ("/hospital/recepcion?estado=disponible", "Camas disponibles", libres.as_str(), "bed"),
+        ("/hospital/recepcion?estado=ocupada", "Camas ocupadas", ocupadas.as_str(), "users"),
+        ("/hospital/recepcion?estado=limpieza", "En limpieza", limpieza.as_str(), "clock"),
+    ];
+    if acciones.admitir { accesos.push(("/hospital/estancias/nueva", "Nuevo ingreso", "Registrar una estancia hospitalaria", "clipboard2-plus")); }
+    if acciones.configurar { accesos.push(("/hospital/configuracion/camas", "Configurar camas", "Salas, habitaciones y camas", "grid")); }
+    listado::accesos(&mut html, ("Ocupación hospitalaria", "Disponibilidad de camas por unidad", "bed"), &accesos);
+    let unidades = [("", "Todas")].into_iter().chain(UNIDADES.iter().copied()).collect::<Vec<_>>();
+    let estados = [("", "Todos")].into_iter().chain(listado::CAMAS_ESTADOS.iter().copied()).collect::<Vec<_>>();
+    listado::filtros(&mut html, ruta, filtro, "Cama o habitación", false,
+        &[("unidad", "Unidad", &unidades, unidad), ("estado", "Estado", &estados, estado)], None);
+    listado::resultados(&mut html, "Camas por unidad", "");
     if camas.is_empty() {
-        html.push_str(r#"<div class="amb-empty"><strong>Sin camas en esta página</strong></div>"#);
+        listado::vacio(&mut html, "Sin camas para estos filtros", "bed");
     } else {
         html.push_str(
             r#"<div class="amb-table-wrap"><table class="amb-table"><thead><tr>
@@ -883,18 +924,18 @@ pub fn camas(usuario: &str, ambulatorio: bool, camas: Vec<Cama>, pagina: u32,
         for cama in camas.iter().take(20) {
             write!(
                 html,
-                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>",
-                escapar(&cama.unidad),
+                "<tr><td>{}</td><td>{}</td><td><strong>{}</strong></td><td><span class=\"amb-badge\">{}</span></td><td>",
+                escapar(super::hospital::etiqueta(UNIDADES, &cama.unidad)),
                 escapar(&cama.habitacion),
                 escapar(&cama.codigo),
-                escapar(&cama.estado)
+                escapar(super::hospital::etiqueta(listado::CAMAS_ESTADOS, &cama.estado))
             )
             .unwrap();
             if let Some(estancia)=cama.estancia {
-                if ficha {
+                if acciones.ficha {
                     write!(html,r#"<a class="amb-button" href="/hospital/estancias/{estancia}">Ver estancia</a>"#).unwrap();
                 }
-            } else if actualizar {
+            } else if acciones.actualizar {
                 write!(html,r#"<form method="post" action="/hospital/recepcion/camas/{}"><label>Estado
                     <select name="estado" required>"#,cama.id).unwrap();
                 for (estado,texto) in [("disponible","Disponible"),("limpieza","En limpieza"),("bloqueada","Bloqueada")] {
@@ -907,30 +948,39 @@ pub fn camas(usuario: &str, ambulatorio: bool, camas: Vec<Cama>, pagina: u32,
         }
         html.push_str("</tbody></table></div>");
     }
-    paginacion(&mut html, "/hospital/recepcion?", pagina, camas.len() > 20);
-    html.push_str("</section></main>");
+    paginacion(&mut html, &filtro.url(ruta, &[("unidad", unidad), ("estado", estado)]), pagina, camas.len() > 20);
+    html.push_str("</section></section></main>");
     documento("Camas", html)
 }
 
-pub fn censo(
+pub(super) fn censo(
     usuario: &str,
     ambulatorio: bool,
     unidad: Unidad,
     estancias: Vec<Estancia>,
     pagina: u32,
+    filtro: &super::listado::Filtros<'_>,
+    egresadas: bool,
     ficha: bool,
 ) -> Html<String> {
-    let mut html = cabecera_hospital(usuario, ambulatorio);
+    use super::listado;
     let nombre = unidad.nombre();
-    write!(html, r#"<main class="amb-main hosp-main">{}<section class="amb-panel hosp-module-panel"><header class="amb-panel-head">
-        <h2>Censo de pacientes</h2></header>"#, portada_modulo(unidad.clave(), nombre, "/hospital", "Volver a Hospitalización")).unwrap();
-    if matches!(unidad.clave(), "emergencia" | "cirugia") {
-        write!(html,r#"<div class="hosp-recepcion-acciones"><a class="amb-button" href="/hospital/servicios/{}/registros">Solicitudes y resultados</a></div>"#,unidad.clave()).unwrap();
-    }
+    let ruta = format!("/hospital/servicios/{}", unidad.clave());
+    let mut html = entrada_listado(usuario, ambulatorio, unidad.clave(), nombre);
+    let registros = format!("{ruta}/registros");
+    let activos = format!("{ruta}?censo=activas");
+    let egresos = format!("{ruta}?censo=egresadas");
+    let censo = if egresadas { "egresadas" } else { "activas" };
+    let simbolo = ficha_listado(unidad.clave()).2;
+    listado::accesos(&mut html, ("Censo de pacientes", "Estancias de esta unidad", simbolo), &[
+        (registros.as_str(), "Solicitudes y resultados", "Consultar registros del servicio", "clipboard2-plus"),
+        (activos.as_str(), "Estancias activas", "Pacientes que permanecen en la unidad", "bed"),
+        (egresos.as_str(), "Estancias egresadas", "Consultar atenciones finalizadas", "file-earmark-text"),
+    ]);
+    listado::filtros(&mut html, &ruta, filtro, "Paciente o identificación", true, &[("censo", "Estancia", listado::ESTANCIAS, censo)], None);
+    listado::resultados(&mut html, "Censo de pacientes", &filtro.periodo());
     if estancias.is_empty() {
-        html.push_str(
-            r#"<div class="amb-empty"><strong>Sin estancias activas en esta página</strong></div>"#,
-        );
+        listado::vacio(&mut html, "Sin estancias para estos filtros", simbolo);
     } else {
         html.push_str(
             r#"<div class="amb-table-wrap"><table class="amb-table"><thead><tr>
@@ -952,11 +1002,11 @@ pub fn censo(
     }
     paginacion(
         &mut html,
-        &format!("/hospital/servicios/{}?", unidad.clave()),
+        &filtro.url(&ruta, &[("censo", censo)]),
         pagina,
         estancias.len() > 20,
     );
-    html.push_str("</section></main>");
+    html.push_str("</section></section></main>");
     documento(nombre, html)
 }
 

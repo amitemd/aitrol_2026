@@ -987,16 +987,29 @@ async fn cargar(
                 )
             }
             Pantalla::Camas => {
-                let camas = repo.camas(empresa.id, pagina).map_err(fallo)?;
-                vista::camas(&cuenta.nombre, ambulatorio, camas, pagina,
-                    cuenta.permiso("hospitalizacion.recepcion", "escribir"),
-                    cuenta.permiso("hospitalizacion.camas", "escribir"),
-                    cuenta.permiso("hospitalizacion.camas", "actualizar"),
-                    cuenta.permiso("hospitalizacion.ficha", "leer"))
+                use super::listado;
+                let invalido = |_| StatusCode::UNPROCESSABLE_ENTITY;
+                let filtro = listado::Filtros::leer(&filtros).map_err(invalido)?;
+                let unidad = listado::opcion(&filtros, "unidad", super::hospital::UNIDADES).map_err(invalido)?;
+                let estado = listado::opcion(&filtros, "estado", listado::CAMAS_ESTADOS).map_err(invalido)?;
+                let camas = repo.camas(empresa.id, &filtro, unidad, estado, pagina).map_err(fallo)?;
+                let conteos = repo.indicadores(empresa.id).map_err(fallo)?;
+                vista::camas(&cuenta.nombre, ambulatorio, camas, pagina, &filtro, (unidad, estado), &conteos,
+                    vista::AccionesCamas {
+                        admitir: cuenta.permiso("hospitalizacion.recepcion", "escribir"),
+                        configurar: cuenta.permiso("hospitalizacion.camas", "escribir"),
+                        actualizar: cuenta.permiso("hospitalizacion.camas", "actualizar"),
+                        ficha: cuenta.permiso("hospitalizacion.ficha", "leer"),
+                    })
             }
             Pantalla::Censo(unidad) => {
-                let estancias = repo.censo(empresa.id, unidad, pagina).map_err(fallo)?;
-                vista::censo(&cuenta.nombre, ambulatorio, unidad, estancias, pagina,
+                use super::listado;
+                let invalido = |_| StatusCode::UNPROCESSABLE_ENTITY;
+                let filtro = listado::Filtros::leer(&filtros).map_err(invalido)?;
+                let censo = listado::opcion(&filtros, "censo", listado::ESTANCIAS).map_err(invalido)?;
+                let egresadas = censo == "egresadas";
+                let estancias = repo.censo(empresa.id, unidad, &filtro, egresadas, pagina).map_err(fallo)?;
+                vista::censo(&cuenta.nombre, ambulatorio, unidad, estancias, pagina, &filtro, egresadas,
                     cuenta.permiso("hospitalizacion.ficha", "leer"))
             }
         };

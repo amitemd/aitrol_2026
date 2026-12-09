@@ -1992,14 +1992,47 @@ mod pruebas {
             let qt = "/hospital/servicios/quimioterapia";
             let resultados = "/hospital/servicios/resultados";
             let altas = "/hospital/servicios/alta";
+            let emergencia = "/hospital/servicios/emergencia";
             for ruta in [rt, qt, resultados, altas] {
                 assert!(portada.contains(ruta));
                 peticion("GET", ruta, &restringida_sesion, "", 403);
             }
+            for (area, listado) in [
+                ("emergencia", "Pacientes de Emergencia"), ("cirugia", "Censo de pacientes"),
+                ("laboratorio", "Pedidos de laboratorio"), ("farmacia", "Solicitudes de dispensación"),
+                ("imagenes", "Estudios de imágenes"), ("ucin", "Seguimiento neonatal"),
+                ("uci", "Seguimiento en cuidados intensivos"), ("hospitalizacion", "Evolución de pacientes hospitalizados"),
+                ("enfermeria", "Cuidados y entregas de turno"), ("ordenes", "Órdenes clínicas"),
+                ("resultados", "Resultados clínicos"), ("interconsultas", "Solicitudes a especialistas"),
+                ("banco-sangre", "Solicitudes transfusionales"), ("oncologia", "Interconsultas de oncología"),
+                ("radioterapia", "Solicitudes y seguimiento radioterápico"), ("quimioterapia", "Solicitudes y seguimiento de ciclos"),
+                ("nutricion", "Dietas y valoraciones nutricionales"), ("odontologia", "Valoraciones y procedimientos dentales"),
+                ("alta", "Estancias hospitalarias"),
+            ] {
+                let ruta = format!("/hospital/servicios/{area}");
+                let pagina = peticion("GET", &ruta, &propia_sesion, "", 200);
+                for esperado in ["hosp-listado-accesos", "filtros-hospitalarios", "resultados-hospitalarios", listado] {
+                    assert!(pagina.contains(esperado), "{ruta}: falta {esperado}");
+                }
+            }
+            db.exec_drop("INSERT INTO hosp_camas (id_empresa,unidad,habitacion,codigo,estado) VALUES
+                (?,'uci','Pabellón ficticio','PRUEBA-CAMA-PROPIA','disponible'),(?,'uci','Pabellón ficticio','PRUEBA-CAMA-AJENA','disponible')", (propia, ajena)).unwrap();
+            let camas = peticion("GET", "/hospital/recepcion?q=PRUEBA-CAMA&unidad=uci&estado=disponible", &propia_sesion, "", 200);
+            assert!(camas.contains("PRUEBA-CAMA-PROPIA") && !camas.contains("PRUEBA-CAMA-AJENA"));
+            let camas = peticion("GET", "/hospital/recepcion?q=PRUEBA-CAMA&estado=ocupada", &propia_sesion, "", 200);
+            assert!(camas.contains("Sin camas para estos filtros") && !camas.contains("PRUEBA-CAMA-PROPIA"));
+            let nuevo = peticion("GET", "/hospital/estancias/nueva?unidad=emergencia", &propia_sesion, "", 200);
+            assert!(nuevo.contains(r#"<option value="emergencia" selected>Emergencia</option>"#));
             let ingreso = format!("tipo_documento=3&hosp_documento=HOSP-TEST-{propia}&hosp_nombre=PacienteFicticio&unidad=emergencia&procedencia=emergencia&hosp_motivo=Ensayo");
             peticion("POST", "/hospital/estancias", &propia_sesion, &ingreso, 303);
             let estancia = db.exec_first::<u64,_>("SELECT id FROM hosp_estancias WHERE id_empresa=?", (propia,)).unwrap().unwrap();
             let ficha = format!("/hospital/estancias/{estancia}");
+            let atencion = format!("{emergencia}?estancia={estancia}");
+            let cola = format!("{emergencia}?fase=sin_triaje&q=PacienteFicticio");
+            assert!(peticion("GET", &cola, &propia_sesion, "", 200).contains(&atencion));
+            assert!(!peticion("GET", &cola, &ajena_sesion, "", 200).contains(&atencion));
+            assert!(!peticion("GET", &format!("{cola}&hasta=2000-01-01"), &propia_sesion, "", 200).contains(&atencion));
+            peticion("GET", &format!("{emergencia}?desde=2026-02-30"), &propia_sesion, "", 422);
             for (ruta, etiqueta, titulo, clave) in [
                 (rt, "Referencia del plan aprobado", "Seguimiento+RT", "aaaa0000-0000-4000-a000-000000000097"),
                 (qt, "Referencia del protocolo aprobado", "Seguimiento+QT", "aaaa0000-0000-4000-a000-000000000098"),
@@ -2020,6 +2053,9 @@ mod pruebas {
             assert!(peticion("GET", &detalle, &propia_sesion, "", 200).contains("Resultado RT"));
             let lista = peticion("GET", &format!("{resultados}?estancia={estancia}&estado=pendiente"), &propia_sesion, "", 200);
             assert!(lista.contains("Seguimiento RT") && !lista.contains("Seguimiento QT"));
+            let consulta = format!("{resultados}?q=PacienteFicticio&prioridad=normal");
+            assert!(peticion("GET", &consulta, &propia_sesion, "", 200).contains("Seguimiento RT"));
+            assert!(!peticion("GET", &format!("{consulta}&hasta=2000-01-01"), &propia_sesion, "", 200).contains("Seguimiento RT"));
             peticion("GET", &format!("{resultados}?estancia={estancia}"), &ajena_sesion, "", 404);
             let panel = peticion("GET", &ficha, &propia_sesion, "", 200);
             assert!(panel.contains(&format!("{qt}?estancia={estancia}#nueva-solicitud")) && panel.contains("0 abiertas · 1 completadas"));

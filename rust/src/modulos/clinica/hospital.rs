@@ -25,6 +25,7 @@ use crate::{
 };
 
 use super::{
+    listado,
     perfil,
     vista::{cabecera_hospital, documento},
 };
@@ -39,7 +40,7 @@ const SEXOS: &[(&str, &str)] = &[
     ("I", "indeterminado"),
     ("O", "otro"),
 ];
-const UNIDADES: &[(&str, &str)] = &[
+pub(super) const UNIDADES: &[(&str, &str)] = &[
     ("emergencia", "Emergencia"),
     ("hospitalizacion", "Hospitalización"),
     ("uci", "UCI"),
@@ -91,20 +92,36 @@ async fn altas(
             _ => return Err(Error::Campo("censo", "Selecciona estancias activas o egresadas.")),
         };
         let pagina = filtros.get("pagina").and_then(|p| p.parse::<u32>().ok()).unwrap_or(1).clamp(1, 10_000);
+        let filtro = listado::Filtros::leer(&filtros)?;
+        let tipo = listado::opcion(&filtros, "tipo", EGRESOS)?;
+        let censos = [("egresados", "Egresadas"), ("activos", "Activas")];
+        let tipos = [("", "Todos")].into_iter().chain(EGRESOS.iter().copied()).collect::<Vec<_>>();
+        let censo = if egresados { "egresados" } else { "activos" };
         type Fila = (u64, String, String, String, Option<String>, Option<String>);
-        let filas: Vec<Fila> = db.exec(
-            "SELECT e.id, TRIM(CONCAT_WS(' ',p.nombre,p.apellido)), e.unidad, e.ingreso_at, e.egreso_at, e.egreso
+        let mut sql = String::from("SELECT e.id, TRIM(CONCAT_WS(' ',p.nombre,p.apellido)), e.unidad, e.ingreso_at, e.egreso_at, e.egreso
              FROM hosp_estancias e JOIN personas p ON p.id=e.id_persona WHERE e.id_empresa=?
-             AND (e.egreso_at IS NOT NULL)=? ORDER BY COALESCE(e.egreso_at,e.ingreso_at) DESC,e.id DESC LIMIT 26 OFFSET ?",
-            (sesion.empresa, egresados, 25 * (pagina - 1)),
-        )?;
-        let mut html = inicio_modulo(&sesion, "alta", "Altas", "/hospital", "Volver a Hospitalización");
-        html.push_str(r#"<div class="hosp-recepcion-acciones"><a class="amb-button" href="?censo=egresados">Egresadas</a>
-            <a class="amb-button" href="?censo=activos">Activas</a></div><div class="amb-table-wrap"><table class="amb-table">
-            <thead><tr><th>Paciente</th><th>Unidad</th><th>Ingreso</th><th>Egreso</th><th>Tipo de egreso</th></tr></thead><tbody>"#);
+             AND (e.egreso_at IS NOT NULL)=? AND (?='' OR e.egreso=?)");
+        let mut valores = vec![sesion.empresa.into(), egresados.into(), tipo.into(), tipo.into()];
+        filtro.aplicar(&mut sql, &mut valores, listado::PACIENTE, Some("COALESCE(e.egreso_at,e.ingreso_at)"));
+        sql.push_str(" ORDER BY COALESCE(e.egreso_at,e.ingreso_at) DESC,e.id DESC LIMIT 26 OFFSET ?");
+        valores.push((25 * (pagina - 1)).into());
+        let filas: Vec<Fila> = db.exec(sql, mysql::Params::Positional(valores))?;
+        let ruta = "/hospital/servicios/alta";
+        let mut html = super::vista::entrada_listado(&sesion.cuenta.nombre, sesion.cuenta.permiso("ambulatorio.index", "leer"), "alta", "Altas");
+        let detalle = format!("{} estancias en esta página", filas.len().min(25));
+        listado::accesos(&mut html, (etiqueta(&censos, censo), &detalle, "file-earmark-text"), &[
+            ("/hospital/servicios/alta?censo=egresados", "Estancias egresadas", "Consultar el alta o traslado externo", "file-earmark-text"),
+            ("/hospital/servicios/alta?censo=activos", "Estancias activas", "Abrir una ficha para gestionar el egreso", "bed"),
+            ("#filtros-hospitalarios", "Buscar paciente", "Por nombre o identificación", "search"),
+        ]);
+        listado::filtros(&mut html, ruta, &filtro, "Paciente o identificación", true,
+            &[("censo", "Estancia", &censos, censo), ("tipo", "Tipo de egreso", &tipos, tipo)], None);
+        listado::resultados(&mut html, "Estancias hospitalarias", &filtro.periodo());
         let puede_ver_ficha = sesion.cuenta.permiso(FICHA, "leer");
         if filas.is_empty() {
-            html.push_str(r#"<tr><td colspan="5">Sin estancias para esta selección.</td></tr>"#);
+            listado::vacio(&mut html, "Sin estancias para esta selección.", "file-earmark-text");
+        } else {
+            html.push_str(r#"<div class="amb-table-wrap"><table class="amb-table"><thead><tr><th>Paciente</th><th>Unidad</th><th>Ingreso</th><th>Egreso</th><th>Tipo de egreso</th></tr></thead><tbody>"#);
         }
         for (id, paciente, unidad, ingreso, egreso, tipo) in filas.iter().take(25) {
             let nombre = e(paciente);
@@ -114,12 +131,12 @@ async fn altas(
                 nombre
             };
             write!(html, "<tr><td>{paciente}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
-                e(etiqueta(UNIDADES, unidad)), e(ingreso), e(egreso.as_deref().unwrap_or("—")),
+                e(etiqueta(UNIDADES, unidad)), listado::fecha_visible(ingreso), listado::fecha_visible(egreso.as_deref().unwrap_or("—")),
                 e(tipo.as_deref().map_or("—", |tipo| etiqueta(EGRESOS, tipo)))).unwrap();
         }
-        html.push_str("</tbody></table></div>");
-        let censo = if egresados { "egresados" } else { "activos" };
-        super::vista::paginacion(&mut html, &format!("/hospital/servicios/alta?censo={censo}&amp;"), pagina, filas.len() > 25);
+        if !filas.is_empty() { html.push_str("</tbody></table></div>"); }
+        super::vista::paginacion(&mut html, &filtro.url(ruta, &[("censo", censo), ("tipo", tipo)]), pagina, filas.len() > 25);
+        html.push_str("</section>");
         Ok(cerrar("Altas", html))
     }).await
 }
@@ -227,7 +244,7 @@ async fn identificar(
     }).await
 }
 
-async fn nueva(State(estado): State<Estado>, headers: HeaderMap) -> Response {
+async fn nueva(State(estado): State<Estado>, headers: HeaderMap, Query(filtros): Query<HashMap<String, String>>) -> Response {
     let disponible = estado.cifrado_clinico.is_some();
     administracion::ejecutar(estado,headers,Acceso::Lectura(RECEPCION),false,move |db,sesion| {
         exigir(&sesion,RECEPCION,"escribir")?;
@@ -246,7 +263,11 @@ async fn nueva(State(estado): State<Estado>, headers: HeaderMap) -> Response {
             <label>Apellidos<input name="hosp_apellido" maxlength="100"></label>
             <label>Fecha de nacimiento<input name="hosp_nacimiento" type="date"></label>
             <label>Unidad de ingreso<select name="unidad" required><option value="">Selecciona</option>"#);
-        opciones(&mut html,UNIDADES);
+        let unidad = listado::opcion(&filtros, "unidad", UNIDADES)?;
+        for (clave, nombre) in UNIDADES {
+            let seleccionado = if unidad == *clave { " selected" } else { "" };
+            write!(html, r#"<option value="{clave}"{seleccionado}>{nombre}</option>"#).unwrap();
+        }
         html.push_str(r#"</select></label><label>Procedencia<select name="procedencia" required><option value="">Selecciona</option>"#);
         opciones(&mut html,PROCEDENCIAS);
         html.push_str(r#"</select></label><label>Cama<select name="id_cama"><option value="">Sin asignar en Emergencia</option>"#);

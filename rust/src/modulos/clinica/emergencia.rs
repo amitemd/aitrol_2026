@@ -194,8 +194,12 @@ async fn pantalla(
     let cifrado = estado.cifrado_clinico.clone();
     administracion::ejecutar(estado,headers,Acceso::Lectura(PERMISO),false,move |db,sesion|{
         exigir(&sesion,PERMISO,"leer")?;
-        let mut html=super::hospital::inicio_modulo(&sesion,"emergencia","Emergencia","/hospital","Volver a Hospitalización");
         let id=id_valido(&json!(q.get("estancia")),"estancia")?;
+        let mut html = if id.is_some() {
+            super::hospital::inicio_modulo(&sesion, "emergencia", "Emergencia", "/hospital", "Volver a Hospitalización")
+        } else {
+            super::vista::entrada_listado(&sesion.cuenta.nombre, sesion.cuenta.permiso("ambulatorio.index", "leer"), "emergencia", "Emergencia")
+        };
         let pagina=q.get("pagina").and_then(|p|p.parse::<u64>().ok()).unwrap_or(1).clamp(1,10000);
         if let Some(id)=id {
             let ingreso=ingreso(db,sesion.empresa,id,false)?;
@@ -248,28 +252,54 @@ async fn pantalla(
             }
             html.push_str("</div>");
         } else {
-            let fase=q.get("fase").map(String::as_str).filter(|s|!s.is_empty());
-            if fase.is_some_and(|f|f!="salidas" && !FASES.iter().any(|(clave,_)|*clave==f)) {
-                return Err(Error::Campo("fase","Selecciona una fase de Emergencia válida."));
-            }
-            html.push_str(r#"<nav class="hosp-recepcion-acciones" aria-label="Fases"><a class="amb-button" href="/hospital/servicios/emergencia">Todos los activos</a>"#);
-            for (clave,etiqueta) in FASES.iter().chain(std::iter::once(&("salidas","Salidas"))) {
-                write!(html,r#"<a class="amb-button" href="{RUTA_EMERGENCIA}?fase={clave}">{etiqueta}</a>"#).unwrap();
-            }
-            html.push_str(r#"</nav><div class="amb-table-wrap"><table class="amb-table"><thead><tr><th>Paciente</th><th>Fase</th><th>Prioridad</th><th>Acción</th></tr></thead><tbody>"#);
-            let filas:Vec<(u64,String,String,Option<u8>)>=db.exec(format!("SELECT e.id,TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),COALESCE(h.fase,'sin_triaje'),h.nivel
+            use super::listado;
+            let filtro = listado::Filtros::leer(&q)?;
+            let fases = [("", "Todos los activos")].into_iter().chain(FASES.iter().copied())
+                .chain([("salidas", "Salidas")]).collect::<Vec<_>>();
+            let niveles = [("", "Todas")].into_iter().chain(NIVELES.iter().copied()).collect::<Vec<_>>();
+            let fase = listado::opcion(&q, "fase", &fases)?;
+            let nivel = listado::opcion(&q, "prioridad", &niveles)?;
+            let fase_activa = if fase == "salidas" { "" } else { fase };
+            let mut sql = format!("SELECT e.id,TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),m.created_at,COALESCE(h.fase,'sin_triaje'),h.nivel
                 FROM hosp_estancias e JOIN personas p ON p.id=e.id_persona JOIN hosp_movimientos m ON m.id=({MOVIMIENTO})
                 LEFT JOIN hosp_emergencia_eventos h ON h.id=(SELECT r.id FROM hosp_emergencia_eventos r WHERE r.id_movimiento=m.id ORDER BY r.id DESC LIMIT 1)
-                WHERE e.id_empresa=? AND (e.unidad='emergencia' AND e.egreso_at IS NULL)=? AND (COALESCE(?,'')='' OR COALESCE(h.fase,'sin_triaje')=?)
-                ORDER BY COALESCE(h.nivel,6),m.id LIMIT 26 OFFSET ?"),(sesion.empresa,fase!=Some("salidas"),
-                fase.filter(|f|*f!="salidas"),fase.filter(|f|*f!="salidas"),(pagina-1)*25))?;
-            if filas.is_empty(){html.push_str(r#"<tr><td colspan="4">Sin pacientes en esta selección.</td></tr>"#);}
-            for (id,paciente,fase,nivel) in filas.iter().take(25){
-                write!(html,r#"<tr><td>{}</td><td>{}</td><td>{}</td><td><a href="{RUTA_EMERGENCIA}?estancia={id}">Abrir atención</a></td></tr>"#,
-                    e(paciente),etiqueta(FASES,fase),prioridad(*nivel).unwrap_or("Sin nivel")).unwrap();
+                WHERE e.id_empresa=? AND (e.unidad='emergencia' AND e.egreso_at IS NULL)=? AND (COALESCE(?,'')='' OR COALESCE(h.fase,'sin_triaje')=?)");
+            let mut valores = vec![sesion.empresa.into(), (fase != "salidas").into(), fase_activa.into(), fase_activa.into()];
+            if let Ok(nivel) = nivel.parse::<u8>() {
+                sql.push_str(" AND h.nivel=?");
+                valores.push(nivel.into());
             }
-            html.push_str("</tbody></table></div>");
-            paginar(&mut html,&format!("{RUTA_EMERGENCIA}?fase={}&amp;",fase.unwrap_or("")),pagina,filas.len()>25);
+            filtro.aplicar(&mut sql, &mut valores, listado::PACIENTE, Some("m.created_at"));
+            sql.push_str(" ORDER BY COALESCE(h.nivel,6),m.id LIMIT 26 OFFSET ?");
+            valores.push(((pagina - 1) * 25).into());
+            let filas: Vec<(u64, String, String, String, Option<u8>)> = db.exec(sql, mysql::Params::Positional(valores))?;
+            let mut accesos = vec![
+                ("/hospital/servicios/emergencia?fase=sin_triaje", "Sin triaje", "Pacientes por clasificar", "clipboard2-plus"),
+                ("/hospital/servicios/emergencia?fase=atencion", "En atención", "Valoraciones en curso", "activity"),
+                ("/hospital/servicios/emergencia?fase=observacion", "Observación", "Pacientes en seguimiento", "clock"),
+                ("/hospital/servicios/emergencia?fase=salidas", "Salidas", "Consultar atenciones finalizadas o trasladadas", "file-earmark-text"),
+                ("#filtros-hospitalarios", "Buscar paciente", "Por nombre o identificación", "search"),
+            ];
+            if sesion.cuenta.permiso("hospitalizacion.recepcion", "leer") && sesion.cuenta.permiso("hospitalizacion.recepcion", "escribir") {
+                accesos.push(("/hospital/estancias/nueva?unidad=emergencia", "Nuevo ingreso", "Registrar atención en Emergencia", "ambulance"));
+            }
+            let detalle = format!("{} pacientes en esta página", filas.len().min(25));
+            listado::accesos(&mut html, (etiqueta(&fases, fase), &detalle, "ambulance"), &accesos);
+            listado::filtros(&mut html, RUTA_EMERGENCIA, &filtro, "Paciente o identificación", true,
+                &[("fase", "Fase", &fases, fase), ("prioridad", "Prioridad", &niveles, nivel)], None);
+            listado::resultados(&mut html, "Pacientes de Emergencia", &filtro.periodo());
+            if filas.is_empty() {
+                listado::vacio(&mut html, "Sin pacientes en esta selección.", "ambulance");
+            } else {
+                html.push_str(r#"<div class="amb-table-wrap"><table class="amb-table"><thead><tr><th>Ingreso a Emergencia</th><th>Paciente</th><th>Fase</th><th>Prioridad</th><th>Acción</th></tr></thead><tbody>"#);
+                for (id, paciente, ingreso, fase, nivel) in filas.iter().take(25) {
+                    write!(html,r#"<tr><td>{}</td><td><strong>{}</strong></td><td><span class="amb-badge">{}</span></td><td>{}</td><td><a class="amb-btn amb-small" href="{RUTA_EMERGENCIA}?estancia={id}">Abrir atención</a></td></tr>"#,
+                        listado::fecha_visible(ingreso), e(paciente), etiqueta(FASES,fase), prioridad(*nivel).unwrap_or("Sin nivel")).unwrap();
+                }
+                html.push_str("</tbody></table></div>");
+            }
+            super::vista::paginacion(&mut html, &filtro.url(RUTA_EMERGENCIA, &[("fase", fase), ("prioridad", nivel)]), pagina as u32, filas.len() > 25);
+            html.push_str("</section>");
         }
         Ok(cerrar("Emergencia",html))
     }).await
