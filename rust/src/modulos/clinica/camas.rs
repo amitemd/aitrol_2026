@@ -50,6 +50,26 @@ struct Cama {
     estado: String,
 }
 
+fn clave_codigo(codigo: &str) -> Vec<(bool, usize, Vec<u8>)> {
+    codigo
+        .to_lowercase()
+        .as_bytes()
+        .chunk_by(|a, b| a.is_ascii_digit() == b.is_ascii_digit())
+        .map(|tramo| {
+            if tramo[0].is_ascii_digit() {
+                let inicio = tramo
+                    .iter()
+                    .position(|&digito| digito != b'0')
+                    .unwrap_or(tramo.len());
+                let digitos = &tramo[inicio..];
+                (false, digitos.len(), digitos.to_vec())
+            } else {
+                (true, 0, tramo.to_vec())
+            }
+        })
+        .collect()
+}
+
 pub(super) struct Mapa {
     pisos: Vec<Piso>,
     espacios: Vec<Espacio>,
@@ -90,8 +110,7 @@ impl Mapa {
              SELECT NULL,NULL,c.unidad,c.habitacion,'habitacion',c.id,c.codigo,c.estado
              FROM camas c WHERE NOT EXISTS
                 (SELECT 1 FROM hosp_habitaciones h WHERE h.id_empresa=c.id_empresa
-                 AND h.unidad=c.unidad AND h.nombre=c.habitacion)
-             ORDER BY 3,4,7,6",
+                 AND h.unidad=c.unidad AND h.nombre=c.habitacion)",
             (empresa, empresa),
         )?;
         let mut espacios = BTreeMap::new();
@@ -110,10 +129,13 @@ impl Mapa {
                 espacio.camas.push(Cama { id, codigo, estado });
             }
         }
-        Ok(Self {
-            pisos,
-            espacios: espacios.into_values().collect(),
-        })
+        let mut espacios: Vec<_> = espacios.into_values().collect();
+        for espacio in &mut espacios {
+            espacio
+                .camas
+                .sort_by_cached_key(|cama| (clave_codigo(&cama.codigo), cama.id));
+        }
+        Ok(Self { pisos, espacios })
     }
 
     pub fn validar_piso<'a>(&self, filtros: &'a HashMap<String, String>) -> Option<&'a str> {
@@ -375,8 +397,9 @@ pub(super) fn vista(
         listado::vacio(&mut html, "Sin camas para estos filtros", "bed");
     } else {
         html.push_str(r#"<div class="hosp-bed-board" data-hosp-bed-board>"#);
+        dialogo_detalle(&mut html);
         if movimientos_visibles {
-            html.push_str(r#"<p class="hosp-bed-instructions">Arrastra una cama sin paciente a otra habitación o usa «Mover cama».</p>"#);
+            html.push_str(r#"<p class="hosp-bed-instructions">Selecciona una cama para ver su ficha. Para reubicarla, arrástrala o usa «Mover».</p>"#);
             dialogo_movimiento(&mut html, mapa);
         }
         write!(html, r#"<nav class="hosp-bed-floors" aria-label="Ir a un piso">{navegacion}</nav>{tablero}</div>"#).unwrap();
@@ -510,13 +533,19 @@ fn tarjeta_cama(
     write!(
         html,
         r#"<li class="hosp-bed" id="cama-{}" data-estado="{}" tabindex="-1">
-        <div class="hosp-bed-tile"{arrastre}><span class="hosp-bed-icon">{}</span>
-        <div class="hosp-bed-label"><strong>{}</strong><small>{}</small></div>"#,
+        <div class="hosp-bed-tile"{arrastre}><button class="hosp-bed-open" type="button" data-hosp-bed-detail="{}"
+            data-codigo="{}" aria-haspopup="dialog" aria-label="Ver detalle de la cama {}">
+            <span class="hosp-bed-icon">{}</span><span class="hosp-bed-label"><strong>{}</strong><small>{}</small></span>
+            <span class="hosp-bed-view-icon">{}</span></button>"#,
         cama.id,
         e(&cama.estado),
+        cama.id,
+        e(&cama.codigo),
+        e(&cama.codigo),
         icono("bed"),
         e(&cama.codigo),
-        e(estado)
+        e(estado),
+        icono("eye")
     )
     .unwrap();
     if movible {
@@ -535,7 +564,7 @@ fn tarjeta_cama(
         }
         write!(
             html,
-            r#"<details class="hosp-bed-action"><summary>Cambiar estado</summary>
+            r#"<details class="hosp-bed-action" data-hosp-bed-state><summary>Cambiar estado</summary>
             <form method="post" action="/hospital/recepcion/camas/{}">
             <input type="hidden" name="estado_anterior" value="{}">
             <label>Estado<select name="estado" data-minimum-results-for-search="8" required>"#,
@@ -561,6 +590,35 @@ fn tarjeta_cama(
         html.push_str(r#"</select></label><button class="amb-btn hosp-btn-action" type="submit">Actualizar</button></form></details>"#);
     }
     html.push_str("</li>");
+}
+
+fn dialogo_detalle(html: &mut String) {
+    write!(html, r#"<dialog class="hosp-bed-dialog hosp-bed-info" data-hosp-bed-info aria-labelledby="hosp-bed-detail-title">
+        <header class="hosp-bed-info-head"><span class="hosp-bed-icon">{}</span>
+            <div><small>Detalle de cama</small><h3 id="hosp-bed-detail-title">Cama</h3></div>
+            <form method="dialog"><button class="amb-btn amb-small amb-btn-on-blue" type="submit">Cerrar</button></form>
+        </header>
+        <div class="hosp-bed-info-body">
+            <p role="status" data-hosp-bed-detail-status>Cargando información…</p>
+            <div data-hosp-bed-detail-content hidden>
+                <p class="hosp-bed-state-pill" data-hosp-bed-estado></p>
+                <dl class="hosp-bed-info-grid">
+                    <div><dt>Piso</dt><dd data-hosp-bed-piso></dd></div>
+                    <div><dt>Sala o habitación</dt><dd data-hosp-bed-habitacion></dd></div>
+                    <div><dt>Unidad</dt><dd data-hosp-bed-unidad></dd></div>
+                    <div data-hosp-bed-actualizado-group><dt>Última actualización</dt><dd data-hosp-bed-actualizado></dd></div>
+                </dl>
+                <section class="hosp-bed-current-stay" data-hosp-bed-estancia hidden aria-label="Estancia activa">
+                    <small>Estancia activa</small><strong data-hosp-bed-paciente></strong><span data-hosp-bed-ingreso></span>
+                    <a class="amb-btn amb-small" data-hosp-bed-estancia-link>Abrir ficha de estancia</a>
+                </section>
+                <div class="hosp-bed-info-actions" data-hosp-bed-detail-actions hidden>
+                    <button class="amb-btn amb-small" type="button" data-hosp-bed-detail-state hidden>Cambiar estado</button>
+                    <button class="amb-btn hosp-btn-action amb-small" type="button" data-hosp-bed-detail-move hidden>Mover cama</button>
+                </div>
+            </div>
+        </div>
+    </dialog>"#, icono("bed")).unwrap();
 }
 
 fn dialogo_movimiento(html: &mut String, mapa: &Mapa) {
@@ -607,6 +665,22 @@ fn dialogo_movimiento(html: &mut String, mapa: &Mapa) {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn ordena_codigos_por_numero_sin_distinguir_mayusculas() {
+        let mut camas = [
+            (1, "Emer-001"),
+            (4, "Emer-004"),
+            (2, "emer-002"),
+            (9, "EMER-10"),
+        ];
+        camas.sort_by_cached_key(|(id, codigo)| (clave_codigo(codigo), *id));
+        assert_eq!(
+            camas.map(|(_, codigo)| codigo),
+            ["Emer-001", "emer-002", "Emer-004", "EMER-10"]
+        );
+        assert_eq!(clave_codigo("EMER-002"), clave_codigo("emer-2"));
+    }
 
     #[test]
     fn el_mapa_filtra_camas_y_muestra_solo_las_acciones_autorizadas() {
@@ -683,10 +757,11 @@ mod pruebas {
         )
         .0;
         assert!(consulta.contains(r#"id="cama-9" data-estado="ocupada""#));
+        assert!(consulta.contains(r#"data-hosp-bed-detail="9""#));
         assert!(!consulta.contains("data-hosp-bed-dialog"));
-        assert!(
-            !consulta.contains("<summary>Agregar cama") && !consulta.contains("Cambiar estado")
-        );
+        assert!(!consulta.contains("<summary>Agregar cama"));
+        assert!(!consulta.contains(" data-hosp-bed-state>"));
+        assert!(consulta.contains("data-hosp-bed-detail-state hidden"));
         let edicion = vista(
             "Usuario",
             false,

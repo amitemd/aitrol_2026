@@ -79,6 +79,7 @@ pub(super) fn rutas() -> Router<Estado> {
         .route("/hospital/estancias/{estancia}/traslado", post(trasladar))
         .route("/hospital/estancias/{estancia}/egreso", post(egresar))
         .route("/hospital/recepcion/camas/{cama}", post(estado_cama))
+        .route("/hospital/recepcion/camas/{cama}/detalle", get(detalle_cama))
         .route("/hospital/recepcion/camas/{cama}/mover", post(mover_cama))
         .layer(DefaultBodyLimit::max(64 * 1024))
 }
@@ -666,6 +667,48 @@ async fn egresar(
             movimiento(db,id,actor,"egreso",&unidad,anterior,None)
         })?;
         Ok(resultado(&sesion,id,"Egreso registrado.",true))
+    }).await
+}
+
+async fn detalle_cama(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(registro): Path<String>,
+) -> Response {
+    administracion::ejecutar(estado, headers, Acceso::Lectura(RECEPCION), false, move |db, sesion| {
+        exigir(&sesion, "hospitalizacion.index", "leer")?;
+        let cama = id_ruta(&registro)?;
+        let leer_ficha = sesion.cuenta.permiso(FICHA, "leer");
+        let actualizado = db.sql("DATE_FORMAT(c.updated_at, '%d/%m/%Y %H:%i')", "TO_CHAR(c.updated_at, 'DD/MM/YYYY HH24:MI')");
+        let ingreso = db.sql("DATE_FORMAT(e.ingreso_at, '%d/%m/%Y %H:%i')", "TO_CHAR(e.ingreso_at, 'DD/MM/YYYY HH24:MI')");
+        type Detalle = (String, String, String, Option<String>, String, Option<String>, Option<u64>, Option<String>, Option<String>);
+        let (codigo, unidad, habitacion, piso, estado, actualizado, estancia, paciente, ingreso): Detalle = db.exec_first(
+            format!("SELECT c.codigo,c.unidad,c.habitacion,piso.nombre,
+                CASE WHEN e.id IS NOT NULL THEN 'ocupada' ELSE c.estado END,{actualizado},
+                e.id,NULLIF(TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),''),{ingreso}
+                FROM hosp_camas c
+                LEFT JOIN hosp_habitaciones h ON h.id_empresa=c.id_empresa AND h.unidad=c.unidad AND h.nombre=c.habitacion
+                LEFT JOIN hosp_pisos piso ON piso.id=h.id_piso AND piso.id_empresa=h.id_empresa
+                LEFT JOIN hosp_estancias e ON e.id_empresa=c.id_empresa AND e.id_cama=c.id AND e.egreso_at IS NULL
+                LEFT JOIN personas p ON p.id=e.id_persona AND ?
+                WHERE c.id_empresa=? AND c.id=?"),
+            (leer_ficha,sesion.empresa,cama),
+        )?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+        let estancia = estancia.filter(|_| leer_ficha).map(|id| json!({
+            "paciente": paciente,
+            "ingreso": ingreso,
+            "url": format!("/hospital/estancias/{id}"),
+        }));
+        Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(json!({
+            "codigo": codigo,
+            "unidad": etiqueta(UNIDADES, &unidad),
+            "habitacion": habitacion,
+            "piso": piso,
+            "estado": estado,
+            "estado_texto": etiqueta(listado::CAMAS_ESTADOS, &estado),
+            "actualizado": actualizado,
+            "estancia": estancia,
+        }))).into_response())
     }).await
 }
 

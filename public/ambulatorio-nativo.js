@@ -11,6 +11,103 @@ if (panelesCreacion.length) {
 }
 
 const tableroCamas = document.querySelector("[data-hosp-bed-board]");
+const fichaCama = tableroCamas?.querySelector("[data-hosp-bed-info]");
+if (fichaCama) {
+    const titulo = fichaCama.querySelector("h3");
+    const estadoCarga = fichaCama.querySelector("[data-hosp-bed-detail-status]");
+    const contenido = fichaCama.querySelector("[data-hosp-bed-detail-content]");
+    const estancia = fichaCama.querySelector("[data-hosp-bed-estancia]");
+    const enlace = estancia.querySelector("a");
+    const paciente = estancia.querySelector("[data-hosp-bed-paciente]");
+    const ingreso = estancia.querySelector("[data-hosp-bed-ingreso]");
+    const acciones = fichaCama.querySelector("[data-hosp-bed-detail-actions]");
+    const cambiar = fichaCama.querySelector("[data-hosp-bed-detail-state]");
+    const reubicar = fichaCama.querySelector("[data-hosp-bed-detail-move]");
+    let tarjeta;
+    let solicitud;
+
+    tableroCamas.addEventListener("click", async (evento) => {
+        const boton = evento.target.closest("[data-hosp-bed-detail]");
+        if (!boton || fichaCama.open) return;
+        tarjeta = boton;
+        titulo.textContent = "Cama " + boton.dataset.codigo;
+        fichaCama.removeAttribute("data-estado");
+        contenido.hidden = true;
+        estadoCarga.textContent = "Cargando información…";
+        estadoCarga.hidden = false;
+        fichaCama.showModal();
+
+        const actual = new AbortController();
+        solicitud = actual;
+        try {
+            const respuesta = await fetch("/hospital/recepcion/camas/" + boton.dataset.hospBedDetail + "/detalle", {
+                headers: { Accept: "application/json" },
+                signal: AbortSignal.any([actual.signal, AbortSignal.timeout(10000)]),
+            });
+            if (!respuesta.ok) throw new Error("Detalle no disponible");
+            const datos = await respuesta.json();
+            if (!fichaCama.open || solicitud !== actual) return;
+
+            titulo.textContent = "Cama " + datos.codigo;
+            fichaCama.dataset.estado = datos.estado;
+            fichaCama.querySelector("[data-hosp-bed-estado]").textContent = datos.estado_texto;
+            fichaCama.querySelector("[data-hosp-bed-piso]").textContent = datos.piso || "Sin piso asignado";
+            fichaCama.querySelector("[data-hosp-bed-habitacion]").textContent = datos.habitacion;
+            fichaCama.querySelector("[data-hosp-bed-unidad]").textContent = datos.unidad;
+            fichaCama.querySelector("[data-hosp-bed-actualizado-group]").hidden = !datos.actualizado;
+            fichaCama.querySelector("[data-hosp-bed-actualizado]").textContent = datos.actualizado || "";
+            estancia.hidden = !datos.estancia;
+            if (datos.estancia) {
+                paciente.textContent = datos.estancia.paciente || "Paciente registrado";
+                ingreso.textContent = datos.estancia.ingreso ? "Ingreso · " + datos.estancia.ingreso : "";
+                enlace.href = datos.estancia.url;
+            }
+            const cama = boton.closest(".hosp-bed");
+            cambiar.hidden = datos.estado === "ocupada" || !cama.querySelector("[data-hosp-bed-state]");
+            reubicar.hidden = datos.estado === "ocupada" || !cama.querySelector("[data-hosp-move]");
+            acciones.hidden = cambiar.hidden && reubicar.hidden;
+            estadoCarga.hidden = true;
+            contenido.hidden = false;
+        } catch {
+            if (fichaCama.open && solicitud === actual) {
+                estadoCarga.textContent = "No se pudo cargar la ficha de esta cama. Cierra e intenta de nuevo.";
+            }
+        }
+    });
+
+    function cerrarFicha(continuar) {
+        solicitud?.abort();
+        solicitud = undefined;
+        paciente.textContent = ingreso.textContent = "";
+        enlace.removeAttribute("href");
+        fichaCama.close();
+        if (continuar) {
+            continuar();
+        } else {
+            tarjeta?.focus();
+        }
+    }
+    fichaCama.querySelector("form").addEventListener("submit", (evento) => {
+        evento.preventDefault();
+        cerrarFicha();
+    });
+    fichaCama.addEventListener("cancel", (evento) => {
+        evento.preventDefault();
+        cerrarFicha();
+    });
+    cambiar.addEventListener("click", () => {
+        const control = tarjeta.closest(".hosp-bed").querySelector("[data-hosp-bed-state]");
+        cerrarFicha(() => {
+            control.open = true;
+            control.querySelector("summary").focus();
+        });
+    });
+    reubicar.addEventListener("click", () => {
+        const boton = tarjeta.closest(".hosp-bed").querySelector("[data-hosp-move]");
+        cerrarFicha(() => boton.click());
+    });
+}
+
 const dialogoCamas = tableroCamas?.querySelector("[data-hosp-bed-dialog]");
 if (dialogoCamas) {
     const formulario = dialogoCamas.querySelector("form");

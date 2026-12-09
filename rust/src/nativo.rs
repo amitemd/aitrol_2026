@@ -1871,6 +1871,10 @@ mod pruebas {
             peticion("POST",habitaciones,&sesion_propia,&format!("unidad_habitacion=uci&tipo_habitacion=sala&nombre_habitacion=Sala+propia&id_piso={piso}"),303);
             let origen = db.exec_first::<u64,_>("SELECT id FROM hosp_habitaciones WHERE id_empresa=? AND nombre='Sala propia'",(propia,)).unwrap().unwrap();
             peticion("POST",&mover,&sesion_propia,&format!("id_habitacion={origen}&unidad_origen=hospitalizacion&habitacion_origen=Sala+de+prueba"),303);
+            let detalle_cama = format!("{mapa}/camas/{cama}/detalle");
+            let detalle_libre = peticion("GET",&detalle_cama,&sesion_propia,"",200);
+            assert!(detalle_libre.contains(r#""habitacion":"Sala propia""#) && detalle_libre.contains(r#""estancia":null"#));
+            peticion("GET",&detalle_cama,&sesion_ajena,"",404);
             assert!(peticion("GET","/hospital/estancias/nueva",&sesion_propia,"",200).contains("CAMA-PROPIA"));
             let documento_hospital = format!("INGRESO-{sufijo}");
             let identificar = json!({"tipo_documento":3,"hosp_documento":documento_hospital}).to_string();
@@ -1878,6 +1882,9 @@ mod pruebas {
             let ingreso = format!("tipo_documento=3&hosp_documento={documento_hospital}&hosp_nombre=PacienteIngreso&unidad=uci&procedencia=emergencia&hosp_nacimiento=2000-01-01&hosp_motivo=MotivoHospitalario&hosp_sexo=F&hosp_sangre=A%2B&hosp_sangre_fuente=InformeClinico");
             peticion("POST","/hospital/estancias",&sesion_propia,&format!("{ingreso}&id_cama={ajena_cama}"),404);
             peticion("POST","/hospital/estancias",&sesion_propia,&format!("{ingreso}&id_cama={cama}"),303);
+            let detalle_ocupado = peticion("GET",&detalle_cama,&sesion_propia,"",200);
+            assert!(detalle_ocupado.contains(r#""estado":"ocupada""#) && detalle_ocupado.contains("PacienteIngreso"));
+            assert!(!peticion("GET",mapa,&sesion_propia,"",200).contains("PacienteIngreso"));
             assert!(peticion("POST","/hospital/recepcion/identificar",&sesion_propia,&identificar,200).contains("PacienteIngreso"));
             let (estancia, motivo, sangre, perfil_hospital) = db.exec_first::<(u64,String,String,String),_>(
                 "SELECT e.id,e.motivo,e.grupo_sanguineo,p.contenido FROM hosp_estancias e JOIN persona_perfiles_clinicos p
