@@ -1,6 +1,11 @@
-const panelNuevoTurno = document.getElementById("nuevo-turno");
-if (panelNuevoTurno instanceof HTMLDetailsElement) {
-    const abrir = () => { if (location.hash === "#nuevo-turno") panelNuevoTurno.open = true; };
+const panelesCreacion = ["nuevo-turno", "nuevo-piso", "nueva-habitacion"]
+    .map((id) => document.getElementById(id))
+    .filter((panel) => panel instanceof HTMLDetailsElement);
+if (panelesCreacion.length) {
+    const abrir = () => {
+        const panel = panelesCreacion.find(({ id }) => location.hash === "#" + id);
+        if (panel) panel.open = true;
+    };
     abrir();
     window.addEventListener("hashchange", abrir);
 }

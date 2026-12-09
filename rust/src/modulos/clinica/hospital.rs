@@ -25,7 +25,7 @@ use crate::{
 };
 
 use super::{
-    listado,
+    camas as mapa_camas, listado,
     perfil,
     vista::{cabecera_hospital, documento},
 };
@@ -66,6 +66,9 @@ pub(super) fn rutas() -> Router<Estado> {
         .route("/hospital/estancias/nueva", get(nueva))
         .route("/hospital/recepcion/identificar", post(identificar))
         .route("/hospital/configuracion/camas", get(configurar_camas))
+        .route("/hospital/configuracion/pisos", post(crear_piso))
+        .route("/hospital/configuracion/pisos/{piso}", post(editar_piso))
+        .route("/hospital/configuracion/habitaciones/{habitacion}", post(ubicar_habitacion))
         .route(
             "/hospital/configuracion/habitaciones",
             post(crear_habitacion),
@@ -248,7 +251,7 @@ async fn nueva(State(estado): State<Estado>, headers: HeaderMap, Query(filtros):
     let disponible = estado.cifrado_clinico.is_some();
     administracion::ejecutar(estado,headers,Acceso::Lectura(RECEPCION),false,move |db,sesion| {
         exigir(&sesion,RECEPCION,"escribir")?;
-        let mut html=inicio(&sesion,"Nuevo ingreso","/hospital/recepcion","Volver a Recepción");
+        let mut html=inicio(&sesion,"Nuevo ingreso","/hospital","Volver a Hospitalización");
         if !disponible {
             html.push_str(r#"<p role="alert">Configura el cifrado clínico para registrar ingresos.</p>"#);
             return Ok(cerrar("Nuevo ingreso",html));
@@ -375,34 +378,93 @@ async fn admitir(State(estado): State<Estado>, headers: HeaderMap, request: Requ
 }
 
 async fn configurar_camas(State(estado): State<Estado>, headers: HeaderMap) -> Response {
-    administracion::ejecutar(estado,headers,Acceso::Lectura(RECEPCION),false,move |db,sesion| {
-        exigir(&sesion,CAMAS,"escribir")?;
-        let habitaciones: Vec<(u64,String,String,String)> = db.exec("SELECT id,unidad,nombre,tipo
-            FROM hosp_habitaciones WHERE id_empresa = ? ORDER BY unidad,nombre,id",(sesion.empresa,))?;
-        let mut html = inicio(&sesion,"Camas y habitaciones","/hospital/recepcion","Volver a Recepción");
-        html.push_str(r#"<div class="hosp-form-grid hosp-configuracion">
-            <section class="amb-panel"><header class="amb-panel-head"><h2>Nueva sala o habitación</h2></header>
-            <form class="amb-form" method="post" action="/hospital/configuracion/habitaciones">
-            <label>Unidad<select name="unidad_habitacion" required>"#);
-        opciones(&mut html,UNIDADES);
-        html.push_str(r#"</select></label><label>Tipo<select name="tipo_habitacion" required>
-            <option value="habitacion">Habitación</option><option value="sala">Sala</option></select></label>
-            <label>Nombre<input name="nombre_habitacion" maxlength="40" required></label>
-            <button class="amb-button amb-button--primary">Registrar sala o habitación</button></form></section>
-            <section class="amb-panel" id="nueva-cama"><header class="amb-panel-head"><h2>Nueva cama</h2></header>"#);
-        if habitaciones.is_empty() {
-            html.push_str(r#"<p class="amb-empty">Primero registra la sala o habitación donde estará la cama.</p>"#);
-        } else {
-            html.push_str(r#"<form class="amb-form" method="post" action="/hospital/recepcion/camas">
-                <label>Sala o habitación<select name="id_habitacion" required><option value="">Selecciona</option>"#);
-            for (id,unidad,nombre,_) in habitaciones {
-                write!(html,r#"<option value="{id}">{} · {}</option>"#,e(etiqueta(UNIDADES,&unidad)),e(&nombre)).unwrap();
+    administracion::ejecutar(estado, headers, Acceso::Lectura(RECEPCION), false, |_, sesion| {
+        exigir(&sesion, CAMAS, "escribir")?;
+        Ok(Redirect::to("/hospital/recepcion#nueva-habitacion").into_response())
+    }).await
+}
+
+async fn crear_piso(State(estado): State<Estado>, headers: HeaderMap, request: Request) -> Response {
+    guardar_piso(estado, headers, request, None).await
+}
+
+async fn editar_piso(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(registro): Path<String>,
+    request: Request,
+) -> Response {
+    let Ok(piso) = id_ruta(&registro) else { return StatusCode::NOT_FOUND.into_response() };
+    guardar_piso(estado, headers, request, Some(piso)).await
+}
+
+async fn guardar_piso(estado: Estado, headers: HeaderMap, request: Request, piso: Option<u64>) -> Response {
+    let datos = match administracion::datos(request).await {
+        Ok(datos) => datos,
+        Err(respuesta) => return respuesta,
+    };
+    administracion::ejecutar(estado, headers, Acceso::Lectura(RECEPCION), true, move |db, sesion| {
+        exigir(&sesion, CAMAS, if piso.is_some() { "actualizar" } else { "escribir" })?;
+        let nombre = requerido(&datos, "nombre_piso", 40)?;
+        let orden = entero(&datos["orden"]).filter(|orden| *orden <= 9999)
+            .ok_or(Error::Campo("orden", "Escribe un número entre 0 y 9999."))?;
+        let empresa = sesion.empresa;
+        let id = transaccion_empresa(db, empresa, |db| {
+            if let Some(id) = piso {
+                db.exec_first::<u64,_>("SELECT id FROM hosp_pisos WHERE id_empresa=? AND id=?", (empresa,id))?
+                    .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
             }
-            html.push_str(r#"</select></label><label>Código de la cama<input name="codigo" maxlength="30" required></label>
-                <button class="amb-button amb-button--primary">Registrar cama</button></form>"#);
-        }
-        html.push_str("</section></div>");
-        Ok(cerrar("Camas y habitaciones",html))
+            if db.exec_first::<u64,_>("SELECT id FROM hosp_pisos WHERE id_empresa=? AND LOWER(nombre)=LOWER(?) AND id<>?",
+                (empresa,nombre,piso.unwrap_or(0)))?.is_some() {
+                return Err(Error::Campo("nombre_piso", "Ya existe un piso con ese nombre."));
+            }
+            let marca = marca(db);
+            if let Some(id) = piso {
+                db.exec_drop(&format!("UPDATE hosp_pisos SET nombre=?,orden=?,updated_at={marca} WHERE id_empresa=? AND id=?"),
+                    (nombre,orden,empresa,id))?;
+                Ok(id)
+            } else {
+                let id = insertar_id(db, &format!("INSERT INTO hosp_pisos (id_empresa,nombre,orden,created_at,updated_at)
+                    VALUES (?,?,?,{marca},{marca})"), (empresa,nombre,orden))?;
+                Ok(id)
+            }
+        })?;
+        Ok(resultado_camas(&sesion,"Piso guardado.", &format!("piso-{id}")))
+    }).await
+}
+
+fn validar_piso(db: &mut Conexion, empresa: u64, piso: u64) -> Result<(), Error> {
+    db.exec_first::<u64,_>("SELECT id FROM hosp_pisos WHERE id_empresa=? AND id=?", (empresa,piso))?
+        .ok_or(Error::Campo("id_piso", "Selecciona un piso de esta empresa."))?;
+    Ok(())
+}
+
+async fn ubicar_habitacion(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(registro): Path<String>,
+    request: Request,
+) -> Response {
+    let datos = match administracion::datos(request).await {
+        Ok(datos) => datos,
+        Err(respuesta) => return respuesta,
+    };
+    administracion::ejecutar(estado, headers, Acceso::Lectura(RECEPCION), true, move |db, sesion| {
+        exigir(&sesion, CAMAS, "actualizar")?;
+        let habitacion = id_ruta(&registro)?;
+        let piso = id_valido(&datos["id_piso"], "id_piso")?
+            .ok_or(Error::Campo("id_piso", "Selecciona el piso."))?;
+        let empresa = sesion.empresa;
+        transaccion_empresa(db, empresa, |db| {
+            db.exec_first::<u64,_>("SELECT id FROM hosp_habitaciones WHERE id_empresa=? AND id=?",
+                (empresa,habitacion))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+            validar_piso(db, empresa, piso)?;
+            let marca = marca(db);
+            db.exec_drop(&format!("UPDATE hosp_habitaciones SET id_piso=?,updated_at={marca} WHERE id_empresa=? AND id=?"),
+                (piso,empresa,habitacion))?;
+            Ok(())
+        })?;
+        Ok(resultado_camas(&sesion,"Ubicación actualizada.", &format!("piso-{piso}")))
     }).await
 }
 
@@ -419,19 +481,22 @@ async fn crear_habitacion(
         exigir(&sesion,CAMAS,"escribir")?;
         let empresa = sesion.empresa;
         let unidad = opcion(&datos,"unidad_habitacion",UNIDADES)?;
-        let tipo = opcion(&datos,"tipo_habitacion",&[("sala","Sala"),("habitacion","Habitación")])?;
+        let tipo = opcion(&datos,"tipo_habitacion",mapa_camas::TIPOS)?;
         let nombre = requerido(&datos,"nombre_habitacion",40)?;
+        let piso = id_valido(&datos["id_piso"], "id_piso")?;
         transaccion_empresa(db,empresa,|db| {
+            if let Some(piso) = piso { validar_piso(db, empresa, piso)?; }
             if db.exec_first::<u64,_>("SELECT id FROM hosp_habitaciones WHERE id_empresa=? AND unidad=? AND nombre=?",
                 (empresa,unidad,nombre))?.is_some() {
                 return Err(Error::Campo("nombre_habitacion","Ya hay una sala o habitación con ese nombre en la unidad."));
             }
             let marca = marca(db);
-            db.exec_drop(&format!("INSERT INTO hosp_habitaciones (id_empresa,unidad,nombre,tipo,created_at,updated_at)
-                VALUES (?,?,?,?,{marca},{marca})"),(empresa,unidad,nombre,tipo))?;
+            db.exec_drop(&format!("INSERT INTO hosp_habitaciones (id_empresa,unidad,nombre,tipo,id_piso,created_at,updated_at)
+                VALUES (?,?,?,?,?,{marca},{marca})"),(empresa,unidad,nombre,tipo,piso))?;
             Ok(())
         })?;
-        Ok(resultado_camas(&sesion,"Sala o habitación registrada. Ya puedes agregarle camas."))
+        let destino = piso.map_or_else(|| "sin-piso".into(), |id| format!("piso-{id}"));
+        Ok(resultado_camas(&sesion,"Sala o habitación registrada. Ya puedes agregarle camas.", &destino))
     }).await
 }
 
@@ -449,7 +514,12 @@ async fn crear_cama(
         let empresa = sesion.empresa;
         let habitacion = id_valido(&datos["id_habitacion"],"id_habitacion")?;
         let codigo = requerido(&datos,"codigo",30)?;
-        transaccion_empresa(db,empresa,|db| {
+        let inicial = if datos["estado_inicial"].is_null() {
+            "disponible"
+        } else {
+            opcion(&datos,"estado_inicial",mapa_camas::ESTADOS_OPERATIVOS)?
+        };
+        let cama = transaccion_empresa(db,empresa,|db| {
             let (unidad,nombre): (String,String) = match habitacion {
                 Some(id) => {
                     let (unidad,nombre): (String,String) = db.exec_first(
@@ -469,19 +539,19 @@ async fn crear_cama(
                 return Err(Error::Campo("codigo","Ya existe una cama con ese código en la habitación indicada."));
             }
             let marca = marca(db);
-            db.exec_drop(&format!("INSERT INTO hosp_camas (id_empresa,unidad,habitacion,codigo,estado,created_at,updated_at)
-                VALUES (?,?,?,?,'disponible',{marca},{marca})"),(empresa,unidad,nombre,codigo))?;
-            Ok(())
+            let id = insertar_id(db, &format!("INSERT INTO hosp_camas (id_empresa,unidad,habitacion,codigo,estado,created_at,updated_at)
+                VALUES (?,?,?,?,?,{marca},{marca})"),(empresa,unidad,nombre,codigo,inicial))?;
+            Ok(id)
         })?;
-        Ok(resultado_camas(&sesion,"Cama registrada y disponible."))
+        Ok(resultado_camas(&sesion,"Cama registrada.", &format!("cama-{cama}")))
     }).await
 }
 
-fn resultado_camas(sesion: &Sesion, mensaje: &str) -> Response {
+fn resultado_camas(sesion: &Sesion, mensaje: &str, ancla: &str) -> Response {
     if sesion.json {
         Json(json!({"message":mensaje})).into_response()
     } else {
-        Redirect::to("/hospital/configuracion/camas#nueva-cama").into_response()
+        Redirect::to(&format!("{}#{ancla}", mapa_camas::RUTA)).into_response()
     }
 }
 
@@ -611,19 +681,22 @@ async fn estado_cama(
     administracion::ejecutar(estado,headers,Acceso::Lectura(RECEPCION),true,move |db,sesion| {
         exigir(&sesion,CAMAS,"actualizar")?;
         let cama=id_ruta(&registro)?;
-        let estado=opcion(&datos,"estado",&[("disponible",""),("limpieza",""),("bloqueada","")])?;
+        let estado=opcion(&datos,"estado",mapa_camas::ESTADOS_OPERATIVOS)?;
+        let anterior=texto(&datos,"estado_anterior",16)?;
         let empresa=sesion.empresa;
         transaccion_empresa(db,empresa,|db| {
-            db.exec_first::<u64,_>("SELECT id FROM hosp_camas WHERE id_empresa=? AND id=? FOR UPDATE",(empresa,cama))?
+            let actual = db.exec_first::<String,_>("SELECT estado FROM hosp_camas WHERE id_empresa=? AND id=? FOR UPDATE",(empresa,cama))?
                 .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
             if db.exec_first::<u64,_>("SELECT id FROM hosp_estancias WHERE id_empresa=? AND id_cama=? AND egreso_at IS NULL",
                 (empresa,cama))?.is_some() {
                 return Err(Error::Campo("estado","Primero traslada o egresa al paciente que ocupa la cama."));
             }
+            if anterior.is_some_and(|anterior| anterior != actual) {
+                return Err(Error::Campo("estado","El estado de la cama cambió. Vuelve al mapa y actualiza la página."));
+            }
             cambiar_cama(db,empresa,cama,estado)
         })?;
-        Ok(if sesion.json { Json(json!({"message":"Estado de cama actualizado."})).into_response() }
-            else { Redirect::to("/hospital/recepcion").into_response() })
+        Ok(resultado_camas(&sesion, "Estado de cama actualizado.", &format!("cama-{cama}")))
     }).await
 }
 

@@ -1,4 +1,5 @@
 mod aplicacion;
+mod camas;
 mod catalogos;
 pub(crate) mod cifrado;
 mod consulta;

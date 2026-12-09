@@ -7,7 +7,7 @@ use crate::{
 };
 
 use super::{listado, dominio::{
-    Agenda, Cama, ContenidoFicha, Estancia, FiltrosAgenda, Horario, IdentidadClinica, PanelClinico,
+    Agenda, ContenidoFicha, Estancia, FiltrosAgenda, Horario, IdentidadClinica, PanelClinico,
     PanelFicha, RechazoTurno, RecursoClinico, RegistroClinico, Repositorio, Reserva, Turno, Unidad, VistaAgenda,
     pasos_recepcion,
 }};
@@ -913,31 +913,6 @@ impl Repositorio for DatosClinicos<'_> {
              WHERE c.id_empresa = ? GROUP BY situacion",
             (empresa,),
         )
-    }
-
-    fn camas(&mut self, empresa: u64, filtro: &listado::Filtros<'_>, unidad: &str, estado: &str, pagina: u32) -> mysql::Result<Vec<Cama>> {
-        let mut sql = String::from("SELECT camas.id,camas.estancia,camas.unidad,camas.habitacion,camas.codigo,camas.estado FROM (
-            SELECT c.id, e.id AS estancia, c.unidad, c.habitacion, c.codigo,
-                    CASE WHEN e.id IS NOT NULL THEN 'ocupada' ELSE c.estado END AS estado
-             FROM hosp_camas c
-             LEFT JOIN hosp_estancias e ON e.id_cama = c.id AND e.id_empresa = c.id_empresa AND e.egreso_at IS NULL
-             WHERE c.id_empresa = ? AND (?='' OR c.unidad=?)) camas WHERE (?='' OR camas.estado=?)");
-        let mut params = vec![empresa.into(), unidad.into(), unidad.into(), estado.into(), estado.into()];
-        filtro.aplicar(&mut sql, &mut params, "LOWER(CONCAT_WS(' ',camas.codigo,camas.habitacion))", None);
-        sql.push_str(" ORDER BY camas.unidad,camas.habitacion,camas.codigo,camas.id LIMIT 21 OFFSET ?");
-        params.push((u64::from(pagina - 1) * 20).into());
-        let filas: Vec<(u64, Option<u64>, String, String, String, String)> = self.0.exec(sql, Params::Positional(params))?;
-        Ok(filas
-            .into_iter()
-            .map(|(id, estancia, unidad, habitacion, codigo, estado)| Cama {
-                id,
-                estancia,
-                unidad,
-                habitacion,
-                codigo,
-                estado,
-            })
-            .collect())
     }
 
     fn censo(&mut self, empresa: u64, unidad: Unidad, filtro: &listado::Filtros<'_>, egresadas: bool, pagina: u32) -> mysql::Result<Vec<Estancia>> {

@@ -229,15 +229,6 @@ pub struct FiltrosAgenda {
     pub apellidos: Option<String>,
 }
 
-pub struct Cama {
-    pub id: u64,
-    pub estancia: Option<u64>,
-    pub unidad: String,
-    pub habitacion: String,
-    pub codigo: String,
-    pub estado: String,
-}
-
 pub struct Estancia {
     pub id: u64,
     pub paciente: String,
@@ -327,8 +318,6 @@ pub trait Repositorio {
     ) -> Result<Agenda, Self::Error>;
 
     fn indicadores(&mut self, empresa: u64) -> Result<Vec<(String, u64)>, Self::Error>;
-
-    fn camas(&mut self, empresa: u64, filtro: &super::listado::Filtros<'_>, unidad: &str, estado: &str, pagina: u32) -> Result<Vec<Cama>, Self::Error>;
 
     fn censo(
         &mut self,

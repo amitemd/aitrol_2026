@@ -983,6 +983,7 @@ async fn cargar(
                     ambulatorio,
                     &hoy,
                     camas.as_deref(),
+                    recepcion && cuenta.permiso("hospitalizacion.recepcion", "escribir"),
                     |area| cuenta.permiso(&super::servicios::permiso(area), "leer"),
                 )
             }
@@ -992,14 +993,12 @@ async fn cargar(
                 let filtro = listado::Filtros::leer(&filtros).map_err(invalido)?;
                 let unidad = listado::opcion(&filtros, "unidad", super::hospital::UNIDADES).map_err(invalido)?;
                 let estado = listado::opcion(&filtros, "estado", listado::CAMAS_ESTADOS).map_err(invalido)?;
-                let camas = repo.camas(empresa.id, &filtro, unidad, estado, pagina).map_err(fallo)?;
-                let conteos = repo.indicadores(empresa.id).map_err(fallo)?;
-                vista::camas(&cuenta.nombre, ambulatorio, camas, pagina, &filtro, (unidad, estado), &conteos,
-                    vista::AccionesCamas {
-                        admitir: cuenta.permiso("hospitalizacion.recepcion", "escribir"),
-                        configurar: cuenta.permiso("hospitalizacion.camas", "escribir"),
+                let mapa = super::camas::Mapa::cargar(repo.0, empresa.id).map_err(fallo)?;
+                let piso = mapa.validar_piso(&filtros).ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+                super::camas::vista(&cuenta.nombre, ambulatorio, &mapa, &filtro, (piso, unidad, estado),
+                    super::camas::Permisos {
+                        crear: cuenta.permiso("hospitalizacion.camas", "escribir"),
                         actualizar: cuenta.permiso("hospitalizacion.camas", "actualizar"),
-                        ficha: cuenta.permiso("hospitalizacion.ficha", "leer"),
                     })
             }
             Pantalla::Censo(unidad) => {
