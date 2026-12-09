@@ -18,6 +18,16 @@ use super::{
 
 pub(super) const RUTA: &str = "/hospital/recepcion";
 pub(super) const TIPOS: &[(&str, &str)] = &[("habitacion", "Habitación"), ("sala", "Sala")];
+pub(super) const COLORES_HABITACION: &[(&str, &str)] = &[
+    ("automatico", "Automático"),
+    ("coral", "Coral"),
+    ("azul", "Azul"),
+    ("violeta", "Violeta"),
+    ("turquesa", "Turquesa"),
+    ("dorado", "Dorado"),
+    ("verde", "Verde"),
+    ("gris", "Gris"),
+];
 pub(super) const ESTADOS_OPERATIVOS: &[(&str, &str)] = &[
     ("bloqueada", "Bloqueada"),
     ("limpieza", "En limpieza"),
@@ -41,6 +51,7 @@ struct Espacio {
     unidad: String,
     nombre: String,
     tipo: String,
+    color: Option<String>,
     camas: Vec<Cama>,
 }
 
@@ -91,6 +102,7 @@ impl Mapa {
             String,
             String,
             String,
+            Option<String>,
             Option<u64>,
             Option<String>,
             Option<String>,
@@ -102,19 +114,19 @@ impl Mapa {
                             AND e.id_cama=c.id AND e.egreso_at IS NULL) THEN 'ocupada' ELSE c.estado END AS estado
                  FROM hosp_camas c WHERE c.id_empresa=?
              )
-             SELECT h.id,h.id_piso,h.unidad,h.nombre,h.tipo,c.id,c.codigo,c.estado
+             SELECT h.id,h.id_piso,h.unidad,h.nombre,h.tipo,h.color,c.id,c.codigo,c.estado
              FROM hosp_habitaciones h
              LEFT JOIN camas c ON c.id_empresa=h.id_empresa AND c.unidad=h.unidad AND c.habitacion=h.nombre
              WHERE h.id_empresa=?
              UNION ALL
-             SELECT NULL,NULL,c.unidad,c.habitacion,'habitacion',c.id,c.codigo,c.estado
+             SELECT NULL,NULL,c.unidad,c.habitacion,'habitacion',NULL,c.id,c.codigo,c.estado
              FROM camas c WHERE NOT EXISTS
                 (SELECT 1 FROM hosp_habitaciones h WHERE h.id_empresa=c.id_empresa
                  AND h.unidad=c.unidad AND h.nombre=c.habitacion)",
             (empresa, empresa),
         )?;
         let mut espacios = BTreeMap::new();
-        for (id, piso, unidad, nombre, tipo, cama, codigo, estado) in filas {
+        for (id, piso, unidad, nombre, tipo, color, cama, codigo, estado) in filas {
             let espacio = espacios
                 .entry((piso, unidad.clone(), nombre.clone()))
                 .or_insert_with(|| Espacio {
@@ -123,6 +135,7 @@ impl Mapa {
                     unidad,
                     nombre,
                     tipo,
+                    color,
                     camas: Vec::new(),
                 });
             if let (Some(id), Some(codigo), Some(estado)) = (cama, codigo, estado) {
@@ -434,10 +447,30 @@ fn formularios(html: &mut String, pisos: &[Piso]) {
         opciones(html, UNIDADES);
         html.push_str(r#"</select></label><label>Tipo<select name="tipo_habitacion" required>"#);
         opciones(html, TIPOS);
-        html.push_str(r#"</select></label><label>Nombre<input name="nombre_habitacion" maxlength="40" required></label>
-            <button class="amb-btn hosp-btn-action" type="submit">Registrar sala o habitación</button></form>"#);
+        html.push_str(r#"</select></label><label>Nombre<input name="nombre_habitacion" maxlength="40" required></label>"#);
+        selector_color_habitacion(html, None);
+        html.push_str(r#"<button class="amb-btn hosp-btn-action" type="submit">Registrar sala o habitación</button></form>"#);
     }
     html.push_str("</details></div>");
+}
+
+fn selector_color_habitacion(html: &mut String, color: Option<&str>) {
+    let elegido = color.unwrap_or("automatico");
+    html.push_str(
+        r#"<fieldset class="hosp-room-color-picker"><legend>Color de la habitación</legend>
+        <div class="hosp-room-color-palette">"#,
+    );
+    for &(valor, nombre) in COLORES_HABITACION {
+        let marcado = if elegido == valor { " checked" } else { "" };
+        write!(
+            html,
+            r#"<label data-hosp-color="{valor}">
+            <input type="radio" name="color" value="{valor}"{marcado} required>
+            <span aria-hidden="true"></span>{nombre}</label>"#
+        )
+        .unwrap();
+    }
+    html.push_str("</div></fieldset>");
 }
 
 fn tarjeta_espacio(
@@ -454,9 +487,27 @@ fn tarjeta_espacio(
         .iter()
         .filter(|cama| cama.estado == "ocupada")
         .count();
-    let destino = espacio
-        .id
-        .map_or_else(String::new, |id| format!(r#" data-hosp-bed-room="{id}""#));
+    let destino = espacio.id.map_or_else(String::new, |id| {
+        format!(r#" id="habitacion-{id}" data-hosp-bed-room="{id}""#)
+    });
+    let es_quirofano = espacio
+        .nombre
+        .split(|caracter: char| !caracter.is_alphanumeric())
+        .find(|palabra| !palabra.is_empty())
+        .is_some_and(|palabra| {
+            matches!(
+                palabra.to_lowercase().as_str(),
+                "quirófano" | "quirófanos" | "quirofano" | "quirofanos"
+            )
+        });
+    let area_color = if es_quirofano {
+        "quirofano"
+    } else {
+        &espacio.unidad
+    };
+    let color = espacio.color.as_deref().map_or_else(String::new, |color| {
+        format!(r#" data-hosp-color="{}""#, e(color))
+    });
     let simbolo = match espacio.unidad.as_str() {
         "emergencia" => "ambulance",
         "uci" | "ucin" => "hospital",
@@ -465,12 +516,12 @@ fn tarjeta_espacio(
     };
     write!(
         html,
-        r#"<article class="hosp-bed-room" data-hosp-espacio="{}"{destino}><header><span class="hosp-bed-room-icon">{}</span>
+        r#"<article class="hosp-bed-room" data-hosp-espacio="{}"{color}{destino}><header><span class="hosp-bed-room-icon">{}</span>
         <div class="hosp-bed-room-title"><small>{}</small><h4>{}</h4></div>
         <span class="hosp-area-badge">{}</span>
         <small class="hosp-bed-occupancy">{ocupadas}/{total} ocupadas</small>
         <small class="hosp-bed-drop-label">Suelta para mover</small></header>"#,
-        e(&espacio.unidad),
+        e(area_color),
         icono(simbolo),
         e(etiqueta(TIPOS, &espacio.tipo)),
         e(&espacio.nombre),
@@ -510,6 +561,12 @@ fn tarjeta_espacio(
             opciones_pisos(html, pisos, espacio.piso);
             html.push_str(r#"</select></label><button class="amb-btn hosp-btn-action" type="submit">Guardar ubicación</button></form></details>"#);
         }
+        if permisos.actualizar {
+            write!(html, r#"<details class="hosp-bed-action hosp-room-color-edit"><summary>Cambiar color</summary>
+                <form class="amb-form" method="post" action="/hospital/configuracion/habitaciones/{id}/color">"#).unwrap();
+            selector_color_habitacion(html, espacio.color.as_deref());
+            html.push_str(r#"<button class="amb-btn hosp-btn-action" type="submit">Guardar color</button></form></details>"#);
+        }
     } else if permisos.crear && !pisos.is_empty() {
         write!(
             html,
@@ -525,7 +582,9 @@ fn tarjeta_espacio(
         opciones_pisos(html, pisos, None);
         html.push_str(r#"</select></label><label>Tipo<select name="tipo_habitacion" required>"#);
         opciones(html, TIPOS);
-        html.push_str(r#"</select></label><button class="amb-btn hosp-btn-action" type="submit">Registrar ubicación</button></form></details>"#);
+        html.push_str(r#"</select></label>"#);
+        selector_color_habitacion(html, None);
+        html.push_str(r#"<button class="amb-btn hosp-btn-action" type="submit">Registrar ubicación</button></form></details>"#);
     }
     html.push_str("</article>");
 }
@@ -707,6 +766,7 @@ mod pruebas {
                     unidad: "uci".into(),
                     nombre: "Sala <Norte>".into(),
                     tipo: "sala".into(),
+                    color: Some("verde".into()),
                     camas: vec![
                         Cama {
                             id: 9,
@@ -724,8 +784,9 @@ mod pruebas {
                     id: Some(11),
                     piso: None,
                     unidad: "hospitalizacion".into(),
-                    nombre: "Sala Sur".into(),
+                    nombre: "Quirófanos".into(),
                     tipo: "sala".into(),
+                    color: None,
                     camas: Vec::new(),
                 },
             ],
@@ -751,7 +812,7 @@ mod pruebas {
         assert!(html.contains("NORTE-2") && !html.contains("NORTE-1"));
         assert!(html.contains("Confirmar limpieza y liberar") && html.contains("Agregar cama"));
         assert!(html.contains(r#"data-hosp-move="10""#));
-        assert!(html.contains(r#"<option value="11">Hospitalización · Sala Sur</option>"#));
+        assert!(html.contains(r#"<option value="11">Hospitalización · Quirófanos</option>"#));
         assert!(!html.contains("/hospital/estancias/"));
 
         let consulta = vista(
@@ -768,6 +829,12 @@ mod pruebas {
         .0;
         assert!(consulta.contains(r#"id="cama-9" data-estado="ocupada""#));
         assert!(consulta.contains(r#"data-hosp-bed-detail="9""#));
+        assert!(
+            consulta
+                .contains(r#"data-hosp-espacio="uci" data-hosp-color="verde" id="habitacion-8""#)
+        );
+        assert!(consulta.contains(r#"data-hosp-espacio="quirofano" id="habitacion-11""#));
+        assert!(!consulta.contains("<summary>Cambiar color"));
         assert!(!consulta.contains("data-hosp-bed-dialog"));
         assert!(!consulta.contains("<summary>Agregar cama"));
         assert!(!consulta.contains(" data-hosp-bed-state>"));
@@ -789,5 +856,7 @@ mod pruebas {
                 && !edicion.contains(r#"data-hosp-move="9""#)
         );
         assert!(edicion.contains("1/2 ocupadas"));
+        assert!(edicion.contains(r#"action="/hospital/configuracion/habitaciones/8/color""#));
+        assert!(edicion.contains(r#"name="color" value="verde" checked"#));
     }
 }

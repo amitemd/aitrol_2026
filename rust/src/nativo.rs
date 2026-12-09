@@ -1844,6 +1844,15 @@ mod pruebas {
             peticion("POST",habitaciones,&sesion_propia,&sala,303);
             peticion("POST",habitaciones,&sesion_propia,&sala,422);
             let habitacion = db.exec_first::<u64,_>("SELECT id FROM hosp_habitaciones WHERE id_empresa=? AND nombre='Sala de prueba'",(propia,)).unwrap().unwrap();
+            let color_habitacion = format!("{habitaciones}/{habitacion}/color");
+            peticion("POST",&color_habitacion,&sesion_ajena,"color=dorado",404);
+            peticion("POST",&color_habitacion,&sesion_propia,"color=otro",422);
+            peticion("POST",&color_habitacion,&sesion_propia,"color=dorado",303);
+            let mapa_dorado = peticion("GET",&format!("{mapa}?piso={piso}"),&sesion_propia,"",200);
+            assert!(mapa_dorado.contains(r#"data-hosp-espacio="hospitalizacion" data-hosp-color="dorado""#));
+            peticion("POST",&color_habitacion,&sesion_propia,"color=automatico",303);
+            assert_eq!(db.exec_first::<bool,_>(
+                "SELECT color IS NULL FROM hosp_habitaciones WHERE id_empresa=? AND id=?",(propia,habitacion)).unwrap(),Some(true));
             peticion("POST",&format!("{habitaciones}/{habitacion}"),&sesion_ajena,&format!("id_piso={piso}"),404);
             let nueva_cama = format!("id_habitacion={habitacion}&codigo=DESTINO&estado_inicial=bloqueada");
             peticion("POST","/hospital/recepcion/camas",&sesion_ajena,&nueva_cama,422);
@@ -2096,7 +2105,17 @@ mod pruebas {
             assert!(!peticion("GET", &format!("{consulta}&hasta=2000-01-01"), &propia_sesion, "", 200).contains("Seguimiento RT"));
             peticion("GET", &format!("{resultados}?estancia={estancia}"), &ajena_sesion, "", 404);
             let panel = peticion("GET", &ficha, &propia_sesion, "", 200);
-            assert!(panel.contains(&format!("{qt}?estancia={estancia}#nueva-solicitud")) && panel.contains("0 abiertas · 1 completadas"));
+            assert!(panel.contains(&format!("{ficha}?trabajo=quimioterapia&amp;consulta=#panel-clinico")));
+            assert!(panel.contains(&format!("{ficha}?trabajo=&amp;consulta=radioterapia#panel-consulta")));
+            let dividida = format!("{ficha}?trabajo=quimioterapia&consulta=radioterapia");
+            let panel = peticion("GET", &dividida, &propia_sesion, "", 200);
+            let (izquierda, derecha) = panel.split_once(r#"id="panel-consulta""#).unwrap();
+            assert!(izquierda.contains("Referencia del protocolo aprobado") && derecha.contains("Resultado RT"));
+            assert!(!derecha.contains("<form"));
+            peticion("GET", &dividida, &ajena_sesion, "", 404);
+            let triaje = peticion("GET", &format!("{atencion}&trabajo=ed-triaje&consulta=ed-triaje"), &propia_sesion, "", 200);
+            assert!(triaje.contains("data-hosp-glasgow-total") && triaje.contains("data-rango-desde=\"15\""));
+            assert!(triaje.contains("Sin registros") && triaje.contains(r#"id="panel-consulta""#));
             peticion("POST", &format!("{ficha}/egreso"), &propia_sesion, "egreso=alta&hosp_resumen=Resumen+ficticio", 303);
             assert!(peticion("GET", altas, &propia_sesion, "", 200).contains(&ficha));
             assert!(!peticion("GET", altas, &ajena_sesion, "", 200).contains(&ficha));

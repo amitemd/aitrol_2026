@@ -249,6 +249,73 @@ for (const barra of barrasClinicas) {
     });
 }
 
+const estanciaClinica = document.querySelector(".hosp-espacio-estancia");
+if (estanciaClinica) {
+    let consultaEnCurso;
+    estanciaClinica.addEventListener("click", async (evento) => {
+        const enlace = evento.target.closest(".amb-card-ver, #panel-consulta .amb-panel-head a");
+        if (!enlace || evento.button !== 0 || evento.ctrlKey || evento.metaKey || evento.shiftKey || evento.altKey) return;
+        const formulario = estanciaClinica.querySelector("#panel-clinico form");
+        if (!formulario || typeof DOMParser !== "function") return;
+        const destino = new URL(enlace.href);
+        if (destino.origin !== location.origin || destino.pathname !== location.pathname) return;
+        evento.preventDefault();
+        consultaEnCurso?.abort();
+        const peticion = new AbortController();
+        consultaEnCurso = peticion;
+        try {
+            const respuesta = await fetch(destino, { signal: peticion.signal, headers: { Accept: "text/html" } });
+            if (!respuesta.ok || respuesta.redirected) throw new Error("Consulta no disponible");
+            const nueva = new DOMParser().parseFromString(await respuesta.text(), "text/html").querySelector(".hosp-espacio-estancia");
+            if (!nueva?.querySelector("#panel-clinico form")) throw new Error("La estancia cambió");
+            for (const selector of ["#panel-consulta", ".amb-card-grid", "#panel-clinico .amb-panel-head"]) {
+                estanciaClinica.querySelector(selector).replaceWith(nueva.querySelector(selector));
+            }
+            const consulta = formulario.elements.namedItem("consulta_estancia");
+            if (consulta) consulta.value = destino.searchParams.get("consulta") || "";
+            history.pushState(null, "", destino);
+            const barra = estanciaClinica.querySelector(".amb-selector-secciones");
+            barra.open = false;
+            const titulo = estanciaClinica.querySelector("#panel-consulta h2");
+            if (titulo) {
+                titulo.tabIndex = -1;
+                titulo.focus({ preventScroll: true });
+                titulo.closest("#panel-consulta").scrollIntoView({ block: "nearest" });
+            } else {
+                barra.querySelector("summary").focus();
+            }
+        } catch (error) {
+            if (error.name !== "AbortError") location.assign(destino);
+        }
+    });
+    window.addEventListener("popstate", () => location.reload());
+}
+
+for (const grupo of document.querySelectorAll("[data-hosp-glasgow]")) {
+    const componentes = [...grupo.querySelectorAll("select")];
+    const salida = grupo.querySelector("[data-hosp-glasgow-total]");
+    const detalle = grupo.querySelector("[data-hosp-glasgow-componentes]");
+    const rangos = [...grupo.querySelectorAll("[data-rango-desde]")];
+    const actualizar = () => {
+        const valores = componentes.map((select) => select.value);
+        detalle.textContent = valores.map((valor, i) => `${"EVM"[i]} ${valor || "—"}`).join(" · ");
+        const noValorable = valores.includes("NV");
+        const total = valores.length === 3 && valores.every((valor) => /^[1-6]$/.test(valor))
+            ? valores.reduce((suma, valor) => suma + Number(valor), 0)
+            : null;
+        salida.textContent = total === null ? (noValorable ? "Sin total · No valorable" : "Sin total") : `${total}/15`;
+        delete salida.dataset.nivel;
+        for (const rango of rangos) {
+            const activo = total !== null && total >= Number(rango.dataset.rangoDesde) && total <= Number(rango.dataset.rangoHasta);
+            rango.classList.toggle("hosp-rango-activo", activo);
+            if (activo) salida.dataset.nivel = rango.dataset.nivel;
+        }
+    };
+    grupo.addEventListener("change", actualizar);
+    if (window.jQuery) window.jQuery(componentes).on("change.hospGlasgow", actualizar);
+    actualizar();
+}
+
 function claveNota() {
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     bytes[6] = (bytes[6] & 0x0f) | 0x40;

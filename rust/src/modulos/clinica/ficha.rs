@@ -157,7 +157,7 @@ pub(super) fn pagina(
     documento("Ficha clínica", html)
 }
 
-fn barra(simbolo: &str, nombre: &str) -> String {
+pub(super) fn barra(simbolo: &str, nombre: &str) -> String {
     format!(
         r#"<summary class="amb-selector-secciones-titulo">{}<strong>{nombre}</strong>{}</summary>"#,
         icono(simbolo),

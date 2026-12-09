@@ -69,6 +69,7 @@ pub(super) fn rutas() -> Router<Estado> {
         .route("/hospital/configuracion/pisos", post(crear_piso))
         .route("/hospital/configuracion/pisos/{piso}", post(editar_piso))
         .route("/hospital/configuracion/habitaciones/{habitacion}", post(ubicar_habitacion))
+        .route("/hospital/configuracion/habitaciones/{habitacion}/color", post(colorear_habitacion))
         .route(
             "/hospital/configuracion/habitaciones",
             post(crear_habitacion),
@@ -103,7 +104,8 @@ async fn altas(
         let tipos = [("", "Todos")].into_iter().chain(EGRESOS.iter().copied()).collect::<Vec<_>>();
         let censo = if egresados { "egresados" } else { "activos" };
         type Fila = (u64, String, String, String, Option<String>, Option<String>);
-        let mut sql = String::from("SELECT e.id, TRIM(CONCAT_WS(' ',p.nombre,p.apellido)), e.unidad, e.ingreso_at, e.egreso_at, e.egreso
+        let mut sql = String::from("SELECT e.id, TRIM(CONCAT_WS(' ',p.nombre,p.apellido)), e.unidad, CONCAT_WS('',e.ingreso_at),
+             CASE WHEN e.egreso_at IS NOT NULL THEN CONCAT_WS('',e.egreso_at) END, e.egreso
              FROM hosp_estancias e JOIN personas p ON p.id=e.id_persona WHERE e.id_empresa=?
              AND (e.egreso_at IS NOT NULL)=? AND (?='' OR e.egreso=?)");
         let mut valores = vec![sesion.empresa.into(), egresados.into(), tipo.into(), tipo.into()];
@@ -131,7 +133,8 @@ async fn altas(
         for (id, paciente, unidad, ingreso, egreso, tipo) in filas.iter().take(25) {
             let nombre = e(paciente);
             let paciente = if puede_ver_ficha {
-                format!(r#"<a href="/hospital/estancias/{id}">{nombre}</a>"#)
+                let panel = if egresados { "consulta=alta" } else { "trabajo=alta" };
+                format!(r#"<a href="/hospital/estancias/{id}?{panel}">{nombre}</a>"#)
             } else {
                 nombre
             };
@@ -470,6 +473,38 @@ async fn ubicar_habitacion(
     }).await
 }
 
+fn color_habitacion(datos: &Value) -> Result<Option<&str>, Error> {
+    let color = opcion(datos, "color", mapa_camas::COLORES_HABITACION)?;
+    Ok((color != "automatico").then_some(color))
+}
+
+async fn colorear_habitacion(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(registro): Path<String>,
+    request: Request,
+) -> Response {
+    let datos = match administracion::datos(request).await {
+        Ok(datos) => datos,
+        Err(respuesta) => return respuesta,
+    };
+    administracion::ejecutar(estado, headers, Acceso::Lectura(RECEPCION), true, move |db, sesion| {
+        exigir(&sesion, CAMAS, "actualizar")?;
+        let habitacion = id_ruta(&registro)?;
+        let color = color_habitacion(&datos)?;
+        let empresa = sesion.empresa;
+        transaccion_empresa(db, empresa, |db| {
+            db.exec_first::<u64,_>("SELECT id FROM hosp_habitaciones WHERE id_empresa=? AND id=?",
+                (empresa,habitacion))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+            let marca = marca(db);
+            db.exec_drop(&format!("UPDATE hosp_habitaciones SET color=?,updated_at={marca} WHERE id_empresa=? AND id=?"),
+                (color,empresa,habitacion))?;
+            Ok(())
+        })?;
+        Ok(resultado_camas(&sesion,"Color actualizado.", &format!("habitacion-{habitacion}")))
+    }).await
+}
+
 async fn crear_habitacion(
     State(estado): State<Estado>,
     headers: HeaderMap,
@@ -486,6 +521,7 @@ async fn crear_habitacion(
         let tipo = opcion(&datos,"tipo_habitacion",mapa_camas::TIPOS)?;
         let nombre = requerido(&datos,"nombre_habitacion",40)?;
         let piso = id_valido(&datos["id_piso"], "id_piso")?;
+        let color = if datos["color"].is_null() { None } else { color_habitacion(&datos)? };
         transaccion_empresa(db,empresa,|db| {
             if let Some(piso) = piso { validar_piso(db, empresa, piso)?; }
             if db.exec_first::<u64,_>("SELECT id FROM hosp_habitaciones WHERE id_empresa=? AND unidad=? AND nombre=?",
@@ -493,8 +529,8 @@ async fn crear_habitacion(
                 return Err(Error::Campo("nombre_habitacion","Ya hay una sala o habitación con ese nombre en la unidad."));
             }
             let marca = marca(db);
-            db.exec_drop(&format!("INSERT INTO hosp_habitaciones (id_empresa,unidad,nombre,tipo,id_piso,created_at,updated_at)
-                VALUES (?,?,?,?,?,{marca},{marca})"),(empresa,unidad,nombre,tipo,piso))?;
+            db.exec_drop(&format!("INSERT INTO hosp_habitaciones (id_empresa,unidad,nombre,tipo,id_piso,color,created_at,updated_at)
+                VALUES (?,?,?,?,?,?,{marca},{marca})"),(empresa,unidad,nombre,tipo,piso,color))?;
             Ok(())
         })?;
         let destino = piso.map_or_else(|| "sin-piso".into(), |id| format!("piso-{id}"));
@@ -802,32 +838,37 @@ async fn ficha(
     State(estado): State<Estado>,
     headers: HeaderMap,
     Path(registro): Path<String>,
+    Query(filtros): Query<HashMap<String, String>>,
 ) -> Response {
     let cifrado = estado.cifrado_clinico.clone();
     administracion::ejecutar(estado,headers,Acceso::Lectura(FICHA),false,move |db,sesion| {
         exigir(&sesion,FICHA,"leer")?;
         let id=id_ruta(&registro)?;
         type Fila=(String,String,Option<String>,String,String,String,Option<String>,Option<String>,Option<String>,String,u64);
-        let (paciente,identificacion,cama,unidad,ingreso,motivo,egreso,resumen,tipo,procedencia,persona): Fila=db.exec_first(
+        let (paciente,identificacion,cama,unidad,ingreso,motivo,egreso,resumen_alta,tipo,procedencia,persona): Fila=db.exec_first(
             "SELECT TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),p.identificacion,CONCAT_WS(' · ',c.habitacion,c.codigo),
-            e.unidad,e.ingreso_at,e.motivo,e.egreso_at,e.resumen_alta,e.egreso,e.procedencia,e.id_persona FROM hosp_estancias e
+            e.unidad,CONCAT_WS('',e.ingreso_at),e.motivo,CASE WHEN e.egreso_at IS NOT NULL THEN CONCAT_WS('',e.egreso_at) END,
+            e.resumen_alta,e.egreso,e.procedencia,e.id_persona FROM hosp_estancias e
             JOIN personas p ON p.id=e.id_persona LEFT JOIN hosp_camas c ON c.id_empresa=e.id_empresa AND c.id=e.id_cama
             WHERE e.id_empresa=? AND e.id=?",(sesion.empresa,id))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
-        let mut html=inicio(&sesion,"Ficha de estancia","/hospital/recepcion","Volver a Recepción");
+        let mut html=inicio_ficha(&sesion,&unidad,"Ficha de estancia");
         let abrir=|texto:&str| cifrado.as_deref().and_then(|c| c.descifrar(texto,100_000).ok())
             .and_then(|bytes|String::from_utf8(bytes).ok()).unwrap_or_else(|| "Contenido cifrado no disponible.".into());
         let perfil = cifrado.as_deref().and_then(|cifrado| perfil::leer(db,cifrado,sesion.empresa,persona).ok())
             .map(|perfil| Value::Object(perfil.datos)).unwrap_or_default();
         let sexo = perfil["sexo"].as_str().map_or("Sin registrar",|sexo| etiqueta(perfil::SEXOS,sexo));
         let sangre = perfil["sangre"].as_str().unwrap_or("Sin registrar");
-        let acciones = if sesion.cuenta.permiso("hospitalizacion.servicios.ordenes", "leer") {
-            format!(r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/servicios/ordenes?estancia={id}">Órdenes</a>
-                <a class="amb-btn amb-btn-on-blue" href="/hospital/servicios/resultados?estancia={id}">Resultados</a>"#)
-        } else { String::new() };
+        let mut acciones = String::new();
+        if sesion.cuenta.permiso(RECEPCION,"leer") {
+            acciones.push_str(r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/recepcion">Volver a Recepción</a>"#);
+        }
+        if unidad == "emergencia" && sesion.cuenta.permiso("hospitalizacion.servicios.emergencia","leer") {
+            write!(acciones,r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/servicios/emergencia?estancia={id}">Abrir Emergencia</a>"#).unwrap();
+        }
         html.push_str(&super::vista::encabezado_estancia(&paciente, &[
             ("Unidad", etiqueta(UNIDADES, &unidad)), ("Estado", if egreso.is_some() { "Egresada" } else { "Activa" }),
         ], &acciones));
-        html.push_str(r#"<div class="hosp-module-split"><section class="hosp-ficha-estancia hosp-module-card"><h2>Datos principales de la estancia</h2><dl>"#);
+        let mut datos = String::from(r#"<dl>"#);
         for (nombre,valor) in [("Identificación",identificacion),("Unidad",etiqueta(UNIDADES,&unidad).into()),
             ("Cama",cama.filter(|v|!v.is_empty()).unwrap_or_else(||"Sin asignar".into())),("Ingreso",ingreso),
             ("Procedencia",etiqueta(PROCEDENCIAS,&procedencia).into()),("Sexo registrado",sexo.into()),
@@ -835,40 +876,64 @@ async fn ficha(
             ("Motivo",abrir(&motivo)),
             ("Egreso",egreso.clone().unwrap_or_else(||"Estancia activa".into())),
             ("Tipo de egreso",tipo.as_ref().map_or(String::new(),|t|etiqueta(EGRESOS,t).into())),
-            ("Resumen de alta",resumen.as_ref().map_or(String::new(),|t|abrir(t)))] {
-            if !valor.is_empty() { write!(html,"<dt>{nombre}</dt><dd>{}</dd>",e(&valor)).unwrap(); }
+            ("Resumen de alta",resumen_alta.as_ref().map_or(String::new(),|t|abrir(t)))] {
+            if !valor.is_empty() { write!(datos,"<dt>{nombre}</dt><dd>{}</dd>",e(&valor)).unwrap(); }
         }
-        html.push_str("</dl>");
-        if egreso.is_none() && sesion.cuenta.permiso(RECEPCION,"actualizar") {
-            write!(html,r#"<form class="amb-form" method="post" action="/hospital/estancias/{id}/traslado"><label>Cama de destino
+        datos.push_str("</dl>");
+        let resumen = format!(r#"<section class="amb-panel"><div class="amb-panel-head"><h2>Datos principales de la estancia</h2></div>
+            <div class="hosp-panel-contenido">{datos}</div></section>"#);
+        let vista = super::servicios::VistaEstancia::nueva(format!("/hospital/estancias/{id}"), &filtros);
+        let traslado = egreso.is_none() && sesion.cuenta.permiso(RECEPCION,"leer") && sesion.cuenta.permiso(RECEPCION,"actualizar");
+        let alta = egreso.is_none() && cifrado.is_some() && sesion.cuenta.permiso(ALTAS,"leer") && sesion.cuenta.permiso(ALTAS,"actualizar");
+        let mut propias = vec![super::servicios::SeccionEstancia {
+            clave: "traslado", titulo: "Movimientos y traslados", icono: "hospital",
+            resumen: "Ingresos, camas y traslados de la estancia".into(), escritura: traslado,
+        }];
+        if sesion.cuenta.permiso(ALTAS,"leer") {
+            propias.push(super::servicios::SeccionEstancia { clave: "alta", titulo: "Altas", icono: "file-earmark-text",
+                resumen: if egreso.is_some() { "Egreso registrado" } else { "Estancia activa" }.into(), escritura: alta });
+        }
+        let mut editor = String::new();
+        if traslado && vista.trabajo == Some("traslado") {
+            write!(editor,r#"<form class="amb-form" method="post" action="/hospital/estancias/{id}/traslado"><label>Cama de destino
                 <select name="id_cama" required><option value="">Selecciona una cama disponible</option>"#).unwrap();
-            camas(&mut html,db,sesion.empresa)?;
-            html.push_str(r#"</select></label><button class="amb-btn hosp-btn-action" type="submit">Registrar traslado</button></form>"#);
+            camas(&mut editor,db,sesion.empresa)?;
+            editor.push_str(r#"</select></label><button class="amb-btn hosp-btn-action" type="submit">Registrar traslado</button></form>"#);
         }
-        if egreso.is_none() && cifrado.is_some() && sesion.cuenta.permiso(ALTAS,"leer") && sesion.cuenta.permiso(ALTAS,"actualizar") {
-            write!(html,r#"<form class="amb-form" method="post" action="/hospital/estancias/{id}/egreso"><label>Tipo de egreso
+        if alta && vista.trabajo == Some("alta") {
+            write!(editor,r#"<form class="amb-form" method="post" action="/hospital/estancias/{id}/egreso"><label>Tipo de egreso
                 <select name="egreso" required><option value="">Selecciona</option>"#).unwrap();
-            opciones(&mut html,EGRESOS);
-            html.push_str(r#"</select></label><label>Resumen de alta<textarea name="hosp_resumen" maxlength="12000" required></textarea></label>
+            opciones(&mut editor,EGRESOS);
+            editor.push_str(r#"</select></label><label>Resumen de alta<textarea name="hosp_resumen" maxlength="12000" required></textarea></label>
                 <button class="amb-btn hosp-btn-action" type="submit">Registrar egreso</button></form>"#);
         }
-        html.push_str("</section>");
-        super::servicios::enlaces_estancia(db, &sesion, id, &unidad, egreso.is_none() && cifrado.is_some(), &mut html)?;
-        html.push_str(r#"</div><div class="hosp-ficha-estancia">"#);
-        html.push_str(r#"<h2>Movimientos de la estancia</h2><div class="amb-table-wrap"><table class="amb-table">
+        let mut lectura = String::new();
+        if vista.consulta == Some("traslado") {
+        lectura.push_str(r#"<div class="amb-table-wrap"><table class="amb-table">
             <thead><tr><th>Fecha</th><th>Movimiento</th><th>Unidad</th><th>Desde</th><th>Hacia</th><th>Usuario</th></tr></thead><tbody>"#);
         type Movimiento=(String,String,String,Option<String>,Option<String>,String);
-        let movimientos:Vec<Movimiento>=db.exec("SELECT m.created_at,m.tipo,m.unidad,a.codigo,d.codigo,u.name
+        let movimientos:Vec<Movimiento>=db.exec("SELECT CONCAT_WS('',m.created_at),m.tipo,m.unidad,a.codigo,d.codigo,u.name
             FROM hosp_movimientos m JOIN hosp_estancias e ON e.id=m.id_estancia JOIN users u ON u.id=m.id_usuario
             LEFT JOIN hosp_camas a ON a.id_empresa=e.id_empresa AND a.id=m.cama_anterior
             LEFT JOIN hosp_camas d ON d.id_empresa=e.id_empresa AND d.id=m.cama_destino
             WHERE e.id_empresa=? AND m.id_estancia=? ORDER BY m.id DESC",(sesion.empresa,id))?;
         for (fecha,evento,unidad,anterior,destino,actor) in movimientos {
-            write!(html,"<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            write!(lectura,"<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
                 e(&fecha),e(&evento),e(etiqueta(UNIDADES,&unidad)),e(anterior.as_deref().unwrap_or("—")),
                 e(destino.as_deref().unwrap_or("—")),e(&actor)).unwrap();
         }
-        html.push_str("</tbody></table></div></div>");
+        lectura.push_str("</tbody></table></div>");
+        } else if vista.consulta == Some("alta") && sesion.cuenta.permiso(ALTAS,"leer") {
+            let estado = egreso.as_deref().unwrap_or("Estancia activa");
+            let clase = tipo.as_deref().map_or("Pendiente", |t| etiqueta(EGRESOS,t));
+            write!(lectura,"<dl><dt>Egreso</dt><dd>{}</dd><dt>Tipo de egreso</dt><dd>{}</dd>",e(estado),e(clase)).unwrap();
+            if let Some(nota)=resumen_alta.as_ref() {
+                write!(lectura,"<dt>Resumen de alta</dt><dd>{}</dd>",e(&abrir(nota))).unwrap();
+            }
+            lectura.push_str("</dl>");
+        }
+        super::servicios::espacio_estancia(db, &sesion, id, &unidad, egreso.is_none(), cifrado.as_deref(),
+            None, &vista, &resumen, &propias, &editor, &lectura, &mut html)?;
         Ok(cerrar("Ficha de estancia",html))
     }).await
 }
@@ -929,6 +994,15 @@ pub(super) fn inicio_modulo(sesion: &Sesion, area: &str, titulo: &str, volver: &
     );
     let portada = super::vista::portada_modulo(area, titulo, volver, etiqueta);
     format!(r#"{cabecera}<main class="amb-main hosp-main">{portada}<section class="amb-panel hosp-module-panel">"#)
+}
+
+pub(super) fn inicio_ficha(sesion: &Sesion, area: &str, titulo: &str) -> String {
+    super::vista::entrada_listado(
+        &sesion.cuenta.nombre,
+        sesion.cuenta.permiso("ambulatorio.index", "leer"),
+        area,
+        titulo,
+    ).replace("hosp-main--listado", "hosp-main--listado hosp-main--estancia")
 }
 
 pub(super) fn cerrar(titulo: &str, mut html: String) -> Response {

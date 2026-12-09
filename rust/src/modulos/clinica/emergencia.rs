@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 use super::hospital::{
     cerrar, etiqueta, exigir, id_ruta, id_valido, opcion, opciones, requerido, texto,
 };
+use super::servicios::{SeccionEstancia, VistaEstancia};
 use crate::{
     modulos::{
         configuracion::{
@@ -42,6 +43,13 @@ const EVENTOS: &[(&str, &str)] = &[
     ("evolucion", "Evolución o reevaluación"),
     ("observacion", "Pase a observación"),
 ];
+const SECCIONES: &[(&str, &str, &str)] = &[
+    ("ed-triaje", "triaje", "activity"),
+    ("ed-iniciar", "iniciar", "clock"),
+    ("ed-valoracion", "valoracion", "clipboard2-plus"),
+    ("ed-evolucion", "evolucion", "file-earmark-text"),
+    ("ed-observacion", "observacion", "bed"),
+];
 const NIVELES: &[(&str, &str)] = &[
     ("1", "Rojo"),
     ("2", "Naranja"),
@@ -49,6 +57,7 @@ const NIVELES: &[(&str, &str)] = &[
     ("4", "Verde"),
     ("5", "Azul"),
 ];
+const RANGOS_GLASGOW: &[(u64, u64, u8)] = &[(3, 8, 1), (9, 12, 2), (13, 14, 3), (15, 15, 4)];
 const MOTIVOS: &[(&str, &str)] = &[
     ("respiratorio", "Dificultad respiratoria"),
     ("toracico", "Dolor torácico"),
@@ -196,7 +205,7 @@ async fn pantalla(
         exigir(&sesion,PERMISO,"leer")?;
         let id=id_valido(&json!(q.get("estancia")),"estancia")?;
         let mut html = if id.is_some() {
-            super::hospital::inicio_modulo(&sesion, "emergencia", "Emergencia", "/hospital", "Volver a Hospitalización")
+            super::hospital::inicio_ficha(&sesion, "emergencia", "Emergencia")
         } else {
             super::vista::entrada_listado(&sesion.cuenta.nombre, sesion.cuenta.permiso("ambulatorio.index", "leer"), "emergencia", "Emergencia")
         };
@@ -214,43 +223,65 @@ async fn pantalla(
             html.push_str(&super::vista::encabezado_estancia(&ingreso.paciente, &[
                 ("Fase", etiqueta(FASES, &fase)), ("Prioridad", prioridad(nivel).unwrap_or("Sin nivel")),
             ], &enlaces));
-            html.push_str(r#"<div class="hosp-module-split"><div class="hosp-ficha-estancia hosp-module-card">"#);
-            if puede_registrar {
-                html.push_str(r#"<nav class="hosp-recepcion-acciones" aria-label="Acciones de Emergencia">"#);
-                for accion in acciones(&fase) {
-                    write!(html,r#"<a class="amb-btn amb-small" href="{RUTA_EMERGENCIA}?estancia={id}&amp;panel={accion}">{}</a>"#,etiqueta(EVENTOS,accion)).unwrap();
-                }
-                html.push_str("</nav>");
-                if let Some(accion)=q.get("panel").map(String::as_str).or_else(|| if fase=="sin_triaje" {Some("triaje")}else{None})
-                    && acciones(&fase).contains(&accion) {
-                    formulario(&mut html,id,ingreso.movimiento,anterior,accion)?;
-                }
+            let base = format!("{RUTA_EMERGENCIA}?estancia={id}");
+            let mut vista = VistaEstancia::nueva(base, &q);
+            if !q.contains_key("trabajo") && !q.contains_key("consulta") {
+                let panel = q.get("panel").map(String::as_str);
+                vista.trabajo = SECCIONES.iter().find_map(|(clave, accion, _)| (Some(*accion) == panel).then_some(*clave));
+                if panel == Some("historial") || pagina > 1 { vista.consulta = Some("ed-historial"); }
+                vista.pagina = vista.pagina.max(pagina as u32);
             }
-            html.push_str("<h2>Cronología clínica</h2><ol>");
-            let eventos:Vec<(String,String,Option<u8>,String,String)>=db.exec("SELECT h.tipo,h.contenido,h.nivel,u.name,h.created_at
-                FROM hosp_emergencia_eventos h JOIN users u ON u.id=h.id_usuario WHERE h.id_movimiento=? ORDER BY h.id DESC LIMIT 16 OFFSET ?",
-                (ingreso.movimiento,(pagina-1)*15))?;
+            let conteos: Vec<(String,u64)> = db.exec("SELECT tipo,COUNT(*) FROM hosp_emergencia_eventos
+                WHERE id_movimiento=? GROUP BY tipo",(ingreso.movimiento,))?;
+            let propias = SECCIONES.iter().map(|&(clave, accion, icono)| {
+                let cantidad = conteos.iter().find(|(tipo,_)| tipo == accion).map_or(0, |(_, n)| *n);
+                SeccionEstancia { clave, titulo: etiqueta(EVENTOS,accion), icono,
+                    resumen: if cantidad == 0 { "Sin registros".into() } else { format!("{cantidad} registros") },
+                    escritura: puede_registrar && acciones(&fase).contains(&accion) }
+            }).chain([SeccionEstancia { clave: "ed-historial", titulo: "Cronología clínica", icono: "clock",
+                resumen: format!("{} registros",conteos.iter().map(|(_, total)| *total).sum::<u64>()), escritura: false }]).collect::<Vec<_>>();
+            let mut editor = String::new();
+            if let Some((_, accion, _)) = SECCIONES.iter().find(|(clave, accion, _)|
+                Some(*clave) == vista.trabajo && puede_registrar && acciones(&fase).contains(accion)) {
+                formulario(&mut editor,id,ingreso.movimiento,anterior,accion,vista.consulta)?;
+            }
+            let mut lectura = String::new();
+            if let Some(tipo) = vista.consulta.filter(|clave| *clave == "ed-historial" || SECCIONES.iter().any(|(panel, _, _)| panel == clave)) {
+                let filtro = SECCIONES.iter().find_map(|(clave, accion, _)| (*clave == tipo).then_some(*accion)).unwrap_or_default();
+                lectura.push_str(r#"<ol class="hosp-timeline">"#);
+            let eventos:Vec<(String,String,Option<u8>,String,String)>=db.exec("SELECT h.tipo,h.contenido,h.nivel,u.name,CONCAT_WS('',h.created_at)
+                FROM hosp_emergencia_eventos h JOIN users u ON u.id=h.id_usuario WHERE h.id_movimiento=? AND (?='' OR h.tipo=?)
+                ORDER BY h.id DESC LIMIT 16 OFFSET ?",
+                (ingreso.movimiento,filtro,filtro,(vista.pagina-1)*15))?;
             for (tipo,contenido,nivel,autor,fecha) in eventos.iter().take(15) {
                 let datos=cifrado.as_deref().and_then(|c|c.abrir(contenido).ok()).unwrap_or_default();
-                write!(html,"<li><strong>{}</strong> · {} · {}",etiqueta(EVENTOS,tipo),e(autor),e(fecha)).unwrap();
-                if let Some(nivel)=nivel {write!(html," · {}",etiqueta(NIVELES,&nivel.to_string())).unwrap();}
-                if let Some(nota)=datos["nota"].as_str(){write!(html,"<p>{}</p>",e(nota)).unwrap();}
-                html.push_str("<dl>");
+                write!(lectura,r#"<li class="hosp-registro-panel"><strong>{}</strong><small>{} · {}</small>"#,etiqueta(EVENTOS,tipo),e(autor),super::listado::fecha_visible(fecha)).unwrap();
+                if let Some(nivel)=nivel { prioridad_badge(&mut lectura,*nivel); }
+                if let Some(nota)=datos["nota"].as_str(){write!(lectura,"<p>{}</p>",e(nota)).unwrap();}
+                lectura.push_str("<dl>");
                 for (campo,etiqueta) in campos(tipo) {
-                    if let Some(valor)=datos["campos"][campo].as_str(){write!(html,"<dt>{etiqueta}</dt><dd>{}</dd>",e(valor)).unwrap();}
+                    if let Some(valor)=datos["campos"][campo].as_str(){write!(lectura,"<dt>{etiqueta}</dt><dd>{}</dd>",e(valor)).unwrap();}
                 }
-                if let Some(total)=datos["glasgow"]["total"].as_u64(){write!(html,"<dt>Glasgow</dt><dd>{total}</dd>").unwrap();}
-                if let Some(justificacion)=datos["clasificacion"]["justificacion"].as_str(){write!(html,"<dt>Justificación de prioridad</dt><dd>{}</dd>",e(justificacion)).unwrap();}
-                html.push_str("</dl></li>");
+                glasgow_registrado(&mut lectura,&datos["glasgow"]);
+                if let Some(justificacion)=datos["clasificacion"]["justificacion"].as_str(){write!(lectura,"<dt>Justificación de prioridad</dt><dd>{}</dd>",e(justificacion)).unwrap();}
+                lectura.push_str("</dl></li>");
             }
-            if eventos.is_empty(){html.push_str("<li>Aún no hay registros para este ingreso.</li>");}
-            html.push_str("</ol>");
-            paginar(&mut html,&format!("{RUTA_EMERGENCIA}?estancia={id}&amp;"),pagina,eventos.len()>15);
-            html.push_str("</div>");
-            if puede_ver_ficha {
-                super::servicios::enlaces_estancia(db, &sesion, id, "emergencia", ingreso.activo && cifrado.is_some(), &mut html)?;
+                if eventos.is_empty(){lectura.push_str("<li>Aún no hay registros para esta sección.</li>");}
+                lectura.push_str("</ol>");
+                let base = e(&vista.url(vista.trabajo.filter(|clave| super::servicios::seleccion_segura(Some(clave)).is_some()), Some(tipo)));
+                for (visible, pagina, titulo) in [(vista.pagina > 1, vista.pagina - 1, "Anterior"), (eventos.len()>15, vista.pagina + 1, "Siguiente")] {
+                    if visible { write!(lectura,r#"<a class="amb-btn amb-small" href="{base}&amp;pagina_panel={pagina}#panel-consulta">{titulo}</a>"#).unwrap(); }
+                }
             }
-            html.push_str("</div>");
+            let mut resumen = format!(r#"<section class="amb-panel"><div class="amb-panel-head"><h2>Datos principales del paciente</h2></div>
+                <div class="amb-patient-strip"><div><small>Paciente</small><strong>{}</strong></div>
+                <div><small>Fase</small><strong>{}</strong></div><div><small>Prioridad registrada</small>"#,
+                e(&ingreso.paciente),etiqueta(FASES,&fase));
+            if let Some(nivel)=nivel { prioridad_badge(&mut resumen,nivel); }
+            else { resumen.push_str("<strong>Sin nivel</strong>"); }
+            resumen.push_str("</div></div></section>");
+            super::servicios::espacio_estancia(db, &sesion, id, "emergencia", ingreso.activo, cifrado.as_deref(),
+                Some("emergencia"), &vista, &resumen, &propias, &editor, &lectura, &mut html)?;
         } else {
             use super::listado;
             let filtro = listado::Filtros::leer(&q)?;
@@ -260,7 +291,7 @@ async fn pantalla(
             let fase = listado::opcion(&q, "fase", &fases)?;
             let nivel = listado::opcion(&q, "prioridad", &niveles)?;
             let fase_activa = if fase == "salidas" { "" } else { fase };
-            let mut sql = format!("SELECT e.id,TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),m.created_at,COALESCE(h.fase,'sin_triaje'),h.nivel
+            let mut sql = format!("SELECT e.id,TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),CONCAT_WS('',m.created_at),COALESCE(h.fase,'sin_triaje'),h.nivel
                 FROM hosp_estancias e JOIN personas p ON p.id=e.id_persona JOIN hosp_movimientos m ON m.id=({MOVIMIENTO})
                 LEFT JOIN hosp_emergencia_eventos h ON h.id=(SELECT r.id FROM hosp_emergencia_eventos r WHERE r.id_movimiento=m.id ORDER BY r.id DESC LIMIT 1)
                 WHERE e.id_empresa=? AND (e.unidad='emergencia' AND e.egreso_at IS NULL)=? AND (COALESCE(?,'')='' OR COALESCE(h.fase,'sin_triaje')=?)");
@@ -310,23 +341,27 @@ fn prioridad(nivel: Option<u8>) -> Option<&'static str> {
     NIVELES.get(indice).map(|(_, etiqueta)| *etiqueta)
 }
 
-fn paginar(html: &mut String, base: &str, pagina: u64, mas: bool) {
-    if pagina > 1 {
-        write!(
-            html,
-            r#"<a class="amb-btn amb-small" href="{base}pagina={}">Anterior</a>"#,
-            pagina - 1
-        )
-        .unwrap();
+fn prioridad_badge(html: &mut String, nivel: u8) {
+    if let Some(nombre) = prioridad(Some(nivel)) {
+        write!(html, r#"<span class="hosp-nivel-badge" data-nivel="{nivel}">{nombre}</span>"#).unwrap();
     }
-    if mas {
-        write!(
-            html,
-            r#"<a class="amb-btn amb-small" href="{base}pagina={}">Siguiente</a>"#,
-            pagina + 1
-        )
-        .unwrap();
+}
+
+fn glasgow_registrado(html: &mut String, datos: &Value) {
+    if !datos.is_object() { return; }
+    let componente = |clave: &str| datos[clave].as_u64().map(|n| n.to_string())
+        .unwrap_or_else(|| datos[clave].as_str().unwrap_or("—").into());
+    let ocular = componente("ocular");
+    let verbal = componente("verbal");
+    let motora = componente("motora");
+    html.push_str("<dt>Escala de Glasgow</dt><dd>");
+    if let Some(total) = datos["total"].as_u64()
+        && let Some((_, _, color)) = RANGOS_GLASGOW.iter().find(|(desde, hasta, _)| (*desde..=*hasta).contains(&total)) {
+        write!(html, r#"<span class="hosp-nivel-badge" data-nivel="{color}">{total}/15</span> "#).unwrap();
+    } else {
+        html.push_str("Sin total · ");
     }
+    write!(html, "E {} · V {} · M {}</dd>", e(&ocular), e(&verbal), e(&motora)).unwrap();
 }
 
 fn formulario(
@@ -335,16 +370,14 @@ fn formulario(
     movimiento: u64,
     anterior: u64,
     accion: &str,
+    consulta: Option<&str>,
 ) -> Result<(), Error> {
     let clave = identificador().ok_or(Error::Base)?;
     write!(html,r#"<form class="amb-form" action="{RUTA_EMERGENCIA}/{id}/eventos" method="post">
         <h3>{}</h3><input type="hidden" name="accion" value="{accion}"><input type="hidden" name="movimiento" value="{movimiento}">
-        <input type="hidden" name="anterior" value="{anterior}"><input type="hidden" name="clave" value="{clave}">"#,etiqueta(EVENTOS,accion)).unwrap();
-    if accion == "triaje" {
-        html.push_str(r#"<label>Prioridad registrada<select name="nivel" required><option value="">Selecciona</option>"#);
-        opciones(html, NIVELES);
-        html.push_str(r#"</select></label><div class="hosp-form-grid">"#);
-    }
+        <input type="hidden" name="anterior" value="{anterior}"><input type="hidden" name="clave" value="{clave}">
+        <input type="hidden" name="consulta_estancia" value="{}">"#,etiqueta(EVENTOS,accion),e(consulta.unwrap_or_default())).unwrap();
+    if accion == "triaje" { html.push_str(r#"<div class="hosp-form-grid">"#); }
     for (campo, titulo) in campos(accion) {
         let tipo = if *campo == "toma" {
             "datetime-local"
@@ -359,11 +392,18 @@ fn formulario(
         write!(html,r#"<label>{titulo}<input name="hosp_campos[{campo}]" type="{tipo}" maxlength="2000"{obligatorio}></label>"#).unwrap();
     }
     if accion == "triaje" {
-        html.push_str(r#"</div><fieldset><legend>Glasgow</legend><div class="hosp-form-grid">"#);
+        html.push_str(r#"</div><fieldset class="hosp-triaje-grupo" data-hosp-glasgow><legend>Escala de Glasgow</legend>
+            <div class="hosp-glasgow-estado"><output class="hosp-nivel-badge" data-hosp-glasgow-total aria-live="polite">Sin total</output>
+            <span data-hosp-glasgow-componentes>E — · V — · M —</span></div><div class="hosp-form-grid">"#);
         for (clave, titulo, lista) in GLASGOW {
             selector(html, &format!("hosp_glasgow[{clave}]"), titulo, lista);
         }
-        html.push_str(r#"</div></fieldset><fieldset><legend>Clasificación registrada</legend><div class="hosp-form-grid">"#);
+        html.push_str(r#"</div><div class="hosp-glasgow-rangos" aria-label="Rangos de puntuación">"#);
+        for (desde,hasta,color) in RANGOS_GLASGOW {
+            let rango = if desde == hasta { desde.to_string() } else { format!("{desde}–{hasta}") };
+            write!(html,r#"<span class="hosp-nivel-badge" data-rango-desde="{desde}" data-rango-hasta="{hasta}" data-nivel="{color}">{rango} puntos</span>"#).unwrap();
+        }
+        html.push_str(r#"</div></fieldset><fieldset class="hosp-triaje-grupo"><legend>Clasificación registrada</legend><div class="hosp-form-grid">"#);
         selector(html, "hosp_clasificacion[motivo]", "Motivo", MOTIVOS);
         selector(html, "hosp_clasificacion[hallazgo]", "Hallazgo", HALLAZGOS);
         selector(
@@ -375,6 +415,12 @@ fn formulario(
         html.push_str(r#"<label>Inicio de síntomas<input name="hosp_clasificacion[inicio]" maxlength="120"></label>
             <label>Dolor de 0 a 10<input name="hosp_clasificacion[dolor]" type="number" min="0" max="10"></label>
             <label>Justificación del cambio de prioridad<input name="hosp_clasificacion[justificacion]" maxlength="500"></label></div></fieldset>"#);
+        html.push_str(r#"<fieldset class="hosp-triaje-grupo"><legend>Prioridad registrada</legend><div class="hosp-niveles">"#);
+        for (nivel,nombre) in NIVELES {
+            write!(html,r#"<label><input type="radio" name="nivel" value="{nivel}" required>
+                <span class="hosp-nivel-badge" data-nivel="{nivel}">{nombre}</span></label>"#).unwrap();
+        }
+        html.push_str("</div></fieldset>");
     }
     let obligatorio = if accion == "evolucion" {
         " required"
@@ -452,7 +498,10 @@ async fn guardar(
             let prioridad=prioridad(nivel);
             Ok(Json(json!({"registro":registro,"fase":etiqueta(FASES,&fase),"nivel":nivel,"prioridad":prioridad,"acciones":acciones(&fase)})).into_response())
         } else {
-            Ok(Redirect::to(&format!("{RUTA_EMERGENCIA}?estancia={id}&panel={}",if accion=="iniciar"{"valoracion"}else{"historial"})).into_response())
+            let consulta = super::servicios::seleccion_segura(datos["consulta_estancia"].as_str())
+                .filter(|clave| !clave.is_empty()).unwrap_or("ed-historial");
+            let trabajo = if accion=="iniciar" { "ed-valoracion" } else { "" };
+            Ok(Redirect::to(&format!("{RUTA_EMERGENCIA}?estancia={id}&trabajo={trabajo}&consulta={consulta}#panel-consulta")).into_response())
         }
     }).await
 }

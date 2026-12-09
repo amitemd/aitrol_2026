@@ -260,14 +260,56 @@
 .hosp-module-card:only-child { grid-column: 1 / -1; }
 .hosp-module-card h2 { font-size: 1.05rem; margin: 0 0 12px; }
 .hosp-module-panel:has(.hosp-episode) { padding: 12px; }
-.hosp-linked { padding: 1rem; }
-.hosp-linked-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr)); gap: 8px; padding: 0; margin: 0; list-style: none; }
-.hosp-linked-grid li { display: flex; flex-direction: column; border: 1px solid #d6e4ed; border-radius: 8px; overflow: hidden; }
-.hosp-linked-title { display: flex; align-items: center; justify-content: space-between; gap: 6px; background: linear-gradient(115deg, #103e63, #0b6e81); color: #fff; padding: 7px 8px; flex: 1; overflow-wrap: anywhere; }
-.hosp-linked-actions { display: flex; gap: 4px; }
-.hosp-linked-actions .amb-btn { padding: 4px 7px; }
-.hosp-linked-actions .amb-icon { width: 15px; height: 15px; }
-.hosp-linked-grid small { padding: 8px; color: #425c70; }
+.hosp-main.hosp-main--estancia { text-transform: none; }
+.hosp-main--estancia .hosp-episode { margin: 0; padding: 18px clamp(14px, 1.5vw, 26px); }
+.hosp-main--estancia .hosp-episode h2 { font-size: clamp(1.35rem, 2vw, 1.9rem); }
+.hosp-espacio-estancia > #panel-consulta:empty,
+.hosp-espacio-estancia #panel-clinico:empty { display: none; }
+.hosp-espacio-estancia .amb-clinical-card { min-height: 92px; }
+.hosp-espacio-estancia .hosp-card-edita > .amb-clinical-head { padding-inline-end: 78px; }
+.hosp-espacio-estancia .hosp-card-edita > .amb-card-plus { inset-inline-end: 42px; }
+.hosp-espacio-estancia [aria-expanded="true"].amb-card-ver { background: #dff6f4; border-color: #66b1b1; }
+.hosp-panel-estancia > .amb-panel-head { color: #fff; background: var(--amb-gradient); border-radius: 10px 10px 0 0; }
+.hosp-panel-estancia > .amb-panel-head h2 { display: flex; align-items: center; gap: 8px; }
+.hosp-panel-contenido { display: grid; gap: 10px; min-width: 0; padding: clamp(10px, 1.2vw, 16px); overflow-wrap: anywhere; }
+.hosp-panel-contenido > .amb-form { padding: 0; }
+.hosp-panel-contenido dl { display: grid; gap: 3px; margin: 0; }
+.hosp-panel-contenido dt { color: var(--amb-muted); font-size: .85rem; }
+.hosp-panel-contenido dd { margin: 0 0 7px; white-space: pre-wrap; }
+.hosp-registro-panel { display: grid; gap: 5px; padding: 10px 12px; border: 1px solid var(--amb-line); border-radius: 8px; }
+.hosp-registro-panel small { color: var(--amb-muted); }
+.hosp-registro-panel details { padding-block: 4px; }
+.hosp-registro-panel details[open] dl { margin-block-start: 8px; }
+.hosp-filtros-panel { padding: 8px 10px; border: 1px solid var(--amb-line); border-radius: 8px; }
+.hosp-filtros-panel .amb-form { padding: 8px 0 0; }
+.hosp-panel-contenido .hosp-timeline { display: grid; gap: 8px; padding: 0; list-style-position: inside; }
+.hosp-triaje-grupo { min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--amb-line); border-radius: 9px; }
+.hosp-triaje-grupo legend { padding-inline: 5px; font-weight: 700; }
+.hosp-glasgow-estado, .hosp-glasgow-rangos { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 8px; }
+.hosp-glasgow-estado output { font-size: 1rem; }
+.hosp-niveles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.25rem), 1fr)); gap: 8px; }
+.hosp-nivel-badge {
+    align-items: center; justify-content: center; justify-self: start; display: inline-flex;
+    padding: 4px 8px; border: 1px solid currentColor; border-radius: 7px;
+    background: var(--nivel-fondo, #f2f6f8); color: var(--nivel-letra, #375466); font-weight: 700; font-size: .82rem;
+}
+.hosp-nivel-badge[data-nivel="1"] { --nivel-letra: #a61d2d; --nivel-fondo: #fff1f2; }
+.hosp-nivel-badge[data-nivel="2"] { --nivel-letra: #984407; --nivel-fondo: #fff7ed; }
+.hosp-nivel-badge[data-nivel="3"] { --nivel-letra: #795600; --nivel-fondo: #fffbeb; }
+.hosp-nivel-badge[data-nivel="4"] { --nivel-letra: #116635; --nivel-fondo: #f0fdf4; }
+.hosp-nivel-badge[data-nivel="5"] { --nivel-letra: #1d4ed8; --nivel-fondo: #eff6ff; }
+.hosp-rango-activo { box-shadow: 0 0 0 1px currentColor; }
+.hosp-rango-activo::before { content: "✓"; margin-inline-end: 5px; }
+.hosp-niveles label { position: relative; cursor: pointer; }
+.hosp-niveles input[type="radio"] { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+.hosp-niveles .hosp-nivel-badge { width: 100%; min-height: 40px; border-block-start-width: 3px; }
+.hosp-niveles input:checked + span { box-shadow: inset 0 0 0 1px currentColor; }
+.hosp-niveles input:checked + span::before { content: "✓"; margin-inline-end: 5px; }
+.hosp-niveles input:focus-visible + span { outline: 2px solid var(--nivel-letra); outline-offset: 2px; }
+@container (max-width: 13.5rem) {
+    .hosp-espacio-estancia .hosp-card-edita > .amb-clinical-head { padding-inline-end: 69px; }
+    .hosp-espacio-estancia .hosp-card-edita > .amb-card-plus { inset-inline-end: 37px; }
+}
 .hosp-timeline { margin: 0; padding-inline-start: 18px; }
 .hosp-timeline li { padding-block: 6px; overflow-wrap: anywhere; }
 .hosp-result-source { display: block; color: #425c70; }
@@ -745,7 +787,9 @@
     border-radius: .65rem;
     background: #fff;
     box-shadow: 0 3px 12px #10364c13;
+    scroll-margin-top: 4.6rem;
 }
+.hosp-bed-room:target { outline: 2px solid var(--hosp-area-edge, #5b9bad); outline-offset: 2px; }
 
 .hosp-bed-room > header {
     display: flex;
@@ -758,12 +802,45 @@
     overflow-wrap: anywhere;
 }
 
-[data-hosp-espacio="emergencia"] { --hosp-area-ink: #92344b; --hosp-area-bg: #ffedf1; --hosp-area-edge: #cf617a; }
-[data-hosp-espacio="hospitalizacion"] { --hosp-area-ink: #265884; --hosp-area-bg: #eaf4ff; --hosp-area-edge: #5794c1; }
-[data-hosp-espacio="uci"] { --hosp-area-ink: #66488d; --hosp-area-bg: #f1eafb; --hosp-area-edge: #9371bc; }
-[data-hosp-espacio="ucin"] { --hosp-area-ink: #1f6870; --hosp-area-bg: #e5f7f7; --hosp-area-edge: #48a1a3; }
-:is([data-hosp-espacio="cirugia"], [data-hosp-espacio="quirofano"]) { --hosp-area-ink: #83540e; --hosp-area-bg: #fff3dc; --hosp-area-edge: #c18c39; }
-[data-hosp-espacio="consultorio"] { --hosp-area-ink: #276044; --hosp-area-bg: #e7f6ed; --hosp-area-edge: #51966f; }
+[data-hosp-espacio="emergencia"]:not([data-hosp-color]), [data-hosp-color="coral"] { --hosp-area-ink: #92344b; --hosp-area-bg: #ffedf1; --hosp-area-edge: #cf617a; }
+[data-hosp-espacio="hospitalizacion"]:not([data-hosp-color]), [data-hosp-color="azul"] { --hosp-area-ink: #265884; --hosp-area-bg: #eaf4ff; --hosp-area-edge: #5794c1; }
+[data-hosp-espacio="uci"]:not([data-hosp-color]), [data-hosp-color="violeta"] { --hosp-area-ink: #66488d; --hosp-area-bg: #f1eafb; --hosp-area-edge: #9371bc; }
+[data-hosp-espacio="ucin"]:not([data-hosp-color]), [data-hosp-color="turquesa"] { --hosp-area-ink: #1f6870; --hosp-area-bg: #e5f7f7; --hosp-area-edge: #48a1a3; }
+:is([data-hosp-espacio="cirugia"], [data-hosp-espacio="quirofano"]):not([data-hosp-color]), [data-hosp-color="dorado"] { --hosp-area-ink: #83540e; --hosp-area-bg: #fff3dc; --hosp-area-edge: #c18c39; }
+[data-hosp-espacio="consultorio"]:not([data-hosp-color]), [data-hosp-color="verde"] { --hosp-area-ink: #276044; --hosp-area-bg: #e7f6ed; --hosp-area-edge: #51966f; }
+[data-hosp-color="gris"] { --hosp-area-ink: #445369; --hosp-area-bg: #eff3f8; --hosp-area-edge: #8898ad; }
+.hosp-room-color-palette [data-hosp-color="automatico"] { --hosp-area-ink: #235d74; --hosp-area-bg: #e9f5fa; --hosp-area-edge: #68a4b8; }
+
+.hosp-room-color-picker {
+    min-inline-size: 0;
+    margin: 0;
+    padding: .65rem .7rem .7rem;
+    border: 1px solid #d0e1eb;
+    border-radius: .65rem;
+    background: #f6fafc;
+}
+.hosp-room-color-picker legend { padding: 0 .25rem; font-size: .86rem; font-weight: 700; }
+.hosp-room-color-palette { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.25rem), 1fr)); gap: .38rem; }
+.hosp-room-color-palette label {
+    grid-template-columns: auto auto 1fr;
+    align-items: center;
+    gap: .32rem;
+    min-height: 36px;
+    padding: .3rem .4rem;
+    cursor: pointer;
+    border: 1px solid #cddfe9;
+    border-radius: .45rem;
+    background: #fff;
+    overflow-wrap: anywhere;
+}
+.hosp-room-color-palette label:has(:checked) {
+    color: var(--hosp-area-ink, #235d74);
+    border-color: var(--hosp-area-edge, #68a4b8);
+    background: var(--hosp-area-bg, #e9f5fa);
+}
+.hosp-room-color-palette input { width: .95rem; height: .95rem; min-height: 0; margin: 0; padding: 0; accent-color: #08777f; }
+.hosp-room-color-palette label > span { width: .63rem; height: .63rem; border-radius: 50%; background: var(--hosp-area-edge, #7daec0); }
+.hosp-room-color-palette [data-hosp-color="automatico"] > span { background: linear-gradient(135deg, #5794c1 50%, #c18c39 50%); }
 .hosp-area-badge {
     display: inline-flex;
     align-items: center;
