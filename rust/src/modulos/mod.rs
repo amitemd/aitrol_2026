@@ -11,3 +11,4 @@ pub(crate) mod inventarios;
 pub(crate) mod panel;
 pub(crate) mod proveedores;
 pub(crate) mod selectores;
+pub(crate) mod vicky;

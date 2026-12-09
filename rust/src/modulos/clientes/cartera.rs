@@ -62,6 +62,15 @@ facturas AS (
 ) ")
 }
 
+pub(in crate::modulos) fn saldo_pendiente(db: &mut Conexion, empresa: u64, sucursal: u64, corte: &str) -> mysql::Result<i64> {
+    let consulta = facturas(db);
+    let entero = db.sql("SIGNED", "BIGINT");
+    Ok(db.exec_first::<(i64,), _>(
+        format!("{consulta} SELECT CAST(COALESCE(SUM(GREATEST(saldo,0)),0) AS {entero}) FROM saldos"),
+        (empresa, sucursal, 0u64, corte, ""),
+    )?.map_or(0, |(saldo,)| saldo))
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Reporte {
     PorCobrar,

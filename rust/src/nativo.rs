@@ -40,6 +40,7 @@ pub(crate) struct Estado {
     pub(crate) inicio_guia_remision: u32,
     pub(crate) archivos_privados: std::path::PathBuf,
     pub(crate) cifrado_clinico: Option<Arc<crate::modulos::clinica::cifrado::CifradoClinico>>,
+    pub(crate) vicky: crate::modulos::vicky::Configuracion,
     host: String,
     origen: String,
     cookie: String,
@@ -51,6 +52,7 @@ pub(crate) struct Estado {
 #[derive(Default)]
 struct Memoria {
     intentos: HashMap<String, (u8, Instant)>,
+    consultas_vicky: HashMap<u64, (u8, Instant)>,
     sesiones: HashMap<String, Sesion>,
 }
 
@@ -100,6 +102,20 @@ impl Memoria {
 }
 
 impl Estado {
+    pub(crate) fn admitir_consulta_vicky(&self, usuario: u64) -> bool {
+        let ahora = Instant::now();
+        let mut memoria = self.memoria.lock().unwrap();
+        memoria.consultas_vicky.retain(|_, (_, expira)| ahora < *expira);
+        let (consultas, _) = memoria.consultas_vicky.entry(usuario)
+            .or_insert((0, ahora + Duration::from_secs(60)));
+        if *consultas >= 12 {
+            false
+        } else {
+            *consultas += 1;
+            true
+        }
+    }
+
     pub(crate) fn busqueda_ambulatoria(
         &self,
         headers: &HeaderMap,
@@ -196,12 +212,13 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
             "El modo nativo requiere 127.0.0.1 y un puerto fijo",
         ));
     }
-    let publico =
-        std::env::var("AITROL_PUBLIC_ORIGIN").unwrap_or_else(|_| format!("http://{direccion}"));
-    let (host, origen) = origen_publico(&publico)?;
     let env_proyecto = proyecto.join(".env");
     let archivo = perfil_local(proyecto);
     let valores = leer_perfil(&archivo)?;
+    let publico = std::env::var("AITROL_PUBLIC_ORIGIN").ok()
+        .or_else(|| valores.get("AITROL_PUBLIC_ORIGIN").cloned())
+        .unwrap_or_else(|| format!("http://{direccion}"));
+    let (host, origen) = origen_publico(&publico)?;
     let origen_clinica = configuracion_clinica_laravel(
         std::env::var("AITROL_CLINICA_LARAVEL_ORIGIN").ok(),
         &valores,
@@ -214,12 +231,12 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
             .into_iter()
             .flatten()
             .filter_map(Result::ok)
-            .filter(|(clave, _)| matches!(clave.as_str(), "APP_KEY" | "APP_PREVIOUS_KEYS"))
+            .filter(|(clave, _)| matches!(clave.as_str(), "APP_KEY" | "APP_PREVIOUS_KEYS") || clave.starts_with("VICKY_"))
             .collect()
     } else {
         HashMap::new()
     };
-    let configuracion_clave = |clave| {
+    let configuracion_clave = |clave: &str| {
         std::env::var(clave).ok().or_else(|| valores.get(clave).cloned())
             .or_else(|| configuracion_proyecto.get(clave).cloned())
             .unwrap_or_default()
@@ -245,7 +262,8 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
             Ok(())
         }).await.map_err(io::Error::other)?.map_err(io::Error::other)?;
     }
-    rutas_con_base(proyecto, direccion, host, origen, origen_clinica, valores, base, cifrado_clinico).await
+    let vicky = crate::modulos::vicky::Configuracion::leer(proyecto, &configuracion_clave);
+    rutas_con_base(proyecto, direccion, host, origen, origen_clinica, valores, base, cifrado_clinico, vicky).await
 }
 
 pub(crate) fn configurar_base(valores: &HashMap<String, String>) -> io::Result<Base> {
@@ -341,6 +359,7 @@ async fn rutas_con_base(
     valores: HashMap<String, String>,
     base: Base,
     cifrado_clinico: Option<Arc<crate::modulos::clinica::cifrado::CifradoClinico>>,
+    vicky: crate::modulos::vicky::Configuracion,
 ) -> io::Result<Router> {
     let hash_anonimo = tokio::task::spawn_blocking(|| {
         bcrypt::hash_with_result("cuenta ausente", 12)
@@ -363,6 +382,7 @@ async fn rutas_con_base(
         inicio_guia_remision: valor_fiscal("SRI_SECUENCIAL_GUIA_REMISION", "1").parse().unwrap_or_default(),
         archivos_privados: proyecto.join("storage/app/private"),
         cifrado_clinico,
+        vicky,
         cartera: ["VICKY_CARTERA_COBRAR", "VICKY_CARTERA_PAGAR"].map(|clave| {
             std::env::var(clave)
                 .ok()
@@ -396,6 +416,7 @@ async fn rutas_con_base(
             get(panel::http::sucursal_de_trabajo).post(panel::http::contexto),
         )
         .merge(crate::modulos::selectores::rutas())
+        .merge(crate::modulos::vicky::rutas())
         .route("/panel/preferencias", put(panel::http::preferencias))
         .route("/dashboard/preferencias", put(panel::http::preferencias))
         .route("/menu/preferencias", put(panel::http::ordenar_menu))
@@ -1099,6 +1120,7 @@ mod pruebas {
             inicio_retencion: 1,
             archivos_privados: Default::default(),
             cifrado_clinico: None,
+            vicky: Default::default(),
             host: "127.0.0.1:8083".into(),
             origen: "http://127.0.0.1:8083".into(),
             cookie: "aitrol_rust_8083".into(),

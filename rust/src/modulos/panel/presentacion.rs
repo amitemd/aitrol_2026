@@ -235,6 +235,9 @@ pub fn shell(
         ("navegacion", navegacion),
         ("contrato_menu", contrato_menu.to_string()),
         ("contenido", contenido.to_string()),
+        ("vicky", if c.empresa.is_some() && !c.configuracion_inicial_pendiente {
+            crate::modulos::vicky::widget(c.administrador, c.menu.iter().filter_map(|opcion| opcion.ruta.as_deref()))
+        } else { String::new() }),
         ("scripts", scripts.to_string()),
     ];
     let plantilla = include_str!("../../panel_nativo.html");

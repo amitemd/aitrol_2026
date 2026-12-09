@@ -9,6 +9,7 @@
     @yield('ambulatorio-catalogos')
     <link rel="stylesheet" href="{{ asset('ambulatorio.css') }}?v={{ filemtime(public_path('ambulatorio.css')) }}">
     <link rel="stylesheet" href="{{ asset('tablas.css') }}?v={{ filemtime(public_path('tablas.css')) }}">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11.26.25/dist/sweetalert2.min.css" crossorigin="anonymous">
     <script defer nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('ambulatorio.js') }}?v={{ filemtime(public_path('ambulatorio.js')) }}"></script>
     <script defer nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('tablas.js') }}?v={{ filemtime(public_path('tablas.js')) }}"></script>
 </head>
@@ -35,7 +36,7 @@
         </header>
         <main id="contenido" class="amb-main">
             @if(session('estado_ok'))
-                <p class="amb-alert amb-success" role="status">{{ session('estado_ok') }}</p>
+                <p class="amb-alert amb-success" role="status" data-aitrol-mensaje="success">{{ session('estado_ok') }}</p>
             @endif
             @if($errors->any())
                 <div class="amb-alert amb-error" role="alert" id="errores">
@@ -46,5 +47,6 @@
             @yield('content')
         </main>
     </div>
+    @include('partials.alertas')
 </body>
 </html>

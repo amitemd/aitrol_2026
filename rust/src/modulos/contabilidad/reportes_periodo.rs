@@ -366,6 +366,12 @@ fn importes(reporte: Reporte, fila: &Fila) -> &[i128] {
     }
 }
 
+pub(in crate::modulos) fn resumen_resultados(db: &mut Conexion, empresa: u64, desde: &str, hasta: &str) -> Result<[i128; 3], Error> {
+    let filas = consultar(db, empresa, Reporte::Resultados, desde, hasta)?;
+    let [ingresos, gastos, resultado, _] = totales(Reporte::Resultados, &filas)?;
+    Ok([ingresos, gastos, resultado])
+}
+
 fn totales(reporte: Reporte, filas: &[Fila]) -> Result<[i128; 4], Error> {
     let sumar = |total: &mut i128, valor| {
         *total = total.checked_add(valor).ok_or(Error::Base)?;

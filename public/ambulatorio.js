@@ -2,10 +2,6 @@ const token = document.querySelector('meta[name="csrf-token"]').content;
 const headers = { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': token };
 
 document.addEventListener('click', (event) => {
-    const button = event.target.closest('[data-confirm]');
-    if (button && !window.confirm(button.dataset.confirm)) {
-        event.preventDefault();
-    }
     if (event.target.closest('[data-imprimir]')) {
         window.print();
     }
@@ -542,10 +538,15 @@ function prepararControlesClinicos(root) {
                 for (const entry of entries) {
                     const button = optionButton.cloneNode(true);
                     button.querySelector('span').textContent = entry.nombre;
-                    button.addEventListener('click', () => {
-                        if ((form.elements.amb_titulo.value || form.elements.amb_detalle.value)
-                            && !window.confirm('¿Reemplazar el título y el detalle del formulario?')) {
-                            return;
+                    button.addEventListener('click', async () => {
+                        if (form.elements.amb_titulo.value || form.elements.amb_detalle.value) {
+                            const confirmacion = await window.aitrolAlertas.presentar({
+                                icon: 'warning', titleText: 'Reemplazar el contenido',
+                                text: '¿Reemplazar el título y el detalle del formulario?',
+                                showCancelButton: true, confirmButtonText: 'Reemplazar', cancelButtonText: 'Cancelar',
+                                focusCancel: true,
+                            });
+                            if (!confirmacion.isConfirmed) return;
                         }
                         form.elements.amb_titulo.value = entry.nombre;
                         form.elements.amb_detalle.value = entry.detalle;

@@ -1,6 +1,6 @@
 pub mod aplicacion;
 mod archivos;
-mod cartera;
+pub(super) mod cartera;
 mod comprobantes;
 pub mod dominio;
 pub mod http;

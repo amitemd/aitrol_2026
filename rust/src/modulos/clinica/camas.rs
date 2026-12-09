@@ -37,6 +37,7 @@ pub(super) const ESTADOS_OPERATIVOS: &[(&str, &str)] = &[
 pub(super) struct Permisos {
     pub crear: bool,
     pub actualizar: bool,
+    pub consulta_estancia: bool,
 }
 
 struct Piso {
@@ -359,6 +360,14 @@ pub(super) fn vista(
         )
         .unwrap();
         dialogo_detalle(&mut html);
+        if permisos.consulta_estancia {
+            html.push_str(r#"<aside class="hosp-bed-preview" id="vista-rapida-cama" data-hosp-bed-preview role="tooltip" popover="manual">
+                <small>Estancia activa</small><strong data-cama-paciente></strong>
+                <dl><div><dt>Ubicación</dt><dd data-cama-ubicacion></dd></div>
+                <div><dt>Ingreso</dt><dd data-cama-ingreso></dd></div>
+                <div><dt>Procedencia</dt><dd data-cama-procedencia></dd></div></dl>
+                <small>Selecciona la cama para abrir su ficha</small></aside>"#);
+        }
         if movimientos_visibles {
             write!(html, r#"<p class="hosp-bed-instructions">{} Selecciona una cama para ver su ficha. Arrástrala o usa «Mover» para reubicarla.</p>"#, icono("grip")).unwrap();
             dialogo_movimiento(&mut html, mapa);
@@ -805,6 +814,7 @@ mod pruebas {
             Permisos {
                 crear: true,
                 actualizar: true,
+                consulta_estancia: true,
             },
         )
         .0;
@@ -814,6 +824,7 @@ mod pruebas {
         assert!(html.contains(r#"data-hosp-move="10""#));
         assert!(html.contains(r#"<option value="11">Hospitalización · Quirófanos</option>"#));
         assert!(!html.contains("/hospital/estancias/"));
+        assert!(html.contains("data-hosp-bed-preview"));
 
         let consulta = vista(
             "Usuario",
@@ -824,6 +835,7 @@ mod pruebas {
             Permisos {
                 crear: false,
                 actualizar: false,
+                consulta_estancia: false,
             },
         )
         .0;
@@ -836,6 +848,7 @@ mod pruebas {
         assert!(consulta.contains(r#"data-hosp-espacio="quirofano" id="habitacion-11""#));
         assert!(!consulta.contains("<summary>Cambiar color"));
         assert!(!consulta.contains("data-hosp-bed-dialog"));
+        assert!(!consulta.contains("data-hosp-bed-preview"));
         assert!(!consulta.contains("<summary>Agregar cama"));
         assert!(!consulta.contains(" data-hosp-bed-state>"));
         assert!(consulta.contains("data-hosp-bed-detail-state hidden"));
@@ -848,6 +861,7 @@ mod pruebas {
             Permisos {
                 crear: false,
                 actualizar: true,
+                consulta_estancia: true,
             },
         )
         .0;

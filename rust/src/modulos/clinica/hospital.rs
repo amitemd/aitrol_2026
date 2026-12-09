@@ -717,11 +717,11 @@ async fn detalle_cama(
         let leer_ficha = sesion.cuenta.permiso(FICHA, "leer");
         let actualizado = db.sql("DATE_FORMAT(c.updated_at, '%d/%m/%Y %H:%i')", "TO_CHAR(c.updated_at, 'DD/MM/YYYY HH24:MI')");
         let ingreso = db.sql("DATE_FORMAT(e.ingreso_at, '%d/%m/%Y %H:%i')", "TO_CHAR(e.ingreso_at, 'DD/MM/YYYY HH24:MI')");
-        type Detalle = (String, String, String, Option<String>, String, Option<String>, Option<u64>, Option<String>, Option<String>);
-        let (codigo, unidad, habitacion, piso, estado, actualizado, estancia, paciente, ingreso): Detalle = db.exec_first(
+        type Detalle = (String, String, String, Option<String>, String, Option<String>, Option<u64>, Option<String>, Option<String>, Option<String>);
+        let (codigo, unidad, habitacion, piso, estado, actualizado, estancia, paciente, ingreso, procedencia): Detalle = db.exec_first(
             format!("SELECT c.codigo,c.unidad,c.habitacion,piso.nombre,
                 CASE WHEN e.id IS NOT NULL THEN 'ocupada' ELSE c.estado END,{actualizado},
-                e.id,NULLIF(TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),''),{ingreso}
+                e.id,NULLIF(TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),''),{ingreso},e.procedencia
                 FROM hosp_camas c
                 LEFT JOIN hosp_habitaciones h ON h.id_empresa=c.id_empresa AND h.unidad=c.unidad AND h.nombre=c.habitacion
                 LEFT JOIN hosp_pisos piso ON piso.id=h.id_piso AND piso.id_empresa=h.id_empresa
@@ -733,6 +733,7 @@ async fn detalle_cama(
         let estancia = estancia.filter(|_| leer_ficha).map(|id| json!({
             "paciente": paciente,
             "ingreso": ingreso,
+            "procedencia": procedencia.as_deref().map(|valor| etiqueta(PROCEDENCIAS, valor)),
             "url": format!("/hospital/estancias/{id}"),
         }));
         Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(json!({
@@ -868,20 +869,33 @@ async fn ficha(
         html.push_str(&super::vista::encabezado_estancia(&paciente, &[
             ("Unidad", etiqueta(UNIDADES, &unidad)), ("Estado", if egreso.is_some() { "Egresada" } else { "Activa" }),
         ], &acciones));
-        let mut datos = String::from(r#"<dl>"#);
-        for (nombre,valor) in [("Identificación",identificacion),("Unidad",etiqueta(UNIDADES,&unidad).into()),
-            ("Cama",cama.filter(|v|!v.is_empty()).unwrap_or_else(||"Sin asignar".into())),("Ingreso",ingreso),
-            ("Procedencia",etiqueta(PROCEDENCIAS,&procedencia).into()),("Sexo registrado",sexo.into()),
-            ("Grupo sanguíneo",sangre.into()),("Fuente",perfil["fuente"].as_str().map_or(String::new(),|fuente| etiqueta(perfil::FUENTES,fuente).into())),
-            ("Motivo",abrir(&motivo)),
-            ("Egreso",egreso.clone().unwrap_or_else(||"Estancia activa".into())),
-            ("Tipo de egreso",tipo.as_ref().map_or(String::new(),|t|etiqueta(EGRESOS,t).into())),
-            ("Resumen de alta",resumen_alta.as_ref().map_or(String::new(),|t|abrir(t)))] {
-            if !valor.is_empty() { write!(datos,"<dt>{nombre}</dt><dd>{}</dd>",e(&valor)).unwrap(); }
+        let mut resumen = String::from(r#"<section class="amb-panel amb-patient-details"><div class="amb-panel-head">
+            <h2>Datos principales de la estancia</h2></div><div class="amb-patient-strip">"#);
+        for (nombre,valor) in [
+            ("Ingreso", listado::fecha_visible(&ingreso)),
+            ("Unidad", e(etiqueta(UNIDADES,&unidad))),
+            ("Cama", e(cama.as_deref().filter(|v|!v.is_empty()).unwrap_or("Sin asignar"))),
+            ("Procedencia", e(etiqueta(PROCEDENCIAS,&procedencia))),
+            ("Identificación", e(&identificacion)),
+            ("Sexo registrado", e(sexo)),
+            ("Grupo sanguíneo", e(sangre)),
+            ("Fuente de los datos", perfil["fuente"].as_str().map_or(String::new(),|fuente| e(etiqueta(perfil::FUENTES,fuente)))),
+        ] {
+            if !valor.is_empty() { write!(resumen,"<div><small>{nombre}</small><strong>{valor}</strong></div>").unwrap(); }
         }
-        datos.push_str("</dl>");
-        let resumen = format!(r#"<section class="amb-panel"><div class="amb-panel-head"><h2>Datos principales de la estancia</h2></div>
-            <div class="hosp-panel-contenido">{datos}</div></section>"#);
+        resumen.push_str(r#"</div></section><section class="amb-panel amb-visita"><div class="amb-panel-head"><h2>Resumen de la atención</h2></div>
+            <dl class="amb-visita-datos hosp-estancia-resumen">"#);
+        for (nombre, valor) in [
+            ("Motivo del ingreso", e(&abrir(&motivo))),
+            ("Egreso", egreso.as_deref().map_or_else(||"Estancia activa".into(),listado::fecha_visible)),
+            ("Tipo de egreso", tipo.as_ref().map_or(String::new(),|t|e(etiqueta(EGRESOS,t)))),
+            ("Resumen de alta", resumen_alta.as_ref().map_or(String::new(),|t|e(&abrir(t)))),
+        ] {
+            if !valor.is_empty() {
+                write!(resumen,"<div><dt>{nombre}</dt><dd>{valor}</dd></div>").unwrap();
+            }
+        }
+        resumen.push_str("</dl></section>");
         let vista = super::servicios::VistaEstancia::nueva(format!("/hospital/estancias/{id}"), &filtros);
         let traslado = egreso.is_none() && sesion.cuenta.permiso(RECEPCION,"leer") && sesion.cuenta.permiso(RECEPCION,"actualizar");
         let alta = egreso.is_none() && cifrado.is_some() && sesion.cuenta.permiso(ALTAS,"leer") && sesion.cuenta.permiso(ALTAS,"actualizar");

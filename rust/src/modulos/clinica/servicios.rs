@@ -366,7 +366,7 @@ pub(super) fn espacio_estancia(
     html.push_str(r#"<div id="panel-clinico">"#);
     if let Some(seccion) = trabajo {
         let cerrar = vista.url(None, paralelo);
-        abrir_panel(html, seccion.titulo, "Cerrar edición", &cerrar, "calendar");
+        abrir_panel(html, seccion.titulo, "Cerrar edición", &cerrar, seccion.icono);
         if propias.iter().any(|s| s.clave == seccion.clave) {
             html.push_str(editor);
         } else {
@@ -384,7 +384,7 @@ pub(super) fn espacio_estancia(
     html.push_str(r#"</nav></details></aside><div id="panel-consulta">"#);
     if let Some(seccion) = consulta {
         let cerrar = vista.url(principal, None);
-        abrir_panel(html, seccion.titulo, "Cerrar consulta", &cerrar, "eye");
+        abrir_panel(html, seccion.titulo, "Cerrar consulta", &cerrar, seccion.icono);
         if propias.iter().any(|s| s.clave == seccion.clave) {
             html.push_str(lectura);
         } else {
@@ -413,8 +413,8 @@ fn tarjeta_estancia(html: &mut String, vista: &VistaEstancia<'_>, s: &SeccionEst
         e(s.titulo), e(&s.resumen)).unwrap();
     if s.escritura {
         let url = vista.url((!editando).then_some(s.clave), paralelo);
-        let (accion, simbolo, ancla) = if editando { ("Cerrar edición de", "−", "espacio-estancia") } else { ("Registrar en", "+", "panel-clinico") };
-        write!(html, r#"<a class="amb-card-plus" href="{}#{ancla}" aria-label="{accion} {}" title="{accion} {}" aria-controls="panel-clinico" aria-expanded="{editando}">{simbolo}</a>"#,
+        let (accion, ancla) = if editando { ("Cerrar edición de", "espacio-estancia") } else { ("Registrar en", "panel-clinico") };
+        write!(html, r#"<a class="amb-plus amb-card-plus" href="{}#{ancla}" aria-label="{accion} {}" title="{accion} {}" aria-controls="panel-clinico" aria-expanded="{editando}"></a>"#,
             e(&url), e(s.titulo), e(s.titulo)).unwrap();
     }
     let url = vista.url(principal, (!consultando).then_some(s.clave));
@@ -585,7 +585,7 @@ pub(super) async fn bandeja(
                 ("Unidad", unidad_visible(&ubicacion)),
                 ("Estado", if cerrada { "Egresada" } else { "Activa" }),
             ], &enlaces));
-            let resumen = format!(r#"<section class="amb-panel"><div class="amb-panel-head"><h2>Datos principales de la estancia</h2></div>
+            let resumen = format!(r#"<section class="amb-panel amb-patient-details"><div class="amb-panel-head"><h2>Datos principales de la estancia</h2></div>
                 <div class="amb-patient-strip"><div><small>Paciente</small><strong>{}</strong></div>
                 <div><small>Unidad</small><strong>{}</strong></div><div><small>Estado</small><strong>{}</strong></div></div></section>"#,
                 e(&paciente), e(unidad_visible(&ubicacion)), if cerrada { "Egresada" } else { "Activa" });

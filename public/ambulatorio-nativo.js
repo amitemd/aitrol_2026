@@ -1,3 +1,15 @@
+function avisoClinico(icon, titleText, text, opciones = {}) {
+    return window.aitrolAlertas.presentar({
+        icon, titleText, text,
+        customClass: {
+            popup: "amb-alerta-clinica",
+            confirmButton: "amb-btn amb-primary",
+            cancelButton: "amb-btn",
+        },
+        ...opciones,
+    });
+}
+
 const panelesCreacion = ["nuevo-turno", "nuevo-piso", "nueva-habitacion"]
     .map((id) => document.getElementById(id))
     .filter((panel) => panel instanceof HTMLDetailsElement);
@@ -11,6 +23,15 @@ if (panelesCreacion.length) {
 }
 
 const tableroCamas = document.querySelector("[data-hosp-bed-board]");
+async function consultarCama(boton, signal) {
+    const respuesta = await fetch("/hospital/recepcion/camas/" + boton.dataset.hospBedDetail + "/detalle", {
+        headers: {Accept: "application/json"}, cache: "no-store",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+    });
+    if (!respuesta.ok) throw new Error("Detalle no disponible");
+    return respuesta.json();
+}
+
 const fichaCama = tableroCamas?.querySelector("[data-hosp-bed-info]");
 if (fichaCama) {
     const titulo = fichaCama.querySelector("h3");
@@ -40,12 +61,7 @@ if (fichaCama) {
         const actual = new AbortController();
         solicitud = actual;
         try {
-            const respuesta = await fetch("/hospital/recepcion/camas/" + boton.dataset.hospBedDetail + "/detalle", {
-                headers: { Accept: "application/json" },
-                signal: AbortSignal.any([actual.signal, AbortSignal.timeout(10000)]),
-            });
-            if (!respuesta.ok) throw new Error("Detalle no disponible");
-            const datos = await respuesta.json();
+            const datos = await consultarCama(boton, actual.signal);
             if (!fichaCama.open || solicitud !== actual) return;
 
             titulo.textContent = "Cama " + datos.codigo;
@@ -106,6 +122,75 @@ if (fichaCama) {
         const boton = tarjeta.closest(".hosp-bed").querySelector("[data-hosp-move]");
         cerrarFicha(() => boton.click());
     });
+}
+
+const vistaRapidaCama = tableroCamas?.querySelector("[data-hosp-bed-preview]");
+if (typeof vistaRapidaCama?.showPopover === "function") {
+    let botonActivo;
+    let apertura;
+    let cierre;
+    let solicitud;
+    const ocupada = '.hosp-bed[data-estado="ocupada"]';
+
+    const ocultar = () => {
+        clearTimeout(apertura);
+        clearTimeout(cierre);
+        solicitud?.abort();
+        botonActivo?.removeAttribute("aria-describedby");
+        if (vistaRapidaCama.matches(":popover-open")) vistaRapidaCama.hidePopover();
+        for (const campo of vistaRapidaCama.querySelectorAll("dd, strong")) campo.textContent = "";
+        botonActivo = undefined;
+    };
+
+    const mostrar = (boton) => {
+        clearTimeout(cierre);
+        if (boton === botonActivo) return;
+        ocultar();
+        botonActivo = boton;
+        apertura = setTimeout(async () => {
+            const actual = new AbortController();
+            solicitud = actual;
+            try {
+                const datos = await consultarCama(boton, actual.signal);
+                if (actual.signal.aborted || botonActivo !== boton || !datos.estancia?.paciente) return;
+                vistaRapidaCama.querySelector("[data-cama-paciente]").textContent = datos.estancia.paciente;
+                vistaRapidaCama.querySelector("[data-cama-ubicacion]").textContent = [datos.piso, datos.habitacion, datos.unidad].filter(Boolean).join(" · ");
+                vistaRapidaCama.querySelector("[data-cama-ingreso]").textContent = datos.estancia.ingreso || "Sin registrar";
+                vistaRapidaCama.querySelector("[data-cama-procedencia]").textContent = datos.estancia.procedencia || "Sin registrar";
+                vistaRapidaCama.showPopover();
+                const tarjeta = boton.closest(ocupada).getBoundingClientRect();
+                const {width, height} = vistaRapidaCama.getBoundingClientRect();
+                vistaRapidaCama.style.left = Math.max(8, Math.min(tarjeta.left, innerWidth - width - 8)) + "px";
+                const arriba = tarjeta.bottom + height + 8 > innerHeight;
+                vistaRapidaCama.style.top = Math.max(8, arriba ? tarjeta.top - height - 6 : tarjeta.bottom + 6) + "px";
+                boton.setAttribute("aria-describedby", vistaRapidaCama.id);
+            } catch {
+                if (botonActivo === boton) ocultar();
+            }
+        }, 180);
+    };
+
+    tableroCamas.addEventListener("pointerover", (evento) => {
+        const tarjeta = evento.target.closest(ocupada);
+        if (evento.pointerType === "mouse" && tarjeta && !tarjeta.contains(evento.relatedTarget)) {
+            mostrar(tarjeta.querySelector("[data-hosp-bed-detail]"));
+        }
+    });
+    tableroCamas.addEventListener("pointerout", (evento) => {
+        const tarjeta = evento.target.closest(ocupada);
+        if (tarjeta && !tarjeta.contains(evento.relatedTarget)) cierre = setTimeout(ocultar, 150);
+    });
+    vistaRapidaCama.addEventListener("pointerenter", () => clearTimeout(cierre));
+    vistaRapidaCama.addEventListener("pointerleave", () => { cierre = setTimeout(ocultar, 150); });
+    tableroCamas.addEventListener("focusin", (evento) => {
+        if (evento.target.matches("[data-hosp-bed-detail]:focus-visible") && evento.target.closest(ocupada)) mostrar(evento.target);
+    });
+    tableroCamas.addEventListener("focusout", (evento) => { if (evento.target === botonActivo) ocultar(); });
+    tableroCamas.addEventListener("click", (evento) => { if (evento.target.closest("[data-hosp-bed-detail]")) ocultar(); });
+    document.addEventListener("keydown", (evento) => { if (evento.key === "Escape" && botonActivo) ocultar(); });
+    window.addEventListener("scroll", ocultar, {capture: true, passive: true});
+    window.addEventListener("resize", ocultar);
+    window.addEventListener("pagehide", ocultar);
 }
 
 const dialogoCamas = tableroCamas?.querySelector("[data-hosp-bed-dialog]");
@@ -198,6 +283,7 @@ if (dialogoCamas) {
                 signal: AbortSignal.timeout(15000),
             });
             if (respuesta.ok) {
+                await avisoClinico("success", "Cama movida", "La nueva ubicación quedó registrada.");
                 const url = "/hospital/recepcion#cama-" + accion.dataset.hospMove;
                 if (window.location.search) {
                     window.location.assign(url);
@@ -216,13 +302,91 @@ if (dialogoCamas) {
             formulario.removeAttribute("aria-busy");
         }
         error.hidden = false;
+        await avisoClinico("error", "No se pudo mover la cama", error.textContent);
     });
 }
 
-document.addEventListener("submit", (evento) => {
-    if (evento.submitter?.hasAttribute("data-confirmar-turno")
-        && !window.confirm(`¿${evento.submitter.textContent.trim()}?`)) {
-        evento.preventDefault();
+const formulariosOcupados = new WeakSet();
+function formularioClinico(formulario) {
+    if (!(formulario instanceof HTMLFormElement) || formulario.method !== "post") return false;
+    const destino = new URL(formulario.action);
+    return destino.origin === location.origin && destino.pathname !== "/ambulatorio/buscar";
+}
+
+let validacionVisible = false;
+document.addEventListener("invalid", async (evento) => {
+    const campo = evento.target;
+    if (!formularioClinico(campo.form)) return;
+    evento.preventDefault();
+    if (validacionVisible) return;
+    validacionVisible = true;
+    const titulo = campo.labels?.[0]?.textContent.trim();
+    const detalle = campo.validity.patternMismatch ? campo.title : campo.validationMessage;
+    try {
+        await avisoClinico("error", "Revisa la información", [titulo, detalle].filter(Boolean).join("\n"));
+        campo.focus();
+    } finally {
+        validacionVisible = false;
+    }
+}, true);
+
+document.addEventListener("submit", async (evento) => {
+    const formulario = evento.target;
+    if (evento.defaultPrevented || !formularioClinico(formulario)) return;
+    evento.preventDefault();
+    if (formulariosOcupados.has(formulario)) return;
+    formulariosOcupados.add(formulario);
+    const boton = evento.submitter;
+    const deshabilitado = boton?.disabled;
+    try {
+        if (boton?.hasAttribute("data-confirmar-turno")) {
+            const resultado = await avisoClinico("warning", "Confirmar acción", `¿${boton.textContent.trim()}?`, {
+                showCancelButton: true, confirmButtonText: "Confirmar", cancelButtonText: "Cancelar", focusCancel: true,
+            });
+            if (!resultado.isConfirmed) return;
+        }
+        const datos = new FormData(formulario, boton || undefined);
+        if (boton) boton.disabled = true;
+        formulario.setAttribute("aria-busy", "true");
+        const respuesta = await fetch(formulario.action, {
+            method: "POST",
+            headers: {"X-Aitrol-Formulario": "clinico"},
+            body: formulario.enctype === "multipart/form-data" ? datos : new URLSearchParams(datos),
+        });
+        if (!respuesta.ok) {
+            const esJson = respuesta.headers.get("content-type")?.includes("json");
+            const error = esJson ? await respuesta.json().catch(() => ({})) : {};
+            const html = esJson ? "" : await respuesta.text();
+            const detalle = html && new DOMParser().parseFromString(html, "text/html").querySelector('[role="alert"]')?.textContent.trim();
+            const avisos = {
+                401: "La sesión terminó. Vuelve a iniciar sesión antes de guardar.",
+                403: "La sesión o los permisos requieren revisión. Actualiza la página antes de volver a guardar.",
+                404: "El registro ya no está disponible.",
+                503: "El servicio está temporalmente indisponible. Conserva los datos y verifica antes de reintentar.",
+            };
+            const campo = formulario.elements.namedItem(Object.keys(error.errors || {})[0] || "");
+            await avisoClinico("error", "Revisa la información", error.message || detalle || avisos[respuesta.status] || "No se pudo completar la operación.");
+            if (campo instanceof HTMLElement) campo.focus();
+            return;
+        }
+        const resultado = respuesta.headers.get("content-type")?.includes("json") ? await respuesta.json().catch(() => ({})) : {};
+        const destino = new URL(resultado.destino || (respuesta.redirected ? respuesta.url : location.href), location.href);
+        if (destino.origin !== location.origin) return;
+        if (!["/", "/login", "/configuraciones/contexto-operativo"].includes(destino.pathname)) {
+            await avisoClinico("success", "Operación completada", resultado.message || "Los cambios se guardaron.");
+        }
+        if (destino.pathname === location.pathname && destino.search === location.search) {
+            history.replaceState(null, "", destino);
+            location.reload();
+        } else {
+            location.assign(destino);
+        }
+    } catch {
+        await avisoClinico("error", "No se pudo confirmar el guardado", "Verifica la conexión y el estado del registro antes de volver a enviarlo.");
+    } finally {
+        if (boton) boton.disabled = deshabilitado;
+        formulario.removeAttribute("aria-busy");
+        formulariosOcupados.delete(formulario);
     }
 });
 
@@ -289,6 +453,111 @@ if (estanciaClinica) {
         }
     });
     window.addEventListener("popstate", () => location.reload());
+}
+
+for (const formulario of document.querySelectorAll("[data-emergencia-autoguardado]")) {
+    const estado = formulario.querySelector("[data-emergencia-estado]");
+    const boton = formulario.querySelector("[type='submit']");
+    let cambio = 0;
+    let guardado = 0;
+    let guardando = false;
+    let pendiente;
+    let temporizador;
+
+    async function refrescarEstancia() {
+        const actual = location.href;
+        try {
+            const respuesta = await fetch(actual, {cache: "no-store"});
+            if (!respuesta.ok || respuesta.redirected || actual !== location.href) return;
+            const nueva = new DOMParser().parseFromString(await respuesta.text(), "text/html");
+            for (const selector of [".hosp-episode", ".hosp-espacio-estancia .amb-card-grid", "#panel-consulta", "[data-emergencia-nuevo]"]) {
+                const contenido = nueva.querySelector(selector);
+                if (contenido) document.querySelector(selector)?.replaceWith(contenido);
+            }
+        } catch {
+            // El registro ya se guardó. La próxima consulta recuperará el resumen.
+        }
+    }
+
+    async function guardar(avisar = false) {
+        if (guardando || (!avisar && cambio === guardado)) return;
+        const datos = new FormData(formulario);
+        if (!pendiente) {
+            const invalido = [...formulario.elements].some(campo => campo.willValidate && !campo.validity.valid);
+            const tieneDatos = [...datos].some(([campo, valor]) => (campo.startsWith("hosp_") && valor.trim()));
+            if (invalido || (!avisar && !tieneDatos)) {
+                estado.textContent = "Cambios pendientes. Completa los campos para guardar.";
+                return;
+            }
+            datos.set("autoguardado", "1");
+            pendiente = {datos: new URLSearchParams(datos), revision: cambio};
+        }
+        guardando = true;
+        boton.disabled = true;
+        estado.textContent = "Guardando…";
+        let correcto = false;
+        try {
+            const respuesta = await fetch(formulario.action, {
+                method: "POST",
+                headers: {Accept: "application/json"},
+                body: pendiente.datos,
+                redirect: "error",
+                signal: AbortSignal.timeout(15000),
+            });
+            const resultado = await respuesta.json().catch(() => ({}));
+            if (!respuesta.ok || !resultado.registro) {
+                if (respuesta.status < 500) pendiente = undefined;
+                estado.textContent = resultado.message || "No se confirmó el guardado. Verifica la sesión y vuelve a intentarlo.";
+                if (avisar) {
+                    await avisoClinico("error", "No se pudo guardar", estado.textContent);
+                    formulario.elements.namedItem(Object.keys(resultado.errors || {})[0] || "")?.focus?.();
+                }
+                return;
+            }
+            formulario.elements.namedItem("anterior").value = resultado.registro;
+            guardado = pendiente.revision;
+            pendiente = undefined;
+            correcto = true;
+            estado.textContent = "Guardado automáticamente.";
+            const url = new URL(location.href);
+            if (url.searchParams.has("nuevo_registro")) {
+                url.searchParams.delete("nuevo_registro");
+                history.replaceState(null, "", url);
+            }
+            void refrescarEstancia();
+            if (avisar && cambio === guardado) await avisoClinico("success", "Registro guardado", "Los cambios quedaron en la estancia.");
+        } catch {
+            estado.textContent = "No se confirmó el guardado. Usa Guardar ahora para comprobar el registro.";
+            if (avisar) await avisoClinico("error", "No se recibió confirmación", estado.textContent);
+        } finally {
+            guardando = false;
+            boton.disabled = false;
+            if (correcto && cambio !== guardado) void guardar(avisar);
+        }
+    }
+
+    function programar() {
+        cambio += 1;
+        estado.textContent = "Cambios pendientes…";
+        clearTimeout(temporizador);
+        temporizador = setTimeout(guardar, 850);
+    }
+    formulario.addEventListener("input", programar);
+    formulario.addEventListener("change", programar);
+    if (window.jQuery) {
+        window.jQuery(formulario.querySelectorAll("select")).on("select2:select select2:clear", programar);
+    }
+    formulario.addEventListener("submit", (evento) => {
+        evento.preventDefault();
+        clearTimeout(temporizador);
+        void guardar(true);
+    });
+    window.addEventListener("beforeunload", (evento) => {
+        if (guardando || cambio !== guardado) {
+            evento.preventDefault();
+            evento.returnValue = "";
+        }
+    });
 }
 
 for (const grupo of document.querySelectorAll("[data-hosp-glasgow]")) {
@@ -513,9 +782,10 @@ if (turnoNuevo) {
             const datos = await respuesta.json().catch(() => ({}));
             if (!respuesta.ok || !datos.destino) throw new Error(datos.message || "No se pudo guardar el turno. Revisa los datos.");
             estado.textContent = "Turno guardado.";
-            guardando = false;
             const destino = new URL(datos.destino, location.href);
             if (destino.origin !== location.origin) throw new Error("El turno se guardó. Vuelve a la agenda para verlo.");
+            await avisoClinico("success", "Turno guardado", "La cita quedó registrada en la agenda.");
+            guardando = false;
             if (destino.pathname === location.pathname && destino.search === location.search) {
                 history.replaceState(null, "", destino);
                 location.reload();
@@ -526,6 +796,7 @@ if (turnoNuevo) {
             estado.textContent = error instanceof TypeError ? "No se confirmó el guardado. Reintenta con los mismos datos." : error.message;
             guardando = false;
             boton.disabled = false;
+            await avisoClinico("error", "No se pudo confirmar el turno", estado.textContent);
         }
     });
 }
@@ -604,14 +875,16 @@ for (const formulario of document.querySelectorAll("[data-registro-clinico]")) {
             });
             const resultado = await respuesta.json().catch(() => ({}));
             if (!respuesta.ok) throw new Error(resultado.message || "No se pudo guardar. Revisa los datos y vuelve a intentarlo.");
-            guardando = false;
             estado.textContent = "Registro guardado.";
+            await avisoClinico("success", "Registro guardado", "Los cambios quedaron en la ficha clínica.");
+            guardando = false;
             window.location.reload();
         } catch (error) {
             estado.textContent = error instanceof TypeError
                 ? "Se perdió la conexión. Reintenta para confirmar el registro." : error.message;
             guardando = false;
             boton.disabled = false;
+            await avisoClinico("error", "No se pudo confirmar el registro", estado.textContent);
         }
     });
     window.addEventListener("beforeunload", (evento) => {
@@ -848,18 +1121,25 @@ document.querySelector("[data-imprimir-receta]")?.addEventListener("click", () =
 
 document.addEventListener("click", async evento => {
     const boton = evento.target.closest?.("[data-retirar-receta]");
-    if (!boton || boton.disabled || !window.confirm("¿Retirar este medicamento de la receta?")) return;
+    if (!boton || boton.disabled) return;
     const estado = boton.parentElement.querySelector("[data-estado-retiro]");
     boton.disabled = true;
     try {
+        const confirmar = await avisoClinico("warning", "Retirar medicamento", "¿Quieres retirar este medicamento de la receta?", {
+            showCancelButton: true, confirmButtonText: "Retirar", cancelButtonText: "Cancelar", focusCancel: true,
+        });
+        if (!confirmar.isConfirmed) return;
         const respuesta = await fetch(boton.dataset.retirarReceta, {method: "DELETE", headers: {Accept: "application/json"}});
         if (respuesta.status !== 204) {
             const resultado = await respuesta.json().catch(() => ({}));
             throw new Error(resultado.message || "No se pudo retirar el medicamento.");
         }
+        await avisoClinico("success", "Medicamento retirado", "La receta quedó actualizada.");
         window.location.reload();
     } catch (error) {
         estado.textContent = error.message;
+        await avisoClinico("error", "No se pudo retirar el medicamento", estado.textContent);
+    } finally {
         boton.disabled = false;
     }
 });

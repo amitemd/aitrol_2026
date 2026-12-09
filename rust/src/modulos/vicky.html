@@ -1,0 +1,26 @@
+<template data-vicky-widget>
+  <button class="vicky-launcher" type="button" aria-label="Abrir chat con Vicky" aria-haspopup="dialog" aria-controls="vicky-chat" data-vicky-open>
+    <i class="bi bi-stars" aria-hidden="true"></i><span>Vicky</span>
+  </button>
+  <dialog class="vicky-dialog" id="vicky-chat" aria-labelledby="vicky-title" data-endpoint="/asistente/vicky">
+    <header class="vicky-heading">
+      <span class="vicky-icon" aria-hidden="true"><i class="bi bi-stars"></i></span>
+      <div class="vicky-heading-text"><h2 id="vicky-title">Vicky</h2><p>Asistente de Aitrol</p></div>
+      <button class="vicky-icon-button" type="button" data-vicky-reset aria-label="Nueva conversación" title="Nueva conversación"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i></button>
+      <button class="vicky-icon-button" type="button" data-vicky-close aria-label="Cerrar chat" title="Cerrar chat"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+    </header>
+    <div class="vicky-actions">
+      <span class="vicky-access"><i class="bi bi-shield-check" aria-hidden="true"></i> Consultas autorizadas</span>
+      <div class="vicky-shortcuts" role="group" aria-label="Consultas rápidas">__ATAJOS__</div>
+    </div>
+    <section class="vicky-conversation" role="log" aria-label="Conversación" aria-relevant="additions text">
+      <div class="vicky-welcome"><i class="bi bi-chat-square-text" aria-hidden="true"></i><h3>¿Qué quieres consultar?</h3><p>Consulta los datos de tu empresa o pide ayuda para encontrar un módulo.</p></div>
+    </section>
+    <form class="vicky-form">
+      <label class="visually-hidden" for="vicky-pregunta">Pregunta para Vicky</label>
+      <textarea id="vicky-pregunta" rows="2" maxlength="1000" placeholder="Escribe una pregunta…" required></textarea>
+      <div class="vicky-input-actions"><button class="vicky-send" type="submit">Preguntar <i class="bi bi-arrow-up-right" aria-hidden="true"></i></button></div>
+      <small>Ctrl + Enter para enviar</small>
+    </form>
+  </dialog>
+</template>

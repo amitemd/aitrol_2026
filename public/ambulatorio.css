@@ -130,6 +130,12 @@ summary > .amb-icon { vertical-align: -3px; }
 }
 .amb-stack { display: grid; gap: 13px; min-width: 0; }
 .amb-panel { min-width: 0; }
+.amb-alerta-clinica, .aitrol-alerta-local { border-radius: 12px; }
+.amb-alerta-clinica .swal2-actions { gap: 8px; }
+.aitrol-alerta-local { width: min(29rem, calc(100% - 24px)); border: 1px solid var(--amb-line); padding: 20px; color: var(--amb-ink); }
+.aitrol-alerta-local::backdrop { background: #102c4380; }
+.aitrol-alerta-local p { margin: 10px 0 16px; white-space: pre-line; }
+.aitrol-alerta-local-acciones { display: flex; justify-content: end; flex-wrap: wrap; gap: 8px; }
 .amb-panel-head { min-height: 57px; padding: 14px 16px; border-bottom: 1px solid var(--amb-line); display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; }
 .amb-panel-head > span, .amb-panel-head > a { font-size: .85rem; }
 .amb-panel-head > span { color: var(--amb-muted); }

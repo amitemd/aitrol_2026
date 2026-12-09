@@ -14,7 +14,7 @@
   const voiceButton = form.querySelector('[data-vicky-voz]');
   const voiceStatus = form.querySelector('[data-vicky-voz-estado]');
   const shortcuts = [...chat.querySelectorAll('[data-vicky-question]')];
-  const csrf = form.querySelector('[name="_token"]').value;
+  const csrf = form.querySelector('[name="_token"]')?.value;
   let activeRequest = null;
   let previousTopic = null;
   let previousGuide = null;
@@ -458,7 +458,7 @@
         headers: {
           Accept: 'application/json',
           'Content-Type': 'application/json',
-          'X-CSRF-TOKEN': csrf,
+          ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}),
         },
         body: JSON.stringify({ pregunta: question, tema_anterior: previousTopic, guia_anterior: previousGuide }),
         signal: controller.signal,

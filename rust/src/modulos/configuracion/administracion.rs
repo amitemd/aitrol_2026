@@ -160,6 +160,8 @@ pub(in crate::modulos) async fn ejecutar(
     operacion: impl FnOnce(&mut Conexion, Sesion) -> Result<Response, Error> + Send + 'static,
 ) -> Response {
     let json = espera_json(&headers);
+    let formulario_clinico = escritura
+        && headers.get("x-aitrol-formulario").is_some_and(|valor| valor == "clinico");
     if escritura && !origen_valido(&estado, &headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -167,7 +169,7 @@ pub(in crate::modulos) async fn ejecutar(
         return StatusCode::BAD_REQUEST.into_response();
     }
     let Some(usuario) = id_sesion(&estado, &headers) else {
-        return Error::Estado(StatusCode::UNAUTHORIZED).respuesta(json);
+        return Error::Estado(StatusCode::UNAUTHORIZED).respuesta(json || formulario_clinico);
     };
     let contexto = estado.contexto(&headers);
     let idioma = idioma(&estado, &headers);
@@ -176,7 +178,7 @@ pub(in crate::modulos) async fn ejecutar(
         let cuenta =
             Cuenta::cargar(&mut db, usuario)?.ok_or(Error::Estado(StatusCode::UNAUTHORIZED))?;
         let Some(empresa) = cuenta.empresa else {
-            return if json {
+            return if json || formulario_clinico {
                 Err(Error::Estado(StatusCode::FORBIDDEN))
             } else {
                 Ok(crate::nativo::redireccion_web("/"))
@@ -186,7 +188,7 @@ pub(in crate::modulos) async fn ejecutar(
             if empresa.configuracion_inicial_pendiente
                 && !aitrol::accesos::permite_configuracion_inicial(opcion)
             {
-                return if json {
+                return if json || formulario_clinico {
                     Err(Error::Estado(StatusCode::CONFLICT))
                 } else {
                     Ok(crate::nativo::redireccion_web("/"))
@@ -240,9 +242,15 @@ pub(in crate::modulos) async fn ejecutar(
     })
     .await;
     match resultado {
+        Ok(Ok(respuesta)) if formulario_clinico && respuesta.status().is_redirection() => {
+            match respuesta.headers().get(header::LOCATION).and_then(|url| url.to_str().ok()) {
+                Some(destino) => Json(json!({"destino": destino})).into_response(),
+                None => respuesta,
+            }
+        }
         Ok(Ok(respuesta)) => respuesta,
-        Ok(Err(error)) => error.respuesta(json),
-        Err(_) => Error::Base.respuesta(json),
+        Ok(Err(error)) => error.respuesta(json || formulario_clinico),
+        Err(_) => Error::Base.respuesta(json || formulario_clinico),
     }
 }
 

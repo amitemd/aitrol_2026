@@ -999,6 +999,7 @@ async fn cargar(
                     super::camas::Permisos {
                         crear: cuenta.permiso("hospitalizacion.camas", "escribir"),
                         actualizar: cuenta.permiso("hospitalizacion.camas", "actualizar"),
+                        consulta_estancia: cuenta.permiso("hospitalizacion.ficha", "leer"),
                     })
             }
             Pantalla::Censo(unidad) => {

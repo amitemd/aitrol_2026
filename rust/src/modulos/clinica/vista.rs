@@ -53,9 +53,12 @@ pub(super) fn documento(titulo: &str, cuerpo: String) -> Html<String> {
     <link rel="stylesheet" href="/adminlte/css/adminlte-select2.min.css">
         <link rel="stylesheet" href="/ambulatorio.css">
         <link rel="stylesheet" href="/hospitalizacion.css">
+        <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11.26.25/dist/sweetalert2.min.css" crossorigin="anonymous">
         <script src="/adminlte/js/jquery-3.7.1.min.js" defer></script>
     <script src="/adminlte/js/select2-4.0.13.full.min.js" defer></script>
     <script src="/selectores.js?v=20261207-2" defer></script>
+        <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.26.25/dist/sweetalert2.min.js" defer></script>
+        <script src="/alertas.js" defer></script>
         <script defer src="/ambulatorio-nativo.js"></script></head><body>{cuerpo}</body></html>"#
     ))
 }
@@ -108,6 +111,13 @@ pub(super) fn icono(clave: &str) -> String {
         "ambulance" => r#"<path d="M5 18H3V6h12v12H9m6-9h3l3 4v5h-2M15 18h-1M7 9h4m-2-2v4"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>"#,
         "bed" => r#"<path d="M3 19V6m18 13v-7a3 3 0 0 0-3-3h-7v7m-8 0h18M3 12h8"/><circle cx="7" cy="9" r="2"/>"#,
         "medkit" => r#"<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m-4 3v7m-3.5-3.5h7"/>"#,
+        "scalpel" => r#"<path d="m5 19 8-8 3 3-8 8a2 2 0 0 1-3-3Zm8-8 7-8v6l-4 5"/>"#,
+        "monitor" => r#"<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M9 21h6m-3-4v4M5 10h3l2-3 3 6 2-3h3"/>"#,
+        "incubator" => r#"<path d="M3 16v-2a6 6 0 0 1 6-6h5a6 6 0 0 1 6 6v2M3 16h18m-16 0v4m14-4v4m-9-8h4"/>"#,
+        "infusion" => r#"<path d="M9 5V3h6v2m-7 0h8v10H8zM8 11h8m-4 4v3a2 2 0 0 0 4 0v-2"/>"#,
+        "nutrition" => r#"<path d="M6 3v6a2 2 0 0 0 4 0V3M8 3v18m8 0V3c-3 2-3 7-3 9h3"/>"#,
+        "stethoscope" => r#"<path d="M5 4v5a4 4 0 0 0 8 0V4M3 4h3m6 0h3M9 13v2a4 4 0 0 0 8 0v-2"/><circle cx="17" cy="11" r="2"/>"#,
+        "history" => r#"<path d="M3 10a9 9 0 1 1 2 8M3 5v5h5m4-3v5l4 2"/>"#,
         "hospital" => r#"<path d="M3 21h18M5 21V4h14v17M10 21v-5h4v5M9 7v5m6-5v5m-6-2.5h6"/>"#,
         "blood-drop" => r#"<path d="M12 3c2 4 6 7 6 12a6 6 0 0 1-12 0c0-5 4-8 6-12Zm-3 12a3 3 0 0 0 3 3"/>"#,
         "target" => r#"<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>"#,
@@ -732,7 +742,7 @@ const AREAS: &[(&str, &str, &str, &str, &str)] = &[
         "cirugia",
         "Cirugía",
         "Programación y seguimiento quirúrgico",
-        "bed",
+        "scalpel",
         "azul",
     ),
     (
@@ -742,10 +752,10 @@ const AREAS: &[(&str, &str, &str, &str, &str)] = &[
         "droplet",
         "morado",
     ),
-    ("farmacia", "Farmacia", "Solicitudes y dispensación", "medkit", "verde"),
+    ("farmacia", "Farmacia", "Solicitudes y dispensación", "capsule", "verde"),
     ("imagenes", "Imágenes", "Solicitudes e informes", "image", "cian"),
-    ("ucin", "UCIN", "Cuidados intensivos neonatales", "activity", "rosa"),
-    ("uci", "UCI", "Cuidados intensivos", "activity", "naranja"),
+    ("ucin", "UCIN", "Cuidados intensivos neonatales", "incubator", "rosa"),
+    ("uci", "UCI", "Cuidados intensivos", "monitor", "naranja"),
     (
         "hospitalizacion",
         "Hospitalización",
@@ -753,7 +763,7 @@ const AREAS: &[(&str, &str, &str, &str, &str)] = &[
         "hospital",
         "verde",
     ),
-    ("enfermeria", "Enfermería", "Cuidados y entregas de turno", "activity", "verde"),
+    ("enfermeria", "Enfermería", "Cuidados y entregas de turno", "medkit", "verde"),
     (
         "ordenes",
         "Órdenes clínicas",
@@ -780,16 +790,16 @@ const AREAS: &[(&str, &str, &str, &str, &str)] = &[
         "oncologia",
         "Interconsultas oncológicas",
         "Evaluación y respuesta de oncología",
-        "medkit",
+        "stethoscope",
         "verde",
     ),
     ("radioterapia", "Radioterapia", "Solicitudes, simulación y seguimiento de sesiones", "target", "morado"),
-    ("quimioterapia", "Quimioterapia", "Solicitudes y seguimiento de ciclos", "droplet", "verde"),
+    ("quimioterapia", "Quimioterapia", "Solicitudes y seguimiento de ciclos", "infusion", "verde"),
     (
         "nutricion",
         "Nutrición y dietas",
         "Valoración y seguimiento nutricional",
-        "clipboard2-plus",
+        "nutrition",
         "naranja",
     ),
     ("alta", "Altas", "Epicrisis y egreso hospitalario", "file-earmark-text", "azul"),

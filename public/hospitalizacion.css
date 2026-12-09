@@ -268,6 +268,7 @@
 .hosp-espacio-estancia .amb-clinical-card { min-height: 92px; }
 .hosp-espacio-estancia .hosp-card-edita > .amb-clinical-head { padding-inline-end: 78px; }
 .hosp-espacio-estancia .hosp-card-edita > .amb-card-plus { inset-inline-end: 42px; }
+.hosp-espacio-estancia .amb-card-plus[aria-expanded="true"]::after { opacity: 0; }
 .hosp-espacio-estancia [aria-expanded="true"].amb-card-ver { background: #dff6f4; border-color: #66b1b1; }
 .hosp-panel-estancia > .amb-panel-head { color: #fff; background: var(--amb-gradient); border-radius: 10px 10px 0 0; }
 .hosp-panel-estancia > .amb-panel-head h2 { display: flex; align-items: center; gap: 8px; }
@@ -283,6 +284,18 @@
 .hosp-filtros-panel { padding: 8px 10px; border: 1px solid var(--amb-line); border-radius: 8px; }
 .hosp-filtros-panel .amb-form { padding: 8px 0 0; }
 .hosp-panel-contenido .hosp-timeline { display: grid; gap: 8px; padding: 0; list-style-position: inside; }
+.hosp-estancia-resumen { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr)); }
+[data-emergencia-nuevo]:empty { display: none; }
+.hosp-bed-preview {
+    position: fixed; inset: 0 auto auto 0; width: min(19rem, calc(100vw - 16px)); margin: 0;
+    padding: 12px 14px; border: 1px solid #acceea; border-top: 3px solid #237bad;
+    border-radius: 10px; color: var(--amb-ink); background: #f9fcff; box-shadow: 0 9px 25px #16384e30;
+    text-transform: none; overflow-wrap: anywhere;
+}
+.hosp-bed-preview strong { display: block; font-size: 1rem; }
+.hosp-bed-preview small, .hosp-bed-preview dt { color: var(--amb-muted); font-size: .81rem; }
+.hosp-bed-preview dl { display: grid; gap: 5px; margin: 8px 0; }
+.hosp-bed-preview dd { margin: 0; }
 .hosp-triaje-grupo { min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--amb-line); border-radius: 9px; }
 .hosp-triaje-grupo legend { padding-inline: 5px; font-weight: 700; }
 .hosp-glasgow-estado, .hosp-glasgow-rangos { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 8px; }
@@ -307,6 +320,8 @@
 .hosp-niveles input:checked + span::before { content: "✓"; margin-inline-end: 5px; }
 .hosp-niveles input:focus-visible + span { outline: 2px solid var(--nivel-letra); outline-offset: 2px; }
 @container (max-width: 13.5rem) {
+    .hosp-espacio-estancia .amb-clinical-head .amb-icon-tile { display: grid; width: 20px; height: 20px; flex-basis: 20px; }
+    .hosp-espacio-estancia .amb-clinical-head { gap: 5px; font-size: .78rem; overflow-wrap: anywhere; }
     .hosp-espacio-estancia .hosp-card-edita > .amb-clinical-head { padding-inline-end: 69px; }
     .hosp-espacio-estancia .hosp-card-edita > .amb-card-plus { inset-inline-end: 37px; }
 }
