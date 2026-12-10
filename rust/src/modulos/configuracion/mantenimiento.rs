@@ -8,12 +8,15 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{Query, State},
+    extract::{Path as Ruta, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
 use serde_json::json;
+
+mod cola;
+pub(crate) use cola::Configuracion;
 
 use super::administracion::{self, Acceso};
 use crate::{nativo::Estado, vista_acceso::escapar as e};
@@ -33,6 +36,7 @@ pub(super) fn rutas() -> Router<Estado> {
         .route(RUTA, get(indice))
         .route(ESTADO, get(estado))
         .route(REINICIAR, post(reiniciar))
+        .route("/configuraciones/mantenimiento/{accion}", post(ejecutar))
 }
 
 struct Servicio {
@@ -108,30 +112,89 @@ async fn indice(
     headers: HeaderMap,
     Query(filtros): Query<HashMap<String, String>>,
 ) -> Response {
+    let configuracion = estado.mantenimiento;
     administracion::ejecutar(estado, headers, Acceso::Global, false, move |db, sesion| {
+        let cola = cola::leer(db)?;
+        let mut contenido = cola.vista(
+            configuracion,
+            filtros.get("mantenimiento").map(String::as_str),
+            RUTA,
+            ESTADO,
+        );
+        contenido.push_str(&vista(
+            &servicio(),
+            filtros.get("reinicio").map(String::as_str),
+        ));
         Ok(sin_cache(sesion.pagina(
             db,
             "Mantenimiento del servidor",
             MENU,
-            &vista(&servicio(), filtros.get("reinicio").map(String::as_str)),
+            &contenido,
         )?))
     })
     .await
 }
 
-async fn estado(State(estado): State<Estado>, headers: HeaderMap) -> Response {
-    administracion::ejecutar(estado, headers, Acceso::Global, false, |_, _| {
-        let servicio = servicio();
-        Ok(sin_cache(
-            Json(json!({
-                "servicio": SERVICIO,
-                "activo": servicio.activo,
-                "detalle": servicio.detalle,
-                "reinicio_disponible": servicio.reinicio_disponible,
-                "reinicio_pendiente": servicio.reinicio_pendiente,
-            }))
-            .into_response(),
-        ))
+async fn estado(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Query(filtros): Query<HashMap<String, String>>,
+) -> Response {
+    administracion::ejecutar(estado, headers, Acceso::Global, false, move |db, _| {
+        let mut datos = cola::leer(db)?.json();
+        if !filtros.get("cola").is_some_and(|valor| valor == "1") {
+            let servicio = servicio();
+            datos["servicio"] = json!(SERVICIO);
+            datos["activo"] = json!(servicio.activo);
+            datos["detalle"] = json!(servicio.detalle);
+            datos["reinicio_disponible"] = json!(servicio.reinicio_disponible);
+            datos["reinicio_pendiente"] = json!(servicio.reinicio_pendiente);
+        }
+        Ok(sin_cache(Json(datos).into_response()))
+    })
+    .await
+}
+
+async fn ejecutar(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Ruta(clave): Ruta<String>,
+) -> Response {
+    let configuracion = estado.mantenimiento;
+    administracion::ejecutar(estado, headers, Acceso::Global, true, move |db, sesion| {
+        let accion =
+            cola::accion(&clave).ok_or(administracion::Error::Estado(StatusCode::NOT_FOUND))?;
+        let resultado = |estado, codigo, datos| {
+            sin_cache(if sesion.json {
+                (estado, Json(datos)).into_response()
+            } else {
+                Redirect::to(&format!("{RUTA}?mantenimiento={codigo}")).into_response()
+            })
+        };
+        if !configuracion.permite(accion) {
+            return Ok(resultado(
+                StatusCode::FORBIDDEN,
+                "deshabilitada",
+                json!({"message":"Esta acción está deshabilitada en el servidor."}),
+            ));
+        }
+        if !cola::disponible(db)? {
+            return Ok(resultado(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "sin-tabla",
+                json!({"message":cola::SIN_TABLA}),
+            ));
+        }
+        let Some(id) = cola::registrar(db, accion, sesion.cuenta.usuario.id)? else {
+            return Ok(resultado(
+                StatusCode::CONFLICT,
+                "ocupado",
+                json!({"message":"Ya hay una acción de mantenimiento en curso."}),
+            ));
+        };
+        let mut datos = cola::leer(db)?.json();
+        datos["id"] = json!(id);
+        Ok(resultado(StatusCode::ACCEPTED, "solicitada", datos))
     })
     .await
 }

@@ -136,6 +136,8 @@ pub fn shell(
         r#"<script src="/usuarios-form.js?v=20261207" defer></script><script src="/adjuntos.js?v=20261207" defer></script>"#
     } else if activa == "caja-bancos.extractos.index" {
         r#"<script src="/adjuntos.js?v=20261207" defer></script>"#
+    } else if activa == "configuracion.mantenimiento.index" {
+        r#"<script src="/mantenimiento.js" defer></script>"#
     } else {
         ""
     };

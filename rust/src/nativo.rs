@@ -40,6 +40,7 @@ pub(crate) struct Estado {
     pub(crate) inicio_guia_remision: u32,
     pub(crate) archivos_privados: std::path::PathBuf,
     pub(crate) cifrado_clinico: Option<Arc<crate::modulos::clinica::cifrado::CifradoClinico>>,
+    pub(crate) mantenimiento: crate::modulos::configuracion::mantenimiento::Configuracion,
     pub(crate) vicky: crate::modulos::vicky::Configuracion,
     host: String,
     origen: String,
@@ -382,6 +383,7 @@ async fn rutas_con_base(
         inicio_guia_remision: valor_fiscal("SRI_SECUENCIAL_GUIA_REMISION", "1").parse().unwrap_or_default(),
         archivos_privados: proyecto.join("storage/app/private"),
         cifrado_clinico,
+        mantenimiento: crate::modulos::configuracion::mantenimiento::Configuracion::leer(proyecto),
         vicky,
         cartera: ["VICKY_CARTERA_COBRAR", "VICKY_CARTERA_PAGAR"].map(|clave| {
             std::env::var(clave)
@@ -1120,6 +1122,7 @@ mod pruebas {
             inicio_retencion: 1,
             archivos_privados: Default::default(),
             cifrado_clinico: None,
+            mantenimiento: Default::default(),
             vicky: Default::default(),
             host: "127.0.0.1:8083".into(),
             origen: "http://127.0.0.1:8083".into(),

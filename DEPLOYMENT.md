@@ -8,7 +8,17 @@ Comprueba `systemctl status aitrol-rust.service`, el registro del actualizador y
 
 La pantalla `/configuraciones/mantenimiento` está disponible para los administradores globales. **Actualizar estado** consulta `aitrol-rust.service`. **Reiniciar servicio** registra una solicitud que systemd ejecuta en una unidad aparte. El usuario de Aitrol conserva sus permisos normales y el navegador puede recibir la confirmación antes del reinicio.
 
-En el servidor, desde la raíz del proyecto, instala las unidades con una cuenta autorizada. El servicio principal debe tener configurado un usuario Linux fijo y sin privilegios de root.
+Las tarjetas de **Git y mantenimiento de Laravel** usan la tabla `ejecuciones_mantenimiento` que consume `aitrol-mantenimiento.timer`. Rust y el trabajador de Laravel deben conectarse a la misma base para compartir esa cola. En la configuración del servidor, `AITROL_MANTENIMIENTO_WEB=true` habilita las acciones y `AITROL_MANTENIMIENTO_GIT=true` habilita **Desplegar desde Git**. Rust lee estas variables al iniciar. El trabajador conserva el remoto y la rama configurados y aplica las validaciones del despliegue existente.
+
+Activa `aitrol-mantenimiento.timer` si el trabajador todavía no está en ejecución. Las unidades originales están en `bootstrap/aitrol-mantenimiento.service` y `bootstrap/aitrol-mantenimiento.timer`. Desde la raíz del proyecto, una cuenta autorizada puede instalarlas y habilitar el temporizador:
+
+```bash
+sudo install -m 0644 bootstrap/aitrol-mantenimiento.service bootstrap/aitrol-mantenimiento.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now aitrol-mantenimiento.timer
+```
+
+Para el reinicio de Rust, instala las unidades siguientes con una cuenta autorizada. El servicio principal debe tener configurado un usuario Linux fijo y sin privilegios de root.
 
 ```bash
 usuario=$(systemctl show --property=User --value aitrol-rust.service)

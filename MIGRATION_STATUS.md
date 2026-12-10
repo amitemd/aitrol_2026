@@ -42,12 +42,12 @@ La evolución mensual del Panel general abre en Área desde el primer acceso en 
 | `aitrol:facturas-programar` | Disponible en el ejecutable Rust. Prepara borradores vencidos. La configuración del programador sigue pendiente. |
 | Emisión y revocación de tokens | Los 20 comandos existentes de los diez grupos se ejecutan en Rust con la tabla y huellas que comparte Sanctum. |
 | `ambulatorio:vademecum-fda` | Disponible en Rust con un ZIP local. Queda pendiente la descarga automática. |
-| Mantenimiento de servidor | Rust abre el menú de Mantenimiento, consulta el estado de `aitrol-rust.service` y solicita su reinicio a través de systemd. El historial de logs y las operaciones de despliegue del trabajador Laravel permanecen disponibles en Laravel. |
+| Mantenimiento de servidor | Rust presenta Git, cachés, vistas, rutas, configuración, optimización y migraciones en la misma página que el estado y reinicio de `aitrol-rust.service`. Las acciones de Laravel usan la cola y el trabajador de mantenimiento existentes. |
 | Almacenamiento y servicios | Discos privados y públicos, S3 configurable, correo, SRI y Vicky identificados por configuración o referencias de código. Falta probar las integraciones con perfiles aislados. |
 
 El historial web de productos y personas distingue la espera en cola, la lectura del archivo, la revisión y el avance real por filas. Laravel y Rust comparten la actualización del historial y el aviso cuando una consulta de estado falla. Laravel muestra además el diagnóstico de la reserva de la cola por referencia en la columna **Siguiente paso**.
 
-La prueba HTTP de Mantenimiento en MariaDB descartable verificó el menú, la vista, el estado, el acceso de administrador global y la validación del origen del POST. La ejecución del reinicio requiere activar el receptor en Linux según DEPLOYMENT.md.
+La prueba HTTP de Mantenimiento en MariaDB descartable verificó el menú, las ocho acciones compartidas, el bloqueo de solicitudes simultáneas, la expiración y la lectura del resultado. También comprobó el acceso de administrador global, la validación del origen del POST y el estado de Rust en la misma página. Pasaron las siete pruebas del trabajador Laravel con SQLite en memoria y procesos simulados. La ejecución real de despliegues y reinicios usa los receptores de Linux descritos en DEPLOYMENT.md.
 
 ## Revisión administrativa de aitrol_2026 - copia
 
