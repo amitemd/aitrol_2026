@@ -138,7 +138,7 @@ final class AmbulatorioController
         $datos['amb_documento'] = strtoupper($datos['amb_documento']);
         $datos['tipo_documento'] = (int) $datos['tipo_documento'];
         $datos['cortesia'] = $request->boolean('cortesia');
-        $datos = array_replace($datos, $this->horario($datos));
+        $datos = array_replace($datos, $this->horario($datos, usarEspecialidadAsignada: true));
         foreach (['seguro', 'especialidad'] as $campo) {
             if (array_key_exists($campo, $datos)) {
                 $datos[$campo] = $this->nombreCatalogo($campo, $datos[$campo]);
@@ -822,7 +822,7 @@ final class AmbulatorioController
         ];
     }
 
-    private function horario(array $datos): array
+    private function horario(array $datos, bool $usarEspecialidadAsignada = false): array
     {
         $profesional = User::query()->where('id_empresa', $this->empresa->id())->where('activo', true)->find($datos['id_profesional']);
         if ($profesional === null || ! $this->consultas->esClinico($profesional)) {
@@ -830,12 +830,22 @@ final class AmbulatorioController
         }
         $inicio = Carbon::parse($datos['inicio'], config('auditoria.zona_horaria'));
 
-        return [
+        $horario = [
             'id_profesional' => (int) $profesional->id,
             'inicio' => $inicio->toDateTimeString(),
             'fin' => $inicio->copy()->addMinutes((int) $datos['duracion'])->toDateTimeString(),
             'consultorio' => $this->nombreCatalogo('consultorio', $datos['consultorio'] ?? null),
         ];
+
+        if ($usarEspecialidadAsignada && $profesional->id_especialidad_ambulatoria !== null) {
+            $especialidad = $this->catalogos->consulta($this->empresa->id())->where('campo', 'especialidad')
+                ->where('id', $profesional->id_especialidad_ambulatoria)->value('nombre');
+            if ($especialidad !== null) {
+                $horario['especialidad'] = $especialidad;
+            }
+        }
+
+        return $horario;
     }
 
     private function nombreCatalogo(string $campo, ?string $nombre): ?string

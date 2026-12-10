@@ -749,7 +749,11 @@ if (turnoNuevo) {
                 const vacio = selector.options[0];
                 selector.replaceChildren(vacio);
                 const agregar = (opciones, destino) => {
-                    for (const opcion of opciones) destino.append(new Option(opcion.nombre, opcion.id ?? opcion.nombre));
+                    for (const opcion of opciones) {
+                        const elemento = new Option(opcion.nombre, opcion.id ?? opcion.nombre);
+                        if (opcion.especialidad) elemento.dataset.especialidad = opcion.especialidad;
+                        destino.append(elemento);
+                    }
                 };
                 if (tipo === "consultorio") {
                     for (const [esQuirofano, nombre] of [[false, "Consultorios"], [true, "Quirófanos"]]) {
@@ -767,6 +771,7 @@ if (turnoNuevo) {
                 selector.value = anterior?.value ?? "";
                 window.jQuery?.(selector).trigger("change.select2");
             }
+            turnoNuevo.elements.namedItem("id_profesional").dispatchEvent(new Event("change", { bubbles: true }));
             for (const enlace of turnoNuevo.querySelectorAll("[data-alta-agenda]")) {
                 const tipo = enlace.dataset.altaAgenda;
                 if (tipo === "profesional") continue;

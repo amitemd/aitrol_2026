@@ -35,9 +35,9 @@
             </div>
         </details>
     </div>
-    <label>Profesional<select name="id_profesional" required>
+    <label>Profesional<select name="id_profesional" data-especialidad-profesional required>
         <option value="">Selecciona un profesional</option>
-        @foreach($profesionales as $persona)<option value="{{ $persona->id }}" @selected(old('id_profesional') == $persona->id)>{{ $persona->name }}</option>@endforeach
+        @foreach($profesionales as $persona)<option value="{{ $persona->id }}" data-especialidad="{{ $persona->especialidad_ambulatoria }}" @selected(old('id_profesional') == $persona->id)>{{ $persona->name }}</option>@endforeach
     </select></label>
     <label>Fecha y hora<input type="datetime-local" name="inicio" value="{{ old('inicio') }}" required></label>
     <div class="amb-form-pair">

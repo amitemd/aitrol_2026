@@ -1,5 +1,13 @@
 # Estado de la migración
 
+## Especialidad de profesionales en Ambulatorio
+
+Se usa el catálogo de especialidades ambulatorias de cada empresa y se guarda una especialidad principal opcional por profesional. En Laravel se asigna en la ficha de usuario. En Rust se puede asignar desde el alta o desde la sección Profesionales de los catálogos de Ambulatorio. Nuevo turno propaga la especialidad al seleccionar al profesional y el servidor la resuelve desde la cuenta al guardar.
+
+La migración `2026_12_10_194322_asignar_especialidad_a_profesionales_ambulatorios.php` añade la relación después del catálogo de agenda. Las cuentas existentes quedan sin asignación inicial y las atenciones ya guardadas conservan sus datos. La migración quedó preparada para el despliegue autorizado de ambos motores.
+
+En Edge se verificaron dos profesionales con especialidades diferentes y el regreso a selección manual para uno sin asignación. En Laravel pasaron dos pruebas HTTP con 15 aserciones, incluido el rechazo de una especialidad de otra empresa. En Rust pasaron las 12 pruebas clínicas locales. La integración con MariaDB quedó pendiente porque la instancia descartable falló durante el arranque.
+
 ## Recetas, Laboratorio y Banco de imágenes
 
 La revisión de IECED siguió las entradas del buscador HC4 y las delegaciones a Laboratorio y procedimientos. El checkout `main` mantiene Laravel 13.44.1 con paquetes por dominio y Rust/Axum como servidor nativo. La [matriz funcional](MIGRATION_PARITY_MATRIX.md#recetas-laboratorio-y-banco-de-imágenes) distingue cada opción, el equivalente y su verificación.

@@ -281,6 +281,9 @@ impl DatosClinicos<'_> {
         mut datos: Reserva,
     ) -> mysql::Result<Result<u64, RechazoTurno>> {
         self.transaccion(|tx| {
+        if let Some(especialidad) = super::catalogos::especialidad_profesional(tx, empresa, datos.profesional)? {
+            datos.especialidad = Some(especialidad);
+        }
         let mut opciones = Vec::with_capacity(3);
         for (campo, nombre) in [
             ("consultorio", datos.consultorio.as_deref()),
@@ -991,7 +994,7 @@ mod pruebas {
         let mut db =
             Conn::new(crate::preferencias_mysql::opciones(&configuracion).unwrap()).unwrap();
         for sql in [
-            "CREATE TEMPORARY TABLE users (id BIGINT UNSIGNED, name VARCHAR(100))",
+            "CREATE TEMPORARY TABLE users (id BIGINT UNSIGNED, name VARCHAR(100), id_empresa BIGINT UNSIGNED, id_especialidad_ambulatoria BIGINT UNSIGNED)",
             "CREATE TEMPORARY TABLE personas (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
                 id_tipo_identificacion INT, identificacion VARCHAR(30), nombre VARCHAR(255), apellido VARCHAR(100),
                 id_usuario_creacion BIGINT, created_at DATETIME, updated_at DATETIME,
@@ -1019,8 +1022,9 @@ mod pruebas {
             "CREATE TEMPORARY TABLE amb_recursos_clinicos (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
              id_empresa BIGINT UNSIGNED, id_usuario BIGINT UNSIGNED, tipo VARCHAR(24), nombre VARCHAR(160),
              detalle TEXT, revision INT DEFAULT 1, created_at DATETIME, updated_at DATETIME) ENGINE=InnoDB",
-            "INSERT INTO users VALUES (7, 'Profesional de prueba')",
+            "INSERT INTO users VALUES (7, 'Profesional de prueba', 11, 2)",
             "INSERT INTO amb_catalogos_agenda VALUES (1, 11, 'consultorio', 'Sala A', SHA2('sala a', 256))",
+            "INSERT INTO amb_catalogos_agenda VALUES (2, 11, 'especialidad', 'Cardiología', SHA2('cardiología', 256))",
         ] {
             db.query_drop(sql).unwrap();
         }
@@ -1046,6 +1050,7 @@ mod pruebas {
         let Ok(id) = repo.agendar(11, 7, reserva()).unwrap() else {
             panic!("no registró el turno");
         };
+        assert_eq!(repo.ficha(11, id).unwrap().unwrap().especialidad, "Cardiología");
         assert!(matches!(
             repo.agendar(11, 7, reserva()).unwrap(),
             Err(RechazoTurno::Cruce)

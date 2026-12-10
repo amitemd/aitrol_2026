@@ -333,8 +333,12 @@ final class ConsultasAmbulatorias
 
     public function profesionales(): Collection
     {
-        return User::query()->where('id_empresa', $this->empresa->id())->where('activo', true)
-            ->orderBy('name')->get(['id', 'name', 'id_empresa', 'is_admin'])
+        return User::query()->where('users.id_empresa', $this->empresa->id())->where('users.activo', true)
+            ->leftJoin('amb_catalogos_agenda as especialidad', function ($join): void {
+                $join->on('especialidad.id', '=', 'users.id_especialidad_ambulatoria')
+                    ->on('especialidad.id_empresa', '=', 'users.id_empresa')->where('especialidad.campo', 'especialidad');
+            })
+            ->orderBy('users.name')->get(['users.id', 'users.name', 'users.id_empresa', 'users.is_admin', 'especialidad.nombre as especialidad_ambulatoria'])
             ->filter(fn (User $usuario): bool => $this->esClinico($usuario));
     }
 

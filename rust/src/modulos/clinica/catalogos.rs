@@ -31,6 +31,7 @@ pub(super) type Opcion = (String, String, bool);
 pub(super) struct Opciones {
     pub catalogos: Vec<Opcion>,
     pub profesionales: Vec<(u64, String)>,
+    pub especialidades_profesionales: HashMap<u64, String>,
     pub crear_catalogos: bool,
     pub crear_profesionales: bool,
 }
@@ -44,6 +45,10 @@ impl Opciones {
                 (empresa,),
             )?,
             profesionales: profesionales(db, empresa, "%%")?,
+            especialidades_profesionales: db.exec::<(u64, String), _>(
+                format!("SELECT u.id, e.nombre {ESPECIALIDAD_PROFESIONAL} WHERE u.id_empresa = ?"),
+                (empresa,),
+            )?.into_iter().collect(),
             crear_catalogos: cuenta.permiso(PERMISO, "leer") && cuenta.permiso(PERMISO, "escribir"),
             crear_profesionales: cuenta.usuario.administrador,
         })
@@ -60,11 +65,18 @@ impl Opciones {
         let profesionales: Vec<_> = self
             .profesionales
             .iter()
-            .map(|(id, nombre)| json!({"id": id.to_string(), "nombre": nombre}))
+            .map(|(id, nombre)| json!({"id": id.to_string(), "nombre": nombre, "especialidad": self.especialidades_profesionales.get(id)}))
             .collect();
         datos.insert("profesionales".into(), json!(profesionales));
         Value::Object(datos)
     }
+}
+
+const ESPECIALIDAD_PROFESIONAL: &str = "FROM users u JOIN amb_catalogos_agenda e
+    ON e.id = u.id_especialidad_ambulatoria AND e.id_empresa = u.id_empresa AND e.campo = 'especialidad'";
+
+pub(super) fn especialidad_profesional(db: &mut Conexion, empresa: u64, id: u64) -> mysql::Result<Option<String>> {
+    db.exec_first(format!("SELECT e.nombre {ESPECIALIDAD_PROFESIONAL} WHERE u.id_empresa = ? AND u.id = ?"), (empresa, id))
 }
 
 pub(super) fn profesional(cuenta: &Cuenta, empresa: u64) -> bool {
@@ -176,11 +188,12 @@ pub(super) fn crear_profesional(
         .map_err(|_| Error::Base)?
         .format_for_version(bcrypt::Version::TwoY);
     db.escritura(|db| {
+        let especialidad = id_especialidad(db, empresa, form)?;
         let id = insertar_nuevo(db,
-            "INSERT INTO users (id_empresa, name, email, password, activo, is_admin, is_admin_global, debe_cambiar_clave, created_at, updated_at)
-             VALUES (?, ?, ?, ?, TRUE, FALSE, FALSE, TRUE, NOW(), NOW())",
+            "INSERT INTO users (id_empresa, name, email, password, id_especialidad_ambulatoria, activo, is_admin, is_admin_global, debe_cambiar_clave, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, TRUE, FALSE, FALSE, TRUE, NOW(), NOW())",
             "(email)",
-            (empresa, nombre, correo, hash),
+            (empresa, nombre, correo, hash, especialidad),
         )?.ok_or(Error::Campo("Ya existe una cuenta con ese correo."))?;
         for &(opcion, accion) in PERMISOS_CLINICOS {
             let sql = db.sql(
@@ -196,6 +209,35 @@ pub(super) fn crear_profesional(
         }
         Ok(())
     })
+}
+
+fn id_especialidad(db: &mut Conexion, empresa: u64, form: &HashMap<String, String>) -> Result<Option<u64>, Error> {
+    let Some(especialidad) = form.get("especialidad").filter(|nombre| !nombre.is_empty()) else { return Ok(None) };
+    db.exec_first(
+        "SELECT id FROM amb_catalogos_agenda WHERE id_empresa = ? AND campo = 'especialidad' AND clave_nombre = ?",
+        (empresa, clave_nombre(especialidad)),
+    )?.map(Some).ok_or(Error::Campo("Selecciona una especialidad del catálogo de la empresa."))
+}
+
+pub(super) fn actualizar_especialidad(db: &mut Conexion, empresa: u64, form: &HashMap<String, String>) -> Result<(), Error> {
+    let id = form.get("id_profesional").and_then(|valor| valor.parse::<u64>().ok())
+        .ok_or(Error::Campo("Selecciona un profesional válido."))?;
+    if !Cuenta::para_agenda(db, id)?.as_ref().is_some_and(|cuenta| profesional(cuenta, empresa)) {
+        return Err(Error::Campo("Selecciona un profesional activo de esta empresa."));
+    }
+    let especialidad = id_especialidad(db, empresa, form)?;
+    db.exec_drop("UPDATE users SET id_especialidad_ambulatoria = ?, updated_at = NOW() WHERE id_empresa = ? AND id = ? AND activo",
+        (especialidad, empresa, id))?;
+    Ok(())
+}
+
+fn selector_especialidad(html: &mut String, opciones: &Opciones, actual: Option<&str>) {
+    html.push_str(r#"<label>Especialidad<select name="especialidad"><option value="">Sin asignar</option>"#);
+    for (_, nombre, _) in opciones.catalogos.iter().filter(|(campo, _, _)| campo == "especialidad") {
+        let seleccion = if actual == Some(nombre.as_str()) { " selected" } else { "" };
+        write!(html, r#"<option value="{}"{seleccion}>{}</option>"#, escapar(nombre), escapar(nombre)).unwrap();
+    }
+    html.push_str("</select></label>");
 }
 
 fn nombre(form: &HashMap<String, String>, maximo: usize) -> Result<&str, Error> {
@@ -290,6 +332,7 @@ pub(super) fn pagina(
                 <label>Contraseña temporal<input type="password" name="password" minlength="12" maxlength="72" autocomplete="new-password" required></label>
                 <label>Confirmar contraseña temporal<input type="password" name="password_confirmation" minlength="12" maxlength="72" autocomplete="new-password" required></label>
                 <p class="amb-muted">La cuenta tendrá permisos clínicos de Ambulatorio y deberá cambiar la contraseña en el primer acceso.</p>"#);
+            selector_especialidad(&mut html, opciones, None);
         } else if campo == "consultorio" {
             let seleccion = if quirofano { " selected" } else { "" };
             write!(html, r#"<label>Tipo de espacio<select name="es_quirofano">
@@ -304,6 +347,20 @@ pub(super) fn pagina(
             .unwrap();
         }
         write!(html, r#"<div><button class="amb-btn amb-primary" type="submit">{titulo}</button></div></form></section>"#).unwrap();
+    }
+    if profesional && cuenta.usuario.administrador && !opciones.profesionales.is_empty() {
+        html.push_str(r#"<details class="amb-record"><summary>Asignar especialidad a un profesional</summary>
+            <form method="post" action="/configuraciones/catalogos-ambulatorio" class="amb-form">
+            <input type="hidden" name="campo" value="profesional_especialidad">
+            <label>Profesional<select name="id_profesional" required><option value="">Selecciona un profesional</option>"#);
+        for (id, nombre) in &opciones.profesionales {
+            let asignada = opciones.especialidades_profesionales.get(id).map_or("", String::as_str);
+            write!(html, r#"<option value="{id}">{}</option>"#, escapar(&[nombre.as_str(), asignada].into_iter()
+                .filter(|valor| !valor.is_empty()).collect::<Vec<_>>().join(" · "))).unwrap();
+        }
+        html.push_str("</select></label>");
+        selector_especialidad(&mut html, opciones, None);
+        html.push_str(r#"<button class="amb-btn amb-primary" type="submit">Guardar especialidad</button></form></details>"#);
     }
     let filas: Vec<_> = if profesional {
         opciones

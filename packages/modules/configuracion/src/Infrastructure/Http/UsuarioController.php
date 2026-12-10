@@ -2,6 +2,7 @@
 
 namespace Aitrol\Configuracion\Infrastructure\Http;
 
+use Aitrol\Ambulatorio\Infrastructure\Persistence\CatalogosAgendaSql;
 use Aitrol\Clientes\Domain\ValueObjects\IdentificacionFiscal;
 use Aitrol\Clientes\Domain\ValueObjects\TipoIdentificacion;
 use App\Models\Persona;
@@ -26,7 +27,11 @@ final class UsuarioController
 {
     private const FOTO_MAX_MB = 10;
 
-    public function __construct(private readonly EmpresaActiva $empresaActiva, private readonly CorreoDeAcceso $correo) {}
+    public function __construct(
+        private readonly EmpresaActiva $empresaActiva,
+        private readonly CorreoDeAcceso $correo,
+        private readonly CatalogosAgendaSql $catalogos,
+    ) {}
 
     public function index(Request $request): View|JsonResponse
     {
@@ -93,6 +98,8 @@ final class UsuarioController
         return view('configuracion::usuario', [
             'usuario' => $usuario, 'tipos' => TipoIdentificacion::cases(),
             'limiteFotoMb' => $limiteFoto / (1024 * 1024),
+            'especialidadesAmbulatorias' => $this->catalogos->consulta($this->empresaActiva->id())
+                ->where('campo', 'especialidad')->orderBy('nombre')->pluck('nombre', 'id'),
         ]);
     }
 
@@ -155,6 +162,8 @@ final class UsuarioController
             'direccion' => ['nullable', 'string', 'max:255'],
             'foto' => [Rule::excludeIf($request->routeIs('api.*')), 'nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:'.(self::FOTO_MAX_MB * 1024)],
             'activo' => [Rule::excludeIf($request->routeIs('api.*')), 'sometimes', 'required', 'boolean'],
+            'id_especialidad_ambulatoria' => [Rule::excludeIf($request->routeIs('api.*')), 'nullable', 'integer',
+                Rule::exists('amb_catalogos_agenda', 'id')->where('id_empresa', $this->empresaActiva->id())->where('campo', 'especialidad')],
             ...Persona::reglasPerfil(),
             'tipo_identificacion' => ['exclude_if:identificacion,null', 'required_with:identificacion', 'nullable', Rule::enum(TipoIdentificacion::class)],
             'identificacion' => ['nullable', 'string', 'max:30'],
@@ -263,6 +272,9 @@ final class UsuarioController
                     $fotoAnterior = $cuenta->foto;
                     $fotoNueva = $datos['foto']->store('usuarios/fotos', 'local') ?: throw new RuntimeException('No se pudo guardar la foto.');
                     $cuenta->foto = $fotoNueva;
+                }
+                if (array_key_exists('id_especialidad_ambulatoria', $datos)) {
+                    $cuenta->id_especialidad_ambulatoria = $datos['id_especialidad_ambulatoria'];
                 }
                 $cuenta->save();
 

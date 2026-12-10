@@ -199,16 +199,19 @@ fn selector_agenda(
     let requerido = if requerido { " required" } else { "" };
     let id = format!("agenda-{contexto}-{campo}");
     let catalogo = if campo == "id_profesional" { "profesionales" } else { campo };
+    let asignacion = if contexto == "nuevo" && campo == "id_profesional" { " data-especialidad-profesional" } else { "" };
     write!(html, r#"<div class="amb-catalog-field"><label for="{id}">{titulo}</label>
-        <select id="{id}" name="{campo}"{requerido} data-opcion-agenda="{catalogo}">"#).unwrap();
+        <select id="{id}" name="{campo}"{requerido}{asignacion} data-opcion-agenda="{catalogo}">"#).unwrap();
     opcion(html, "", vacio, false);
     let mut presente = false;
     if campo == "id_profesional" {
         for (id, nombre) in &opciones.profesionales {
-            let id = id.to_string();
-            let seleccionada = actual.is_some_and(|(valor, _)| valor == id);
+            let seleccionada = actual.is_some_and(|(valor, _)| valor == id.to_string());
             presente |= seleccionada;
-            opcion(html, &id, nombre, seleccionada);
+            let seleccion = if seleccionada { " selected" } else { "" };
+            let especialidad = opciones.especialidades_profesionales.get(id).map_or("", String::as_str);
+            write!(html, r#"<option value="{id}" data-especialidad="{}"{seleccion}>{}</option>"#,
+                escapar(especialidad), escapar(nombre)).unwrap();
         }
     } else {
         let opciones_campo = opciones.catalogos.iter().filter(|(tipo, _, _)| tipo == campo);

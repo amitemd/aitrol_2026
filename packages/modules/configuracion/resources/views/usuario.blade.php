@@ -72,6 +72,16 @@
                                     <div id="correo-ingreso" class="form-text">Este correo se usa para iniciar sesión y recuperar la contraseña.</div>
                                     @error('email') <div class="invalid-feedback">{{ $message }}</div> @enderror
                                 </div>
+                                <div class="col-md-6">
+                                    <label for="id_especialidad_ambulatoria" class="form-label fw-semibold">Especialidad ambulatoria</label>
+                                    <select id="id_especialidad_ambulatoria" name="id_especialidad_ambulatoria" class="form-select">
+                                        <option value="">Sin asignar</option>
+                                        @foreach ($especialidadesAmbulatorias as $id => $nombre)
+                                            <option value="{{ $id }}" @selected((string) old('id_especialidad_ambulatoria', $usuario->id_especialidad_ambulatoria) === (string) $id)>{{ $nombre }}</option>
+                                        @endforeach
+                                    </select>
+                                    @error('id_especialidad_ambulatoria') <div class="invalid-feedback d-block">{{ $message }}</div> @enderror
+                                </div>
                                 @foreach ([
                                     'email_contacto' => ['Correo de contacto', 'email', 255, $usuario->persona?->email],
                                     'telefono' => ['Teléfono', 'tel', 100, $usuario->persona?->telefono],

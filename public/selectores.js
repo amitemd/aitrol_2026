@@ -26,13 +26,31 @@
         }
     }, true);
 
+    const $ = window.jQuery;
+    const selectorProfesional = '[data-especialidad-profesional]';
+    function sincronizarEspecialidad(profesional) {
+        const especialidad = profesional.form?.elements.namedItem('especialidad');
+        if (!especialidad) return;
+        const asignada = profesional.selectedOptions[0]?.dataset.especialidad;
+        if (asignada || especialidad.disabled) especialidad.value = asignada || '';
+        especialidad.disabled = Boolean(asignada);
+        $?.(especialidad).trigger('change.select2');
+    }
+    if ($) {
+        $(document).on('change', selectorProfesional, function () { sincronizarEspecialidad(this); });
+    } else {
+        document.addEventListener('change', (evento) => {
+            if (evento.target.matches?.(selectorProfesional)) sincronizarEspecialidad(evento.target);
+        });
+    }
+    document.querySelectorAll(selectorProfesional).forEach(sincronizarEspecialidad);
+
     if (document.currentScript?.hasAttribute('data-select2-solo-etiquetas')) return;
 
     const propietarioDialogo = Symbol.for('aitrol.dialogo.propietario');
     const dialogoListado = document.querySelector('[data-ajax-dialog]');
     if (dialogoListado) dialogoListado[propietarioDialogo] = window;
 
-    const $ = window.jQuery;
     if (!$?.fn.select2) return;
 
     const geografico = '[data-ubicacion-pais], [data-ubicacion-provincia], [data-ubicacion-ciudad]';

@@ -402,14 +402,17 @@ async fn guardar_catalogo(
     if !origen_valido(&estado, &headers) { return StatusCode::FORBIDDEN.into_response(); }
     let Some(actor) = id_sesion(&estado, &headers) else { return Redirect::to("/login").into_response(); };
     let campo = form.get("campo").cloned().unwrap_or_default();
-    if campo != "profesional" && !catalogos::campo_valido(&campo) { return StatusCode::NOT_FOUND.into_response(); }
+    let asignacion = campo == "profesional_especialidad";
+    if !asignacion && campo != "profesional" && !catalogos::campo_valido(&campo) { return StatusCode::NOT_FOUND.into_response(); }
     ejecutar_mutacion(estado, actor, catalogos::PERMISO, "escribir", move |db, empresa, cuenta| {
-        let resultado = if campo == "profesional" {
+        let resultado = if asignacion || campo == "profesional" {
             if !cuenta.usuario.administrador { return Err(StatusCode::FORBIDDEN); }
-            catalogos::crear_profesional(db, empresa, &form)
+            if asignacion { catalogos::actualizar_especialidad(db, empresa, &form) }
+            else { catalogos::crear_profesional(db, empresa, &form) }
         } else {
             catalogos::crear_opcion(db, empresa, &campo, &form)
         };
+        let campo = if asignacion { "profesional".into() } else { campo };
         match resultado {
             Ok(()) => Ok(Redirect::to(&format!("/configuraciones/catalogos-ambulatorio?campo={campo}&creado=1")).into_response()),
             Err(catalogos::Error::Campo(mensaje)) => {

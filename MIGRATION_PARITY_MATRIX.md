@@ -1,5 +1,13 @@
 # Matriz de paridad HTTP
 
+## Especialidad de profesionales en Ambulatorio
+
+| Flujo | Laravel | Rust |
+| --- | --- | --- |
+| Registrar la especialidad en la ficha del profesional | Configuración → Usuarios → crear o editar. Selección desde el catálogo de la empresa. | Catálogos de Ambulatorio → Profesionales → alta o asignación de especialidad. Selección desde el mismo catálogo. |
+| Ambulatorio → Nuevo turno | Seleccionar al profesional carga su especialidad registrada. El servidor aplica el mismo valor al guardar. | El selector inicial y su recarga incluyen la especialidad del profesional. La reserva usa la relación persistida. |
+| Profesional sin especialidad asignada | El selector sigue disponible para elegirla en el turno. | Mismo comportamiento. |
+
 ## Recetas, Laboratorio y Banco de imágenes
 
 Referencia de producción en solo lectura: IECED, `resources/views/hc4/buscador.blade.php`, `routes/hc4/web_hc4.php` y `routes/laboratorio/web_laboratorio.php`. El listado distingue la opción clínica del módulo especializado que la atiende en el legado.
