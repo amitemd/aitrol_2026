@@ -653,16 +653,24 @@ final class AmbulatorioController
         ) + ['siguiente' => (string) Str::uuid(), 'cantidad_letras' => $contenido['amb_cantidad_letras'] ?? null]);
     }
 
-    public function imprimirReceta(Request $request, int $turno): Response
+    public function imprimirReceta(int $turno): Response
     {
         $cita = $this->consultas->ficha($turno);
         abort_if($cita === null, 404);
         $receta = $this->consultas->recetaDelTurno($cita->id_paciente, $turno);
         abort_if($receta->isEmpty(), 404, 'Esta atención todavía no tiene medicamentos para imprimir.');
 
+        $empresa = DB::table('erp_empresas as empresa')
+            ->leftJoin('erp_identidad_empresas as identidad', 'identidad.id_empresa', '=', 'empresa.id')
+            ->where('empresa.id', $this->empresa->id())
+            ->first(['empresa.nombre_comercial', 'empresa.razon_social', 'empresa.direccion', 'empresa.telefono', 'empresa.email', 'identidad.logo_mime', 'identidad.logo']);
+        $logo = filled($empresa?->logo) && in_array($empresa->logo_mime, ['image/jpeg', 'image/png', 'image/webp'], true)
+            ? "data:{$empresa->logo_mime};base64,{$empresa->logo}"
+            : null;
+
         return response()->view('ambulatorio::receta-impresion', [
             'cita' => $cita, 'prescripciones' => $receta->groupBy('id_usuario'),
-            'empresa' => $request->user()->empresa()->first(),
+            'empresa' => $empresa, 'logo' => $logo,
             'notaVisita' => $this->consultas->consultaDelTurno($cita->id_paciente, $turno),
             'alergias' => $this->consultas->alergias($cita->id_paciente),
         ])->header('Cache-Control', 'private, no-store')->header('X-Robots-Tag', 'noindex, nofollow');

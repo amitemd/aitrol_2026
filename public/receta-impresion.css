@@ -1,30 +1,60 @@
-@page { size: A4; margin: 14mm; }
+@page { size: A4 landscape; margin: 10mm; }
+
 * { box-sizing: border-box; }
-body { margin: 0; background: #edf4f7; color: #183346; font: 15px/1.45 "Segoe UI", system-ui, sans-serif; }
-a { color: #086c73; }
-h1, h2, h3, p, dl { margin: 0; }
-h1 { font-size: 1.8rem; }
-h2 { font-size: 1.05rem; margin-block: 16px 7px; }
-h3 { font-size: 1rem; }
-.receta-toolbar, .receta-hoja { width: min(100% - 24px, 210mm); margin: 16px auto; }
-.receta-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
-.receta-toolbar button { border: 0; border-radius: 7px; padding: 9px 14px; background: #086c73; color: white; cursor: pointer; font: inherit; }
-.receta-hoja { padding: clamp(15px, 4vw, 32px); border: 1px solid #d4e3e9; border-radius: 9px; background: white; }
-.receta-encabezado { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 8px; padding-bottom: 11px; border-bottom: 2px solid #086c73; }
-.receta-aviso { border: 1px solid #c9dbdf; border-radius: 6px; margin-top: 10px; padding: 6px 9px; font-weight: 600; }
-.receta-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 6px 12px; margin-block: 12px; }
-.receta-datos dt, .receta-presentacion, small { color: #405d70; font-size: .88rem; }
-.receta-datos dd { margin: 0; }
-.receta-medicamentos { margin: 0; padding-left: 23px; }
-.receta-medicamentos li { padding: 8px 0; border-top: 1px solid #d4e3e9; overflow-wrap: anywhere; }
-.receta-pauta { margin-block: 6px; }
-.receta-indicaciones { white-space: pre-wrap; margin-bottom: 5px; }
-.receta-firma { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 25px 16px; margin-top: 28px; }
-.receta-firma span { display: block; border-top: 1px solid currentColor; padding-top: 4px; font-size: .85rem; }
+body { margin: 0; background: #edf4f7; color: #152631; font: 15px/1.4 Georgia, "Times New Roman", serif; }
+a { color: #08666b; }
+h1, h2, h3, p, dl, dd { margin: 0; }
+
+.receta-toolbar, .receta-hoja { width: min(100% - 24px, 297mm); margin: 16px auto; }
+.receta-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; font: 14px/1.4 "Segoe UI", system-ui, sans-serif; }
+.receta-toolbar button { border: 0; border-radius: 7px; padding: 9px 14px; background: #08666b; color: white; cursor: pointer; font: inherit; }
+.receta-hoja { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); background: white; border: 1px solid #cddce2; border-radius: 8px; }
+.receta-mitad {
+    position: relative;
+    isolation: isolate;
+    min-width: 0;
+    min-height: 185mm;
+    padding: 8mm;
+    display: flex;
+    flex-direction: column;
+    overflow-wrap: anywhere;
+}
+.receta-mitad + .receta-mitad { border-inline-start: 1px dashed #9eb6bf; }
+.receta-encabezado { text-align: center; padding-bottom: 3mm; margin-bottom: 3mm; border-bottom: 1px solid #9cbdbd; }
+.receta-empresa { font-size: 1.45em; font-weight: bold; color: #12494f; }
+.receta-logo { display: block; width: 52mm; height: 16mm; object-fit: contain; margin: 0 auto 2mm; }
+.receta-marca-agua { position: absolute; z-index: -1; inset: auto 0 14mm; margin-inline: auto; width: 70%; height: 68mm; object-fit: contain; opacity: .065; }
+.receta-aviso { margin-bottom: 2mm; padding: 1mm 2mm; border-inline-start: 2px solid #9a652a; color: #694217; font-size: .9em; }
+.receta-datos dt, .receta-datos dd, .receta-pauta dt, .receta-pauta dd { display: inline; }
+.receta-datos dt, .receta-pauta dt { font-weight: bold; margin-inline-end: .35em; }
+.receta-datos dt::after, .receta-pauta dt::after { content: ":"; }
+.receta-datos > div { margin-bottom: .35mm; }
+.receta-mitad h1 { border-top: 1px solid #9cbdbd; margin: 3mm 0 2mm; padding-top: 2mm; color: #12494f; font-size: 1.35em; }
+.receta-prescripcion + .receta-prescripcion { margin-top: 5mm; }
+.receta-prescripcion h2 { color: #35525b; font-size: .95em; margin-bottom: 1.5mm; }
+.receta-prescripcion h3 { font-size: 1em; }
+.receta-medicamentos { margin: 0; padding-inline-start: 5mm; }
+.receta-medicamentos li { padding-block: 1.5mm; }
+.receta-medicamentos li + li { border-top: 1px solid #dce6e8; }
+.receta-medicamentos small, .receta-presentacion { color: #405b66; font-size: .85em; }
+.receta-cantidad, .receta-pauta, .receta-indicaciones { margin-block: .9mm; }
+.receta-indicaciones { white-space: pre-wrap; orphans: 2; widows: 2; }
+.receta-firma { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7mm 5mm; margin-block: 8mm 4mm; }
+.receta-firma span { border-top: 1px solid #516568; padding-top: 1mm; font-size: .84em; }
+.receta-contacto { margin-top: auto; padding-top: 2mm; border-top: 1px solid #9cbdbd; text-align: center; color: #12494f; font-size: .83em; }
+
+@media screen and (max-width: 700px) {
+    .receta-hoja { grid-template-columns: minmax(0, 1fr); }
+    .receta-mitad { min-height: 0; padding: 20px; }
+    .receta-mitad + .receta-mitad { border-inline-start: 0; border-top: 1px dashed #9eb6bf; }
+    .receta-firma { margin-bottom: 5mm; }
+}
+
 @media print {
-    body { background: white; }
+    body { background: white; font-size: 11pt; }
     .receta-toolbar { display: none; }
-    .receta-hoja { width: auto; margin: 0; border: 0; padding: 0; }
-    h2, h3 { break-after: avoid; }
-    .receta-medicamentos li, .receta-firma { break-inside: avoid; }
+    .receta-hoja { width: auto; margin: 0; border: 0; }
+    .receta-mitad { min-height: 188mm; padding: 3mm 7mm 2mm; }
+    .receta-encabezado, .receta-firma, .receta-contacto, .receta-datos > div { break-inside: avoid; }
+    h1, h2, h3 { break-after: avoid; }
 }

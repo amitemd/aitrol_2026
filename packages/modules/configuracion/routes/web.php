@@ -8,10 +8,38 @@ use Aitrol\Configuracion\Infrastructure\Http\ParametrosEmpresaController;
 use Aitrol\Configuracion\Infrastructure\Http\UbicacionController;
 use Aitrol\Configuracion\Infrastructure\Http\UsuarioController;
 use App\Http\Controllers\ContextoOperativoController;
+use App\Http\Controllers\FormulariosDinamicosController;
 use App\Http\Controllers\ImportacionesController;
 use App\Http\Controllers\PersonaImportacionController;
 use App\Http\Controllers\ProductoImportacionController;
 use Illuminate\Support\Facades\Route;
+
+Route::middleware(['web', 'auth', 'auth.session', 'empresa', 'permiso:disenador-formularios.index,leer'])
+    ->prefix('configuraciones/formularios-dinamicos')->name('disenador-formularios.')
+    ->controller(FormulariosDinamicosController::class)->group(function (): void {
+        Route::get('/', 'index')->name('index');
+        Route::middleware('permiso:disenador-formularios.index,escribir')->group(function (): void {
+            Route::get('/crear', 'editar')->name('crear');
+            Route::post('/', 'guardar')->name('guardar');
+            Route::get('/{id}/editar', 'editar')->whereNumber('id')->name('editar');
+            Route::put('/{id}', 'guardar')->whereNumber('id')->name('actualizar');
+            Route::get('/{id}/sandbox', 'sandbox')->whereNumber('id')->name('sandbox');
+            Route::post('/{id}/sandbox', 'probar')->whereNumber('id')->name('probar');
+        });
+        Route::post('/{id}/publicar', 'publicar')->whereNumber('id')
+            ->middleware('permiso:disenador-formularios.index,actualizar')->name('publicar');
+    });
+
+Route::middleware(['web', 'auth', 'auth.session', 'empresa', 'permiso:formularios-dinamicos.index,leer'])
+    ->prefix('formularios-dinamicos')->name('formularios-dinamicos.')
+    ->controller(FormulariosDinamicosController::class)->group(function (): void {
+        Route::get('/', 'publicados')->name('index');
+        Route::get('/{id}', 'abrir')->whereNumber('id')->name('abrir');
+        Route::post('/{id}', 'enviar')->whereNumber('id')
+            ->middleware('permiso:formularios-dinamicos.index,escribir')->name('enviar');
+        Route::get('/{id}/respuestas', 'respuestas')->whereNumber('id')
+            ->middleware('permiso:formularios-dinamicos.index,actualizar')->name('respuestas');
+    });
 
 Route::middleware(['web', 'auth', 'auth.session', 'empresa', 'can:administrar-personas'])
     ->prefix('configuraciones/personas/importaciones')->name('configuracion.personas.importaciones.')

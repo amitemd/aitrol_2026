@@ -40,6 +40,7 @@ final class EmpresaActiva
             $acciones = match ($opcion) {
                 'auditoria.logs.index' => ['leer'],
                 'ambulatorio.triaje' => ['escribir'],
+                'disenador-formularios.index', 'formularios-dinamicos.index' => ['leer', 'escribir', 'actualizar'],
                 'compras.aprobaciones.index' => ['actualizar'],
                 default => ['leer', 'escribir', 'actualizar', 'eliminar'],
             };

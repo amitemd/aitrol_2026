@@ -63,6 +63,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'amb_dosis', 'amb_unidad_dosis', 'amb_via', 'amb_frecuencia_tipo', 'amb_intervalo_horas',
             'amb_frecuencia', 'amb_total_tomas', 'amb_duracion_dias', 'amb_cantidad', 'amb_unidad_cantidad', 'amb_cantidad_letras',
             ...array_keys(FlujoAmbulatorio::MEDICIONES_TRIAJE),
+            'respuestas',
         ]);
         $exceptions->dontFlash(['clave_firma', 'token']);
         $exceptions->map(ClienteNoEncontrado::class, fn (ClienteNoEncontrado $error): NotFoundHttpException => new NotFoundHttpException($error->getMessage(), $error));

@@ -17,7 +17,8 @@ final class Accesos
             return false;
         }
 
-        if ($usuario->is_admin) {
+        $formulariosRestringidos = in_array($opcion, ['disenador-formularios.index', 'formularios-dinamicos.index'], true);
+        if ($usuario->is_admin && (! $formulariosRestringidos || $usuario->is_admin_global)) {
             return true;
         }
 

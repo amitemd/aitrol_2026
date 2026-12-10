@@ -468,30 +468,57 @@ pub(super) fn retirar(
 }
 
 pub(super) fn detalle_pauta(html: &mut String, datos: &Value) {
-    pauta_html(html, datos, "amb-record-body");
-}
-
-fn pauta_html(html: &mut String, datos: &Value, clase: &str) {
     let texto = |campo| datos[campo].as_str().unwrap_or_default();
     if texto("amb_cantidad").is_empty() {
         return;
     }
-    let unidad = |clave: &str| {
-        UNIDADES
-            .iter()
-            .find(|(codigo, _)| *codigo == clave)
-            .map_or("", |(_, etiqueta)| *etiqueta)
-    };
-    let frecuencia = if texto("amb_frecuencia_tipo") == "personalizada" {
+    html.push_str(r#"<dl class="amb-record-body">"#);
+    for (etiqueta, valor) in administracion(datos) {
+        campo_receta(html, etiqueta, &valor);
+    }
+    campo_receta(html, "Cantidad a dispensar", &cantidad_con_unidad(datos, "amb_cantidad", "amb_unidad_cantidad"));
+    campo_receta(html, "Cantidad en letras", texto("amb_cantidad_letras"));
+    html.push_str("</dl>");
+}
+
+fn cantidad_con_unidad(datos: &Value, campo: &str, campo_unidad: &str) -> String {
+    let cantidad = datos[campo].as_str().unwrap_or_default();
+    if cantidad.is_empty() {
+        return String::new();
+    }
+    let unidad = UNIDADES
+        .iter()
+        .find(|(codigo, _)| Some(*codigo) == datos[campo_unidad].as_str())
+        .map_or_else(String::new, |(_, etiqueta)| etiqueta.to_lowercase());
+    [cantidad, unidad.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+fn administracion(datos: &Value) -> [(&'static str, String); 4] {
+    let texto = |campo| datos[campo].as_str().unwrap_or_default();
+    let frecuencia = if !texto("amb_frecuencia").is_empty() {
         texto("amb_frecuencia").to_owned()
-    } else {
+    } else if !texto("amb_intervalo_horas").is_empty() {
         format!("Cada {} horas", texto("amb_intervalo_horas"))
+    } else {
+        String::new()
     };
-    write!(html,r#"<dl class="{clase}"><div><dt>Dosis por toma</dt><dd>{} {}</dd></div>
-        <div><dt>Vía</dt><dd>{}</dd></div><div><dt>Frecuencia</dt><dd>{}</dd></div><div><dt>Duración</dt><dd>{} días</dd></div>
-        <div><dt>Cantidad a dispensar</dt><dd>{} {}</dd></div><div><dt>Cantidad en letras</dt><dd>{}</dd></div></dl>"#,
-        e(texto("amb_dosis")),unidad(texto("amb_unidad_dosis")),e(texto("amb_via")),e(&frecuencia),e(texto("amb_duracion_dias")),
-        e(texto("amb_cantidad")),unidad(texto("amb_unidad_cantidad")),e(texto("amb_cantidad_letras"))).unwrap();
+    let duracion = match texto("amb_duracion_dias") {
+        "" => String::new(),
+        "1" => "1 día".into(),
+        dias => format!("{dias} días"),
+    };
+    [
+        ("Dosis por toma", cantidad_con_unidad(datos, "amb_dosis", "amb_unidad_dosis")),
+        ("Vía", texto("amb_via").to_owned()),
+        ("Frecuencia", frecuencia),
+        ("Duración", duracion),
+    ]
+}
+
+fn campo_receta(html: &mut String, etiqueta: &str, valor: &str) {
+    if !valor.is_empty() {
+        write!(html, "<div><dt>{etiqueta}</dt><dd>{}</dd></div>", e(valor)).unwrap();
+    }
 }
 
 pub(super) fn imprimir(
@@ -504,11 +531,16 @@ pub(super) fn imprimir(
         "DATE_FORMAT(t.inicio,'%d/%m/%Y')",
         "TO_CHAR(t.inicio, 'DD/MM/YYYY')",
     );
-    let (paciente,documento,empresa_nombre,estado,visita):(String,String,String,String,String)=db.exec_first(format!(
+    type Encabezado = (
+        String, String, String, String, String,
+        Option<String>, Option<String>, Option<String>, Option<String>, Option<String>,
+    );
+    let (paciente, documento, empresa_nombre, estado, visita, direccion, telefono, correo, mime, logo): Encabezado = db.exec_first(format!(
         "SELECT TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),p.identificacion,COALESCE(NULLIF(em.nombre_comercial,''),em.razon_social),
-        t.estado,{visita}
+        t.estado,{visita},em.direccion,em.telefono,em.email,identidad.logo_mime,identidad.logo
         FROM amb_turnos t JOIN erp_empresas em ON em.id=t.id_empresa JOIN amb_pacientes ap ON ap.id=t.id_paciente AND ap.id_empresa=t.id_empresa
-        JOIN personas p ON p.id=ap.id_persona WHERE t.id_empresa=? AND t.id=?"),(empresa,turno))?.ok_or(Error::NoEncontrado)?;
+        JOIN personas p ON p.id=ap.id_persona LEFT JOIN erp_identidad_empresas identidad ON identidad.id_empresa=em.id
+        WHERE t.id_empresa=? AND t.id=?"),(empresa,turno))?.ok_or(Error::NoEncontrado)?;
     let fecha = db.sql(
         "DATE_FORMAT(r.created_at - INTERVAL 5 HOUR,'%d/%m/%Y')",
         "TO_CHAR(r.created_at - INTERVAL '5 hours','DD/MM/YYYY')",
@@ -541,19 +573,26 @@ pub(super) fn imprimir(
     let mut html = format!(
         r#"<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="referrer" content="no-referrer"><title>Receta ambulatoria · Turno {turno}</title>
-        <link rel="stylesheet" href="/receta-impresion.css"><script defer src="/ambulatorio-nativo.js"></script></head><body>
+        <link rel="stylesheet" href="/receta-impresion.css?v=2"><script defer src="/ambulatorio-nativo.js"></script></head><body>
         <nav class="receta-toolbar" aria-label="Acciones de impresión">
         <a href="/ambulatorio/turnos/{turno}?panel=recetas#panel-clinico">Volver a recetas</a>
         <button type="button" data-imprimir-receta>Imprimir / Guardar como PDF</button></nav>
-        <main class="receta-hoja"><header class="receta-encabezado"><div><p>{}</p><h1>Receta ambulatoria</h1></div>
-        <p>Turno {turno}<br>Visita del {}</p></header>{aviso}
-        <section aria-label="Datos del paciente"><dl class="receta-datos">
-        <div><dt>Paciente</dt><dd>{}</dd></div><div><dt>Identificación</dt><dd>{}</dd></div><div><dt>Edad</dt><dd>{edad}</dd></div>"#,
-        e(&empresa_nombre),
-        e(&visita),
-        e(&paciente),
-        e(&documento)
+        <main class="receta-hoja" aria-label="Receta ambulatoria">"#
     );
+    let logo = crate::modulos::configuracion::empresas::url_logo(mime.as_deref(), logo.as_deref());
+    let logo_html = |clase| logo.as_ref().map_or_else(String::new, |url| {
+        format!(r#"<img class="{clase}" src="{}" alt="">"#, e(url))
+    });
+    let mut cabecera = format!(
+        r#"<header class="receta-encabezado">
+        {}<p class="receta-empresa">{}</p></header>{aviso}
+        <dl class="receta-datos" aria-label="Datos del paciente">"#,
+        logo_html("receta-logo"), e(&empresa_nombre)
+    );
+    campo_receta(&mut cabecera, "Fecha de atención", &visita);
+    campo_receta(&mut cabecera, "Paciente", &paciente);
+    campo_receta(&mut cabecera, "Identificación", &documento);
+    campo_receta(&mut cabecera, "Edad", &edad);
     let alergias = super::registro::resumen_alergias(
         &mut super::persistencia::DatosClinicos(db), cifrado, empresa, turno,
     )?;
@@ -573,42 +612,34 @@ pub(super) fn imprimir(
     let complemento = if codigos.is_empty() {
         String::new()
     } else {
-        format!(" ({})", e(&codigos.join(", ")))
+        format!(" ({})", codigos.join(", "))
     };
-    write!(
-        html,
-        "<div><dt>Diagnóstico</dt><dd>{}{complemento}</dd></div>",
-        e(diagnostico)
-    )
-    .unwrap();
+    campo_receta(&mut cabecera, "Diagnóstico", &format!("{diagnostico}{complemento}"));
     if let Some((_, tipo)) = super::consulta::TIPOS_DIAGNOSTICO
         .iter()
         .find(|(clave, _)| nota["amb_tipo_diagnostico"].as_str() == Some(clave))
     {
-        write!(
-            html,
-            "<div><dt>Tipo de diagnóstico</dt><dd>{tipo}</dd></div>"
-        )
-        .unwrap();
+        campo_receta(&mut cabecera, "Tipo de diagnóstico", tipo);
     }
-    if alergias.is_empty() {
-        html.push_str("<div><dt>Alergias</dt><dd>Sin información registrada</dd></div>");
-    } else {
-        for alergia in alergias {
-            write!(html, "<div><dt>Alergia</dt><dd>{}</dd></div>", e(&alergia)).unwrap();
-        }
-    }
-    html.push_str("</dl></section>");
+    let resumen_alergias = if alergias.is_empty() { "Sin información registrada".into() } else { alergias.join(" · ") };
+    campo_receta(&mut cabecera, "Alergias", &resumen_alergias);
+    cabecera.push_str("</dl>");
+    let [mut dispensacion, mut indicaciones] = ["Rp:", "Prescripción:"].map(|titulo| {
+        format!(r#"<article class="receta-mitad">{marca}{cabecera}<h1>{titulo}</h1>"#,
+            marca = logo_html("receta-marca-agua"))
+    });
     const FIRMA: &str = r#"</ol><footer class="receta-firma"><span>Ciudad y fecha de prescripción</span><span>Vigencia</span>
         <span>Registro profesional ACESS</span><span>Firma y sello del prescriptor</span></footer></section>"#;
     let mut anterior = None;
     for (autor, nombre, fecha, contenido) in filas {
         let datos = cifrado.abrir(&contenido).map_err(|_| Error::Cifrado)?;
         if anterior != Some(autor) {
-            if anterior.is_some() {
-                html.push_str(FIRMA);
+            for mitad in [&mut dispensacion, &mut indicaciones] {
+                if anterior.is_some() {
+                    mitad.push_str(FIRMA);
+                }
+                write!(mitad, r#"<section class="receta-prescripcion"><h2>Prescriptor · {}</h2><ol class="receta-medicamentos">"#, e(&nombre)).unwrap();
             }
-            write!(html, r#"<section class="receta-prescripcion"><h2>Prescriptor · {}</h2><ol class="receta-medicamentos">"#, e(&nombre)).unwrap();
             anterior = Some(autor);
         }
         let ficha = &datos["medicamento"];
@@ -617,7 +648,6 @@ pub(super) fn imprimir(
             .filter(|v| !v.is_empty())
             .or_else(|| datos["amb_titulo"].as_str())
             .unwrap_or("Medicamento");
-        write!(html, "<li><h3>{}</h3>", e(nombre)).unwrap();
         let mut presentacion = Vec::new();
         for campo in ["concentracion", "forma", "presentacion"] {
             if let Some(valor) = ficha[campo].as_str().filter(|s| !s.is_empty())
@@ -626,21 +656,47 @@ pub(super) fn imprimir(
                 presentacion.push(valor);
             }
         }
-        if !presentacion.is_empty() {
-            write!(
-                html,
-                r#"<p class="receta-presentacion">{}</p>"#,
-                e(&presentacion.join(" · "))
-            )
-            .unwrap();
+        let presentacion = presentacion.join(" · ");
+        for mitad in [&mut dispensacion, &mut indicaciones] {
+            write!(mitad, "<li><h3>{}</h3>", e(nombre)).unwrap();
+            if !presentacion.is_empty() {
+                write!(mitad, r#"<p class="receta-presentacion">{}</p>"#, e(&presentacion)).unwrap();
+            }
         }
-        pauta_html(&mut html, &datos, "receta-datos receta-pauta");
+        let cantidad = cantidad_con_unidad(&datos, "amb_cantidad", "amb_unidad_cantidad");
+        if !cantidad.is_empty() {
+            let letras = datos["amb_cantidad_letras"].as_str().filter(|s| !s.is_empty())
+                .map_or_else(String::new, |s| format!(" ({})", e(s)));
+            write!(dispensacion, r#"<p class="receta-cantidad"><strong>Cantidad a dispensar</strong> {}{letras}</p>"#, e(&cantidad)).unwrap();
+        }
+        let campos = administracion(&datos);
+        if campos.iter().any(|(_, valor)| !valor.is_empty()) {
+            indicaciones.push_str(r#"<dl class="receta-pauta">"#);
+            for (etiqueta, valor) in campos {
+                campo_receta(&mut indicaciones, etiqueta, &valor);
+            }
+            indicaciones.push_str("</dl>");
+        }
         if let Some(texto) = datos["amb_detalle"].as_str().filter(|t| !t.is_empty()) {
-            write!(html, r#"<p class="receta-indicaciones"><strong>Indicaciones adicionales</strong><br>{}</p>"#, e(texto)).unwrap();
+            write!(indicaciones, r#"<p class="receta-indicaciones"><strong>Indicaciones adicionales</strong><br>{}</p>"#, e(texto)).unwrap();
+            if cantidad.is_empty() {
+                write!(dispensacion, r#"<p class="receta-indicaciones">{}</p>"#, e(texto)).unwrap();
+            }
         }
-        write!(html, "<small>Registrado el {}</small></li>", e(&fecha)).unwrap();
+        for mitad in [&mut dispensacion, &mut indicaciones] {
+            write!(mitad, "<small>Registrado el {}</small></li>", e(&fecha)).unwrap();
+        }
     }
-    html.push_str(FIRMA);
+    let contacto = [direccion.as_deref(), telefono.as_deref(), correo.as_deref()]
+        .into_iter().flatten().map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+    for mitad in [dispensacion, indicaciones] {
+        html.push_str(&mitad);
+        html.push_str(FIRMA);
+        if !contacto.is_empty() {
+            write!(html, r#"<footer class="receta-contacto">{}</footer>"#, e(&contacto)).unwrap();
+        }
+        html.push_str("</article>");
+    }
     html.push_str("</main></body></html>");
     Ok((
         [
