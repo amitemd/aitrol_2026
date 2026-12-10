@@ -57,6 +57,13 @@ final class ConsultasAmbulatorias
         if (filled($filtros['amb_documento'] ?? null)) {
             $agenda->where('p.identificacion', $filtros['amb_documento']);
         }
+        $terminos = preg_split('/\s+/u', $filtros['amb_paciente'] ?? '', -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        foreach (array_unique($terminos) as $termino) {
+            $patron = '%'.strtr($termino, ['!' => '!!', '%' => '!%', '_' => '!_']).'%';
+            $agenda->where(fn (Builder $paciente) => $paciente
+                ->whereRaw("LOWER(p.nombre) LIKE LOWER(?) ESCAPE '!'", [$patron])
+                ->orWhereRaw("LOWER(p.apellido) LIKE LOWER(?) ESCAPE '!'", [$patron]));
+        }
         foreach (['amb_nombre' => 'p.nombre', 'amb_apellido' => 'p.apellido'] as $filtro => $columna) {
             if (filled($filtros[$filtro] ?? null)) {
                 $agenda->whereLike($columna, '%'.$filtros[$filtro].'%');

@@ -324,8 +324,7 @@ fn filtros_agenda(html: &mut String, datos: &Agenda, opciones: &catalogos::Opcio
             30,
             &filtros.identificacion,
         ),
-        ("amb_nombre", "Nombres", 80, &filtros.nombres),
-        ("amb_apellido", "Apellidos", 80, &filtros.apellidos),
+        ("amb_paciente", "Nombres y apellidos", 160, &filtros.paciente),
     ] {
         write!(html, r#"<label>{titulo}<input name="{campo}" maxlength="{limite}" autocomplete="off" value="{}"></label>"#,
             escapar(valor.as_deref().unwrap_or(""))).unwrap();
@@ -353,6 +352,7 @@ pub fn agenda(
     ruta: &str,
     laboratorio: bool,
     ficha: bool,
+    escritura_triaje: bool,
     escribir: bool,
     actualizar: bool,
     pagina: u32,
@@ -466,6 +466,9 @@ pub fn agenda(
                         &format!("/ambulatorio/turnos/{id}?panel=bitacora"),
                         "Bitácora",
                     ));
+                    if escritura_triaje && !laboratorio && matches!(turno.estado.as_str(), "espera" | "atencion") {
+                        html.push_str(&enlace(&format!("/ambulatorio/turnos/{id}?panel=triaje"), "Registrar triaje"));
+                    }
                 }
                 let pasos = pasos_recepcion(&turno.estado);
                 if actualizar && !laboratorio && !pasos.is_empty() {
@@ -1006,6 +1009,7 @@ mod pruebas {
             true,
             true,
             true,
+            true,
             2,
             &catalogos::Opciones::default(),
             false,
@@ -1017,6 +1021,7 @@ mod pruebas {
         assert!(!html.contains("<Paciente>"));
         assert!(html.contains("1 agendados"));
         assert!(html.contains(r#"method="post" action="/ambulatorio/buscar""#));
+        assert!(html.contains(r#"Nombres y apellidos<input name="amb_paciente" maxlength="160""#));
         assert!(html.contains(r#"href="/ambulatorio/recursos/horarios""#));
         assert!(html.contains(r#"action="/ambulatorio/turnos/1/reprogramar""#));
         assert!(html.contains(r#"name="revision" value="1""#));

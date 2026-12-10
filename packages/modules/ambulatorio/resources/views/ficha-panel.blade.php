@@ -52,7 +52,7 @@
             </div>
         @elseif(isset($tarjetas[$panel]) && !($vistaDividida ?? false))
             <div class="amb-clinical-status">
-                @if(!$escrituraClinica)
+                @if(!$escrituraPanel)
                     Tu acceso a esta atención es de lectura.
                 @elseif(in_array($cita->estado, ['agendado', 'confirmado'], true))
                     {{ $panel === 'triaje' ? 'Registra la llegada para tomar el triaje.' : 'Registra la llegada e inicia la atención para agregar registros.' }}

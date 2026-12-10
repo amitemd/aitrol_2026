@@ -117,6 +117,7 @@
     "configuracion.catalogos-ambulatorio.index": "Configuración · Catálogos de Ambulatorio",
     "ambulatorio.index": "Ambulatorio · Agenda y admisión",
     "ambulatorio.ficha": "Ambulatorio · Historia clínica",
+    "ambulatorio.triaje": "Ambulatorio · Toma de signos vitales",
     "rrhh": "Recursos humanos · todo el módulo",
     "rrhh.panel.index": "Recursos humanos · Panel de RR. HH.",
     "rrhh.empleados.index": "Recursos humanos · Empleados",

@@ -588,10 +588,13 @@ pub(super) fn guardar(
     turno: u64,
     actor: u64,
     administrador: bool,
+    triaje_delegado: bool,
     mut solicitud: Solicitud,
 ) -> Result<(), Error> {
     db.escritura(|db| {
-        let estado = bloquear_turno(db, empresa, turno, actor, administrador)?;
+        let estado = bloquear_turno(
+            db, empresa, turno, actor, administrador || (triaje_delegado && solicitud.tipo == "triaje"),
+        )?;
         let referencia = db.sql("?", "CAST(? AS UUID)");
         let anterior = db.exec_first::<(String, Option<u64>, Option<u64>, Option<String>, String, Option<String>), _>(
             format!("SELECT r.tipo, r.id_orden, r.id_procedimiento, r.categoria_antecedente, r.contenido, a.huella

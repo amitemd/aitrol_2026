@@ -1,5 +1,27 @@
 # Estado de la migración
 
+## Ambulatorio frente a IECED
+
+La rama `main` contiene la entrada PHP en `public/index.php`, Laravel 13.44.1 con PHP 8.4.27, y la alternativa Rust/Axum en `rust/`. El módulo Laravel conserva los límites de aplicación, dominio e infraestructura del paquete Ambulatorio. El router de Rust sirve su propia ficha o redirige a Laravel cuando se configura `AITROL_CLINICA_LARAVEL_ORIGIN`. La copia de IECED se inspeccionó en solo lectura. La [matriz de paridad](MIGRATION_PARITY_MATRIX.md#ambulatorio-frente-a-ieced) distingue los flujos comprobados de los pendientes.
+
+- Agenda. La búsqueda admite nombres y apellidos juntos y conserva filtros, paginación y el alcance por empresa activa. El texto de búsqueda queda cifrado en el enlace de Laravel y en la sesión en Rust. La ficha Laravel calcula la edad del paciente en la fecha del turno con fechas civiles almacenadas con hora de medianoche.
+- Enfermería. Se incorporó el permiso `ambulatorio.triaje,escribir`. La acción «Registrar triaje» aparece en la agenda de quien dispone del permiso y puede leer Agenda e Historia clínica. El permiso habilita registrar tomas en espera o atención en los turnos de su empresa y conserva al autor. Las demás escrituras siguen sujetas al permiso clínico y al profesional asignado.
+- Cierre. Los guardados previos quedan en su registro original. El profesional puede agregar una evolución posterior y el servidor marca ese seguimiento en su contenido cifrado. El autoguardado de la nueva evolución conserva el control de revisión. Los borradores anteriores permanecen incompletos y su clave ya no permite publicar sobre la nota anterior. Las evoluciones históricas sin marca quedan conservadas en la atención cerrada.
+- Migración preparada. `packages/modules/ambulatorio/database/migrations/2026_12_10_004629_habilitar_permiso_de_triaje_ambulatorio.php` va después del catálogo de permisos por empresa. Añade una fila `escribir` por empresa de forma idempotente, sin asignaciones automáticas a roles ni cambios en datos clínicos. Después se puede conceder el permiso al rol de Enfermería desde Roles y permisos. Revertir la migración elimina la opción y revoca sus asignaciones. La migración quedó sin ejecutar.
+- PHP. Pasaron 23 pruebas HTTP y 590 aserciones de `AmbulatorioTest` con SQLite en memoria, tablas de laboratorio y datos sintéticos. Incluyen creación y reutilización de paciente, reenvíos secuenciales, estados y cierre, permisos, CIE-10, triaje, antecedentes, evolución, receta impresa y adjuntos. El archivo de pruebas está en el directorio local `tests/`, excluido por el `.gitignore` de este checkout. Pint y la comprobación del diff terminaron sin errores.
+- Rust. Pasaron las 12 pruebas clínicas de ejecución local y la integración con MariaDB descartable. Esta última verificó búsqueda nominal, bitácora, delegación de triaje, rechazo entre empresas y conservación de la evolución anterior al cierre. La redirección de Ambulatorio a Laravel tiene una prueba HTTP independiente.
+- Límites. Quedan pendientes los envíos genuinamente simultáneos, el cotejo visual en navegador, las variantes IECED ajenas al flujo de receta por turno y la prueba con perfiles reales de despliegue. El turnero físico, las colas de triaje telefónico y los destinos de farmacia y reportes tienen su alcance pendiente en la matriz.
+
+### Archivos del cambio en Ambulatorio
+
+| Área | Archivos |
+| --- | --- |
+| Laravel, paquete Ambulatorio | `resources/views/agenda.blade.php`, `resources/views/ficha-panel.blade.php`, `routes/ambulatorio.php`, `src/Application/AtencionAmbulatoria.php`, `src/Domain/FlujoAmbulatorio.php`, `src/Infrastructure/Http/AmbulatorioController.php`, `src/Infrastructure/Persistence/ConsultasAmbulatorias.php` y la migración de permiso indicada arriba. |
+| Laravel, permisos y pruebas | `app/Services/EmpresaActiva.php`, `config/accesos.php` y `tests/Feature/AmbulatorioTest.php`. |
+| Rust, clínica | `rust/src/modulos/clinica/{aplicacion,consulta,dominio,ficha,http,persistencia,registro,vista}.rs`. La prueba de integración reside en `persistencia.rs`. |
+| Rust, catálogo de permisos | `rust/src/modulos/configuracion/catalogos-acceso.json`. |
+| Evidencia | `MIGRATION_PARITY_MATRIX.md` y `MIGRATION_STATUS.md`. |
+
 ## Inventario de la migración
 
 La copia de trabajo contiene Laravel 13 en la raíz, Rust en `rust/` y los recursos de ambos en `public/`. El respaldo `aitrol_2026 - copia` se conserva aparte. Comparé sus archivos de rutas, vistas y código con la copia activa. Las rutas de entrada y de consola y las vistas coinciden. Hay diferencias posteriores en servicios de acceso, panel, clientes, proveedores, configuración y una migración de identidades. El inventario reproducible toma el Laravel de la copia activa y registra el respaldo como referencia histórica.

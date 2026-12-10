@@ -118,6 +118,10 @@ final class FlujoAmbulatorio
 
     public static function edadEnLaVisita(?string $nacimiento, string $inicio): ?DateInterval
     {
+        if ($nacimiento !== null && str_ends_with($nacimiento, ' 00:00:00')) {
+            $nacimiento = substr($nacimiento, 0, -9);
+        }
+
         $fechaNacimiento = DateTimeImmutable::createFromFormat('!Y-m-d', $nacimiento ?? '');
         $fechaVisita = DateTimeImmutable::createFromFormat('!Y-m-d', substr($inicio, 0, 10));
         if ($fechaNacimiento === false || $fechaVisita === false || $fechaNacimiento->format('Y-m-d') !== $nacimiento || $fechaNacimiento > $fechaVisita) {

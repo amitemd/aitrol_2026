@@ -31,6 +31,7 @@ pub(super) struct NotasFicha {
     pub codigos: Vec<(String, String)>,
     pub codigos_evolucion: Vec<(String, String)>,
     pub escritura: bool,
+    pub escritura_triaje: bool,
     pub actor: u64,
     pub administrador: bool,
     pub estado: String,
@@ -475,7 +476,8 @@ fn panel_html(
         } else if cifrado.is_none() {
             html.push_str(r#"<p class="amb-muted">La lectura y edición de las notas requiere configurar el cifrado clínico.</p>"#);
         } else if notas.tipos_registro.is_empty() && !notas.editar_consulta && !notas.editar_evolucion {
-            let mensaje = match (notas.escritura, notas.estado.as_str()) {
+            let escritura = notas.escritura || (seleccion.panel.clave() == "triaje" && notas.escritura_triaje);
+            let mensaje = match (escritura, notas.estado.as_str()) {
                 (false, _) => "Tu acceso a esta atención es de lectura.",
                 (_, "agendado" | "confirmado") if seleccion.panel.clave() == "triaje" => "Registra la llegada para tomar el triaje.",
                 (_, "agendado" | "confirmado") => "Registra la llegada e inicia la atención para agregar registros.",

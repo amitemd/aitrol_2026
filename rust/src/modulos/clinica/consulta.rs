@@ -63,6 +63,12 @@ pub(super) struct Nota {
     pub incompleta: bool,
 }
 
+impl Nota {
+    pub(super) fn posterior_al_cierre(&self) -> bool {
+        self.datos["posterior_al_cierre"].as_bool() == Some(true)
+    }
+}
+
 pub(super) fn ultima(
     db: &mut Conexion,
     cifrado: &CifradoClinico,
@@ -275,6 +281,13 @@ pub(super) fn guardar(
         }
         let anterior = ultima(db, cifrado, turno, actor, nota.tipo)?;
         let misma = anterior.as_ref().filter(|anterior| anterior.clave == nota.clave);
+        let posterior = estado == "atendido" && nota.tipo == Tipo::Evolucion;
+        if posterior {
+            if misma.is_some_and(|anterior| !anterior.posterior_al_cierre()) {
+                return Err(Error::Campo("revision_nota", "La atención está cerrada. Registra los cambios en una nueva evolución."));
+            }
+            nota.campos.push(("posterior_al_cierre", Value::Bool(true)));
+        }
         let conflicto = Error::Campo("revision_nota", "La nota cambió en otra ventana. Copia el texto pendiente antes de recargar.");
         let clave_sql = db.sql("?", "CAST(? AS UUID)");
         if let Some(anterior) = misma {
@@ -296,7 +309,10 @@ pub(super) fn guardar(
                 return Err(conflicto);
             }
         } else if nota.revision != 0
-            || anterior.as_ref().is_some_and(|anterior| nota.tipo == Tipo::Consulta || anterior.incompleta)
+            || anterior.as_ref().is_some_and(|anterior| {
+                (!posterior || anterior.posterior_al_cierre())
+                    && (nota.tipo == Tipo::Consulta || anterior.incompleta)
+            })
             || db.exec_first::<u64, _>(
                 format!("SELECT id FROM amb_registros WHERE id_turno = ? AND id_usuario = ? AND clave = {clave_sql}"),
                 (turno, actor, &nota.clave),

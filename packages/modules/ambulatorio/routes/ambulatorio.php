@@ -22,7 +22,7 @@ Route::prefix('ambulatorio')->name('ambulatorio.')
         Route::put('/turnos/{turno}/contacto', 'actualizarContacto')->whereNumber('turno')
             ->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir'])->name('contacto.update');
         Route::post('/turnos/{turno}/atencion', 'atencion')->whereNumber('turno')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,actualizar'])->name('atencion.update');
-        Route::post('/turnos/{turno}/registros', 'registrar')->whereNumber('turno')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir'])->name('registros.store');
+        Route::post('/turnos/{turno}/registros', 'registrar')->whereNumber('turno')->middleware('permiso:ambulatorio.ficha,leer')->name('registros.store');
         Route::post('/turnos/{turno}/notas', 'autoguardarNota')->whereNumber('turno')->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir'])->name('notas.autoguardar');
         Route::delete('/turnos/{turno}/recetas/{registro}', 'retirarReceta')->whereNumber(['turno', 'registro'])->middleware(['permiso:ambulatorio.ficha,leer', 'permiso:ambulatorio.ficha,escribir'])->name('recetas.destroy');
         Route::get('/turnos/{turno}/receta/imprimir', 'imprimirReceta')->whereNumber('turno')->middleware('permiso:ambulatorio.ficha,leer')->name('recetas.imprimir');

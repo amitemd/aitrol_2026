@@ -70,8 +70,7 @@
                     @include('ambulatorio::catalogo-select', ['campo' => 'especialidad', 'etiqueta' => 'Especialidad', 'seleccion' => $filtros['especialidad'] ?? null, 'vacio' => 'Todas'])
                     @include('ambulatorio::catalogo-select', ['campo' => 'seguro', 'etiqueta' => 'Seguro o convenio', 'seleccion' => $filtros['seguro'] ?? null, 'vacio' => 'Todos'])
                     <label>Identificación<input name="amb_documento" maxlength="30" autocomplete="off" value="{{ $filtros['amb_documento'] ?? '' }}"></label>
-                    <label>Nombres<input name="amb_nombre" maxlength="80" autocomplete="off" value="{{ $filtros['amb_nombre'] ?? '' }}"></label>
-                    <label>Apellidos<input name="amb_apellido" maxlength="80" autocomplete="off" value="{{ $filtros['amb_apellido'] ?? '' }}"></label>
+                    <label>Nombres y apellidos<input name="amb_paciente" maxlength="160" autocomplete="off" value="{{ $filtros['amb_paciente'] ?? trim(($filtros['amb_nombre'] ?? '').' '.($filtros['amb_apellido'] ?? '')) }}"></label>
                     <button class="amb-btn amb-primary" type="submit">@include('ambulatorio::icono', ['icono' => 'search']) Buscar</button>
                 </form>
             </section>
@@ -110,6 +109,11 @@
                                                     <a class="amb-btn amb-small" href="{{ route('ambulatorio.ficha', ['turno' => $turno->id, 'panel' => $laboratorio ? 'laboratorio' : 'resumen']) }}">@include('ambulatorio::icono', ['icono' => $laboratorio ? 'droplet' : 'file-earmark-text']) {{ $laboratorio ? 'Ver laboratorio' : 'Abrir ficha' }}</a>
                                                     @unless($laboratorio)
                                                         <a class="amb-btn amb-small" href="{{ route('ambulatorio.ficha', ['turno' => $turno->id, 'panel' => 'bitacora']) }}">@include('ambulatorio::icono', ['icono' => 'clock']) Bitácora</a>
+                                                        @can('permiso', ['ambulatorio.triaje', 'escribir'])
+                                                            @if(in_array($turno->estado, ['espera', 'atencion'], true))
+                                                                <a class="amb-btn amb-small" href="{{ route('ambulatorio.ficha', ['turno' => $turno->id, 'panel' => 'triaje']) }}">@include('ambulatorio::icono', ['icono' => 'activity']) Registrar triaje</a>
+                                                            @endif
+                                                        @endcan
                                                     @endunless
                                             @endcan
                                             @can('permiso', ['ambulatorio.index', 'actualizar'])

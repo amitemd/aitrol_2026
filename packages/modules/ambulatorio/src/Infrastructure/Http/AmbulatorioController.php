@@ -82,6 +82,7 @@ final class AmbulatorioController
             'especialidad' => ['nullable', 'string', 'max:100'],
             'seguro' => ['nullable', 'string', 'max:100'],
             'amb_documento' => ['nullable', 'string', 'max:30'],
+            'amb_paciente' => ['nullable', 'string', 'max:160'],
             'amb_nombre' => ['nullable', 'string', 'max:80'],
             'amb_apellido' => ['nullable', 'string', 'max:80'],
         ]);
@@ -258,6 +259,7 @@ final class AmbulatorioController
             'puedeRegistrarLlegada' => isset(FlujoAmbulatorio::RECEPCION[$cita->estado]['espera'])
                 && Gate::allows('permiso', ['ambulatorio.index', 'actualizar']),
             'escrituraClinica' => $escritura,
+            'escrituraTriaje' => $escritura || Gate::allows('permiso', ['ambulatorio.triaje', 'escribir']),
             'puedeEditarAntecedentes' => $escritura && AntecedentesClinicos::editable($cita->estado),
             'datosClinicos' => $fragmento === '' || ($fragmento === 'panel' && $panel === 'antecedentes')
                 ? $this->consultas->datosClinicos($cita->id_paciente) : [],
@@ -324,7 +326,8 @@ final class AmbulatorioController
             ? $this->consultas->registros($cita->id_paciente, $tiposPanel, $panel === 'recetas' ? $turno : null, $soloEstaVisita || $panel === 'cobertura' ? $turno : null)
                 ->appends($consultaPagina)->fragment($ancla)
             : null;
-        $tiposDisponibles = $escritura && ! $vistaDividida ? array_filter($tarjetas[$panel][2] ?? [],
+        $escrituraPanel = $panel === 'triaje' ? $vista['escrituraTriaje'] : $escritura;
+        $tiposDisponibles = $escrituraPanel && ! $vistaDividida ? array_filter($tarjetas[$panel][2] ?? [],
             fn (string $tipo): bool => FlujoAmbulatorio::permiteRegistro($cita->estado, $tipo)) : [];
         $ordenes = array_intersect($tiposDisponibles, array_keys(FlujoAmbulatorio::RESULTADOS)) !== []
             ? $this->consultas->ordenesPendientes($turno)
@@ -332,7 +335,11 @@ final class AmbulatorioController
 
         $notas = [];
         foreach (array_intersect($tiposDisponibles, array_keys(FlujoAmbulatorio::NOTAS_AUTOGUARDADAS)) as $tipoNota) {
-            $notas[$tipoNota] = $this->ambulatorio->ultimaNota($turno, $idUsuario, $tipoNota);
+            $nota = $this->ambulatorio->ultimaNota($turno, $idUsuario, $tipoNota);
+            if ($tipoNota === 'evolucion' && $cita->estado === 'atendido' && ! ($nota['contenido']['posterior_al_cierre'] ?? false)) {
+                $nota = null;
+            }
+            $notas[$tipoNota] = $nota;
         }
         $codigos = $notas['consulta']['contenido']['amb_cie10'] ?? [];
 
@@ -343,6 +350,7 @@ final class AmbulatorioController
             'visitas' => $panel === 'historia' ? $this->consultas->visitas($cita->id_paciente)->appends($consultaPagina)->fragment($ancla) : null,
             'notas' => $notas, 'diagnosticosSeleccionados' => $codigos === [] ? collect() : $this->consultas->describirCie10($codigos),
             'tiposDisponibles' => $tiposDisponibles, 'ordenes' => $ordenes, 'relaciones' => FlujoAmbulatorio::RESULTADOS,
+            'escrituraPanel' => $escrituraPanel,
             'catalogos' => CatalogoAmbulatorio::PARA_REGISTRO,
             'tiposConAdjunto' => FlujoAmbulatorio::ADJUNTOS,
             'subtiposProcedimiento' => FlujoAmbulatorio::SUBTIPOS_PROCEDIMIENTO,
@@ -686,6 +694,10 @@ final class AmbulatorioController
         $tipo = $request->input('tipo_registro');
         $consulta = $tipo === 'consulta';
         $triaje = $tipo === 'triaje';
+        $triajeDelegado = $triaje && Gate::allows('permiso', ['ambulatorio.triaje', 'escribir']);
+        if (! $triajeDelegado) {
+            Gate::authorize('permiso', ['ambulatorio.ficha', 'escribir']);
+        }
         $cobertura = $tipo === 'cobertura';
         $respaldo = $tipo === 'respaldo_cobertura';
         $datosClinicos = $tipo === 'datos_clinicos';
@@ -739,7 +751,7 @@ final class AmbulatorioController
         $this->ambulatorio->registrar($this->empresa->id(), $turno, (int) $request->user()->id, $request->user()->is_admin === true, $datos['tipo_registro'],
             $contenido,
             isset($datos['id_orden']) ? (int) $datos['id_orden'] : null, $datos['clave'], $adjunto,
-            isset($datos['id_procedimiento']) ? (int) $datos['id_procedimiento'] : null);
+            isset($datos['id_procedimiento']) ? (int) $datos['id_procedimiento'] : null, $triajeDelegado);
 
         foreach (FlujoAmbulatorio::TARJETAS as $panel => [, , $tipos]) {
             if (in_array($datos['tipo_registro'], $tipos, true)) {

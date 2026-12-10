@@ -39,6 +39,7 @@ final class EmpresaActiva
         foreach (array_keys(config('accesos')) as $opcion) {
             $acciones = match ($opcion) {
                 'auditoria.logs.index' => ['leer'],
+                'ambulatorio.triaje' => ['escribir'],
                 'compras.aprobaciones.index' => ['actualizar'],
                 default => ['leer', 'escribir', 'actualizar', 'eliminar'],
             };

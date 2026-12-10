@@ -218,6 +218,7 @@ pub fn filtros(form: &HashMap<String, String>) -> Option<FiltrosAgenda> {
         especialidad: opcional("especialidad", 100)?,
         seguro: opcional("seguro", 100)?,
         identificacion: opcional("amb_documento", 30)?,
+        paciente: opcional("amb_paciente", 160)?,
         nombres: opcional("amb_nombre", 80)?,
         apellidos: opcional("amb_apellido", 80)?,
     })

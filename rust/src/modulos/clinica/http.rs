@@ -228,11 +228,16 @@ async fn guardar_registro(
         return StatusCode::UNAUTHORIZED.into_response();
     };
     let cifrado = estado.cifrado_clinico.clone();
-    ejecutar_mutacion(estado, actor, "ambulatorio.ficha", "escribir", move |db, empresa, cuenta| {
+    ejecutar_mutacion(estado, actor, "ambulatorio.ficha", "leer", move |db, empresa, cuenta| {
+        let triaje_delegado = datos["tipo_registro"].as_str() == Some("triaje")
+            && cuenta.permiso("ambulatorio.triaje", "escribir");
+        if !triaje_delegado && !cuenta.permiso("ambulatorio.ficha", "escribir") {
+            return Err(StatusCode::FORBIDDEN);
+        }
         let resultado = registro::Solicitud::leer(datos).and_then(|solicitud| {
             let cifrado = cifrado.as_deref().ok_or(consulta::Error::Cifrado)?;
             let panel = solicitud.panel.clave();
-            registro::guardar(db, cifrado, empresa, id, actor, cuenta.usuario.administrador, solicitud)?;
+            registro::guardar(db, cifrado, empresa, id, actor, cuenta.usuario.administrador, triaje_delegado, solicitud)?;
             Ok(format!("/ambulatorio/turnos/{id}?panel={panel}#panel-clinico"))
         });
         Ok(match resultado {
@@ -879,6 +884,7 @@ async fn cargar(
                     ruta,
                     laboratorio,
                     ficha,
+                    cuenta.permiso("ambulatorio.triaje", "escribir"),
                     escribir,
                     actualizar,
                     pagina,
@@ -924,10 +930,13 @@ async fn cargar(
                     notas.alergias = registro::resumen_alergias(&mut repo, cifrado, empresa.id, id).ok();
                     let puede_escribir = cuenta.permiso("ambulatorio.ficha", "escribir")
                         && (cuenta.usuario.administrador || turno.id_profesional == usuario);
+                    let puede_escribir_panel = puede_escribir || (principal.clave() == "triaje"
+                        && cuenta.permiso("ambulatorio.triaje", "escribir"));
                     notas.escritura = puede_escribir;
+                    notas.escritura_triaje = puede_escribir_panel && principal.clave() == "triaje";
                     notas.editar_consulta = puede_escribir && principal.clave() == "consulta" && consulta::Tipo::Consulta.editable(&turno.estado);
                     notas.editar_evolucion = puede_escribir && principal.clave() == "consulta" && consulta::Tipo::Evolucion.editable(&turno.estado);
-                    if let (true, PanelFicha::Seccion(seccion)) = (puede_escribir, principal) {
+                    if let (true, PanelFicha::Seccion(seccion)) = (puede_escribir_panel, principal) {
                         notas.tipos_registro = seccion.tipos.iter().copied()
                             .filter(|tipo| !matches!(*tipo, "consulta" | "evolucion")
                                 && registro::permitido(tipo, &turno.estado)).collect();
@@ -943,7 +952,8 @@ async fn cargar(
                     }
                     if notas.editar_evolucion {
                         match consulta::ultima(repo.0, cifrado, id, usuario, consulta::Tipo::Evolucion) {
-                            Ok(nota) => notas.evolucion = nota.filter(|nota| nota.incompleta),
+                            Ok(nota) => notas.evolucion = nota.filter(|nota| nota.incompleta
+                                && (turno.estado != "atendido" || nota.posterior_al_cierre())),
                             Err(consulta::Error::Cifrado) => notas.error_evolucion = true,
                             Err(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
                         }

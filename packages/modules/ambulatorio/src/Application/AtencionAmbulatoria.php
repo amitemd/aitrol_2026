@@ -94,11 +94,13 @@ final class AtencionAmbulatoria
         });
     }
 
-    public function registrar(int $empresa, int $id, int $actor, bool $administrador, string $tipo, array $contenido, ?int $orden, string $clave, ?array $adjunto, ?int $procedimiento): void
+    public function registrar(int $empresa, int $id, int $actor, bool $administrador, string $tipo, array $contenido, ?int $orden, string $clave, ?array $adjunto, ?int $procedimiento, bool $triajeDelegado = false): void
     {
-        $this->repositorio->transaccion(function () use ($empresa, $id, $actor, $administrador, $tipo, $contenido, $orden, $clave, $adjunto, $procedimiento): void {
+        $this->repositorio->transaccion(function () use ($empresa, $id, $actor, $administrador, $tipo, $contenido, $orden, $clave, $adjunto, $procedimiento, $triajeDelegado): void {
             $turno = $this->obtenerTurno($empresa, $id, true);
-            $this->autorizarResponsable($turno, $actor, $administrador);
+            if ($tipo !== 'triaje' || ! $triajeDelegado) {
+                $this->autorizarResponsable($turno, $actor, $administrador);
+            }
 
             $previo = $this->repositorio->registroPrevio($id, $actor, $clave);
             if ($previo !== null) {
@@ -175,6 +177,14 @@ final class AtencionAmbulatoria
 
             $anterior = $this->repositorio->ultimaNota($id, $actor, $tipo);
             $mismaNota = $anterior !== null && $anterior['clave'] === $clave;
+            $posteriorAlCierre = $turno->estado === 'atendido' && $tipo === 'evolucion';
+            $anteriorEditable = $anterior !== null && (! $posteriorAlCierre || ($anterior['contenido']['posterior_al_cierre'] ?? false));
+            if ($posteriorAlCierre) {
+                if ($mismaNota && ! $anteriorEditable) {
+                    throw new ReglaAmbulatoria('revision_nota', 'La atención está cerrada. Registra los cambios en una nueva evolución.');
+                }
+                $contenido['posterior_al_cierre'] = true;
+            }
             $camposObligatorios = match ($tipo) {
                 'consulta' => ['amb_motivo', 'amb_diagnostico', 'amb_plan'],
                 'receta' => [...FlujoAmbulatorio::CAMPOS_RECETA,
@@ -194,7 +204,7 @@ final class AtencionAmbulatoria
                 return ['revision' => $anterior['revision'], 'incompleto' => $anterior['incompleto']];
             }
             if ($mismaNota ? $anterior['revision'] !== $revision
-                : ($revision !== 0 || ($anterior !== null && ($tipo === 'consulta' || $anterior['incompleto']))
+                : ($revision !== 0 || ($anteriorEditable && ($tipo === 'consulta' || $anterior['incompleto']))
                     || $this->repositorio->registroPrevio($id, $actor, $clave) !== null)) {
                 throw new ReglaAmbulatoria('revision_nota', 'La nota cambió en otra ventana. Copia el texto pendiente antes de recargar para recuperar la versión guardada.');
             }

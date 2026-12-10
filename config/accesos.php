@@ -28,6 +28,7 @@ return [
     'configuracion.catalogos-ambulatorio.index' => 'Configuración · Catálogos de Ambulatorio',
     'ambulatorio.index' => 'Ambulatorio · Agenda y admisión',
     'ambulatorio.ficha' => 'Ambulatorio · Historia clínica',
+    'ambulatorio.triaje' => 'Ambulatorio · Toma de signos vitales',
     'rrhh' => 'Recursos humanos · todo el módulo',
     ...array_combine(
         array_map(fn (string $seccion): string => 'rrhh.'.$seccion.'.index', array_keys((require __DIR__.'/rrhh.php')['secciones'])),

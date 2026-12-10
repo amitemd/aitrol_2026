@@ -225,6 +225,7 @@ pub struct FiltrosAgenda {
     pub especialidad: Option<String>,
     pub seguro: Option<String>,
     pub identificacion: Option<String>,
+    pub paciente: Option<String>,
     pub nombres: Option<String>,
     pub apellidos: Option<String>,
 }

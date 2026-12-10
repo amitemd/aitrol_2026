@@ -860,6 +860,18 @@ impl Repositorio for DatosClinicos<'_> {
                 valores.push(valor);
             }
         }
+        for termino in filtros.paciente.as_deref().unwrap_or("").split_whitespace() {
+            let patron = termino
+                .replace('!', "!!")
+                .replace('%', "!%")
+                .replace('_', "!_");
+            let patron = Value::from(format!("%{patron}%"));
+            sql.push_str(
+                " AND (LOWER(p.nombre) LIKE LOWER(?) ESCAPE '!'
+                    OR LOWER(p.apellido) LIKE LOWER(?) ESCAPE '!')",
+            );
+            valores.extend([patron.clone(), patron]);
+        }
         sql.push_str(" ORDER BY t.inicio, t.id LIMIT 21 OFFSET ?");
         valores.push(Value::from(u64::from(pagina - 1) * 20));
         let turnos = self
@@ -986,7 +998,12 @@ mod pruebas {
             "CREATE TEMPORARY TABLE amb_recursos_agenda (id_empresa BIGINT UNSIGNED, recurso VARCHAR(74),
                 PRIMARY KEY(id_empresa, recurso)) ENGINE=InnoDB",
             "CREATE TEMPORARY TABLE amb_catalogos_agenda (id BIGINT UNSIGNED, id_empresa BIGINT UNSIGNED, campo VARCHAR(30), nombre VARCHAR(100), clave_nombre CHAR(64))",
-            "CREATE TEMPORARY TABLE amb_registros (id BIGINT UNSIGNED, id_turno BIGINT UNSIGNED, id_orden BIGINT UNSIGNED, tipo VARCHAR(30), incompleto BOOL DEFAULT 0)",
+            "CREATE TEMPORARY TABLE amb_registros (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                id_turno BIGINT UNSIGNED, id_usuario BIGINT UNSIGNED, id_orden BIGINT UNSIGNED,
+                tipo VARCHAR(30), clave CHAR(36), contenido TEXT, revision_nota INT, incompleto BOOL DEFAULT 0,
+                id_procedimiento BIGINT UNSIGNED, categoria_antecedente VARCHAR(36), created_at DATETIME,
+                UNIQUE(id_turno, id_usuario, clave))",
+            "CREATE TEMPORARY TABLE amb_adjuntos (id_registro BIGINT UNSIGNED PRIMARY KEY, huella CHAR(64))",
             "CREATE TEMPORARY TABLE amb_recursos_clinicos (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
              id_empresa BIGINT UNSIGNED, id_usuario BIGINT UNSIGNED, tipo VARCHAR(24), nombre VARCHAR(160),
              detalle TEXT, revision INT DEFAULT 1, created_at DATETIME, updated_at DATETIME) ENGINE=InnoDB",
@@ -999,7 +1016,7 @@ mod pruebas {
             tipo_documento: 1,
             documento: "0123456789".into(),
             nombres: Some("Paciente de prueba".into()),
-            apellidos: Some("Prueba".into()),
+            apellidos: Some("Vera".into()),
             profesional: 7,
             inicio: "2026-12-03 09:00:00".into(),
             minutos: 30,
@@ -1066,11 +1083,29 @@ mod pruebas {
         ));
         assert!(repo.recepcion(11, 7, id, "espera").unwrap().is_ok());
         assert!(repo.recepcion(11, 7, id, "espera").unwrap().is_ok());
+        use crate::modulos::clinica::{cifrado::CifradoClinico, consulta, registro};
+        use serde_json::json;
+        let cifrado = CifradoClinico::nuevo("0123456789abcdef0123456789abcdef", "").unwrap();
+        let triaje = || registro::Solicitud::leer(json!({
+            "tipo_registro": "triaje", "clave": "fb418ac8-73a5-43c7-81ce-5d5ce47a65d3",
+            "amb_temperatura": "36.5"
+        })).unwrap();
+        assert!(matches!(
+            registro::guardar(repo.0, &cifrado, 11, id, 8, false, false, triaje()),
+            Err(consulta::Error::Responsable)
+        ));
+        assert!(matches!(
+            registro::guardar(repo.0, &cifrado, 12, id, 8, false, true, triaje()),
+            Err(consulta::Error::NoEncontrado)
+        ));
+        assert!(registro::guardar(repo.0, &cifrado, 11, id, 8, false, true, triaje()).is_ok());
+        assert!(registro::guardar(repo.0, &cifrado, 11, id, 8, false, true, triaje()).is_ok());
         assert_eq!(repo.bitacora(11, id).unwrap().len(), 3);
         let filtros = FiltrosAgenda {
             desde: "2026-12-03".into(),
             hasta: "2026-12-03".into(),
             identificacion: Some("0123456789".into()),
+            paciente: Some("VERA   paciente".into()),
             estado: Some("espera".into()),
             ..Default::default()
         };
@@ -1087,6 +1122,16 @@ mod pruebas {
             .len(),
             1
         );
+        let literal = FiltrosAgenda {
+            paciente: Some("paciente %".into()),
+            ..filtros.clone()
+        };
+        assert!(
+            repo.agenda(11, "2026-12-03", VistaAgenda::Busqueda(literal), false, 1)
+                .unwrap()
+                .turnos
+                .is_empty()
+        );
         assert!(
             repo.agenda(12, "2026-12-03", VistaAgenda::Busqueda(filtros), false, 1)
                 .unwrap()
@@ -1102,8 +1147,25 @@ mod pruebas {
             repo.atencion(11, 7, id, "atendido", false).unwrap(),
             Err(RechazoTurno::RegistroClinicoIncompleto)
         ));
-        repo.0.exec_drop("INSERT INTO amb_registros (id, id_turno, tipo, incompleto) VALUES (1, ?, 'consulta', 0)", (id,)).unwrap();
+        let evolucion = |clave, revision, detalle| consulta::Solicitud::leer(json!({
+            "tipo_registro": "evolucion", "clave": clave, "revision": revision,
+            "amb_titulo": "Seguimiento", "amb_detalle": detalle
+        })).unwrap();
+        let anterior = "b33765b4-3245-44a4-bc9c-78fe671570e4";
+        let posterior = "65a3143b-55a7-46a4-8654-4312112a9c1d";
+        assert!(matches!(consulta::guardar(repo.0, &cifrado, 11, id, 7, false, evolucion(anterior, 0, "ORIGINAL")), Ok((1, false))));
+        repo.0.exec_drop("INSERT INTO amb_registros (id_turno, tipo, incompleto) VALUES (?, 'consulta', 0)", (id,)).unwrap();
         assert!(repo.atencion(11, 7, id, "atendido", false).unwrap().is_ok());
+        assert!(matches!(consulta::guardar(repo.0, &cifrado, 11, id, 7, false, evolucion(anterior, 1, "CAMBIO")),
+            Err(consulta::Error::Campo("revision_nota", _))));
+        assert!(matches!(consulta::guardar(repo.0, &cifrado, 11, id, 7, false, evolucion(posterior, 0, "SEGUIMIENTO")), Ok((1, false))));
+        assert!(matches!(consulta::guardar(repo.0, &cifrado, 11, id, 7, false, evolucion(posterior, 0, "SEGUIMIENTO")), Ok((1, false))));
+        let contenidos = repo.0.exec::<String, _>(
+            "SELECT contenido FROM amb_registros WHERE id_turno = ? AND tipo = 'evolucion' ORDER BY id", (id,),
+        ).unwrap();
+        assert_eq!(contenidos.len(), 2);
+        assert_eq!(cifrado.abrir(&contenidos[0]).unwrap()["amb_detalle"], "ORIGINAL");
+        assert_eq!(cifrado.abrir(&contenidos[1]).unwrap()["amb_detalle"], "SEGUIMIENTO");
         assert_eq!(repo.bitacora(11, id).unwrap().len(), 5);
         assert!(
             repo.guardar_recurso(11, 7, "horarios", true, None, "Lunes", "09:00-17:00")
