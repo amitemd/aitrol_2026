@@ -49,6 +49,8 @@ El historial web de productos y personas distingue la espera en cola, la lectura
 
 La prueba HTTP de Mantenimiento en MariaDB descartable verificó el menú, las ocho acciones compartidas, el bloqueo de solicitudes simultáneas, la expiración y la lectura del resultado. También comprobó el acceso de administrador global, la validación del origen del POST y el estado de Rust en la misma página. Pasaron las siete pruebas del trabajador Laravel con SQLite en memoria y procesos simulados. La ejecución real de despliegues y reinicios usa los receptores de Linux descritos en DEPLOYMENT.md.
 
+La vista nativa de Mantenimiento usa el mismo encabezado y los márgenes de Sucursales. Edge verificó la cuadrícula y la posición de las acciones de Rust por encima de la salida de estado a 1440 y 390 px.
+
 ## Revisión administrativa de aitrol_2026 - copia
 
 El inventario se obtuvo de `php artisan route:list --json` ejecutado sobre `aitrol_2026 - copia` y se cruzó con los registros Axum. Los conteos de esta revisión toman las rutas web de los 12 prefijos de la tabla. Excluyen API, configuración ambulatoria y rutas transversales, que conservan su inventario general. Una coincidencia exige URI y al menos un método HTTP común.

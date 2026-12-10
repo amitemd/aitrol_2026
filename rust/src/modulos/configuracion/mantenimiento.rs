@@ -23,6 +23,7 @@ use crate::{nativo::Estado, vista_acceso::escapar as e};
 
 pub(crate) const RUTA: &str = "/configuraciones/mantenimiento";
 const MENU: &str = "configuracion.mantenimiento.index";
+const TITULO: &str = "Mantenimiento del servidor";
 const ESTADO: &str = "/configuraciones/mantenimiento/estado";
 const REINICIAR: &str = "/configuraciones/mantenimiento/reiniciar";
 const SERVICIO: &str = "aitrol-rust.service";
@@ -115,22 +116,19 @@ async fn indice(
     let configuracion = estado.mantenimiento;
     administracion::ejecutar(estado, headers, Acceso::Global, false, move |db, sesion| {
         let cola = cola::leer(db)?;
-        let mut contenido = cola.vista(
+        let mut contenido = super::vista::encabezado(TITULO, "bi-tools");
+        contenido.push_str(&cola.vista(
             configuracion,
             filtros.get("mantenimiento").map(String::as_str),
             RUTA,
             ESTADO,
-        );
+        ));
         contenido.push_str(&vista(
             &servicio(),
             filtros.get("reinicio").map(String::as_str),
         ));
-        Ok(sin_cache(sesion.pagina(
-            db,
-            "Mantenimiento del servidor",
-            MENU,
-            &contenido,
-        )?))
+        contenido.push_str("</div></div>");
+        Ok(sin_cache(sesion.pagina(db, TITULO, MENU, &contenido)?))
     })
     .await
 }
@@ -253,10 +251,10 @@ fn vista(servicio: &Servicio, reinicio: Option<&str>) -> String {
         _ => "",
     };
     let nota = if !servicio.reinicio_disponible {
-        format!(r#"<p class="text-body-secondary mb-0">{SIN_RECEPTOR}</p>"#)
+        format!(r#"<p class="text-body-secondary mt-3 mb-0">{SIN_RECEPTOR}</p>"#)
     } else if servicio.reinicio_pendiente {
         String::from(
-            r#"<p class="text-body-secondary mb-0">Hay un reinicio en curso o pendiente.</p>"#,
+            r#"<p class="text-body-secondary mt-3 mb-0">Hay un reinicio en curso o pendiente.</p>"#,
         )
     } else {
         String::new()
@@ -267,17 +265,18 @@ fn vista(servicio: &Servicio, reinicio: Option<&str>) -> String {
         ""
     };
     format!(
-        r#"<section aria-label="Mantenimiento del servidor">{aviso}
-        <div class="card"><div class="card-header d-flex align-items-center flex-wrap gap-2">
-        <h2 class="h5 mb-0"><i class="bi bi-tools me-2" aria-hidden="true"></i>Servicio Aitrol Rust</h2>
+        r#"<section class="pb-3" aria-labelledby="mantenimiento-rust-titulo">{aviso}
+        <div class="card mb-0"><div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-3">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+        <h2 id="mantenimiento-rust-titulo" class="h5 mb-0"><i class="bi bi-hdd-stack me-2 text-primary" aria-hidden="true"></i>Servicio Aitrol Rust</h2>
         <span class="badge text-bg-{color}">{estado}</span></div>
-        <div class="card-body"><p><code>{SERVICIO}</code></p>
-        <pre class="bg-body-tertiary border rounded p-3" aria-label="Salida del estado del servicio">{}</pre>
-        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+        <div class="d-flex flex-wrap align-items-center gap-2">
         <a class="btn btn-outline-primary" href="{RUTA}"><i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>Actualizar estado</a>
         <form method="post" action="{REINICIAR}" data-confirmar-titulo="Reiniciar Aitrol"
             data-accion-confirmar="El servicio se interrumpirá brevemente para todos los usuarios." data-confirmar-boton="Reiniciar servicio">
-        <button type="submit" class="btn btn-outline-danger"{deshabilitado}>Reiniciar servicio</button></form></div>
+        <button type="submit" class="btn btn-outline-danger"{deshabilitado}>Reiniciar servicio</button></form></div></div>
+        <div class="card-body"><p><code>{SERVICIO}</code></p>
+        <pre class="bg-body-tertiary border rounded p-3 mb-0" aria-label="Salida del estado del servicio">{}</pre>
         {nota}</div></div></section>"#,
         e(&servicio.detalle)
     )

@@ -97,7 +97,7 @@ pub(super) fn formulario_sucursal(
     html
 }
 
-fn encabezado(titulo: &str, icono: &str) -> String {
+pub(super) fn encabezado(titulo: &str, icono: &str) -> String {
     format!(
         r#"<div class="app-content-header"><div class="container-fluid">
       <div class="d-flex align-items-center gap-2 gap-md-3 listado-cabecera-titulo">
