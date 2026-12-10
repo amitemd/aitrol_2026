@@ -476,7 +476,11 @@ pub(super) fn detalle_pauta(html: &mut String, datos: &Value) {
     for (etiqueta, valor) in administracion(datos) {
         campo_receta(html, etiqueta, &valor);
     }
-    campo_receta(html, "Cantidad a dispensar", &cantidad_con_unidad(datos, "amb_cantidad", "amb_unidad_cantidad"));
+    campo_receta(
+        html,
+        "Cantidad a dispensar",
+        &cantidad_con_unidad(datos, "amb_cantidad", "amb_unidad_cantidad"),
+    );
     campo_receta(html, "Cantidad en letras", texto("amb_cantidad_letras"));
     html.push_str("</dl>");
 }
@@ -490,7 +494,11 @@ fn cantidad_con_unidad(datos: &Value, campo: &str, campo_unidad: &str) -> String
         .iter()
         .find(|(codigo, _)| Some(*codigo) == datos[campo_unidad].as_str())
         .map_or_else(String::new, |(_, etiqueta)| etiqueta.to_lowercase());
-    [cantidad, unidad.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
+    [cantidad, unidad.as_str()]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn administracion(datos: &Value) -> [(&'static str, String); 4] {
@@ -508,7 +516,10 @@ fn administracion(datos: &Value) -> [(&'static str, String); 4] {
         dias => format!("{dias} días"),
     };
     [
-        ("Dosis por toma", cantidad_con_unidad(datos, "amb_dosis", "amb_unidad_dosis")),
+        (
+            "Dosis por toma",
+            cantidad_con_unidad(datos, "amb_dosis", "amb_unidad_dosis"),
+        ),
         ("Vía", texto("amb_via").to_owned()),
         ("Frecuencia", frecuencia),
         ("Duración", duracion),
@@ -532,8 +543,16 @@ pub(super) fn imprimir(
         "TO_CHAR(t.inicio, 'DD/MM/YYYY')",
     );
     type Encabezado = (
-        String, String, String, String, String,
-        Option<String>, Option<String>, Option<String>, Option<String>, Option<String>,
+        String,
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
     );
     let (paciente, documento, empresa_nombre, estado, visita, direccion, telefono, correo, mime, logo): Encabezado = db.exec_first(format!(
         "SELECT TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),p.identificacion,COALESCE(NULLIF(em.nombre_comercial,''),em.razon_social),
@@ -580,21 +599,28 @@ pub(super) fn imprimir(
         <main class="receta-hoja" aria-label="Receta ambulatoria">"#
     );
     let logo = crate::modulos::configuracion::empresas::url_logo(mime.as_deref(), logo.as_deref());
-    let logo_html = |clase| logo.as_ref().map_or_else(String::new, |url| {
-        format!(r#"<img class="{clase}" src="{}" alt="">"#, e(url))
-    });
+    let logo_html = |clase| {
+        logo.as_ref().map_or_else(String::new, |url| {
+            format!(r#"<img class="{clase}" src="{}" alt="">"#, e(url))
+        })
+    };
     let mut cabecera = format!(
         r#"<header class="receta-encabezado">
         {}<p class="receta-empresa">{}</p></header>{aviso}
         <dl class="receta-datos" aria-label="Datos del paciente">"#,
-        logo_html("receta-logo"), e(&empresa_nombre)
+        logo_html("receta-logo"),
+        e(&empresa_nombre)
     );
     campo_receta(&mut cabecera, "Fecha de atención", &visita);
+    campo_receta(&mut cabecera, "Turno", &turno.to_string());
     campo_receta(&mut cabecera, "Paciente", &paciente);
     campo_receta(&mut cabecera, "Identificación", &documento);
     campo_receta(&mut cabecera, "Edad", &edad);
     let alergias = super::registro::resumen_alergias(
-        &mut super::persistencia::DatosClinicos(db), cifrado, empresa, turno,
+        &mut super::persistencia::DatosClinicos(db),
+        cifrado,
+        empresa,
+        turno,
     )?;
     let consulta:Option<String>=db.exec_first("SELECT contenido FROM amb_registros WHERE id_turno=? AND tipo='consulta' AND NOT incompleto ORDER BY id DESC LIMIT 1",(turno,))?;
     let abrir = |contenido: Option<String>| {
@@ -614,19 +640,29 @@ pub(super) fn imprimir(
     } else {
         format!(" ({})", codigos.join(", "))
     };
-    campo_receta(&mut cabecera, "Diagnóstico", &format!("{diagnostico}{complemento}"));
+    campo_receta(
+        &mut cabecera,
+        "Diagnóstico",
+        &format!("{diagnostico}{complemento}"),
+    );
     if let Some((_, tipo)) = super::consulta::TIPOS_DIAGNOSTICO
         .iter()
         .find(|(clave, _)| nota["amb_tipo_diagnostico"].as_str() == Some(clave))
     {
         campo_receta(&mut cabecera, "Tipo de diagnóstico", tipo);
     }
-    let resumen_alergias = if alergias.is_empty() { "Sin información registrada".into() } else { alergias.join(" · ") };
+    let resumen_alergias = if alergias.is_empty() {
+        "Sin información registrada".into()
+    } else {
+        alergias.join(" · ")
+    };
     campo_receta(&mut cabecera, "Alergias", &resumen_alergias);
     cabecera.push_str("</dl>");
     let [mut dispensacion, mut indicaciones] = ["Rp:", "Prescripción:"].map(|titulo| {
-        format!(r#"<article class="receta-mitad">{marca}{cabecera}<h1>{titulo}</h1>"#,
-            marca = logo_html("receta-marca-agua"))
+        format!(
+            r#"<article class="receta-mitad">{marca}{cabecera}<h1>{titulo}</h1>"#,
+            marca = logo_html("receta-marca-agua")
+        )
     });
     const FIRMA: &str = r#"</ol><footer class="receta-firma"><span>Ciudad y fecha de prescripción</span><span>Vigencia</span>
         <span>Registro profesional ACESS</span><span>Firma y sello del prescriptor</span></footer></section>"#;
@@ -660,12 +696,19 @@ pub(super) fn imprimir(
         for mitad in [&mut dispensacion, &mut indicaciones] {
             write!(mitad, "<li><h3>{}</h3>", e(nombre)).unwrap();
             if !presentacion.is_empty() {
-                write!(mitad, r#"<p class="receta-presentacion">{}</p>"#, e(&presentacion)).unwrap();
+                write!(
+                    mitad,
+                    r#"<p class="receta-presentacion">{}</p>"#,
+                    e(&presentacion)
+                )
+                .unwrap();
             }
         }
         let cantidad = cantidad_con_unidad(&datos, "amb_cantidad", "amb_unidad_cantidad");
         if !cantidad.is_empty() {
-            let letras = datos["amb_cantidad_letras"].as_str().filter(|s| !s.is_empty())
+            let letras = datos["amb_cantidad_letras"]
+                .as_str()
+                .filter(|s| !s.is_empty())
                 .map_or_else(String::new, |s| format!(" ({})", e(s)));
             write!(dispensacion, r#"<p class="receta-cantidad"><strong>Cantidad a dispensar</strong> {}{letras}</p>"#, e(&cantidad)).unwrap();
         }
@@ -680,7 +723,12 @@ pub(super) fn imprimir(
         if let Some(texto) = datos["amb_detalle"].as_str().filter(|t| !t.is_empty()) {
             write!(indicaciones, r#"<p class="receta-indicaciones"><strong>Indicaciones adicionales</strong><br>{}</p>"#, e(texto)).unwrap();
             if cantidad.is_empty() {
-                write!(dispensacion, r#"<p class="receta-indicaciones">{}</p>"#, e(texto)).unwrap();
+                write!(
+                    dispensacion,
+                    r#"<p class="receta-indicaciones">{}</p>"#,
+                    e(texto)
+                )
+                .unwrap();
             }
         }
         for mitad in [&mut dispensacion, &mut indicaciones] {
@@ -688,12 +736,22 @@ pub(super) fn imprimir(
         }
     }
     let contacto = [direccion.as_deref(), telefono.as_deref(), correo.as_deref()]
-        .into_iter().flatten().map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
     for mitad in [dispensacion, indicaciones] {
         html.push_str(&mitad);
         html.push_str(FIRMA);
         if !contacto.is_empty() {
-            write!(html, r#"<footer class="receta-contacto">{}</footer>"#, e(&contacto)).unwrap();
+            write!(
+                html,
+                r#"<footer class="receta-contacto">{}</footer>"#,
+                e(&contacto)
+            )
+            .unwrap();
         }
         html.push_str("</article>");
     }

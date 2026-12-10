@@ -24,8 +24,7 @@
         <button type="button" id="imprimir">Imprimir / Guardar como PDF</button>
     </nav>
     <main class="receta-hoja" aria-label="Receta ambulatoria">
-        @foreach(['Rp:', 'Prescripción:'] as $titulo)
-            @php($dispensacion = $loop->first)
+        @foreach(['Rp:' => true, 'Prescripción:' => false] as $titulo => $dispensacion)
             <article class="receta-mitad">
                 @if($logo)
                     <img class="receta-marca-agua" src="{{ $logo }}" alt="">
@@ -41,6 +40,7 @@
                 @endif
                 <dl class="receta-datos" aria-label="Datos del paciente">
                     <div><dt>Fecha de atención</dt><dd>{{ Carbon::parse($cita->inicio, $zona)->format('d/m/Y') }}</dd></div>
+                    <div><dt>Turno</dt><dd>{{ $cita->id }}</dd></div>
                     <div><dt>Paciente</dt><dd>{{ $paciente }}</dd></div>
                     <div><dt>Identificación</dt><dd>{{ $cita->identificacion }}</dd></div>
                     <div><dt>Edad</dt><dd>{{ $edad ? $edad->y.' años'.($edad->y < 5 ? ', '.$edad->m.' meses' : '') : 'Sin registrar' }}</dd></div>

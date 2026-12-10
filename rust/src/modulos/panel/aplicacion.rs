@@ -72,6 +72,8 @@ pub fn ruta_nativa(ruta: &str) -> Option<&'static str> {
         "configuracion.roles.index" => Some(crate::modulos::configuracion::roles::RUTA_ROLES),
         "configuracion.usuarios.index" => Some(crate::modulos::configuracion::usuarios::RUTA_USUARIOS),
         "configuracion.catalogos-ambulatorio.index" => Some("/configuraciones/catalogos-ambulatorio"),
+        "disenador-formularios.index" => Some(crate::modulos::configuracion::formularios::DISENO),
+        "formularios-dinamicos.index" => Some(crate::modulos::configuracion::formularios::PUBLICADOS),
         "auditoria.logs.index" => Some(crate::modulos::configuracion::auditoria::RUTA_BITACORA),
         "configuracion.ubicaciones.index" => Some(crate::modulos::configuracion::ubicaciones::RUTA_UBICACIONES),
         "inventarios.bodegas.index" => Some("/inventarios/bodegas"),

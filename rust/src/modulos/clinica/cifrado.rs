@@ -38,7 +38,7 @@ impl CifradoClinico {
         Ok(Self { claves })
     }
 
-    pub(super) fn abrir(&self, contenido: &str) -> Result<Value, CifradoInvalido> {
+    pub(crate) fn abrir(&self, contenido: &str) -> Result<Value, CifradoInvalido> {
         let plano = self.descifrar(contenido, MAX_CONTENIDO)?;
         let mut lector = LectorPhp {
             datos: &plano,
@@ -96,7 +96,7 @@ impl CifradoClinico {
         self.cifrar(plano.into_bytes())
     }
 
-    pub(super) fn sellar_valor(&self, valor: &Value) -> Result<String, CifradoInvalido> {
+    pub(crate) fn sellar_valor(&self, valor: &Value) -> Result<String, CifradoInvalido> {
         let mut plano = String::new();
         escribir_php(&mut plano, valor, 0)?;
         self.cifrar(plano.into_bytes())

@@ -19,6 +19,7 @@ pub struct Cuenta {
     pub foto: Option<String>,
     nombre_empresa: Option<String>,
     global: bool,
+    sistemas: bool,
     reglas: Vec<(String, String, bool, bool)>,
 }
 
@@ -58,10 +59,13 @@ impl Cuenta {
             Option<String>,
             Option<bool>,
             Option<String>,
+            bool,
         );
         let fila: Option<Fila> = db.exec_first(
             "SELECT u.name, u.email, u.is_admin, u.is_admin_global, u.id_empresa, e.id, COALESCE(NULLIF(e.nombre_comercial, ''), e.razon_social),
-                    e.configuracion_inicial_pendiente, u.foto
+                    e.configuracion_inicial_pendiente, u.foto,
+                    EXISTS (SELECT 1 FROM rol_usuario ru JOIN roles r ON r.id = ru.id_rol AND r.id_empresa = ru.id_empresa
+                            WHERE ru.id_usuario = u.id AND ru.id_empresa = e.id AND LOWER(TRIM(r.nombre)) = 'sistemas')
              FROM users u LEFT JOIN erp_empresas e ON e.id = u.id_empresa AND e.deleted_at IS NULL
              WHERE u.id = ? AND u.activo AND (NOT u.debe_cambiar_clave OR ?)",
             (id, asignable),
@@ -76,6 +80,7 @@ impl Cuenta {
             nombre_empresa,
             pendiente,
             foto,
+            sistemas,
         )) = fila
         else {
             return Ok(None);
@@ -112,11 +117,16 @@ impl Cuenta {
             foto,
             nombre_empresa,
             global,
+            sistemas,
             reglas,
         }))
     }
 
     pub(crate) fn permiso(&self, opcion: &str, accion: &str) -> bool {
+        if matches!(opcion, "disenador-formularios.index" | "formularios-dinamicos.index") {
+            return matches!(accion, "leer" | "escribir" | "actualizar")
+                && self.empresa.is_some() && (self.es_global() || self.sistemas);
+        }
         let Ok(contexto) = ContextoAutorizado::validar(
             self.usuario,
             self.empresa,

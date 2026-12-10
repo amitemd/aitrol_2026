@@ -1,5 +1,11 @@
 # Estado de la migración
 
+## Formularios dinámicos en Rust
+
+El panel nativo abre Diseñador de formularios y Formularios publicados con la sesión Rust. El servidor aplica la misma regla en el menú y en todas las rutas del módulo. El rol Sistemas se verifica en la empresa activa. El superadministrador accede con su propia empresa activa.
+
+Rust usa el esquema existente y el cifrado compatible con Laravel. La prueba HTTP local con MariaDB descartable verificó el menú, acceso de ambos perfiles, rechazo a otros perfiles, aislamiento por empresa, borrador, sandbox, publicación y envío sin duplicados. La compilación de Rust y la comprobación de JavaScript pasaron.
+
 ## Especialidad de profesionales en Ambulatorio
 
 Se usa el catálogo de especialidades ambulatorias de cada empresa y se guarda una especialidad principal opcional por profesional. En Laravel se asigna en la ficha de usuario. En Rust se puede asignar desde el alta o desde la sección Profesionales de los catálogos de Ambulatorio. Nuevo turno propaga la especialidad al seleccionar al profesional y el servidor la resuelve desde la cuenta al guardar.
@@ -9,6 +15,10 @@ La migración `2026_12_10_194322_asignar_especialidad_a_profesionales_ambulatori
 En Edge se verificaron dos profesionales con especialidades diferentes y el regreso a selección manual para uno sin asignación. En Laravel pasaron dos pruebas HTTP con 15 aserciones, incluido el rechazo de una especialidad de otra empresa. En Rust pasaron las 12 pruebas clínicas locales. La integración con MariaDB quedó pendiente porque la instancia descartable falló durante el arranque.
 
 ## Recetas, Laboratorio y Banco de imágenes
+
+La receta de Ambulatorio abre el mismo formato desde la atención actual y el historial, tanto en Rust como en Laravel. En A4 horizontal, la mitad «Rp» presenta el medicamento y la cantidad a dispensar. La mitad «Prescripción» muestra la pauta y las indicaciones. Ambas conservan la identificación, las alergias, la autoría y el espacio para firma y sello. La marca y el contacto se toman de la empresa activa cuando están configurados.
+
+La suite de Ambulatorio en Laravel pasó 26 pruebas con SQLite en memoria. Rust respondió HTTP 200 para la receta actual y la anterior, y HTTP 404 al consultarlas desde otra empresa en MariaDB descartable. La impresión local en Edge verificó el tamaño A4 horizontal y la continuación de indicaciones extensas en páginas adicionales.
 
 La revisión de IECED siguió las entradas del buscador HC4 y las delegaciones a Laboratorio y procedimientos. El checkout `main` mantiene Laravel 13.44.1 con paquetes por dominio y Rust/Axum como servidor nativo. La [matriz funcional](MIGRATION_PARITY_MATRIX.md#recetas-laboratorio-y-banco-de-imágenes) distingue cada opción, el equivalente y su verificación.
 

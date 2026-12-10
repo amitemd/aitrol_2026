@@ -2,6 +2,7 @@ pub(in crate::modulos) mod administracion;
 pub mod auditoria;
 pub mod admin_menu;
 pub(crate) mod empresas;
+pub(crate) mod formularios;
 pub mod http;
 pub mod importaciones;
 pub(crate) mod mantenimiento;

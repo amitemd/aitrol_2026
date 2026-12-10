@@ -1,5 +1,7 @@
 {
   "destinos": {
+    "disenador-formularios.index": "Diseñador de formularios",
+    "formularios-dinamicos.index": "Formularios publicados",
     "configuracion.mantenimiento.index": "Configuración · Mantenimiento del servidor",
     "configuracion.catalogos-ambulatorio.index": "Catálogos de Ambulatorio",
     "auditoria.logs.index": "Bitácora",
