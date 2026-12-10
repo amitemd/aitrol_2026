@@ -139,9 +139,9 @@ final class AtencionAmbulatoria
         });
     }
 
-    public function ultimaNota(int $turno, int $actor, string $tipo): ?array
+    public function ultimaNota(int $turno, int $actor, string $tipo, ?string $clave = null): ?array
     {
-        return $this->repositorio->ultimaNota($turno, $actor, $tipo);
+        return $this->repositorio->ultimaNota($turno, $actor, $tipo, $clave);
     }
 
     public function guardarAntecedente(int $empresa, int $turno, int $actor, bool $administrador, string $categoria, int $revision, string $clave, array $contenido): void
@@ -176,6 +176,9 @@ final class AtencionAmbulatoria
             }
 
             $anterior = $this->repositorio->ultimaNota($id, $actor, $tipo);
+            if ($tipo === 'receta' && $revision > 0 && ($anterior['clave'] ?? null) !== $clave) {
+                $anterior = $this->repositorio->ultimaNota($id, $actor, $tipo, $clave);
+            }
             $mismaNota = $anterior !== null && $anterior['clave'] === $clave;
             $posteriorAlCierre = $turno->estado === 'atendido' && $tipo === 'evolucion';
             $anteriorEditable = $anterior !== null && (! $posteriorAlCierre || ($anterior['contenido']['posterior_al_cierre'] ?? false));

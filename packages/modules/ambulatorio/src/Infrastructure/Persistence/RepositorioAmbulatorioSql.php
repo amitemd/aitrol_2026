@@ -140,9 +140,10 @@ final class RepositorioAmbulatorioSql implements RepositorioAmbulatorio
         return $this->registros($turno)->where('tipo', $tipo)->where('incompleto', false)->exists();
     }
 
-    public function ultimaNota(int $turno, int $actor, string $tipo): ?array
+    public function ultimaNota(int $turno, int $actor, string $tipo, ?string $clave = null): ?array
     {
         $nota = $this->registros($turno)->where('id_usuario', $actor)->where('tipo', $tipo)
+            ->when($clave !== null, fn (Builder $consulta) => $consulta->where('clave', $clave))
             ->whereNotNull('revision_nota')->orderByDesc('id')->first();
 
         return $nota === null ? null : [

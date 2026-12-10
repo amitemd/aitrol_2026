@@ -13,6 +13,7 @@
     <form method="post" action="{{ route('ambulatorio.registros.store', $cita->id) }}" class="amb-form" enctype="multipart/form-data" data-preserve>
         @csrf
         <input type="hidden" name="tipo_registro" value="{{ $tipoRegistro }}">
+        <input type="hidden" name="panel_registro" value="{{ $panel }}">
         <input type="hidden" name="clave" value="{{ \Illuminate\Support\Str::uuid() }}">
         <p class="amb-inline-status" role="alert" data-form-error hidden></p>
         @if($tipoRegistro === 'consulta')
@@ -116,8 +117,8 @@
                         @foreach($subtiposProcedimiento as $valor => $etiqueta)<option value="{{ $valor }}">{{ $etiqueta }}</option>@endforeach
                     </select></label>
                 @endif
-                <label>{{ $tipoRegistro === 'receta' ? 'Medicamento' : 'Título' }}<input name="amb_titulo" maxlength="180" required></label>
-                <label>{{ $tipoRegistro === 'receta' ? 'Dosis, vía, frecuencia, duración e indicaciones' : 'Detalle' }}<textarea name="amb_detalle" rows="5" maxlength="16000" required></textarea></label>
+                <label>{{ match($tipoRegistro) { 'receta' => 'Medicamento', 'orden_lab' => 'Nombre de la orden', default => 'Título' } }}<input name="amb_titulo" maxlength="180" required></label>
+                <label>{{ match($tipoRegistro) { 'receta' => 'Dosis, vía, frecuencia, duración e indicaciones', 'orden_lab' => 'Exámenes e indicaciones', default => 'Detalle' } }}<textarea name="amb_detalle" rows="5" maxlength="16000" required></textarea></label>
                 @if(in_array($tipoRegistro, $tiposConAdjunto, true))
                     <label>{{ $tipoRegistro === 'imagen_clinica' ? 'Imagen (JPG o PNG, hasta 1,5 MB)' : 'Adjunto clínico (PDF, JPG o PNG, hasta 1,5 MB)' }}
                         <input type="file" name="archivo_clinico" accept="{{ $tipoRegistro === 'imagen_clinica' ? 'image/jpeg,image/png' : 'application/pdf,image/jpeg,image/png' }}" @required($tipoRegistro === 'imagen_clinica')>

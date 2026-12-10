@@ -66,6 +66,11 @@
             </div>
         @endif
         <div class="amb-record-list" @if(in_array($panel, ['consulta', 'recetas'], true)) data-historial-notas="{{ $urlPanel }}" @endif>
+            @if($panel === 'banco-imagenes')
+                <a class="amb-inline-action" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => 'imagenes']) }}#panel-clinico">
+                    @include('ambulatorio::icono', ['icono' => 'arrow-right']) Imágenes y estudios diagnósticos
+                </a>
+            @endif
             @if($panel === 'historia')
                 <h3 class="amb-record-group">Visitas del paciente</h3>
                 @forelse($visitas as $visita)
@@ -112,7 +117,18 @@
                 @if($registros->isNotEmpty())
                     <h3 class="amb-record-group">Recetas anteriores</h3>
                 @endif
-            @endif
+                @foreach($registros->getCollection()->groupBy('id_turno') as $turnoReceta => $medicamentosAnteriores)
+                    <div class="amb-panel-actions">
+                        <a class="amb-btn amb-small" href="{{ route('ambulatorio.recetas.imprimir', $turnoReceta) }}" target="_blank" rel="noopener">
+                            @include('ambulatorio::icono', ['icono' => 'printer'])
+                            Imprimir receta del {{ \Illuminate\Support\Carbon::parse($medicamentosAnteriores->first()->inicio_turno)->format('d/m/Y H:i') }}
+                        </a>
+                    </div>
+                    @foreach($medicamentosAnteriores as $registro)
+                        @include('ambulatorio::ficha-registro', ['abierto' => false, 'puedeRetirarReceta' => false])
+                    @endforeach
+                @endforeach
+            @else
             @forelse($registros as $registro)
                 @if(!in_array($panel, ['historia', 'recetas'], true) && !($soloEstaVisita ?? false))
                     @if(($loop->first && !$registros->onFirstPage()) || ($loop->index === 1 && $registros->onFirstPage()))
@@ -128,6 +144,7 @@
             @empty
                 @if($panel !== 'recetas')<p class="amb-muted">No hay registros en esta sección.</p>@endif
             @endforelse
+            @endif
         </div>
         @include('ambulatorio::paginas', ['paginas' => $registros])
     @else

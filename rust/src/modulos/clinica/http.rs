@@ -940,6 +940,9 @@ async fn cargar(
                         notas.tipos_registro = seccion.tipos.iter().copied()
                             .filter(|tipo| !matches!(*tipo, "consulta" | "evolucion")
                                 && registro::permitido(tipo, &turno.estado)).collect();
+                        if notas.tipos_registro.contains(&"orden_lab") {
+                            notas.examenes_favoritos = repo.recursos(empresa.id, usuario, "favoritos", true, 1).map_err(fallo)?;
+                        }
                         notas.opciones = registro::Opciones::cargar(repo.0, cifrado, empresa.id, id, &notas.tipos_registro)
                             .map_err(|error| error.respuesta().0)?;
                     }

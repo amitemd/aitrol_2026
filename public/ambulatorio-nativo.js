@@ -866,8 +866,27 @@ for (const formulario of document.querySelectorAll("[data-registro-clinico]")) {
     const estado = formulario.querySelector("[data-registro-estado]");
     const boton = formulario.querySelector('button[type="submit"]');
     const categoria = formulario.elements.namedItem("categoria");
+    const favorito = formulario.querySelector("[data-examen-favorito]");
     const clave = formulario.elements.namedItem("clave");
     let guardando = false;
+
+    favorito?.addEventListener("change", () => {
+        const opcion = favorito.selectedOptions[0];
+        if (!opcion?.value) return;
+        const detalle = formulario.elements.namedItem("amb_detalle");
+        const examenes = new Set([detalle.value, opcion.dataset.examen || opcion.textContent]
+            .flatMap((texto) => texto.split(/\r?\n/).map((linea) => linea.trim()).filter(Boolean)));
+        const agrupados = [...examenes].join("\n");
+        if (agrupados.length > detalle.maxLength) {
+            estado.textContent = "La orden alcanzó el límite de texto. Revisa los exámenes antes de agregar más.";
+            return;
+        }
+        formulario.elements.namedItem("amb_titulo").value ||= opcion.textContent;
+        detalle.value = agrupados;
+        favorito.value = "";
+        window.jQuery?.(favorito).trigger("change.select2");
+        detalle.focus();
+    });
 
     categoria?.addEventListener("change", () => {
         const opcion = categoria.selectedOptions[0];

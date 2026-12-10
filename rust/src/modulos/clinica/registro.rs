@@ -248,8 +248,10 @@ pub(super) struct Solicitud {
 impl Solicitud {
     pub(super) fn leer(datos: Value) -> Result<Self, Error> {
         let nombre = datos["tipo_registro"].as_str().unwrap_or_default();
+        let panel = datos["panel_registro"].as_str();
         let (seccion, tipo) = SECCIONES_CLINICAS
-            .iter()
+            .iter().filter(|seccion| Some(seccion.clave) == panel)
+            .chain(SECCIONES_CLINICAS.iter())
             .find_map(|seccion| {
                 seccion
                     .tipos

@@ -585,7 +585,8 @@ impl DatosClinicos<'_> {
              JOIN amb_registros r ON r.id = resumen.ultimo JOIN users u ON u.id = r.id_usuario"),
             (empresa, turno),
         )?.into_iter().map(|(turno, tipo, fecha, autor, total, id, contenido, autor_id)| (
-            RegistroClinico { id, turno, tipo, fecha, autor, autor_id, contenido: Some(contenido), adjunto: false, orden_resuelta: false }, total, id,
+            RegistroClinico { id, turno, tipo, fecha, autor, autor_id, contenido: Some(contenido), adjunto: false,
+                resultado: None, contenido_resultado: None, adjunto_resultado: false, procedimiento: None }, total, id,
         )).collect())
     }
 
@@ -647,17 +648,21 @@ impl DatosClinicos<'_> {
         );
         let mut sql = format!("SELECT r.id, t.id, r.tipo, {fecha}, u.name, r.contenido,
              EXISTS (SELECT 1 FROM amb_adjuntos a WHERE a.id_registro = r.id),
-             EXISTS (SELECT 1 FROM amb_registros resultado WHERE resultado.id_orden = r.id), r.id_usuario
+             resultado.id, r.id_usuario, resultado.contenido,
+             EXISTS (SELECT 1 FROM amb_adjuntos a WHERE a.id_registro = resultado.id), procedimiento.contenido
              FROM amb_turnos actual
              JOIN amb_turnos t ON t.id_empresa = actual.id_empresa AND t.id_paciente = actual.id_paciente
              JOIN amb_registros r ON r.id_turno = t.id
              JOIN users u ON u.id = r.id_usuario
+             LEFT JOIN amb_registros resultado ON resultado.id_orden = r.id AND resultado.id_turno = t.id
+                AND NOT resultado.incompleto AND (r.tipo <> 'orden_lab' OR resultado.tipo = 'resultado_lab')
+             LEFT JOIN amb_registros procedimiento ON procedimiento.id = r.id_procedimiento AND procedimiento.id_turno = t.id
              WHERE actual.id_empresa = ? AND actual.id = ? AND NOT r.incompleto AND r.tipo <> 'receta_eliminada'");
         let mut valores = vec![Value::from(empresa), Value::from(turno)];
         match panel {
             PanelFicha::Resumen => sql.push_str(" AND t.id = actual.id"),
             PanelFicha::Seccion(seccion) => {
-                if matches!(seccion.clave, "recetas" | "cobertura") {
+                if seccion.clave == "cobertura" {
                     sql.push_str(" AND t.id = actual.id");
                 }
                 sql.push_str(" AND r.tipo IN (");
@@ -668,13 +673,17 @@ impl DatosClinicos<'_> {
             PanelFicha::Historia => {}
             PanelFicha::Bitacora | PanelFicha::Proximos => return Ok(Vec::new()),
         }
-        sql.push_str(" ORDER BY r.id DESC LIMIT 16 OFFSET ?");
+        if panel.clave() == "recetas" {
+            sql.push_str(" ORDER BY CASE WHEN t.id = actual.id THEN 0 ELSE 1 END, r.id DESC LIMIT 16 OFFSET ?");
+        } else {
+            sql.push_str(" ORDER BY r.id DESC LIMIT 16 OFFSET ?");
+        }
         valores.push(Value::from(u64::from(pagina - 1) * 15));
         Ok(self
             .0
-            .exec::<(u64, u64, String, String, String, String, bool, bool, u64), _>(sql, Params::Positional(valores))?
+            .exec::<(u64, u64, String, String, String, String, bool, Option<u64>, u64, Option<String>, bool, Option<String>), _>(sql, Params::Positional(valores))?
             .into_iter()
-            .map(|(id, turno, tipo, fecha, autor, contenido, adjunto, orden_resuelta, autor_id)| RegistroClinico {
+            .map(|(id, turno, tipo, fecha, autor, contenido, adjunto, resultado, autor_id, contenido_resultado, adjunto_resultado, procedimiento)| RegistroClinico {
                 id,
                 turno,
                 tipo,
@@ -683,7 +692,10 @@ impl DatosClinicos<'_> {
                 autor_id,
                 contenido: Some(contenido),
                 adjunto,
-                orden_resuelta,
+                resultado,
+                contenido_resultado,
+                adjunto_resultado,
+                procedimiento,
             })
             .collect())
     }
@@ -1167,6 +1179,22 @@ mod pruebas {
         assert_eq!(cifrado.abrir(&contenidos[0]).unwrap()["amb_detalle"], "ORIGINAL");
         assert_eq!(cifrado.abrir(&contenidos[1]).unwrap()["amb_detalle"], "SEGUIMIENTO");
         assert_eq!(repo.bitacora(11, id).unwrap().len(), 5);
+        let contenido_lab = cifrado.sellar([("amb_titulo", &json!("Examen sintético"))].into_iter()).unwrap();
+        let insertar = "INSERT INTO amb_registros (id_turno, id_usuario, tipo, contenido, created_at) VALUES (?, 7, ?, ?, UTC_TIMESTAMP())";
+        repo.0.exec_drop(insertar, (id, "orden_lab", &contenido_lab)).unwrap();
+        let orden: u64 = repo.0.exec_first("SELECT id FROM amb_registros WHERE id_turno = ? AND tipo = 'orden_lab'", (id,)).unwrap().unwrap();
+        repo.0.exec_drop("INSERT INTO amb_registros (id_turno, id_usuario, tipo, contenido, id_orden, created_at)
+            VALUES (?, 7, 'resultado_lab', ?, ?, UTC_TIMESTAMP())", (id, &contenido_lab, orden)).unwrap();
+        repo.0.exec_drop(insertar, (id, "receta", &contenido_lab)).unwrap();
+        repo.0.exec_drop(insertar, (ocupa, "receta", &contenido_lab)).unwrap();
+        let lab = PanelFicha::desde("laboratorio").unwrap();
+        let registros = repo.indice_historia(11, id, &lab, 1).unwrap();
+        let solicitud = registros.iter().find(|registro| registro.id == orden).unwrap();
+        assert!(solicitud.resultado.is_some() && solicitud.contenido_resultado.is_some());
+        assert!(repo.indice_historia(12, id, &lab, 1).unwrap().is_empty());
+        let recetas = PanelFicha::desde("recetas").unwrap();
+        let registros = repo.indice_historia(11, id, &recetas, 1).unwrap();
+        assert_eq!(registros.iter().map(|registro| registro.turno).collect::<Vec<_>>(), vec![id, ocupa]);
         assert!(
             repo.guardar_recurso(11, 7, "horarios", true, None, "Lunes", "09:00-17:00")
                 .unwrap()

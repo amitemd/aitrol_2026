@@ -217,7 +217,7 @@ final class AmbulatorioController
         if ($fragmento !== '' && ! $request->wantsJson()) {
             $request->session()->keep(['errors', '_old_input', 'estado_ok']);
 
-            return to_route('ambulatorio.ficha', ['turno' => $turno] + $request->only('panel', 'page', 'visitas', 'solo_visita', 'completa', 'vista', 'principal'));
+            return to_route('ambulatorio.ficha', ['turno' => $turno] + $request->only('panel', 'page', 'visitas', 'solo_visita', 'completa', 'vista', 'principal', 'editar_receta'));
         }
 
         $cita = $fragmento === '' ? $this->consultas->ficha($turno) : $this->consultas->contextoFicha($turno);
@@ -244,7 +244,7 @@ final class AmbulatorioController
         abort_unless(in_array($panelPrincipal, $this->panelesFicha(), true), 404);
         $soloEstaVisita = isset($tarjetas[$panel]) && ! in_array($panel, ['recetas', 'cobertura'], true) && $request->boolean('solo_visita');
         $consultaPagina = ['panel' => $panel] + ($vistaDividida ? ['vista' => 'dividida', 'principal' => $panelPrincipal] : [])
-            + $request->only('page', 'visitas', 'solo_visita');
+            + $request->only('page', 'visitas', 'solo_visita', 'editar_receta');
         $navegacion = ['turno' => $turno] + $consultaPagina;
         $navegacionPrincipal = $vistaDividida ? ['turno' => $turno, 'panel' => $panelPrincipal] : $navegacion;
 
@@ -332,10 +332,18 @@ final class AmbulatorioController
         $ordenes = array_intersect($tiposDisponibles, array_keys(FlujoAmbulatorio::RESULTADOS)) !== []
             ? $this->consultas->ordenesPendientes($turno)
             : collect();
+        $recetaActual = $panel === 'recetas' ? $this->consultas->recetaDelTurno($cita->id_paciente, $turno) : collect();
+        $edicionReceta = null;
+        if (isset($consultaPagina['editar_receta'])) {
+            $clave = $consultaPagina['editar_receta'];
+            abort_unless(is_string($clave) && Str::isUuid($clave) && in_array('receta', $tiposDisponibles, true), 404);
+            $edicionReceta = $this->ambulatorio->ultimaNota($turno, $idUsuario, 'receta', $clave);
+            abort_if($edicionReceta === null, 404);
+        }
 
         $notas = [];
         foreach (array_intersect($tiposDisponibles, array_keys(FlujoAmbulatorio::NOTAS_AUTOGUARDADAS)) as $tipoNota) {
-            $nota = $this->ambulatorio->ultimaNota($turno, $idUsuario, $tipoNota);
+            $nota = $tipoNota === 'receta' && $edicionReceta !== null ? $edicionReceta : $this->ambulatorio->ultimaNota($turno, $idUsuario, $tipoNota);
             if ($tipoNota === 'evolucion' && $cita->estado === 'atendido' && ! ($nota['contenido']['posterior_al_cierre'] ?? false)) {
                 $nota = null;
             }
@@ -345,7 +353,7 @@ final class AmbulatorioController
 
         return [
             'registros' => $registros, 'nombresRegistro' => FlujoAmbulatorio::REGISTROS,
-            'recetaActual' => $panel === 'recetas' ? $this->consultas->recetaDelTurno($cita->id_paciente, $turno) : collect(),
+            'recetaActual' => $recetaActual, 'edicionReceta' => $edicionReceta,
             'coberturaActual' => $panel === 'cobertura' ? ($vista['respaldoVisita'] ?? $this->consultas->coberturaDelTurno($cita->id_paciente, $turno)) : [],
             'visitas' => $panel === 'historia' ? $this->consultas->visitas($cita->id_paciente)->appends($consultaPagina)->fragment($ancla) : null,
             'notas' => $notas, 'diagnosticosSeleccionados' => $codigos === [] ? collect() : $this->consultas->describirCie10($codigos),
@@ -753,7 +761,13 @@ final class AmbulatorioController
             isset($datos['id_orden']) ? (int) $datos['id_orden'] : null, $datos['clave'], $adjunto,
             isset($datos['id_procedimiento']) ? (int) $datos['id_procedimiento'] : null, $triajeDelegado);
 
-        foreach (FlujoAmbulatorio::TARJETAS as $panel => [, , $tipos]) {
+        $panelSolicitado = $request->input('panel_registro');
+        $tarjetas = FlujoAmbulatorio::TARJETAS;
+        if (is_string($panelSolicitado) && isset($tarjetas[$panelSolicitado])) {
+            $tarjetas = [$panelSolicitado => $tarjetas[$panelSolicitado]] + $tarjetas;
+        }
+
+        foreach ($tarjetas as $panel => [, , $tipos]) {
             if (in_array($datos['tipo_registro'], $tipos, true)) {
                 $destino = route('ambulatorio.ficha', ['turno' => $turno, 'panel' => $panel]).'#panel-clinico';
                 $request->session()->flash('estado_ok', 'Registro clínico guardado.');
@@ -769,12 +783,18 @@ final class AmbulatorioController
     {
         $archivo = $this->consultas->adjunto($turno, $registro);
         abort_if($archivo === null, 404);
-        $extension = ['application/pdf' => 'pdf', 'image/jpeg' => 'jpg', 'image/png' => 'png'][$archivo->mime];
+        $extension = ['application/pdf' => 'pdf', 'image/jpeg' => 'jpg', 'image/png' => 'png'][$archivo->mime] ?? null;
+        abort_if($extension === null, 404);
         $disposicion = $request->boolean('vista') && in_array($extension, ['jpg', 'png'], true) ? 'inline' : 'attachment';
 
-        return response(base64_decode(Crypt::decryptString($archivo->contenido)), 200, [
+        $contenido = base64_decode(Crypt::decryptString($archivo->contenido), true);
+        abort_if($contenido === false, 404);
+
+        return response($contenido, 200, [
             'Content-Type' => $archivo->mime,
             'Content-Disposition' => $disposicion.'; filename="adjunto-clinico.'.$extension.'"',
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
         ]);
     }
 

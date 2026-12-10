@@ -42,7 +42,7 @@ final class FlujoAmbulatorio
         'consulta' => ['Consultas y evoluciones', 'clipboard2-pulse', ['consulta', 'evolucion']],
         'recetas' => ['Recetas', 'capsule', ['receta']],
         'ordenes' => ['Órdenes e interconsultas', 'clipboard2-plus', ['orden_lab', 'orden_imagen', 'orden_proc', 'interconsulta']],
-        'laboratorio' => ['Laboratorio', 'droplet', ['resultado_lab']],
+        'laboratorio' => ['Laboratorio', 'droplet', ['orden_lab', 'resultado_lab']],
         'imagenes' => ['Imágenes y estudios', 'image', ['resultado_imagen']],
         'procedimientos' => ['Procedimientos', 'activity', ['procedimiento', 'evolucion_proc']],
         'biopsias' => ['Biopsias', 'file-earmark-medical', ['orden_biopsia', 'biopsia']],

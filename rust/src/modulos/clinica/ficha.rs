@@ -37,6 +37,7 @@ pub(super) struct NotasFicha {
     pub estado: String,
     pub tipos_registro: Vec<&'static str>,
     pub opciones: registro::Opciones,
+    pub examenes_favoritos: Vec<super::dominio::RecursoClinico>,
 }
 
 pub(super) fn pagina(
@@ -469,7 +470,7 @@ fn panel_html(
             formulario_nota(&mut html, id, Tipo::Evolucion, notas.evolucion.as_ref(), &notas.codigos_evolucion, !notas.editar_consulta);
         }
         for tipo in &notas.tipos_registro {
-            formulario_registro(&mut html, id, tipo, &notas.opciones, notas.perfil.as_ref());
+            formulario_registro(&mut html, id, seleccion.panel.clave(), tipo, notas);
         }
         if notas.error_consulta || notas.error_evolucion {
             html.push_str(r#"<p class="amb-muted">No se pudo abrir una de las notas para edición.</p>"#);
@@ -492,13 +493,20 @@ fn panel_html(
     let hay_mas = match &seleccion.contenido {
         ContenidoFicha::Registros(registros) => {
             write!(html, r#"<div class="amb-record-list" data-historial-clinico="{}">"#, seleccion.panel.clave()).unwrap();
+            if seleccion.panel.clave() == "banco-imagenes" {
+                write!(html, r#"<a class="amb-inline-action" href="/ambulatorio/turnos/{id}?panel=imagenes#panel-clinico">Imágenes y estudios diagnósticos</a>"#).unwrap();
+            }
             if registros.is_empty() {
                 html.push_str(r#"<p class="amb-muted">No hay registros en esta sección.</p>"#);
             } else {
-                if seleccion.panel.clave()=="recetas" && cifrado.is_some() {
-                    write!(html,r#"<a class="amb-btn amb-small" href="/ambulatorio/turnos/{id}/receta/imprimir" target="_blank" rel="noopener">Imprimir receta</a>"#).unwrap();
-                }
+                let mut recetas_con_impresion = std::collections::HashSet::new();
                 for registro in registros.iter().take(15) {
+                    if seleccion.panel.clave() == "recetas" && cifrado.is_some()
+                        && recetas_con_impresion.insert(registro.turno)
+                    {
+                        let etiqueta = if registro.turno == id { "Imprimir receta de esta atención" } else { "Imprimir receta anterior" };
+                        write!(html, r#"<a class="amb-btn amb-small" href="/ambulatorio/turnos/{}/receta/imprimir" target="_blank" rel="noopener">{etiqueta}</a>"#, registro.turno).unwrap();
+                    }
                     let datos = abrir_registro(registro, cifrado);
                     let tipo = match registro.tipo.as_str() {
                         "consulta" => Some(Tipo::Consulta),
@@ -539,13 +547,36 @@ fn panel_html(
                         }
                     }
                     if matches!(registro.tipo.as_str(), "orden_lab" | "orden_imagen" | "orden_proc" | "orden_biopsia") {
-                        let (clase, estado) = if registro.orden_resuelta { ("atendido", "Con resultado") } else { ("espera", "Pendiente") };
+                        let (clase, estado) = if registro.resultado.is_some() { ("atendido", "Con resultado") } else { ("espera", "Pendiente") };
                         write!(html, r#"<span class="amb-badge amb-{clase}">{estado}</span>"#).unwrap();
+                    }
+                    if registro.tipo == "orden_lab"
+                        && let (Some(cifrado), Some(resultado), Some(contenido)) =
+                            (cifrado, registro.resultado, registro.contenido_resultado.as_deref())
+                        && let Ok(datos) = cifrado.abrir(contenido)
+                    {
+                        let titulo = datos["amb_titulo"].as_str().unwrap_or("Resultado de laboratorio");
+                        let detalle = datos["amb_detalle"].as_str().unwrap_or_default();
+                        write!(html, r#"<details class="amb-record"><summary>Ver resultado de laboratorio</summary><p><strong>{}</strong></p><p class="amb-triaje-nota">{}</p>"#,
+                            escapar(titulo), escapar(detalle)).unwrap();
+                        if registro.adjunto_resultado {
+                            write!(html, r#"<a class="amb-inline-action" href="/ambulatorio/turnos/{}/adjuntos/{resultado}">Descargar resultado</a>"#, registro.turno).unwrap();
+                        }
+                        html.push_str("</details>");
                     }
                     if registro.adjunto {
                         let ruta = format!("/ambulatorio/turnos/{}/adjuntos/{}", registro.turno, registro.id);
                         if registro.tipo == "imagen_clinica" {
-                            write!(html, r#"<img class="amb-estudio-img" src="{ruta}?vista=1" alt="Imagen clínica" loading="lazy">"#).unwrap();
+                            if seleccion.panel.clave() == "banco-imagenes" {
+                                write!(html, "<p>Atención #{} · Imagen de procedimiento</p>", registro.turno).unwrap();
+                                if let (Some(cifrado), Some(procedimiento)) = (cifrado, registro.procedimiento.as_deref())
+                                    && let Ok(datos) = cifrado.abrir(procedimiento)
+                                    && let Some(titulo) = datos["amb_titulo"].as_str()
+                                {
+                                    write!(html, "<p><strong>Procedimiento:</strong> {}</p>", escapar(titulo)).unwrap();
+                                }
+                            }
+                            write!(html, r#"<a href="{ruta}?vista=1" target="_blank" rel="noopener" aria-label="Abrir imagen clínica"><img class="amb-estudio-img" src="{ruta}?vista=1" alt="Imagen clínica" loading="lazy"></a>"#).unwrap();
                         }
                         write!(html, r#"<a class="amb-inline-action" href="{ruta}">Descargar adjunto clínico</a>"#).unwrap();
                     }
@@ -557,7 +588,7 @@ fn panel_html(
                         )
                         .unwrap();
                     }
-                    if registro.tipo=="receta" && seleccion.panel.clave()=="recetas" && !derecha && notas.escritura
+                    if registro.tipo=="receta" && registro.turno == id && seleccion.panel.clave()=="recetas" && !derecha && notas.escritura
                         && notas.estado=="atencion" && (notas.administrador || notas.actor==registro.autor_id)
                     {
                         write!(html,r#"<button type="button" class="amb-btn amb-small" data-retirar-receta="/ambulatorio/turnos/{id}/recetas/{}">
@@ -672,7 +703,9 @@ fn mediciones_triaje(html: &mut String, datos: &Value) {
     html.push_str("</dl>");
 }
 
-fn formulario_registro(html: &mut String, turno: u64, tipo: &str, opciones: &registro::Opciones, perfil: Option<&perfil::Perfil>) {
+fn formulario_registro(html: &mut String, turno: u64, panel: &str, tipo: &str, notas: &NotasFicha) {
+    let opciones = &notas.opciones;
+    let perfil = notas.perfil.as_ref();
     let titulo = match tipo {
         "triaje" => "Registrar triaje".into(),
         "alergias" => "Agregar alergia".into(),
@@ -700,6 +733,7 @@ fn formulario_registro(html: &mut String, turno: u64, tipo: &str, opciones: &reg
     let ancla = if tipo == "alergias" { r#" id="agregar-alergia""# } else { "" };
     write!(html, r#"<form{ancla} method="post" action="/ambulatorio/turnos/{turno}/registros" class="amb-form" data-registro-clinico>
         <input type="hidden" name="tipo_registro" value="{tipo}">
+        <input type="hidden" name="panel_registro" value="{panel}">
         <input type="hidden" name="clave" value="">"#).unwrap();
     if let Some(orden) = orden {
         selector_registro(html, "Orden relacionada", "id_orden", tipo != "procedimiento", opciones.del_tipo(orden));
@@ -770,6 +804,18 @@ fn formulario_registro(html: &mut String, turno: u64, tipo: &str, opciones: &reg
                 <label>Duración en días<input type="number" name="amb_duracion_dias" min="1" max="3650" required></label></div>
                 <p class="amb-inline-status" role="status" data-pauta-total></p>
                 <label>Indicaciones adicionales<textarea name="amb_detalle" maxlength="16000" rows="3"></textarea></label>"#);
+        }
+        "orden_lab" => {
+            if !notas.examenes_favoritos.is_empty() {
+                html.push_str(r#"<label>Exámenes favoritos<select data-examen-favorito data-select2-notificar><option value="">Selecciona para agregar</option>"#);
+                for favorito in &notas.examenes_favoritos {
+                    write!(html, r#"<option value="{}" data-examen="{}">{}</option>"#,
+                        favorito.id, escapar(&favorito.detalle), escapar(&favorito.nombre)).unwrap();
+                }
+                html.push_str("</select></label>");
+            }
+            html.push_str(r#"<label>Nombre de la orden<input name="amb_titulo" maxlength="180" required></label>
+                <label>Exámenes e indicaciones<textarea name="amb_detalle" rows="5" maxlength="16000" required></textarea></label>"#);
         }
         _ => {
             if tipo == "procedimiento" {

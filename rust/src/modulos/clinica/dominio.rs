@@ -40,7 +40,10 @@ pub struct RegistroClinico {
     pub autor_id: u64,
     pub contenido: Option<String>,
     pub adjunto: bool,
-    pub orden_resuelta: bool,
+    pub resultado: Option<u64>,
+    pub contenido_resultado: Option<String>,
+    pub adjunto_resultado: bool,
+    pub procedimiento: Option<String>,
 }
 
 pub struct SeccionClinica {
@@ -55,7 +58,7 @@ pub const SECCIONES_CLINICAS: &[SeccionClinica] = &[
     SeccionClinica { clave: "consulta", nombre: "Consultas y evoluciones", icono: "activity", tipos: &["consulta", "evolucion"] },
     SeccionClinica { clave: "recetas", nombre: "Recetas", icono: "capsule", tipos: &["receta"] },
     SeccionClinica { clave: "ordenes", nombre: "Órdenes e interconsultas", icono: "clipboard2-plus", tipos: &["orden_lab", "orden_imagen", "orden_proc", "interconsulta"] },
-    SeccionClinica { clave: "laboratorio", nombre: "Laboratorio", icono: "droplet", tipos: &["resultado_lab"] },
+    SeccionClinica { clave: "laboratorio", nombre: "Laboratorio", icono: "droplet", tipos: &["orden_lab", "resultado_lab"] },
     SeccionClinica { clave: "imagenes", nombre: "Imágenes y estudios", icono: "image", tipos: &["resultado_imagen"] },
     SeccionClinica { clave: "procedimientos", nombre: "Procedimientos", icono: "activity", tipos: &["procedimiento", "evolucion_proc"] },
     SeccionClinica { clave: "biopsias", nombre: "Biopsias", icono: "shield-plus", tipos: &["orden_biopsia", "biopsia"] },

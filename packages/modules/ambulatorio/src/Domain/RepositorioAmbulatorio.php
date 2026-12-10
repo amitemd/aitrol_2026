@@ -31,7 +31,7 @@ interface RepositorioAmbulatorio
     public function tieneRegistro(int $turno, string $tipo): bool;
 
     /** @return array{clave:string, revision:int, contenido:array, incompleto:bool}|null */
-    public function ultimaNota(int $turno, int $actor, string $tipo): ?array;
+    public function ultimaNota(int $turno, int $actor, string $tipo, ?string $clave = null): ?array;
 
     public function guardarNota(int $turno, int $actor, string $tipo, string $clave, int $revision, array $contenido, bool $incompleto): void;
 

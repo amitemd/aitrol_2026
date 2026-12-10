@@ -42,7 +42,10 @@ final class ConsultasAmbulatorias
         $agenda = $this->agenda();
         if ($laboratorio) {
             $agenda->whereExists(fn (Builder $query) => $query->from('amb_registros as orden')
-                ->leftJoin('amb_registros as resultado', 'resultado.id_orden', '=', 'orden.id')
+                ->leftJoin('amb_registros as resultado', function ($join): void {
+                    $join->on('resultado.id_orden', '=', 'orden.id')->on('resultado.id_turno', '=', 'orden.id_turno')
+                        ->where('resultado.tipo', 'resultado_lab')->where('resultado.incompleto', false);
+                })
                 ->whereColumn('orden.id_turno', 't.id')->where('orden.tipo', 'orden_lab')->whereNull('resultado.id'));
         } else {
             $agenda->where('t.inicio', '>=', $filtros['desde'].' 00:00:00')
@@ -83,7 +86,10 @@ final class ConsultasAmbulatorias
     public function pendientesLaboratorio(): int
     {
         return $this->turnos()->join('amb_registros as r', 'r.id_turno', '=', 't.id')
-            ->leftJoin('amb_registros as resultado', 'resultado.id_orden', '=', 'r.id')
+            ->leftJoin('amb_registros as resultado', function ($join): void {
+                $join->on('resultado.id_orden', '=', 'r.id')->on('resultado.id_turno', '=', 'r.id_turno')
+                    ->where('resultado.tipo', 'resultado_lab')->where('resultado.incompleto', false);
+            })
             ->where('r.tipo', 'orden_lab')->whereNull('resultado.id')->count();
     }
 
@@ -248,12 +254,17 @@ final class ConsultasAmbulatorias
     {
         return $this->historico($paciente)->when($tipos !== [], fn (Builder $consulta) => $consulta->whereIn('r.tipo', $tipos))
             ->join('users as autor', 'autor.id', '=', 'r.id_usuario')
-            ->leftJoin('amb_registros as resultado', 'resultado.id_orden', '=', 'r.id')
+            ->leftJoin('amb_registros as resultado', function ($join): void {
+                $join->on('resultado.id_orden', '=', 'r.id')->on('resultado.id_turno', '=', 'r.id_turno')
+                    ->where('resultado.incompleto', false);
+            })
+            ->leftJoin('amb_adjuntos as adjunto_resultado', 'adjunto_resultado.id_registro', '=', 'resultado.id')
             ->leftJoin('amb_adjuntos as adjunto', 'adjunto.id_registro', '=', 'r.id')
             ->leftJoin('amb_registros as procedimiento', function ($join): void {
                 $join->on('procedimiento.id', '=', 'r.id_procedimiento')->on('procedimiento.id_turno', '=', 'r.id_turno');
             })
-            ->orderByDesc('r.id')->select('r.*', 'autor.name as autor', 'resultado.id as id_resultado',
+            ->orderByDesc('r.id')->select('r.*', 'autor.name as autor', 'resultado.id as id_resultado', 't.inicio as inicio_turno',
+                'resultado.tipo as tipo_resultado', 'resultado.contenido as contenido_resultado', 'adjunto_resultado.id_registro as id_adjunto_resultado',
                 'adjunto.id_registro as id_adjunto', 'adjunto.mime as adjunto_mime', 'procedimiento.contenido as procedimiento');
     }
 
@@ -261,6 +272,8 @@ final class ConsultasAmbulatorias
     {
         $registro->contenido = Crypt::decrypt($registro->contenido);
         $registro->procedimiento = $registro->procedimiento === null ? null : Crypt::decrypt($registro->procedimiento)['amb_titulo'];
+        $registro->resultadoLab = $registro->tipo === 'orden_lab' && $registro->tipo_resultado === 'resultado_lab'
+            ? Crypt::decrypt($registro->contenido_resultado) : null;
 
         return $registro;
     }
@@ -314,7 +327,7 @@ final class ConsultasAmbulatorias
     public function adjunto(int $turno, int $registro): ?stdClass
     {
         return $this->turnos()->where('t.id', $turno)
-            ->join('amb_registros as r', 'r.id_turno', '=', 't.id')->where('r.id', $registro)
+            ->join('amb_registros as r', 'r.id_turno', '=', 't.id')->where('r.id', $registro)->where('r.incompleto', false)
             ->join('amb_adjuntos as a', 'a.id_registro', '=', 'r.id')->first(['a.mime', 'a.contenido']);
     }
 

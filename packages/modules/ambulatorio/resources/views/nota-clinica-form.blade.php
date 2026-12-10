@@ -1,6 +1,7 @@
 @php
     $consulta = $tipoRegistro === 'consulta';
     $receta = $tipoRegistro === 'receta';
+    $editandoReceta = $receta && isset($edicionReceta);
     $texto = $nota['contenido'] ?? [];
     $etiquetas = $consulta ? [
         'amb_motivo' => ['Motivo', 2], 'amb_enfermedad_actual' => ['Enfermedad actual', 3],
@@ -11,7 +12,7 @@
         : ['amb_titulo' => ['Motivo del seguimiento', 1], 'amb_detalle' => ['Evolución clínica', 5]]);
 @endphp
 <details class="amb-create" @if($nota || $receta) open @endif>
-    <summary><span>@include('ambulatorio::icono', ['icono' => $consulta ? 'clipboard2-pulse' : ($receta ? 'capsule' : 'activity')]) {{ $consulta ? 'Nota de consulta' : ($receta ? 'Nueva receta' : 'Evolución clínica') }}</span><span class="amb-plus" aria-hidden="true"></span></summary>
+    <summary><span>@include('ambulatorio::icono', ['icono' => $consulta ? 'clipboard2-pulse' : ($receta ? 'capsule' : 'activity')]) {{ $consulta ? 'Nota de consulta' : ($receta ? ($editandoReceta ? 'Editar medicamento' : 'Nueva receta') : 'Evolución clínica') }}</span><span class="amb-plus" aria-hidden="true"></span></summary>
     <form method="post" action="{{ route('ambulatorio.notas.autoguardar', $cita->id) }}" class="amb-form amb-nota-form"
         data-autoguardar data-siguiente="{{ \Illuminate\Support\Str::uuid() }}">
         @csrf
@@ -58,9 +59,11 @@
         <div class="amb-nota-pie">
             <span role="status" data-nota-estado>{{ $nota ? ($nota['incompleto'] ? 'Borrador guardado' : 'Guardado') : 'Autoguardado activo' }}</span>
             <button class="amb-btn amb-small" type="button" data-nota-reintentar hidden>@include('ambulatorio::icono', ['icono' => 'save']) Reintentar</button>
-            @unless($consulta)
+            @if($editandoReceta)
+                <a class="amb-inline-action" href="{{ route('ambulatorio.ficha', ['turno' => $cita->id, 'panel' => 'recetas']) }}#panel-clinico">Volver a la receta</a>
+            @elseif(!$consulta)
                 <button class="amb-btn amb-small" type="button" data-nota-nueva @if(!$nota || $nota['incompleto']) hidden @endif>@include('ambulatorio::icono', ['icono' => 'plus']) {{ $receta ? 'Nuevo medicamento' : 'Nueva evolución' }}</button>
-            @endunless
+            @endif
         </div>
         <noscript>Activa JavaScript para que la nota se guarde mientras escribes.</noscript>
     </form>

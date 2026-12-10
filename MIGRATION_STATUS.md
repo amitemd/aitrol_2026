@@ -1,5 +1,24 @@
 # Estado de la migración
 
+## Recetas, Laboratorio y Banco de imágenes
+
+La revisión de IECED siguió las entradas del buscador HC4 y las delegaciones a Laboratorio y procedimientos. El checkout `main` mantiene Laravel 13.44.1 con paquetes por dominio y Rust/Axum como servidor nativo. La [matriz funcional](MIGRATION_PARITY_MATRIX.md#recetas-laboratorio-y-banco-de-imágenes) distingue cada opción, el equivalente y su verificación.
+
+| Área | Archivos del cambio |
+| --- | --- |
+| Flujo y persistencia Laravel | `packages/modules/ambulatorio/src/Application/AtencionAmbulatoria.php`, `src/Domain/{FlujoAmbulatorio,RepositorioAmbulatorio}.php`, `src/Infrastructure/Http/AmbulatorioController.php` y `src/Infrastructure/Persistence/{ConsultasAmbulatorias,RepositorioAmbulatorioSql}.php`. |
+| Interfaz Laravel | `packages/modules/ambulatorio/resources/views/{ficha-panel,ficha-registro,nota-clinica-form,registro-form}.blade.php` y `public/ambulatorio.js`. |
+| Servicio e interfaz Rust | `rust/src/modulos/clinica/{dominio,ficha,http,persistencia,registro}.rs` y `public/ambulatorio-nativo.js`. |
+| Pruebas y evidencia | `tests/Feature/AmbulatorioTest.php`, prueba nativa en `persistencia.rs`, esta página y `MIGRATION_PARITY_MATRIX.md`. |
+
+El Banco de imágenes usa el almacenamiento clínico cifrado existente. Las consultas y la descarga fijan el turno y la empresa de origen. El permiso vigente de lectura de ficha determina el acceso dentro de la empresa. Laboratorio agrupa favoritos e indicaciones en el registro ambulatorio de orden y recupera el resultado vinculado. Eso preserva la distinción entre la solicitud y el informe. Las recetas usan el documento de impresión existente por turno. El editor de líneas de Laravel conserva la autoría y utiliza la revisión del registro guardado.
+
+Pasaron 25 pruebas HTTP de Laravel con 673 aserciones en SQLite en memoria. Se comprobó el intento de cruce de una captura con un turno de otro paciente, acceso desde otra empresa, descarga PDF de resultado, reenvío de orden, consulta después del cierre y corrección de una línea de receta con revisión. Pint, la comprobación de sintaxis de JavaScript y la revisión del diff terminaron sin errores.
+
+Pasaron 12 pruebas clínicas de Rust y la integración dedicada en MariaDB descartable. La integración recuperó las recetas de dos atenciones del mismo paciente, comprobó que la visita actual aparezca primero y que el resultado permanezca asociado a su propia orden. También verificó la ausencia de registros al consultar desde otra empresa.
+
+El PDF sintético generado con Edge desde la respuesta de impresión fue válido. La prueba de la respuesta verificó la cantidad persistida de 90 tabletas y la frecuencia registrada. El formato existente se imprime o se guarda como PDF desde el navegador. El cambio usa las tablas actuales y quedó sin migraciones, despliegues ni publicaciones a Git. `tests/` conserva la exclusión de Git existente en este checkout.
+
 ## Ambulatorio frente a IECED
 
 La rama `main` contiene la entrada PHP en `public/index.php`, Laravel 13.44.1 con PHP 8.4.27, y la alternativa Rust/Axum en `rust/`. El módulo Laravel conserva los límites de aplicación, dominio e infraestructura del paquete Ambulatorio. El router de Rust sirve su propia ficha o redirige a Laravel cuando se configura `AITROL_CLINICA_LARAVEL_ORIGIN`. La copia de IECED se inspeccionó en solo lectura. La [matriz de paridad](MIGRATION_PARITY_MATRIX.md#ambulatorio-frente-a-ieced) distingue los flujos comprobados de los pendientes.

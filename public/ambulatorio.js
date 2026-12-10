@@ -539,6 +539,20 @@ function prepararControlesClinicos(root) {
                     const button = optionButton.cloneNode(true);
                     button.querySelector('span').textContent = entry.nombre;
                     button.addEventListener('click', async () => {
+                        if (form.elements.tipo_registro.value === 'orden_lab') {
+                            const detalle = form.elements.amb_detalle;
+                            const examenes = new Set([detalle.value, entry.detalle || entry.nombre]
+                                .flatMap((texto) => texto.split(/\r?\n/).map((linea) => linea.trim()).filter(Boolean)));
+                            const agrupados = [...examenes].join('\n');
+                            if (agrupados.length > detalle.maxLength) {
+                                results.textContent = 'La orden alcanzó el límite de texto. Revisa los exámenes antes de agregar más.';
+                                return;
+                            }
+                            form.elements.amb_titulo.value ||= entry.nombre;
+                            detalle.value = agrupados;
+                            detalle.focus();
+                            return;
+                        }
                         if (form.elements.amb_titulo.value || form.elements.amb_detalle.value) {
                             const confirmacion = await window.aitrolAlertas.presentar({
                                 icon: 'warning', titleText: 'Reemplazar el contenido',
