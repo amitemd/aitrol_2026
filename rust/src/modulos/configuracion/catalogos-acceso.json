@@ -1,5 +1,6 @@
 {
   "destinos": {
+    "configuracion.mantenimiento.index": "Configuración · Mantenimiento del servidor",
     "configuracion.catalogos-ambulatorio.index": "Catálogos de Ambulatorio",
     "auditoria.logs.index": "Bitácora",
     "tributario.formulario-103.index": "Tributario · Formulario 103",

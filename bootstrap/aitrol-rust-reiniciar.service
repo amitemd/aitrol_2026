@@ -1,0 +1,15 @@
+[Unit]
+Description=Reinicia el servicio Aitrol Rust
+ConditionPathExists=/var/lib/aitrol-mantenimiento/reiniciar
+
+[Service]
+Type=oneshot
+ExecStartPre=/usr/bin/sleep 2
+ExecStart=/usr/bin/systemctl restart aitrol-rust.service
+ExecStopPost=/usr/bin/rm -f -- /var/lib/aitrol-mantenimiento/reiniciar
+TimeoutStartSec=90
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/aitrol-mantenimiento

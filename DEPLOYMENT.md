@@ -4,6 +4,26 @@ En Windows, `rust/iniciar.ps1` admite un perfil PostgreSQL y un puerto. En AlmaL
 
 Comprueba `systemctl status aitrol-rust.service`, el registro del actualizador y el encabezado HTTP `x-aitrol-runtime: rust-native`. Realiza la aceptación con un perfil de base separado del entorno real. La matriz de paridad y las pruebas de integración forman parte de la comprobación previa a producción. Mantén disponible Laravel hasta la aceptación y autorización de cambio.
 
+## Mantenimiento desde el ERP
+
+La pantalla `/configuraciones/mantenimiento` está disponible para los administradores globales. **Actualizar estado** consulta `aitrol-rust.service`. **Reiniciar servicio** registra una solicitud que systemd ejecuta en una unidad aparte. El usuario de Aitrol conserva sus permisos normales y el navegador puede recibir la confirmación antes del reinicio.
+
+En el servidor, desde la raíz del proyecto, instala las unidades con una cuenta autorizada. El servicio principal debe tener configurado un usuario Linux fijo y sin privilegios de root.
+
+```bash
+usuario=$(systemctl show --property=User --value aitrol-rust.service)
+if [ -n "$usuario" ] && [ "$usuario" != root ]; then
+    sudo install -d -m 0700 -o "$usuario" /var/lib/aitrol-mantenimiento
+    sudo install -m 0644 bootstrap/aitrol-rust-reiniciar.path bootstrap/aitrol-rust-reiniciar.service /etc/systemd/system/
+    sudo systemctl daemon-reload
+    sudo systemctl enable --now aitrol-rust-reiniciar.path
+else
+    printf '%s\n' 'Configura un usuario sin privilegios para aitrol-rust.service.' >&2
+fi
+```
+
+Si el servicio principal usa `ProtectSystem=strict`, incorpora `ReadWritePaths=/var/lib/aitrol-mantenimiento` en la sección `[Service]` de su archivo de extensión. Usa `journalctl -u aitrol-rust-reiniciar.service --no-pager` para consultar el resultado del reinicio.
+
 Para cargar certificados P12 o PFX desde **Configuración → Empresas**, la compilación necesita la funcionalidad Cargo `sri-emision` y las bibliotecas de desarrollo de OpenSSL. En el VPS con actualización automática, configura `Environment=AITROL_RUST_FEATURES=sri-emision` en la sección `[Service]` de un archivo de extensión de `aitrol-rust-actualizar.service`. El servicio principal debe usar la misma `APP_KEY` configurada en Laravel para mantener la compatibilidad del certificado cifrado. Comprueba la carga con un certificado de prueba en un perfil aislado antes de reemplazar uno en producción.
 
 Si **Ver trazabilidad** muestra «Emisión» y la tabla de inventario antigua, revisa qué binario atiende la instancia. Desde el árbol que usa el actualizador, publica la revisión aprobada y comprueba el proceso en ejecución.

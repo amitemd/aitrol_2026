@@ -42,10 +42,12 @@ La evolución mensual del Panel general abre en Área desde el primer acceso en 
 | `aitrol:facturas-programar` | Disponible en el ejecutable Rust. Prepara borradores vencidos. La configuración del programador sigue pendiente. |
 | Emisión y revocación de tokens | Los 20 comandos existentes de los diez grupos se ejecutan en Rust con la tabla y huellas que comparte Sanctum. |
 | `ambulatorio:vademecum-fda` | Disponible en Rust con un ZIP local. Queda pendiente la descarga automática. |
-| Mantenimiento de servidor | `aitrol:mantenimiento-procesar` y sus operaciones de despliegue siguen en Laravel. |
+| Mantenimiento de servidor | Rust abre el menú de Mantenimiento, consulta el estado de `aitrol-rust.service` y solicita su reinicio a través de systemd. El historial de logs y las operaciones de despliegue del trabajador Laravel permanecen disponibles en Laravel. |
 | Almacenamiento y servicios | Discos privados y públicos, S3 configurable, correo, SRI y Vicky identificados por configuración o referencias de código. Falta probar las integraciones con perfiles aislados. |
 
 El historial web de productos y personas distingue la espera en cola, la lectura del archivo, la revisión y el avance real por filas. Laravel y Rust comparten la actualización del historial y el aviso cuando una consulta de estado falla. Laravel muestra además el diagnóstico de la reserva de la cola por referencia en la columna **Siguiente paso**.
+
+La prueba HTTP de Mantenimiento en MariaDB descartable verificó el menú, la vista, el estado, el acceso de administrador global y la validación del origen del POST. La ejecución del reinicio requiere activar el receptor en Linux según DEPLOYMENT.md.
 
 ## Revisión administrativa de aitrol_2026 - copia
 

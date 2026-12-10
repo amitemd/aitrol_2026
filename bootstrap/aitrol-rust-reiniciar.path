@@ -1,0 +1,9 @@
+[Unit]
+Description=Recibe solicitudes de reinicio de Aitrol Rust
+
+[Path]
+PathExists=/var/lib/aitrol-mantenimiento/reiniciar
+Unit=aitrol-rust-reiniciar.service
+
+[Install]
+WantedBy=multi-user.target
