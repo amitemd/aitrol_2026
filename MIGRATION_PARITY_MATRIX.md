@@ -10,6 +10,7 @@
 | Presentación en el panel | Tarjetas de AdminLTE dentro del contenedor del módulo. | Las vistas nativas aplican la cabecera, los márgenes y las tarjetas que usa Configuración. |
 | Alta y ampliación de formularios | El diseñador crea borradores y permite incorporar campos antes de publicar otra revisión. | HTTP con MariaDB descartable comprobó el alta, la edición, la conservación de datos ante un error de validación y la publicación de dos revisiones. El historial leyó cada respuesta con los campos de su versión. |
 | Lienzo visual y ubicación del formulario | El editor original trabaja con una lista de campos. | Rust guarda componentes, propiedades, dimensiones y ubicaciones en cada revisión. Edge verificó la edición visual. HTTP comprobó la publicación, los accesos, el retiro y el historial de respuestas. |
+| Acciones de botón, HTML y campos vinculados | Laravel preserva las revisiones nativas y protege sus respuestas históricas. | Rust publica HTML restringido, acciones declaradas y selectores de catálogos por empresa. HTTP y Edge comprobaron el editor, el rechazo de opciones ajenas, el guardado cifrado por clave y la máscara del historial. |
 | Caja de herramientas, estructura y propiedades | Controles de edición en la lista de campos. | Edge comprobó la búsqueda de controles, el arrastre con indicadores de inserción, la selección sincronizada y la vista móvil sin cambios al ancho guardado. |
 
 ## Panel administrativo

@@ -80,4 +80,40 @@
         ventana.append(cabecera, formulario);
         ventana.showModal();
     });
+
+    document.querySelectorAll('[data-formulario-ejecucion]').forEach((formulario) => {
+        const aviso = formulario.querySelector('[data-formulario-aviso]');
+        formulario.addEventListener('click', (evento) => {
+            const boton = evento.target.closest('button');
+            if (!boton) return;
+            if (boton.dataset.formularioEnfocar) {
+                const campo = Array.from(formulario.querySelectorAll('[data-formulario-clave]'))
+                    .find((elemento) => elemento.dataset.formularioClave === boton.dataset.formularioEnfocar);
+                campo?.querySelector('input, select, textarea')?.focus();
+            } else if (boton.dataset.formularioMensaje) {
+                aviso.hidden = false;
+                aviso.textContent = boton.dataset.formularioMensaje;
+            }
+        });
+        formulario.addEventListener('reset', () => {
+            aviso.hidden = true;
+            aviso.textContent = '';
+        });
+        formulario.querySelectorAll('[data-formulario-digitos]').forEach((campo) => {
+            campo.addEventListener('input', () => {
+                const valor = campo.value.replace(/[^0-9]/g, '');
+                if (valor !== campo.value) campo.value = valor;
+            });
+            campo.addEventListener('paste', (evento) => {
+                const texto = evento.clipboardData?.getData('text');
+                if (!texto) return;
+                const inicio = campo.selectionStart ?? 0;
+                const fin = campo.selectionEnd ?? inicio;
+                const disponible = Math.max(0, campo.maxLength - (campo.value.length - (fin - inicio)));
+                evento.preventDefault();
+                campo.setRangeText(texto.replace(/[^0-9]/g, '').slice(0, disponible), inicio, fin, 'end');
+                campo.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+        });
+    });
 })();

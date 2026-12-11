@@ -13,6 +13,7 @@
     const medidas = formulario.querySelector('[data-lienzo-medidas]');
     const guardar = formulario.querySelector('[data-lienzo-guardar]');
     const paginas = formulario.querySelector('[data-lienzo-paginas]');
+    const catalogos = formulario.querySelector('[data-lienzo-catalogos]');
     const herramientas = [...formulario.querySelectorAll('[data-lienzo-agregar]')];
     const paleta = new Map(herramientas.map(boton => [
         boton.dataset.lienzoAgregar, boton.textContent.trim(),
@@ -21,6 +22,13 @@
     const decorativos = new Set(['boton', 'panel', 'etiqueta', 'titulo', 'html', 'aviso', 'separador']);
     const abarca = new Set(['opciones', 'radio']);
     const sinAyuda = new Set(['boton', 'panel', 'etiqueta', 'titulo', 'separador']);
+    const colores = [
+        ['', 'Según la acción'], ['primary', 'Azul'], ['secondary', 'Gris'],
+        ['success', 'Verde'], ['danger', 'Rojo'], ['warning', 'Ámbar'], ['info', 'Celeste'],
+    ];
+    const etiquetasHtml = new Set(['div', 'p', 'span', 'strong', 'b', 'em', 'i', 'u', 'small', 'ul', 'ol', 'li', 'br', 'h2', 'h3', 'h4', 'blockquote']);
+    const clasesHtml = new Set(['text-primary', 'text-success', 'text-danger', 'text-muted', 'text-center', 'text-end',
+        'small', 'lead', 'fw-semibold', 'mt-2', 'mb-2', 'border', 'rounded', 'px-2', 'py-2', 'bg-body-tertiary']);
     const inicial = JSON.parse(serializado.value);
     const estado = inicial && typeof inicial === 'object' && !Array.isArray(inicial) ? inicial : {};
     if (!Array.isArray(estado.elementos)) estado.elementos = [];
@@ -64,13 +72,48 @@
         return typeof nodo.opciones === 'string' ? nodo.opciones.split(/\r?\n/).map(valor => valor.trim()).filter(Boolean) : [];
     }
 
+    function claseBoton(nodo) {
+        const guardar = !nodo.accion || nodo.accion === 'enviar';
+        const color = colores.some(([clave]) => clave && clave === nodo.color) ? nodo.color : guardar ? 'primary' : 'secondary';
+        const contorno = nodo.estilo_boton ? nodo.estilo_boton === 'contorno' : !guardar;
+        return 'btn btn-' + (contorno ? 'outline-' : '') + color;
+    }
+
+    function vistaHtml(codigo) {
+        if (new TextEncoder().encode(codigo).length > 6000) return null;
+        const texto = codigo.replaceAll('<br>', '<br/>').replaceAll('&nbsp;', '\u00A0');
+        const documento = new DOMParser().parseFromString('<fragmento>' + texto + '</fragmento>', 'application/xml');
+        if (documento.documentElement.localName !== 'fragmento') return null;
+        function copiar(destino, fuente, nivel) {
+            for (const pieza of fuente.childNodes) {
+                if (pieza.nodeType === Node.TEXT_NODE || pieza.nodeType === Node.CDATA_SECTION_NODE) {
+                    destino.append(document.createTextNode(pieza.textContent));
+                    continue;
+                }
+                if (nivel >= 20 || pieza.nodeType !== Node.ELEMENT_NODE || pieza.namespaceURI
+                    || !etiquetasHtml.has(pieza.localName) || (pieza.localName === 'br' && pieza.hasChildNodes())) return false;
+                const elemento = document.createElement(pieza.localName);
+                for (const atributo of pieza.attributes) {
+                    if (atributo.name !== 'class' || atributo.namespaceURI
+                        || !atributo.value.split(/[ \t\r\n\f]+/).filter(Boolean).every(clase => clasesHtml.has(clase))) return false;
+                    elemento.className = atributo.value;
+                }
+                if (!copiar(elemento, pieza, nivel + 1)) return false;
+                destino.append(elemento);
+            }
+            return true;
+        }
+        const fragmento = document.createDocumentFragment();
+        return copiar(fragmento, documento.documentElement, 0) ? fragmento : null;
+    }
+
     function vista(nodo) {
         const etiqueta = typeof nodo.etiqueta === 'string' ? nodo.etiqueta : '';
         const contenido = typeof nodo.contenido === 'string' ? nodo.contenido : '';
         const muestra = crear('div', 'fd-muestra');
         muestra.inert = true;
         if (nodo.tipo === 'boton') {
-            muestra.append(boton(etiqueta || 'Botón', 'muestra', nodo.accion === 'enviar' ? 'btn btn-primary' : 'btn btn-outline-secondary'));
+            muestra.append(boton(etiqueta || 'Botón', 'muestra', claseBoton(nodo)));
         } else if (nodo.tipo === 'separador') {
             muestra.append(crear('hr'));
         } else if (nodo.tipo === 'titulo') {
@@ -78,8 +121,13 @@
         } else if (nodo.tipo === 'etiqueta') {
             muestra.append(crear('p', 'fw-semibold mb-0', etiqueta));
         } else if (nodo.tipo === 'html' || nodo.tipo === 'aviso') {
-            const bloque = crear(nodo.tipo === 'html' ? 'article' : 'aside', nodo.tipo === 'html' ? 'fd-texto' : 'alert alert-info fd-texto mb-0');
-            bloque.append(crear('h3', 'h6 mb-1', etiqueta), crear('p', 'mb-0', contenido));
+            const bloque = crear(nodo.tipo === 'html' ? 'article' : 'aside', nodo.tipo === 'html' ? 'fd-html' : 'alert alert-info fd-texto mb-0');
+            bloque.append(crear('h3', 'h6 mb-1', etiqueta));
+            if (nodo.tipo === 'html' && nodo.codigo_html) {
+                bloque.append(vistaHtml(nodo.codigo_html) ?? crear('p', 'text-danger small mb-0', 'Revisa el HTML y sus clases de estilo.'));
+            } else {
+                bloque.append(crear('p', 'fd-texto mb-0', contenido));
+            }
             muestra.append(bloque);
         } else if (nodo.tipo === 'check' || nodo.tipo === 'radio') {
             if (nodo.tipo === 'radio') muestra.append(crear('span', 'form-label d-block', etiqueta));
@@ -95,13 +143,17 @@
             muestra.append(crear('span', 'form-label d-block', etiqueta + (nodo.requerido ? ' *' : '')));
             if (nodo.tipo === 'opciones') {
                 const lista = crear('select', 'form-select');
-                lista.append(new Option('Selecciona una opción'));
-                for (const opcion of valores(nodo)) lista.append(new Option(opcion));
+                const origen = [...catalogos.content.querySelectorAll('option')].find(opcion => opcion.value === nodo.origen);
+                lista.append(new Option(nodo.origen && origen ? origen.textContent : 'Selecciona una opción'));
+                if (!nodo.origen) {
+                    for (const opcion of valores(nodo)) lista.append(new Option(opcion));
+                }
                 muestra.append(lista);
             } else {
                 const input = crear(nodo.tipo === 'parrafo' ? 'textarea' : 'input', 'form-control');
                 if (input.tagName === 'INPUT') {
                     input.type = { numero: 'number', fecha: 'date', hora: 'time', correo: 'email', telefono: 'tel' }[nodo.tipo] || 'text';
+                    if (nodo.mascara_captura) input.placeholder = nodo.mascara_captura === 'ruc' ? '13 dígitos' : '10 dígitos';
                 } else {
                     input.rows = 3;
                 }
@@ -271,11 +323,17 @@
         if (tipo === 'select') {
             for (const [clave, nombreOpcion] of opciones) control.append(new Option(nombreOpcion, clave));
         } else if (tipo === 'textarea') {
-            control.rows = 3;
-            control.maxLength = 2000;
+            control.rows = campo === 'codigo_html' ? 6 : 3;
+            control.maxLength = campo === 'codigo_html' ? 6000 : 2000;
+            if (campo === 'codigo_html') {
+                control.classList.add('fd-codigo');
+                control.placeholder = '<p class="text-primary"><strong>Texto destacado</strong></p>';
+                control.spellcheck = false;
+            }
         } else {
             control.type = tipo;
-            if (tipo === 'text') control.maxLength = 120;
+            if (tipo === 'text') control.maxLength = {clave_dato: 48, mensaje: 240}[campo] ?? 120;
+            if (campo === 'clave_dato') control.placeholder = 'ej. identificacion';
             if (tipo === 'number') [control.min, control.max] = opciones;
         }
         if (tipo === 'checkbox') {
@@ -308,11 +366,52 @@
         if (!sinAyuda.has(nodo.tipo)) {
             propiedad(inspector, decorativos.has(nodo.tipo) ? 'Contenido' : 'Texto de ayuda', 'contenido', 'textarea', nodo.contenido);
         }
-        if (!decorativos.has(nodo.tipo)) propiedad(inspector, 'Campo obligatorio', 'requerido', 'checkbox', nodo.requerido);
-        if (abarca.has(nodo.tipo)) propiedad(inspector, 'Opciones, una por línea', 'opciones', 'textarea', valores(nodo).join('\n'));
-        if (nodo.tipo === 'boton') propiedad(inspector, 'Acción', 'accion', 'select', nodo.accion, [
-            ['enviar', 'Guardar respuesta'], ['reiniciar', 'Limpiar campos'], ['volver', 'Volver al catálogo'],
-        ]);
+        if (nodo.tipo === 'html') {
+            inspector.append(crear('h3', 'fd-categoria', 'HTML y estilos'));
+            propiedad(inspector, 'Código HTML', 'codigo_html', 'textarea', nodo.codigo_html);
+            inspector.append(boton('Ampliar editor HTML', 'ampliar-html'));
+            inspector.append(crear('p', 'fd-ayuda-propiedades', 'Puedes usar títulos, párrafos, listas y clases como text-primary, text-center, fw-semibold y rounded.'));
+        }
+        if (!decorativos.has(nodo.tipo)) {
+            propiedad(inspector, 'Campo obligatorio', 'requerido', 'checkbox', nodo.requerido);
+            inspector.append(crear('h3', 'fd-categoria', 'Datos y privacidad'));
+            propiedad(inspector, 'Clave para guardar', 'clave_dato', 'text', nodo.clave_dato);
+            if (nodo.tipo === 'opciones') {
+                propiedad(inspector, 'Origen de opciones', 'origen', 'select', nodo.origen,
+                    [...catalogos.content.querySelectorAll('option')].map(opcion => [opcion.value, opcion.textContent]));
+            }
+            if (abarca.has(nodo.tipo) && !nodo.origen) propiedad(inspector, 'Opciones, una por línea', 'opciones', 'textarea', valores(nodo).join('\n'));
+            if (nodo.tipo === 'texto') {
+                propiedad(inspector, 'Máscara de captura', 'mascara_captura', 'select', nodo.mascara_captura, [
+                    ['', 'Libre'], ['identificacion', 'Identificación (10 dígitos)'], ['ruc', 'RUC (13 dígitos)'],
+                ]);
+            }
+            propiedad(inspector, 'Mostrar en historial', 'mascara_historial', 'select', nodo.mascara_historial, [
+                ['', 'Valor completo'], ['ultimos4', 'Solo últimos 4'], ['oculto', 'Ocultar valor'],
+            ]);
+        }
+        if (nodo.tipo === 'boton') {
+            inspector.append(crear('h3', 'fd-categoria', 'Apariencia'));
+            propiedad(inspector, 'Color', 'color', 'select', nodo.color, colores);
+            propiedad(inspector, 'Estilo', 'estilo_boton', 'select', nodo.estilo_boton, [
+                ['', 'Según la acción'], ['solido', 'Relleno'], ['contorno', 'Contorno'],
+            ]);
+            inspector.append(crear('h3', 'fd-categoria', 'Al hacer clic'));
+            propiedad(inspector, 'Acción', 'accion', 'select', nodo.accion ?? 'enviar', [
+                ['enviar', 'Guardar respuesta'], ['reiniciar', 'Limpiar campos'], ['volver', 'Volver al catálogo'],
+                ['enfocar', 'Ir a un campo'], ['mensaje', 'Mostrar un mensaje'],
+            ]);
+            if (nodo.accion === 'enfocar') {
+                const campos = estado.elementos.flatMap(item => [item, ...(item.hijos ?? [])])
+                    .filter(item => item.clave_dato && !decorativos.has(item.tipo));
+                propiedad(inspector, 'Campo de destino', 'destino', 'select', nodo.destino, [
+                    ['', 'Selecciona un campo'], ...campos.map(item => [item.clave_dato, item.etiqueta + ' · ' + item.clave_dato]),
+                ]);
+                if (!campos.length) inspector.append(crear('p', 'fd-ayuda-propiedades', 'Asigna una clave al campo que quieras enfocar.'));
+            } else if (nodo.accion === 'mensaje') {
+                propiedad(inspector, 'Mensaje', 'mensaje', 'text', nodo.mensaje);
+            }
+        }
         inspector.append(crear('h3', 'fd-categoria', 'Distribución'));
         propiedad(inspector, 'Ancho en columnas', 'ancho', 'number', nodo.ancho ?? 12, [1, 12]);
         propiedad(inspector, 'Alto mínimo en píxeles', 'alto', 'number', nodo.alto ?? 0, [0, 320]);
@@ -326,6 +425,45 @@
         if (panel) acciones.append(boton('Sacar del panel', 'sacar'));
         acciones.append(boton('Eliminar', 'eliminar', 'btn btn-sm btn-outline-danger'));
         inspector.append(acciones);
+    }
+
+    function ampliarHtml(nodo, control) {
+        const dialogo = crear('dialog', 'fd-dialogo-html rounded-3 p-3 bg-body text-body');
+        const titulo = crear('h2', 'h5 mb-3', 'Editar bloque HTML');
+        const etiqueta = crear('label', 'd-block');
+        const texto = crear('textarea', 'form-control fd-codigo');
+        const estadoHtml = crear('p', 'text-danger small mt-2 mb-0');
+        const acciones = crear('div', 'd-flex justify-content-end gap-2 mt-3');
+        const cancelar = boton('Cancelar', 'cancelar-html');
+        const aplicar = boton('Aplicar al lienzo', 'aplicar-html', 'btn btn-primary');
+        dialogo.setAttribute('aria-label', titulo.textContent);
+        estadoHtml.setAttribute('role', 'status');
+        texto.rows = 14;
+        texto.maxLength = 6000;
+        texto.spellcheck = false;
+        texto.value = nodo.codigo_html ?? '';
+        etiqueta.append(crear('span', 'form-label', 'Código HTML'), texto);
+        acciones.append(cancelar, aplicar);
+        dialogo.append(titulo, etiqueta, estadoHtml, acciones);
+        document.body.append(dialogo);
+        cancelar.addEventListener('click', () => dialogo.close());
+        aplicar.addEventListener('click', () => {
+            const codigo = texto.value.trim();
+            if (codigo && !vistaHtml(codigo)) {
+                estadoHtml.textContent = 'Revisa las etiquetas y las clases de estilo. Cierra cada etiqueta antes de aplicar.';
+                texto.focus();
+                return;
+            }
+            nodo.codigo_html = codigo;
+            dialogo.close();
+            seleccionar(nodo);
+        });
+        dialogo.addEventListener('close', () => {
+            dialogo.remove();
+            (control.isConnected ? control : inspector.querySelector('[data-lienzo-accion="ampliar-html"]'))?.focus();
+        }, { once: true });
+        dialogo.showModal();
+        texto.focus();
     }
 
     function medirVista() {
@@ -401,6 +539,9 @@
             const { lista, panel } = ubicar(seleccion);
             const indice = lista.indexOf(seleccion);
             switch (control.dataset.lienzoAccion) {
+            case 'ampliar-html':
+                ampliarHtml(seleccion, control);
+                break;
             case 'eliminar':
                 if (seleccion.hijos?.length && !window.confirm('¿Eliminar el panel y sus componentes?')) return;
                 lista.splice(indice, 1);
@@ -434,7 +575,12 @@
         pintar();
     });
     inspector.addEventListener('change', evento => {
-        if (evento.target.type === 'number') evento.target.value = (seleccion ?? estado)[evento.target.dataset.lienzoPropiedad];
+        const propiedad = evento.target.dataset.lienzoPropiedad;
+        if (evento.target.type === 'number') evento.target.value = (seleccion ?? estado)[propiedad];
+        if (propiedad === 'accion' || propiedad === 'origen') {
+            pintarInspector();
+            inspector.querySelector('[data-lienzo-propiedad="' + propiedad + '"]')?.focus({ preventScroll: true });
+        }
     });
     const buscar = formulario.querySelector('[data-lienzo-buscar]');
     const normalizar = texto => texto.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();

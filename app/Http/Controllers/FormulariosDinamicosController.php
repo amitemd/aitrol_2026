@@ -64,10 +64,12 @@ final class FormulariosDinamicosController extends Controller
         if ($id === null) {
             $id = $this->formularios()->insertGetId($contenido + ['id_empresa' => $this->empresa->id(), 'created_at' => now()]);
         } else {
-            $actualizado = $this->formularios()->where('id', $id)->where('revision', $datos['revision'])
-                ->update($contenido + ['revision' => DB::raw('revision + 1'), 'revision_probada' => null, 'probado_por' => null]);
-            $this->buscar($id);
-            $this->validarRevision($actualizado === 1);
+            DB::transaction(function () use ($id, $datos, $contenido): void {
+                $formulario = $this->buscar($id, true);
+                $this->validarRevision((int) $formulario->revision === (int) $datos['revision']);
+                $this->formularios()->where('id', $id)
+                    ->update($contenido + ['revision' => DB::raw('revision + 1'), 'revision_probada' => null, 'probado_por' => null]);
+            });
         }
 
         return to_route('disenador-formularios.editar', $id)->with('estado', 'Borrador guardado.');
@@ -124,7 +126,7 @@ final class FormulariosDinamicosController extends Controller
     {
         $datos = $request->validate(['clave' => ['required', 'uuid'], 'revision' => ['required', 'integer']]);
         DB::transaction(function () use ($request, $id, $datos): void {
-            $this->buscar($id, true);
+            $this->buscar($id, true, validarEditor: false);
             $version = $this->version($id);
             $this->validarRevision((int) $datos['revision'] === (int) $version->revision);
             $respuestas = $this->validarRespuestas($request, $version->campos);
@@ -145,8 +147,10 @@ final class FormulariosDinamicosController extends Controller
             ->where('v.id_formulario', $id)->orderByDesc('r.id')
             ->paginate(15, ['r.created_at', 'r.contenido', 'v.revision', 'v.campos'])
             ->through(function (stdClass $respuesta): stdClass {
-                $respuesta->contenido = Crypt::decrypt($respuesta->contenido);
                 $respuesta->campos = json_decode($respuesta->campos, true, flags: JSON_THROW_ON_ERROR);
+                $respuesta->contenido = ($respuesta->campos[0]['lienzo']['nativo'] ?? false)
+                    ? array_fill(0, count($respuesta->campos), 'Consulta esta revisión en Aitrol Rust.')
+                    : Crypt::decrypt($respuesta->contenido);
 
                 return $respuesta;
             });
@@ -159,12 +163,15 @@ final class FormulariosDinamicosController extends Controller
         return DB::table('formularios_dinamicos')->where('formularios_dinamicos.id_empresa', $this->empresa->id());
     }
 
-    private function buscar(int $id, bool $bloquear = false): stdClass
+    private function buscar(int $id, bool $bloquear = false, bool $validarEditor = true): stdClass
     {
         $consulta = $this->formularios()->where('id', $id);
         $formulario = ($bloquear ? $consulta->lockForUpdate() : $consulta)->first();
         abort_if($formulario === null, 404);
         $formulario->campos = json_decode($formulario->campos, true, flags: JSON_THROW_ON_ERROR);
+        if ($validarEditor) {
+            $this->validarMotor($formulario->campos);
+        }
 
         return $formulario;
     }
@@ -184,6 +191,7 @@ final class FormulariosDinamicosController extends Controller
         $version = $this->versiones()->where('v.id_formulario', $id)->orderByDesc('v.revision')->first(['v.*']);
         abort_if($version === null, 404);
         $version->campos = json_decode($version->campos, true, flags: JSON_THROW_ON_ERROR);
+        $this->validarMotor($version->campos);
 
         return $version;
     }
@@ -191,6 +199,11 @@ final class FormulariosDinamicosController extends Controller
     private function validarRevision(bool $coincide): void
     {
         abort_unless($coincide, 409, 'La revisión cambió. Vuelve a abrir el formulario.');
+    }
+
+    private function validarMotor(array $campos): void
+    {
+        abort_if($campos[0]['lienzo']['nativo'] ?? false, 409, 'Abre este formulario desde Aitrol Rust.');
     }
 
     private function validarRespuestas(Request $request, array $campos): array

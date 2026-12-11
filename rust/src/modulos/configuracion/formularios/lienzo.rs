@@ -1,11 +1,11 @@
-use std::fmt::Write;
+use std::{collections::HashSet, fmt::Write};
 
 use serde_json::{Value, json};
 
 use crate::vista_acceso::escapar as e;
 
 use super::super::administracion::Error;
-use super::{MAX_CAMPOS, campo_ejecucion, seleccion_modal, texto, validar_campo};
+use super::{MAX_CAMPOS, campo_ejecucion, datos, seleccion_modal, texto, validar_campo};
 
 const MAX_ELEMENTOS: usize = 60;
 pub(super) const PAGINAS: [(&str, &str); 6] = [
@@ -78,6 +78,18 @@ pub(super) fn guardar(datos: &Value) -> Result<Value, Error> {
             "Incluye entre 1 y 30 campos que puedan recibir una respuesta.",
         ));
     }
+    let mut claves = HashSet::new();
+    for clave in campos.iter().filter_map(|campo| campo["clave_dato"].as_str()) {
+        if !claves.insert(clave) {
+            return Err(error("Usa una clave de dato distinta para cada campo."));
+        }
+    }
+    let nodos = elementos.iter().chain(elementos.iter().flat_map(|nodo| nodo["hijos"].as_array().into_iter().flatten()));
+    for nodo in nodos.filter(|nodo| nodo["accion"] == "enfocar") {
+        if !nodo["destino"].as_str().is_some_and(|clave| claves.contains(clave)) {
+            return Err(error("Selecciona un campo con una clave de dato para la acción de enfocar."));
+        }
+    }
     let pagina = diseno["pagina"].as_str().unwrap_or("");
     if !pagina.is_empty() && !PAGINAS.iter().any(|(clave, _)| *clave == pagina) {
         return Err(error(
@@ -88,7 +100,7 @@ pub(super) fn guardar(datos: &Value) -> Result<Value, Error> {
         "ancho": entero(&diseno["ancho"], 320, 1440, 1080),
         "alto": entero(&diseno["alto"], 240, 1400, 340),
         "menu": diseno["menu"].as_bool() == Some(true), "pagina": pagina,
-        "elementos": elementos,
+        "elementos": elementos, "nativo": true,
     });
     if seleccion_modal(datos) {
         campos[0]["presentacion"] = json!("modal");
@@ -137,12 +149,39 @@ fn normalizar(
             "panel" => return Err(error("Coloca los paneles directamente en el lienzo.")),
             "boton" => {
                 let accion = nodo["accion"].as_str().unwrap_or("enviar");
-                if !matches!(accion, "enviar" | "reiniciar" | "volver") {
+                if !matches!(accion, "enviar" | "reiniciar" | "volver" | "enfocar" | "mensaje") {
                     return Err(error("Selecciona una acción válida para el botón."));
                 }
                 objeto["accion"] = json!(accion);
+                if let Some(color) = nodo["color"].as_str().filter(|color| !color.is_empty()) {
+                    if !color_boton_valido(color) {
+                        return Err(error("Selecciona un color disponible para el botón."));
+                    }
+                    objeto["color"] = json!(color);
+                }
+                if let Some(estilo) = nodo["estilo_boton"].as_str().filter(|estilo| !estilo.is_empty()) {
+                    if !matches!(estilo, "solido" | "contorno") {
+                        return Err(error("Selecciona un estilo disponible para el botón."));
+                    }
+                    objeto["estilo_boton"] = json!(estilo);
+                }
+                if accion == "enfocar" {
+                    objeto["destino"] = json!(texto(&nodo["destino"], 48).unwrap_or(""));
+                } else if accion == "mensaje" {
+                    let mensaje = texto(&nodo["mensaje"], 240).ok_or_else(|| error("Escribe un mensaje de hasta 240 caracteres para el botón."))?;
+                    objeto["mensaje"] = json!(mensaje);
+                }
             }
-            "etiqueta" | "titulo" | "html" | "aviso" | "separador" => {}
+            "html" => {
+                let codigo = nodo["codigo_html"].as_str().unwrap_or("").trim();
+                if !codigo.is_empty() {
+                    if html_permitido(codigo).is_none() {
+                        return Err(error("Revisa el HTML. Usa etiquetas de texto y listas, con clases de estilo disponibles y etiquetas cerradas."));
+                    }
+                    objeto["codigo_html"] = json!(codigo);
+                }
+            }
+            "etiqueta" | "titulo" | "aviso" | "separador" => {}
             control => {
                 let tipo_base = match control {
                     "correo" | "telefono" | "hora" | "check" => "texto",
@@ -162,14 +201,53 @@ fn normalizar(
                             .collect::<Vec<_>>()
                             .join("\n")
                     });
-                let mut campo = validar_campo(etiqueta, tipo_base, requerido, &json!(opciones))?;
+                let origen = nodo["origen"].as_str().unwrap_or("");
+                let mut campo = if origen.is_empty() {
+                    validar_campo(etiqueta, tipo_base, requerido, &json!(opciones))?
+                } else {
+                    if control != "opciones" || !datos::CATALOGOS.iter().any(|(clave, _)| *clave == origen) {
+                        return Err(error("Elige un catálogo disponible para el selector."));
+                    }
+                    json!({"etiqueta": etiqueta, "tipo": tipo_base, "requerido": requerido,
+                        "opciones": [], "origen": origen})
+                };
+                let clave = nodo["clave_dato"].as_str().unwrap_or("").trim();
+                if !clave.is_empty() {
+                    if !datos::clave_valida(clave) {
+                        return Err(error("La clave de dato empieza con una letra minúscula y admite hasta 48 letras minúsculas, números o guiones bajos."));
+                    }
+                    campo["clave_dato"] = json!(clave);
+                }
+                let mascara_captura = nodo["mascara_captura"].as_str().unwrap_or("");
+                if !mascara_captura.is_empty() {
+                    if control != "texto" || !matches!(mascara_captura, "identificacion" | "ruc") {
+                        return Err(error("Selecciona una máscara de identificación para un campo de texto."));
+                    }
+                    campo["mascara_captura"] = json!(mascara_captura);
+                }
+                let mascara_historial = nodo["mascara_historial"].as_str().unwrap_or("");
+                if !mascara_historial.is_empty() {
+                    if !matches!(mascara_historial, "oculto" | "ultimos4") {
+                        return Err(error("Selecciona una máscara de historial válida."));
+                    }
+                    campo["mascara_historial"] = json!(mascara_historial);
+                }
                 if control != tipo_base {
                     campo["control"] = json!(control);
                 }
                 objeto["campo"] = json!(campos.len());
                 campo["ayuda"] = json!(contenido);
                 objeto["requerido"] = json!(requerido);
-                objeto["opciones"] = campo["opciones"].clone();
+                if !origen.is_empty() {
+                    objeto["opciones"] = json!(opciones.lines().collect::<Vec<_>>());
+                } else {
+                    objeto["opciones"] = campo["opciones"].clone();
+                }
+                for propiedad in ["origen", "clave_dato", "mascara_captura", "mascara_historial"] {
+                    if let Some(valor) = campo.get(propiedad) {
+                        objeto[propiedad] = valor.clone();
+                    }
+                }
                 campos.push(campo);
             }
         }
@@ -178,9 +256,71 @@ fn normalizar(
     Ok(resultado)
 }
 
+fn color_boton_valido(color: &str) -> bool {
+    matches!(color, "primary" | "secondary" | "success" | "danger" | "warning" | "info")
+}
+
+fn clase_boton(nodo: &Value) -> String {
+    let guardar = nodo["accion"].as_str().unwrap_or("enviar") == "enviar";
+    let color = nodo["color"].as_str().filter(|color| color_boton_valido(color))
+        .unwrap_or(if guardar { "primary" } else { "secondary" });
+    let contorno = nodo["estilo_boton"].as_str()
+        .map_or(!guardar, |estilo| estilo == "contorno");
+    format!("btn btn-{}{color}", if contorno { "outline-" } else { "" })
+}
+
+fn html_permitido(codigo: &str) -> Option<String> {
+    if codigo.len() > 6000 {
+        return None;
+    }
+    let contenido = format!("<fragmento>{}</fragmento>", codigo.replace("<br>", "<br/>").replace("&nbsp;", "\u{a0}"));
+    let documento = roxmltree::Document::parse(&contenido).ok()?;
+    let mut salida = String::new();
+    for nodo in documento.root_element().children() {
+        escribir_html(&mut salida, nodo, 0)?;
+    }
+    Some(salida)
+}
+
+fn escribir_html(salida: &mut String, nodo: roxmltree::Node<'_, '_>, profundidad: u8) -> Option<()> {
+    const ETIQUETAS: &[&str] = &["div", "p", "span", "strong", "b", "em", "i", "u", "small", "ul", "ol", "li", "br", "h2", "h3", "h4", "blockquote"];
+    const CLASES: &[&str] = &["text-primary", "text-success", "text-danger", "text-muted", "text-center", "text-end", "small", "lead", "fw-semibold", "mt-2", "mb-2", "border", "rounded", "px-2", "py-2", "bg-body-tertiary"];
+    if nodo.is_text() {
+        salida.push_str(&e(nodo.text().unwrap_or("")));
+        return Some(());
+    }
+    let etiqueta = nodo.tag_name().name();
+    if profundidad >= 20 || !nodo.is_element() || nodo.tag_name().namespace().is_some() || !ETIQUETAS.contains(&etiqueta) {
+        return None;
+    }
+    write!(salida, "<{etiqueta}").unwrap();
+    for atributo in nodo.attributes() {
+        if atributo.name() != "class" || atributo.namespace().is_some()
+            || !atributo.value().split_ascii_whitespace().all(|clase| CLASES.contains(&clase))
+        {
+            return None;
+        }
+        write!(salida, r#" class="{}""#, e(atributo.value())).unwrap();
+    }
+    salida.push('>');
+    if etiqueta != "br" {
+        for hijo in nodo.children() {
+            escribir_html(salida, hijo, profundidad + 1)?;
+        }
+        write!(salida, "</{etiqueta}>").unwrap();
+    } else if nodo.has_children() {
+        return None;
+    }
+    Some(())
+}
+
 pub(super) fn herramientas(html: &mut String, estado: &Value) {
     write!(html, r#"<input type="hidden" name="lienzo" data-lienzo-estado value="{}"><noscript><p class="alert alert-warning">Activa JavaScript para usar el diseñador visual.</p></noscript>
-        <template data-lienzo-paginas><option value="">Sin acceso adicional en una página</option>"#, e(&estado.to_string())).unwrap();
+        <template data-lienzo-catalogos><option value="">Opciones manuales</option>"#, e(&estado.to_string())).unwrap();
+    for (clave, etiqueta) in datos::CATALOGOS {
+        write!(html, r#"<option value="{clave}">{etiqueta}</option>"#).unwrap();
+    }
+    html.push_str(r#"</template><template data-lienzo-paginas><option value="">Sin acceso adicional en una página</option>"#);
     for (clave, etiqueta) in PAGINAS {
         write!(html, r#"<option value="{clave}">{etiqueta}</option>"#).unwrap();
     }
@@ -253,9 +393,10 @@ fn renderizar_nodos(html: &mut String, nodos: &Value, campos: &[Value], volver: 
         let alto = entero(&nodo["alto"], 0, 320, 0);
         let etiqueta = e(nodo["etiqueta"].as_str().unwrap_or(""));
         let contenido = e(nodo["contenido"].as_str().unwrap_or(""));
+        let clave = nodo["clave_dato"].as_str().map_or_else(String::new, |clave| format!(r#" data-formulario-clave="{}""#, e(clave)));
         write!(
             html,
-            r#"<div class="fd-componente" style="--fd-columnas:{ancho};min-height:{alto}px">"#
+            r#"<div class="fd-componente"{clave} style="--fd-columnas:{ancho};min-height:{alto}px">"#
         )
         .unwrap();
         match nodo["tipo"].as_str().unwrap_or_default() {
@@ -264,17 +405,28 @@ fn renderizar_nodos(html: &mut String, nodos: &Value, campos: &[Value], volver: 
                 enviar |= renderizar_nodos(html, &nodo["hijos"], campos, volver);
                 html.push_str("</div></fieldset>");
             }
-            "boton" => match nodo["accion"].as_str() {
-                Some("reiniciar") => write!(html, r#"<button type="reset" class="btn btn-outline-secondary">{etiqueta}</button>"#).unwrap(),
-                Some("volver") => write!(html, r#"<a href="{volver}" class="btn btn-outline-secondary">{etiqueta}</a>"#).unwrap(),
-                _ => {
-                    write!(html, r#"<button type="submit" class="btn btn-primary">{etiqueta}</button>"#).unwrap();
-                    enviar = true;
+            "boton" => {
+                let clase = clase_boton(nodo);
+                match nodo["accion"].as_str() {
+                    Some("reiniciar") => write!(html, r#"<button type="reset" class="{clase}">{etiqueta}</button>"#).unwrap(),
+                    Some("volver") => write!(html, r#"<a href="{volver}" class="{clase}">{etiqueta}</a>"#).unwrap(),
+                    Some("enfocar") => write!(html, r#"<button type="button" class="{clase}" data-formulario-enfocar="{}">{etiqueta}</button>"#, e(nodo["destino"].as_str().unwrap_or(""))).unwrap(),
+                    Some("mensaje") => write!(html, r#"<button type="button" class="{clase}" data-formulario-mensaje="{}">{etiqueta}</button>"#, e(nodo["mensaje"].as_str().unwrap_or(""))).unwrap(),
+                    _ => {
+                        write!(html, r#"<button type="submit" class="{clase}">{etiqueta}</button>"#).unwrap();
+                        enviar = true;
+                    }
                 }
-            },
+            }
             "titulo" => write!(html, r#"<h2 class="h5 mb-0">{etiqueta}</h2>"#).unwrap(),
             "etiqueta" => write!(html, r#"<p class="fw-semibold mb-0">{etiqueta}</p>"#).unwrap(),
-            "html" => write!(html, r#"<article class="fd-texto"><h2 class="h6">{etiqueta}</h2><p class="mb-0">{contenido}</p></article>"#).unwrap(),
+            "html" => {
+                if let Some(marcado) = nodo["codigo_html"].as_str().and_then(html_permitido) {
+                    write!(html, r#"<article class="fd-html"><h2 class="h6">{etiqueta}</h2>{marcado}</article>"#).unwrap();
+                } else {
+                    write!(html, r#"<article class="fd-texto"><h2 class="h6">{etiqueta}</h2><p class="mb-0">{contenido}</p></article>"#).unwrap();
+                }
+            }
             "aviso" => write!(html, r#"<aside class="alert alert-info fd-texto mb-0"><strong>{etiqueta}</strong><div>{contenido}</div></aside>"#).unwrap(),
             "separador" => html.push_str("<hr>"),
             _ => {

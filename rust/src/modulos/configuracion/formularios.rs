@@ -19,14 +19,15 @@ use crate::{
 use super::administracion::{self, Acceso, Error, Sesion, entero};
 
 mod lienzo;
+mod datos;
 
 pub const DISENO: &str = "/configuraciones/formularios-dinamicos";
 pub const PUBLICADOS: &str = "/formularios-dinamicos";
 const EDITOR: &str = "disenador-formularios.index";
 pub(crate) const CATALOGO: &str = "formularios-dinamicos.index";
 const MAX_CAMPOS: usize = 30;
-const RECURSOS_EDITOR: &str = r#"<script src="/formularios-dinamicos.js" defer></script>"#;
-const RECURSOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=2"><script src="/formularios-lienzo.js?v=2" defer></script>"#;
+const RECURSOS_EDITOR: &str = r#"<script src="/formularios-dinamicos.js?v=3" defer></script>"#;
+const RECURSOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=3"><script src="/formularios-lienzo.js?v=3" defer></script>"#;
 const TIPOS: [(&str, &str); 5] = [
     ("texto", "Texto"),
     ("parrafo", "Párrafo"),
@@ -299,10 +300,11 @@ async fn ejecucion(estado: Estado, headers: HeaderMap, id: u64, sandbox: bool) -
                 html.push_str(r#"<div class="alert alert-success" role="status">Prueba superada. Esta revisión está lista para publicar.</div>"#);
             }
         }
-        let campos = campos(&documento)?;
+        let mut campos = campos(&documento)?;
+        datos::cargar_catalogos(db, sesion.empresa, &mut campos)?;
         let modal = es_modal(&campos).then(|| format!(r#"data-formulario-modal="{}""#, e(&documento.2))).unwrap_or_default();
         let puede_enviar = sesion.cuenta.permiso(menu, "escribir");
-        write!(html, r#"<form class="card" {modal} method="post" action="{accion}"><div class="card-body"><p>Revisión {}</p><input type="hidden" name="revision" value="{}">"#, documento.1, documento.1).unwrap();
+        write!(html, r#"<form class="card" {modal} data-formulario-ejecucion method="post" action="{accion}"><div class="card-body"><p>Revisión {}</p><input type="hidden" name="revision" value="{}">"#, documento.1, documento.1).unwrap();
         if !sandbox {
             let mut aleatorio = [0u8; 32];
             getrandom::fill(&mut aleatorio).map_err(|_| Error::Base)?;
@@ -311,16 +313,14 @@ async fn ejecucion(estado: Estado, headers: HeaderMap, id: u64, sandbox: bool) -
         let deshabilitado = if puede_enviar { "" } else { "disabled" };
         write!(html, r#"<fieldset {deshabilitado}><legend class="visually-hidden">Campos del formulario</legend>"#).unwrap();
         let boton_personalizado = lienzo::renderizar(&mut html, &campos, destino);
-        html.push_str("</fieldset></div>");
+        html.push_str(r#"</fieldset><p class="alert alert-info mt-3 mb-0" role="status" data-formulario-aviso hidden></p></div>"#);
         if puede_enviar && !boton_personalizado {
             write!(html, r#"<div class="card-footer text-end"><button class="btn btn-primary">{}</button></div>"#, if sandbox { "Validar prueba" } else { "Enviar respuesta" }).unwrap();
         }
         html.push_str("</form>");
-        if es_modal(&campos) {
-            html.push_str(RECURSOS_EDITOR);
-        }
+        html.push_str(RECURSOS_EDITOR);
         if campos.first().is_some_and(|campo| campo.get("lienzo").is_some()) {
-            html.push_str(r#"<link rel="stylesheet" href="/formularios-lienzo.css">"#);
+            html.push_str(r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=3">"#);
         }
         html.push_str(CIERRE_CONTENIDO);
         let activa = if sandbox { EDITOR.to_owned() } else { clave_publicada(id) };
@@ -342,7 +342,9 @@ async fn probar(
         db.escritura(|db| -> Result<(), Error> {
             let formulario = borrador(db, sesion.empresa, id, true)?;
             revision(&datos["revision"], formulario.1)?;
-            validar_respuestas(&datos["respuestas"], &campos(&formulario)?)?;
+            let mut campos = campos(&formulario)?;
+            datos::cargar_catalogos(db, sesion.empresa, &mut campos)?;
+            validar_respuestas(&datos["respuestas"], &campos)?;
             db.exec_drop("UPDATE formularios_dinamicos SET revision_probada = revision, probado_por = ? WHERE id_empresa = ? AND id = ?", (sesion.cuenta.usuario.id, sesion.empresa, id))?;
             Ok(())
         })?;
@@ -429,11 +431,14 @@ async fn enviar(
             borrador(db, sesion.empresa, id, true)?;
             let documento = version(db, sesion.empresa, id)?;
             revision(&datos["revision"], documento.1)?;
-            let respuestas = validar_respuestas(&datos["respuestas"], &campos(&documento)?)?;
             let actor = sesion.cuenta.usuario.id;
             let clave = format!("{:x}", Sha256::digest(format!("{}:{actor}:{token}", documento.0)));
             let existente: Option<u64> = db.exec_first("SELECT id FROM formularios_respuestas WHERE clave = ?", (&clave,))?;
             if existente.is_none() {
+                let mut campos = campos(&documento)?;
+                datos::cargar_catalogos(db, sesion.empresa, &mut campos)?;
+                let respuestas = validar_respuestas(&datos["respuestas"], &campos)?;
+                let respuestas = datos::vincular(&campos, respuestas);
                 let contenido = cifrado.sellar_valor(&respuestas).map_err(|_| Error::Base)?;
                 db.exec_drop("INSERT INTO formularios_respuestas (id_version, id_usuario, clave, contenido, created_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)", (documento.0, actor, clave, contenido))?;
             }
@@ -467,13 +472,8 @@ async fn historial(
             let contenido = cifrado.as_ref().ok_or(Error::Base)?.abrir(contenido).map_err(|_| Error::Base)?;
             write!(html, r#"<details class="card mb-2"><summary class="card-header">{} · Versión {rev}</summary><dl class="card-body mb-0">"#, e(fecha)).unwrap();
             for (indice, campo) in campos.iter().enumerate() {
-                let respuesta = contenido.get(indice).or_else(|| contenido.get(indice.to_string())).and_then(Value::as_str).unwrap_or("Sin respuesta");
-                let respuesta = match (campo["control"].as_str(), respuesta) {
-                    (Some("check"), "1") => "Sí",
-                    (Some("check"), "0") => "No",
-                    _ => respuesta,
-                };
-                write!(html, r#"<dt>{}</dt><dd class="text-break">{}</dd>"#, e(campo["etiqueta"].as_str().unwrap_or("")), e(respuesta)).unwrap();
+                let respuesta = datos::respuesta_visible(&contenido, indice, campo);
+                write!(html, r#"<dt>{}</dt><dd class="text-break">{}</dd>"#, e(campo["etiqueta"].as_str().unwrap_or("")), e(&respuesta)).unwrap();
             }
             html.push_str("</dl></details>");
         }
@@ -659,12 +659,20 @@ fn campo_ejecucion(html: &mut String, indice: usize, campo: &Value) {
                 .flatten()
                 .filter_map(Value::as_str)
             {
-                let opcion = e(opcion);
-                write!(html, r#"<option value="{opcion}">{opcion}</option>"#).unwrap();
+                let nombre = campo["etiquetas_catalogo"][opcion].as_str().unwrap_or(opcion);
+                write!(html, r#"<option value="{}">{}</option>"#, e(opcion), e(nombre)).unwrap();
             }
             html.push_str("</select>");
+            if campo["origen"].is_string() && campo["opciones"].as_array().is_some_and(Vec::is_empty) {
+                html.push_str(r#"<p class="form-text mb-0">Este catálogo aún no tiene opciones para la empresa.</p>"#);
+            }
         }
         tipo => {
+            if let Some(longitud) = datos::longitud_mascara(campo) {
+                write!(html, r#"<input class="form-control" {atributos} type="text" inputmode="numeric" maxlength="{longitud}" pattern="[0-9]{{{longitud}}}" data-formulario-digitos="{longitud}"><p class="form-text mb-0">Ingresa {longitud} dígitos.</p>"#).unwrap();
+                html.push_str(&ayuda());
+                return;
+            }
             let formato = match tipo {
                 Some("fecha") => r#"type="date""#,
                 Some("numero") => r#"type="number" step="any" min="-1000000000" max="1000000000""#,
@@ -801,6 +809,8 @@ fn validar_respuestas(datos: &Value, campos: &[Value]) -> Result<Value, Error> {
             .trim();
         let valido = if valor.is_empty() {
             campo["requerido"].as_bool() != Some(true)
+        } else if let Some(longitud) = datos::longitud_mascara(campo) {
+            valor.len() == longitud && valor.bytes().all(|byte| byte.is_ascii_digit())
         } else if let Some(control) = campo["control"].as_str() {
             match control {
                 "check" => {
@@ -968,5 +978,42 @@ mod pruebas {
         assert!(html.contains("type=\"checkbox\""));
         assert!(html.contains("&lt;script&gt;prueba&lt;/script&gt;"));
         assert!(!html.contains("<script>"));
+    }
+
+    #[test]
+    fn valida_configuracion_avanzada_y_enmascara_el_historial() {
+        let diseno = json!({"lienzo": {"elementos": [
+            {"tipo":"texto","etiqueta":"Identificación","clave_dato":"documento","requerido":true,
+                "mascara_captura":"identificacion","mascara_historial":"ultimos4"},
+            {"tipo":"opciones","etiqueta":"Especialidad","clave_dato":"especialidad","origen":"especialidad"},
+            {"tipo":"boton","etiqueta":"Ir al campo","accion":"enfocar","destino":"documento","color":"success","estilo_boton":"contorno"},
+            {"tipo":"html","etiqueta":"Aviso","codigo_html":"<p class=\"text-primary\"><strong>Datos de prueba</strong></p>"},
+        ]}});
+        let esquema = validar_campos(&diseno).unwrap();
+        let mut campos = esquema.as_array().unwrap().clone();
+        campos[1]["opciones"] = json!(["41"]);
+        campos[1]["etiquetas_catalogo"] = json!({"41":"Especialidad sintética"});
+
+        assert!(validar_respuestas(&json!(["0123", "41"]), &campos).is_err());
+        assert!(validar_respuestas(&json!(["0123456789", "42"]), &campos).is_err());
+        let respuestas = validar_respuestas(&json!(["0123456789", "41"]), &campos).unwrap();
+        let registro = datos::vincular(&campos, respuestas);
+        assert_eq!(registro["datos"]["documento"], "0123456789");
+        assert_eq!(registro["datos"]["especialidad"], "41");
+        assert_eq!(datos::respuesta_visible(&registro, 0, &campos[0]), "••••6789");
+        assert_eq!(datos::respuesta_visible(&registro, 1, &campos[1]), "Especialidad sintética");
+
+        let mut html = String::new();
+        assert!(!lienzo::renderizar(&mut html, &campos, PUBLICADOS));
+        assert!(html.contains(r#"class="btn btn-outline-success" data-formulario-enfocar="documento""#));
+        assert!(html.contains(r#"<option value="41">Especialidad sintética</option>"#));
+        assert!(html.contains(r#"<p class="text-primary"><strong>Datos de prueba</strong></p>"#));
+
+        let mut invalido = diseno.clone();
+        invalido["lienzo"]["elementos"][3]["codigo_html"] = json!("<p onclick=\"prueba()\">Texto</p>");
+        assert!(validar_campos(&invalido).is_err());
+        let mut clave_duplicada = diseno;
+        clave_duplicada["lienzo"]["elementos"][1]["clave_dato"] = json!("documento");
+        assert!(validar_campos(&clave_duplicada).is_err());
     }
 }
