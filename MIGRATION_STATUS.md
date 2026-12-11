@@ -6,6 +6,10 @@ El contenedor compartido aplica un margen adaptable a las vistas administrativas
 
 ## Formularios dinámicos en Rust
 
+El explorador de objetos consulta las tablas y columnas de la conexión activa y presenta su estructura en un árbol con nombres funcionales o alias numerados. Cada operación habilitada permite emparejar las columnas con controles compatibles del formulario. Las operaciones de escritura habilitadas actualizan los catálogos de especialidades, consultorios y quirófanos, seguros y convenios. El explorador ofrece la asignación de especialidad a un profesional cuando la relación existe en el esquema y el perfil tiene permisos.
+
+Con MariaDB descartable se comprobó que el explorador entrega nombres enmascarados y excluye las operaciones ajenas al perfil. El envío publicado creó un consultorio y un seguro, cambió el tipo del espacio y asignó una especialidad. Se verificaron los registros resultantes, el rechazo de referencias ajenas, la ausencia de escrituras en el sandbox y el reintento idempotente. Edge comprobó los cuatro iconos con etiquetas accesibles, el filtro del árbol y el guardado de tres vínculos en el borrador. Pasaron las siete pruebas de Rust del módulo.
+
 El diseñador incorpora **Objetos de datos** y **Código del formulario**. El catálogo muestra nombres funcionales. Especialidades de Ambulatorio permite registrar o modificar una especialidad mediante vínculos autorizados para la empresa activa. Consultorios y quirófanos y Seguros y convenios alimentan selectores. Las operaciones del sandbox validan la respuesta y el destino sin escribir en el catálogo.
 
 El editor guarda con el borrador la plantilla HTML completa, el CSS del formulario y los archivos `.js` con acciones de Aitrol. Las referencias HTML conservan el procesamiento de los controles y la revisión publicada conserva sus recursos. Edge comprobó la importación, el guardado y la ejecución de las acciones. Las pruebas HTTP en MariaDB descartable verificaron el alta y la modificación en el catálogo, el reintento sin duplicados, el rechazo por permisos y la separación entre empresas.

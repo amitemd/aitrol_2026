@@ -973,7 +973,8 @@
         estado.ancho = limitar(estado.ancho, 320, 1440, 1080);
         estado.alto = limitar(estado.alto, 240, 1400, 340);
         const ancho = anchoVista || estado.ancho;
-        accesoHtml.textContent = seleccion?.tipo === 'html' ? 'Editar HTML' : 'Agregar bloque HTML';
+        accesoHtml.title = seleccion?.tipo === 'html' ? 'Editar HTML' : 'Agregar bloque HTML';
+        accesoHtml.setAttribute('aria-label', accesoHtml.title);
         for (const vista of vistas) vista.setAttribute('aria-pressed', String(Number(vista.dataset.lienzoVista) === anchoVista));
         visor.style.setProperty('--fd-ancho', ancho + 'px');
         visor.style.setProperty('--fd-alto', estado.alto + 'px');
@@ -1201,7 +1202,7 @@
         }
         if (control.tagName !== 'SELECT') return;
         aplicarPropiedad(control);
-        if (['accion', 'origen', 'vinculo'].includes(propiedad)) {
+        if (['accion', 'origen'].includes(propiedad)) {
             queueMicrotask(() => {
                 if (!control.isConnected) return;
                 pintarInspector();
