@@ -7,6 +7,8 @@
 | Menú y autorización | Dos destinos con permisos de lectura, escritura y actualización. | Enlaces activos para el rol Sistemas de la empresa y para el superadministrador. HTTP en MariaDB descartable comprobó ambos enlaces, el rechazo a un administrador de empresa y el aislamiento entre empresas. |
 | Diseñador, sandbox y publicación | Borrador editable, prueba de la revisión y publicación versionada. | Las rutas nativas comparten las tablas de formularios. HTTP comprobó alta, rechazo antes de probar, validación del sandbox y publicación. |
 | Formulario publicado y respuestas | Consulta de la versión vigente y de sus respuestas cifradas. | HTTP comprobó consulta, envío, reintento sin duplicados, lectura cifrada y separación entre prueba y respuesta real. |
+| Presentación en el panel | Tarjetas de AdminLTE dentro del contenedor del módulo. | Las vistas nativas aplican la cabecera, los márgenes y las tarjetas que usa Configuración. |
+| Alta y ampliación de formularios | El diseñador crea borradores y permite incorporar campos antes de publicar otra revisión. | HTTP con MariaDB descartable comprobó el alta, la edición, la conservación de datos ante un error de validación y la publicación de dos revisiones. El historial leyó cada respuesta con los campos de su versión. |
 
 ## Especialidad de profesionales en Ambulatorio
 

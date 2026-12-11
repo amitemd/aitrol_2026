@@ -1,7 +1,4 @@
-use std::{
-    collections::{BTreeSet, HashMap},
-    fmt::Write,
-};
+use std::{collections::HashMap, fmt::Write};
 
 use axum::{
     Router,
@@ -19,12 +16,14 @@ use crate::{
     vista_acceso::escapar as e,
 };
 
-use super::administracion::{self, Acceso, Error, entero};
+use super::administracion::{self, Acceso, Error, Sesion, entero};
 
 pub const DISENO: &str = "/configuraciones/formularios-dinamicos";
 pub const PUBLICADOS: &str = "/formularios-dinamicos";
 const EDITOR: &str = "disenador-formularios.index";
 const CATALOGO: &str = "formularios-dinamicos.index";
+const MAX_CAMPOS: usize = 30;
+const RECURSOS_EDITOR: &str = r#"<script src="/formularios-dinamicos.js" defer></script>"#;
 const TIPOS: [(&str, &str); 5] = [
     ("texto", "Texto"),
     ("parrafo", "Párrafo"),
@@ -95,21 +94,33 @@ async fn disenador(
         let filas: Vec<(u64, u64, String, Option<u64>, Option<u64>)> = db.exec(
             "SELECT f.id, f.revision, f.titulo, f.revision_probada, (SELECT MAX(v.revision) FROM formularios_versiones v WHERE v.id_formulario = f.id)
              FROM formularios_dinamicos f WHERE f.id_empresa = ? ORDER BY f.id DESC LIMIT 21 OFFSET ?", (sesion.empresa, pagina * 20))?;
-        let mut html = encabezado("Diseñador de formularios", "Formularios publicados", PUBLICADOS);
-        write!(html, r#"<div class="mb-3"><a class="btn btn-primary" href="{DISENO}/crear">Nuevo formulario</a></div><div class="card"><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Formulario</th><th>Revisión actual</th><th>Versión publicada</th><th>Acciones</th></tr></thead><tbody>"#).unwrap();
+        let escribe = sesion.cuenta.permiso(EDITOR, "escribir");
+        let publica = sesion.cuenta.permiso(EDITOR, "actualizar");
+        let alta = if escribe {
+            format!(r#"<a class="btn btn-primary" href="{DISENO}/crear"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nuevo formulario</a>"#)
+        } else {
+            String::new()
+        };
+        let mut html = encabezado("Diseñador de formularios", "bi-ui-checks-grid", "Formularios publicados", PUBLICADOS, &alta);
+        html.push_str(r#"<section class="card clientes-directorio"><div class="table-responsive"><table class="table align-middle table-hover mb-0"><thead class="clientes-tabla-cabecera"><tr><th scope="col">Formulario</th><th scope="col">Revisión actual</th><th scope="col">Versión publicada</th><th scope="col">Acciones</th></tr></thead><tbody>"#);
         if filas.is_empty() {
-            html.push_str(r#"<tr><td colspan="4">Aún no hay formularios en esta empresa.</td></tr>"#);
+            html.push_str(r#"<tr><td colspan="4" class="clientes-vacio text-center text-body-secondary">Aún no hay formularios en esta empresa.</td></tr>"#);
         }
         for (id, rev, titulo, probada, publicada) in filas.iter().take(20) {
             let estado = if *publicada == Some(*rev) { "Publicada" } else if *probada == Some(*rev) { "Lista para publicar" } else { "Borrador" };
-            write!(html, r#"<tr><th scope="row">{}</th><td>{rev} · {estado}</td><td>{}</td><td><div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-primary btn-sm" href="{DISENO}/{id}/editar">Editar borrador</a><a class="btn btn-outline-secondary btn-sm" href="{DISENO}/{id}/sandbox">Sandbox</a>"#, e(titulo), publicada.map_or_else(|| "Sin publicar".into(), |v| v.to_string())).unwrap();
-            if *probada == Some(*rev) && *publicada != Some(*rev) {
+            write!(html, r#"<tr><th scope="row">{}</th><td>{rev} · {estado}</td><td>{}</td><td><div class="d-flex flex-wrap gap-2">"#, e(titulo), publicada.map_or_else(|| "Sin publicar".into(), |v| v.to_string())).unwrap();
+            if escribe {
+                write!(html, r#"<a class="btn btn-outline-primary btn-sm" href="{DISENO}/{id}/editar">Editar borrador</a>"#).unwrap();
+            }
+            write!(html, r#"<a class="btn btn-outline-secondary btn-sm" href="{DISENO}/{id}/sandbox">Sandbox</a>"#).unwrap();
+            if publica && *probada == Some(*rev) && *publicada != Some(*rev) {
                 write!(html, r#"<form method="post" action="{DISENO}/{id}/publicar"><input name="revision" type="hidden" value="{rev}"><button class="btn btn-primary btn-sm">Publicar revisión {rev}</button></form>"#).unwrap();
             }
             html.push_str("</div></td></tr>");
         }
-        html.push_str("</tbody></table></div></div>");
+        html.push_str("</tbody></table></div></section>");
         navegacion(&mut html, DISENO, pagina, filas.len());
+        html.push_str(CIERRE_CONTENIDO);
         sesion.pagina(db, "Diseñador de formularios", EDITOR, &html)
     }).await
 }
@@ -123,25 +134,36 @@ async fn editar(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path
 }
 
 async fn abrir_editor(estado: Estado, headers: HeaderMap, id: Option<u64>) -> Response {
-    administracion::ejecutar(estado, headers, Acceso::Permiso(EDITOR, "escribir"), false, move |db, sesion| {
-        let formulario = id.map(|id| borrador(db, sesion.empresa, id, false)).transpose()?;
-        let titulo = if id.is_some() { "Editar borrador" } else { "Nuevo formulario" };
-        let mut html = encabezado(titulo, "Volver al diseñador", DISENO);
-        let accion = id.map_or_else(|| DISENO.to_owned(), |id| format!("{DISENO}/{id}"));
-        write!(html, r#"<form class="card" data-formulario-diseno method="post" action="{accion}"><div class="card-body">"#).unwrap();
-        if let Some((id, rev, ..)) = formulario.as_ref() {
-            write!(html, r#"<input type="hidden" name="revision" value="{rev}"><a class="btn btn-outline-primary mb-3" href="{DISENO}/{id}/sandbox">Abrir sandbox</a>"#).unwrap();
-        }
-        write!(html, r#"<label class="form-label" for="formulario-titulo">Nombre del formulario</label><input class="form-control mb-3" id="formulario-titulo" name="titulo" required maxlength="120" value="{}"><h2 class="h6">Campos</h2><div data-formulario-campos>"#, e(formulario.as_ref().map_or("", |documento| &documento.2))).unwrap();
-        let campos = formulario.as_ref().map(campos).transpose()?.unwrap_or_else(|| vec![Value::Null]);
-        for (indice, campo) in campos.iter().enumerate() {
-            campo_editor(&mut html, &indice.to_string(), campo);
-        }
-        html.push_str("</div><template data-formulario-plantilla>");
-        campo_editor(&mut html, "__IDX__", &Value::Null);
-        html.push_str(r#"</template><button class="btn btn-outline-primary" type="button" data-formulario-agregar>Añadir campo</button></div><div class="card-footer text-end"><button class="btn btn-primary">Guardar borrador</button></div></form><script src="/formularios-dinamicos.js" defer></script>"#);
-        sesion.pagina(db, titulo, EDITOR, &html)
-    }).await
+    administracion::ejecutar(
+        estado,
+        headers,
+        Acceso::Permiso(EDITOR, "escribir"),
+        false,
+        move |db, sesion| {
+            let formulario = id
+                .map(|id| borrador(db, sesion.empresa, id, false))
+                .transpose()?;
+            let campos = formulario
+                .as_ref()
+                .map(campos)
+                .transpose()?
+                .unwrap_or_default();
+            let titulo = formulario
+                .as_ref()
+                .map_or("", |documento| documento.2.as_str());
+            let revision = formulario.as_ref().map(|documento| documento.1);
+            Editor {
+                id,
+                revision,
+                titulo,
+                modal: es_modal(&campos),
+                campos: &campos,
+                error: None,
+            }
+            .mostrar(db, &sesion)
+        },
+    )
+    .await
 }
 
 async fn crear(State(estado): State<Estado>, headers: HeaderMap, request: Request) -> Response {
@@ -168,8 +190,24 @@ async fn guardar(
         Err(respuesta) => return respuesta,
     };
     administracion::ejecutar(estado, headers, Acceso::Permiso(EDITOR, "escribir"), true, move |db, sesion| {
-        let titulo = texto(&datos["titulo"], 120).ok_or(Error::CampoDetallado("titulo".into(), "Indica un nombre de hasta 120 caracteres.".into()))?;
-        let campos = validar_campos(&datos)?.to_string();
+        let validado = texto(&datos["titulo"], 120)
+            .ok_or_else(|| Error::CampoDetallado("titulo".into(), "Indica un nombre de hasta 120 caracteres.".into()))
+            .and_then(|titulo| validar_campos(&datos).map(|campos| (titulo, campos)));
+        let (titulo, campos) = match validado {
+            Ok((titulo, campos)) => (titulo, campos.to_string()),
+            Err(Error::CampoDetallado(_, mensaje)) if !sesion.json => {
+                let revision_enviada = entero(&datos["revision"]);
+                if let Some(id) = id {
+                    let formulario = borrador(db, sesion.empresa, id, false)?;
+                    revision(&datos["revision"], formulario.1)?;
+                }
+                let campos = campos_enviados(&datos).into_iter().take(MAX_CAMPOS)
+                    .map(|(_, campo)| campo).collect::<Vec<_>>();
+                return Editor { id, revision: revision_enviada, titulo: datos["titulo"].as_str().unwrap_or(""),
+                    modal: seleccion_modal(&datos), campos: &campos, error: Some(&mensaje) }.mostrar(db, &sesion);
+            }
+            Err(error) => return Err(error),
+        };
         let id = db.escritura(|db| -> Result<u64, Error> {
             if let Some(id) = id {
                 let formulario = borrador(db, sesion.empresa, id, true)?;
@@ -207,23 +245,36 @@ async fn ejecucion(estado: Estado, headers: HeaderMap, id: u64, sandbox: bool) -
         let documento = if sandbox { borrador(db, sesion.empresa, id, false)? } else { version(db, sesion.empresa, id)? };
         let destino = if sandbox { DISENO } else { PUBLICADOS };
         let accion = if sandbox { format!("{DISENO}/{id}/sandbox") } else { format!("{PUBLICADOS}/{id}") };
-        let mut html = encabezado(&documento.2, "Volver", destino);
+        let mut html = encabezado(&documento.2, if sandbox { "bi-ui-checks-grid" } else { "bi-card-checklist" }, "Volver", destino, "");
         if sandbox {
             html.push_str(r#"<div class="alert alert-warning">Sandbox. Usa datos ficticios.</div>"#);
             if documento.4 == Some(documento.1) {
                 html.push_str(r#"<div class="alert alert-success" role="status">Prueba superada. Esta revisión está lista para publicar.</div>"#);
             }
         }
-        write!(html, r#"<form class="card" method="post" action="{accion}"><div class="card-body"><p>Revisión {}</p><input type="hidden" name="revision" value="{}">"#, documento.1, documento.1).unwrap();
+        let campos = campos(&documento)?;
+        let modal = es_modal(&campos).then(|| format!(r#"data-formulario-modal="{}""#, e(&documento.2))).unwrap_or_default();
+        let puede_enviar = sesion.cuenta.permiso(menu, "escribir");
+        write!(html, r#"<form class="card" {modal} method="post" action="{accion}"><div class="card-body"><p>Revisión {}</p><input type="hidden" name="revision" value="{}">"#, documento.1, documento.1).unwrap();
         if !sandbox {
             let mut aleatorio = [0u8; 32];
             getrandom::fill(&mut aleatorio).map_err(|_| Error::Base)?;
             write!(html, r#"<input type="hidden" name="clave" value="{:x}">"#, Sha256::digest(aleatorio)).unwrap();
         }
-        for (indice, campo) in campos(&documento)?.iter().enumerate() {
+        let deshabilitado = if puede_enviar { "" } else { "disabled" };
+        write!(html, r#"<fieldset class="row g-3" {deshabilitado}><legend class="visually-hidden">Campos del formulario</legend>"#).unwrap();
+        for (indice, campo) in campos.iter().enumerate() {
             campo_ejecucion(&mut html, indice, campo);
         }
-        write!(html, r#"</div><div class="card-footer text-end"><button class="btn btn-primary">{}</button></div></form>"#, if sandbox { "Validar prueba" } else { "Enviar respuesta" }).unwrap();
+        html.push_str("</fieldset></div>");
+        if puede_enviar {
+            write!(html, r#"<div class="card-footer text-end"><button class="btn btn-primary">{}</button></div>"#, if sandbox { "Validar prueba" } else { "Enviar respuesta" }).unwrap();
+        }
+        html.push_str("</form>");
+        if es_modal(&campos) {
+            html.push_str(RECURSOS_EDITOR);
+        }
+        html.push_str(CIERRE_CONTENIDO);
         sesion.pagina(db, &documento.2, menu, &html)
     }).await
 }
@@ -288,19 +339,24 @@ async fn catalogo(
             "SELECT f.id, v.titulo, v.revision FROM formularios_dinamicos f JOIN formularios_versiones v ON v.id_formulario = f.id
              WHERE f.id_empresa = ? AND v.revision = (SELECT MAX(p.revision) FROM formularios_versiones p WHERE p.id_formulario = f.id)
              ORDER BY v.titulo, f.id LIMIT 21 OFFSET ?", (sesion.empresa, pagina * 20))?;
-        let mut html = encabezado("Formularios publicados", "Diseñador de formularios", DISENO);
+        let mut html = encabezado("Formularios publicados", "bi-card-checklist", "Diseñador de formularios", DISENO, "");
         if query.get("guardado").is_some_and(|estado| estado == "1") {
             html.push_str(r#"<div class="alert alert-success" role="status">Respuesta registrada.</div>"#);
         }
-        html.push_str(r#"<div class="card"><ul class="list-group list-group-flush">"#);
+        html.push_str(r#"<section class="card clientes-directorio overflow-hidden"><ul class="list-group list-group-flush">"#);
         if filas.is_empty() {
-            html.push_str(r#"<li class="list-group-item">Aún no hay formularios publicados.</li>"#);
+            html.push_str(r#"<li class="list-group-item clientes-vacio text-center text-body-secondary">Aún no hay formularios publicados.</li>"#);
         }
         for (id, titulo, rev) in filas.iter().take(20) {
-            write!(html, r#"<li class="list-group-item d-flex flex-wrap justify-content-between gap-2"><span>{} · Versión {rev}</span><div class="d-flex gap-2"><a class="btn btn-outline-primary btn-sm" href="{PUBLICADOS}/{id}">Abrir formulario</a><a class="btn btn-outline-secondary btn-sm" href="{PUBLICADOS}/{id}/respuestas">Ver respuestas</a></div></li>"#, e(titulo)).unwrap();
+            write!(html, r#"<li class="list-group-item d-flex flex-wrap justify-content-between gap-2"><span>{} · Versión {rev}</span><div class="d-flex gap-2"><a class="btn btn-outline-primary btn-sm" href="{PUBLICADOS}/{id}">Abrir formulario</a>"#, e(titulo)).unwrap();
+            if sesion.cuenta.permiso(CATALOGO, "actualizar") {
+                write!(html, r#"<a class="btn btn-outline-secondary btn-sm" href="{PUBLICADOS}/{id}/respuestas">Ver respuestas</a>"#).unwrap();
+            }
+            html.push_str("</div></li>");
         }
-        html.push_str("</ul></div>");
+        html.push_str("</ul></section>");
         navegacion(&mut html, PUBLICADOS, pagina, filas.len());
+        html.push_str(CIERRE_CONTENIDO);
         sesion.pagina(db, "Formularios publicados", CATALOGO, &html)
     }).await
 }
@@ -353,7 +409,7 @@ async fn historial(
              JOIN formularios_dinamicos f ON f.id = v.id_formulario WHERE f.id_empresa = ? AND f.id = ? ORDER BY r.id DESC LIMIT 21 OFFSET ?"
                 .replace("AS CHAR", db.sql("AS CHAR", "AS TEXT")), (sesion.empresa, id, pagina * 20))?;
         let titulo = format!("Respuestas · {}", documento.2);
-        let mut html = encabezado(&titulo, "Volver a formularios publicados", PUBLICADOS);
+        let mut html = encabezado(&titulo, "bi-card-checklist", "Volver a formularios publicados", PUBLICADOS, "");
         if filas.is_empty() {
             html.push_str(r#"<div class="card card-body">Aún no hay respuestas.</div>"#);
         }
@@ -368,13 +424,105 @@ async fn historial(
             html.push_str("</dl></details>");
         }
         navegacion(&mut html, &format!("{PUBLICADOS}/{id}/respuestas"), pagina, filas.len());
+        html.push_str(CIERRE_CONTENIDO);
         sesion.pagina(db, &titulo, CATALOGO, &html)
     }).await
 }
 
-fn encabezado(titulo: &str, etiqueta: &str, destino: &str) -> String {
+const CIERRE_CONTENIDO: &str = "</div></div>";
+
+struct Editor<'a> {
+    id: Option<u64>,
+    revision: Option<u64>,
+    titulo: &'a str,
+    modal: bool,
+    campos: &'a [Value],
+    error: Option<&'a str>,
+}
+
+impl Editor<'_> {
+    fn mostrar(&self, db: &mut Conexion, sesion: &Sesion) -> Result<Response, Error> {
+        let titulo = if self.id.is_some() {
+            "Editar borrador"
+        } else {
+            "Nuevo formulario"
+        };
+        let sandbox = self.id.map_or_else(String::new, |id| format!(
+            r#"<a class="btn btn-outline-primary" href="{DISENO}/{id}/sandbox">Abrir sandbox</a>"#
+        ));
+        let mut html = encabezado(
+            titulo,
+            "bi-ui-checks-grid",
+            "Volver al diseñador",
+            DISENO,
+            &sandbox,
+        );
+        if let Some(error) = self.error {
+            write!(
+                html,
+                r#"<div class="alert alert-danger" role="alert">{}</div>"#,
+                e(error)
+            )
+            .unwrap();
+        }
+        let accion = self
+            .id
+            .map_or_else(|| DISENO.to_owned(), |id| format!("{DISENO}/{id}"));
+        write!(html, r#"<form class="card" data-formulario-diseno data-max-campos="{MAX_CAMPOS}" method="post" action="{accion}"><div class="card-body">"#).unwrap();
+        if let Some(revision) = self.revision {
+            write!(
+                html,
+                r#"<input type="hidden" name="revision" value="{revision}">"#
+            )
+            .unwrap();
+        }
+        let (pagina, modal) = if self.modal {
+            ("", "selected")
+        } else {
+            ("selected", "")
+        };
+        write!(html, r#"<div class="row g-3 mb-3">
+            <div class="col-md-8"><label class="form-label" for="formulario-titulo">Nombre del formulario</label><input class="form-control" id="formulario-titulo" name="titulo" required maxlength="120" value="{}"></div>
+            <div class="col-md-4"><label class="form-label" for="formulario-presentacion">Presentación</label><select class="form-select" id="formulario-presentacion" name="presentacion"><option value="pagina" {pagina}>Página</option><option value="modal" {modal}>Ventana modal</option></select></div>
+            </div><h2 class="h6">Campos</h2><div data-formulario-campos>"#, e(self.titulo)).unwrap();
+        if self.campos.is_empty() {
+            campo_editor(&mut html, "0", &Value::Null);
+        }
+        for (indice, campo) in self.campos.iter().enumerate() {
+            campo_editor(&mut html, &indice.to_string(), campo);
+        }
+        html.push_str("</div><template data-formulario-plantilla>");
+        campo_editor(&mut html, "__IDX__", &Value::Null);
+        html.push_str(r#"</template><div class="d-flex flex-wrap align-items-center gap-2"><button class="btn btn-outline-primary" type="button" data-formulario-agregar><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Añadir campo</button><small class="text-body-secondary" data-formulario-total role="status"></small></div></div><div class="card-footer text-end"><button class="btn btn-primary" type="submit">Guardar borrador</button></div></form>"#);
+        html.push_str(RECURSOS_EDITOR);
+        html.push_str(CIERRE_CONTENIDO);
+        let mut respuesta = sesion.pagina(db, titulo, EDITOR, &html)?;
+        if self.error.is_some() {
+            *respuesta.status_mut() = StatusCode::UNPROCESSABLE_ENTITY;
+        }
+        Ok(respuesta)
+    }
+}
+
+fn seleccion_modal(datos: &Value) -> bool {
+    datos["presentacion"].as_str() == Some("modal")
+}
+
+fn es_modal(campos: &[Value]) -> bool {
+    campos.first().is_some_and(seleccion_modal)
+}
+
+fn encabezado(titulo: &str, icono: &str, etiqueta: &str, destino: &str, accion: &str) -> String {
     format!(
-        r#"<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3"><h1 class="h4 mb-0">{}</h1><a class="btn btn-outline-secondary" href="{destino}">{etiqueta}</a></div>"#,
+        r#"<header class="app-content-header clientes-cabecera">
+        <div class="container-fluid d-flex flex-wrap justify-content-between align-items-center gap-3">
+            <div class="d-flex align-items-center gap-2 gap-md-3 listado-cabecera-titulo">
+                <span class="clientes-icono" aria-hidden="true"><i class="bi {icono}"></i></span>
+                <div class="text-break"><h1 class="mb-0 fs-3 fw-semibold">{}</h1><p class="mb-0 text-body-secondary">Configuración</p></div>
+            </div>
+            <div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-secondary" href="{destino}">{etiqueta}</a>{accion}</div>
+        </div>
+        </header><div class="app-content pb-3"><div class="container-fluid">"#,
         e(titulo)
     )
 }
@@ -413,16 +561,15 @@ fn campo_editor(html: &mut String, indice: &str, campo: &Value) {
         ""
     };
     let oculto = if tipo == "opciones" { "" } else { "hidden" };
-    let opciones = campo["opciones"]
-        .as_array()
-        .map(|valor| {
-            valor
-                .iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .unwrap_or_default();
+    let opciones = match &campo["opciones"] {
+        Value::String(opciones) => opciones.clone(),
+        Value::Array(opciones) => opciones
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    };
     write!(html, r#"<fieldset class="border rounded p-3 mb-3" data-formulario-campo><legend class="visually-hidden">Configuración del campo</legend><div class="row g-3 align-items-end"><div class="col-md-5"><label class="form-label" for="etiqueta-{indice}">Etiqueta</label><input class="form-control" id="etiqueta-{indice}" name="etiqueta[{indice}]" required maxlength="120" value="{}"></div><div class="col-md-3"><label class="form-label" for="tipo-{indice}">Tipo</label><select class="form-select" id="tipo-{indice}" name="tipo[{indice}]" data-formulario-tipo>"#, e(campo["etiqueta"].as_str().unwrap_or(""))).unwrap();
     for (clave, nombre) in TIPOS {
         let seleccion = if clave == tipo { "selected" } else { "" };
@@ -444,7 +591,7 @@ fn campo_ejecucion(html: &mut String, indice: usize, campo: &Value) {
     let atributos = format!(r#"id="respuesta-{indice}" name="respuestas[{indice}]" {requerido}"#);
     write!(
         html,
-        r#"<div class="mb-3"><label class="form-label" for="respuesta-{indice}">{}</label>"#,
+        r#"<div class="col-12"><label class="form-label" for="respuesta-{indice}">{}</label>"#,
         e(campo["etiqueta"].as_str().unwrap_or(""))
     )
     .unwrap();
@@ -490,36 +637,66 @@ fn texto(valor: &Value, limite: usize) -> Option<&str> {
         .filter(|s| !s.is_empty() && s.chars().count() <= limite)
 }
 
+fn campos_enviados(datos: &Value) -> Vec<(usize, Value)> {
+    let mut campos = datos["etiqueta"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(clave, etiqueta)| {
+            let indice = clave.parse::<usize>().ok()?;
+            if indice.to_string() != *clave {
+                return None;
+            }
+            Some((
+                indice,
+                json!({
+                    "etiqueta": etiqueta,
+                    "tipo": datos["tipo"][clave],
+                    "requerido": datos["requerido"][clave].as_str() == Some("1"),
+                    "opciones": datos["opciones"][clave],
+                }),
+            ))
+        })
+        .collect::<Vec<_>>();
+    campos.sort_unstable_by_key(|(indice, _)| *indice);
+    campos
+}
+
 fn validar_campos(datos: &Value) -> Result<Value, Error> {
     let error = || {
         Error::CampoDetallado(
             "campos".into(),
-            "Revisa el nombre, tipo y opciones de cada campo. Se permiten de 1 a 30 campos.".into(),
+            format!(
+                "Indica el nombre y el tipo de cada campo. Se permiten de 1 a {MAX_CAMPOS} campos."
+            ),
         )
     };
     let etiquetas = datos["etiqueta"]
         .as_object()
-        .filter(|mapa| (1..=30).contains(&mapa.len()))
+        .filter(|mapa| (1..=MAX_CAMPOS).contains(&mapa.len()))
         .ok_or_else(error)?;
-    let indices = etiquetas
-        .keys()
-        .map(|clave| {
-            clave
-                .parse::<usize>()
-                .map(|indice| (indice, clave))
-                .map_err(|_| error())
-        })
-        .collect::<Result<BTreeSet<_>, _>>()?;
+    let enviados = campos_enviados(datos);
+    if enviados.len() != etiquetas.len() {
+        return Err(error());
+    }
     let mut campos = Vec::with_capacity(etiquetas.len());
-    for (_, clave) in indices {
-        let etiqueta = texto(&etiquetas[clave], 120).ok_or_else(error)?;
-        let tipo = datos["tipo"][clave]
+    for (_, campo) in enviados {
+        let etiqueta = texto(&campo["etiqueta"], 120).ok_or_else(error)?;
+        let tipo = campo["tipo"]
             .as_str()
             .filter(|tipo| TIPOS.iter().any(|(clave, _)| clave == tipo))
             .ok_or_else(error)?;
         let mut opciones = Vec::new();
         if tipo == "opciones" {
-            let lista = texto(&datos["opciones"][clave], 2000).ok_or_else(error)?;
+            let error_opciones = || {
+                Error::CampoDetallado(
+                    "campos".into(),
+                    format!(
+                        "En «{etiqueta}», usa de 2 a 30 opciones distintas de hasta 120 caracteres, una por línea."
+                    ),
+                )
+            };
+            let lista = texto(&campo["opciones"], 2000).ok_or_else(error_opciones)?;
             for opcion in lista
                 .lines()
                 .map(str::trim)
@@ -532,10 +709,13 @@ fn validar_campos(datos: &Value) -> Result<Value, Error> {
             if !(2..=30).contains(&opciones.len())
                 || opciones.iter().any(|s| s.chars().count() > 120)
             {
-                return Err(error());
+                return Err(error_opciones());
             }
         }
-        campos.push(json!({"etiqueta": etiqueta, "tipo": tipo, "requerido": datos["requerido"][clave].as_str() == Some("1"), "opciones": opciones}));
+        campos.push(json!({"etiqueta": etiqueta, "tipo": tipo, "requerido": campo["requerido"], "opciones": opciones}));
+    }
+    if seleccion_modal(datos) {
+        campos[0]["presentacion"] = json!("modal");
     }
     Ok(json!(campos))
 }
@@ -605,4 +785,49 @@ fn fecha_valida(valor: &str) -> bool {
         _ => 0,
     };
     anio > 0 && (1..=dias).contains(&valor[8..].parse::<u8>().unwrap())
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn agrega_campos_en_orden_y_conserva_el_esquema_anterior() {
+        let anterior = validar_campos(&json!({
+            "etiqueta": {"0": "Nombre"},
+            "tipo": {"0": "texto"},
+            "requerido": {"0": "1"},
+        }))
+        .unwrap();
+        let nuevo = validar_campos(&json!({
+            "presentacion": "modal",
+            "etiqueta": {"0": "Nombre", "10": "Fecha", "2": "Turno"},
+            "tipo": {"0": "texto", "10": "fecha", "2": "opciones"},
+            "requerido": {"0": "1", "2": "1"},
+            "opciones": {"2": " Mañana \r\nTarde\r\nMañana"},
+        }))
+        .unwrap();
+        assert!(!es_modal(anterior.as_array().unwrap()));
+        assert!(es_modal(nuevo.as_array().unwrap()));
+        assert_eq!(nuevo[1]["opciones"], json!(["Mañana", "Tarde"]));
+        assert_eq!(nuevo[2]["etiqueta"], "Fecha");
+        let respuesta = json!({"0": "Ana"});
+        assert!(validar_respuestas(&respuesta, anterior.as_array().unwrap()).is_ok());
+        assert!(validar_respuestas(&respuesta, nuevo.as_array().unwrap()).is_err());
+        let completa = json!({"0": "Ana", "1": "Tarde", "2": "2026-12-10"});
+        assert!(validar_respuestas(&completa, nuevo.as_array().unwrap()).is_ok());
+    }
+
+    #[test]
+    fn conserva_las_opciones_escritas_si_el_campo_es_invalido() {
+        let datos = json!({
+            "etiqueta": {"0": "Turno"},
+            "tipo": {"0": "opciones"},
+            "opciones": {"0": "<Mañana>\n<Mañana>"},
+        });
+        assert!(validar_campos(&datos).is_err());
+        let mut html = String::new();
+        campo_editor(&mut html, "0", &campos_enviados(&datos)[0].1);
+        assert!(html.contains("&lt;Mañana&gt;\n&lt;Mañana&gt;"));
+    }
 }

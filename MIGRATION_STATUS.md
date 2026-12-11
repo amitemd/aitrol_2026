@@ -6,6 +6,10 @@ El panel nativo abre Diseñador de formularios y Formularios publicados con la s
 
 Rust usa el esquema existente y el cifrado compatible con Laravel. La prueba HTTP local con MariaDB descartable verificó el menú, acceso de ambos perfiles, rechazo a otros perfiles, aislamiento por empresa, borrador, sandbox, publicación y envío sin duplicados. La compilación de Rust y la comprobación de JavaScript pasaron.
 
+Las pantallas nativas de formularios comparten la cabecera y el contenedor de Configuración. El diseñador reúne los accesos principales en la cabecera y muestra los borradores en una tabla adaptable dentro de una tarjeta. La prueba HTTP comprobó la estructura en siete pantallas. Edge midió 20 px de margen a cada lado en el diseñador, el catálogo y el alta, con ventanas de 390 y 1440 px.
+
+El diseñador nativo permite crear formularios y añadir campos a borradores existentes. Conserva los campos capturados cuando falla la validación y permite publicar en página o ventana modal. La prueba HTTP con MariaDB descartable verificó dos revisiones, el rechazo de una edición desactualizada, la prueba previa a publicar, los permisos, el aislamiento entre empresas y el historial de respuestas por versión. Dos pruebas Rust verificaron la validación y compatibilidad de los esquemas. Edge comprobó la adición y eliminación de campos, el foco, las opciones y los controles de la ventana modal.
+
 ## Especialidad de profesionales en Ambulatorio
 
 Se usa el catálogo de especialidades ambulatorias de cada empresa y se guarda una especialidad principal opcional por profesional. En Laravel se asigna en la ficha de usuario. En Rust se puede asignar desde el alta o desde la sección Profesionales de los catálogos de Ambulatorio. Nuevo turno propaga la especialidad al seleccionar al profesional y el servidor la resuelve desde la cuenta al guardar.
