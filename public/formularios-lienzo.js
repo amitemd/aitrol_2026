@@ -143,6 +143,7 @@
             muestra.append(crear('span', 'form-label d-block', etiqueta + (nodo.requerido ? ' *' : '')));
             if (nodo.tipo === 'opciones') {
                 const lista = crear('select', 'form-select');
+                lista.setAttribute('data-select2-nativo', '');
                 const origen = [...catalogos.content.querySelectorAll('option')].find(opcion => opcion.value === nodo.origen);
                 lista.append(new Option(nodo.origen && origen ? origen.textContent : 'Selecciona una opción'));
                 if (!nodo.origen) {
@@ -321,6 +322,7 @@
         const control = crear(tag, tipo === 'select' ? 'form-select form-select-sm' : 'form-control form-control-sm');
         control.dataset.lienzoPropiedad = campo;
         if (tipo === 'select') {
+            control.setAttribute('data-select2-notificar', '');
             for (const [clave, nombreOpcion] of opciones) control.append(new Option(nombreOpcion, clave));
         } else if (tipo === 'textarea') {
             control.rows = campo === 'codigo_html' ? 6 : 3;
@@ -564,22 +566,34 @@
         }
     });
 
-    inspector.addEventListener('input', evento => {
-        const control = evento.target;
+    function aplicarPropiedad(control) {
         const propiedad = control.dataset.lienzoPropiedad;
         if (!propiedad) return;
         const objeto = seleccion ?? estado;
-        objeto[propiedad] = control.type === 'checkbox' ? control.checked : control.type === 'number'
+        const valor = control.type === 'checkbox' ? control.checked : control.type === 'number'
             ? limitar(control.value, Number(control.min), Number(control.max), objeto[propiedad])
             : control.value;
+        if (objeto[propiedad] === valor) return;
+        objeto[propiedad] = valor;
         pintar();
+    }
+
+    inspector.addEventListener('input', evento => {
+        if (evento.target.tagName !== 'SELECT') aplicarPropiedad(evento.target);
     });
     inspector.addEventListener('change', evento => {
-        const propiedad = evento.target.dataset.lienzoPropiedad;
-        if (evento.target.type === 'number') evento.target.value = (seleccion ?? estado)[propiedad];
+        const control = evento.target;
+        const propiedad = control.dataset.lienzoPropiedad;
+        if (!propiedad) return;
+        if (control.type === 'number') control.value = (seleccion ?? estado)[propiedad];
+        if (control.tagName !== 'SELECT') return;
+        aplicarPropiedad(control);
         if (propiedad === 'accion' || propiedad === 'origen') {
-            pintarInspector();
-            inspector.querySelector('[data-lienzo-propiedad="' + propiedad + '"]')?.focus({ preventScroll: true });
+            queueMicrotask(() => {
+                if (!control.isConnected) return;
+                pintarInspector();
+                inspector.querySelector('[data-lienzo-propiedad="' + propiedad + '"]')?.focus({ preventScroll: true });
+            });
         }
     });
     const buscar = formulario.querySelector('[data-lienzo-buscar]');

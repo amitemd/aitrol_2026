@@ -27,7 +27,7 @@ const EDITOR: &str = "disenador-formularios.index";
 pub(crate) const CATALOGO: &str = "formularios-dinamicos.index";
 const MAX_CAMPOS: usize = 30;
 const RECURSOS_EDITOR: &str = r#"<script src="/formularios-dinamicos.js?v=3" defer></script>"#;
-const RECURSOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=3"><script src="/formularios-lienzo.js?v=3" defer></script>"#;
+const RECURSOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=3"><script src="/formularios-lienzo.js?v=4" defer></script>"#;
 const TIPOS: [(&str, &str); 5] = [
     ("texto", "Texto"),
     ("parrafo", "Párrafo"),

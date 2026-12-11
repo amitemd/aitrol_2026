@@ -10,6 +10,8 @@ El inspector incorpora colores y estilos de botón, acciones de formulario, un e
 
 La prueba HTTP en MariaDB descartable comprobó el rechazo de contenido HTML ajeno a la lista de elementos permitidos, la validación de la máscara, el rechazo de un catálogo de otra empresa, la publicación y el envío idempotente. Se verificaron las claves de datos en la respuesta cifrada. Edge comprobó el editor HTML, los colores y las acciones de enfoque y mensaje. Pasaron cuatro pruebas del módulo en Rust y tres pruebas HTTP en Laravel.
 
+Los selectores del inspector aplican los cambios de Select2 al lienzo y al borrador. Edge comprobó que un botón dentro de un panel cambia a rojo, conserva el estilo de relleno al reabrir el borrador y se muestra con ese color en el sandbox.
+
 El panel nativo abre Diseñador de formularios y Formularios publicados con la sesión Rust. El servidor aplica la misma regla en el menú y en todas las rutas del módulo. El rol Sistemas se verifica en la empresa activa. El superadministrador accede con su propia empresa activa.
 
 Rust usa el esquema existente y el cifrado compatible con Laravel. La prueba HTTP local con MariaDB descartable verificó el menú, acceso de ambos perfiles, rechazo a otros perfiles, aislamiento por empresa, borrador, sandbox, publicación y envío sin duplicados. La compilación de Rust y la comprobación de JavaScript pasaron.
