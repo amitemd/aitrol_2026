@@ -26,8 +26,9 @@ pub const PUBLICADOS: &str = "/formularios-dinamicos";
 const EDITOR: &str = "disenador-formularios.index";
 pub(crate) const CATALOGO: &str = "formularios-dinamicos.index";
 const MAX_CAMPOS: usize = 30;
-const RECURSOS_EDITOR: &str = r#"<script src="/formularios-dinamicos.js?v=3" defer></script>"#;
-const RECURSOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=3"><script src="/formularios-lienzo.js?v=4" defer></script>"#;
+const RECURSOS_EDITOR: &str = r#"<script src="/formularios-dinamicos.js?v=4" defer></script>"#;
+const ESTILOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=4">"#;
+const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=5" defer></script>"#;
 const TIPOS: [(&str, &str); 5] = [
     ("texto", "Texto"),
     ("parrafo", "Párrafo"),
@@ -320,7 +321,7 @@ async fn ejecucion(estado: Estado, headers: HeaderMap, id: u64, sandbox: bool) -
         html.push_str("</form>");
         html.push_str(RECURSOS_EDITOR);
         if campos.first().is_some_and(|campo| campo.get("lienzo").is_some()) {
-            html.push_str(r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=3">"#);
+            html.push_str(ESTILOS_LIENZO);
         }
         html.push_str(CIERRE_CONTENIDO);
         let activa = if sandbox { EDITOR.to_owned() } else { clave_publicada(id) };
@@ -541,6 +542,8 @@ impl Editor<'_> {
             </div>"#, e(self.titulo)).unwrap();
         lienzo::herramientas(&mut html, &self.lienzo);
         html.push_str(r#"</div><div class="card-footer text-end"><button class="btn btn-primary" type="submit" data-lienzo-guardar disabled>Guardar borrador</button></div></form>"#);
+        html.push_str(ESTILOS_LIENZO);
+        html.push_str(RECURSOS_EDITOR);
         html.push_str(RECURSOS_LIENZO);
         html.push_str(CIERRE_CONTENIDO);
         let mut respuesta = sesion.pagina(db, titulo, EDITOR, &html)?;
@@ -1015,5 +1018,26 @@ mod pruebas {
         let mut clave_duplicada = diseno;
         clave_duplicada["lienzo"]["elementos"][1]["clave_dato"] = json!("documento");
         assert!(validar_campos(&clave_duplicada).is_err());
+    }
+
+    #[test]
+    fn conserva_la_posicion_libre_en_el_lienzo_y_los_paneles() {
+        let mut diseno = json!({"lienzo": {"elementos": [
+            {"tipo":"texto","etiqueta":"Nombre","posicion":{"x":24,"y":16}},
+            {"tipo":"panel","etiqueta":"Acciones","hijos":[
+                {"tipo":"boton","etiqueta":"Cancelar","accion":"volver","ancho":3,"posicion":{"x":160,"y":40}}
+            ]},
+        ]}});
+        let campos = validar_campos(&diseno).unwrap();
+        let campos = campos.as_array().unwrap();
+        let estado = lienzo::estado(campos);
+        assert_eq!(estado["elementos"][1]["hijos"][0]["posicion"], json!({"x":160,"y":40}));
+        let mut html = String::new();
+        assert!(!lienzo::renderizar(&mut html, campos, PUBLICADOS));
+        assert_eq!(html.matches("fd-posicion-libre").count(), 2);
+        assert!(html.contains("--fd-pos-x:24px;--fd-pos-y:16px"));
+        assert!(html.contains("--fd-pos-x:160px;--fd-pos-y:40px"));
+        diseno["lienzo"]["elementos"][0]["posicion"]["x"] = json!(-1);
+        assert!(validar_campos(&diseno).is_err());
     }
 }

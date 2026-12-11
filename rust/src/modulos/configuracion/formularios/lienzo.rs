@@ -142,6 +142,11 @@ fn normalizar(
             "ancho":entero(&nodo["ancho"], 1, 12, 12),
             "alto":entero(&nodo["alto"], 0, 320, 0),
         });
+        if let Some(posicion) = nodo.get("posicion") {
+            let (x, y) = posicion_valida(posicion)
+                .ok_or_else(|| error("Usa coordenadas válidas para colocar el objeto en el lienzo."))?;
+            objeto["posicion"] = json!({"x": x, "y": y});
+        }
         match tipo {
             "panel" if raiz => {
                 objeto["hijos"] = json!(normalizar(&nodo["hijos"], false, campos, cantidad)?)
@@ -254,6 +259,12 @@ fn normalizar(
         resultado.push(objeto);
     }
     Ok(resultado)
+}
+
+fn posicion_valida(posicion: &Value) -> Option<(u64, u64)> {
+    let x = posicion["x"].as_u64().filter(|x| *x <= 1440)?;
+    let y = posicion["y"].as_u64().filter(|y| *y <= 6000)?;
+    Some((x, y))
 }
 
 fn color_boton_valido(color: &str) -> bool {
@@ -394,9 +405,13 @@ fn renderizar_nodos(html: &mut String, nodos: &Value, campos: &[Value], volver: 
         let etiqueta = e(nodo["etiqueta"].as_str().unwrap_or(""));
         let contenido = e(nodo["contenido"].as_str().unwrap_or(""));
         let clave = nodo["clave_dato"].as_str().map_or_else(String::new, |clave| format!(r#" data-formulario-clave="{}""#, e(clave)));
+        let (clase, posicion) = posicion_valida(&nodo["posicion"]).map_or(
+            ("", String::new()),
+            |(x, y)| (" fd-posicion-libre", format!(";--fd-pos-x:{x}px;--fd-pos-y:{y}px")),
+        );
         write!(
             html,
-            r#"<div class="fd-componente"{clave} style="--fd-columnas:{ancho};min-height:{alto}px">"#
+            r#"<div class="fd-componente{clase}"{clave} style="--fd-columnas:{ancho};min-height:{alto}px{posicion}">"#
         )
         .unwrap();
         match nodo["tipo"].as_str().unwrap_or_default() {

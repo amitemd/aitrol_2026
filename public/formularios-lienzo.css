@@ -120,20 +120,46 @@
         to right,
         transparent 0 calc(100% / 12 - 1px),
         var(--aitrol-grid, var(--bs-border-color-translucent)) calc(100% / 12 - 1px) calc(100% / 12)
+    ), repeating-linear-gradient(
+        to bottom,
+        transparent 0 23px,
+        var(--aitrol-grid, var(--bs-border-color-translucent)) 23px 24px
     );
 }
 
 .fd-cuadricula {
+    --fd-pos-alto: 0px;
+    --fd-pos-activa: 1;
+    position: relative;
     display: grid;
     grid-template-columns: repeat(12, minmax(0, 1fr));
     gap: .85rem;
     align-items: start;
+    min-height: var(--fd-pos-alto);
 }
 
 .fd-componente {
     grid-column: span var(--fd-columnas, 12);
     min-width: 0;
 }
+
+.fd-cuadricula > .fd-posicion-libre {
+    --fd-pos-ancho: calc(100% * var(--fd-columnas, 12) / 12);
+    position: absolute;
+    grid-column: auto;
+    inset-block-start: var(--fd-pos-y);
+    inset-inline-start: min(var(--fd-pos-x), calc(100% - var(--fd-pos-ancho)));
+    width: var(--fd-pos-ancho);
+}
+
+.fd-cuadricula > .fd-posicion-libre:has(> button, > a.btn, > .fd-muestra > button) {
+    --fd-pos-ajustar: 1;
+    --fd-pos-ancho: var(--fd-pos-medido, 6rem);
+    width: max-content;
+    max-width: calc(100% * var(--fd-columnas, 12) / 12);
+}
+
+.fd-posicion-libre :is(button, a.btn) { max-width: 100%; overflow-wrap: anywhere; }
 
 .fd-componente :is(input, select, textarea) {
     min-width: 0;
@@ -156,8 +182,13 @@
 .fd-objeto.fd-seleccionado {
     border-color: var(--fd-acento);
     outline: 1px solid var(--fd-acento);
+    z-index: 2;
+    cursor: move;
+    touch-action: none;
     background: color-mix(in srgb, var(--bs-primary-bg-subtle) 45%, transparent);
 }
+
+.fd-objeto.fd-arrastre-libre { cursor: grabbing; z-index: 3; user-select: none; }
 
 .fd-asa {
     position: absolute;
@@ -255,6 +286,25 @@
 .fd-codigo { font-family: var(--bs-font-monospace); }
 .fd-dialogo-html { width: min(52rem, calc(100% - 1.5rem)); border: 1px solid var(--bs-border-color); }
 .fd-dialogo-html::backdrop { background: rgb(16 27 48 / 48%); }
+.fd-asistente-css { margin-top: .7rem; }
+.fd-asistente-css > summary { color: var(--bs-primary-text-emphasis); cursor: pointer; }
+.fd-ejemplo-css { display: inline-grid; width: min(100%, 16rem); margin: .6rem .5rem .5rem 0; }
+.fd-barra-objetos { display: flex; flex-wrap: wrap; gap: .4rem; padding: .6rem; border-bottom: 1px solid var(--fd-borde); }
+.fd-menu-objeto {
+    position: fixed;
+    z-index: 1070;
+    width: min(15rem, calc(100vw - 1rem));
+    max-height: calc(100vh - 1rem);
+    overflow: auto;
+    padding: .3rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: .5rem;
+    background: var(--bs-body-bg);
+    box-shadow: 0 .35rem 1.2rem rgb(0 0 0 / 15%);
+}
+.fd-menu-objeto[hidden] { display: none; }
+.fd-menu-opcion { display: block; width: 100%; padding: .35rem .55rem; border: 0; border-radius: .25rem; background: transparent; color: var(--bs-body-color); text-align: left; font-size: .85rem; }
+.fd-menu-opcion:is(:hover, :focus-visible) { background: var(--bs-primary-bg-subtle); color: var(--bs-primary-text-emphasis); }
 .fd-html { overflow-wrap: anywhere; }
 .fd-html > :last-child { margin-bottom: 0; }
 
@@ -276,7 +326,10 @@ dialog:has(.fd-publicado) {
 }
 
 @container (max-width: 540px) {
+    .fd-cuadricula { --fd-pos-activa: 0; min-height: 0; }
     .fd-componente { grid-column: 1 / -1; }
+    .fd-cuadricula > .fd-posicion-libre { position: relative; inset: auto; grid-column: 1 / -1; width: auto; }
+    .fd-cuadricula > .fd-posicion-libre:has(> button, > a.btn, > .fd-muestra > button) { max-width: 100%; }
 }
 
 @media (max-width: 1080px) {

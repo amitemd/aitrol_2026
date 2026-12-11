@@ -116,4 +116,47 @@
             });
         });
     });
+
+    document.querySelectorAll('.fd-lienzo, .fd-publicado').forEach((superficie) => {
+        let solicitud = 0;
+        let observados = new Set();
+        const tamanio = new ResizeObserver(programarMedicion);
+
+        function programarMedicion() {
+            if (!solicitud) solicitud = requestAnimationFrame(medir);
+        }
+
+        function medir() {
+            solicitud = 0;
+            const grupos = [...superficie.querySelectorAll('.fd-cuadricula')].reverse();
+            const actuales = new Set(grupos);
+            for (const grupo of grupos) {
+                const libre = getComputedStyle(grupo).getPropertyValue('--fd-pos-activa').trim() === '1';
+                let alto = 0;
+                for (const objeto of grupo.children) {
+                    if (!objeto.classList.contains('fd-posicion-libre')) continue;
+                    actuales.add(objeto);
+                    if (!libre) continue;
+                    alto = Math.max(alto, objeto.offsetTop + objeto.offsetHeight);
+                    if (getComputedStyle(objeto).getPropertyValue('--fd-pos-ajustar').trim() === '1') {
+                        const ancho = objeto.offsetWidth + 'px';
+                        if (objeto.style.getPropertyValue('--fd-pos-medido') !== ancho) objeto.style.setProperty('--fd-pos-medido', ancho);
+                    }
+                }
+                const medida = alto ? alto + 'px' : '';
+                if (grupo.style.getPropertyValue('--fd-pos-alto') !== medida) {
+                    if (medida) grupo.style.setProperty('--fd-pos-alto', medida);
+                    else grupo.style.removeProperty('--fd-pos-alto');
+                }
+            }
+            for (const elemento of actuales) if (!observados.has(elemento)) tamanio.observe(elemento);
+            for (const elemento of observados) if (!actuales.has(elemento)) tamanio.unobserve(elemento);
+            observados = actuales;
+        }
+
+        const cambios = new MutationObserver(programarMedicion);
+        cambios.observe(superficie, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style'] });
+        tamanio.observe(superficie);
+        programarMedicion();
+    });
 })();

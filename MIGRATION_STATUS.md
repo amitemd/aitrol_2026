@@ -6,6 +6,10 @@ El contenedor compartido aplica un margen adaptable a las vistas administrativas
 
 ## Formularios dinámicos en Rust
 
+El lienzo permite mover los objetos en dos ejes, dentro del formulario y de sus paneles. El borrador guarda las coordenadas de cada objeto y el sandbox y la versión publicada usan esa distribución. En pantallas estrechas los objetos vuelven al flujo vertical. El menú contextual y la barra del lienzo dan acceso al editor HTML, a las clases CSS, a las acciones JavaScript y a las propiedades que admite el objeto seleccionado.
+
+Edge comprobó el menú de cada tipo de objeto, la edición de HTML con clases CSS y el arrastre de botones dentro de un panel y en el formulario principal. Las posiciones se conservaron al reabrir el borrador y al abrir el sandbox, y los objetos se acomodaron en una sola columna en móvil. Pasaron las cinco pruebas de Rust del módulo.
+
 El inspector incorpora colores y estilos de botón, acciones de formulario, un editor HTML y propiedades de datos. Los selectores pueden consultar especialidades, consultorios o seguros de la empresa activa. Cada respuesta puede guardar claves explícitas y referencias al catálogo dentro del registro cifrado de su revisión. El historial aplica la máscara configurada antes de renderizar el valor. El editor Laravel conserva las revisiones nativas y dirige su consulta a Rust.
 
 La prueba HTTP en MariaDB descartable comprobó el rechazo de contenido HTML ajeno a la lista de elementos permitidos, la validación de la máscara, el rechazo de un catálogo de otra empresa, la publicación y el envío idempotente. Se verificaron las claves de datos en la respuesta cifrada. Edge comprobó el editor HTML, los colores y las acciones de enfoque y mensaje. Pasaron cuatro pruebas del módulo en Rust y tres pruebas HTTP en Laravel.

@@ -19,6 +19,19 @@
         boton.dataset.lienzoAgregar, boton.textContent.trim(),
     ]));
     const ajusteLienzo = formulario.querySelector('[data-lienzo-ajuste]');
+    const barraObjetos = crear('div', 'fd-barra-objetos');
+    const accesoHtml = boton('Agregar bloque HTML', 'acceso-html', 'btn btn-sm btn-outline-primary');
+    const accesoMenu = boton('Opciones del objeto', 'opciones-objeto');
+    const menu = crear('div', 'fd-menu-objeto');
+    menu.hidden = true;
+    menu.id = 'fd-menu-objeto';
+    menu.setAttribute('role', 'menu');
+    accesoMenu.setAttribute('aria-haspopup', 'menu');
+    accesoMenu.setAttribute('aria-controls', menu.id);
+    accesoMenu.setAttribute('aria-expanded', 'false');
+    barraObjetos.append(accesoHtml, accesoMenu);
+    editor.querySelector('.fd-barra').after(barraObjetos);
+    document.body.append(menu);
     const decorativos = new Set(['boton', 'panel', 'etiqueta', 'titulo', 'html', 'aviso', 'separador']);
     const abarca = new Set(['opciones', 'radio']);
     const sinAyuda = new Set(['boton', 'panel', 'etiqueta', 'titulo', 'separador']);
@@ -37,6 +50,7 @@
     let guia = null;
     let anchoVista = window.matchMedia('(max-width: 700px)').matches ? 390 : 0;
     let escala = 1;
+    let focoMenu = null;
 
     function limitar(valor, minimo, maximo, respaldo) {
         const numero = Number.parseInt(valor, 10);
@@ -229,6 +243,7 @@
             terminarArrastre();
             if (!nodo) return;
             if (origen) origen.splice(origen.indexOf(nodo), 1);
+            if (origen) delete nodo.posicion;
             lista.splice(antes ? lista.indexOf(antes) : lista.length, 0, nodo);
             seleccionar(nodo);
         });
@@ -242,6 +257,7 @@
             caja.classList.toggle('fd-seleccionado', nodo === seleccion);
             caja.style.setProperty('--fd-columnas', limitar(nodo.ancho, 1, 12, 12));
             caja.style.minHeight = limitar(nodo.alto, 0, 320, 0) + 'px';
+            posicionar(caja, nodo.posicion);
             const asa = boton('⠿', 'seleccionar-nodo', 'fd-asa');
             asa.setAttribute('aria-label', 'Editar ' + (nodo.etiqueta || paleta.get(nodo.tipo)));
             asa.setAttribute('aria-pressed', String(seleccion === nodo));
@@ -250,6 +266,11 @@
             asa.addEventListener('dragend', terminarArrastre);
             caja.addEventListener('click', evento => {
                 if (evento.target.closest('.fd-objeto') === caja && seleccion !== nodo) seleccionar(nodo);
+            });
+            caja.addEventListener('contextmenu', evento => abrirContextual(evento, nodo));
+            caja.addEventListener('pointerdown', evento => moverEnLienzo(evento, caja, destino, nodo));
+            if (nodo.tipo === 'html') caja.addEventListener('dblclick', evento => {
+                if (evento.target.closest('.fd-objeto') === caja) ampliarHtml(nodo, accesoHtml);
             });
             asa.addEventListener('click', () => {
                 seleccionar(nodo);
@@ -308,6 +329,7 @@
             control.prepend(icono);
             control.setAttribute('aria-pressed', String(nodo === seleccion));
             control.addEventListener('click', () => seleccionar(nodo).get(nodo)?.focus({ preventScroll: true }));
+            control.addEventListener('contextmenu', evento => abrirContextual(evento, nodo));
             entradas.set(nodo, control);
             return control;
         }
@@ -371,13 +393,13 @@
         if (nodo.tipo === 'html') {
             inspector.append(crear('h3', 'fd-categoria', 'HTML y estilos'));
             propiedad(inspector, 'Código HTML', 'codigo_html', 'textarea', nodo.codigo_html);
-            inspector.append(boton('Ampliar editor HTML', 'ampliar-html'));
-            inspector.append(crear('p', 'fd-ayuda-propiedades', 'Puedes usar títulos, párrafos, listas y clases como text-primary, text-center, fw-semibold y rounded.'));
+            inspector.append(boton('Editar HTML y estilos', 'ampliar-html', 'btn btn-sm btn-outline-primary'));
         }
         if (!decorativos.has(nodo.tipo)) {
             propiedad(inspector, 'Campo obligatorio', 'requerido', 'checkbox', nodo.requerido);
             inspector.append(crear('h3', 'fd-categoria', 'Datos y privacidad'));
             propiedad(inspector, 'Clave para guardar', 'clave_dato', 'text', nodo.clave_dato);
+            inspector.append(crear('p', 'fd-ayuda-propiedades', 'Esta clave identifica el valor en la respuesta cifrada del formulario.'));
             if (nodo.tipo === 'opciones') {
                 propiedad(inspector, 'Origen de opciones', 'origen', 'select', nodo.origen,
                     [...catalogos.content.querySelectorAll('option')].map(opcion => [opcion.value, opcion.textContent]));
@@ -398,7 +420,7 @@
             propiedad(inspector, 'Estilo', 'estilo_boton', 'select', nodo.estilo_boton, [
                 ['', 'Según la acción'], ['solido', 'Relleno'], ['contorno', 'Contorno'],
             ]);
-            inspector.append(crear('h3', 'fd-categoria', 'Al hacer clic'));
+            inspector.append(crear('h3', 'fd-categoria', 'Acciones JavaScript'));
             propiedad(inspector, 'Acción', 'accion', 'select', nodo.accion ?? 'enviar', [
                 ['enviar', 'Guardar respuesta'], ['reiniciar', 'Limpiar campos'], ['volver', 'Volver al catálogo'],
                 ['enfocar', 'Ir a un campo'], ['mensaje', 'Mostrar un mensaje'],
@@ -417,6 +439,10 @@
         inspector.append(crear('h3', 'fd-categoria', 'Distribución'));
         propiedad(inspector, 'Ancho en columnas', 'ancho', 'number', nodo.ancho ?? 12, [1, 12]);
         propiedad(inspector, 'Alto mínimo en píxeles', 'alto', 'number', nodo.alto ?? 0, [0, 320]);
+        if (nodo.posicion) {
+            propiedad(inspector, 'Posición X en píxeles', 'posicion-x', 'number', nodo.posicion.x, [0, 1440]);
+            propiedad(inspector, 'Posición Y en píxeles', 'posicion-y', 'number', nodo.posicion.y, [0, 6000]);
+        }
         const acciones = crear('div', 'fd-acciones');
         const { lista, panel } = ubicar(nodo);
         const anterior = boton('Subir', 'subir');
@@ -425,11 +451,14 @@
         siguiente.disabled = lista.at(-1) === nodo;
         acciones.append(anterior, siguiente);
         if (panel) acciones.append(boton('Sacar del panel', 'sacar'));
+        acciones.append(nodo.posicion
+            ? boton('Volver a la cuadrícula', 'cuadricula')
+            : boton('Posición libre', 'posicion-libre'));
         acciones.append(boton('Eliminar', 'eliminar', 'btn btn-sm btn-outline-danger'));
         inspector.append(acciones);
     }
 
-    function ampliarHtml(nodo, control) {
+    function ampliarHtml(nodo, control, { estilos = false, destino } = {}) {
         const dialogo = crear('dialog', 'fd-dialogo-html rounded-3 p-3 bg-body text-body');
         const titulo = crear('h2', 'h5 mb-3', 'Editar bloque HTML');
         const etiqueta = crear('label', 'd-block');
@@ -438,6 +467,16 @@
         const acciones = crear('div', 'd-flex justify-content-end gap-2 mt-3');
         const cancelar = boton('Cancelar', 'cancelar-html');
         const aplicar = boton('Aplicar al lienzo', 'aplicar-html', 'btn btn-primary');
+        const asistenteCss = crear('details', 'fd-asistente-css');
+        const etiquetaCss = crear('label', 'fd-ejemplo-css');
+        const claseCss = crear('select', 'form-select form-select-sm');
+        claseCss.setAttribute('data-select2-nativo', '');
+        claseCss.dataset.lienzoClaseCss = '';
+        for (const clase of clasesHtml) claseCss.append(new Option(clase, clase));
+        const insertarCss = boton('Insertar párrafo con estilo', 'insertar-css');
+        etiquetaCss.append(crear('span', 'form-label', 'Clase CSS'), claseCss);
+        asistenteCss.append(crear('summary', '', 'Estilos CSS'), etiquetaCss, insertarCss);
+        asistenteCss.open = estilos;
         dialogo.setAttribute('aria-label', titulo.textContent);
         estadoHtml.setAttribute('role', 'status');
         texto.rows = 14;
@@ -446,8 +485,17 @@
         texto.value = nodo.codigo_html ?? '';
         etiqueta.append(crear('span', 'form-label', 'Código HTML'), texto);
         acciones.append(cancelar, aplicar);
-        dialogo.append(titulo, etiqueta, estadoHtml, acciones);
+        dialogo.append(titulo, etiqueta, asistenteCss, estadoHtml, acciones);
         document.body.append(dialogo);
+        insertarCss.addEventListener('click', () => {
+            const clase = claseCss.value;
+            if (!clasesHtml.has(clase)) return;
+            const prefijo = (texto.value ? '\n' : '') + '<p class="' + clase + '">';
+            const inicio = texto.value.length + prefijo.length;
+            texto.value += prefijo + 'Texto</p>';
+            texto.focus();
+            texto.setSelectionRange(inicio, inicio + 'Texto'.length);
+        });
         cancelar.addEventListener('click', () => dialogo.close());
         aplicar.addEventListener('click', () => {
             const codigo = texto.value.trim();
@@ -457,15 +505,110 @@
                 return;
             }
             nodo.codigo_html = codigo;
+            if (destino) destino.push(nodo);
             dialogo.close();
             seleccionar(nodo);
         });
         dialogo.addEventListener('close', () => {
             dialogo.remove();
-            (control.isConnected ? control : inspector.querySelector('[data-lienzo-accion="ampliar-html"]'))?.focus();
+            (control?.isConnected ? control : inspector.querySelector('[data-lienzo-accion="ampliar-html"]') ?? accesoHtml).focus();
         }, { once: true });
         dialogo.showModal();
-        texto.focus();
+        (estilos ? claseCss : texto).focus();
+    }
+
+    function destinoPara(tipo) {
+        const panel = seleccion?.tipo === 'panel' ? seleccion : ubicar(seleccion)?.panel;
+        return panel && tipo !== 'panel' ? panel.hijos : estado.elementos;
+    }
+
+    function agregarHtml(control) {
+        const nodo = crearNodo('html');
+        if (nodo) ampliarHtml(nodo, control, { destino: destinoPara('html') });
+    }
+
+    function enfocarPropiedad(nombre) {
+        const control = inspector.querySelector('[data-lienzo-propiedad="' + nombre + '"]');
+        if (!control) return;
+        const selector = window.jQuery?.(control);
+        if (selector?.data('select2')) {
+            control.nextElementSibling?.scrollIntoView({ block: 'nearest' });
+            selector.select2('open');
+        } else {
+            control.focus();
+        }
+    }
+
+    function opcionesContextuales(nodo) {
+        const propiedad = (texto, campo) => [texto, () => enfocarPropiedad(campo)];
+        if (!nodo) return [
+            ['Agregar bloque HTML', () => agregarHtml(accesoHtml)],
+            propiedad('Tamaño del lienzo', 'ancho'),
+            propiedad('Opciones de publicación', 'menu'),
+        ];
+        const opciones = [];
+        if (nodo.tipo === 'html') {
+            opciones.push(['Editar HTML', () => ampliarHtml(nodo, accesoHtml)], ['Estilos CSS', () => ampliarHtml(nodo, accesoHtml, { estilos: true })]);
+        } else if (nodo.tipo === 'boton') {
+            opciones.push(propiedad('Color del botón', 'color'), propiedad('Relleno o contorno', 'estilo_boton'), propiedad('Acción JavaScript', 'accion'));
+        } else if (nodo.tipo === 'panel') {
+            opciones.push(['Agregar bloque HTML al panel', () => agregarHtml(accesoHtml)]);
+        } else if (nodo.tipo === 'aviso') {
+            opciones.push(propiedad('Editar contenido', 'contenido'));
+        }
+        if (!decorativos.has(nodo.tipo)) {
+            if (nodo.tipo === 'opciones') opciones.push(propiedad('Origen de opciones', 'origen'));
+            if (abarca.has(nodo.tipo) && !nodo.origen) opciones.push(propiedad('Editar opciones', 'opciones'));
+            if (nodo.tipo === 'texto') opciones.push(propiedad('Máscara de captura', 'mascara_captura'));
+            opciones.push(propiedad('Clave de dato', 'clave_dato'), propiedad('Privacidad en historial', 'mascara_historial'));
+        }
+        if (nodo.tipo !== 'separador') opciones.push(propiedad('Cambiar etiqueta', 'etiqueta'));
+        opciones.push(propiedad('Cambiar tamaño', 'ancho'));
+        if (nodo.posicion) opciones.push(propiedad('Editar posición X e Y', 'posicion-x'));
+        for (const accion of inspector.querySelectorAll('.fd-acciones button:not(:disabled)')) {
+            opciones.push([accion.textContent, () => accion.click()]);
+        }
+        return opciones;
+    }
+
+    function cerrarMenu(restaurarFoco = false) {
+        if (menu.hidden) return;
+        menu.hidden = true;
+        accesoMenu.setAttribute('aria-expanded', 'false');
+        if (restaurarFoco) focoMenu?.focus({ preventScroll: true });
+        focoMenu = null;
+    }
+
+    function abrirMenu(nodo, ancla, x, y) {
+        cerrarMenu();
+        const entradas = seleccionar(nodo);
+        focoMenu = ancla === accesoMenu ? accesoMenu : entradas.get(nodo);
+        menu.setAttribute('aria-label', 'Opciones de ' + (nodo?.etiqueta || (nodo ? paleta.get(nodo.tipo) : 'Formulario')));
+        menu.replaceChildren();
+        for (const [nombre, ejecutar] of opcionesContextuales(nodo)) {
+            const opcion = boton(nombre, 'opcion-contextual', 'fd-menu-opcion');
+            opcion.setAttribute('role', 'menuitem');
+            opcion.tabIndex = -1;
+            opcion.addEventListener('click', () => {
+                cerrarMenu();
+                ejecutar();
+            });
+            menu.append(opcion);
+        }
+        menu.hidden = false;
+        accesoMenu.setAttribute('aria-expanded', 'true');
+        menu.style.left = Math.max(8, Math.min(x, document.documentElement.clientWidth - menu.offsetWidth - 8)) + 'px';
+        menu.style.top = Math.max(8, Math.min(y, document.documentElement.clientHeight - menu.offsetHeight - 8)) + 'px';
+        menu.firstElementChild?.focus({ preventScroll: true });
+    }
+
+    function abrirContextual(evento, nodo) {
+        evento.preventDefault();
+        evento.stopPropagation();
+        const ancla = evento.currentTarget;
+        const posicion = ancla.getBoundingClientRect();
+        const tienePuntero = evento.clientX !== 0 || evento.clientY !== 0;
+        abrirMenu(nodo, ancla, tienePuntero ? evento.clientX : posicion.left, tienePuntero ? evento.clientY : posicion.bottom);
     }
 
     function medirVista() {
@@ -478,6 +621,7 @@
         estado.ancho = limitar(estado.ancho, 320, 1440, 1080);
         estado.alto = limitar(estado.alto, 240, 1400, 340);
         const ancho = anchoVista || estado.ancho;
+        accesoHtml.textContent = seleccion?.tipo === 'html' ? 'Editar HTML' : 'Agregar bloque HTML';
         for (const vista of vistas) vista.setAttribute('aria-pressed', String(Number(vista.dataset.lienzoVista) === anchoVista));
         visor.style.setProperty('--fd-ancho', ancho + 'px');
         visor.style.setProperty('--fd-alto', estado.alto + 'px');
@@ -493,6 +637,75 @@
         const entradas = pintar();
         pintarInspector();
         return entradas;
+    }
+
+    function posicionar(caja, posicion) {
+        caja.classList.toggle('fd-posicion-libre', Boolean(posicion));
+        if (posicion) {
+            caja.style.setProperty('--fd-pos-x', posicion.x + 'px');
+            caja.style.setProperty('--fd-pos-y', posicion.y + 'px');
+        }
+    }
+
+    function maximoHorizontal(caja, destino) {
+        const columnas = limitar(caja.style.getPropertyValue('--fd-columnas'), 1, 12, 12);
+        const anchoColumna = destino.clientWidth * columnas / 12;
+        const boton = caja.querySelector(':scope > .fd-muestra > button');
+        let ancho = anchoColumna;
+        if (boton) {
+            const estilo = getComputedStyle(caja);
+            const margenInterno = parseFloat(estilo.paddingLeft) + parseFloat(estilo.paddingRight)
+                + parseFloat(estilo.borderLeftWidth) + parseFloat(estilo.borderRightWidth);
+            ancho = Math.min(anchoColumna, boton.offsetWidth + margenInterno);
+        }
+        return Math.max(0, Math.floor(destino.clientWidth - ancho));
+    }
+
+    function coordenadas(caja, destino) {
+        const posicion = caja.getBoundingClientRect();
+        const espacio = destino.getBoundingClientRect();
+        return {
+            x: limitar(Math.round((posicion.left - espacio.left) / escala), 0, maximoHorizontal(caja, destino), 0),
+            y: limitar(Math.round((posicion.top - espacio.top) / escala), 0, 6000, 0),
+        };
+    }
+
+    function moverEnLienzo(evento, caja, destino, nodo) {
+        if (evento.button !== 0 || evento.target.closest('.fd-objeto') !== caja
+            || getComputedStyle(destino).getPropertyValue('--fd-pos-activa').trim() === '0'
+            || evento.target.closest('.fd-asa, .fd-ajuste')) return;
+        const {clientX, clientY, pointerId} = evento;
+        let inicial = null;
+        let nueva = null;
+        const proporcion = escala;
+        const maxX = maximoHorizontal(caja, destino);
+        function mover(siguiente) {
+            if (siguiente.pointerId !== pointerId) return;
+            const dx = siguiente.clientX - clientX;
+            const dy = siguiente.clientY - clientY;
+            if (!inicial && Math.hypot(dx, dy) < 5) return;
+            if (!caja.isConnected) return;
+            inicial ??= coordenadas(caja, destino);
+            siguiente.preventDefault();
+            nueva = {
+                x: limitar(Math.round(inicial.x + dx / proporcion), 0, maxX, 0),
+                y: limitar(Math.round(inicial.y + dy / proporcion), 0, 6000, 0),
+            };
+            caja.classList.add('fd-arrastre-libre');
+            posicionar(caja, nueva);
+        }
+        function cerrar(siguiente) {
+            if (siguiente.pointerId !== pointerId) return;
+            window.removeEventListener('pointermove', mover);
+            window.removeEventListener('pointerup', cerrar);
+            window.removeEventListener('pointercancel', cerrar);
+            if (!nueva || !caja.isConnected) return;
+            if (siguiente.type === 'pointerup') nodo.posicion = nueva;
+            seleccionar(nodo);
+        }
+        window.addEventListener('pointermove', mover, { passive: false });
+        window.addEventListener('pointerup', cerrar);
+        window.addEventListener('pointercancel', cerrar);
     }
 
     function redimensionar(evento, nodo, contenedor, eje = 'ambos') {
@@ -525,13 +738,28 @@
     editor.addEventListener('click', evento => {
         const control = evento.target.closest('button');
         if (!control) return;
+        if (control === accesoMenu) {
+            if (!menu.hidden) cerrarMenu(true);
+            else {
+                const posicion = control.getBoundingClientRect();
+                abrirMenu(seleccion, control, posicion.left, posicion.bottom + 4);
+            }
+            return;
+        }
+        if (control === accesoHtml) {
+            if (seleccion?.tipo === 'html') ampliarHtml(seleccion, control);
+            else agregarHtml(control);
+            return;
+        }
         const tipo = control.dataset.lienzoAgregar;
         if (tipo) {
+            if (tipo === 'html') {
+                agregarHtml(control);
+                return;
+            }
             const nodo = crearNodo(tipo);
             if (!nodo) return;
-            const panel = seleccion?.tipo === 'panel' ? seleccion : ubicar(seleccion)?.panel;
-            const destino = panel && tipo !== 'panel' ? panel.hijos : estado.elementos;
-            destino.push(nodo);
+            destinoPara(tipo).push(nodo);
             seleccionar(nodo);
             inspector.querySelector('[data-lienzo-propiedad="etiqueta"]')?.focus();
         } else if (control.dataset.lienzoVista) {
@@ -544,6 +772,19 @@
             case 'ampliar-html':
                 ampliarHtml(seleccion, control);
                 break;
+            case 'posicion-libre': {
+                const caja = cuadricula.querySelector('.fd-seleccionado');
+                if (caja) {
+                    seleccion.posicion = coordenadas(caja, caja.parentElement);
+                    seleccionar(seleccion);
+                    enfocarPropiedad('posicion-x');
+                }
+                break;
+            }
+            case 'cuadricula':
+                delete seleccion.posicion;
+                seleccionar(seleccion);
+                break;
             case 'eliminar':
                 if (seleccion.hijos?.length && !window.confirm('¿Eliminar el panel y sus componentes?')) return;
                 lista.splice(indice, 1);
@@ -551,6 +792,7 @@
                 break;
             case 'sacar':
                 lista.splice(indice, 1);
+                delete seleccion.posicion;
                 estado.elementos.splice(estado.elementos.indexOf(panel) + 1, 0, seleccion);
                 seleccionar(seleccion);
                 break;
@@ -567,15 +809,23 @@
     });
 
     function aplicarPropiedad(control) {
-        const propiedad = control.dataset.lienzoPropiedad;
+        const propiedad = propiedadDelControl(control);
         if (!propiedad) return;
-        const objeto = seleccion ?? estado;
+        const [objeto, nombre] = propiedad;
         const valor = control.type === 'checkbox' ? control.checked : control.type === 'number'
-            ? limitar(control.value, Number(control.min), Number(control.max), objeto[propiedad])
+            ? limitar(control.value, Number(control.min), Number(control.max), objeto[nombre])
             : control.value;
-        if (objeto[propiedad] === valor) return;
-        objeto[propiedad] = valor;
+        if (objeto[nombre] === valor) return;
+        objeto[nombre] = valor;
         pintar();
+    }
+
+    function propiedadDelControl(control) {
+        const nombre = control.dataset.lienzoPropiedad;
+        if (!nombre) return null;
+        return nombre.startsWith('posicion-')
+            ? [seleccion.posicion, nombre.slice(-1)]
+            : [seleccion ?? estado, nombre];
     }
 
     inspector.addEventListener('input', evento => {
@@ -585,7 +835,10 @@
         const control = evento.target;
         const propiedad = control.dataset.lienzoPropiedad;
         if (!propiedad) return;
-        if (control.type === 'number') control.value = (seleccion ?? estado)[propiedad];
+        if (control.type === 'number') {
+            const [objeto, nombre] = propiedadDelControl(control);
+            control.value = objeto[nombre];
+        }
         if (control.tagName !== 'SELECT') return;
         aplicarPropiedad(control);
         if (propiedad === 'accion' || propiedad === 'origen') {
@@ -614,6 +867,24 @@
     ajusteLienzo.addEventListener('pointerdown', evento => redimensionar(evento, null, escenario));
     escenario.addEventListener('click', evento => {
         if (evento.target === escenario || evento.target === cuadricula) seleccionar(null);
+    });
+    escenario.addEventListener('contextmenu', evento => abrirContextual(evento, null));
+    document.addEventListener('pointerdown', evento => {
+        if (!menu.contains(evento.target) && !accesoMenu.contains(evento.target)) cerrarMenu();
+    });
+    menu.addEventListener('keydown', evento => {
+        if (evento.key === 'Escape' || evento.key === 'Tab') {
+            cerrarMenu(true);
+            if (evento.key === 'Escape') evento.preventDefault();
+            return;
+        }
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(evento.key)) return;
+        evento.preventDefault();
+        const opciones = [...menu.children];
+        const actual = opciones.indexOf(document.activeElement);
+        const nuevo = evento.key === 'Home' ? 0 : evento.key === 'End' ? opciones.length - 1
+            : (actual + (evento.key === 'ArrowDown' ? 1 : -1) + opciones.length) % opciones.length;
+        opciones[nuevo]?.focus();
     });
     manejarSoltar(escenario, estado.elementos, null, null);
     editor.hidden = false;
