@@ -29,8 +29,8 @@ const EDITOR: &str = "disenador-formularios.index";
 pub(crate) const CATALOGO: &str = "formularios-dinamicos.index";
 const MAX_CAMPOS: usize = 30;
 const RECURSOS_EDITOR: &str = r#"<script src="/formularios-dinamicos.js?v=5" defer></script>"#;
-const ESTILOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=7">"#;
-const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=8" defer></script>"#;
+const ESTILOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=8">"#;
+const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=9" defer></script>"#;
 const TIPOS: [(&str, &str); 5] = [
     ("texto", "Texto"),
     ("parrafo", "Párrafo"),
@@ -1110,12 +1110,16 @@ mod pruebas {
             "operacion": "editar_espacio",
             "elementos": [
                 {"tipo":"texto","etiqueta":"Nombre nuevo","vinculo":"especialidades.nombre"},
-                {"tipo":"opciones","etiqueta":"Espacio","vinculo":"especialidades.registro","origen":"seguro"},
+                {"tipo":"opciones","etiqueta":"Espacio","vinculo":"especialidades.registro","origen":"seguro",
+                    "vinculo_previo":{"origen":"seguro","requerido":false}},
                 {"tipo":"check","etiqueta":"Quirófano","vinculo":"espacios.quirofano","requerido":true},
             ]
         }});
         let campos = validar_campos(&diseno).unwrap();
         assert_eq!(campos[1]["origen"], "consultorio");
+        assert!(campos[1].get("vinculo_previo").is_none());
+        assert_eq!(campos[0]["lienzo"]["elementos"][1]["vinculo_previo"],
+            json!({"origen":"seguro","requerido":false}));
         assert_eq!(campos[2]["requerido"], false);
         diseno["lienzo"]["operacion"] = json!("editar_seguro");
         assert!(validar_campos(&diseno).is_err());

@@ -6,6 +6,10 @@ El contenedor compartido aplica un margen adaptable a las vistas administrativas
 
 ## Formularios dinámicos en Rust
 
+El lienzo y el inspector permiten vincular un control a una columna desde un selector directo. El selector muestra las columnas compatibles con el tipo de control y con el destino activo. La barra muestra las columnas obligatorias pendientes. El diseñador pide confirmar al mover una columna a otro control o al cambiar de destino. Las opciones y el estado obligatorio del control se recuperan al quitar un vínculo nuevo.
+
+En Edge se verificaron la búsqueda y selección directa, la confirmación al mover, la recuperación de un selector manual, el guardado y el diálogo en una pantalla estrecha. La revisión configurada en el navegador modificó el registro esperado al enviarse publicada. Se verificó que el sandbox deja intacto el registro y que una referencia de otra empresa se rechaza. Pasaron siete pruebas de Rust.
+
 El editor de código reúne los archivos HTML, CSS y JavaScript del formulario. Incluye resaltado de sintaxis, números de línea y atajos para aplicar los cambios al borrador. El acceso de bloque HTML abre un bloque nuevo con vista previa. La plantilla activa incorpora las referencias de los objetos agregados desde el lienzo y retira las referencias de los objetos que salen de su nivel principal.
 
 Desde el explorador de datos se puede abrir **Vincular en el lienzo** para arrastrar columnas a controles compatibles o seleccionar ambos con teclado. Los controles vinculados muestran la columna asignada. Edge verificó la edición de los tres tipos de código, el bloque con vista previa, el rechazo de un destino incompatible y la persistencia de tres vínculos. El flujo en MariaDB descartable comprobó la validación en el sandbox, el rechazo de registros de otra empresa y la escritura de los vínculos creados en el navegador al enviar la versión publicada. Pasaron siete pruebas de Rust.

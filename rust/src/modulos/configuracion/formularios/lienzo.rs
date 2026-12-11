@@ -238,6 +238,15 @@ fn normalizar(
                 }
                 if !vinculo.is_empty() {
                     campo["vinculo"] = json!(vinculo);
+                    if let Some(anterior) = nodo["vinculo_previo"].as_object() {
+                        let origen_anterior = anterior.get("origen").and_then(Value::as_str)
+                            .filter(|origen| control == "opciones" && datos::CATALOGOS.iter().any(|(clave, _)| clave == origen))
+                            .unwrap_or("");
+                        objeto["vinculo_previo"] = json!({
+                            "origen": origen_anterior,
+                            "requerido": anterior.get("requerido").and_then(Value::as_bool).unwrap_or(false),
+                        });
+                    }
                 }
                 let mascara_captura = nodo["mascara_captura"].as_str().unwrap_or("");
                 if !mascara_captura.is_empty() {
@@ -349,7 +358,8 @@ pub(super) fn herramientas(html: &mut String, estado: &Value) {
     }
     html.push_str(r#"</template><template data-lienzo-operaciones>"#);
     for destino in datos::OPERACIONES {
-        write!(html, r#"<option value="{}">{}</option>"#, destino.id, destino.etiqueta).unwrap();
+        write!(html, r#"<option value="{}" data-requeridos="{}">{}</option>"#,
+            destino.id, e(&destino.requeridos.join(" ")), destino.etiqueta).unwrap();
     }
     html.push_str(r#"</template><template data-lienzo-vinculos>"#);
     for vinculo in datos::VINCULOS {

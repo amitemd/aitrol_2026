@@ -109,8 +109,11 @@ pub(super) fn validar_operacion(operacion: &str, campos: &[Value]) -> Result<(),
         return Ok(());
     }
     let destino = destino.ok_or_else(|| error_destino("Selecciona un destino disponible para el formulario."))?;
-    if destino.requeridos.iter().any(|alias| !usados.contains(alias)) {
-        return Err(error_destino("Abre Objetos de datos y vincula todas las columnas obligatorias de la operación."));
+    let faltantes: Vec<_> = destino.requeridos.iter().filter(|alias| !usados.contains(*alias))
+        .filter_map(|alias| VINCULOS.iter().find(|vinculo| vinculo.alias == *alias).map(|vinculo| vinculo.etiqueta))
+        .collect();
+    if !faltantes.is_empty() {
+        return Err(error_destino(&format!("Falta vincular {} para guardar en este destino.", faltantes.join(", "))));
     }
     Ok(())
 }
