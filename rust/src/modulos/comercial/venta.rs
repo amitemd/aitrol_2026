@@ -219,7 +219,8 @@ pub fn guardar(
     datos: &Value,
 ) -> Result<Guardada, Error> {
     let factura = validar(datos, ambito, hoy)?;
-    db.escritura(|db| registrar(db, ambito, usuario, fiscal, factura))
+    let datos = datos.as_object().ok_or_else(|| campo("venta", "Completa la factura."))?;
+    db.escritura(|db| registrar(db, ambito, usuario, fiscal, factura, datos))
 }
 
 fn registrar(
@@ -228,6 +229,7 @@ fn registrar(
     usuario: u64,
     fiscal: Fiscal,
     factura: Factura<'_>,
+    datos: &serde_json::Map<String, Value>,
 ) -> Result<Guardada, Error> {
     let empresa = ambito.empresa;
     let (ruc, razon_social, direccion): (String, String, String) = db.exec_first(
@@ -275,7 +277,7 @@ fn registrar(
         fiscal,
         TipoDocumento::Factura,
     )?;
-    let detalle_fiscal = json!({
+    let mut detalle_fiscal = json!({
         "emisor":{"ruc":ruc,"razon_social":razon_social,"direccion":direccion},
         "cliente":{"nombre":nombre,"identificacion":identificacion,"tipo_sri":tipo_sri,"direccion":dir,"telefono":telefono,"email":email},
         "forma_pago":factura.pago,"plazo_dias":factura.plazo,"informacion_adicional":factura.adicionales,
@@ -285,6 +287,8 @@ fn registrar(
         "numero":identidad.numero,"clave_acceso":identidad.clave_acceso,"ambiente":fiscal.ambiente.to_string(),
         "tipo_emision":"1","propina_centavos":propina,"total_pago_centavos":total
     });
+    use crate::modulos::configuracion::formularios::predeterminados::{self, Base};
+    predeterminados::capturar(db, empresa, usuario, Base::Venta, datos, &mut detalle_fiscal).map_err(super::compra::error_formulario)?;
     let marca = marca(db);
     let id = insertar_id(db, &format!("INSERT INTO com_documentos
         (id_empresa,id_sucursal,modulo,tipo,numero,emisor,id_cliente,tercero,fecha,subtotal,impuesto,propina,total,observacion,datos_factura,id_usuario_creacion,created_at,updated_at)

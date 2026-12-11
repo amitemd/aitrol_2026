@@ -251,6 +251,7 @@ pub(super) fn factura(
         .unwrap();
     }
     let mut adicional = String::new();
+    crate::modulos::configuracion::formularios::predeterminados::detalle(&mut adicional, &datos);
     if let Some(campos) = datos["informacion_adicional"].as_array() {
         for dato in campos {
             if let Some(nombre) = dato["nombre"].as_str() {

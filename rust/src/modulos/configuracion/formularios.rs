@@ -23,15 +23,16 @@ mod datos;
 mod codigo;
 mod objetos;
 mod consultas;
+pub(in crate::modulos) mod predeterminados;
 
 pub const DISENO: &str = "/configuraciones/formularios-dinamicos";
 pub const PUBLICADOS: &str = "/formularios-dinamicos";
 const EDITOR: &str = "disenador-formularios.index";
 pub(crate) const CATALOGO: &str = "formularios-dinamicos.index";
 const MAX_CAMPOS: usize = 30;
-const RECURSOS_EDITOR: &str = r#"<script src="/formularios-dinamicos.js?v=6" defer></script>"#;
-const ESTILOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=9">"#;
-const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=13" defer></script>"#;
+const RECURSOS_EDITOR: &str = r#"<script src="/formularios-dinamicos.js?v=7" defer></script>"#;
+const ESTILOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=10">"#;
+const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=14" defer></script>"#;
 const TIPOS: [(&str, &str); 5] = [
     ("texto", "Texto"),
     ("parrafo", "Párrafo"),
@@ -86,6 +87,8 @@ pub fn rutas() -> Router<Estado> {
         .route("/configuraciones/formularios-dinamicos/crear", get(nuevo))
         .route("/configuraciones/formularios-dinamicos/objetos", get(objetos_de_datos))
         .route("/configuraciones/formularios-dinamicos/consulta", get(fuentes_sql).post(previsualizar_sql))
+        .route("/configuraciones/formularios-dinamicos/predeterminados/{base}", get(formulario_predeterminado))
+        .route("/configuraciones/formularios-dinamicos/predeterminados/{base}/opciones/{campo}", get(opciones_predeterminadas))
         .route(
             "/configuraciones/formularios-dinamicos/{id}",
             post(actualizar),
@@ -104,8 +107,55 @@ pub fn rutas() -> Router<Estado> {
         )
         .route(PUBLICADOS, get(catalogo))
         .route("/formularios-dinamicos/{id}", get(abrir).post(enviar))
+        .route("/formularios-dinamicos/{id}/opciones/{campo}", get(opciones_publicadas))
+        .route("/configuraciones/formularios-dinamicos/{id}/opciones/{campo}", get(opciones_borrador))
         .route("/formularios-dinamicos/{id}/respuestas", get(historial))
         .layer(DefaultBodyLimit::max(512 * 1024))
+}
+
+async fn opciones_publicadas(State(estado): State<Estado>, headers: HeaderMap, Path((id,campo)): Path<(u64,usize)>, Query(q): Query<HashMap<String,String>>) -> Response {
+    buscar_opciones(estado, headers, id, campo, q, false).await
+}
+
+async fn opciones_borrador(State(estado): State<Estado>, headers: HeaderMap, Path((id,campo)): Path<(u64,usize)>, Query(q): Query<HashMap<String,String>>) -> Response {
+    buscar_opciones(estado, headers, id, campo, q, true).await
+}
+
+async fn buscar_opciones(estado: Estado, headers: HeaderMap, id: u64, campo: usize, q: HashMap<String,String>, sandbox: bool) -> Response {
+    administracion::ejecutar(estado, headers, Acceso::Lectura(if sandbox { EDITOR } else { CATALOGO }), false, move |db, sesion| {
+        let formulario = if sandbox { borrador(db, sesion.empresa, id, false)? } else { version(db, sesion.empresa, id)? };
+        let campos = campos(&formulario)?;
+        datos::autorizar(&campos, &sesion)?;
+        let campo = campos.get(campo).ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+        opciones_sql(db, &sesion, campo, &q)
+    }).await
+}
+
+fn opciones_sql(db: &mut Conexion, sesion: &Sesion, campo: &Value, q: &HashMap<String, String>) -> Result<Response, Error> {
+    let termino = q.get("q").map(String::as_str).unwrap_or("");
+    let pagina = q.get("page").and_then(|n| n.parse::<u64>().ok()).unwrap_or(1);
+    let opciones = consultas::buscar(db, sesion.empresa, &sesion.cuenta, campo, termino, pagina)?;
+    Ok(([(axum::http::header::CACHE_CONTROL,"private, no-store")], Json(opciones)).into_response())
+}
+
+async fn formulario_predeterminado(State(estado): State<Estado>, headers: HeaderMap, Path(clave): Path<String>) -> Response {
+    administracion::ejecutar(estado, headers, Acceso::Permiso(EDITOR, "escribir"), false, move |db, sesion| {
+        let base = predeterminados::Base::desde(&clave).ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+        if !sesion.cuenta.permiso(base.permiso(), "actualizar") { return Err(Error::Estado(StatusCode::FORBIDDEN)); }
+        if let Some(id) = predeterminados::id_borrador(db, sesion.empresa, base)? {
+            return Ok(axum::response::Redirect::to(&format!("{DISENO}/{id}/editar")).into_response());
+        }
+        Editor { id:None, revision:None, titulo:base.titulo(), modal:false, lienzo:base.plantilla(), error:None, guardado:false }.mostrar(db, &sesion)
+    }).await
+}
+
+async fn opciones_predeterminadas(State(estado): State<Estado>, headers: HeaderMap, Path((clave, campo)): Path<(String,usize)>, Query(q): Query<HashMap<String,String>>) -> Response {
+    let Some(base) = predeterminados::Base::desde(&clave) else { return StatusCode::NOT_FOUND.into_response(); };
+    administracion::ejecutar(estado, headers, Acceso::Operativo(base.permiso(), "escribir"), false, move |db, sesion| {
+        let revision = q.get("revision").and_then(|v| v.parse().ok()).ok_or(Error::Campo("revision", "Reabre el formulario."))?;
+        let extension = predeterminados::cargar(db, sesion.empresa, base)?;
+        opciones_sql(db, &sesion, extension.campo(campo, revision)?, &q)
+    }).await
 }
 
 async fn objetos_de_datos(State(estado): State<Estado>, headers: HeaderMap) -> Response {
@@ -178,6 +228,13 @@ async fn disenador(
         if query.get("publicado").is_some_and(|estado| estado == "1") {
             html.push_str(r#"<p class="alert alert-success" role="status" data-workspace-menu-changed>Versión publicada.</p>"#);
         }
+        if escribe {
+            html.push_str(r#"<section class="card mb-3"><div class="card-body"><h2 class="h6">Formularios predeterminados</h2><div class="d-flex flex-wrap gap-2">"#);
+            for base in predeterminados::Base::ACTIVAS.iter().filter(|base| sesion.cuenta.permiso(base.permiso(), "actualizar")) {
+                write!(html, r#"<a class="btn btn-outline-primary" href="{DISENO}/predeterminados/{}"><i class="bi bi-ui-checks me-1" aria-hidden="true"></i>{}</a>"#, base.clave(), e(base.titulo())).unwrap();
+            }
+            html.push_str("</div></div></section>");
+        }
         html.push_str(r#"<section class="card clientes-directorio"><div class="table-responsive"><table class="table align-middle table-hover mb-0"><thead class="clientes-tabla-cabecera"><tr><th scope="col">Formulario</th><th scope="col">Revisión actual</th><th scope="col">Versión publicada</th><th scope="col">Acciones</th></tr></thead><tbody>"#);
         if filas.is_empty() {
             html.push_str(r#"<tr><td colspan="4" class="clientes-vacio text-center text-body-secondary">Aún no hay formularios en esta empresa.</td></tr>"#);
@@ -228,6 +285,7 @@ async fn abrir_editor(estado: Estado, headers: HeaderMap, id: Option<u64>, guard
                 .as_ref()
                 .map_or("", |documento| documento.2.as_str());
             let revision = formulario.as_ref().map(|documento| documento.1);
+            predeterminados::autorizar_diseno(&campos, &sesion)?;
             Editor {
                 id,
                 revision,
@@ -271,12 +329,15 @@ async fn guardar(
             .ok_or_else(|| Error::CampoDetallado("titulo".into(), "Indica un nombre de hasta 120 caracteres.".into()))
             .and_then(|titulo| {
                 let campos = validar_campos(&datos)?;
-                datos::autorizar(campos.as_array().ok_or(Error::Base)?, &sesion)?;
+                let esquema = campos.as_array().ok_or(Error::Base)?;
+                datos::autorizar(esquema, &sesion)?;
+                predeterminados::autorizar_diseno(esquema, &sesion)?;
                 Ok((titulo, campos))
             });
-        let (titulo, campos) = match validado {
-            Ok((titulo, campos)) => (titulo, campos.to_string()),
-            Err(Error::CampoDetallado(_, mensaje)) if !sesion.json => {
+        let (titulo, campos, base) = match validado {
+            Ok((titulo, campos)) => (titulo, campos.to_string(), predeterminados::base_de(campos.as_array().ok_or(Error::Base)?)),
+            Err(error @ (Error::CampoDetallado(..) | Error::Campo(..))) if !sesion.json => {
+                let mensaje = match error { Error::CampoDetallado(_, mensaje) => mensaje, Error::Campo(_, mensaje) => mensaje.into(), _ => unreachable!() };
                 let revision_enviada = entero(&datos["revision"]);
                 if let Some(id) = id {
                     let formulario = borrador(db, sesion.empresa, id, false)?;
@@ -294,8 +355,17 @@ async fn guardar(
             if let Some(id) = id {
                 let formulario = borrador(db, sesion.empresa, id, true)?;
                 revision(&datos["revision"], formulario.1)?;
+                if predeterminados::base_de(&self::campos(&formulario)?) != base {
+                    return Err(Error::Conflicto("El formulario ya tiene un destino predeterminado."));
+                }
                 db.exec_drop("UPDATE formularios_dinamicos SET titulo = ?, campos = ?, revision = revision + 1, revision_probada = NULL, probado_por = NULL, updated_at = CURRENT_TIMESTAMP WHERE id_empresa = ? AND id = ?", (titulo, &campos, sesion.empresa, id))?;
                 return Ok(id);
+            }
+            if let Some(base) = base {
+                db.exec_first::<u64,_>("SELECT id FROM erp_empresas WHERE id=? FOR UPDATE", (sesion.empresa,))?.ok_or(Error::Base)?;
+                if predeterminados::id_borrador(db, sesion.empresa, base)?.is_some() {
+                    return Err(Error::Conflicto("Ya existe un borrador de este formulario. Ábrelo desde Formularios predeterminados."));
+                }
             }
             let sql = "INSERT INTO formularios_dinamicos (id_empresa, titulo, campos, created_at, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)";
             let parametros = (sesion.empresa, titulo, &campos);
@@ -335,8 +405,13 @@ async fn ejecucion(estado: Estado, headers: HeaderMap, id: u64, sandbox: bool) -
             }
         }
         let mut campos = campos(&documento)?;
+        if sandbox { predeterminados::autorizar_diseno(&campos, &sesion)?; }
+        else if predeterminados::base_de(&campos).is_some() { return Err(Error::Estado(StatusCode::NOT_FOUND)); }
         datos::autorizar(&campos, &sesion)?;
         datos::cargar_catalogos(db, &sesion, &mut campos)?;
+        for (indice, campo) in campos.iter_mut().enumerate().filter(|(_, campo)| consultas::remoto(campo)) {
+            campo["url_busqueda"] = json!(format!("{destino}/{id}/opciones/{indice}"));
+        }
         let modal = es_modal(&campos).then(|| format!(r#"data-formulario-modal="{}""#, e(&documento.2))).unwrap_or_default();
         let puede_enviar = sesion.cuenta.permiso(menu, "escribir");
         write!(html, r#"<form class="card" {modal} data-formulario-ejecucion method="post" action="{accion}"><div class="card-body"><p>Revisión {}</p><input type="hidden" name="revision" value="{}">"#, documento.1, documento.1).unwrap();
@@ -389,9 +464,11 @@ async fn probar(
             let formulario = borrador(db, sesion.empresa, id, true)?;
             revision(&datos["revision"], formulario.1)?;
             let mut campos = campos(&formulario)?;
+            predeterminados::autorizar_diseno(&campos, &sesion)?;
             datos::autorizar(&campos, &sesion)?;
             datos::validar_vinculos_completos(&campos)?;
             datos::cargar_catalogos(db, &sesion, &mut campos)?;
+            consultas::recuperar(db, sesion.empresa, &sesion.cuenta, &mut campos, &datos["respuestas"])?;
             let respuestas = validar_respuestas(&datos["respuestas"], &campos)?;
             datos::validar_destino(&campos, &respuestas)?;
             db.exec_drop("UPDATE formularios_dinamicos SET revision_probada = revision, probado_por = ? WHERE id_empresa = ? AND id = ?", (sesion.cuenta.usuario.id, sesion.empresa, id))?;
@@ -415,6 +492,10 @@ async fn publicar(
         db.escritura(|db| -> Result<(), Error> {
             let documento = borrador(db, sesion.empresa, id, true)?;
             let esquema = campos(&documento)?;
+            predeterminados::autorizar_diseno(&esquema, &sesion)?;
+            if predeterminados::base_de(&esquema).is_some() {
+                db.exec_first::<u64,_>("SELECT id FROM erp_empresas WHERE id=? FOR UPDATE", (sesion.empresa,))?.ok_or(Error::Base)?;
+            }
             datos::autorizar(&esquema, &sesion)?;
             datos::validar_vinculos_completos(&esquema)?;
             let (_, rev, titulo, campos, probada) = documento;
@@ -439,10 +520,11 @@ async fn catalogo(
 ) -> Response {
     administracion::ejecutar(estado, headers, Acceso::Lectura(CATALOGO), false, move |db, sesion| {
         let pagina = pagina(&query);
+        let exclusion = predeterminados::exclusion(db, "v");
         let filas: Vec<(u64, String, u64)> = db.exec(
-            "SELECT f.id, v.titulo, v.revision FROM formularios_dinamicos f JOIN formularios_versiones v ON v.id_formulario = f.id
-             WHERE f.id_empresa = ? AND v.revision = (SELECT MAX(p.revision) FROM formularios_versiones p WHERE p.id_formulario = f.id)
-             ORDER BY v.titulo, f.id LIMIT 21 OFFSET ?", (sesion.empresa, pagina * 20))?;
+            format!("SELECT f.id, v.titulo, v.revision FROM formularios_dinamicos f JOIN formularios_versiones v ON v.id_formulario = f.id
+             WHERE f.id_empresa = ?{exclusion} AND v.revision = (SELECT MAX(p.revision) FROM formularios_versiones p WHERE p.id_formulario = f.id)
+             ORDER BY v.titulo, f.id LIMIT 21 OFFSET ?"), (sesion.empresa, pagina * 20))?;
         let mut html = encabezado("Formularios publicados", "bi-card-checklist", "Diseñador de formularios", DISENO, "");
         if query.get("guardado").is_some_and(|estado| estado == "1") {
             html.push_str(r#"<div class="alert alert-success" role="status">Respuesta registrada.</div>"#);
@@ -485,12 +567,14 @@ async fn enviar(
             let documento = version(db, sesion.empresa, id)?;
             revision(&datos["revision"], documento.1)?;
             let mut campos = campos(&documento)?;
+            if predeterminados::base_de(&campos).is_some() { return Err(Error::Estado(StatusCode::NOT_FOUND)); }
             datos::autorizar(&campos, &sesion)?;
             let actor = sesion.cuenta.usuario.id;
             let clave = format!("{:x}", Sha256::digest(format!("{}:{actor}:{token}", documento.0)));
             let existente: Option<u64> = db.exec_first("SELECT id FROM formularios_respuestas WHERE clave = ?", (&clave,))?;
             if existente.is_none() {
                 datos::cargar_catalogos(db, &sesion, &mut campos)?;
+                consultas::recuperar(db, sesion.empresa, &sesion.cuenta, &mut campos, &datos["respuestas"])?;
                 let respuestas = validar_respuestas(&datos["respuestas"], &campos)?;
                 datos::escribir_destino(db, &sesion, &campos, &respuestas)?;
                 let respuestas = datos::vincular(&campos, respuestas);
@@ -588,15 +672,20 @@ impl Editor<'_> {
             )
             .unwrap();
         }
-        let (pagina, modal) = if self.modal {
+    let (pagina, modal) = if self.modal {
             ("", "selected")
         } else {
             ("selected", "")
         };
+        let predeterminado = predeterminados::Base::desde(self.lienzo["base"].as_str().unwrap_or(""));
+        let presentacion = if predeterminado.is_some() { "disabled" } else { "" };
         write!(html, r#"<div class="row g-3 mb-3">
             <div class="col-md-8"><label class="form-label" for="formulario-titulo">Nombre del formulario</label><input class="form-control disable-adminlte-validations" id="formulario-titulo" name="titulo" required maxlength="120" value="{}" aria-describedby="formulario-titulo-error"><div class="invalid-feedback" id="formulario-titulo-error">Escribe el nombre del formulario.</div></div>
-            <div class="col-md-4"><label class="form-label" for="formulario-presentacion">Presentación</label><select class="form-select" id="formulario-presentacion" name="presentacion"><option value="pagina" {pagina}>Página</option><option value="modal" {modal}>Ventana modal</option></select></div>
+            <div class="col-md-4"><label class="form-label" for="formulario-presentacion">Presentación</label><select class="form-select" id="formulario-presentacion" name="presentacion" {presentacion}><option value="pagina" {pagina}>Página</option><option value="modal" {modal}>Ventana modal</option></select></div>
             </div>"#, e(self.titulo)).unwrap();
+        if let Some(base) = predeterminado {
+            write!(html, r#"<p class="small text-body-secondary">Los componentes de este lienzo aparecerán en {} al publicar. El módulo conserva sus controles de registro.</p>"#, e(base.titulo())).unwrap();
+        }
         lienzo::herramientas(&mut html, &self.lienzo);
         html.push_str(r#"</div><div class="card-footer text-end"><button class="btn btn-primary" type="submit" data-lienzo-guardar disabled>Guardar borrador</button></div></form>"#);
         html.push_str(ESTILOS_LIENZO);
@@ -661,12 +750,18 @@ fn navegacion(html: &mut String, url: &str, pagina: u64, total: usize) {
 }
 
 fn campo_ejecucion(html: &mut String, indice: usize, campo: &Value) {
+    campo_render(html, indice, campo, &format!("respuesta-{indice}"), &format!("respuestas[{indice}]"));
+}
+
+fn campo_render(html: &mut String, indice: usize, campo: &Value, id: &str, nombre: &str) {
+    let id = e(id);
+    let nombre = e(nombre);
     let requerido = if campo["requerido"].as_bool() == Some(true) {
         "required"
     } else {
         ""
     };
-    let mut atributos = format!(r#"id="respuesta-{indice}" name="respuestas[{indice}]" {requerido}"#);
+    let mut atributos = format!(r#"id="{id}" name="{nombre}" {requerido}"#);
     if let (Some(selector), Some(columna)) = (campo["valor_consulta"]["selector"].as_u64(), campo["valor_consulta"]["columna"].as_str()) {
         write!(atributos, r#" readonly data-formulario-origen-sql="{selector}" data-formulario-columna-sql="{}""#, e(columna)).unwrap();
     }
@@ -680,7 +775,7 @@ fn campo_ejecucion(html: &mut String, indice: usize, campo: &Value) {
             .unwrap_or_default()
     };
     if control == "check" {
-        write!(html, r#"<div class="form-check"><input class="form-check-input" type="checkbox" value="1" {atributos}><label class="form-check-label" for="respuesta-{indice}">{etiqueta}</label></div>"#).unwrap();
+        write!(html, r#"<div class="form-check"><input class="form-check-input" type="checkbox" value="1" {atributos}><label class="form-check-label" for="{id}">{etiqueta}</label></div>"#).unwrap();
         html.push_str(&ayuda());
         return;
     }
@@ -697,7 +792,7 @@ fn campo_ejecucion(html: &mut String, indice: usize, campo: &Value) {
             .filter_map(Value::as_str)
             .enumerate()
         {
-            write!(html, r#"<div class="form-check"><input class="form-check-input" type="radio" id="respuesta-{indice}-{i}" name="respuestas[{indice}]" value="{}" {requerido}><label class="form-check-label" for="respuesta-{indice}-{i}">{}</label></div>"#, e(opcion), e(opcion)).unwrap();
+            write!(html, r#"<div class="form-check"><input class="form-check-input" type="radio" id="{id}-{i}" name="{nombre}" value="{}" {requerido}><label class="form-check-label" for="{id}-{i}">{}</label></div>"#, e(opcion), e(opcion)).unwrap();
         }
         html.push_str("</fieldset>");
         html.push_str(&ayuda());
@@ -705,7 +800,7 @@ fn campo_ejecucion(html: &mut String, indice: usize, campo: &Value) {
     }
     write!(
         html,
-        r#"<label class="form-label" for="respuesta-{indice}">{etiqueta}</label>"#,
+        r#"<label class="form-label" for="{id}">{etiqueta}</label>"#,
     )
     .unwrap();
     match campo["tipo"].as_str() {
@@ -715,10 +810,13 @@ fn campo_ejecucion(html: &mut String, indice: usize, campo: &Value) {
         )
         .unwrap(),
         Some("opciones") => {
+            if let Some(url) = campo["url_busqueda"].as_str() {
+                write!(atributos, r#" data-select2-url="{}" data-select2-min="1" data-select2-placeholder="Escribe para buscar" data-formulario-sql-remoto"#, e(url)).unwrap();
+            }
             if let Some(filas) = campo.get("filas_consulta").filter(|_| campo["consulta_sql"]["completar"].as_object().is_some_and(|c| !c.is_empty())) {
                 write!(atributos, r#" data-formulario-filas-sql="{}""#, e(&filas.to_string())).unwrap();
             }
-            write!(html, r#"<select class="form-select" data-select2-notificar {atributos}><option value="">Selecciona una opción</option>"#).unwrap();
+            write!(html, r#"<select class="form-select" data-select2-notificar data-formulario-indice-sql="{indice}" {atributos}><option value="">Selecciona una opción</option>"#).unwrap();
             for opcion in campo["opciones"]
                 .as_array()
                 .into_iter()
@@ -729,7 +827,7 @@ fn campo_ejecucion(html: &mut String, indice: usize, campo: &Value) {
                 write!(html, r#"<option value="{}">{}</option>"#, e(opcion), e(nombre)).unwrap();
             }
             html.push_str("</select>");
-            if (campo["origen"].is_string() || campo["consulta_sql"].is_object()) && campo["opciones"].as_array().is_some_and(Vec::is_empty) {
+            if !consultas::remoto(campo) && (campo["origen"].is_string() || campo["consulta_sql"].is_object()) && campo["opciones"].as_array().is_some_and(Vec::is_empty) {
                 html.push_str(r#"<p class="form-text mb-0">Todavía no hay opciones disponibles para la empresa.</p>"#);
             }
         }

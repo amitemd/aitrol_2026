@@ -10,6 +10,8 @@
 
 | Flujo | Referencia Laravel | Rust nativo y evidencia |
 | --- | --- | --- |
+| Buscador Select2 y manipulación del lienzo | Los formularios nativos de Compras y Ventas usan selectores de catálogo. | El diseñador permite usar una consulta autorizada como origen remoto, cargar más resultados al escribir y volver a validar la opción en el servidor. El asa de movimiento y los ajustes de tamaño admiten puntero y teclado. |
+| Formularios predeterminados y campos del documento | Compras y Ventas usan sus formularios operativos y guardan el comprobante con sus datos contables. | Rust agrega componentes versionados por empresa a ambos formularios. La compra manual, la factura XML y el cotejo guardan Orden del cliente y los datos adicionales en el comprobante, con su etiqueta de captura para el detalle. |
 | Menú y autorización | Dos destinos con permisos de lectura, escritura y actualización. | Enlaces activos para el rol Sistemas de la empresa y para el superadministrador. HTTP en MariaDB descartable comprobó ambos enlaces, el rechazo a un administrador de empresa y el aislamiento entre empresas. |
 | Diseñador, sandbox y publicación | Borrador editable, prueba de la revisión y publicación versionada. | Las rutas nativas comparten las tablas de formularios. HTTP comprobó alta, rechazo antes de probar, validación del sandbox y publicación. |
 | Formulario publicado y respuestas | Consulta de la versión vigente y de sus respuestas cifradas. | HTTP comprobó consulta, envío, reintento sin duplicados, lectura cifrada y separación entre prueba y respuesta real. |

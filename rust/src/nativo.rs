@@ -1230,6 +1230,7 @@ mod pruebas {
             .merge(crate::modulos::inventarios::rutas())
             .merge(crate::modulos::configuracion::http::rutas())
             .merge(crate::modulos::configuracion::importaciones::rutas())
+            .merge(crate::modulos::comercial::http::rutas())
             .route("/configuraciones/contexto-operativo", post(panel::http::contexto))
             .route("/cuenta/foto", get(panel::imagenes::perfil))
             .with_state(estado);
@@ -1285,6 +1286,39 @@ mod pruebas {
             pedir("POST", &consulta, &sesion, r#"{"sql":"SELECT id_empresa FROM productos"}"#, 422);
 
             let empresa: u64 = db.exec_first("SELECT id_empresa FROM users WHERE id=?", (propio,)).unwrap().unwrap();
+            let compra_base = format!("{diseno}/predeterminados/compra");
+            assert!(pedir("GET", &compra_base, &sesion, "", 200).contains("Orden del cliente"));
+            let alta = "/compras/documentos/crear";
+            let inicial = pedir("GET", alta, &sesion, "", 200);
+            assert!(inicial.contains("campos_personalizados[orden_cliente]"));
+            let formulario_compra = json!({"titulo":"Ampliación de compras", "lienzo":{"base":"compra","elementos":[
+                {"tipo":"texto","etiqueta":"Orden del cliente","clave_dato":"orden_cliente"},
+                {"tipo":"opciones","etiqueta":"Artículo de referencia","clave_dato":"articulo", "consulta_sql":{
+                    "sql":"SELECT id, nombre, codigo FROM productos ORDER BY nombre LIMIT 50", "valor":"id", "etiqueta":"nombre", "buscar":true,
+                    "completar":{"codigo_ref":"codigo"}}},
+                {"tipo":"texto","etiqueta":"Código de referencia","clave_dato":"codigo_ref"}
+            ]}});
+            pedir("POST", diseno, &sesion, &formulario_compra.to_string(), 200);
+            let plantilla_compra: u64 = db.exec_first("SELECT id FROM formularios_dinamicos WHERE titulo=? ORDER BY id DESC LIMIT 1", ("Ampliación de compras",)).unwrap().unwrap();
+            pedir("GET", &compra_base, &sesion, "", 303);
+            let borrador = format!("{diseno}/{plantilla_compra}");
+            let buscar = format!("{borrador}/opciones/1?q=Producto%20editado");
+            assert!(pedir("GET", &buscar, &sesion, "", 200).contains("Producto editado"));
+            pedir("GET", &buscar, &sesion_ajena, "", 404);
+            let id_producto: u64 = db.exec_first("SELECT id FROM inv_productos WHERE id_empresa=? AND nombre='Producto editado'", (empresa,)).unwrap().unwrap();
+            let probar = |id: String| json!({"revision":1,"respuestas":["OC-DEMO",id,"Código enviado por el navegador"]}).to_string();
+            pedir("POST", &format!("{borrador}/sandbox"), &sesion, &probar("99999999".into()), 422);
+            pedir("POST", &format!("{borrador}/sandbox"), &sesion, &probar(id_producto.to_string()), 200);
+            assert!(!pedir("GET", alta, &sesion, "", 200).contains("Artículo de referencia"));
+            pedir("POST", &format!("{borrador}/publicar"), &sesion, r#"{"revision":1}"#, 200);
+            assert!(pedir("GET", alta, &sesion, "", 200).contains("Artículo de referencia"));
+            assert!(!pedir("GET", alta, &sesion_ajena, "", 200).contains("Artículo de referencia"));
+            let revision: u64 = db.exec_first("SELECT id FROM formularios_versiones WHERE id_formulario=?", (plantilla_compra,)).unwrap().unwrap();
+            let buscar = format!("{compra_base}/opciones/1?revision={revision}&q=Producto%20editado");
+            let opciones = pedir("GET", &buscar, &sesion, "", 200);
+            assert!(opciones.contains("Producto editado") && opciones.contains("PRODUCTO-PRUEBA-"));
+            pedir("GET", &buscar, &sesion_ajena, "", 409);
+            pedir("GET", &format!("/formularios-dinamicos/{plantilla_compra}"), &sesion, "", 404);
             let unidad = crate::modulos::empresas::insertar_id(&mut db,
                 "INSERT INTO inv_unidades (id_empresa,codigo,nombre,activo) VALUES (?,'UNI-DIS','Unidad de prueba del diseñador',TRUE)", (empresa,)).unwrap();
             let esquema_producto = json!({"titulo":"Producto desde diseñador", "lienzo":{

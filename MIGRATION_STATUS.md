@@ -14,6 +14,12 @@ El contenedor compartido aplica un margen adaptable a las vistas administrativas
 
 ## Formularios dinámicos en Rust
 
+El control **Buscador Select2** reutiliza una consulta de lectura del diseñador y carga páginas de resultados conforme se escribe. El servidor filtra por empresa y permisos, y comprueba el identificador seleccionado al enviar. El lienzo incorpora un asa para mover la selección, ajustes de ancho y alto accesibles con teclado y controles para cancelar un cambio de tamaño.
+
+**Compras** y **Ventas** se ofrecen como formularios predeterminados. Cada empresa puede publicar su revisión de campos adicionales. Compras incluye **Orden del cliente**, disponible en el alta manual, la factura XML y el cotejo. Los valores y sus etiquetas se almacenan junto al documento en `com_documentos.datos_factura`, dentro de `campos_personalizados`, en la misma transacción de registro. La ficha usa los valores de esa compra o factura aunque el formulario se vuelva a publicar.
+
+En PostgreSQL descartable pasaron las integraciones de compra, venta y cotejo. La prueba de compra comprobó la persistencia de Orden del cliente, el rechazo de claves no definidas y la detección de revisiones desactualizadas. La prueba HTTP verificó que publicar incorpora el selector remoto a la compra, que la búsqueda se filtra por el texto escrito y que otra empresa conserva sus propios campos. Pasaron 97 pruebas generales de Rust.
+
 El explorador y los selectores de vinculación muestran alias sin prefijo como `activos`. El módulo distingue alias compartidos como `asientos` en Contabilidad y en Caja y bancos. Los nombres descriptivos se conservan en la ficha y en la búsqueda. Edge comprobó la búsqueda y la presentación del alias en el árbol y la ficha. Pasaron 90 pruebas de Rust.
 
 El explorador muestra el módulo, el nombre funcional y una referencia enmascarada para reconocer tablas y columnas. Identifica las columnas de consulta, las gestionadas por el sistema y las disponibles para la operación elegida. La búsqueda directa distingue el nombre de una especialidad del nombre de un consultorio o convenio. Edge verificó que al buscar Apellido se puede abrir **Personas → Apellidos de la persona** y que la búsqueda distingue las operaciones del catálogo. Las pruebas HTTP verificaron las referencias, el acceso por perfil y las escrituras en MariaDB descartable. Pasaron ocho pruebas de Rust.

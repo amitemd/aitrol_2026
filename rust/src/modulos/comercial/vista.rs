@@ -291,7 +291,8 @@ pub(super) fn formulario_cobro(d: &Documento, hoy: &str, saldo: u64, cuentas: &[
           </div></form></div></div>"#,d.id,escapar(&d.numero),escapar(&d.tercero),importe(saldo),escapar(&d.fecha))
 }
 
-pub fn formulario_compra(hoy: &str, periodo: u16, puede_cotejar: bool) -> String {
+pub fn formulario_compra(hoy: &str, periodo: u16, puede_cotejar: bool, manual: &str, extension_xml: &str) -> String {
+    let recursos = crate::modulos::configuracion::formularios::predeterminados::RECURSOS;
     let fecha = if hoy.get(..4).is_some_and(|anio| anio.parse() == Ok(periodo)) {
         hoy.to_owned()
     } else { format!("{periodo}-01-01") };
@@ -322,7 +323,7 @@ pub fn formulario_compra(hoy: &str, periodo: u16, puede_cotejar: bool) -> String
               <label class="col-md">Archivo XML del proveedor<input type="file" class="form-control mt-1" accept=".xml,application/xml,text/xml" required></label>
               <div class="col-md-auto"><button type="submit" class="btn btn-outline-primary">Revisar XML</button></div>
             </form>
-            <form class="d-none" data-xml-confirmar method="post" action="/compras/documentos">
+            <form class="d-none" data-xml-confirmar data-formulario-extension method="post" action="/compras/documentos">
               <p class="fw-semibold mb-2" data-xml-factura></p>
               {cotejo}
               <p class="small text-body-secondary" data-xml-ayuda>Los productos inventariables vinculados ingresan a la bodega principal. Las líneas sin producto se registran como gasto.</p>
@@ -340,11 +341,12 @@ pub fn formulario_compra(hoy: &str, periodo: u16, puede_cotejar: bool) -> String
                 <label class="col-md-6">Días de crédito<input name="plazo_dias" class="form-control mt-1" type="number" min="0" max="3650"></label>
                 <label class="col-12">Observación<textarea name="observacion" class="form-control mt-1" maxlength="500" rows="2"></textarea></label>
               </div>
+              {extension_xml}
               <button type="submit" class="btn btn-primary">Confirmar compra del XML</button>
             </form>
           </div>
         </section>
-        <form class="card" method="post" action="/compras/documentos" data-compra-nativa>
+        <form class="card" method="post" action="/compras/documentos" data-compra-nativa data-formulario-extension>
           <div class="card-body d-grid gap-3">
             <div class="alert alert-danger mb-0" role="alert" data-compra-error hidden></div>
             <div class="row g-3">
@@ -380,13 +382,15 @@ pub fn formulario_compra(hoy: &str, periodo: u16, puede_cotejar: bool) -> String
               <label class="col-md-4">Días de crédito<input name="plazo_dias" type="number" class="form-control mt-1" min="0" max="3650" value="0"></label>
               <label class="col-12">Observación<textarea name="observacion" class="form-control mt-1" maxlength="500" rows="2"></textarea></label>
             </div>
+            {manual}
           </div>
           <div class="card-footer d-flex justify-content-end gap-2"><a href="/compras/documentos" class="btn btn-outline-secondary">Cancelar</a>
             <button type="submit" class="btn btn-primary">Registrar compra</button></div>
-        </form></div></div>"#)
+        </form></div></div>{recursos}"#)
 }
 
-pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)]) -> String {
+pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)], extension: &str) -> String {
+    let recursos = if extension.is_empty() { "" } else { crate::modulos::configuracion::formularios::predeterminados::RECURSOS };
     let fecha = if hoy.starts_with(&periodo.to_string()) { hoy.to_owned() } else { format!("{periodo}-12-31") };
     let pagos: String = super::compra::PAGOS.iter().map(|(codigo, texto)|
         format!(r#"<option value="{codigo}">{}</option>"#, escapar(texto))).collect();
@@ -405,7 +409,7 @@ pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)]) -> S
         <h1 class="fs-3 mb-0 mt-2">Nueva factura</h1>
         <p class="text-body-secondary mb-0">Período {periodo} · USD</p></div></div>
         <div class="app-content"><div class="container-fluid">
-        <form class="card" method="post" action="/ventas/documentos" data-venta-nativa>
+        <form class="card" method="post" action="/ventas/documentos" data-venta-nativa data-formulario-extension>
           <div class="card-body d-grid gap-3">
             <div class="alert alert-danger mb-0" role="alert" data-compra-error hidden></div>
             <section class="ficha-bloque"><h2 class="h6">Cliente y comprobante</h2><div class="row g-3">
@@ -435,10 +439,11 @@ pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)]) -> S
               <label class="col-12">Observación<textarea name="observacion" class="form-control mt-1" maxlength="500" rows="2"></textarea></label>
               <label class="col-12"><input class="form-check-input" type="checkbox" name="aplicar_propina" value="1"> Aplicar propina (10 %)</label>
             </div></section>
+            {extension}
           </div>
           <div class="card-footer d-flex justify-content-end gap-2"><a href="/ventas/documentos" class="btn btn-outline-secondary">Cancelar</a>
             <button type="submit" class="btn btn-primary">Registrar factura</button></div>
-        </form></div></div>"#)
+        </form></div></div>{recursos}"#)
 }
 
 pub(super) fn formulario_retencion_recibida(hoy: &str, periodo: u16, origen: Option<&(u64, String)>) -> String {

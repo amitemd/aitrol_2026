@@ -73,6 +73,8 @@ pub(super) fn guardar(datos: &Value) -> Result<Value, Error> {
     let mut campos = Vec::new();
     let mut cantidad = 0;
     let operacion = diseno["operacion"].as_str().unwrap_or("");
+    let base = diseno["base"].as_str().filter(|s| !s.is_empty())
+        .map(|s| super::predeterminados::Base::desde(s).ok_or_else(|| error("Selecciona un formulario predeterminado disponible."))).transpose()?;
     let elementos = normalizar(&diseno["elementos"], true, operacion, &mut campos, &mut cantidad)?;
     if !(1..=MAX_CAMPOS).contains(&campos.len()) {
         return Err(error(
@@ -98,6 +100,7 @@ pub(super) fn guardar(datos: &Value) -> Result<Value, Error> {
         ));
     }
     datos::validar_operacion(operacion, &campos)?;
+    if let Some(base) = base { super::predeterminados::validar(base, &campos, &elementos, &diseno)?; }
     let codigo = codigo::validar(&diseno, &elementos, &claves)?;
     super::consultas::validar_campos(&mut campos)?;
     campos[0]["lienzo"] = json!({
@@ -106,6 +109,7 @@ pub(super) fn guardar(datos: &Value) -> Result<Value, Error> {
         "menu": diseno["menu"].as_bool() == Some(true), "pagina": pagina,
         "elementos": elementos, "nativo": true, "codigo": codigo, "operacion": operacion,
     });
+    if let Some(base) = base { campos[0]["lienzo"]["base"] = json!(base.clave()); }
     if seleccion_modal(datos) {
         campos[0]["presentacion"] = json!("modal");
     }
@@ -393,6 +397,9 @@ pub(super) fn herramientas(html: &mut String, estado: &Value) {
         for (tipo, nombre, icono) in controles {
             write!(html, r#"<button class="fd-herramienta" type="button" draggable="true" data-lienzo-agregar="{tipo}"><i class="bi {icono}" aria-hidden="true"></i>{nombre}</button>"#).unwrap();
         }
+        if grupo == "Selección" {
+            html.push_str(r#"<button class="fd-herramienta" type="button" data-lienzo-accion="nuevo-buscador"><i class="bi bi-search" aria-hidden="true"></i>Buscador Select2</button>"#);
+        }
         html.push_str("</details>");
     }
     html.push_str(r#"<p class="fd-sin-resultados" data-lienzo-sin-resultados hidden>Sin controles para esta búsqueda.</p></div></aside>
@@ -443,7 +450,7 @@ pub(super) fn renderizar(html: &mut String, campos: &[Value], volver: &str) -> b
         .and_then(|texto| codigo::plantilla(texto, |referencia| {
             let nodo = elementos.iter().find(|nodo| nodo["referencia"].as_str() == Some(referencia))?;
             let mut objeto = String::new();
-            personalizado_envia |= renderizar_nodos(&mut objeto, std::slice::from_ref(nodo), campos, volver);
+            personalizado_envia |= renderizar_nodos(&mut objeto, std::slice::from_ref(nodo), campos, volver, None);
             Some(objeto)
         }));
     let clase = if personalizado.is_some() { "fd-codigo-formulario" } else { "fd-cuadricula" };
@@ -452,13 +459,21 @@ pub(super) fn renderizar(html: &mut String, campos: &[Value], volver: &str) -> b
         html.push_str(&personalizado);
         personalizado_envia
     } else {
-        renderizar_nodos(html, elementos, campos, volver)
+        renderizar_nodos(html, elementos, campos, volver, None)
     };
     html.push_str("</div></div>");
     boton
 }
 
-fn renderizar_nodos(html: &mut String, nodos: &[Value], campos: &[Value], volver: &str) -> bool {
+pub(super) fn renderizar_extension(html: &mut String, campos: &[Value], instancia: &str) {
+    let diseno = &campos[0]["lienzo"];
+    let ancho = entero(&diseno["ancho"], 320, 1440, 1080);
+    write!(html, r#"<div class="fd-publicado fd-extension" style="--fd-ancho:{ancho}px;--fd-alto:0px"><div class="fd-cuadricula">"#).unwrap();
+    renderizar_nodos(html, diseno["elementos"].as_array().map(Vec::as_slice).unwrap_or_default(), campos, "", Some(instancia));
+    html.push_str("</div></div>");
+}
+
+fn renderizar_nodos(html: &mut String, nodos: &[Value], campos: &[Value], volver: &str, instancia: Option<&str>) -> bool {
     let mut enviar = false;
     for nodo in nodos {
         let ancho = entero(&nodo["ancho"], 1, 12, 12);
@@ -478,7 +493,7 @@ fn renderizar_nodos(html: &mut String, nodos: &[Value], campos: &[Value], volver
         match nodo["tipo"].as_str().unwrap_or_default() {
             "panel" => {
                 write!(html, r#"<fieldset class="fd-panel"><legend>{etiqueta}</legend><div class="fd-cuadricula">"#).unwrap();
-                enviar |= renderizar_nodos(html, nodo["hijos"].as_array().map(Vec::as_slice).unwrap_or_default(), campos, volver);
+                enviar |= renderizar_nodos(html, nodo["hijos"].as_array().map(Vec::as_slice).unwrap_or_default(), campos, volver, instancia);
                 html.push_str("</div></fieldset>");
             }
             "boton" => {
@@ -508,7 +523,11 @@ fn renderizar_nodos(html: &mut String, nodos: &[Value], campos: &[Value], volver
             _ => {
                 if let Some(indice) = nodo["campo"].as_u64().map(|campo| campo as usize) {
                     if let Some(campo) = campos.get(indice) {
-                        campo_ejecucion(html, indice, campo);
+                        if let Some(instancia) = instancia {
+                            if let Some(clave) = campo["clave_dato"].as_str() {
+                                super::campo_render(html, indice, campo, &format!("{instancia}-{indice}"), &format!("campos_personalizados[{clave}]"));
+                            }
+                        } else { campo_ejecucion(html, indice, campo); }
                     }
                 }
             }

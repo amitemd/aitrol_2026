@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    modulos::{configuracion::persistencia::marca, empresas::insertar_id},
+    modulos::{configuracion::{administracion, formularios::predeterminados, persistencia::marca}, empresas::insertar_id},
     persistencia::{Conexion, Consulta},
 };
 
@@ -39,6 +39,17 @@ impl From<mysql::Error> for Error {
 
 pub(super) fn campo(campo: impl Into<String>, mensaje: impl Into<String>) -> Error {
     Error::Campo(campo.into(), mensaje.into())
+}
+
+pub(super) fn error_formulario(error: administracion::Error) -> Error {
+    match error {
+        administracion::Error::Estado(axum::http::StatusCode::FORBIDDEN) => Error::SinPermiso,
+        administracion::Error::Campo(clave, mensaje) => campo(clave,mensaje),
+        administracion::Error::CampoDetallado(clave, mensaje) => campo(clave,mensaje),
+        administracion::Error::CampoAnidado(clave, mensaje) => campo(clave,mensaje),
+        administracion::Error::Conflicto(mensaje) => Error::Conflicto(mensaje),
+        _ => Error::Base(mysql::Error::IoError(std::io::Error::other("No se pudieron leer los campos adicionales"))),
+    }
 }
 
 #[derive(Debug)]
@@ -461,18 +472,14 @@ pub fn guardar(
     usuario: u64,
     datos: &Value,
 ) -> Result<Guardada, Error> {
-    let entrada = validar(datos, ambito.periodo)?;
-    db.escritura(|db| registrar(db, ambito, usuario, entrada))
-}
-
-fn registrar(
-    db: &mut Conexion,
-    ambito: &Ambito,
-    usuario: u64,
-    entrada: Entrada<'_>,
-) -> Result<Guardada, Error> {
-    bloquear_contexto(db, ambito)?;
-    registrar_en_contexto(db, ambito, usuario, entrada)
+    let mut entrada = validar(datos, ambito.periodo)?;
+    let datos = datos.as_object().ok_or_else(|| campo("compra", "Completa la compra."))?;
+    db.escritura(|db| {
+        bloquear_contexto(db, ambito)?;
+        predeterminados::capturar(db, ambito.empresa, usuario, predeterminados::Base::Compra, datos, &mut entrada.fiscal)
+            .map_err(error_formulario)?;
+        registrar_en_contexto(db, ambito, usuario, entrada)
+    })
 }
 
 pub(super) fn bloquear_contexto(db: &mut Conexion, ambito: &Ambito) -> Result<(), Error> {
@@ -675,6 +682,8 @@ pub fn guardar_xml(
             ));
         }
         completar_pago_xml(&mut factura, pago, plazo)?;
+        predeterminados::capturar(db, ambito.empresa, usuario, predeterminados::Base::Compra, datos, &mut factura.fiscal)
+            .map_err(error_formulario)?;
         let proveedor = match proveedor_existente(db, ambito.empresa, &factura)? {
             Some(id) => id,
             None => crear_proveedor_xml(db, ambito.empresa, usuario, &factura)?,
@@ -1201,6 +1210,7 @@ mod pruebas {
         };
         let mut documento = compra("5");
         documento["clave_acceso"] = json!("1501202601179001234500110010020000000050012345618");
+        documento["campos_personalizados[orden_cliente]"] = json!("OC-CLIENTE-608");
         let resultado = guardar(&mut db, &ambito, 42, &documento).unwrap();
         assert_eq!(
             (
@@ -1213,6 +1223,15 @@ mod pruebas {
         let cabecera: (u64,u64,u64,u64) = db.exec_first(
             "SELECT id_sucursal,id_bodega,total,id_usuario_creacion FROM com_documentos WHERE id = ?", (resultado.id,)).unwrap().unwrap();
         assert_eq!(cabecera, (12, 7, 4300, 42));
+        let fiscal: String = db.exec_first("SELECT datos_factura FROM com_documentos WHERE id=?", (resultado.id,)).unwrap().unwrap();
+        let fiscal: Value = serde_json::from_str(&fiscal).unwrap();
+        assert_eq!(fiscal["campos_personalizados"]["valores"][0]["valor"], "OC-CLIENTE-608");
+        let mut ajeno = compra("6");
+        ajeno["campos_personalizados"] = json!({"total":"99"});
+        assert!(matches!(guardar(&mut db,&ambito,42,&ajeno), Err(Error::Campo(clave,_)) if clave == "campos_personalizados"));
+        let mut desactualizado = compra("6");
+        desactualizado["revision_campos"] = json!(999);
+        assert!(matches!(guardar(&mut db,&ambito,42,&desactualizado), Err(Error::Conflicto(_))));
         let asiento = resultado.asiento.unwrap();
         let partida_doble: Vec<(u64,u64,u64)> = db.exec(
             "SELECT id_cuenta,debe,haber FROM co_lineas WHERE id_asiento = ? ORDER BY id_cuenta", (asiento,)).unwrap();

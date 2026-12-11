@@ -756,7 +756,14 @@ async fn atender(
                 if !json { return Ok(axum::response::Redirect::to(ruta).into_response()); }
                 return Ok(Json(json!({"message":"Cobro registrado en Caja y bancos.","data":{"id":operacion}})).into_response());
             }
-            Peticion::FormularioCompra => vista::formulario_compra(&hoy, cabecera.periodo, puede_cotejar),
+            Peticion::FormularioCompra => {
+                use crate::modulos::configuracion::formularios::predeterminados::{self, Base};
+                let extension = |db: &mut Conexion, instancia| predeterminados::renderizar(db,empresa.id,&cuenta,Base::Compra,instancia)
+                    .map_err(compra::error_formulario).map_err(Fallo::Guardado);
+                let manual = extension(&mut db,"compra-manual")?;
+                let xml = extension(&mut db,"compra-xml")?;
+                vista::formulario_compra(&hoy, cabecera.periodo, puede_cotejar, &manual, &xml)
+            }
             Peticion::OpcionesCompra(catalogo, query) => {
                 use crate::modulos::selectores;
                 if catalogo == "ordenes-cotejo" {
@@ -985,10 +992,13 @@ async fn atender(
                 return Ok(Json(json!({"message":mensaje,"data":{"id":documento,"asiento_revertido":reversa}})).into_response());
             }
             Peticion::FormularioVenta => {
+                use crate::modulos::configuracion::formularios::predeterminados::{self, Base};
                 let sucursal = contexto.id_sucursal().ok_or(Fallo::Sucursal)?;
                 let bodegas: Vec<(u64, String)> = db.exec("SELECT id,nombre FROM inv_bodegas
                     WHERE id_empresa = ? AND id_sucursal = ? AND activo ORDER BY nombre,id", (empresa.id,sucursal)).map_err(error_db)?;
-                vista::formulario_venta(&hoy, cabecera.periodo, &bodegas)
+                let extension = predeterminados::renderizar(&mut db,empresa.id,&cuenta,Base::Venta,"venta-manual")
+                    .map_err(compra::error_formulario).map_err(Fallo::Guardado)?;
+                vista::formulario_venta(&hoy, cabecera.periodo, &bodegas, &extension)
             }
             Peticion::OpcionesVenta(catalogo, query) => {
                 use crate::modulos::selectores;

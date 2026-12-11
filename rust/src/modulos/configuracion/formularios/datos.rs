@@ -233,6 +233,7 @@ pub(super) fn cargar_catalogos(
 ) -> Result<(), Error> {
     for campo in campos.iter_mut() {
         if let Some(consulta) = campo.get("consulta_sql") {
+            if super::consultas::remoto(campo) { continue; }
             let (opciones, filas) = super::consultas::opciones(db, sesion, consulta)?;
             campo["filas_consulta"] = filas;
             incorporar_opciones(campo, opciones);
@@ -276,7 +277,7 @@ pub(super) fn cargar_catalogos(
     Ok(())
 }
 
-fn incorporar_opciones(campo: &mut Value, opciones: Vec<(String, String)>) {
+pub(super) fn incorporar_opciones(campo: &mut Value, opciones: Vec<(String, String)>) {
     campo["opciones"] = json!(opciones.iter().map(|(id, _)| id).collect::<Vec<_>>());
     campo["etiquetas_catalogo"] = Value::Object(opciones.into_iter().map(|(id, nombre)| (id, json!(nombre))).collect());
 }

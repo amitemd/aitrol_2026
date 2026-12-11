@@ -215,13 +215,29 @@
     z-index: 2;
     inset-inline-end: -.25rem;
     inset-block-end: -.25rem;
-    width: .9rem;
-    height: .9rem;
+    width: 1.15rem;
+    height: 1.15rem;
+    padding: 0;
     border: 2px solid var(--fd-acento);
     border-radius: .17rem;
     background: var(--bs-body-bg);
     touch-action: none;
     cursor: nwse-resize;
+}
+
+.fd-mover {
+    position: absolute;
+    z-index: 2;
+    inset-block-start: -.55rem;
+    inset-inline-start: .4rem;
+    cursor: grab;
+    touch-action: none;
+    background: var(--bs-body-bg);
+}
+
+.fd-ajuste:focus-visible, .fd-mover:focus-visible {
+    outline: 2px solid var(--fd-acento);
+    outline-offset: 3px;
 }
 
 .fd-ajuste-ancho { inset-block-end: calc(50% - .45rem); cursor: ew-resize; }

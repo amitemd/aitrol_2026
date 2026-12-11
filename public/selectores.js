@@ -196,7 +196,11 @@
         campo.on('focus.aitrolNativo', () => instancia.selection.$selection[0].focus());
         if (teniaFoco) instancia.selection.$selection[0].focus();
         if (select.hasAttribute('data-select2-notificar')) {
-            campo.on('select2:select.aitrolNativo select2:clear.aitrolNativo', () => {
+            campo.on('select2:select.aitrolNativo select2:clear.aitrolNativo', (evento) => {
+                if (select.hasAttribute('data-formulario-sql-remoto')) {
+                    const eleccion = evento.type === 'select2:select' ? evento.params?.data : null;
+                    select.aitrolFilaSql = eleccion ? { id: String(eleccion.id), fila: eleccion.fila } : null;
+                }
                 select.dispatchEvent(new Event('change', { bubbles: true }));
             });
         }

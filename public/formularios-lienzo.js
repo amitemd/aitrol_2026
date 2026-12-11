@@ -70,6 +70,14 @@
     const inicial = JSON.parse(serializado.value);
     const estado = inicial && typeof inicial === 'object' && !Array.isArray(inicial) ? inicial : {};
     if (!Array.isArray(estado.elementos)) estado.elementos = [];
+    const predeterminado = !!estado.base;
+    if (predeterminado) {
+        accesoCodigo.remove();
+        accesoDatos.remove();
+        resumenDestino.remove();
+        const botonNativo = herramientas.findIndex(herramienta => herramienta.dataset.lienzoAgregar === 'boton');
+        if (botonNativo >= 0) herramientas.splice(botonNativo, 1)[0].remove();
+    }
     let seleccion = null;
     let arrastrado = null;
     let guia = null;
@@ -524,6 +532,12 @@
         if (tipo === 'panel') nodo.hijos = [];
         if (tipo === 'boton') Object.assign(nodo, { etiqueta: 'Guardar', accion: 'enviar', ancho: 4 });
         if (abarca.has(tipo)) nodo.opciones = ['Opción 1', 'Opción 2'];
+        if (predeterminado && !decorativos.has(tipo)) {
+            const claves = new Set(nodosFormulario().map(objeto => objeto.clave_dato));
+            let indice = 1;
+            while (claves.has('campo_' + indice)) indice += 1;
+            nodo.clave_dato = 'campo_' + indice;
+        }
         return nodo;
     }
 
@@ -594,7 +608,9 @@
             caja.style.minHeight = limitar(nodo.alto, 0, 320, 0) + 'px';
             posicionar(caja, nodo.posicion);
             const asa = boton('⠿', 'seleccionar-nodo', 'fd-asa');
-            asa.setAttribute('aria-label', 'Editar ' + (nodo.etiqueta || paleta.get(nodo.tipo)));
+            const nombre = nodo.etiqueta || paleta.get(nodo.tipo);
+            asa.title = 'Seleccionar o reordenar ' + nombre;
+            asa.setAttribute('aria-label', asa.title);
             asa.setAttribute('aria-pressed', String(seleccion === nodo));
             asa.draggable = true;
             asa.addEventListener('dragstart', evento => iniciarArrastre(evento, { nodo }));
@@ -625,7 +641,7 @@
                 manejarSoltar(grupo, nodo.hijos, null, nodo);
             } else {
                 caja.append(vista(nodo));
-                if (tiposVinculables.has(nodo.tipo)) {
+                if (!predeterminado && tiposVinculables.has(nodo.tipo)) {
                     const columna = etiquetasVinculo.get(nodo.vinculo);
                     const acceso = columna ? boton(columna, 'vinculo-rapido', 'fd-indicador-vinculo')
                         : botonIcono('Vincular ' + nodo.etiqueta, 'vinculo-rapido', 'link-45deg');
@@ -643,9 +659,33 @@
                 }
             }
             if (nodo === seleccion) {
+                const mover = botonIcono('Mover ' + nombre, 'mover-libre', 'arrows-move');
+                mover.classList.add('fd-mover');
+                mover.addEventListener('pointerdown', evento => moverEnLienzo(evento, caja, destino, nodo, true));
+                mover.addEventListener('keydown', evento => {
+                    const cambio = direccionTecla(evento);
+                    if (!cambio) return;
+                    const actual = nodo.posicion || coordenadas(caja, destino);
+                    nodo.posicion = {
+                        x: limitar(actual.x + cambio.x, 0, maximoHorizontal(caja, destino), actual.x),
+                        y: limitar(actual.y + cambio.y, 0, 6000, actual.y),
+                    };
+                    seleccionar(nodo);
+                    cuadricula.querySelector('.fd-seleccionado > .fd-mover')?.focus({preventScroll:true});
+                });
+                caja.append(mover);
                 for (const eje of ['ancho', 'alto', 'ambos']) {
-                    const ajuste = crear('span', 'fd-ajuste fd-ajuste-' + eje);
-                    ajuste.setAttribute('aria-hidden', 'true');
+                    const ajuste = boton('', 'ajustar-' + eje, 'fd-ajuste fd-ajuste-' + eje);
+                    ajuste.title = eje === 'ambos' ? 'Ajustar ancho y alto' : 'Ajustar ' + eje;
+                    ajuste.setAttribute('aria-label', ajuste.title);
+                    ajuste.addEventListener('keydown', evento => {
+                        const cambio = direccionTecla(evento);
+                        if (!cambio) return;
+                        if (eje !== 'alto' && cambio.x) nodo.ancho = limitar(nodo.ancho + Math.sign(cambio.x), 1, 12, 12);
+                        if (eje !== 'ancho' && cambio.y) nodo.alto = limitar((nodo.alto || caja.offsetHeight) + cambio.y, 0, 320, 0);
+                        seleccionar(nodo);
+                        cuadricula.querySelector('.fd-seleccionado > .fd-ajuste-' + eje)?.focus({preventScroll:true});
+                    });
                     ajuste.addEventListener('pointerdown', evento => redimensionar(evento, nodo, destino, eje));
                     caja.append(ajuste);
                 }
@@ -735,6 +775,7 @@
             inspector.append(crear('h3', 'fd-categoria', 'Tamaño del lienzo'));
             propiedad(inspector, 'Ancho en píxeles', 'ancho', 'number', estado.ancho, [320, 1440]);
             propiedad(inspector, 'Alto mínimo en píxeles', 'alto', 'number', estado.alto, [240, 1400]);
+            if (predeterminado) return;
             inspector.append(crear('h3', 'fd-categoria', 'Publicación'));
             propiedad(inspector, 'Mostrar en el menú lateral', 'menu', 'checkbox', estado.menu);
             propiedad(inspector, 'Acceso directo en una página', 'pagina', 'select', estado.pagina,
@@ -747,7 +788,7 @@
             return;
         }
         const nodo = seleccion;
-        if (tiposVinculables.has(nodo.tipo) && !nodo.consulta_sql) {
+        if (!predeterminado && tiposVinculables.has(nodo.tipo) && !nodo.consulta_sql) {
             const columna = etiquetasVinculo.get(nodo.vinculo);
             const tarjeta = crear('div', 'fd-propiedades-vinculo');
             const titulo = crear('strong', '', 'Columna de datos');
@@ -771,13 +812,15 @@
             if (nodo.vinculo) inspector.querySelector('[data-lienzo-propiedad="requerido"]').disabled = true;
             inspector.append(crear('h3', 'fd-categoria', 'Datos y privacidad'));
             propiedad(inspector, 'Clave para guardar', 'clave_dato', 'text', nodo.clave_dato);
-            inspector.append(crear('p', 'fd-ayuda-propiedades', 'Esta clave identifica el valor en la respuesta cifrada del formulario.'));
+            inspector.append(crear('p', 'fd-ayuda-propiedades', predeterminado
+                ? 'La clave identifica este dato dentro del documento guardado.'
+                : 'Esta clave identifica el valor en la respuesta cifrada del formulario.'));
             if (nodo.vinculo && nodo.tipo === 'opciones') {
                 inspector.append(crear('p', 'fd-ayuda-propiedades', 'El selector carga los registros de la empresa activa.'));
             } else if (nodo.tipo === 'opciones') {
                 if (nodo.consulta_sql) {
                     inspector.append(crear('p', 'fd-ayuda-propiedades', 'Consulta SQL · ' + nodo.consulta_sql.etiqueta));
-                } else {
+                } else if (!predeterminado) {
                     propiedad(inspector, 'Origen de opciones', 'origen', 'select', nodo.origen, opcionesDe(catalogos));
                 }
                 inspector.append(boton(nodo.consulta_sql ? 'Editar consulta SQL' : 'Cargar desde consulta SQL', 'consulta-sql', 'btn btn-sm btn-outline-primary'));
@@ -1355,8 +1398,8 @@
         if (ubicacion) ficha.querySelector('[data-campo-actual]')?.focus();
     }
 
-    function editarConsulta(control) {
-        const nodo = seleccion?.tipo === 'opciones' && !seleccion.vinculo ? seleccion : null;
+    function editarConsulta(control, nuevoBuscador = false) {
+        const nodo = !nuevoBuscador && seleccion?.tipo === 'opciones' && !seleccion.vinculo ? seleccion : null;
         const anterior = nodo?.consulta_sql;
         const dialogo = dialogoEditor('Consulta SQL', control);
         dialogo.classList.add('fd-editor-objetos');
@@ -1386,6 +1429,14 @@
         let asignaciones = new Map();
         const valor = crear('select', 'form-select');
         const nombre = crear('select', 'form-select');
+        const modoBusqueda = crear('label', 'form-check my-2');
+        const buscarRemoto = crear('input', 'form-check-input');
+        buscarRemoto.type = 'checkbox';
+        buscarRemoto.checked = anterior?.buscar ?? nuevoBuscador;
+        modoBusqueda.append(buscarRemoto, crear('span', 'form-check-label', 'Buscar mientras se escribe'));
+        buscarRemoto.addEventListener('change', () => {
+            if (buscarRemoto.checked && [...valor.options].some(o => o.value === 'id')) valor.value = 'id';
+        });
         for (const [texto, selector] of [['Columna que se guarda', valor], ['Columna que se muestra', nombre]]) {
             const grupo = crear('div', 'col-sm-6');
             const etiqueta = crear('label', 'form-label mb-0', texto);
@@ -1405,7 +1456,7 @@
             });
             pie.prepend(quitar);
         }
-        dialogo.append(fuentes, etiqueta, sql, ejecutar, estadoConsulta, resultados, mapeo, completar, pie);
+        dialogo.append(fuentes, etiqueta, sql, ejecutar, estadoConsulta, resultados, modoBusqueda, mapeo, completar, pie);
         let ejecutada;
         function limpiar() {
             ejecutada = null;
@@ -1443,7 +1494,8 @@
                 resultados.replaceChildren(tabla);
                 resultados.hidden = false;
                 for (const selector of [valor, nombre]) selector.replaceChildren(...datos.columnas.map(c => new Option(c, c)));
-                valor.value = datos.columnas.includes(anterior?.valor) ? anterior.valor : datos.columnas[0];
+                valor.value = buscarRemoto.checked && datos.columnas.includes('id') ? 'id'
+                    : datos.columnas.includes(anterior?.valor) ? anterior.valor : datos.columnas[0];
                 nombre.value = datos.columnas.includes(anterior?.etiqueta) ? anterior.etiqueta : (datos.columnas[1] || datos.columnas[0]);
                 mapeo.hidden = false;
                 completar.replaceChildren(crear('h3', 'h6', 'Completar otros campos al seleccionar'));
@@ -1474,6 +1526,11 @@
         });
         guardarConsulta.addEventListener('click', () => {
             if (!ejecutada || ejecutada !== sql.value.trim()) return;
+            if (buscarRemoto.checked && valor.value !== 'id') {
+                estadoConsulta.textContent = 'Incluye id en la consulta y úsalo como valor del selector para buscar mientras escribes.';
+                valor.focus();
+                return;
+            }
             const control = nodo || crearNodo('opciones');
             if (!control) return;
             const asignadas = [...asignaciones].filter(([, selector]) => selector.value);
@@ -1481,7 +1538,7 @@
                 estadoConsulta.textContent = 'Vincula hasta 12 campos de texto por consulta.';
                 return;
             }
-            const usadas = new Set(nodosFormulario().map(c => c.clave_dato).filter(Boolean));
+            const usadas = new Set([control.clave_dato, ...nodosFormulario().map(c => c.clave_dato)].filter(Boolean));
             for (const [destino] of asignadas) {
                 if (destino.clave_dato) continue;
                 let i = 1;
@@ -1489,9 +1546,12 @@
                 destino.clave_dato = 'campo_sql_' + i;
                 usadas.add(destino.clave_dato);
             }
-            if (!nodo) estado.elementos.push(control);
+            if (!nodo) {
+                if (nuevoBuscador) control.etiqueta = 'Buscador';
+                estado.elementos.push(control);
+            }
             delete control.origen;
-            control.consulta_sql = {sql: ejecutada, valor: valor.value, etiqueta: nombre.value,
+            control.consulta_sql = {sql: ejecutada, valor: valor.value, etiqueta: nombre.value, buscar: buscarRemoto.checked,
                 completar: Object.fromEntries(asignadas.map(([campo, selector]) => [campo.clave_dato, selector.value]))};
             seleccionar(control);
             dialogo.close();
@@ -1853,10 +1913,20 @@
         };
     }
 
-    function moverEnLienzo(evento, caja, destino, nodo) {
+    function direccionTecla(evento) {
+        const direccion = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[evento.key];
+        if (!direccion) return null;
+        evento.preventDefault();
+        evento.stopPropagation();
+        const paso = evento.shiftKey ? 10 : 1;
+        return {x: direccion[0] * paso, y: direccion[1] * paso};
+    }
+
+    function moverEnLienzo(evento, caja, destino, nodo, desdeAsa = false) {
         if (evento.button !== 0 || evento.target.closest('.fd-objeto') !== caja
             || getComputedStyle(destino).getPropertyValue('--fd-pos-activa').trim() === '0'
-            || evento.target.closest('.fd-asa, .fd-ajuste, [data-lienzo-accion="vinculo-rapido"]')) return;
+            || (!desdeAsa && evento.target.closest('.fd-mover, .fd-asa, .fd-ajuste, [data-lienzo-accion="vinculo-rapido"]'))) return;
+        if (desdeAsa) { evento.stopPropagation(); evento.preventDefault(); }
         const {clientX, clientY, pointerId} = evento;
         let inicial = null;
         let nueva = null;
@@ -1895,23 +1965,28 @@
         if (evento.button !== 0) return;
         evento.preventDefault();
         evento.stopPropagation();
-        const inicioX = evento.clientX;
-        const inicioY = evento.clientY;
+        const {clientX:inicioX, clientY:inicioY, pointerId} = evento;
         const objeto = nodo ?? estado;
         const ancho = nodo ? limitar(objeto.ancho, 1, 12, 12) : estado.ancho;
-        const alto = nodo ? limitar(objeto.alto, 0, 320, 0) : estado.alto;
+        const altoOriginal = objeto.alto;
+        const alto = nodo ? (limitar(objeto.alto, 0, 320, 0) || evento.target.closest('.fd-objeto').offsetHeight) : estado.alto;
         const proporcion = nodo ? 12 / contenedor.getBoundingClientRect().width : 1 / escala;
         const escalaInicial = escala;
+        let cuadro = 0;
         function mover(evento) {
+            if (evento.pointerId !== pointerId) return;
             if (eje !== 'alto') objeto.ancho = limitar(Math.round(ancho + ((evento.clientX - inicioX) * proporcion)), nodo ? 1 : 320, nodo ? 12 : 1440, ancho);
             if (eje !== 'ancho') objeto.alto = limitar(alto + (evento.clientY - inicioY) / escalaInicial, nodo ? 0 : 240, nodo ? 320 : 1400, alto);
-            pintar();
+            if (!cuadro) cuadro = requestAnimationFrame(() => { cuadro = 0; pintar(); });
         }
-        function cerrar() {
+        function cerrar(evento) {
+            if (evento.pointerId !== pointerId) return;
             window.removeEventListener('pointermove', mover);
             window.removeEventListener('pointerup', cerrar);
             window.removeEventListener('pointercancel', cerrar);
-            pintarInspector();
+            cancelAnimationFrame(cuadro);
+            if (evento.type === 'pointercancel') { objeto.ancho = ancho; objeto.alto = altoOriginal; }
+            seleccionar(nodo);
         }
         window.addEventListener('pointermove', mover);
         window.addEventListener('pointerup', cerrar);
@@ -1927,6 +2002,10 @@
         }
         if (control.dataset.lienzoAccion === 'consulta-sql') {
             editarConsulta(control);
+            return;
+        }
+        if (control.dataset.lienzoAccion === 'nuevo-buscador') {
+            editarConsulta(control, true);
             return;
         }
         if (control.dataset.lienzoAccion === 'objetos-datos') {
@@ -2066,12 +2145,13 @@
     const normalizar = texto => texto.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
     buscar.addEventListener('input', () => {
         const texto = normalizar(buscar.value.trim());
-        for (const herramienta of herramientas) herramienta.hidden = !normalizar(herramienta.textContent).includes(texto);
+        const visibles = [...herramientas, formulario.querySelector('[data-lienzo-accion="nuevo-buscador"]')].filter(Boolean);
+        for (const herramienta of visibles) herramienta.hidden = !normalizar(herramienta.textContent).includes(texto);
         for (const grupo of buscar.parentElement.querySelectorAll('.fd-grupo')) {
             grupo.hidden = !grupo.querySelector('.fd-herramienta:not([hidden])');
             if (texto && !grupo.hidden) grupo.open = true;
         }
-        buscar.parentElement.querySelector('[data-lienzo-sin-resultados]').hidden = herramientas.some(herramienta => !herramienta.hidden);
+        buscar.parentElement.querySelector('[data-lienzo-sin-resultados]').hidden = visibles.some(herramienta => !herramienta.hidden);
     });
     for (const herramienta of herramientas) {
         herramienta.addEventListener('dragstart', evento => iniciarArrastre(evento, { tipo: herramienta.dataset.lienzoAgregar }));

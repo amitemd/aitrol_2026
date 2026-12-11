@@ -318,6 +318,8 @@ pub(super) fn guardar(
         }
         factura.fiscal["cotejo"] = fiscal;
         compra::completar_pago_xml(&mut factura,pago,plazo)?;
+        use crate::modulos::configuracion::formularios::predeterminados::{self, Base};
+        predeterminados::capturar(db,ambito.empresa,actor.id,Base::Compra,datos,&mut factura.fiscal).map_err(compra::error_formulario)?;
         let partidas = partidas_cotejo(db,ambito.empresa,&factura,&cotejo)?;
         let id = insertar_id(db,&format!("INSERT INTO com_documentos
             (id_empresa,id_sucursal,modulo,tipo,numero,emisor,id_proveedor,tercero,fecha,id_documento_origen,subtotal,impuesto,total,

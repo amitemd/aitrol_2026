@@ -3,7 +3,10 @@ use std::collections::HashSet;
 use serde_json::{Map, Value, json};
 
 use super::{Error, Sesion};
-use crate::persistencia::{Conexion, Consulta};
+use crate::{
+    modulos::panel::infraestructura::Cuenta,
+    persistencia::{Conexion, Consulta},
+};
 
 const LIMITE: u64 = 100;
 const LIMITE_SQL: usize = 600;
@@ -160,20 +163,55 @@ impl ConsultaSql {
     }
 
     fn consultar(&self, db: &mut Conexion, sesion: &Sesion) -> Result<Vec<Vec<Value>>, Error> {
-        if !sesion.cuenta.permiso(self.tabla.permiso, "leer") {
+        self.filas(db, sesion.empresa, &sesion.cuenta, None, self.limite, 0)
+    }
+
+    fn filas(
+        &self,
+        db: &mut Conexion,
+        empresa: u64,
+        cuenta: &Cuenta,
+        filtro: Option<(&str, Option<&str>, &str)>,
+        limite: u64,
+        salto: u64,
+    ) -> Result<Vec<Vec<Value>>, Error> {
+        if !cuenta.permiso(self.tabla.permiso, "leer") {
             return Err(Error::Estado(axum::http::StatusCode::FORBIDDEN));
         }
         let funcion = db.sql("JSON_ARRAY", "json_build_array");
         let texto = db.sql("CHAR", "TEXT");
         let columnas = self.columnas.join(",");
         let orden = if self.ordenar == "id" { "" } else { ",id" };
+        let mut parametros = vec![mysql::Value::from(empresa)];
+        let condicion = match filtro {
+            Some((valor, Some(etiqueta), termino)) => {
+                let patron = format!(
+                    "%{}%",
+                    termino
+                        .to_lowercase()
+                        .replace('!', "!!")
+                        .replace('%', "!%")
+                        .replace('_', "!_")
+                );
+                parametros.extend([patron.clone().into(), patron.into()]);
+                format!(
+                    " AND (LOWER(CAST({etiqueta} AS {texto})) LIKE ? ESCAPE '!' OR LOWER(CAST({valor} AS {texto})) LIKE ? ESCAPE '!')"
+                )
+            }
+            Some((valor, None, exacto)) => {
+                parametros.push(exacto.into());
+                format!(" AND CAST({valor} AS {texto})=?")
+            }
+            None => String::new(),
+        };
+        parametros.extend([limite.into(), salto.into()]);
         let filas: Vec<String> = db.exec(
             format!(
                 "SELECT CAST({funcion}({columnas}) AS {texto}) FROM {}
-            WHERE id_empresa=? AND activo=TRUE ORDER BY {} {}{orden} LIMIT ?",
+            WHERE id_empresa=? AND activo=TRUE{condicion} ORDER BY {} {}{orden} LIMIT ? OFFSET ?",
                 self.tabla.fisica, self.ordenar, self.direccion
             ),
-            (sesion.empresa, self.limite),
+            mysql::Params::Positional(parametros),
         )?;
         filas
             .into_iter()
@@ -199,6 +237,12 @@ pub(super) fn esquema(entrada: &Value) -> Result<Value, Error> {
     };
     let valor = seleccion("valor")?;
     let etiqueta = seleccion("etiqueta")?;
+    let buscar = entrada["buscar"].as_bool() == Some(true);
+    if buscar && valor != "id" {
+        return Err(error(
+            "Para buscar mientras escribes, usa la columna id como valor del selector.",
+        ));
+    }
     let mut completar = Map::new();
     if let Some(asignaciones) = entrada.get("completar") {
         let asignaciones = asignaciones
@@ -218,7 +262,7 @@ pub(super) fn esquema(entrada: &Value) -> Result<Value, Error> {
             completar.insert(clave.clone(), columna.clone());
         }
     }
-    Ok(json!({"sql":sql,"valor":valor,"etiqueta":etiqueta,"completar":completar}))
+    Ok(json!({"sql":sql,"valor":valor,"etiqueta":etiqueta,"completar":completar,"buscar":buscar}))
 }
 
 pub(super) fn validar_campos(campos: &mut [Value]) -> Result<(), Error> {
@@ -255,15 +299,40 @@ pub(super) fn validar_campos(campos: &mut [Value]) -> Result<(), Error> {
 }
 
 pub(super) fn autorizar(campos: &[Value], sesion: &Sesion) -> Result<(), Error> {
+    autorizar_cuenta(campos, &sesion.cuenta)
+}
+
+fn autorizar_cuenta(campos: &[Value], cuenta: &Cuenta) -> Result<(), Error> {
     for campo in campos
         .iter()
         .filter(|campo| campo["consulta_sql"].is_object())
     {
         let consulta =
             ConsultaSql::leer(campo["consulta_sql"]["sql"].as_str().ok_or(Error::Base)?)?;
-        if !sesion.cuenta.permiso(consulta.tabla.permiso, "leer") {
+        if !cuenta.permiso(consulta.tabla.permiso, "leer") {
             return Err(Error::Estado(axum::http::StatusCode::FORBIDDEN));
         }
+    }
+    Ok(())
+}
+
+pub(super) fn cargar_predefinidas(
+    db: &mut Conexion,
+    empresa: u64,
+    cuenta: &Cuenta,
+    campos: &mut [Value],
+) -> Result<(), Error> {
+    autorizar_cuenta(campos, cuenta)?;
+    for campo in campos
+        .iter_mut()
+        .filter(|c| c["consulta_sql"].is_object() && !remoto(c))
+    {
+        let esquema = esquema(&campo["consulta_sql"])?;
+        let consulta = ConsultaSql::leer(esquema["sql"].as_str().ok_or(Error::Base)?)?;
+        let filas = consulta.filas(db, empresa, cuenta, None, consulta.limite, 0)?;
+        let (opciones, datos) = organizar(&esquema, &consulta, filas)?;
+        campo["filas_consulta"] = datos;
+        super::datos::incorporar_opciones(campo, opciones);
     }
     Ok(())
 }
@@ -294,6 +363,86 @@ pub(super) fn opciones(
 ) -> Result<(Vec<(String, String)>, Value), Error> {
     let esquema = esquema(entrada)?;
     let consulta = ConsultaSql::leer(esquema["sql"].as_str().ok_or(Error::Base)?)?;
+    let filas = consulta.consultar(db, sesion)?;
+    organizar(&esquema, &consulta, filas)
+}
+
+pub(super) fn remoto(campo: &Value) -> bool {
+    campo["consulta_sql"]["buscar"].as_bool() == Some(true)
+}
+
+pub(super) fn buscar(
+    db: &mut Conexion,
+    empresa: u64,
+    cuenta: &Cuenta,
+    campo: &Value,
+    q: &str,
+    pagina: u64,
+) -> Result<Value, Error> {
+    if !remoto(campo) {
+        return Err(Error::Estado(axum::http::StatusCode::NOT_FOUND));
+    }
+    if q.chars().count() > 120 || q.contains('\0') || !(1..=10000).contains(&pagina) {
+        return Err(error("Revisa el término de búsqueda."));
+    }
+    let esquema = esquema(&campo["consulta_sql"])?;
+    let consulta = ConsultaSql::leer(esquema["sql"].as_str().ok_or(Error::Base)?)?;
+    let etiqueta = esquema["etiqueta"].as_str().ok_or(Error::Base)?;
+    let por_pagina = consulta.limite.min(20);
+    let mut filas = consulta.filas(
+        db,
+        empresa,
+        cuenta,
+        Some(("id", Some(etiqueta), q.trim())),
+        por_pagina + 1,
+        (pagina - 1) * por_pagina,
+    )?;
+    let mas = filas.len() as u64 > por_pagina;
+    filas.truncate(por_pagina as usize);
+    let (opciones, datos) = organizar(&esquema, &consulta, filas)?;
+    let results: Vec<_> = opciones
+        .iter()
+        .map(|(id, texto)| json!({"id":id,"text":texto,"fila":datos[id]}))
+        .collect();
+    Ok(json!({"results":results,"pagination":{"more":mas}}))
+}
+
+pub(super) fn recuperar(
+    db: &mut Conexion,
+    empresa: u64,
+    cuenta: &Cuenta,
+    campos: &mut [Value],
+    respuestas: &Value,
+) -> Result<(), Error> {
+    for (indice, campo) in campos
+        .iter_mut()
+        .enumerate()
+        .filter(|(_, campo)| remoto(campo))
+    {
+        let Some(valor) = respuestas
+            .get(indice)
+            .or_else(|| respuestas.get(indice.to_string()))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit()))
+        else {
+            continue;
+        };
+        let esquema = esquema(&campo["consulta_sql"])?;
+        let consulta = ConsultaSql::leer(esquema["sql"].as_str().ok_or(Error::Base)?)?;
+        let filas = consulta.filas(db, empresa, cuenta, Some(("id", None, valor)), 1, 0)?;
+        let (opciones, datos) = organizar(&esquema, &consulta, filas)?;
+        campo["filas_consulta"] = datos;
+        super::datos::incorporar_opciones(campo, opciones);
+    }
+    Ok(())
+}
+
+fn organizar(
+    esquema: &Value,
+    consulta: &ConsultaSql,
+    filas: Vec<Vec<Value>>,
+) -> Result<(Vec<(String, String)>, Value), Error> {
     let indice = |clave| {
         consulta
             .columnas
@@ -311,8 +460,7 @@ pub(super) fn opciones(
         }
     };
     let mut datos = Map::new();
-    let opciones = consulta
-        .consultar(db, sesion)?
+    let opciones = filas
         .into_iter()
         .filter_map(|fila| {
             let valor = texto(fila.get(valor)?)?;
