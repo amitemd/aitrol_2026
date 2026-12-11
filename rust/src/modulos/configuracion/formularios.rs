@@ -1,10 +1,10 @@
 use std::{collections::HashMap, fmt::Write};
 
 use axum::{
-    Router,
+    Json, Router,
     extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, StatusCode},
-    response::Response,
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use serde_json::{Value, json};
@@ -21,6 +21,7 @@ use super::administracion::{self, Acceso, Error, Sesion, entero};
 mod lienzo;
 mod datos;
 mod codigo;
+mod objetos;
 
 pub const DISENO: &str = "/configuraciones/formularios-dinamicos";
 pub const PUBLICADOS: &str = "/formularios-dinamicos";
@@ -28,8 +29,8 @@ const EDITOR: &str = "disenador-formularios.index";
 pub(crate) const CATALOGO: &str = "formularios-dinamicos.index";
 const MAX_CAMPOS: usize = 30;
 const RECURSOS_EDITOR: &str = r#"<script src="/formularios-dinamicos.js?v=5" defer></script>"#;
-const ESTILOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=5">"#;
-const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=6" defer></script>"#;
+const ESTILOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=6">"#;
+const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=7" defer></script>"#;
 const TIPOS: [(&str, &str); 5] = [
     ("texto", "Texto"),
     ("parrafo", "Párrafo"),
@@ -82,6 +83,7 @@ pub fn rutas() -> Router<Estado> {
     Router::new()
         .route(DISENO, get(disenador).post(crear))
         .route("/configuraciones/formularios-dinamicos/crear", get(nuevo))
+        .route("/configuraciones/formularios-dinamicos/objetos", get(objetos_de_datos))
         .route(
             "/configuraciones/formularios-dinamicos/{id}",
             post(actualizar),
@@ -102,6 +104,14 @@ pub fn rutas() -> Router<Estado> {
         .route("/formularios-dinamicos/{id}", get(abrir).post(enviar))
         .route("/formularios-dinamicos/{id}/respuestas", get(historial))
         .layer(DefaultBodyLimit::max(512 * 1024))
+}
+
+async fn objetos_de_datos(State(estado): State<Estado>, headers: HeaderMap) -> Response {
+    administracion::ejecutar(estado, headers, Acceso::Lectura(EDITOR), false, |db, sesion| {
+        let mut respuesta = Json(objetos::explorar(db, &sesion)?).into_response();
+        respuesta.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+        Ok(respuesta)
+    }).await
 }
 
 type Formulario = (u64, u64, String, String, Option<u64>);
@@ -312,8 +322,9 @@ async fn ejecucion(estado: Estado, headers: HeaderMap, id: u64, sandbox: bool) -
         let modal = es_modal(&campos).then(|| format!(r#"data-formulario-modal="{}""#, e(&documento.2))).unwrap_or_default();
         let puede_enviar = sesion.cuenta.permiso(menu, "escribir");
         write!(html, r#"<form class="card" {modal} data-formulario-ejecucion method="post" action="{accion}"><div class="card-body"><p>Revisión {}</p><input type="hidden" name="revision" value="{}">"#, documento.1, documento.1).unwrap();
-        if let Some((_, etiqueta)) = datos::OPERACIONES.iter().find(|(id, _)| !id.is_empty() && *id == datos::operacion(&campos)) {
+        if let Some(destino) = datos::destino(datos::operacion(&campos)) {
             let modo = if sandbox { "Operación simulada" } else { "Destino del envío" };
+            let etiqueta = destino.etiqueta;
             write!(html, r#"<p class="alert alert-info">{modo} · {etiqueta}</p>"#).unwrap();
         }
         if let Some(archivos) = campos.first().and_then(|campo| campo["lienzo"]["codigo"]["archivos"].as_array()) {
@@ -1091,5 +1102,28 @@ mod pruebas {
         datos["lienzo"]["operacion"] = json!("editar_especialidad");
         datos["lienzo"]["codigo"]["html"] = json!("<section><control ref=\"c1\"/><control ref=\"c1\"/></section>");
         assert!(validar_campos(&datos).is_err());
+    }
+
+    #[test]
+    fn valida_columnas_segun_la_operacion_del_explorador() {
+        let mut diseno = json!({"lienzo": {
+            "operacion": "editar_espacio",
+            "elementos": [
+                {"tipo":"texto","etiqueta":"Nombre nuevo","vinculo":"especialidades.nombre"},
+                {"tipo":"opciones","etiqueta":"Espacio","vinculo":"especialidades.registro","origen":"seguro"},
+                {"tipo":"check","etiqueta":"Quirófano","vinculo":"espacios.quirofano","requerido":true},
+            ]
+        }});
+        let campos = validar_campos(&diseno).unwrap();
+        assert_eq!(campos[1]["origen"], "consultorio");
+        assert_eq!(campos[2]["requerido"], false);
+        diseno["lienzo"]["operacion"] = json!("editar_seguro");
+        assert!(validar_campos(&diseno).is_err());
+        diseno["lienzo"]["elementos"].as_array_mut().unwrap().pop();
+        let campos = validar_campos(&diseno).unwrap();
+        assert_eq!(campos[1]["origen"], "seguro");
+        diseno["lienzo"]["elementos"].as_array_mut().unwrap()
+            .push(json!({"tipo":"texto","etiqueta":"Duplicado","vinculo":"especialidades.nombre"}));
+        assert!(validar_campos(&diseno).is_err());
     }
 }

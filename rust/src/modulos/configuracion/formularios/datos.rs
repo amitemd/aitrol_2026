@@ -1,7 +1,9 @@
+use std::collections::HashSet;
+
 use serde_json::{Map, Value, json};
 
 use crate::{
-    modulos::clinica::{ErrorCatalogo, guardar_especialidad_formulario},
+    modulos::clinica::{ErrorCatalogo, asignar_especialidad, guardar_catalogo_formulario, profesionales},
     persistencia::{Conexion, Consulta},
 };
 
@@ -13,42 +15,109 @@ pub(super) const CATALOGOS: &[(&str, &str)] = &[
     ("seguro", "Seguros y convenios"),
 ];
 
-pub(super) const OPERACIONES: &[(&str, &str)] = &[
-    ("", "Guardar respuesta"),
-    ("crear_especialidad", "Especialidades · Agregar"),
-    ("editar_especialidad", "Especialidades · Modificar"),
+pub(super) const NOMBRE: &str = "especialidades.nombre";
+pub(super) const REGISTRO: &str = "especialidades.registro";
+const QUIROFANO: &str = "espacios.quirofano";
+const PROFESIONAL: &str = "profesionales.registro";
+const ESPECIALIDAD: &str = "profesionales.especialidad";
+const CATALOGO: &str = "amb_catalogos_agenda";
+const PROFESIONALES: &str = "users";
+
+pub(super) struct Vinculo {
+    pub alias: &'static str,
+    pub columna: &'static str,
+    pub etiqueta: &'static str,
+    pub control: &'static str,
+}
+
+pub(super) const VINCULOS: &[Vinculo] = &[
+    Vinculo { alias: NOMBRE, columna: "nombre", etiqueta: "Nombre", control: "texto" },
+    Vinculo { alias: REGISTRO, columna: "id", etiqueta: "Registro a modificar", control: "opciones" },
+    Vinculo { alias: QUIROFANO, columna: "es_quirofano", etiqueta: "Es quirófano", control: "check" },
+    Vinculo { alias: PROFESIONAL, columna: "id", etiqueta: "Profesional a modificar", control: "opciones" },
+    Vinculo { alias: ESPECIALIDAD, columna: "id_especialidad_ambulatoria", etiqueta: "Especialidad asignada", control: "opciones" },
 ];
 
-pub(super) const VINCULOS: &[(&str, &str)] = &[
-    ("especialidades.nombre", "Especialidades · Nombre"),
-    ("especialidades.registro", "Especialidades · Registro a modificar"),
+pub(super) struct Operacion {
+    pub id: &'static str,
+    pub etiqueta: &'static str,
+    pub tabla: &'static str,
+    pub categoria: &'static str,
+    pub requeridos: &'static [&'static str],
+    pub opcionales: &'static [&'static str],
+    pub modificar: bool,
+}
+
+impl Operacion {
+    pub fn permite(&self, alias: &str) -> bool {
+        self.requeridos.contains(&alias) || self.opcionales.contains(&alias)
+    }
+
+    pub fn permitida(&self, sesion: &Sesion) -> bool {
+        let opcion = "configuracion.catalogos-ambulatorio.index";
+        let permiso = if self.modificar { "actualizar" } else { "escribir" };
+        sesion.cuenta.permiso(opcion, "leer") && sesion.cuenta.permiso(opcion, permiso)
+            && (self.tabla != PROFESIONALES || (sesion.cuenta.usuario.administrador
+                && sesion.cuenta.permiso(opcion, "escribir")))
+    }
+}
+
+const fn catalogo(id: &'static str, etiqueta: &'static str, categoria: &'static str, modificar: bool, tipo_espacio: bool) -> Operacion {
+    Operacion { id, etiqueta, tabla: CATALOGO, categoria, modificar,
+        requeridos: if modificar { &[REGISTRO, NOMBRE] } else { &[NOMBRE] },
+        opcionales: if tipo_espacio { &[QUIROFANO] } else { &[] },
+    }
+}
+
+pub(super) const OPERACIONES: &[Operacion] = &[
+    catalogo("crear_especialidad", "Agregar especialidad", "especialidad", false, false),
+    catalogo("editar_especialidad", "Modificar especialidad", "especialidad", true, false),
+    catalogo("crear_espacio", "Agregar consultorio o quirófano", "consultorio", false, true),
+    catalogo("editar_espacio", "Modificar consultorio o quirófano", "consultorio", true, true),
+    catalogo("crear_seguro", "Agregar seguro o convenio", "seguro", false, false),
+    catalogo("editar_seguro", "Modificar seguro o convenio", "seguro", true, false),
+    Operacion { id: "asignar_especialidad", etiqueta: "Asignar especialidad", tabla: PROFESIONALES,
+        categoria: "", modificar: true, requeridos: &[PROFESIONAL, ESPECIALIDAD], opcionales: &[] },
 ];
+
+pub(super) fn destino(id: &str) -> Option<&'static Operacion> {
+    OPERACIONES.iter().find(|op| op.id == id)
+}
+
+pub(super) fn origen(id: &str, vinculo: &str) -> Option<&'static str> {
+    match vinculo {
+        REGISTRO => destino(id).map(|op| op.categoria).filter(|categoria| !categoria.is_empty()),
+        PROFESIONAL => Some("profesional"),
+        ESPECIALIDAD => Some("especialidad"),
+        _ => None,
+    }
+}
 
 fn error_destino(mensaje: &str) -> Error {
     Error::CampoDetallado("vinculo".into(), mensaje.into())
 }
 
 pub(super) fn validar_operacion(operacion: &str, campos: &[Value]) -> Result<(), Error> {
-    if !OPERACIONES.iter().any(|(id, _)| *id == operacion) {
-        return Err(error_destino("Selecciona un destino disponible para el formulario."));
+    let mut usados = HashSet::new();
+    let destino = destino(operacion);
+    for alias in campos.iter().filter_map(|campo| campo["vinculo"].as_str()) {
+        if !destino.is_some_and(|op| op.permite(alias)) || !usados.insert(alias) {
+            return Err(error_destino("Vincula cada columna una sola vez y usa los campos de la operación seleccionada."));
+        }
     }
-    if operacion.is_empty() { return Ok(()); }
-    let nombres = campos.iter().filter(|campo| campo["vinculo"] == "especialidades.nombre").count();
-    let registros = campos.iter().filter(|campo| campo["vinculo"] == "especialidades.registro").count();
-    if nombres != 1 || registros != usize::from(operacion == "editar_especialidad") {
-        return Err(error_destino("Vincula un único campo Nombre y, al modificar, un selector Registro a modificar."));
+    if operacion.is_empty() {
+        return Ok(());
+    }
+    let destino = destino.ok_or_else(|| error_destino("Selecciona un destino disponible para el formulario."))?;
+    if destino.requeridos.iter().any(|alias| !usados.contains(alias)) {
+        return Err(error_destino("Abre Objetos de datos y vincula todas las columnas obligatorias de la operación."));
     }
     Ok(())
 }
 
 pub(super) fn autorizar(campos: &[Value], sesion: &Sesion) -> Result<(), Error> {
-    let permiso = match operacion(campos) {
-        "crear_especialidad" => "escribir",
-        "editar_especialidad" => "actualizar",
-        _ => return Ok(()),
-    };
-    let opcion = "configuracion.catalogos-ambulatorio.index";
-    if !sesion.cuenta.permiso(opcion, "leer") || !sesion.cuenta.permiso(opcion, permiso) {
+    let id = operacion(campos);
+    if !id.is_empty() && !destino(id).is_some_and(|destino| destino.permitida(sesion)) {
         return Err(Error::Estado(axum::http::StatusCode::FORBIDDEN));
     }
     Ok(())
@@ -59,10 +128,13 @@ pub(super) fn operacion(campos: &[Value]) -> &str {
 }
 
 pub(super) fn validar_destino(campos: &[Value], respuestas: &Value) -> Result<(), Error> {
-    if operacion(campos).is_empty() { return Ok(()); }
-    let nombre = valor_vinculado(campos, respuestas, "especialidades.nombre").unwrap_or("");
-    if nombre.is_empty() || nombre.chars().count() > 100 {
-        return Err(error_destino("Escribe un nombre de especialidad de hasta 100 caracteres."));
+    let Some(destino) = destino(operacion(campos)) else { return Ok(()) };
+    if destino.tabla == CATALOGO {
+        let nombre = valor_vinculado(campos, respuestas, NOMBRE).unwrap_or("");
+        let maximo = if destino.categoria == "consultorio" { 80 } else { 100 };
+        if nombre.is_empty() || nombre.chars().count() > maximo || nombre.chars().any(char::is_control) {
+            return Err(error_destino(&format!("Escribe un nombre válido de hasta {maximo} caracteres.")));
+        }
     }
     Ok(())
 }
@@ -70,16 +142,21 @@ pub(super) fn validar_destino(campos: &[Value], respuestas: &Value) -> Result<()
 pub(super) fn escribir_destino(
     db: &mut Conexion, sesion: &Sesion, campos: &[Value], respuestas: &Value,
 ) -> Result<(), Error> {
-    if operacion(campos).is_empty() { return Ok(()); }
+    let Some(destino) = destino(operacion(campos)) else { return Ok(()) };
     autorizar(campos, sesion)?;
     validar_destino(campos, respuestas)?;
-    let registro = if operacion(campos) == "editar_especialidad" {
-        Some(valor_vinculado(campos, respuestas, "especialidades.registro")
-            .and_then(|valor| valor.parse::<u64>().ok()).filter(|id| *id > 0)
-            .ok_or_else(|| error_destino("Selecciona la especialidad que se va a modificar."))?)
-    } else { None };
-    let nombre = valor_vinculado(campos, respuestas, "especialidades.nombre").ok_or(Error::Base)?;
-    guardar_especialidad_formulario(db, sesion.empresa, registro, nombre).map_err(|error| match error {
+    let id = |alias| valor_vinculado(campos, respuestas, alias)
+        .and_then(|valor| valor.parse::<u64>().ok()).filter(|id| *id > 0)
+        .ok_or_else(|| error_destino("Selecciona un registro de la empresa activa."));
+    let resultado = if destino.tabla == PROFESIONALES {
+        asignar_especialidad(db, sesion.empresa, id(PROFESIONAL)?, Some(id(ESPECIALIDAD)?))
+    } else {
+        let registro = if destino.modificar { Some(id(REGISTRO)?) } else { None };
+        let nombre = valor_vinculado(campos, respuestas, NOMBRE).ok_or(Error::Base)?;
+        let quirofano = valor_vinculado(campos, respuestas, QUIROFANO).map(|valor| valor == "1");
+        guardar_catalogo_formulario(db, sesion.empresa, destino.categoria, registro, nombre, quirofano)
+    };
+    resultado.map_err(|error| match error {
         ErrorCatalogo::Campo(mensaje) => error_destino(mensaje),
         ErrorCatalogo::Base => Error::Base,
     })
@@ -118,14 +195,19 @@ pub(super) fn cargar_catalogos(
          ORDER BY nombre, id",
         (empresa,),
     )?;
+    let profesionales = if campos.iter().any(|campo| campo["origen"] == "profesional") {
+        profesionales(db, empresa, "%%")?
+    } else { Vec::new() };
     for campo in campos {
         let Some(origen) = campo["origen"].as_str() else { continue };
-        let opciones: Vec<Value> = filas.iter().filter(|(_, tipo, _)| tipo == origen)
-            .map(|(id, _, _)| json!(id.to_string())).collect();
-        let etiquetas: Map<String, Value> = filas.iter().filter(|(_, tipo, _)| tipo == origen)
-            .map(|(id, _, nombre)| (id.to_string(), json!(nombre))).collect();
-        campo["opciones"] = json!(opciones);
-        campo["etiquetas_catalogo"] = Value::Object(etiquetas);
+        let opciones: Vec<_> = if origen == "profesional" {
+            profesionales.iter().map(|(id, nombre)| (id.to_string(), nombre)).collect()
+        } else {
+            filas.iter().filter(|(_, tipo, _)| tipo == origen)
+                .map(|(id, _, nombre)| (id.to_string(), nombre)).collect()
+        };
+        campo["opciones"] = json!(opciones.iter().map(|(id, _)| id).collect::<Vec<_>>());
+        campo["etiquetas_catalogo"] = Value::Object(opciones.into_iter().map(|(id, nombre)| (id, json!(nombre))).collect());
     }
     Ok(())
 }

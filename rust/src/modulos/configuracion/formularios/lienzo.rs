@@ -72,7 +72,8 @@ pub(super) fn guardar(datos: &Value) -> Result<Value, Error> {
     let diseno = entrada(datos).ok_or_else(|| error("El diseño del formulario no es válido."))?;
     let mut campos = Vec::new();
     let mut cantidad = 0;
-    let elementos = normalizar(&diseno["elementos"], true, &mut campos, &mut cantidad)?;
+    let operacion = diseno["operacion"].as_str().unwrap_or("");
+    let elementos = normalizar(&diseno["elementos"], true, operacion, &mut campos, &mut cantidad)?;
     if !(1..=MAX_CAMPOS).contains(&campos.len()) {
         return Err(error(
             "Incluye entre 1 y 30 campos que puedan recibir una respuesta.",
@@ -96,7 +97,6 @@ pub(super) fn guardar(datos: &Value) -> Result<Value, Error> {
             "Selecciona una página disponible para el acceso directo.",
         ));
     }
-    let operacion = diseno["operacion"].as_str().unwrap_or("");
     datos::validar_operacion(operacion, &campos)?;
     let codigo = codigo::validar(&diseno, &elementos, &claves)?;
     campos[0]["lienzo"] = json!({
@@ -114,6 +114,7 @@ pub(super) fn guardar(datos: &Value) -> Result<Value, Error> {
 fn normalizar(
     nodos: &Value,
     raiz: bool,
+    operacion: &str,
     campos: &mut Vec<Value>,
     cantidad: &mut usize,
 ) -> Result<Vec<Value>, Error> {
@@ -155,7 +156,7 @@ fn normalizar(
         }
         match tipo {
             "panel" if raiz => {
-                objeto["hijos"] = json!(normalizar(&nodo["hijos"], false, campos, cantidad)?)
+                objeto["hijos"] = json!(normalizar(&nodo["hijos"], false, operacion, campos, cantidad)?)
             }
             "panel" => return Err(error("Coloca los paneles directamente en el lienzo.")),
             "boton" => {
@@ -200,12 +201,11 @@ fn normalizar(
                     base => base,
                 };
                 let vinculo = nodo["vinculo"].as_str().unwrap_or("");
-                if !vinculo.is_empty() && !matches!((vinculo, control),
-                    ("especialidades.nombre", "texto") | ("especialidades.registro", "opciones")
-                ) {
-                    return Err(error("El campo Nombre usa texto. El campo Registro a modificar usa un selector."));
+                if !vinculo.is_empty() && !datos::VINCULOS.iter().any(|campo| campo.alias == vinculo && campo.control == control) {
+                    return Err(error("El tipo de control debe coincidir con la columna vinculada."));
                 }
-                let requerido = !vinculo.is_empty() || nodo["requerido"].as_bool() == Some(true);
+                let requerido = if vinculo.is_empty() { nodo["requerido"].as_bool() == Some(true) }
+                    else { datos::destino(operacion).is_some_and(|destino| destino.requeridos.contains(&vinculo)) };
                 let opciones = nodo["opciones"]
                     .as_str()
                     .map(str::to_owned)
@@ -218,12 +218,12 @@ fn normalizar(
                             .collect::<Vec<_>>()
                             .join("\n")
                     });
-                let origen = if vinculo == "especialidades.registro" { "especialidad" }
-                    else { nodo["origen"].as_str().unwrap_or("") };
+                let vinculado = datos::origen(operacion, vinculo);
+                let origen = vinculado.unwrap_or_else(|| nodo["origen"].as_str().unwrap_or(""));
                 let mut campo = if origen.is_empty() {
                     validar_campo(etiqueta, tipo_base, requerido, &json!(opciones))?
                 } else {
-                    if control != "opciones" || !datos::CATALOGOS.iter().any(|(clave, _)| *clave == origen) {
+                    if control != "opciones" || (vinculado.is_none() && !datos::CATALOGOS.iter().any(|(clave, _)| *clave == origen)) {
                         return Err(error("Elige un catálogo disponible para el selector."));
                     }
                     json!({"etiqueta": etiqueta, "tipo": tipo_base, "requerido": requerido,
@@ -348,12 +348,12 @@ pub(super) fn herramientas(html: &mut String, estado: &Value) {
         write!(html, r#"<option value="{clave}">{etiqueta}</option>"#).unwrap();
     }
     html.push_str(r#"</template><template data-lienzo-operaciones>"#);
-    for (operacion, etiqueta) in datos::OPERACIONES {
-        write!(html, r#"<option value="{operacion}">{etiqueta}</option>"#).unwrap();
+    for destino in datos::OPERACIONES {
+        write!(html, r#"<option value="{}">{}</option>"#, destino.id, destino.etiqueta).unwrap();
     }
-    html.push_str(r#"</template><template data-lienzo-vinculos><option value="">Sin vínculo a un objeto</option>"#);
-    for (vinculo, etiqueta) in datos::VINCULOS {
-        write!(html, r#"<option value="{vinculo}">{etiqueta}</option>"#).unwrap();
+    html.push_str(r#"</template><template data-lienzo-vinculos>"#);
+    for vinculo in datos::VINCULOS {
+        write!(html, r#"<option value="{}">{}</option>"#, vinculo.alias, vinculo.etiqueta).unwrap();
     }
     html.push_str(r#"</template><template data-lienzo-paginas><option value="">Sin acceso adicional en una página</option>"#);
     for (clave, etiqueta) in PAGINAS {

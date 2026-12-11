@@ -1,7 +1,7 @@
 mod aplicacion;
 mod camas;
 mod catalogos;
-pub(crate) use catalogos::{Error as ErrorCatalogo, guardar_especialidad_formulario};
+pub(crate) use catalogos::{Error as ErrorCatalogo, asignar_especialidad, guardar_catalogo_formulario, profesionales};
 pub(crate) mod cifrado;
 mod consulta;
 mod emergencia;

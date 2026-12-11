@@ -86,7 +86,7 @@ pub(super) fn profesional(cuenta: &Cuenta, empresa: u64) -> bool {
             .all(|(opcion, accion)| cuenta.permiso(opcion, accion))
 }
 
-pub(super) fn profesionales(
+pub(crate) fn profesionales(
     db: &mut Conexion,
     empresa: u64,
     patron: &str,
@@ -164,33 +164,37 @@ pub(super) fn crear_opcion(
     Ok(())
 }
 
-pub(crate) fn guardar_especialidad_formulario(
-    db: &mut Conexion, empresa: u64, registro: Option<u64>, nuevo_nombre: &str,
+pub(crate) fn guardar_catalogo_formulario(
+    db: &mut Conexion, empresa: u64, categoria: &str, registro: Option<u64>, nuevo_nombre: &str,
+    quirofano: Option<bool>,
 ) -> Result<(), Error> {
-    let form = HashMap::from([("nombre".to_owned(), nuevo_nombre.to_owned())]);
+    let mut form = HashMap::from([("nombre".to_owned(), nuevo_nombre.to_owned())]);
+    if let Some(quirofano) = quirofano {
+        form.insert("es_quirofano".into(), if quirofano { "1" } else { "0" }.into());
+    }
     let Some(registro) = registro else {
-        return crear_opcion(db, empresa, "especialidad", &form);
+        return crear_opcion(db, empresa, categoria, &form);
     };
-    let nuevo_nombre = nombre(&form, 100)?;
+    let nuevo_nombre = nombre(&form, if categoria == "consultorio" { 80 } else { 100 })?;
     let clave = clave_nombre(nuevo_nombre);
     let existente: Option<u64> = db.exec_first(
-        "SELECT id FROM amb_catalogos_agenda WHERE id_empresa=? AND campo='especialidad' AND id=? FOR UPDATE",
-        (empresa, registro),
+        "SELECT id FROM amb_catalogos_agenda WHERE id_empresa=? AND campo=? AND id=? FOR UPDATE",
+        (empresa, categoria, registro),
     )?;
     if existente.is_none() {
-        return Err(Error::Campo("Selecciona una especialidad de la empresa activa."));
+        return Err(Error::Campo("Selecciona un registro del catálogo de la empresa activa."));
     }
     let duplicado: Option<u64> = db.exec_first(
-        "SELECT id FROM amb_catalogos_agenda WHERE id_empresa=? AND campo='especialidad' AND clave_nombre=? AND id<>?",
-        (empresa, &clave, registro),
+        "SELECT id FROM amb_catalogos_agenda WHERE id_empresa=? AND campo=? AND clave_nombre=? AND id<>?",
+        (empresa, categoria, &clave, registro),
     )?;
     if duplicado.is_some() {
         return Err(Error::Campo("Ese nombre ya está registrado en este catálogo."));
     }
     db.exec_drop(
-        "UPDATE amb_catalogos_agenda SET nombre=?, clave_nombre=?, updated_at=NOW()
-         WHERE id_empresa=? AND campo='especialidad' AND id=?",
-        (nuevo_nombre, clave, empresa, registro),
+        "UPDATE amb_catalogos_agenda SET nombre=?, clave_nombre=?, es_quirofano=COALESCE(?, es_quirofano), updated_at=NOW()
+         WHERE id_empresa=? AND campo=? AND id=?",
+        (nuevo_nombre, clave, quirofano, empresa, categoria, registro),
     )?;
     Ok(())
 }
@@ -253,10 +257,16 @@ fn id_especialidad(db: &mut Conexion, empresa: u64, form: &HashMap<String, Strin
 pub(super) fn actualizar_especialidad(db: &mut Conexion, empresa: u64, form: &HashMap<String, String>) -> Result<(), Error> {
     let id = form.get("id_profesional").and_then(|valor| valor.parse::<u64>().ok())
         .ok_or(Error::Campo("Selecciona un profesional válido."))?;
+    let especialidad = id_especialidad(db, empresa, form)?;
+    asignar_especialidad(db, empresa, id, especialidad)
+}
+
+pub(crate) fn asignar_especialidad(
+    db: &mut Conexion, empresa: u64, id: u64, especialidad: Option<u64>,
+) -> Result<(), Error> {
     if !Cuenta::para_agenda(db, id)?.as_ref().is_some_and(|cuenta| profesional(cuenta, empresa)) {
         return Err(Error::Campo("Selecciona un profesional activo de esta empresa."));
     }
-    let especialidad = id_especialidad(db, empresa, form)?;
     db.exec_drop("UPDATE users SET id_especialidad_ambulatoria = ?, updated_at = NOW() WHERE id_empresa = ? AND id = ? AND activo",
         (especialidad, empresa, id))?;
     Ok(())
