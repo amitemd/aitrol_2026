@@ -83,18 +83,36 @@
 
     document.querySelectorAll('[data-formulario-ejecucion]').forEach((formulario) => {
         const aviso = formulario.querySelector('[data-formulario-aviso]');
+        const reglas = JSON.parse(formulario.querySelector('[data-formulario-reglas]')?.value || '[]');
+        const campoPorClave = (clave) => [...formulario.querySelectorAll('[data-formulario-clave]')]
+            .find(elemento => elemento.dataset.formularioClave === clave);
+        function ejecutar(accion, valor) {
+            if (accion === 'enfocar') {
+                campoPorClave(valor)?.querySelector('input, select, textarea')?.focus();
+            } else if (accion === 'mensaje') {
+                aviso.hidden = false;
+                aviso.textContent = valor;
+            }
+        }
         formulario.addEventListener('click', (evento) => {
             const boton = evento.target.closest('button');
             if (!boton) return;
             if (boton.dataset.formularioEnfocar) {
-                const campo = Array.from(formulario.querySelectorAll('[data-formulario-clave]'))
-                    .find((elemento) => elemento.dataset.formularioClave === boton.dataset.formularioEnfocar);
-                campo?.querySelector('input, select, textarea')?.focus();
+                ejecutar('enfocar', boton.dataset.formularioEnfocar);
             } else if (boton.dataset.formularioMensaje) {
-                aviso.hidden = false;
-                aviso.textContent = boton.dataset.formularioMensaje;
+                ejecutar('mensaje', boton.dataset.formularioMensaje);
             }
         });
+        function alCambiar(evento) {
+            const campo = evento.target.closest('[data-formulario-clave]')?.dataset.formularioClave;
+            for (const regla of reglas) {
+                if (regla.evento === 'cambio' && regla.campo === campo) ejecutar(regla.accion, regla.valor);
+            }
+        }
+        formulario.addEventListener('change', alCambiar);
+        for (const regla of reglas) {
+            if (regla.evento === 'inicio') ejecutar(regla.accion, regla.valor);
+        }
         formulario.addEventListener('reset', () => {
             aviso.hidden = true;
             aviso.textContent = '';

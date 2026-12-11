@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use crate::vista_acceso::escapar as e;
 
 use super::super::administracion::Error;
-use super::{MAX_CAMPOS, campo_ejecucion, datos, seleccion_modal, texto, validar_campo};
+use super::{MAX_CAMPOS, campo_ejecucion, codigo, datos, seleccion_modal, texto, validar_campo};
 
 const MAX_ELEMENTOS: usize = 60;
 pub(super) const PAGINAS: [(&str, &str); 6] = [
@@ -96,11 +96,14 @@ pub(super) fn guardar(datos: &Value) -> Result<Value, Error> {
             "Selecciona una página disponible para el acceso directo.",
         ));
     }
+    let operacion = diseno["operacion"].as_str().unwrap_or("");
+    datos::validar_operacion(operacion, &campos)?;
+    let codigo = codigo::validar(&diseno, &elementos, &claves)?;
     campos[0]["lienzo"] = json!({
         "ancho": entero(&diseno["ancho"], 320, 1440, 1080),
         "alto": entero(&diseno["alto"], 240, 1400, 340),
         "menu": diseno["menu"].as_bool() == Some(true), "pagina": pagina,
-        "elementos": elementos, "nativo": true,
+        "elementos": elementos, "nativo": true, "codigo": codigo, "operacion": operacion,
     });
     if seleccion_modal(datos) {
         campos[0]["presentacion"] = json!("modal");
@@ -142,6 +145,9 @@ fn normalizar(
             "ancho":entero(&nodo["ancho"], 1, 12, 12),
             "alto":entero(&nodo["alto"], 0, 320, 0),
         });
+        if let Some(referencia) = nodo["referencia"].as_str().filter(|referencia| datos::clave_valida(referencia)) {
+            objeto["referencia"] = json!(referencia);
+        }
         if let Some(posicion) = nodo.get("posicion") {
             let (x, y) = posicion_valida(posicion)
                 .ok_or_else(|| error("Usa coordenadas válidas para colocar el objeto en el lienzo."))?;
@@ -193,7 +199,13 @@ fn normalizar(
                     "radio" => "opciones",
                     base => base,
                 };
-                let requerido = nodo["requerido"].as_bool() == Some(true);
+                let vinculo = nodo["vinculo"].as_str().unwrap_or("");
+                if !vinculo.is_empty() && !matches!((vinculo, control),
+                    ("especialidades.nombre", "texto") | ("especialidades.registro", "opciones")
+                ) {
+                    return Err(error("El campo Nombre usa texto. El campo Registro a modificar usa un selector."));
+                }
+                let requerido = !vinculo.is_empty() || nodo["requerido"].as_bool() == Some(true);
                 let opciones = nodo["opciones"]
                     .as_str()
                     .map(str::to_owned)
@@ -206,7 +218,8 @@ fn normalizar(
                             .collect::<Vec<_>>()
                             .join("\n")
                     });
-                let origen = nodo["origen"].as_str().unwrap_or("");
+                let origen = if vinculo == "especialidades.registro" { "especialidad" }
+                    else { nodo["origen"].as_str().unwrap_or("") };
                 let mut campo = if origen.is_empty() {
                     validar_campo(etiqueta, tipo_base, requerido, &json!(opciones))?
                 } else {
@@ -222,6 +235,9 @@ fn normalizar(
                         return Err(error("La clave de dato empieza con una letra minúscula y admite hasta 48 letras minúsculas, números o guiones bajos."));
                     }
                     campo["clave_dato"] = json!(clave);
+                }
+                if !vinculo.is_empty() {
+                    campo["vinculo"] = json!(vinculo);
                 }
                 let mascara_captura = nodo["mascara_captura"].as_str().unwrap_or("");
                 if !mascara_captura.is_empty() {
@@ -248,7 +264,7 @@ fn normalizar(
                 } else {
                     objeto["opciones"] = campo["opciones"].clone();
                 }
-                for propiedad in ["origen", "clave_dato", "mascara_captura", "mascara_historial"] {
+                for propiedad in ["origen", "clave_dato", "mascara_captura", "mascara_historial", "vinculo"] {
                     if let Some(valor) = campo.get(propiedad) {
                         objeto[propiedad] = valor.clone();
                     }
@@ -331,6 +347,14 @@ pub(super) fn herramientas(html: &mut String, estado: &Value) {
     for (clave, etiqueta) in datos::CATALOGOS {
         write!(html, r#"<option value="{clave}">{etiqueta}</option>"#).unwrap();
     }
+    html.push_str(r#"</template><template data-lienzo-operaciones>"#);
+    for (operacion, etiqueta) in datos::OPERACIONES {
+        write!(html, r#"<option value="{operacion}">{etiqueta}</option>"#).unwrap();
+    }
+    html.push_str(r#"</template><template data-lienzo-vinculos><option value="">Sin vínculo a un objeto</option>"#);
+    for (vinculo, etiqueta) in datos::VINCULOS {
+        write!(html, r#"<option value="{vinculo}">{etiqueta}</option>"#).unwrap();
+    }
     html.push_str(r#"</template><template data-lienzo-paginas><option value="">Sin acceso adicional en una página</option>"#);
     for (clave, etiqueta) in PAGINAS {
         write!(html, r#"<option value="{clave}">{etiqueta}</option>"#).unwrap();
@@ -391,15 +415,33 @@ pub(super) fn renderizar(html: &mut String, campos: &[Value], volver: &str) -> b
     };
     let ancho = entero(&diseno["ancho"], 320, 1440, 1080);
     let alto = entero(&diseno["alto"], 240, 1400, 340);
-    write!(html, r#"<div class="fd-publicado" style="--fd-ancho:{ancho}px;--fd-alto:{alto}px"><div class="fd-cuadricula">"#).unwrap();
-    let boton = renderizar_nodos(html, &diseno["elementos"], campos, volver);
+    if let Some(estilo) = diseno["codigo"]["css"].as_str().and_then(codigo::estilos).filter(|estilo| !estilo.is_empty()) {
+        write!(html, "<style>{estilo}</style>").unwrap();
+    }
+    let elementos = diseno["elementos"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut personalizado_envia = false;
+    let personalizado = diseno["codigo"]["html"].as_str().filter(|_| codigo::habilitado(&diseno["codigo"]))
+        .and_then(|texto| codigo::plantilla(texto, |referencia| {
+            let nodo = elementos.iter().find(|nodo| nodo["referencia"].as_str() == Some(referencia))?;
+            let mut objeto = String::new();
+            personalizado_envia |= renderizar_nodos(&mut objeto, std::slice::from_ref(nodo), campos, volver);
+            Some(objeto)
+        }));
+    let clase = if personalizado.is_some() { "fd-codigo-formulario" } else { "fd-cuadricula" };
+    write!(html, r#"<div class="fd-publicado" id="fd-formulario-personalizado" style="--fd-ancho:{ancho}px;--fd-alto:{alto}px"><div class="{clase}">"#).unwrap();
+    let boton = if let Some(personalizado) = personalizado {
+        html.push_str(&personalizado);
+        personalizado_envia
+    } else {
+        renderizar_nodos(html, elementos, campos, volver)
+    };
     html.push_str("</div></div>");
     boton
 }
 
-fn renderizar_nodos(html: &mut String, nodos: &Value, campos: &[Value], volver: &str) -> bool {
+fn renderizar_nodos(html: &mut String, nodos: &[Value], campos: &[Value], volver: &str) -> bool {
     let mut enviar = false;
-    for nodo in nodos.as_array().into_iter().flatten() {
+    for nodo in nodos {
         let ancho = entero(&nodo["ancho"], 1, 12, 12);
         let alto = entero(&nodo["alto"], 0, 320, 0);
         let etiqueta = e(nodo["etiqueta"].as_str().unwrap_or(""));
@@ -417,7 +459,7 @@ fn renderizar_nodos(html: &mut String, nodos: &Value, campos: &[Value], volver: 
         match nodo["tipo"].as_str().unwrap_or_default() {
             "panel" => {
                 write!(html, r#"<fieldset class="fd-panel"><legend>{etiqueta}</legend><div class="fd-cuadricula">"#).unwrap();
-                enviar |= renderizar_nodos(html, &nodo["hijos"], campos, volver);
+                enviar |= renderizar_nodos(html, nodo["hijos"].as_array().map(Vec::as_slice).unwrap_or_default(), campos, volver);
                 html.push_str("</div></fieldset>");
             }
             "boton" => {

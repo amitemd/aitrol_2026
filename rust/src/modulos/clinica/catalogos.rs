@@ -130,7 +130,7 @@ pub(super) fn canonico(
     )
 }
 
-pub(super) enum Error {
+pub(crate) enum Error {
     Campo(&'static str),
     Base,
 }
@@ -161,6 +161,37 @@ pub(super) fn crear_opcion(
         "(id_empresa, campo, clave_nombre)",
         (empresa, campo, nombre, clave_nombre(nombre), es_quirofano),
     )?.ok_or(Error::Campo("Ese nombre ya está registrado en este catálogo."))?;
+    Ok(())
+}
+
+pub(crate) fn guardar_especialidad_formulario(
+    db: &mut Conexion, empresa: u64, registro: Option<u64>, nuevo_nombre: &str,
+) -> Result<(), Error> {
+    let form = HashMap::from([("nombre".to_owned(), nuevo_nombre.to_owned())]);
+    let Some(registro) = registro else {
+        return crear_opcion(db, empresa, "especialidad", &form);
+    };
+    let nuevo_nombre = nombre(&form, 100)?;
+    let clave = clave_nombre(nuevo_nombre);
+    let existente: Option<u64> = db.exec_first(
+        "SELECT id FROM amb_catalogos_agenda WHERE id_empresa=? AND campo='especialidad' AND id=? FOR UPDATE",
+        (empresa, registro),
+    )?;
+    if existente.is_none() {
+        return Err(Error::Campo("Selecciona una especialidad de la empresa activa."));
+    }
+    let duplicado: Option<u64> = db.exec_first(
+        "SELECT id FROM amb_catalogos_agenda WHERE id_empresa=? AND campo='especialidad' AND clave_nombre=? AND id<>?",
+        (empresa, &clave, registro),
+    )?;
+    if duplicado.is_some() {
+        return Err(Error::Campo("Ese nombre ya está registrado en este catálogo."));
+    }
+    db.exec_drop(
+        "UPDATE amb_catalogos_agenda SET nombre=?, clave_nombre=?, updated_at=NOW()
+         WHERE id_empresa=? AND campo='especialidad' AND id=?",
+        (nuevo_nombre, clave, empresa, registro),
+    )?;
     Ok(())
 }
 

@@ -6,6 +6,10 @@ El contenedor compartido aplica un margen adaptable a las vistas administrativas
 
 ## Formularios dinámicos en Rust
 
+El diseñador incorpora **Objetos de datos** y **Código del formulario**. El catálogo muestra nombres funcionales. Especialidades de Ambulatorio permite registrar o modificar una especialidad mediante vínculos autorizados para la empresa activa. Consultorios y quirófanos y Seguros y convenios alimentan selectores. Las operaciones del sandbox validan la respuesta y el destino sin escribir en el catálogo.
+
+El editor guarda con el borrador la plantilla HTML completa, el CSS del formulario y los archivos `.js` con acciones de Aitrol. Las referencias HTML conservan el procesamiento de los controles y la revisión publicada conserva sus recursos. Edge comprobó la importación, el guardado y la ejecución de las acciones. Las pruebas HTTP en MariaDB descartable verificaron el alta y la modificación en el catálogo, el reintento sin duplicados, el rechazo por permisos y la separación entre empresas.
+
 El lienzo permite mover los objetos en dos ejes, dentro del formulario y de sus paneles. El borrador guarda las coordenadas de cada objeto y el sandbox y la versión publicada usan esa distribución. En pantallas estrechas los objetos vuelven al flujo vertical. El menú contextual y la barra del lienzo dan acceso al editor HTML, a las clases CSS, a las acciones JavaScript y a las propiedades que admite el objeto seleccionado.
 
 Edge comprobó el menú de cada tipo de objeto, la edición de HTML con clases CSS y el arrastre de botones dentro de un panel y en el formulario principal. Las posiciones se conservaron al reabrir el borrador y al abrir el sandbox, y los objetos se acomodaron en una sola columna en móvil. Pasaron las cinco pruebas de Rust del módulo.

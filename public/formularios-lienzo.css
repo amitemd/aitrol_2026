@@ -307,6 +307,11 @@
 .fd-menu-opcion:is(:hover, :focus-visible) { background: var(--bs-primary-bg-subtle); color: var(--bs-primary-text-emphasis); }
 .fd-html { overflow-wrap: anywhere; }
 .fd-html > :last-child { margin-bottom: 0; }
+.fd-codigo-formulario > .fd-componente + .fd-componente,
+.fd-codigo-formulario :where(section, article, header, footer) > .fd-componente + .fd-componente { margin-top: .6rem; }
+.fd-editor-codigo { width: min(62rem, calc(100% - 1.5rem)); max-height: calc(100vh - 1.5rem); overflow: auto; }
+.fd-editor-codigo textarea { min-height: 12rem; }
+.fd-archivo-codigo { display: grid; gap: .4rem; margin-top: .6rem; }
 
 .fd-vacio {
     grid-column: 1 / -1;

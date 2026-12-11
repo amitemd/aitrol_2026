@@ -14,6 +14,8 @@
     const guardar = formulario.querySelector('[data-lienzo-guardar]');
     const paginas = formulario.querySelector('[data-lienzo-paginas]');
     const catalogos = formulario.querySelector('[data-lienzo-catalogos]');
+    const operaciones = formulario.querySelector('[data-lienzo-operaciones]');
+    const vinculos = formulario.querySelector('[data-lienzo-vinculos]');
     const herramientas = [...formulario.querySelectorAll('[data-lienzo-agregar]')];
     const paleta = new Map(herramientas.map(boton => [
         boton.dataset.lienzoAgregar, boton.textContent.trim(),
@@ -22,6 +24,8 @@
     const barraObjetos = crear('div', 'fd-barra-objetos');
     const accesoHtml = boton('Agregar bloque HTML', 'acceso-html', 'btn btn-sm btn-outline-primary');
     const accesoMenu = boton('Opciones del objeto', 'opciones-objeto');
+    const accesoCodigo = boton('Código del formulario', 'codigo-formulario', 'btn btn-sm btn-outline-primary');
+    const accesoDatos = boton('Objetos de datos', 'objetos-datos');
     const menu = crear('div', 'fd-menu-objeto');
     menu.hidden = true;
     menu.id = 'fd-menu-objeto';
@@ -29,7 +33,7 @@
     accesoMenu.setAttribute('aria-haspopup', 'menu');
     accesoMenu.setAttribute('aria-controls', menu.id);
     accesoMenu.setAttribute('aria-expanded', 'false');
-    barraObjetos.append(accesoHtml, accesoMenu);
+    barraObjetos.append(accesoCodigo, accesoDatos, accesoHtml, accesoMenu);
     editor.querySelector('.fd-barra').after(barraObjetos);
     document.body.append(menu);
     const decorativos = new Set(['boton', 'panel', 'etiqueta', 'titulo', 'html', 'aviso', 'separador']);
@@ -84,6 +88,10 @@
     function valores(nodo) {
         if (Array.isArray(nodo.opciones)) return nodo.opciones.filter(valor => typeof valor === 'string');
         return typeof nodo.opciones === 'string' ? nodo.opciones.split(/\r?\n/).map(valor => valor.trim()).filter(Boolean) : [];
+    }
+
+    function opcionesDe(plantilla) {
+        return [...plantilla.content.querySelectorAll('option')].map(opcion => [opcion.value, opcion.textContent]);
     }
 
     function claseBoton(nodo) {
@@ -382,6 +390,9 @@
             propiedad(inspector, 'Acceso directo en una página', 'pagina', 'select', estado.pagina,
                 [...paginas.content.querySelectorAll('option')].map(opcion => [opcion.value, opcion.textContent]));
             inspector.append(crear('p', 'small text-body-secondary mb-0', 'Los accesos se activan al publicar la revisión.'));
+            inspector.append(crear('h3', 'fd-categoria', 'Destino de datos'));
+            propiedad(inspector, 'Al enviar', 'operacion', 'select', estado.operacion, opcionesDe(operaciones));
+            inspector.append(boton('Ver objetos de datos', 'objetos-datos'));
             return;
         }
         const nodo = seleccion;
@@ -400,9 +411,16 @@
             inspector.append(crear('h3', 'fd-categoria', 'Datos y privacidad'));
             propiedad(inspector, 'Clave para guardar', 'clave_dato', 'text', nodo.clave_dato);
             inspector.append(crear('p', 'fd-ayuda-propiedades', 'Esta clave identifica el valor en la respuesta cifrada del formulario.'));
-            if (nodo.tipo === 'opciones') {
+            if (nodo.tipo === 'texto' || nodo.tipo === 'opciones') {
+                const opciones = opcionesDe(vinculos).filter(([clave]) => !clave
+                    || (nodo.tipo === 'texto' ? clave.endsWith('.nombre') : clave.endsWith('.registro')));
+                propiedad(inspector, 'Vincular campo', 'vinculo', 'select', nodo.vinculo, opciones);
+            }
+            if (nodo.vinculo === 'especialidades.registro') {
+                inspector.append(crear('p', 'fd-ayuda-propiedades', 'El selector carga las especialidades de la empresa activa.'));
+            } else if (nodo.tipo === 'opciones') {
                 propiedad(inspector, 'Origen de opciones', 'origen', 'select', nodo.origen,
-                    [...catalogos.content.querySelectorAll('option')].map(opcion => [opcion.value, opcion.textContent]));
+                    opcionesDe(catalogos));
             }
             if (abarca.has(nodo.tipo) && !nodo.origen) propiedad(inspector, 'Opciones, una por línea', 'opciones', 'textarea', valores(nodo).join('\n'));
             if (nodo.tipo === 'texto') {
@@ -527,6 +545,166 @@
         if (nodo) ampliarHtml(nodo, control, { destino: destinoPara('html') });
     }
 
+    function dialogoEditor(titulo, control) {
+        const dialogo = crear('dialog', 'fd-dialogo-html fd-editor-codigo rounded-3 p-3 bg-body text-body');
+        dialogo.setAttribute('aria-label', titulo);
+        dialogo.append(crear('h2', 'h5 mb-3', titulo));
+        document.body.append(dialogo);
+        dialogo.addEventListener('close', () => {
+            dialogo.remove();
+            if (control.isConnected) control.focus();
+        }, { once: true });
+        return dialogo;
+    }
+
+    function mostrarObjetos(control) {
+        const dialogo = dialogoEditor('Objetos de datos', control);
+        const tabla = crear('table', 'table table-sm');
+        const cuerpo = crear('tbody');
+        for (const [clave, etiqueta] of opcionesDe(catalogos).filter(([clave]) => clave)) {
+            const fila = crear('tr');
+            const campos = clave === 'especialidad' ? 'Registro · Nombre' : 'Registro · Nombre para mostrar';
+            const titular = crear('th', '', etiqueta);
+            titular.scope = 'row';
+            fila.append(titular, crear('td', '', campos),
+                crear('td', '', clave === 'especialidad' ? 'Leer · Agregar · Modificar según permisos' : 'Leer'));
+            cuerpo.append(fila);
+        }
+        tabla.append(cuerpo);
+        const destino = boton('Configurar destino', 'configurar-destino', 'btn btn-primary');
+        const cerrar = boton('Cerrar', 'cerrar-objetos');
+        const acciones = crear('div', 'd-flex flex-wrap gap-2');
+        acciones.append(destino);
+        if (seleccion?.tipo === 'texto' || seleccion?.tipo === 'opciones') {
+            const vincular = boton('Vincular campo seleccionado', 'vincular-seleccion');
+            vincular.addEventListener('click', () => {
+                dialogo.close();
+                setTimeout(() => enfocarPropiedad('vinculo'), 0);
+            });
+            acciones.append(vincular);
+        }
+        acciones.append(cerrar);
+        dialogo.append(tabla, crear('p', 'small text-body-secondary', 'Selecciona un campo de texto para vincular Nombre o un selector para vincular Registro a modificar.'), acciones);
+        destino.addEventListener('click', () => {
+            dialogo.close();
+            seleccionar(null);
+            setTimeout(() => enfocarPropiedad('operacion'), 0);
+        });
+        cerrar.addEventListener('click', () => dialogo.close());
+        dialogo.showModal();
+    }
+
+    function editarCodigo(control) {
+        const dialogo = dialogoEditor('Código del formulario', control);
+        const usados = new Set(estado.elementos.map(nodo => nodo.referencia).filter(Boolean));
+        let siguiente = 1;
+        const refs = estado.elementos.map(nodo => {
+            if (nodo.referencia) return [nodo, nodo.referencia];
+            while (usados.has('c' + siguiente)) siguiente++;
+            const ref = 'c' + siguiente++;
+            usados.add(ref);
+            return [nodo, ref];
+        });
+        const generado = '<section class="f-contenido">\n' + refs.map(([, ref]) => '  <control ref="' + ref + '"/>').join('\n') + '\n</section>';
+        const archivos = (estado.codigo?.archivos ?? []).map(archivo => ({nombre: archivo.nombre, contenido: archivo.contenido}));
+        const error = crear('p', 'text-danger small my-2');
+        error.setAttribute('role', 'status');
+        function area(nombre, valor) {
+            const etiqueta = crear('label', 'd-block mb-2');
+            const entrada = crear('textarea', 'form-control fd-codigo');
+            entrada.value = valor;
+            entrada.rows = 8;
+            entrada.spellcheck = false;
+            entrada.maxLength = 12000;
+            etiqueta.append(crear('span', 'form-label', nombre), entrada);
+            return [etiqueta, entrada];
+        }
+        const [etiquetaHtml, html] = area('HTML del formulario', estado.codigo?.html || generado);
+        const [etiquetaCss, css] = area('CSS del formulario', estado.codigo?.css || '');
+        const activar = crear('input', 'form-check-input me-2');
+        activar.type = 'checkbox';
+        activar.checked = Boolean(estado.codigo?.html) && estado.codigo?.usar_html !== false;
+        const usoHtml = crear('label', 'mb-2');
+        usoHtml.append(activar, document.createTextNode('Usar este HTML en el formulario'));
+        const regresar = boton('Generar HTML desde el lienzo', 'regenerar-html');
+        regresar.addEventListener('click', () => { html.value = generado; activar.checked = true; });
+        html.addEventListener('input', () => { activar.checked = true; });
+        const lista = crear('ul', 'small text-body-secondary');
+        for (const [nodo, ref] of refs) lista.append(crear('li', '', ref + ' · ' + (nodo.etiqueta || paleta.get(nodo.tipo))));
+        const archivoCss = crear('input', 'form-control form-control-sm');
+        archivoCss.type = 'file';
+        archivoCss.accept = '.css';
+        const etiquetaArchivoCss = crear('label', 'd-block mb-3');
+        etiquetaArchivoCss.append(crear('span', 'form-label', 'Importar CSS'), archivoCss);
+        archivoCss.addEventListener('change', async () => {
+            const archivo = archivoCss.files[0];
+            if (archivo?.name.toLowerCase().endsWith('.css') && archivo.size <= 12000) {
+                css.value = await archivo.text();
+                error.textContent = '';
+            } else if (archivo) error.textContent = 'Selecciona un archivo .css de hasta 12 KB.';
+        });
+        const listaJs = crear('div');
+        function pintarArchivos() {
+            listaJs.replaceChildren();
+            archivos.forEach((archivo, indice) => {
+                const fila = crear('div', 'fd-archivo-codigo');
+                const [etiqueta, entrada] = area(archivo.nombre, archivo.contenido);
+                entrada.addEventListener('input', () => { archivo.contenido = entrada.value; });
+                const quitar = boton('Quitar archivo', 'quitar-js');
+                quitar.addEventListener('click', () => { archivos.splice(indice, 1); pintarArchivos(); });
+                fila.append(etiqueta, quitar);
+                listaJs.append(fila);
+            });
+        }
+        const archivosJs = crear('input', 'form-control form-control-sm');
+        archivosJs.type = 'file';
+        archivosJs.accept = '.js';
+        archivosJs.multiple = true;
+        const etiquetaJs = crear('label', 'd-block mb-2');
+        etiquetaJs.append(crear('span', 'form-label', 'Adjuntar archivos JavaScript'), archivosJs);
+        archivosJs.addEventListener('change', async () => {
+            error.textContent = '';
+            for (const archivo of archivosJs.files) {
+                if (!/^[A-Za-z0-9._-]{1,61}\.js$/.test(archivo.name) || archivo.size > 12000
+                    || archivos.length >= 4 || archivos.some(item => item.nombre === archivo.name)) {
+                    error.textContent = 'Puedes adjuntar hasta cuatro archivos .js de 12 KB con nombres distintos.';
+                    continue;
+                }
+                archivos.push({nombre: archivo.name, contenido: await archivo.text()});
+            }
+            archivosJs.value = '';
+            pintarArchivos();
+        });
+        const aplicar = boton('Aplicar al borrador', 'aplicar-codigo', 'btn btn-primary');
+        const cerrar = boton('Cancelar', 'cerrar-codigo');
+        const acciones = crear('div', 'd-flex justify-content-end gap-2 mt-3');
+        acciones.append(cerrar, aplicar);
+        dialogo.append(usoHtml, etiquetaHtml, regresar,
+            crear('p', 'small text-body-secondary mt-2 mb-1', 'Mueve las referencias para ubicar los controles. Usa clases propias que empiecen con f- y revisa el resultado en Abrir sandbox.'), lista,
+            etiquetaCss, etiquetaArchivoCss,
+            etiquetaJs, crear('p', 'small text-body-secondary', 'Ejemplo: aitrol.acciones([{"evento":"inicio","accion":"mensaje","valor":"Revisa tus datos"}]);'),
+            listaJs, error, acciones);
+        pintarArchivos();
+        cerrar.addEventListener('click', () => dialogo.close());
+        aplicar.addEventListener('click', () => {
+            if (activar.checked) {
+                const marcado = html.value.replaceAll('<br>', '<br/>').replaceAll('<hr>', '<hr/>').replaceAll('&nbsp;', '\u00A0');
+                const doc = new DOMParser().parseFromString('<plantilla>' + marcado + '</plantilla>', 'application/xml');
+                const incluidas = [...doc.querySelectorAll('control')].map(objeto => objeto.getAttribute('ref'));
+                if (doc.documentElement.localName !== 'plantilla' || incluidas.length !== refs.length
+                    || refs.some(([, ref]) => !incluidas.includes(ref))) {
+                    error.textContent = 'Revisa el HTML e incluye una vez cada referencia de la lista.';
+                    return;
+                }
+            }
+            for (const [nodo, ref] of refs) nodo.referencia = ref;
+            estado.codigo = { html: html.value.trim(), usar_html: activar.checked, css: css.value.trim(), archivos };
+            pintar();
+            dialogo.close();
+        });
+        dialogo.showModal();
+    }
+
     function enfocarPropiedad(nombre) {
         const control = inspector.querySelector('[data-lienzo-propiedad="' + nombre + '"]');
         if (!control) return;
@@ -542,6 +720,8 @@
     function opcionesContextuales(nodo) {
         const propiedad = (texto, campo) => [texto, () => enfocarPropiedad(campo)];
         if (!nodo) return [
+            ['Código del formulario', () => editarCodigo(accesoCodigo)],
+            ['Objetos de datos', () => mostrarObjetos(accesoDatos)],
             ['Agregar bloque HTML', () => agregarHtml(accesoHtml)],
             propiedad('Tamaño del lienzo', 'ancho'),
             propiedad('Opciones de publicación', 'menu'),
@@ -557,6 +737,7 @@
             opciones.push(propiedad('Editar contenido', 'contenido'));
         }
         if (!decorativos.has(nodo.tipo)) {
+            if (nodo.tipo === 'texto' || nodo.tipo === 'opciones') opciones.push(propiedad('Vincular campo', 'vinculo'));
             if (nodo.tipo === 'opciones') opciones.push(propiedad('Origen de opciones', 'origen'));
             if (abarca.has(nodo.tipo) && !nodo.origen) opciones.push(propiedad('Editar opciones', 'opciones'));
             if (nodo.tipo === 'texto') opciones.push(propiedad('Máscara de captura', 'mascara_captura'));
@@ -738,6 +919,14 @@
     editor.addEventListener('click', evento => {
         const control = evento.target.closest('button');
         if (!control) return;
+        if (control === accesoCodigo) {
+            editarCodigo(control);
+            return;
+        }
+        if (control.dataset.lienzoAccion === 'objetos-datos') {
+            mostrarObjetos(control);
+            return;
+        }
         if (control === accesoMenu) {
             if (!menu.hidden) cerrarMenu(true);
             else {
@@ -817,6 +1006,10 @@
             : control.value;
         if (objeto[nombre] === valor) return;
         objeto[nombre] = valor;
+        if (nombre === 'vinculo' && valor) {
+            objeto.requerido = true;
+            if (valor === 'especialidades.registro') objeto.origen = 'especialidad';
+        }
         pintar();
     }
 
@@ -841,7 +1034,7 @@
         }
         if (control.tagName !== 'SELECT') return;
         aplicarPropiedad(control);
-        if (propiedad === 'accion' || propiedad === 'origen') {
+        if (['accion', 'origen', 'vinculo'].includes(propiedad)) {
             queueMicrotask(() => {
                 if (!control.isConnected) return;
                 pintarInspector();
