@@ -44,6 +44,7 @@ pub struct Cabecera {
     pub periodo: u16,
     pub anio: u16,
     pub menu: Vec<Opcion>,
+    pub formularios: Vec<crate::modulos::configuracion::formularios::AccesoPublicado>,
     pub ordenar_menu: bool,
 }
 

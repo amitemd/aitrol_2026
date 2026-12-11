@@ -1,0 +1,465 @@
+(() => {
+    const formulario = document.querySelector('[data-formulario-visual]');
+    if (!formulario) return;
+
+    const serializado = formulario.querySelector('[data-lienzo-estado]');
+    const editor = formulario.querySelector('[data-lienzo-editor]');
+    const escenario = formulario.querySelector('[data-lienzo-superficie]');
+    const visor = formulario.querySelector('[data-lienzo-visor]');
+    const cuadricula = formulario.querySelector('[data-lienzo-nodos]');
+    const estructura = formulario.querySelector('[data-lienzo-estructura]');
+    const inspector = formulario.querySelector('[data-lienzo-propiedades]');
+    const vistas = [...formulario.querySelectorAll('[data-lienzo-vista]')];
+    const medidas = formulario.querySelector('[data-lienzo-medidas]');
+    const guardar = formulario.querySelector('[data-lienzo-guardar]');
+    const paginas = formulario.querySelector('[data-lienzo-paginas]');
+    const herramientas = [...formulario.querySelectorAll('[data-lienzo-agregar]')];
+    const paleta = new Map(herramientas.map(boton => [
+        boton.dataset.lienzoAgregar, boton.textContent.trim(),
+    ]));
+    const ajusteLienzo = formulario.querySelector('[data-lienzo-ajuste]');
+    const decorativos = new Set(['boton', 'panel', 'etiqueta', 'titulo', 'html', 'aviso', 'separador']);
+    const abarca = new Set(['opciones', 'radio']);
+    const sinAyuda = new Set(['boton', 'panel', 'etiqueta', 'titulo', 'separador']);
+    const inicial = JSON.parse(serializado.value);
+    const estado = inicial && typeof inicial === 'object' && !Array.isArray(inicial) ? inicial : {};
+    if (!Array.isArray(estado.elementos)) estado.elementos = [];
+    let seleccion = null;
+    let arrastrado = null;
+    let guia = null;
+    let anchoVista = window.matchMedia('(max-width: 700px)').matches ? 390 : 0;
+    let escala = 1;
+
+    function limitar(valor, minimo, maximo, respaldo) {
+        const numero = Number.parseInt(valor, 10);
+        return Number.isFinite(numero) ? Math.max(minimo, Math.min(maximo, numero)) : respaldo;
+    }
+
+    function crear(tag, clase, texto) {
+        const elemento = document.createElement(tag);
+        if (clase) elemento.className = clase;
+        if (texto) elemento.textContent = texto;
+        return elemento;
+    }
+
+    function boton(texto, accion, clase = 'btn btn-sm btn-outline-secondary') {
+        const control = crear('button', clase, texto);
+        control.type = 'button';
+        control.dataset.lienzoAccion = accion;
+        return control;
+    }
+
+    function ubicar(nodo) {
+        for (const item of estado.elementos) {
+            if (item === nodo) return { lista: estado.elementos, panel: null };
+            if (item?.tipo === 'panel' && Array.isArray(item.hijos) && item.hijos.includes(nodo)) {
+                return { lista: item.hijos, panel: item };
+            }
+        }
+        return null;
+    }
+
+    function valores(nodo) {
+        if (Array.isArray(nodo.opciones)) return nodo.opciones.filter(valor => typeof valor === 'string');
+        return typeof nodo.opciones === 'string' ? nodo.opciones.split(/\r?\n/).map(valor => valor.trim()).filter(Boolean) : [];
+    }
+
+    function vista(nodo) {
+        const etiqueta = typeof nodo.etiqueta === 'string' ? nodo.etiqueta : '';
+        const contenido = typeof nodo.contenido === 'string' ? nodo.contenido : '';
+        const muestra = crear('div', 'fd-muestra');
+        muestra.inert = true;
+        if (nodo.tipo === 'boton') {
+            muestra.append(boton(etiqueta || 'Botón', 'muestra', nodo.accion === 'enviar' ? 'btn btn-primary' : 'btn btn-outline-secondary'));
+        } else if (nodo.tipo === 'separador') {
+            muestra.append(crear('hr'));
+        } else if (nodo.tipo === 'titulo') {
+            muestra.append(crear('h2', 'h5 mb-0', etiqueta));
+        } else if (nodo.tipo === 'etiqueta') {
+            muestra.append(crear('p', 'fw-semibold mb-0', etiqueta));
+        } else if (nodo.tipo === 'html' || nodo.tipo === 'aviso') {
+            const bloque = crear(nodo.tipo === 'html' ? 'article' : 'aside', nodo.tipo === 'html' ? 'fd-texto' : 'alert alert-info fd-texto mb-0');
+            bloque.append(crear('h3', 'h6 mb-1', etiqueta), crear('p', 'mb-0', contenido));
+            muestra.append(bloque);
+        } else if (nodo.tipo === 'check' || nodo.tipo === 'radio') {
+            if (nodo.tipo === 'radio') muestra.append(crear('span', 'form-label d-block', etiqueta));
+            const opciones = nodo.tipo === 'check' ? [etiqueta] : valores(nodo);
+            for (const opcion of opciones) {
+                const fila = crear('div', 'form-check');
+                const input = crear('input', 'form-check-input');
+                input.type = nodo.tipo === 'check' ? 'checkbox' : 'radio';
+                fila.append(input, crear('span', 'form-check-label', opcion));
+                muestra.append(fila);
+            }
+        } else {
+            muestra.append(crear('span', 'form-label d-block', etiqueta + (nodo.requerido ? ' *' : '')));
+            if (nodo.tipo === 'opciones') {
+                const lista = crear('select', 'form-select');
+                lista.append(new Option('Selecciona una opción'));
+                for (const opcion of valores(nodo)) lista.append(new Option(opcion));
+                muestra.append(lista);
+            } else {
+                const input = crear(nodo.tipo === 'parrafo' ? 'textarea' : 'input', 'form-control');
+                if (input.tagName === 'INPUT') {
+                    input.type = { numero: 'number', fecha: 'date', hora: 'time', correo: 'email', telefono: 'tel' }[nodo.tipo] || 'text';
+                } else {
+                    input.rows = 3;
+                }
+                muestra.append(input);
+            }
+        }
+        if (!decorativos.has(nodo.tipo) && contenido) muestra.append(crear('p', 'form-text fd-texto mb-0', contenido));
+        return muestra;
+    }
+
+    function crearNodo(tipo) {
+        const total = estado.elementos.length + estado.elementos.reduce((cantidad, nodo) => cantidad + (nodo?.hijos?.length || 0), 0);
+        if (total >= 60) {
+            medidas.textContent = 'Máximo 60 componentes';
+            return null;
+        }
+        const nodo = {tipo, etiqueta: paleta.get(tipo), ancho: 12, alto: 0, requerido: false};
+        if (tipo === 'panel') nodo.hijos = [];
+        if (tipo === 'boton') Object.assign(nodo, { etiqueta: 'Guardar', accion: 'enviar', ancho: 4 });
+        if (abarca.has(tipo)) nodo.opciones = ['Opción 1', 'Opción 2'];
+        return nodo;
+    }
+
+    function marcarGuia(zona) {
+        if (guia === zona) return;
+        guia?.classList.remove('fd-guia');
+        guia = zona;
+        guia?.classList.add('fd-guia');
+    }
+
+    function terminarArrastre() {
+        arrastrado = null;
+        marcarGuia(null);
+        editor.classList.remove('fd-arrastrando');
+    }
+
+    function iniciarArrastre(evento, origen) {
+        arrastrado = origen;
+        evento.dataTransfer.setData('text/plain', 'componente');
+        evento.dataTransfer.effectAllowed = origen.nodo ? 'move' : 'copy';
+        editor.classList.add('fd-arrastrando');
+    }
+
+    function manejarSoltar(zona, lista, antes, panel) {
+        const aceptado = () => arrastrado
+            && (!arrastrado.nodo || (arrastrado.nodo !== antes && arrastrado.nodo !== panel))
+            && !(panel && (arrastrado.tipo ?? arrastrado.nodo?.tipo) === 'panel');
+        function destinoValido(evento) {
+            if (aceptado()) return true;
+            if (arrastrado?.nodo && (arrastrado.nodo === antes || arrastrado.nodo === panel)) {
+                marcarGuia(null);
+                evento.stopPropagation();
+            }
+            return false;
+        }
+        zona.addEventListener('dragover', evento => {
+            if (!destinoValido(evento)) return;
+            evento.preventDefault();
+            evento.stopPropagation();
+            evento.dataTransfer.dropEffect = arrastrado.nodo ? 'move' : 'copy';
+            marcarGuia(zona);
+        });
+        zona.addEventListener('dragleave', evento => {
+            if (guia === zona && !zona.contains(evento.relatedTarget)) marcarGuia(null);
+        });
+        zona.addEventListener('drop', evento => {
+            if (!destinoValido(evento)) return;
+            evento.preventDefault();
+            evento.stopPropagation();
+            const nodo = arrastrado.nodo ?? crearNodo(arrastrado.tipo);
+            const origen = arrastrado.nodo && ubicar(nodo)?.lista;
+            terminarArrastre();
+            if (!nodo) return;
+            if (origen) origen.splice(origen.indexOf(nodo), 1);
+            lista.splice(antes ? lista.indexOf(antes) : lista.length, 0, nodo);
+            seleccionar(nodo);
+        });
+    }
+
+    function pintarNodos(destino, lista, panel = null) {
+        destino.replaceChildren();
+        for (const nodo of lista) {
+            if (!nodo || !paleta.has(nodo.tipo)) continue;
+            const caja = crear('div', 'fd-componente fd-objeto');
+            caja.classList.toggle('fd-seleccionado', nodo === seleccion);
+            caja.style.setProperty('--fd-columnas', limitar(nodo.ancho, 1, 12, 12));
+            caja.style.minHeight = limitar(nodo.alto, 0, 320, 0) + 'px';
+            const asa = boton('⠿', 'seleccionar-nodo', 'fd-asa');
+            asa.setAttribute('aria-label', 'Editar ' + (nodo.etiqueta || paleta.get(nodo.tipo)));
+            asa.setAttribute('aria-pressed', String(seleccion === nodo));
+            asa.draggable = true;
+            asa.addEventListener('dragstart', evento => iniciarArrastre(evento, { nodo }));
+            asa.addEventListener('dragend', terminarArrastre);
+            caja.addEventListener('click', evento => {
+                if (evento.target.closest('.fd-objeto') === caja && seleccion !== nodo) seleccionar(nodo);
+            });
+            asa.addEventListener('click', () => {
+                seleccionar(nodo);
+                cuadricula.querySelector('.fd-seleccionado > .fd-asa')?.focus({ preventScroll: true });
+            });
+            caja.append(asa);
+            if (nodo.tipo === 'panel' && !panel) {
+                if (!Array.isArray(nodo.hijos)) nodo.hijos = [];
+                const grupo = crear('section', 'fd-panel');
+                const interior = crear('div', 'fd-cuadricula');
+                grupo.append(crear('h3', 'h6', nodo.etiqueta || 'Panel'), interior);
+                pintarNodos(interior, nodo.hijos, nodo);
+                caja.append(grupo);
+                manejarSoltar(grupo, nodo.hijos, null, nodo);
+            } else {
+                caja.append(vista(nodo));
+            }
+            if (nodo === seleccion) {
+                for (const eje of ['ancho', 'alto', 'ambos']) {
+                    const ajuste = crear('span', 'fd-ajuste fd-ajuste-' + eje);
+                    ajuste.setAttribute('aria-hidden', 'true');
+                    ajuste.addEventListener('pointerdown', evento => redimensionar(evento, nodo, destino, eje));
+                    caja.append(ajuste);
+                }
+            }
+            manejarSoltar(caja, lista, nodo, panel);
+            destino.append(caja);
+        }
+        if (!destino.childElementCount) {
+            const vacio = crear('p', 'fd-vacio', panel ? 'Suelta los controles dentro del panel.' : 'Arrastra un control al lienzo o selecciónalo en la caja de herramientas.');
+            destino.append(vacio);
+        } else {
+            const final = crear('div', 'fd-fin');
+            manejarSoltar(final, lista, null, panel);
+            destino.append(final);
+        }
+    }
+
+    function pintarEstructura() {
+        const entradas = new Map();
+        function rama(nodos) {
+            const lista = crear('ul', 'fd-ramas');
+            for (const nodo of nodos) {
+                if (!nodo || !paleta.has(nodo.tipo)) continue;
+                const item = crear('li');
+                item.append(entrada(nodo, nodo.etiqueta || paleta.get(nodo.tipo)));
+                if (nodo.hijos?.length) item.append(rama(nodo.hijos));
+                lista.append(item);
+            }
+            return lista;
+        }
+        function entrada(nodo, texto) {
+            const control = boton(texto, 'seleccionar-estructura', 'fd-elemento-estructura');
+            const icono = crear('i', nodo?.tipo === 'panel' || !nodo ? 'bi bi-folder2-open' : 'bi bi-square');
+            icono.setAttribute('aria-hidden', 'true');
+            control.prepend(icono);
+            control.setAttribute('aria-pressed', String(nodo === seleccion));
+            control.addEventListener('click', () => seleccionar(nodo).get(nodo)?.focus({ preventScroll: true }));
+            entradas.set(nodo, control);
+            return control;
+        }
+        estructura.replaceChildren(entrada(null, 'Formulario'), rama(estado.elementos));
+        return entradas;
+    }
+
+    function propiedad(destino, nombre, campo, tipo, valor, opciones = []) {
+        const label = crear('label', 'fd-propiedad');
+        label.append(crear('span', '', nombre));
+        const tag = tipo === 'textarea' || tipo === 'select' ? tipo : 'input';
+        const control = crear(tag, tipo === 'select' ? 'form-select form-select-sm' : 'form-control form-control-sm');
+        control.dataset.lienzoPropiedad = campo;
+        if (tipo === 'select') {
+            for (const [clave, nombreOpcion] of opciones) control.append(new Option(nombreOpcion, clave));
+        } else if (tipo === 'textarea') {
+            control.rows = 3;
+            control.maxLength = 2000;
+        } else {
+            control.type = tipo;
+            if (tipo === 'text') control.maxLength = 120;
+            if (tipo === 'number') [control.min, control.max] = opciones;
+        }
+        if (tipo === 'checkbox') {
+            control.className = 'form-check-input';
+            control.checked = valor === true;
+        } else {
+            control.value = valor ?? '';
+        }
+        label.append(control);
+        destino.append(label);
+    }
+
+    function pintarInspector() {
+        inspector.replaceChildren();
+        inspector.append(crear('p', 'fd-tipo-propiedades', seleccion ? paleta.get(seleccion.tipo) : 'Formulario'));
+        if (!seleccion) {
+            inspector.append(crear('h3', 'fd-categoria', 'Tamaño del lienzo'));
+            propiedad(inspector, 'Ancho en píxeles', 'ancho', 'number', estado.ancho, [320, 1440]);
+            propiedad(inspector, 'Alto mínimo en píxeles', 'alto', 'number', estado.alto, [240, 1400]);
+            inspector.append(crear('h3', 'fd-categoria', 'Publicación'));
+            propiedad(inspector, 'Mostrar en el menú lateral', 'menu', 'checkbox', estado.menu);
+            propiedad(inspector, 'Acceso directo en una página', 'pagina', 'select', estado.pagina,
+                [...paginas.content.querySelectorAll('option')].map(opcion => [opcion.value, opcion.textContent]));
+            inspector.append(crear('p', 'small text-body-secondary mb-0', 'Los accesos se activan al publicar la revisión.'));
+            return;
+        }
+        const nodo = seleccion;
+        inspector.append(crear('h3', 'fd-categoria', 'General'));
+        if (nodo.tipo !== 'separador') propiedad(inspector, 'Etiqueta', 'etiqueta', 'text', nodo.etiqueta);
+        if (!sinAyuda.has(nodo.tipo)) {
+            propiedad(inspector, decorativos.has(nodo.tipo) ? 'Contenido' : 'Texto de ayuda', 'contenido', 'textarea', nodo.contenido);
+        }
+        if (!decorativos.has(nodo.tipo)) propiedad(inspector, 'Campo obligatorio', 'requerido', 'checkbox', nodo.requerido);
+        if (abarca.has(nodo.tipo)) propiedad(inspector, 'Opciones, una por línea', 'opciones', 'textarea', valores(nodo).join('\n'));
+        if (nodo.tipo === 'boton') propiedad(inspector, 'Acción', 'accion', 'select', nodo.accion, [
+            ['enviar', 'Guardar respuesta'], ['reiniciar', 'Limpiar campos'], ['volver', 'Volver al catálogo'],
+        ]);
+        inspector.append(crear('h3', 'fd-categoria', 'Distribución'));
+        propiedad(inspector, 'Ancho en columnas', 'ancho', 'number', nodo.ancho ?? 12, [1, 12]);
+        propiedad(inspector, 'Alto mínimo en píxeles', 'alto', 'number', nodo.alto ?? 0, [0, 320]);
+        const acciones = crear('div', 'fd-acciones');
+        const { lista, panel } = ubicar(nodo);
+        const anterior = boton('Subir', 'subir');
+        const siguiente = boton('Bajar', 'bajar');
+        anterior.disabled = lista[0] === nodo;
+        siguiente.disabled = lista.at(-1) === nodo;
+        acciones.append(anterior, siguiente);
+        if (panel) acciones.append(boton('Sacar del panel', 'sacar'));
+        acciones.append(boton('Eliminar', 'eliminar', 'btn btn-sm btn-outline-danger'));
+        inspector.append(acciones);
+    }
+
+    function medirVista() {
+        escala = Math.min(1, visor.clientWidth / (anchoVista || estado.ancho)) || 1;
+        visor.style.setProperty('--fd-escala', escala);
+        visor.style.setProperty('--fd-vista-alto', Math.ceil(escenario.offsetHeight * escala) + 'px');
+    }
+
+    function pintar() {
+        estado.ancho = limitar(estado.ancho, 320, 1440, 1080);
+        estado.alto = limitar(estado.alto, 240, 1400, 340);
+        const ancho = anchoVista || estado.ancho;
+        for (const vista of vistas) vista.setAttribute('aria-pressed', String(Number(vista.dataset.lienzoVista) === anchoVista));
+        visor.style.setProperty('--fd-ancho', ancho + 'px');
+        visor.style.setProperty('--fd-alto', estado.alto + 'px');
+        ajusteLienzo.hidden = anchoVista !== 0;
+        medidas.textContent = ancho + ' × ' + estado.alto + ' px';
+        pintarNodos(cuadricula, estado.elementos);
+        serializado.value = JSON.stringify(estado);
+        return pintarEstructura();
+    }
+
+    function seleccionar(nodo) {
+        seleccion = nodo;
+        const entradas = pintar();
+        pintarInspector();
+        return entradas;
+    }
+
+    function redimensionar(evento, nodo, contenedor, eje = 'ambos') {
+        if (evento.button !== 0) return;
+        evento.preventDefault();
+        evento.stopPropagation();
+        const inicioX = evento.clientX;
+        const inicioY = evento.clientY;
+        const objeto = nodo ?? estado;
+        const ancho = nodo ? limitar(objeto.ancho, 1, 12, 12) : estado.ancho;
+        const alto = nodo ? limitar(objeto.alto, 0, 320, 0) : estado.alto;
+        const proporcion = nodo ? 12 / contenedor.getBoundingClientRect().width : 1 / escala;
+        const escalaInicial = escala;
+        function mover(evento) {
+            if (eje !== 'alto') objeto.ancho = limitar(Math.round(ancho + ((evento.clientX - inicioX) * proporcion)), nodo ? 1 : 320, nodo ? 12 : 1440, ancho);
+            if (eje !== 'ancho') objeto.alto = limitar(alto + (evento.clientY - inicioY) / escalaInicial, nodo ? 0 : 240, nodo ? 320 : 1400, alto);
+            pintar();
+        }
+        function cerrar() {
+            window.removeEventListener('pointermove', mover);
+            window.removeEventListener('pointerup', cerrar);
+            window.removeEventListener('pointercancel', cerrar);
+            pintarInspector();
+        }
+        window.addEventListener('pointermove', mover);
+        window.addEventListener('pointerup', cerrar);
+        window.addEventListener('pointercancel', cerrar);
+    }
+
+    editor.addEventListener('click', evento => {
+        const control = evento.target.closest('button');
+        if (!control) return;
+        const tipo = control.dataset.lienzoAgregar;
+        if (tipo) {
+            const nodo = crearNodo(tipo);
+            if (!nodo) return;
+            const panel = seleccion?.tipo === 'panel' ? seleccion : ubicar(seleccion)?.panel;
+            const destino = panel && tipo !== 'panel' ? panel.hijos : estado.elementos;
+            destino.push(nodo);
+            seleccionar(nodo);
+            inspector.querySelector('[data-lienzo-propiedad="etiqueta"]')?.focus();
+        } else if (control.dataset.lienzoVista) {
+            anchoVista = Number(control.dataset.lienzoVista);
+            pintar();
+        } else if (seleccion && inspector.contains(control)) {
+            const { lista, panel } = ubicar(seleccion);
+            const indice = lista.indexOf(seleccion);
+            switch (control.dataset.lienzoAccion) {
+            case 'eliminar':
+                if (seleccion.hijos?.length && !window.confirm('¿Eliminar el panel y sus componentes?')) return;
+                lista.splice(indice, 1);
+                seleccionar(panel);
+                break;
+            case 'sacar':
+                lista.splice(indice, 1);
+                estado.elementos.splice(estado.elementos.indexOf(panel) + 1, 0, seleccion);
+                seleccionar(seleccion);
+                break;
+            case 'subir':
+            case 'bajar': {
+                const otro = indice + (control.dataset.lienzoAccion === 'subir' ? -1 : 1);
+                if (otro < 0 || otro >= lista.length) return;
+                [lista[indice], lista[otro]] = [lista[otro], lista[indice]];
+                seleccionar(seleccion);
+                break;
+            }
+            }
+        }
+    });
+
+    inspector.addEventListener('input', evento => {
+        const control = evento.target;
+        const propiedad = control.dataset.lienzoPropiedad;
+        if (!propiedad) return;
+        const objeto = seleccion ?? estado;
+        objeto[propiedad] = control.type === 'checkbox' ? control.checked : control.type === 'number'
+            ? limitar(control.value, Number(control.min), Number(control.max), objeto[propiedad])
+            : control.value;
+        pintar();
+    });
+    inspector.addEventListener('change', evento => {
+        if (evento.target.type === 'number') evento.target.value = (seleccion ?? estado)[evento.target.dataset.lienzoPropiedad];
+    });
+    const buscar = formulario.querySelector('[data-lienzo-buscar]');
+    const normalizar = texto => texto.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+    buscar.addEventListener('input', () => {
+        const texto = normalizar(buscar.value.trim());
+        for (const herramienta of herramientas) herramienta.hidden = !normalizar(herramienta.textContent).includes(texto);
+        for (const grupo of buscar.parentElement.querySelectorAll('.fd-grupo')) {
+            grupo.hidden = !grupo.querySelector('.fd-herramienta:not([hidden])');
+            if (texto && !grupo.hidden) grupo.open = true;
+        }
+        buscar.parentElement.querySelector('[data-lienzo-sin-resultados]').hidden = herramientas.some(herramienta => !herramienta.hidden);
+    });
+    for (const herramienta of herramientas) {
+        herramienta.addEventListener('dragstart', evento => iniciarArrastre(evento, { tipo: herramienta.dataset.lienzoAgregar }));
+        herramienta.addEventListener('dragend', terminarArrastre);
+    }
+    ajusteLienzo.addEventListener('pointerdown', evento => redimensionar(evento, null, escenario));
+    escenario.addEventListener('click', evento => {
+        if (evento.target === escenario || evento.target === cuadricula) seleccionar(null);
+    });
+    manejarSoltar(escenario, estado.elementos, null, null);
+    editor.hidden = false;
+    guardar.disabled = false;
+    seleccionar(null);
+    const observador = new ResizeObserver(medirVista);
+    observador.observe(visor);
+    observador.observe(escenario);
+})();

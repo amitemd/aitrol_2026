@@ -18,12 +18,15 @@ use crate::{
 
 use super::administracion::{self, Acceso, Error, Sesion, entero};
 
+mod lienzo;
+
 pub const DISENO: &str = "/configuraciones/formularios-dinamicos";
 pub const PUBLICADOS: &str = "/formularios-dinamicos";
 const EDITOR: &str = "disenador-formularios.index";
-const CATALOGO: &str = "formularios-dinamicos.index";
+pub(crate) const CATALOGO: &str = "formularios-dinamicos.index";
 const MAX_CAMPOS: usize = 30;
 const RECURSOS_EDITOR: &str = r#"<script src="/formularios-dinamicos.js" defer></script>"#;
+const RECURSOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=2"><script src="/formularios-lienzo.js?v=2" defer></script>"#;
 const TIPOS: [(&str, &str); 5] = [
     ("texto", "Texto"),
     ("parrafo", "Párrafo"),
@@ -31,6 +34,46 @@ const TIPOS: [(&str, &str); 5] = [
     ("fecha", "Fecha"),
     ("opciones", "Lista de opciones"),
 ];
+
+pub(crate) fn clave_publicada(id: u64) -> String {
+    format!("{CATALOGO}:{id}")
+}
+
+pub(crate) type AccesoPublicado = (u64, String, bool, String);
+
+pub(crate) fn accesos_publicados(
+    db: &mut impl Consulta,
+    empresa: u64,
+) -> mysql::Result<Vec<AccesoPublicado>> {
+    if !crate::modulos::panel::infraestructura::existe(db, "formularios_versiones", None)? {
+        return Ok(Vec::new());
+    }
+    let menu = db.sql(
+        "JSON_UNQUOTE(JSON_EXTRACT(v.campos, '$[0].lienzo.menu'))",
+        "(v.campos::json->0->'lienzo'->>'menu')",
+    );
+    let pagina = db.sql(
+        "JSON_UNQUOTE(JSON_EXTRACT(v.campos, '$[0].lienzo.pagina'))",
+        "(v.campos::json->0->'lienzo'->>'pagina')",
+    );
+    let filas: Vec<(u64, String, Option<String>, Option<String>)> = db.exec(format!(
+        "SELECT f.id, v.titulo, {menu}, {pagina} FROM formularios_dinamicos f
+         JOIN formularios_versiones v ON v.id_formulario = f.id
+         WHERE f.id_empresa = ? AND v.revision = (SELECT MAX(p.revision) FROM formularios_versiones p WHERE p.id_formulario = f.id)
+         AND ({menu} = 'true' OR COALESCE({pagina}, '') <> '')
+         ORDER BY v.titulo, f.id"), (empresa,))?;
+    Ok(filas
+        .into_iter()
+        .map(|(id, titulo, menu, pagina)| {
+            (
+                id,
+                titulo,
+                menu.as_deref() == Some("true"),
+                pagina.unwrap_or_default(),
+            )
+        })
+        .collect())
+}
 
 pub fn rutas() -> Router<Estado> {
     Router::new()
@@ -102,6 +145,9 @@ async fn disenador(
             String::new()
         };
         let mut html = encabezado("Diseñador de formularios", "bi-ui-checks-grid", "Formularios publicados", PUBLICADOS, &alta);
+        if query.get("publicado").is_some_and(|estado| estado == "1") {
+            html.push_str(r#"<p class="alert alert-success" role="status" data-workspace-menu-changed>Versión publicada.</p>"#);
+        }
         html.push_str(r#"<section class="card clientes-directorio"><div class="table-responsive"><table class="table align-middle table-hover mb-0"><thead class="clientes-tabla-cabecera"><tr><th scope="col">Formulario</th><th scope="col">Revisión actual</th><th scope="col">Versión publicada</th><th scope="col">Acciones</th></tr></thead><tbody>"#);
         if filas.is_empty() {
             html.push_str(r#"<tr><td colspan="4" class="clientes-vacio text-center text-body-secondary">Aún no hay formularios en esta empresa.</td></tr>"#);
@@ -157,7 +203,7 @@ async fn abrir_editor(estado: Estado, headers: HeaderMap, id: Option<u64>) -> Re
                 revision,
                 titulo,
                 modal: es_modal(&campos),
-                campos: &campos,
+                lienzo: lienzo::estado(&campos),
                 error: None,
             }
             .mostrar(db, &sesion)
@@ -204,7 +250,8 @@ async fn guardar(
                 let campos = campos_enviados(&datos).into_iter().take(MAX_CAMPOS)
                     .map(|(_, campo)| campo).collect::<Vec<_>>();
                 return Editor { id, revision: revision_enviada, titulo: datos["titulo"].as_str().unwrap_or(""),
-                    modal: seleccion_modal(&datos), campos: &campos, error: Some(&mensaje) }.mostrar(db, &sesion);
+                    modal: seleccion_modal(&datos), lienzo: lienzo::entrada(&datos).unwrap_or_else(|| lienzo::estado(&campos)),
+                    error: Some(&mensaje) }.mostrar(db, &sesion);
             }
             Err(error) => return Err(error),
         };
@@ -262,20 +309,22 @@ async fn ejecucion(estado: Estado, headers: HeaderMap, id: u64, sandbox: bool) -
             write!(html, r#"<input type="hidden" name="clave" value="{:x}">"#, Sha256::digest(aleatorio)).unwrap();
         }
         let deshabilitado = if puede_enviar { "" } else { "disabled" };
-        write!(html, r#"<fieldset class="row g-3" {deshabilitado}><legend class="visually-hidden">Campos del formulario</legend>"#).unwrap();
-        for (indice, campo) in campos.iter().enumerate() {
-            campo_ejecucion(&mut html, indice, campo);
-        }
+        write!(html, r#"<fieldset {deshabilitado}><legend class="visually-hidden">Campos del formulario</legend>"#).unwrap();
+        let boton_personalizado = lienzo::renderizar(&mut html, &campos, destino);
         html.push_str("</fieldset></div>");
-        if puede_enviar {
+        if puede_enviar && !boton_personalizado {
             write!(html, r#"<div class="card-footer text-end"><button class="btn btn-primary">{}</button></div>"#, if sandbox { "Validar prueba" } else { "Enviar respuesta" }).unwrap();
         }
         html.push_str("</form>");
         if es_modal(&campos) {
             html.push_str(RECURSOS_EDITOR);
         }
+        if campos.first().is_some_and(|campo| campo.get("lienzo").is_some()) {
+            html.push_str(r#"<link rel="stylesheet" href="/formularios-lienzo.css">"#);
+        }
         html.push_str(CIERRE_CONTENIDO);
-        sesion.pagina(db, &documento.2, menu, &html)
+        let activa = if sandbox { EDITOR.to_owned() } else { clave_publicada(id) };
+        sesion.pagina(db, &documento.2, &activa, &html)
     }).await
 }
 
@@ -324,7 +373,7 @@ async fn publicar(
             }
             Ok(())
         })?;
-        Ok(sesion.resultado(DISENO, "Versión publicada.", false))
+        Ok(sesion.resultado(&format!("{DISENO}?publicado=1"), "Versión publicada.", true))
     }).await
 }
 
@@ -419,6 +468,11 @@ async fn historial(
             write!(html, r#"<details class="card mb-2"><summary class="card-header">{} · Versión {rev}</summary><dl class="card-body mb-0">"#, e(fecha)).unwrap();
             for (indice, campo) in campos.iter().enumerate() {
                 let respuesta = contenido.get(indice).or_else(|| contenido.get(indice.to_string())).and_then(Value::as_str).unwrap_or("Sin respuesta");
+                let respuesta = match (campo["control"].as_str(), respuesta) {
+                    (Some("check"), "1") => "Sí",
+                    (Some("check"), "0") => "No",
+                    _ => respuesta,
+                };
                 write!(html, r#"<dt>{}</dt><dd class="text-break">{}</dd>"#, e(campo["etiqueta"].as_str().unwrap_or("")), e(respuesta)).unwrap();
             }
             html.push_str("</dl></details>");
@@ -436,7 +490,7 @@ struct Editor<'a> {
     revision: Option<u64>,
     titulo: &'a str,
     modal: bool,
-    campos: &'a [Value],
+    lienzo: Value,
     error: Option<&'a str>,
 }
 
@@ -468,7 +522,7 @@ impl Editor<'_> {
         let accion = self
             .id
             .map_or_else(|| DISENO.to_owned(), |id| format!("{DISENO}/{id}"));
-        write!(html, r#"<form class="card" data-formulario-diseno data-max-campos="{MAX_CAMPOS}" method="post" action="{accion}"><div class="card-body">"#).unwrap();
+        write!(html, r#"<form class="card clientes-directorio" data-formulario-visual method="post" action="{accion}"><div class="card-body">"#).unwrap();
         if let Some(revision) = self.revision {
             write!(
                 html,
@@ -484,17 +538,10 @@ impl Editor<'_> {
         write!(html, r#"<div class="row g-3 mb-3">
             <div class="col-md-8"><label class="form-label" for="formulario-titulo">Nombre del formulario</label><input class="form-control" id="formulario-titulo" name="titulo" required maxlength="120" value="{}"></div>
             <div class="col-md-4"><label class="form-label" for="formulario-presentacion">Presentación</label><select class="form-select" id="formulario-presentacion" name="presentacion"><option value="pagina" {pagina}>Página</option><option value="modal" {modal}>Ventana modal</option></select></div>
-            </div><h2 class="h6">Campos</h2><div data-formulario-campos>"#, e(self.titulo)).unwrap();
-        if self.campos.is_empty() {
-            campo_editor(&mut html, "0", &Value::Null);
-        }
-        for (indice, campo) in self.campos.iter().enumerate() {
-            campo_editor(&mut html, &indice.to_string(), campo);
-        }
-        html.push_str("</div><template data-formulario-plantilla>");
-        campo_editor(&mut html, "__IDX__", &Value::Null);
-        html.push_str(r#"</template><div class="d-flex flex-wrap align-items-center gap-2"><button class="btn btn-outline-primary" type="button" data-formulario-agregar><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Añadir campo</button><small class="text-body-secondary" data-formulario-total role="status"></small></div></div><div class="card-footer text-end"><button class="btn btn-primary" type="submit">Guardar borrador</button></div></form>"#);
-        html.push_str(RECURSOS_EDITOR);
+            </div>"#, e(self.titulo)).unwrap();
+        lienzo::herramientas(&mut html, &self.lienzo);
+        html.push_str(r#"</div><div class="card-footer text-end"><button class="btn btn-primary" type="submit" data-lienzo-guardar disabled>Guardar borrador</button></div></form>"#);
+        html.push_str(RECURSOS_LIENZO);
         html.push_str(CIERRE_CONTENIDO);
         let mut respuesta = sesion.pagina(db, titulo, EDITOR, &html)?;
         if self.error.is_some() {
@@ -553,35 +600,6 @@ fn navegacion(html: &mut String, url: &str, pagina: u64, total: usize) {
     }
 }
 
-fn campo_editor(html: &mut String, indice: &str, campo: &Value) {
-    let tipo = campo["tipo"].as_str().unwrap_or("texto");
-    let requerido = if campo["requerido"].as_bool() == Some(true) {
-        "checked"
-    } else {
-        ""
-    };
-    let oculto = if tipo == "opciones" { "" } else { "hidden" };
-    let opciones = match &campo["opciones"] {
-        Value::String(opciones) => opciones.clone(),
-        Value::Array(opciones) => opciones
-            .iter()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join("\n"),
-        _ => String::new(),
-    };
-    write!(html, r#"<fieldset class="border rounded p-3 mb-3" data-formulario-campo><legend class="visually-hidden">Configuración del campo</legend><div class="row g-3 align-items-end"><div class="col-md-5"><label class="form-label" for="etiqueta-{indice}">Etiqueta</label><input class="form-control" id="etiqueta-{indice}" name="etiqueta[{indice}]" required maxlength="120" value="{}"></div><div class="col-md-3"><label class="form-label" for="tipo-{indice}">Tipo</label><select class="form-select" id="tipo-{indice}" name="tipo[{indice}]" data-formulario-tipo>"#, e(campo["etiqueta"].as_str().unwrap_or(""))).unwrap();
-    for (clave, nombre) in TIPOS {
-        let seleccion = if clave == tipo { "selected" } else { "" };
-        write!(
-            html,
-            r#"<option value="{clave}" {seleccion}>{nombre}</option>"#
-        )
-        .unwrap();
-    }
-    write!(html, r#"</select></div><div class="col-md-2"><label class="form-check mb-2"><input class="form-check-input" type="checkbox" value="1" name="requerido[{indice}]" {requerido}> Obligatorio</label></div><div class="col-md-2 text-md-end"><button class="btn btn-outline-danger btn-sm" type="button" data-formulario-quitar>Quitar campo</button></div><div class="col-12" data-formulario-opciones {oculto}><label class="form-label" for="opciones-{indice}">Opciones, una por línea</label><textarea class="form-control" id="opciones-{indice}" name="opciones[{indice}]" rows="3" maxlength="2000">{}</textarea></div></div></fieldset>"#, e(&opciones)).unwrap();
-}
-
 fn campo_ejecucion(html: &mut String, indice: usize, campo: &Value) {
     let requerido = if campo["requerido"].as_bool() == Some(true) {
         "required"
@@ -589,10 +607,42 @@ fn campo_ejecucion(html: &mut String, indice: usize, campo: &Value) {
         ""
     };
     let atributos = format!(r#"id="respuesta-{indice}" name="respuestas[{indice}]" {requerido}"#);
+    let etiqueta = e(campo["etiqueta"].as_str().unwrap_or(""));
+    let control = campo["control"].as_str().unwrap_or("");
+    let ayuda = || {
+        campo["ayuda"]
+            .as_str()
+            .filter(|valor| !valor.is_empty())
+            .map(|valor| format!(r#"<p class="form-text fd-texto mb-0">{}</p>"#, e(valor)))
+            .unwrap_or_default()
+    };
+    if control == "check" {
+        write!(html, r#"<div class="form-check"><input class="form-check-input" type="checkbox" value="1" {atributos}><label class="form-check-label" for="respuesta-{indice}">{etiqueta}</label></div>"#).unwrap();
+        html.push_str(&ayuda());
+        return;
+    }
+    if control == "radio" {
+        write!(
+            html,
+            r#"<fieldset><legend class="form-label fs-6 mb-1">{etiqueta}</legend>"#
+        )
+        .unwrap();
+        for (i, opcion) in campo["opciones"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .enumerate()
+        {
+            write!(html, r#"<div class="form-check"><input class="form-check-input" type="radio" id="respuesta-{indice}-{i}" name="respuestas[{indice}]" value="{}" {requerido}><label class="form-check-label" for="respuesta-{indice}-{i}">{}</label></div>"#, e(opcion), e(opcion)).unwrap();
+        }
+        html.push_str("</fieldset>");
+        html.push_str(&ayuda());
+        return;
+    }
     write!(
         html,
-        r#"<div class="col-12"><label class="form-label" for="respuesta-{indice}">{}</label>"#,
-        e(campo["etiqueta"].as_str().unwrap_or(""))
+        r#"<label class="form-label" for="respuesta-{indice}">{etiqueta}</label>"#,
     )
     .unwrap();
     match campo["tipo"].as_str() {
@@ -618,7 +668,12 @@ fn campo_ejecucion(html: &mut String, indice: usize, campo: &Value) {
             let formato = match tipo {
                 Some("fecha") => r#"type="date""#,
                 Some("numero") => r#"type="number" step="any" min="-1000000000" max="1000000000""#,
-                _ => r#"type="text" maxlength="250""#,
+                _ => match control {
+                    "correo" => r#"type="email" maxlength="250" autocomplete="email""#,
+                    "telefono" => r#"type="tel" maxlength="30" autocomplete="tel""#,
+                    "hora" => r#"type="time""#,
+                    _ => r#"type="text" maxlength="250""#,
+                },
             };
             write!(
                 html,
@@ -627,7 +682,7 @@ fn campo_ejecucion(html: &mut String, indice: usize, campo: &Value) {
             .unwrap();
         }
     }
-    html.push_str("</div>");
+    html.push_str(&ayuda());
 }
 
 fn texto(valor: &Value, limite: usize) -> Option<&str> {
@@ -663,6 +718,9 @@ fn campos_enviados(datos: &Value) -> Vec<(usize, Value)> {
 }
 
 fn validar_campos(datos: &Value) -> Result<Value, Error> {
+    if datos.get("lienzo").is_some() {
+        return lienzo::guardar(datos);
+    }
     let error = || {
         Error::CampoDetallado(
             "campos".into(),
@@ -686,38 +744,50 @@ fn validar_campos(datos: &Value) -> Result<Value, Error> {
             .as_str()
             .filter(|tipo| TIPOS.iter().any(|(clave, _)| clave == tipo))
             .ok_or_else(error)?;
-        let mut opciones = Vec::new();
-        if tipo == "opciones" {
-            let error_opciones = || {
-                Error::CampoDetallado(
-                    "campos".into(),
-                    format!(
-                        "En «{etiqueta}», usa de 2 a 30 opciones distintas de hasta 120 caracteres, una por línea."
-                    ),
-                )
-            };
-            let lista = texto(&campo["opciones"], 2000).ok_or_else(error_opciones)?;
-            for opcion in lista
-                .lines()
-                .map(str::trim)
-                .filter(|opcion| !opcion.is_empty())
-            {
-                if !opciones.contains(&opcion) {
-                    opciones.push(opcion);
-                }
-            }
-            if !(2..=30).contains(&opciones.len())
-                || opciones.iter().any(|s| s.chars().count() > 120)
-            {
-                return Err(error_opciones());
-            }
-        }
-        campos.push(json!({"etiqueta": etiqueta, "tipo": tipo, "requerido": campo["requerido"], "opciones": opciones}));
+        campos.push(validar_campo(
+            etiqueta,
+            tipo,
+            campo["requerido"].as_bool() == Some(true),
+            &campo["opciones"],
+        )?);
     }
     if seleccion_modal(datos) {
         campos[0]["presentacion"] = json!("modal");
     }
     Ok(json!(campos))
+}
+
+fn validar_campo(
+    etiqueta: &str,
+    tipo: &str,
+    requerido: bool,
+    valor_opciones: &Value,
+) -> Result<Value, Error> {
+    let mut opciones = Vec::new();
+    if tipo == "opciones" {
+        let error_opciones = || {
+            Error::CampoDetallado(
+                "campos".into(),
+                format!(
+                    "En «{etiqueta}», usa de 2 a 30 opciones distintas de hasta 120 caracteres, una por línea."
+                ),
+            )
+        };
+        let lista = texto(valor_opciones, 2000).ok_or_else(error_opciones)?;
+        for opcion in lista
+            .lines()
+            .map(str::trim)
+            .filter(|opcion| !opcion.is_empty())
+        {
+            if !opciones.contains(&opcion) {
+                opciones.push(opcion);
+            }
+        }
+        if !(2..=30).contains(&opciones.len()) || opciones.iter().any(|s| s.chars().count() > 120) {
+            return Err(error_opciones());
+        }
+    }
+    Ok(json!({"etiqueta": etiqueta, "tipo": tipo, "requerido": requerido, "opciones": opciones}))
 }
 
 fn validar_respuestas(datos: &Value, campos: &[Value]) -> Result<Value, Error> {
@@ -731,6 +801,37 @@ fn validar_respuestas(datos: &Value, campos: &[Value]) -> Result<Value, Error> {
             .trim();
         let valido = if valor.is_empty() {
             campo["requerido"].as_bool() != Some(true)
+        } else if let Some(control) = campo["control"].as_str() {
+            match control {
+                "check" => {
+                    valor == "1" || (valor == "0" && campo["requerido"].as_bool() != Some(true))
+                }
+                "hora" => valor.split_once(':').is_some_and(|(h, m)| {
+                    h.len() == 2
+                        && m.len() == 2
+                        && h.bytes().chain(m.bytes()).all(|b| b.is_ascii_digit())
+                        && h < "24"
+                        && m < "60"
+                }),
+                "correo" => {
+                    valor.chars().count() <= 250
+                        && !valor.chars().any(char::is_whitespace)
+                        && valor.split_once('@').is_some_and(|(usuario, dominio)| {
+                            !usuario.is_empty() && !dominio.is_empty() && !dominio.contains('@')
+                        })
+                }
+                "telefono" => {
+                    valor.len() <= 30
+                        && valor.bytes().any(|b| b.is_ascii_digit())
+                        && valor
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || b"+- ().".contains(&b))
+                }
+                "radio" => campo["opciones"].as_array().is_some_and(|opciones| {
+                    opciones.iter().any(|opcion| opcion.as_str() == Some(valor))
+                }),
+                _ => false,
+            }
         } else {
             match campo["tipo"].as_str() {
                 Some("texto") => valor.chars().count() <= 250,
@@ -754,7 +855,11 @@ fn validar_respuestas(datos: &Value, campos: &[Value]) -> Result<Value, Error> {
                 ),
             ));
         }
-        respuestas.push((!valor.is_empty()).then_some(valor));
+        respuestas.push(if campo["control"].as_str() == Some("check") {
+            Some(if valor == "1" { "1" } else { "0" })
+        } else {
+            (!valor.is_empty()).then_some(valor)
+        });
     }
     Ok(json!(respuestas))
 }
@@ -821,13 +926,47 @@ mod pruebas {
     #[test]
     fn conserva_las_opciones_escritas_si_el_campo_es_invalido() {
         let datos = json!({
-            "etiqueta": {"0": "Turno"},
-            "tipo": {"0": "opciones"},
-            "opciones": {"0": "<Mañana>\n<Mañana>"},
+            "lienzo": {"elementos": [{"tipo": "opciones", "etiqueta": "Turno", "opciones": ["<Mañana>", "<Mañana>"]}]},
         });
         assert!(validar_campos(&datos).is_err());
         let mut html = String::new();
-        campo_editor(&mut html, "0", &campos_enviados(&datos)[0].1);
-        assert!(html.contains("&lt;Mañana&gt;\n&lt;Mañana&gt;"));
+        lienzo::herramientas(&mut html, &lienzo::entrada(&datos).unwrap());
+        assert_eq!(html.matches("&lt;Mañana&gt;").count(), 2);
+    }
+
+    #[test]
+    fn publica_componentes_y_guarda_solo_los_campos_de_respuesta() {
+        let datos = json!({
+            "lienzo": {
+                "ancho": 850, "alto": 500, "menu": true, "pagina": "dashboard",
+                "elementos": [
+                    {"tipo":"panel","etiqueta":"Contacto","hijos":[
+                        {"tipo":"correo","etiqueta":"Correo","requerido":true,"ancho":6},
+                        {"tipo":"check","etiqueta":"Recibir novedades"}
+                    ]},
+                    {"tipo":"html","etiqueta":"Nota","contenido":"<script>prueba</script>"},
+                    {"tipo":"boton","etiqueta":"Registrar","accion":"enviar"}
+                ]
+            }
+        });
+        let mut invalido = datos.clone();
+        invalido["lienzo"]["pagina"] = json!("https://example.invalid");
+        assert!(validar_campos(&invalido).is_err());
+
+        let campos = validar_campos(&datos).unwrap();
+        let campos = campos.as_array().unwrap();
+        assert_eq!(campos.len(), 2);
+        assert_eq!(campos[0]["tipo"], "texto");
+        assert_eq!(lienzo::estado(campos)["ancho"], 850);
+        assert!(validar_respuestas(&json!(["sin-arroba"]), campos).is_err());
+        assert_eq!(
+            validar_respuestas(&json!(["correo@prueba.invalid"]), campos).unwrap(),
+            json!(["correo@prueba.invalid", "0"])
+        );
+        let mut html = String::new();
+        assert!(lienzo::renderizar(&mut html, campos, PUBLICADOS));
+        assert!(html.contains("type=\"checkbox\""));
+        assert!(html.contains("&lt;script&gt;prueba&lt;/script&gt;"));
+        assert!(!html.contains("<script>"));
     }
 }

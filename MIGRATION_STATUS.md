@@ -1,5 +1,9 @@
 # Estado de la migración
 
+## Espaciado del panel administrativo en Rust
+
+El contenedor compartido aplica un margen adaptable a las vistas administrativas, incluidas las que se abren en pestañas. Asientos contables, Plan de cuentas, Períodos, Centros de costos y Bitácora usan la cabecera y las tarjetas del panel. Edge comprobó nueve vistas con márgenes simétricos de 22 px a 1440 px y 16 px a 390 px, sin desbordar el panel. Las consultas HTTP de prueba comprobaron filtros y paginación.
+
 ## Formularios dinámicos en Rust
 
 El panel nativo abre Diseñador de formularios y Formularios publicados con la sesión Rust. El servidor aplica la misma regla en el menú y en todas las rutas del módulo. El rol Sistemas se verifica en la empresa activa. El superadministrador accede con su propia empresa activa.
@@ -9,6 +13,12 @@ Rust usa el esquema existente y el cifrado compatible con Laravel. La prueba HTT
 Las pantallas nativas de formularios comparten la cabecera y el contenedor de Configuración. El diseñador reúne los accesos principales en la cabecera y muestra los borradores en una tabla adaptable dentro de una tarjeta. La prueba HTTP comprobó la estructura en siete pantallas. Edge midió 20 px de margen a cada lado en el diseñador, el catálogo y el alta, con ventanas de 390 y 1440 px.
 
 El diseñador nativo permite crear formularios y añadir campos a borradores existentes. Conserva los campos capturados cuando falla la validación y permite publicar en página o ventana modal. La prueba HTTP con MariaDB descartable verificó dos revisiones, el rechazo de una edición desactualizada, la prueba previa a publicar, los permisos, el aislamiento entre empresas y el historial de respuestas por versión. Dos pruebas Rust verificaron la validación y compatibilidad de los esquemas. Edge comprobó la adición y eliminación de campos, el foco, las opciones y los controles de la ventana modal.
+
+El diseñador visual incorpora un lienzo redimensionable, componentes seleccionables y un inspector de propiedades. Cada revisión guarda el diseño y los destinos de acceso en el esquema versionado de formularios. Los paneles agrupan controles y los botones pueden guardar una respuesta, limpiar el formulario o volver al catálogo. Los bloques HTML admiten componentes predefinidos con contenido de texto escapado. Los enlaces directos se actualizan al publicar una revisión y conservan la autorización del catálogo y el contexto de la empresa.
+
+La prueba HTTP con MariaDB descartable verificó el diseño publicado, el registro de una respuesta cifrada, un reintento sin duplicados, el historial, los accesos en el menú y desde otra página, su retiro tras publicar otra revisión y el aislamiento por empresa. Edge verificó el cambio de dimensiones, la edición de propiedades y el reordenamiento de un campo dentro de un panel.
+
+El editor web incorpora una caja de herramientas con búsqueda, guías de inserción en el lienzo, un árbol de controles y un inspector con propiedades agrupadas. Las vistas móvil y de escritorio permiten revisar la distribución antes de guardar el borrador. Tres pruebas de Rust comprobaron la validación y el renderizado. Edge comprobó la búsqueda, la selección desde el árbol, el arrastre entre el lienzo y los paneles y el ajuste de la vista a 1440 y 390 píxeles.
 
 ## Especialidad de profesionales en Ambulatorio
 

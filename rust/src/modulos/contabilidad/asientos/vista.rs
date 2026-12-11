@@ -5,7 +5,7 @@ use serde_json::Value;
 use super::{
     super::balance::decimal, Asiento, FLUJOS, FilaPartida, PATRIMONIO, RUTA_ASIENTOS, entero,
 };
-use crate::vista_acceso::escapar as e;
+use crate::{modulos::panel::presentacion::cabecera_listado, vista_acceso::escapar as e};
 
 pub(super) fn listado(
     filas: &[Asiento],
@@ -15,23 +15,26 @@ pub(super) fn listado(
     periodo: u16,
     crear: bool,
 ) -> String {
-    let mut html = format!(
-        r#"<header class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
-        <div><h1 class="h4 mb-1">Asientos contables</h1><span class="text-body-secondary">Período {periodo} · USD</span></div>"#
-    );
-    if crear {
-        write!(html,r#"<a href="{RUTA_ASIENTOS}/crear" class="btn btn-primary"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nuevo asiento</a>"#).unwrap();
-    }
-    html.push_str(r#"</header><section class="card"><div class="card-body">
-        <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Reportes contables">
-        <a href="/contabilidad/reportes/estado-resultados">Estado de resultados</a>
-        <a href="/contabilidad/reportes/balance-comprobacion">Balance de comprobación</a>
-        <a href="/contabilidad/reportes/balance-financiero">Estado de situación financiera</a></nav>"#);
-    write!(html,r#"<form action="{RUTA_ASIENTOS}" method="get" class="d-flex gap-2 mb-3">
+    let alta = if crear {
+        format!(r#"<a href="{RUTA_ASIENTOS}/crear" class="btn btn-primary"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nuevo asiento</a>"#)
+    } else {
+        String::new()
+    };
+    let mut html = cabecera_listado("Asientos contables", &format!("Período {periodo} · USD"), "bi-journal-text", &alta);
+    write!(html,r#"<section class="card clientes-directorio">
+        <div class="card-header bg-body p-3 d-flex flex-wrap gap-3 align-items-center justify-content-between">
+        <form action="{RUTA_ASIENTOS}" method="get" class="input-group clientes-busqueda" role="search">
+        <span class="input-group-text bg-body-tertiary"><i class="bi bi-search" aria-hidden="true"></i></span>
         <input name="q" maxlength="120" type="search" class="form-control" aria-label="Buscar asientos" placeholder="Buscar por concepto o referencia" value="{}">
         <button class="btn btn-outline-primary">Buscar</button></form>
-        <div class="table-responsive"><table class="table align-middle">
-        <thead><tr><th>Fecha</th><th>Asiento</th><th>Concepto</th><th>Referencia</th><th class="text-end">Importe (USD)</th><th>Acciones</th></tr></thead><tbody>"#,e(q)).unwrap();
+        <nav class="d-flex flex-wrap gap-2" aria-label="Reportes contables">
+        <a class="btn btn-sm btn-outline-secondary" href="/contabilidad/reportes/estado-resultados">Estado de resultados</a>
+        <a class="btn btn-sm btn-outline-secondary" href="/contabilidad/reportes/balance-comprobacion">Balance de comprobación</a>
+        <a class="btn btn-sm btn-outline-secondary" href="/contabilidad/reportes/balance-financiero">Estado de situación financiera</a></nav></div>
+        <div class="table-responsive" tabindex="0" role="region" aria-label="Asientos contables">
+        <table class="table table-hover align-middle mb-0"><thead class="clientes-tabla-cabecera"><tr>
+        <th scope="col" class="ps-3">Fecha</th><th scope="col">Asiento</th><th scope="col">Concepto</th><th scope="col">Referencia</th>
+        <th scope="col" class="text-end text-nowrap">Importe (USD)</th><th scope="col" class="text-end pe-3">Acciones</th></tr></thead><tbody>"#,e(q)).unwrap();
     for asiento in filas.iter().take(limite as usize) {
         let estado = if asiento.reversa_de.is_some() {
             "Reversión"
@@ -40,17 +43,17 @@ pub(super) fn listado(
         } else {
             ""
         };
-        write!(html,r#"<tr><td>{}</td><th scope="row">{}</th><td>{} <small class="text-body-secondary">{estado}</small></td>
-            <td>{}</td><td class="text-end">{}</td><td><a href="{RUTA_ASIENTOS}/{}">Ver</a></td></tr>"#,
+        write!(html,r#"<tr><td class="ps-3 text-nowrap">{}</td><th scope="row">{}</th><td>{} <small class="text-body-secondary">{estado}</small></td>
+            <td>{}</td><td class="text-end text-nowrap clientes-identificacion">{}</td><td class="text-end pe-3"><a class="btn btn-sm btn-outline-secondary" href="{RUTA_ASIENTOS}/{}">Ver</a></td></tr>"#,
             e(&asiento.fecha),asiento.numero,e(&asiento.concepto),e(asiento.referencia.as_deref().unwrap_or("—")),
             decimal(i128::from(asiento.total)),asiento.id).unwrap();
     }
     if filas.is_empty() {
-        html.push_str(r#"<tr><td colspan="6">No hay asientos para este período.</td></tr>"#);
+        html.push_str(r#"<tr><td colspan="6" class="clientes-vacio text-center text-body-secondary">No hay asientos para este período.</td></tr>"#);
     }
     html.push_str("</tbody></table></div>");
     if pagina > 1 || filas.len() > limite as usize {
-        write!(html,r#"<form action="{RUTA_ASIENTOS}" method="get" class="d-flex flex-wrap gap-2 align-items-center">
+        write!(html,r#"<form action="{RUTA_ASIENTOS}" method="get" class="card-footer d-flex flex-wrap gap-2 align-items-center">
             <input type="hidden" name="q" value="{}"><input type="hidden" name="per_page" value="{limite}">"#,e(q)).unwrap();
         if pagina > 1 {
             write!(html,r#"<button name="page" value="{}" class="btn btn-outline-secondary">Anterior</button>"#,pagina-1).unwrap();
@@ -61,7 +64,7 @@ pub(super) fn listado(
         }
         html.push_str("</form>");
     }
-    html.push_str("</div></section>");
+    html.push_str("</section>");
     html
 }
 

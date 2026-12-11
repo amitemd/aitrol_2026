@@ -11,6 +11,7 @@ use mysql::{Params, Value as Sql};
 use serde_json::Value;
 
 use crate::{
+    modulos::panel::presentacion::cabecera_listado,
     nativo::Estado,
     persistencia::{Conexion, Consulta},
     vista_acceso::escapar as e,
@@ -228,10 +229,9 @@ fn etiqueta<'a>(valor: &'a str, opciones: &[(&str, &'a str)]) -> &'a str {
 }
 
 fn vista(filas: &[Value], filtros: &Filtros<'_>, global: bool) -> String {
-    let mut html = format!(
-        r#"<h1 class="h4">Bitácora</h1><section class="card"><div class="card-body">
-        <form method="get" action="{RUTA_BITACORA}" class="row g-2 align-items-end mb-3">"#
-    );
+    let mut html = cabecera_listado("Bitácora", "Actividad de usuarios y registros de aplicación", "bi-shield-check", "");
+    write!(html, r#"<section class="card clientes-directorio"><div class="card-header bg-body p-3">
+        <form method="get" action="{RUTA_BITACORA}" class="row gx-3 gy-2 align-items-end">"#).unwrap();
     selector(
         &mut html,
         "nivel",
@@ -251,23 +251,24 @@ fn vista(filas: &[Value], filtros: &Filtros<'_>, global: bool) -> String {
         filtros.modulo,
         MODULOS,
     );
-    write!(html, r#"<label class="col-6 col-lg">Usuario<input class="form-control" name="usuario" maxlength="80" placeholder="Nombre o ID" value="{}"></label>
-        <label class="col-6 col-lg">Desde<input class="form-control" name="desde" type="date" value="{}"></label>
-        <label class="col-6 col-lg">Hasta<input class="form-control" name="hasta" type="date" value="{}"></label>
-        <div class="col-auto"><button class="btn btn-outline-primary">Filtrar</button></div></form>
-        <div class="table-responsive"><table class="table align-middle"><thead><tr><th>Fecha y hora</th><th>Usuario</th>
-        <th>Nivel</th><th>Módulo</th><th>Actividad</th><th>Detalle</th></tr></thead><tbody>"#, e(filtros.usuario), e(filtros.desde), e(filtros.hasta)).unwrap();
+    write!(html, r#"<label class="col-12 col-sm-6 col-md-4 col-xxl"><span class="form-label d-block mb-1">Usuario</span><input class="form-control" name="usuario" maxlength="80" placeholder="Nombre o ID" value="{}"></label>
+        <label class="col-6 col-md-4 col-xxl"><span class="form-label d-block mb-1">Desde</span><input class="form-control" name="desde" type="date" value="{}"></label>
+        <label class="col-6 col-md-4 col-xxl"><span class="form-label d-block mb-1">Hasta</span><input class="form-control" name="hasta" type="date" value="{}"></label>
+        <div class="col-12 col-sm-auto"><button class="btn btn-outline-primary"><i class="bi bi-funnel me-1" aria-hidden="true"></i>Filtrar</button></div></form></div>
+        <div class="table-responsive" role="region" tabindex="0" aria-label="Eventos de la bitácora"><table class="table table-hover align-middle mb-0">
+        <thead class="clientes-tabla-cabecera"><tr><th scope="col" class="ps-3 text-nowrap">Fecha y hora</th><th scope="col">Usuario</th>
+        <th scope="col">Nivel</th><th scope="col">Módulo</th><th scope="col">Actividad</th><th scope="col" class="pe-3">Detalle</th></tr></thead><tbody>"#, e(filtros.usuario), e(filtros.desde), e(filtros.hasta)).unwrap();
     for fila in filas.iter().take(30) {
         evento(&mut html, fila, filtros.ambito == "todas");
     }
     if filas.is_empty() {
         html.push_str(
-            r#"<tr><td colspan="6" class="text-center">No hay eventos para este filtro.</td></tr>"#,
+            r#"<tr><td colspan="6" class="clientes-vacio text-center text-body-secondary">No hay eventos para este filtro.</td></tr>"#,
         );
     }
     html.push_str("</tbody></table></div>");
     if filtros.pagina > 1 || filas.len() > 30 {
-        html.push_str(r#"<form method="get" class="d-flex gap-2 align-items-center">"#);
+        html.push_str(r#"<form method="get" class="card-footer d-flex flex-wrap gap-2 align-items-center">"#);
         for (campo, valor) in [
             ("nivel", filtros.nivel),
             ("modulo", filtros.modulo),
@@ -292,7 +293,7 @@ fn vista(filas: &[Value], filtros: &Filtros<'_>, global: bool) -> String {
         }
         html.push_str("</form>");
     }
-    html.push_str("</div></section>");
+    html.push_str("</section>");
     html
 }
 
@@ -306,7 +307,7 @@ fn selector(
 ) {
     write!(
         html,
-        r#"<label class="col-6 col-lg">{titulo}<select class="form-select" name="{campo}">"#
+        r#"<label class="col-12 col-sm-6 col-md-4 col-xxl"><span class="form-label d-block mb-1">{titulo}</span><select class="form-select" name="{campo}">"#
     )
     .unwrap();
     if !vacio.is_empty() {
@@ -361,7 +362,7 @@ fn evento(html: &mut String, fila: &Value, todas: bool) {
         .map_or("Otros", |(_, nombre)| *nombre);
     write!(
         html,
-        r#"<tr><td class="text-nowrap">{}</td><td>{}"#,
+        r#"<tr><td class="ps-3 text-nowrap clientes-identificacion">{}</td><td>{}"#,
         e(texto("fecha")),
         e(usuario)
     )
@@ -379,8 +380,8 @@ fn evento(html: &mut String, fila: &Value, todas: bool) {
         .unwrap();
     }
     write!(html, r#"</td><td><span class="badge text-{clase}-emphasis bg-{clase}-subtle">{}</span></td>
-        <td>{modulo}</td><td class="text-break"><strong>{}</strong><div class="small">{}</div>
-        <div class="small font-monospace">{}</div></td><td><details class="small"><summary>Ver detalle</summary><dl>"#,
+        <td>{modulo}</td><td class="text-break"><strong>{}</strong><div class="small text-body-secondary">{}</div>
+        <div class="small font-monospace text-body-secondary">{}</div></td><td class="pe-3"><details class="small"><summary class="text-primary-emphasis text-nowrap">Ver detalle</summary><dl class="mt-2 mb-0">"#,
         e(etiqueta(nivel, NIVELES)), e(texto("evento")), e(&origen), e(texto("destino"))).unwrap();
     for (campo, titulo) in [
         ("ruta", "Ruta"),

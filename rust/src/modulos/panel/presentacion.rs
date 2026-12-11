@@ -89,6 +89,22 @@ const MOVER: &str = r#"<div class="dashboard-mover" data-dashboard-mover hidden>
     <button type="button" class="btn btn-sm btn-outline-secondary" data-dashboard-step="1" aria-label="Mover después"><i class="bi bi-arrow-right" aria-hidden="true"></i></button>
 </div>"#;
 
+pub(crate) fn cabecera_listado(titulo: &str, subtitulo: &str, icono: &str, acciones: &str) -> String {
+    let oculto = if acciones.is_empty() { " hidden" } else { "" };
+    format!(
+        r#"<header class="app-content-header clientes-cabecera">
+        <div class="container-fluid d-flex flex-wrap justify-content-between align-items-center gap-3">
+            <div class="d-flex align-items-center gap-2 gap-md-3 listado-cabecera-titulo">
+                <span class="clientes-icono" aria-hidden="true"><i class="bi {icono}"></i></span>
+                <div class="text-break"><h1 class="mb-0 fs-3 fw-semibold">{}</h1><p class="mb-0 text-body-secondary">{}</p></div>
+            </div>
+            <div class="d-flex flex-wrap gap-2"{oculto}>{acciones}</div>
+        </div></header>"#,
+        e(titulo),
+        e(subtitulo),
+    )
+}
+
 pub fn shell(
     c: &Cabecera,
     idioma: &str,
@@ -114,6 +130,25 @@ pub fn shell(
     }
     let mut navegacion = String::new();
     menu(c, None, activa, idioma, &mut navegacion);
+    let mut accesos_formularios = String::new();
+    for (id, nombre, en_menu, pagina) in &c.formularios {
+        let clave = crate::modulos::configuracion::formularios::clave_publicada(*id);
+        let destino = format!("{}/{id}", crate::modulos::configuracion::formularios::PUBLICADOS);
+        let nombre = e(nombre);
+        let link = format!(r#"href="{destino}" data-workspace-link="{clave}" data-workspace-label="{nombre}""#);
+        if *en_menu {
+            let (activo, actual) = if clave == activa { (" active", r#"aria-current="page""#) } else { ("", "") };
+            write!(navegacion, r#"<li class="nav-item"><a class="nav-link{activo}" {link} {actual} data-panel-search-item><i class="nav-icon bi bi-card-checklist" aria-hidden="true"></i><p class="text-wrap text-break">{nombre}</p></a></li>"#).unwrap();
+        }
+        if pagina == activa {
+            write!(accesos_formularios, r#"<a class="btn btn-sm btn-outline-primary" {link} data-workspace-forward><i class="bi bi-card-checklist me-2" aria-hidden="true"></i>{nombre}</a>"#).unwrap();
+        }
+    }
+    let accesos_formularios = if accesos_formularios.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<nav class="d-flex flex-wrap gap-2 pt-3" aria-label="Formularios de esta página">{accesos_formularios}</nav>"#)
+    };
     let contrato_menu = if c.ordenar_menu {
         r#"data-menu-orden-url="/menu/preferencias" data-menu-orden-csrf="""#
     } else {
@@ -236,7 +271,7 @@ pub fn shell(
         ("idiomas", idiomas),
         ("navegacion", navegacion),
         ("contrato_menu", contrato_menu.to_string()),
-        ("contenido", contenido.to_string()),
+        ("contenido", format!("{accesos_formularios}{contenido}")),
         ("vicky", if c.empresa.is_some() && !c.configuracion_inicial_pendiente {
             crate::modulos::vicky::widget(c.administrador, c.menu.iter().filter_map(|opcion| opcion.ruta.as_deref()))
         } else { String::new() }),
@@ -662,6 +697,7 @@ mod pruebas {
                 opcion(7, None, "Conciliación", Some("caja-bancos.conciliacion.index")),
             ],
             ordenar_menu: true,
+            formularios: Vec::new(),
         };
         let datos = Datos {
             preferencias: preferencias(&Value::Null, false).unwrap(),

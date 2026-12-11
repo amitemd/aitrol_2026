@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use super::{
     configuracion::administracion::{self, Acceso, Error, Sesion, bandera, entero, opcional},
     empresas::insertar_id,
+    panel::presentacion::cabecera_listado,
 };
 mod api;
 pub(crate) mod asientos;
@@ -956,32 +957,39 @@ fn listado(
     let ruta = seccion.ruta();
     let puede_crear = sesion.cuenta.permiso(seccion.permiso(), "escribir");
     let puede_editar = sesion.cuenta.permiso(seccion.permiso(), "actualizar");
-    let mut html = format!(
-        r#"<header class="d-flex gap-2 flex-wrap align-items-center justify-content-between mb-3"><h1 class="h4 mb-0">{}</h1>"#,
-        seccion.titulo()
-    );
-    if puede_crear {
-        write!(html, r#"<a class="btn btn-primary" href="{ruta}/crear"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>{}</a>"#, seccion.nuevo()).unwrap();
-    }
+    let alta = if puede_crear {
+        format!(r#"<a class="btn btn-primary" href="{ruta}/crear"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>{}</a>"#, seccion.nuevo())
+    } else {
+        String::new()
+    };
+    let icono = match seccion {
+        Seccion::Cuentas => "bi-diagram-3",
+        Seccion::Periodos => "bi-calendar-range",
+        Seccion::Centros => "bi-bullseye",
+    };
+    let mut html = cabecera_listado(seccion.titulo(), "Contabilidad", icono, &alta);
     let busqueda_arbol = if seccion == Seccion::Cuentas {
         " data-plan-busqueda"
     } else {
         ""
     };
-    write!(html, r#"</header><section class="card"><div class="card-body"><form action="{ruta}" method="get" role="search" class="d-flex gap-2 mb-3"{busqueda_arbol}>
+    write!(html, r#"<section class="card clientes-directorio"><div class="card-header bg-body p-3">
+        <form action="{ruta}" method="get" role="search" class="input-group clientes-busqueda"{busqueda_arbol}>
+        <span class="input-group-text bg-body-tertiary"><i class="bi bi-search" aria-hidden="true"></i></span>
         <input class="form-control" type="search" aria-label="Buscar" placeholder="Buscar por código o nombre" name="q" maxlength="120" value="{}">
-        <button class="btn btn-outline-primary">Buscar</button></form>"#, e(consulta)).unwrap();
+        <button class="btn btn-outline-primary">Buscar</button></form></div>"#, e(consulta)).unwrap();
     if seccion == Seccion::Cuentas {
         arbol(&mut html, filas, consulta, puede_crear, puede_editar);
     } else {
         let columnas = if seccion == Seccion::Periodos {
-            "<th>Desde</th><th>Hasta</th>"
+            r#"<th scope="col">Desde</th><th scope="col">Hasta</th>"#
         } else {
-            "<th>Código</th>"
+            r#"<th scope="col">Código</th>"#
         };
-        write!(html, r#"<div class="table-responsive"><table class="table align-middle"><thead><tr><th>Nombre</th>{columnas}<th>Estado</th><th>Acciones</th></tr></thead><tbody>"#).unwrap();
+        write!(html, r#"<div class="table-responsive" role="region" tabindex="0" aria-label="{}"><table class="table table-hover align-middle mb-0">
+        <thead class="clientes-tabla-cabecera"><tr><th scope="col" class="ps-3">Nombre</th>{columnas}<th scope="col">Estado</th><th scope="col" class="text-end pe-3">Acciones</th></tr></thead><tbody>"#, seccion.titulo()).unwrap();
         for fila in filas.iter().take(limite as usize) {
-            write!(html, "<tr><th scope=\"row\">{}</th>", texto(fila, "nombre")).unwrap();
+            write!(html, r#"<tr><th scope="row" class="ps-3">{}</th>"#, texto(fila, "nombre")).unwrap();
             if seccion == Seccion::Periodos {
                 write!(
                     html,
@@ -993,16 +1001,17 @@ fn listado(
             } else {
                 write!(html, "<td>{}</td>", texto(fila, "codigo")).unwrap();
             }
-            write!(html, "<td>{}</td><td>", seccion.estado(fila)).unwrap();
+            write!(html, r#"<td>{}</td><td class="text-end pe-3 text-nowrap">"#, seccion.estado(fila)).unwrap();
             acciones(&mut html, seccion, fila, true, puede_editar);
             html.push_str("</td></tr>");
         }
         if filas.is_empty() {
-            html.push_str(r#"<tr><td colspan="5">No se encontraron registros.</td></tr>"#);
+            let cantidad = if seccion == Seccion::Periodos { 5 } else { 4 };
+            write!(html, r#"<tr><td colspan="{cantidad}" class="clientes-vacio text-center text-body-secondary">No se encontraron registros.</td></tr>"#).unwrap();
         }
         html.push_str("</tbody></table></div>");
         if pagina > 1 || filas.len() > limite as usize {
-            write!(html, r#"<form action="{ruta}" method="get" class="d-flex flex-wrap align-items-center gap-2">
+            write!(html, r#"<form action="{ruta}" method="get" class="card-footer d-flex flex-wrap align-items-center gap-2">
                 <input type="hidden" name="q" value="{}"><input type="hidden" name="per_page" value="{limite}">"#, e(consulta)).unwrap();
             if pagina > 1 {
                 write!(html, r#"<button class="btn btn-outline-secondary" name="page" value="{}">Anterior</button>"#, pagina - 1).unwrap();
@@ -1014,7 +1023,7 @@ fn listado(
             html.push_str("</form>");
         }
     }
-    html.push_str("</div></section>");
+    html.push_str("</section>");
     html
 }
 
@@ -1083,15 +1092,15 @@ fn arbol(
     } else {
         " hidden"
     };
-    write!(html, r#"<section class="plan-cuentas" data-plan-cuentas aria-label="Jerarquía de cuentas">
-        <div class="d-flex flex-wrap justify-content-between gap-2 mb-2">
+    write!(html, r#"<section class="plan-cuentas rounded-bottom" data-plan-cuentas aria-label="Jerarquía de cuentas">
+        <div class="plan-cuentas-barra">
         <span class="text-body-secondary small" role="status" data-plan-total>{cantidad} {etiqueta}{plural}</span>
         <div class="plan-cuentas-controles flex-wrap gap-2" data-plan-controles>
         <button type="button" class="btn btn-sm btn-outline-secondary" data-plan-mostrar="true">Expandir todo</button>
         <button type="button" class="btn btn-sm btn-outline-secondary" data-plan-mostrar="false">Colapsar todo</button>
         </div></div>
-        <p data-plan-sin-coincidencias{sin_coincidencias}>No se encontraron cuentas para esta búsqueda.</p>
-        <p data-plan-vacio{vacio}>Todavía no hay cuentas registradas.</p>
+        <p class="mb-0 py-3 text-center text-body-secondary" data-plan-sin-coincidencias{sin_coincidencias}>No se encontraron cuentas para esta búsqueda.</p>
+        <p class="mb-0 py-3 text-center text-body-secondary" data-plan-vacio{vacio}>Todavía no hay cuentas registradas.</p>
         <ul class="plan-cuentas-raices" role="list">"#).unwrap();
     // Cada nodo se imprime una sola vez. La pila también admite planes antiguos con varios niveles.
     enum Item<'a> {

@@ -220,6 +220,14 @@ impl Cuenta {
                 || ((sucursales.len() == 1).then(|| sucursales[0].id), anio),
                 |(id, periodo)| (Some(id), periodo),
             );
+        let formularios = match self.empresa {
+            Some(empresa) if !empresa.configuracion_inicial_pendiente
+                && self.permiso(crate::modulos::configuracion::formularios::CATALOGO, "leer") =>
+            {
+                crate::modulos::configuracion::formularios::accesos_publicados(db, empresa.id)?
+            }
+            _ => Vec::new(),
+        };
         Ok(Cabecera {
             clave_espacio: format!("{}:{}", self.usuario.id, self.empresa.map_or(0, |e| e.id)),
             ambulatorio: self.permiso("ambulatorio.index", "leer"),
@@ -235,6 +243,7 @@ impl Cuenta {
             periodo,
             anio,
             menu,
+            formularios,
             ordenar_menu,
         })
     }

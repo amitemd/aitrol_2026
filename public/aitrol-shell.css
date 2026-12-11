@@ -54,6 +54,35 @@
     isolation: isolate;
 }
 
+@media screen {
+    .aitrol-module {
+        min-width: 0;
+        padding-inline: clamp(1rem, 1.55vi, 1.5rem);
+        padding-block-end: 1rem;
+    }
+
+    .aitrol-module:not(:has(> :is(.app-content-header, [data-admin-dashboard], .py-3, .py-4))) {
+        padding-block-start: 1rem;
+    }
+
+    .aitrol-module > :is(.app-content-header, .app-content),
+    .aitrol-module > .container-fluid,
+    .aitrol-module > :is(.app-content-header, .app-content) > .container-fluid {
+        padding-inline: 0;
+    }
+
+    .aitrol-module > h1 {
+        margin-block-end: 1rem;
+    }
+
+    .aitrol-module > h1,
+    .aitrol-module > :is(header, .d-flex):not(.app-content-header) h1 {
+        font-size: clamp(1.4rem, 1.15rem + .6vi, 1.75rem);
+        font-weight: 600;
+        overflow-wrap: anywhere;
+    }
+}
+
 .aitrol-red-fondo {
     position: absolute;
     inset: 0;
