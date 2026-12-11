@@ -1,4 +1,7 @@
-use std::{collections::HashMap, io};
+use std::{
+    collections::{BTreeSet, HashMap},
+    io,
+};
 
 use serde_json::{Map, Value};
 
@@ -388,6 +391,7 @@ pub fn guardar(
     usuario: u64,
     paso: Paso,
     datos: &HashMap<String, String>,
+    categorias: &[String],
 ) -> Result<(), Error> {
     let leer = |campo| datos.get(campo).map_or("", |valor| valor.trim());
     let texto = |campo, max| {
@@ -455,7 +459,8 @@ pub fn guardar(
                 VALUES (?,?,?,?,?,{auditoria})"), (empresa, texto("codigo", 60)?, texto("nombre", 100)?, plantilla, usuario))?;
         }
         Paso::Plantillas => {
-            let categoria = elegir(db, empresa, "inv_categorias", id("categoria")?)?.0;
+            let (categorias, marcas) =
+                categorias_plantilla(db, empresa, categorias, leer("categoria"))?;
             let plantilla = if leer("plantilla").is_empty() {
                 let cuentas = cuentas(db, empresa)?;
                 let mut mapa = Map::new();
@@ -478,8 +483,13 @@ pub fn guardar(
             } else {
                 elegir(db, empresa, "inv_plantillas_contables", id("plantilla")?)?.0
             };
+            let parametros = [plantilla, usuario, empresa]
+                .into_iter()
+                .chain(categorias)
+                .map(mysql::Value::from)
+                .collect();
             db.exec_drop(&format!("UPDATE inv_categorias SET id_plantilla_contable = ?, id_usuario_modificacion = ?, updated_at = {marca}
-                WHERE id_empresa = ? AND id = ?"), (plantilla, usuario, empresa, categoria))?;
+                WHERE id_empresa = ? AND id IN ({marcas})"), mysql::Params::Positional(parametros))?;
         }
         Paso::Productos => {
             let (categoria, nombre_categoria) = elegir(db, empresa, "inv_categorias", id("categoria")?)?;
@@ -551,6 +561,44 @@ pub fn guardar(
         }
     }
     Ok(())
+}
+
+fn categorias_plantilla(
+    db: &mut impl Consulta,
+    empresa: u64,
+    elegidas: &[String],
+    categoria_anterior: &str,
+) -> Result<(BTreeSet<u64>, String), Error> {
+    let leer_id = |valor: &str| {
+        valor
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .filter(|id| *id > 0)
+            .ok_or(Error::Datos("Selecciona una o varias categorías válidas."))
+    };
+    let mut categorias = elegidas
+        .iter()
+        .map(|valor| leer_id(valor))
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    if categorias.is_empty() {
+        categorias.insert(leer_id(categoria_anterior)?);
+    }
+    let marcas = vec!["?"; categorias.len()].join(",");
+    let parametros = std::iter::once(empresa)
+        .chain(categorias.iter().copied())
+        .map(mysql::Value::from)
+        .collect();
+    let activas: Vec<u64> = db.exec(
+        format!("SELECT id FROM inv_categorias WHERE id_empresa = ? AND activo AND id IN ({marcas}) ORDER BY id FOR UPDATE"),
+        mysql::Params::Positional(parametros),
+    )?;
+    if activas.len() != categorias.len() {
+        return Err(Error::Datos(
+            "Todas las categorías deben estar activas y pertenecer a tu empresa.",
+        ));
+    }
+    Ok((categorias, marcas))
 }
 
 fn elegir(

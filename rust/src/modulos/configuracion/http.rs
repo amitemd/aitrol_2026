@@ -214,16 +214,30 @@ async fn guardar(
     State(estado): State<Estado>,
     headers: HeaderMap,
     Path(clave): Path<String>,
-    Form(datos): Form<HashMap<String, String>>,
+    Form(campos): Form<Vec<(String, String)>>,
 ) -> Response {
     let Some(paso) = Paso::desde(&clave) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    escritura(&estado, &headers, Some(paso), datos).await
+    let (datos, categorias) = separar_categorias(campos);
+    escritura(&estado, &headers, Some(paso), datos, categorias).await
+}
+
+fn separar_categorias(campos: Vec<(String, String)>) -> (HashMap<String, String>, Vec<String>) {
+    let mut datos = HashMap::new();
+    let mut categorias = Vec::new();
+    for (clave, valor) in campos {
+        if clave == "id_categorias[]" {
+            categorias.push(valor);
+        } else {
+            datos.insert(clave, valor);
+        }
+    }
+    (datos, categorias)
 }
 
 async fn finalizar(State(estado): State<Estado>, headers: HeaderMap) -> Response {
-    escritura(&estado, &headers, None, HashMap::new()).await
+    escritura(&estado, &headers, None, HashMap::new(), Vec::new()).await
 }
 
 async fn escritura(
@@ -231,6 +245,7 @@ async fn escritura(
     headers: &HeaderMap,
     paso: Option<Paso>,
     datos: HashMap<String, String>,
+    categorias: Vec<String>,
 ) -> Response {
     if !origen_valido(estado, headers) {
         return StatusCode::FORBIDDEN.into_response();
@@ -256,7 +271,7 @@ async fn escritura(
             let (hoy, anio) = infraestructura::fecha(db)?;
             let cabecera = cuenta.cabecera(db, seleccion(contexto, empresa.id), anio)?;
             if let Some(paso) = paso {
-                persistencia::guardar(db, empresa.id, cabecera.sucursal, id, paso, &datos)?;
+                persistencia::guardar(db, empresa.id, cabecera.sucursal, id, paso, &datos, &categorias)?;
             } else if pendiente {
                 if cabecera.sucursal.is_none() {
                     return Err(Error::Datos("Selecciona una sucursal de tu empresa para completar la configuración inicial."));
@@ -290,4 +305,30 @@ async fn escritura(
 
 fn seleccion(contexto: Option<(u64, u64, u16)>, empresa: u64) -> Option<(u64, u16)> {
     contexto.and_then(|(id, sucursal, periodo)| (id == empresa).then_some((sucursal, periodo)))
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use axum::{
+        body::Body,
+        extract::FromRequest,
+        http::{Request, header},
+    };
+
+    #[tokio::test]
+    async fn conserva_todas_las_categorias_enviadas_por_el_formulario() {
+        let solicitud = Request::builder()
+            .method("POST")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from("id_categorias%5B%5D=7&plantilla=3&id_categorias%5B%5D=12"))
+            .unwrap();
+        let Form(campos) = Form::<Vec<(String, String)>>::from_request(solicitud, &())
+            .await
+            .unwrap();
+
+        let (datos, categorias) = separar_categorias(campos);
+        assert_eq!(datos["plantilla"], "3");
+        assert_eq!(categorias, ["7", "12"]);
+    }
 }

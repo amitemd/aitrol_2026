@@ -454,7 +454,7 @@ mod pruebas {
                 .map(|(clave, valor)| (clave.to_string(), valor.to_string()))
                 .collect();
             db.escritura(|db| {
-                persistencia::guardar(db, empresa, Some(sucursal), usuario, paso, &datos)
+                persistencia::guardar(db, empresa, Some(sucursal), usuario, paso, &datos, &[])
             })
             .unwrap();
         };
@@ -502,16 +502,49 @@ mod pruebas {
             .unwrap()
             .unwrap()
             .to_string();
-        guardar(
-            &mut db,
-            Paso::Plantillas,
-            &[
-                ("categoria", &categoria),
-                ("codigo", "PL-1"),
-                ("nombre", "Plantilla de prueba"),
-                ("inventario", &cuenta),
-            ],
-        );
+        let nueva_categoria = |db: &mut Conexion, empresa, codigo: &str, activa| {
+            insertar_id(db, "INSERT INTO pg_temp.inv_categorias (id_empresa,codigo,nombre,activo)
+                VALUES (?,?,?,?)", (empresa, codigo, codigo, activa)).unwrap().to_string()
+        };
+        let segunda = nueva_categoria(&mut db, empresa, "SEGUNDA", true);
+        let tercera = nueva_categoria(&mut db, empresa, "TERCERA", true);
+        let inactiva = nueva_categoria(&mut db, empresa, "INACTIVA", false);
+        let ajena = nueva_categoria(&mut db, empresa + 1, "AJENA", true);
+        let datos_plantilla = [
+            ("codigo".into(), "PL-1".into()),
+            ("nombre".into(), "Plantilla de prueba".into()),
+            ("inventario".into(), cuenta),
+        ].into();
+        let asignar = |db: &mut Conexion, datos: &HashMap<String, String>, categorias: &[String]| {
+            db.escritura(|db| {
+                persistencia::guardar(db, empresa, Some(sucursal), usuario, Paso::Plantillas, datos, categorias)
+            })
+        };
+
+        for invalida in [inactiva, ajena] {
+            assert!(matches!(
+                asignar(&mut db, &datos_plantilla, &[categoria.clone(), invalida]),
+                Err(persistencia::Error::Datos(_)),
+            ));
+        }
+        assert_eq!(db.exec_first::<u64,_>(
+            "SELECT COUNT(*) FROM pg_temp.inv_plantillas_contables WHERE id_empresa = ?",
+            (empresa,),
+        ).unwrap(), Some(0));
+
+        asignar(&mut db, &datos_plantilla, &[categoria.clone(), segunda]).unwrap();
+        let plantilla: u64 = db.exec_first(
+            "SELECT id FROM pg_temp.inv_plantillas_contables WHERE id_empresa = ? AND codigo = 'PL-1'",
+            (empresa,),
+        ).unwrap().unwrap();
+        let vinculadas = |db: &mut Conexion| db.exec_first::<u64,_>(
+            "SELECT COUNT(*) FROM pg_temp.inv_categorias WHERE id_empresa = ? AND id_plantilla_contable = ?",
+            (empresa, plantilla),
+        ).unwrap();
+        assert_eq!(vinculadas(&mut db), Some(2));
+        let existentes = [("plantilla".into(), plantilla.to_string())].into();
+        asignar(&mut db, &existentes, &[categoria, tercera]).unwrap();
+        assert_eq!(vinculadas(&mut db), Some(3));
         let estado = consultar(&mut db);
         assert_eq!(estado.completos(), 8);
         assert!(vista::inicio(Some(&estado), true, None).contains("Entrar al sistema"));
@@ -532,6 +565,7 @@ mod pruebas {
                 usuario,
                 Paso::Integracion,
                 &mapeo,
+                &[],
             )
         })
         .unwrap();

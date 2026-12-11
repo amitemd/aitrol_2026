@@ -92,6 +92,7 @@ Rust registra y anula recepciones de compra desde el detalle de la orden. Actual
 Rust registra órdenes de compra y aplica una política de aprobación por monto. El historial conserva al autor, al revisor y el resultado de la decisión.
 Las devoluciones y anulaciones de compras cotejadas conservan el vínculo con las recepciones y el asiento de origen. La anulación de la factura libera el saldo para un nuevo cotejo.
 El historial de importaciones de productos y personas distingue la cola, la lectura del archivo, la revisión y el avance por filas. Las vistas web comparten el aviso de actualización interrumpida.
+La selección múltiple de categorías del catálogo de plantillas en Laravel se incorpora al paso nativo `/configuracion/importaciones/plantillas`. Una plantilla se crea o se reutiliza para las categorías seleccionadas.
 La lectura nativa de XLSX de personas admite hasta 150.000 registros por archivo, incluidos los encabezados del formato legado. La prueba local leyó las 101.962 filas del archivo que superaba el límite anterior.
 Los accesos nativos de Ambulatorio y Hospitalización admiten PostgreSQL. El inventario de rutas distingue los flujos clínicos disponibles de los que aún dependen de Laravel.
 Hospitalización registra ingresos, traslados, egresos, salas y camas. Los ingresos actualizan el perfil clínico cifrado compartido con Laravel.
