@@ -184,7 +184,9 @@
     function columnasDe(tabla, id) {
         const entradas = tabla.campos.flatMap(campo => campo.vinculos.flatMap(vinculo => {
             const destino = vinculo.operaciones.find(op => op.id === id);
-            return destino ? [[vinculo.alias, {...vinculo, origen: destino.origen}]] : [];
+            return destino ? [[vinculo.alias, {
+                ...vinculo, origen: destino.origen, detalle: destino.etiqueta || vinculo.etiqueta,
+            }]] : [];
         }));
         return new Map(entradas);
     }
@@ -203,6 +205,11 @@
 
     function buscarComo(texto) {
         return texto.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim();
+    }
+
+    function coincideDatos(consulta, ...textos) {
+        const conjunto = buscarComo(textos.filter(Boolean).join(' '));
+        return consulta.split(/\s+/).every(palabra => conjunto.includes(palabra));
     }
 
     function vinculosPendientes() {
@@ -945,10 +952,12 @@
         estadoLista.setAttribute('role', 'status');
         const aviso = crear('div', 'fd-confirmar-vinculo');
         aviso.hidden = true;
+        const pistas = crear('div', 'fd-pistas-vinculo');
+        pistas.hidden = true;
         const pie = crear('div', 'fd-objetos-pie');
         const cerrar = boton('Cerrar', 'cerrar-vinculo-directo');
         pie.append(cerrar);
-        dialogo.append(campo, buscador, lista, estadoLista, aviso, pie);
+        dialogo.append(campo, buscador, lista, estadoLista, pistas, aviso, pie);
         cerrar.addEventListener('click', () => dialogo.close());
         dialogo.showModal();
 
@@ -972,7 +981,6 @@
             cambiar.addEventListener('click', () => {
                 otrosDestinos = !otrosDestinos;
                 cambiar.textContent = otrosDestinos ? 'Ver destino actual' : 'Cambiar destino';
-                buscador.value = '';
                 mostrarOpciones();
                 buscador.focus();
             });
@@ -1022,11 +1030,33 @@
             const consulta = buscarComo(buscador.value);
             const visibles = opciones.filter(({operacion, tabla, columna}) => (
                 (otrosDestinos || operacion.id === destinoAnterior)
-                && buscarComo([columna.etiqueta, tabla.etiqueta, operacion.etiqueta].join(' ')).includes(consulta)
+                && coincideDatos(consulta, columna.etiqueta, columna.detalle, tabla.etiqueta, tabla.modulo, operacion.etiqueta)
             ));
             lista.replaceChildren();
-            estadoLista.textContent = visibles.length ? '' : consulta ? 'No hay coincidencias.'
+            estadoLista.textContent = visibles.length ? '' : consulta ? 'No hay columnas vinculables que coincidan en los destinos visibles.'
                 : 'No hay columnas compatibles en este destino.';
+            pistas.replaceChildren();
+            const camposEncontrados = consulta && !visibles.length ? tablas.map(tabla => {
+                const porNombre = tabla.campos.find(campo => !campo.interno && coincideDatos(consulta, campo.etiqueta));
+                const campo = porNombre || tabla.campos.find(campo => !campo.interno && coincideDatos(consulta, campo.descripcion));
+                return {tabla, campo, porNombre: Boolean(porNombre)};
+            }).filter(({campo}) => campo).sort((a, b) => Number(b.porNombre) - Number(a.porNombre)).slice(0, 5) : [];
+            pistas.hidden = !camposEncontrados.length;
+            if (camposEncontrados.length) {
+                pistas.append(crear('h3', 'fd-grupo-vinculo-directo', 'Dónde se guarda ese dato'));
+                for (const {tabla, campo} of camposEncontrados) {
+                    const ver = boton('', 'ver-pista-dato', 'fd-opcion-vinculo-directo');
+                    const estadoColumna = campo.vinculos.length ? 'Revisa el destino y el tipo de control'
+                        : tabla.disponibilidad === 'permiso' ? 'Requiere permiso para vincular' : 'Solo consulta desde el diseñador';
+                    ver.append(icono('table'), crear('strong', '', campo.etiqueta),
+                        crear('small', '', [tabla.modulo, tabla.etiqueta, estadoColumna].filter(Boolean).join(' · ')));
+                    ver.addEventListener('click', () => {
+                        dialogo.close();
+                        mostrarObjetos(accesoDatos, {tabla, campo});
+                    });
+                    pistas.append(ver);
+                }
+            }
             let tablaAnterior;
             for (const opcion of visibles) {
                 const {tabla, operacion, columna} = opcion;
@@ -1040,19 +1070,22 @@
                 elegirColumna.dataset.columna = columna.alias;
                 if (vinculado) elegirColumna.setAttribute('aria-current', 'true');
                 elegirColumna.append(icono(vinculado ? 'check-circle' : 'link-45deg'),
-                    crear('strong', '', columna.etiqueta), crear('small', '', operacion.etiqueta));
+                    crear('strong', '', columna.detalle), crear('small', '', operacion.etiqueta));
                 elegirColumna.addEventListener('click', () => elegir(opcion));
                 lista.append(elegirColumna);
             }
         }
 
+        const nombreCampo = buscarComo((nodo.clave_dato || etiqueta).replaceAll('_', ' '));
+        if (nombreCampo.length >= 3 && tablas.some(tabla => tabla.campos.some(campo => !campo.interno
+            && coincideDatos(nombreCampo, campo.etiqueta)))) buscador.value = nombreCampo;
         buscador.disabled = false;
         buscador.addEventListener('input', mostrarOpciones);
         mostrarOpciones();
         buscador.focus();
     }
 
-    async function mostrarObjetos(control) {
+    async function mostrarObjetos(control, ubicacion) {
         const dialogo = dialogoEditor('Objetos de datos', control);
         dialogo.classList.add('fd-editor-objetos');
         const cerrar = boton('Cerrar', 'cerrar-objetos');
@@ -1083,15 +1116,15 @@
         const navegacion = crear('aside', 'fd-objetos-navegacion');
         const filtro = crear('input', 'form-control form-control-sm');
         filtro.type = 'search';
-        filtro.placeholder = 'Buscar tabla o campo';
+        filtro.placeholder = 'Buscar módulo, tabla o campo';
         filtro.setAttribute('aria-label', filtro.placeholder);
         const arbol = crear('div', 'fd-objetos-arbol');
         const ficha = crear('section', 'fd-objetos-ficha');
         navegacion.append(crear('h3', 'fd-objetos-titulo', 'Tablas'), filtro, arbol);
         contenido.replaceChildren(navegacion, ficha);
         const nodos = nodosFormulario();
-        let activa = tablas.find(tabla => tabla.operaciones.some(op => op.id === estado.operacion)) || tablas[0];
-        let campoActivo = activa.campos.find(campo => campo.vinculos.some(vinculo => vinculo.alias === seleccion?.vinculo));
+        let activa = ubicacion?.tabla || tablas.find(tabla => tabla.operaciones.some(op => op.id === estado.operacion)) || tablas[0];
+        let campoActivo = ubicacion?.campo || activa.campos.find(campo => campo.vinculos.some(vinculo => vinculo.alias === seleccion?.vinculo));
 
         function elegirTabla(tabla, campo) {
             activa = tabla;
@@ -1104,13 +1137,14 @@
 
         function pintarArbol() {
             const busqueda = buscarComo(filtro.value);
-            const visible = tablas.filter(tabla => buscarComo(tabla.etiqueta).includes(busqueda)
-                || tabla.campos.some(campo => buscarComo(campo.etiqueta).includes(busqueda)));
+            const visible = tablas.filter(tabla => coincideDatos(busqueda, tabla.modulo, tabla.etiqueta, tabla.referencia, tabla.descripcion)
+                || tabla.campos.some(campo => coincideDatos(busqueda, tabla.modulo, tabla.etiqueta, campo.etiqueta, campo.descripcion, campo.referencia)));
             arbol.replaceChildren();
             for (const tabla of visible) {
                 const detalle = crear('details', 'fd-objetos-tabla');
                 const encabezado = crear('summary');
                 encabezado.append(icono('table'), document.createTextNode(tabla.etiqueta));
+                if (tabla.modulo) encabezado.append(crear('small', 'fd-objetos-modulo', tabla.modulo));
                 detalle.open = tabla === activa;
                 if (detalle.open) encabezado.setAttribute('aria-current', 'true');
                 encabezado.addEventListener('click', evento => {
@@ -1138,7 +1172,15 @@
         }
 
         function pintarFicha() {
-            ficha.replaceChildren(crear('h3', 'fd-objetos-titulo', activa.etiqueta));
+            const contexto = crear('div', 'fd-contexto-tabla');
+            const modulo = crear('p', '', activa.modulo);
+            const titulo = crear('h3', 'fd-objetos-titulo', activa.etiqueta);
+            const referencia = crear('span', 'fd-referencia-tabla', activa.referencia);
+            referencia.title = 'Referencia enmascarada de la tabla';
+            titulo.append(referencia);
+            contexto.append(modulo, titulo);
+            if (activa.descripcion) contexto.append(crear('p', 'fd-descripcion-tabla', activa.descripcion));
+            ficha.replaceChildren(contexto);
             const operacion = activa.operaciones.find(op => op.id === estado.operacion);
             enLienzo.disabled = !operacion;
             if (activa.operaciones.length) {
@@ -1158,7 +1200,10 @@
                 etiqueta.append(crear('span', '', 'Al enviar'), selector);
                 ficha.append(etiqueta);
             } else {
-                ficha.append(crear('p', 'small text-body-secondary mb-2', 'Estructura disponible para consulta. Esta tabla no tiene operaciones habilitadas para tu perfil.'));
+                const ayuda = activa.disponibilidad === 'permiso'
+                    ? 'Requiere un permiso de escritura para vincular columnas de esta tabla.'
+                    : 'Solo consulta · El diseñador muestra las columnas de esta tabla. Puedes gestionar sus registros desde el módulo de origen.';
+                ficha.append(crear('p', 'fd-estado-tabla', ayuda));
             }
             const disponibles = columnasDe(activa, operacion?.id);
             const tabla = crear('table', 'table table-sm fd-objetos-mapeo');
@@ -1175,6 +1220,8 @@
                 const fila = crear('tr');
                 const titular = crear('th', '', campo.etiqueta);
                 titular.scope = 'row';
+                titular.title = campo.referencia ? 'Referencia enmascarada ' + campo.referencia : '';
+                if (campo.descripcion) titular.append(crear('small', 'fd-pista-columna', campo.descripcion));
                 const celda = crear('td');
                 const vinculo = campo.vinculos.map(vinculo => disponibles.get(vinculo.alias)).find(Boolean);
                 if (campo === campoActivo) {
@@ -1183,7 +1230,7 @@
                     titular.dataset.campoActual = '';
                 }
                 if (vinculo) {
-                    titular.textContent = vinculo.etiqueta;
+                    titular.firstChild.textContent = vinculo.detalle;
                     const selector = crear('select', 'form-select form-select-sm');
                     selector.setAttribute('data-select2-nativo', '');
                     selector.setAttribute('aria-label', 'Control para ' + vinculo.etiqueta);
@@ -1206,7 +1253,9 @@
                     });
                     celda.append(selector);
                 } else {
-                    celda.append(crear('span', 'text-body-secondary', '—'));
+                    const estadoColumna = campo.vinculos.length ? 'Disponible en otra operación'
+                        : campo.interno ? 'Dato del sistema' : 'Solo consulta';
+                    celda.append(crear('span', 'fd-acceso-columna', estadoColumna));
                 }
                 fila.append(titular, crear('td', '', campo.tipo), celda);
                 cuerpo.append(fila);
@@ -1224,6 +1273,7 @@
         });
         pintarArbol();
         pintarFicha();
+        if (ubicacion) ficha.querySelector('[data-campo-actual]')?.focus();
     }
 
     function editarCodigo(control) {

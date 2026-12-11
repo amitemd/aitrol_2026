@@ -6,6 +6,8 @@ use crate::persistencia::{Conexion, Consulta};
 
 use super::{Error, Sesion, datos};
 
+mod nombres;
+
 pub(super) fn explorar(db: &mut Conexion, sesion: &Sesion) -> Result<Value, Error> {
     let esquema = db.sql("DATABASE()", "'public'");
     let filas: Vec<(String, String, String)> = db.exec(
@@ -21,10 +23,10 @@ pub(super) fn explorar(db: &mut Conexion, sesion: &Sesion) -> Result<Value, Erro
         tablas.entry(tabla).or_default().push((columna, tipo));
     }
     let mut objetos = Vec::with_capacity(tablas.len());
-    for (indice, (tabla, columnas)) in tablas.into_iter().enumerate() {
-        let operaciones: Vec<_> = datos::OPERACIONES
+    for (tabla, columnas) in tablas {
+        let disponibles: Vec<_> = datos::OPERACIONES
             .iter()
-            .filter(|op| op.tabla == tabla && op.permitida(sesion))
+            .filter(|op| op.tabla == tabla)
             .filter(|op| {
                 op.requeridos.iter().all(|alias| {
                     datos::VINCULOS.iter().any(|vinculo| {
@@ -35,67 +37,93 @@ pub(super) fn explorar(db: &mut Conexion, sesion: &Sesion) -> Result<Value, Erro
                     })
                 })
             })
+            .collect();
+        let autorizadas: Vec<_> = disponibles
+            .iter()
+            .copied()
+            .filter(|op| op.permitida(sesion))
+            .collect();
+        let operaciones: Vec<_> = autorizadas
+            .iter()
             .map(|op| json!({"id":op.id, "etiqueta":op.etiqueta, "requeridos":op.requeridos}))
             .collect();
-        let campos: Vec<_> = columnas.iter().enumerate().map(|(posicion, (columna, tipo))| {
+        let campos: Vec<_> = columnas.iter().map(|(columna, tipo)| {
             let vinculos: Vec<_> = datos::VINCULOS.iter().filter(|vinculo| vinculo.columna == columna)
                 .filter_map(|vinculo| {
-                    let destinos: Vec<_> = datos::OPERACIONES.iter()
-                        .filter(|op| op.permite(vinculo.alias)
-                            && operaciones.iter().any(|operacion| operacion["id"] == op.id))
-                        .map(|op| json!({"id":op.id,"origen":datos::origen(op.id, vinculo.alias)})).collect();
+                    let destinos: Vec<_> = autorizadas.iter().filter(|op| op.permite(vinculo.alias))
+                        .map(|op| json!({
+                            "id":op.id,"origen":datos::origen(op.id, vinculo.alias),
+                            "etiqueta": etiqueta_del_vinculo(op, vinculo),
+                        })).collect();
                     (!destinos.is_empty()).then(|| json!({
                         "alias":vinculo.alias,"etiqueta":vinculo.etiqueta,"control":vinculo.control,"operaciones":destinos
                     }))
                 }).collect();
-            let etiqueta = etiqueta_campo(&tabla, columna)
-                .map(str::to_owned).unwrap_or_else(|| format!("Campo {:02}", posicion + 1));
-            json!({"etiqueta":etiqueta,"tipo":tipo_visible(tipo),"vinculos":vinculos})
+            let tipo = tipo_visible(tipo);
+            let (etiqueta, descripcion, interno) = nombres::campo(&tabla, columna, tipo);
+            json!({"etiqueta":etiqueta,"descripcion":descripcion,"referencia":nombres::referencia(&tabla, Some(columna)),
+                "tipo":tipo,"interno":interno,"vinculos":vinculos})
         }).collect();
-        let etiqueta = etiqueta_tabla(&tabla)
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("Tabla {:03}", indice + 1));
+        let etiqueta = nombres::tabla(&tabla);
+        let disponibilidad = if disponibles.is_empty() {
+            "consulta"
+        } else if autorizadas.is_empty() {
+            "permiso"
+        } else {
+            "vinculable"
+        };
         objetos.push((
             operaciones.is_empty(),
             etiqueta.clone(),
-            json!({"etiqueta":etiqueta,"campos":campos,"operaciones":operaciones}),
+            json!({"etiqueta":etiqueta,"modulo":nombres::modulo(&tabla),
+                "descripcion":nombres::descripcion(&tabla),"referencia":nombres::referencia(&tabla, None),
+                "disponibilidad":disponibilidad,"campos":campos,"operaciones":operaciones}),
         ));
     }
     objetos.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
     Ok(json!({"tablas":objetos.into_iter().map(|(_, _, tabla)| tabla).collect::<Vec<_>>()}))
 }
 
-fn etiqueta_tabla(tabla: &str) -> Option<&'static str> {
-    Some(match tabla {
-        "amb_catalogos_agenda" => "Catálogos de Ambulatorio",
-        "users" => "Profesionales y usuarios",
-        "erp_clientes" => "Clientes",
-        "erp_proveedores" => "Proveedores",
-        "erp_sucursales" => "Sucursales",
-        "erp_empresas" => "Empresas",
-        "amb_pacientes" => "Pacientes",
-        "amb_turnos" => "Turnos de Ambulatorio",
-        "amb_registros" => "Registros de Ambulatorio",
-        "hosp_camas" => "Camas",
-        "hosp_estancias" => "Estancias hospitalarias",
-        "hosp_habitaciones" => "Habitaciones hospitalarias",
-        "hosp_pisos" => "Pisos hospitalarios",
-        _ => return None,
-    })
+fn etiqueta_del_vinculo(operacion: &datos::Operacion, vinculo: &datos::Vinculo) -> &'static str {
+    match (operacion.categoria, vinculo.alias) {
+        ("especialidad", datos::NOMBRE) => "Nombre de la especialidad",
+        ("consultorio", datos::NOMBRE) => "Nombre del consultorio o quirófano",
+        ("seguro", datos::NOMBRE) => "Nombre del seguro o convenio",
+        ("especialidad", datos::REGISTRO) => "Especialidad a modificar",
+        ("consultorio", datos::REGISTRO) => "Consultorio o quirófano a modificar",
+        ("seguro", datos::REGISTRO) => "Seguro o convenio a modificar",
+        _ => vinculo.etiqueta,
+    }
 }
 
-fn etiqueta_campo(tabla: &str, columna: &str) -> Option<&'static str> {
-    Some(match (tabla, columna) {
-        ("amb_catalogos_agenda", "campo") => "Categoría del catálogo",
-        ("amb_catalogos_agenda", "es_quirofano") => "Es quirófano",
-        ("users", "id_especialidad_ambulatoria") => "Especialidad asignada",
-        (_, "id") => "Registro",
-        (_, "nombre" | "name") => "Nombre",
-        (_, "activo" | "estado") => "Estado",
-        (_, "created_at") => "Fecha de creación",
-        (_, "updated_at") => "Última modificación",
-        _ => return None,
-    })
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn presenta_pistas_utiles_y_oculta_identificadores_tecnicos() {
+        assert_eq!(nombres::tabla("amb_registros"), "Registros de Ambulatorio");
+        assert_eq!(
+            nombres::campo("amb_registros", "id_turno", "Número").0,
+            "Turno relacionado"
+        );
+        assert_eq!(
+            nombres::campo("personas", "apellido", "Texto").0,
+            "Apellidos de la persona"
+        );
+        assert!(nombres::campo("users", "password", "Texto").2);
+        assert_eq!(
+            nombres::campo("users", "password", "Texto").0,
+            "Dato protegido"
+        );
+        assert!(nombres::tabla("zzxyz_xqxq").starts_with("Objeto de datos T-"));
+        let campo = nombres::campo("zzxyz_xqxq", "xxzzqq", "Texto").0;
+        assert!(campo.starts_with("Dato de texto · C-") && !campo.contains("xxzzqq"));
+        assert_ne!(
+            nombres::referencia("personas", Some("id")),
+            nombres::referencia("erp_clientes", Some("id"))
+        );
+    }
 }
 
 fn tipo_visible(tipo: &str) -> &'static str {
