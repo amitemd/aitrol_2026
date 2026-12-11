@@ -31,8 +31,8 @@ const EDITOR: &str = "disenador-formularios.index";
 pub(crate) const CATALOGO: &str = "formularios-dinamicos.index";
 const MAX_CAMPOS: usize = 30;
 const RECURSOS_EDITOR: &str = r#"<script src="/formularios-dinamicos.js?v=7" defer></script>"#;
-const ESTILOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=10">"#;
-const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=14" defer></script>"#;
+const ESTILOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=11">"#;
+const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=15" defer></script>"#;
 const TIPOS: [(&str, &str); 5] = [
     ("texto", "Texto"),
     ("parrafo", "Párrafo"),
@@ -684,7 +684,13 @@ impl Editor<'_> {
             <div class="col-md-4"><label class="form-label" for="formulario-presentacion">Presentación</label><select class="form-select" id="formulario-presentacion" name="presentacion" {presentacion}><option value="pagina" {pagina}>Página</option><option value="modal" {modal}>Ventana modal</option></select></div>
             </div>"#, e(self.titulo)).unwrap();
         if let Some(base) = predeterminado {
-            write!(html, r#"<p class="small text-body-secondary">Los componentes de este lienzo aparecerán en {} al publicar. El módulo conserva sus controles de registro.</p>"#, e(base.titulo())).unwrap();
+            write!(html, r#"<details class="card mb-3" open><summary class="card-header fw-semibold">Formulario original</summary>
+                <iframe class="fd-vista-original" title="Vista del formulario original" sandbox loading="lazy" srcdoc="{}"></iframe></details>
+                <template data-lienzo-zonas>"#, e(&base.vista_previa(sesion.periodo(db)?, &self.lienzo))).unwrap();
+            for (clave, etiqueta) in base.zonas() {
+                write!(html, r#"<option value="{clave}">{}</option>"#, e(etiqueta)).unwrap();
+            }
+            html.push_str(r#"</template><p class="small text-body-secondary">Elige una zona y coloca los componentes en el lienzo. Ajusta su tamaño con las asas o desde Propiedades.</p>"#);
         }
         lienzo::herramientas(&mut html, &self.lienzo);
         html.push_str(r#"</div><div class="card-footer text-end"><button class="btn btn-primary" type="submit" data-lienzo-guardar disabled>Guardar borrador</button></div></form>"#);

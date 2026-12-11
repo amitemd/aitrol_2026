@@ -16,6 +16,8 @@ use crate::{
 pub const RUTA_RETENCION_COMPRA: &str = "/compras/retenciones";
 pub const RUTA_RETENCION_VENTA: &str = "/ventas/retenciones";
 
+use crate::modulos::configuracion::formularios::predeterminados::{self, Base};
+
 pub(super) fn guardar_recibida(
     db: &mut Conexion,
     ambito: &Ambito,
@@ -85,12 +87,17 @@ pub(super) fn guardar_recibida(
             lineas.push(linea);
         }
         validar_saldo(db, ambito, "ventas", origen, valor, total)?;
+        let mut fiscal = Value::Null;
+        predeterminados::capturar(db, empresa, usuario, Base::RetencionVenta, datos, &mut fiscal)
+            .map_err(super::compra::error_formulario)?;
         let marca = marca(db);
         let id = insertar_id(db, &format!("INSERT INTO com_documentos
             (id_empresa,id_sucursal,modulo,tipo,numero,emisor,id_cliente,tercero,fecha,id_documento_origen,subtotal,
-             impuesto,total,observacion,id_usuario_creacion,created_at,updated_at)
-            VALUES (?,?,'ventas','retenciones',?,?,?,?,?,?,?,0,?,?,?,{marca},{marca})"),
-            (empresa,sucursal,numero,cliente,cliente,tercero,fecha,origen,total,total,observacion,usuario))?;
+             impuesto,total,observacion,id_usuario_creacion,datos_factura,created_at,updated_at)
+            VALUES (?,?,'ventas','retenciones',?,?,?,?,?,?,?,0,?,?,?,?,{marca},{marca})"),
+            mysql::Params::Positional(vec![empresa.into(),sucursal.into(),numero.into(),cliente.into(),cliente.into(),
+                tercero.into(),fecha.into(),origen.into(),total.into(),total.into(),observacion.into(),usuario.into(),
+                fiscal.as_object().map(|_| fiscal.to_string()).into()]))?;
         for (descripcion, linea) in lineas {
             db.exec_drop("INSERT INTO com_lineas (id_empresa,id_documento,descripcion,tipo_retencion,codigo_retencion,base_retencion,
                 porcentaje_retencion,cantidad,precio,tasa,subtotal,impuesto,total) VALUES (?,?,?,?,?,?,?,1000,?,0,?,0,?)",
@@ -268,7 +275,8 @@ pub fn guardar(
     datos: &Value,
 ) -> Result<Guardada, Error> {
     let solicitud = validar(datos, ambito, hoy)?;
-    db.escritura(|db| registrar(db, ambito, usuario, config, solicitud))
+    let entrada = datos.as_object().ok_or_else(|| campo("retencion", "Completa la retención."))?;
+    db.escritura(|db| registrar(db, ambito, usuario, config, solicitud, entrada))
 }
 
 fn registrar(
@@ -277,6 +285,7 @@ fn registrar(
     usuario: u64,
     config: Fiscal,
     mut solicitud: Solicitud<'_>,
+    entrada: &serde_json::Map<String, Value>,
 ) -> Result<Guardada, Error> {
     let empresa = ambito.empresa;
     let emisor = obtener_emisor(db, ambito)?;
@@ -309,10 +318,12 @@ fn registrar(
         &impuestos,
         &pagos,
     );
-    let fiscal = json!({
+    let mut fiscal = json!({
         "numero":identidad.numero,"clave_acceso":identidad.clave_acceso,"ambiente":config.ambiente.to_string(),
         "tipo_emision":"1","xml_retencion":xml,"estado_retencion":"Generada · pendiente de firma y envío"
     });
+    predeterminados::capturar(db, empresa, usuario, Base::RetencionCompra, entrada, &mut fiscal)
+        .map_err(super::compra::error_formulario)?;
     let marca = marca(db);
     let id = insertar_id(db, &format!("INSERT INTO com_documentos
         (id_empresa,id_sucursal,modulo,tipo,numero,emisor,id_proveedor,tercero,fecha,id_documento_origen,subtotal,

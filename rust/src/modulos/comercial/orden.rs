@@ -56,23 +56,31 @@ async fn nueva(State(estado): State<Estado>, headers: HeaderMap) -> Response {
         let periodo=sesion.periodo(db)?;
         let (hoy,anio)=fecha(db)?;
         let emision=if periodo==anio {hoy} else {format!("{periodo}-01-01")};
-        let html=format!(r#"<div class="app-content py-3"><div class="container-fluid">
+        use crate::modulos::configuracion::formularios::predeterminados::{self, Base};
+        let extension=predeterminados::renderizar(db,sesion.empresa,&sesion.cuenta,Base::OrdenCompra,"orden-compra")?;
+        sesion.pagina(db,"Nueva orden de compra",ORDEN,&formulario(&emision, periodo, &extension))
+    }).await
+}
+
+pub(in crate::modulos) fn formulario(emision: &str, periodo: u16, extension: &crate::modulos::configuracion::formularios::predeterminados::Secciones) -> String {
+    let recursos = extension.recursos();
+    let (cabecera, lineas, pie, adicional) = (extension.zona("cabecera"), extension.zona("lineas"), extension.zona("pie"), extension.al_final());
+    format!(r#"<div class="app-content py-3"><div class="container-fluid">
           <a class="btn btn-sm btn-outline-secondary mb-3" href="{RUTA_ORDENES}">Volver a órdenes</a>
-          <form class="card" method="post" action="{RUTA_ORDENES}" data-orden-compra>
+          <form class="card" method="post" action="{RUTA_ORDENES}" data-orden-compra data-formulario-extension>
             <h1 class="card-header h5">Nueva orden de compra</h1><div class="card-body">
             <div class="row g-3 mb-3">
               <label class="col-md-3">Número<input class="form-control" name="numero" required maxlength="60"></label>
               <label class="col-md-3">Fecha<input class="form-control" type="date" name="fecha" required value="{emision}" min="{periodo}-01-01" max="{periodo}-12-31"></label>
               <label class="col-md-6">Proveedor<select class="form-select" name="id_tercero" required data-orden-catalogo="proveedores"><option></option></select></label>
-            </div><div data-orden-lineas>{}</div><button class="btn btn-outline-primary my-3" type="button" data-orden-agregar>Agregar línea</button>
+            </div>{cabecera}<div data-orden-lineas>{}</div><button class="btn btn-outline-primary my-3" type="button" data-orden-agregar>Agregar línea</button>
             <template data-orden-plantilla>{}</template>
-            <label class="d-block">Observación<textarea class="form-control" name="observacion" rows="2" maxlength="500"></textarea></label>
+            {lineas}<label class="d-block">Observación<textarea class="form-control" name="observacion" rows="2" maxlength="500"></textarea></label>
+            {pie}{adicional}
             <p class="mt-3 mb-2" role="status" data-orden-total></p>
             <p role="alert" data-orden-error hidden></p>
             <button class="btn btn-primary" type="submit">Guardar orden</button>
-          </div></form></div></div>"#,fila(),fila());
-        sesion.pagina(db,"Nueva orden de compra",ORDEN,&html)
-    }).await
+          </div></form></div></div>{recursos}"#,fila(),fila())
 }
 
 fn fila() -> &'static str {
@@ -269,6 +277,9 @@ async fn detalle(
             "SELECT estado,responsable,motivo,monto_minimo,{fecha} FROM com_decisiones_orden_compra WHERE id_empresa=? AND id_orden=? ORDER BY id"),(empresa,id))?;
         let lineas:Vec<(String,u64,u64,u64)>=db.exec("SELECT descripcion,cantidad,precio,total FROM com_lineas
             WHERE id_empresa=? AND id_documento=? ORDER BY id",(empresa,id))?;
+        let fiscal: Option<String> = db.exec_first("SELECT datos_factura FROM com_documentos
+            WHERE id_empresa=? AND id_sucursal=? AND id=? AND datos_factura IS NOT NULL",
+            (empresa,sesion.sucursal()?,id))?;
         let dec=super::xml_compra::decimal;
         let mut html=format!(r#"<div class="app-content py-3"><div class="container-fluid"><a href="{RUTA_ORDENES}/aprobaciones">Volver a aprobaciones</a>
             <section class="card my-3"><header class="card-header"><h1 class="h5">Orden {}</h1>
@@ -278,7 +289,11 @@ async fn detalle(
         for (descripcion,cantidad,precio,total) in lineas {
             write!(html,"<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",e(&descripcion),dec(cantidad,3),dec(precio,4),dec(total,2)).unwrap();
         }
-        html.push_str("</tbody></table></div><h2 class=\"h6\">Historial de aprobación</h2><ul>");
+        html.push_str("</tbody></table></div>");
+        if let Some(fiscal) = fiscal.and_then(|dato| serde_json::from_str(&dato).ok()) {
+            crate::modulos::configuracion::formularios::predeterminados::detalle(&mut html, &fiscal);
+        }
+        html.push_str("<h2 class=\"h6\">Historial de aprobación</h2><ul>");
         for (estado,responsable,motivo,umbral,fecha) in historial {
             write!(html,"<li>{} · {} · {}",estado_etiqueta(&estado),e(&responsable),e(&fecha)).unwrap();
             if let Some(umbral)=umbral {write!(html," · Umbral USD {}",dec(umbral,2)).unwrap();}

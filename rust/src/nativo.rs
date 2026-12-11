@@ -1281,23 +1281,49 @@ mod pruebas {
             let sql = r#"{"sql":"SELECT id, nombre, codigo FROM productos ORDER BY nombre LIMIT 50"}"#;
             let resultado = pedir("POST", &consulta, &sesion, sql, 200);
             assert!(resultado.contains("Producto editado"));
-            let ajeno = pedir("POST", &consulta, &sesion_ajena, sql, 200);
-            assert!(!ajeno.contains("Producto editado"));
+            let resultado_ajeno = pedir("POST", &consulta, &sesion_ajena, sql, 200);
+            assert!(!resultado_ajeno.contains("Producto editado"));
             pedir("POST", &consulta, &sesion, r#"{"sql":"SELECT id_empresa FROM productos"}"#, 422);
 
             let empresa: u64 = db.exec_first("SELECT id_empresa FROM users WHERE id=?", (propio,)).unwrap().unwrap();
+            let id_producto: u64 = db.exec_first("SELECT id FROM inv_productos WHERE id_empresa=? AND nombre='Producto editado'", (empresa,)).unwrap().unwrap();
+            let otra_empresa: u64 = db.exec_first("SELECT id_empresa FROM users WHERE id=?", (ajeno,)).unwrap().unwrap();
+            let id_relacion = 1_000_000_000 + empresa;
+            db.exec_drop("INSERT INTO inv_categorias (id,id_empresa,codigo,nombre,activo)
+                VALUES (?,?,'CAT-SQL','Categoría de consulta',TRUE)", (id_relacion,empresa)).unwrap();
+            db.exec_drop("INSERT INTO inv_unidades (id,id_empresa,codigo,nombre,activo)
+                VALUES (?,?,'UNI-OTRA','Unidad de otra empresa',TRUE)", (id_relacion,otra_empresa)).unwrap();
+            db.exec_drop("UPDATE inv_productos SET id_categoria=? WHERE id_empresa=? AND id=?",
+                (id_relacion,empresa,id_producto)).unwrap();
+            let cruzada = r#"{"sql":"SELECT p.id, p.nombre, u.nombre AS unidad FROM productos p LEFT JOIN unidades u ON p.id_categoria=u.id ORDER BY p.nombre"}"#;
+            let resultado = pedir("POST", &consulta, &sesion, cruzada, 200);
+            assert!(resultado.contains("Producto editado") && !resultado.contains("Unidad de otra empresa"));
+            let union = r#"{"sql":"SELECT p.id, p.nombre, c.nombre AS categoria FROM productos p LEFT JOIN categorias c ON p.id_categoria=c.id ORDER BY p.nombre"}"#;
+            assert!(pedir("POST", &consulta, &sesion, union, 200).contains("Categoría de consulta"));
+            assert!(!pedir("POST", &consulta, &sesion_ajena, union, 200).contains("Categoría de consulta"));
             let compra_base = format!("{diseno}/predeterminados/compra");
-            assert!(pedir("GET", &compra_base, &sesion, "", 200).contains("Orden del cliente"));
+            let vista_base = pedir("GET", &compra_base, &sesion, "", 200);
+            for control in ["Orden de compra del cliente", "Formulario original", "Datos del comprobante", "Precio unitario"] {
+                assert!(vista_base.contains(control), "{control}");
+            }
+            assert!(pedir("GET", &format!("{diseno}/predeterminados/orden-compra"), &sesion, "", 200).contains("Guardar orden"));
             let alta = "/compras/documentos/crear";
             let inicial = pedir("GET", alta, &sesion, "", 200);
-            assert!(inicial.contains("campos_personalizados[orden_cliente]"));
+            let formulario_normal = inicial.split_once("data-compra-nativa").unwrap().1;
+            let comprobante = formulario_normal.split_once("Datos del comprobante").unwrap().1.split_once("</section>").unwrap().0;
+            assert!(comprobante.contains("campos_personalizados[orden_cliente]"));
+            assert!(comprobante.contains(r#"data-formulario-zona="cabecera""#));
             let formulario_compra = json!({"titulo":"Ampliación de compras", "lienzo":{"base":"compra","elementos":[
-                {"tipo":"texto","etiqueta":"Orden del cliente","clave_dato":"orden_cliente"},
-                {"tipo":"opciones","etiqueta":"Artículo de referencia","clave_dato":"articulo", "consulta_sql":{
-                    "sql":"SELECT id, nombre, codigo FROM productos ORDER BY nombre LIMIT 50", "valor":"id", "etiqueta":"nombre", "buscar":true,
+                {"tipo":"texto","etiqueta":"Orden del cliente","clave_dato":"orden_cliente","zona":"cabecera",
+                 "ancho":4,"alto":80,"posicion":{"x":24,"y":10}},
+                {"tipo":"opciones","etiqueta":"Artículo de referencia","clave_dato":"articulo","zona":"lineas", "consulta_sql":{
+                    "sql":"SELECT id, nombre, codigo FROM productos ORDER BY nombre LIMIT 50", "valor":"id", "etiqueta":["nombre","codigo"], "buscar":true,
                     "completar":{"codigo_ref":"codigo"}}},
                 {"tipo":"texto","etiqueta":"Código de referencia","clave_dato":"codigo_ref"}
             ]}});
+            let mut ubicacion_invalida = formulario_compra.clone();
+            ubicacion_invalida["lienzo"]["elementos"][0]["zona"] = json!("otra");
+            pedir("POST", diseno, &sesion, &ubicacion_invalida.to_string(), 422);
             pedir("POST", diseno, &sesion, &formulario_compra.to_string(), 200);
             let plantilla_compra: u64 = db.exec_first("SELECT id FROM formularios_dinamicos WHERE titulo=? ORDER BY id DESC LIMIT 1", ("Ampliación de compras",)).unwrap().unwrap();
             pedir("GET", &compra_base, &sesion, "", 303);
@@ -1305,18 +1331,22 @@ mod pruebas {
             let buscar = format!("{borrador}/opciones/1?q=Producto%20editado");
             assert!(pedir("GET", &buscar, &sesion, "", 200).contains("Producto editado"));
             pedir("GET", &buscar, &sesion_ajena, "", 404);
-            let id_producto: u64 = db.exec_first("SELECT id FROM inv_productos WHERE id_empresa=? AND nombre='Producto editado'", (empresa,)).unwrap().unwrap();
             let probar = |id: String| json!({"revision":1,"respuestas":["OC-DEMO",id,"Código enviado por el navegador"]}).to_string();
             pedir("POST", &format!("{borrador}/sandbox"), &sesion, &probar("99999999".into()), 422);
             pedir("POST", &format!("{borrador}/sandbox"), &sesion, &probar(id_producto.to_string()), 200);
             assert!(!pedir("GET", alta, &sesion, "", 200).contains("Artículo de referencia"));
             pedir("POST", &format!("{borrador}/publicar"), &sesion, r#"{"revision":1}"#, 200);
-            assert!(pedir("GET", alta, &sesion, "", 200).contains("Artículo de referencia"));
+            let publicada = pedir("GET", alta, &sesion, "", 200);
+            let formulario_normal = publicada.split_once("data-compra-nativa").unwrap().1;
+            let comprobante = formulario_normal.split_once("Datos del comprobante").unwrap().1.split_once("</section>").unwrap().0;
+            assert!(comprobante.contains("--fd-columnas:4;--fd-alto-objeto:80px;min-height:80px;--fd-pos-x:24px;--fd-pos-y:10px"));
+            assert!(formulario_normal.split_once("Productos y servicios").unwrap().1.contains("Artículo de referencia"));
+            assert_eq!(formulario_normal.matches(r#"name="revision_campos""#).count(), 1);
             assert!(!pedir("GET", alta, &sesion_ajena, "", 200).contains("Artículo de referencia"));
             let revision: u64 = db.exec_first("SELECT id FROM formularios_versiones WHERE id_formulario=?", (plantilla_compra,)).unwrap().unwrap();
             let buscar = format!("{compra_base}/opciones/1?revision={revision}&q=Producto%20editado");
             let opciones = pedir("GET", &buscar, &sesion, "", 200);
-            assert!(opciones.contains("Producto editado") && opciones.contains("PRODUCTO-PRUEBA-"));
+            assert!(opciones.contains("Producto editado | PRODUCTO-PRUEBA-"));
             pedir("GET", &buscar, &sesion_ajena, "", 409);
             pedir("GET", &format!("/formularios-dinamicos/{plantilla_compra}"), &sesion, "", 404);
             let unidad = crate::modulos::empresas::insertar_id(&mut db,

@@ -1,4 +1,4 @@
-use std::fmt::Write;
+use std::{collections::BTreeMap, fmt::Write};
 
 use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
@@ -12,7 +12,7 @@ use crate::{
 use super::{Error, Sesion, consultas};
 
 pub(in crate::modulos) const RECURSOS: &str = concat!(
-    r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=10">"#,
+    r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=11">"#,
     r#"<script src="/formularios-dinamicos.js?v=7" defer></script>"#,
 );
 
@@ -20,10 +20,19 @@ pub(in crate::modulos) const RECURSOS: &str = concat!(
 pub(in crate::modulos) enum Base {
     Compra,
     Venta,
+    OrdenCompra,
+    RetencionCompra,
+    RetencionVenta,
 }
 
 impl Base {
-    pub(super) const ACTIVAS: &[Self] = &[Self::Compra, Self::Venta];
+    pub(super) const ACTIVAS: &[Self] = &[
+        Self::Compra,
+        Self::OrdenCompra,
+        Self::RetencionCompra,
+        Self::Venta,
+        Self::RetencionVenta,
+    ];
 
     pub(super) fn desde(clave: &str) -> Option<Self> {
         Self::ACTIVAS
@@ -36,6 +45,9 @@ impl Base {
         match self {
             Self::Compra => "compra",
             Self::Venta => "venta",
+            Self::OrdenCompra => "orden-compra",
+            Self::RetencionCompra => "retencion-compra",
+            Self::RetencionVenta => "retencion-venta",
         }
     }
 
@@ -43,6 +55,9 @@ impl Base {
         match self {
             Self::Compra => "Compras · Nueva compra",
             Self::Venta => "Ventas · Nueva factura",
+            Self::OrdenCompra => "Compras · Nueva orden de compra",
+            Self::RetencionCompra => "Compras · Nueva retención",
+            Self::RetencionVenta => "Ventas · Registrar retención recibida",
         }
     }
 
@@ -50,17 +65,133 @@ impl Base {
         match self {
             Self::Compra => "compras.documentos.index",
             Self::Venta => "ventas.documentos.index",
+            Self::OrdenCompra => "compras.ordenes-compra.index",
+            Self::RetencionCompra => "compras.retenciones.index",
+            Self::RetencionVenta => "ventas.retenciones.index",
         }
     }
 
     pub(super) fn plantilla(self) -> Value {
         let componentes = match self {
             Self::Compra => {
-                json!([{"tipo":"texto","etiqueta":"Orden del cliente","clave_dato":"orden_cliente","ancho":6}])
+                json!([{"tipo":"texto","etiqueta":"Orden de compra del cliente","clave_dato":"orden_cliente","ancho":4,"zona":"cabecera"}])
             }
-            Self::Venta => json!([]),
+            _ => json!([]),
         };
         json!({"base":self.clave(),"ancho":1080,"alto":240,"elementos":componentes})
+    }
+
+    pub(super) fn zonas(self) -> [(&'static str, &'static str); 4] {
+        let (cabecera, lineas, pie) = match self {
+            Self::Compra => (
+                "Datos del comprobante",
+                "Productos y servicios",
+                "Pago y observación",
+            ),
+            Self::Venta => (
+                "Cliente y comprobante",
+                "Productos y servicios",
+                "Pago y observación",
+            ),
+            Self::OrdenCompra => (
+                "Proveedor y datos de la orden",
+                "Productos y servicios",
+                "Observación",
+            ),
+            Self::RetencionCompra => (
+                "Sustento tributario",
+                "Conceptos de retención",
+                "Observación",
+            ),
+            Self::RetencionVenta => (
+                "Factura de origen y retención",
+                "Conceptos de retención",
+                "Antes de registrar",
+            ),
+        };
+        [
+            ("cabecera", cabecera),
+            ("lineas", lineas),
+            ("pie", pie),
+            ("adicional", "Datos adicionales"),
+        ]
+    }
+
+    pub(super) fn vista_previa(self, periodo: u16, lienzo: &Value) -> String {
+        use crate::modulos::comercial::{orden, vista};
+        let hoy = format!("{periodo}-01-01");
+        let hoy = hoy.as_str();
+        let campos = super::lienzo::guardar(&json!({"lienzo":lienzo})).ok();
+        let extension = Secciones {
+            revision: None,
+            zonas: self.zonas().into_iter().map(|(clave, etiqueta)| {
+                let bloque = campos.as_ref().and_then(Value::as_array).map_or_else(String::new,
+                    |campos| super::lienzo::renderizar_extension(campos, "vista-original", clave));
+                (clave, format!(
+                    r#"<p class="small text-primary-emphasis border border-primary-subtle rounded p-2 mt-2 mb-0">{etiqueta} · Editar zona en el lienzo</p>{bloque}"#
+                ))
+            }).collect(),
+        };
+        let controles = match self {
+            Self::Compra => vista::formulario_compra(hoy, periodo, true, &extension, &extension),
+            Self::Venta => vista::formulario_venta(hoy, periodo, &[], &extension),
+            Self::OrdenCompra => orden::formulario(hoy, periodo, &extension),
+            Self::RetencionCompra => vista::formulario_retencion(hoy, periodo, None, &extension),
+            Self::RetencionVenta => {
+                vista::formulario_retencion_recibida(hoy, periodo, None, &extension)
+            }
+        };
+        // Las líneas que el formulario crea al cargar también se muestran en la vista estática.
+        let controles = if let Some((inicio, plantilla)) =
+            controles.split_once("<template data-compra-plantilla>")
+            && let Some((fila, fin)) = plantilla.split_once("</template>")
+        {
+            format!("{inicio}{fila}{fin}")
+        } else {
+            controles
+        };
+        format!(
+            r#"<!doctype html><html lang="es"><meta charset="utf-8"><link rel="stylesheet" href="/adminlte/css/adminlte.min.css"><link rel="stylesheet" href="/clientes.css"><link rel="stylesheet" href="/formularios-lienzo.css?v=11"><main class="p-2" inert>{controles}</main></html>"#
+        )
+    }
+}
+
+#[derive(Default)]
+pub(in crate::modulos) struct Secciones {
+    revision: Option<u64>,
+    zonas: BTreeMap<&'static str, String>,
+}
+
+impl Secciones {
+    pub(in crate::modulos) fn zona(&self, clave: &str) -> &str {
+        self.zonas.get(clave).map_or("", String::as_str)
+    }
+
+    pub(in crate::modulos) fn al_final(&self) -> String {
+        let contenido = self.zona("adicional");
+        let mut html = if contenido.is_empty() {
+            String::new()
+        } else {
+            format!(
+                r#"<section class="ficha-bloque"><h2 class="h6 mb-3">Datos adicionales</h2>{contenido}</section>"#
+            )
+        };
+        if let Some(revision) = self.revision {
+            write!(
+                html,
+                r#"<input type="hidden" name="revision_campos" value="{revision}">"#
+            )
+            .unwrap();
+        }
+        html
+    }
+
+    pub(in crate::modulos) fn recursos(&self) -> &'static str {
+        if self.revision.is_some() {
+            RECURSOS
+        } else {
+            ""
+        }
     }
 }
 
@@ -177,14 +308,19 @@ impl Extension {
 
 pub(super) fn cargar(db: &mut Conexion, empresa: u64, base: Base) -> Result<Extension, Error> {
     let columna = columna_base(db, "v");
-    let publicada: Option<(u64, String)> = db.exec_first(
-        format!(
-            "SELECT v.id,v.campos
+    let publicada: Option<(u64, String)> =
+        if crate::modulos::panel::infraestructura::existe(db, "formularios_versiones", None)? {
+            db.exec_first(
+                format!(
+                    "SELECT v.id,v.campos
         FROM formularios_versiones v JOIN formularios_dinamicos f ON f.id=v.id_formulario
         WHERE f.id_empresa=? AND {columna}=? ORDER BY v.id DESC LIMIT 1"
-        ),
-        (empresa, base.clave()),
-    )?;
+                ),
+                (empresa, base.clave()),
+            )?
+        } else {
+            None
+        };
     if let Some((revision, campos)) = publicada {
         let campos = serde_json::from_str(&campos).map_err(|_| Error::Base)?;
         return Ok(Extension { revision, campos });
@@ -209,13 +345,13 @@ pub(in crate::modulos) fn renderizar(
     cuenta: &Cuenta,
     base: Base,
     instancia: &str,
-) -> Result<String, Error> {
+) -> Result<Secciones, Error> {
     let Extension {
         revision,
         mut campos,
     } = cargar(db, empresa, base)?;
     if campos.is_empty() {
-        return Ok(String::new());
+        return Ok(Secciones::default());
     }
     consultas::cargar_predefinidas(db, empresa, cuenta, &mut campos)?;
     let ruta = super::DISENO;
@@ -229,13 +365,18 @@ pub(in crate::modulos) fn renderizar(
             base.clave()
         ));
     }
-    let mut html = format!(
-        r#"<section class="ficha-bloque" data-campos-personalizados><h2 class="h6 mb-3">Datos adicionales</h2>
-        <input type="hidden" name="revision_campos" value="{revision}">"#
-    );
-    super::lienzo::renderizar_extension(&mut html, &campos, instancia);
-    html.push_str("</section>");
-    Ok(html)
+    let zonas = base
+        .zonas()
+        .into_iter()
+        .filter_map(|(zona, _)| {
+            let html = super::lienzo::renderizar_extension(&campos, instancia, zona);
+            (!html.is_empty()).then_some((zona, html))
+        })
+        .collect();
+    Ok(Secciones {
+        revision: Some(revision),
+        zonas,
+    })
 }
 
 pub(in crate::modulos) fn capturar(

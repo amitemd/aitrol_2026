@@ -350,6 +350,7 @@ fn buscar(
         clave_acceso,
         ambiente,
         estado_sri,
+        extension: serde_json::json!({"campos_personalizados":datos["campos_personalizados"]}),
         xml_compra: datos["xml_recibido"].as_str().is_some_and(|xml| !xml.is_empty()),
         respaldo_mime: datos["respaldo_compra"]["ruta"].as_str()
             .filter(|ruta| !ruta.is_empty())

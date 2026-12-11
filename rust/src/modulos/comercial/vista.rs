@@ -291,8 +291,13 @@ pub(super) fn formulario_cobro(d: &Documento, hoy: &str, saldo: u64, cuentas: &[
           </div></form></div></div>"#,d.id,escapar(&d.numero),escapar(&d.tercero),importe(saldo),escapar(&d.fecha))
 }
 
-pub fn formulario_compra(hoy: &str, periodo: u16, puede_cotejar: bool, manual: &str, extension_xml: &str) -> String {
-    let recursos = crate::modulos::configuracion::formularios::predeterminados::RECURSOS;
+use crate::modulos::configuracion::formularios::predeterminados::Secciones;
+
+pub fn formulario_compra(hoy: &str, periodo: u16, puede_cotejar: bool, manual: &Secciones, extension_xml: &Secciones) -> String {
+    let recursos = manual.recursos();
+    let (cabecera, lineas, pie, adicional) = (manual.zona("cabecera"), manual.zona("lineas"), manual.zona("pie"), manual.al_final());
+    let (xml_cabecera, xml_lineas, xml_pie, xml_adicional) = (
+        extension_xml.zona("cabecera"), extension_xml.zona("lineas"), extension_xml.zona("pie"), extension_xml.al_final());
     let fecha = if hoy.get(..4).is_some_and(|anio| anio.parse() == Ok(periodo)) {
         hoy.to_owned()
     } else { format!("{periodo}-01-01") };
@@ -325,6 +330,7 @@ pub fn formulario_compra(hoy: &str, periodo: u16, puede_cotejar: bool, manual: &
             </form>
             <form class="d-none" data-xml-confirmar data-formulario-extension method="post" action="/compras/documentos">
               <p class="fw-semibold mb-2" data-xml-factura></p>
+              {xml_cabecera}
               {cotejo}
               <p class="small text-body-secondary" data-xml-ayuda>Los productos inventariables vinculados ingresan a la bodega principal. Las líneas sin producto se registran como gasto.</p>
               <div class="table-responsive"><table class="table align-middle"><thead><tr>
@@ -336,12 +342,13 @@ pub fn formulario_compra(hoy: &str, periodo: u16, puede_cotejar: bool, manual: &
                   <label class="d-none" data-cotejo-vinculo><span class="visually-hidden">Línea de la orden de compra</span>
                     <select class="form-select" data-cotejo-linea data-select2-notificar disabled><option value="">Seleccionar línea de la orden</option></select>
                     <small class="text-body-secondary" data-cotejo-saldo></small></label></td></tr></template>
+              {xml_lineas}
               <div class="row g-2 mb-3">
                 <label class="col-md-6 d-none" data-xml-pago>Forma de pago<select name="forma_pago" class="form-select mt-1"><option value="">Seleccionar</option>{pagos}</select></label>
                 <label class="col-md-6">Días de crédito<input name="plazo_dias" class="form-control mt-1" type="number" min="0" max="3650"></label>
                 <label class="col-12">Observación<textarea name="observacion" class="form-control mt-1" maxlength="500" rows="2"></textarea></label>
               </div>
-              {extension_xml}
+              {xml_pie}{xml_adicional}
               <button type="submit" class="btn btn-primary">Confirmar compra del XML</button>
             </form>
           </div>
@@ -362,6 +369,7 @@ pub fn formulario_compra(hoy: &str, periodo: u16, puede_cotejar: bool, manual: &
                 <label class="col-12">Clave de acceso del proveedor<input name="clave_acceso" class="form-control mt-1" inputmode="numeric" maxlength="49" pattern="[0-9]{{49}}"></label>
               </div>
               <label data-campo-numero hidden>Número de comprobante<input name="numero" class="form-control mt-1" maxlength="60" required disabled></label>
+              {cabecera}
             </section>
             <section class="ficha-bloque"><div class="d-flex justify-content-between align-items-center gap-2 mb-2">
               <h2 class="h6 mb-0">Productos y servicios</h2><button class="btn btn-sm btn-outline-primary" type="button" data-compra-agregar>Agregar línea</button></div>
@@ -376,21 +384,23 @@ pub fn formulario_compra(hoy: &str, periodo: u16, puede_cotejar: bool, manual: &
                 <label class="col-sm-2" data-compra-tasa>IVA (%)<input name="tasa" class="form-control mt-1" type="number" step="0.01" min="0" max="100" value="0"></label>
                 <div class="col-sm-2 d-flex align-items-end"><button class="btn btn-outline-danger" type="button" data-compra-quitar>Quitar línea</button></div>
               </fieldset></template>
+              {lineas}
             </section>
             <div class="row g-3">
               <label class="col-md-8">Forma de pago<select name="forma_pago" class="form-select mt-1" required><option value="">Seleccionar</option>{pagos}</select></label>
               <label class="col-md-4">Días de crédito<input name="plazo_dias" type="number" class="form-control mt-1" min="0" max="3650" value="0"></label>
               <label class="col-12">Observación<textarea name="observacion" class="form-control mt-1" maxlength="500" rows="2"></textarea></label>
             </div>
-            {manual}
+            {pie}{adicional}
           </div>
           <div class="card-footer d-flex justify-content-end gap-2"><a href="/compras/documentos" class="btn btn-outline-secondary">Cancelar</a>
             <button type="submit" class="btn btn-primary">Registrar compra</button></div>
         </form></div></div>{recursos}"#)
 }
 
-pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)], extension: &str) -> String {
-    let recursos = if extension.is_empty() { "" } else { crate::modulos::configuracion::formularios::predeterminados::RECURSOS };
+pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)], extension: &Secciones) -> String {
+    let recursos = extension.recursos();
+    let (cabecera, lineas, pie, adicional) = (extension.zona("cabecera"), extension.zona("lineas"), extension.zona("pie"), extension.al_final());
     let fecha = if hoy.starts_with(&periodo.to_string()) { hoy.to_owned() } else { format!("{periodo}-12-31") };
     let pagos: String = super::compra::PAGOS.iter().map(|(codigo, texto)|
         format!(r#"<option value="{codigo}">{}</option>"#, escapar(texto))).collect();
@@ -416,7 +426,7 @@ pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)], exte
               <label class="col-md-8">Cliente<select name="id_tercero" class="form-select mt-1" required
                 data-select2-url="/ventas/documentos/opciones/terceros" data-select2-min="0" data-select2-placeholder="Buscar cliente"><option value=""></option></select></label>
               <label class="col-md-4">Fecha de emisión<input name="fecha" type="date" class="form-control mt-1" required min="{periodo}-01-01" max="{fecha}" value="{fecha}"></label>
-            </div></section>
+            </div>{cabecera}</section>
             <section class="ficha-bloque"><div class="d-flex justify-content-between align-items-center gap-2 mb-2">
               <h2 class="h6 mb-0">Productos y servicios</h2><button class="btn btn-sm btn-outline-primary" type="button" data-compra-agregar>Agregar línea</button></div>
               <p class="small text-body-secondary mb-2">Elige la bodega para cada producto inventariable. Indica el IVA para los conceptos manuales.</p>
@@ -432,28 +442,31 @@ pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)], exte
                 <label class="col-sm-2" data-venta-iva>IVA<select name="iva_codigo" class="form-select mt-1" required><option value="">Seleccionar</option>{tarifas}</select></label>
                 <div class="col-sm-2 d-flex align-items-end"><button class="btn btn-outline-danger" type="button" data-compra-quitar>Quitar línea</button></div>
               </fieldset></template>
+              {lineas}
             </section>
             <section class="ficha-bloque"><h2 class="h6">Pago e información adicional</h2><div class="row g-3">
               <label class="col-md-8">Forma de pago<select name="forma_pago" class="form-select mt-1" required><option value="">Seleccionar</option>{pagos}</select></label>
               <label class="col-md-4">Días de crédito<input name="plazo_dias" type="number" class="form-control mt-1" min="0" max="3650" value="0"></label>
               <label class="col-12">Observación<textarea name="observacion" class="form-control mt-1" maxlength="500" rows="2"></textarea></label>
               <label class="col-12"><input class="form-check-input" type="checkbox" name="aplicar_propina" value="1"> Aplicar propina (10 %)</label>
-            </div></section>
-            {extension}
+            </div>{pie}</section>
+            {adicional}
           </div>
           <div class="card-footer d-flex justify-content-end gap-2"><a href="/ventas/documentos" class="btn btn-outline-secondary">Cancelar</a>
             <button type="submit" class="btn btn-primary">Registrar factura</button></div>
         </form></div></div>{recursos}"#)
 }
 
-pub(super) fn formulario_retencion_recibida(hoy: &str, periodo: u16, origen: Option<&(u64, String)>) -> String {
+pub(in crate::modulos) fn formulario_retencion_recibida(hoy: &str, periodo: u16, origen: Option<&(u64, String)>, extension: &Secciones) -> String {
+    let recursos = extension.recursos();
+    let (cabecera, lineas, pie, adicional) = (extension.zona("cabecera"), extension.zona("lineas"), extension.zona("pie"), extension.al_final());
     let fecha = if hoy.get(..4).is_some_and(|anio| anio.parse() == Ok(periodo)) { hoy.to_owned() } else { format!("{periodo}-01-01") };
     let origen = origen.map(|(id,texto)| format!(r#"<option value="{id}" selected>{}</option>"#, escapar(texto))).unwrap_or_default();
     format!(r#"<div class="app-content-header"><div class="container-fluid">
         <a href="/ventas/retenciones" class="text-decoration-none"><i class="bi bi-arrow-left" aria-hidden="true"></i> Retenciones de venta</a>
         <h1 class="fs-3 mt-2 mb-0">Registrar retención recibida</h1></div></div>
       <div class="app-content"><div class="container-fluid">
-      <form class="card" method="post" action="/ventas/retenciones" data-retencion-nativa>
+      <form class="card" method="post" action="/ventas/retenciones" data-retencion-nativa data-formulario-extension>
         <div class="card-body">
           <div class="alert alert-danger" data-compra-error hidden role="alert"></div>
           <div class="row g-3">
@@ -463,6 +476,7 @@ pub(super) fn formulario_retencion_recibida(hoy: &str, periodo: u16, origen: Opt
             <label class="col-md-3">Fecha<input type="date" class="form-control mt-1" name="fecha" value="{fecha}" min="{periodo}-01-01" max="{hoy}" required></label>
             <label class="col-12">Observación<textarea class="form-control mt-1" name="observacion" maxlength="500" rows="2"></textarea></label>
           </div>
+          {cabecera}
           <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mt-4 mb-2">
             <h2 class="h6 mb-0">Conceptos de retención</h2>
             <button class="btn btn-sm btn-outline-primary" type="button" data-compra-agregar>Agregar línea</button></div>
@@ -476,13 +490,16 @@ pub(super) fn formulario_retencion_recibida(hoy: &str, periodo: u16, origen: Opt
             <div class="col-md-1"><button type="button" class="btn btn-outline-danger" data-compra-quitar aria-label="Quitar línea"><i class="bi bi-trash" aria-hidden="true"></i></button></div>
           </fieldset></template>
           <p class="small text-body-secondary mb-0">La base se toma de la factura de origen según el impuesto seleccionado.</p>
+          {lineas}{pie}{adicional}
         </div>
         <div class="card-footer d-flex justify-content-end gap-2"><a href="/ventas/retenciones" class="btn btn-outline-secondary">Cancelar</a>
           <button type="submit" class="btn btn-primary">Registrar retención</button></div>
-      </form></div></div>"#)
+      </form></div></div>{recursos}"#)
 }
 
-pub fn formulario_retencion(hoy: &str, periodo: u16, origen: Option<&(u64, String)>) -> String {
+pub fn formulario_retencion(hoy: &str, periodo: u16, origen: Option<&(u64, String)>, extension: &Secciones) -> String {
+    let recursos = extension.recursos();
+    let (cabecera, lineas, pie, adicional) = (extension.zona("cabecera"), extension.zona("lineas"), extension.zona("pie"), extension.al_final());
     let fecha = if hoy.starts_with(&periodo.to_string()) { hoy.to_owned() } else { format!("{periodo}-12-31") };
     let sustento: String = super::retencion::SUSTENTOS.iter().map(|(codigo, texto)|
         format!(r#"<option value="{codigo}">{codigo} · {}</option>"#, escapar(texto))).collect();
@@ -494,7 +511,7 @@ pub fn formulario_retencion(hoy: &str, periodo: u16, origen: Option<&(u64, Strin
         <h1 class="fs-3 mb-0 mt-2">Nueva retención</h1>
         <p class="text-body-secondary mb-0">Período {periodo} · USD</p></div></div>
         <div class="app-content"><div class="container-fluid">
-        <form class="card" method="post" action="/compras/retenciones" data-retencion-nativa>
+        <form class="card" method="post" action="/compras/retenciones" data-retencion-nativa data-formulario-extension>
           <div class="card-body d-grid gap-3">
             <div class="alert alert-danger mb-0" role="alert" data-compra-error hidden></div>
             <section class="ficha-bloque"><h2 class="h6">Sustento tributario</h2><div class="row g-3">
@@ -506,7 +523,7 @@ pub fn formulario_retencion(hoy: &str, periodo: u16, origen: Option<&(u64, Strin
               <label class="col-md-6">Tratamiento de las líneas sin IVA<select name="iva_cero" class="form-select mt-1">
                 <option value="">Seleccionar si aplica</option><option value="0">IVA 0 %</option><option value="6">No objeto de IVA</option><option value="7">Exento de IVA</option></select></label>
               <label class="col-md-6">Forma de pago del sustento<select name="forma_pago" class="form-select mt-1"><option value="">Usar la forma de pago de la compra</option>{pagos}</select></label>
-            </div></section>
+            </div>{cabecera}</section>
             <section class="ficha-bloque"><div class="d-flex justify-content-between align-items-center gap-2 mb-2">
               <h2 class="h6 mb-0">Conceptos de retención</h2><button class="btn btn-sm btn-outline-primary" type="button" data-compra-agregar>Agregar línea</button></div>
               <p class="small text-body-secondary">La base de Renta se toma del subtotal de la compra y la base de IVA, del impuesto de la compra.</p>
@@ -518,12 +535,14 @@ pub fn formulario_retencion(hoy: &str, periodo: u16, origen: Option<&(u64, Strin
                 <label class="col-md-2">Porcentaje<input class="form-control mt-1" type="number" data-retencion-campo="porcentaje_retencion" min="0" max="100" step="0.01" required></label>
                 <div class="col-md-2 d-flex align-items-end"><button class="btn btn-outline-danger" type="button" data-compra-quitar>Quitar línea</button></div>
               </fieldset></template>
+              {lineas}
             </section>
             <label>Observación<textarea name="observacion" class="form-control mt-1" maxlength="500" rows="2"></textarea></label>
+            {pie}{adicional}
           </div>
           <div class="card-footer d-flex justify-content-end gap-2"><a href="/compras/retenciones" class="btn btn-outline-secondary">Cancelar</a>
             <button type="submit" class="btn btn-primary">Generar retención</button></div>
-        </form></div></div>"#)
+        </form></div></div>{recursos}"#)
 }
 
 pub(super) fn importe(centavos: u64) -> String {
@@ -656,6 +675,7 @@ fn contenido_detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_ac
         }
     }
     html.push_str("</dl>");
+    crate::modulos::configuracion::formularios::predeterminados::detalle(&mut html, &detalle.extension);
     cotejo_detalle(&mut html,detalle);
     write!(html, r#"<div class="table-responsive"><table class="table align-middle">
         <caption class="visually-hidden">Detalle del documento</caption>

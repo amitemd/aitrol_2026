@@ -858,10 +858,15 @@ async fn atender(
                         .map_err(error_db)?.ok_or(StatusCode::NOT_FOUND)?;
                     Some(opcion)
                 } else { None };
-                if matches!(registro, Registro::RetencionVenta) {
-                    vista::formulario_retencion_recibida(&hoy, cabecera.periodo, origen.as_ref())
+                use crate::modulos::configuracion::formularios::predeterminados::{self, Base};
+                let recibida = matches!(registro, Registro::RetencionVenta);
+                let base = if recibida { Base::RetencionVenta } else { Base::RetencionCompra };
+                let extension = predeterminados::renderizar(&mut db, empresa.id, &cuenta, base, "retencion")
+                    .map_err(compra::error_formulario).map_err(Fallo::Guardado)?;
+                if recibida {
+                    vista::formulario_retencion_recibida(&hoy, cabecera.periodo, origen.as_ref(), &extension)
                 } else {
-                    vista::formulario_retencion(&hoy, cabecera.periodo, origen.as_ref())
+                    vista::formulario_retencion(&hoy, cabecera.periodo, origen.as_ref(), &extension)
                 }
             }
             Peticion::OpcionesRetencion(catalogo, query) => {

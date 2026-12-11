@@ -432,6 +432,10 @@ pub(super) fn guardar_orden(
     let empresa=ambito.empresa;
     db.escritura(|db| {
         bloquear_contexto(db,ambito)?;
+        use crate::modulos::configuracion::formularios::predeterminados::{self, Base};
+        let mut fiscal = Value::Null;
+        predeterminados::capturar(db, empresa, usuario, Base::OrdenCompra, datos, &mut fiscal)
+            .map_err(error_formulario)?;
         let tercero: String = db.exec_first("SELECT nombre FROM erp_proveedores
             WHERE id_empresa=? AND id=? AND activo AND deleted_at IS NULL FOR UPDATE",(empresa,proveedor))?
             .ok_or_else(|| campo("id_tercero","Selecciona un proveedor activo de tu empresa."))?;
@@ -448,11 +452,11 @@ pub(super) fn guardar_orden(
         let estado=umbral.map(|_|"pendiente");
         let marca=marca(db);
         let id=insertar_id(db,&format!("INSERT INTO com_documentos (id_empresa,id_sucursal,modulo,tipo,numero,emisor,id_proveedor,
-            tercero,fecha,subtotal,impuesto,total,observacion,id_usuario_creacion,estado_aprobacion,created_at,updated_at)
-            VALUES (?,?,'compras','ordenes-compra',?,?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),
+            tercero,fecha,subtotal,impuesto,total,observacion,id_usuario_creacion,estado_aprobacion,datos_factura,created_at,updated_at)
+            VALUES (?,?,'compras','ordenes-compra',?,?,?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),
             mysql::Params::Positional(vec![empresa.into(),ambito.sucursal.into(),entrada.numero.into(),proveedor.into(),
                 proveedor.into(),tercero.into(),fecha.into(),subtotal.into(),impuesto.into(),total.into(),entrada.observacion.into(),
-                usuario.into(),estado.into()]))?;
+                usuario.into(),estado.into(),fiscal.as_object().map(|_| fiscal.to_string()).into()]))?;
         for linea in lineas {
             db.exec_drop("INSERT INTO com_lineas (id_empresa,id_documento,id_producto,descripcion,cantidad,precio,tasa,subtotal,impuesto,total)
                 VALUES (?,?,?,?,?,?,?,?,?,?)",(empresa,id,linea.producto,linea.descripcion,linea.cantidad,linea.precio,linea.tasa,
@@ -1164,6 +1168,9 @@ mod pruebas {
             "inv_plantillas_contables",
             "com_documentos",
             "com_lineas",
+            "com_politicas_aprobacion_compra",
+            "formularios_dinamicos",
+            "formularios_versiones",
             "inv_operaciones",
             "inv_existencias",
             "inv_kardex",
@@ -1180,6 +1187,8 @@ mod pruebas {
             .unwrap();
         }
         for sql in [
+            "CREATE TEMP SEQUENCE proveedores_compra_prueba START WITH 100",
+            "ALTER TABLE pg_temp.erp_proveedores ALTER COLUMN id SET DEFAULT nextval('proveedores_compra_prueba')",
             "INSERT INTO erp_empresas (id,ruc,razon_social,configuracion_inicial_pendiente)
                 VALUES (1,'1000000000001','Empresa 1',FALSE),(2,'1000000000002','Empresa 2',FALSE)",
             "INSERT INTO erp_sucursales (id,id_empresa,codigo,nombre)
@@ -1379,5 +1388,19 @@ mod pruebas {
             previsualizar_xml(&mut db, &ambito, &xml),
             Err(Error::Conflicto(_))
         ));
+        let campos = json!([{"tipo":"texto","etiqueta":"Referencia del cliente","clave_dato":"referencia",
+            "lienzo":{"base":"orden-compra"}}]).to_string();
+        db.exec_drop("INSERT INTO formularios_dinamicos (id,id_empresa,titulo,campos)
+            VALUES (7,1,'Extensión de orden',?)", (&campos,)).unwrap();
+        db.exec_drop("INSERT INTO formularios_versiones (id,id_formulario,revision,titulo,campos,publicado_por,publicado_at)
+            VALUES (8,7,1,'Extensión de orden',?,42,CURRENT_TIMESTAMP)", (&campos,)).unwrap();
+        let orden = json!({"id_tercero":3,"numero":"OC-94","fecha":"2026-01-15","revision_campos":8,
+            "campos_personalizados":{"referencia":"Cliente-94"},
+            "lineas":[{"id_producto":4,"cantidad":"1","precio":"10","tasa":"0"}]});
+        let (id, pendiente) = guardar_orden(&mut db, &ambito, 42, "Compras", &orden).unwrap();
+        assert!(!pendiente);
+        let guardado: String = db.exec_first("SELECT datos_factura FROM com_documentos WHERE id_empresa=1 AND tipo='ordenes-compra' AND id=?", (id,)).unwrap().unwrap();
+        let guardado: Value = serde_json::from_str(&guardado).unwrap();
+        assert_eq!(guardado["campos_personalizados"]["valores"][0]["valor"], "Cliente-94");
     }
 }

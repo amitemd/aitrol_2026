@@ -119,6 +119,7 @@ pub struct Detalle {
     pub cotejo: Option<CotejoDetalle>,
     pub compra_cotejada: bool,
     pub factura_devolucion: Option<u64>,
+    pub extension: serde_json::Value,
     pub lineas: Vec<Linea>,
 }
 

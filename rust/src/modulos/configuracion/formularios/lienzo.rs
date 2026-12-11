@@ -75,7 +75,18 @@ pub(super) fn guardar(datos: &Value) -> Result<Value, Error> {
     let operacion = diseno["operacion"].as_str().unwrap_or("");
     let base = diseno["base"].as_str().filter(|s| !s.is_empty())
         .map(|s| super::predeterminados::Base::desde(s).ok_or_else(|| error("Selecciona un formulario predeterminado disponible."))).transpose()?;
-    let elementos = normalizar(&diseno["elementos"], true, operacion, &mut campos, &mut cantidad)?;
+    let mut elementos = normalizar(&diseno["elementos"], true, operacion, &mut campos, &mut cantidad)?;
+    if let Some(base) = base {
+        let origen = diseno["elementos"].as_array().ok_or_else(|| error("Revisa las zonas del formulario."))?;
+        for (nodo, entrada) in elementos.iter_mut().zip(origen) {
+            if let Some(zona) = entrada["zona"].as_str() {
+                if !base.zonas().iter().any(|(clave, _)| *clave == zona) {
+                    return Err(error("Selecciona una zona disponible en el formulario original."));
+                }
+                nodo["zona"] = json!(zona);
+            }
+        }
+    }
     if !(1..=MAX_CAMPOS).contains(&campos.len()) {
         return Err(error(
             "Incluye entre 1 y 30 campos que puedan recibir una respuesta.",
@@ -465,12 +476,20 @@ pub(super) fn renderizar(html: &mut String, campos: &[Value], volver: &str) -> b
     boton
 }
 
-pub(super) fn renderizar_extension(html: &mut String, campos: &[Value], instancia: &str) {
+pub(super) fn renderizar_extension(campos: &[Value], instancia: &str, zona: &str) -> String {
     let diseno = &campos[0]["lienzo"];
+    let nodos: Vec<_> = diseno["elementos"].as_array().into_iter().flatten()
+        .filter(|nodo| nodo["zona"].as_str().unwrap_or("adicional") == zona).cloned().collect();
+    if nodos.is_empty() { return String::new(); }
     let ancho = entero(&diseno["ancho"], 320, 1440, 1080);
-    write!(html, r#"<div class="fd-publicado fd-extension" style="--fd-ancho:{ancho}px;--fd-alto:0px"><div class="fd-cuadricula">"#).unwrap();
-    renderizar_nodos(html, diseno["elementos"].as_array().map(Vec::as_slice).unwrap_or_default(), campos, "", Some(instancia));
+    let alto_inicial = nodos.iter().filter_map(|nodo| {
+        let (_, y) = posicion_valida(&nodo["posicion"])?;
+        Some(y + entero(&nodo["alto"], 0, 320, 0).max(64))
+    }).max().unwrap_or_default();
+    let mut html = format!(r#"<div class="fd-publicado fd-extension mt-3" data-campos-personalizados data-formulario-zona="{zona}" style="--fd-ancho:{ancho}px;--fd-alto:0px"><div class="fd-cuadricula" style="--fd-pos-alto:{alto_inicial}px">"#);
+    renderizar_nodos(&mut html, &nodos, campos, "", Some(instancia));
     html.push_str("</div></div>");
+    html
 }
 
 fn renderizar_nodos(html: &mut String, nodos: &[Value], campos: &[Value], volver: &str, instancia: Option<&str>) -> bool {
@@ -487,7 +506,7 @@ fn renderizar_nodos(html: &mut String, nodos: &[Value], campos: &[Value], volver
         );
         write!(
             html,
-            r#"<div class="fd-componente{clase}"{clave} style="--fd-columnas:{ancho};min-height:{alto}px{posicion}">"#
+            r#"<div class="fd-componente{clase}"{clave} style="--fd-columnas:{ancho};--fd-alto-objeto:{alto}px;min-height:{alto}px{posicion}">"#
         )
         .unwrap();
         match nodo["tipo"].as_str().unwrap_or_default() {

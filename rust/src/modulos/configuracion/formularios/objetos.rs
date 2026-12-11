@@ -31,6 +31,7 @@ pub(super) fn explorar(db: &mut Conexion, sesion: &Sesion) -> Result<Value, Erro
     let relaciones = relaciones(db)?;
     let mut objetos = Vec::with_capacity(tablas.len());
     for (tabla, columnas) in tablas {
+        let origen_sql = super::consultas::alias_disponible(&tabla, &sesion.cuenta);
         let disponibles: Vec<_> = datos::OPERACIONES
             .iter()
             .filter(|op| op.tabla == tabla)
@@ -76,7 +77,8 @@ pub(super) fn explorar(db: &mut Conexion, sesion: &Sesion) -> Result<Value, Erro
                         "etiqueta":etiqueta, "referencia":nombres::referencia(destino, Some(campo)),
                         "obligatoria":obligatoria})
                 });
-            json!({"etiqueta":etiqueta,"descripcion":descripcion,"referencia":nombres::referencia(&tabla, Some(columna)),
+            let sql = origen_sql.filter(|alias| super::consultas::columna_disponible(alias, columna)).map(|_| columna);
+            json!({"etiqueta":etiqueta,"descripcion":descripcion,"referencia":nombres::referencia(&tabla, Some(columna)),"sql":sql,
                 "tipo":tipo,"interno":interno,"vinculos":vinculos,"relacion":relacion})
         }).collect();
         let etiqueta = nombres::tabla(&tabla);
@@ -93,7 +95,7 @@ pub(super) fn explorar(db: &mut Conexion, sesion: &Sesion) -> Result<Value, Erro
             etiqueta.clone(),
             json!({"alias":alias,"etiqueta":etiqueta,"modulo":nombres::modulo(&tabla),
                 "descripcion":nombres::descripcion(&tabla),"referencia":nombres::referencia(&tabla, None),
-                "disponibilidad":disponibilidad,"campos":campos,"operaciones":operaciones}),
+                "disponibilidad":disponibilidad,"campos":campos,"operaciones":operaciones,"sql":origen_sql}),
         ));
     }
     objetos.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
