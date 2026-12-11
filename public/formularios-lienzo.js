@@ -12,15 +12,16 @@
     const vistas = [...formulario.querySelectorAll('[data-lienzo-vista]')];
     const medidas = formulario.querySelector('[data-lienzo-medidas]');
     const guardar = formulario.querySelector('[data-lienzo-guardar]');
+    const tituloFormulario = formulario.elements.namedItem('titulo');
     const paginas = formulario.querySelector('[data-lienzo-paginas]');
     const catalogos = formulario.querySelector('[data-lienzo-catalogos]');
     const operaciones = formulario.querySelector('[data-lienzo-operaciones]');
     const vinculos = formulario.querySelector('[data-lienzo-vinculos]');
     const etiquetasVinculo = new Map(opcionesDe(vinculos));
     const destinos = new Map([...operaciones.content.querySelectorAll('option')].map(opcion => [
-        opcion.value, {etiqueta: opcion.textContent, requeridos: (opcion.dataset.requeridos || '').split(' ').filter(Boolean)},
+        opcion.value, {etiqueta: opcion.textContent, tabla: opcion.dataset.tabla, requeridos: (opcion.dataset.requeridos || '').split(' ').filter(Boolean)},
     ]));
-    const tiposVinculables = new Set(['texto', 'opciones', 'check']);
+    const tiposVinculables = new Set(['texto', 'parrafo', 'opciones', 'check']);
     const herramientas = [...formulario.querySelectorAll('[data-lienzo-agregar]')];
     const cajaHerramientas = editor.querySelector('.fd-herramientas');
     const paleta = new Map(herramientas.map(boton => [
@@ -33,6 +34,7 @@
     const accesoMenu = botonIcono('Opciones del objeto', 'opciones-objeto', 'three-dots');
     const accesoCodigo = botonIcono('Código del formulario', 'codigo-formulario', 'code-slash');
     const accesoDatos = botonIcono('Objetos de datos', 'objetos-datos', 'database');
+    const accesoConsulta = botonIcono('Consulta SQL', 'consulta-sql', 'terminal');
     const resumenDestino = crear('div', 'fd-resumen-destino');
     const destinoActual = boton('', 'objetos-datos', 'fd-destino-actual');
     const estadoDestino = crear('span', 'fd-estado-destino');
@@ -46,7 +48,7 @@
     accesoMenu.setAttribute('aria-haspopup', 'menu');
     accesoMenu.setAttribute('aria-controls', menu.id);
     accesoMenu.setAttribute('aria-expanded', 'false');
-    barraObjetos.append(accesoCodigo, accesoDatos, accesoHtml, accesoMenu);
+    barraObjetos.append(accesoCodigo, accesoDatos, accesoConsulta, accesoHtml, accesoMenu);
     herramientasDiseno.append(barraObjetos, resumenDestino);
     editor.querySelector('.fd-barra').after(herramientasDiseno);
     document.body.append(menu);
@@ -185,10 +187,41 @@
         const entradas = tabla.campos.flatMap(campo => campo.vinculos.flatMap(vinculo => {
             const destino = vinculo.operaciones.find(op => op.id === id);
             return destino ? [[vinculo.alias, {
-                ...vinculo, origen: destino.origen, detalle: destino.etiqueta || vinculo.etiqueta,
+                ...vinculo, origen: destino.origen, detalle: destino.etiqueta || vinculo.etiqueta, relacion: campo.relacion,
             }]] : [];
         }));
         return new Map(entradas);
+    }
+
+    function opcionesDeColumna(tabla, campo) {
+        const disponibles = new Map();
+        for (const operacion of tabla.operaciones) {
+            const columnas = columnasDe(tabla, operacion.id);
+            for (const vinculo of campo.vinculos) {
+                const columna = columnas.get(vinculo.alias);
+                if (!columna) continue;
+                const clave = operacion.categoria + ':' + columna.alias;
+                const previa = disponibles.get(clave);
+                if (!previa || operacion.id === estado.operacion || (previa.operacion.id !== estado.operacion && !operacion.modificar)) {
+                    disponibles.set(clave, {tabla, operacion, columna, columnas});
+                }
+            }
+        }
+        return [...disponibles.values()];
+    }
+
+    function agregarRequeridos(operacion, columnas) {
+        const existentes = new Set(nodosFormulario().map(nodo => nodo.vinculo));
+        for (const alias of operacion.requeridos.filter(alias => !existentes.has(alias))) {
+            const columna = columnas.get(alias);
+            if (!columna || nodosFormulario().filter(nodo => !decorativos.has(nodo.tipo)).length >= 30) break;
+            const nodo = crearNodo(columna.control);
+            if (!nodo) break;
+            nodo.etiqueta = columna.detalle;
+            estado.elementos.push(nodo);
+            vincular(nodo, columna, operacion);
+        }
+        seleccionar(seleccion);
     }
 
     function cargarTablas() {
@@ -224,11 +257,11 @@
 
     function completarResumen() {
         const destino = destinos.get(estado.operacion);
-        destinoActual.replaceChildren(icono('database'), document.createTextNode(destino?.etiqueta || 'Guardar respuestas'));
+        destinoActual.replaceChildren(icono('database'), document.createTextNode(destino ? 'Tabla · ' + destino.tabla : 'Guardar respuestas'));
         destinoActual.title = 'Configurar destino de datos';
         const pendientes = vinculosPendientes();
         estadoDestino.classList.toggle('fd-vinculos-pendientes', pendientes.length > 0);
-        estadoDestino.textContent = pendientes.length ? 'Por vincular · ' + pendientes.join(', ')
+        estadoDestino.textContent = pendientes.length ? 'Completa antes de probar · ' + pendientes.join(', ')
             : destino ? 'Vínculos completos' : '';
     }
 
@@ -242,7 +275,7 @@
     }
 
     function vincular(nodo, columna, operacion) {
-        if (nodo.tipo !== columna.control || estado.operacion !== operacion.id) return false;
+        if (nodo.tipo !== columna.control || nodo.consulta_sql || estado.operacion !== operacion.id) return false;
         for (const anterior of nodosFormulario()) {
             if (anterior !== nodo && anterior.vinculo === columna.alias) quitarVinculo(anterior);
         }
@@ -272,7 +305,7 @@
 
     function marcarDestinosColumna() {
         for (const [elemento, nodo] of destinosColumna) {
-            elemento.classList.toggle('fd-recibe-columna', nodo.tipo === columnaActiva?.control);
+            elemento.classList.toggle('fd-recibe-columna', !nodo.consulta_sql && nodo.tipo === columnaActiva?.control);
         }
         panelVinculos?.querySelectorAll('[data-lienzo-columna]').forEach(boton => {
             const alias = boton.dataset.lienzoColumna;
@@ -289,7 +322,7 @@
     }
 
     function conectarDestinoColumna(elemento, nodo, enCanvas) {
-        if (!panelVinculos || !nodo || decorativos.has(nodo.tipo)) return;
+        if (!panelVinculos || !nodo || nodo.consulta_sql || decorativos.has(nodo.tipo)) return;
         destinosColumna.set(elemento, nodo);
         function asignar(evento) {
             if (!columnaActiva || nodo.tipo !== columnaActiva.control) return;
@@ -331,7 +364,7 @@
             seleccionar(seleccion);
             accesoDatos.focus();
         });
-        cuerpo.append(crear('p', 'fd-vinculos-operacion', operacion.etiqueta),
+        cuerpo.append(crear('p', 'fd-vinculos-operacion', identidadTabla(tabla)),
             crear('p', 'fd-vinculos-estado', 'Arrastra una columna a un control o selecciona ambos.'), lista, mensaje, cerrar);
         panel.append(cabecera, cuerpo);
         panel.setAttribute('aria-label', identidadTabla(tabla) + ' · Vincular columnas');
@@ -365,6 +398,7 @@
         panel.asignarColumna = nodo => {
             const columna = columnaActiva;
             const porArrastre = arrastreColumna;
+            if (!estado.operacion) estado.operacion = operacion.id;
             if (!vincular(nodo, columna, operacion)) return;
             cancelarColumna();
             seleccionar(nodo);
@@ -708,12 +742,12 @@
             inspector.append(crear('p', 'small text-body-secondary mb-0', 'Los accesos se activan al publicar la revisión.'));
             inspector.append(crear('h3', 'fd-categoria', 'Destino de datos'));
             const operacion = destinos.get(estado.operacion);
-            inspector.append(crear('p', 'fd-ayuda-propiedades', operacion?.etiqueta || 'Guardar respuestas'));
+            inspector.append(crear('p', 'fd-ayuda-propiedades', operacion?.tabla || 'Guardar respuestas'));
             inspector.append(boton('Ver objetos de datos', 'objetos-datos'));
             return;
         }
         const nodo = seleccion;
-        if (tiposVinculables.has(nodo.tipo)) {
+        if (tiposVinculables.has(nodo.tipo) && !nodo.consulta_sql) {
             const columna = etiquetasVinculo.get(nodo.vinculo);
             const tarjeta = crear('div', 'fd-propiedades-vinculo');
             const titulo = crear('strong', '', 'Columna de datos');
@@ -741,10 +775,14 @@
             if (nodo.vinculo && nodo.tipo === 'opciones') {
                 inspector.append(crear('p', 'fd-ayuda-propiedades', 'El selector carga los registros de la empresa activa.'));
             } else if (nodo.tipo === 'opciones') {
-                propiedad(inspector, 'Origen de opciones', 'origen', 'select', nodo.origen,
-                    opcionesDe(catalogos));
+                if (nodo.consulta_sql) {
+                    inspector.append(crear('p', 'fd-ayuda-propiedades', 'Consulta SQL · ' + nodo.consulta_sql.etiqueta));
+                } else {
+                    propiedad(inspector, 'Origen de opciones', 'origen', 'select', nodo.origen, opcionesDe(catalogos));
+                }
+                inspector.append(boton(nodo.consulta_sql ? 'Editar consulta SQL' : 'Cargar desde consulta SQL', 'consulta-sql', 'btn btn-sm btn-outline-primary'));
             }
-            if (abarca.has(nodo.tipo) && !nodo.origen) propiedad(inspector, 'Opciones, una por línea', 'opciones', 'textarea', valores(nodo).join('\n'));
+            if (abarca.has(nodo.tipo) && !nodo.origen && !nodo.consulta_sql) propiedad(inspector, 'Opciones, una por línea', 'opciones', 'textarea', valores(nodo).join('\n'));
             if (nodo.tipo === 'texto') {
                 propiedad(inspector, 'Máscara de captura', 'mascara_captura', 'select', nodo.mascara_captura, [
                     ['', 'Libre'], ['identificacion', 'Identificación (10 dígitos)'], ['ruc', 'RUC (13 dígitos)'],
@@ -940,7 +978,7 @@
     }
 
     async function mostrarVinculoDirecto(nodo, control) {
-        if (!nodo || !tiposVinculables.has(nodo.tipo)) return;
+        if (!nodo || nodo.consulta_sql || !tiposVinculables.has(nodo.tipo)) return;
         const dialogo = dialogoEditor('Vincular campo', control);
         dialogo.classList.add('fd-vinculo-directo');
         const etiqueta = nodo.etiqueta || paleta.get(nodo.tipo);
@@ -974,22 +1012,8 @@
         }
         if (!dialogo.open) return;
         const destinoAnterior = estado.operacion || '';
-        const opciones = tablas.flatMap(tabla => tabla.operaciones.flatMap(operacion => {
-            const columnas = columnasDe(tabla, operacion.id);
-            return [...columnas.values()].filter(columna => columna.control === nodo.tipo)
-                .map(columna => ({tabla, operacion, columna, columnas}));
-        }));
-        let otrosDestinos = !destinoAnterior;
-        const cambiar = boton('Cambiar destino', 'otros-destinos');
-        if (destinoAnterior && opciones.some(opcion => opcion.operacion.id !== destinoAnterior)) {
-            cambiar.addEventListener('click', () => {
-                otrosDestinos = !otrosDestinos;
-                cambiar.textContent = otrosDestinos ? 'Ver destino actual' : 'Cambiar destino';
-                mostrarOpciones();
-                buscador.focus();
-            });
-            pie.prepend(cambiar);
-        }
+        const opciones = tablas.flatMap(tabla => tabla.campos.flatMap(campo => opcionesDeColumna(tabla, campo)))
+            .filter(({columna}) => columna.control === nodo.tipo);
         if (nodo.vinculo) {
             const quitar = boton('Quitar vínculo', 'quitar-vinculo-directo');
             quitar.addEventListener('click', () => {
@@ -1001,11 +1025,13 @@
             pie.prepend(quitar);
         }
 
-        function elegir({operacion, columna, columnas}) {
-            const cambia = !!destinoAnterior && destinoAnterior !== operacion.id;
+        function elegir({tabla, operacion, columna, columnas}) {
+            const anterior = tabla.operaciones.find(op => op.id === destinoAnterior);
+            const compatible = anterior?.categoria === operacion.categoria;
+            const cambia = !!destinoAnterior && !compatible && nodosFormulario().some(control => control.vinculo);
             const otro = !cambia && nodosFormulario().find(control => control !== nodo && control.vinculo === columna.alias);
             const conectar = () => {
-                cambiarDestino(operacion, columnas, !cambia);
+                cambiarDestino(operacion, columnas, compatible);
                 vincular(nodo, columna, operacion);
                 seleccionar(nodo);
                 dialogo.close();
@@ -1017,7 +1043,7 @@
             const aplicar = boton(cambia ? 'Cambiar y vincular' : 'Mover vínculo', 'confirmar-vinculo-directo', 'btn btn-sm btn-primary');
             const cancelar = boton('Cancelar', 'cancelar-vinculo-directo');
             const texto = cambia
-                ? 'Se usará «' + operacion.etiqueta + '» y se quitarán los vínculos del destino anterior.'
+                ? 'Al vincular esta columna se reemplazarán los vínculos del destino anterior.'
                 : 'La columna «' + columna.etiqueta + '» está vinculada a «' + otro.etiqueta + '». Puedes moverla a «' + etiqueta + '».';
             aviso.replaceChildren(crear('p', 'small mb-2', texto), cancelar, aplicar);
             aviso.hidden = false;
@@ -1032,13 +1058,10 @@
         function mostrarOpciones() {
             aviso.hidden = true;
             const consulta = buscarComo(buscador.value);
-            const visibles = opciones.filter(({operacion, tabla, columna}) => (
-                (otrosDestinos || operacion.id === destinoAnterior)
-                && coincideDatos(consulta, columna.etiqueta, columna.detalle, tabla.alias, tabla.etiqueta, tabla.modulo, operacion.etiqueta)
-            ));
+            const visibles = opciones.filter(({tabla, columna}) =>
+                coincideDatos(consulta, columna.etiqueta, columna.detalle, tabla.alias, tabla.etiqueta, tabla.modulo, columna.relacion?.etiqueta));
             lista.replaceChildren();
-            estadoLista.textContent = visibles.length ? '' : consulta ? 'No hay columnas vinculables que coincidan en los destinos visibles.'
-                : 'No hay columnas compatibles en este destino.';
+            estadoLista.textContent = visibles.length ? '' : 'No hay columnas vinculables compatibles con este control.';
             pistas.replaceChildren();
             const camposEncontrados = consulta && !visibles.length ? tablas.map(tabla => {
                 const porNombre = tabla.campos.find(campo => !campo.interno && coincideDatos(consulta, campo.etiqueta));
@@ -1074,7 +1097,7 @@
                 elegirColumna.dataset.columna = columna.alias;
                 if (vinculado) elegirColumna.setAttribute('aria-current', 'true');
                 elegirColumna.append(icono(vinculado ? 'check-circle' : 'link-45deg'),
-                    crear('strong', '', columna.detalle), crear('small', '', operacion.etiqueta));
+                    crear('strong', '', columna.detalle), crear('small', '', columna.relacion ? 'Vinculada con ' + columna.relacion.etiqueta : 'Columna de ' + tabla.etiqueta));
                 elegirColumna.addEventListener('click', () => elegir(opcion));
                 lista.append(elegirColumna);
             }
@@ -1192,30 +1215,26 @@
             if (activa.descripcion) contexto.append(crear('p', 'fd-descripcion-tabla', activa.descripcion));
             ficha.replaceChildren(contexto);
             const operacion = activa.operaciones.find(op => op.id === estado.operacion);
-            enLienzo.disabled = !operacion;
-            if (activa.operaciones.length) {
-                const etiqueta = crear('label', 'fd-objetos-operacion');
-                const selector = crear('select', 'form-select form-select-sm');
-                selector.setAttribute('data-select2-nativo', '');
-                selector.append(new Option('Selecciona qué hará el formulario', ''));
-                activa.operaciones.forEach(op => selector.append(new Option(op.etiqueta, op.id)));
-                selector.value = operacion?.id || '';
-                selector.addEventListener('change', () => {
-                    const siguiente = activa.operaciones.find(op => op.id === selector.value);
-                    cambiarDestino(siguiente, columnasDe(activa, siguiente?.id));
-                    seleccionar(seleccion);
-                    pintarFicha();
-                    ficha.querySelector('.fd-objetos-operacion select')?.focus();
-                });
-                etiqueta.append(crear('span', '', 'Al enviar'), selector);
-                ficha.append(etiqueta);
-            } else {
+            enLienzo.disabled = !operacion && activa.operaciones.length !== 1;
+            if (!activa.operaciones.length) {
                 const ayuda = activa.disponibilidad === 'permiso'
                     ? 'Requiere un permiso de escritura para vincular columnas de esta tabla.'
                     : 'Solo consulta · El diseñador muestra las columnas de esta tabla. Puedes gestionar sus registros desde el módulo de origen.';
                 ficha.append(crear('p', 'fd-estado-tabla', ayuda));
+            } else {
+                ficha.append(crear('p', 'fd-estado-tabla', 'Elige la columna y vincúlala a un control existente o crea uno desde esta tabla.'));
             }
-            const disponibles = columnasDe(activa, operacion?.id);
+            const faltantes = operacion ? vinculosPendientes() : [];
+            if (faltantes.length) {
+                const ayuda = crear('div', 'alert alert-info py-2 d-flex flex-wrap align-items-center gap-2');
+                const agregar = boton('Agregar campos requeridos', 'agregar-requeridos', 'btn btn-sm btn-outline-primary');
+                agregar.addEventListener('click', () => {
+                    agregarRequeridos(operacion, columnasDe(activa, operacion.id));
+                    pintarFicha();
+                });
+                ayuda.append(crear('span', '', 'Datos requeridos · ' + faltantes.join(', ')), agregar);
+                ficha.append(ayuda);
+            }
             const tabla = crear('table', 'table table-sm fd-objetos-mapeo');
             const cabecera = crear('thead');
             const titulos = crear('tr');
@@ -1233,38 +1252,81 @@
                 titular.title = campo.referencia ? 'Referencia enmascarada ' + campo.referencia : '';
                 if (campo.descripcion) titular.append(crear('small', 'fd-pista-columna', campo.descripcion));
                 const celda = crear('td');
-                const vinculo = campo.vinculos.map(vinculo => disponibles.get(vinculo.alias)).find(Boolean);
+                const opciones = opcionesDeColumna(activa, campo);
+                if (campo.relacion) titular.append(crear('small', 'fd-pista-columna',
+                    'Referencia a ' + campo.relacion.etiqueta + (campo.relacion.obligatoria ? ' · Requerida' : '')));
                 if (campo === campoActivo) {
                     fila.classList.add('fd-columna-activa');
                     titular.tabIndex = -1;
                     titular.dataset.campoActual = '';
                 }
-                if (vinculo) {
-                    titular.firstChild.textContent = vinculo.detalle;
-                    const selector = crear('select', 'form-select form-select-sm');
-                    selector.setAttribute('data-select2-nativo', '');
-                    selector.setAttribute('aria-label', 'Control para ' + vinculo.etiqueta);
-                    selector.append(new Option(operacion.requeridos.includes(vinculo.alias) ? 'Selecciona un control (obligatorio)' : 'Sin vincular', ''));
-                    const compatibles = nodos.filter(nodo => nodo.tipo === vinculo.control);
-                    compatibles.forEach((nodo, indice) => selector.append(new Option(nodo.etiqueta || paleta.get(nodo.tipo), String(indice))));
-                    const anterior = compatibles.findIndex(nodo => nodo.vinculo === vinculo.alias);
-                    selector.value = anterior < 0 ? '' : String(anterior);
-                    selector.disabled = !compatibles.length;
-                    if (selector.disabled) selector.options[0].textContent = 'Agrega un control de tipo ' + paleta.get(vinculo.control);
-                    selector.addEventListener('change', () => {
-                        const nuevo = selector.value === '' ? null : compatibles[Number(selector.value)];
-                        for (const nodo of compatibles.filter(nodo => nodo.vinculo === vinculo.alias && nodo !== nuevo)) quitarVinculo(nodo);
-                        if (nuevo) vincular(nuevo, vinculo, operacion);
-                        seleccionar(seleccion);
-                        campoActivo = campo;
-                        pintarArbol();
-                        pintarFicha();
-                        ficha.querySelector('.fd-columna-activa select')?.focus();
-                    });
-                    celda.append(selector);
+                if (opciones.length) {
+                    const mostrarControles = ({operacion: elegida, columna, columnas}, destino) => {
+                        const selector = crear('select', 'form-select form-select-sm');
+                        selector.setAttribute('aria-label', 'Control para ' + columna.detalle);
+                        selector.append(new Option('Vincular a un control', ''));
+                        const compatibles = nodosFormulario().filter(nodo => nodo.tipo === columna.control && !nodo.consulta_sql);
+                        compatibles.forEach((nodo, indice) => selector.append(new Option(nodo.etiqueta || paleta.get(nodo.tipo), String(indice))));
+                        const vinculado = compatibles.findIndex(nodo => nodo.vinculo === columna.alias && estado.operacion === elegida.id);
+                        selector.value = vinculado < 0 ? '' : String(vinculado);
+                        selector.append(new Option('Crear un control vinculado', 'nuevo'));
+                        if (vinculado >= 0) selector.append(new Option('Quitar vínculo', 'quitar'));
+                        selector.addEventListener('change', () => {
+                            const valor = selector.value;
+                            if (!valor) return;
+                            const aplicar = () => {
+                                if (valor === 'quitar') {
+                                    quitarVinculo(compatibles[vinculado]);
+                                    if (!nodosFormulario().some(nodo => nodo.vinculo)) cambiarDestino(null);
+                                } else {
+                                    const nodo = valor === 'nuevo' ? crearNodo(columna.control) : compatibles[Number(valor)];
+                                    if (!nodo) return;
+                                    if (valor === 'nuevo') {
+                                        nodo.etiqueta = columna.detalle;
+                                        estado.elementos.push(nodo);
+                                    }
+                                    cambiarDestino(elegida, columnas, operacion?.categoria === elegida.categoria);
+                                    vincular(nodo, columna, elegida);
+                                }
+                                seleccionar(seleccion);
+                                campoActivo = campo;
+                                pintarArbol();
+                                pintarFicha();
+                                ficha.querySelector('.fd-columna-activa select')?.focus();
+                            };
+                            const cambiarTabla = estado.operacion && estado.operacion !== elegida.id
+                                && operacion?.categoria !== elegida.categoria && nodosFormulario().some(n => n.vinculo);
+                            if (!cambiarTabla) { aplicar(); return; }
+                            const aviso = crear('div', 'mt-2');
+                            const confirmar = boton('Reemplazar vínculos y continuar', 'cambiar-tabla', 'btn btn-sm btn-outline-primary');
+                            confirmar.addEventListener('click', aplicar, {once: true});
+                            aviso.append(crear('p', 'small', 'Se reemplazarán los vínculos del destino anterior.'), confirmar);
+                            destino.replaceChildren(selector, aviso);
+                            confirmar.focus();
+                        });
+                        destino.replaceChildren(selector);
+                    };
+                    if (opciones.length === 1) {
+                        mostrarControles(opciones[0], celda);
+                    } else {
+                        const variante = crear('select', 'form-select form-select-sm mb-1');
+                        variante.setAttribute('aria-label', 'Columna específica para ' + campo.etiqueta);
+                        variante.append(new Option('Elige la columna del catálogo', ''));
+                        opciones.forEach(({columna}, i) => variante.append(new Option(columna.detalle, String(i))));
+                        const controles = crear('div');
+                        variante.addEventListener('change', () => {
+                            if (variante.value === '') controles.replaceChildren();
+                            else mostrarControles(opciones[Number(variante.value)], controles);
+                        });
+                        const activa = opciones.findIndex(opcion => opcion.operacion.id === estado.operacion);
+                        if (activa >= 0) {
+                            variante.value = String(activa);
+                            mostrarControles(opciones[activa], controles);
+                        }
+                        celda.append(variante, controles);
+                    }
                 } else {
-                    const estadoColumna = campo.vinculos.length ? 'Disponible en otra operación'
-                        : campo.interno ? 'Dato del sistema' : 'Solo consulta';
+                    const estadoColumna = campo.interno ? 'Dato del sistema' : 'Solo consulta';
                     celda.append(crear('span', 'fd-acceso-columna', estadoColumna));
                 }
                 fila.append(titular, crear('td', '', campo.tipo), celda);
@@ -1276,14 +1338,180 @@
 
         filtro.addEventListener('input', pintarArbol);
         enLienzo.addEventListener('click', () => {
-            const operacion = activa.operaciones.find(op => op.id === estado.operacion);
+            const operacion = activa.operaciones.find(op => op.id === estado.operacion)
+                || (activa.operaciones.length === 1 ? activa.operaciones[0] : null);
             if (!operacion) return;
+            if (estado.operacion && estado.operacion !== operacion.id && nodosFormulario().some(nodo => nodo.vinculo)) {
+                ficha.prepend(crear('p', 'alert alert-info', 'Elige una columna primero para confirmar el cambio de tabla.'));
+                return;
+            }
+            const columnas = columnasDe(activa, operacion.id);
+            if (estado.operacion && estado.operacion !== operacion.id) cambiarDestino(null);
             dialogo.close();
-            abrirVinculosEnLienzo(activa, operacion, columnasDe(activa, operacion.id));
+            abrirVinculosEnLienzo(activa, operacion, columnas);
         });
         pintarArbol();
         pintarFicha();
         if (ubicacion) ficha.querySelector('[data-campo-actual]')?.focus();
+    }
+
+    function editarConsulta(control) {
+        const nodo = seleccion?.tipo === 'opciones' && !seleccion.vinculo ? seleccion : null;
+        const anterior = nodo?.consulta_sql;
+        const dialogo = dialogoEditor('Consulta SQL', control);
+        dialogo.classList.add('fd-editor-objetos');
+        const ruta = '/configuraciones/formularios-dinamicos/consulta';
+        const fuentes = crear('div', 'd-flex flex-wrap gap-2');
+        const etiqueta = crear('label', 'form-label', 'Consulta de origen');
+        const sql = crear('textarea', 'form-control font-monospace mb-2');
+        sql.id = 'fd-sql-entrada';
+        sql.rows = 4;
+        sql.maxLength = 600;
+        sql.spellcheck = false;
+        sql.value = anterior?.sql || '';
+        sql.placeholder = 'SELECT id, nombre FROM productos ORDER BY nombre LIMIT 50';
+        etiqueta.htmlFor = sql.id;
+        const estadoConsulta = crear('p', 'small mb-2', 'Elige una tabla para empezar o escribe una consulta.');
+        estadoConsulta.setAttribute('role', 'status');
+        const resultados = crear('div', 'table-responsive border rounded');
+        resultados.style.maxHeight = '15rem';
+        resultados.hidden = true;
+        const ejecutar = boton('Consultar', 'ejecutar-sql', 'btn btn-sm btn-outline-primary');
+        const guardarConsulta = boton(nodo ? 'Vincular al selector' : 'Crear selector vinculado', 'guardar-sql', 'btn btn-sm btn-primary');
+        guardarConsulta.disabled = true;
+        const cerrar = boton('Cerrar', 'cerrar-sql');
+        const mapeo = crear('div', 'row g-2 my-2');
+        const completar = crear('div', 'border-top pt-2 mb-2');
+        completar.hidden = true;
+        let asignaciones = new Map();
+        const valor = crear('select', 'form-select');
+        const nombre = crear('select', 'form-select');
+        for (const [texto, selector] of [['Columna que se guarda', valor], ['Columna que se muestra', nombre]]) {
+            const grupo = crear('div', 'col-sm-6');
+            const etiqueta = crear('label', 'form-label mb-0', texto);
+            etiqueta.append(selector);
+            grupo.append(etiqueta);
+            mapeo.append(grupo);
+        }
+        mapeo.hidden = true;
+        const pie = crear('div', 'fd-objetos-pie');
+        pie.append(cerrar, guardarConsulta);
+        if (anterior) {
+            const quitar = boton('Quitar consulta', 'quitar-sql');
+            quitar.addEventListener('click', () => {
+                delete nodo.consulta_sql;
+                seleccionar(nodo);
+                dialogo.close();
+            });
+            pie.prepend(quitar);
+        }
+        dialogo.append(fuentes, etiqueta, sql, ejecutar, estadoConsulta, resultados, mapeo, completar, pie);
+        let ejecutada;
+        function limpiar() {
+            ejecutada = null;
+            guardarConsulta.disabled = true;
+            resultados.hidden = true;
+            mapeo.hidden = true;
+            completar.hidden = true;
+        }
+        sql.addEventListener('input', limpiar);
+        cerrar.addEventListener('click', () => dialogo.close());
+        ejecutar.addEventListener('click', async () => {
+            limpiar();
+            const consulta = sql.value.trim();
+            if (!consulta) { sql.focus(); return; }
+            ejecutar.disabled = true;
+            estadoConsulta.textContent = 'Consultando…';
+            try {
+                const respuesta = await fetch(ruta, {method: 'POST', headers: {'Content-Type': 'application/json', Accept: 'application/json'},
+                    body: JSON.stringify({sql: consulta}), cache: 'no-store'});
+                const datos = await respuesta.json();
+                if (!respuesta.ok) throw new Error(datos.message || 'No se pudo ejecutar la consulta.');
+                if (!dialogo.open || sql.value.trim() !== consulta) return;
+                const tabla = crear('table', 'table table-sm table-striped mb-0');
+                const filaTitulo = tabla.createTHead().insertRow();
+                for (const columna of datos.columnas) {
+                    const celda = crear('th', '', columna);
+                    celda.scope = 'col';
+                    filaTitulo.append(celda);
+                }
+                const cuerpo = tabla.createTBody();
+                for (const fila of datos.filas) {
+                    const registro = cuerpo.insertRow();
+                    for (const dato of fila) registro.insertCell().textContent = dato ?? '—';
+                }
+                resultados.replaceChildren(tabla);
+                resultados.hidden = false;
+                for (const selector of [valor, nombre]) selector.replaceChildren(...datos.columnas.map(c => new Option(c, c)));
+                valor.value = datos.columnas.includes(anterior?.valor) ? anterior.valor : datos.columnas[0];
+                nombre.value = datos.columnas.includes(anterior?.etiqueta) ? anterior.etiqueta : (datos.columnas[1] || datos.columnas[0]);
+                mapeo.hidden = false;
+                completar.replaceChildren(crear('h3', 'h6', 'Completar otros campos al seleccionar'));
+                asignaciones = new Map();
+                const otrosSelectores = nodosFormulario().filter(c => c !== nodo && c.consulta_sql);
+                const destinos = nodosFormulario().filter(c => ['texto', 'parrafo'].includes(c.tipo) && !c.mascara_captura
+                    && !otrosSelectores.some(origen => c.clave_dato && Object.hasOwn(origen.consulta_sql.completar || {}, c.clave_dato)));
+                for (const destino of destinos) {
+                    const fila = crear('label', 'd-flex align-items-center gap-2 mb-1');
+                    const etiqueta = crear('span', 'w-50', destino.etiqueta || 'Campo de texto');
+                    const selector = crear('select', 'form-select form-select-sm');
+                    selector.append(new Option('Sin completar', ''), ...datos.columnas.map(c => new Option(c, c)));
+                    const anteriorColumna = asignaciones.get(destino) || anterior?.completar?.[destino.clave_dato];
+                    if (datos.columnas.includes(anteriorColumna)) selector.value = anteriorColumna;
+                    fila.append(etiqueta, selector);
+                    completar.append(fila);
+                    asignaciones.set(destino, selector);
+                }
+                completar.hidden = !destinos.length;
+                ejecutada = consulta;
+                guardarConsulta.disabled = false;
+                estadoConsulta.textContent = datos.filas.length ? datos.filas.length + ' filas en la vista previa.' : 'La consulta es válida. Todavía no hay registros activos.';
+            } catch (error) {
+                estadoConsulta.textContent = error.message || 'No se pudo ejecutar la consulta.';
+            } finally {
+                ejecutar.disabled = false;
+            }
+        });
+        guardarConsulta.addEventListener('click', () => {
+            if (!ejecutada || ejecutada !== sql.value.trim()) return;
+            const control = nodo || crearNodo('opciones');
+            if (!control) return;
+            const asignadas = [...asignaciones].filter(([, selector]) => selector.value);
+            if (asignadas.length > 12) {
+                estadoConsulta.textContent = 'Vincula hasta 12 campos de texto por consulta.';
+                return;
+            }
+            const usadas = new Set(nodosFormulario().map(c => c.clave_dato).filter(Boolean));
+            for (const [destino] of asignadas) {
+                if (destino.clave_dato) continue;
+                let i = 1;
+                while (usadas.has('campo_sql_' + i)) i += 1;
+                destino.clave_dato = 'campo_sql_' + i;
+                usadas.add(destino.clave_dato);
+            }
+            if (!nodo) estado.elementos.push(control);
+            delete control.origen;
+            control.consulta_sql = {sql: ejecutada, valor: valor.value, etiqueta: nombre.value,
+                completar: Object.fromEntries(asignadas.map(([campo, selector]) => [campo.clave_dato, selector.value]))};
+            seleccionar(control);
+            dialogo.close();
+        });
+        dialogo.showModal();
+        sql.focus();
+        fetch(ruta, {headers: {Accept: 'application/json'}, cache: 'no-store'}).then(async respuesta => {
+            if (!respuesta.ok) return;
+            for (const fuente of await respuesta.json()) {
+                const acceso = boton(fuente.tabla, 'tabla-sql', 'btn btn-sm btn-outline-secondary');
+                acceso.title = fuente.columnas.join(', ');
+                acceso.addEventListener('click', () => {
+                    sql.value = 'SELECT ' + fuente.columnas.slice(0, 3).join(', ') + ' FROM ' + fuente.tabla + ' ORDER BY nombre LIMIT 50';
+                    limpiar();
+                    estadoConsulta.textContent = 'Columnas disponibles · ' + fuente.columnas.join(', ');
+                    sql.focus();
+                });
+                fuentes.append(acceso);
+            }
+        }).catch(() => { estadoConsulta.textContent = 'No se pudo cargar la lista de tablas habilitadas.'; });
     }
 
     function editarCodigo(control) {
@@ -1697,6 +1925,10 @@
             editarCodigo(control);
             return;
         }
+        if (control.dataset.lienzoAccion === 'consulta-sql') {
+            editarConsulta(control);
+            return;
+        }
         if (control.dataset.lienzoAccion === 'objetos-datos') {
             mostrarObjetos(control);
             return;
@@ -1753,7 +1985,14 @@
                 break;
             case 'eliminar':
                 if (seleccion.hijos?.length && !window.confirm('¿Eliminar el panel y sus componentes?')) return;
+                for (const eliminado of [seleccion, ...(seleccion.hijos || [])]) {
+                    if (!eliminado.clave_dato) continue;
+                    for (const origen of nodosFormulario()) {
+                        if (origen.consulta_sql?.completar) delete origen.consulta_sql.completar[eliminado.clave_dato];
+                    }
+                }
                 lista.splice(indice, 1);
+                if (!nodosFormulario().some(nodo => nodo.vinculo)) cambiarDestino(null);
                 seleccionar(panel);
                 break;
             case 'sacar':
@@ -1782,6 +2021,14 @@
             ? limitar(control.value, Number(control.min), Number(control.max), objeto[nombre])
             : control.value;
         if (objeto[nombre] === valor) return;
+        if (nombre === 'clave_dato' && objeto.clave_dato) {
+            for (const origen of nodosFormulario()) {
+                const asignaciones = origen.consulta_sql?.completar;
+                if (!asignaciones || !Object.hasOwn(asignaciones, objeto.clave_dato)) continue;
+                if (valor) asignaciones[valor] = asignaciones[objeto.clave_dato];
+                delete asignaciones[objeto.clave_dato];
+            }
+        }
         objeto[nombre] = valor;
         pintar();
     }
@@ -1838,12 +2085,22 @@
     document.addEventListener('pointerdown', evento => {
         if (!menu.contains(evento.target) && !accesoMenu.contains(evento.target)) cerrarMenu();
     });
+    tituloFormulario.addEventListener('invalid', () => {
+        tituloFormulario.classList.add('is-invalid');
+        tituloFormulario.setAttribute('aria-invalid', 'true');
+    });
+    function validarTitulo() {
+        tituloFormulario.setCustomValidity(tituloFormulario.value.trim() ? '' : 'Escribe el nombre del formulario.');
+        if (tituloFormulario.validity.valid) {
+            tituloFormulario.classList.remove('is-invalid');
+            tituloFormulario.removeAttribute('aria-invalid');
+        }
+    }
+    tituloFormulario.addEventListener('input', validarTitulo);
     formulario.addEventListener('submit', evento => {
-        const pendientes = vinculosPendientes();
-        if (!pendientes.length) return;
-        evento.preventDefault();
-        estadoDestino.textContent = 'Vincula ' + pendientes.join(', ') + ' antes de guardar.';
-        resumenDestino.focus();
+        validarTitulo();
+        if (!tituloFormulario.reportValidity()) evento.preventDefault();
+        else serializado.value = JSON.stringify(estado);
     });
 
     editor.addEventListener('keydown', evento => {
@@ -1868,6 +2125,7 @@
         opciones[nuevo]?.focus();
     });
     manejarSoltar(escenario, estado.elementos, null, null);
+    if (!nodosFormulario().some(nodo => nodo.vinculo)) estado.operacion = '';
     editor.hidden = false;
     guardar.disabled = false;
     seleccionar(null);

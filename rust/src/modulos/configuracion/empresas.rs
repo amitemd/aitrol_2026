@@ -434,7 +434,7 @@ fn validar_logo(bytes: &[u8]) -> Option<&'static str> {
     (ancho <= 2048 && alto <= 2048).then_some(mime)
 }
 
-pub(super) fn formato_imagen(bytes: &[u8]) -> Option<(&'static str, u32, u32)> {
+pub(in crate::modulos) fn formato_imagen(bytes: &[u8]) -> Option<(&'static str, u32, u32)> {
     let (mime, ancho, alto) = match bytes {
         [
             137,

@@ -28,6 +28,7 @@ pub(super) fn explorar(db: &mut Conexion, sesion: &Sesion) -> Result<Value, Erro
     for (tabla, columna, tipo) in filas {
         tablas.entry(tabla).or_default().push((columna, tipo));
     }
+    let relaciones = relaciones(db)?;
     let mut objetos = Vec::with_capacity(tablas.len());
     for (tabla, columnas) in tablas {
         let disponibles: Vec<_> = datos::OPERACIONES
@@ -51,7 +52,8 @@ pub(super) fn explorar(db: &mut Conexion, sesion: &Sesion) -> Result<Value, Erro
             .collect();
         let operaciones: Vec<_> = autorizadas
             .iter()
-            .map(|op| json!({"id":op.id, "etiqueta":op.etiqueta, "requeridos":op.requeridos}))
+            .map(|op| json!({"id":op.id, "etiqueta":op.etiqueta, "categoria":op.categoria,
+                "modificar":op.modificar,"requeridos":op.requeridos}))
             .collect();
         let campos: Vec<_> = columnas.iter().map(|(columna, tipo)| {
             let vinculos: Vec<_> = datos::VINCULOS.iter().filter(|vinculo| vinculo.columna == columna)
@@ -67,8 +69,15 @@ pub(super) fn explorar(db: &mut Conexion, sesion: &Sesion) -> Result<Value, Erro
                 }).collect();
             let tipo = tipo_visible(tipo);
             let (etiqueta, descripcion, interno) = nombres::campo(&tabla, columna, tipo);
+            let relacion = (!interno).then(|| relaciones.get(&(tabla.clone(), columna.clone())))
+                .flatten().map(|(destino, campo, obligatoria)| {
+                    let etiqueta = nombres::tabla(destino);
+                    json!({"tabla":nombres::alias_tabla(destino, &etiqueta),
+                        "etiqueta":etiqueta, "referencia":nombres::referencia(destino, Some(campo)),
+                        "obligatoria":obligatoria})
+                });
             json!({"etiqueta":etiqueta,"descripcion":descripcion,"referencia":nombres::referencia(&tabla, Some(columna)),
-                "tipo":tipo,"interno":interno,"vinculos":vinculos})
+                "tipo":tipo,"interno":interno,"vinculos":vinculos,"relacion":relacion})
         }).collect();
         let etiqueta = nombres::tabla(&tabla);
         let alias = nombres::alias_tabla(&tabla, &etiqueta);
@@ -89,6 +98,45 @@ pub(super) fn explorar(db: &mut Conexion, sesion: &Sesion) -> Result<Value, Erro
     }
     objetos.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
     Ok(json!({"tablas":objetos.into_iter().map(|(_, _, tabla)| tabla).collect::<Vec<_>>()}))
+}
+
+type Relaciones = BTreeMap<(String, String), (String, String, bool)>;
+
+fn relaciones(db: &mut Conexion) -> Result<Relaciones, Error> {
+    let filas: Vec<(String, String, String, String, bool)> = if db.sql("maria", "pg") == "maria" {
+        db.exec("SELECT k.table_name,k.column_name,k.referenced_table_name,k.referenced_column_name,c.is_nullable='NO'
+            FROM information_schema.key_column_usage k JOIN information_schema.columns c
+              ON c.table_schema=k.table_schema AND c.table_name=k.table_name AND c.column_name=k.column_name
+            WHERE k.table_schema=DATABASE() AND k.referenced_table_schema=DATABASE()
+              AND k.referenced_table_name IS NOT NULL ORDER BY k.constraint_name,k.ordinal_position", ())?
+    } else {
+        let mapa: Option<bool> = db.exec_first("SELECT CASE WHEN to_regclass('aitrol_datos.sis_mapa_nombres') IS NULL THEN FALSE
+            ELSE has_table_privilege(to_regclass('aitrol_datos.sis_mapa_nombres'), 'SELECT') END", ())?;
+        let alias = if mapa == Some(true) {
+            "SELECT 'aitrol_datos',m.sis_tabla_fisica,c.fisico,m.sis_tabla_logica,c.logico
+             FROM aitrol_datos.sis_mapa_nombres m
+             CROSS JOIN LATERAL jsonb_to_recordset(m.sis_columnas) AS c(logico text,fisico text)
+             UNION ALL "
+        } else { "" };
+        db.exec(format!("WITH aliases(esquema,tabla,columna,logica,campo) AS ({alias}
+            SELECT table_schema,table_name,column_name,table_name,column_name
+            FROM information_schema.columns WHERE table_schema='public')
+            SELECT origen.logica,origen.campo,destino.logica,destino.campo,a.attnotnull
+            FROM pg_constraint fk JOIN pg_class t ON t.oid=fk.conrelid
+            JOIN pg_namespace nt ON nt.oid=t.relnamespace JOIN pg_class ot ON ot.oid=fk.confrelid
+            JOIN pg_namespace no ON no.oid=ot.relnamespace
+            CROSS JOIN LATERAL generate_subscripts(fk.conkey,1) AS pos(i)
+            JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=fk.conkey[pos.i]
+            JOIN pg_attribute o ON o.attrelid=ot.oid AND o.attnum=fk.confkey[pos.i]
+            JOIN aliases origen ON origen.esquema=nt.nspname AND origen.tabla=t.relname AND origen.columna=a.attname
+            JOIN aliases destino ON destino.esquema=no.nspname AND destino.tabla=ot.relname AND destino.columna=o.attname
+            WHERE fk.contype='f' ORDER BY fk.conname,pos.i"), ())?
+    };
+    let mut resultado: Relaciones = filas.into_iter().map(|(tabla, columna, destino, campo, obligatoria)|
+        ((tabla, columna), (destino, campo, obligatoria))).collect();
+    resultado.entry(("users".into(), "id_especialidad_ambulatoria".into()))
+        .or_insert_with(|| ("amb_catalogos_agenda".into(), "id".into(), false));
+    Ok(resultado)
 }
 
 fn etiqueta_del_vinculo(operacion: &datos::Operacion, vinculo: &datos::Vinculo) -> &'static str {

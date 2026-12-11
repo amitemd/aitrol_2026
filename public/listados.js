@@ -150,6 +150,7 @@
             const form = dialog.ownerDocument.importNode(fetchedForm, true);
             form.querySelector(':scope > .card-header')?.remove();
             body.replaceChildren(form);
+            window.aitrolPrepararGalerias?.(form);
             form.dispatchEvent(new Event('aitrol:form-ready', { bubbles: true }));
             (form.querySelector('[autofocus]') || form.querySelector('input:not([type="hidden"]), select'))?.focus();
         } catch (error) {
@@ -185,7 +186,13 @@
                             lector.onerror = () => rechazar(lector.error);
                             lector.readAsDataURL(valor);
                         });
-                        campos[campo] = { nombre: valor.name, base64: url.split(',')[1] };
+                        const archivo = { nombre: valor.name, base64: url.split(',')[1] };
+                        if (campo.endsWith('[]')) {
+                            const clave = campo.slice(0, -2);
+                            (campos[clave] ??= []).push(archivo);
+                        } else {
+                            campos[campo] = archivo;
+                        }
                     }
                 }
                 headers['Content-Type'] = 'application/json';

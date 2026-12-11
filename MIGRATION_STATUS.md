@@ -52,6 +52,12 @@ Las pantallas nativas de formularios comparten la cabecera y el contenedor de Co
 
 El diseñador nativo permite crear formularios y añadir campos a borradores existentes. Conserva los campos capturados cuando falla la validación y permite publicar en página o ventana modal. La prueba HTTP con MariaDB descartable verificó dos revisiones, el rechazo de una edición desactualizada, la prueba previa a publicar, los permisos, el aislamiento entre empresas y el historial de respuestas por versión. Dos pruebas Rust verificaron la validación y compatibilidad de los esquemas. Edge comprobó la adición y eliminación de campos, el foco, las opciones y los controles de la ventana modal.
 
+El borrador admite vínculos incompletos. El diseñador permite escoger la columna primero, muestra las relaciones de clave foránea con nombres funcionales y ofrece crear los controles requeridos. La autorización y las validaciones del destino se aplican al probar, publicar y enviar. Los destinos de Productos reutilizan la validación del catálogo nativo.
+
+Consulta SQL genera una vista previa y vincula los resultados como origen de un selector. Las consultas usan columnas explícitas y alias autorizados sobre los catálogos de Productos, Categorías, Marcas y Unidades. Se aplican los permisos de lectura y la empresa activa antes de recuperar datos. Un selector puede completar otros campos de texto y el servidor comprueba sus valores con la fila consultada al enviar. Las pruebas de Rust cubren el rechazo de SQL fuera de la sintaxis admitida y de valores derivados alterados por el navegador.
+
+La integración HTTP en PostgreSQL descartable comprobó el guardado del borrador con vínculos pendientes, el rechazo en sandbox y publicación, la detección de una relación de clave foránea, la vista previa SQL por empresa y el alta de un producto desde un formulario publicado. La ejecución en sandbox no persistió el producto.
+
 El diseñador visual incorpora un lienzo redimensionable, componentes seleccionables y un inspector de propiedades. Cada revisión guarda el diseño y los destinos de acceso en el esquema versionado de formularios. Los paneles agrupan controles y los botones pueden guardar una respuesta, limpiar el formulario o volver al catálogo. Los bloques HTML admiten componentes predefinidos con contenido de texto escapado. Los enlaces directos se actualizan al publicar una revisión y conservan la autorización del catálogo y el contexto de la empresa.
 
 La prueba HTTP con MariaDB descartable verificó el diseño publicado, el registro de una respuesta cifrada, un reintento sin duplicados, el historial, los accesos en el menú y desde otra página, su retiro tras publicar otra revisión y el aislamiento por empresa. Edge verificó el cambio de dimensiones, la edición de propiedades y el reordenamiento de un campo dentro de un panel.
@@ -158,7 +164,7 @@ La evolución mensual del Panel general abre en Área desde el primer acceso en 
 
 El historial web de productos y personas distingue la espera en cola, la lectura del archivo, la revisión y el avance real por filas. Laravel y Rust comparten la actualización del historial y el aviso cuando una consulta de estado falla. Laravel muestra además el diagnóstico de la reserva de la cola por referencia en la columna **Siguiente paso**.
 
-En la configuración de importaciones, **Plantillas contables por categoría** permite crear o reutilizar una plantilla y asignarla a varias categorías activas de la empresa en un solo guardado. La selección múltiple toma como referencia el formulario de Inventarios de la copia Laravel. Se verificó el envío de varias categorías y, en PostgreSQL descartable, la creación y reutilización de la plantilla y el rechazo de categorías inactivas o de otra empresa.
+En la configuración de importaciones, **Plantillas contables por categoría** permite crear o reutilizar una plantilla y asignarla en un solo guardado a varias categorías activas de la empresa que todavía estén pendientes de asignación. La selección múltiple toma como referencia el formulario de Inventarios de la copia Laravel.
 
 El importador nativo de personas admite archivos XLSX de hasta 16 MB y 150.000 registros, con límites para el contenido descomprimido y los valores copiados. La validación local leyó las 101.962 filas del libro legado que reproducía el error. PostgreSQL descartable comprobó el guardado por lotes con datos sintéticos, incluidos un registro nuevo, un duplicado y una fila omitida.
 
@@ -190,7 +196,9 @@ Quedan 147 rutas de la muestra sin coincidencia por URI y método. La coincidenc
 
 Rust sirve las 18 secciones de Recursos humanos. Los encabezados, las columnas, los filtros, los formularios, las fichas y los controles de nómina reproducen la estructura Blade de la copia. Las operaciones nativas conservan el alcance por empresa y sucursal, los permisos por acción, los cruces de contratos y vacaciones, el saldo de préstamos y el cierre transaccional de nómina con roles y CSV. Queda pendiente el cotejo visual en navegador entre las dos versiones.
 
-Inventarios abre Bodegas, Categorías, Marcas, Unidades de medida y Plantillas contables en sus rutas administrativas. Cada catálogo incluye búsqueda, auditoría, alta, detalle, edición, cambio de estado y selectores. El traslado conserva la bodega principal de la empresa, las cuentas auxiliares por clase y la asignación de categorías a una plantilla. Las reglas de guardado se cotejaron con el servicio de inventario de Laravel y la presentación se trasladó desde las plantillas del respaldo.
+Inventarios abre Productos, Bodegas, Categorías, Marcas, Unidades de medida y Plantillas contables en sus rutas administrativas. El catálogo de Productos recupera de Laravel 13 en `aitrol_2026 - copia` la búsqueda, filtros, alta y edición, datos contables, precios, trazabilidad, consulta de existencias, historial y galería. Usa las tablas compartidas y conserva el asistente de Configuración inicial y la importación web de Rust. La API usa los permisos de Inventarios y su importación comparte el procesamiento de archivos y la confirmación web.
+
+Pasaron 97 pruebas generales de Rust y las integraciones HTTP y de configuración inicial en PostgreSQL descartable. Las comprobaciones incluyeron alta, edición, cambio de estado con existencia, búsqueda por QR y vencimiento, descarga y retiro de una imagen, conflicto por una galería desactualizada, aislamiento entre empresas, autorización con token e importación CSV hasta su confirmación y finalización. Queda pendiente el cotejo visual de Productos en navegador contra la copia de Laravel.
 
 Los selectores de los modales que se abren sobre el espacio de trabajo conservan una sola instancia. Las pruebas de Edge cubren controles estáticos, resultados remotos, ubicación en cascada, reapertura y límites de pantalla.
 
@@ -211,7 +219,7 @@ Pasaron 71 pruebas de Rust y una integración HTTP ejecutada aparte sobre Postgr
 | Ambulatorio | Adjuntos PDF e imágenes JPG o PNG en los registros clínicos correspondientes. |
 | Importaciones | Catálogo de productos por XLSX o CSV y Personas por XLSX. |
 | Clientes y Proveedores | Pendiente cargar fotos y adjuntar documentos desde la ficha. La ficha de Clientes ya consulta los archivos guardados. |
-| Productos | Pendiente cargar, ordenar y reemplazar las fotos de la galería. |
+| Productos | Carga de JPG, PNG o WebP, selección de portada, orden, retiro y lectura privada. El guardado comprueba la versión de la galería para detectar ediciones simultáneas. |
 | Tributario | Pendiente el formulario de documentos de respaldo y la carga de archivos. |
 | Ventas | Pendiente la carga de XML de retenciones recibidas. |
 

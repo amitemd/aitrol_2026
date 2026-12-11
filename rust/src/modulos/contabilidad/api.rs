@@ -29,10 +29,11 @@ type Ventanas = HashMap<u64, (Instant, u8)>;
 static SOLICITUDES: LazyLock<Mutex<Ventanas>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[derive(Clone, Copy)]
-pub(super) enum Accion {
+pub(in crate::modulos) enum Accion {
     Leer,
     Escribir,
     Actualizar,
+    Administrar,
 }
 
 impl Accion {
@@ -41,18 +42,19 @@ impl Accion {
             Self::Leer => "leer",
             Self::Escribir => "escribir",
             Self::Actualizar => "actualizar",
+            Self::Administrar => "administrar",
         }
     }
 
     fn alcance(self) -> &'static str {
         match self {
             Self::Leer => "contabilidad:leer",
-            Self::Escribir | Self::Actualizar => "contabilidad:escribir",
+            Self::Escribir | Self::Actualizar | Self::Administrar => "contabilidad:escribir",
         }
     }
 }
 
-pub(super) struct Contexto<'a> {
+pub(in crate::modulos) struct Contexto<'a> {
     pub empresa: u64,
     pub usuario: u64,
     pub origen: &'a str,
@@ -79,6 +81,17 @@ pub(super) async fn ejecutar(
     headers: HeaderMap,
     permiso: &'static str,
     accion: Accion,
+    operacion: impl FnOnce(&mut Conexion, Contexto<'_>) -> Result<Response, Error> + Send + 'static,
+) -> Response {
+    ejecutar_con_alcance(estado, headers, permiso, accion, accion.alcance(), operacion).await
+}
+
+pub(in crate::modulos) async fn ejecutar_con_alcance(
+    estado: Estado,
+    headers: HeaderMap,
+    permiso: &'static str,
+    accion: Accion,
+    alcance: &'static str,
     operacion: impl FnOnce(&mut Conexion, Contexto<'_>) -> Result<Response, Error> + Send + 'static,
 ) -> Response {
     if !host_valido(&estado, &headers) {
@@ -133,8 +146,12 @@ pub(super) async fn ejecutar(
         };
         let habilidad = abilities.as_deref()
             .and_then(|valor| serde_json::from_str::<Vec<String>>(valor).ok())
-            .is_some_and(|valores| valores.iter().any(|valor| valor == "*" || valor == accion.alcance()));
-        if !habilidad || !cuenta.permiso(permiso, accion.permiso()) {
+            .is_some_and(|valores| valores.iter().any(|valor| valor == "*" || valor == alcance));
+        let autorizado = match accion {
+            Accion::Administrar => cuenta.usuario.administrador,
+            otra => cuenta.permiso(permiso, otra.permiso()),
+        };
+        if !habilidad || !autorizado {
             return Ok(limites(error_http(StatusCode::FORBIDDEN), restante));
         }
         Ok::<_, Error>(limites(operacion(&mut db, Contexto { empresa, usuario, origen: &origen })
@@ -147,7 +164,7 @@ pub(super) async fn ejecutar(
     })
 }
 
-pub(super) async fn documento(request: Request) -> Result<Value, Response> {
+pub(in crate::modulos) async fn documento(request: Request) -> Result<Value, Response> {
     let datos = crate::modulos::configuracion::administracion::datos(request)
         .await
         .map_err(privado)?;
@@ -160,7 +177,7 @@ pub(super) async fn documento(request: Request) -> Result<Value, Response> {
     Ok(datos)
 }
 
-pub(super) fn registro(datos: Value, ubicacion: Option<(&str, &str, u64)>) -> Response {
+pub(in crate::modulos) fn registro(datos: Value, ubicacion: Option<(&str, &str, u64)>) -> Response {
     let cuerpo = Json(json!({"data": datos}));
     match ubicacion {
         Some((origen, ruta, id)) => (

@@ -96,6 +96,8 @@ pub fn buscar_opciones(
 ) -> mysql::Result<Option<Opciones>> {
     let (origen, nombre, codigo, filtro) = match catalogo {
         "categorias" => ("inv_categorias c", "c.nombre", "c.codigo", "AND c.activo"),
+        "categorias-sin-plantilla" => ("inv_categorias c", "c.nombre", "c.codigo",
+            "AND c.activo AND c.id_plantilla_contable IS NULL"),
         "plantillas" => ("inv_plantillas_contables c", "c.nombre", "c.codigo", "AND c.activo"),
         "unidades" => ("inv_unidades c", "c.nombre", "c.codigo", "AND c.activo"),
         "sucursales" => ("erp_sucursales c", "c.nombre", "c.codigo", ""),
@@ -489,7 +491,7 @@ pub fn guardar(
                 .map(mysql::Value::from)
                 .collect();
             db.exec_drop(&format!("UPDATE inv_categorias SET id_plantilla_contable = ?, id_usuario_modificacion = ?, updated_at = {marca}
-                WHERE id_empresa = ? AND id IN ({marcas})"), mysql::Params::Positional(parametros))?;
+                WHERE id_empresa = ? AND id_plantilla_contable IS NULL AND id IN ({marcas})"), mysql::Params::Positional(parametros))?;
         }
         Paso::Productos => {
             let (categoria, nombre_categoria) = elegir(db, empresa, "inv_categorias", id("categoria")?)?;
@@ -589,13 +591,14 @@ fn categorias_plantilla(
         .chain(categorias.iter().copied())
         .map(mysql::Value::from)
         .collect();
-    let activas: Vec<u64> = db.exec(
-        format!("SELECT id FROM inv_categorias WHERE id_empresa = ? AND activo AND id IN ({marcas}) ORDER BY id FOR UPDATE"),
+    let pendientes: Vec<u64> = db.exec(
+        format!("SELECT id FROM inv_categorias WHERE id_empresa = ? AND activo
+            AND id_plantilla_contable IS NULL AND id IN ({marcas}) ORDER BY id FOR UPDATE"),
         mysql::Params::Positional(parametros),
     )?;
-    if activas.len() != categorias.len() {
+    if pendientes.len() != categorias.len() {
         return Err(Error::Datos(
-            "Todas las categorías deben estar activas y pertenecer a tu empresa.",
+            "Elige categorías activas de tu empresa que todavía no tengan plantilla. Actualiza la lista e inténtalo de nuevo.",
         ));
     }
     Ok((categorias, marcas))

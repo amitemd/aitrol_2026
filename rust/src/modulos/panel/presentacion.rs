@@ -744,7 +744,7 @@ mod pruebas {
             assert!(html.contains(r#"src="/faustito.js" defer"#));
             assert!(html.contains("Copyright &copy; 2026"));
             assert!(html.contains(r#"href="/ventas/documentos""#));
-            assert!(html.contains(r#"href="/configuracion/importaciones/productos""#));
+            assert!(html.contains(r#"href="/inventarios/productos""#));
             assert!(html.contains(r#"href="/inventarios/kardex""#));
             assert!(html.contains("&lt;Alex&gt; {{titulo}}"));
             assert!(html.contains("aitrol-contexto-periodo"));

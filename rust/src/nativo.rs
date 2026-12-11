@@ -1200,6 +1200,7 @@ mod pruebas {
     #[ignore = "requiere la base PostgreSQL descartable aitrol_pruebas con las migraciones de Laravel"]
     async fn rrhh_funciona_en_postgresql() {
         use std::io::{Read, Write};
+        use sha2::{Digest, Sha256};
 
         let perfil = std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
         let archivos = std::path::Path::new(&perfil).parent().unwrap().join("archivos-privados");
@@ -1213,6 +1214,9 @@ mod pruebas {
         let mut estado = estado_prueba();
         estado.base = base.clone();
         estado.archivos_privados = archivos.clone();
+        estado.cifrado_clinico = Some(Arc::new(
+            crate::modulos::clinica::cifrado::CifradoClinico::nuevo(&"P".repeat(32), "").unwrap(),
+        ));
         let mut db = Conexion::abrir(base.clone()).unwrap();
         let id = |a| {
             emitir_sesion(&estado, &HeaderMap::new(), a, false).headers()[header::SET_COOKIE]
@@ -1225,6 +1229,7 @@ mod pruebas {
             .merge(crate::modulos::rrhh::rutas())
             .merge(crate::modulos::inventarios::rutas())
             .merge(crate::modulos::configuracion::http::rutas())
+            .merge(crate::modulos::configuracion::importaciones::rutas())
             .route("/configuraciones/contexto-operativo", post(panel::http::contexto))
             .route("/cuenta/foto", get(panel::imagenes::perfil))
             .with_state(estado);
@@ -1236,12 +1241,15 @@ mod pruebas {
             let pedir = |metodo: &str, ruta: &str, cookie: &str, cuerpo: &str, codigo: u16| {
                 let mut tcp = std::net::TcpStream::connect(direccion).unwrap();
                 tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-                let (tipo, acepta) = if cuerpo.starts_with('{') {
+                let (tipo, acepta) = if cuerpo.starts_with("--prueba-inventario\r\n") {
+                    ("multipart/form-data; boundary=prueba-inventario", "application/json")
+                } else if cuerpo.starts_with('{') {
                     ("application/json", "application/json")
                 } else {
                     ("application/x-www-form-urlencoded", "text/html")
                 };
-                write!(tcp, "{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {cookie}\r\nAccept: {acepta}\r\nContent-Type: {tipo}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}", cuerpo.len()).unwrap();
+                let autenticar = if cookie.starts_with("Bearer ") { format!("Authorization: {cookie}") } else { format!("Cookie: {cookie}") };
+                write!(tcp, "{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\n{autenticar}\r\nAccept: {acepta}\r\nContent-Type: {tipo}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}", cuerpo.len()).unwrap();
                 let mut respuesta = Vec::new();
                 tcp.read_to_end(&mut respuesta).unwrap();
                 let respuesta = String::from_utf8_lossy(&respuesta).into_owned();
@@ -1250,6 +1258,93 @@ mod pruebas {
             };
             crate::modulos::rrhh::pruebas::flujo(&mut db, &pedir, propio, segunda, &sesion, &sesion_ajena, &solo_lectura);
             crate::modulos::inventarios::pruebas::catalogos_web(&mut db, &pedir, propio, segunda, &sesion, &sesion_ajena);
+            crate::modulos::inventarios::pruebas::productos_web(&mut db, &pedir, propio, &sesion, &sesion_ajena);
+            for usuario in [propio, ajeno] {
+                let empresa: u64 = db.exec_first("SELECT id_empresa FROM users WHERE id=?", (usuario,)).unwrap().unwrap();
+                let rol = crate::modulos::empresas::insertar_id(&mut db,
+                    "INSERT INTO roles (id_empresa,nombre) VALUES (?, 'Sistemas')", (empresa,)).unwrap();
+                db.exec_drop("INSERT INTO rol_usuario (id_empresa,id_usuario,id_rol) VALUES (?,?,?)", (empresa, usuario, rol)).unwrap();
+            }
+            let diseno = "/configuraciones/formularios-dinamicos";
+            let datos_diseno = json!({"titulo":"Borrador con especialidad pendiente", "lienzo": {
+                "operacion":"asignar_especialidad", "elementos":[{"tipo":"texto","etiqueta":"Nombre"}]
+            }});
+            assert!(pedir("POST", diseno, &sesion, &datos_diseno.to_string(), 200).contains("Borrador guardado"));
+            let formulario: u64 = db.exec_first("SELECT id FROM formularios_dinamicos WHERE titulo=? ORDER BY id DESC LIMIT 1", ("Borrador con especialidad pendiente",)).unwrap().unwrap();
+            let prueba = pedir("POST", &format!("{diseno}/{formulario}/sandbox"), &sesion, r#"{"revision":1,"respuestas":{}}"#, 422);
+            assert!(prueba.contains("Profesional a modificar") && prueba.contains("Especialidad asignada"));
+            pedir("POST", &format!("{diseno}/{formulario}/publicar"), &sesion, r#"{"revision":1}"#, 422);
+            let objetos = pedir("GET", &format!("{diseno}/objetos"), &sesion, "", 200);
+            assert!(objetos.contains("Especialidad asignada") && objetos.contains(r#""tabla":"catalogos_agenda""#));
+            let consulta = format!("{diseno}/consulta");
+            let sql = r#"{"sql":"SELECT id, nombre, codigo FROM productos ORDER BY nombre LIMIT 50"}"#;
+            let resultado = pedir("POST", &consulta, &sesion, sql, 200);
+            assert!(resultado.contains("Producto editado"));
+            let ajeno = pedir("POST", &consulta, &sesion_ajena, sql, 200);
+            assert!(!ajeno.contains("Producto editado"));
+            pedir("POST", &consulta, &sesion, r#"{"sql":"SELECT id_empresa FROM productos"}"#, 422);
+
+            let empresa: u64 = db.exec_first("SELECT id_empresa FROM users WHERE id=?", (propio,)).unwrap().unwrap();
+            let unidad = crate::modulos::empresas::insertar_id(&mut db,
+                "INSERT INTO inv_unidades (id_empresa,codigo,nombre,activo) VALUES (?,'UNI-DIS','Unidad de prueba del diseñador',TRUE)", (empresa,)).unwrap();
+            let esquema_producto = json!({"titulo":"Producto desde diseñador", "lienzo":{
+                "operacion":"crear_producto", "elementos":[
+                    {"tipo":"texto","etiqueta":"Código","vinculo":"productos.codigo"},
+                    {"tipo":"texto","etiqueta":"Producto","vinculo":"productos.nombre"},
+                    {"tipo":"opciones","etiqueta":"Unidad","vinculo":"productos.unidad"}
+                ]
+            }});
+            pedir("POST", diseno, &sesion, &esquema_producto.to_string(), 200);
+            let registro: u64 = db.exec_first("SELECT id FROM formularios_dinamicos WHERE titulo=? ORDER BY id DESC LIMIT 1",
+                ("Producto desde diseñador",)).unwrap().unwrap();
+            let ficha_diseno = format!("{diseno}/{registro}");
+            let codigo_diseno = format!("DISENO-{empresa}");
+            let respuestas = json!({"revision":1, "clave":"abcdef1234567890".repeat(4),
+                "respuestas":[codigo_diseno,"Producto guardado por el diseñador",unidad.to_string()]});
+            assert!(pedir("GET", &format!("{ficha_diseno}/sandbox"), &sesion, "", 200).contains("Unidad de prueba del diseñador"));
+            pedir("POST", &format!("{ficha_diseno}/sandbox"), &sesion, &respuestas.to_string(), 200);
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM inv_productos WHERE id_empresa=? AND codigo=?", (empresa, &codigo_diseno)).unwrap(), Some(0));
+            pedir("POST", &format!("{ficha_diseno}/publicar"), &sesion, r#"{"revision":1}"#, 200);
+            pedir("POST", &format!("/formularios-dinamicos/{registro}"), &sesion, &respuestas.to_string(), 200);
+            assert_eq!(db.exec_first::<u64,_>("SELECT id_unidad FROM inv_productos WHERE id_empresa=? AND codigo=?", (empresa, &codigo_diseno)).unwrap(), Some(unidad));
+            let emitir = |db: &mut Conexion, valor: &str, habilidad| {
+                let hash = format!("{:x}", Sha256::digest(valor));
+                let id = crate::modulos::empresas::insertar_id(db, "INSERT INTO personal_access_tokens
+                    (tokenable_type,tokenable_id,name,token,abilities,id_empresa) VALUES (?,?,?,?,?,?)",
+                    (r"App\Models\User", propio, "Prueba de productos", hash, habilidad, empresa)).unwrap();
+                format!("Bearer {id}|{valor}")
+            };
+            let sufijo = format!("{}-{}", std::process::id(), empresa);
+            let solo_lectura_api = emitir(&mut db, &format!("lectura-{sufijo}"), r#"["inventarios:leer"]"#);
+            let escribir_api = emitir(&mut db, &format!("escritura-{sufijo}"), r#"["inventarios:escribir"]"#);
+            let api = "/api/v1/inventarios/productos";
+            assert!(pedir("GET", &format!("{api}?q=Producto%20editado"), &solo_lectura_api, "", 200).contains("Producto editado"));
+            pedir("GET", api, &escribir_api, "", 403);
+            let producto = json!({"codigo":format!("API-{empresa}"),"nombre":"Producto API", "unidad":"Unidad"});
+            pedir("POST", api, &solo_lectura_api, &producto.to_string(), 403);
+            assert!(pedir("POST", api, &escribir_api, &producto.to_string(), 201).contains("Producto API"));
+            let importaciones = format!("{api}/importaciones");
+            let carga = format!("--prueba-inventario\r\nContent-Disposition: form-data; name=\"archivo\"; filename=\"productos.csv\"\r\nContent-Type: text/csv\r\n\r\ncodigo;nombre;unidad\r\nIMPORTADO-{empresa};Producto desde CSV;Unidad\r\n\r\n--prueba-inventario--\r\n");
+            pedir("POST", &importaciones, &solo_lectura_api, &carga, 403);
+            let recibida = pedir("POST", &importaciones, &escribir_api, &carga, 202);
+            let (_, json) = recibida.split_once("\r\n\r\n").unwrap();
+            let id = serde_json::from_str::<serde_json::Value>(json).unwrap()["data"]["id"].as_str().unwrap().to_owned();
+            let ruta_importacion = format!("{importaciones}/{id}");
+            for _ in 0..30 {
+                let (estado, error): (String, Option<String>) = db.exec_first("SELECT estado,error FROM inv_importaciones WHERE id=? AND id_empresa=?", (&id, empresa)).unwrap().unwrap();
+                if estado == "por_confirmar" { break; }
+                assert_ne!(estado, "fallida", "{error:?}");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            assert!(pedir("GET", &ruta_importacion, &solo_lectura_api, "", 200).contains("por_confirmar"));
+            pedir("POST", &format!("{ruta_importacion}/confirmar"), &escribir_api, "{}", 202);
+            for _ in 0..40 {
+                let (estado, error): (String, Option<String>) = db.exec_first("SELECT estado,error FROM inv_importaciones WHERE id=? AND id_empresa=?", (&id, empresa)).unwrap().unwrap();
+                if estado == "completada" { break; }
+                assert_ne!(estado, "fallida", "{error:?}");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            assert!(pedir("GET", &ruta_importacion, &solo_lectura_api, "", 200).contains("completada"));
             let usuarios = "/configuraciones/usuarios";
             let correo = |db: &mut Conexion, id| db.exec_first::<String,_>("SELECT email FROM users WHERE id = ?", (id,))
                 .unwrap().unwrap().replace('@', "%40");

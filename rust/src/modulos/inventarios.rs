@@ -17,6 +17,7 @@ use crate::{
 
 pub(super) mod consultas;
 pub(super) mod catalogos;
+pub(super) mod productos;
 mod guia_emision;
 mod guia_estado;
 mod guia_pdf;
@@ -68,6 +69,7 @@ pub fn rutas() -> Router<Estado> {
             get(guia_estado::detalle),
         )
         .layer(DefaultBodyLimit::max(32 * 1024))
+        .merge(productos::rutas())
 }
 
 fn contexto(sesion: &Sesion) -> Result<Contexto, Error> {

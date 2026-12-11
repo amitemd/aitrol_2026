@@ -326,10 +326,10 @@ pub fn editar(paso: Paso, ficha: &Ficha, cabecera: &Cabecera, error: Option<&str
             html.push_str(r#"<div class="col-md-6">
                 <label class="form-label" for="categorias-plantilla">Categorías</label>
                 <select class="form-select" id="categorias-plantilla" name="id_categorias[]" multiple required
-                    data-select2-min="0" data-select2-url="/configuracion/selectores/categorias"
+                    data-select2-min="0" data-select2-url="/configuracion/selectores/categorias-sin-plantilla"
                     data-select2-placeholder="Selecciona una o varias categorías" data-close-on-select="false"
                     aria-describedby="categorias-plantilla-ayuda"></select>
-                <p class="form-text mb-0" id="categorias-plantilla-ayuda">La plantilla se aplicará a todas las categorías seleccionadas y reemplazará la que tengan asignada.</p>
+                <p class="form-text mb-0" id="categorias-plantilla-ayuda">Solo aparecen categorías sin plantilla contable.</p>
             </div>"#);
             seleccionar(
                 &mut html,

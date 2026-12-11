@@ -99,6 +99,7 @@ pub(super) fn guardar(datos: &Value) -> Result<Value, Error> {
     }
     datos::validar_operacion(operacion, &campos)?;
     let codigo = codigo::validar(&diseno, &elementos, &claves)?;
+    super::consultas::validar_campos(&mut campos)?;
     campos[0]["lienzo"] = json!({
         "ancho": entero(&diseno["ancho"], 320, 1440, 1080),
         "alto": entero(&diseno["alto"], 240, 1400, 340),
@@ -220,7 +221,14 @@ fn normalizar(
                     });
                 let vinculado = datos::origen(operacion, vinculo);
                 let origen = vinculado.unwrap_or_else(|| nodo["origen"].as_str().unwrap_or(""));
-                let mut campo = if origen.is_empty() {
+                let consulta = nodo.get("consulta_sql").filter(|c| !c.is_null());
+                let mut campo = if let Some(consulta) = consulta {
+                    if control != "opciones" || !vinculo.is_empty() || !origen.is_empty() {
+                        return Err(error("Usa la consulta SQL como origen de un selector sin otro vínculo de datos."));
+                    }
+                    json!({"etiqueta": etiqueta, "tipo": tipo_base, "requerido": requerido,
+                        "opciones": [], "consulta_sql": super::consultas::esquema(consulta)?})
+                } else if origen.is_empty() {
                     validar_campo(etiqueta, tipo_base, requerido, &json!(opciones))?
                 } else {
                     if control != "opciones" || (vinculado.is_none() && !datos::CATALOGOS.iter().any(|(clave, _)| *clave == origen)) {
@@ -273,7 +281,7 @@ fn normalizar(
                 } else {
                     objeto["opciones"] = campo["opciones"].clone();
                 }
-                for propiedad in ["origen", "clave_dato", "mascara_captura", "mascara_historial", "vinculo"] {
+                for propiedad in ["origen", "consulta_sql", "clave_dato", "mascara_captura", "mascara_historial", "vinculo"] {
                     if let Some(valor) = campo.get(propiedad) {
                         objeto[propiedad] = valor.clone();
                     }
@@ -358,7 +366,8 @@ pub(super) fn herramientas(html: &mut String, estado: &Value) {
     }
     html.push_str(r#"</template><template data-lienzo-operaciones>"#);
     for destino in datos::OPERACIONES {
-        write!(html, r#"<option value="{}" data-requeridos="{}">{}</option>"#,
+        let tabla = match destino.categoria { "" => "Usuarios", "producto" => "Productos", _ => "Catálogos de Ambulatorio" };
+        write!(html, r#"<option value="{}" data-tabla="{tabla}" data-requeridos="{}">{}</option>"#,
             destino.id, e(&destino.requeridos.join(" ")), destino.etiqueta).unwrap();
     }
     html.push_str(r#"</template><template data-lienzo-vinculos>"#);

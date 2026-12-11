@@ -86,6 +86,25 @@
         const reglas = JSON.parse(formulario.querySelector('[data-formulario-reglas]')?.value || '[]');
         const campoPorClave = (clave) => [...formulario.querySelectorAll('[data-formulario-clave]')]
             .find(elemento => elemento.dataset.formularioClave === clave);
+        const camposDerivados = [...formulario.querySelectorAll('[data-formulario-origen-sql]')];
+        const filasPorSelector = new Map();
+        for (const destino of camposDerivados) {
+            const origen = destino.dataset.formularioOrigenSql;
+            const selector = formulario.elements.namedItem('respuestas[' + origen + ']');
+            if (selector && !filasPorSelector.has(selector)) {
+                filasPorSelector.set(selector, JSON.parse(selector.dataset.formularioFilasSql || '{}'));
+            }
+        }
+        function completarCampos(selector) {
+            const filas = filasPorSelector.get(selector);
+            if (!filas) return;
+            const fila = Object.hasOwn(filas, selector.value) ? filas[selector.value] : null;
+            for (const destino of camposDerivados) {
+                if (selector.id !== 'respuesta-' + destino.dataset.formularioOrigenSql) continue;
+                const columna = destino.dataset.formularioColumnaSql;
+                destino.value = fila && Object.hasOwn(fila, columna) ? fila[columna] : '';
+            }
+        }
         function ejecutar(accion, valor) {
             if (accion === 'enfocar') {
                 campoPorClave(valor)?.querySelector('input, select, textarea')?.focus();
@@ -104,18 +123,21 @@
             }
         });
         function alCambiar(evento) {
+            completarCampos(evento.target);
             const campo = evento.target.closest('[data-formulario-clave]')?.dataset.formularioClave;
             for (const regla of reglas) {
                 if (regla.evento === 'cambio' && regla.campo === campo) ejecutar(regla.accion, regla.valor);
             }
         }
         formulario.addEventListener('change', alCambiar);
+        filasPorSelector.forEach((_, selector) => completarCampos(selector));
         for (const regla of reglas) {
             if (regla.evento === 'inicio') ejecutar(regla.accion, regla.valor);
         }
         formulario.addEventListener('reset', () => {
             aviso.hidden = true;
             aviso.textContent = '';
+            requestAnimationFrame(() => filasPorSelector.forEach((_, selector) => completarCampos(selector)));
         });
         formulario.querySelectorAll('[data-formulario-digitos]').forEach((campo) => {
             campo.addEventListener('input', () => {

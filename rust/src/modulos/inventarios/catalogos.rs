@@ -96,6 +96,9 @@ const CATALOGOS: &[Catalogo] = &[
 ];
 
 pub(in crate::modulos) fn icono_menu(permiso: &str) -> Option<&'static str> {
+    if permiso == "inventarios.productos.index" {
+        return Some("bi-box-seam");
+    }
     CATALOGOS
         .iter()
         .find(|c| c.permiso == permiso)

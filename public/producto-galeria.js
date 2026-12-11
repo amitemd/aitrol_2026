@@ -1,7 +1,11 @@
 (() => {
     'use strict';
 
+    const preparadas = new WeakSet();
+
     function preparar(galeria) {
+        if (preparadas.has(galeria)) return;
+        preparadas.add(galeria);
         const entrada = galeria.querySelector('[type="file"]');
         const zona = galeria.querySelector('[data-galeria-zona]');
         const lista = galeria.querySelector('[data-galeria-lista]');
@@ -163,7 +167,8 @@
         mostrar();
     }
 
-    document.querySelectorAll('[data-galeria-producto]').forEach(preparar);
+    window.aitrolPrepararGalerias = raiz => raiz.querySelectorAll('[data-galeria-producto]').forEach(preparar);
+    window.aitrolPrepararGalerias(document);
     document.addEventListener('aitrol:form-ready', evento => {
         const galeria = evento.target.querySelector('[data-galeria-producto]');
         if (galeria) preparar(galeria);

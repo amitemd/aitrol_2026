@@ -18,10 +18,17 @@ pub(super) const CATALOGOS: &[(&str, &str)] = &[
 pub(super) const NOMBRE: &str = "especialidades.nombre";
 pub(super) const REGISTRO: &str = "especialidades.registro";
 const QUIROFANO: &str = "espacios.quirofano";
-const PROFESIONAL: &str = "profesionales.registro";
-const ESPECIALIDAD: &str = "profesionales.especialidad";
+pub(super) const PROFESIONAL: &str = "profesionales.registro";
+pub(super) const ESPECIALIDAD: &str = "profesionales.especialidad";
 const CATALOGO: &str = "amb_catalogos_agenda";
 const PROFESIONALES: &str = "users";
+const PRODUCTOS: &str = "inv_productos";
+const PRODUCTO: &str = "productos.registro";
+const CODIGO: &str = "productos.codigo";
+const PRODUCTO_NOMBRE: &str = "productos.nombre";
+const PRODUCTO_UNIDAD: &str = "productos.unidad";
+const PRODUCTO_CATEGORIA: &str = "productos.categoria";
+const PRODUCTO_DESCRIPCION: &str = "productos.descripcion";
 
 pub(super) struct Vinculo {
     pub alias: &'static str,
@@ -36,6 +43,12 @@ pub(super) const VINCULOS: &[Vinculo] = &[
     Vinculo { alias: QUIROFANO, columna: "es_quirofano", etiqueta: "Es quirófano", control: "check" },
     Vinculo { alias: PROFESIONAL, columna: "id", etiqueta: "Profesional a modificar", control: "opciones" },
     Vinculo { alias: ESPECIALIDAD, columna: "id_especialidad_ambulatoria", etiqueta: "Especialidad asignada", control: "opciones" },
+    Vinculo { alias: PRODUCTO, columna: "id", etiqueta: "Producto a modificar", control: "opciones" },
+    Vinculo { alias: CODIGO, columna: "codigo", etiqueta: "Código del producto", control: "texto" },
+    Vinculo { alias: PRODUCTO_NOMBRE, columna: "nombre", etiqueta: "Nombre del producto", control: "texto" },
+    Vinculo { alias: PRODUCTO_UNIDAD, columna: "id_unidad", etiqueta: "Unidad de medida", control: "opciones" },
+    Vinculo { alias: PRODUCTO_CATEGORIA, columna: "id_categoria", etiqueta: "Categoría del producto", control: "opciones" },
+    Vinculo { alias: PRODUCTO_DESCRIPCION, columna: "descripcion", etiqueta: "Descripción del producto", control: "parrafo" },
 ];
 
 pub(super) struct Operacion {
@@ -54,7 +67,7 @@ impl Operacion {
     }
 
     pub fn permitida(&self, sesion: &Sesion) -> bool {
-        let opcion = "configuracion.catalogos-ambulatorio.index";
+        let opcion = if self.tabla == PRODUCTOS { "inventarios.productos.index" } else { "configuracion.catalogos-ambulatorio.index" };
         let permiso = if self.modificar { "actualizar" } else { "escribir" };
         sesion.cuenta.permiso(opcion, "leer") && sesion.cuenta.permiso(opcion, permiso)
             && (self.tabla != PROFESIONALES || (sesion.cuenta.usuario.administrador
@@ -78,6 +91,10 @@ pub(super) const OPERACIONES: &[Operacion] = &[
     catalogo("editar_seguro", "Modificar seguro o convenio", "seguro", true, false),
     Operacion { id: "asignar_especialidad", etiqueta: "Asignar especialidad", tabla: PROFESIONALES,
         categoria: "", modificar: true, requeridos: &[PROFESIONAL, ESPECIALIDAD], opcionales: &[] },
+    Operacion { id: "crear_producto", etiqueta: "Crear producto", tabla: PRODUCTOS, categoria: "producto",
+        modificar: false, requeridos: &[CODIGO, PRODUCTO_NOMBRE, PRODUCTO_UNIDAD], opcionales: &[PRODUCTO_CATEGORIA, PRODUCTO_DESCRIPCION] },
+    Operacion { id: "editar_producto", etiqueta: "Actualizar producto", tabla: PRODUCTOS, categoria: "producto",
+        modificar: true, requeridos: &[PRODUCTO], opcionales: &[PRODUCTO_NOMBRE, PRODUCTO_UNIDAD, PRODUCTO_CATEGORIA, PRODUCTO_DESCRIPCION] },
 ];
 
 pub(super) fn destino(id: &str) -> Option<&'static Operacion> {
@@ -89,6 +106,9 @@ pub(super) fn origen(id: &str, vinculo: &str) -> Option<&'static str> {
         REGISTRO => destino(id).map(|op| op.categoria).filter(|categoria| !categoria.is_empty()),
         PROFESIONAL => Some("profesional"),
         ESPECIALIDAD => Some("especialidad"),
+        PRODUCTO => Some("producto"),
+        PRODUCTO_UNIDAD => Some("unidad_inventario"),
+        PRODUCTO_CATEGORIA => Some("categoria_inventario"),
         _ => None,
     }
 }
@@ -100,20 +120,29 @@ fn error_destino(mensaje: &str) -> Error {
 pub(super) fn validar_operacion(operacion: &str, campos: &[Value]) -> Result<(), Error> {
     let mut usados = HashSet::new();
     let destino = destino(operacion);
+    if !operacion.is_empty() && destino.is_none() {
+        return Err(error_destino("Selecciona un destino disponible para el formulario."));
+    }
     for alias in campos.iter().filter_map(|campo| campo["vinculo"].as_str()) {
         if !destino.is_some_and(|op| op.permite(alias)) || !usados.insert(alias) {
             return Err(error_destino("Vincula cada columna una sola vez y usa los campos de la operación seleccionada."));
         }
     }
-    if operacion.is_empty() {
+    Ok(())
+}
+
+pub(super) fn validar_vinculos_completos(campos: &[Value]) -> Result<(), Error> {
+    let operacion = operacion(campos);
+    validar_operacion(operacion, campos)?;
+    let Some(destino) = destino(operacion) else {
         return Ok(());
-    }
-    let destino = destino.ok_or_else(|| error_destino("Selecciona un destino disponible para el formulario."))?;
-    let faltantes: Vec<_> = destino.requeridos.iter().filter(|alias| !usados.contains(*alias))
+    };
+    let faltantes: Vec<_> = destino.requeridos.iter()
+        .filter(|alias| !campos.iter().any(|campo| campo["vinculo"].as_str() == Some(**alias)))
         .filter_map(|alias| VINCULOS.iter().find(|vinculo| vinculo.alias == *alias).map(|vinculo| vinculo.etiqueta))
         .collect();
     if !faltantes.is_empty() {
-        return Err(error_destino(&format!("Falta vincular {} para guardar en este destino.", faltantes.join(", "))));
+        return Err(error_destino(&format!("Falta vincular {}. Completa los vínculos en el diseñador.", faltantes.join(", "))));
     }
     Ok(())
 }
@@ -123,7 +152,7 @@ pub(super) fn autorizar(campos: &[Value], sesion: &Sesion) -> Result<(), Error> 
     if !id.is_empty() && !destino(id).is_some_and(|destino| destino.permitida(sesion)) {
         return Err(Error::Estado(axum::http::StatusCode::FORBIDDEN));
     }
-    Ok(())
+    super::consultas::autorizar(campos, sesion)
 }
 
 pub(super) fn operacion(campos: &[Value]) -> &str {
@@ -131,6 +160,7 @@ pub(super) fn operacion(campos: &[Value]) -> &str {
 }
 
 pub(super) fn validar_destino(campos: &[Value], respuestas: &Value) -> Result<(), Error> {
+    validar_vinculos_completos(campos)?;
     let Some(destino) = destino(operacion(campos)) else { return Ok(()) };
     if destino.tabla == CATALOGO {
         let nombre = valor_vinculado(campos, respuestas, NOMBRE).unwrap_or("");
@@ -151,6 +181,18 @@ pub(super) fn escribir_destino(
     let id = |alias| valor_vinculado(campos, respuestas, alias)
         .and_then(|valor| valor.parse::<u64>().ok()).filter(|id| *id > 0)
         .ok_or_else(|| error_destino("Selecciona un registro de la empresa activa."));
+    if destino.tabla == PRODUCTOS {
+        let registro = destino.modificar.then(|| id(PRODUCTO)).transpose()?;
+        let mut producto = Map::new();
+        for (alias, clave) in [(CODIGO,"codigo"), (PRODUCTO_NOMBRE,"nombre"), (PRODUCTO_UNIDAD,"id_unidad"),
+            (PRODUCTO_CATEGORIA,"id_categoria"), (PRODUCTO_DESCRIPCION,"descripcion")] {
+            if let Some(valor) = valor_vinculado(campos, respuestas, alias) {
+                producto.insert(clave.into(), json!(valor));
+            }
+        }
+        return crate::modulos::inventarios::productos::guardar_vinculado(db, sesion.empresa,
+            sesion.cuenta.usuario.id, registro, &Value::Object(producto));
+    }
     let resultado = if destino.tabla == PROFESIONALES {
         asignar_especialidad(db, sesion.empresa, id(PROFESIONAL)?, Some(id(ESPECIALIDAD)?))
     } else {
@@ -186,10 +228,30 @@ pub(super) fn longitud_mascara(campo: &Value) -> Option<usize> {
 
 pub(super) fn cargar_catalogos(
     db: &mut Conexion,
-    empresa: u64,
+    sesion: &Sesion,
     campos: &mut [Value],
 ) -> Result<(), Error> {
+    for campo in campos.iter_mut() {
+        if let Some(consulta) = campo.get("consulta_sql") {
+            let (opciones, filas) = super::consultas::opciones(db, sesion, consulta)?;
+            campo["filas_consulta"] = filas;
+            incorporar_opciones(campo, opciones);
+        }
+    }
     if !campos.iter().any(|campo| campo["origen"].is_string()) {
+        return Ok(());
+    }
+    let empresa = sesion.empresa;
+    for (origen, tabla) in [("producto", PRODUCTOS), ("unidad_inventario", "inv_unidades"), ("categoria_inventario", "inv_categorias")] {
+        if !campos.iter().any(|campo| campo["origen"] == origen) { continue; }
+        let filas: Vec<(u64, String)> = db.exec(format!("SELECT id,CONCAT(codigo,' · ',nombre) FROM {tabla}
+            WHERE id_empresa=? AND activo=TRUE ORDER BY nombre,id"), (empresa,))?;
+        let opciones: Vec<_> = filas.into_iter().map(|(id, etiqueta)| (id.to_string(), etiqueta)).collect();
+        for campo in campos.iter_mut().filter(|campo| campo["origen"] == origen) {
+            incorporar_opciones(campo, opciones.clone());
+        }
+    }
+    if !campos.iter().any(|campo| matches!(campo["origen"].as_str(), Some("especialidad" | "consultorio" | "seguro" | "profesional"))) {
         return Ok(());
     }
     let filas: Vec<(u64, String, String)> = db.exec(
@@ -202,17 +264,21 @@ pub(super) fn cargar_catalogos(
         profesionales(db, empresa, "%%")?
     } else { Vec::new() };
     for campo in campos {
-        let Some(origen) = campo["origen"].as_str() else { continue };
+        let Some(origen @ ("especialidad" | "consultorio" | "seguro" | "profesional")) = campo["origen"].as_str() else { continue };
         let opciones: Vec<_> = if origen == "profesional" {
-            profesionales.iter().map(|(id, nombre)| (id.to_string(), nombre)).collect()
+            profesionales.iter().map(|(id, nombre)| (id.to_string(), nombre.clone())).collect()
         } else {
             filas.iter().filter(|(_, tipo, _)| tipo == origen)
-                .map(|(id, _, nombre)| (id.to_string(), nombre)).collect()
+                .map(|(id, _, nombre)| (id.to_string(), nombre.clone())).collect()
         };
-        campo["opciones"] = json!(opciones.iter().map(|(id, _)| id).collect::<Vec<_>>());
-        campo["etiquetas_catalogo"] = Value::Object(opciones.into_iter().map(|(id, nombre)| (id, json!(nombre))).collect());
+        incorporar_opciones(campo, opciones);
     }
     Ok(())
+}
+
+fn incorporar_opciones(campo: &mut Value, opciones: Vec<(String, String)>) {
+    campo["opciones"] = json!(opciones.iter().map(|(id, _)| id).collect::<Vec<_>>());
+    campo["etiquetas_catalogo"] = Value::Object(opciones.into_iter().map(|(id, nombre)| (id, json!(nombre))).collect());
 }
 
 pub(super) fn vincular(campos: &[Value], respuestas: Value) -> Value {

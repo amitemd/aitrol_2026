@@ -18,7 +18,7 @@ use super::{
     empresas::insertar_id,
     panel::presentacion::cabecera_listado,
 };
-mod api;
+pub(super) mod api;
 pub(crate) mod asientos;
 pub(crate) mod balance;
 mod catalogos_api;

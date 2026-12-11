@@ -3,6 +3,7 @@ mod api;
 pub(crate) mod archivo;
 mod datos;
 mod vista;
+mod productos_api;
 
 use axum::{
     Form, Json, Router,
@@ -21,7 +22,7 @@ use crate::{
         presentacion,
     },
     nativo::{Estado, host_valido, id_sesion, idioma, origen_valido},
-    persistencia::Conexion,
+    persistencia::{Base, Conexion},
 };
 
 pub const PRODUCTOS: &str = "/configuraciones/importaciones/productos";
@@ -121,6 +122,7 @@ pub fn rutas() -> Router<Estado> {
             post(api::emitir),
         )
         .route("/api/v1/personas/consultar", post(api::consultar))
+        .merge(productos_api::rutas())
 }
 
 enum Pantalla {
@@ -243,12 +245,6 @@ async fn subir(estado: Estado, solicitud: Request, clase: Clase) -> Response {
             );
         }
     };
-    let Ok(turno) = OPERACIONES.try_acquire() else {
-        return aviso(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Hay importaciones en curso. Vuelve a intentarlo en unos segundos.",
-        );
-    };
     let Some(nombre) = solicitud
         .headers()
         .get("x-aitrol-archivo")
@@ -277,10 +273,28 @@ async fn subir(estado: Estado, solicitud: Request, clase: Clase) -> Response {
     if bytes.is_empty() {
         return aviso(StatusCode::UNPROCESSABLE_ENTITY, "El archivo está vacío.");
     }
-    let Some(id) = identificador() else {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    let (id, recepcion) = match encolar_archivo(estado.base, clase, ambito, usuario, nombre, excel, bytes) {
+        Ok(cola) => cola,
+        Err(status) => return aviso(status, "No se pudo iniciar la importación. Si hay otra en curso, vuelve a intentar."),
     };
-    let base = estado.base.clone();
+    if recepcion.await == Ok(true) {
+        (
+            StatusCode::ACCEPTED,
+            Json(serde_json::json!({"id": id, "url": clase.ruta()})),
+        )
+            .into_response()
+    } else {
+        aviso(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "No se pudo iniciar la importación.",
+        )
+    }
+}
+
+fn encolar_archivo(base: Base, clase: Clase, ambito: u64, usuario: u64, nombre: String, excel: bool,
+    bytes: impl AsRef<[u8]> + Send + 'static) -> Result<(String, tokio::sync::oneshot::Receiver<bool>), StatusCode> {
+    let turno = OPERACIONES.try_acquire().map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let id = identificador().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let trabajo = id.clone();
     let (registrada, recepcion) = tokio::sync::oneshot::channel();
     tokio::task::spawn_blocking(move || {
@@ -301,7 +315,7 @@ async fn subir(estado: Estado, solicitud: Request, clase: Clase) -> Response {
         } else {
             archivo::FILAS_PRODUCTOS
         };
-        let filas = match archivo::leer(&bytes, excel, personas) {
+        let filas = match archivo::leer(bytes.as_ref(), excel, personas) {
             Ok(filas) if !filas.is_empty() && filas.len() <= limite => filas,
             resultado => {
                 let motivo = resultado
@@ -332,18 +346,7 @@ async fn subir(estado: Estado, solicitud: Request, clase: Clase) -> Response {
             );
         }
     });
-    if recepcion.await == Ok(true) {
-        (
-            StatusCode::ACCEPTED,
-            Json(serde_json::json!({"id": id, "url": clase.ruta()})),
-        )
-            .into_response()
-    } else {
-        aviso(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "No se pudo iniciar la importación.",
-        )
-    }
+    Ok((id, recepcion))
 }
 
 async fn confirmar(
@@ -361,15 +364,35 @@ async fn confirmar(
     if !uuid_valido(&id) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let Ok(turno) = OPERACIONES.try_acquire() else {
+    let Ok(recepcion) = encolar_confirmacion(estado.base.clone(), usuario, id.clone(), formulario.clone()) else {
         return aviso(
             StatusCode::TOO_MANY_REQUESTS,
             "Hay importaciones en curso. Vuelve a intentarlo.",
         );
     };
-    let base = estado.base.clone();
-    let trabajo = id.clone();
-    let campos = formulario.clone();
+    match recepcion.await {
+        Ok(Ok(StatusCode::SEE_OTHER)) => Redirect::to(PRODUCTOS).into_response(),
+        Ok(Ok(StatusCode::OK)) => {
+            Redirect::to(&format!("{PRODUCTOS}/{id}/revisar")).into_response()
+        }
+        Ok(Ok(status)) => status.into_response(),
+        Ok(Err(error)) => {
+            pagina(
+                estado,
+                headers,
+                Clase::Productos,
+                Pantalla::Revision(id, Some(error), formulario),
+            )
+            .await
+        }
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+type Confirmacion = tokio::sync::oneshot::Receiver<Result<StatusCode, &'static str>>;
+
+fn encolar_confirmacion(base: Base, usuario: u64, trabajo: String, campos: HashMap<String, String>) -> Result<Confirmacion, StatusCode> {
+    let turno = OPERACIONES.try_acquire().map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
     let (confirmada, recepcion) = tokio::sync::oneshot::channel();
     tokio::task::spawn_blocking(move || {
         let _turno = turno;
@@ -418,23 +441,7 @@ async fn confirmar(
             let _ = datos::fallar(&mut db, Clase::Productos, empresa, &trabajo, mensaje);
         }
     });
-    match recepcion.await {
-        Ok(Ok(StatusCode::SEE_OTHER)) => Redirect::to(PRODUCTOS).into_response(),
-        Ok(Ok(StatusCode::OK)) => {
-            Redirect::to(&format!("{PRODUCTOS}/{id}/revisar")).into_response()
-        }
-        Ok(Ok(status)) => status.into_response(),
-        Ok(Err(error)) => {
-            pagina(
-                estado,
-                headers,
-                Clase::Productos,
-                Pantalla::Revision(id, Some(error), formulario),
-            )
-            .await
-        }
-        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-    }
+    Ok(recepcion)
 }
 
 fn aviso(estado: StatusCode, mensaje: &str) -> Response {

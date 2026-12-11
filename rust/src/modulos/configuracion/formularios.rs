@@ -22,15 +22,16 @@ mod lienzo;
 mod datos;
 mod codigo;
 mod objetos;
+mod consultas;
 
 pub const DISENO: &str = "/configuraciones/formularios-dinamicos";
 pub const PUBLICADOS: &str = "/formularios-dinamicos";
 const EDITOR: &str = "disenador-formularios.index";
 pub(crate) const CATALOGO: &str = "formularios-dinamicos.index";
 const MAX_CAMPOS: usize = 30;
-const RECURSOS_EDITOR: &str = r#"<script src="/formularios-dinamicos.js?v=5" defer></script>"#;
+const RECURSOS_EDITOR: &str = r#"<script src="/formularios-dinamicos.js?v=6" defer></script>"#;
 const ESTILOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=9">"#;
-const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=11" defer></script>"#;
+const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=13" defer></script>"#;
 const TIPOS: [(&str, &str); 5] = [
     ("texto", "Texto"),
     ("parrafo", "Párrafo"),
@@ -84,6 +85,7 @@ pub fn rutas() -> Router<Estado> {
         .route(DISENO, get(disenador).post(crear))
         .route("/configuraciones/formularios-dinamicos/crear", get(nuevo))
         .route("/configuraciones/formularios-dinamicos/objetos", get(objetos_de_datos))
+        .route("/configuraciones/formularios-dinamicos/consulta", get(fuentes_sql).post(previsualizar_sql))
         .route(
             "/configuraciones/formularios-dinamicos/{id}",
             post(actualizar),
@@ -111,6 +113,21 @@ async fn objetos_de_datos(State(estado): State<Estado>, headers: HeaderMap) -> R
         let mut respuesta = Json(objetos::explorar(db, &sesion)?).into_response();
         respuesta.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
         Ok(respuesta)
+    }).await
+}
+
+async fn fuentes_sql(State(estado): State<Estado>, headers: HeaderMap) -> Response {
+    administracion::ejecutar(estado, headers, Acceso::Permiso(EDITOR, "escribir"), false, |_, sesion| {
+        Ok(([(axum::http::header::CACHE_CONTROL, "private, no-store")], Json(consultas::fuentes(&sesion))).into_response())
+    }).await
+}
+
+async fn previsualizar_sql(State(estado): State<Estado>, request: Request) -> Response {
+    let headers = request.headers().clone();
+    let datos = match administracion::datos(request).await { Ok(datos) => datos, Err(r) => return r };
+    administracion::ejecutar(estado, headers, Acceso::Permiso(EDITOR, "escribir"), true, move |db, sesion| {
+        let vista = consultas::vista_previa(db, &sesion, &datos)?;
+        Ok(([(axum::http::header::CACHE_CONTROL, "private, no-store")], Json(vista)).into_response())
     }).await
 }
 
@@ -185,14 +202,14 @@ async fn disenador(
 }
 
 async fn nuevo(State(estado): State<Estado>, headers: HeaderMap) -> Response {
-    abrir_editor(estado, headers, None).await
+    abrir_editor(estado, headers, None, false).await
 }
 
-async fn editar(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<u64>) -> Response {
-    abrir_editor(estado, headers, Some(id)).await
+async fn editar(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<u64>, Query(q): Query<HashMap<String, String>>) -> Response {
+    abrir_editor(estado, headers, Some(id), q.get("guardado").is_some_and(|valor| valor == "1")).await
 }
 
-async fn abrir_editor(estado: Estado, headers: HeaderMap, id: Option<u64>) -> Response {
+async fn abrir_editor(estado: Estado, headers: HeaderMap, id: Option<u64>, guardado: bool) -> Response {
     administracion::ejecutar(
         estado,
         headers,
@@ -218,6 +235,7 @@ async fn abrir_editor(estado: Estado, headers: HeaderMap, id: Option<u64>) -> Re
                 modal: es_modal(&campos),
                 lienzo: lienzo::estado(&campos),
                 error: None,
+                guardado,
             }
             .mostrar(db, &sesion)
         },
@@ -268,7 +286,7 @@ async fn guardar(
                     .map(|(_, campo)| campo).collect::<Vec<_>>();
                 return Editor { id, revision: revision_enviada, titulo: datos["titulo"].as_str().unwrap_or(""),
                     modal: seleccion_modal(&datos), lienzo: lienzo::entrada(&datos).unwrap_or_else(|| lienzo::estado(&campos)),
-                    error: Some(&mensaje) }.mostrar(db, &sesion);
+                    error: Some(&mensaje), guardado: false }.mostrar(db, &sesion);
             }
             Err(error) => return Err(error),
         };
@@ -287,7 +305,7 @@ async fn guardar(
             }
             db.exec_first(format!("{sql} RETURNING id"), parametros)?.ok_or(Error::Base)
         })?;
-        Ok(sesion.resultado(&format!("{DISENO}/{id}/editar"), "Borrador guardado.", false))
+        Ok(sesion.resultado(&format!("{DISENO}/{id}/editar?guardado=1"), "Borrador guardado.", false))
     }).await
 }
 
@@ -318,7 +336,7 @@ async fn ejecucion(estado: Estado, headers: HeaderMap, id: u64, sandbox: bool) -
         }
         let mut campos = campos(&documento)?;
         datos::autorizar(&campos, &sesion)?;
-        datos::cargar_catalogos(db, sesion.empresa, &mut campos)?;
+        datos::cargar_catalogos(db, &sesion, &mut campos)?;
         let modal = es_modal(&campos).then(|| format!(r#"data-formulario-modal="{}""#, e(&documento.2))).unwrap_or_default();
         let puede_enviar = sesion.cuenta.permiso(menu, "escribir");
         write!(html, r#"<form class="card" {modal} data-formulario-ejecucion method="post" action="{accion}"><div class="card-body"><p>Revisión {}</p><input type="hidden" name="revision" value="{}">"#, documento.1, documento.1).unwrap();
@@ -372,7 +390,8 @@ async fn probar(
             revision(&datos["revision"], formulario.1)?;
             let mut campos = campos(&formulario)?;
             datos::autorizar(&campos, &sesion)?;
-            datos::cargar_catalogos(db, sesion.empresa, &mut campos)?;
+            datos::validar_vinculos_completos(&campos)?;
+            datos::cargar_catalogos(db, &sesion, &mut campos)?;
             let respuestas = validar_respuestas(&datos["respuestas"], &campos)?;
             datos::validar_destino(&campos, &respuestas)?;
             db.exec_drop("UPDATE formularios_dinamicos SET revision_probada = revision, probado_por = ? WHERE id_empresa = ? AND id = ?", (sesion.cuenta.usuario.id, sesion.empresa, id))?;
@@ -395,7 +414,9 @@ async fn publicar(
     administracion::ejecutar(estado, headers, Acceso::Permiso(EDITOR, "actualizar"), true, move |db, sesion| {
         db.escritura(|db| -> Result<(), Error> {
             let documento = borrador(db, sesion.empresa, id, true)?;
-            datos::autorizar(&campos(&documento)?, &sesion)?;
+            let esquema = campos(&documento)?;
+            datos::autorizar(&esquema, &sesion)?;
+            datos::validar_vinculos_completos(&esquema)?;
             let (_, rev, titulo, campos, probada) = documento;
             revision(&datos["revision"], rev)?;
             if probada != Some(rev) {
@@ -469,7 +490,7 @@ async fn enviar(
             let clave = format!("{:x}", Sha256::digest(format!("{}:{actor}:{token}", documento.0)));
             let existente: Option<u64> = db.exec_first("SELECT id FROM formularios_respuestas WHERE clave = ?", (&clave,))?;
             if existente.is_none() {
-                datos::cargar_catalogos(db, sesion.empresa, &mut campos)?;
+                datos::cargar_catalogos(db, &sesion, &mut campos)?;
                 let respuestas = validar_respuestas(&datos["respuestas"], &campos)?;
                 datos::escribir_destino(db, &sesion, &campos, &respuestas)?;
                 let respuestas = datos::vincular(&campos, respuestas);
@@ -526,6 +547,7 @@ struct Editor<'a> {
     modal: bool,
     lienzo: Value,
     error: Option<&'a str>,
+    guardado: bool,
 }
 
 impl Editor<'_> {
@@ -548,10 +570,12 @@ impl Editor<'_> {
         if let Some(error) = self.error {
             write!(
                 html,
-                r#"<div class="alert alert-danger" role="alert">{}</div>"#,
+                r#"<div class="alert alert-danger" role="alert" data-aitrol-mensaje="error">{}</div>"#,
                 e(error)
             )
             .unwrap();
+        } else if self.guardado {
+            html.push_str(r#"<div class="alert alert-success" role="status" data-aitrol-mensaje="success">Borrador guardado.</div>"#);
         }
         let accion = self
             .id
@@ -570,7 +594,7 @@ impl Editor<'_> {
             ("selected", "")
         };
         write!(html, r#"<div class="row g-3 mb-3">
-            <div class="col-md-8"><label class="form-label" for="formulario-titulo">Nombre del formulario</label><input class="form-control" id="formulario-titulo" name="titulo" required maxlength="120" value="{}"></div>
+            <div class="col-md-8"><label class="form-label" for="formulario-titulo">Nombre del formulario</label><input class="form-control disable-adminlte-validations" id="formulario-titulo" name="titulo" required maxlength="120" value="{}" aria-describedby="formulario-titulo-error"><div class="invalid-feedback" id="formulario-titulo-error">Escribe el nombre del formulario.</div></div>
             <div class="col-md-4"><label class="form-label" for="formulario-presentacion">Presentación</label><select class="form-select" id="formulario-presentacion" name="presentacion"><option value="pagina" {pagina}>Página</option><option value="modal" {modal}>Ventana modal</option></select></div>
             </div>"#, e(self.titulo)).unwrap();
         lienzo::herramientas(&mut html, &self.lienzo);
@@ -642,7 +666,10 @@ fn campo_ejecucion(html: &mut String, indice: usize, campo: &Value) {
     } else {
         ""
     };
-    let atributos = format!(r#"id="respuesta-{indice}" name="respuestas[{indice}]" {requerido}"#);
+    let mut atributos = format!(r#"id="respuesta-{indice}" name="respuestas[{indice}]" {requerido}"#);
+    if let (Some(selector), Some(columna)) = (campo["valor_consulta"]["selector"].as_u64(), campo["valor_consulta"]["columna"].as_str()) {
+        write!(atributos, r#" readonly data-formulario-origen-sql="{selector}" data-formulario-columna-sql="{}""#, e(columna)).unwrap();
+    }
     let etiqueta = e(campo["etiqueta"].as_str().unwrap_or(""));
     let control = campo["control"].as_str().unwrap_or("");
     let ayuda = || {
@@ -688,6 +715,9 @@ fn campo_ejecucion(html: &mut String, indice: usize, campo: &Value) {
         )
         .unwrap(),
         Some("opciones") => {
+            if let Some(filas) = campo.get("filas_consulta").filter(|_| campo["consulta_sql"]["completar"].as_object().is_some_and(|c| !c.is_empty())) {
+                write!(atributos, r#" data-formulario-filas-sql="{}""#, e(&filas.to_string())).unwrap();
+            }
             write!(html, r#"<select class="form-select" data-select2-notificar {atributos}><option value="">Selecciona una opción</option>"#).unwrap();
             for opcion in campo["opciones"]
                 .as_array()
@@ -699,8 +729,8 @@ fn campo_ejecucion(html: &mut String, indice: usize, campo: &Value) {
                 write!(html, r#"<option value="{}">{}</option>"#, e(opcion), e(nombre)).unwrap();
             }
             html.push_str("</select>");
-            if campo["origen"].is_string() && campo["opciones"].as_array().is_some_and(Vec::is_empty) {
-                html.push_str(r#"<p class="form-text mb-0">Este catálogo aún no tiene opciones para la empresa.</p>"#);
+            if (campo["origen"].is_string() || campo["consulta_sql"].is_object()) && campo["opciones"].as_array().is_some_and(Vec::is_empty) {
+                html.push_str(r#"<p class="form-text mb-0">Todavía no hay opciones disponibles para la empresa.</p>"#);
             }
         }
         tipo => {
@@ -836,13 +866,14 @@ fn validar_campo(
 
 fn validar_respuestas(datos: &Value, campos: &[Value]) -> Result<Value, Error> {
     let mut respuestas = Vec::with_capacity(campos.len());
+    let enviado = |indice: usize| datos.get(indice).or_else(|| datos.get(indice.to_string()))
+        .and_then(Value::as_str).unwrap_or("").trim();
     for (indice, campo) in campos.iter().enumerate() {
-        let valor = datos
-            .get(indice)
-            .or_else(|| datos.get(indice.to_string()))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
+        let valor = match (campo["valor_consulta"]["selector"].as_u64(), campo["valor_consulta"]["columna"].as_str()) {
+            (Some(selector), Some(columna)) => campos.get(selector as usize).and_then(|c| c["filas_consulta"]
+                [enviado(selector as usize)][columna].as_str()).unwrap_or("").trim(),
+            _ => enviado(indice),
+        };
         let valido = if valor.is_empty() {
             campo["requerido"].as_bool() != Some(true)
         } else if let Some(longitud) = datos::longitud_mascara(campo) {
@@ -1102,6 +1133,51 @@ mod pruebas {
         datos["lienzo"]["operacion"] = json!("editar_especialidad");
         datos["lienzo"]["codigo"]["html"] = json!("<section><control ref=\"c1\"/><control ref=\"c1\"/></section>");
         assert!(validar_campos(&datos).is_err());
+    }
+
+    #[test]
+    fn completa_campos_de_consulta_con_la_fila_del_servidor() {
+        let diseno = json!({"lienzo":{"elementos":[
+            {"tipo":"opciones","etiqueta":"Producto","requerido":true,"consulta_sql":{
+                "sql":"SELECT id, nombre, codigo FROM productos", "valor":"id", "etiqueta":"nombre",
+                "completar":{"codigo_articulo":"codigo"}}},
+            {"tipo":"texto","etiqueta":"Código","clave_dato":"codigo_articulo"}
+        ]}});
+        let esquema = validar_campos(&diseno).unwrap();
+        let mut campos = esquema.as_array().unwrap().clone();
+        campos[0]["opciones"] = json!(["15"]);
+        campos[0]["filas_consulta"] = json!({"15":{"codigo":"ART-15"}});
+        assert_eq!(validar_respuestas(&json!(["15", "CAMBIO AJENO"]), &campos).unwrap(), json!(["15", "ART-15"]));
+        assert!(validar_respuestas(&json!(["99", "ART-15"]), &campos).is_err());
+        let mut html = String::new();
+        campo_ejecucion(&mut html, 1, &campos[1]);
+        assert!(html.contains("readonly data-formulario-origen-sql=\"0\""));
+    }
+
+    #[test]
+    fn guarda_borrador_con_vinculos_pendientes_y_exige_completarlos_para_probarlo() {
+        let mut diseno = json!({"lienzo": {
+            "operacion": "asignar_especialidad",
+            "elementos": [
+                {"tipo":"texto","etiqueta":"Nombre"},
+                {"tipo":"texto","etiqueta":"Apellido"},
+            ]
+        }});
+        let borrador = validar_campos(&diseno).unwrap();
+        let campos = borrador.as_array().unwrap();
+        assert_eq!(datos::operacion(campos), "asignar_especialidad");
+        let Err(Error::CampoDetallado(_, mensaje)) = datos::validar_destino(campos, &json!({})) else {
+            panic!("Una revisión incompleta no puede superar la prueba");
+        };
+        assert!(mensaje.contains("Profesional a modificar"));
+        assert!(mensaje.contains("Especialidad asignada"));
+
+        diseno["lienzo"]["elementos"] = json!([
+            {"tipo":"opciones","etiqueta":"Profesional","vinculo":datos::PROFESIONAL},
+            {"tipo":"opciones","etiqueta":"Especialidad","vinculo":datos::ESPECIALIDAD}
+        ]);
+        let listo = validar_campos(&diseno).unwrap();
+        assert!(datos::validar_vinculos_completos(listo.as_array().unwrap()).is_ok());
     }
 
     #[test]

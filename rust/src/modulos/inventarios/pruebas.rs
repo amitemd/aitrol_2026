@@ -514,3 +514,72 @@ pub(crate) fn transferencias_web(
         pedir("GET", &format!("{listado}/{documento}"), ajena, "", 404);
     }
 }
+
+pub(crate) fn productos_web(
+    db: &mut crate::persistencia::Conexion,
+    pedir: &impl Fn(&str, &str, &str, &str, u16) -> String,
+    usuario: u64,
+    sesion: &str,
+    sesion_ajena: &str,
+) {
+    use crate::{modulos::empresas::insertar_id, persistencia::Consulta};
+    use serde_json::json;
+
+    let empresa: u64 = db.exec_first("SELECT id_empresa FROM users WHERE id=?", (usuario,)).unwrap().unwrap();
+    let codigo = format!("PRODUCTO-PRUEBA-{empresa}");
+    let inicio = "/inventarios/productos";
+    let nuevo = pedir("GET", &format!("{inicio}/crear"), sesion, "", 200);
+    assert!(nuevo.contains("Precios y costos"));
+    assert!(nuevo.contains("Documentación y trazabilidad"));
+
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jrXkAAAAASUVORK5CYII=";
+    let formulario = json!({
+        "codigo":codigo, "nombre":"Producto integral de inventario", "unidad":"Unidad",
+        "precio_venta":"12.50", "stock_minimo":"2.125", "codigo_barras":"PRUEBA-TENANT",
+        "codigo_qr":"QR exacto", "fecha_vencimiento":"2028-06-30",
+        "version_fotos":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "orden_fotos":["n:0"], "imagenes":[{"base64":png}]
+    });
+    let respuesta = pedir("POST", inicio, sesion, &formulario.to_string(), 201);
+    assert!(respuesta.contains("Producto guardado"));
+    let producto: u64 = db.exec_first("SELECT id FROM inv_productos WHERE id_empresa=? AND codigo=?", (empresa, &codigo)).unwrap().unwrap();
+    let ficha = format!("{inicio}/{producto}");
+    let detalle = pedir("GET", &ficha, sesion, "", 200);
+    assert!(detalle.contains("Producto integral de inventario") && detalle.contains("Portada"));
+    pedir("GET", &ficha, sesion_ajena, "", 404);
+    pedir("PUT", &ficha, sesion_ajena, r#"{"nombre":"Otro"}"#, 404);
+    pedir("PUT", &ficha, sesion, r#"{"codigo":"DISTINTO"}"#, 422);
+    pedir("POST", inicio, sesion, &formulario.to_string(), 422);
+
+    let buscado = pedir("GET", &format!("{inicio}?q=QR%20exacto"), sesion, "", 200);
+    assert!(buscado.contains(&codigo));
+    let vencimiento = pedir("GET", &format!("{inicio}?q={codigo}&vencimiento_hasta=2027-01-01"), sesion, "", 200);
+    assert!(vencimiento.contains("No hay productos"));
+    let ajeno = pedir("GET", &format!("{inicio}?q={codigo}"), sesion_ajena, "", 200);
+    assert!(ajeno.contains("No hay productos"));
+    let opciones = pedir("GET", &format!("{inicio}/opciones/productos?q={codigo}"), sesion, "", 200);
+    assert!(opciones.contains(&codigo));
+    let foto: u64 = db.exec_first("SELECT id FROM inv_producto_imagenes WHERE id_empresa=? AND id_producto=?", (empresa, producto)).unwrap().unwrap();
+    let url_foto = format!("{ficha}/imagenes/{foto}");
+    assert!(pedir("GET", &url_foto, sesion, "", 200).contains("content-type: image/png"));
+    pedir("GET", &url_foto, sesion_ajena, "", 404);
+    pedir("PUT", &ficha, sesion, r#"{"nombre":"No grabar","version_fotos":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","orden_fotos":[]}"#, 409);
+    assert!(pedir("GET", &ficha, sesion, "", 200).contains("Producto integral de inventario"));
+    pedir("PUT", &ficha, sesion, r#"{"nombre":"Producto editado"}"#, 200);
+    assert!(pedir("GET", &ficha, sesion, "", 200).contains("Producto editado"));
+    let version = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(foto.to_string()));
+    pedir("PUT", &ficha, sesion, &json!({"version_fotos":version,"orden_fotos":[]}).to_string(), 200);
+    pedir("GET", &url_foto, sesion, "", 404);
+
+    let bodega: u64 = db.exec_first("SELECT id FROM inv_bodegas WHERE id_empresa=? ORDER BY id LIMIT 1", (empresa,)).unwrap().unwrap();
+    insertar_id(db, "INSERT INTO inv_existencias (id_empresa,id_bodega,id_producto,cantidad) VALUES (?,?,?,2500)",
+        (empresa, bodega, producto)).unwrap();
+    assert!(pedir("GET", &format!("{inicio}/verificar?producto={producto}"), sesion, "", 200).contains("Existencia total"));
+    assert!(pedir("GET", &format!("{ficha}/historial"), sesion, "", 200).contains("Documentos comerciales"));
+    pedir("PATCH", &format!("{ficha}/estado"), sesion, r#"{"activo":false}"#, 422);
+    pedir("PUT", &ficha, sesion, r#"{"tipo_producto":"servicio"}"#, 422);
+    db.exec_drop("UPDATE inv_existencias SET cantidad=0 WHERE id_empresa=? AND id_producto=?", (empresa, producto)).unwrap();
+    pedir("PATCH", &format!("{ficha}/estado"), sesion, r#"{"activo":false}"#, 200);
+    assert_eq!(db.exec_first::<bool,_>("SELECT activo FROM inv_productos WHERE id=?", (producto,)).unwrap(), Some(false));
+    pedir("PATCH", &format!("{ficha}/estado"), sesion, r#"{"activo":true}"#, 200);
+}

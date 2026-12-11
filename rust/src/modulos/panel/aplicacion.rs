@@ -97,7 +97,7 @@ pub fn ruta_nativa(ruta: &str) -> Option<&'static str> {
         "contabilidad.reportes.resultados-centros-costos" => Some(crate::modulos::contabilidad::otros_reportes::RUTA_RESULTADOS),
         "contabilidad.reportes.movimientos-centros-costos" => Some(crate::modulos::contabilidad::otros_reportes::RUTA_MOVIMIENTOS),
         "inventarios.categorias.index" => Some("/inventarios/categorias"),
-        "inventarios.productos.index" => Some("/configuracion/importaciones/productos"),
+        "inventarios.productos.index" => Some("/inventarios/productos"),
         "inventarios.marcas.index" => Some("/inventarios/marcas"),
         "inventarios.unidades.index" => Some("/inventarios/unidades"),
         "inventarios.plantillas-contables.index" => Some("/inventarios/plantillas-contables"),

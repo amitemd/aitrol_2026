@@ -543,8 +543,22 @@ mod pruebas {
         ).unwrap();
         assert_eq!(vinculadas(&mut db), Some(2));
         let existentes = [("plantilla".into(), plantilla.to_string())].into();
-        asignar(&mut db, &existentes, &[categoria, tercera]).unwrap();
+        let opciones = |db: &mut Conexion, catalogo, patron| {
+            persistencia::buscar_opciones(db, empresa, Some(sucursal), catalogo, &HashMap::new(), patron, 0)
+                .unwrap().unwrap().into_iter().map(|(id, _)| id.to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(opciones(&mut db, "categorias-sin-plantilla", "%"), [tercera.clone()]);
+        assert!(opciones(&mut db, "categorias-sin-plantilla", "%prueba%").is_empty());
+        assert!(opciones(&mut db, "categorias", "%prueba%").contains(&categoria));
+
+        assert!(matches!(
+            asignar(&mut db, &existentes, &[categoria, tercera.clone()]),
+            Err(persistencia::Error::Datos(_)),
+        ));
+        assert_eq!(vinculadas(&mut db), Some(2));
+        asignar(&mut db, &existentes, &[tercera]).unwrap();
         assert_eq!(vinculadas(&mut db), Some(3));
+        assert!(opciones(&mut db, "categorias-sin-plantilla", "%").is_empty());
         let estado = consultar(&mut db);
         assert_eq!(estado.completos(), 8);
         assert!(vista::inicio(Some(&estado), true, None).contains("Entrar al sistema"));
