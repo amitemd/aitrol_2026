@@ -19,13 +19,20 @@ try {
     $aplicar = in_array('--aplicar', $argumentos, true);
     $fresh = in_array('--fresh', $argumentos, true);
     $estado = in_array('--estado', $argumentos, true);
+    $nombresFisicos = in_array('--nombres-fisicos', $argumentos, true);
+    $restaurarNombres = in_array('--restaurar-nombres', $argumentos, true);
     $opcionesAdmin = array_values(array_filter($argumentos, fn (string $argumento): bool => str_starts_with($argumento, '--superadmin=')));
     $opcionesBorrado = array_values(array_filter($argumentos, fn (string $argumento): bool => str_starts_with($argumento, '--confirmar-borrado=')));
-    $archivos = array_values(array_diff($argumentos, ['--aplicar', '--fresh', '--estado', ...$opcionesAdmin, ...$opcionesBorrado]));
+    $archivos = array_values(array_diff($argumentos, [
+        '--aplicar', '--fresh', '--estado', '--nombres-fisicos', '--restaurar-nombres', ...$opcionesAdmin, ...$opcionesBorrado,
+    ]));
     if (count($archivos) !== 1 || count($opcionesAdmin) > 1 || count($opcionesBorrado) > 1
         || ($opcionesBorrado !== [] && ! $fresh) || ($fresh && ! $aplicar)
-        || ($estado && $aplicar) || ($opcionesAdmin !== [] && ! $aplicar)) {
-        throw new RuntimeException('Uso: php rust/preparar-esquema-postgresql.php <perfil> [--estado | --aplicar [--fresh [--confirmar-borrado=base]] [--superadmin=correo]]');
+        || ($estado && $aplicar) || ($opcionesAdmin !== [] && ! $aplicar) || ($nombresFisicos && ! $aplicar)
+        || ($restaurarNombres && ($aplicar || $estado))) {
+        throw new RuntimeException(
+            'Uso: php rust/preparar-esquema-postgresql.php <perfil> [--estado | --restaurar-nombres | --aplicar [--nombres-fisicos] [--fresh [--confirmar-borrado=base]] [--superadmin=correo]]'
+        );
     }
     $correo = isset($opcionesAdmin[0]) ? strtolower(trim(substr($opcionesAdmin[0], strlen('--superadmin=')))) : null;
     if ($correo !== null && (strlen($correo) > 255 || ! filter_var($correo, FILTER_VALIDATE_EMAIL))) {
@@ -62,8 +69,29 @@ try {
     }
     $clave = $perfil['DB_PASSWORD'] ?? '';
     $db = new PDO("pgsql:host={$host};port={$puerto};dbname={$base};sslmode={$ssl};connect_timeout=3", $usuario, $clave);
+    if ($aplicar || $restaurarNombres) {
+        $db->query('SELECT pg_advisory_lock(617241103192)')->closeCursor();
+    }
     $conexion = $db->query("SELECT current_database(), to_regclass('public.users') IS NOT NULL")->fetch(PDO::FETCH_NUM);
-    printf("PostgreSQL %s:%s, base %s. Tabla public.users %s.\n", $host, $puerto, $conexion[0], $conexion[1] ? 'presente' : 'pendiente');
+    printf("PostgreSQL %s:%s, base %s. Relación public.users %s.\n", $host, $puerto, $conexion[0], $conexion[1] ? 'presente' : 'pendiente');
+    $esquemaFisico = (int) $db->query("SELECT (to_regclass('aitrol_datos.sis_mapa_nombres') IS NOT NULL)::int")->fetchColumn() === 1;
+    $cambiarNombres = static function (bool $activar) use ($db): void {
+        $archivo = $activar ? 'nombres-fisicos-postgresql.sql' : 'restaurar-nombres-postgresql.sql';
+        $sql = file_get_contents(__DIR__.'/'.$archivo);
+        if ($sql === false) {
+            throw new RuntimeException("No se pudo leer {$archivo}.");
+        }
+        try {
+            $db->exec($sql);
+        } catch (PDOException $error) {
+            throw new RuntimeException("Falló {$archivo}. ".$error->getMessage(), previous: $error);
+        }
+    };
+    if ($restaurarNombres) {
+        $cambiarNombres(false);
+        printf("Las tablas operativas están en el esquema public.\n");
+        exit(0);
+    }
     if (! $aplicar && ! $estado) {
         exit(0);
     }
@@ -84,6 +112,17 @@ try {
     }
     define('LARAVEL_START', microtime(true));
     $app = require $raiz.'/bootstrap/app.php';
+    if ($estado && $esquemaFisico) {
+        $app->make(Kernel::class)->bootstrap();
+        $migrador = $app->make('migrator');
+        $migraciones = $migrador->getMigrationFiles([...$migrador->paths(), $app->databasePath('migrations')]);
+        $aplicadas = $db->query('SELECT migration, batch FROM public.migrations')->fetchAll(PDO::FETCH_KEY_PAIR);
+        foreach (array_keys($migraciones) as $nombre) {
+            printf("%s  %s\n", isset($aplicadas[$nombre]) ? "Lote {$aplicadas[$nombre]}" : 'Pendiente', $nombre);
+        }
+        printf("Tablas físicas con prefijo: %d.\n", $db->query('SELECT count(*) FROM aitrol_datos.sis_mapa_nombres')->fetchColumn());
+        exit(0);
+    }
     if ($correo !== null) {
         $app->make(Kernel::class)->bootstrap();
         $entrada = new ArgvInput([$argv[0]]);
@@ -117,7 +156,18 @@ try {
     if ($aplicar) {
         $opciones[] = '--force';
     }
-    $resultado = $app->handleCommand(new ArgvInput($opciones));
+    if ($esquemaFisico) {
+        $cambiarNombres(false);
+    }
+    $resultado = 1;
+    try {
+        $resultado = $app->handleCommand(new ArgvInput($opciones));
+    } finally {
+        if (($resultado === 0 && ($nombresFisicos || $esquemaFisico)) || ($esquemaFisico && ! $fresh)) {
+            $cambiarNombres(true);
+            printf("Tablas físicas con prefijo: %d.\n", $db->query('SELECT count(*) FROM aitrol_datos.sis_mapa_nombres')->fetchColumn());
+        }
+    }
     if ($resultado === 0 && $correo !== null) {
         $verificar = $db->prepare('SELECT id FROM public.users WHERE email = ? AND activo AND is_admin AND is_admin_global');
         $verificar->execute([$correo]);

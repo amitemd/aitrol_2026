@@ -10,11 +10,17 @@ mod nombres;
 
 pub(super) fn explorar(db: &mut Conexion, sesion: &Sesion) -> Result<Value, Error> {
     let esquema = db.sql("DATABASE()", "'public'");
+    let objetos = db.sql(
+        "t.table_type='BASE TABLE'",
+        "(t.table_type='BASE TABLE' OR (t.table_type='VIEW' AND t.is_insertable_into='YES'
+            AND obj_description(to_regclass(format('%I.%I', t.table_schema, t.table_name)), 'pg_class')
+                = 'Aitrol: nombres fisicos v1'))",
+    );
     let filas: Vec<(String, String, String)> = db.exec(
         format!("SELECT c.table_name, c.column_name, c.data_type
             FROM information_schema.columns c
             JOIN information_schema.tables t ON t.table_schema=c.table_schema AND t.table_name=c.table_name
-            WHERE c.table_schema={esquema} AND t.table_type='BASE TABLE'
+            WHERE c.table_schema={esquema} AND {objetos}
             ORDER BY c.table_name, c.ordinal_position"),
         (),
     )?;
@@ -65,6 +71,7 @@ pub(super) fn explorar(db: &mut Conexion, sesion: &Sesion) -> Result<Value, Erro
                 "tipo":tipo,"interno":interno,"vinculos":vinculos})
         }).collect();
         let etiqueta = nombres::tabla(&tabla);
+        let alias = nombres::alias_tabla(&tabla, &etiqueta);
         let disponibilidad = if disponibles.is_empty() {
             "consulta"
         } else if autorizadas.is_empty() {
@@ -75,7 +82,7 @@ pub(super) fn explorar(db: &mut Conexion, sesion: &Sesion) -> Result<Value, Erro
         objetos.push((
             operaciones.is_empty(),
             etiqueta.clone(),
-            json!({"etiqueta":etiqueta,"modulo":nombres::modulo(&tabla),
+            json!({"alias":alias,"etiqueta":etiqueta,"modulo":nombres::modulo(&tabla),
                 "descripcion":nombres::descripcion(&tabla),"referencia":nombres::referencia(&tabla, None),
                 "disponibilidad":disponibilidad,"campos":campos,"operaciones":operaciones}),
         ));
@@ -99,6 +106,19 @@ fn etiqueta_del_vinculo(operacion: &datos::Operacion, vinculo: &datos::Vinculo) 
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn usa_alias_sin_prefijo_y_distingue_tablas_de_modulos_distintos() {
+        let alias = |tabla| nombres::alias_tabla(tabla, &nombres::tabla(tabla));
+        assert_eq!(alias("af_activos"), "activos");
+        assert_eq!(alias("amb_catalogos_agenda"), "catalogos_agenda");
+        assert_eq!(alias("personas"), "personas");
+        assert_eq!(alias("users"), "usuarios");
+        assert_eq!(alias("cb_asientos"), alias("co_asientos"));
+        assert_ne!(nombres::modulo("cb_asientos"), nombres::modulo("co_asientos"));
+        assert_ne!(nombres::referencia("cb_asientos", None), nombres::referencia("co_asientos", None));
+        assert_eq!(alias("zzxyz_xqxq"), nombres::referencia("zzxyz_xqxq", None));
+    }
 
     #[test]
     fn presenta_pistas_utiles_y_oculta_identificadores_tecnicos() {

@@ -212,6 +212,10 @@
         return consulta.split(/\s+/).every(palabra => conjunto.includes(palabra));
     }
 
+    function identidadTabla(tabla) {
+        return [tabla.modulo, tabla.alias || tabla.etiqueta].filter(Boolean).join(' · ');
+    }
+
     function vinculosPendientes() {
         const requeridos = destinos.get(estado.operacion)?.requeridos || [];
         const aplicados = new Set(nodosFormulario().map(nodo => nodo.vinculo));
@@ -330,7 +334,7 @@
         cuerpo.append(crear('p', 'fd-vinculos-operacion', operacion.etiqueta),
             crear('p', 'fd-vinculos-estado', 'Arrastra una columna a un control o selecciona ambos.'), lista, mensaje, cerrar);
         panel.append(cabecera, cuerpo);
-        panel.setAttribute('aria-label', tabla.etiqueta + ' · Vincular columnas');
+        panel.setAttribute('aria-label', identidadTabla(tabla) + ' · Vincular columnas');
         cajaHerramientas.before(panel);
         cajaHerramientas.hidden = true;
 
@@ -1030,7 +1034,7 @@
             const consulta = buscarComo(buscador.value);
             const visibles = opciones.filter(({operacion, tabla, columna}) => (
                 (otrosDestinos || operacion.id === destinoAnterior)
-                && coincideDatos(consulta, columna.etiqueta, columna.detalle, tabla.etiqueta, tabla.modulo, operacion.etiqueta)
+                && coincideDatos(consulta, columna.etiqueta, columna.detalle, tabla.alias, tabla.etiqueta, tabla.modulo, operacion.etiqueta)
             ));
             lista.replaceChildren();
             estadoLista.textContent = visibles.length ? '' : consulta ? 'No hay columnas vinculables que coincidan en los destinos visibles.'
@@ -1049,7 +1053,7 @@
                     const estadoColumna = campo.vinculos.length ? 'Revisa el destino y el tipo de control'
                         : tabla.disponibilidad === 'permiso' ? 'Requiere permiso para vincular' : 'Solo consulta desde el diseñador';
                     ver.append(icono('table'), crear('strong', '', campo.etiqueta),
-                        crear('small', '', [tabla.modulo, tabla.etiqueta, estadoColumna].filter(Boolean).join(' · ')));
+                        crear('small', '', identidadTabla(tabla) + ' · ' + estadoColumna));
                     ver.addEventListener('click', () => {
                         dialogo.close();
                         mostrarObjetos(accesoDatos, {tabla, campo});
@@ -1061,7 +1065,7 @@
             for (const opcion of visibles) {
                 const {tabla, operacion, columna} = opcion;
                 if (tabla !== tablaAnterior) {
-                    lista.append(crear('h3', 'fd-grupo-vinculo-directo', tabla.etiqueta));
+                    lista.append(crear('h3', 'fd-grupo-vinculo-directo', identidadTabla(tabla)));
                     tablaAnterior = tabla;
                 }
                 const vinculado = operacion.id === destinoAnterior && columna.alias === nodo.vinculo;
@@ -1137,13 +1141,17 @@
 
         function pintarArbol() {
             const busqueda = buscarComo(filtro.value);
-            const visible = tablas.filter(tabla => coincideDatos(busqueda, tabla.modulo, tabla.etiqueta, tabla.referencia, tabla.descripcion)
-                || tabla.campos.some(campo => coincideDatos(busqueda, tabla.modulo, tabla.etiqueta, campo.etiqueta, campo.descripcion, campo.referencia)));
+            const visible = tablas.filter(tabla => {
+                const contexto = [tabla.modulo, tabla.alias, tabla.etiqueta, tabla.referencia, tabla.descripcion];
+                return coincideDatos(busqueda, ...contexto) || tabla.campos.some(campo =>
+                    coincideDatos(busqueda, ...contexto, campo.etiqueta, campo.descripcion, campo.referencia));
+            });
             arbol.replaceChildren();
             for (const tabla of visible) {
                 const detalle = crear('details', 'fd-objetos-tabla');
                 const encabezado = crear('summary');
-                encabezado.append(icono('table'), document.createTextNode(tabla.etiqueta));
+                encabezado.append(icono('table'), document.createTextNode(tabla.alias || tabla.etiqueta));
+                encabezado.title = tabla.etiqueta;
                 if (tabla.modulo) encabezado.append(crear('small', 'fd-objetos-modulo', tabla.modulo));
                 detalle.open = tabla === activa;
                 if (detalle.open) encabezado.setAttribute('aria-current', 'true');
@@ -1174,11 +1182,13 @@
         function pintarFicha() {
             const contexto = crear('div', 'fd-contexto-tabla');
             const modulo = crear('p', '', activa.modulo);
-            const titulo = crear('h3', 'fd-objetos-titulo', activa.etiqueta);
+            const alias = activa.alias || activa.etiqueta;
+            const titulo = crear('h3', 'fd-objetos-titulo', alias);
             const referencia = crear('span', 'fd-referencia-tabla', activa.referencia);
             referencia.title = 'Referencia enmascarada de la tabla';
             titulo.append(referencia);
             contexto.append(modulo, titulo);
+            if (buscarComo(alias) !== buscarComo(activa.etiqueta)) contexto.append(crear('p', '', activa.etiqueta));
             if (activa.descripcion) contexto.append(crear('p', 'fd-descripcion-tabla', activa.descripcion));
             ficha.replaceChildren(contexto);
             const operacion = activa.operaciones.find(op => op.id === estado.operacion);

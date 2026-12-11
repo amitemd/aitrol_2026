@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Aitrol\ConexionPostgresql;
 use App\Http\Middleware\RegistrarAuditoria;
 use App\Models\TokenAcceso;
 use App\Models\User;
@@ -13,6 +14,7 @@ use Illuminate\Auth\Events\Logout;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\Auth\CanResetPassword;
+use Illuminate\Database\Connection;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
@@ -34,7 +36,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        Connection::resolverFor('pgsql', static fn (mixed $pdo, string $base, string $prefijo, array $opciones): ConexionPostgresql => new ConexionPostgresql(
+            $pdo, $base, $prefijo, $opciones,
+        ));
     }
 
     /**

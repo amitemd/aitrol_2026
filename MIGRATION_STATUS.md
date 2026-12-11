@@ -1,10 +1,20 @@
 # Estado de la migración
 
+## Nombres físicos en PostgreSQL
+
+PostgreSQL 15 o posterior admite el esquema prefijado de Aitrol. Las tablas de aplicación pasan a `aitrol_datos` con prefijos por módulo y las vistas actualizables de `public` conservan los nombres que usan Laravel, Rust y los vínculos guardados en formularios. Por ejemplo, `public.af_activos.nombre` escribe en `aitrol_datos.af_activos.af_nombre`.
+
+Ejecuta `php rust/preparar-esquema-postgresql.php <perfil> --aplicar --nombres-fisicos` para preparar una base vacía o convertir una base existente conservando sus registros. Para reconstruir las tablas de `aitrol` y eliminar sus datos, incluye `--fresh --confirmar-borrado=aitrol`. `--estado` muestra las migraciones y la cantidad de tablas convertidas. Las migraciones posteriores de estructura deben ejecutarse con el mismo preparador. `--restaurar-nombres` recupera la estructura anterior sin borrar registros. Para mapear columnas en una importación SQL, consulta `aitrol_datos.sis_mapa_nombres`.
+
+En PostgreSQL 17.12 descartable se prepararon 113 tablas y 1.163 columnas desde cero. La ejecución con `--fresh` eliminó el registro ficticio y volvió a crear las 113 tablas. PHPUnit comprobó la conversión y reversión, la lectura desde Laravel y las escrituras en las columnas físicas por los nombres lógicos. En Rust, la consulta HTTP del diseñador devolvió las 113 tablas con etiquetas funcionales, mostró las operaciones autorizadas y rechazó un perfil sin acceso.
+
 ## Espaciado del panel administrativo en Rust
 
 El contenedor compartido aplica un margen adaptable a las vistas administrativas, incluidas las que se abren en pestañas. Asientos contables, Plan de cuentas, Períodos, Centros de costos y Bitácora usan la cabecera y las tarjetas del panel. Edge comprobó nueve vistas con márgenes simétricos de 22 px a 1440 px y 16 px a 390 px, sin desbordar el panel. Las consultas HTTP de prueba comprobaron filtros y paginación.
 
 ## Formularios dinámicos en Rust
+
+El explorador y los selectores de vinculación muestran alias sin prefijo como `activos`. El módulo distingue alias compartidos como `asientos` en Contabilidad y en Caja y bancos. Los nombres descriptivos se conservan en la ficha y en la búsqueda. Edge comprobó la búsqueda y la presentación del alias en el árbol y la ficha. Pasaron 90 pruebas de Rust.
 
 El explorador muestra el módulo, el nombre funcional y una referencia enmascarada para reconocer tablas y columnas. Identifica las columnas de consulta, las gestionadas por el sistema y las disponibles para la operación elegida. La búsqueda directa distingue el nombre de una especialidad del nombre de un consultorio o convenio. Edge verificó que al buscar Apellido se puede abrir **Personas → Apellidos de la persona** y que la búsqueda distingue las operaciones del catálogo. Las pruebas HTTP verificaron las referencias, el acceso por perfil y las escrituras en MariaDB descartable. Pasaron ocho pruebas de Rust.
 

@@ -41,6 +41,26 @@ pub(super) fn modulo(tabla: &str) -> &'static str {
     }
 }
 
+pub(super) fn alias_tabla(tabla: &str, etiqueta: &str) -> String {
+    if let Some((prefijo, alias)) = tabla.split_once('_')
+        && matches!(
+            prefijo,
+            "af" | "amb" | "hosp" | "cb" | "co" | "com" | "erp" | "inv" | "rh" | "rrhh"
+                | "sri" | "tr" | "ven" | "vt" | "per" | "seg" | "sis" | "fd" | "cfg" | "aud"
+        )
+        && !alias.is_empty()
+    {
+        return alias.into();
+    }
+
+    match tabla {
+        "users" => "usuarios".into(),
+        "sessions" => "sesiones".into(),
+        _ if !etiqueta.starts_with("Objeto de datos ") => tabla.into(),
+        _ => referencia(tabla, None),
+    }
+}
+
 pub(super) fn tabla(tabla: &str) -> String {
     let conocida = match tabla {
         "af_activos" => "Bienes y activos fijos",

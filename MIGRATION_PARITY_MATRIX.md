@@ -1,5 +1,11 @@
 # Matriz de paridad HTTP
 
+## Almacenamiento físico de PostgreSQL
+
+| Flujo | Referencia Laravel | Rust nativo y evidencia |
+| --- | --- | --- |
+| Instalación de tablas con prefijo | El preparador ejecuta las migraciones de Laravel y después cambia los nombres físicos. Laravel sigue accediendo por las vistas actualizables de `public`. | PostgreSQL 17.12 descartable creó 113 tablas y 1.163 columnas con prefijo. PHPUnit verificó la lectura, inserción y actualización con nombres lógicos, además de la reversión con datos. La consulta HTTP del diseñador presentó las 113 tablas con etiquetas funcionales y comprobó el acceso por perfil. |
+
 ## Formularios dinámicos
 
 | Flujo | Referencia Laravel | Rust nativo y evidencia |
@@ -17,6 +23,7 @@
 | Editor de código y vínculos visuales | Laravel conserva las revisiones del diseñador nativo. | Edge verificó los archivos HTML, CSS y JavaScript, la vista previa y la incorporación de un bloque a la plantilla. También verificó vínculos por arrastre y selección. La prueba HTTP confirmó el aislamiento y que los vínculos del borrador guardan en el catálogo al enviar la revisión publicada. |
 | Vinculación directa desde el control | Laravel conserva las revisiones de formularios nativos. | Edge verificó la vinculación por tipo, el indicador de columnas pendientes, la recuperación del origen al desvincular y la persistencia del borrador. HTTP y MariaDB descartable confirmaron la escritura en el destino configurado, la simulación en sandbox y el aislamiento entre empresas. |
 | Descripción de tablas y columnas | Los módulos de origen manejan personas, clientes, pacientes y catálogos de Ambulatorio. | El explorador muestra nombres funcionales y referencias enmascaradas. HTTP con MariaDB descartable comprobó las pistas de Personas y Registros de Ambulatorio, la distinción entre consulta y vinculación y las operaciones que corresponden al perfil. |
+| Alias de tablas en el diseñador | Las vistas de compatibilidad resuelven las consultas de la aplicación. | El árbol, la ficha y el selector directo muestran el alias sin prefijo junto al módulo. HTTP en PostgreSQL descartable comprobó 113 alias, los dos alias `asientos` con referencias distintas y el rechazo del acceso sin permiso. |
 | Caja de herramientas, estructura y propiedades | Controles de edición en la lista de campos. | Edge comprobó la búsqueda de controles, el arrastre con indicadores de inserción, la selección sincronizada y la vista móvil sin cambios al ancho guardado. |
 
 ## Panel administrativo
