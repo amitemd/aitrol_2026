@@ -3,8 +3,12 @@ use std::collections::HashMap;
 use miniz_oxide::inflate::decompress_to_vec_with_limit;
 
 pub type Fila = HashMap<String, String>;
-const FILAS: usize = 20_000;
-const XML_BYTES: usize = 48 * 1024 * 1024;
+pub(super) const FILAS_PRODUCTOS: usize = 20_000;
+pub(super) const FILAS_PERSONAS: usize = 150_000;
+const XML_PRODUCTOS: usize = 48 * 1024 * 1024;
+const XML_PERSONAS: usize = 128 * 1024 * 1024;
+const LIMITE_LIBRO: &str = "El libro Excel supera el límite de procesamiento.";
+const LIMITE_FILAS: &str = "El archivo supera el límite de filas.";
 const INVALIDO: &str = "El archivo Excel está dañado o usa un formato no compatible.";
 
 pub fn leer(bytes: &[u8], excel: bool, personas: bool) -> Result<Vec<Fila>, &'static str> {
@@ -20,14 +24,31 @@ pub fn leer(bytes: &[u8], excel: bool, personas: bool) -> Result<Vec<Fila>, &'st
     {
         return Err(INVALIDO);
     }
+    let limite_xml = if personas {
+        XML_PERSONAS
+    } else {
+        XML_PRODUCTOS
+    };
+    let limite_filas = if personas {
+        FILAS_PERSONAS
+    } else {
+        FILAS_PRODUCTOS
+    };
+    let mut presupuesto = limite_xml;
     let compartidos = zip
         .entradas
         .iter()
         .find(|(nombre, _)| *nombre == "xl/sharedStrings.xml")
-        .map(|(_, entrada)| zip.xml(*entrada).and_then(|xml| cadenas(&xml)))
+        .map(|(_, entrada)| {
+            if personas {
+                presupuesto = presupuesto
+                    .checked_sub(entrada.descomprimido)
+                    .ok_or(LIMITE_LIBRO)?;
+            }
+            zip.xml(*entrada, limite_xml).and_then(|xml| cadenas(&xml))
+        })
         .transpose()?
         .unwrap_or_default();
-    let mut presupuesto = XML_BYTES;
     for &(nombre, entrada) in &zip.entradas {
         if nombre.starts_with("xl/worksheets/")
             && nombre.ends_with(".xml")
@@ -35,9 +56,12 @@ pub fn leer(bytes: &[u8], excel: bool, personas: bool) -> Result<Vec<Fila>, &'st
         {
             presupuesto = presupuesto
                 .checked_sub(entrada.descomprimido)
-                .ok_or("El libro Excel supera el límite de procesamiento.")?;
-            if let Some(filas) = encabezados(hoja(&zip.xml(entrada)?, &compartidos)?, personas) {
-                return Ok(filas);
+                .ok_or(LIMITE_LIBRO)?;
+            let datos = zip.xml(entrada, limite_xml)?;
+            if let Some(registros) =
+                leer_hoja(&datos, &compartidos, personas, limite_filas, limite_xml)?
+            {
+                return Ok(registros);
             }
         }
     }
@@ -48,106 +72,160 @@ pub fn leer(bytes: &[u8], excel: bool, personas: bool) -> Result<Vec<Fila>, &'st
     })
 }
 
+fn leer_hoja(
+    datos: &str,
+    compartidos: &[String],
+    personas: bool,
+    limite_filas: usize,
+    limite_xml: usize,
+) -> Result<Option<Vec<Fila>>, &'static str> {
+    let mut columnas: Option<Vec<String>> = None;
+    let mut registros = Vec::new();
+    let limite_decodificado = if personas { limite_xml } else { usize::MAX };
+    let mut presupuesto_registros = limite_decodificado;
+    hoja(
+        datos,
+        compartidos,
+        limite_filas,
+        limite_decodificado,
+        |numero, fila| {
+            if let Some(columnas) = &columnas {
+                if let Some(fila) = registro(fila, columnas, &mut presupuesto_registros)? {
+                    if registros.len() == limite_filas {
+                        return Err(LIMITE_FILAS);
+                    }
+                    registros.push(fila);
+                }
+            } else if numero <= 30 {
+                columnas = leer_columnas(&fila, personas);
+            }
+            Ok(())
+        },
+    )?;
+    Ok(columnas.map(|_| registros))
+}
+
 fn encabezados(filas: Vec<Vec<String>>, personas: bool) -> Option<Vec<Fila>> {
-    let (indice, columnas) = filas.iter().take(30).enumerate().find_map(|(i, fila)| {
-        let crudas: Vec<_> = fila.iter().map(|s| normalizar(s)).collect();
-        let formato_legacy = [
-            "id",
-            "nombre1",
-            "nombre2",
-            "apellido1",
-            "apellido2",
-            "telefono1",
-            "telefono2",
-            "telefono3",
-        ]
+    let (indice, columnas) = filas
         .iter()
-        .all(|clave| crudas.iter().any(|s| s == clave));
-        let columnas: Vec<_> = crudas
-            .into_iter()
-            .map(|nombre| match nombre.as_str() {
-                "codigo_de_barras" | "codigo_barra" => "codigo_barras".into(),
-                "unidad_de_medida" | "medida" => "unidad".into(),
-                "tipo_de_producto" | "producto" => "tipo_producto".into(),
-                "precio_de_venta" => "precio_venta".into(),
-                "existencia_inicial" | "cantidad" => "cantidad_inicial".into(),
-                "costo_unitario" | "costo_inicial" | "precio_compra" => {
-                    "costo_unitario_inicial".into()
-                }
-                "fecha_de_vencimiento"
-                | "fecha_expiracion"
-                | "fecha_de_expiracion"
-                | "vencimiento"
-                | "expiracion" => "fecha_vencimiento".into(),
-                "codigo_esterno" if !personas => "codigo_externo".into(),
-                "id_de_producto_externo" | "id_codigo_externo" if !personas => {
-                    "id_producto_externo".into()
-                }
-                "origen_externo" if !personas => "sistema_externo".into(),
-                "qr" if !personas => "codigo_qr".into(),
-                "cedula"
-                | "ruc"
-                | "pasaporte"
-                | "cedula_ruc"
-                | "cedula_o_ruc"
-                | "numero_documento"
-                | "numero_de_documento"
-                | "numero_identificacion"
-                | "numero_de_identificacion"
-                | "documento"
-                | "ci"
-                | "dni"
-                | "cedula_paciente" => "identificacion".into(),
-                "id" if personas && formato_legacy => "identificacion".into(),
-                "nombres"
-                | "nombre_completo"
-                | "nombres_completos"
-                | "nombres_y_apellidos"
-                | "nombres_persona"
-                | "nombre_paciente"
-                | "paciente" => "nombre".into(),
-                "apellidos" | "apellidos_persona" | "apellidos_paciente" => "apellido".into(),
-                "tipo_identificacion"
-                | "tipo_documento"
-                | "tipo_de_identificacion"
-                | "id_tipo_identificacion" => "tipo".into(),
-                "nombre1" | "nombre_1" => "primer_nombre".into(),
-                "nombre2" | "nombre_2" => "segundo_nombre".into(),
-                "apellido1" | "apellido_1" => "primer_apellido".into(),
-                "apellido2" | "apellido_2" => "segundo_apellido".into(),
-                "telefono1" | "telefono_fijo" => "telefono".into(),
-                "telefono2" | "telefono_movil" | "movil" => "celular".into(),
-                "correo" | "correo_electronico" | "e_mail" => "email".into(),
-                "domicilio" => "direccion".into(),
-                "fecha_de_nacimiento" | "fechanacimiento" | "f_nacimiento" => {
-                    "fecha_nacimiento".into()
-                }
-                _ => nombre,
-            })
-            .collect();
-        let tiene = |clave| columnas.iter().any(|s| s == clave);
-        let valida = if personas {
-            tiene("identificacion") && (tiene("nombre") || tiene("primer_nombre"))
-        } else {
-            tiene("codigo") && tiene("nombre") && tiene("unidad")
-        };
-        valida.then_some((i, columnas))
-    })?;
-    Some(
-        filas
-            .into_iter()
-            .skip(indice + 1)
-            .filter(|fila| fila.iter().any(|valor| !valor.trim().is_empty()))
-            .map(|fila| {
-                columnas
-                    .iter()
-                    .zip(fila)
-                    .filter(|(nombre, valor)| !nombre.is_empty() && !valor.trim().is_empty())
-                    .map(|(nombre, valor)| (nombre.clone(), valor.trim().to_owned()))
-                    .collect()
-            })
-            .collect(),
-    )
+        .take(30)
+        .enumerate()
+        .find_map(|(i, fila)| leer_columnas(fila, personas).map(|columnas| (i, columnas)))?;
+    let mut presupuesto = usize::MAX;
+    filas
+        .into_iter()
+        .skip(indice + 1)
+        .filter_map(|fila| registro(fila, &columnas, &mut presupuesto).transpose())
+        .collect::<Result<_, _>>()
+        .ok()
+}
+
+fn leer_columnas(fila: &[String], personas: bool) -> Option<Vec<String>> {
+    let crudas: Vec<_> = fila.iter().map(|s| normalizar(s)).collect();
+    let formato_legacy = [
+        "id",
+        "nombre1",
+        "nombre2",
+        "apellido1",
+        "apellido2",
+        "telefono1",
+        "telefono2",
+        "telefono3",
+    ]
+    .iter()
+    .all(|clave| crudas.iter().any(|s| s == clave));
+    let columnas: Vec<_> = crudas
+        .into_iter()
+        .map(|nombre| match nombre.as_str() {
+            "codigo_de_barras" | "codigo_barra" => "codigo_barras".into(),
+            "unidad_de_medida" | "medida" => "unidad".into(),
+            "tipo_de_producto" | "producto" => "tipo_producto".into(),
+            "precio_de_venta" => "precio_venta".into(),
+            "existencia_inicial" | "cantidad" => "cantidad_inicial".into(),
+            "costo_unitario" | "costo_inicial" | "precio_compra" => "costo_unitario_inicial".into(),
+            "fecha_de_vencimiento"
+            | "fecha_expiracion"
+            | "fecha_de_expiracion"
+            | "vencimiento"
+            | "expiracion" => "fecha_vencimiento".into(),
+            "codigo_esterno" if !personas => "codigo_externo".into(),
+            "id_de_producto_externo" | "id_codigo_externo" if !personas => {
+                "id_producto_externo".into()
+            }
+            "origen_externo" if !personas => "sistema_externo".into(),
+            "qr" if !personas => "codigo_qr".into(),
+            "cedula"
+            | "ruc"
+            | "pasaporte"
+            | "cedula_ruc"
+            | "cedula_o_ruc"
+            | "numero_documento"
+            | "numero_de_documento"
+            | "numero_identificacion"
+            | "numero_de_identificacion"
+            | "documento"
+            | "ci"
+            | "dni"
+            | "cedula_paciente" => "identificacion".into(),
+            "id" if personas && formato_legacy => "identificacion".into(),
+            "nombres"
+            | "nombre_completo"
+            | "nombres_completos"
+            | "nombres_y_apellidos"
+            | "nombres_persona"
+            | "nombre_paciente"
+            | "paciente" => "nombre".into(),
+            "apellidos" | "apellidos_persona" | "apellidos_paciente" => "apellido".into(),
+            "tipo_identificacion"
+            | "tipo_documento"
+            | "tipo_de_identificacion"
+            | "id_tipo_identificacion" => "tipo".into(),
+            "nombre1" | "nombre_1" => "primer_nombre".into(),
+            "nombre2" | "nombre_2" => "segundo_nombre".into(),
+            "apellido1" | "apellido_1" => "primer_apellido".into(),
+            "apellido2" | "apellido_2" => "segundo_apellido".into(),
+            "telefono1" | "telefono_fijo" => "telefono".into(),
+            "telefono2" | "telefono_movil" | "movil" => "celular".into(),
+            "correo" | "correo_electronico" | "e_mail" => "email".into(),
+            "domicilio" => "direccion".into(),
+            "fecha_de_nacimiento" | "fechanacimiento" | "f_nacimiento" => "fecha_nacimiento".into(),
+            _ => nombre,
+        })
+        .collect();
+    let tiene = |clave| columnas.iter().any(|s| s == clave);
+    let valida = if personas {
+        tiene("identificacion") && (tiene("nombre") || tiene("primer_nombre"))
+    } else {
+        tiene("codigo") && tiene("nombre") && tiene("unidad")
+    };
+    valida.then_some(columnas)
+}
+
+fn registro(
+    fila: Vec<String>,
+    columnas: &[String],
+    presupuesto: &mut usize,
+) -> Result<Option<Fila>, &'static str> {
+    if !fila.iter().any(|valor| !valor.trim().is_empty()) {
+        return Ok(None);
+    }
+    // Los nombres de columna y los valores compartidos se copian para cada registro.
+    let mut registro = Fila::new();
+    for (nombre, valor) in columnas.iter().zip(fila) {
+        let texto = valor.trim();
+        if !nombre.is_empty() && !texto.is_empty() {
+            *presupuesto = presupuesto
+                .checked_sub(nombre.len().saturating_add(texto.len()).saturating_add(64))
+                .ok_or(LIMITE_LIBRO)?;
+            let valor = if texto.len() == valor.len() {
+                valor
+            } else {
+                texto.to_owned()
+            };
+            registro.insert(nombre.clone(), valor);
+        }
+    }
+    Ok(Some(registro))
 }
 
 pub fn normalizar(valor: &str) -> String {
@@ -211,7 +289,7 @@ pub(crate) fn csv(bytes: &[u8], separador: char) -> Result<Vec<Vec<String>>, &'s
                 _ => valor.push(c),
             }
         }
-        if fila.len() > 256 || filas.len() > FILAS + 30 {
+        if fila.len() > 256 || filas.len() > FILAS_PRODUCTOS + 30 {
             return Err("El archivo supera el límite de filas o columnas.");
         }
     }
@@ -294,8 +372,8 @@ impl<'a> Libro<'a> {
         abrir().ok_or(INVALIDO)
     }
 
-    fn xml(&self, e: Entrada) -> Result<String, &'static str> {
-        String::from_utf8(self.descomprimir(e, XML_BYTES)?).map_err(|_| INVALIDO)
+    fn xml(&self, e: Entrada, limite: usize) -> Result<String, &'static str> {
+        String::from_utf8(self.descomprimir(e, limite)?).map_err(|_| INVALIDO)
     }
 
     fn descomprimir(&self, e: Entrada, limite: usize) -> Result<Vec<u8>, &'static str> {
@@ -469,8 +547,15 @@ fn cadenas(datos: &str) -> Result<Vec<String>, &'static str> {
     Ok(cadenas)
 }
 
-fn hoja(datos: &str, cadenas: &[String]) -> Result<Vec<Vec<String>>, &'static str> {
-    let mut filas = Vec::new();
+fn hoja(
+    datos: &str,
+    cadenas: &[String],
+    limite_filas: usize,
+    limite_decodificado: usize,
+    mut recibir: impl FnMut(usize, Vec<String>) -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    let mut filas = 0;
+    let mut bytes_fila = 0_usize;
     let mut fila = Vec::new();
     let mut tipo = String::new();
     let mut valor = String::new();
@@ -503,27 +588,34 @@ fn hoja(datos: &str, cadenas: &[String]) -> Result<Vec<Vec<String>>, &'static st
                 if fila.len() <= columna {
                     fila.resize_with(columna + 1, String::new);
                 }
-                fila[columna] = match tipo.as_str() {
+                let texto = match tipo.as_str() {
                     "s" => cadenas
                         .get(valor.parse::<usize>().map_err(|_| INVALIDO)?)
-                        .cloned()
+                        .map(String::as_str)
                         .ok_or(INVALIDO)?,
-                    "e" => String::new(),
-                    _ => std::mem::take(&mut valor),
+                    "e" => "",
+                    _ => &valor,
                 };
+                bytes_fila = bytes_fila.saturating_add(texto.len());
+                if bytes_fila > limite_decodificado {
+                    return Err(LIMITE_LIBRO);
+                }
+                fila[columna].clear();
+                fila[columna].push_str(texto);
             }
             Nodo::Fin("row") => {
                 dentro = false;
-                filas.push(std::mem::take(&mut fila));
+                filas += 1;
+                if filas > limite_filas + 30 {
+                    return Err(LIMITE_FILAS);
+                }
+                recibir(filas, std::mem::take(&mut fila))?;
+                bytes_fila = 0;
             }
             _ => {}
         }
-        if filas.len() > FILAS + 30 {
-            return Err("El archivo supera el límite de filas.");
-        }
         Ok(())
-    })?;
-    Ok(filas)
+    })
 }
 
 #[cfg(test)]
@@ -550,8 +642,38 @@ mod pruebas {
         let archivo = r#"<worksheet><sheetData><row><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>
             <row><c r="A2" t="inlineStr"><is><t>0123456789</t></is></c>
             <c r="B2" t="inlineStr"><is><t>Ana &amp; María</t></is></c></row></sheetData></worksheet>"#;
-        let filas = encabezados(hoja(archivo, &compartidas).unwrap(), true).unwrap();
+        let filas = leer_hoja(archivo, &compartidas, true, FILAS_PERSONAS, XML_PERSONAS)
+            .unwrap()
+            .unwrap();
         assert_eq!(filas[0]["identificacion"], "0123456789");
         assert_eq!(filas[0]["nombre"], "Ana & María");
+    }
+
+    #[test]
+    fn admite_mas_de_veinte_mil_personas_y_rechaza_las_que_superan_su_limite() {
+        let fila = "<row><c><v>0123456789</v></c><c><v>Prueba</v></c></row>";
+        let archivo = format!(
+            "<worksheet><sheetData><row><c><v>Identificación</v></c><c><v>Nombres</v></c></row>{}</sheetData></worksheet>",
+            fila.repeat(FILAS_PRODUCTOS + 1),
+        );
+        let filas = leer_hoja(&archivo, &[], true, FILAS_PERSONAS, XML_PERSONAS)
+            .unwrap()
+            .unwrap();
+        assert_eq!(filas.len(), FILAS_PRODUCTOS + 1);
+        assert_eq!(filas.last().unwrap()["identificacion"], "0123456789");
+        assert_eq!(
+            leer_hoja(&archivo, &[], true, FILAS_PRODUCTOS, XML_PRODUCTOS),
+            Err(LIMITE_FILAS),
+        );
+    }
+
+    #[test]
+    fn limita_la_expansion_de_los_valores_compartidos_al_formar_registros() {
+        let archivo = "<worksheet><row><c><v>Identificación</v></c><c><v>Nombres</v></c></row><row><c t='s'><v>0</v></c><c t='s'><v>0</v></c></row></worksheet>";
+        let compartidas = ["x".repeat(64)];
+        assert_eq!(
+            leer_hoja(archivo, &compartidas, true, FILAS_PERSONAS, 200),
+            Err(LIMITE_LIBRO),
+        );
     }
 }

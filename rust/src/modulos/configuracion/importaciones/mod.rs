@@ -295,16 +295,27 @@ async fn subir(estado: Estado, solicitud: Request, clase: Clase) -> Response {
         if !guardada {
             return;
         }
-        let filas = match archivo::leer(&bytes, excel, clase == Clase::Personas) {
-            Ok(filas) if !filas.is_empty() && filas.len() <= 20_000 => filas,
+        let personas = clase == Clase::Personas;
+        let limite = if personas {
+            archivo::FILAS_PERSONAS
+        } else {
+            archivo::FILAS_PRODUCTOS
+        };
+        let filas = match archivo::leer(&bytes, excel, personas) {
+            Ok(filas) if !filas.is_empty() && filas.len() <= limite => filas,
             resultado => {
                 let motivo = resultado
                     .err()
-                    .unwrap_or("El archivo no contiene filas o supera 20.000 registros.");
+                    .unwrap_or(if personas {
+                        "El archivo no contiene filas o supera 150.000 registros."
+                    } else {
+                        "El archivo no contiene filas o supera 20.000 registros."
+                    });
                 let _ = datos::fallar(&mut db, clase, ambito, &trabajo, motivo);
                 return;
             }
         };
+        drop(bytes);
         let resultado = match clase {
             Clase::Productos => datos::preparar(&mut db, ambito, usuario, &trabajo, &filas),
             Clase::Personas => {

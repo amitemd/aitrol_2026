@@ -43,7 +43,7 @@ pub fn inicio(clase: Clase, tareas: &[Tarea], arranque: bool) -> String {
             "Archivo Excel de personas",
             "Importar en segundo plano",
             ".xlsx",
-            "Formato .xlsx de hasta 16 MB. Incluya identificación y nombres en los encabezados. Las personas ya registradas se conservan.",
+            "Formato .xlsx de hasta 16 MB y 150.000 filas. Incluye identificación y nombres en los encabezados. Las personas ya registradas se conservan.",
         ),
     };
     let (retorno, destino) = if arranque {

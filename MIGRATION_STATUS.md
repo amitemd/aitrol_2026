@@ -158,6 +158,8 @@ La evolución mensual del Panel general abre en Área desde el primer acceso en 
 
 El historial web de productos y personas distingue la espera en cola, la lectura del archivo, la revisión y el avance real por filas. Laravel y Rust comparten la actualización del historial y el aviso cuando una consulta de estado falla. Laravel muestra además el diagnóstico de la reserva de la cola por referencia en la columna **Siguiente paso**.
 
+El importador nativo de personas admite archivos XLSX de hasta 16 MB y 150.000 registros, con límites para el contenido descomprimido y los valores copiados. La validación local leyó las 101.962 filas del libro legado que reproducía el error. PostgreSQL descartable comprobó el guardado por lotes con datos sintéticos, incluidos un registro nuevo, un duplicado y una fila omitida.
+
 La prueba HTTP de Mantenimiento en MariaDB descartable verificó el menú, las ocho acciones compartidas, el bloqueo de solicitudes simultáneas, la expiración y la lectura del resultado. También comprobó el acceso de administrador global, la validación del origen del POST y el estado de Rust en la misma página. Pasaron las siete pruebas del trabajador Laravel con SQLite en memoria y procesos simulados. La ejecución real de despliegues y reinicios usa los receptores de Linux descritos en DEPLOYMENT.md.
 
 La vista nativa de Mantenimiento usa el mismo encabezado y los márgenes de Sucursales. Edge verificó la cuadrícula y la posición de las acciones de Rust por encima de la salida de estado a 1440 y 390 px.
