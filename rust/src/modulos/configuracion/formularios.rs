@@ -23,6 +23,7 @@ mod datos;
 mod codigo;
 mod objetos;
 mod consultas;
+mod listado;
 pub(in crate::modulos) mod predeterminados;
 
 pub const DISENO: &str = "/configuraciones/formularios-dinamicos";
@@ -138,14 +139,15 @@ fn opciones_sql(db: &mut Conexion, sesion: &Sesion, campo: &Value, q: &HashMap<S
     Ok(([(axum::http::header::CACHE_CONTROL,"private, no-store")], Json(opciones)).into_response())
 }
 
-async fn formulario_predeterminado(State(estado): State<Estado>, headers: HeaderMap, Path(clave): Path<String>) -> Response {
+async fn formulario_predeterminado(State(estado): State<Estado>, headers: HeaderMap, Path(clave): Path<String>, Query(query): Query<HashMap<String, String>>) -> Response {
+    let filtros = listado::Filtros::leer(&query);
     administracion::ejecutar(estado, headers, Acceso::Permiso(EDITOR, "escribir"), false, move |db, sesion| {
         let base = predeterminados::Base::desde(&clave).ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
         if !sesion.cuenta.permiso(base.permiso(), "actualizar") { return Err(Error::Estado(StatusCode::FORBIDDEN)); }
         if let Some(id) = predeterminados::id_borrador(db, sesion.empresa, base)? {
-            return Ok(axum::response::Redirect::to(&format!("{DISENO}/{id}/editar")).into_response());
+            return Ok(axum::response::Redirect::to(&filtros.url(&format!("{DISENO}/{id}/editar"), None)).into_response());
         }
-        Editor { id:None, revision:None, titulo:base.titulo(), modal:false, lienzo:base.plantilla(), error:None, guardado:false }.mostrar(db, &sesion)
+        Editor { id:None, revision:None, titulo:base.titulo(), modal:false, lienzo:base.plantilla(), error:None, guardado:false, filtros }.mostrar(db, &sesion)
     }).await
 }
 
@@ -212,15 +214,11 @@ async fn disenador(
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
+    let filtros = listado::Filtros::leer(&query);
     administracion::ejecutar(estado, headers, Acceso::Lectura(EDITOR), false, move |db, sesion| {
-        let pagina = pagina(&query);
-        let filas: Vec<(u64, u64, String, Option<u64>, Option<u64>)> = db.exec(
-            "SELECT f.id, f.revision, f.titulo, f.revision_probada, (SELECT MAX(v.revision) FROM formularios_versiones v WHERE v.id_formulario = f.id)
-             FROM formularios_dinamicos f WHERE f.id_empresa = ? ORDER BY f.id DESC LIMIT 21 OFFSET ?", (sesion.empresa, pagina * 20))?;
-        let escribe = sesion.cuenta.permiso(EDITOR, "escribir");
-        let publica = sesion.cuenta.permiso(EDITOR, "actualizar");
-        let alta = if escribe {
-            format!(r#"<a class="btn btn-primary" href="{DISENO}/crear"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nuevo formulario</a>"#)
+        let alta = if sesion.cuenta.permiso(EDITOR, "escribir") {
+            format!(r#"<a class="btn btn-primary" href="{}"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nuevo formulario</a>"#,
+                e(&filtros.url(&format!("{DISENO}/crear"), None)))
         } else {
             String::new()
         };
@@ -228,45 +226,21 @@ async fn disenador(
         if query.get("publicado").is_some_and(|estado| estado == "1") {
             html.push_str(r#"<p class="alert alert-success" role="status" data-workspace-menu-changed>Versión publicada.</p>"#);
         }
-        if escribe {
-            html.push_str(r#"<section class="card mb-3"><div class="card-body"><h2 class="h6">Formularios predeterminados</h2><div class="d-flex flex-wrap gap-2">"#);
-            for base in predeterminados::Base::ACTIVAS.iter().filter(|base| sesion.cuenta.permiso(base.permiso(), "actualizar")) {
-                write!(html, r#"<a class="btn btn-outline-primary" href="{DISENO}/predeterminados/{}"><i class="bi bi-ui-checks me-1" aria-hidden="true"></i>{}</a>"#, base.clave(), e(base.titulo())).unwrap();
-            }
-            html.push_str("</div></div></section>");
-        }
-        html.push_str(r#"<section class="card clientes-directorio"><div class="table-responsive"><table class="table align-middle table-hover mb-0"><thead class="clientes-tabla-cabecera"><tr><th scope="col">Formulario</th><th scope="col">Revisión actual</th><th scope="col">Versión publicada</th><th scope="col">Acciones</th></tr></thead><tbody>"#);
-        if filas.is_empty() {
-            html.push_str(r#"<tr><td colspan="4" class="clientes-vacio text-center text-body-secondary">Aún no hay formularios en esta empresa.</td></tr>"#);
-        }
-        for (id, rev, titulo, probada, publicada) in filas.iter().take(20) {
-            let estado = if *publicada == Some(*rev) { "Publicada" } else if *probada == Some(*rev) { "Lista para publicar" } else { "Borrador" };
-            write!(html, r#"<tr><th scope="row">{}</th><td>{rev} · {estado}</td><td>{}</td><td><div class="d-flex flex-wrap gap-2">"#, e(titulo), publicada.map_or_else(|| "Sin publicar".into(), |v| v.to_string())).unwrap();
-            if escribe {
-                write!(html, r#"<a class="btn btn-outline-primary btn-sm" href="{DISENO}/{id}/editar">Editar borrador</a>"#).unwrap();
-            }
-            write!(html, r#"<a class="btn btn-outline-secondary btn-sm" href="{DISENO}/{id}/sandbox">Sandbox</a>"#).unwrap();
-            if publica && *probada == Some(*rev) && *publicada != Some(*rev) {
-                write!(html, r#"<form method="post" action="{DISENO}/{id}/publicar"><input name="revision" type="hidden" value="{rev}"><button class="btn btn-primary btn-sm">Publicar revisión {rev}</button></form>"#).unwrap();
-            }
-            html.push_str("</div></td></tr>");
-        }
-        html.push_str("</tbody></table></div></section>");
-        navegacion(&mut html, DISENO, pagina, filas.len());
+        listado::renderizar(&mut html, db, &sesion, &filtros)?;
         html.push_str(CIERRE_CONTENIDO);
         sesion.pagina(db, "Diseñador de formularios", EDITOR, &html)
     }).await
 }
 
-async fn nuevo(State(estado): State<Estado>, headers: HeaderMap) -> Response {
-    abrir_editor(estado, headers, None, false).await
+async fn nuevo(State(estado): State<Estado>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    abrir_editor(estado, headers, None, false, listado::Filtros::leer(&q)).await
 }
 
 async fn editar(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<u64>, Query(q): Query<HashMap<String, String>>) -> Response {
-    abrir_editor(estado, headers, Some(id), q.get("guardado").is_some_and(|valor| valor == "1")).await
+    abrir_editor(estado, headers, Some(id), q.get("guardado").is_some_and(|valor| valor == "1"), listado::Filtros::leer(&q)).await
 }
 
-async fn abrir_editor(estado: Estado, headers: HeaderMap, id: Option<u64>, guardado: bool) -> Response {
+async fn abrir_editor(estado: Estado, headers: HeaderMap, id: Option<u64>, guardado: bool, filtros: listado::Filtros) -> Response {
     administracion::ejecutar(
         estado,
         headers,
@@ -294,6 +268,7 @@ async fn abrir_editor(estado: Estado, headers: HeaderMap, id: Option<u64>, guard
                 lienzo: lienzo::estado(&campos),
                 error: None,
                 guardado,
+                filtros,
             }
             .mostrar(db, &sesion)
         },
@@ -301,23 +276,25 @@ async fn abrir_editor(estado: Estado, headers: HeaderMap, id: Option<u64>, guard
     .await
 }
 
-async fn crear(State(estado): State<Estado>, headers: HeaderMap, request: Request) -> Response {
-    guardar(estado, headers, None, request).await
+async fn crear(State(estado): State<Estado>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>, request: Request) -> Response {
+    guardar(estado, headers, None, listado::Filtros::leer(&q), request).await
 }
 
 async fn actualizar(
     State(estado): State<Estado>,
     headers: HeaderMap,
     Path(id): Path<u64>,
+    Query(q): Query<HashMap<String, String>>,
     request: Request,
 ) -> Response {
-    guardar(estado, headers, Some(id), request).await
+    guardar(estado, headers, Some(id), listado::Filtros::leer(&q), request).await
 }
 
 async fn guardar(
     estado: Estado,
     headers: HeaderMap,
     id: Option<u64>,
+    filtros: listado::Filtros,
     request: Request,
 ) -> Response {
     let datos = match administracion::datos(request).await {
@@ -347,7 +324,7 @@ async fn guardar(
                     .map(|(_, campo)| campo).collect::<Vec<_>>();
                 return Editor { id, revision: revision_enviada, titulo: datos["titulo"].as_str().unwrap_or(""),
                     modal: seleccion_modal(&datos), lienzo: lienzo::entrada(&datos).unwrap_or_else(|| lienzo::estado(&campos)),
-                    error: Some(&mensaje), guardado: false }.mostrar(db, &sesion);
+                    error: Some(&mensaje), guardado: false, filtros }.mostrar(db, &sesion);
             }
             Err(error) => return Err(error),
         };
@@ -375,7 +352,7 @@ async fn guardar(
             }
             db.exec_first(format!("{sql} RETURNING id"), parametros)?.ok_or(Error::Base)
         })?;
-        Ok(sesion.resultado(&format!("{DISENO}/{id}/editar?guardado=1"), "Borrador guardado.", false))
+        Ok(sesion.resultado(&filtros.url(&format!("{DISENO}/{id}/editar"), Some("guardado=1")), "Borrador guardado.", false))
     }).await
 }
 
@@ -383,30 +360,46 @@ async fn sandbox(
     State(estado): State<Estado>,
     headers: HeaderMap,
     Path(id): Path<u64>,
+    Query(q): Query<HashMap<String, String>>,
 ) -> Response {
-    ejecucion(estado, headers, id, true).await
+    ejecucion(estado, headers, id, Some(listado::Filtros::leer(&q))).await
 }
 
 async fn abrir(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<u64>) -> Response {
-    ejecucion(estado, headers, id, false).await
+    ejecucion(estado, headers, id, None).await
 }
 
-async fn ejecucion(estado: Estado, headers: HeaderMap, id: u64, sandbox: bool) -> Response {
+async fn ejecucion(estado: Estado, headers: HeaderMap, id: u64, filtros: Option<listado::Filtros>) -> Response {
+    let sandbox = filtros.is_some();
     let menu = if sandbox { EDITOR } else { CATALOGO };
     administracion::ejecutar(estado, headers, Acceso::Lectura(menu), false, move |db, sesion| {
         let documento = if sandbox { borrador(db, sesion.empresa, id, false)? } else { version(db, sesion.empresa, id)? };
+        let mut campos = campos(&documento)?;
+        if sandbox { predeterminados::autorizar_diseno(&campos, &sesion)?; }
+        else if predeterminados::base_de(&campos).is_some() { return Err(Error::Estado(StatusCode::NOT_FOUND)); }
         let destino = if sandbox { DISENO } else { PUBLICADOS };
-        let accion = if sandbox { format!("{DISENO}/{id}/sandbox") } else { format!("{PUBLICADOS}/{id}") };
-        let mut html = encabezado(&documento.2, if sandbox { "bi-ui-checks-grid" } else { "bi-card-checklist" }, "Volver", destino, "");
+        let volver = filtros.as_ref().map_or_else(|| destino.to_owned(), |f| f.url(destino, None));
+        let accion = filtros.as_ref().map_or_else(|| format!("{PUBLICADOS}/{id}"), |f| f.url(&format!("{DISENO}/{id}/sandbox"), None));
+        let mut acciones = String::new();
+        if let Some(filtros) = &filtros {
+            if sesion.cuenta.permiso(EDITOR, "escribir") {
+                write!(acciones, r#"<a class="btn btn-outline-primary" href="{}">Editar borrador</a>"#,
+                    e(&filtros.url(&format!("{DISENO}/{id}/editar"), None))).unwrap();
+            }
+            if documento.4 == Some(documento.1) && sesion.cuenta.permiso(EDITOR, "actualizar") {
+                let publicada: Option<u64> = db.exec_first("SELECT id FROM formularios_versiones WHERE id_formulario=? AND revision=?", (id, documento.1))?;
+                if publicada.is_none() {
+                    listado::publicar(&mut acciones, id, documento.1, filtros);
+                }
+            }
+        }
+        let mut html = encabezado(&documento.2, if sandbox { "bi-ui-checks-grid" } else { "bi-card-checklist" }, "Volver al listado", &volver, &acciones);
         if sandbox {
             html.push_str(r#"<div class="alert alert-warning">Sandbox. Usa datos ficticios.</div>"#);
             if documento.4 == Some(documento.1) {
                 html.push_str(r#"<div class="alert alert-success" role="status">Prueba superada. Esta revisión está lista para publicar.</div>"#);
             }
         }
-        let mut campos = campos(&documento)?;
-        if sandbox { predeterminados::autorizar_diseno(&campos, &sesion)?; }
-        else if predeterminados::base_de(&campos).is_some() { return Err(Error::Estado(StatusCode::NOT_FOUND)); }
         datos::autorizar(&campos, &sesion)?;
         datos::cargar_catalogos(db, &sesion, &mut campos)?;
         for (indice, campo) in campos.iter_mut().enumerate().filter(|(_, campo)| consultas::remoto(campo)) {
@@ -414,7 +407,7 @@ async fn ejecucion(estado: Estado, headers: HeaderMap, id: u64, sandbox: bool) -
         }
         let modal = es_modal(&campos).then(|| format!(r#"data-formulario-modal="{}""#, e(&documento.2))).unwrap_or_default();
         let puede_enviar = sesion.cuenta.permiso(menu, "escribir");
-        write!(html, r#"<form class="card" {modal} data-formulario-ejecucion method="post" action="{accion}"><div class="card-body"><p>Revisión {}</p><input type="hidden" name="revision" value="{}">"#, documento.1, documento.1).unwrap();
+        write!(html, r#"<form class="card" {modal} data-formulario-ejecucion method="post" action="{}"><div class="card-body"><p>Revisión {}</p><input type="hidden" name="revision" value="{}">"#, e(&accion), documento.1, documento.1).unwrap();
         if let Some(destino) = datos::destino(datos::operacion(&campos)) {
             let modo = if sandbox { "Operación simulada" } else { "Destino del envío" };
             let etiqueta = destino.etiqueta;
@@ -453,6 +446,7 @@ async fn probar(
     State(estado): State<Estado>,
     headers: HeaderMap,
     Path(id): Path<u64>,
+    Query(q): Query<HashMap<String, String>>,
     request: Request,
 ) -> Response {
     let datos = match administracion::datos(request).await {
@@ -474,7 +468,7 @@ async fn probar(
             db.exec_drop("UPDATE formularios_dinamicos SET revision_probada = revision, probado_por = ? WHERE id_empresa = ? AND id = ?", (sesion.cuenta.usuario.id, sesion.empresa, id))?;
             Ok(())
         })?;
-        Ok(sesion.resultado(&format!("{DISENO}/{id}/sandbox"), "Prueba superada.", false))
+        Ok(sesion.resultado(&listado::Filtros::leer(&q).url(&format!("{DISENO}/{id}/sandbox"), None), "Prueba superada.", false))
     }).await
 }
 
@@ -482,6 +476,7 @@ async fn publicar(
     State(estado): State<Estado>,
     headers: HeaderMap,
     Path(id): Path<u64>,
+    Query(q): Query<HashMap<String, String>>,
     request: Request,
 ) -> Response {
     let datos = match administracion::datos(request).await {
@@ -509,7 +504,7 @@ async fn publicar(
             }
             Ok(())
         })?;
-        Ok(sesion.resultado(&format!("{DISENO}?publicado=1"), "Versión publicada.", true))
+        Ok(sesion.resultado(&listado::Filtros::leer(&q).url(DISENO, Some("publicado=1")), "Versión publicada.", true))
     }).await
 }
 
@@ -535,6 +530,9 @@ async fn catalogo(
         }
         for (id, titulo, rev) in filas.iter().take(20) {
             write!(html, r#"<li class="list-group-item d-flex flex-wrap justify-content-between gap-2"><span>{} · Versión {rev}</span><div class="d-flex gap-2"><a class="btn btn-outline-primary btn-sm" href="{PUBLICADOS}/{id}">Abrir formulario</a>"#, e(titulo)).unwrap();
+            if sesion.cuenta.permiso(EDITOR, "leer") && sesion.cuenta.permiso(EDITOR, "escribir") {
+                write!(html, r#"<a class="btn btn-outline-secondary btn-sm" href="{DISENO}/{id}/editar">Editar en el diseñador</a>"#).unwrap();
+            }
             if sesion.cuenta.permiso(CATALOGO, "actualizar") {
                 write!(html, r#"<a class="btn btn-outline-secondary btn-sm" href="{PUBLICADOS}/{id}/respuestas">Ver respuestas</a>"#).unwrap();
             }
@@ -632,23 +630,31 @@ struct Editor<'a> {
     lienzo: Value,
     error: Option<&'a str>,
     guardado: bool,
+    filtros: listado::Filtros,
 }
 
 impl Editor<'_> {
     fn mostrar(&self, db: &mut Conexion, sesion: &Sesion) -> Result<Response, Error> {
-        let titulo = if self.id.is_some() {
+        let predeterminado = predeterminados::Base::desde(self.lienzo["base"].as_str().unwrap_or(""));
+        if predeterminado.is_some_and(|base| !sesion.cuenta.permiso(base.permiso(), "actualizar")) {
+            return Err(Error::Estado(StatusCode::FORBIDDEN));
+        }
+        let titulo = if !self.titulo.trim().is_empty() {
+            self.titulo
+        } else if self.id.is_some() {
             "Editar borrador"
         } else {
             "Nuevo formulario"
         };
         let sandbox = self.id.map_or_else(String::new, |id| format!(
-            r#"<a class="btn btn-outline-primary" href="{DISENO}/{id}/sandbox">Abrir sandbox</a>"#
+            r#"<a class="btn btn-outline-primary" href="{}">Abrir sandbox</a>"#,
+            e(&self.filtros.url(&format!("{DISENO}/{id}/sandbox"), None))
         ));
         let mut html = encabezado(
             titulo,
             "bi-ui-checks-grid",
-            "Volver al diseñador",
-            DISENO,
+            "Volver al listado",
+            &self.filtros.url(DISENO, None),
             &sandbox,
         );
         if let Some(error) = self.error {
@@ -661,23 +667,24 @@ impl Editor<'_> {
         } else if self.guardado {
             html.push_str(r#"<div class="alert alert-success" role="status" data-aitrol-mensaje="success">Borrador guardado.</div>"#);
         }
-        let accion = self
-            .id
-            .map_or_else(|| DISENO.to_owned(), |id| format!("{DISENO}/{id}"));
-        write!(html, r#"<form class="card clientes-directorio" data-formulario-visual method="post" action="{accion}"><div class="card-body">"#).unwrap();
+        let ruta = self.id.map_or_else(|| DISENO.to_owned(), |id| format!("{DISENO}/{id}"));
+        let accion = self.filtros.url(&ruta, None);
+        write!(html, r#"<form class="card clientes-directorio" data-formulario-visual method="post" action="{}">"#, e(&accion)).unwrap();
         if let Some(revision) = self.revision {
             write!(
                 html,
-                r#"<input type="hidden" name="revision" value="{revision}">"#
+                r#"<div class="card-header d-flex gap-2 align-items-center"><span class="fw-semibold">Editar borrador</span>
+                <span class="badge text-bg-secondary">Revisión {revision}</span></div>
+                <input type="hidden" name="revision" value="{revision}">"#
             )
             .unwrap();
         }
-    let (pagina, modal) = if self.modal {
+        html.push_str(r#"<div class="card-body">"#);
+        let (pagina, modal) = if self.modal {
             ("", "selected")
         } else {
             ("selected", "")
         };
-        let predeterminado = predeterminados::Base::desde(self.lienzo["base"].as_str().unwrap_or(""));
         let presentacion = if predeterminado.is_some() { "disabled" } else { "" };
         write!(html, r#"<div class="row g-3 mb-3">
             <div class="col-md-8"><label class="form-label" for="formulario-titulo">Nombre del formulario</label><input class="form-control disable-adminlte-validations" id="formulario-titulo" name="titulo" required maxlength="120" value="{}" aria-describedby="formulario-titulo-error"><div class="invalid-feedback" id="formulario-titulo-error">Escribe el nombre del formulario.</div></div>
@@ -722,10 +729,10 @@ fn encabezado(titulo: &str, icono: &str, etiqueta: &str, destino: &str, accion: 
                 <span class="clientes-icono" aria-hidden="true"><i class="bi {icono}"></i></span>
                 <div class="text-break"><h1 class="mb-0 fs-3 fw-semibold">{}</h1><p class="mb-0 text-body-secondary">Configuración</p></div>
             </div>
-            <div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-secondary" href="{destino}">{etiqueta}</a>{accion}</div>
+            <div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-secondary" href="{}">{etiqueta}</a>{accion}</div>
         </div>
         </header><div class="app-content pb-3"><div class="container-fluid">"#,
-        e(titulo)
+        e(titulo), e(destino)
     )
 }
 

@@ -261,7 +261,7 @@ pub(super) fn autorizar_diseno(campos: &[Value], sesion: &Sesion) -> Result<(), 
     Ok(())
 }
 
-fn columna_base(db: &Conexion, alias: &str) -> String {
+pub(super) fn columna_base(db: &Conexion, alias: &str) -> String {
     if db.sql("maria", "pg") == "maria" {
         format!("JSON_UNQUOTE(JSON_EXTRACT({alias}.campos, '$[0].lienzo.base'))")
     } else {

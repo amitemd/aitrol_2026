@@ -1272,6 +1272,16 @@ mod pruebas {
             }});
             assert!(pedir("POST", diseno, &sesion, &datos_diseno.to_string(), 200).contains("Borrador guardado"));
             let formulario: u64 = db.exec_first("SELECT id FROM formularios_dinamicos WHERE titulo=? ORDER BY id DESC LIMIT 1", ("Borrador con especialidad pendiente",)).unwrap().unwrap();
+            let predeterminados = pedir("GET", &format!("{diseno}?q=retencion&tipo=predeterminado&estado=original"), &sesion, "", 200);
+            assert!(predeterminados.contains("/predeterminados/retencion-compra?") && predeterminados.contains("/predeterminados/retencion-venta?"));
+            assert!(!predeterminados.contains("/predeterminados/compra?"));
+            let filtros_borrador = "q=especialidad&tipo=personalizado&estado=borrador";
+            let busqueda = format!("{diseno}?{filtros_borrador}");
+            let encontrado = pedir("GET", &busqueda, &sesion, "", 200);
+            assert!(encontrado.contains("Borrador con especialidad pendiente") && encontrado.contains(&format!("{diseno}/{formulario}/editar?")));
+            assert!(pedir("GET", &busqueda, &sesion_ajena, "", 200).contains("No hay formularios que coincidan"));
+            pedir("GET", &busqueda, &solo_lectura, "", 403);
+            assert!(pedir("GET", &format!("{diseno}?q=%25"), &sesion, "", 200).contains("No hay formularios que coincidan"));
             let prueba = pedir("POST", &format!("{diseno}/{formulario}/sandbox"), &sesion, r#"{"revision":1,"respuestas":{}}"#, 422);
             assert!(prueba.contains("Profesional a modificar") && prueba.contains("Especialidad asignada"));
             pedir("POST", &format!("{diseno}/{formulario}/publicar"), &sesion, r#"{"revision":1}"#, 422);
@@ -1328,14 +1338,27 @@ mod pruebas {
             let plantilla_compra: u64 = db.exec_first("SELECT id FROM formularios_dinamicos WHERE titulo=? ORDER BY id DESC LIMIT 1", ("Ampliación de compras",)).unwrap().unwrap();
             pedir("GET", &compra_base, &sesion, "", 303);
             let borrador = format!("{diseno}/{plantilla_compra}");
+            let listado_compras = pedir("GET", &format!("{diseno}?q=nueva+compra&tipo=predeterminado"), &sesion, "", 200);
+            assert!(listado_compras.contains("Ampliación de compras") && !listado_compras.contains("/predeterminados/compra?"));
+            assert_eq!(listado_compras.matches(&format!("{borrador}/editar?")).count(), 1);
+            let filtros_compra = "q=nueva+compra&tipo=predeterminado";
+            let vista_edicion = pedir("GET", &format!("{borrador}/editar?{filtros_compra}"), &sesion, "", 200);
+            let q = "%6E%75%65%76%61%20%63%6F%6D%70%72%61";
+            assert!(vista_edicion.contains(&format!("{diseno}?q={q}&amp;tipo=predeterminado")));
+            assert!(vista_edicion.contains("Ampliación de compras") && vista_edicion.contains("Revisión 1"));
+            pedir("GET", &format!("{borrador}/editar"), &sesion_ajena, "", 404);
             let buscar = format!("{borrador}/opciones/1?q=Producto%20editado");
             assert!(pedir("GET", &buscar, &sesion, "", 200).contains("Producto editado"));
             pedir("GET", &buscar, &sesion_ajena, "", 404);
             let probar = |id: String| json!({"revision":1,"respuestas":["OC-DEMO",id,"Código enviado por el navegador"]}).to_string();
             pedir("POST", &format!("{borrador}/sandbox"), &sesion, &probar("99999999".into()), 422);
             pedir("POST", &format!("{borrador}/sandbox"), &sesion, &probar(id_producto.to_string()), 200);
+            let sandbox_listo = pedir("GET", &format!("{borrador}/sandbox?{filtros_compra}"), &sesion, "", 200);
+            assert!(sandbox_listo.contains(&format!("{borrador}/publicar?q={q}&amp;tipo=predeterminado")));
+            assert!(pedir("GET", &format!("{diseno}?estado=listo&tipo=predeterminado"), &sesion, "", 200).contains("Ampliación de compras"));
             assert!(!pedir("GET", alta, &sesion, "", 200).contains("Artículo de referencia"));
-            pedir("POST", &format!("{borrador}/publicar"), &sesion, r#"{"revision":1}"#, 200);
+            let publicada = pedir("POST", &format!("{borrador}/publicar?{filtros_compra}"), &sesion, "revision=1", 303);
+            assert!(publicada.contains(&format!("{diseno}?q={q}&tipo=predeterminado&publicado=1")));
             let publicada = pedir("GET", alta, &sesion, "", 200);
             let formulario_normal = publicada.split_once("data-compra-nativa").unwrap().1;
             let comprobante = formulario_normal.split_once("Datos del comprobante").unwrap().1.split_once("</section>").unwrap().0;
@@ -1349,6 +1372,24 @@ mod pruebas {
             assert!(opciones.contains("Producto editado | PRODUCTO-PRUEBA-"));
             pedir("GET", &buscar, &sesion_ajena, "", 409);
             pedir("GET", &format!("/formularios-dinamicos/{plantilla_compra}"), &sesion, "", 404);
+            let lienzo: String = formulario_compra["lienzo"].to_string()
+                .bytes().map(|byte| format!("%{byte:02X}")).collect();
+            let cambio = format!("revision=1&titulo=Compra+con+referencia&lienzo={lienzo}");
+            let guardado = pedir("POST", &format!("{borrador}?{filtros_compra}"), &sesion, &cambio, 303);
+            assert!(guardado.contains(&format!("{borrador}/editar?q={q}&tipo=predeterminado&guardado=1")));
+            let guardado: (u64, Option<u64>) = db.exec_first("SELECT f.revision, MAX(v.revision)
+                FROM formularios_dinamicos f JOIN formularios_versiones v ON v.id_formulario=f.id
+                WHERE f.id=? AND f.id_empresa=? GROUP BY f.revision", (plantilla_compra, empresa)).unwrap().unwrap();
+            assert_eq!(guardado, (2, Some(1)));
+            let titulo_anterior = pedir("GET", &format!("{diseno}?q=ampliacion&estado=borrador"), &sesion, "", 200);
+            assert!(titulo_anterior.contains("Compra con referencia") && titulo_anterior.contains("Revisión 2"));
+            db.exec_drop("INSERT INTO formularios_dinamicos (id_empresa,titulo,campos)
+                SELECT ?, CONCAT('Listado de prueba ', LPAD(n::text, 2, '0')), '[]'::json FROM generate_series(1,22) n", (empresa,)).unwrap();
+            let pagina = format!("{diseno}?q=listado+de+prueba&tipo=personalizado");
+            let primera = pedir("GET", &pagina, &sesion, "", 200);
+            let segunda_pagina = pedir("GET", &format!("{pagina}&pagina=1"), &sesion, "", 200);
+            assert!(primera.contains("Listado de prueba 20") && !primera.contains("Listado de prueba 21"));
+            assert!(segunda_pagina.contains("Listado de prueba 21") && !segunda_pagina.contains("Listado de prueba 20"));
             let unidad = crate::modulos::empresas::insertar_id(&mut db,
                 "INSERT INTO inv_unidades (id_empresa,codigo,nombre,activo) VALUES (?,'UNI-DIS','Unidad de prueba del diseñador',TRUE)", (empresa,)).unwrap();
             let esquema_producto = json!({"titulo":"Producto desde diseñador", "lienzo":{

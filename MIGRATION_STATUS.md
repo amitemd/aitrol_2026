@@ -14,6 +14,8 @@ El contenedor compartido aplica un margen adaptable a las vistas administrativas
 
 ## Formularios dinámicos en Rust
 
+El diseñador ofrece una sola lista para formularios personalizados y predeterminados autorizados. Busca por nombre original, de borrador o de la última publicación y filtra por tipo y estado. Al editar, probar o publicar conserva la búsqueda y la página del listado. Los predeterminados con personalización abren su borrador existente desde la misma fila. La prueba HTTP en PostgreSQL descartable verificó filtros, paginación, permisos, aislamiento entre empresas y guardado de una nueva revisión con una publicación vigente.
+
 El control **Buscador Select2** reutiliza una consulta de lectura del diseñador y carga páginas de resultados conforme se escribe. El servidor filtra por empresa y permisos, y comprueba el identificador seleccionado al enviar. El lienzo incorpora un asa para mover la selección, ajustes de ancho y alto accesibles con teclado y controles para cancelar un cambio de tamaño.
 
 **Vincular campo** muestra el catálogo de tablas con alias y columnas descriptivas. Los campos de las fuentes autorizadas pueden completar controles con una consulta de lectura. El editor SQL explora el mismo catálogo, admite alias, `JOIN` y `LEFT JOIN` al identificador de otra tabla, y permite convertir las columnas del resultado en campos del formulario. Select2 puede juntar varias columnas visibles con `|` y buscar por cualquiera de ellas. Rust comprueba los permisos y filtra por empresa cada tabla de la consulta.
