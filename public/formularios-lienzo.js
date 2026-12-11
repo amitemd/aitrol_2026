@@ -17,12 +17,13 @@
     const operaciones = formulario.querySelector('[data-lienzo-operaciones]');
     const vinculos = formulario.querySelector('[data-lienzo-vinculos]');
     const herramientas = [...formulario.querySelectorAll('[data-lienzo-agregar]')];
+    const cajaHerramientas = editor.querySelector('.fd-herramientas');
     const paleta = new Map(herramientas.map(boton => [
         boton.dataset.lienzoAgregar, boton.textContent.trim(),
     ]));
     const ajusteLienzo = formulario.querySelector('[data-lienzo-ajuste]');
     const barraObjetos = crear('div', 'fd-barra-objetos');
-    const accesoHtml = botonIcono('Agregar bloque HTML', 'acceso-html', 'filetype-html');
+    const accesoHtml = botonIcono('Agregar bloque HTML', 'acceso-html', 'file-earmark-plus');
     const accesoMenu = botonIcono('Opciones del objeto', 'opciones-objeto', 'three-dots');
     const accesoCodigo = botonIcono('Código del formulario', 'codigo-formulario', 'code-slash');
     const accesoDatos = botonIcono('Objetos de datos', 'objetos-datos', 'database');
@@ -46,6 +47,11 @@
     const etiquetasHtml = new Set(['div', 'p', 'span', 'strong', 'b', 'em', 'i', 'u', 'small', 'ul', 'ol', 'li', 'br', 'h2', 'h3', 'h4', 'blockquote']);
     const clasesHtml = new Set(['text-primary', 'text-success', 'text-danger', 'text-muted', 'text-center', 'text-end',
         'small', 'lead', 'fw-semibold', 'mt-2', 'mb-2', 'border', 'rounded', 'px-2', 'py-2', 'bg-body-tertiary']);
+    const sintaxis = {
+        HTML: /<!--[\s\S]*?-->|<\/?[\w-]+(?:[^"'<>]|"[^"]*"|'[^']*')*>|&(?:#\d+|\w+);/g,
+        CSS: /\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#[a-f0-9]+(?=\s*[;,)}])|\b[\w-]+(?=\s*:)|[{}:;]|\b\d+(?:\.\d+)?(?:px|rem|em|%|fr)?/gi,
+        JavaScript: /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:aitrol|acciones|true|false|null)\b|[{}[\]():;]|\b\d+(?:\.\d+)?/g,
+    };
     const inicial = JSON.parse(serializado.value);
     const estado = inicial && typeof inicial === 'object' && !Array.isArray(inicial) ? inicial : {};
     if (!Array.isArray(estado.elementos)) estado.elementos = [];
@@ -55,6 +61,10 @@
     let anchoVista = window.matchMedia('(max-width: 700px)').matches ? 390 : 0;
     let escala = 1;
     let focoMenu = null;
+    let panelVinculos = null;
+    let columnaActiva = null;
+    let arrastreColumna = false;
+    const destinosColumna = new Map();
 
     function limitar(valor, minimo, maximo, respaldo) {
         const numero = Number.parseInt(valor, 10);
@@ -89,6 +99,60 @@
         return control;
     }
 
+    function editorFuente(lenguaje, valor = '', limite = 12000) {
+        const bloque = crear('div', 'fd-fuente');
+        const margen = crear('pre', 'fd-fuente-lineas');
+        const codigo = crear('pre', 'fd-fuente-color');
+        const entrada = crear('textarea', 'fd-fuente-entrada');
+        const estadoCursor = crear('span', 'fd-fuente-cursor');
+        margen.setAttribute('aria-hidden', 'true');
+        codigo.setAttribute('aria-hidden', 'true');
+        entrada.setAttribute('aria-label', 'Código ' + lenguaje);
+        entrada.autocapitalize = 'off';
+        entrada.autocomplete = 'off';
+        entrada.spellcheck = false;
+        entrada.wrap = 'off';
+        entrada.maxLength = limite;
+        entrada.value = valor;
+        bloque.append(margen, codigo, entrada);
+
+        function desplazar() {
+            codigo.scrollTop = margen.scrollTop = entrada.scrollTop;
+            codigo.scrollLeft = entrada.scrollLeft;
+        }
+
+        function cursor() {
+            const lineas = entrada.value.slice(0, entrada.selectionStart).split('\n');
+            estadoCursor.textContent = 'Línea ' + lineas.length + ', columna ' + (lineas.at(-1).length + 1);
+        }
+
+        function mostrar() {
+            const texto = entrada.value;
+            const contenido = document.createDocumentFragment();
+            let inicio = 0;
+            for (const coincidencia of texto.matchAll(sintaxis[lenguaje])) {
+                const marca = coincidencia[0];
+                contenido.append(document.createTextNode(texto.slice(inicio, coincidencia.index)));
+                const tipo = /^(<!--|\/\/|\/\*)/.test(marca) ? 'comentario' : /^["']/.test(marca) ? 'texto'
+                    : /^[\d#]/.test(marca) ? 'valor' : 'estructura';
+                contenido.append(crear('span', 'fd-sintaxis-' + tipo, marca));
+                inicio = coincidencia.index + marca.length;
+            }
+            contenido.append(document.createTextNode(texto.slice(inicio) + '\n'));
+            codigo.replaceChildren(contenido);
+            const total = texto.split('\n').length;
+            margen.textContent = Array.from({length: total}, (_, i) => i + 1).join('\n') + '\n';
+            desplazar();
+            cursor();
+        }
+
+        entrada.addEventListener('input', mostrar);
+        entrada.addEventListener('scroll', desplazar, {passive: true});
+        for (const evento of ['click', 'keyup', 'select', 'focus']) entrada.addEventListener(evento, cursor);
+        mostrar();
+        return { bloque, entrada, estadoCursor, mostrar };
+    }
+
     function ubicar(nodo) {
         for (const item of estado.elementos) {
             if (item === nodo) return { lista: estado.elementos, panel: null };
@@ -97,6 +161,134 @@
             }
         }
         return null;
+    }
+
+    function nodosFormulario() {
+        return estado.elementos.flatMap(nodo => nodo.tipo === 'panel' ? nodo.hijos ?? [] : [nodo]);
+    }
+
+    function quitarVinculo(nodo) {
+        delete nodo.vinculo;
+        if (nodo.origen === 'profesional') delete nodo.origen;
+    }
+
+    function vincular(nodo, columna, operacion) {
+        if (nodo.tipo !== columna.control || estado.operacion !== operacion.id) return false;
+        for (const anterior of nodosFormulario()) {
+            if (anterior !== nodo && anterior.vinculo === columna.alias) quitarVinculo(anterior);
+        }
+        nodo.vinculo = columna.alias;
+        nodo.requerido = operacion.requeridos.includes(columna.alias);
+        if (columna.origen) nodo.origen = columna.origen;
+        return true;
+    }
+
+    function marcarDestinosColumna() {
+        for (const [elemento, nodo] of destinosColumna) {
+            elemento.classList.toggle('fd-recibe-columna', nodo.tipo === columnaActiva?.control);
+        }
+        panelVinculos?.querySelectorAll('[data-lienzo-columna]').forEach(boton => {
+            const alias = boton.dataset.lienzoColumna;
+            boton.setAttribute('aria-pressed', String(alias === columnaActiva?.alias));
+            const nodo = nodosFormulario().find(nodo => nodo.vinculo === alias);
+            boton.querySelector('small').textContent = nodo ? 'Vinculada a ' + nodo.etiqueta : boton.dataset.tipoControl;
+        });
+    }
+
+    function cancelarColumna() {
+        columnaActiva = null;
+        arrastreColumna = false;
+        marcarDestinosColumna();
+    }
+
+    function conectarDestinoColumna(elemento, nodo, enCanvas) {
+        if (!panelVinculos || !nodo || decorativos.has(nodo.tipo)) return;
+        destinosColumna.set(elemento, nodo);
+        function asignar(evento) {
+            if (!columnaActiva || nodo.tipo !== columnaActiva.control) return;
+            evento.preventDefault();
+            evento.stopImmediatePropagation();
+            panelVinculos.asignarColumna(nodo);
+        }
+        elemento.addEventListener('dragover', evento => {
+            if (!arrastreColumna || nodo.tipo !== columnaActiva?.control) return;
+            evento.preventDefault();
+            evento.stopPropagation();
+            evento.dataTransfer.dropEffect = 'link';
+        });
+        elemento.addEventListener('drop', evento => {
+            if (arrastreColumna) asignar(evento);
+        });
+        elemento.addEventListener('click', evento => {
+            if (!arrastreColumna && (!enCanvas || evento.target.closest('.fd-objeto') === elemento)) asignar(evento);
+        }, { capture: enCanvas });
+    }
+
+    function abrirVinculosEnLienzo(tabla, operacion, columnas) {
+        panelVinculos?.remove();
+        cancelarColumna();
+        const panel = crear('aside', 'fd-herramientas fd-vinculos-lienzo');
+        panelVinculos = panel;
+        const cabecera = crear('h2', 'fd-cabecera', 'Vincular columnas');
+        cabecera.prepend(icono('link-45deg'));
+        const cuerpo = crear('div', 'fd-vinculos-cuerpo');
+        const lista = crear('div', 'fd-vinculos-lista');
+        const mensaje = crear('p', 'fd-vinculos-estado');
+        mensaje.setAttribute('role', 'status');
+        const cerrar = boton('Cerrar vínculos', 'cerrar-vinculos');
+        cerrar.addEventListener('click', () => {
+            cancelarColumna();
+            panel.remove();
+            panelVinculos = null;
+            cajaHerramientas.hidden = false;
+            seleccionar(seleccion);
+            accesoDatos.focus();
+        });
+        cuerpo.append(crear('p', 'fd-vinculos-operacion', operacion.etiqueta),
+            crear('p', 'fd-vinculos-estado', 'Arrastra una columna a un control o selecciona ambos.'), lista, mensaje, cerrar);
+        panel.append(cabecera, cuerpo);
+        panel.setAttribute('aria-label', tabla.etiqueta + ' · Vincular columnas');
+        cajaHerramientas.before(panel);
+        cajaHerramientas.hidden = true;
+
+        function filas() {
+            lista.replaceChildren();
+            for (const columna of columnas.values()) {
+                const botonColumna = boton('', 'columna-lienzo', 'fd-vinculo-columna');
+                botonColumna.dataset.lienzoColumna = columna.alias;
+                botonColumna.dataset.tipoControl = paleta.get(columna.control);
+                botonColumna.draggable = true;
+                botonColumna.append(icono('grip-vertical'), crear('span', '', columna.etiqueta), crear('small'));
+                botonColumna.addEventListener('click', () => {
+                    columnaActiva = columnaActiva === columna ? null : columna;
+                    marcarDestinosColumna();
+                    mensaje.textContent = columnaActiva ? 'Selecciona un control de tipo ' + paleta.get(columna.control) + '.' : '';
+                });
+                botonColumna.addEventListener('dragstart', evento => {
+                    evento.dataTransfer.setData('text/plain', columna.etiqueta);
+                    evento.dataTransfer.effectAllowed = 'link';
+                    columnaActiva = columna;
+                    arrastreColumna = true;
+                    marcarDestinosColumna();
+                });
+                botonColumna.addEventListener('dragend', cancelarColumna);
+                lista.append(botonColumna);
+            }
+        }
+        panel.asignarColumna = nodo => {
+            const columna = columnaActiva;
+            const porArrastre = arrastreColumna;
+            if (!vincular(nodo, columna, operacion)) return;
+            cancelarColumna();
+            seleccionar(nodo);
+            filas();
+            marcarDestinosColumna();
+            mensaje.textContent = columna.etiqueta + ' se vinculó a ' + nodo.etiqueta + '.';
+            if (!porArrastre) lista.querySelector('[data-lienzo-columna="' + columna.alias + '"]')?.focus({ preventScroll: true });
+        };
+        filas();
+        seleccionar(seleccion);
+        requestAnimationFrame(() => lista.querySelector('button')?.focus());
     }
 
     function valores(nodo) {
@@ -286,11 +478,14 @@
             asa.draggable = true;
             asa.addEventListener('dragstart', evento => iniciarArrastre(evento, { nodo }));
             asa.addEventListener('dragend', terminarArrastre);
+            conectarDestinoColumna(caja, nodo, true);
             caja.addEventListener('click', evento => {
                 if (evento.target.closest('.fd-objeto') === caja && seleccion !== nodo) seleccionar(nodo);
             });
             caja.addEventListener('contextmenu', evento => abrirContextual(evento, nodo));
-            caja.addEventListener('pointerdown', evento => moverEnLienzo(evento, caja, destino, nodo));
+            caja.addEventListener('pointerdown', evento => {
+                if (!columnaActiva) moverEnLienzo(evento, caja, destino, nodo);
+            });
             if (nodo.tipo === 'html') caja.addEventListener('dblclick', evento => {
                 if (evento.target.closest('.fd-objeto') === caja) ampliarHtml(nodo, accesoHtml);
             });
@@ -309,6 +504,14 @@
                 manejarSoltar(grupo, nodo.hijos, null, nodo);
             } else {
                 caja.append(vista(nodo));
+                if (nodo.vinculo) {
+                    const etiqueta = opcionesDe(vinculos).find(([id]) => id === nodo.vinculo)?.[1];
+                    if (etiqueta) {
+                        const indicador = crear('span', 'fd-indicador-vinculo', etiqueta);
+                        indicador.prepend(icono('link-45deg'));
+                        caja.append(indicador);
+                    }
+                }
             }
             if (nodo === seleccion) {
                 for (const eje of ['ancho', 'alto', 'ambos']) {
@@ -350,6 +553,7 @@
             icono.setAttribute('aria-hidden', 'true');
             control.prepend(icono);
             control.setAttribute('aria-pressed', String(nodo === seleccion));
+            conectarDestinoColumna(control, nodo, false);
             control.addEventListener('click', () => seleccionar(nodo).get(nodo)?.focus({ preventScroll: true }));
             control.addEventListener('contextmenu', evento => abrirContextual(evento, nodo));
             entradas.set(nodo, control);
@@ -492,10 +696,17 @@
     }
 
     function ampliarHtml(nodo, control, { estilos = false, destino } = {}) {
-        const dialogo = crear('dialog', 'fd-dialogo-html rounded-3 p-3 bg-body text-body');
-        const titulo = crear('h2', 'h5 mb-3', 'Editar bloque HTML');
-        const etiqueta = crear('label', 'd-block');
-        const texto = crear('textarea', 'form-control fd-codigo');
+        const dialogo = dialogoEditor(destino ? 'Agregar bloque HTML' : 'Editar bloque HTML', control);
+        const etiqueta = crear('label', 'fd-nombre-bloque');
+        const nombre = crear('input', 'form-control form-control-sm');
+        nombre.type = 'text';
+        nombre.maxLength = 120;
+        nombre.value = nodo.etiqueta;
+        etiqueta.append(crear('span', 'form-label', 'Nombre del bloque'), nombre);
+        const fuente = editorFuente('HTML', nodo.codigo_html ?? (destino ? '<p>Contenido del bloque</p>' : ''), 6000);
+        const texto = fuente.entrada;
+        const vistaPrevia = crear('section', 'fd-vista-bloque');
+        vistaPrevia.setAttribute('aria-label', 'Vista previa del bloque');
         const estadoHtml = crear('p', 'text-danger small mt-2 mb-0');
         const acciones = crear('div', 'd-flex justify-content-end gap-2 mt-3');
         const cancelar = boton('Cancelar', 'cancelar-html');
@@ -510,16 +721,21 @@
         etiquetaCss.append(crear('span', 'form-label', 'Clase CSS'), claseCss);
         asistenteCss.append(crear('summary', '', 'Estilos CSS'), etiquetaCss, insertarCss);
         asistenteCss.open = estilos;
-        dialogo.setAttribute('aria-label', titulo.textContent);
         estadoHtml.setAttribute('role', 'status');
-        texto.rows = 14;
-        texto.maxLength = 6000;
-        texto.spellcheck = false;
-        texto.value = nodo.codigo_html ?? '';
-        etiqueta.append(crear('span', 'form-label', 'Código HTML'), texto);
+        function actualizarVista() {
+            const codigo = texto.value.trim();
+            const resultado = codigo && vistaHtml(codigo);
+            vistaPrevia.replaceChildren(crear('h3', 'fd-objetos-titulo', 'Vista previa'));
+            if (resultado) vistaPrevia.append(resultado);
+            else vistaPrevia.append(crear('p', 'small text-body-secondary mb-0',
+                codigo ? 'Revisa las etiquetas del bloque.' : 'Escribe el contenido del bloque.'));
+        }
+        const area = crear('div', 'fd-editor-bloque');
+        area.append(fuente.bloque, vistaPrevia);
         acciones.append(cancelar, aplicar);
-        dialogo.append(titulo, etiqueta, asistenteCss, estadoHtml, acciones);
-        document.body.append(dialogo);
+        dialogo.append(etiqueta, area, fuente.estadoCursor, asistenteCss, estadoHtml, acciones);
+        texto.addEventListener('input', actualizarVista);
+        actualizarVista();
         insertarCss.addEventListener('click', () => {
             const clase = claseCss.value;
             if (!clasesHtml.has(clase)) return;
@@ -528,24 +744,28 @@
             texto.value += prefijo + 'Texto</p>';
             texto.focus();
             texto.setSelectionRange(inicio, inicio + 'Texto'.length);
+            fuente.mostrar();
+            actualizarVista();
         });
         cancelar.addEventListener('click', () => dialogo.close());
         aplicar.addEventListener('click', () => {
             const codigo = texto.value.trim();
+            if (!nombre.value.trim()) {
+                estadoHtml.textContent = 'Indica el nombre del bloque.';
+                nombre.focus();
+                return;
+            }
             if (codigo && !vistaHtml(codigo)) {
                 estadoHtml.textContent = 'Revisa las etiquetas y las clases de estilo. Cierra cada etiqueta antes de aplicar.';
                 texto.focus();
                 return;
             }
+            nodo.etiqueta = nombre.value.trim();
             nodo.codigo_html = codigo;
             if (destino) destino.push(nodo);
             dialogo.close();
             seleccionar(nodo);
         });
-        dialogo.addEventListener('close', () => {
-            dialogo.remove();
-            (control?.isConnected ? control : inspector.querySelector('[data-lienzo-accion="ampliar-html"]') ?? accesoHtml).focus();
-        }, { once: true });
         dialogo.showModal();
         (estilos ? claseCss : texto).focus();
     }
@@ -569,20 +789,64 @@
             dialogo.remove();
             if (control.isConnected) control.focus();
             else if (dialogo.classList.contains('fd-editor-objetos')) accesoDatos.focus();
+            else accesoHtml.focus();
         }, { once: true });
         return dialogo;
+    }
+
+    function referenciasFormulario() {
+        const usados = new Set(nodosFormulario().map(nodo => nodo.referencia).filter(Boolean));
+        const asignados = new Set();
+        let siguiente = 1;
+        return estado.elementos.map(nodo => {
+            let ref = nodo.referencia;
+            if (!ref || asignados.has(ref)) {
+                while (usados.has('c' + siguiente)) siguiente++;
+                ref = 'c' + siguiente++;
+                usados.add(ref);
+            }
+            asignados.add(ref);
+            return [nodo, ref];
+        });
+    }
+
+    function leerPlantilla(html) {
+        const marcado = html.replaceAll('<br>', '<br/>').replaceAll('<hr>', '<hr/>').replaceAll('&nbsp;', '\u00A0');
+        const doc = new DOMParser().parseFromString('<plantilla>' + marcado + '</plantilla>', 'application/xml');
+        return doc.documentElement.localName === 'plantilla' ? doc : null;
+    }
+
+    function sincronizarPlantilla() {
+        const fuente = estado.codigo;
+        if (!fuente?.html || fuente.usar_html === false || !leerPlantilla(fuente.html)) return;
+        const referencias = referenciasFormulario();
+        const vigentes = new Set(referencias.map(([, ref]) => ref));
+        const presentes = new Set();
+        const codigo = fuente.html.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<control\s+ref\s*=\s*(['"])((?:(?!\1)[^<>])+)\1\s*(?:\/>|><\/control\s*>)/g,
+            (marca, comilla, referencia) => {
+                if (referencia === undefined) return marca;
+                const ref = referencia.includes('&') ? leerPlantilla(marca)?.querySelector('control')?.getAttribute('ref') : referencia;
+                if (!vigentes.has(ref)) return '';
+                presentes.add(ref);
+                return marca;
+            });
+        const faltantes = referencias.filter(([, ref]) => !presentes.has(ref)).map(([, ref]) => '<control ref="' + ref + '"/>');
+        for (const [nodo, ref] of referencias) nodo.referencia = ref;
+        fuente.html = [codigo, ...faltantes].join('\n');
     }
 
     async function mostrarObjetos(control) {
         const dialogo = dialogoEditor('Objetos de datos', control);
         dialogo.classList.add('fd-editor-objetos');
         const cerrar = boton('Cerrar', 'cerrar-objetos');
+        const enLienzo = boton('Vincular en el lienzo', 'vinculos-en-lienzo', 'btn btn-sm btn-primary');
+        enLienzo.disabled = true;
         const contenido = crear('div', 'fd-objetos-contenido');
         const estadoCarga = crear('p', 'small text-body-secondary', 'Cargando tablas…');
         estadoCarga.setAttribute('role', 'status');
         contenido.append(estadoCarga);
         dialogo.append(contenido, crear('div', 'fd-objetos-pie'));
-        dialogo.lastElementChild.append(cerrar);
+        dialogo.lastElementChild.append(cerrar, enLienzo);
         cerrar.addEventListener('click', () => dialogo.close());
         dialogo.showModal();
 
@@ -610,27 +874,16 @@
         const ficha = crear('section', 'fd-objetos-ficha');
         navegacion.append(crear('h3', 'fd-objetos-titulo', 'Tablas'), filtro, arbol);
         contenido.replaceChildren(navegacion, ficha);
-        const nodos = estado.elementos.flatMap(nodo => nodo.tipo === 'panel' ? nodo.hijos : [nodo]);
+        const nodos = nodosFormulario();
         let activa = tablas.find(tabla => tabla.operaciones.some(op => op.id === estado.operacion)) || tablas[0];
         let campoActivo = activa.campos.find(campo => campo.vinculos.some(vinculo => vinculo.alias === seleccion?.vinculo));
         const normal = texto => texto.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
-
-        function quitarVinculo(nodo) {
-            delete nodo.vinculo;
-            if (nodo.origen === 'profesional') delete nodo.origen;
-        }
 
         function mapa(tabla, id) {
             return new Map(tabla.campos.flatMap(campo => campo.vinculos.flatMap(vinculo => {
                 const destino = vinculo.operaciones.find(op => op.id === id);
                 return destino ? [[vinculo.alias, {...vinculo, origen: destino.origen}]] : [];
             })));
-        }
-
-        function vincular(nodo, vinculo, operacion) {
-            nodo.vinculo = vinculo.alias;
-            nodo.requerido = operacion.requeridos.includes(vinculo.alias);
-            if (vinculo.origen) nodo.origen = vinculo.origen;
         }
 
         function elegirTabla(tabla, campo) {
@@ -680,6 +933,7 @@
         function pintarFicha() {
             ficha.replaceChildren(crear('h3', 'fd-objetos-titulo', activa.etiqueta));
             const operacion = activa.operaciones.find(op => op.id === estado.operacion);
+            enLienzo.disabled = !operacion;
             if (activa.operaciones.length) {
                 const etiqueta = crear('label', 'fd-objetos-operacion');
                 const selector = crear('select', 'form-select form-select-sm');
@@ -691,6 +945,12 @@
                     const siguiente = activa.operaciones.find(op => op.id === selector.value);
                     const disponibles = mapa(activa, siguiente?.id);
                     estado.operacion = siguiente?.id || '';
+                    if (panelVinculos) {
+                        cancelarColumna();
+                        panelVinculos.remove();
+                        panelVinculos = null;
+                        cajaHerramientas.hidden = false;
+                    }
                     for (const nodo of nodos.filter(nodo => nodo.vinculo)) {
                         const vinculo = disponibles.get(nodo.vinculo);
                         if (vinculo) vincular(nodo, vinculo, siguiente);
@@ -761,119 +1021,203 @@
         }
 
         filtro.addEventListener('input', pintarArbol);
+        enLienzo.addEventListener('click', () => {
+            const operacion = activa.operaciones.find(op => op.id === estado.operacion);
+            if (!operacion) return;
+            dialogo.close();
+            abrirVinculosEnLienzo(activa, operacion, mapa(activa, operacion.id));
+        });
         pintarArbol();
         pintarFicha();
     }
 
     function editarCodigo(control) {
         const dialogo = dialogoEditor('Código del formulario', control);
-        const usados = new Set(estado.elementos.map(nodo => nodo.referencia).filter(Boolean));
-        let siguiente = 1;
-        const refs = estado.elementos.map(nodo => {
-            if (nodo.referencia) return [nodo, nodo.referencia];
-            while (usados.has('c' + siguiente)) siguiente++;
-            const ref = 'c' + siguiente++;
-            usados.add(ref);
-            return [nodo, ref];
-        });
+        dialogo.classList.add('fd-workspace-codigo');
+        const refs = referenciasFormulario();
         const generado = '<section class="f-contenido">\n' + refs.map(([, ref]) => '  <control ref="' + ref + '"/>').join('\n') + '\n</section>';
-        const archivos = (estado.codigo?.archivos ?? []).map(archivo => ({nombre: archivo.nombre, contenido: archivo.contenido}));
-        const error = crear('p', 'text-danger small my-2');
-        error.setAttribute('role', 'status');
-        function area(nombre, valor) {
-            const etiqueta = crear('label', 'd-block mb-2');
-            const entrada = crear('textarea', 'form-control fd-codigo');
-            entrada.value = valor;
-            entrada.rows = 8;
-            entrada.spellcheck = false;
-            entrada.maxLength = 12000;
-            etiqueta.append(crear('span', 'form-label', nombre), entrada);
-            return [etiqueta, entrada];
-        }
-        const [etiquetaHtml, html] = area('HTML del formulario', estado.codigo?.html || generado);
-        const [etiquetaCss, css] = area('CSS del formulario', estado.codigo?.css || '');
+        const html = {nombre:'formulario.html', lenguaje:'HTML', contenido:estado.codigo?.html || generado};
+        const css = {nombre:'formulario.css', lenguaje:'CSS', contenido:estado.codigo?.css || ''};
+        const archivos = (estado.codigo?.archivos ?? []).map(archivo => ({nombre:archivo.nombre, lenguaje:'JavaScript', contenido:archivo.contenido}));
         const activar = crear('input', 'form-check-input me-2');
         activar.type = 'checkbox';
         activar.checked = Boolean(estado.codigo?.html) && estado.codigo?.usar_html !== false;
-        const usoHtml = crear('label', 'mb-2');
-        usoHtml.append(activar, document.createTextNode('Usar este HTML en el formulario'));
-        const regresar = boton('Generar HTML desde el lienzo', 'regenerar-html');
-        regresar.addEventListener('click', () => { html.value = generado; activar.checked = true; });
-        html.addEventListener('input', () => { activar.checked = true; });
-        const lista = crear('ul', 'small text-body-secondary');
-        for (const [nodo, ref] of refs) lista.append(crear('li', '', ref + ' · ' + (nodo.etiqueta || paleta.get(nodo.tipo))));
-        const archivoCss = crear('input', 'form-control form-control-sm');
-        archivoCss.type = 'file';
-        archivoCss.accept = '.css';
-        const etiquetaArchivoCss = crear('label', 'd-block mb-3');
-        etiquetaArchivoCss.append(crear('span', 'form-label', 'Importar CSS'), archivoCss);
-        archivoCss.addEventListener('change', async () => {
-            const archivo = archivoCss.files[0];
-            if (archivo?.name.toLowerCase().endsWith('.css') && archivo.size <= 12000) {
-                css.value = await archivo.text();
-                error.textContent = '';
-            } else if (archivo) error.textContent = 'Selecciona un archivo .css de hasta 12 KB.';
-        });
-        const listaJs = crear('div');
-        function pintarArchivos() {
-            listaJs.replaceChildren();
-            archivos.forEach((archivo, indice) => {
-                const fila = crear('div', 'fd-archivo-codigo');
-                const [etiqueta, entrada] = area(archivo.nombre, archivo.contenido);
-                entrada.addEventListener('input', () => { archivo.contenido = entrada.value; });
-                const quitar = boton('Quitar archivo', 'quitar-js');
-                quitar.addEventListener('click', () => { archivos.splice(indice, 1); pintarArchivos(); });
-                fila.append(etiqueta, quitar);
-                listaJs.append(fila);
-            });
+        const error = crear('p', 'text-danger small mb-0');
+        error.setAttribute('role', 'status');
+        const espacio = crear('div', 'fd-area-codigo');
+        const explorador = crear('aside', 'fd-archivos-codigo');
+        const lista = crear('div', 'fd-lista-archivos');
+        const laterales = crear('div', 'fd-archivos-acciones');
+        const vista = crear('section', 'fd-documento-codigo');
+        const pestaña = crear('h3', 'fd-archivo-activo');
+        const barra = crear('div', 'fd-acciones-fuente');
+        const contenido = crear('div', 'fd-panel-fuente');
+        const estadoBarra = crear('div', 'fd-estado-fuente');
+        const nuevoJs = boton('Nuevo JavaScript', 'nuevo-js');
+        const importar = boton('Importar CSS o JavaScript', 'importar-fuente');
+        const carga = crear('input');
+        carga.type = 'file';
+        carga.accept = '.css,.js';
+        carga.multiple = true;
+        carga.hidden = true;
+        laterales.append(nuevoJs, importar, carga);
+        explorador.append(crear('h3', 'fd-objetos-titulo', 'Archivos'), lista, laterales);
+        vista.append(pestaña, barra, contenido, estadoBarra);
+        espacio.append(explorador, vista);
+        const acciones = crear('div', 'fd-acciones-editor-codigo');
+        const cerrar = boton('Cancelar', 'cerrar-codigo');
+        const aplicar = boton('Aplicar al borrador', 'aplicar-codigo', 'btn btn-primary');
+        acciones.append(error, cerrar, aplicar);
+        dialogo.append(espacio, acciones);
+        const nombreValido = /^[A-Za-z0-9._-]{1,61}\.js$/;
+        let documento = html;
+
+        function archivosVisibles() {
+            lista.replaceChildren();
+            for (const archivo of [html, css, ...archivos]) {
+                const abrir = boton(archivo.nombre, 'abrir-archivo', 'fd-nombre-archivo');
+                abrir.setAttribute('aria-pressed', String(archivo === documento));
+                abrir.prepend(icono(archivo.lenguaje === 'HTML' ? 'code-slash' : archivo.lenguaje === 'CSS' ? 'palette' : 'braces'));
+                abrir.addEventListener('click', () => abrirDocumento(archivo));
+                lista.append(abrir);
+            }
+            nuevoJs.disabled = archivos.length >= 4;
         }
-        const archivosJs = crear('input', 'form-control form-control-sm');
-        archivosJs.type = 'file';
-        archivosJs.accept = '.js';
-        archivosJs.multiple = true;
-        const etiquetaJs = crear('label', 'd-block mb-2');
-        etiquetaJs.append(crear('span', 'form-label', 'Adjuntar archivos JavaScript'), archivosJs);
-        archivosJs.addEventListener('change', async () => {
+
+        function abrirDocumento(archivo, enfocar = true) {
+            documento = archivo;
+            pestaña.textContent = archivo.nombre;
+            archivosVisibles();
+            barra.replaceChildren();
+            const fuente = editorFuente(archivo.lenguaje, archivo.contenido);
+            contenido.replaceChildren(fuente.bloque);
+            estadoBarra.replaceChildren(crear('span', '', archivo.lenguaje), fuente.estadoCursor);
+            fuente.entrada.addEventListener('input', () => {
+                archivo.contenido = fuente.entrada.value;
+                if (archivo === html) activar.checked = true;
+                error.textContent = '';
+            });
+            if (archivo === html) {
+                const usoHtml = crear('label', 'fd-codigo-activar');
+                usoHtml.append(activar, document.createTextNode('Usar plantilla HTML'));
+                const restaurar = boton('Generar desde el lienzo', 'regenerar-html');
+                restaurar.addEventListener('click', () => {
+                    html.contenido = generado;
+                    activar.checked = true;
+                    abrirDocumento(html);
+                });
+                const controles = crear('details', 'fd-referencias-codigo');
+                controles.append(crear('summary', '', 'Referencias de controles'));
+                const listaRefs = crear('ul', 'mb-0');
+                for (const [nodo, ref] of refs) listaRefs.append(crear('li', '', ref + ' · ' + (nodo.etiqueta || paleta.get(nodo.tipo))));
+                controles.append(listaRefs);
+                barra.append(usoHtml, restaurar, controles);
+            } else if (archivo === css) {
+                barra.append(crear('p', 'fd-ayuda-fuente', 'Usa clases que empiecen con f- para tus elementos HTML.'));
+            } else {
+                const nombre = crear('input', 'form-control form-control-sm fd-renombrar-fuente');
+                nombre.type = 'text';
+                nombre.value = archivo.nombre;
+                nombre.setAttribute('aria-label', 'Nombre del archivo JavaScript');
+                nombre.addEventListener('change', () => {
+                    const valor = nombre.value.trim();
+                    if (!nombreValido.test(valor) || archivos.some(otro => otro !== archivo && otro.nombre === valor)) {
+                        error.textContent = 'Usa un nombre .js válido y distinto.';
+                        nombre.value = archivo.nombre;
+                        return;
+                    }
+                    archivo.nombre = valor;
+                    pestaña.textContent = valor;
+                    error.textContent = '';
+                    archivosVisibles();
+                });
+                const quitar = boton('Quitar archivo', 'quitar-js');
+                quitar.addEventListener('click', () => {
+                    archivos.splice(archivos.indexOf(archivo), 1);
+                    abrirDocumento(archivos[0] ?? html);
+                });
+                barra.append(nombre, quitar, crear('p', 'fd-ayuda-fuente', 'Usa aitrol.acciones([...]) para eventos de inicio o cambio.'));
+            }
+            if (enfocar) fuente.entrada.focus();
+        }
+
+        nuevoJs.addEventListener('click', () => {
+            if (archivos.length >= 4) return;
+            let numero = 1;
+            let nombre = 'acciones.js';
+            while (archivos.some(archivo => archivo.nombre === nombre)) nombre = 'acciones-' + (++numero) + '.js';
+            const archivo = {nombre, lenguaje:'JavaScript', contenido:'aitrol.acciones([\n  {"evento":"inicio","accion":"mensaje","valor":"Revisa tus datos"}\n]);'};
+            archivos.push(archivo);
+            abrirDocumento(archivo);
+        });
+        importar.addEventListener('click', () => carga.click());
+        carga.addEventListener('change', async () => {
+            let abierto = null;
             error.textContent = '';
-            for (const archivo of archivosJs.files) {
-                if (!/^[A-Za-z0-9._-]{1,61}\.js$/.test(archivo.name) || archivo.size > 12000
-                    || archivos.length >= 4 || archivos.some(item => item.nombre === archivo.name)) {
-                    error.textContent = 'Puedes adjuntar hasta cuatro archivos .js de 12 KB con nombres distintos.';
+            const seleccionados = [...carga.files];
+            carga.value = '';
+            for (const archivo of seleccionados) {
+                const esCss = archivo.name.toLowerCase().endsWith('.css');
+                if (archivo.size > 12000 || (!esCss && (!nombreValido.test(archivo.name)
+                    || archivos.length >= 4 || archivos.some(item => item.nombre === archivo.name)))) {
+                    error.textContent = 'Importa CSS o hasta cuatro archivos .js distintos, de hasta 12 KB cada uno.';
                     continue;
                 }
-                archivos.push({nombre: archivo.name, contenido: await archivo.text()});
+                try {
+                    const texto = await archivo.text();
+                    if (esCss) {
+                        css.contenido = texto;
+                        abierto = css;
+                    } else {
+                        abierto = {nombre:archivo.name, lenguaje:'JavaScript', contenido:texto};
+                        archivos.push(abierto);
+                    }
+                } catch {
+                    error.textContent = 'No se pudo leer ' + archivo.name + '.';
+                }
             }
-            archivosJs.value = '';
-            pintarArchivos();
+            if (abierto && dialogo.open) abrirDocumento(abierto);
         });
-        const aplicar = boton('Aplicar al borrador', 'aplicar-codigo', 'btn btn-primary');
-        const cerrar = boton('Cancelar', 'cerrar-codigo');
-        const acciones = crear('div', 'd-flex justify-content-end gap-2 mt-3');
-        acciones.append(cerrar, aplicar);
-        dialogo.append(usoHtml, etiquetaHtml, regresar,
-            crear('p', 'small text-body-secondary mt-2 mb-1', 'Mueve las referencias para ubicar los controles. Usa clases propias que empiecen con f- y revisa el resultado en Abrir sandbox.'), lista,
-            etiquetaCss, etiquetaArchivoCss,
-            etiquetaJs, crear('p', 'small text-body-secondary', 'Ejemplo: aitrol.acciones([{"evento":"inicio","accion":"mensaje","valor":"Revisa tus datos"}]);'),
-            listaJs, error, acciones);
-        pintarArchivos();
+
         cerrar.addEventListener('click', () => dialogo.close());
         aplicar.addEventListener('click', () => {
             if (activar.checked) {
-                const marcado = html.value.replaceAll('<br>', '<br/>').replaceAll('<hr>', '<hr/>').replaceAll('&nbsp;', '\u00A0');
-                const doc = new DOMParser().parseFromString('<plantilla>' + marcado + '</plantilla>', 'application/xml');
-                const incluidas = [...doc.querySelectorAll('control')].map(objeto => objeto.getAttribute('ref'));
-                if (doc.documentElement.localName !== 'plantilla' || incluidas.length !== refs.length
-                    || refs.some(([, ref]) => !incluidas.includes(ref))) {
+                const doc = leerPlantilla(html.contenido);
+                const incluidas = doc ? [...doc.querySelectorAll('control')].map(objeto => objeto.getAttribute('ref')) : [];
+                if (!doc || incluidas.length !== refs.length || refs.some(([, ref]) => !incluidas.includes(ref))) {
+                    abrirDocumento(html);
                     error.textContent = 'Revisa el HTML e incluye una vez cada referencia de la lista.';
                     return;
                 }
             }
+            for (const archivo of archivos) {
+                const contenido = archivo.contenido.trim();
+                try {
+                    if (!contenido.startsWith('aitrol.acciones(') || !contenido.endsWith(');')
+                        || !Array.isArray(JSON.parse(contenido.slice('aitrol.acciones('.length, -2)))) {
+                        throw new SyntaxError();
+                    }
+                } catch {
+                    abrirDocumento(archivo);
+                    error.textContent = 'Revisa la lista JSON dentro de aitrol.acciones([...]); en ' + archivo.nombre + '.';
+                    return;
+                }
+            }
             for (const [nodo, ref] of refs) nodo.referencia = ref;
-            estado.codigo = { html: html.value.trim(), usar_html: activar.checked, css: css.value.trim(), archivos };
+            estado.codigo = {html:html.contenido.trim(), usar_html:activar.checked, css:css.contenido.trim(),
+                archivos:archivos.map(({nombre, contenido}) => ({nombre, contenido}))};
             pintar();
             dialogo.close();
         });
+        dialogo.addEventListener('keydown', evento => {
+            if ((evento.ctrlKey || evento.metaKey) && (evento.key.toLowerCase() === 's' || evento.key === 'Enter')) {
+                evento.preventDefault();
+                aplicar.click();
+            }
+        });
+        abrirDocumento(html, false);
         dialogo.showModal();
+        contenido.querySelector('textarea')?.focus();
     }
 
     function enfocarPropiedad(nombre) {
@@ -973,16 +1317,18 @@
         estado.ancho = limitar(estado.ancho, 320, 1440, 1080);
         estado.alto = limitar(estado.alto, 240, 1400, 340);
         const ancho = anchoVista || estado.ancho;
-        accesoHtml.title = seleccion?.tipo === 'html' ? 'Editar HTML' : 'Agregar bloque HTML';
-        accesoHtml.setAttribute('aria-label', accesoHtml.title);
         for (const vista of vistas) vista.setAttribute('aria-pressed', String(Number(vista.dataset.lienzoVista) === anchoVista));
         visor.style.setProperty('--fd-ancho', ancho + 'px');
         visor.style.setProperty('--fd-alto', estado.alto + 'px');
         ajusteLienzo.hidden = anchoVista !== 0;
         medidas.textContent = ancho + ' × ' + estado.alto + ' px';
+        destinosColumna.clear();
         pintarNodos(cuadricula, estado.elementos);
+        sincronizarPlantilla();
         serializado.value = JSON.stringify(estado);
-        return pintarEstructura();
+        const entradas = pintarEstructura();
+        marcarDestinosColumna();
+        return entradas;
     }
 
     function seleccionar(nodo) {
@@ -1108,8 +1454,7 @@
             return;
         }
         if (control === accesoHtml) {
-            if (seleccion?.tipo === 'html') ampliarHtml(seleccion, control);
-            else agregarHtml(control);
+            agregarHtml(control);
             return;
         }
         const tipo = control.dataset.lienzoAgregar;
@@ -1233,6 +1578,13 @@
     document.addEventListener('pointerdown', evento => {
         if (!menu.contains(evento.target) && !accesoMenu.contains(evento.target)) cerrarMenu();
     });
+    editor.addEventListener('keydown', evento => {
+        if (evento.key === 'Escape' && columnaActiva) {
+            cancelarColumna();
+            evento.preventDefault();
+        }
+    });
+
     menu.addEventListener('keydown', evento => {
         if (evento.key === 'Escape' || evento.key === 'Tab') {
             cerrarMenu(true);
