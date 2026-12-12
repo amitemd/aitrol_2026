@@ -798,7 +798,12 @@
             inspector.append(crear('h3', 'fd-categoria', 'Tamaño del lienzo'));
             propiedad(inspector, 'Ancho en píxeles', 'ancho', 'number', estado.ancho, [320, 1440]);
             propiedad(inspector, 'Alto mínimo en píxeles', 'alto', 'number', estado.alto, [240, 1400]);
-            if (predeterminado) return;
+            if (predeterminado) {
+                if (estado.elementos.length) {
+                    inspector.append(boton('Quitar todos los componentes', 'quitar-todos', 'btn btn-sm btn-outline-danger mt-2'));
+                }
+                return;
+            }
             inspector.append(crear('h3', 'fd-categoria', 'Publicación'));
             propiedad(inspector, 'Mostrar en el menú lateral', 'menu', 'checkbox', estado.menu);
             propiedad(inspector, 'Acceso directo en una página', 'pagina', 'select', estado.pagina,
@@ -2180,9 +2185,24 @@
         window.addEventListener('pointercancel', cerrar);
     }
 
-    editor.addEventListener('click', evento => {
+    editor.addEventListener('click', async evento => {
         const control = evento.target.closest('button');
         if (!control) return;
+        if (control.dataset.lienzoAccion === 'quitar-todos' && predeterminado && estado.elementos.length) {
+            const resultado = await window.aitrolAlertas.presentar({
+                titleText: 'Quitar todos los componentes',
+                text: 'Los componentes se quitarán del borrador. Publica la revisión para aplicar el cambio.',
+                showCancelButton: true,
+                confirmButtonText: 'Quitar todos',
+                cancelButtonText: 'Cancelar',
+                focusCancel: true,
+            });
+            if (resultado.isConfirmed) {
+                estado.elementos = [];
+                seleccionar(null);
+            }
+            return;
+        }
         if (control === accesoCodigo) {
             editarCodigo(control);
             return;
@@ -2250,7 +2270,16 @@
                 seleccionar(seleccion);
                 break;
             case 'eliminar':
-                if (seleccion.hijos?.length && !window.confirm('¿Eliminar el panel y sus componentes?')) return;
+                if (seleccion.hijos?.length) {
+                    const resultado = await window.aitrolAlertas.presentar({
+                        titleText: 'Eliminar el panel y sus componentes',
+                        showCancelButton: true,
+                        confirmButtonText: 'Eliminar',
+                        cancelButtonText: 'Cancelar',
+                        focusCancel: true,
+                    });
+                    if (!resultado.isConfirmed) return;
+                }
                 for (const eliminado of [seleccion, ...(seleccion.hijos || [])]) {
                     if (!eliminado.clave_dato) continue;
                     for (const origen of nodosFormulario()) {

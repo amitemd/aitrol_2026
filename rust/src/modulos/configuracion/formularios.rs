@@ -33,7 +33,7 @@ pub(crate) const CATALOGO: &str = "formularios-dinamicos.index";
 const MAX_CAMPOS: usize = 30;
 const RECURSOS_EDITOR: &str = r#"<script src="/formularios-dinamicos.js?v=7" defer></script>"#;
 const ESTILOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=11">"#;
-const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=15" defer></script>"#;
+const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=16" defer></script>"#;
 const TIPOS: [(&str, &str); 5] = [
     ("texto", "Texto"),
     ("parrafo", "Párrafo"),
@@ -426,7 +426,13 @@ async fn ejecucion(estado: Estado, headers: HeaderMap, id: u64, filtros: Option<
         }
         let deshabilitado = if puede_enviar { "" } else { "disabled" };
         write!(html, r#"<fieldset {deshabilitado}><legend class="visually-hidden">Campos del formulario</legend>"#).unwrap();
-        let boton_personalizado = lienzo::renderizar(&mut html, &campos, destino);
+        let boton_personalizado = if sandbox && predeterminados::solo_diseno(&campos)
+            && campos[0]["lienzo"]["elementos"].as_array().is_some_and(Vec::is_empty) {
+            html.push_str(r#"<p class="text-body-secondary mb-0">Esta revisión no incluye componentes adicionales.</p>"#);
+            false
+        } else {
+            lienzo::renderizar(&mut html, &campos, destino)
+        };
         html.push_str(r#"</fieldset><p class="alert alert-info mt-3 mb-0" role="status" data-formulario-aviso hidden></p></div>"#);
         if puede_enviar && !boton_personalizado {
             write!(html, r#"<div class="card-footer text-end"><button class="btn btn-primary">{}</button></div>"#, if sandbox { "Validar prueba" } else { "Enviar respuesta" }).unwrap();

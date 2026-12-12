@@ -6,10 +6,14 @@ use App\Models\User;
 use Illuminate\Contracts\Process\ProcessResult;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Process\Exceptions\ProcessTimedOutException;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Process;
 use LogicException;
+use RuntimeException;
+use Symfony\Component\Console\Output\OutputInterface;
 use Throwable;
 
 final class MantenimientoServidor
@@ -69,6 +73,47 @@ final class MantenimientoServidor
         }
 
         return (int) $id;
+    }
+
+    public function migrarPostgresql(OutputInterface $salida): int
+    {
+        $conexion = DB::connection();
+        if ($conexion->getDriverName() !== 'pgsql') {
+            throw new LogicException('Este comando requiere PostgreSQL.');
+        }
+        $opciones = ['--database' => $conexion->getName(), '--force' => true, '--no-interaction' => true];
+        if (! $conexion->scalar("SELECT to_regclass('aitrol_datos.sis_mapa_nombres') IS NOT NULL")) {
+            return Artisan::call('migrate', $opciones, $salida);
+        }
+
+        return $conexion->transaction(function () use ($conexion, $opciones, $salida): int {
+            if (! $conexion->scalar('SELECT pg_try_advisory_xact_lock(617241103192)')) {
+                throw new RuntimeException('AITROL_MIGRACION_EN_CURSO');
+            }
+            $conexion->statement("SET LOCAL lock_timeout = '15s'");
+            $conexion->statement("SET LOCAL statement_timeout = '360s'");
+            $migrador = app('migrator');
+            $archivos = $migrador->getMigrationFiles([...$migrador->paths(), database_path('migrations')]);
+            $aplicadas = $conexion->table('public.migrations')->pluck('migration')->all();
+            if (array_diff(array_keys($archivos), $aplicadas) === []) {
+                $salida->writeln('No hay migraciones pendientes.');
+
+                return 0;
+            }
+            $restaurar = file_get_contents(base_path('rust/restaurar-nombres-postgresql.sql'));
+            $reenmascarar = file_get_contents(base_path('rust/nombres-fisicos-postgresql.sql'));
+            if ($restaurar === false || $reenmascarar === false) {
+                throw new RuntimeException('AITROL_MIGRACION_ARCHIVOS');
+            }
+
+            $conexion->unprepared($restaurar);
+            if (Artisan::call('migrate', $opciones, $salida) !== 0) {
+                throw new RuntimeException('AITROL_MIGRACION_FALLIDA');
+            }
+            $conexion->unprepared($reenmascarar);
+
+            return 0;
+        });
     }
 
     private function ejecutar(int $id): bool
@@ -178,16 +223,26 @@ final class MantenimientoServidor
     private function artisan(int $id, array $comandos, string $prefijo = ''): ?string
     {
         foreach ($comandos as $comando) {
-            $this->paso($id, 'Ejecutando '.$comando.'.');
-            $argumentos = [(string) config('mantenimiento.php'), base_path('artisan'), $comando, '--no-interaction', '--no-ansi'];
+            $postgres = $comando === 'migrate' && DB::connection()->getDriverName() === 'pgsql';
+            $paso = $postgres ? 'aplicar migraciones de PostgreSQL' : $comando;
+            $this->paso($id, $postgres ? 'Aplicando migraciones de PostgreSQL.' : 'Ejecutando '.$comando.'.');
+            $argumentos = [(string) config('mantenimiento.php'), base_path('artisan'), $postgres ? 'aitrol:mantenimiento-migrar-postgresql' : $comando, '--no-interaction', '--no-ansi'];
             if ($comando === 'migrate') {
                 $argumentos[] = '--force';
             }
-            $resultado = Process::path(base_path())->timeout($comando === 'migrate' ? 420 : 35)->run($argumentos);
+            try {
+                $resultado = Process::path(base_path())->timeout($comando === 'migrate' ? 420 : 35)->run($argumentos);
+            } catch (ProcessTimedOutException) {
+                return $prefijo.'Se agotó el tiempo al '.$paso.'. Revisa el registro de aitrol-mantenimiento.service.';
+            }
             if ($resultado->failed()) {
                 $salida = $this->salidaProceso($resultado);
                 $causa = match (true) {
                     $comando === 'migrate' && str_contains($salida, 'aitrol_empresa_inicial') => 'La migración requiere configurar AITROL_EMPRESA_INICIAL con la empresa que recibirá los registros anteriores.',
+                    str_contains($salida, 'aitrol_migracion_en_curso') => 'Hay otra migración de PostgreSQL en curso.',
+                    str_contains($salida, 'aitrol_migracion_archivos') => 'Faltan los archivos SQL de compatibilidad del esquema PostgreSQL.',
+                    str_contains($salida, 'lock timeout'), str_contains($salida, 'sqlstate[55p03]') => 'PostgreSQL no pudo obtener el bloqueo para modificar el esquema.',
+                    str_contains($salida, 'statement timeout') => 'Una operación de la migración superó el tiempo permitido por PostgreSQL.',
                     str_contains($salida, 'could not find driver') => 'Al PHP CLI le falta el controlador de la base de datos.',
                     str_contains($salida, 'readonly database'), str_contains($salida, 'read-only database') => 'La base SQLite está en modo de solo lectura para el servicio de mantenimiento.',
                     str_contains($salida, 'sqlstate') && str_contains($salida, 'access denied') => 'La base de datos rechazó la conexión o los permisos del usuario configurado.',

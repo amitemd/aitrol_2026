@@ -5,11 +5,13 @@
 | Flujo | Referencia Laravel | Rust nativo y evidencia |
 | --- | --- | --- |
 | Instalación de tablas con prefijo | El preparador ejecuta las migraciones de Laravel y después cambia los nombres físicos. Laravel sigue accediendo por las vistas actualizables de `public`. | PostgreSQL 17.12 descartable creó 113 tablas y 1.163 columnas con prefijo. PHPUnit verificó la lectura, inserción y actualización con nombres lógicos, además de la reversión con datos. La consulta HTTP del diseñador presentó las 113 tablas con etiquetas funcionales y comprobó el acceso por perfil. |
+| Migraciones desde Mantenimiento | El trabajador de Laravel ejecuta las migraciones pendientes después del despliegue desde Git y también como acción independiente. | PostgreSQL descartable comprobó una migración que modifica la tabla real y la recuperación de las vistas y los datos cuando falla una migración. |
 
 ## Formularios dinámicos
 
 | Flujo | Referencia Laravel | Rust nativo y evidencia |
 | --- | --- | --- |
+| Retirar componentes de un formulario predeterminado | Los formularios operativos conservan sus controles propios. | La prueba HTTP publicó Nueva compra sin componentes adicionales mediante el sandbox y comprobó la ausencia de estos campos en la pantalla operativa. |
 | Buscar y editar formularios existentes | El diseñador de Laravel lista formularios de la empresa con su revisión y las acciones de edición, prueba y publicación. | El listado nativo reúne predeterminados y personalizados, busca por nombre, filtra por tipo y estado y conserva la búsqueda al editar o publicar. La lista aplica el permiso de cada formulario predeterminado. |
 | Buscador Select2 y manipulación del lienzo | Los formularios nativos de Compras y Ventas usan selectores de catálogo. | El diseñador permite usar una consulta autorizada como origen remoto, cargar más resultados al escribir y volver a validar la opción en el servidor. El asa de movimiento y los ajustes de tamaño admiten puntero y teclado. |
 | Explorador de tablas y consultas | Los selectores de catálogo pertenecen a cada módulo. | Rust muestra alias y columnas enmascaradas, valida JOIN y LEFT JOIN en fuentes de lectura por empresa y permite crear controles desde la proyección. Select2 guarda un identificador, muestra las columnas elegidas con `|` y busca por ellas. |

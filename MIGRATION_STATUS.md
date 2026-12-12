@@ -14,6 +14,8 @@ El contenedor compartido aplica un margen adaptable a las vistas administrativas
 
 ## Formularios dinámicos en Rust
 
+Los formularios predeterminados admiten guardar, probar y publicar una revisión sin componentes adicionales. La revisión vacía retira los componentes en el formulario operativo. El diseñador permite quitar los componentes uno a uno o usar **Quitar todos los componentes** desde las propiedades del formulario.
+
 El diseñador ofrece una sola lista para formularios personalizados y predeterminados autorizados. Busca por nombre original, de borrador o de la última publicación y filtra por tipo y estado. Al editar, probar o publicar conserva la búsqueda y la página del listado. Los predeterminados con personalización abren su borrador existente desde la misma fila. La prueba HTTP en PostgreSQL descartable verificó filtros, paginación, permisos, aislamiento entre empresas y guardado de una nueva revisión con una publicación vigente.
 
 El control **Buscador Select2** reutiliza una consulta de lectura del diseñador y carga páginas de resultados conforme se escribe. El servidor filtra por empresa y permisos, y comprueba el identificador seleccionado al enviar. El lienzo incorpora un asa para mover la selección, ajustes de ancho y alto accesibles con teclado y controles para cancelar un cambio de tamaño.
@@ -180,6 +182,8 @@ El importador nativo de personas admite archivos XLSX de hasta 16 MB y 150.000 r
 
 La prueba HTTP de Mantenimiento en MariaDB descartable verificó el menú, las ocho acciones compartidas, el bloqueo de solicitudes simultáneas, la expiración y la lectura del resultado. También comprobó el acceso de administrador global, la validación del origen del POST y el estado de Rust en la misma página. Pasaron las siete pruebas del trabajador Laravel con SQLite en memoria y procesos simulados. La ejecución real de despliegues y reinicios usa los receptores de Linux descritos en DEPLOYMENT.md.
 
+Cuando PostgreSQL usa nombres físicos con prefijo, el trabajador de Mantenimiento recupera los nombres lógicos, aplica las migraciones pendientes y vuelve a generar las vistas en una transacción. Una prueba en PostgreSQL descartable verificó una modificación de tabla y la recuperación de datos y vistas tras un fallo.
+
 La vista nativa de Mantenimiento usa el mismo encabezado y los márgenes de Sucursales. Edge verificó la cuadrícula y la posición de las acciones de Rust por encima de la salida de estado a 1440 y 390 px.
 
 ## Revisión administrativa de aitrol_2026 - copia
@@ -206,7 +210,7 @@ Quedan 147 rutas de la muestra sin coincidencia por URI y método. La coincidenc
 
 Rust sirve las 18 secciones de Recursos humanos. Los encabezados, las columnas, los filtros, los formularios, las fichas y los controles de nómina reproducen la estructura Blade de la copia. Las operaciones nativas conservan el alcance por empresa y sucursal, los permisos por acción, los cruces de contratos y vacaciones, el saldo de préstamos y el cierre transaccional de nómina con roles y CSV. Queda pendiente el cotejo visual en navegador entre las dos versiones.
 
-Inventarios abre Productos, Bodegas, Categorías, Marcas, Unidades de medida y Plantillas contables en sus rutas administrativas. El catálogo de Productos recupera de Laravel 13 en `aitrol_2026 - copia` la búsqueda, filtros, alta y edición, datos contables, precios, trazabilidad, consulta de existencias, historial y galería. Usa las tablas compartidas y conserva el asistente de Configuración inicial y la importación web de Rust. La API usa los permisos de Inventarios y su importación comparte el procesamiento de archivos y la confirmación web.
+Inventarios abre Productos, Bodegas, Categorías, Marcas, Unidades de medida y Plantillas contables en sus rutas administrativas. El catálogo de Productos recupera de Laravel 13 en `aitrol_2026 - copia` la distribución de filtros y columnas, las acciones de fila, el detalle modal y la ficha de alta y edición con las pestañas General, Cuentas contables, Precios y costos, Imágenes y Documentación. Usa las tablas compartidas y conserva el asistente de Configuración inicial y la importación web de Rust. La API usa los permisos de Inventarios y su importación comparte el procesamiento de archivos y la confirmación web.
 
 Pasaron 97 pruebas generales de Rust y las integraciones HTTP y de configuración inicial en PostgreSQL descartable. Las comprobaciones incluyeron alta, edición, cambio de estado con existencia, búsqueda por QR y vencimiento, descarga y retiro de una imagen, conflicto por una galería desactualizada, aislamiento entre empresas, autorización con token e importación CSV hasta su confirmación y finalización. Queda pendiente el cotejo visual de Productos en navegador contra la copia de Laravel.
 

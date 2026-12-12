@@ -11,6 +11,8 @@
 
     const status = document.querySelector('[data-ajax-status]');
     const title = dialog.querySelector('[data-ajax-title]');
+    const icono = dialog.querySelector('.cliente-dialog-cabecera .clientes-icono i');
+    const iconoInicial = icono?.className;
     const body = dialog.querySelector('[data-ajax-body]');
     const errors = dialog.querySelector('[data-ajax-errors]');
     const dialogHome = dialog.parentElement;
@@ -134,6 +136,8 @@
         if (!continuar) {
             opener = link;
             title.textContent = link.dataset.ajaxOpen;
+            const dibujo = link.dataset.ajaxIcono;
+            if (icono) icono.className = /^bi-[a-z0-9-]+$/.test(dibujo ?? '') ? 'bi ' + dibujo : iconoInicial;
         }
         clearErrors();
         body.textContent = 'Cargando formulario…';

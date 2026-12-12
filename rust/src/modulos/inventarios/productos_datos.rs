@@ -199,10 +199,10 @@ pub(super) fn numero(
 impl<'a> Filtros<'a> {
     pub(super) fn nuevo(q: &'a HashMap<String, String>) -> Result<Self, Error> {
         let texto = q.get("q").map(|v| v.trim()).unwrap_or_default();
-        if texto.chars().count() > 120 || texto.contains('\0') {
+        if texto.chars().count() > 1024 || texto.contains('\0') {
             return Err(Error::Campo(
                 "q",
-                "Escribe hasta 120 caracteres para buscar.",
+                "Escribe hasta 1024 caracteres para buscar.",
             ));
         }
         let activo = match q.get("activo").map(String::as_str) {

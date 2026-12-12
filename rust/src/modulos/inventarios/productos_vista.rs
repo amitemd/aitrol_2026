@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
 use super::{
     super::vista::{cantidad, url},
@@ -20,6 +20,7 @@ use crate::{
 
 const FIN: &str = "</div></div>";
 const GALERIA_JS: &str = r#"<script src="/producto-galeria.js?v=20261211" defer></script>"#;
+const FICHA_JS: &str = r#"<script src="/usuarios-form.js" defer></script>"#;
 const STOCK_JS: &str = r#"<script src="/verificar-producto.js" defer></script>"#;
 
 pub(super) struct Acciones {
@@ -57,14 +58,12 @@ fn cabecera(titulo: &str, icono: &str, volver: bool, acciones: &str) -> String {
 }
 
 pub(super) fn listado(tabla: &str, q: &ConsultaWeb, permisos: &Acciones) -> String {
-    let mut acciones = String::from(
-        r#"<a href="/inventarios/productos/verificar" class="btn btn-outline-primary" data-verificar-producto><i class="bi bi-boxes" aria-hidden="true"></i> Verificar existencias</a>"#,
-    );
+    let mut acciones = String::new();
     if permisos.importar {
         acciones.push_str(r#"<a href="/configuraciones/importaciones/productos" class="btn btn-outline-primary"><i class="bi bi-upload" aria-hidden="true"></i> Importar productos</a>"#);
     }
     if permisos.alta {
-        acciones.push_str(r#"<a href="/inventarios/productos/crear" data-ajax-open="Nuevo producto o servicio" class="btn btn-primary"><i class="bi bi-plus-lg" aria-hidden="true"></i> Nuevo producto</a>"#);
+        acciones.push_str(r#"<a href="/inventarios/productos/crear" data-ajax-open="Nuevo producto" data-ajax-icono="bi-box-seam" class="btn btn-primary"><i class="bi bi-plus-lg" aria-hidden="true"></i> Nuevo producto</a>"#);
     }
     let mut html = cabecera("Productos y servicios", "bi-box-seam", false, &acciones);
     let filtro = |k: &str| q.get(k).map(String::as_str).unwrap_or("");
@@ -74,21 +73,24 @@ pub(super) fn listado(tabla: &str, q: &ConsultaWeb, permisos: &Acciones) -> Stri
         _ => "",
     };
     write!(html, r#"<div class="card clientes-directorio" data-ajax-list data-ajax-listado-productos>
-        <form method="get" action="{RUTA}" class="row g-3 align-items-end p-3 m-0 border-bottom" data-ajax-search>
-        <div class="col-12 col-md-5"><label class="form-label" for="producto-buscar">Buscar</label>
-        <input class="form-control" id="producto-buscar" name="q" value="{}" maxlength="120" data-ajax-busqueda-en-vivo placeholder="Nombre, código, código de barras o QR"></div>
-        <div class="col-6 col-md-2"><label class="form-label" for="producto-activo">Estado</label>
-        <select class="form-select" id="producto-activo" name="activo">{}{}{}</select></div>
-        <div class="col-6 col-md-2"><label class="form-label" for="producto-vence">Vence hasta</label>
-        <input class="form-control" type="date" id="producto-vence" name="vencimiento_hasta" value="{}"></div>
-        <div class="col-auto d-flex gap-2"><button class="btn btn-primary"><i class="bi bi-search" aria-hidden="true"></i> Buscar</button>
-        <a href="{RUTA}" class="btn btn-outline-secondary" data-ajax-list-link>Limpiar</a></div></form>
+        <form method="get" action="{RUTA}" class="row g-2 align-items-end p-3 m-0 border-bottom" data-ajax-search>
+        <div class="col-12 col-md-3"><label class="form-label" for="inventario-q">Buscar</label>
+        <input type="search" class="form-control" id="inventario-q" name="q" value="{}" maxlength="1024" data-ajax-busqueda-en-vivo placeholder="Nombre, código, QR o registro"></div>
+        <div class="col-12 col-sm-5 col-md-2"><label class="form-label" for="inventario-activo">Estado</label>
+        <select class="form-select" id="inventario-activo" name="activo" data-select2-nativo>{}{}{}</select></div>
+        <input type="hidden" name="per_page" value="{}">
+        <div class="col-12 col-sm-5 col-md-auto"><label class="form-label" for="inventario-vencimiento">Vencimiento hasta</label>
+        <input class="form-control" type="date" min="1900-01-01" id="inventario-vencimiento" name="vencimiento_hasta" value="{}"></div>
+        <div class="col-auto d-flex gap-2"><button class="btn btn-outline-primary">Filtrar</button>
+        <a href="{RUTA}" class="btn btn-outline-secondary" data-ajax-list-link>Limpiar</a></div>
+        <div class="col-auto ms-md-auto"><a href="{RUTA}/verificar" class="btn btn-outline-primary" data-verificar-producto><i class="bi bi-boxes me-1" aria-hidden="true"></i>Verificar producto</a></div></form>
         {tabla}</div>"#,
         e(filtro("q")), opcion("", "Todos", activo, ""), opcion("1", "Activos", activo, ""),
-        opcion("0", "Inactivos", activo, ""), e(filtro("vencimiento_hasta"))).unwrap();
+        opcion("0", "Inactivos", activo, ""), e(filtro("per_page")), e(filtro("vencimiento_hasta"))).unwrap();
     html.push_str(&dialogo_existencias());
     html.push_str(STOCK_JS);
     html.push_str(GALERIA_JS);
+    html.push_str(FICHA_JS);
     html.push_str(FIN);
     html
 }
@@ -103,12 +105,14 @@ pub(super) fn tabla(
     let mut html = String::from(
         r#"<div data-ajax-resultados><div class="table-responsive"><table class="table table-hover align-middle mb-0">
         <caption class="visually-hidden">Productos y servicios</caption><thead class="clientes-tabla-cabecera">
-        <tr><th scope="col">Producto</th><th scope="col">Categoría</th><th scope="col">Unidad</th><th scope="col">Existencia en sucursal</th>
-        <th scope="col">Stock mínimo</th><th scope="col">Vencimiento</th><th scope="col">Estado</th>
-        <th scope="col">Creación</th><th scope="col">Última modificación</th><th scope="col" class="text-end">Acciones</th></tr></thead><tbody>"#,
+        <tr><th scope="col">Código</th><th scope="col">Producto</th><th scope="col">Categoría</th><th scope="col">Unidad</th>
+        <th scope="col" class="text-end">Stock sucursal</th><th scope="col" class="text-end">Stock mínimo</th>
+        <th scope="col">Vencimiento</th><th scope="col">Estado</th><th scope="col" class="text-nowrap">Creado por</th>
+        <th scope="col" class="text-nowrap">Creado el</th><th scope="col" class="text-nowrap">Modificado por</th>
+        <th scope="col" class="text-nowrap">Modificado el</th><th scope="col">Acciones</th></tr></thead><tbody>"#,
     );
     if filas.is_empty() {
-        html.push_str(r#"<tr><td colspan="10" class="text-center clientes-vacio">No hay productos para esta búsqueda.</td></tr>"#);
+        html.push_str(r#"<tr><td colspan="13" class="text-center clientes-vacio">No hay productos para esta búsqueda.</td></tr>"#);
     }
     for p in filas {
         let id = entero(&p["id"]).unwrap_or_default();
@@ -116,35 +120,39 @@ pub(super) fn tabla(
         let nombre = texto(p, "nombre");
         let consulta = format!("{RUTA}/verificar?producto={id}");
         let etiqueta = e(&format!("{codigo} · {nombre}"));
-        let portada = entero(&p["portada"]).map_or_else(|| String::from(r#"<span class="clientes-icono" aria-hidden="true"><i class="bi bi-box-seam"></i></span>"#), |imagen|
-            format!(r#"<img class="rounded border object-fit-cover" width="44" height="44" loading="lazy" alt="" src="{RUTA}/{id}/imagenes/{imagen}">"#));
         let barras = texto(p, "codigo_barras");
-        let referencia = if barras.is_empty() {
-            e(codigo)
-        } else {
-            e(&format!("{codigo} · {barras}"))
-        };
-        write!(html, r#"<tr><th scope="row"><div class="d-flex align-items-center gap-2">{portada}<div>
-        <a href="{RUTA}/{id}" class="fw-semibold text-decoration-none">{}</a>
-        <div class="small text-body-secondary">{}</div></div></div></th><td>{}</td><td>{}</td><td>"#,
-            e(nombre), referencia, mostrado(p, "categoria"), mostrado(p, "unidad")).unwrap();
+        let barras = (!barras.is_empty()).then(|| format!(r#"<small class="d-block text-body-secondary">{}</small>"#, e(barras))).unwrap_or_default();
+        write!(html, r#"<tr><th scope="row" class="text-nowrap">{}</th><td>{}{barras}</td><td>{}</td><td>{}</td><td class="text-end text-nowrap">"#,
+            e(codigo), e(nombre), mostrado(p, "categoria"), mostrado(p, "unidad")).unwrap();
         if p["tipo_producto"] == "producto" {
-            write!(html, r#"<a href="{consulta}" data-verificar-producto="{id}" data-producto-etiqueta="{etiqueta}">{}</a>"#,
+            write!(html, r#"<a href="{consulta}" class="fw-semibold" aria-label="Ver existencias totales de {}" data-verificar-producto="{id}" data-producto-etiqueta="{etiqueta}">{}</a>"#, e(nombre),
                 stock(entero(&p["existencia_sucursal"]).unwrap_or_default())).unwrap();
         } else {
-            html.push_str("—");
+            html.push_str(r#"<span class="text-body-secondary">No aplica</span>"#);
         }
-        write!(html, r#"</td><td class="text-nowrap">{}</td><td class="text-nowrap">{}</td><td>{}</td>
-            <td>{}</td><td>{}</td><td><div class="d-flex flex-wrap gap-1 justify-content-end">
-            <a href="{RUTA}/{id}" title="Ver ficha" aria-label="Ver ficha" class="btn btn-sm btn-outline-primary"><i class="bi bi-eye" aria-hidden="true"></i></a>
-            <a href="{RUTA}/{id}/historial" title="Historial" aria-label="Historial" class="btn btn-sm btn-outline-secondary"><i class="bi bi-clock-history" aria-hidden="true"></i></a>"#,
+        let editado = if texto(p, "modificado_por").is_empty() && texto(p, "created_at") == texto(p, "updated_at") {
+            "—".into()
+        } else { fecha_corta(p, "updated_at") };
+        write!(html, r#"</td><td class="text-end">{}</td><td class="text-nowrap">{}</td><td>{}</td>
+            <td class="text-nowrap">{}</td><td class="text-nowrap">{}</td><td class="text-nowrap">{}</td><td class="text-nowrap">{editado}</td>
+            <td><div class="d-inline-flex gap-1 align-items-center">
+            <a href="{RUTA}/{id}" title="Ver detalle" aria-label="Ver detalle" data-ajax-open="Ver detalle" data-ajax-icono="bi-box-seam" class="btn btn-sm btn-outline-secondary accion-fila-icono"><i class="bi bi-eye" aria-hidden="true"></i></a>
+            <button type="button" class="btn btn-sm btn-outline-secondary accion-fila-icono" popovertarget="acciones-producto-{id}" aria-label="Opciones" title="Opciones" data-acciones-boton><i class="bi bi-list-ul" aria-hidden="true"></i></button>
+            <div id="acciones-producto-{id}" popover="auto" data-acciones-menu class="acciones-fila-menu text-start" role="group" aria-label="Acciones del registro">"#,
             stock(entero(&p["stock_minimo"]).unwrap_or_default()), fecha_corta(p, "fecha_vencimiento"), insignia(p),
-            auditoria(p, "creado_por", "created_at"), auditoria(p, "modificado_por", "updated_at")).unwrap();
+            mostrado(p, "creado_por"), fecha_corta(p, "created_at"), mostrado(p, "modificado_por")).unwrap();
         if permisos.editar {
-            write!(html, r#"<a href="{RUTA}/{id}/editar" title="Editar" aria-label="Editar" data-ajax-open="Editar producto"
-                class="btn btn-sm btn-outline-primary"><i class="bi bi-pencil" aria-hidden="true"></i></a>"#).unwrap();
+            write!(html, r#"<a href="{RUTA}/{id}/editar" data-ajax-open="Editar producto" data-ajax-icono="bi-box-seam" class="dropdown-item d-flex gap-2 align-items-center"><i class="bi bi-pencil" aria-hidden="true"></i> Editar</a>
+                <hr class="dropdown-divider my-1">"#).unwrap();
         }
-        html.push_str("</div></td></tr>");
+        write!(html, r#"<a href="{consulta}" class="dropdown-item d-flex gap-2 align-items-center" data-verificar-producto="{id}" data-producto-etiqueta="{etiqueta}"><i class="bi bi-boxes" aria-hidden="true"></i> Ver existencias totales</a>
+            <a href="{RUTA}/{id}/historial" class="dropdown-item d-flex gap-2 align-items-center"><i class="bi bi-clock-history" aria-hidden="true"></i> Historial de movimientos</a>"#).unwrap();
+        if permisos.editar {
+            let (accion, valor, icono) = if bandera(&p["activo"]) == Some(true) { ("Desactivar", 0, "off") } else { ("Activar", 1, "on") };
+            write!(html, r#"<form method="post" action="{RUTA}/{id}/estado" data-ajax-action data-ajax-urlencoded data-accion-confirmar="¿Cambiar el estado de este producto?">
+                <input type="hidden" name="activo" value="{valor}"><button type="submit" class="dropdown-item d-flex gap-2 align-items-center"><i class="bi bi-toggle-{icono}" aria-hidden="true"></i> {accion}</button></form>"#).unwrap();
+        }
+        html.push_str("</div></div></td></tr>");
     }
     html.push_str("</tbody></table></div>");
     html.push_str(&paginacion_tabla(
@@ -194,14 +202,6 @@ fn fecha_corta(ficha: &Value, clave: &str) -> String {
     format!("{}/{}/{}", e(dia), e(mes), e(anio))
 }
 
-fn auditoria(ficha: &Value, usuario: &str, fecha: &str) -> String {
-    format!(
-        r#"{}<small class="d-block text-body-secondary">{}</small>"#,
-        mostrado(ficha, usuario),
-        fecha_corta(ficha, fecha)
-    )
-}
-
 fn stock(valor: u64) -> String {
     cantidad(valor, 1_000, 3)
 }
@@ -223,9 +223,9 @@ fn opcion(valor: &str, etiqueta: &str, actual: &str, atributos: &str) -> String 
     )
 }
 
-fn input(html: &mut String, ficha: &Value, clave: &str, label: &str, tipo: &str, atributos: &str) {
+fn input(html: &mut String, ficha: &Value, clave: &str, label: &str, tipo: &str, atributos: &str, columna: &str) {
     let valor = datos::presentar_valor(&ficha[clave]);
-    write!(html, r#"<div class="col"><label class="form-label" for="f-{clave}">{label}</label>
+    write!(html, r#"<div class="{columna}"><label class="form-label" for="f-{clave}">{label}</label>
         <input class="form-control" id="f-{clave}" name="{clave}" type="{tipo}" value="{}"{atributos}></div>"#, e(&valor)).unwrap();
 }
 
@@ -234,44 +234,53 @@ fn relacion(
     db: &mut Conexion,
     empresa: u64,
     p: &Value,
-    campo: &str,
-    tabla: &str,
-    label: &str,
+    relacion: &(&str, &str, &str, &str),
 ) -> Result<(), Error> {
+    let &(campo, texto_anterior, tabla, label) = relacion;
     let actual = entero(&p[campo]).unwrap_or_default();
     let casilla = if campo == "id_categoria" {
         "id_plantilla_contable"
     } else {
         "NULL"
     };
-    let filas: Vec<(u64, String, bool, Option<u64>)> = db.exec(
+    let filas: Vec<(u64, String, bool, Option<u64>, String)> = db.exec(
         format!(
-            "SELECT id,nombre,activo,{casilla} FROM {tabla}
+            "SELECT id,nombre,activo,{casilla},codigo FROM {tabla}
         WHERE id_empresa=? AND (activo=TRUE OR id=?) ORDER BY nombre,id"
         ),
         (empresa, actual),
     )?;
-    write!(html, r#"<div class="col"><label class="form-label" for="f-{campo}">{label}</label><select class="form-select" id="f-{campo}" name="{campo}">{}"#,
-        opcion("", "Selecciona", &datos::presentar_valor(&p[campo]), "")).unwrap();
-    for (id, nombre, activo, plantilla) in filas {
+    let legado = texto(p, texto_anterior);
+    let (columna, titulo, etiqueta, atributos) = match campo {
+        "id_marca" => ("col-sm-4", label, "Sin marca", ""),
+        "id_categoria" => ("col-sm-6", label, "Sin categoría", " data-producto-categoria"),
+        _ => ("col-sm-6", "Unidad de medida", "Elige una unidad de medida", if legado.is_empty() || actual != 0 { " required" } else { "" }),
+    };
+    let elegido = if campo == "id_unidad" && p["id"].is_null() {
+        filas.iter().find(|(_, _, activo, _, codigo)| *activo && codigo == "UND").map_or(actual, |fila| fila.0)
+    } else { actual };
+    let vacio = if actual == 0 && !legado.is_empty() { format!("{etiqueta} · {legado}") } else { etiqueta.into() };
+    write!(html, r#"<div class="{columna}"><label class="form-label" for="f-{campo}">{titulo}</label><select class="form-select" id="f-{campo}" name="{campo}"{atributos}>{}"#,
+        opcion("", &vacio, if elegido == 0 { "" } else { "elegido" }, "")).unwrap();
+    for (id, nombre, activo, plantilla, _) in filas {
         let texto = if activo {
             nombre
         } else {
             format!("{nombre} (inactiva)")
         };
-        let atributo = if plantilla.is_some() {
-            r#" data-producto-hereda="1""#
-        } else {
-            ""
-        };
+        let atributo = plantilla.map_or_else(String::new, |plantilla| format!(r#" data-plantilla="{plantilla}""#));
         html.push_str(&opcion(
             &id.to_string(),
             &texto,
-            &actual.to_string(),
-            atributo,
+            &elegido.to_string(),
+            &atributo,
         ));
     }
-    html.push_str("</select></div>");
+    html.push_str("</select>");
+    if campo == "id_categoria" {
+        html.push_str(r#"<p class="form-text mb-0">La categoría define la plantilla contable cuando tiene una asignada.</p>"#);
+    }
+    html.push_str("</div>");
     Ok(())
 }
 
@@ -289,201 +298,164 @@ pub(super) fn formulario(
     let id = entero(&p["id"]);
     let accion = id.map_or_else(|| RUTA.into(), |id| format!("{RUTA}/{id}"));
     let volver = id.map_or_else(|| RUTA.into(), |id| format!("{RUTA}/{id}"));
-    let mut html = cabecera(titulo, "bi-box-seam", true, "");
-    write!(html, r#"<form method="post" action="{accion}" class="card clientes-directorio" data-ajax-form data-ajax-action
-        data-ajax-archivos-json data-ajax-destino="{volver}"><div class="card-body">"#).unwrap();
-    let mut cuerpo = String::from(r#"<div class="row row-cols-1 row-cols-md-3 g-3">"#);
-    let atributos = if id.is_some() {
-        " required maxlength=\"60\" readonly"
-    } else {
-        " required maxlength=\"60\""
-    };
-    input(&mut cuerpo, p, "codigo", "Código", "text", atributos);
-    input(
-        &mut cuerpo,
-        p,
-        "nombre",
-        "Nombre",
-        "text",
-        " required maxlength=\"255\" autofocus",
-    );
-    cuerpo.push_str(
-        r#"<div class="col"><label for="f-tipo_producto" class="form-label">Tipo</label>
-        <select name="tipo_producto" id="f-tipo_producto" class="form-select">"#,
-    );
+    let mut html = format!(r#"<div class="app-content py-3"><div class="container-fluid">
+        <form method="post" action="{accion}" class="card" data-ajax-form data-ajax-action
+        data-usuario-form data-ficha-producto data-ajax-archivos-json data-ajax-destino="{volver}">
+        <h1 class="card-header fs-5">{titulo}</h1><div class="card-body">"#);
+    let pestañas = [
+        ("generales", "General", "bi-box-seam"),
+        ("contabilidad", "Cuentas contables", "bi-journal-bookmark"),
+        ("precios", "Precios y costos", "bi-tags"),
+        ("imagenes", "Imágenes", "bi-images"),
+        ("documentos", "Documentación", "bi-folder2-open"),
+    ];
+    html.push_str(r#"<div class="nav nav-pills ficha-tabs usuario-tabs" role="tablist" aria-label="Secciones de la ficha" hidden>"#);
+    for (i, (panel, etiqueta, icono)) in pestañas.into_iter().enumerate() {
+        let (activo, seleccionado, indice) = if i == 0 { (" active", true, 0) } else { ("", false, -1) };
+        write!(html, r#"<button type="button" class="nav-link{activo}" id="producto-tab-{panel}" aria-controls="producto-{panel}"
+            aria-label="{etiqueta}" title="{etiqueta}" role="tab" aria-selected="{seleccionado}" tabindex="{indice}" data-usuario-tab="{panel}">
+            <i class="bi {icono}" aria-hidden="true"></i><span class="ficha-tab-etiqueta">{etiqueta}</span></button>"#).unwrap();
+    }
+    html.push_str("</div>");
+    abrir_panel(&mut html, "generales");
+    html.push_str(r#"<div class="ficha-bloque"><h2 class="h6"><i class="bi bi-upc-scan me-2" aria-hidden="true"></i>Identificación</h2><div class="row g-3">"#);
+    let codigo = if id.is_some() { "readonly" } else { "required" };
+    write!(html, r#"<div class="col-sm-4"><label class="form-label" for="f-codigo">Código</label>
+        <input class="form-control" id="f-codigo" name="codigo" value="{}" maxlength="60" autocomplete="off" aria-describedby="producto-codigo-ayuda" {codigo}>
+        <p id="producto-codigo-ayuda" class="form-text mb-0">{}</p></div>"#, e(texto(p, "codigo")),
+        if id.is_some() { "Código fijo del producto." } else { "Puedes editar el código sugerido antes de guardar." }).unwrap();
+    input(&mut html, p, "nombre", "Nombre", "text", " required maxlength=\"255\" autofocus", "col-sm-8");
+    input(&mut html, p, "codigo_barras", "Código de barras", "text", " maxlength=\"80\"", "col-sm-4");
+    relacion(&mut html, db, empresa, p, &datos::RELACIONES[1])?;
+    input(&mut html, p, "modelo", "Modelo", "text", " maxlength=\"100\"", "col-sm-4");
+    html.push_str(r#"</div></div><div class="ficha-bloque"><h2 class="h6"><i class="bi bi-qr-code me-2" aria-hidden="true"></i>Trazabilidad y referencias externas</h2>
+        <div class="row g-3">"#);
+    for &(clave, etiqueta, maximo) in &datos::TEXTOS[4..9] {
+        input(&mut html, p, clave, etiqueta, "text", &format!(" maxlength=\"{maximo}\""), "col-sm-6");
+    }
+    input(&mut html, p, "fecha_vencimiento", "Fecha de vencimiento", "date", " min=\"1900-01-01\"", "col-sm-6");
+    write!(html, r#"<div class="col-12"><label class="form-label" for="f-codigo_qr">Código QR</label>
+        <textarea class="form-control" id="f-codigo_qr" name="codigo_qr" maxlength="1024" rows="2" aria-describedby="producto-qr-ayuda">{}</textarea>
+        <p id="producto-qr-ayuda" class="form-text mb-0">Pega el contenido leído al escanear el QR.</p></div></div></div>"#, e(texto(p,"codigo_qr"))).unwrap();
+    html.push_str(r#"<div class="ficha-bloque"><h2 class="h6"><i class="bi bi-diagram-3 me-2" aria-hidden="true"></i>Clasificación e inventario</h2>
+        <div class="row g-3"><div class="col-sm-6"><label for="f-tipo_producto" class="form-label">Tipo</label>
+        <select name="tipo_producto" id="f-tipo_producto" class="form-select" data-select2-nativo data-producto-tipo>"#);
     for &(valor, etiqueta) in datos::TIPOS {
-        cuerpo.push_str(&opcion(valor, etiqueta, texto(p, "tipo_producto"), ""));
+        html.push_str(&opcion(valor, etiqueta, texto(p, "tipo_producto"), ""));
     }
-    cuerpo.push_str("</select></div>");
-    for &(campo, _, tabla, label) in datos::RELACIONES {
-        relacion(&mut cuerpo, db, empresa, p, campo, tabla, label)?;
+    html.push_str("</select></div>");
+    relacion(&mut html, db, empresa, p, &datos::RELACIONES[0])?;
+    relacion(&mut html, db, empresa, p, &datos::RELACIONES[2])?;
+    for (id, clave) in [("id_categoria", "categoria"), ("id_unidad", "unidad"), ("id_marca", "marca")] {
+        if p[id].is_null() && !texto(p, clave).is_empty() {
+            write!(html, r#"<input type="hidden" name="{clave}" value="{}">"#, e(texto(p, clave))).unwrap();
+        }
     }
-    input(
-        &mut cuerpo,
-        p,
-        "unidad",
-        "Unidad de medida (texto)",
-        "text",
-        " maxlength=\"30\" placeholder=\"Para productos sin unidad de catálogo\"",
-    );
-    input(
-        &mut cuerpo,
-        p,
-        "marca",
-        "Marca (texto)",
-        "text",
-        " maxlength=\"100\"",
-    );
-    input(
-        &mut cuerpo,
-        p,
-        "codigo_barras",
-        "Código de barras",
-        "text",
-        " maxlength=\"80\"",
-    );
-    input(
-        &mut cuerpo,
-        p,
-        "modelo",
-        "Modelo",
-        "text",
-        " maxlength=\"100\"",
-    );
     let minimo = entero(&p["stock_minimo"]).unwrap_or_default();
-    write!(cuerpo, r#"<div class="col"><label class="form-label" for="f-stock_minimo">Stock mínimo</label>
-        <input class="form-control" id="f-stock_minimo" name="stock_minimo" type="number" min="0" max="1000000" step="0.001" value="{}"></div>"#,
-        format_args!("{}.{:03}", minimo / 1000, minimo % 1000)).unwrap();
-    let activo = if bandera(&p["activo"]) == Some(true) {
-        "1"
-    } else {
-        "0"
-    };
-    write!(cuerpo, r#"<div class="col"><label for="f-activo" class="form-label">Estado</label><select name="activo" id="f-activo" class="form-select">{}{}</select></div></div>
-        <div class="mt-3"><label class="form-label" for="f-descripcion">Descripción</label><textarea class="form-control" id="f-descripcion" name="descripcion" maxlength="500" rows="3">{}</textarea></div>"#,
-        opcion("1", "Activo", activo, ""), opcion("0", "Inactivo", activo, ""), e(texto(p, "descripcion"))).unwrap();
-    seccion(&mut html, "General", &cuerpo);
+    let (oculto, deshabilitado) = if p["tipo_producto"] == "producto" { ("", "") } else { (" hidden", " disabled") };
+    write!(html, r#"<div class="col-sm-6" data-producto-stock{oculto}><label class="form-label" for="f-stock_minimo">Stock mínimo por bodega</label>
+        <input class="form-control" id="f-stock_minimo" name="stock_minimo" type="number" min="0" max="1000000" step="0.001" value="{}.{:03}"{deshabilitado}></div></div></div></section>"#,
+        minimo / 1000, minimo % 1000).unwrap();
 
-    let plantilla = p["plantilla_contable"].as_str();
-    let modelos = if let Some(plantilla) = plantilla {
-        format!(
-            "La categoría actual usa la plantilla {}. El sistema aplica la plantilla de la categoría seleccionada al guardar.",
-            e(plantilla)
-        )
-    } else {
-        "Si la categoría tiene una plantilla contable, se aplicarán sus cuentas al guardar.".into()
-    };
-    let mut cuerpo = format!(
-        r#"<p class="small text-body-secondary">{modelos}</p><div class="row row-cols-1 row-cols-md-3 g-3">"#
-    );
-    let todas = cuentas_disponibles(db, empresa)?;
+    abrir_panel(&mut html, "contabilidad");
+    let cuentas = cuentas_disponibles(db, empresa)?;
+    let plantillas = plantillas_contables(db, empresa, &cuentas)?;
+    write!(html, r#"<div class="ficha-bloque" data-producto-herencia data-plantillas="{}" hidden>
+        <h2 class="h6"><i class="bi bi-journal-check me-2" aria-hidden="true"></i><span data-producto-plantilla></span></h2>
+        <p class="text-body-secondary small">Estas cuentas se heredan de la categoría.</p><dl class="row mb-0">"#,
+        e(&plantillas.to_string())).unwrap();
+    for &(rol, etiqueta, _) in &CUENTAS_PRODUCTO {
+        write!(html, r#"<dt class="col-sm-5">{etiqueta}</dt><dd class="col-sm-7" data-producto-cuenta="{rol}"></dd>"#).unwrap();
+    }
+    html.push_str(r#"</dl></div><div class="ficha-bloque" data-producto-manual>
+        <h2 class="h6"><i class="bi bi-sliders me-2" aria-hidden="true"></i>Asignación manual</h2>
+        <p class="text-body-secondary small">Disponible cuando la categoría carece de plantilla.</p><div class="row g-3">"#);
     for &(rol, etiqueta, clase) in &CUENTAS_PRODUCTO {
-        let actual = if plantilla.is_some() {
-            String::new()
-        } else {
-            datos::presentar_valor(&p["cuentas"][rol])
-        };
-        write!(
-            cuerpo,
-            r#"<div class="col"><label class="form-label" for="f-cuenta-{rol}">{etiqueta}</label>
-            <select class="form-select" id="f-cuenta-{rol}" name="cuentas[{rol}]">{}"#,
-            opcion("", "Selecciona una cuenta", &actual, "")
-        )
-        .unwrap();
-        for (id, codigo, nombre, clase_cuenta, activa) in &todas {
+        let actual = datos::presentar_valor(&p["cuentas"][rol]);
+        write!(html, r#"<div class="col-sm-6"><label class="form-label" for="f-cuenta-{rol}">{etiqueta}</label>
+            <select class="form-select" id="f-cuenta-{rol}" name="cuentas[{rol}]">{}"#, opcion("", "Selecciona una cuenta", &actual, "")).unwrap();
+        for (id, codigo, nombre, clase_cuenta, activa) in &cuentas {
             if clase_cuenta == clase && (*activa || id.to_string() == actual) {
-                cuerpo.push_str(&opcion(
-                    &id.to_string(),
-                    &format!("{codigo} · {nombre}"),
-                    &actual,
-                    "",
-                ));
+                html.push_str(&opcion(&id.to_string(), &format!("{codigo} · {nombre}"), &actual, ""));
             }
         }
-        cuerpo.push_str("</select></div>");
+        html.push_str("</select></div>");
     }
-    cuerpo.push_str("</div>");
-    seccion(&mut html, "Cuentas contables", &cuerpo);
+    html.push_str("</div></div></section>");
 
-    let mut cuerpo = String::from(r#"<div class="row row-cols-1 row-cols-md-3 g-3">"#);
-    for &(clave, etiqueta, precision, maximo) in datos::PRECIOS {
-        input(
-            &mut cuerpo,
-            p,
-            clave,
-            etiqueta,
-            "number",
-            &format!(
-                r#" min="0" max="{maximo}" step="{}""#,
-                10_f64.powi(-(precision as i32))
-            ),
-        );
-    }
+    abrir_panel(&mut html, "precios");
     let actual = datos::presentar_valor(&p["iva_codigo"]);
-    write!(
-        cuerpo,
-        r#"<div class="col"><label for="f-iva_codigo" class="form-label">IVA</label>
-        <select name="iva_codigo" id="f-iva_codigo" class="form-select">{}"#,
-        opcion("", "Sin tarifa asignada", &actual, "")
-    )
-    .unwrap();
+    write!(html, r#"<div class="ficha-bloque"><h2 class="h6"><i class="bi bi-tags me-2" aria-hidden="true"></i>Precios y costos unitarios</h2><div class="row g-3">
+        <div class="col-sm-6"><label for="f-iva_codigo" class="form-label">Tratamiento de IVA</label>
+        <select name="iva_codigo" id="f-iva_codigo" class="form-select" data-select2-nativo>{}"#, opcion("", "Pendiente de configurar", &actual, "")).unwrap();
     for &(tarifa, etiqueta) in datos::IVA {
-        cuerpo.push_str(&opcion(&tarifa.to_string(), etiqueta, &actual, ""));
+        html.push_str(&opcion(&tarifa.to_string(), etiqueta, &actual, ""));
     }
-    cuerpo.push_str("</select></div></div>");
-    seccion(&mut html, "Precios y costos", &cuerpo);
+    html.push_str(r#"</select><p class="form-text mb-0">La factura utiliza este tratamiento al seleccionar el producto o servicio.</p></div>"#);
+    for &(clave, etiqueta, precision, maximo) in datos::PRECIOS {
+        let etiqueta = if clave.starts_with("descuento_") { etiqueta.into() } else { format!("{etiqueta} (USD)") };
+        let paso = if precision == 4 { "0.0001" } else { "0.01" };
+        input(&mut html, p, clave, &etiqueta, "number", &format!(r#" min="0" max="{maximo}" step="{paso}""#), "col-sm-6");
+    }
+    html.push_str("</div></div></section>");
 
+    abrir_panel(&mut html, "imagenes");
     let referencias = e(&galeria::referencias(fotos, id.unwrap_or_default()).to_string());
     let version = galeria::version(fotos);
     let orden = json_orden(fotos);
     let maximo = galeria::MAX_BYTES;
-    seccion(
-        &mut html,
-        "Imágenes",
-        &format!(
-            r#"<div data-galeria-producto data-imagenes="{referencias}">
+    write!(html, r#"<div class="ficha-bloque" data-galeria-producto data-imagenes="{referencias}">
+        <h2 class="h6 d-flex align-items-center justify-content-between gap-2"><span><i class="bi bi-images me-2" aria-hidden="true"></i>Galería del producto</span>
+        <span class="badge rounded-pill text-bg-secondary" data-galeria-contador>{} / 8</span></h2>
         <input name="orden_fotos" type="hidden" value="{orden}"><input name="version_fotos" type="hidden" value="{version}">
-        <div class="producto-galeria-zona p-3 border rounded mb-3" data-galeria-zona>
-        <label for="producto-imagenes" class="form-label">Imágenes del producto <span data-galeria-contador></span></label>
-        <input id="producto-imagenes" class="form-control" type="file" name="imagenes[]" multiple accept="image/jpeg,image/png,image/webp" data-adjunto-max="{maximo}">
-        <div class="form-text">Arrastra imágenes o elige archivos JPG, PNG o WebP. Hasta 8 imágenes de 3 MB cada una. La primera será la portada.</div></div>
-        <p data-galeria-estado role="status" hidden></p><ul class="producto-galeria-lista list-unstyled" data-galeria-lista></ul></div>"#
-        ),
-    );
+        <div class="producto-zona-carga" data-galeria-zona><span class="producto-zona-icono" aria-hidden="true"><i class="bi bi-cloud-arrow-up"></i></span>
+        <span class="fw-semibold">Arrastra tus imágenes aquí</span>
+        <label class="btn btn-sm btn-outline-primary position-relative"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Seleccionar imágenes
+        <input class="visually-hidden" type="file" name="imagenes[]" multiple accept="image/jpeg,image/png,image/webp" data-adjunto-max="{maximo}"></label>
+        <small class="text-body-secondary">Hasta 8 imágenes JPG, PNG o WebP de 3 MB cada una.</small></div>
+        <p class="form-text mb-2 mt-3">La primera imagen es la portada. Arrastra las tarjetas o usa las flechas para reordenarlas.</p>
+        <p class="small mb-2" data-galeria-estado role="status" hidden></p><ol class="producto-galeria list-unstyled mb-0" data-galeria-lista></ol></div></section>"#, fotos.len()).unwrap();
 
-    let mut cuerpo = String::from(r#"<div class="row row-cols-1 row-cols-md-3 g-3">"#);
-    input(
-        &mut cuerpo,
-        p,
-        "fecha_vencimiento",
-        "Fecha de vencimiento",
-        "date",
-        " min=\"1900-01-01\"",
-    );
-    for &(clave, etiqueta, maximo) in &datos::TEXTOS[4..] {
-        input(
-            &mut cuerpo,
-            p,
-            clave,
-            etiqueta,
-            if clave == "ficha_tecnica_url" {
-                "url"
-            } else {
-                "text"
-            },
-            &format!(" maxlength=\"{maximo}\""),
-        );
-    }
-    cuerpo.push_str("</div>");
-    seccion(&mut html, "Documentación y trazabilidad", &cuerpo);
-    write!(
-        html,
-        r#"</div><div class="card-footer d-flex justify-content-end gap-2">
-        <a href="{volver}" class="btn btn-outline-secondary" data-ajax-close>Cancelar</a>
-        <button class="btn btn-primary">Guardar producto</button></div></form>{GALERIA_JS}{FIN}"#
-    )
-    .unwrap();
+    abrir_panel(&mut html, "documentos");
+    write!(html, r#"<div class="ficha-bloque"><h2 class="h6"><i class="bi bi-file-earmark-text me-2" aria-hidden="true"></i>Ficha técnica</h2>
+        <label class="form-label" for="f-ficha_tecnica_url">Enlace al documento (HTTPS)</label>
+        <input id="f-ficha_tecnica_url" class="form-control mb-3" type="url" name="ficha_tecnica_url" maxlength="500" value="{}">
+        <label class="form-label" for="f-descripcion">Descripción</label>
+        <textarea id="f-descripcion" class="form-control" name="descripcion" maxlength="500" rows="3">{}</textarea></div></section>"#,
+        e(texto(p, "ficha_tecnica_url")), e(texto(p, "descripcion"))).unwrap();
+
+    let activo = if bandera(&p["activo"]) == Some(true) { " checked" } else { "" };
+    write!(html, r#"</div><div class="card-footer ficha-acciones d-flex flex-wrap align-items-center gap-2">
+        <label class="form-check form-switch ficha-estado"><input type="hidden" name="activo" value="0">
+        <input type="checkbox" class="form-check-input" role="switch" aria-label="Activo" name="activo" value="1"{activo}>
+        <span class="ficha-estado-activo" aria-hidden="true">Activo</span><span class="ficha-estado-inactivo" aria-hidden="true">Inactivo</span></label>
+        <div class="ms-auto d-flex gap-2"><a href="{volver}" class="btn btn-outline-secondary" data-ajax-close>Cancelar</a>
+        <button class="btn btn-primary"><i class="bi bi-check2 me-1" aria-hidden="true"></i>Guardar</button></div></div></form>{GALERIA_JS}{FICHA_JS}{FIN}"#).unwrap();
     Ok(html)
+}
+
+fn abrir_panel(html: &mut String, panel: &str) {
+    write!(html, r#"<section id="producto-{panel}" role="tabpanel" aria-labelledby="producto-tab-{panel}" class="ficha-producto-panel" data-usuario-panel="{panel}">"#).unwrap();
+}
+
+fn plantillas_contables(db: &mut Conexion, empresa: u64, cuentas: &[Cuenta]) -> Result<Value, Error> {
+    let tipo = db.sql("CHAR", "TEXT");
+    let filas: Vec<(u64, String, Option<String>)> = db.exec(format!(
+        "SELECT id,nombre,CAST(cuentas AS {tipo}) FROM inv_plantillas_contables WHERE id_empresa=?"
+    ), (empresa,))?;
+    let mut opciones = Map::new();
+    for (id, nombre, contenido) in filas {
+        let asignadas: Value = contenido.as_deref()
+            .map(serde_json::from_str).transpose().map_err(|_| Error::Base)?.unwrap_or_default();
+        let etiquetas: Map<_, _> = asignadas.as_object().into_iter().flatten().filter_map(|(rol, valor)| {
+            let codigo = entero(valor)?;
+            let etiqueta = cuentas.iter().find(|cuenta| cuenta.0 == codigo)
+                .map_or_else(|| format!("Cuenta #{codigo}"), |(_, codigo, nombre, _, _)| format!("{codigo} · {nombre}"));
+            Some((rol.clone(), json!(etiqueta)))
+        }).collect();
+        opciones.insert(id.to_string(), json!({"nombre":nombre,"cuentas":etiquetas}));
+    }
+    Ok(Value::Object(opciones))
 }
 
 fn json_orden(fotos: &[galeria::Foto]) -> String {
@@ -517,7 +489,7 @@ pub(super) fn detalle(
         <a href="{RUTA}/verificar?producto={id}" data-verificar-producto="{id}" data-producto-etiqueta="{etiqueta}" class="btn btn-outline-primary">Verificar existencias</a>"#
     );
     if permisos.editar {
-        write!(acciones, r#"<a href="{RUTA}/{id}/editar" class="btn btn-primary" data-ajax-open="Editar producto"><i class="bi bi-pencil" aria-hidden="true"></i> Editar</a>"#).unwrap();
+        write!(acciones, r#"<a href="{RUTA}/{id}/editar" class="btn btn-primary" data-ajax-open="Editar producto" data-ajax-icono="bi-box-seam"><i class="bi bi-pencil" aria-hidden="true"></i> Editar</a>"#).unwrap();
         let activo = bandera(&p["activo"]) == Some(true);
         let (texto, valor) = if activo {
             ("Desactivar", 0)
@@ -532,7 +504,7 @@ pub(super) fn detalle(
         .iter()
         .find(|(valor, _)| p["tipo_producto"] == *valor)
         .map_or("—", |(_, etiqueta)| etiqueta);
-    write!(html, r#"<div class="card clientes-directorio" data-ajax-list><div data-ajax-resultados><div class="card-body">
+    write!(html, r#"<section class="card clientes-directorio" data-ajax-form><div class="card-body">
         <div class="d-flex flex-wrap align-items-center gap-2 mb-3"><strong>{}</strong><span class="badge text-bg-primary">{tipo}</span>{}</div>"#, e(codigo), insignia(p)).unwrap();
     let mut detalle = String::from(r#"<dl class="row row-cols-1 row-cols-md-3 g-3 mb-0">"#);
     for (clave, etiqueta) in [
@@ -634,10 +606,11 @@ pub(super) fn detalle(
     }
     imagenes.push_str("</div>");
     seccion(&mut html, "Imágenes", &imagenes);
-    html.push_str("</div></div></div>");
+    write!(html, r#"</div><div class="card-footer text-end"><a href="{RUTA}" class="btn btn-outline-secondary" data-ajax-close>Cerrar</a></div></section>"#).unwrap();
     html.push_str(&dialogo_existencias());
     html.push_str(STOCK_JS);
     html.push_str(GALERIA_JS);
+    html.push_str(FICHA_JS);
     html.push_str(FIN);
     Ok(html)
 }
@@ -657,19 +630,20 @@ fn selector_verificar(p: Option<&Value>) -> String {
         )
     });
     format!(
-        r#"<form method="get" action="{RUTA}/verificar" class="row g-2 align-items-end mb-3">
-        <div class="col"><label class="form-label" for="stock-producto">Producto</label>
-        <select id="stock-producto" class="form-select" name="producto" data-select2-url="{RUTA}/opciones/productos" data-placeholder="Busca por código o nombre" required>
-        <option value=""></option>{opcion_actual}</select></div><div class="col-auto"><button class="btn btn-primary">Consultar</button></div></form>"#
+        r#"<form method="get" action="{RUTA}/verificar" class="mb-3">
+        <label class="form-label">Producto</label><div class="d-flex align-items-start gap-2">
+        <div class="flex-grow-1"><select class="form-select" name="producto" aria-label="Producto" data-select2-url="{RUTA}/opciones/productos" data-select2-placeholder="Busca por código o nombre" required>
+        <option value=""></option>{opcion_actual}</select></div><button type="submit" class="btn btn-primary">Consultar</button></div></form>"#
     )
 }
 
 fn dialogo_existencias() -> String {
     format!(
         r#"<dialog class="cliente-dialog cliente-dialog-redisenado" aria-labelledby="titulo-stock" data-dialogo-verificar-producto>
-        <div class="cliente-dialog-encabezado p-3 d-flex justify-content-between align-items-center">
-        <h2 class="h5 mb-0" id="titulo-stock">Verificar existencias</h2><form method="dialog"><button class="btn-close" aria-label="Cerrar"></button></form></div>
-        <div class="p-3">{}<div data-verificar-resultado aria-live="polite"></div></div></dialog>"#,
+        <header class="d-flex align-items-center justify-content-between gap-3 cliente-dialog-cabecera">
+        <h2 class="fs-5 fw-semibold mb-0" id="titulo-stock"><i class="bi bi-boxes me-2" aria-hidden="true"></i>Verificar producto</h2>
+        <form method="dialog"><button class="cliente-dialog-cerrar" type="submit" aria-label="Cerrar"><i class="bi bi-x-lg" aria-hidden="true"></i></button></form></header>
+        <div class="cliente-dialog-cuerpo">{}<div data-verificar-resultado aria-live="polite"></div></div></dialog>"#,
         selector_verificar(None)
     )
 }

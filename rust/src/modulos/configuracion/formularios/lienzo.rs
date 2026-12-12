@@ -87,7 +87,7 @@ pub(super) fn guardar(datos: &Value) -> Result<Value, Error> {
             }
         }
     }
-    if !(1..=MAX_CAMPOS).contains(&campos.len()) {
+    if campos.len() > MAX_CAMPOS || (campos.is_empty() && base.is_none()) {
         return Err(error(
             "Incluye entre 1 y 30 campos que puedan recibir una respuesta.",
         ));
@@ -114,6 +114,9 @@ pub(super) fn guardar(datos: &Value) -> Result<Value, Error> {
     if let Some(base) = base { super::predeterminados::validar(base, &campos, &elementos, &diseno)?; }
     let codigo = codigo::validar(&diseno, &elementos, &claves)?;
     super::consultas::validar_campos(&mut campos)?;
+    if campos.is_empty() {
+        campos.push(json!({}));
+    }
     campos[0]["lienzo"] = json!({
         "ancho": entero(&diseno["ancho"], 320, 1440, 1080),
         "alto": entero(&diseno["alto"], 240, 1400, 340),

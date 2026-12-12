@@ -530,7 +530,8 @@ pub(crate) fn productos_web(
     let inicio = "/inventarios/productos";
     let nuevo = pedir("GET", &format!("{inicio}/crear"), sesion, "", 200);
     assert!(nuevo.contains("Precios y costos"));
-    assert!(nuevo.contains("Documentación y trazabilidad"));
+    assert!(nuevo.contains("Trazabilidad y referencias externas"));
+    assert!(nuevo.contains(r#"data-usuario-tab="documentos""#) && nuevo.contains(r#"data-producto-categoria"#));
 
     let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jrXkAAAAASUVORK5CYII=";
     let formulario = json!({
@@ -553,6 +554,8 @@ pub(crate) fn productos_web(
 
     let buscado = pedir("GET", &format!("{inicio}?q=QR%20exacto"), sesion, "", 200);
     assert!(buscado.contains(&codigo));
+    assert!(buscado.contains("Stock sucursal") && buscado.contains(r#"data-ajax-open="Ver detalle""#));
+    assert!(buscado.contains(&format!(r#"popovertarget="acciones-producto-{producto}""#)));
     let vencimiento = pedir("GET", &format!("{inicio}?q={codigo}&vencimiento_hasta=2027-01-01"), sesion, "", 200);
     assert!(vencimiento.contains("No hay productos"));
     let ajeno = pedir("GET", &format!("{inicio}?q={codigo}"), sesion_ajena, "", 200);

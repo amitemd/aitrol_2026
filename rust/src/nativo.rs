@@ -1383,6 +1383,18 @@ mod pruebas {
             assert_eq!(guardado, (2, Some(1)));
             let titulo_anterior = pedir("GET", &format!("{diseno}?q=ampliacion&estado=borrador"), &sesion, "", 200);
             assert!(titulo_anterior.contains("Compra con referencia") && titulo_anterior.contains("Revisión 2"));
+            let sin_campos = json!({"revision":2,"titulo":"Compra con referencia",
+                "lienzo":{"base":"compra","elementos":[]}});
+            pedir("POST", &borrador, &sesion, &sin_campos.to_string(), 200);
+            assert!(pedir("GET", &format!("{borrador}/sandbox"), &sesion, "", 200)
+                .contains("Esta revisión no incluye componentes adicionales"));
+            assert!(pedir("GET", alta, &sesion, "", 200).contains("Artículo de referencia"));
+            pedir("POST", &format!("{borrador}/sandbox"), &sesion, "revision=3", 303);
+            pedir("POST", &format!("{borrador}/publicar"), &sesion, "revision=3", 303);
+            let compra_sin_extension = pedir("GET", alta, &sesion, "", 200);
+            assert!(!compra_sin_extension.contains("campos_personalizados[") && !compra_sin_extension.contains("Artículo de referencia"));
+            assert!(compra_sin_extension.contains("Registrar compra") && compra_sin_extension.contains(r#"name="revision_campos""#));
+            pedir("POST", diseno, &sesion, r#"{"titulo":"Formulario sin campos","lienzo":{"elementos":[]}}"#, 422);
             db.exec_drop("INSERT INTO formularios_dinamicos (id_empresa,titulo,campos)
                 SELECT ?, CONCAT('Listado de prueba ', LPAD(n::text, 2, '0')), '[]'::json FROM generate_series(1,22) n", (empresa,)).unwrap();
             let pagina = format!("{diseno}?q=listado+de+prueba&tipo=personalizado");

@@ -143,7 +143,7 @@ async fn formulario(estado: Estado, headers: HeaderMap, producto: Option<String>
             Some(producto) => (datos::detalle(db, s.empresa, producto)?, galeria::fotos(db, s.empresa, producto)?),
             None => (json!({"codigo": datos::sugerir_codigo(db, s.empresa)?, "activo": true, "tipo_producto": "producto"}), vec![]),
         };
-        let titulo = if producto.is_some() { "Editar producto" } else { "Nuevo producto o servicio" };
+        let titulo = if producto.is_some() { "Editar producto" } else { "Nuevo producto" };
         let html = vista::formulario(db, s.empresa, &ficha, &fotos, titulo)?;
         s.pagina(db, titulo, PERMISO, &html)
     }).await

@@ -254,6 +254,10 @@ pub(super) fn base_de(campos: &[Value]) -> Option<Base> {
     Base::desde(campos.first()?["lienzo"]["base"].as_str()?)
 }
 
+pub(super) fn solo_diseno(campos: &[Value]) -> bool {
+    matches!(campos, [campo] if campo.get("tipo").is_none()) && base_de(campos).is_some()
+}
+
 pub(super) fn autorizar_diseno(campos: &[Value], sesion: &Sesion) -> Result<(), Error> {
     if base_de(campos).is_some_and(|base| !sesion.cuenta.permiso(base.permiso(), "actualizar")) {
         return Err(Error::Estado(StatusCode::FORBIDDEN));
@@ -432,6 +436,9 @@ pub(in crate::modulos) fn capturar(
             "campos_personalizados",
             "Hay un campo adicional que no está definido en este formulario.",
         ));
+    }
+    if solo_diseno(&campos) {
+        return Ok(());
     }
     let respuestas = Value::Array(
         campos
