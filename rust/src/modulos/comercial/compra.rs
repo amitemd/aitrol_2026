@@ -72,6 +72,7 @@ struct Fila<'a> {
     precio: u64,
     tasa: u64,
     descuento: u64,
+    impuesto_xml: Option<u64>,
 }
 
 pub(super) fn texto<'a>(
@@ -300,6 +301,7 @@ fn validar_lineas(datos: &Map<String, Value>, usa_iva_producto: bool) -> Result<
             Ok(Fila {
                 producto,
                 descripcion,
+                impuesto_xml: None,
                 cantidad: importe(fila, "cantidad", 3, 1, 1_000_000_000, false)
                     .map_err(error)?
                     .unwrap(),
@@ -400,7 +402,7 @@ fn preparar_lineas(
             inventariable: producto.is_some_and(|p| p.1 == "producto"),
             cuenta_compra,
             cantidad: fila.cantidad, precio: fila.precio, tasa, subtotal,
-            impuesto: (subtotal * tasa + 5000) / 10_000,
+            impuesto: fila.impuesto_xml.unwrap_or_else(|| (subtotal * tasa + 5000) / 10_000),
             descontada: fila.descuento > 0,
             operacion: None,
         })
@@ -703,6 +705,7 @@ pub fn guardar_xml(
                 precio: linea.precio,
                 tasa: linea.tasa,
                 descuento: linea.descuento,
+                impuesto_xml: Some(linea.impuesto),
             })
             .collect();
         let entrada = Entrada {
@@ -1311,10 +1314,11 @@ mod pruebas {
         );
         assert_eq!(saldo(&mut db), (4000, 120000));
 
-        let xml = super::super::xml_compra::pruebas::autorizado();
+        let xml = super::super::xml_compra::pruebas::autorizado_con_iva_sobre_base_exacta();
         let vista = previsualizar_xml(&mut db, &ambito, &xml).unwrap();
         assert_eq!(vista["lineas"][0]["producto"]["id"], "4");
-        assert_eq!(vista["total"], "26.88");
+        assert_eq!(vista["total"], "1.88");
+        assert_eq!(vista["lineas"][0]["iva"], "0.25");
         assert_eq!(
             db.exec_first::<u64, _>("SELECT COUNT(*) FROM personas", ())
                 .unwrap(),
@@ -1352,7 +1356,7 @@ mod pruebas {
                 importada.subtotal,
                 importada.impuesto
             ),
-            ("001-002-000000077", 2400, 288)
+            ("001-002-000000077", 163, 25)
         );
         assert_eq!(saldo(&mut db).0, saldo_previo.0 + 2000);
         let (fecha, fiscal, tasa): (String, String, u64) = db
@@ -1363,10 +1367,10 @@ mod pruebas {
             )
             .unwrap()
             .unwrap();
-        assert_eq!((fecha.as_str(), tasa), ("2026-01-15", 1200));
+        assert_eq!((fecha.as_str(), tasa), ("2026-01-15", 1500));
         let fiscal: Value = serde_json::from_str(&fiscal).unwrap();
         assert_eq!(fiscal["xml_recibido"], xml);
-        assert_eq!(fiscal["pagos"][0]["importe"], "26.88");
+        assert_eq!(fiscal["pagos"][0]["importe"], "1.88");
         let partidas: Vec<(u64, u64, u64)> = db
             .exec(
                 "SELECT id_cuenta,debe,haber FROM co_lineas
@@ -1376,7 +1380,7 @@ mod pruebas {
             .unwrap();
         assert_eq!(
             partidas,
-            vec![(101, 2400, 0), (102, 288, 0), (103, 0, 2688)]
+            vec![(101, 163, 0), (102, 25, 0), (103, 0, 188)]
         );
         assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM erp_proveedores p JOIN personas s ON s.id = p.id_persona
             WHERE p.id_empresa = 1 AND p.identificacion = '1792049504001' AND s.identificacion = p.identificacion",()).unwrap(),Some(1));

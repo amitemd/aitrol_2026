@@ -32,6 +32,7 @@ pub struct Linea {
 }
 
 const FECHA_SERIE: &str = "La fecha, numeración o clave de acceso del XML es incorrecta.";
+const FACTOR_BASE: u64 = 100_000;
 
 pub fn leer(contenido: &str, ruc_empresa: &str) -> Result<Factura, Error> {
     let doc = xml::leer(contenido).map_err(error_xml)?;
@@ -165,7 +166,8 @@ fn leer_linea(detalle: &Nodo<'_>) -> Result<Linea, Error> {
     let cantidad = valor(detalle.valor("cantidad"), 3, 1_000_000)?;
     let precio = valor(detalle.valor("precioUnitario"), 4, 100_000)?;
     let descuento = valor(campo_opcional(detalle, "descuento"), 2, 100_000_000_000)?;
-    let bruto = (cantidad * precio + 50_000) / 100_000;
+    let bruto_sin_redondear = cantidad * precio;
+    let bruto = (bruto_sin_redondear + FACTOR_BASE / 2) / FACTOR_BASE;
     let base = bruto
         .checked_sub(descuento)
         .ok_or_else(|| error_xml("El descuento supera el subtotal de la línea."))?;
@@ -197,8 +199,13 @@ fn leer_linea(detalle: &Nodo<'_>) -> Result<Linea, Error> {
                     .iter()
                     .any(|(id, porcentaje)| id == codigo && porcentaje * 100 == tasa)
             });
+        // Algunos emisores calculan el IVA antes de expresar la base en centavos.
+        let iva_base_exacta = bruto_sin_redondear.checked_sub(descuento * FACTOR_BASE).map(|base| {
+            let divisor = u128::from(FACTOR_BASE) * 10_000;
+            (u128::from(base) * u128::from(tasa) + divisor / 2) / divisor
+        });
         validar(
-            importe == (base * tasa + 5000) / 10_000,
+            importe == (base * tasa + 5000) / 10_000 || iva_base_exacta == Some(u128::from(importe)),
             "El IVA de una línea no coincide con su base y tarifa.",
         )?;
         (tasa, importe, codigo)
@@ -314,6 +321,25 @@ pub(crate) mod pruebas {
         <comprobante><![CDATA[{}]]></comprobante></autorizacion>"#,
             comprobante()
         )
+    }
+
+    pub(crate) fn autorizado_con_iva_sobre_base_exacta() -> String {
+        autorizado()
+            .replace("<precioUnitario>12.500000</precioUnitario>", "<precioUnitario>0.8174</precioUnitario>")
+            .replace("<descuento>1.00</descuento>", "<descuento>0.00</descuento>")
+            .replace("24.00", "1.63")
+            .replace("26.88", "1.88")
+            .replace("<codigoPorcentaje>2</codigoPorcentaje><tarifa>12</tarifa><valor>2.88</valor>",
+                "<codigoPorcentaje>4</codigoPorcentaje><tarifa>15</tarifa><baseImponible>1.63</baseImponible><valor>0.25</valor>")
+    }
+
+    #[test]
+    fn admite_iva_sobre_la_base_exacta_y_rechaza_una_diferencia_que_no_es_redondeo() {
+        let xml = autorizado_con_iva_sobre_base_exacta();
+        let factura = leer(&xml, "1000000000001").unwrap();
+        assert_eq!((factura.subtotal, factura.impuesto), (163, 25));
+        let alterado = xml.replace("<valor>0.25</valor>", "<valor>0.26</valor>").replace("1.88", "1.89");
+        assert!(matches!(leer(&alterado, "1000000000001"), Err(Error::Campo(_, mensaje)) if mensaje.contains("IVA de una línea")));
     }
 
     #[test]

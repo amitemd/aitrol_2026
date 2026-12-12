@@ -53,17 +53,32 @@ pub(super) fn consultar_compra(clave: &str) -> Result<String, &'static str> {
 }
 
 fn interpretar_compra(cuerpo: &str, clave: &str) -> Result<String, &'static str> {
-    let invalida = "El SRI no devolvió una factura autorizada para esa clave.";
+    let invalida = "Aitrol no pudo interpretar la respuesta de autorización del SRI. Puedes reintentar la consulta o cargar el XML autorizado.";
     let raiz = super::xml::leer(cuerpo).map_err(|_| invalida)?;
     let respuesta = raiz.hijo("Body")
         .and_then(|nodo| nodo.hijo("autorizacionComprobanteResponse"))
         .and_then(|nodo| nodo.hijo("RespuestaAutorizacionComprobante"))
         .filter(|nodo| nodo.valor("claveAccesoConsultada") == clave)
         .ok_or(invalida)?;
-    let autorizaciones = respuesta.hijo("autorizaciones").ok_or(invalida)?;
-    for autorizacion in &autorizaciones.hijos {
+    let mut hubo_autorizado = false;
+    let mut hubo_rechazo = false;
+    let en_proceso = |nodo: &super::xml::Nodo<'_>| nodo.hijo("mensajes").is_some_and(|mensajes| {
+        mensajes.hijos.iter().any(|mensaje| mensaje.nombre() == "mensaje" && mensaje.valor("identificador") == "70")
+    });
+    let mut hubo_proceso = en_proceso(respuesta);
+    for autorizacion in respuesta.hijo("autorizaciones").into_iter().flat_map(|nodo| &nodo.hijos) {
+        if autorizacion.nombre() != "autorizacion" {
+            continue;
+        }
+        hubo_proceso |= en_proceso(autorizacion);
+        match autorizacion.valor("estado") {
+            "AUTORIZADO" => hubo_autorizado = true,
+            "EN PROCESO" | "EN_PROCESO" | "PPR" => hubo_proceso = true,
+            "NO AUTORIZADO" | "NO_AUTORIZADO" | "RECHAZADO" | "NAT" => hubo_rechazo = true,
+            _ => {}
+        }
         let fecha = autorizacion.valor("fechaAutorizacion");
-        if autorizacion.nombre() != "autorizacion" || autorizacion.valor("estado") != "AUTORIZADO"
+        if autorizacion.valor("estado") != "AUTORIZADO"
             || autorizacion.valor("numeroAutorizacion") != clave || fecha.is_empty() {
             continue;
         }
@@ -79,7 +94,17 @@ fn interpretar_compra(cuerpo: &str, clave: &str) -> Result<String, &'static str>
         let ambiente = escapar(autorizacion.valor("ambiente"));
         return Ok(format!("<autorizacion><estado>AUTORIZADO</estado><numeroAutorizacion>{clave}</numeroAutorizacion><fechaAutorizacion>{fecha}</fechaAutorizacion><ambiente>{ambiente}</ambiente><comprobante><![CDATA[{comprobante}]]></comprobante></autorizacion>"));
     }
-    Err(invalida)
+    Err(if hubo_autorizado {
+        "El SRI informa que la factura está autorizada. Aitrol no pudo verificar el XML recibido para esta clave. Carga el XML autorizado si ya lo descargaste del SRI."
+    } else if hubo_proceso {
+        "El SRI indica que la clave está en procesamiento. Vuelve a consultar con la misma clave."
+    } else if hubo_rechazo {
+        "El SRI reportó la factura como no autorizada. Verifica su estado en el portal del SRI."
+    } else if respuesta.valor("numeroComprobantes") == "0" {
+        "El servicio de autorización del SRI devolvió cero comprobantes para esta clave. Si el portal muestra la factura autorizada, descarga el XML y cárgalo en Aitrol."
+    } else {
+        invalida
+    })
 }
 
 #[cfg(test)]
@@ -101,8 +126,25 @@ mod pruebas {
         let leida = super::super::xml_compra::leer(&xml, "1000000000001").unwrap();
         assert_eq!((leida.subtotal, leida.impuesto), (2400, 288));
         assert!(interpretar_compra(&respuesta, "123").is_err());
-        assert!(interpretar_compra(&respuesta.replace(">AUTORIZADO<", ">NO AUTORIZADO<"), clave).is_err());
-        assert!(interpretar_compra(&respuesta.replace("<ambiente>1", "<ambiente>2"), clave).is_err());
+        let rechazo = interpretar_compra(&respuesta.replace(">AUTORIZADO<", ">NO AUTORIZADO<"), clave).unwrap_err();
+        assert!(rechazo.contains("reportó la factura como no autorizada"));
+        let discrepancia = interpretar_compra(&respuesta.replace("<ambiente>1", "<ambiente>2"), clave).unwrap_err();
+        assert!(discrepancia.contains("informa que la factura está autorizada"));
+    }
+
+    #[test]
+    fn distingue_respuesta_vacia_procesamiento_y_error_del_servicio() {
+        let clave = "1501202601179204950400110010020000000771234567817";
+        let respuesta = |xml: &str| format!(
+            "<Envelope><Body><autorizacionComprobanteResponse><RespuestaAutorizacionComprobante>
+            <claveAccesoConsultada>{clave}</claveAccesoConsultada>{xml}
+            </RespuestaAutorizacionComprobante></autorizacionComprobanteResponse></Body></Envelope>"
+        );
+        let vacia = respuesta("<numeroComprobantes>0</numeroComprobantes><autorizaciones/>");
+        assert!(interpretar_compra(&vacia, clave).unwrap_err().contains("cero comprobantes"));
+        let proceso = respuesta("<numeroComprobantes>0</numeroComprobantes><mensajes><mensaje><identificador>70</identificador></mensaje></mensajes>");
+        assert!(interpretar_compra(&proceso, clave).unwrap_err().contains("está en procesamiento"));
+        assert!(interpretar_compra("<Envelope><Body><Fault/></Body></Envelope>", clave).unwrap_err().contains("no pudo interpretar"));
     }
 }
 
