@@ -133,7 +133,9 @@ impl Base {
             }).collect(),
         };
         let controles = match self {
-            Self::Compra => vista::formulario_compra(hoy, periodo, true, &extension, &extension),
+            Self::Compra => vista::formulario_compra(hoy, periodo,
+                vista::OpcionesFormularioCompra { puede_cotejar: true, ..Default::default() },
+                &extension, &extension),
             Self::Venta => vista::formulario_venta(hoy, periodo, &[], &extension),
             Self::OrdenCompra => orden::formulario(hoy, periodo, &extension),
             Self::RetencionCompra => vista::formulario_retencion(hoy, periodo, None, &extension),

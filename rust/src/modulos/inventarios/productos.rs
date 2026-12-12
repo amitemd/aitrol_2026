@@ -217,8 +217,12 @@ async fn guardar(
                 let mut respuesta = json!({"message": mensaje, "id": guardado, "url": url});
                 if producto.is_none() {
                     let ficha = datos::producto(db, s.empresa, guardado, false)?;
+                    let tasa = ficha["iva_codigo"].as_u64().and_then(|codigo| {
+                        crate::modulos::comercial::venta::TARIFAS.iter()
+                            .find_map(|(id, tasa)| (*id == codigo).then_some(*tasa))
+                    });
                     respuesta["data"] = json!({"id": guardado, "codigo": ficha["codigo"],
-                        "nombre": ficha["nombre"], "tipo_producto": ficha["tipo_producto"]});
+                        "nombre": ficha["nombre"], "tipo_producto": ficha["tipo_producto"], "tasa": tasa});
                 }
                 (status, Json(respuesta)).into_response()
             } else {

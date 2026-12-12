@@ -5,7 +5,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 use crate::{
@@ -155,26 +155,32 @@ pub fn consulta(parametros: &HashMap<String, String>) -> Option<(String, u64, bo
 }
 
 pub fn respuesta_catalogo(filas: Vec<(impl ToString, String)>, inicial: bool) -> Response {
-    if inicial && filas.len() >= LIMITE {
+    respuesta_opciones(opciones(filas), inicial)
+}
+
+pub fn respuesta(filas: Vec<(impl ToString, String)>) -> Response {
+    respuesta_opciones(opciones(filas), false)
+}
+
+fn opciones(filas: Vec<(impl ToString, String)>) -> Vec<Value> {
+    filas.into_iter()
+        .map(|(id, texto)| json!({"id": id.to_string(), "text": texto}))
+        .collect()
+}
+
+pub fn respuesta_opciones(mut opciones: Vec<Value>, inicial: bool) -> Response {
+    if inicial && opciones.len() >= LIMITE {
         return (
             [(header::CACHE_CONTROL, "private, no-store")],
             Json(json!({"results": [], "pagination": {"more": false}, "searchRequired": true})),
         )
             .into_response();
     }
-    respuesta(filas)
-}
-
-pub fn respuesta(filas: Vec<(impl ToString, String)>) -> Response {
-    let mas = filas.len() > LIMITE;
-    let resultados: Vec<_> = filas
-        .into_iter()
-        .take(LIMITE)
-        .map(|(id, texto)| json!({"id": id.to_string(), "text": texto}))
-        .collect();
+    let mas = opciones.len() > LIMITE;
+    opciones.truncate(LIMITE);
     (
         [(header::CACHE_CONTROL, "private, no-store")],
-        Json(json!({"results": resultados, "pagination": {"more": mas}})),
+        Json(json!({"results": opciones, "pagination": {"more": mas}})),
     )
         .into_response()
 }

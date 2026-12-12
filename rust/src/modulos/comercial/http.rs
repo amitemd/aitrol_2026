@@ -147,7 +147,7 @@ enum Peticion {
     FormularioCompra,
     OpcionesCompra(String, HashMap<String, String>),
     GuardarCompra(Value),
-    RevisarXmlCompra(String),
+    RevisarXmlCompra { contenido: String, desde_sri: bool },
     XmlCompra(u64),
     SeguimientoCotejo(u64),
     GuardarCotejo(u64, Value),
@@ -274,10 +274,15 @@ async fn revisar_xml_compra(State(estado): State<Estado>, headers: HeaderMap, re
         Ok(datos) => datos,
         Err(error) => return error.into_response(),
     };
-    let Some(Value::String(xml)) = carga.as_object_mut().and_then(|datos| datos.remove("xml_compra")) else {
-        return error_json(StatusCode::UNPROCESSABLE_ENTITY, "xml_compra", "Selecciona una factura XML.");
+    let Some(datos) = carga.as_object_mut() else {
+        return error_json(StatusCode::UNPROCESSABLE_ENTITY, "xml_compra", "Selecciona una factura XML o indica su clave del SRI.");
     };
-    atender(estado, headers, Registro::Compra, compra::RUTA_COMPRA, Peticion::RevisarXmlCompra(xml)).await
+    let (contenido, desde_sri) = match (datos.remove("xml_compra"), datos.remove("clave_compra")) {
+        (Some(Value::String(xml)), None) => (xml, false),
+        (None, Some(Value::String(clave))) => (clave, true),
+        _ => return error_json(StatusCode::UNPROCESSABLE_ENTITY, "xml_compra", "Selecciona una factura XML o indica su clave del SRI."),
+    };
+    atender(estado, headers, Registro::Compra, compra::RUTA_COMPRA, Peticion::RevisarXmlCompra { contenido, desde_sri }).await
 }
 
 async fn descargar_xml_compra(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
@@ -604,7 +609,7 @@ async fn atender(
             permiso,
         )
         .map_err(|_| Fallo::Sucursal)?;
-        let es_escritura = matches!(peticion, Peticion::FormularioCompra | Peticion::OpcionesCompra(..) | Peticion::GuardarCompra(_) | Peticion::RevisarXmlCompra(_) | Peticion::SeguimientoCotejo(_) | Peticion::GuardarCotejo(..)
+        let es_escritura = matches!(peticion, Peticion::FormularioCompra | Peticion::OpcionesCompra(..) | Peticion::GuardarCompra(_) | Peticion::RevisarXmlCompra { .. } | Peticion::SeguimientoCotejo(_) | Peticion::GuardarCotejo(..)
             | Peticion::FormularioVenta | Peticion::OpcionesVenta(..) | Peticion::GuardarVenta(_)
             | Peticion::FormularioRetencion(_) | Peticion::OpcionesRetencion(..) | Peticion::CatalogoRetenciones(_) | Peticion::GuardarRetencion(_));
         let subir_respaldo = matches!(peticion, Peticion::FormularioRespaldo(_) | Peticion::GuardarRespaldo(..));
@@ -762,7 +767,15 @@ async fn atender(
                     .map_err(compra::error_formulario).map_err(Fallo::Guardado);
                 let manual = extension(&mut db,"compra-manual")?;
                 let xml = extension(&mut db,"compra-xml")?;
-                vista::formulario_compra(&hoy, cabecera.periodo, puede_cotejar, &manual, &xml)
+                let bodega: Option<String> = db.exec_first("SELECT CONCAT(codigo,' · ',nombre)
+                    FROM inv_bodegas WHERE id_empresa=? AND activo AND es_principal ORDER BY id LIMIT 1", (empresa.id,)).map_err(error_db)?;
+                let opciones = vista::OpcionesFormularioCompra {
+                    bodega: bodega.as_deref(),
+                    puede_cotejar,
+                    puede_editar_proveedor: cuenta.permiso("proveedores.lista","actualizar"),
+                    puede_crear_producto: cuenta.permiso("inventarios.productos.index","escribir"),
+                };
+                vista::formulario_compra(&hoy, cabecera.periodo, opciones, &manual, &xml)
             }
             Peticion::OpcionesCompra(catalogo, query) => {
                 use crate::modulos::selectores;
@@ -784,6 +797,19 @@ async fn atender(
                 let Some((patron, salto, inicial)) = selectores::consulta(&query) else {
                     return Ok(selectores::respuesta(Vec::<(u64, String)>::new()));
                 };
+                if catalogo == "productos" {
+                    let filas: Vec<(u64, String, Option<u64>, Option<String>)> = db.exec(
+                        "SELECT id,CONCAT(codigo,' · ',nombre),iva_codigo,tipo_producto FROM inv_productos
+                        WHERE id_empresa=? AND activo AND (LOWER(nombre) LIKE ? ESCAPE '!' OR LOWER(codigo) LIKE ? ESCAPE '!')
+                        ORDER BY nombre,id LIMIT 21 OFFSET ?", (empresa.id,&patron,&patron,salto)).map_err(error_db)?;
+                    let opciones = filas.into_iter().map(|(id,texto,iva,tipo)| {
+                        let tasa = iva.and_then(|codigo| venta::TARIFAS.iter()
+                            .find_map(|(id,tasa)| (*id == codigo).then_some(*tasa)));
+                        json!({"id":id.to_string(),"text":texto,"tasa":tasa,
+                            "inventariable":tipo.as_deref().is_none_or(|tipo| tipo == "producto")})
+                    }).collect();
+                    return Ok(selectores::respuesta_opciones(opciones, inicial));
+                }
                 let opciones: Vec<(u64, String)> = db.exec(format!("SELECT id,CONCAT({identificador},' · ',nombre) FROM {tabla}
                     WHERE id_empresa = ? AND activo AND {filtro} (LOWER(nombre) LIKE LOWER(?) OR LOWER({identificador}) LIKE LOWER(?))
                     ORDER BY nombre,id LIMIT 21 OFFSET ?"), (empresa.id, &patron, &patron, salto)).map_err(error_db)?;
@@ -807,10 +833,15 @@ async fn atender(
                     "impuesto":moneda(guardada.impuesto),"total":moneda(guardada.subtotal+guardada.impuesto),
                     "id_asiento":guardada.asiento}}))).into_response());
             }
-            Peticion::RevisarXmlCompra(xml) => {
+            Peticion::RevisarXmlCompra { contenido, desde_sri } => {
                 let ambito = Ambito { empresa: contexto.id_empresa(),
                     sucursal: contexto.id_sucursal().ok_or(Fallo::Sucursal)?, periodo: cabecera.periodo };
-                let vista = compra::previsualizar_xml(&mut db, &ambito, &xml).map_err(Fallo::Guardado)?;
+                let xml = if desde_sri {
+                    super::sri::consultar_compra(contenido.trim())
+                        .map_err(|mensaje| Fallo::Guardado(compra::campo("clave_compra", mensaje)))?
+                } else { contenido };
+                let mut vista = compra::previsualizar_xml(&mut db, &ambito, &xml).map_err(Fallo::Guardado)?;
+                if desde_sri { vista["xml_compra"] = json!(xml); }
                 return Ok(([(axum::http::header::CACHE_CONTROL, "private, no-store")], Json(json!({"data":vista}))).into_response());
             }
             Peticion::XmlCompra(id) => {

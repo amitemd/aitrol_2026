@@ -1,4 +1,9 @@
-use std::{collections::BTreeMap, fmt::Write};
+use std::{
+    collections::BTreeMap,
+    fmt::Write,
+    io::{Read, Write as _},
+    process::{Command, Stdio},
+};
 
 use axum::{
     http::{StatusCode, header},
@@ -12,6 +17,94 @@ use crate::{
     persistencia::{Conexion, Consulta},
     vista_acceso::escapar,
 };
+
+pub(super) fn consultar_compra(clave: &str) -> Result<String, &'static str> {
+    if aitrol::fiscal::numero_de_compra(clave).is_none() {
+        return Err("Ingresa una clave de 49 dígitos de una factura y con ambiente SRI válido.");
+    }
+    let servidor = if clave.as_bytes()[23] == b'1' { "celcer.sri.gob.ec" } else { "cel.sri.gob.ec" };
+    let url = format!("https://{servidor}/comprobantes-electronicos-ws/AutorizacionComprobantesOffline");
+    let consulta = format!(
+        r#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:sri="http://ec.gob.sri.ws.autorizacion"><soap:Body><sri:autorizacionComprobante><claveAccesoComprobante>{clave}</claveAccesoComprobante></sri:autorizacionComprobante></soap:Body></soap:Envelope>"#
+    );
+    let error = "No se pudo conectar con el servicio de autorización del SRI.";
+    #[cfg(windows)]
+    let curl = std::path::PathBuf::from(std::env::var_os("SystemRoot").ok_or(error)?)
+        .join("System32").join("curl.exe");
+    #[cfg(not(windows))]
+    let curl = "/usr/bin/curl";
+    let mut proceso = Command::new(curl)
+        .args(["--disable", "--silent", "--fail", "--proto", "=https", "--connect-timeout", "4",
+            "--max-time", "12", "--max-filesize", "1048576", "--header", "Content-Type: text/xml; charset=UTF-8",
+            "--header", "SOAPAction: \"\"", "--data-binary", "@-", "--url", &url])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_| error)?;
+    let mut cuerpo = Vec::new();
+    let escritura = proceso.stdin.take().unwrap().write_all(consulta.as_bytes());
+    let lectura = proceso.stdout.take().unwrap().take(1_048_577).read_to_end(&mut cuerpo);
+    if escritura.is_err() || lectura.is_err() || cuerpo.len() > 1_048_576 {
+        let _ = proceso.kill();
+        let _ = proceso.wait();
+        return Err(error);
+    }
+    if !proceso.wait().map_err(|_| error)?.success() {
+        return Err(error);
+    }
+    interpretar_compra(std::str::from_utf8(&cuerpo).map_err(|_| error)?, clave)
+}
+
+fn interpretar_compra(cuerpo: &str, clave: &str) -> Result<String, &'static str> {
+    let invalida = "El SRI no devolvió una factura autorizada para esa clave.";
+    let raiz = super::xml::leer(cuerpo).map_err(|_| invalida)?;
+    let respuesta = raiz.hijo("Body")
+        .and_then(|nodo| nodo.hijo("autorizacionComprobanteResponse"))
+        .and_then(|nodo| nodo.hijo("RespuestaAutorizacionComprobante"))
+        .filter(|nodo| nodo.valor("claveAccesoConsultada") == clave)
+        .ok_or(invalida)?;
+    let autorizaciones = respuesta.hijo("autorizaciones").ok_or(invalida)?;
+    for autorizacion in &autorizaciones.hijos {
+        let fecha = autorizacion.valor("fechaAutorizacion");
+        if autorizacion.nombre() != "autorizacion" || autorizacion.valor("estado") != "AUTORIZADO"
+            || autorizacion.valor("numeroAutorizacion") != clave || fecha.is_empty() {
+            continue;
+        }
+        let comprobante = autorizacion.valor("comprobante");
+        let Ok(factura) = super::xml::leer(comprobante) else { continue };
+        if factura.nombre() != "factura" || !factura.hijo("infoTributaria").is_some_and(|info| {
+            info.valor("claveAcceso") == clave && clave.get(23..24) == Some(info.valor("ambiente"))
+        }) {
+            continue;
+        }
+        let comprobante = comprobante.replace("]]>", "]]]]><![CDATA[>");
+        let fecha = escapar(fecha);
+        let ambiente = escapar(autorizacion.valor("ambiente"));
+        return Ok(format!("<autorizacion><estado>AUTORIZADO</estado><numeroAutorizacion>{clave}</numeroAutorizacion><fechaAutorizacion>{fecha}</fechaAutorizacion><ambiente>{ambiente}</ambiente><comprobante><![CDATA[{comprobante}]]></comprobante></autorizacion>"));
+    }
+    Err(invalida)
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn interpreta_factura_autorizada_solo_si_coincide_con_la_clave_consultada() {
+        let clave = "1501202601179204950400110010020000000771234567817";
+        let factura = super::super::xml_compra::pruebas::comprobante();
+        let respuesta = format!(
+            "<Envelope><Body><autorizacionComprobanteResponse><RespuestaAutorizacionComprobante>
+            <claveAccesoConsultada>{clave}</claveAccesoConsultada><autorizaciones><autorizacion>
+            <estado>AUTORIZADO</estado><numeroAutorizacion>{clave}</numeroAutorizacion><fechaAutorizacion>2026-01-15T10:00:00</fechaAutorizacion>
+            <comprobante><![CDATA[{factura}]]></comprobante></autorizacion></autorizaciones>
+            </RespuestaAutorizacionComprobante></autorizacionComprobanteResponse></Body></Envelope>"
+        );
+        let xml = interpretar_compra(&respuesta, clave).unwrap();
+        let leida = super::super::xml_compra::leer(&xml, "1000000000001").unwrap();
+        assert_eq!((leida.subtotal, leida.impuesto), (2400, 288));
+        assert!(interpretar_compra(&respuesta, "123").is_err());
+        assert!(interpretar_compra(&respuesta.replace(">AUTORIZADO<", ">NO AUTORIZADO<"), clave).is_err());
+        assert!(interpretar_compra(&respuesta.replace("<ambiente>1", "<ambiente>2"), clave).is_err());
+    }
+}
 
 pub(super) fn estados(
     db: &mut Conexion,

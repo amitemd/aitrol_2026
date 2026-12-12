@@ -411,6 +411,7 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 
 ### Compra manual y contabilización
 
+- **Nueva compra** reutiliza la hoja de estilos de Laravel y su distribución de comprobante, líneas y resumen lateral. El IVA y la bodega se muestran según los productos seleccionados y el resumen se recalcula con los importes de cada línea. Las pruebas en PostgreSQL descartable verificaron el registro, el aislamiento del catálogo y los campos publicados en las zonas del comprobante y los productos. También se verificó el cálculo en JavaScript con cantidades, descuentos e IVA.
 - Rust sirve el formulario, los selectores y la escritura en las rutas web de Laravel. El guardado comprueba el usuario, la empresa, la sucursal, el período, el proveedor, la serie y la clave opcional del proveedor. Conserva la forma de pago, los días de crédito, la aritmética decimal de las líneas y el IVA del catálogo para las compras con serie.
 - Una sola transacción guarda el documento y sus líneas, registra las entradas de mercadería en la bodega principal de la empresa, actualiza el costo promedio y el kárdex, y genera el asiento cuando la contabilización está activa y vigente. El asiento queda vinculado al documento y se exige un período abierto y cuentas auxiliares de la empresa.
 - En PostgreSQL descartable, la prueba de una compra de USD 43,00 confirmó débitos de USD 20,00 a inventario, USD 20,00 a la cuenta del servicio y USD 3,00 a IVA, con un crédito de USD 43,00 a proveedores. También verificó documentos duplicados, proveedor ajeno, costo promedio y reversión ante regla contable faltante y período cerrado.
@@ -436,12 +437,12 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 
 ### Compras desde archivos XML
 
-- **Compras → Nueva compra → Importar factura XML** permite revisar una factura UTF-8 de hasta 1 MB, directa o dentro de un XML de autorización. Aitrol valida el comprador, la fecha, la serie, la clave de acceso, el IVA, los totales y los pagos.
+- **Compras → Nueva compra → Importar factura electrónica** permite cargar un XML UTF-8 de hasta 1 MB o consultar la autorización por clave de acceso del SRI. Rust usa el cliente HTTPS del sistema para la consulta y verifica que la respuesta corresponda a la clave antes de pasarla a la revisión de compras. Aitrol valida el comprador, la fecha, la serie, el IVA, los totales y los pagos.
 - La revisión sugiere productos de la empresa cuyo código coincide con el archivo. Al confirmar se vuelven a validar los datos del XML. El proveedor se identifica por RUC y se reutiliza o se crea vinculado a Personas dentro de la misma transacción de la compra.
 - Se guardan el archivo original, la clave, los pagos y las líneas del comprobante. Los productos inventariables vinculados ingresan a la bodega principal. El asiento se genera cuando aplica la contabilización automática.
 - El detalle descarga el XML conservado. La retención de compra reutiliza los códigos de IVA y los importes del archivo y los compara con la compra guardada.
 - En PostgreSQL descartable se verificaron el alta del proveedor, el archivo preservado, la tarifa del XML con un IVA distinto en el catálogo local, la entrada por bodega, el asiento, el rechazo de duplicados y la reversión por período cerrado. La prueba HTTP confirmó la vista previa, el guardado, la descarga aislada por empresa y la retención de una compra importada. Pasaron 48 pruebas generales de Rust, cuatro integraciones PostgreSQL seleccionadas y dos pruebas de referencia Laravel en SQLite en memoria.
-- La búsqueda en el SRI por clave de acceso, las retenciones recibidas de clientes, las devoluciones y la anulación de facturas de compra siguen pendientes en Rust. El cotejo se detalla en la entrega siguiente.
+- La interpretación de la autorización SRI se verifica con respuestas sintéticas. La consulta real depende del cliente HTTPS del servidor y de la disponibilidad del SRI. El cotejo se detalla en la entrega siguiente.
 
 ### Cotejo de facturas XML con recepciones parciales
 

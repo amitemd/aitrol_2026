@@ -293,7 +293,15 @@ pub(super) fn formulario_cobro(d: &Documento, hoy: &str, saldo: u64, cuentas: &[
 
 use crate::modulos::configuracion::formularios::predeterminados::Secciones;
 
-pub fn formulario_compra(hoy: &str, periodo: u16, puede_cotejar: bool, manual: &Secciones, extension_xml: &Secciones) -> String {
+#[derive(Default)]
+pub(in crate::modulos) struct OpcionesFormularioCompra<'a> {
+    pub bodega: Option<&'a str>,
+    pub puede_cotejar: bool,
+    pub puede_editar_proveedor: bool,
+    pub puede_crear_producto: bool,
+}
+
+pub fn formulario_compra(hoy: &str, periodo: u16, opciones: OpcionesFormularioCompra<'_>, manual: &Secciones, extension_xml: &Secciones) -> String {
     let recursos = manual.recursos();
     let (cabecera, lineas, pie, adicional) = (manual.zona("cabecera"), manual.zona("lineas"), manual.zona("pie"), manual.al_final());
     let (xml_cabecera, xml_lineas, xml_pie, xml_adicional) = (
@@ -302,8 +310,15 @@ pub fn formulario_compra(hoy: &str, periodo: u16, puede_cotejar: bool, manual: &
         hoy.to_owned()
     } else { format!("{periodo}-01-01") };
     let pagos: String = super::compra::PAGOS.iter().map(|(codigo, texto)|
-        format!(r#"<option value="{codigo}">{}</option>"#, escapar(texto))).collect();
-    let cotejo = if puede_cotejar {
+        format!(r#"<option value="{codigo}">{codigo} · {}</option>"#, escapar(texto))).collect();
+    let bodega = escapar(opciones.bodega.unwrap_or("Sin bodega principal configurada"));
+    let editar_proveedor = if opciones.puede_editar_proveedor {
+        r##"<a class="btn btn-sm btn-outline-secondary mt-2" href="#" data-compra-editar-proveedor data-ajax-open="Editar proveedor" hidden><i class="bi bi-pencil me-1" aria-hidden="true"></i>Editar proveedor</a>"##
+    } else { "" };
+    let crear_producto = if opciones.puede_crear_producto {
+        r#"<a class="btn btn-sm btn-outline-primary mt-2" href="/inventarios/productos/crear" data-ajax-open="Nuevo producto" data-ajax-icono="bi-box-seam" data-compra-crear-producto><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nuevo producto</a>"#
+    } else { "" };
+    let cotejo = if opciones.puede_cotejar {
         r#"<label class="form-check mb-2"><input type="checkbox" class="form-check-input" data-cotejo-activar> Cotejar con recepciones de compra</label>
         <fieldset class="ficha-bloque d-none mb-3" data-cotejo disabled>
           <legend class="h6 mb-3">Orden y recepciones</legend>
@@ -317,18 +332,34 @@ pub fn formulario_compra(hoy: &str, periodo: u16, puede_cotejar: bool, manual: &
           <p class="small text-body-secondary mb-0">Indica el motivo si hay diferencias de precio, subtotal o IVA. Su aprobación requiere permiso contable.</p>
         </fieldset>"#
     } else { "" };
-    format!(r#"<div class="app-content-header"><div class="container-fluid"><h1 class="fs-3 mb-0">Nueva compra</h1>
-        <p class="text-body-secondary mb-0">Período {periodo} · USD</p></div></div>
-        <div class="app-content"><div class="container-fluid">
-        <section class="card mb-3" data-compra-xml>
-          <div class="card-body d-grid gap-3">
-            <h2 class="h6 mb-0">Importar factura XML</h2>
-            <div class="alert alert-danger mb-0" role="alert" data-xml-error hidden></div>
-            <form data-xml-carga class="row g-2 align-items-end" action="/compras/documentos/importar-xml" method="post">
-              <label class="col-md">Archivo XML del proveedor<input type="file" class="form-control mt-1" accept=".xml,application/xml,text/xml" required></label>
-              <div class="col-md-auto"><button type="submit" class="btn btn-outline-primary">Revisar XML</button></div>
-            </form>
-            <form class="d-none" data-xml-confirmar data-formulario-extension method="post" action="/compras/documentos">
+    format!(r##"<link rel="stylesheet" href="/factura-venta.css">
+        <div class="app-content factura-venta py-3 py-lg-4"><div class="container-fluid">
+        <header class="factura-cabecera"><div>
+            <a href="/compras/documentos" data-workspace-link="compras.documentos.index" data-workspace-label="Lista de compras" data-workspace-forward><i class="bi bi-arrow-left" aria-hidden="true"></i> Lista de compras</a>
+            <h1>Nueva compra</h1><p>Período {periodo} · USD</p>
+        </div></header>
+        <section class="factura-seccion mb-3" aria-labelledby="compra-importar" data-compra-xml>
+          <details class="compra-importador">
+            <summary class="compra-importador-resumen">
+              <span class="compra-importador-icono"><i class="bi bi-file-earmark-code" aria-hidden="true"></i></span>
+              <span><strong class="d-block" id="compra-importar">Importar factura electrónica</strong><span class="small text-body-secondary">Archivo XML o clave de acceso del SRI</span></span>
+              <i class="bi bi-chevron-down compra-importador-flecha" aria-hidden="true"></i>
+            </summary>
+            <div class="compra-importador-opciones">
+              <form data-xml-carga class="compra-importador-opcion" action="/compras/documentos/importar-xml" method="post">
+                <label for="compra-xml" class="form-label fw-semibold">Archivo XML</label>
+                <input id="compra-xml" type="file" class="form-control compra-importador-archivo" accept=".xml,application/xml,text/xml" required>
+                <button type="submit" class="btn btn-primary align-self-start"><i class="bi bi-upload me-1" aria-hidden="true"></i>Importar XML</button>
+              </form>
+              <form data-xml-sri class="compra-importador-opcion" action="/compras/documentos/importar-xml" method="post">
+                <label for="compra-clave" class="form-label fw-semibold">Clave de acceso del SRI</label>
+                <input id="compra-clave" name="clave_compra" type="text" inputmode="numeric" pattern="[0-9]{{49}}" maxlength="49" placeholder="49 dígitos" class="form-control" required>
+                <button type="submit" class="btn btn-outline-primary align-self-start"><i class="bi bi-search me-1" aria-hidden="true"></i>Consultar SRI</button>
+              </form>
+            </div>
+          </details>
+          <div class="alert alert-danger mt-3 mb-0" role="alert" data-xml-error hidden></div>
+            <form class="mt-3 d-none" data-xml-confirmar data-formulario-extension method="post" action="/compras/documentos">
               <p class="fw-semibold mb-2" data-xml-factura></p>
               {xml_cabecera}
               {cotejo}
@@ -350,52 +381,72 @@ pub fn formulario_compra(hoy: &str, periodo: u16, puede_cotejar: bool, manual: &
               </div>
               {xml_pie}{xml_adicional}
               <button type="submit" class="btn btn-primary">Confirmar compra del XML</button>
+              <button type="button" class="btn btn-outline-secondary ms-2" data-xml-cancelar>Empezar otra compra</button>
             </form>
-          </div>
         </section>
-        <form class="card" method="post" action="/compras/documentos" data-compra-nativa data-formulario-extension>
-          <div class="card-body d-grid gap-3">
+        <form class="factura-distribucion" method="post" action="/compras/documentos" data-compra-nativa data-formulario-extension>
+          <div class="factura-cuerpo">
             <div class="alert alert-danger mb-0" role="alert" data-compra-error hidden></div>
-            <div class="row g-3">
-              <label class="col-md-8">Proveedor<select name="id_tercero" class="form-select mt-1" required data-select2-url="/compras/documentos/opciones/terceros" data-select2-min="0" data-select2-placeholder="Buscar proveedor"><option value=""></option></select></label>
-              <label class="col-md-4">Fecha de emisión<input name="fecha" type="date" class="form-control mt-1" required min="{periodo}-01-01" max="{periodo}-12-31" value="{fecha}"></label>
-            </div>
-            <section class="ficha-bloque"><h2 class="h6">Datos del comprobante</h2>
-              <label class="form-check mb-2"><input class="form-check-input" type="checkbox" data-compra-serie checked> <span class="form-check-label">Usar la serie de la factura del proveedor</span></label>
-              <div class="row g-3" data-campos-serie>
-                <label class="col-md-4">Establecimiento<input name="establecimiento" class="form-control mt-1" inputmode="numeric" maxlength="3" pattern="(?!000)[0-9]{{3}}" required></label>
-                <label class="col-md-4">Punto de emisión<input name="punto_emision" class="form-control mt-1" inputmode="numeric" maxlength="3" pattern="(?!000)[0-9]{{3}}" required></label>
-                <label class="col-md-4">Secuencial<input name="secuencial" class="form-control mt-1" inputmode="numeric" maxlength="9" pattern="(?!0+$)[0-9]{{1,9}}" required></label>
-                <label class="col-12">Clave de acceso del proveedor<input name="clave_acceso" class="form-control mt-1" inputmode="numeric" maxlength="49" pattern="[0-9]{{49}}"></label>
+            <section class="factura-seccion" aria-labelledby="compra-datos">
+              <h2 id="compra-datos"><i class="bi bi-receipt" aria-hidden="true"></i> Proveedor y comprobante recibido</h2>
+              <div class="row g-3">
+                <div class="col-md-7">
+                  <label class="form-label" for="compra-proveedor">Proveedor</label>
+                  <select id="compra-proveedor" name="id_tercero" class="form-select" required data-select2-url="/compras/documentos/opciones/terceros" data-select2-min="0" data-select2-notificar data-select2-placeholder="Busca por nombre o identificación"><option value=""></option></select>
+                  {editar_proveedor}
+                </div>
+                <div class="col-sm-6 col-md-5">
+                  <label class="form-label" for="compra-fecha">Fecha de emisión</label>
+                  <input id="compra-fecha" name="fecha" type="date" class="form-control" required min="{periodo}-01-01" max="{periodo}-12-31" value="{fecha}">
+                </div>
+                <fieldset class="col-12">
+                  <legend class="fs-6 fw-semibold mb-2">Identificación del comprobante</legend>
+                  <div class="row g-3">
+                    <div class="col-6 col-md-4"><label class="form-label" for="compra-establecimiento">Establecimiento</label><input id="compra-establecimiento" name="establecimiento" class="form-control" inputmode="numeric" maxlength="3" pattern="(?!000)[0-9]{{3}}" placeholder="001" required></div>
+                    <div class="col-6 col-md-4"><label class="form-label" for="compra-punto">Punto de emisión</label><input id="compra-punto" name="punto_emision" class="form-control" inputmode="numeric" maxlength="3" pattern="(?!000)[0-9]{{3}}" placeholder="001" required></div>
+                    <div class="col-6 col-md-4"><label class="form-label" for="compra-numero">Número del comprobante</label><input id="compra-numero" name="secuencial" class="form-control" inputmode="numeric" maxlength="9" pattern="(?!0+$)[0-9]{{1,9}}" placeholder="000000005" required></div>
+                    <div class="col-12"><label class="form-label" for="compra-clave-acceso">Clave de acceso de la factura del proveedor <span class="text-body-secondary">(si aplica)</span></label><input id="compra-clave-acceso" name="clave_acceso" class="form-control font-monospace" inputmode="numeric" maxlength="49" pattern="[0-9]{{49}}" placeholder="49 dígitos"></div>
+                  </div>
+                </fieldset>
+                <div class="col-md-6"><label class="form-label" for="compra-pago">Forma de pago</label><select id="compra-pago" name="forma_pago" class="form-select" required><option value="">Seleccionar</option>{pagos}</select></div>
+                <div class="col-sm-6 col-md-3"><label class="form-label" for="compra-recepcion">Bodega de recepción</label><input id="compra-recepcion" class="form-control" data-compra-bodega data-bodega-principal="{bodega}" value="{bodega}" readonly></div>
+                <div class="col-sm-6 col-md-3"><label class="form-label" for="compra-plazo">Plazo de pago en días</label><input id="compra-plazo" name="plazo_dias" type="number" class="form-control" min="0" max="3650" step="1"><small class="form-text">Sin plazo indicado, se usa la fecha de la factura para la cartera.</small></div>
               </div>
-              <label data-campo-numero hidden>Número de comprobante<input name="numero" class="form-control mt-1" maxlength="60" required disabled></label>
               {cabecera}
             </section>
-            <section class="ficha-bloque"><div class="d-flex justify-content-between align-items-center gap-2 mb-2">
-              <h2 class="h6 mb-0">Productos y servicios</h2><button class="btn btn-sm btn-outline-primary" type="button" data-compra-agregar>Agregar línea</button></div>
-              <p class="small text-body-secondary mb-2">La compra ingresará a la bodega principal cuando incluya productos inventariables. En comprobantes con serie, el IVA se toma del catálogo.</p>
+            <section class="factura-seccion factura-detalle" aria-labelledby="compra-detalle">
+              <div class="factura-seccion-barra"><h2 id="compra-detalle"><i class="bi bi-box-seam" aria-hidden="true"></i> Productos y servicios</h2><button class="btn btn-sm btn-outline-primary" type="button" data-compra-agregar><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Agregar línea</button></div>
+              <p class="form-text">Solo los productos inventariables ingresan a bodega. Puedes seleccionar productos no inventariables para compras de consumo.</p>
               <div class="d-grid gap-2" data-compra-lineas></div>
-              <template data-compra-plantilla><fieldset class="border rounded p-2 row g-2">
-                <label class="col-md-6">Producto o servicio<select name="id_producto" class="form-select mt-1" data-select2-url="/compras/documentos/opciones/productos" data-select2-min="0" data-select2-placeholder="Buscar producto"><option value=""></option></select></label>
-                <label class="col-md-6">Concepto<input name="descripcion" class="form-control mt-1" maxlength="255"></label>
-                <label class="col-sm-3">Cantidad<input name="cantidad" class="form-control mt-1" type="number" step="0.001" min="0.001" max="1000000" value="1" required></label>
-                <label class="col-sm-3">Precio unitario<input name="precio" class="form-control mt-1" type="number" step="0.0001" min="0.0001" max="100000" required></label>
-                <label class="col-sm-2">Descuento USD<input name="descuento" class="form-control mt-1" type="number" step="0.01" min="0" value="0"></label>
-                <label class="col-sm-2" data-compra-tasa>IVA (%)<input name="tasa" class="form-control mt-1" type="number" step="0.01" min="0" max="100" value="0"></label>
-                <div class="col-sm-2 d-flex align-items-end"><button class="btn btn-outline-danger" type="button" data-compra-quitar>Quitar línea</button></div>
+              <template data-compra-plantilla><fieldset class="factura-linea">
+                <div class="factura-linea-conceptos">
+                  <div><label class="w-100"><span class="form-label d-block">Producto o servicio</span><select name="id_producto" class="form-select" required data-select2-url="/compras/documentos/opciones/productos" data-select2-min="0" data-select2-notificar data-select2-placeholder="Busca por nombre o código"><option value=""></option></select></label>{crear_producto}</div>
+                  <label><span class="form-label d-block">Concepto</span><input name="descripcion" class="form-control" maxlength="255"></label>
+                </div>
+                <div class="factura-linea-importes">
+                  <div><label class="form-label">Cantidad</label><input aria-label="Cantidad" name="cantidad" class="form-control" type="number" step="0.001" min="0.001" max="1000000" value="1" required></div>
+                  <div><label class="form-label">Precio unitario</label><input aria-label="Precio unitario" name="precio" class="form-control" type="number" step="0.0001" min="0.0001" max="100000" required></div>
+                  <div><label class="form-label">Impuesto (%)</label><input aria-label="Impuesto (%)" data-compra-tasa class="form-control" type="number" readonly><small class="form-text text-danger" data-factura-iva-origen hidden>Configura el IVA en la ficha del producto.</small></div>
+                  <div><label class="form-label">Descuento USD</label><input aria-label="Descuento USD" name="descuento" class="form-control" type="number" step="0.01" min="0" value="0"></div>
+                  <div class="factura-linea-total"><span class="form-label">Total</span><strong data-compra-linea-total>$0,00</strong></div>
+                  <div class="factura-linea-accion"><button class="btn btn-outline-danger" type="button" data-compra-quitar aria-label="Quitar línea"><i class="bi bi-trash3" aria-hidden="true"></i></button></div>
+                </div>
               </fieldset></template>
               {lineas}
             </section>
-            <div class="row g-3">
-              <label class="col-md-8">Forma de pago<select name="forma_pago" class="form-select mt-1" required><option value="">Seleccionar</option>{pagos}</select></label>
-              <label class="col-md-4">Días de crédito<input name="plazo_dias" type="number" class="form-control mt-1" min="0" max="3650" value="0"></label>
-              <label class="col-12">Observación<textarea name="observacion" class="form-control mt-1" maxlength="500" rows="2"></textarea></label>
-            </div>
-            {pie}{adicional}
+            <section class="factura-seccion"><label class="form-label" for="compra-observacion">Observación</label><textarea id="compra-observacion" name="observacion" class="form-control" maxlength="500" rows="2"></textarea>{pie}</section>
+            {adicional}
           </div>
-          <div class="card-footer d-flex justify-content-end gap-2"><a href="/compras/documentos" class="btn btn-outline-secondary">Cancelar</a>
-            <button type="submit" class="btn btn-primary">Registrar compra</button></div>
-        </form></div></div>{recursos}"#)
+          <aside class="factura-resumen" aria-labelledby="compra-resumen"><section class="factura-seccion">
+            <h2 id="compra-resumen"><i class="bi bi-calculator" aria-hidden="true"></i> Resumen de compra</h2>
+            <dl class="factura-totales" aria-live="polite">
+              <div><dt>Subtotal sin impuestos</dt><dd data-compra-total="subtotal">$0,00</dd></div>
+              <div><dt>Impuesto</dt><dd data-compra-total="impuesto">$0,00</dd></div>
+              <div class="factura-total"><dt>Total</dt><dd data-compra-total="total">$0,00</dd></div>
+            </dl>
+            <button type="submit" class="btn btn-primary w-100"><i class="bi bi-check2-circle me-1" aria-hidden="true"></i>Registrar compra</button>
+          </section></aside>
+        </form></div></div>{recursos}"##)
 }
 
 pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)], extension: &Secciones) -> String {

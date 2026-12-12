@@ -113,18 +113,51 @@
 
     const lineas = formulario.querySelector('[data-compra-lineas]');
     const plantilla = formulario.querySelector('[data-compra-plantilla]');
-    const serie = formulario.querySelector('[data-compra-serie]');
+    const compra = formulario.hasAttribute('data-compra-nativa');
     const retencion = formulario.hasAttribute('data-retencion-nativa');
     const aviso = formulario.querySelector('[data-compra-error]');
     const guardar = formulario.querySelector('button[type="submit"]');
 
-    function prepararCampos() {
-        for (const [selector, visible] of serie ? [['[data-campos-serie]', serie.checked], ['[data-campo-numero]', !serie.checked]] : []) {
-            const grupo = formulario.querySelector(selector);
-            grupo.hidden = !visible;
-            grupo.classList.toggle('d-none', !visible);
-            grupo.querySelectorAll('input').forEach(campo => { campo.disabled = !visible; });
+    const moneda = new Intl.NumberFormat('es-EC', { style: 'currency', currency: 'USD' });
+    function unidades(campo, escala) {
+        const valor = Math.round(campo.valueAsNumber * escala);
+        return Number.isSafeInteger(valor) && valor > 0 ? BigInt(valor) : 0n;
+    }
+
+    function actualizarResumenCompra() {
+        let subtotal = 0n;
+        let impuesto = 0n;
+        let requiereBodega = false;
+        for (const fila of lineas.children) {
+            const producto = fila.querySelector('[name="id_producto"]');
+            const opcion = producto.selectedOptions[0];
+            requiereBodega ||= Boolean(producto.value) && opcion?.dataset.inventariable === 'si';
+            const tasa = fila.querySelector('[data-compra-tasa]');
+            const avisoIva = fila.querySelector('[data-factura-iva-origen]');
+            tasa.value = opcion?.dataset.tasa ?? '';
+            avisoIva.hidden = !producto.value || tasa.value !== '';
+            producto.setCustomValidity(avisoIva.hidden ? '' : avisoIva.textContent);
+
+            const cantidad = unidades(fila.querySelector('[name="cantidad"]'), 1000);
+            const precio = unidades(fila.querySelector('[name="precio"]'), 10000);
+            const descuento = fila.querySelector('[name="descuento"]');
+            const descuentoCentavos = unidades(descuento, 100);
+            const bruto = (cantidad * precio + 50000n) / 100000n;
+            descuento.setCustomValidity(descuentoCentavos > bruto ? 'El descuento no puede superar el importe de la línea.' : '');
+            const base = descuentoCentavos <= bruto ? bruto - descuentoCentavos : 0n;
+            const tributo = (base * unidades(tasa, 100) + 5000n) / 10000n;
+            fila.querySelector('[data-compra-linea-total]').textContent = moneda.format(Number(base + tributo) / 100);
+            subtotal += base;
+            impuesto += tributo;
         }
+        const bodega = formulario.querySelector('[data-compra-bodega]');
+        bodega.value = requiereBodega ? bodega.dataset.bodegaPrincipal : 'No aplica';
+        for (const [campo, centavos] of Object.entries({ subtotal, impuesto, total: subtotal + impuesto })) {
+            formulario.querySelector(`[data-compra-total="${campo}"]`).textContent = moneda.format(Number(centavos) / 100);
+        }
+    }
+
+    function prepararCampos() {
         const filas = [...lineas.children];
         for (const [indice, fila] of filas.entries()) {
             fila.querySelector('[data-compra-quitar]').disabled = filas.length < 2;
@@ -134,14 +167,8 @@
                 });
                 continue;
             }
-            const tasa = fila.querySelector('[data-compra-tasa]');
-            const producto = fila.querySelector('[name="id_producto"]');
-            if (serie) {
-                tasa.hidden = serie.checked;
-                tasa.classList.toggle('d-none', serie.checked);
-                tasa.querySelector('input').disabled = serie.checked;
-                producto.required = serie.checked;
-            } else {
+            if (!compra) {
+                const producto = fila.querySelector('[name="id_producto"]');
                 const iva = fila.querySelector('[data-venta-iva]');
                 const bodega = fila.querySelector('[data-venta-bodega]');
                 iva.classList.toggle('d-none', !!producto.value);
@@ -155,6 +182,7 @@
             }
         }
         formulario.querySelector('[data-compra-agregar]').disabled = filas.length >= 100;
+        if (compra) actualizarResumenCompra();
     }
 
     function agregarLinea() {
@@ -165,12 +193,47 @@
     }
 
     formulario.querySelector('[data-compra-agregar]').addEventListener('click', agregarLinea);
-    serie?.addEventListener('change', prepararCampos);
     lineas.addEventListener('change', prepararCampos);
-    if (!serie && !retencion && window.jQuery) {
+    if (!retencion && window.jQuery) {
         window.jQuery(lineas).on('select2:select select2:clear', '[name="id_producto"]', evento => {
-            const inventariable = evento.params?.data?.inventariable;
-            evento.target.dataset.inventariable = inventariable === false ? 'no' : 'si';
+            const datos = evento.params?.data;
+            if (compra) {
+                const opcion = evento.target.selectedOptions[0];
+                if (evento.target.value && opcion) {
+                    opcion.dataset.tasa = datos?.tasa ?? '';
+                    opcion.dataset.inventariable = datos?.inventariable ? 'si' : 'no';
+                }
+            } else {
+                evento.target.dataset.inventariable = datos?.inventariable === false ? 'no' : 'si';
+            }
+            prepararCampos();
+        });
+    }
+    if (compra) {
+        lineas.addEventListener('input', actualizarResumenCompra);
+        const proveedor = formulario.elements.id_tercero;
+        const editar = formulario.querySelector('[data-compra-editar-proveedor]');
+        proveedor.addEventListener('change', () => {
+            if (!editar) return;
+            editar.hidden = !proveedor.value;
+            editar.href = proveedor.value ? `/proveedores/${encodeURIComponent(proveedor.value)}/edit` : '#';
+        });
+        let selectorAlta = null;
+        lineas.addEventListener('click', evento => {
+            if (evento.target.closest('[data-compra-crear-producto]')) {
+                selectorAlta = evento.target.closest('fieldset').querySelector('[name="id_producto"]');
+            }
+        });
+        document.querySelector('[data-ajax-dialog]')?.addEventListener('aitrol:form-saved', ({ detail }) => {
+            const datos = detail.data;
+            if (!selectorAlta?.isConnected || !datos?.tipo_producto) return;
+            const opcion = new Option(`${datos.codigo} · ${datos.nombre}`, String(datos.id), true, true);
+            opcion.dataset.tasa = datos.tasa ?? '';
+            opcion.dataset.inventariable = datos.tipo_producto === 'producto' ? 'si' : 'no';
+            [...selectorAlta.options].find(anterior => anterior.value === opcion.value)?.remove();
+            selectorAlta.append(opcion);
+            window.jQuery?.(selectorAlta).trigger('change.select2');
+            selectorAlta = null;
             prepararCampos();
         });
     }
@@ -224,10 +287,15 @@
     const panel = document.querySelector('[data-compra-xml]');
     if (!panel) return;
     const carga = panel.querySelector('[data-xml-carga]');
+    const sri = panel.querySelector('[data-xml-sri]');
+    const clave = sri.elements.clave_compra;
     const confirmar = panel.querySelector('[data-xml-confirmar]');
+    const manual = document.querySelector('[data-compra-nativa]');
     const archivo = carga.querySelector('input[type=file]');
-    const revisar = carga.querySelector('button');
-    const registrar = confirmar.querySelector('button');
+    const revisar = carga.querySelector('button[type=submit]');
+    const consultar = sri.querySelector('button[type=submit]');
+    const registrar = confirmar.querySelector('button[type=submit]');
+    const cancelar = confirmar.querySelector('[data-xml-cancelar]');
     const error = panel.querySelector('[data-xml-error]');
     const filas = panel.querySelector('[data-xml-lineas]');
     const plantilla = panel.querySelector('[data-xml-fila]');
@@ -416,30 +484,37 @@
         cambiarModo();
         error.hidden = true;
         confirmar.classList.add('d-none');
+        manual.classList.remove('d-none');
         filas.replaceChildren();
     }
 
-    archivo.addEventListener('change', limpiarRevision);
-    carga.addEventListener('submit', async evento => {
+    function controlesOcupados(ocupado) {
+        for (const campo of [revisar, consultar, archivo, clave, cancelar]) campo.disabled = ocupado;
+    }
+
+    async function revisarFactura(evento) {
         evento.preventDefault();
         if (revisar.disabled) return;
+        const consultarSri = evento.currentTarget === sri;
         limpiarRevision();
-        revisar.disabled = true;
-        archivo.disabled = true;
+        controlesOcupados(true);
         try {
-            const fichero = archivo.files[0];
-            if (!fichero || fichero.size === 0 || fichero.size > 1024 * 1024) {
-                throw new Error('Selecciona un archivo XML de hasta 1 MB.');
+            let xml = '';
+            if (!consultarSri) {
+                const fichero = archivo.files[0];
+                if (!fichero || fichero.size === 0 || fichero.size > 1024 * 1024) {
+                    throw new Error('Selecciona un archivo XML de hasta 1 MB.');
+                }
+                try {
+                    xml = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await fichero.arrayBuffer());
+                } catch {
+                    throw new Error('Selecciona un XML con codificación UTF-8.');
+                }
             }
-            let xml;
-            try {
-                xml = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await fichero.arrayBuffer());
-            } catch {
-                throw new Error('Selecciona un XML con codificación UTF-8.');
-            }
-            const datos = await enviar(carga.action, { xml_compra: xml });
+            const datos = await enviar(carga.action, consultarSri ? { clave_compra: clave.value } : { xml_compra: xml });
+            const fuente = consultarSri ? 'XML autorizado recibido del SRI' : 'XML del proveedor cargado';
             panel.querySelector('[data-xml-factura]').textContent =
-                `${datos.numero} · ${datos.fecha} · ${datos.proveedor} (${datos.ruc}) · USD ${datos.total}`;
+                `${fuente} · ${datos.numero} · ${datos.fecha} · ${datos.proveedor} (${datos.ruc}) · USD ${datos.total}`;
             for (const [indice, linea] of datos.lineas.entries()) {
                 const fila = plantilla.content.cloneNode(true);
                 const [concepto, cantidad, precio, base, iva] = fila.querySelectorAll('td');
@@ -459,24 +534,32 @@
             confirmar.elements.forma_pago.disabled = !datos.requiere_pago;
             confirmar.elements.forma_pago.required = datos.requiere_pago;
             confirmar.classList.remove('d-none');
-            contenido = xml;
+            manual.classList.add('d-none');
+            contenido = consultarSri ? datos.xml_compra : xml;
             factura = datos;
             cambiarModo();
         } catch (fallo) {
             mostrarError(fallo);
         } finally {
-            revisar.disabled = false;
-            archivo.disabled = false;
+            controlesOcupados(false);
         }
+    }
+    archivo.addEventListener('change', limpiarRevision);
+    carga.addEventListener('submit', revisarFactura);
+    sri.addEventListener('submit', revisarFactura);
+    cancelar.addEventListener('click', () => {
+        carga.reset();
+        sri.reset();
+        confirmar.reset();
+        limpiarRevision();
     });
 
     confirmar.addEventListener('submit', async evento => {
         evento.preventDefault();
         if (registrar.disabled || contenido === null) return;
         error.hidden = true;
-        revisar.disabled = true;
+        controlesOcupados(true);
         registrar.disabled = true;
-        archivo.disabled = true;
         try {
             const parametros = {
                 xml_compra: contenido,
@@ -507,8 +590,7 @@
         } catch (fallo) {
             mostrarError(fallo);
             registrar.disabled = false;
-            revisar.disabled = false;
-            archivo.disabled = false;
+            controlesOcupados(false);
         }
     });
 })();

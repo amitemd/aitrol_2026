@@ -1319,8 +1319,18 @@ mod pruebas {
             assert!(pedir("GET", &format!("{diseno}/predeterminados/orden-compra"), &sesion, "", 200).contains("Guardar orden"));
             let alta = "/compras/documentos/crear";
             let inicial = pedir("GET", alta, &sesion, "", 200);
+            for control in ["Importar XML", "Consultar SRI", "Resumen de compra", "Bodega de recepción"] {
+                assert!(inicial.contains(control), "{control}");
+            }
+            db.exec_drop("UPDATE inv_productos SET iva_codigo=4 WHERE id_empresa=? AND id=?",
+                (empresa,id_producto)).unwrap();
+            let catalogo_compra = "/compras/documentos/opciones/productos?q=Producto%20editado";
+            let opciones = pedir("GET", catalogo_compra, &sesion, "", 200);
+            assert!(opciones.contains("Producto editado") && opciones.contains(r#""tasa":15"#));
+            assert!(!pedir("GET", catalogo_compra, &sesion_ajena, "", 200).contains("Producto editado"));
+            pedir("POST", "/compras/documentos/importar-xml", &sesion, r#"{"clave_compra":"123"}"#, 422);
             let formulario_normal = inicial.split_once("data-compra-nativa").unwrap().1;
-            let comprobante = formulario_normal.split_once("Datos del comprobante").unwrap().1.split_once("</section>").unwrap().0;
+            let comprobante = formulario_normal.split_once("Proveedor y comprobante recibido").unwrap().1.split_once("</section>").unwrap().0;
             assert!(comprobante.contains("campos_personalizados[orden_cliente]"));
             assert!(comprobante.contains(r#"data-formulario-zona="cabecera""#));
             let formulario_compra = json!({"titulo":"Ampliación de compras", "lienzo":{"base":"compra","elementos":[
@@ -1361,7 +1371,7 @@ mod pruebas {
             assert!(publicada.contains(&format!("{diseno}?q={q}&tipo=predeterminado&publicado=1")));
             let publicada = pedir("GET", alta, &sesion, "", 200);
             let formulario_normal = publicada.split_once("data-compra-nativa").unwrap().1;
-            let comprobante = formulario_normal.split_once("Datos del comprobante").unwrap().1.split_once("</section>").unwrap().0;
+            let comprobante = formulario_normal.split_once("Proveedor y comprobante recibido").unwrap().1.split_once("</section>").unwrap().0;
             assert!(comprobante.contains("--fd-columnas:4;--fd-alto-objeto:80px;min-height:80px;--fd-pos-x:24px;--fd-pos-y:10px"));
             assert!(formulario_normal.split_once("Productos y servicios").unwrap().1.contains("Artículo de referencia"));
             assert_eq!(formulario_normal.matches(r#"name="revision_campos""#).count(), 1);
@@ -2414,8 +2424,8 @@ mod pruebas {
             "CREATE TABLE public.inv_bodegas (id BIGINT PRIMARY KEY, id_empresa BIGINT, nombre TEXT)",
             "CREATE TABLE public.com_sri_consultas (id BIGINT PRIMARY KEY, id_empresa BIGINT, id_documento BIGINT, estado TEXT)",
             "ALTER TABLE erp_empresas ADD COLUMN ruc TEXT DEFAULT '1000000000001', ADD COLUMN direccion TEXT DEFAULT 'Matriz', ADD COLUMN activo BOOLEAN DEFAULT TRUE",
-            "ALTER TABLE inv_bodegas ADD COLUMN id_sucursal BIGINT, ADD COLUMN activo BOOLEAN DEFAULT TRUE",
-            "INSERT INTO inv_bodegas (id,id_empresa,id_sucursal,nombre) VALUES (7,1,2,'Bodega del Sur'),(8,2,3,'Bodega ajena')",
+            "ALTER TABLE inv_bodegas ADD COLUMN id_sucursal BIGINT, ADD COLUMN activo BOOLEAN DEFAULT TRUE, ADD COLUMN codigo TEXT, ADD COLUMN es_principal BOOLEAN DEFAULT TRUE",
+            "INSERT INTO inv_bodegas (id,id_empresa,id_sucursal,codigo,nombre) VALUES (7,1,2,'001','Bodega del Sur'),(8,2,3,'002','Bodega ajena')",
             "UPDATE erp_sucursales SET establecimiento_sri = '001',punto_emision_sri = '002' WHERE id = 2",
             "CREATE TABLE public.personas (id BIGINT PRIMARY KEY,nombre TEXT,apellido TEXT,identificacion TEXT,id_tipo_identificacion BIGINT,direccion TEXT,telefono TEXT,email TEXT)",
             "CREATE TABLE public.erp_clientes (id BIGINT PRIMARY KEY,id_empresa BIGINT,id_persona BIGINT,activo BOOLEAN)",
@@ -2592,7 +2602,7 @@ mod pruebas {
             let xml = crate::modulos::comercial::comprobante_xml_prueba();
             let datos_xml = json!({"xml_compra":xml,"productos":[null]}).to_string();
             let alta = peticion("GET", "/compras/documentos/crear", &ana, "");
-            assert!(alta.starts_with("HTTP/1.1 200") && alta.contains("Revisar XML"));
+            assert!(alta.starts_with("HTTP/1.1 200") && alta.contains("Importar XML"));
             let vista = peticion("POST", "/compras/documentos/importar-xml", &ana, &datos_xml);
             assert!(vista.starts_with("HTTP/1.1 200") && vista.contains("26.88"), "{vista:.400}");
             let guardada = peticion("POST", "/compras/documentos", &ana, &datos_xml);
