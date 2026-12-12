@@ -13,6 +13,12 @@
         aviso.before(conexion);
     }
     const tarjetas = [...panel.querySelectorAll('[data-mantenimiento-accion]')];
+    const horaGuayaquil = new Intl.DateTimeFormat('es-EC', {
+        timeZone: 'America/Guayaquil',
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    });
+    const fechaSinZona = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/;
     const opciones = {
         pendiente: ['Pendiente', 'secondary'],
         ejecutando: ['En ejecución', 'primary'],
@@ -32,6 +38,21 @@
         }
     }
 
+    function mostrarFecha(elemento, valor) {
+        const iso = valor.replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1');
+        // La cola guarda en UTC y los motores SQL pueden devolver la fecha sin zona.
+        const fecha = new Date(fechaSinZona.test(valor) ? iso + 'Z' : iso);
+        if (Number.isNaN(fecha.getTime())) {
+            elemento.removeAttribute('datetime');
+            elemento.removeAttribute('title');
+            elemento.textContent = valor;
+            return;
+        }
+        elemento.dateTime = fecha.toISOString();
+        elemento.title = 'Hora de Guayaquil, Ecuador';
+        elemento.textContent = horaGuayaquil.format(fecha);
+    }
+
     function mostrar(datos) {
         ocupado = datos.ocupado;
         for (const tarjeta of tarjetas) {
@@ -41,7 +62,7 @@
             distintivo.className = 'badge text-bg-' + color;
             distintivo.textContent = estado;
             tarjeta.querySelector('[data-mantenimiento-detalle]').textContent = registro?.detalle ?? '';
-            tarjeta.querySelector('[data-mantenimiento-fecha]').textContent = registro?.finalizado_at ?? registro?.iniciado_at ?? '';
+            mostrarFecha(tarjeta.querySelector('[data-mantenimiento-fecha]'), registro?.finalizado_at ?? registro?.iniciado_at ?? '');
         }
         actualizarBotones();
     }
@@ -109,5 +130,9 @@
         }
     });
 
+    for (const tarjeta of tarjetas) {
+        const fecha = tarjeta.querySelector('[data-mantenimiento-fecha]');
+        mostrarFecha(fecha, fecha.dateTime || fecha.textContent.trim());
+    }
     consultar();
 })();

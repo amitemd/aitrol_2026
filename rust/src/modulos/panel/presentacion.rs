@@ -172,7 +172,7 @@ pub fn shell(
     } else if activa == "caja-bancos.extractos.index" {
         r#"<script src="/adjuntos.js?v=20261207" defer></script>"#
     } else if activa == "configuracion.mantenimiento.index" {
-        r#"<script src="/mantenimiento.js?v=20261212" defer></script>"#
+        r#"<script src="/mantenimiento.js?v=20261212-hora" defer></script>"#
     } else {
         ""
     };

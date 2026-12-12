@@ -65,5 +65,5 @@
 @endsection
 
 @push('scripts')
-    <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('mantenimiento.js') }}?v=20261212" defer></script>
+    <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('mantenimiento.js') }}?v=20261212-hora" defer></script>
 @endpush

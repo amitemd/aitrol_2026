@@ -188,6 +188,8 @@ En una base PostgreSQL descartable con nombres físicos, las siete acciones sin 
 
 La vista nativa de Mantenimiento usa el mismo encabezado y los márgenes de Sucursales. Edge verificó la cuadrícula y la posición de las acciones de Rust por encima de la salida de estado a 1440 y 390 px.
 
+Las tarjetas de Mantenimiento muestran las fechas de inicio y fin en `America/Guayaquil`. La conversión aplica al abrir la pantalla y al refrescar el estado. Se comprobó con distintas zonas locales y con una fecha que cambia de día al convertirse desde UTC.
+
 ## Revisión administrativa de aitrol_2026 - copia
 
 El inventario se obtuvo de `php artisan route:list --json` ejecutado sobre `aitrol_2026 - copia` y se cruzó con los registros Axum. Los conteos de esta revisión toman las rutas web de los 12 prefijos de la tabla. Excluyen API, configuración ambulatoria y rutas transversales, que conservan su inventario general. Una coincidencia exige URI y al menos un método HTTP común.
