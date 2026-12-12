@@ -108,8 +108,8 @@ fn consultar(
     )?;
     let ids: Vec<_> = filas.iter().map(|fila| fila.0).collect();
     let asientos=referencias(db,ambito.empresa,&ids)?;
-    let mut autores = if matches!(registro, Registro::Venta | Registro::Compra) {
-        auditoria_facturas(db, ambito, &ids)?
+    let mut autores = if registro.origen().0 == "ventas" || matches!(registro, Registro::Compra) {
+        auditoria_documentos(db, ambito, &ids)?
     } else { BTreeMap::new() };
     let saldos=if matches!(registro,Registro::Venta) { super::cobro::saldos(db,ambito,&ids)? } else { BTreeMap::new() };
     let estados=if matches!(registro,Registro::Venta) { super::sri::estados(db,ambito.empresa,&ids)? } else { BTreeMap::new() };
@@ -151,7 +151,7 @@ fn consultar(
 
 type Referencia = (Option<(u64,u64)>, Option<(u64,u64)>);
 
-fn auditoria_facturas(db: &mut Conexion, ambito: &Ambito, ids: &[u64]) -> mysql::Result<BTreeMap<u64,[Option<String>;4]>> {
+fn auditoria_documentos(db: &mut Conexion, ambito: &Ambito, ids: &[u64]) -> mysql::Result<BTreeMap<u64,[Option<String>;4]>> {
     if ids.is_empty() { return Ok(BTreeMap::new()); }
     let marcas = vec!["?"; ids.len()].join(",");
     let p = Params::Positional([ambito.empresa,ambito.sucursal].into_iter().chain(ids.iter().copied()).map(Value::from).collect());

@@ -31,6 +31,7 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     let por_pagina = filtros.por_pagina;
     let total = pagina.total;
     let (tercero, subtitulo) = if registro.origen().0 == "ventas" { ("Cliente","Ventas") } else { ("Proveedor","Compras") };
+    let auditoria_visible = factura || subtitulo == "Ventas";
     let numero_titulo = if matches!(registro,Registro::Compra) { "Número de comprobante" } else { "Número" };
     let buscar_texto = if matches!(registro,Registro::Compra) { "Número, clave de acceso o proveedor" }
         else if registro.origen().0 == "ventas" { "Número o cliente" } else { "Número o proveedor" };
@@ -50,7 +51,7 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     let aprobaciones = if matches!(registro, Registro::OrdenCompra) && acciones.aprobaciones {
         r#"<a class="btn btn-outline-primary" href="/compras/ordenes-compra/aprobaciones">Aprobaciones</a>"#
     } else { "" };
-    let titulos_auditoria = if factura {
+    let titulos_auditoria = if auditoria_visible {
         "<th>Creado por</th><th>Creado el</th><th>Modificado por</th><th>Modificado el</th>"
     } else { "" };
     let mut html = format!(
@@ -71,7 +72,7 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
       <thead class="clientes-tabla-cabecera"><tr><th>{numero_titulo}</th><th>Fecha</th><th>{tercero}</th><th class="text-end">Total</th><th>Estado</th>{titulos_auditoria}<th scope="col" class="text-end">Acciones</th></tr></thead><tbody>"#
     );
     if pagina.documentos.is_empty() {
-        let columnas = if factura { 10 } else { 6 };
+        let columnas = if auditoria_visible { 10 } else { 6 };
         write!(html,r#"<tr><td colspan="{columnas}" class="text-center p-4 text-body-secondary">No hay documentos para los filtros seleccionados.</td></tr>"#).unwrap();
     }
     for d in &pagina.documentos {
@@ -108,7 +109,7 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
                 [numero,reversion].into_iter().flatten().collect::<Vec<_>>().join(" · ")).unwrap();
         }
         let mut auditoria = String::new();
-        if factura {
+        if auditoria_visible {
             for celda in &d.acciones.auditoria {
                 write!(auditoria,r#"<td class="text-nowrap">{}</td>"#,escapar(celda.as_deref().unwrap_or("—"))).unwrap();
             }
@@ -272,22 +273,20 @@ pub(super) fn formulario_cobro(d: &Documento, hoy: &str, saldo: u64, cuentas: &[
     let deshabilitado=if cuentas.is_empty() { " disabled" } else { "" };
     let aviso=if cuentas.is_empty() { r#"<p class="alert alert-warning">Configura una caja o cuenta bancaria en USD para esta sucursal.</p>"# } else { "" };
     let maximo=super::xml_compra::decimal(saldo.min(10_000_000_000),2);
-    format!(r#"<div class="app-content-header"><div class="container-fluid">
-        <a href="/ventas/documentos" class="text-decoration-none"><i class="bi bi-arrow-left" aria-hidden="true"></i> Facturas de venta</a>
-        <h1 class="fs-3 mt-2 mb-0">Registrar cobro</h1></div></div>
-        <div class="app-content"><div class="container-fluid">
+    format!(r#"<div class="app-content py-3"><div class="container-fluid">
         <form method="post" action="/ventas/documentos/{}/cobro" class="card" data-cobro-venta>
-          <div class="card-body"><p class="fw-semibold">{} · {}</p><p>Saldo pendiente <strong>USD {}</strong></p>{aviso}
+          <h1 class="card-header fs-5">Registrar cobro</h1>
+          <div class="card-body"><p>{} · {}</p><p class="fw-semibold">Saldo por cobrar · USD {}</p>{aviso}
             <div class="alert alert-danger" role="alert" hidden data-respaldo-error></div>
             <input type="hidden" name="clave_operacion" value="{clave}">
-            <div class="row g-3"><label class="col-md-6">Caja o banco<select class="form-select mt-1" name="id_cuenta" required>
-              <option value="">Selecciona una cuenta</option>{opciones}</select></label>
-            <label class="col-md-3">Fecha<input type="date" class="form-control mt-1" name="fecha" value="{hoy}" max="{hoy}" min="{}" required></label>
-            <label class="col-md-3">Importe USD<input type="number" class="form-control mt-1" name="importe" value="{maximo}" min="0.01" max="{maximo}" step="0.01" required></label>
-            <label class="col-12">Referencia<input class="form-control mt-1" name="referencia" maxlength="120" required></label></div>
+            <div class="row g-3"><div class="col-md-6"><label class="form-label" for="cobro-cuenta">Caja o banco que recibió el pago</label><select id="cobro-cuenta" class="form-select" name="id_cuenta" required>
+              <option value="">Seleccionar cuenta</option>{opciones}</select></div>
+            <div class="col-md-6"><label class="form-label" for="cobro-fecha">Fecha del pago</label><input id="cobro-fecha" type="date" class="form-control" name="fecha" value="{hoy}" max="{hoy}" min="{}" required></div>
+            <div class="col-md-6"><label class="form-label" for="cobro-importe">Importe recibido</label><input id="cobro-importe" type="number" class="form-control" name="importe" value="{maximo}" min="0.01" max="{maximo}" step="0.01" required></div>
+            <div class="col-md-6"><label class="form-label" for="cobro-referencia">Referencia o número de recibo</label><input id="cobro-referencia" class="form-control" name="referencia" maxlength="120" required></div></div>
           </div><div class="card-footer d-flex justify-content-end gap-2">
             <a href="/ventas/documentos" class="btn btn-outline-secondary">Cancelar</a>
-            <button type="submit" class="btn btn-primary"{deshabilitado}>Registrar cobro</button>
+            <button type="submit" class="btn btn-primary"{deshabilitado}>Confirmar cobro</button>
           </div></form></div></div>"#,d.id,escapar(&d.numero),escapar(&d.tercero),importe(saldo),escapar(&d.fecha))
 }
 
@@ -454,7 +453,7 @@ pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)], exte
     let (cabecera, lineas, pie, adicional) = (extension.zona("cabecera"), extension.zona("lineas"), extension.zona("pie"), extension.al_final());
     let fecha = if hoy.starts_with(&periodo.to_string()) { hoy.to_owned() } else { format!("{periodo}-12-31") };
     let pagos: String = super::compra::PAGOS.iter().map(|(codigo, texto)|
-        format!(r#"<option value="{codigo}">{}</option>"#, escapar(texto))).collect();
+        format!(r#"<option value="{codigo}">{codigo} - {}</option>"#, escapar(texto))).collect();
     let bodegas: String = bodegas.iter().map(|(id, nombre)|
         format!(r#"<option value="{id}">{}</option>"#, escapar(nombre))).collect();
     let tarifas: String = super::venta::TARIFAS.iter().map(|(codigo, tasa)| {
@@ -465,83 +464,143 @@ pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)], exte
         };
         format!(r#"<option value="{codigo}">{etiqueta}</option>"#)
     }).collect();
-    format!(r#"<div class="app-content-header"><div class="container-fluid">
-        <a class="text-decoration-none" href="/ventas/documentos"><i class="bi bi-arrow-left" aria-hidden="true"></i> Lista de ventas</a>
-        <h1 class="fs-3 mb-0 mt-2">Nueva factura</h1>
-        <p class="text-body-secondary mb-0">Período {periodo} · USD</p></div></div>
-        <div class="app-content"><div class="container-fluid">
-        <form class="card" method="post" action="/ventas/documentos" data-venta-nativa data-formulario-extension>
-          <div class="card-body d-grid gap-3">
+    format!(r#"<link rel="stylesheet" href="/factura-venta.css">
+        <div class="app-content factura-venta py-3 py-lg-4"><div class="container-fluid">
+        <header class="factura-cabecera"><div>
+          <a href="/ventas/documentos" data-workspace-link="ventas.documentos.index" data-workspace-label="Lista de ventas" data-workspace-forward><i class="bi bi-arrow-left" aria-hidden="true"></i> Lista de ventas</a>
+          <h1>Nueva factura</h1><p>Período {periodo} · USD</p>
+        </div></header>
+        <form class="factura-distribucion" method="post" action="/ventas/documentos" data-venta-nativa data-formulario-extension>
+          <div class="factura-cuerpo">
             <div class="alert alert-danger mb-0" role="alert" data-compra-error hidden></div>
-            <section class="ficha-bloque"><h2 class="h6">Cliente y comprobante</h2><div class="row g-3">
-              <label class="col-md-8">Cliente<select name="id_tercero" class="form-select mt-1" required
-                data-select2-url="/ventas/documentos/opciones/terceros" data-select2-min="0" data-select2-placeholder="Buscar cliente"><option value=""></option></select></label>
-              <label class="col-md-4">Fecha de emisión<input name="fecha" type="date" class="form-control mt-1" required min="{periodo}-01-01" max="{fecha}" value="{fecha}"></label>
-            </div>{cabecera}</section>
-            <section class="ficha-bloque"><div class="d-flex justify-content-between align-items-center gap-2 mb-2">
-              <h2 class="h6 mb-0">Productos y servicios</h2><button class="btn btn-sm btn-outline-primary" type="button" data-compra-agregar>Agregar línea</button></div>
-              <p class="small text-body-secondary mb-2">Elige la bodega para cada producto inventariable. Indica el IVA para los conceptos manuales.</p>
+            <section class="factura-seccion" aria-labelledby="factura-encabezado-datos">
+              <h2 id="factura-encabezado-datos"><i class="bi bi-person-vcard" aria-hidden="true"></i> Cliente y comprobante</h2>
+              <div class="row g-3">
+                <div class="col-lg-8"><label class="form-label" for="factura-cliente">Cliente</label>
+                  <select id="factura-cliente" name="id_tercero" class="form-select" required data-select2-notificar
+                    data-select2-url="/ventas/documentos/opciones/terceros" data-select2-min="0" data-select2-placeholder="Busca por nombre o identificación"><option value=""></option></select></div>
+                <div class="col-sm-5 col-lg-4"><label class="form-label" for="factura-fecha">Fecha de emisión</label>
+                  <input id="factura-fecha" name="fecha" type="date" class="form-control" required min="{periodo}-01-01" max="{fecha}" value="{fecha}"></div>
+                <div class="col-12" data-venta-contacto hidden><div class="row g-3">
+                  <label class="col-md-4"><span class="form-label d-block">Dirección</span><input class="form-control" data-venta-contacto-campo="direccion" placeholder="Sin registrar" readonly></label>
+                  <label class="col-md-4"><span class="form-label d-block">Teléfono</span><input class="form-control" data-venta-contacto-campo="telefono" placeholder="Sin registrar" readonly></label>
+                  <label class="col-md-4"><span class="form-label d-block">Correo electrónico</span><input class="form-control" data-venta-contacto-campo="email" placeholder="Sin registrar" readonly></label>
+                </div></div>
+              </div>{cabecera}
+            </section>
+            <section class="factura-seccion factura-detalle" aria-labelledby="factura-encabezado-detalle">
+              <div class="factura-seccion-barra"><h2 id="factura-encabezado-detalle"><i class="bi bi-box-seam" aria-hidden="true"></i> Productos y servicios</h2>
+                <button class="btn btn-sm btn-outline-primary" type="button" data-compra-agregar><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Agregar línea</button></div>
+              <p class="small text-body-secondary">Elige la bodega de salida de cada producto. El IVA se toma de su ficha. Si ingresas un servicio manual, indica su tratamiento de IVA.</p>
               <div class="d-grid gap-2" data-compra-lineas></div>
-              <template data-compra-plantilla><fieldset class="border rounded p-2 row g-2">
-                <label class="col-lg-4">Producto o servicio<select name="id_producto" class="form-select mt-1"
-                  data-select2-url="/ventas/documentos/opciones/productos" data-select2-min="0" data-select2-placeholder="Buscar producto"><option value=""></option></select></label>
-                <label class="col-lg-4">Concepto<input name="descripcion" class="form-control mt-1" maxlength="255"></label>
-                <label class="col-lg-4" data-venta-bodega>Bodega<select name="id_bodega" class="form-select mt-1"><option value="">Seleccionar</option>{bodegas}</select></label>
-                <label class="col-sm-3">Cantidad<input name="cantidad" class="form-control mt-1" type="number" step="0.001" min="0.001" max="1000000" value="1" required></label>
-                <label class="col-sm-3">Precio unitario<input name="precio" class="form-control mt-1" type="number" step="0.0001" min="0.0001" max="100000" required></label>
-                <label class="col-sm-2">Descuento USD<input name="descuento" class="form-control mt-1" type="number" step="0.01" min="0" value="0"></label>
-                <label class="col-sm-2" data-venta-iva>IVA<select name="iva_codigo" class="form-select mt-1" required><option value="">Seleccionar</option>{tarifas}</select></label>
-                <div class="col-sm-2 d-flex align-items-end"><button class="btn btn-outline-danger" type="button" data-compra-quitar>Quitar línea</button></div>
+              <template data-compra-plantilla><fieldset class="factura-linea">
+                <div class="factura-linea-conceptos">
+                  <label><span class="form-label d-block">Producto</span><select name="id_producto" class="form-select"
+                    data-select2-url="/ventas/documentos/opciones/productos" data-select2-min="0" data-select2-placeholder="Buscar producto"><option value=""></option></select></label>
+                  <label data-venta-bodega data-factura-bodega-bloque hidden><span class="form-label d-block">Bodega de salida</span><select name="id_bodega" class="form-select" data-select2-nativo disabled><option value="">Elegir bodega</option>{bodegas}</select></label>
+                  <label><span class="form-label d-block">Concepto</span><input name="descripcion" class="form-control" placeholder="Descripción del servicio o del producto" maxlength="255"></label>
+                </div>
+                <div class="factura-linea-importes">
+                  <div><span class="form-label">Cantidad</span><input aria-label="Cantidad" name="cantidad" class="form-control" type="number" inputmode="decimal" step="0.001" min="0.001" max="1000000" value="1" required></div>
+                  <div><span class="form-label">Precio unitario</span><input aria-label="Precio unitario" name="precio" class="form-control" type="number" inputmode="decimal" step="0.0001" min="0.0001" max="100000" required></div>
+                  <div><span class="form-label">Descuento USD</span><input aria-label="Descuento USD" name="descuento" class="form-control" type="number" inputmode="decimal" step="0.01" min="0" value="0"></div>
+                  <div data-venta-iva><span class="form-label">IVA</span><select name="iva_codigo" aria-label="IVA" class="form-select" data-select2-nativo required><option value="">Elegir</option>{tarifas}</select>
+                    <small class="text-body-secondary" data-factura-iva-origen hidden>IVA de la ficha</small></div>
+                  <div class="factura-linea-total"><span class="form-label">Total línea</span><strong data-venta-linea-total>$0,00</strong></div>
+                  <div class="factura-linea-accion"><button class="btn btn-outline-danger" type="button" data-compra-quitar aria-label="Quitar línea" title="Quitar línea"><i class="bi bi-trash" aria-hidden="true"></i></button></div>
+                </div>
               </fieldset></template>
               {lineas}
             </section>
-            <section class="ficha-bloque"><h2 class="h6">Pago e información adicional</h2><div class="row g-3">
-              <label class="col-md-8">Forma de pago<select name="forma_pago" class="form-select mt-1" required><option value="">Seleccionar</option>{pagos}</select></label>
-              <label class="col-md-4">Días de crédito<input name="plazo_dias" type="number" class="form-control mt-1" min="0" max="3650" value="0"></label>
-              <label class="col-12">Observación<textarea name="observacion" class="form-control mt-1" maxlength="500" rows="2"></textarea></label>
-              <label class="col-12"><input class="form-check-input" type="checkbox" name="aplicar_propina" value="1"> Aplicar propina (10 %)</label>
-            </div>{pie}</section>
+            <section class="factura-seccion" aria-labelledby="factura-encabezado-pago">
+              <h2 id="factura-encabezado-pago"><i class="bi bi-credit-card" aria-hidden="true"></i> Pago e información adicional</h2>
+              <div class="row g-3">
+                <div class="col-md-8"><label class="form-label" for="factura-pago">Forma de pago</label>
+                  <select id="factura-pago" name="forma_pago" class="form-select" required><option value="">Selecciona una forma de pago</option>{pagos}</select></div>
+                <div class="col-md-4"><label class="form-label" for="factura-plazo">Días de crédito</label>
+                  <input id="factura-plazo" name="plazo_dias" type="number" class="form-control" min="0" max="3650" value="0"></div>
+                <div class="col-12"><label class="form-label" for="factura-observacion">Observación <span class="text-body-secondary fw-normal">opcional</span></label>
+                  <textarea id="factura-observacion" name="observacion" class="form-control" maxlength="500" rows="2"></textarea></div>
+                <div class="col-12">
+                  <div class="d-flex flex-wrap align-items-center gap-2 mb-2"><span class="form-label mb-0">Datos adicionales</span>
+                    <button type="button" class="btn btn-sm btn-outline-primary" data-venta-adicional-agregar><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Agregar dato</button></div>
+                  <div class="d-grid gap-2" data-venta-adicionales></div>
+                  <template data-venta-adicional-plantilla><div class="d-flex flex-wrap flex-sm-nowrap align-items-center gap-2" data-venta-adicional>
+                    <input type="text" class="form-control" maxlength="299" aria-label="Nombre del dato adicional" placeholder="Nombre" data-venta-adicional-campo="nombre" required>
+                    <input type="text" class="form-control" maxlength="299" aria-label="Valor del dato adicional" placeholder="Dato" data-venta-adicional-campo="valor" required>
+                    <button type="button" class="btn btn-outline-danger" data-venta-adicional-quitar aria-label="Quitar dato adicional"><i class="bi bi-trash" aria-hidden="true"></i></button>
+                  </div></template>
+                </div>
+              </div>{pie}
+            </section>
             {adicional}
           </div>
-          <div class="card-footer d-flex justify-content-end gap-2"><a href="/ventas/documentos" class="btn btn-outline-secondary">Cancelar</a>
-            <button type="submit" class="btn btn-primary">Registrar factura</button></div>
+          <aside class="factura-resumen" data-venta-resumen aria-labelledby="factura-encabezado-total">
+            <section class="factura-seccion">
+              <h2 id="factura-encabezado-total"><i class="bi bi-calculator" aria-hidden="true"></i> Resumen de factura</h2>
+              <dl class="factura-totales" aria-live="polite">
+                <div><dt>Subtotal bruto</dt><dd data-venta-total="bruto">$0,00</dd></div>
+                <div><dt>Descuento</dt><dd data-venta-total="descuento">$0,00</dd></div>
+                <div><dt>Base sin impuestos</dt><dd data-venta-total="base">$0,00</dd></div>
+                <div><dt>IVA</dt><dd data-venta-total="iva">$0,00</dd></div>
+                <div><dt><label class="d-flex align-items-center gap-2"><input class="form-check-input mt-0" type="checkbox" name="aplicar_propina" value="1">Propina (10 %)</label></dt>
+                  <dd data-venta-total="propina">$0,00</dd></div>
+                <div class="factura-total"><dt>Total</dt><dd data-venta-total="total">$0,00</dd></div>
+              </dl>
+              <button type="submit" class="btn btn-primary w-100"><i class="bi bi-check2-circle me-1" aria-hidden="true"></i>Registrar factura</button>
+              <p class="small text-danger mt-2 mb-0" role="status" data-venta-tarifas-estado hidden>No se pudieron consultar las tarifas de IVA de la fecha seleccionada.</p>
+              <p class="small text-body-secondary mt-3 mb-0">Registro en Aitrol. La emisión electrónica requiere firma y autorización del SRI.</p>
+            </section>
+          </aside>
         </form></div></div>{recursos}"#)
 }
 
-pub(in crate::modulos) fn formulario_retencion_recibida(hoy: &str, periodo: u16, origen: Option<&(u64, String)>, extension: &Secciones) -> String {
+pub(in crate::modulos) fn formulario_retencion_recibida(hoy: &str, periodo: u16, origen: Option<&(u64, String, u64, u64)>, extension: &Secciones) -> String {
     let recursos = extension.recursos();
     let (cabecera, lineas, pie, adicional) = (extension.zona("cabecera"), extension.zona("lineas"), extension.zona("pie"), extension.al_final());
     let fecha = if hoy.get(..4).is_some_and(|anio| anio.parse() == Ok(periodo)) { hoy.to_owned() } else { format!("{periodo}-01-01") };
-    let origen = origen.map(|(id,texto)| format!(r#"<option value="{id}" selected>{}</option>"#, escapar(texto))).unwrap_or_default();
-    format!(r#"<div class="app-content-header"><div class="container-fluid">
-        <a href="/ventas/retenciones" class="text-decoration-none"><i class="bi bi-arrow-left" aria-hidden="true"></i> Retenciones de venta</a>
-        <h1 class="fs-3 mt-2 mb-0">Registrar retención recibida</h1></div></div>
-      <div class="app-content"><div class="container-fluid">
+    let origen = origen.map(|(id,texto,subtotal,impuesto)| format!(
+        r#"<option value="{id}" data-base-renta="{}" data-base-iva="{}" selected>{}</option>"#,
+        super::xml_compra::decimal(*subtotal,2), super::xml_compra::decimal(*impuesto,2), escapar(texto)
+    )).unwrap_or_default();
+    format!(r#"<div class="app-content py-3"><div class="container-fluid">
       <form class="card" method="post" action="/ventas/retenciones" data-retencion-nativa data-formulario-extension>
+        <h1 class="card-header fs-5">Registrar retención recibida</h1>
         <div class="card-body">
           <div class="alert alert-danger" data-compra-error hidden role="alert"></div>
           <div class="row g-3">
-            <label class="col-md-6">Factura de origen<select class="form-select mt-1" name="id_documento_origen" required
-              data-select2-url="/ventas/retenciones/opciones/origenes" data-select2-min="0" data-select2-placeholder="Buscar por número o cliente"><option value=""></option>{origen}</select></label>
-            <label class="col-md-3">Número de retención<input class="form-control mt-1" name="numero" required maxlength="60"></label>
-            <label class="col-md-3">Fecha<input type="date" class="form-control mt-1" name="fecha" value="{fecha}" min="{periodo}-01-01" max="{hoy}" required></label>
-            <label class="col-12">Observación<textarea class="form-control mt-1" name="observacion" maxlength="500" rows="2"></textarea></label>
+            <div class="col-sm-6"><label class="form-label" for="com-numero">Número de documento</label><input id="com-numero" class="form-control" name="numero" required maxlength="60"></div>
+            <div class="col-sm-6"><label class="form-label" for="com-fecha">Fecha</label><input id="com-fecha" type="date" class="form-control" name="fecha" value="{fecha}" min="{periodo}-01-01" max="{hoy}" required></div>
+            <div class="col-12"><label class="form-label" for="com-tercero">Documento de origen</label>
+              <select id="com-tercero" class="form-select" name="id_documento_origen" required data-select2-notificar
+                data-select2-url="/ventas/retenciones/opciones/origenes" data-select2-min="0" data-select2-placeholder="Buscar por número o cliente"><option value=""></option>{origen}</select></div>
+            <div class="col-12" data-retencion-venta-bases hidden><div class="d-flex flex-wrap gap-3 rounded border bg-body-tertiary px-3 py-2">
+              <span>Subtotal sin IVA <strong class="ms-1" data-retencion-venta-base="renta"></strong></span>
+              <span>IVA de la factura <strong class="ms-1" data-retencion-venta-base="iva"></strong></span>
+            </div></div>
+            <div class="col-12"><label class="form-label" for="com-observacion">Observación</label><textarea id="com-observacion" class="form-control" name="observacion" maxlength="500" rows="2"></textarea></div>
           </div>
           {cabecera}
           <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mt-4 mb-2">
-            <h2 class="h6 mb-0">Conceptos de retención</h2>
-            <button class="btn btn-sm btn-outline-primary" type="button" data-compra-agregar>Agregar línea</button></div>
-          <div data-compra-lineas></div>
-          <template data-compra-plantilla><fieldset class="row g-2 border rounded mx-0 p-2 mb-2 align-items-end">
-            <label class="col-md-2">Impuesto<select class="form-select mt-1" data-retencion-campo="tipo_retencion" required>
-              <option value="renta">Renta</option><option value="iva">IVA</option></select></label>
-            <label class="col-md-2">Código<input class="form-control mt-1" data-retencion-campo="codigo_retencion" maxlength="32" required></label>
-            <label class="col-md-5">Descripción<input class="form-control mt-1" data-retencion-campo="descripcion" maxlength="255" required></label>
-            <label class="col-md-2">Porcentaje<input type="number" class="form-control mt-1" data-retencion-campo="porcentaje_retencion" min="0.01" max="100" step="0.01" required></label>
-            <div class="col-md-1"><button type="button" class="btn btn-outline-danger" data-compra-quitar aria-label="Quitar línea"><i class="bi bi-trash" aria-hidden="true"></i></button></div>
-          </fieldset></template>
-          <p class="small text-body-secondary mb-0">La base se toma de la factura de origen según el impuesto seleccionado.</p>
-          {lineas}{pie}{adicional}
+            <h2 class="h6 mb-0">Detalle de retenciones</h2>
+            <button class="btn btn-sm btn-outline-primary" type="button" data-compra-agregar><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Agregar línea</button></div>
+          <div class="d-grid gap-2" data-compra-lineas></div>
+          <template data-compra-plantilla><fieldset class="rounded border p-3" data-comercial-linea>
+            <legend class="visually-hidden">Línea de retención</legend><div class="row g-2">
+              <label class="col-12"><span class="form-label d-block">Concepto</span><input class="form-control" data-retencion-campo="descripcion" maxlength="255" required></label>
+              <label class="col-sm-4 col-xl-2"><span class="form-label d-block">Tipo</span><select class="form-select" data-retencion-campo="tipo_retencion" data-retencion-tipo required>
+                <option value="renta">Renta</option><option value="iva">IVA</option></select></label>
+              <label class="col-sm-8 col-xl-4"><span class="form-label d-block">Código de retención</span><select class="form-select" data-retencion-campo="codigo_retencion" data-retencion-catalogo
+                data-retencion-recibida data-select2-url="/ventas/retenciones/catalogo" data-select2-min="0" data-select2-placeholder="Código o descripción" required><option value=""></option></select></label>
+              <label class="col-6 col-sm"><span class="form-label d-block">Base</span><input type="number" class="form-control" data-retencion-venta-base-linea readonly></label>
+              <label class="col-6 col-sm"><span class="form-label d-block">Retención (%)</span><input type="number" class="form-control" data-retencion-campo="porcentaje_retencion" min="0.01" max="100" step="0.01" required></label>
+              <div class="col-6 col-sm-auto align-self-end py-2"><span class="small text-body-secondary d-block">Valor retenido</span><strong data-retencion-venta-total-linea>$0,00</strong></div>
+              <div class="col-auto align-self-end"><button class="btn btn-outline-danger" type="button" data-compra-quitar aria-label="Quitar línea"><i class="bi bi-trash3" aria-hidden="true"></i></button></div>
+            </div></fieldset></template>
+          {lineas}
+          <div class="d-flex justify-content-end gap-2 align-items-baseline mt-3 pt-3 border-top">
+            <span>Total retenido</span><output class="fw-bold fs-5" data-retencion-venta-total>$0,00</output></div>
+          {pie}{adicional}
         </div>
         <div class="card-footer d-flex justify-content-end gap-2"><a href="/ventas/retenciones" class="btn btn-outline-secondary">Cancelar</a>
           <button type="submit" class="btn btn-primary">Registrar retención</button></div>
@@ -888,6 +947,22 @@ pub fn formulario_anulacion(registro: Registro, ruta: &str, detalle: &Detalle) -
         Registro::DevolucionCompra => ("Anular devolución", "La anulación devuelve las unidades a su bodega, habilita el saldo para devolver y revierte el asiento de la nota de crédito."),
         _ => ("Anular factura", "La anulación repone los productos en su bodega y revierte el asiento contable."),
     };
+    if registro.origen().0 == "ventas" {
+        return format!(r#"<div class="app-content py-3"><div class="container-fluid">
+          <form class="card" method="post" action="{ruta}/{id}/anular" data-anulacion-nativa>
+            <h1 class="card-header fs-5">Anular documento</h1>
+            <div class="card-body">
+              <div class="alert alert-danger" role="alert" hidden></div>
+              <p><strong>{numero}</strong> · {}</p><p class="text-body-secondary">{aviso}</p>
+              <label class="form-label" for="com-motivo">Motivo de anulación</label>
+              <textarea name="motivo" id="com-motivo" class="form-control" rows="3" maxlength="250" required></textarea>
+            </div>
+            <div class="card-footer d-flex justify-content-end gap-2">
+              <a class="btn btn-outline-secondary" href="{ruta}/{id}">Cancelar</a>
+              <button class="btn btn-danger" type="submit">Confirmar anulación</button>
+            </div>
+          </form></div></div>"#, escapar(&detalle.documento.tercero));
+    }
     format!(r#"<div class="app-content py-3"><div class="container-fluid">
         <form class="card" method="post" action="{ruta}/{id}/anular" data-anulacion-nativa>
           <h1 class="card-header fs-5">{titulo} {numero}</h1>

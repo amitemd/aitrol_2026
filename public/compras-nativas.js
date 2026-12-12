@@ -115,10 +115,13 @@
     const plantilla = formulario.querySelector('[data-compra-plantilla]');
     const compra = formulario.hasAttribute('data-compra-nativa');
     const retencion = formulario.hasAttribute('data-retencion-nativa');
+    const resumenVenta = formulario.querySelector('[data-venta-resumen]');
+    const basesRetencion = formulario.querySelector('[data-retencion-venta-bases]');
     const aviso = formulario.querySelector('[data-compra-error]');
     const guardar = formulario.querySelector('button[type="submit"]');
 
     const moneda = new Intl.NumberFormat('es-EC', { style: 'currency', currency: 'USD' });
+    let tarifasVenta = null;
     function unidades(campo, escala) {
         const valor = Math.round(campo.valueAsNumber * escala);
         return Number.isSafeInteger(valor) && valor > 0 ? BigInt(valor) : 0n;
@@ -157,6 +160,73 @@
         }
     }
 
+    function actualizarResumenVenta() {
+        let bruto = 0n;
+        let descuento = 0n;
+        let iva = 0n;
+        let pendiente = false;
+        for (const fila of lineas.children) {
+            const producto = fila.querySelector('[name="id_producto"]');
+            const selectorIva = fila.querySelector('[name="iva_codigo"]');
+            const avisoIva = fila.querySelector('[data-factura-iva-origen]');
+            for (const opcion of selectorIva.options) {
+                opcion.disabled = !producto.value && !!tarifasVenta && !!opcion.value && !(opcion.value in tarifasVenta);
+            }
+            const codigo = producto.value ? producto.dataset.ivaCodigo ?? '' : selectorIva.value;
+            if (producto.value) selectorIva.value = codigo;
+            const tasa = tarifasVenta?.[codigo];
+            const mensaje = codigo ? 'El IVA seleccionado no está vigente en esta fecha.' : 'Configura el IVA en la ficha del producto.';
+            avisoIva.hidden = !producto.value;
+            avisoIva.textContent = tasa === undefined && tarifasVenta ? mensaje : 'IVA de la ficha';
+            producto.setCustomValidity(producto.value && tarifasVenta && tasa === undefined ? mensaje : '');
+            selectorIva.setCustomValidity(!producto.value && codigo && tarifasVenta && tasa === undefined ? mensaje : '');
+
+            const cantidad = unidades(fila.querySelector('[name="cantidad"]'), 1000);
+            const precio = unidades(fila.querySelector('[name="precio"]'), 10000);
+            const campoDescuento = fila.querySelector('[name="descuento"]');
+            const descuentoLinea = unidades(campoDescuento, 100);
+            const brutoLinea = (cantidad * precio + 50000n) / 100000n;
+            const valido = descuentoLinea <= brutoLinea;
+            campoDescuento.setCustomValidity(valido ? '' : 'El descuento no puede superar el importe de la línea.');
+            const baseLinea = valido ? brutoLinea - descuentoLinea : 0n;
+            const ivaLinea = (baseLinea * BigInt(tasa ?? 0) + 50n) / 100n;
+            const sinCalcular = brutoLinea > 0n && (!valido || tasa === undefined);
+            fila.querySelector('[data-venta-linea-total]').textContent = sinCalcular ? '—' : moneda.format(Number(baseLinea + ivaLinea) / 100);
+            pendiente ||= sinCalcular;
+            bruto += brutoLinea;
+            descuento += valido ? descuentoLinea : brutoLinea;
+            iva += ivaLinea;
+        }
+        const base = bruto - descuento;
+        const propina = formulario.elements.aplicar_propina.checked ? (base + 5n) / 10n : 0n;
+        const total = bruto - descuento + iva + propina;
+        for (const [campo, centavos] of Object.entries({ bruto, descuento, base, iva, propina, total })) {
+            resumenVenta.querySelector(`[data-venta-total="${campo}"]`).textContent =
+                pendiente && (campo === 'iva' || campo === 'total') ? '—' : moneda.format(Number(centavos) / 100);
+        }
+    }
+
+    function actualizarResumenRetencion() {
+        const origen = formulario.elements.id_documento_origen;
+        const datos = origen.selectedOptions[0]?.dataset;
+        const bases = {renta: datos?.baseRenta ?? '', iva: datos?.baseIva ?? ''};
+        basesRetencion.hidden = !origen.value || bases.renta === '';
+        for (const [tipo, valor] of Object.entries(bases)) {
+            basesRetencion.querySelector(`[data-retencion-venta-base="${tipo}"]`).textContent = moneda.format(Number(valor));
+        }
+        let total = 0n;
+        for (const fila of lineas.children) {
+            const tipo = fila.querySelector('[data-retencion-tipo]').value;
+            const base = fila.querySelector('[data-retencion-venta-base-linea]');
+            base.value = bases[tipo];
+            const porcentaje = unidades(fila.querySelector('[data-retencion-campo="porcentaje_retencion"]'), 100);
+            const retenido = (unidades(base, 100) * porcentaje + 5000n) / 10000n;
+            fila.querySelector('[data-retencion-venta-total-linea]').textContent = moneda.format(Number(retenido) / 100);
+            total += retenido;
+        }
+        formulario.querySelector('[data-retencion-venta-total]').textContent = moneda.format(Number(total) / 100);
+    }
+
     function prepararCampos() {
         const filas = [...lineas.children];
         for (const [indice, fila] of filas.entries()) {
@@ -171,10 +241,11 @@
                 const producto = fila.querySelector('[name="id_producto"]');
                 const iva = fila.querySelector('[data-venta-iva]');
                 const bodega = fila.querySelector('[data-venta-bodega]');
-                iva.classList.toggle('d-none', !!producto.value);
+                if (!resumenVenta) iva.classList.toggle('d-none', !!producto.value);
                 iva.querySelector('select').disabled = !!producto.value;
                 const inventariable = !!producto.value && producto.dataset.inventariable !== 'no';
-                bodega.classList.toggle('d-none', !inventariable);
+                if (resumenVenta) bodega.hidden = !inventariable;
+                else bodega.classList.toggle('d-none', !inventariable);
                 const selector = bodega.querySelector('select');
                 selector.disabled = !inventariable;
                 selector.required = inventariable;
@@ -183,6 +254,8 @@
         }
         formulario.querySelector('[data-compra-agregar]').disabled = filas.length >= 100;
         if (compra) actualizarResumenCompra();
+        if (resumenVenta) actualizarResumenVenta();
+        if (basesRetencion) actualizarResumenRetencion();
     }
 
     function agregarLinea() {
@@ -194,6 +267,17 @@
 
     formulario.querySelector('[data-compra-agregar]').addEventListener('click', agregarLinea);
     lineas.addEventListener('change', prepararCampos);
+    if (basesRetencion) {
+        const origen = formulario.elements.id_documento_origen;
+        lineas.addEventListener('input', actualizarResumenRetencion);
+        origen.addEventListener('change', actualizarResumenRetencion);
+        window.jQuery?.(origen).on('select2:select', ({ params }) => {
+            const opcion = origen.selectedOptions[0];
+            opcion.dataset.baseRenta = params.data.base_renta ?? '';
+            opcion.dataset.baseIva = params.data.base_iva ?? '';
+            actualizarResumenRetencion();
+        });
+    }
     if (!retencion && window.jQuery) {
         window.jQuery(lineas).on('select2:select select2:clear', '[name="id_producto"]', evento => {
             const datos = evento.params?.data;
@@ -204,9 +288,83 @@
                     opcion.dataset.inventariable = datos?.inventariable ? 'si' : 'no';
                 }
             } else {
+                if (resumenVenta) {
+                    const iva = evento.target.closest('fieldset').querySelector('[name="iva_codigo"]');
+                    if (evento.target.value && !iva.disabled) iva.dataset.manual = iva.value;
+                    if (!evento.target.value) iva.value = iva.dataset.manual ?? '';
+                    evento.target.dataset.ivaCodigo = datos?.iva_codigo ?? '';
+                }
                 evento.target.dataset.inventariable = datos?.inventariable === false ? 'no' : 'si';
             }
             prepararCampos();
+        });
+    }
+    const adicionalesVenta = formulario.querySelector('[data-venta-adicionales]');
+    if (resumenVenta) {
+        lineas.addEventListener('input', actualizarResumenVenta);
+        formulario.elements.aplicar_propina.addEventListener('change', actualizarResumenVenta);
+        let consultaTarifas;
+        const fecha = formulario.elements.fecha;
+        const estadoTarifas = resumenVenta.querySelector('[data-venta-tarifas-estado]');
+        async function cargarTarifas() {
+            consultaTarifas?.abort();
+            tarifasVenta = null;
+            estadoTarifas.hidden = true;
+            actualizarResumenVenta();
+            if (!fecha.value || !fecha.validity.valid) return;
+            const consulta = consultaTarifas = new AbortController();
+            try {
+                const parametros = new URLSearchParams({ fecha: fecha.value });
+                const respuesta = await fetch(`/ventas/documentos/opciones/tarifas?${parametros}`, {signal: consulta.signal});
+                if (!respuesta.ok) throw new Error();
+                const tarifas = await respuesta.json();
+                if (consulta.signal.aborted) return;
+                tarifasVenta = tarifas;
+                actualizarResumenVenta();
+            } catch {
+                if (!consulta.signal.aborted) estadoTarifas.hidden = false;
+            }
+        }
+        fecha.addEventListener('change', cargarTarifas);
+        cargarTarifas();
+
+        const cliente = formulario.elements.id_tercero;
+        const contacto = formulario.querySelector('[data-venta-contacto]');
+        let consultaContacto;
+        cliente.addEventListener('change', async () => {
+            consultaContacto?.abort();
+            contacto.hidden = true;
+            if (!cliente.value) return;
+            const consulta = consultaContacto = new AbortController();
+            try {
+                const parametros = new URLSearchParams({ id: cliente.value });
+                const respuesta = await fetch(`/ventas/documentos/opciones/contacto?${parametros}`, {signal: consulta.signal});
+                if (!respuesta.ok) return;
+                const datos = await respuesta.json();
+                if (consulta.signal.aborted) return;
+                for (const campo of contacto.querySelectorAll('[data-venta-contacto-campo]')) {
+                    campo.value = datos[campo.dataset.ventaContactoCampo] ?? '';
+                }
+                contacto.hidden = false;
+            } catch {
+                // La consulta de contacto acompaña al selector y se recupera al elegir un cliente.
+            }
+        });
+
+        const agregarDato = formulario.querySelector('[data-venta-adicional-agregar]');
+        const plantillaDato = formulario.querySelector('[data-venta-adicional-plantilla]');
+        agregarDato.addEventListener('click', () => {
+            if (adicionalesVenta.children.length >= 5) return;
+            adicionalesVenta.append(plantillaDato.content.cloneNode(true));
+            adicionalesVenta.lastElementChild.querySelector('input').focus();
+            agregarDato.disabled = adicionalesVenta.children.length >= 5;
+        });
+        adicionalesVenta.addEventListener('click', evento => {
+            const quitar = evento.target.closest('[data-venta-adicional-quitar]');
+            if (!quitar) return;
+            quitar.closest('[data-venta-adicional]').remove();
+            agregarDato.disabled = false;
+            agregarDato.focus();
         });
     }
     if (compra) {
@@ -252,6 +410,11 @@
         const cabecera = campos(formulario);
         for (const campo of lineas.querySelectorAll('[name]')) delete cabecera[campo.dataset.retencionCampo || campo.name];
         const datos = { ...cabecera, lineas: [...lineas.children].map(campos) };
+        if (adicionalesVenta?.children.length) {
+            datos.informacion_adicional = [...adicionalesVenta.children].map(fila => Object.fromEntries(
+                [...fila.querySelectorAll('[data-venta-adicional-campo]')].map(campo => [campo.dataset.ventaAdicionalCampo, campo.value.trim()])
+            ));
+        }
         aviso.hidden = true;
         guardar.disabled = true;
         let id = '';

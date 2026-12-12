@@ -529,7 +529,11 @@ pub(crate) mod pruebas {
                 && lista.contains(&format!("/contabilidad/asientos/{original}"))
         );
         let formulario = format!("/ventas/retenciones/crear?origen={venta}");
-        assert!(peticion("GET", &formulario, sesion, "", 200).contains("VENTA-CTX"));
+        let html = peticion("GET", &formulario, sesion, "", 200);
+        assert!(html.contains("VENTA-CTX") && html.contains(r#"data-base-renta="100.00""#));
+        let origenes = "/ventas/retenciones/opciones/origenes?q=VENTA-CTX";
+        assert!(peticion("GET",origenes,sesion,"",200).contains(r#""base_renta":"100.00""#));
+        assert!(!peticion("GET",origenes,ajena,"",200).contains("VENTA-CTX"));
         let retencion = |tipo: &str| {
             json!({"numero":"RET-CTX","fecha":hoy,"id_documento_origen":venta,
             "lineas":[{"tipo_retencion":tipo,"codigo_retencion":"303","descripcion":"Retención de prueba","porcentaje_retencion":"10"}]}).to_string()
@@ -595,7 +599,8 @@ pub(crate) mod pruebas {
             (empresa,id)).unwrap(),Some(1));
         let cobro = format!("/ventas/documentos/{venta}/cobro");
         assert!(peticion("GET", "/ventas/documentos", sesion, "", 200).contains("Registrar cobro"));
-        assert!(peticion("GET", &cobro, sesion, "", 200).contains("Banco de pruebas"));
+        let html = peticion("GET", &cobro, sesion, "", 200);
+        assert!(html.contains("Banco de pruebas") && html.contains("Confirmar cobro"));
         let pago = |cuenta: u64, importe: &str| {
             json!({"id_cuenta":cuenta,"importe":importe,"fecha":hoy,"referencia":"Cobro de prueba",
             "clave_operacion":"70b344c6-e873-4a44-82ee-b4a3ff32c151"})

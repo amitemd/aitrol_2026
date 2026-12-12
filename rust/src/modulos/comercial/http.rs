@@ -74,6 +74,7 @@ pub fn rutas() -> axum::Router<Estado> {
     .route("/compras/retenciones", post(guardar_retencion).layer(DefaultBodyLimit::max(128 * 1024)))
     .route("/ventas/retenciones/crear", get(formulario_retencion_recibida))
     .route("/ventas/retenciones/opciones/{catalogo}", get(opciones_retencion_recibida))
+    .route("/ventas/retenciones/catalogo", get(catalogo_retenciones_recibidas))
     .route("/ventas/retenciones/{id}/xml", get(xml_retencion_recibida))
     .route("/ventas/retenciones/{id}/anular", get(formulario_anulacion_retencion_recibida).post(anular_retencion_recibida).layer(DefaultBodyLimit::max(4096)))
     .route("/ventas/retenciones", post(guardar_retencion_recibida).layer(DefaultBodyLimit::max(128 * 1024)))
@@ -357,6 +358,12 @@ async fn opciones_retencion_recibida(
     State(estado): State<Estado>, headers: HeaderMap, Path(catalogo): Path<String>, Query(query): Query<HashMap<String, String>>,
 ) -> Response {
     atender(estado, headers, Registro::RetencionVenta, retencion::RUTA_RETENCION_VENTA, Peticion::OpcionesRetencion(catalogo, query)).await
+}
+
+async fn catalogo_retenciones_recibidas(
+    State(estado): State<Estado>, headers: HeaderMap, Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    atender(estado, headers, Registro::RetencionVenta, retencion::RUTA_RETENCION_VENTA, Peticion::CatalogoRetenciones(query)).await
 }
 
 async fn xml_retencion_recibida(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
@@ -882,7 +889,7 @@ async fn atender(
                 let modulo = registro.origen().0;
                 let sucursal = contexto.id_sucursal().ok_or(Fallo::Sucursal)?;
                 let origen = if let Some(id) = origen {
-                    let opcion: (u64, String) = db.exec_first("SELECT id,CONCAT(numero,' · ',tercero) FROM com_documentos
+                    let opcion: (u64, String, u64, u64) = db.exec_first("SELECT id,CONCAT(numero,' · ',tercero),subtotal,impuesto FROM com_documentos
                         WHERE id_empresa = ? AND id_sucursal = ? AND id = ? AND modulo = ? AND tipo = 'documentos' AND anulado_at IS NULL
                           AND (modulo = 'compras' OR fecha BETWEEN ? AND ?)",
                         (empresa.id,sucursal,id,modulo,format!("{}-01-01",cabecera.periodo),format!("{}-12-31",cabecera.periodo)))
@@ -897,6 +904,7 @@ async fn atender(
                 if recibida {
                     vista::formulario_retencion_recibida(&hoy, cabecera.periodo, origen.as_ref(), &extension)
                 } else {
+                    let origen = origen.map(|(id, texto, _, _)| (id, texto));
                     vista::formulario_retencion(&hoy, cabecera.periodo, origen.as_ref(), &extension)
                 }
             }
@@ -907,6 +915,17 @@ async fn atender(
                     return Ok(selectores::respuesta(Vec::<(u64, String)>::new()));
                 };
                 let sucursal = contexto.id_sucursal().ok_or(Fallo::Sucursal)?;
+                if matches!(registro, Registro::RetencionVenta) {
+                    let opciones: Vec<(u64,String,u64,u64)> = db.exec("SELECT id,CONCAT(numero,' · ',tercero),subtotal,impuesto FROM com_documentos
+                        WHERE id_empresa=? AND id_sucursal=? AND modulo='ventas' AND tipo='documentos' AND anulado_at IS NULL
+                        AND fecha BETWEEN ? AND ? AND (LOWER(numero) LIKE ? ESCAPE '!' OR LOWER(tercero) LIKE ? ESCAPE '!')
+                        ORDER BY fecha DESC,id DESC LIMIT 21 OFFSET ?",
+                        (empresa.id,sucursal,format!("{}-01-01",cabecera.periodo),format!("{}-12-31",cabecera.periodo),
+                            &patron,&patron,salto)).map_err(error_db)?;
+                    let resultados = opciones.into_iter().map(|(id,texto,subtotal,impuesto)|
+                        json!({"id":id.to_string(),"text":texto,"base_renta":moneda(subtotal),"base_iva":moneda(impuesto)})).collect();
+                    return Ok(selectores::respuesta_opciones(resultados,inicial));
+                }
                 let opciones: Vec<(u64, String)> = db.exec("SELECT id,CONCAT(numero,' · ',tercero) FROM com_documentos
                     WHERE id_empresa = ? AND id_sucursal = ? AND modulo = ? AND tipo = 'documentos' AND anulado_at IS NULL
                     AND (modulo = 'compras' OR fecha BETWEEN ? AND ?)
@@ -1038,6 +1057,22 @@ async fn atender(
             }
             Peticion::OpcionesVenta(catalogo, query) => {
                 use crate::modulos::selectores;
+                if catalogo == "tarifas" {
+                    let fecha = query.get("fecha").filter(|v| fecha_valida(v) && v.as_str() <= hoy.as_str()
+                        && v[..4].parse() == Ok(cabecera.periodo))
+                        .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+                    let tarifas = venta::tarifas(&mut db, empresa.id, fecha).map_err(Fallo::Guardado)?;
+                    return Ok(([(axum::http::header::CACHE_CONTROL,"private, no-store")], Json(tarifas)).into_response());
+                }
+                if catalogo == "contacto" {
+                    let cliente = query.get("id").and_then(|id| id_documento(id)).ok_or(StatusCode::BAD_REQUEST)?;
+                    let (direccion,telefono,email): (Option<String>,Option<String>,Option<String>) = db.exec_first(
+                        "SELECT p.direccion,p.telefono,p.email FROM erp_clientes c JOIN personas p ON p.id=c.id_persona
+                         WHERE c.id_empresa=? AND c.id=? AND c.activo",(empresa.id,cliente))
+                        .map_err(error_db)?.ok_or(StatusCode::NOT_FOUND)?;
+                    return Ok(([(axum::http::header::CACHE_CONTROL,"private, no-store")],
+                        Json(json!({"direccion":direccion,"telefono":telefono,"email":email}))).into_response());
+                }
                 let Some((patron, salto, inicial)) = selectores::consulta(&query) else {
                     return Ok(selectores::respuesta(Vec::<(u64, String)>::new()));
                 };
@@ -1051,17 +1086,14 @@ async fn atender(
                         return Ok(selectores::respuesta_catalogo(opciones, inicial));
                     }
                     "productos" => {
-                        let opciones: Vec<(u64, String, bool)> = db.exec("SELECT id,CONCAT(codigo,' · ',nombre),tipo_producto = 'producto'
+                        let opciones: Vec<(u64, String, bool, Option<u64>)> = db.exec("SELECT id,CONCAT(codigo,' · ',nombre),COALESCE(tipo_producto = 'producto',FALSE),iva_codigo
                             FROM inv_productos WHERE id_empresa = ? AND activo
                             AND (LOWER(nombre) LIKE ? ESCAPE '!' OR LOWER(codigo) LIKE ? ESCAPE '!') ORDER BY nombre,id LIMIT 21 OFFSET ?",
                             parametros).map_err(error_db)?;
-                        let buscar = inicial && opciones.len() >= selectores::LIMITE;
-                        let mas = !buscar && opciones.len() > selectores::LIMITE;
-                        let resultados: Vec<_> = opciones.into_iter().take(if buscar { 0 } else { selectores::LIMITE })
-                            .map(|(id, texto, inventariable)| json!({"id":id.to_string(),"text":texto,"inventariable":inventariable}))
+                        let resultados = opciones.into_iter()
+                            .map(|(id, texto, inventariable, iva)| json!({"id":id.to_string(),"text":texto,"inventariable":inventariable,"iva_codigo":iva}))
                             .collect();
-                        return Ok(([(axum::http::header::CACHE_CONTROL, "private, no-store")],
-                            Json(json!({"results":resultados,"pagination":{"more":mas},"searchRequired":buscar}))).into_response());
+                        return Ok(selectores::respuesta_opciones(resultados, inicial));
                     }
                     _ => return Err(StatusCode::NOT_FOUND.into()),
                 }

@@ -1319,6 +1319,18 @@ mod pruebas {
             assert!(pedir("GET", &format!("{diseno}/predeterminados/orden-compra"), &sesion, "", 200).contains("Guardar orden"));
             let alta = "/compras/documentos/crear";
             let inicial = pedir("GET", alta, &sesion, "", 200);
+            let factura = pedir("GET", "/ventas/documentos/crear", &sesion, "", 200);
+            for control in ["factura-distribucion", "Resumen de factura", "Bodega de salida",
+                "Agregar dato", "Propina (10 %)", "data-formulario-extension"] {
+                assert!(factura.contains(control), "{control}");
+            }
+            let fecha_factura = crate::modulos::panel::infraestructura::fecha(&mut db).unwrap().0;
+            let tarifas = format!("/ventas/documentos/opciones/tarifas?fecha={fecha_factura}");
+            assert!(pedir("GET", &tarifas, &sesion, "", 200).contains(r#""0":0"#));
+            let iva_invalido = "/ventas/documentos/opciones/tarifas?fecha=9999-12-31";
+            pedir("GET", iva_invalido, &sesion, "", 422);
+            let retencion = pedir("GET", "/ventas/retenciones/crear", &sesion, "", 200);
+            assert!(retencion.contains("Total retenido") && retencion.contains("Detalle de retenciones"));
             for control in ["Importar XML", "Consultar SRI", "Resumen de compra", "Bodega de recepción"] {
                 assert!(inicial.contains(control), "{control}");
             }
