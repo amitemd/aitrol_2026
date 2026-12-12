@@ -3,7 +3,10 @@
 namespace App\Services;
 
 use App\Models\User;
+use Dotenv\Dotenv;
+use Dotenv\Exception\InvalidFileException;
 use Illuminate\Contracts\Process\ProcessResult;
+use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Process\Exceptions\ProcessTimedOutException;
@@ -64,27 +67,30 @@ final class MantenimientoServidor
         }
     }
 
-    public function procesarPendiente(): ?int
+    /** @return array{id: int, detalle: string}|null */
+    public function procesarPendiente(): ?array
     {
+        $this->configurarPerfilPostgresql();
         $this->expirar();
         $id = $this->tabla()->where('bloqueo', 1)->where('estado', 'pendiente')->value('id');
-        if ($id === null || ! $this->ejecutar((int) $id)) {
+        if ($id === null || ($detalle = $this->ejecutar((int) $id)) === null) {
             return null;
         }
 
-        return (int) $id;
+        return ['id' => (int) $id, 'detalle' => $detalle];
     }
 
-    public function migrarPostgresql(OutputInterface $salida): int
+    public function migrarPostgresql(OutputInterface $salida, ?string $destino = null): int
     {
+        $this->configurarPerfilPostgresql();
         $conexion = DB::connection();
         if ($conexion->getDriverName() !== 'pgsql') {
-            throw new LogicException('Este comando requiere PostgreSQL.');
+            throw new LogicException('AITROL_MIGRACION_DESTINO: este comando requiere PostgreSQL.');
+        }
+        if ($destino !== null && ! hash_equals($this->destinoPostgresql($conexion), $destino)) {
+            throw new RuntimeException('AITROL_MIGRACION_DESTINO');
         }
         $opciones = ['--database' => $conexion->getName(), '--force' => true, '--no-interaction' => true];
-        if (! $conexion->scalar("SELECT to_regclass('aitrol_datos.sis_mapa_nombres') IS NOT NULL")) {
-            return Artisan::call('migrate', $opciones, $salida);
-        }
 
         return $conexion->transaction(function () use ($conexion, $opciones, $salida): int {
             if (! $conexion->scalar('SELECT pg_try_advisory_xact_lock(617241103192)')) {
@@ -92,6 +98,11 @@ final class MantenimientoServidor
             }
             $conexion->statement("SET LOCAL lock_timeout = '15s'");
             $conexion->statement("SET LOCAL statement_timeout = '360s'");
+            if (! $conexion->scalar("SELECT to_regclass('aitrol_datos.sis_mapa_nombres') IS NOT NULL")) {
+                $this->aplicarMigraciones($opciones, $salida);
+
+                return 0;
+            }
             $migrador = app('migrator');
             $archivos = $migrador->getMigrationFiles([...$migrador->paths(), database_path('migrations')]);
             $aplicadas = $conexion->table('public.migrations')->pluck('migration')->all();
@@ -107,26 +118,89 @@ final class MantenimientoServidor
             }
 
             $conexion->unprepared($restaurar);
-            if (Artisan::call('migrate', $opciones, $salida) !== 0) {
-                throw new RuntimeException('AITROL_MIGRACION_FALLIDA');
-            }
+            $this->aplicarMigraciones($opciones, $salida);
             $conexion->unprepared($reenmascarar);
 
             return 0;
         });
     }
 
-    private function ejecutar(int $id): bool
+    /** @param array{--database: string, --force: bool, --no-interaction: bool} $opciones */
+    private function aplicarMigraciones(array $opciones, OutputInterface $salida): void
+    {
+        if (Artisan::call('migrate', $opciones, $salida) !== 0) {
+            throw new RuntimeException('AITROL_MIGRACION_FALLIDA');
+        }
+    }
+
+    private function destinoPostgresql(Connection $conexion): string
+    {
+        $identidad = $conexion->scalar("SELECT concat_ws('|', current_database(), inet_server_addr(), inet_server_port())");
+
+        return hash('sha256', $identidad);
+    }
+
+    private function configurarPerfilPostgresql(): void
+    {
+        // El perfil nativo lo proporciona systemd, incluso con la configuración de Laravel compilada.
+        $archivo = getenv('AITROL_CONFIG_NATIVA');
+        if ($archivo === false || $archivo === '') {
+            return;
+        }
+        $contenido = is_file($archivo) ? file_get_contents($archivo) : false;
+        if ($contenido === false) {
+            throw new RuntimeException('No se pudo leer AITROL_CONFIG_NATIVA para Mantenimiento.');
+        }
+        try {
+            $perfil = Dotenv::parse($contenido);
+        } catch (InvalidFileException) {
+            throw new RuntimeException('AITROL_CONFIG_NATIVA tiene un formato inválido.');
+        }
+        $host = $perfil['DB_HOST'] ?? '';
+        $puerto = $perfil['DB_PORT'] ?? '5432';
+        $base = $perfil['DB_DATABASE'] ?? '';
+        $usuario = $perfil['DB_USERNAME'] ?? '';
+        $ssl = $perfil['DB_SSLMODE'] ?? 'prefer';
+        if (($perfil['DB_CONNECTION'] ?? '') !== 'pgsql' || ! in_array($host, ['127.0.0.1', '::1'], true)
+            || ! ctype_digit($puerto) || (int) $puerto < 1 || (int) $puerto > 65535
+            || $base === '' || $usuario === '' || ! in_array($ssl, ['disable', 'prefer', 'require', 'verify-ca', 'verify-full'], true)
+            || ! in_array($perfil['DB_URL'] ?? '', ['', 'null'], true)) {
+            throw new RuntimeException('Mantenimiento requiere los parámetros de conexión PostgreSQL del perfil nativo local.');
+        }
+        config([
+            'database.default' => 'pgsql',
+            'database.connections.pgsql' => [
+                'driver' => 'pgsql', 'url' => null, 'host' => $host, 'port' => $puerto,
+                'database' => $base, 'username' => $usuario, 'password' => $perfil['DB_PASSWORD'] ?? '',
+                'charset' => 'utf8', 'search_path' => 'public', 'sslmode' => $ssl, 'prefix' => '',
+            ],
+        ]);
+        DB::purge('pgsql');
+    }
+
+    /** @return array<string, string> */
+    private function entornoPostgresql(Connection $conexion): array
+    {
+        return [
+            'DB_CONNECTION' => 'pgsql', 'DB_URL' => (string) ($conexion->getConfig('url') ?: '(null)'),
+            'DB_HOST' => (string) $conexion->getConfig('host'), 'DB_PORT' => (string) ($conexion->getConfig('port') ?? '5432'),
+            'DB_DATABASE' => $conexion->getDatabaseName(), 'DB_USERNAME' => (string) $conexion->getConfig('username'),
+            'DB_PASSWORD' => (string) $conexion->getConfig('password'),
+            'DB_SSLMODE' => (string) ($conexion->getConfig('sslmode') ?? 'prefer'),
+        ];
+    }
+
+    private function ejecutar(int $id): ?string
     {
         $ejecucion = $this->tabla()->where('id', $id);
         if ((clone $ejecucion)->where('estado', 'pendiente')->update([
             'estado' => 'ejecutando', 'iniciado_at' => now(), 'updated_at' => now(),
         ]) !== 1) {
-            return false;
+            return null;
         }
 
         try {
-            $registro = $ejecucion->first();
+            $registro = (clone $ejecucion)->first();
             $usuario = User::query()->where('activo', true)->find($registro->id_usuario);
             $detalle = match (true) {
                 $usuario === null || ! Gate::forUser($usuario)->allows('administrar-servidor') => 'El usuario ya no tiene autorización para ejecutar esta acción.',
@@ -149,7 +223,7 @@ final class MantenimientoServidor
             'detalle' => $detalle ?? $detalleExito, 'finalizado_at' => now(), 'updated_at' => now(),
         ]);
 
-        return true;
+        return $detalle ?? $detalleExito;
     }
 
     private function actualizarGit(int $id): ?string
@@ -222,16 +296,22 @@ final class MantenimientoServidor
 
     private function artisan(int $id, array $comandos, string $prefijo = ''): ?string
     {
+        $conexion = DB::connection();
+        $postgres = $conexion->getDriverName() === 'pgsql';
+        $entorno = $postgres ? $this->entornoPostgresql($conexion) : [];
         foreach ($comandos as $comando) {
-            $postgres = $comando === 'migrate' && DB::connection()->getDriverName() === 'pgsql';
-            $paso = $postgres ? 'aplicar migraciones de PostgreSQL' : $comando;
-            $this->paso($id, $postgres ? 'Aplicando migraciones de PostgreSQL.' : 'Ejecutando '.$comando.'.');
-            $argumentos = [(string) config('mantenimiento.php'), base_path('artisan'), $postgres ? 'aitrol:mantenimiento-migrar-postgresql' : $comando, '--no-interaction', '--no-ansi'];
+            $migracionPostgresql = $postgres && $comando === 'migrate';
+            $paso = $migracionPostgresql ? 'aplicar migraciones de PostgreSQL' : 'ejecutar '.$comando;
+            $this->paso($id, $migracionPostgresql ? 'Aplicando migraciones de PostgreSQL.' : 'Ejecutando '.$comando.'.');
+            $argumentos = [(string) config('mantenimiento.php'), base_path('artisan'), $migracionPostgresql ? 'aitrol:mantenimiento-migrar-postgresql' : $comando, '--no-interaction', '--no-ansi'];
             if ($comando === 'migrate') {
                 $argumentos[] = '--force';
             }
+            if ($migracionPostgresql) {
+                $argumentos[] = '--destino='.$this->destinoPostgresql($conexion);
+            }
             try {
-                $resultado = Process::path(base_path())->timeout($comando === 'migrate' ? 420 : 35)->run($argumentos);
+                $resultado = Process::path(base_path())->env($entorno)->timeout($comando === 'migrate' ? 420 : 35)->run($argumentos);
             } catch (ProcessTimedOutException) {
                 return $prefijo.'Se agotó el tiempo al '.$paso.'. Revisa el registro de aitrol-mantenimiento.service.';
             }
@@ -239,12 +319,14 @@ final class MantenimientoServidor
                 $salida = $this->salidaProceso($resultado);
                 $causa = match (true) {
                     $comando === 'migrate' && str_contains($salida, 'aitrol_empresa_inicial') => 'La migración requiere configurar AITROL_EMPRESA_INICIAL con la empresa que recibirá los registros anteriores.',
+                    str_contains($salida, 'aitrol_migracion_destino') => 'El proceso de migraciones se conectó a otra base. Revisa AITROL_CONFIG_NATIVA y la configuración compilada de Laravel.',
                     str_contains($salida, 'aitrol_migracion_en_curso') => 'Hay otra migración de PostgreSQL en curso.',
                     str_contains($salida, 'aitrol_migracion_archivos') => 'Faltan los archivos SQL de compatibilidad del esquema PostgreSQL.',
                     str_contains($salida, 'lock timeout'), str_contains($salida, 'sqlstate[55p03]') => 'PostgreSQL no pudo obtener el bloqueo para modificar el esquema.',
                     str_contains($salida, 'statement timeout') => 'Una operación de la migración superó el tiempo permitido por PostgreSQL.',
                     str_contains($salida, 'could not find driver') => 'Al PHP CLI le falta el controlador de la base de datos.',
                     str_contains($salida, 'readonly database'), str_contains($salida, 'read-only database') => 'La base SQLite está en modo de solo lectura para el servicio de mantenimiento.',
+                    str_contains($salida, 'tempnam()') => 'La cuenta de mantenimiento no pudo crear archivos temporales en el directorio de caché.',
                     str_contains($salida, 'sqlstate') && str_contains($salida, 'access denied') => 'La base de datos rechazó la conexión o los permisos del usuario configurado.',
                     str_contains($salida, 'bootstrap/cache') && (str_contains($salida, 'must be present and writable') || $this->permisoDenegado($salida)) => 'La cuenta de mantenimiento necesita escritura en bootstrap/cache.',
                     str_contains($salida, 'storage/framework') && $this->permisoDenegado($salida) => 'La cuenta de mantenimiento necesita escritura en storage/framework.',

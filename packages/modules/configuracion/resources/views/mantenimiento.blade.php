@@ -24,6 +24,7 @@
             @if (! $habilitado)
                 <p class="alert alert-secondary">La ejecución está deshabilitada. Se habilita en el entorno del servidor mediante <code>AITROL_MANTENIMIENTO_WEB=true</code>.</p>
             @endif
+            <p class="alert alert-warning" role="status" data-mantenimiento-conexion hidden></p>
             <div class="alert alert-danger" role="alert" data-mantenimiento-error hidden></div>
             <div class="row g-3">
                 @foreach ($acciones as $accion => [$titulo, $descripcion, $icono])
@@ -64,5 +65,5 @@
 @endsection
 
 @push('scripts')
-    <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('mantenimiento.js') }}" defer></script>
+    <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('mantenimiento.js') }}?v=20261212" defer></script>
 @endpush

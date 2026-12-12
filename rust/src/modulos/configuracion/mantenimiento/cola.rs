@@ -121,7 +121,7 @@ const ACCIONES: &[Accion] = &[
     Accion {
         clave: "migrar",
         titulo: "Aplicar migraciones",
-        descripcion: "Ejecuta las migraciones pendientes en la base configurada para Laravel.",
+        descripcion: "Aplica las migraciones pendientes en la base de Aitrol. En PostgreSQL conserva el esquema de nombres físicos.",
         icono: "bi-database-up",
         confirmar: true,
     },
@@ -265,6 +265,7 @@ impl Cola {
         let mut html = format!(
             r#"<section class="mb-4" aria-labelledby="mantenimiento-laravel-titulo" data-mantenimiento data-estado-url="{estado}?cola=1">
             <h2 id="mantenimiento-laravel-titulo" class="h5 mb-3">Git y mantenimiento de Laravel</h2>
+            <p class="alert alert-warning" role="status" data-mantenimiento-conexion hidden></p>
             <div class="alert alert-danger" role="alert" data-mantenimiento-error hidden></div>"#
         );
         if let Some((tipo, mensaje)) = match aviso {

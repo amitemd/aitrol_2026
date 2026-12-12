@@ -114,7 +114,7 @@ async fn indice(
     Query(filtros): Query<HashMap<String, String>>,
 ) -> Response {
     let configuracion = estado.mantenimiento;
-    administracion::ejecutar(estado, headers, Acceso::Global, false, move |db, sesion| {
+    administracion::ejecutar(estado, headers, Acceso::Mantenimiento, false, move |db, sesion| {
         let cola = cola::leer(db)?;
         let mut contenido = super::vista::encabezado(TITULO, "bi-tools");
         contenido.push_str(&cola.vista(
@@ -138,7 +138,7 @@ async fn estado(
     headers: HeaderMap,
     Query(filtros): Query<HashMap<String, String>>,
 ) -> Response {
-    administracion::ejecutar(estado, headers, Acceso::Global, false, move |db, _| {
+    administracion::ejecutar(estado, headers, Acceso::Mantenimiento, false, move |db, _| {
         let mut datos = cola::leer(db)?.json();
         if !filtros.get("cola").is_some_and(|valor| valor == "1") {
             let servicio = servicio();
@@ -159,7 +159,7 @@ async fn ejecutar(
     Ruta(clave): Ruta<String>,
 ) -> Response {
     let configuracion = estado.mantenimiento;
-    administracion::ejecutar(estado, headers, Acceso::Global, true, move |db, sesion| {
+    administracion::ejecutar(estado, headers, Acceso::Mantenimiento, true, move |db, sesion| {
         let accion =
             cola::accion(&clave).ok_or(administracion::Error::Estado(StatusCode::NOT_FOUND))?;
         let resultado = |estado, codigo, datos| {

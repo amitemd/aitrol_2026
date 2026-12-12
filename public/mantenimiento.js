@@ -4,6 +4,14 @@
     if (!panel) return;
 
     const aviso = panel.querySelector('[data-mantenimiento-error]');
+    let conexion = panel.querySelector('[data-mantenimiento-conexion]');
+    if (!conexion) {
+        conexion = document.createElement('p');
+        conexion.className = 'alert alert-warning';
+        conexion.setAttribute('role', 'status');
+        conexion.hidden = true;
+        aviso.before(conexion);
+    }
     const tarjetas = [...panel.querySelectorAll('[data-mantenimiento-accion]')];
     const opciones = {
         pendiente: ['Pendiente', 'secondary'],
@@ -13,12 +21,14 @@
     };
     let enviando = false;
     let ocupado = false;
+    let consultando = false;
+    let estadoDisponible = true;
     let revision = 0;
     let temporizador;
 
     function actualizarBotones() {
         for (const tarjeta of tarjetas) {
-            tarjeta.querySelector('button').disabled = enviando || ocupado || tarjeta.dataset.disponible !== '1';
+            tarjeta.querySelector('button').disabled = enviando || ocupado || !estadoDisponible || tarjeta.dataset.disponible !== '1';
         }
     }
 
@@ -37,17 +47,31 @@
     }
 
     async function consultar() {
+        if (consultando) return;
+        consultando = true;
         const anterior = revision;
         try {
-            const respuesta = await fetch(panel.dataset.estadoUrl, {headers: {Accept: 'application/json'}, cache: 'no-store'});
-            if (!respuesta.ok) return;
+            const respuesta = await fetch(panel.dataset.estadoUrl, {
+                headers: {Accept: 'application/json'}, cache: 'no-store', signal: AbortSignal.timeout(4500),
+            });
+            if (!respuesta.ok) throw new Error('Estado no disponible.');
             const datos = await respuesta.json();
-            if (anterior === revision) mostrar(datos);
+            if (anterior === revision) {
+                estadoDisponible = true;
+                conexion.hidden = true;
+                mostrar(datos);
+            }
         } catch {
-            // La siguiente consulta recupera el estado al restablecerse la conexión.
+            if (anterior === revision) {
+                estadoDisponible = false;
+                conexion.textContent = 'El estado de mantenimiento no está disponible por el momento. El panel volverá a consultarlo automáticamente.';
+                conexion.hidden = false;
+                actualizarBotones();
+            }
         } finally {
+            consultando = false;
             clearTimeout(temporizador);
-            temporizador = setTimeout(consultar, ocupado ? 1500 : 12000);
+            temporizador = setTimeout(consultar, !estadoDisponible ? 5000 : ocupado ? 1500 : 12000);
         }
     }
 
@@ -55,7 +79,7 @@
         const formulario = evento.target;
         if (!formulario.matches('[data-mantenimiento-form]')) return;
         evento.preventDefault();
-        if (enviando || ocupado) return;
+        if (enviando || ocupado || !estadoDisponible) return;
 
         enviando = true;
         revision++;
@@ -66,12 +90,15 @@
                 method: 'POST',
                 headers: {Accept: 'application/json'},
                 body: new FormData(formulario),
+                signal: AbortSignal.timeout(8000),
             });
             const datos = await respuesta.json();
             if (!respuesta.ok) throw new Error(datos.message || 'No se pudo iniciar la acción.');
             mostrar(datos);
         } catch (error) {
-            aviso.textContent = error instanceof SyntaxError ? 'No se pudo iniciar la acción. Revisa el estado del servidor.' : error.message;
+            aviso.textContent = error.name === 'TimeoutError'
+                ? 'El servidor tardó en confirmar la solicitud. El panel comprobará si quedó registrada.'
+                : error instanceof SyntaxError ? 'No se pudo iniciar la acción. Revisa el estado del servidor.' : error.message;
             aviso.hidden = false;
         } finally {
             revision++;

@@ -10,6 +10,8 @@ La pantalla `/configuraciones/mantenimiento` está disponible para los administr
 
 Las tarjetas de **Git y mantenimiento de Laravel** usan la tabla `ejecuciones_mantenimiento` que consume `aitrol-mantenimiento.timer`. Rust y el trabajador de Laravel deben conectarse a la misma base para compartir esa cola. En la configuración del servidor, `AITROL_MANTENIMIENTO_WEB=true` habilita las acciones y `AITROL_MANTENIMIENTO_GIT=true` habilita **Desplegar desde Git**. Rust lee estas variables al iniciar. El trabajador conserva el remoto y la rama configurados y aplica las validaciones del despliegue existente.
 
+Si `aitrol-rust.service` usa un perfil PostgreSQL separado, define el mismo `AITROL_CONFIG_NATIVA` con su ruta absoluta en `/etc/aitrol/mantenimiento.env` o en una extensión de `aitrol-mantenimiento.service`. La cuenta del trabajador debe poder leer ese perfil. Con una sola configuración ambos servicios pueden usar el `.env` del proyecto. El resultado de cada solicitud queda en la tarjeta y en `journalctl -u aitrol-mantenimiento.service`.
+
 Activa `aitrol-mantenimiento.timer` si el trabajador todavía no está en ejecución. Las unidades originales están en `bootstrap/aitrol-mantenimiento.service` y `bootstrap/aitrol-mantenimiento.timer`. Desde la raíz del proyecto, una cuenta autorizada puede instalarlas y habilitar el temporizador:
 
 ```bash

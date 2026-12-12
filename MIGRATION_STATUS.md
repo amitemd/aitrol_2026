@@ -182,7 +182,9 @@ El importador nativo de personas admite archivos XLSX de hasta 16 MB y 150.000 r
 
 La prueba HTTP de Mantenimiento en MariaDB descartable verificó el menú, las ocho acciones compartidas, el bloqueo de solicitudes simultáneas, la expiración y la lectura del resultado. También comprobó el acceso de administrador global, la validación del origen del POST y el estado de Rust en la misma página. Pasaron las siete pruebas del trabajador Laravel con SQLite en memoria y procesos simulados. La ejecución real de despliegues y reinicios usa los receptores de Linux descritos en DEPLOYMENT.md.
 
-Cuando PostgreSQL usa nombres físicos con prefijo, el trabajador de Mantenimiento recupera los nombres lógicos, aplica las migraciones pendientes y vuelve a generar las vistas en una transacción. Una prueba en PostgreSQL descartable verificó una modificación de tabla y la recuperación de datos y vistas tras un fallo.
+El trabajador puede cargar el mismo perfil PostgreSQL que Rust. El proceso hijo comprueba que se conectó a la base de la cola antes de ejecutar las migraciones. PostgreSQL reserva un bloqueo para la migración con ambos esquemas y, cuando usa nombres físicos con prefijo, restaura los nombres lógicos y vuelve a generar las vistas dentro de la transacción. Una consulta independiente lee la solicitud y permite cerrarla por su identificador a través de la vista de compatibilidad. El panel limita la espera de sus consultas y el servicio registra el resultado de cada solicitud.
+
+En una base PostgreSQL descartable con nombres físicos, las siete acciones sin Git se ejecutaron con el trabajador real y liberaron la cola. Las pruebas también comprobaron avance rápido y comandos posteriores con Git simulado, rechazo del destino equivocado, bloqueo entre migraciones y recuperación de vistas y datos tras un fallo.
 
 La vista nativa de Mantenimiento usa el mismo encabezado y los márgenes de Sucursales. Edge verificó la cuadrícula y la posición de las acciones de Rust por encima de la salida de estado a 1440 y 390 px.
 

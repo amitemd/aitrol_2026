@@ -14,7 +14,7 @@ use crate::{
         presentacion,
     },
     nativo::{Estado, error_json, espera_json, host_valido, id_sesion, idioma, origen_valido},
-    persistencia::Conexion,
+    persistencia::{Conexion, Consulta},
     vista_acceso::escapar,
 };
 
@@ -84,6 +84,7 @@ impl Error {
 pub(in crate::modulos) enum Acceso {
     Empresa,
     Global,
+    Mantenimiento,
     Lectura(&'static str),
     Permiso(&'static str, &'static str),
     Operativo(&'static str, &'static str),
@@ -175,6 +176,10 @@ pub(in crate::modulos) async fn ejecutar(
     let idioma = idioma(&estado, &headers);
     let resultado = tokio::task::spawn_blocking(move || {
         let mut db = Conexion::abrir(estado.base)?;
+        if matches!(acceso, Acceso::Mantenimiento) && !matches!(db, Conexion::Maria(_)) {
+            db.exec_drop("SET lock_timeout = '2s'", ())?;
+            db.exec_drop("SET statement_timeout = '3s'", ())?;
+        }
         let cuenta =
             Cuenta::cargar(&mut db, usuario)?.ok_or(Error::Estado(StatusCode::UNAUTHORIZED))?;
         let Some(empresa) = cuenta.empresa else {
@@ -218,7 +223,7 @@ pub(in crate::modulos) async fn ejecutar(
         }
         let autorizado = match acceso {
             Acceso::Empresa => cuenta.usuario.administrador,
-            Acceso::Global => cuenta.es_global(),
+            Acceso::Global | Acceso::Mantenimiento => cuenta.es_global(),
             Acceso::Lectura(opcion) => cuenta.permiso(opcion, "leer"),
             Acceso::Permiso(opcion, accion) => cuenta.permiso(opcion, accion),
             Acceso::Operativo(opcion, accion) => cuenta.permiso(opcion, accion),

@@ -38,22 +38,22 @@ Artisan::command('aitrol:facturas-programar', function (FacturaVenta $facturas):
 Schedule::command('aitrol:facturas-programar')->everyFiveMinutes();
 
 Artisan::command('aitrol:mantenimiento-procesar', function (MantenimientoServidor $mantenimiento): int {
-    $id = $mantenimiento->procesarPendiente();
-    if ($id !== null) {
-        $this->info('Solicitud de mantenimiento procesada #'.$id.'. Consulta su resultado en el panel.');
+    $resultado = $mantenimiento->procesarPendiente();
+    if ($resultado !== null) {
+        $this->line("Solicitud de mantenimiento #{$resultado['id']}. {$resultado['detalle']}");
     }
 
     return 0;
 })->purpose('Procesar una solicitud de mantenimiento con la cuenta de despliegue');
 
-Artisan::command('aitrol:mantenimiento-migrar-postgresql {--force : Autorizar las migraciones}', function (MantenimientoServidor $mantenimiento): int {
+Artisan::command('aitrol:mantenimiento-migrar-postgresql {--force : Autorizar las migraciones} {--destino= : Identidad PostgreSQL esperada}', function (MantenimientoServidor $mantenimiento): int {
     if (! $this->option('force')) {
         $this->error('Usa --force para aplicar las migraciones de PostgreSQL.');
 
         return 1;
     }
 
-    return $mantenimiento->migrarPostgresql($this->output);
+    return $mantenimiento->migrarPostgresql($this->output, $this->option('destino'));
 })->purpose('Aplicar migraciones conservando los nombres físicos de PostgreSQL');
 
 Event::listen(CommandStarting::class, static function (CommandStarting $evento): void {

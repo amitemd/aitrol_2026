@@ -5,7 +5,7 @@
 | Flujo | Referencia Laravel | Rust nativo y evidencia |
 | --- | --- | --- |
 | Instalación de tablas con prefijo | El preparador ejecuta las migraciones de Laravel y después cambia los nombres físicos. Laravel sigue accediendo por las vistas actualizables de `public`. | PostgreSQL 17.12 descartable creó 113 tablas y 1.163 columnas con prefijo. PHPUnit verificó la lectura, inserción y actualización con nombres lógicos, además de la reversión con datos. La consulta HTTP del diseñador presentó las 113 tablas con etiquetas funcionales y comprobó el acceso por perfil. |
-| Migraciones desde Mantenimiento | El trabajador de Laravel ejecuta las migraciones pendientes después del despliegue desde Git y también como acción independiente. | PostgreSQL descartable comprobó una migración que modifica la tabla real y la recuperación de las vistas y los datos cuando falla una migración. |
+| Migraciones desde Mantenimiento | El trabajador de Laravel ejecuta las migraciones pendientes después del despliegue desde Git y también como acción independiente. | El trabajador admite el perfil de Rust y verifica el destino. Las siete acciones sin Git completaron la cola en PostgreSQL descartable con nombres físicos. Las pruebas comprueban migración, reversión, bloqueo entre procesos y cierre de la solicitud. Git se probó con procesos simulados. |
 
 ## Formularios dinámicos
 

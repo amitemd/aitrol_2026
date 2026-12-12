@@ -7,6 +7,7 @@ Type=oneshot
 User=administrador
 Group=apache
 WorkingDirectory=/var/www/html/aitrol
+EnvironmentFile=-/etc/aitrol/mantenimiento.env
 ExecStart=/usr/bin/php artisan aitrol:mantenimiento-procesar --no-interaction
 TimeoutStartSec=15min
 UMask=0027
