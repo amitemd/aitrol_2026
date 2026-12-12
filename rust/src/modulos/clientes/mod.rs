@@ -1,5 +1,5 @@
 pub mod aplicacion;
-mod archivos;
+pub(super) mod archivos;
 pub(super) mod cartera;
 mod comprobantes;
 pub mod dominio;

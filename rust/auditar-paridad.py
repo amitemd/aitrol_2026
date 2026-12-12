@@ -104,8 +104,10 @@ def inventariar_rust():
             elif ruta == "ruta":
                 rutas = rutas_generadas
             elif ruta in ("ruta_archivo", "ruta_reporte") or ruta.startswith('&format!("{ruta_archivo}'):
-                grupo = "reportes" if ruta == "ruta_reporte" else "documentos"
-                rutas = sorted(set(re.findall(rf'\("(?:clientes|proveedores)\.{grupo}\.[^"]+",\s*"(/(?:clientes|proveedores)/{grupo}/[^"]+)"', principal)))
+                grupo = "(?:reportes|documentos)" if archivo.name == "cartera_proveedores.rs" else (
+                    "reportes" if ruta == "ruta_reporte" else "documentos"
+                )
+                rutas = sorted(set(re.findall(rf'\(\s*"(?:clientes|proveedores)\.{grupo}\.[^"]+",\s*"(/(?:clientes|proveedores)/{grupo}/[^"]+)"', principal)))
                 if ruta.startswith("&format!"):
                     rutas = [valor + "/{id}" for valor in rutas]
             else:

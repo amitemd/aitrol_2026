@@ -1231,6 +1231,8 @@ mod pruebas {
             .merge(crate::modulos::configuracion::http::rutas())
             .merge(crate::modulos::configuracion::importaciones::rutas())
             .merge(crate::modulos::comercial::http::rutas())
+            .merge(crate::modulos::clientes::http::rutas())
+            .merge(crate::modulos::proveedores::rutas())
             .route("/configuraciones/contexto-operativo", post(panel::http::contexto))
             .route("/cuenta/foto", get(panel::imagenes::perfil))
             .with_state(estado);
@@ -1319,10 +1321,81 @@ mod pruebas {
             assert!(pedir("GET", &format!("{diseno}/predeterminados/orden-compra"), &sesion, "", 200).contains("Guardar orden"));
             let alta = "/compras/documentos/crear";
             let inicial = pedir("GET", alta, &sesion, "", 200);
+            let original = vista_base.split_once("srcdoc=\"").unwrap().1.split_once('"').unwrap().0;
+            assert!(original.contains("bootstrap-icons.min.css"));
+            assert!(original.contains("bi-file-earmark-code"));
+            assert!(inicial.contains("bi-file-earmark-code"));
             let factura = pedir("GET", "/ventas/documentos/crear", &sesion, "", 200);
             for control in ["factura-distribucion", "Resumen de factura", "Bodega de salida",
-                "Agregar dato", "Propina (10 %)", "data-formulario-extension"] {
+                "Agregar dato", "Propina (10 %)", "data-formulario-extension", "data-venta-abrir-cliente"] {
                 assert!(factura.contains(control), "{control}");
+            }
+            let alta_cliente = "/ventas/documentos/clientes/vincular";
+            let ficha_cliente = pedir("GET", alta_cliente, &sesion, "", 200);
+            for seccion in ["Datos generales", "Distribución", "Contactos", "Documentos", "Primer nombre", "Foto del cliente"] {
+                assert!(ficha_cliente.contains(seccion), "{seccion}");
+            }
+            let identificacion = format!("FAC-PRUEBA-{empresa}");
+            let mut cliente = json!({"tipo_identificacion":"pasaporte", "identificacion":identificacion,
+                "nombres":"Cliente de factura", "apellidos":"Prueba", "email":"factura@example.invalid",
+                "telefono":"0990000010", "direccion":"Dirección original", "zona":"Norte",
+                "observacion":"Ficha administrativa", "contactos[0][nombre]":"Contacto adicional",
+                "id_empresa":otra_empresa.to_string()});
+            let permiso_ventas = crate::modulos::empresas::insertar_id(&mut db,
+                "INSERT INTO permisos (id_empresa,opcion,accion) VALUES (?,'ventas.documentos.index','escribir')", (empresa,)).unwrap();
+            db.exec_drop("INSERT INTO permiso_usuario (id_empresa,id_usuario,id_permiso,permitido) VALUES (?,?,?,TRUE)",
+                (empresa,lector,permiso_ventas)).unwrap();
+            assert!(!pedir("GET", "/ventas/documentos/crear", &solo_lectura, "", 200).contains("data-venta-abrir-cliente"));
+            pedir("GET", alta_cliente, &solo_lectura, "", 403);
+            pedir("POST", alta_cliente, &solo_lectura, &cliente.to_string(), 403);
+            assert!(pedir("POST", alta_cliente, &sesion, r#"{"tipo_identificacion":"cedula","identificacion":"123"}"#, 422)
+                .contains("La cédula debe tener 10 dígitos"));
+            let respuesta = pedir("POST", alta_cliente, &sesion, &cliente.to_string(), 200);
+            let (id_cliente, persona, nombre, correo): (u64, u64, String, String) = db.exec_first(
+                "SELECT c.id,p.id,p.nombre,p.email FROM erp_clientes c JOIN personas p ON p.id=c.id_persona
+                 WHERE c.id_empresa=? AND c.activo AND p.identificacion=?", (empresa, &identificacion)).unwrap().unwrap();
+            assert!(respuesta.contains(&format!(r#""id":"{id_cliente}""#)) && respuesta.contains("Cliente de factura Prueba"));
+            assert_eq!((nombre.as_str(), correo.as_str()), ("Cliente de factura", "factura@example.invalid"));
+            let (observacion, perfil): (String, String) = db.exec_first(
+                "SELECT p.observacion,CAST(c.perfil AS TEXT) FROM erp_clientes c JOIN personas p ON p.id=c.id_persona WHERE c.id=?",
+                (id_cliente,)).unwrap().unwrap();
+            assert_eq!(observacion, "Ficha administrativa");
+            let perfil: serde_json::Value = serde_json::from_str(&perfil).unwrap();
+            assert_eq!(perfil["zona"], "Norte");
+            assert_eq!(perfil["contactos"][0]["nombre"], "Contacto adicional");
+            let buscar_cliente = format!("/ventas/documentos/opciones/terceros?q={identificacion}");
+            assert!(pedir("GET", &buscar_cliente, &sesion, "", 200).contains("Cliente de factura Prueba"));
+            assert!(!pedir("GET", &buscar_cliente, &sesion_ajena, "", 200).contains(&identificacion));
+            cliente["nombres"] = json!("Cambio que debe ignorarse");
+            assert!(pedir("POST", alta_cliente, &sesion, &cliente.to_string(), 200).contains(&format!(r#""id":"{id_cliente}""#)));
+            pedir("POST", alta_cliente, &sesion_ajena, &cliente.to_string(), 200);
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM erp_clientes WHERE id_persona=?", (persona,)).unwrap(), Some(2));
+            assert_eq!(db.exec_first::<String,_>("SELECT nombre FROM personas WHERE id=?", (persona,)).unwrap().as_deref(),
+                Some("Cliente de factura"));
+            db.exec_drop("UPDATE erp_clientes SET activo=FALSE WHERE id_empresa=? AND id=?", (empresa,id_cliente)).unwrap();
+            pedir("POST", alta_cliente, &sesion, &cliente.to_string(), 409);
+            for (directorio, tabla, prefijo) in [("clientes", "erp_clientes", "CLI"), ("proveedores", "erp_proveedores", "PRO")] {
+                let url = format!("/{directorio}");
+                let html = pedir("GET", &format!("{url}/create"), &sesion, "", 200);
+                assert!(html.contains("Adjuntar documentos") && html.contains("data-ubicacion-ciudad"));
+                let numero = format!("{prefijo}-FICHA-{empresa}");
+                let datos = json!({"tipo_identificacion":"pasaporte","identificacion":numero,"primer_nombre":"Ficha de prueba","activo":"1",
+                    "foto":{"nombre":"prueba.png","base64":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="},
+                    "adjuntos":[{"nombre":"anexo.pdf","base64":"JVBERi0xLjQKJSVFT0YK"}]});
+                let mut invalido = datos.clone();
+                invalido["id_ciudad"] = json!("999999999999");
+                pedir("POST", &url, &sesion, &invalido.to_string(), 422);
+                pedir("POST", &url, &sesion, &datos.to_string(), 201);
+                let (id, documentos): (u64,String) = db.exec_first(format!(
+                    "SELECT c.id,CAST(c.documentos AS TEXT) FROM {tabla} c JOIN personas p ON p.id=c.id_persona
+                     WHERE c.id_empresa=? AND p.identificacion=?"), (empresa, &numero)).unwrap().unwrap();
+                let documentos: serde_json::Value = serde_json::from_str(&documentos).unwrap();
+                let archivo = documentos[0]["id"].as_str().unwrap();
+                for ruta in [format!("{url}/{id}/foto"), format!("{url}/{id}/documentos/{archivo}")] {
+                    pedir("GET", &ruta, &sesion, "", 200);
+                    pedir("GET", &ruta, &sesion_ajena, "", 404);
+                }
+                assert!(pedir("GET", &format!("{url}/{id}/edit"), &sesion, "", 200).contains("anexo.pdf"));
             }
             let fecha_factura = crate::modulos::panel::infraestructura::fecha(&mut db).unwrap().0;
             let tarifas = format!("/ventas/documentos/opciones/tarifas?fecha={fecha_factura}");
@@ -1523,6 +1596,217 @@ mod pruebas {
             let segunda = ruta_archivo(&mut db);
             assert_ne!(primera, segunda);
             assert!(!archivos.join(primera).exists() && archivos.join(segunda).is_file());
+            let sucursal: u64 = db.exec_first("SELECT id FROM erp_sucursales WHERE id_empresa=? AND codigo='PRINCIPAL'", (empresa,)).unwrap().unwrap();
+            db.exec_drop("INSERT INTO inv_bodegas (id_empresa,id_sucursal,codigo,nombre,activo)
+                VALUES (?,?,'PRINCIPAL','Bodega principal de prueba',TRUE)", (empresa,sucursal)).unwrap();
+            for seccion in ["existencias", "kardex", "reportes", "ajustes", "movimientos"] {
+                let ruta = format!("/inventarios/{seccion}");
+                let lista = pedir("GET",&format!("{ruta}?id_producto={id_producto}"),&sesion,"",200);
+                assert!(lista.contains(&format!("{ruta}/opciones/productos")) && lista.contains("Producto editado"));
+                let buscar = format!("{ruta}/opciones/productos?q=Producto%20editado");
+                assert!(pedir("GET",&buscar,&sesion,"",200).contains("Producto editado"));
+                assert!(!pedir("GET",&buscar,&sesion_ajena,"",200).contains("Producto editado"));
+                assert!(pedir("GET",&format!("{ruta}/opciones/bodegas?q=PRINCIPAL"),&sesion,"",200).contains("PRINCIPAL"));
+            }
+            let proveedor: u64 = db.exec_first("SELECT id FROM erp_proveedores WHERE id_empresa=? AND identificacion=?",
+                (empresa,format!("PRO-FICHA-{empresa}"))).unwrap().unwrap();
+            let (antigua,corte): (String,String) = db.exec_first("SELECT CAST(CAST(? AS DATE)-40 AS TEXT),CAST(CAST(? AS DATE)-1 AS TEXT)",
+                (&fecha_factura,&fecha_factura)).unwrap().unwrap();
+            let insertar = |db: &mut Conexion, codigo, clase, efectivo| db.exec_first::<u64,_>(
+                "INSERT INTO co_cuentas (id_empresa,codigo,nombre,clase,auxiliar,efectivo) VALUES (?,?,?,?,TRUE,?) RETURNING id",
+                (empresa,codigo,codigo,clase,efectivo)).unwrap().unwrap();
+            let por_pagar = insertar(&mut db,"PRO-POR-PAGAR","pasivo",false);
+            let efectivo = insertar(&mut db,"PRO-EFECTIVO","activo",true);
+            let gasto = insertar(&mut db,"PRO-GASTO","gasto",false);
+            let periodo: u64 = db.exec_first("INSERT INTO co_periodos (id_empresa,nombre,desde,hasta)
+                VALUES (?,'Cartera de prueba','2001-01-01','2099-12-31') RETURNING id",(empresa,)).unwrap().unwrap();
+            let compra: u64 = db.exec_first("INSERT INTO com_documentos (id_empresa,id_sucursal,modulo,tipo,numero,id_proveedor,tercero,
+                fecha,subtotal,impuesto,total,datos_factura) VALUES (?,?,'compras','documentos','PRO-CARTERA',?,'Proveedor sintético',?,10000,0,10000,?) RETURNING id",
+                (empresa,sucursal,proveedor,&antigua,r#"{"plazo_dias":0}"#)).unwrap().unwrap();
+            let asiento: u64 = db.exec_first("INSERT INTO co_asientos (id_empresa,id_periodo,numero,fecha,concepto,total,origen,id_origen)
+                VALUES (?,?,1001,?,'Compra de prueba',10000,'comercial.documento',?) RETURNING id",
+                (empresa,periodo,&antigua,compra)).unwrap().unwrap();
+            db.exec_drop("INSERT INTO co_lineas (id_empresa,id_asiento,id_cuenta,debe,haber) VALUES (?,?,?,10000,0),(?,?,?,0,10000)",
+                (empresa,asiento,gasto,empresa,asiento,por_pagar)).unwrap();
+            let banco: u64 = db.exec_first("INSERT INTO cb_cuentas (id_empresa,id_sucursal,codigo,nombre,tipo,moneda,saldo)
+                VALUES (?,?,'PRO-BANCO','Banco de proveedores','banco','USD',12000) RETURNING id",(empresa,sucursal)).unwrap().unwrap();
+            db.exec_drop("INSERT INTO co_integraciones (id_empresa,activa,fecha_inicio,reglas,tesoreria) VALUES (?,TRUE,?,?,?)
+                ON CONFLICT (id_empresa) DO UPDATE SET activa=TRUE,fecha_inicio=EXCLUDED.fecha_inicio,reglas=EXCLUDED.reglas,tesoreria=EXCLUDED.tesoreria",
+                (empresa,&antigua,json!({"proveedores":por_pagar}).to_string(),json!({banco.to_string():efectivo}).to_string())).unwrap();
+            let cartera = "/proveedores/reportes/cuentas-por-pagar?q=PRO-CARTERA";
+            let pago = format!("/proveedores/pagos/{compra}");
+            assert!(pedir("GET",cartera,&sesion,"",200).contains("USD 100.00"));
+            assert!(pedir("GET","/proveedores/reportes/pagos-vencidos?q=PRO-CARTERA",&sesion,"",200).contains("PRO-CARTERA"));
+            assert!(pedir("GET","/proveedores/reportes/saldos-por-proveedor?q=PRO-CARTERA",&sesion,"",200).contains("Ficha de prueba"));
+            assert!(pedir("GET","/proveedores/reportes/antiguedad-de-saldos?q=PRO-CARTERA",&sesion,"",200).contains("31–60 días"));
+            assert!(!pedir("GET",cartera,&sesion_ajena,"",200).contains("<td>PRO-CARTERA</td>"));
+            pedir("GET",cartera,&solo_lectura,"",403);
+            assert!(pedir("GET",&format!("{pago}/crear"),&sesion,"",200).contains("Confirmar pago"));
+            pedir("GET",&format!("{pago}/crear"),&sesion_ajena,"",404);
+            let datos_pago = |importe| json!({"id_cuenta":banco,"fecha":fecha_factura,"referencia":"Pago de prueba","importe":importe,
+                "clave_operacion":"f6e932df-7ca1-4c36-9aa3-11a35108b53a"}).to_string();
+            pedir("POST",&pago,&sesion,&datos_pago("125.00"),422);
+            pedir("POST",&pago,&sesion,&datos_pago("35.00"),201);
+            pedir("POST",&pago,&sesion,&datos_pago("35.00"),200);
+            pedir("POST",&pago,&sesion,&datos_pago("34.00"),409);
+            assert!(pedir("GET",cartera,&sesion,"",200).contains("USD 65.00"));
+            assert!(pedir("GET",&format!("{cartera}&corte={corte}"),&sesion,"",200).contains("USD 100.00"));
+            let (operacion,saldo): (u64,u64) = db.exec_first("SELECT o.id,c.saldo FROM cb_operaciones o JOIN cb_cuentas c
+                ON c.id_empresa=o.id_empresa AND c.codigo='PRO-BANCO' WHERE o.id_empresa=? AND o.id_factura_compra=?",
+                (empresa,compra)).unwrap().unwrap();
+            assert_eq!(saldo,8500);
+            let lineas: Vec<(u64,u64,u64)> = db.exec("SELECT l.id_cuenta,l.debe,l.haber FROM co_lineas l JOIN co_asientos a ON a.id=l.id_asiento
+                WHERE a.id_empresa=? AND a.origen='tesoreria.operacion' AND a.id_origen=? ORDER BY l.debe DESC",(empresa,operacion)).unwrap();
+            assert_eq!(lineas,vec![(por_pagar,3500,0),(efectivo,0,3500)]);
+            let comprobantes = "/proveedores/documentos/comprobantes-de-pago";
+            let recibo = pedir("GET",comprobantes,&sesion,"",200);
+            assert!(recibo.contains("PRO-CARTERA") && recibo.contains("Registrado"));
+            pedir("POST",&format!("/caja-bancos/movimientos/{operacion}/revertir"),&sesion,r#"{"motivo":"Comprobación de reversión"}"#,200);
+            assert!(pedir("GET",comprobantes,&sesion,"",200).contains("Revertido"));
+            assert!(pedir("GET",cartera,&sesion,"",200).contains("USD 100.00"));
+        }).await.unwrap();
+        servidor.abort();
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test]
+    #[ignore = "requiere PostgreSQL descartable aitrol_pruebas con las migraciones de Laravel"]
+    async fn seguimientos_ambulatorios_respetan_atencion_y_empresa_en_postgresql() {
+        use std::io::{Read, Write};
+
+        let perfil = std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+        let valores: HashMap<_, _> = dotenvy::from_path_iter(perfil).unwrap().map(Result::unwrap).collect();
+        assert_eq!(valores["DB_HOST"], "127.0.0.1");
+        assert_eq!(valores["DB_DATABASE"], "aitrol_pruebas");
+        let base = configurar_base(&valores).unwrap();
+        let mut db = Conexion::abrir(base.clone()).unwrap();
+        assert_eq!(db.exec_first::<String,_>("SELECT current_database()", ()).unwrap().as_deref(), Some("aitrol_pruebas"));
+        let sufijo = u64::from(std::process::id());
+        let mut crear_empresa = |orden| db.exec_first::<u64,_>("INSERT INTO erp_empresas (ruc,razon_social,configuracion_inicial_pendiente)
+            VALUES (?,'Seguimiento sintético',FALSE) RETURNING id", (format!("9{:012}", sufijo * 10 + orden),)).unwrap().unwrap();
+        let propia = crear_empresa(0u64);
+        let externa = crear_empresa(1u64);
+        let crear_actor = |db: &mut Conexion, empresa, nombre| db.exec_first::<u64,_>("INSERT INTO users (id_empresa,name,email,is_admin,password)
+            VALUES (?,?,?,TRUE,'sesión sintética') RETURNING id", (empresa, nombre, format!("{nombre}-{empresa}@example.invalid"))).unwrap().unwrap();
+        let profesional = crear_actor(&mut db, propia, "Profesional");
+        let revisor = crear_actor(&mut db, propia, "Revisor");
+        let ajeno = crear_actor(&mut db, externa, "Ajeno");
+        let persona = db.exec_first::<u64,_>("INSERT INTO personas (id_tipo_identificacion,identificacion,nombre)
+            VALUES (3,?,'Paciente de seguimiento') RETURNING id", (format!("SEG-{sufijo}"),)).unwrap().unwrap();
+        let paciente = db.exec_first::<u64,_>("INSERT INTO amb_pacientes (id_empresa,id_persona) VALUES (?,?) RETURNING id", (propia,persona)).unwrap().unwrap();
+        let turno = db.exec_first::<u64,_>("INSERT INTO amb_turnos (id_empresa,id_paciente,id_profesional,id_creador,inicio,fin,tipo,estado)
+            VALUES (?,?,?,?,NOW(),NOW(),'consulta','atendido') RETURNING id", (propia,paciente,profesional,profesional)).unwrap().unwrap();
+        let nuevo_turno = db.exec_first::<u64,_>("INSERT INTO amb_turnos (id_empresa,id_paciente,id_profesional,id_creador,inicio,fin,tipo,estado)
+            VALUES (?,?,?,?,NOW(),NOW(),'consulta','atencion') RETURNING id", (propia,paciente,profesional,profesional)).unwrap().unwrap();
+        let otra_persona = db.exec_first::<u64,_>("INSERT INTO personas (id_tipo_identificacion,identificacion,nombre)
+            VALUES (3,?,'Otra persona de seguimiento') RETURNING id", (format!("SEG-OTRA-{sufijo}"),)).unwrap().unwrap();
+        let otro_paciente = db.exec_first::<u64,_>("INSERT INTO amb_pacientes (id_empresa,id_persona) VALUES (?,?) RETURNING id", (propia,otra_persona)).unwrap().unwrap();
+        let otro_turno = db.exec_first::<u64,_>("INSERT INTO amb_turnos (id_empresa,id_paciente,id_profesional,id_creador,inicio,fin,tipo,estado)
+            VALUES (?,?,?,?,NOW(),NOW(),'consulta','atencion') RETURNING id", (propia,otro_paciente,profesional,profesional)).unwrap().unwrap();
+        let cifrado = Arc::new(crate::modulos::clinica::cifrado::CifradoClinico::nuevo(&"S".repeat(32), "").unwrap());
+        let mut alta = |tipo, clave, titulo| db.exec_first::<u64,_>("INSERT INTO amb_registros (id_turno,id_usuario,tipo,clave,contenido,created_at)
+            VALUES (?,?,?,CAST(? AS UUID),?,NOW()) RETURNING id",
+            (turno,profesional,tipo,clave,cifrado.sellar_valor(&json!({"amb_titulo": titulo})).unwrap())).unwrap().unwrap();
+        let resultado = alta("biopsia", "55555555-5555-4555-a555-555555555555", "Informe de biopsia de prueba");
+        let referencia = alta("interconsulta", "66666666-6666-4666-a666-666666666666", "Interconsulta de prueba");
+        drop(db);
+
+        let mut estado = estado_prueba();
+        estado.base = base.clone();
+        estado.cifrado_clinico = Some(cifrado);
+        let cookie = |id| emitir_sesion(&estado, &HeaderMap::new(), id, false).headers()[header::SET_COOKIE]
+            .to_str().unwrap().split(';').next().unwrap().to_owned();
+        let (sesion, delegada, otra) = (cookie(profesional), cookie(revisor), cookie(ajeno));
+        let app = crate::modulos::clinica::http::rutas(None).with_state(estado);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let direccion = listener.local_addr().unwrap();
+        let servidor = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        tokio::task::spawn_blocking(move || {
+            let pedir = |verbo: &str, ruta: &str, cookie: &str, datos: &str, estado: u16| {
+                let mut tcp = std::net::TcpStream::connect(direccion).unwrap();
+                tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                write!(tcp, "{verbo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {cookie}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{datos}", datos.len()).unwrap();
+                let mut bytes = Vec::new();
+                tcp.read_to_end(&mut bytes).unwrap();
+                let respuesta = String::from_utf8_lossy(&bytes).into_owned();
+                assert!(respuesta.starts_with(&format!("HTTP/1.1 {estado} ")), "{verbo} {ruta}: {respuesta:.300}");
+                respuesta
+            };
+            let bandeja = "/ambulatorio/seguimientos";
+            let ruta = format!("{bandeja}/{resultado}");
+            let listado = pedir("GET", bandeja, &sesion, "", 200);
+            assert!(listado.contains(&ruta) && listado.contains("cache-control: private, no-store"));
+            let por_paciente = format!("{bandeja}?turno={turno}");
+            assert!(pedir("GET", &por_paciente, &sesion, "", 200).contains(&ruta));
+            pedir("GET", &por_paciente, &otra, "", 404);
+            assert!(pedir("GET", &ruta, &sesion, "", 200).contains("Informe de biopsia de prueba"));
+            assert!(pedir("GET", &ruta, &sesion, "", 200).contains(&format!("/ambulatorio?control_de={turno}#nuevo-turno")));
+            let control = format!("/ambulatorio?control_de={turno}");
+            let formulario = pedir("GET", &control, &sesion, "", 200);
+            assert!(formulario.contains("Agendar control") && formulario.contains(&format!(r#"value="SEG-{sufijo}""#)));
+            pedir("GET", &control, &otra, "", 404);
+            assert!(pedir("GET", &format!("/ambulatorio/turnos/{turno}?panel=biopsias"), &sesion, "", 200).contains(&ruta));
+            pedir("GET", &ruta, &otra, "", 404);
+            let ajeno_form = format!("revision=0&responsable={ajeno}&prioridad=critica&estado=pendiente");
+            pedir("POST", &ruta, &otra, &ajeno_form, 404);
+            pedir("POST", &ruta, &sesion, &ajeno_form, 422);
+            let asignacion = format!("revision=0&responsable={revisor}&prioridad=critica&estado=pendiente&vencimiento=2000-01-01");
+            pedir("POST", &ruta, &sesion, &asignacion, 303);
+            pedir("POST", &ruta, &sesion, &asignacion, 409);
+            assert!(pedir("GET", &format!("{bandeja}?alcance=mios"), &delegada, "", 200).contains("Plazo vencido"));
+            let mut db = Conexion::abrir(base).unwrap();
+            let fecha_control = db.exec_first::<String,_>("SELECT TO_CHAR(CURRENT_DATE + 2, 'YYYY-MM-DD')", ()).unwrap().unwrap();
+            let reservar = format!("tipo_documento=3&amb_documento=SEG-{sufijo}&tipo=consulta&id_profesional={profesional}&inicio={fecha_control}T10%3A00&duracion=30");
+            pedir("POST", "/ambulatorio/turnos", &sesion, &reservar, 303);
+            assert!(db.exec_first::<u64,_>("SELECT id FROM amb_turnos WHERE id_paciente=? AND id_empresa=? AND estado='agendado'", (paciente, propia)).unwrap().is_some());
+            let revision = db.exec_first::<u64,_>("SELECT MAX(id) FROM amb_seguimientos WHERE id_registro = ?", (resultado,)).unwrap().unwrap();
+            let confirmar = format!("revision={revision}&responsable={revisor}&prioridad=critica&estado=revisado&nota=Control+acordado");
+            pedir("POST", &ruta, &delegada, &confirmar, 303);
+            assert!(!pedir("GET", bandeja, &sesion, "", 200).contains(&ruta));
+            assert!(pedir("GET", &format!("{bandeja}?estado=gestionados"), &sesion, "", 200).contains(&ruta));
+            assert!(pedir("GET", &ruta, &sesion, "", 200).contains("Control acordado"));
+            let nota = db.exec_first::<String,_>("SELECT contenido FROM amb_seguimientos WHERE id_registro = ? ORDER BY id DESC LIMIT 1", (resultado,)).unwrap().unwrap();
+            assert!(!nota.contains("Control acordado"));
+            let ruta_referencia = format!("{bandeja}/{referencia}");
+            let referencias = format!("{bandeja}?tipo=interconsultas");
+            assert!(pedir("GET", &referencias, &sesion, "", 200).contains(&ruta_referencia));
+            let avanzar = |revision, estado| format!("revision={revision}&responsable={profesional}&prioridad=normal&estado={estado}&nota=Nota+de+prueba");
+            pedir("POST", &ruta_referencia, &sesion, &avanzar(0, "cerrada"), 422);
+            let mut revision = 0;
+            for estado in ["enviada", "respondida", "cerrada"] {
+                pedir("POST", &ruta_referencia, &sesion, &avanzar(revision, estado), 303);
+                revision = db.exec_first::<u64,_>("SELECT MAX(id) FROM amb_seguimientos WHERE id_registro = ?", (referencia,)).unwrap().unwrap();
+            }
+            assert!(!pedir("GET", &referencias, &sesion, "", 200).contains(&ruta_referencia));
+
+            let medicacion = format!("/ambulatorio/turnos/{turno}/medicacion");
+            let medicacion_nueva = format!("/ambulatorio/turnos/{nuevo_turno}/medicacion");
+            let medicacion_ajena = format!("/ambulatorio/turnos/{otro_turno}/medicacion");
+            assert!(pedir("GET", &medicacion, &sesion, "", 200).contains("Registrar medicamento"));
+            pedir("GET", &medicacion, &otra, "", 404);
+            let datos = "nombre=Medicamento+ficticio&dosis=10+unidades&via=V%C3%ADa+de+prueba&frecuencia=Frecuencia+de+prueba&fuente=paciente";
+            let alta = format!("{datos}&clave=77777777-7777-4777-a777-777777777777");
+            pedir("POST", &medicacion, &sesion, &alta, 303);
+            pedir("POST", &medicacion, &sesion, &alta, 303);
+            let (id, revision, contenido) = db.exec_first::<(u64,u64,String),_>("SELECT m.id,c.id,c.contenido FROM amb_medicaciones m
+                JOIN amb_medicacion_cambios c ON c.id_medicacion=m.id WHERE m.id_paciente=?", (paciente,)).unwrap().unwrap();
+            assert!(!contenido.contains("Medicamento ficticio"));
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM amb_medicacion_cambios WHERE id_medicacion=?", (id,)).unwrap(), Some(1));
+            assert!(pedir("GET", &medicacion_nueva, &sesion, "", 200).contains("Medicamento ficticio"));
+            let receta = format!("/ambulatorio/turnos/{nuevo_turno}?panel=recetas");
+            assert!(pedir("GET", &receta, &sesion, "", 200).contains("Medicamento ficticio"));
+            let actualizar = format!("{medicacion_nueva}/{id}");
+            let suspension = format!("{datos}&revision={revision}&estado=suspendida");
+            pedir("POST", &format!("{medicacion_ajena}/{id}"), &sesion, &suspension, 404);
+            pedir("POST", &actualizar, &otra, &suspension, 404);
+            pedir("POST", &actualizar, &sesion, &suspension, 422);
+            let suspender = format!("{suspension}&motivo=Motivo+de+prueba");
+            pedir("POST", &actualizar, &sesion, &suspender, 303);
+            pedir("POST", &actualizar, &sesion, &suspender, 409);
+            assert!(!pedir("GET", &receta, &sesion, "", 200).contains("Medicamento ficticio"));
+            let antecedentes = pedir("GET", &format!("{medicacion_nueva}?historial={id}"), &sesion, "", 200);
+            assert!(antecedentes.contains("Suspendida") && antecedentes.contains("Motivo de prueba") && antecedentes.contains("Activa"));
+            pedir("GET", &format!("{medicacion_ajena}?historial={id}"), &sesion, "", 404);
         }).await.unwrap();
         servidor.abort();
     }

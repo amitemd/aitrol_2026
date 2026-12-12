@@ -17,7 +17,7 @@ use crate::{
 };
 
 use super::{
-    aplicacion, catalogos, consulta, perfil, registro,
+    aplicacion, catalogos, consulta, medicacion, perfil, registro, seguimiento,
     dominio::{PanelFicha, RECURSOS, RechazoTurno, Repositorio, Unidad, VistaAgenda},
     persistencia::DatosClinicos,
     vista,
@@ -26,6 +26,9 @@ use super::{
 #[derive(Clone, Copy)]
 enum Pantalla {
     Agenda,
+    Seguimientos,
+    Seguimiento(u64),
+    Medicacion(u64),
     Ficha(u64),
     Recurso(usize),
     Hospital,
@@ -99,6 +102,10 @@ fn rutas_ambulatorio_nativo() -> Router<Estado> {
         get(|State(estado), headers, Query(filtros)| cargar(estado, headers, filtros, Pantalla::Agenda)),
     )
     .route("/ambulatorio/buscar", post(buscar))
+    .route("/ambulatorio/seguimientos", get(|State(estado), headers, Query(filtros)| cargar(estado, headers, filtros, Pantalla::Seguimientos)))
+    .route("/ambulatorio/seguimientos/{registro}", get(|State(estado), headers, Path(registro), Query(filtros)| {
+        cargar(estado, headers, filtros, Pantalla::Seguimiento(registro))
+    }).post(guardar_seguimiento).layer(DefaultBodyLimit::max(32 * 1024)))
     .route("/ambulatorio/pacientes/identificar", post(identificar_paciente))
     .route("/ambulatorio/selectores/{campo}", get(buscar_opciones))
     .route("/ambulatorio/catalogos/opciones", get(opciones_agenda))
@@ -107,6 +114,12 @@ fn rutas_ambulatorio_nativo() -> Router<Estado> {
     .route("/ambulatorio/turnos/{id}/reprogramar", post(reprogramar))
     .route("/ambulatorio/turnos/{id}/recepcion", post(recepcion))
     .route("/ambulatorio/turnos/{id}/atencion", post(atencion))
+    .route("/ambulatorio/turnos/{id}/medicacion", get(|State(estado), headers, Path(turno), Query(filtros)| {
+        cargar(estado, headers, filtros, Pantalla::Medicacion(turno))
+    }).post(|State(estado), headers, Path(turno), Form(form)| guardar_medicacion(estado, headers, turno, None, form)).layer(DefaultBodyLimit::max(24 * 1024)))
+    .route("/ambulatorio/turnos/{id}/medicacion/{medicacion}", post(|State(estado), headers, Path((turno, id)), Form(form)| {
+        guardar_medicacion(estado, headers, turno, Some(id), form)
+    }).layer(DefaultBodyLimit::max(24 * 1024)))
     .route("/ambulatorio/catalogos/cie10", get(buscar_cie10))
     .route("/ambulatorio/catalogos/medicamentos", get(buscar_medicamentos))
     .route("/ambulatorio/turnos/{id}/recetas/{registro}", delete(retirar_receta))
@@ -247,6 +260,72 @@ async fn guardar_registro(
                 error_json(estado, campo, mensaje)
             }
         })
+    }).await
+}
+
+async fn guardar_seguimiento(
+    State(estado): State<Estado>, headers: HeaderMap, Path(registro): Path<u64>, Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    if !origen_valido(&estado, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(actor) = id_sesion(&estado, &headers) else {
+        return Redirect::to("/login").into_response();
+    };
+    let cifrado = estado.cifrado_clinico.clone();
+    ejecutar_mutacion(estado, actor, "ambulatorio.ficha", "actualizar", move |db, empresa, cuenta| {
+        let cifrado = cifrado.as_deref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        let ruta = format!("{}/{registro}", seguimiento::RUTA);
+        let mut respuesta = match seguimiento::guardar(db, cifrado, empresa, cuenta, registro, &form) {
+            Ok(()) => Redirect::to(&format!("{ruta}?actualizado=1")).into_response(),
+            Err(error) => {
+                let (mut estado, campo, mensaje) = error.respuesta();
+                if campo == "revision" {
+                    estado = StatusCode::CONFLICT;
+                }
+                let html = format!(r#"{}<section class="amb-panel"><div class="amb-panel-head"><h1>Seguimiento clínico</h1></div>
+                    <div class="amb-record-list"><p role="alert">{mensaje}</p><a class="amb-btn" href="{ruta}">Volver al seguimiento</a></div>
+                    </section></main></div>"#, vista::cabecera_agenda(&cuenta.nombre, cuenta.permiso("hospitalizacion.index", "leer")));
+                (estado, vista::documento("Seguimiento clínico", html)).into_response()
+            }
+        };
+        respuesta.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("private, no-store"));
+        Ok(respuesta)
+    }).await
+}
+
+async fn guardar_medicacion(
+    estado: Estado, headers: HeaderMap, turno: u64, id: Option<u64>, form: HashMap<String, String>,
+) -> Response {
+    if !origen_valido(&estado, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(actor) = id_sesion(&estado, &headers) else {
+        return Redirect::to("/login").into_response();
+    };
+    let cifrado = estado.cifrado_clinico.clone();
+    ejecutar_mutacion(estado, actor, "ambulatorio.ficha", "escribir", move |db, empresa, cuenta| {
+        let cifrado = cifrado.as_deref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        let ruta = medicacion::ruta(turno);
+        let historica = form.get("estado").is_some_and(|estado| matches!(estado.as_str(), "suspendida" | "finalizada"));
+        let mut respuesta = match medicacion::guardar(db, cifrado, empresa, cuenta, turno, id, form) {
+            Ok(()) => {
+                let vista = if historica { "&vista=historica" } else { "" };
+                Redirect::to(&format!("{ruta}?guardado=1{vista}")).into_response()
+            }
+            Err(error) => {
+                let (mut codigo, campo, mensaje) = error.respuesta();
+                if matches!(campo, "revision" | "clave") {
+                    codigo = StatusCode::CONFLICT;
+                }
+                let html = format!(r#"{}<section class="amb-panel"><div class="amb-panel-head"><h1>Medicación del paciente</h1></div>
+                    <div class="amb-record-list"><p role="alert">{mensaje}</p><a class="amb-btn" href="{ruta}">Volver a medicación</a></div>
+                    </section></main></div>"#, vista::cabecera_agenda(&cuenta.nombre, cuenta.permiso("hospitalizacion.index", "leer")));
+                (codigo, vista::documento("Medicación del paciente", html)).into_response()
+            }
+        };
+        respuesta.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("private, no-store"));
+        Ok(respuesta)
     }).await
 }
 
@@ -815,6 +894,8 @@ async fn cargar(
     filtros: HashMap<String, String>,
     pantalla: Pantalla,
 ) -> Response {
+    let privada = matches!(pantalla, Pantalla::Seguimientos | Pantalla::Seguimiento(_) | Pantalla::Medicacion(_) | Pantalla::Ficha(_))
+        || matches!(pantalla, Pantalla::Agenda) && filtros.contains_key("control_de");
     if !host_valido(&estado, &headers) {
         return StatusCode::BAD_REQUEST.into_response();
     }
@@ -853,7 +934,7 @@ async fn cargar(
         let recepcion = hospital && cuenta.permiso("hospitalizacion.recepcion", "leer");
         let autorizado = match pantalla {
             Pantalla::Agenda => ambulatorio && (!matches!(modo, VistaAgenda::Laboratorio) || ficha),
-            Pantalla::Ficha(_) | Pantalla::Recurso(_) => ficha,
+            Pantalla::Ficha(_) | Pantalla::Recurso(_) | Pantalla::Seguimientos | Pantalla::Seguimiento(_) | Pantalla::Medicacion(_) => ficha,
             Pantalla::Hospital => hospital,
             Pantalla::Camas => recepcion,
             Pantalla::Censo(unidad) => {
@@ -870,6 +951,17 @@ async fn cargar(
         let (hoy, _) = fecha(&mut db).map_err(fallo)?;
         let mut repo = DatosClinicos(&mut db);
         let html = match pantalla {
+            Pantalla::Medicacion(id) => {
+                let turno = repo.ficha(empresa.id, id).map_err(fallo)?.ok_or(StatusCode::NOT_FOUND)?;
+                let cifrado = estado.cifrado_clinico.as_deref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+                medicacion::pagina(repo.0, cifrado, empresa.id, &cuenta, hospital, &turno, &filtros, pagina)
+                    .map_err(|error| error.respuesta().0)?
+            }
+            Pantalla::Seguimientos => seguimiento::bandeja(repo.0, empresa.id, &cuenta, hospital, &hoy, &filtros, pagina)?,
+            Pantalla::Seguimiento(registro) => seguimiento::detalle(
+                repo.0, estado.cifrado_clinico.as_deref(), empresa.id, &cuenta, hospital, registro,
+                filtros.get("actualizado").is_some_and(|valor| valor == "1"),
+            ).map_err(|error| error.respuesta().0)?,
             Pantalla::Agenda => {
                 let ruta = modo.consulta_paginacion();
                 let laboratorio = matches!(modo, VistaAgenda::Laboratorio);
@@ -878,6 +970,15 @@ async fn cargar(
                     .map_err(fallo)?;
                 let escribir = cuenta.permiso("ambulatorio.index", "escribir");
                 let actualizar = cuenta.permiso("ambulatorio.index", "actualizar");
+                let control = if let Some(origen) = filtros.get("control_de") {
+                    if !escribir || !ficha || laboratorio {
+                        return Err(StatusCode::FORBIDDEN);
+                    }
+                    let origen = origen.parse::<u64>().ok().filter(|id| *id > 0).ok_or(StatusCode::BAD_REQUEST)?;
+                    Some(repo.datos_control(empresa.id, origen).map_err(fallo)?.ok_or(StatusCode::NOT_FOUND)?)
+                } else {
+                    None
+                };
                 let opciones = catalogos::Opciones::cargar(repo.0, empresa.id, &cuenta).map_err(fallo)?;
                 vista::agenda(
                     &cuenta.nombre,
@@ -893,6 +994,7 @@ async fn cargar(
                     pagina,
                     &opciones,
                     filtros.get("agendado").is_some_and(|valor| valor == "1"),
+                    control.as_ref(),
                 )
             }
             Pantalla::Ficha(id) => {
@@ -945,6 +1047,9 @@ async fn cargar(
                                 && registro::permitido(tipo, &turno.estado)).collect();
                         if notas.tipos_registro.contains(&"orden_lab") {
                             notas.examenes_favoritos = repo.recursos(empresa.id, usuario, "favoritos", true, 1).map_err(fallo)?;
+                        }
+                        if notas.tipos_registro.contains(&"receta") {
+                            notas.medicacion_activa = medicacion::resumen(repo.0, cifrado, empresa.id, id).ok();
                         }
                         notas.opciones = registro::Opciones::cargar(repo.0, cifrado, empresa.id, id, &notas.tipos_registro)
                             .map_err(|error| error.respuesta().0)?;
@@ -1034,6 +1139,7 @@ async fn cargar(
     })
     .await;
     match resultado {
+        Ok(Ok(pagina)) if privada => ([(axum::http::header::CACHE_CONTROL, "private, no-store")], pagina).into_response(),
         Ok(Ok(pagina)) => pagina.into_response(),
         Ok(Err(StatusCode::UNAUTHORIZED)) => Redirect::to("/login").into_response(),
         Ok(Err(error)) => error.into_response(),

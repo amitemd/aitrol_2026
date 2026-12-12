@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 use super::{
     super::{
-        anulacion, cobro, compra, dominio::Ambito, http::id_documento, recepcion::compatibilidad,
+        anulacion, cartera_proveedores, cobro, compra, dominio::Ambito, http::id_documento, recepcion::compatibilidad,
     },
     cuentas,
     listados::ambito,
@@ -204,6 +204,7 @@ fn huella(datos: &Movimiento<'_>, cambios: &Partidas) -> String {
     let flujo = datos.flujo.map_or_else(String::new, |s| {
         format!(",\"flujo_contable\":{}", php_json_texto(Some(s)))
     });
+    let factura = datos.compra.map_or_else(String::new, |id| format!(",\"id_factura_compra\":{id}"));
     let mut asientos: Vec<_> = cambios.iter().collect();
     if asientos.len() > 1 {
         asientos.sort_by_key(|(_, monto)| **monto);
@@ -214,7 +215,7 @@ fn huella(datos: &Movimiento<'_>, cambios: &Partidas) -> String {
         .collect::<Vec<_>>()
         .join(",");
     let contenido = format!(
-        r#"[{{"tipo":{},"fecha":{},"importe":{},"concepto":{},"referencia":{}{flujo}}},{{{asientos}}}]"#,
+        r#"[{{"tipo":{},"fecha":{},"importe":{},"concepto":{},"referencia":{}{flujo}{factura}}},{{{asientos}}}]"#,
         php_json_texto(Some(datos.tipo)),
         php_json_texto(Some(datos.fecha)),
         datos.importe,
@@ -254,20 +255,22 @@ fn repetida(
         Option<String>,
         Option<String>,
         bool,
+        Option<u64>,
     )> = db.exec_first(
         format!(
             "SELECT id,id_sucursal,tipo,{fecha},importe,concepto,referencia,flujo_contable,
-            id_factura_venta IS NULL AND id_factura_compra IS NULL AND id_reversa_de IS NULL
+            id_factura_venta IS NULL AND id_reversa_de IS NULL,id_factura_compra
             FROM cb_operaciones WHERE id_empresa=? AND clave_operacion=?"
         ),
         (contexto.empresa, clave),
     )?;
-    let Some((id, sucursal, tipo, fecha, importe, concepto, referencia, flujo, manual)) = original
+    let Some((id, sucursal, tipo, fecha, importe, concepto, referencia, flujo, directa, compra)) = original
     else {
         return Ok(None);
     };
-    if !manual
+    if !directa
         || sucursal != Some(contexto.sucursal)
+        || compra != datos.compra
         || tipo != datos.tipo
         || fecha != datos.fecha
         || importe != datos.importe
@@ -279,6 +282,44 @@ fn repetida(
         return Err(Error::Conflicto("La clave ya se utilizó con otros datos."));
     }
     Ok(Some(id))
+}
+
+pub(in crate::modulos::comercial) fn pagar_factura(
+    db: &mut Conexion, contexto: &Ambito, usuario: u64, factura: u64, hoy: &str, datos: &Value,
+) -> Result<(u64,bool), Error> {
+    let fecha = cuentas::requerido(datos,"fecha",10)?;
+    if !aitrol::fiscal::fecha_iso_valida(fecha) || fecha > hoy {
+        return Err(Error::Campo("fecha","Indica una fecha válida hasta hoy."));
+    }
+    let referencia = cuentas::requerido(datos,"referencia",120)?;
+    let importe = cuentas::dinero(datos,"importe",1)?;
+    if importe > 10_000_000_000 {
+        return Err(Error::Campo("importe","Ingresa un importe de hasta USD 100000000."));
+    }
+    let cuenta = cuentas::id_cuenta(datos)?;
+    let clave = cuentas::requerido(datos,"clave_operacion",36)?;
+    if !uuid_valido(clave) { return Err(Error::Campo("clave_operacion","La clave de operación no es válida.")); }
+    db.escritura(|db| {
+        cuentas::bloquear_empresa(db,contexto)?;
+        db.exec_first::<u64,_>("SELECT id FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=?
+            AND modulo='compras' AND tipo='documentos' AND anulado_at IS NULL FOR UPDATE",
+            (contexto.empresa,contexto.sucursal,factura))?.ok_or(NO_ENCONTRADO)?;
+        let cabecera = cartera_proveedores::factura(db,contexto,factura,hoy)?;
+        let concepto = format!("Pago a proveedor · {}", cabecera.numero);
+        let cambios = BTreeMap::from([(cuenta,-(importe as i64))]);
+        let movimiento = Movimiento { tipo:"egreso",fecha,importe,concepto:&concepto,referencia:Some(referencia),
+            flujo:None,clave:Some(clave.to_ascii_lowercase()),reversa:None,compra:Some(factura) };
+        if let Some(id) = repetida(db,contexto,&movimiento,&cambios)? { return Ok((id,false)); }
+        if fecha < cabecera.fecha.as_str() {
+            return Err(Error::Campo("fecha","La fecha del pago debe ser igual o posterior a la factura."));
+        }
+        let saldo = if fecha == hoy { cabecera.saldo }
+            else { cabecera.saldo.min(cartera_proveedores::factura(db,contexto,factura,fecha)?.saldo) };
+        if (importe as i64) > saldo {
+            return Err(Error::Campo("importe","El pago supera el saldo pendiente de la factura."));
+        }
+        Ok((aplicar(db,contexto,usuario,&movimiento,&cambios)?,true))
+    })
 }
 
 fn contabilizar(
@@ -313,6 +354,9 @@ fn contabilizar(
         (contexto.empresa, datos.fecha),
     )?;
     let Some((reglas, tesoreria)) = config else {
+        if datos.compra.is_some() {
+            return Err(Error::Campo("contabilidad","Activa la contabilización automática para la fecha del pago."));
+        }
         return Ok(());
     };
     if moneda != "USD" {
@@ -323,6 +367,19 @@ fn contabilizar(
     }
     let reglas: Value = serde_json::from_str(&reglas).map_err(|_| Error::Base)?;
     let tesoreria: Value = serde_json::from_str(&tesoreria).map_err(|_| Error::Base)?;
+    if let Some(factura) = datos.compra {
+        let proveedores = compra::id_regla(&reglas["proveedores"]).ok_or(Error::Campo(
+            "contabilidad","Configura la cuenta por pagar de proveedores.",
+        ))?;
+        let coincide = db.exec_first::<u64,_>("SELECT l.id FROM co_asientos a JOIN co_lineas l
+            ON l.id_empresa=a.id_empresa AND l.id_asiento=a.id WHERE a.id_empresa=? AND a.id_origen=?
+            AND a.origen='comercial.documento' AND l.id_cuenta=? AND l.haber>0
+            AND NOT EXISTS(SELECT 1 FROM co_asientos r WHERE r.id_empresa=a.id_empresa AND r.id_reversa_de=a.id) LIMIT 1",
+            (contexto.empresa,factura,proveedores))?.is_some();
+        if !coincide {
+            return Err(Error::Campo("contabilidad","La regla de proveedores debe coincidir con la cuenta por pagar del asiento de la factura."));
+        }
+    }
     let traslado = cambios.len() == 2;
     let mut lineas = Vec::new();
     let mut efectivo = Vec::new();
@@ -338,6 +395,7 @@ fn contabilizar(
         lineas.push(partida(id, monto));
         if !traslado {
             let regla = match datos.tipo {
+                _ if datos.compra.is_some() => "proveedores",
                 "debito" => "comisiones",
                 "credito" => "abonos",
                 _ => "puente_tesoreria",
@@ -387,6 +445,9 @@ fn aplicar(
     );
     for (&id, &variacion) in cambios {
         let cuenta = cuentas::cuenta(db, contexto, id, true)?;
+        if datos.compra.is_some() && (cuenta.moneda != "USD" || !matches!(cuenta.tipo.as_str(),"caja" | "banco")) {
+            return Err(Error::Campo("id_cuenta","Selecciona una caja o un banco en USD de la sucursal activa."));
+        }
         if !cuenta.activo {
             return Err(Error::Campo(
                 "id_cuenta",

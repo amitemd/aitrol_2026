@@ -130,6 +130,14 @@ pub struct Horario {
     pub consultorio: Option<String>,
 }
 
+pub(super) struct ControlTurno {
+    pub tipo_documento: u8,
+    pub documento: String,
+    pub nombres: String,
+    pub apellidos: String,
+    pub profesional: u64,
+}
+
 pub struct RecursoClinico {
     pub id: u64,
     pub nombre: String,

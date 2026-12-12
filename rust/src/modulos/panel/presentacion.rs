@@ -164,12 +164,12 @@ pub fn shell(
     } else if activa == "configuracion.usuarios.index" {
         r#"<script src="/usuarios-form.js?v=20261207" defer></script><script src="/adjuntos.js?v=20261207" defer></script>"#
     } else if activa == "rrhh.empleados.index" {
-        r#"<script src="/usuarios-form.js?v=20261207" defer></script><script src="/identificacion-persona.js" defer></script>"#
+        r#"<script src="/usuarios-form.js?v=20261207" defer></script><script src="/identificacion-persona.js?v=20261212-rrhh" defer></script>"#
     } else if activa == "rrhh.contratos.index" {
         r#"<script src="/usuarios-form.js?v=20261207" defer></script>"#
     } else if activa == "configuracion.empresas.index" {
         r#"<script src="/usuarios-form.js?v=20261207" defer></script><script src="/adjuntos.js?v=20261207" defer></script>"#
-    } else if activa == "caja-bancos.extractos.index" {
+    } else if matches!(activa, "caja-bancos.extractos.index" | "clientes.index" | "proveedores.index") {
         r#"<script src="/adjuntos.js?v=20261207" defer></script>"#
     } else if activa == "configuracion.mantenimiento.index" {
         r#"<script src="/mantenimiento.js?v=20261212-hora" defer></script>"#
@@ -213,6 +213,7 @@ pub fn shell(
         }
     }
     let valores = [
+        ("estilos_base", ESTILOS_BASE.to_owned()),
         ("accesos_clinicos", accesos_clinicos),
         ("clave_espacio", e(&c.clave_espacio)),
         ("ruta_activa", e(activa)),
@@ -297,6 +298,10 @@ pub fn shell(
     html.push_str(resto);
     Html(html)
 }
+
+pub(crate) const ESTILOS_BASE: &str = r#"<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/source-sans-3@5.3.1/index.css" integrity="sha256-VzMk9RVNVApO0cXfOO7il3dD8OPyu0aDyyLDd8EEGk8=" crossorigin="anonymous">
+    <link rel="stylesheet" href="/adminlte/css/adminlte.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.2/font/bootstrap-icons.min.css">"#;
 
 fn contexto(c: &Cabecera) -> String {
     let Some(empresa) = c.empresa.as_deref() else {

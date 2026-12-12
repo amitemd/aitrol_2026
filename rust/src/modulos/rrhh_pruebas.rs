@@ -95,6 +95,13 @@ pub(crate) fn flujo(
     let mes = nomina::mes(&hoy);
     let fecha_ingreso = format!("{mes}-01");
     let empleados = "/rrhh/empleados";
+    let formulario_empleado = pedir("GET", "/rrhh/empleados/crear", sesion, "", 200);
+    assert!(formulario_empleado.contains("Datos personales"));
+    assert!(formulario_empleado.contains("Información laboral"));
+    assert!(
+        formulario_empleado.contains(r#"data-selector-persona="/personas/formularios/empleados""#)
+    );
+    assert!(formulario_empleado.contains("/identificacion-persona.js?v="));
     let persona = format!("RRHH{}", std::process::id());
     let cuerpo = format!(
         "codigo=EMP-RH&nombre=Personal+de+prueba&ingreso={fecha_ingreso}&tipo_identificacion=pasaporte&identificacion={persona}"
@@ -126,6 +133,8 @@ pub(crate) fn flujo(
     );
 
     let contratos = "/rrhh/contratos";
+    let formulario_contrato = pedir("GET", "/rrhh/contratos/crear", sesion, "", 200);
+    assert!(formulario_contrato.contains("Condiciones laborales"));
     let contrato = format!(
         "id_empleado={id}&tipo=Indefinido&inicio={fecha_ingreso}&sueldo=900&horas_semanales=40"
     );
@@ -167,6 +176,10 @@ pub(crate) fn flujo(
         .unwrap();
     let ruta = format!("/rrhh/nomina/{nomina}");
     let estado = format!("{ruta}/estado");
+    let borrador = pedir("GET", &ruta, sesion, "", 200);
+    assert!(borrador.contains(&format!("Nómina {mes} · Borrador")));
+    assert!(borrador.contains("data-accion-confirmar="));
+    assert!(!borrador.contains("Exportar CSV"));
     pedir("PATCH", &estado, sesion, "estado=cerrar", 422);
     assert_eq!(
         db.exec_first::<u64, _>(
@@ -177,7 +190,8 @@ pub(crate) fn flujo(
         Some(0)
     );
     pedir("PATCH", &novedad, sesion, "estado=aprobado", 303);
-    pedir("PATCH", &estado, sesion, "estado=cerrar", 303);
+    let cierre = pedir("POST", &estado, sesion, r#"{"estado":"cerrar"}"#, 200);
+    assert!(cierre.contains(&format!(r#""modalUrl":"{ruta}""#)));
     let (rol, ingresos, descuentos, neto) = db
         .exec_first::<(u64, u64, u64, u64), _>(
             "SELECT id,ingresos,descuentos,neto FROM rh_roles WHERE id_nomina = ?",
@@ -186,10 +200,15 @@ pub(crate) fn flujo(
         .unwrap()
         .unwrap();
     assert_eq!((ingresos, descuentos, neto), (94500, 500, 94000));
-    assert!(
-        pedir("GET", &format!("/rrhh/roles/{rol}"), sesion, "", 200)
-            .contains("Sueldo base proporcional")
-    );
+    let cerrada = pedir("GET", &ruta, sesion, "", 200);
+    assert!(cerrada.contains("data-ajax-conservar-cabecera"));
+    assert!(cerrada.contains(&format!("Nómina {mes} · Cerrada")));
+    assert!(cerrada.contains(&format!(r#"href="{ruta}/exportar">Exportar CSV"#)));
+    assert!(cerrada.contains("Registrar pago"));
+    let rol = pedir("GET", &format!("/rrhh/roles/{rol}"), sesion, "", 200);
+    assert!(rol.contains("data-ajax-conservar-cabecera"));
+    assert!(rol.contains(&format!("Personal de prueba · {mes}")));
+    assert!(rol.contains("Sueldo base proporcional"));
     assert!(
         pedir("GET", &format!("{ruta}/exportar"), sesion, "", 200).contains("945.00;5.00;940.00")
     );

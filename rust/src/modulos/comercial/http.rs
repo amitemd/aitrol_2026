@@ -65,6 +65,7 @@ pub fn rutas() -> axum::Router<Estado> {
             )
     })
     .merge(rutas_archivo_directorios())
+    .merge(super::cartera_proveedores::rutas())
     .merge(super::reportes_web::rutas())
     .route("/compras/retenciones/crear", get(formulario_retencion))
     .route("/compras/retenciones/opciones/{catalogo}", get(opciones_retencion))
@@ -80,6 +81,7 @@ pub fn rutas() -> axum::Router<Estado> {
     .route("/ventas/retenciones", post(guardar_retencion_recibida).layer(DefaultBodyLimit::max(128 * 1024)))
     .route("/ventas/documentos/{id}/anular", get(formulario_anulacion).post(anular_venta).layer(DefaultBodyLimit::max(4096)))
     .route("/ventas/documentos/crear", get(formulario_venta))
+    .route("/ventas/documentos/clientes/vincular", get(alta_cliente_factura).post(vincular_cliente_factura).layer(DefaultBodyLimit::max(48 * 1024)))
     .route("/caja-bancos/movimientos/{registro}", get(super::tesoreria::movimiento))
     .route("/caja-bancos/conciliacion/{registro}", get(super::tesoreria::conciliacion))
     .merge(super::tesoreria::rutas())
@@ -156,6 +158,8 @@ enum Peticion {
     GuardarDevolucion(u64, Value),
     FormularioVenta,
     OpcionesVenta(String, HashMap<String, String>),
+    AltaClienteFactura,
+    VincularClienteFactura(HashMap<String, String>),
     GuardarVenta(Value),
     FormularioRetencion(Option<u64>),
     OpcionesRetencion(String, HashMap<String, String>),
@@ -300,6 +304,30 @@ async fn opciones_venta(
     Path(catalogo): Path<String>, Query(query): Query<HashMap<String, String>>,
 ) -> Response {
     atender(estado, headers, Registro::Venta, venta::RUTA_VENTA, Peticion::OpcionesVenta(catalogo, query)).await
+}
+
+async fn alta_cliente_factura(State(estado): State<Estado>, headers: HeaderMap) -> Response {
+    atender(estado, headers, Registro::Venta, venta::RUTA_VENTA, Peticion::AltaClienteFactura).await
+}
+
+async fn vincular_cliente_factura(State(estado): State<Estado>, headers: HeaderMap, req: Request) -> Response {
+    if !origen_valido(&estado, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let datos = if req.headers().get(axum::http::header::CONTENT_TYPE).and_then(|tipo| tipo.to_str().ok())
+        .is_some_and(|tipo| tipo.split(';').next() == Some("application/json"))
+    {
+        match Json::<HashMap<String, String>>::from_request(req, &()).await {
+            Ok(Json(datos)) => datos,
+            Err(error) => return error.into_response(),
+        }
+    } else {
+        match datos_web(req).await {
+            Ok(datos) => datos,
+            Err(respuesta) => return respuesta,
+        }
+    };
+    atender(estado, headers, Registro::Venta, venta::RUTA_VENTA, Peticion::VincularClienteFactura(datos)).await
 }
 
 async fn guardar_venta(State(estado): State<Estado>, headers: HeaderMap, req: Request) -> Response {
@@ -617,7 +645,7 @@ async fn atender(
         )
         .map_err(|_| Fallo::Sucursal)?;
         let es_escritura = matches!(peticion, Peticion::FormularioCompra | Peticion::OpcionesCompra(..) | Peticion::GuardarCompra(_) | Peticion::RevisarXmlCompra { .. } | Peticion::SeguimientoCotejo(_) | Peticion::GuardarCotejo(..)
-            | Peticion::FormularioVenta | Peticion::OpcionesVenta(..) | Peticion::GuardarVenta(_)
+            | Peticion::FormularioVenta | Peticion::OpcionesVenta(..) | Peticion::AltaClienteFactura | Peticion::VincularClienteFactura(_) | Peticion::GuardarVenta(_)
             | Peticion::FormularioRetencion(_) | Peticion::OpcionesRetencion(..) | Peticion::CatalogoRetenciones(_) | Peticion::GuardarRetencion(_));
         let subir_respaldo = matches!(peticion, Peticion::FormularioRespaldo(_) | Peticion::GuardarRespaldo(..));
         let contabilizar_venta = matches!(peticion, Peticion::ContabilizarVenta(_));
@@ -630,6 +658,10 @@ async fn atender(
         };
         if !cuenta.permiso(permiso, accion) || (subir_respaldo && !cuenta.permiso(registro.permiso(),"leer")) {
             return Err(Fallo::Http(StatusCode::FORBIDDEN));
+        }
+        if matches!(peticion, Peticion::AltaClienteFactura | Peticion::VincularClienteFactura(_))
+            && !cuenta.permiso("clientes.lista", "escribir") {
+            return Err(StatusCode::FORBIDDEN.into());
         }
         if contabilizar_venta && !cuenta.permiso("contabilidad.asientos.index","escribir") {
             return Err(Fallo::Http(StatusCode::FORBIDDEN));
@@ -1053,7 +1085,27 @@ async fn atender(
                     WHERE id_empresa = ? AND id_sucursal = ? AND activo ORDER BY nombre,id", (empresa.id,sucursal)).map_err(error_db)?;
                 let extension = predeterminados::renderizar(&mut db,empresa.id,&cuenta,Base::Venta,"venta-manual")
                     .map_err(compra::error_formulario).map_err(Fallo::Guardado)?;
-                vista::formulario_venta(&hoy, cabecera.periodo, &bodegas, &extension)
+                vista::formulario_venta(&hoy, cabecera.periodo, &bodegas, &extension,
+                    cuenta.permiso("clientes.lista", "escribir"))
+            }
+            Peticion::AltaClienteFactura => crate::modulos::clientes::presentacion::formulario_para_factura(),
+            Peticion::VincularClienteFactura(datos) => {
+                use crate::modulos::clientes::{aplicacion, dominio::ErrorEscritura, infraestructura};
+                let datos = aplicacion::validar(&datos).map_err(|(campo, mensaje)|
+                    Fallo::Guardado(compra::Error::Campo(campo.into(), mensaje.into())))?;
+                let (cliente, texto) = infraestructura::vincular_para_factura(
+                    &mut db, contexto.id_empresa(), id, datos,
+                ).map_err(|error| match error {
+                    ErrorEscritura::Ubicacion => Fallo::Guardado(compra::Error::Campo(
+                        "id_ciudad".into(), "La ciudad seleccionada no existe.".into(),
+                    )),
+                    ErrorEscritura::Duplicado => Fallo::Guardado(compra::Error::Conflicto(
+                        "Esta persona ya tiene una ficha de cliente inactiva o eliminada. Revisa su ficha para poder facturar.",
+                    )),
+                    _ => Fallo::Http(StatusCode::SERVICE_UNAVAILABLE),
+                })?;
+                return Ok(([(axum::http::header::CACHE_CONTROL,"private, no-store")],
+                    Json(json!({"message":"Cliente seleccionado.","data":{"id":cliente.to_string(),"text":texto,"origen":"factura"}}))).into_response());
             }
             Peticion::OpcionesVenta(catalogo, query) => {
                 use crate::modulos::selectores;
@@ -1068,7 +1120,7 @@ async fn atender(
                     let cliente = query.get("id").and_then(|id| id_documento(id)).ok_or(StatusCode::BAD_REQUEST)?;
                     let (direccion,telefono,email): (Option<String>,Option<String>,Option<String>) = db.exec_first(
                         "SELECT p.direccion,p.telefono,p.email FROM erp_clientes c JOIN personas p ON p.id=c.id_persona
-                         WHERE c.id_empresa=? AND c.id=? AND c.activo",(empresa.id,cliente))
+                         WHERE c.id_empresa=? AND c.id=? AND c.activo AND c.deleted_at IS NULL",(empresa.id,cliente))
                         .map_err(error_db)?.ok_or(StatusCode::NOT_FOUND)?;
                     return Ok(([(axum::http::header::CACHE_CONTROL,"private, no-store")],
                         Json(json!({"direccion":direccion,"telefono":telefono,"email":email}))).into_response());
@@ -1080,7 +1132,7 @@ async fn atender(
                 match catalogo.as_str() {
                     "terceros" => {
                         let opciones: Vec<(u64, String)> = db.exec("SELECT c.id,CONCAT(COALESCE(p.identificacion,''),' · ',TRIM(CONCAT(COALESCE(p.nombre,''),' ',COALESCE(p.apellido,''))))
-                            FROM erp_clientes c JOIN personas p ON p.id = c.id_persona WHERE c.id_empresa = ? AND c.activo
+                            FROM erp_clientes c JOIN personas p ON p.id = c.id_persona WHERE c.id_empresa = ? AND c.activo AND c.deleted_at IS NULL
                             AND (LOWER(CONCAT(COALESCE(p.nombre,''),' ',COALESCE(p.apellido,''))) LIKE ? ESCAPE '!' OR LOWER(p.identificacion) LIKE ? ESCAPE '!')
                             ORDER BY p.nombre,p.apellido,c.id LIMIT 21 OFFSET ?", parametros).map_err(error_db)?;
                         return Ok(selectores::respuesta_catalogo(opciones, inicial));
@@ -1146,7 +1198,7 @@ async fn atender(
     }
 }
 
-fn moneda(centavos: u64) -> String {
+pub(super) fn moneda(centavos: u64) -> String {
     format!("{}.{:02}", centavos / 100, centavos % 100)
 }
 

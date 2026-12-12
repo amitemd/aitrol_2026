@@ -281,14 +281,9 @@ pub(super) fn indice(
         }
         html.push_str("</select></label>");
     }
-    for (campo, id) in [
-        ("id_producto", filtro_id(filtros, "id_producto")?),
-        ("id_bodega", filtro_id(filtros, "id_bodega")?),
-    ] {
-        if let Some(id) = id {
-            write!(html, r#"<input type="hidden" name="{campo}" value="{id}">"#).unwrap();
-        }
-    }
+    let ajustes = seccion == Seccion::Ajustes;
+    html.push_str(&super::consultas::campos_filtro(db,contexto,if ajustes { AJUSTES } else { MOVIMIENTOS },
+        filtro_id(filtros,"id_producto")?,filtro_id(filtros,"id_bodega")?,!ajustes)?);
     write!(html, r#"<div class="col-auto"><button class="btn btn-primary">Filtrar</button> <a href="{ruta}" class="btn btn-outline-secondary">Limpiar</a></div>
         </form></div></div><div class="card"><div class="table-responsive"><table class="table table-hover mb-0"><thead><tr>
         <th>Movimiento</th><th>Fecha</th><th>Producto</th><th>Origen</th><th>Destino</th><th class="text-end">Cantidad</th><th>Recepción</th><th>Guía</th></tr></thead><tbody>"#).unwrap();

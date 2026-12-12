@@ -77,12 +77,24 @@ pub(super) const TIPOS_ALERGIA: &[(&str, &str)] = &[
     ("picaduras", "Picaduras de insectos"),
     ("otras", "Otras"),
 ];
+pub(super) const GRAVEDADES_ALERGIA: &[(&str, &str)] = &[
+    ("leve", "Leve"), ("moderada", "Moderada"), ("grave", "Grave"),
+];
+pub(super) const VERIFICACIONES_ALERGIA: &[(&str, &str)] = &[
+    ("informada", "Informada por el paciente"), ("verificada", "Verificada por el profesional"),
+];
 pub(super) const MAX_ARCHIVO: usize = 1536 * 1024;
 
 pub(super) fn titulo_alergia(datos: &Value) -> Option<String> {
     let alergeno = datos["amb_titulo"].as_str().map(str::trim).filter(|texto| !texto.is_empty())?;
     Some(opcion(datos, "amb_tipo_alergia", TIPOS_ALERGIA)
         .map_or_else(|| alergeno.to_owned(), |(_, tipo)| format!("{tipo} · {alergeno}")))
+}
+
+pub(super) fn clasificacion_alergia(datos: &Value) -> Vec<String> {
+    [("amb_gravedad_alergia", GRAVEDADES_ALERGIA), ("amb_verificacion_alergia", VERIFICACIONES_ALERGIA)]
+        .into_iter().filter_map(|(campo, opciones)| opcion(datos, campo, opciones))
+        .map(|(_, nombre)| nombre.to_owned()).collect()
 }
 
 pub(super) fn resumen_alergias(
@@ -103,7 +115,7 @@ pub(super) fn resumen_alergias(
         let datos = cifrado.abrir(&contenido).map_err(|_| Error::Cifrado)?;
         let detalle = datos["amb_detalle"].as_str().or_else(|| datos["amb_observacion"].as_str())
             .filter(|texto| !texto.is_empty());
-        let resumen = titulo_alergia(&datos).into_iter().chain(detalle.map(str::to_owned))
+        let resumen = titulo_alergia(&datos).into_iter().chain(clasificacion_alergia(&datos)).chain(detalle.map(str::to_owned))
             .collect::<Vec<_>>().join(" · ");
         if !resumen.is_empty() {
             alergias.push(resumen);
@@ -406,6 +418,14 @@ impl Solicitud {
                 campos.push(("amb_tipo_alergia", json!(tipo)));
                 campos.push(("amb_titulo", json!(texto(&datos, "amb_titulo", 180, true)?)));
                 campos.push(("amb_detalle", json!(texto(&datos, "amb_detalle", 2000, false)?)));
+                for (campo, opciones) in [("amb_gravedad_alergia", GRAVEDADES_ALERGIA), ("amb_verificacion_alergia", VERIFICACIONES_ALERGIA)] {
+                    if let Some(valor) = texto(&datos, campo, 24, false)? {
+                        let (codigo, _) = opciones.iter().find(|(codigo, _)| *codigo == valor).ok_or(
+                            Error::Campo(campo, "Selecciona una opción de alergia válida."),
+                        )?;
+                        campos.push((campo, json!(codigo)));
+                    }
+                }
             }
             "receta" if datos["amb_medicamento"].as_str().is_some_and(|s|!s.trim().is_empty()) =>
                 super::receta::pauta(&datos,&mut campos)?,
@@ -492,6 +512,14 @@ mod pruebas_alergias {
             ("amb_detalle", Value::Null),
         ]);
         assert_eq!(titulo_alergia(&datos).as_deref(), Some("De contacto · Látex"));
+        datos["amb_gravedad_alergia"] = json!("grave");
+        datos["amb_verificacion_alergia"] = json!("verificada");
+        let con_clasificacion = Solicitud::leer(datos.clone()).unwrap();
+        assert!(con_clasificacion.campos.contains(&("amb_gravedad_alergia", json!("grave"))));
+        assert_eq!(clasificacion_alergia(&datos), ["Grave", "Verificada por el profesional"]);
+        datos["amb_gravedad_alergia"] = json!("inventada");
+        assert!(matches!(Solicitud::leer(datos.clone()), Err(Error::Campo("amb_gravedad_alergia", _))));
+        datos.as_object_mut().unwrap().remove("amb_gravedad_alergia");
         assert!(permitido("alergias", "atendido"));
         assert!(!permitido("alergias", "cancelado"));
         datos["amb_tipo_alergia"] = json!("inventado");

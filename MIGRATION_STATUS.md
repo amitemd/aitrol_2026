@@ -14,6 +14,8 @@ El contenedor compartido aplica un margen adaptable a las vistas administrativas
 
 ## Formularios dinámicos en Rust
 
+La vista «Formulario original» de los formularios predeterminados reutiliza la tipografía, AdminLTE y Bootstrap Icons del panel. Conserva los iconos de la pantalla operativa, incluido el de importación de factura electrónica, y sincroniza el tema del diseñador. La vista previa se mantiene aislada y de solo lectura. La prueba HTTP con MariaDB descartable comprobó el recurso de iconos en los cinco formularios y cotejó los iconos del importador y de la captura con los de Nueva compra.
+
 Los formularios predeterminados admiten guardar, probar y publicar una revisión sin componentes adicionales. La revisión vacía retira los componentes en el formulario operativo. El diseñador permite quitar los componentes uno a uno o usar **Quitar todos los componentes** desde las propiedades del formulario.
 
 El diseñador ofrece una sola lista para formularios personalizados y predeterminados autorizados. Busca por nombre original, de borrador o de la última publicación y filtra por tipo y estado. Al editar, probar o publicar conserva la búsqueda y la página del listado. Los predeterminados con personalización abren su borrador existente desde la misma fila. La prueba HTTP en PostgreSQL descartable verificó filtros, paginación, permisos, aislamiento entre empresas y guardado de una nueva revisión con una publicación vigente.
@@ -106,6 +108,22 @@ Pasaron 25 pruebas HTTP de Laravel con 673 aserciones en SQLite en memoria. Se c
 Pasaron 12 pruebas clínicas de Rust y la integración dedicada en MariaDB descartable. La integración recuperó las recetas de dos atenciones del mismo paciente, comprobó que la visita actual aparezca primero y que el resultado permanezca asociado a su propia orden. También verificó la ausencia de registros al consultar desde otra empresa.
 
 El PDF sintético generado con Edge desde la respuesta de impresión fue válido. La prueba de la respuesta verificó la cantidad persistida de 90 tabletas y la frecuencia registrada. El formato existente se imprime o se guarda como PDF desde el navegador. El cambio usa las tablas actuales y quedó sin migraciones, despliegues ni publicaciones a Git. `tests/` conserva la exclusión de Git existente en este checkout.
+
+## Seguimiento clínico de Ambulatorio en Rust
+
+El área médica incorpora los cards **Resultados por revisar** e **Interconsultas** con los componentes visuales de Ambulatorio. El card **Seguimiento del paciente** filtra ambos listados al paciente de la ficha y conserva sus visitas anteriores. Los informes de laboratorio, imágenes, biopsias y resultados externos quedan pendientes de revisión hasta que el equipo los gestiona, incluso con la atención cerrada.
+
+El responsable inicial es el profesional del turno. La bandeja permite reasignar el seguimiento a un profesional habilitado de la empresa, fijar prioridad y plazo y consultar las notas registradas. Un resultado pasa de pendiente a revisado y luego a comunicado. Una interconsulta registra su envío, respuesta y cierre. Estos estados documentan el trabajo del equipo. La migración `2026_12_12_211315_crear_seguimientos_ambulatorios.php` añade el historial de cambios con autor y fecha, cifra la nota clínica y deja intactos los registros de origen. Una revisión desactualizada se rechaza para evitar que dos operadores se sobrescriban.
+
+La ficha de alergias incorpora la gravedad y la verificación como datos opcionales. La receta muestra las alergias registradas al profesional antes de capturar una nueva pauta. Los registros previos siguen visibles con los datos que ya tenían.
+
+Pasaron 104 pruebas generales de Rust y la integración HTTP en PostgreSQL descartable. La integración comprobó la migración, la visibilidad de una biopsia tras el cierre de la atención, los filtros por paciente y responsable, el aislamiento entre empresas, el rechazo de una revisión desactualizada, el plazo vencido, la persistencia de la nota cifrada y el cierre de la interconsulta.
+
+La ficha incorpora el card **Medicación activa**. Reúne los registros del paciente por empresa, permite registrar dosis, vía, frecuencia, fecha de inicio y fuente declaradas, y conserva el historial de actualizaciones, suspensiones, reactivaciones y finalizaciones. La migración `2026_12_12_214234_crear_medicacion_ambulatoria.php` añade la identidad del registro y su historial cifrado con autor y turno. El formulario de recetas muestra la medicación activa registrada y ofrece acceso a la lista completa. La medicación histórica se mantiene disponible para consulta.
+
+El seguimiento de resultados e interconsultas ofrece **Agendar control**. Abre el formulario de agenda con la identificación y los nombres de la persona y propone el profesional de la atención si sigue habilitado. La reserva usa las autorizaciones y las comprobaciones de cruce de la agenda. La fecha se define al agendar.
+
+Pasaron las 104 pruebas generales y la integración HTTP en PostgreSQL descartable. La integración verificó la reserva de un control para el mismo paciente, la visibilidad de la medicación en otra visita y en Recetas, el alta sin duplicados al reenviar, el motivo obligatorio al suspender, el historial cifrado y el aislamiento entre pacientes y empresas.
 
 ## Ambulatorio frente a IECED
 
@@ -201,18 +219,43 @@ El inventario se obtuvo de `php artisan route:list --json` ejecutado sobre `aitr
 | Caja y bancos | 72 | 72 |
 | Clientes | 20 | 20 |
 | Compras | 71 | 49 |
-| Configuraciones | 55 | 50 |
+| Configuraciones | 55 | 53 |
 | Contabilidad | 50 | 50 |
-| Inventarios | 75 | 57 |
-| Proveedores | 21 | 12 |
+| Inventarios | 74 | 71 |
+| Proveedores | 21 | 21 |
 | Recursos humanos | 105 | 105 |
 | Tributario | 62 | 0 |
-| Ventas | 60 | 30 |
-| **Total** | **649** | **502** |
+| Ventas | 60 | 32 |
+| **Total** | **648** | **530** |
 
-Quedan 147 rutas de la muestra sin coincidencia por URI y método. La coincidencia estructural es 77,35 %. Las coincidencias requieren cotejar reglas de negocio, permisos, resultados y presentación antes de asignarles paridad.
+Quedan 118 entradas de la muestra sin coincidencia por URI y método. La coincidencia estructural es 81,79 %. Las coincidencias requieren cotejar reglas de negocio, permisos, resultados y presentación antes de asignarles paridad. Los casos por revisar se concentran en Tributario, Ventas y Compras, además de rutas de Inventarios, Configuraciones y Auditoría.
 
-Rust sirve las 18 secciones de Recursos humanos. Los encabezados, las columnas, los filtros, los formularios, las fichas y los controles de nómina reproducen la estructura Blade de la copia. Las operaciones nativas conservan el alcance por empresa y sucursal, los permisos por acción, los cruces de contratos y vacaciones, el saldo de préstamos y el cierre transaccional de nómina con roles y CSV. Queda pendiente el cotejo visual en navegador entre las dos versiones.
+### Inventario de formularios y tablas de la copia
+
+En las plantillas Blade de los módulos administrativos se localizaron 81 archivos con formularios, tablas o referencias directas a estos componentes. El conteo incluye parciales y plantillas compartidas por varias rutas. Sirve como inventario de fuentes para la comparación por pantalla.
+
+| Módulo | Plantillas candidatas |
+| --- | ---: |
+| Activos fijos | 3 |
+| Caja y bancos | 3 |
+| Clientes | 4 |
+| Comercial, incluidas Compras y Ventas | 26 |
+| Configuración | 18 |
+| Contabilidad | 5 |
+| Inventarios | 10 |
+| Proveedores | 5 |
+| Recursos humanos | 4 |
+| Tributario | 3 |
+
+Proveedores abre Comprobantes de pago, Cuentas por pagar, Pagos vencidos, Saldos por proveedor, Antigüedad de saldos y el formulario para registrar un pago. La cartera usa el corte solicitado y los comprobantes contabilizados, aplica los ajustes y muestra las reversiones según la fecha consultada. El formulario vincula el pago a la compra y usa el movimiento y el asiento de Caja y bancos.
+
+Los listados de movimientos, ajustes, existencias, Kárdex y reportes de inventario muestran selectores de producto y bodega con búsqueda. Al consultar un enlace con un filtro ya elegido se conserva la selección, y el exportador mantiene los filtros del reporte.
+
+La prueba HTTP en PostgreSQL descartable verificó los cinco listados de inventario, el aislamiento de sus catálogos, las tablas de cartera, el saldo a una fecha anterior, el permiso de lectura, el pago parcial sin duplicados, el rechazo de un exceso, las partidas del asiento y la restitución del saldo con la reversión. Sigue pendiente el cotejo visual en navegador con ambas aplicaciones autenticadas.
+
+Rust sirve las 18 secciones de Recursos humanos. El cruce de rutas y métodos confirmó las 105 rutas web de `aitrol_2026 - copia`. La revisión de las plantillas Blade abarcó los encabezados, las columnas, los filtros, los formularios, las fichas y los controles de nómina. La ficha modal de Empleados activa la búsqueda de Personas desde el espacio de trabajo. Las ventanas de Nómina y Roles de pago conservan su encabezado, y la nómina cerrada o pagada permite descargar el CSV desde la misma ventana. Las operaciones nativas conservan el alcance por empresa y sucursal y los permisos por acción. Queda pendiente el cotejo visual en navegador con las dos aplicaciones autenticadas.
+
+Pasaron 104 pruebas generales de Rust y la integración HTTP de Recursos humanos en PostgreSQL descartable. La integración abre las 18 secciones y sus formularios disponibles y comprueba el alta de empleados, la búsqueda de Personas, el aislamiento entre empresas y sucursales, las aprobaciones de vacaciones, el cierre, el desglose de roles, la descarga CSV y el registro del pago.
 
 Inventarios abre Productos, Bodegas, Categorías, Marcas, Unidades de medida y Plantillas contables en sus rutas administrativas. El catálogo de Productos recupera de Laravel 13 en `aitrol_2026 - copia` la distribución de filtros y columnas, las acciones de fila, el detalle modal y la ficha de alta y edición con las pestañas General, Cuentas contables, Precios y costos, Imágenes y Documentación. Usa las tablas compartidas y conserva el asistente de Configuración inicial y la importación web de Rust. La API usa los permisos de Inventarios y su importación comparte el procesamiento de archivos y la confirmación web.
 
@@ -236,7 +279,7 @@ Pasaron 71 pruebas de Rust y una integración HTTP ejecutada aparte sobre Postgr
 | Compras | Lectura de factura XML y respaldo PDF, JPG, PNG o WebP. |
 | Ambulatorio | Adjuntos PDF e imágenes JPG o PNG en los registros clínicos correspondientes. |
 | Importaciones | Catálogo de productos por XLSX o CSV y Personas por XLSX. |
-| Clientes y Proveedores | Pendiente cargar fotos y adjuntar documentos desde la ficha. La ficha de Clientes ya consulta los archivos guardados. |
+| Clientes y Proveedores | Carga de fotos o logotipo con vista previa, adjuntos privados y lectura autorizada por empresa desde la ficha. Las rutas de archivo de Proveedores comparten la convención de Laravel. |
 | Productos | Carga de JPG, PNG o WebP, selección de portada, orden, retiro y lectura privada. El guardado comprueba la versión de la galería para detectar ediciones simultáneas. |
 | Tributario | Pendiente el formulario de documentos de respaldo y la carga de archivos. |
 | Ventas | Pendiente la carga de XML de retenciones recibidas. |
@@ -262,7 +305,7 @@ El respaldo contiene 859 archivos en los directorios de aplicación, configuraci
 - **Movimientos manuales de Caja y bancos.** Rust abre los formularios y selectores nativos de ingresos, egresos, transferencias, depósitos y notas bancarias. El registro valida empresa y sucursal, moneda, apertura de caja, saldo y fecha. Los reintentos reconocen la operación original y rechazan cambios con la misma clave. La reversión conserva el movimiento original y exige desconciliar primero las partidas vinculadas. El movimiento, sus partidas, los saldos y el asiento contable aplicable se guardan en una sola transacción. Queda pendiente la prueba de persistencia de este flujo sobre una base descartable.
 - **Activos fijos web.** Rust abre los diez destinos desde el menú. Incluye catálogos jerárquicos, alta y edición de bienes, adquisiciones, traslados, asignaciones, bajas, depreciación consecutiva, órdenes de mantenimiento y reportes con CSV. Las escrituras verifican el contexto de empresa y sucursal, el estado de los bienes y las vinculaciones. Alta, baja y depreciación publican sus asientos en la misma transacción cuando la integración está vigente. La desactivación de un subtipo o ubicación revisa los bienes activos de todas las sucursales de la empresa. Quedan pendientes el cotejo en navegador, la integración de persistencia en Rust con una base descartable y el API con token.
 - **Referencia de Activos fijos.** Pasaron dos pruebas de Laravel con 70 aserciones en SQLite en memoria. La copia temporal de la prueba recibió una sucursal por empresa y vinculó la compra sintética con su sucursal. Las pruebas verificaron formularios y selectores, alta, traslados, asignación, mantenimiento, baja, depreciación, CSV y aislamiento entre empresas en Laravel.
-- **Pendientes administrativos.** Quedan las API con token de Activos fijos, Caja y bancos y Recursos humanos, los flujos de Tributario y las operaciones sin cotejar de los módulos con implementación parcial.
+- **Pendientes administrativos.** Quedan las API con token de Activos fijos y Caja y bancos, los flujos de Tributario y las operaciones sin cotejar de los módulos con implementación parcial. El inventario de `aitrol_2026 - copia` registra Recursos humanos como módulo web.
 
 ## Transferencias de inventario
 
@@ -424,6 +467,7 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 
 ### Facturas de venta y anulación local
 
+- **Nueva factura → Nuevo cliente** registra el documento de identidad y el contacto en `personas` y vincula el registro a la empresa de la factura en `erp_clientes` en la misma transacción. Si la identificación ya existe, conserva la ficha. La ventana selecciona el cliente y conserva los datos de la factura. La prueba HTTP en PostgreSQL descartable verificó escritura, duplicados, fichas inactivas y permisos. Los usuarios con acceso al sandbox solo visualizan el formulario predeterminado.
 - La factura de venta en Rust usa la distribución y la hoja de estilos de `aitrol_2026 - copia`. Recupera el contacto del cliente, el resumen lateral, los importes por línea y hasta cinco pares de nombre y valor para la información adicional. La vista conserva los componentes publicados del diseñador en sus zonas. Se cotejaron también las columnas de auditoría de cotizaciones, notas y retenciones recibidas y la presentación de los formularios de cobro y anulación.
 - Edge con datos de prueba verificó la distribución en escritorio y móvil, el cálculo con descuentos, IVA y propina, el envío de información adicional junto con los campos publicados y la base de una retención recibida. Pasaron las 104 pruebas generales de Rust. En PostgreSQL descartable se verificaron el formulario, la consulta de tarifas y el rechazo de una fecha inválida, además del registro del documento con su kárdex y asiento y la reversión en caso de error.
 - También pasaron las pruebas directas de compra y retención en PostgreSQL descartable, con comprobaciones de inventario, asiento, XML y reversión según el documento.
@@ -432,7 +476,7 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 - El guardado valida emisor, cliente, fecha, serie SRI, tarifas vigentes, pago y disponibilidad. Reserva el secuencial por empresa y punto de emisión, genera la clave de acceso de 49 dígitos y registra cabecera, líneas, IVA, descuento y propina. Para productos inventariables actualiza existencias y kárdex al costo promedio. Todo se confirma junto al asiento de cuentas por cobrar, ventas, impuestos, propinas y costo de ventas.
 - La anulación local requiere permiso de actualización y un motivo. Bloquea facturas con cobros activos o documentos vinculados vigentes. Las facturas firmadas o enviadas al SRI requieren el flujo tributario. La reposición, la anotación de anulación y el asiento de reversión se guardan juntos.
 - PostgreSQL descartable verificó la persistencia fiscal, las partidas por categoría y sus débitos y créditos, el kárdex y la reposición en bodega. También verificó el rechazo de un cliente de otra empresa, una bodega de otra sucursal, la falta de existencias, un cobro vigente y un período cerrado. Pasaron 45 pruebas generales de Rust, las integraciones de venta y compra en PostgreSQL y cuatro pruebas Laravel de referencia en SQLite en memoria. La integración HTTP confirmó formulario, aislamiento de clientes y bodegas, guardado con el secuencial de la sucursal, anulación y rechazo de una segunda anulación.
-- En esta entrega quedaron pendientes las retenciones, la importación de compras por XML, el cotejo de recepciones, las devoluciones, la anulación de compras y la firma y el envío al SRI. El avance posterior de retenciones se detalla a continuación. La selección de clientes en el formulario nativo exige que el cliente ya esté vinculado. El alta desde Personas, las facturas recurrentes, la paridad visual y las rutas API con token requieren una entrega posterior.
+- La primera entrega de facturas dejó pendientes las retenciones, la importación de compras por XML, el cotejo de recepciones, las devoluciones, la anulación de compras y la firma y el envío al SRI. Los avances posteriores se detallan en sus secciones. Las facturas recurrentes y las rutas API con token requieren una entrega posterior.
 
 ### Retenciones de compras registradas manualmente
 
@@ -488,6 +532,8 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 - Desde Ventas se abre el asiento, se puede contabilizar una factura pendiente, se registra un cobro en una cuenta de Caja y bancos y se agrega una retención recibida manualmente. La trazabilidad reúne movimientos de inventario, documentos vinculados, asientos, cobros y saldo. El historial SRI consulta los eventos locales y permite descargar el XML autorizado cuando está guardado.
 - Desde Compras se abre la trazabilidad, el asiento y la generación de retenciones. El menú admite respaldos PDF, JPG, PNG y WebP en almacenamiento privado. Para las compras cotejadas se ofrecen la devolución y la anulación según los permisos.
 - Clientes y Proveedores comparten el diseño de listado y el menú de detalle, edición y eliminación lógica. Se puede dar de alta una ficha o editarla en PostgreSQL. Ambos directorios vinculan la identificación con Personas y el estado de cuenta del cliente calcula el saldo a la fecha de corte.
+- Nueva factura abre la misma ficha de Cliente que el directorio en el diálogo del espacio de trabajo. Conserva sus cuatro pestañas, los nombres separados, los datos de distribución y los contactos. Selecciona el cliente al guardar. Las fotos y los documentos se administran desde los directorios de Clientes y Proveedores.
+- Pasaron las 104 pruebas generales de Rust. La prueba HTTP en PostgreSQL descartable verificó el alta desde factura, la persistencia del perfil y los contactos, el rechazo de una ciudad inexistente y la subida y descarga de fotos y documentos en ambos directorios. Los enlaces a archivos devuelven 404 desde otra empresa. Se comprobó la navegación de pestañas y el foco de errores en JavaScript. El cotejo visual autenticado sigue pendiente.
 - Pasaron 60 pruebas generales de Rust y la integración HTTP en PostgreSQL descartable. La integración comprobó alta, edición, baja lógica, reutilización de Personas, aislamiento por empresa, contabilización de la factura, cargo a Caja y bancos, abono a clientes, rechazo de caja cerrada, reintentos del cobro, retención y reversión, trazabilidad, carga y descarga del respaldo, historial SRI y descarga del XML autorizado guardado.
 - Quedan pendientes la comparación visual completa, la anulación con nota de crédito fiscal de Venta, la anulación general de compras sin cotejo, la importación de XML de retenciones recibidas, el PDF fiscal de Ventas y los reportes de cartera y pagos a proveedores que todavía dependen de Laravel.
 

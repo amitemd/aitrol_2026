@@ -330,6 +330,17 @@
 
         const cliente = formulario.elements.id_tercero;
         const contacto = formulario.querySelector('[data-venta-contacto]');
+        document.querySelector('[data-ajax-dialog]')?.addEventListener('aitrol:form-saved', ({ detail }) => {
+            const seleccionado = detail.data;
+            if (seleccionado?.origen !== 'factura') return;
+            const { id, text } = seleccionado;
+            const opcion = [...cliente.options].find(item => item.value === id);
+            if (opcion) opcion.text = text;
+            else cliente.add(new Option(text, id));
+            cliente.value = id;
+            window.jQuery?.(cliente).trigger('change.select2');
+            cliente.dispatchEvent(new Event('change', { bubbles: true }));
+        });
         let consultaContacto;
         cliente.addEventListener('change', async () => {
             consultaContacto?.abort();

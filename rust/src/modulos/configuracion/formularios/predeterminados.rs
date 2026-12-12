@@ -4,7 +4,7 @@ use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
 
 use crate::{
-    modulos::panel::infraestructura::Cuenta,
+    modulos::panel::{infraestructura::Cuenta, presentacion::ESTILOS_BASE},
     persistencia::{Conexion, Consulta},
     vista_acceso::escapar as e,
 };
@@ -117,10 +117,8 @@ impl Base {
         ]
     }
 
-    pub(super) fn vista_previa(self, periodo: u16, lienzo: &Value) -> String {
+    pub(super) fn vista_previa(self, hoy: &str, periodo: u16, lienzo: &Value, cuenta: &Cuenta) -> String {
         use crate::modulos::comercial::{orden, vista};
-        let hoy = format!("{periodo}-01-01");
-        let hoy = hoy.as_str();
         let campos = super::lienzo::guardar(&json!({"lienzo":lienzo})).ok();
         let extension = Secciones {
             revision: None,
@@ -133,10 +131,14 @@ impl Base {
             }).collect(),
         };
         let controles = match self {
-            Self::Compra => vista::formulario_compra(hoy, periodo,
-                vista::OpcionesFormularioCompra { puede_cotejar: true, ..Default::default() },
-                &extension, &extension),
-            Self::Venta => vista::formulario_venta(hoy, periodo, &[], &extension),
+            Self::Compra => vista::formulario_compra(hoy, periodo, vista::OpcionesFormularioCompra {
+                puede_cotejar: cuenta.permiso("compras.ordenes-compra.index", "leer"),
+                puede_editar_proveedor: cuenta.permiso("proveedores.lista", "actualizar"),
+                puede_crear_producto: cuenta.permiso("inventarios.productos.index", "escribir"),
+                ..Default::default()
+            }, &extension, &extension),
+            Self::Venta => vista::formulario_venta(hoy, periodo, &[], &extension,
+                cuenta.permiso("clientes.lista", "escribir")),
             Self::OrdenCompra => orden::formulario(hoy, periodo, &extension),
             Self::RetencionCompra => vista::formulario_retencion(hoy, periodo, None, &extension),
             Self::RetencionVenta => {
@@ -153,7 +155,12 @@ impl Base {
             controles
         };
         format!(
-            r#"<!doctype html><html lang="es"><meta charset="utf-8"><link rel="stylesheet" href="/adminlte/css/adminlte.min.css"><link rel="stylesheet" href="/clientes.css"><link rel="stylesheet" href="/formularios-lienzo.css?v=11"><main class="p-2" inert>{controles}</main></html>"#
+            r#"<!doctype html><html lang="es" data-bs-theme="light"><head><meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            {ESTILOS_BASE}
+            <link rel="stylesheet" href="/aitrol-brand.css"><link rel="stylesheet" href="/aitrol-shell.css">
+            <link rel="stylesheet" href="/clientes.css"><link rel="stylesheet" href="/formularios-lienzo.css?v=11">
+            </head><body class="aitrol-shell"><main class="p-2" inert>{controles}</main></body></html>"#
         )
     }
 }

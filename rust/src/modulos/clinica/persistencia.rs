@@ -7,12 +7,27 @@ use crate::{
 };
 
 use super::{listado, dominio::{
-    Agenda, ContenidoFicha, Estancia, FiltrosAgenda, Horario, IdentidadClinica, PanelClinico,
+    Agenda, ContenidoFicha, ControlTurno, Estancia, FiltrosAgenda, Horario, IdentidadClinica, PanelClinico,
     PanelFicha, RechazoTurno, RecursoClinico, RegistroClinico, Repositorio, Reserva, Turno, Unidad, VistaAgenda,
     pasos_recepcion,
 }};
 
 pub struct DatosClinicos<'a>(pub &'a mut Conexion);
+
+impl DatosClinicos<'_> {
+    pub(super) fn datos_control(&mut self, empresa: u64, turno: u64) -> mysql::Result<Option<ControlTurno>> {
+        let fila: Option<(u8, String, String, String, u64)> = self.0.exec_first(
+            "SELECT p.id_tipo_identificacion,p.identificacion,p.nombre,COALESCE(p.apellido,''),t.id_profesional
+             FROM amb_turnos t JOIN amb_pacientes a ON a.id=t.id_paciente AND a.id_empresa=t.id_empresa
+             JOIN personas p ON p.id=a.id_persona WHERE t.id_empresa=? AND t.id=?
+               AND p.id_tipo_identificacion IN (1,3) AND p.identificacion IS NOT NULL",
+            (empresa, turno),
+        )?;
+        Ok(fila.map(|(tipo_documento, documento, nombres, apellidos, profesional)| ControlTurno {
+            tipo_documento, documento, nombres, apellidos, profesional,
+        }))
+    }
+}
 
 fn columnas_turno(db: &Conexion) -> String {
     let fechas = db.sql(

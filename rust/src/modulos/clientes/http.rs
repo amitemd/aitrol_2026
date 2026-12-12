@@ -5,8 +5,8 @@ use aitrol::accesos::{
     UsuarioAutenticado,
 };
 use axum::{
-    Form, Json, Router,
-    extract::{DefaultBodyLimit, Path, Query, State},
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -20,6 +20,7 @@ use crate::{
 
 use super::{
     aplicacion::{self, ConsultarClientes, ErrorConsulta},
+    archivos,
     cartera::Reporte,
     dominio::{Edicion, ErrorEscritura, EscrituraClientes, Filtros},
     infraestructura::{ClientesLectura, ClientesSql},
@@ -155,7 +156,7 @@ pub fn rutas() -> Router<Estado> {
         )
         .route("/clientes/{id}/eliminar", post(eliminar))
         .route("/clientes/{id}/estado-de-cuenta", get(estado_cuenta))
-        .layer(DefaultBodyLimit::max(48 * 1024))
+        .layer(DefaultBodyLimit::max(archivos::LIMITE_PETICION))
 }
 
 pub async fn listar(
@@ -224,18 +225,27 @@ async fn estado_cuenta(
 async fn crear(
     State(estado): State<Estado>,
     headers: HeaderMap,
-    Form(datos): Form<HashMap<String, String>>,
+    req: Request,
 ) -> Response {
-    modificar(estado, headers, None, Some(datos)).await
+    recibir(estado, headers, None, req).await
 }
 
 async fn actualizar(
     State(estado): State<Estado>,
     headers: HeaderMap,
     Path(id): Path<u64>,
-    Form(datos): Form<HashMap<String, String>>,
+    req: Request,
 ) -> Response {
-    modificar(estado, headers, Some(id), Some(datos)).await
+    recibir(estado, headers, Some(id), req).await
+}
+
+async fn recibir(estado: Estado, headers: HeaderMap, id: Option<u64>, req: Request) -> Response {
+    if !origen_valido(&estado, &headers) { return StatusCode::FORBIDDEN.into_response(); }
+    if id_sesion(&estado, &headers).is_none() { return StatusCode::UNAUTHORIZED.into_response(); }
+    match archivos::entrada(req).await {
+        Ok(datos) => modificar(estado, headers, id, Some(datos)).await,
+        Err(error) => error,
+    }
 }
 
 async fn eliminar(
@@ -250,7 +260,7 @@ async fn modificar(
     estado: Estado,
     headers: HeaderMap,
     id: Option<u64>,
-    datos: Option<HashMap<String, String>>,
+    datos: Option<archivos::Entrada>,
 ) -> Response {
     if !origen_valido(&estado, &headers) {
         return StatusCode::FORBIDDEN.into_response();
@@ -268,6 +278,7 @@ async fn modificar(
         (Some(_), true) => ("actualizar", "Cliente actualizado."),
     };
     let base = estado.base.clone();
+    let raiz = estado.archivos_privados.clone();
     let resultado = tokio::task::spawn_blocking(move || {
         let disponible = |_| {
             (
@@ -295,16 +306,22 @@ async fn modificar(
             ))?;
         let mut repo = ClientesSql(&mut conexion);
         let resultado = match datos {
-            Some(datos) => {
-                let datos = aplicacion::validar(&datos).map_err(|(campo, mensaje)| {
+            Some(archivos::Entrada { campos, adjuntos }) => {
+                let datos = aplicacion::validar(&campos).map_err(|(campo, mensaje)| {
                     (StatusCode::UNPROCESSABLE_ENTITY, campo, mensaje)
                 })?;
-                aplicacion::guardar(&mut repo, empresa.id, usuario, id, datos)
+                if adjuntos.vacios() {
+                    aplicacion::guardar(&mut repo, empresa.id, usuario, id, datos)
+                } else {
+                    archivos::guardar(repo.0, &raiz, empresa.id, false, adjuntos, |tx|
+                        super::infraestructura::guardar(tx, empresa.id, usuario, id, datos))
+                }
             }
             None => repo.eliminar(empresa.id, id.expect("la ruta recibe un cliente")),
         };
         resultado.map_err(|error| match error {
             ErrorEscritura::NoExiste => (StatusCode::NOT_FOUND, "", "Cliente no encontrado."),
+            ErrorEscritura::Ubicacion => (StatusCode::UNPROCESSABLE_ENTITY, "id_ciudad", "La ciudad seleccionada no existe."),
             ErrorEscritura::Duplicado => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "identificacion",

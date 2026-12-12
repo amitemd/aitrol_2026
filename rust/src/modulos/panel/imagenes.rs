@@ -108,7 +108,7 @@ pub(crate) fn ruta_segura(raiz: &Path, directorio: &str, ruta: &str) -> Option<P
     Some(esperado)
 }
 
-fn tipo(bytes: &[u8], pdf: bool) -> Option<&'static str> {
+pub(crate) fn tipo(bytes: &[u8], pdf: bool) -> Option<&'static str> {
     Some(match bytes {
         [b'%', b'P', b'D', b'F', b'-', ..] if pdf => "application/pdf",
         [0xff, 0xd8, 0xff, ..] => "image/jpeg",

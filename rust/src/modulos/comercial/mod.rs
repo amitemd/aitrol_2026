@@ -1,6 +1,7 @@
 mod anulacion;
 mod aplicacion;
 mod archivo_clientes;
+pub(in crate::modulos) mod cartera_proveedores;
 mod cobro;
 pub(in crate::modulos) mod compra;
 mod compras_pendientes;

@@ -22,6 +22,7 @@ pub(super) struct NotasFicha {
     pub perfil: Option<perfil::Perfil>,
     pub antecedentes: Vec<(String, Value)>,
     pub alergias: Option<Vec<String>>,
+    pub medicacion_activa: Option<Vec<String>>,
     pub consulta: Option<Nota>,
     pub evolucion: Option<Nota>,
     pub editar_consulta: bool,
@@ -62,6 +63,9 @@ pub(super) fn pagina(
     ] {
         html.push_str(&tarjeta(ruta, titulo, "", icono));
     }
+    html.push_str(&tarjeta(&format!("{}?turno={}", super::seguimiento::RUTA, turno.id),
+        "Seguimiento del paciente", "Resultados e interconsultas", "clipboard2-plus"));
+    html.push_str(&tarjeta(&super::medicacion::ruta(turno.id), "Medicación activa", "Tratamientos e historial", "capsule"));
     write!(html, r#"</nav><a class="amb-back amb-inline-action" href="/ambulatorio">{} Volver a la agenda</a>"#, icono("arrow-left")).unwrap();
     encabezado(&mut html, turno, identidad, puede_atender, notas.perfil.as_ref());
 
@@ -530,6 +534,11 @@ fn panel_html(
                         if registro.tipo == "receta" {
                             receta::detalle_pauta(&mut html, datos);
                         }
+                        if registro.tipo == "alergias" {
+                            for clasificacion in registro::clasificacion_alergia(datos) {
+                                write!(html, r#"<span class="amb-badge">{}</span> "#, escapar(&clasificacion)).unwrap();
+                            }
+                        }
                         if let Some(texto) = datos["amb_detalle"].as_str().filter(|texto| !texto.is_empty()) {
                             write!(html, r#"<p class="amb-triaje-nota">{}</p>"#, escapar(texto)).unwrap();
                         }
@@ -579,6 +588,17 @@ fn panel_html(
                             write!(html, r#"<a href="{ruta}?vista=1" target="_blank" rel="noopener" aria-label="Abrir imagen clínica"><img class="amb-estudio-img" src="{ruta}?vista=1" alt="Imagen clínica" loading="lazy"></a>"#).unwrap();
                         }
                         write!(html, r#"<a class="amb-inline-action" href="{ruta}">Descargar adjunto clínico</a>"#).unwrap();
+                    }
+                    let seguimiento = if super::seguimiento::etiqueta(&registro.tipo).is_some() {
+                        Some(registro.id)
+                    } else if matches!(registro.tipo.as_str(), "orden_lab" | "orden_imagen" | "orden_biopsia") {
+                        registro.resultado
+                    } else {
+                        None
+                    };
+                    if let Some(seguimiento) = seguimiento {
+                        write!(html, r#"<a class="amb-btn amb-small" href="{}/{seguimiento}">Seguimiento clínico</a>"#,
+                            super::seguimiento::RUTA).unwrap();
                     }
                     if registro.turno != id {
                         write!(
@@ -776,6 +796,8 @@ fn formulario_registro(html: &mut String, turno: u64, panel: &str, tipo: &str, n
         }
         "alergias" => {
             selector_registro(html, "Tipo de alergia", "amb_tipo_alergia", true, registro::TIPOS_ALERGIA.iter().copied());
+            selector_registro(html, "Gravedad de la reacción", "amb_gravedad_alergia", false, registro::GRAVEDADES_ALERGIA.iter().copied());
+            selector_registro(html, "Verificación", "amb_verificacion_alergia", false, registro::VERIFICACIONES_ALERGIA.iter().copied());
             html.push_str(r#"<label>Alérgeno<input name="amb_titulo" maxlength="180" required></label>
                 <label>Reacción u observaciones<textarea name="amb_detalle" rows="3" maxlength="2000"></textarea></label>"#);
         }
@@ -790,6 +812,29 @@ fn formulario_registro(html: &mut String, turno: u64, panel: &str, tipo: &str, n
             html.push_str(r#"</select></label><label>Observación<textarea name="amb_detalle" rows="5" maxlength="16000"></textarea></label>"#);
         }
         "receta" => {
+            if let Some(alergias) = notas.alergias.as_ref().filter(|alergias| !alergias.is_empty()) {
+                html.push_str(r#"<div class="amb-record"><strong>Alergias registradas</strong><ul>"#);
+                for alergia in alergias {
+                    write!(html, "<li>{}</li>", escapar(alergia)).unwrap();
+                }
+                html.push_str("</ul></div>");
+            } else {
+                html.push_str(r#"<p class="amb-clinical-status">Sin información de alergias en esta ficha.</p>"#);
+            }
+            html.push_str(r#"<div class="amb-record"><strong>Medicación activa registrada</strong>"#);
+            match notas.medicacion_activa.as_deref() {
+                Some([]) => html.push_str("<p>Sin registros de medicación activa.</p>"),
+                Some(medicamentos) => {
+                    html.push_str("<ul>");
+                    for medicamento in medicamentos.iter().take(5) {
+                        write!(html, "<li>{}</li>", escapar(medicamento)).unwrap();
+                    }
+                    html.push_str("</ul>");
+                }
+                None => html.push_str("<p>La medicación activa no está disponible en este momento.</p>"),
+            }
+            write!(html, r#"<a class="amb-btn amb-small" href="{}" target="_blank" rel="noopener">Abrir medicación del paciente</a></div>"#,
+                super::medicacion::ruta(turno)).unwrap();
             html.push_str(r#"<label>Medicamento<select name="amb_medicamento" data-select2-url="/ambulatorio/catalogos/medicamentos"
                 data-select2-min="2" data-select2-placeholder="Buscar medicamento" required><option></option></select></label>
                 <div class="amb-triaje-form" data-pauta-receta>

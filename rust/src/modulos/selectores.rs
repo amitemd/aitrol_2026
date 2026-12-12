@@ -146,12 +146,16 @@ pub fn consulta(parametros: &HashMap<String, String>) -> Option<(String, u64, bo
     if (inicial && pagina != 1) || termino.chars().count() > 120 || !(1..=1000).contains(&pagina) {
         return None;
     }
-    let patron = termino
+    Some((patron(termino), (pagina - 1) * LIMITE as u64, inicial))
+}
+
+pub(in crate::modulos) fn patron(termino: &str) -> String {
+    let escapado = termino
         .to_lowercase()
         .replace('!', "!!")
         .replace('%', "!%")
         .replace('_', "!_");
-    Some((format!("%{patron}%"), (pagina - 1) * LIMITE as u64, inicial))
+    format!("%{escapado}%")
 }
 
 pub fn respuesta_catalogo(filas: Vec<(impl ToString, String)>, inicial: bool) -> Response {

@@ -97,6 +97,13 @@ pub fn validar(
         }
         persona.push((clave, opcional(campo(clave))));
     }
+    if datos.contains_key("id_ciudad") {
+        let ciudad = campo("id_ciudad");
+        if !ciudad.is_empty() && !ciudad.parse::<i64>().is_ok_and(|id| id > 0) {
+            return Err(("id_ciudad", "Selecciona una ciudad válida."));
+        }
+        persona.push(("id_ciudad", opcional(ciudad)));
+    }
     let coordenada = |clave, maximo: f64| {
         campo(clave)
             .parse::<f64>()

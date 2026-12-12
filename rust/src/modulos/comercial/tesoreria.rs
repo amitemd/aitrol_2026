@@ -22,7 +22,7 @@ mod conciliaciones;
 #[path = "cuentas_tesoreria.rs"]
 mod cuentas;
 #[path = "operaciones_tesoreria.rs"]
-mod operaciones;
+pub(super) mod operaciones;
 #[path = "listados_tesoreria.rs"]
 pub(super) mod listados;
 

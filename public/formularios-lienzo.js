@@ -2,6 +2,19 @@
     const formulario = document.querySelector('[data-formulario-visual]');
     if (!formulario) return;
 
+    const vistaOriginal = formulario.querySelector('iframe.fd-vista-original');
+    if (vistaOriginal) {
+        const original = vistaOriginal.srcdoc;
+        const raiz = document.documentElement;
+        function aplicarTemaOriginal() {
+            const tema = raiz.dataset.bsTheme === 'dark' ? 'dark' : 'light';
+            const documento = original.replace('<html lang="es" data-bs-theme="light">', `<html lang="es" data-bs-theme="${tema}">`);
+            if (vistaOriginal.srcdoc !== documento) vistaOriginal.srcdoc = documento;
+        }
+        aplicarTemaOriginal();
+        new MutationObserver(aplicarTemaOriginal).observe(raiz, { attributeFilter: ['data-bs-theme'] });
+    }
+
     const serializado = formulario.querySelector('[data-lienzo-estado]');
     const editor = formulario.querySelector('[data-lienzo-editor]');
     const escenario = formulario.querySelector('[data-lienzo-superficie]');

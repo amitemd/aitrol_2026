@@ -2,11 +2,12 @@
     'use strict';
 
     const states = new WeakMap();
-    let leaflet;
+    const mapas = new WeakMap();
+    const propietarioDialogo = Symbol.for('aitrol.dialogo.propietario');
 
-    function resource(tag, url, integrity) {
+    function resource(doc, tag, url, integrity) {
         return new Promise((resolve, reject) => {
-            const element = document.createElement(tag);
+            const element = doc.createElement(tag);
             element.integrity = integrity;
             element.crossOrigin = 'anonymous';
             if (tag === 'link') {
@@ -20,19 +21,21 @@
                 element.remove();
                 reject(new Error('No se pudo cargar el mapa.'));
             }, { once: true });
-            document.head.append(element);
+            doc.head.append(element);
         });
     }
 
-    function loadLeaflet() {
-        leaflet ??= Promise.all([
-            resource('link', 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css', 'sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY='),
-            resource('script', 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js', 'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo='),
+    function loadLeaflet(doc) {
+        if (mapas.has(doc)) return mapas.get(doc);
+        const recursos = Promise.all([
+            resource(doc, 'link', 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css', 'sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY='),
+            resource(doc, 'script', 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js', 'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo='),
         ]).catch((error) => {
-            leaflet = undefined;
+            mapas.delete(doc);
             throw error;
         });
-        return leaflet;
+        mapas.set(doc, recursos);
+        return recursos;
     }
 
     function showPanel(form, name) {
@@ -62,8 +65,9 @@
         button.disabled = true;
         status.textContent = 'Cargando mapa…';
         try {
-            await loadLeaflet();
+            await loadLeaflet(form.ownerDocument);
             if (!form.isConnected) return;
+            const L = form.ownerDocument.defaultView.L;
             const lat = form.elements.namedItem('latitud');
             const lng = form.elements.namedItem('longitud');
             const hasCoordinates = () => lat.value !== '' && lng.value !== '' && lat.validity.valid && lng.validity.valid;
@@ -110,6 +114,8 @@
 
     function setup(form) {
         if (!form || states.has(form)) return;
+        const propietario = form.closest('[data-ajax-dialog]')?.[propietarioDialogo];
+        if (propietario && propietario !== window) return;
         const contacts = form.querySelector('[data-ficha-contactos]');
         const add = form.querySelector('[data-ficha-contacto-agregar]');
         const indices = [...contacts.children].map((entry) => Number(entry.dataset.indice));
@@ -151,8 +157,10 @@
         }, { once: true });
     }
 
-    document.addEventListener('aitrol:form-ready', (event) => {
+    function prepararFicha(event) {
         if (event.target.matches('[data-ficha-cliente]')) setup(event.target);
-    });
-    setup(document.querySelector('[data-ficha-cliente]'));
+    }
+    document.addEventListener('aitrol:form-ready', prepararFicha);
+    document.querySelector('[data-ajax-dialog]')?.addEventListener('aitrol:form-ready', prepararFicha);
+    document.querySelectorAll('[data-ficha-cliente]').forEach(setup);
 })();

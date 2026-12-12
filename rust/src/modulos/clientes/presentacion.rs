@@ -285,11 +285,21 @@ pub fn formulario(id: Option<u64>, edicion: &Edicion) -> String {
 }
 
 pub(in crate::modulos) fn formulario_directorio(id: Option<u64>, edicion: &Edicion, vista: &Directorio) -> String {
+    formulario_ficha(id, edicion, vista, None)
+}
+
+pub(in crate::modulos) fn formulario_para_factura() -> String {
+    formulario_ficha(None, &Edicion::default(), &CLIENTES, Some("/ventas/documentos/clientes/vincular"))
+}
+
+fn formulario_ficha(id: Option<u64>, edicion: &Edicion, vista: &Directorio, destino: Option<&str>) -> String {
     let Directorio { ruta, singular, .. } = *vista;
     let cliente = ruta == "/clientes";
     let verbo = if id.is_some() { "Editar" } else { "Nuevo" };
     let titulo = format!("{verbo} {singular}");
-    let url = id.map_or_else(|| ruta.to_owned(), |id| format!("{ruta}/{id}"));
+    let url = destino.map_or_else(|| id.map_or_else(|| ruta.to_owned(), |id| format!("{ruta}/{id}")), str::to_owned);
+    let estado_editable = if destino.is_some() { " disabled" } else { "" };
+    let envio = if destino.is_some() { "data-ajax-urlencoded" } else { "data-ajax-archivos-json data-ajax-action" };
     let mut pestanas = String::new();
     let paneles = [
         ("generales", "Datos generales", "bi-person-vcard"),
@@ -298,7 +308,6 @@ pub(in crate::modulos) fn formulario_directorio(id: Option<u64>, edicion: &Edici
         ("documentos", "Documentos", "bi-folder2-open"),
     ];
     for (clave, nombre, icono) in paneles {
-        if !cliente && clave == "documentos" { continue; }
         let nombre = if !cliente && clave == "distribucion" { "Ubicación" } else { nombre };
         let activa = clave == "generales";
         let clase = if activa { " active" } else { "" };
@@ -352,7 +361,7 @@ pub(in crate::modulos) fn formulario_directorio(id: Option<u64>, edicion: &Edici
     }
     let plantilla_contacto = contacto("__indice__", &serde_json::Value::Null);
     let mut archivos = String::new();
-    if let Some(id) = id.filter(|_| cliente) {
+    if let Some(id) = id {
         if let Ok(documentos) =
             serde_json::from_str::<Vec<serde_json::Value>>(edicion.valor("documentos"))
         {
@@ -362,7 +371,7 @@ pub(in crate::modulos) fn formulario_directorio(id: Option<u64>, edicion: &Edici
                     .filter(|valor| super::archivos::uuid(valor))
                 {
                     let nombre = escapar(documento["nombre"].as_str().unwrap_or("Documento"));
-                    write!(archivos, r#"<li class="list-group-item px-0"><a class="ficha-archivo-guardado" href="/clientes/{id}/documentos/{archivo}">
+                    write!(archivos, r#"<li class="list-group-item px-0"><a class="ficha-archivo-guardado" href="{ruta}/{id}/documentos/{archivo}">
                         <i class="bi bi-file-earmark" aria-hidden="true"></i><span>{nombre}</span><i class="bi bi-download ms-auto" aria-hidden="true"></i></a></li>"#).unwrap();
                 }
             }
@@ -371,20 +380,31 @@ pub(in crate::modulos) fn formulario_directorio(id: Option<u64>, edicion: &Edici
     if archivos.is_empty() {
         archivos.push_str(r#"<li class="list-group-item px-0 text-body-secondary">Todavía no hay archivos adjuntos.</li>"#);
     }
-    let foto = id
-        .filter(|_| cliente && edicion.valor("foto").starts_with("clientes/fotos/"))
-        .map_or_else(
-            || r#"<i class="bi bi-person" aria-hidden="true"></i>"#.to_owned(),
-            |id| format!(r#"<img src="/clientes/{id}/foto" alt="Foto del cliente">"#),
-        );
-    for (clave, etiqueta, limite) in PERFIL_PERSONA.into_iter().skip(3) {
-        let ancho = if matches!(clave, "direccion" | "referencia") {
-            "col-12"
-        } else {
-            "col-md-3"
-        };
-        distribucion.push_str(&campo(edicion, clave, etiqueta, limite, "text", ancho));
+    let foto_url = id.filter(|_| edicion.valor("foto").starts_with(&format!("{}/fotos/", &ruta[1..])))
+        .map(|id| format!("{ruta}/{id}/foto"));
+    let foto_titulo = if cliente { "Foto del cliente" } else { "Foto o logotipo del proveedor" };
+    let foto_icono = if cliente { "bi-person" } else { "bi-truck" };
+    let foto = if destino.is_none() {
+        adjunto_ficha("foto", foto_titulo, foto_icono, foto_url.as_deref())
+    } else {
+        format!(r#"<div class="ficha-adjunto ficha-adjunto-foto pb-3"><div class="ficha-adjunto-encabezado"><strong>{foto_titulo}</strong></div>
+          <div class="ficha-foto"><i class="bi {foto_icono}" aria-hidden="true"></i></div></div>"#)
+    };
+    distribucion.push_str(&campo(edicion, "direccion", "Dirección", 255, "text", "col-12"));
+    let ciudad = escapar(edicion.valor("id_ciudad"));
+    write!(distribucion, r#"<div class="col-12" data-ubicacion data-url="/configuraciones/ubicaciones/opciones" data-ciudad="{ciudad}">
+      <div class="row g-3">
+        <div class="col-md-4"><label for="ficha-pais" class="form-label">País</label><select class="form-select" id="ficha-pais" data-ubicacion-pais><option value="">Seleccionar</option></select></div>
+        <div class="col-md-4"><label for="ficha-provincia" class="form-label">Provincia o estado</label><select class="form-select" id="ficha-provincia" data-ubicacion-provincia disabled><option value="">Seleccionar</option></select></div>
+        <div class="col-md-4"><label for="ficha-ciudad" class="form-label">Ciudad</label><select class="form-select" id="ficha-ciudad" name="id_ciudad" data-ubicacion-ciudad disabled><option value="">Seleccionar</option></select></div>
+      </div><p class="form-text mb-0" data-ubicacion-estado role="status"></p></div>"#).unwrap();
+    for (clave, etiqueta, limite) in PERFIL_PERSONA.into_iter().skip(3).take(4) {
+        distribucion.push_str(&campo(edicion, clave, etiqueta, limite, "text", "col-md-3"));
     }
+    let referencia = escapar(edicion.valor("referencia"));
+    let etiqueta_referencia = if cliente { "Referencia de entrega" } else { "Referencia de la dirección" };
+    write!(distribucion, r#"<div class="col-12"><label for="referencia" class="form-label">{etiqueta_referencia}</label>
+      <textarea id="referencia" name="referencia" class="form-control" rows="2" maxlength="1000">{referencia}</textarea></div>"#).unwrap();
     if cliente {
         distribucion.push_str(&campo(
         edicion,
@@ -399,15 +419,20 @@ pub(in crate::modulos) fn formulario_directorio(id: Option<u64>, edicion: &Edici
         write!(distribucion, r#"<div class="col-md-6"><label class="form-label" for="{clave}">{etiqueta}</label>
             <input class="form-control" id="{clave}" name="{clave}" type="number" min="-{maximo}" max="{maximo}" step="any" value="{valor}"></div>"#).unwrap();
         }
-    } else {
+    } else if !edicion.valor("ciudad").is_empty() || !edicion.valor("provincia").is_empty() {
         distribucion.push_str(&campo(edicion, "ciudad", "Ciudad", 100, "text", "col-md-6"));
         distribucion.push_str(&campo(edicion, "provincia", "Provincia", 100, "text", "col-md-6"));
     }
+    let mapa = if cliente { r#"<div class="d-flex flex-wrap gap-2 align-items-center mt-3">
+        <button type="button" class="btn btn-outline-primary btn-sm" data-ficha-mapa-abrir><i class="bi bi-map me-1" aria-hidden="true"></i>Abrir mapa</button>
+        <span class="small text-body-secondary" data-ficha-mapa-estado role="status">Selecciona un punto en el mapa o ingresa las coordenadas.</span>
+        </div><div class="ficha-mapa mt-3" data-ficha-mapa hidden aria-label="Mapa de ubicación del cliente"></div>"# } else { "" };
     let titulo_ubicacion = if cliente { "Distribución" } else { "Ubicación" };
-    let documentos = if cliente { format!(r#"<section id="ficha-documentos" class="ficha-bloque" data-ficha-panel="documentos" aria-label="Documentos" hidden>
+    let adjuntar = if destino.is_none() { adjunto_ficha("adjuntos", "Adjuntar documentos", "bi-paperclip", None) } else { String::new() };
+    let documentos = format!(r#"<section id="ficha-documentos" class="ficha-bloque" data-ficha-panel="documentos" aria-label="Documentos" hidden>
         <h2 class="ficha-bloque-titulo fs-6"><i class="bi bi-folder2-open me-2"></i>Documentos</h2>
-        <h3 class="fs-6 fw-semibold">Archivos del cliente</h3><ul class="list-group list-group-flush">{archivos}</ul>
-        </section>"#) } else { String::new() };
+        {adjuntar}<h3 class="fs-6 fw-semibold mt-4">Archivos del {singular}</h3><ul class="list-group list-group-flush">{archivos}</ul>
+        </section>"#);
     for (clave, etiqueta, limite, tipo) in [
         ("email", "Correo electrónico", 254, "email"),
         ("telefono", "Teléfono", 30, "tel"),
@@ -424,7 +449,7 @@ pub(in crate::modulos) fn formulario_directorio(id: Option<u64>, edicion: &Edici
     format!(
         r#"<div class="app-content-header"><div class="container-fluid"><h1 class="fs-3 mb-0">{titulo}</h1></div></div>
         <div class="app-content"><div class="container-fluid">
-        <form method="post" action="{url}" class="card ficha-cliente" data-ajax-form data-ajax-urlencoded data-ficha-cliente>
+        <form method="post" action="{url}" class="card ficha-cliente" data-ajax-form {envio} data-ajax-destino="{ruta}" data-ficha-cliente>
             <div class="card-body">
                 <div class="nav nav-pills ficha-tabs" role="navigation" aria-label="Secciones de la ficha">{pestanas}</div>
                 <section id="ficha-generales" class="ficha-bloque" data-ficha-panel="generales" aria-label="Datos generales">
@@ -437,14 +462,11 @@ pub(in crate::modulos) fn formulario_directorio(id: Option<u64>, edicion: &Edici
                         {nombre}{anterior}{nacimiento}
                         <div class="col-12"><label class="form-label" for="observacion">Observación</label>
                             <textarea id="observacion" name="observacion" class="form-control" rows="2" maxlength="3000">{observacion}</textarea></div>
-                    </div><aside class="ficha-perfil-foto"><div class="ficha-adjunto ficha-adjunto-foto pb-3">
-                        <div class="ficha-adjunto-encabezado"><strong>Foto del {singular}</strong></div>
-                        <div class="ficha-foto">{foto}</div>
-                    </div></aside></div>
+                    </div><aside class="ficha-perfil-foto">{foto}</aside></div>
                 </section>
                 <section id="ficha-distribucion" class="ficha-bloque" data-ficha-panel="distribucion" aria-label="{titulo_ubicacion}" hidden>
                     <h2 class="ficha-bloque-titulo fs-6"><i class="bi bi-signpost-2 me-2"></i>{titulo_ubicacion}</h2>
-                    <div class="row g-3">{distribucion}</div></section>
+                    <div class="row g-3">{distribucion}</div>{mapa}</section>
                 <section id="ficha-contactos" class="ficha-bloque" data-ficha-panel="contactos" aria-label="Contactos" hidden>
                     <h2 class="ficha-bloque-titulo fs-6"><i class="bi bi-person-lines-fill me-2"></i>Datos de contacto</h2>
                     <div class="row g-3">{contactos}</div>
@@ -455,7 +477,7 @@ pub(in crate::modulos) fn formulario_directorio(id: Option<u64>, edicion: &Edici
             </div>
             <div class="card-footer d-flex flex-wrap align-items-center gap-2 ficha-acciones">
                 <div class="me-auto"><label class="form-check form-switch ficha-estado">
-                    <input type="checkbox" name="activo" value="1" class="form-check-input" role="switch" aria-label="Activo"{checked}>
+                    <input type="checkbox" name="activo" value="1" class="form-check-input" role="switch" aria-label="Activo"{checked}{estado_editable}>
                     <span class="ficha-estado-activo" aria-hidden="true">Activo</span><span class="ficha-estado-inactivo" aria-hidden="true">Inactivo</span>
                 </label></div>
                 <a href="{ruta}" class="btn btn-outline-secondary" data-ajax-close>Cancelar</a>
@@ -463,6 +485,33 @@ pub(in crate::modulos) fn formulario_directorio(id: Option<u64>, edicion: &Edici
             </div>
         </form></div></div>"#
     )
+}
+
+fn adjunto_ficha(campo: &str, titulo: &str, icono: &str, foto_url: Option<&str>) -> String {
+    let foto = campo == "foto";
+    let (clase, nombre, multiple, formatos, limite, ayuda, accion) = if foto {
+        (" ficha-adjunto-foto", "foto", "", "image/jpeg,image/png,image/webp", 3_145_728,
+            "JPG, PNG o WebP · máximo 3 MB", if foto_url.is_some() { "Cambiar fotografía" } else { "Seleccionar imagen" })
+    } else {
+        ("", "adjuntos[]", " multiple", "application/pdf,image/jpeg,image/png", 8_388_608,
+            "PDF, JPG o PNG · hasta 5 archivos de 8 MB cada uno", "Seleccionar archivos")
+    };
+    let (cabecera, texto, pie, icono_accion) = if foto {
+        let imagen = foto_url.map_or("hidden".into(), |url| format!(r#"src="{url}""#));
+        (format!(r#"<div class="ficha-adjunto-encabezado"><strong id="{campo}-titulo">{titulo}</strong></div>
+            <div class="ficha-foto" aria-hidden="true"><i class="bi {icono}"></i><img data-adjunto-vista {imagen} alt=""></div>"#),
+            String::new(), format!(r#"<small id="{campo}-ayuda" class="ficha-adjunto-ayuda">{ayuda}</small>"#), "bi-camera")
+    } else {
+        (String::new(), format!(r#"<span class="clientes-icono" aria-hidden="true"><i class="bi {icono}"></i></span>
+           <span class="ficha-adjunto-texto"><strong id="{campo}-titulo">{titulo}</strong><small id="{campo}-ayuda">{ayuda}</small></span>"#), String::new(), "bi-upload")
+    };
+    format!(r#"<div class="ficha-adjunto{clase}" data-ficha-adjunto>{cabecera}<label class="ficha-adjunto-selector">
+       <input id="{campo}" name="{nombre}" type="file" class="visually-hidden" accept="{formatos}"{multiple} data-adjunto-max="{limite}"
+         aria-labelledby="{campo}-titulo {campo}-accion" aria-describedby="{campo}-ayuda">{texto}
+       <span class="ficha-adjunto-accion" id="{campo}-accion"><i class="bi {icono_accion}" aria-hidden="true"></i> {accion}</span>
+       </label>{pie}<div class="ficha-adjunto-seleccion" data-adjunto-seleccion hidden>
+       <ul class="list-unstyled mb-0" data-adjunto-lista aria-live="polite"></ul>
+       <button type="button" class="btn btn-sm btn-outline-secondary" data-adjunto-limpiar>Quitar selección</button></div></div>"#)
 }
 
 fn campo(

@@ -111,6 +111,7 @@ pub struct DatosCliente {
 pub enum ErrorEscritura {
     NoExiste,
     Duplicado,
+    Ubicacion,
     Almacenamiento,
 }
 

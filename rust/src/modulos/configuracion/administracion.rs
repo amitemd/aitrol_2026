@@ -109,12 +109,16 @@ impl Sesion {
 
     pub(in crate::modulos) fn periodo(&self, db: &mut Conexion) -> Result<u16, Error> {
         let (_, anio) = infraestructura::fecha(db)?;
-        Ok(self
+        Ok(self.periodo_con_anio(anio))
+    }
+
+    pub(super) fn periodo_con_anio(&self, anio: u16) -> u16 {
+        self
             .contexto
             .filter(|(empresa, _, periodo)| {
                 *empresa == self.empresa && (1900..=anio + 1).contains(periodo)
             })
-            .map_or(anio, |(_, _, periodo)| periodo))
+            .map_or(anio, |(_, _, periodo)| periodo)
     }
 
     pub(in crate::modulos) fn pagina(

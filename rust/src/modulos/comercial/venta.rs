@@ -240,7 +240,7 @@ fn registrar(
         campo("emisor", "Configura el RUC, la razón social y la dirección de la empresa activa."))?;
     let cliente: Option<(String, String, u64, Option<String>, Option<String>, Option<String>)> = db.exec_first(
         "SELECT TRIM(CONCAT(COALESCE(p.nombre,''),' ',COALESCE(p.apellido,''))),COALESCE(p.identificacion,''),COALESCE(p.id_tipo_identificacion,0),p.direccion,p.telefono,p.email
-         FROM erp_clientes c JOIN personas p ON p.id = c.id_persona WHERE c.id_empresa = ? AND c.id = ? AND c.activo FOR UPDATE", (empresa, factura.cliente)
+         FROM erp_clientes c JOIN personas p ON p.id = c.id_persona WHERE c.id_empresa = ? AND c.id = ? AND c.activo AND c.deleted_at IS NULL FOR UPDATE", (empresa, factura.cliente)
     )?;
     let invalido = || {
         campo(

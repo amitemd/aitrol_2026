@@ -80,6 +80,7 @@ pub(in crate::modulos) fn edicion(
         .into_iter()
         .chain(PERFIL_PERSONA)
         .map(|(clave, _, _)| clave)
+        .chain(["id_ciudad"])
         .chain([
             "nombres",
             "apellidos",
@@ -95,6 +96,7 @@ pub(in crate::modulos) fn edicion(
         .collect();
     let texto = db.sql("CHAR", "TEXT");
     let arreglo = db.sql("JSON_ARRAY", "json_build_array");
+    let foto = if proveedor { "c.foto" } else { "p.foto" };
     let (tablas, campos) = if proveedor {
         ("FROM erp_proveedores c LEFT JOIN personas p ON p.id = c.id_persona",
         "COALESCE(p.nombre,c.nombre), p.apellido, COALESCE(p.email,c.email), COALESCE(p.telefono,c.telefono),
@@ -109,9 +111,9 @@ pub(in crate::modulos) fn edicion(
     };
     let sql = format!(
         "SELECT {arreglo}({}, {campos}, CASE WHEN c.activo THEN '1' ELSE '0' END,
-            CAST(c.perfil AS {texto}), p.foto, CAST(c.documentos AS {texto}))
+            CAST(c.perfil AS {texto}), {foto}, CAST(c.documentos AS {texto}))
             {tablas} WHERE {ALCANCE} AND c.id = ?",
-        columnas[..COMPONENTES.len() + PERFIL_PERSONA.len()]
+        columnas[..COMPONENTES.len() + PERFIL_PERSONA.len() + 1]
             .iter()
             .map(|clave| format!("CAST(p.{clave} AS {texto})"))
             .collect::<Vec<_>>()
@@ -162,7 +164,7 @@ impl EscrituraClientes for ClientesSql<'_> {
         datos: DatosCliente,
     ) -> Result<(), ErrorEscritura> {
         self.0
-            .escritura(|tx| guardar(tx, empresa, usuario, id, datos))
+            .escritura(|tx| guardar(tx, empresa, usuario, id, datos).map(|_| ()))
     }
 
     fn eliminar(&mut self, empresa: u64, id: u64) -> Result<(), ErrorEscritura> {
@@ -194,13 +196,14 @@ pub(in crate::modulos) fn eliminar(
         })
 }
 
-fn guardar(
+pub(super) fn guardar(
     tx: &mut Conexion,
     empresa: u64,
     usuario: u64,
     id: Option<u64>,
     datos: DatosCliente,
-) -> Result<(), ErrorEscritura> {
+) -> Result<(u64, u64), ErrorEscritura> {
+    validar_ciudad(tx, &datos)?;
     let marca = marca(tx);
     let perfil = if let Some(id) = id {
         let fila: Option<(u64, Option<String>)> = tx.exec_first(
@@ -242,21 +245,22 @@ fn guardar(
         return Err(ErrorEscritura::Duplicado);
     }
     let perfil = perfil.to_string();
-    if let Some(id) = id {
+    let id = if let Some(id) = id {
         tx.exec_drop(
                 &format!("UPDATE erp_clientes SET id_persona = ?, activo = ?, perfil = ?, id_usuario_modificacion = ?,
                     updated_at = {marca} WHERE id_empresa = ? AND id = ?"),
                 (persona, datos.activo, &perfil, usuario, empresa, id),
             ).map_err(error_escritura)?;
+        id
     } else {
-        tx.exec_drop(
+        super::super::empresas::insertar_id(tx,
                 &format!("INSERT INTO erp_clientes (id_empresa, id_persona, activo, perfil, id_usuario_creacion, created_at, updated_at)
                     VALUES (?, ?, ?, ?, ?, {marca}, {marca})"),
                 (empresa, persona, datos.activo, &perfil, usuario),
-            ).map_err(error_escritura)?;
-    }
+            ).map_err(error_escritura)?
+    };
     actualizar_persona(tx, persona, usuario, datos.persona)?;
-    Ok(())
+    Ok((id, persona))
 }
 
 pub(in crate::modulos) fn actualizar_persona(
@@ -289,21 +293,76 @@ pub(in crate::modulos) fn persona_por_identificacion(
     nombre: &str,
     usuario: u64,
 ) -> mysql::Result<u64> {
+    asegurar_persona(db, tipo, identificacion, usuario, &[("nombre", Some(nombre))])
+}
+
+fn asegurar_persona(
+    db: &mut Conexion,
+    tipo: u64,
+    identificacion: &str,
+    usuario: u64,
+    campos: &[(&'static str, Option<&str>)],
+) -> mysql::Result<u64> {
     let marca = marca(db);
     let conflicto = db.sql(
         "ON DUPLICATE KEY UPDATE id = id",
         "ON CONFLICT (id_tipo_identificacion, identificacion) DO NOTHING",
     );
+    let columnas = campos.iter().map(|(columna, _)| *columna).collect::<Vec<_>>().join(",");
+    let valores = vec!["?"; campos.len()].join(",");
+    let parametros = [tipo.into(), identificacion.into(), usuario.into(), usuario.into()]
+        .into_iter().chain(campos.iter().map(|(_, valor)| Value::from(*valor))).collect();
     db.exec_drop(
         &format!(
-            "INSERT INTO personas (id_tipo_identificacion,identificacion,nombre,
-        id_usuario_creacion,id_usuario_modificacion,created_at,updated_at)
-        VALUES (?,?,?,?,?,{marca},{marca}) {conflicto}"
+            "INSERT INTO personas (id_tipo_identificacion,identificacion,id_usuario_creacion,id_usuario_modificacion,
+        {columnas},created_at,updated_at)
+        VALUES (?,?,?,?,{valores},{marca},{marca}) {conflicto}"
         ),
-        (tipo, identificacion, nombre, usuario, usuario),
+        Params::Positional(parametros),
     )?;
     db.exec_first("SELECT id FROM personas WHERE id_tipo_identificacion = ? AND identificacion = ? FOR UPDATE",
         (tipo, identificacion))?.ok_or(mysql::Error::DriverError(mysql::DriverError::UnexpectedPacket))
+}
+
+pub(in crate::modulos) fn vincular_para_factura(
+    db: &mut Conexion,
+    empresa: u64,
+    usuario: u64,
+    datos: DatosCliente,
+) -> Result<(u64, String), ErrorEscritura> {
+    db.escritura(|tx| {
+        validar_ciudad(tx, &datos)?;
+        let campos: Vec<_> = datos.persona.iter().map(|(campo, valor)| (*campo, valor.as_deref())).collect();
+        let persona = asegurar_persona(tx, datos.tipo, &datos.identificacion, usuario, &campos)?;
+        let existente: Option<(u64, bool)> = tx.exec_first(
+            "SELECT id, activo AND deleted_at IS NULL FROM erp_clientes
+             WHERE id_empresa = ? AND id_persona = ? FOR UPDATE", (empresa, persona))?;
+        let cliente = match existente {
+            Some((id, true)) => id,
+            Some((_, false)) => return Err(ErrorEscritura::Duplicado),
+            None => {
+                let marca = marca(tx);
+                super::super::empresas::insertar_id(tx, &format!(
+                    "INSERT INTO erp_clientes (id_empresa,id_persona,activo,perfil,id_usuario_creacion,created_at,updated_at)
+                     VALUES (?,?,TRUE,?,?,{marca},{marca})"), (empresa, persona, datos.perfil.to_string(), usuario))?
+            }
+        };
+        let nombre: String = tx.exec_first(
+            "SELECT TRIM(CONCAT(COALESCE(nombre,''),' ',COALESCE(apellido,''))) FROM personas WHERE id = ?",
+            (persona,),
+        )?.ok_or(ErrorEscritura::NoExiste)?;
+        Ok((cliente, format!("{} · {nombre}", datos.identificacion)))
+    })
+}
+
+pub(in crate::modulos) fn validar_ciudad(db: &mut Conexion, datos: &DatosCliente) -> Result<(), ErrorEscritura> {
+    let ciudad = datos.persona.iter().find(|(campo, _)| *campo == "id_ciudad")
+        .and_then(|(_, valor)| valor.as_deref()).and_then(|valor| valor.parse::<u64>().ok());
+    if let Some(id) = ciudad
+        && db.exec_first::<u64, _>("SELECT id FROM ciudades WHERE id = ?", (id,))?.is_none() {
+        return Err(ErrorEscritura::Ubicacion);
+    }
+    Ok(())
 }
 
 impl From<mysql::Error> for ErrorEscritura {
@@ -452,7 +511,7 @@ mod pruebas {
                 UNIQUE(id_tipo_identificacion, identificacion), primer_nombre VARCHAR(80), segundo_nombre VARCHAR(80),
                 primer_apellido VARCHAR(50), segundo_apellido VARCHAR(50), fecha_nacimiento DATE, observacion TEXT,
                 celular VARCHAR(100), urbanizacion VARCHAR(100), etapa VARCHAR(100), manzana VARCHAR(100),
-                villa VARCHAR(100), referencia VARCHAR(1000), id_usuario_creacion BIGINT, id_usuario_modificacion BIGINT,
+                villa VARCHAR(100), referencia VARCHAR(1000), id_ciudad BIGINT, id_usuario_creacion BIGINT, id_usuario_modificacion BIGINT,
                 created_at DATETIME, updated_at DATETIME, foto VARCHAR(255))",
             "CREATE TABLE erp_clientes (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, id_empresa BIGINT, id_persona BIGINT, activo TINYINT,
                 deleted_at DATETIME, created_at DATETIME, updated_at DATETIME, id_usuario_creacion BIGINT, id_usuario_modificacion BIGINT,

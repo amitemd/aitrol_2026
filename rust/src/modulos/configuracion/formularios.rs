@@ -33,7 +33,7 @@ pub(crate) const CATALOGO: &str = "formularios-dinamicos.index";
 const MAX_CAMPOS: usize = 30;
 const RECURSOS_EDITOR: &str = r#"<script src="/formularios-dinamicos.js?v=7" defer></script>"#;
 const ESTILOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=11">"#;
-const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=16" defer></script>"#;
+const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=17" defer></script>"#;
 const TIPOS: [(&str, &str); 5] = [
     ("texto", "Texto"),
     ("parrafo", "Párrafo"),
@@ -697,9 +697,12 @@ impl Editor<'_> {
             <div class="col-md-4"><label class="form-label" for="formulario-presentacion">Presentación</label><select class="form-select" id="formulario-presentacion" name="presentacion" {presentacion}><option value="pagina" {pagina}>Página</option><option value="modal" {modal}>Ventana modal</option></select></div>
             </div>"#, e(self.titulo)).unwrap();
         if let Some(base) = predeterminado {
+            let (hoy, anio) = crate::modulos::panel::infraestructura::fecha(db)?;
+            let periodo = sesion.periodo_con_anio(anio);
+            let original = base.vista_previa(&hoy, periodo, &self.lienzo, &sesion.cuenta);
             write!(html, r#"<details class="card mb-3" open><summary class="card-header fw-semibold">Formulario original</summary>
                 <iframe class="fd-vista-original" title="Vista del formulario original" sandbox loading="lazy" srcdoc="{}"></iframe></details>
-                <template data-lienzo-zonas>"#, e(&base.vista_previa(sesion.periodo(db)?, &self.lienzo))).unwrap();
+                <template data-lienzo-zonas>"#, e(&original)).unwrap();
             for (clave, etiqueta) in base.zonas() {
                 write!(html, r#"<option value="{clave}">{}</option>"#, e(etiqueta)).unwrap();
             }

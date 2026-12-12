@@ -152,7 +152,7 @@
             if (!fetchedForm) throw new Error('No se pudo abrir el formulario.');
             if (controller.signal.aborted) return;
             const form = dialog.ownerDocument.importNode(fetchedForm, true);
-            form.querySelector(':scope > .card-header')?.remove();
+            form.querySelector(':scope > .card-header:not([data-ajax-conservar-cabecera])')?.remove();
             body.replaceChildren(form);
             window.aitrolPrepararGalerias?.(form);
             form.dispatchEvent(new Event('aitrol:form-ready', { bubbles: true }));

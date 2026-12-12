@@ -2,8 +2,8 @@ use std::{collections::HashMap, fmt::Write};
 
 use axum::{
     Router,
-    extract::{Query, State},
-    http::{HeaderMap, header},
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
 };
@@ -15,6 +15,7 @@ use super::{
     vista::{cantidad, fecha, filtro_id, pagina, tipo, url},
 };
 use crate::{
+    modulos::selectores,
     persistencia::{Conexion, Consulta},
     vista_acceso::escapar as e,
 };
@@ -41,6 +42,61 @@ pub(super) fn rutas() -> Router<Estado> {
         .route(KARDEX, get(kardex))
         .route(REPORTES, get(reportes))
         .route("/inventarios/reportes/exportar", get(exportar))
+        .route("/inventarios/existencias/opciones/{catalogo}", get(|State(estado), headers, Path(catalogo), Query(q)|
+            opciones_filtro(estado, headers, CLAVE_EXISTENCIAS, catalogo, q)))
+        .route("/inventarios/kardex/opciones/{catalogo}", get(|State(estado), headers, Path(catalogo), Query(q)|
+            opciones_filtro(estado, headers, CLAVE_KARDEX, catalogo, q)))
+        .route("/inventarios/reportes/opciones/{catalogo}", get(|State(estado), headers, Path(catalogo), Query(q)|
+            opciones_filtro(estado, headers, CLAVE_REPORTES, catalogo, q)))
+        .route("/inventarios/ajustes/opciones/{catalogo}", get(|State(estado), headers, Path(catalogo), Query(q)|
+            opciones_filtro(estado, headers, "inventarios.ajustes.index", catalogo, q)))
+}
+
+async fn opciones_filtro(estado: Estado, headers: HeaderMap, permiso: &'static str, catalogo: String,
+    q: HashMap<String,String>) -> Response {
+    administracion::ejecutar(estado,headers,Acceso::Operativo(permiso,"leer"),false,move |db,sesion| {
+        let ambito = contexto(&sesion)?;
+        if !matches!(catalogo.as_str(),"productos" | "bodegas") {
+            return Err(Error::Estado(StatusCode::NOT_FOUND));
+        }
+        let Some((patron,salto,inicial)) = selectores::consulta(&q) else {
+            return Ok(selectores::respuesta(Vec::<(u64,String)>::new()));
+        };
+        let filas: Vec<(u64,String)> = if catalogo == "productos" {
+            db.exec("SELECT id,CONCAT(codigo,' · ',nombre) FROM inv_productos WHERE id_empresa=? AND tipo_producto='producto'
+                AND (LOWER(codigo) LIKE ? ESCAPE '!' OR LOWER(nombre) LIKE ? ESCAPE '!' OR LOWER(codigo_barras) LIKE ? ESCAPE '!')
+                ORDER BY nombre,id LIMIT 21 OFFSET ?",(ambito.empresa,&patron,&patron,&patron,salto))?
+        } else {
+            db.exec("SELECT id,CONCAT(codigo,' · ',nombre) FROM inv_bodegas WHERE id_empresa=? AND id_sucursal=?
+                AND (LOWER(codigo) LIKE ? ESCAPE '!' OR LOWER(nombre) LIKE ? ESCAPE '!') ORDER BY nombre,id LIMIT 21 OFFSET ?",
+                (ambito.empresa,ambito.sucursal,&patron,&patron,salto))?
+        };
+        Ok(selectores::respuesta_catalogo(filas,inicial))
+    }).await
+}
+
+pub(super) fn campos_filtro(db: &mut Conexion, ambito: Contexto, ruta: &str, producto: Option<u64>, bodega: Option<u64>,
+    toda_empresa: bool) -> Result<String, Error> {
+    let mut campos = String::new();
+    let alcance = if toda_empresa { "?toda_empresa=1" } else { "" };
+    for (campo,etiqueta,catalogo,id) in [("id_producto","Producto","productos",producto),("id_bodega","Bodega","bodegas",bodega)] {
+        write!(campos,r#"<div class="col-md"><label class="form-label" for="filtro-{campo}">{etiqueta}</label>
+            <select id="filtro-{campo}" name="{campo}" class="form-select" data-select2-url="{ruta}/opciones/{catalogo}{}"
+                data-select2-min="0" data-select2-placeholder="Todos"><option value=""></option>"#,
+            if catalogo=="bodegas" { alcance } else { "" }).unwrap();
+        if let Some(id) = id {
+            let nombre: Option<String> = if catalogo == "productos" {
+                db.exec_first("SELECT CONCAT(codigo,' · ',nombre) FROM inv_productos WHERE id_empresa=? AND id=?", (ambito.empresa,id))?
+            } else {
+                db.exec_first("SELECT CONCAT(codigo,' · ',nombre) FROM inv_bodegas WHERE id_empresa=? AND id=? AND (? OR id_sucursal=?)",
+                    (ambito.empresa,id,toda_empresa,ambito.sucursal))?
+            };
+            let nombre = nombre.unwrap_or_else(|| format!("{etiqueta} #{id}"));
+            write!(campos,r#"<option value="{id}" selected>{}</option>"#,e(&nombre)).unwrap();
+        }
+        campos.push_str("</select></div>");
+    }
+    Ok(campos)
 }
 
 struct Filtros<'a> {
@@ -201,9 +257,11 @@ async fn inventario(
     };
     administracion::ejecutar(estado,headers,Acceso::Operativo(permiso,"leer"),false,move |db,sesion| {
         let filtros=Filtros::nuevo(&q)?;
-        let filas=stock(db,contexto(&sesion)?,&filtros,false)?;
+        let ambito=contexto(&sesion)?;
+        let filas=stock(db,ambito,&filtros,false)?;
         let mas=filas.len()>filtros.filas as usize;
-        let mut html=encabezado(titulo,ruta,&filtros,None);
+        let selectores=campos_filtro(db,ambito,ruta,filtros.producto,filtros.bodega,false)?;
+        let mut html=encabezado(titulo,ruta,&filtros,None,&selectores);
         if reporte {
             let consulta=e(&filtros.enlace(&["page","per_page"]));
             write!(html,r#"<a class="btn btn-outline-primary mb-3" href="{REPORTES}/exportar?{consulta}">Exportar CSV</a>"#).unwrap();
@@ -294,7 +352,8 @@ async fn kardex(
         if q.contains_key("desde") && q.contains_key("hasta") && hasta<desde {
             return Err(Error::Campo("hasta","La fecha final debe ser igual o posterior a la inicial."));
         }
-        let (mut sql,mut params)=filtros.preparar(KARDEX_SQL,contexto(&sesion)?);
+        let ambito=contexto(&sesion)?;
+        let (mut sql,mut params)=filtros.preparar(KARDEX_SQL,ambito);
         sql.push_str(" AND CAST(o.created_at AS DATE) BETWEEN CAST(? AS DATE) AND CAST(? AS DATE) ORDER BY x.id DESC LIMIT ? OFFSET ?");
         params.extend([Value::from(desde.max(&inicio)),Value::from(hasta.min(&fin))]);
         filtros.paginar(&mut params);
@@ -303,7 +362,8 @@ async fn kardex(
            x.saldo_anterior,x.saldo,x.costo_promedio,o.id_traslado_original {sql}"),Params::Positional(params))?;
         let mas=filas.len()>filtros.filas as usize;
         let puede_ver=sesion.cuenta.permiso(PERMISO,"leer");
-        let mut html=encabezado("Kárdex",KARDEX,&filtros,Some((desde,hasta)));
+        let selectores=campos_filtro(db,ambito,KARDEX,filtros.producto,filtros.bodega,false)?;
+        let mut html=encabezado("Kárdex",KARDEX,&filtros,Some((desde,hasta)),&selectores);
         tabla(&mut html,&["Movimiento","Fecha","Producto","Bodega","Variación","Saldo anterior","Saldo","Costo promedio"],filas.is_empty());
         for (id,fecha,movimiento,producto,bodega,variacion,anterior,saldo,costo,original) in filas.into_iter().take(filtros.filas as usize) {
             let texto=format!("{} #{id}",e(tipo(&movimiento,original)));
@@ -323,6 +383,7 @@ fn encabezado(
     ruta: &str,
     filtros: &Filtros<'_>,
     fechas: Option<(&str, &str)>,
+    selectores: &str,
 ) -> String {
     let mut html = format!(
         r#"<div class="container-fluid py-3"><h1 class="h3">{titulo}</h1><section class="card mb-3"><div class="card-body">
@@ -330,6 +391,7 @@ fn encabezado(
         Buscar<input name="q" type="search" maxlength="120" class="form-control" value="{}" placeholder="Código, producto o bodega"></label>"#,
         e(filtros.q)
     );
+    html.push_str(selectores);
     if let Some((desde, hasta)) = fechas {
         write!(html,r#"<label class="col-auto">Desde<input class="form-control" name="desde" type="date" value="{}"></label>
             <label class="col-auto">Hasta<input class="form-control" name="hasta" type="date" value="{}"></label>"#,e(desde),e(hasta)).unwrap();
@@ -337,14 +399,6 @@ fn encabezado(
         let checked = if filtros.minimo { " checked" } else { "" };
         write!(html,r#"<label class="col-auto form-check m-2"><input type="checkbox" class="form-check-input" name="bajo_minimo" value="1"{checked}>
             En mínimo o por debajo</label>"#).unwrap();
-    }
-    for (campo, id) in [
-        ("id_producto", filtros.producto),
-        ("id_bodega", filtros.bodega),
-    ] {
-        if let Some(id) = id {
-            write!(html, r#"<input type="hidden" name="{campo}" value="{id}">"#).unwrap();
-        }
     }
     write!(html,r#"<div class="col-auto"><button class="btn btn-primary">Filtrar</button> <a class="btn btn-outline-secondary" href="{ruta}">Limpiar</a>
         </div></form></div></section>"#).unwrap();

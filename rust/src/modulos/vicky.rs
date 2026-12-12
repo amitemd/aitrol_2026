@@ -396,33 +396,8 @@ fn responder(db: &mut Conexion, sesion: &Sesion, configuracion: &Configuracion, 
 }
 
 fn saldo_proveedores(db: &mut Conexion, empresa: u64, sucursal: u64, fecha: &str) -> Result<i64, Error> {
-    let entero = db.sql("SIGNED", "BIGINT");
-    let fin = db.sql("DATE_ADD(cfg.corte, INTERVAL 29 HOUR)", "cfg.corte + INTERVAL '29 hours'");
-    let sql = format!("WITH cfg AS (
-        SELECT CAST(? AS {entero}) empresa,CAST(? AS {entero}) sucursal,CAST(? AS DATE) corte
-    ), contabilizados AS (
-        SELECT d.id,d.tipo,d.id_documento_origen,CAST(d.total AS {entero}) importe
-        FROM com_documentos d CROSS JOIN cfg
-        WHERE d.id_empresa=cfg.empresa AND d.id_sucursal=cfg.sucursal AND d.modulo='compras'
-          AND d.tipo IN ('documentos','notas-debito','notas-credito','retenciones')
-          AND d.fecha<=cfg.corte AND (d.anulado_at IS NULL OR d.anulado_at>={fin})
-          AND EXISTS (SELECT 1 FROM co_asientos a WHERE a.id_empresa=cfg.empresa AND a.id_origen=d.id
-              AND a.origen='comercial.documento' AND a.fecha<=cfg.corte)
-    ), ajustes AS (
-        SELECT id_documento_origen factura,SUM(CASE WHEN tipo='notas-debito' THEN importe ELSE -importe END) total
-        FROM contabilizados WHERE tipo<>'documentos' GROUP BY id_documento_origen
-    ), pagos AS (
-        SELECT p.id_factura_compra factura,SUM(p.importe) total
-        FROM cb_operaciones p CROSS JOIN cfg WHERE p.id_empresa=cfg.empresa AND p.id_sucursal=cfg.sucursal
-          AND p.tipo='egreso' AND p.fecha<=cfg.corte AND p.id_factura_compra IS NOT NULL
-          AND NOT EXISTS (SELECT 1 FROM cb_operaciones r WHERE r.id_empresa=p.id_empresa AND r.id_reversa_de=p.id AND r.fecha<=cfg.corte)
-        GROUP BY p.id_factura_compra
-    )
-    SELECT CAST(COALESCE(SUM(GREATEST(f.importe+COALESCE(a.total,0)-COALESCE(p.total,0),0)),0) AS {entero})
-    FROM contabilizados f LEFT JOIN ajustes a ON a.factura=f.id LEFT JOIN pagos p ON p.factura=f.id
-    WHERE f.tipo='documentos'");
-    db.exec_first::<i64,_>(sql,(empresa,sucursal,fecha))
-        .map_err(|error| registrar_error_cartera("proveedores", error))?.ok_or(Error::Base)
+    crate::modulos::comercial::cartera_proveedores::saldo_pendiente(db, empresa, sucursal, fecha)
+        .map_err(|error| registrar_error_cartera("proveedores", error))
 }
 
 fn registrar_error_cartera(modulo: &str, error: mysql::Error) -> Error {

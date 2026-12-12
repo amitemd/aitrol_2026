@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use crate::persistencia::{Conexion, Consulta as _};
 use aitrol::accesos::{ContextoAutorizado, Credencial};
 use axum::{
-    Form, Json, Router,
-    extract::{DefaultBodyLimit, Path, Query, State},
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -16,10 +16,11 @@ use crate::nativo::{Estado, host_valido, id_sesion, idioma, origen_valido};
 use super::{
     clientes::{
         aplicacion,
+        archivos,
         dominio::{Cliente as Registro, DatosCliente, Edicion, ErrorEscritura, Filtros, Pagina},
         http::filtros,
         infraestructura::{
-            actualizar_persona, edicion, eliminar as borrar, persona_por_identificacion,
+            actualizar_persona, edicion, eliminar as borrar, persona_por_identificacion, validar_ciudad,
         },
         presentacion::{
             Acciones, Directorio as Vista, formulario_directorio, render_ficha, render_listado,
@@ -55,9 +56,11 @@ pub fn rutas() -> Router<Estado> {
             get(ficha).post(actualizar).put(actualizar).delete(eliminar),
         )
         .route("/proveedores/{id}/edit", get(editar))
+        .route("/proveedores/{id}/foto", get(archivos::foto_proveedor))
+        .route("/proveedores/{id}/documentos/{archivo}", get(archivos::documento_proveedor))
         .route("/proveedores/{id}/eliminar", post(eliminar))
         .route("/proveedores/documentos/liquidaciones-de-compra", get(liquidaciones))
-        .layer(DefaultBodyLimit::max(128 * 1024))
+        .layer(DefaultBodyLimit::max(archivos::LIMITE_PETICION))
 }
 
 async fn liquidaciones(State(estado): State<Estado>, headers: HeaderMap) -> Response {
@@ -82,18 +85,27 @@ async fn editar(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path
 async fn crear(
     State(estado): State<Estado>,
     headers: HeaderMap,
-    Form(formulario): Form<HashMap<String, String>>,
+    req: Request,
 ) -> Response {
-    modificar(estado, headers, None, Some(formulario)).await
+    recibir(estado, headers, None, req).await
 }
 
 async fn actualizar(
     State(estado): State<Estado>,
     headers: HeaderMap,
     Path(id): Path<u64>,
-    Form(formulario): Form<HashMap<String, String>>,
+    req: Request,
 ) -> Response {
-    modificar(estado, headers, Some(id), Some(formulario)).await
+    recibir(estado, headers, Some(id), req).await
+}
+
+async fn recibir(estado: Estado, headers: HeaderMap, id: Option<u64>, req: Request) -> Response {
+    if !origen_valido(&estado, &headers) { return StatusCode::FORBIDDEN.into_response(); }
+    if id_sesion(&estado, &headers).is_none() { return StatusCode::UNAUTHORIZED.into_response(); }
+    match archivos::entrada(req).await {
+        Ok(datos) => modificar(estado, headers, id, Some(datos)).await,
+        Err(error) => error,
+    }
 }
 
 async fn eliminar(
@@ -239,7 +251,7 @@ async fn modificar(
     estado: Estado,
     headers: HeaderMap,
     id: Option<u64>,
-    formulario: Option<HashMap<String, String>>,
+    formulario: Option<archivos::Entrada>,
 ) -> Response {
     if !origen_valido(&estado, &headers) {
         return StatusCode::FORBIDDEN.into_response();
@@ -257,6 +269,7 @@ async fn modificar(
         (Some(_), true) => ("actualizar", "Proveedor actualizado."),
     };
     let base = estado.base.clone();
+    let raiz = estado.archivos_privados.clone();
     let resultado = tokio::task::spawn_blocking(move || {
         let disponible = |_| {
             (
@@ -282,7 +295,7 @@ async fn modificar(
                 "",
                 "Tu cuenta no tiene permiso para realizar esta acción.",
             ))?;
-        let resultado = if let Some(formulario) = formulario {
+        let resultado = if let Some(archivos::Entrada { campos: formulario, adjuntos }) = formulario {
             let mut datos = aplicacion::validar(&formulario)
                 .map_err(|(campo, mensaje)| (StatusCode::UNPROCESSABLE_ENTITY, campo, mensaje))?;
             let mut perfil = json!({"contactos":datos.perfil["contactos"]});
@@ -306,7 +319,8 @@ async fn modificar(
             datos.persona.retain(|(campo, _)| {
                 matches!(*campo, "nombre" | "apellido") || formulario.contains_key(*campo)
             });
-            db.escritura(|db| guardar(db, empresa.id, usuario, id, datos))
+            archivos::guardar(&mut db, &raiz, empresa.id, true, adjuntos, |tx|
+                guardar(tx, empresa.id, usuario, id, datos))
         } else {
             borrar(
                 &mut db,
@@ -317,6 +331,7 @@ async fn modificar(
         };
         resultado.map_err(|error| match error {
             ErrorEscritura::NoExiste => (StatusCode::NOT_FOUND, "", "Proveedor no encontrado."),
+            ErrorEscritura::Ubicacion => (StatusCode::UNPROCESSABLE_ENTITY, "id_ciudad", "La ciudad seleccionada no existe."),
             ErrorEscritura::Duplicado => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "identificacion",
@@ -358,7 +373,8 @@ fn guardar(
     usuario: u64,
     id: Option<u64>,
     datos: DatosCliente,
-) -> Result<(), ErrorEscritura> {
+) -> Result<(u64, u64), ErrorEscritura> {
+    validar_ciudad(db, &datos)?;
     let tipo = match datos.tipo {
         1 => "cedula",
         2 => "ruc",
@@ -403,18 +419,19 @@ fn guardar(
     perfil.extend(datos.perfil.as_object().expect("perfil validado").clone());
     let perfil = Value::Object(perfil).to_string();
     let (correo, telefono, direccion) = (campo("email"), campo("telefono"), campo("direccion"));
-    if let Some(id) = id {
+    let id = if let Some(id) = id {
         db.exec_drop(&format!("UPDATE erp_proveedores SET id_persona = ?,tipo_identificacion = ?,identificacion = ?,
             nombre = ?,email = ?,telefono = ?,direccion = ?,activo = ?,perfil = ?,id_usuario_modificacion = ?,updated_at = {marca}
             WHERE id_empresa = ? AND id = ?"), (persona,tipo,&datos.identificacion,nombre,correo,telefono,direccion,datos.activo,perfil,usuario,empresa,id))?;
+        id
     } else {
-        db.exec_drop(&format!("INSERT INTO erp_proveedores (id_empresa,id_persona,tipo_identificacion,identificacion,nombre,
+        super::empresas::insertar_id(db, &format!("INSERT INTO erp_proveedores (id_empresa,id_persona,tipo_identificacion,identificacion,nombre,
             email,telefono,direccion,activo,perfil,id_usuario_creacion,created_at,updated_at)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),
-            (empresa,persona,tipo,&datos.identificacion,nombre,correo,telefono,direccion,datos.activo,perfil,usuario))?;
-    }
+            (empresa,persona,tipo,&datos.identificacion,nombre,correo,telefono,direccion,datos.activo,perfil,usuario))?
+    };
     actualizar_persona(db, persona, usuario, datos.persona)?;
-    Ok(())
+    Ok((id, persona))
 }
 
 fn registros(db: &mut Conexion, empresa: u64, ids: &[u64]) -> mysql::Result<Vec<Registro>> {

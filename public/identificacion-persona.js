@@ -2,6 +2,7 @@
     'use strict';
 
     const preparados = new WeakSet();
+    const propietarioDialogo = Symbol.for('aitrol.dialogo.propietario');
     const etiquetas = { cedula: 'Cédula', ruc: 'RUC', pasaporte: 'Pasaporte' };
     let consecutivo = 0;
 
@@ -179,5 +180,11 @@
     }
 
     prepararFormularios(document);
-    document.addEventListener('aitrol:form-ready', ({ target }) => prepararFormularios(target));
+    function prepararFormulario({ target }) {
+        const propietario = target.closest('[data-ajax-dialog]')?.[propietarioDialogo];
+        if (!propietario || propietario === window) prepararFormularios(target);
+    }
+
+    document.addEventListener('aitrol:form-ready', prepararFormulario);
+    document.querySelector('[data-ajax-dialog]')?.addEventListener('aitrol:form-ready', prepararFormulario);
 })();

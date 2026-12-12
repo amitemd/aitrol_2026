@@ -448,9 +448,14 @@ pub fn formulario_compra(hoy: &str, periodo: u16, opciones: OpcionesFormularioCo
         </form></div></div>{recursos}"##)
 }
 
-pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)], extension: &Secciones) -> String {
+pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)], extension: &Secciones, puede_crear_cliente: bool) -> String {
     let recursos = extension.recursos();
     let (cabecera, lineas, pie, adicional) = (extension.zona("cabecera"), extension.zona("lineas"), extension.zona("pie"), extension.al_final());
+    let alta_cliente = if puede_crear_cliente {
+        r#"<a href="/ventas/documentos/clientes/vincular" class="btn btn-sm btn-outline-primary" aria-haspopup="dialog"
+            data-ajax-open="Nuevo cliente" data-ajax-icono="bi-people" data-venta-abrir-cliente>
+          <i class="bi bi-person-plus me-1" aria-hidden="true"></i>Nuevo cliente</a>"#
+    } else { "" };
     let fecha = if hoy.starts_with(&periodo.to_string()) { hoy.to_owned() } else { format!("{periodo}-12-31") };
     let pagos: String = super::compra::PAGOS.iter().map(|(codigo, texto)|
         format!(r#"<option value="{codigo}">{codigo} - {}</option>"#, escapar(texto))).collect();
@@ -474,7 +479,7 @@ pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)], exte
           <div class="factura-cuerpo">
             <div class="alert alert-danger mb-0" role="alert" data-compra-error hidden></div>
             <section class="factura-seccion" aria-labelledby="factura-encabezado-datos">
-              <h2 id="factura-encabezado-datos"><i class="bi bi-person-vcard" aria-hidden="true"></i> Cliente y comprobante</h2>
+              <div class="factura-seccion-barra"><h2 id="factura-encabezado-datos"><i class="bi bi-person-vcard" aria-hidden="true"></i> Cliente y comprobante</h2>{alta_cliente}</div>
               <div class="row g-3">
                 <div class="col-lg-8"><label class="form-label" for="factura-cliente">Cliente</label>
                   <select id="factura-cliente" name="id_tercero" class="form-select" required data-select2-notificar

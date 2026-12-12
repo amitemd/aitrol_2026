@@ -51,6 +51,7 @@ pub fn ruta_nativa(ruta: &str) -> Option<&'static str> {
         return Some(destino);
     }
     if let Some(destino) = crate::modulos::clientes::http::ruta_menu(ruta)
+        .or_else(|| crate::modulos::comercial::cartera_proveedores::ruta_menu(ruta))
         .or_else(|| crate::modulos::comercial::http::ruta_archivo_directorios(ruta))
     {
         return Some(destino);

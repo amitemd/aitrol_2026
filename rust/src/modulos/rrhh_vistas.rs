@@ -792,7 +792,7 @@ pub(super) fn nomina(
     let ruta = format!("{}/{id}", s.ruta);
     let estado = texto(fila, "estado");
     let actualizar = sesion.cuenta.permiso(s.permiso, "actualizar");
-    write!(html, r#"{CONTENEDOR}<section class="card" data-ajax-form><div class="card-header d-flex flex-wrap align-items-center gap-2">
+    write!(html, r#"{CONTENEDOR}<section class="card" data-ajax-form><div class="card-header d-flex flex-wrap align-items-center gap-2" data-ajax-conservar-cabecera>
         <h2 class="card-title me-auto">Nómina {} · {}</h2>
         <a class="btn btn-sm btn-outline-secondary" href="{}" data-ajax-close>Cerrar</a>"#,
         e(mes(texto(fila, "periodo"))), e(etiqueta(s, estado)), s.ruta).unwrap();
@@ -854,7 +854,7 @@ pub(super) fn nomina(
 pub(super) fn rol(fila: &Value) -> Result<String, Error> {
     let s = seccion("roles").unwrap();
     let mut html = cabecera(s, false);
-    write!(html, r#"{CONTENEDOR}<section class="card" data-ajax-form><div class="card-header d-flex flex-wrap align-items-center gap-2">
+    write!(html, r#"{CONTENEDOR}<section class="card" data-ajax-form><div class="card-header d-flex flex-wrap align-items-center gap-2" data-ajax-conservar-cabecera>
         <h2 class="card-title me-auto">{} · {}</h2><a class="btn btn-sm btn-outline-secondary" href="{}" data-ajax-close>Cerrar</a></div>
         <div class="table-responsive"><table class="table mb-0"><thead>
         <tr><th scope="col">Concepto</th><th scope="col">Tipo</th><th scope="col" class="text-end">Importe</th></tr></thead><tbody>"#,
