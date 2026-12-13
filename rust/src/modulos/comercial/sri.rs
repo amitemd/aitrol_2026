@@ -10,7 +10,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::dominio::Detalle;
 use crate::{
@@ -23,46 +23,140 @@ pub(super) fn consultar_compra(clave: &str) -> Result<String, &'static str> {
     if aitrol::fiscal::numero_de_compra(clave).is_none() {
         return Err("Ingresa una clave de 49 dígitos de una factura y con ambiente SRI válido.");
     }
-    interpretar_compra(&solicitar_autorizacion(clave)?, clave)
+    let respuesta = solicitar_autorizacion(clave);
+    interpretar_compra(respuesta.cuerpo_exitoso().ok_or("No se pudo consultar la autorización en el SRI.")?, clave)
 }
 
-fn solicitar_autorizacion(clave: &str) -> Result<String, &'static str> {
+fn solicitar_autorizacion(clave: &str) -> Intercambio {
     let consulta = format!(
         r#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:sri="http://ec.gob.sri.ws.autorizacion"><soap:Body><sri:autorizacionComprobante><claveAccesoComprobante>{clave}</claveAccesoComprobante></sri:autorizacionComprobante></soap:Body></soap:Envelope>"#
     );
     solicitar(clave, "AutorizacionComprobantesOffline", &consulta)
 }
 
-fn solicitar(clave: &str, servicio: &str, consulta: &str) -> Result<String, &'static str> {
-    let servidor = match clave.as_bytes().get(23) {
-        Some(b'1') => "celcer.sri.gob.ec",
-        Some(b'2') => "cel.sri.gob.ec",
-        _ => return Err("El comprobante tiene un ambiente SRI inválido."),
+const LIMITE_RESPUESTA: usize = 1_048_576;
+
+pub(super) struct Intercambio {
+    servicio: String,
+    ambiente: String,
+    url: String,
+    http: Option<u16>,
+    cuerpo: String,
+    error: Option<String>,
+}
+
+impl Intercambio {
+    pub(super) fn json(&self) -> Value {
+        json!({
+            "servicio": self.servicio, "ambiente": self.ambiente, "url": self.url,
+            "http": self.http, "cuerpo": self.cuerpo, "error": self.error,
+        })
+    }
+
+    pub(super) fn desde_json(registro: &Value) -> Option<Self> {
+        Some(Self {
+            servicio: registro["servicio"].as_str()?.to_owned(),
+            ambiente: registro["ambiente"].as_str()?.to_owned(),
+            url: registro["url"].as_str()?.to_owned(),
+            http: registro["http"].as_u64().and_then(|codigo| u16::try_from(codigo).ok()),
+            cuerpo: registro["cuerpo"].as_str()?.to_owned(),
+            error: registro["error"].as_str().map(str::to_owned),
+        })
+    }
+
+    fn cuerpo_exitoso(&self) -> Option<&str> {
+        (self.http.is_some_and(|codigo| (200..300).contains(&codigo)) && self.error.is_none())
+            .then_some(self.cuerpo.as_str())
+    }
+}
+
+fn destino(clave: &str) -> Option<(&'static str, &'static str)> {
+    match clave.as_bytes().get(23) {
+        Some(b'1') => Some(("Pruebas", "celcer.sri.gob.ec")),
+        Some(b'2') => Some(("Producción", "cel.sri.gob.ec")),
+        _ => None,
+    }
+}
+
+fn solicitar(clave: &str, servicio: &str, consulta: &str) -> Intercambio {
+    let mut intercambio = Intercambio {
+        servicio: servicio.into(), ambiente: String::new(), url: String::new(),
+        http: None, cuerpo: String::new(), error: None,
     };
-    let url = format!("https://{servidor}/comprobantes-electronicos-ws/{servicio}");
-    let error = "No se pudo conectar con el servicio de autorización del SRI.";
+    let Some((ambiente, servidor)) = destino(clave) else {
+        intercambio.error = Some("El comprobante tiene un ambiente SRI inválido.".into());
+        return intercambio;
+    };
+    intercambio.ambiente = ambiente.into();
+    intercambio.url = format!("https://{servidor}/comprobantes-electronicos-ws/{servicio}");
+    if let Err(error) = ejecutar_consulta(&mut intercambio, consulta) {
+        intercambio.error = Some(error);
+    }
+    intercambio
+}
+
+fn ejecutar_consulta(intercambio: &mut Intercambio, consulta: &str) -> Result<(), String> {
+    let limite = LIMITE_RESPUESTA.to_string();
     #[cfg(windows)]
-    let curl = std::path::PathBuf::from(std::env::var_os("SystemRoot").ok_or(error)?)
+    let curl = std::path::PathBuf::from(std::env::var_os("SystemRoot").ok_or("No se pudo localizar curl en Windows.")?)
         .join("System32").join("curl.exe");
     #[cfg(not(windows))]
     let curl = "/usr/bin/curl";
     let mut proceso = Command::new(curl)
-        .args(["--disable", "--silent", "--fail", "--proto", "=https", "--connect-timeout", "4",
-            "--max-time", "12", "--max-filesize", "1048576", "--header", "Content-Type: text/xml; charset=UTF-8",
-            "--header", "SOAPAction: \"\"", "--data-binary", "@-", "--url", &url])
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_| error)?;
-    let mut cuerpo = Vec::new();
+        .args(["--disable", "--silent", "--show-error", "--proto", "=https", "--connect-timeout", "4",
+            "--max-time", "12", "--max-filesize", &limite, "--header", "Content-Type: text/xml; charset=UTF-8",
+            "--header", "SOAPAction: \"\"", "--data-binary", "@-", "--write-out", "\n%{http_code}", "--url", &intercambio.url])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+        .spawn().map_err(|error| format!("No se pudo iniciar curl: {error}"))?;
+    let mut salida = Vec::new();
     let escritura = proceso.stdin.take().unwrap().write_all(consulta.as_bytes());
-    let lectura = proceso.stdout.take().unwrap().take(1_048_577).read_to_end(&mut cuerpo);
-    if escritura.is_err() || lectura.is_err() || cuerpo.len() > 1_048_576 {
+    let lectura = proceso.stdout.take().unwrap().take((LIMITE_RESPUESTA + 5) as u64).read_to_end(&mut salida);
+    if lectura.is_err() || salida.len() > LIMITE_RESPUESTA + 4 {
         let _ = proceso.kill();
         let _ = proceso.wait();
-        return Err(error);
+        salida.truncate(LIMITE_RESPUESTA);
+        intercambio.cuerpo = String::from_utf8_lossy(&salida).into_owned();
+        return Err("No se pudo completar la lectura de la respuesta del SRI o superó 1 MB.".into());
     }
-    if !proceso.wait().map_err(|_| error)?.success() {
-        return Err(error);
+    let proceso = proceso.wait_with_output().map_err(|error| format!("No se pudo cerrar la consulta: {error}"))?;
+    let (cuerpo, http) = separar_http(&salida);
+    intercambio.http = http;
+    intercambio.cuerpo = String::from_utf8_lossy(cuerpo).into_owned();
+    if !proceso.status.success() {
+        let detalle = String::from_utf8_lossy(&proceso.stderr);
+        return Err(format!("curl ({}) {}", proceso.status.code().unwrap_or_default(), detalle.trim()));
     }
-    String::from_utf8(cuerpo).map_err(|_| error)
+    escritura.map_err(|error| format!("No se pudo completar la solicitud: {error}"))?;
+    Ok(())
+}
+
+fn separar_http(salida: &[u8]) -> (&[u8], Option<u16>) {
+    if let Some(fin) = salida.iter().rposition(|byte| *byte == b'\n') {
+        let codigo = &salida[fin + 1..];
+        if codigo.len() == 3 && codigo.iter().all(u8::is_ascii_digit)
+            && let Ok(codigo) = std::str::from_utf8(codigo).unwrap_or_default().parse::<u16>()
+        {
+            return (&salida[..fin], (codigo != 0).then_some(codigo));
+        }
+    }
+    (salida, None)
+}
+
+pub(super) fn texto_original<'a>(intercambios: impl IntoIterator<Item = &'a Intercambio>) -> String {
+    let mut texto = String::new();
+    for intercambio in intercambios {
+        let estado_http = intercambio.http.map_or_else(|| "Sin respuesta HTTP".to_owned(), |codigo| format!("HTTP {codigo}"));
+        writeln!(texto, "{} · {} · {estado_http}", intercambio.servicio, intercambio.ambiente).unwrap();
+        writeln!(texto, "{}", intercambio.url).unwrap();
+        if let Some(error) = &intercambio.error {
+            writeln!(texto, "Transporte: {error}").unwrap();
+        }
+        if !intercambio.cuerpo.is_empty() {
+            writeln!(texto, "\n{}", intercambio.cuerpo).unwrap();
+        }
+        texto.push('\n');
+    }
+    texto
 }
 
 fn interpretar_compra(cuerpo: &str, clave: &str) -> Result<String, &'static str> {
@@ -82,19 +176,23 @@ pub(super) struct Resultado {
     pub estado: &'static str,
     pub mensajes: Vec<String>,
     pub xml: Option<String>,
+    pub intercambios: Vec<Intercambio>,
 }
 
 impl Resultado {
     pub(super) fn nuevo(estado: &'static str, mensaje: &str) -> Self {
-        Self { estado, mensajes: vec![mensaje.to_owned()], xml: None }
+        Self { estado, mensajes: vec![mensaje.to_owned()], xml: None, intercambios: Vec::new() }
     }
 }
 
 pub(super) fn consultar(clave: &str, tipo: &str) -> Resultado {
-    match solicitar_autorizacion(clave) {
-        Ok(cuerpo) => interpretar_autorizacion(&cuerpo, clave, tipo),
-        Err(error) => Resultado::nuevo("ERROR", error),
-    }
+    let respuesta = solicitar_autorizacion(clave);
+    let mut resultado = match respuesta.cuerpo_exitoso() {
+        Some(cuerpo) => interpretar_autorizacion(cuerpo, clave, tipo),
+        None => Resultado::nuevo("ERROR", "La consulta de autorización al SRI falló. Revisa la respuesta original."),
+    };
+    resultado.intercambios.push(respuesta);
+    resultado
 }
 
 pub(super) struct Vigencia {
@@ -102,12 +200,13 @@ pub(super) struct Vigencia {
     pub fecha: String,
 }
 
-pub(super) fn consultar_vigencia(clave: &str) -> Option<Vigencia> {
+pub(super) fn consultar_vigencia(clave: &str) -> (Option<Vigencia>, Intercambio) {
     let consulta = format!(
         r#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:sri="http://ec.gob.sri.ws.consultas"><soap:Body><sri:consultarEstadoAutorizacionComprobante><claveAcceso>{clave}</claveAcceso></sri:consultarEstadoAutorizacionComprobante></soap:Body></soap:Envelope>"#
     );
-    let cuerpo = solicitar(clave, "ConsultaComprobante", &consulta).ok()?;
-    interpretar_vigencia(&cuerpo, clave)
+    let respuesta = solicitar(clave, "ConsultaComprobante", &consulta);
+    let vigencia = respuesta.cuerpo_exitoso().and_then(|cuerpo| interpretar_vigencia(cuerpo, clave));
+    (vigencia, respuesta)
 }
 
 fn interpretar_vigencia(cuerpo: &str, clave: &str) -> Option<Vigencia> {
@@ -140,10 +239,13 @@ fn mensajes(respuesta: &super::xml::Nodo<'_>) -> Vec<String> {
 pub(super) fn transmitir(clave: &str, xml: &str) -> Resultado {
     let contenido = STANDARD.encode(xml);
     let cuerpo = format!(r#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:sri="http://ec.gob.sri.ws.recepcion"><soap:Body><sri:validarComprobante><xml>{contenido}</xml></sri:validarComprobante></soap:Body></soap:Envelope>"#);
-    match solicitar(clave, "RecepcionComprobantesOffline", &cuerpo) {
-        Ok(cuerpo) => interpretar_recepcion(&cuerpo, clave),
-        Err(error) => Resultado::nuevo("RECEPCION_INCIERTA", error),
-    }
+    let respuesta = solicitar(clave, "RecepcionComprobantesOffline", &cuerpo);
+    let mut resultado = match respuesta.cuerpo_exitoso() {
+        Some(cuerpo) => interpretar_recepcion(cuerpo, clave),
+        None => Resultado::nuevo("RECEPCION_INCIERTA", "La recepción del XML no se pudo confirmar. Revisa la respuesta original."),
+    };
+    resultado.intercambios.push(respuesta);
+    resultado
 }
 
 fn interpretar_recepcion(cuerpo: &str, clave: &str) -> Resultado {
@@ -160,7 +262,7 @@ fn interpretar_recepcion(cuerpo: &str, clave: &str) -> Resultado {
             let estado = if mensajes.iter().any(|mensaje| mensaje.starts_with("70 ") || mensaje.starts_with("43 ")) {
                 "EN_PROCESO"
             } else { "RECEPCION_RECHAZADA" };
-            Resultado { estado, mensajes, xml: None }
+            Resultado { estado, mensajes, xml: None, intercambios: Vec::new() }
         }
         _ => invalida(),
     }
@@ -208,7 +310,7 @@ fn interpretar_autorizacion(cuerpo: &str, clave: &str, tipo: &str) -> Resultado 
         let fecha = escapar(fecha);
         let ambiente = escapar(autorizacion.valor("ambiente"));
         let xml = format!("<autorizacion><estado>AUTORIZADO</estado><numeroAutorizacion>{clave}</numeroAutorizacion><fechaAutorizacion>{fecha}</fechaAutorizacion><ambiente>{ambiente}</ambiente><comprobante><![CDATA[{comprobante}]]></comprobante></autorizacion>");
-        return Resultado { estado: "AUTORIZADO", mensajes: avisos, xml: Some(xml) };
+        return Resultado { estado: "AUTORIZADO", mensajes: avisos, xml: Some(xml), intercambios: Vec::new() };
     }
     let (estado, mensaje) = if hubo_autorizado {
         ("XML_INVALIDO", "El SRI informa autorización, pero el comprobante recibido no coincide con el documento consultado.")
@@ -217,17 +319,46 @@ fn interpretar_autorizacion(cuerpo: &str, clave: &str, tipo: &str) -> Resultado 
     } else if hubo_rechazo {
         ("NO_AUTORIZADO", "El SRI reportó el comprobante como no autorizado.")
     } else if respuesta.valor("numeroComprobantes") == "0" {
-        ("SIN_RESPUESTA", "El SRI todavía no registra un resultado para esta clave.")
+        ("SIN_RESPUESTA", "El servicio de autorización del SRI respondió con numeroComprobantes=0 para esta clave.")
     } else {
         ("ERROR", invalida)
     };
     if avisos.is_empty() { avisos.push(mensaje.to_owned()); }
-    Resultado { estado, mensajes: avisos, xml: None }
+    Resultado { estado, mensajes: avisos, xml: None, intercambios: Vec::new() }
 }
 
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn el_ambiente_de_la_clave_determina_el_servidor() {
+        let clave = |ambiente| format!("{}{ambiente}{}", "0".repeat(23), "0".repeat(25));
+        assert_eq!(destino(&clave('1')), Some(("Pruebas", "celcer.sri.gob.ec")));
+        assert_eq!(destino(&clave('2')), Some(("Producción", "cel.sri.gob.ec")));
+        assert_eq!(destino(&clave('0')), None);
+    }
+
+    #[test]
+    fn conserva_el_cuerpo_original_de_una_respuesta_http_con_error() {
+        let cuerpo = b"<soap:Fault>\n  <faultstring>Error del servicio</faultstring>\n</soap:Fault>\n";
+        let salida = [cuerpo.as_slice(), b"\n500"].concat();
+        assert_eq!(separar_http(&salida), (cuerpo.as_slice(), Some(500)));
+        assert_eq!(separar_http(b"\n000"), (b"".as_slice(), None));
+        assert_eq!(separar_http(b"cuerpo incompleto"), (b"cuerpo incompleto".as_slice(), None));
+        let respuesta = Intercambio {
+            servicio: "RecepcionComprobantesOffline".into(),
+            ambiente: "Pruebas".into(),
+            url: "https://celcer.sri.gob.ec/comprobantes-electronicos-ws/RecepcionComprobantesOffline".into(),
+            http: Some(500),
+            cuerpo: String::from_utf8(cuerpo.to_vec()).unwrap(),
+            error: None,
+        };
+        let guardada = Intercambio::desde_json(&respuesta.json()).unwrap();
+        assert_eq!(guardada.cuerpo, respuesta.cuerpo);
+        assert!(guardada.cuerpo_exitoso().is_none());
+        assert!(texto_original([&guardada]).contains("Pruebas · HTTP 500"));
+    }
 
     #[test]
     fn consulta_de_vigencia_respeta_la_clave_y_distingue_anulacion_de_errores() {
@@ -273,6 +404,9 @@ mod pruebas {
             </RespuestaAutorizacionComprobante></autorizacionComprobanteResponse></Body></Envelope>"
         );
         let vacia = respuesta("<numeroComprobantes>0</numeroComprobantes><autorizaciones/>");
+        let autorizacion = interpretar_autorizacion(&vacia, clave, "factura");
+        assert_eq!(autorizacion.estado, "SIN_RESPUESTA");
+        assert!(autorizacion.mensajes[0].contains("numeroComprobantes=0"));
         assert!(interpretar_compra(&vacia, clave).unwrap_err().contains("cero comprobantes"));
         let proceso = respuesta("<numeroComprobantes>0</numeroComprobantes><mensajes><mensaje><identificador>70</identificador></mensaje></mensajes>");
         assert!(interpretar_compra(&proceso, clave).unwrap_err().contains("está en procesamiento"));
@@ -337,10 +471,10 @@ pub(super) fn fecha_evento(db: &Conexion, marca_utc: &str) -> String {
 pub(super) fn log(db: &mut Conexion, empresa: u64, detalle: &Detalle, puede_revisar: bool) -> mysql::Result<String> {
     let d = &detalle.documento;
     let fecha = fecha_evento(db, "created_at");
-    let eventos: Vec<(String, String, String)> = if existe(db, "com_sri_consultas", None)? {
+    let eventos: Vec<(String, String, String, u64, bool)> = if existe(db, "com_sri_consultas", None)? {
         db.exec(
             format!(
-                "SELECT {fecha},estado,mensajes FROM com_sri_consultas
+                "SELECT {fecha},estado,mensajes,id,respuestas_sri IS NOT NULL FROM com_sri_consultas
             WHERE id_empresa=? AND id_documento=? ORDER BY id DESC LIMIT 100"
             ),
             (empresa, d.id),
@@ -365,7 +499,7 @@ pub(super) fn log(db: &mut Conexion, empresa: u64, detalle: &Detalle, puede_revi
     if eventos.is_empty() {
         html.push_str(r#"<p class="text-body-secondary mb-0">Sin eventos registrados.</p>"#);
     }
-    for (fecha, estado, mensajes) in eventos {
+    for (fecha, estado, mensajes, evento, tiene_respuesta) in eventos {
         write!(
             html,
             "<section class=\"border rounded p-2 mb-2\"><strong>{}</strong> <small>{}</small>",
@@ -384,6 +518,10 @@ pub(super) fn log(db: &mut Conexion, empresa: u64, detalle: &Detalle, puede_revi
                     write!(html, r#"<div class="small">{}</div>"#, escapar(texto)).unwrap();
                 }
             }
+        }
+        if tiene_respuesta && puede_revisar {
+            let ruta = format!("{}/facturas/{}", super::electronicos::RUTA, d.id);
+            super::electronicos::enlace_respuesta(&mut html, &ruta, evento);
         }
         html.push_str("</section>");
     }

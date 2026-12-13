@@ -8,6 +8,7 @@ pub(super) struct Consulta<'a> {
     clave: &'a str,
     tipo: Tipo,
     vigencia: Option<sri::Vigencia>,
+    respuesta_vigencia: Option<sri::Intercambio>,
     autorizacion: Option<sri::Resultado>,
 }
 
@@ -42,7 +43,7 @@ pub(super) fn verificar<'a>(sesion: &Sesion, clave: &'a str) -> Result<Consulta<
     if !sesion.cuenta.permiso(tipo.permiso, "leer") {
         return Err(Error::Estado(StatusCode::FORBIDDEN));
     }
-    let vigencia = sri::consultar_vigencia(clave);
+    let (vigencia, respuesta_vigencia) = sri::consultar_vigencia(clave);
     let autorizacion = vigencia
         .as_ref()
         .is_none_or(|vigencia| matches!(vigencia.estado, "AUTORIZADO" | "PENDIENTE_ANULAR"))
@@ -51,6 +52,7 @@ pub(super) fn verificar<'a>(sesion: &Sesion, clave: &'a str) -> Result<Consulta<
         clave,
         tipo,
         vigencia,
+        respuesta_vigencia: Some(respuesta_vigencia),
         autorizacion,
     })
 }
@@ -145,6 +147,22 @@ fn resultado(html: &mut String, consulta: &Consulta<'_>) {
             )
             .unwrap();
         }
+    }
+    let original = sri::texto_original(
+        consulta.respuesta_vigencia.iter().chain(
+            consulta
+                .autorizacion
+                .iter()
+                .flat_map(|resultado| &resultado.intercambios),
+        ),
+    );
+    if !original.is_empty() {
+        write!(
+            html,
+            r#"<details class="mt-2"><summary>Ver respuesta original del SRI</summary><pre class="small border rounded p-2 mt-2 overflow-auto">{}</pre></details>"#,
+            e(&original),
+        )
+        .unwrap();
     }
     html.push_str("</div>");
 }
@@ -310,6 +328,7 @@ mod pruebas {
             xml: Some(format!(
                 "<autorizacion><comprobante><![CDATA[{documento}]]></comprobante></autorizacion>"
             )),
+            intercambios: Vec::new(),
         };
         let mut html = String::new();
         resultado(
@@ -318,6 +337,7 @@ mod pruebas {
                 clave,
                 tipo,
                 vigencia: None,
+                respuesta_vigencia: None,
                 autorizacion: Some(autorizacion),
             },
         );

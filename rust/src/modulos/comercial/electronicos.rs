@@ -132,6 +132,10 @@ pub(super) fn rutas() -> Router<Estado> {
             &format!("{RUTA}/{{tipo}}/{{id}}/xml/{{archivo}}"),
             get(archivo),
         )
+        .route(
+            &format!("{RUTA}/{{tipo}}/{{id}}/respuesta-sri/{{evento}}"),
+            get(respuesta_sri),
+        )
 }
 
 async fn listado(
@@ -210,6 +214,7 @@ struct Documento {
     anulado: bool,
     mensajes: Option<String>,
     fecha_mensajes: Option<String>,
+    tiene_respuesta_guia: bool,
 }
 
 impl Documento {
@@ -263,10 +268,11 @@ fn cargar(
             Option<String>,
             Option<String>,
             Option<String>,
+            bool,
         );
         let fecha = sri::fecha_evento(db, "COALESCE(g.updated_at,g.created_at)");
-        let (numero,clave,estado,generado,firmado,autorizado,mensajes,fecha_mensajes): Guia = db.exec_first(
-            format!("SELECT g.numero_sri,g.clave_acceso,g.estado_sri,g.xml_generado,g.xml_firmado,g.xml_autorizado,g.mensajes_sri,{fecha}
+        let (numero,clave,estado,generado,firmado,autorizado,mensajes,fecha_mensajes,tiene_respuesta_guia): Guia = db.exec_first(
+            format!("SELECT g.numero_sri,g.clave_acceso,g.estado_sri,g.xml_generado,g.xml_firmado,g.xml_autorizado,g.mensajes_sri,{fecha},g.respuestas_sri IS NOT NULL
                 {GUIAS} AND g.id_operacion=? AND g.numero_sri IS NOT NULL{lock}"),(s.empresa,sucursal,id))?.ok_or_else(falta)?;
         let anulado = estado.as_deref() == Some("ANULADA_INTERNA");
         return Ok(Documento {
@@ -281,6 +287,7 @@ fn cargar(
             anulado,
             mensajes,
             fecha_mensajes,
+            tiene_respuesta_guia,
         });
     }
     let fecha = db.sql("CAST(d.fecha AS CHAR)", "CAST(d.fecha AS TEXT)");
@@ -336,6 +343,7 @@ fn cargar(
         anulado,
         mensajes,
         fecha_mensajes: None,
+        tiene_respuesta_guia: false,
     })
 }
 
@@ -495,13 +503,14 @@ fn ficha(
     }
     html.push_str("</section>");
     consulta_clave::formulario(&mut html, &ruta, &d.clave, consulta);
-    let historial: Vec<(String, String, Option<String>)> = if tipo.guia() {
+    type Evento = (u64, String, String, Option<String>, bool);
+    let historial: Vec<Evento> = if tipo.guia() {
         d.mensajes
-            .map(|mensajes| vec![(estado.unwrap_or("PENDIENTE").to_owned(), mensajes, d.fecha_mensajes)])
+            .map(|mensajes| vec![(0, estado.unwrap_or("PENDIENTE").to_owned(), mensajes, d.fecha_mensajes, d.tiene_respuesta_guia)])
             .unwrap_or_default()
     } else {
         let fecha = sri::fecha_evento(db, "created_at");
-        db.exec(format!("SELECT estado,mensajes,{fecha} FROM com_sri_consultas
+        db.exec(format!("SELECT id,estado,mensajes,{fecha},respuestas_sri IS NOT NULL FROM com_sri_consultas
             WHERE id_empresa=? AND id_documento=? ORDER BY id DESC LIMIT 50"), (s.empresa,id))?
     };
     html.push_str(r#"<section class="card"><header class="card-header d-flex flex-wrap justify-content-between gap-2">
@@ -509,7 +518,7 @@ fn ficha(
     if historial.is_empty() {
         html.push_str("Sin eventos registrados.");
     }
-    for (estado, mensajes, fecha) in historial {
+    for (evento, estado, mensajes, fecha, tiene_respuesta) in historial {
         write!(
             html,
             r#"<div class="d-flex flex-wrap align-items-baseline gap-2 mb-1"><h3 class="h6 mb-0">{}</h3>"#,
@@ -519,12 +528,48 @@ fn ficha(
         if let Some(fecha) = fecha {
             write!(html, r#"<small class="text-body-secondary">{}</small>"#, e(&fecha)).unwrap();
         }
+        if tiene_respuesta {
+            enlace_respuesta(&mut html, &ruta, evento);
+        }
         html.push_str("</div><ul>");
         mensajes_html(&mut html, &mensajes);
         html.push_str("</ul>");
     }
     html.push_str("</div></section></div></div>");
     s.pagina(db, "Comprobante electrónico", PERMISO, &html)
+}
+
+pub(super) fn enlace_respuesta(html: &mut String, ruta: &str, evento: u64) {
+    write!(html, r#"<a class="small" href="{ruta}/respuesta-sri/{evento}" target="_blank" rel="noopener noreferrer">Ver respuesta original del SRI</a>"#).unwrap();
+}
+
+async fn respuesta_sri(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path((tipo, id, evento)): Path<(String, u64, u64)>,
+) -> Response {
+    administracion::ejecutar(estado, headers, Acceso::Operativo(PERMISO, "leer"), false, move |db, s| {
+        let tipo = Tipo::validar(&s, &tipo)?;
+        cargar(db, &s, tipo, id, false)?;
+        let respuestas: Option<String> = if tipo.guia() && evento == 0 {
+            db.exec_first("SELECT respuestas_sri FROM inv_guias_remision
+                WHERE id_empresa=? AND id_operacion=? AND respuestas_sri IS NOT NULL", (s.empresa, id))?
+        } else if !tipo.guia() && evento != 0 {
+            db.exec_first("SELECT respuestas_sri FROM com_sri_consultas
+                WHERE id_empresa=? AND id_documento=? AND id=? AND respuestas_sri IS NOT NULL", (s.empresa, id, evento))?
+        } else {
+            None
+        };
+        let respuestas = respuestas.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+        let registros: Vec<serde_json::Value> = serde_json::from_str(&respuestas).map_err(|_| Error::Base)?;
+        let intercambios: Vec<_> = registros.iter().map(sri::Intercambio::desde_json)
+            .collect::<Option<_>>().ok_or(Error::Base)?;
+        Ok(([
+            (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+            (header::CACHE_CONTROL, "private, no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ], sri::texto_original(&intercambios)).into_response())
+    }).await
 }
 
 fn clave_valida(db: &mut Conexion, empresa: u64, tipo: Tipo, clave: &str) -> Result<(), Error> {
@@ -675,12 +720,16 @@ fn registrar(
 ) -> Result<(), Error> {
     let marca = marca(db);
     let mensajes = json!(resultado.mensajes).to_string();
+    let respuestas = (!resultado.intercambios.is_empty()).then(|| {
+        let registros = resultado.intercambios.iter().map(sri::Intercambio::json).collect();
+        serde_json::Value::Array(registros).to_string()
+    });
     if tipo.guia() {
-        db.exec_drop(&format!("UPDATE inv_guias_remision SET estado_sri=?,mensajes_sri=?,xml_autorizado=COALESCE(?,xml_autorizado),
-            updated_at={marca} WHERE id_empresa=? AND id_operacion=?"),(resultado.estado,mensajes,resultado.xml,s.empresa,id))?;
+        db.exec_drop(&format!("UPDATE inv_guias_remision SET estado_sri=?,mensajes_sri=?,respuestas_sri=?,xml_autorizado=COALESCE(?,xml_autorizado),
+            updated_at={marca} WHERE id_empresa=? AND id_operacion=?"),(resultado.estado,mensajes,respuestas,resultado.xml,s.empresa,id))?;
     } else {
-        db.exec_drop(&format!("INSERT INTO com_sri_consultas (id_empresa,id_documento,id_usuario,estado,mensajes,xml_autorizado,created_at)
-            VALUES (?,?,?,?,?,?,{marca})"),(s.empresa,id,s.cuenta.usuario.id,resultado.estado,mensajes,resultado.xml))?;
+        db.exec_drop(&format!("INSERT INTO com_sri_consultas (id_empresa,id_documento,id_usuario,estado,mensajes,respuestas_sri,xml_autorizado,created_at)
+            VALUES (?,?,?,?,?,?,?,{marca})"),(s.empresa,id,s.cuenta.usuario.id,resultado.estado,mensajes,respuestas,resultado.xml))?;
     }
     Ok(())
 }
@@ -713,6 +762,7 @@ async fn accion(
         let tipo = Tipo::validar(&s,&tipo)?;
         if !s.cuenta.permiso(tipo.permiso,"actualizar") { return Err(Error::Estado(StatusCode::FORBIDDEN)); }
         if !matches!(accion.as_str(),"regenerar" | "firmar" | "consultar" | "reprocesar") { return Err(Error::Estado(StatusCode::NOT_FOUND)); }
+        let mut error_pre_envio = None;
         let resultado = db.escritura(|db| {
             let mut d = cargar(db,&s,tipo,id,true)?;
             if d.anulado { return Err(Error::Conflicto("El comprobante está anulado internamente.")); }
@@ -753,17 +803,32 @@ async fn accion(
                 registrar(db,&s,tipo,id,consulta)?;
                 return Ok(texto);
             }
-            if d.firmado.is_none() || d.factura_local_anterior(tipo) {
-                firmar(db,&s,tipo,id,&mut d,&configuracion)?;
+            let preparado = (|| -> Result<(), Error> {
+                if d.firmado.is_none() || d.factura_local_anterior(tipo) {
+                    firmar(db,&s,tipo,id,&mut d,&configuracion)?;
+                }
+                let firmado = d.firmado.as_deref().ok_or(Error::Base)?;
+                validar_xml(tipo,&d.clave,firmado)?;
+                firma::validar_xml(&configuracion.raiz_proyecto,tipo.xml,firmado,true)
+            })();
+            match preparado {
+                Ok(()) => (),
+                Err(error @ (Error::Campo(..) | Error::CampoDetallado(..) | Error::Conflicto(..))) => {
+                    registrar(db,&s,tipo,id,consulta)?;
+                    error_pre_envio = Some(error);
+                    return Ok("Consulta al SRI registrada.");
+                }
+                Err(error) => return Err(error),
             }
             let firmado = d.firmado.as_deref().ok_or(Error::Base)?;
-            validar_xml(tipo,&d.clave,firmado)?;
-            firma::validar_xml(&configuracion.raiz_proyecto,tipo.xml,firmado,true)?;
-            let recepcion = sri::transmitir(&d.clave,firmado);
+            let mut recepcion = sri::transmitir(&d.clave,firmado);
+            consulta.intercambios.append(&mut recepcion.intercambios);
+            recepcion.intercambios = consulta.intercambios;
             let texto = sri::etiqueta(recepcion.estado).0;
             registrar(db,&s,tipo,id,recepcion)?;
             Ok(texto)
         });
+        let resultado = resultado.and_then(|mensaje| error_pre_envio.map_or(Ok(mensaje), Err));
         let mensaje = match resultado {
             Ok(mensaje) => mensaje,
             Err(error) if s.json => return Err(error),
