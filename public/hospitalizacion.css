@@ -1100,7 +1100,7 @@
     margin-block: 1rem;
     align-items: start;
 }
-.hosp-doc-busqueda, .hosp-doc-visor > p { padding: .8rem 1rem; }
+.hosp-doc-busqueda, .hosp-doc-mensaje { padding: .8rem 1rem; }
 .hosp-doc-busqueda label { display: grid; gap: .25rem; }
 .hosp-doc-busqueda input { width: 100%; padding: .5rem; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: .4rem; }
 .hosp-doc-grupos { max-height: 70vh; overflow: auto; }
@@ -1110,9 +1110,38 @@
 .hosp-doc-codigo { font-variant-numeric: tabular-nums; font-size: .8rem; }
 .hosp-doc-acciones { display: flex; flex-wrap: wrap; gap: .35rem; }
 .hosp-doc-acciones [aria-current="true"] { outline: 2px solid currentColor; outline-offset: 1px; }
-.hosp-doc-visor iframe { display: block; width: 100%; height: 70vh; border: 0; }
-.hosp-documentos [hidden] { display: none !important; }
+.hosp-doc-visor { min-width: 0; scroll-margin-top: 1rem; }
+.hosp-doc-mensaje { margin: 0; }
+.hosp-doc-barra {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    padding: .5rem .75rem;
+    border-bottom: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+}
+.hosp-doc-barra .hosp-doc-acciones { align-items: center; }
+.hosp-doc-barra .amb-btn { min-width: 2.5rem; min-height: 2.75rem; justify-content: center; }
+.hosp-doc-barra .amb-btn:disabled { opacity: .5; cursor: default; }
+.hosp-doc-numero { min-width: 4rem; text-align: center; font-variant-numeric: tabular-nums; }
+.hosp-doc-pantalla {
+    box-sizing: border-box;
+    max-height: 72vh;
+    overflow: auto;
+    padding: 8px;
+    background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.hosp-doc-pantalla canvas {
+    display: block;
+    margin-inline: auto;
+    background-color: #fff;
+    box-shadow: 0 1px 5px #0004;
+}
+.hosp-documentos [hidden], .hosp-doc-lectura-pdf [hidden] { display: none !important; }
 .hosp-doc-lectura { max-width: none; padding: .6rem; }
+.hosp-doc-lectura-pdf { max-width: 65rem; margin-inline: auto; }
+.hosp-doc-lectura-pdf nav { margin-bottom: .6rem; }
 @media (max-width: 900px) {
     .hosp-documentos { grid-template-columns: minmax(0, 1fr); }
     .hosp-doc-grupos { max-height: 45vh; }

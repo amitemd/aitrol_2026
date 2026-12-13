@@ -34,6 +34,7 @@ mod pdf;
 
 const INDICE: &str = "/hospital/servicios/formularios";
 const CATALOGO_MSP: &str = "/hospital/servicios/formularios/msp";
+const MODELOS_MSP: &str = "/hospital/servicios/formularios/msp/modelos";
 const FICHA: &str = "hospitalizacion.ficha";
 
 struct Formulario {
@@ -204,8 +205,9 @@ pub(super) fn rutas() -> Router<Estado> {
         )
         .route(
             "/hospital/servicios/formularios/msp/{renglon}/modelo.pdf",
-            get(modelo_msp),
+            get(modelo_msp_anterior),
         )
+        .route("/hospital/servicios/formularios/msp/modelos/{codigo}", get(modelo_msp))
         .route("/hospital/estancias/{id}/formularios", get(catalogo))
         .route(
             "/hospital/estancias/{id}/formularios/{codigo}",
@@ -312,11 +314,12 @@ pub(super) fn visor_documentos(s: &Sesion, estancia: u64, cirugia: bool) -> Stri
             if let Some(registro) = f.registros && formulario(registro).is_ok_and(|f| visible(s, f)) {
                 let url = format!("/hospital/estancias/{estancia}/formularios/{registro}");
                 write!(html,r#"<a class="amb-btn" href="{url}?pdf=1" data-hosp-doc-ver="{url}?pdf=1" data-hosp-doc-titulo="{} · PDF de la estancia">PDF de la estancia</a>
-                    <a class="amb-btn" href="{url}?pdf=1" target="_blank" rel="noopener">Abrir PDF</a>
+                    <a class="amb-btn" href="{url}?vista=pdf" target="_blank" rel="noopener">Abrir aparte</a>
                     <a class="amb-btn" href="{url}">Abrir registro</a>"#,e(f.nombre())).unwrap();
             }
             if f.renglon == 19 && formulario("balance").is_ok_and(|registro| visible(s, registro)) {
-                write!(html,r#"<a class="amb-btn" href="/hospital/estancias/{estancia}/formularios/balance?pdf=1" target="_blank" rel="noopener">PDF de balance hídrico</a>"#).unwrap();
+                let url = format!("/hospital/estancias/{estancia}/formularios/balance?pdf=1");
+                write!(html,r#"<a class="amb-btn" href="{url}" data-hosp-doc-ver="{url}" data-hosp-doc-titulo="Balance hídrico · PDF de la estancia">PDF de balance hídrico</a>"#).unwrap();
             }
             if let Some((url, etiqueta)) = enlace_modelo(f) {
                 write!(html,r#"<a class="amb-btn" href="{url}" data-hosp-doc-ver="{url}" data-hosp-doc-titulo="{} · {etiqueta}">{etiqueta}</a>"#,e(f.nombre())).unwrap();
@@ -329,13 +332,54 @@ pub(super) fn visor_documentos(s: &Sesion, estancia: u64, cirugia: bool) -> Stri
         }
         html.push_str("</ul></section>");
     }
-    html.push_str(r#"</div></div><section class="amb-panel hosp-doc-visor" aria-label="Vista previa">
-        <div class="amb-panel-head"><h2 data-hosp-doc-titulo-visor>Vista previa</h2><div class="hosp-doc-acciones" data-hosp-doc-controles hidden>
-        <a class="amb-btn" data-hosp-doc-aparte target="_blank" rel="noopener noreferrer">Abrir aparte</a>
-        <button class="amb-btn" type="button" data-hosp-doc-cerrar>Cerrar</button></div></div>
-        <p data-hosp-doc-espera>Selecciona un PDF para abrirlo aquí.</p>
-        <iframe title="Vista previa del documento" referrerpolicy="no-referrer" data-hosp-doc-pagina hidden></iframe></section></section>"#);
+    html.push_str("</div></div>");
+    html.push_str(panel_visor_pdf());
+    html.push_str("</section>");
     html
+}
+
+fn panel_visor_pdf() -> &'static str {
+    r#"<section class="amb-panel hosp-doc-visor" data-hosp-visor-pdf aria-labelledby="titulo-visor-hospital">
+        <div class="amb-panel-head">
+            <h2 id="titulo-visor-hospital" data-hosp-doc-titulo-visor tabindex="-1">Vista previa</h2>
+            <div class="hosp-doc-acciones" data-hosp-doc-controles hidden>
+                <a class="amb-btn" data-hosp-doc-descargar download>Descargar PDF</a>
+                <button class="amb-btn" type="button" data-hosp-doc-cerrar>Cerrar</button>
+            </div>
+        </div>
+        <p class="hosp-doc-mensaje" data-hosp-doc-mensaje role="status">Selecciona un PDF para abrirlo aquí.</p>
+        <div class="hosp-doc-barra" data-hosp-doc-barra hidden>
+            <div class="hosp-doc-acciones" role="group" aria-label="Páginas del PDF">
+                <button class="amb-btn" type="button" data-hosp-doc-anterior aria-label="Página anterior">‹</button>
+                <span class="hosp-doc-numero" data-hosp-doc-numero aria-live="polite"></span>
+                <button class="amb-btn" type="button" data-hosp-doc-siguiente aria-label="Página siguiente">›</button>
+            </div>
+            <div class="hosp-doc-acciones" role="group" aria-label="Zoom del PDF">
+                <button class="amb-btn" type="button" data-hosp-doc-reducir aria-label="Reducir zoom">−</button>
+                <button class="amb-btn" type="button" data-hosp-doc-ajustar title="Ajustar al ancho">Ajustar</button>
+                <button class="amb-btn" type="button" data-hosp-doc-ampliar aria-label="Ampliar zoom">+</button>
+            </div>
+        </div>
+        <div class="hosp-doc-pantalla" data-hosp-doc-pantalla tabindex="0" role="region" aria-label="Página del PDF" hidden>
+            <canvas data-hosp-doc-canvas role="img"></canvas>
+        </div>
+        </section><script type="module" src="/visor-pdf-clinico.js?v=1"></script>"#
+}
+
+fn vista_pdf(titulo: &str, url: &str, regreso: &str) -> Response {
+    super::vista::documento(
+        &e(titulo),
+        format!(
+            r#"<main class="amb-main hosp-doc-lectura hosp-doc-lectura-pdf">
+                <nav class="hosp-doc-acciones">
+                    <a class="amb-btn" href="{}">Volver</a>
+                    <a class="amb-btn" href="{}" data-hosp-doc-inicial data-hosp-doc-titulo="{}" download>Descargar PDF</a>
+                </nav>
+                {}</main>"#,
+            e(regreso), e(url), e(titulo), panel_visor_pdf()
+        ),
+    )
+    .into_response()
 }
 
 fn formulario(codigo: &str) -> Result<&'static Formulario, Error> {
@@ -377,47 +421,49 @@ async fn catalogo_msp(
 }
 
 fn enlace_modelo(f: &msp::Ficha) -> Option<(String, &'static str)> {
-    let etiqueta = if msp::pdf_en_blanco(f.renglon).is_some() {
-        "PDF en blanco"
-    } else {
-        msp::campos_aitrol(f.renglon)?;
-        "Formato Aitrol en blanco"
-    };
-    Some((format!("{CATALOGO_MSP}/{}/modelo.pdf", f.renglon), etiqueta))
+    let modelo = msp::modelo_pdf(f.renglon)?;
+    Some((format!("{MODELOS_MSP}/{}", modelo.codigo), "PDF en blanco"))
+}
+
+async fn modelo_msp_anterior(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(renglon): Path<u8>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    administracion::ejecutar(estado, headers, Acceso::Lectura(FICHA), false, move |_, s| {
+        exigir(&s, FICHA, "leer")?;
+        let modelo = msp::modelo_pdf(renglon)
+            .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+        let consulta = if q.get("vista").is_some_and(|valor| valor == "pdf") { "?vista=pdf" } else { "" };
+        Ok(Redirect::permanent(&format!("{MODELOS_MSP}/{}{consulta}", modelo.codigo)).into_response())
+    }).await
 }
 
 async fn modelo_msp(
     State(estado): State<Estado>,
     headers: HeaderMap,
-    Path(renglon): Path<u8>,
+    Path(codigo): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
 ) -> Response {
     administracion::ejecutar(estado, headers, Acceso::Lectura(FICHA), false, move |_, s| {
         exigir(&s, FICHA, "leer")?;
-        let f = msp::catalogo().find(|f| f.renglon == renglon)
-            .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
-        let contenido = if let Some(modelo) = msp::pdf_en_blanco(renglon) {
-            axum::body::Bytes::from_static(modelo)
-        } else {
-            let campos = msp::campos_aitrol(renglon).ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
-            let mut contenido = pdf::Contenido::default();
-            for campo in campos {
-                contenido.seccion(*campo);
-            }
-            pdf::generar(f.codigo, f.titulo, &pdf::Paciente::default(), &contenido).into()
-        };
-        let codigo = f.edicion.map_or(f.codigo, |(codigo, _, _)| codigo);
-        let codigo: String = normalizar_busqueda(codigo).replace(' ', "-").chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
-        let identificador = if codigo.is_empty() || codigo == "femo" { renglon.to_string() } else { codigo };
-        let archivo = format!("inline; filename=formulario-{identificador}-en-blanco.pdf");
+        let (ficha, modelo) = msp::catalogo().find_map(|ficha| {
+            let modelo = msp::modelo_pdf(ficha.renglon)?;
+            (modelo.codigo == codigo).then_some((ficha, modelo))
+        }).ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+        if q.get("vista").is_some_and(|valor| valor == "pdf") {
+            return Ok(vista_pdf(ficha.nombre(), &format!("{MODELOS_MSP}/{}", modelo.codigo), CATALOGO_MSP));
+        }
+        let archivo = format!("inline; filename=formulario-{}-en-blanco.pdf", modelo.codigo);
         Ok((
             [
                 (header::CONTENT_TYPE, "application/pdf".to_owned()),
                 (header::CONTENT_DISPOSITION, archivo),
-                (header::CACHE_CONTROL, "private, max-age=3600".to_owned()),
+                (header::CACHE_CONTROL, "private, no-store".to_owned()),
                 (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
             ],
-            contenido,
+            axum::body::Bytes::from_static(modelo.contenido),
         ).into_response())
     }).await
 }
@@ -459,7 +505,10 @@ async fn ficha_msp(
             write!(html,r#"<p><a href="{}" target="_blank" rel="noopener noreferrer">Ver fuente ({})</a></p>"#,e(&fuente),e(edicion)).unwrap();
         }
         if let Some((url, etiqueta)) = enlace_modelo(f) {
-            write!(html,r#"<p class="hosp-doc-acciones"><a class="amb-btn" href="{url}" target="_blank" rel="noopener">{etiqueta}</a>
+            if msp::modelo_pdf(f.renglon).is_some_and(|modelo| modelo.borja) {
+                html.push_str("<p>Formato en blanco del catálogo de Aitrol Borja.</p>");
+            }
+            write!(html,r#"<p class="hosp-doc-acciones"><a class="amb-btn" href="{url}?vista=pdf">{etiqueta}</a>
                 <a class="amb-btn" href="{url}" download>Descargar PDF</a></p>"#).unwrap();
         } else if f.modelo_disponible().is_none() {
             html.push_str("<p>Pendiente de verificar una plantilla en blanco para esta ficha.</p>");
@@ -532,7 +581,7 @@ fn tabla_msp(q: &HashMap<String, String>) -> Result<String, Error> {
         write!(html, r#"<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td><a href="{CATALOGO_MSP}/{}">Ver ficha</a>"#,
             e(f.nombre()), e(f.grupo), e(codigo_anexo(f)), e(version.as_deref().unwrap_or("—")), f.renglon).unwrap();
         if let Some((url, etiqueta)) = enlace_modelo(f) {
-            write!(html,r#" · <a href="{url}" target="_blank" rel="noopener">{etiqueta}</a>"#).unwrap();
+            write!(html,r#" · <a href="{url}?vista=pdf">{etiqueta}</a>"#).unwrap();
         } else if let Some((version, url)) = modelo {
             write!(html,r#" · <a href="{}" target="_blank" rel="noopener noreferrer" title="{}">Modelo publicado</a>"#,e(&url),e(version)).unwrap();
         }
@@ -976,6 +1025,13 @@ async fn ver(
         if !visible(&s,f){return Err(Error::Estado(StatusCode::FORBIDDEN));}
         let (paciente,unidad,activa)=super::cuenta::estancia(db,s.empresa,id)?;
         let ruta=format!("/hospital/estancias/{id}/formularios/{}",f.codigo);
+        let fecha_pdf = q.get("fecha")
+            .filter(|valor| aitrol::fiscal::fecha_iso_valida(valor))
+            .map_or(String::new(), |valor| format!("&fecha={valor}"));
+        if q.get("vista").is_some_and(|valor| valor == "pdf") {
+            return Ok(vista_pdf(f.titulo, &format!("{ruta}?pdf=1{fecha_pdf}"),
+                &format!("/hospital/estancias/{id}/formularios")));
+        }
         let pdf = q.get("pdf").is_some_and(|valor| valor == "1");
         let visor = pdf || q.get("visor").is_some_and(|valor| valor == "1");
         let contenido_html = if visor {
@@ -983,7 +1039,8 @@ async fn ver(
         } else {
             let mut html = inicio_ficha(&s,&unidad,f.titulo);
             html.push_str(&super::vista::encabezado_estancia(&paciente,&[("Estancia",&id.to_string())],
-                &format!(r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}/formularios">Volver al expediente</a>"#)));
+                &format!(r#"<a class="amb-btn amb-btn-on-blue" href="{ruta}?vista=pdf{fecha_pdf}">Ver PDF de la estancia</a>
+                    <a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}/formularios">Volver al expediente</a>"#)));
             html
         };
         let mut html = Documento { html: contenido_html, pdf: pdf.then(pdf::Contenido::default) };

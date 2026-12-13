@@ -102,56 +102,118 @@ pub(super) fn catalogo() -> impl Iterator<Item = &'static Ficha> {
     FICHAS.iter().chain(COMPLEMENTARIOS)
 }
 
-pub(super) fn pdf_en_blanco(renglon: u8) -> Option<&'static [u8]> {
+pub(super) struct Modelo {
+    pub(super) codigo: &'static str,
+    pub(super) contenido: &'static [u8],
+    pub(super) borja: bool,
+}
+
+pub(super) fn modelo_pdf(renglon: u8) -> Option<Modelo> {
     macro_rules! modelos {
-        ($($id:literal),+ $(,)?) => {
+        ($($($id:literal)|+ => $archivo:literal, $borja:literal,)+) => {
             match renglon {
-                $($id => Some(include_bytes!(concat!("modelos/", stringify!($id), ".pdf"))),)+
+                $($($id)|+ => Some(Modelo {
+                    codigo: $archivo,
+                    contenido: include_bytes!(concat!("modelos/", $archivo, ".pdf")),
+                    borja: $borja,
+                }),)+
                 _ => None,
             }
         };
     }
     modelos!(
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 28, 29, 31, 32,
-        35, 36, 37, 38, 39, 42, 43, 44, 45, 46, 47, 48, 49, 50, 52, 53, 54, 55, 56, 57, 62, 63, 64,
-        67, 68, 69, 70, 71, 72, 73, 74, 75,
+        1 => "001", true,
+        2 => "002", true,
+        3 => "003", true,
+        4 => "005", true,
+        5 => "006", true,
+        6 => "007", true,
+        7 => "008", true,
+        8 => "010A", true,
+        9 => "010B", true,
+        10 => "012A", true,
+        11 => "012B", true,
+        12 => "013A", true,
+        13 => "013B", true,
+        14 => "016", true,
+        15 => "018", true,
+        16 => "017", true,
+        17 => "018A", true,
+        18 => "019", true,
+        19 => "020", true,
+        20 => "022", true,
+        21 => "120", true,
+        22 => "024", true,
+        23 => "028A", true,
+        24 => "028A1", true,
+        25 => "028A2", true,
+        26 => "028A3", true,
+        27 => "028A4", true,
+        28 => "028B", true,
+        29 => "028C", true,
+        30 => "028D", true,
+        31 => "033", true,
+        32 => "038", true,
+        33 => "051", true,
+        34 => "051A", true,
+        35 => "053", true,
+        36 => "056", true,
+        37 => "056A", true,
+        38 => "056B", true,
+        39 => "057", true,
+        40 => "057A", true,
+        42 => "116", true,
+        43 => "117", true,
+        44 => "118", true,
+        45 => "122", true,
+        46 => "119", true,
+        47 => "114", true,
+        48 => "115", true,
+        49 => "113", true,
+        50 => "121", true,
+        52 => "052", false,
+        53 => "058", false,
+        54 => "058A", false,
+        55 => "ANEXO-1", true,
+        56 => "ANEXO-2", true,
+        57 => "007B", true,
+        58 => "011", true,
+        59 => "054", true,
+        60 => "055", true,
+        61 => "021", true,
+        62 => "028", true,
+        41 | 51 | 63 => "DNCSS-MSP-003", true,
+        64 => "HFBC-CQX-001", true,
+        65 => "TISS-28", true,
+        66 => "078", true,
+        67 => "123", false,
+        68 => "FEMO-CERTIFICADO", false,
+        69 => "FEMO-AUTORIZACION", false,
+        70 => "FEMO-CONFIDENCIALIDAD", false,
+        71 => "016A", false,
+        72 => "016B", false,
+        73 => "016C", false,
+        74 => "SCORE-MAMA", false,
+        75 => "CLAVES-OBSTETRICAS", false,
     )
 }
 
-pub(super) fn campos_aitrol(renglon: u8) -> Option<&'static [&'static str]> {
-    Some(match renglon {
-        58 => &[
-            "Fecha del examen",
-            "Tipo de examen o documento",
-            "Resultado o referencia del documento",
-            "Profesional o servicio emisor",
-            "Observaciones",
-        ],
-        59 => &[
-            "Período del concentrado",
-            "Exámenes realizados",
-            "Resultados seriados",
-            "Unidades y valores de referencia",
-            "Observaciones",
-        ],
-        60 => &[
-            "Período del concentrado",
-            "Exámenes y procedimientos especiales",
-            "Resultados seriados",
-            "Conclusiones",
-            "Observaciones",
-        ],
-        61 => &[
-            "Fecha y hora",
-            "Valoración de enfermería",
-            "Problemas o diagnósticos de enfermería",
-            "Intervenciones y cuidados realizados",
-            "Respuesta y evolución del paciente",
-            "Educación al paciente o familia",
-            "Profesional responsable",
-        ],
-        _ => return None,
-    })
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn el_catalogo_usa_un_solo_pdf_por_codigo() {
+        let mut unicos = std::collections::HashMap::new();
+        for ficha in catalogo() {
+            let modelo = modelo_pdf(ficha.renglon).expect("ficha con PDF");
+            assert!(modelo.contenido.starts_with(b"%PDF-"));
+            if let Some(anterior) = unicos.insert(modelo.codigo, modelo.contenido) {
+                assert!(std::ptr::eq(anterior, modelo.contenido));
+            }
+        }
+        assert_eq!(unicos.len(), 73);
+    }
 }
 
 pub(super) const FICHAS: &[Ficha] = &[

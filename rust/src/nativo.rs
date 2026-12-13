@@ -3162,18 +3162,32 @@ mod pruebas {
             let receta = peticion("GET", &pdf, &propia_sesion, "", 200);
             assert!(receta.contains("application/pdf") && receta.contains("%PDF-1.4") && receta.contains("Medicamento ficticio") && receta.contains("PAUTA FICTICIA"));
             let ruta_catalogo = "/hospital/servicios/formularios/msp";
+            let ruta_modelos = format!("{ruta_catalogo}/modelos");
+            let visor = peticion("GET", &format!("{ficha}/formularios"), &propia_sesion, "", 200);
+            assert!(visor.contains("/visor-pdf-clinico.js") && visor.contains("data-hosp-doc-canvas"));
+            assert!(visor.contains(&format!("{ficha}/formularios/008?pdf=1")));
+            assert!(visor.contains(&format!("{ruta_modelos}/008")));
             let catalogo = peticion("GET", ruta_catalogo, &propia_sesion, "", 200);
             assert!(catalogo.contains("75 entradas") && catalogo.contains("Notas de enfermería"));
-            assert!(catalogo.contains(&format!("{ruta_catalogo}/67/modelo.pdf")));
-            assert!(catalogo.contains(&format!("{ruta_catalogo}/74/modelo.pdf")));
-            let ruta_modelo = format!("{ruta_catalogo}/7/modelo.pdf");
+            assert!(catalogo.contains(&format!("{ruta_modelos}/123?vista=pdf")));
+            assert!(catalogo.contains(&format!("{ruta_modelos}/SCORE-MAMA?vista=pdf")));
+            let ruta_modelo = format!("{ruta_modelos}/008");
             let modelo = peticion("GET", &ruta_modelo, &propia_sesion, "", 200);
             assert!(modelo.contains("application/pdf") && modelo.contains("%PDF-"));
             assert!(!modelo.contains("PacienteFicticio"));
+            let visor = peticion("GET", &format!("{ruta_modelo}?vista=pdf"), &propia_sesion, "", 200);
+            assert!(visor.contains("data-hosp-doc-inicial") && visor.contains(&ruta_modelo));
+            assert!(peticion("GET", &format!("{ficha}/formularios/008?vista=pdf"), &propia_sesion, "", 200)
+                .contains("data-hosp-doc-inicial"));
+            for alias in [41, 51, 63] {
+                let redireccion = peticion("GET", &format!("{ruta_catalogo}/{alias}/modelo.pdf"),
+                    &propia_sesion, "", 308);
+                assert!(redireccion.contains(&format!("location: {ruta_modelos}/DNCSS-MSP-003")));
+            }
             peticion("GET", &ruta_modelo, &restringida_sesion, "", 403);
-            let notas = peticion("GET", &format!("{ruta_catalogo}/61/modelo.pdf"), &propia_sesion, "", 200);
-            assert!(notas.contains("%PDF-1.4") && notas.contains("NOTAS DE ENFERMER"));
-            peticion("GET", &format!("{ruta_catalogo}/65/modelo.pdf"), &propia_sesion, "", 404);
+            let notas = peticion("GET", &format!("{ruta_modelos}/021"), &propia_sesion, "", 200);
+            assert!(notas.contains("application/pdf") && notas.contains("%PDF-"));
+            peticion("GET", &format!("{ruta_modelos}/000"), &propia_sesion, "", 404);
             for (codigo, campo) in [
                 ("003","B. REGISTRO DE HOSPITALIZACI"),
                 ("005","2. Prescripciones e indicaciones"),

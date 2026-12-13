@@ -66,6 +66,29 @@ fn recurso_web(ruta: &str) -> Option<(&str, &'static str)> {
         return None;
     }
 
+    if let Some(recurso) = ruta.strip_prefix("pdfjs/") {
+        let tipo = match recurso {
+            "pdf.min.mjs"
+            | "pdf.worker.min.mjs"
+            | "wasm/jbig2_nowasm_fallback.js"
+            | "wasm/openjpeg_nowasm_fallback.js" => "text/javascript; charset=utf-8",
+            "wasm/jbig2.wasm" | "wasm/openjpeg.wasm" | "wasm/qcms_bg.wasm" => "application/wasm",
+            "iccs/CGATS001Compat-v2-micro.icc" => "application/octet-stream",
+            _ => {
+                let (carpeta, archivo) = recurso.split_once('/')?;
+                if archivo.contains('/') {
+                    return None;
+                }
+                match (carpeta, archivo.rsplit_once('.')?.1) {
+                    ("cmaps", "bcmap") | ("standard_fonts", "pfb") => "application/octet-stream",
+                    ("standard_fonts", "ttf") => "font/ttf",
+                    _ => return None,
+                }
+            }
+        };
+        return Some((ruta, tipo));
+    }
+
     let extension = ruta.rsplit_once('.')?.1;
     let permitido = match extension {
         "css" => !ruta.contains('/') || ruta.starts_with("adminlte/css/"),
@@ -129,14 +152,63 @@ mod pruebas {
         let public = Path::new(env!("CARGO_MANIFEST_DIR")).join("../public");
         let recursos = RecursosPublicos::abrir(&public).await.unwrap();
         for (ruta, tipo) in [
-            ("/adminlte/js/jquery-3.7.1.min.js", "text/javascript; charset=utf-8"),
-            ("/adminlte/js/select2-4.0.13.full.min.js", "text/javascript; charset=utf-8"),
-            ("/adminlte/css/select2-4.0.13.min.css", "text/css; charset=utf-8"),
+            (
+                "/adminlte/js/jquery-3.7.1.min.js",
+                "text/javascript; charset=utf-8",
+            ),
+            (
+                "/adminlte/js/select2-4.0.13.full.min.js",
+                "text/javascript; charset=utf-8",
+            ),
+            (
+                "/adminlte/css/select2-4.0.13.min.css",
+                "text/css; charset=utf-8",
+            ),
         ] {
-            let respuesta = recursos.responder(&Method::GET, &ruta.parse().unwrap()).await.unwrap();
+            let respuesta = recursos
+                .responder(&Method::GET, &ruta.parse().unwrap())
+                .await
+                .unwrap();
             assert_eq!(respuesta.status(), StatusCode::OK);
             assert_eq!(respuesta.headers()[header::CONTENT_TYPE], tipo);
-            assert!(!to_bytes(respuesta.into_body(), 120_000).await.unwrap().is_empty());
+            assert!(
+                !to_bytes(respuesta.into_body(), 120_000)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn sirve_el_motor_pdf_con_su_worker_y_recursos_desde_aitrol() {
+        let public = Path::new(env!("CARGO_MANIFEST_DIR")).join("../public");
+        let recursos = RecursosPublicos::abrir(&public).await.unwrap();
+        for (ruta, tipo) in [
+            ("/visor-pdf-clinico.js", "text/javascript; charset=utf-8"),
+            ("/pdfjs/pdf.min.mjs", "text/javascript; charset=utf-8"),
+            (
+                "/pdfjs/pdf.worker.min.mjs",
+                "text/javascript; charset=utf-8",
+            ),
+            (
+                "/pdfjs/standard_fonts/LiberationSans-Regular.ttf",
+                "font/ttf",
+            ),
+            ("/pdfjs/wasm/openjpeg.wasm", "application/wasm"),
+        ] {
+            let respuesta = recursos
+                .responder(&Method::GET, &ruta.parse().unwrap())
+                .await
+                .unwrap();
+            assert_eq!(respuesta.status(), StatusCode::OK);
+            assert_eq!(respuesta.headers()[header::CONTENT_TYPE], tipo);
+            assert!(
+                !to_bytes(respuesta.into_body(), 5_000_000)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
         }
     }
 
@@ -150,6 +222,9 @@ mod pruebas {
             "/adminlte/css/%2e%2e/auth.css",
             "/adminlte/css/demo.php",
             "/api/v1/clientes",
+            "/pdfjs/modelo.pdf",
+            "/pdfjs/wasm/script.js",
+            "/pdfjs/standard_fonts/interno/archivo.ttf",
         ] {
             assert!(recurso_web(ruta).is_none(), "{ruta}");
         }

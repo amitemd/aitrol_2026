@@ -148,9 +148,6 @@ async fn servidor(nativo: bool) -> Result<(), Box<dyn Error>> {
 }
 
 async fn response_headers(State(nativo): State<bool>, request: Request, next: Next) -> Response {
-    let ruta = request.uri().path();
-    let visor_expediente = nativo && (ruta.starts_with("/hospital/estancias/") && ruta.ends_with("/formularios")
-        || ruta.starts_with("/hospital/servicios/cirugia/solicitudes/"));
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     if nativo {
@@ -175,12 +172,7 @@ async fn response_headers(State(nativo): State<bool>, request: Request, next: Ne
             "font-src 'self' data: https://cdn.jsdelivr.net; frame-ancestors 'self'; ",
             "form-action 'self'; base-uri 'none'; object-src 'none'"
         );
-        let politica = if visor_expediente {
-            HeaderValue::from_str(&format!("{politica}; frame-src 'self' https://www.salud.gob.ec/wp-content/uploads/2024/09/Manual-de-apoyos-y-ajustes-razonables-en-la-aplicacion-del-CI-en-PCD-31-7-24-1.pdf")).expect("política estática del visor MSP")
-        } else {
-            HeaderValue::from_static(politica)
-        };
-        headers.insert("content-security-policy", politica);
+        headers.insert("content-security-policy", HeaderValue::from_static(politica));
     }
     response
 }

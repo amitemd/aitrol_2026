@@ -1280,61 +1280,6 @@ for (const pauta of document.querySelectorAll("[data-pauta-receta]")) {
 
 document.querySelector("[data-imprimir-receta]")?.addEventListener("click", () => window.print());
 
-for (const documentos of document.querySelectorAll("[data-hosp-documentos]")) {
-    const buscar = documentos.querySelector("[data-hosp-doc-buscar]");
-    const grupos = documentos.querySelectorAll("[data-hosp-doc-grupo]");
-    const contador = documentos.querySelector("[data-hosp-doc-resultados]");
-    const pagina = documentos.querySelector("[data-hosp-doc-pagina]");
-    const titulo = documentos.querySelector("[data-hosp-doc-titulo-visor]");
-    const aparte = documentos.querySelector("[data-hosp-doc-aparte]");
-    const controles = documentos.querySelector("[data-hosp-doc-controles]");
-    const espera = documentos.querySelector("[data-hosp-doc-espera]");
-    let enlaceActivo;
-
-    function filtrarDocumentos() {
-        const palabras = buscar.value.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").trim().split(/\s+/);
-        let total = 0;
-        for (const grupo of grupos) {
-            let visibles = 0;
-            for (const fila of grupo.querySelectorAll("[data-hosp-doc-fila]")) {
-                fila.hidden = !palabras.every(palabra => fila.dataset.hospDocFila.includes(palabra));
-                if (!fila.hidden) visibles++;
-            }
-            grupo.hidden = visibles === 0;
-            total += visibles;
-        }
-        contador.textContent = total ? `${total} documentos` : "Sin coincidencias";
-    }
-    buscar.addEventListener("input", filtrarDocumentos);
-    filtrarDocumentos();
-
-    documentos.addEventListener("click", evento => {
-        const enlace = evento.target.closest("[data-hosp-doc-ver]");
-        if (!enlace || evento.ctrlKey || evento.metaKey || evento.shiftKey || evento.altKey) return;
-        evento.preventDefault();
-        enlaceActivo?.removeAttribute("aria-current");
-        enlaceActivo = enlace;
-        enlace.setAttribute("aria-current", "true");
-        titulo.textContent = enlace.dataset.hospDocTitulo;
-        pagina.title = titulo.textContent;
-        pagina.src = enlace.dataset.hospDocVer;
-        aparte.href = enlace.href;
-        controles.hidden = pagina.hidden = false;
-        espera.hidden = true;
-        if (matchMedia("(max-width: 900px)").matches) pagina.scrollIntoView({block: "start"});
-    });
-
-    documentos.querySelector("[data-hosp-doc-cerrar]").addEventListener("click", () => {
-        pagina.hidden = controles.hidden = true;
-        pagina.removeAttribute("src");
-        titulo.textContent = "Vista previa";
-        espera.hidden = false;
-        enlaceActivo?.removeAttribute("aria-current");
-        enlaceActivo?.focus();
-        enlaceActivo = undefined;
-    });
-}
-
 document.addEventListener("click", async evento => {
     const boton = evento.target.closest?.("[data-retirar-receta]");
     if (!boton || boton.disabled) return;
