@@ -12,7 +12,7 @@
 
 | Flujo | Referencia Laravel | Rust nativo |
 | --- | --- | --- |
-| Certificado y firma | Empresas valida el PKCS#12 y `FirmaSri` aplica XAdES-BES. | El alta nativa usa el mismo firmador desde PHP CLI y conserva el cifrado compatible por empresa. |
+| Certificado y firma | Empresas valida el PKCS#12 y `FirmaSri` aplica XAdES-BES. | El alta nativa usa el mismo firmador desde PHP CLI y conserva el cifrado compatible por empresa. La carga y la firma se verificaron con una serie hexadecimal de 20 bytes convertida a decimal sin pérdida de precisión. |
 | Factura XML, recepción y autorización | `FirmaLocalFactura` genera la factura y presenta su historial SRI. | La bandeja tributaria genera, firma, descarga y consulta comprobantes y reutiliza los XML de retenciones y guías. Reutiliza la clave al reprocesar y conserva la espera de una recepción confirmada o en procesamiento. |
 
 ## Formularios dinámicos

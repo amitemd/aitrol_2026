@@ -45,14 +45,50 @@ final readonly class FirmaSri
             throw new InvalidArgumentException('No se pudo abrir el certificado PKCS#12 o la clave no corresponde.');
         }
         $certificado = openssl_x509_parse($llaves['cert']);
+        if ($certificado === false || $certificado['validFrom_time_t'] === -1 || $certificado['validTo_time_t'] === -1) {
+            throw new InvalidArgumentException('No se pudo leer la vigencia del certificado.');
+        }
+        $ahora = time();
+        if ($certificado['validFrom_time_t'] > $ahora) {
+            throw new InvalidArgumentException('El certificado todavía no está vigente.');
+        }
+        if ($certificado['validTo_time_t'] <= $ahora) {
+            throw new InvalidArgumentException('El certificado de firma está vencido.');
+        }
         $llavePublica = openssl_pkey_get_public($llaves['cert']);
         $rsa = $llavePublica === false ? null : (openssl_pkey_get_details($llavePublica)['rsa'] ?? null);
-        if ($certificado === false || ! $rsa || $certificado['validFrom_time_t'] > time()
-            || $certificado['validTo_time_t'] <= time() || ! ctype_digit((string) $certificado['serialNumber'])) {
-            throw new InvalidArgumentException('La firma requiere un certificado RSA vigente con número de serie válido.');
+        if (! $rsa) {
+            throw new InvalidArgumentException('La firma electrónica requiere un certificado con clave RSA.');
         }
+        $certificado['serialNumber'] = self::serieDecimal($certificado['serialNumber']);
 
         return [$llaves, $certificado, $rsa];
+    }
+
+    private static function serieDecimal(string $serie): string
+    {
+        if (ctype_digit($serie)) {
+            return $serie;
+        }
+        if (! preg_match('/\A0x([0-9a-f]{1,40})\z/i', $serie, $partes)) {
+            throw new InvalidArgumentException('No se pudo interpretar el número de serie del certificado.');
+        }
+
+        $digitosDecimales = [0];
+        foreach (str_split($partes[1]) as $digitoHexadecimal) {
+            $acarreo = hexdec($digitoHexadecimal);
+            foreach ($digitosDecimales as $posicion => $digitoDecimal) {
+                $valor = $digitoDecimal * 16 + $acarreo;
+                $digitosDecimales[$posicion] = $valor % 10;
+                $acarreo = intdiv($valor, 10);
+            }
+            while ($acarreo > 0) {
+                $digitosDecimales[] = $acarreo % 10;
+                $acarreo = intdiv($acarreo, 10);
+            }
+        }
+
+        return implode('', array_reverse($digitosDecimales));
     }
 
     public static function firmarConCredencial(string $xml, string $tipoComprobante, array $credencial): string
