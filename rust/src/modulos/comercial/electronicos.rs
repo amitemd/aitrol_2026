@@ -465,7 +465,11 @@ fn ficha(
             .unwrap();
         }
     }
-    html.push_str("</div></div>");
+    html.push_str("</div>");
+    if !d.clave.is_empty() && d.puede_regenerar(tipo) && s.cuenta.permiso(tipo.permiso, "actualizar") {
+        html.push_str(r#"<p class="small text-body-secondary mt-2 mb-0">Al regenerar una factura pendiente de envío se usa el ambiente actual de la empresa.</p>"#);
+    }
+    html.push_str("</div>");
     if !d.anulado
         && !d.autorizado()
         && !d.clave.is_empty()
@@ -619,17 +623,41 @@ fn regenerar(
     id: u64,
     mut d: Documento,
     estado: &Estado,
-) -> Result<(), Error> {
+) -> Result<&'static str, Error> {
     if !d.puede_regenerar(tipo) {
         return Err(Error::Conflicto(
             "La regeneración está disponible para facturas vigentes sin autorización ni recepción pendiente.",
         ));
     }
+    clave_valida(db, s.empresa, tipo, &d.clave)?;
+    let ambiente = ambiente_sri(db, s.empresa, estado.fiscal.ambiente)?;
+    if !matches!(ambiente, 1 | 2) {
+        return Err(Error::Campo("sri", "Selecciona un ambiente SRI válido en Empresas."));
+    }
+    let ambiente_distinto = d.clave.as_bytes()[23] != b'0' + ambiente;
+    let cambia_ambiente = ambiente_distinto && !tiene_envio_anterior(db, s.empresa, id)?;
+    let mensaje = if cambia_ambiente {
+        "XML regenerado con la clave del ambiente actual. Selecciona Volver a firmar."
+    } else if ambiente_distinto {
+        "XML regenerado con la clave original por el historial de envío. Selecciona Volver a firmar."
+    } else {
+        "XML regenerado y validado. Selecciona Volver a firmar."
+    };
+    let mut detalle = "XML regenerado y validado. Pendiente de una nueva firma.".to_owned();
+    if cambia_ambiente {
+        let anterior = d.clave;
+        let base = format!("{}{ambiente}{}", &anterior[..23], &anterior[24..48]);
+        let verificador = aitrol::fiscal::verificador(&base).ok_or(Error::Base)?;
+        d.clave = format!("{base}{verificador}");
+        d.fiscal["clave_acceso"] = json!(d.clave);
+        d.fiscal["ambiente"] = json!(ambiente.to_string());
+        detalle = format!("{detalle} Ambiente actualizado. Clave anterior {anterior}. Nueva clave {}.", d.clave);
+    }
     let xml = factura_xml::generar(db, s.empresa, id, &d.fecha, &d.clave, &d.fiscal)?;
     validar_xml(tipo, &d.clave, &xml)?;
     firma::validar_xml(&estado.raiz_proyecto, tipo.xml, &xml, false)?;
-    if d.regenerado_pendiente() && d.fiscal["xml_regenerado"].as_str() == Some(xml.as_str()) {
-        return Ok(());
+    if !cambia_ambiente && d.regenerado_pendiente() && d.fiscal["xml_regenerado"].as_str() == Some(xml.as_str()) {
+        return Ok(mensaje);
     }
     d.fiscal["xml_regenerado"] = json!(xml);
     if let Some(anterior) = d.firmado.take() {
@@ -644,8 +672,15 @@ fn regenerar(
             marca(db)),
         (d.fiscal.to_string(), s.empresa, id),
     )?;
-    registrar(db, s, tipo, id, sri::Resultado::nuevo("PENDIENTE_FIRMA",
-        "XML regenerado y validado. Pendiente de una nueva firma."))
+    registrar(db, s, tipo, id, sri::Resultado::nuevo("PENDIENTE_FIRMA", &detalle))?;
+    Ok(mensaje)
+}
+
+fn tiene_envio_anterior(db: &mut Conexion, empresa: u64, documento: u64) -> Result<bool, Error> {
+    Ok(db.exec_first::<u64, _>("SELECT id FROM com_sri_consultas WHERE id_empresa=? AND id_documento=?
+        AND (xml_autorizado IS NOT NULL OR estado IN ('RECIBIDA','RECEPCION_CONFIRMADA','RECEPCION_INCIERTA',
+            'EN_PROCESO','XML_INVALIDO','RECEPCION_RECHAZADA','DEVUELTA','NO_AUTORIZADO',
+            'AUTORIZADO','PENDIENTE_ANULAR','ANULADO')) LIMIT 1", (empresa, documento))?.is_some())
 }
 
 fn validar_xml(tipo: Tipo, clave: &str, contenido: &str) -> Result<(), Error> {
@@ -783,9 +818,7 @@ async fn accion(
             let mut d = cargar(db,&s,tipo,id,true)?;
             if d.anulado { return Err(Error::Conflicto("El comprobante está anulado internamente.")); }
             if accion=="regenerar" {
-                clave_valida(db,s.empresa,tipo,&d.clave)?;
-                regenerar(db,&s,tipo,id,d,&configuracion)?;
-                return Ok("XML regenerado y validado. Selecciona Volver a firmar.");
+                return regenerar(db,&s,tipo,id,d,&configuracion);
             }
             if d.autorizado() { return Ok("El comprobante ya está autorizado."); }
             clave_valida(db,s.empresa,tipo,&d.clave)?;

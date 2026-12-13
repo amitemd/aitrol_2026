@@ -1924,6 +1924,55 @@ mod pruebas {
             let nuevo = nuevo.split_once("\r\n\r\n").unwrap().1;
             assert!(nuevo.contains(&identidad.clave_acceso) && nuevo.contains("<ds:Signature"));
             assert_ne!(nuevo,xml_anterior);
+
+            let formulario = format!("{empresa_url}/editar");
+            let edicion = pedir("GET",&formulario,&sesion,"",200);
+            assert!(edicion.contains(r#"name="ambiente_sri""#) && edicion.contains("Usar el ambiente del servidor (Pruebas)"));
+            let datos_ambiente = |ambiente: serde_json::Value| json!({
+                "ruc":ruc,"razon_social":razon,"ambiente_sri":ambiente
+            }).to_string();
+            let invalido = pedir("PUT",&empresa_url,&sesion,&datos_ambiente(json!("3")),422);
+            assert!(invalido.contains("ambiente_sri"));
+            pedir("PUT",&empresa_url,&sesion,&datos_ambiente(json!("2")),200);
+            assert!(pedir("POST",&regenerar,&sesion,"{}",200).contains("clave del ambiente actual"));
+            let (numero, snapshot): (String, String) = db.exec_first(
+                "SELECT numero,datos_factura FROM com_documentos WHERE id_empresa=? AND id=?",(empresa,factura)
+            ).unwrap().unwrap();
+            let fiscal_produccion: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+            let clave_produccion = fiscal_produccion["clave_acceso"].as_str().unwrap();
+            assert_eq!(numero,identidad.numero);
+            assert_eq!(fiscal_produccion["ambiente"],"2");
+            assert_eq!(&clave_produccion[..23],&identidad.clave_acceso[..23]);
+            assert_eq!(&clave_produccion[23..24],"2");
+            assert_eq!(&clave_produccion[24..48],&identidad.clave_acceso[24..48]);
+            assert_eq!(aitrol::fiscal::verificador(&clave_produccion[..48]),Some(clave_produccion.as_bytes()[48]-b'0'));
+            assert_eq!(fiscal_produccion["xml_firmado_anterior"],nuevo);
+            let xml = pedir("GET",&format!("{documento}/xml/generado"),&sesion,"",200);
+            assert!(xml.contains("<ambiente>2</ambiente>") && xml.contains(clave_produccion));
+            assert!(xml.contains("<importeTotal>11.50</importeTotal>") && !xml.contains("<ds:Signature"));
+            let ficha = pedir("GET",&documento,&sesion,"",200);
+            assert!(ficha.contains("Clave anterior") && ficha.contains("Volver a firmar"));
+            pedir("GET",&format!("{documento}/xml/firmado"),&sesion,"",404);
+            pedir("POST",&procesar,&sesion,"{}",409);
+            assert!(pedir("POST",&regenerar,&sesion,"{}",200).contains("XML regenerado y validado"));
+            assert_eq!(db.exec_first::<String,_>("SELECT datos_factura FROM com_documentos WHERE id_empresa=? AND id=?",
+                (empresa,factura)).unwrap().as_deref(),Some(snapshot.as_str()));
+            pedir("POST",&firmar,&sesion,"{}",200);
+            let firmado_produccion = pedir("GET",&format!("{documento}/xml/firmado"),&sesion,"",200);
+            assert!(firmado_produccion.contains(clave_produccion) && firmado_produccion.contains("<ds:Signature"));
+
+            pedir("PUT",&empresa_url,&sesion,&datos_ambiente(json!("")),200);
+            assert!(pedir("POST",&regenerar,&sesion,"{}",200).contains("clave del ambiente actual"));
+            registrar_estado(&mut db,"RECEPCION_RECHAZADA");
+            pedir("PUT",&empresa_url,&sesion,&datos_ambiente(json!("2")),200);
+            assert!(pedir("POST",&regenerar,&sesion,"{}",200).contains("clave original por el historial de envío"));
+            let regenerado = pedir("GET",&format!("{documento}/xml/generado"),&sesion,"",200);
+            assert!(regenerado.contains(&identidad.clave_acceso) && regenerado.contains("<ambiente>1</ambiente>"));
+            pedir("PUT",&empresa_url,&sesion,&datos_ambiente(json!("")),200);
+            pedir("POST",&firmar,&sesion,"{}",200);
+            let nuevo = pedir("GET",&format!("{documento}/xml/firmado"),&sesion,"",200);
+            let nuevo = nuevo.split_once("\r\n\r\n").unwrap().1;
+            assert!(nuevo.contains(&identidad.clave_acceso) && nuevo.contains("<ambiente>1</ambiente>"));
             let consultar = format!("{documento}/accion/consultar");
             assert!(pedir("GET",&documento,&sesion,"",200).contains("Enviar al SRI (Pruebas)"));
             pedir("POST",&procesar,&sesion_ajena,"{}",404);
@@ -1934,14 +1983,6 @@ mod pruebas {
             assert!(ficha.contains("Reintentar envío al SRI") && !ficha.contains("Regenerar XML"));
             pedir("POST",&regenerar,&sesion,"{}",409);
 
-            let formulario = format!("{empresa_url}/editar");
-            let edicion = pedir("GET",&formulario,&sesion,"",200);
-            assert!(edicion.contains(r#"name="ambiente_sri""#) && edicion.contains("Usar el ambiente del servidor (Pruebas)"));
-            let datos_ambiente = |ambiente: serde_json::Value| json!({
-                "ruc":ruc,"razon_social":razon,"ambiente_sri":ambiente
-            }).to_string();
-            let invalido = pedir("PUT",&empresa_url,&sesion,&datos_ambiente(json!("3")),422);
-            assert!(invalido.contains("ambiente_sri"));
             pedir("PUT",&empresa_url,&sesion,&datos_ambiente(json!("2")),200);
             let edicion = pedir("GET",&formulario,&sesion,"",200);
             assert!(edicion.contains(r#"<option value="2" selected>Producción</option>"#));
@@ -1960,6 +2001,7 @@ mod pruebas {
             let comprobante_autorizado = autorizado.split_once("<comprobante><![CDATA[").unwrap().1
                 .split_once("]]></comprobante>").unwrap().0;
             assert_eq!(comprobante_autorizado, nuevo.trim());
+            pedir("POST",&regenerar,&sesion,"{}",409);
             pedir("POST",&procesar,&sesion,"{}",200);
             assert_eq!(servicios_sri.lock().unwrap().len(),5);
             let clave_original: String = db.exec_first(
