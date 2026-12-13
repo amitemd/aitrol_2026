@@ -1824,10 +1824,19 @@ mod pruebas {
                 db.exec_drop("INSERT INTO com_sri_consultas (id_empresa,id_documento,estado,mensajes,created_at)
                     VALUES (?,?,?,'[]',CURRENT_TIMESTAMP)",(empresa,factura,estado)).unwrap();
             };
-            registrar_estado(&mut db,"SIN_RESPUESTA");
+            db.exec_drop("INSERT INTO com_sri_consultas (id_empresa,id_documento,estado,mensajes,created_at)
+                VALUES (?,?,'SIN_RESPUESTA','[]','2026-12-13 02:34:56')",(empresa,factura)).unwrap();
             let regenerar = format!("{documento}/accion/regenerar");
             let procesar = format!("{documento}/accion/reprocesar");
-            assert!(pedir("GET",&documento,&sesion,"",200).contains("Regenerar XML"));
+            let ficha = pedir("GET",&documento,&sesion,"",200);
+            assert!(ficha.contains("Regenerar XML") && ficha.contains("Hora de Guayaquil"));
+            assert!(ficha.contains(r#"Sin registro en el SRI</h3><small class="text-body-secondary">12/12/2026 21:34:56</small>"#));
+            assert!(ficha.contains("Consultar por clave de acceso") && ficha.contains("Verificar clave"));
+            let clave_invalida = pedir("POST",&documento,&sesion,"clave_acceso=123",422);
+            assert!(clave_invalida.contains("clave de acceso SRI válida de 49 dígitos"));
+            pedir("POST",&documento,&sesion_ajena,"clave_acceso=123",404);
+            let historial_venta = pedir("GET",&format!("/ventas/documentos/{factura}/sri"),&sesion,"",200);
+            assert!(historial_venta.contains("12/12/2026 21:34:56") && historial_venta.contains("Hora de Guayaquil"));
             pedir("POST",&regenerar,&sesion_ajena,"{}",404);
             db.exec_drop("UPDATE com_documentos SET datos_factura=? WHERE id_empresa=? AND id=?", (&invalido,empresa,factura)).unwrap();
             assert!(pedir("POST",&regenerar,&sesion,"{}",422).contains("tipoIdentificacionComprador"));

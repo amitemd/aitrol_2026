@@ -97,6 +97,37 @@ pub(super) fn consultar(clave: &str, tipo: &str) -> Resultado {
     }
 }
 
+pub(super) struct Vigencia {
+    pub estado: &'static str,
+    pub fecha: String,
+}
+
+pub(super) fn consultar_vigencia(clave: &str) -> Option<Vigencia> {
+    let consulta = format!(
+        r#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:sri="http://ec.gob.sri.ws.consultas"><soap:Body><sri:consultarEstadoAutorizacionComprobante><claveAcceso>{clave}</claveAcceso></sri:consultarEstadoAutorizacionComprobante></soap:Body></soap:Envelope>"#
+    );
+    let cuerpo = solicitar(clave, "ConsultaComprobante", &consulta).ok()?;
+    interpretar_vigencia(&cuerpo, clave)
+}
+
+fn interpretar_vigencia(cuerpo: &str, clave: &str) -> Option<Vigencia> {
+    let raiz = super::xml::leer(cuerpo).ok()?;
+    let respuesta = raiz.hijo("Body")?
+        .hijo("consultarEstadoAutorizacionComprobanteResponse")?
+        .hijo("EstadoAutorizacionComprobante")?;
+    if respuesta.valor("claveAcceso") != clave {
+        return None;
+    }
+    let estado = match respuesta.valor("estadoAutorizacion") {
+        "AUTORIZADO" => "AUTORIZADO",
+        "NO AUTORIZADO" | "NO_AUTORIZADO" => "NO_AUTORIZADO",
+        "PENDIENTE DE ANULAR" => "PENDIENTE_ANULAR",
+        "ANULADO" => "ANULADO",
+        _ => return None,
+    };
+    Some(Vigencia { estado, fecha: respuesta.valor("fechaAutorizacion").to_owned() })
+}
+
 fn mensajes(respuesta: &super::xml::Nodo<'_>) -> Vec<String> {
     respuesta.hijo("mensajes").into_iter().flat_map(|grupo| &grupo.hijos)
         .filter(|nodo| nodo.nombre() == "mensaje")
@@ -199,6 +230,20 @@ mod pruebas {
     use super::*;
 
     #[test]
+    fn consulta_de_vigencia_respeta_la_clave_y_distingue_anulacion_de_errores() {
+        let respuesta = |estado| format!(
+            "<Envelope><Body><consultarEstadoAutorizacionComprobanteResponse>
+               <EstadoAutorizacionComprobante><claveAcceso>clave</claveAcceso>
+                 <estadoAutorizacion>{estado}</estadoAutorizacion>
+               </EstadoAutorizacionComprobante>
+             </consultarEstadoAutorizacionComprobanteResponse></Body></Envelope>"
+        );
+        assert_eq!(interpretar_vigencia(&respuesta("ANULADO"), "clave").unwrap().estado, "ANULADO");
+        assert!(interpretar_vigencia(&respuesta("AUTORIZADO"), "otra").is_none());
+        assert!(interpretar_vigencia(&respuesta("RECHAZADA"), "clave").is_none());
+    }
+
+    #[test]
     fn interpreta_factura_autorizada_solo_si_coincide_con_la_clave_consultada() {
         let clave = "1501202601179204950400110010020000000771234567817";
         let factura = super::super::xml_compra::pruebas::comprobante();
@@ -270,6 +315,8 @@ pub(super) fn etiqueta(estado: &str) -> (&str, &str) {
         "ERROR" => ("Consulta fallida", "text-bg-warning"),
         "NO_AUTORIZADO" => ("No autorizado", "text-bg-danger"),
         "AUTORIZADO" => ("Autorizado", "text-bg-success"),
+        "ANULADO" => ("Anulado por el SRI", "text-bg-danger"),
+        "PENDIENTE_ANULAR" => ("Pendiente de anulación", "text-bg-warning"),
         "RECEPCION_CONFIRMADA" => ("Recepción confirmada", "text-bg-info"),
         "RECEPCION_INCIERTA" => ("Recepción incierta", "text-bg-warning"),
         "RECEPCION_RECHAZADA" => ("Devuelto por el SRI", "text-bg-danger"),
@@ -279,12 +326,17 @@ pub(super) fn etiqueta(estado: &str) -> (&str, &str) {
     }
 }
 
+pub(super) fn fecha_evento(db: &Conexion, marca_utc: &str) -> String {
+    if matches!(db, Conexion::Maria(_)) {
+        format!("DATE_FORMAT(DATE_SUB({marca_utc}, INTERVAL 5 HOUR), '%d/%m/%Y %H:%i:%s')")
+    } else {
+        format!("to_char(({marca_utc}) AT TIME ZONE 'UTC' AT TIME ZONE 'America/Guayaquil', 'DD/MM/YYYY HH24:MI:SS')")
+    }
+}
+
 pub(super) fn log(db: &mut Conexion, empresa: u64, detalle: &Detalle, puede_revisar: bool) -> mysql::Result<String> {
     let d = &detalle.documento;
-    let fecha = db.sql(
-        "DATE_FORMAT(created_at,'%Y-%m-%d %H:%i:%s')",
-        "to_char(created_at,'YYYY-MM-DD HH24:MI:SS')",
-    );
+    let fecha = fecha_evento(db, "created_at");
     let eventos: Vec<(String, String, String)> = if existe(db, "com_sri_consultas", None)? {
         db.exec(
             format!(
@@ -299,7 +351,8 @@ pub(super) fn log(db: &mut Conexion, empresa: u64, detalle: &Detalle, puede_revi
     let (estado, clase) = etiqueta(detalle.estado_sri.as_deref().unwrap_or("PENDIENTE"));
     let mut html = format!(
         r#"<div class="app-content py-3"><div class="container-fluid">
-        <section class="card" data-ajax-form><h1 class="card-header h5">Historial SRI</h1><div class="card-body">
+        <section class="card" data-ajax-form><header class="card-header d-flex flex-wrap justify-content-between gap-2">
+        <h1 class="h5 mb-0">Historial SRI</h1><small class="text-body-secondary">Hora de Guayaquil</small></header><div class="card-body">
         <p class="fw-semibold">{} · {}</p><dl class="row"><dt class="col-sm-4">Clave de acceso</dt><dd class="col-sm-8 text-break">{}</dd>
         <dt class="col-sm-4">Ambiente</dt><dd class="col-sm-8">{}</dd><dt class="col-sm-4">Estado</dt>
         <dd class="col-sm-8"><span class="badge {clase}">{}</span></dd></dl>"#,

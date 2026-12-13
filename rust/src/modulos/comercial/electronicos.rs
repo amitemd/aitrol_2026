@@ -2,7 +2,7 @@ use std::{collections::HashMap, fmt::Write};
 
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -21,6 +21,8 @@ use crate::{
 };
 
 use super::{factura_xml, sri, xml};
+
+mod consulta_clave;
 
 pub(super) const RUTA: &str = "/tributario/comprobantes-electronicos";
 pub(super) const PERMISO: &str = "tributario.documentos.index";
@@ -118,7 +120,10 @@ impl Tipo {
 pub(super) fn rutas() -> Router<Estado> {
     Router::new()
         .route(RUTA, get(listado))
-        .route(&format!("{RUTA}/{{tipo}}/{{id}}"), get(detalle))
+        .route(
+            &format!("{RUTA}/{{tipo}}/{{id}}"),
+            get(detalle).post(consultar_clave).layer(DefaultBodyLimit::max(2048)),
+        )
         .route(
             &format!("{RUTA}/{{tipo}}/{{id}}/accion/{{accion}}"),
             post(accion),
@@ -204,6 +209,7 @@ struct Documento {
     autorizado: Option<String>,
     anulado: bool,
     mensajes: Option<String>,
+    fecha_mensajes: Option<String>,
 }
 
 impl Documento {
@@ -256,9 +262,11 @@ fn cargar(
             Option<String>,
             Option<String>,
             Option<String>,
+            Option<String>,
         );
-        let (numero,clave,estado,generado,firmado,autorizado,mensajes): Guia = db.exec_first(
-            format!("SELECT g.numero_sri,g.clave_acceso,g.estado_sri,g.xml_generado,g.xml_firmado,g.xml_autorizado,g.mensajes_sri
+        let fecha = sri::fecha_evento(db, "COALESCE(g.updated_at,g.created_at)");
+        let (numero,clave,estado,generado,firmado,autorizado,mensajes,fecha_mensajes): Guia = db.exec_first(
+            format!("SELECT g.numero_sri,g.clave_acceso,g.estado_sri,g.xml_generado,g.xml_firmado,g.xml_autorizado,g.mensajes_sri,{fecha}
                 {GUIAS} AND g.id_operacion=? AND g.numero_sri IS NOT NULL{lock}"),(s.empresa,sucursal,id))?.ok_or_else(falta)?;
         let anulado = estado.as_deref() == Some("ANULADA_INTERNA");
         return Ok(Documento {
@@ -272,6 +280,7 @@ fn cargar(
             autorizado,
             anulado,
             mensajes,
+            fecha_mensajes,
         });
     }
     let fecha = db.sql("CAST(d.fecha AS CHAR)", "CAST(d.fecha AS TEXT)");
@@ -326,6 +335,7 @@ fn cargar(
         autorizado,
         anulado,
         mensajes,
+        fecha_mensajes: None,
     })
 }
 
@@ -362,9 +372,37 @@ async fn detalle(
         headers,
         Acceso::Operativo(PERMISO, "leer"),
         false,
-        move |db, s| ficha(db, &s, Tipo::validar(&s, &tipo)?, id, None),
+        move |db, s| ficha(db, &s, Tipo::validar(&s, &tipo)?, id, None, None),
     )
     .await
+}
+
+async fn consultar_clave(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path((tipo, id)): Path<(String, u64)>,
+    request: Request,
+) -> Response {
+    let datos = match administracion::datos(request).await {
+        Ok(datos) => datos,
+        Err(respuesta) => return respuesta,
+    };
+    administracion::ejecutar(estado, headers, Acceso::Operativo(PERMISO, "leer"), true, move |db, s| {
+        let tipo = Tipo::validar(&s, &tipo)?;
+        let clave = datos["clave_acceso"].as_str().unwrap_or_default().trim();
+        cargar(db, &s, tipo, id, false)?;
+        let mut respuesta = match consulta_clave::verificar(&s, clave) {
+            Ok(resultado) => ficha(db, &s, tipo, id, None, Some(&resultado))?,
+            Err(Error::Campo(_, mensaje)) if !s.json => {
+                let mut respuesta = ficha(db, &s, tipo, id, Some(mensaje), None)?;
+                *respuesta.status_mut() = StatusCode::UNPROCESSABLE_ENTITY;
+                respuesta
+            }
+            Err(error) => return Err(error),
+        };
+        respuesta.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("private, no-store"));
+        Ok(respuesta)
+    }).await
 }
 
 fn ficha(
@@ -373,6 +411,7 @@ fn ficha(
     tipo: Tipo,
     id: u64,
     error: Option<&str>,
+    consulta: Option<&consulta_clave::Consulta<'_>>,
 ) -> Result<Response, Error> {
     let d = cargar(db, s, tipo, id, false)?;
     let estado = if d.anulado {
@@ -455,24 +494,32 @@ fn ficha(
         html.push_str("</div>");
     }
     html.push_str("</section>");
-    let historial: Vec<(String, String)> = if tipo.guia() {
+    consulta_clave::formulario(&mut html, &ruta, &d.clave, consulta);
+    let historial: Vec<(String, String, Option<String>)> = if tipo.guia() {
         d.mensajes
-            .map(|mensajes| vec![(texto.to_owned(), mensajes)])
+            .map(|mensajes| vec![(estado.unwrap_or("PENDIENTE").to_owned(), mensajes, d.fecha_mensajes)])
             .unwrap_or_default()
     } else {
-        db.exec("SELECT estado,mensajes FROM com_sri_consultas WHERE id_empresa=? AND id_documento=? ORDER BY id DESC LIMIT 50",(s.empresa,id))?
+        let fecha = sri::fecha_evento(db, "created_at");
+        db.exec(format!("SELECT estado,mensajes,{fecha} FROM com_sri_consultas
+            WHERE id_empresa=? AND id_documento=? ORDER BY id DESC LIMIT 50"), (s.empresa,id))?
     };
-    html.push_str(r#"<section class="card"><h2 class="card-header h6">Historial SRI</h2><div class="card-body">"#);
+    html.push_str(r#"<section class="card"><header class="card-header d-flex flex-wrap justify-content-between gap-2">
+        <h2 class="h6 mb-0">Historial SRI</h2><small class="text-body-secondary">Hora de Guayaquil</small></header><div class="card-body">"#);
     if historial.is_empty() {
         html.push_str("Sin eventos registrados.");
     }
-    for (estado, mensajes) in historial {
+    for (estado, mensajes, fecha) in historial {
         write!(
             html,
-            "<h3 class=\"h6\">{}</h3><ul>",
+            r#"<div class="d-flex flex-wrap align-items-baseline gap-2 mb-1"><h3 class="h6 mb-0">{}</h3>"#,
             e(sri::etiqueta(&estado).0)
         )
         .unwrap();
+        if let Some(fecha) = fecha {
+            write!(html, r#"<small class="text-body-secondary">{}</small>"#, e(&fecha)).unwrap();
+        }
+        html.push_str("</div><ul>");
         mensajes_html(&mut html, &mensajes);
         html.push_str("</ul>");
     }
@@ -728,7 +775,7 @@ async fn accion(
                     Error::Base => (StatusCode::SERVICE_UNAVAILABLE,"El servidor no pudo completar la operación. Vuelve a intentarlo."),
                     _ => return Err(error),
                 };
-                let mut respuesta = ficha(db,&s,tipo,id,Some(mensaje))?;
+                let mut respuesta = ficha(db,&s,tipo,id,Some(mensaje),None)?;
                 *respuesta.status_mut() = estado;
                 return Ok(respuesta);
             }
