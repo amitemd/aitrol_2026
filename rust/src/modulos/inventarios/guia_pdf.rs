@@ -134,7 +134,7 @@ pub(super) fn generar(
     Some(documento(&format!("Guía de remisión {numero}"), &lineas, None))
 }
 
-fn win_ansi(letra: char) -> u8 {
+pub(in crate::modulos) fn win_ansi(letra: char) -> u8 {
     if letra.is_ascii() || ('\u{a0}'..='\u{ff}').contains(&letra) {
         return letra as u8;
     }
@@ -146,7 +146,7 @@ fn win_ansi(letra: char) -> u8 {
         .map_or(b'?', |indice| 0x80 + indice as u8)
 }
 
-fn literal(pdf: &mut Vec<u8>, texto: &[u8]) {
+pub(in crate::modulos) fn literal(pdf: &mut Vec<u8>, texto: &[u8]) {
     pdf.push(b'(');
     for &byte in texto {
         if matches!(byte, b'(' | b')' | b'\\') {
@@ -199,20 +199,8 @@ fn escribir_documento(titulo: &str, renglones: Vec<(Vec<u8>, bool)>, clave: Opti
     let paginas = renglones.chunks(if clave.is_some() { 49 } else { 53 });
     let total = paginas.len();
     let titulo: Vec<_> = titulo.chars().map(win_ansi).collect();
-    let hijos = (0..total)
-        .map(|p| format!("{} 0 R", 5 + p * 2))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let mut objetos = vec![
-        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
-        format!("<< /Type /Pages /Count {total} /Kids [{hijos}] >>").into_bytes(),
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
-            .to_vec(),
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>".to_vec(),
-    ];
+    let mut contenido_paginas = Vec::with_capacity(total);
     for (indice, pagina) in paginas.enumerate() {
-        let objeto_contenido = 6 + indice * 2;
-        objetos.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {objeto_contenido} 0 R >>").into_bytes());
         let tam_titulo = if clinico { 14 } else { 18 };
         let mut contenido = format!("0.10 0.24 0.40 RG 40 790 m 555 790 l S\nBT /F1 {tam_titulo} Tf 40 808 Td ").into_bytes();
         literal(&mut contenido, &titulo);
@@ -244,6 +232,25 @@ fn escribir_documento(titulo: &str, renglones: Vec<(Vec<u8>, bool)>, clave: Opti
         if indice == 0 && let Some(clave) = clave.and_then(aitrol::fiscal::clave_de_acceso) {
             codigo_barras(&mut contenido, clave);
         }
+        contenido_paginas.push(contenido);
+    }
+    paginas_pdf((595, 842), contenido_paginas, false)
+}
+
+pub(in crate::modulos) fn paginas_pdf(formato: (u16, u16), paginas: Vec<Vec<u8>>, formularios: bool) -> Vec<u8> {
+    let total = paginas.len();
+    let hijos = (0..total).map(|p| format!("{} 0 R", 5 + p * 2)).collect::<Vec<_>>().join(" ");
+    let secundaria = if formularios { "Helvetica-Bold" } else { "Courier" };
+    let mut objetos = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        format!("<< /Type /Pages /Count {total} /Kids [{hijos}] >>").into_bytes(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_vec(),
+        format!("<< /Type /Font /Subtype /Type1 /BaseFont /{secundaria} /Encoding /WinAnsiEncoding >>").into_bytes(),
+    ];
+    for (indice, contenido) in paginas.into_iter().enumerate() {
+        let objeto_contenido = 6 + indice * 2;
+        let (ancho, alto) = formato;
+        objetos.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {ancho} {alto}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {objeto_contenido} 0 R >>").into_bytes());
         let mut objeto = format!("<< /Length {} >>\nstream\n", contenido.len()).into_bytes();
         objeto.extend(contenido);
         objeto.extend(b"endstream");

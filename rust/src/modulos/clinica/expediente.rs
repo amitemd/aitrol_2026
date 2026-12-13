@@ -30,6 +30,7 @@ use super::{
 };
 
 mod msp;
+mod pdf;
 
 const INDICE: &str = "/hospital/servicios/formularios";
 const CATALOGO_MSP: &str = "/hospital/servicios/formularios/msp";
@@ -46,6 +47,7 @@ enum Fuente {
     Estancia,
     Alta,
     Emergencia,
+    Constantes,
     Evolucion,
     Ordenes(&'static [&'static str], Parte),
     Administracion,
@@ -79,6 +81,11 @@ const FORMULARIOS: &[Formulario] = &[
         codigo: "007",
         titulo: "Interconsulta · Solicitud e informe",
         fuente: Fuente::Ordenes(&["interconsultas", "oncologia"], Parte::Completa),
+    },
+    Formulario {
+        codigo: "007b",
+        titulo: "Interconsulta · Informe",
+        fuente: Fuente::Ordenes(&["interconsultas", "oncologia"], Parte::Informe),
     },
     Formulario {
         codigo: "008",
@@ -176,6 +183,11 @@ const FORMULARIOS: &[Formulario] = &[
         fuente: Fuente::Administracion,
     },
     Formulario {
+        codigo: "020",
+        titulo: "Constantes vitales",
+        fuente: Fuente::Constantes,
+    },
+    Formulario {
         codigo: "balance",
         titulo: "Balance hídrico",
         fuente: Fuente::Captura("enfermeria"),
@@ -189,6 +201,10 @@ pub(super) fn rutas() -> Router<Estado> {
         .route(
             "/hospital/servicios/formularios/msp/{renglon}",
             get(ficha_msp),
+        )
+        .route(
+            "/hospital/servicios/formularios/msp/{renglon}/modelo.pdf",
+            get(modelo_msp),
         )
         .route("/hospital/estancias/{id}/formularios", get(catalogo))
         .route(
@@ -206,7 +222,7 @@ fn visible(s: &Sesion, f: &Formulario) -> bool {
     match f.fuente {
         Fuente::Estancia => true,
         Fuente::Alta => permiso(s, "alta", "leer"),
-        Fuente::Emergencia => permiso(s, "emergencia", "leer"),
+        Fuente::Emergencia | Fuente::Constantes => permiso(s, "emergencia", "leer"),
         Fuente::Evolucion => ["hospitalizacion", "uci", "ucin", "farmacia", "emergencia"]
             .iter()
             .any(|a| permiso(s, a, "leer")),
@@ -283,25 +299,29 @@ pub(super) fn visor_documentos(s: &Sesion, estancia: u64, cirugia: bool) -> Stri
         <small data-hosp-doc-resultados role="status"></small></div><div class="hosp-doc-grupos">"#);
     let mut grupos = Vec::new();
     if cirugia { grupos.extend(["Cirugía y anestesia", "Certificados y consentimiento"]); }
-    for ficha in msp::FICHAS {
+    for ficha in msp::catalogo() {
         if !grupos.contains(&ficha.grupo) { grupos.push(ficha.grupo); }
     }
     for grupo in grupos {
         write!(html,r#"<section data-hosp-doc-grupo><h3>{}</h3><ul>"#,e(grupo)).unwrap();
-        for f in msp::FICHAS.iter().filter(|f| f.grupo == grupo) {
+        for f in msp::catalogo().filter(|f| f.grupo == grupo) {
             let codigo = f.edicion.map_or(f.codigo, |(codigo,_,_)| codigo);
-            if codigo == "060" && f.renglon == 51 { continue; }
-            let buscar = normalizar_busqueda(&format!("{codigo} {} {} {}",f.nombre(), f.titulo, grupo));
+            let buscar = normalizar_busqueda(&format!("{codigo} {} {} {} {} {grupo}",f.codigo, f.alias, f.nombre(), f.titulo));
             write!(html,r#"<li data-hosp-doc-fila="{}"><div><span class="hosp-doc-codigo">{}</span> <strong>{}</strong></div><div class="hosp-doc-acciones">"#,
                 e(&buscar),e(codigo),e(f.nombre())).unwrap();
             if let Some(registro) = f.registros && formulario(registro).is_ok_and(|f| visible(s, f)) {
                 let url = format!("/hospital/estancias/{estancia}/formularios/{registro}");
-                write!(html,r#"<a class="amb-btn" href="{url}?pdf=1" data-hosp-doc-ver="{url}?pdf=1" data-hosp-doc-titulo="{} · PDF">Ver aquí</a>
+                write!(html,r#"<a class="amb-btn" href="{url}?pdf=1" data-hosp-doc-ver="{url}?pdf=1" data-hosp-doc-titulo="{} · PDF de la estancia">PDF de la estancia</a>
                     <a class="amb-btn" href="{url}?pdf=1" target="_blank" rel="noopener">Abrir PDF</a>
                     <a class="amb-btn" href="{url}">Abrir registro</a>"#,e(f.nombre())).unwrap();
             }
-            if let Some((version, url)) = f.modelo {
-                write!(html,r#"<a class="amb-btn" href="{url}" data-hosp-doc-ver="{url}" data-hosp-doc-titulo="{} · Formato MSP" target="_blank" rel="noopener noreferrer" title="{}">Ver formato MSP</a>"#,e(f.nombre()),e(version)).unwrap();
+            if f.renglon == 19 && formulario("balance").is_ok_and(|registro| visible(s, registro)) {
+                write!(html,r#"<a class="amb-btn" href="/hospital/estancias/{estancia}/formularios/balance?pdf=1" target="_blank" rel="noopener">PDF de balance hídrico</a>"#).unwrap();
+            }
+            if let Some((url, etiqueta)) = enlace_modelo(f) {
+                write!(html,r#"<a class="amb-btn" href="{url}" data-hosp-doc-ver="{url}" data-hosp-doc-titulo="{} · {etiqueta}">{etiqueta}</a>"#,e(f.nombre())).unwrap();
+            } else if let Some((version, url)) = f.modelo_disponible() {
+                write!(html,r#"<a class="amb-btn" href="{}" target="_blank" rel="noopener noreferrer" title="{}">Modelo publicado</a>"#,e(&url),e(version)).unwrap();
             } else {
                 write!(html,r#"<a class="amb-btn" href="{CATALOGO_MSP}/{}">Ficha de referencia</a>"#,f.renglon).unwrap();
             }
@@ -313,7 +333,7 @@ pub(super) fn visor_documentos(s: &Sesion, estancia: u64, cirugia: bool) -> Stri
         <div class="amb-panel-head"><h2 data-hosp-doc-titulo-visor>Vista previa</h2><div class="hosp-doc-acciones" data-hosp-doc-controles hidden>
         <a class="amb-btn" data-hosp-doc-aparte target="_blank" rel="noopener noreferrer">Abrir aparte</a>
         <button class="amb-btn" type="button" data-hosp-doc-cerrar>Cerrar</button></div></div>
-        <p data-hosp-doc-espera>Selecciona «Ver aquí» en un documento.</p>
+        <p data-hosp-doc-espera>Selecciona un PDF para abrirlo aquí.</p>
         <iframe title="Vista previa del documento" referrerpolicy="no-referrer" data-hosp-doc-pagina hidden></iframe></section></section>"#);
     html
 }
@@ -349,11 +369,57 @@ async fn catalogo_msp(
                 INDICE,
                 "Expedientes por estancia",
             );
-            html.push_str(&tabla_msp(&s, &q, CATALOGO_MSP, None)?);
+            html.push_str(&tabla_msp(&q)?);
             Ok(cerrar("Catálogo del MSP", html))
         },
     )
     .await
+}
+
+fn enlace_modelo(f: &msp::Ficha) -> Option<(String, &'static str)> {
+    let etiqueta = if msp::pdf_en_blanco(f.renglon).is_some() {
+        "PDF en blanco"
+    } else {
+        msp::campos_aitrol(f.renglon)?;
+        "Formato Aitrol en blanco"
+    };
+    Some((format!("{CATALOGO_MSP}/{}/modelo.pdf", f.renglon), etiqueta))
+}
+
+async fn modelo_msp(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(renglon): Path<u8>,
+) -> Response {
+    administracion::ejecutar(estado, headers, Acceso::Lectura(FICHA), false, move |_, s| {
+        exigir(&s, FICHA, "leer")?;
+        let f = msp::catalogo().find(|f| f.renglon == renglon)
+            .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+        let contenido = if let Some(modelo) = msp::pdf_en_blanco(renglon) {
+            axum::body::Bytes::from_static(modelo)
+        } else {
+            let campos = msp::campos_aitrol(renglon).ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+            let mut contenido = pdf::Contenido::default();
+            for campo in campos {
+                contenido.seccion(*campo);
+            }
+            pdf::generar(f.codigo, f.titulo, &pdf::Paciente::default(), &contenido).into()
+        };
+        let codigo = f.edicion.map_or(f.codigo, |(codigo, _, _)| codigo);
+        let codigo: String = normalizar_busqueda(codigo).replace(' ', "-").chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+        let identificador = if codigo.is_empty() || codigo == "femo" { renglon.to_string() } else { codigo };
+        let archivo = format!("inline; filename=formulario-{identificador}-en-blanco.pdf");
+        Ok((
+            [
+                (header::CONTENT_TYPE, "application/pdf".to_owned()),
+                (header::CONTENT_DISPOSITION, archivo),
+                (header::CACHE_CONTROL, "private, max-age=3600".to_owned()),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
+            ],
+            contenido,
+        ).into_response())
+    }).await
 }
 
 async fn ficha_msp(
@@ -362,13 +428,13 @@ async fn ficha_msp(
     Path(renglon): Path<u8>,
 ) -> Response {
     administracion::ejecutar(estado, headers, Acceso::Lectura(FICHA), false, move |_, s| {
-        let f = msp::FICHAS.iter().find(|f| f.renglon == renglon)
+        let f = msp::catalogo().find(|f| f.renglon == renglon)
             .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
         let mut html = inicio_modulo(&s, "formularios", f.nombre(), CATALOGO_MSP, "Volver al catálogo");
         write!(html, r#"<section class="amb-panel"><div class="amb-panel-head"><h2>{}</h2></div>
             <div class="hosp-panel-contenido"><dl class="amb-visita-datos"><div><dt>Área</dt><dd>{}</dd></div>
-            <div><dt>Entrada del anexo</dt><dd>{renglon}</dd></div><div><dt>Código en el anexo</dt><dd>{}</dd></div>
-            <div><dt>Nombre en el anexo</dt><dd>{}</dd></div>"#,
+            <div><dt>Entrada del catálogo</dt><dd>{renglon}</dd></div><div><dt>Código de referencia</dt><dd>{}</dd></div>
+            <div><dt>Nombre de referencia</dt><dd>{}</dd></div>"#,
             e(f.nombre()), e(f.grupo), e(codigo_anexo(f)), e(f.titulo)).unwrap();
         if let Some((codigo, _, _)) = f.edicion {
             write!(html, "<div><dt>Edición posterior documentada</dt><dd>{codigo}/2021</dd></div>").unwrap();
@@ -378,14 +444,25 @@ async fn ficha_msp(
             html.push_str("<p>El anexo publicó el código 116 para dos documentos distintos. Esta ficha conserva el nombre y número de entrada originales.</p>");
         }
         if f.renglon == 41 || f.renglon == 51 {
-            html.push_str("<p>Cirugía segura figura en dos entradas del anexo.</p>");
+            write!(html,r#"<p>Cirugía segura figura en dos entradas del anexo. Está disponible el <a href="{CATALOGO_MSP}/63">modelo DNCSS-MSP-003 de 2016</a>.</p>"#).unwrap();
         }
-        write!(html, r#"<p><a href="{}#page={}" target="_blank" rel="noopener noreferrer">Consultar entrada en el anexo del MSP</a></p>"#, msp::ANEXO, f.pagina()).unwrap();
+        if f.renglon == 66 {
+            write!(html,r#"<p>Formato histórico del catálogo Borja. Consulta el <a href="{CATALOGO_MSP}/67">formulario 123/2025 de evaluación médica ocupacional</a> y sus anexos.</p>"#).unwrap();
+        }
+        if f.renglon <= 51 {
+            write!(html, r#"<p><a href="{}#page={}" target="_blank" rel="noopener noreferrer">Consultar entrada en el anexo del MSP</a></p>"#, msp::ANEXO, f.pagina()).unwrap();
+        }
         if let Some((_, _, fuente)) = f.edicion {
             write!(html, r#"<p><a href="{}" target="_blank" rel="noopener noreferrer">Consultar evidencia de la edición 2021</a></p>"#, e(fuente)).unwrap();
         }
-        if let Some((edicion,fuente))=f.modelo {
-            write!(html,r#"<p><a href="{}" target="_blank" rel="noopener noreferrer">Abrir modelo oficial {}</a></p>"#,e(fuente),e(edicion)).unwrap();
+        if let Some((edicion,fuente))=f.modelo_disponible() {
+            write!(html,r#"<p><a href="{}" target="_blank" rel="noopener noreferrer">Ver fuente ({})</a></p>"#,e(&fuente),e(edicion)).unwrap();
+        }
+        if let Some((url, etiqueta)) = enlace_modelo(f) {
+            write!(html,r#"<p class="hosp-doc-acciones"><a class="amb-btn" href="{url}" target="_blank" rel="noopener">{etiqueta}</a>
+                <a class="amb-btn" href="{url}" download>Descargar PDF</a></p>"#).unwrap();
+        } else if f.modelo_disponible().is_none() {
+            html.push_str("<p>Pendiente de verificar una plantilla en blanco para esta ficha.</p>");
         }
         if f.registros.is_some() {
             write!(html, r#"<p><a href="{INDICE}">Buscar estancia para ver registros en Aitrol</a></p>"#).unwrap();
@@ -414,12 +491,7 @@ fn normalizar_busqueda(valor: &str) -> String {
         .replace(['ú', 'ü'], "u")
 }
 
-fn tabla_msp(
-    s: &Sesion,
-    q: &HashMap<String, String>,
-    ruta: &str,
-    estancia: Option<u64>,
-) -> Result<String, Error> {
+fn tabla_msp(q: &HashMap<String, String>) -> Result<String, Error> {
     let buscar = q.get("q").map_or("", String::as_str);
     if buscar.chars().count() > 120 {
         return Err(Error::Campo("q", "Ingresa hasta 120 caracteres."));
@@ -428,21 +500,26 @@ fn tabla_msp(
     let anexo = msp::ANEXO;
     let mut html = format!(
         r#"<section class="amb-panel"><div class="amb-panel-head"><h2>Historia clínica única</h2>
-        <a href="{anexo}#page=17" target="_blank" rel="noopener noreferrer">Anexo del MSP</a></div>
-        <div class="hosp-panel-contenido"><form class="amb-form" action="{ruta}" method="get">
+        <div class="hosp-doc-acciones"><a href="{anexo}#page=17" target="_blank" rel="noopener noreferrer">Anexo del MSP</a>
+        <a href="{}" target="_blank" rel="noopener noreferrer">Fe de erratas y anexos</a>
+        <a href="{}" target="_blank" rel="noopener noreferrer">Biblioteca de modelos del IESS</a></div></div>
+        <div class="hosp-panel-contenido"><form class="amb-form" action="{CATALOGO_MSP}" method="get">
         <label>Código, formulario o área<input name="q" type="search" value="{}" maxlength="120"></label>
         <button class="amb-btn hosp-btn-action" type="submit">Buscar</button></form>
         <div class="amb-table-wrap"><table class="amb-table"><thead><tr>
-        <th>Formulario</th><th>Área</th><th>Código en el anexo</th><th>Edición posterior</th><th>Acciones</th>
+        <th>Formulario</th><th>Área</th><th>Código de referencia</th><th>Edición documentada</th><th>Acciones</th>
         </tr></thead><tbody>"#,
-        e(buscar)
+        msp::FE_DE_ERRATAS, msp::REPOSITORIO_MODELOS, e(buscar)
     );
     let mut resultados = 0;
-    for f in msp::FICHAS {
-        let version = f.edicion.map(|(codigo, _, _)| format!("{codigo}/2021"));
+    for f in msp::catalogo() {
+        let modelo = f.modelo_disponible();
+        let version = f.edicion.map(|(codigo, _, _)| format!("{codigo}/2021"))
+            .or_else(|| modelo.as_ref().map(|(edicion, _)| (*edicion).to_owned()));
         let texto = normalizar_busqueda(&format!(
-            "{} {} {} {} {}",
+            "{} {} {} {} {} {}",
             f.codigo,
+            f.alias,
             f.titulo,
             f.nombre(),
             f.grupo,
@@ -453,27 +530,18 @@ fn tabla_msp(
         }
         resultados += 1;
         write!(html, r#"<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td><a href="{CATALOGO_MSP}/{}">Ver ficha</a>"#,
-            e(f.nombre()), e(f.grupo), e(codigo_anexo(f)), version.as_deref().unwrap_or("—"), f.renglon).unwrap();
-        if let (Some(id), Some(codigo)) = (estancia, f.registros)
-            && formulario(codigo).is_ok_and(|registro| visible(s, registro))
-        {
-            write!(
-                html,
-                r#" · <a href="/hospital/estancias/{id}/formularios/{codigo}">{}</a>"#,
-                if codigo == "balance" {
-                    "Ver balance hídrico"
-                } else {
-                    "Ver registro clínico"
-                }
-            )
-            .unwrap();
+            e(f.nombre()), e(f.grupo), e(codigo_anexo(f)), e(version.as_deref().unwrap_or("—")), f.renglon).unwrap();
+        if let Some((url, etiqueta)) = enlace_modelo(f) {
+            write!(html,r#" · <a href="{url}" target="_blank" rel="noopener">{etiqueta}</a>"#).unwrap();
+        } else if let Some((version, url)) = modelo {
+            write!(html,r#" · <a href="{}" target="_blank" rel="noopener noreferrer" title="{}">Modelo publicado</a>"#,e(&url),e(version)).unwrap();
         }
         html.push_str("</td></tr>");
     }
     if resultados == 0 {
         html.push_str(r#"<tr><td colspan="5">Sin formularios para esta búsqueda.</td></tr>"#);
     }
-    html.push_str("</tbody></table></div></div></section>");
+    write!(html, "</tbody></table></div><p>{resultados} entradas</p></div></section>").unwrap();
     Ok(html)
 }
 
@@ -486,13 +554,17 @@ fn dato(cifrado: Option<&CifradoClinico>, contenido: &str) -> String {
 
 struct Documento {
     html: String,
-    pdf: Option<Vec<(String, bool)>>,
+    pdf: Option<pdf::Contenido>,
 }
 
 impl Documento {
     fn linea(&mut self, texto: impl Into<String>, seccion: bool) {
         if let Some(pdf) = &mut self.pdf {
-            pdf.push((texto.into(), seccion));
+            if seccion {
+                pdf.seccion(texto);
+            } else {
+                pdf.fila("", texto);
+            }
         }
     }
 
@@ -517,12 +589,14 @@ impl std::ops::DerefMut for Documento {
 }
 
 fn entrada(html: &mut Documento, nombre: &str, contenido: &str, autor: &str, fecha: &str) {
-    html.linea(nombre, true);
-    if !autor.is_empty() || !fecha.is_empty() {
-        html.linea(format!("{autor} · {fecha}"), false);
-    }
-    if !contenido.is_empty() {
-        html.linea(contenido, false);
+    if let Some(pdf) = &mut html.pdf {
+        pdf.registro(nombre, fecha);
+        if !autor.is_empty() || !fecha.is_empty() {
+            pdf.fila("Profesional y fecha", format!("{autor} · {fecha}"));
+        }
+        if !contenido.is_empty() {
+            pdf.fila("", contenido);
+        }
     }
     write!(html,r#"<article class="amb-record"><header class="hosp-registro-head">
         <strong>{}</strong><small>{} · {}</small></header><p class="hosp-registro-nota">{}</p></article>"#,
@@ -541,8 +615,8 @@ fn objeto(html: &mut Documento, datos: &Value) {
                 .map(str::to_owned)
                 .unwrap_or_else(|| valor.to_string());
             let etiqueta = clave.replace('_', " ");
-            if html.pdf.is_some() {
-                html.linea(format!("{etiqueta}: {valor}"), false);
+            if let Some(pdf) = &mut html.pdf {
+                pdf.fila(&etiqueta, &valor);
             }
             write!(
                 html,
@@ -582,8 +656,8 @@ fn literal(html: &mut Documento, titulo: &str, datos: &Value, campos: &[(&str, &
     )
     .unwrap();
     for (etiqueta, valor) in valores {
-        if html.pdf.is_some() {
-            html.linea(format!("{etiqueta}: {valor}"), false);
+        if let Some(pdf) = &mut html.pdf {
+            pdf.fila(etiqueta, &valor);
         }
         write!(
             html,
@@ -604,7 +678,7 @@ pub(super) fn enlaces_servicio(html: &mut String, id: u64, area: &str) {
             ("017-protocolo", "Protocolo 017"),
             ("018", "Preanestésico 018"),
         ],
-        "emergencia" => &[("008", "Emergencia 008")],
+        "emergencia" => &[("008", "Emergencia 008"), ("020", "Constantes vitales 020")],
         "farmacia" => &[("005", "Prescripciones 005"), ("022", "Administración 022")],
         "hospitalizacion" => &[("003", "Anamnesis 003"), ("005", "Evolución 005")],
         "enfermeria" => &[
@@ -625,6 +699,34 @@ pub(super) fn enlaces_servicio(html: &mut String, id: u64, area: &str) {
         write!(html,r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}/formularios/{codigo}">{titulo}</a>"#).unwrap();
     }
 }
+
+fn constantes(html: &mut Documento, db: &mut Conexion, id: u64, cifrado: Option<&CifradoClinico>) -> Result<(), Error> {
+    let filas: Vec<(String, String, String)> = db.exec(
+        "SELECT h.contenido,u.name,CONCAT_WS('',h.created_at) FROM hosp_emergencia_eventos h
+         JOIN hosp_movimientos m ON m.id=h.id_movimiento JOIN users u ON u.id=h.id_usuario
+         WHERE m.id_estancia=? AND h.tipo='triaje' ORDER BY h.id LIMIT 100", (id,)
+    )?;
+    if filas.is_empty() {
+        html.mensaje("Sin constantes vitales registradas en Emergencia.");
+    }
+    for (contenido, autor, fecha) in filas {
+        entrada(html, "Registro de constantes vitales", "", &autor, &fecha);
+        if let Some(datos) = cifrado.and_then(|c| c.abrir(&contenido).ok()) {
+            literal(html, "Mediciones de triaje", &datos["campos"], MEDICIONES_TRIAGE);
+            literal(html, "Escala de Glasgow", &datos["glasgow"],
+                &[("ocular","Apertura ocular"), ("verbal","Respuesta verbal"), ("motora","Respuesta motora"), ("total","Total")]);
+        } else {
+            html.mensaje("Contenido cifrado no disponible.");
+        }
+    }
+    Ok(())
+}
+
+const MEDICIONES_TRIAGE: &[(&str, &str)] = &[
+    ("pa", "Presión arterial (mmHg)"), ("fc", "Frecuencia cardíaca (lpm)"),
+    ("fr", "Frecuencia respiratoria (rpm)"), ("temp", "Temperatura (°C)"),
+    ("spo2", "Saturación de oxígeno (%)"), ("toma", "Hora de toma"),
+];
 
 fn eventos_emergencia(
     html: &mut Documento,
@@ -675,14 +777,7 @@ fn eventos_emergencia(
             html,
             "G. Constantes vitales y antropometría",
             campos,
-            &[
-                ("pa", "Presión arterial (mmHg)"),
-                ("fc", "Frecuencia cardíaca (lpm)"),
-                ("fr", "Frecuencia respiratoria (rpm)"),
-                ("temp", "Temperatura (°C)"),
-                ("spo2", "Saturación de oxígeno (%)"),
-                ("toma", "Hora de toma"),
-            ],
+            MEDICIONES_TRIAGE,
         );
         literal(
             html,
@@ -891,10 +986,7 @@ async fn ver(
                 &format!(r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}/formularios">Volver al expediente</a>"#)));
             html
         };
-        let mut html = Documento { html: contenido_html, pdf: pdf.then(Vec::new) };
-        if pdf {
-            html.linea(format!("Registro clínico Aitrol · Estancia {id}"), false);
-        }
+        let mut html = Documento { html: contenido_html, pdf: pdf.then(pdf::Contenido::default) };
         write!(html,r#"<section class="amb-panel"><div class="amb-panel-head"><h2>{}</h2></div><div class="hosp-panel-contenido">"#,f.titulo).unwrap();
         let cifrado=cifrado.as_deref();
         let datos: (String,String,Option<String>) = db.exec_first("SELECT
@@ -902,9 +994,11 @@ async fn ver(
             h.sexo_registrado FROM hosp_estancias h JOIN erp_empresas e ON e.id=h.id_empresa
             JOIN personas p ON p.id=h.id_persona WHERE h.id_empresa=? AND h.id=?",(s.empresa,id))?
             .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
-        literal(&mut html,"A. Datos del establecimiento y del paciente",
-            &json!({"establecimiento":datos.0,"paciente":paciente,"identificacion":datos.1,"sexo":datos.2}),
-            &[("establecimiento","Establecimiento"),("paciente","Paciente"),("identificacion","Documento de identificación"),("sexo","Sexo registrado")]);
+        if !pdf {
+            literal(&mut html,"A. Datos del establecimiento y del paciente",
+                &json!({"establecimiento":datos.0,"paciente":paciente,"identificacion":datos.1,"sexo":datos.2}),
+                &[("establecimiento","Establecimiento"),("paciente","Paciente"),("identificacion","Documento de identificación"),("sexo","Sexo registrado")]);
+        }
         match f.fuente{
             Fuente::Estancia|Fuente::Alta=>{
                 let (motivo,ingreso,egreso,tipo,alta,autor,autor_alta):(String,String,Option<String>,Option<String>,Option<String>,String,Option<String>)=db.exec_first(
@@ -931,10 +1025,36 @@ async fn ver(
                     }
                 }else{html.mensaje("La estancia sigue abierta.");}
             }
-            Fuente::Emergencia=>eventos_emergencia(&mut html,db,id,cifrado,false)?,
+            Fuente::Emergencia=>{
+                if let Some(pdf) = &mut html.pdf {
+                    let (ingreso, motivo, autor, egreso, tipo): (String,String,String,Option<String>,Option<String>) = db.exec_first(
+                        "SELECT CONCAT_WS('',h.ingreso_at),h.motivo,u.name,
+                                CASE WHEN h.egreso_at IS NOT NULL THEN CONCAT_WS('',h.egreso_at) END,h.egreso
+                         FROM hosp_estancias h JOIN users u ON u.id=h.id_ingreso WHERE h.id_empresa=? AND h.id=?",
+                        (s.empresa,id))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+                    pdf.seccion("B. Registro de admisión");
+                    pdf.fila("Fecha de admisión", ingreso);
+                    pdf.fila("Personal de admisión", autor);
+                    pdf.fila("Motivo de ingreso", dato(cifrado, &motivo));
+                    if let Some(egreso) = egreso.filter(|_| permiso(&s, "alta", "leer")) {
+                        pdf.seccion("O. Condición al egreso");
+                        pdf.fila("Fecha de egreso", egreso);
+                        if let Some(tipo) = tipo {
+                            pdf.fila("Tipo de egreso", tipo);
+                        }
+                    }
+                }
+                eventos_emergencia(&mut html,db,id,cifrado,false)?;
+                if html.pdf.is_some() && permiso(&s,"farmacia","leer") {
+                    html.pdf.as_mut().unwrap().prescripciones();
+                    ordenes(&mut html,db,&s,id,&["farmacia"],Parte::Solicitud,cifrado)?;
+                }
+            }
+            Fuente::Constantes=>constantes(&mut html,db,id,cifrado)?,
             Fuente::Evolucion=>{
                 if permiso(&s,"emergencia","leer") { eventos_emergencia(&mut html,db,id,cifrado,true)?; }
                 ordenes(&mut html,db,&s,id,&["hospitalizacion","uci","ucin"],Parte::Completa,cifrado)?;
+                if let Some(pdf) = &mut html.pdf { pdf.prescripciones(); }
                 ordenes(&mut html,db,&s,id,&["farmacia"],Parte::Solicitud,cifrado)?;
             }
             Fuente::Ordenes(areas,parte)=>ordenes(&mut html,db,&s,id,areas,parte,cifrado)?,
@@ -1003,11 +1123,18 @@ async fn ver(
         }
         if let Some(lineas) = html.pdf {
             let codigo = if f.codigo == "017-protocolo" { "017" } else { f.codigo };
-            let encabezado = if f.titulo.contains(codigo) { f.titulo.to_owned() } else { format!("{codigo} · {}",f.titulo) };
-            let pdf = crate::modulos::inventarios::guia_pdf::documento_clinico(&encabezado, &lineas);
+            let (nombres, apellidos, nacimiento): (String, String, String) = db.exec_first(
+                "SELECT COALESCE(p.nombre,''),COALESCE(p.apellido,''),CONCAT_WS('',p.fecha_nacimiento)
+                 FROM hosp_estancias h JOIN personas p ON p.id=h.id_persona WHERE h.id_empresa=? AND h.id=?",
+                (s.empresa,id))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+            let pdf = pdf::generar(codigo, f.titulo, &pdf::Paciente {
+                empresa: datos.0, identificacion: datos.1, sexo: datos.2.unwrap_or_default(),
+                nombres, apellidos, nacimiento, estancia: Some(id),
+            }, &lineas);
             return Ok(([(header::CONTENT_TYPE,"application/pdf".to_owned()),
                 (header::CONTENT_DISPOSITION, format!("inline; filename=aitrol-{codigo}.pdf")),
-                (header::CACHE_CONTROL,"private, no-store".to_owned())], pdf).into_response());
+                (header::CACHE_CONTROL,"private, no-store".to_owned()),
+                (header::X_CONTENT_TYPE_OPTIONS,"nosniff".to_owned())], pdf).into_response());
         }
         html.push_str("</div></section>");
         Ok(cerrar(f.titulo,html.html))
@@ -1078,14 +1205,14 @@ mod pruebas_pdf {
 
     #[test]
     fn el_pdf_clinico_conserva_el_texto_y_paginas_de_la_ficha() {
-        let mut documento = Documento { html: String::new(), pdf: Some(Vec::new()) };
+        let mut documento = Documento { html: String::new(), pdf: Some(pdf::Contenido::default()) };
         literal(&mut documento, "Datos del paciente", &json!({"paciente": "Persona & Cía."}), &[("paciente", "Nombre")]);
         entrada(&mut documento, "Observaciones", &"Nota de prueba (A)\n".repeat(60), "Profesional", "2026-12-13 09:30:00");
         assert!(documento.html.contains("Persona &amp; Cía."));
-        let pdf = crate::modulos::inventarios::guia_pdf::documento_clinico("008 · Emergencia", &documento.pdf.unwrap());
+        let pdf = pdf::generar("008","Emergencia", &pdf::Paciente::default(), &documento.pdf.unwrap());
         assert!(pdf.starts_with(b"%PDF-1.4") && pdf.ends_with(b"%%EOF\n"));
-        assert!(pdf.windows(b"Nombre: Persona & C\xeda.".len()).any(|w| w == b"Nombre: Persona & C\xeda."));
+        assert!(pdf.windows(b"Persona & C\xeda.".len()).any(|w| w == b"Persona & C\xeda."));
         let pdf = String::from_utf8_lossy(&pdf);
-        assert!(pdf.contains("/Count 2") && pdf.contains(r"Nota de prueba \(A\)"));
+        assert!(pdf.matches("/Type /Page ").count() >= 2 && pdf.contains(r"Nota de prueba \(A\)"));
     }
 }

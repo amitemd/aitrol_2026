@@ -3161,6 +3161,42 @@ mod pruebas {
             let pdf = format!("{farmacia}/{orden}/receta");
             let receta = peticion("GET", &pdf, &propia_sesion, "", 200);
             assert!(receta.contains("application/pdf") && receta.contains("%PDF-1.4") && receta.contains("Medicamento ficticio") && receta.contains("PAUTA FICTICIA"));
+            let ruta_catalogo = "/hospital/servicios/formularios/msp";
+            let catalogo = peticion("GET", ruta_catalogo, &propia_sesion, "", 200);
+            assert!(catalogo.contains("75 entradas") && catalogo.contains("Notas de enfermería"));
+            assert!(catalogo.contains(&format!("{ruta_catalogo}/67/modelo.pdf")));
+            assert!(catalogo.contains(&format!("{ruta_catalogo}/74/modelo.pdf")));
+            let ruta_modelo = format!("{ruta_catalogo}/7/modelo.pdf");
+            let modelo = peticion("GET", &ruta_modelo, &propia_sesion, "", 200);
+            assert!(modelo.contains("application/pdf") && modelo.contains("%PDF-"));
+            assert!(!modelo.contains("PacienteFicticio"));
+            peticion("GET", &ruta_modelo, &restringida_sesion, "", 403);
+            let notas = peticion("GET", &format!("{ruta_catalogo}/61/modelo.pdf"), &propia_sesion, "", 200);
+            assert!(notas.contains("%PDF-1.4") && notas.contains("NOTAS DE ENFERMER"));
+            peticion("GET", &format!("{ruta_catalogo}/65/modelo.pdf"), &propia_sesion, "", 404);
+            for (codigo, campo) in [
+                ("003","B. REGISTRO DE HOSPITALIZACI"),
+                ("005","2. Prescripciones e indicaciones"),
+                ("007b","INTERCONSULTA"),
+                ("008","N. PLAN DE TRATAMIENTO"),
+                ("020","Sin constantes vitales registradas"),
+            ] {
+                let url = format!("{ficha}/formularios/{codigo}?pdf=1");
+                let formulario = peticion("GET", &url, &propia_sesion, "", 200);
+                assert!(formulario.contains("application/pdf") && formulario.contains("PacienteFicticio") && formulario.contains(campo), "{codigo}: falta {campo}");
+                if matches!(codigo, "005" | "008") {
+                    assert!(formulario.contains("Medicamento ficticio") && formulario.contains("PAUTA FICTICIA"));
+                }
+                peticion("GET", &url, &ajena_sesion, "", 404);
+                peticion("GET", &url, &restringida_sesion, "", 403);
+            }
+            let movimiento: u64 = db.exec_first("SELECT id FROM hosp_movimientos WHERE id_estancia=? AND tipo='ingreso'", (estancia,)).unwrap().unwrap();
+            let triaje = format!("accion=triaje&movimiento={movimiento}&anterior=0&clave=aaaa0000-0000-4000-a000-000000000098&nivel=3&hosp_campos%5Bpa%5D=115%2F70");
+            peticion("POST", &format!("{emergencia}/{estancia}/eventos"), &propia_sesion, &triaje, 303);
+            for codigo in ["008", "020"] {
+                let pdf = peticion("GET", &format!("{ficha}/formularios/{codigo}?pdf=1"), &propia_sesion, "", 200);
+                assert!(pdf.contains("application/pdf") && pdf.contains("115/70"));
+            }
             peticion("GET", &pdf, &ajena_sesion, "", 404);
             peticion("GET", &pdf, &restringida_sesion, "", 403);
             peticion("POST", &format!("{farmacia}/{orden}"), &propia_sesion, "estado=cancelada&hosp_resultado=Cancelacion+de+prueba", 303);
