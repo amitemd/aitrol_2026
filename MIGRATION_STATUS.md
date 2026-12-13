@@ -6,7 +6,7 @@ La captura de texto de Hospitalización convierte los campos a mayúsculas al es
 
 Triaje y Valoración guardan automáticamente y muestran el estado en el panel. Los demás flujos de registro clínico conservan sus acciones explícitas. La valoración incorpora alergias de selección múltiple con texto libre, antecedentes por categoría con catálogo y detalle contextual, y diagnósticos CIE-10 presuntivos y definitivos. El 008 refleja esos datos y la alerta de alergias del perfil está disponible desde la estancia.
 
-Los Select2 múltiples del área hospitalaria mantienen espacio para la búsqueda al escribir y junto a las opciones seleccionadas. Edge reprodujo el ancho de cero píxeles en el campo anterior y comprobó que el campo corregido admite texto visible.
+Los Select2 múltiples del área hospitalaria mantienen espacio para la búsqueda al escribir y junto a las opciones seleccionadas. Edge reprodujo el ancho de cero píxeles en el campo anterior y comprobó que el campo corregido admite texto visible, incluido un ancho de pantalla de 390 px con dos selecciones. En la solicitud de Cirugía, Edge buscó en el catálogo real del servidor de pruebas, seleccionó al profesional y volvió a abrir el buscador.
 
 La solicitud de Cirugía desde Emergencia usa Select2 para el procedimiento, el quirófano y el equipo responsable. Reutiliza las categorías de procedimientos quirúrgicos, los quirófanos de la agenda y de Ambulatorio y los profesionales activos de la empresa. La prueba HTTP en PostgreSQL descartable comprobó las tres selecciones, el aislamiento entre empresas y el guardado único ante reintentos.
 
@@ -607,6 +607,7 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 ### Solicitudes hospitalarias y Emergencia
 
 - La ficha nativa de Cirugía permite programar fecha, quirófano y equipo de la empresa, confirmar la preparación y registrar el inicio. Una reprogramación requiere confirmar de nuevo la preparación. El expediente compartido filtra por código, nombre o área y muestra el registro clínico en un visor de la misma vista. El modelo de consentimiento se enlaza al PDF del MSP publicado en 2024. Los registros de protocolo y preanestesia conservan las vistas clínicas de Aitrol. Quedan por integrar las plantillas oficiales verificadas de 017, 018, 018A, 019 y 060 y el control de solapamientos con la agenda quirúrgica.
+- La prueba HTTP sobre una copia descartable de MariaDB verificó el rechazo de un quirófano de otra empresa, la programación, el reintento sin alterar la preparación, la reprogramación, el inicio y el protocolo al completar. Edge verificó la búsqueda sin tildes y la apertura y el cierre del registro 018 en el visor. El PDF externo del MSP quedó pendiente de comprobación en el navegador.
 
 - Los desplegables nativos de las vistas de Ambulatorio y Hospitalización usan Select2. Comparten altura y alineación vertical. Edge verificó a 1440 y 390 px la agenda, la selección de camas por unidad en admisión, el cálculo de Glasgow y el desplegable dentro del diálogo de movimiento.
 
