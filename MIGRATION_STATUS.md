@@ -10,6 +10,8 @@ Los trámites de seguro quedan en el historial por pagador y comprobante. Hay es
 
 **Hospital → Formularios clínicos** reúne las vistas por estancia de los formularios MSP 001, 005, 006, 007, 008, 010, 012, 017 y 022 y del balance hídrico diario. Incluye captura de valoración preanestésica y balance. El catálogo presenta registros clínicos en HTML y enlaza la referencia del MSP.
 
+El flujo HTTP nativo se verificó con datos ficticios en MariaDB. Se confirmó el rechazo de un medicamento distinto al prescrito, el registro único ante reintentos, la consulta cifrada del expediente y el balance diario. Una factura de tres cargos revirtió por falta de stock sin dejar comprobante, asiento ni movimientos. Al reponer el stock, dos solicitudes simultáneas devolvieron la misma factura, con dos salidas de inventario, asiento cuadrado y trazabilidad hasta la aceptación interna por el seguro.
+
 ## Nombres físicos en PostgreSQL
 
 PostgreSQL 15 o posterior admite el esquema prefijado de Aitrol. Las tablas de aplicación pasan a `aitrol_datos` con prefijos por módulo y las vistas actualizables de `public` conservan los nombres que usan Laravel, Rust y los vínculos guardados en formularios. Por ejemplo, `public.af_activos.nombre` escribe en `aitrol_datos.af_activos.af_nombre`.
