@@ -374,12 +374,13 @@ async fn detalle(
     headers: HeaderMap,
     Path((tipo, id)): Path<(String, u64)>,
 ) -> Response {
+    let configuracion = estado.clone();
     administracion::ejecutar(
         estado,
         headers,
         Acceso::Operativo(PERMISO, "leer"),
         false,
-        move |db, s| ficha(db, &s, Tipo::validar(&s, &tipo)?, id, None, None),
+        move |db, s| ficha(db, &s, Tipo::validar(&s, &tipo)?, id, None, None, &configuracion),
     )
     .await
 }
@@ -394,14 +395,15 @@ async fn consultar_clave(
         Ok(datos) => datos,
         Err(respuesta) => return respuesta,
     };
+    let configuracion = estado.clone();
     administracion::ejecutar(estado, headers, Acceso::Operativo(PERMISO, "leer"), true, move |db, s| {
         let tipo = Tipo::validar(&s, &tipo)?;
         let clave = datos["clave_acceso"].as_str().unwrap_or_default().trim();
         cargar(db, &s, tipo, id, false)?;
         let mut respuesta = match consulta_clave::verificar(&s, clave) {
-            Ok(resultado) => ficha(db, &s, tipo, id, None, Some(&resultado))?,
+            Ok(resultado) => ficha(db, &s, tipo, id, None, Some(&resultado), &configuracion)?,
             Err(Error::Campo(_, mensaje)) if !s.json => {
-                let mut respuesta = ficha(db, &s, tipo, id, Some(mensaje), None)?;
+                let mut respuesta = ficha(db, &s, tipo, id, Some(mensaje), None, &configuracion)?;
                 *respuesta.status_mut() = StatusCode::UNPROCESSABLE_ENTITY;
                 respuesta
             }
@@ -419,6 +421,7 @@ fn ficha(
     id: u64,
     error: Option<&str>,
     consulta: Option<&consulta_clave::Consulta<'_>>,
+    configuracion: &Estado,
 ) -> Result<Response, Error> {
     let d = cargar(db, s, tipo, id, false)?;
     let estado = if d.anulado {
@@ -480,6 +483,12 @@ fn ficha(
             || d.factura_local_anterior(tipo);
         let tiene_xml = d.generado.is_some() || tipo.codigo == "01";
         let espera = recepcion_en_espera(estado);
+        let admite_envio = (tiene_xml || d.firmado.is_some())
+            && (!espera || (estado == Some("RECEPCION_INCIERTA") && d.firmado.is_some()));
+        let bloqueo = if admite_envio { bloqueo_produccion(db, s.empresa, &d.clave, configuracion)? } else { None };
+        if let Some(mensaje) = bloqueo {
+            write!(html,r#"<p class="alert alert-warning w-100 mb-0" role="status">{}</p>"#, e(mensaje)).unwrap();
+        }
         for (visible, accion, titulo) in [
             (d.puede_regenerar(tipo), "regenerar", "Regenerar XML"),
             (
@@ -493,8 +502,7 @@ fn ficha(
             ),
             (true, "consultar", "Consultar autorización"),
             (
-                (tiene_xml || d.firmado.is_some()) && !d.regenerado_pendiente()
-                    && (!espera || (estado == Some("RECEPCION_INCIERTA") && d.firmado.is_some())),
+                admite_envio && !d.regenerado_pendiente() && bloqueo.is_none(),
                 "reprocesar",
                 match (estado, d.clave.as_bytes().get(23)) {
                     (Some("RECEPCION_INCIERTA"), _) => "Reintentar envío al SRI",
@@ -504,7 +512,8 @@ fn ficha(
             ),
         ] {
             if visible {
-                write!(html,r#"<form method="post" action="{ruta}/accion/{accion}" data-ajax-action data-ajax-destino="{ruta}"><button class="btn btn-outline-primary">{titulo}</button></form>"#).unwrap();
+                let estilo = if accion == "reprocesar" { "btn-primary" } else { "btn-outline-primary" };
+                write!(html,r#"<form method="post" action="{ruta}/accion/{accion}" data-ajax-action data-ajax-urlencoded data-ajax-destino="{ruta}"><button class="btn {estilo}">{titulo}</button></form>"#).unwrap();
             }
         }
         html.push_str("</div>");
@@ -803,6 +812,16 @@ fn reenviar(estado_anterior: Option<&str>, estado_sri: &str, firmado: bool) -> b
     }
 }
 
+fn bloqueo_produccion(db: &mut Conexion, empresa: u64, clave: &str, configuracion: &Estado) -> Result<Option<&'static str>, Error> {
+    if clave.as_bytes().get(23) != Some(&b'2') {
+        return Ok(None);
+    }
+    if ambiente_sri(db, empresa, configuracion.fiscal.ambiente)? != 2 {
+        return Ok(Some("El ambiente guardado en la clave es Producción. Selecciona Producción en Empresas para habilitar su envío."));
+    }
+    Ok((!configuracion.sri_envio_produccion).then_some("El servidor tiene deshabilitado el envío al SRI en producción. Habilita AITROL_SRI_ENVIO_PRODUCCION=1 en la configuración activa de Aitrol Rust."))
+}
+
 async fn accion(
     State(estado): State<Estado>,
     headers: HeaderMap,
@@ -837,13 +856,8 @@ async fn accion(
                 if d.regenerado_pendiente() {
                     return Err(Error::Conflicto("Vuelve a firmar el XML regenerado antes de procesar el envío."));
                 }
-                if d.clave.as_bytes()[23] == b'2' {
-                    if ambiente_sri(db,s.empresa,configuracion.fiscal.ambiente)? != 2 {
-                        return Err(Error::Conflicto("El ambiente guardado en la clave es Producción. Selecciona Producción en Empresas para habilitar su envío."));
-                    }
-                    if !configuracion.sri_envio_produccion {
-                        return Err(Error::Conflicto("El servidor tiene deshabilitado el envío al SRI en producción."));
-                    }
+                if let Some(mensaje) = bloqueo_produccion(db,s.empresa,&d.clave,&configuracion)? {
+                    return Err(Error::Conflicto(mensaje));
                 }
             }
             let previo = d.estado.as_deref();
@@ -864,6 +878,9 @@ async fn accion(
                     firmar(db,&s,tipo,id,&mut d,&configuracion)?;
                 }
                 let firmado = d.firmado.as_deref().ok_or(Error::Base)?;
+                if firmado.len() > sri::LIMITE_XML_RECEPCION {
+                    return Err(Error::Campo("xml", "El XML firmado supera el límite de 320 KB del SRI para envíos individuales."));
+                }
                 validar_xml(tipo,&d.clave,firmado)?;
                 firma::validar_xml(&configuracion.raiz_proyecto,tipo.xml,firmado,true)
             })();
@@ -900,7 +917,7 @@ async fn accion(
                     Error::Base => (StatusCode::SERVICE_UNAVAILABLE,"El servidor no pudo completar la operación. Vuelve a intentarlo."),
                     _ => return Err(error),
                 };
-                let mut respuesta = ficha(db,&s,tipo,id,Some(mensaje),None)?;
+                let mut respuesta = ficha(db,&s,tipo,id,Some(mensaje),None,&configuracion)?;
                 *respuesta.status_mut() = estado;
                 return Ok(respuesta);
             }

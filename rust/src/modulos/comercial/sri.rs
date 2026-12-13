@@ -11,6 +11,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use super::dominio::Detalle;
 use crate::{
@@ -38,6 +39,13 @@ fn solicitar_autorizacion(
 }
 
 const LIMITE_RESPUESTA: usize = 1_048_576;
+pub(super) const LIMITE_XML_RECEPCION: usize = 320 * 1024;
+
+struct XmlRecepcion {
+    bytes: usize,
+    caracteres_base64: usize,
+    sha256: String,
+}
 
 pub(super) struct Intercambio {
     servicio: String,
@@ -46,6 +54,7 @@ pub(super) struct Intercambio {
     http: Option<u16>,
     cuerpo: String,
     error: Option<String>,
+    xml_recepcion: Option<XmlRecepcion>,
 }
 
 impl Intercambio {
@@ -57,6 +66,9 @@ impl Intercambio {
         json!({
             "servicio": self.servicio, "ambiente": self.ambiente, "url": self.url,
             "http": self.http, "cuerpo": self.cuerpo, "error": self.error,
+            "xml_recepcion": self.xml_recepcion.as_ref().map(|xml| json!({
+                "bytes": xml.bytes, "caracteres_base64": xml.caracteres_base64, "sha256": xml.sha256,
+            })),
         })
     }
 
@@ -68,6 +80,11 @@ impl Intercambio {
             http: registro["http"].as_u64().and_then(|codigo| u16::try_from(codigo).ok()),
             cuerpo: registro["cuerpo"].as_str()?.to_owned(),
             error: registro["error"].as_str().map(str::to_owned),
+            xml_recepcion: registro["xml_recepcion"].as_object().and_then(|xml| Some(XmlRecepcion {
+                bytes: usize::try_from(xml.get("bytes")?.as_u64()?).ok()?,
+                caracteres_base64: usize::try_from(xml.get("caracteres_base64")?.as_u64()?).ok()?,
+                sha256: xml.get("sha256")?.as_str()?.to_owned(),
+            })),
         })
     }
 
@@ -93,7 +110,7 @@ fn solicitar(
 ) -> Intercambio {
     let mut intercambio = Intercambio {
         servicio: servicio.into(), ambiente: String::new(), url: String::new(),
-        http: None, cuerpo: String::new(), error: None,
+        http: None, cuerpo: String::new(), error: None, xml_recepcion: None,
     };
     let Some((ambiente, servidor)) = destino(clave) else {
         intercambio.error = Some("El comprobante tiene un ambiente SRI inválido.".into());
@@ -167,6 +184,10 @@ pub(super) fn texto_original<'a>(intercambios: impl IntoIterator<Item = &'a Inte
         let estado_http = intercambio.http.map_or_else(|| "Sin respuesta HTTP".to_owned(), |codigo| format!("HTTP {codigo}"));
         writeln!(texto, "{} · {} · {estado_http}", intercambio.servicio, intercambio.ambiente).unwrap();
         writeln!(texto, "{}", intercambio.url).unwrap();
+        if let Some(xml) = &intercambio.xml_recepcion {
+            writeln!(texto, "XML preparado para recepción · {} bytes · Base64 {} caracteres · SHA-256 {}",
+                xml.bytes, xml.caracteres_base64, xml.sha256).unwrap();
+        }
         if let Some(error) = &intercambio.error {
             writeln!(texto, "Transporte: {error}").unwrap();
         }
@@ -266,10 +287,21 @@ pub(super) fn transmitir(
 ) -> Resultado {
     let contenido = STANDARD.encode(xml);
     let cuerpo = format!(r#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:sri="http://ec.gob.sri.ws.recepcion"><soap:Body><sri:validarComprobante><xml>{contenido}</xml></sri:validarComprobante></soap:Body></soap:Envelope>"#);
-    let respuesta = solicitar(clave, "RecepcionComprobantesOffline", &cuerpo, #[cfg(test)] simulador);
+    let mut respuesta = solicitar(clave, "RecepcionComprobantesOffline", &cuerpo, #[cfg(test)] simulador);
+    respuesta.xml_recepcion = Some(XmlRecepcion {
+        bytes: xml.len(),
+        caracteres_base64: contenido.len(),
+        sha256: format!("{:x}", Sha256::digest(xml.as_bytes())),
+    });
     let mut resultado = match respuesta.cuerpo_exitoso() {
         Some(cuerpo) => interpretar_recepcion(cuerpo, clave),
-        None => Resultado::nuevo("RECEPCION_INCIERTA", "La recepción del XML no se pudo confirmar. Revisa la respuesta original."),
+        None => {
+            let mensaje = respuesta.http.map_or_else(
+                || "No se obtuvo una respuesta HTTP del servicio de recepción del SRI.".to_owned(),
+                |codigo| format!("El servicio de recepción del SRI devolvió HTTP {codigo}."),
+            );
+            Resultado::nuevo("RECEPCION_INCIERTA", &format!("{mensaje} Revisa la respuesta original."))
+        }
     };
     resultado.intercambios.push(respuesta);
     resultado
@@ -283,13 +315,23 @@ fn interpretar_recepcion(cuerpo: &str, clave: &str) -> Resultado {
     match respuesta.valor("estado") {
         "RECIBIDA" => Resultado::nuevo("RECEPCION_CONFIRMADA", "El SRI recibió el XML firmado. Consulta la autorización cuando el SRI haya procesado el comprobante."),
         "DEVUELTA" => {
-            let Some(documento) = respuesta.hijo("comprobantes").and_then(|nodo| nodo.hijo("comprobante"))
-                .filter(|documento| documento.valor("claveAcceso") == clave) else { return invalida(); };
-            let mensajes = mensajes(documento);
-            let estado = if mensajes.iter().any(|mensaje| mensaje.starts_with("70 ") || mensaje.starts_with("43 ")) {
+            let mut documentos = respuesta.hijo("comprobantes").into_iter().flat_map(|nodo| &nodo.hijos)
+                .filter(|nodo| nodo.nombre() == "comprobante");
+            let mut avisos = mensajes(respuesta);
+            if let Some(documento) = documentos.next() {
+                let clave_recibida = documento.valor("claveAcceso");
+                if documentos.next().is_some() || (!clave_recibida.is_empty() && clave_recibida != clave) {
+                    return invalida();
+                }
+                avisos.extend(mensajes(documento));
+            }
+            if avisos.is_empty() {
+                avisos.push("El SRI devolvió el XML sin un motivo detallado.".into());
+            }
+            let estado = if avisos.iter().any(|mensaje| matches!(mensaje.split_whitespace().next(), Some("70" | "43"))) {
                 "EN_PROCESO"
             } else { "RECEPCION_RECHAZADA" };
-            Resultado { estado, mensajes, xml: None, intercambios: Vec::new() }
+            Resultado { estado, mensajes: avisos, xml: None, intercambios: Vec::new() }
         }
         _ => invalida(),
     }
@@ -359,6 +401,41 @@ mod pruebas {
     use super::*;
 
     #[test]
+    fn recepcion_de_produccion_envia_el_xml_firmado_en_una_sola_capa_base64() {
+        let clave = format!("{}2{}", "0".repeat(23), "0".repeat(25));
+        let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<factura><descripcion>Atención &amp; salud</descripcion><ds:Signature xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"/></factura>\n";
+        let simulador = move |url: &str, soap: &str| {
+            assert_eq!(url, "https://cel.sri.gob.ec/comprobantes-electronicos-ws/RecepcionComprobantesOffline");
+            let solicitud = super::super::xml::leer(soap).unwrap();
+            let contenido = solicitud.hijo("Body").unwrap().hijo("validarComprobante").unwrap().valor("xml");
+            assert_eq!(STANDARD.decode(contenido).unwrap(), xml.as_bytes());
+            (200, "<Envelope><Body><validarComprobanteResponse><RespuestaRecepcionComprobante><estado>RECIBIDA</estado><comprobantes/></RespuestaRecepcionComprobante></validarComprobanteResponse></Body></Envelope>".into())
+        };
+
+        let resultado = transmitir(&clave, xml, Some(&simulador));
+
+        assert_eq!(resultado.estado, "RECEPCION_CONFIRMADA");
+        let intercambio = Intercambio::desde_json(&resultado.intercambios[0].json()).unwrap();
+        let registro = texto_original([&intercambio]);
+        assert!(registro.contains(&format!("{} bytes · Base64 {} caracteres · SHA-256 {:x}",
+            xml.len(), STANDARD.encode(xml).len(), Sha256::digest(xml.as_bytes()))));
+    }
+
+    #[test]
+    fn una_devolucion_sin_clave_conserva_el_motivo_de_recepcion() {
+        let respuesta = |detalle| format!("<Envelope><Body><validarComprobanteResponse><RespuestaRecepcionComprobante><estado>DEVUELTA</estado>{detalle}</RespuestaRecepcionComprobante></validarComprobanteResponse></Body></Envelope>");
+        let estructura = "<mensajes><mensaje><identificador>35</identificador><mensaje>DOCUMENTO INVÁLIDO</mensaje></mensaje></mensajes>";
+        let xml = respuesta(format!("<comprobantes><comprobante>{estructura}</comprobante></comprobantes>"));
+        let otro = xml.replace("<comprobante>", "<comprobante><claveAcceso>otra</claveAcceso>");
+        let en_proceso = xml.replace(">35<", ">70<");
+        let rechazo = interpretar_recepcion(&xml, "clave");
+        assert_eq!(rechazo.estado, "RECEPCION_RECHAZADA");
+        assert_eq!(rechazo.mensajes, ["35 DOCUMENTO INVÁLIDO"]);
+        assert_eq!(interpretar_recepcion(&otro, "clave").estado, "RECEPCION_INCIERTA");
+        assert_eq!(interpretar_recepcion(&en_proceso, "clave").estado, "EN_PROCESO");
+    }
+
+    #[test]
     fn el_ambiente_de_la_clave_determina_el_servidor() {
         let clave = |ambiente| format!("{}{ambiente}{}", "0".repeat(23), "0".repeat(25));
         assert_eq!(destino(&clave('1')), Some(("Pruebas", "celcer.sri.gob.ec")));
@@ -380,6 +457,7 @@ mod pruebas {
             http: Some(500),
             cuerpo: String::from_utf8(cuerpo.to_vec()).unwrap(),
             error: None,
+            xml_recepcion: None,
         };
         let guardada = Intercambio::desde_json(&respuesta.json()).unwrap();
         assert_eq!(guardada.cuerpo, respuesta.cuerpo);

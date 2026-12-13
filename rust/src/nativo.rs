@@ -1976,8 +1976,19 @@ mod pruebas {
             let consultar = format!("{documento}/accion/consultar");
             assert!(pedir("GET",&documento,&sesion,"",200).contains("Enviar al SRI (Pruebas)"));
             pedir("POST",&procesar,&sesion_ajena,"{}",404);
+            db.exec_drop("UPDATE com_firmas_facturas SET xml_firmado=? WHERE id_empresa=? AND id_documento=?",
+                (STANDARD.encode(nuevo),empresa,factura)).unwrap();
+            assert!(pedir("POST",&procesar,&sesion,"{}",422).contains("El XML no coincide"));
+            assert!(servicios_sri.lock().unwrap().is_empty());
+            db.exec_drop("UPDATE com_firmas_facturas SET xml_firmado=? WHERE id_empresa=? AND id_documento=?",
+                (nuevo,empresa,factura)).unwrap();
             assert!(pedir("POST",&procesar,&sesion,"{}",200).contains("Recepción incierta"));
             assert_eq!(*servicios_sri.lock().unwrap(), vec![("recepción", nuevo.to_owned())]);
+            let intento: u64 = db.exec_first("SELECT id FROM com_sri_consultas WHERE id_empresa=? AND id_documento=? AND estado='RECEPCION_INCIERTA' ORDER BY id DESC LIMIT 1",
+                (empresa,factura)).unwrap().unwrap();
+            let respuesta = pedir("GET",&format!("{documento}/respuesta-sri/{intento}"),&sesion,"",200);
+            assert!(respuesta.contains("RecepcionComprobantesOffline · Pruebas · HTTP 503"));
+            assert!(respuesta.contains(&format!("SHA-256 {:x}",Sha256::digest(nuevo.as_bytes()))));
             registrar_estado(&mut db,"SIN_RESPUESTA");
             let ficha = pedir("GET",&documento,&sesion,"",200);
             assert!(ficha.contains("Reintentar envío al SRI") && !ficha.contains("Regenerar XML"));
@@ -2019,6 +2030,8 @@ mod pruebas {
                 VALUES (?,?,'ventas','documentos',?,'Comprador',?,1000,150,1150,?) RETURNING id",
                 (empresa,sucursal,&produccion.numero,&fecha_factura,&fiscal_produccion)).unwrap().unwrap();
             let procesar_produccion = format!("{bandeja}/facturas/{factura_produccion}/accion/reprocesar");
+            let ficha_produccion = pedir("GET",&format!("{bandeja}/facturas/{factura_produccion}"),&sesion,"",200);
+            assert!(ficha_produccion.contains("AITROL_SRI_ENVIO_PRODUCCION=1") && !ficha_produccion.contains("Enviar al SRI (Producción)"));
             assert!(pedir("POST",&procesar_produccion,&sesion,"{}",409)
                 .contains("tiene deshabilitado el envío al SRI en producción"));
             pedir("PUT",&empresa_url,&sesion,&datos_ambiente(json!("")),200);
