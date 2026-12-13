@@ -29,6 +29,10 @@ use super::hospital::{
     abierta, cerrar, exigir, id_valido, inicio_ficha, opciones, requerido, requerido_mayusculo, texto, texto_mayusculo,
 };
 
+#[path = "dosis.rs"]
+mod dosis;
+pub(super) use dosis::{conciliar_al_egreso,tiene_prescripcion_vigente};
+
 pub(crate) const RUTA_ADMIN: &str = "/administracion/cuentas-hospitalarias";
 const FICHA: &str = "hospitalizacion.ficha";
 const VENTAS: &str = "ventas.documentos.index";
@@ -54,6 +58,8 @@ pub(super) fn rutas() -> Router<Estado> {
             get(consumos).post(registrar),
         )
         .route("/hospital/consumos/productos", get(productos))
+        .route("/hospital/estancias/{id}/consumos/dosis", post(dosis::programar))
+        .route("/hospital/estancias/{id}/consumos/dosis/{dosis}/resultado", post(dosis::no_administrar))
         .route(RUTA_ADMIN, get(cuentas))
         .route(
             "/administracion/cuentas-hospitalarias/pagadores",
@@ -205,56 +211,82 @@ async fn consumos(
         let mut html=inicio_ficha(&s,&unidad,"Consumos de la estancia");
         let enlaces=format!(r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}">Ficha de estancia</a>"#);
         html.push_str(&super::vista::encabezado_estancia(&paciente,&[("Estancia",&id.to_string())],&enlaces));
+        let seleccion=q.get("solicitud").and_then(|v|v.parse::<u64>().ok());
+        let dosis=q.get("dosis").and_then(|v|v.parse::<u64>().ok());
+        let dosis_elegida=dosis::panel(&mut html,db,&s,id,activa,cifrado.as_deref(),seleccion,dosis)?;
         if activa && cifrado.is_some() && AREAS_CAPTURA.iter().any(|area| puede_capturar(&s,area)) {
             let clave=identificador().ok_or(Error::Base)?;
-            write!(html,r#"<section class="amb-panel"><div class="amb-panel-head"><h2>Registrar ejecución</h2></div>
+            write!(html,r#"<section class="amb-panel" id="registrar-consumo"><div class="amb-panel-head"><h2>Registrar ejecución</h2></div>
                 <form class="amb-form p-3" method="post" action="{ruta}">
                 <input type="hidden" name="clave" value="{clave}">
                 <label>Tipo<select name="tipo" required>"#).unwrap();
             opciones(&mut html,TIPOS);
             html.push_str(r#"</select></label><label>Orden de la estancia<select name="id_solicitud"><option value="">Sin orden para insumo o servicio</option>"#);
-            let seleccion=q.get("solicitud").and_then(|v|v.parse::<u64>().ok());
-            let ordenes: Vec<(u64,String,String,String)> = db.exec(
-                "SELECT id,area,estado,contenido FROM hosp_solicitudes WHERE id_estancia=? AND estado='completada'
-                 ORDER BY id DESC LIMIT 200",(id,))?;
-            for (orden,area,_,contenido) in ordenes {
+            let seleccion=dosis_elegida.map(|(_,orden)|orden).or(seleccion);
+            let ordenes: Vec<(u64,String,String)> = db.exec(
+                "SELECT id,area,contenido FROM hosp_solicitudes WHERE id_estancia=? AND estado='completada'
+                 ORDER BY CASE WHEN id=COALESCE(?,id) THEN 0 ELSE 1 END,id DESC LIMIT 200",(id,seleccion))?;
+            let mut medicamento=None;
+            for (orden,area,contenido) in ordenes {
                 let habilitado=TIPOS.iter().filter_map(|(tipo,_)|area_captura(tipo,Some(&area)).ok()).any(|a|puede_capturar(&s,a));
                 if habilitado {
                     let datos=cifrado.as_deref().and_then(|c|c.abrir(&contenido).ok()).unwrap_or_default();
                     let titulo=datos["titulo"].as_str().unwrap_or(&area);
                     let elegido=if seleccion==Some(orden) {" selected"} else {""};
+                    if seleccion == Some(orden) && area == "farmacia"
+                        && let Some(producto)=datos["id_producto"].as_u64() {
+                        medicamento=Some((producto,titulo.to_owned()));
+                    }
                     write!(html,r#"<option value="{orden}"{elegido}>#{orden} · {} · {}</option>"#,e(&area),e(titulo)).unwrap();
                 }
             }
-            html.push_str(r#"</select></label><label>Producto o servicio del catálogo
-                <select name="id_producto" data-select2-url="/hospital/consumos/productos" data-select2-min="0" required><option value="">Buscar por nombre o código</option></select></label>
-                <label>Cantidad en la unidad del catálogo<input name="cantidad" type="number" min="0.001" max="1000000" step="0.001" required></label>
-                <details><summary>Datos de administración de medicamentos</summary>
+            html.push_str("</select></label>");
+            if let Some((dosis,_))=dosis_elegida {
+                write!(html,r#"<input type="hidden" name="id_dosis" value="{dosis}">"#).unwrap();
+            } else {
+                html.push_str("<p>Para administrar un medicamento, abre la dosis programada desde la lista.</p>");
+            }
+            html.push_str(r#"<label>Producto o servicio del catálogo
+                <select name="id_producto" data-select2-url="/hospital/consumos/productos" data-select2-min="0" required><option value="">Buscar por nombre o código</option>"#);
+            if let Some((producto,nombre))=medicamento.as_ref() {
+                write!(html,r#"<option value="{producto}" selected>{}</option>"#,e(nombre)).unwrap();
+            }
+            html.push_str(r#"</select></label>
+                <label>Cantidad en la unidad del catálogo<input name="cantidad" type="number" min="0.001" max="1000000" step="0.001" required></label>"#);
+            write!(html,r#"<details{}><summary>Datos de administración de medicamentos</summary>
                     <label>Dosis administrada y unidad<input name="dosis" maxlength="100" data-hosp-conservar-texto></label>
                     <label>Vía de administración<input name="via" maxlength="80"></label>
                     <label>Fecha y hora de administración<input type="datetime-local" name="administrado_en"></label>
                 </details>
                 <label>Constancia clínica<textarea name="detalle" maxlength="2000"></textarea></label>
-                <button class="amb-btn hosp-btn-action" type="submit">Registrar consumo</button></form></section>"#);
+                <button class="amb-btn hosp-btn-action" type="submit">{}</button></form></section>"#,
+                if medicamento.is_some() {" open"} else {""},
+                if medicamento.is_some() {"Registrar administración"} else {"Registrar consumo"}).unwrap();
         }
-        let filas: Vec<(String,String,String,u64,String,Option<String>)>=db.exec(
-            "SELECT c.tipo,c.area,p.nombre,c.cantidad_milesimas,CONCAT_WS('',c.created_at),c.detalle
-             FROM hosp_consumos c JOIN inv_productos p ON p.id=c.id_producto
-             WHERE c.id_estancia=? ORDER BY c.id DESC LIMIT 100",(id,))?;
+        type Registro=(String,String,String,u64,String,Option<String>,Option<String>,Option<u64>);
+        let filas: Vec<Registro>=db.exec(
+            "SELECT c.tipo,c.area,p.nombre,c.cantidad_milesimas,CONCAT_WS('',c.created_at),c.detalle,u.name,c.id_solicitud
+             FROM hosp_consumos c JOIN inv_productos p ON p.id=c.id_producto AND p.id_empresa=?
+             LEFT JOIN users u ON u.id=c.id_usuario
+             WHERE c.id_estancia=? ORDER BY c.id DESC LIMIT 100",(s.empresa,id))?;
         html.push_str(r#"<section class="amb-panel"><div class="amb-panel-head"><h2>Últimos consumos registrados</h2></div><div class="hosp-panel-contenido">"#);
-        for (tipo,area,nombre,cantidad,fecha,detalle) in filas {
+        for (tipo,area,nombre,cantidad,fecha,detalle,registrado_por,orden) in filas {
             if !s.cuenta.permiso(&super::servicios::permiso(&area), "leer") {
                 continue;
             }
             let datos=detalle.and_then(|d|cifrado.as_deref()?.abrir(&d).ok()).unwrap_or_default();
             let nota=datos.as_str().or_else(||datos["nota"].as_str()).unwrap_or_default();
-            let administracion=[datos["dosis"].as_str(),datos["via"].as_str(),datos["administrado_en"].as_str()]
-                .into_iter().flatten().collect::<Vec<_>>().join(" · ");
-            write!(html,r#"<article class="amb-record"><strong>{}</strong><p>{} · {} · {}</p><p>{}</p></article>"#,
-                e(&nombre),super::hospital::etiqueta(TIPOS,&tipo),decimal(cantidad,3),super::listado::fecha_visible(&fecha),e(&nota)).unwrap();
-            if !administracion.is_empty() {
-                write!(html,"<p>{}</p>",e(&administracion)).unwrap();
+            write!(html,r#"<article class="amb-record"><strong>{}</strong><p>{} · {}</p>"#,
+                e(&nombre),super::hospital::etiqueta(TIPOS,&tipo),decimal(cantidad,3)).unwrap();
+            if let Some(momento)=datos["administrado_en"].as_str() {
+                write!(html,"<p>Administrado el {} · {} · {}</p>",e(&super::listado::fecha_visible(momento)),
+                    e(datos["dosis"].as_str().unwrap_or_default()),e(datos["via"].as_str().unwrap_or_default())).unwrap();
             }
+            write!(html,"<p>Registro: {} · {}</p>",e(&super::listado::fecha_visible(&fecha)),
+                e(registrado_por.as_deref().unwrap_or("Usuario sin identificar"))).unwrap();
+            if let Some(orden)=orden { write!(html,"<p>Orden #{orden}</p>").unwrap(); }
+            if !nota.is_empty() { write!(html,"<p>{}</p>",e(nota)).unwrap(); }
+            html.push_str("</article>");
         }
         html.push_str("</div></section>");
         Ok(cerrar("Consumos de la estancia",html))
@@ -280,6 +312,10 @@ async fn registrar(
         let tipo=super::hospital::opcion(&datos,"tipo",TIPOS)?;
         let producto=id_valido(&datos["id_producto"],"id_producto")?.ok_or(Error::Campo("id_producto","Selecciona un producto."))?;
         let orden=id_valido(&datos["id_solicitud"],"id_solicitud")?;
+        let dosis=id_valido(&datos["id_dosis"],"id_dosis")?;
+        if dosis.is_some() && tipo!="medicamento" {
+            return Err(Error::Campo("tipo","Una dosis programada corresponde a un medicamento."));
+        }
         let cantidad=importe(&datos,"cantidad",3,1_000_000_000)?;
         let nota=datos_consumo(&datos,tipo)?;
         let cifrado = cifrado.as_deref().ok_or(Error::Conflicto("Falta configurar el cifrado clínico."))?;
@@ -292,17 +328,19 @@ async fn registrar(
             };
             let area=area_captura(tipo,origen.as_ref().map(|(area,_)|area.as_str()))?;
             exigir(&s,&super::servicios::permiso(area),"actualizar")?;
-            type Registro = (u64,String,u64,Option<u64>,u64,Option<String>);
+            type Registro = (u64,String,u64,Option<u64>,u64,Option<String>,Option<u64>);
             let anterior: Option<Registro>=db.exec_first(
-                "SELECT id_usuario,tipo,cantidad_milesimas,id_solicitud,id_producto,detalle FROM hosp_consumos WHERE id_estancia=? AND clave=?",(id,clave))?;
-            if let Some((actor,registrado,unidades,referencia,articulo,detalle))=anterior {
+                "SELECT c.id_usuario,c.tipo,c.cantidad_milesimas,c.id_solicitud,c.id_producto,c.detalle,d.id
+                 FROM hosp_consumos c LEFT JOIN hosp_dosis_programadas d ON d.id_consumo=c.id
+                 WHERE c.id_estancia=? AND c.clave=?",(id,clave))?;
+            if let Some((actor,registrado,unidades,referencia,articulo,detalle,dosis_guardada))=anterior {
                 let detalle = detalle.map(|dato| cifrado.abrir(&dato).map_err(|_|Error::Base)).transpose()?.map(|mut dato| {
                     if let Some(texto)=dato.as_str() { return json!(texto.to_uppercase()); }
                     super::hospital::normalizar_campos_guardados(&mut dato,&["nota","via"]);
                     dato
                 });
                 if actor==s.cuenta.usuario.id && registrado==tipo && unidades==cantidad && referencia==orden
-                    && articulo==producto && detalle==nota {
+                    && articulo==producto && detalle==nota && dosis_guardada==dosis {
                     return Ok(());
                 }
                 return Err(Error::Conflicto("La clave de registro ya corresponde a otro consumo."));
@@ -310,6 +348,7 @@ async fn registrar(
             abierta(db,s.empresa,id)?;
             validar_producto(db,s.empresa,producto,matches!(tipo,"medicamento"|"insumo"))?;
             if tipo == "medicamento" && let Some((_,contenido)) = &origen {
+                dosis::validar_para_administracion(db,dosis,orden)?;
                 let prescripcion = cifrado.abrir(contenido).map_err(|_|Error::Base)?;
                 match prescripcion["id_producto"].as_u64() {
                     Some(prescrito) if prescrito == producto => (),
@@ -319,8 +358,12 @@ async fn registrar(
             }
             let nota=nota.as_ref().map(|nota| cifrado.sellar_valor(nota).map_err(|_|Error::Base)).transpose()?;
             let marca=marca(db);
-            db.exec_drop(&format!("INSERT INTO hosp_consumos (id_estancia,id_solicitud,id_usuario,id_producto,clave,tipo,area,cantidad_milesimas,detalle,created_at,updated_at)
+            let consumo=crate::modulos::empresas::insertar_id(db,&format!("INSERT INTO hosp_consumos (id_estancia,id_solicitud,id_usuario,id_producto,clave,tipo,area,cantidad_milesimas,detalle,created_at,updated_at)
                 VALUES (?,?,?,?,?,?,?,?,?,{marca},{marca})"),(id,orden,s.cuenta.usuario.id,producto,clave,tipo,area,cantidad,nota.as_deref()))?;
+            if let Some(dosis)=dosis {
+                db.exec_drop(&format!("UPDATE hosp_dosis_programadas SET estado='administrada',id_consumo=?,id_responsable=?,resuelta_at={marca} WHERE id=?"),
+                    (consumo,s.cuenta.usuario.id,dosis))?;
+            }
             Ok(())
         })?;
         Ok(Redirect::to(&format!("/hospital/estancias/{id}/consumos")).into_response())
@@ -332,18 +375,15 @@ fn datos_consumo(datos:&Value,tipo:&str)->Result<Option<Value>,Error> {
     let dosis=texto(datos,"dosis",100)?;
     let via=texto_mayusculo(datos,"via",80)?;
     let momento=texto(datos,"administrado_en",16)?;
-    if dosis.is_some() || via.is_some() || momento.is_some() {
-        if tipo!="medicamento" {
-            return Err(Error::Campo("dosis","Los datos de administración corresponden a medicamentos."));
-        }
+    if tipo=="medicamento" {
         let dosis=dosis.ok_or(Error::Campo("dosis","Indica la dosis y su unidad."))?;
         let via=via.ok_or(Error::Campo("via","Indica la vía de administración."))?;
         let momento=momento.filter(|v|super::servicios::fecha_hora_valida(v))
             .ok_or(Error::Campo("administrado_en","Indica la fecha y hora de administración."))?;
         return Ok(Some(json!({"nota":nota,"dosis":dosis,"via":via,"administrado_en":momento})));
     }
-    if tipo=="medicamento" && nota.is_none() {
-        return Err(Error::Campo("detalle","Registra la dosis, vía y hora de administración."));
+    if dosis.is_some() || via.is_some() || momento.is_some() {
+        return Err(Error::Campo("dosis","Los datos de administración corresponden a medicamentos."));
     }
     Ok(nota.map(|nota|json!(nota)))
 }

@@ -139,6 +139,20 @@ const MOVIMIENTO: &str =
     AND (m.tipo='ingreso' OR (m.tipo='traslado' AND (SELECT a.unidad FROM hosp_movimientos a
         WHERE a.id_estancia=m.id_estancia AND a.id<m.id ORDER BY a.id DESC LIMIT 1)<>'emergencia'))
     ORDER BY m.id DESC LIMIT 1";
+const SALIDA: &str = "SELECT s.id FROM hosp_movimientos s
+    WHERE s.id_estancia=m.id_estancia AND s.id>m.id
+    AND (s.tipo='egreso' OR (s.tipo='traslado' AND s.unidad<>'emergencia'))
+    ORDER BY s.id LIMIT 1";
+
+fn estado_atencion(fase: &str, destino: Option<&str>, egreso: Option<&str>) -> String {
+    if let Some(egreso) = egreso {
+        super::hospital::etiqueta(super::hospital::EGRESOS, egreso).into()
+    } else if let Some(destino) = destino {
+        format!("Traslado a {}", super::hospital::nombre_unidad(destino))
+    } else {
+        etiqueta(FASES, fase).into()
+    }
+}
 
 pub(super) fn rutas() -> Router<Estado> {
     Router::new()
@@ -242,16 +256,39 @@ async fn pantalla(
         if let Some(id)=id {
             let ingreso=ingreso(db,sesion.empresa,id,false)?;
             let (anterior,fase,nivel)=ultimo(db,ingreso.movimiento)?;
+            let salida: Option<(String,Option<String>,String)> = if ingreso.activo { None } else {
+                db.exec_first(format!("SELECT s.unidad,CASE WHEN s.tipo='egreso' THEN e.egreso END,CONCAT_WS('',s.created_at)
+                    FROM hosp_movimientos m JOIN hosp_estancias e ON e.id=m.id_estancia
+                    JOIN hosp_movimientos s ON s.id=({SALIDA}) WHERE m.id=?"),(ingreso.movimiento,))?
+            };
+            let estado = salida.as_ref().map_or_else(|| {
+                if ingreso.activo { estado_atencion(&fase,None,None) } else { "Atención cerrada".into() }
+            }, |(unidad,egreso,_)| estado_atencion(&fase,Some(unidad),egreso.as_deref()));
             let autorizado=sesion.cuenta.permiso(PERMISO,"escribir");
             let puede_registrar=ingreso.activo && cifrado.is_some() && autorizado;
             let puede_ver_ficha = sesion.cuenta.permiso("hospitalizacion.ficha", "leer");
             let mut enlaces = format!(r#"<a class="amb-btn amb-btn-on-blue" href="{RUTA_EMERGENCIA}">Volver a la cola</a>"#);
             if puede_ver_ficha {
-                write!(enlaces, r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}">Ficha, traslado y egreso</a>"#).unwrap();
+                let ficha=format!("/hospital/estancias/{id}");
+                if ingreso.activo && sesion.cuenta.permiso("hospitalizacion.servicios.cirugia","leer") {
+                    let caso:Option<u64>=db.exec_first("SELECT id FROM hosp_solicitudes WHERE id_estancia=? AND area='cirugia'
+                        AND estado<>'cancelada' ORDER BY id DESC LIMIT 1",(id,))?;
+                    if let Some(caso)=caso {
+                        write!(enlaces,r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/servicios/cirugia/solicitudes/{caso}">Abrir caso de Cirugía</a>"#).unwrap();
+                    } else if sesion.cuenta.permiso("hospitalizacion.servicios.cirugia","escribir") {
+                        write!(enlaces,r##"<a class="amb-btn amb-btn-on-blue" href="{RUTA_EMERGENCIA}?estancia={id}&amp;trabajo=cirugia#panel-clinico">Solicitar cirugía</a>"##).unwrap();
+                    }
+                }
+                if ingreso.activo && cifrado.is_some() && sesion.cuenta.permiso(super::hospital::ALTAS,"leer")
+                    && sesion.cuenta.permiso(super::hospital::ALTAS,"actualizar") {
+                    write!(enlaces, r##"<a class="amb-btn amb-btn-on-blue" href="{ficha}?trabajo=alta#panel-clinico">Registrar egreso</a>"##).unwrap();
+                }
+                write!(enlaces, r#"<a class="amb-btn amb-btn-on-blue" href="{ficha}">Ficha de estancia</a>"#).unwrap();
             }
-            html.push_str(&super::vista::encabezado_estancia(&ingreso.paciente, &[
-                ("Fase", etiqueta(FASES, &fase)), ("Prioridad", prioridad(nivel).unwrap_or("Sin nivel")),
-            ], &enlaces));
+            let fecha_salida=salida.as_ref().map(|(_,_,fecha)| super::listado::fecha_visible(fecha));
+            let mut estados=vec![("Estado en Emergencia",estado.as_str()),("Prioridad",prioridad(nivel).unwrap_or("Sin nivel"))];
+            if let Some(fecha)=fecha_salida.as_deref() { estados.push(("Salida",fecha)); }
+            html.push_str(&super::vista::encabezado_estancia(&ingreso.paciente,&estados,&enlaces));
             let base = format!("{RUTA_EMERGENCIA}?estancia={id}");
             let mut vista = VistaEstancia::nueva(base, &q);
             if !q.contains_key("trabajo") && !q.contains_key("consulta") {
@@ -342,9 +379,11 @@ async fn pantalla(
             let fase = listado::opcion(&q, "fase", &fases)?;
             let nivel = listado::opcion(&q, "prioridad", &niveles)?;
             let fase_activa = if fase == "salidas" { "" } else { fase };
-            let mut sql = format!("SELECT e.id,TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),CONCAT_WS('',m.created_at),COALESCE(h.fase,'sin_triaje'),h.nivel
+            let mut sql = format!("SELECT e.id,TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),CONCAT_WS('',m.created_at),COALESCE(h.fase,'sin_triaje'),h.nivel,
+                salida.unidad,CASE WHEN salida.tipo='egreso' THEN e.egreso END
                 FROM hosp_estancias e JOIN personas p ON p.id=e.id_persona JOIN hosp_movimientos m ON m.id=({MOVIMIENTO})
                 LEFT JOIN hosp_emergencia_eventos h ON h.id=(SELECT r.id FROM hosp_emergencia_eventos r WHERE r.id_movimiento=m.id ORDER BY r.id DESC LIMIT 1)
+                LEFT JOIN hosp_movimientos salida ON salida.id=({SALIDA})
                 WHERE e.id_empresa=? AND (e.unidad='emergencia' AND e.egreso_at IS NULL)=? AND (COALESCE(?,'')='' OR COALESCE(h.fase,'sin_triaje')=?)");
             let mut valores = vec![sesion.empresa.into(), (fase != "salidas").into(), fase_activa.into(), fase_activa.into()];
             if let Ok(nivel) = nivel.parse::<u8>() {
@@ -354,7 +393,8 @@ async fn pantalla(
             filtro.aplicar(&mut sql, &mut valores, listado::PACIENTE, Some("m.created_at"));
             sql.push_str(" ORDER BY COALESCE(h.nivel,6),m.id LIMIT 26 OFFSET ?");
             valores.push(((pagina - 1) * 25).into());
-            let filas: Vec<(u64, String, String, String, Option<u8>)> = db.exec(sql, mysql::Params::Positional(valores))?;
+            type Fila = (u64, String, String, String, Option<u8>, Option<String>, Option<String>);
+            let filas: Vec<Fila> = db.exec(sql, mysql::Params::Positional(valores))?;
             let mut accesos = vec![
                 ("/hospital/servicios/emergencia?fase=sin_triaje", "Sin triaje", "Pacientes por clasificar", "clipboard2-plus"),
                 ("/hospital/servicios/emergencia?fase=atencion", "En atención", "Valoraciones en curso", "activity"),
@@ -373,10 +413,13 @@ async fn pantalla(
             if filas.is_empty() {
                 listado::vacio(&mut html, "Sin pacientes en esta selección.", "ambulance");
             } else {
-                html.push_str(r#"<div class="amb-table-wrap"><table class="amb-table"><thead><tr><th>Ingreso a Emergencia</th><th>Paciente</th><th>Fase</th><th>Prioridad</th><th>Acción</th></tr></thead><tbody>"#);
-                for (id, paciente, ingreso, fase, nivel) in filas.iter().take(25) {
+                html.push_str(r#"<div class="amb-table-wrap"><table class="amb-table"><thead><tr><th>Ingreso a Emergencia</th><th>Paciente</th><th>Estado en Emergencia</th><th>Prioridad</th><th>Acción</th></tr></thead><tbody>"#);
+                for (id, paciente, ingreso, fase_clinica, nivel, destino, egreso) in filas.iter().take(25) {
+                    let estado = if fase == "salidas" && destino.is_none() { "Atención cerrada".into() } else {
+                        estado_atencion(fase_clinica,destino.as_deref(),egreso.as_deref())
+                    };
                     write!(html,r#"<tr><td>{}</td><td><strong>{}</strong></td><td><span class="amb-badge">{}</span></td><td>{}</td><td><a class="amb-btn amb-small" href="{RUTA_EMERGENCIA}?estancia={id}">Abrir atención</a></td></tr>"#,
-                        listado::fecha_visible(ingreso), e(paciente), etiqueta(FASES,fase), prioridad(*nivel).unwrap_or("Sin nivel")).unwrap();
+                        listado::fecha_visible(ingreso), e(paciente), e(&estado), prioridad(*nivel).unwrap_or("Sin nivel")).unwrap();
                 }
                 html.push_str("</tbody></table></div>");
             }

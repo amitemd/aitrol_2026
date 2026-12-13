@@ -680,7 +680,11 @@ pub(super) async fn bandeja(
             if !relacionada && (!se_puede_elegir || unidad.is_some_and(|u| u != ubicacion)) {
                 return Err(Error::Estado(StatusCode::NOT_FOUND));
             }
-            let enlaces = enlaces_proceso(&sesion, estancia, &base, "Ver toda la bandeja");
+            let mut enlaces = enlaces_proceso(&sesion, estancia, &base, "Ver toda la bandeja");
+            if area=="hospitalizacion" && !cerrada && sesion.cuenta.permiso("hospitalizacion.ficha","leer")
+                && super::hospital::entrega_pendiente(db,estancia)?.is_some() {
+                write!(enlaces,r##"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{estancia}?consulta=traslado#panel-consulta">Entrega clínica pendiente</a>"##).unwrap();
+            }
             html.push_str(&super::vista::encabezado_estancia(&paciente, &[
                 ("Unidad", unidad_visible(&ubicacion)),
                 ("Estado", if cerrada { "Egresada" } else { "Activa" }),
@@ -1171,15 +1175,22 @@ async fn avanzar(
         }).transpose()?;
         let empresa=sesion.empresa;
         transaccion_empresa(db,empresa,|db| {
-            let (actual, contenido, cerrada):(String,String,bool)=db.exec_first("SELECT s.estado,s.contenido,e.egreso_at IS NOT NULL FROM hosp_solicitudes s JOIN hosp_estancias e ON e.id=s.id_estancia
+            let (actual, contenido, cerrada, estancia):(String,String,bool,u64)=db.exec_first("SELECT s.estado,s.contenido,e.egreso_at IS NOT NULL,e.id FROM hosp_solicitudes s JOIN hosp_estancias e ON e.id=s.id_estancia
                 WHERE e.id_empresa=? AND s.area=? AND s.id=? FOR UPDATE",(empresa,&area,id))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
             if !transiciones(&actual).iter().any(|(clave,_)|*clave==estado) {
                 return Err(Error::Campo("estado","La solicitud cambió de estado. Revisa su ficha antes de continuar."));
             }
-            if area == "cirugia" && estado == "en_atencion" {
+            if area == "cirugia" && estado != "cancelada" {
                 if cerrada { return Err(Error::Conflicto("La estancia está cerrada.")); }
-                if !preparacion_confirmada(&leer(cifrado.as_deref(), &contenido)) {
-                    return Err(Error::Conflicto("Guarda la programación y confirma la preparación preoperatoria desde la solicitud."));
+                let contenido=leer(cifrado.as_deref(),&contenido);
+                if estado=="en_atencion" && !(preparacion_confirmada(&contenido) && contenido["pausa_quirurgica"].is_string()) {
+                    return Err(Error::Conflicto("Confirma la preparación y la pausa quirúrgica antes de iniciar."));
+                }
+                if estado=="completada" && !contenido["cierre_quirofano"].is_string() {
+                    return Err(Error::Conflicto("Registra la verificación de salida de quirófano antes de cerrar la intervención."));
+                }
+                if estado=="en_atencion" {
+                    super::hospital::ingresar_quirofano(db,empresa,estancia,sesion.cuenta.usuario.id)?;
                 }
             }
             let marca=marca(db);
@@ -1211,13 +1222,22 @@ fn actualizar_preoperatorio(
 ) -> Result<(), Error> {
     let empresa = sesion.empresa;
     transaccion_empresa(db, empresa, |db| {
-        let (estado, texto, cerrada): (String, String, bool) = db.exec_first(
-            "SELECT s.estado,s.contenido,e.egreso_at IS NOT NULL FROM hosp_solicitudes s
+        let (estado,texto,cerrada,estancia,unidad):(String,String,bool,u64,String)=db.exec_first(
+            "SELECT s.estado,s.contenido,e.egreso_at IS NOT NULL,e.id,e.unidad FROM hosp_solicitudes s
              JOIN hosp_estancias e ON e.id=s.id_estancia
              WHERE e.id_empresa=? AND s.area='cirugia' AND s.id=? FOR UPDATE", (empresa,id),
         )?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
-        if estado != "pendiente" || cerrada {
-            return Err(Error::Conflicto("La programación y la preparación requieren una solicitud pendiente y una estancia activa."));
+        if cerrada {
+            return Err(Error::Conflicto("La estancia está cerrada."));
+        }
+        let etapa_valida=match accion {
+            "programar"|"preparar"|"pausa_quirurgica"=>estado=="pendiente",
+            "cierre_quirofano"=>estado=="en_atencion",
+            "ingreso_recuperacion"|"salida_recuperacion"=>estado=="completada" && unidad=="cirugia",
+            _=>return Err(Error::Campo("accion_quirurgica","Selecciona una etapa válida.")),
+        };
+        if !etapa_valida {
+            return Err(Error::Conflicto("La solicitud aún no está en la etapa indicada."));
         }
         let mut contenido: Value = cifrado.abrir(&texto).map_err(|_| Error::Base)?;
         let (evento_clave, nota) = match accion {
@@ -1240,7 +1260,10 @@ fn actualizar_preoperatorio(
                 if !programa_completo(&contenido) {
                     return Err(Error::Campo("quirofano_id", "Selecciona el quirófano y al menos un profesional responsable."));
                 }
-                if let Some(objeto) = contenido.as_object_mut() { objeto.remove("preparacion_preoperatoria"); }
+                if let Some(objeto) = contenido.as_object_mut() {
+                    objeto.remove("preparacion_preoperatoria");
+                    objeto.remove("pausa_quirurgica");
+                }
                 let campos = &contenido["campos"];
                 ("programada", format!("{} · {} · {}", listado::fecha_visible(fecha), campos["quirofano"].as_str().unwrap_or_default(), campos["equipo"].as_str().unwrap_or_default()))
             }
@@ -1251,9 +1274,32 @@ fn actualizar_preoperatorio(
                 let nota = requerido_mayusculo(datos, "preparacion", 6000)?;
                 if contenido["preparacion_preoperatoria"].as_str() == Some(&nota) { return Ok(()); }
                 contenido["preparacion_preoperatoria"] = json!(nota);
+                contenido.as_object_mut().ok_or(Error::Base)?.remove("pausa_quirurgica");
                 ("preparada", nota)
             }
-            _ => return Err(Error::Campo("accion_quirurgica", "Selecciona una acción válida.")),
+            hito => {
+                if hito=="pausa_quirurgica" && !preparacion_confirmada(&contenido) {
+                    return Err(Error::Conflicto("Confirma primero la preparación preoperatoria."));
+                }
+                if hito=="ingreso_recuperacion" && super::hospital::entrega_pendiente(db,estancia)?.is_some() {
+                    return Err(Error::Conflicto("Confirma primero la recepción clínica en Recuperación."));
+                }
+                if hito=="salida_recuperacion" && !contenido["ingreso_recuperacion"].is_string() {
+                    return Err(Error::Conflicto("Registra primero el ingreso a Recuperación."));
+                }
+                let nota=requerido_mayusculo(datos,"hito_nota",6000)?;
+                if let Some(anterior)=contenido[hito].as_str() {
+                    return if anterior==nota { Ok(()) } else { Err(Error::Conflicto("La etapa ya quedó registrada en el historial.")) };
+                }
+                contenido[hito]=json!(nota);
+                let evento=match hito {
+                    "ingreso_recuperacion"=>"entra_recupera",
+                    "salida_recuperacion"=>"sale_recupera",
+                    "pausa_quirurgica"=>"pausa_quirurgica",
+                    _=>"cierre_quirofano",
+                };
+                (evento,nota)
+            }
         };
         let texto = cifrado.sellar_valor(&contenido).map_err(|_| Error::Base)?;
         let nota = cifrado.cifrar(nota.into_bytes()).map_err(|_| Error::Base)?;
@@ -1261,6 +1307,37 @@ fn actualizar_preoperatorio(
         db.exec_drop(&format!("UPDATE hosp_solicitudes SET contenido=?,updated_at={marca} WHERE id=?"),(texto,id))?;
         evento(db, id, sesion.cuenta.usuario.id, evento_clave, Some(&nota))
     })
+}
+
+pub(super) fn validar_traslado_quirurgico(
+    db:&mut Conexion, estancia:u64, solicitud:Option<u64>, origen:&str, destino:&str, cifrado:Option<&CifradoClinico>,
+) -> Result<(),Error> {
+    if solicitud.is_none() && !matches!(origen,"quirofano"|"cirugia") && destino!="cirugia" { return Ok(()); }
+    let caso:Option<(String,String)>=db.exec_first("SELECT estado,contenido FROM hosp_solicitudes
+        WHERE id_estancia=? AND area='cirugia' AND estado<>'cancelada' AND id=COALESCE(?,id) ORDER BY id DESC LIMIT 1",
+        (estancia,solicitud))?;
+    let Some((estado,contenido))=caso else {
+        return if solicitud.is_some() { Err(Error::Estado(StatusCode::NOT_FOUND)) } else { Ok(()) };
+    };
+    if origen==destino && solicitud.is_none() { return Ok(()); }
+    if origen=="quirofano" && estado!="completada" {
+        return Err(Error::Conflicto("Cierra la intervención antes de registrar el traslado desde Quirófano."));
+    }
+    if origen=="quirofano" && destino=="hospitalizacion" {
+        return Err(Error::Conflicto("Registra el paso por Recuperación antes del traslado a Hospitalización."));
+    }
+    if destino=="cirugia" && origen!="cirugia" {
+        if estado!="completada" {
+            return Err(Error::Conflicto("Registra el resultado de la intervención antes de asignar una cama de Recuperación."));
+        }
+    } else if origen=="cirugia" && destino=="hospitalizacion" {
+        if !leer(cifrado,&contenido)["salida_recuperacion"].is_string() {
+            return Err(Error::Conflicto("Confirma la salida de Recuperación desde el caso quirúrgico."));
+        }
+    } else if solicitud.is_some() {
+        return Err(Error::Campo("id_cama","El destino no corresponde a esta etapa de Cirugía."));
+    }
+    Ok(())
 }
 
 fn leer(cifrado: Option<&CifradoClinico>, contenido: &str) -> Value {
@@ -1279,8 +1356,8 @@ async fn detalle(
         let config=servicio(&area)?;
         exigir(&sesion,&permiso(&area),"leer")?;
         let id=id_ruta(&solicitud)?;
-        let (paciente,estado,prioridad,contenido,estancia,activa):(String,String,String,String,u64,bool)=db.exec_first(
-            "SELECT TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),s.estado,s.prioridad,s.contenido,e.id,e.egreso_at IS NULL
+        let (paciente,estado,prioridad,contenido,estancia,activa,unidad):(String,String,String,String,u64,bool,String)=db.exec_first(
+            "SELECT TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),s.estado,s.prioridad,s.contenido,e.id,e.egreso_at IS NULL,e.unidad
              FROM hosp_solicitudes s JOIN hosp_estancias e ON e.id=s.id_estancia JOIN personas p ON p.id=e.id_persona
              WHERE e.id_empresa=? AND s.area=? AND s.id=?",(sesion.empresa,&area,id))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
         let contenido=leer(cifrado.as_deref(),&contenido);
@@ -1288,8 +1365,23 @@ async fn detalle(
         let mut html=inicio_modulo(&sesion, &area, config.titulo, &bandeja, "Volver a solicitudes");
         let enlaces = enlaces_proceso(&sesion, estancia, &bandeja, "Solicitudes de la estancia");
         let mut enlaces=enlaces;
-        if estado=="completada" && sesion.cuenta.permiso("hospitalizacion.ficha","leer") {
-            write!(enlaces,r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{estancia}/consumos?solicitud={id}">Registrar consumo o administración</a>"#).unwrap();
+        if estado=="completada" && activa && sesion.cuenta.permiso("hospitalizacion.ficha","leer") {
+            if area != "farmacia" || sesion.cuenta.permiso(&permiso("enfermeria"),"actualizar") {
+                let accion = if area == "farmacia" { "Registrar administración" } else { "Registrar consumo" };
+                write!(enlaces,r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{estancia}/consumos?solicitud={id}">{accion}</a>"#).unwrap();
+            }
+            if area == "cirugia"
+                && sesion.cuenta.permiso(super::hospital::RECEPCION,"leer")
+                && sesion.cuenta.permiso(super::hospital::RECEPCION,"actualizar") {
+                let destino=if matches!(unidad.as_str(),"quirofano"|"emergencia"|"hospitalizacion") && !contenido["ingreso_recuperacion"].is_string() {
+                    Some(("cirugia","Trasladar a Recuperación"))
+                } else if unidad=="cirugia" && contenido["salida_recuperacion"].is_string() {
+                    Some(("hospitalizacion","Trasladar a Hospitalización"))
+                } else { None };
+                if let Some((destino,etiqueta))=destino {
+                    write!(enlaces,r##"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{estancia}?trabajo=traslado&amp;destino={destino}&amp;solicitud_cirugia={id}#panel-clinico">{etiqueta}</a>"##).unwrap();
+                }
+            }
         }
         if sesion.cuenta.permiso("hospitalizacion.ficha","leer") {
             if area == "cirugia" {
@@ -1299,6 +1391,7 @@ async fn detalle(
             }
         }
         html.push_str(&super::vista::encabezado_estancia(&paciente, &[
+            ("Unidad", super::hospital::nombre_unidad(&unidad)),
             ("Prioridad", etiqueta(PRIORIDADES, &prioridad)), ("Estado", etiqueta(TAREAS, &estado)),
         ], &enlaces));
         write!(html,r#"<div class="hosp-module-split"><section class="amb-panel hosp-panel-estancia"><div class="amb-panel-head"><h2>{}</h2></div>
@@ -1309,6 +1402,21 @@ async fn detalle(
             receta_hospitalaria::enlace(&mut html, id, &estado, &contenido);
         }
         html.push_str("</article>");
+        if area=="cirugia" && activa && cifrado.is_some() && sesion.cuenta.permiso(&permiso(&area),"actualizar") {
+            if estado=="en_atencion" && !contenido["cierre_quirofano"].is_string() {
+                etapa_quirurgica_html(&mut html,id,"cierre_quirofano","Verificación de salida de quirófano",
+                    "Registra la verificación del equipo y las indicaciones para la recuperación.");
+            }
+            if estado=="completada" && unidad=="cirugia" {
+                if super::hospital::entrega_pendiente(db,estancia)?.is_some() {
+                    write!(html,r##"<p><a href="/hospital/estancias/{estancia}?consulta=traslado#panel-consulta">Confirmar recepción clínica en Recuperación</a></p>"##).unwrap();
+                } else if !contenido["ingreso_recuperacion"].is_string() {
+                    etapa_quirurgica_html(&mut html,id,"ingreso_recuperacion","Registrar ingreso a Recuperación","Registra el estado y las indicaciones recibidas.");
+                } else if !contenido["salida_recuperacion"].is_string() {
+                    etapa_quirurgica_html(&mut html,id,"salida_recuperacion","Autorizar salida de Recuperación","Registra la evaluación y el plan para el equipo que continúa la atención.");
+                }
+            }
+        }
         let transiciones=transiciones(&estado);
         if !transiciones.is_empty() && cifrado.is_some() && sesion.cuenta.permiso(&permiso(&area),"actualizar") {
             if area == "cirugia" && estado == "pendiente" && activa {
@@ -1316,8 +1424,12 @@ async fn detalle(
             }
             write!(html,r#"<form class="amb-form" action="{}" method="post"><label>Nuevo estado<select name="estado" required>"#,ficha(&area,id)).unwrap();
             if area == "cirugia" && estado == "pendiente" {
-                if activa && preparacion_confirmada(&contenido) { opciones(&mut html, &[("en_atencion", "Iniciar intervención")]); }
+                if activa && preparacion_confirmada(&contenido) && contenido["pausa_quirurgica"].is_string() {
+                    opciones(&mut html, &[("en_atencion", "Iniciar intervención")]);
+                }
                 opciones(&mut html, &[("cancelada", "Cancelar solicitud")]);
+            } else if area=="cirugia" && estado=="en_atencion" && !contenido["cierre_quirofano"].is_string() {
+                opciones(&mut html,&[("cancelada","Cancelar solicitud")]);
             } else {
                 opciones(&mut html,transiciones);
             }
@@ -1340,6 +1452,10 @@ async fn detalle(
             let nombre = match evento.as_str() {
                 "programada" => "Programación de quirófano",
                 "preparada" => "Preparación preoperatoria confirmada",
+                "pausa_quirurgica" => "Pausa quirúrgica registrada",
+                "cierre_quirofano" => "Verificación de salida de quirófano",
+                "entra_recupera" => "Ingreso a Recuperación",
+                "sale_recupera" => "Salida de Recuperación autorizada",
                 _ => etiqueta(TAREAS,&evento),
             };
             write!(html,r#"<li class="amb-record hosp-registro-panel"><header class="hosp-registro-head"><strong>{}</strong><small>{} · {}</small></header>"#,
@@ -1380,7 +1496,21 @@ fn preoperatorio_html(html: &mut String, id: u64, contenido: &Value) {
             <button class="amb-btn hosp-btn-action" type="submit">Confirmar preparación</button></form></details>"#,
             if preparada { "" } else { " open" }, if preparada { "Preparación confirmada" } else { "Preparar al paciente" },
             e(contenido["preparacion_preoperatoria"].as_str().unwrap_or_default())).unwrap();
+        if preparada && !contenido["pausa_quirurgica"].is_string() {
+            etapa_quirurgica_html(html,id,"pausa_quirurgica","Registrar pausa antes de la incisión",
+                "Documenta la verificación del equipo según el protocolo institucional.");
+        }
     }
+}
+
+fn etapa_quirurgica_html(html:&mut String,id:u64,accion:&str,titulo:&str,indicacion:&str) {
+    let ruta=ficha("cirugia",id);
+    write!(html,r#"<details class="amb-record hosp-registro-panel" open><summary><strong>{titulo}</strong></summary>
+        <form class="amb-form" action="{ruta}" method="post">
+            <input type="hidden" name="accion_quirurgica" value="{accion}">
+            <label>{indicacion}<textarea name="hito_nota" maxlength="6000" required></textarea></label>
+            <button class="amb-btn hosp-btn-action" type="submit">{titulo}</button>
+        </form></details>"#).unwrap();
 }
 
 fn respuesta(sesion: &Sesion, area: &str, id: u64) -> Response {

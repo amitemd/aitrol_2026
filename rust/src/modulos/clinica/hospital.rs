@@ -31,10 +31,10 @@ use super::{
     vista::{cabecera_hospital, documento},
 };
 
-const RECEPCION: &str = "hospitalizacion.recepcion";
+pub(super) const RECEPCION: &str = "hospitalizacion.recepcion";
 const FICHA: &str = "hospitalizacion.ficha";
 const CAMAS: &str = "hospitalizacion.camas";
-const ALTAS: &str = "hospitalizacion.servicios.alta";
+pub(super) const ALTAS: &str = "hospitalizacion.servicios.alta";
 const SEXOS: &[(&str, &str)] = &[
     ("F", "femenino"),
     ("M", "masculino"),
@@ -54,7 +54,7 @@ const PROCEDENCIAS: &[(&str, &str)] = &[
     ("referencia", "Referencia"),
     ("ambulatorio", "Ambulatorio"),
 ];
-const EGRESOS: &[(&str, &str)] = &[
+pub(super) const EGRESOS: &[(&str, &str)] = &[
     ("alta", "Alta médica"),
     ("traslado", "Traslado externo"),
     ("voluntaria", "Alta voluntaria"),
@@ -67,6 +67,7 @@ pub(super) const CAMPOS_EPICRISIS: &[(&str, &str)] = &[
     ("tratamiento", "E. Tratamiento y procedimientos terapéuticos"),
     ("indicaciones", "F. Indicaciones de alta"),
     ("diagnosticos", "G. Diagnósticos de egreso"),
+    ("conciliacion", "Conciliación de medicamentos y plan al egreso"),
 ];
 
 pub(super) fn rutas() -> Router<Estado> {
@@ -87,6 +88,7 @@ pub(super) fn rutas() -> Router<Estado> {
         .route("/hospital/estancias", post(admitir))
         .route("/hospital/estancias/{estancia}", get(ficha))
         .route("/hospital/estancias/{estancia}/traslado", post(trasladar))
+        .route("/hospital/estancias/{estancia}/traslados/{movimiento}/recibir", post(recibir_traslado))
         .route("/hospital/estancias/{estancia}/egreso", post(egresar))
         .route("/hospital/recepcion/camas/{cama}", post(estado_cama))
         .route("/hospital/recepcion/camas/{cama}/detalle", get(detalle_cama))
@@ -309,7 +311,7 @@ async fn nueva(State(estado): State<Estado>, headers: HeaderMap, Query(filtros):
         html.push_str(r#"</select></label><label>Procedencia<select name="procedencia" required><option value="">Selecciona</option>"#);
         opciones(&mut html,PROCEDENCIAS);
         html.push_str(r#"</select></label><label>Cama<select name="id_cama"><option value="">Sin asignar en Emergencia</option>"#);
-        camas(&mut html,db,sesion.empresa)?;
+        camas(&mut html,db,sesion.empresa,None)?;
         html.push_str(r#"</select></label><label>Responsable<select name="id_responsable"><option value="">Sin asignar</option>"#);
         for (id,nombre) in db.exec::<(u64,String),_>("SELECT id,name FROM users WHERE id_empresa=? AND activo ORDER BY name,id",(sesion.empresa,))? {
             write!(html,r#"<option value="{id}">{}</option>"#,e(&nombre)).unwrap();
@@ -666,11 +668,10 @@ fn movimiento(
     unidad: &str,
     anterior: Option<u64>,
     destino: Option<u64>,
-) -> Result<(), Error> {
+) -> Result<u64, Error> {
     let marca = marca(db);
-    db.exec_drop(&format!("INSERT INTO hosp_movimientos (id_estancia,id_usuario,tipo,unidad,cama_anterior,cama_destino,created_at)
-        VALUES (?,?,?,?,?,?,{marca})"),(id,actor,tipo,unidad,anterior,destino))?;
-    Ok(())
+    Ok(insertar_id(db,&format!("INSERT INTO hosp_movimientos (id_estancia,id_usuario,tipo,unidad,cama_anterior,cama_destino,created_at)
+        VALUES (?,?,?,?,?,?,{marca})"),(id,actor,tipo,unidad,anterior,destino))?)
 }
 
 fn cambiar_cama(db: &mut Conexion, empresa: u64, cama: u64, estado: &str) -> Result<(), Error> {
@@ -682,12 +683,27 @@ fn cambiar_cama(db: &mut Conexion, empresa: u64, cama: u64, estado: &str) -> Res
     Ok(())
 }
 
+pub(super) fn ingresar_quirofano(db:&mut Conexion,empresa:u64,id:u64,actor:u64) -> Result<(),Error> {
+    let (unidad,cama)=abierta(db,empresa,id)?;
+    exigir_recepcion_pendiente_resuelta(db,id)?;
+    if unidad=="quirofano" {
+        return Err(Error::Conflicto("La estancia ya está en quirófano."));
+    }
+    let marca=marca(db);
+    db.exec_drop(&format!("UPDATE hosp_estancias SET unidad='quirofano',id_cama=NULL,updated_at={marca}
+        WHERE id_empresa=? AND id=?"),(empresa,id))?;
+    if let Some(cama)=cama { cambiar_cama(db,empresa,cama,"limpieza")?; }
+    movimiento(db,id,actor,"traslado","quirofano",cama,None)?;
+    Ok(())
+}
+
 async fn trasladar(
     State(estado): State<Estado>,
     headers: HeaderMap,
     Path(registro): Path<String>,
     request: Request,
 ) -> Response {
+    let cifrado=estado.cifrado_clinico.clone();
     let datos = match administracion::datos(request).await {
         Ok(datos) => datos,
         Err(respuesta) => return respuesta,
@@ -696,17 +712,79 @@ async fn trasladar(
         exigir(&sesion,RECEPCION,"actualizar")?;
         let id=id_ruta(&registro)?;
         let destino=id_valido(&datos["id_cama"],"id_cama")?.ok_or(Error::Campo("id_cama","Selecciona la cama de destino."))?;
+        let unidad_destino = texto(&datos, "unidad_destino", 24)?;
         let empresa=sesion.empresa;
         transaccion_empresa(db,empresa,|db| {
-            let (_,anterior)=abierta(db,empresa,id)?;
+            let (origen,anterior)=abierta(db,empresa,id)?;
             let unidad=cama_disponible(db,empresa,destino)?;
+            if unidad_destino.is_some_and(|destino| destino != unidad) {
+                return Err(Error::Campo("id_cama", "Selecciona una cama de la unidad de destino."));
+            }
+            exigir_recepcion_pendiente_resuelta(db,id)?;
+            let entrega = if origen != unidad {
+                let cifrado=cifrado.as_deref().ok_or(Error::Conflicto("Configura el cifrado clínico para registrar la entrega."))?;
+                let resumen=requerido_mayusculo(&datos,"entrega_resumen",4000)?;
+                let pendientes=requerido_mayusculo(&datos,"entrega_pendientes",2000)?;
+                let medicacion=texto_mayusculo(&datos,"entrega_medicacion",2000)?;
+                if medicacion.is_none() && super::cuenta::tiene_prescripcion_vigente(db,id)? {
+                    return Err(Error::Campo("entrega_medicacion","Documenta la revisión del tratamiento antes del traslado."));
+                }
+                Some(cifrado.sellar_valor(&json!({"resumen":resumen,"pendientes":pendientes,"medicacion":medicacion})).map_err(|_|Error::Base)?)
+            } else { None };
+            let solicitud=id_valido(&datos["solicitud_cirugia"],"solicitud_cirugia")?;
+            super::servicios::validar_traslado_quirurgico(db,id,solicitud,&origen,&unidad,cifrado.as_deref())?;
             let marca=marca(db);
             db.exec_drop(&format!("UPDATE hosp_estancias SET id_cama=?,unidad=?,updated_at={marca} WHERE id_empresa=? AND id=?"),
                 (destino,&unidad,empresa,id))?;
             if let Some(cama)=anterior { cambiar_cama(db,empresa,cama,"limpieza")?; }
-            movimiento(db,id,sesion.cuenta.usuario.id,"traslado",&unidad,anterior,Some(destino))
+            let movimiento=movimiento(db,id,sesion.cuenta.usuario.id,"traslado",&unidad,anterior,Some(destino))?;
+            if let Some(entrega)=entrega {
+                db.exec_drop("INSERT INTO hosp_entregas_traslado (id_movimiento,unidad_origen,contenido) VALUES (?,?,?)",
+                    (movimiento,origen,entrega))?;
+            }
+            Ok(())
         })?;
         Ok(resultado(&sesion,id,"Traslado registrado.",true))
+    }).await
+}
+
+pub(super) fn entrega_pendiente(db:&mut Conexion,id:u64) -> Result<Option<u64>,Error> {
+    Ok(db.exec_first("SELECT m.id FROM hosp_entregas_traslado t JOIN hosp_movimientos m ON m.id=t.id_movimiento
+        WHERE m.id_estancia=? AND t.id_receptor IS NULL ORDER BY m.id DESC LIMIT 1",(id,))?)
+}
+
+fn exigir_recepcion_pendiente_resuelta(db:&mut Conexion,id:u64) -> Result<(),Error> {
+    if entrega_pendiente(db,id)?.is_some() {
+        return Err(Error::Conflicto("Confirma la recepción clínica pendiente desde Movimientos y traslados."));
+    }
+    Ok(())
+}
+
+async fn recibir_traslado(
+    State(estado):State<Estado>, headers:HeaderMap, Path((id,movimiento)):Path<(u64,u64)>, request:Request,
+) -> Response {
+    let cifrado=estado.cifrado_clinico.clone();
+    let datos=match administracion::datos(request).await { Ok(datos)=>datos, Err(respuesta)=>return respuesta };
+    administracion::ejecutar(estado,headers,Acceso::Lectura(FICHA),true,move |db,sesion| {
+        exigir(&sesion,FICHA,"leer")?;
+        let nota=requerido_mayusculo(&datos,"confirmacion",2000)?;
+        let cifrado=cifrado.as_deref().ok_or(Error::Conflicto("Configura el cifrado clínico para confirmar la recepción."))?;
+        transaccion_empresa(db,sesion.empresa,|db| {
+            let (unidad,_)=abierta(db,sesion.empresa,id)?;
+            exigir(&sesion,&super::servicios::permiso(&unidad),"actualizar")?;
+            let (destino,receptor):(String,Option<u64>)=db.exec_first("SELECT m.unidad,t.id_receptor FROM hosp_entregas_traslado t
+                JOIN hosp_movimientos m ON m.id=t.id_movimiento WHERE m.id_estancia=? AND m.id=?",(id,movimiento))?
+                .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+            if receptor.is_some() || destino!=unidad {
+                return Err(Error::Conflicto("La recepción ya está registrada o la unidad cambió."));
+            }
+            let nota=cifrado.sellar_valor(&json!(nota)).map_err(|_|Error::Base)?;
+            let marca=marca(db);
+            db.exec_drop(&format!("UPDATE hosp_entregas_traslado SET id_receptor=?,confirmacion=?,recibido_at={marca}
+                WHERE id_movimiento=?"),(sesion.cuenta.usuario.id,nota,movimiento))?;
+            Ok(())
+        })?;
+        Ok(Redirect::to(&format!("/hospital/estancias/{id}?consulta=traslado#panel-consulta")).into_response())
     }).await
 }
 
@@ -731,24 +809,29 @@ async fn egresar(
         let campos: serde_json::Map<String,Value> = CAMPOS_EPICRISIS.iter().map(|(clave,_)| {
             texto_mayusculo(&datos["hosp_epicrisis"],clave,2000).map(|valor|((*clave).into(),json!(valor)))
         }).collect::<Result<_, _>>()?;
-        let epicrisis = campos.values().any(|v| !v.is_null())
-            .then(||cifrado.sellar_valor(&Value::Object(campos)).map_err(|_| Error::Base)).transpose()?;
         let empresa=sesion.empresa;
         let actor=sesion.cuenta.usuario.id;
         transaccion_empresa(db,empresa,|db| {
             let (unidad,anterior)=abierta(db,empresa,id)?;
+            exigir_recepcion_pendiente_resuelta(db,id)?;
+            if db.exec_first::<u64,_>("SELECT id FROM hosp_solicitudes WHERE id_estancia=? AND area='cirugia' AND estado='en_atencion' LIMIT 1",(id,))?.is_some() {
+                return Err(Error::Conflicto("Registra el cierre de la intervención quirúrgica en curso antes del egreso."));
+            }
+            super::cuenta::conciliar_al_egreso(db,id,actor,campos["conciliacion"].as_str(),cifrado)?;
             let marca=marca(db);
             db.exec_drop(&format!("UPDATE hosp_estancias SET id_cama=NULL,id_persona_activa=NULL,id_egreso=?,egreso=?,
                 resumen_alta=?,egreso_at={marca},updated_at={marca} WHERE id_empresa=? AND id=?"),
                 (actor,tipo,&resumen,empresa,id))?;
-            if let Some(datos)=epicrisis {
+            if campos.values().any(|v| !v.is_null()) {
+                let datos=cifrado.sellar_valor(&Value::Object(campos)).map_err(|_|Error::Base)?;
                 let clave=identificador().ok_or(Error::Base)?;
                 let (hoy,_)=crate::modulos::panel::infraestructura::fecha(db)?;
                 db.exec_drop(&format!("INSERT INTO hosp_registros_clinicos (id_estancia,id_usuario,clave,formulario,fecha,contenido,created_at)
                     VALUES (?,?,?,'006',CAST(? AS DATE),?,{marca})"),(id,actor,clave,hoy,datos))?;
             }
             if let Some(cama)=anterior { cambiar_cama(db,empresa,cama,"limpieza")?; }
-            movimiento(db,id,actor,"egreso",&unidad,anterior,None)
+            movimiento(db,id,actor,"egreso",&unidad,anterior,None)?;
+            Ok(())
         })?;
         Ok(resultado(&sesion,id,"Egreso registrado.",true))
     }).await
@@ -919,14 +1002,18 @@ async fn ficha(
         if unidad == "emergencia" && sesion.cuenta.permiso("hospitalizacion.servicios.emergencia","leer") {
             write!(acciones,r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/servicios/emergencia?estancia={id}">Abrir Emergencia</a>"#).unwrap();
         }
+        let entrega_por_recibir=if egreso.is_none() { entrega_pendiente(db,id)? } else { None };
+        if entrega_por_recibir.is_some() {
+            write!(acciones,r##"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}?consulta=traslado#panel-consulta">Entrega clínica pendiente</a>"##).unwrap();
+        }
         html.push_str(&super::vista::encabezado_estancia(&paciente, &[
-            ("Unidad", etiqueta(UNIDADES, &unidad)), ("Estado", if egreso.is_some() { "Egresada" } else { "Activa" }),
+            ("Unidad", nombre_unidad(&unidad)), ("Estado", if egreso.is_some() { "Egresada" } else { "Activa" }),
         ], &acciones));
         let mut resumen = String::from(r#"<section class="amb-panel amb-patient-details"><div class="amb-panel-head">
             <h2>Datos principales de la estancia</h2></div><div class="amb-patient-strip">"#);
         for (nombre,valor) in [
             ("Ingreso", listado::fecha_visible(&ingreso)),
-            ("Unidad", e(etiqueta(UNIDADES,&unidad))),
+            ("Unidad", e(nombre_unidad(&unidad))),
             ("Cama", e(cama.as_deref().filter(|v|!v.is_empty()).unwrap_or("Sin asignar"))),
             ("Procedencia", e(etiqueta(PROCEDENCIAS,&procedencia))),
             ("Identificación", e(&identificacion)),
@@ -950,8 +1037,8 @@ async fn ficha(
         }
         resumen.push_str("</dl></section>");
         let vista = super::servicios::VistaEstancia::nueva(format!("/hospital/estancias/{id}"), &filtros);
-        let traslado = egreso.is_none() && sesion.cuenta.permiso(RECEPCION,"leer") && sesion.cuenta.permiso(RECEPCION,"actualizar");
-        let alta = egreso.is_none() && cifrado.is_some() && sesion.cuenta.permiso(ALTAS,"leer") && sesion.cuenta.permiso(ALTAS,"actualizar");
+        let traslado = egreso.is_none() && entrega_por_recibir.is_none() && sesion.cuenta.permiso(RECEPCION,"leer") && sesion.cuenta.permiso(RECEPCION,"actualizar");
+        let alta = egreso.is_none() && entrega_por_recibir.is_none() && cifrado.is_some() && sesion.cuenta.permiso(ALTAS,"leer") && sesion.cuenta.permiso(ALTAS,"actualizar");
         let mut propias = vec![super::servicios::SeccionEstancia {
             clave: "traslado", titulo: "Movimientos y traslados", icono: "hospital",
             resumen: "Ingresos, camas y traslados de la estancia".into(), escritura: traslado,
@@ -962,10 +1049,32 @@ async fn ficha(
         }
         let mut editor = String::new();
         if traslado && vista.trabajo == Some("traslado") {
-            write!(editor,r#"<form class="amb-form" method="post" action="/hospital/estancias/{id}/traslado"><label>Cama de destino
-                <select name="id_cama" required><option value="">Selecciona una cama disponible</option>"#).unwrap();
-            camas(&mut editor,db,sesion.empresa)?;
-            editor.push_str(r#"</select></label><button class="amb-btn hosp-btn-action" type="submit">Registrar traslado</button></form>"#);
+            let destino=filtros.get("destino").map(String::as_str)
+                .filter(|destino| UNIDADES.iter().any(|(clave, _)| clave == destino));
+            let mut opciones_cama=String::new();
+            camas(&mut opciones_cama,db,sesion.empresa,destino)?;
+            if opciones_cama.is_empty() {
+                let mensaje=destino.map_or_else(|| "No hay camas disponibles.".to_owned(), |destino|
+                    format!("No hay camas disponibles en {}.", etiqueta(UNIDADES,destino)));
+                write!(editor,"<p>{}</p>",e(&mensaje)).unwrap();
+            } else {
+                write!(editor,r#"<form class="amb-form" method="post" action="/hospital/estancias/{id}/traslado">"#).unwrap();
+                if let Some(destino)=destino {
+                    write!(editor,r#"<input type="hidden" name="unidad_destino" value="{}">"#,e(destino)).unwrap();
+                }
+                if let Some(solicitud)=filtros.get("solicitud_cirugia").and_then(|v|v.parse::<u64>().ok()) {
+                    write!(editor,r#"<input type="hidden" name="solicitud_cirugia" value="{solicitud}">"#).unwrap();
+                }
+                let cama=destino.map_or_else(|| "Cama de destino".to_owned(), |d|format!("Cama en {}",etiqueta(UNIDADES,d)));
+                write!(editor,r#"<label>{}<select name="id_cama" required><option value="">Selecciona una cama disponible</option>
+                    {opciones_cama}</select></label>"#,e(&cama)).unwrap();
+                let requerido=if destino.is_some_and(|d|d!=unidad) {" required"} else {""};
+                write!(editor,r#"<fieldset class="hosp-triaje-grupo"><legend>Entrega clínica al cambiar de unidad</legend>
+                    <label>Estado actual, resumen y alertas relevantes<textarea name="entrega_resumen" maxlength="4000"{requerido}></textarea></label>
+                    <label>Pendientes, responsables y plan ante cambios<textarea name="entrega_pendientes" maxlength="2000"{requerido}></textarea></label>
+                    <label>Revisión de la medicación y cambios al traslado<textarea name="entrega_medicacion" maxlength="2000"></textarea></label>
+                    </fieldset><button class="amb-btn hosp-btn-action" type="submit">Registrar traslado</button></form>"#).unwrap();
+            }
         }
         if alta && vista.trabajo == Some("alta") {
             write!(editor,r#"<form class="amb-form" method="post" action="/hospital/estancias/{id}/egreso"><label>Tipo de egreso
@@ -979,6 +1088,30 @@ async fn ficha(
         }
         let mut lectura = String::new();
         if vista.consulta == Some("traslado") {
+        let entregas:Vec<(u64,String,String,String,Option<String>,Option<String>,Option<String>)>=db.exec(
+            "SELECT m.id,t.unidad_origen,m.unidad,t.contenido,u.name,t.confirmacion,
+                    CASE WHEN t.recibido_at IS NOT NULL THEN CONCAT_WS('',t.recibido_at) END
+             FROM hosp_movimientos m JOIN hosp_entregas_traslado t ON t.id_movimiento=m.id
+             LEFT JOIN users u ON u.id=t.id_receptor WHERE m.id_estancia=? ORDER BY m.id DESC",(id,))?;
+        for (movimiento,origen,destino,contenido,receptor,confirmacion,recibido) in entregas {
+            let datos=cifrado.as_deref().and_then(|c|c.abrir(&contenido).ok()).unwrap_or_default();
+            write!(lectura,r#"<article class="amb-record"><h3>Entrega clínica de {} a {}</h3>"#,
+                e(nombre_unidad(&origen)),e(nombre_unidad(&destino))).unwrap();
+            for (campo,titulo) in [("resumen","Resumen y alertas"),("pendientes","Pendientes y plan"),("medicacion","Revisión de medicación")] {
+                if let Some(valor)=datos[campo].as_str() { write!(lectura,"<p><strong>{titulo}</strong> {}</p>",e(valor)).unwrap(); }
+            }
+            if let Some(recibido)=recibido {
+                let nota=confirmacion.and_then(|texto|cifrado.as_deref()?.abrir(&texto).ok());
+                write!(lectura,"<p>Recepción confirmada · {} · {}</p>",e(receptor.as_deref().unwrap_or("Usuario sin identificar")),listado::fecha_visible(&recibido)).unwrap();
+                if let Some(nota)=nota.as_ref().and_then(Value::as_str) { write!(lectura,"<p>{}</p>",e(nota)).unwrap(); }
+            } else if entrega_por_recibir==Some(movimiento) && cifrado.is_some() &&
+                sesion.cuenta.permiso(&super::servicios::permiso(&unidad),"actualizar") {
+                write!(lectura,r#"<form class="amb-form" method="post" action="/hospital/estancias/{id}/traslados/{movimiento}/recibir">
+                    <label>Confirmación y observaciones del equipo receptor<textarea name="confirmacion" maxlength="2000" required></textarea></label>
+                    <button type="submit" class="amb-btn hosp-btn-action">Confirmar recepción clínica</button></form>"#).unwrap();
+            } else { lectura.push_str("<p>Recepción clínica pendiente</p>"); }
+            lectura.push_str("</article>");
+        }
         lectura.push_str(r#"<div class="amb-table-wrap"><table class="amb-table">
             <thead><tr><th>Fecha</th><th>Movimiento</th><th>Unidad</th><th>Desde</th><th>Hacia</th><th>Usuario</th></tr></thead><tbody>"#);
         type Movimiento=(String,String,String,Option<String>,Option<String>,String);
@@ -989,7 +1122,7 @@ async fn ficha(
             WHERE e.id_empresa=? AND m.id_estancia=? ORDER BY m.id DESC",(sesion.empresa,id))?;
         for (fecha,evento,unidad,anterior,destino,actor) in movimientos {
             write!(lectura,"<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
-                e(&fecha),e(&evento),e(etiqueta(UNIDADES,&unidad)),e(anterior.as_deref().unwrap_or("—")),
+                e(&fecha),e(&evento),e(nombre_unidad(&unidad)),e(anterior.as_deref().unwrap_or("—")),
                 e(destino.as_deref().unwrap_or("—")),e(&actor)).unwrap();
         }
         lectura.push_str("</tbody></table></div>");
@@ -1032,17 +1165,21 @@ pub(super) fn etiqueta<'a>(opciones: &[(&str, &'a str)], valor: &'a str) -> &'a 
         .map_or(valor, |(_, texto)| *texto)
 }
 
+pub(super) fn nombre_unidad(unidad:&str) -> &str {
+    if unidad=="quirofano" { "Quirófano" } else { etiqueta(UNIDADES,unidad) }
+}
+
 pub(super) fn opciones(html: &mut String, opciones: &[(&str, &str)]) {
     for (clave, texto) in opciones {
         write!(html, r#"<option value="{clave}">{texto}</option>"#).unwrap();
     }
 }
 
-fn camas(html: &mut String, db: &mut Conexion, empresa: u64) -> Result<(), Error> {
+fn camas(html: &mut String, db: &mut Conexion, empresa: u64, unidad: Option<&str>) -> Result<(), Error> {
     let camas:Vec<(u64,String,String,String)>=db.exec("SELECT c.id,c.unidad,c.habitacion,c.codigo FROM hosp_camas c
-        WHERE c.id_empresa=? AND c.estado='disponible' AND NOT EXISTS
+        WHERE c.id_empresa=? AND COALESCE(?,'') IN ('',c.unidad) AND c.estado='disponible' AND NOT EXISTS
         (SELECT 1 FROM hosp_estancias e WHERE e.id_empresa=c.id_empresa AND e.id_cama=c.id AND e.egreso_at IS NULL)
-        ORDER BY c.unidad,c.habitacion,c.codigo,c.id",(empresa,))?;
+        ORDER BY c.unidad,c.habitacion,c.codigo,c.id",(empresa,unidad))?;
     for (id, unidad, habitacion, codigo) in camas {
         write!(
             html,

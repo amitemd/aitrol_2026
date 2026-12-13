@@ -2881,26 +2881,29 @@ mod pruebas {
             peticion("POST","/hospital/estancias",&sesion_propia,&format!("{ingreso}&id_cama={ajena_cama}"),404);
             peticion("POST","/hospital/estancias",&sesion_propia,&format!("{ingreso}&id_cama={cama}"),303);
             let detalle_ocupado = peticion("GET",&detalle_cama,&sesion_propia,"",200);
-            assert!(detalle_ocupado.contains(r#""estado":"ocupada""#) && detalle_ocupado.contains("PacienteIngreso"));
-            assert!(!peticion("GET",mapa,&sesion_propia,"",200).contains("PacienteIngreso"));
-            assert!(peticion("POST","/hospital/recepcion/identificar",&sesion_propia,&identificar,200).contains("PacienteIngreso"));
+            assert!(detalle_ocupado.contains(r#""estado":"ocupada""#) && detalle_ocupado.contains("PACIENTEINGRESO"));
+            assert!(!peticion("GET",mapa,&sesion_propia,"",200).contains("PACIENTEINGRESO"));
+            assert!(peticion("POST","/hospital/recepcion/identificar",&sesion_propia,&identificar,200).contains("PACIENTEINGRESO"));
             let (estancia, motivo, sangre, perfil_hospital) = db.exec_first::<(u64,String,String,String),_>(
                 "SELECT e.id,e.motivo,e.grupo_sanguineo,p.contenido FROM hosp_estancias e JOIN persona_perfiles_clinicos p
                 ON p.id_empresa=e.id_empresa AND p.id_persona=e.id_persona WHERE e.id_empresa=? AND e.id_cama=?",(propia,cama)).unwrap().unwrap();
             let ficha = format!("/hospital/estancias/{estancia}");
             let vista = peticion("GET",&ficha,&sesion_propia,"",200);
-            assert!(vista.contains("MotivoHospitalario") && vista.contains("Femenino") && vista.contains("InformeClinico"));
-            assert!(!motivo.contains("MotivoHospitalario"));
+            assert!(vista.contains("MOTIVOHOSPITALARIO") && vista.contains("Femenino") && vista.contains("INFORMECLINICO"));
+            assert!(!motivo.contains("MOTIVOHOSPITALARIO"));
             assert_eq!(php(r#"require 'vendor/autoload.php';
                 $c = new Illuminate\Encryption\Encrypter(str_repeat('A', 32), 'AES-256-CBC');
                 echo $c->decryptString($argv[1]).'|'.implode(',', $c->decrypt($argv[2])).'|'.$c->decrypt($argv[3])['sexo'];"#,
-                &[&motivo,&sangre,&perfil_hospital]), "MotivoHospitalario|A+,InformeClinico|femenino");
+                &[&motivo,&sangre,&perfil_hospital]), "MOTIVOHOSPITALARIO|A+,INFORMECLINICO|femenino");
             peticion("GET",&ficha,&sesion_ajena,"",404);
             peticion("GET",&ficha,"","",303);
             peticion("POST","/hospital/estancias",&sesion_propia,&format!("{ingreso}&unidad=hospitalizacion&id_cama={destino}").replace("unidad=uci&",""),422);
             peticion("POST",&format!("/hospital/recepcion/camas/{cama}"),&sesion_propia,"estado=bloqueada",422);
             peticion("POST",&mover,&sesion_propia,&cambio,409);
-            peticion("POST",&format!("{ficha}/traslado"),&sesion_propia,&format!("id_cama={destino}"),303);
+            peticion("POST",&format!("{ficha}/traslado"),&sesion_propia,&format!("id_cama={destino}&entrega_resumen=Resumen+de+prueba&entrega_pendientes=Sin+pendientes"),303);
+            if let Some(movimiento)=db.exec_first::<u64,_>("SELECT m.id FROM hosp_movimientos m JOIN hosp_entregas_traslado t ON t.id_movimiento=m.id WHERE m.id_estancia=?",(estancia,)).unwrap() {
+                peticion("POST",&format!("{ficha}/traslados/{movimiento}/recibir"),&sesion_propia,"confirmacion=Recepcion+de+prueba",303);
+            }
             let lab="/hospital/servicios/laboratorio";
             assert!(peticion("GET",&format!("{lab}?estancia={estancia}"),&sesion_propia,"",200).contains("Tipo de muestra"));
             let tarea = format!("estancia={estancia}&clave=aaaa0000-0000-4000-a000-000000000092&prioridad=urgente&hosp_titulo=Analisis+de+prueba&hosp_detalle=Datos+ficticios&hosp_campos%5Bmuestra%5D=Sintetica");
@@ -3134,7 +3137,8 @@ mod pruebas {
             db.exec_drop("UPDATE hosp_quirofanos SET nombre='Sala renombrada' WHERE id=?", (sala,)).unwrap();
             peticion("POST", &solicitud, &propia_sesion, &datos, 303);
             let id: u64 = db.exec_first("SELECT id FROM hosp_solicitudes WHERE id_estancia=? AND area='cirugia'", (estancia,)).unwrap().unwrap();
-            let guardada = peticion("GET", &format!("{solicitud}/{id}"), &propia_sesion, "", 200);
+            let cirugia_ficha = format!("{solicitud}/{id}");
+            let guardada = peticion("GET", &cirugia_ficha, &propia_sesion, "", 200);
             assert!(guardada.contains("APENDICECTOMÍA") && guardada.contains("Sala quirúrgica propia") && guardada.contains("Profesional ficticio"));
             let farmacia = "/hospital/servicios/farmacia/solicitudes";
             let panel_receta = peticion("GET", &format!("{atencion}&trabajo=farmacia"), &propia_sesion, "", 200);
@@ -3197,7 +3201,9 @@ mod pruebas {
             ] {
                 let url = format!("{ficha}/formularios/{codigo}?pdf=1");
                 let formulario = peticion("GET", &url, &propia_sesion, "", 200);
-                assert!(formulario.contains("application/pdf") && formulario.contains("PacienteFicticio") && formulario.contains(campo), "{codigo}: falta {campo}");
+                assert!(formulario.contains("application/pdf"), "{codigo}: falta el PDF");
+                assert!(formulario.contains("PACIENTEFICTICIO"), "{codigo}: falta el paciente");
+                assert!(formulario.contains(campo), "{codigo}: falta {campo}");
                 if matches!(codigo, "005" | "008") {
                     assert!(formulario.contains("Medicamento ficticio") && formulario.contains("PAUTA FICTICIA"));
                 }
@@ -3215,9 +3221,143 @@ mod pruebas {
             peticion("GET", &pdf, &restringida_sesion, "", 403);
             peticion("POST", &format!("{farmacia}/{orden}"), &propia_sesion, "estado=cancelada&hosp_resultado=Cancelacion+de+prueba", 303);
             peticion("GET", &pdf, &propia_sesion, "", 404);
-            peticion("POST", &format!("{ficha}/egreso"), &propia_sesion, "egreso=alta&hosp_resumen=Resumen+ficticio", 303);
+            let eventos = format!("{emergencia}/{estancia}/eventos");
+            let triaje_id: u64 = db.exec_first("SELECT id FROM hosp_emergencia_eventos WHERE id_movimiento=? AND tipo='triaje'", (movimiento,)).unwrap().unwrap();
+            let iniciar = format!("accion=iniciar&movimiento={movimiento}&anterior={triaje_id}&clave=aaaa0000-0000-4000-a000-000000000101&hosp_detalle=Inicio+de+prueba");
+            peticion("POST", &eventos, &propia_sesion, &iniciar, 303);
+            let emergencia_activa = peticion("GET", &atencion, &propia_sesion, "", 200);
+            assert!(emergencia_activa.contains("En atención") && emergencia_activa.contains("Abrir caso de Cirugía") && emergencia_activa.contains("Registrar egreso"));
+            let segunda_receta = nueva.replace("a000-000000000100", "a000-000000000102");
+            peticion("POST", farmacia, &propia_sesion, &segunda_receta, 303);
+            let dispensada: u64 = db.exec_first("SELECT id FROM hosp_solicitudes WHERE id_estancia=? AND area='farmacia' AND id<>?", (estancia,orden)).unwrap().unwrap();
+            let alta = "egreso=alta&hosp_resumen=Resumen+ficticio&hosp_epicrisis%5Bevolucion%5D=Evolucion+ficticia";
+            let traslado = format!("{ficha}/traslado");
+            let nueva_cama = |db: &mut Conexion, unidad, codigo| db.exec_first::<u64,_>(
+                "INSERT INTO hosp_camas (id_empresa,unidad,habitacion,codigo,estado) VALUES (?,?,'Sala ficticia',?,'disponible') RETURNING id",
+                (propia,unidad,codigo)).unwrap().unwrap();
+            let cama_cirugia = nueva_cama(&mut db,"cirugia","PRUEBA-CIRUGIA");
+            let cama_hospital = nueva_cama(&mut db,"hospitalizacion","PRUEBA-HOSPITAL");
+            let destino_cirugia = peticion("GET", &format!("{ficha}?trabajo=traslado&destino=cirugia"), &propia_sesion, "", 200);
+            assert!(destino_cirugia.contains("PRUEBA-CIRUGIA") && !destino_cirugia.contains("PRUEBA-HOSPITAL"));
+            let entrega="entrega_resumen=Resumen+ficticio+del+paciente&entrega_pendientes=Plan+ficticio+del+equipo&entrega_medicacion=Listado+revisado";
+            let datos_cirugia = format!("id_cama={cama_cirugia}&unidad_destino=cirugia&solicitud_cirugia={id}&{entrega}");
+            peticion("POST", &traslado, &ajena_sesion, &datos_cirugia, 404);
+            peticion("POST", &traslado, &propia_sesion, &format!("id_cama={cama_hospital}&unidad_destino=cirugia"), 422);
+            peticion("POST", &traslado, &propia_sesion, &datos_cirugia, 409);
+
+            peticion("POST", &cirugia_ficha, &propia_sesion, "estado=en_atencion", 409);
+            let programar = format!("accion_quirurgica=programar&programacion=2026-12-13T10%3A30&quirofano_id=hospital%3A{sala}&equipo_ids%5B%5D={propia_admin}");
+            peticion("POST", &cirugia_ficha, &propia_sesion, &programar, 303);
+            peticion("POST", &cirugia_ficha, &propia_sesion, "accion_quirurgica=preparar&preparacion=Preparacion+de+prueba", 303);
+            peticion("POST", &cirugia_ficha, &propia_sesion, "estado=en_atencion", 409);
+            peticion("POST", &cirugia_ficha, &propia_sesion, "accion_quirurgica=pausa_quirurgica&hito_nota=Pausa+verificada", 303);
+            peticion("POST", &cirugia_ficha, &propia_sesion, "estado=en_atencion", 303);
+            let resultado="estado=completada&hosp_resultado=Resultado+quirurgico+ficticio";
+            peticion("POST", &cirugia_ficha, &propia_sesion, resultado, 409);
+            peticion("POST", &cirugia_ficha, &propia_sesion, "accion_quirurgica=cierre_quirofano&hito_nota=Salida+verificada", 303);
+            peticion("POST", &cirugia_ficha, &propia_sesion, resultado, 303);
+            let operada = peticion("GET", &cirugia_ficha, &propia_sesion, "", 200);
+            assert!(operada.contains("Trasladar a Recuperación") && operada.contains("RESULTADO QUIRURGICO FICTICIO"));
+            peticion("POST", &traslado, &propia_sesion, &format!("id_cama={cama_cirugia}&unidad_destino=cirugia"), 422);
+            peticion("POST", &traslado, &propia_sesion, &datos_cirugia, 303);
+            peticion("POST", &eventos, &propia_sesion, &iniciar, 422);
+            let salidas = format!("{emergencia}?fase=salidas&q=PacienteFicticio");
+            let salida_cirugia = "Traslado a Quirófano";
+            assert!(peticion("GET", &salidas, &propia_sesion, "", 200).contains(salida_cirugia));
+            assert!(!peticion("GET", &format!("{emergencia}?q=PacienteFicticio"), &propia_sesion, "", 200).contains(&atencion));
+
+            let recibir = |db:&mut Conexion, unidad| {
+                let movimiento:u64=db.exec_first("SELECT id FROM hosp_movimientos WHERE id_estancia=? AND tipo='traslado' AND unidad=?", (estancia,unidad)).unwrap().unwrap();
+                let ruta=format!("{ficha}/traslados/{movimiento}/recibir");
+                peticion("POST",&ruta,&ajena_sesion,"confirmacion=Prueba+ajena",404);
+                peticion("POST",&ruta,&propia_sesion,"confirmacion=Recibo+el+plan+clinical",303);
+                peticion("POST",&ruta,&propia_sesion,"confirmacion=Reintento",409);
+            };
+            let piso=format!("id_cama={cama_hospital}&unidad_destino=hospitalizacion&solicitud_cirugia={id}&{entrega}");
+            peticion("POST", &traslado, &propia_sesion, &piso, 409);
+            peticion("POST", &cirugia_ficha, &propia_sesion, "accion_quirurgica=ingreso_recuperacion&hito_nota=Ingreso+ficticio",409);
+            recibir(&mut db,"cirugia");
+            peticion("POST", &traslado, &propia_sesion, &piso, 409);
+            peticion("POST", &cirugia_ficha, &propia_sesion, "accion_quirurgica=ingreso_recuperacion&hito_nota=Ingreso+ficticio",303);
+            peticion("POST", &cirugia_ficha, &propia_sesion, "accion_quirurgica=salida_recuperacion&hito_nota=Salida+de+recuperacion+ficticia",303);
+            assert!(peticion("GET",&cirugia_ficha,&propia_sesion,"",200).contains("Trasladar a Hospitalización"));
+            peticion("POST", &traslado, &propia_sesion, &piso, 303);
+            recibir(&mut db,"hospitalizacion");
+            let entregas=peticion("GET",&format!("{ficha}?consulta=traslado"),&propia_sesion,"",200);
+            assert!(entregas.contains("RESUMEN FICTICIO DEL PACIENTE") && entregas.contains("Recepción confirmada"));
+            let hospitalizada = peticion("GET", &format!("/hospital/servicios/hospitalizacion?estancia={estancia}"), &propia_sesion, "", 200);
+            assert!(hospitalizada.contains("PACIENTEFICTICIO") && hospitalizada.contains("Activa"));
+            let evolucion="/hospital/servicios/hospitalizacion/solicitudes";
+            peticion("POST",evolucion,&propia_sesion,&format!("estancia={estancia}&clave=aaaa0000-0000-4000-a000-000000000105&prioridad=normal&hosp_titulo=Seguimiento+de+piso&hosp_detalle=Evolucion+ficticia&hosp_campos%5Bdiagnostico%5D=Problema+ficticio"),303);
+            assert!(peticion("GET",&format!("/hospital/servicios/hospitalizacion?estancia={estancia}"),&propia_sesion,"",200).contains("SEGUIMIENTO DE PISO"));
+
+            let dispensacion = format!("{farmacia}/{dispensada}");
+            peticion("POST", &dispensacion, &propia_sesion, "estado=en_atencion", 303);
+            peticion("POST", &dispensacion, &propia_sesion, "estado=completada&hosp_resultado=Dispensacion+de+prueba", 303);
+            let consumos = format!("{ficha}/consumos");
+            let registrar_administracion = format!("{consumos}?solicitud={dispensada}");
+            assert!(peticion("GET", &dispensacion, &propia_sesion, "", 200).contains(&registrar_administracion));
+            let dosis_ruta=format!("{consumos}/dosis");
+            for hora in ["11%3A35","13%3A00","16%3A00","16%3A00"] {
+                peticion("POST",&dosis_ruta,&propia_sesion,&format!("id_solicitud={dispensada}&programada_para=2026-12-13T{hora}"),303);
+            }
+            let turnos=db.exec::<u64,_>("SELECT id FROM hosp_dosis_programadas WHERE id_solicitud=? ORDER BY programada_para",(dispensada,)).unwrap();
+            assert_eq!(turnos.len(),3);
+            let formulario = peticion("GET", &format!("{consumos}?dosis={}",turnos[0]), &propia_sesion, "", 200);
+            assert!(formulario.contains(&format!(r#"value="{medicamento}" selected"#)) && formulario.contains("name=\"id_dosis\""));
+            let administracion = format!("clave=aaaa0000-0000-4000-a000-000000000103&tipo=medicamento&id_producto={medicamento}&id_solicitud={dispensada}&cantidad=1");
+            peticion("POST", &consumos, &propia_sesion, &format!("{administracion}&detalle=Solo+una+nota"), 422);
+            let datos_dosis = format!("{administracion}&dosis=1+unidad+ficticia&via=Via+de+prueba&administrado_en=2026-12-13T11%3A35");
+            peticion("POST",&consumos,&propia_sesion,&datos_dosis,422);
+            let dosis=format!("{datos_dosis}&id_dosis={}",turnos[0]);
+            peticion("POST", &consumos, &propia_sesion, &dosis, 303);
+            peticion("POST", &consumos, &propia_sesion, &dosis, 303);
+            peticion("POST",&consumos,&propia_sesion,&dosis.replace("000000000103","000000000106"),409);
+            let omitir=format!("{dosis_ruta}/{}/resultado",turnos[1]);
+            peticion("POST",&omitir,&propia_sesion,"resultado=omitida",422);
+            peticion("POST",&omitir,&propia_sesion,"resultado=omitida&motivo=Motivo+clinico+ficticio",303);
+            let insumo = alta_medicamento(&mut db, propia, "INSUMO-PRUEBA");
+            db.exec_drop("UPDATE inv_productos SET nombre='Insumo ficticio' WHERE id=?", (insumo,)).unwrap();
+            peticion("POST", &consumos, &propia_sesion, &format!("clave=aaaa0000-0000-4000-a000-000000000104&tipo=insumo&id_producto={insumo}&cantidad=2"), 303);
+            let historia = peticion("GET", &consumos, &propia_sesion, "", 200);
+            assert!(historia.contains("Administrado el 13/12/2026 11:35") && historia.contains("1 unidad ficticia") && historia.contains("VIA DE PRUEBA"));
+            assert!(historia.contains("Profesional ficticio") && historia.contains(&format!("Orden #{dispensada}")));
+            let cuenta = format!("/administracion/cuentas-hospitalarias/{estancia}");
+            let cargos = peticion("GET", &cuenta, &propia_sesion, "", 200);
+            assert!(cargos.contains("Medicamento ficticio") && cargos.contains("Insumo ficticio") && cargos.contains("Pendientes <strong>2</strong>"));
+            peticion("GET", &cuenta, &ajena_sesion, "", 404);
+
+            let egreso = format!("{ficha}/egreso");
+            peticion("POST", &egreso, &propia_sesion, alta, 422);
+            let egreso_conciliado=format!("{alta}&hosp_epicrisis%5Bconciliacion%5D=Plan+de+medicacion+conciliado");
+            peticion("POST", &egreso, &propia_sesion, &egreso_conciliado, 303);
+            peticion("POST", &egreso, &propia_sesion, alta, 409);
+            assert_eq!(db.exec::<String,_>("SELECT estado FROM hosp_dosis_programadas WHERE id_solicitud=? ORDER BY programada_para",(dispensada,)).unwrap(),
+                ["administrada","omitida","cancelada"]);
+            assert_eq!(db.exec::<(String,String),_>(
+                "SELECT tipo,unidad FROM hosp_movimientos WHERE id_estancia=? ORDER BY id",(estancia,)).unwrap(),
+                [("ingreso","emergencia"),("traslado","quirofano"),("traslado","cirugia"),("traslado","hospitalizacion"),("egreso","hospitalizacion")]
+                    .map(|(tipo,unidad)|(tipo.to_owned(),unidad.to_owned())));
+            assert_eq!(db.exec::<String,_>("SELECT estado FROM hosp_camas WHERE id IN (?,?) ORDER BY id",(cama_cirugia,cama_hospital)).unwrap(),
+                ["limpieza","limpieza"]);
+            assert!(peticion("GET", &salidas, &propia_sesion, "", 200).contains(salida_cirugia));
+            assert!(peticion("GET", &cuenta, &propia_sesion, "", 200).contains("Pendientes <strong>2</strong>"));
             assert!(peticion("GET", altas, &propia_sesion, "", 200).contains(&ficha));
             assert!(!peticion("GET", altas, &ajena_sesion, "", 200).contains(&ficha));
+
+            let directo = format!("tipo_documento=3&hosp_documento=HOSP-ALTA-{propia}&hosp_nombre=AltaDirectaFicticia&unidad=emergencia&procedencia=emergencia&hosp_motivo=Ensayo");
+            peticion("POST", "/hospital/estancias", &propia_sesion, &directo, 303);
+            let caso: u64 = db.exec_first("SELECT id FROM hosp_estancias WHERE id_empresa=? AND id<>?", (propia,estancia)).unwrap().unwrap();
+            let egreso_directo = format!("/hospital/estancias/{caso}/egreso");
+            peticion("POST", &egreso_directo, &restringida_sesion, alta, 403);
+            peticion("POST", &egreso_directo, &propia_sesion, "egreso=alta", 422);
+            peticion("POST", &egreso_directo, &propia_sesion, alta, 303);
+            let salidas_directa = peticion("GET", &format!("{emergencia}?fase=salidas&q=AltaDirectaFicticia"), &propia_sesion, "", 200);
+            assert!(salidas_directa.contains("ALTADIRECTAFICTICIA") && salidas_directa.contains("Alta médica"));
+            let directa = peticion("GET", &format!("{emergencia}?estancia={caso}"), &propia_sesion, "", 200);
+            assert!(directa.contains("Alta médica") && !directa.contains("Trasladar a Cirugía") && !directa.contains("Registrar egreso"));
+            assert_eq!(db.exec_first::<(String,bool),_>("SELECT unidad,egreso_at IS NOT NULL AND id_persona_activa IS NULL FROM hosp_estancias WHERE id=?", (caso,)).unwrap(),
+                Some(("emergencia".into(),true)));
         }).await;
         servidor.abort();
         resultado.unwrap();
