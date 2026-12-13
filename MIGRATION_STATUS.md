@@ -6,6 +6,8 @@ La captura de texto de Hospitalización convierte los campos a mayúsculas al es
 
 Triaje y Valoración guardan automáticamente y muestran el estado en el panel. Los demás flujos de registro clínico conservan sus acciones explícitas. La valoración incorpora alergias de selección múltiple con texto libre, antecedentes por categoría con catálogo y detalle contextual, y diagnósticos CIE-10 presuntivos y definitivos. El 008 refleja esos datos y la alerta de alergias del perfil está disponible desde la estancia.
 
+Los Select2 múltiples del área hospitalaria mantienen espacio para la búsqueda al escribir y junto a las opciones seleccionadas. Edge reprodujo el ancho de cero píxeles en el campo anterior y comprobó que el campo corregido admite texto visible.
+
 La solicitud de Cirugía desde Emergencia usa Select2 para el procedimiento, el quirófano y el equipo responsable. Reutiliza las categorías de procedimientos quirúrgicos, los quirófanos de la agenda y de Ambulatorio y los profesionales activos de la empresa. La prueba HTTP en PostgreSQL descartable comprobó las tres selecciones, el aislamiento entre empresas y el guardado único ante reintentos.
 
 Desde la estancia, el personal registra medicamentos administrados, dietas entregadas, insumos utilizados y servicios realizados. Las nuevas prescripciones de Farmacia identifican el medicamento del catálogo. Enfermería puede registrar su administración cuando Farmacia completa la orden, con validación del producto y constancia clínica cifrada. Las bases anteriores conservan sus órdenes y requieren una prescripción vinculada para este nuevo registro.
