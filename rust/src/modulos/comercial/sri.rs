@@ -49,6 +49,10 @@ pub(super) struct Intercambio {
 }
 
 impl Intercambio {
+    pub(super) fn codigo_redireccion(&self) -> Option<u16> {
+        self.http.filter(|codigo| matches!(codigo, 301 | 302 | 303 | 307 | 308))
+    }
+
     pub(super) fn json(&self) -> Value {
         json!({
             "servicio": self.servicio, "ambiente": self.ambiente, "url": self.url,

@@ -62,7 +62,9 @@ pub(super) fn formulario(
     ruta: &str,
     clave: &str,
     consulta: Option<&Consulta<'_>>,
+    tiene_acciones: bool,
 ) {
+    let clave_comprobante = clave;
     let clave = consulta.map_or(clave, |consulta| consulta.clave);
     write!(html, r##"<section class="card mt-3" id="consulta-clave"><h2 class="card-header h6">Consultar por clave de acceso</h2>
         <div class="card-body"><p class="small text-body-secondary mb-2">La verificación consulta el estado de una clave. Envía el XML desde las acciones del comprobante.</p>
@@ -73,12 +75,12 @@ pub(super) fn formulario(
         <div class="col-auto"><button type="submit" class="btn btn-outline-primary"><i class="bi bi-search me-1" aria-hidden="true"></i>Verificar clave</button></div>
         </form>"##, e(clave)).unwrap();
     if let Some(consulta) = consulta {
-        resultado(html, consulta);
+        resultado(html, consulta, tiene_acciones && consulta.clave == clave_comprobante);
     }
     html.push_str("</div></section>");
 }
 
-fn resultado(html: &mut String, consulta: &Consulta<'_>) {
+fn resultado(html: &mut String, consulta: &Consulta<'_>, tiene_acciones: bool) {
     let clave = consulta.clave;
     let estado = consulta
         .vigencia
@@ -94,6 +96,8 @@ fn resultado(html: &mut String, consulta: &Consulta<'_>) {
     let (mut etiqueta, clase) = sri::etiqueta(estado);
     if consulta.vigencia.is_none() && estado == "AUTORIZADO" {
         etiqueta = "Autorización registrada · vigencia pendiente de confirmar";
+    } else if estado == "SIN_RESPUESTA" {
+        etiqueta = "Sin resultado de autorización";
     }
     write!(html, r#"<div class="border rounded p-3 mt-3">
         <div class="d-flex align-items-center flex-wrap gap-2 mb-2"><h3 class="h6 mb-0">Resultado de la consulta</h3>
@@ -131,6 +135,9 @@ fn resultado(html: &mut String, consulta: &Consulta<'_>) {
         });
     dato(html, "Fecha de autorización", fecha.unwrap_or(""));
     html.push_str("</dl>");
+    if let Some(codigo) = consulta.respuesta_vigencia.as_ref().and_then(sri::Intercambio::codigo_redireccion) {
+        write!(html, r#"<p class="small text-body-secondary mb-2">La consulta de vigencia devolvió una redirección HTTP {codigo}. Aitrol consultó la autorización en el servicio oficial de {ambiente}.</p>"#).unwrap();
+    }
     if let Some(estructura) = respuesta
         .as_ref()
         .and_then(|nodo| xml::leer(nodo.valor("comprobante")).ok())
@@ -148,6 +155,9 @@ fn resultado(html: &mut String, consulta: &Consulta<'_>) {
             )
             .unwrap();
         }
+    }
+    if estado == "SIN_RESPUESTA" && tiene_acciones {
+        html.push_str(r##"<p class="small mb-2">Si el XML está pendiente de envío, abre las <a href="#acciones-sri">acciones del comprobante</a>. Si el historial ya muestra recepción confirmada, vuelve a consultar la autorización más tarde.</p>"##);
     }
     let original = sri::texto_original(
         consulta.respuesta_vigencia.iter().chain(
@@ -341,6 +351,7 @@ mod pruebas {
                 respuesta_vigencia: None,
                 autorizacion: Some(autorizacion),
             },
+            false,
         );
         assert!(html.contains("Autorización registrada") && html.contains("001-002-000000077"));
         assert!(
@@ -348,5 +359,37 @@ mod pruebas {
                 && html.contains("11.50")
                 && html.contains("Servicio &lt;prueba&gt;")
         );
+    }
+
+    #[test]
+    fn redireccion_en_produccion_muestra_la_consulta_alternativa_y_las_acciones_de_su_factura() {
+        let clave = aitrol::fiscal::identidad(aitrol::fiscal::DatosEmision {
+            fecha: "2026-01-15", tipo: aitrol::fiscal::TipoDocumento::Factura,
+            ruc: "1792049504001", ambiente: 2, establecimiento: "001", punto_emision: "002",
+            secuencial: 77, codigo_numerico: 12345678,
+        }).unwrap().clave_acceso;
+        let consulta = Consulta {
+            clave: &clave,
+            tipo: tipo_clave(&clave).unwrap(),
+            vigencia: None,
+            respuesta_vigencia: sri::Intercambio::desde_json(&serde_json::json!({
+                "servicio": "ConsultaComprobante", "ambiente": "Producción",
+                "url": "https://cel.sri.gob.ec/comprobantes-electronicos-ws/ConsultaComprobante",
+                "http": 302, "cuerpo": "<html>Found</html>"
+            })),
+            autorizacion: Some(sri::Resultado::nuevo("SIN_RESPUESTA", "numeroComprobantes=0")),
+        };
+        for (clave_ficha, tiene_acciones, muestra_enlace) in [
+            (clave.as_str(), true, true),
+            (clave.as_str(), false, false),
+            ("otra clave", true, false),
+        ] {
+            let mut html = String::new();
+            formulario(&mut html, "/comprobante", clave_ficha, Some(&consulta), tiene_acciones);
+            assert!(html.contains("redirección HTTP 302") && html.contains("servicio oficial de Producción"));
+            assert!(html.contains("Sin resultado de autorización") && html.contains("numeroComprobantes=0"));
+            assert!(html.contains("&lt;html&gt;Found&lt;/html&gt;"));
+            assert_eq!(html.contains(r##"href="#acciones-sri""##), muestra_enlace);
+        }
     }
 }

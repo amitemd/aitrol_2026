@@ -470,11 +470,11 @@ fn ficha(
         html.push_str(r#"<p class="small text-body-secondary mt-2 mb-0">Al regenerar una factura pendiente de envío se usa el ambiente actual de la empresa.</p>"#);
     }
     html.push_str("</div>");
-    if !d.anulado
+    let tiene_acciones = !d.anulado
         && !d.autorizado()
         && !d.clave.is_empty()
-        && s.cuenta.permiso(tipo.permiso, "actualizar")
-    {
+        && s.cuenta.permiso(tipo.permiso, "actualizar");
+    if tiene_acciones {
         html.push_str(r#"<div id="acciones-sri" class="card-footer d-flex gap-2 flex-wrap">"#);
         let renovar = matches!(estado, Some("NO_AUTORIZADO" | "RECEPCION_RECHAZADA"))
             || d.factura_local_anterior(tipo);
@@ -510,7 +510,7 @@ fn ficha(
         html.push_str("</div>");
     }
     html.push_str("</section>");
-    consulta_clave::formulario(&mut html, &ruta, &d.clave, consulta);
+    consulta_clave::formulario(&mut html, &ruta, &d.clave, consulta, tiene_acciones);
     type Evento = (u64, String, String, Option<String>, bool);
     let historial: Vec<Evento> = if tipo.guia() {
         d.mensajes
