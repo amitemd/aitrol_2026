@@ -8,7 +8,13 @@ Desde la estancia, el personal registra medicamentos administrados, dietas entre
 
 Los trámites de seguro quedan en el historial por pagador y comprobante. Hay estados de autorización, presentación, observación, aceptación y rechazo. La gestión de estas referencias es interna.
 
-**Hospital → Formularios clínicos** reúne las vistas por estancia de los formularios MSP 001, 005, 006, 007, 008, 010, 012, 017 y 022 y del balance hídrico diario. Incluye captura de valoración preanestésica y balance. El catálogo presenta registros clínicos en HTML y enlaza la referencia del MSP.
+**Hospital → Formularios clínicos → Catálogo del MSP** contiene las 51 entradas del Anexo 1 del Acuerdo 00115-2021. Conserva las entradas sin número y las duplicadas. Identifica las ediciones de 2021 verificadas aparte, incluido el protocolo 017 y la valoración preanestésica 018. El enlace histórico del preanestésico conserva acceso a los registros anteriores.
+
+La vista por estancia consulta las fuentes clínicas en tiempo real. Laboratorio e Imagenología separan solicitud e informe. El triaje y la valoración alimentan el 008. La prescripción alimenta el 005 y la dosis, vía y hora efectivamente registradas alimentan el 022. Altas guarda los campos estructurados de la epicrisis 006 junto con el egreso en la misma transacción. Los servicios con conexión exponen enlaces a sus registros y respetan el permiso de lectura del servicio de origen.
+
+El catálogo distingue los documentos de referencia, los modelos originales disponibles y las vistas de Aitrol. Las vistas clínicas representan los campos efectivamente capturados en el sistema. Los apartados sin fuente clínica verificable y los formatos que todavía carecen de captura nativa permanecen en el catálogo como referencia.
+
+La prueba HTTP en MariaDB descartable abrió las 51 fichas y comprobó la búsqueda, los códigos repetidos, la separación solicitud e informe, los literales de la valoración de Emergencia, los datos de administración 022 y la epicrisis guardada con el egreso. También comprobó la lectura del preanestésico legado y la proyección de órdenes de UCI, UCIN, Enfermería, Nutrición, Odontología, Banco de sangre, Hospitalización, Interconsultas, Oncología, Radioterapia y Quimioterapia.
 
 El flujo HTTP nativo se verificó con datos ficticios en MariaDB. Se confirmó el rechazo de un medicamento distinto al prescrito, el registro único ante reintentos, la consulta cifrada del expediente y el balance diario. Una factura de tres cargos revirtió por falta de stock sin dejar comprobante, asiento ni movimientos. Al reponer el stock, dos solicitudes simultáneas devolvieron la misma factura, con dos salidas de inventario, asiento cuadrado y trazabilidad hasta la aceptación interna por el seguro.
 

@@ -146,7 +146,14 @@ final class ConsultasHospitalarias
             ->where('h.id_solicitud', $solicitud)->orderBy('h.id')->get(['h.estado', 'h.detalle', 'h.created_at', 'u.name'])
             ->each(function (object $evento): void {
                 if ($evento->detalle !== null) {
-                    $evento->detalle = Crypt::decryptString($evento->detalle);
+                    $detalle = Crypt::decryptString($evento->detalle);
+                    $prefijo = "\0informe:";
+                    if (str_starts_with($detalle, $prefijo)) {
+                        $informe = json_decode(substr($detalle, strlen($prefijo)), true);
+                        $lineas = array_filter([$informe['nota'] ?? null, ...array_values($informe['campos'] ?? [])], 'is_string');
+                        $detalle = implode("\n", $lineas);
+                    }
+                    $evento->detalle = $detalle;
                 }
             });
 

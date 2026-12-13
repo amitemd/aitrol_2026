@@ -29,10 +29,11 @@ use super::{
     hospital::{abierta, cerrar, exigir, inicio_ficha, inicio_modulo, requerido, texto},
 };
 
+mod msp;
+
 const INDICE: &str = "/hospital/servicios/formularios";
+const CATALOGO_MSP: &str = "/hospital/servicios/formularios/msp";
 const FICHA: &str = "hospitalizacion.ficha";
-const REFERENCIA_MSP: &str =
-    "https://enlace.17d07.mspz9.gob.ec/biblioteca/estad/AC-00115-2021%20ENE%2010.pdf#page=17";
 
 struct Formulario {
     codigo: &'static str,
@@ -45,9 +46,17 @@ enum Fuente {
     Estancia,
     Alta,
     Emergencia,
-    Ordenes(&'static [&'static str]),
+    Evolucion,
+    Ordenes(&'static [&'static str], Parte),
     Administracion,
     Captura(&'static str),
+}
+
+#[derive(Clone, Copy)]
+enum Parte {
+    Completa,
+    Solicitud,
+    Informe,
 }
 
 const FORMULARIOS: &[Formulario] = &[
@@ -59,7 +68,7 @@ const FORMULARIOS: &[Formulario] = &[
     Formulario {
         codigo: "005",
         titulo: "Evolución y prescripciones",
-        fuente: Fuente::Ordenes(&["hospitalizacion", "uci", "ucin", "farmacia"]),
+        fuente: Fuente::Evolucion,
     },
     Formulario {
         codigo: "006",
@@ -69,7 +78,7 @@ const FORMULARIOS: &[Formulario] = &[
     Formulario {
         codigo: "007",
         titulo: "Interconsulta · Solicitud e informe",
-        fuente: Fuente::Ordenes(&["interconsultas", "oncologia"]),
+        fuente: Fuente::Ordenes(&["interconsultas", "oncologia"], Parte::Completa),
     },
     Formulario {
         codigo: "008",
@@ -79,17 +88,87 @@ const FORMULARIOS: &[Formulario] = &[
     Formulario {
         codigo: "010",
         titulo: "Laboratorio clínico · Solicitud e informe",
-        fuente: Fuente::Ordenes(&["laboratorio"]),
+        fuente: Fuente::Ordenes(&["laboratorio"], Parte::Completa),
     },
     Formulario {
         codigo: "012",
         titulo: "Imagenología · Solicitud e informe",
-        fuente: Fuente::Ordenes(&["imagenes"]),
+        fuente: Fuente::Ordenes(&["imagenes"], Parte::Completa),
     },
     Formulario {
-        codigo: "017",
+        codigo: "010a",
+        titulo: "Laboratorio clínico · Solicitud",
+        fuente: Fuente::Ordenes(&["laboratorio"], Parte::Solicitud),
+    },
+    Formulario {
+        codigo: "010b",
+        titulo: "Laboratorio clínico · Informe",
+        fuente: Fuente::Ordenes(&["laboratorio"], Parte::Informe),
+    },
+    Formulario {
+        codigo: "012a",
+        titulo: "Imagenología · Solicitud",
+        fuente: Fuente::Ordenes(&["imagenes"], Parte::Solicitud),
+    },
+    Formulario {
+        codigo: "012b",
+        titulo: "Imagenología · Informe",
+        fuente: Fuente::Ordenes(&["imagenes"], Parte::Informe),
+    },
+    Formulario {
+        codigo: "018",
         titulo: "Valoración preanestésica",
         fuente: Fuente::Captura("cirugia"),
+    },
+    Formulario {
+        codigo: "033",
+        titulo: "Odontología",
+        fuente: Fuente::Ordenes(&["odontologia"], Parte::Completa),
+    },
+    Formulario {
+        codigo: "118",
+        titulo: "Solicitud de sangre",
+        fuente: Fuente::Ordenes(&["banco-sangre"], Parte::Solicitud),
+    },
+    Formulario {
+        codigo: "120",
+        titulo: "Intervenciones de enfermería",
+        fuente: Fuente::Ordenes(&["enfermeria"], Parte::Completa),
+    },
+    Formulario {
+        codigo: "003",
+        titulo: "Anamnesis hospitalaria",
+        fuente: Fuente::Ordenes(&["hospitalizacion"], Parte::Solicitud),
+    },
+    Formulario {
+        codigo: "017-protocolo",
+        titulo: "Protocolo quirúrgico · 017/2021",
+        fuente: Fuente::Ordenes(&["cirugia"], Parte::Informe),
+    },
+    Formulario {
+        codigo: "114",
+        titulo: "Cuidados intensivos neonatales",
+        fuente: Fuente::Ordenes(&["ucin"], Parte::Completa),
+    },
+    Formulario {
+        codigo: "uci-adulto",
+        titulo: "Cuidados intensivos de adultos",
+        fuente: Fuente::Ordenes(&["uci"], Parte::Completa),
+    },
+    Formulario {
+        codigo: "nutricion",
+        titulo: "Nutrición y dietas",
+        fuente: Fuente::Ordenes(&["nutricion"], Parte::Completa),
+    },
+    Formulario {
+        codigo: "quimioterapia",
+        titulo: "Quimioterapia",
+        fuente: Fuente::Ordenes(&["quimioterapia"], Parte::Completa),
+    },
+    Formulario {
+        codigo: "radioterapia",
+        titulo: "Radioterapia",
+        fuente: Fuente::Ordenes(&["radioterapia"], Parte::Completa),
     },
     Formulario {
         codigo: "022",
@@ -106,6 +185,11 @@ const FORMULARIOS: &[Formulario] = &[
 pub(super) fn rutas() -> Router<Estado> {
     Router::new()
         .route(INDICE, get(indice))
+        .route(CATALOGO_MSP, get(catalogo_msp))
+        .route(
+            "/hospital/servicios/formularios/msp/{renglon}",
+            get(ficha_msp),
+        )
         .route("/hospital/estancias/{id}/formularios", get(catalogo))
         .route(
             "/hospital/estancias/{id}/formularios/{codigo}",
@@ -123,7 +207,10 @@ fn visible(s: &Sesion, f: &Formulario) -> bool {
         Fuente::Estancia => true,
         Fuente::Alta => permiso(s, "alta", "leer"),
         Fuente::Emergencia => permiso(s, "emergencia", "leer"),
-        Fuente::Ordenes(areas) => areas.iter().any(|area| permiso(s, area, "leer")),
+        Fuente::Evolucion => ["hospitalizacion", "uci", "ucin", "farmacia", "emergencia"]
+            .iter()
+            .any(|a| permiso(s, a, "leer")),
+        Fuente::Ordenes(areas, _) => areas.iter().any(|area| permiso(s, area, "leer")),
         Fuente::Administracion => permiso(s, "enfermeria", "leer"),
         Fuente::Captura(area) => permiso(s, area, "leer"),
     }
@@ -145,7 +232,8 @@ async fn indice(
             WHERE h.id_empresa=? AND (LOWER(CONCAT_WS(' ',p.nombre,p.apellido)) LIKE ? ESCAPE '!' OR LOWER(p.identificacion) LIKE ? ESCAPE '!')
             ORDER BY h.id DESC LIMIT 26 OFFSET ?",(s.empresa,&patron,&patron,(pagina-1)*25))?;
         let mut html=inicio_modulo(&s,"formularios","Formularios clínicos","/hospital","Servicios hospitalarios");
-        write!(html,r#"<section class="amb-panel"><div class="amb-panel-head"><h2>Expedientes por estancia</h2></div>
+        write!(html,r#"<section class="amb-panel"><div class="amb-panel-head"><h2>Expedientes por estancia</h2>
+            <a class="amb-btn" href="{CATALOGO_MSP}">Catálogo del MSP</a></div>
             <div class="hosp-panel-contenido"><form class="amb-form" method="get" action="{INDICE}">
             <label>Paciente o identificación<input name="q" type="search" value="{}"></label><button class="amb-btn hosp-btn-action">Buscar</button></form>
             <div class="amb-table-wrap"><table class="amb-table"><thead><tr><th>Paciente</th><th>Identificación</th><th>Estado</th></tr></thead><tbody>"#,e(buscar)).unwrap();
@@ -166,6 +254,7 @@ async fn catalogo(
     State(estado): State<Estado>,
     headers: HeaderMap,
     Path(id): Path<u64>,
+    Query(q): Query<HashMap<String, String>>,
 ) -> Response {
     administracion::ejecutar(estado,headers,Acceso::Lectura(FICHA),false,move |db,s|{
         exigir(&s,FICHA,"leer")?;
@@ -173,21 +262,177 @@ async fn catalogo(
         let mut html=inicio_ficha(&s,&unidad,"Formularios clínicos");
         let enlaces=format!(r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}">Ficha de estancia</a><a class="amb-btn amb-btn-on-blue" href="{INDICE}">Buscar otra estancia</a>"#);
         html.push_str(&super::vista::encabezado_estancia(&paciente,&[("Estancia",&id.to_string())],&enlaces));
-        write!(html,r#"<section class="amb-panel"><div class="amb-panel-head"><h2>Historia clínica única</h2><a href="{REFERENCIA_MSP}" target="_blank" rel="noopener noreferrer">Anexo de formularios MSP</a></div><div class="hosp-panel-contenido amb-agenda-shortcuts">"#).unwrap();
-        for f in FORMULARIOS.iter().filter(|f|visible(&s,f)){
-            let titulo=if f.codigo=="balance"{f.titulo.to_owned()} else {format!("{} · {}",f.codigo,f.titulo)};
-            html.push_str(&super::vista::tarjeta(&format!("/hospital/estancias/{id}/formularios/{}",f.codigo),&titulo,"Ver registros de esta estancia","file-earmark-text"));
+        let ruta=format!("/hospital/estancias/{id}/formularios");
+        let operativos=[("nutricion","Nutrición y dietas"),("radioterapia","Radioterapia"),("quimioterapia","Quimioterapia")];
+        if operativos.iter().any(|(area,_)|permiso(&s,area,"leer")) {
+            html.push_str(r#"<section class="amb-panel"><div class="amb-panel-head"><h2>Registros asistenciales complementarios</h2></div><div class="hosp-panel-contenido d-flex flex-wrap gap-2">"#);
+            for (area,titulo) in operativos.into_iter().filter(|(area,_)|permiso(&s,area,"leer")) {
+                write!(html,r#"<a class="amb-btn" href="{ruta}/{area}">{titulo}</a>"#).unwrap();
+            }
+            html.push_str("</div></section>");
         }
-        html.push_str("</div></section>");
+        html.push_str(&tabla_msp(&s,&q,&ruta,Some(id))?);
         Ok(cerrar("Formularios clínicos",html))
     }).await
 }
 
 fn formulario(codigo: &str) -> Result<&'static Formulario, Error> {
+    // La ruta histórica se publicó como 017 según el anexo de 2020.
+    let codigo = if codigo.eq_ignore_ascii_case("017") {
+        "018"
+    } else {
+        codigo
+    };
     FORMULARIOS
         .iter()
-        .find(|f| f.codigo == codigo)
+        .find(|f| f.codigo.eq_ignore_ascii_case(codigo))
         .ok_or(Error::Estado(StatusCode::NOT_FOUND))
+}
+
+async fn catalogo_msp(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    administracion::ejecutar(
+        estado,
+        headers,
+        Acceso::Lectura(FICHA),
+        false,
+        move |_, s| {
+            let mut html = inicio_modulo(
+                &s,
+                "formularios",
+                "Catálogo del MSP",
+                INDICE,
+                "Expedientes por estancia",
+            );
+            html.push_str(&tabla_msp(&s, &q, CATALOGO_MSP, None)?);
+            Ok(cerrar("Catálogo del MSP", html))
+        },
+    )
+    .await
+}
+
+async fn ficha_msp(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(renglon): Path<u8>,
+) -> Response {
+    administracion::ejecutar(estado, headers, Acceso::Lectura(FICHA), false, move |_, s| {
+        let f = msp::FICHAS.iter().find(|f| f.renglon == renglon)
+            .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+        let mut html = inicio_modulo(&s, "formularios", f.nombre(), CATALOGO_MSP, "Volver al catálogo");
+        write!(html, r#"<section class="amb-panel"><div class="amb-panel-head"><h2>{}</h2></div>
+            <div class="hosp-panel-contenido"><dl class="amb-visita-datos"><div><dt>Área</dt><dd>{}</dd></div>
+            <div><dt>Entrada del anexo</dt><dd>{renglon}</dd></div><div><dt>Código en el anexo</dt><dd>{}</dd></div>
+            <div><dt>Nombre en el anexo</dt><dd>{}</dd></div>"#,
+            e(f.nombre()), e(f.grupo), e(codigo_anexo(f)), e(f.titulo)).unwrap();
+        if let Some((codigo, _, _)) = f.edicion {
+            write!(html, "<div><dt>Edición posterior documentada</dt><dd>{codigo}/2021</dd></div>").unwrap();
+        }
+        html.push_str("</dl>");
+        if f.renglon == 42 || f.renglon == 49 {
+            html.push_str("<p>El anexo publicó el código 116 para dos documentos distintos. Esta ficha conserva el nombre y número de entrada originales.</p>");
+        }
+        if f.renglon == 41 || f.renglon == 51 {
+            html.push_str("<p>Cirugía segura figura en dos entradas del anexo.</p>");
+        }
+        write!(html, r#"<p><a href="{}#page={}" target="_blank" rel="noopener noreferrer">Consultar entrada en el anexo del MSP</a></p>"#, msp::ANEXO, f.pagina()).unwrap();
+        if let Some((_, _, fuente)) = f.edicion {
+            write!(html, r#"<p><a href="{}" target="_blank" rel="noopener noreferrer">Consultar evidencia de la edición 2021</a></p>"#, e(fuente)).unwrap();
+        }
+        if let Some((edicion,fuente))=f.modelo {
+            write!(html,r#"<p><a href="{}" target="_blank" rel="noopener noreferrer">Abrir modelo oficial {}</a></p>"#,e(fuente),e(edicion)).unwrap();
+        }
+        if f.registros.is_some() {
+            write!(html, r#"<p><a href="{INDICE}">Buscar estancia para ver registros en Aitrol</a></p>"#).unwrap();
+        }
+        html.push_str("</div></section>");
+        Ok(cerrar(f.nombre(), html))
+    }).await
+}
+
+fn codigo_anexo(f: &msp::Ficha) -> &str {
+    if f.codigo.is_empty() {
+        "Sin número publicado"
+    } else {
+        f.codigo
+    }
+}
+
+fn normalizar_busqueda(valor: &str) -> String {
+    valor
+        .trim()
+        .to_lowercase()
+        .replace('á', "a")
+        .replace('é', "e")
+        .replace('í', "i")
+        .replace('ó', "o")
+        .replace(['ú', 'ü'], "u")
+}
+
+fn tabla_msp(
+    s: &Sesion,
+    q: &HashMap<String, String>,
+    ruta: &str,
+    estancia: Option<u64>,
+) -> Result<String, Error> {
+    let buscar = q.get("q").map_or("", String::as_str);
+    if buscar.chars().count() > 120 {
+        return Err(Error::Campo("q", "Ingresa hasta 120 caracteres."));
+    }
+    let filtro = normalizar_busqueda(buscar);
+    let anexo = msp::ANEXO;
+    let mut html = format!(
+        r#"<section class="amb-panel"><div class="amb-panel-head"><h2>Historia clínica única</h2>
+        <a href="{anexo}#page=17" target="_blank" rel="noopener noreferrer">Anexo del MSP</a></div>
+        <div class="hosp-panel-contenido"><form class="amb-form" action="{ruta}" method="get">
+        <label>Código, formulario o área<input name="q" type="search" value="{}" maxlength="120"></label>
+        <button class="amb-btn hosp-btn-action" type="submit">Buscar</button></form>
+        <div class="amb-table-wrap"><table class="amb-table"><thead><tr>
+        <th>Formulario</th><th>Área</th><th>Código en el anexo</th><th>Edición posterior</th><th>Acciones</th>
+        </tr></thead><tbody>"#,
+        e(buscar)
+    );
+    let mut resultados = 0;
+    for f in msp::FICHAS {
+        let version = f.edicion.map(|(codigo, _, _)| format!("{codigo}/2021"));
+        let texto = normalizar_busqueda(&format!(
+            "{} {} {} {} {}",
+            f.codigo,
+            f.titulo,
+            f.nombre(),
+            f.grupo,
+            version.as_deref().unwrap_or_default()
+        ));
+        if !filtro.split_whitespace().all(|t| texto.contains(t)) {
+            continue;
+        }
+        resultados += 1;
+        write!(html, r#"<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td><a href="{CATALOGO_MSP}/{}">Ver ficha</a>"#,
+            e(f.nombre()), e(f.grupo), e(codigo_anexo(f)), version.as_deref().unwrap_or("—"), f.renglon).unwrap();
+        if let (Some(id), Some(codigo)) = (estancia, f.registros)
+            && formulario(codigo).is_ok_and(|registro| visible(s, registro))
+        {
+            write!(
+                html,
+                r#" · <a href="/hospital/estancias/{id}/formularios/{codigo}">{}</a>"#,
+                if codigo == "balance" {
+                    "Ver balance hídrico"
+                } else {
+                    "Ver registro clínico"
+                }
+            )
+            .unwrap();
+        }
+        html.push_str("</td></tr>");
+    }
+    if resultados == 0 {
+        html.push_str(r#"<tr><td colspan="5">Sin formularios para esta búsqueda.</td></tr>"#);
+    }
+    html.push_str("</tbody></table></div></div></section>");
+    Ok(html)
 }
 
 fn dato(cifrado: Option<&CifradoClinico>, contenido: &str) -> String {
@@ -226,12 +471,189 @@ fn objeto(html: &mut String, datos: &Value) {
     }
 }
 
+fn literal(html: &mut String, titulo: &str, datos: &Value, campos: &[(&str, &str)]) {
+    let valores: Vec<_> = campos
+        .iter()
+        .filter_map(|(clave, etiqueta)| {
+            let valor = &datos[*clave];
+            (!valor.is_null()).then(|| {
+                (
+                    *etiqueta,
+                    valor
+                        .as_str()
+                        .map_or_else(|| valor.to_string(), str::to_owned),
+                )
+            })
+        })
+        .collect();
+    if valores.is_empty() {
+        return;
+    }
+    write!(
+        html,
+        r#"<section class="amb-record"><h3>{}</h3><dl class="amb-visita-datos">"#,
+        e(titulo)
+    )
+    .unwrap();
+    for (etiqueta, valor) in valores {
+        write!(
+            html,
+            r#"<div><dt>{}</dt><dd class="hosp-registro-nota">{}</dd></div>"#,
+            e(etiqueta),
+            e(&valor)
+        )
+        .unwrap();
+    }
+    html.push_str("</dl></section>");
+}
+
+pub(super) fn enlaces_servicio(html: &mut String, id: u64, area: &str) {
+    let enlaces: &[(&str, &str)] = match area {
+        "laboratorio" => &[("010a", "Solicitud 010A"), ("010b", "Informe 010B")],
+        "imagenes" => &[("012a", "Solicitud 012A"), ("012b", "Informe 012B")],
+        "cirugia" => &[
+            ("017-protocolo", "Protocolo 017"),
+            ("018", "Preanestésico 018"),
+        ],
+        "emergencia" => &[("008", "Emergencia 008")],
+        "farmacia" => &[("005", "Prescripciones 005"), ("022", "Administración 022")],
+        "hospitalizacion" => &[("003", "Anamnesis 003"), ("005", "Evolución 005")],
+        "enfermeria" => &[
+            ("120", "Intervenciones 120"),
+            ("balance", "Balance hídrico"),
+        ],
+        "interconsultas" | "oncologia" => &[("007", "Interconsulta 007")],
+        "uci" => &[("uci-adulto", "Registros de cuidados intensivos")],
+        "ucin" => &[("114", "Registros neonatales 114")],
+        "banco-sangre" => &[("118", "Solicitud de sangre 118")],
+        "odontologia" => &[("033", "Odontología 033")],
+        "nutricion" => &[("nutricion", "Registro de nutrición")],
+        "quimioterapia" => &[("quimioterapia", "Registro de quimioterapia")],
+        "radioterapia" => &[("radioterapia", "Registro de radioterapia")],
+        _ => &[],
+    };
+    for (codigo, titulo) in enlaces {
+        write!(html,r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}/formularios/{codigo}">{titulo}</a>"#).unwrap();
+    }
+}
+
+fn eventos_emergencia(
+    html: &mut String,
+    db: &mut Conexion,
+    id: u64,
+    cifrado: Option<&CifradoClinico>,
+    evolucion: bool,
+) -> Result<(), Error> {
+    let filas: Vec<(String, String, String, String)> = db.exec(
+        "SELECT h.tipo,h.contenido,u.name,CONCAT_WS('',h.created_at)
+        FROM hosp_emergencia_eventos h JOIN hosp_movimientos m ON m.id=h.id_movimiento
+        JOIN users u ON u.id=h.id_usuario WHERE m.id_estancia=? AND (NOT ? OR h.tipo='evolucion')
+        ORDER BY h.id DESC LIMIT 100",
+        (id, evolucion),
+    )?;
+    if filas.is_empty() && !evolucion {
+        html.push_str("<p>Sin registros de emergencia.</p>");
+    }
+    for (tipo, contenido, autor, fecha) in filas {
+        let seccion = match tipo.as_str() {
+            "triaje" => "Triaje",
+            "iniciar" => "C. Inicio de atención",
+            "valoracion" => "Valoración médica",
+            "evolucion" => "Evolución de emergencia",
+            "observacion" => "Pase a observación",
+            _ => "Registro de emergencia",
+        };
+        entrada(html, seccion, "", &autor, &fecha);
+        let Some(datos) = cifrado.and_then(|c| c.abrir(&contenido).ok()) else {
+            html.push_str("<p>Contenido cifrado no disponible.</p>");
+            continue;
+        };
+        let campos = &datos["campos"];
+        literal(
+            html,
+            "E. Antecedentes",
+            campos,
+            &[("antecedentes", "Antecedentes y alergias")],
+        );
+        literal(html, seccion, &datos, &[("nota", "Nota clínica")]);
+        literal(
+            html,
+            "F. Enfermedad o problema actual",
+            campos,
+            &[("problema", "Problema actual")],
+        );
+        literal(
+            html,
+            "G. Constantes vitales y antropometría",
+            campos,
+            &[
+                ("pa", "Presión arterial (mmHg)"),
+                ("fc", "Frecuencia cardíaca (lpm)"),
+                ("fr", "Frecuencia respiratoria (rpm)"),
+                ("temp", "Temperatura (°C)"),
+                ("spo2", "Saturación de oxígeno (%)"),
+                ("toma", "Hora de toma"),
+            ],
+        );
+        literal(
+            html,
+            "G. Escala de Glasgow",
+            &datos["glasgow"],
+            &[
+                ("ocular", "Apertura ocular"),
+                ("verbal", "Respuesta verbal"),
+                ("motora", "Respuesta motora"),
+                ("total", "Total"),
+            ],
+        );
+        literal(
+            html,
+            "Impresión diagnóstica",
+            campos,
+            &[("diagnostico", "Diagnóstico registrado / CIE-10")],
+        );
+        literal(
+            html,
+            "H. Examen físico",
+            campos,
+            &[("examen_fisico", "Hallazgos")],
+        );
+        literal(
+            html,
+            "L. Diagnósticos presuntivos",
+            campos,
+            &[("presuntivo", "Diagnóstico / CIE-10")],
+        );
+        literal(
+            html,
+            "M. Diagnósticos definitivos",
+            campos,
+            &[("definitivo", "Diagnóstico / CIE-10")],
+        );
+        literal(
+            html,
+            "N. Plan de tratamiento",
+            campos,
+            &[("plan", "Plan e indicaciones")],
+        );
+    }
+    if !evolucion {
+        write!(
+            html,
+            r#"<p><a href="/hospital/servicios/emergencia?estancia={id}">Abrir Emergencia</a></p>"#
+        )
+        .unwrap();
+    }
+    Ok(())
+}
+
 fn ordenes(
     html: &mut String,
     db: &mut Conexion,
     s: &Sesion,
     id: u64,
     areas: &[&str],
+    parte: Parte,
     cifrado: Option<&CifradoClinico>,
 ) -> Result<(), Error> {
     let filas:Vec<(u64,String,String,String,String,String,Option<String>,Option<String>,Option<String>)>=db.exec(
@@ -246,25 +668,79 @@ fn ordenes(
         if !areas.contains(&area.as_str()) || !permiso(s, &area, "leer") {
             continue;
         }
+        if matches!(parte, Parte::Informe) && resultado.is_none() {
+            continue;
+        }
         cantidad += 1;
         let datos = cifrado
             .and_then(|c| c.abrir(&contenido).ok())
             .unwrap_or_default();
-        entrada(
-            html,
-            datos["titulo"].as_str().unwrap_or("Solicitud"),
-            &estado,
-            &autor,
-            &fecha,
-        );
-        objeto(html, &datos);
-        if let Some(respuesta) = resultado {
+        if !matches!(parte, Parte::Informe) {
             entrada(
                 html,
-                "Informe",
-                &dato(cifrado, &respuesta),
+                datos["titulo"].as_str().unwrap_or("Solicitud"),
+                &estado,
+                &autor,
+                &fecha,
+            );
+            let seccion = match area.as_str() {
+                "farmacia" => "Prescripciones",
+                "laboratorio" => "Solicitud de laboratorio",
+                "imagenes" => "Solicitud de imagenología",
+                "interconsultas" | "oncologia" => "Solicitud de interconsulta",
+                "hospitalizacion" => "Evolución o valoración registrada",
+                _ => "Registro del servicio",
+            };
+            literal(
+                html,
+                seccion,
+                &datos,
+                &[
+                    ("titulo", "Asunto"),
+                    ("detalle", "Información clínica registrada"),
+                ],
+            );
+            literal(
+                html,
+                "Datos de la solicitud",
+                &datos["campos"],
+                super::servicios::campos_solicitud(&area),
+            );
+        }
+        if let Some(respuesta) = resultado.filter(|_| !matches!(parte, Parte::Solicitud)) {
+            let (nota, campos) = cifrado
+                .and_then(|c| super::servicios::abrir_informe(c, &respuesta))
+                .unwrap_or_else(|| {
+                    (
+                        Some("Contenido cifrado no disponible.".into()),
+                        serde_json::Map::new(),
+                    )
+                });
+            let titulo = if area == "farmacia" {
+                "Dispensación registrada"
+            } else {
+                "Informe del servicio"
+            };
+            entrada(
+                html,
+                titulo,
+                nota.as_deref().unwrap_or(""),
                 responsable.as_deref().unwrap_or(""),
                 hora.as_deref().unwrap_or(""),
+            );
+            if matches!(parte, Parte::Informe) {
+                literal(
+                    html,
+                    "Orden de origen",
+                    &datos,
+                    &[("titulo", "Estudio o procedimiento solicitado")],
+                );
+            }
+            literal(
+                html,
+                "Campos del informe",
+                &Value::Object(campos),
+                super::servicios::campos_informe(&area),
             );
         }
         write!(html,r#"<p><a href="/hospital/servicios/{area}/solicitudes/{orden}">Abrir solicitud original</a></p>"#).unwrap();
@@ -293,6 +769,14 @@ async fn ver(
             &format!(r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}/formularios">Volver al expediente</a>"#)));
         write!(html,r#"<section class="amb-panel"><div class="amb-panel-head"><h2>{}</h2></div><div class="hosp-panel-contenido">"#,f.titulo).unwrap();
         let cifrado=cifrado.as_deref();
+        let datos: (String,String,Option<String>) = db.exec_first("SELECT
+            COALESCE(NULLIF(e.nombre_comercial,''),e.razon_social),COALESCE(p.identificacion,''),
+            h.sexo_registrado FROM hosp_estancias h JOIN erp_empresas e ON e.id=h.id_empresa
+            JOIN personas p ON p.id=h.id_persona WHERE h.id_empresa=? AND h.id=?",(s.empresa,id))?
+            .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+        literal(&mut html,"A. Datos del establecimiento y del paciente",
+            &json!({"establecimiento":datos.0,"paciente":paciente,"identificacion":datos.1,"sexo":datos.2}),
+            &[("establecimiento","Establecimiento"),("paciente","Paciente"),("identificacion","Documento de identificación"),("sexo","Sexo registrado")]);
         match f.fuente{
             Fuente::Estancia|Fuente::Alta=>{
                 let (motivo,ingreso,egreso,tipo,alta,autor,autor_alta):(String,String,Option<String>,Option<String>,Option<String>,String,Option<String>)=db.exec_first(
@@ -300,34 +784,42 @@ async fn ver(
                         h.egreso,h.resumen_alta,u.name,v.name FROM hosp_estancias h JOIN users u ON u.id=h.id_ingreso
                         LEFT JOIN users v ON v.id=h.id_egreso WHERE h.id_empresa=? AND h.id=?",(s.empresa,id))?
                     .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
-                if matches!(f.fuente,Fuente::Estancia){entrada(&mut html,"Ingreso",&dato(cifrado,&motivo),&autor,&ingreso);}
+                if matches!(f.fuente,Fuente::Estancia){entrada(&mut html,"B. Registro de admisión",&dato(cifrado,&motivo),&autor,&ingreso);}
                 if let Some(fecha)=egreso {
-                    entrada(&mut html,"Egreso",tipo.as_deref().unwrap_or_default(),autor_alta.as_deref().unwrap_or_default(),&fecha);
+                    let seccion=if matches!(f.fuente,Fuente::Alta) {"H. Condición de alta o egreso"} else {"Egreso"};
+                    entrada(&mut html,seccion,tipo.as_deref().unwrap_or_default(),autor_alta.as_deref().unwrap_or_default(),&fecha);
                     if let Some(alta)=alta.filter(|_|permiso(&s,"alta","leer")){
-                        entrada(&mut html,"Epicrisis",&dato(cifrado,&alta),autor_alta.as_deref().unwrap_or_default(),&fecha);
+                        let seccion=if matches!(f.fuente,Fuente::Alta) {"B. Resumen del cuadro clínico"} else {"Resumen de alta"};
+                        entrada(&mut html,seccion,&dato(cifrado,&alta),autor_alta.as_deref().unwrap_or_default(),&fecha);
+                    }
+                    if matches!(f.fuente,Fuente::Alta) && crate::modulos::panel::infraestructura::existe(db,"hosp_registros_clinicos",None)? {
+                        let contenido:Option<String>=db.exec_first("SELECT contenido FROM hosp_registros_clinicos
+                            WHERE id_estancia=? AND formulario='006' ORDER BY id DESC LIMIT 1",(id,))?;
+                        if let Some(datos)=contenido.and_then(|d|cifrado?.abrir(&d).ok()) {
+                            for (clave,etiqueta) in super::hospital::CAMPOS_EPICRISIS {
+                                literal(&mut html,etiqueta,&datos,&[(clave,"Registro clínico")]);
+                            }
+                        }
                     }
                 }else{html.push_str("<p>La estancia sigue abierta.</p>");}
             }
-            Fuente::Emergencia=>{
-                let filas:Vec<(String,String,String,String)>=db.exec("SELECT h.tipo,h.contenido,u.name,CONCAT_WS('',h.created_at)
-                    FROM hosp_emergencia_eventos h JOIN hosp_movimientos m ON m.id=h.id_movimiento
-                    JOIN users u ON u.id=h.id_usuario WHERE m.id_estancia=? ORDER BY h.id DESC LIMIT 100",(id,))?;
-                if filas.is_empty(){html.push_str("<p>Sin registros de emergencia.</p>");}
-                for (tipo,contenido,autor,fecha) in filas{
-                    entrada(&mut html,&tipo,"",&autor,&fecha);
-                    if let Some(datos)=cifrado.and_then(|c|c.abrir(&contenido).ok()){objeto(&mut html,&datos);}
-                }
-                write!(html,r#"<p><a href="/hospital/servicios/emergencia?estancia={id}">Abrir Emergencia</a></p>"#).unwrap();
+            Fuente::Emergencia=>eventos_emergencia(&mut html,db,id,cifrado,false)?,
+            Fuente::Evolucion=>{
+                if permiso(&s,"emergencia","leer") { eventos_emergencia(&mut html,db,id,cifrado,true)?; }
+                ordenes(&mut html,db,&s,id,&["hospitalizacion","uci","ucin"],Parte::Completa,cifrado)?;
+                ordenes(&mut html,db,&s,id,&["farmacia"],Parte::Solicitud,cifrado)?;
             }
-            Fuente::Ordenes(areas)=>ordenes(&mut html,db,&s,id,areas,cifrado)?,
+            Fuente::Ordenes(areas,parte)=>ordenes(&mut html,db,&s,id,areas,parte,cifrado)?,
             Fuente::Administracion=>{
                 let filas:Vec<(String,u64,Option<String>,String,String)>=db.exec("SELECT p.nombre,c.cantidad_milesimas,c.detalle,u.name,CONCAT_WS('',c.created_at)
                     FROM hosp_consumos c JOIN inv_productos p ON p.id=c.id_producto JOIN users u ON u.id=c.id_usuario
                     WHERE c.id_estancia=? AND c.tipo='medicamento' ORDER BY c.id DESC LIMIT 100",(id,))?;
                 if filas.is_empty(){html.push_str("<p>Sin administraciones registradas.</p>");}
                 for (nombre,cantidad,detalle,autor,fecha) in filas{
-                    let datos=detalle.and_then(|v|cifrado?.abrir(&v).ok()).and_then(|v|v.as_str().map(str::to_owned)).unwrap_or_default();
-                    entrada(&mut html,&nombre,&format!("{:.3} unidades del catálogo · {datos}",cantidad as f64/1000.0),&autor,&fecha);
+                    let datos=detalle.and_then(|v|cifrado?.abrir(&v).ok()).unwrap_or_default();
+                    let nota=datos.as_str().or_else(||datos["nota"].as_str()).unwrap_or_default();
+                    entrada(&mut html,&nombre,&format!("Cantidad de catálogo: {:.3} · {nota}",cantidad as f64/1000.0),&autor,&fecha);
+                    literal(&mut html,"Administración registrada",&datos,&[("dosis","Dosis y unidad"),("via","Vía"),("administrado_en","Fecha y hora de administración")]);
                 }
             }
             Fuente::Captura(area)=>{
@@ -357,8 +849,8 @@ async fn ver(
                     html.push_str(r#"<button class="amb-btn hosp-btn-action" type="submit">Registrar</button></form>"#);
                 }
                 let filas:Vec<(String,String,String)>=db.exec("SELECT r.contenido,u.name,CONCAT_WS('',r.created_at) FROM hosp_registros_clinicos r JOIN users u ON u.id=r.id_usuario
-                    WHERE r.id_estancia=? AND r.formulario=? AND (? OR r.fecha=CAST(? AS DATE)) ORDER BY r.id DESC",
-                    (id,&codigo,!balance,dia))?;
+                    WHERE r.id_estancia=? AND (r.formulario=? OR (? AND r.formulario='017')) AND (? OR r.fecha=CAST(? AS DATE)) ORDER BY r.id DESC",
+                    (id,f.codigo,f.codigo=="018",!balance,dia))?;
                 let mut ingresos=0_i64;
                 let mut egresos=0_i64;
                 let mut pendientes=0;
@@ -408,7 +900,7 @@ async fn guardar(
         let clave=requerido(&datos,"clave",36)?;
         if !uuid_valido(clave){return Err(Error::Campo("clave","Vuelve a abrir el formulario."));}
         let (hoy,_)=fecha(db)?;
-        let (dia,contenido)=if codigo=="balance"{
+        let (dia,contenido)=if f.codigo=="balance"{
             let dia=requerido(&datos,"fecha",10)?;
             if !aitrol::fiscal::fecha_iso_valida(dia) || dia>hoy.as_str(){
                 return Err(Error::Campo("fecha","Selecciona la fecha del registro hasta el día actual."));
@@ -427,15 +919,16 @@ async fn guardar(
             let previo:Option<(u64,String,String,String)>=db.exec_first(
                 "SELECT id_usuario,formulario,CONCAT_WS('',fecha),contenido FROM hosp_registros_clinicos WHERE id_estancia=? AND clave=?",(id,clave))?;
             if let Some((autor,formulario,fecha,carga))=previo{
-                if autor==s.cuenta.usuario.id && formulario==codigo && dia==fecha && cifrado.abrir(&carga).ok().as_ref()==Some(&contenido){return Ok(());}
+                let mismo_formulario=formulario==f.codigo || (f.codigo=="018" && formulario=="017");
+                if autor==s.cuenta.usuario.id && mismo_formulario && dia==fecha && cifrado.abrir(&carga).ok().as_ref()==Some(&contenido){return Ok(());}
                 return Err(Error::Conflicto("La clave ya corresponde a otro registro clínico."));
             }
             let marcado=marca(db);
             let sellado=cifrado.sellar_valor(&contenido).map_err(|_|Error::Base)?;
             db.exec_drop(&format!("INSERT INTO hosp_registros_clinicos (id_estancia,id_usuario,clave,formulario,fecha,contenido,created_at)
-                VALUES (?,?,?,?,CAST(? AS DATE),?,{marcado})"),(id,s.cuenta.usuario.id,clave,&codigo,dia,sellado))?;
+                VALUES (?,?,?,?,CAST(? AS DATE),?,{marcado})"),(id,s.cuenta.usuario.id,clave,f.codigo,dia,sellado))?;
             Ok(())
         })?;
-        Ok(Redirect::to(&format!("/hospital/estancias/{id}/formularios/{codigo}?fecha={dia}")).into_response())
+        Ok(Redirect::to(&format!("/hospital/estancias/{id}/formularios/{}?fecha={dia}",f.codigo)).into_response())
     }).await
 }

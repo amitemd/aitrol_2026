@@ -45,6 +45,48 @@ const PRIORIDADES: &[(&str, &str)] = &[
     ("urgente", "Urgente"),
 ];
 
+pub(super) fn campos_informe(area: &str) -> &'static [(&'static str, &'static str)] {
+    match area {
+        "imagenes" => &[
+            ("estudio_realizado", "C. Estudio realizado"),
+            ("hallazgos", "D. Hallazgos"),
+            ("conclusiones", "E. Conclusiones y sugerencias"),
+        ],
+        "laboratorio" => &[
+            ("prueba", "Prueba informada"), ("resultado", "Valor o resultado"),
+            ("unidad", "Unidad"), ("intervalo", "Intervalo de referencia"),
+        ],
+        "cirugia" => &[
+            ("procedimiento", "Procedimiento realizado"), ("hallazgos", "Hallazgos"),
+            ("incidentes", "Incidentes o complicaciones"),
+        ],
+        _ => &[],
+    }
+}
+
+const INFORME_ESTRUCTURADO: &str = "\0informe:";
+
+pub(super) fn abrir_informe(cifrado: &CifradoClinico, carga: &str) -> Option<(Option<String>, Map<String, Value>)> {
+    let plano = String::from_utf8(cifrado.descifrar(carga, 100_000).ok()?).ok()?;
+    if let Some(datos) = plano.strip_prefix(INFORME_ESTRUCTURADO) {
+        let datos: Value = serde_json::from_str(datos).ok()?;
+        return Some((datos["nota"].as_str().map(str::to_owned), datos["campos"].as_object()?.clone()));
+    }
+    Some((Some(plano), Map::new()))
+}
+
+fn resumen_informe(cifrado: &CifradoClinico, carga: &str, area: &str) -> Option<String> {
+    let (nota, campos) = abrir_informe(cifrado, carga)?;
+    let mut salida = nota.unwrap_or_default();
+    for (clave, etiqueta) in campos_informe(area) {
+        if let Some(valor) = campos.get(*clave).and_then(Value::as_str) {
+            if !salida.is_empty() { salida.push('\n'); }
+            writeln!(salida, "{etiqueta} · {valor}").unwrap();
+        }
+    }
+    Some(salida)
+}
+
 struct Servicio {
     clave: &'static str,
     titulo: &'static str,
@@ -425,6 +467,10 @@ fn detalle_solicitud(html: &mut String, configuracion: &Servicio, datos: &Value)
     }
 }
 
+pub(super) fn campos_solicitud(area: &str) -> &'static [(&'static str, &'static str)] {
+    servicio(area).map_or(&[], |config| config.campos)
+}
+
 fn tarjeta_estancia(html: &mut String, vista: &VistaEstancia<'_>, s: &SeccionEstancia, principal: Option<&str>, paralelo: Option<&str>) {
     let editando = principal == Some(s.clave);
     let consultando = paralelo == Some(s.clave);
@@ -518,7 +564,7 @@ fn registros_estancia(
         html.push_str("</div>");
         detalle_solicitud(html, config, &datos);
         if let Some(resultado) = resultado {
-            let texto = cifrado.and_then(|c| c.descifrar(resultado, 100_000).ok()).and_then(|b| String::from_utf8(b).ok());
+            let texto = cifrado.and_then(|c| resumen_informe(c,resultado,area));
             let titulo = if estado == "cancelada" { "Motivo de cancelación" } else { config.resultado };
             write!(html, r#"<div class="hosp-registro-resultado"><strong>{}</strong><p class="hosp-registro-nota">{}</p></div>"#,
                 e(titulo), e(texto.as_deref().unwrap_or("Contenido cifrado no disponible."))).unwrap();
@@ -979,10 +1025,29 @@ async fn avanzar(
         let id=id_ruta(&solicitud)?;
         let estado=opcion(&datos,"estado",&TAREAS[1..])?;
         let detalle=texto(&datos,"hosp_resultado",12000)?;
-        if estado!="en_atencion" && detalle.is_none() {return Err(Error::Campo("hosp_resultado","Completa el resultado o el motivo de cancelación."));}
-        let detalle=detalle.map(|detalle| {
+        let mut campos = Map::new();
+        if !datos["hosp_informe"].is_null() {
+            let entrada = datos["hosp_informe"].as_object()
+                .ok_or(Error::Campo("hosp_informe","Revisa los campos del informe."))?;
+            if entrada.keys().any(|clave| !campos_informe(&area).iter().any(|(campo,_)| *campo==clave)) {
+                return Err(Error::Campo("hosp_informe","Un campo no pertenece a este servicio."));
+            }
+            for (clave, _) in campos_informe(&area) {
+                if let Some(valor)=texto(&datos["hosp_informe"],clave,2000)? {
+                    campos.insert((*clave).to_owned(),json!(valor));
+                }
+            }
+        }
+        if !campos.is_empty() && estado != "completada" {
+            return Err(Error::Campo("estado","Selecciona Completada para registrar el informe."));
+        }
+        if estado!="en_atencion" && detalle.is_none() && campos.is_empty() {return Err(Error::Campo("hosp_resultado","Completa el resultado o el motivo de cancelación."));}
+        let plano = if campos.is_empty() { detalle.map(str::to_owned) } else {
+            Some(format!("{INFORME_ESTRUCTURADO}{}",json!({"nota":detalle,"campos":campos})))
+        };
+        let detalle=plano.map(|detalle| {
             cifrado.as_deref().ok_or(Error::Conflicto("Configura el cifrado clínico para registrar resultados."))?
-                .cifrar(detalle.as_bytes().to_vec()).map_err(|_|Error::Base)
+                .cifrar(detalle.into_bytes()).map_err(|_|Error::Base)
         }).transpose()?;
         let empresa=sesion.empresa;
         transaccion_empresa(db,empresa,|db| {
@@ -1027,6 +1092,9 @@ async fn detalle(
         if estado=="completada" && sesion.cuenta.permiso("hospitalizacion.ficha","leer") {
             write!(enlaces,r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{estancia}/consumos?solicitud={id}">Registrar consumo o administración</a>"#).unwrap();
         }
+        if sesion.cuenta.permiso("hospitalizacion.ficha","leer") {
+            super::expediente::enlaces_servicio(&mut enlaces, estancia, &area);
+        }
         html.push_str(&super::vista::encabezado_estancia(&paciente, &[
             ("Prioridad", etiqueta(PRIORIDADES, &prioridad)), ("Estado", etiqueta(TAREAS, &estado)),
         ], &enlaces));
@@ -1039,8 +1107,13 @@ async fn detalle(
         if !transiciones.is_empty() && cifrado.is_some() && sesion.cuenta.permiso(&permiso(&area),"actualizar") {
             write!(html,r#"<form class="amb-form" action="{}" method="post"><label>Nuevo estado<select name="estado" required>"#,ficha(&area,id)).unwrap();
             opciones(&mut html,transiciones);
-            write!(html,r#"</select></label><label>{} o motivo de cancelación<textarea name="hosp_resultado" maxlength="12000"></textarea></label>
-                <button class="amb-btn hosp-btn-action" type="submit">Actualizar estado</button></form>"#,config.resultado).unwrap();
+            write!(html,r#"</select></label><label>{} o motivo de cancelación<textarea name="hosp_resultado" maxlength="12000"></textarea></label>"#,config.resultado).unwrap();
+            if estado=="en_atencion" {
+                for (clave,etiqueta) in campos_informe(&area) {
+                    write!(html,r#"<label>{etiqueta}<textarea name="hosp_informe[{clave}]" maxlength="2000"></textarea></label>"#).unwrap();
+                }
+            }
+            html.push_str(r#"<button class="amb-btn hosp-btn-action" type="submit">Actualizar estado</button></form>"#);
         }
         html.push_str(r#"</div></section><section class="amb-panel hosp-panel-estancia"><div class="amb-panel-head"><h2>Historial</h2></div>
             <div class="hosp-panel-contenido"><ol class="hosp-registros-lista" role="list">"#);
@@ -1050,8 +1123,7 @@ async fn detalle(
             write!(html,r#"<li class="amb-record hosp-registro-panel"><header class="hosp-registro-head"><strong>{}</strong><small>{} · {}</small></header>"#,
                 e(etiqueta(TAREAS,&evento)),e(&actor),listado::fecha_visible(&fecha)).unwrap();
             if let Some(resultado)=resultado {
-                let resultado=cifrado.as_deref().and_then(|c|c.descifrar(&resultado,100_000).ok())
-                    .and_then(|bytes|String::from_utf8(bytes).ok());
+                let resultado=cifrado.as_deref().and_then(|c|resumen_informe(c,&resultado,&area));
                 write!(html,r#"<p class="hosp-registro-nota">{}</p>"#,e(resultado.as_deref().unwrap_or("Contenido cifrado no disponible."))).unwrap();
             }
             html.push_str("</li>");

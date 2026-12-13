@@ -7,7 +7,8 @@
 | Prescripción y ejecución clínica | Órdenes hospitalarias. Referencias de flujo de Oracle Health y Bahmni. | Farmacia conserva la prescripción y dispensación. Enfermería registra la administración vinculada al producto de la orden. Nutrición registra la dieta entregada. Insumos y servicios se vinculan a la estancia. |
 | Revisión de cargos y factura agrupada | Motor de ventas, inventario y contabilidad de Aitrol. Referencia de revisión de cargos de Oracle Health. | El área administrativa revisa y agrupa hasta 100 cargos de una estancia por pagador. Los cargos, el comprobante, el kárdex y el asiento se vinculan en una transacción. |
 | Trámite de seguro | Seguimiento de autorización y reclamaciones por pagador. | Historial por estancia, pagador y factura, con estados validados. |
-| Consulta de formularios | Anexo del Acuerdo MSP 00115-2021. | Vistas HTML por estancia y servicio. Los formularios 017 preanestésico y balance hídrico admiten captura cifrada con autor y fecha. |
+| Catálogo de formularios | Anexo 1 del Acuerdo MSP 00115-2021 y evidencia posterior por formulario. | 51 entradas consultables, con sus duplicidades y códigos ausentes. Incluye búsqueda por nombre, área o código y enlaces a fuentes oficiales. |
+| Datos por literal | Expediente clínico de Aitrol y formularios MSP por tipo de atención. | Las vistas leen la estancia y los registros del servicio. Emergencia 008, epicrisis 006, imagenología 012A/012B, laboratorio 010A/010B y administración 022 muestran datos estructurados. La valoración 018/2021 conserva acceso a registros de la ruta histórica 017. |
 
 ## Almacenamiento físico de PostgreSQL
 

@@ -223,7 +223,12 @@ async fn consumos(
             html.push_str(r#"</select></label><label>Producto o servicio del catálogo
                 <select name="id_producto" data-select2-url="/hospital/consumos/productos" data-select2-min="0" required><option value="">Buscar por nombre o código</option></select></label>
                 <label>Cantidad en la unidad del catálogo<input name="cantidad" type="number" min="0.001" max="1000000" step="0.001" required></label>
-                <label>Constancia clínica<textarea name="detalle" maxlength="2000" placeholder="Registra la dosis, vía y hora administradas cuando corresponda"></textarea></label>
+                <details><summary>Datos de administración de medicamentos</summary>
+                    <label>Dosis administrada y unidad<input name="dosis" maxlength="100"></label>
+                    <label>Vía de administración<input name="via" maxlength="80"></label>
+                    <label>Fecha y hora de administración<input type="datetime-local" name="administrado_en"></label>
+                </details>
+                <label>Constancia clínica<textarea name="detalle" maxlength="2000"></textarea></label>
                 <button class="amb-btn hosp-btn-action" type="submit">Registrar consumo</button></form></section>"#);
         }
         let filas: Vec<(String,String,String,u64,String,Option<String>)>=db.exec(
@@ -235,10 +240,15 @@ async fn consumos(
             if !s.cuenta.permiso(&super::servicios::permiso(&area), "leer") {
                 continue;
             }
-            let nota=detalle.and_then(|d|cifrado.as_deref()?.abrir(&d).ok())
-                .and_then(|d|d.as_str().map(str::to_owned)).unwrap_or_default();
+            let datos=detalle.and_then(|d|cifrado.as_deref()?.abrir(&d).ok()).unwrap_or_default();
+            let nota=datos.as_str().or_else(||datos["nota"].as_str()).unwrap_or_default();
+            let administracion=[datos["dosis"].as_str(),datos["via"].as_str(),datos["administrado_en"].as_str()]
+                .into_iter().flatten().collect::<Vec<_>>().join(" · ");
             write!(html,r#"<article class="amb-record"><strong>{}</strong><p>{} · {} · {}</p><p>{}</p></article>"#,
                 e(&nombre),super::hospital::etiqueta(TIPOS,&tipo),decimal(cantidad,3),super::listado::fecha_visible(&fecha),e(&nota)).unwrap();
+            if !administracion.is_empty() {
+                write!(html,"<p>{}</p>",e(&administracion)).unwrap();
+            }
         }
         html.push_str("</div></section>");
         Ok(cerrar("Consumos de la estancia",html))
@@ -265,8 +275,7 @@ async fn registrar(
         let producto=id_valido(&datos["id_producto"],"id_producto")?.ok_or(Error::Campo("id_producto","Selecciona un producto."))?;
         let orden=id_valido(&datos["id_solicitud"],"id_solicitud")?;
         let cantidad=importe(&datos,"cantidad",3,1_000_000_000)?;
-        let nota=texto(&datos,"detalle",2000)?;
-        if tipo=="medicamento" && nota.is_none(){return Err(Error::Campo("detalle","Registra la dosis, vía y hora de administración."));}
+        let nota=datos_consumo(&datos,tipo)?;
         let cifrado = cifrado.as_deref().ok_or(Error::Conflicto("Falta configurar el cifrado clínico."))?;
         transaccion_empresa(db,s.empresa,|db| {
             estancia(db,s.empresa,id)?;
@@ -283,7 +292,7 @@ async fn registrar(
             if let Some((actor,registrado,unidades,referencia,articulo,detalle))=anterior {
                 let detalle = detalle.map(|dato| cifrado.abrir(&dato).map_err(|_|Error::Base)).transpose()?;
                 if actor==s.cuenta.usuario.id && registrado==tipo && unidades==cantidad && referencia==orden
-                    && articulo==producto && detalle.as_ref().and_then(Value::as_str)==nota {
+                    && articulo==producto && detalle==nota {
                     return Ok(());
                 }
                 return Err(Error::Conflicto("La clave de registro ya corresponde a otro consumo."));
@@ -298,7 +307,7 @@ async fn registrar(
                     None => return Err(Error::Campo("id_solicitud","La orden anterior no identifica el medicamento del catálogo. Registra una prescripción vinculada.")),
                 }
             }
-            let nota=nota.map(|nota| cifrado.sellar_valor(&json!(nota)).map_err(|_|Error::Base)).transpose()?;
+            let nota=nota.as_ref().map(|nota| cifrado.sellar_valor(nota).map_err(|_|Error::Base)).transpose()?;
             let marca=marca(db);
             db.exec_drop(&format!("INSERT INTO hosp_consumos (id_estancia,id_solicitud,id_usuario,id_producto,clave,tipo,area,cantidad_milesimas,detalle,created_at,updated_at)
                 VALUES (?,?,?,?,?,?,?,?,?,{marca},{marca})"),(id,orden,s.cuenta.usuario.id,producto,clave,tipo,area,cantidad,nota.as_deref()))?;
@@ -306,6 +315,27 @@ async fn registrar(
         })?;
         Ok(Redirect::to(&format!("/hospital/estancias/{id}/consumos")).into_response())
     }).await
+}
+
+fn datos_consumo(datos:&Value,tipo:&str)->Result<Option<Value>,Error> {
+    let nota=texto(datos,"detalle",2000)?;
+    let dosis=texto(datos,"dosis",100)?;
+    let via=texto(datos,"via",80)?;
+    let momento=texto(datos,"administrado_en",16)?;
+    if dosis.is_some() || via.is_some() || momento.is_some() {
+        if tipo!="medicamento" {
+            return Err(Error::Campo("dosis","Los datos de administración corresponden a medicamentos."));
+        }
+        let dosis=dosis.ok_or(Error::Campo("dosis","Indica la dosis y su unidad."))?;
+        let via=via.ok_or(Error::Campo("via","Indica la vía de administración."))?;
+        let momento=momento.filter(|v|super::servicios::fecha_hora_valida(v))
+            .ok_or(Error::Campo("administrado_en","Indica la fecha y hora de administración."))?;
+        return Ok(Some(json!({"nota":nota,"dosis":dosis,"via":via,"administrado_en":momento})));
+    }
+    if tipo=="medicamento" && nota.is_none() {
+        return Err(Error::Campo("detalle","Registra la dosis, vía y hora de administración."));
+    }
+    Ok(nota.map(|nota|json!(nota)))
 }
 
 fn importe(datos: &Value, campo: &'static str, escala: u32, maximo: u64) -> Result<u64, Error> {

@@ -155,6 +155,10 @@ fn campos(accion: &str) -> &'static [(&'static str, &'static str)] {
         "triaje" => TRIAGE,
         "valoracion" => &[
             ("antecedentes", "Antecedentes y alergias relevantes"),
+            ("problema", "Enfermedad o problema actual"),
+            ("examen_fisico", "Examen físico"),
+            ("presuntivo", "Diagnóstico presuntivo / CIE-10"),
+            ("definitivo", "Diagnóstico definitivo / CIE-10"),
             ("diagnostico", "Impresión diagnóstica / CIE-10"),
             ("plan", "Plan e indicaciones"),
         ],

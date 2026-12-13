@@ -13,6 +13,7 @@ use crate::{
     modulos::{
         configuracion::{
             administracion::{self, Acceso, Error, Sesion, entero},
+            importaciones::identificador,
             persistencia::marca,
         },
         contabilidad::transaccion_empresa,
@@ -58,6 +59,14 @@ const EGRESOS: &[(&str, &str)] = &[
     ("traslado", "Traslado externo"),
     ("voluntaria", "Alta voluntaria"),
     ("defuncion", "Defunción"),
+];
+
+pub(super) const CAMPOS_EPICRISIS: &[(&str, &str)] = &[
+    ("evolucion", "C. Evolución y complicaciones"),
+    ("hallazgos", "D. Hallazgos relevantes de exámenes"),
+    ("tratamiento", "E. Tratamiento y procedimientos terapéuticos"),
+    ("indicaciones", "F. Indicaciones de alta"),
+    ("diagnosticos", "G. Diagnósticos de egreso"),
 ];
 
 pub(super) fn rutas() -> Router<Estado> {
@@ -691,6 +700,11 @@ async fn egresar(
         let tipo=opcion(&datos,"egreso",EGRESOS)?;
         let cifrado=cifrado.as_deref().ok_or(Error::Conflicto("Configura el cifrado clínico antes de registrar un egreso."))?;
         let resumen=cifrado.cifrar(requerido(&datos,"hosp_resumen",12000)?.as_bytes().to_vec()).map_err(|_| Error::Base)?;
+        let campos: serde_json::Map<String,Value> = CAMPOS_EPICRISIS.iter().map(|(clave,_)| {
+            texto(&datos["hosp_epicrisis"],clave,2000).map(|valor|((*clave).into(),json!(valor)))
+        }).collect::<Result<_, _>>()?;
+        let epicrisis = campos.values().any(|v| !v.is_null())
+            .then(||cifrado.sellar_valor(&Value::Object(campos)).map_err(|_| Error::Base)).transpose()?;
         let empresa=sesion.empresa;
         let actor=sesion.cuenta.usuario.id;
         transaccion_empresa(db,empresa,|db| {
@@ -699,6 +713,12 @@ async fn egresar(
             db.exec_drop(&format!("UPDATE hosp_estancias SET id_cama=NULL,id_persona_activa=NULL,id_egreso=?,egreso=?,
                 resumen_alta=?,egreso_at={marca},updated_at={marca} WHERE id_empresa=? AND id=?"),
                 (actor,tipo,&resumen,empresa,id))?;
+            if let Some(datos)=epicrisis {
+                let clave=identificador().ok_or(Error::Base)?;
+                let (hoy,_)=crate::modulos::panel::infraestructura::fecha(db)?;
+                db.exec_drop(&format!("INSERT INTO hosp_registros_clinicos (id_estancia,id_usuario,clave,formulario,fecha,contenido,created_at)
+                    VALUES (?,?,?,'006',CAST(? AS DATE),?,{marca})"),(id,actor,clave,hoy,datos))?;
+            }
             if let Some(cama)=anterior { cambiar_cama(db,empresa,cama,"limpieza")?; }
             movimiento(db,id,actor,"egreso",&unidad,anterior,None)
         })?;
@@ -923,8 +943,11 @@ async fn ficha(
             write!(editor,r#"<form class="amb-form" method="post" action="/hospital/estancias/{id}/egreso"><label>Tipo de egreso
                 <select name="egreso" required><option value="">Selecciona</option>"#).unwrap();
             opciones(&mut editor,EGRESOS);
-            editor.push_str(r#"</select></label><label>Resumen de alta<textarea name="hosp_resumen" maxlength="12000" required></textarea></label>
-                <button class="amb-btn hosp-btn-action" type="submit">Registrar egreso</button></form>"#);
+            editor.push_str(r#"</select></label><label>B. Resumen del cuadro clínico<textarea name="hosp_resumen" maxlength="12000" required></textarea></label>"#);
+            for (clave, etiqueta) in CAMPOS_EPICRISIS {
+                write!(editor,r#"<label>{etiqueta}<textarea name="hosp_epicrisis[{clave}]" maxlength="2000"></textarea></label>"#).unwrap();
+            }
+            editor.push_str(r#"<button class="amb-btn hosp-btn-action" type="submit">Registrar egreso</button></form>"#);
         }
         let mut lectura = String::new();
         if vista.consulta == Some("traslado") {
