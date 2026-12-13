@@ -312,52 +312,128 @@ async fn detalle(
     headers: HeaderMap,
     Path((tipo, id)): Path<(String, u64)>,
 ) -> Response {
-    administracion::ejecutar(estado,headers,Acceso::Operativo(PERMISO,"leer"),false,move |db,s| {
-        let tipo = Tipo::validar(&s,&tipo)?;
-        let d = cargar(db,&s,tipo,id,false)?;
-        let estado = if d.anulado { Some("ANULADA_INTERNA") } else { d.estado.as_deref() };
-        let (texto,clase) = etiqueta(estado,d.firmado.is_some());
-        let ruta = format!("{RUTA}/{}/{id}",tipo.ruta);
-        let mut html = format!(r#"<div class="app-content py-3"><div class="container-fluid"><a href="{RUTA}?tipo={}">Volver a comprobantes</a>
+    administracion::ejecutar(
+        estado,
+        headers,
+        Acceso::Operativo(PERMISO, "leer"),
+        false,
+        move |db, s| ficha(db, &s, Tipo::validar(&s, &tipo)?, id, None),
+    )
+    .await
+}
+
+fn ficha(
+    db: &mut Conexion,
+    s: &Sesion,
+    tipo: Tipo,
+    id: u64,
+    error: Option<&str>,
+) -> Result<Response, Error> {
+    let d = cargar(db, s, tipo, id, false)?;
+    let estado = if d.anulado {
+        Some("ANULADA_INTERNA")
+    } else {
+        d.estado.as_deref()
+    };
+    let (texto, clase) = etiqueta(estado, d.firmado.is_some());
+    let ruta = format!("{RUTA}/{}/{id}", tipo.ruta);
+    let mut html = format!(
+        r#"<div class="app-content py-3"><div class="container-fluid"><a href="{RUTA}?tipo={}">Volver a comprobantes</a>
             <section class="card mt-3"><header class="card-header d-flex justify-content-between align-items-center gap-2">
-            <h1 class="h5 mb-0">{} · {}</h1><span class="badge {clase}">{}</span></header><div class="card-body">
+            <h1 class="h5 mb-0">{} · {}</h1><span class="badge {clase}">{}</span></header><div class="card-body">"#,
+        tipo.ruta,
+        tipo.titulo,
+        e(&d.numero),
+        e(texto)
+    );
+    if let Some(error) = error {
+        write!(
+            html,
+            r#"<div class="alert alert-danger" role="alert">{}</div>"#,
+            e(error)
+        )
+        .unwrap();
+    }
+    write!(html,r#"
             <dl><dt>Clave de acceso</dt><dd class="text-break">{}</dd><dt>Ambiente</dt><dd>{}</dd></dl><div class="d-flex gap-2 flex-wrap">"#,
-            tipo.ruta,tipo.titulo,e(&d.numero),e(texto),e(&d.clave), match d.clave.as_bytes().get(23) {Some(b'1')=>"Pruebas",Some(b'2')=>"Producción",_=>"Por generar"});
-        for (visible,nombre,titulo) in [(d.generado.is_some() || tipo.codigo=="01","generado","XML generado"),
-            (d.firmado.is_some(),"firmado","XML firmado"),(d.autorizado.is_some(),"autorizado","XML autorizado")] {
-            if visible { write!(html,r#"<a class="btn btn-outline-secondary" href="{ruta}/xml/{nombre}">{titulo}</a>"#).unwrap(); }
+            e(&d.clave), match d.clave.as_bytes().get(23) {Some(b'1')=>"Pruebas",Some(b'2')=>"Producción",_=>"Por generar"}).unwrap();
+    for (visible, nombre, titulo) in [
+        (
+            d.generado.is_some() || tipo.codigo == "01",
+            "generado",
+            "XML generado",
+        ),
+        (d.firmado.is_some(), "firmado", "XML firmado"),
+        (d.autorizado.is_some(), "autorizado", "XML autorizado"),
+    ] {
+        if visible {
+            write!(
+                html,
+                r#"<a class="btn btn-outline-secondary" href="{ruta}/xml/{nombre}">{titulo}</a>"#
+            )
+            .unwrap();
         }
-        html.push_str("</div></div>");
-        if !d.anulado && d.autorizado.is_none() && !d.clave.is_empty() && s.cuenta.permiso(tipo.permiso,"actualizar") {
-            html.push_str(r#"<div class="card-footer d-flex gap-2 flex-wrap">"#);
-            let rechazado = matches!(estado,Some("NO_AUTORIZADO" | "RECEPCION_RECHAZADA"));
-            let tiene_xml = d.generado.is_some() || tipo.codigo == "01";
-            let espera = matches!(estado,Some("EN_PROCESO" | "RECIBIDA" | "RECEPCION_CONFIRMADA" | "XML_INVALIDO"));
-            for (visible,accion,titulo) in [
-                (tiene_xml && (d.firmado.is_none() || rechazado),"firmar",if rechazado && d.firmado.is_some() {"Volver a firmar"} else {"Firmar XML"}),
-                (true,"consultar","Consultar autorización"),
-                ((tiene_xml || d.firmado.is_some()) && !espera,"reprocesar","Procesar envío"),
-            ] {
-                if visible { write!(html,r#"<form method="post" action="{ruta}/accion/{accion}"><button class="btn btn-outline-primary">{titulo}</button></form>"#).unwrap(); }
+    }
+    html.push_str("</div></div>");
+    if !d.anulado
+        && d.autorizado.is_none()
+        && !d.clave.is_empty()
+        && s.cuenta.permiso(tipo.permiso, "actualizar")
+    {
+        html.push_str(r#"<div class="card-footer d-flex gap-2 flex-wrap">"#);
+        let rechazado = matches!(estado, Some("NO_AUTORIZADO" | "RECEPCION_RECHAZADA"));
+        let tiene_xml = d.generado.is_some() || tipo.codigo == "01";
+        let espera = matches!(
+            estado,
+            Some("EN_PROCESO" | "RECIBIDA" | "RECEPCION_CONFIRMADA" | "XML_INVALIDO")
+        );
+        for (visible, accion, titulo) in [
+            (
+                tiene_xml && (d.firmado.is_none() || rechazado),
+                "firmar",
+                if rechazado && d.firmado.is_some() {
+                    "Volver a firmar"
+                } else {
+                    "Firmar XML"
+                },
+            ),
+            (true, "consultar", "Consultar autorización"),
+            (
+                (tiene_xml || d.firmado.is_some()) && !espera,
+                "reprocesar",
+                "Procesar envío",
+            ),
+        ] {
+            if visible {
+                write!(html,r#"<form method="post" action="{ruta}/accion/{accion}" data-ajax-action data-ajax-destino="{ruta}"><button class="btn btn-outline-primary">{titulo}</button></form>"#).unwrap();
             }
-            html.push_str("</div>");
         }
-        html.push_str("</section>");
-        let historial: Vec<(String,String)> = if tipo.guia() {
-            d.mensajes.map(|mensajes| vec![(texto.to_owned(),mensajes)]).unwrap_or_default()
-        } else {
-            db.exec("SELECT estado,mensajes FROM com_sri_consultas WHERE id_empresa=? AND id_documento=? ORDER BY id DESC LIMIT 50",(s.empresa,id))?
-        };
-        html.push_str(r#"<section class="card"><h2 class="card-header h6">Historial SRI</h2><div class="card-body">"#);
-        if historial.is_empty() { html.push_str("Sin eventos registrados."); }
-        for (estado,mensajes) in historial {
-            write!(html,"<h3 class=\"h6\">{}</h3><ul>",e(sri::etiqueta(&estado).0)).unwrap();
-            mensajes_html(&mut html,&mensajes);
-            html.push_str("</ul>");
-        }
-        html.push_str("</div></section></div></div>");
-        s.pagina(db,"Comprobante electrónico",PERMISO,&html)
-    }).await
+        html.push_str("</div>");
+    }
+    html.push_str("</section>");
+    let historial: Vec<(String, String)> = if tipo.guia() {
+        d.mensajes
+            .map(|mensajes| vec![(texto.to_owned(), mensajes)])
+            .unwrap_or_default()
+    } else {
+        db.exec("SELECT estado,mensajes FROM com_sri_consultas WHERE id_empresa=? AND id_documento=? ORDER BY id DESC LIMIT 50",(s.empresa,id))?
+    };
+    html.push_str(r#"<section class="card"><h2 class="card-header h6">Historial SRI</h2><div class="card-body">"#);
+    if historial.is_empty() {
+        html.push_str("Sin eventos registrados.");
+    }
+    for (estado, mensajes) in historial {
+        write!(
+            html,
+            "<h3 class=\"h6\">{}</h3><ul>",
+            e(sri::etiqueta(&estado).0)
+        )
+        .unwrap();
+        mensajes_html(&mut html, &mensajes);
+        html.push_str("</ul>");
+    }
+    html.push_str("</div></section></div></div>");
+    s.pagina(db, "Comprobante electrónico", PERMISO, &html)
 }
 
 fn clave_valida(db: &mut Conexion, empresa: u64, tipo: Tipo, clave: &str) -> Result<(), Error> {
@@ -501,7 +577,7 @@ async fn accion(
         let tipo = Tipo::validar(&s,&tipo)?;
         if !s.cuenta.permiso(tipo.permiso,"actualizar") { return Err(Error::Estado(StatusCode::FORBIDDEN)); }
         if !matches!(accion.as_str(),"firmar" | "consultar" | "reprocesar") { return Err(Error::Estado(StatusCode::NOT_FOUND)); }
-        let mensaje = db.escritura(|db| {
+        let resultado = db.escritura(|db| {
             let mut d = cargar(db,&s,tipo,id,true)?;
             if d.anulado { return Err(Error::Conflicto("El comprobante está anulado internamente.")); }
             if d.autorizado.is_some() { return Ok("El comprobante ya está autorizado."); }
@@ -531,7 +607,23 @@ async fn accion(
             let texto = sri::etiqueta(recepcion.estado).0;
             registrar(db,&s,tipo,id,recepcion)?;
             Ok(texto)
-        })?;
+        });
+        let mensaje = match resultado {
+            Ok(mensaje) => mensaje,
+            Err(error) if s.json => return Err(error),
+            Err(error) => {
+                let (estado,mensaje) = match &error {
+                    Error::Campo(_, mensaje) => (StatusCode::UNPROCESSABLE_ENTITY,*mensaje),
+                    Error::CampoDetallado(_, mensaje) => (StatusCode::UNPROCESSABLE_ENTITY,mensaje.as_str()),
+                    Error::Conflicto(mensaje) => (StatusCode::CONFLICT,*mensaje),
+                    Error::Base => (StatusCode::SERVICE_UNAVAILABLE,"El servidor no pudo completar la operación. Vuelve a intentarlo."),
+                    _ => return Err(error),
+                };
+                let mut respuesta = ficha(db,&s,tipo,id,Some(mensaje))?;
+                *respuesta.status_mut() = estado;
+                return Ok(respuesta);
+            }
+        };
         Ok(if s.json { Json(json!({"message":mensaje})).into_response() } else {
             Redirect::to(&format!("{RUTA}/{}/{id}",tipo.ruta)).into_response()
         })

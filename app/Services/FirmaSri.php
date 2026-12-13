@@ -12,6 +12,8 @@ use InvalidArgumentException;
 
 final readonly class FirmaSri
 {
+    public const SHA1_NO_DISPONIBLE = 1;
+
     private const DS = 'http://www.w3.org/2000/09/xmldsig#';
 
     private const XADES = 'http://uri.etsi.org/01903/v1.3.2#';
@@ -154,8 +156,28 @@ final readonly class FirmaSri
         self::nodo($transformaciones, self::DS, 'ds:Transform')->setAttribute('Algorithm', self::DS.'enveloped-signature');
         self::agregarDigest($refDoc, $digestDocumento);
 
-        if (! openssl_sign($info->C14N(), $firmaBinaria, $llaves['pkey'], OPENSSL_ALGO_SHA1)) {
-            throw new InvalidArgumentException('No se pudo firmar el XML con el certificado de la empresa.');
+        $contenidoFirma = $info->C14N();
+        if ($contenidoFirma === false || $contenidoFirma === '') {
+            throw new InvalidArgumentException('No se pudo preparar el XML para la firma electrónica.');
+        }
+        while (openssl_error_string() !== false) {
+            // La cola de OpenSSL puede contener errores de operaciones anteriores.
+        }
+        if (! @openssl_sign($contenidoFirma, $firmaBinaria, $llaves['pkey'], OPENSSL_ALGO_SHA1)) {
+            $sha1Bloqueado = false;
+            while (($error = openssl_error_string()) !== false) {
+                $motivo = strtolower(substr($error, strrpos($error, ':') + 1));
+                $sha1Bloqueado = $sha1Bloqueado || in_array($motivo, [
+                    'invalid digest', 'digest not allowed', 'digest not supported', 'unsupported digest',
+                ], true);
+            }
+            if ($sha1Bloqueado) {
+                throw new InvalidArgumentException(
+                    'La configuración criptográfica del servidor no permite la firma RSA-SHA1 que exige el SRI.',
+                    self::SHA1_NO_DISPONIBLE,
+                );
+            }
+            throw new InvalidArgumentException('OpenSSL abrió el certificado, pero no pudo usar su clave RSA para firmar el comprobante.');
         }
         $valorFirma->textContent = base64_encode($firmaBinaria);
 

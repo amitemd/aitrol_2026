@@ -1,6 +1,6 @@
 use std::{
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
@@ -28,11 +28,46 @@ try {
     }
     echo json_encode($resultado, JSON_THROW_ON_ERROR);
 } catch (InvalidArgumentException $error) {
-    echo json_encode(['error' => $error->getMessage()], JSON_THROW_ON_ERROR);
+    echo json_encode([
+        'error' => $error->getMessage(),
+        'sha1_bloqueado' => $error->getCode() === \App\Services\FirmaSri::SHA1_NO_DISPONIBLE,
+    ], JSON_THROW_ON_ERROR);
 }
 "#;
 
 fn motor(proyecto: &Path, datos: Value) -> Result<Value, Error> {
+    let entrada = datos.to_string();
+    let mut respuesta = ejecutar_motor(proyecto, &entrada, None)?;
+    if datos["xml"].is_string()
+        && respuesta["sha1_bloqueado"] == true
+        && let Some(configuracion) = compatibilidad_sha1(proyecto)
+    {
+        respuesta = ejecutar_motor(proyecto, &entrada, Some(&configuracion))?;
+    }
+    if let Some(mensaje) = respuesta["error"].as_str() {
+        return Err(Error::CampoDetallado("firma".into(), mensaje.into()));
+    }
+    Ok(respuesta)
+}
+
+fn compatibilidad_sha1(proyecto: &Path) -> Option<PathBuf> {
+    if !cfg!(target_os = "linux")
+        || std::env::var_os("OPENSSL_CONF").is_some()
+        || !std::fs::read_to_string("/proc/sys/crypto/fips_enabled").is_ok_and(|v| v.trim() == "0")
+        || !std::fs::read_to_string("/etc/crypto-policies/state/current")
+            .is_ok_and(|v| v.trim() == "DEFAULT")
+        || !Path::new("/etc/ssl/openssl.cnf").is_file()
+    {
+        return None;
+    }
+    std::fs::canonicalize(proyecto.join("rust/firma-sri-openssl.cnf")).ok()
+}
+
+fn ejecutar_motor(
+    proyecto: &Path,
+    datos: &str,
+    configuracion: Option<&Path>,
+) -> Result<Value, Error> {
     let error = || {
         Error::Campo(
             "firma",
@@ -40,7 +75,11 @@ fn motor(proyecto: &Path, datos: Value) -> Result<Value, Error> {
         )
     };
     let php = std::env::var_os("AITROL_PHP").unwrap_or_else(|| "php".into());
-    let mut proceso = Command::new(php)
+    let mut comando = Command::new(php);
+    if let Some(configuracion) = configuracion {
+        comando.env("OPENSSL_CONF", configuracion);
+    }
+    let mut proceso = comando
         .args(["-d", "display_errors=0", "-r", MOTOR])
         .current_dir(proyecto)
         .stdin(Stdio::piped())
@@ -52,7 +91,7 @@ fn motor(proyecto: &Path, datos: Value) -> Result<Value, Error> {
         .stdin
         .take()
         .ok_or_else(error)?
-        .write_all(datos.to_string().as_bytes());
+        .write_all(datos.as_bytes());
     let mut salida = Vec::new();
     let lectura = proceso
         .stdout
@@ -68,11 +107,7 @@ fn motor(proyecto: &Path, datos: Value) -> Result<Value, Error> {
     if !proceso.wait().map_err(|_| error())?.success() {
         return Err(error());
     }
-    let respuesta: Value = serde_json::from_slice(&salida).map_err(|_| error())?;
-    if let Some(mensaje) = respuesta["error"].as_str() {
-        return Err(Error::CampoDetallado("firma".into(), mensaje.into()));
-    }
-    Ok(respuesta)
+    serde_json::from_slice(&salida).map_err(|_| error())
 }
 
 pub(super) fn preparar(

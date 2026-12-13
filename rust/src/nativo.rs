@@ -1787,8 +1787,18 @@ mod pruebas {
             let documento = format!("{bandeja}/facturas/{factura}");
             assert!(pedir("GET",bandeja,&sesion,"",200).contains(&identidad.numero));
             pedir("GET",&documento,&sesion_ajena,"",404);
-            assert!(pedir("GET",&documento,&sesion,"",200).contains("Firmar XML"));
-            for _ in 0..2 { pedir("POST",&format!("{documento}/accion/firmar"),&sesion,"{}",200); }
+            let detalle = pedir("GET",&documento,&sesion,"",200);
+            assert!(detalle.contains("Firmar XML") && detalle.contains("data-ajax-action"));
+            let firmar = format!("{documento}/accion/firmar");
+            db.exec_drop("UPDATE erp_identidad_empresas SET certificado_cifrado=NULL WHERE id_empresa=?", (empresa,)).unwrap();
+            let error = pedir("POST",&firmar,&sesion,"",422);
+            assert!(error.contains("Historial SRI") && error.contains(r#"role="alert""#));
+            assert!(error.contains("Sube el certificado PKCS#12 vigente") && error.contains(&identidad.numero));
+            let error_json = pedir("POST",&firmar,&sesion,"{}",422);
+            assert!(error_json.contains(r#""firma""#) && error_json.contains("Sube el certificado PKCS#12 vigente"));
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM com_firmas_facturas WHERE id_empresa=? AND id_documento=?",(empresa,factura)).unwrap(),Some(0));
+            db.exec_drop("UPDATE erp_identidad_empresas SET certificado_cifrado=? WHERE id_empresa=?", (&cifrado,empresa)).unwrap();
+            for _ in 0..2 { pedir("POST",&firmar,&sesion,"{}",200); }
             let xml = pedir("GET",&format!("{documento}/xml/firmado"),&sesion,"",200);
             assert!(xml.contains("<ds:Signature") && xml.contains("<importeTotal>11.50</importeTotal>"));
             assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM com_firmas_facturas WHERE id_empresa=? AND id_documento=?",(empresa,factura)).unwrap(),Some(1));
