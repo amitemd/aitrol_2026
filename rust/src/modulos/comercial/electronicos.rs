@@ -239,7 +239,6 @@ impl Documento {
 
     fn factura_local_anterior(&self, tipo: Tipo) -> bool {
         tipo.codigo == "01"
-            && self.estado.as_deref() == Some("FIRMADO")
             && self.firmado.as_deref().is_some_and(|xml| {
                 roxmltree::Document::parse(xml).is_ok_and(|documento| {
                     documento.root_element().attribute("version") != Some(factura_xml::VERSION)
@@ -319,7 +318,7 @@ fn cargar(
         .map_or((None, None, None), |(estado, mensajes, xml)| {
             (Some(estado), Some(mensajes), xml)
         });
-    if tipo.codigo == "01" && matches!(estado.as_deref(), Some("SIN_RESPUESTA" | "ERROR")) {
+    if matches!(estado.as_deref(), Some("SIN_RESPUESTA" | "ERROR")) {
         let recepcion: Option<String> = db.exec_first(
             "SELECT estado FROM com_sri_consultas WHERE id_empresa=? AND id_documento=? AND estado IN (
                'EN_PROCESO','RECIBIDA','RECEPCION_CONFIRMADA','RECEPCION_INCIERTA','XML_INVALIDO',
@@ -472,7 +471,7 @@ fn ficha(
         && !d.clave.is_empty()
         && s.cuenta.permiso(tipo.permiso, "actualizar")
     {
-        html.push_str(r#"<div class="card-footer d-flex gap-2 flex-wrap">"#);
+        html.push_str(r#"<div id="acciones-sri" class="card-footer d-flex gap-2 flex-wrap">"#);
         let renovar = matches!(estado, Some("NO_AUTORIZADO" | "RECEPCION_RECHAZADA"))
             || d.factura_local_anterior(tipo);
         let tiene_xml = d.generado.is_some() || tipo.codigo == "01";
@@ -490,9 +489,14 @@ fn ficha(
             ),
             (true, "consultar", "Consultar autorización"),
             (
-                (tiene_xml || d.firmado.is_some()) && !espera && !d.regenerado_pendiente(),
+                (tiene_xml || d.firmado.is_some()) && !d.regenerado_pendiente()
+                    && (!espera || (estado == Some("RECEPCION_INCIERTA") && d.firmado.is_some())),
                 "reprocesar",
-                "Procesar envío",
+                match (estado, d.clave.as_bytes().get(23)) {
+                    (Some("RECEPCION_INCIERTA"), _) => "Reintentar envío al SRI",
+                    (_, Some(b'1')) => "Enviar al SRI (Pruebas)",
+                    _ => "Enviar al SRI (Producción)",
+                },
             ),
         ] {
             if visible {
@@ -752,6 +756,18 @@ fn recepcion_en_espera(estado: Option<&str>) -> bool {
         | "RECEPCION_INCIERTA" | "XML_INVALIDO"))
 }
 
+fn primer_envio(estado: Option<&str>) -> bool {
+    matches!(estado, None | Some("PENDIENTE" | "PENDIENTE_FIRMA" | "FIRMADO" | "SIN_RESPUESTA"))
+}
+
+fn reenviar(estado_anterior: Option<&str>, estado_sri: &str, firmado: bool) -> bool {
+    match estado_anterior {
+        Some("RECEPCION_INCIERTA") => firmado && estado_sri == "SIN_RESPUESTA",
+        estado if recepcion_en_espera(estado) => false,
+        _ => matches!(estado_sri, "SIN_RESPUESTA" | "NO_AUTORIZADO"),
+    }
+}
+
 async fn accion(
     State(estado): State<Estado>,
     headers: HeaderMap,
@@ -783,28 +799,35 @@ async fn accion(
                 }
                 return Ok("XML firmado.");
             }
-            if accion=="reprocesar" && d.regenerado_pendiente() {
-                return Err(Error::Conflicto("Vuelve a firmar el XML regenerado antes de procesar el envío."));
-            }
-            if accion=="reprocesar" {
-                let ambiente = ambiente_sri(db,s.empresa,configuracion.fiscal.ambiente)?;
-                if Some(d.clave.as_bytes()[23]) != ambiente.checked_add(b'0') {
-                    return Err(Error::Conflicto("El ambiente guardado en la clave del comprobante debe coincidir con el ambiente SRI seleccionado en Empresas."));
+            let enviar = accion == "reprocesar";
+            if enviar {
+                if d.regenerado_pendiente() {
+                    return Err(Error::Conflicto("Vuelve a firmar el XML regenerado antes de procesar el envío."));
                 }
-                if ambiente==2 && !configuracion.sri_envio_produccion {
-                    return Err(Error::Conflicto("El servidor tiene deshabilitado el envío al SRI en producción."));
+                if d.clave.as_bytes()[23] == b'2' {
+                    if ambiente_sri(db,s.empresa,configuracion.fiscal.ambiente)? != 2 {
+                        return Err(Error::Conflicto("El ambiente guardado en la clave es Producción. Selecciona Producción en Empresas para habilitar su envío."));
+                    }
+                    if !configuracion.sri_envio_produccion {
+                        return Err(Error::Conflicto("El servidor tiene deshabilitado el envío al SRI en producción."));
+                    }
                 }
             }
-            let mut consulta = sri::consultar(&d.clave,tipo.xml);
-            if let Some(estado) = esperar(d.estado.as_deref(),&consulta) { consulta.estado=estado; }
-            let enviar = accion=="reprocesar" && matches!(consulta.estado,"SIN_RESPUESTA" | "NO_AUTORIZADO");
-            if !enviar {
-                let texto = sri::etiqueta(consulta.estado).0;
-                registrar(db,&s,tipo,id,consulta)?;
-                return Ok(texto);
+            let previo = d.estado.as_deref();
+            let reintento_incierto = previo == Some("RECEPCION_INCIERTA");
+            let mut consulta = None;
+            if !enviar || !primer_envio(previo) {
+                let mut respuesta = sri::consultar(&d.clave,tipo.xml,#[cfg(test)] configuracion.sri_simulado.as_deref());
+                if !enviar || !reenviar(previo,respuesta.estado,d.firmado.is_some()) {
+                    if let Some(estado) = esperar(previo,&respuesta) { respuesta.estado=estado; }
+                    let texto = sri::etiqueta(respuesta.estado).0;
+                    registrar(db,&s,tipo,id,respuesta)?;
+                    return Ok(texto);
+                }
+                consulta = Some(respuesta);
             }
             let preparado = (|| -> Result<(), Error> {
-                if d.firmado.is_none() || d.factura_local_anterior(tipo) {
+                if !reintento_incierto && (d.firmado.is_none() || d.factura_local_anterior(tipo)) {
                     firmar(db,&s,tipo,id,&mut d,&configuracion)?;
                 }
                 let firmado = d.firmado.as_deref().ok_or(Error::Base)?;
@@ -813,17 +836,21 @@ async fn accion(
             })();
             match preparado {
                 Ok(()) => (),
-                Err(error @ (Error::Campo(..) | Error::CampoDetallado(..) | Error::Conflicto(..))) => {
-                    registrar(db,&s,tipo,id,consulta)?;
+                Err(error @ (Error::Campo(..) | Error::CampoDetallado(..) | Error::Conflicto(..))) if consulta.is_some() => {
+                    let mut respuesta = consulta.take().unwrap();
+                    if let Some(estado) = esperar(d.estado.as_deref(),&respuesta) { respuesta.estado=estado; }
+                    registrar(db,&s,tipo,id,respuesta)?;
                     error_pre_envio = Some(error);
                     return Ok("Consulta al SRI registrada.");
                 }
                 Err(error) => return Err(error),
             }
             let firmado = d.firmado.as_deref().ok_or(Error::Base)?;
-            let mut recepcion = sri::transmitir(&d.clave,firmado);
-            consulta.intercambios.append(&mut recepcion.intercambios);
-            recepcion.intercambios = consulta.intercambios;
+            let mut recepcion = sri::transmitir(&d.clave,firmado,#[cfg(test)] configuracion.sri_simulado.as_deref());
+            if let Some(mut consulta) = consulta {
+                consulta.intercambios.append(&mut recepcion.intercambios);
+                recepcion.intercambios = consulta.intercambios;
+            }
             let texto = sri::etiqueta(recepcion.estado).0;
             registrar(db,&s,tipo,id,recepcion)?;
             Ok(texto)

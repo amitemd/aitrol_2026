@@ -31,12 +31,17 @@ use tokio::sync::Semaphore;
 const SESION: Duration = Duration::from_secs(1800);
 const BLOQUEO: Duration = Duration::from_secs(300);
 
+#[cfg(test)]
+pub(crate) type SimuladorSri = dyn Fn(&str, &str) -> (u16, String) + Send + Sync;
+
 #[derive(Clone)]
 pub(crate) struct Estado {
     pub(crate) base: Base,
     cartera: [bool; 2],
     pub(crate) fiscal: crate::modulos::comercial::venta::Fiscal,
     pub(crate) sri_envio_produccion: bool,
+    #[cfg(test)]
+    pub(crate) sri_simulado: Option<Arc<SimuladorSri>>,
     pub(crate) inicio_retencion: u32,
     pub(crate) inicio_guia_remision: u32,
     pub(crate) archivos_privados: std::path::PathBuf,
@@ -382,6 +387,8 @@ async fn rutas_con_base(
             inicio: valor_fiscal("SRI_SECUENCIAL_INICIAL", "1").parse().unwrap_or_default(),
         },
         sri_envio_produccion: matches!(valor_fiscal("AITROL_SRI_ENVIO_PRODUCCION", "0").as_str(), "1" | "true"),
+        #[cfg(test)]
+        sri_simulado: None,
         inicio_retencion: valor_fiscal("SRI_SECUENCIAL_RETENCION", "1").parse().unwrap_or_default(),
         inicio_guia_remision: valor_fiscal("SRI_SECUENCIAL_GUIA_REMISION", "1").parse().unwrap_or_default(),
         archivos_privados: proyecto.join("storage/app/private"),
@@ -1123,6 +1130,7 @@ mod pruebas {
             cartera: [false; 2],
             fiscal: crate::modulos::comercial::venta::Fiscal { ambiente: 1, inicio: 1 },
             sri_envio_produccion: false,
+            sri_simulado: None,
             inicio_guia_remision: 1,
             inicio_retencion: 1,
             archivos_privados: Default::default(),
@@ -1206,6 +1214,8 @@ mod pruebas {
     #[ignore = "requiere la base PostgreSQL descartable aitrol_pruebas con las migraciones de Laravel"]
     async fn rrhh_funciona_en_postgresql() {
         use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use base64::{Engine, engine::general_purpose::STANDARD};
         use sha2::{Digest, Sha256};
 
         let perfil = std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
@@ -1219,6 +1229,40 @@ mod pruebas {
         let base = configurar_base(&valores).unwrap();
         let mut estado = estado_prueba();
         estado.base = base.clone();
+        let servicios_sri = Arc::new(Mutex::new(Vec::new()));
+        let recibir_xml = Arc::new(AtomicBool::new(false));
+        let autorizar_xml = Arc::new(AtomicBool::new(false));
+        estado.sri_simulado = Some(Arc::new({
+            let servicios = Arc::clone(&servicios_sri);
+            let recibir = Arc::clone(&recibir_xml);
+            let autorizar = Arc::clone(&autorizar_xml);
+            move |url, solicitud| {
+                assert!(url.starts_with("https://celcer.sri.gob.ec/"));
+                let etiqueta = |xml: &str, prefijo: &str, sufijo: &str| {
+                    xml.split_once(prefijo).unwrap().1.split_once(sufijo).unwrap().0.to_owned()
+                };
+                let mut servicios = servicios.lock().unwrap();
+                if url.ends_with("/RecepcionComprobantesOffline") {
+                    let xml = etiqueta(solicitud, "<xml>", "</xml>");
+                    let xml = String::from_utf8(STANDARD.decode(xml).unwrap()).unwrap();
+                    servicios.push(("recepción", xml));
+                    if !recibir.load(Ordering::Relaxed) {
+                        return (503,"Servicio no disponible".into());
+                    }
+                    return (200,"<Envelope><Body><validarComprobanteResponse><RespuestaRecepcionComprobante><estado>RECIBIDA</estado><comprobantes/></RespuestaRecepcionComprobante></validarComprobanteResponse></Body></Envelope>".into());
+                }
+                assert!(url.ends_with("/AutorizacionComprobantesOffline"));
+                let clave = etiqueta(solicitud,"<claveAccesoComprobante>","</claveAccesoComprobante>");
+                servicios.push(("autorización", clave.clone()));
+                let autorizaciones = if autorizar.load(Ordering::Relaxed) {
+                    let (_, xml) = servicios.iter().rev().find(|(tipo,_)| *tipo == "recepción").unwrap();
+                    format!("<numeroComprobantes>1</numeroComprobantes><autorizaciones><autorizacion><estado>AUTORIZADO</estado><numeroAutorizacion>{clave}</numeroAutorizacion><fechaAutorizacion>2026-12-12T21:45:00-05:00</fechaAutorizacion><ambiente>PRUEBAS</ambiente><comprobante><![CDATA[{xml}]]></comprobante></autorizacion></autorizaciones>")
+                } else {
+                    "<numeroComprobantes>0</numeroComprobantes><autorizaciones/>".into()
+                };
+                (200,format!("<Envelope><Body><autorizacionComprobanteResponse><RespuestaAutorizacionComprobante><claveAccesoConsultada>{clave}</claveAccesoConsultada>{autorizaciones}</RespuestaAutorizacionComprobante></autorizacionComprobanteResponse></Body></Envelope>"))
+            }
+        }));
         estado.archivos_privados = archivos.clone();
         estado.cifrado_clinico = Some(Arc::new(
             crate::modulos::clinica::cifrado::CifradoClinico::nuevo(&"P".repeat(32), "").unwrap(),
@@ -1863,7 +1907,7 @@ mod pruebas {
 
             for _ in 0..2 { pedir("POST",&regenerar,&sesion,"{}",200); }
             let ficha = pedir("GET",&documento,&sesion,"",200);
-            assert!(ficha.contains("Volver a firmar") && !ficha.contains("Procesar envío"));
+            assert!(ficha.contains("Volver a firmar") && !ficha.contains("Enviar al SRI (Pruebas)"));
             pedir("GET",&format!("{documento}/xml/firmado"),&sesion,"",404);
             pedir("POST",&procesar,&sesion,"{}",409);
             let borrador = pedir("GET",&format!("{documento}/xml/generado"),&sesion,"",200);
@@ -1880,9 +1924,14 @@ mod pruebas {
             let nuevo = nuevo.split_once("\r\n\r\n").unwrap().1;
             assert!(nuevo.contains(&identidad.clave_acceso) && nuevo.contains("<ds:Signature"));
             assert_ne!(nuevo,xml_anterior);
-            registrar_estado(&mut db,"RECEPCION_INCIERTA");
+            let consultar = format!("{documento}/accion/consultar");
+            assert!(pedir("GET",&documento,&sesion,"",200).contains("Enviar al SRI (Pruebas)"));
+            pedir("POST",&procesar,&sesion_ajena,"{}",404);
+            assert!(pedir("POST",&procesar,&sesion,"{}",200).contains("Recepción incierta"));
+            assert_eq!(*servicios_sri.lock().unwrap(), vec![("recepción", nuevo.to_owned())]);
             registrar_estado(&mut db,"SIN_RESPUESTA");
-            assert!(!pedir("GET",&documento,&sesion,"",200).contains("Regenerar XML"));
+            let ficha = pedir("GET",&documento,&sesion,"",200);
+            assert!(ficha.contains("Reintentar envío al SRI") && !ficha.contains("Regenerar XML"));
             pedir("POST",&regenerar,&sesion,"{}",409);
 
             let formulario = format!("{empresa_url}/editar");
@@ -1897,7 +1946,22 @@ mod pruebas {
             let edicion = pedir("GET",&formulario,&sesion,"",200);
             assert!(edicion.contains(r#"<option value="2" selected>Producción</option>"#));
             assert!(edicion.contains("tiene deshabilitado el envío a producción"));
-            assert!(pedir("POST",&procesar,&sesion,"{}",409).contains("ambiente guardado en la clave"));
+            recibir_xml.store(true,Ordering::Relaxed);
+            assert!(pedir("POST",&procesar,&sesion,"{}",200).contains("Recepción confirmada"));
+            assert_eq!(*servicios_sri.lock().unwrap(), vec![
+                ("recepción", nuevo.to_owned()), ("autorización", identidad.clave_acceso.clone()), ("recepción", nuevo.to_owned()),
+            ]);
+            pedir("POST",&consultar,&sesion,"{}",200);
+            let en_espera = pedir("GET",&documento,&sesion,"",200);
+            assert!(en_espera.contains("Recepción confirmada") && !en_espera.contains("Reintentar envío al SRI"));
+            autorizar_xml.store(true,Ordering::Relaxed);
+            assert!(pedir("POST",&consultar,&sesion,"{}",200).contains("Autorizado"));
+            let autorizado = pedir("GET",&format!("{documento}/xml/autorizado"),&sesion,"",200);
+            let comprobante_autorizado = autorizado.split_once("<comprobante><![CDATA[").unwrap().1
+                .split_once("]]></comprobante>").unwrap().0;
+            assert_eq!(comprobante_autorizado, nuevo.trim());
+            pedir("POST",&procesar,&sesion,"{}",200);
+            assert_eq!(servicios_sri.lock().unwrap().len(),5);
             let clave_original: String = db.exec_first(
                 "SELECT datos_factura->>'clave_acceso' FROM com_documentos WHERE id_empresa=? AND id=?",
                 (empresa,factura)
@@ -1912,9 +1976,11 @@ mod pruebas {
             let factura_produccion: u64 = db.exec_first("INSERT INTO com_documentos (id_empresa,id_sucursal,modulo,tipo,numero,tercero,fecha,subtotal,impuesto,total,datos_factura)
                 VALUES (?,?,'ventas','documentos',?,'Comprador',?,1000,150,1150,?) RETURNING id",
                 (empresa,sucursal,&produccion.numero,&fecha_factura,&fiscal_produccion)).unwrap().unwrap();
-            assert!(pedir("POST",&format!("{bandeja}/facturas/{factura_produccion}/accion/reprocesar"),&sesion,"{}",409)
+            let procesar_produccion = format!("{bandeja}/facturas/{factura_produccion}/accion/reprocesar");
+            assert!(pedir("POST",&procesar_produccion,&sesion,"{}",409)
                 .contains("tiene deshabilitado el envío al SRI en producción"));
             pedir("PUT",&empresa_url,&sesion,&datos_ambiente(json!("")),200);
+            assert!(pedir("POST",&procesar_produccion,&sesion,"{}",409).contains("ambiente guardado en la clave"));
             assert!(pedir("GET",&formulario,&sesion,"",200).contains(r#"<option value="" selected>Usar el ambiente del servidor (Pruebas)</option>"#));
 
             registrar_estado(&mut db,"AUTORIZADO");

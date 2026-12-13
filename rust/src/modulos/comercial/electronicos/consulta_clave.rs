@@ -47,7 +47,7 @@ pub(super) fn verificar<'a>(sesion: &Sesion, clave: &'a str) -> Result<Consulta<
     let autorizacion = vigencia
         .as_ref()
         .is_none_or(|vigencia| matches!(vigencia.estado, "AUTORIZADO" | "PENDIENTE_ANULAR"))
-        .then(|| sri::consultar(clave, tipo.xml));
+        .then(|| sri::consultar(clave, tipo.xml, #[cfg(test)] None));
     Ok(Consulta {
         clave,
         tipo,
@@ -65,7 +65,8 @@ pub(super) fn formulario(
 ) {
     let clave = consulta.map_or(clave, |consulta| consulta.clave);
     write!(html, r##"<section class="card mt-3" id="consulta-clave"><h2 class="card-header h6">Consultar por clave de acceso</h2>
-        <div class="card-body"><form method="post" action="{ruta}#consulta-clave" class="row g-2 align-items-end">
+        <div class="card-body"><p class="small text-body-secondary mb-2">La verificación consulta el estado de una clave. Envía el XML desde las acciones del comprobante.</p>
+        <form method="post" action="{ruta}#consulta-clave" class="row g-2 align-items-end">
         <div class="col-lg-8"><label for="sri-clave-consulta" class="form-label">Clave de acceso SRI</label>
         <input id="sri-clave-consulta" name="clave_acceso" class="form-control" inputmode="numeric" autocomplete="off"
             maxlength="49" minlength="49" required pattern="[0-9]{{49}}" value="{}"></div>

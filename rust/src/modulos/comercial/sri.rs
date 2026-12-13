@@ -23,15 +23,18 @@ pub(super) fn consultar_compra(clave: &str) -> Result<String, &'static str> {
     if aitrol::fiscal::numero_de_compra(clave).is_none() {
         return Err("Ingresa una clave de 49 dígitos de una factura y con ambiente SRI válido.");
     }
-    let respuesta = solicitar_autorizacion(clave);
+    let respuesta = solicitar_autorizacion(clave, #[cfg(test)] None);
     interpretar_compra(respuesta.cuerpo_exitoso().ok_or("No se pudo consultar la autorización en el SRI.")?, clave)
 }
 
-fn solicitar_autorizacion(clave: &str) -> Intercambio {
+fn solicitar_autorizacion(
+    clave: &str,
+    #[cfg(test)] simulador: Option<&crate::nativo::SimuladorSri>,
+) -> Intercambio {
     let consulta = format!(
         r#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:sri="http://ec.gob.sri.ws.autorizacion"><soap:Body><sri:autorizacionComprobante><claveAccesoComprobante>{clave}</claveAccesoComprobante></sri:autorizacionComprobante></soap:Body></soap:Envelope>"#
     );
-    solicitar(clave, "AutorizacionComprobantesOffline", &consulta)
+    solicitar(clave, "AutorizacionComprobantesOffline", &consulta, #[cfg(test)] simulador)
 }
 
 const LIMITE_RESPUESTA: usize = 1_048_576;
@@ -78,7 +81,12 @@ fn destino(clave: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-fn solicitar(clave: &str, servicio: &str, consulta: &str) -> Intercambio {
+fn solicitar(
+    clave: &str,
+    servicio: &str,
+    consulta: &str,
+    #[cfg(test)] simulador: Option<&crate::nativo::SimuladorSri>,
+) -> Intercambio {
     let mut intercambio = Intercambio {
         servicio: servicio.into(), ambiente: String::new(), url: String::new(),
         http: None, cuerpo: String::new(), error: None,
@@ -89,6 +97,13 @@ fn solicitar(clave: &str, servicio: &str, consulta: &str) -> Intercambio {
     };
     intercambio.ambiente = ambiente.into();
     intercambio.url = format!("https://{servidor}/comprobantes-electronicos-ws/{servicio}");
+    #[cfg(test)]
+    if let Some(simulador) = simulador {
+        let (http, cuerpo) = simulador(&intercambio.url, consulta);
+        intercambio.http = Some(http);
+        intercambio.cuerpo = cuerpo;
+        return intercambio;
+    }
     if let Err(error) = ejecutar_consulta(&mut intercambio, consulta) {
         intercambio.error = Some(error);
     }
@@ -185,8 +200,12 @@ impl Resultado {
     }
 }
 
-pub(super) fn consultar(clave: &str, tipo: &str) -> Resultado {
-    let respuesta = solicitar_autorizacion(clave);
+pub(super) fn consultar(
+    clave: &str,
+    tipo: &str,
+    #[cfg(test)] simulador: Option<&crate::nativo::SimuladorSri>,
+) -> Resultado {
+    let respuesta = solicitar_autorizacion(clave, #[cfg(test)] simulador);
     let mut resultado = match respuesta.cuerpo_exitoso() {
         Some(cuerpo) => interpretar_autorizacion(cuerpo, clave, tipo),
         None => Resultado::nuevo("ERROR", "La consulta de autorización al SRI falló. Revisa la respuesta original."),
@@ -204,7 +223,7 @@ pub(super) fn consultar_vigencia(clave: &str) -> (Option<Vigencia>, Intercambio)
     let consulta = format!(
         r#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:sri="http://ec.gob.sri.ws.consultas"><soap:Body><sri:consultarEstadoAutorizacionComprobante><claveAcceso>{clave}</claveAcceso></sri:consultarEstadoAutorizacionComprobante></soap:Body></soap:Envelope>"#
     );
-    let respuesta = solicitar(clave, "ConsultaComprobante", &consulta);
+    let respuesta = solicitar(clave, "ConsultaComprobante", &consulta, #[cfg(test)] None);
     let vigencia = respuesta.cuerpo_exitoso().and_then(|cuerpo| interpretar_vigencia(cuerpo, clave));
     (vigencia, respuesta)
 }
@@ -236,10 +255,14 @@ fn mensajes(respuesta: &super::xml::Nodo<'_>) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn transmitir(clave: &str, xml: &str) -> Resultado {
+pub(super) fn transmitir(
+    clave: &str,
+    xml: &str,
+    #[cfg(test)] simulador: Option<&crate::nativo::SimuladorSri>,
+) -> Resultado {
     let contenido = STANDARD.encode(xml);
     let cuerpo = format!(r#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:sri="http://ec.gob.sri.ws.recepcion"><soap:Body><sri:validarComprobante><xml>{contenido}</xml></sri:validarComprobante></soap:Body></soap:Envelope>"#);
-    let respuesta = solicitar(clave, "RecepcionComprobantesOffline", &cuerpo);
+    let respuesta = solicitar(clave, "RecepcionComprobantesOffline", &cuerpo, #[cfg(test)] simulador);
     let mut resultado = match respuesta.cuerpo_exitoso() {
         Some(cuerpo) => interpretar_recepcion(cuerpo, clave),
         None => Resultado::nuevo("RECEPCION_INCIERTA", "La recepción del XML no se pudo confirmar. Revisa la respuesta original."),
@@ -254,7 +277,7 @@ fn interpretar_recepcion(cuerpo: &str, clave: &str) -> Resultado {
     let Some(respuesta) = raiz.hijo("Body").and_then(|nodo| nodo.hijo("validarComprobanteResponse"))
         .and_then(|nodo| nodo.hijo("RespuestaRecepcionComprobante")) else { return invalida(); };
     match respuesta.valor("estado") {
-        "RECIBIDA" => Resultado::nuevo("RECEPCION_CONFIRMADA", "El SRI recibió el XML firmado."),
+        "RECIBIDA" => Resultado::nuevo("RECEPCION_CONFIRMADA", "El SRI recibió el XML firmado. Consulta la autorización cuando el SRI haya procesado el comprobante."),
         "DEVUELTA" => {
             let Some(documento) = respuesta.hijo("comprobantes").and_then(|nodo| nodo.hijo("comprobante"))
                 .filter(|documento| documento.valor("claveAcceso") == clave) else { return invalida(); };
