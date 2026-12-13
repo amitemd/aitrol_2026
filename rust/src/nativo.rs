@@ -1858,6 +1858,39 @@ mod pruebas {
             registrar_estado(&mut db,"SIN_RESPUESTA");
             assert!(!pedir("GET",&documento,&sesion,"",200).contains("Regenerar XML"));
             pedir("POST",&regenerar,&sesion,"{}",409);
+
+            let formulario = format!("{empresa_url}/editar");
+            let edicion = pedir("GET",&formulario,&sesion,"",200);
+            assert!(edicion.contains(r#"name="ambiente_sri""#) && edicion.contains("Usar el ambiente del servidor (Pruebas)"));
+            let datos_ambiente = |ambiente: serde_json::Value| json!({
+                "ruc":ruc,"razon_social":razon,"ambiente_sri":ambiente
+            }).to_string();
+            let invalido = pedir("PUT",&empresa_url,&sesion,&datos_ambiente(json!("3")),422);
+            assert!(invalido.contains("ambiente_sri"));
+            pedir("PUT",&empresa_url,&sesion,&datos_ambiente(json!("2")),200);
+            let edicion = pedir("GET",&formulario,&sesion,"",200);
+            assert!(edicion.contains(r#"<option value="2" selected>Producción</option>"#));
+            assert!(edicion.contains("tiene deshabilitado el envío a producción"));
+            assert!(pedir("POST",&procesar,&sesion,"{}",409).contains("ambiente guardado en la clave"));
+            let clave_original: String = db.exec_first(
+                "SELECT datos_factura->>'clave_acceso' FROM com_documentos WHERE id_empresa=? AND id=?",
+                (empresa,factura)
+            ).unwrap().unwrap();
+            assert_eq!(clave_original,identidad.clave_acceso);
+
+            let produccion = aitrol::fiscal::identidad(aitrol::fiscal::DatosEmision {
+                fecha:&fecha_factura,tipo:aitrol::fiscal::TipoDocumento::Factura,ruc:&ruc,
+                ambiente:2,establecimiento:"001",punto_emision:"002",secuencial:79,codigo_numerico:12345678,
+            }).unwrap();
+            let fiscal_produccion = json!({"clave_acceso":produccion.clave_acceso}).to_string();
+            let factura_produccion: u64 = db.exec_first("INSERT INTO com_documentos (id_empresa,id_sucursal,modulo,tipo,numero,tercero,fecha,subtotal,impuesto,total,datos_factura)
+                VALUES (?,?,'ventas','documentos',?,'Comprador',?,1000,150,1150,?) RETURNING id",
+                (empresa,sucursal,&produccion.numero,&fecha_factura,&fiscal_produccion)).unwrap().unwrap();
+            assert!(pedir("POST",&format!("{bandeja}/facturas/{factura_produccion}/accion/reprocesar"),&sesion,"{}",409)
+                .contains("tiene deshabilitado el envío al SRI en producción"));
+            pedir("PUT",&empresa_url,&sesion,&datos_ambiente(json!("")),200);
+            assert!(pedir("GET",&formulario,&sesion,"",200).contains(r#"<option value="" selected>Usar el ambiente del servidor (Pruebas)</option>"#));
+
             registrar_estado(&mut db,"AUTORIZADO");
             registrar_estado(&mut db,"SIN_RESPUESTA");
             pedir("POST",&regenerar,&sesion,"{}",409);
@@ -2034,7 +2067,7 @@ mod pruebas {
         let sufijo = u64::from(std::process::id()) * 2;
         let mut empresa = |numero, pendiente| -> (u64, u64) {
             let empresa = db.exec_first::<u64, _>("INSERT INTO erp_empresas (ruc, razon_social, configuracion_inicial_pendiente)
-                VALUES (?, 'Clínica de prueba', ?) RETURNING id", (format!("8{:012}", sufijo + numero), pendiente)).unwrap().unwrap();
+                VALUES (?, 'Clínica de prueba', ?) RETURNING id", (format!("{:010}001", 8_000_000_000 + sufijo + numero), pendiente)).unwrap().unwrap();
             let usuario = db.exec_first::<u64, _>("INSERT INTO users (id_empresa,name,email,is_admin,password)
                 VALUES (?, 'Profesional de prueba', ?, TRUE, 'sesión sintética') RETURNING id",
                 (empresa, format!("clinica-{empresa}@example.invalid"))).unwrap().unwrap();

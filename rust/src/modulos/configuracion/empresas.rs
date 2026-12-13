@@ -59,6 +59,7 @@ struct Empresa {
     tiene_logo: bool,
     vencimiento: Option<String>,
     firma_vigente: bool,
+    ambiente_sri: Option<u8>,
 }
 
 fn empresa(db: &mut Conexion, id: u64) -> Result<Empresa, Error> {
@@ -70,7 +71,7 @@ fn empresa(db: &mut Conexion, id: u64) -> Result<Empresa, Error> {
     let fila = db.exec_first(
         format!("SELECT e.id, e.razon_social, e.nombre_comercial, e.ruc, e.email,
             e.telefono, e.direccion, e.activo, COALESCE(i.logo_mime IN ('image/png','image/jpeg','image/webp') AND i.logo <> '', FALSE),
-            {fecha}, COALESCE(i.firma_vence > {ahora}, FALSE)
+            {fecha}, COALESCE(i.firma_vence > {ahora}, FALSE), e.ambiente_sri
             FROM erp_empresas e LEFT JOIN erp_identidad_empresas i ON e.id=i.id_empresa
             WHERE e.id=? AND e.deleted_at IS NULL LIMIT 1"),
         (id,),
@@ -87,6 +88,7 @@ fn empresa(db: &mut Conexion, id: u64) -> Result<Empresa, Error> {
         tiene_logo,
         vencimiento,
         firma_vigente,
+        ambiente_sri,
     ) = fila;
     Ok(Empresa {
         id,
@@ -100,7 +102,20 @@ fn empresa(db: &mut Conexion, id: u64) -> Result<Empresa, Error> {
         tiene_logo,
         vencimiento,
         firma_vigente,
+        ambiente_sri,
     })
+}
+
+pub(in crate::modulos) fn ambiente_sri(
+    db: &mut Conexion,
+    empresa: u64,
+    predeterminado: u8,
+) -> mysql::Result<u8> {
+    let configurado: Option<u64> = db.exec_first(
+        "SELECT COALESCE(ambiente_sri, ?) FROM erp_empresas WHERE id=?",
+        (predeterminado, empresa),
+    )?;
+    Ok(u8::try_from(configurado.unwrap_or(u64::from(predeterminado))).unwrap_or_default())
 }
 
 async fn indice(
@@ -183,6 +198,8 @@ async fn detalle(
 }
 
 async fn editar(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<u64>) -> Response {
+    let ambiente_del_servidor = estado.fiscal.ambiente;
+    let envio_produccion = estado.sri_envio_produccion;
     administracion::ejecutar(
         estado,
         headers,
@@ -199,6 +216,8 @@ async fn editar(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path
                     &registro,
                     sesion.cuenta.usuario.administrador,
                     sesion.cuenta.permiso("contabilidad.periodos.index", "leer"),
+                    ambiente_del_servidor,
+                    envio_produccion,
                 ),
             )
         },
@@ -289,6 +308,7 @@ async fn guardar(
         let telefono = administracion::opcional(&datos["telefono"], "telefono", 30)?;
         let direccion = administracion::opcional(&datos["direccion"], "direccion", 255)?;
         let activa = bandera(&datos, false)?;
+        let ambiente = datos.get("ambiente_sri").map(validar_ambiente_sri).transpose()?;
         let logo = archivo(&datos, "logo", LIMITE_LOGO)?
             .map(|(_, bytes)| preparar_logo(&bytes)).transpose()?;
         let firma = archivo(&datos, "firma", 512 * 1024)?
@@ -312,6 +332,9 @@ async fn guardar(
                 Err(error) => return Err(error.into()),
                 Ok(()) => {}
             }
+            if let Some(ambiente) = ambiente {
+                db.exec_drop("UPDATE erp_empresas SET ambiente_sri=? WHERE id=?", (ambiente,id))?;
+            }
             if logo.is_some() || firma.is_some() {
                 guardar_identidad(db, id, logo, firma)?;
             }
@@ -319,6 +342,17 @@ async fn guardar(
         })?;
         Ok(sesion.resultado("/configuraciones/empresas?estado=guardado", "Empresa actualizada.", false))
     }).await
+}
+
+fn validar_ambiente_sri(campo: &Value) -> Result<Option<u8>, Error> {
+    if campo.as_str() == Some("") {
+        return Ok(None);
+    }
+    match campo.as_u64().or_else(|| campo.as_str()?.parse().ok()) {
+        Some(1) => Ok(Some(1)),
+        Some(2) => Ok(Some(2)),
+        _ => Err(Error::Campo("ambiente_sri", "Selecciona Pruebas, Producción o la configuración del servidor.")),
+    }
 }
 
 fn bandera(datos: &Value, obligatoria: bool) -> Result<Option<bool>, Error> {

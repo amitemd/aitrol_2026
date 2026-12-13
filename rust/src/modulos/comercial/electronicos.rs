@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::{
     modulos::configuracion::{
         administracion::{self, Acceso, Error, Sesion},
-        empresas::firma,
+        empresas::{ambiente_sri, firma},
         persistencia::marca,
     },
     nativo::Estado,
@@ -689,9 +689,14 @@ async fn accion(
             if accion=="reprocesar" && d.regenerado_pendiente() {
                 return Err(Error::Conflicto("Vuelve a firmar el XML regenerado antes de procesar el envío."));
             }
-            if accion=="reprocesar" && (Some(d.clave.as_bytes()[23]) != configuracion.fiscal.ambiente.checked_add(b'0')
-                || d.clave.as_bytes()[23]==b'2' && !configuracion.sri_envio_produccion) {
-                return Err(Error::Conflicto("El ambiente del comprobante debe coincidir con el del servidor. El envío a producción requiere habilitación explícita."));
+            if accion=="reprocesar" {
+                let ambiente = ambiente_sri(db,s.empresa,configuracion.fiscal.ambiente)?;
+                if Some(d.clave.as_bytes()[23]) != ambiente.checked_add(b'0') {
+                    return Err(Error::Conflicto("El ambiente guardado en la clave del comprobante debe coincidir con el ambiente SRI seleccionado en Empresas."));
+                }
+                if ambiente==2 && !configuracion.sri_envio_produccion {
+                    return Err(Error::Conflicto("El servidor tiene deshabilitado el envío al SRI en producción."));
+                }
             }
             let mut consulta = sri::consultar(&d.clave,tipo.xml);
             if let Some(estado) = esperar(d.estado.as_deref(),&consulta) { consulta.estado=estado; }

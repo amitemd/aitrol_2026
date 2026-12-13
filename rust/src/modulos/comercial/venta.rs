@@ -240,6 +240,10 @@ fn registrar(
     )?.filter(|(ruc, razon, dir): &(String, String, String)| ruc.len() == 13 && ruc.bytes().all(|c| c.is_ascii_digit())
         && !razon.trim().is_empty() && !dir.trim().is_empty()).ok_or_else(||
         campo("emisor", "Configura el RUC, la razón social y la dirección de la empresa activa."))?;
+    let fiscal = Fiscal {
+        ambiente: crate::modulos::configuracion::empresas::ambiente_sri(db, empresa, fiscal.ambiente)?,
+        ..fiscal
+    };
     let cliente: Option<(String, String, u64, Option<String>, Option<String>, Option<String>)> = db.exec_first(
         "SELECT TRIM(CONCAT(COALESCE(p.nombre,''),' ',COALESCE(p.apellido,''))),COALESCE(p.identificacion,''),COALESCE(p.id_tipo_identificacion,0),p.direccion,p.telefono,p.email
          FROM erp_clientes c JOIN personas p ON p.id = c.id_persona WHERE c.id_empresa = ? AND c.id = ? AND c.activo AND c.deleted_at IS NULL FOR UPDATE", (empresa, factura.cliente)
@@ -840,8 +844,14 @@ mod pruebas {
         );
         db.exec_drop("UPDATE co_periodos SET cerrado_at = NULL", ())
             .unwrap();
+        db.exec_drop("UPDATE erp_empresas SET ambiente_sri=2 WHERE id=1", ()).unwrap();
         let siguiente = registrar(&mut db, &entrada).unwrap();
         assert_eq!(siguiente.numero, "001-002-000000018");
+        assert_eq!(&siguiente.clave_acceso[23..24], "2");
+        let anterior: String = db.exec_first(
+            "SELECT datos_factura FROM com_documentos WHERE id=?", (venta.id,)
+        ).unwrap().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&anterior).unwrap()["ambiente"], "1");
         let motivo = json!({"motivo":"Pedido cancelado"});
         let anular = |db: &mut Conexion, ambito: &Ambito| {
             super::super::anulacion::anular_venta(db, ambito, 42, hoy, venta.id, &motivo)

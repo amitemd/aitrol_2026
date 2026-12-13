@@ -158,7 +158,13 @@ pub(super) fn detalle(empresa: &Empresa) -> String {
     )
 }
 
-pub(super) fn editar(empresa: &Empresa, sucursales: bool, periodos: bool) -> String {
+pub(super) fn editar(
+    empresa: &Empresa,
+    sucursales: bool,
+    periodos: bool,
+    ambiente_del_servidor: u8,
+    envio_produccion: bool,
+) -> String {
     let id = empresa.id;
     let mut html = encabezado("Editar empresa", "Configuración", "bi-buildings", "");
     write!(html, r#"<form action="{RUTA}/{id}" method="post" class="card shadow-sm" data-ajax-form data-ajax-action
@@ -259,6 +265,27 @@ pub(super) fn editar(empresa: &Empresa, sucursales: bool, periodos: bool) -> Str
         "Configuración operativa y fiscal",
         "bi-sliders",
     );
+    let predeterminado = match ambiente_del_servidor {
+        1 => "Pruebas",
+        2 => "Producción",
+        _ => "Por configurar",
+    };
+    html.push_str(r#"<div class="mb-3"><label for="ambiente_sri" class="form-label fw-semibold">Ambiente de comprobantes electrónicos (SRI)</label>
+    <select id="ambiente_sri" name="ambiente_sri" class="form-select" aria-describedby="empresa-ambiente-sri-ayuda">"#);
+    for (valor, etiqueta) in [
+        (None, format!("Usar el ambiente del servidor ({predeterminado})")),
+        (Some(1), "Pruebas".into()),
+        (Some(2), "Producción".into()),
+    ] {
+        let seleccionado = if empresa.ambiente_sri == valor { " selected" } else { "" };
+        let valor = valor.map(|valor| valor.to_string()).unwrap_or_default();
+        write!(html, r#"<option value="{valor}"{seleccionado}>{etiqueta}</option>"#).unwrap();
+    }
+    html.push_str(r#"</select><div id="empresa-ambiente-sri-ayuda" class="form-text">Se aplica a las nuevas facturas, retenciones y guías de remisión de esta empresa."#);
+    if !envio_produccion {
+        html.push_str(" El servidor tiene deshabilitado el envío a producción.");
+    }
+    html.push_str("</div></div>");
     html.push_str(r#"<div class="list-group">"#);
     if sucursales {
         html.push_str(r#"<a class="list-group-item list-group-item-action" href="/configuraciones/sucursales" data-workspace-link="configuracion.sucursales.index"><i class="bi bi-diagram-3 me-2" aria-hidden="true"></i>Sucursales</a>"#);

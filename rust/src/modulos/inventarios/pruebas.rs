@@ -274,7 +274,9 @@ pub(crate) fn transferencias_web(
         "",
         404,
     );
+    db.exec_drop("UPDATE erp_empresas SET ambiente_sri=2 WHERE id=?", (empresa,)).unwrap();
     pedir("POST", &guia_traslado, sesion, &datos_guia.to_string(), 200);
+    db.exec_drop("UPDATE erp_empresas SET ambiente_sri=NULL WHERE id=?", (empresa,)).unwrap();
     let estado_guia = format!("{guia_traslado}/estado");
     let estado = pedir("GET", &estado_guia, sesion, "", 200);
     assert!(
@@ -287,6 +289,7 @@ pub(crate) fn transferencias_web(
     let archivo_generado = format!("{guia_traslado}/archivo/xml");
     let xml = pedir("GET", &archivo_generado, sesion, "", 200);
     assert!(xml.contains("guia-091-003-000000001-xml.xml"));
+    assert!(xml.contains("<ambiente>2</ambiente>"));
     assert!(xml.contains("<codDoc>06</codDoc>") && xml.contains("<cantidad>3.125</cantidad>"));
     assert!(
         xml.contains("<dirMatriz>Matriz &amp; Norte</dirMatriz>")
@@ -300,6 +303,7 @@ pub(crate) fn transferencias_web(
         .unwrap()
         .0;
     assert_eq!(clave_acceso.len(), 49);
+    assert_eq!(&clave_acceso[23..24], "2");
     assert_eq!(
         aitrol::fiscal::verificador(&clave_acceso[..48]),
         clave_acceso.bytes().last().map(|b| b - b'0')

@@ -291,6 +291,10 @@ fn registrar(
 ) -> Result<Guardada, Error> {
     let empresa = ambito.empresa;
     let emisor = obtener_emisor(db, ambito)?;
+    let config = Fiscal {
+        ambiente: crate::modulos::configuracion::empresas::ambiente_sri(db, empresa, config.ambiente)?,
+        ..config
+    };
     let compra = obtener_compra(db, ambito, solicitud.origen)?;
     if solicitud.fecha < compra.fecha.as_str() {
         return Err(campo(
@@ -1059,8 +1063,15 @@ mod pruebas {
         let mut cero = datos;
         cero["lineas"] =
             json!([{"tipo_retencion":"renta","codigo_retencion":"999","porcentaje_retencion":"0"}]);
+        db.exec_drop("UPDATE erp_empresas SET ambiente_sri=2 WHERE id=1", ()).unwrap();
         let retencion_cero = registrar(&mut db, &cero).unwrap();
         assert_eq!(retencion_cero.identidad.numero, "001-002-000000008");
+        assert_eq!(&retencion_cero.identidad.clave_acceso[23..24], "2");
+        let configurado: String = db.exec_first(
+            "SELECT datos_factura FROM com_documentos WHERE id=?", (retencion_cero.id,)
+        ).unwrap().unwrap();
+        let configurado: Value = serde_json::from_str(&configurado).unwrap();
+        assert!(configurado["xml_retencion"].as_str().unwrap().contains("<ambiente>2</ambiente>"));
         assert_eq!((retencion_cero.total, retencion_cero.asiento), (0, None));
         let asiento = guardada.asiento.unwrap();
         let motivo = json!({"motivo":"Corrección de retención"});

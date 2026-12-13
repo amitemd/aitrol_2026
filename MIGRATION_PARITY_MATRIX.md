@@ -16,6 +16,7 @@
 | Factura XML, recepción y autorización | `FirmaLocalFactura` genera la factura y presenta su historial SRI. | La bandeja tributaria genera, firma, descarga y consulta comprobantes y reutiliza los XML de retenciones y guías. Reutiliza la clave al reprocesar y conserva la espera de una recepción confirmada o en procesamiento. |
 | Versiones y validación XSD | Los flujos de origen son la referencia para los datos del comprobante y el firmador compartido genera XAdES-BES. | Rust emite factura 2.1.0, retención ATS 2.0.0 y guía de remisión 1.1.0 con validación previa al registro, a la firma y al envío. El validador también acepta XML preparados de nota de crédito 1.1.0, nota de débito 1.0.0 y liquidación de compra 1.1.0. La factura de referencia y una nueva firma de prueba pasaron XSD 2.1.0 y verificación de las tres huellas. |
 | Regeneración de facturas | La firma local de pruebas conserva la firma almacenada al repetir una solicitud. | La bandeja permite regenerar y volver a firmar en dos pasos. Conserva la identidad fiscal y la última firma sustituida, y registra la regeneración en el historial. |
+| Ambiente SRI de emisión | La facturación toma el ambiente de la configuración del servidor. | Empresas permite definir Pruebas o Producción para nuevas facturas, retenciones y guías. Si se usa el ambiente del servidor, se conserva el predeterminado de Rust. El envío compara la clave con el ambiente de la empresa y aplica la habilitación del servicio para producción. |
 
 ## Formularios dinámicos
 

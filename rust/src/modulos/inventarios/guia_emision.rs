@@ -188,7 +188,7 @@ fn generar(
     db: &mut Conexion,
     contexto: Contexto,
     id: u64,
-    (ambiente, secuencial_inicial): (u8, u32),
+    (ambiente_del_servidor, secuencial_inicial): (u8, u32),
     transporte: Transporte<'_>,
     proyecto: &Ruta,
 ) -> Result<(), Error> {
@@ -271,10 +271,13 @@ fn generar(
                 "La fecha de inicio del transporte debe ser igual o posterior a la emisión de la guía.",
             ));
         }
+        let ambiente = crate::modulos::configuracion::empresas::ambiente_sri(
+            db, empresa, ambiente_del_servidor,
+        )?;
         if !matches!(ambiente, 1 | 2) || !(1..=999_999_999).contains(&secuencial_inicial) {
             return Err(Error::Campo(
                 "sri",
-                "Revisa el ambiente SRI y el secuencial inicial de guías en la configuración del servidor.",
+                "Revisa el ambiente SRI de la empresa y el secuencial inicial de guías del servidor.",
             ));
         }
         let serie = format!("{establecimiento}-{punto}-");
