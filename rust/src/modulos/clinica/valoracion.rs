@@ -6,7 +6,7 @@ use crate::{modulos::configuracion::administracion::Error, persistencia::Conexio
 
 use super::{consulta, hospital::texto_mayusculo, perfil::Perfil};
 
-const CATEGORIAS: &[(&str, &str)] = &[
+pub(super) const CATEGORIAS: &[(&str, &str)] = &[
     ("patologicos", "Patológicos"), ("familiares", "Familiares"),
     ("quirurgicos", "Quirúrgicos"), ("ginecologicos", "Ginecológicos"),
     ("pediatricos", "Pediátricos"), ("farmacologicos", "Farmacológicos"),

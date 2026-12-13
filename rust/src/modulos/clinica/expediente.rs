@@ -3,7 +3,7 @@ use std::{collections::HashMap, fmt::Write};
 use axum::{
     Router,
     extract::{DefaultBodyLimit, Path, Query, Request, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
     routing::get,
 };
@@ -296,7 +296,8 @@ pub(super) fn visor_documentos(s: &Sesion, estancia: u64, cirugia: bool) -> Stri
                 e(&buscar),e(codigo),e(f.nombre())).unwrap();
             if let Some(registro) = f.registros && formulario(registro).is_ok_and(|f| visible(s, f)) {
                 let url = format!("/hospital/estancias/{estancia}/formularios/{registro}");
-                write!(html,r#"<a class="amb-btn" href="{url}" data-hosp-doc-ver="{url}?visor=1" data-hosp-doc-titulo="{}">Ver aquí</a>
+                write!(html,r#"<a class="amb-btn" href="{url}?pdf=1" data-hosp-doc-ver="{url}?pdf=1" data-hosp-doc-titulo="{} · PDF">Ver aquí</a>
+                    <a class="amb-btn" href="{url}?pdf=1" target="_blank" rel="noopener">Abrir PDF</a>
                     <a class="amb-btn" href="{url}">Abrir registro</a>"#,e(f.nombre())).unwrap();
             }
             if let Some((version, url)) = f.modelo {
@@ -483,13 +484,52 @@ fn dato(cifrado: Option<&CifradoClinico>, contenido: &str) -> String {
         .unwrap_or_else(|| "Contenido cifrado no disponible.".into())
 }
 
-fn entrada(html: &mut String, nombre: &str, contenido: &str, autor: &str, fecha: &str) {
+struct Documento {
+    html: String,
+    pdf: Option<Vec<(String, bool)>>,
+}
+
+impl Documento {
+    fn linea(&mut self, texto: impl Into<String>, seccion: bool) {
+        if let Some(pdf) = &mut self.pdf {
+            pdf.push((texto.into(), seccion));
+        }
+    }
+
+    fn mensaje(&mut self, texto: &str) {
+        self.linea(texto, false);
+        write!(self.html, "<p>{}</p>", e(texto)).unwrap();
+    }
+}
+
+impl std::ops::Deref for Documento {
+    type Target = String;
+
+    fn deref(&self) -> &String {
+        &self.html
+    }
+}
+
+impl std::ops::DerefMut for Documento {
+    fn deref_mut(&mut self) -> &mut String {
+        &mut self.html
+    }
+}
+
+fn entrada(html: &mut Documento, nombre: &str, contenido: &str, autor: &str, fecha: &str) {
+    html.linea(nombre, true);
+    if !autor.is_empty() || !fecha.is_empty() {
+        html.linea(format!("{autor} · {fecha}"), false);
+    }
+    if !contenido.is_empty() {
+        html.linea(contenido, false);
+    }
     write!(html,r#"<article class="amb-record"><header class="hosp-registro-head">
         <strong>{}</strong><small>{} · {}</small></header><p class="hosp-registro-nota">{}</p></article>"#,
         e(nombre),e(autor),super::listado::fecha_visible(fecha),e(contenido)).unwrap();
 }
 
-fn objeto(html: &mut String, datos: &Value) {
+fn objeto(html: &mut Documento, datos: &Value) {
     if let Some(campos) = datos.as_object() {
         write!(html, r#"<dl class="amb-visita-datos">"#).unwrap();
         for (clave, valor) in campos {
@@ -500,10 +540,14 @@ fn objeto(html: &mut String, datos: &Value) {
                 .as_str()
                 .map(str::to_owned)
                 .unwrap_or_else(|| valor.to_string());
+            let etiqueta = clave.replace('_', " ");
+            if html.pdf.is_some() {
+                html.linea(format!("{etiqueta}: {valor}"), false);
+            }
             write!(
                 html,
                 r#"<div><dt>{}</dt><dd>{}</dd></div>"#,
-                e(&clave.replace('_', " ")),
+                e(&etiqueta),
                 e(&valor)
             )
             .unwrap();
@@ -512,7 +556,7 @@ fn objeto(html: &mut String, datos: &Value) {
     }
 }
 
-fn literal(html: &mut String, titulo: &str, datos: &Value, campos: &[(&str, &str)]) {
+fn literal(html: &mut Documento, titulo: &str, datos: &Value, campos: &[(&str, &str)]) {
     let valores: Vec<_> = campos
         .iter()
         .filter_map(|(clave, etiqueta)| {
@@ -530,6 +574,7 @@ fn literal(html: &mut String, titulo: &str, datos: &Value, campos: &[(&str, &str
     if valores.is_empty() {
         return;
     }
+    html.linea(titulo, true);
     write!(
         html,
         r#"<section class="amb-record"><h3>{}</h3><dl class="amb-visita-datos">"#,
@@ -537,6 +582,9 @@ fn literal(html: &mut String, titulo: &str, datos: &Value, campos: &[(&str, &str
     )
     .unwrap();
     for (etiqueta, valor) in valores {
+        if html.pdf.is_some() {
+            html.linea(format!("{etiqueta}: {valor}"), false);
+        }
         write!(
             html,
             r#"<div><dt>{}</dt><dd class="hosp-registro-nota">{}</dd></div>"#,
@@ -579,7 +627,7 @@ pub(super) fn enlaces_servicio(html: &mut String, id: u64, area: &str) {
 }
 
 fn eventos_emergencia(
-    html: &mut String,
+    html: &mut Documento,
     db: &mut Conexion,
     id: u64,
     cifrado: Option<&CifradoClinico>,
@@ -593,7 +641,7 @@ fn eventos_emergencia(
         (id, evolucion),
     )?;
     if filas.is_empty() && !evolucion {
-        html.push_str("<p>Sin registros de emergencia.</p>");
+        html.mensaje("Sin registros de emergencia.");
     }
     for (tipo, contenido, autor, fecha) in filas {
         let seccion = match tipo.as_str() {
@@ -606,7 +654,7 @@ fn eventos_emergencia(
         };
         entrada(html, seccion, "", &autor, &fecha);
         let Some(datos) = cifrado.and_then(|c| c.abrir(&contenido).ok()) else {
-            html.push_str("<p>Contenido cifrado no disponible.</p>");
+            html.mensaje("Contenido cifrado no disponible.");
             continue;
         };
         let campos = &datos["campos"];
@@ -672,6 +720,26 @@ fn eventos_emergencia(
             &[("definitivo", "Diagnóstico / CIE-10")],
         );
         if tipo=="valoracion" {
+            if html.pdf.is_some() {
+                if let Some(alergias) = datos["alergias"].as_array() {
+                    let alergias = alergias.iter().filter_map(Value::as_str).collect::<Vec<_>>();
+                    if !alergias.is_empty() {
+                        html.linea("Alergias registradas", true);
+                        html.linea(alergias.join("; "), false);
+                    }
+                }
+                literal(html, "E. Antecedentes por categoría", &datos["antecedentes"], super::valoracion::CATEGORIAS);
+                for (tipo, titulo) in [("presuntivo", "L. Diagnósticos presuntivos CIE-10"), ("definitivo", "M. Diagnósticos definitivos CIE-10")] {
+                    let filas: Vec<_> = datos["diagnosticos"].as_array().into_iter().flatten()
+                        .filter(|dx| dx["tipo"] == tipo)
+                        .filter_map(|dx| Some(format!("{} · {}", dx["codigo"].as_str()?, dx["descripcion"].as_str()?)))
+                        .collect();
+                    if !filas.is_empty() {
+                        html.linea(titulo, true);
+                        for fila in filas { html.linea(fila, false); }
+                    }
+                }
+            }
             if !datos["alergias"].is_null() || !datos["antecedentes"].is_null() {
                 html.push_str("<h3>E. Antecedentes y alergias</h3>");
                 super::valoracion::antecedentes_visibles(html,&datos);
@@ -697,7 +765,7 @@ fn eventos_emergencia(
 }
 
 fn ordenes(
-    html: &mut String,
+    html: &mut Documento,
     db: &mut Conexion,
     s: &Sesion,
     id: u64,
@@ -795,7 +863,7 @@ fn ordenes(
         write!(html,r#"<p><a href="/hospital/servicios/{area}/solicitudes/{orden}">Abrir solicitud original</a></p>"#).unwrap();
     }
     if cantidad == 0 {
-        html.push_str("<p>Sin registros de los servicios autorizados.</p>");
+        html.mensaje("Sin registros de los servicios autorizados.");
     }
     Ok(())
 }
@@ -813,8 +881,9 @@ async fn ver(
         if !visible(&s,f){return Err(Error::Estado(StatusCode::FORBIDDEN));}
         let (paciente,unidad,activa)=super::cuenta::estancia(db,s.empresa,id)?;
         let ruta=format!("/hospital/estancias/{id}/formularios/{}",f.codigo);
-        let visor = q.get("visor").is_some_and(|valor| valor == "1");
-        let mut html = if visor {
+        let pdf = q.get("pdf").is_some_and(|valor| valor == "1");
+        let visor = pdf || q.get("visor").is_some_and(|valor| valor == "1");
+        let contenido_html = if visor {
             String::from(r#"<main class="amb-main hosp-doc-lectura"><section>"#)
         } else {
             let mut html = inicio_ficha(&s,&unidad,f.titulo);
@@ -822,6 +891,10 @@ async fn ver(
                 &format!(r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}/formularios">Volver al expediente</a>"#)));
             html
         };
+        let mut html = Documento { html: contenido_html, pdf: pdf.then(Vec::new) };
+        if pdf {
+            html.linea(format!("Registro clínico Aitrol · Estancia {id}"), false);
+        }
         write!(html,r#"<section class="amb-panel"><div class="amb-panel-head"><h2>{}</h2></div><div class="hosp-panel-contenido">"#,f.titulo).unwrap();
         let cifrado=cifrado.as_deref();
         let datos: (String,String,Option<String>) = db.exec_first("SELECT
@@ -856,7 +929,7 @@ async fn ver(
                             }
                         }
                     }
-                }else{html.push_str("<p>La estancia sigue abierta.</p>");}
+                }else{html.mensaje("La estancia sigue abierta.");}
             }
             Fuente::Emergencia=>eventos_emergencia(&mut html,db,id,cifrado,false)?,
             Fuente::Evolucion=>{
@@ -869,7 +942,7 @@ async fn ver(
                 let filas:Vec<(String,u64,Option<String>,String,String)>=db.exec("SELECT p.nombre,c.cantidad_milesimas,c.detalle,u.name,CONCAT_WS('',c.created_at)
                     FROM hosp_consumos c JOIN inv_productos p ON p.id=c.id_producto JOIN users u ON u.id=c.id_usuario
                     WHERE c.id_estancia=? AND c.tipo='medicamento' ORDER BY c.id DESC LIMIT 100",(id,))?;
-                if filas.is_empty(){html.push_str("<p>Sin administraciones registradas.</p>");}
+                if filas.is_empty(){html.mensaje("Sin administraciones registradas.");}
                 for (nombre,cantidad,detalle,autor,fecha) in filas{
                     let datos=detalle.and_then(|v|cifrado?.abrir(&v).ok()).unwrap_or_default();
                     let nota=datos.as_str().or_else(||datos["nota"].as_str()).unwrap_or_default();
@@ -885,7 +958,7 @@ async fn ver(
                 let balance=f.codigo=="balance";
                 let dia=q.get("fecha").map_or(hoy.as_str(),String::as_str);
                 if !aitrol::fiscal::fecha_iso_valida(dia){return Err(Error::Campo("fecha","Selecciona una fecha válida."));}
-                if balance {
+                if balance && !pdf {
                     write!(html,r#"<form class="amb-form" method="get" action="{ruta}"><label>Jornada<input type="date" name="fecha" value="{dia}" required></label>
                         <button class="amb-btn" type="submit">Consultar</button></form>"#).unwrap();
                 }
@@ -909,7 +982,7 @@ async fn ver(
                 let mut ingresos=0_i64;
                 let mut egresos=0_i64;
                 let mut pendientes=0;
-                if filas.is_empty(){html.push_str("<p>Sin registros para esta selección.</p>");}
+                if filas.is_empty(){html.mensaje("Sin registros para esta selección.");}
                 for (contenido,autor,fecha) in filas {
                     let datos=cifrado.and_then(|c|c.abrir(&contenido).ok());
                     if let Some(datos)=datos{
@@ -922,13 +995,22 @@ async fn ver(
                     }else {pendientes+=1;}
                 }
                 if balance && pendientes==0{
+                    html.linea(format!("Ingresos: {ingresos} mL · Egresos: {egresos} mL · Balance: {} mL", ingresos-egresos), false);
                     write!(html,"<p><strong>Ingresos:</strong> {ingresos} mL · <strong>Egresos:</strong> {egresos} mL · <strong>Balance:</strong> {} mL</p>",ingresos-egresos).unwrap();
                 }
-                if pendientes>0 {html.push_str("<p>Hay registros cifrados que no se pudieron consultar.</p>");}
+                if pendientes>0 {html.mensaje("Hay registros cifrados que no se pudieron consultar.");}
             }
         }
+        if let Some(lineas) = html.pdf {
+            let codigo = if f.codigo == "017-protocolo" { "017" } else { f.codigo };
+            let encabezado = if f.titulo.contains(codigo) { f.titulo.to_owned() } else { format!("{codigo} · {}",f.titulo) };
+            let pdf = crate::modulos::inventarios::guia_pdf::documento_clinico(&encabezado, &lineas);
+            return Ok(([(header::CONTENT_TYPE,"application/pdf".to_owned()),
+                (header::CONTENT_DISPOSITION, format!("inline; filename=aitrol-{codigo}.pdf")),
+                (header::CACHE_CONTROL,"private, no-store".to_owned())], pdf).into_response());
+        }
         html.push_str("</div></section>");
-        Ok(cerrar(f.titulo,html))
+        Ok(cerrar(f.titulo,html.html))
     }).await
 }
 
@@ -988,4 +1070,22 @@ async fn guardar(
         })?;
         Ok(Redirect::to(&format!("/hospital/estancias/{id}/formularios/{}?fecha={dia}",f.codigo)).into_response())
     }).await
+}
+
+#[cfg(test)]
+mod pruebas_pdf {
+    use super::*;
+
+    #[test]
+    fn el_pdf_clinico_conserva_el_texto_y_paginas_de_la_ficha() {
+        let mut documento = Documento { html: String::new(), pdf: Some(Vec::new()) };
+        literal(&mut documento, "Datos del paciente", &json!({"paciente": "Persona & Cía."}), &[("paciente", "Nombre")]);
+        entrada(&mut documento, "Observaciones", &"Nota de prueba (A)\n".repeat(60), "Profesional", "2026-12-13 09:30:00");
+        assert!(documento.html.contains("Persona &amp; Cía."));
+        let pdf = crate::modulos::inventarios::guia_pdf::documento_clinico("008 · Emergencia", &documento.pdf.unwrap());
+        assert!(pdf.starts_with(b"%PDF-1.4") && pdf.ends_with(b"%%EOF\n"));
+        assert!(pdf.windows(b"Nombre: Persona & C\xeda.".len()).any(|w| w == b"Nombre: Persona & C\xeda."));
+        let pdf = String::from_utf8_lossy(&pdf);
+        assert!(pdf.contains("/Count 2") && pdf.contains(r"Nota de prueba \(A\)"));
+    }
 }

@@ -184,7 +184,18 @@ fn renglones(lineas: &[String]) -> Vec<Vec<u8>> {
 }
 
 pub(in crate::modulos) fn documento(titulo: &str, lineas: &[String], clave: Option<&str>) -> Vec<u8> {
-    let renglones = renglones(lineas);
+    escribir_documento(titulo, renglones(lineas).into_iter().map(|linea| (linea, false)).collect(), clave, false)
+}
+
+pub(in crate::modulos) fn documento_clinico(titulo: &str, lineas: &[(String, bool)]) -> Vec<u8> {
+    let filas = lineas.iter().flat_map(|(texto, seccion)| {
+        let lineas: Vec<_> = texto.split('\n').map(str::to_owned).collect();
+        renglones(&lineas).into_iter().map(move |linea| (linea, *seccion))
+    }).collect();
+    escribir_documento(titulo, filas, None, true)
+}
+
+fn escribir_documento(titulo: &str, renglones: Vec<(Vec<u8>, bool)>, clave: Option<&str>, clinico: bool) -> Vec<u8> {
     let paginas = renglones.chunks(if clave.is_some() { 49 } else { 53 });
     let total = paginas.len();
     let titulo: Vec<_> = titulo.chars().map(win_ansi).collect();
@@ -202,17 +213,31 @@ pub(in crate::modulos) fn documento(titulo: &str, lineas: &[String], clave: Opti
     for (indice, pagina) in paginas.enumerate() {
         let objeto_contenido = 6 + indice * 2;
         objetos.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {objeto_contenido} 0 R >>").into_bytes());
-        let mut contenido =
-            b"0.10 0.24 0.40 RG 40 790 m 555 790 l S\nBT /F1 18 Tf 40 808 Td ".to_vec();
+        let tam_titulo = if clinico { 14 } else { 18 };
+        let mut contenido = format!("0.10 0.24 0.40 RG 40 790 m 555 790 l S\nBT /F1 {tam_titulo} Tf 40 808 Td ").into_bytes();
         literal(&mut contenido, &titulo);
-        contenido.extend(b" Tj ET\nBT /F2 9 Tf 40 770 Td 13 TL\n");
-        for linea in pagina {
-            literal(&mut contenido, linea);
-            contenido.extend(b" Tj T*\n");
+        contenido.extend(b" Tj ET\n");
+        if clinico {
+            for (fila, (linea, seccion)) in pagina.iter().enumerate() {
+                let y = 770 - fila * 13;
+                if *seccion {
+                    writeln!(contenido, "0.80 0.92 0.95 rg 40 {} 515 13 re f", y - 3).unwrap();
+                }
+                writeln!(contenido, "0.10 0.24 0.40 rg BT /F2 9 Tf 43 {y} Td").unwrap();
+                literal(&mut contenido, linea);
+                contenido.extend(b" Tj ET\n");
+            }
+        } else {
+            contenido.extend(b"BT /F2 9 Tf 40 770 Td 13 TL\n");
+            for (linea, _) in pagina {
+                literal(&mut contenido, linea);
+                contenido.extend(b" Tj T*\n");
+            }
+            contenido.extend(b"ET\n");
         }
         writeln!(
             contenido,
-            "ET\nBT /F1 9 Tf 40 32 Td (Aitrol - {} / {total}) Tj ET",
+            "BT /F1 9 Tf 40 32 Td (Aitrol - {} / {total}) Tj ET",
             indice + 1
         )
         .unwrap();

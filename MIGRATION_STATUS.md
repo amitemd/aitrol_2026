@@ -2,6 +2,8 @@
 
 ## Cuenta y expediente hospitalario en Rust
 
+La tarjeta **Medicación y recetas** abre la prescripción desde la estancia de Emergencia. El registro usa el medicamento del catálogo, la pauta, la cantidad a dispensar y las indicaciones. La solicitud queda en Farmacia y permite abrir un PDF individual con espacio para firma y sello. PostgreSQL descartable verificó los permisos, el aislamiento por empresa, el reintento sin duplicados y el bloqueo del PDF tras cancelar la orden.
+
 La captura de texto de Hospitalización convierte los campos a mayúsculas al escribir y al guardar. El autoguardado de Emergencia recibe el texto convertido. Los valores técnicos en sus campos dedicados, como unidades de laboratorio, dosis con unidad y referencias externas, conservan su escritura.
 
 Triaje y Valoración guardan automáticamente y muestran el estado en el panel. Los demás flujos de registro clínico conservan sus acciones explícitas. La valoración incorpora alergias de selección múltiple con texto libre, antecedentes por categoría con catálogo y detalle contextual, y diagnósticos CIE-10 presuntivos y definitivos. El 008 refleja esos datos y la alerta de alergias del perfil está disponible desde la estancia.
@@ -608,6 +610,8 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 
 - La ficha nativa de Cirugía permite programar fecha, quirófano y equipo de la empresa, confirmar la preparación y registrar el inicio. Una reprogramación requiere confirmar de nuevo la preparación. El expediente compartido filtra por código, nombre o área y muestra el registro clínico en un visor de la misma vista. El modelo de consentimiento se enlaza al PDF del MSP publicado en 2024. Los registros de protocolo y preanestesia conservan las vistas clínicas de Aitrol. Quedan por integrar las plantillas oficiales verificadas de 017, 018, 018A, 019 y 060 y el control de solapamientos con la agenda quirúrgica.
 - La prueba HTTP sobre una copia descartable de MariaDB verificó el rechazo de un quirófano de otra empresa, la programación, el reintento sin alterar la preparación, la reprogramación, el inicio y el protocolo al completar. Edge verificó la búsqueda sin tildes y la apertura y el cierre del registro 018 en el visor. El PDF externo del MSP quedó pendiente de comprobación en el navegador.
+- Las fichas clínicas disponibles en el expediente se visualizan como PDF nativo generado con los datos de la estancia. Se puede abrir el PDF aparte o acceder a la ficha de registro. La respuesta comparte permisos y aislamiento por empresa con la vista de consulta, y se sirve en línea con caché desactivada. Las plantillas oficiales siguen identificadas por su fuente en el catálogo.
+- La integración HTTP con MariaDB descartable comprobó ocho PDF del expediente, el rechazo de acceso anónimo y el aislamiento entre empresas. Edge verificó que la búsqueda encuentra el 018 y que el visor solicita y recibe su PDF en línea.
 
 - Los desplegables nativos de las vistas de Ambulatorio y Hospitalización usan Select2. Comparten altura y alineación vertical. Edge verificó a 1440 y 390 px la agenda, la selección de camas por unidad en admisión, el cálculo de Glasgow y el desplegable dentro del diálogo de movimiento.
 

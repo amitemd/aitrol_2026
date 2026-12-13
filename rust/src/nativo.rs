@@ -3018,8 +3018,9 @@ mod pruebas {
                 let mut tcp = std::net::TcpStream::connect(direccion).unwrap();
                 tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
                 write!(tcp, "{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {cookie}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}", cuerpo.len()).unwrap();
-                let mut respuesta = String::new();
-                tcp.read_to_string(&mut respuesta).unwrap();
+                let mut respuesta = Vec::new();
+                tcp.read_to_end(&mut respuesta).unwrap();
+                let respuesta = String::from_utf8_lossy(&respuesta).into_owned();
                 assert!(respuesta.starts_with(&format!("HTTP/1.1 {esperado} ")), "{metodo} {ruta}: {respuesta:.300}");
                 respuesta
             };
@@ -3135,6 +3136,35 @@ mod pruebas {
             let id: u64 = db.exec_first("SELECT id FROM hosp_solicitudes WHERE id_estancia=? AND area='cirugia'", (estancia,)).unwrap().unwrap();
             let guardada = peticion("GET", &format!("{solicitud}/{id}"), &propia_sesion, "", 200);
             assert!(guardada.contains("APENDICECTOMÍA") && guardada.contains("Sala quirúrgica propia") && guardada.contains("Profesional ficticio"));
+            let farmacia = "/hospital/servicios/farmacia/solicitudes";
+            let panel_receta = peticion("GET", &format!("{atencion}&trabajo=farmacia"), &propia_sesion, "", 200);
+            assert!(panel_receta.contains("Medicación y recetas") && panel_receta.contains("Guardar prescripción"));
+            assert!(panel_receta.contains(r#"name="id_producto""#) && panel_receta.contains(r#"name="hosp_campos[pauta]""#));
+            let alta_medicamento = |db: &mut Conexion, empresa, codigo| db.exec_first::<u64,_>("INSERT INTO inv_productos
+                (id_empresa,codigo,nombre,unidad,tipo_producto,activo) VALUES (?,?,'Medicamento ficticio','unidad','producto',TRUE) RETURNING id",
+                (empresa,codigo)).unwrap().unwrap();
+            let medicamento = alta_medicamento(&mut db, propia, "RECETA-LOCAL");
+            let medicamento_ajeno = alta_medicamento(&mut db, ajena, "RECETA-AJENA");
+            let catalogo = peticion("GET", "/hospital/consumos/productos?inventariable=1&q=RECETA-", &propia_sesion, "", 200);
+            assert!(catalogo.contains("RECETA-LOCAL") && !catalogo.contains("RECETA-AJENA"));
+            let datos = |id| format!("estancia={estancia}&clave=aaaa0000-0000-4000-a000-000000000100&prioridad=normal&id_producto={id}&base_estancia=%2Fhospital%2Fservicios%2Femergencia%3Festancia%3D{estancia}");
+            peticion("POST", farmacia, &propia_sesion, &datos(medicamento), 422);
+            let campos = "&hosp_campos%5Bpauta%5D=Pauta+ficticia&hosp_campos%5Bcantidad%5D=Cantidad+ficticia&hosp_detalle=Indicacion+ficticia";
+            peticion("POST", farmacia, &propia_sesion, &format!("{}{campos}",datos(medicamento_ajeno)), 422);
+            let nueva = format!("{}{campos}",datos(medicamento));
+            let respuesta = peticion("POST", farmacia, &propia_sesion, &nueva, 303);
+            assert!(respuesta.contains("trabajo=farmacia&consulta=farmacia#panel-consulta"));
+            peticion("POST", farmacia, &propia_sesion, &nueva, 303);
+            let orden: u64 = db.exec_first("SELECT id FROM hosp_solicitudes WHERE id_estancia=? AND area='farmacia'", (estancia,)).unwrap().unwrap();
+            let consulta_receta = peticion("GET", &format!("{atencion}&trabajo=farmacia&consulta=farmacia"), &propia_sesion, "", 200);
+            assert!(consulta_receta.contains("Medicamento ficticio") && consulta_receta.contains("Abrir receta PDF"));
+            let pdf = format!("{farmacia}/{orden}/receta");
+            let receta = peticion("GET", &pdf, &propia_sesion, "", 200);
+            assert!(receta.contains("application/pdf") && receta.contains("%PDF-1.4") && receta.contains("Medicamento ficticio") && receta.contains("PAUTA FICTICIA"));
+            peticion("GET", &pdf, &ajena_sesion, "", 404);
+            peticion("GET", &pdf, &restringida_sesion, "", 403);
+            peticion("POST", &format!("{farmacia}/{orden}"), &propia_sesion, "estado=cancelada&hosp_resultado=Cancelacion+de+prueba", 303);
+            peticion("GET", &pdf, &propia_sesion, "", 404);
             peticion("POST", &format!("{ficha}/egreso"), &propia_sesion, "egreso=alta&hosp_resumen=Resumen+ficticio", 303);
             assert!(peticion("GET", altas, &propia_sesion, "", 200).contains(&ficha));
             assert!(!peticion("GET", altas, &ajena_sesion, "", 200).contains(&ficha));

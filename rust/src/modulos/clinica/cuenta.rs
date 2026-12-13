@@ -149,11 +149,15 @@ pub(super) fn validar_producto(
     producto: u64,
     inventariable: bool,
 ) -> Result<(), Error> {
-    let existe: Option<u64> = db.exec_first(
-        "SELECT id FROM inv_productos WHERE id_empresa=? AND id=? AND activo AND (NOT ? OR tipo_producto='producto')",
+    nombre_producto(db, empresa, producto, inventariable).map(|_| ())
+}
+
+pub(super) fn nombre_producto(db: &mut Conexion, empresa: u64, producto: u64, inventariable: bool) -> Result<String, Error> {
+    let nombre = db.exec_first(
+        "SELECT nombre FROM inv_productos WHERE id_empresa=? AND id=? AND activo AND (NOT ? OR tipo_producto='producto')",
         (empresa, producto, inventariable),
     )?;
-    existe.map(|_| ()).ok_or(Error::Campo(
+    nombre.ok_or(Error::Campo(
         "id_producto",
         "El artículo debe estar activo y pertenecer al catálogo correspondiente.",
     ))
@@ -164,10 +168,12 @@ async fn productos(
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
-    administracion::ejecutar(estado, headers, Acceso::Lectura(FICHA), false, move |db, s| {
-        exigir(&s,FICHA,"leer")?;
-        if !s.cuenta.permiso(&super::servicios::permiso("farmacia"), "escribir")
-            && !AREAS_CAPTURA.iter().any(|area| puede_capturar(&s,area)) {
+    administracion::ejecutar(estado, headers, Acceso::Lectura("hospitalizacion.index"), false, move |db, s| {
+        let farmacia = super::servicios::permiso("farmacia");
+        let puede_prescribir = s.cuenta.permiso(&farmacia, "leer") && s.cuenta.permiso(&farmacia, "escribir");
+        let puede_capturar = s.cuenta.permiso(FICHA, "leer")
+            && AREAS_CAPTURA.iter().any(|area| puede_capturar(&s, area));
+        if !puede_prescribir && !puede_capturar {
             return Err(Error::Estado(StatusCode::FORBIDDEN));
         }
         let Some((patron,salto,inicial)) = crate::modulos::selectores::consulta(&q) else {
