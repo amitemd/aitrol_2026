@@ -263,6 +263,7 @@ pub(super) fn estados(
 pub(super) fn etiqueta(estado: &str) -> (&str, &str) {
     match estado {
         "PENDIENTE" => ("Pendiente de consulta", "text-bg-secondary"),
+        "PENDIENTE_FIRMA" => ("Pendiente de firma", "text-bg-secondary"),
         "FIRMADO" => ("XML firmado", "text-bg-info"),
         "SIN_RESPUESTA" => ("Sin registro en el SRI", "text-bg-secondary"),
         "EN_PROCESO" => ("En proceso", "text-bg-warning"),

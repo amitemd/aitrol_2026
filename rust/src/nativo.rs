@@ -1819,6 +1819,49 @@ mod pruebas {
             let renovado = pedir("GET",&format!("{documento}/xml/firmado"),&sesion,"",200);
             assert!(renovado.contains(r#"version="2.1.0""#) && renovado.contains(&identidad.clave_acceso));
             assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM com_firmas_facturas WHERE id_empresa=? AND id_documento=?",(empresa,factura)).unwrap(),Some(1));
+
+            let registrar_estado = |db: &mut Conexion, estado: &str| {
+                db.exec_drop("INSERT INTO com_sri_consultas (id_empresa,id_documento,estado,mensajes,created_at)
+                    VALUES (?,?,?,'[]',CURRENT_TIMESTAMP)",(empresa,factura,estado)).unwrap();
+            };
+            registrar_estado(&mut db,"SIN_RESPUESTA");
+            let regenerar = format!("{documento}/accion/regenerar");
+            let procesar = format!("{documento}/accion/reprocesar");
+            assert!(pedir("GET",&documento,&sesion,"",200).contains("Regenerar XML"));
+            pedir("POST",&regenerar,&sesion_ajena,"{}",404);
+            db.exec_drop("UPDATE com_documentos SET datos_factura=? WHERE id_empresa=? AND id=?", (&invalido,empresa,factura)).unwrap();
+            assert!(pedir("POST",&regenerar,&sesion,"{}",422).contains("tipoIdentificacionComprador"));
+            let xml_anterior = renovado.split_once("\r\n\r\n").unwrap().1;
+            assert_eq!(pedir("GET",&format!("{documento}/xml/firmado"),&sesion,"",200).split_once("\r\n\r\n").unwrap().1,xml_anterior);
+            db.exec_drop("UPDATE com_documentos SET datos_factura=? WHERE id_empresa=? AND id=?", (&fiscal,empresa,factura)).unwrap();
+
+            for _ in 0..2 { pedir("POST",&regenerar,&sesion,"{}",200); }
+            let ficha = pedir("GET",&documento,&sesion,"",200);
+            assert!(ficha.contains("Volver a firmar") && !ficha.contains("Procesar envío"));
+            pedir("GET",&format!("{documento}/xml/firmado"),&sesion,"",404);
+            pedir("POST",&procesar,&sesion,"{}",409);
+            let borrador = pedir("GET",&format!("{documento}/xml/generado"),&sesion,"",200);
+            let borrador = borrador.split_once("\r\n\r\n").unwrap().1;
+            let snapshot: String = db.exec_first("SELECT datos_factura FROM com_documentos WHERE id_empresa=? AND id=?", (empresa,factura)).unwrap().unwrap();
+            let guardado: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+            assert_eq!(guardado["xml_regenerado"],borrador);
+            assert_eq!(guardado["xml_firmado_anterior"],xml_anterior);
+            assert!(borrador.contains(&identidad.clave_acceso) && !borrador.contains("<ds:Signature"));
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM com_sri_consultas WHERE id_empresa=? AND id_documento=? AND estado='PENDIENTE_FIRMA'",(empresa,factura)).unwrap(),Some(1));
+
+            pedir("POST",&firmar,&sesion,"{}",200);
+            let nuevo = pedir("GET",&format!("{documento}/xml/firmado"),&sesion,"",200);
+            let nuevo = nuevo.split_once("\r\n\r\n").unwrap().1;
+            assert!(nuevo.contains(&identidad.clave_acceso) && nuevo.contains("<ds:Signature"));
+            assert_ne!(nuevo,xml_anterior);
+            registrar_estado(&mut db,"RECEPCION_INCIERTA");
+            registrar_estado(&mut db,"SIN_RESPUESTA");
+            assert!(!pedir("GET",&documento,&sesion,"",200).contains("Regenerar XML"));
+            pedir("POST",&regenerar,&sesion,"{}",409);
+            registrar_estado(&mut db,"AUTORIZADO");
+            registrar_estado(&mut db,"SIN_RESPUESTA");
+            pedir("POST",&regenerar,&sesion,"{}",409);
+            assert_eq!(pedir("GET",&format!("{documento}/xml/firmado"),&sesion,"",200).split_once("\r\n\r\n").unwrap().1,nuevo);
         }).await.unwrap();
         servidor.abort();
     }

@@ -27,7 +27,8 @@ pub(super) const PERMISO: &str = "tributario.documentos.index";
 const GUIAS: &str = " FROM inv_guias_remision g JOIN inv_operaciones o ON o.id_empresa=g.id_empresa AND o.id=g.id_operacion
     JOIN inv_bodegas b ON b.id_empresa=o.id_empresa AND b.id=o.id_bodega WHERE g.id_empresa=? AND b.id_sucursal=? ";
 const ESTADO_DOCUMENTO: &str = "(SELECT c.estado FROM com_sri_consultas c WHERE c.id_empresa=d.id_empresa AND c.id_documento=d.id
-    ORDER BY CASE WHEN c.estado='AUTORIZADO' AND c.xml_autorizado IS NOT NULL THEN 0 ELSE 1 END, c.id DESC LIMIT 1)";
+    ORDER BY CASE WHEN c.estado='AUTORIZADO' AND c.xml_autorizado IS NOT NULL THEN 0
+        WHEN c.estado='AUTORIZADO' THEN 1 ELSE 2 END, c.id DESC LIMIT 1)";
 
 #[derive(Clone, Copy, PartialEq)]
 struct Tipo {
@@ -206,6 +207,25 @@ struct Documento {
 }
 
 impl Documento {
+    fn autorizado(&self) -> bool {
+        self.autorizado.is_some() || self.estado.as_deref() == Some("AUTORIZADO")
+    }
+
+    fn puede_regenerar(&self, tipo: Tipo) -> bool {
+        tipo.codigo == "01"
+            && !self.anulado
+            && !self.autorizado()
+            && matches!(
+                self.estado.as_deref(),
+                None | Some("PENDIENTE" | "PENDIENTE_FIRMA" | "FIRMADO" | "SIN_RESPUESTA"
+                    | "NO_AUTORIZADO" | "RECEPCION_RECHAZADA" | "DEVUELTA")
+            )
+    }
+
+    fn regenerado_pendiente(&self) -> bool {
+        self.fiscal["xml_regenerado"].is_string() && self.firmado.is_none()
+    }
+
     fn factura_local_anterior(&self, tipo: Tipo) -> bool {
         tipo.codigo == "01"
             && self.estado.as_deref() == Some("FIRMADO")
@@ -277,11 +297,24 @@ fn cargar(
     )?;
     let evento: Option<(String,String,Option<String>)> = db.exec_first("SELECT estado,mensajes,xml_autorizado FROM com_sri_consultas
         WHERE id_empresa=? AND id_documento=?
-        ORDER BY CASE WHEN estado='AUTORIZADO' AND xml_autorizado IS NOT NULL THEN 0 ELSE 1 END,id DESC LIMIT 1",(s.empresa,id))?;
-    let (estado, mensajes, autorizado) = evento
+        ORDER BY CASE WHEN estado='AUTORIZADO' AND xml_autorizado IS NOT NULL THEN 0
+            WHEN estado='AUTORIZADO' THEN 1 ELSE 2 END,id DESC LIMIT 1",(s.empresa,id))?;
+    let (mut estado, mensajes, autorizado) = evento
         .map_or((None, None, None), |(estado, mensajes, xml)| {
             (Some(estado), Some(mensajes), xml)
         });
+    if tipo.codigo == "01" && matches!(estado.as_deref(), Some("SIN_RESPUESTA" | "ERROR")) {
+        let recepcion: Option<String> = db.exec_first(
+            "SELECT estado FROM com_sri_consultas WHERE id_empresa=? AND id_documento=? AND estado IN (
+               'EN_PROCESO','RECIBIDA','RECEPCION_CONFIRMADA','RECEPCION_INCIERTA','XML_INVALIDO',
+               'NO_AUTORIZADO','RECEPCION_RECHAZADA','DEVUELTA','PENDIENTE_FIRMA'
+             ) ORDER BY id DESC LIMIT 1",
+            (s.empresa, id),
+        )?;
+        if recepcion_en_espera(recepcion.as_deref()) {
+            estado = recepcion;
+        }
+    }
     Ok(Documento {
         numero,
         fecha,
@@ -388,7 +421,7 @@ fn ficha(
     }
     html.push_str("</div></div>");
     if !d.anulado
-        && d.autorizado.is_none()
+        && !d.autorizado()
         && !d.clave.is_empty()
         && s.cuenta.permiso(tipo.permiso, "actualizar")
     {
@@ -396,15 +429,13 @@ fn ficha(
         let renovar = matches!(estado, Some("NO_AUTORIZADO" | "RECEPCION_RECHAZADA"))
             || d.factura_local_anterior(tipo);
         let tiene_xml = d.generado.is_some() || tipo.codigo == "01";
-        let espera = matches!(
-            estado,
-            Some("EN_PROCESO" | "RECIBIDA" | "RECEPCION_CONFIRMADA" | "XML_INVALIDO")
-        );
+        let espera = recepcion_en_espera(estado);
         for (visible, accion, titulo) in [
+            (d.puede_regenerar(tipo), "regenerar", "Regenerar XML"),
             (
-                tiene_xml && (d.firmado.is_none() || renovar),
+                !espera && tiene_xml && (d.firmado.is_none() || renovar),
                 "firmar",
-                if renovar && d.firmado.is_some() {
+                if d.regenerado_pendiente() || (renovar && d.firmado.is_some()) {
                     "Volver a firmar"
                 } else {
                     "Firmar XML"
@@ -412,7 +443,7 @@ fn ficha(
             ),
             (true, "consultar", "Consultar autorización"),
             (
-                (tiene_xml || d.firmado.is_some()) && !espera,
+                (tiene_xml || d.firmado.is_some()) && !espera && !d.regenerado_pendiente(),
                 "reprocesar",
                 "Procesar envío",
             ),
@@ -475,11 +506,50 @@ fn generado(
     d: &Documento,
 ) -> Result<String, Error> {
     if tipo.codigo == "01" {
+        if let Some(xml) = d.fiscal["xml_regenerado"].as_str() {
+            return Ok(xml.to_owned());
+        }
         return factura_xml::generar(db, empresa, id, &d.fecha, &d.clave, &d.fiscal);
     }
     d.generado.clone().ok_or(Error::Conflicto(
         "Genera el XML fiscal en el módulo de origen antes de procesar este comprobante.",
     ))
+}
+
+fn regenerar(
+    db: &mut Conexion,
+    s: &Sesion,
+    tipo: Tipo,
+    id: u64,
+    mut d: Documento,
+    estado: &Estado,
+) -> Result<(), Error> {
+    if !d.puede_regenerar(tipo) {
+        return Err(Error::Conflicto(
+            "La regeneración está disponible para facturas vigentes sin autorización ni recepción pendiente.",
+        ));
+    }
+    let xml = factura_xml::generar(db, s.empresa, id, &d.fecha, &d.clave, &d.fiscal)?;
+    validar_xml(tipo, &d.clave, &xml)?;
+    firma::validar_xml(&estado.raiz_proyecto, tipo.xml, &xml, false)?;
+    if d.regenerado_pendiente() && d.fiscal["xml_regenerado"].as_str() == Some(xml.as_str()) {
+        return Ok(());
+    }
+    d.fiscal["xml_regenerado"] = json!(xml);
+    if let Some(anterior) = d.firmado.take() {
+        d.fiscal["xml_firmado_anterior"] = json!(anterior);
+        db.exec_drop(
+            "DELETE FROM com_firmas_facturas WHERE id_empresa=? AND id_documento=?",
+            (s.empresa, id),
+        )?;
+    }
+    db.exec_drop(
+        &format!("UPDATE com_documentos SET datos_factura=?,updated_at={} WHERE id_empresa=? AND id=?",
+            marca(db)),
+        (d.fiscal.to_string(), s.empresa, id),
+    )?;
+    registrar(db, s, tipo, id, sri::Resultado::nuevo("PENDIENTE_FIRMA",
+        "XML regenerado y validado. Pendiente de una nueva firma."))
 }
 
 fn validar_xml(tipo: Tipo, clave: &str, contenido: &str) -> Result<(), Error> {
@@ -575,9 +645,15 @@ fn esperar(estado_anterior: Option<&str>, consulta: &sri::Resultado) -> Option<&
     match estado_anterior {
         Some("EN_PROCESO") => Some("EN_PROCESO"),
         Some("RECIBIDA" | "RECEPCION_CONFIRMADA") => Some("RECEPCION_CONFIRMADA"),
+        Some("RECEPCION_INCIERTA") => Some("RECEPCION_INCIERTA"),
         Some("XML_INVALIDO") => Some("XML_INVALIDO"),
         _ => None,
     }
+}
+
+fn recepcion_en_espera(estado: Option<&str>) -> bool {
+    matches!(estado, Some("EN_PROCESO" | "RECIBIDA" | "RECEPCION_CONFIRMADA"
+        | "RECEPCION_INCIERTA" | "XML_INVALIDO"))
 }
 
 async fn accion(
@@ -589,18 +665,29 @@ async fn accion(
     administracion::ejecutar(estado,headers,Acceso::Operativo(PERMISO,"leer"),true,move |db,s| {
         let tipo = Tipo::validar(&s,&tipo)?;
         if !s.cuenta.permiso(tipo.permiso,"actualizar") { return Err(Error::Estado(StatusCode::FORBIDDEN)); }
-        if !matches!(accion.as_str(),"firmar" | "consultar" | "reprocesar") { return Err(Error::Estado(StatusCode::NOT_FOUND)); }
+        if !matches!(accion.as_str(),"regenerar" | "firmar" | "consultar" | "reprocesar") { return Err(Error::Estado(StatusCode::NOT_FOUND)); }
         let resultado = db.escritura(|db| {
             let mut d = cargar(db,&s,tipo,id,true)?;
             if d.anulado { return Err(Error::Conflicto("El comprobante está anulado internamente.")); }
-            if d.autorizado.is_some() { return Ok("El comprobante ya está autorizado."); }
+            if accion=="regenerar" {
+                clave_valida(db,s.empresa,tipo,&d.clave)?;
+                regenerar(db,&s,tipo,id,d,&configuracion)?;
+                return Ok("XML regenerado y validado. Selecciona Volver a firmar.");
+            }
+            if d.autorizado() { return Ok("El comprobante ya está autorizado."); }
             clave_valida(db,s.empresa,tipo,&d.clave)?;
             if accion=="firmar" {
+                if recepcion_en_espera(d.estado.as_deref()) {
+                    return Err(Error::Conflicto("La recepción o autorización está pendiente. Consulta el estado en el SRI."));
+                }
                 if d.firmado.is_none() || d.factura_local_anterior(tipo)
                     || matches!(d.estado.as_deref(),Some("RECEPCION_RECHAZADA" | "NO_AUTORIZADO")) {
                     firmar(db,&s,tipo,id,&mut d,&configuracion)?;
                 }
                 return Ok("XML firmado.");
+            }
+            if accion=="reprocesar" && d.regenerado_pendiente() {
+                return Err(Error::Conflicto("Vuelve a firmar el XML regenerado antes de procesar el envío."));
             }
             if accion=="reprocesar" && (Some(d.clave.as_bytes()[23]) != configuracion.fiscal.ambiente.checked_add(b'0')
                 || d.clave.as_bytes()[23]==b'2' && !configuracion.sri_envio_produccion) {
