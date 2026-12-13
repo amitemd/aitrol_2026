@@ -107,6 +107,10 @@ impl Sesion {
             .ok_or(Error::Conflicto("Selecciona una sucursal para continuar."))
     }
 
+    pub(in crate::modulos) fn sucursal_disponible(&self, db: &mut Conexion) -> Result<Option<u64>, Error> {
+        seleccionar_sucursal(db, &self.cuenta, self.empresa, self.contexto)
+    }
+
     pub(in crate::modulos) fn periodo(&self, db: &mut Conexion) -> Result<u16, Error> {
         let (_, anio) = infraestructura::fecha(db)?;
         Ok(self.periodo_con_anio(anio))
@@ -206,15 +210,7 @@ pub(in crate::modulos) async fn ejecutar(
         }
         let mut sucursal_operativa = None;
         if matches!(acceso, Acceso::Operativo(..) | Acceso::OperativoAlguno(..)) {
-            let sucursales = cuenta.sucursales(&mut db)?;
-            let seleccion = contexto.filter(|(empresa_actual, sucursal, _)| {
-                *empresa_actual == empresa.id
-                    && sucursales.iter().any(|opcion| opcion.id == *sucursal)
-            });
-            sucursal_operativa = seleccion.map(|(_, id, _)| id).or_else(|| match sucursales.as_slice() {
-                [unica] => Some(unica.id),
-                _ => None,
-            });
+            sucursal_operativa = seleccionar_sucursal(&mut db, &cuenta, empresa.id, contexto)?;
             if sucursal_operativa.is_none() {
                 return if json {
                     Err(Error::Conflicto("Selecciona una sucursal para continuar."))
@@ -261,6 +257,22 @@ pub(in crate::modulos) async fn ejecutar(
         Ok(Err(error)) => error.respuesta(json || formulario_clinico),
         Err(_) => Error::Base.respuesta(json || formulario_clinico),
     }
+}
+
+fn seleccionar_sucursal(
+    db: &mut Conexion,
+    cuenta: &Cuenta,
+    empresa: u64,
+    contexto: Option<(u64, u64, u16)>,
+) -> Result<Option<u64>, Error> {
+    let sucursales = cuenta.sucursales(db)?;
+    let seleccion = contexto.filter(|(empresa_actual, sucursal, _)| {
+        *empresa_actual == empresa && sucursales.iter().any(|opcion| opcion.id == *sucursal)
+    });
+    Ok(seleccion.map(|(_, id, _)| id).or_else(|| match sucursales.as_slice() {
+        [unica] => Some(unica.id),
+        _ => None,
+    }))
 }
 
 pub(in crate::modulos) async fn datos(request: Request) -> Result<Value, Response> {

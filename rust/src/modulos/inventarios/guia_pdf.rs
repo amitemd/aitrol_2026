@@ -131,7 +131,7 @@ pub(super) fn generar(
             }
         }
     }
-    Some(documento(&format!("Guía de remisión {numero}"), &lineas))
+    Some(documento(&format!("Guía de remisión {numero}"), &lineas, None))
 }
 
 fn win_ansi(letra: char) -> u8 {
@@ -183,9 +183,9 @@ fn renglones(lineas: &[String]) -> Vec<Vec<u8>> {
     salida
 }
 
-fn documento(titulo: &str, lineas: &[String]) -> Vec<u8> {
+pub(in crate::modulos) fn documento(titulo: &str, lineas: &[String], clave: Option<&str>) -> Vec<u8> {
     let renglones = renglones(lineas);
-    let paginas = renglones.chunks(53);
+    let paginas = renglones.chunks(if clave.is_some() { 49 } else { 53 });
     let total = paginas.len();
     let titulo: Vec<_> = titulo.chars().map(win_ansi).collect();
     let hijos = (0..total)
@@ -216,6 +216,9 @@ fn documento(titulo: &str, lineas: &[String]) -> Vec<u8> {
             indice + 1
         )
         .unwrap();
+        if indice == 0 && let Some(clave) = clave.and_then(aitrol::fiscal::clave_de_acceso) {
+            codigo_barras(&mut contenido, clave);
+        }
         let mut objeto = format!("<< /Length {} >>\nstream\n", contenido.len()).into_bytes();
         objeto.extend(contenido);
         objeto.extend(b"endstream");
@@ -241,4 +244,20 @@ fn documento(titulo: &str, lineas: &[String]) -> Vec<u8> {
     )
     .unwrap();
     pdf
+}
+
+fn codigo_barras(pdf: &mut Vec<u8>, clave: &str) {
+    const DIGITOS: [u16; 10] = [0x034, 0x121, 0x061, 0x160, 0x031, 0x130, 0x070, 0x025, 0x124, 0x064];
+    const INICIO_FIN: u16 = 0x094;
+    let mut x = 46.0;
+    for codigo in [INICIO_FIN].into_iter().chain(clave.bytes().map(|byte| DIGITOS[usize::from(byte - b'0')])).chain([INICIO_FIN]) {
+        for posicion in 0..9 {
+            let ancho = if codigo & (1 << (8-posicion)) != 0 { 1.45 } else { 0.58 };
+            if posicion % 2 == 0 {
+                writeln!(pdf, "{x:.2} 55 {ancho:.2} 24 re f").unwrap();
+            }
+            x += ancho;
+        }
+        x += 0.58;
+    }
 }

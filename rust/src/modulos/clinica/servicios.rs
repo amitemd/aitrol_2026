@@ -759,6 +759,9 @@ fn formulario(html: &mut String, servicio: &Servicio, estancia: u64, base: &str,
     opciones(html, PRIORIDADES);
     write!(html,r#"</select></label><label>{}<input name="hosp_titulo" maxlength="180" required></label>
         <label>Detalle<textarea name="hosp_detalle" maxlength="6000" required></textarea></label><div class="hosp-form-grid">"#,servicio.asunto).unwrap();
+    if servicio.clave == "farmacia" {
+        html.push_str(r#"<label>Medicamento del catálogo<select name="id_producto" data-select2-url="/hospital/consumos/productos?inventariable=1" data-select2-min="0" required><option value="">Buscar por nombre o código</option></select></label>"#);
+    }
     for (clave, titulo) in servicio.campos {
         let tipo = if *clave == "programacion" {
             "datetime-local"
@@ -840,6 +843,14 @@ async fn solicitar(
             }
         }
         let mut contenido = json!({"titulo":titulo,"detalle":detalle});
+        let producto = if area == "farmacia" {
+            let producto = id_valido(&datos["id_producto"], "id_producto")?
+                .ok_or(Error::Campo("id_producto", "Selecciona el medicamento de la prescripción."))?;
+            contenido["id_producto"] = json!(producto);
+            Some(producto)
+        } else {
+            None
+        };
         if !campos.is_empty() {
             contenido["campos"] = Value::Object(campos);
         }
@@ -869,6 +880,9 @@ async fn solicitar(
                     ));
                 }
                 return Ok(id);
+            }
+            if let Some(producto) = producto {
+                super::cuenta::validar_producto(db, empresa, producto, true)?;
             }
             let texto = cifrado.sellar_valor(&contenido).map_err(|_| Error::Base)?;
             let marca = marca(db);
@@ -1009,6 +1023,10 @@ async fn detalle(
         let bandeja = format!("{}?estancia={estancia}", registros(&area));
         let mut html=inicio_modulo(&sesion, &area, config.titulo, &bandeja, "Volver a solicitudes");
         let enlaces = enlaces_proceso(&sesion, estancia, &bandeja, "Solicitudes de la estancia");
+        let mut enlaces=enlaces;
+        if estado=="completada" && sesion.cuenta.permiso("hospitalizacion.ficha","leer") {
+            write!(enlaces,r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{estancia}/consumos?solicitud={id}">Registrar consumo o administración</a>"#).unwrap();
+        }
         html.push_str(&super::vista::encabezado_estancia(&paciente, &[
             ("Prioridad", etiqueta(PRIORIDADES, &prioridad)), ("Estado", etiqueta(TAREAS, &estado)),
         ], &enlaces));

@@ -68,6 +68,7 @@ pub fn rutas() -> axum::Router<Estado> {
     .merge(super::cartera_proveedores::rutas())
     .merge(super::reportes_web::rutas())
     .merge(super::electronicos::rutas())
+    .merge(super::nota_credito::rutas())
     .route("/compras/retenciones/crear", get(formulario_retencion))
     .route("/compras/retenciones/opciones/{catalogo}", get(opciones_retencion))
     .route("/compras/retenciones/catalogo", get(catalogo_retenciones))
@@ -89,6 +90,7 @@ pub fn rutas() -> axum::Router<Estado> {
     .route("/ventas/documentos/{id}/trazabilidad", get(trazabilidad_venta))
     .route("/ventas/documentos/{id}/sri", get(log_sri))
     .route("/ventas/documentos/{id}/sri/xml", get(xml_sri))
+    .route("/ventas/documentos/{id}/sri/pdf", get(pdf_sri))
     .route("/ventas/documentos/{id}/contabilizar", post(contabilizar_venta).layer(DefaultBodyLimit::max(4096)))
     .route("/ventas/documentos/{id}/cobro", get(formulario_cobro).post(guardar_cobro).layer(DefaultBodyLimit::max(8192)))
     .route("/compras/documentos/{id}/trazabilidad", get(trazabilidad_compra))
@@ -145,6 +147,7 @@ enum Peticion {
     Trazabilidad(u64),
     LogSri(u64),
     XmlSri(u64),
+    PdfSri(u64),
     ContabilizarVenta(u64),
     FormularioCobro(u64),
     GuardarCobro(u64, Value),
@@ -435,6 +438,11 @@ async fn log_sri(State(estado): State<Estado>, headers: HeaderMap, Path(id): Pat
 async fn xml_sri(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
     let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
     atender(estado,headers,Registro::Venta,venta::RUTA_VENTA,Peticion::XmlSri(id)).await
+}
+
+async fn pdf_sri(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
+    atender(estado,headers,Registro::Venta,venta::RUTA_VENTA,Peticion::PdfSri(id)).await
 }
 
 async fn formulario_cobro(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
@@ -732,6 +740,7 @@ async fn atender(
                     cobrar:puede_cobrar,
                     retencion:cuenta.permiso(if matches!(registro,Registro::Venta) {"ventas.retenciones.index"} else {"compras.retenciones.index"},"escribir"),
                     devolucion:puede_devolver,
+                    nota_credito:cuenta.permiso("ventas.notas-credito.index","escribir") && cuenta.permiso(super::electronicos::PERMISO,"leer"),
                     recepcion:puede_cotejar,
                     aprobaciones:cuenta.permiso("compras.aprobaciones.index","leer"),
                     bandeja_sri:cuenta.permiso(super::electronicos::PERMISO,"leer"),
@@ -778,6 +787,12 @@ async fn atender(
                     return Err(StatusCode::NOT_FOUND.into());
                 }
                 return super::sri::xml(&mut db,empresa.id,id).map_err(|error|error_db(error).into());
+            }
+            Peticion::PdfSri(id) => {
+                if aplicacion::detalle(&mut repositorio,&contexto,cabecera.periodo,registro,id).map_err(fallo)?.is_none() {
+                    return Err(StatusCode::NOT_FOUND.into());
+                }
+                return super::sri::pdf(&mut db,empresa.id,id).map_err(|error|error_db(error).into());
             }
             Peticion::ContabilizarVenta(documento) => {
                 let ambito=Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};

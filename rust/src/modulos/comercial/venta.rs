@@ -219,9 +219,21 @@ pub fn guardar(
     datos: &Value,
     proyecto: &Path,
 ) -> Result<Guardada, Error> {
+    db.escritura(|db| guardar_en_transaccion(db, ambito, usuario, hoy, fiscal, datos, proyecto))
+}
+
+pub(in crate::modulos) fn guardar_en_transaccion(
+    db: &mut Conexion,
+    ambito: &Ambito,
+    usuario: u64,
+    hoy: &str,
+    fiscal: Fiscal,
+    datos: &Value,
+    proyecto: &Path,
+) -> Result<Guardada, Error> {
     let factura = validar(datos, ambito, hoy)?;
     let datos = datos.as_object().ok_or_else(|| campo("venta", "Completa la factura."))?;
-    db.escritura(|db| registrar(db, ambito, usuario, fiscal, factura, datos, proyecto))
+    registrar(db, ambito, usuario, fiscal, factura, datos, proyecto)
 }
 
 fn registrar(
@@ -376,7 +388,7 @@ fn partidas_cabecera(reglas: &Value, total: u64, subtotal: u64, impuesto: u64, p
     Ok(partidas)
 }
 
-fn cuentas_costo(cuentas: &Value, reglas: &Value) -> Result<(u64,u64),Error> {
+pub(super) fn cuentas_costo(cuentas: &Value, reglas: &Value) -> Result<(u64,u64),Error> {
     let cuenta = |clave:&str| id_regla(&cuentas[clave]).or_else(||id_regla(&reglas[clave]))
         .ok_or_else(||campo("contabilidad",format!("Configura la regla contable «{clave}».")));
     Ok((cuenta("costo_ventas")?,cuenta("inventario")?))
@@ -467,6 +479,7 @@ pub(super) fn identidad(
     );
     let (modulo, seccion, emisor) = match tipo {
         TipoDocumento::Factura => ("ventas", "documentos", "AND emisor = 0"),
+        TipoDocumento::NotaCredito => ("ventas", "notas-credito", "AND emisor = 0"),
         TipoDocumento::Retencion => ("compras", "retenciones", ""),
         TipoDocumento::GuiaRemision => return Err(campo("emisor", "Usa la numeración de guías de Inventarios.")),
     };
@@ -606,7 +619,7 @@ fn preparar_linea(
     })
 }
 
-fn reglas_venta(db: &mut Conexion, empresa: u64, fecha: &str) -> Result<Value, Error> {
+pub(super) fn reglas_venta(db: &mut Conexion, empresa: u64, fecha: &str) -> Result<Value, Error> {
     let inicio = db.sql("CAST(fecha_inicio AS CHAR)", "CAST(fecha_inicio AS TEXT)");
     let configuracion: Option<(bool, Option<String>, String)> = db.exec_first(
         format!(

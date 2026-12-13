@@ -1834,6 +1834,8 @@ mod pruebas {
             pedir("GET",&documento,&sesion_ajena,"",404);
             let detalle = pedir("GET",&documento,&sesion,"",200);
             assert!(detalle.contains("Firmar XML") && detalle.contains("data-ajax-action"));
+            assert!(!detalle.contains("Descargar PDF") && !detalle.contains("Descargar XML"));
+            pedir("GET",&format!("/ventas/documentos/{factura}/sri/pdf"),&sesion,"",404);
             let firmar = format!("{documento}/accion/firmar");
             db.exec_drop("UPDATE erp_identidad_empresas SET certificado_cifrado=NULL WHERE id_empresa=?", (empresa,)).unwrap();
             let error = pedir("POST",&firmar,&sesion,"",422);
@@ -2042,6 +2044,72 @@ mod pruebas {
             registrar_estado(&mut db,"SIN_RESPUESTA");
             pedir("POST",&regenerar,&sesion,"{}",409);
             assert_eq!(pedir("GET",&format!("{documento}/xml/firmado"),&sesion,"",200).split_once("\r\n\r\n").unwrap().1,nuevo);
+
+            let ride = pedir("GET",&format!("/ventas/documentos/{factura}/sri/pdf"),&sesion,"",200);
+            assert!(ride.contains("application/pdf") && ride.contains("%PDF-1.4") && ride.contains(&identidad.clave_acceso));
+            pedir("GET",&format!("/ventas/documentos/{factura}/sri/pdf"),&sesion_ajena,"",404);
+            let clientes = insertar(&mut db,"NC-CLIENTES","activo",false);
+            let ventas = insertar(&mut db,"NC-VENTAS","ingreso",false);
+            let iva = insertar(&mut db,"NC-IVA","pasivo",false);
+            let costo = insertar(&mut db,"NC-COSTO","gasto",false);
+            let inventario = insertar(&mut db,"NC-INVENTARIO","activo",false);
+            db.exec_drop("UPDATE inv_productos SET cuentas=? WHERE id_empresa=? AND id=?",
+                (json!({"costo_ventas":costo,"inventario":inventario}).to_string(),empresa,id_producto)).unwrap();
+            db.exec_drop("INSERT INTO inv_existencias (id_empresa,id_producto,id_bodega,cantidad,costo_promedio) VALUES (?,?,?,0,0)",(empresa,id_producto,bodega)).unwrap();
+            let salida: u64 = db.exec_first("INSERT INTO inv_operaciones (id_empresa,id_producto,id_bodega,tipo,cantidad,costo_unitario,motivo,huella,created_at)
+                VALUES (?,?,?,'salida',1000,45050,'Venta de prueba','nc-venta',CURRENT_TIMESTAMP) RETURNING id",(empresa,id_producto,bodega)).unwrap().unwrap();
+            db.exec_drop("UPDATE com_lineas SET id_producto=?,id_bodega=?,id_operacion=? WHERE id_empresa=? AND id_documento=?",
+                (id_producto,bodega,salida,empresa,factura)).unwrap();
+            let asiento_venta: u64 = db.exec_first("INSERT INTO co_asientos (id_empresa,id_periodo,numero,fecha,concepto,total,origen,id_origen)
+                VALUES (?,?,9001,?,'Venta fiscal de prueba',1601,'comercial.documento',?) RETURNING id",(empresa,periodo,&fecha_factura,factura)).unwrap().unwrap();
+            db.exec_drop("INSERT INTO co_lineas (id_empresa,id_asiento,id_cuenta,debe,haber)
+                VALUES (?,?,?,1150,0),(?,?,?,0,1000),(?,?,?,0,150),(?,?,?,451,0),(?,?,?,0,451)",
+                mysql::Params::Positional([clientes,ventas,iva,costo,inventario].into_iter()
+                    .flat_map(|cuenta| [empresa,asiento_venta,cuenta]).map(mysql::Value::from).collect())).unwrap();
+            db.exec_drop("UPDATE com_documentos SET id_cliente=? WHERE id_empresa=? AND id=?",(id_cliente,empresa,factura)).unwrap();
+            db.exec_drop("UPDATE erp_sucursales SET establecimiento_sri='001',punto_emision_sri='002' WHERE id_empresa=? AND id=?",(empresa,sucursal)).unwrap();
+            let origen = format!("/ventas/documentos/{factura}/nota-credito");
+            let proceso = format!("/ventas/documentos/{factura}/trazabilidad");
+            assert!(pedir("GET",&origen,&sesion,"",200).contains("Parcial por cantidad"));
+            pedir("GET",&origen,&sesion_ajena,"",404);
+            let linea: u64 = db.exec_first("SELECT id FROM com_lineas WHERE id_empresa=? AND id_documento=?",(empresa,factura)).unwrap().unwrap();
+            let parcial = json!({"alcance":"parcial","motivo":"Devolución de parte de la línea","reponer":true,"clave_operacion":"0a969f51-da26-4f1d-a658-a965460b5704",(format!("cantidad_{linea}")):"0.500"});
+            for datos in [parcial,json!({"alcance":"total","motivo":"Devolución del saldo","reponer":true})] {
+                let respuesta = pedir("POST",&origen,&sesion,&datos.to_string(),201);
+                let resultado: serde_json::Value = serde_json::from_str(respuesta.split_once("\r\n\r\n").unwrap().1).unwrap();
+                let nota = resultado["data"]["id"].as_u64().unwrap();
+                let ruta = resultado["data"]["url"].as_str().unwrap();
+                if datos["alcance"]=="parcial" {
+                    assert_eq!(pedir("POST",&origen,&sesion,&datos.to_string(),201).split_once("\r\n\r\n").unwrap().1,respuesta.split_once("\r\n\r\n").unwrap().1);
+                }
+                pedir("GET",&format!("{ruta}/xml/pdf"),&sesion,"",404);
+                let xml = pedir("GET",&format!("{ruta}/xml/generado"),&sesion,"",200);
+                assert!(xml.contains("<codDoc>04</codDoc>") && xml.contains("<valorModificacion>5.75</valorModificacion>"));
+                assert!(xml.contains(&format!("<numDocModificado>{}</numDocModificado>",identidad.numero)));
+                assert_eq!(db.exec_first::<u64,_>("SELECT count(*) FROM co_asientos WHERE id_empresa=? AND origen='comercial.documento' AND id_origen=?",(empresa,nota)).unwrap(),Some(0));
+                let parcial = datos["alcance"]=="parcial";
+                let saldo_anterior = if parcial { "11,50" } else { "5,75" };
+                let trazabilidad = pedir("GET",&proceso,&sesion,"",200);
+                assert!(trazabilidad.contains(&format!("Saldo por cobrar</dt><dd class=\"col-sm-8\">USD {saldo_anterior}</dd>")));
+                assert!(!trazabilidad.contains("Reverso por nota de crédito") || !parcial);
+                pedir("POST",&format!("{ruta}/accion/firmar"),&sesion,"{}",200);
+                assert!(pedir("POST",&format!("{ruta}/accion/reprocesar"),&sesion,"{}",200).contains("Recepción confirmada"));
+                assert!(pedir("POST",&format!("{ruta}/accion/consultar"),&sesion,"{}",200).contains("Nota autorizada y aplicada"));
+                pedir("POST",&format!("{ruta}/accion/aplicar"),&sesion,"{}",200);
+                let asiento: Vec<(u64,u64,u64)> = db.exec("SELECT l.id_cuenta,l.debe,l.haber FROM co_asientos a JOIN co_lineas l ON l.id_empresa=a.id_empresa AND l.id_asiento=a.id WHERE a.id_empresa=? AND a.origen='comercial.documento' AND a.id_origen=? ORDER BY l.id",(empresa,nota)).unwrap();
+                let costo_devuelto = if parcial { 225 } else { 226 };
+                assert_eq!(asiento,vec![(clientes,0,575),(ventas,500,0),(iva,75,0),(inventario,costo_devuelto,0),(costo,0,costo_devuelto)]);
+                assert_eq!(db.exec_first::<u64,_>("SELECT cantidad FROM inv_existencias WHERE id_empresa=? AND id_producto=? AND id_bodega=?",
+                    (empresa,id_producto,bodega)).unwrap(),Some(if parcial { 500 } else { 1000 }));
+                assert!(db.exec_first::<u64,_>("SELECT id_operacion FROM com_lineas WHERE id_empresa=? AND id_documento=?",(empresa,nota)).unwrap().is_some());
+                assert!(pedir("GET",&format!("{ruta}/xml/pdf"),&sesion,"",200).contains("%PDF-1.4"));
+                if parcial {
+                    assert!(pedir("GET",&proceso,&sesion,"",200).contains("Saldo por cobrar</dt><dd class=\"col-sm-8\">USD 5,75</dd>"));
+                }
+            }
+            assert!(pedir("GET",&proceso,&sesion,"",200).contains("Acreditada totalmente por nota de crédito"));
+            assert!(pedir("GET",&format!("/ventas/documentos?q={}",identidad.numero),&sesion,"",200).contains("Acreditada totalmente"));
+            pedir("POST",&origen,&sesion,r#"{"alcance":"total","motivo":"Duplicada"}"#,409);
         }).await.unwrap();
         servidor.abort();
     }

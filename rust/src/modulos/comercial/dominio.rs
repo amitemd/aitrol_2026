@@ -100,6 +100,7 @@ pub struct DatosAcciones {
     pub saldo_cobro: i128,
     pub estado_sri: Option<String>,
     pub mostrar_estado_sri: bool,
+    pub credito_total: bool,
     pub auditoria: [Option<String>; 4],
 }
 

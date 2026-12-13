@@ -35,10 +35,12 @@ pub(super) fn saldos(
         )
     };
     let entero = db.sql("SIGNED", "BIGINT");
+    let aplicada = super::nota_credito::aplicada_sql(db,"n");
     let ajustes: Vec<(u64,i64)> = db.exec(format!("SELECT id_documento_origen,
         CAST(SUM(CASE WHEN tipo='notas-debito' THEN CAST(total AS {entero}) ELSE -CAST(total AS {entero}) END) AS {entero})
-        FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id_documento_origen IN ({marcas})
+        FROM com_documentos n WHERE id_empresa=? AND id_sucursal=? AND id_documento_origen IN ({marcas})
           AND modulo='ventas' AND tipo IN ('notas-debito','notas-credito','retenciones') AND anulado_at IS NULL
+          AND (tipo<>'notas-credito' OR {aplicada})
         GROUP BY id_documento_origen"),valores())?;
     let mut saldos: BTreeMap<_, _> = ajustes
         .into_iter()

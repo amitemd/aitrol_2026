@@ -20,7 +20,7 @@ use crate::{
     vista_acceso::escapar as e,
 };
 
-use super::{factura_xml, sri, xml};
+use super::{factura_xml, nota_credito, ride, sri, xml};
 
 mod consulta_clave;
 
@@ -453,12 +453,13 @@ fn ficha(
             e(&d.clave), match d.clave.as_bytes().get(23) {Some(b'1')=>"Pruebas",Some(b'2')=>"Producción",_=>"Por generar"}).unwrap();
     for (visible, nombre, titulo) in [
         (
-            d.generado.is_some() || tipo.codigo == "01",
+            !matches!(tipo.codigo,"01" | "04") && d.generado.is_some(),
             "generado",
             "XML generado",
         ),
-        (d.firmado.is_some(), "firmado", "XML firmado"),
-        (d.autorizado.is_some(), "autorizado", "XML autorizado"),
+        (!matches!(tipo.codigo,"01" | "04") && d.firmado.is_some(), "firmado", "XML firmado"),
+        (d.autorizado.is_some(), "autorizado", "Descargar XML"),
+        (matches!(tipo.codigo,"01" | "04") && d.autorizado.is_some(), "pdf", "Descargar PDF"),
     ] {
         if visible {
             write!(
@@ -477,6 +478,10 @@ fn ficha(
         && !d.autorizado()
         && !d.clave.is_empty()
         && s.cuenta.permiso(tipo.permiso, "actualizar");
+    if tipo.codigo=="04" && d.autorizado.is_some() && d.fiscal["nota_credito_aplicada"]=="0"
+        && s.cuenta.permiso(tipo.permiso,"actualizar") {
+        write!(html,r#"<div class="card-footer"><form method="post" action="{ruta}/accion/aplicar"><button class="btn btn-primary">Aplicar nota autorizada</button></form></div>"#).unwrap();
+    }
     if tiene_acciones {
         html.push_str(r#"<div id="acciones-sri" class="card-footer d-flex gap-2 flex-wrap">"#);
         let renovar = matches!(estado, Some("NO_AUTORIZADO" | "RECEPCION_RECHAZADA"))
@@ -831,7 +836,8 @@ async fn accion(
     administracion::ejecutar(estado,headers,Acceso::Operativo(PERMISO,"leer"),true,move |db,s| {
         let tipo = Tipo::validar(&s,&tipo)?;
         if !s.cuenta.permiso(tipo.permiso,"actualizar") { return Err(Error::Estado(StatusCode::FORBIDDEN)); }
-        if !matches!(accion.as_str(),"regenerar" | "firmar" | "consultar" | "reprocesar") { return Err(Error::Estado(StatusCode::NOT_FOUND)); }
+        if !matches!(accion.as_str(),"regenerar" | "firmar" | "consultar" | "reprocesar" | "aplicar") || (accion=="aplicar" && tipo.codigo!="04") { return Err(Error::Estado(StatusCode::NOT_FOUND)); }
+        let mut aplicar_nota = false;
         let mut error_pre_envio = None;
         let resultado = db.escritura(|db| {
             let mut d = cargar(db,&s,tipo,id,true)?;
@@ -839,7 +845,12 @@ async fn accion(
             if accion=="regenerar" {
                 return regenerar(db,&s,tipo,id,d,&configuracion);
             }
-            if d.autorizado() { return Ok("El comprobante ya está autorizado."); }
+            if d.autorizado() {
+                aplicar_nota = tipo.codigo=="04" && d.autorizado.is_some() && d.fiscal["nota_credito_aplicada"]=="0"
+                    && matches!(accion.as_str(),"aplicar" | "consultar");
+                return Ok("El comprobante ya está autorizado.");
+            }
+            if accion=="aplicar" { return Err(Error::Conflicto("Espera la autorización del SRI antes de aplicar la nota.")); }
             clave_valida(db,s.empresa,tipo,&d.clave)?;
             if accion=="firmar" {
                 if recepcion_en_espera(d.estado.as_deref()) {
@@ -867,6 +878,7 @@ async fn accion(
                 let mut respuesta = sri::consultar(&d.clave,tipo.xml,#[cfg(test)] configuracion.sri_simulado.as_deref());
                 if !enviar || !reenviar(previo,respuesta.estado,d.firmado.is_some()) {
                     if let Some(estado) = esperar(previo,&respuesta) { respuesta.estado=estado; }
+                    aplicar_nota = tipo.codigo=="04" && respuesta.estado=="AUTORIZADO" && respuesta.xml.is_some() && d.fiscal["nota_credito_aplicada"]=="0";
                     let texto = sri::etiqueta(respuesta.estado).0;
                     registrar(db,&s,tipo,id,respuesta)?;
                     return Ok(texto);
@@ -905,7 +917,13 @@ async fn accion(
             registrar(db,&s,tipo,id,recepcion)?;
             Ok(texto)
         });
-        let resultado = resultado.and_then(|mensaje| error_pre_envio.map_or(Ok(mensaje), Err));
+        let resultado = resultado.and_then(|mensaje| error_pre_envio.map_or(Ok(mensaje), Err)).and_then(|mensaje| {
+            if aplicar_nota {
+                nota_credito::aplicar(db,&s,id)?;
+                return Ok("Nota autorizada y aplicada al estado de cuenta.");
+            }
+            Ok(mensaje)
+        });
         let mensaje = match resultado {
             Ok(mensaje) => mensaje,
             Err(error) if s.json => return Err(error),
@@ -942,6 +960,10 @@ async fn archivo(
         move |db, s| {
             let tipo = Tipo::validar(&s, &tipo)?;
             let d = cargar(db, &s, tipo, id, false)?;
+            if archivo=="pdf" && matches!(tipo.codigo,"01" | "04") {
+                return d.autorizado.as_deref().and_then(ride::generar).map(super::sri::respuesta_pdf)
+                    .ok_or(Error::Estado(StatusCode::NOT_FOUND));
+            }
             let xml = match archivo.as_str() {
                 "generado" => {
                     let xml = generado(db, s.empresa, tipo, id, &d)?;

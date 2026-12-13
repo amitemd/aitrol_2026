@@ -58,6 +58,7 @@ pub fn ruta_nativa(ruta: &str) -> Option<&'static str> {
     }
     match ruta {
         "dashboard" => Some("/"),
+        "hospitalizacion.cuentas" => Some(crate::modulos::clinica::cuenta::RUTA_ADMIN),
         "configuracion.importaciones.index" => Some("/configuracion/importaciones"),
         "configuracion.importaciones.productos.index" => {
             Some(crate::modulos::configuracion::importaciones::PRODUCTOS)

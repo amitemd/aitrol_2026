@@ -20,7 +20,7 @@ pub(super) mod catalogos;
 pub(super) mod productos;
 mod guia_emision;
 mod guia_estado;
-mod guia_pdf;
+pub(in crate::modulos) mod guia_pdf;
 mod guias;
 mod traslados;
 mod vista;

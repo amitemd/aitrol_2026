@@ -860,6 +860,11 @@ async fn ficha(
         let sexo = perfil["sexo"].as_str().map_or("Sin registrar",|sexo| etiqueta(perfil::SEXOS,sexo));
         let sangre = perfil["sangre"].as_str().unwrap_or("Sin registrar");
         let mut acciones = String::new();
+        write!(acciones,r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}/formularios">Formularios clínicos</a>
+            <a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}/consumos">Consumos y administración</a>"#).unwrap();
+        if sesion.cuenta.permiso("ventas.documentos.index","leer") {
+            write!(acciones,r#"<a class="amb-btn amb-btn-on-blue" href="{}/{id}">Cuenta administrativa</a>"#,super::cuenta::RUTA_ADMIN).unwrap();
+        }
         if sesion.cuenta.permiso(RECEPCION,"leer") {
             acciones.push_str(r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/recepcion">Volver a Recepción</a>"#);
         }

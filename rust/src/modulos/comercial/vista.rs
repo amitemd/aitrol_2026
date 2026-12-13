@@ -13,6 +13,7 @@ pub struct Acciones {
     pub cobrar: bool,
     pub retencion: bool,
     pub devolucion: bool,
+    pub nota_credito: bool,
     pub recepcion: bool,
     pub aprobaciones: bool,
     pub bandeja_sri: bool,
@@ -56,6 +57,9 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
         let tipo = if matches!(registro, Registro::Venta) { "facturas" } else { "retenciones" };
         format!(r#"<a class="btn btn-outline-primary" href="{}?tipo={tipo}" data-workspace-link="tributario.comprobantes-electronicos.{tipo}" data-workspace-label="Comprobantes electrónicos" data-workspace-forward>Comprobantes electrónicos</a>"#,super::electronicos::RUTA)
     } else { String::new() };
+    let cuentas_hospitalarias = if matches!(registro, Registro::Venta) {
+        r#"<a class="btn btn-outline-primary" href="/administracion/cuentas-hospitalarias" data-workspace-link="hospitalizacion.cuentas" data-workspace-label="Cuentas hospitalarias" data-workspace-forward>Cuentas hospitalarias</a>"#
+    } else { "" };
     let titulos_auditoria = if auditoria_visible {
         "<th>Creado por</th><th>Creado el</th><th>Modificado por</th><th>Modificado el</th>"
     } else { "" };
@@ -64,7 +68,7 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
       <div class="container-fluid d-flex flex-nowrap flex-md-wrap align-items-center justify-content-between gap-2 gap-md-3">
       <div class="d-flex align-items-center gap-2 gap-md-3 listado-cabecera-titulo"><span class="clientes-icono" aria-hidden="true"><i class="bi {icono}"></i></span>
       <div><h1 class="mb-0 fs-3 fw-semibold">{titulo}</h1><p class="mb-0 text-body-secondary">{subtitulo}</p></div></div>
-      <div class="d-flex flex-wrap gap-2">{crear}{aprobaciones}{bandeja}</div></div></div>
+      <div class="d-flex flex-wrap gap-2">{crear}{aprobaciones}{bandeja}{cuentas_hospitalarias}</div></div></div>
       <div class="app-content"><div class="container-fluid"><div class="card clientes-directorio" data-ajax-list>
       <form action="{ruta}" method="get" class="row g-2 align-items-end m-0 p-3 border-bottom" role="search" data-ajax-search>
         <div class="col-12 col-sm-5 col-lg-4"><label class="form-label" for="q">Buscar</label>
@@ -84,6 +88,7 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     for d in &pagina.documentos {
         let (estado, clase) = match (d.anulado,d.acciones.estado_aprobacion.as_deref()) {
             (true,_) => ("Anulado", "text-bg-secondary"),
+            (false,_) if d.acciones.credito_total => ("Acreditada totalmente", "text-bg-secondary"),
             (false,Some("pendiente")) => ("Pendiente de aprobación", "text-bg-warning"),
             (false,Some("rechazada")) => ("Rechazada", "text-bg-danger"),
             (false,Some("aprobada")) => ("Aprobada", "text-bg-success"),
@@ -230,11 +235,26 @@ fn menu_documento(registro:Registro,ruta:&str,d:&Documento,acciones:&Acciones)->
         agregar(&mut menu,&format!("{base}/respaldo"),"Subir archivo","bi-upload",false);
     }
     if d.acciones.xml {
-        let sufijo=if matches!(registro,Registro::Venta) { "sri/xml" } else { "xml" };
-        agregar(&mut menu,&format!("{base}/{sufijo}"),"Descargar XML","bi-download",false);
+        if matches!(registro,Registro::NotaCreditoVenta) {
+            let ficha = format!("/tributario/comprobantes-electronicos/notas-credito/{id}/xml");
+            if acciones.bandeja_sri {
+                agregar(&mut menu,&format!("{ficha}/autorizado"),"Descargar XML","bi-download",false);
+                agregar(&mut menu,&format!("{ficha}/pdf"),"Descargar PDF","bi-file-earmark-pdf",false);
+            }
+        } else {
+            let sufijo=if matches!(registro,Registro::Venta) { "sri/xml" } else { "xml" };
+            agregar(&mut menu,&format!("{base}/{sufijo}"),"Descargar XML","bi-download",false);
+            if matches!(registro,Registro::Venta) { agregar(&mut menu,&format!("{base}/sri/pdf"),"Descargar PDF","bi-file-earmark-pdf",false); }
+        }
     }
-    if d.acciones.estado_sri.is_some() {
+    if d.acciones.estado_sri.is_some() && matches!(registro,Registro::Venta) {
         agregar(&mut menu,&format!("{base}/sri"),"Ver log del SRI","bi-clock-history",true);
+    }
+    if matches!(registro,Registro::NotaCreditoVenta) && acciones.bandeja_sri && d.acciones.mostrar_estado_sri {
+        agregar(&mut menu,&format!("/tributario/comprobantes-electronicos/notas-credito/{id}"),"Estado SRI","bi-clock-history",false);
+    }
+    if matches!(registro,Registro::Venta) && acciones.nota_credito && !d.anulado && !d.acciones.credito_total && d.acciones.xml {
+        agregar(&mut menu,&format!("{base}/nota-credito"),"Emitir nota de crédito","bi-file-earmark-minus",false);
     }
     if matches!(registro,Registro::Compra) && d.acciones.cotejada && acciones.devolucion && !d.anulado {
         agregar(&mut menu,&format!("{base}/devoluciones"),"Devoluciones de mercadería","bi-box-arrow-up-right",false);
@@ -246,7 +266,8 @@ fn menu_documento(registro:Registro,ruta:&str,d:&Documento,acciones:&Acciones)->
         agregar(&mut menu,&format!("{base}/recepciones/gestionar"),"Recepciones de la orden","bi-box-arrow-in-down",false);
     }
     let anulable=match registro {
-        Registro::Venta|Registro::RetencionCompra|Registro::RetencionVenta=>true,
+        Registro::Venta=>!d.acciones.xml && !d.acciones.credito_total,
+        Registro::RetencionCompra|Registro::RetencionVenta=>true,
         Registro::Compra=>d.acciones.cotejada,
         _=>false,
     };

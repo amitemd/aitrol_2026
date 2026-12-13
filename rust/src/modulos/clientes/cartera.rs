@@ -10,6 +10,7 @@ use crate::{
 
 fn facturas(db: &Conexion, buscar: bool) -> String {
     let entero = db.sql("SIGNED", "BIGINT");
+    let nota_aplicada = crate::modulos::comercial::nota_credito::aplicada_sql(db,"d");
     let vencimiento = db.sql(
         "DATE_ADD(f.fecha, INTERVAL COALESCE(CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(f.datos_factura, '$.plazo_dias')), 'null') AS SIGNED), 0) DAY)",
         "f.fecha + COALESCE(NULLIF(f.datos_factura->>'plazo_dias', 'null')::integer, 0)",
@@ -55,6 +56,7 @@ facturas AS (
     FROM com_documentos d JOIN facturas f ON f.id = d.id_documento_origen CROSS JOIN cfg
     WHERE d.id_empresa = cfg.empresa AND d.modulo = 'ventas' AND d.tipo IN ('notas-debito','notas-credito','retenciones')
       AND d.fecha <= cfg.corte AND (d.anulado_at IS NULL OR d.anulado_at >= {fin_dia})
+      AND (d.tipo <> 'notas-credito' OR {nota_aplicada})
     UNION ALL
     SELECT op.id_factura_venta, op.fecha, 'cobro', COALESCE(op.referencia, op.concepto), op.importe
     FROM cb_operaciones op JOIN facturas f ON f.id = op.id_factura_venta CROSS JOIN cfg

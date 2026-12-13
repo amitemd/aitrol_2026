@@ -539,7 +539,7 @@ pub(super) fn estados(
     let mut estados = BTreeMap::new();
     for (id, estado, xml) in filas {
         let valor = estados.entry(id).or_insert_with(|| (estado.clone(), false));
-        valor.1 |= xml && estado == "AUTORIZADO";
+        if xml && estado == "AUTORIZADO" { *valor=(estado,true); }
     }
     Ok(estados)
 }
@@ -660,4 +660,15 @@ pub(super) fn xml(db: &mut Conexion, empresa: u64, id: u64) -> mysql::Result<Res
                 .into_response()
         },
     ))
+}
+
+pub(super) fn pdf(db: &mut Conexion, empresa: u64, id: u64) -> mysql::Result<Response> {
+    let autorizado: Option<String> = db.exec_first("SELECT xml_autorizado FROM com_sri_consultas WHERE id_empresa=? AND id_documento=?
+        AND estado='AUTORIZADO' AND xml_autorizado IS NOT NULL ORDER BY id DESC LIMIT 1",(empresa,id))?;
+    Ok(autorizado.as_deref().and_then(super::ride::generar).map(respuesta_pdf).unwrap_or_else(||StatusCode::NOT_FOUND.into_response()))
+}
+
+pub(super) fn respuesta_pdf(pdf: Vec<u8>) -> Response {
+    ([(header::CONTENT_TYPE,"application/pdf"),(header::CONTENT_DISPOSITION,"attachment; filename=ride.pdf"),
+      (header::CACHE_CONTROL,"private, no-store"),(header::X_CONTENT_TYPE_OPTIONS,"nosniff")],pdf).into_response()
 }

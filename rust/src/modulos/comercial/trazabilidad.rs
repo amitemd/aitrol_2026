@@ -102,6 +102,12 @@ pub(super) fn pagina(
         .chain(vinculados.iter().map(|v| v.0))
         .collect();
     let asientos = referencias(db, empresa, &ids)?;
+    let estados_notas = if venta {
+        let notas: Vec<_> = vinculados.iter().filter(|v| v.1=="notas-credito").map(|v| v.0).collect();
+        super::sri::estados(db, empresa, &notas)?
+    } else {
+        BTreeMap::new()
+    };
     let (asiento, reversion) = asientos.get(&d.id).copied().unwrap_or_default();
     let movimientos = movimientos(db, empresa, &ids)?;
     let cobros = if venta {
@@ -143,6 +149,9 @@ pub(super) fn pagina(
     )
     .unwrap();
     let saldo = if venta && !d.anulado {
+        if d.acciones.credito_total {
+            html.push_str(r#"<dt class="col-sm-4">Estado comercial</dt><dd class="col-sm-8">Acreditada totalmente por nota de crédito</dd>"#);
+        }
         let ajuste = super::cobro::saldos(db, ambito, &[d.id])?
             .remove(&d.id)
             .unwrap_or_default();
@@ -211,8 +220,13 @@ pub(super) fn pagina(
             }
         )
         .unwrap();
+        if anulado.is_none() && let Some((estado, _)) = estados_notas.get(id) {
+            let (texto, _) = super::sri::etiqueta(estado);
+            write!(html, " · SRI: {}", e(texto)).unwrap();
+        }
         if let Some(asiento) = asientos.get(id).and_then(|a| a.0) {
-            write!(html, " · {}", referencia(asiento, ver_asiento)).unwrap();
+            let concepto = if venta && tipo=="notas-credito" { " · Reverso por nota de crédito " } else { " · " };
+            write!(html, "{concepto}{}", referencia(asiento, ver_asiento)).unwrap();
         }
         html.push_str("</small></li>");
     }

@@ -125,7 +125,7 @@ pub(super) fn factura(
     }
     let numero = e(&d.numero);
     let fecha: String = d.fecha.split('-').rev().collect::<Vec<_>>().join("/");
-    let estado = if d.anulado { "Anulado" } else { "Vigente" };
+    let estado = if d.anulado { "Anulado" } else if d.acciones.credito_total { "Acreditada totalmente" } else { "Vigente" };
     let mut emision = String::new();
     campo(&mut emision, "Fecha de emisión", Some(&fecha));
     campo(&mut emision, "Estado", Some(estado));
@@ -318,7 +318,8 @@ pub(super) fn factura(
                 .get(&id)
                 .is_some_and(|(estado, tiene_xml)| estado == "AUTORIZADO" && *tiene_xml)
             {
-                write!(sri,r#"<a class="btn btn-sm btn-outline-primary" href="/ventas/documentos/{id}/sri/xml">Descargar XML</a>"#).unwrap();
+                write!(sri,r#"<a class="btn btn-sm btn-outline-primary" href="/ventas/documentos/{id}/sri/xml">Descargar XML</a>
+                    <a class="btn btn-sm btn-outline-primary" href="/ventas/documentos/{id}/sri/pdf">Descargar PDF</a>"#).unwrap();
             }
             write!(sri,r#"<a class="btn btn-sm btn-outline-secondary" href="/ventas/documentos/{id}/sri">Ver log</a>"#).unwrap();
         }

@@ -112,7 +112,7 @@ fn consultar(
         auditoria_documentos(db, ambito, &ids)?
     } else { BTreeMap::new() };
     let saldos=if matches!(registro,Registro::Venta) { super::cobro::saldos(db,ambito,&ids)? } else { BTreeMap::new() };
-    let estados=if matches!(registro,Registro::Venta) { super::sri::estados(db,ambito.empresa,&ids)? } else { BTreeMap::new() };
+    let estados=if matches!(registro,Registro::Venta|Registro::NotaCreditoVenta) { super::sri::estados(db,ambito.empresa,&ids)? } else { BTreeMap::new() };
     let cotejadas = if matches!(registro,Registro::Compra) && !ids.is_empty()
         && crate::modulos::panel::infraestructura::existe(db,"com_facturas_recepciones",None)? {
         let marcas=vec!["?";ids.len()].join(",");
@@ -128,7 +128,7 @@ fn consultar(
         if matches!(registro,Registro::Compra) && fiscal::clave_de_acceso(&numero).is_some()
             && let Some(serie)=fiscal::numero_de_compra(&numero) { numero=serie; }
         let xml = match registro {
-            Registro::Venta => estados.get(&id).is_some_and(|(_,xml)|*xml),
+            Registro::Venta | Registro::NotaCreditoVenta => estados.get(&id).is_some_and(|(_,xml)|*xml),
             Registro::Compra => datos["xml_recibido"].as_str().is_some_and(|s|!s.is_empty()),
             Registro::RetencionCompra | Registro::RetencionVenta =>
                 ["xml_firmado","xml_retencion"].iter().any(|campo|datos[campo].as_str().is_some_and(|s|!s.is_empty())),
@@ -138,9 +138,10 @@ fn consultar(
             acciones: DatosAcciones { asiento,reversion,estado_aprobacion,clave_compra,xml,
                 respaldo: datos["respaldo_compra"]["ruta"].as_str().is_some_and(|s|!s.is_empty()),cotejada:cotejadas.contains(&id),
                 saldo_cobro:i128::from(total)+saldos.get(&id).copied().unwrap_or(0),
-                estado_sri:(matches!(registro,Registro::Venta) && (estados.contains_key(&id) || tiene_clave))
+                estado_sri:(matches!(registro,Registro::Venta|Registro::NotaCreditoVenta) && (estados.contains_key(&id) || tiene_clave))
                     .then(||estados.get(&id).map_or_else(||"PENDIENTE".to_owned(),|(estado,_)|estado.clone())),
-                mostrar_estado_sri: matches!(registro,Registro::Venta) && tiene_clave,
+                mostrar_estado_sri: matches!(registro,Registro::Venta|Registro::NotaCreditoVenta) && tiene_clave,
+                credito_total: datos["credito_total"]=="1",
                 auditoria: autores.remove(&id).unwrap_or_default() } }
     }).collect();
     Ok(Pagina {
@@ -354,7 +355,7 @@ fn buscar(
             impuesto,
             total,
             anulado: anulado_el.is_some(),
-            acciones: DatosAcciones::default(),
+            acciones: DatosAcciones { credito_total: datos["credito_total"]=="1", ..DatosAcciones::default() },
         },
         observacion,
         motivo,

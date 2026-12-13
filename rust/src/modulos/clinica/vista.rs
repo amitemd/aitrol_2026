@@ -821,6 +821,7 @@ const AREAS: &[(&str, &str, &str, &str, &str)] = &[
         "naranja",
     ),
     ("alta", "Altas", "Epicrisis y egreso hospitalario", "file-earmark-text", "azul"),
+    ("formularios", "Formularios clínicos", "Expedientes por estancia y formularios MSP", "file-earmark-text", "cian"),
     (
         "odontologia",
         "Odontología",

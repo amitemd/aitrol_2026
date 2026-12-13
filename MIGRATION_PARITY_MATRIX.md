@@ -1,5 +1,14 @@
 # Matriz de paridad HTTP
 
+## Cuenta y expediente hospitalario
+
+| Flujo | Referencia | Rust nativo |
+| --- | --- | --- |
+| Prescripción y ejecución clínica | Órdenes hospitalarias. Referencias de flujo de Oracle Health y Bahmni. | Farmacia conserva la prescripción y dispensación. Enfermería registra la administración vinculada al producto de la orden. Nutrición registra la dieta entregada. Insumos y servicios se vinculan a la estancia. |
+| Revisión de cargos y factura agrupada | Motor de ventas, inventario y contabilidad de Aitrol. Referencia de revisión de cargos de Oracle Health. | El área administrativa revisa y agrupa hasta 100 cargos de una estancia por pagador. Los cargos, el comprobante, el kárdex y el asiento se vinculan en una transacción. |
+| Trámite de seguro | Seguimiento de autorización y reclamaciones por pagador. | Historial por estancia, pagador y factura, con estados validados. |
+| Consulta de formularios | Anexo del Acuerdo MSP 00115-2021. | Vistas HTML por estancia y servicio. Los formularios 017 preanestésico y balance hídrico admiten captura cifrada con autor y fecha. |
+
 ## Almacenamiento físico de PostgreSQL
 
 | Flujo | Referencia Laravel | Rust nativo y evidencia |
@@ -14,7 +23,8 @@
 | --- | --- | --- |
 | Certificado y firma | Empresas valida el PKCS#12 y `FirmaSri` aplica XAdES-BES. | El alta nativa usa el mismo firmador desde PHP CLI y conserva el cifrado compatible por empresa. La carga y la firma se verificaron con una serie hexadecimal de 20 bytes convertida a decimal sin pérdida de precisión. El proceso PHP puede reintentar un rechazo de RSA-SHA1 con compatibilidad local de Red Hat cuando se cumplen los requisitos de la política estándar. |
 | Factura XML, recepción y autorización | `FirmaLocalFactura` genera la factura y presenta su historial SRI. | La bandeja envía primero el XML firmado a recepción y consulta después la autorización. Tras una recepción incierta, el reintento consulta primero y reutiliza el XML firmado y su clave si el SRI devuelve cero comprobantes. Una recepción confirmada o en procesamiento sigue en consulta. |
-| Versiones y validación XSD | Los flujos de origen son la referencia para los datos del comprobante y el firmador compartido genera XAdES-BES. | Rust emite factura 2.1.0, retención ATS 2.0.0 y guía de remisión 1.1.0 con validación previa al registro, a la firma y al envío. El validador también acepta XML preparados de nota de crédito 1.1.0, nota de débito 1.0.0 y liquidación de compra 1.1.0. La factura de referencia y una nueva firma de prueba pasaron XSD 2.1.0 y verificación de las tres huellas. |
+| Versiones y validación XSD | Los flujos de origen son la referencia para los datos del comprobante y el firmador compartido genera XAdES-BES. | Rust emite factura 2.1.0, nota de crédito 1.1.0, retención ATS 2.0.0 y guía de remisión 1.1.0 con validación previa al registro, a la firma y al envío. El validador también acepta XML preparados de nota de débito 1.0.0 y liquidación de compra 1.1.0. La factura de referencia y una nueva firma de prueba pasaron XSD 2.1.0 y verificación de las tres huellas. |
+| Descarga autorizada y nota de crédito de venta | El circuito fiscal y el asiento de venta sirven de referencia. | Ventas habilita RIDE PDF y XML autorizado. Se puede acreditar el saldo completo o seleccionar cantidades por línea. La autorización de la nota activa el asiento inverso y el movimiento de cartera, con reposición de inventario cuando se marca una devolución. La integración HTTP en PostgreSQL descartable y con SRI simulado comprobó una nota parcial y otra por el saldo, la repetición segura y la trazabilidad de ambos reversos. |
 | Regeneración de facturas | La firma local de pruebas conserva la firma almacenada al repetir una solicitud. | **Regenerar XML** conserva el secuencial y la última firma sustituida. Puede actualizar la clave al ambiente actual de la empresa cuando no hay envíos registrados. Guarda las dos claves en el historial y exige una nueva firma. |
 | Fecha y hora del historial SRI | Los eventos del comprobante conservan la fecha de su registro. | La ficha de comprobantes y el historial de ventas muestran cada fecha en hora de Guayaquil. |
 | Respuesta original del SRI | El historial conserva los mensajes de estado. | Los eventos nuevos de consulta y envío permiten abrir el cuerpo original, el HTTP y el ambiente elegido por la clave. En recepción se incluyen el tamaño y el SHA-256 del XML firmado y la longitud del Base64. La lectura respeta el contexto y los permisos de la ficha. |
