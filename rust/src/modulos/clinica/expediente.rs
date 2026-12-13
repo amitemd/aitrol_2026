@@ -254,7 +254,6 @@ async fn catalogo(
     State(estado): State<Estado>,
     headers: HeaderMap,
     Path(id): Path<u64>,
-    Query(q): Query<HashMap<String, String>>,
 ) -> Response {
     administracion::ejecutar(estado,headers,Acceso::Lectura(FICHA),false,move |db,s|{
         exigir(&s,FICHA,"leer")?;
@@ -271,9 +270,51 @@ async fn catalogo(
             }
             html.push_str("</div></section>");
         }
-        html.push_str(&tabla_msp(&s,&q,&ruta,Some(id))?);
+        html.push_str(&visor_documentos(&s,id,false));
         Ok(cerrar("Formularios clínicos",html))
     }).await
+}
+
+pub(super) fn visor_documentos(s: &Sesion, estancia: u64, cirugia: bool) -> String {
+    let mut html = String::from(r#"<section id="documentos-estancia" class="hosp-documentos" data-hosp-documentos aria-label="Documentos de la estancia">
+        <div class="amb-panel hosp-doc-listado"><div class="amb-panel-head"><h2>Documentos de la estancia</h2></div>
+        <div class="hosp-doc-busqueda"><label>Buscar por código, nombre o área
+        <input type="search" data-hosp-doc-buscar maxlength="120" placeholder="Ej. 018, consentimiento, cirugía"></label>
+        <small data-hosp-doc-resultados role="status"></small></div><div class="hosp-doc-grupos">"#);
+    let mut grupos = Vec::new();
+    if cirugia { grupos.extend(["Cirugía y anestesia", "Certificados y consentimiento"]); }
+    for ficha in msp::FICHAS {
+        if !grupos.contains(&ficha.grupo) { grupos.push(ficha.grupo); }
+    }
+    for grupo in grupos {
+        write!(html,r#"<section data-hosp-doc-grupo><h3>{}</h3><ul>"#,e(grupo)).unwrap();
+        for f in msp::FICHAS.iter().filter(|f| f.grupo == grupo) {
+            let codigo = f.edicion.map_or(f.codigo, |(codigo,_,_)| codigo);
+            if codigo == "060" && f.renglon == 51 { continue; }
+            let buscar = normalizar_busqueda(&format!("{codigo} {} {} {}",f.nombre(), f.titulo, grupo));
+            write!(html,r#"<li data-hosp-doc-fila="{}"><div><span class="hosp-doc-codigo">{}</span> <strong>{}</strong></div><div class="hosp-doc-acciones">"#,
+                e(&buscar),e(codigo),e(f.nombre())).unwrap();
+            if let Some(registro) = f.registros && formulario(registro).is_ok_and(|f| visible(s, f)) {
+                let url = format!("/hospital/estancias/{estancia}/formularios/{registro}");
+                write!(html,r#"<a class="amb-btn" href="{url}" data-hosp-doc-ver="{url}?visor=1" data-hosp-doc-titulo="{}">Ver aquí</a>
+                    <a class="amb-btn" href="{url}">Abrir registro</a>"#,e(f.nombre())).unwrap();
+            }
+            if let Some((version, url)) = f.modelo {
+                write!(html,r#"<a class="amb-btn" href="{url}" data-hosp-doc-ver="{url}" data-hosp-doc-titulo="{} · Formato MSP" target="_blank" rel="noopener noreferrer" title="{}">Ver formato MSP</a>"#,e(f.nombre()),e(version)).unwrap();
+            } else {
+                write!(html,r#"<a class="amb-btn" href="{CATALOGO_MSP}/{}">Ficha de referencia</a>"#,f.renglon).unwrap();
+            }
+            html.push_str("</div></li>");
+        }
+        html.push_str("</ul></section>");
+    }
+    html.push_str(r#"</div></div><section class="amb-panel hosp-doc-visor" aria-label="Vista previa">
+        <div class="amb-panel-head"><h2 data-hosp-doc-titulo-visor>Vista previa</h2><div class="hosp-doc-acciones" data-hosp-doc-controles hidden>
+        <a class="amb-btn" data-hosp-doc-aparte target="_blank" rel="noopener noreferrer">Abrir aparte</a>
+        <button class="amb-btn" type="button" data-hosp-doc-cerrar>Cerrar</button></div></div>
+        <p data-hosp-doc-espera>Selecciona «Ver aquí» en un documento.</p>
+        <iframe title="Vista previa del documento" referrerpolicy="no-referrer" data-hosp-doc-pagina hidden></iframe></section></section>"#);
+    html
 }
 
 fn formulario(codigo: &str) -> Result<&'static Formulario, Error> {
@@ -772,9 +813,15 @@ async fn ver(
         if !visible(&s,f){return Err(Error::Estado(StatusCode::FORBIDDEN));}
         let (paciente,unidad,activa)=super::cuenta::estancia(db,s.empresa,id)?;
         let ruta=format!("/hospital/estancias/{id}/formularios/{}",f.codigo);
-        let mut html=inicio_ficha(&s,&unidad,f.titulo);
-        html.push_str(&super::vista::encabezado_estancia(&paciente,&[("Estancia",&id.to_string())],
-            &format!(r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}/formularios">Volver al expediente</a>"#)));
+        let visor = q.get("visor").is_some_and(|valor| valor == "1");
+        let mut html = if visor {
+            String::from(r#"<main class="amb-main hosp-doc-lectura"><section>"#)
+        } else {
+            let mut html = inicio_ficha(&s,&unidad,f.titulo);
+            html.push_str(&super::vista::encabezado_estancia(&paciente,&[("Estancia",&id.to_string())],
+                &format!(r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}/formularios">Volver al expediente</a>"#)));
+            html
+        };
         write!(html,r#"<section class="amb-panel"><div class="amb-panel-head"><h2>{}</h2></div><div class="hosp-panel-contenido">"#,f.titulo).unwrap();
         let cifrado=cifrado.as_deref();
         let datos: (String,String,Option<String>) = db.exec_first("SELECT
@@ -842,7 +889,7 @@ async fn ver(
                     write!(html,r#"<form class="amb-form" method="get" action="{ruta}"><label>Jornada<input type="date" name="fecha" value="{dia}" required></label>
                         <button class="amb-btn" type="submit">Consultar</button></form>"#).unwrap();
                 }
-                if activa && permiso(&s,area,"actualizar") && cifrado.is_some(){
+                if !visor && activa && permiso(&s,area,"actualizar") && cifrado.is_some(){
                     let clave=identificador().ok_or(Error::Base)?;
                     write!(html,r#"<form class="amb-form" action="{ruta}" method="post"><input type="hidden" name="clave" value="{clave}">"#).unwrap();
                     if balance {

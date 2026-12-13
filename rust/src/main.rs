@@ -148,6 +148,9 @@ async fn servidor(nativo: bool) -> Result<(), Box<dyn Error>> {
 }
 
 async fn response_headers(State(nativo): State<bool>, request: Request, next: Next) -> Response {
+    let ruta = request.uri().path();
+    let visor_expediente = nativo && (ruta.starts_with("/hospital/estancias/") && ruta.ends_with("/formularios")
+        || ruta.starts_with("/hospital/servicios/cirugia/solicitudes/"));
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     if nativo {
@@ -166,12 +169,18 @@ async fn response_headers(State(nativo): State<bool>, request: Request, next: Ne
         .get("content-type")
         .is_some_and(|value| value.as_bytes().starts_with(b"text/html"))
     {
-        headers.insert("content-security-policy", HeaderValue::from_static(concat!(
+        let politica = concat!(
             "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; ",
             "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data:; ",
             "font-src 'self' data: https://cdn.jsdelivr.net; frame-ancestors 'self'; ",
             "form-action 'self'; base-uri 'none'; object-src 'none'"
-        )));
+        );
+        let politica = if visor_expediente {
+            HeaderValue::from_str(&format!("{politica}; frame-src 'self' https://www.salud.gob.ec/wp-content/uploads/2024/09/Manual-de-apoyos-y-ajustes-razonables-en-la-aplicacion-del-CI-en-PCD-31-7-24-1.pdf")).expect("política estática del visor MSP")
+        } else {
+            HeaderValue::from_static(politica)
+        };
+        headers.insert("content-security-policy", politica);
     }
     response
 }

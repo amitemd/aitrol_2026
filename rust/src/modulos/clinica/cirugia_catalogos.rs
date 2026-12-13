@@ -39,7 +39,9 @@ pub(super) async fn opciones(
     administracion::ejecutar(estado, headers, HOSPITAL, false, move |db, sesion| {
         let cirugia = permiso("cirugia");
         exigir(&sesion, &cirugia, "leer")?;
-        exigir(&sesion, &cirugia, "escribir")?;
+        if !sesion.cuenta.permiso(&cirugia, "escribir") {
+            exigir(&sesion, &cirugia, "actualizar")?;
+        }
         let Some((patron, salto, inicial)) = selectores::consulta(&q) else {
             return Ok(selectores::respuesta(Vec::<(String, String)>::new()));
         };

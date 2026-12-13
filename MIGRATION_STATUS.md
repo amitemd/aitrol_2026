@@ -604,6 +604,8 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 
 ### Solicitudes hospitalarias y Emergencia
 
+- La ficha nativa de Cirugía permite programar fecha, quirófano y equipo de la empresa, confirmar la preparación y registrar el inicio. Una reprogramación requiere confirmar de nuevo la preparación. El expediente compartido filtra por código, nombre o área y muestra el registro clínico en un visor de la misma vista. El modelo de consentimiento se enlaza al PDF del MSP publicado en 2024. Los registros de protocolo y preanestesia conservan las vistas clínicas de Aitrol. Quedan por integrar las plantillas oficiales verificadas de 017, 018, 018A, 019 y 060 y el control de solapamientos con la agenda quirúrgica.
+
 - Los desplegables nativos de las vistas de Ambulatorio y Hospitalización usan Select2. Comparten altura y alineación vertical. Edge verificó a 1440 y 390 px la agenda, la selección de camas por unidad en admisión, el cálculo de Glasgow y el desplegable dentro del diálogo de movimiento.
 
 - Las consultas de estancia usan las tarjetas de Ambulatorio. El resumen queda visible al abrir solo la consulta y los dos paneles conservan acciones independientes. Triaje y cronología muestran el encabezado con autor y fecha, la presión separada, los signos vitales, Glasgow y la nota. Solicitudes, resultados y altas comparten la presentación. Se verificaron 18 vistas de servicio y el aislamiento entre empresas en MariaDB descartable, y la distribución de Triaje en Edge a 1440 y 390 px.

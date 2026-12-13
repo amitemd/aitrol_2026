@@ -52,7 +52,7 @@ pub(super) fn documento(titulo: &str, cuerpo: String) -> Html<String> {
         <link rel="stylesheet" href="/adminlte/css/select2-4.0.13.min.css">
     <link rel="stylesheet" href="/adminlte/css/adminlte-select2.min.css">
         <link rel="stylesheet" href="/ambulatorio.css">
-        <link rel="stylesheet" href="/hospitalizacion.css?v=20261213-2">
+        <link rel="stylesheet" href="/hospitalizacion.css?v=20261213-3">
         <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11.26.25/dist/sweetalert2.min.css" crossorigin="anonymous">
         <script src="/adminlte/js/jquery-3.7.1.min.js" defer></script>
     <script src="/adminlte/js/select2-4.0.13.full.min.js" defer></script>
