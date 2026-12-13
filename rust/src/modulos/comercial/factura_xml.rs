@@ -10,6 +10,7 @@ use crate::{
 
 use super::{compra::numero, xml_compra::decimal};
 
+pub(super) const VERSION: &str = "2.1.0";
 type Partida = (String, u64, u64, u64, u64, u64);
 
 pub(super) fn generar(
@@ -134,8 +135,8 @@ fn construir(
         detalles.push_str("</impuesto></impuestos></detalle>");
     }
     detalles.push_str("</detalles>");
-    let mut xml = String::from(
-        r#"<?xml version="1.0" encoding="UTF-8"?><factura id="comprobante" version="1.1.0"><infoTributaria>"#,
+    let mut xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><factura xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="factura_V{VERSION}.xsd" id="comprobante" version="{VERSION}"><infoTributaria>"#,
     );
     campos(
         &mut xml,

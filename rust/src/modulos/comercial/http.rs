@@ -611,6 +611,7 @@ async fn atender(
     let base = estado.base.clone();
     let fiscal = estado.fiscal;
     let archivos_privados = estado.archivos_privados.clone();
+    let proyecto = estado.raiz_proyecto.clone();
     let fiscal_retencion = venta::Fiscal { inicio: estado.inicio_retencion, ..fiscal };
     let resultado = tokio::task::spawn_blocking(move || {
         let error_db = |_| StatusCode::SERVICE_UNAVAILABLE;
@@ -1033,7 +1034,7 @@ async fn atender(
                         "message":"Retención recibida registrada.", "data":{"id":guardada}
                     }))).into_response());
                 }
-                let guardada = retencion::guardar(&mut db, &ambito, id, &hoy, fiscal_retencion, &datos).map_err(Fallo::Guardado)?;
+                let guardada = retencion::guardar(&mut db, &ambito, id, &hoy, fiscal_retencion, &datos, &proyecto).map_err(Fallo::Guardado)?;
                 if !json { return Ok(axum::response::Redirect::to(&format!("{ruta}/{}", guardada.id)).into_response()); }
                 return Ok(Json(json!({
                     "message":"Retención generada. El XML está pendiente de firma y envío al SRI.",
@@ -1160,7 +1161,7 @@ async fn atender(
                     sucursal: contexto.id_sucursal().ok_or(Fallo::Sucursal)?,
                     periodo: cabecera.periodo,
                 };
-                let guardada = venta::guardar(&mut db, &ambito, id, &hoy, fiscal, &datos).map_err(Fallo::Guardado)?;
+                let guardada = venta::guardar(&mut db, &ambito, id, &hoy, fiscal, &datos, &proyecto).map_err(Fallo::Guardado)?;
                 if !json { return Ok(axum::response::Redirect::to(&format!("{ruta}/{}", guardada.id)).into_response()); }
                 return Ok((StatusCode::CREATED, Json(json!({
                     "message":"Factura registrada.",

@@ -205,6 +205,18 @@ struct Documento {
     mensajes: Option<String>,
 }
 
+impl Documento {
+    fn factura_local_anterior(&self, tipo: Tipo) -> bool {
+        tipo.codigo == "01"
+            && self.estado.as_deref() == Some("FIRMADO")
+            && self.firmado.as_deref().is_some_and(|xml| {
+                roxmltree::Document::parse(xml).is_ok_and(|documento| {
+                    documento.root_element().attribute("version") != Some(factura_xml::VERSION)
+                })
+            })
+    }
+}
+
 fn cargar(
     db: &mut Conexion,
     s: &Sesion,
@@ -381,7 +393,8 @@ fn ficha(
         && s.cuenta.permiso(tipo.permiso, "actualizar")
     {
         html.push_str(r#"<div class="card-footer d-flex gap-2 flex-wrap">"#);
-        let rechazado = matches!(estado, Some("NO_AUTORIZADO" | "RECEPCION_RECHAZADA"));
+        let renovar = matches!(estado, Some("NO_AUTORIZADO" | "RECEPCION_RECHAZADA"))
+            || d.factura_local_anterior(tipo);
         let tiene_xml = d.generado.is_some() || tipo.codigo == "01";
         let espera = matches!(
             estado,
@@ -389,9 +402,9 @@ fn ficha(
         );
         for (visible, accion, titulo) in [
             (
-                tiene_xml && (d.firmado.is_none() || rechazado),
+                tiene_xml && (d.firmado.is_none() || renovar),
                 "firmar",
-                if rechazado && d.firmado.is_some() {
+                if renovar && d.firmado.is_some() {
                     "Volver a firmar"
                 } else {
                     "Firmar XML"
@@ -583,7 +596,8 @@ async fn accion(
             if d.autorizado.is_some() { return Ok("El comprobante ya está autorizado."); }
             clave_valida(db,s.empresa,tipo,&d.clave)?;
             if accion=="firmar" {
-                if d.firmado.is_none() || matches!(d.estado.as_deref(),Some("RECEPCION_RECHAZADA" | "NO_AUTORIZADO")) {
+                if d.firmado.is_none() || d.factura_local_anterior(tipo)
+                    || matches!(d.estado.as_deref(),Some("RECEPCION_RECHAZADA" | "NO_AUTORIZADO")) {
                     firmar(db,&s,tipo,id,&mut d,&configuracion)?;
                 }
                 return Ok("XML firmado.");
@@ -600,9 +614,12 @@ async fn accion(
                 registrar(db,&s,tipo,id,consulta)?;
                 return Ok(texto);
             }
-            if d.firmado.is_none() { firmar(db,&s,tipo,id,&mut d,&configuracion)?; }
+            if d.firmado.is_none() || d.factura_local_anterior(tipo) {
+                firmar(db,&s,tipo,id,&mut d,&configuracion)?;
+            }
             let firmado = d.firmado.as_deref().ok_or(Error::Base)?;
             validar_xml(tipo,&d.clave,firmado)?;
+            firma::validar_xml(&configuracion.raiz_proyecto,tipo.xml,firmado,true)?;
             let recepcion = sri::transmitir(&d.clave,firmado);
             let texto = sri::etiqueta(recepcion.estado).0;
             registrar(db,&s,tipo,id,recepcion)?;
@@ -635,6 +652,7 @@ async fn archivo(
     headers: HeaderMap,
     Path((tipo, id, archivo)): Path<(String, u64, String)>,
 ) -> Response {
+    let proyecto = estado.raiz_proyecto.clone();
     administracion::ejecutar(
         estado,
         headers,
@@ -644,7 +662,12 @@ async fn archivo(
             let tipo = Tipo::validar(&s, &tipo)?;
             let d = cargar(db, &s, tipo, id, false)?;
             let xml = match archivo.as_str() {
-                "generado" => Some(generado(db, s.empresa, tipo, id, &d)?),
+                "generado" => {
+                    let xml = generado(db, s.empresa, tipo, id, &d)?;
+                    validar_xml(tipo, &d.clave, &xml)?;
+                    firma::validar_xml(&proyecto, tipo.xml, &xml, false)?;
+                    Some(xml)
+                }
                 "firmado" => d.firmado,
                 "autorizado" => d.autorizado,
                 _ => None,

@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, fmt::Write};
+use std::{collections::BTreeMap, fmt::Write, path::Path};
 
 use aitrol::fiscal::{self, IdentidadElectronica, TipoDocumento};
 use serde_json::{Value, json};
@@ -9,7 +9,7 @@ use super::{
     venta::{Fiscal, TARIFAS, identidad},
 };
 use crate::{
-    modulos::{configuracion::persistencia::marca, empresas::insertar_id},
+    modulos::{configuracion::{empresas::firma, persistencia::marca}, empresas::insertar_id},
     persistencia::{Conexion, Consulta},
 };
 
@@ -273,10 +273,11 @@ pub fn guardar(
     hoy: &str,
     config: Fiscal,
     datos: &Value,
+    proyecto: &Path,
 ) -> Result<Guardada, Error> {
     let solicitud = validar(datos, ambito, hoy)?;
     let entrada = datos.as_object().ok_or_else(|| campo("retencion", "Completa la retención."))?;
-    db.escritura(|db| registrar(db, ambito, usuario, config, solicitud, entrada))
+    db.escritura(|db| registrar(db, ambito, usuario, config, solicitud, entrada, proyecto))
 }
 
 fn registrar(
@@ -286,6 +287,7 @@ fn registrar(
     config: Fiscal,
     mut solicitud: Solicitud<'_>,
     entrada: &serde_json::Map<String, Value>,
+    proyecto: &Path,
 ) -> Result<Guardada, Error> {
     let empresa = ambito.empresa;
     let emisor = obtener_emisor(db, ambito)?;
@@ -318,6 +320,8 @@ fn registrar(
         &impuestos,
         &pagos,
     );
+    firma::validar_xml(proyecto, "comprobanteRetencion", &xml, false)
+        .map_err(super::compra::error_formulario)?;
     let mut fiscal = json!({
         "numero":identidad.numero,"clave_acceso":identidad.clave_acceso,"ambiente":config.ambiente.to_string(),
         "tipo_emision":"1","xml_retencion":xml,"estado_retencion":"Generada · pendiente de firma y envío"
@@ -974,8 +978,9 @@ mod pruebas {
             inicio: 7,
         };
         let hoy = "2026-01-17";
+        let proyecto = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let registrar =
-            |db: &mut Conexion, datos: &Value| guardar(db, &ambito, 42, hoy, fiscal, datos);
+            |db: &mut Conexion, datos: &Value| guardar(db, &ambito, 42, hoy, fiscal, datos, proyecto);
         let datos = solicitud();
         assert!(matches!(
             registrar(&mut db, &datos),
@@ -994,7 +999,7 @@ mod pruebas {
             periodo: 2026,
         };
         assert!(
-            matches!(guardar(&mut db,&ajena,42,hoy,fiscal,&datos),Err(Error::Campo(c,_)) if c == "id_documento_origen")
+            matches!(guardar(&mut db,&ajena,42,hoy,fiscal,&datos,proyecto),Err(Error::Campo(c,_)) if c == "id_documento_origen")
         );
         db.exec_drop("UPDATE co_periodos SET cerrado_at = CURRENT_TIMESTAMP", ())
             .unwrap();

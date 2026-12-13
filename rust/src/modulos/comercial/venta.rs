@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
 use aitrol::fiscal::{self, DatosEmision, IdentidadElectronica, TipoDocumento};
 use serde_json::{Value, json};
@@ -10,7 +10,7 @@ use super::{
     dominio::Ambito,
 };
 use crate::{
-    modulos::{configuracion::persistencia::marca, empresas::insertar_id},
+    modulos::{configuracion::{empresas::firma, persistencia::marca}, empresas::insertar_id},
     persistencia::{Conexion, Consulta},
 };
 
@@ -217,10 +217,11 @@ pub fn guardar(
     hoy: &str,
     fiscal: Fiscal,
     datos: &Value,
+    proyecto: &Path,
 ) -> Result<Guardada, Error> {
     let factura = validar(datos, ambito, hoy)?;
     let datos = datos.as_object().ok_or_else(|| campo("venta", "Completa la factura."))?;
-    db.escritura(|db| registrar(db, ambito, usuario, fiscal, factura, datos))
+    db.escritura(|db| registrar(db, ambito, usuario, fiscal, factura, datos, proyecto))
 }
 
 fn registrar(
@@ -230,6 +231,7 @@ fn registrar(
     fiscal: Fiscal,
     factura: Factura<'_>,
     datos: &serde_json::Map<String, Value>,
+    proyecto: &Path,
 ) -> Result<Guardada, Error> {
     let empresa = ambito.empresa;
     let (ruc, razon_social, direccion): (String, String, String) = db.exec_first(
@@ -335,6 +337,10 @@ fn registrar(
           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (empresa,id,fila.producto,fila.bodega,linea.operacion,&linea.descripcion,
             fila.cantidad,fila.precio,linea.tasa,linea.subtotal,linea.impuesto,linea.subtotal + linea.impuesto))?;
     }
+    let xml = super::factura_xml::generar(
+        db, empresa, id, factura.fecha, &identidad.clave_acceso, &detalle_fiscal,
+    ).map_err(super::compra::error_formulario)?;
+    firma::validar_xml(proyecto, "factura", &xml, false).map_err(super::compra::error_formulario)?;
     let asiento = publicar_asiento(
         db,
         empresa,
@@ -752,7 +758,8 @@ mod pruebas {
         };
         let hoy = "2026-11-20";
         let registrar =
-            |db: &mut Conexion, datos: &Value| guardar(db, &ambito, 42, hoy, config, datos);
+            |db: &mut Conexion, datos: &Value| guardar(db, &ambito, 42, hoy, config, datos,
+                Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap());
         let entrada = factura();
         let venta = registrar(&mut db, &entrada).unwrap();
         assert_eq!(

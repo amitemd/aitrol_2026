@@ -1764,6 +1764,7 @@ mod pruebas {
             let p12 = String::from_utf8(p12.stdout).unwrap();
             let empresa_url = format!("/configuraciones/empresas/{empresa}");
             let razon: String = db.exec_first("SELECT razon_social FROM erp_empresas WHERE id=?", (empresa,)).unwrap().unwrap();
+            let ruc = format!("{empresa:010}001");
             let datos_cert = |clave| json!({"ruc":ruc,"razon_social":razon,"clave_firma":clave,
                 "firma":{"nombre":"prueba.p12","base64":p12}}).to_string();
             pedir("PUT",&empresa_url,&sesion,&datos_cert("incorrecta"),422);
@@ -1780,7 +1781,7 @@ mod pruebas {
                 "lineas":[{"iva_codigo":4,"descuento":0,"codigo_producto":"PRUEBA"}]}).to_string();
             let factura: u64 = db.exec_first("INSERT INTO com_documentos (id_empresa,id_sucursal,modulo,tipo,numero,tercero,fecha,subtotal,impuesto,total,datos_factura)
                 VALUES (?,?,'ventas','documentos',?,'Comprador',?,1000,150,1150,?) RETURNING id",
-                (empresa,sucursal,&identidad.numero,&fecha_factura,fiscal)).unwrap().unwrap();
+                (empresa,sucursal,&identidad.numero,&fecha_factura,&fiscal)).unwrap().unwrap();
             db.exec_drop("INSERT INTO com_lineas (id_empresa,id_documento,descripcion,cantidad,precio,tasa,subtotal,impuesto,total)
                 VALUES (?,?,'Servicio de prueba',1000,100000,1500,1000,150,1150)",(empresa,factura)).unwrap();
             let bandeja = "/tributario/comprobantes-electronicos";
@@ -1798,9 +1799,25 @@ mod pruebas {
             assert!(error_json.contains(r#""firma""#) && error_json.contains("Sube el certificado PKCS#12 vigente"));
             assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM com_firmas_facturas WHERE id_empresa=? AND id_documento=?",(empresa,factura)).unwrap(),Some(0));
             db.exec_drop("UPDATE erp_identidad_empresas SET certificado_cifrado=? WHERE id_empresa=?", (&cifrado,empresa)).unwrap();
+            let invalido = fiscal.replace(r#""tipo_sri":"05""#, r#""tipo_sri":"99""#);
+            db.exec_drop("UPDATE com_documentos SET datos_factura=? WHERE id_empresa=? AND id=?", (&invalido,empresa,factura)).unwrap();
+            let error = pedir("POST",&firmar,&sesion,"{}",422);
+            assert!(error.contains("factura_V2.1.0.xsd") && error.contains("tipoIdentificacionComprador"), "{error}");
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM com_firmas_facturas WHERE id_empresa=? AND id_documento=?",(empresa,factura)).unwrap(),Some(0));
+            db.exec_drop("UPDATE com_documentos SET datos_factura=? WHERE id_empresa=? AND id=?", (&fiscal,empresa,factura)).unwrap();
+            let borrador = pedir("GET",&format!("{documento}/xml/generado"),&sesion,"",200);
+            assert!(borrador.contains(r#"version="2.1.0""#) && !borrador.contains("<ds:Signature"));
             for _ in 0..2 { pedir("POST",&firmar,&sesion,"{}",200); }
             let xml = pedir("GET",&format!("{documento}/xml/firmado"),&sesion,"",200);
             assert!(xml.contains("<ds:Signature") && xml.contains("<importeTotal>11.50</importeTotal>"));
+            assert!(xml.contains("<etsi:Description>compel</etsi:Description>") && xml.contains(r#"version="2.1.0""#));
+            let (_, firmado) = xml.split_once("\r\n\r\n").unwrap();
+            let anterior = firmado.replace(r#" version="2.1.0""#, r#" version="1.1.0""#);
+            db.exec_drop("UPDATE com_firmas_facturas SET xml_firmado=? WHERE id_empresa=? AND id_documento=?", (&anterior,empresa,factura)).unwrap();
+            assert!(pedir("GET",&documento,&sesion,"",200).contains("Volver a firmar"));
+            pedir("POST",&firmar,&sesion,"{}",200);
+            let renovado = pedir("GET",&format!("{documento}/xml/firmado"),&sesion,"",200);
+            assert!(renovado.contains(r#"version="2.1.0""#) && renovado.contains(&identidad.clave_acceso));
             assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM com_firmas_facturas WHERE id_empresa=? AND id_documento=?",(empresa,factura)).unwrap(),Some(1));
         }).await.unwrap();
         servidor.abort();

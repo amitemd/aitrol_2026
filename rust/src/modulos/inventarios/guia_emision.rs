@@ -1,4 +1,4 @@
-use std::fmt::Write;
+use std::{fmt::Write, path::Path as Ruta};
 
 use aitrol::fiscal::{
     DatosEmision, IdentidadElectronica, TipoDocumento, fecha_iso_valida, identidad, serie_valida,
@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::{
     modulos::{
-        configuracion::persistencia::marca, contabilidad::transaccion_empresa,
+        configuracion::{empresas::firma, persistencia::marca}, contabilidad::transaccion_empresa,
         panel::infraestructura::fecha,
     },
     persistencia::{Conexion, Consulta},
@@ -169,12 +169,13 @@ pub(super) async fn guardar(
         Err(respuesta) => return respuesta,
     };
     let config = (estado.fiscal.ambiente, estado.inicio_guia_remision);
+    let proyecto = estado.raiz_proyecto.clone();
     administracion::ejecutar(estado,headers,Acceso::Operativo(PERMISO,"leer"),true,move |db,sesion| {
         if !sesion.cuenta.permiso(PERMISO,"escribir") {
             return Err(Error::Estado(StatusCode::FORBIDDEN));
         }
         let id = id(&registro)?;
-        generar(db,contexto(&sesion)?,id,config,Transporte::validar(&datos)?)?;
+        generar(db,contexto(&sesion)?,id,config,Transporte::validar(&datos)?,&proyecto)?;
         let ruta = format!("{MOVIMIENTOS}/{id}/guia-remision");
         Ok(if sesion.json {
             Json(json!({"message":"Guía electrónica generada. El XML está disponible.","modalUrl":ruta,
@@ -189,6 +190,7 @@ fn generar(
     id: u64,
     (ambiente, secuencial_inicial): (u8, u32),
     transporte: Transporte<'_>,
+    proyecto: &Ruta,
 ) -> Result<(), Error> {
     let empresa = contexto.empresa;
     transaccion_empresa(db, empresa, |db| {
@@ -329,15 +331,7 @@ fn generar(
             &transporte,
             (&codigo, &producto, &motivo, cantidad),
         )?;
-        let leido = roxmltree::Document::parse(&xml)
-            .map_err(|_| Error::Campo("sri", "No se pudo validar el XML de la guía."))?;
-        let raiz = leido.root_element();
-        if !raiz.has_tag_name("guiaRemision") || raiz.attribute("id") != Some("comprobante") {
-            return Err(Error::Campo(
-                "sri",
-                "El XML de la guía no tiene el formato de remisión.",
-            ));
-        }
+        firma::validar_xml(proyecto, "guiaRemision", &xml, false)?;
         let marca = marca(db);
         let datos = vec![
             Sql::from(transporte.origen),
@@ -472,6 +466,56 @@ fn xml(
     )?;
     xml.push_str("</detalle></detalles></destinatario></destinatarios></guiaRemision>\n");
     Ok(xml)
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    #[ignore = "requiere PHP CLI con DOM y los esquemas XSD del proyecto"]
+    fn guia_de_traslado_cumple_xsd_1_1() {
+        let fiscal = Emisor {
+            ruc: "1792049504001",
+            razon: "Emisor de prueba",
+            comercial: None,
+            dir_matriz: "Matriz",
+            dir_establecimiento: "Bodega de origen",
+            ambiente: 1,
+            establecimiento: "001",
+            punto: "002",
+            cod_destino: "003",
+            secuencial: 7,
+        };
+        let transporte = Transporte {
+            origen: "Bodega de origen",
+            destino: "Bodega de destino",
+            nombre: "Transportista de prueba",
+            identificacion: "0912345678",
+            placa: "ABC1234".into(),
+            ruta: "Ruta de prueba",
+            inicio: "2026-12-12",
+            fin: "2026-12-12",
+            tipo: "05",
+            obligado: None,
+            especial: None,
+        };
+        let documento = identidad(DatosEmision {
+            fecha: transporte.inicio,
+            tipo: TipoDocumento::GuiaRemision,
+            ruc: fiscal.ruc,
+            ambiente: fiscal.ambiente,
+            establecimiento: fiscal.establecimiento,
+            punto_emision: fiscal.punto,
+            secuencial: fiscal.secuencial,
+            codigo_numerico: 12345678,
+        })
+        .unwrap();
+        let xml = xml(&documento, &fiscal, &transporte, ("P01", "Material", "Traslado", 1000))
+            .unwrap();
+        let proyecto = Ruta::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        firma::validar_xml(proyecto, "guiaRemision", &xml, false).unwrap();
+    }
 }
 
 pub(super) fn formulario(

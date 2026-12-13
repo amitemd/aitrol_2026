@@ -17,11 +17,22 @@ pub(super) struct Firma {
 
 const MOTOR: &str = r#"
 require 'app/Services/AutorizacionSri.php';
+require 'app/Services/EsquemaSri.php';
 require 'app/Services/FirmaSri.php';
+$campo = 'firma';
 try {
     $datos = json_decode(stream_get_contents(STDIN, 3 * 1024 * 1024), true, flags: JSON_THROW_ON_ERROR);
-    if (isset($datos['xml'])) {
+    if (isset($datos['validar'])) {
+        $campo = 'xml';
+        \App\Services\EsquemaSri::validar($datos['xml'], $datos['tipo'], $datos['firmado']);
+        $resultado = ['valido' => true];
+    } elseif (isset($datos['xml'])) {
+        $campo = 'xml';
+        \App\Services\EsquemaSri::validar($datos['xml'], $datos['tipo']);
+        $campo = 'firma';
         $resultado = ['xml' => \App\Services\FirmaSri::firmarConCredencial($datos['xml'], $datos['tipo'], $datos['credencial'])];
+        $campo = 'xml';
+        \App\Services\EsquemaSri::validar($resultado['xml'], $datos['tipo'], true);
     } else {
         [, $certificado] = \App\Services\FirmaSri::abrirCredencial($datos['credencial']);
         $resultado = ['vence' => $certificado['validTo_time_t']];
@@ -30,6 +41,7 @@ try {
 } catch (InvalidArgumentException $error) {
     echo json_encode([
         'error' => $error->getMessage(),
+        'campo' => $campo,
         'sha1_bloqueado' => $error->getCode() === \App\Services\FirmaSri::SHA1_NO_DISPONIBLE,
     ], JSON_THROW_ON_ERROR);
 }
@@ -45,7 +57,8 @@ fn motor(proyecto: &Path, datos: Value) -> Result<Value, Error> {
         respuesta = ejecutar_motor(proyecto, &entrada, Some(&configuracion))?;
     }
     if let Some(mensaje) = respuesta["error"].as_str() {
-        return Err(Error::CampoDetallado("firma".into(), mensaje.into()));
+        let campo = respuesta["campo"].as_str().unwrap_or("firma");
+        return Err(Error::CampoDetallado(campo.into(), mensaje.into()));
     }
     Ok(respuesta)
 }
@@ -69,10 +82,7 @@ fn ejecutar_motor(
     configuracion: Option<&Path>,
 ) -> Result<Value, Error> {
     let error = || {
-        Error::Campo(
-            "firma",
-            "El servidor necesita PHP CLI con OpenSSL y DOM para procesar la firma.",
-        )
+        Error::Campo("xml", "El servidor necesita PHP CLI con DOM y OpenSSL para validar y firmar comprobantes.")
     };
     let php = std::env::var_os("AITROL_PHP").unwrap_or_else(|| "php".into());
     let mut comando = Command::new(php);
@@ -169,4 +179,20 @@ pub(in crate::modulos) fn firmar(
         .as_str()
         .map(str::to_owned)
         .ok_or(Error::Base)
+}
+
+pub(in crate::modulos) fn validar_xml(
+    proyecto: &Path,
+    tipo: &str,
+    xml: &str,
+    firmado: bool,
+) -> Result<(), Error> {
+    let resultado = motor(
+        proyecto,
+        json!({"validar":true,"tipo":tipo,"xml":xml,"firmado":firmado}),
+    )?;
+    if resultado["valido"] != true {
+        return Err(Error::Base);
+    }
+    Ok(())
 }
