@@ -382,6 +382,7 @@ async fn procesar(
             editar: cuenta_panel.permiso("clientes.lista", "actualizar"),
             eliminar: cuenta_panel.permiso("clientes.lista", "eliminar"),
             estado_cuenta: cuenta_panel.permiso("clientes.reportes.cuentas-por-cobrar", "leer"),
+            compras: false,
         };
         let (_, anio) = panel::fecha(&mut conexion).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         let seleccion = seleccion.and_then(|(empresa, sucursal, periodo)| {

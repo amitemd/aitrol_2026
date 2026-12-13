@@ -387,24 +387,6 @@
             editar.hidden = !proveedor.value;
             editar.href = proveedor.value ? `/proveedores/${encodeURIComponent(proveedor.value)}/edit` : '#';
         });
-        let selectorAlta = null;
-        lineas.addEventListener('click', evento => {
-            if (evento.target.closest('[data-compra-crear-producto]')) {
-                selectorAlta = evento.target.closest('fieldset').querySelector('[name="id_producto"]');
-            }
-        });
-        document.querySelector('[data-ajax-dialog]')?.addEventListener('aitrol:form-saved', ({ detail }) => {
-            const datos = detail.data;
-            if (!selectorAlta?.isConnected || !datos?.tipo_producto) return;
-            const opcion = new Option(`${datos.codigo} · ${datos.nombre}`, String(datos.id), true, true);
-            opcion.dataset.tasa = datos.tasa ?? '';
-            opcion.dataset.inventariable = datos.tipo_producto === 'producto' ? 'si' : 'no';
-            [...selectorAlta.options].find(anterior => anterior.value === opcion.value)?.remove();
-            selectorAlta.append(opcion);
-            window.jQuery?.(selectorAlta).trigger('change.select2');
-            selectorAlta = null;
-            prepararCampos();
-        });
     }
     lineas.addEventListener('click', evento => {
         const quitar = evento.target.closest('[data-compra-quitar]');
@@ -458,6 +440,34 @@
 (() => {
     'use strict';
 
+    const dialogo = document.querySelector('[data-ajax-dialog]');
+    const compra = document.querySelector('[data-compra-nativa]');
+    if (!dialogo || !compra) return;
+    let selectorAlta = null;
+
+    document.addEventListener('click', evento => {
+        const enlace = evento.target.closest('[data-compra-crear-producto]');
+        if (!enlace || dialogo.open || evento.button !== 0 || evento.ctrlKey || evento.metaKey || evento.shiftKey || evento.altKey) return;
+        selectorAlta = enlace.closest('[data-xml-producto], fieldset')?.querySelector('select[data-select2-url]');
+    }, true);
+    dialogo.addEventListener('close', () => { selectorAlta = null; });
+    dialogo.addEventListener('aitrol:form-saved', ({ detail }) => {
+        const selector = selectorAlta;
+        selectorAlta = null;
+        const datos = detail.data;
+        if (!selector?.isConnected || !datos?.id || !datos.tipo_producto) return;
+        const opcion = new Option(`${datos.codigo} · ${datos.nombre}`, String(datos.id), true, true);
+        opcion.dataset.tasa = datos.tasa ?? '';
+        opcion.dataset.inventariable = datos.tipo_producto === 'producto' ? 'si' : 'no';
+        [...selector.options].find(anterior => anterior.value === opcion.value)?.remove();
+        selector.append(opcion);
+        selector.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+})();
+
+(() => {
+    'use strict';
+
     const panel = document.querySelector('[data-compra-xml]');
     if (!panel) return;
     const carga = panel.querySelector('[data-xml-carga]');
@@ -482,6 +492,21 @@
     const orden = cotejo?.querySelector('[data-cotejo-orden]');
     const recepciones = cotejo?.querySelector('[data-cotejo-recepciones]');
     const buscarOrden = cotejo?.querySelector('[data-cotejo-buscar]');
+
+    function mostrarDestino(selector) {
+        const destino = selector.closest('[data-xml-producto]').querySelector('[data-xml-destino]');
+        const opcion = selector.selectedOptions[0];
+        const select2 = window.jQuery?.(selector);
+        const datos = select2?.data('select2') ? select2.select2('data')[0] : null;
+        const inventariable = datos?.inventariable ?? (opcion?.dataset.inventariable === 'si');
+        destino.textContent = !selector.value ? 'Gasto · Sin producto vinculado'
+            : inventariable ? 'Inventario · Bodega principal' : 'Producto o servicio sin movimiento de inventario';
+        destino.classList.toggle('text-body-secondary', !!selector.value);
+        destino.classList.toggle('text-warning-emphasis', !selector.value);
+    }
+    filas.addEventListener('change', evento => {
+        if (evento.target.matches('[data-xml-producto] select')) mostrarDestino(evento.target);
+    });
 
     async function leer(url) {
         const respuesta = await fetch(url, { headers: { Accept: 'application/json' } });
@@ -700,8 +725,11 @@
                 const selector = fila.querySelector('[data-xml-producto] select');
                 selector.setAttribute('aria-label', `Producto de la línea ${indice + 1}`);
                 if (linea.producto) {
-                    selector.append(new Option(linea.producto.nombre, String(linea.producto.id), true, true));
+                    const opcion = new Option(linea.producto.nombre, String(linea.producto.id), true, true);
+                    opcion.dataset.inventariable = linea.producto.inventariable ? 'si' : 'no';
+                    selector.append(opcion);
                 }
+                mostrarDestino(selector);
                 filas.append(fila);
             }
             confirmar.querySelector('[data-xml-pago]').classList.toggle('d-none', !datos.requiere_pago);

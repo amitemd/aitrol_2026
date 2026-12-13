@@ -1,4 +1,11 @@
-use serde_json::Value;
+use std::{
+    io::{Read, Write},
+    path::Path,
+    process::{Command, Stdio},
+};
+
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde_json::{Value, json};
 
 use super::Error;
 use crate::modulos::clinica::cifrado::CifradoClinico;
@@ -8,21 +15,73 @@ pub(super) struct Firma {
     pub vence: i64,
 }
 
-#[cfg(feature = "sri-emision")]
+const MOTOR: &str = r#"
+require 'app/Services/AutorizacionSri.php';
+require 'app/Services/FirmaSri.php';
+try {
+    $datos = json_decode(stream_get_contents(STDIN, 3 * 1024 * 1024), true, flags: JSON_THROW_ON_ERROR);
+    if (isset($datos['xml'])) {
+        $resultado = ['xml' => \App\Services\FirmaSri::firmarConCredencial($datos['xml'], $datos['tipo'], $datos['credencial'])];
+    } else {
+        [, $certificado] = \App\Services\FirmaSri::abrirCredencial($datos['credencial']);
+        $resultado = ['vence' => $certificado['validTo_time_t']];
+    }
+    echo json_encode($resultado, JSON_THROW_ON_ERROR);
+} catch (InvalidArgumentException $error) {
+    echo json_encode(['error' => $error->getMessage()], JSON_THROW_ON_ERROR);
+}
+"#;
+
+fn motor(proyecto: &Path, datos: Value) -> Result<Value, Error> {
+    let error = || {
+        Error::Campo(
+            "firma",
+            "El servidor necesita PHP CLI con OpenSSL y DOM para procesar la firma.",
+        )
+    };
+    let php = std::env::var_os("AITROL_PHP").unwrap_or_else(|| "php".into());
+    let mut proceso = Command::new(php)
+        .args(["-d", "display_errors=0", "-r", MOTOR])
+        .current_dir(proyecto)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| error())?;
+    let entrada = proceso
+        .stdin
+        .take()
+        .ok_or_else(error)?
+        .write_all(datos.to_string().as_bytes());
+    let mut salida = Vec::new();
+    let lectura = proceso
+        .stdout
+        .take()
+        .ok_or_else(error)?
+        .take(2 * 1024 * 1024 + 1)
+        .read_to_end(&mut salida);
+    if entrada.is_err() || lectura.is_err() || salida.len() > 2 * 1024 * 1024 {
+        let _ = proceso.kill();
+        let _ = proceso.wait();
+        return Err(error());
+    }
+    if !proceso.wait().map_err(|_| error())?.success() {
+        return Err(error());
+    }
+    let respuesta: Value = serde_json::from_slice(&salida).map_err(|_| error())?;
+    if let Some(mensaje) = respuesta["error"].as_str() {
+        return Err(Error::CampoDetallado("firma".into(), mensaje.into()));
+    }
+    Ok(respuesta)
+}
+
 pub(super) fn preparar(
+    proyecto: &Path,
     nombre: &str,
     bytes: Vec<u8>,
     datos: &Value,
     cifrado: Option<&CifradoClinico>,
 ) -> Result<Firma, Error> {
-    use base64::{Engine, engine::general_purpose::STANDARD};
-    use openssl::{
-        asn1::{Asn1Time, Asn1TimeRef},
-        pkcs12::Pkcs12,
-    };
-    use serde_json::json;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
     if !nombre.rsplit_once('.').is_some_and(|(_, extension)| {
         matches!(extension.to_ascii_lowercase().as_str(), "p12" | "pfx")
     }) {
@@ -35,62 +94,44 @@ pub(super) fn preparar(
             "clave_firma",
             "Ingresa la clave del certificado.",
         ))?;
-    let invalida = || {
-        Error::Campo(
-            "firma",
-            "No se pudo abrir el certificado PKCS#12 o la clave no corresponde.",
-        )
-    };
-    let partes = Pkcs12::from_der(&bytes)
-        .and_then(|p12| p12.parse2(clave))
-        .map_err(|_| invalida())?;
-    let certificado = partes.cert.ok_or_else(invalida)?;
-    let privada = partes.pkey.ok_or_else(invalida)?;
-    if !certificado
-        .public_key()
-        .map_err(|_| invalida())?
-        .public_eq(&privada)
-    {
-        return Err(invalida());
-    }
-    let epoca = Asn1Time::from_unix(0).map_err(|_| Error::Base)?;
-    let instante = |valor: &Asn1TimeRef| {
-        epoca
-            .diff(valor)
-            .map(|dif| i64::from(dif.days) * 86400 + i64::from(dif.secs))
-            .map_err(|_| invalida())
-    };
-    let vence = instante(certificado.not_after())?;
-    let ahora = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::Base)?
-        .as_secs() as i64;
-    if vence <= ahora || instante(certificado.not_before())? > ahora {
-        return Err(Error::Campo(
-            "firma",
-            "El certificado todavía no está vigente o ya venció.",
-        ));
-    }
-    let cifrado = cifrado.ok_or(Error::Campo(
-        "firma",
-        "Falta configurar la clave de cifrado de AITROL.",
-    ))?;
-    let plano = json!({"pkcs12": STANDARD.encode(bytes), "clave": clave});
+    let cifrado = clave_cifrado(cifrado)?;
+    let credencial = json!({"pkcs12":STANDARD.encode(bytes),"clave":clave});
+    let vence = motor(proyecto, json!({"credencial":credencial}))?["vence"]
+        .as_i64()
+        .ok_or(Error::Base)?;
     let cifrada = cifrado
-        .cifrar(plano.to_string().into_bytes())
+        .cifrar(credencial.to_string().into_bytes())
         .map_err(|_| Error::Base)?;
     Ok(Firma { cifrada, vence })
 }
 
-#[cfg(not(feature = "sri-emision"))]
-pub(super) fn preparar(
-    _: &str,
-    _: Vec<u8>,
-    _: &Value,
-    _: Option<&CifradoClinico>,
-) -> Result<Firma, Error> {
-    Err(Error::Campo(
+fn clave_cifrado(cifrado: Option<&CifradoClinico>) -> Result<&CifradoClinico, Error> {
+    cifrado.ok_or(Error::Campo(
         "firma",
-        "Esta instalación debe habilitar el soporte de certificados electrónicos (sri-emision).",
+        "Falta configurar la clave de cifrado de AITROL.",
     ))
+}
+
+pub(in crate::modulos) fn firmar(
+    proyecto: &Path,
+    cifrado: Option<&CifradoClinico>,
+    certificado: &str,
+    tipo: &str,
+    xml: &str,
+) -> Result<String, Error> {
+    let credencial = clave_cifrado(cifrado)?
+        .abrir_certificado(certificado)
+        .map_err(|_| {
+            Error::Campo(
+                "firma",
+                "Vuelve a cargar el certificado de la empresa. No se pudo abrir.",
+            )
+        })?;
+    motor(
+        proyecto,
+        json!({"credencial":credencial,"tipo":tipo,"xml":xml}),
+    )?["xml"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or(Error::Base)
 }

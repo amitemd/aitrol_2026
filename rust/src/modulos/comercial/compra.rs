@@ -415,7 +415,7 @@ pub struct Guardada {
     pub numero: String,
     pub subtotal: u64,
     pub impuesto: u64,
-    pub asiento: Option<u64>,
+    pub asiento: u64,
 }
 
 pub(super) fn guardar_orden(
@@ -609,14 +609,15 @@ pub fn previsualizar_xml(db: &mut Conexion, ambito: &Ambito, xml: &str) -> Resul
                 .chain(codigos.into_iter().map(mysql::Value::from))
                 .collect(),
         );
-        let productos: Vec<(u64,String,String)> = db.exec(format!("SELECT id,LOWER(codigo),CONCAT(codigo,' · ',nombre)
+        let productos: Vec<(u64,String,String,bool)> = db.exec(format!("SELECT id,LOWER(codigo),CONCAT(codigo,' · ',nombre),COALESCE(tipo_producto,'producto')='producto'
             FROM inv_productos WHERE id_empresa = ? AND activo AND LOWER(codigo) IN ({marcas}) ORDER BY id"),parametros)?;
-        for (id, codigo, nombre) in productos {
-            catalogo.entry(codigo).or_insert((id, nombre));
+        for (id, codigo, nombre, inventariable) in productos {
+            catalogo.entry(codigo).or_insert((id, nombre, inventariable));
         }
     }
     let lineas: Vec<_> = factura.lineas.iter().map(|linea| {
-        let producto = catalogo.get(&linea.codigo.to_lowercase()).map(|(id,nombre)| json!({"id":id.to_string(),"nombre":nombre}));
+        let producto = catalogo.get(&linea.codigo.to_lowercase()).map(|(id,nombre,inventariable)|
+            json!({"id":id.to_string(),"nombre":nombre,"inventariable":inventariable}));
         json!({"codigo":linea.codigo,"descripcion":linea.descripcion,"cantidad":xml_compra::decimal(linea.cantidad,3),
             "precio":xml_compra::decimal(linea.precio,4),"subtotal":xml_compra::decimal(linea.subtotal,2),
             "iva":xml_compra::decimal(linea.impuesto,2),"producto":producto})
@@ -885,6 +886,42 @@ fn entrada_stock(
     Ok(operacion)
 }
 
+pub(super) fn reglas_contables(
+    db: &mut Conexion,
+    empresa: u64,
+    fecha: &str,
+) -> Result<Value, Error> {
+    let inicio = db.sql("CAST(fecha_inicio AS CHAR)", "CAST(fecha_inicio AS TEXT)");
+    let Some((true, inicio, reglas)): Option<(bool, Option<String>, String)> = db.exec_first(
+        format!(
+            "SELECT activa,{inicio},reglas FROM co_integraciones WHERE id_empresa = ? FOR UPDATE"
+        ),
+        (empresa,),
+    )?
+    else {
+        return Err(campo(
+            "contabilidad",
+            "Activa la contabilización automática en Contabilidad para registrar la factura de compra.",
+        ));
+    };
+    let inicio = inicio.ok_or_else(|| campo(
+        "contabilidad",
+        "Configura una fecha de inicio para la contabilización automática.",
+    ))?;
+    if fecha < inicio.as_str() {
+        return Err(campo(
+            "contabilidad",
+            "La contabilización automática debe estar vigente desde la fecha de la factura de compra.",
+        ));
+    }
+    serde_json::from_str(&reglas).map_err(|_| {
+        campo(
+            "contabilidad",
+            "Revisa las reglas de contabilización automática.",
+        )
+    })
+}
+
 fn contabilizar(
     db: &mut Conexion,
     empresa: u64,
@@ -893,37 +930,14 @@ fn contabilizar(
     entrada: &Entrada<'_>,
     lineas: &[Linea],
     (subtotal, impuesto): (u64, u64),
-) -> Result<Option<u64>, Error> {
-    let inicio = db.sql("CAST(fecha_inicio AS CHAR)", "CAST(fecha_inicio AS TEXT)");
-    let Some((activa, inicio, reglas)): Option<(bool, Option<String>, String)> = db.exec_first(
-        format!(
-            "SELECT activa,{inicio},reglas FROM co_integraciones WHERE id_empresa = ? FOR UPDATE"
-        ),
-        (empresa,),
-    )?
-    else {
-        return Ok(None);
-    };
-    if !activa
-        || inicio
-            .as_deref()
-            .is_some_and(|inicio| entrada.fecha < inicio)
-        || (subtotal == 0 && impuesto == 0)
-    {
-        return Ok(None);
-    }
-    if inicio.is_none() {
+) -> Result<u64, Error> {
+    if subtotal == 0 && impuesto == 0 {
         return Err(campo(
-            "contabilidad",
-            "Configura una fecha de inicio para la contabilización automática.",
+            "total",
+            "El total de la factura debe ser mayor que cero para generar su asiento contable.",
         ));
     }
-    let reglas: Value = serde_json::from_str(&reglas).map_err(|_| {
-        campo(
-            "contabilidad",
-            "Revisa las reglas de contabilización automática.",
-        )
-    })?;
+    let reglas = reglas_contables(db, empresa, entrada.fecha)?;
     let inventario: u64 = lineas
         .iter()
         .filter(|linea| linea.inventariable)
@@ -960,7 +974,6 @@ fn contabilizar(
         &format!("Compras · {}", entrada.numero),
         partidas,
     )
-    .map(Some)
 }
 
 pub(super) fn partida(
@@ -1244,7 +1257,7 @@ mod pruebas {
         let mut desactualizado = compra("6");
         desactualizado["revision_campos"] = json!(999);
         assert!(matches!(guardar(&mut db,&ambito,42,&desactualizado), Err(Error::Conflicto(_))));
-        let asiento = resultado.asiento.unwrap();
+        let asiento = resultado.asiento;
         let partida_doble: Vec<(u64,u64,u64)> = db.exec(
             "SELECT id_cuenta,debe,haber FROM co_lineas WHERE id_asiento = ? ORDER BY id_cuenta", (asiento,)).unwrap();
         assert_eq!(
@@ -1304,19 +1317,20 @@ mod pruebas {
         }
         db.exec_drop("UPDATE co_periodos SET cerrado_at = NULL WHERE id = 9", ())
             .unwrap();
+        let mut sin_importe = compra("6");
+        sin_importe["lineas"][0]["descuento"] = json!("24");
+        sin_importe["lineas"][1]["descuento"] = json!("20");
+        assert!(matches!(guardar(&mut db, &ambito, 42, &sin_importe), Err(Error::Campo(c, _)) if c == "total"));
+        assert_eq!(saldo(&mut db), (2000, 100000));
         let mut siguiente = compra("6");
         siguiente["lineas"][0]["precio"] = json!(16);
-        assert!(
-            guardar(&mut db, &ambito, 42, &siguiente)
-                .unwrap()
-                .asiento
-                .is_some()
-        );
+        assert!(guardar(&mut db, &ambito, 42, &siguiente).unwrap().asiento > 0);
         assert_eq!(saldo(&mut db), (4000, 120000));
 
         let xml = super::super::xml_compra::pruebas::autorizado_con_iva_sobre_base_exacta();
         let vista = previsualizar_xml(&mut db, &ambito, &xml).unwrap();
         assert_eq!(vista["lineas"][0]["producto"]["id"], "4");
+        assert_eq!(vista["lineas"][0]["producto"]["inventariable"], true);
         assert_eq!(vista["total"], "1.88");
         assert_eq!(vista["lineas"][0]["iva"], "0.25");
         assert_eq!(
@@ -1327,6 +1341,12 @@ mod pruebas {
         let datos = json!({"xml_compra":xml,"productos":[4],"observacion":"Comprobante de prueba",
             "lineas":[{"cantidad":999}],"fecha":"2026-12-31"});
         let saldo_previo = saldo(&mut db);
+        db.exec_drop("UPDATE co_integraciones SET fecha_inicio = '2026-01-16' WHERE id_empresa = 1", ()).unwrap();
+        assert!(matches!(guardar_xml(&mut db, &ambito, 42, &datos), Err(Error::Campo(c, mensaje))
+            if c == "contabilidad" && mensaje.contains("desde la fecha")));
+        assert_eq!(saldo(&mut db), saldo_previo);
+        assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM com_documentos WHERE numero='001-002-000000077'", ()).unwrap(), Some(0));
+        db.exec_drop("UPDATE co_integraciones SET fecha_inicio = '2026-01-01' WHERE id_empresa = 1", ()).unwrap();
         db.exec_drop(
             "UPDATE co_periodos SET cerrado_at = CURRENT_TIMESTAMP WHERE id = 9",
             (),
@@ -1375,7 +1395,7 @@ mod pruebas {
             .exec(
                 "SELECT id_cuenta,debe,haber FROM co_lineas
             WHERE id_asiento = ? ORDER BY id_cuenta",
-                (importada.asiento.unwrap(),),
+                (importada.asiento,),
             )
             .unwrap();
         assert_eq!(

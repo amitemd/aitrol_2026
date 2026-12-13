@@ -36,9 +36,11 @@ pub(crate) struct Estado {
     pub(crate) base: Base,
     cartera: [bool; 2],
     pub(crate) fiscal: crate::modulos::comercial::venta::Fiscal,
+    pub(crate) sri_envio_produccion: bool,
     pub(crate) inicio_retencion: u32,
     pub(crate) inicio_guia_remision: u32,
     pub(crate) archivos_privados: std::path::PathBuf,
+    pub(crate) raiz_proyecto: std::path::PathBuf,
     pub(crate) cifrado_clinico: Option<Arc<crate::modulos::clinica::cifrado::CifradoClinico>>,
     pub(crate) mantenimiento: crate::modulos::configuracion::mantenimiento::Configuracion,
     pub(crate) vicky: crate::modulos::vicky::Configuracion,
@@ -379,9 +381,11 @@ async fn rutas_con_base(
             ambiente: valor_fiscal("SRI_AMBIENTE", "1").parse().unwrap_or_default(),
             inicio: valor_fiscal("SRI_SECUENCIAL_INICIAL", "1").parse().unwrap_or_default(),
         },
+        sri_envio_produccion: matches!(valor_fiscal("AITROL_SRI_ENVIO_PRODUCCION", "0").as_str(), "1" | "true"),
         inicio_retencion: valor_fiscal("SRI_SECUENCIAL_RETENCION", "1").parse().unwrap_or_default(),
         inicio_guia_remision: valor_fiscal("SRI_SECUENCIAL_GUIA_REMISION", "1").parse().unwrap_or_default(),
         archivos_privados: proyecto.join("storage/app/private"),
+        raiz_proyecto: proyecto.to_path_buf(),
         cifrado_clinico,
         mantenimiento: crate::modulos::configuracion::mantenimiento::Configuracion::leer(proyecto),
         vicky,
@@ -1118,9 +1122,11 @@ mod pruebas {
             base: Base::Maria(mysql::Opts::default()),
             cartera: [false; 2],
             fiscal: crate::modulos::comercial::venta::Fiscal { ambiente: 1, inicio: 1 },
+            sri_envio_produccion: false,
             inicio_guia_remision: 1,
             inicio_retencion: 1,
             archivos_privados: Default::default(),
+            raiz_proyecto: std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."),
             cifrado_clinico: None,
             mantenimiento: Default::default(),
             vicky: Default::default(),
@@ -1350,6 +1356,12 @@ mod pruebas {
             pedir("POST", alta_cliente, &solo_lectura, &cliente.to_string(), 403);
             assert!(pedir("POST", alta_cliente, &sesion, r#"{"tipo_identificacion":"cedula","identificacion":"123"}"#, 422)
                 .contains("La cédula debe tener 10 dígitos"));
+            let solo_identificacion = json!({"tipo_identificacion":"pasaporte","identificacion":identificacion});
+            assert!(pedir("POST", alta_cliente, &sesion, &solo_identificacion.to_string(), 422)
+                .contains("El nombre completo es obligatorio"));
+            assert_eq!(db.exec_first::<u64,_>(
+                "SELECT COUNT(*) FROM personas WHERE id_tipo_identificacion=3 AND identificacion=?", (&identificacion,)
+            ).unwrap(), Some(0));
             let respuesta = pedir("POST", alta_cliente, &sesion, &cliente.to_string(), 200);
             let (id_cliente, persona, nombre, correo): (u64, u64, String, String) = db.exec_first(
                 "SELECT c.id,p.id,p.nombre,p.email FROM erp_clientes c JOIN personas p ON p.id=c.id_persona
@@ -1368,12 +1380,15 @@ mod pruebas {
             assert!(!pedir("GET", &buscar_cliente, &sesion_ajena, "", 200).contains(&identificacion));
             cliente["nombres"] = json!("Cambio que debe ignorarse");
             assert!(pedir("POST", alta_cliente, &sesion, &cliente.to_string(), 200).contains(&format!(r#""id":"{id_cliente}""#)));
-            pedir("POST", alta_cliente, &sesion_ajena, &cliente.to_string(), 200);
+            assert!(pedir("POST", alta_cliente, &sesion, &solo_identificacion.to_string(), 200)
+                .contains(&format!(r#""id":"{id_cliente}""#)));
+            assert!(pedir("POST", alta_cliente, &sesion_ajena, &solo_identificacion.to_string(), 200)
+                .contains("Cliente de factura Prueba"));
             assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM erp_clientes WHERE id_persona=?", (persona,)).unwrap(), Some(2));
             assert_eq!(db.exec_first::<String,_>("SELECT nombre FROM personas WHERE id=?", (persona,)).unwrap().as_deref(),
                 Some("Cliente de factura"));
             db.exec_drop("UPDATE erp_clientes SET activo=FALSE WHERE id_empresa=? AND id=?", (empresa,id_cliente)).unwrap();
-            pedir("POST", alta_cliente, &sesion, &cliente.to_string(), 409);
+            pedir("POST", alta_cliente, &sesion, &solo_identificacion.to_string(), 409);
             for (directorio, tabla, prefijo) in [("clientes", "erp_clientes", "CLI"), ("proveedores", "erp_proveedores", "PRO")] {
                 let url = format!("/{directorio}");
                 let html = pedir("GET", &format!("{url}/create"), &sesion, "", 200);
@@ -1407,6 +1422,8 @@ mod pruebas {
             for control in ["Importar XML", "Consultar SRI", "Resumen de compra", "Bodega de recepción"] {
                 assert!(inicial.contains(control), "{control}");
             }
+            let plantilla_xml = inicial.split_once("<template data-xml-fila>").unwrap().1.split_once("</template>").unwrap().0;
+            assert!(plantilla_xml.contains("data-compra-crear-producto") && plantilla_xml.contains("data-xml-destino"));
             db.exec_drop("UPDATE inv_productos SET iva_codigo=4 WHERE id_empresa=? AND id=?",
                 (empresa,id_producto)).unwrap();
             let catalogo_compra = "/compras/documentos/opciones/productos?q=Producto%20editado";
@@ -1597,8 +1614,8 @@ mod pruebas {
             assert_ne!(primera, segunda);
             assert!(!archivos.join(primera).exists() && archivos.join(segunda).is_file());
             let sucursal: u64 = db.exec_first("SELECT id FROM erp_sucursales WHERE id_empresa=? AND codigo='PRINCIPAL'", (empresa,)).unwrap().unwrap();
-            db.exec_drop("INSERT INTO inv_bodegas (id_empresa,id_sucursal,codigo,nombre,activo)
-                VALUES (?,?,'PRINCIPAL','Bodega principal de prueba',TRUE)", (empresa,sucursal)).unwrap();
+            let bodega: u64 = db.exec_first("INSERT INTO inv_bodegas (id_empresa,id_sucursal,codigo,nombre,activo)
+                VALUES (?,?,'PRINCIPAL','Bodega principal de prueba',TRUE) RETURNING id", (empresa,sucursal)).unwrap().unwrap();
             for seccion in ["existencias", "kardex", "reportes", "ajustes", "movimientos"] {
                 let ruta = format!("/inventarios/{seccion}");
                 let lista = pedir("GET",&format!("{ruta}?id_producto={id_producto}"),&sesion,"",200);
@@ -1623,6 +1640,16 @@ mod pruebas {
             let compra: u64 = db.exec_first("INSERT INTO com_documentos (id_empresa,id_sucursal,modulo,tipo,numero,id_proveedor,tercero,
                 fecha,subtotal,impuesto,total,datos_factura) VALUES (?,?,'compras','documentos','PRO-CARTERA',?,'Proveedor sintético',?,10000,0,10000,?) RETURNING id",
                 (empresa,sucursal,proveedor,&antigua,r#"{"plazo_dias":0}"#)).unwrap().unwrap();
+            let compra_actual: u64 = db.exec_first("INSERT INTO com_documentos (id_empresa,id_sucursal,modulo,tipo,numero,id_proveedor,tercero,
+                fecha,subtotal,impuesto,total) VALUES (?,?,'compras','documentos','PRO-DETALLE',?,'Proveedor sintético',?,10000,0,10000) RETURNING id",
+                (empresa,sucursal,proveedor,&fecha_factura)).unwrap().unwrap();
+            let entrada: u64 = db.exec_first("INSERT INTO inv_operaciones (id_empresa,id_producto,id_bodega,tipo,cantidad,costo_unitario,motivo,huella,created_at)
+                VALUES (?,?,?,'entrada',1000,500000,'Compra de prueba','prueba',CURRENT_TIMESTAMP) RETURNING id",
+                (empresa,id_producto,bodega)).unwrap().unwrap();
+            db.exec_drop("INSERT INTO com_lineas (id_empresa,id_documento,id_producto,id_operacion,descripcion,cantidad,precio,tasa,subtotal,impuesto,total)
+                VALUES (?,?,?,?,'Línea de inventario',1000,500000,0,5000,0,5000),
+                (?,?,NULL,NULL,'Línea de gasto',1000,500000,0,5000,0,5000)",
+                (empresa,compra_actual,id_producto,entrada,empresa,compra_actual)).unwrap();
             let asiento: u64 = db.exec_first("INSERT INTO co_asientos (id_empresa,id_periodo,numero,fecha,concepto,total,origen,id_origen)
                 VALUES (?,?,1001,?,'Compra de prueba',10000,'comercial.documento',?) RETURNING id",
                 (empresa,periodo,&antigua,compra)).unwrap().unwrap();
@@ -1635,6 +1662,26 @@ mod pruebas {
                 (empresa,&antigua,json!({"proveedores":por_pagar}).to_string(),json!({banco.to_string():efectivo}).to_string())).unwrap();
             let cartera = "/proveedores/reportes/cuentas-por-pagar?q=PRO-CARTERA";
             let pago = format!("/proveedores/pagos/{compra}");
+            let estado_proveedor = format!("/proveedores/{proveedor}/estado-de-cuenta");
+            let compras_proveedor = format!("/proveedores/{proveedor}/compras");
+            for ruta in ["/proveedores", &format!("/proveedores/{proveedor}")] {
+                let directorio = pedir("GET",ruta,&sesion,"",200);
+                assert!(directorio.contains(&estado_proveedor) && directorio.contains(&compras_proveedor));
+            }
+            let estado = pedir("GET",&estado_proveedor,&sesion,"",200);
+            assert!(estado.contains("PRO-CARTERA") && estado.contains("USD 100.00"));
+            assert!(!estado.contains("PRO-DETALLE"));
+            let ruta_detalle = format!("/compras/documentos/{compra_actual}");
+            let historial = pedir("GET",&compras_proveedor,&sesion,"",200);
+            assert!(historial.contains("PRO-DETALLE") && historial.contains(&ruta_detalle));
+            let detalle = pedir("GET",&ruta_detalle,&sesion,"",200);
+            for texto in ["Inventario · Entrada registrada", "Bodega principal de prueba", "Gasto · Sin producto vinculado", "Ver Kárdex"] {
+                assert!(detalle.contains(texto), "{texto}");
+            }
+            for ruta in [&estado_proveedor, &compras_proveedor, &ruta_detalle] {
+                pedir("GET",ruta,&sesion_ajena,"",404);
+                pedir("GET",ruta,&solo_lectura,"",403);
+            }
             assert!(pedir("GET",cartera,&sesion,"",200).contains("USD 100.00"));
             assert!(pedir("GET","/proveedores/reportes/pagos-vencidos?q=PRO-CARTERA",&sesion,"",200).contains("PRO-CARTERA"));
             assert!(pedir("GET","/proveedores/reportes/saldos-por-proveedor?q=PRO-CARTERA",&sesion,"",200).contains("Ficha de prueba"));
@@ -1650,6 +1697,8 @@ mod pruebas {
             pedir("POST",&pago,&sesion,&datos_pago("35.00"),200);
             pedir("POST",&pago,&sesion,&datos_pago("34.00"),409);
             assert!(pedir("GET",cartera,&sesion,"",200).contains("USD 65.00"));
+            let estado = pedir("GET",&estado_proveedor,&sesion,"",200);
+            assert!(estado.contains("USD 65.00") && estado.contains("USD 35.00"));
             assert!(pedir("GET",&format!("{cartera}&corte={corte}"),&sesion,"",200).contains("USD 100.00"));
             let (operacion,saldo): (u64,u64) = db.exec_first("SELECT o.id,c.saldo FROM cb_operaciones o JOIN cb_cuentas c
                 ON c.id_empresa=o.id_empresa AND c.codigo='PRO-BANCO' WHERE o.id_empresa=? AND o.id_factura_compra=?",
@@ -1664,6 +1713,85 @@ mod pruebas {
             pedir("POST",&format!("/caja-bancos/movimientos/{operacion}/revertir"),&sesion,r#"{"motivo":"Comprobación de reversión"}"#,200);
             assert!(pedir("GET",comprobantes,&sesion,"",200).contains("Revertido"));
             assert!(pedir("GET",cartera,&sesion,"",200).contains("USD 100.00"));
+
+            let impuesto_compras = insertar(&mut db, "PRO-IVA-COMP", "activo", false);
+            db.exec_drop("UPDATE co_integraciones SET activa=FALSE,reglas=? WHERE id_empresa=?",
+                (json!({"proveedores":por_pagar,"compras":gasto,"impuesto_compras":impuesto_compras}).to_string(),empresa)).unwrap();
+            let manual = json!({"numero":"PRO-ASIENTO-MANUAL","fecha":fecha_factura,"id_tercero":proveedor,"forma_pago":"20",
+                "lineas":[{"descripcion":"Compra de prueba","cantidad":"1","precio":"10.00","tasa":"15"}]}).to_string();
+            let ruc: String = db.exec_first("SELECT ruc FROM erp_empresas WHERE id=?", (empresa,)).unwrap().unwrap();
+            let identidad = aitrol::fiscal::identidad(aitrol::fiscal::DatosEmision {
+                fecha: &fecha_factura, tipo: aitrol::fiscal::TipoDocumento::Factura, ruc: "1792049504001",
+                ambiente: 1, establecimiento: "001", punto_emision: "002", secuencial: 77, codigo_numerico: 12345678,
+            }).unwrap();
+            let fecha_xml = format!("{}/{}/{}", &fecha_factura[8..10], &fecha_factura[5..7], &fecha_factura[..4]);
+            let xml = crate::modulos::comercial::comprobante_xml_prueba()
+                .replace("1501202601179204950400110010020000000771234567817", &identidad.clave_acceso)
+                .replace("15/01/2026",&fecha_xml).replace("1000000000001",&ruc);
+            let importada = json!({"xml_compra":xml,"productos":[null]}).to_string();
+            let compras = "/compras/documentos";
+            assert!(pedir("POST","/compras/documentos/importar-xml",&sesion,&importada,200).contains("26.88"));
+            for datos in [&manual,&importada] {
+                assert!(pedir("POST",compras,&sesion,datos,422).contains("Activa la contabilización automática"));
+            }
+            let numeros = (empresa, "PRO-ASIENTO-MANUAL", identidad.numero.as_str());
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM com_documentos WHERE id_empresa=? AND numero IN (?,?)",numeros).unwrap(),Some(0));
+            db.exec_drop("UPDATE co_integraciones SET activa=TRUE WHERE id_empresa=?", (empresa,)).unwrap();
+            for datos in [&manual,&importada] {
+                let respuesta = pedir("POST",compras,&sesion,datos,201);
+                let (_, cuerpo) = respuesta.split_once("\r\n\r\n").unwrap();
+                let datos: serde_json::Value = serde_json::from_str(cuerpo).unwrap();
+                let id = datos["data"]["id"].as_u64().unwrap();
+                let asientos: Vec<u64> = db.exec("SELECT id FROM co_asientos WHERE id_empresa=? AND origen='comercial.documento' AND id_origen=?", (empresa,id)).unwrap();
+                assert_eq!(asientos, vec![datos["data"]["id_asiento"].as_u64().unwrap()]);
+            }
+
+            let cert_prueba = r#"
+                $config = tempnam(sys_get_temp_dir(), 'aitrol-sri-');
+                file_put_contents($config, "[req]\ndistinguished_name = dn\n[dn]\n");
+                try {
+                    $opciones = ['config' => $config, 'private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048];
+                    $llave = openssl_pkey_new($opciones);
+                    $csr = openssl_csr_new(['commonName' => 'Certificado de prueba'], $llave, $opciones);
+                    $cert = openssl_csr_sign($csr, null, $llave, 2, $opciones, 42);
+                    if (! openssl_pkcs12_export($cert, $p12, $llave, 'prueba-fiscal')) { exit(1); }
+                    echo base64_encode($p12);
+                } finally { unlink($config); }
+            "#;
+            let php = std::env::var_os("AITROL_PHP").unwrap_or_else(|| "php".into());
+            let p12 = std::process::Command::new(php).args(["-r",cert_prueba]).output().unwrap();
+            assert!(p12.status.success(), "No se pudo crear el certificado de prueba");
+            let p12 = String::from_utf8(p12.stdout).unwrap();
+            let empresa_url = format!("/configuraciones/empresas/{empresa}");
+            let razon: String = db.exec_first("SELECT razon_social FROM erp_empresas WHERE id=?", (empresa,)).unwrap().unwrap();
+            let datos_cert = |clave| json!({"ruc":ruc,"razon_social":razon,"clave_firma":clave,
+                "firma":{"nombre":"prueba.p12","base64":p12}}).to_string();
+            pedir("PUT",&empresa_url,&sesion,&datos_cert("incorrecta"),422);
+            pedir("PUT",&empresa_url,&sesion,&datos_cert("prueba-fiscal"),200);
+            let cifrado: String = db.exec_first("SELECT certificado_cifrado FROM erp_identidad_empresas WHERE id_empresa=?",(empresa,)).unwrap().unwrap();
+            assert!(!cifrado.contains("prueba-fiscal") && cifrado != p12);
+            let identidad = aitrol::fiscal::identidad(aitrol::fiscal::DatosEmision {
+                fecha:&fecha_factura,tipo:aitrol::fiscal::TipoDocumento::Factura,ruc:&ruc,
+                ambiente:1,establecimiento:"001",punto_emision:"002",secuencial:78,codigo_numerico:12345678,
+            }).unwrap();
+            let fiscal = json!({"clave_acceso":identidad.clave_acceso,"ambiente":"1","tipo_emision":"1",
+                "emisor":{"ruc":ruc,"razon_social":razon,"direccion":"Matriz"},
+                "cliente":{"nombre":"Comprador","identificacion":"0912345678","tipo_sri":"05"},"forma_pago":"20",
+                "lineas":[{"iva_codigo":4,"descuento":0,"codigo_producto":"PRUEBA"}]}).to_string();
+            let factura: u64 = db.exec_first("INSERT INTO com_documentos (id_empresa,id_sucursal,modulo,tipo,numero,tercero,fecha,subtotal,impuesto,total,datos_factura)
+                VALUES (?,?,'ventas','documentos',?,'Comprador',?,1000,150,1150,?) RETURNING id",
+                (empresa,sucursal,&identidad.numero,&fecha_factura,fiscal)).unwrap().unwrap();
+            db.exec_drop("INSERT INTO com_lineas (id_empresa,id_documento,descripcion,cantidad,precio,tasa,subtotal,impuesto,total)
+                VALUES (?,?,'Servicio de prueba',1000,100000,1500,1000,150,1150)",(empresa,factura)).unwrap();
+            let bandeja = "/tributario/comprobantes-electronicos";
+            let documento = format!("{bandeja}/facturas/{factura}");
+            assert!(pedir("GET",bandeja,&sesion,"",200).contains(&identidad.numero));
+            pedir("GET",&documento,&sesion_ajena,"",404);
+            assert!(pedir("GET",&documento,&sesion,"",200).contains("Firmar XML"));
+            for _ in 0..2 { pedir("POST",&format!("{documento}/accion/firmar"),&sesion,"{}",200); }
+            let xml = pedir("GET",&format!("{documento}/xml/firmado"),&sesion,"",200);
+            assert!(xml.contains("<ds:Signature") && xml.contains("<importeTotal>11.50</importeTotal>"));
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM com_firmas_facturas WHERE id_empresa=? AND id_documento=?",(empresa,factura)).unwrap(),Some(1));
         }).await.unwrap();
         servidor.abort();
     }
@@ -2843,17 +2971,24 @@ mod pruebas {
                 "numero":"DOC-HTTP","fecha":"2026-01-15","id_tercero":3,"forma_pago":"20",
                 "lineas":[{"descripcion":"Servicio HTTP","cantidad":"1","precio":"10.00","tasa":"15"}]
             }).to_string();
+            let mut db = Conexion::abrir(base).unwrap();
+            let rechazada = peticion("POST", "/compras/documentos", &ana, &datos_compra);
+            assert!(rechazada.starts_with("HTTP/1.1 422") && rechazada.contains("Activa la contabilización automática"));
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM com_documentos WHERE numero='DOC-HTTP'",()).unwrap(),Some(0));
+            db.exec_drop("INSERT INTO co_integraciones VALUES (1,TRUE,'2026-01-01','{\"clientes\":101,\"ventas\":102,\"proveedores\":201,\"impuesto_compras\":202,\"compras\":203}')",()).unwrap();
+            db.exec_drop("INSERT INTO co_cuentas VALUES (101,1,'activo',TRUE,TRUE,FALSE),(102,1,'ingreso',TRUE,TRUE,FALSE),
+                (201,1,'pasivo',TRUE,TRUE,FALSE),(202,1,'activo',TRUE,TRUE,FALSE),(203,1,'gasto',TRUE,TRUE,FALSE)",()).unwrap();
+            db.exec_drop("INSERT INTO co_periodos VALUES (9,1,'2026-01-01','2026-12-31',NULL)",()).unwrap();
             let nueva = peticion("POST", "/compras/documentos", &ana, &datos_compra);
             assert!(nueva.starts_with("HTTP/1.1 201") && nueva.contains("\"total\":\"11.50\""), "{nueva:.320}");
+            let (manual, asiento_manual): (u64,u64) = db.exec_first("SELECT d.id,a.id FROM com_documentos d JOIN co_asientos a
+                ON a.id_empresa=d.id_empresa AND a.origen='comercial.documento' AND a.id_origen=d.id WHERE d.numero='DOC-HTTP'",()).unwrap().unwrap();
+            assert!(nueva.contains(&format!("\"id_asiento\":{asiento_manual}")));
             let duplicada = peticion("POST", "/compras/documentos", &ana, &datos_compra);
             assert!(duplicada.starts_with("HTTP/1.1 409"));
-            let detalle = peticion("GET", "/compras/documentos/1", &ana, "");
+            let detalle = peticion("GET", &format!("/compras/documentos/{manual}"), &ana, "");
             assert!(detalle.starts_with("HTTP/1.1 200") && detalle.contains("DOC-HTTP") && detalle.contains("Servicio HTTP"));
 
-            let mut db = Conexion::abrir(base).unwrap();
-            db.exec_drop("INSERT INTO co_integraciones VALUES (1,TRUE,'2026-01-01','{\"clientes\":101,\"ventas\":102}')",()).unwrap();
-            db.exec_drop("INSERT INTO co_cuentas VALUES (101,1,'activo',TRUE,TRUE,FALSE),(102,1,'ingreso',TRUE,TRUE,FALSE)",()).unwrap();
-            db.exec_drop("INSERT INTO co_periodos VALUES (9,1,'2026-01-01','2026-12-31',NULL)",()).unwrap();
             let formulario = peticion("GET", "/ventas/documentos/crear", &ana, "");
             assert!(formulario.starts_with("HTTP/1.1 200") && formulario.contains("Registrar factura"));
             assert!(formulario.contains("Bodega del Sur") && !formulario.contains("Bodega ajena"));
@@ -2901,15 +3036,24 @@ mod pruebas {
             assert!(alta.starts_with("HTTP/1.1 200") && alta.contains("Importar XML"));
             let vista = peticion("POST", "/compras/documentos/importar-xml", &ana, &datos_xml);
             assert!(vista.starts_with("HTTP/1.1 200") && vista.contains("26.88"), "{vista:.400}");
+            let rechazada = peticion("POST", "/compras/documentos", &ana, &datos_xml);
+            assert!(rechazada.starts_with("HTTP/1.1 422") && rechazada.contains("Activa la contabilización automática"));
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM com_documentos WHERE numero='001-002-000000077'",()).unwrap(),Some(0));
+            db.exec_drop("UPDATE co_integraciones SET activa = TRUE WHERE id_empresa = 1",()).unwrap();
             let guardada = peticion("POST", "/compras/documentos", &ana, &datos_xml);
             assert!(guardada.starts_with("HTTP/1.1 201") && guardada.contains("001-002-000000077"), "{guardada:.400}");
             let id_compra: u64 = db.exec_first("SELECT id FROM com_documentos WHERE numero = '001-002-000000077'",()).unwrap().unwrap();
+            let asiento: u64 = db.exec_first("SELECT id FROM co_asientos WHERE id_empresa=1 AND origen='comercial.documento' AND id_origen=?", (id_compra,)).unwrap().unwrap();
+            assert!(guardada.contains(&format!("\"id_asiento\":{asiento}")));
+            let partidas: Vec<(u64,u64,u64)> = db.exec("SELECT id_cuenta,debe,haber FROM co_lineas WHERE id_asiento=? ORDER BY id_cuenta", (asiento,)).unwrap();
+            assert_eq!(partidas, vec![(201,0,2688),(202,288,0),(203,2400,0)]);
             let ruta_compra = format!("/compras/documentos/{id_compra}");
             let descarga = peticion("GET", &format!("{ruta_compra}/xml"), &ana, "");
             assert!(descarga.starts_with("HTTP/1.1 200") && descarga.ends_with(xml));
             assert!(peticion("GET", &format!("{ruta_compra}/xml"), &luis, "").starts_with("HTTP/1.1 404"));
             assert!(peticion("GET", &ruta_compra, &ana, "").contains("Descargar XML"));
             assert!(peticion("POST", "/compras/documentos/importar-xml", &ana, &datos_xml).starts_with("HTTP/1.1 409"));
+            db.exec_drop("UPDATE co_integraciones SET activa = FALSE WHERE id_empresa = 1",()).unwrap();
             let retener_xml = json!({"fecha":"2026-01-16","id_documento_origen":id_compra,"codigo_sustento":"02",
                 "parte_relacionada":"NO","lineas":[{"tipo_retencion":"renta","codigo_retencion":"312","porcentaje_retencion":"1.75"}]}).to_string();
             let nueva_retencion = peticion("POST", "/compras/retenciones", &ana, &retener_xml);
@@ -2925,8 +3069,7 @@ mod pruebas {
             db.exec_drop("INSERT INTO com_lineas (id_empresa,id_documento,id_linea_orden,descripcion,id_producto,cantidad,precio,tasa,subtotal,impuesto,total)
                 VALUES (1,71,?,'Material',41,1000,100000,1200,1000,120,1120),(1,72,?,'Material',41,2000,100000,1200,2000,240,2240)",(linea,linea)).unwrap();
             db.exec_drop("UPDATE co_integraciones SET activa = TRUE, reglas = '{\"proveedores\":201,\"impuesto_compras\":202,\"diferencias_precio_compras\":203}' WHERE id_empresa = 1",()).unwrap();
-            db.exec_drop("INSERT INTO co_cuentas VALUES (201,1,'pasivo',TRUE,TRUE,FALSE),(202,1,'activo',TRUE,TRUE,FALSE),
-                (203,1,'gasto',TRUE,TRUE,FALSE),(204,1,'pasivo',TRUE,TRUE,FALSE),(205,1,'activo',TRUE,TRUE,FALSE)",()).unwrap();
+            db.exec_drop("INSERT INTO co_cuentas VALUES (204,1,'pasivo',TRUE,TRUE,FALSE),(205,1,'activo',TRUE,TRUE,FALSE)",()).unwrap();
             db.exec_drop("INSERT INTO co_asientos (id_empresa,id_periodo,numero,fecha,concepto,total,origen,id_origen) VALUES
                 (1,9,20,'2026-01-12','Recepción A',1000,'comercial.recepcion',71),(1,9,21,'2026-01-13','Recepción B',2000,'comercial.recepcion',72)",()).unwrap();
             db.exec_drop("INSERT INTO co_lineas (id_empresa,id_asiento,id_cuenta,debe,haber)

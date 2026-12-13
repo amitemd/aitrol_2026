@@ -24,7 +24,7 @@ pub(super) fn estado_sri(estado: &str) -> &str {
         "" => "Borrador · Pendiente de emisión",
         "PENDIENTE_FIRMA" => "Pendiente de firma",
         "ANULADA_INTERNA" => "Anulada antes de emitir",
-        "FIRMADA" => "XML firmado · pendiente de envío",
+        "FIRMADA" | "FIRMADO" => "XML firmado · pendiente de envío",
         "RECIBIDA" => "Recibida · pendiente de autorización",
         "RECEPCION_CONFIRMADA" => "Recepción confirmada",
         "RECEPCION_RECHAZADA" => "Rechazada en recepción",

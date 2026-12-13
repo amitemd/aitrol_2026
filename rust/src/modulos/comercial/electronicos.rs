@@ -1,0 +1,600 @@
+use std::{collections::HashMap, fmt::Write};
+
+use axum::{
+    Json, Router,
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Redirect, Response},
+    routing::{get, post},
+};
+use serde_json::{Value, json};
+
+use crate::{
+    modulos::configuracion::{
+        administracion::{self, Acceso, Error, Sesion},
+        empresas::firma,
+        persistencia::marca,
+    },
+    nativo::Estado,
+    persistencia::{Conexion, Consulta},
+    vista_acceso::escapar as e,
+};
+
+use super::{factura_xml, sri, xml};
+
+pub(super) const RUTA: &str = "/tributario/comprobantes-electronicos";
+pub(super) const PERMISO: &str = "tributario.documentos.index";
+const GUIAS: &str = " FROM inv_guias_remision g JOIN inv_operaciones o ON o.id_empresa=g.id_empresa AND o.id=g.id_operacion
+    JOIN inv_bodegas b ON b.id_empresa=o.id_empresa AND b.id=o.id_bodega WHERE g.id_empresa=? AND b.id_sucursal=? ";
+const ESTADO_DOCUMENTO: &str = "(SELECT c.estado FROM com_sri_consultas c WHERE c.id_empresa=d.id_empresa AND c.id_documento=d.id
+    ORDER BY CASE WHEN c.estado='AUTORIZADO' AND c.xml_autorizado IS NOT NULL THEN 0 ELSE 1 END, c.id DESC LIMIT 1)";
+
+#[derive(Clone, Copy, PartialEq)]
+struct Tipo {
+    ruta: &'static str,
+    titulo: &'static str,
+    xml: &'static str,
+    codigo: &'static str,
+    modulo: &'static str,
+    seccion: &'static str,
+    permiso: &'static str,
+}
+
+const TIPOS: [Tipo; 6] = [
+    Tipo {
+        ruta: "facturas",
+        titulo: "Facturas",
+        xml: "factura",
+        codigo: "01",
+        modulo: "ventas",
+        seccion: "documentos",
+        permiso: "ventas.documentos.index",
+    },
+    Tipo {
+        ruta: "retenciones",
+        titulo: "Retenciones",
+        xml: "comprobanteRetencion",
+        codigo: "07",
+        modulo: "compras",
+        seccion: "retenciones",
+        permiso: "compras.retenciones.index",
+    },
+    Tipo {
+        ruta: "guias",
+        titulo: "Guías de remisión",
+        xml: "guiaRemision",
+        codigo: "06",
+        modulo: "",
+        seccion: "",
+        permiso: "inventarios.movimientos.index",
+    },
+    Tipo {
+        ruta: "notas-credito",
+        titulo: "Notas de crédito",
+        xml: "notaCredito",
+        codigo: "04",
+        modulo: "ventas",
+        seccion: "notas-credito",
+        permiso: "ventas.notas-credito.index",
+    },
+    Tipo {
+        ruta: "notas-debito",
+        titulo: "Notas de débito",
+        xml: "notaDebito",
+        codigo: "05",
+        modulo: "ventas",
+        seccion: "notas-debito",
+        permiso: "ventas.notas-debito.index",
+    },
+    Tipo {
+        ruta: "liquidaciones",
+        titulo: "Liquidaciones",
+        xml: "liquidacionCompra",
+        codigo: "03",
+        modulo: "compras",
+        seccion: "liquidaciones",
+        permiso: "compras.liquidaciones.index",
+    },
+];
+
+impl Tipo {
+    fn guia(self) -> bool {
+        self.codigo == "06"
+    }
+
+    fn validar(s: &Sesion, ruta: &str) -> Result<Self, Error> {
+        let tipo = TIPOS
+            .into_iter()
+            .find(|tipo| tipo.ruta == ruta)
+            .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+        if !s.cuenta.permiso(tipo.permiso, "leer") {
+            return Err(Error::Estado(StatusCode::FORBIDDEN));
+        }
+        Ok(tipo)
+    }
+}
+
+pub(super) fn rutas() -> Router<Estado> {
+    Router::new()
+        .route(RUTA, get(listado))
+        .route(&format!("{RUTA}/{{tipo}}/{{id}}"), get(detalle))
+        .route(
+            &format!("{RUTA}/{{tipo}}/{{id}}/accion/{{accion}}"),
+            post(accion),
+        )
+        .route(
+            &format!("{RUTA}/{{tipo}}/{{id}}/xml/{{archivo}}"),
+            get(archivo),
+        )
+}
+
+async fn listado(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Query(filtros): Query<HashMap<String, String>>,
+) -> Response {
+    administracion::ejecutar(estado,headers,Acceso::Operativo(PERMISO,"leer"),false,move |db,s| {
+        let tipo = if let Some(tipo) = filtros.get("tipo") { Tipo::validar(&s,tipo)? } else {
+            TIPOS.into_iter().find(|tipo| s.cuenta.permiso(tipo.permiso,"leer")).ok_or(Error::Estado(StatusCode::FORBIDDEN))?
+        };
+        let periodo = s.periodo(db)?;
+        let sucursal = s.sucursal()?;
+        let desde = format!("{periodo}-01-01");
+        let hasta = format!("{periodo}-12-31");
+        let q = filtros.get("q").map_or("", |valor| valor.trim());
+        if q.chars().count() > 100 { return Err(Error::Campo("q","La búsqueda admite hasta 100 caracteres.")); }
+        let patron = format!("%{}%",q.to_lowercase());
+        let pagina: u32 = filtros.get("pagina").and_then(|v| v.parse().ok()).filter(|p| *p <= 100_000).unwrap_or(0);
+        let offset = pagina * 30;
+        type Fila = (u64, String, String, Option<String>, bool);
+        let filas: Vec<Fila> = if tipo.guia() {
+            db.exec(format!("SELECT g.id_operacion,g.numero_sri,g.transportista,g.estado_sri,g.xml_firmado IS NOT NULL {GUIAS}
+                AND g.numero_sri IS NOT NULL AND g.fecha_inicio BETWEEN ? AND ?
+                AND (LOWER(g.numero_sri) LIKE ? OR LOWER(g.transportista) LIKE ?) ORDER BY g.id DESC LIMIT 31 OFFSET ?"),
+                (s.empresa,sucursal,&desde,&hasta,&patron,&patron,offset))?
+        } else {
+            db.exec(format!("SELECT d.id,d.numero,d.tercero,CASE WHEN d.anulado_at IS NOT NULL THEN 'ANULADA_INTERNA' ELSE {ESTADO_DOCUMENTO} END,
+                EXISTS(SELECT 1 FROM com_firmas_facturas f WHERE f.id_empresa=d.id_empresa AND f.id_documento=d.id)
+                FROM com_documentos d WHERE d.id_empresa=? AND d.id_sucursal=? AND d.modulo=? AND d.tipo=? AND d.fecha BETWEEN ? AND ?
+                AND (LOWER(d.numero) LIKE ? OR LOWER(d.tercero) LIKE ?) ORDER BY d.fecha DESC,d.id DESC LIMIT 31 OFFSET ?"),
+                (s.empresa,sucursal,tipo.modulo,tipo.seccion,&desde,&hasta,&patron,&patron,offset))?
+        };
+        let mut html = format!(r#"<div class="app-content py-3"><div class="container-fluid"><h1 class="h3 mb-3">Comprobantes electrónicos</h1>
+            <div class="card"><div class="card-body"><nav class="nav nav-pills gap-1 mb-3" aria-label="Tipo de comprobante">"#);
+        for opcion in TIPOS.into_iter().filter(|opcion| s.cuenta.permiso(opcion.permiso,"leer")) {
+            let clase = if tipo == opcion { " active" } else { "" };
+            write!(html,r#"<a class="nav-link{clase}" href="{RUTA}?tipo={}">{}</a>"#,opcion.ruta,opcion.titulo).unwrap();
+        }
+        write!(html,r#"</nav><form method="get" action="{RUTA}" class="d-flex gap-2 align-items-end flex-wrap">
+            <input type="hidden" name="tipo" value="{}"><label class="form-label mb-0">Comprobante o tercero
+            <input type="search" class="form-control" name="q" value="{}" maxlength="100"></label>
+            <button class="btn btn-primary">Buscar</button></form></div>
+            <div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Número</th><th>Tercero</th><th>Estado SRI</th><th>Acciones</th></tr></thead><tbody>"#,
+            tipo.ruta,e(q)).unwrap();
+        for (id,numero,tercero,estado,firmado) in filas.iter().take(30) {
+            let (texto,clase) = etiqueta(estado.as_deref(),*firmado);
+            write!(html,r#"<tr><th scope="row">{}</th><td>{}</td><td><span class="badge {clase}">{}</span></td>
+                <td><a class="btn btn-sm btn-outline-primary" href="{RUTA}/{}/{id}">Revisar</a></td></tr>"#,
+                e(numero),e(tercero),e(texto),tipo.ruta).unwrap();
+        }
+        if filas.is_empty() { html.push_str(r#"<tr><td colspan="4" class="text-center text-body-secondary py-3">Sin comprobantes para esta búsqueda.</td></tr>"#); }
+        html.push_str("</tbody></table></div>");
+        if pagina > 0 || filas.len() > 30 {
+            let q = super::codificar_busqueda(q);
+            html.push_str(r#"<div class="card-footer d-flex gap-2">"#);
+            for (visible,destino,etiqueta) in [(pagina>0,pagina.saturating_sub(1),"Anterior"),(filas.len()>30,pagina+1,"Siguiente")] {
+                if visible { write!(html,r#"<a class="btn btn-outline-secondary btn-sm" href="{RUTA}?tipo={}&amp;q={q}&amp;pagina={destino}">{etiqueta}</a>"#,tipo.ruta).unwrap(); }
+            }
+            html.push_str("</div>");
+        }
+        html.push_str("</div></div></div>");
+        s.pagina(db,"Comprobantes electrónicos",PERMISO,&html)
+    }).await
+}
+
+struct Documento {
+    numero: String,
+    fecha: String,
+    clave: String,
+    fiscal: Value,
+    estado: Option<String>,
+    generado: Option<String>,
+    firmado: Option<String>,
+    autorizado: Option<String>,
+    anulado: bool,
+    mensajes: Option<String>,
+}
+
+fn cargar(
+    db: &mut Conexion,
+    s: &Sesion,
+    tipo: Tipo,
+    id: u64,
+    bloquear: bool,
+) -> Result<Documento, Error> {
+    let sucursal = s.sucursal()?;
+    let lock = if bloquear { " FOR UPDATE" } else { "" };
+    let falta = || Error::Estado(StatusCode::NOT_FOUND);
+    if tipo.guia() {
+        type Guia = (
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        );
+        let (numero,clave,estado,generado,firmado,autorizado,mensajes): Guia = db.exec_first(
+            format!("SELECT g.numero_sri,g.clave_acceso,g.estado_sri,g.xml_generado,g.xml_firmado,g.xml_autorizado,g.mensajes_sri
+                {GUIAS} AND g.id_operacion=? AND g.numero_sri IS NOT NULL{lock}"),(s.empresa,sucursal,id))?.ok_or_else(falta)?;
+        let anulado = estado.as_deref() == Some("ANULADA_INTERNA");
+        return Ok(Documento {
+            numero,
+            fecha: String::new(),
+            clave,
+            fiscal: Value::Null,
+            estado,
+            generado,
+            firmado,
+            autorizado,
+            anulado,
+            mensajes,
+        });
+    }
+    let fecha = db.sql("CAST(d.fecha AS CHAR)", "CAST(d.fecha AS TEXT)");
+    let (numero,fecha,fiscal,anulado): (String,String,Option<String>,bool) = db.exec_first(
+        format!("SELECT d.numero,{fecha},d.datos_factura,d.anulado_at IS NOT NULL FROM com_documentos d
+            WHERE d.id_empresa=? AND d.id_sucursal=? AND d.id=? AND d.modulo=? AND d.tipo=?{lock}"),
+        (s.empresa,sucursal,id,tipo.modulo,tipo.seccion))?.ok_or_else(falta)?;
+    let fiscal: Value = fiscal
+        .as_deref()
+        .and_then(|datos| serde_json::from_str(datos).ok())
+        .unwrap_or_default();
+    let clave = fiscal["clave_acceso"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let generado = fiscal["xml_retencion"]
+        .as_str()
+        .or_else(|| fiscal["xml_generado"].as_str())
+        .map(str::to_owned);
+    let firmado = db.exec_first(
+        "SELECT xml_firmado FROM com_firmas_facturas WHERE id_empresa=? AND id_documento=?",
+        (s.empresa, id),
+    )?;
+    let evento: Option<(String,String,Option<String>)> = db.exec_first("SELECT estado,mensajes,xml_autorizado FROM com_sri_consultas
+        WHERE id_empresa=? AND id_documento=?
+        ORDER BY CASE WHEN estado='AUTORIZADO' AND xml_autorizado IS NOT NULL THEN 0 ELSE 1 END,id DESC LIMIT 1",(s.empresa,id))?;
+    let (estado, mensajes, autorizado) = evento
+        .map_or((None, None, None), |(estado, mensajes, xml)| {
+            (Some(estado), Some(mensajes), xml)
+        });
+    Ok(Documento {
+        numero,
+        fecha,
+        clave,
+        fiscal,
+        estado,
+        generado,
+        firmado,
+        autorizado,
+        anulado,
+        mensajes,
+    })
+}
+
+fn etiqueta(estado: Option<&str>, firmado: bool) -> (&str, &str) {
+    match estado {
+        Some("ANULADA_INTERNA") => ("Anulado internamente", "text-bg-secondary"),
+        Some("EN_PROCESO" | "RECIBIDA" | "RECEPCION_CONFIRMADA") => {
+            ("Pendiente de autorización", "text-bg-warning")
+        }
+        Some("PENDIENTE_FIRMA" | "FIRMADA" | "FIRMADO") | None if firmado => {
+            ("Firmado · pendiente de envío", "text-bg-info")
+        }
+        Some("PENDIENTE_FIRMA") | None => ("Pendiente de firma", "text-bg-secondary"),
+        Some(estado) => sri::etiqueta(estado),
+    }
+}
+
+fn mensajes_html(html: &mut String, mensajes: &str) {
+    let avisos: Value = serde_json::from_str(mensajes).unwrap_or_default();
+    for mensaje in avisos.as_array().into_iter().flatten() {
+        if let Some(texto) = mensaje.as_str().or_else(|| mensaje["mensaje"].as_str()) {
+            write!(html, "<li>{}</li>", e(texto)).unwrap();
+        }
+    }
+}
+
+async fn detalle(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path((tipo, id)): Path<(String, u64)>,
+) -> Response {
+    administracion::ejecutar(estado,headers,Acceso::Operativo(PERMISO,"leer"),false,move |db,s| {
+        let tipo = Tipo::validar(&s,&tipo)?;
+        let d = cargar(db,&s,tipo,id,false)?;
+        let estado = if d.anulado { Some("ANULADA_INTERNA") } else { d.estado.as_deref() };
+        let (texto,clase) = etiqueta(estado,d.firmado.is_some());
+        let ruta = format!("{RUTA}/{}/{id}",tipo.ruta);
+        let mut html = format!(r#"<div class="app-content py-3"><div class="container-fluid"><a href="{RUTA}?tipo={}">Volver a comprobantes</a>
+            <section class="card mt-3"><header class="card-header d-flex justify-content-between align-items-center gap-2">
+            <h1 class="h5 mb-0">{} · {}</h1><span class="badge {clase}">{}</span></header><div class="card-body">
+            <dl><dt>Clave de acceso</dt><dd class="text-break">{}</dd><dt>Ambiente</dt><dd>{}</dd></dl><div class="d-flex gap-2 flex-wrap">"#,
+            tipo.ruta,tipo.titulo,e(&d.numero),e(texto),e(&d.clave), match d.clave.as_bytes().get(23) {Some(b'1')=>"Pruebas",Some(b'2')=>"Producción",_=>"Por generar"});
+        for (visible,nombre,titulo) in [(d.generado.is_some() || tipo.codigo=="01","generado","XML generado"),
+            (d.firmado.is_some(),"firmado","XML firmado"),(d.autorizado.is_some(),"autorizado","XML autorizado")] {
+            if visible { write!(html,r#"<a class="btn btn-outline-secondary" href="{ruta}/xml/{nombre}">{titulo}</a>"#).unwrap(); }
+        }
+        html.push_str("</div></div>");
+        if !d.anulado && d.autorizado.is_none() && !d.clave.is_empty() && s.cuenta.permiso(tipo.permiso,"actualizar") {
+            html.push_str(r#"<div class="card-footer d-flex gap-2 flex-wrap">"#);
+            let rechazado = matches!(estado,Some("NO_AUTORIZADO" | "RECEPCION_RECHAZADA"));
+            let tiene_xml = d.generado.is_some() || tipo.codigo == "01";
+            let espera = matches!(estado,Some("EN_PROCESO" | "RECIBIDA" | "RECEPCION_CONFIRMADA" | "XML_INVALIDO"));
+            for (visible,accion,titulo) in [
+                (tiene_xml && (d.firmado.is_none() || rechazado),"firmar",if rechazado && d.firmado.is_some() {"Volver a firmar"} else {"Firmar XML"}),
+                (true,"consultar","Consultar autorización"),
+                ((tiene_xml || d.firmado.is_some()) && !espera,"reprocesar","Procesar envío"),
+            ] {
+                if visible { write!(html,r#"<form method="post" action="{ruta}/accion/{accion}"><button class="btn btn-outline-primary">{titulo}</button></form>"#).unwrap(); }
+            }
+            html.push_str("</div>");
+        }
+        html.push_str("</section>");
+        let historial: Vec<(String,String)> = if tipo.guia() {
+            d.mensajes.map(|mensajes| vec![(texto.to_owned(),mensajes)]).unwrap_or_default()
+        } else {
+            db.exec("SELECT estado,mensajes FROM com_sri_consultas WHERE id_empresa=? AND id_documento=? ORDER BY id DESC LIMIT 50",(s.empresa,id))?
+        };
+        html.push_str(r#"<section class="card"><h2 class="card-header h6">Historial SRI</h2><div class="card-body">"#);
+        if historial.is_empty() { html.push_str("Sin eventos registrados."); }
+        for (estado,mensajes) in historial {
+            write!(html,"<h3 class=\"h6\">{}</h3><ul>",e(sri::etiqueta(&estado).0)).unwrap();
+            mensajes_html(&mut html,&mensajes);
+            html.push_str("</ul>");
+        }
+        html.push_str("</div></section></div></div>");
+        s.pagina(db,"Comprobante electrónico",PERMISO,&html)
+    }).await
+}
+
+fn clave_valida(db: &mut Conexion, empresa: u64, tipo: Tipo, clave: &str) -> Result<(), Error> {
+    let ruc: String = db
+        .exec_first("SELECT ruc FROM erp_empresas WHERE id=?", (empresa,))?
+        .ok_or(Error::Base)?;
+    if aitrol::fiscal::clave_de_acceso(clave).is_none()
+        || clave.get(8..10) != Some(tipo.codigo)
+        || clave.get(10..23) != Some(ruc.as_str())
+        || !matches!(clave.as_bytes().get(23), Some(b'1' | b'2'))
+        || aitrol::fiscal::verificador(&clave[..48]) != Some(clave.as_bytes()[48] - b'0')
+    {
+        return Err(Error::Campo(
+            "sri",
+            "El comprobante debe tener una clave fiscal válida del RUC de la empresa.",
+        ));
+    }
+    Ok(())
+}
+
+fn generado(
+    db: &mut Conexion,
+    empresa: u64,
+    tipo: Tipo,
+    id: u64,
+    d: &Documento,
+) -> Result<String, Error> {
+    if tipo.codigo == "01" {
+        return factura_xml::generar(db, empresa, id, &d.fecha, &d.clave, &d.fiscal);
+    }
+    d.generado.clone().ok_or(Error::Conflicto(
+        "Genera el XML fiscal en el módulo de origen antes de procesar este comprobante.",
+    ))
+}
+
+fn validar_xml(tipo: Tipo, clave: &str, contenido: &str) -> Result<(), Error> {
+    let coincide = xml::leer(contenido).is_ok_and(|nodo| {
+        nodo.nombre() == tipo.xml
+            && nodo.hijo("infoTributaria").is_some_and(|info| {
+                info.valor("claveAcceso") == clave
+                    && clave.get(23..24) == Some(info.valor("ambiente"))
+                    && clave.get(10..23) == Some(info.valor("ruc"))
+                    && info.valor("codDoc") == tipo.codigo
+            })
+    });
+    if !coincide {
+        return Err(Error::Campo(
+            "xml",
+            "El XML no coincide con el tipo, la clave y el emisor del comprobante.",
+        ));
+    }
+    Ok(())
+}
+
+fn firmar(
+    db: &mut Conexion,
+    s: &Sesion,
+    tipo: Tipo,
+    id: u64,
+    d: &mut Documento,
+    estado: &Estado,
+) -> Result<(), Error> {
+    let certificado: String = db
+        .exec_first(
+            "SELECT certificado_cifrado FROM erp_identidad_empresas
+        WHERE id_empresa=? AND certificado_cifrado IS NOT NULL",
+            (s.empresa,),
+        )?
+        .ok_or(Error::Campo(
+            "firma",
+            "Sube el certificado PKCS#12 vigente en Configuración → Empresas.",
+        ))?;
+    let xml = generado(db, s.empresa, tipo, id, d)?;
+    validar_xml(tipo, &d.clave, &xml)?;
+    let firmado = firma::firmar(
+        &estado.raiz_proyecto,
+        estado.cifrado_clinico.as_deref(),
+        &certificado,
+        tipo.xml,
+        &xml,
+    )?;
+    validar_xml(tipo, &d.clave, &firmado)?;
+    let marca = marca(db);
+    if tipo.guia() {
+        db.exec_drop(&format!("UPDATE inv_guias_remision SET xml_firmado=?,updated_at={marca} WHERE id_empresa=? AND id_operacion=?"),(&firmado,s.empresa,id))?;
+    } else if d.firmado.is_some() {
+        db.exec_drop(&format!("UPDATE com_firmas_facturas SET xml_firmado=?,id_usuario=?,firmado_at={marca} WHERE id_empresa=? AND id_documento=?"),
+            (&firmado,s.cuenta.usuario.id,s.empresa,id))?;
+    } else {
+        db.exec_drop(&format!("INSERT INTO com_firmas_facturas (id_empresa,id_documento,id_usuario,xml_firmado,firmado_at) VALUES (?,?,?,?,{marca})"),
+            (s.empresa,id,s.cuenta.usuario.id,&firmado))?;
+    }
+    d.firmado = Some(firmado);
+    registrar(
+        db,
+        s,
+        tipo,
+        id,
+        sri::Resultado::nuevo("FIRMADO", "XML firmado con el certificado de la empresa."),
+    )
+}
+
+fn registrar(
+    db: &mut Conexion,
+    s: &Sesion,
+    tipo: Tipo,
+    id: u64,
+    resultado: sri::Resultado,
+) -> Result<(), Error> {
+    let marca = marca(db);
+    let mensajes = json!(resultado.mensajes).to_string();
+    if tipo.guia() {
+        db.exec_drop(&format!("UPDATE inv_guias_remision SET estado_sri=?,mensajes_sri=?,xml_autorizado=COALESCE(?,xml_autorizado),
+            updated_at={marca} WHERE id_empresa=? AND id_operacion=?"),(resultado.estado,mensajes,resultado.xml,s.empresa,id))?;
+    } else {
+        db.exec_drop(&format!("INSERT INTO com_sri_consultas (id_empresa,id_documento,id_usuario,estado,mensajes,xml_autorizado,created_at)
+            VALUES (?,?,?,?,?,?,{marca})"),(s.empresa,id,s.cuenta.usuario.id,resultado.estado,mensajes,resultado.xml))?;
+    }
+    Ok(())
+}
+
+fn esperar(estado_anterior: Option<&str>, consulta: &sri::Resultado) -> Option<&'static str> {
+    if !matches!(consulta.estado, "ERROR" | "SIN_RESPUESTA") {
+        return None;
+    }
+    match estado_anterior {
+        Some("EN_PROCESO") => Some("EN_PROCESO"),
+        Some("RECIBIDA" | "RECEPCION_CONFIRMADA") => Some("RECEPCION_CONFIRMADA"),
+        Some("XML_INVALIDO") => Some("XML_INVALIDO"),
+        _ => None,
+    }
+}
+
+async fn accion(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path((tipo, id, accion)): Path<(String, u64, String)>,
+) -> Response {
+    let configuracion = estado.clone();
+    administracion::ejecutar(estado,headers,Acceso::Operativo(PERMISO,"leer"),true,move |db,s| {
+        let tipo = Tipo::validar(&s,&tipo)?;
+        if !s.cuenta.permiso(tipo.permiso,"actualizar") { return Err(Error::Estado(StatusCode::FORBIDDEN)); }
+        if !matches!(accion.as_str(),"firmar" | "consultar" | "reprocesar") { return Err(Error::Estado(StatusCode::NOT_FOUND)); }
+        let mensaje = db.escritura(|db| {
+            let mut d = cargar(db,&s,tipo,id,true)?;
+            if d.anulado { return Err(Error::Conflicto("El comprobante está anulado internamente.")); }
+            if d.autorizado.is_some() { return Ok("El comprobante ya está autorizado."); }
+            clave_valida(db,s.empresa,tipo,&d.clave)?;
+            if accion=="firmar" {
+                if d.firmado.is_none() || matches!(d.estado.as_deref(),Some("RECEPCION_RECHAZADA" | "NO_AUTORIZADO")) {
+                    firmar(db,&s,tipo,id,&mut d,&configuracion)?;
+                }
+                return Ok("XML firmado.");
+            }
+            if accion=="reprocesar" && (Some(d.clave.as_bytes()[23]) != configuracion.fiscal.ambiente.checked_add(b'0')
+                || d.clave.as_bytes()[23]==b'2' && !configuracion.sri_envio_produccion) {
+                return Err(Error::Conflicto("El ambiente del comprobante debe coincidir con el del servidor. El envío a producción requiere habilitación explícita."));
+            }
+            let mut consulta = sri::consultar(&d.clave,tipo.xml);
+            if let Some(estado) = esperar(d.estado.as_deref(),&consulta) { consulta.estado=estado; }
+            let enviar = accion=="reprocesar" && matches!(consulta.estado,"SIN_RESPUESTA" | "NO_AUTORIZADO");
+            if !enviar {
+                let texto = sri::etiqueta(consulta.estado).0;
+                registrar(db,&s,tipo,id,consulta)?;
+                return Ok(texto);
+            }
+            if d.firmado.is_none() { firmar(db,&s,tipo,id,&mut d,&configuracion)?; }
+            let firmado = d.firmado.as_deref().ok_or(Error::Base)?;
+            validar_xml(tipo,&d.clave,firmado)?;
+            let recepcion = sri::transmitir(&d.clave,firmado);
+            let texto = sri::etiqueta(recepcion.estado).0;
+            registrar(db,&s,tipo,id,recepcion)?;
+            Ok(texto)
+        })?;
+        Ok(if s.json { Json(json!({"message":mensaje})).into_response() } else {
+            Redirect::to(&format!("{RUTA}/{}/{id}",tipo.ruta)).into_response()
+        })
+    }).await
+}
+
+async fn archivo(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path((tipo, id, archivo)): Path<(String, u64, String)>,
+) -> Response {
+    administracion::ejecutar(
+        estado,
+        headers,
+        Acceso::Operativo(PERMISO, "leer"),
+        false,
+        move |db, s| {
+            let tipo = Tipo::validar(&s, &tipo)?;
+            let d = cargar(db, &s, tipo, id, false)?;
+            let xml = match archivo.as_str() {
+                "generado" => Some(generado(db, s.empresa, tipo, id, &d)?),
+                "firmado" => d.firmado,
+                "autorizado" => d.autorizado,
+                _ => None,
+            }
+            .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+            Ok((
+                [
+                    (header::CONTENT_TYPE, "application/xml"),
+                    (header::CACHE_CONTROL, "private, no-store"),
+                    (
+                        header::CONTENT_DISPOSITION,
+                        "attachment; filename=comprobante.xml",
+                    ),
+                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                ],
+                xml,
+            )
+                .into_response())
+        },
+    )
+    .await
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn conserva_el_estado_de_procesamiento_si_aun_no_hay_resultado() {
+        let respuesta = sri::Resultado::nuevo("SIN_RESPUESTA", "Sin registro");
+        assert_eq!(esperar(Some("EN_PROCESO"), &respuesta), Some("EN_PROCESO"));
+        assert_eq!(
+            esperar(Some("RECEPCION_CONFIRMADA"), &respuesta),
+            Some("RECEPCION_CONFIRMADA")
+        );
+        assert_eq!(esperar(Some("RECEPCION_RECHAZADA"), &respuesta), None);
+        assert_eq!(
+            esperar(
+                Some("EN_PROCESO"),
+                &sri::Resultado::nuevo("NO_AUTORIZADO", "Devuelto")
+            ),
+            None
+        );
+    }
+}

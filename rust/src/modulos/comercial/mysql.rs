@@ -274,10 +274,17 @@ fn buscar(
     };
     let lineas = db
         .exec(
-            "SELECT l.descripcion, b.nombre, l.tipo_retencion, l.codigo_retencion,
+            "SELECT l.descripcion, l.id_producto, p.codigo,
+                CASE WHEN o.id IS NOT NULL THEN 'movimiento'
+                    WHEN l.id_linea_orden IS NOT NULL AND COALESCE(p.tipo_producto,'producto')='producto'
+                        AND l.id_producto IS NOT NULL THEN 'recepcion'
+                    WHEN l.id_producto IS NOT NULL THEN 'catalogo' ELSE 'gasto' END,
+                b.nombre, l.tipo_retencion, l.codigo_retencion,
                 l.base_retencion, l.porcentaje_retencion, l.cantidad, l.precio, l.total
          FROM com_lineas l
-         LEFT JOIN inv_bodegas b ON b.id = l.id_bodega AND b.id_empresa = l.id_empresa
+         LEFT JOIN inv_productos p ON p.id = l.id_producto AND p.id_empresa = l.id_empresa
+         LEFT JOIN inv_operaciones o ON o.id = l.id_operacion AND o.id_empresa = l.id_empresa
+         LEFT JOIN inv_bodegas b ON b.id = COALESCE(l.id_bodega,o.id_bodega) AND b.id_empresa = l.id_empresa
          WHERE l.id_empresa = ? AND l.id_documento = ? ORDER BY l.id",
             (ambito.empresa, id),
         )?
@@ -285,6 +292,9 @@ fn buscar(
         .map(
             |(
                 descripcion,
+                id_producto,
+                codigo_producto,
+                destino_compra,
                 bodega,
                 tipo_retencion,
                 codigo_retencion,
@@ -295,6 +305,9 @@ fn buscar(
                 total,
             )| Linea {
                 descripcion,
+                id_producto,
+                codigo_producto,
+                destino_compra,
                 bodega,
                 tipo_retencion,
                 codigo_retencion,

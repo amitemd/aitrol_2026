@@ -67,6 +67,7 @@ pub fn rutas() -> axum::Router<Estado> {
     .merge(rutas_archivo_directorios())
     .merge(super::cartera_proveedores::rutas())
     .merge(super::reportes_web::rutas())
+    .merge(super::electronicos::rutas())
     .route("/compras/retenciones/crear", get(formulario_retencion))
     .route("/compras/retenciones/opciones/{catalogo}", get(opciones_retencion))
     .route("/compras/retenciones/catalogo", get(catalogo_retenciones))
@@ -703,7 +704,8 @@ async fn atender(
                     let ambito = Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};
                     super::archivo_clientes::factura(&mut db,&ambito,&detalle,registro,super::archivo_clientes::Opciones {
                         volver: ruta, asiento: cuenta.permiso("contabilidad.asientos.index","leer"),
-                        documentos: cuenta.permiso(registro.permiso(),"leer"), respaldo: None,
+                        documentos: cuenta.permiso(registro.permiso(),"leer"),
+                        kardex: cuenta.permiso("inventarios.kardex.index","leer"), respaldo: None,
                     }).map_err(error_db)?
                 } else {
                     let ruta = if registro.origen().0 == "compras" {"/compras/retenciones"} else {"/ventas/retenciones"};
@@ -731,6 +733,7 @@ async fn atender(
                     devolucion:puede_devolver,
                     recepcion:puede_cotejar,
                     aprobaciones:cuenta.permiso("compras.aprobaciones.index","leer"),
+                    bandeja_sri:cuenta.permiso(super::electronicos::PERMISO,"leer"),
                 })
             }
             Peticion::Detalle(id, ver_respaldo) => {
@@ -749,7 +752,8 @@ async fn atender(
                     } else { None };
                     let ambito = Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};
                     super::archivo_clientes::factura(&mut db,&ambito,&detalle,registro,super::archivo_clientes::Opciones {
-                        volver: ruta, asiento: cuenta.permiso("contabilidad.asientos.index","leer"), documentos: true, respaldo,
+                        volver: ruta, asiento: cuenta.permiso("contabilidad.asientos.index","leer"), documentos: true,
+                        kardex: cuenta.permiso("inventarios.kardex.index","leer"), respaldo,
                     }).map_err(error_db)?
                 } else {
                     vista::detalle(registro, ruta, &detalle, cuenta.permiso(registro.permiso(), "actualizar")
@@ -765,7 +769,8 @@ async fn atender(
             Peticion::LogSri(id) => {
                 let detalle=aplicacion::detalle(&mut repositorio,&contexto,cabecera.periodo,registro,id)
                     .map_err(fallo)?.ok_or(StatusCode::NOT_FOUND)?;
-                super::sri::log(&mut db,empresa.id,&detalle).map_err(error_db)?
+                super::sri::log(&mut db,empresa.id,&detalle,
+                    cuenta.permiso(super::electronicos::PERMISO,"leer")).map_err(error_db)?
             }
             Peticion::XmlSri(id) => {
                 if aplicacion::detalle(&mut repositorio,&contexto,cabecera.periodo,registro,id).map_err(fallo)?.is_none() {
@@ -911,7 +916,7 @@ async fn atender(
                 }.map_err(Fallo::Guardado)?;
                 if !json { return Ok(redireccion_web(compra::RUTA_COMPRA)); }
                 return Ok((StatusCode::CREATED, Json(json!({
-                    "message":"Documento registrado.",
+                    "message":"Factura de compra registrada y contabilizada.",
                     "data": {"id":guardada.id,"numero":guardada.numero,"subtotal":moneda(guardada.subtotal),
                         "impuesto":moneda(guardada.impuesto),"total":moneda(guardada.subtotal+guardada.impuesto),
                         "id_asiento":guardada.asiento}
@@ -1090,16 +1095,15 @@ async fn atender(
             }
             Peticion::AltaClienteFactura => crate::modulos::clientes::presentacion::formulario_para_factura(),
             Peticion::VincularClienteFactura(datos) => {
-                use crate::modulos::clientes::{aplicacion, dominio::ErrorEscritura, infraestructura};
-                let datos = aplicacion::validar(&datos).map_err(|(campo, mensaje)|
-                    Fallo::Guardado(compra::Error::Campo(campo.into(), mensaje.into())))?;
+                use crate::modulos::clientes::{dominio::ErrorEscritura, infraestructura::{self, ErrorVinculo}};
                 let (cliente, texto) = infraestructura::vincular_para_factura(
-                    &mut db, contexto.id_empresa(), id, datos,
+                    &mut db, contexto.id_empresa(), id, &datos,
                 ).map_err(|error| match error {
-                    ErrorEscritura::Ubicacion => Fallo::Guardado(compra::Error::Campo(
+                    ErrorVinculo::Campo(campo, mensaje) => Fallo::Guardado(compra::Error::Campo(campo.into(), mensaje.into())),
+                    ErrorVinculo::Escritura(ErrorEscritura::Ubicacion) => Fallo::Guardado(compra::Error::Campo(
                         "id_ciudad".into(), "La ciudad seleccionada no existe.".into(),
                     )),
-                    ErrorEscritura::Duplicado => Fallo::Guardado(compra::Error::Conflicto(
+                    ErrorVinculo::Escritura(ErrorEscritura::Duplicado) => Fallo::Guardado(compra::Error::Conflicto(
                         "Esta persona ya tiene una ficha de cliente inactiva o eliminada. Revisa su ficha para poder facturar.",
                     )),
                     _ => Fallo::Http(StatusCode::SERVICE_UNAVAILABLE),

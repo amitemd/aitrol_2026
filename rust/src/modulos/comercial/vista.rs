@@ -15,6 +15,7 @@ pub struct Acciones {
     pub devolucion: bool,
     pub recepcion: bool,
     pub aprobaciones: bool,
+    pub bandeja_sri: bool,
 }
 
 pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &Pagina, acciones: &Acciones) -> String {
@@ -51,6 +52,10 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     let aprobaciones = if matches!(registro, Registro::OrdenCompra) && acciones.aprobaciones {
         r#"<a class="btn btn-outline-primary" href="/compras/ordenes-compra/aprobaciones">Aprobaciones</a>"#
     } else { "" };
+    let bandeja = if acciones.bandeja_sri && matches!(registro, Registro::Venta | Registro::RetencionCompra) {
+        let tipo = if matches!(registro, Registro::Venta) { "facturas" } else { "retenciones" };
+        format!(r#"<a class="btn btn-outline-primary" href="{}?tipo={tipo}" data-workspace-link="tributario.comprobantes-electronicos.{tipo}" data-workspace-label="Comprobantes electrónicos" data-workspace-forward>Comprobantes electrónicos</a>"#,super::electronicos::RUTA)
+    } else { String::new() };
     let titulos_auditoria = if auditoria_visible {
         "<th>Creado por</th><th>Creado el</th><th>Modificado por</th><th>Modificado el</th>"
     } else { "" };
@@ -58,7 +63,8 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
         r#"<div class="app-content-header clientes-cabecera">
       <div class="container-fluid d-flex flex-nowrap flex-md-wrap align-items-center justify-content-between gap-2 gap-md-3">
       <div class="d-flex align-items-center gap-2 gap-md-3 listado-cabecera-titulo"><span class="clientes-icono" aria-hidden="true"><i class="bi {icono}"></i></span>
-      <div><h1 class="mb-0 fs-3 fw-semibold">{titulo}</h1><p class="mb-0 text-body-secondary">{subtitulo}</p></div></div>{crear}{aprobaciones}</div></div>
+      <div><h1 class="mb-0 fs-3 fw-semibold">{titulo}</h1><p class="mb-0 text-body-secondary">{subtitulo}</p></div></div>
+      <div class="d-flex flex-wrap gap-2">{crear}{aprobaciones}{bandeja}</div></div></div>
       <div class="app-content"><div class="container-fluid"><div class="card clientes-directorio" data-ajax-list>
       <form action="{ruta}" method="get" class="row g-2 align-items-end m-0 p-3 border-bottom" role="search" data-ajax-search>
         <div class="col-12 col-sm-5 col-lg-4"><label class="form-label" for="q">Buscar</label>
@@ -368,7 +374,8 @@ pub fn formulario_compra(hoy: &str, periodo: u16, opciones: OpcionesFormularioCo
               </tr></thead><tbody data-xml-lineas></tbody></table></div>
               <template data-xml-fila><tr><td></td><td class="text-end"></td><td class="text-end"></td><td class="text-end"></td><td class="text-end"></td>
                 <td style="min-width: 15rem"><div data-xml-producto><select class="form-select" aria-label="Producto de la línea"
-                  data-select2-url="/compras/documentos/opciones/productos" data-select2-min="0" data-select2-placeholder="Sin producto · Gasto"><option value=""></option></select></div>
+                  data-select2-url="/compras/documentos/opciones/productos" data-select2-min="0" data-select2-notificar data-select2-placeholder="Buscar por código o nombre"><option value=""></option></select>
+                  <small class="d-block mt-1" data-xml-destino aria-live="polite"></small>{crear_producto}</div>
                   <label class="d-none" data-cotejo-vinculo><span class="visually-hidden">Línea de la orden de compra</span>
                     <select class="form-select" data-cotejo-linea data-select2-notificar disabled><option value="">Seleccionar línea de la orden</option></select>
                     <small class="text-body-secondary" data-cotejo-saldo></small></label></td></tr></template>

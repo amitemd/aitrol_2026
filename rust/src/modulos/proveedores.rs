@@ -27,6 +27,7 @@ use super::{
         },
     },
     configuracion::persistencia::marca,
+    comercial::cartera_proveedores::{COMPRAS, CUENTAS},
     directorios::{Consulta, Directorio, paginar},
     panel::{infraestructura as panel, presentacion::shell},
 };
@@ -199,7 +200,8 @@ async fn responder(estado: Estado, headers: HeaderMap, peticion: Peticion) -> Re
                             crear: cuenta.permiso("proveedores.lista", "escribir"),
                             editar: cuenta.permiso("proveedores.lista", "actualizar"),
                             eliminar: cuenta.permiso("proveedores.lista", "eliminar"),
-                            estado_cuenta: false,
+                            estado_cuenta: cuenta.permiso(CUENTAS, "leer"),
+                            compras: cuenta.permiso(COMPRAS, "leer"),
                         },
                     ),
                 )
@@ -209,7 +211,7 @@ async fn responder(estado: Estado, headers: HeaderMap, peticion: Peticion) -> Re
                     .map_err(db_error)?
                     .pop()
                     .ok_or(StatusCode::NOT_FOUND)?;
-                (FICHA, render_ficha(&proveedor, &VISTA))
+                (FICHA, render_ficha(&proveedor, &VISTA, cuenta.permiso(CUENTAS, "leer"), cuenta.permiso(COMPRAS, "leer")))
             }
             Peticion::Editar(id) => {
                 let datos = if let Some(id) = id {

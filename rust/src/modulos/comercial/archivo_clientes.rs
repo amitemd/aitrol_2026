@@ -16,6 +16,7 @@ pub(super) struct Opciones<'a> {
     pub volver: &'a str,
     pub asiento: bool,
     pub documentos: bool,
+    pub kardex: bool,
     pub respaldo: Option<&'a str>,
 }
 
@@ -55,10 +56,6 @@ pub(super) fn factura(
         .as_deref()
         .and_then(|dato| serde_json::from_str(dato).ok())
         .unwrap_or_default();
-    let codigos: Vec<String> = db.exec(
-        "SELECT COALESCE(p.codigo,'-') FROM com_lineas l LEFT JOIN inv_productos p ON p.id = l.id_producto AND p.id_empresa = l.id_empresa
-         WHERE l.id_empresa = ? AND l.id_documento = ? ORDER BY l.id", (ambito.empresa,d.id),
-    )?;
     let saldo = if d.anulado || compra {
         None
     } else {
@@ -231,17 +228,31 @@ pub(super) fn factura(
         detalle.motivo.as_deref(),
     );
     let mut lineas = String::new();
-    for (i, l) in detalle.lineas.iter().enumerate() {
-        let codigo = e(codigos.get(i).map(String::as_str).unwrap_or("-"));
+    for l in &detalle.lineas {
+        let codigo = e(l.codigo_producto.as_deref().unwrap_or("-"));
         let bodega = l.bodega.as_deref().map_or_else(String::new, |b| {
             format!(
                 r#"<small class="d-block text-body-secondary">Bodega: {}</small>"#,
                 e(b)
             )
         });
+        let mut destino = String::new();
+        if compra {
+            let (color, texto) = match l.destino_compra.as_str() {
+                "movimiento" => ("success", "Inventario · Entrada registrada"),
+                "recepcion" => ("success", "Inventario · Por recepción"),
+                "catalogo" => ("secondary", "Producto o servicio vinculado"),
+                _ => ("warning", "Gasto · Sin producto vinculado"),
+            };
+            write!(destino, r#"<div class="d-flex flex-wrap gap-2 align-items-center mt-1"><span class="badge text-bg-{color}">{texto}</span>"#).unwrap();
+            if let Some(id) = l.id_producto.filter(|_| opciones.kardex && color == "success") {
+                write!(destino, r#"<a class="small fw-normal" href="/inventarios/kardex?id_producto={id}" data-workspace-link="inventarios.kardex.producto.{id}" data-workspace-label="Kárdex · {codigo}" data-workspace-forward>Ver Kárdex</a>"#).unwrap();
+            }
+            destino.push_str("</div>");
+        }
         write!(
             lineas,
-            r#"<tr><td>{codigo}</td><th scope="row">{}{bodega}</th><td class="text-end">{}</td>
+            r#"<tr><td>{codigo}</td><th scope="row">{}{bodega}{destino}</th><td class="text-end">{}</td>
             <td class="text-end">{}</td><td class="text-end">{}</td></tr>"#,
             e(&l.descripcion),
             decimal(l.cantidad.into(), 1000, 3),

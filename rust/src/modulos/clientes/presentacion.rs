@@ -67,6 +67,7 @@ pub struct Acciones {
     pub crear: bool,
     pub editar: bool,
     pub estado_cuenta: bool,
+    pub compras: bool,
     pub eliminar: bool,
 }
 
@@ -209,20 +210,30 @@ fn menu_fila(cliente: &Cliente, directorio: &Directorio, acciones: Acciones) -> 
     if acciones.editar {
         write!(menu, r#"<a class="dropdown-item d-flex gap-2 align-items-center" href="{ruta}/{id}/edit" data-ajax-open="Editar {singular}">
             <i class="bi bi-pencil" aria-hidden="true"></i>Editar</a>"#).unwrap();
-        if acciones.estado_cuenta || acciones.eliminar {
+        if acciones.estado_cuenta || acciones.compras || acciones.eliminar {
             menu.push_str(r#"<hr class="dropdown-divider my-1">"#);
         }
     }
     if acciones.estado_cuenta {
-        write!(menu, r#"<a class="dropdown-item d-flex gap-2 align-items-center" href="/clientes/{id}/estado-de-cuenta"
-            data-workspace-link="clientes.estado-cuenta.{id}" data-workspace-label="Estado de cuenta" data-workspace-forward>
-            <i class="bi bi-wallet2" aria-hidden="true"></i>Estado de cuenta</a>"#).unwrap();
+        menu.push_str(&enlace_directorio(ruta, id, "estado-de-cuenta", "Estado de cuenta", "bi-wallet2", true));
+    }
+    if acciones.compras {
+        menu.push_str(&enlace_directorio(ruta, id, "compras", "Compras del proveedor", "bi-bag-check", true));
     }
     if acciones.eliminar {
         write!(menu, r#"<form method="post" action="{ruta}/{id}/eliminar" data-ajax-action data-ajax-urlencoded data-accion-confirmar="¿Eliminar {singular} {}?">
             <button type="submit" class="dropdown-item d-flex gap-2 align-items-center text-danger"><i class="bi bi-trash3" aria-hidden="true"></i>Eliminar</button></form>"#, escapar(&cliente.nombre)).unwrap();
     }
     menu_contextual(&format!("acciones-{plural}-{id}"), &menu)
+}
+
+fn enlace_directorio(ruta: &str, id: u64, destino: &str, titulo: &str, icono: &str, menu: bool) -> String {
+    let seccion = ruta.trim_start_matches('/');
+    let clave = if destino == "estado-de-cuenta" { "estado-cuenta" } else { destino };
+    let clase = if menu { "dropdown-item d-flex gap-2 align-items-center" } else { "btn btn-outline-primary" };
+    let reenviar = if menu || seccion == "proveedores" { " data-workspace-forward" } else { "" };
+    format!(r#"<a class="{clase}" href="{ruta}/{id}/{destino}" data-workspace-link="{seccion}.{clave}.{id}" data-workspace-label="{titulo}"{reenviar}>
+        <i class="bi {icono}{margen}" aria-hidden="true"></i>{titulo}</a>"#, margen = if menu { "" } else { " me-1" })
 }
 
 fn paginacion(pagina: &Pagina, filtros: &Filtros, ruta: &str) -> String {
@@ -277,7 +288,7 @@ fn paginacion(pagina: &Pagina, filtros: &Filtros, ruta: &str) -> String {
 }
 
 pub fn ficha(cliente: &Cliente, estado_cuenta: bool, tiene_foto: bool) -> String {
-    detalle(cliente, &CLIENTES, estado_cuenta, tiene_foto)
+    detalle(cliente, &CLIENTES, estado_cuenta, false, tiene_foto)
 }
 
 pub fn formulario(id: Option<u64>, edicion: &Edicion) -> String {
@@ -441,6 +452,12 @@ fn formulario_ficha(id: Option<u64>, edicion: &Edicion, vista: &Directorio, dest
         contactos.push_str(&campo(edicion, clave, etiqueta, limite, tipo, "col-md-4"));
     }
     let identificacion = escapar(edicion.valor("identificacion"));
+    let ayuda_identificacion = if destino.is_some() {
+        r#"<p class="form-text mb-0" id="ficha-ayuda-identificacion">Si la identificación ya está registrada, puedes guardar con ese dato. Si es nueva, completa el nombre.</p>"#
+    } else {
+        ""
+    };
+    let descripcion_identificacion = if destino.is_some() { r#" aria-describedby="ficha-ayuda-identificacion""# } else { "" };
     let checked = if id.is_none() || edicion.valor("activo") == "1" {
         " checked"
     } else {
@@ -458,7 +475,7 @@ fn formulario_ficha(id: Option<u64>, edicion: &Edicion, vista: &Directorio, dest
                         <div class="col-md-6"><label class="form-label" for="tipo_identificacion">Tipo de identificación</label>
                             <select class="form-select" id="tipo_identificacion" name="tipo_identificacion" required data-select2-url="/selectores/identificacion-cliente" data-select2-min="0">{opciones}</select></div>
                         <div class="col-md-6"><label class="form-label" for="identificacion">Identificación</label>
-                            <input class="form-control text-end" id="identificacion" name="identificacion" maxlength="30" value="{identificacion}" required autofocus></div>
+                            <input class="form-control text-end" id="identificacion" name="identificacion" maxlength="30" value="{identificacion}" required autofocus{descripcion_identificacion}>{ayuda_identificacion}</div>
                         {nombre}{anterior}{nacimiento}
                         <div class="col-12"><label class="form-label" for="observacion">Observación</label>
                             <textarea id="observacion" name="observacion" class="form-control" rows="2" maxlength="3000">{observacion}</textarea></div>
@@ -547,14 +564,15 @@ fn contacto(indice: &str, valores: &serde_json::Value) -> String {
     )
 }
 
-pub(in crate::modulos) fn render_ficha(cliente: &Cliente, directorio: &Directorio) -> String {
-    detalle(cliente, directorio, false, false)
+pub(in crate::modulos) fn render_ficha(cliente: &Cliente, directorio: &Directorio, estado_cuenta: bool, compras: bool) -> String {
+    detalle(cliente, directorio, estado_cuenta, compras, false)
 }
 
 fn detalle(
     cliente: &Cliente,
     directorio: &Directorio,
     estado_cuenta: bool,
+    compras: bool,
     tiene_foto: bool,
 ) -> String {
     let Directorio { singular, ruta, .. } = *directorio;
@@ -581,9 +599,12 @@ fn detalle(
     }
     let id = cliente.id;
     let estado_cuenta = if estado_cuenta {
-        format!(
-            r#"<a class="btn btn-outline-primary" href="/clientes/{id}/estado-de-cuenta" data-workspace-link="clientes.estado-cuenta.{id}" data-workspace-label="Estado de cuenta"><i class="bi bi-wallet2 me-1"></i>Estado de cuenta</a>"#
-        )
+        enlace_directorio(ruta, id, "estado-de-cuenta", "Estado de cuenta", "bi-wallet2", false)
+    } else {
+        String::new()
+    };
+    let compras = if compras {
+        enlace_directorio(ruta, id, "compras", "Compras del proveedor", "bi-bag-check", false)
     } else {
         String::new()
     };
@@ -598,7 +619,7 @@ fn detalle(
         r#"<div class="app-content py-3"><div class="container-fluid">
         <section class="card" data-ajax-form><h1 class="card-header fs-5">Detalle de {singular}</h1>
         <div class="card-body"><div class="d-flex gap-3 align-items-start">{foto}<div class="flex-grow-1"><dl class="row mb-0">{campos}</dl></div></div></div>
-        <div class="card-footer d-flex justify-content-end gap-2">{estado_cuenta}<a href="{ruta}" class="btn btn-outline-secondary" data-ajax-close>Cerrar</a></div></section>
+        <div class="card-footer d-flex flex-wrap justify-content-end gap-2">{estado_cuenta}{compras}<a href="{ruta}" class="btn btn-outline-secondary" data-ajax-close>Cerrar</a></div></section>
         </div></div>"#
     )
 }

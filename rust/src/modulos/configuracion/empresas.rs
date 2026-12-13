@@ -18,7 +18,7 @@ use crate::{
     vista_acceso::escapar as e,
 };
 
-mod firma;
+pub(in crate::modulos) mod firma;
 mod fiscal;
 mod vista;
 pub(crate) use fiscal::RUTA as RUTA_FISCAL;
@@ -273,6 +273,7 @@ async fn guardar(
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
     let cifrado = estado.cifrado_clinico.clone();
+    let proyecto = estado.raiz_proyecto.clone();
     administracion::ejecutar(estado, headers, Acceso::Permiso("empresas", "actualizar"), true, move |db, sesion| {
         verificar_empresa(sesion.empresa, id)?;
         let ruc = requerido(&datos, "ruc", 13)?;
@@ -291,7 +292,7 @@ async fn guardar(
         let logo = archivo(&datos, "logo", LIMITE_LOGO)?
             .map(|(_, bytes)| preparar_logo(&bytes)).transpose()?;
         let firma = archivo(&datos, "firma", 512 * 1024)?
-            .map(|(nombre, bytes)| firma::preparar(nombre, bytes, &datos, cifrado.as_deref())).transpose()?;
+            .map(|(nombre, bytes)| firma::preparar(&proyecto, nombre, bytes, &datos, cifrado.as_deref())).transpose()?;
         let fecha = super::persistencia::marca(db);
         db.escritura(|db| {
             bloquear_empresa(db, id)?;

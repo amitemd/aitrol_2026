@@ -25,7 +25,8 @@ use super::{
     vista::paginacion_tabla,
 };
 
-const CUENTAS: &str = "proveedores.reportes.cuentas-por-pagar";
+pub(in crate::modulos) const CUENTAS: &str = "proveedores.reportes.cuentas-por-pagar";
+pub(in crate::modulos) const COMPRAS: &str = "compras.documentos.index";
 const CARTERA: &str = "/proveedores/reportes/cuentas-por-pagar";
 const MOVIMIENTOS: &str = "caja-bancos.movimientos.index";
 const POR_PAGINA: u64 = 25;
@@ -86,6 +87,8 @@ pub(super) fn rutas() -> Router<Estado> {
             reporte(estado, headers, (permiso, ruta_reporte, titulo, vista), filtros)
         }))
     })
+    .route("/proveedores/{id}/estado-de-cuenta", get(estado_de_cuenta))
+    .route("/proveedores/{id}/compras", get(compras_proveedor))
     .route("/proveedores/pagos/{factura}/crear", get(formulario_pago))
     .route("/proveedores/pagos/{factura}", post(guardar_pago).layer(DefaultBodyLimit::max(8 * 1024)))
 }
@@ -134,7 +137,8 @@ fn facturas(db: &Conexion) -> String {
       GROUP BY p.id_factura_compra
     ), base AS (
       SELECT d.id,d.id_proveedor,d.numero,d.fecha,{vence} vence,
-        COALESCE(p.nombre,d.tercero) proveedor,d.importe+COALESCE(a.total,0)-COALESCE(o.total,0) saldo
+        COALESCE(p.nombre,d.tercero) proveedor,d.importe,COALESCE(a.total,0) ajuste,COALESCE(o.total,0) pagado,
+        d.importe+COALESCE(a.total,0)-COALESCE(o.total,0) saldo
       FROM contabilizados d CROSS JOIN cfg
       LEFT JOIN erp_proveedores p ON p.id_empresa=cfg.empresa AND p.id=d.id_proveedor
       LEFT JOIN ajustes a ON a.factura=d.id LEFT JOIN pagos o ON o.factura=d.id
@@ -142,6 +146,120 @@ fn facturas(db: &Conexion) -> String {
         OR LOWER(d.tercero) LIKE cfg.patron ESCAPE '!' OR LOWER(p.nombre) LIKE cfg.patron ESCAPE '!'
         OR LOWER(p.identificacion) LIKE cfg.patron ESCAPE '!')
     ), saldos AS (SELECT b.*,{dias} dias FROM base b CROSS JOIN cfg) ")
+}
+
+fn datos_proveedor(db: &mut Conexion, sesion: &administracion::Sesion, id: u64) -> Result<String, Error> {
+    if !sesion.cuenta.permiso("proveedores.lista", "leer") {
+        return Err(Error::Estado(StatusCode::FORBIDDEN));
+    }
+    db.exec_first("SELECT nombre FROM erp_proveedores WHERE id_empresa=? AND id=? AND deleted_at IS NULL", (sesion.empresa, id))?
+        .ok_or(Error::Estado(StatusCode::NOT_FOUND))
+}
+
+fn pagina_valida(filtros: &HashMap<String, String>) -> Result<u64, Error> {
+    filtros.get("page").map_or(Ok(1), |v| v.parse()).ok()
+        .filter(|p| (1..=100_000).contains(p)).ok_or(Error::Campo("page", "Selecciona una página válida."))
+}
+
+async fn estado_de_cuenta(
+    State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>, Query(filtros): Query<HashMap<String, String>>,
+) -> Response {
+    let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
+    administracion::ejecutar(estado, headers, Acceso::Operativo(CUENTAS, "leer"), false, move |db, sesion| {
+        let proveedor = datos_proveedor(db, &sesion, id)?;
+        let ambito = contexto(db, &sesion)?;
+        let (hoy, _) = fecha(db)?;
+        let corte = filtros.get("corte").filter(|v| !v.is_empty()).map_or(hoy.as_str(), String::as_str);
+        if !super::http::fecha_valida(corte) || corte > hoy.as_str() {
+            return Err(Error::Campo("corte", "Selecciona una fecha de corte hasta hoy."));
+        }
+        let pagina = pagina_valida(&filtros)?;
+        let entero = db.sql("SIGNED", "BIGINT");
+        let texto = db.sql("CHAR", "TEXT");
+        let consulta = format!("{} , del_proveedor AS (SELECT * FROM saldos WHERE id_proveedor=?)", facturas(db));
+        let params = (ambito.empresa, ambito.sucursal, corte, None::<String>, id);
+        let (total, saldo, vencido, pagado, credito): (u64,i64,i64,i64,i64) = db.exec_first(format!("{consulta}
+            SELECT COUNT(*), CAST(COALESCE(SUM(GREATEST(saldo,0)),0) AS {entero}),
+            CAST(COALESCE(SUM(CASE WHEN dias>0 THEN GREATEST(saldo,0) ELSE 0 END),0) AS {entero}),
+            CAST(COALESCE(SUM(pagado),0) AS {entero}),CAST(COALESCE(SUM(GREATEST(-saldo,0)),0) AS {entero}) FROM del_proveedor"), params)?.ok_or(Error::Base)?;
+        let filas: Vec<(u64,String,String,String,i64,i64,i64,i64)> = db.exec(format!("{consulta}
+            SELECT id,numero,CAST(fecha AS {texto}),CAST(vence AS {texto}),importe,CAST(ajuste AS {entero}),
+            CAST(pagado AS {entero}),CAST(saldo AS {entero}) FROM del_proveedor ORDER BY fecha DESC,id DESC LIMIT {POR_PAGINA} OFFSET ?"),
+            (ambito.empresa, ambito.sucursal, corte, None::<String>, id, (pagina-1)*POR_PAGINA))?;
+        let puede_ver_compras = sesion.cuenta.permiso(COMPRAS, "leer");
+        let puede_pagar = corte == hoy && sesion.cuenta.permiso(MOVIMIENTOS, "escribir");
+        let ruta = format!("/proveedores/{id}/estado-de-cuenta");
+        let mut html = encabezado("Estado de cuenta del proveedor", "bi-wallet2");
+        let compras = if puede_ver_compras { format!(r#"<a class="btn btn-outline-primary" href="/proveedores/{id}/compras">Ver compras del proveedor</a>"#) } else { String::new() };
+        write!(html, r#"<section class="card" data-ajax-list><div class="card-body"><div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
+            <div><h2 class="h5 mb-1">{}</h2><p class="small text-body-secondary mb-0">Facturas contabilizadas de la sucursal activa</p></div><div class="d-flex flex-wrap gap-2">{compras}
+            <a class="btn btn-outline-secondary" href="/proveedores">Proveedores</a></div></div>
+            <form class="row g-2 align-items-end mb-3" method="get" action="{ruta}" data-ajax-search>{}
+            <div class="col-sm-auto"><button class="btn btn-outline-primary">Consultar</button></div></form>
+            <div class="row g-2">"#, e(&proveedor), campo_corte(corte, &hoy)).unwrap();
+        for (titulo, importe) in [("Pendiente", saldo), ("Vencido", vencido), ("Pagado", pagado), ("A favor de la empresa", credito)] {
+            write!(html, r#"<div class="col-sm-6 col-xl-3"><div class="border rounded p-3"><span class="text-body-secondary small">{titulo}</span><strong class="d-block">USD {}</strong></div></div>"#, dinero(importe)).unwrap();
+        }
+        html.push_str(r#"</div></div><div class="table-responsive"><table class="table align-middle mb-0"><thead class="clientes-tabla-cabecera"><tr>
+            <th>Factura</th><th>Fecha</th><th>Vencimiento</th><th class="text-end">Facturado</th><th class="text-end">Ajustes y retenciones</th><th class="text-end">Pagado</th><th class="text-end">Saldo</th><th>Acciones</th></tr></thead><tbody>"#);
+        for (factura, numero, emision, vence, importe, ajuste, abono, saldo) in &filas {
+            write!(html, "<tr><th scope=\"row\">{}</th><td>{}</td><td>{}</td>", e(numero), e(emision), e(vence)).unwrap();
+            for valor in [importe, ajuste, abono, saldo] { celda_importe(&mut html, *valor); }
+            html.push_str(r#"<td><div class="d-flex flex-wrap gap-1">"#);
+            if puede_ver_compras { enlace_compra(&mut html, *factura); }
+            if puede_pagar && *saldo > 0 {
+                write!(html, r#"<a class="btn btn-sm btn-outline-primary" href="/proveedores/pagos/{factura}/crear" data-ajax-open="Registrar pago" data-ajax-icono="bi-cash-stack">Registrar pago</a>"#).unwrap();
+            }
+            html.push_str("</div></td></tr>");
+        }
+        if filas.is_empty() { sin_filas(&mut html, 8, "Sin facturas contabilizadas para este proveedor y corte."); }
+        pie(&mut html, &ruta, corte, "", pagina, total, filas.len());
+        sesion.pagina(db, "Estado de cuenta del proveedor", CUENTAS, &html)
+    }).await
+}
+
+fn enlace_compra(html: &mut String, id: u64) {
+    write!(html, r#"<a class="btn btn-sm btn-outline-primary" href="/compras/documentos/{id}" data-ajax-open="Detalle de compra">Ver compra</a>"#).unwrap();
+}
+
+async fn compras_proveedor(
+    State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>, Query(filtros): Query<HashMap<String, String>>,
+) -> Response {
+    let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
+    administracion::ejecutar(estado, headers, Acceso::Operativo(COMPRAS, "leer"), false, move |db, sesion| {
+        let proveedor = datos_proveedor(db, &sesion, id)?;
+        let ambito = contexto(db, &sesion)?;
+        let pagina = pagina_valida(&filtros)?;
+        let texto = db.sql("CHAR", "TEXT");
+        let base = "FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id_proveedor=? AND modulo='compras'
+            AND tipo='documentos' AND fecha>=? AND fecha<=?";
+        let desde = format!("{}-01-01", ambito.periodo);
+        let hasta = format!("{}-12-31", ambito.periodo);
+        let total: u64 = db.exec_first(format!("SELECT COUNT(*) {base}"), (ambito.empresa,ambito.sucursal,id,&desde,&hasta))?.unwrap_or(0);
+        let filas: Vec<(u64,String,String,u64,bool)> = db.exec(format!("SELECT id,numero,CAST(fecha AS {texto}),total,anulado_at IS NOT NULL
+            {base} ORDER BY fecha DESC,id DESC LIMIT {POR_PAGINA} OFFSET ?"),
+            (ambito.empresa,ambito.sucursal,id,&desde,&hasta,(pagina-1)*POR_PAGINA))?;
+        let mut html = encabezado("Compras del proveedor", "bi-bag-check");
+        let estado_cuenta = if sesion.cuenta.permiso(CUENTAS, "leer") {
+            format!(r#"<a class="btn btn-outline-primary" href="/proveedores/{id}/estado-de-cuenta">Estado de cuenta</a>"#)
+        } else { String::new() };
+        write!(html, r#"<section class="card" data-ajax-list><div class="card-body d-flex flex-wrap gap-2 justify-content-between align-items-center"><div>
+            <h2 class="h5 mb-1">{}</h2><p class="small text-body-secondary mb-0">Sucursal activa · Período {}</p></div>
+            <div class="d-flex flex-wrap gap-2">{estado_cuenta}<a class="btn btn-outline-secondary" href="/proveedores">Proveedores</a></div></div>
+            <div class="table-responsive"><table class="table align-middle mb-0"><thead class="clientes-tabla-cabecera"><tr>
+            <th>Factura</th><th>Fecha</th><th>Estado</th><th class="text-end">Total (USD)</th><th>Acciones</th></tr></thead><tbody>"#, e(&proveedor), ambito.periodo).unwrap();
+        for (factura,numero,fecha,total,anulada) in &filas {
+            let estado = if *anulada { "Anulada" } else { "Vigente" };
+            write!(html, r#"<tr><th scope="row">{}</th><td>{}</td><td>{estado}</td><td class="text-end">{}</td><td>"#,
+                e(numero), e(fecha), super::http::moneda(*total)).unwrap();
+            enlace_compra(&mut html, *factura);
+            html.push_str("</td></tr>");
+        }
+        if filas.is_empty() { sin_filas(&mut html, 5, "Sin compras registradas para este proveedor en la sucursal y período activos."); }
+        let nav = paginacion_tabla(pagina,total,POR_PAGINA,filas.len(), |p| format!("/proveedores/{id}/compras?page={p}"));
+        write!(html, r#"</tbody></table></div><div class="card-footer">{nav}</div></section></div></div>"#).unwrap();
+        sesion.pagina(db, "Compras del proveedor", COMPRAS, &html)
+    }).await
 }
 
 pub(in crate::modulos) fn saldo_pendiente(

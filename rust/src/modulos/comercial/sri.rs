@@ -9,6 +9,7 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
 
 use super::dominio::Detalle;
@@ -22,11 +23,23 @@ pub(super) fn consultar_compra(clave: &str) -> Result<String, &'static str> {
     if aitrol::fiscal::numero_de_compra(clave).is_none() {
         return Err("Ingresa una clave de 49 dígitos de una factura y con ambiente SRI válido.");
     }
-    let servidor = if clave.as_bytes()[23] == b'1' { "celcer.sri.gob.ec" } else { "cel.sri.gob.ec" };
-    let url = format!("https://{servidor}/comprobantes-electronicos-ws/AutorizacionComprobantesOffline");
+    interpretar_compra(&solicitar_autorizacion(clave)?, clave)
+}
+
+fn solicitar_autorizacion(clave: &str) -> Result<String, &'static str> {
     let consulta = format!(
         r#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:sri="http://ec.gob.sri.ws.autorizacion"><soap:Body><sri:autorizacionComprobante><claveAccesoComprobante>{clave}</claveAccesoComprobante></sri:autorizacionComprobante></soap:Body></soap:Envelope>"#
     );
+    solicitar(clave, "AutorizacionComprobantesOffline", &consulta)
+}
+
+fn solicitar(clave: &str, servicio: &str, consulta: &str) -> Result<String, &'static str> {
+    let servidor = match clave.as_bytes().get(23) {
+        Some(b'1') => "celcer.sri.gob.ec",
+        Some(b'2') => "cel.sri.gob.ec",
+        _ => return Err("El comprobante tiene un ambiente SRI inválido."),
+    };
+    let url = format!("https://{servidor}/comprobantes-electronicos-ws/{servicio}");
     let error = "No se pudo conectar con el servicio de autorización del SRI.";
     #[cfg(windows)]
     let curl = std::path::PathBuf::from(std::env::var_os("SystemRoot").ok_or(error)?)
@@ -49,28 +62,99 @@ pub(super) fn consultar_compra(clave: &str) -> Result<String, &'static str> {
     if !proceso.wait().map_err(|_| error)?.success() {
         return Err(error);
     }
-    interpretar_compra(std::str::from_utf8(&cuerpo).map_err(|_| error)?, clave)
+    String::from_utf8(cuerpo).map_err(|_| error)
 }
 
 fn interpretar_compra(cuerpo: &str, clave: &str) -> Result<String, &'static str> {
+    let resultado = interpretar_autorizacion(cuerpo, clave, "factura");
+    resultado.xml.ok_or_else(|| {
+        match resultado.estado {
+            "XML_INVALIDO" => "El SRI informa que la factura está autorizada. Aitrol no pudo verificar el XML recibido para esta clave. Carga el XML autorizado si ya lo descargaste del SRI.",
+            "EN_PROCESO" => "El SRI indica que la clave está en procesamiento. Vuelve a consultar con la misma clave.",
+            "NO_AUTORIZADO" => "El SRI reportó la factura como no autorizada. Verifica su estado en el portal del SRI.",
+            "SIN_RESPUESTA" => "El servicio de autorización del SRI devolvió cero comprobantes para esta clave. Si el portal muestra la factura autorizada, descarga el XML y cárgalo en Aitrol.",
+            _ => "Aitrol no pudo interpretar la respuesta de autorización del SRI. Puedes reintentar la consulta o cargar el XML autorizado.",
+        }
+    })
+}
+
+pub(super) struct Resultado {
+    pub estado: &'static str,
+    pub mensajes: Vec<String>,
+    pub xml: Option<String>,
+}
+
+impl Resultado {
+    pub(super) fn nuevo(estado: &'static str, mensaje: &str) -> Self {
+        Self { estado, mensajes: vec![mensaje.to_owned()], xml: None }
+    }
+}
+
+pub(super) fn consultar(clave: &str, tipo: &str) -> Resultado {
+    match solicitar_autorizacion(clave) {
+        Ok(cuerpo) => interpretar_autorizacion(&cuerpo, clave, tipo),
+        Err(error) => Resultado::nuevo("ERROR", error),
+    }
+}
+
+fn mensajes(respuesta: &super::xml::Nodo<'_>) -> Vec<String> {
+    respuesta.hijo("mensajes").into_iter().flat_map(|grupo| &grupo.hijos)
+        .filter(|nodo| nodo.nombre() == "mensaje")
+        .take(30)
+        .map(|nodo| format!("{} {} {}", nodo.valor("identificador"), nodo.valor("mensaje"), nodo.valor("informacionAdicional"))
+            .trim().chars().take(600).collect())
+        .collect()
+}
+
+pub(super) fn transmitir(clave: &str, xml: &str) -> Resultado {
+    let contenido = STANDARD.encode(xml);
+    let cuerpo = format!(r#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:sri="http://ec.gob.sri.ws.recepcion"><soap:Body><sri:validarComprobante><xml>{contenido}</xml></sri:validarComprobante></soap:Body></soap:Envelope>"#);
+    match solicitar(clave, "RecepcionComprobantesOffline", &cuerpo) {
+        Ok(cuerpo) => interpretar_recepcion(&cuerpo, clave),
+        Err(error) => Resultado::nuevo("RECEPCION_INCIERTA", error),
+    }
+}
+
+fn interpretar_recepcion(cuerpo: &str, clave: &str) -> Resultado {
+    let invalida = || Resultado::nuevo("RECEPCION_INCIERTA", "El SRI no confirmó la recepción del comprobante.");
+    let Ok(raiz) = super::xml::leer(cuerpo) else { return invalida(); };
+    let Some(respuesta) = raiz.hijo("Body").and_then(|nodo| nodo.hijo("validarComprobanteResponse"))
+        .and_then(|nodo| nodo.hijo("RespuestaRecepcionComprobante")) else { return invalida(); };
+    match respuesta.valor("estado") {
+        "RECIBIDA" => Resultado::nuevo("RECEPCION_CONFIRMADA", "El SRI recibió el XML firmado."),
+        "DEVUELTA" => {
+            let Some(documento) = respuesta.hijo("comprobantes").and_then(|nodo| nodo.hijo("comprobante"))
+                .filter(|documento| documento.valor("claveAcceso") == clave) else { return invalida(); };
+            let mensajes = mensajes(documento);
+            let estado = if mensajes.iter().any(|mensaje| mensaje.starts_with("70 ") || mensaje.starts_with("43 ")) {
+                "EN_PROCESO"
+            } else { "RECEPCION_RECHAZADA" };
+            Resultado { estado, mensajes, xml: None }
+        }
+        _ => invalida(),
+    }
+}
+
+fn interpretar_autorizacion(cuerpo: &str, clave: &str, tipo: &str) -> Resultado {
     let invalida = "Aitrol no pudo interpretar la respuesta de autorización del SRI. Puedes reintentar la consulta o cargar el XML autorizado.";
-    let raiz = super::xml::leer(cuerpo).map_err(|_| invalida)?;
-    let respuesta = raiz.hijo("Body")
+    let Ok(raiz) = super::xml::leer(cuerpo) else { return Resultado::nuevo("ERROR", invalida); };
+    let Some(respuesta) = raiz.hijo("Body")
         .and_then(|nodo| nodo.hijo("autorizacionComprobanteResponse"))
         .and_then(|nodo| nodo.hijo("RespuestaAutorizacionComprobante"))
-        .filter(|nodo| nodo.valor("claveAccesoConsultada") == clave)
-        .ok_or(invalida)?;
+        .filter(|nodo| nodo.valor("claveAccesoConsultada") == clave) else { return Resultado::nuevo("ERROR", invalida); };
     let mut hubo_autorizado = false;
     let mut hubo_rechazo = false;
     let en_proceso = |nodo: &super::xml::Nodo<'_>| nodo.hijo("mensajes").is_some_and(|mensajes| {
         mensajes.hijos.iter().any(|mensaje| mensaje.nombre() == "mensaje" && mensaje.valor("identificador") == "70")
     });
     let mut hubo_proceso = en_proceso(respuesta);
+    let mut avisos = mensajes(respuesta);
     for autorizacion in respuesta.hijo("autorizaciones").into_iter().flat_map(|nodo| &nodo.hijos) {
         if autorizacion.nombre() != "autorizacion" {
             continue;
         }
         hubo_proceso |= en_proceso(autorizacion);
+        avisos.extend(mensajes(autorizacion));
         match autorizacion.valor("estado") {
             "AUTORIZADO" => hubo_autorizado = true,
             "EN PROCESO" | "EN_PROCESO" | "PPR" => hubo_proceso = true,
@@ -84,7 +168,7 @@ fn interpretar_compra(cuerpo: &str, clave: &str) -> Result<String, &'static str>
         }
         let comprobante = autorizacion.valor("comprobante");
         let Ok(factura) = super::xml::leer(comprobante) else { continue };
-        if factura.nombre() != "factura" || !factura.hijo("infoTributaria").is_some_and(|info| {
+        if factura.nombre() != tipo || !factura.hijo("infoTributaria").is_some_and(|info| {
             info.valor("claveAcceso") == clave && clave.get(23..24) == Some(info.valor("ambiente"))
         }) {
             continue;
@@ -92,19 +176,22 @@ fn interpretar_compra(cuerpo: &str, clave: &str) -> Result<String, &'static str>
         let comprobante = comprobante.replace("]]>", "]]]]><![CDATA[>");
         let fecha = escapar(fecha);
         let ambiente = escapar(autorizacion.valor("ambiente"));
-        return Ok(format!("<autorizacion><estado>AUTORIZADO</estado><numeroAutorizacion>{clave}</numeroAutorizacion><fechaAutorizacion>{fecha}</fechaAutorizacion><ambiente>{ambiente}</ambiente><comprobante><![CDATA[{comprobante}]]></comprobante></autorizacion>"));
+        let xml = format!("<autorizacion><estado>AUTORIZADO</estado><numeroAutorizacion>{clave}</numeroAutorizacion><fechaAutorizacion>{fecha}</fechaAutorizacion><ambiente>{ambiente}</ambiente><comprobante><![CDATA[{comprobante}]]></comprobante></autorizacion>");
+        return Resultado { estado: "AUTORIZADO", mensajes: avisos, xml: Some(xml) };
     }
-    Err(if hubo_autorizado {
-        "El SRI informa que la factura está autorizada. Aitrol no pudo verificar el XML recibido para esta clave. Carga el XML autorizado si ya lo descargaste del SRI."
+    let (estado, mensaje) = if hubo_autorizado {
+        ("XML_INVALIDO", "El SRI informa autorización, pero el comprobante recibido no coincide con el documento consultado.")
     } else if hubo_proceso {
-        "El SRI indica que la clave está en procesamiento. Vuelve a consultar con la misma clave."
+        ("EN_PROCESO", "La clave sigue en procesamiento en el SRI.")
     } else if hubo_rechazo {
-        "El SRI reportó la factura como no autorizada. Verifica su estado en el portal del SRI."
+        ("NO_AUTORIZADO", "El SRI reportó el comprobante como no autorizado.")
     } else if respuesta.valor("numeroComprobantes") == "0" {
-        "El servicio de autorización del SRI devolvió cero comprobantes para esta clave. Si el portal muestra la factura autorizada, descarga el XML y cárgalo en Aitrol."
+        ("SIN_RESPUESTA", "El SRI todavía no registra un resultado para esta clave.")
     } else {
-        invalida
-    })
+        ("ERROR", invalida)
+    };
+    if avisos.is_empty() { avisos.push(mensaje.to_owned()); }
+    Resultado { estado, mensajes: avisos, xml: None }
 }
 
 #[cfg(test)]
@@ -176,6 +263,7 @@ pub(super) fn estados(
 pub(super) fn etiqueta(estado: &str) -> (&str, &str) {
     match estado {
         "PENDIENTE" => ("Pendiente de consulta", "text-bg-secondary"),
+        "FIRMADO" => ("XML firmado", "text-bg-info"),
         "SIN_RESPUESTA" => ("Sin registro en el SRI", "text-bg-secondary"),
         "EN_PROCESO" => ("En proceso", "text-bg-warning"),
         "ERROR" => ("Consulta fallida", "text-bg-warning"),
@@ -183,12 +271,14 @@ pub(super) fn etiqueta(estado: &str) -> (&str, &str) {
         "AUTORIZADO" => ("Autorizado", "text-bg-success"),
         "RECEPCION_CONFIRMADA" => ("Recepción confirmada", "text-bg-info"),
         "RECEPCION_INCIERTA" => ("Recepción incierta", "text-bg-warning"),
+        "RECEPCION_RECHAZADA" => ("Devuelto por el SRI", "text-bg-danger"),
+        "XML_INVALIDO" => ("Autorización por verificar", "text-bg-warning"),
         "DEVUELTA" => ("Devuelta", "text-bg-danger"),
         _ => (estado, "text-bg-secondary"),
     }
 }
 
-pub(super) fn log(db: &mut Conexion, empresa: u64, detalle: &Detalle) -> mysql::Result<String> {
+pub(super) fn log(db: &mut Conexion, empresa: u64, detalle: &Detalle, puede_revisar: bool) -> mysql::Result<String> {
     let d = &detalle.documento;
     let fecha = db.sql(
         "DATE_FORMAT(created_at,'%Y-%m-%d %H:%i:%s')",
@@ -243,7 +333,11 @@ pub(super) fn log(db: &mut Conexion, empresa: u64, detalle: &Detalle) -> mysql::
         }
         html.push_str("</section>");
     }
-    html.push_str(r#"</div><div class="card-footer text-end"><a href="/ventas/documentos" class="btn btn-outline-secondary" data-ajax-close>Cerrar</a></div></section></div></div>"#);
+    let revisar = if puede_revisar {
+        format!(r#"<a class="btn btn-outline-primary" href="{}/facturas/{}" data-workspace-link="tributario.comprobante.factura.{}" data-workspace-label="Estado SRI" data-workspace-forward>Procesar comprobante</a>"#,
+            super::electronicos::RUTA,d.id,d.id)
+    } else { String::new() };
+    write!(html,r#"</div><div class="card-footer d-flex justify-content-end gap-2">{revisar}<a href="/ventas/documentos" class="btn btn-outline-secondary" data-ajax-close>Cerrar</a></div></section></div></div>"#).unwrap();
     Ok(html)
 }
 

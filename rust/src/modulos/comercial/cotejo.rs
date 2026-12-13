@@ -344,7 +344,7 @@ pub(super) fn guardar(
         }
         let asiento = publicar_asiento(db,ambito.empresa,actor.id,id,&factura.fecha,
             &format!("Compra cotejada · {}",factura.numero),partidas)?;
-        Ok(Guardada {id,numero:factura.numero,subtotal:factura.subtotal,impuesto:factura.impuesto,asiento:Some(asiento)})
+        Ok(Guardada {id,numero:factura.numero,subtotal:factura.subtotal,impuesto:factura.impuesto,asiento})
     })
 }
 
@@ -449,22 +449,7 @@ fn partidas_cotejo(
     factura: &Factura,
     cotejo: &Cotejo,
 ) -> Result<Vec<(u64, u64, u64)>, Error> {
-    let inicio = db.sql("CAST(fecha_inicio AS CHAR)", "CAST(fecha_inicio AS TEXT)");
-    let reglas: Option<String> = db.exec_first(
-        format!(
-            "SELECT reglas FROM co_integraciones
-        WHERE id_empresa = ? AND activa AND {inicio} <= ? FOR UPDATE"
-        ),
-        (empresa, &factura.fecha),
-    )?;
-    let reglas: Value = reglas
-        .and_then(|reglas| serde_json::from_str(&reglas).ok())
-        .ok_or_else(|| {
-            campo(
-                "contabilidad",
-                "Activa la contabilización automática para la fecha de la factura.",
-            )
-        })?;
+    let reglas = compra::reglas_contables(db, empresa, &factura.fecha)?;
     let mut por_recepcion = BTreeMap::new();
     for aplicacion in &cotejo.aplicaciones {
         *por_recepcion.entry(aplicacion.recepcion).or_insert(0_u64) += aplicacion.base;
@@ -730,7 +715,7 @@ mod pruebas {
         let primera = guardar(&mut db, &ambito, actor(true), "2026-01-15", 70, &datos).unwrap();
         assert_eq!((primera.subtotal, primera.impuesto), (2400, 288));
         let partida_doble: Vec<(u64,u64,u64)> = db.exec("SELECT id_cuenta,debe,haber FROM co_lineas WHERE id_asiento = ? ORDER BY id_cuenta",
-            (primera.asiento.unwrap(),)).unwrap();
+            (primera.asiento,)).unwrap();
         assert_eq!(
             partida_doble,
             vec![
@@ -923,7 +908,7 @@ mod pruebas {
                 "SELECT l.id_cuenta,l.haber,l.debe FROM co_asientos a
             JOIN co_lineas l ON l.id_empresa = a.id_empresa AND l.id_asiento = a.id
             WHERE a.id_reversa_de = ? AND a.origen = 'comercial.anulacion' ORDER BY l.id_cuenta",
-                (primera.asiento.unwrap(),),
+                (primera.asiento,),
             )
             .unwrap();
         assert_eq!(reversa_compra, partida_doble);

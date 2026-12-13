@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use mysql::{Params, Value};
 
 use crate::{
@@ -324,34 +326,84 @@ fn asegurar_persona(
         (tipo, identificacion))?.ok_or(mysql::Error::DriverError(mysql::DriverError::UnexpectedPacket))
 }
 
+pub(in crate::modulos) enum ErrorVinculo {
+    Campo(&'static str, &'static str),
+    Escritura(ErrorEscritura),
+}
+
+impl From<mysql::Error> for ErrorVinculo {
+    fn from(error: mysql::Error) -> Self {
+        Self::Escritura(error.into())
+    }
+}
+
 pub(in crate::modulos) fn vincular_para_factura(
     db: &mut Conexion,
     empresa: u64,
     usuario: u64,
-    datos: DatosCliente,
-) -> Result<(u64, String), ErrorEscritura> {
+    entrada: &HashMap<String, String>,
+) -> Result<(u64, String), ErrorVinculo> {
+    use super::aplicacion::{validar, validar_identificacion, validar_perfil};
+    let campo = |(clave, mensaje)| ErrorVinculo::Campo(clave, mensaje);
+    let (tipo, identificacion) = validar_identificacion(entrada).map_err(campo)?;
     db.escritura(|tx| {
-        validar_ciudad(tx, &datos)?;
-        let campos: Vec<_> = datos.persona.iter().map(|(campo, valor)| (*campo, valor.as_deref())).collect();
-        let persona = asegurar_persona(tx, datos.tipo, &datos.identificacion, usuario, &campos)?;
+        let existente: Option<(u64, bool, String)> = tx.exec_first(
+            "SELECT c.id, c.activo AND c.deleted_at IS NULL,
+                    TRIM(CONCAT(COALESCE(p.nombre,''),' ',COALESCE(p.apellido,'')))
+             FROM erp_clientes c JOIN personas p ON p.id = c.id_persona
+             WHERE c.id_empresa = ? AND p.id_tipo_identificacion = ? AND p.identificacion = ?",
+            (empresa, tipo, &identificacion),
+        )?;
+        if let Some((cliente, activo, nombre)) = existente {
+            return if activo {
+                Ok((cliente, format!("{identificacion} · {nombre}")))
+            } else {
+                Err(ErrorVinculo::Escritura(ErrorEscritura::Duplicado))
+            };
+        }
+
+        let persona: Option<u64> = tx.exec_first(
+            "SELECT id FROM personas WHERE id_tipo_identificacion = ? AND identificacion = ?",
+            (tipo, &identificacion),
+        )?;
+        let (persona, perfil) = if let Some(persona) = persona {
+            let bloqueada: Option<u64> = tx.exec_first(
+                "SELECT id FROM personas WHERE id = ? AND id_tipo_identificacion = ? AND identificacion = ? FOR UPDATE",
+                (persona, tipo, &identificacion),
+            )?;
+            (bloqueada.ok_or(ErrorVinculo::Escritura(ErrorEscritura::NoExiste))?, None)
+        } else {
+            let datos = validar(entrada).map_err(campo)?;
+            validar_ciudad(tx, &datos).map_err(ErrorVinculo::Escritura)?;
+            let campos: Vec<_> = datos.persona.iter()
+                .map(|(campo, valor)| (*campo, valor.as_deref()))
+                .collect();
+            let persona = asegurar_persona(tx, tipo, &identificacion, usuario, &campos)?;
+            (persona, Some(datos.perfil))
+        };
+        // La persona queda bloqueada antes de comprobar si otra solicitud ya vinculó al cliente.
         let existente: Option<(u64, bool)> = tx.exec_first(
             "SELECT id, activo AND deleted_at IS NULL FROM erp_clientes
              WHERE id_empresa = ? AND id_persona = ? FOR UPDATE", (empresa, persona))?;
         let cliente = match existente {
             Some((id, true)) => id,
-            Some((_, false)) => return Err(ErrorEscritura::Duplicado),
+            Some((_, false)) => return Err(ErrorVinculo::Escritura(ErrorEscritura::Duplicado)),
             None => {
                 let marca = marca(tx);
+                let perfil = match perfil {
+                    Some(perfil) => perfil,
+                    None => validar_perfil(entrada).map_err(campo)?,
+                };
                 super::super::empresas::insertar_id(tx, &format!(
                     "INSERT INTO erp_clientes (id_empresa,id_persona,activo,perfil,id_usuario_creacion,created_at,updated_at)
-                     VALUES (?,?,TRUE,?,?,{marca},{marca})"), (empresa, persona, datos.perfil.to_string(), usuario))?
+                     VALUES (?,?,TRUE,?,?,{marca},{marca})"), (empresa, persona, perfil.to_string(), usuario))?
             }
         };
         let nombre: String = tx.exec_first(
-            "SELECT TRIM(CONCAT(COALESCE(nombre,''),' ',COALESCE(apellido,''))) FROM personas WHERE id = ?",
+            "SELECT TRIM(CONCAT(COALESCE(nombre,''),' ',COALESCE(apellido,''))) FROM personas WHERE id = ? FOR UPDATE",
             (persona,),
-        )?.ok_or(ErrorEscritura::NoExiste)?;
-        Ok((cliente, format!("{} · {nombre}", datos.identificacion)))
+        )?.ok_or(ErrorVinculo::Escritura(ErrorEscritura::NoExiste))?;
+        Ok((cliente, format!("{identificacion} · {nombre}")))
     })
 }
 

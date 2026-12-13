@@ -6,9 +6,9 @@ use super::dominio::{
 use super::dominio::{Cliente, ErrorRepositorio, Filtros, Pagina, RepositorioClientes};
 use std::collections::HashMap;
 
-pub fn validar(
+pub(super) fn validar_identificacion(
     datos: &HashMap<String, String>,
-) -> Result<DatosCliente, (&'static str, &'static str)> {
+) -> Result<(u64, String), (&'static str, &'static str)> {
     let campo = |clave| datos.get(clave).map_or("", |valor| valor.trim());
     let tipo = campo("tipo_identificacion");
     let numero = campo("identificacion");
@@ -33,6 +33,14 @@ pub fn validar(
             },
         ));
     }
+    Ok((id_tipo, numero.to_ascii_uppercase()))
+}
+
+pub fn validar(
+    datos: &HashMap<String, String>,
+) -> Result<DatosCliente, (&'static str, &'static str)> {
+    let (tipo, identificacion) = validar_identificacion(datos)?;
+    let campo = |clave| datos.get(clave).map_or("", |valor| valor.trim());
     let primer_nombre = campo("primer_nombre");
     let nombres = if primer_nombre.is_empty() {
         campo("nombres").to_owned()
@@ -104,6 +112,19 @@ pub fn validar(
         }
         persona.push(("id_ciudad", opcional(ciudad)));
     }
+    Ok(DatosCliente {
+        tipo,
+        identificacion,
+        activo: campo("activo") == "1",
+        persona,
+        perfil: validar_perfil(datos)?,
+    })
+}
+
+pub(super) fn validar_perfil(
+    datos: &HashMap<String, String>,
+) -> Result<serde_json::Value, (&'static str, &'static str)> {
+    let campo = |clave| datos.get(clave).map_or("", |valor| valor.trim());
     let coordenada = |clave, maximo: f64| {
         campo(clave)
             .parse::<f64>()
@@ -168,13 +189,10 @@ pub fn validar(
             contactos.push(contacto);
         }
     }
-    Ok(DatosCliente {
-        tipo: id_tipo,
-        identificacion: numero.to_ascii_uppercase(),
-        activo: campo("activo") == "1",
-        persona,
-        perfil: serde_json::json!({"zona": opcional(campo("zona")), "latitud": lat, "longitud": lng, "contactos": contactos}),
-    })
+    let zona = campo("zona");
+    Ok(serde_json::json!({
+        "zona": (!zona.is_empty()).then_some(zona), "latitud": lat, "longitud": lng, "contactos": contactos,
+    }))
 }
 
 pub fn guardar(

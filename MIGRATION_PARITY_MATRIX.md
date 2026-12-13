@@ -8,6 +8,13 @@
 | Migraciones desde Mantenimiento | El trabajador de Laravel ejecuta las migraciones pendientes después del despliegue desde Git y también como acción independiente. | El trabajador admite el perfil de Rust y verifica el destino. Las siete acciones sin Git completaron la cola en PostgreSQL descartable con nombres físicos. Las pruebas comprueban migración, reversión, bloqueo entre procesos y cierre de la solicitud. Git se probó con procesos simulados. |
 | Hora de las tarjetas de Mantenimiento | Laravel registra la ejecución en UTC. | Las vistas de Rust y Laravel comparten el formato de Guayaquil al abrir el panel y al actualizar su estado. Se verificó el cambio de día al convertir desde UTC. |
 
+## Comprobantes electrónicos del SRI
+
+| Flujo | Referencia Laravel | Rust nativo |
+| --- | --- | --- |
+| Certificado y firma | Empresas valida el PKCS#12 y `FirmaSri` aplica XAdES-BES. | El alta nativa usa el mismo firmador desde PHP CLI y conserva el cifrado compatible por empresa. |
+| Factura XML, recepción y autorización | `FirmaLocalFactura` genera la factura y presenta su historial SRI. | La bandeja tributaria genera, firma, descarga y consulta comprobantes y reutiliza los XML de retenciones y guías. Reutiliza la clave al reprocesar y conserva la espera de una recepción confirmada o en procesamiento. |
+
 ## Formularios dinámicos
 
 | Flujo | Referencia Laravel | Rust nativo y evidencia |
@@ -21,6 +28,7 @@
 | Nueva compra | El alta muestra un importador de XML y SRI, el proveedor y comprobante, las líneas de productos y el resumen lateral. | Rust reutiliza los estilos de la copia y mantiene las zonas del editor. El selector entrega el IVA del catálogo y la pantalla calcula los totales por línea y de la compra. La autorización SRI se verifica con una respuesta sintética. |
 | Nueva factura de venta | El alta muestra el contacto, las líneas con IVA y bodega, los datos adicionales y el resumen lateral. | Rust reutiliza la hoja de estilos de la copia, consulta las tarifas vigentes y los datos del cliente de la empresa y conserva las zonas del diseñador. En Edge con datos de prueba se verificaron el diseño adaptable, los importes y el envío de los dos grupos de datos adicionales. |
 | Nuevo cliente desde una factura | Ventas vincula Personas como clientes de la empresa con permiso de escritura en Ventas y Clientes. | Rust ofrece el alta en una ventana dentro de la factura y devuelve el cliente para seleccionarlo. La prueba HTTP en PostgreSQL comprobó la creación en las dos tablas, la reutilización por identificación, el aislamiento entre empresas, el rechazo de una ficha inactiva y el permiso de Clientes. |
+| Alta desde factura con solo identificación | Clientes y Personas conservan una referencia común por `id_persona`. | Rust selecciona el cliente activo de la empresa o vincula la persona existente mediante `id_persona`. Solo solicita el nombre al crear una persona nueva. |
 | Menú y autorización | Dos destinos con permisos de lectura, escritura y actualización. | Enlaces activos para el rol Sistemas de la empresa y para el superadministrador. HTTP en MariaDB descartable comprobó ambos enlaces, el rechazo a un administrador de empresa y el aislamiento entre empresas. |
 | Diseñador, sandbox y publicación | Borrador editable, prueba de la revisión y publicación versionada. | Las rutas nativas comparten las tablas de formularios. HTTP comprobó alta, rechazo antes de probar, validación del sandbox y publicación. |
 | Formulario publicado y respuestas | Consulta de la versión vigente y de sus respuestas cifradas. | HTTP comprobó consulta, envío, reintento sin duplicados, lectura cifrada y separación entre prueba y respuesta real. |
@@ -108,6 +116,8 @@ Las dos instalaciones PHP registran los mismos métodos, rutas, controladores y 
 La selección inicial de sucursal usa tarjetas y asigna el período actual en Laravel y Rust. Las pruebas HTTP cubren el aislamiento por empresa y el cambio posterior de período.
 El guardado web y la anulación local de facturas de venta tienen pruebas PostgreSQL de persistencia, asientos y reversión de inventario. El cotejo visual y la equivalencia de las rutas con token siguen pendientes.
 La importación web de compras por XML y la retención sobre una compra importada tienen pruebas HTTP y PostgreSQL. Las pruebas verifican los importes, el archivo guardado, el aislamiento por empresa y la reversión ante fallos contables.
+El alta nativa de facturas de compra, manual, por archivo XML, por clave de acceso y por cotejo, exige un asiento vinculado en la misma transacción. La confirmación requiere integración contable vigente, cuentas válidas, período abierto e importes para contabilizar.
+El directorio nativo de Proveedores agrega el estado de cuenta por proveedor y el acceso al historial de compras. El estado de cuenta comparte el cálculo y los permisos del reporte nativo de cartera. En Rust, la revisión del XML indica el efecto de vincular cada producto y el detalle de la compra muestra la bodega y el acceso autorizado al Kárdex según el movimiento registrado.
 El cotejo XML con recepciones parciales deja aplicaciones y un asiento de cuentas por pagar sin duplicar el inventario. El flujo usa recepciones ya contabilizadas.
 Rust registra y anula recepciones de compra desde el detalle de la orden. Actualiza el kárdex y contabiliza la cuenta transitoria en la misma transacción.
 Rust registra órdenes de compra y aplica una política de aprobación por monto. El historial conserva al autor, al revisor y el resultado de la decisión.

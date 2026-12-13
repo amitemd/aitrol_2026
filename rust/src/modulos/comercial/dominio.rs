@@ -139,6 +139,9 @@ pub struct AplicacionRecepcion {
 
 pub struct Linea {
     pub descripcion: String,
+    pub id_producto: Option<u64>,
+    pub codigo_producto: Option<String>,
+    pub destino_compra: String,
     pub bodega: Option<String>,
     pub tipo_retencion: Option<String>,
     pub codigo_retencion: Option<String>,

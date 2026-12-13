@@ -102,6 +102,10 @@ impl CifradoClinico {
         self.cifrar(plano.into_bytes())
     }
 
+    pub(crate) fn abrir_certificado(&self, contenido: &str) -> Result<Value, CifradoInvalido> {
+        serde_json::from_slice(&self.descifrar(contenido, MAX_CONTENIDO)?).map_err(|_| CifradoInvalido)
+    }
+
     pub(crate) fn cifrar(&self, mut bytes: Vec<u8>) -> Result<String, CifradoInvalido> {
         let mut iv = [0u8; 16];
         getrandom::fill(&mut iv).map_err(|_| CifradoInvalido)?;

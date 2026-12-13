@@ -19,6 +19,8 @@ mod trazabilidad;
 mod respaldo;
 mod reportes_web;
 mod sri;
+mod electronicos;
+mod factura_xml;
 mod tesoreria;
 pub(crate) use tesoreria::listados::ruta_menu as ruta_tesoreria;
 pub(crate) use tesoreria::listados::icono_menu as icono_tesoreria;
