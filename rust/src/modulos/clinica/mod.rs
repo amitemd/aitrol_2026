@@ -20,3 +20,4 @@ mod receta;
 mod seguimiento;
 mod servicios;
 mod vista;
+mod valoracion;

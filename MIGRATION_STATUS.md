@@ -2,6 +2,12 @@
 
 ## Cuenta y expediente hospitalario en Rust
 
+La captura de texto de Hospitalización convierte los campos a mayúsculas al escribir y al guardar. El autoguardado de Emergencia recibe el texto convertido. Los valores técnicos en sus campos dedicados, como unidades de laboratorio, dosis con unidad y referencias externas, conservan su escritura.
+
+Triaje y Valoración guardan automáticamente y muestran el estado en el panel. Los demás flujos de registro clínico conservan sus acciones explícitas. La valoración incorpora alergias de selección múltiple con texto libre, antecedentes por categoría con catálogo y detalle contextual, y diagnósticos CIE-10 presuntivos y definitivos. El 008 refleja esos datos y la alerta de alergias del perfil está disponible desde la estancia.
+
+La solicitud de Cirugía desde Emergencia usa Select2 para el procedimiento, el quirófano y el equipo responsable. Reutiliza las categorías de procedimientos quirúrgicos, los quirófanos de la agenda y de Ambulatorio y los profesionales activos de la empresa. La prueba HTTP en PostgreSQL descartable comprobó las tres selecciones, el aislamiento entre empresas y el guardado único ante reintentos.
+
 Desde la estancia, el personal registra medicamentos administrados, dietas entregadas, insumos utilizados y servicios realizados. Las nuevas prescripciones de Farmacia identifican el medicamento del catálogo. Enfermería puede registrar su administración cuando Farmacia completa la orden, con validación del producto y constancia clínica cifrada. Las bases anteriores conservan sus órdenes y requieren una prescripción vinculada para este nuevo registro.
 
 **Ventas → Cuentas hospitalarias** permite revisar los consumos por estancia, asignar pagador y bodega, documentar omisiones y facturar hasta 100 cargos aprobados por pagador en cada comprobante. El motor nativo guarda factura, asiento, movimiento de inventario y vínculo con los cargos en la misma transacción. Las salidas de stock de estos consumos se producen al facturar. El expediente clínico y la cuenta administrativa presentan información según sus permisos.

@@ -26,7 +26,7 @@ use crate::{
 };
 
 use super::hospital::{
-    abierta, cerrar, exigir, id_valido, inicio_ficha, opciones, requerido, texto,
+    abierta, cerrar, exigir, id_valido, inicio_ficha, opciones, requerido, requerido_mayusculo, texto, texto_mayusculo,
 };
 
 pub(crate) const RUTA_ADMIN: &str = "/administracion/cuentas-hospitalarias";
@@ -224,7 +224,7 @@ async fn consumos(
                 <select name="id_producto" data-select2-url="/hospital/consumos/productos" data-select2-min="0" required><option value="">Buscar por nombre o código</option></select></label>
                 <label>Cantidad en la unidad del catálogo<input name="cantidad" type="number" min="0.001" max="1000000" step="0.001" required></label>
                 <details><summary>Datos de administración de medicamentos</summary>
-                    <label>Dosis administrada y unidad<input name="dosis" maxlength="100"></label>
+                    <label>Dosis administrada y unidad<input name="dosis" maxlength="100" data-hosp-conservar-texto></label>
                     <label>Vía de administración<input name="via" maxlength="80"></label>
                     <label>Fecha y hora de administración<input type="datetime-local" name="administrado_en"></label>
                 </details>
@@ -290,7 +290,11 @@ async fn registrar(
             let anterior: Option<Registro>=db.exec_first(
                 "SELECT id_usuario,tipo,cantidad_milesimas,id_solicitud,id_producto,detalle FROM hosp_consumos WHERE id_estancia=? AND clave=?",(id,clave))?;
             if let Some((actor,registrado,unidades,referencia,articulo,detalle))=anterior {
-                let detalle = detalle.map(|dato| cifrado.abrir(&dato).map_err(|_|Error::Base)).transpose()?;
+                let detalle = detalle.map(|dato| cifrado.abrir(&dato).map_err(|_|Error::Base)).transpose()?.map(|mut dato| {
+                    if let Some(texto)=dato.as_str() { return json!(texto.to_uppercase()); }
+                    super::hospital::normalizar_campos_guardados(&mut dato,&["nota","via"]);
+                    dato
+                });
                 if actor==s.cuenta.usuario.id && registrado==tipo && unidades==cantidad && referencia==orden
                     && articulo==producto && detalle==nota {
                     return Ok(());
@@ -318,9 +322,9 @@ async fn registrar(
 }
 
 fn datos_consumo(datos:&Value,tipo:&str)->Result<Option<Value>,Error> {
-    let nota=texto(datos,"detalle",2000)?;
+    let nota=texto_mayusculo(datos,"detalle",2000)?;
     let dosis=texto(datos,"dosis",100)?;
-    let via=texto(datos,"via",80)?;
+    let via=texto_mayusculo(datos,"via",80)?;
     let momento=texto(datos,"administrado_en",16)?;
     if dosis.is_some() || via.is_some() || momento.is_some() {
         if tipo!="medicamento" {
@@ -543,7 +547,7 @@ async fn revisar(
             let marca=marca(db);
             match datos["accion"].as_str(){
                 Some("omitir")=>{
-                    let motivo=requerido(&datos,"motivo",255)?;
+                    let motivo=requerido_mayusculo(&datos,"motivo",255)?;
                     db.exec_drop(&format!("UPDATE hosp_consumos SET estado='omitido',motivo_revision=?,id_revisor=?,updated_at={marca} WHERE id=?"),
                         (motivo,s.cuenta.usuario.id,cargo))?;
                 }

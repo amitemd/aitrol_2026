@@ -10,6 +10,32 @@ function avisoClinico(icon, titleText, text, opciones = {}) {
     });
 }
 
+const textoHospitalario = [
+    '.hosp-main :is(textarea, input:not([type]), input[type="text"], input[type="search"])[name]',
+    '.hosp-main [data-ed-detalle] input',
+    'form[action^="/administracion/cuentas-hospitalarias/"] input[name="motivo"]',
+].join(", ");
+
+function escribirMayusculasHospital(evento) {
+    const campo = evento.target;
+    if (evento.isComposing || !campo.matches?.(textoHospitalario) ||
+        campo.readOnly || campo.disabled || campo.hasAttribute("data-hosp-conservar-texto") ||
+        campo.inputMode === "numeric" || campo.inputMode === "decimal") return;
+
+    const anterior = campo.value;
+    const mayusculas = anterior.toLocaleUpperCase("es");
+    if (anterior === mayusculas || (campo.maxLength >= 0 && mayusculas.length > campo.maxLength)) return;
+    const {selectionStart, selectionEnd, selectionDirection} = campo;
+    campo.value = mayusculas;
+    if (selectionStart !== null && selectionEnd !== null) {
+        campo.setSelectionRange(anterior.slice(0, selectionStart).toLocaleUpperCase("es").length,
+            anterior.slice(0, selectionEnd).toLocaleUpperCase("es").length, selectionDirection);
+    }
+}
+
+document.addEventListener("input", escribirMayusculasHospital, true);
+document.addEventListener("compositionend", escribirMayusculasHospital, true);
+
 const panelesCreacion = ["nuevo-turno", "nuevo-piso", "nueva-habitacion"]
     .map((id) => document.getElementById(id))
     .filter((panel) => panel instanceof HTMLDetailsElement);
@@ -471,12 +497,14 @@ if (estanciaClinica) {
 
 for (const formulario of document.querySelectorAll("[data-emergencia-autoguardado]")) {
     const estado = formulario.querySelector("[data-emergencia-estado]");
-    const boton = formulario.querySelector("[type='submit']");
+    const alergias = formulario.querySelector("[data-ed-alergias]");
+    const alerta = formulario.querySelector("[data-ed-alergias-alerta]");
     let cambio = 0;
     let guardado = 0;
     let guardando = false;
     let pendiente;
     let temporizador;
+    let reintentos = 0;
     const presion = [...formulario.querySelectorAll("[data-emergencia-presion]")];
     function requerirParDePresion() {
         const iniciada = presion.some(campo => campo.value.trim());
@@ -484,13 +512,32 @@ for (const formulario of document.querySelectorAll("[data-emergencia-autoguardad
     }
     requerirParDePresion();
 
+    if (alergias) {
+        const mostrarAlergias = () => {
+            const nombres = [...alergias.selectedOptions].map(opcion => opcion.text);
+            alerta.textContent = nombres.length ? "Alergias registradas · " + nombres.join(" · ") : "Sin alergias registradas en el perfil hospitalario.";
+            alerta.classList.toggle("amb-allergy-note", nombres.length > 0);
+        };
+        mostrarAlergias();
+        if (window.jQuery?.fn.select2) {
+            window.jQuery(alergias).select2({
+                width: "100%", tags: true, maximumSelectionLength: 20,
+                createTag: ({term}) => {
+                    const valor = term.trim().toLocaleUpperCase("es");
+                    return valor && valor.length <= 100 ? {id: valor, text: valor} : null;
+                },
+            }).on("change.hospAlergias", mostrarAlergias);
+        }
+        alergias.addEventListener("change", mostrarAlergias);
+    }
+
     async function refrescarEstancia() {
         const actual = location.href;
         try {
             const respuesta = await fetch(actual, {cache: "no-store"});
             if (!respuesta.ok || respuesta.redirected || actual !== location.href) return;
             const nueva = new DOMParser().parseFromString(await respuesta.text(), "text/html");
-            for (const selector of [".hosp-episode", ".hosp-espacio-estancia .amb-card-grid", "#panel-consulta", "[data-emergencia-nuevo]"]) {
+            for (const selector of [".hosp-episode", ".hosp-espacio-estancia .amb-card-grid", "#panel-consulta", "[data-emergencia-nuevo]", "[data-ed-resumen-alergias]"]) {
                 const contenido = nueva.querySelector(selector);
                 if (contenido) document.querySelector(selector)?.replaceWith(contenido);
             }
@@ -499,23 +546,31 @@ for (const formulario of document.querySelectorAll("[data-emergencia-autoguardad
         }
     }
 
-    async function guardar(avisar = false) {
-        if (guardando || (!avisar && cambio === guardado)) return;
-        const datos = new FormData(formulario);
+    async function guardar() {
+        if (guardando || cambio === guardado) return;
         if (!pendiente) {
             const invalido = [...formulario.elements].some(campo => campo.willValidate && !campo.validity.valid);
-            const tieneDatos = [...datos].some(([campo, valor]) => (campo.startsWith("hosp_") && valor.trim()));
-            if (invalido || (!avisar && !tieneDatos)) {
+            if (invalido) {
                 estado.textContent = "Cambios pendientes. Completa los campos para guardar.";
                 return;
+            }
+            const datos = new FormData(formulario);
+            for (const [control, campo] of [
+                ["hosp_alergia", "hosp_lista_alergias"],
+                ["hosp_cie_presuntivo", "hosp_cie_presuntivo_lista"],
+                ["hosp_cie_definitivo", "hosp_cie_definitivo_lista"],
+            ]) {
+                if (!formulario.elements.namedItem(control)) continue;
+                datos.set(campo, JSON.stringify(datos.getAll(control)));
+                datos.delete(control);
             }
             datos.set("autoguardado", "1");
             pendiente = {datos: new URLSearchParams(datos), revision: cambio};
         }
         guardando = true;
-        boton.disabled = true;
-        estado.textContent = "Guardando…";
-        let correcto = false;
+        estado.textContent = "Guardando.";
+        const revisionEnviada = pendiente.revision;
+        let transitorio = false;
         try {
             const respuesta = await fetch(formulario.action, {
                 method: "POST",
@@ -526,18 +581,18 @@ for (const formulario of document.querySelectorAll("[data-emergencia-autoguardad
             });
             const resultado = await respuesta.json().catch(() => ({}));
             if (!respuesta.ok || !resultado.registro) {
-                if (respuesta.status < 500) pendiente = undefined;
-                estado.textContent = resultado.message || "No se confirmó el guardado. Verifica la sesión y vuelve a intentarlo.";
-                if (avisar) {
-                    await avisoClinico("error", "No se pudo guardar", estado.textContent);
-                    formulario.elements.namedItem(Object.keys(resultado.errors || {})[0] || "")?.focus?.();
-                }
+                transitorio = respuesta.status >= 500;
+                if (!transitorio) pendiente = undefined;
+                estado.textContent = resultado.message || "Guardado pendiente. Revisa la conexión o la sesión.";
                 return;
             }
             formulario.elements.namedItem("anterior").value = resultado.registro;
+            if (resultado.revision_alergias != null) {
+                formulario.elements.namedItem("revision_alergias").value = resultado.revision_alergias;
+            }
             guardado = pendiente.revision;
             pendiente = undefined;
-            correcto = true;
+            reintentos = 0;
             estado.textContent = "Guardado automáticamente.";
             const url = new URL(location.href);
             if (url.searchParams.has("nuevo_registro")) {
@@ -545,39 +600,108 @@ for (const formulario of document.querySelectorAll("[data-emergencia-autoguardad
                 history.replaceState(null, "", url);
             }
             void refrescarEstancia();
-            if (avisar && cambio === guardado) await avisoClinico("success", "Registro guardado", "Los cambios quedaron en la estancia.");
         } catch {
-            estado.textContent = "No se confirmó el guardado. Usa Guardar ahora para comprobar el registro.";
-            if (avisar) await avisoClinico("error", "No se recibió confirmación", estado.textContent);
+            transitorio = true;
+            estado.textContent = "Guardado pendiente. Revisa la conexión.";
         } finally {
             guardando = false;
-            boton.disabled = false;
-            if (correcto && cambio !== guardado) void guardar(avisar);
+            if (transitorio && reintentos < 3) {
+                clearTimeout(temporizador);
+                temporizador = setTimeout(guardar, 1500 * 2 ** reintentos++);
+            } else if (!transitorio && cambio !== revisionEnviada) void guardar();
         }
     }
 
     function programar() {
         requerirParDePresion();
         cambio += 1;
-        estado.textContent = "Cambios pendientes…";
+        reintentos = 0;
+        estado.textContent = "Cambios pendientes.";
         clearTimeout(temporizador);
         temporizador = setTimeout(guardar, 850);
     }
-    formulario.addEventListener("input", programar);
-    formulario.addEventListener("change", programar);
-    if (window.jQuery) {
-        window.jQuery(formulario.querySelectorAll("select")).on("select2:select select2:clear", programar);
+    for (const evento of ["input", "change"]) {
+        formulario.addEventListener(evento, ({target}) => { if (target.name) programar(); });
     }
-    formulario.addEventListener("submit", (evento) => {
-        evento.preventDefault();
-        clearTimeout(temporizador);
-        void guardar(true);
-    });
+    if (window.jQuery) {
+        window.jQuery(formulario.querySelectorAll("select")).on("select2:select select2:unselect select2:clear", programar);
+    }
+    formulario.addEventListener("submit", (evento) => evento.preventDefault());
+    window.addEventListener("online", () => { reintentos = 0; void guardar(); });
     window.addEventListener("beforeunload", (evento) => {
         if (guardando || cambio !== guardado) {
             evento.preventDefault();
             evento.returnValue = "";
         }
+    });
+}
+
+for (const bloque of document.querySelectorAll("[data-ed-antecedente]")) {
+    const dialogo = bloque.querySelector("dialog");
+    if (!dialogo) continue;
+    const texto = bloque.querySelector("[data-ed-texto]");
+    const filtro = dialogo.querySelector("[data-ed-filtrar]");
+    const opciones = [...dialogo.querySelectorAll("[data-ed-opcion]")].map(nodo => ({
+        nodo, casilla: nodo.querySelector("input[type='checkbox']"), detalle: nodo.querySelector("[data-ed-detalle]"),
+    }));
+    const normalizar = valor => valor.normalize("NFD").replace(/\p{Mark}/gu, "").trim().toLocaleUpperCase("es");
+    const buscarLinea = (linea, opcion) => {
+        const nombre = normalizar(opcion.casilla.value);
+        const candidata = normalizar(linea);
+        return candidata === nombre || candidata.startsWith(nombre + ":");
+    };
+    function mostrarDetalle(opcion) {
+        if (!opcion.detalle) return;
+        opcion.detalle.hidden = !opcion.casilla.checked;
+        opcion.detalle.querySelector("input").disabled = !opcion.casilla.checked;
+    }
+    function filtrar() {
+        const consulta = normalizar(filtro.value);
+        for (const opcion of opciones) opcion.nodo.hidden = !normalizar(opcion.casilla.value).includes(consulta);
+        for (const grupo of dialogo.querySelectorAll("[data-ed-grupo]")) grupo.hidden = !grupo.querySelector("[data-ed-opcion]:not([hidden])");
+    }
+    for (const opcion of opciones) opcion.casilla.addEventListener("change", () => mostrarDetalle(opcion));
+    filtro.addEventListener("input", filtrar);
+    bloque.querySelector("[data-ed-catalogo]").addEventListener("click", () => {
+        const lineas = texto.value.split("\n");
+        for (const opcion of opciones) {
+            const encontrada = lineas.find(linea => buscarLinea(linea, opcion));
+            opcion.casilla.checked = encontrada !== undefined;
+            if (opcion.detalle) {
+                const separador = encontrada?.indexOf(":") ?? -1;
+                opcion.detalle.querySelector("input").value = separador >= 0 ? encontrada.slice(separador + 1).trim() : "";
+            }
+            mostrarDetalle(opcion);
+        }
+        filtro.value = "";
+        filtrar();
+        dialogo.showModal();
+        filtro.focus();
+    });
+    dialogo.querySelector("[data-ed-cerrar]").addEventListener("click", () => dialogo.close());
+    dialogo.querySelector("[data-ed-aplicar]").addEventListener("click", () => {
+        const lineas = texto.value.split("\n").map(l => l.trim()).filter(l => l && !opciones.some(o => buscarLinea(l,o)));
+        for (const opcion of opciones.filter(o => o.casilla.checked)) {
+            const campo = opcion.detalle?.querySelector("input");
+            const detalle = campo?.value.trim();
+            if (campo?.hasAttribute("data-ed-exigido") && !detalle) {
+                filtro.value = "";
+                filtrar();
+                campo.setCustomValidity("Completa el detalle solicitado.");
+                campo.reportValidity();
+                campo.setCustomValidity("");
+                return;
+            }
+            lineas.push(opcion.casilla.value + (detalle ? ": " + detalle : ""));
+        }
+        const valor = lineas.join("\n").toLocaleUpperCase("es");
+        if (valor.length > texto.maxLength) {
+            void avisoClinico("warning", "Antecedentes", "Reduce el texto antes de aplicar la selección.");
+            return;
+        }
+        texto.value = valor;
+        texto.dispatchEvent(new Event("input", {bubbles:true}));
+        dialogo.close();
     });
 }
 

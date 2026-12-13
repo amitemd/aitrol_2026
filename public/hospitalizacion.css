@@ -1044,3 +1044,19 @@
 .hosp-ficha-estancia dl { display: grid; grid-template-columns: minmax(8rem, auto) 1fr; gap: .35rem .85rem; margin-block: 1rem; }
 .hosp-ficha-estancia dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .hosp-ficha-estancia .amb-form { margin-block-end: 1rem; border: 1px solid #d5e3ec; border-radius: .65rem; }
+.hosp-antecedente-dialog {
+    width: min(720px, calc(100% - 2rem));
+    max-height: min(85vh, 760px);
+    padding: 0;
+    border: 1px solid #cbdbe2;
+    border-radius: .8rem;
+    background: var(--bs-body-bg, #fff);
+    color: var(--bs-body-color, #183746);
+}
+.hosp-antecedente-dialog::backdrop { background: rgb(12 37 53 / .62); }
+.hosp-antecedente-dialog[open] { display: flex; flex-direction: column; }
+.hosp-antecedente-dialog .hosp-panel-contenido { overflow-y: auto; min-height: 0; }
+.hosp-antecedente-dialog .amb-panel-head { flex-shrink: 0; }
+.hosp-antecedente-dialog [data-ed-opcion] { padding: .35rem .55rem; border: 1px solid #dce7ec; border-radius: .35rem; }
+.hosp-antecedente-dialog [data-ed-opcion] input[type="checkbox"] { width: auto; min-height: 0; }
+.hosp-antecedente-dialog [hidden] { display: none !important; }

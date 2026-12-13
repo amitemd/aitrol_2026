@@ -187,6 +187,27 @@ pub(super) fn requerido<'a>(datos: &'a Value, campo: &'static str, limite: usize
     texto(datos, campo, limite)?.ok_or(Error::Campo(campo, "Completa este campo."))
 }
 
+pub(super) fn texto_mayusculo(datos: &Value, campo: &'static str, limite: usize) -> Result<Option<String>, Error> {
+    let valor = texto(datos, campo, limite)?.map(str::to_uppercase);
+    if valor.as_ref().is_some_and(|texto| texto.chars().count() > limite) {
+        return Err(Error::Campo(campo, "El texto en mayúsculas supera la longitud permitida."));
+    }
+    Ok(valor)
+}
+
+pub(super) fn requerido_mayusculo(datos: &Value, campo: &'static str, limite: usize) -> Result<String, Error> {
+    texto_mayusculo(datos, campo, limite)?.ok_or(Error::Campo(campo, "Completa este campo."))
+}
+
+pub(super) fn normalizar_campos_guardados(datos: &mut Value, campos: &[&str]) {
+    for campo in campos {
+        if let Some(valor) = datos.get_mut(*campo)
+            && let Some(texto) = valor.as_str() {
+            *valor = json!(texto.to_uppercase());
+        }
+    }
+}
+
 pub(super) fn id_valido(valor: &Value, campo: &'static str) -> Result<Option<u64>, Error> {
     if valor.is_null() || valor.as_str() == Some("") {
         return Ok(None);
@@ -323,7 +344,7 @@ async fn admitir(State(estado): State<Estado>, headers: HeaderMap, request: Requ
         let responsable=id_valido(&datos["id_responsable"],"id_responsable")?;
         let sexo = texto(&datos,"hosp_sexo",1)?;
         let sangre = texto(&datos,"hosp_sangre",3)?;
-        let fuente = texto(&datos,"hosp_sangre_fuente",200)?;
+        let fuente = texto_mayusculo(&datos,"hosp_sangre_fuente",200)?;
         let mut perfil_nuevo = Vec::new();
         if let Some(sexo) = sexo {
             let registrado = SEXOS.iter().find(|(clave,_)| *clave == sexo)
@@ -338,9 +359,9 @@ async fn admitir(State(estado): State<Estado>, headers: HeaderMap, request: Requ
             perfil_nuevo.extend([("sangre",json!(sangre)),("fuente",json!(fuente))]);
             Some(cifrado.sellar_valor(&json!([sangre,fuente])).map_err(|_| Error::Base)?)
         } else { None };
-        let motivo=cifrado.cifrar(requerido(&datos,"hosp_motivo",4000)?.as_bytes().to_vec()).map_err(|_| Error::Base)?;
-        let nombre=texto(&datos,"hosp_nombre",100)?;
-        let apellido=texto(&datos,"hosp_apellido",100)?;
+        let motivo=cifrado.cifrar(requerido_mayusculo(&datos,"hosp_motivo",4000)?.into_bytes()).map_err(|_| Error::Base)?;
+        let nombre=texto_mayusculo(&datos,"hosp_nombre",100)?;
+        let apellido=texto_mayusculo(&datos,"hosp_apellido",100)?;
         let nacimiento=texto(&datos,"hosp_nacimiento",10)?;
         let (hoy,_)=fecha(db)?;
         if nacimiento.is_some_and(|valor| !aitrol::fiscal::fecha_iso_valida(valor) || valor>hoy.as_str()) {
@@ -419,7 +440,7 @@ async fn guardar_piso(estado: Estado, headers: HeaderMap, request: Request, piso
     };
     administracion::ejecutar(estado, headers, Acceso::Lectura(RECEPCION), true, move |db, sesion| {
         exigir(&sesion, CAMAS, if piso.is_some() { "actualizar" } else { "escribir" })?;
-        let nombre = requerido(&datos, "nombre_piso", 40)?;
+        let nombre = requerido_mayusculo(&datos, "nombre_piso", 40)?;
         let orden = entero(&datos["orden"]).filter(|orden| *orden <= 9999)
             .ok_or(Error::Campo("orden", "Escribe un número entre 0 y 9999."))?;
         let empresa = sesion.empresa;
@@ -429,7 +450,7 @@ async fn guardar_piso(estado: Estado, headers: HeaderMap, request: Request, piso
                     .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
             }
             if db.exec_first::<u64,_>("SELECT id FROM hosp_pisos WHERE id_empresa=? AND LOWER(nombre)=LOWER(?) AND id<>?",
-                (empresa,nombre,piso.unwrap_or(0)))?.is_some() {
+                (empresa,&nombre,piso.unwrap_or(0)))?.is_some() {
                 return Err(Error::Campo("nombre_piso", "Ya existe un piso con ese nombre."));
             }
             let marca = marca(db);
@@ -528,13 +549,13 @@ async fn crear_habitacion(
         let empresa = sesion.empresa;
         let unidad = opcion(&datos,"unidad_habitacion",UNIDADES)?;
         let tipo = opcion(&datos,"tipo_habitacion",mapa_camas::TIPOS)?;
-        let nombre = requerido(&datos,"nombre_habitacion",40)?;
+        let nombre = requerido_mayusculo(&datos,"nombre_habitacion",40)?;
         let piso = id_valido(&datos["id_piso"], "id_piso")?;
         let color = if datos["color"].is_null() { None } else { color_habitacion(&datos)? };
         transaccion_empresa(db,empresa,|db| {
             if let Some(piso) = piso { validar_piso(db, empresa, piso)?; }
-            if db.exec_first::<u64,_>("SELECT id FROM hosp_habitaciones WHERE id_empresa=? AND unidad=? AND nombre=?",
-                (empresa,unidad,nombre))?.is_some() {
+            if db.exec_first::<u64,_>("SELECT id FROM hosp_habitaciones WHERE id_empresa=? AND unidad=? AND LOWER(nombre)=LOWER(?)",
+                (empresa,unidad,&nombre))?.is_some() {
                 return Err(Error::Campo("nombre_habitacion","Ya hay una sala o habitación con ese nombre en la unidad."));
             }
             let marca = marca(db);
@@ -560,7 +581,7 @@ async fn crear_cama(
         exigir(&sesion,CAMAS,"escribir")?;
         let empresa = sesion.empresa;
         let habitacion = id_valido(&datos["id_habitacion"],"id_habitacion")?;
-        let codigo = requerido(&datos,"codigo",30)?;
+        let codigo = requerido_mayusculo(&datos,"codigo",30)?;
         let inicial = if datos["estado_inicial"].is_null() {
             "disponible"
         } else {
@@ -579,10 +600,17 @@ async fn crear_cama(
                     }
                     (unidad,nombre)
                 }
-                None => (opcion(&datos,"unidad",UNIDADES)?.into(),requerido(&datos,"habitacion",40)?.into()),
+                None => {
+                    let unidad = opcion(&datos,"unidad",UNIDADES)?;
+                    let nombre = requerido_mayusculo(&datos,"habitacion",40)?;
+                    let registrado: Option<String> = db.exec_first(
+                        "SELECT nombre FROM hosp_habitaciones WHERE id_empresa=? AND unidad=? AND LOWER(nombre)=LOWER(?) ORDER BY id LIMIT 1",
+                        (empresa,unidad,&nombre))?;
+                    (unidad.into(), registrado.unwrap_or(nombre))
+                }
             };
-            if db.exec_first::<u64,_>("SELECT id FROM hosp_camas WHERE id_empresa=? AND unidad=? AND habitacion=? AND codigo=?",
-                (empresa,&unidad,&nombre,codigo))?.is_some() {
+            if db.exec_first::<u64,_>("SELECT id FROM hosp_camas WHERE id_empresa=? AND unidad=? AND LOWER(habitacion)=LOWER(?) AND LOWER(codigo)=LOWER(?)",
+                (empresa,&unidad,&nombre,&codigo))?.is_some() {
                 return Err(Error::Campo("codigo","Ya existe una cama con ese código en la habitación indicada."));
             }
             let marca = marca(db);
@@ -699,9 +727,9 @@ async fn egresar(
         let id=id_ruta(&registro)?;
         let tipo=opcion(&datos,"egreso",EGRESOS)?;
         let cifrado=cifrado.as_deref().ok_or(Error::Conflicto("Configura el cifrado clínico antes de registrar un egreso."))?;
-        let resumen=cifrado.cifrar(requerido(&datos,"hosp_resumen",12000)?.as_bytes().to_vec()).map_err(|_| Error::Base)?;
+        let resumen=cifrado.cifrar(requerido_mayusculo(&datos,"hosp_resumen",12000)?.into_bytes()).map_err(|_| Error::Base)?;
         let campos: serde_json::Map<String,Value> = CAMPOS_EPICRISIS.iter().map(|(clave,_)| {
-            texto(&datos["hosp_epicrisis"],clave,2000).map(|valor|((*clave).into(),json!(valor)))
+            texto_mayusculo(&datos["hosp_epicrisis"],clave,2000).map(|valor|((*clave).into(),json!(valor)))
         }).collect::<Result<_, _>>()?;
         let epicrisis = campos.values().any(|v| !v.is_null())
             .then(||cifrado.sellar_valor(&Value::Object(campos)).map_err(|_| Error::Base)).transpose()?;

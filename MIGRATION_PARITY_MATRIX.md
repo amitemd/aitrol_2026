@@ -4,6 +4,9 @@
 
 | Flujo | Referencia | Rust nativo |
 | --- | --- | --- |
+| Captura en mayúsculas | Triaje de Emergencia con normalización de texto. | La captura se aplica a los campos de texto de Hospitalización, incluido el autoguardado. Edge verificó el cursor, caracteres acentuados y campos técnicos. |
+| Valoración y autoguardado | Selección de alergias y catálogos de antecedentes de Aitrol. | Triaje y Valoración guardan al editar. La valoración conserva antecedentes por categoría, varios diagnósticos CIE-10 clasificados y las alergias de la persona. El 008 refleja los datos guardados. |
+| Solicitud de cirugía en Emergencia | Agenda quirúrgica de Laravel y catálogos de Aitrol. | Tres Select2 permiten buscar procedimientos, elegir un quirófano registrado y seleccionar varios profesionales habilitados. PostgreSQL descartable comprobó la validación de la selección, el aislamiento por empresa y la conservación de los nombres guardados. |
 | Prescripción y ejecución clínica | Órdenes hospitalarias. Referencias de flujo de Oracle Health y Bahmni. | Farmacia conserva la prescripción y dispensación. Enfermería registra la administración vinculada al producto de la orden. Nutrición registra la dieta entregada. Insumos y servicios se vinculan a la estancia. |
 | Revisión de cargos y factura agrupada | Motor de ventas, inventario y contabilidad de Aitrol. Referencia de revisión de cargos de Oracle Health. | El área administrativa revisa y agrupa hasta 100 cargos de una estancia por pagador. Los cargos, el comprobante, el kárdex y el asiento se vinculan en una transacción. |
 | Trámite de seguro | Seguimiento de autorización y reclamaciones por pagador. | Historial por estancia, pagador y factura, con estados validados. |

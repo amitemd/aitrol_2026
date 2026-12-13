@@ -10,9 +10,9 @@ use axum::{
 use serde_json::{Map, Value, json};
 
 use super::hospital::{
-    cerrar, etiqueta, exigir, id_ruta, id_valido, opcion, requerido, texto,
+    cerrar, etiqueta, exigir, id_ruta, id_valido, opcion, requerido, requerido_mayusculo, texto_mayusculo,
 };
-use super::servicios::{SeccionEstancia, VistaEstancia, campo_registro};
+use super::{perfil, servicios::{SeccionEstancia, VistaEstancia, campo_registro}, valoracion};
 use crate::{
     modulos::{
         configuracion::{
@@ -143,11 +143,28 @@ const MOVIMIENTO: &str =
 pub(super) fn rutas() -> Router<Estado> {
     Router::new()
         .route("/hospital/servicios/emergencia", get(pantalla))
+        .route("/hospital/servicios/emergencia/catalogos/cie10", get(buscar_diagnosticos))
         .route(
             "/hospital/servicios/emergencia/{estancia}/eventos",
             post(guardar),
         )
         .layer(DefaultBodyLimit::max(64 * 1024))
+}
+
+async fn buscar_diagnosticos(State(estado): State<Estado>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>) -> Response {
+    administracion::ejecutar(estado,headers,Acceso::Lectura(PERMISO),false,move |db,s| {
+        exigir(&s,PERMISO,"escribir")?;
+        let termino=q.get("q").map_or("",|s|s.trim());
+        let pagina=q.get("page").map_or(Some(1),|s|s.parse::<u32>().ok())
+            .filter(|v|(1..=750).contains(v)).ok_or(Error::Campo("page","Página de catálogo inválida."))?;
+        if !(2..=100).contains(&termino.chars().count()) { return Err(Error::Campo("q","Escribe entre 2 y 100 caracteres.")); }
+        Ok(Json(super::consulta::buscar(db,termino,pagina)?).into_response())
+    }).await
+}
+
+fn persona_estancia(db: &mut Conexion, empresa:u64, id:u64) -> Result<u64,Error> {
+    db.exec_first("SELECT id_persona FROM hosp_estancias WHERE id_empresa=? AND id=?",(empresa,id))?
+        .ok_or(Error::Estado(StatusCode::NOT_FOUND))
 }
 
 fn campos(accion: &str) -> &'static [(&'static str, &'static str)] {
@@ -272,7 +289,17 @@ async fn pantalla(
                         e(&vista.url(vista.trabajo,vista.consulta.filter(|c| super::servicios::seleccion_segura(Some(c)).is_some())))).unwrap();
                 }
                 editor.push_str("</div>");
-                formulario(&mut editor,id,ingreso.movimiento,anterior,accion,vista.consulta,borrador.as_ref())?;
+                let perfil = if *accion=="valoracion" {
+                    let cifrado=cifrado.as_deref().ok_or(Error::Base)?;
+                    let persona=persona_estancia(db,sesion.empresa,id)?;
+                    Some(perfil::leer(db,cifrado,sesion.empresa,persona).map_err(|_|Error::Base)?)
+                } else { None };
+                let datos_previos = if *accion=="valoracion" && borrador.is_none() {
+                    let contenido:Option<String>=db.exec_first("SELECT contenido FROM hosp_emergencia_eventos
+                        WHERE id_movimiento=? AND tipo='valoracion' ORDER BY id DESC LIMIT 1",(ingreso.movimiento,))?;
+                    contenido.and_then(|c|cifrado.as_deref()?.abrir(&c).ok())
+                } else { None };
+                formulario(&mut editor,id,ingreso.movimiento,anterior,accion,vista.consulta,borrador.as_ref(),perfil.as_ref(),datos_previos.as_ref())?;
             }
             let mut lectura = String::new();
             if let Some(tipo) = vista.consulta.filter(|clave| *clave == "ed-historial" || SECCIONES.iter().any(|(panel, _, _)| panel == clave)) {
@@ -434,6 +461,7 @@ fn registro_evento(html: &mut String, tipo: &str, nivel: Option<u8>, autor: &str
     if let Some(nota) = datos["nota"].as_str() {
         write!(html, r#"<p class="hosp-registro-nota">{}</p>"#, e(nota)).unwrap();
     }
+    if tipo == "valoracion" { valoracion::resumen(html,datos); }
     html.push_str("</li>");
 }
 
@@ -462,6 +490,8 @@ fn formulario(
     accion: &str,
     consulta: Option<&str>,
     borrador: Option<&(String, Value, Option<u8>)>,
+    perfil: Option<&perfil::Perfil>,
+    datos_previos: Option<&Value>,
 ) -> Result<(), Error> {
     let clave = borrador.map(|(clave,_,_)| clave.clone()).or_else(identificador).ok_or(Error::Base)?;
     let guardado = borrador.map_or(&Value::Null, |(_, datos, _)| datos);
@@ -473,6 +503,7 @@ fn formulario(
         <input type="hidden" name="anterior" value="{anterior}"><input type="hidden" name="clave" value="{clave}">
         <input type="hidden" name="consulta_estancia" value="{}">"#,etiqueta(EVENTOS,accion),e(consulta.unwrap_or_default())).unwrap();
     if accion == "triaje" { html.push_str(r#"<div class="hosp-form-grid">"#); }
+    if let Some(perfil)=perfil { valoracion::dibujar(html,datos_previos.unwrap_or(guardado),perfil); }
     for (campo, titulo) in campos(accion) {
         if *campo == "pa" {
             let presion = guardado["campos"]["pa"].as_str().and_then(|valor| valor.split_once('/'));
@@ -500,6 +531,12 @@ fn formulario(
         let formato = match *campo {
             "fc" | "fr" | "temp" | "spo2" => r#" inputmode="decimal""#,
             _ => "",
+        };
+        let titulo = match *campo {
+            "antecedentes" => "Nota complementaria de antecedentes",
+            "presuntivo" => "Observación diagnóstica presuntiva",
+            "definitivo" => "Observación diagnóstica definitiva",
+            _ => titulo,
         };
         write!(html,r#"<label>{titulo}<input name="hosp_campos[{campo}]" type="{tipo}" maxlength="2000" value="{}"{formato}{obligatorio}></label>"#,
             e(guardado["campos"][campo].as_str().unwrap_or_default())).unwrap();
@@ -544,11 +581,12 @@ fn formulario(
     } else {
         ""
     };
-    let boton = if automatico { "Guardar ahora" } else { "Guardar registro" };
-    write!(html,r#"<label>Nota clínica<textarea name="hosp_detalle" maxlength="6000"{obligatorio}>{}</textarea></label>
-        <button class="amb-btn hosp-btn-action" type="submit">{boton}</button>"#,e(guardado["nota"].as_str().unwrap_or_default())).unwrap();
+    write!(html,r#"<label>Nota clínica<textarea name="hosp_detalle" maxlength="6000"{obligatorio}>{}</textarea></label>"#,
+        e(guardado["nota"].as_str().unwrap_or_default())).unwrap();
     if automatico {
         write!(html,r#"<small class="amb-muted" role="status" data-emergencia-estado>{estado}</small>"#).unwrap();
+    } else {
+        html.push_str(r#"<button class="amb-btn hosp-btn-action" type="submit">Registrar evento</button>"#);
     }
     html.push_str("</form>");
     Ok(())
@@ -591,27 +629,57 @@ async fn guardar(
         let clave=requerido(&datos,"clave",36)?.to_ascii_lowercase();
         if !uuid_valido(&clave){return Err(Error::Campo("clave","Vuelve a abrir el formulario de Emergencia."));}
         let (mut contenido,nivel)=contenido(&datos,accion)?;
+        let alergias = if accion=="valoracion" { valoracion::alergias(&datos)? } else { None };
         let automatico=sesion.json && matches!(accion,"triaje"|"valoracion") &&
             (datos["autoguardado"].as_bool()==Some(true) || entero(&datos["autoguardado"])==Some(1));
         if automatico { contenido["autoguardado"] = json!(true); }
         let actor=sesion.cuenta.usuario.id;
-        let (registro,fase,nivel)=transaccion_empresa(db,sesion.empresa,|db|{
+        let (registro,fase,nivel,revision_alergias)=transaccion_empresa(db,sesion.empresa,|db|{
             let ingreso=ingreso(db,sesion.empresa,id,true)?;
             if !ingreso.activo || ingreso.movimiento!=movimiento {return Err(Error::Campo("accion","El paciente ya no está en este ingreso de Emergencia."));}
             let (ultimo,fase,nivel_previo)=ultimo(db,movimiento)?;
             let nivel=if accion=="triaje"{nivel}else{nivel_previo};
+            if accion=="valoracion" {
+                if let Some(diagnosticos)=valoracion::diagnosticos(db,&datos)? { contenido["diagnosticos"]=diagnosticos; }
+            }
+            let revision_alergias=if let Some(alergias)=alergias.as_ref(){
+                let persona=persona_estancia(db,sesion.empresa,id)?;
+                let perfil=perfil::leer(db,cifrado,sesion.empresa,persona).map_err(|_|Error::Base)?;
+                contenido["alergias"]=json!(alergias);
+                if perfil.datos.get("alergias_hospitalarias").unwrap_or(&Value::Null)==&contenido["alergias"]
+                    || (alergias.is_empty() && !perfil.datos.contains_key("alergias_hospitalarias")) {
+                    Some(perfil.revision)
+                } else {
+                    let revision=entero(&datos["revision_alergias"])
+                        .filter(|rev|*rev==perfil.revision)
+                        .ok_or(Error::Campo("revision_alergias","Las alergias cambiaron. Recarga la ficha para revisar su estado."))?;
+                    perfil::guardar_persona(db,cifrado,sesion.empresa,persona,actor,Some(revision),&[("alergias_hospitalarias",contenido["alergias"].clone())])
+                        .map_err(|_|Error::Campo("revision_alergias","No se pudieron actualizar las alergias. Recarga la ficha para revisar los cambios."))?;
+                    Some(revision+1)
+                }
+            } else { None };
             let previo:Option<(u64,String,String,Option<u8>,String)>=db.exec_first("SELECT id,tipo,fase,nivel,contenido FROM hosp_emergencia_eventos
                 WHERE id_movimiento=? AND id_usuario=? AND clave=?",(movimiento,actor,&clave))?;
             if let Some((id,tipo,fase,previo,guardado))=previo{
+                let guardado=cifrado.abrir(&guardado).map_err(|_|Error::Base)?;
                 if automatico {
                     if tipo!=accion || id!=ultimo {return Err(Error::Campo("accion","Hay un registro posterior. Revisa la cronología."));}
-                    if cifrado.abrir(&guardado).map_err(|_|Error::Base)?!=contenido || previo!=nivel {
+                    if accion=="valoracion" {
+                        for campo in ["antecedentes","diagnosticos","alergias"] {
+                            if contenido.get(campo).is_none() && let Some(valor)=guardado.get(campo) {
+                                contenido[campo]=valor.clone();
+                            }
+                        }
+                    }
+                    if guardado!=contenido || previo!=nivel {
                         if id!=anterior {return Err(Error::Campo("accion","La atención cambió. Recarga la ficha antes de guardar."));}
                         let sellado=cifrado.sellar_valor(&contenido).map_err(|_|Error::Base)?;
                         db.exec_drop("UPDATE hosp_emergencia_eventos SET contenido=?,nivel=? WHERE id=?",(sellado,nivel,id))?;
                     }
+                } else if alergias.is_some() && guardado!=contenido {
+                    return Err(Error::Campo("clave","Esta solicitud ya se guardó. Abre la valoración para continuar."));
                 }
-                return Ok((id,fase,if automatico{nivel}else{previo}));
+                return Ok((id,fase,if automatico{nivel}else{previo},revision_alergias));
             }
             if ultimo!=anterior || !acciones(&fase).contains(&accion){
                 return Err(Error::Campo("accion","La atención cambió. Revisa la ficha actualizada antes de guardar."));
@@ -622,11 +690,11 @@ async fn guardar(
             let registro=insertar_id(db,&format!("INSERT INTO hosp_emergencia_eventos
                 (id_movimiento,id_usuario,clave,tipo,fase,nivel,contenido,created_at) VALUES (?,?,?,?,?,?,?,{marca})"),
                 (movimiento,actor,&clave,accion,&fase,nivel,sellado))?;
-            Ok((registro,fase,nivel))
+            Ok((registro,fase,nivel,revision_alergias))
         })?;
         if sesion.json {
             let prioridad=prioridad(nivel);
-            Ok(Json(json!({"registro":registro,"fase":etiqueta(FASES,&fase),"nivel":nivel,"prioridad":prioridad,"acciones":acciones(&fase)})).into_response())
+            Ok(Json(json!({"registro":registro,"fase":etiqueta(FASES,&fase),"nivel":nivel,"prioridad":prioridad,"acciones":acciones(&fase),"revision_alergias":revision_alergias})).into_response())
         } else {
             let consulta = super::servicios::seleccion_segura(datos["consulta_estancia"].as_str())
                 .filter(|clave| !clave.is_empty()).unwrap_or("ed-historial");
@@ -637,7 +705,7 @@ async fn guardar(
 }
 
 fn contenido(datos: &Value, accion: &str) -> Result<(Value, Option<u8>), Error> {
-    let nota = texto(datos, "hosp_detalle", 6000)?.map(str::to_uppercase);
+    let nota = texto_mayusculo(datos, "hosp_detalle", 6000)?;
     let campos_accion = campos(accion);
     let requeridos = |campo: &str| campos_accion.iter().any(|(clave, _)| *clave == campo);
     let mut valores = Map::new();
@@ -687,7 +755,9 @@ fn contenido(datos: &Value, accion: &str) -> Result<(Value, Option<u8>), Error> 
             valores.insert("pa".into(),json!(presion));
         }
     }
-    if (accion == "evolucion" || (accion == "valoracion" && valores.is_empty())) && nota.is_none() {
+    let antecedentes=if accion=="valoracion" { valoracion::antecedentes(&datos["hosp_antecedentes"])? } else { Map::new() };
+    let estructurado=!antecedentes.is_empty() || ["hosp_lista_alergias","hosp_cie_presuntivo_lista","hosp_cie_definitivo_lista"].iter().any(|c|!datos[*c].is_null());
+    if (accion == "evolucion" || (accion == "valoracion" && valores.is_empty() && !estructurado)) && nota.is_none() {
         return Err(Error::Campo(
             "hosp_detalle",
             "Registra la nota clínica de la atención.",
@@ -705,6 +775,9 @@ fn contenido(datos: &Value, accion: &str) -> Result<(Value, Option<u8>), Error> 
         .all(|(campo, _)| valores.contains_key(*campo));
     let mut contenido =
         json!({"nota":nota,"campos":if valores.is_empty(){json!([])}else{Value::Object(valores)}});
+    if accion=="valoracion" && !datos["hosp_antecedentes"].is_null() {
+        contenido["antecedentes"]=if antecedentes.is_empty() {Value::Null} else {Value::Object(antecedentes)};
+    }
     if accion != "triaje" {
         if ["nivel", "hosp_glasgow", "hosp_clasificacion"]
             .iter()
@@ -808,7 +881,7 @@ fn contenido(datos: &Value, accion: &str) -> Result<(Value, Option<u8>), Error> 
         ("motivo", motivo),
         ("hallazgo", hallazgo),
         ("recursos", recursos),
-        ("inicio", texto(eval, "inicio", 120)?.map(str::to_uppercase)),
+        ("inicio", texto_mayusculo(eval, "inicio", 120)?),
     ] {
         if let Some(valor) = valor {
             evaluacion.insert(clave.into(), json!(valor));
@@ -821,7 +894,7 @@ fn contenido(datos: &Value, accion: &str) -> Result<(Value, Option<u8>), Error> 
         evaluacion.insert("dolor".into(), json!(dolor));
     }
     if sugerido.is_some_and(|s| s != nivel) {
-        let justificacion = requerido(eval, "justificacion", 500)?.to_uppercase();
+        let justificacion = requerido_mayusculo(eval, "justificacion", 500)?;
         evaluacion.insert("justificacion".into(), json!(justificacion));
     }
     if !evaluacion.is_empty() || sugerido.is_some() {

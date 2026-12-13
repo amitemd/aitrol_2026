@@ -26,7 +26,7 @@ use crate::{
 
 use super::{
     cifrado::CifradoClinico,
-    hospital::{abierta, cerrar, exigir, inicio_ficha, inicio_modulo, requerido, texto},
+    hospital::{abierta, cerrar, exigir, inicio_ficha, inicio_modulo, requerido, requerido_mayusculo, texto_mayusculo},
 };
 
 mod msp;
@@ -630,6 +630,14 @@ fn eventos_emergencia(
             campos,
             &[("definitivo", "Diagnóstico / CIE-10")],
         );
+        if tipo=="valoracion" {
+            if !datos["alergias"].is_null() || !datos["antecedentes"].is_null() {
+                html.push_str("<h3>E. Antecedentes y alergias</h3>");
+                super::valoracion::antecedentes_visibles(html,&datos);
+            }
+            super::valoracion::diagnosticos_visibles(html,&datos,"presuntivo","L. Diagnósticos presuntivos CIE-10");
+            super::valoracion::diagnosticos_visibles(html,&datos,"definitivo","M. Diagnósticos definitivos CIE-10");
+        }
         literal(
             html,
             "N. Plan de tratamiento",
@@ -910,9 +918,9 @@ async fn guardar(
             let ingreso=ml("ingreso")?;
             let egreso=ml("egreso")?;
             if ingreso==0 && egreso==0{return Err(Error::Campo("ingreso","Registra al menos un volumen mayor a cero."));}
-            (dia,json!({"ingreso_ml":ingreso,"egreso_ml":egreso,"detalle":requerido(&datos,"detalle",255)?}))
+            (dia,json!({"ingreso_ml":ingreso,"egreso_ml":egreso,"detalle":requerido_mayusculo(&datos,"detalle",255)?}))
         }else{
-            (hoy.as_str(),json!({"valoracion":requerido(&datos,"valoracion",6000)?,"plan":texto(&datos,"plan",6000)?}))
+            (hoy.as_str(),json!({"valoracion":requerido_mayusculo(&datos,"valoracion",6000)?,"plan":texto_mayusculo(&datos,"plan",6000)?}))
         };
         transaccion_empresa(db,s.empresa,|db|{
             abierta(db,s.empresa,id)?;
@@ -920,7 +928,9 @@ async fn guardar(
                 "SELECT id_usuario,formulario,CONCAT_WS('',fecha),contenido FROM hosp_registros_clinicos WHERE id_estancia=? AND clave=?",(id,clave))?;
             if let Some((autor,formulario,fecha,carga))=previo{
                 let mismo_formulario=formulario==f.codigo || (f.codigo=="018" && formulario=="017");
-                if autor==s.cuenta.usuario.id && mismo_formulario && dia==fecha && cifrado.abrir(&carga).ok().as_ref()==Some(&contenido){return Ok(());}
+                let mut anterior=cifrado.abrir(&carga).map_err(|_|Error::Base)?;
+                super::hospital::normalizar_campos_guardados(&mut anterior,&["detalle","valoracion","plan"]);
+                if autor==s.cuenta.usuario.id && mismo_formulario && dia==fecha && anterior==contenido{return Ok(());}
                 return Err(Error::Conflicto("La clave ya corresponde a otro registro clínico."));
             }
             let marcado=marca(db);

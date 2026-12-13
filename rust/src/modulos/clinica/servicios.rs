@@ -9,12 +9,15 @@ use axum::{
 };
 use serde_json::{Map, Value, json};
 
+#[path = "cirugia_catalogos.rs"]
+mod cirugia;
+
 use super::{
     cifrado::CifradoClinico,
     listado,
     hospital::{
         abierta, cerrar, etiqueta, exigir, id_ruta, id_valido, inicio_ficha, inicio_modulo, opcion, opciones, requerido,
-        texto,
+        requerido_mayusculo, texto, texto_mayusculo,
     },
 };
 use crate::{
@@ -266,6 +269,7 @@ pub(super) fn rutas() -> Router<Estado> {
             "/hospital/servicios/cirugia/registros",
             get(registros_cirugia),
         )
+        .route("/hospital/servicios/cirugia/catalogos/{catalogo}", get(cirugia::opciones))
         .layer(DefaultBodyLimit::max(64 * 1024))
 }
 
@@ -359,6 +363,19 @@ pub(super) fn espacio_estancia(
     resumen: &str, propias: &[SeccionEstancia], editor: &str, lectura: &str, html: &mut String,
 ) -> Result<(), Error> {
     let ficha = sesion.cuenta.permiso("hospitalizacion.ficha", "leer");
+    if ficha && let Some(cifrado)=cifrado {
+        let perfil:Option<String>=db.exec_first("SELECT p.contenido
+            FROM hosp_estancias h JOIN persona_perfiles_clinicos p ON p.id_empresa=h.id_empresa AND p.id_persona=h.id_persona
+            WHERE h.id_empresa=? AND h.id=?",(sesion.empresa,id))?;
+        html.push_str("<div data-ed-resumen-alergias>");
+        if let Some(perfil)=perfil {
+            match cifrado.abrir(&perfil) {
+                Ok(datos)=>super::valoracion::alergias_visibles(html,&datos["alergias_hospitalarias"]),
+                Err(_)=>html.push_str(r#"<p role="status">El perfil de alergias no está disponible.</p>"#),
+            }
+        }
+        html.push_str("</div>");
+    }
     let estados: Vec<(String, String, u64)> = db.exec(
         "SELECT s.area,s.estado,COUNT(*) FROM hosp_solicitudes s JOIN hosp_estancias e ON e.id=s.id_estancia
          WHERE e.id_empresa=? AND e.id=? GROUP BY s.area,s.estado", (sesion.empresa, id),
@@ -803,18 +820,28 @@ fn formulario(html: &mut String, servicio: &Servicio, estancia: u64, base: &str,
         <input type="hidden" name="base_estancia" value="{}"><input type="hidden" name="consulta_estancia" value="{}">
         <label>Prioridad<select name="prioridad" required>"#,ruta(servicio.clave),e(base),e(consulta.unwrap_or_default())).unwrap();
     opciones(html, PRIORIDADES);
-    write!(html,r#"</select></label><label>{}<input name="hosp_titulo" maxlength="180" required></label>
-        <label>Detalle<textarea name="hosp_detalle" maxlength="6000" required></textarea></label><div class="hosp-form-grid">"#,servicio.asunto).unwrap();
+    html.push_str("</select></label>");
+    if servicio.clave == "cirugia" {
+        cirugia::selector_procedimiento(html, servicio.asunto);
+    } else {
+        write!(html,r#"<label>{}<input name="hosp_titulo" maxlength="180" required></label>"#,servicio.asunto).unwrap();
+    }
+    html.push_str(r#"<label>Detalle<textarea name="hosp_detalle" maxlength="6000" required></textarea></label><div class="hosp-form-grid">"#);
     if servicio.clave == "farmacia" {
         html.push_str(r#"<label>Medicamento del catálogo<select name="id_producto" data-select2-url="/hospital/consumos/productos?inventariable=1" data-select2-min="0" required><option value="">Buscar por nombre o código</option></select></label>"#);
     }
     for (clave, titulo) in servicio.campos {
+        if servicio.clave == "cirugia" && matches!(*clave, "quirofano" | "equipo") {
+            cirugia::selector_recurso(html, clave, titulo);
+            continue;
+        }
         let tipo = if *clave == "programacion" {
             "datetime-local"
         } else {
             "text"
         };
-        write!(html,r#"<label>{titulo}<input type="{tipo}" name="hosp_campos[{clave}]" maxlength="240"></label>"#).unwrap();
+        let conservar = if *clave == "referencia" { " data-hosp-conservar-texto" } else { "" };
+        write!(html,r#"<label>{titulo}<input type="{tipo}" name="hosp_campos[{clave}]" maxlength="240"{conservar}></label>"#).unwrap();
     }
     html.push_str(r#"</div><button class="amb-btn hosp-btn-action" type="submit">Registrar solicitud</button></form>"#);
     Ok(())
@@ -848,8 +875,16 @@ async fn solicitar(
             ));
         }
         let prioridad = opcion(&datos, "prioridad", PRIORIDADES)?;
-        let titulo = requerido(&datos, "hosp_titulo", 180)?;
-        let detalle = requerido(&datos, "hosp_detalle", 6000)?;
+        let titulo = requerido_mayusculo(&datos, "hosp_titulo", 180)?;
+        let detalle = requerido_mayusculo(&datos, "hosp_detalle", 6000)?;
+        let seleccion = if area == "cirugia" {
+            if !cirugia::procedimiento_valido(&titulo) {
+                return Err(Error::Campo("hosp_titulo", "Selecciona un procedimiento del catálogo."));
+            }
+            Some(cirugia::Seleccion::leer(&datos)?)
+        } else {
+            None
+        };
         let mut campos = Map::new();
         if !datos["hosp_campos"].is_null() {
             let entrada = datos["hosp_campos"].as_object().ok_or(Error::Campo(
@@ -857,6 +892,9 @@ async fn solicitar(
                 "Revisa los datos del servicio.",
             ))?;
             for (clave, valor) in entrada {
+                if seleccion.is_some() && matches!(clave.as_str(), "quirofano" | "equipo") {
+                    return Err(Error::Campo("hosp_campos", "Selecciona el quirófano y el equipo en el catálogo."));
+                }
                 let (canonico, _) = config
                     .campos
                     .iter()
@@ -885,6 +923,15 @@ async fn solicitar(
                         "Indica una fecha y hora válidas.",
                     ));
                 }
+                let valor = if matches!(*canonico,"programacion"|"referencia") {
+                    valor.to_owned()
+                } else {
+                    let valor = valor.to_uppercase();
+                    if valor.chars().count() > 240 {
+                        return Err(Error::Campo("hosp_campos", "El texto en mayúsculas supera la longitud permitida."));
+                    }
+                    valor
+                };
                 campos.insert(clave.clone(), json!(valor));
             }
         }
@@ -897,6 +944,9 @@ async fn solicitar(
         } else {
             None
         };
+        if let Some(seleccion) = &seleccion {
+            contenido["seleccion_cirugia"] = seleccion.referencias();
+        }
         if !campos.is_empty() {
             contenido["campos"] = Value::Object(campos);
         }
@@ -916,9 +966,25 @@ async fn solicitar(
                 (estancia, actor, &clave),
             )?;
             if let Some((id, area_previa, prioridad_previa, anterior)) = previa {
+                let mut anterior = cifrado.abrir(&anterior).map_err(|_| Error::Base)?;
+                super::hospital::normalizar_campos_guardados(&mut anterior, &["titulo","detalle"]);
+                if seleccion.is_some()
+                    && let Some(anterior) = anterior.as_object_mut()
+                    && let Some(previos) = anterior.get_mut("campos").and_then(Value::as_object_mut) {
+                    previos.remove("quirofano");
+                    previos.remove("equipo");
+                    if previos.is_empty() {
+                        anterior.remove("campos");
+                    }
+                }
+                if let Some(campos) = anterior.get_mut("campos") {
+                    let nombres: Vec<_> = config.campos.iter().map(|(clave,_)|*clave)
+                        .filter(|clave|!matches!(*clave,"programacion"|"referencia")).collect();
+                    super::hospital::normalizar_campos_guardados(campos,&nombres);
+                }
                 if area_previa != area
                     || prioridad_previa != prioridad
-                    || cifrado.abrir(&anterior).map_err(|_| Error::Base)? != contenido
+                    || anterior != contenido
                 {
                     return Err(Error::Campo(
                         "clave",
@@ -929,6 +995,13 @@ async fn solicitar(
             }
             if let Some(producto) = producto {
                 super::cuenta::validar_producto(db, empresa, producto, true)?;
+            }
+            if let Some(seleccion) = &seleccion {
+                let mut campos = contenido["campos"].as_object().cloned().unwrap_or_default();
+                seleccion.guardar_nombres(db, empresa, &mut campos)?;
+                if !campos.is_empty() {
+                    contenido["campos"] = Value::Object(campos);
+                }
             }
             let texto = cifrado.sellar_valor(&contenido).map_err(|_| Error::Base)?;
             let marca = marca(db);
@@ -1024,7 +1097,7 @@ async fn avanzar(
         exigir(&sesion,&permiso(&area),"actualizar")?;
         let id=id_ruta(&solicitud)?;
         let estado=opcion(&datos,"estado",&TAREAS[1..])?;
-        let detalle=texto(&datos,"hosp_resultado",12000)?;
+        let detalle=texto_mayusculo(&datos,"hosp_resultado",12000)?;
         let mut campos = Map::new();
         if !datos["hosp_informe"].is_null() {
             let entrada = datos["hosp_informe"].as_object()
@@ -1033,7 +1106,9 @@ async fn avanzar(
                 return Err(Error::Campo("hosp_informe","Un campo no pertenece a este servicio."));
             }
             for (clave, _) in campos_informe(&area) {
-                if let Some(valor)=texto(&datos["hosp_informe"],clave,2000)? {
+                let valor=if *clave=="unidad" { texto(&datos["hosp_informe"],clave,2000)?.map(str::to_owned) }
+                    else { texto_mayusculo(&datos["hosp_informe"],clave,2000)? };
+                if let Some(valor)=valor {
                     campos.insert((*clave).to_owned(),json!(valor));
                 }
             }
@@ -1042,7 +1117,7 @@ async fn avanzar(
             return Err(Error::Campo("estado","Selecciona Completada para registrar el informe."));
         }
         if estado!="en_atencion" && detalle.is_none() && campos.is_empty() {return Err(Error::Campo("hosp_resultado","Completa el resultado o el motivo de cancelación."));}
-        let plano = if campos.is_empty() { detalle.map(str::to_owned) } else {
+        let plano = if campos.is_empty() { detalle } else {
             Some(format!("{INFORME_ESTRUCTURADO}{}",json!({"nota":detalle,"campos":campos})))
         };
         let detalle=plano.map(|detalle| {
@@ -1110,7 +1185,8 @@ async fn detalle(
             write!(html,r#"</select></label><label>{} o motivo de cancelación<textarea name="hosp_resultado" maxlength="12000"></textarea></label>"#,config.resultado).unwrap();
             if estado=="en_atencion" {
                 for (clave,etiqueta) in campos_informe(&area) {
-                    write!(html,r#"<label>{etiqueta}<textarea name="hosp_informe[{clave}]" maxlength="2000"></textarea></label>"#).unwrap();
+                    let conservar = if *clave == "unidad" { " data-hosp-conservar-texto" } else { "" };
+                    write!(html,r#"<label>{etiqueta}<textarea name="hosp_informe[{clave}]" maxlength="2000"{conservar}></textarea></label>"#).unwrap();
                 }
             }
             html.push_str(r#"<button class="amb-btn hosp-btn-action" type="submit">Actualizar estado</button></form>"#);
