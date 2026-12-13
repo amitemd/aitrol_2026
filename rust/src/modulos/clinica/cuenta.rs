@@ -236,7 +236,7 @@ async fn productos(
     }).await
 }
 
-fn tiene_vademecum(db: &mut Conexion) -> Result<bool, Error> {
+pub(super) fn tiene_vademecum(db: &mut Conexion) -> Result<bool, Error> {
     use crate::modulos::panel::infraestructura::existe;
     Ok(existe(db,"amb_vademecum",None)? && existe(db,"inv_productos",Some("id_vademecum"))?)
 }
@@ -271,13 +271,18 @@ mod pruebas_alergias {
 }
 
 fn alergias_estancia(db: &mut Conexion,cifrado:&CifradoClinico,empresa:u64,estancia:u64) -> Result<Vec<String>, Error> {
+    Ok(alergias_registradas(db,cifrado,empresa,estancia)?.iter()
+        .map(|alergia| normalizar_alergeno(alergia)).filter(|a| !a.is_empty()).collect())
+}
+
+pub(super) fn alergias_registradas(db: &mut Conexion,cifrado:&CifradoClinico,empresa:u64,estancia:u64) -> Result<Vec<String>, Error> {
     let (_, contenido):(u64,Option<String>)=db.exec_first("SELECT h.id,p.contenido FROM hosp_estancias h
         LEFT JOIN persona_perfiles_clinicos p ON p.id_empresa=h.id_empresa AND p.id_persona=h.id_persona
         WHERE h.id_empresa=? AND h.id=?",(empresa,estancia))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
     let Some(contenido) = contenido else { return Ok(Vec::new()); };
     let perfil: Value = cifrado.abrir(&contenido).map_err(|_| Error::Conflicto("No se pudo comprobar el perfil de alergias."))?;
     Ok(perfil["alergias_hospitalarias"].as_array().into_iter().flatten()
-        .filter_map(Value::as_str).map(normalizar_alergeno).filter(|a| !a.is_empty()).collect())
+        .filter_map(Value::as_str).map(str::trim).filter(|a| !a.is_empty()).map(str::to_owned).collect())
 }
 
 pub(super) fn comprobar_alergia(db:&mut Conexion,cifrado:&CifradoClinico,empresa:u64,estancia:u64,producto:u64,nombre:&str) -> Result<(),Error> {

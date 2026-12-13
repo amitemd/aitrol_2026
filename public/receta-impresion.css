@@ -44,6 +44,14 @@ h1, h2, h3, p, dl, dd { margin: 0; }
 .receta-firma span { border-top: 1px solid #516568; padding-top: 1mm; font-size: .84em; }
 .receta-contacto { margin-top: auto; padding-top: 2mm; border-top: 1px solid #9cbdbd; text-align: center; color: #12494f; font-size: .83em; }
 
+.receta-hoja--hospital .receta-encabezado { border-bottom: 0; }
+.receta-hoja--hospital .receta-datos { display: grid; grid-template-columns: auto 1fr; column-gap: 4mm; }
+.receta-hoja--hospital .receta-datos > :not(:nth-child(3)):not(:nth-child(4)) { grid-column: 1 / -1; }
+.receta-hoja--hospital .receta-marca-agua { inset: auto 0 25mm; width: 66%; height: 77mm; opacity: .09; }
+.receta-hoja--hospital .receta-contacto { padding: 2mm 3mm; background: #e4f3f2; }
+.receta-hoja--hospital .receta-firma { margin-top: auto; padding-top: 9mm; }
+.receta-hoja--hospital .receta-contacto { margin-top: 0; }
+
 @media screen and (max-width: 700px) {
     .receta-hoja { grid-template-columns: minmax(0, 1fr); }
     .receta-mitad { min-height: 0; padding: 20px; }
@@ -61,5 +69,7 @@ h1, h2, h3, p, dl, dd { margin: 0; }
     .receta-firma { gap: 5mm; margin-block: 6mm 3mm; }
     .receta-contacto { margin-top: 3mm; }
     .receta-encabezado, .receta-firma, .receta-contacto, .receta-datos > div, .receta-medicamentos li { break-inside: avoid; }
+    .receta-hoja--hospital .receta-mitad { display: flex; min-height: 184mm; }
+    .receta-hoja--hospital .receta-contacto { print-color-adjust: exact; }
     h1, h2, h3 { break-after: avoid; }
 }

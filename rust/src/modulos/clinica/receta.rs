@@ -501,7 +501,7 @@ pub(super) fn detalle_pauta(html: &mut String, datos: &Value) {
     html.push_str("</dl>");
 }
 
-fn cantidad_con_unidad(datos: &Value, campo: &str, campo_unidad: &str) -> String {
+pub(super) fn cantidad_con_unidad(datos: &Value, campo: &str, campo_unidad: &str) -> String {
     let cantidad = datos[campo].as_str().unwrap_or_default();
     if cantidad.is_empty() {
         return String::new();
@@ -517,7 +517,7 @@ fn cantidad_con_unidad(datos: &Value, campo: &str, campo_unidad: &str) -> String
         .join(" ")
 }
 
-fn administracion(datos: &Value) -> [(&'static str, String); 4] {
+pub(super) fn administracion(datos: &Value) -> [(&'static str, String); 4] {
     let texto = |campo| datos[campo].as_str().unwrap_or_default();
     let frecuencia = if !texto("amb_frecuencia").is_empty() {
         texto("amb_frecuencia").to_owned()
@@ -542,7 +542,7 @@ fn administracion(datos: &Value) -> [(&'static str, String); 4] {
     ]
 }
 
-fn campo_receta(html: &mut String, etiqueta: &str, valor: &str) {
+pub(super) fn campo_receta(html: &mut String, etiqueta: &str, valor: &str) {
     if !valor.is_empty() {
         write!(html, "<div><dt>{etiqueta}</dt><dd>{}</dd></div>", e(valor)).unwrap();
     }

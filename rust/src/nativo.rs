@@ -3143,7 +3143,7 @@ mod pruebas {
             let farmacia = "/hospital/servicios/farmacia/solicitudes";
             let panel_receta = peticion("GET", &format!("{atencion}&trabajo=farmacia"), &propia_sesion, "", 200);
             assert!(panel_receta.contains("Medicación y recetas") && panel_receta.contains("Guardar prescripción"));
-            assert!(panel_receta.contains(r#"name="id_producto""#) && panel_receta.contains(r#"name="hosp_campos[pauta]""#));
+            assert!(panel_receta.contains(r#"name="id_producto""#) && panel_receta.contains(r#"name="amb_dosis""#));
             let alta_medicamento = |db: &mut Conexion, empresa, codigo| db.exec_first::<u64,_>("INSERT INTO inv_productos
                 (id_empresa,codigo,nombre,unidad,tipo_producto,activo) VALUES (?,?,'Medicamento ficticio','unidad','producto',TRUE) RETURNING id",
                 (empresa,codigo)).unwrap().unwrap();
@@ -3153,7 +3153,7 @@ mod pruebas {
             assert!(catalogo.contains("RECETA-LOCAL") && !catalogo.contains("RECETA-AJENA"));
             let datos = |id| format!("estancia={estancia}&clave=aaaa0000-0000-4000-a000-000000000100&prioridad=normal&id_producto={id}&base_estancia=%2Fhospital%2Fservicios%2Femergencia%3Festancia%3D{estancia}");
             peticion("POST", farmacia, &propia_sesion, &datos(medicamento), 422);
-            let campos = "&hosp_campos%5Bpauta%5D=Pauta+ficticia&hosp_campos%5Bcantidad%5D=Cantidad+ficticia&hosp_detalle=Indicacion+ficticia";
+            let campos = "&amb_dosis=1&amb_unidad_dosis=tabletas&amb_via=oral&amb_intervalo_horas=8&amb_duracion_dias=2&hosp_detalle=Indicacion+ficticia";
             peticion("POST", farmacia, &propia_sesion, &format!("{}{campos}",datos(medicamento_ajeno)), 422);
             let nueva = format!("{}{campos}",datos(medicamento));
             let respuesta = peticion("POST", farmacia, &propia_sesion, &nueva, 303);
@@ -3161,10 +3161,13 @@ mod pruebas {
             peticion("POST", farmacia, &propia_sesion, &nueva, 303);
             let orden: u64 = db.exec_first("SELECT id FROM hosp_solicitudes WHERE id_estancia=? AND area='farmacia'", (estancia,)).unwrap().unwrap();
             let consulta_receta = peticion("GET", &format!("{atencion}&trabajo=farmacia&consulta=farmacia"), &propia_sesion, "", 200);
-            assert!(consulta_receta.contains("Medicamento ficticio") && consulta_receta.contains("Abrir receta PDF"));
+            assert!(consulta_receta.contains("Medicamento ficticio") && consulta_receta.contains("Imprimir receta"));
             let pdf = format!("{farmacia}/{orden}/receta");
             let receta = peticion("GET", &pdf, &propia_sesion, "", 200);
-            assert!(receta.contains("application/pdf") && receta.contains("%PDF-1.4") && receta.contains("Medicamento ficticio") && receta.contains("PAUTA FICTICIA"));
+            assert!(receta.contains("application/pdf") && receta.contains("%PDF-1.4") && receta.contains("Medicamento ficticio") && receta.contains("CADA 8 HORAS"));
+            let impresion = peticion("GET", &format!("{pdf}?formato=impresion"), &propia_sesion, "", 200);
+            assert!(impresion.contains("receta-hoja--hospital") && impresion.contains("Guardar como PDF"));
+            assert!(impresion.contains("6 tabletas") && impresion.contains("Cada 8 horas"));
             let ruta_catalogo = "/hospital/servicios/formularios/msp";
             let ruta_modelos = format!("{ruta_catalogo}/modelos");
             let visor = peticion("GET", &format!("{ficha}/formularios"), &propia_sesion, "", 200);

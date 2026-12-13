@@ -2,7 +2,9 @@
 
 ## Cuenta y expediente hospitalario en Rust
 
-La tarjeta **Medicación y recetas** abre la prescripción desde la estancia de Emergencia. El registro usa el medicamento del catálogo, la pauta, la cantidad a dispensar y las indicaciones. La solicitud queda en Farmacia y permite abrir un PDF individual con espacio para firma y sello. PostgreSQL descartable verificó los permisos, el aislamiento por empresa, el reintento sin duplicados y el bloqueo del PDF tras cancelar la orden.
+La tarjeta **Medicación y recetas** abre la prescripción desde la estancia de Emergencia. El registro usa el medicamento del catálogo, la pauta, la cantidad a dispensar y las indicaciones. La solicitud queda en Farmacia. **Imprimir receta** abre el membrete A4 horizontal, con dispensación e indicaciones en mitades separadas, la identidad visual de la empresa y espacio para firma y sello. PostgreSQL descartable verificó los permisos, el aislamiento por empresa, el reintento sin duplicados y el bloqueo del PDF tras cancelar la orden.
+
+MariaDB descartable y Edge verificaron la vista de impresión con datos sintéticos, logo en las dos mitades, edad, alergias y pauta estructurada. El PDF generado en el navegador tiene una página A4 horizontal y se cotejó visualmente.
 
 La captura de texto de Hospitalización convierte los campos a mayúsculas al escribir y al guardar. El autoguardado de Emergencia recibe el texto convertido. Los valores técnicos en sus campos dedicados, como unidades de laboratorio, dosis con unidad y referencias externas, conservan su escritura.
 
