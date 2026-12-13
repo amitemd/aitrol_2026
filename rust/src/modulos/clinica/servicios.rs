@@ -137,7 +137,7 @@ const SERVICIOS: &[Servicio] = &[
         asunto: "Medicamento solicitado",
         resultado: "Detalle de la dispensación",
         campos: &[
-            ("pauta", "Dosis, vía y frecuencia indicadas"),
+            ("pauta", "Posología (dosis, vía y frecuencia)"),
             ("cantidad", "Cantidad y unidad solicitadas"),
         ],
     },
@@ -849,9 +849,9 @@ fn formulario(html: &mut String, servicio: &Servicio, estancia: u64, base: &str,
     }
     html.push_str(r#"<div class="hosp-form-grid">"#);
     if servicio.clave == "farmacia" {
-        html.push_str(r#"<label>Medicamento del catálogo<select name="id_producto" data-select2-url="/hospital/consumos/productos?inventariable=1" data-select2-min="0" required><option value="">Buscar por nombre o código</option></select></label>"#);
+        write!(html,r#"<label>Medicamento del catálogo<select name="id_producto" data-select2-url="/hospital/consumos/productos?inventariable=1&amp;medicacion=1&amp;estancia={estancia}" data-select2-min="0" data-select2-medicamento required><option value="">Buscar por nombre o código</option></select><small data-medicamento-presentacion aria-live="polite" hidden></small></label>"#).unwrap();
     }
-    for (clave, titulo) in servicio.campos {
+    for (clave, titulo) in servicio.campos.iter().filter(|_| !receta) {
         if servicio.clave == "cirugia" && matches!(*clave, "quirofano" | "equipo") {
             cirugia::selector_recurso(html, clave, titulo);
             continue;
@@ -862,11 +862,12 @@ fn formulario(html: &mut String, servicio: &Servicio, estancia: u64, base: &str,
             "text"
         };
         let conservar = if *clave == "referencia" { " data-hosp-conservar-texto" } else { "" };
-        let requerido = if receta { " required" } else { "" };
-        write!(html,r#"<label>{titulo}<input type="{tipo}" name="hosp_campos[{clave}]" maxlength="240"{conservar}{requerido}></label>"#).unwrap();
+        write!(html,r#"<label>{titulo}<input type="{tipo}" name="hosp_campos[{clave}]" maxlength="240"{conservar}></label>"#).unwrap();
     }
     html.push_str("</div>");
     if receta {
+        html.push_str(r#"<p class="amb-muted">La cantidad total se calcula con la dosis, la frecuencia y la duración, en la unidad que indiques.</p>"#);
+        super::receta::campos_pauta(html,"hosp-form-grid");
         html.push_str(r#"<label>Indicaciones adicionales<textarea name="hosp_detalle" maxlength="6000"></textarea></label>"#);
     }
     write!(html,r#"<button class="amb-btn hosp-btn-action" type="submit">{}</button></form>"#, if receta { "Guardar prescripción" } else { "Registrar solicitud" }).unwrap();
@@ -963,9 +964,6 @@ async fn solicitar(
                 campos.insert(clave.clone(), json!(valor));
             }
         }
-        if receta && !(campos.contains_key("pauta") && campos.contains_key("cantidad")) {
-            return Err(Error::Campo("hosp_campos", "Completa la dosis, vía, frecuencia y cantidad a dispensar."));
-        }
         let mut contenido = json!({"titulo":titulo,"detalle":detalle});
         if receta {
             contenido["prescripcion_emergencia"] = json!(true);
@@ -974,6 +972,24 @@ async fn solicitar(
             let producto = id_valido(&datos["id_producto"], "id_producto")?
                 .ok_or(Error::Campo("id_producto", "Selecciona el medicamento de la prescripción."))?;
             contenido["id_producto"] = json!(producto);
+            if receta {
+                let mut entrada = datos.clone();
+                entrada["amb_medicamento"] = json!(format!("producto:{producto}"));
+                let mut pauta = Vec::new();
+                super::receta::pauta(&entrada,&mut pauta).map_err(|error| {
+                    let (_, campo, mensaje) = error.respuesta();
+                    Error::Campo(campo, mensaje)
+                })?;
+                let pauta = Value::Object(pauta.into_iter().map(|(clave, valor)| (clave.to_owned(), valor)).collect());
+                let frecuencia = if pauta["amb_frecuencia_tipo"] == "horas" {
+                    format!("CADA {} HORAS",pauta["amb_intervalo_horas"].as_str().unwrap_or_default())
+                } else { pauta["amb_frecuencia"].as_str().unwrap_or_default().to_owned() };
+                let valor = |clave: &str| pauta[clave].as_str().unwrap_or_default();
+                let unidad = valor("amb_unidad_dosis").to_uppercase();
+                campos.insert("pauta".into(),json!(format!("{} {unidad} · {} · {frecuencia} · {} DÍAS", valor("amb_dosis"),valor("amb_via"),valor("amb_duracion_dias"))));
+                campos.insert("cantidad".into(),json!(format!("{} {unidad}",valor("amb_cantidad"))));
+                contenido["posologia"] = pauta;
+            }
             Some(producto)
         } else {
             None
@@ -1032,6 +1048,7 @@ async fn solicitar(
             }
             if let Some(producto) = producto {
                 let nombre = super::cuenta::nombre_producto(db, empresa, producto, true)?;
+                super::cuenta::comprobar_alergia(db,cifrado,empresa,estancia,producto,&nombre)?;
                 if receta {
                     contenido["titulo"] = json!(nombre);
                 }

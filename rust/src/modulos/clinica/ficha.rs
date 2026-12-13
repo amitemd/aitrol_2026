@@ -836,19 +836,9 @@ fn formulario_registro(html: &mut String, turno: u64, panel: &str, tipo: &str, n
             write!(html, r#"<a class="amb-btn amb-small" href="{}" target="_blank" rel="noopener">Abrir medicación del paciente</a></div>"#,
                 super::medicacion::ruta(turno)).unwrap();
             html.push_str(r#"<label>Medicamento<select name="amb_medicamento" data-select2-url="/ambulatorio/catalogos/medicamentos"
-                data-select2-min="2" data-select2-placeholder="Buscar medicamento" required><option></option></select></label>
-                <div class="amb-triaje-form" data-pauta-receta>
-                <label>Dosis por toma<input type="number" name="amb_dosis" min="0.001" max="999999" step="0.001" required></label>"#);
-            html.push_str(r#"<label>Unidad de dosis<select name="amb_unidad_dosis" data-select2-notificar required><option value="">Selecciona</option>"#);
-            for (codigo,etiqueta) in receta::UNIDADES {write!(html,r#"<option value="{codigo}">{etiqueta}</option>"#).unwrap();}
-            html.push_str(r#"</select></label><label>Vía de administración<input name="amb_via" maxlength="80" required></label>
-                <label>Frecuencia<select name="amb_frecuencia_tipo" data-select2-notificar><option value="horas">Intervalo en horas</option><option value="personalizada">Personalizada</option></select></label>
-                <label data-pauta-horas>Intervalo en horas<input type="number" name="amb_intervalo_horas" min="1" max="8760" required></label>
-                <label data-pauta-personalizada hidden>Frecuencia indicada<input name="amb_frecuencia" maxlength="200" disabled></label>
-                <label data-pauta-personalizada hidden>Total de tomas<input type="number" name="amb_total_tomas" min="1" max="87600" disabled></label>
-                <label>Duración en días<input type="number" name="amb_duracion_dias" min="1" max="3650" required></label></div>
-                <p class="amb-inline-status" role="status" data-pauta-total></p>
-                <label>Indicaciones adicionales<textarea name="amb_detalle" maxlength="16000" rows="3"></textarea></label>"#);
+                data-select2-min="2" data-select2-placeholder="Buscar medicamento" required><option></option></select></label>"#);
+            receta::campos_pauta(html, "amb-triaje-form");
+            html.push_str(r#"<label>Indicaciones adicionales<textarea name="amb_detalle" maxlength="16000" rows="3"></textarea></label>"#);
         }
         "orden_lab" => {
             if !notas.examenes_favoritos.is_empty() {

@@ -208,17 +208,38 @@
         return campo;
     }
 
+    function fichaMedicamento(medicamento) {
+        const presentacion = medicamento.presentacion?.trim();
+        const forma = medicamento.forma?.trim();
+        const concentracion = medicamento.concentracion?.trim();
+        return [
+            presentacion ? `Presentación: ${presentacion}` : (forma ? `Forma: ${forma}` : 'Presentación sin registrar'),
+            concentracion && `Concentración: ${concentracion}`,
+        ].filter(Boolean).join(' · ');
+    }
+
+    function resultadoMedicamento(medicamento) {
+        if (!medicamento.id) return medicamento.text;
+        return $('<div class="hosp-medicamento-opcion">').append(
+            $('<strong>').text(medicamento.text),
+            $('<small>').text(fichaMedicamento(medicamento)),
+            $('<small>').text(`Posología: indicar en la receta${medicamento.codigo ? ` · Código ${medicamento.codigo}` : ''}`),
+        );
+    }
+
     function preparar(select) {
         if (!pertenece(select) || select.matches(geografico + ', [data-select2-nativo]') || select.closest('.swal2-container')) return;
         const url = select.dataset.select2Url;
         const retencion = select.hasAttribute('data-retencion-catalogo');
+        const medicamento = select.hasAttribute('data-select2-medicamento');
         let requiereBusqueda = false;
         const datosRetencion = () => ({
             tipo: select.closest('[data-comercial-linea]').querySelector('[data-retencion-tipo]').value,
             fecha: select.form.elements.fecha.value,
         });
-        inicializar(select, url ? {
+        const campo = inicializar(select, url ? {
             ...(select.dataset.select2Placeholder ? { placeholder: select.dataset.select2Placeholder, allowClear: true } : {}),
+            ...(medicamento ? { templateResult: resultadoMedicamento } : {}),
             minimumInputLength: Number(select.dataset.select2Min || 1),
             language: { noResults: () => requiereBusqueda ? 'Escribe para buscar' : 'No se encontraron resultados' },
             ajax: {
@@ -248,6 +269,14 @@
                 },
             } : {}),
         } : {});
+        if (medicamento && campo) {
+            const detalle = select.parentElement.querySelector('[data-medicamento-presentacion]');
+            campo.off('change.aitrolMedicamento').on('change.aitrolMedicamento', () => {
+                const [opcion] = campo.select2('data');
+                detalle.textContent = opcion?.id ? fichaMedicamento(opcion) : '';
+                detalle.hidden = !opcion?.id;
+            });
+        }
     }
 
     function tasaDe(select) {
@@ -299,7 +328,7 @@
             }
             for (const node of change.removedNodes) {
                 if (!node.isConnected) recorrer(node, (select) => {
-                    if ($(select).data('select2')) $(select).off('.aitrolNativo').select2('destroy');
+                    if ($(select).data('select2')) $(select).off('.aitrolNativo .aitrolMedicamento').select2('destroy');
                 });
             }
         }

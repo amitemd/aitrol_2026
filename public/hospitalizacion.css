@@ -1146,3 +1146,12 @@
     .hosp-documentos { grid-template-columns: minmax(0, 1fr); }
     .hosp-doc-grupos { max-height: 45vh; }
 }
+.hosp-medicamento-opcion {
+    display: grid;
+    gap: .15rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.hosp-medicamento-opcion small,
+[data-medicamento-presentacion] { font-size: .8em; }
+[data-medicamento-presentacion] { overflow-wrap: anywhere; }

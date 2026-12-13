@@ -25,6 +25,7 @@ use crate::{
     vista_acceso::escapar as e,
 };
 
+use super::cifrado::CifradoClinico;
 use super::hospital::{
     abierta, cerrar, exigir, id_valido, inicio_ficha, opciones, requerido, requerido_mayusculo, texto, texto_mayusculo,
 };
@@ -174,6 +175,7 @@ async fn productos(
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
+    let cifrado = estado.cifrado_clinico.clone();
     administracion::ejecutar(estado, headers, Acceso::Lectura("hospitalizacion.index"), false, move |db, s| {
         let farmacia = super::servicios::permiso("farmacia");
         let puede_prescribir = s.cuenta.permiso(&farmacia, "leer") && s.cuenta.permiso(&farmacia, "escribir");
@@ -186,6 +188,44 @@ async fn productos(
             return Ok(Json(json!({"results":[],"pagination":{"more":false}})).into_response());
         };
         let inventariable = q.get("inventariable").is_some_and(|v| v == "1");
+        if inventariable && q.get("medicacion").is_some_and(|v| v == "1") {
+            let alergias = if let Some(id) = q.get("estancia") {
+                if !puede_prescribir { return Err(Error::Estado(StatusCode::FORBIDDEN)); }
+                let id = super::hospital::id_ruta(id)?;
+                let cifrado = cifrado.as_deref().ok_or(Error::Conflicto("El perfil de alergias no está disponible."))?;
+                alergias_estancia(db,cifrado,s.empresa,id)?
+            } else { Vec::new() };
+            let con_vademecum = tiene_vademecum(db)?;
+            let (ficha, enlace) = if con_vademecum {
+                ("v.presentacion,v.forma,v.concentracion,v.generico,v.comercial,v.composicion", "LEFT JOIN amb_vademecum v ON v.id=p.id_vademecum")
+            } else {
+                ("NULL,NULL,NULL,NULL,NULL,NULL", "")
+            };
+            type Medicamento = (u64,String,String,Option<String>,Option<String>,Option<String>,Option<String>,Option<String>,Option<String>);
+            let sql = format!(
+                "SELECT p.id,p.nombre,p.codigo,{ficha} FROM inv_productos p {enlace}
+                 WHERE p.id_empresa=? AND p.activo AND p.tipo_producto='producto'
+                 AND (? OR LOWER(p.codigo) LIKE ? ESCAPE '!' OR LOWER(p.nombre) LIKE ? ESCAPE '!')
+                 ORDER BY p.nombre,p.id LIMIT ? OFFSET ?");
+            let (mut desde, lote, mut omitir) = if alergias.is_empty() {(salto,21,0)} else {(0,100,salto)};
+            let mut resultados = Vec::new();
+            while resultados.len() < 21 {
+                let filas: Vec<Medicamento> = db.exec(&sql,(s.empresa,inicial,&patron,&patron,lote,desde))?;
+                let encontradas = filas.len() as u64;
+                for (id,nombre,codigo,presentacion,forma,concentracion,generico,comercial,composicion) in filas {
+                    if coincide_alergia(&alergias, [&nombre,generico.as_deref().unwrap_or(""),comercial.as_deref().unwrap_or(""),composicion.as_deref().unwrap_or("")]) { continue; }
+                    if omitir > 0 { omitir -= 1; continue; }
+                    resultados.push(json!({"id":id.to_string(),"text":nombre,"codigo":codigo,
+                        "presentacion":presentacion,"forma":forma,"concentracion":concentracion}));
+                    if resultados.len()==21 { break; }
+                }
+                if encontradas < lote { break; }
+                desde += lote;
+            }
+            let mas = resultados.len() > 20;
+            resultados.truncate(20);
+            return Ok(Json(json!({"results":resultados,"pagination":{"more":mas}})).into_response());
+        }
         let filas: Vec<(u64,String)> = db.exec(
             "SELECT id, CONCAT_WS(' · ',codigo,nombre) FROM inv_productos WHERE id_empresa=? AND activo
              AND (NOT ? OR tipo_producto='producto')
@@ -194,6 +234,63 @@ async fn productos(
         let resultados: Vec<_> = filas.iter().take(20).map(|(id,nombre)| json!({"id":id.to_string(),"text":nombre})).collect();
         Ok(Json(json!({"results":resultados,"pagination":{"more":filas.len()>20}})).into_response())
     }).await
+}
+
+fn tiene_vademecum(db: &mut Conexion) -> Result<bool, Error> {
+    use crate::modulos::panel::infraestructura::existe;
+    Ok(existe(db,"amb_vademecum",None)? && existe(db,"inv_productos",Some("id_vademecum"))?)
+}
+
+fn normalizar_alergeno(valor: &str) -> String {
+    let normalizado: String = valor.chars().flat_map(char::to_lowercase).map(|c| match c {
+        'á' | 'à' | 'ä' => 'a', 'é' | 'è' | 'ë' => 'e', 'í' | 'ì' | 'ï' => 'i',
+        'ó' | 'ò' | 'ö' => 'o', 'ú' | 'ù' | 'ü' => 'u',
+        c if c.is_alphanumeric() => c, _ => ' ',
+    }).collect();
+    normalizado.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn coincide_alergia<'a>(alergias: &[String], nombres: impl IntoIterator<Item=&'a str>) -> bool {
+    !alergias.is_empty() && nombres.into_iter().filter(|nombre| !nombre.is_empty()).any(|nombre| {
+        let nombre = format!(" {} ",normalizar_alergeno(nombre));
+        alergias.iter().any(|alergia| nombre.contains(&format!(" {alergia} ")))
+    })
+}
+
+#[cfg(test)]
+mod pruebas_alergias {
+    use super::*;
+
+    #[test]
+    fn reconoce_ingredientes_en_combinaciones_sin_confundir_fragmentos() {
+        let alergias = vec![normalizar_alergeno("Ácido acetilsalicílico")];
+        assert!(coincide_alergia(&alergias,["MARCA FICTICIA","ÁCIDO ACETILSALICÍLICO 100 MG + VITAMINA C"]));
+        assert!(!coincide_alergia(&alergias,["ÁCIDO ASCÓRBICO"]));
+        assert!(!coincide_alergia(&["cafe".into()],["CAFEÍNA"]));
+    }
+}
+
+fn alergias_estancia(db: &mut Conexion,cifrado:&CifradoClinico,empresa:u64,estancia:u64) -> Result<Vec<String>, Error> {
+    let (_, contenido):(u64,Option<String>)=db.exec_first("SELECT h.id,p.contenido FROM hosp_estancias h
+        LEFT JOIN persona_perfiles_clinicos p ON p.id_empresa=h.id_empresa AND p.id_persona=h.id_persona
+        WHERE h.id_empresa=? AND h.id=?",(empresa,estancia))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+    let Some(contenido) = contenido else { return Ok(Vec::new()); };
+    let perfil: Value = cifrado.abrir(&contenido).map_err(|_| Error::Conflicto("No se pudo comprobar el perfil de alergias."))?;
+    Ok(perfil["alergias_hospitalarias"].as_array().into_iter().flatten()
+        .filter_map(Value::as_str).map(normalizar_alergeno).filter(|a| !a.is_empty()).collect())
+}
+
+pub(super) fn comprobar_alergia(db:&mut Conexion,cifrado:&CifradoClinico,empresa:u64,estancia:u64,producto:u64,nombre:&str) -> Result<(),Error> {
+    let alergias = alergias_estancia(db,cifrado,empresa,estancia)?;
+    let ficha: Option<(String,Option<String>,String)> = if !alergias.is_empty() && tiene_vademecum(db)? {
+        db.exec_first("SELECT v.generico,v.comercial,v.composicion FROM inv_productos p JOIN amb_vademecum v ON v.id=p.id_vademecum
+            WHERE p.id_empresa=? AND p.id=?",(empresa,producto))?
+    } else { None };
+    let (generico,comercial,composicion) = ficha.unwrap_or_default();
+    if coincide_alergia(&alergias,[nombre,generico.as_str(),comercial.as_deref().unwrap_or(""),composicion.as_str()]) {
+        return Err(Error::Campo("id_producto","El medicamento coincide con una alergia registrada del paciente."));
+    }
+    Ok(())
 }
 
 async fn consumos(

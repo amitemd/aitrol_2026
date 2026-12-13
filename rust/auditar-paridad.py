@@ -282,6 +282,7 @@ def matriz(rutas, nativas):
         "Los accesos nativos de Ambulatorio y Hospitalización admiten PostgreSQL. El inventario de rutas distingue los flujos clínicos disponibles de los que aún dependen de Laravel.",
         "Hospitalización registra ingresos, traslados, egresos, salas y camas. Los ingresos actualizan el perfil clínico cifrado compartido con Laravel.",
         "Los servicios hospitalarios registran solicitudes, resultados y transiciones. La cola de Emergencia conserva la prioridad y la cronología por ingreso.",
+        "El selector hospitalario muestra presentación y concentración del vademécum. La receta de Emergencia captura la pauta por campos, calcula la cantidad y aplica las alergias registradas al buscar y guardar.",
         "Cirugía registra la programación y confirmación preoperatoria en la solicitud, con historial cifrado. Cirugía y Hospitalización comparten el buscador y visor de registros del expediente. El consentimiento enlaza el modelo publicado por el MSP en 2024. Quedan pendientes las plantillas quirúrgicas oficiales verificadas y los cruces de agenda por sala.",
         "El visor de expediente carga un PDF nativo para cada registro clínico disponible y permite abrirlo en otra pestaña. El PDF aplica los permisos y el aislamiento de la consulta clínica.",
         "Nuevo turno carga profesionales, consultorios, quirófanos, especialidades y seguros de la empresa. El flujo incluye búsqueda en Personas, edición explícita de la filiación, cortesía, altas de catálogo y reintentos de la reserva.",
