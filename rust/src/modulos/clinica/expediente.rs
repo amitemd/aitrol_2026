@@ -31,11 +31,18 @@ use super::{
 
 mod msp;
 mod pdf;
+mod orden_pdf;
+mod episodio;
 
 const INDICE: &str = "/hospital/servicios/formularios";
 const CATALOGO_MSP: &str = "/hospital/servicios/formularios/msp";
 const MODELOS_MSP: &str = "/hospital/servicios/formularios/msp/modelos";
 const FICHA: &str = "hospitalizacion.ficha";
+const SERVICIOS_DE_SEGUIMIENTO: &[(&str, &str)] = &[
+    ("nutricion", "Nutrición y dietas"),
+    ("radioterapia", "Radioterapia"),
+    ("quimioterapia", "Quimioterapia"),
+];
 
 struct Formulario {
     codigo: &'static str,
@@ -53,6 +60,7 @@ enum Fuente {
     Ordenes(&'static [&'static str], Parte),
     Administracion,
     Captura(&'static str),
+    Complemento(u8),
 }
 
 #[derive(Clone, Copy)]
@@ -209,6 +217,7 @@ pub(super) fn rutas() -> Router<Estado> {
         )
         .route("/hospital/servicios/formularios/msp/modelos/{codigo}", get(modelo_msp))
         .route("/hospital/estancias/{id}/formularios", get(catalogo))
+        .route("/hospital/estancias/{id}/ordenes/{orden}", get(orden_pdf::ver))
         .route(
             "/hospital/estancias/{id}/formularios/{codigo}",
             get(ver).post(guardar),
@@ -224,13 +233,17 @@ fn visible(s: &Sesion, f: &Formulario) -> bool {
     match f.fuente {
         Fuente::Estancia => true,
         Fuente::Alta => permiso(s, "alta", "leer"),
-        Fuente::Emergencia | Fuente::Constantes => permiso(s, "emergencia", "leer"),
+        Fuente::Emergencia => permiso(s, "emergencia", "leer"),
+        Fuente::Constantes => permiso(s, "emergencia", "leer") || permiso(s, "enfermeria", "leer"),
         Fuente::Evolucion => ["hospitalizacion", "uci", "ucin", "farmacia", "emergencia"]
             .iter()
-            .any(|a| permiso(s, a, "leer")),
+            .copied()
+            .chain(SERVICIOS_DE_SEGUIMIENTO.iter().map(|(area, _)| *area))
+            .any(|area| permiso(s, area, "leer")),
         Fuente::Ordenes(areas, _) => areas.iter().any(|area| permiso(s, area, "leer")),
         Fuente::Administracion => permiso(s, "enfermeria", "leer"),
         Fuente::Captura(area) => permiso(s, area, "leer"),
+        Fuente::Complemento(_) => true,
     }
 }
 
@@ -277,28 +290,23 @@ async fn catalogo(
         exigir(&s,FICHA,"leer")?;
         let (paciente,unidad,_)=super::cuenta::estancia(db,s.empresa,id)?;
         let mut html=inicio_ficha(&s,&unidad,"Formularios clínicos");
-        let enlaces=format!(r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}">Ficha de estancia</a><a class="amb-btn amb-btn-on-blue" href="{INDICE}">Buscar otra estancia</a>"#);
+        let enlaces=format!(r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}">Ficha de estancia</a>
+            <a class="amb-btn amb-btn-on-blue" href="{INDICE}">Buscar otra estancia</a>
+            <a class="amb-btn amb-btn-on-blue" href="{CATALOGO_MSP}">Catálogo de modelos MSP</a>"#);
         html.push_str(&super::vista::encabezado_estancia(&paciente,&[("Estancia",&id.to_string())],&enlaces));
-        let ruta=format!("/hospital/estancias/{id}/formularios");
-        let operativos=[("nutricion","Nutrición y dietas"),("radioterapia","Radioterapia"),("quimioterapia","Quimioterapia")];
-        if operativos.iter().any(|(area,_)|permiso(&s,area,"leer")) {
-            html.push_str(r#"<section class="amb-panel"><div class="amb-panel-head"><h2>Registros asistenciales complementarios</h2></div><div class="hosp-panel-contenido d-flex flex-wrap gap-2">"#);
-            for (area,titulo) in operativos.into_iter().filter(|(area,_)|permiso(&s,area,"leer")) {
-                write!(html,r#"<a class="amb-btn" href="{ruta}/{area}">{titulo}</a>"#).unwrap();
-            }
-            html.push_str("</div></section>");
-        }
-        html.push_str(&visor_documentos(&s,id,false));
+        let ordenes = orden_pdf::listado(db, &s, id)?;
+        html.push_str(&visor_documentos(&s,id,false,&ordenes));
         Ok(cerrar("Formularios clínicos",html))
     }).await
 }
 
-pub(super) fn visor_documentos(s: &Sesion, estancia: u64, cirugia: bool) -> String {
+pub(super) fn visor_documentos(s: &Sesion, estancia: u64, cirugia: bool, ordenes: &str) -> String {
     let mut html = String::from(r#"<section id="documentos-estancia" class="hosp-documentos" data-hosp-documentos aria-label="Documentos de la estancia">
         <div class="amb-panel hosp-doc-listado"><div class="amb-panel-head"><h2>Documentos de la estancia</h2></div>
         <div class="hosp-doc-busqueda"><label>Buscar por código, nombre o área
         <input type="search" data-hosp-doc-buscar maxlength="120" placeholder="Ej. 018, consentimiento, cirugía"></label>
         <small data-hosp-doc-resultados role="status"></small></div><div class="hosp-doc-grupos">"#);
+    html.push_str(ordenes);
     let mut grupos = Vec::new();
     if cirugia { grupos.extend(["Cirugía y anestesia", "Certificados y consentimiento"]); }
     for ficha in msp::catalogo() {
@@ -313,20 +321,24 @@ pub(super) fn visor_documentos(s: &Sesion, estancia: u64, cirugia: bool) -> Stri
                 e(&buscar),e(codigo),e(f.nombre())).unwrap();
             if let Some(registro) = f.registros && formulario(registro).is_ok_and(|f| visible(s, f)) {
                 let url = format!("/hospital/estancias/{estancia}/formularios/{registro}");
+                if matches!(registro, "010a" | "012a") {
+                    write!(html,r#"<a class="amb-btn" href="{url}">Ver órdenes registradas</a>"#).unwrap();
+                }
                 write!(html,r#"<a class="amb-btn" href="{url}?pdf=1" data-hosp-doc-ver="{url}?pdf=1" data-hosp-doc-titulo="{} · PDF de la estancia">PDF de la estancia</a>
-                    <a class="amb-btn" href="{url}?vista=pdf" target="_blank" rel="noopener">Abrir aparte</a>
-                    <a class="amb-btn" href="{url}">Abrir registro</a>"#,e(f.nombre())).unwrap();
+                    <a class="amb-btn" href="{url}?vista=pdf" target="_blank" rel="noopener">Abrir aparte</a>"#,e(f.nombre())).unwrap();
+                if !matches!(registro, "010a" | "012a") {
+                    write!(html,r#"<a class="amb-btn" href="{url}">Abrir registro</a>"#).unwrap();
+                }
+            } else if f.registros.is_none() {
+                let url = format!("/hospital/estancias/{estancia}/formularios/msp-{}", f.renglon);
+                write!(html,r#"<a class="amb-btn" href="{url}?pdf=1" data-hosp-doc-ver="{url}?pdf=1" data-hosp-doc-titulo="{} · Datos del episodio">Ver PDF del episodio</a>
+                    <a class="amb-btn" href="{url}?vista=pdf" target="_blank" rel="noopener">Abrir aparte</a>"#,e(f.nombre())).unwrap();
+            } else {
+                html.push_str("<small>El registro requiere acceso al servicio.</small>");
             }
             if f.renglon == 19 && formulario("balance").is_ok_and(|registro| visible(s, registro)) {
                 let url = format!("/hospital/estancias/{estancia}/formularios/balance?pdf=1");
                 write!(html,r#"<a class="amb-btn" href="{url}" data-hosp-doc-ver="{url}" data-hosp-doc-titulo="Balance hídrico · PDF de la estancia">PDF de balance hídrico</a>"#).unwrap();
-            }
-            if let Some((url, etiqueta)) = enlace_modelo(f) {
-                write!(html,r#"<a class="amb-btn" href="{url}" data-hosp-doc-ver="{url}" data-hosp-doc-titulo="{} · {etiqueta}">{etiqueta}</a>"#,e(f.nombre())).unwrap();
-            } else if let Some((version, url)) = f.modelo_disponible() {
-                write!(html,r#"<a class="amb-btn" href="{}" target="_blank" rel="noopener noreferrer" title="{}">Modelo publicado</a>"#,e(&url),e(version)).unwrap();
-            } else {
-                write!(html,r#"<a class="amb-btn" href="{CATALOGO_MSP}/{}">Ficha de referencia</a>"#,f.renglon).unwrap();
             }
             html.push_str("</div></li>");
         }
@@ -374,9 +386,10 @@ fn vista_pdf(titulo: &str, url: &str, regreso: &str) -> Response {
                 <nav class="hosp-doc-acciones">
                     <a class="amb-btn" href="{}">Volver</a>
                     <a class="amb-btn" href="{}" data-hosp-doc-inicial data-hosp-doc-titulo="{}" download>Descargar PDF</a>
+                    <a class="amb-btn" href="{}" target="_blank" rel="noopener">Abrir PDF para imprimir</a>
                 </nav>
                 {}</main>"#,
-            e(regreso), e(url), e(titulo), panel_visor_pdf()
+            e(regreso), e(url), e(titulo), e(url), panel_visor_pdf()
         ),
     )
     .into_response()
@@ -817,9 +830,7 @@ pub(super) fn enlaces_servicio(html: &mut String, id: u64, area: &str) {
         "ucin" => &[("114", "Registros neonatales 114")],
         "banco-sangre" => &[("118", "Solicitud de sangre 118")],
         "odontologia" => &[("033", "Odontología 033")],
-        "nutricion" => &[("nutricion", "Registro de nutrición")],
-        "quimioterapia" => &[("quimioterapia", "Registro de quimioterapia")],
-        "radioterapia" => &[("radioterapia", "Registro de radioterapia")],
+        "nutricion" | "quimioterapia" | "radioterapia" => &[("005", "Evolución y prescripciones 005")],
         _ => &[],
     };
     for (codigo, titulo) in enlaces {
@@ -995,18 +1006,23 @@ fn ordenes(
     parte: Parte,
     cifrado: Option<&CifradoClinico>,
 ) -> Result<(), Error> {
+    let areas: Vec<_> = areas.iter().copied().filter(|area| permiso(s,area,"leer")).collect();
+    if areas.is_empty() {
+        html.mensaje("Sin registros de los servicios autorizados.");
+        return Ok(());
+    }
+    let marcas = vec!["?";areas.len()].join(",");
+    let mut parametros = vec![s.empresa.into(),id.into()];
+    parametros.extend(areas.iter().map(|area| mysql::Value::from(*area)));
     let filas:Vec<(u64,String,String,String,String,String,Option<String>,Option<String>,Option<String>)>=db.exec(
-        "SELECT o.id,o.area,o.estado,o.contenido,u.name,CONCAT_WS('',o.created_at),x.detalle,
+        format!("SELECT o.id,o.area,o.estado,o.contenido,u.name,CONCAT_WS('',o.created_at),x.detalle,
                 CASE WHEN x.id IS NOT NULL THEN CONCAT_WS('',x.created_at) END, autor.name
-         FROM hosp_solicitudes o JOIN users u ON u.id=o.id_usuario LEFT JOIN hosp_solicitud_eventos x ON x.id=(
+         FROM hosp_solicitudes o JOIN hosp_estancias e ON e.id=o.id_estancia JOIN users u ON u.id=o.id_usuario LEFT JOIN hosp_solicitud_eventos x ON x.id=(
           SELECT MAX(v.id) FROM hosp_solicitud_eventos v WHERE v.id_solicitud=o.id AND v.estado='completada')
-         LEFT JOIN users autor ON autor.id=x.id_usuario WHERE o.id_estancia=?
-         ORDER BY o.id DESC LIMIT 300",(id,))?;
+         LEFT JOIN users autor ON autor.id=x.id_usuario WHERE e.id_empresa=? AND o.id_estancia=? AND o.area IN ({marcas})
+         ORDER BY o.id DESC"),mysql::Params::Positional(parametros))?;
     let mut cantidad = 0;
     for (orden, area, estado, contenido, autor, fecha, resultado, hora, responsable) in filas {
-        if !areas.contains(&area.as_str()) || !permiso(s, &area, "leer") {
-            continue;
-        }
         if matches!(parte, Parte::Informe) && resultado.is_none() {
             continue;
         }
@@ -1014,10 +1030,17 @@ fn ordenes(
         let datos = cifrado
             .and_then(|c| c.abrir(&contenido).ok())
             .unwrap_or_default();
+        let servicio = SERVICIOS_DE_SEGUIMIENTO.iter()
+            .find_map(|(clave, titulo)| (*clave == area).then_some(*titulo));
+        let asunto = datos["titulo"].as_str().unwrap_or("Solicitud");
+        let titulo_orden = servicio.map_or_else(|| asunto.to_owned(), |servicio| format!("{servicio} · {asunto}"));
         if !matches!(parte, Parte::Informe) {
+            if servicio.is_some() && let Some(pdf) = &mut html.pdf {
+                pdf.prescripciones();
+            }
             entrada(
                 html,
-                datos["titulo"].as_str().unwrap_or("Solicitud"),
+                &titulo_orden,
                 &estado,
                 &autor,
                 &fecha,
@@ -1031,15 +1054,11 @@ fn ordenes(
                 "hospitalizacion" => "Evolución o valoración registrada",
                 _ => "Registro del servicio",
             };
-            literal(
-                html,
-                seccion,
-                &datos,
-                &[
-                    ("titulo", "Asunto"),
-                    ("detalle", "Información clínica registrada"),
-                ],
-            );
+            if servicio.is_some() {
+                literal(html, "Indicación registrada", &datos, &[("detalle","Detalle")]);
+            } else {
+                literal(html,seccion,&datos,&[("titulo","Asunto"),("detalle","Información clínica registrada")]);
+            }
             literal(
                 html,
                 "Datos de la solicitud",
@@ -1047,6 +1066,16 @@ fn ordenes(
                 super::servicios::campos_solicitud(&area),
             );
             super::servicios::ordenes_catalogo::mostrar(html, &datos, &area);
+            if let Some(pdf)=&mut html.pdf && let Some(items)=datos["items"].as_array() {
+                for item in items {
+                    if let Some(nombre)=item["nombre"].as_str() {
+                        pdf.fila(item["grupo"].as_str().unwrap_or("Ítem solicitado"),nombre);
+                    }
+                }
+            }
+            if servicio.is_some() && let Some(pdf) = &mut html.pdf {
+                pdf.notas_de_evolucion();
+            }
         }
         if let Some(respuesta) = resultado.filter(|_| !matches!(parte, Parte::Solicitud)) {
             let (nota, campos) = cifrado
@@ -1057,25 +1086,25 @@ fn ordenes(
                         serde_json::Map::new(),
                     )
                 });
-            let titulo = if area == "farmacia" {
-                "Dispensación registrada"
-            } else {
-                "Informe del servicio"
+            let titulo = match servicio {
+                Some(servicio) => format!("{servicio} · Informe registrado"),
+                None if area == "farmacia" => "Dispensación registrada".into(),
+                None => "Informe del servicio".into(),
             };
             entrada(
                 html,
-                titulo,
+                &titulo,
                 nota.as_deref().unwrap_or(""),
                 responsable.as_deref().unwrap_or(""),
                 hora.as_deref().unwrap_or(""),
             );
             if matches!(parte, Parte::Informe) {
-                literal(
-                    html,
-                    "Orden de origen",
-                    &datos,
-                    &[("titulo", "Estudio o procedimiento solicitado")],
-                );
+                if servicio.is_some() {
+                    literal(html, "Indicación de origen", &datos, &[("titulo", "Asunto"),("detalle","Indicación registrada")]);
+                    literal(html, "Datos de la indicación", &datos["campos"], super::servicios::campos_solicitud(&area));
+                } else {
+                    literal(html, "Orden de origen", &datos, &[("titulo", "Estudio o procedimiento solicitado")]);
+                }
             }
             literal(
                 html,
@@ -1085,11 +1114,44 @@ fn ordenes(
             );
         }
         write!(html,r#"<p><a href="/hospital/servicios/{area}/solicitudes/{orden}">Abrir solicitud original</a></p>"#).unwrap();
+        enlace_orden(html, s, &area, id, orden, false);
     }
     if cantidad == 0 {
         html.mensaje("Sin registros de los servicios autorizados.");
     }
     Ok(())
+}
+
+fn seguimiento_en_formulario(
+    html: &mut Documento, db: &mut Conexion, s: &Sesion, id: u64, parte: Parte,
+    cifrado: Option<&CifradoClinico>,
+) -> Result<(), Error> {
+    let areas: Vec<_> = SERVICIOS_DE_SEGUIMIENTO.iter().map(|(area, _)| *area)
+        .filter(|area| permiso(s, area, "leer")).collect();
+    if areas.is_empty() { return Ok(()); }
+    let marcas = vec!["?"; areas.len()].join(",");
+    let mut parametros = vec![s.empresa.into(), id.into()];
+    parametros.extend(areas.iter().map(|area| mysql::Value::from(*area)));
+    let informe = if matches!(parte, Parte::Informe) {
+        "AND EXISTS (SELECT 1 FROM hosp_solicitud_eventos e
+            WHERE e.id_solicitud=o.id AND e.estado='completada' AND e.detalle IS NOT NULL)"
+    } else { "" };
+    let existe = db.exec_first::<u64,_>(format!(
+        "SELECT o.id FROM hosp_solicitudes o JOIN hosp_estancias h ON h.id=o.id_estancia
+         WHERE h.id_empresa=? AND h.id=? AND o.area IN ({marcas}) {informe} LIMIT 1"),
+        mysql::Params::Positional(parametros))?.is_some();
+    if existe {
+        html.push_str("<h3>Seguimiento de nutrición y terapias</h3>");
+        ordenes(html,db,s,id,&areas,parte,cifrado)?;
+    }
+    Ok(())
+}
+
+pub(super) fn enlace_orden(html: &mut String, s: &Sesion, area: &str, estancia: u64, orden: u64, cabecera: bool) {
+    if s.cuenta.permiso(FICHA, "leer") && let Some(formato) = orden_pdf::Formato::area(area) {
+        let clase = if cabecera { " amb-btn-on-blue" } else { "" };
+        write!(html,r#"<a class="amb-btn{clase}" href="/hospital/estancias/{estancia}/ordenes/{orden}">Ver orden {}</a>"#,formato.codigo()).unwrap();
+    }
 }
 
 async fn ver(
@@ -1101,10 +1163,11 @@ async fn ver(
     let cifrado = estado.cifrado_clinico.clone();
     administracion::ejecutar(estado,headers,Acceso::Lectura(FICHA),false,move |db,s|{
         exigir(&s,FICHA,"leer")?;
-        let f=formulario(&codigo)?;
+        let complemento = episodio::formulario(&codigo);
+        let f = match &complemento { Some(f) => f, None => formulario(&codigo)? };
         if !visible(&s,f){return Err(Error::Estado(StatusCode::FORBIDDEN));}
         let (paciente,unidad,activa)=super::cuenta::estancia(db,s.empresa,id)?;
-        let ruta=format!("/hospital/estancias/{id}/formularios/{}",f.codigo);
+        let ruta=format!("/hospital/estancias/{id}/formularios/{}",if complemento.is_some(){&codigo}else{f.codigo});
         let fecha_pdf = q.get("fecha")
             .filter(|valor| aitrol::fiscal::fecha_iso_valida(valor))
             .map_or(String::new(), |valor| format!("&fecha={valor}"));
@@ -1161,6 +1224,10 @@ async fn ver(
                         }
                     }
                 }else{html.mensaje("La estancia sigue abierta.");}
+                if matches!(f.fuente,Fuente::Alta) && !activa {
+                    seguimiento_en_formulario(&mut html,db,&s,id,Parte::Informe,cifrado)?;
+                }
+                episodio::mostrar_movimientos(&mut html, &episodio::movimientos(db, &s, id, cifrado)?, false);
             }
             Fuente::Emergencia=>{
                 if let Some(pdf) = &mut html.pdf {
@@ -1187,14 +1254,20 @@ async fn ver(
                     ordenes(&mut html,db,&s,id,&["farmacia"],Parte::Solicitud,cifrado)?;
                 }
             }
-            Fuente::Constantes=>constantes(&mut html,db,id,cifrado)?,
+            Fuente::Constantes=>{
+                if permiso(&s,"emergencia","leer") { constantes(&mut html,db,id,cifrado)?; }
+                if permiso(&s,"enfermeria","leer") { episodio::constantes_enfermeria(&mut html,db,&s,id,cifrado)?; }
+            }
             Fuente::Evolucion=>{
                 if permiso(&s,"emergencia","leer") { eventos_emergencia(&mut html,db,id,cifrado,true)?; }
                 ordenes(&mut html,db,&s,id,&["hospitalizacion","uci","ucin"],Parte::Completa,cifrado)?;
+                seguimiento_en_formulario(&mut html,db,&s,id,Parte::Completa,cifrado)?;
                 if let Some(pdf) = &mut html.pdf { pdf.prescripciones(); }
                 ordenes(&mut html,db,&s,id,&["farmacia"],Parte::Solicitud,cifrado)?;
             }
             Fuente::Ordenes(areas,parte)=>ordenes(&mut html,db,&s,id,areas,parte,cifrado)?,
+            Fuente::Complemento(35) if pdf => {}
+            Fuente::Complemento(renglon) => episodio::contenido(&mut html,db,&s,id,renglon,cifrado)?,
             Fuente::Administracion=>{
                 let filas:Vec<(String,u64,Option<String>,String,String)>=db.exec("SELECT p.nombre,c.cantidad_milesimas,c.detalle,u.name,CONCAT_WS('',c.created_at)
                     FROM hosp_consumos c JOIN inv_productos p ON p.id=c.id_producto JOIN users u ON u.id=c.id_usuario
@@ -1242,12 +1315,16 @@ async fn ver(
                 "SELECT COALESCE(p.nombre,''),COALESCE(p.apellido,''),CONCAT_WS('',p.fecha_nacimiento)
                  FROM hosp_estancias h JOIN personas p ON p.id=h.id_persona WHERE h.id_empresa=? AND h.id=?",
                 (s.empresa,id))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
-            let pdf = pdf::generar(codigo, f.titulo, &pdf::Paciente {
+            let paciente = pdf::Paciente {
                 empresa: datos.0, identificacion: datos.1, sexo: datos.2.unwrap_or_default(),
                 nombres, apellidos, nacimiento, estancia: Some(id),
-            }, &lineas);
+            };
+            let pdf = if matches!(f.fuente, Fuente::Complemento(35)) {
+                orden_pdf::referencias(&paciente, &episodio::movimientos(db, &s, id, cifrado)?).ok_or(Error::Base)?
+            } else { pdf::generar(codigo, f.titulo, &paciente, &lineas) };
+            let archivo = if complemento.is_some() { "episodio" } else { codigo };
             return Ok(([(header::CONTENT_TYPE,"application/pdf".to_owned()),
-                (header::CONTENT_DISPOSITION, format!("inline; filename=aitrol-{codigo}.pdf")),
+                (header::CONTENT_DISPOSITION, format!("inline; filename=aitrol-{archivo}.pdf")),
                 (header::CACHE_CONTROL,"private, no-store".to_owned()),
                 (header::X_CONTENT_TYPE_OPTIONS,"nosniff".to_owned())], pdf).into_response());
         }

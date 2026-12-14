@@ -752,6 +752,7 @@ fn registros_estancia(
         if area == "farmacia" {
             receta_hospitalaria::enlace(html, *solicitud, estado, &datos);
         }
+        super::expediente::enlace_orden(html, sesion, area, id, *solicitud, false);
         write!(html, r#"<a class="amb-inline-action" href="{}">Abrir ficha del registro</a></article>"#, ficha(area, *solicitud)).unwrap();
     }
     let mut base = vista.url(principal, Some(area));
@@ -1635,6 +1636,7 @@ async fn detalle(
         let mut html=inicio_modulo(&sesion, &area, config.titulo, &bandeja, "Volver a solicitudes");
         let enlaces = enlaces_proceso(&sesion, estancia, &bandeja, "Solicitudes de la estancia");
         let mut enlaces=enlaces;
+        super::expediente::enlace_orden(&mut enlaces, &sesion, &area, estancia, id, true);
         if estado=="completada" && activa && sesion.cuenta.permiso("hospitalizacion.ficha","leer") {
             if area != "farmacia" || sesion.cuenta.permiso(&permiso("enfermeria"),"actualizar") {
                 let accion = if area == "farmacia" { "Registrar administración" } else { "Registrar consumo" };
@@ -1738,7 +1740,7 @@ async fn detalle(
         }
         html.push_str("</ol></div></section></div>");
         if area == "cirugia" && sesion.cuenta.permiso("hospitalizacion.ficha","leer") {
-            html.push_str(&super::expediente::visor_documentos(&sesion, estancia, true));
+            html.push_str(&super::expediente::visor_documentos(&sesion, estancia, true, ""));
         }
         Ok(cerrar(config.titulo,html))
     }).await

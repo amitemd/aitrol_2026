@@ -44,6 +44,10 @@ impl Contenido {
     pub(super) fn prescripciones(&mut self) {
         self.prescripciones = true;
     }
+
+    pub(super) fn notas_de_evolucion(&mut self) {
+        self.prescripciones = false;
+    }
 }
 
 #[derive(Default)]
@@ -314,21 +318,36 @@ impl Hoja<'_> {
     }
 
     fn evolucion(&mut self, contenido: &Contenido) {
-        let notas = agrupar_registros(contenido, false);
-        let indicaciones = agrupar_registros(contenido, true);
+        let mut filas = std::collections::BTreeMap::<&str, (String, String)>::new();
+        for prescripciones in [false, true] {
+            for (fecha, texto) in agrupar_registros(contenido, prescripciones) {
+                let (nota, indicacion) = filas.entry(fecha).or_default();
+                let destino = if prescripciones { indicacion } else { nota };
+                if !destino.is_empty() {
+                    destino.push('\n');
+                }
+                destino.push_str(&texto);
+            }
+        }
         let anchos = [70.0, 42.0, 188.0, 171.0, 82.0];
         self.seccion("B. EVOLUCIÓN Y PRESCRIPCIONES");
         self.etiquetas(&anchos, COLUMNAS_005);
-        for n in 0..notas.len().max(indicaciones.len()).max(10) {
-            let (fecha, hora) = notas.get(n).map_or(("", ""), |(fecha, _)| {
-                fecha.split_once([' ', 'T']).unwrap_or((fecha, ""))
-            });
-            let nota = notas.get(n).map_or("", |(_, texto)| texto.as_str());
-            let prescripcion = indicaciones.get(n).map_or("", |(_, texto)| texto.as_str());
+        let faltantes = 10_usize.saturating_sub(filas.len());
+        for (momento, (nota, prescripcion)) in filas.into_iter().chain(std::iter::repeat_n(
+            ("", (String::new(), String::new())),
+            faltantes,
+        )) {
+            let (fecha, hora) = momento.split_once([' ', 'T']).unwrap_or((momento, ""));
             self.filas_tabla(
                 &anchos,
                 None,
-                &[fecha, hora.get(..5).unwrap_or(hora), nota, prescripcion, ""],
+                &[
+                    fecha,
+                    hora.get(..5).unwrap_or(hora),
+                    &nota,
+                    &prescripcion,
+                    "",
+                ],
                 29.0,
             );
         }
@@ -456,7 +475,7 @@ fn texto_bloque(bloque: &Bloque, fecha: bool) -> String {
     lineas.join("\n")
 }
 
-fn envolver(texto: &str, ancho: f32, tam: f32) -> Vec<String> {
+pub(super) fn envolver(texto: &str, ancho: f32, tam: f32) -> Vec<String> {
     let medir = |c: char| match c {
         ' ' | '.' | ',' | ':' | 'i' | 'l' | 'I' => 0.32,
         'm' | 'w' | 'M' | 'W' | '@' => 0.96,

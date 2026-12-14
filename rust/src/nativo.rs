@@ -3377,16 +3377,45 @@ mod pruebas {
             peticion("POST", &format!("{laboratorio}/{lab_id}"), &propia_sesion, "estado=completada&hosp_resultado=Informe+ficticio", 303);
             let resultados = peticion("GET", &format!("{hospital}&consulta=resultados&tipo_resultado=laboratorio"), &propia_sesion, "", 200);
             assert!(resultados.contains("ACIDO URICO") && resultados.contains("ALBUMINA") && resultados.contains("INFORME FICTICIO"));
+            let orden_pdf = format!("{ficha}/ordenes/{lab_id}");
+            assert!(peticion("GET", &orden_pdf, &propia_sesion, "", 200).contains("Abrir PDF para imprimir"));
+            peticion("GET", &format!("{orden_pdf}?pdf=1"), &ajena_sesion, "", 404);
+            peticion("GET", &format!("{orden_pdf}?pdf=1"), &restringida_sesion, "", 403);
+            let documentos = peticion("GET", &format!("{ficha}/formularios"), &propia_sesion, "", 200);
+            assert!(documentos.contains(&format!("{orden_pdf}?pdf=1")));
+            assert!(documentos.contains("/formularios/msp-35?pdf=1") && !documentos.contains("PDF en blanco"));
+            assert!(!documentos.contains("Registros asistenciales complementarios"));
+            let referencias = format!("{ficha}/formularios/msp-35");
+            let traslados = peticion("GET", &referencias, &propia_sesion, "", 200);
+            assert!(traslados.contains("Traslado interno") && traslados.contains("Recepción confirmada"));
+            peticion("GET", &referencias, &ajena_sesion, "", 404);
             let nueva_receta = format!("estancia={estancia}&clave=aaaa0000-0000-4000-a000-000000000107&prioridad=normal&id_producto={medicamento}&base_estancia=%2Fhospital%2Fservicios%2Fhospitalizacion%3Festancia%3D{estancia}{campos}");
             assert!(peticion("POST", farmacia, &propia_sesion, &nueva_receta, 303).contains(&hospital));
             let hospitalaria:u64 = db.exec_first("SELECT MAX(id) FROM hosp_solicitudes WHERE id_estancia=? AND area='farmacia'",(estancia,)).unwrap().unwrap();
             let impresa = peticion("GET",&format!("{farmacia}/{hospitalaria}/receta?formato=impresion"),&propia_sesion,"",200);
             assert!(impresa.contains("Receta de Hospitalización") && impresa.contains("6 tabletas") && impresa.contains("Cada 8 horas"));
 
+            for (area, clave) in [("nutricion","111"),("radioterapia","112"),("quimioterapia","113")] {
+                let ruta = format!("/hospital/servicios/{area}/solicitudes");
+                let datos = format!("estancia={estancia}&clave=aaaa0000-0000-4000-a000-000000000{clave}&prioridad=normal&hosp_titulo=Indicacion+{area}&hosp_detalle=Detalle+ficticio");
+                peticion("POST", &ruta, &propia_sesion, &datos, 303);
+                let orden: u64 = db.exec_first("SELECT MAX(id) FROM hosp_solicitudes WHERE id_estancia=? AND area=?",(estancia,area)).unwrap().unwrap();
+                let registro = format!("{ruta}/{orden}");
+                peticion("POST", &registro, &propia_sesion, "estado=en_atencion", 303);
+                peticion("POST", &registro, &propia_sesion, &format!("estado=completada&hosp_resultado=Informe+{area}"), 303);
+            }
+            let evolucion = peticion("GET", &format!("{ficha}/formularios/005"), &propia_sesion, "", 200);
+            for informe in ["INFORME NUTRICION","INFORME RADIOTERAPIA","INFORME QUIMIOTERAPIA"] {
+                assert!(evolucion.contains(informe));
+            }
             let egreso = format!("{ficha}/egreso");
             peticion("POST", &egreso, &propia_sesion, alta, 422);
             let egreso_conciliado=format!("{alta}&hosp_epicrisis%5Bconciliacion%5D=Plan+de+medicacion+conciliado");
             peticion("POST", &egreso, &propia_sesion, &egreso_conciliado, 303);
+            let epicrisis = peticion("GET", &format!("{ficha}/formularios/006"), &propia_sesion, "", 200);
+            for informe in ["INFORME NUTRICION","INFORME RADIOTERAPIA","INFORME QUIMIOTERAPIA"] {
+                assert!(epicrisis.contains(informe));
+            }
             peticion("POST", &egreso, &propia_sesion, alta, 409);
             assert_eq!(db.exec::<String,_>("SELECT estado FROM hosp_dosis_programadas WHERE id_solicitud=? ORDER BY programada_para",(dispensada,)).unwrap(),
                 ["administrada","omitida","cancelada"]);
