@@ -1,6 +1,7 @@
 @extends('hospitalizacion::layout')
 @use('Aitrol\Hospitalizacion\Domain\FlujoHospitalario', 'Flujo')
 @section('title', $config[0].' · Registro')
+@section('main-class', 'hosp-main--home')
 @section('content')
     @include('hospitalizacion::navegacion')
     <section class="amb-hero">
@@ -8,8 +9,15 @@
             <h1>{{ $registro->contenido['titulo'] }}</h1>
             <p>{{ trim($registro->nombre.' '.$registro->apellido) }} · Estancia #{{ $registro->id_estancia }} · {{ Flujo::UNIDADES[$registro->unidad] }}</p>
         </div>
-        <a class="amb-btn amb-btn-on-blue" href="{{ route('hospitalizacion.servicio', [$area, 'estancia' => $registro->id_estancia]) }}">Volver a la bandeja</a>
+        @php
+            $rutaBandeja = in_array($area, ['emergencia', 'cirugia'], true)
+                ? route('hospitalizacion.'.$area.'.registros', ['estancia' => $registro->id_estancia, 'modo' => 'consulta'])
+                : route('hospitalizacion.servicio', [$area, 'estancia' => $registro->id_estancia, 'modo' => 'consulta']);
+        @endphp
+        <a class="amb-btn amb-btn-on-blue" href="{{ $rutaBandeja }}">Volver a la bandeja</a>
     </section>
+    <div class="amb-ficha-grid hosp-espacio-estancia hosp-ficha-por-servicio">
+    <div class="amb-stack amb-ficha-contenido">
     <section class="amb-panel">
         <div class="amb-panel-head"><h2>Detalle del registro</h2>
             <div class="hosp-actions">
@@ -56,4 +64,10 @@
             </section>
         @endif
     @endcan
+    </div>
+    @include('hospitalizacion::indice-estancia', [
+        'pacienteEstancia' => (object) ['id' => $registro->id_estancia, 'unidad' => $registro->unidad, 'egreso_at' => $registro->egreso_at],
+        'areaPrincipal' => $area,
+    ])
+    </div>
 @endsection

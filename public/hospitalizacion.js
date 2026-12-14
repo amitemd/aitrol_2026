@@ -3,7 +3,8 @@ const hospitalJQuery = window.jQuery;
 const serviciosHospitalarios = document.querySelector('[data-hosp-service-order]');
 if (serviciosHospitalarios) {
     const estado = document.querySelector('[data-hosp-service-status]');
-    const tarjetas = new Map([...serviciosHospitalarios.children].map(tarjeta => [tarjeta.dataset.hospService, tarjeta]));
+    const tarjetasOrdenables = () => [...serviciosHospitalarios.querySelectorAll(':scope > [data-hosp-service]')];
+    const tarjetas = new Map(tarjetasOrdenables().map(tarjeta => [tarjeta.dataset.hospService, tarjeta]));
     let confirmado = [...tarjetas.keys()];
     let pendiente;
     let guardando = false;
@@ -81,7 +82,7 @@ if (serviciosHospitalarios) {
         if (haciaAdelante) tarjeta.after(arrastrada);
         else tarjeta.before(arrastrada);
         terminarArrastre();
-        pendiente = [...serviciosHospitalarios.children].map(tarjeta => tarjeta.dataset.hospService);
+        pendiente = tarjetasOrdenables().map(tarjeta => tarjeta.dataset.hospService);
         void guardarOrden();
     });
     serviciosHospitalarios.addEventListener('dragend', terminarArrastre);
@@ -583,7 +584,7 @@ if (panelOrdenes) {
         panelOrdenes.hidden = true;
         registroClinico.hidden = false;
         seleccion.removeAttribute('aria-current');
-        seleccion.classList.remove('amb-card-open');
+        seleccion.closest('.amb-clinical-card')?.classList.remove('amb-card-open');
         seleccion.focus();
         seleccion = undefined;
     }
@@ -600,10 +601,10 @@ if (panelOrdenes) {
 
             peticion?.abort();
             seleccion?.removeAttribute('aria-current');
-            seleccion?.classList.remove('amb-card-open');
+            seleccion?.closest('.amb-clinical-card')?.classList.remove('amb-card-open');
             seleccion = enlace;
             enlace.setAttribute('aria-current', 'true');
-            enlace.classList.add('amb-card-open');
+            enlace.closest('.amb-clinical-card')?.classList.add('amb-card-open');
             const consulta = new AbortController();
             peticion = consulta;
             const aviso = document.createElement('p');

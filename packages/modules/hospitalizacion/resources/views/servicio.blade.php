@@ -1,6 +1,7 @@
 @extends('hospitalizacion::layout')
 @use('Aitrol\Hospitalizacion\Domain\FlujoHospitalario', 'Flujo')
 @section('title', $config[0])
+@section('main-class', $estancia ? 'hosp-main--home' : '')
 @section('content')
     @php
         $rutaServicio = match ($area) {
@@ -31,13 +32,27 @@
             @endif
         </div>
     </section>
+    @if($estancia)
+        <div class="amb-ficha-grid hosp-espacio-estancia hosp-ficha-por-servicio">
+        <div class="amb-stack amb-ficha-contenido">
+        @if(($filtros['modo'] ?? '') !== 'registro')
+            <section class="amb-panel">
+                <div class="amb-panel-head"><h2>Datos principales de la estancia</h2></div>
+                <dl class="hosp-facts">
+                    <div><dt>Paciente</dt><dd>{{ trim($estancia->nombre.' '.$estancia->apellido) }}</dd></div>
+                    <div><dt>Unidad</dt><dd>{{ Flujo::UNIDADES[$estancia->unidad] }}</dd></div>
+                    <div><dt>Estado</dt><dd>{{ $estancia->egreso_at ? 'Egresada' : 'Activa' }}</dd></div>
+                </dl>
+            </section>
+        @endif
+    @endif
     @if($estancias !== null && $estancia === null)
         @include('hospitalizacion::censo', ['tituloCenso' => $area === 'alta' ? 'Estancias para egreso' : 'Censo de la unidad'])
     @endif
-    @if($solicitudes !== null)
+    @if($solicitudes !== null && ($filtros['modo'] ?? '') !== 'registro')
         @include('hospitalizacion::bandeja', ['tituloBandeja' => 'Bandeja del servicio', 'mostrarPaciente' => $estancia === null, 'filtrarBandeja' => true])
     @endif
-    @if($config[4] !== null)
+    @if($config[4] !== null && ($filtros['modo'] ?? '') !== 'consulta')
         @can('permiso', [Flujo::permiso($area), 'escribir'])
             @if($estancia === null)
                 <section class="amb-panel" id="nueva-solicitud">
@@ -67,5 +82,16 @@
                 <p class="amb-alert" id="nueva-solicitud">{{ $estancia->egreso_at ? 'La estancia está cerrada.' : 'El paciente se encuentra en otra unidad.' }}</p>
             @endif
         @endcan
+    @endif
+    @if($estancia)
+        @if($area === 'alta')
+            <section class="amb-panel">
+                <div class="amb-panel-head"><h2>Epicrisis y egreso</h2></div>
+                <div class="hosp-copy"><a class="amb-btn" href="{{ route('hospitalizacion.ficha', $estancia->id) }}#resumen-estancia">Abrir ficha de estancia</a></div>
+            </section>
+        @endif
+        </div>
+        @include('hospitalizacion::indice-estancia', ['pacienteEstancia' => $estancia, 'areaPrincipal' => $area])
+        </div>
     @endif
 @endsection

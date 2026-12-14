@@ -1,6 +1,7 @@
 @extends('hospitalizacion::layout')
 @use('Aitrol\Hospitalizacion\Domain\FlujoHospitalario', 'Flujo')
 @section('title', 'Ficha de estancia')
+@section('main-class', 'hosp-main--home')
 @section('content')
     @include('hospitalizacion::navegacion')
     <section class="amb-hero">
@@ -20,7 +21,9 @@
             </div>
         @endif
     </section>
-    <section class="amb-panel">
+    <div class="amb-ficha-grid hosp-espacio-estancia hosp-ficha-por-servicio">
+    <div class="amb-stack amb-ficha-contenido">
+    <section class="amb-panel" id="resumen-estancia">
         <div class="amb-panel-head"><h2>Resumen de la estancia</h2></div>
         <dl class="hosp-facts">
             <div><dt>Identificación</dt><dd>{{ $ficha->identificacion }}</dd></div>
@@ -43,18 +46,6 @@
             <div class="hosp-copy"><h3>Resumen del egreso</h3><p class="amb-catalog-detail">{{ $ficha->resumen_alta }}</p></div>
         @endif
     </section>
-    @if($ficha->egreso_at === null && $areas !== [])
-        <section class="amb-panel">
-            <div class="amb-panel-head"><h2>Servicios de esta estancia</h2></div>
-            <div class="hosp-service-grid">
-                @foreach($areas as $area => [$nombre, $descripcion, $icono, $tono])
-                    <a class="amb-shortcut hosp-service hosp-{{ $tono }}" href="{{ route('hospitalizacion.servicio', [$area, 'estancia' => $ficha->id]) }}">
-                        <span class="amb-icon-tile">@include('ambulatorio::icono')</span><strong>{{ $nombre }}</strong>
-                    </a>
-                @endforeach
-            </div>
-        </section>
-    @endif
     @include('hospitalizacion::bandeja', ['tituloBandeja' => 'Registros y solicitudes de la estancia', 'mostrarPaciente' => false])
     <section class="amb-panel">
         <div class="amb-panel-head"><h2>Movimientos de la estancia</h2></div>
@@ -99,4 +90,7 @@
             @endcan
         @endcan
     @endif
+    </div>
+    @include('hospitalizacion::indice-estancia', ['pacienteEstancia' => $ficha])
+    </div>
 @endsection

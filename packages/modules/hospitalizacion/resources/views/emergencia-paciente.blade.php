@@ -28,7 +28,7 @@
                 </a>
             @endif
             @if(in_array('iniciar', $acciones, true))
-                <form method="post" action="{{ route('hospitalizacion.emergencia.eventos.store', $paciente->id) }}" data-hosp-start>
+                <form id="iniciar-atencion" method="post" action="{{ route('hospitalizacion.emergencia.eventos.store', $paciente->id) }}" data-hosp-start>
                     @include('hospitalizacion::emergencia-datos-envio', ['accion' => 'iniciar'])
                     <button class="amb-btn amb-primary" type="submit">@include('ambulatorio::icono', ['icono' => 'play']) Iniciar atención</button>
                 </form>
@@ -50,7 +50,7 @@
             <div><dt>Responsable</dt><dd>{{ $paciente->responsable ?? 'Por asignar' }}</dd></div>
         </dl>
     </section>
-    <div class="hosp-ed-workspace">
+    <div class="amb-ficha-grid hosp-espacio-estancia hosp-ficha-por-servicio">
         <section class="amb-panel hosp-ed-panel" id="registro">
             <nav class="hosp-ed-tabs" aria-label="Registro clínico">
                 @foreach(['historial' => 'Cronología clínica', ...\Illuminate\Support\Arr::except(Flujo::EVENTOS, ['iniciar'])] as $id => $nombre)
@@ -61,6 +61,12 @@
                     @endif
                 @endforeach
             </nav>
+            @if($panel === 'historial' && ($eventoConsultado ?? null))
+                <div class="hosp-copy">
+                    <strong>{{ Flujo::EVENTOS[$eventoConsultado] }}</strong>
+                    <a class="amb-btn amb-small" href="{{ route('hospitalizacion.emergencia.index', ['estancia' => $paciente->id, 'panel' => 'historial']) }}#registro">Ver cronología completa</a>
+                </div>
+            @endif
 
             <section data-hosp-order-panel hidden>
                 <div class="hosp-ed-order-bar">
@@ -131,10 +137,24 @@
             @endif
             </div>
         </section>
-        <aside class="hosp-ed-sidebar" aria-label="Contexto de la atención">
+        <aside class="hosp-ed-sidebar" aria-label="Secciones clínicas de Emergencia">
             <section class="amb-panel hosp-ed-panel">
                 <div class="amb-panel-head"><h2>{{ $paciente->tipo_ingreso === 'traslado' ? 'Motivo del ingreso hospitalario' : 'Motivo de consulta' }}</h2></div>
                 <div class="hosp-copy"><p class="amb-catalog-detail">{{ $paciente->motivo }}</p></div>
+            </section>
+            <section class="amb-panel hosp-ed-panel">
+                <div class="amb-panel-head"><h2>Atención de Emergencia</h2></div>
+                <div class="amb-card-grid hosp-ed-order-grid">
+                    @foreach(['triaje' => 'activity', 'iniciar' => 'clock', 'valoracion' => 'medkit', 'evolucion' => 'history', 'observacion' => 'bed'] as $tipo => $icono)
+                        @include('hospitalizacion::tarjeta-clinica', [
+                            'titulo' => Flujo::EVENTOS[$tipo], 'descripcion' => 'Registros de la atención', 'icono' => $icono,
+                            'crear' => in_array($tipo, $acciones, true)
+                                ? ($tipo === 'iniciar' ? '#iniciar-atencion' : route('hospitalizacion.emergencia.index', ['estancia' => $paciente->id, 'panel' => $tipo]).'#registro') : null,
+                            'consultar' => route('hospitalizacion.emergencia.index', ['estancia' => $paciente->id, 'panel' => 'historial', 'evento' => $tipo]).'#registro',
+                            'seleccionada' => $panel === $tipo || ($eventoConsultado ?? null) === $tipo,
+                        ])
+                    @endforeach
+                </div>
             </section>
             @include('hospitalizacion::emergencia-ordenes')
         </aside>

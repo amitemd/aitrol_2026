@@ -140,7 +140,7 @@ final class ConsultasHospitalarias
         $registro = DB::table('hosp_solicitudes as s')->join('hosp_estancias as e', 'e.id', '=', 's.id_estancia')
             ->join('personas as p', 'p.id', '=', 'e.id_persona')
             ->where('e.id_empresa', $empresa)->where('s.area', $area)->where('s.id', $solicitud)
-            ->first(['s.*', 'p.nombre', 'p.apellido', 'e.unidad']) ?? abort(404);
+            ->first(['s.*', 'p.nombre', 'p.apellido', 'e.unidad', 'e.egreso_at']) ?? abort(404);
         $registro->contenido = Crypt::decrypt($registro->contenido);
         $registro->eventos = DB::table('hosp_solicitud_eventos as h')->join('users as u', 'u.id', '=', 'h.id_usuario')
             ->where('h.id_solicitud', $solicitud)->orderBy('h.id')->get(['h.estado', 'h.detalle', 'h.created_at', 'u.name'])

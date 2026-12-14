@@ -39,7 +39,7 @@
                                 @endcan
                                 @if(isset($config) && $config[4] !== null && $fila->egreso_at === null)
                                     @can('permiso', [Flujo::permiso($area), 'escribir'])
-                                        <a class="amb-btn amb-small" href="{{ route($rutaServicio, $parametrosServicio + ['estancia' => $fila->id]) }}#nueva-solicitud">Nuevo registro</a>
+                                        <a class="amb-btn amb-small" href="{{ route($rutaServicio, $parametrosServicio + ['estancia' => $fila->id, 'modo' => 'registro']) }}#nueva-solicitud">Nuevo registro</a>
                                     @endcan
                                 @endif
                             </div></td>

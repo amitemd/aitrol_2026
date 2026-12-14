@@ -226,7 +226,6 @@ final class HospitalizacionController
             'edad' => $edad?->invert === 0 ? $edad : null,
             'movimientos' => $this->consultas->movimientos($estancia),
             'disponibles' => $ficha->egreso_at === null && Gate::allows('permiso', ['hospitalizacion.recepcion', 'actualizar']) ? $this->consultas->camasDisponibles($empresa) : collect(),
-            'areas' => $areas,
             'solicitudes' => $this->consultas->bandeja($empresa, array_keys($areas), $estancia, null),
         ]);
     }
@@ -255,6 +254,7 @@ final class HospitalizacionController
         $config = $this->autorizarArea($area);
         $filtros = $request->validate([
             'estancia' => ['nullable', 'integer', 'min:1'],
+            'modo' => ['nullable', Rule::in(['consulta', 'registro'])],
             'estado' => ['nullable', Rule::in(array_keys(Flujo::TAREAS))],
             'censo' => ['nullable', Rule::in(['activos', 'egresados'])],
         ]);

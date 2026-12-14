@@ -4,34 +4,37 @@
     $verFicha = Gate::allows('permiso', ['hospitalizacion.ficha', 'leer']);
     $parametros = $verFicha ? ['estancia' => $paciente->id] : [];
     $tarjetas = [];
-    foreach (['ordenes', 'laboratorio', 'imagenes', 'farmacia', 'interconsultas'] as $area) {
+    foreach (['ordenes', 'laboratorio', 'imagenes', 'farmacia', 'cirugia', 'interconsultas', 'banco-sangre', 'enfermeria'] as $area) {
         if (Gate::allows('permiso', [Hospital::permiso($area), 'leer'])) {
-            [$titulo, $descripcion, $icono] = Hospital::AREAS[$area];
-            $tarjetas[$area] = [$titulo, $descripcion, $icono, route('hospitalizacion.servicio', ['area' => $area] + $parametros)];
+            [$titulo, $descripcion, $icono, , $campoRegistro] = Hospital::AREAS[$area];
+            $nombreRuta = $area === 'cirugia' ? 'hospitalizacion.cirugia.registros' : 'hospitalizacion.servicio';
+            $datos = $area === 'cirugia' ? [] : ['area' => $area];
+            $ruta = route($nombreRuta, $datos + $parametros);
+            $crear = $activo && $campoRegistro !== null && Gate::allows('permiso', [Hospital::permiso($area), 'escribir'])
+                ? route($nombreRuta, $datos + ['estancia' => $paciente->id, 'modo' => 'registro']).'#nueva-solicitud'
+                : null;
+            $tarjetas[$area] = [$area === 'farmacia' ? 'Medicamentos' : $titulo, $descripcion, $icono, $ruta, $crear];
         }
     }
     if ($activo && $verFicha && Gate::allows('permiso', ['hospitalizacion.recepcion', 'actualizar'])) {
-        $tarjetas['traslado'] = ['Hospitalizar o trasladar', 'Cambio de unidad o cama', 'bed', route('hospitalizacion.ficha', $paciente->id).'#traslado'];
+        $ruta = route('hospitalizacion.ficha', $paciente->id).'#traslado';
+        $tarjetas['traslado'] = ['Hospitalizar o trasladar', 'Cambio de unidad o cama', 'bed', $ruta, $ruta];
     }
     if ($activo && $verFicha && Gate::allows('permiso', [Hospital::permiso('alta'), 'leer'])
         && Gate::allows('permiso', [Hospital::permiso('alta'), 'actualizar'])) {
-        $tarjetas['egreso'] = ['Alta o traslado externo', 'Destino y motivo del egreso', 'login', route('hospitalizacion.ficha', $paciente->id).'#egreso'];
+        $ruta = route('hospitalizacion.ficha', $paciente->id).'#egreso';
+        $tarjetas['egreso'] = ['Alta o traslado externo', 'Destino y motivo del egreso', 'login', $ruta, $ruta];
     }
-    $tarjetas['registros'] = ['Registros previos de Emergencia', 'Consultar el historial del servicio', 'clock', route('hospitalizacion.emergencia.registros', $parametros)];
+    $tarjetas['registros'] = ['Registros previos de Emergencia', 'Consultar el historial del servicio', 'clock', route('hospitalizacion.emergencia.registros', $parametros), null];
 @endphp
 <section class="amb-panel hosp-ed-panel">
     <div class="amb-panel-head"><h2>Órdenes y destino</h2></div>
-    <div class="hosp-ed-order-grid">
-        @foreach($tarjetas as $id => [$titulo, $descripcion, $icono, $ruta])
-            <a class="amb-clinical-card hosp-ed-order-card" href="{{ $ruta }}"
-                data-hosp-order-preview="{{ route('hospitalizacion.emergencia.index', ['estancia' => $paciente->id, 'seccion' => $id]) }}">
-                <span class="amb-clinical-head">
-                    <span class="amb-icon-tile">@include('ambulatorio::icono')</span>
-                    <strong>{{ $titulo }}</strong>
-                    <span class="amb-plus amb-card-plus" aria-hidden="true"></span>
-                </span>
-                <small>{{ $descripcion }}</small>
-            </a>
+    <div class="amb-card-grid hosp-ed-order-grid">
+        @foreach($tarjetas as $id => [$titulo, $descripcion, $icono, $ruta, $crear])
+            @include('hospitalizacion::tarjeta-clinica', [
+                'consultar' => $ruta,
+                'vistaPrevia' => route('hospitalizacion.emergencia.index', ['estancia' => $paciente->id, 'seccion' => $id]),
+            ])
         @endforeach
     </div>
 </section>

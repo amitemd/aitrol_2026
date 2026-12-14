@@ -4,6 +4,7 @@
     @if($filtrarBandeja ?? false)
         <form class="amb-form hosp-inline-form" action="{{ route($rutaServicio, $parametrosServicio) }}#solicitudes" method="get">
             @if($estancia)<input type="hidden" name="estancia" value="{{ $estancia->id }}">@endif
+            @if(($filtros['modo'] ?? '') === 'consulta')<input type="hidden" name="modo" value="consulta">@endif
             <label>Estado<select name="estado"><option value="">Todos</option>@foreach(Flujo::TAREAS as $id => $estado)<option value="{{ $id }}" @selected(($filtros['estado'] ?? null) === $id)>{{ $estado }}</option>@endforeach</select></label>
             <button class="amb-btn" type="submit">Filtrar</button>
         </form>
