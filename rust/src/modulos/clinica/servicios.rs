@@ -331,6 +331,7 @@ pub(super) struct VistaEstancia<'a> {
     pub trabajo: Option<&'a str>,
     pub consulta: Option<&'a str>,
     pub pagina: u32,
+    tipo_resultado: Option<&'a str>,
     filtros: Option<FiltrosRegistros<'a>>,
 }
 
@@ -348,6 +349,7 @@ impl<'a> VistaEstancia<'a> {
             base,
             trabajo: seleccion("trabajo"),
             consulta: seleccion("consulta"),
+            tipo_resultado: seleccion("tipo_resultado").filter(|tipo| matches!(*tipo, "laboratorio" | "imagenes")),
             pagina: seleccion("pagina_panel").or_else(|| seleccion("pagina_solicitudes"))
                 .and_then(|p| p.parse::<u32>().ok()).unwrap_or(1).clamp(1, 10_000),
             filtros: None,
@@ -384,6 +386,7 @@ pub(super) fn espacio_estancia(
          WHERE e.id_empresa=? AND e.id=? GROUP BY s.area,s.estado", (sesion.empresa, id),
     )?;
     let desde_emergencia = origen == Some("emergencia");
+    let en_hospitalizacion = unidad == "hospitalizacion" && (origen == Some("hospitalizacion") || origen.is_none());
     let mut secciones = Vec::new();
     let puede_ver_servicios = sesion.cuenta.permiso("hospitalizacion.index", "leer");
     for servicio in SERVICIOS.iter().filter(|_| puede_ver_servicios) {
@@ -398,7 +401,11 @@ pub(super) fn espacio_estancia(
         let abiertas: u64 = registros.filter(|(_, estado, _)| matches!(estado.as_str(), "pendiente" | "en_atencion"))
             .map(|(_, _, total)| *total).sum();
         secciones.push(SeccionEstancia {
-            clave: area, titulo: if desde_emergencia && area == "farmacia" { "Medicación y recetas" } else { servicio.titulo }, icono: super::vista::ficha_listado(area).2,
+            clave: area, titulo: match (area, desde_emergencia, en_hospitalizacion) {
+                ("farmacia", true, _) => "Medicación y recetas",
+                ("farmacia", _, true) => "Recetas",
+                _ => servicio.titulo,
+            }, icono: super::vista::ficha_listado(area).2,
             resumen: if total == 0 { "Sin registros".into() } else { format!("{total} registros · {abiertas} en curso") },
             escritura: activa && cifrado.is_some() && misma_unidad && sesion.cuenta.permiso(&permiso(area), "escribir"),
         });
@@ -425,7 +432,11 @@ pub(super) fn espacio_estancia(
     let solo_consulta = trabajo.is_none() && consulta.is_some();
     let clase_consulta = if solo_consulta { " hosp-solo-consulta" } else { "" };
     write!(html, r#"<div id="espacio-estancia" class="amb-ficha-grid hosp-espacio-estancia{clase_consulta}" data-ficha-nativa data-ficha-vista="{modo}" data-panel-activo="resumen">
-        <div class="amb-stack amb-ficha-contenido"><details class="amb-selector-resumen" data-selector-ficha{abierta}>
+        <div class="amb-stack amb-ficha-contenido">"#).unwrap();
+    if en_hospitalizacion {
+        accesos_medicos(html, vista, &secciones, principal, paralelo);
+    }
+    write!(html, r#"<details class="amb-selector-resumen" data-selector-ficha{abierta}>
         {}<div class="amb-contexto-clinico amb-stack" role="region" aria-label="Resumen de la estancia">{resumen}</div></details>
         <div id="panel-clinico">"#, super::ficha::barra("contact", "Resumen de la estancia")).unwrap();
     if let Some(seccion) = trabajo {
@@ -438,7 +449,8 @@ pub(super) fn espacio_estancia(
                 let destino=vista.url(principal,Some("enfermeria"));
                 write!(html,r##"<p><a class="amb-btn" href="{}#panel-consulta">Administración de medicamentos</a></p>"##,e(&destino)).unwrap();
             }
-            formulario(html, servicio(seccion.clave)?, id, &vista.base, paralelo)?;
+            let receta = seccion.clave == "farmacia" && (desde_emergencia || en_hospitalizacion);
+            formulario(html, servicio(seccion.clave)?, id, &vista.base, paralelo, receta)?;
         }
         html.push_str("</div></section>");
     }
@@ -467,6 +479,28 @@ pub(super) fn espacio_estancia(
     }
     html.push_str("</div></div>");
     Ok(())
+}
+
+fn accesos_medicos(html: &mut String, vista: &VistaEstancia<'_>, secciones: &[SeccionEstancia], trabajo: Option<&str>, consulta: Option<&str>) {
+    let mut acciones = String::new();
+    for (area,titulo) in [("laboratorio","Solicitar laboratorio"),("imagenes","Solicitar imágenes"),("farmacia","Prescribir medicamento")] {
+        if secciones.iter().any(|s| s.clave == area && s.escritura) {
+            let url = vista.url(Some(area), consulta);
+            let icono = super::vista::ficha_listado(area).2;
+            write!(acciones,r##"<a class="amb-btn hosp-btn-action" href="{}#panel-clinico">{} {titulo}</a>"##,e(&url),super::vista::icono(icono)).unwrap();
+        }
+    }
+    for (area, titulo) in [("ordenes","Ver solicitudes"),("resultados","Ver resultados")] {
+        if secciones.iter().any(|s| s.clave == area) {
+            let url = vista.url(trabajo,Some(area));
+            let marcada = if consulta==Some(area) { r#" aria-current="true""# } else { "" };
+            write!(acciones,r##"<a class="amb-btn" data-hosp-consulta href="{}#panel-consulta"{marcada}>{titulo}</a>"##,e(&url)).unwrap();
+        }
+    }
+    if !acciones.is_empty() {
+        write!(html,r#"<section class="amb-panel hosp-accesos-medicos"><div class="amb-panel-head"><h2>Solicitudes y resultados</h2></div>
+            <nav class="hosp-panel-contenido" aria-label="Órdenes y resultados de la estancia">{acciones}</nav></section>"#).unwrap();
+    }
 }
 
 fn abrir_panel(html: &mut String, titulo: &str, cerrar: &str, url: &str, icono: &str) {
@@ -533,7 +567,20 @@ fn registros_estancia(
 ) -> Result<(), Error> {
     let area = seccion.clave;
     let agrupada = matches!(area, "ordenes" | "resultados");
-    let areas: Vec<_> = SERVICIOS.iter().filter(|s| s.clave == area || agrupada && sesion.cuenta.permiso(&permiso(s.clave), "leer")).map(|s| s.clave).collect();
+    let mut areas: Vec<_> = SERVICIOS.iter().filter(|s| s.clave == area || agrupada && sesion.cuenta.permiso(&permiso(s.clave), "leer")).map(|s| s.clave).collect();
+    let tipo_resultado = vista.tipo_resultado.filter(|tipo| area=="resultados" && areas.contains(tipo));
+    if area == "resultados" && areas.iter().any(|tipo| matches!(*tipo,"laboratorio"|"imagenes")) {
+        html.push_str(r#"<nav class="hosp-filtro-resultados" aria-label="Tipo de resultado">"#);
+        for (tipo, titulo) in [(None,"Todos"),(Some("laboratorio"),"Laboratorio"),(Some("imagenes"),"Imágenes")] {
+            if tipo.is_some_and(|tipo| !areas.contains(&tipo)) { continue; }
+            let mut url = vista.url(principal,Some(area));
+            if let Some(tipo) = tipo { write!(url,"&tipo_resultado={tipo}").unwrap(); }
+            let marcada = if tipo_resultado==tipo { r#" aria-current="true""# } else { "" };
+            write!(html,r##"<a class="amb-btn amb-small" data-hosp-consulta href="{}#panel-consulta"{marcada}>{titulo}</a>"##,e(&url)).unwrap();
+        }
+        html.push_str("</nav>");
+    }
+    if let Some(tipo) = tipo_resultado { areas.retain(|area| *area==tipo); }
     let filtros = vista.filtros.as_ref().filter(|filtros| filtros.area == area);
     if let Some(filtros) = filtros {
         write!(html, r#"<details class="hosp-filtros-panel"><summary>Filtrar registros</summary>
@@ -609,14 +656,15 @@ fn registros_estancia(
         }
         write!(html, r#"<a class="amb-inline-action" href="{}">Abrir ficha del registro</a></article>"#, ficha(area, *solicitud)).unwrap();
     }
-    let base = vista.url(principal, Some(area));
+    let mut base = vista.url(principal, Some(area));
+    if let Some(tipo) = tipo_resultado { write!(base,"&tipo_resultado={tipo}").unwrap(); }
     let base = filtros.map_or_else(|| e(&base), |filtros| {
         let parametros = filtros.texto.url("", &[("estado", filtros.estado), ("prioridad", filtros.prioridad)]);
         format!("{}&amp;{}", e(&base), parametros.trim_start_matches('?'))
     });
     for (visible, pagina, titulo) in [(vista.pagina > 1, vista.pagina - 1, "Anterior"), (filas.len() > 15, vista.pagina + 1, "Siguiente")] {
         if visible {
-            write!(html, r#"<a class="amb-btn amb-small" href="{base}&amp;pagina_panel={pagina}#panel-consulta">{titulo}</a>"#).unwrap();
+            write!(html, r#"<a class="amb-btn amb-small" data-hosp-consulta href="{base}&amp;pagina_panel={pagina}#panel-consulta">{titulo}</a>"#).unwrap();
         }
     }
     Ok(())
@@ -838,13 +886,19 @@ fn paginas(html: &mut String, base: &str, pagina: u32, siguiente: bool, param: &
     }
 }
 
-fn formulario(html: &mut String, servicio: &Servicio, estancia: u64, base: &str, consulta: Option<&str>) -> Result<(), Error> {
+fn formulario(html: &mut String, servicio: &Servicio, estancia: u64, base: &str, consulta: Option<&str>, receta: bool) -> Result<(), Error> {
     let clave = identificador().ok_or(Error::Base)?;
-    let receta = servicio.clave == "farmacia" && origen_emergencia(base, estancia);
+    let titulo = match servicio.clave {
+        "laboratorio" => "Solicitar laboratorio",
+        "imagenes" => "Solicitar imágenes",
+        "enfermeria" => "Registrar cuidado de enfermería",
+        "farmacia" if receta => "Prescribir medicamento",
+        _ => "Nueva solicitud",
+    };
     write!(html,r#"<form id="nueva-solicitud" class="amb-form" action="{}/solicitudes" method="post">
         <h2>{}</h2><input type="hidden" name="estancia" value="{estancia}"><input type="hidden" name="clave" value="{clave}">
         <input type="hidden" name="base_estancia" value="{}"><input type="hidden" name="consulta_estancia" value="{}">
-        <label>Prioridad<select name="prioridad" required>"#,ruta(servicio.clave),if receta { "Prescribir medicamento" } else if servicio.clave=="enfermeria" { "Registrar cuidado de enfermería" } else { "Nueva solicitud" },e(base),e(consulta.unwrap_or_default())).unwrap();
+        <label>Prioridad<select name="prioridad" required>"#,ruta(servicio.clave),titulo,e(base),e(consulta.unwrap_or_default())).unwrap();
     opciones(html, PRIORIDADES);
     html.push_str("</select></label>");
     if servicio.clave == "cirugia" {
@@ -853,7 +907,8 @@ fn formulario(html: &mut String, servicio: &Servicio, estancia: u64, base: &str,
         write!(html,r#"<label>{}<input name="hosp_titulo" maxlength="180" required></label>"#,servicio.asunto).unwrap();
     }
     if !receta {
-        html.push_str(r#"<label>Detalle<textarea name="hosp_detalle" maxlength="6000" required></textarea></label>"#);
+        let etiqueta = if matches!(servicio.clave,"laboratorio"|"imagenes") { "Motivo clínico e indicaciones" } else { "Detalle" };
+        write!(html,r#"<label>{etiqueta}<textarea name="hosp_detalle" maxlength="6000" required></textarea></label>"#).unwrap();
     }
     html.push_str(r#"<div class="hosp-form-grid">"#);
     if servicio.clave == "farmacia" {
@@ -910,7 +965,19 @@ async fn solicitar(
             ));
         }
         let prioridad = opcion(&datos, "prioridad", PRIORIDADES)?;
-        let receta = area == "farmacia" && datos["base_estancia"].as_str().is_some_and(|base| origen_emergencia(base, estancia));
+        let base = datos["base_estancia"].as_str().unwrap_or_default();
+        let unidad_receta = if area != "farmacia" {
+            None
+        } else if origen_emergencia(base, estancia) {
+            Some("emergencia")
+        } else if base == format!("/hospital/servicios/hospitalizacion?estancia={estancia}")
+            || (base == format!("/hospital/estancias/{estancia}")
+                && super::cuenta::estancia(db, sesion.empresa, estancia)?.1 == "hospitalizacion") {
+            Some("hospitalizacion")
+        } else {
+            None
+        };
+        let receta = unidad_receta.is_some();
         let titulo = if receta { String::new() } else { requerido_mayusculo(&datos, "hosp_titulo", 180)? };
         let detalle = if receta { texto_mayusculo(&datos, "hosp_detalle", 6000)?.unwrap_or_default() }
             else { requerido_mayusculo(&datos, "hosp_detalle", 6000)? };
@@ -973,8 +1040,9 @@ async fn solicitar(
             }
         }
         let mut contenido = json!({"titulo":titulo,"detalle":detalle});
-        if receta {
-            contenido["prescripcion_emergencia"] = json!(true);
+        if let Some(origen) = unidad_receta {
+            let clave = if origen == "emergencia" { "prescripcion_emergencia" } else { "prescripcion_hospitalizacion" };
+            contenido[clave] = json!(true);
         }
         let producto = if area == "farmacia" {
             let producto = id_valido(&datos["id_producto"], "id_producto")?
@@ -1012,7 +1080,7 @@ async fn solicitar(
         let empresa = sesion.empresa;
         let id = transaccion_empresa(db, empresa, |db| {
             let (unidad, _) = abierta(db, empresa, estancia)?;
-            if receta && unidad != "emergencia" || restringido(&area) && unidad != area {
+            if unidad_receta.is_some_and(|origen| unidad != origen) || restringido(&area) && unidad != area {
                 return Err(Error::Campo(
                     "estancia",
                     "Selecciona una estancia de esta unidad.",
@@ -1084,8 +1152,9 @@ async fn solicitar(
         })?;
         if !sesion.json && let Some(base)=datos["base_estancia"].as_str()
             && destino_estancia(base, estancia) {
-            let paralelo = if receta { &area } else { seleccion_segura(datos["consulta_estancia"].as_str()).unwrap_or(&area) };
-            let vista = VistaEstancia { base: base.into(), trabajo: None, consulta: None, pagina: 1, filtros: None };
+            let orden_hospitalaria = matches!(area.as_str(),"laboratorio"|"imagenes") && base == format!("/hospital/servicios/hospitalizacion?estancia={estancia}");
+            let paralelo = if receta || orden_hospitalaria { &area } else { seleccion_segura(datos["consulta_estancia"].as_str()).unwrap_or(&area) };
+            let vista = VistaEstancia { base: base.into(), trabajo: None, consulta: None, pagina: 1, tipo_resultado: None, filtros: None };
             let url = vista.url(Some(&area), Some(paralelo));
             return Ok(Redirect::to(&format!("{url}#panel-consulta")).into_response());
         }

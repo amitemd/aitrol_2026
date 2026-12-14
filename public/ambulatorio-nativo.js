@@ -452,7 +452,7 @@ const estanciaClinica = document.querySelector(".hosp-espacio-estancia");
 if (estanciaClinica) {
     let consultaEnCurso;
     estanciaClinica.addEventListener("click", async (evento) => {
-        const enlace = evento.target.closest(".amb-card-ver, #panel-consulta .amb-panel-head a");
+        const enlace = evento.target.closest(".amb-card-ver, [data-hosp-consulta], #panel-consulta .amb-panel-head a");
         if (!enlace || evento.button !== 0 || evento.ctrlKey || evento.metaKey || evento.shiftKey || evento.altKey) return;
         const formulario = estanciaClinica.querySelector("#panel-clinico form");
         if (!formulario || typeof DOMParser !== "function") return;
@@ -472,6 +472,8 @@ if (estanciaClinica) {
             for (const selector of ["#panel-consulta", ".amb-card-grid", "#panel-clinico .amb-panel-head"]) {
                 estanciaClinica.querySelector(selector).replaceWith(nueva.querySelector(selector));
             }
+            const accesos = nueva.querySelector(".hosp-accesos-medicos");
+            if (accesos) estanciaClinica.querySelector(".hosp-accesos-medicos")?.replaceWith(accesos);
             estanciaClinica.dataset.fichaVista = nueva.dataset.fichaVista;
             for (const selector of [".amb-selector-resumen", ".amb-selector-secciones"]) {
                 estanciaClinica.querySelector(selector).open = nueva.querySelector(selector).open;

@@ -304,6 +304,16 @@
 .hosp-glasgow-registrado .hosp-nivel-badge { color: var(--nivel-letra, #375466); }
 .hosp-filtros-panel { padding: 8px 10px; border: 1px solid var(--amb-line); border-radius: 8px; }
 .hosp-filtros-panel .amb-form { padding: 8px 0 0; }
+.hosp-accesos-medicos nav, .hosp-filtro-resultados {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+}
+.hosp-filtro-resultados { margin-block-end: .65rem; }
+.hosp-accesos-medicos [aria-current="true"], .hosp-filtro-resultados [aria-current="true"] {
+    outline: 2px solid currentColor;
+    outline-offset: 1px;
+}
 .hosp-estancia-resumen { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr)); }
 [data-emergencia-nuevo]:empty { display: none; }
 .hosp-bed-preview {

@@ -620,6 +620,12 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 
 ### Solicitudes hospitalarias y Emergencia
 
+- La ficha de Hospitalización reúne los accesos para solicitar laboratorio e imágenes, prescribir, consultar órdenes y leer resultados de la misma estancia. Los informes completados se filtran por laboratorio o imágenes. La consulta conserva el formulario clínico abierto.
+- En MariaDB descartable, HTTP verificó el envío de solicitudes de ambos servicios, la publicación de los informes, el filtro por servicio y el aislamiento entre empresas. Edge comprobó que la consulta y el cambio de filtro conservan el borrador abierto.
+
+- La tarjeta **Recetas** de Hospitalización reutiliza la prescripción estructurada de Emergencia, con medicamento de catálogo, dosis, vía, frecuencia, duración y total calculado. La receta queda vinculada a la misma estancia para impresión, dispensación en Farmacia y consulta por Enfermería.
+- La prueba HTTP en MariaDB descartable verificó el total con dosis decimal, la pauta impresa, la consulta de Enfermería, el reintento sin duplicados y el aislamiento por empresa.
+
 - La consulta de **Enfermería** reúne las indicaciones médicas de la estancia, las dosis programadas y los cuidados de turno. Desde cada dosis se puede registrar su aplicación, omisión o rechazo sin salir del panel. La administración usa la orden dispensada y registra el consumo en la cuenta de la misma estancia.
 - En MariaDB descartable, la prueba HTTP comprobó la pauta visible, la programación, la aplicación, el regreso al panel, el historial, el reintento sin duplicados y el aislamiento entre empresas.
 

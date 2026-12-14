@@ -3337,6 +3337,17 @@ mod pruebas {
             assert!(cargos.contains("Medicamento ficticio") && cargos.contains("Insumo ficticio") && cargos.contains("Pendientes <strong>2</strong>"));
             peticion("GET", &cuenta, &ajena_sesion, "", 404);
 
+            let hospital = format!("/hospital/servicios/hospitalizacion?estancia={estancia}");
+            let recetas = peticion("GET", &format!("{hospital}&trabajo=farmacia"), &propia_sesion, "", 200);
+            assert!(recetas.contains(">Recetas<") && recetas.contains("data-pauta-total"));
+            assert!(recetas.contains("Solicitar laboratorio") && recetas.contains("Solicitar imágenes"));
+            assert!(recetas.contains("Ver solicitudes") && recetas.contains("Ver resultados"));
+            let nueva_receta = format!("estancia={estancia}&clave=aaaa0000-0000-4000-a000-000000000107&prioridad=normal&id_producto={medicamento}&base_estancia=%2Fhospital%2Fservicios%2Fhospitalizacion%3Festancia%3D{estancia}{campos}");
+            assert!(peticion("POST", farmacia, &propia_sesion, &nueva_receta, 303).contains(&hospital));
+            let hospitalaria:u64 = db.exec_first("SELECT MAX(id) FROM hosp_solicitudes WHERE id_estancia=? AND area='farmacia'",(estancia,)).unwrap().unwrap();
+            let impresa = peticion("GET",&format!("{farmacia}/{hospitalaria}/receta?formato=impresion"),&propia_sesion,"",200);
+            assert!(impresa.contains("Receta de Hospitalización") && impresa.contains("6 tabletas") && impresa.contains("Cada 8 horas"));
+
             let egreso = format!("{ficha}/egreso");
             peticion("POST", &egreso, &propia_sesion, alta, 422);
             let egreso_conciliado=format!("{alta}&hosp_epicrisis%5Bconciliacion%5D=Plan+de+medicacion+conciliado");

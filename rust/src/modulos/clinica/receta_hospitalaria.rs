@@ -25,7 +25,15 @@ use super::super::{
 use super::{HOSPITAL, permiso};
 
 fn disponible(estado: &str, datos: &Value) -> bool {
-    estado != "cancelada" && datos["prescripcion_emergencia"] == true
+    estado != "cancelada" && (datos["prescripcion_emergencia"] == true || datos["prescripcion_hospitalizacion"] == true)
+}
+
+fn servicio_receta(datos: &Value) -> (&'static str, &'static str) {
+    if datos["prescripcion_hospitalizacion"] == true {
+        ("Hospitalización", "inline; filename=receta-hospitalizacion.pdf")
+    } else {
+        ("Emergencia", "inline; filename=receta-emergencia.pdf")
+    }
 }
 
 pub(super) fn enlace(html: &mut String, id: u64, estado: &str, datos: &Value) {
@@ -80,8 +88,9 @@ pub(super) async fn descargar(
             lineas.extend([("Indicaciones adicionales".into(),true), (indicaciones.into(),false)]);
         }
         lineas.extend([(String::new(),false), ("Firma y sello del prescriptor ____________________________".into(),false)]);
-        let pdf = guia_pdf::documento_clinico("Prescripción hospitalaria · Emergencia", &lineas);
-        Ok(([(header::CONTENT_TYPE,"application/pdf"),(header::CONTENT_DISPOSITION,"inline; filename=receta-emergencia.pdf"),
+        let (servicio, disposicion) = servicio_receta(&datos);
+        let pdf = guia_pdf::documento_clinico(&format!("Prescripción hospitalaria · {servicio}"), &lineas);
+        Ok(([(header::CONTENT_TYPE,"application/pdf"),(header::CONTENT_DISPOSITION,disposicion),
              (header::CACHE_CONTROL,"private, no-store"),(header::X_CONTENT_TYPE_OPTIONS,"nosniff")],pdf).into_response())
     }).await
 }
@@ -125,12 +134,13 @@ fn imprimir(db: &mut Conexion, cifrado: &CifradoClinico, empresa: u64, receta: R
 
 fn hoja(receta: &Receta, edad: Option<&str>, alergias: &str, logo: Option<&str>, contacto: &str, presentacion: &str) -> String {
     let id = receta.id;
+    let (servicio, _) = servicio_receta(&receta.datos);
     let mut html = format!(r#"<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>Receta de Emergencia · {id}</title><link rel="stylesheet" href="/receta-impresion.css?v=3">
+        <title>Receta de {servicio} · {id}</title><link rel="stylesheet" href="/receta-impresion.css?v=3">
         <script defer src="/ambulatorio-nativo.js"></script></head><body><nav class="receta-toolbar" aria-label="Acciones de impresión">
         <a href="/hospital/servicios/farmacia/solicitudes/{id}">Volver a la prescripción</a>
         <button type="button" data-imprimir-receta>Imprimir / Guardar como PDF</button></nav>
-        <main class="receta-hoja receta-hoja--hospital" aria-label="Receta de Emergencia">"#);
+        <main class="receta-hoja receta-hoja--hospital" aria-label="Receta de {servicio}">"#);
     let empresa = e(&receta.empresa);
     let mut cabecera = String::from(r#"<header class="receta-encabezado">"#);
     if let Some(logo) = logo {
