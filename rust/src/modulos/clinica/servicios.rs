@@ -434,6 +434,10 @@ pub(super) fn espacio_estancia(
         if propias.iter().any(|s| s.clave == seccion.clave) {
             html.push_str(editor);
         } else {
+            if ficha && seccion.clave == "enfermeria" && paralelo != Some("enfermeria") {
+                let destino=vista.url(principal,Some("enfermeria"));
+                write!(html,r##"<p><a class="amb-btn" href="{}#panel-consulta">Administración de medicamentos</a></p>"##,e(&destino)).unwrap();
+            }
             formulario(html, servicio(seccion.clave)?, id, &vista.base, paralelo)?;
         }
         html.push_str("</div></section>");
@@ -453,6 +457,10 @@ pub(super) fn espacio_estancia(
         if propias.iter().any(|s| s.clave == seccion.clave) {
             html.push_str(lectura);
         } else {
+            if ficha && seccion.clave == "enfermeria" {
+                super::cuenta::medicacion_enfermeria(html,db,sesion,id,activa,cifrado)?;
+                html.push_str("<h3>Cuidados de enfermería</h3>");
+            }
             registros_estancia(db, sesion, id, vista, seccion, principal, cifrado, html)?;
         }
         html.push_str("</div></section>");
@@ -836,7 +844,7 @@ fn formulario(html: &mut String, servicio: &Servicio, estancia: u64, base: &str,
     write!(html,r#"<form id="nueva-solicitud" class="amb-form" action="{}/solicitudes" method="post">
         <h2>{}</h2><input type="hidden" name="estancia" value="{estancia}"><input type="hidden" name="clave" value="{clave}">
         <input type="hidden" name="base_estancia" value="{}"><input type="hidden" name="consulta_estancia" value="{}">
-        <label>Prioridad<select name="prioridad" required>"#,ruta(servicio.clave),if receta { "Prescribir medicamento" } else { "Nueva solicitud" },e(base),e(consulta.unwrap_or_default())).unwrap();
+        <label>Prioridad<select name="prioridad" required>"#,ruta(servicio.clave),if receta { "Prescribir medicamento" } else if servicio.clave=="enfermeria" { "Registrar cuidado de enfermería" } else { "Nueva solicitud" },e(base),e(consulta.unwrap_or_default())).unwrap();
     opciones(html, PRIORIDADES);
     html.push_str("</select></label>");
     if servicio.clave == "cirugia" {

@@ -11,6 +11,10 @@ fn ruta(estancia:u64) -> String {
     format!("/hospital/estancias/{estancia}/consumos")
 }
 
+pub(super) fn regreso_enfermeria(estancia:u64) -> String {
+    format!("/hospital/servicios/enfermeria?estancia={estancia}&consulta=enfermeria#dosis-programadas")
+}
+
 pub(super) async fn programar(State(estado):State<Estado>,headers:HeaderMap,Path(id):Path<u64>,request:Request) -> Response {
     let cifrado=estado.cifrado_clinico.clone();
     let datos=match administracion::datos(request).await { Ok(datos)=>datos,Err(respuesta)=>return respuesta };
@@ -40,7 +44,8 @@ pub(super) async fn programar(State(estado):State<Estado>,headers:HeaderMap,Path
                 "INSERT INTO hosp_dosis_programadas (id_solicitud,id_programador,programada_para,created_at)
                  VALUES (?,?,{fecha},{marca})"),(orden,s.cuenta.usuario.id,&programada))?)
         })?;
-        Ok(Redirect::to(&format!("{}?dosis={nueva}#dosis-programadas",ruta(id))).into_response())
+        let destino = if datos["regreso"] == "enfermeria" { regreso_enfermeria(id) } else { format!("{}?dosis={nueva}#dosis-programadas",ruta(id)) };
+        Ok(Redirect::to(&destino).into_response())
     }).await
 }
 
@@ -65,7 +70,8 @@ pub(super) async fn no_administrar(
                 (resultado,motivo,s.cuenta.usuario.id,dosis))?;
             Ok(())
         })?;
-        Ok(Redirect::to(&format!("{}#dosis-programadas",ruta(id))).into_response())
+        let destino = if datos["regreso"] == "enfermeria" { regreso_enfermeria(id) } else { format!("{}#dosis-programadas",ruta(id)) };
+        Ok(Redirect::to(&destino).into_response())
     }).await
 }
 
@@ -97,11 +103,32 @@ pub(in crate::modulos::clinica) fn tiene_prescripcion_vigente(db:&mut Conexion,i
 
 pub(super) fn panel(
     html:&mut String,db:&mut Conexion,s:&Sesion,id:u64,activa:bool,cifrado:Option<&CifradoClinico>,
-    seleccion:Option<u64>,elegida:Option<u64>,
+    seleccion:Option<u64>,elegida:Option<u64>,enfermeria:bool,
 ) -> Result<Option<(u64,u64)>,Error> {
     let edita=activa && cifrado.is_some() && s.cuenta.permiso(&permiso(),"actualizar");
     if !edita && !s.cuenta.permiso(&permiso(),"leer") { return Ok(None); }
     let ruta=ruta(id);
+    let regreso = if enfermeria { r#"<input type="hidden" name="regreso" value="enfermeria">"# } else { "" };
+    if enfermeria {
+        html.push_str(r#"<section class="amb-panel"><div class="amb-panel-head"><h2>Indicaciones médicas de medicación</h2></div><div class="hosp-panel-contenido">"#);
+        let ordenes:Vec<(u64,String,String,String)>=db.exec("SELECT s.id,s.contenido,s.estado,u.name FROM hosp_solicitudes s
+            JOIN users u ON u.id=s.id_usuario WHERE s.id_estancia=? AND s.area='farmacia' AND s.estado<>'cancelada'
+            ORDER BY s.id DESC LIMIT 200",(id,))?;
+        if ordenes.is_empty() { html.push_str("<p>Esta estancia no tiene prescripciones activas.</p>"); }
+        for (orden, contenido, estado, autor) in ordenes {
+            let datos=cifrado.and_then(|c|c.abrir(&contenido).ok()).unwrap_or_default();
+            let estado=match estado.as_str() { "completada"=>"Dispensada", "en_atencion"=>"En atención por Farmacia", _=>"Pendiente en Farmacia" };
+            write!(html,r#"<article class="amb-record"><strong>{}</strong><p>Orden #{orden} · {} · {estado}</p>"#,
+                e(datos["titulo"].as_str().unwrap_or("Prescripción")),e(&autor)).unwrap();
+            for (valor, etiqueta) in [(&datos["campos"]["pauta"],"Pauta"),(&datos["detalle"],"Indicaciones")] {
+                if let Some(texto)=valor.as_str().filter(|v| !v.trim().is_empty()) {
+                    write!(html,r#"<p class="hosp-registro-nota"><strong>{etiqueta}</strong> {}</p>"#,e(texto)).unwrap();
+                }
+            }
+            html.push_str("</article>");
+        }
+        html.push_str("</div></section>");
+    }
     html.push_str(r#"<section class="amb-panel" id="dosis-programadas"><div class="amb-panel-head">
         <h2>Dosis programadas</h2></div><div class="hosp-panel-contenido">"#);
     if edita {
@@ -118,20 +145,21 @@ pub(super) fn panel(
             }
         }
         if !opciones.is_empty() {
-            write!(html,r#"<form class="amb-form" method="post" action="{ruta}/dosis">
+            write!(html,r#"<form class="amb-form" method="post" action="{ruta}/dosis">{regreso}
                 <label>Prescripción<select name="id_solicitud" required><option value="">Selecciona una prescripción</option>{opciones}</select></label>
                 <label>Fecha y hora programadas<input type="datetime-local" name="programada_para" required></label>
                 <button class="amb-btn hosp-btn-action" type="submit">Programar dosis</button></form>"#).unwrap();
         }
     }
-    type Fila=(u64,u64,String,String,String,String,Option<String>,Option<String>);
-    let filas:Vec<Fila>=db.exec("SELECT d.id,s.id,s.contenido,s.estado,d.estado,CONCAT_WS('',d.programada_para),d.motivo,u.name
+    type Fila=(u64,u64,String,String,String,String,Option<String>,Option<String>,Option<String>);
+    let filas:Vec<Fila>=db.exec("SELECT d.id,s.id,s.contenido,s.estado,d.estado,CONCAT_WS('',d.programada_para),d.motivo,u.name,c.detalle
         FROM hosp_dosis_programadas d JOIN hosp_solicitudes s ON s.id=d.id_solicitud LEFT JOIN users u ON u.id=d.id_responsable
+        LEFT JOIN hosp_consumos c ON c.id=d.id_consumo AND c.id_estancia=s.id_estancia
         WHERE s.id_estancia=? ORDER BY CASE WHEN d.id=COALESCE(?,d.id) THEN 0 ELSE 1 END,
         CASE WHEN d.estado='programada' THEN 0 ELSE 1 END,d.programada_para DESC,d.id DESC LIMIT 100",(id,elegida))?;
     if filas.is_empty() { html.push_str("<p>Sin dosis programadas para esta estancia.</p>"); }
     let mut activa_elegida=None;
-    for (dosis,orden,contenido,orden_estado,estado,fecha,motivo,autor) in filas {
+    for (dosis,orden,contenido,orden_estado,estado,fecha,motivo,autor,aplicacion) in filas {
         let datos=cifrado.and_then(|c|c.abrir(&contenido).ok()).unwrap_or_default();
         let titulo=datos["titulo"].as_str().unwrap_or("Prescripción");
         let estado_visible=match estado.as_str() {
@@ -148,13 +176,27 @@ pub(super) fn panel(
             write!(html,"<p>{}</p>",e(motivo.as_str().unwrap_or_default())).unwrap();
         }
         if let Some(autor)=autor { write!(html,"<p>Registrado por {}</p>",e(&autor)).unwrap(); }
+        if enfermeria && let Some(aplicacion)=aplicacion.and_then(|a|cifrado?.abrir(&a).ok()) {
+            for (campo,etiqueta) in [("dosis","Dosis aplicada"),("via","Vía"),("administrado_en","Hora real"),("nota","Observaciones")] {
+                if let Some(valor)=aplicacion[campo].as_str() {
+                    let valor = if campo=="administrado_en" { super::super::listado::fecha_visible(valor) } else { e(valor) };
+                    write!(html,r#"<p class="hosp-registro-nota"><strong>{etiqueta}</strong> {valor}</p>"#).unwrap();
+                }
+            }
+        }
         if edita && estado=="programada" {
             if orden_estado=="completada" {
-                write!(html,r##"<a class="amb-btn" href="{ruta}?dosis={dosis}#registrar-consumo">Registrar administración</a>"##).unwrap();
+                if enfermeria {
+                    if let Some(producto)=datos["id_producto"].as_u64() {
+                        formulario_administracion(html,db,s.empresa,&ruta,dosis,orden,producto,titulo)?;
+                    }
+                } else {
+                    write!(html,r##"<a class="amb-btn" href="{ruta}?dosis={dosis}#registrar-consumo">Registrar administración</a>"##).unwrap();
+                }
                 if elegida==Some(dosis) { activa_elegida=Some((dosis,orden)); }
             }
             write!(html,r#"<details><summary>Registrar dosis no administrada</summary>
-                <form class="amb-form" method="post" action="{ruta}/dosis/{dosis}/resultado">
+                <form class="amb-form" method="post" action="{ruta}/dosis/{dosis}/resultado">{regreso}
                 <label>Resultado<select name="resultado" required>"#).unwrap();
             opciones(html,RESULTADOS);
             html.push_str(r#"</select></label><label>Motivo<textarea name="motivo" maxlength="2000" required></textarea></label>
@@ -164,4 +206,22 @@ pub(super) fn panel(
     }
     html.push_str("</div></section>");
     Ok(activa_elegida)
+}
+
+fn formulario_administracion(html:&mut String,db:&mut Conexion,empresa:u64,ruta:&str,dosis:u64,orden:u64,producto:u64,titulo:&str) -> Result<(),Error> {
+    let unidad:Option<String>=db.exec_first("SELECT unidad FROM inv_productos WHERE id_empresa=? AND id=? AND activo AND tipo_producto='producto'",(empresa,producto))?;
+    let Some(unidad)=unidad else { return Ok(()); };
+    let clave=identificador().ok_or(Error::Base)?;
+    write!(html,r#"<details><summary>Registrar administración</summary><form class="amb-form" method="post" action="{ruta}">
+        <input type="hidden" name="regreso" value="enfermeria"><input type="hidden" name="tipo" value="medicamento">
+        <input type="hidden" name="clave" value="{clave}"><input type="hidden" name="id_dosis" value="{dosis}">
+        <input type="hidden" name="id_solicitud" value="{orden}"><input type="hidden" name="id_producto" value="{producto}">
+        <p><strong>{}</strong></p><div class="hosp-form-grid">
+        <label>Dosis aplicada y unidad<input name="dosis" maxlength="100" required></label>
+        <label>Vía de administración<input name="via" maxlength="80" required></label>
+        <label>Fecha y hora de aplicación<input name="administrado_en" type="datetime-local" required></label>
+        <label>Cantidad consumida ({})<input name="cantidad" type="number" min="0.001" max="1000000" step="0.001" required></label></div>
+        <label>Observaciones<textarea name="detalle" maxlength="2000"></textarea></label>
+        <button class="amb-btn hosp-btn-action" type="submit">Guardar administración</button></form></details>"#,e(titulo),e(&unidad)).unwrap();
+    Ok(())
 }

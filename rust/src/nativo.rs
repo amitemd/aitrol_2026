@@ -3306,14 +3306,19 @@ mod pruebas {
             }
             let turnos=db.exec::<u64,_>("SELECT id FROM hosp_dosis_programadas WHERE id_solicitud=? ORDER BY programada_para",(dispensada,)).unwrap();
             assert_eq!(turnos.len(),3);
+            let enfermeria = format!("/hospital/servicios/enfermeria?estancia={estancia}&consulta=enfermeria");
+            let vista = peticion("GET", &enfermeria, &propia_sesion, "", 200);
+            assert!(vista.contains("Indicaciones médicas de medicación") && vista.contains("Cuidados de enfermería"));
+            assert!(vista.contains("Guardar administración") && vista.contains(&format!(r#"name="id_dosis" value="{}""#,turnos[0])));
+            peticion("GET", &enfermeria, &ajena_sesion, "", 404);
             let formulario = peticion("GET", &format!("{consumos}?dosis={}",turnos[0]), &propia_sesion, "", 200);
             assert!(formulario.contains(&format!(r#"value="{medicamento}" selected"#)) && formulario.contains("name=\"id_dosis\""));
             let administracion = format!("clave=aaaa0000-0000-4000-a000-000000000103&tipo=medicamento&id_producto={medicamento}&id_solicitud={dispensada}&cantidad=1");
             peticion("POST", &consumos, &propia_sesion, &format!("{administracion}&detalle=Solo+una+nota"), 422);
             let datos_dosis = format!("{administracion}&dosis=1+unidad+ficticia&via=Via+de+prueba&administrado_en=2026-12-13T11%3A35");
             peticion("POST",&consumos,&propia_sesion,&datos_dosis,422);
-            let dosis=format!("{datos_dosis}&id_dosis={}",turnos[0]);
-            peticion("POST", &consumos, &propia_sesion, &dosis, 303);
+            let dosis=format!("{datos_dosis}&id_dosis={}&regreso=enfermeria",turnos[0]);
+            assert!(peticion("POST", &consumos, &propia_sesion, &dosis, 303).contains("consulta=enfermeria#dosis-programadas"));
             peticion("POST", &consumos, &propia_sesion, &dosis, 303);
             peticion("POST",&consumos,&propia_sesion,&dosis.replace("000000000103","000000000106"),409);
             let omitir=format!("{dosis_ruta}/{}/resultado",turnos[1]);
@@ -3323,6 +3328,8 @@ mod pruebas {
             db.exec_drop("UPDATE inv_productos SET nombre='Insumo ficticio' WHERE id=?", (insumo,)).unwrap();
             peticion("POST", &consumos, &propia_sesion, &format!("clave=aaaa0000-0000-4000-a000-000000000104&tipo=insumo&id_producto={insumo}&cantidad=2"), 303);
             let historia = peticion("GET", &consumos, &propia_sesion, "", 200);
+            let vista = peticion("GET", &enfermeria, &propia_sesion, "", 200);
+            assert!(vista.contains("Dosis aplicada") && vista.contains("1 unidad ficticia"));
             assert!(historia.contains("Administrado el 13/12/2026 11:35") && historia.contains("1 unidad ficticia") && historia.contains("VIA DE PRUEBA"));
             assert!(historia.contains("Profesional ficticio") && historia.contains(&format!("Orden #{dispensada}")));
             let cuenta = format!("/administracion/cuentas-hospitalarias/{estancia}");

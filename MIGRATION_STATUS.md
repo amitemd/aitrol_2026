@@ -620,6 +620,9 @@ El entorno local carece de la instalación de Playwright para ejecutar la compar
 
 ### Solicitudes hospitalarias y Emergencia
 
+- La consulta de **Enfermería** reúne las indicaciones médicas de la estancia, las dosis programadas y los cuidados de turno. Desde cada dosis se puede registrar su aplicación, omisión o rechazo sin salir del panel. La administración usa la orden dispensada y registra el consumo en la cuenta de la misma estancia.
+- En MariaDB descartable, la prueba HTTP comprobó la pauta visible, la programación, la aplicación, el regreso al panel, el historial, el reintento sin duplicados y el aislamiento entre empresas.
+
 - En Medicación y recetas de Emergencia se registran por separado la dosis, su unidad, la vía, la frecuencia y la duración. El navegador muestra el total en la unidad de dosis y Rust lo vuelve a calcular antes de guardar. El selector muestra la presentación y concentración del vademécum vinculado y excluye coincidencias con las alergias hospitalarias del paciente. El guardado comprueba la misma regla con el producto de la empresa.
 - En MariaDB descartable, HTTP comprobó la exclusión por composición, el bloqueo al enviar el producto directamente y el recálculo de la cantidad frente a un valor enviado por el cliente. Edge verificó la presentación en el selector y el cálculo con una dosis decimal.
 

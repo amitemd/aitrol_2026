@@ -315,7 +315,7 @@ async fn consumos(
         html.push_str(&super::vista::encabezado_estancia(&paciente,&[("Estancia",&id.to_string())],&enlaces));
         let seleccion=q.get("solicitud").and_then(|v|v.parse::<u64>().ok());
         let dosis=q.get("dosis").and_then(|v|v.parse::<u64>().ok());
-        let dosis_elegida=dosis::panel(&mut html,db,&s,id,activa,cifrado.as_deref(),seleccion,dosis)?;
+        let dosis_elegida=dosis::panel(&mut html,db,&s,id,activa,cifrado.as_deref(),seleccion,dosis,false)?;
         if activa && cifrado.is_some() && AREAS_CAPTURA.iter().any(|area| puede_capturar(&s,area)) {
             let clave=identificador().ok_or(Error::Base)?;
             write!(html,r#"<section class="amb-panel" id="registrar-consumo"><div class="amb-panel-head"><h2>Registrar ejecución</h2></div>
@@ -468,8 +468,20 @@ async fn registrar(
             }
             Ok(())
         })?;
-        Ok(Redirect::to(&format!("/hospital/estancias/{id}/consumos")).into_response())
+        let destino=if tipo=="medicamento" && datos["regreso"]=="enfermeria" {
+            dosis::regreso_enfermeria(id)
+        } else { format!("/hospital/estancias/{id}/consumos") };
+        Ok(Redirect::to(&destino).into_response())
     }).await
+}
+
+pub(super) fn medicacion_enfermeria(html:&mut String,db:&mut Conexion,s:&Sesion,id:u64,activa:bool,cifrado:Option<&CifradoClinico>) -> Result<(),Error> {
+    if crate::modulos::panel::infraestructura::existe(db,"hosp_dosis_programadas",None)? {
+        dosis::panel(html,db,s,id,activa,cifrado,None,None,true)?;
+    } else {
+        html.push_str("<p>La programación de medicamentos aún no está habilitada para esta instalación.</p>");
+    }
+    Ok(())
 }
 
 fn datos_consumo(datos:&Value,tipo:&str)->Result<Option<Value>,Error> {
