@@ -52,14 +52,14 @@ pub(super) fn documento(titulo: &str, cuerpo: String) -> Html<String> {
         <link rel="stylesheet" href="/adminlte/css/select2-4.0.13.min.css">
     <link rel="stylesheet" href="/adminlte/css/adminlte-select2.min.css">
         <link rel="stylesheet" href="/ambulatorio.css">
-        <link rel="stylesheet" href="/hospitalizacion.css?v=20261214-1">
+        <link rel="stylesheet" href="/hospitalizacion.css?v=20261214-2">
         <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11.26.25/dist/sweetalert2.min.css" crossorigin="anonymous">
         <script src="/adminlte/js/jquery-3.7.1.min.js" defer></script>
     <script src="/adminlte/js/select2-4.0.13.full.min.js" defer></script>
     <script src="/selectores.js?v=20261213-1" defer></script>
         <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.26.25/dist/sweetalert2.min.js" defer></script>
         <script src="/alertas.js" defer></script>
-    <script defer src="/ambulatorio-nativo.js?v=20261214-1"></script></head><body>{cuerpo}</body></html>"#
+    <script defer src="/ambulatorio-nativo.js?v=20261214-2"></script></head><body>{cuerpo}</body></html>"#
     ))
 }
 
@@ -772,6 +772,7 @@ const AREAS: &[(&str, &str, &str, &str, &str)] = &[
     ),
     ("farmacia", "Farmacia", "Solicitudes y dispensación", "capsule", "verde"),
     ("imagenes", "Imágenes", "Solicitudes e informes", "image", "cian"),
+    ("procedimientos", "Procedimientos", "Solicitudes e informes", "clipboard2-plus", "azul"),
     ("ucin", "UCIN", "Cuidados intensivos neonatales", "incubator", "rosa"),
     ("uci", "UCI", "Cuidados intensivos", "monitor", "naranja"),
     (

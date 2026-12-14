@@ -367,6 +367,12 @@ document.addEventListener("submit", async (evento) => {
     const formulario = evento.target;
     if (evento.defaultPrevented || !formularioClinico(formulario)) return;
     evento.preventDefault();
+    const catalogo = formulario.querySelector("[data-orden-catalogo]");
+    if (catalogo && !catalogo.querySelector('.hosp-orden-items input:checked')) {
+        await avisoClinico("warning", "Revisa la solicitud", "Selecciona al menos una opción del catálogo.");
+        catalogo.querySelector("[data-orden-buscar]").focus();
+        return;
+    }
     if (formulariosOcupados.has(formulario)) return;
     formulariosOcupados.add(formulario);
     const boton = evento.submitter;
@@ -1281,6 +1287,60 @@ for (const pauta of document.querySelectorAll("[data-pauta-receta]")) {
 }
 
 document.querySelector("[data-imprimir-receta]")?.addEventListener("click", () => window.print());
+
+for (const catalogo of document.querySelectorAll("[data-orden-catalogo]")) {
+    const normalizar = texto => texto.normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().toLowerCase();
+    const buscar = catalogo.querySelector("[data-orden-buscar]");
+    const agrupador = catalogo.querySelector("[data-orden-agrupador]");
+    const perfil = catalogo.querySelector("[data-orden-perfil]");
+    const seleccionados = catalogo.querySelector("[data-orden-solo]");
+    const contador = catalogo.querySelector("[data-orden-total]");
+    const vacio = catalogo.querySelector("[data-orden-vacio]");
+    const grupos = Array.from(catalogo.querySelectorAll("[data-orden-grupo]"), elemento => ({
+        elemento,
+        nombre: normalizar(elemento.dataset.ordenGrupo),
+        opciones: Array.from(elemento.querySelectorAll(".hosp-orden-items label"), fila => ({
+            fila,
+            control: fila.querySelector("input"),
+            nombre: normalizar(fila.textContent),
+        })),
+    }));
+
+    function actualizar() {
+        const examen = normalizar(buscar.value);
+        const grupo = normalizar(agrupador.value);
+        let marcados = 0;
+        let visibles = 0;
+        for (const {elemento, nombre, opciones} of grupos) {
+            const coincide = nombre.includes(grupo) && (!perfil?.value || perfil.value === elemento.dataset.ordenGrupo);
+            let enGrupo = 0;
+            for (const {fila, control, nombre} of opciones) {
+                const visible = coincide && nombre.includes(examen) && (!seleccionados.checked || control.checked);
+                fila.hidden = !visible;
+                marcados += Number(control.checked);
+                enGrupo += Number(visible);
+            }
+            elemento.hidden = enGrupo === 0;
+            visibles += enGrupo;
+        }
+        contador.textContent = `${marcados} ${marcados === 1 ? "seleccionado" : "seleccionados"}`;
+        vacio.textContent = seleccionados.checked && !marcados
+            ? "Todavía no has seleccionado opciones."
+            : "Sin coincidencias con estos filtros.";
+        vacio.hidden = visibles > 0;
+    }
+
+    buscar.addEventListener("input", actualizar);
+    agrupador.addEventListener("input", actualizar);
+    seleccionados.addEventListener("change", () => {
+        if (!seleccionados.checked) return;
+        buscar.value = "";
+        agrupador.value = "";
+        if (perfil) perfil.value = "";
+    });
+    catalogo.addEventListener("change", actualizar);
+    actualizar();
+}
 
 document.addEventListener("click", async evento => {
     const boton = evento.target.closest?.("[data-retirar-receta]");

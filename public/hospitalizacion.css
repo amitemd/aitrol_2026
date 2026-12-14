@@ -1165,3 +1165,118 @@
 .hosp-medicamento-opcion small,
 [data-medicamento-presentacion] { font-size: .8em; }
 [data-medicamento-presentacion] { overflow-wrap: anywhere; }
+.hosp-orden-catalogo {
+    min-inline-size: 0;
+    margin: 0;
+    padding: .65rem;
+    display: grid;
+    gap: .55rem;
+    border: 1px solid var(--amb-line);
+    border-radius: .65rem;
+}
+
+.hosp-orden-catalogo legend,
+.hosp-orden-barra {
+    font-weight: 650;
+}
+
+.hosp-orden-catalogo legend {
+    padding-inline: .35rem;
+}
+
+.hosp-orden-barra {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .35rem 1rem;
+    padding: .35rem .5rem;
+}
+
+.hosp-orden-catalogo .hosp-orden-barra label,
+.hosp-orden-catalogo .hosp-orden-items label {
+    display: flex;
+    align-items: flex-start;
+    gap: .45rem;
+    margin: 0;
+}
+
+.hosp-orden-catalogo input[type="checkbox"] {
+    flex: none;
+    width: 1rem;
+    height: 1rem;
+    min-height: 0;
+    margin: .12rem 0 0;
+    padding: 0;
+    accent-color: #0a7180;
+}
+
+.hosp-orden-lista {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: .55rem;
+    max-height: 25rem;
+    overflow: auto;
+    align-items: start;
+    scrollbar-gutter: stable;
+    padding: .15rem .35rem .15rem .15rem;
+}
+
+.hosp-orden-lista[data-orden-tipo="imagenes"] {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(16rem, 45%)), 1fr));
+}
+
+.hosp-orden-grupo {
+    min-width: 0;
+    border: 1px solid var(--amb-line);
+    border-radius: .45rem;
+}
+
+.hosp-orden-grupo h3 {
+    margin: 0;
+    padding: .45rem .55rem;
+    border-radius: .4rem .4rem 0 0;
+    background: #e2f0f7;
+    color: #123b51;
+    font-size: .85rem;
+}
+
+.hosp-orden-grupo:nth-child(even) h3 {
+    background: #e1f3ea;
+    color: #154434;
+}
+
+.hosp-orden-items {
+    display: grid;
+}
+
+[data-orden-tipo="laboratorio"] .hosp-orden-items {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(12rem, 30%)), 1fr));
+}
+
+.hosp-orden-catalogo .hosp-orden-items label {
+    min-height: 2rem;
+    padding: .38rem .52rem;
+    border-bottom: 1px solid var(--amb-line);
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.hosp-orden-items label:hover,
+.hosp-orden-items label:focus-within {
+    outline: 1px solid #1c8391;
+    outline-offset: -1px;
+}
+
+.hosp-orden-catalogo [hidden] {
+    display: none !important;
+}
+
+.hosp-orden-seleccion ul {
+    margin: .4rem 0 .6rem;
+    padding-inline-start: 1.35rem;
+}
+
+.hosp-registro-datos dd {
+    white-space: pre-line;
+}

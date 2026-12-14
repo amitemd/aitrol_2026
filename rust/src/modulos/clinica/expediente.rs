@@ -606,6 +606,84 @@ struct Documento {
     pdf: Option<pdf::Contenido>,
 }
 
+pub(super) fn balance_enfermeria(
+    salida: &mut String, db: &mut Conexion, s: &Sesion, id: u64, activa: bool,
+    cifrado: Option<&CifradoClinico>, jornada: Option<&str>,
+) -> Result<(), Error> {
+    exigir(s,FICHA,"leer")?;
+    exigir(s,&super::servicios::permiso("enfermeria"),"leer")?;
+    let mut documento = Documento { html: String::new(), pdf: None };
+    balance(&mut documento, db, s, id, activa, cifrado, jornada, true)?;
+    salida.push_str(&documento.html);
+    Ok(())
+}
+
+fn balance(
+    html: &mut Documento, db: &mut Conexion, s: &Sesion, id: u64, editable: bool,
+    cifrado: Option<&CifradoClinico>, jornada: Option<&str>, en_enfermeria: bool,
+) -> Result<(), Error> {
+    if !crate::modulos::panel::infraestructura::existe(db,"hosp_registros_clinicos",None)? {
+        html.mensaje("El balance hídrico aún no está habilitado en esta instalación.");
+        return Ok(());
+    }
+    let (hoy,_) = fecha(db)?;
+    let dia = jornada.unwrap_or(&hoy);
+    if !aitrol::fiscal::fecha_iso_valida(dia) {
+        return Err(Error::Campo("fecha","Selecciona una fecha válida."));
+    }
+    let ruta = format!("/hospital/estancias/{id}/formularios/balance");
+    if html.pdf.is_none() {
+        let (consulta, contexto) = if en_enfermeria {
+            ("/hospital/servicios/enfermeria#enfermeria-trabajo".into(), format!(r#"<input type="hidden" name="estancia" value="{id}"><input type="hidden" name="panel" value="balance">"#))
+        } else { (ruta.clone(), String::new()) };
+        write!(html,r#"<form class="amb-form hosp-form-grid" method="get" action="{consulta}">{contexto}
+            <label>Jornada<input type="date" name="fecha" max="{hoy}" value="{dia}" required></label>
+            <div class="hosp-field-action"><button class="amb-btn" type="submit">Consultar</button>
+            <a class="amb-btn" href="{ruta}?fecha={dia}&amp;pdf=1" target="_blank" rel="noopener">Abrir PDF</a></div></form>"#).unwrap();
+    }
+    let filas: Vec<(String,String,String)> = db.exec("SELECT r.contenido,u.name,CONCAT_WS('',r.created_at)
+        FROM hosp_registros_clinicos r JOIN hosp_estancias h ON h.id=r.id_estancia JOIN users u ON u.id=r.id_usuario
+        WHERE h.id_empresa=? AND r.id_estancia=? AND r.formulario='balance' AND r.fecha=CAST(? AS DATE) ORDER BY r.id DESC",
+        (s.empresa,id,dia))?;
+    let (mut entradas, mut salidas) = (0_i64,0_i64);
+    let mut movimientos = Vec::new();
+    let total = filas.len();
+    for (contenido,autor,momento) in filas {
+        if let Some(datos) = cifrado.and_then(|c| c.abrir(&contenido).ok()) {
+            entradas += datos["ingreso_ml"].as_i64().unwrap_or(0);
+            salidas += datos["egreso_ml"].as_i64().unwrap_or(0);
+            movimientos.push((datos,autor,momento));
+        }
+    }
+    if movimientos.len() == total {
+        let neto = entradas - salidas;
+        html.linea(format!("Ingresos: {entradas} mL · Egresos: {salidas} mL · Balance: {neto} mL"),false);
+        write!(html,r#"<dl class="amb-measurements hosp-registro-datos"><div><dt>Ingresos</dt><dd>{entradas} mL</dd></div>
+            <div><dt>Egresos</dt><dd>{salidas} mL</dd></div><div><dt>Balance</dt><dd>{neto} mL</dd></div></dl>"#).unwrap();
+    } else {
+        html.mensaje("Hay movimientos cifrados que no se pudieron consultar. El total de la jornada no está disponible.");
+    }
+    if html.pdf.is_none() && editable && permiso(s,"enfermeria","actualizar") && cifrado.is_some() {
+        let clave = identificador().ok_or(Error::Base)?;
+        let regreso = if en_enfermeria { r#"<input type="hidden" name="regreso" value="enfermeria">"# } else { "" };
+        write!(html,r#"<form class="amb-form" action="{ruta}" method="post">
+            <h3>Registrar movimiento</h3><input type="hidden" name="clave" value="{clave}">{regreso}
+            <div class="hosp-form-grid"><label>Fecha del registro<input type="date" name="fecha" max="{hoy}" value="{dia}" required></label>
+            <label>Ingresos (mL)<input name="ingreso" type="number" min="0" max="100000" value="0" required></label>
+            <label>Egresos (mL)<input name="egreso" type="number" min="0" max="100000" value="0" required></label></div>
+            <label>Origen o concepto<input name="detalle" maxlength="255" required placeholder="Ej. Líquidos por vía oral o diuresis"></label>
+            <button class="amb-btn hosp-btn-action" type="submit">Registrar movimiento</button></form>"#).unwrap();
+    }
+    if total == 0 {
+        html.mensaje("Sin movimientos de líquidos para esta jornada.");
+    }
+    for (datos,autor,momento) in movimientos {
+        entrada(html,"Movimiento de líquidos",datos["detalle"].as_str().unwrap_or_default(),&autor,&momento);
+        literal(html,"Volumen registrado",&datos,&[("ingreso_ml","Ingresos (mL)"),("egreso_ml","Egresos (mL)")]);
+    }
+    Ok(())
+}
+
 impl Documento {
     fn linea(&mut self, texto: impl Into<String>, seccion: bool) {
         if let Some(pdf) = &mut self.pdf {
@@ -948,6 +1026,7 @@ fn ordenes(
                 "farmacia" => "Prescripciones",
                 "laboratorio" => "Solicitud de laboratorio",
                 "imagenes" => "Solicitud de imagenología",
+                "procedimientos" => "Solicitud de procedimientos",
                 "interconsultas" | "oncologia" => "Solicitud de interconsulta",
                 "hospitalizacion" => "Evolución o valoración registrada",
                 _ => "Registro del servicio",
@@ -967,6 +1046,7 @@ fn ordenes(
                 &datos["campos"],
                 super::servicios::campos_solicitud(&area),
             );
+            super::servicios::ordenes_catalogo::mostrar(html, &datos, &area);
         }
         if let Some(respuesta) = resultado.filter(|_| !matches!(parte, Parte::Solicitud)) {
             let (nota, campos) = cifrado
@@ -1127,53 +1207,31 @@ async fn ver(
                     literal(&mut html,"Administración registrada",&datos,&[("dosis","Dosis y unidad"),("via","Vía"),("administrado_en","Fecha y hora de administración")]);
                 }
             }
+            Fuente::Captura(_) if f.codigo == "balance" => {
+                balance(&mut html, db, &s, id, activa && !visor, cifrado, q.get("fecha").map(String::as_str), false)?;
+            }
             Fuente::Captura(area)=>{
                 if !crate::modulos::panel::infraestructura::existe(db,"hosp_registros_clinicos",None)? {
                     return Err(Error::Conflicto("Aplica la migración del expediente hospitalario."));
                 }
-                let (hoy,_)=fecha(db)?;
-                let balance=f.codigo=="balance";
-                let dia=q.get("fecha").map_or(hoy.as_str(),String::as_str);
-                if !aitrol::fiscal::fecha_iso_valida(dia){return Err(Error::Campo("fecha","Selecciona una fecha válida."));}
-                if balance && !pdf {
-                    write!(html,r#"<form class="amb-form" method="get" action="{ruta}"><label>Jornada<input type="date" name="fecha" value="{dia}" required></label>
-                        <button class="amb-btn" type="submit">Consultar</button></form>"#).unwrap();
-                }
                 if !visor && activa && permiso(&s,area,"actualizar") && cifrado.is_some(){
                     let clave=identificador().ok_or(Error::Base)?;
                     write!(html,r#"<form class="amb-form" action="{ruta}" method="post"><input type="hidden" name="clave" value="{clave}">"#).unwrap();
-                    if balance {
-                        write!(html,r#"<label>Fecha del registro<input type="date" name="fecha" max="{hoy}" value="{dia}" required></label>
-                            <label>Ingresos (mL)<input name="ingreso" type="number" min="0" max="100000" required></label>
-                            <label>Egresos (mL)<input name="egreso" type="number" min="0" max="100000" required></label>
-                            <label>Origen o concepto<input name="detalle" maxlength="255" required></label>"#).unwrap();
-                    } else {
-                        html.push_str(r#"<label>Antecedentes y valoración<textarea name="valoracion" maxlength="6000" required></textarea></label>
-                            <label>Plan y observaciones del profesional<textarea name="plan" maxlength="6000" required></textarea></label>"#);
-                    }
+                    html.push_str(r#"<label>Antecedentes y valoración<textarea name="valoracion" maxlength="6000" required></textarea></label>
+                        <label>Plan y observaciones del profesional<textarea name="plan" maxlength="6000" required></textarea></label>"#);
                     html.push_str(r#"<button class="amb-btn hosp-btn-action" type="submit">Registrar</button></form>"#);
                 }
                 let filas:Vec<(String,String,String)>=db.exec("SELECT r.contenido,u.name,CONCAT_WS('',r.created_at) FROM hosp_registros_clinicos r JOIN users u ON u.id=r.id_usuario
-                    WHERE r.id_estancia=? AND (r.formulario=? OR (? AND r.formulario='017')) AND (? OR r.fecha=CAST(? AS DATE)) ORDER BY r.id DESC",
-                    (id,f.codigo,f.codigo=="018",!balance,dia))?;
-                let mut ingresos=0_i64;
-                let mut egresos=0_i64;
+                    WHERE r.id_estancia=? AND (r.formulario=? OR (? AND r.formulario='017')) ORDER BY r.id DESC",
+                    (id,f.codigo,f.codigo=="018"))?;
                 let mut pendientes=0;
                 if filas.is_empty(){html.mensaje("Sin registros para esta selección.");}
                 for (contenido,autor,fecha) in filas {
                     let datos=cifrado.and_then(|c|c.abrir(&contenido).ok());
                     if let Some(datos)=datos{
-                        if balance {
-                            ingresos+=datos["ingreso_ml"].as_i64().unwrap_or(0);
-                            egresos+=datos["egreso_ml"].as_i64().unwrap_or(0);
-                        }
                         entrada(&mut html,f.titulo,"",&autor,&fecha);
                         objeto(&mut html,&datos);
                     }else {pendientes+=1;}
-                }
-                if balance && pendientes==0{
-                    html.linea(format!("Ingresos: {ingresos} mL · Egresos: {egresos} mL · Balance: {} mL", ingresos-egresos), false);
-                    write!(html,"<p><strong>Ingresos:</strong> {ingresos} mL · <strong>Egresos:</strong> {egresos} mL · <strong>Balance:</strong> {} mL</p>",ingresos-egresos).unwrap();
                 }
                 if pendientes>0 {html.mensaje("Hay registros cifrados que no se pudieron consultar.");}
             }
@@ -1252,7 +1310,12 @@ async fn guardar(
                 VALUES (?,?,?,?,CAST(? AS DATE),?,{marcado})"),(id,s.cuenta.usuario.id,clave,f.codigo,dia,sellado))?;
             Ok(())
         })?;
-        Ok(Redirect::to(&format!("/hospital/estancias/{id}/formularios/{}?fecha={dia}",f.codigo)).into_response())
+        let destino = if f.codigo == "balance" && datos["regreso"] == "enfermeria" {
+            format!("/hospital/servicios/enfermeria?estancia={id}&panel=balance&fecha={dia}#enfermeria-trabajo")
+        } else {
+            format!("/hospital/estancias/{id}/formularios/{}?fecha={dia}", f.codigo)
+        };
+        Ok(Redirect::to(&destino).into_response())
     }).await
 }
 

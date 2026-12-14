@@ -3308,9 +3308,24 @@ mod pruebas {
             assert_eq!(turnos.len(),3);
             let enfermeria = format!("/hospital/servicios/enfermeria?estancia={estancia}&consulta=enfermeria");
             let vista = peticion("GET", &enfermeria, &propia_sesion, "", 200);
-            assert!(vista.contains("Indicaciones médicas de medicación") && vista.contains("Cuidados de enfermería"));
+            assert!(vista.contains("Indicaciones médicas de medicación") && vista.contains("Cuidados, controles y turno"));
             assert!(vista.contains("Guardar administración") && vista.contains(&format!(r#"name="id_dosis" value="{}""#,turnos[0])));
             peticion("GET", &enfermeria, &ajena_sesion, "", 404);
+            let cuidados = format!("{enfermeria}&panel=cuidados");
+            let registro = "/hospital/servicios/enfermeria/solicitudes";
+            let entrega = format!("estancia={estancia}&prioridad=normal&registro_enfermeria=1&clave=aaaa0000-0000-4000-a000-000000000109&hosp_titulo=Entrega+de+prueba&hosp_detalle=Detalle+ficticio&hosp_campos%5Bcategoria%5D=ENTREGA+DE+TURNO&hosp_campos%5Bmomento%5D=2026-12-13T11%3A35");
+            peticion("POST", registro, &propia_sesion, &entrega, 422);
+            let entrega = format!("{entrega}&hosp_campos%5Bturno%5D=Nocturno&hosp_campos%5Bpendientes%5D=Pendiente+ficticio");
+            peticion("POST", registro, &ajena_sesion, &entrega, 404);
+            assert!(peticion("POST", registro, &propia_sesion, &entrega, 303).contains("panel=cuidados"));
+            let registrados = peticion("GET", &cuidados, &propia_sesion, "", 200);
+            assert!(registrados.contains("ENTREGA DE PRUEBA") && registrados.contains("PENDIENTE FICTICIO"));
+            let balance = format!("{ficha}/formularios/balance");
+            let hoy = crate::modulos::panel::infraestructura::fecha(&mut db).unwrap().0;
+            let liquidos = format!("clave=aaaa0000-0000-4000-a000-000000000110&fecha={hoy}&ingreso=150&egreso=25&detalle=Movimiento+ficticio&regreso=enfermeria");
+            assert!(peticion("POST", &balance, &propia_sesion, &liquidos, 303).contains("panel=balance"));
+            let jornada = peticion("GET", &format!("{enfermeria}&panel=balance&fecha={hoy}"), &propia_sesion, "", 200);
+            assert!(jornada.contains("125 mL") && jornada.contains("MOVIMIENTO FICTICIO"));
             let formulario = peticion("GET", &format!("{consumos}?dosis={}",turnos[0]), &propia_sesion, "", 200);
             assert!(formulario.contains(&format!(r#"value="{medicamento}" selected"#)) && formulario.contains("name=\"id_dosis\""));
             let administracion = format!("clave=aaaa0000-0000-4000-a000-000000000103&tipo=medicamento&id_producto={medicamento}&id_solicitud={dispensada}&cantidad=1");
@@ -3341,7 +3356,27 @@ mod pruebas {
             let recetas = peticion("GET", &format!("{hospital}&trabajo=farmacia"), &propia_sesion, "", 200);
             assert!(recetas.contains(">Recetas<") && recetas.contains("data-pauta-total"));
             assert!(recetas.contains("Solicitar laboratorio") && recetas.contains("Solicitar imágenes"));
+            assert!(recetas.contains("Solicitar procedimientos"));
             assert!(recetas.contains("Ver solicitudes") && recetas.contains("Ver resultados"));
+            let orden = format!("estancia={estancia}&prioridad=normal&hosp_detalle=Motivo+ficticio&base_estancia=%2Fhospital%2Fservicios%2Fhospitalizacion%3Festancia%3D{estancia}");
+            let laboratorio = "/hospital/servicios/laboratorio/solicitudes";
+            let lab = format!("{orden}&clave=aaaa0000-0000-4000-a000-000000000108");
+            peticion("POST", laboratorio, &propia_sesion, &lab, 422);
+            peticion("POST", laboratorio, &propia_sesion, &format!("{lab}&hosp_items%5B%5D=e39542afb3671805"), 422);
+            let lab = format!("{lab}&hosp_items%5B%5D=413&hosp_items%5B%5D=417");
+            peticion("POST", laboratorio, &restringida_sesion, &lab, 403);
+            peticion("POST", laboratorio, &ajena_sesion, &lab, 404);
+            for _ in 0..2 {
+                peticion("POST", laboratorio, &propia_sesion, &lab, 303);
+            }
+            let (lab_id, total): (u64, u64) = db.exec_first(
+                "SELECT MAX(id),COUNT(*) FROM hosp_solicitudes WHERE id_estancia=? AND clave=?",
+                (estancia,"aaaa0000-0000-4000-a000-000000000108")).unwrap().unwrap();
+            assert_eq!(total, 1);
+            peticion("POST", &format!("{laboratorio}/{lab_id}"), &propia_sesion, "estado=en_atencion", 303);
+            peticion("POST", &format!("{laboratorio}/{lab_id}"), &propia_sesion, "estado=completada&hosp_resultado=Informe+ficticio", 303);
+            let resultados = peticion("GET", &format!("{hospital}&consulta=resultados&tipo_resultado=laboratorio"), &propia_sesion, "", 200);
+            assert!(resultados.contains("ACIDO URICO") && resultados.contains("ALBUMINA") && resultados.contains("INFORME FICTICIO"));
             let nueva_receta = format!("estancia={estancia}&clave=aaaa0000-0000-4000-a000-000000000107&prioridad=normal&id_producto={medicamento}&base_estancia=%2Fhospital%2Fservicios%2Fhospitalizacion%3Festancia%3D{estancia}{campos}");
             assert!(peticion("POST", farmacia, &propia_sesion, &nueva_receta, 303).contains(&hospital));
             let hospitalaria:u64 = db.exec_first("SELECT MAX(id) FROM hosp_solicitudes WHERE id_estancia=? AND area='farmacia'",(estancia,)).unwrap().unwrap();
