@@ -1,6 +1,5 @@
 @extends('hospitalizacion::layout')
 @use('Aitrol\Hospitalizacion\Domain\FlujoHospitalario', 'Flujo')
-@use('Illuminate\Support\Facades\Gate')
 @section('title', $config[0])
 @section('content')
     @php
@@ -32,26 +31,8 @@
             @endif
         </div>
     </section>
-    @php
-        $puedeCrear = $config[4] !== null && Gate::allows('permiso', [Flujo::permiso($area), 'escribir'])
-            && (! $estancia || ($estancia->egreso_at === null && (! in_array($area, Flujo::SERVICIOS_DE_UNIDAD, true) || $estancia->unidad === $area)));
-        $destinoConsulta = $solicitudes !== null ? '#solicitudes' : null;
-        if ($destinoConsulta === null && $estancias !== null && $estancia === null) {
-            $destinoConsulta = '#censo-servicio';
-        }
-    @endphp
-    @if($puedeCrear || $destinoConsulta)
-        <nav class="amb-card-grid" aria-label="Acciones del servicio">
-            @include('hospitalizacion::tarjeta-acciones', [
-                'titulo' => $config[0], 'descripcion' => $config[1], 'icono' => $config[2],
-                'crear' => $puedeCrear ? '#nueva-solicitud' : null, 'ruta' => $destinoConsulta,
-            ])
-        </nav>
-    @endif
     @if($estancias !== null && $estancia === null)
-        <div id="censo-servicio">
-            @include('hospitalizacion::censo', ['tituloCenso' => $area === 'alta' ? 'Estancias para egreso' : 'Censo de la unidad'])
-        </div>
+        @include('hospitalizacion::censo', ['tituloCenso' => $area === 'alta' ? 'Estancias para egreso' : 'Censo de la unidad'])
     @endif
     @if($solicitudes !== null)
         @include('hospitalizacion::bandeja', ['tituloBandeja' => 'Bandeja del servicio', 'mostrarPaciente' => $estancia === null, 'filtrarBandeja' => true])

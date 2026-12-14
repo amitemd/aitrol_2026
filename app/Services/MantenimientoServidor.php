@@ -27,8 +27,6 @@ final class MantenimientoServidor
 
     private const RECEPTOR_REINICIO = 'aitrol-rust-reiniciar.path';
 
-    private const REINICIO_NO_DISPONIBLE = 'El reinicio requiere que aitrol-rust-reiniciar.path esté activo y que el servidor web tenga acceso a la carpeta de solicitudes.';
-
     public const ACCIONES = [
         'git' => ['Desplegar desde Git', 'Actualiza desde la rama configurada, limpia las cachés de Laravel y aplica las migraciones pendientes en PostgreSQL.', 'bi-git'],
         'migrar' => ['Aplicar migraciones', 'Ejecuta las migraciones pendientes en PostgreSQL.', 'bi-database-up'],
@@ -48,16 +46,22 @@ final class MantenimientoServidor
     /** @return array{estado: string, color: string, disponible: bool, pendiente: bool, nota: string} */
     public function servicioRust(): array
     {
-        $disponible = $this->receptorReinicioActivo();
+        $unidad = $this->estadoUnidad(self::SERVICIO_RUST);
+        $problema = $this->problemaReinicio($unidad);
+        $disponible = $problema === null;
         $pendiente = file_exists($this->archivoReinicio());
-        [$estado, $color] = match ($this->estadoUnidad(self::SERVICIO_RUST)) {
-            0 => ['Activo', 'success'],
-            3 => ['No activo', 'warning'],
+        [$estado, $color] = match (true) {
+            ($unidad['LoadState'] ?? null) === 'not-found' => ['Servicio sin instalar', 'warning'],
+            ($unidad['ActiveState'] ?? null) === 'active' => ['Activo', 'success'],
+            ($unidad['ActiveState'] ?? null) === 'failed' => ['Fallido', 'danger'],
+            ($unidad['ActiveState'] ?? null) === 'activating' => ['Iniciando', 'primary'],
+            ($unidad['ActiveState'] ?? null) === 'deactivating' => ['Deteniéndose', 'primary'],
+            ($unidad['ActiveState'] ?? null) === 'inactive' => ['Detenido', 'warning'],
             default => ['Estado no disponible', 'secondary'],
         };
         $nota = match (true) {
             $pendiente => 'Hay un reinicio en curso o pendiente.',
-            ! $disponible => self::REINICIO_NO_DISPONIBLE,
+            ! $disponible => $problema,
             default => '',
         };
 
@@ -66,7 +70,8 @@ final class MantenimientoServidor
 
     public function solicitarReinicio(User $usuario): void
     {
-        abort_unless($this->receptorReinicioActivo(), 503, self::REINICIO_NO_DISPONIBLE);
+        $problema = $this->problemaReinicio($this->estadoUnidad(self::SERVICIO_RUST));
+        abort_if($problema !== null, 503, $problema);
 
         $ruta = $this->archivoReinicio();
         $solicitud = @fopen($ruta, 'xb');
@@ -85,20 +90,47 @@ final class MantenimientoServidor
         return $this->directorioReinicio.'/reiniciar';
     }
 
-    private function receptorReinicioActivo(): bool
+    /** @param array<string, string>|null $unidad */
+    private function problemaReinicio(?array $unidad): ?string
     {
-        return is_dir($this->directorioReinicio) && is_writable($this->directorioReinicio)
-            && $this->estadoUnidad(self::RECEPTOR_REINICIO) === 0;
+        if ($unidad === null) {
+            return 'PHP no pudo consultar systemd en este servidor. Comprueba la conexión con systemd y la disponibilidad de proc_open.';
+        }
+        if (($unidad['LoadState'] ?? '') !== 'loaded') {
+            return 'systemd no tiene cargado aitrol-rust.service.';
+        }
+        $receptor = $this->estadoUnidad(self::RECEPTOR_REINICIO);
+        if (($receptor['LoadState'] ?? '') !== 'loaded') {
+            return 'Falta cargar aitrol-rust-reiniciar.path en systemd.';
+        }
+        if (($receptor['ActiveState'] ?? '') !== 'active') {
+            return 'aitrol-rust-reiniciar.path está instalado, pero no está activo.';
+        }
+        if (! is_dir($this->directorioReinicio) || ! is_writable($this->directorioReinicio)) {
+            return 'La cuenta de PHP necesita acceso de escritura a la carpeta de solicitudes de reinicio.';
+        }
+
+        return null;
     }
 
-    private function estadoUnidad(string $unidad): ?int
+    /** @return array<string, string>|null */
+    private function estadoUnidad(string $unidad): ?array
     {
         if (! is_dir($this->directorioSystemd) || ! function_exists('proc_open')) {
             return null;
         }
 
         try {
-            return Process::timeout(3)->run(['/usr/bin/systemctl', 'is-active', '--quiet', $unidad])->exitCode();
+            $resultado = Process::timeout(3)->run(['/usr/bin/systemctl', '--no-pager', 'show', '--property=LoadState,ActiveState', $unidad]);
+            $estado = [];
+            foreach (explode("\n", trim($resultado->output())) as $linea) {
+                if (str_contains($linea, '=')) {
+                    [$campo, $valor] = explode('=', $linea, 2);
+                    $estado[$campo] = $valor;
+                }
+            }
+
+            return isset($estado['LoadState'], $estado['ActiveState']) ? $estado : null;
         } catch (RuntimeException) {
             return null;
         }
@@ -116,11 +148,15 @@ final class MantenimientoServidor
 
     public function estado(): array
     {
+        if (! $this->colaDisponible()) {
+            return ['ocupado' => false, 'estados' => [], 'colaDisponible' => false];
+        }
         $this->expirar();
         $tabla = $this->tabla();
         $ultimas = $this->tabla()->selectRaw('max(id)')->groupBy('accion');
 
         return [
+            'colaDisponible' => true,
             'ocupado' => (clone $tabla)->where('bloqueo', 1)->exists(),
             'estados' => $tabla->whereIn('id', $ultimas)->get([
                 'accion', 'estado', 'detalle', 'iniciado_at', 'finalizado_at',
@@ -133,6 +169,7 @@ final class MantenimientoServidor
         abort_unless(isset(self::ACCIONES[$accion]), 404);
         abort_unless($this->disponible($accion), 403, 'Esta acción está deshabilitada en el servidor.');
         abort_if(in_array($accion, ['migrar', 'git'], true) && ! $this->usaPostgresql(), 503, self::POSTGRESQL_REQUERIDO);
+        abort_unless($this->colaDisponible(), 503, 'Aplica la migración inicial de la cola antes de usar Mantenimiento web.');
         $this->expirar();
 
         try {
@@ -160,14 +197,7 @@ final class MantenimientoServidor
 
     public function migrarPostgresql(OutputInterface $salida, ?string $destino = null): int
     {
-        $this->configurarPerfilPostgresql();
-        $conexion = DB::connection();
-        if ($conexion->getDriverName() !== 'pgsql') {
-            throw new LogicException('AITROL_MIGRACION_DESTINO: este comando requiere PostgreSQL.');
-        }
-        if ($destino !== null && ! hash_equals($this->destinoPostgresql($conexion), $destino)) {
-            throw new RuntimeException('AITROL_MIGRACION_DESTINO');
-        }
+        $conexion = $this->conexionPostgresql($destino);
         $opciones = ['--database' => $conexion->getName(), '--force' => true, '--no-interaction' => true];
 
         return $conexion->transaction(function () use ($conexion, $opciones, $salida): int {
@@ -203,6 +233,27 @@ final class MantenimientoServidor
         });
     }
 
+    public function estadoMigracionesPostgresql(OutputInterface $salida, ?string $destino = null): int
+    {
+        $conexion = $this->conexionPostgresql($destino);
+
+        return Artisan::call('migrate:status', ['--database' => $conexion->getName(), '--no-interaction' => true], $salida);
+    }
+
+    private function conexionPostgresql(?string $destino): Connection
+    {
+        $this->configurarPerfilPostgresql();
+        $conexion = DB::connection();
+        if ($conexion->getDriverName() !== 'pgsql') {
+            throw new LogicException('AITROL_MIGRACION_DESTINO: este comando requiere PostgreSQL.');
+        }
+        if ($destino !== null && ! hash_equals($this->destinoPostgresql($conexion), $destino)) {
+            throw new RuntimeException('AITROL_MIGRACION_DESTINO');
+        }
+
+        return $conexion;
+    }
+
     /** @param array{--database: string, --force: bool, --no-interaction: bool} $opciones */
     private function aplicarMigraciones(array $opciones, OutputInterface $salida): void
     {
@@ -220,19 +271,28 @@ final class MantenimientoServidor
 
     private function configurarPerfilPostgresql(): void
     {
-        // El perfil nativo lo proporciona systemd, incluso con la configuración de Laravel compilada.
-        $archivo = getenv('AITROL_CONFIG_NATIVA');
-        if ($archivo === false || $archivo === '') {
+        // Rust usa el perfil explícito o el .env, independientemente de la caché de Laravel.
+        $perfilExplicito = getenv('AITROL_CONFIG_NATIVA');
+        $explicito = $perfilExplicito !== false && $perfilExplicito !== '';
+        if (! $explicito && app()->environment('testing')) {
             return;
         }
+        $archivo = $explicito ? $perfilExplicito : base_path('.env');
         $contenido = is_file($archivo) ? file_get_contents($archivo) : false;
         if ($contenido === false) {
-            throw new RuntimeException('No se pudo leer AITROL_CONFIG_NATIVA para Mantenimiento.');
+            if ($explicito) {
+                throw new RuntimeException('No se pudo leer AITROL_CONFIG_NATIVA para Mantenimiento.');
+            }
+
+            return;
         }
         try {
             $perfil = Dotenv::parse($contenido);
         } catch (InvalidFileException) {
-            throw new RuntimeException('AITROL_CONFIG_NATIVA tiene un formato inválido.');
+            throw new RuntimeException('El perfil de conexión para Mantenimiento tiene un formato inválido.');
+        }
+        if (! $explicito && ($perfil['DB_CONNECTION'] ?? '') !== 'pgsql') {
+            return;
         }
         $host = $perfil['DB_HOST'] ?? '';
         $puerto = $perfil['DB_PORT'] ?? '5432';
@@ -472,5 +532,14 @@ final class MantenimientoServidor
     private function tabla(): Builder
     {
         return DB::table('ejecuciones_mantenimiento');
+    }
+
+    private function colaDisponible(): bool
+    {
+        $conexion = DB::connection();
+
+        return $this->usaPostgresql()
+            ? (bool) $conexion->scalar("SELECT to_regclass('public.ejecuciones_mantenimiento') IS NOT NULL")
+            : $conexion->getSchemaBuilder()->hasTable('ejecuciones_mantenimiento');
     }
 }

@@ -898,18 +898,14 @@ pub fn hospital(
     hoy: &str,
     camas: Option<&[(String, u64)]>,
     admitir: bool,
-    configurar: bool,
     permitido: impl Fn(&str) -> bool,
 ) -> Html<String> {
     let mut html = cabecera_hospital(usuario, ambulatorio);
     write!(html, r#"<main class="amb-main hosp-main hosp-main--home">
         <section class="amb-hero hosp-home-hero"><div class="hosp-home-title"><h1>Área médica y hospitalización</h1>
-        <p>Gestiona el ingreso, la estancia y la atención del paciente por servicio.</p></div>
-        <div class="hosp-jornada">{}<div><small>Jornada hospitalaria</small><strong>{}</strong></div></div>"#, icono("calendar"), dia(hoy)).unwrap();
-    if configurar {
-        html.push_str(r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/configuracion/camas">Configurar salas, habitaciones y camas</a>"#);
-    }
-    write!(html,r#"</section><div class="hosp-home-grid {}">"#, if camas.is_none() { "hosp-without-reception" } else { "" }).unwrap();
+        <p>Consulta la ocupación de camas y los servicios de tu perfil.</p></div>
+        <div class="hosp-jornada">{}<div><small>Jornada hospitalaria</small><strong>{}</strong></div></div></section>
+        <div class="hosp-home-grid {}">"#, icono("calendar"), dia(hoy), if camas.is_none() { "hosp-without-reception" } else { "" }).unwrap();
     if let Some(camas) = camas {
         write!(html, r#"<a class="hosp-reception-card" href="/hospital/recepcion">
             <span class="hosp-reception-icon">{}</span>

@@ -20,7 +20,21 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now aitrol-mantenimiento.timer
 ```
 
-Para el reinicio de Rust, instala las unidades siguientes con una cuenta autorizada. El servicio principal debe tener configurado un usuario Linux fijo y sin privilegios de root.
+El instalador habilita el receptor de reinicios y el temporizador de mantenimiento. Otorga acceso a la carpeta de solicitudes a las cuentas de Rust y PHP. Ejecútalo desde `/var/www/html/aitrol`. Si el servicio Rust usa un perfil PostgreSQL separado, indica la misma ruta absoluta como segundo argumento.
+
+~~~bash
+sudo bash bootstrap/instalar-mantenimiento-vps.sh apache /etc/aitrol/postgresql.env
+sudo systemctl is-active aitrol-rust.service aitrol-rust-reiniciar.path aitrol-mantenimiento.timer
+~~~
+
+Si se usa un perfil compartido en `.env`, omite el segundo argumento. En Laravel web, habilita `AITROL_MANTENIMIENTO_WEB=true` y vuelve a generar la caché de configuración si está en uso. El primer reinicio de Rust carga la configuración del instalador. Para comprobar las migraciones pendientes sin aplicarlas, usa el perfil del trabajador.
+
+~~~bash
+sudo -u administrador env AITROL_CONFIG_NATIVA=/etc/aitrol/postgresql.env \
+    php artisan aitrol:mantenimiento-migrar-postgresql --estado
+~~~
+
+Para instalar el reinicio manualmente, usa un usuario Linux fijo y sin privilegios de root en el servicio principal.
 
 ```bash
 usuario=$(systemctl show --property=User --value aitrol-rust.service)

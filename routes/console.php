@@ -46,7 +46,10 @@ Artisan::command('aitrol:mantenimiento-procesar', function (MantenimientoServido
     return 0;
 })->purpose('Procesar una solicitud de mantenimiento con la cuenta de despliegue');
 
-Artisan::command('aitrol:mantenimiento-migrar-postgresql {--force : Autorizar las migraciones} {--destino= : Identidad PostgreSQL esperada}', function (MantenimientoServidor $mantenimiento): int {
+Artisan::command('aitrol:mantenimiento-migrar-postgresql {--force : Autorizar las migraciones} {--estado : Consultar las migraciones sin aplicarlas} {--destino= : Identidad PostgreSQL esperada}', function (MantenimientoServidor $mantenimiento): int {
+    if ($this->option('estado')) {
+        return $mantenimiento->estadoMigracionesPostgresql($this->output, $this->option('destino'));
+    }
     if (! $this->option('force')) {
         $this->error('Usa --force para aplicar las migraciones de PostgreSQL.');
 

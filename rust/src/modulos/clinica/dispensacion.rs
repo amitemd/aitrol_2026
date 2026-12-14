@@ -237,25 +237,13 @@ pub(super) async fn bandeja(
         sql.push_str(" ORDER BY r.id DESC LIMIT 31 OFFSET ?");
         parametros.push(((pagina - 1) * 30).into());
         let filas: Vec<Fila> = db.exec(sql,mysql::Params::Positional(parametros))?;
-        let estancia_param = estancia.map_or_else(String::new, |id| id.to_string());
-        let base = busqueda.url(RUTA,&[("origen",origen.clave()),("estancia",&estancia_param)]);
-        let actual = if historial { r#" aria-current="page""# } else { "" };
-        let puede_despachar = sesion.cuenta.permiso(&servicios::permiso("farmacia"),"actualizar");
-        let clase = if puede_despachar { " hosp-card-edita" } else { "" };
-        write!(html,r#"<nav class="amb-card-grid" aria-label="Acciones de Farmacia"><article class="amb-clinical-card hosp-ed-order-card{clase}">
-            <div class="amb-clinical-head"><span class="amb-icon-tile">{}</span><strong>Dispensación de medicamentos</strong></div>
-            <div class="amb-card-resumen"><small>Despachar recetas y consultar entregas y devoluciones</small></div>"#,
-            super::vista::icono("capsule")).unwrap();
-        if puede_despachar {
-            write!(html,r#"<a class="amb-plus amb-card-plus" href="{base}estado=pendientes#prescripciones-farmacia" aria-label="Abrir prescripciones para despachar" title="Abrir prescripciones para despachar"></a>"#).unwrap();
-        }
-        write!(html,r#"<a class="amb-card-ver"{actual} href="{base}estado=entregadas#prescripciones-farmacia" aria-label="Ver despachos registrados" title="Ver despachos registrados">{}</a></article></nav>"#,
-            super::vista::icono("eye")).unwrap();
-        html.push_str(r#"<section class="amb-panel" id="prescripciones-farmacia"><div class="amb-panel-head"><h2>Prescripciones para dispensar</h2></div><div class="hosp-panel-contenido amb-stack"><nav class="amb-actions" aria-label="Origen de las prescripciones">"#);
+        html.push_str(r#"<section class="amb-panel"><div class="amb-panel-head"><h2>Prescripciones para dispensar</h2></div><div class="hosp-panel-contenido amb-stack"><nav class="amb-actions" aria-label="Origen de las prescripciones">"#);
         for (clave, etiqueta) in [("ambulatorio", "Ambulatorio"), ("hospital", "Emergencia y Hospitalización")] {
             let actual = if clave == origen.clave() { r#" aria-current="page""# } else { "" };
             write!(html, r#"<a class="amb-btn"{actual} href="{RUTA}?origen={clave}">{etiqueta}</a>"#).unwrap();
         }
+        let estancia_param = estancia.map_or_else(String::new, |id| id.to_string());
+        let base = busqueda.url(RUTA,&[("origen",origen.clave()),("estancia",&estancia_param)]);
         html.push_str(r#"</nav><nav class="amb-actions" aria-label="Estado de la entrega">"#);
         for (clave, etiqueta, actual) in [("pendientes", "Pendientes", !historial), ("entregadas", "Despachos registrados", historial)] {
             let seleccionado = if actual { r#" aria-current="page""# } else { "" };

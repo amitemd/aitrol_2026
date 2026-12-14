@@ -7,14 +7,13 @@
     @include('hospitalizacion::navegacion')
     <section class="amb-hero hosp-ed-hero">
         <div><h1>Cirugía</h1><p>Agenda de quirófanos y seguimiento perioperatorio</p></div>
+        <div class="hosp-actions">
+            <a class="amb-btn amb-btn-on-blue" href="{{ route('hospitalizacion.cirugia.registros') }}">Registros anteriores</a>
+            @if($puedeProgramar && $quirofanos->isNotEmpty())
+                <a class="amb-btn amb-primary" href="#programar-cirugia" data-hosp-surgery-open>@include('ambulatorio::icono', ['icono' => 'plus']) Programar cirugía</a>
+            @endif
+        </div>
     </section>
-    <nav class="amb-card-grid" aria-label="Acciones de Cirugía">
-        @include('hospitalizacion::tarjeta-acciones', [
-            'titulo' => 'Cirugías', 'descripcion' => 'Programar intervenciones y consultar los registros anteriores', 'icono' => 'shield-plus',
-            'crear' => $puedeProgramar && $quirofanos->isNotEmpty() ? '#programar-cirugia' : null,
-            'ruta' => route('hospitalizacion.cirugia.registros'), 'abrirCirugia' => true,
-        ])
-    </nav>
 
     <div class="hosp-ed-workspace">
         <section class="amb-panel" id="agenda-quirurgica">

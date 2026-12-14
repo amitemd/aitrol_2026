@@ -1,26 +1,16 @@
 @extends('hospitalizacion::layout')
 @use('Aitrol\Hospitalizacion\Domain\FlujoHospitalario', 'Flujo')
-@use('Illuminate\Support\Facades\Gate')
 @section('title', 'Recepción y camas')
 @section('content')
     @include('hospitalizacion::navegacion')
     <section class="amb-hero">
         <div><h1>Recepción y gestión de camas</h1><p>Revisa las estancias abiertas y la disponibilidad por unidad.</p></div>
+        <div class="hosp-actions">
+            @can('permiso', ['hospitalizacion.recepcion', 'escribir'])
+                <a class="amb-btn amb-primary" href="{{ route('hospitalizacion.recepcion', $filtros + ['nuevo_ingreso' => 1, 'desde_emergencia' => request()->boolean('desde_emergencia') ? 1 : null]) }}" data-hosp-open="ingreso">@include('ambulatorio::icono', ['icono' => 'plus']) Nuevo ingreso</a>
+            @endcan
+        </div>
     </section>
-    <nav class="amb-card-grid" aria-label="Acciones de Recepción">
-        @include('hospitalizacion::tarjeta-acciones', [
-            'titulo' => 'Admisión hospitalaria', 'descripcion' => 'Ingreso de pacientes y tablero de camas', 'icono' => 'bed',
-            'crear' => Gate::allows('permiso', ['hospitalizacion.recepcion', 'escribir'])
-                ? route('hospitalizacion.recepcion', $filtros + ['nuevo_ingreso' => 1, 'desde_emergencia' => request()->boolean('desde_emergencia') ? 1 : null]).'#ingreso' : null,
-            'ruta' => '#camas', 'abrirPanel' => 'ingreso',
-        ])
-        @can('permiso', ['hospitalizacion.camas', 'escribir'])
-            @include('hospitalizacion::tarjeta-acciones', [
-                'titulo' => 'Habitaciones y camas', 'descripcion' => 'Configurar los espacios de atención', 'icono' => 'adjust',
-                'crear' => route('hospitalizacion.camas.configurar').'#nueva-habitacion', 'ruta' => route('hospitalizacion.camas.configurar'),
-            ])
-        @endcan
-    </nav>
     <div class="hosp-counter-grid" aria-label="Estado de las camas en la empresa">
         @foreach(['disponible' => 'Disponibles', 'ocupada' => 'Ocupadas', 'limpieza' => 'En limpieza', 'bloqueada' => 'Bloqueadas'] as $estado => $etiqueta)
             <a class="amb-shortcut hosp-counter" href="{{ route('hospitalizacion.recepcion', ['cama_estado' => $estado]) }}#camas">

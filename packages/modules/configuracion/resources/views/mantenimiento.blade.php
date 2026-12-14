@@ -54,6 +54,9 @@
             @elseif (! $postgresql)
                 <p class="alert alert-warning">{{ \App\Services\MantenimientoServidor::POSTGRESQL_REQUERIDO }}</p>
             @endif
+            @unless ($colaDisponible)
+                <p class="alert alert-warning">La cola de mantenimiento todavía no está instalada en esta base. Aplica la migración inicial desde la consola del servidor.</p>
+            @endunless
             <p class="alert alert-warning" role="status" data-mantenimiento-conexion hidden></p>
             <div class="alert alert-danger" role="alert" data-mantenimiento-error hidden></div>
             <div class="row g-3">
@@ -61,7 +64,7 @@
                     @php
                         $registro = $estados[$accion] ?? null;
                         [$estado, $color] = $estilos[$registro?->estado] ?? ['Sin ejecutar', 'secondary'];
-                        $disponible = in_array($accion, $disponibles, true)
+                        $disponible = $colaDisponible && in_array($accion, $disponibles, true)
                             && ($postgresql || ! in_array($accion, ['git', 'migrar'], true));
                     @endphp
                     <div class="col-12 col-md-6 col-xl-4">

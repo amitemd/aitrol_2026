@@ -29,8 +29,6 @@ const REINICIAR: &str = "/configuraciones/mantenimiento/reiniciar";
 const SERVICIO: &str = "aitrol-rust.service";
 const RECEPTOR: &str = "aitrol-rust-reiniciar.path";
 const SOLICITUD: &str = "/var/lib/aitrol-mantenimiento/reiniciar";
-const SIN_RECEPTOR: &str =
-    "El reinicio desde la web requiere habilitar el receptor de systemd en el servidor.";
 
 pub(super) fn rutas() -> Router<Estado> {
     Router::new()
@@ -45,6 +43,7 @@ struct Servicio {
     detalle: String,
     reinicio_disponible: bool,
     reinicio_pendiente: bool,
+    problema_reinicio: Option<&'static str>,
 }
 
 fn systemd_disponible() -> bool {
@@ -62,20 +61,72 @@ fn systemctl(argumentos: &[&str]) -> io::Result<Output> {
         .output()
 }
 
-fn receptor_activo(solicitud: &Path) -> bool {
-    solicitud.parent().is_some_and(Path::is_dir)
-        && systemd_disponible()
-        && systemctl(&["is-active", "--quiet", RECEPTOR])
-            .is_ok_and(|salida| salida.status.success())
+fn estado_unidad(unidad: &str) -> Option<(String, String)> {
+    if !systemd_disponible() {
+        return None;
+    }
+    let salida = systemctl(&[
+        "--no-pager",
+        "show",
+        "--property=LoadState,ActiveState",
+        unidad,
+    ])
+    .ok()?;
+    let texto = String::from_utf8(salida.stdout).ok()?;
+    let propiedad = |buscada: &str| {
+        texto
+            .lines()
+            .filter_map(|linea| linea.split_once('='))
+            .find_map(|(campo, valor)| (campo == buscada).then(|| valor.to_owned()))
+    };
+    Some((propiedad("LoadState")?, propiedad("ActiveState")?))
+}
+
+fn problema_reinicio(
+    solicitud: &Path,
+    principal: Option<&(String, String)>,
+) -> Option<&'static str> {
+    match principal {
+        None => return Some("El proceso web no pudo consultar systemd en este servidor."),
+        Some((carga, _)) if carga != "loaded" => {
+            return Some("systemd no tiene cargado aitrol-rust.service.");
+        }
+        _ => (),
+    }
+    match estado_unidad(RECEPTOR)
+        .as_ref()
+        .map(|(carga, estado)| (carga.as_str(), estado.as_str()))
+    {
+        Some(("loaded", "active")) => (),
+        Some(("loaded", _)) => {
+            return Some("aitrol-rust-reiniciar.path está instalado, pero no está activo.");
+        }
+        _ => return Some("Falta cargar aitrol-rust-reiniciar.path en systemd."),
+    }
+    let escribible = solicitud.parent().is_some_and(|directorio| {
+        directorio.is_dir()
+            && Command::new("/usr/bin/test")
+                .arg("-w")
+                .arg(directorio)
+                .stdin(Stdio::null())
+                .status()
+                .is_ok_and(|estado| estado.success())
+    });
+    (!escribible).then_some(
+        "La cuenta de Rust necesita acceso de escritura a la carpeta de solicitudes de reinicio.",
+    )
 }
 
 fn servicio() -> Servicio {
     let solicitud = Path::new(SOLICITUD);
+    let principal = estado_unidad(SERVICIO);
+    let problema_reinicio = problema_reinicio(solicitud, principal.as_ref());
     let mut servicio = Servicio {
         activo: None,
         detalle: "El estado del servicio está disponible en el servidor Linux con systemd.".into(),
-        reinicio_disponible: receptor_activo(solicitud),
+        reinicio_disponible: problema_reinicio.is_none(),
         reinicio_pendiente: solicitud.exists(),
+        problema_reinicio,
     };
     if !systemd_disponible() {
         return servicio;
@@ -147,6 +198,7 @@ async fn estado(
             datos["detalle"] = json!(servicio.detalle);
             datos["reinicio_disponible"] = json!(servicio.reinicio_disponible);
             datos["reinicio_pendiente"] = json!(servicio.reinicio_pendiente);
+            datos["problema_reinicio"] = json!(servicio.problema_reinicio);
         }
         Ok(sin_cache(Json(datos).into_response()))
     })
@@ -212,8 +264,9 @@ fn registrar_solicitud(ruta: &Path) -> io::Result<()> {
 async fn reiniciar(State(estado): State<Estado>, headers: HeaderMap) -> Response {
     administracion::ejecutar(estado, headers, Acceso::Global, true, |_, sesion| {
         let solicitud = Path::new(SOLICITUD);
-        let (estado, codigo, mensaje) = if !receptor_activo(solicitud) {
-            (StatusCode::SERVICE_UNAVAILABLE, "sin-receptor", SIN_RECEPTOR)
+        let principal = estado_unidad(SERVICIO);
+        let (estado, codigo, mensaje) = if let Some(problema) = problema_reinicio(solicitud, principal.as_ref()) {
+            (StatusCode::SERVICE_UNAVAILABLE, "sin-receptor", problema)
         } else {
             match registrar_solicitud(solicitud) {
                 Ok(()) => {
@@ -257,8 +310,11 @@ fn vista(servicio: &Servicio, reinicio: Option<&str>) -> String {
         }
         _ => "",
     };
-    let nota = if !servicio.reinicio_disponible {
-        format!(r#"<p class="text-body-secondary mt-3 mb-0">{SIN_RECEPTOR}</p>"#)
+    let nota = if let Some(problema) = servicio.problema_reinicio {
+        format!(
+            r#"<p class="text-body-secondary mt-3 mb-0">{}</p>"#,
+            e(problema)
+        )
     } else if servicio.reinicio_pendiente {
         String::from(
             r#"<p class="text-body-secondary mt-3 mb-0">Hay un reinicio en curso o pendiente.</p>"#,
@@ -313,10 +369,11 @@ mod pruebas {
                 detalle: "<servicio>".into(),
                 reinicio_disponible: false,
                 reinicio_pendiente: false,
+                problema_reinicio: Some("Falta cargar el receptor."),
             },
             None,
         );
         assert!(vista.contains("No activo") && vista.contains("&lt;servicio&gt;"));
-        assert!(vista.contains("disabled") && vista.contains(SIN_RECEPTOR));
+        assert!(vista.contains("disabled") && vista.contains("Falta cargar el receptor."));
     }
 }
