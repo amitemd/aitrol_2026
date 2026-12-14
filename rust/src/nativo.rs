@@ -3486,11 +3486,15 @@ mod pruebas {
             let bodega: u64 = db.exec_first("INSERT INTO inv_bodegas (id_empresa,id_sucursal,codigo,nombre,activo)
                 VALUES (?,?,'FARMACIA','Farmacia de prueba',TRUE) RETURNING id",(propia,sucursal)).unwrap().unwrap();
             let registrar_entrega = format!("/hospital/farmacia/entregas/hospital/{dispensada}");
-            let entrega = format!("id_bodega={bodega}&receptor=Enfermera+ficticia&destino=enfermeria");
+            let entrega = format!("id_bodega={bodega}&receptor=Enfermera+ficticia&destino=enfermeria&cantidad=6&clave=aaaa0000-0000-4000-a000-000000000125&lote=FICTICIO&vencimiento=2099-01-01");
             peticion("POST", &registrar_entrega, &ajena_sesion, &entrega, 404);
             peticion("POST", &registrar_entrega, &propia_sesion, &entrega, 303);
             peticion("POST", &registrar_entrega, &propia_sesion, &entrega, 409);
             assert!(peticion("GET", &registrar_entrega, &propia_sesion, "", 200).contains("Enfermera ficticia"));
+            let despacho: u64 = db.exec_first("SELECT f.id FROM hosp_dispensacion_despachos f JOIN hosp_dispensaciones d ON d.id=f.id_dispensacion WHERE d.id_solicitud=?",(dispensada,)).unwrap().unwrap();
+            let recepcion = format!("{ficha}/despachos/{despacho}/recepcion");
+            peticion("POST", &recepcion, &ajena_sesion, "accion=confirmar", 404);
+            peticion("POST", &recepcion, &propia_sesion, "accion=confirmar", 303);
             let consumos = format!("{ficha}/consumos");
             assert!(peticion("GET", &dispensacion, &propia_sesion, "", 200).contains("Administración en Enfermería"));
             let dosis_ruta=format!("{consumos}/dosis");
@@ -3523,7 +3527,7 @@ mod pruebas {
             assert!(formulario.contains(&format!(r#"value="{medicamento}" selected"#)) && formulario.contains("name=\"id_dosis\""));
             let administracion = format!("clave=aaaa0000-0000-4000-a000-000000000103&tipo=medicamento&id_producto={medicamento}&id_solicitud={dispensada}&cantidad=1");
             peticion("POST", &consumos, &propia_sesion, &format!("{administracion}&detalle=Solo+una+nota"), 422);
-            let datos_dosis = format!("{administracion}&dosis=1+unidad+ficticia&via=Via+de+prueba&administrado_en=2026-12-13T11%3A35");
+            let datos_dosis = format!("{administracion}&dosis=1+unidad+ficticia&via=Via+de+prueba&administrado_en=2026-12-13T11%3A35&cantidad_pauta=1");
             peticion("POST",&consumos,&propia_sesion,&datos_dosis,422);
             let dosis=format!("{datos_dosis}&id_dosis={}&regreso=enfermeria",turnos[0]);
             assert!(peticion("POST", &consumos, &propia_sesion, &dosis, 303).contains("consulta=enfermeria#dosis-programadas"));

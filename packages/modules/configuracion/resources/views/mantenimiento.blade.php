@@ -21,8 +21,38 @@
                     <i class="bi bi-journal-text me-1" aria-hidden="true"></i> Historial de logs
                 </a>
             @endif
+            <section class="card mb-3" aria-labelledby="mantenimiento-rust-titulo">
+                <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <h2 id="mantenimiento-rust-titulo" class="h5 mb-0"><i class="bi bi-hdd-stack me-2 text-primary" aria-hidden="true"></i>Servicio Aitrol Rust</h2>
+                        <span class="badge text-bg-{{ $servicioRust['color'] }}">{{ $servicioRust['estado'] }}</span>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <a class="btn btn-outline-primary" href="{{ route('configuracion.mantenimiento.index') }}">Actualizar estado</a>
+                        <form method="POST" action="{{ route('configuracion.mantenimiento.reiniciar') }}"
+                            data-confirmar-titulo="Reiniciar Aitrol Rust" data-confirmar-boton="Reiniciar servicio"
+                            data-accion-confirmar="El servicio Rust se interrumpirá brevemente para todos los usuarios.">
+                            @csrf
+                            <button type="submit" class="btn btn-outline-danger" @disabled(! $servicioRust['disponible'] || $servicioRust['pendiente'])>Reiniciar servicio</button>
+                        </form>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <code>{{ \App\Services\MantenimientoServidor::SERVICIO_RUST }}</code>
+                    @if ($servicioRust['nota'] !== '')
+                        <p class="text-body-secondary mb-0 mt-2">{{ $servicioRust['nota'] }}</p>
+                    @endif
+                    @if (session('reinicio_rust'))
+                        <p class="text-success mb-0 mt-2" role="status">{{ session('reinicio_rust') }}</p>
+                    @elseif (session('error_reinicio_rust'))
+                        <p class="text-danger mb-0 mt-2" role="alert">{{ session('error_reinicio_rust') }}</p>
+                    @endif
+                </div>
+            </section>
             @if (! $habilitado)
                 <p class="alert alert-secondary">La ejecución está deshabilitada. Se habilita en el entorno del servidor mediante <code>AITROL_MANTENIMIENTO_WEB=true</code>.</p>
+            @elseif (! $postgresql)
+                <p class="alert alert-warning">{{ \App\Services\MantenimientoServidor::POSTGRESQL_REQUERIDO }}</p>
             @endif
             <p class="alert alert-warning" role="status" data-mantenimiento-conexion hidden></p>
             <div class="alert alert-danger" role="alert" data-mantenimiento-error hidden></div>
@@ -31,7 +61,8 @@
                     @php
                         $registro = $estados[$accion] ?? null;
                         [$estado, $color] = $estilos[$registro?->estado] ?? ['Sin ejecutar', 'secondary'];
-                        $disponible = in_array($accion, $disponibles, true);
+                        $disponible = in_array($accion, $disponibles, true)
+                            && ($postgresql || ! in_array($accion, ['git', 'migrar'], true));
                     @endphp
                     <div class="col-12 col-md-6 col-xl-4">
                         <section class="card h-100" data-mantenimiento-accion="{{ $accion }}" data-disponible="{{ (int) $disponible }}">
@@ -41,7 +72,7 @@
                                     <span class="badge text-bg-{{ $color }}" data-mantenimiento-estado>{{ $estado }}</span>
                                 </div>
                                 <p class="text-body-secondary mb-2">{{ $descripcion }}</p>
-                                @if ($accion === 'git' && $habilitado && ! $disponible)
+                                @if ($accion === 'git' && $habilitado && ! in_array($accion, $disponibles, true))
                                     <p class="small text-body-secondary mb-2">Git se habilita mediante <code>AITROL_MANTENIMIENTO_GIT=true</code>.</p>
                                 @endif
                                 <div class="small" role="status">

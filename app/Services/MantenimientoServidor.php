@@ -21,9 +21,17 @@ use Throwable;
 
 final class MantenimientoServidor
 {
+    public const SERVICIO_RUST = 'aitrol-rust.service';
+
+    public const POSTGRESQL_REQUERIDO = 'Esta acción requiere la conexión PostgreSQL de Aitrol. Revisa DB_CONNECTION o AITROL_CONFIG_NATIVA.';
+
+    private const RECEPTOR_REINICIO = 'aitrol-rust-reiniciar.path';
+
+    private const REINICIO_NO_DISPONIBLE = 'El reinicio requiere que aitrol-rust-reiniciar.path esté activo y que el servidor web tenga acceso a la carpeta de solicitudes.';
+
     public const ACCIONES = [
-        'git' => ['Desplegar desde Git', 'Actualiza desde la rama configurada, limpia las cachés de Laravel y aplica las migraciones pendientes.', 'bi-git'],
-        'migrar' => ['Aplicar migraciones', 'Ejecuta las migraciones pendientes en la base configurada.', 'bi-database-up'],
+        'git' => ['Desplegar desde Git', 'Actualiza desde la rama configurada, limpia las cachés de Laravel y aplica las migraciones pendientes en PostgreSQL.', 'bi-git'],
+        'migrar' => ['Aplicar migraciones', 'Ejecuta las migraciones pendientes en PostgreSQL.', 'bi-database-up'],
         'cache' => ['Vaciar caché de aplicación', 'Elimina los valores de la caché predeterminada.', 'bi-eraser'],
         'config' => ['Limpiar configuración', 'Elimina la configuración compilada.', 'bi-sliders'],
         'rutas' => ['Limpiar rutas', 'Elimina las rutas compiladas.', 'bi-signpost-split'],
@@ -32,9 +40,78 @@ final class MantenimientoServidor
         'optimizar' => ['Optimizar Laravel', 'Compila configuración, rutas, eventos y vistas.', 'bi-lightning-charge'],
     ];
 
+    public function __construct(
+        private readonly string $directorioReinicio = '/var/lib/aitrol-mantenimiento',
+        private readonly string $directorioSystemd = '/run/systemd/system',
+    ) {}
+
+    /** @return array{estado: string, color: string, disponible: bool, pendiente: bool, nota: string} */
+    public function servicioRust(): array
+    {
+        $disponible = $this->receptorReinicioActivo();
+        $pendiente = file_exists($this->archivoReinicio());
+        [$estado, $color] = match ($this->estadoUnidad(self::SERVICIO_RUST)) {
+            0 => ['Activo', 'success'],
+            3 => ['No activo', 'warning'],
+            default => ['Estado no disponible', 'secondary'],
+        };
+        $nota = match (true) {
+            $pendiente => 'Hay un reinicio en curso o pendiente.',
+            ! $disponible => self::REINICIO_NO_DISPONIBLE,
+            default => '',
+        };
+
+        return compact('estado', 'color', 'disponible', 'pendiente', 'nota');
+    }
+
+    public function solicitarReinicio(User $usuario): void
+    {
+        abort_unless($this->receptorReinicioActivo(), 503, self::REINICIO_NO_DISPONIBLE);
+
+        $ruta = $this->archivoReinicio();
+        $solicitud = @fopen($ruta, 'xb');
+        if ($solicitud === false) {
+            clearstatcache(true, $ruta);
+            abort_if(file_exists($ruta) || is_link($ruta), 409, 'Ya hay una solicitud de reinicio pendiente.');
+            abort(503, 'El servidor no pudo registrar la solicitud de reinicio de Rust.');
+        }
+        fclose($solicitud);
+
+        rescue(fn () => logger()->info('Solicitud de reinicio de Aitrol Rust.', ['id_usuario' => $usuario->id]), report: false);
+    }
+
+    private function archivoReinicio(): string
+    {
+        return $this->directorioReinicio.'/reiniciar';
+    }
+
+    private function receptorReinicioActivo(): bool
+    {
+        return is_dir($this->directorioReinicio) && is_writable($this->directorioReinicio)
+            && $this->estadoUnidad(self::RECEPTOR_REINICIO) === 0;
+    }
+
+    private function estadoUnidad(string $unidad): ?int
+    {
+        if (! is_dir($this->directorioSystemd) || ! function_exists('proc_open')) {
+            return null;
+        }
+
+        try {
+            return Process::timeout(3)->run(['/usr/bin/systemctl', 'is-active', '--quiet', $unidad])->exitCode();
+        } catch (RuntimeException) {
+            return null;
+        }
+    }
+
     public function disponible(string $accion): bool
     {
         return (bool) config('mantenimiento.habilitado') && ($accion !== 'git' || config('mantenimiento.git'));
+    }
+
+    public function usaPostgresql(): bool
+    {
+        return DB::connection()->getDriverName() === 'pgsql';
     }
 
     public function estado(): array
@@ -55,6 +132,7 @@ final class MantenimientoServidor
     {
         abort_unless(isset(self::ACCIONES[$accion]), 404);
         abort_unless($this->disponible($accion), 403, 'Esta acción está deshabilitada en el servidor.');
+        abort_if(in_array($accion, ['migrar', 'git'], true) && ! $this->usaPostgresql(), 503, self::POSTGRESQL_REQUERIDO);
         $this->expirar();
 
         try {
@@ -205,6 +283,7 @@ final class MantenimientoServidor
             $detalle = match (true) {
                 $usuario === null || ! Gate::forUser($usuario)->allows('administrar-servidor') => 'El usuario ya no tiene autorización para ejecutar esta acción.',
                 ! $this->disponible($registro->accion) => 'Esta acción fue deshabilitada antes de ejecutarse.',
+                $registro->accion === 'migrar' && ! $this->usaPostgresql() => self::POSTGRESQL_REQUERIDO,
                 $registro->accion === 'git' => $this->actualizarGit($id),
                 default => $this->artisan($id, $this->comandos($registro->accion)),
             };
@@ -217,7 +296,11 @@ final class MantenimientoServidor
                 : 'El PHP CLI tiene proc_open deshabilitado y no puede iniciar comandos.';
         }
 
-        $detalleExito = ($registro->accion ?? null) === 'git' ? 'Despliegue completado. Cachés de Laravel limpias y migraciones aplicadas.' : 'Acción completada.';
+        $detalleExito = match ($registro->accion ?? null) {
+            'git' => 'Despliegue completado. Cachés de Laravel limpias y migraciones de PostgreSQL aplicadas.',
+            'migrar' => 'Migraciones de PostgreSQL aplicadas.',
+            default => 'Acción completada.',
+        };
         $ejecucion->where('estado', 'ejecutando')->update([
             'estado' => $detalle === null ? 'correcto' : 'fallido', 'bloqueo' => null,
             'detalle' => $detalle ?? $detalleExito, 'finalizado_at' => now(), 'updated_at' => now(),
@@ -263,6 +346,9 @@ final class MantenimientoServidor
         if (! $cambios->successful() || trim($cambios->output()) !== '') {
             return 'El repositorio tiene cambios locales o Git no pudo comprobarlos.';
         }
+        if (! $this->usaPostgresql()) {
+            return self::POSTGRESQL_REQUERIDO;
+        }
 
         $this->paso($id, 'Descargando la revisión remota.');
         $fetch = $this->git(['fetch', '--no-tags', $remoto, 'refs/heads/'.$rama], 90);
@@ -297,17 +383,14 @@ final class MantenimientoServidor
     private function artisan(int $id, array $comandos, string $prefijo = ''): ?string
     {
         $conexion = DB::connection();
-        $postgres = $conexion->getDriverName() === 'pgsql';
-        $entorno = $postgres ? $this->entornoPostgresql($conexion) : [];
+        $entorno = $this->usaPostgresql() ? $this->entornoPostgresql($conexion) : [];
         foreach ($comandos as $comando) {
-            $migracionPostgresql = $postgres && $comando === 'migrate';
+            $migracionPostgresql = $comando === 'migrate';
             $paso = $migracionPostgresql ? 'aplicar migraciones de PostgreSQL' : 'ejecutar '.$comando;
             $this->paso($id, $migracionPostgresql ? 'Aplicando migraciones de PostgreSQL.' : 'Ejecutando '.$comando.'.');
             $argumentos = [(string) config('mantenimiento.php'), base_path('artisan'), $migracionPostgresql ? 'aitrol:mantenimiento-migrar-postgresql' : $comando, '--no-interaction', '--no-ansi'];
-            if ($comando === 'migrate') {
-                $argumentos[] = '--force';
-            }
             if ($migracionPostgresql) {
+                $argumentos[] = '--force';
                 $argumentos[] = '--destino='.$this->destinoPostgresql($conexion);
             }
             try {

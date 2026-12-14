@@ -9,6 +9,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 final readonly class MantenimientoServidorController
 {
@@ -20,6 +21,8 @@ final readonly class MantenimientoServidorController
             'habilitado' => (bool) config('mantenimiento.habilitado'),
             'disponibles' => array_filter(array_keys(MantenimientoServidor::ACCIONES), $this->mantenimiento->disponible(...)),
             'acciones' => MantenimientoServidor::ACCIONES,
+            'postgresql' => $this->mantenimiento->usaPostgresql(),
+            'servicioRust' => $this->mantenimiento->servicioRust(),
             ...$this->mantenimiento->estado(),
         ]);
     }
@@ -54,5 +57,24 @@ final readonly class MantenimientoServidorController
         return $request->expectsJson()
             ? response()->json(['id' => $id, ...$this->mantenimiento->estado()], 202)
             : to_route('configuracion.mantenimiento.index');
+    }
+
+    public function reiniciar(Request $request): JsonResponse|RedirectResponse
+    {
+        try {
+            $this->mantenimiento->solicitarReinicio($request->user());
+        } catch (HttpException $error) {
+            if ($request->expectsJson()) {
+                return response()->json(['message' => $error->getMessage()], $error->getStatusCode());
+            }
+
+            return to_route('configuracion.mantenimiento.index')->with('error_reinicio_rust', $error->getMessage());
+        }
+
+        $mensaje = 'Solicitud de reinicio enviada. Usa «Actualizar estado» para verificar que el servicio volvió a estar activo.';
+
+        return $request->expectsJson()
+            ? response()->json(['message' => $mensaje], 202)
+            : to_route('configuracion.mantenimiento.index')->with('reinicio_rust', $mensaje);
     }
 }

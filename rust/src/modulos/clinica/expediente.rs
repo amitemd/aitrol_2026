@@ -682,7 +682,7 @@ fn balance(
     if html.pdf.is_none() && editable && permiso(s,"enfermeria","actualizar") && cifrado.is_some() {
         let clave = identificador().ok_or(Error::Base)?;
         let regreso = if en_enfermeria { r#"<input type="hidden" name="regreso" value="enfermeria">"# } else { "" };
-        write!(html,r#"<form class="amb-form" action="{ruta}" method="post">
+        write!(html,r#"<form id="registrar-balance" class="amb-form" action="{ruta}" method="post">
             <h3>Registrar movimiento</h3><input type="hidden" name="clave" value="{clave}">{regreso}
             <div class="hosp-form-grid"><label>Fecha del registro<input type="date" name="fecha" max="{hoy}" value="{dia}" required></label>
             <label>Ingresos (mL)<input name="ingreso" type="number" min="0" max="100000" value="0" required></label>

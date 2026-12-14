@@ -420,16 +420,21 @@ async fn registrar(
             return Err(Error::Campo("tipo","Una dosis programada corresponde a un medicamento."));
         }
         let cantidad=importe(&datos,"cantidad",3,1_000_000_000)?;
-        let nota=datos_consumo(&datos,tipo)?;
+        let mut nota=datos_consumo(&datos,tipo)?;
+        let pauta = if tipo=="medicamento" && !datos["cantidad_pauta"].is_null() {
+            let pauta = importe(&datos,"cantidad_pauta",3,1_000_000_000)?;
+            if let Some(nota) = &mut nota { nota["cantidad_pauta_milesimas"] = json!(pauta); }
+            Some(pauta)
+        } else { None };
         let cifrado = cifrado.as_deref().ok_or(Error::Conflicto("Falta configurar el cifrado clínico."))?;
         transaccion_empresa(db,s.empresa,|db| {
             estancia(db,s.empresa,id)?;
-            let origen: Option<(String,String)> = match orden {
-                Some(orden)=>Some(db.exec_first("SELECT area,contenido FROM hosp_solicitudes WHERE id=? AND id_estancia=? AND estado='completada' FOR UPDATE",(orden,id))?
+            let origen: Option<(String,String,String)> = match orden {
+                Some(orden)=>Some(db.exec_first("SELECT area,contenido,estado FROM hosp_solicitudes WHERE id=? AND id_estancia=? AND (estado='completada' OR (area='farmacia' AND estado='en_atencion' AND ?)) FOR UPDATE",(orden,id,tipo=="medicamento"))?
                     .ok_or(Error::Campo("id_solicitud","La orden debe pertenecer a la estancia y estar completada."))?),
                 None=>None,
             };
-            let area=area_captura(tipo,origen.as_ref().map(|(area,_)|area.as_str()))?;
+            let area=area_captura(tipo,origen.as_ref().map(|(area,_,_)|area.as_str()))?;
             exigir(&s,&super::servicios::permiso(area),"actualizar")?;
             type Registro = (u64,String,u64,Option<u64>,u64,Option<String>,Option<u64>);
             let anterior: Option<Registro>=db.exec_first(
@@ -450,7 +455,7 @@ async fn registrar(
             }
             abierta(db,s.empresa,id)?;
             validar_producto(db,s.empresa,producto,matches!(tipo,"medicamento"|"insumo"))?;
-            if tipo == "medicamento" && let Some((_,contenido)) = &origen {
+            if tipo == "medicamento" && let Some((_,contenido,estado)) = &origen {
                 dosis::validar_para_administracion(db,dosis,orden)?;
                 let prescripcion = cifrado.abrir(contenido).map_err(|_|Error::Base)?;
                 if prescripcion["destino_medicamento"] == "paciente" {
@@ -458,6 +463,14 @@ async fn registrar(
                 }
                 if let Some(orden) = orden {
                     super::dispensacion::validar_entrega_enfermeria(db,orden)?;
+                    if let Some(saldo) = super::dispensacion::saldo_recibido(db,orden)? {
+                        let aplicada = pauta.ok_or(Error::Campo("cantidad_pauta","Indica la cantidad aplicada en la unidad de la prescripción desde Enfermería."))?;
+                        if aplicada > saldo {
+                            return Err(Error::Conflicto("La cantidad aplicada supera el saldo recibido disponible."));
+                        }
+                    } else if estado != "completada" || pauta.is_some() {
+                        return Err(Error::Conflicto("La orden debe estar dispensada para administrar la dosis."));
+                    }
                 }
                 match prescripcion["id_producto"].as_u64() {
                     Some(prescrito) if prescrito == producto => (),
@@ -469,6 +482,9 @@ async fn registrar(
             let marca=marca(db);
             let consumo=crate::modulos::empresas::insertar_id(db,&format!("INSERT INTO hosp_consumos (id_estancia,id_solicitud,id_usuario,id_producto,clave,tipo,area,cantidad_milesimas,detalle,created_at,updated_at)
                 VALUES (?,?,?,?,?,?,?,?,?,{marca},{marca})"),(id,orden,s.cuenta.usuario.id,producto,clave,tipo,area,cantidad,nota.as_deref()))?;
+            if let Some(pauta) = pauta {
+                db.exec_drop("UPDATE hosp_consumos SET cantidad_pauta_milesimas=? WHERE id=?",(pauta,consumo))?;
+            }
             if let Some(dosis)=dosis {
                 db.exec_drop(&format!("UPDATE hosp_dosis_programadas SET estado='administrada',id_consumo=?,id_responsable=?,resuelta_at={marca} WHERE id=?"),
                     (consumo,s.cuenta.usuario.id,dosis))?;

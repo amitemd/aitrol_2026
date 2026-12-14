@@ -521,15 +521,25 @@ fn espacio_enfermeria(
     html.push_str(r#"<section id="enfermeria-trabajo" class="amb-panel hosp-accesos-medicos">
         <div class="amb-panel-head"><h2>Atención de enfermería</h2></div>
         <nav class="hosp-service-grid" aria-label="Tareas de enfermería">"#);
-    for (clave, titulo, detalle, icono) in [
-        ("medicacion", "Administración de medicamentos", "Indicaciones y dosis programadas", "capsule"),
-        ("balance", "Hidratación y balance hídrico", "Ingresos y egresos de líquidos", "droplet"),
-        ("cuidados", "Cuidados, controles y turno", "Actividades y entrega de turno", "medkit"),
+    let permiso_enfermeria = permiso("enfermeria");
+    let editar = activa && cifrado.is_some();
+    for (clave, titulo, detalle, icono, registro, consulta) in [
+        ("medicacion", "Administración de medicamentos", "Indicaciones, recepciones y dosis programadas", "capsule", "dosis-programadas", "indicaciones-medicamentos"),
+        ("balance", "Hidratación y balance hídrico", "Ingresos y egresos de líquidos", "droplet", "registrar-balance", "consultar-balance"),
+        ("cuidados", "Cuidados, controles y turno", "Actividades y entrega de turno", "medkit", "registrar-cuidado", "consultar-cuidados"),
     ] {
         if !ficha && clave != "cuidados" { continue; }
+        let puede_editar = editar && sesion.cuenta.permiso(&permiso_enfermeria, if clave == "cuidados" { "escribir" } else { "actualizar" });
         let actual = if panel == clave { r#" aria-current="page""# } else { "" };
-        write!(html,r##"<a class="amb-shortcut hosp-service"{actual} href="{}&amp;panel={clave}#enfermeria-trabajo"><span class="amb-icon-tile">{}</span><span><strong>{titulo}</strong><small>{detalle}</small></span></a>"##,
-            e(&vista.base),super::vista::icono(icono)).unwrap();
+        let clase = if puede_editar { " hosp-card-edita" } else { "" };
+        let url = format!("{}&amp;panel={clave}",e(&vista.base));
+        write!(html,r#"<article class="amb-clinical-card hosp-ed-order-card{clase}"><div class="amb-clinical-head">
+            <span class="amb-icon-tile">{}</span><strong>{titulo}</strong></div>
+            <div class="amb-card-resumen"><small>{detalle}</small></div>"#,super::vista::icono(icono)).unwrap();
+        if puede_editar {
+            write!(html,r#"<a class="amb-plus amb-card-plus" href="{url}#{registro}" aria-label="Registrar en {titulo}" title="Registrar en {titulo}"></a>"#).unwrap();
+        }
+        write!(html,r#"<a class="amb-card-ver"{actual} href="{url}#{consulta}" aria-label="Ver {titulo}" title="Ver {titulo}">{}</a></article>"#,super::vista::icono("eye")).unwrap();
     }
     html.push_str("</nav></section>");
     match panel {
@@ -540,7 +550,7 @@ fn espacio_enfermeria(
             super::cuenta::medicacion_enfermeria(html, db, sesion, estancia, activa, cifrado, dosis)?;
         }
         "balance" => {
-            html.push_str(r#"<section class="amb-panel"><div class="amb-panel-head"><h2>Hidratación y balance hídrico</h2></div><div class="hosp-panel-contenido amb-stack">"#);
+            html.push_str(r#"<section class="amb-panel" id="consultar-balance"><div class="amb-panel-head"><h2>Hidratación y balance hídrico</h2></div><div class="hosp-panel-contenido amb-stack">"#);
             super::expediente::balance_enfermeria(html, db, sesion, estancia, activa, cifrado, filtros.get("fecha").map(String::as_str))?;
             html.push_str("</div></section>");
         }
@@ -548,7 +558,7 @@ fn espacio_enfermeria(
             html.push_str(r#"<section class="amb-panel" id="panel-consulta"><div class="amb-panel-head"><h2>Cuidados y entrega de turno</h2></div><div class="hosp-panel-contenido amb-stack">"#);
             if activa && cifrado.is_some() && sesion.cuenta.permiso(&permiso("enfermeria"), "escribir") {
                 let clave = identificador().ok_or(Error::Base)?;
-                write!(html,r#"<form class="amb-form" action="/hospital/servicios/enfermeria/solicitudes" method="post">
+                write!(html,r#"<form id="registrar-cuidado" class="amb-form" action="/hospital/servicios/enfermeria/solicitudes" method="post">
                     <h3>Registrar cuidado o control</h3><input type="hidden" name="estancia" value="{estancia}">
                     <input type="hidden" name="clave" value="{clave}"><input type="hidden" name="base_estancia" value="{}">
                     <input type="hidden" name="prioridad" value="normal"><input type="hidden" name="registro_enfermeria" value="1">
@@ -565,7 +575,7 @@ fn espacio_enfermeria(
             if ficha {
                 write!(html,r#"<p><a class="amb-btn" href="/hospital/estancias/{estancia}/formularios/120">Historial de intervenciones 120</a></p>"#).unwrap();
             }
-            html.push_str("<h3>Registros de cuidados y turno</h3>");
+            html.push_str(r#"<h3 id="consultar-cuidados">Registros de cuidados y turno</h3>"#);
             let seccion = SeccionEstancia { clave: "enfermeria", titulo: "Enfermería", icono: "medkit", resumen: String::new(), escritura: false };
             registros_estancia(db, sesion, estancia, vista, &seccion, Some("enfermeria"), cifrado, html)?;
             html.push_str("</div></section>");

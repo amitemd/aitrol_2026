@@ -12,6 +12,8 @@ use super::super::persistencia::marca;
 
 const TABLA: &str = "ejecuciones_mantenimiento";
 pub(super) const SIN_TABLA: &str = "La tabla de mantenimiento todavía no está disponible.";
+pub(super) const POSTGRESQL_REQUERIDO: &str =
+    "Desplegar desde Git y Aplicar migraciones requieren la conexión PostgreSQL de Aitrol.";
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Configuracion {
@@ -68,11 +70,17 @@ pub(super) struct Accion {
     confirmar: bool,
 }
 
+impl Accion {
+    pub(super) fn requiere_postgresql(&self) -> bool {
+        matches!(self.clave, "git" | "migrar")
+    }
+}
+
 const ACCIONES: &[Accion] = &[
     Accion {
         clave: "git",
         titulo: "Desplegar desde Git",
-        descripcion: "Actualiza la rama configurada, limpia las cachés de Laravel y aplica las migraciones pendientes.",
+        descripcion: "Actualiza la rama configurada, limpia las cachés de Laravel y aplica las migraciones pendientes en PostgreSQL.",
         icono: "bi-git",
         confirmar: true,
     },
@@ -121,7 +129,7 @@ const ACCIONES: &[Accion] = &[
     Accion {
         clave: "migrar",
         titulo: "Aplicar migraciones",
-        descripcion: "Aplica las migraciones pendientes en la base de Aitrol. En PostgreSQL conserva el esquema de nombres físicos.",
+        descripcion: "Aplica las migraciones pendientes en PostgreSQL y conserva los nombres físicos del esquema.",
         icono: "bi-database-up",
         confirmar: true,
     },
@@ -141,6 +149,7 @@ struct Registro {
 #[derive(Default)]
 pub(super) struct Cola {
     tabla: bool,
+    postgresql: bool,
     ocupado: bool,
     estados: HashMap<String, Registro>,
 }
@@ -189,6 +198,7 @@ pub(super) fn leer(db: &mut Conexion) -> mysql::Result<Cola> {
     )?;
     let mut cola = Cola {
         tabla: true,
+        postgresql: !matches!(db, Conexion::Maria(_)),
         ..Cola::default()
     };
     for (accion, estado, detalle, inicio, fin, bloqueada) in filas {
@@ -275,6 +285,7 @@ impl Cola {
                 Some(("warning", "Esta acción está deshabilitada en el servidor."))
             }
             Some("sin-tabla") => Some(("warning", SIN_TABLA)),
+            Some("postgresql-requerido") => Some(("warning", POSTGRESQL_REQUERIDO)),
             _ => None,
         } {
             write!(
@@ -290,6 +301,17 @@ impl Cola {
         } else if !configuracion.git {
             html.push_str(r#"<p class="alert alert-secondary">Git se habilita mediante <code>AITROL_MANTENIMIENTO_GIT=true</code>.</p>"#);
         }
+        if self.tabla
+            && configuracion.web
+            && !self.postgresql
+            && aviso != Some("postgresql-requerido")
+        {
+            write!(
+                html,
+                r#"<p class="alert alert-warning">{POSTGRESQL_REQUERIDO}</p>"#
+            )
+            .unwrap();
+        }
         html.push_str(r#"<div class="row g-3">"#);
         for accion in ACCIONES {
             let registro = self.estados.get(accion.clave);
@@ -300,7 +322,9 @@ impl Cola {
                 Some("fallido") => ("Fallido", "danger"),
                 _ => ("Sin ejecutar", "secondary"),
             };
-            let disponible = self.tabla && configuracion.permite(accion);
+            let disponible = self.tabla
+                && configuracion.permite(accion)
+                && (self.postgresql || !accion.requiere_postgresql());
             let deshabilitar = if disponible && !self.ocupado {
                 ""
             } else {
@@ -356,6 +380,7 @@ mod pruebas {
     fn la_vista_conserva_el_estado_y_escapa_la_salida_del_trabajador() {
         let cola = Cola {
             tabla: true,
+            postgresql: true,
             ocupado: true,
             estados: HashMap::from([(
                 "rutas".into(),
@@ -381,5 +406,26 @@ mod pruebas {
         assert!(html.contains("En ejecución") && html.contains("&lt;detalle&gt;"));
         assert_eq!(html.matches(" disabled>").count(), ACCIONES.len());
         assert_eq!(cola.json()["estados"]["rutas"]["detalle"], "<detalle>");
+    }
+
+    #[test]
+    fn solamente_las_acciones_con_migraciones_requieren_postgresql() {
+        let cola = Cola {
+            tabla: true,
+            ..Cola::default()
+        };
+        let html = cola.vista(
+            Configuracion {
+                web: true,
+                git: true,
+            },
+            None,
+            "/mantenimiento",
+            "/estado",
+        );
+        assert!(html.contains(POSTGRESQL_REQUERIDO));
+        assert!(html.contains(r#"data-mantenimiento-accion="migrar" data-disponible="0""#));
+        assert!(html.contains(r#"data-mantenimiento-accion="git" data-disponible="0""#));
+        assert!(html.contains(r#"data-mantenimiento-accion="rutas" data-disponible="1""#));
     }
 }

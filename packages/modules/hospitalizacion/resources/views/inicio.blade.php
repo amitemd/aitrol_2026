@@ -1,7 +1,9 @@
 @extends('hospitalizacion::layout')
+@use('Illuminate\Support\Facades\Gate')
 @section('title', 'Área médica y hospitalización')
 @section('main-class', 'hosp-main--home')
 @section('content')
+    @php($puedeAdmitir = $camas !== null && Gate::allows('permiso', ['hospitalizacion.recepcion', 'escribir']))
     <section class="amb-hero hosp-home-hero">
         <div class="hosp-home-title">
             <h1>Área médica y hospitalización</h1>
@@ -40,10 +42,19 @@
                     <span class="hosp-service-count">{{ count($areas) }} {{ count($areas) === 1 ? 'área disponible' : 'áreas disponibles' }}</span>
                 @endif
             </div>
-            @if($areas === [])
+            @if($areas === [] && ! $puedeAdmitir)
                 <div class="amb-empty"><p>Tu perfil aún no tiene servicios hospitalarios asignados.</p></div>
             @else
                 <ul class="hosp-home-service-grid" @if($personalizable) data-hosp-service-order="{{ route('hospitalizacion.servicios.orden') }}" @endif>
+                    @if($puedeAdmitir)
+                        <li>
+                            <a class="hosp-home-service hosp-azul" href="{{ route('hospitalizacion.recepcion', ['nuevo_ingreso' => 1]) }}#ingreso">
+                                <span class="hosp-service-icon">@include('ambulatorio::icono', ['icono' => 'clipboard2-plus'])</span>
+                                <span class="hosp-service-copy"><strong>Admisión hospitalaria</strong><small>Registrar un ingreso y asignar el destino inicial</small></span>
+                                <span class="hosp-chevron">@include('ambulatorio::icono', ['icono' => 'arrow-right'])</span>
+                            </a>
+                        </li>
+                    @endif
                     @foreach($areas as $area => [$nombre, $descripcion, $icono, $tono])
                         <li data-hosp-service="{{ $area }}">
                             <a class="hosp-home-service hosp-{{ $tono }}" href="{{ route('hospitalizacion.servicio', $area) }}" draggable="false">

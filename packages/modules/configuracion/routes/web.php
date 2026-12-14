@@ -58,6 +58,8 @@ Route::middleware(['web', 'auth', 'auth.session', 'empresa', 'can:administrar-se
         Route::get('/estado', [MantenimientoServidorController::class, 'estado'])->name('estado');
         Route::get('/logs', [MantenimientoServidorController::class, 'logs'])
             ->middleware('throttle:60,1,historial-logs')->name('logs');
+        Route::post('/reiniciar', [MantenimientoServidorController::class, 'reiniciar'])
+            ->middleware('throttle:3,1,reiniciar-rust')->name('reiniciar');
         Route::post('/{accion}', [MantenimientoServidorController::class, 'ejecutar'])
             ->where('accion', '[a-z]+')->middleware('throttle:12,1')->name('ejecutar');
     });

@@ -35,7 +35,8 @@ final class EmergenciaController
             'fase' => ['nullable', Rule::in([...array_keys(Flujo::FASES), 'salidas'])],
             'estancia' => ['nullable', 'integer', 'min:1'],
             'panel' => ['nullable', Rule::in(['triaje', 'valoracion', 'evolucion', 'observacion', 'historial'])],
-            'seccion' => ['nullable', Rule::in(['ordenes', 'laboratorio', 'imagenes', 'farmacia', 'interconsultas', 'traslado', 'egreso', 'registros'])],
+            'evento' => ['nullable', Rule::in(array_keys(Flujo::EVENTOS))],
+            'seccion' => ['nullable', Rule::in([...array_keys(FlujoHospitalario::AREAS), 'traslado', 'egreso', 'registros'])],
         ]);
         $empresa = $this->empresa->id();
         if (isset($filtros['seccion'])) {
@@ -44,7 +45,7 @@ final class EmergenciaController
             return $this->seccion($empresa, (int) $filtros['estancia'], $filtros['seccion']);
         }
         if (isset($filtros['estancia'])) {
-            return $this->paciente($empresa, (int) $filtros['estancia'], $filtros['panel'] ?? null, $request->user()->id, $request->boolean('nueva_toma'));
+            return $this->paciente($empresa, (int) $filtros['estancia'], $filtros['panel'] ?? null, $request->user()->id, $request->boolean('nueva_toma'), $filtros['evento'] ?? null);
         }
 
         $fase = $filtros['fase'] ?? null;
@@ -88,12 +89,18 @@ final class EmergenciaController
                 && Gate::allows('permiso', [FlujoHospitalario::permiso($servicio), 'leer']), ARRAY_FILTER_USE_BOTH))
             : [$area];
         $parametros = $verFicha ? ['estancia' => $estancia] : [];
-        $ruta = $seccion === 'registros'
-            ? route('hospitalizacion.emergencia.registros', $parametros)
-            : route('hospitalizacion.servicio', ['area' => $area] + $parametros);
+        $ruta = match ($seccion) {
+            'registros' => route('hospitalizacion.emergencia.registros', $parametros),
+            'cirugia' => route('hospitalizacion.cirugia.registros', $parametros),
+            default => route('hospitalizacion.servicio', ['area' => $area] + $parametros),
+        };
 
         return view('hospitalizacion::emergencia-seccion', [
-            'titulo' => $seccion === 'registros' ? 'Registros previos de Emergencia' : $titulo,
+            'titulo' => match ($seccion) {
+                'registros' => 'Registros previos de Emergencia',
+                'farmacia' => 'Medicamentos',
+                default => $titulo,
+            },
             'descripcion' => $seccion === 'registros' ? 'Consulta los registros previos del servicio de Emergencia.' : $descripcion,
             'ruta' => $ruta,
             'accion' => $verFicha ? 'Ver todos los registros' : 'Abrir servicio',
@@ -169,7 +176,7 @@ final class EmergenciaController
         ])->with('estado_ok', 'Registro clínico guardado.');
     }
 
-    private function paciente(int $empresa, int $estancia, ?string $panel, int $actor, bool $nuevaToma): View
+    private function paciente(int $empresa, int $estancia, ?string $panel, int $actor, bool $nuevaToma, ?string $evento): View
     {
         $paciente = $this->consultas->paciente($empresa, $estancia);
         $ultimo = $this->consultas->ultimoEvento($paciente->movimiento);
@@ -194,7 +201,8 @@ final class EmergenciaController
             'paciente' => $paciente, 'edad' => $edad?->invert === 0 ? $edad : null, 'fase' => $fase, 'nivel' => $ultimo?->nivel,
             'activo' => $activo, 'acciones' => $acciones, 'anterior' => $ultimo?->id ?? 0,
             'panel' => $panel, 'edicion' => $edicion,
-            'historial' => $this->consultas->cronologia($paciente->movimiento),
+            'historial' => $this->consultas->cronologia($paciente->movimiento, $evento),
+            'eventoConsultado' => $evento,
         ]);
     }
 }

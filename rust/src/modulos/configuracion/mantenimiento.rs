@@ -117,15 +117,15 @@ async fn indice(
     administracion::ejecutar(estado, headers, Acceso::Mantenimiento, false, move |db, sesion| {
         let cola = cola::leer(db)?;
         let mut contenido = super::vista::encabezado(TITULO, "bi-tools");
+        contenido.push_str(&vista(
+            &servicio(),
+            filtros.get("reinicio").map(String::as_str),
+        ));
         contenido.push_str(&cola.vista(
             configuracion,
             filtros.get("mantenimiento").map(String::as_str),
             RUTA,
             ESTADO,
-        ));
-        contenido.push_str(&vista(
-            &servicio(),
-            filtros.get("reinicio").map(String::as_str),
         ));
         contenido.push_str("</div></div>");
         Ok(sin_cache(sesion.pagina(db, TITULO, MENU, &contenido)?))
@@ -174,6 +174,13 @@ async fn ejecutar(
                 StatusCode::FORBIDDEN,
                 "deshabilitada",
                 json!({"message":"Esta acción está deshabilitada en el servidor."}),
+            ));
+        }
+        if accion.requiere_postgresql() && matches!(db, crate::persistencia::Conexion::Maria(_)) {
+            return Ok(resultado(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "postgresql-requerido",
+                json!({"message":cola::POSTGRESQL_REQUERIDO}),
             ));
         }
         if !cola::disponible(db)? {

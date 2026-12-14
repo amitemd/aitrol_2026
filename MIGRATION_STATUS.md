@@ -302,6 +302,8 @@ La vista nativa de Mantenimiento usa el mismo encabezado y los márgenes de Sucu
 
 Las tarjetas de Mantenimiento muestran las fechas de inicio y fin en `America/Guayaquil`. La conversión aplica al abrir la pantalla y al refrescar el estado. Se comprobó con distintas zonas locales y con una fecha que cambia de día al convertirse desde UTC.
 
+Las vistas de mantenimiento de Rust y Laravel muestran el estado y la acción de reinicio de `aitrol-rust.service` al inicio de la página. La solicitud de un administrador global usa el mismo receptor de systemd en ambos casos. Las tarjetas de migraciones y Git requieren PostgreSQL y ejecutan el comando que verifica el destino y conserva los nombres físicos. Las demás tarjetas siguen accesibles según su configuración.
+
 ## Revisión administrativa de aitrol_2026 - copia
 
 El inventario se obtuvo de `php artisan route:list --json` ejecutado sobre `aitrol_2026 - copia` y se cruzó con los registros Axum. Los conteos de esta revisión toman las rutas web de los 12 prefijos de la tabla. Excluyen API, configuración ambulatoria y rutas transversales, que conservan su inventario general. Una coincidencia exige URI y al menos un método HTTP común.

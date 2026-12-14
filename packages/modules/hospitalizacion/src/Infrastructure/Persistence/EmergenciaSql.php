@@ -77,9 +77,10 @@ final class EmergenciaSql implements RepositorioEmergencia
         return $this->eventos($movimiento)->orderByDesc('id')->first(['id', 'fase', 'nivel', 'tipo', 'id_usuario', 'clave']);
     }
 
-    public function cronologia(int $movimiento): Paginator
+    public function cronologia(int $movimiento, ?string $tipo = null): Paginator
     {
         return $this->eventos($movimiento)->join('users', 'users.id', '=', 'hosp_emergencia_eventos.id_usuario')
+            ->when($tipo !== null, fn (Builder $consulta) => $consulta->where('hosp_emergencia_eventos.tipo', $tipo))
             ->orderByDesc('hosp_emergencia_eventos.id')
             ->simplePaginate(15, ['hosp_emergencia_eventos.*', 'users.name as autor'], 'registros')->withQueryString()
             ->through(function (object $evento): object {

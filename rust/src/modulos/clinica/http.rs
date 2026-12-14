@@ -1121,6 +1121,7 @@ async fn cargar(
                     &hoy,
                     camas.as_deref(),
                     recepcion && cuenta.permiso("hospitalizacion.recepcion", "escribir"),
+                    recepcion && cuenta.permiso("hospitalizacion.camas", "escribir"),
                     |area| if matches!(area,"formularios"|"pendientes") { cuenta.permiso("hospitalizacion.ficha","leer") }
                         else { cuenta.permiso(&super::servicios::permiso(area), "leer") },
                 )

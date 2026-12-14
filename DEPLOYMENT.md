@@ -6,9 +6,9 @@ Comprueba `systemctl status aitrol-rust.service`, el registro del actualizador y
 
 ## Mantenimiento desde el ERP
 
-La pantalla `/configuraciones/mantenimiento` está disponible para los administradores globales. **Actualizar estado** consulta `aitrol-rust.service`. **Reiniciar servicio** registra una solicitud que systemd ejecuta en una unidad aparte. El usuario de Aitrol conserva sus permisos normales y el navegador puede recibir la confirmación antes del reinicio.
+La pantalla `/configuraciones/mantenimiento` muestra **Servicio Aitrol Rust** a los administradores globales tanto desde Rust como desde Laravel. **Actualizar estado** consulta `aitrol-rust.service`. **Reiniciar servicio** registra una solicitud que systemd ejecuta en una unidad aparte.
 
-Las tarjetas de **Git y mantenimiento de Laravel** usan la tabla `ejecuciones_mantenimiento` que consume `aitrol-mantenimiento.timer`. Rust y el trabajador de Laravel deben conectarse a la misma base para compartir esa cola. En la configuración del servidor, `AITROL_MANTENIMIENTO_WEB=true` habilita las acciones y `AITROL_MANTENIMIENTO_GIT=true` habilita **Desplegar desde Git**. Rust lee estas variables al iniciar. El trabajador conserva el remoto y la rama configurados y aplica las validaciones del despliegue existente.
+Las tarjetas de **Git y mantenimiento de Laravel** usan la tabla `ejecuciones_mantenimiento` que consume `aitrol-mantenimiento.timer`. Rust, la vista web de Laravel y el trabajador deben conectarse a la misma base PostgreSQL para compartir esa cola. En la configuración del servidor, `AITROL_MANTENIMIENTO_WEB=true` habilita las acciones y `AITROL_MANTENIMIENTO_GIT=true` habilita **Desplegar desde Git**. Rust lee estas variables al iniciar. **Aplicar migraciones** y **Desplegar desde Git** usan el comando PostgreSQL que comprueba el destino y conserva los nombres físicos del esquema. Configura `DB_CONNECTION=pgsql` y el mismo destino en la configuración de Laravel web si esa instancia sirve la pantalla de mantenimiento.
 
 Si `aitrol-rust.service` usa un perfil PostgreSQL separado, define el mismo `AITROL_CONFIG_NATIVA` con su ruta absoluta en `/etc/aitrol/mantenimiento.env` o en una extensión de `aitrol-mantenimiento.service`. La cuenta del trabajador debe poder leer ese perfil. Con una sola configuración ambos servicios pueden usar el `.env` del proyecto. El resultado de cada solicitud queda en la tarjeta y en `journalctl -u aitrol-mantenimiento.service`.
 
@@ -35,6 +35,8 @@ fi
 ```
 
 Si el servicio principal usa `ProtectSystem=strict`, incorpora `ReadWritePaths=/var/lib/aitrol-mantenimiento` en la sección `[Service]` de su archivo de extensión. Usa `journalctl -u aitrol-rust-reiniciar.service --no-pager` para consultar el resultado del reinicio.
+
+Si Laravel sirve el panel con una cuenta distinta de Rust, otorga acceso al directorio de solicitudes únicamente a la cuenta que ejecuta PHP. Por ejemplo, si esa cuenta es `apache`, usa `sudo setfacl -m u:apache:rwx /var/lib/aitrol-mantenimiento`. El panel muestra si el receptor está disponible para la cuenta que atiende la solicitud.
 
 Para cargar certificados P12 o PFX desde **Configuración → Empresas**, la compilación necesita la funcionalidad Cargo `sri-emision` y las bibliotecas de desarrollo de OpenSSL. En el VPS con actualización automática, configura `Environment=AITROL_RUST_FEATURES=sri-emision` en la sección `[Service]` de un archivo de extensión de `aitrol-rust-actualizar.service`. El servicio principal debe usar la misma `APP_KEY` configurada en Laravel para mantener la compatibilidad del certificado cifrado. Comprueba la carga con un certificado de prueba en un perfil aislado antes de reemplazar uno en producción.
 

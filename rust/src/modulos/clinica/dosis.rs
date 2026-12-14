@@ -114,7 +114,8 @@ pub(super) fn panel(
     let ruta=ruta(id);
     let regreso = if enfermeria { r#"<input type="hidden" name="regreso" value="enfermeria">"# } else { "" };
     if enfermeria {
-        html.push_str(r#"<section class="amb-panel"><div class="amb-panel-head"><h2>Indicaciones médicas de medicación</h2></div><div class="hosp-panel-contenido">"#);
+        super::super::dispensacion::recepciones(html,db,s,id,edita,cifrado)?;
+        html.push_str(r#"<section class="amb-panel" id="indicaciones-medicamentos"><div class="amb-panel-head"><h2>Indicaciones médicas de medicación</h2></div><div class="hosp-panel-contenido">"#);
         let ordenes:Vec<(u64,String,String,String)>=db.exec("SELECT s.id,s.contenido,s.estado,u.name FROM hosp_solicitudes s
             JOIN users u ON u.id=s.id_usuario WHERE s.id_estancia=? AND s.area='farmacia' AND s.estado<>'cancelada'
             ORDER BY s.id DESC LIMIT 200",(id,))?;
@@ -189,15 +190,25 @@ pub(super) fn panel(
             }
         }
         if edita && estado=="programada" {
-            if orden_estado=="completada" {
+            let saldo = if matches!(orden_estado.as_str(),"completada"|"en_atencion") && datos["destino_medicamento"] != "paciente" {
+                super::super::dispensacion::saldo_recibido(db,orden)?
+            } else { None };
+            let disponible = match saldo {
+                Some(saldo) => enfermeria && saldo > 0,
+                None => orden_estado=="completada" && datos["destino_medicamento"] != "paciente",
+            };
+            if disponible {
                 if enfermeria {
                     if let Some(producto)=datos["id_producto"].as_u64() {
-                        formulario_administracion(html,db,s.empresa,&ruta,dosis,orden,producto,titulo)?;
+                        let unidad = saldo.map(|_| datos["posologia"]["amb_unidad_cantidad"].as_str().unwrap_or("unidad de la pauta"));
+                        formulario_administracion(html,db,s.empresa,&ruta,dosis,orden,producto,titulo,unidad)?;
                     }
                 } else {
                     write!(html,r##"<a class="amb-btn" href="{ruta}?dosis={dosis}#registrar-consumo">Registrar administración</a>"##).unwrap();
                 }
                 if elegida==Some(dosis) { activa_elegida=Some((dosis,orden)); }
+            } else if saldo == Some(0) {
+                html.push_str("<p>Sin cantidad recibida disponible. Revisa los despachos de Farmacia.</p>");
             }
             write!(html,r#"<details><summary>Registrar dosis no administrada</summary>
                 <form class="amb-form" method="post" action="{ruta}/dosis/{dosis}/resultado">{regreso}
@@ -212,10 +223,13 @@ pub(super) fn panel(
     Ok(activa_elegida)
 }
 
-fn formulario_administracion(html:&mut String,db:&mut Conexion,empresa:u64,ruta:&str,dosis:u64,orden:u64,producto:u64,titulo:&str) -> Result<(),Error> {
+fn formulario_administracion(html:&mut String,db:&mut Conexion,empresa:u64,ruta:&str,dosis:u64,orden:u64,producto:u64,titulo:&str,unidad_pauta:Option<&str>) -> Result<(),Error> {
     let unidad:Option<String>=db.exec_first("SELECT unidad FROM inv_productos WHERE id_empresa=? AND id=? AND activo AND tipo_producto='producto'",(empresa,producto))?;
     let Some(unidad)=unidad else { return Ok(()); };
     let clave=identificador().ok_or(Error::Base)?;
+    let pauta = unidad_pauta.map_or_else(String::new, |unidad| format!(
+        r#"<label>Cantidad aplicada ({})<input name="cantidad_pauta" type="number" min="0.001" step="0.001" required></label>"#,e(unidad)
+    ));
     write!(html,r#"<details><summary>Registrar administración</summary><form class="amb-form" method="post" action="{ruta}">
         <input type="hidden" name="regreso" value="enfermeria"><input type="hidden" name="tipo" value="medicamento">
         <input type="hidden" name="clave" value="{clave}"><input type="hidden" name="id_dosis" value="{dosis}">
@@ -224,7 +238,7 @@ fn formulario_administracion(html:&mut String,db:&mut Conexion,empresa:u64,ruta:
         <label>Dosis aplicada y unidad<input name="dosis" maxlength="100" required></label>
         <label>Vía de administración<input name="via" maxlength="80" required></label>
         <label>Fecha y hora de aplicación<input name="administrado_en" type="datetime-local" required></label>
-        <label>Cantidad consumida ({})<input name="cantidad" type="number" min="0.001" max="1000000" step="0.001" required></label></div>
+        {pauta}<label>Cantidad consumida ({})<input name="cantidad" type="number" min="0.001" max="1000000" step="0.001" required></label></div>
         <label>Observaciones<textarea name="detalle" maxlength="2000"></textarea></label>
         <button class="amb-btn hosp-btn-action" type="submit">Guardar administración</button></form></details>"#,e(titulo),e(&unidad)).unwrap();
     Ok(())

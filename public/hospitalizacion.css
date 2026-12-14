@@ -572,7 +572,9 @@
     border-bottom: 1px solid var(--amb-line);
 }
 .hosp-ed-order-grid { display: grid; gap: 8px; padding: 12px; }
-.hosp-ed-order-grid .hosp-ed-order-card { min-height: 0; }
+.hosp-ed-order-card { min-height: 0; }
+.hosp-ed-order-card.hosp-card-edita > .amb-clinical-head { padding-inline-end: 78px; }
+.hosp-ed-order-card.hosp-card-edita > .amb-card-plus { inset-inline-end: 42px; }
 .hosp-ed-order-bar { padding: 12px 16px 0; }
 .hosp-ed-order-content { display: grid; gap: 12px; padding: 16px; }
 .hosp-ed-order-records { display: grid; gap: 8px; }

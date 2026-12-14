@@ -61,6 +61,12 @@
                     @endif
                 @endforeach
             </nav>
+            @if($panel === 'historial' && $eventoConsultado)
+                <div class="hosp-copy">
+                    <strong>{{ Flujo::EVENTOS[$eventoConsultado] }}</strong>
+                    <a class="amb-btn amb-small" href="{{ route('hospitalizacion.emergencia.index', ['estancia' => $paciente->id, 'panel' => 'historial']) }}#registro">Ver cronología completa</a>
+                </div>
+            @endif
 
             <section data-hosp-order-panel hidden>
                 <div class="hosp-ed-order-bar">
@@ -135,6 +141,19 @@
             <section class="amb-panel hosp-ed-panel">
                 <div class="amb-panel-head"><h2>{{ $paciente->tipo_ingreso === 'traslado' ? 'Motivo del ingreso hospitalario' : 'Motivo de consulta' }}</h2></div>
                 <div class="hosp-copy"><p class="amb-catalog-detail">{{ $paciente->motivo }}</p></div>
+            </section>
+            <section class="amb-panel hosp-ed-panel">
+                <div class="amb-panel-head"><h2>Atención de Emergencia</h2></div>
+                <div class="hosp-ed-order-grid">
+                    @foreach(['triaje' => 'activity', 'iniciar' => 'clock', 'valoracion' => 'medkit', 'evolucion' => 'history', 'observacion' => 'bed'] as $tipo => $icono)
+                        @include('hospitalizacion::tarjeta-acciones', [
+                            'titulo' => Flujo::EVENTOS[$tipo], 'descripcion' => 'Registros de la atención', 'icono' => $icono,
+                            'crear' => $tipo !== 'iniciar' && in_array($tipo, $acciones, true)
+                                ? route('hospitalizacion.emergencia.index', ['estancia' => $paciente->id, 'panel' => $tipo]).'#registro' : null,
+                            'ruta' => route('hospitalizacion.emergencia.index', ['estancia' => $paciente->id, 'panel' => 'historial', 'evento' => $tipo]).'#registro',
+                        ])
+                    @endforeach
+                </div>
             </section>
             @include('hospitalizacion::emergencia-ordenes')
         </aside>
