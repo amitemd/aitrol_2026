@@ -913,6 +913,11 @@ pub fn hospital(
             icono("bed"), total(camas, "disponible"), total(camas, "ocupada"), total(camas, "limpieza")).unwrap();
     }
     html.push_str(r#"<section class="hosp-home-services"><div class="hosp-home-services-head"><h2>Servicios hospitalarios</h2></div><ul class="hosp-home-service-grid">"#);
+    if permitido("pendientes") {
+        write!(html,r#"<li><a class="hosp-home-service hosp-azul" href="{}"><span class="hosp-service-icon">{}</span>
+            <span class="hosp-service-copy"><strong>Pendientes clínicos</strong><small>Resultados, dosis y recepciones de traslado</small></span>
+            <span class="hosp-chevron">{}</span></a></li>"#,super::pendientes::RUTA,icono("clipboard2-plus"),icono("arrow-right")).unwrap();
+    }
     if admitir {
         write!(html, r#"<li><a class="hosp-home-service hosp-azul" href="/hospital/estancias/nueva"><span class="hosp-service-icon">{}</span><span class="hosp-service-copy"><strong>Admisión hospitalaria</strong><small>Registrar un ingreso</small></span><span class="hosp-chevron">{}</span></a></li>"#, icono("clipboard2-plus"), icono("arrow-right")).unwrap();
     }

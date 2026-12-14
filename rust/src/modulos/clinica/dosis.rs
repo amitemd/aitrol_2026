@@ -169,7 +169,7 @@ pub(super) fn panel(
             "cancelada"=>"Cancelada al egreso",
             otro=>crate::modulos::clinica::hospital::etiqueta(RESULTADOS,otro),
         };
-        write!(html,r#"<article class="amb-record"><strong>{}</strong><p>{} · {} · Orden #{orden}</p>"#,
+        write!(html,r#"<article class="amb-record" id="dosis-{dosis}"><strong>{}</strong><p>{} · {} · Orden #{orden}</p>"#,
             e(titulo),crate::modulos::clinica::listado::fecha_visible(&fecha),e(estado_visible)).unwrap();
         if let Some(pauta)=datos["campos"]["pauta"].as_str() { write!(html,"<p>{}</p>",e(pauta)).unwrap(); }
         if let Some(motivo)=motivo.and_then(|m|cifrado?.abrir(&m).ok()) {

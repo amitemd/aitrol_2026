@@ -475,9 +475,9 @@ async fn registrar(
     }).await
 }
 
-pub(super) fn medicacion_enfermeria(html:&mut String,db:&mut Conexion,s:&Sesion,id:u64,activa:bool,cifrado:Option<&CifradoClinico>) -> Result<(),Error> {
+pub(super) fn medicacion_enfermeria(html:&mut String,db:&mut Conexion,s:&Sesion,id:u64,activa:bool,cifrado:Option<&CifradoClinico>,elegida:Option<u64>) -> Result<(),Error> {
     if crate::modulos::panel::infraestructura::existe(db,"hosp_dosis_programadas",None)? {
-        dosis::panel(html,db,s,id,activa,cifrado,None,None,true)?;
+        dosis::panel(html,db,s,id,activa,cifrado,None,elegida,true)?;
     } else {
         html.push_str("<p>La programación de medicamentos aún no está habilitada para esta instalación.</p>");
     }

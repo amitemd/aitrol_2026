@@ -14,6 +14,7 @@ mod hospital;
 mod listado;
 mod medicacion;
 mod perfil;
+mod pendientes;
 mod persistencia;
 mod registro;
 mod receta;

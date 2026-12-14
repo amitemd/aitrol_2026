@@ -327,7 +327,7 @@ fn registros(area: &str) -> String {
         base
     }
 }
-fn ficha(area: &str, id: u64) -> String {
+pub(super) fn ficha(area: &str, id: u64) -> String {
     format!("{}/solicitudes/{id}", ruta(area))
 }
 
@@ -495,7 +495,7 @@ pub(super) fn espacio_estancia(
         } else {
             if ficha && seccion.clave == "enfermeria" {
                 write!(html,r#"<p><a class="amb-btn" href="/hospital/servicios/enfermeria?estancia={id}">Abrir área de Enfermería</a></p>"#).unwrap();
-                super::cuenta::medicacion_enfermeria(html,db,sesion,id,activa,cifrado)?;
+                super::cuenta::medicacion_enfermeria(html,db,sesion,id,activa,cifrado,None)?;
                 html.push_str("<h3>Cuidados de enfermería</h3>");
             }
             registros_estancia(db, sesion, id, vista, seccion, principal, cifrado, html)?;
@@ -537,7 +537,8 @@ fn espacio_enfermeria(
         "medicacion" => {
             write!(html,r#"<p class="amb-actions"><a class="amb-btn" href="/hospital/estancias/{estancia}/consumos">Historial de administración y consumos</a>
                 <a class="amb-btn" href="/hospital/estancias/{estancia}/formularios/022?pdf=1" target="_blank" rel="noopener">Registro de administración 022</a></p>"#).unwrap();
-            super::cuenta::medicacion_enfermeria(html, db, sesion, estancia, activa, cifrado)?;
+            let dosis = id_valido(&json!(filtros.get("dosis")), "dosis")?;
+            super::cuenta::medicacion_enfermeria(html, db, sesion, estancia, activa, cifrado, dosis)?;
         }
         "balance" => {
             html.push_str(r#"<section class="amb-panel"><div class="amb-panel-head"><h2>Hidratación y balance hídrico</h2></div><div class="hosp-panel-contenido amb-stack">"#);
@@ -700,16 +701,19 @@ fn registros_estancia(
         }
         html.push_str(r#"</div><button class="amb-btn amb-small" type="submit">Buscar</button></form></details>"#);
     }
-    let filas: Vec<(u64, String, String, String, String, String, Option<String>, String)> = if areas.is_empty() {
+    let filas: Vec<(u64, String, String, String, String, String, Option<String>, String, bool, bool)> = if areas.is_empty() {
         Vec::new()
     } else {
         let marcas = vec!["?"; areas.len()].join(",");
         let mut params = vec![sesion.empresa.into(), id.into()];
         params.extend(areas.into_iter().map(mysql::Value::from));
         let fecha = if area == "resultados" { "s.updated_at" } else { "s.created_at" };
+        let (critico,revisado) = (super::pendientes::CRITICO,super::pendientes::REVISADO);
         let mut sql = format!("SELECT s.id,s.area,s.estado,s.prioridad,s.contenido,CONCAT_WS('',{fecha}),
             (SELECT h.detalle FROM hosp_solicitud_eventos h WHERE h.id_solicitud=s.id AND h.estado=s.estado AND h.detalle IS NOT NULL ORDER BY h.id DESC LIMIT 1),
-            COALESCE(u.name,'')
+            COALESCE(u.name,''),
+            EXISTS(SELECT 1 FROM hosp_solicitud_eventos x WHERE x.id_solicitud=s.id AND x.estado='{critico}'),
+            EXISTS(SELECT 1 FROM hosp_solicitud_eventos x WHERE x.id_solicitud=s.id AND x.estado='{revisado}')
             FROM hosp_solicitudes s JOIN hosp_estancias e ON e.id=s.id_estancia JOIN personas p ON p.id=e.id_persona LEFT JOIN users u ON u.id=s.id_usuario
             WHERE e.id_empresa=? AND e.id=? AND s.area IN ({marcas})");
         if area == "resultados" { sql.push_str(" AND s.estado='completada'"); }
@@ -727,7 +731,7 @@ fn registros_estancia(
     if filas.is_empty() {
         listado::vacio(html, "Sin registros para esta sección.", seccion.icono);
     }
-    for (solicitud, area, estado, prioridad, contenido, fecha, resultado, autor) in filas.iter().take(15) {
+    for (solicitud, area, estado, prioridad, contenido, fecha, resultado, autor, critico, revisado) in filas.iter().take(15) {
         let config = servicio(area)?;
         let datos = leer(cifrado, contenido);
         write!(html, r#"<article class="amb-record hosp-registro-panel"><header class="hosp-registro-head">
@@ -740,6 +744,11 @@ fn registros_estancia(
         }
         if area == "enfermeria" && !autor.is_empty() {
             write!(html, "<small>Registrado por {}</small>", e(autor)).unwrap();
+        }
+        if estado == "completada" && resultado.is_some() && super::pendientes::AREAS.contains(&area.as_str()) {
+            if *critico { html.push_str(r#"<span class="amb-badge">Resultado crítico</span>"#); }
+            let revision = if *revisado { "Revisión registrada" } else { "Pendiente de revisión clínica" };
+            write!(html,r#"<span class="amb-badge">{revision}</span>"#).unwrap();
         }
         html.push_str("</div>");
         detalle_solicitud(html, config, &datos);
@@ -1369,7 +1378,7 @@ pub(super) fn fecha_hora_valida(valor: &str) -> bool {
         && minutos.parse::<u8>().is_ok_and(|n| n < 60)
 }
 
-fn evento(
+pub(super) fn evento(
     db: &mut Conexion,
     id: u64,
     actor: u64,
@@ -1417,6 +1426,10 @@ async fn avanzar(
             return Ok(respuesta(&sesion, &area, id));
         }
         let estado=opcion(&datos,"estado",&TAREAS[1..])?;
+        let critico = administracion::bandera(&datos["informe_critico"]).unwrap_or(false);
+        if critico && (estado != "completada" || !super::pendientes::AREAS.contains(&area.as_str())) {
+            return Err(Error::Campo("informe_critico","Marca el resultado como crítico al completar un informe de diagnóstico."));
+        }
         let detalle=texto_mayusculo(&datos,"hosp_resultado",12000)?;
         let mut campos = Map::new();
         if !datos["hosp_informe"].is_null() {
@@ -1466,7 +1479,11 @@ async fn avanzar(
             }
             let marca=marca(db);
             db.exec_drop(&format!("UPDATE hosp_solicitudes SET estado=?,updated_at={marca} WHERE id=?"),(estado,id))?;
-            evento(db,id,sesion.cuenta.usuario.id,estado,detalle.as_deref())
+            evento(db,id,sesion.cuenta.usuario.id,estado,detalle.as_deref())?;
+            if critico {
+                evento(db,id,sesion.cuenta.usuario.id,super::pendientes::CRITICO,None)?;
+            }
+            Ok(())
         })?;
         Ok(respuesta(&sesion,&area,id))
     }).await
@@ -1713,6 +1730,10 @@ async fn detalle(
                     write!(html,r#"<label>{etiqueta}<textarea name="hosp_informe[{clave}]" maxlength="2000"{conservar}></textarea></label>"#).unwrap();
                 }
             }
+            if estado == "en_atencion" && super::pendientes::AREAS.contains(&area.as_str()) {
+                html.push_str(r#"<label>Prioridad clínica del informe<select name="informe_critico">
+                    <option value="0">Sin marca de criticidad</option><option value="1">Resultado crítico</option></select></label>"#);
+            }
             let guardar = if area == "cirugia" && estado == "en_atencion" { "Registrar resultado y estado" } else { "Actualizar estado" };
             write!(html,r#"<button class="amb-btn hosp-btn-action" type="submit">{guardar}</button></form>"#).unwrap();
         }
@@ -1720,8 +1741,13 @@ async fn detalle(
             <div class="hosp-panel-contenido"><ol class="hosp-registros-lista" role="list">"#);
         let eventos:Vec<(String,Option<String>,String,String)>=db.exec("SELECT h.estado,h.detalle,CONCAT_WS('',h.created_at),u.name
             FROM hosp_solicitud_eventos h JOIN users u ON u.id=h.id_usuario WHERE h.id_solicitud=? ORDER BY h.id",(id,))?;
+        let permite_revision = estado=="completada" && cifrado.is_some() && super::pendientes::puede_revisar(&sesion,&area)
+            && eventos.iter().any(|(clase,detalle,_,_)| clase=="completada" && detalle.is_some())
+            && !eventos.iter().any(|(clase,_,_,_)| clase==super::pendientes::REVISADO);
         for (evento,resultado,fecha,actor) in eventos {
             let nombre = match evento.as_str() {
+                super::pendientes::CRITICO => "Resultado marcado como crítico",
+                super::pendientes::REVISADO => "Revisión clínica registrada",
                 "programada" => "Programación de quirófano",
                 "preparada" => "Preparación preoperatoria confirmada",
                 "pausa_quirurgica" => "Pausa quirúrgica registrada",
@@ -1733,12 +1759,20 @@ async fn detalle(
             write!(html,r#"<li class="amb-record hosp-registro-panel"><header class="hosp-registro-head"><strong>{}</strong><small>{} · {}</small></header>"#,
                 e(nombre),e(&actor),listado::fecha_visible(&fecha)).unwrap();
             if let Some(resultado)=resultado {
-                let resultado=cifrado.as_deref().and_then(|c|resumen_informe(c,&resultado,&area));
+                let resultado=cifrado.as_deref().and_then(|c| if evento==super::pendientes::REVISADO {
+                    c.abrir(&resultado).ok()?["seguimiento"].as_str().map(str::to_owned)
+                } else { resumen_informe(c,&resultado,&area) });
                 write!(html,r#"<p class="hosp-registro-nota">{}</p>"#,e(resultado.as_deref().unwrap_or("Contenido cifrado no disponible."))).unwrap();
             }
             html.push_str("</li>");
         }
-        html.push_str("</ol></div></section></div>");
+        html.push_str("</ol>");
+        if permite_revision {
+            write!(html,r#"<form class="amb-form" action="{}/revision" method="post">
+                <label>Conducta o seguimiento acordado tras revisar el informe<textarea name="seguimiento" maxlength="2000" required></textarea></label>
+                <button type="submit" class="amb-btn hosp-btn-action">Registrar revisión clínica</button></form>"#,ficha(&area,id)).unwrap();
+        }
+        html.push_str("</div></section></div>");
         if area == "cirugia" && sesion.cuenta.permiso("hospitalizacion.ficha","leer") {
             html.push_str(&super::expediente::visor_documentos(&sesion, estancia, true, ""));
         }

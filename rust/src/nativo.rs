@@ -3242,7 +3242,7 @@ mod pruebas {
             let cama_hospital = nueva_cama(&mut db,"hospitalizacion","PRUEBA-HOSPITAL");
             let destino_cirugia = peticion("GET", &format!("{ficha}?trabajo=traslado&destino=cirugia"), &propia_sesion, "", 200);
             assert!(destino_cirugia.contains("PRUEBA-CIRUGIA") && !destino_cirugia.contains("PRUEBA-HOSPITAL"));
-            let entrega="entrega_resumen=Resumen+ficticio+del+paciente&entrega_pendientes=Plan+ficticio+del+equipo&entrega_medicacion=Listado+revisado";
+            let entrega="entrega_estructurada=1&entrega_gravedad=vigilancia&entrega_contingencia=Contingencia+de+prueba&entrega_resumen=Resumen+ficticio+del+paciente&entrega_pendientes=Plan+ficticio+del+equipo&entrega_medicacion=Listado+revisado";
             let datos_cirugia = format!("id_cama={cama_cirugia}&unidad_destino=cirugia&solicitud_cirugia={id}&{entrega}");
             peticion("POST", &traslado, &ajena_sesion, &datos_cirugia, 404);
             peticion("POST", &traslado, &propia_sesion, &format!("id_cama={cama_hospital}&unidad_destino=cirugia"), 422);
@@ -3263,6 +3263,9 @@ mod pruebas {
             assert!(operada.contains("Trasladar a Recuperación") && operada.contains("RESULTADO QUIRURGICO FICTICIO"));
             peticion("POST", &traslado, &propia_sesion, &format!("id_cama={cama_cirugia}&unidad_destino=cirugia"), 422);
             peticion("POST", &traslado, &propia_sesion, &datos_cirugia, 303);
+            let bandeja_traslados = "/hospital/pendientes?tarea=traslados";
+            assert!(peticion("GET",bandeja_traslados,&propia_sesion,"",200).contains(&format!("{ficha}?consulta=traslado#panel-consulta")));
+            assert!(!peticion("GET",bandeja_traslados,&ajena_sesion,"",200).contains(&format!("{ficha}?consulta=traslado#panel-consulta")));
             peticion("POST", &eventos, &propia_sesion, &iniciar, 422);
             let salidas = format!("{emergencia}?fase=salidas&q=PacienteFicticio");
             let salida_cirugia = "Traslado a Quirófano";
@@ -3288,6 +3291,8 @@ mod pruebas {
             recibir(&mut db,"hospitalizacion");
             let entregas=peticion("GET",&format!("{ficha}?consulta=traslado"),&propia_sesion,"",200);
             assert!(entregas.contains("RESUMEN FICTICIO DEL PACIENTE") && entregas.contains("Recepción confirmada"));
+            assert!(entregas.contains("Requiere vigilancia") && entregas.contains("CONTINGENCIA DE PRUEBA"));
+            assert!(!peticion("GET",bandeja_traslados,&propia_sesion,"",200).contains(&format!("{ficha}?consulta=traslado#panel-consulta")));
             let hospitalizada = peticion("GET", &format!("/hospital/servicios/hospitalizacion?estancia={estancia}"), &propia_sesion, "", 200);
             assert!(hospitalizada.contains("PACIENTEFICTICIO") && hospitalizada.contains("Activa"));
             let evolucion="/hospital/servicios/hospitalizacion/solicitudes";
@@ -3374,9 +3379,22 @@ mod pruebas {
                 (estancia,"aaaa0000-0000-4000-a000-000000000108")).unwrap().unwrap();
             assert_eq!(total, 1);
             peticion("POST", &format!("{laboratorio}/{lab_id}"), &propia_sesion, "estado=en_atencion", 303);
-            peticion("POST", &format!("{laboratorio}/{lab_id}"), &propia_sesion, "estado=completada&hosp_resultado=Informe+ficticio", 303);
+            peticion("POST", &format!("{laboratorio}/{lab_id}"), &propia_sesion, "estado=completada&informe_critico=1&hosp_resultado=Informe+ficticio", 303);
             let resultados = peticion("GET", &format!("{hospital}&consulta=resultados&tipo_resultado=laboratorio"), &propia_sesion, "", 200);
             assert!(resultados.contains("ACIDO URICO") && resultados.contains("ALBUMINA") && resultados.contains("INFORME FICTICIO"));
+            let para_revisar = "/hospital/pendientes?tarea=informes";
+            let informe = format!("{laboratorio}/{lab_id}");
+            assert!(peticion("GET",para_revisar,&propia_sesion,"",200).contains(&informe));
+            assert!(!peticion("GET",para_revisar,&ajena_sesion,"",200).contains(&informe));
+            let revision = format!("{informe}/revision");
+            peticion("POST",&revision,&ajena_sesion,"seguimiento=Prueba",404);
+            peticion("POST",&revision,&restringida_sesion,"seguimiento=Prueba",403);
+            for _ in 0..2 {
+                peticion("POST",&revision,&propia_sesion,"seguimiento=Se+registra+seguimiento",303);
+            }
+            assert!(!peticion("GET",para_revisar,&propia_sesion,"",200).contains(&informe));
+            let historial = peticion("GET",&informe,&propia_sesion,"",200);
+            assert!(historial.contains("Revisión clínica registrada") && historial.contains("Se registra seguimiento"));
             let orden_pdf = format!("{ficha}/ordenes/{lab_id}");
             assert!(peticion("GET", &orden_pdf, &propia_sesion, "", 200).contains("Abrir PDF para imprimir"));
             peticion("GET", &format!("{orden_pdf}?pdf=1"), &ajena_sesion, "", 404);

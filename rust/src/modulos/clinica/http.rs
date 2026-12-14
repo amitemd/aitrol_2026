@@ -68,6 +68,7 @@ pub fn rutas(origen_laravel: Option<String>) -> Router<Estado> {
     .merge(super::emergencia::rutas())
     .merge(super::cuenta::rutas())
     .merge(super::expediente::rutas())
+    .merge(super::pendientes::rutas())
     .merge(match origen_laravel {
         Some(origen) => rutas_ambulatorio_laravel(origen),
         None => rutas_ambulatorio_nativo(),
@@ -1108,7 +1109,7 @@ async fn cargar(
                     &hoy,
                     camas.as_deref(),
                     recepcion && cuenta.permiso("hospitalizacion.recepcion", "escribir"),
-                    |area| if area=="formularios" { cuenta.permiso("hospitalizacion.ficha","leer") }
+                    |area| if matches!(area,"formularios"|"pendientes") { cuenta.permiso("hospitalizacion.ficha","leer") }
                         else { cuenta.permiso(&super::servicios::permiso(area), "leer") },
                 )
             }

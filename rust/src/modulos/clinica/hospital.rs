@@ -35,6 +35,18 @@ pub(super) const RECEPCION: &str = "hospitalizacion.recepcion";
 const FICHA: &str = "hospitalizacion.ficha";
 const CAMAS: &str = "hospitalizacion.camas";
 pub(super) const ALTAS: &str = "hospitalizacion.servicios.alta";
+const GRAVEDAD_ENTREGA: &[(&str, &str)] = &[
+    ("estable", "Estable"),
+    ("vigilancia", "Requiere vigilancia"),
+    ("inestable", "Inestable"),
+];
+pub(super) const CAMPOS_ENTREGA: &[(&str,&str)] = &[
+    ("gravedad", "Estado clínico declarado"),
+    ("resumen", "Resumen y alertas"),
+    ("pendientes", "Acciones, responsables y plazos"),
+    ("contingencia", "Plan ante cambios"),
+    ("medicacion", "Revisión de medicación"),
+];
 const SEXOS: &[(&str, &str)] = &[
     ("F", "femenino"),
     ("M", "masculino"),
@@ -725,11 +737,25 @@ async fn trasladar(
                 let cifrado=cifrado.as_deref().ok_or(Error::Conflicto("Configura el cifrado clínico para registrar la entrega."))?;
                 let resumen=requerido_mayusculo(&datos,"entrega_resumen",4000)?;
                 let pendientes=requerido_mayusculo(&datos,"entrega_pendientes",2000)?;
+                let gravedad=texto(&datos,"entrega_gravedad",24)?;
+                let contingencia=texto_mayusculo(&datos,"entrega_contingencia",2000)?;
+                let estructurada = administracion::bandera(&datos["entrega_estructurada"]).unwrap_or(false)
+                    || gravedad.is_some() || contingencia.is_some();
+                let gravedad = if estructurada {
+                    let gravedad = gravedad.and_then(|valor| GRAVEDAD_ENTREGA.iter().find(|(clave,_)| *clave==valor))
+                        .map(|(_,etiqueta)| *etiqueta)
+                        .ok_or(Error::Campo("entrega_gravedad","Indica el estado clínico del paciente para la entrega."))?;
+                    if contingencia.is_none() {
+                        return Err(Error::Campo("entrega_contingencia","Documenta el plan ante cambios antes de trasladar al paciente."));
+                    }
+                    Some(gravedad)
+                } else { None };
                 let medicacion=texto_mayusculo(&datos,"entrega_medicacion",2000)?;
                 if medicacion.is_none() && super::cuenta::tiene_prescripcion_vigente(db,id)? {
                     return Err(Error::Campo("entrega_medicacion","Documenta la revisión del tratamiento antes del traslado."));
                 }
-                Some(cifrado.sellar_valor(&json!({"resumen":resumen,"pendientes":pendientes,"medicacion":medicacion})).map_err(|_|Error::Base)?)
+                Some(cifrado.sellar_valor(&json!({"gravedad":gravedad,"resumen":resumen,"pendientes":pendientes,
+                    "contingencia":contingencia,"medicacion":medicacion})).map_err(|_|Error::Base)?)
             } else { None };
             let solicitud=id_valido(&datos["solicitud_cirugia"],"solicitud_cirugia")?;
             super::servicios::validar_traslado_quirurgico(db,id,solicitud,&origen,&unidad,cifrado.as_deref())?;
@@ -1070,8 +1096,13 @@ async fn ficha(
                     {opciones_cama}</select></label>"#,e(&cama)).unwrap();
                 let requerido=if destino.is_some_and(|d|d!=unidad) {" required"} else {""};
                 write!(editor,r#"<fieldset class="hosp-triaje-grupo"><legend>Entrega clínica al cambiar de unidad</legend>
+                    <input type="hidden" name="entrega_estructurada" value="1">
+                    <label>Estado clínico<select name="entrega_gravedad"{requerido}><option value="">Selecciona</option>"#).unwrap();
+                opciones(&mut editor,GRAVEDAD_ENTREGA);
+                write!(editor,r#"</select></label>
                     <label>Estado actual, resumen y alertas relevantes<textarea name="entrega_resumen" maxlength="4000"{requerido}></textarea></label>
-                    <label>Pendientes, responsables y plan ante cambios<textarea name="entrega_pendientes" maxlength="2000"{requerido}></textarea></label>
+                    <label>Acciones pendientes, responsables y plazos<textarea name="entrega_pendientes" maxlength="2000"{requerido}></textarea></label>
+                    <label>Plan ante cambios o contingencias<textarea name="entrega_contingencia" maxlength="2000"{requerido}></textarea></label>
                     <label>Revisión de la medicación y cambios al traslado<textarea name="entrega_medicacion" maxlength="2000"></textarea></label>
                     </fieldset><button class="amb-btn hosp-btn-action" type="submit">Registrar traslado</button></form>"#).unwrap();
             }
@@ -1097,7 +1128,7 @@ async fn ficha(
             let datos=cifrado.as_deref().and_then(|c|c.abrir(&contenido).ok()).unwrap_or_default();
             write!(lectura,r#"<article class="amb-record"><h3>Entrega clínica de {} a {}</h3>"#,
                 e(nombre_unidad(&origen)),e(nombre_unidad(&destino))).unwrap();
-            for (campo,titulo) in [("resumen","Resumen y alertas"),("pendientes","Pendientes y plan"),("medicacion","Revisión de medicación")] {
+            for (campo,titulo) in CAMPOS_ENTREGA {
                 if let Some(valor)=datos[campo].as_str() { write!(lectura,"<p><strong>{titulo}</strong> {}</p>",e(valor)).unwrap(); }
             }
             if let Some(recibido)=recibido {
@@ -1107,7 +1138,7 @@ async fn ficha(
             } else if entrega_por_recibir==Some(movimiento) && cifrado.is_some() &&
                 sesion.cuenta.permiso(&super::servicios::permiso(&unidad),"actualizar") {
                 write!(lectura,r#"<form class="amb-form" method="post" action="/hospital/estancias/{id}/traslados/{movimiento}/recibir">
-                    <label>Confirmación y observaciones del equipo receptor<textarea name="confirmacion" maxlength="2000" required></textarea></label>
+                    <label>Síntesis del equipo receptor, acciones confirmadas y observaciones<textarea name="confirmacion" maxlength="2000" required></textarea></label>
                     <button type="submit" class="amb-btn hosp-btn-action">Confirmar recepción clínica</button></form>"#).unwrap();
             } else { lectura.push_str("<p>Recepción clínica pendiente</p>"); }
             lectura.push_str("</article>");

@@ -121,11 +121,7 @@ pub(super) fn movimientos(
         }
         if let Some((_, carga, receptor, recibido, confirmacion)) = entregas.get(&id) {
             if let Some(datos) = cifrado.and_then(|c| c.abrir(carga).ok()) {
-                for (clave, titulo) in [
-                    ("resumen", "Resumen y alertas"),
-                    ("pendientes", "Pendientes y plan"),
-                    ("medicacion", "Revisión de medicación"),
-                ] {
+                for &(clave, titulo) in hospital::CAMPOS_ENTREGA {
                     if let Some(valor) = datos[clave].as_str().filter(|texto| !texto.is_empty()) {
                         campos.push((titulo, valor.into()));
                     }
