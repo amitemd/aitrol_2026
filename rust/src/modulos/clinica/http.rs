@@ -57,6 +57,8 @@ pub fn rutas(origen_laravel: Option<String>) -> Router<Estado> {
                 if matches!(area.as_str(), "emergencia" | "cirugia") {
                     let unidad = Unidad::desde(&area).expect("unidad hospitalaria");
                     cargar(estado, headers, filtros, Pantalla::Censo(unidad)).await
+                } else if area == "farmacia" {
+                    super::dispensacion::bandeja(estado, headers, filtros).await
                 } else {
                     super::servicios::bandeja(estado, headers, area, filtros).await
                 }
@@ -65,6 +67,7 @@ pub fn rutas(origen_laravel: Option<String>) -> Router<Estado> {
     )
     .merge(super::hospital::rutas())
     .merge(super::servicios::rutas())
+    .merge(super::dispensacion::rutas())
     .merge(super::emergencia::rutas())
     .merge(super::cuenta::rutas())
     .merge(super::expediente::rutas())
@@ -117,6 +120,8 @@ fn rutas_ambulatorio_nativo() -> Router<Estado> {
     .route("/ambulatorio/turnos/{id}/reprogramar", post(reprogramar))
     .route("/ambulatorio/turnos/{id}/recepcion", post(recepcion))
     .route("/ambulatorio/turnos/{id}/atencion", post(atencion))
+    .route("/ambulatorio/turnos/{id}/datos-personales", post(super::filiacion::guardar_turno)
+        .layer(DefaultBodyLimit::max(16 * 1024)))
     .route("/ambulatorio/turnos/{id}/medicacion", get(|State(estado), headers, Path(turno), Query(filtros)| {
         cargar(estado, headers, filtros, Pantalla::Medicacion(turno))
     }).post(|State(estado), headers, Path(turno), Form(form)| guardar_medicacion(estado, headers, turno, None, form)).layer(DefaultBodyLimit::max(24 * 1024)))
@@ -983,6 +988,7 @@ async fn cargar(
                     None
                 };
                 let opciones = catalogos::Opciones::cargar(repo.0, empresa.id, &cuenta).map_err(fallo)?;
+                let filiaciones = super::filiacion::de_turnos(repo.0, empresa.id, agenda.turnos.iter().take(20).map(|t|t.id)).map_err(fallo)?;
                 vista::agenda(
                     &cuenta.nombre,
                     hospital,
@@ -998,6 +1004,7 @@ async fn cargar(
                     &opciones,
                     filtros.get("agendado").is_some_and(|valor| valor == "1"),
                     control.as_ref(),
+                    &filiaciones,
                 )
             }
             Pantalla::Ficha(id) => {
@@ -1021,7 +1028,12 @@ async fn cargar(
                 let puede_atender = cuenta.permiso("ambulatorio.ficha", "actualizar")
                     && (cuenta.usuario.administrador || turno.id_profesional == usuario);
                 let cifrado = estado.cifrado_clinico.as_deref();
+                let faltantes = super::filiacion::de_turno(repo.0, empresa.id, id).map_err(fallo)?;
+                let edicion = super::filiacion::puede_turno(&cuenta,turno.id_profesional,&turno.estado)
+                    .then(||format!("/ambulatorio/turnos/{id}/datos-personales"));
+                let aviso_filiacion = super::filiacion::aviso_con_edicion(repo.0, faltantes, edicion.as_deref()).map_err(fallo)?;
                 let mut notas = super::ficha::NotasFicha { estado: turno.estado.clone(), actor: usuario,
+                    aviso_filiacion,
                     administrador: cuenta.usuario.administrador, ..Default::default() };
                 if let Some(cifrado) = cifrado {
                     notas.resumen = consulta::resumen(repo.0, cifrado, empresa.id, id).map_err(fallo)?;

@@ -18,6 +18,7 @@ use super::{
 
 #[derive(Default)]
 pub(super) struct NotasFicha {
+    pub aviso_filiacion: String,
     pub resumen: Option<Value>,
     pub perfil: Option<perfil::Perfil>,
     pub antecedentes: Vec<(String, Value)>,
@@ -68,6 +69,7 @@ pub(super) fn pagina(
     html.push_str(&tarjeta(&super::medicacion::ruta(turno.id), "Medicación activa", "Tratamientos e historial", "capsule"));
     write!(html, r#"</nav><a class="amb-back amb-inline-action" href="/ambulatorio">{} Volver a la agenda</a>"#, icono("arrow-left")).unwrap();
     encabezado(&mut html, turno, identidad, puede_atender, notas.perfil.as_ref());
+    html.push_str(&notas.aviso_filiacion);
 
     let principal = trabajo.panel;
     let paralelo = consulta.map(|panel| panel.panel);

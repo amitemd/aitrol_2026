@@ -366,6 +366,7 @@ pub(super) fn vista(
                 <dl><div><dt>Ubicación</dt><dd data-cama-ubicacion></dd></div>
                 <div><dt>Ingreso</dt><dd data-cama-ingreso></dd></div>
                 <div><dt>Procedencia</dt><dd data-cama-procedencia></dd></div></dl>
+                <p class="amb-filiacion-estado amb-filiacion-estado--cama" data-cama-filiacion hidden></p>
                 <small>Selecciona la cama para abrir su ficha</small></aside>"#);
         }
         if movimientos_visibles {
@@ -688,6 +689,7 @@ fn dialogo_detalle(html: &mut String) {
                 </dl>
                 <section class="hosp-bed-current-stay" data-hosp-bed-estancia hidden aria-label="Estancia activa">
                     <small>Estancia activa</small><strong data-hosp-bed-paciente></strong><span data-hosp-bed-ingreso></span>
+                    <p class="amb-filiacion-estado amb-filiacion-estado--cama" data-cama-filiacion hidden></p>
                     <a class="amb-btn amb-small" data-hosp-bed-estancia-link>Abrir ficha de estancia</a>
                 </section>
                 <div class="hosp-bed-info-actions" data-hosp-bed-detail-actions hidden>

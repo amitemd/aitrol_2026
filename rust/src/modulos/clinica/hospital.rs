@@ -18,7 +18,6 @@ use crate::{
         },
         contabilidad::transaccion_empresa,
         empresas::insertar_id,
-        panel::infraestructura::fecha,
     },
     nativo::Estado,
     persistencia::{Conexion, Consulta},
@@ -32,7 +31,7 @@ use super::{
 };
 
 pub(super) const RECEPCION: &str = "hospitalizacion.recepcion";
-const FICHA: &str = "hospitalizacion.ficha";
+pub(super) const FICHA: &str = "hospitalizacion.ficha";
 const CAMAS: &str = "hospitalizacion.camas";
 pub(super) const ALTAS: &str = "hospitalizacion.servicios.alta";
 const GRAVEDAD_ENTREGA: &[(&str, &str)] = &[
@@ -99,6 +98,8 @@ pub(super) fn rutas() -> Router<Estado> {
         .route("/hospital/recepcion/camas", post(crear_cama))
         .route("/hospital/estancias", post(admitir))
         .route("/hospital/estancias/{estancia}", get(ficha))
+        .route("/hospital/estancias/{estancia}/datos-personales", post(super::filiacion::guardar_estancia)
+            .layer(axum::extract::DefaultBodyLimit::max(16 * 1024)))
         .route("/hospital/estancias/{estancia}/traslado", post(trasladar))
         .route("/hospital/estancias/{estancia}/traslados/{movimiento}/recibir", post(recibir_traslado))
         .route("/hospital/estancias/{estancia}/egreso", post(egresar))
@@ -126,9 +127,10 @@ async fn altas(
         let censos = [("egresados", "Egresadas"), ("activos", "Activas")];
         let tipos = [("", "Todos")].into_iter().chain(EGRESOS.iter().copied()).collect::<Vec<_>>();
         let censo = if egresados { "egresados" } else { "activos" };
-        type Fila = (u64, String, String, String, Option<String>, Option<String>);
-        let mut sql = String::from("SELECT e.id, TRIM(CONCAT_WS(' ',p.nombre,p.apellido)), e.unidad, CONCAT_WS('',e.ingreso_at),
-             CASE WHEN e.egreso_at IS NOT NULL THEN CONCAT_WS('',e.egreso_at) END, e.egreso
+        type Fila = (u64, String, String, String, Option<String>, Option<String>, u8);
+        let filiacion = super::filiacion::faltantes_sql();
+        let mut sql = format!("SELECT e.id, TRIM(CONCAT_WS(' ',p.nombre,p.apellido)), e.unidad, CONCAT_WS('',e.ingreso_at),
+             CASE WHEN e.egreso_at IS NOT NULL THEN CONCAT_WS('',e.egreso_at) END, e.egreso, {filiacion}
              FROM hosp_estancias e JOIN personas p ON p.id=e.id_persona WHERE e.id_empresa=?
              AND (e.egreso_at IS NOT NULL)=? AND (?='' OR e.egreso=?)");
         let mut valores = vec![sesion.empresa.into(), egresados.into(), tipo.into(), tipo.into()];
@@ -153,7 +155,7 @@ async fn altas(
         } else {
             html.push_str(r#"<div class="amb-table-wrap"><table class="amb-table"><thead><tr><th>Paciente</th><th>Unidad</th><th>Ingreso</th><th>Egreso</th><th>Tipo de egreso</th></tr></thead><tbody>"#);
         }
-        for (id, paciente, unidad, ingreso, egreso, tipo) in filas.iter().take(25) {
+        for (id, paciente, unidad, ingreso, egreso, tipo, filiacion) in filas.iter().take(25) {
             let nombre = e(paciente);
             let paciente = if puede_ver_ficha {
                 let panel = if egresados { "consulta=alta" } else { "trabajo=alta" };
@@ -161,7 +163,8 @@ async fn altas(
             } else {
                 nombre
             };
-            write!(html, "<tr><td>{paciente}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            let aviso = super::filiacion::aviso(Some(*filiacion),true);
+            write!(html, "<tr><td>{paciente}{aviso}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
                 e(etiqueta(UNIDADES, unidad)), listado::fecha_visible(ingreso), listado::fecha_visible(egreso.as_deref().unwrap_or("—")),
                 e(tipo.as_deref().map_or("—", |tipo| etiqueta(EGRESOS, tipo)))).unwrap();
         }
@@ -288,10 +291,14 @@ async fn identificar(
     administracion::ejecutar(estado,headers,Acceso::Lectura(RECEPCION),true,move |db,sesion| {
         exigir(&sesion,RECEPCION,"escribir")?;
         let documento=identificacion(&datos)?;
-        let persona: Option<(String,Option<String>,Option<String>)> = db.exec_first(
-            "SELECT nombre,apellido,fecha_nacimiento FROM personas WHERE id_tipo_identificacion=? AND identificacion=?",documento)?;
+        let faltantes = super::filiacion::faltantes_sql();
+        let persona: Option<(String,Option<String>,Option<String>,u8)> = db.exec_first(
+            format!("SELECT nombre,apellido,fecha_nacimiento,{faltantes} FROM personas p
+                WHERE id_tipo_identificacion=? AND identificacion=?"),documento)?;
         Ok(([(header::CACHE_CONTROL,"private, no-store")],Json(json!({
-            "persona":persona.map(|(nombre,apellido,nacimiento)| json!({"nombre":nombre,"apellido":apellido,"nacimiento":nacimiento}))
+            "persona":persona.map(|(nombre,apellido,nacimiento,mascara)| json!({
+                "nombre":nombre,"apellido":apellido,"nacimiento":nacimiento,"mascara":mascara,
+            }))
         }))).into_response())
     }).await
 }
@@ -306,15 +313,15 @@ async fn nueva(State(estado): State<Estado>, headers: HeaderMap, Query(filtros):
             return Ok(cerrar("Nuevo ingreso",html));
         }
         html.push_str(r#"<form method="post" action="/hospital/estancias" class="amb-form" data-hosp-ingreso>
+            <fieldset class="amb-filiacion-admision"><legend>Datos personales del paciente</legend>
             <div class="hosp-form-grid"><label>Tipo de identificación<select name="tipo_documento" data-select2-notificar required><option value="1">Cédula</option>
                 <option value="3">Pasaporte</option></select></label>
             <label>Identificación<input name="hosp_documento" maxlength="30" autocomplete="off" required></label>
             <div class="hosp-buscar"><button class="amb-btn hosp-btn-action" type="button" data-hosp-identificar>Buscar paciente</button></div>
-            <p class="hosp-aviso" role="status" data-hosp-resultado></p>
-            <label>Nombres<input name="hosp_nombre" maxlength="100"></label>
-            <label>Apellidos<input name="hosp_apellido" maxlength="100"></label>
-            <label>Fecha de nacimiento<input name="hosp_nacimiento" type="date"></label>
-            <label>Unidad de ingreso<select name="unidad" data-select2-notificar required><option value="">Selecciona</option>"#);
+            <p class="hosp-aviso" role="status" data-hosp-resultado></p>"#);
+        html.push_str(&super::filiacion::entradas(db,u8::MAX)?);
+        html.push_str(r#"</div></fieldset><fieldset class="amb-filiacion-admision"><legend>Datos del ingreso</legend>
+            <div class="hosp-form-grid"><label>Unidad de ingreso<select name="unidad" data-select2-notificar required><option value="">Selecciona</option>"#);
         let unidad = listado::opcion(&filtros, "unidad", UNIDADES)?;
         for (clave, nombre) in UNIDADES {
             let seleccionado = if unidad == *clave { " selected" } else { "" };
@@ -333,7 +340,7 @@ async fn nueva(State(estado): State<Estado>, headers: HeaderMap, Query(filtros):
             </select></label><label>Grupo sanguíneo<select name="hosp_sangre"><option value="">Sin registrar</option>"#);
         for grupo in perfil::GRUPOS { write!(html,r#"<option>{grupo}</option>"#).unwrap(); }
         html.push_str(r#"</select></label><label>Fuente del grupo sanguíneo<input name="hosp_sangre_fuente" maxlength="200"></label>
-            </div><label>Motivo de ingreso<textarea name="hosp_motivo" maxlength="4000" required></textarea></label>
+            </div><label>Motivo de ingreso<textarea name="hosp_motivo" maxlength="4000" required></textarea></label></fieldset>
             <button class="amb-btn hosp-btn-action" type="submit">Registrar ingreso</button></form>"#);
         Ok(cerrar("Nuevo ingreso",html))
     }).await
@@ -375,12 +382,6 @@ async fn admitir(State(estado): State<Estado>, headers: HeaderMap, request: Requ
         } else { None };
         let motivo=cifrado.cifrar(requerido_mayusculo(&datos,"hosp_motivo",4000)?.into_bytes()).map_err(|_| Error::Base)?;
         let nombre=texto_mayusculo(&datos,"hosp_nombre",100)?;
-        let apellido=texto_mayusculo(&datos,"hosp_apellido",100)?;
-        let nacimiento=texto(&datos,"hosp_nacimiento",10)?;
-        let (hoy,_)=fecha(db)?;
-        if nacimiento.is_some_and(|valor| !aitrol::fiscal::fecha_iso_valida(valor) || valor>hoy.as_str()) {
-            return Err(Error::Campo("hosp_nacimiento","Ingresa una fecha de nacimiento válida."));
-        }
         let empresa=sesion.empresa;
         let actor=sesion.cuenta.usuario.id;
         let estancia=transaccion_empresa(db,empresa,|db| {
@@ -400,16 +401,16 @@ async fn admitir(State(estado): State<Estado>, headers: HeaderMap, request: Requ
                 let marca=marca(db);
                 let conflicto=db.sql("ON DUPLICATE KEY UPDATE id=id",
                     "ON CONFLICT (id_tipo_identificacion,identificacion) DO NOTHING");
-                db.exec_drop(&format!("INSERT INTO personas (id_tipo_identificacion,identificacion,nombre,apellido,
-                    fecha_nacimiento,id_usuario_creacion,created_at,updated_at)
-                    VALUES (?,?,?,?,CAST(? AS DATE),?,{marca},{marca}) {conflicto}"),
-                    (tipo,&numero,nombre,apellido,nacimiento,actor))?;
+                db.exec_drop(&format!("INSERT INTO personas (id_tipo_identificacion,identificacion,nombre,
+                    id_usuario_creacion,created_at,updated_at)
+                    VALUES (?,?,?,?,{marca},{marca}) {conflicto}"),(tipo,&numero,nombre,actor))?;
                 db.exec_first(consulta,(tipo,&numero))?.ok_or(Error::Base)?
             };
             if db.exec_first::<u64,_>("SELECT id FROM hosp_estancias WHERE id_empresa=? AND id_persona_activa=?",
                 (empresa,persona))?.is_some() {
                 return Err(Error::Campo("hosp_documento","El paciente ya tiene una estancia abierta. Abre su ficha para trasladarlo."));
             }
+            super::filiacion::completar(db,persona,actor,&datos)?;
             if !perfil_nuevo.is_empty() {
                 perfil::guardar_persona(db,cifrado,empresa,persona,actor,None,&perfil_nuevo)
                     .map_err(|_| Error::Conflicto("No se pudo actualizar el perfil clínico del paciente."))?;
@@ -874,11 +875,13 @@ async fn detalle_cama(
         let leer_ficha = sesion.cuenta.permiso(FICHA, "leer");
         let actualizado = db.sql("DATE_FORMAT(c.updated_at, '%d/%m/%Y %H:%i')", "TO_CHAR(c.updated_at, 'DD/MM/YYYY HH24:MI')");
         let ingreso = db.sql("DATE_FORMAT(e.ingreso_at, '%d/%m/%Y %H:%i')", "TO_CHAR(e.ingreso_at, 'DD/MM/YYYY HH24:MI')");
-        type Detalle = (String, String, String, Option<String>, String, Option<String>, Option<u64>, Option<String>, Option<String>, Option<String>);
-        let (codigo, unidad, habitacion, piso, estado, actualizado, estancia, paciente, ingreso, procedencia): Detalle = db.exec_first(
+        let filiacion = super::filiacion::faltantes_sql();
+        type Detalle = (String, String, String, Option<String>, String, Option<String>, Option<u64>, Option<String>, Option<String>, Option<String>, Option<u8>);
+        let (codigo, unidad, habitacion, piso, estado, actualizado, estancia, paciente, ingreso, procedencia, faltantes): Detalle = db.exec_first(
             format!("SELECT c.codigo,c.unidad,c.habitacion,piso.nombre,
                 CASE WHEN e.id IS NOT NULL THEN 'ocupada' ELSE c.estado END,{actualizado},
-                e.id,NULLIF(TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),''),{ingreso},e.procedencia
+                e.id,NULLIF(TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),''),{ingreso},e.procedencia,
+                CASE WHEN p.id IS NOT NULL THEN {filiacion} END
                 FROM hosp_camas c
                 LEFT JOIN hosp_habitaciones h ON h.id_empresa=c.id_empresa AND h.unidad=c.unidad AND h.nombre=c.habitacion
                 LEFT JOIN hosp_pisos piso ON piso.id=h.id_piso AND piso.id_empresa=h.id_empresa
@@ -891,6 +894,7 @@ async fn detalle_cama(
             "paciente": paciente,
             "ingreso": ingreso,
             "procedencia": procedencia.as_deref().map(|valor| etiqueta(PROCEDENCIAS, valor)),
+            "datos_faltantes": faltantes.map(super::filiacion::campos_faltantes),
             "url": format!("/hospital/estancias/{id}"),
         }));
         Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(json!({
@@ -1034,7 +1038,7 @@ async fn ficha(
         }
         html.push_str(&super::vista::encabezado_estancia(&paciente, &[
             ("Unidad", nombre_unidad(&unidad)), ("Estado", if egreso.is_some() { "Egresada" } else { "Activa" }),
-        ], &acciones));
+        ], &acciones, &super::filiacion::aviso_estancia(db,&sesion,id,&unidad,egreso.is_none())?));
         let mut resumen = String::from(r#"<section class="amb-panel amb-patient-details"><div class="amb-panel-head">
             <h2>Datos principales de la estancia</h2></div><div class="amb-patient-strip">"#);
         for (nombre,valor) in [

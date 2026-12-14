@@ -167,6 +167,7 @@ pub(super) fn pagina(
         vista::tarjeta(&ruta, "Medicación activa", "Tratamientos en curso", "capsule"),
         vista::tarjeta(&format!("{ruta}?vista=historica"), "Medicación anterior", "Tratamientos suspendidos o finalizados", "history"),
         e(&turno.paciente)).unwrap();
+    html.push_str(&super::filiacion::aviso(super::filiacion::de_turno(db, empresa, turno.id)?, false));
     if filtros.get("guardado").is_some_and(|v| v == "1") {
         html.push_str(
             r#"<p class="amb-clinical-status" role="status">Medicación actualizada.</p>"#,

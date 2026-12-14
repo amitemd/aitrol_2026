@@ -288,7 +288,8 @@ async fn pantalla(
             let fecha_salida=salida.as_ref().map(|(_,_,fecha)| super::listado::fecha_visible(fecha));
             let mut estados=vec![("Estado en Emergencia",estado.as_str()),("Prioridad",prioridad(nivel).unwrap_or("Sin nivel"))];
             if let Some(fecha)=fecha_salida.as_deref() { estados.push(("Salida",fecha)); }
-            html.push_str(&super::vista::encabezado_estancia(&ingreso.paciente,&estados,&enlaces));
+            html.push_str(&super::vista::encabezado_estancia(&ingreso.paciente,&estados,&enlaces,
+                &super::filiacion::aviso_estancia(db,&sesion,id,"emergencia",ingreso.activo)?));
             let base = format!("{RUTA_EMERGENCIA}?estancia={id}");
             let mut vista = VistaEstancia::nueva(base, &q);
             if !q.contains_key("trabajo") && !q.contains_key("consulta") {
@@ -379,8 +380,9 @@ async fn pantalla(
             let fase = listado::opcion(&q, "fase", &fases)?;
             let nivel = listado::opcion(&q, "prioridad", &niveles)?;
             let fase_activa = if fase == "salidas" { "" } else { fase };
+            let filiacion = super::filiacion::faltantes_sql();
             let mut sql = format!("SELECT e.id,TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),CONCAT_WS('',m.created_at),COALESCE(h.fase,'sin_triaje'),h.nivel,
-                salida.unidad,CASE WHEN salida.tipo='egreso' THEN e.egreso END
+                salida.unidad,CASE WHEN salida.tipo='egreso' THEN e.egreso END,{filiacion}
                 FROM hosp_estancias e JOIN personas p ON p.id=e.id_persona JOIN hosp_movimientos m ON m.id=({MOVIMIENTO})
                 LEFT JOIN hosp_emergencia_eventos h ON h.id=(SELECT r.id FROM hosp_emergencia_eventos r WHERE r.id_movimiento=m.id ORDER BY r.id DESC LIMIT 1)
                 LEFT JOIN hosp_movimientos salida ON salida.id=({SALIDA})
@@ -393,7 +395,7 @@ async fn pantalla(
             filtro.aplicar(&mut sql, &mut valores, listado::PACIENTE, Some("m.created_at"));
             sql.push_str(" ORDER BY COALESCE(h.nivel,6),m.id LIMIT 26 OFFSET ?");
             valores.push(((pagina - 1) * 25).into());
-            type Fila = (u64, String, String, String, Option<u8>, Option<String>, Option<String>);
+            type Fila = (u64, String, String, String, Option<u8>, Option<String>, Option<String>, u8);
             let filas: Vec<Fila> = db.exec(sql, mysql::Params::Positional(valores))?;
             let mut accesos = vec![
                 ("/hospital/servicios/emergencia?fase=sin_triaje", "Sin triaje", "Pacientes por clasificar", "clipboard2-plus"),
@@ -414,11 +416,12 @@ async fn pantalla(
                 listado::vacio(&mut html, "Sin pacientes en esta selección.", "ambulance");
             } else {
                 html.push_str(r#"<div class="amb-table-wrap"><table class="amb-table"><thead><tr><th>Ingreso a Emergencia</th><th>Paciente</th><th>Estado en Emergencia</th><th>Prioridad</th><th>Acción</th></tr></thead><tbody>"#);
-                for (id, paciente, ingreso, fase_clinica, nivel, destino, egreso) in filas.iter().take(25) {
+                for (id, paciente, ingreso, fase_clinica, nivel, destino, egreso, filiacion) in filas.iter().take(25) {
                     let estado = if fase == "salidas" && destino.is_none() { "Atención cerrada".into() } else {
                         estado_atencion(fase_clinica,destino.as_deref(),egreso.as_deref())
                     };
-                    write!(html,r#"<tr><td>{}</td><td><strong>{}</strong></td><td><span class="amb-badge">{}</span></td><td>{}</td><td><a class="amb-btn amb-small" href="{RUTA_EMERGENCIA}?estancia={id}">Abrir atención</a></td></tr>"#,
+                    let aviso = super::filiacion::aviso(Some(*filiacion),true);
+                    write!(html,r#"<tr><td>{}</td><td><strong>{}</strong>{aviso}</td><td><span class="amb-badge">{}</span></td><td>{}</td><td><a class="amb-btn amb-small" href="{RUTA_EMERGENCIA}?estancia={id}">Abrir atención</a></td></tr>"#,
                         listado::fecha_visible(ingreso), e(paciente), e(&estado), prioridad(*nivel).unwrap_or("Sin nivel")).unwrap();
                 }
                 html.push_str("</tbody></table></div>");

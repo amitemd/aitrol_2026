@@ -56,7 +56,7 @@ pub struct SeccionClinica {
 pub const SECCIONES_CLINICAS: &[SeccionClinica] = &[
     SeccionClinica { clave: "triaje", nombre: "Triaje", icono: "activity", tipos: &["triaje"] },
     SeccionClinica { clave: "consulta", nombre: "Consultas y evoluciones", icono: "activity", tipos: &["consulta", "evolucion"] },
-    SeccionClinica { clave: "recetas", nombre: "Recetas", icono: "capsule", tipos: &["receta"] },
+    SeccionClinica { clave: "recetas", nombre: "Medicamentos", icono: "capsule", tipos: &["receta"] },
     SeccionClinica { clave: "ordenes", nombre: "Órdenes e interconsultas", icono: "clipboard2-plus", tipos: &["orden_lab", "orden_imagen", "orden_proc", "interconsulta"] },
     SeccionClinica { clave: "laboratorio", nombre: "Laboratorio", icono: "droplet", tipos: &["orden_lab", "resultado_lab"] },
     SeccionClinica { clave: "imagenes", nombre: "Imágenes y estudios", icono: "image", tipos: &["resultado_imagen"] },
@@ -246,6 +246,7 @@ pub struct Estancia {
     pub paciente: String,
     pub ingreso: String,
     pub cama: Option<String>,
+    pub filiacion: u8,
 }
 
 #[derive(Clone, Copy)]

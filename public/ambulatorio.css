@@ -670,3 +670,52 @@ select.select2-hidden-accessible + .select2-container { display: block; min-widt
 }
 
 .amb-form [data-pauta-personalizada][hidden], .amb-form [data-pauta-horas][hidden] { display: none; }
+
+.amb-filiacion-estado {
+    box-sizing: border-box;
+    max-width: 100%;
+    color: #643b13;
+    background: #fff5dd;
+    border: 1px solid #e7c580;
+    border-radius: 8px;
+    font-size: .85rem;
+    line-height: 1.4;
+}
+aside.amb-filiacion-estado {
+    display: flex;
+    align-items: flex-start;
+    gap: .55rem;
+    padding: .55rem .75rem;
+    border-inline-start: 3px solid #bd7b24;
+}
+.amb-filiacion-estado p { margin: .15rem 0 0; color: inherit; white-space: normal; }
+.amb-filiacion-estado svg { width: 1rem; height: 1rem; flex: none; vertical-align: -.17em; }
+aside.amb-filiacion-estado svg { margin-top: .07rem; }
+details.amb-filiacion-estado, .amb-filiacion-estado--completa {
+    display: block;
+    width: fit-content;
+    margin-block: .2rem 0;
+}
+.amb-filiacion-estado summary { padding: .22rem .45rem; cursor: pointer; white-space: normal; }
+.amb-filiacion-estado summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+details.amb-filiacion-estado p { max-width: 30ch; padding: 0 .45rem .35rem; }
+.amb-filiacion-estado--completa {
+    padding: .22rem .5rem;
+    color: #215449;
+    background: #e9f5ee;
+    border-color: #c7e3d4;
+    white-space: normal;
+}
+.amb-filiacion-estado--cama { padding: .22rem .5rem; white-space: normal; }
+.amb-filiacion-estado[hidden] { display: none; }
+.amb-filiacion-admision { min-width: 0; margin: 0 0 .75rem; padding: .65rem .8rem; border: 1px solid var(--amb-line, #cbd9e3); border-radius: 8px; }
+.amb-filiacion-admision legend { width: auto; float: none; margin: 0; padding-inline: .3rem; font-weight: 650; font-size: .95rem; }
+.amb-filiacion-caso { display: grid; gap: .35rem; }
+.amb-filiacion-caso details { width: min(100%, 46rem); border: 1px solid var(--amb-line, #cbd9e3); border-radius: 8px; padding: .3rem .7rem; }
+.amb-filiacion-caso summary { cursor: pointer; font-weight: 650; }
+.amb-filiacion-caso summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.amb-filiacion-caso form { margin-top: .55rem; }
+.amb-filiacion-caso [role="status"] { margin: 0; font-size: .85rem; }
+.amb-filiacion-formulario { display: grid; gap: .45rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+.amb-form [data-filiacion-campo][hidden], .amb-filiacion-caso [data-filiacion-editor][hidden] { display: none; }
+@media print { .amb-filiacion-estado, .amb-filiacion-caso { display: none; } }

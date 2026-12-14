@@ -58,6 +58,20 @@ async function consultarCama(boton, signal) {
     return respuesta.json();
 }
 
+function mostrarFiliacionCama(contenedor, faltantes) {
+    const aviso = contenedor.querySelector("[data-cama-filiacion]");
+    if (!aviso) return;
+    if (!Array.isArray(faltantes)) {
+        aviso.hidden = true;
+        aviso.textContent = "";
+        return;
+    }
+    const completa = faltantes.length === 0;
+    aviso.hidden = false;
+    aviso.classList.toggle("amb-filiacion-estado--completa", completa);
+    aviso.textContent = completa ? "Datos personales completos" : "Datos pendientes: " + faltantes.join(", ") + ".";
+}
+
 const fichaCama = tableroCamas?.querySelector("[data-hosp-bed-info]");
 if (fichaCama) {
     const titulo = fichaCama.querySelector("h3");
@@ -104,6 +118,7 @@ if (fichaCama) {
                 ingreso.textContent = datos.estancia.ingreso ? "Ingreso · " + datos.estancia.ingreso : "";
                 enlace.href = datos.estancia.url;
             }
+            mostrarFiliacionCama(estancia, datos.estancia?.datos_faltantes);
             const cama = boton.closest(".hosp-bed");
             cambiar.hidden = datos.estado === "ocupada" || !cama.querySelector("[data-hosp-bed-state]");
             reubicar.hidden = datos.estado === "ocupada" || !cama.querySelector("[data-hosp-move]");
@@ -165,6 +180,7 @@ if (typeof vistaRapidaCama?.showPopover === "function") {
         botonActivo?.removeAttribute("aria-describedby");
         if (vistaRapidaCama.matches(":popover-open")) vistaRapidaCama.hidePopover();
         for (const campo of vistaRapidaCama.querySelectorAll("dd, strong")) campo.textContent = "";
+        mostrarFiliacionCama(vistaRapidaCama, null);
         botonActivo = undefined;
     };
 
@@ -183,6 +199,7 @@ if (typeof vistaRapidaCama?.showPopover === "function") {
                 vistaRapidaCama.querySelector("[data-cama-ubicacion]").textContent = [datos.piso, datos.habitacion, datos.unidad].filter(Boolean).join(" · ");
                 vistaRapidaCama.querySelector("[data-cama-ingreso]").textContent = datos.estancia.ingreso || "Sin registrar";
                 vistaRapidaCama.querySelector("[data-cama-procedencia]").textContent = datos.estancia.procedencia || "Sin registrar";
+                mostrarFiliacionCama(vistaRapidaCama, datos.estancia.datos_faltantes);
                 vistaRapidaCama.showPopover();
                 const tarjeta = boton.closest(ocupada).getBoundingClientRect();
                 const {width, height} = vistaRapidaCama.getBoundingClientRect();
@@ -341,7 +358,8 @@ if (dialogoCamas) {
 
 const formulariosOcupados = new WeakSet();
 function formularioClinico(formulario) {
-    if (!(formulario instanceof HTMLFormElement) || formulario.method !== "post") return false;
+    if (!(formulario instanceof HTMLFormElement) || formulario.method !== "post"
+        || formulario.hasAttribute("data-filiacion-guardar")) return false;
     const destino = new URL(formulario.action);
     return destino.origin === location.origin && destino.pathname !== "/ambulatorio/buscar";
 }
@@ -1196,7 +1214,18 @@ if (ingresoHospitalario) {
         apellido: campos.namedItem("hosp_apellido"),
         nacimiento: campos.namedItem("hosp_nacimiento"),
     };
+    const filiacion = [...ingresoHospitalario.querySelectorAll("[data-filiacion-campo]")];
     let pacienteConsultado = false;
+
+    function habilitarFiliacion(mascara) {
+        for (const etiqueta of filiacion) {
+            const campo = etiqueta.querySelector("input, select");
+            const pendiente = (mascara & (1 << Number(etiqueta.dataset.filiacionCampo))) !== 0;
+            if (campo instanceof HTMLSelectElement) campo.disabled = !pendiente;
+            else campo.readOnly = !pendiente;
+            if (!Object.values(datosPaciente).includes(campo)) etiqueta.hidden = !pendiente;
+        }
+    }
 
     function filtrarCamas() {
         const anterior = cama.value;
@@ -1211,7 +1240,8 @@ if (ingresoHospitalario) {
     function cambiarDocumento() {
         aviso.textContent = "";
         if (!pacienteConsultado) return;
-        for (const campo of Object.values(datosPaciente)) campo.value = "";
+        for (const etiqueta of filiacion) etiqueta.querySelector("input, select").value = "";
+        habilitarFiliacion(255);
         pacienteConsultado = false;
     }
 
@@ -1245,8 +1275,12 @@ if (ingresoHospitalario) {
             }
             for (const [clave, campo] of Object.entries(datosPaciente)) campo.value = datos.persona[clave] ?? "";
             pacienteConsultado = true;
-            aviso.textContent = "Paciente encontrado. Completa los datos del ingreso.";
-            unidad.focus();
+            habilitarFiliacion(datos.persona.mascara ?? 255);
+            const primero = filiacion.map((etiqueta) => etiqueta.querySelector("input, select"))
+                .find((campo) => !campo.disabled && !campo.readOnly && !campo.closest("label").hidden);
+            aviso.textContent = primero ? "Paciente encontrado. Completa sus datos pendientes cuando estén disponibles."
+                : "Paciente encontrado. Continúa con los datos del ingreso.";
+            (primero || unidad).focus();
         } catch {
             aviso.textContent = "No se pudo consultar al paciente. Vuelve a intentarlo.";
         } finally {
@@ -1254,6 +1288,59 @@ if (ingresoHospitalario) {
         }
     });
 }
+
+document.addEventListener("submit", async (evento) => {
+    const formulario = evento.target;
+    if (!formulario.matches?.("[data-filiacion-guardar]")) return;
+    evento.preventDefault();
+    const panel = formulario.closest("[data-filiacion-caso]");
+    const editor = panel.querySelector("[data-filiacion-editor]");
+    const mensaje = panel.querySelector("[data-filiacion-mensaje]");
+    const boton = formulario.querySelector("button[type=submit]");
+    if (boton.disabled) return;
+    const datos = new URLSearchParams(new FormData(formulario));
+    if (![...datos.values()].some((valor) => valor.trim())) {
+        mensaje.hidden = false;
+        mensaje.textContent = "Ingresa al menos un dato para guardar.";
+        return;
+    }
+    boton.disabled = true;
+    mensaje.hidden = false;
+    mensaje.textContent = "Guardando datos personales…";
+    try {
+        const respuesta = await fetch(formulario.action, {
+            method: "POST", headers: {Accept: "application/json"}, body: datos, cache: "no-store",
+        });
+        const resultado = await respuesta.json().catch(() => ({}));
+        if (!respuesta.ok || !Number.isInteger(resultado.mascara) || !Array.isArray(resultado.faltantes)) {
+            mensaje.textContent = resultado.message || "No se pudieron guardar los datos personales.";
+            return;
+        }
+        formulario.reset();
+        const aviso = panel.querySelector(".amb-filiacion-estado");
+        const completa = resultado.mascara === 0;
+        aviso.classList.toggle("amb-filiacion-estado--completa", completa);
+        const titulo = completa ? "Datos personales completos" : "Datos personales incompletos";
+        aviso.setAttribute("aria-label", titulo);
+        aviso.querySelector("strong").textContent = titulo;
+        aviso.querySelector("p").textContent = completa ? "" : "Pendiente de registrar o revisar: " + resultado.faltantes.join(", ") + ".";
+        if (completa) aviso.querySelector("svg")?.remove();
+        for (const etiqueta of formulario.querySelectorAll("[data-filiacion-campo]")) {
+            etiqueta.hidden = (resultado.mascara & (1 << Number(etiqueta.dataset.filiacionCampo))) === 0;
+            etiqueta.querySelector("input, select").disabled = etiqueta.hidden;
+        }
+        if ((resultado.mascara & ~1) === 0) {
+            editor.hidden = true;
+            mensaje.tabIndex = -1;
+            mensaje.focus();
+        }
+        mensaje.textContent = resultado.message;
+    } catch {
+        mensaje.textContent = "No se pudo completar el guardado. Revisa la conexión e inténtalo de nuevo.";
+    } finally {
+        boton.disabled = false;
+    }
+});
 
 for (const pauta of document.querySelectorAll("[data-pauta-receta]")) {
     const form = pauta.closest("form");

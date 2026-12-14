@@ -312,7 +312,8 @@ async fn consumos(
         let ruta=format!("/hospital/estancias/{id}/consumos");
         let mut html=inicio_ficha(&s,&unidad,"Consumos de la estancia");
         let enlaces=format!(r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}">Ficha de estancia</a>"#);
-        html.push_str(&super::vista::encabezado_estancia(&paciente,&[("Estancia",&id.to_string())],&enlaces));
+        html.push_str(&super::vista::encabezado_estancia(&paciente,&[("Estancia",&id.to_string())],&enlaces,
+            &super::filiacion::aviso_estancia(db,&s,id,&unidad,activa)?));
         let seleccion=q.get("solicitud").and_then(|v|v.parse::<u64>().ok());
         let dosis=q.get("dosis").and_then(|v|v.parse::<u64>().ok());
         let dosis_elegida=dosis::panel(&mut html,db,&s,id,activa,cifrado.as_deref(),seleccion,dosis,false)?;
@@ -452,6 +453,12 @@ async fn registrar(
             if tipo == "medicamento" && let Some((_,contenido)) = &origen {
                 dosis::validar_para_administracion(db,dosis,orden)?;
                 let prescripcion = cifrado.abrir(contenido).map_err(|_|Error::Base)?;
+                if prescripcion["destino_medicamento"] == "paciente" {
+                    return Err(Error::Conflicto("Esta prescripción está indicada para entrega al alta."));
+                }
+                if let Some(orden) = orden {
+                    super::dispensacion::validar_entrega_enfermeria(db,orden)?;
+                }
                 match prescripcion["id_producto"].as_u64() {
                     Some(prescrito) if prescrito == producto => (),
                     Some(_) => return Err(Error::Campo("id_producto","Selecciona el medicamento indicado en la prescripción.")),

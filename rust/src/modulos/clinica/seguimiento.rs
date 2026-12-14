@@ -196,6 +196,8 @@ pub(super) fn bandeja(
     if filas.is_empty() {
         html.push_str(r#"<p class="amb-muted">No hay seguimientos con estos filtros.</p>"#);
     }
+    let filiaciones = super::filiacion::de_turnos(db, empresa, filas.iter().take(PAGINA as usize).map(|fila|fila.1))
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     for (id, turno, tipo, paciente, _, _, profesional, estado, prioridad, vence, _, _) in
         filas.iter().take(PAGINA as usize)
     {
@@ -216,7 +218,8 @@ pub(super) fn bandeja(
                 format!("Vence {}{marca}", vista::dia(fecha))
             },
         );
-        write!(html, r#"<article class="amb-record"><strong>{} · {t}</strong><p><span class="amb-badge {clase}">{}</span> · {} · {fecha}</p>
+        let aviso = super::filiacion::aviso(filiaciones.get(turno).copied(),true);
+        write!(html, r#"<article class="amb-record"><strong>{} · {t}</strong>{aviso}<p><span class="amb-badge {clase}">{}</span> · {} · {fecha}</p>
             <p>Responsable: {}</p><div class="amb-actions"><a class="amb-btn amb-small amb-primary" href="{RUTA}/{id}">Abrir seguimiento</a>
             <a class="amb-btn amb-small" href="/ambulatorio/turnos/{turno}">Abrir ficha</a></div></article>"#,
             e(paciente), e(estado), e(prioridad), e(profesional)).unwrap();
@@ -277,6 +280,7 @@ pub(super) fn detalle(
         vista::tarjeta(ruta_bandeja, "Bandeja clínica", "Volver a los seguimientos", "clipboard2-plus"),
         vista::tarjeta(&format!("/ambulatorio/turnos/{turno}?panel={panel}#panel-clinico"), "Ficha del paciente", "Consultar la atención de origen", "activity"),
         e(&paciente), e(vista::etiqueta(estados(&tipo), &estado)), e(vista::etiqueta(PRIORIDADES, &prioridad)), e(&responsable)).unwrap();
+    html.push_str(&super::filiacion::aviso(super::filiacion::de_turno(db, empresa, turno)?, false));
     if let Some(fecha) = &vence {
         write!(html, "<p>Vence {}</p>", vista::dia(fecha)).unwrap();
     }

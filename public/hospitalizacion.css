@@ -309,6 +309,8 @@
     flex-wrap: wrap;
     gap: .5rem;
 }
+.hosp-accesos-medicos nav.hosp-service-grid { display: grid; }
+.hosp-accesos-medicos .hosp-service[aria-current="page"] { outline: 2px solid var(--amb-accent); outline-offset: -2px; }
 .hosp-filtro-resultados { margin-block-end: .65rem; }
 .hosp-accesos-medicos [aria-current="true"], .hosp-filtro-resultados [aria-current="true"] {
     outline: 2px solid currentColor;

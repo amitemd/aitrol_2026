@@ -471,6 +471,10 @@ pub(super) fn retirar(
             AND (id_usuario=? OR ?) AND tipo IN ('receta','receta_eliminada') FOR UPDATE",(id,turno,actor,administrador))?
             .ok_or(Error::NoEncontrado)?;
         if tipo=="receta_eliminada" {return Ok(());}
+        if crate::modulos::panel::infraestructura::existe(db,super::dispensacion::TABLA,None)?
+            && db.exec_first::<u64,_>("SELECT id FROM hosp_dispensaciones WHERE id_registro=?",(id,))?.is_some() {
+            return Err(Error::Campo("receta","Farmacia ya entregó este medicamento. Conserva la prescripción en el historial."));
+        }
         let mut contenido=cifrado.abrir(&contenido).map_err(|_|Error::Cifrado)?;
         let ahora=db.sql("DATE_FORMAT(UTC_TIMESTAMP(),'%Y-%m-%dT%H:%i:%s+00:00')","to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS') || '+00:00'");
         let fecha:String=db.exec_first(format!("SELECT {ahora}"),())?.ok_or(Error::Base)?;

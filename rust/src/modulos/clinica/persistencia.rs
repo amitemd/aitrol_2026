@@ -974,7 +974,8 @@ impl Repositorio for DatosClinicos<'_> {
             "DATE_FORMAT(e.ingreso_at, '%d/%m/%Y %H:%i')",
             "TO_CHAR(e.ingreso_at, 'DD/MM/YYYY HH24:MI')",
         );
-        let mut sql = format!("SELECT e.id, TRIM(CONCAT_WS(' ', p.nombre, p.apellido)), {fecha}, c.codigo
+        let filiacion = super::filiacion::faltantes_sql();
+        let mut sql = format!("SELECT e.id, TRIM(CONCAT_WS(' ', p.nombre, p.apellido)), {fecha}, c.codigo, {filiacion}
              FROM hosp_estancias e
              JOIN personas p ON p.id = e.id_persona
              LEFT JOIN hosp_camas c ON c.id = e.id_cama AND c.id_empresa = e.id_empresa
@@ -983,14 +984,15 @@ impl Repositorio for DatosClinicos<'_> {
         filtro.aplicar(&mut sql, &mut params, listado::PACIENTE, Some("e.ingreso_at"));
         sql.push_str(" ORDER BY e.ingreso_at DESC,e.id DESC LIMIT 21 OFFSET ?");
         params.push((u64::from(pagina - 1) * 20).into());
-        let filas: Vec<(u64, String, String, Option<String>)> = self.0.exec(sql, Params::Positional(params))?;
+        let filas: Vec<(u64, String, String, Option<String>, u8)> = self.0.exec(sql, Params::Positional(params))?;
         Ok(filas
             .into_iter()
-            .map(|(id, paciente, ingreso, cama)| Estancia {
+            .map(|(id, paciente, ingreso, cama, filiacion)| Estancia {
                 id,
                 paciente,
                 ingreso,
                 cama,
+                filiacion,
             })
             .collect())
     }

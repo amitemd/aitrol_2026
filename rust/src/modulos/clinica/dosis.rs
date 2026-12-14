@@ -32,7 +32,11 @@ pub(super) async fn programar(State(estado):State<Estado>,headers:HeaderMap,Path
             let prescripcion:String=db.exec_first("SELECT contenido FROM hosp_solicitudes WHERE id=? AND id_estancia=?
                 AND area='farmacia' AND estado IN ('pendiente','en_atencion','completada')",(orden,id))?
                 .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
-            if cifrado.abrir(&prescripcion).map_err(|_|Error::Base)?["id_producto"].as_u64().is_none() {
+            let prescripcion = cifrado.abrir(&prescripcion).map_err(|_|Error::Base)?;
+            if prescripcion["destino_medicamento"] == "paciente" {
+                return Err(Error::Conflicto("Esta prescripción está indicada para entrega al alta."));
+            }
+            if prescripcion["id_producto"].as_u64().is_none() {
                 return Err(Error::Campo("id_solicitud","Registra una prescripción vinculada a un medicamento del catálogo."));
             }
             let fecha=db.sql("CAST(? AS DATETIME)","CAST(? AS TIMESTAMP)");
@@ -138,7 +142,7 @@ pub(super) fn panel(
         let mut opciones=String::new();
         for (orden,contenido) in ordenes {
             let datos=cifrado.and_then(|c|c.abrir(&contenido).ok()).unwrap_or_default();
-            if datos["id_producto"].as_u64().is_some() {
+            if datos["id_producto"].as_u64().is_some() && datos["destino_medicamento"] != "paciente" {
                 let marca=if seleccion==Some(orden) {" selected"} else {""};
                 write!(opciones,r#"<option value="{orden}"{marca}>#{orden} · {}</option>"#,
                     e(datos["titulo"].as_str().unwrap_or("Prescripción"))).unwrap();

@@ -2182,6 +2182,7 @@ mod pruebas {
             let ruta = format!("{bandeja}/{resultado}");
             let listado = pedir("GET", bandeja, &sesion, "", 200);
             assert!(listado.contains(&ruta) && listado.contains("cache-control: private, no-store"));
+            assert!(listado.contains("Faltan 6 datos personales") && listado.contains("fecha de nacimiento"));
             let por_paciente = format!("{bandeja}?turno={turno}");
             assert!(pedir("GET", &por_paciente, &sesion, "", 200).contains(&ruta));
             pedir("GET", &por_paciente, &otra, "", 404);
@@ -2191,7 +2192,11 @@ mod pruebas {
             let formulario = pedir("GET", &control, &sesion, "", 200);
             assert!(formulario.contains("Agendar control") && formulario.contains(&format!(r#"value="SEG-{sufijo}""#)));
             pedir("GET", &control, &otra, "", 404);
-            assert!(pedir("GET", &format!("/ambulatorio/turnos/{turno}?panel=biopsias"), &sesion, "", 200).contains(&ruta));
+            let ficha = pedir("GET", &format!("/ambulatorio/turnos/{turno}?panel=biopsias"), &sesion, "", 200);
+            assert!(ficha.contains(&ruta) && ficha.contains("Datos personales incompletos") && ficha.contains("Completar datos personales"));
+            let datos_personales = format!("/ambulatorio/turnos/{turno}/datos-personales");
+            pedir("POST", &datos_personales, &otra, "hosp_celular=0990123456", 404);
+            pedir("POST", &datos_personales, &sesion, "hosp_celular=0990123456", 303);
             pedir("GET", &ruta, &otra, "", 404);
             let ajeno_form = format!("revision=0&responsable={ajeno}&prioridad=critica&estado=pendiente");
             pedir("POST", &ruta, &otra, &ajeno_form, 404);
@@ -2201,6 +2206,7 @@ mod pruebas {
             pedir("POST", &ruta, &sesion, &asignacion, 409);
             assert!(pedir("GET", &format!("{bandeja}?alcance=mios"), &delegada, "", 200).contains("Plazo vencido"));
             let mut db = Conexion::abrir(base).unwrap();
+            assert_eq!(db.exec_first::<String,_>("SELECT celular FROM personas WHERE id=?",(persona,)).unwrap().as_deref(),Some("0990123456"));
             let fecha_control = db.exec_first::<String,_>("SELECT TO_CHAR(CURRENT_DATE + 2, 'YYYY-MM-DD')", ()).unwrap().unwrap();
             let reservar = format!("tipo_documento=3&amb_documento=SEG-{sufijo}&tipo=consulta&id_profesional={profesional}&inicio={fecha_control}T10%3A00&duracion=30");
             pedir("POST", "/ambulatorio/turnos", &sesion, &reservar, 303);
@@ -2969,6 +2975,156 @@ mod pruebas {
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test]
     #[ignore = "requiere PostgreSQL local descartable aitrol_pruebas"]
+    async fn comunicacion_de_resultados_criticos_permanece_hasta_confirmar_en_postgresql() {
+        use std::io::{Read, Write};
+
+        let perfil = std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+        let valores: HashMap<_,_> = dotenvy::from_path_iter(perfil).unwrap().map(Result::unwrap).collect();
+        assert_eq!(valores["DB_HOST"], "127.0.0.1");
+        assert_eq!(valores["DB_DATABASE"], "aitrol_pruebas");
+        let base = configurar_base(&valores).unwrap();
+        let mut db = Conexion::abrir(base.clone()).unwrap();
+        assert_eq!(db.exec_first::<String,_>("SELECT current_database()",()).unwrap().as_deref(),Some("aitrol_pruebas"));
+
+        let mut empresa = |indice| {
+            let ruc = format!("6{:012}", 10 * std::process::id() + indice);
+            db.exec_first::<u64,_>("INSERT INTO erp_empresas (ruc,razon_social,configuracion_inicial_pendiente)
+                VALUES (?,'Comunicación clínica de prueba',FALSE) RETURNING id",(ruc,)).unwrap().unwrap()
+        };
+        let propia = empresa(1);
+        let externa = empresa(2);
+        let mut usuario = |empresa, nombre, admin| {
+            db.exec_first::<u64,_>("INSERT INTO users (id_empresa,name,email,is_admin,password)
+                VALUES (?,?,?,?,'sesión sintética') RETURNING id",
+                (empresa,nombre,format!("comunicacion-{nombre}-{empresa}@example.invalid"),admin)).unwrap().unwrap()
+        };
+        let revisor = usuario(propia,"Revisor",true);
+        let cobertura = usuario(propia,"Cobertura",true);
+        let ajeno = usuario(externa,"Externo",true);
+        let restringido = usuario(propia,"Restringido",false);
+        let persona = db.exec_first::<u64,_>("INSERT INTO personas (nombre,apellido)
+            VALUES ('Paciente','Ficticio') RETURNING id",()).unwrap().unwrap();
+        let cifrado = Arc::new(crate::modulos::clinica::cifrado::CifradoClinico::nuevo(&"C".repeat(32),"").unwrap());
+        let motivo = cifrado.cifrar(b"Motivo ficticio".to_vec()).unwrap();
+        let estancia = db.exec_first::<u64,_>("INSERT INTO hosp_estancias
+            (id_empresa,id_persona,id_persona_activa,id_ingreso,unidad,procedencia,motivo,ingreso_at)
+            VALUES (?,?,?,?,'hospitalizacion','emergencia',?,CURRENT_TIMESTAMP AT TIME ZONE 'UTC') RETURNING id",
+            (propia,persona,persona,revisor,motivo)).unwrap().unwrap();
+        let contenido = cifrado.sellar_valor(&json!({"titulo":"Informe ficticio"})).unwrap();
+        let orden = db.exec_first::<u64,_>("INSERT INTO hosp_solicitudes
+            (id_estancia,id_usuario,clave,area,estado,prioridad,contenido,created_at,updated_at)
+            VALUES (?,?,'aba00000-0000-4000-8000-000000000001','laboratorio','completada','normal',?,
+                    CURRENT_TIMESTAMP AT TIME ZONE 'UTC',CURRENT_TIMESTAMP AT TIME ZONE 'UTC') RETURNING id",
+            (estancia,revisor,contenido)).unwrap().unwrap();
+        let informe = db.exec_first::<u64,_>("INSERT INTO hosp_solicitud_eventos
+            (id_solicitud,id_usuario,estado,detalle,created_at)
+            VALUES (?,?,'completada',?,(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')-INTERVAL '2 minutes') RETURNING id",
+            (orden,revisor,cifrado.cifrar(b"Informe ficticio".to_vec()).unwrap())).unwrap().unwrap();
+        db.exec_drop("INSERT INTO hosp_solicitud_eventos (id_solicitud,id_usuario,estado,created_at)
+            VALUES (?,?,'informe_critico',CURRENT_TIMESTAMP AT TIME ZONE 'UTC')",(orden,revisor)).unwrap();
+        let (momento, plazo, nuevo_plazo): (String,String,String) = db.exec_first(r#"SELECT
+            TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'America/Guayaquil','YYYY-MM-DD"T"HH24:MI'),
+            TO_CHAR((CURRENT_TIMESTAMP AT TIME ZONE 'America/Guayaquil')+INTERVAL '2 hours','YYYY-MM-DD"T"HH24:MI'),
+            TO_CHAR((CURRENT_TIMESTAMP AT TIME ZONE 'America/Guayaquil')+INTERVAL '3 hours','YYYY-MM-DD"T"HH24:MI')"#,()).unwrap().unwrap();
+
+        let mut estado = estado_prueba();
+        estado.base = base.clone();
+        estado.cifrado_clinico = Some(cifrado);
+        let cookie = |id| emitir_sesion(&estado, &HeaderMap::new(), id, false).headers()[header::SET_COOKIE]
+            .to_str().unwrap().split(';').next().unwrap().to_owned();
+        let (sesion, suplente, externa, sin_permiso) = (cookie(revisor),cookie(cobertura),cookie(ajeno),cookie(restringido));
+        let app = crate::modulos::clinica::http::rutas(None).with_state(estado);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let direccion = listener.local_addr().unwrap();
+        let servidor = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let resultado = tokio::task::spawn_blocking(move || {
+            let peticion = |metodo: &str, ruta: &str, cookie: &str, cuerpo: &str, esperado: u16| {
+                let mut tcp = std::net::TcpStream::connect(direccion).unwrap();
+                tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                write!(tcp, "{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {cookie}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}", cuerpo.len()).unwrap();
+                let mut respuesta = String::new();
+                tcp.read_to_string(&mut respuesta).unwrap();
+                assert!(respuesta.starts_with(&format!("HTTP/1.1 {esperado} ")), "{metodo} {ruta}: {respuesta:.300}");
+                respuesta
+            };
+            let ficha = format!("/hospital/servicios/laboratorio/solicitudes/{orden}");
+            let comunicacion = format!("{ficha}/comunicacion");
+            let por_comunicar = "/hospital/pendientes?tarea=comunicacion";
+            let vencidas = format!("{por_comunicar}&vencidas=1");
+            let mis_pendientes = format!("{por_comunicar}&mis=1");
+            let mis_vencidas = format!("{por_comunicar}&mis=1&vencidas=1");
+            let contacto = format!("informe={informe}&canal=telefonico&momento={momento}");
+            let intento_sin_plazo = format!("{contacto}&destino=paciente&resultado=pendiente&nota=Reintentar+el+contacto");
+            let intento = format!("{intento_sin_plazo}&proximo_contacto={plazo}");
+
+            peticion("POST",&comunicacion,&sesion,&intento,409);
+            assert!(!peticion("GET",por_comunicar,&sesion,"",200).contains(&ficha));
+            peticion("POST",&format!("{ficha}/revision"),&sesion,"seguimiento=Seguimiento+ficticio",303);
+            let pendientes = peticion("GET",por_comunicar,&sesion,"",200);
+            assert!(pendientes.contains(&ficha) && pendientes.contains("Responsable: Revisor"));
+            assert!(pendientes.contains("Sin próximo contacto"));
+            assert!(peticion("GET",&mis_pendientes,&sesion,"",200).contains(&ficha));
+            assert!(!peticion("GET",&mis_pendientes,&suplente,"",200).contains(&ficha));
+            assert!(!peticion("GET",&vencidas,&sesion,"",200).contains(&ficha));
+            assert!(!peticion("GET",por_comunicar,&externa,"",200).contains(&ficha));
+            peticion("POST",&comunicacion,&externa,&intento,404);
+            peticion("POST",&comunicacion,&sin_permiso,&intento,403);
+            peticion("POST",&comunicacion,&suplente,&intento,422);
+            peticion("POST",&comunicacion,&sesion,&intento.replace(&momento,"2000-01-01T00%3A00"),422);
+            peticion("POST",&comunicacion,&sesion,&intento_sin_plazo,422);
+            peticion("POST",&comunicacion,&sesion,&format!("{intento_sin_plazo}&proximo_contacto={momento}"),422);
+
+            let intento_cubierto = format!("{intento}&cobertura=Relevo+de+turno");
+            peticion("POST",&comunicacion,&suplente,&intento_cubierto,303);
+            peticion("POST",&comunicacion,&suplente,&intento_cubierto,303);
+            let entrega = format!("{contacto}&destino=equipo&receptor=Equipo+receptor&resultado=confirmada&nota=Continua+seguimiento&proximo_contacto={nuevo_plazo}");
+            peticion("POST",&comunicacion,&sesion,&entrega,303);
+            let programado = peticion("GET",por_comunicar,&sesion,"",200);
+            assert!(programado.contains("Contacto programado") && programado.contains(&nuevo_plazo[11..]));
+            assert!(!peticion("GET",&vencidas,&sesion,"",200).contains(&ficha));
+            let historial = peticion("GET",&ficha,&sesion,"",200);
+            assert!(historial.contains("Intento de contacto pendiente de confirmación") && historial.contains("Reintentar el contacto"));
+            assert!(historial.contains("Informe entregado al profesional") && historial.contains("Continua seguimiento"));
+            assert!(historial.contains("Comunicación pendiente con el paciente o su representante"));
+            assert!(historial.contains("Próximo contacto (Guayaquil)"));
+
+            let mut db = Conexion::abrir(base).unwrap();
+            let guardado: String = db.exec_first(r#"SELECT TO_CHAR(proximo_contacto_at-INTERVAL '5 hours','YYYY-MM-DD"T"HH24:MI')
+                FROM hosp_solicitud_eventos WHERE id_solicitud=? AND estado='informe_entrega'"#,(orden,)).unwrap().unwrap();
+            assert_eq!(guardado,nuevo_plazo);
+            db.exec_drop("UPDATE hosp_solicitud_eventos SET proximo_contacto_at=(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')-INTERVAL '1 minute'
+                WHERE id_solicitud=? AND estado='informe_entrega'",(orden,)).unwrap();
+            let vencido = peticion("GET",&mis_vencidas,&sesion,"",200);
+            assert!(vencido.contains(&ficha) && vencido.contains("Contacto vencido"));
+            assert!(!peticion("GET",&mis_vencidas,&suplente,"",200).contains(&ficha));
+            assert!(peticion("GET",&vencidas,&suplente,"",200).contains(&ficha));
+            db.exec_drop("UPDATE hosp_estancias SET id_persona_activa=NULL,egreso='alta',id_egreso=?,
+                egreso_at=CURRENT_TIMESTAMP AT TIME ZONE 'UTC' WHERE id=?",(revisor,estancia)).unwrap();
+            let egresada = peticion("GET",por_comunicar,&sesion,"",200);
+            assert!(egresada.contains(&ficha) && egresada.contains("Egresada"));
+            let confirmado = format!("{contacto}&destino=representante&receptor=Representante+de+prueba&resultado=confirmada&nota=Confirmacion+de+contacto");
+            peticion("POST",&comunicacion,&sesion,&confirmado,303);
+            peticion("POST",&comunicacion,&sesion,&confirmado,303);
+            peticion("POST",&comunicacion,&sesion,&confirmado.replace("Confirmacion+de+contacto","Otro+contacto"),409);
+            assert!(!peticion("GET",por_comunicar,&sesion,"",200).contains(&ficha));
+            assert!(!peticion("GET",&vencidas,&sesion,"",200).contains(&ficha));
+            let comunicada = peticion("GET",&ficha,&sesion,"",200);
+            assert!(comunicada.contains("Comunicación con el paciente o su representante confirmada")
+                && comunicada.contains("Representante de prueba") && !comunicada.contains("Registrar contacto"));
+            let contactos: Vec<(String,String)> = db.exec("SELECT estado,detalle FROM hosp_solicitud_eventos
+                WHERE id_solicitud=? AND estado IN ('informe_intento','informe_entrega','informe_avisado') ORDER BY id",
+                (orden,)).unwrap();
+            assert_eq!(contactos.iter().map(|(estado,_)|estado.as_str()).collect::<Vec<_>>(),
+                ["informe_intento","informe_entrega","informe_avisado"]);
+            assert!(!contactos[2].1.contains("Representante de prueba"));
+        }).await;
+        servidor.abort();
+        resultado.unwrap();
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test]
+    #[ignore = "requiere PostgreSQL local descartable aitrol_pruebas"]
     async fn servicios_hospitalarios_comparten_la_estancia_en_postgresql() {
         use std::io::{Read, Write};
 
@@ -3001,6 +3157,9 @@ mod pruebas {
         let propia_admin = usuario(propia, true);
         let ajena_admin = usuario(ajena, true);
         let restringida = usuario(propia, false);
+        let respaldo: u64 = db.exec_first("INSERT INTO users (id_empresa,name,email,is_admin,password)
+            VALUES (?,'Respaldo ficticio',?,TRUE,'sesión sintética') RETURNING id",
+            (propia,format!("hosp-respaldo-{propia}@example.invalid"))).unwrap().unwrap();
         let mut estado = estado_prueba();
         estado.base = base.clone();
         estado.cifrado_clinico = Some(Arc::new(
@@ -3011,6 +3170,7 @@ mod pruebas {
         let propia_sesion = sesion(propia_admin);
         let ajena_sesion = sesion(ajena_admin);
         let restringida_sesion = sesion(restringida);
+        let respaldo_sesion = sesion(respaldo);
         let app = crate::modulos::clinica::http::rutas(None).with_state(estado);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let direccion = listener.local_addr().unwrap();
@@ -3039,7 +3199,7 @@ mod pruebas {
             }
             for (area, listado) in [
                 ("emergencia", "Pacientes de Emergencia"), ("cirugia", "Censo de pacientes"),
-                ("laboratorio", "Pedidos de laboratorio"), ("farmacia", "Solicitudes de dispensación"),
+                ("laboratorio", "Pedidos de laboratorio"), ("farmacia", "Entrega de medicamentos"),
                 ("imagenes", "Estudios de imágenes"), ("ucin", "Seguimiento neonatal"),
                 ("uci", "Seguimiento en cuidados intensivos"), ("hospitalizacion", "Evolución de pacientes hospitalizados"),
                 ("enfermeria", "Cuidados y entregas de turno"), ("ordenes", "Órdenes clínicas"),
@@ -3069,7 +3229,21 @@ mod pruebas {
             let ficha = format!("/hospital/estancias/{estancia}");
             let atencion = format!("{emergencia}?estancia={estancia}");
             let cola = format!("{emergencia}?fase=sin_triaje&q=PacienteFicticio");
-            assert!(peticion("GET", &cola, &propia_sesion, "", 200).contains(&atencion));
+            let listado = peticion("GET", &cola, &propia_sesion, "", 200);
+            assert!(listado.contains(&atencion) && listado.contains("Faltan 6 datos personales") && listado.contains("fecha de nacimiento"));
+            let identidad = peticion("GET", &atencion, &propia_sesion, "", 200);
+            assert!(identidad.contains("Datos personales incompletos") && identidad.contains("teléfono o celular"));
+            assert!(identidad.contains("Completar datos personales") && identidad.contains("data-filiacion-guardar"));
+            peticion("GET", &atencion, &ajena_sesion, "", 404);
+            let datos_personales = format!("{ficha}/datos-personales");
+            peticion("POST", &datos_personales, &ajena_sesion, "hosp_email=ajeno%40example.invalid", 404);
+            peticion("POST", &datos_personales, &restringida_sesion, "hosp_email=sinpermiso%40example.invalid", 403);
+            peticion("POST", &datos_personales, &propia_sesion, "hosp_email=invalido", 422);
+            peticion("POST", &datos_personales, &propia_sesion, "hosp_email=caso%40example.invalid", 303);
+            peticion("POST", &datos_personales, &propia_sesion, "hosp_email=reemplazo%40example.invalid", 303);
+            let dato: (String,u64) = db.exec_first("SELECT p.email,p.id_usuario_modificacion FROM hosp_estancias e
+                JOIN personas p ON p.id=e.id_persona WHERE e.id=?",(estancia,)).unwrap().unwrap();
+            assert_eq!(dato,("caso@example.invalid".into(),propia_admin));
             assert!(!peticion("GET", &cola, &ajena_sesion, "", 200).contains(&atencion));
             assert!(!peticion("GET", &format!("{cola}&hasta=2000-01-01"), &propia_sesion, "", 200).contains(&atencion));
             peticion("GET", &format!("{emergencia}?desde=2026-02-30"), &propia_sesion, "", 422);
@@ -3142,7 +3316,7 @@ mod pruebas {
             assert!(guardada.contains("APENDICECTOMÍA") && guardada.contains("Sala quirúrgica propia") && guardada.contains("Profesional ficticio"));
             let farmacia = "/hospital/servicios/farmacia/solicitudes";
             let panel_receta = peticion("GET", &format!("{atencion}&trabajo=farmacia"), &propia_sesion, "", 200);
-            assert!(panel_receta.contains("Medicación y recetas") && panel_receta.contains("Guardar prescripción"));
+            assert!(panel_receta.contains("Medicamentos") && panel_receta.contains("Guardar prescripción"));
             assert!(panel_receta.contains(r#"name="id_producto""#) && panel_receta.contains(r#"name="amb_dosis""#));
             let alta_medicamento = |db: &mut Conexion, empresa, codigo| db.exec_first::<u64,_>("INSERT INTO inv_productos
                 (id_empresa,codigo,nombre,unidad,tipo_producto,activo) VALUES (?,?,'Medicamento ficticio','unidad','producto',TRUE) RETURNING id",
@@ -3173,9 +3347,10 @@ mod pruebas {
             let visor = peticion("GET", &format!("{ficha}/formularios"), &propia_sesion, "", 200);
             assert!(visor.contains("/visor-pdf-clinico.js") && visor.contains("data-hosp-doc-canvas"));
             assert!(visor.contains(&format!("{ficha}/formularios/008?pdf=1")));
-            assert!(visor.contains(&format!("{ruta_modelos}/008")));
+            assert!(!visor.contains(&format!("{ruta_modelos}/008")));
             let catalogo = peticion("GET", ruta_catalogo, &propia_sesion, "", 200);
             assert!(catalogo.contains("75 entradas") && catalogo.contains("Notas de enfermería"));
+            assert!(catalogo.contains(&format!("{ruta_modelos}/008?vista=pdf")));
             assert!(catalogo.contains(&format!("{ruta_modelos}/123?vista=pdf")));
             assert!(catalogo.contains(&format!("{ruta_modelos}/SCORE-MAMA?vista=pdf")));
             let ruta_modelo = format!("{ruta_modelos}/008");
@@ -3208,7 +3383,7 @@ mod pruebas {
                 assert!(formulario.contains("PACIENTEFICTICIO"), "{codigo}: falta el paciente");
                 assert!(formulario.contains(campo), "{codigo}: falta {campo}");
                 if matches!(codigo, "005" | "008") {
-                    assert!(formulario.contains("Medicamento ficticio") && formulario.contains("PAUTA FICTICIA"));
+                    assert!(formulario.contains("Medicamento ficticio") && formulario.contains("INDICACION FICTICIA"));
                 }
                 peticion("GET", &url, &ajena_sesion, "", 404);
                 peticion("GET", &url, &restringida_sesion, "", 403);
@@ -3288,6 +3463,10 @@ mod pruebas {
             peticion("POST", &cirugia_ficha, &propia_sesion, "accion_quirurgica=salida_recuperacion&hito_nota=Salida+de+recuperacion+ficticia",303);
             assert!(peticion("GET",&cirugia_ficha,&propia_sesion,"",200).contains("Trasladar a Hospitalización"));
             peticion("POST", &traslado, &propia_sesion, &piso, 303);
+            let cama_ocupada = format!("/hospital/recepcion/camas/{cama_hospital}/detalle");
+            let cama = peticion("GET", &cama_ocupada, &propia_sesion, "", 200);
+            assert!(cama.contains(r#""datos_faltantes":["apellidos","fecha de nacimiento","teléfono o celular""#));
+            peticion("GET", &cama_ocupada, &ajena_sesion, "", 404);
             recibir(&mut db,"hospitalizacion");
             let entregas=peticion("GET",&format!("{ficha}?consulta=traslado"),&propia_sesion,"",200);
             assert!(entregas.contains("RESUMEN FICTICIO DEL PACIENTE") && entregas.contains("Recepción confirmada"));
@@ -3301,10 +3480,19 @@ mod pruebas {
 
             let dispensacion = format!("{farmacia}/{dispensada}");
             peticion("POST", &dispensacion, &propia_sesion, "estado=en_atencion", 303);
-            peticion("POST", &dispensacion, &propia_sesion, "estado=completada&hosp_resultado=Dispensacion+de+prueba", 303);
+            peticion("POST", &dispensacion, &propia_sesion, "estado=completada&hosp_resultado=Dispensacion+de+prueba", 409);
+            let sucursal: u64 = db.exec_first("INSERT INTO erp_sucursales (id_empresa,codigo,nombre)
+                VALUES (?,'PRINCIPAL','Sucursal de dispensación') RETURNING id",(propia,)).unwrap().unwrap();
+            let bodega: u64 = db.exec_first("INSERT INTO inv_bodegas (id_empresa,id_sucursal,codigo,nombre,activo)
+                VALUES (?,?,'FARMACIA','Farmacia de prueba',TRUE) RETURNING id",(propia,sucursal)).unwrap().unwrap();
+            let registrar_entrega = format!("/hospital/farmacia/entregas/hospital/{dispensada}");
+            let entrega = format!("id_bodega={bodega}&receptor=Enfermera+ficticia&destino=enfermeria");
+            peticion("POST", &registrar_entrega, &ajena_sesion, &entrega, 404);
+            peticion("POST", &registrar_entrega, &propia_sesion, &entrega, 303);
+            peticion("POST", &registrar_entrega, &propia_sesion, &entrega, 409);
+            assert!(peticion("GET", &registrar_entrega, &propia_sesion, "", 200).contains("Enfermera ficticia"));
             let consumos = format!("{ficha}/consumos");
-            let registrar_administracion = format!("{consumos}?solicitud={dispensada}");
-            assert!(peticion("GET", &dispensacion, &propia_sesion, "", 200).contains(&registrar_administracion));
+            assert!(peticion("GET", &dispensacion, &propia_sesion, "", 200).contains("Administración en Enfermería"));
             let dosis_ruta=format!("{consumos}/dosis");
             for hora in ["11%3A35","13%3A00","16%3A00","16%3A00"] {
                 peticion("POST",&dosis_ruta,&propia_sesion,&format!("id_solicitud={dispensada}&programada_para=2026-12-13T{hora}"),303);
@@ -3359,7 +3547,7 @@ mod pruebas {
 
             let hospital = format!("/hospital/servicios/hospitalizacion?estancia={estancia}");
             let recetas = peticion("GET", &format!("{hospital}&trabajo=farmacia"), &propia_sesion, "", 200);
-            assert!(recetas.contains(">Recetas<") && recetas.contains("data-pauta-total"));
+            assert!(recetas.contains(">Medicamentos<") && recetas.contains("data-pauta-total"));
             assert!(recetas.contains("Solicitar laboratorio") && recetas.contains("Solicitar imágenes"));
             assert!(recetas.contains("Solicitar procedimientos"));
             assert!(recetas.contains("Ver solicitudes") && recetas.contains("Ver resultados"));
@@ -3389,11 +3577,43 @@ mod pruebas {
             let revision = format!("{informe}/revision");
             peticion("POST",&revision,&ajena_sesion,"seguimiento=Prueba",404);
             peticion("POST",&revision,&restringida_sesion,"seguimiento=Prueba",403);
-            for _ in 0..2 {
-                peticion("POST",&revision,&propia_sesion,"seguimiento=Se+registra+seguimiento",303);
-            }
+            let id_informe: u64 = db.exec_first("SELECT id FROM hosp_solicitud_eventos WHERE id_solicitud=? AND estado='completada'",(lab_id,)).unwrap().unwrap();
+            let plazo: String = db.exec_first(r#"SELECT TO_CHAR((CURRENT_TIMESTAMP AT TIME ZONE 'America/Guayaquil') + INTERVAL '2 hours',
+                'YYYY-MM-DD"T"HH24:MI')"#,()).unwrap().unwrap();
+            let asignacion=format!("{informe}/asignacion");
+            let asignar=|responsable,respaldo|format!("informe={id_informe}&version=0&responsable={responsable}&respaldo={respaldo}&vence={plazo}&motivo=Turno+de+prueba");
+            let candidatos=peticion("GET","/hospital/pendientes/responsables/laboratorio?q=respaldo",&propia_sesion,"",200);
+            assert!(candidatos.contains("Respaldo ficticio"));
+            peticion("POST",&asignacion,&propia_sesion,&asignar(propia_admin,propia_admin),422);
+            peticion("POST",&asignacion,&propia_sesion,&asignar(propia_admin,ajena_admin),422);
+            peticion("POST",&asignacion,&ajena_sesion,&asignar(propia_admin,respaldo),404);
+            let datos_asignacion=asignar(propia_admin,respaldo);
+            peticion("POST",&asignacion,&propia_sesion,&datos_asignacion,303);
+            peticion("POST",&asignacion,&propia_sesion,&datos_asignacion,303);
+            let detalle=peticion("GET",&informe,&propia_sesion,"",200);
+            assert!(detalle.contains("Seguimiento del informe crítico")
+                && detalle.contains("Confirmar recepción") && detalle.contains("Respaldo ficticio"));
+            let recepcion=format!("{informe}/recepcion");
+            let datos_recepcion=format!("informe={id_informe}&version=1");
+            let mis_informes=format!("{para_revisar}&mis=1");
+            assert!(peticion("GET",&mis_informes,&propia_sesion,"",200).contains(&informe));
+            assert!(!peticion("GET",&mis_informes,&respaldo_sesion,"",200).contains(&informe));
+            peticion("POST",&recepcion,&respaldo_sesion,&datos_recepcion,403);
+            peticion("POST",&revision,&propia_sesion,"seguimiento=Sin+acuse",409);
+
+            db.exec_drop("UPDATE hosp_seguimiento_informes SET vence_at=(CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '1 minute' WHERE id_informe=?",(id_informe,)).unwrap();
+            let escalado=peticion("GET",&mis_informes,&respaldo_sesion,"",200);
+            assert!(escalado.contains(&informe) && escalado.contains("plazo vencido") && escalado.contains("Respaldo ficticio"));
+            peticion("POST",&recepcion,&respaldo_sesion,&datos_recepcion,303);
+            peticion("POST",&recepcion,&respaldo_sesion,&datos_recepcion,303);
+            peticion("POST",&revision,&respaldo_sesion,"seguimiento=Se+registra+seguimiento",303);
+            peticion("POST",&revision,&respaldo_sesion,"seguimiento=Se+registra+seguimiento",303);
+            assert_eq!(db.exec::<String,_>("SELECT estado FROM hosp_solicitud_eventos WHERE id_solicitud=?
+                AND estado IN ('informe_asignado','informe_recibido','informe_revisado') ORDER BY id",(lab_id,)).unwrap(),
+                ["informe_asignado","informe_recibido","informe_revisado"]);
             assert!(!peticion("GET",para_revisar,&propia_sesion,"",200).contains(&informe));
             let historial = peticion("GET",&informe,&propia_sesion,"",200);
+            assert!(historial.contains("Recepción del informe confirmada") && historial.contains("Respaldo ficticio"));
             assert!(historial.contains("Revisión clínica registrada") && historial.contains("Se registra seguimiento"));
             let orden_pdf = format!("{ficha}/ordenes/{lab_id}");
             assert!(peticion("GET", &orden_pdf, &propia_sesion, "", 200).contains("Abrir PDF para imprimir"));
@@ -3448,9 +3668,13 @@ mod pruebas {
             assert!(peticion("GET", altas, &propia_sesion, "", 200).contains(&ficha));
             assert!(!peticion("GET", altas, &ajena_sesion, "", 200).contains(&ficha));
 
-            let directo = format!("tipo_documento=3&hosp_documento=HOSP-ALTA-{propia}&hosp_nombre=AltaDirectaFicticia&unidad=emergencia&procedencia=emergencia&hosp_motivo=Ensayo");
+            let ciudad: u64 = db.exec_first("SELECT MIN(id) FROM ciudades",()).unwrap().unwrap();
+            let directo = format!("tipo_documento=3&hosp_documento=HOSP-ALTA-{propia}&hosp_nombre=AltaDirectaFicticia&unidad=emergencia&procedencia=emergencia&hosp_motivo=Ensayo&hosp_telefono=042000000&hosp_celular=0990123456&hosp_ciudad={ciudad}");
             peticion("POST", "/hospital/estancias", &propia_sesion, &directo, 303);
             let caso: u64 = db.exec_first("SELECT id FROM hosp_estancias WHERE id_empresa=? AND id<>?", (propia,estancia)).unwrap().unwrap();
+            let contacto: (String,String,u64) = db.exec_first("SELECT p.telefono,p.celular,p.id_ciudad FROM hosp_estancias e
+                JOIN personas p ON p.id=e.id_persona WHERE e.id=?",(caso,)).unwrap().unwrap();
+            assert_eq!(contacto,("042000000".into(),"0990123456".into(),ciudad));
             let egreso_directo = format!("/hospital/estancias/{caso}/egreso");
             peticion("POST", &egreso_directo, &restringida_sesion, alta, 403);
             peticion("POST", &egreso_directo, &propia_sesion, "egreso=alta", 422);
@@ -3461,6 +3685,16 @@ mod pruebas {
             assert!(directa.contains("Alta médica") && !directa.contains("Trasladar a Cirugía") && !directa.contains("Registrar egreso"));
             assert_eq!(db.exec_first::<(String,bool),_>("SELECT unidad,egreso_at IS NOT NULL AND id_persona_activa IS NULL FROM hosp_estancias WHERE id=?", (caso,)).unwrap(),
                 Some(("emergencia".into(),true)));
+            db.exec_drop("UPDATE personas SET primer_apellido='Prueba', fecha_nacimiento=CURRENT_DATE+1,
+                telefono='   ',celular='0990123456',email='paciente@example.invalid',direccion='Domicilio de prueba',
+                id_ciudad=(SELECT MIN(id) FROM ciudades) WHERE id=(SELECT id_persona FROM hosp_estancias WHERE id=?)",
+                (estancia,)).unwrap();
+            let alta_con_pendiente = peticion("GET", &salidas, &propia_sesion, "", 200);
+            assert!(alta_con_pendiente.contains("Falta 1 dato personal") && alta_con_pendiente.contains("fecha de nacimiento"));
+            db.exec_drop("UPDATE personas SET fecha_nacimiento=CAST('1980-01-01' AS DATE)
+                WHERE id=(SELECT id_persona FROM hosp_estancias WHERE id=?)",(estancia,)).unwrap();
+            assert!(peticion("GET", &ficha, &propia_sesion, "", 200).contains("Datos personales completos"));
+            assert!(peticion("GET", &salidas, &propia_sesion, "", 200).contains("Datos personales completos"));
         }).await;
         servidor.abort();
         resultado.unwrap();

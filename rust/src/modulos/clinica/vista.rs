@@ -51,7 +51,7 @@ pub(super) fn documento(titulo: &str, cuerpo: String) -> Html<String> {
         <title>{titulo} · Aitrol</title>
         <link rel="stylesheet" href="/adminlte/css/select2-4.0.13.min.css">
     <link rel="stylesheet" href="/adminlte/css/adminlte-select2.min.css">
-        <link rel="stylesheet" href="/ambulatorio.css">
+        <link rel="stylesheet" href="/ambulatorio.css?v=20261214-admision">
         <link rel="stylesheet" href="/hospitalizacion.css?v=20261214-2">
         <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11.26.25/dist/sweetalert2.min.css" crossorigin="anonymous">
         <script src="/adminlte/js/jquery-3.7.1.min.js" defer></script>
@@ -59,7 +59,7 @@ pub(super) fn documento(titulo: &str, cuerpo: String) -> Html<String> {
     <script src="/selectores.js?v=20261213-1" defer></script>
         <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.26.25/dist/sweetalert2.min.js" defer></script>
         <script src="/alertas.js" defer></script>
-    <script defer src="/ambulatorio-nativo.js?v=20261214-2"></script></head><body>{cuerpo}</body></html>"#
+    <script defer src="/ambulatorio-nativo.js?v=20261214-admision"></script></head><body>{cuerpo}</body></html>"#
     ))
 }
 
@@ -106,6 +106,8 @@ pub(super) fn icono(clave: &str) -> String {
         }
         "search" => r#"<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>"#,
         "x-circle" => r#"<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>"#,
+        "check-circle" => r#"<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>"#,
+        "exclamation-circle" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3h.01"/>"#,
         "arrow-left" => r#"<path d="M20 12H4m7-7-7 7 7 7"/>"#,
         "arrow-right" => r#"<path d="M4 12h16m-7-7 7 7-7 7"/>"#,
         "ambulance" => r#"<path d="M5 18H3V6h12v12H9m6-9h3l3 4v5h-2M15 18h-1M7 9h4m-2-2v4"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>"#,
@@ -362,6 +364,7 @@ pub fn agenda(
     opciones: &catalogos::Opciones,
     agendado: bool,
     control: Option<&ControlTurno>,
+    filiaciones: &std::collections::HashMap<u64, u8>,
 ) -> Html<String> {
     let mut html = cabecera_agenda(usuario, hospital);
     let agendados = total(&datos.conteos, "agendado") + total(&datos.conteos, "confirmado");
@@ -458,7 +461,8 @@ pub fn agenda(
         }
         html.push_str("</tr></thead><tbody>");
         for turno in datos.turnos.iter().take(20) {
-            write!(html, r#"<tr><td><strong>{} – {}</strong></td><td>{}</td><td>{}<small>{}</small></td><td>{}</td><td>{}</td>
+            let aviso = super::filiacion::aviso(filiaciones.get(&turno.id).copied(), true);
+            write!(html, r#"<tr><td><strong>{} – {}</strong></td><td>{}{aviso}</td><td>{}<small>{}</small></td><td>{}</td><td>{}</td>
                 <td><span class="amb-badge amb-{}">{}</span></td>"#,
                 fecha_turno(&turno.inicio), escapar(&turno.fin), escapar(&turno.paciente),
                 escapar(etiqueta(TIPOS, &turno.tipo)), escapar(&turno.especialidad), escapar(&turno.seguro),
@@ -770,7 +774,7 @@ const AREAS: &[(&str, &str, &str, &str, &str)] = &[
         "droplet",
         "morado",
     ),
-    ("farmacia", "Farmacia", "Solicitudes y dispensación", "capsule", "verde"),
+    ("farmacia", "Farmacia", "Entrega de medicamentos", "capsule", "verde"),
     ("imagenes", "Imágenes", "Solicitudes e informes", "image", "cian"),
     ("procedimientos", "Procedimientos", "Solicitudes e informes", "clipboard2-plus", "azul"),
     ("ucin", "UCIN", "Cuidados intensivos neonatales", "incubator", "rosa"),
@@ -872,12 +876,13 @@ pub(super) fn portada_modulo(area: &str, titulo: &str, volver: &str, etiqueta: &
         </section>"#, icono(simbolo), escapar(titulo), escapar(volver), escapar(etiqueta))
 }
 
-pub(super) fn encabezado_estancia(paciente: &str, datos: &[(&str, &str)], enlaces: &str) -> String {
+pub(super) fn encabezado_estancia(paciente: &str, datos: &[(&str, &str)], enlaces: &str, filiacion: &str) -> String {
     let mut html = format!(r#"<section class="hosp-episode"><div><small>Estancia hospitalaria</small><h2>{}</h2><ul>"#, escapar(paciente));
     for &(etiqueta, valor) in datos {
         write!(html, "<li>{} <strong>{}</strong></li>", escapar(etiqueta), escapar(valor)).unwrap();
     }
     write!(html, r#"</ul></div><div class="hosp-module-actions">{enlaces}</div></section>"#).unwrap();
+    html.push_str(filiacion);
     html
 }
 
@@ -968,9 +973,10 @@ pub(super) fn censo(
             let paciente=escapar(&estancia.paciente);
             let celda=if ficha { format!(r#"<a href="/hospital/estancias/{}">{paciente}</a>"#,estancia.id) }
                 else { paciente };
+            let aviso = super::filiacion::aviso(Some(estancia.filiacion),true);
             write!(
                 html,
-                "<tr><td>{celda}</td><td>{}</td><td>{}</td></tr>",
+                "<tr><td>{celda}{aviso}</td><td>{}</td><td>{}</td></tr>",
                 escapar(&estancia.ingreso),
                 escapar(estancia.cama.as_deref().unwrap_or("Sin asignar"))
             )
@@ -1035,6 +1041,7 @@ mod pruebas {
             &catalogos::Opciones::default(),
             false,
             None,
+            &std::collections::HashMap::new(),
         )
         .0;
         assert!(html.contains(r#"href="/hospital""#));

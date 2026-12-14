@@ -258,18 +258,20 @@ async fn indice(
         if buscar.chars().count()>120{return Err(Error::Campo("q","Ingresa hasta 120 caracteres."));}
         let patron=crate::modulos::selectores::patron(buscar);
         let pagina=q.get("pagina").and_then(|v|v.parse::<u32>().ok()).unwrap_or(1).clamp(1,10_000);
-        let filas:Vec<(u64,String,String,bool)>=db.exec("SELECT h.id,CONCAT_WS(' ',p.nombre,p.apellido),
-            COALESCE(p.identificacion,''),h.egreso_at IS NULL FROM hosp_estancias h JOIN personas p ON p.id=h.id_persona
+        let filiacion = super::filiacion::faltantes_sql();
+        let filas:Vec<(u64,String,String,bool,u8)>=db.exec(format!("SELECT h.id,CONCAT_WS(' ',p.nombre,p.apellido),
+            COALESCE(p.identificacion,''),h.egreso_at IS NULL,{filiacion} FROM hosp_estancias h JOIN personas p ON p.id=h.id_persona
             WHERE h.id_empresa=? AND (LOWER(CONCAT_WS(' ',p.nombre,p.apellido)) LIKE ? ESCAPE '!' OR LOWER(p.identificacion) LIKE ? ESCAPE '!')
-            ORDER BY h.id DESC LIMIT 26 OFFSET ?",(s.empresa,&patron,&patron,(pagina-1)*25))?;
+            ORDER BY h.id DESC LIMIT 26 OFFSET ?"),(s.empresa,&patron,&patron,(pagina-1)*25))?;
         let mut html=inicio_modulo(&s,"formularios","Formularios clínicos","/hospital","Servicios hospitalarios");
         write!(html,r#"<section class="amb-panel"><div class="amb-panel-head"><h2>Expedientes por estancia</h2>
             <a class="amb-btn" href="{CATALOGO_MSP}">Catálogo del MSP</a></div>
             <div class="hosp-panel-contenido"><form class="amb-form" method="get" action="{INDICE}">
             <label>Paciente o identificación<input name="q" type="search" value="{}"></label><button class="amb-btn hosp-btn-action">Buscar</button></form>
             <div class="amb-table-wrap"><table class="amb-table"><thead><tr><th>Paciente</th><th>Identificación</th><th>Estado</th></tr></thead><tbody>"#,e(buscar)).unwrap();
-        for (id,nombre,documento,activa) in filas.iter().take(25){
-            write!(html,r#"<tr><td><a href="/hospital/estancias/{id}/formularios">{}</a></td><td>{}</td><td>{}</td></tr>"#,
+        for (id,nombre,documento,activa,filiacion) in filas.iter().take(25){
+            let aviso = super::filiacion::aviso(Some(*filiacion),true);
+            write!(html,r#"<tr><td><a href="/hospital/estancias/{id}/formularios">{}</a>{aviso}</td><td>{}</td><td>{}</td></tr>"#,
                 e(nombre),e(documento),if *activa{"Activa"}else{"Egresada"}).unwrap();
         }
         if filas.is_empty(){html.push_str(r#"<tr><td colspan="3">Sin estancias para esta búsqueda.</td></tr>"#);}
@@ -293,7 +295,8 @@ async fn catalogo(
         let enlaces=format!(r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}">Ficha de estancia</a>
             <a class="amb-btn amb-btn-on-blue" href="{INDICE}">Buscar otra estancia</a>
             <a class="amb-btn amb-btn-on-blue" href="{CATALOGO_MSP}">Catálogo de modelos MSP</a>"#);
-        html.push_str(&super::vista::encabezado_estancia(&paciente,&[("Estancia",&id.to_string())],&enlaces));
+        html.push_str(&super::vista::encabezado_estancia(&paciente,&[("Estancia",&id.to_string())],&enlaces,
+            &super::filiacion::aviso(super::filiacion::de_estancia(db,s.empresa,id)?,false)));
         let ordenes = orden_pdf::listado(db, &s, id)?;
         html.push_str(&visor_documentos(&s,id,false,&ordenes));
         Ok(cerrar("Formularios clínicos",html))
@@ -1183,7 +1186,8 @@ async fn ver(
             let mut html = inicio_ficha(&s,&unidad,f.titulo);
             html.push_str(&super::vista::encabezado_estancia(&paciente,&[("Estancia",&id.to_string())],
                 &format!(r#"<a class="amb-btn amb-btn-on-blue" href="{ruta}?vista=pdf{fecha_pdf}">Ver PDF de la estancia</a>
-                    <a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}/formularios">Volver al expediente</a>"#)));
+                    <a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{id}/formularios">Volver al expediente</a>"#),
+                &super::filiacion::aviso(super::filiacion::de_estancia(db,s.empresa,id)?,false)));
             html
         };
         let mut html = Documento { html: contenido_html, pdf: pdf.then(pdf::Contenido::default) };

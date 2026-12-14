@@ -426,9 +426,8 @@ pub(super) fn espacio_estancia(
         let abiertas: u64 = registros.filter(|(_, estado, _)| matches!(estado.as_str(), "pendiente" | "en_atencion"))
             .map(|(_, _, total)| *total).sum();
         secciones.push(SeccionEstancia {
-            clave: area, titulo: match (area, desde_emergencia, en_hospitalizacion) {
-                ("farmacia", true, _) => "Medicación y recetas",
-                ("farmacia", _, true) => "Recetas",
+            clave: area, titulo: match area {
+                "farmacia" => "Medicamentos",
                 _ => servicio.titulo,
             }, icono: super::vista::ficha_listado(area).2,
             resumen: if total == 0 { "Sin registros".into() } else { format!("{total} registros · {abiertas} en curso") },
@@ -521,15 +520,15 @@ fn espacio_enfermeria(
     };
     html.push_str(r#"<section id="enfermeria-trabajo" class="amb-panel hosp-accesos-medicos">
         <div class="amb-panel-head"><h2>Atención de enfermería</h2></div>
-        <nav class="hosp-panel-contenido" aria-label="Tareas de enfermería">"#);
-    for (clave, titulo, icono) in [
-        ("medicacion", "Administración de medicamentos", "capsule"),
-        ("balance", "Hidratación y balance hídrico", "droplet"),
-        ("cuidados", "Cuidados, controles y turno", "medkit"),
+        <nav class="hosp-service-grid" aria-label="Tareas de enfermería">"#);
+    for (clave, titulo, detalle, icono) in [
+        ("medicacion", "Administración de medicamentos", "Indicaciones y dosis programadas", "capsule"),
+        ("balance", "Hidratación y balance hídrico", "Ingresos y egresos de líquidos", "droplet"),
+        ("cuidados", "Cuidados, controles y turno", "Actividades y entrega de turno", "medkit"),
     ] {
         if !ficha && clave != "cuidados" { continue; }
-        let (clase, actual) = if panel == clave { (" hosp-btn-action", r#" aria-current="page""#) } else { ("", "") };
-        write!(html,r##"<a class="amb-btn{clase}"{actual} href="{}&amp;panel={clave}#enfermeria-trabajo">{} {titulo}</a>"##,
+        let actual = if panel == clave { r#" aria-current="page""# } else { "" };
+        write!(html,r##"<a class="amb-shortcut hosp-service"{actual} href="{}&amp;panel={clave}#enfermeria-trabajo"><span class="amb-icon-tile">{}</span><span><strong>{titulo}</strong><small>{detalle}</small></span></a>"##,
             e(&vista.base),super::vista::icono(icono)).unwrap();
     }
     html.push_str("</nav></section>");
@@ -577,7 +576,7 @@ fn espacio_enfermeria(
 
 fn accesos_medicos(html: &mut String, vista: &VistaEstancia<'_>, secciones: &[SeccionEstancia], trabajo: Option<&str>, consulta: Option<&str>) {
     let mut acciones = String::new();
-    for (area,titulo) in [("laboratorio","Solicitar laboratorio"),("imagenes","Solicitar imágenes"),("procedimientos","Solicitar procedimientos"),("farmacia","Prescribir medicamento")] {
+    for (area,titulo) in [("laboratorio","Solicitar laboratorio"),("imagenes","Solicitar imágenes"),("procedimientos","Solicitar procedimientos"),("farmacia","Medicamentos")] {
         if secciones.iter().any(|s| s.clave == area && s.escritura) {
             let url = vista.url(Some(area), consulta);
             let icono = super::vista::ficha_listado(area).2;
@@ -852,7 +851,7 @@ pub(super) async fn bandeja(
             html.push_str(&super::vista::encabezado_estancia(&paciente, &[
                 ("Unidad", unidad_visible(&ubicacion)),
                 ("Estado", if cerrada { "Egresada" } else { "Activa" }),
-            ], &enlaces));
+            ], &enlaces, &super::filiacion::aviso_estancia(db,&sesion,estancia,&ubicacion,!cerrada)?));
             let resumen = format!(r#"<section class="amb-panel amb-patient-details"><div class="amb-panel-head"><h2>Datos principales de la estancia</h2></div>
                 <div class="amb-patient-strip"><div><small>Paciente</small><strong>{}</strong></div>
                 <div><small>Unidad</small><strong>{}</strong></div><div><small>Estado</small><strong>{}</strong></div></div></section>"#,
@@ -872,14 +871,15 @@ pub(super) async fn bandeja(
             }
             return Ok(cerrar(titulo, html));
         } else if !resultados && (se_puede_elegir || unidad.is_some()) {
-            let mut sql = String::from("SELECT e.id,TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),e.unidad
+            let filiacion = super::filiacion::faltantes_sql();
+            let mut sql = format!("SELECT e.id,TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),e.unidad,{filiacion}
                 FROM hosp_estancias e JOIN personas p ON p.id=e.id_persona WHERE e.id_empresa=? AND (e.egreso_at IS NOT NULL)=?
                 AND (COALESCE(?, '')='' OR e.unidad=?)");
             let mut parametros = vec![sesion.empresa.into(), egresados.into(), unidad.into(), unidad.into()];
             filtro.aplicar(&mut sql, &mut parametros, listado::PACIENTE, None);
             sql.push_str(" ORDER BY e.id DESC LIMIT 26 OFFSET ?");
             parametros.push((25 * (pagina - 1)).into());
-            let filas: Vec<(u64,String,String)> = db.exec(sql,mysql::Params::Positional(parametros))?;
+            let filas: Vec<(u64,String,String,u8)> = db.exec(sql,mysql::Params::Positional(parametros))?;
             let activos = filtro.url(&base, &[("censo", "activos"), ("estado", estado_filtro), ("prioridad", prioridad_filtro)]);
             let egresos = filtro.url(&base, &[("censo", "egresados"), ("estado", estado_filtro), ("prioridad", prioridad_filtro)]);
             write!(selector_estancia,r#"<section class="amb-panel" id="seleccionar-estancia"><div class="amb-panel-head"><h2>Seleccionar estancia</h2>
@@ -890,13 +890,14 @@ pub(super) async fn bandeja(
             } else {
                 selector_estancia.push_str(r#"<div class="amb-table-wrap"><table class="amb-table"><thead><tr><th>Paciente</th><th>Unidad</th><th>Acción</th></tr></thead><tbody>"#);
             }
-            for (id,paciente,ubicacion) in filas.iter().take(25) {
+            for (id,paciente,ubicacion,filiacion) in filas.iter().take(25) {
                 let accion = if se_puede_elegir || sesion.cuenta.permiso(&permiso(&area),"escribir") {
                     format!(r#"<a class="amb-btn amb-small" href="{base}?estancia={id}">Abrir estancia</a>"#)
                 } else {
                     "—".into()
                 };
-                write!(selector_estancia,"<tr><td>{}</td><td>{}</td><td>{accion}</td></tr>",e(paciente),e(unidad_visible(ubicacion))).unwrap();
+                let aviso = super::filiacion::aviso(Some(*filiacion),true);
+                write!(selector_estancia,"<tr><td>{}{aviso}</td><td>{}</td><td>{accion}</td></tr>",e(paciente),e(unidad_visible(ubicacion))).unwrap();
             }
             if !filas.is_empty() { selector_estancia.push_str("</tbody></table></div>"); }
             super::vista::paginacion(&mut selector_estancia, if egresados { &egresos } else { &activos }, pagina, filas.len() > 25);
@@ -936,7 +937,8 @@ pub(super) async fn bandeja(
             let orden = if resultados { "s.updated_at DESC,s.id DESC" }
                 else { "CASE s.prioridad WHEN 'urgente' THEN 0 WHEN 'prioritaria' THEN 1 ELSE 2 END,s.id DESC" };
             let fecha = if resultados { "s.updated_at" } else { "s.created_at" };
-            let mut sql=format!("SELECT s.id,s.area,s.estado,s.prioridad,s.contenido,TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),CONCAT_WS('',{fecha})
+            let filiacion = super::filiacion::faltantes_sql();
+            let mut sql=format!("SELECT s.id,s.area,s.estado,s.prioridad,s.contenido,TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),CONCAT_WS('',{fecha}),{filiacion}
                 FROM hosp_solicitudes s JOIN hosp_estancias e ON e.id=s.id_estancia JOIN personas p ON p.id=e.id_persona
                 WHERE e.id_empresa=? AND s.area IN ({marcas}) AND (COALESCE(?,0)=0 OR e.id=?)
                 AND (?='' OR s.estado=?) AND (?='' OR s.prioridad=?)");
@@ -946,7 +948,7 @@ pub(super) async fn bandeja(
             filtro.aplicar(&mut sql, &mut params, listado::PACIENTE, Some(fecha));
             write!(sql," ORDER BY {orden} LIMIT 26 OFFSET ?").unwrap();
             params.push((25*(pag_solicitudes-1)).into());
-            let filas: Vec<(u64,String,String,String,String,String,Option<String>)> = db.exec(sql,mysql::Params::Positional(params))?;
+            let filas: Vec<(u64,String,String,String,String,String,Option<String>,u8)> = db.exec(sql,mysql::Params::Positional(params))?;
             let (vacio, accion) = if resultados { ("Sin resultados para esta selección.", "Ver resultado") }
                 else { ("Sin solicitudes para esta selección.", "Ver solicitud") };
             if filas.is_empty() {
@@ -956,13 +958,14 @@ pub(super) async fn bandeja(
                 let fecha = if resultados { "Fecha del resultado" } else { "Fecha de solicitud" };
                 write!(html,r#"<div class="amb-table-wrap"><table class="amb-table"><thead><tr><th>{fecha}</th><th>Paciente</th><th>{asunto}</th><th>Prioridad</th><th>Estado</th><th>Acción</th></tr></thead><tbody>"#).unwrap();
             }
-            for (id,area,estado,prioridad,cifrado_fila,paciente,fecha) in filas.iter().take(25) {
+            for (id,area,estado,prioridad,cifrado_fila,paciente,fecha,filiacion) in filas.iter().take(25) {
                 let contenido=leer(cifrado.as_deref(),cifrado_fila);
                 let asunto=contenido["titulo"].as_str().unwrap_or("Contenido cifrado");
                 let origen = if individual.is_none() {
                     format!(r#"<small class="hosp-result-source">{}</small>"#, e(servicio(area)?.titulo))
                 } else { String::new() };
-                write!(html,r#"<tr><td>{}</td><td><strong>{}</strong></td><td>{}{origen}</td><td>{}</td><td><span class="amb-badge">{}</span></td><td><a class="amb-btn amb-small" href="{}">{accion}</a></td></tr>"#,
+                let aviso = super::filiacion::aviso(Some(*filiacion),true);
+                write!(html,r#"<tr><td>{}</td><td><strong>{}</strong>{aviso}</td><td>{}{origen}</td><td>{}</td><td><span class="amb-badge">{}</span></td><td><a class="amb-btn amb-small" href="{}">{accion}</a></td></tr>"#,
                     listado::fecha_visible(fecha.as_deref().unwrap_or("—")),e(paciente),e(asunto),e(etiqueta(PRIORIDADES,prioridad)),e(etiqueta(TAREAS,estado)),ficha(area,*id)).unwrap();
             }
             if !filas.is_empty() { html.push_str("</tbody></table></div>"); }
@@ -1067,6 +1070,12 @@ fn formulario(html: &mut String, servicio: &Servicio, estancia: u64, base: &str,
         ordenes_catalogo::formulario(html, servicio.clave);
     }
     if receta {
+        if origen_emergencia(base, estancia) {
+            html.push_str(r#"<label>Destino indicado<select name="destino_medicamento" required>
+                <option value="enfermeria">Administración durante la atención</option>
+                <option value="paciente">Entrega al paciente después del alta</option>
+                </select></label>"#);
+        }
         html.push_str(r#"<p class="amb-muted">La cantidad total se calcula con la dosis, la frecuencia y la duración, en la unidad que indiques.</p>"#);
         super::receta::campos_pauta(html,"hosp-form-grid");
         html.push_str(r#"<label>Indicaciones adicionales<textarea name="hosp_detalle" maxlength="6000"></textarea></label>"#);
@@ -1224,6 +1233,9 @@ async fn solicitar(
         if let Some(origen) = unidad_receta {
             let clave = if origen == "emergencia" { "prescripcion_emergencia" } else { "prescripcion_hospitalizacion" };
             contenido[clave] = json!(true);
+        }
+        if unidad_receta == Some("emergencia") && datos["destino_medicamento"] == "paciente" {
+            contenido["destino_medicamento"] = json!("paciente");
         }
         let producto = if area == "farmacia" {
             let producto = id_valido(&datos["id_producto"], "id_producto")?
@@ -1426,6 +1438,9 @@ async fn avanzar(
             return Ok(respuesta(&sesion, &area, id));
         }
         let estado=opcion(&datos,"estado",&TAREAS[1..])?;
+        if area == "farmacia" && estado == "completada" {
+            return Err(Error::Conflicto("Confirma la entrega desde la bandeja de Farmacia."));
+        }
         let critico = administracion::bandera(&datos["informe_critico"]).unwrap_or(false);
         if critico && (estado != "completada" || !super::pendientes::AREAS.contains(&area.as_str())) {
             return Err(Error::Campo("informe_critico","Marca el resultado como crítico al completar un informe de diagnóstico."));
@@ -1654,10 +1669,16 @@ async fn detalle(
         let enlaces = enlaces_proceso(&sesion, estancia, &bandeja, "Solicitudes de la estancia");
         let mut enlaces=enlaces;
         super::expediente::enlace_orden(&mut enlaces, &sesion, &area, estancia, id, true);
+        if area == "farmacia" {
+            write!(enlaces,r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/farmacia/entregas/hospital/{id}">Ver entrega en Farmacia</a>"#).unwrap();
+            if activa && contenido["destino_medicamento"] != "paciente" && sesion.cuenta.permiso(&permiso("enfermeria"),"leer")
+                && sesion.cuenta.permiso("hospitalizacion.ficha","leer") {
+                write!(enlaces,r##"<a class="amb-btn amb-btn-on-blue" href="/hospital/servicios/enfermeria?estancia={estancia}&amp;panel=medicacion#enfermeria-trabajo">Administración en Enfermería</a>"##).unwrap();
+            }
+        }
         if estado=="completada" && activa && sesion.cuenta.permiso("hospitalizacion.ficha","leer") {
-            if area != "farmacia" || sesion.cuenta.permiso(&permiso("enfermeria"),"actualizar") {
-                let accion = if area == "farmacia" { "Registrar administración" } else { "Registrar consumo" };
-                write!(enlaces,r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{estancia}/consumos?solicitud={id}">{accion}</a>"#).unwrap();
+            if area != "farmacia" {
+                write!(enlaces,r#"<a class="amb-btn amb-btn-on-blue" href="/hospital/estancias/{estancia}/consumos?solicitud={id}">Registrar consumo</a>"#).unwrap();
             }
             if area == "cirugia"
                 && sesion.cuenta.permiso(super::hospital::RECEPCION,"leer")
@@ -1682,7 +1703,7 @@ async fn detalle(
         html.push_str(&super::vista::encabezado_estancia(&paciente, &[
             ("Unidad", super::hospital::nombre_unidad(&unidad)),
             ("Prioridad", etiqueta(PRIORIDADES, &prioridad)), ("Estado", etiqueta(TAREAS, &estado)),
-        ], &enlaces));
+        ], &enlaces, &super::filiacion::aviso_estancia(db,&sesion,estancia,&unidad,activa)?));
         write!(html,r#"<div class="hosp-module-split"><section class="amb-panel hosp-panel-estancia"><div class="amb-panel-head"><h2>{}</h2></div>
             <div class="hosp-panel-contenido"><article class="amb-record hosp-registro-panel">"#,
             e(contenido["titulo"].as_str().unwrap_or("Solicitud"))).unwrap();
@@ -1719,6 +1740,8 @@ async fn detalle(
                 opciones(&mut html, &[("cancelada", "Cancelar solicitud")]);
             } else if area=="cirugia" && estado=="en_atencion" && !contenido["cierre_quirofano"].is_string() {
                 opciones(&mut html,&[("cancelada","Cancelar solicitud")]);
+            } else if area == "farmacia" && estado == "en_atencion" {
+                opciones(&mut html,&[("cancelada","Cancelar prescripción")]);
             } else {
                 opciones(&mut html,transiciones);
             }
@@ -1739,15 +1762,49 @@ async fn detalle(
         }
         html.push_str(r#"</div></section><section class="amb-panel hosp-panel-estancia"><div class="amb-panel-head"><h2>Historial</h2></div>
             <div class="hosp-panel-contenido"><ol class="hosp-registros-lista" role="list">"#);
-        let eventos:Vec<(String,Option<String>,String,String)>=db.exec("SELECT h.estado,h.detalle,CONCAT_WS('',h.created_at),u.name
+        let eventos:Vec<(u64,String,Option<String>,String,String,u64)>=db.exec("SELECT h.id,h.estado,h.detalle,CONCAT_WS('',h.created_at),u.name,h.id_usuario
             FROM hosp_solicitud_eventos h JOIN users u ON u.id=h.id_usuario WHERE h.id_solicitud=? ORDER BY h.id",(id,))?;
-        let permite_revision = estado=="completada" && cifrado.is_some() && super::pendientes::puede_revisar(&sesion,&area)
-            && eventos.iter().any(|(clase,detalle,_,_)| clase=="completada" && detalle.is_some())
-            && !eventos.iter().any(|(clase,_,_,_)| clase==super::pendientes::REVISADO);
-        for (evento,resultado,fecha,actor) in eventos {
+        let informe=eventos.iter().rev().find(|(_,clase,detalle,_,_,_)| clase=="completada" && detalle.is_some())
+            .map(|(evento,_,_,_,_,_)|*evento);
+        let mut permite_revision = false;
+        let mut seguimiento = String::new();
+        if let Some(informe)=informe.filter(|_| estado=="completada" && super::pendientes::AREAS.contains(&area.as_str())) {
+            use super::pendientes::{CRITICO, REVISADO, comunicacion, seguimiento as asignacion};
+            let revision=eventos.iter().rev().find(|(evento,clase,_,_,_,_)|*evento>informe && clase==REVISADO);
+            let puede_registrar=cifrado.is_some() && super::pendientes::puede_revisar(&sesion,&area);
+            permite_revision = revision.is_none() && puede_registrar;
+            let critico=eventos.iter().any(|(evento,clase,_,_,_,_)| *evento>informe && clase==CRITICO);
+            if critico {
+                if crate::modulos::panel::infraestructura::existe(db,asignacion::TABLA,None)? {
+                    permite_revision &= asignacion::panel(&mut seguimiento,db,&sesion,&area,id,informe,permite_revision)?;
+                }
+                if let Some((revisado,_,_,_,responsable,autor))=revision {
+                    let critico_al_revisar = eventos.iter().any(|(evento,clase,_,_,_,_)|
+                        *evento>informe && *evento<*revisado && clase==CRITICO);
+                    let comunicado = eventos.iter().any(|(evento,clase,_,_,_,_)|
+                        *evento>*revisado && clase==comunicacion::COMUNICADO);
+                    if critico_al_revisar && !comunicado && sesion.cuenta.permiso("hospitalizacion.ficha","leer") {
+                        let plan=comunicacion::plan(db,id,*revisado)?;
+                        comunicacion::panel(&mut seguimiento,&ficha(&area,id),informe,responsable,
+                            puede_registrar,*autor!=sesion.cuenta.usuario.id,&plan);
+                    }
+                }
+            }
+        }
+        use super::pendientes::comunicacion;
+        for (_,evento,resultado,fecha,actor,_) in eventos {
+            if matches!(evento.as_str(),comunicacion::COMUNICADO | comunicacion::ENTREGA | comunicacion::INTENTO)
+                && !sesion.cuenta.permiso("hospitalizacion.ficha","leer") {
+                continue;
+            }
             let nombre = match evento.as_str() {
                 super::pendientes::CRITICO => "Resultado marcado como crítico",
                 super::pendientes::REVISADO => "Revisión clínica registrada",
+                super::pendientes::seguimiento::ASIGNADO => "Seguimiento asignado",
+                super::pendientes::seguimiento::RECIBIDO => "Recepción del informe confirmada",
+                comunicacion::COMUNICADO => "Comunicación con el paciente o su representante confirmada",
+                comunicacion::ENTREGA => "Informe entregado al profesional que continúa la atención",
+                comunicacion::INTENTO => "Intento de contacto pendiente de confirmación",
                 "programada" => "Programación de quirófano",
                 "preparada" => "Preparación preoperatoria confirmada",
                 "pausa_quirurgica" => "Pausa quirúrgica registrada",
@@ -1761,12 +1818,17 @@ async fn detalle(
             if let Some(resultado)=resultado {
                 let resultado=cifrado.as_deref().and_then(|c| if evento==super::pendientes::REVISADO {
                     c.abrir(&resultado).ok()?["seguimiento"].as_str().map(str::to_owned)
+                } else if evento==super::pendientes::seguimiento::ASIGNADO {
+                    c.abrir(&resultado).ok()?["resumen"].as_str().map(str::to_owned)
+                } else if matches!(evento.as_str(),comunicacion::COMUNICADO | comunicacion::ENTREGA | comunicacion::INTENTO) {
+                    comunicacion::resumen(&c.abrir(&resultado).ok()?)
                 } else { resumen_informe(c,&resultado,&area) });
                 write!(html,r#"<p class="hosp-registro-nota">{}</p>"#,e(resultado.as_deref().unwrap_or("Contenido cifrado no disponible."))).unwrap();
             }
             html.push_str("</li>");
         }
         html.push_str("</ol>");
+        html.push_str(&seguimiento);
         if permite_revision {
             write!(html,r#"<form class="amb-form" action="{}/revision" method="post">
                 <label>Conducta o seguimiento acordado tras revisar el informe<textarea name="seguimiento" maxlength="2000" required></textarea></label>
