@@ -1714,11 +1714,18 @@ mod pruebas {
             }
             let estado = pedir("GET",&estado_proveedor,&sesion,"",200);
             assert!(estado.contains("PRO-CARTERA") && estado.contains("USD 100.00"));
+            assert!(estado.contains("Solo con deuda") && estado.contains("Pendiente") && estado.contains("Vencida"));
+            assert!(estado.contains("Compras sin contabilizar al corte: 1 por USD 100.00"));
             assert!(!estado.contains("PRO-DETALLE"));
+            let lista = pedir("GET","/compras/documentos?q=PRO-DETALLE",&sesion,"",200);
+            assert!(lista.contains(&estado_proveedor) && lista.contains("Sin contabilizar"));
+            assert!(!lista.contains(&format!("/proveedores/pagos/{compra_actual}/crear")));
             let ruta_detalle = format!("/compras/documentos/{compra_actual}");
             let historial = pedir("GET",&compras_proveedor,&sesion,"",200);
             assert!(historial.contains("PRO-DETALLE") && historial.contains(&ruta_detalle));
+            assert!(historial.contains("Estado de pago") && historial.contains("Sin contabilizar"));
             let detalle = pedir("GET",&ruta_detalle,&sesion,"",200);
+            assert!(detalle.contains("Estado de pago") && detalle.contains("Sin contabilizar"));
             for texto in ["Inventario · Entrada registrada", "Bodega principal de prueba", "Gasto · Sin producto vinculado", "Ver Kárdex"] {
                 assert!(detalle.contains(texto), "{texto}");
             }
@@ -1727,6 +1734,8 @@ mod pruebas {
                 pedir("GET",ruta,&solo_lectura,"",403);
             }
             assert!(pedir("GET",cartera,&sesion,"",200).contains("USD 100.00"));
+            assert!(pedir("GET",cartera,&sesion,"",200).contains(&estado_proveedor));
+            assert!(pedir("GET","/proveedores/reportes/saldos-por-proveedor?q=PRO-CARTERA",&sesion,"",200).contains(&estado_proveedor));
             assert!(pedir("GET","/proveedores/reportes/pagos-vencidos?q=PRO-CARTERA",&sesion,"",200).contains("PRO-CARTERA"));
             assert!(pedir("GET","/proveedores/reportes/saldos-por-proveedor?q=PRO-CARTERA",&sesion,"",200).contains("Ficha de prueba"));
             assert!(pedir("GET","/proveedores/reportes/antiguedad-de-saldos?q=PRO-CARTERA",&sesion,"",200).contains("31–60 días"));
@@ -1743,6 +1752,11 @@ mod pruebas {
             assert!(pedir("GET",cartera,&sesion,"",200).contains("USD 65.00"));
             let estado = pedir("GET",&estado_proveedor,&sesion,"",200);
             assert!(estado.contains("USD 65.00") && estado.contains("USD 35.00"));
+            let deuda = pedir("GET",&format!("{estado_proveedor}?pendientes=1"),&sesion,"",200);
+            assert!(deuda.contains("Pago parcial") && deuda.contains("Vencida") && deuda.contains("PRO-CARTERA"));
+            assert!(deuda.contains("Ver pagos (1)") && deuda.contains("Pago de prueba") && deuda.contains("/contabilidad/asientos/"));
+            let historico = pedir("GET",&format!("{estado_proveedor}?corte={corte}"),&sesion,"",200);
+            assert!(!historico.contains("Pago parcial") && !historico.contains(&format!("{pago}/crear")));
             assert!(pedir("GET",&format!("{cartera}&corte={corte}"),&sesion,"",200).contains("USD 100.00"));
             let (operacion,saldo): (u64,u64) = db.exec_first("SELECT o.id,c.saldo FROM cb_operaciones o JOIN cb_cuentas c
                 ON c.id_empresa=o.id_empresa AND c.codigo='PRO-BANCO' WHERE o.id_empresa=? AND o.id_factura_compra=?",
@@ -1754,13 +1768,33 @@ mod pruebas {
             let comprobantes = "/proveedores/documentos/comprobantes-de-pago";
             let recibo = pedir("GET",comprobantes,&sesion,"",200);
             assert!(recibo.contains("PRO-CARTERA") && recibo.contains("Registrado"));
+            // Simula un egreso anterior sin vínculo contable en la base de pruebas.
+            let asiento_pago: u64 = db.exec_first("SELECT id FROM co_asientos WHERE id_empresa=? AND origen='tesoreria.operacion' AND id_origen=?",
+                (empresa,operacion)).unwrap().unwrap();
+            db.exec_drop("UPDATE co_asientos SET id_origen=NULL WHERE id_empresa=? AND id=?",(empresa,asiento_pago)).unwrap();
+            pedir("POST",&format!("/caja-bancos/movimientos/{operacion}/revertir"),&sesion,r#"{"motivo":"Prueba sin asiento"}"#,409);
+            assert_eq!(db.exec_first::<u64,_>("SELECT saldo FROM cb_cuentas WHERE id_empresa=? AND id=?",(empresa,banco)).unwrap(),Some(saldo));
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM cb_operaciones WHERE id_empresa=? AND id_reversa_de=?",(empresa,operacion)).unwrap(),Some(0));
+            db.exec_drop("UPDATE co_asientos SET id_origen=? WHERE id_empresa=? AND id=?",(operacion,empresa,asiento_pago)).unwrap();
             pedir("POST",&format!("/caja-bancos/movimientos/{operacion}/revertir"),&sesion,r#"{"motivo":"Comprobación de reversión"}"#,200);
             assert!(pedir("GET",comprobantes,&sesion,"",200).contains("Revertido"));
             assert!(pedir("GET",cartera,&sesion,"",200).contains("USD 100.00"));
+            let tras_reversion = pedir("GET",&estado_proveedor,&sesion,"",200);
+            assert!(tras_reversion.contains("Reversión #") && tras_reversion.contains("Comprobación de reversión"));
+            let inversas: Vec<(u64,u64,u64)> = db.exec(
+                "SELECT l.id_cuenta,l.debe,l.haber FROM co_asientos a JOIN co_asientos r ON r.id_reversa_de=a.id AND r.id_empresa=a.id_empresa
+                 JOIN co_lineas l ON l.id_asiento=r.id AND l.id_empresa=r.id_empresa WHERE a.id_empresa=? AND a.origen='tesoreria.operacion'
+                 AND a.id_origen=? ORDER BY l.debe DESC",(empresa,operacion)).unwrap();
+            assert_eq!(inversas,vec![(efectivo,3500,0),(por_pagar,0,3500)]);
 
             let impuesto_compras = insertar(&mut db, "PRO-IVA-COMP", "activo", false);
+            let inventario_compra = insertar(&mut db, "PRO-INV-COMP", "activo", false);
             db.exec_drop("UPDATE co_integraciones SET activa=FALSE,reglas=? WHERE id_empresa=?",
-                (json!({"proveedores":por_pagar,"compras":gasto,"impuesto_compras":impuesto_compras}).to_string(),empresa)).unwrap();
+                (json!({"proveedores":por_pagar,"compras":gasto,"impuesto_compras":impuesto_compras,"inventario":inventario_compra}).to_string(),empresa)).unwrap();
+            let generar = format!("{ruta_detalle}/contabilizar");
+            pedir("POST",&generar,&sesion,"{}",422);
+            pedir("POST",&generar,&sesion_ajena,"{}",404);
+            pedir("POST",&generar,&solo_lectura,"{}",403);
             let manual = json!({"numero":"PRO-ASIENTO-MANUAL","fecha":fecha_factura,"id_tercero":proveedor,"forma_pago":"20",
                 "lineas":[{"descripcion":"Compra de prueba","cantidad":"1","precio":"10.00","tasa":"15"}]}).to_string();
             let ruc: String = db.exec_first("SELECT ruc FROM erp_empresas WHERE id=?", (empresa,)).unwrap().unwrap();
@@ -1781,6 +1815,25 @@ mod pruebas {
             let numeros = (empresa, "PRO-ASIENTO-MANUAL", identidad.numero.as_str());
             assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM com_documentos WHERE id_empresa=? AND numero IN (?,?)",numeros).unwrap(),Some(0));
             db.exec_drop("UPDATE co_integraciones SET activa=TRUE WHERE id_empresa=?", (empresa,)).unwrap();
+            for _ in 0..2 { pedir("POST",&generar,&sesion,"{}",200); }
+            let partidas: Vec<(u64,u64,u64)> = db.exec("SELECT l.id_cuenta,l.debe,l.haber FROM co_lineas l JOIN co_asientos a ON a.id=l.id_asiento
+                WHERE a.id_empresa=? AND a.origen='comercial.documento' AND a.id_origen=? ORDER BY l.id_cuenta",(empresa,compra_actual)).unwrap();
+            assert_eq!(partidas.len(),3);
+            assert!(partidas.contains(&(inventario_compra,5000,0)) && partidas.contains(&(gasto,5000,0)) && partidas.contains(&(por_pagar,0,10000)));
+            let lista = "/compras/documentos?q=PRO-DETALLE";
+            let pago_actual = format!("/proveedores/pagos/{compra_actual}");
+            assert!(pedir("GET",lista,&sesion,"",200).contains(&format!("{pago_actual}/crear")));
+            let liquidar = json!({"id_cuenta":banco,"fecha":fecha_factura,"importe":"100.00","referencia":"Pago completo de prueba",
+                "clave_operacion":"e7b55d39-dcb7-44ca-9f67-f1fb9fbe4b6d"}).to_string();
+            pedir("POST",&pago_actual,&sesion,&liquidar,201);
+            pedir("POST",&pago_actual,&sesion,&liquidar,200);
+            let pagada = pedir("GET",lista,&sesion,"",200);
+            assert!(pagada.contains("Pagada") && !pagada.contains(&format!("{pago_actual}/crear")));
+            let traza = pedir("GET",&format!("{ruta_detalle}/trazabilidad"),&sesion,"",200);
+            for dato in ["Pagos y reversiones","Pago completo de prueba","Pagada","Ver movimiento","Asiento N.º"] {
+                assert!(traza.contains(dato),"{dato}");
+            }
+            assert!(!pedir("GET",&format!("{estado_proveedor}?pendientes=1"),&sesion,"",200).contains("PRO-DETALLE"));
             for datos in [&manual,&importada] {
                 let respuesta = pedir("POST",compras,&sesion,datos,201);
                 let (_, cuerpo) = respuesta.split_once("\r\n\r\n").unwrap();
@@ -2089,6 +2142,9 @@ mod pruebas {
                 assert_eq!(db.exec_first::<u64,_>("SELECT count(*) FROM co_asientos WHERE id_empresa=? AND origen='comercial.documento' AND id_origen=?",(empresa,nota)).unwrap(),Some(0));
                 let parcial = datos["alcance"]=="parcial";
                 let saldo_anterior = if parcial { "11,50" } else { "5,75" };
+                let lista = format!("/ventas/documentos?q={}", identidad.numero);
+                let antes = pedir("GET",&lista,&sesion,"",200);
+                assert!(antes.contains(if parcial { "Por cobrar · USD 11.50" } else { "Por cobrar · USD 5.75" }));
                 let trazabilidad = pedir("GET",&proceso,&sesion,"",200);
                 assert!(trazabilidad.contains(&format!("Saldo por cobrar</dt><dd class=\"col-sm-8\">USD {saldo_anterior}</dd>")));
                 assert!(!trazabilidad.contains("Reverso por nota de crédito") || !parcial);
@@ -2105,10 +2161,16 @@ mod pruebas {
                 assert!(pedir("GET",&format!("{ruta}/xml/pdf"),&sesion,"",200).contains("%PDF-1.4"));
                 if parcial {
                     assert!(pedir("GET",&proceso,&sesion,"",200).contains("Saldo por cobrar</dt><dd class=\"col-sm-8\">USD 5,75</dd>"));
+                    let lista = pedir("GET",&lista,&sesion,"",200);
+                    assert!(lista.contains("Nota de crédito parcial") && lista.contains("Acreditado · USD 5.75"));
                 }
             }
-            assert!(pedir("GET",&proceso,&sesion,"",200).contains("Acreditada totalmente por nota de crédito"));
-            assert!(pedir("GET",&format!("/ventas/documentos?q={}",identidad.numero),&sesion,"",200).contains("Acreditada totalmente"));
+            assert!(pedir("GET",&proceso,&sesion,"",200).contains("Anulada por nota de crédito"));
+            let lista = pedir("GET",&format!("/ventas/documentos?q={}",identidad.numero),&sesion,"",200);
+            for etiqueta in ["Anulada por nota de crédito", "Sin saldo pendiente", "Acreditado · USD 11.50"] {
+                assert!(lista.contains(etiqueta), "{etiqueta}");
+            }
+            assert!(!lista.contains("Cobrado · USD"));
             pedir("POST",&origen,&sesion,r#"{"alcance":"total","motivo":"Duplicada"}"#,409);
         }).await.unwrap();
         servidor.abort();

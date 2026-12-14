@@ -41,13 +41,29 @@
             <p class="visor-factura__numero">{{ $documento['numero'] }}</p>
             <dl class="visor-factura__ficha">
                 <div><dt>Fecha de emisión</dt><dd><time datetime="{{ $fecha->toDateString() }}">{{ $fecha->format('d/m/Y') }}</time></dd></div>
-                <div><dt>Estado</dt><dd>{{ $documento['anulado_at'] ? 'Anulado' : 'Vigente' }}</dd></div>
-                @if (isset($documento['saldo_cobro']) && !$documento['anulado_at'])
+                @php $cartera = $documento['cartera'] ?? null; @endphp
+                <div><dt>Estado</dt><dd>{{ $cartera['estado'] ?? ($documento['anulado_at'] ? 'Anulado' : 'Vigente') }}</dd></div>
+                @isset($documento['pago_compra'])
+                    @php $pagoCompra = $documento['pago_compra']; @endphp
+                    <div><dt>Estado de pago</dt><dd>@include('proveedores::estado-pago', ['pago' => $pagoCompra])</dd></div>
+                    @if ($pagoCompra['saldo'] !== null)
+                        <div><dt>Vencimiento</dt><dd>{{ $pagoCompra['vencimiento'] }}</dd></div>
+                        <div><dt>Ajustes y retenciones</dt><dd>USD {{ number_format($pagoCompra['ajustes'] / 100, 2) }}</dd></div>
+                        <div><dt>Pagado</dt><dd>USD {{ number_format($pagoCompra['pagado'] / 100, 2) }}</dd></div>
+                        <div><dt>{{ $pagoCompra['saldo'] < 0 ? 'A favor de la empresa' : 'Saldo por pagar' }}</dt><dd>USD {{ number_format(abs($pagoCompra['saldo']) / 100, 2) }}</dd></div>
+                    @endif
+                @endisset
+                @if (($cartera['saldo_etiqueta'] ?? null) !== null)
                     <div>
-                        <dt>{{ $documento['saldo_cobro'] < 0 ? 'Saldo a favor' : 'Saldo por cobrar' }}</dt>
-                        <dd>USD {{ \Aitrol\Inventarios\Domain\CantidadInventario::decimal(abs($documento['saldo_cobro']), 2) }}</dd>
+                        <dt>{{ $cartera['saldo'] > 0 ? 'Saldo por cobrar' : $cartera['saldo_etiqueta'] }}</dt>
+                        <dd>USD {{ \Aitrol\Inventarios\Domain\CantidadInventario::decimal(abs($cartera['saldo']), 2) }}</dd>
                     </div>
                 @endif
+                @foreach (['acreditado' => 'Acreditado', 'cobrado' => 'Cobrado'] as $concepto => $etiqueta)
+                    @if (($cartera[$concepto] ?? 0) > 0)
+                        <div><dt>{{ $etiqueta }}</dt><dd>USD {{ \Aitrol\Inventarios\Domain\CantidadInventario::decimal($cartera[$concepto], 2) }}</dd></div>
+                    @endif
+                @endforeach
             </dl>
         </div>
     </header>

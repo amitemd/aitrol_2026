@@ -148,14 +148,23 @@ pub(super) fn pagina(
         e(if creado.is_empty() { &d.fecha } else { &creado })
     )
     .unwrap();
-    let saldo = if venta && !d.anulado {
-        if d.acciones.credito_total {
-            html.push_str(r#"<dt class="col-sm-4">Estado comercial</dt><dd class="col-sm-8">Acreditada totalmente por nota de crédito</dd>"#);
+    if venta {
+        write!(html, r#"<dt class="col-sm-4">Estado comercial</dt><dd class="col-sm-8">{}</dd>"#, d.estado_venta().0).unwrap();
+    }
+    let corte_pago = if !venta && cuenta.permiso(super::cartera_proveedores::CUENTAS, "leer") {
+        let (hoy, _) = crate::modulos::panel::infraestructura::fecha(db)?;
+        if let Some(pago) = super::cartera_proveedores::resumenes(db, ambito, &hoy, &[d.id])?.remove(&d.id) {
+            write!(html, r#"<dt class="col-sm-4">Estado de pago</dt><dd class="col-sm-8">{}</dd>"#, pago.estado.0).unwrap();
+            for (titulo, valor) in [("Ajustes y retenciones", pago.ajuste), ("Pagado", pago.pagado), ("Saldo", pago.saldo)] {
+                if let Some(importe) = valor {
+                    write!(html, r#"<dt class="col-sm-4">{titulo}</dt><dd class="col-sm-8">USD {}</dd>"#, super::cartera_proveedores::dinero(importe)).unwrap();
+                }
+            }
         }
-        let ajuste = super::cobro::saldos(db, ambito, &[d.id])?
-            .remove(&d.id)
-            .unwrap_or_default();
-        let saldo = i128::from(d.total) + ajuste;
+        Some(hoy)
+    } else { None };
+    let saldo = if venta && !d.anulado {
+        let saldo = d.acciones.cartera.saldo(d.total);
         let (titulo, monto) = saldo_visible(saldo);
         write!(
             html,
@@ -231,6 +240,10 @@ pub(super) fn pagina(
         html.push_str("</small></li>");
     }
     html.push_str("</ul>");
+    if let Some(corte) = corte_pago
+        && let Some(pagos) = super::cartera_proveedores::movimientos_pago(db, ambito, cuenta, &corte, &[d.id], true)?.get(&d.id) {
+        write!(html, r#"<h2 class="h6 mt-3">Pagos y reversiones</h2>{}"#, pagos.concat()).unwrap();
+    }
     if cobros.iter().any(|cobro| !cobro.3) {
         html.push_str(r#"<h2 class="h6 mt-3">Cobros registrados</h2><ul class="list-group list-group-flush">"#);
         for cobro in cobros.iter().filter(|cobro| !cobro.3) {

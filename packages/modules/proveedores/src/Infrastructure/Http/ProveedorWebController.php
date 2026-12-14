@@ -10,6 +10,7 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -59,6 +60,10 @@ final readonly class ProveedorWebController
 
         return view('partials.detalle-ficha-simple', [
             'titulo' => 'Detalle de proveedor',
+            'accionUrl' => Gate::allows('permiso', ['proveedores.reportes.cuentas-por-pagar', 'leer'])
+                ? route('proveedores.estado-cuenta', $proveedor) : null,
+            'accionTexto' => 'Estado de cuenta',
+            'accionWorkspace' => 'proveedores.estado-cuenta.'.$proveedor,
             'volver' => route('proveedores.index'),
             'fotoUrl' => $this->archivos->ficha($proveedor)['tieneFoto'] ? route('proveedores.foto', $proveedor) : null,
             'campos' => [

@@ -13,14 +13,14 @@ use crate::{
 
 use super::{
     compra::{Error, bloquear_contexto, campo, id_regla, importe, publicar_cobro, requerido},
-    dominio::Ambito,
+    dominio::{Ambito, CarteraVenta},
 };
 
-pub(super) fn saldos(
+pub(super) fn cartera(
     db: &mut Conexion,
     ambito: &Ambito,
     ids: &[u64],
-) -> mysql::Result<BTreeMap<u64, i128>> {
+) -> mysql::Result<BTreeMap<u64, CarteraVenta>> {
     if ids.is_empty() {
         return Ok(BTreeMap::new());
     }
@@ -36,15 +36,16 @@ pub(super) fn saldos(
     };
     let entero = db.sql("SIGNED", "BIGINT");
     let aplicada = super::nota_credito::aplicada_sql(db,"n");
-    let ajustes: Vec<(u64,i64)> = db.exec(format!("SELECT id_documento_origen,
-        CAST(SUM(CASE WHEN tipo='notas-debito' THEN CAST(total AS {entero}) ELSE -CAST(total AS {entero}) END) AS {entero})
+    let ajustes: Vec<(u64,i64,u64)> = db.exec(format!("SELECT id_documento_origen,
+        CAST(SUM(CASE WHEN tipo='notas-debito' THEN CAST(total AS {entero}) ELSE -CAST(total AS {entero}) END) AS {entero}),
+        CAST(SUM(CASE WHEN tipo='notas-credito' THEN total ELSE 0 END) AS {entero})
         FROM com_documentos n WHERE id_empresa=? AND id_sucursal=? AND id_documento_origen IN ({marcas})
           AND modulo='ventas' AND tipo IN ('notas-debito','notas-credito','retenciones') AND anulado_at IS NULL
           AND (tipo<>'notas-credito' OR {aplicada})
         GROUP BY id_documento_origen"),valores())?;
-    let mut saldos: BTreeMap<_, _> = ajustes
+    let mut cartera: BTreeMap<_, _> = ajustes
         .into_iter()
-        .map(|(id, ajuste)| (id, i128::from(ajuste)))
+        .map(|(id, ajuste_documentos, acreditado)| (id, CarteraVenta { ajuste_documentos, acreditado, cobrado: 0 }))
         .collect();
     if existe(db, "cb_operaciones", Some("id_sucursal"))? {
         let cobros:Vec<(u64,u64)>=db.exec(format!("SELECT op.id_factura_venta,CAST(SUM(op.importe) AS {entero})
@@ -52,10 +53,10 @@ pub(super) fn saldos(
             AND NOT EXISTS(SELECT 1 FROM cb_operaciones r WHERE r.id_empresa=op.id_empresa AND r.id_reversa_de=op.id)
             GROUP BY op.id_factura_venta"),valores())?;
         for (id, importe) in cobros {
-            *saldos.entry(id).or_default() -= i128::from(importe);
+            cartera.entry(id).or_default().cobrado = importe;
         }
     }
-    Ok(saldos)
+    Ok(cartera)
 }
 
 pub(super) fn cuentas(
@@ -139,8 +140,8 @@ pub(super) fn guardar(
         if fecha < fecha_factura.as_str() {
             return Err(campo("fecha","El cobro debe tener fecha igual o posterior a la factura."));
         }
-        let ajuste=saldos(db,ambito,&[documento])?.get(&documento).copied().unwrap_or(0);
-        if i128::from(monto)>i128::from(total)+ajuste {
+        let saldo = cartera(db, ambito, &[documento])?.remove(&documento).unwrap_or_default().saldo(total);
+        if i128::from(monto) > saldo {
             return Err(campo("importe","El cobro supera el saldo pendiente de la factura."));
         }
         let destino:Option<(String,u64)>=db.exec_first("SELECT tipo,saldo FROM cb_cuentas WHERE id_empresa=?

@@ -33,6 +33,10 @@
                     @endforeach
                     <div class="col-auto d-flex gap-2">
                         <button class="btn btn-outline-primary">Filtrar</button>
+                        @isset($pagosCompra)
+                            <a class="btn btn-outline-primary" href="{{ route('proveedores.reportes.cuentas-por-pagar') }}"
+                                data-workspace-link="proveedores.reportes.cuentas-por-pagar" data-workspace-label="Cuentas por pagar">Cuentas por pagar</a>
+                        @endisset
                         @if ($ruta === 'compras.ordenes-compra')
                             <a href="{{ route('compras.solicitudes.index') }}" class="btn btn-outline-primary"
                                 data-workspace-link="compras.solicitudes.index" data-workspace-label="Solicitudes de compra">Solicitudes</a>
@@ -92,12 +96,21 @@
                         <table class="table table-hover align-middle mb-0">
                             <caption class="visually-hidden">{{ $titulo }}</caption>
                             <thead class="clientes-tabla-cabecera">
-                                <tr><th>{{ $ruta === 'compras.documentos' ? 'Número de comprobante' : 'Número' }}</th><th>{{ __('Fecha') }}</th><th>{{ $config['tercero'] }}</th><th class="text-end">{{ __('Total') }}</th><th>{{ __('Estado') }}</th>
+                                <tr><th>{{ $ruta === 'compras.documentos' ? 'Número de comprobante' : 'Número' }}</th><th>{{ __('Fecha') }}</th><th>{{ $config['tercero'] }}</th><th class="text-end">{{ __('Total') }}</th>
+                                    @isset($pagosCompra)
+                                        <th class="text-end">Pagado</th><th class="text-end">Saldo</th><th>Estado de pago</th>
+                                    @else
+                                        <th>{{ __('Estado') }}</th>
+                                    @endisset
                                     @include('partials.auditoria-cabeceras')
                                     <th class="text-end">{{ __('Acciones') }}</th></tr>
                             </thead>
                             <tbody>
                                 @forelse ($registros as $fila)
+                                    @php
+                                        $venta = $cartera->get($fila['id']);
+                                        $pago = $pagosCompra?->get($fila['id']);
+                                    @endphp
                                     <tr>
                                         <th scope="row">{{ $fila['numero'] }}
                                             @if ($ruta === 'compras.documentos' && !empty($fila['clave_acceso']))
@@ -109,12 +122,27 @@
                                             @endif
                                         </th>
                                         <td class="text-nowrap">{{ $fila['fecha'] }}</td>
-                                        <td>{{ $fila['tercero'] }}</td>
+                                        <td>{{ $fila['tercero'] }}
+                                            @isset($pago)
+                                                @include('proveedores::enlace-cuenta', ['idProveedor' => $fila['id_proveedor']])
+                                            @endisset
+                                        </td>
                                         <td class="text-end">{{ $fila['total'] }}</td>
+                                        @isset($pago)
+                                            <td class="text-end">{{ $pago['pagado'] === null ? '—' : number_format($pago['pagado'] / 100, 2) }}</td>
+                                            <td class="text-end text-nowrap">
+                                                {{ $pago['saldo'] === null ? '—' : number_format($pago['saldo'] / 100, 2) }}
+                                                @if ($pago['ajustes'])
+                                                    <small class="d-block text-body-secondary">Ajustes {{ number_format($pago['ajustes'] / 100, 2) }}</small>
+                                                @endif
+                                            </td>
+                                            <td>@include('proveedores::estado-pago')</td>
+                                        @else
                                         <td>
                                             @php
                                                 $aprobacion = $fila['estado_aprobacion'] ?? null;
                                                 $estadoDocumento = match (true) {
+                                                    $venta !== null => [$venta['estado'], $venta['clase']],
                                                     (bool) $fila['anulado_at'] => ['Anulado', 'text-bg-secondary'],
                                                     $aprobacion === 'pendiente' => ['Pendiente de aprobación', 'text-bg-warning'],
                                                     $aprobacion === 'rechazada' => ['Rechazada', 'text-bg-danger'],
@@ -124,17 +152,22 @@
                                             @endphp
                                             <span class="badge rounded-pill {{ $estadoDocumento[1] }}">{{ $estadoDocumento[0] }}</span>
                                             @if ($modulo === 'ventas' && $seccion === 'documentos')
-                                                @unless ($fila['anulado_at'])
-                                                    @php $saldo = $saldos->get($fila['id']); @endphp
+                                                @if ($venta['saldo_etiqueta'] !== null)
                                                     <small class="d-block text-body-secondary mt-1">
-                                                        {{ $saldo > 0 ? 'Por cobrar' : ($saldo < 0 ? 'Saldo a favor' : 'Saldada') }}
-                                                        @if ($saldo !== 0) · USD {{ \Aitrol\Inventarios\Domain\CantidadInventario::decimal(abs($saldo), 2) }} @endif
+                                                        {{ $venta['saldo_etiqueta'] }}
+                                                        @if ($venta['saldo'] !== 0) · USD {{ \Aitrol\Inventarios\Domain\CantidadInventario::decimal(abs($venta['saldo']), 2) }} @endif
                                                     </small>
-                                                @endunless
+                                                @endif
+                                                @foreach (['acreditado' => 'Acreditado', 'cobrado' => 'Cobrado'] as $concepto => $etiqueta)
+                                                    @if ($venta[$concepto] > 0)
+                                                        <small class="d-block text-body-secondary">{{ $etiqueta }} · USD {{ \Aitrol\Inventarios\Domain\CantidadInventario::decimal($venta[$concepto], 2) }}</small>
+                                                    @endif
+                                                @endforeach
                                                 @include('comercial::estado-sri', ['documentoSri' => $fila])
                                             @endif
                                             @if ($seccion === 'anulaciones') <small class="d-block text-body-secondary">{{ $fila['anulado_at'] }}</small> @endif
                                         </td>
+                                        @endisset
                                         @include('partials.auditoria-celdas', ['filaAuditoria' => $fila])
                                         <td class="text-end">
                                             @php
@@ -160,7 +193,7 @@
                                                     ])
                                                 @endif
                                                 @if ($modulo === 'ventas' && $seccion === 'documentos')
-                                                    @if (!$fila['anulado_at'] && $fila['id_asiento'] && $saldos->get($fila['id']) > 0 && Gate::allows('permiso', ['caja-bancos.movimientos.index', 'escribir']))
+                                                    @if (!$fila['anulado_at'] && $fila['id_asiento'] && $venta['saldo'] > 0 && Gate::allows('permiso', ['caja-bancos.movimientos.index', 'escribir']))
                                                         @include('partials.accion-fila-enlace', ['href' => route('ventas.documentos.cobro.create', $fila['id']), 'etiqueta' => 'Registrar cobro', 'icono' => 'bi-cash-coin'])
                                                     @endif
                                                     @if ($fila['id_asiento'] && Gate::allows('permiso', ['contabilidad.asientos.index', 'leer']))
@@ -172,14 +205,17 @@
                                                         </form>
                                                     @endif
                                                     @include('partials.accion-fila-enlace', ['href' => route('ventas.documentos.trazabilidad', $fila['id']), 'etiqueta' => 'Ver trazabilidad', 'titulo' => 'Trazabilidad de la factura', 'icono' => 'bi-diagram-3'])
-                                                    @if (!$fila['anulado_at'] && Gate::allows('permiso', ['ventas.retenciones.index', 'escribir']))
+                                                    @if (!$fila['anulado_at'] && !$venta['credito_total'] && Gate::allows('permiso', ['ventas.retenciones.index', 'escribir']))
                                                         @include('partials.accion-fila-enlace', ['href' => route('ventas.retenciones.create', ['origen' => $fila['id']]), 'etiqueta' => 'Agregar retención', 'titulo' => 'Registrar retención recibida', 'icono' => 'bi-percent'])
                                                     @endif
-                                                    @if (!$fila['anulado_at'] && Gate::allows('permiso', [$ruta.'.index', 'actualizar']) && Gate::allows('permiso', ['ventas.notas-credito.index', 'escribir']))
+                                                    @if (!$fila['anulado_at'] && !$venta['credito_total'] && Gate::allows('permiso', [$ruta.'.index', 'actualizar']) && Gate::allows('permiso', ['ventas.notas-credito.index', 'escribir']))
                                                         @include('partials.accion-fila-enlace', ['href' => route('ventas.notas-credito.create', ['origen' => $fila['id'], 'total' => 1]), 'etiqueta' => 'Anular con nota de crédito', 'icono' => 'bi-file-earmark-minus'])
                                                     @endif
                                                 @endif
                                                 @if ($ruta === 'compras.documentos')
+                                                    @if (($pago['saldo'] ?? 0) > 0 && Gate::allows('permiso', ['caja-bancos.movimientos.index', 'escribir']))
+                                                        @include('partials.accion-fila-enlace', ['href' => route('proveedores.pagos.create', $fila['id']), 'etiqueta' => 'Registrar pago', 'icono' => 'bi-cash-coin'])
+                                                    @endif
                                                     @if ($fila['tiene_respaldo'])
                                                         @include('partials.accion-fila-enlace', ['href' => route('compras.documentos.show', ['registro' => $fila['id'], 'respaldo' => 1]), 'etiqueta' => 'Ver archivo', 'titulo' => 'Respaldo de compra '.$fila['numero'], 'icono' => 'bi-file-earmark-text'])
                                                     @elseif (Gate::allows('permiso', [$ruta.'.index', 'actualizar']))
@@ -191,12 +227,17 @@
                                                     @include('partials.accion-fila-enlace', ['href' => route('compras.documentos.trazabilidad', $fila['id']), 'etiqueta' => 'Ver trazabilidad', 'titulo' => 'Trazabilidad de la compra', 'icono' => 'bi-diagram-3'])
                                                     @if ($fila['id_asiento'] && Gate::allows('permiso', ['contabilidad.asientos.index', 'leer']))
                                                         @include('partials.accion-fila-enlace', ['href' => route('contabilidad.asientos.show', $fila['id_asiento']), 'etiqueta' => 'Ver asiento', 'icono' => 'bi-journal-text'])
+                                                    @elseif (!$fila['id_asiento'] && !$fila['anulado_at'] && Gate::allows('permiso', ['contabilidad.asientos.index', 'escribir']) && Gate::allows('permiso', [$ruta.'.index', 'actualizar']))
+                                                        <form method="POST" action="{{ route('compras.documentos.contabilizar', $fila['id']) }}" data-ajax-action data-accion-confirmar="¿Generar el asiento de esta compra?">
+                                                            @csrf
+                                                            <button type="submit" class="dropdown-item d-flex gap-2 align-items-center"><i class="bi bi-journal-plus" aria-hidden="true"></i>Generar asiento</button>
+                                                        </form>
                                                     @endif
                                                 @endif
                                                 @if ($seccion === 'retenciones' && !empty($fila['estado_retencion']))
                                                     @include('partials.accion-fila-enlace', ['href' => route($ruta.'.xml', $fila['id']), 'etiqueta' => 'Descargar XML', 'icono' => 'bi-download', 'modal' => false])
                                                 @endif
-                                                @if (!$fila['anulado_at'] && Gate::allows('permiso', [$ruta.'.index', 'actualizar']))
+                                                @if (!$fila['anulado_at'] && !($venta['credito_total'] ?? false) && Gate::allows('permiso', [$ruta.'.index', 'actualizar']))
                                                     @if ($seccion === 'documentos')<hr class="dropdown-divider my-1">@endif
                                                     @include('partials.accion-fila-enlace', ['href' => route($ruta.'.confirmar', $fila['id']), 'etiqueta' => $modulo === 'ventas' && $seccion === 'documentos' ? 'Anular factura' : 'Anular', 'titulo' => 'Anular documento', 'icono' => 'bi-x-circle'])
                                                 @endif
@@ -204,7 +245,7 @@
                                         </td>
                                     </tr>
                                 @empty
-                                    <tr><td colspan="10">@include('comercial::vacio')</td></tr>
+                                    <tr><td colspan="{{ isset($pagosCompra) ? 12 : 10 }}">@include('comercial::vacio')</td></tr>
                                 @endforelse
                             </tbody>
                         </table>

@@ -94,6 +94,7 @@ pub fn rutas() -> axum::Router<Estado> {
     .route("/ventas/documentos/{id}/contabilizar", post(contabilizar_venta).layer(DefaultBodyLimit::max(4096)))
     .route("/ventas/documentos/{id}/cobro", get(formulario_cobro).post(guardar_cobro).layer(DefaultBodyLimit::max(8192)))
     .route("/compras/documentos/{id}/trazabilidad", get(trazabilidad_compra))
+    .route("/compras/documentos/{id}/contabilizar", post(contabilizar_compra).layer(DefaultBodyLimit::max(4096)))
     .route("/ventas/documentos/opciones/{catalogo}", get(opciones_venta))
     .route("/ventas/documentos", post(guardar_venta).layer(DefaultBodyLimit::max(128 * 1024)))
     .route("/compras/ordenes-compra/{orden}/recepciones", get(seguimiento_cotejo))
@@ -148,7 +149,7 @@ enum Peticion {
     LogSri(u64),
     XmlSri(u64),
     PdfSri(u64),
-    ContabilizarVenta(u64),
+    ContabilizarFactura(u64),
     FormularioCobro(u64),
     GuardarCobro(u64, Value),
     FormularioCompra,
@@ -427,7 +428,13 @@ async fn archivo_respaldo(
 async fn contabilizar_venta(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
     if !origen_valido(&estado, &headers) { return StatusCode::FORBIDDEN.into_response(); }
     let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
-    atender(estado, headers, Registro::Venta, venta::RUTA_VENTA, Peticion::ContabilizarVenta(id)).await
+    atender(estado, headers, Registro::Venta, venta::RUTA_VENTA, Peticion::ContabilizarFactura(id)).await
+}
+
+async fn contabilizar_compra(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if !origen_valido(&estado, &headers) { return StatusCode::FORBIDDEN.into_response(); }
+    let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
+    atender(estado, headers, Registro::Compra, compra::RUTA_COMPRA, Peticion::ContabilizarFactura(id)).await
 }
 
 async fn log_sri(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
@@ -658,8 +665,8 @@ async fn atender(
             | Peticion::FormularioVenta | Peticion::OpcionesVenta(..) | Peticion::AltaClienteFactura | Peticion::VincularClienteFactura(_) | Peticion::GuardarVenta(_)
             | Peticion::FormularioRetencion(_) | Peticion::OpcionesRetencion(..) | Peticion::CatalogoRetenciones(_) | Peticion::GuardarRetencion(_));
         let subir_respaldo = matches!(peticion, Peticion::FormularioRespaldo(_) | Peticion::GuardarRespaldo(..));
-        let contabilizar_venta = matches!(peticion, Peticion::ContabilizarVenta(_));
-        let accion = if subir_respaldo || contabilizar_venta || matches!(peticion, Peticion::FormularioAnulacion(_) | Peticion::AnularDocumento(..)) {
+        let contabilizar = matches!(peticion, Peticion::ContabilizarFactura(_));
+        let accion = if subir_respaldo || contabilizar || matches!(peticion, Peticion::FormularioAnulacion(_) | Peticion::AnularDocumento(..)) {
             "actualizar"
         } else if es_escritura {
             "escribir"
@@ -673,10 +680,13 @@ async fn atender(
             && !cuenta.permiso("clientes.lista", "escribir") {
             return Err(StatusCode::FORBIDDEN.into());
         }
-        if contabilizar_venta && !cuenta.permiso("contabilidad.asientos.index","escribir") {
+        if contabilizar && (!cuenta.permiso("contabilidad.asientos.index","escribir") || !cuenta.permiso(registro.permiso(),"leer")) {
             return Err(Fallo::Http(StatusCode::FORBIDDEN));
         }
         let puede_cobrar=cuenta.permiso("caja-bancos.movimientos.index","escribir");
+        let ver_pagos = matches!(registro, Registro::Compra)
+            && cuenta.permiso(registro.permiso(), "leer")
+            && cuenta.permiso(super::cartera_proveedores::CUENTAS, "leer");
         if matches!(peticion, Peticion::FormularioCobro(_) | Peticion::GuardarCobro(..)) && !puede_cobrar {
             return Err(Fallo::Http(StatusCode::FORBIDDEN));
         }
@@ -713,6 +723,7 @@ async fn atender(
                     let ambito = Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};
                     super::archivo_clientes::factura(&mut db,&ambito,&detalle,registro,super::archivo_clientes::Opciones {
                         volver: ruta, asiento: cuenta.permiso("contabilidad.asientos.index","leer"),
+                        corte_pago: ver_pagos.then_some(hoy.as_str()),
                         documentos: cuenta.permiso(registro.permiso(),"leer"),
                         kardex: cuenta.permiso("inventarios.kardex.index","leer"), respaldo: None,
                     }).map_err(error_db)?
@@ -732,7 +743,14 @@ async fn atender(
                     &filtros,
                 )
                 .map_err(fallo)?;
+                let pagos_compra = if ver_pagos {
+                    let ambito = Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};
+                    let ids: Vec<_> = pagina.documentos.iter().map(|d| d.id).collect();
+                    Some(super::cartera_proveedores::resumenes(&mut db, &ambito, &hoy, &ids).map_err(error_db)?)
+                } else { None };
                 vista::listado(registro, ruta, &filtros, &pagina, &vista::Acciones {
+                    pagos_compra,
+                    ver_proveedores: cuenta.permiso("proveedores.lista", "leer"),
                     crear:cuenta.permiso(registro.permiso(),"escribir"),
                     actualizar:cuenta.permiso(registro.permiso(),"actualizar"),
                     asiento:cuenta.permiso("contabilidad.asientos.index","leer"),
@@ -763,6 +781,7 @@ async fn atender(
                     let ambito = Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};
                     super::archivo_clientes::factura(&mut db,&ambito,&detalle,registro,super::archivo_clientes::Opciones {
                         volver: ruta, asiento: cuenta.permiso("contabilidad.asientos.index","leer"), documentos: true,
+                        corte_pago: ver_pagos.then_some(hoy.as_str()),
                         kardex: cuenta.permiso("inventarios.kardex.index","leer"), respaldo,
                     }).map_err(error_db)?
                 } else {
@@ -794,9 +813,13 @@ async fn atender(
                 }
                 return super::sri::pdf(&mut db,empresa.id,id).map_err(|error|error_db(error).into());
             }
-            Peticion::ContabilizarVenta(documento) => {
+            Peticion::ContabilizarFactura(documento) => {
                 let ambito=Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};
-                let asiento=venta::contabilizar_registrada(&mut db,&ambito,id,documento)
+                let asiento = if matches!(registro, Registro::Compra) {
+                    compra::contabilizar_registrada(&mut db, &ambito, id, documento)
+                } else {
+                    venta::contabilizar_registrada(&mut db, &ambito, id, documento)
+                }
                     .map_err(Fallo::Guardado)?.ok_or(StatusCode::NOT_FOUND)?;
                 if !json { return Ok(axum::response::Redirect::to(ruta).into_response()); }
                 return Ok(Json(json!({"message":"Asiento de la factura registrado.","data":{"id_asiento":asiento}})).into_response());
@@ -806,9 +829,7 @@ async fn atender(
                     .map_err(fallo)?.ok_or(StatusCode::NOT_FOUND)?;
                 if detalle.documento.anulado || detalle.numero_asiento.is_none() {return Err(StatusCode::CONFLICT.into());}
                 let ambito=Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};
-                let ajuste=super::cobro::saldos(&mut db,&ambito,&[documento]).map_err(error_db)?
-                    .get(&documento).copied().unwrap_or(0);
-                let saldo=i128::from(detalle.documento.total)+ajuste;
+                let saldo = detalle.documento.acciones.cartera.saldo(detalle.documento.total);
                 if saldo<=0 {return Err(StatusCode::CONFLICT.into());}
                 let cuentas=super::cobro::cuentas(&mut db,&ambito).map_err(error_db)?;
                 let clave=super::cobro::clave_nueva().map_err(Fallo::Guardado)?;

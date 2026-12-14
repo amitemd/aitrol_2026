@@ -41,7 +41,7 @@ final class VerificarEmpresa
         }
 
         if ($request->routeIs('ventas.*', 'compras.*', 'inventarios.*', 'activos-fijos.*', 'caja-bancos.*', 'contabilidad.*', 'tributario.*', 'rrhh.*',
-            'proveedores.reportes.*', 'proveedores.pagos.*', 'proveedores.documentos.comprobantes-de-pago')
+            'proveedores.reportes.*', 'proveedores.pagos.*', 'proveedores.estado-cuenta', 'proveedores.documentos.comprobantes-de-pago')
             && $this->contexto->resolverSucursalWeb() === null) {
             if ($request->expectsJson()) {
                 abort(409, 'Selecciona una sucursal para continuar.');

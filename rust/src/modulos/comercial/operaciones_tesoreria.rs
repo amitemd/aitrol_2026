@@ -332,7 +332,7 @@ fn contabilizar(
     cambios: &Partidas,
 ) -> Result<(), Error> {
     if let Some(original) = datos.reversa {
-        anulacion::revertir_asiento_vinculado(
+        let revertido = anulacion::revertir_asiento_vinculado(
             db,
             contexto.empresa,
             usuario,
@@ -343,6 +343,9 @@ fn contabilizar(
             id,
         )
         .map_err(compatibilidad)?;
+        if datos.compra.is_some() && !revertido {
+            return Err(Error::Conflicto("El pago a proveedor no tiene asiento de origen. Revisa el movimiento antes de revertirlo."));
+        }
         return Ok(());
     }
     let inicio = db.sql("CAST(fecha_inicio AS CHAR)", "CAST(fecha_inicio AS TEXT)");

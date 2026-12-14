@@ -11,7 +11,7 @@
                 <input type="hidden" name="clave_operacion" value="{{ old('clave_operacion', (string) Str::uuid()) }}">
                 @include('comercial::errores')
                 <div class="card-body">
-                    <p>{{ $factura->tercero }} · {{ $factura->numero }}</p>
+                    <p>{{ $factura->tercero }} · {{ \App\Services\XmlCompra::numeroDesdeClave($factura->numero) ?? $factura->numero }}</p>
                     <p>Saldo por pagar <strong>USD {{ number_format(max(0, $factura->saldo) / 100, 2) }}</strong></p>
                     @if ($factura->saldo > 0)
                         <div class="row g-3">

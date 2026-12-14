@@ -15,6 +15,7 @@ use Aitrol\Contabilidad\Infrastructure\ContabilizacionOperativa;
 use Aitrol\Inventarios\Application\RepositorioInventario;
 use Aitrol\Inventarios\Domain\CantidadInventario as Cantidad;
 use Aitrol\Proveedores\Infrastructure\Http\ProveedorResource;
+use Aitrol\Proveedores\Infrastructure\Persistence\CarteraProveedores;
 use Aitrol\Proveedores\Infrastructure\Persistence\EloquentProveedorRepository;
 use Aitrol\Proveedores\Infrastructure\Persistence\ProveedorModel;
 use App\Models\Persona;
@@ -28,6 +29,7 @@ use App\Services\FirmaSri;
 use App\Services\PdfFacturaAutorizada;
 use App\Services\RetencionElectronica;
 use App\Services\XmlCompra;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -56,7 +58,7 @@ final readonly class ComercialController
 
     public function __construct(private DocumentosComerciales $documentos) {}
 
-    public function index(Request $request, CobroFacturaVenta $cobros)
+    public function index(Request $request, CobroFacturaVenta $cobros, CarteraProveedores $proveedores)
     {
         [$modulo, $seccion] = $this->seccion($request);
         $filtros = $this->filtros($request, conPaginacion: $seccion !== 'reportes');
@@ -70,11 +72,13 @@ final readonly class ComercialController
         $api = $request->routeIs('api.*');
         $listaCompras = $modulo === 'compras' && $seccion === 'documentos';
         $registros = $this->documentos->listar($modulo, $seccion, $filtros, incluirSri: ! $api);
-        $saldos = ! $api && $modulo === 'ventas' && $seccion === 'documentos' ? $cobros->saldos($registros->getCollection()) : collect();
+        $cartera = ! $api && $modulo === 'ventas' && $seccion === 'documentos' ? $cobros->resumenes($registros->getCollection()) : collect();
+        $pagosCompra = ! $api && $listaCompras && Gate::allows('permiso', ['proveedores.reportes.cuentas-por-pagar', 'leer'])
+            ? $proveedores->resumenes($registros->getCollection()) : null;
         $registros->through($api ? $this->decimales(...) : fn (stdClass $registro): array => $this->detalleDocumento($registro, datosRespaldo: $listaCompras));
 
         return $api ? response()->json($registros)
-            : view('comercial::index', compact('modulo', 'seccion', 'filtros', 'registros', 'saldos'));
+            : view('comercial::index', compact('modulo', 'seccion', 'filtros', 'registros', 'cartera', 'pagosCompra'));
     }
 
     public function exportar(Request $request)
@@ -366,7 +370,7 @@ final readonly class ComercialController
         return $guardada['datos'];
     }
 
-    public function show(Request $request, ContextoOperativo $contexto, CobroFacturaVenta $cobros, CotejoRecepcionesCompra $cotejos)
+    public function show(Request $request, ContextoOperativo $contexto, CobroFacturaVenta $cobros, CotejoRecepcionesCompra $cotejos, CarteraProveedores $proveedores)
     {
         [$modulo, $seccion] = $this->seccion($request);
         $registro = $this->documentos->consultar($modulo, $seccion, (int) $request->route('registro'));
@@ -386,7 +390,10 @@ final readonly class ComercialController
                 ->where('id_documento', $registro->id)->latest('id')->value('estado');
         }
         if ($visorFactura && $modulo === 'ventas') {
-            $documento['saldo_cobro'] = $cobros->saldo($registro);
+            $documento['cartera'] = $cobros->resumenes(collect([$registro]))->get($registro->id);
+        }
+        if ($visorFactura && $modulo === 'compras' && Gate::allows('permiso', ['proveedores.reportes.cuentas-por-pagar', 'leer'])) {
+            $documento['pago_compra'] = $proveedores->resumenes(collect([$registro]))->get($registro->id);
         }
         $verRespaldo = $visorFactura && $modulo === 'compras' && $request->boolean('respaldo');
         abort_if($verRespaldo && ! $documento['tiene_respaldo'], 404, 'Esta compra todavía no tiene un PDF o una imagen de respaldo.');
@@ -969,7 +976,7 @@ final readonly class ComercialController
         }
     }
 
-    public function trazabilidad(Request $request, ContextoOperativo $contexto, CobroFacturaVenta $cobros, CotejoRecepcionesCompra $cotejos, int $registro): View
+    public function trazabilidad(Request $request, ContextoOperativo $contexto, CobroFacturaVenta $cobros, CotejoRecepcionesCompra $cotejos, CarteraProveedores $proveedores, int $registro): View
     {
         $modulo = $request->route('modulo');
         $factura = $this->documentos->consultar($modulo, 'documentos', $registro);
@@ -982,10 +989,27 @@ final readonly class ComercialController
         $movimientosCobro = $modulo === 'ventas' ? $cobros->movimientos($factura->id) : collect();
         $saldoCobro = $modulo === 'ventas' ? $cobros->saldo($factura) : null;
         $cotejo = $modulo === 'compras' ? $cotejos->detalleFactura($factura) : null;
+        $pagoCompra = null;
+        $movimientosPago = collect();
+        if ($modulo === 'compras' && Gate::allows('permiso', ['proveedores.reportes.cuentas-por-pagar', 'leer'])) {
+            $pagoCompra = $proveedores->resumenes(collect([$factura]))->get($factura->id);
+            if (Gate::allows('permiso', ['proveedores.documentos.comprobantes-de-pago', 'leer'])) {
+                $movimientosPago = $proveedores->abonos(CarbonImmutable::today('America/Guayaquil'), [$factura->id])->get($factura->id, collect());
+            }
+        }
 
         return view('comercial::trazabilidad-venta', compact(
+            'pagoCompra', 'movimientosPago',
             'factura', 'vinculados', 'partidasInventario', 'asientosTrazabilidad', 'productosTrazabilidad', 'modulo', 'periodo', 'movimientosCobro', 'saldoCobro', 'cotejo',
         ));
+    }
+
+    public function contabilizarCompra(int $registro, ContabilizacionOperativa $contabilidad): JsonResponse|RedirectResponse
+    {
+        $this->documentos->contabilizarCompra($registro, $contabilidad);
+
+        return request()->expectsJson() ? response()->json(['message' => 'Asiento de la compra registrado.'])
+            : to_route('compras.documentos.index')->with('status', 'Asiento de la compra registrado.');
     }
 
     public function contabilizarVenta(int $registro, ContabilizacionOperativa $contabilidad): JsonResponse|RedirectResponse

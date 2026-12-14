@@ -19,6 +19,10 @@ Route::middleware(['web', 'auth', 'auth.session', 'empresa'])->group(function ()
         ->where('proveedor', '[1-9][0-9]{0,17}')->middleware('permiso:proveedores.lista,eliminar')->name('proveedores.destroy');
     Route::get('/proveedores/{proveedor}/foto', [ProveedorWebController::class, 'foto'])
         ->where('proveedor', '[1-9][0-9]{0,17}')->middleware('permiso:proveedores.lista,leer')->name('proveedores.foto');
+    Route::get('/proveedores/{proveedor}/estado-de-cuenta', [CarteraProveedoresController::class, 'estadoCuenta'])
+        ->where('proveedor', '[1-9][0-9]{0,17}')
+        ->middleware(['permiso:proveedores.lista,leer', 'permiso:proveedores.reportes.cuentas-por-pagar,leer'])
+        ->name('proveedores.estado-cuenta');
     Route::get('/proveedores/{proveedor}/documentos/{archivo}', [ProveedorWebController::class, 'documento'])
         ->where('proveedor', '[1-9][0-9]{0,17}')->whereUuid('archivo')->middleware('permiso:proveedores.lista,leer')->name('proveedores.documento');
 

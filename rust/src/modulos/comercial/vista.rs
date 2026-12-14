@@ -3,9 +3,12 @@ use std::fmt::Write;
 use crate::vista_acceso::escapar;
 
 use super::dominio::{Detalle, Documento, Filtros, Pagina, Registro};
+use super::cartera_proveedores::{self, PagoCompra};
 
 #[derive(Default)]
 pub struct Acciones {
+    pub(super) pagos_compra: Option<std::collections::BTreeMap<u64, PagoCompra>>,
+    pub ver_proveedores: bool,
     pub crear: bool,
     pub actualizar: bool,
     pub asiento: bool,
@@ -60,6 +63,10 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     let cuentas_hospitalarias = if matches!(registro, Registro::Venta) {
         r#"<a class="btn btn-outline-primary" href="/administracion/cuentas-hospitalarias" data-workspace-link="hospitalizacion.cuentas" data-workspace-label="Cuentas hospitalarias" data-workspace-forward>Cuentas hospitalarias</a>"#
     } else { "" };
+    let ver_pagos = matches!(registro, Registro::Compra) && acciones.pagos_compra.is_some();
+    let (titulos_estado, cuentas) = if ver_pagos {
+        (cartera_proveedores::COLUMNAS_PAGO, r#"<a class="btn btn-outline-primary" href="/proveedores/reportes/cuentas-por-pagar" data-workspace-link="proveedores.reportes.cuentas-por-pagar" data-workspace-label="Cuentas por pagar" data-workspace-forward><i class="bi bi-wallet2 me-1" aria-hidden="true"></i>Cuentas por pagar</a>"#)
+    } else { ("<th>Estado</th>", "") };
     let titulos_auditoria = if auditoria_visible {
         "<th>Creado por</th><th>Creado el</th><th>Modificado por</th><th>Modificado el</th>"
     } else { "" };
@@ -76,38 +83,45 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
         <div class="col-6 col-sm-3 col-lg-auto"><label class="form-label" for="desde">Desde</label><input class="form-control" id="desde" type="date" name="desde" value="{desde}"></div>
         <div class="col-6 col-sm-3 col-lg-auto"><label class="form-label" for="hasta">Hasta</label><input class="form-control" id="hasta" type="date" name="hasta" value="{hasta}"></div>
         <div class="col-auto d-flex gap-2"><input type="hidden" name="per_page" value="{por_pagina}"><button class="btn btn-outline-primary" type="submit">Filtrar</button>{limpiar}</div>
+        <div class="col-auto">{cuentas}</div>
       </form>
       <div class="px-3 py-2 small text-body-secondary border-bottom">{total} {registros}</div>
       <div class="table-responsive"><table class="table table-hover align-middle mb-0"><caption class="visually-hidden">{titulo}</caption>
-      <thead class="clientes-tabla-cabecera"><tr><th>{numero_titulo}</th><th>Fecha</th><th>{tercero}</th><th class="text-end">Total</th><th>Estado</th>{titulos_auditoria}<th scope="col" class="text-end">Acciones</th></tr></thead><tbody>"#
+      <thead class="clientes-tabla-cabecera"><tr><th>{numero_titulo}</th><th>Fecha</th><th>{tercero}</th><th class="text-end">Total</th>{titulos_estado}{titulos_auditoria}<th scope="col" class="text-end">Acciones</th></tr></thead><tbody>"#
     );
     if pagina.documentos.is_empty() {
-        let columnas = if auditoria_visible { 10 } else { 6 };
+        let columnas = if ver_pagos { 12 } else if auditoria_visible { 10 } else { 6 };
         write!(html,r#"<tr><td colspan="{columnas}" class="text-center p-4 text-body-secondary">No hay documentos para los filtros seleccionados.</td></tr>"#).unwrap();
     }
     for d in &pagina.documentos {
-        let (estado, clase) = match (d.anulado,d.acciones.estado_aprobacion.as_deref()) {
-            (true,_) => ("Anulado", "text-bg-secondary"),
-            (false,_) if d.acciones.credito_total => ("Acreditada totalmente", "text-bg-secondary"),
-            (false,Some("pendiente")) => ("Pendiente de aprobación", "text-bg-warning"),
-            (false,Some("rechazada")) => ("Rechazada", "text-bg-danger"),
-            (false,Some("aprobada")) => ("Aprobada", "text-bg-success"),
-            _ => ("Vigente", "text-bg-success"),
+        let (estado, clase) = if matches!(registro, Registro::Venta) {
+            d.estado_venta()
+        } else {
+            match (d.anulado,d.acciones.estado_aprobacion.as_deref()) {
+                (true,_) => ("Anulado", "text-bg-secondary"),
+                (false,Some("pendiente")) => ("Pendiente de aprobación", "text-bg-warning"),
+                (false,Some("rechazada")) => ("Rechazada", "text-bg-danger"),
+                (false,Some("aprobada")) => ("Aprobada", "text-bg-success"),
+                _ => ("Vigente", "text-bg-success"),
+            }
         };
         let mut referencia=String::new();
         if let Some(clave)=&d.acciones.clave_compra {
             write!(referencia,r#"<small class="d-block fw-normal text-body-secondary text-break">Clave: {}</small>"#,escapar(clave)).unwrap();
         }
         let mut estado_adicional=String::new();
-        if matches!(registro,Registro::Venta) && !d.anulado {
-            let saldo=d.acciones.saldo_cobro;
-            let etiqueta=match saldo.cmp(&0) {
-                std::cmp::Ordering::Less=>"Saldo a favor",
-                std::cmp::Ordering::Equal=>"Saldada",
-                std::cmp::Ordering::Greater=>"Por cobrar",
-            };
-            let monto = if saldo == 0 {String::new()} else {format!(" · USD {}",super::reportes_web::decimal(saldo.abs(),2))};
-            write!(estado_adicional,r#"<small class="d-block text-body-secondary mt-1">{etiqueta}{monto}</small>"#).unwrap();
+        if matches!(registro, Registro::Venta) {
+            let cartera = d.acciones.cartera;
+            if let Some(etiqueta) = d.etiqueta_saldo_venta() {
+                let saldo = cartera.saldo(d.total);
+                let monto = if saldo == 0 { String::new() } else { format!(" · USD {}", super::reportes_web::decimal(saldo.abs(), 2)) };
+                write!(estado_adicional,r#"<small class="d-block text-body-secondary mt-1">{etiqueta}{monto}</small>"#).unwrap();
+            }
+            for (etiqueta, monto) in [("Acreditado", cartera.acreditado), ("Cobrado", cartera.cobrado)] {
+                if monto > 0 {
+                    write!(estado_adicional,r#"<small class="d-block text-body-secondary">{etiqueta} · USD {}</small>"#, super::reportes_web::decimal(monto.into(), 2)).unwrap();
+                }
+            }
         }
         if let Some(sri)=d.acciones.estado_sri.as_deref().filter(|_| d.acciones.mostrar_estado_sri) {
             let (etiqueta,clase)=super::sri::etiqueta(sri);
@@ -131,18 +145,28 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
             _ => "Detalle del documento".to_owned(),
         };
         let menu=menu_documento(registro,ruta,d,acciones);
+        let mut nombre = escapar(&d.tercero);
+        let mut celdas = String::new();
+        if ver_pagos {
+            let pago = acciones.pagos_compra.as_ref().and_then(|pagos| pagos.get(&d.id));
+            if acciones.ver_proveedores {
+                cartera_proveedores::enlace_cuenta(&mut nombre, pago.and_then(|p| p.proveedor), None);
+            }
+            cartera_proveedores::celdas_pago(&mut celdas, pago);
+        } else {
+            write!(celdas, r#"<td><span class="badge rounded-pill {clase}">{estado}</span>{estado_adicional}</td>"#).unwrap();
+        }
         write!(
             html,
-            r#"<tr><th scope="row"><a href="{ruta}/{}" data-ajax-open="{detalle}">{}</a>{referencia}</th><td class="text-nowrap">{}</td><td>{}</td>
+            r#"<tr><th scope="row"><a href="{ruta}/{}" data-ajax-open="{detalle}">{}</a>{referencia}</th><td class="text-nowrap">{}</td><td>{nombre}</td>
             <td class="text-end">{}</td>
-            <td><span class="badge rounded-pill {clase}">{estado}</span>{estado_adicional}</td>{auditoria}
+            {celdas}{auditoria}
             <td class="text-end"><div class="d-inline-flex gap-1 align-items-center"><a href="{ruta}/{}" class="btn btn-sm btn-outline-secondary accion-fila-icono"
                 title="Ver detalle" aria-label="{detalle}" data-ajax-open="{detalle}">
                 <i class="bi bi-eye" aria-hidden="true"></i></a>{menu}</div></td></tr>"#,
             d.id,
             escapar(&d.numero),
             escapar(&d.fecha),
-            escapar(&d.tercero),
             total_visible(d.total),
             d.id,
         )
@@ -209,7 +233,11 @@ fn menu_documento(registro:Registro,ruta:&str,d:&Documento,acciones:&Acciones)->
         write!(menu,r#"<a href="{}" class="dropdown-item d-flex gap-2 align-items-center"{apertura}><i class="bi {icono}" aria-hidden="true"></i>{}</a>"#,
             escapar(destino),escapar(etiqueta)).unwrap();
     };
-    if matches!(registro,Registro::Venta) && acciones.cobrar && d.acciones.asiento.is_some() && !d.anulado && d.acciones.saldo_cobro>0 {
+    if matches!(registro, Registro::Compra) && acciones.cobrar && !d.anulado
+        && acciones.pagos_compra.as_ref().and_then(|pagos| pagos.get(&id)).and_then(|p| p.saldo).is_some_and(|saldo| saldo > 0) {
+        agregar(&mut menu, &format!("/proveedores/pagos/{id}/crear"), "Registrar pago", "bi-cash-coin", true);
+    }
+    if matches!(registro,Registro::Venta) && acciones.cobrar && d.acciones.asiento.is_some() && !d.anulado && d.acciones.cartera.saldo(d.total)>0 {
         agregar(&mut menu,&format!("{base}/cobro"),"Registrar cobro","bi-cash-coin",false);
     }
     if matches!(registro,Registro::Venta|Registro::Compra) {
@@ -223,7 +251,7 @@ fn menu_documento(registro:Registro,ruta:&str,d:&Documento,acciones:&Acciones)->
     }
     if let Some((id_asiento,_))=d.acciones.asiento.filter(|_|acciones.asiento) {
         agregar(&mut menu,&format!("/contabilidad/asientos/{id_asiento}"),"Ver asiento","bi-journal-text",true);
-    } else if matches!(registro,Registro::Venta) && d.acciones.asiento.is_none() && !d.anulado && acciones.contabilizar {
+    } else if matches!(registro,Registro::Venta|Registro::Compra) && d.acciones.asiento.is_none() && !d.anulado && acciones.contabilizar {
         write!(menu,r#"<form method="post" action="{base}/contabilizar" data-ajax-action data-ajax-urlencoded
           data-accion-confirmar="¿Generar el asiento de esta factura?"><button class="dropdown-item d-flex gap-2 align-items-center" type="submit">
           <i class="bi bi-journal-plus" aria-hidden="true"></i>Generar asiento</button></form>"#).unwrap();
@@ -253,7 +281,7 @@ fn menu_documento(registro:Registro,ruta:&str,d:&Documento,acciones:&Acciones)->
     if matches!(registro,Registro::NotaCreditoVenta) && acciones.bandeja_sri && d.acciones.mostrar_estado_sri {
         agregar(&mut menu,&format!("/tributario/comprobantes-electronicos/notas-credito/{id}"),"Estado SRI","bi-clock-history",false);
     }
-    if matches!(registro,Registro::Venta) && acciones.nota_credito && !d.anulado && !d.acciones.credito_total && d.acciones.xml {
+    if matches!(registro,Registro::Venta) && acciones.nota_credito && !d.anulado && !d.credito_total() && d.acciones.xml {
         agregar(&mut menu,&format!("{base}/nota-credito"),"Emitir nota de crédito","bi-file-earmark-minus",false);
     }
     if matches!(registro,Registro::Compra) && d.acciones.cotejada && acciones.devolucion && !d.anulado {
@@ -266,7 +294,7 @@ fn menu_documento(registro:Registro,ruta:&str,d:&Documento,acciones:&Acciones)->
         agregar(&mut menu,&format!("{base}/recepciones/gestionar"),"Recepciones de la orden","bi-box-arrow-in-down",false);
     }
     let anulable=match registro {
-        Registro::Venta=>!d.acciones.xml && !d.acciones.credito_total,
+        Registro::Venta=>!d.acciones.xml && !d.credito_total(),
         Registro::RetencionCompra|Registro::RetencionVenta=>true,
         Registro::Compra=>d.acciones.cotejada,
         _=>false,
@@ -1017,4 +1045,96 @@ fn pie(html: &mut String, titulo: &str, valor: u64) {
 
 fn decimal(valor: u64, escala: u64, precision: usize) -> String {
     format!("{},{:0precision$}", valor / escala, valor % escala)
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use crate::modulos::comercial::dominio::{CarteraVenta, DatosAcciones};
+
+    #[test]
+    fn pagos_de_compra_separan_la_consulta_del_permiso_de_tesoreria() {
+        let pagina = Pagina { total: 1, documentos: vec![Documento {
+            id: 22, numero: "C-22".into(), fecha: "2026-11-01".into(), tercero: "Proveedor".into(),
+            subtotal: 10000, impuesto: 0, total: 10000, anulado: false, acciones: DatosAcciones::default(),
+        }] };
+        let filtros = Filtros { desde: None, hasta: None, q: "", pagina: 1, por_pagina: 20 };
+        let mostrar = |acciones: &Acciones| listado(Registro::Compra, "/compras/documentos", &filtros, &pagina, acciones);
+        let mut acciones = Acciones::default();
+        assert!(!mostrar(&acciones).contains("Estado de pago"));
+        acciones.pagos_compra = Some([(22, PagoCompra {
+            proveedor: Some(8), vence: Some("2026-11-15".into()), ajuste: Some(-500), pagado: Some(3500),
+            saldo: Some(6000), estado: ("Pago parcial","text-bg-primary"), vencida: true,
+        })].into());
+        let html = mostrar(&acciones);
+        for texto in ["Estado de pago", "35.00", "60.00", "Pago parcial", "Vencida", "Cuentas por pagar"] {
+            assert!(html.contains(texto), "{texto}");
+        }
+        assert!(!html.contains("/proveedores/8/estado-de-cuenta") && !html.contains("Registrar pago"));
+        acciones.ver_proveedores = true;
+        acciones.cobrar = true;
+        let html = mostrar(&acciones);
+        assert!(html.contains("/proveedores/8/estado-de-cuenta") && html.contains("/proveedores/pagos/22/crear"));
+        acciones.pagos_compra.as_mut().unwrap().get_mut(&22).unwrap().saldo = Some(0);
+        assert!(!mostrar(&acciones).contains("Registrar pago"));
+    }
+
+    #[test]
+    fn la_lista_distingue_el_credito_abonado_de_un_cobro() {
+        let factura = |cartera, anulado| Documento {
+            id: 1,
+            numero: "001-001-000000001".into(),
+            fecha: "2026-12-14".into(),
+            tercero: "Cliente de prueba".into(),
+            subtotal: 1500,
+            impuesto: 0,
+            total: 1500,
+            anulado,
+            acciones: DatosAcciones {
+                cartera,
+                ..DatosAcciones::default()
+            },
+        };
+        let filtros = Filtros {
+            desde: None,
+            hasta: None,
+            q: "",
+            pagina: 1,
+            por_pagina: 20,
+        };
+        let mostrar = |documento| {
+            listado(
+                Registro::Venta,
+                "/ventas/documentos",
+                &filtros,
+                &Pagina { total: 1, documentos: vec![documento] },
+                &Acciones::default(),
+            )
+        };
+        let parcial = CarteraVenta {
+            ajuste_documentos: -400,
+            acreditado: 400,
+            cobrado: 100,
+        };
+        let html = mostrar(factura(parcial, false));
+        for texto in [
+            "Nota de crédito parcial",
+            "Por cobrar · USD 10.00",
+            "Acreditado · USD 4.00",
+            "Cobrado · USD 1.00",
+        ] {
+            assert!(html.contains(texto), "{texto}");
+        }
+        let completo = CarteraVenta {
+            ajuste_documentos: -1500,
+            acreditado: 1500,
+            cobrado: 0,
+        };
+        let html = mostrar(factura(completo, false));
+        assert!(html.contains("Anulada por nota de crédito") && html.contains("Sin saldo pendiente"));
+        assert!(!html.contains("Pagada") && !html.contains("Cobrado · USD"));
+        let cobrada = CarteraVenta { cobrado: 1500, ..CarteraVenta::default() };
+        assert!(mostrar(factura(cobrada, false)).contains("Pagada"));
+        assert!(mostrar(factura(CarteraVenta::default(), true)).contains("Anulada directamente"));
+    }
 }

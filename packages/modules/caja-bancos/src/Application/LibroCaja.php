@@ -138,7 +138,8 @@ final readonly class LibroCaja
             abort_if($op->asientos->contains(fn ($fila) => $fila->linea_conciliada !== null), 409, 'Se debe desconciliar la operación antes de revertirla.');
 
             return $this->aplicar([
-                'tipo' => 'reversa', 'fecha' => now()->toDateString(), 'importe' => $original->importe, 'concepto' => $motivo,
+                'tipo' => 'reversa', 'fecha' => now($original->id_factura_compra !== null ? 'America/Guayaquil' : null)->toDateString(),
+                'importe' => $original->importe, 'concepto' => $motivo,
                 'referencia' => 'Operación '.$id, 'id_reversa_de' => $id,
                 'id_factura_compra' => $original->id_factura_compra,
             ], $cuentas, $asientos);

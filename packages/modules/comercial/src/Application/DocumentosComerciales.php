@@ -226,7 +226,8 @@ final readonly class DocumentosComerciales
                 if ($umbralAprobacion !== null) {
                     $this->aprobaciones->registrarEvento($id, 'pendiente', montoMinimo: $umbralAprobacion);
                 }
-                $contabilizar = $factura !== null || $creditoTotal || ($modulo === 'ventas' && $seccion === 'retenciones' && $total > 0);
+                $contabilizar = $factura !== null || $creditoTotal || ($seccion === 'retenciones' && $total > 0)
+                    || ($modulo === 'compras' && in_array($seccion, ['documentos', 'notas-debito', 'notas-credito'], true));
                 event(new OperacionContabilizable('comercial.documento', $id, $contabilizar));
 
                 return $this->consultar($modulo, $seccion, $id);
@@ -422,6 +423,35 @@ final readonly class DocumentosComerciales
 
         return $ids->isEmpty() ? collect() : DB::table('inv_productos')->where('id_empresa', $this->empresa->id())
             ->whereIn('id', $ids)->get(['id', 'codigo', 'tipo_producto'])->keyBy('id');
+    }
+
+    public function contabilizarCompra(int $id, ContabilizacionOperativa $contabilidad): void
+    {
+        $this->empresa->transaccion(function () use ($id, $contabilidad): void {
+            $empresa = $this->empresa->id();
+            $factura = $this->contexto->aplicarPeriodo($this->documentos('compras'), 'fecha')
+                ->where('tipo', 'documentos')->where('id', $id)->lockForUpdate()->first()
+                ?? abort(404, 'Documento no encontrado.');
+            abort_if($factura->anulado_at !== null, 409, 'La factura está anulada.');
+            if (DB::table('co_asientos')->where('id_empresa', $empresa)
+                ->where('origen', 'comercial.documento')->where('id_origen', $id)->exists()) {
+                return;
+            }
+            abort_if(DB::table('com_facturas_recepciones')->where('id_empresa', $empresa)->where('id_factura', $id)->exists(),
+                409, 'Revisa el asiento del cotejo de recepciones antes de contabilizar esta compra.');
+            $lineas = DB::table('com_lineas as l')->where('l.id_empresa', $empresa)->where('l.id_documento', $id)
+                ->leftJoin('inv_productos as p', fn ($join) => $join->on('p.id_empresa', '=', 'l.id_empresa')->on('p.id', '=', 'l.id_producto'))
+                ->leftJoin('inv_operaciones as m', fn ($join) => $join->on('m.id_empresa', '=', 'l.id_empresa')
+                    ->on('m.id', '=', 'l.id_operacion')->on('m.id_producto', '=', 'l.id_producto'))
+                ->get(['l.subtotal', 'l.impuesto', 'l.id_operacion', 'l.id_producto', 'p.tipo_producto', 'm.tipo as movimiento']);
+            abort_if($lineas->isEmpty() || $lineas->sum('subtotal') !== (int) $factura->subtotal
+                || $lineas->sum('impuesto') !== (int) $factura->impuesto
+                || $factura->subtotal + $factura->impuesto !== (int) $factura->total, 409, 'El detalle de la compra no coincide con sus totales.');
+            abort_if($lineas->contains(fn ($l) => ($l->id_operacion && $l->movimiento !== 'entrada')
+                || ($l->tipo_producto === 'producto' && ! $l->id_operacion) || ($l->id_producto && ! $l->tipo_producto)),
+                409, 'Revisa el producto y su entrada de inventario antes de contabilizar la compra.');
+            $contabilidad->contabilizarFactura($id);
+        });
     }
 
     public function contabilizarVenta(int $id, ContabilizacionOperativa $contabilidad): void

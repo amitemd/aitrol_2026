@@ -55,9 +55,11 @@
                         <tbody>
                             @forelse ($filas as $fila)
                                 <tr>
-                                    <th scope="row">{{ $fila->tercero }}</th>
+                                    <th scope="row">{{ $fila->tercero }}
+                                        @include('proveedores::enlace-cuenta', ['idProveedor' => $fila->id_proveedor, 'fechaCorte' => $corte->toDateString()])
+                                    </th>
                                     @unless ($agrupado)
-                                        <td>{{ $fila->numero }}</td><td>{{ $fila->vencimiento }}</td>
+                                        <td>{{ \App\Services\XmlCompra::numeroDesdeClave($fila->numero) ?? $fila->numero }}</td><td>{{ $fila->vencimiento }}</td>
                                     @endunless
                                     @if ($porEdad)
                                         @foreach (['vigente', 'dias_1_30', 'dias_31_60', 'dias_61_90', 'dias_91'] as $tramo)

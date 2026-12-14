@@ -3,11 +3,14 @@
 namespace Aitrol\Proveedores\Infrastructure\Http;
 
 use Aitrol\Proveedores\Application\UseCases\PagarFacturaCompra;
+use Aitrol\Proveedores\Application\UseCases\ProveedoresService;
 use Aitrol\Proveedores\Infrastructure\Persistence\CarteraProveedores;
+use App\Services\ContextoOperativo;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 
 final readonly class CarteraProveedoresController
@@ -65,6 +68,39 @@ final readonly class CarteraProveedoresController
         return $request->routeIs('api.*')
             ? response()->json(['corte' => $corte->toDateString(), 'totales' => $totales, 'resultados' => $filas])
             : view('proveedores::cartera', compact('titulo', 'corte', 'totales', 'filas', 'agrupado', 'porEdad'));
+    }
+
+    public function estadoCuenta(Request $request, int $proveedor, ProveedoresService $proveedores, ContextoOperativo $contexto): View
+    {
+        $ficha = $proveedores->consultar($proveedor);
+        $datos = $request->validate([
+            'corte' => ['nullable', ...$this->reglasCorte()],
+            'pendientes' => ['sometimes', 'boolean'],
+        ]);
+        $corte = $this->fecha($datos['corte'] ?? null);
+        $pendientes = (bool) ($datos['pendientes'] ?? false);
+        $consulta = $this->cartera->facturas($corte, proveedor: $proveedor);
+        $totales = (clone $consulta)->selectRaw('COALESCE(SUM(CASE WHEN saldo > 0 THEN saldo ELSE 0 END), 0) AS pendiente,
+            COALESCE(SUM(CASE WHEN saldo > 0 AND vencimiento < ? THEN saldo ELSE 0 END), 0) AS vencido,
+            COALESCE(SUM(pagado), 0) AS pagado,
+            COALESCE(SUM(CASE WHEN saldo < 0 THEN -saldo ELSE 0 END), 0) AS a_favor', [$corte->toDateString()])->first();
+        $puedeVerCompras = Gate::allows('permiso', ['compras.documentos.index', 'leer']);
+        $periodo = $contexto->periodo();
+        $sinAsiento = $puedeVerCompras ? $this->cartera->sinContabilizar($proveedor, $corte) : null;
+        if ($pendientes) {
+            $consulta->where('saldo', '>', 0)->orderBy('vencimiento');
+        }
+        $filas = $consulta->orderByDesc('fecha')->orderByDesc('id')->paginate(25)->withQueryString()
+            ->through(function (object $fila) use ($corte): object {
+                $fila->pago = $this->cartera->estadoPago($fila, $corte);
+
+                return $fila;
+            });
+
+        $abonos = Gate::allows('permiso', ['proveedores.documentos.comprobantes-de-pago', 'leer'])
+            ? $this->cartera->abonos($corte, $filas->getCollection()->pluck('id')->all()) : collect();
+
+        return view('proveedores::estado-cuenta', compact('ficha', 'corte', 'pendientes', 'totales', 'sinAsiento', 'filas', 'puedeVerCompras', 'periodo', 'abonos'));
     }
 
     public function comprobantes(Request $request): View|JsonResponse

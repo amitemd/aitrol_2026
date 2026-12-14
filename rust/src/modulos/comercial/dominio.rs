@@ -88,6 +88,55 @@ pub struct Documento {
     pub acciones: DatosAcciones,
 }
 
+impl Documento {
+    pub fn credito_total(&self) -> bool {
+        let acreditado = self.acciones.cartera.acreditado;
+        acreditado > 0 && acreditado >= self.total
+    }
+
+    pub fn estado_venta(&self) -> (&'static str, &'static str) {
+        if self.anulado {
+            ("Anulada directamente", "text-bg-secondary")
+        } else if self.credito_total() {
+            ("Anulada por nota de crédito", "text-bg-secondary")
+        } else if self.acciones.cartera.acreditado > 0 {
+            ("Nota de crédito parcial", "text-bg-warning")
+        } else {
+            ("Vigente", "text-bg-success")
+        }
+    }
+
+    pub fn etiqueta_saldo_venta(&self) -> Option<&'static str> {
+        if self.anulado {
+            return None;
+        }
+        let cartera = self.acciones.cartera;
+        Some(match cartera.saldo(self.total).cmp(&0) {
+            std::cmp::Ordering::Less => "Saldo a favor",
+            std::cmp::Ordering::Greater => "Por cobrar",
+            std::cmp::Ordering::Equal
+                if cartera.acreditado == 0 && cartera.cobrado > 0 && cartera.cobrado >= self.total =>
+            {
+                "Pagada"
+            }
+            std::cmp::Ordering::Equal => "Sin saldo pendiente",
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CarteraVenta {
+    pub ajuste_documentos: i64,
+    pub acreditado: u64,
+    pub cobrado: u64,
+}
+
+impl CarteraVenta {
+    pub fn saldo(self, total: u64) -> i128 {
+        i128::from(total) + i128::from(self.ajuste_documentos) - i128::from(self.cobrado)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct DatosAcciones {
     pub asiento: Option<(u64, u64)>,
@@ -97,10 +146,9 @@ pub struct DatosAcciones {
     pub xml: bool,
     pub respaldo: bool,
     pub cotejada: bool,
-    pub saldo_cobro: i128,
+    pub cartera: CarteraVenta,
     pub estado_sri: Option<String>,
     pub mostrar_estado_sri: bool,
-    pub credito_total: bool,
     pub auditoria: [Option<String>; 4],
 }
 

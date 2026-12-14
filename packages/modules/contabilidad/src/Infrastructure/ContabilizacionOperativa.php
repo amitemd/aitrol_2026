@@ -141,7 +141,7 @@ final readonly class ContabilizacionOperativa
 
             return;
         }
-        if ($evento->contabilizacionObligatoria && $doc->tipo === 'notas-credito') {
+        if ($evento->contabilizacionObligatoria && $doc->modulo === 'ventas' && $doc->tipo === 'notas-credito') {
             $idAsiento = $this->asientoOrigen('comercial.documento', $doc->id_documento_origen);
             if ($idAsiento === null) {
                 $this->falta('Genera el asiento de la factura antes de registrar la nota de crédito.');
@@ -446,6 +446,7 @@ final readonly class ContabilizacionOperativa
         $op = $this->datos->fila('cb_operaciones', $evento->id);
         if ($op->tipo === 'reversa') {
             $original = $this->asientoOrigen('tesoreria.operacion', $op->id_reversa_de);
+            abort_if($original === null && $op->id_factura_compra !== null, 409, 'El pago a proveedor no tiene asiento de origen. Revisa el movimiento antes de revertirlo.');
             if ($original !== null) {
                 $this->revertir($evento, $original, $op->fecha, $op->concepto);
             }

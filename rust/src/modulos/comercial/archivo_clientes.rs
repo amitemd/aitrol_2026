@@ -13,6 +13,7 @@ use super::{
 };
 
 pub(super) struct Opciones<'a> {
+    pub corte_pago: Option<&'a str>,
     pub volver: &'a str,
     pub asiento: bool,
     pub documentos: bool,
@@ -56,14 +57,6 @@ pub(super) fn factura(
         .as_deref()
         .and_then(|dato| serde_json::from_str(dato).ok())
         .unwrap_or_default();
-    let saldo = if d.anulado || compra {
-        None
-    } else {
-        let ajuste = super::cobro::saldos(db, ambito, &[d.id])?
-            .remove(&d.id)
-            .unwrap_or(0);
-        Some(i128::from(d.total) + ajuste)
-    };
     let emisor_xml = if compra {
         datos["xml_recibido"].as_str().and_then(emisor_xml)
     } else {
@@ -125,21 +118,35 @@ pub(super) fn factura(
     }
     let numero = e(&d.numero);
     let fecha: String = d.fecha.split('-').rev().collect::<Vec<_>>().join("/");
-    let estado = if d.anulado { "Anulado" } else if d.acciones.credito_total { "Acreditada totalmente" } else { "Vigente" };
+    let estado = if !compra { d.estado_venta().0 } else if d.anulado { "Anulado" } else { "Vigente" };
     let mut emision = String::new();
     campo(&mut emision, "Fecha de emisión", Some(&fecha));
     campo(&mut emision, "Estado", Some(estado));
-    if let Some(saldo) = saldo {
-        let etiqueta = if saldo < 0 {
-            "Saldo a favor"
-        } else {
-            "Saldo por cobrar"
-        };
-        campo(
-            &mut emision,
-            etiqueta,
-            Some(&format!("USD {}", decimal(saldo.unsigned_abs(), 100, 2))),
-        );
+    if let Some(corte) = opciones.corte_pago
+        && let Some(pago) = super::cartera_proveedores::resumenes(db, ambito, corte, &[d.id])?.remove(&d.id)
+    {
+        campo(&mut emision, "Estado de pago", Some(pago.estado.0));
+        if let Some(vence) = pago.vence.as_deref() {
+            campo(&mut emision, if pago.vencida { "Vencida desde" } else { "Vencimiento" }, Some(vence));
+        }
+        for (etiqueta, monto) in [("Ajustes y retenciones", pago.ajuste), ("Pagado", pago.pagado), ("Saldo", pago.saldo)] {
+            if let Some(importe) = monto {
+                campo(&mut emision, etiqueta, Some(&format!("USD {}", super::cartera_proveedores::dinero(importe))));
+            }
+        }
+    }
+    if !compra {
+        let cartera = d.acciones.cartera;
+        if let Some(etiqueta) = d.etiqueta_saldo_venta() {
+            let saldo = cartera.saldo(d.total);
+            let etiqueta = if saldo > 0 { "Saldo por cobrar" } else { etiqueta };
+            campo(&mut emision, etiqueta, Some(&format!("USD {}", decimal(saldo.unsigned_abs(), 100, 2))));
+        }
+        for (etiqueta, monto) in [("Acreditado", cartera.acreditado), ("Cobrado", cartera.cobrado)] {
+            if monto > 0 {
+                campo(&mut emision, etiqueta, Some(&format!("USD {}", decimal(monto.into(), 100, 2))));
+            }
+        }
     }
     let mut cliente = String::new();
     let (tipo, comprador, nombre_cliente, contacto) = if compra {

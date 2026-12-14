@@ -39,7 +39,9 @@
                             <tbody>
                                 @forelse ($proveedores as $proveedor)
                                     <tr>
-                                        <th scope="row">{{ $proveedor->nombre }}</th>
+                                        <th scope="row">{{ $proveedor->nombre }}
+                                            @include('proveedores::enlace-cuenta', ['idProveedor' => $proveedor->id])
+                                        </th>
                                         <td>
                                             <small class="d-block text-body-secondary">{{ $proveedor->identificacion->tipo->etiqueta() }}</small>
                                             <span class="text-nowrap clientes-identificacion">{{ $proveedor->identificacion->numero }}</span>

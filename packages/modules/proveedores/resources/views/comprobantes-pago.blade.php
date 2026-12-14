@@ -24,7 +24,7 @@
                         <tbody>
                             @forelse ($filas as $pago)
                                 <tr>
-                                    <td>{{ $pago->fecha }}</td><th scope="row">{{ $pago->tercero }}</th><td>{{ $pago->numero }}</td>
+                                    <td>{{ $pago->fecha }}</td><th scope="row">{{ $pago->tercero }}</th><td>{{ \App\Services\XmlCompra::numeroDesdeClave($pago->numero) ?? $pago->numero }}</td>
                                     <td>{{ $pago->referencia }}</td><td class="text-end">{{ number_format($pago->importe / 100, 2) }}</td>
                                     <td>{{ $pago->id_reversa ? 'Revertido' : 'Registrado' }}</td>
                                 </tr>

@@ -111,7 +111,7 @@ fn consultar(
     let mut autores = if registro.origen().0 == "ventas" || matches!(registro, Registro::Compra) {
         auditoria_documentos(db, ambito, &ids)?
     } else { BTreeMap::new() };
-    let saldos=if matches!(registro,Registro::Venta) { super::cobro::saldos(db,ambito,&ids)? } else { BTreeMap::new() };
+    let mut cartera = if matches!(registro,Registro::Venta) { super::cobro::cartera(db,ambito,&ids)? } else { BTreeMap::new() };
     let estados=if matches!(registro,Registro::Venta|Registro::NotaCreditoVenta) { super::sri::estados(db,ambito.empresa,&ids)? } else { BTreeMap::new() };
     let cotejadas = if matches!(registro,Registro::Compra) && !ids.is_empty()
         && crate::modulos::panel::infraestructura::existe(db,"com_facturas_recepciones",None)? {
@@ -137,11 +137,10 @@ fn consultar(
         Documento { id, numero, fecha, tercero, subtotal, impuesto, total, anulado,
             acciones: DatosAcciones { asiento,reversion,estado_aprobacion,clave_compra,xml,
                 respaldo: datos["respaldo_compra"]["ruta"].as_str().is_some_and(|s|!s.is_empty()),cotejada:cotejadas.contains(&id),
-                saldo_cobro:i128::from(total)+saldos.get(&id).copied().unwrap_or(0),
+                cartera: cartera.remove(&id).unwrap_or_default(),
                 estado_sri:(matches!(registro,Registro::Venta|Registro::NotaCreditoVenta) && (estados.contains_key(&id) || tiene_clave))
                     .then(||estados.get(&id).map_or_else(||"PENDIENTE".to_owned(),|(estado,_)|estado.clone())),
                 mostrar_estado_sri: matches!(registro,Registro::Venta|Registro::NotaCreditoVenta) && tiene_clave,
-                credito_total: datos["credito_total"]=="1",
                 auditoria: autores.remove(&id).unwrap_or_default() } }
     }).collect();
     Ok(Pagina {
@@ -345,6 +344,11 @@ fn buscar(
     if matches!(registro, Registro::DevolucionCompra) && factura_devolucion.is_none() {
         return Ok(None);
     }
+    let cartera = if matches!(registro, Registro::Venta) {
+        super::cobro::cartera(db, ambito, &[id])?.remove(&id).unwrap_or_default()
+    } else {
+        Default::default()
+    };
     Ok(Some(Detalle {
         documento: Documento {
             id,
@@ -355,7 +359,7 @@ fn buscar(
             impuesto,
             total,
             anulado: anulado_el.is_some(),
-            acciones: DatosAcciones { credito_total: datos["credito_total"]=="1", ..DatosAcciones::default() },
+            acciones: DatosAcciones { cartera, ..DatosAcciones::default() },
         },
         observacion,
         motivo,

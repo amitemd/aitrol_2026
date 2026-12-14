@@ -579,8 +579,8 @@ fn registrar_en_contexto(
         empresa,
         usuario,
         id,
-        &entrada,
-        &lineas,
+        (entrada.fecha, &entrada.numero),
+        lineas.iter().map(|l| (l.producto, l.inventariable, l.cuenta_compra, l.subtotal)),
         (subtotal, impuesto),
     )?;
     Ok(Guardada {
@@ -922,13 +922,65 @@ pub(super) fn reglas_contables(
     })
 }
 
+// Para compras anteriores a la integración. No se vuelven a ingresar existencias.
+pub(super) fn contabilizar_registrada(
+    db: &mut Conexion, ambito: &Ambito, usuario: u64, doc: u64,
+) -> Result<Option<u64>, Error> {
+    db.escritura(|db| {
+        bloquear_contexto(db, ambito)?;
+        let empresa = ambito.empresa;
+        let texto = db.sql("CHAR", "TEXT");
+        let factura: Option<(String, String, u64, u64, u64, bool)> = db.exec_first(format!(
+            "SELECT numero,CAST(fecha AS {texto}),subtotal,impuesto,total,anulado_at IS NOT NULL
+             FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=? AND modulo='compras'
+             AND tipo='documentos' AND fecha BETWEEN ? AND ? FOR UPDATE"),
+            (empresa, ambito.sucursal, doc, format!("{}-01-01", ambito.periodo), format!("{}-12-31", ambito.periodo)))?;
+        let Some((numero, fecha, subtotal, impuesto, total, anulada)) = factura else { return Ok(None) };
+        if anulada { return Err(Error::Conflicto("La factura está anulada.")); }
+        if let Some(asiento) = db.exec_first("SELECT id FROM co_asientos WHERE id_empresa=? AND origen='comercial.documento' AND id_origen=?", (empresa, doc))? {
+            return Ok(Some(asiento));
+        }
+        if db.exec_first::<u64, _>("SELECT id_factura FROM com_facturas_recepciones WHERE id_empresa=? AND id_factura=? LIMIT 1", (empresa, doc))?.is_some() {
+            return Err(Error::Conflicto("Revisa el asiento del cotejo de recepciones antes de contabilizar esta compra."));
+        }
+        type Fila = (Option<u64>, Option<u64>, u64, u64, Option<String>, Option<String>, Option<String>);
+        let filas: Vec<Fila> = db.exec(
+            "SELECT l.id_producto,l.id_operacion,l.subtotal,l.impuesto,p.tipo_producto,COALESCE(t.cuentas,p.cuentas),m.tipo
+             FROM com_lineas l LEFT JOIN inv_productos p ON p.id_empresa=l.id_empresa AND p.id=l.id_producto
+             LEFT JOIN inv_categorias c ON c.id_empresa=p.id_empresa AND c.id=p.id_categoria
+             LEFT JOIN inv_plantillas_contables t ON t.id_empresa=c.id_empresa AND t.id=c.id_plantilla_contable
+             LEFT JOIN inv_operaciones m ON m.id_empresa=l.id_empresa AND m.id=l.id_operacion AND m.id_producto=l.id_producto
+             WHERE l.id_empresa=? AND l.id_documento=? ORDER BY l.id", (empresa, doc))?;
+        if filas.is_empty() || subtotal.checked_add(impuesto) != Some(total)
+            || filas.iter().map(|l| u128::from(l.2)).sum::<u128>() != u128::from(subtotal)
+            || filas.iter().map(|l| u128::from(l.3)).sum::<u128>() != u128::from(impuesto) {
+            return Err(Error::Conflicto("El detalle de la compra no coincide con sus totales."));
+        }
+        let mut lineas = Vec::new();
+        for (producto, operacion, base, _, tipo, cuentas, movimiento) in filas {
+            if (operacion.is_some() && movimiento.as_deref() != Some("entrada"))
+                || (tipo.as_deref() == Some("producto") && operacion.is_none())
+                || (producto.is_some() && tipo.is_none()) {
+                return Err(Error::Conflicto("Revisa el producto y su entrada de inventario antes de contabilizar la compra."));
+            }
+            let cuenta = if tipo.as_deref() == Some("no_inventariable") && operacion.is_none() {
+                let mapa: Value = serde_json::from_str(cuentas.as_deref().unwrap_or("null"))
+                    .map_err(|_| campo("contabilidad", "Revisa la cuenta de compra del producto."))?;
+                id_regla(&mapa["compras"])
+            } else { None };
+            lineas.push((producto, operacion.is_some(), cuenta, base));
+        }
+        contabilizar(db, empresa, usuario, doc, (&fecha, &numero), lineas.into_iter(), (subtotal, impuesto)).map(Some)
+    })
+}
+
 fn contabilizar(
     db: &mut Conexion,
     empresa: u64,
     usuario: u64,
     doc: u64,
-    entrada: &Entrada<'_>,
-    lineas: &[Linea],
+    (fecha, numero): (&str, &str),
+    lineas: impl Iterator<Item = (Option<u64>, bool, Option<u64>, u64)>,
     (subtotal, impuesto): (u64, u64),
 ) -> Result<u64, Error> {
     if subtotal == 0 && impuesto == 0 {
@@ -937,22 +989,19 @@ fn contabilizar(
             "El total de la factura debe ser mayor que cero para generar su asiento contable.",
         ));
     }
-    let reglas = reglas_contables(db, empresa, entrada.fecha)?;
-    let inventario: u64 = lineas
-        .iter()
-        .filter(|linea| linea.inventariable)
-        .map(|linea| linea.subtotal)
-        .sum();
-    let mut compras = subtotal - inventario;
+    let reglas = reglas_contables(db, empresa, fecha)?;
+    let mut inventario = 0;
+    let mut compras = 0;
     let mut por_producto = BTreeMap::new();
-    for linea in lineas
-        .iter()
-        .filter(|linea| linea.cuenta_compra.is_some() && linea.subtotal > 0)
-    {
-        *por_producto
-            .entry((linea.producto.unwrap(), linea.cuenta_compra.unwrap()))
-            .or_insert(0) += linea.subtotal;
-        compras -= linea.subtotal;
+    for (producto, inventariable, cuenta, base) in lineas {
+        if base == 0 { continue; }
+        if inventariable {
+            inventario += base;
+        } else if let (Some(producto), Some(cuenta)) = (producto, cuenta) {
+            *por_producto.entry((producto, cuenta)).or_insert(0) += base;
+        } else {
+            compras += base;
+        }
     }
     let mut partidas = Vec::new();
     let regla = |clave, importe, haber| partida(&reglas, clave, importe, haber);
@@ -970,8 +1019,8 @@ fn contabilizar(
         empresa,
         usuario,
         doc,
-        entrada.fecha,
-        &format!("Compras · {}", entrada.numero),
+        fecha,
+        &format!("Compras · {numero}"),
         partidas,
     )
 }

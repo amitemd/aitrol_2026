@@ -11,7 +11,22 @@
                     <p class="fw-semibold">{{ $factura->numero }} · {{ $factura->tercero }}</p>
                     <dl class="row">
                         <dt class="col-sm-4">Registro</dt><dd class="col-sm-8">{{ $factura->created_at }}</dd>
-                        <dt class="col-sm-4">Asiento</dt><dd class="col-sm-8">{{ $factura->numero_asiento ?? 'Pendiente de contabilizar' }}</dd>
+                        <dt class="col-sm-4">Asiento</dt>
+                        <dd class="col-sm-8">
+                            @if ($modulo === 'compras' && $factura->id_asiento && Gate::allows('permiso', ['contabilidad.asientos.index', 'leer']))
+                                <a href="{{ route('contabilidad.asientos.show', $factura->id_asiento) }}" data-ajax-modal-page>Asiento N.º {{ $factura->numero_asiento }}</a>
+                            @else
+                                {{ $factura->numero_asiento ?? 'Pendiente de contabilizar' }}
+                            @endif
+                        </dd>
+                        @isset($pagoCompra)
+                            <dt class="col-sm-4">Estado de pago</dt><dd class="col-sm-8">@include('proveedores::estado-pago', ['pago' => $pagoCompra])</dd>
+                            @if ($pagoCompra['saldo'] !== null)
+                                @foreach (['ajustes' => 'Ajustes y retenciones', 'pagado' => 'Pagado', 'saldo' => 'Saldo'] as $campo => $etiqueta)
+                                    <dt class="col-sm-4">{{ $etiqueta }}</dt><dd class="col-sm-8">USD {{ number_format($pagoCompra[$campo] / 100, 2) }}</dd>
+                                @endforeach
+                            @endif
+                        @endisset
                         @isset($saldoCobro)
                             <dt class="col-sm-4">{{ $saldoCobro < 0 ? 'Saldo a favor' : 'Saldo por cobrar' }}</dt>
                             <dd class="col-sm-8">USD {{ \Aitrol\Inventarios\Domain\CantidadInventario::decimal(abs($saldoCobro), 2) }}</dd>
@@ -30,6 +45,10 @@
                             </dd>
                         @endif
                     </dl>
+                    @if ($movimientosPago->isNotEmpty())
+                        <h2 class="h6 mt-3">Pagos y reversiones</h2>
+                        @include('proveedores::movimientos-pago', ['enModal' => true])
+                    @endif
                     @isset($cotejo)
                         <h2 class="h6">Mercadería aplicada a esta factura</h2>
                         <div class="table-responsive mb-3">

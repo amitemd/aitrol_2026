@@ -99,7 +99,10 @@ fn directorio_listado(
     } = *directorio;
     let mut filas = String::new();
     for cliente in &pagina.clientes {
-        let nombre = escapar(&cliente.nombre);
+        let mut nombre = escapar(&cliente.nombre);
+        if ruta == "/proveedores" && acciones.estado_cuenta {
+            crate::modulos::comercial::cartera_proveedores::enlace_cuenta(&mut nombre, Some(cliente.id), None);
+        }
         let identificacion = escapar(&cliente.identificacion);
         let tipo = cliente.etiqueta_identificacion();
         let estado = cliente.estado();

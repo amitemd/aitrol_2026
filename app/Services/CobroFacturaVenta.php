@@ -29,19 +29,51 @@ final readonly class CobroFacturaVenta
 
     public function saldos(Collection $facturas): Collection
     {
+        return $this->resumenes($facturas)->map(fn (array $resumen): int => $resumen['saldo']);
+    }
+
+    /** @return Collection<int, array{saldo: int, acreditado: int, cobrado: int, credito_total: bool, estado: string, clase: string, saldo_etiqueta: ?string}> */
+    public function resumenes(Collection $facturas): Collection
+    {
         if ($facturas->isEmpty()) {
             return collect();
         }
         $ids = $facturas->pluck('id');
-        $ajustes = $this->ajustesVigentes()->whereIn('id_documento_origen', $ids)
-            ->selectRaw("id_documento_origen, SUM(CASE WHEN tipo = 'notas-debito' THEN total ELSE -total END) AS ajuste")
-            ->groupBy('id_documento_origen')->pluck('ajuste', 'id_documento_origen');
+        $ajustes = $this->ajustesVigentes()->where('id_sucursal', $this->contexto->sucursal()->id)
+            ->whereIn('id_documento_origen', $ids)
+            ->where(fn (Builder $consulta) => $consulta->where('tipo', '<>', 'notas-credito')
+                ->orWhereNull('datos_factura->nota_credito_aplicada')->orWhere('datos_factura->nota_credito_aplicada', '1')
+                ->orWhere('datos_factura->nota_credito_aplicada', 1))
+            ->selectRaw("id_documento_origen, SUM(CASE WHEN tipo = 'notas-debito' THEN total ELSE -total END) AS ajuste,
+                SUM(CASE WHEN tipo = 'notas-credito' THEN total ELSE 0 END) AS acreditado")
+            ->groupBy('id_documento_origen')->get()->keyBy('id_documento_origen');
         $pagos = $this->cobrosVigentes()->whereIn('op.id_factura_venta', $ids)->selectRaw('op.id_factura_venta, SUM(op.importe) AS cobrado')
             ->groupBy('op.id_factura_venta')->pluck('cobrado', 'op.id_factura_venta');
 
-        return $facturas->mapWithKeys(fn (stdClass $factura): array => [
-            $factura->id => (int) $factura->total + (int) $ajustes->get($factura->id) - (int) $pagos->get($factura->id),
-        ]);
+        return $facturas->mapWithKeys(function (stdClass $factura) use ($ajustes, $pagos): array {
+            $ajuste = $ajustes->get($factura->id);
+            $acreditado = (int) ($ajuste->acreditado ?? 0);
+            $cobrado = (int) $pagos->get($factura->id);
+            $total = (int) $factura->total;
+            $saldo = $total + (int) ($ajuste->ajuste ?? 0) - $cobrado;
+            $creditoTotal = $acreditado > 0 && $acreditado >= $total;
+            [$estado, $clase] = match (true) {
+                $factura->anulado_at !== null => ['Anulada directamente', 'text-bg-secondary'],
+                $creditoTotal => ['Anulada por nota de crédito', 'text-bg-secondary'],
+                $acreditado > 0 => ['Nota de crédito parcial', 'text-bg-warning'],
+                default => ['Vigente', 'text-bg-success'],
+            };
+            $saldoEtiqueta = match (true) {
+                $factura->anulado_at !== null => null,
+                $saldo < 0 => 'Saldo a favor',
+                $saldo > 0 => 'Por cobrar',
+                $acreditado === 0 && $cobrado > 0 && $cobrado >= $total => 'Pagada',
+                default => 'Sin saldo pendiente',
+            };
+
+            return [$factura->id => compact('saldo', 'acreditado', 'cobrado', 'estado', 'clase')
+                + ['credito_total' => $creditoTotal, 'saldo_etiqueta' => $saldoEtiqueta]];
+        });
     }
 
     public function movimientos(int $id): Collection
