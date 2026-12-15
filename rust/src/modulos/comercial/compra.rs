@@ -593,7 +593,15 @@ fn registrar_en_contexto(
 }
 
 pub fn previsualizar_xml(db: &mut Conexion, ambito: &Ambito, xml: &str) -> Result<Value, Error> {
-    let factura = leer_xml(db, ambito, xml)?;
+    let factura = match xml_compra::revisar(xml, &ruc_empresa(db, ambito)?)? {
+        xml_compra::Revision::Registrable(factura) => factura,
+        xml_compra::Revision::Consulta { motivo, mut datos } => {
+            datos["solo_consulta"] = json!(true);
+            datos["motivo"] = json!(motivo);
+            return Ok(datos);
+        }
+    };
+    validar_compra_xml(db, ambito, &factura)?;
     proveedor_existente(db, ambito.empresa, &factura)?;
     let codigos: BTreeSet<_> = factura
         .lineas
@@ -748,13 +756,20 @@ pub(super) fn leer_xml(
     ambito: &Ambito,
     xml: &str,
 ) -> Result<xml_compra::Factura, Error> {
-    let ruc: String = db
-        .exec_first(
-            "SELECT COALESCE(ruc,'') FROM erp_empresas WHERE id = ? AND deleted_at IS NULL",
-            (ambito.empresa,),
-        )?
-        .ok_or(Error::Conflicto("Selecciona una empresa activa."))?;
-    let factura = xml_compra::leer(xml, &ruc)?;
+    let factura = xml_compra::leer(xml, &ruc_empresa(db, ambito)?)?;
+    validar_compra_xml(db, ambito, &factura)?;
+    Ok(factura)
+}
+
+fn ruc_empresa(db: &mut Conexion, ambito: &Ambito) -> Result<String, Error> {
+    db.exec_first(
+        "SELECT COALESCE(ruc,'') FROM erp_empresas WHERE id = ? AND deleted_at IS NULL",
+        (ambito.empresa,),
+    )?
+    .ok_or(Error::Conflicto("Selecciona una empresa activa."))
+}
+
+fn validar_compra_xml(db: &mut Conexion, ambito: &Ambito, factura: &xml_compra::Factura) -> Result<(), Error> {
     if factura.fecha[..4].parse() != Ok(ambito.periodo) {
         return Err(campo(
             "fecha",
@@ -779,7 +794,7 @@ pub(super) fn leer_xml(
             "Este comprobante ya está registrado como compra del proveedor.",
         ));
     }
-    Ok(factura)
+    Ok(())
 }
 
 fn proveedor_existente(

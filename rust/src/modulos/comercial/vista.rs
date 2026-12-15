@@ -413,6 +413,25 @@ pub fn formulario_compra(hoy: &str, periodo: u16, opciones: OpcionesFormularioCo
             </div>
           </details>
           <div class="alert alert-danger mt-3 mb-0" role="alert" data-xml-error hidden></div>
+          <section class="mt-3" data-xml-consulta aria-labelledby="titulo-consulta-xml" hidden>
+            <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-2">
+              <h2 class="h5 mb-0" id="titulo-consulta-xml"><i class="bi bi-receipt me-1" aria-hidden="true"></i>Comprobante recibido</h2>
+              <button class="btn btn-sm btn-outline-secondary" type="button" data-xml-cerrar>Empezar otra compra</button>
+            </div>
+            <div class="alert alert-info py-2" role="status"><strong>Solo consulta.</strong> <span data-xml-motivo></span> Se muestran los valores originales. No se ha registrado la compra.</div>
+            <dl class="row g-2 mb-3" data-xml-datos></dl>
+            <div class="table-responsive">
+              <table class="table table-hover table-sm align-middle">
+                <thead><tr><th>#</th><th>Concepto del XML</th><th class="text-end">Cantidad</th><th class="text-end">Precio unitario</th>
+                  <th class="text-end">Descuento</th><th class="text-end">Subtotal</th><th class="text-end">Impuestos</th></tr></thead>
+                <tbody data-xml-detalle></tbody>
+              </table>
+            </div>
+            <div class="row g-3">
+              <div class="col-lg-7"><h3 class="h6">Formas de pago del XML</h3><ul data-xml-pagos class="list-unstyled small mb-0"></ul></div>
+              <div class="col-lg-5"><dl class="factura-totales mb-0" data-xml-totales></dl></div>
+            </div>
+          </section>
             <form class="mt-3 d-none" data-xml-confirmar data-formulario-extension method="post" action="/compras/documentos">
               <p class="fw-semibold mb-2" data-xml-factura></p>
               {xml_cabecera}

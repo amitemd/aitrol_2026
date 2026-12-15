@@ -493,6 +493,16 @@ mod pruebas {
         let xml = interpretar_compra(&respuesta, clave).unwrap();
         let leida = super::super::xml_compra::leer(&xml, "1000000000001").unwrap();
         assert_eq!((leida.subtotal, leida.impuesto), (2400, 288));
+        let preciso = interpretar_compra(&respuesta.replace("12.500000", "12.500001"), clave).unwrap();
+        let super::super::xml_compra::Revision::Consulta { motivo, datos } =
+            super::super::xml_compra::revisar(&preciso, "1000000000001").unwrap()
+        else { panic!("el precio no es representable en cuatro decimales") };
+        assert!(motivo.contains("Línea 1") && motivo.contains("precio unitario"));
+        assert_eq!(datos["lineas"][0]["precio"], "12.500001");
+        assert_eq!(datos["lineas"][0]["impuestos"][0]["valor"], "2.88");
+        assert_eq!(datos["total"], "26.88");
+        assert_eq!(datos["pagos"][0]["importe"], "26.88");
+        assert!(super::super::xml_compra::leer(&preciso, "1000000000001").is_err());
         assert!(interpretar_compra(&respuesta, "123").is_err());
         let rechazo = interpretar_compra(&respuesta.replace(">AUTORIZADO<", ">NO AUTORIZADO<"), clave).unwrap_err();
         assert!(rechazo.contains("reportó la factura como no autorizada"));

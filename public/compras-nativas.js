@@ -483,6 +483,7 @@
     const error = panel.querySelector('[data-xml-error]');
     const filas = panel.querySelector('[data-xml-lineas]');
     const plantilla = panel.querySelector('[data-xml-fila]');
+    const vista = panel.querySelector('[data-xml-consulta]');
     let contenido = null;
     let factura = null;
     let seguimiento = null;
@@ -674,9 +675,63 @@
         error.hidden = false;
     }
 
+    function mostrarOriginal(datos, fuente) {
+        const cabecera = vista.querySelector('[data-xml-datos]');
+        const detalle = vista.querySelector('[data-xml-detalle]');
+        const totales = vista.querySelector('[data-xml-totales]');
+        const pagos = vista.querySelector('[data-xml-pagos]');
+        for (const zona of [cabecera, detalle, totales, pagos]) zona.replaceChildren();
+        vista.querySelector('[data-xml-motivo]').textContent = datos.motivo;
+        function dato(destino, nombre, valor, clase) {
+            if (!valor) return;
+            const grupo = document.createElement('div');
+            grupo.className = clase;
+            const titulo = document.createElement('dt');
+            titulo.textContent = nombre;
+            const contenido = document.createElement('dd');
+            contenido.className = 'mb-0 text-break';
+            contenido.textContent = valor;
+            grupo.append(titulo, contenido);
+            destino.append(grupo);
+        }
+        const nombreImpuesto = i => [i.codigo === '2' ? 'IVA' : 'Impuesto ' + i.codigo, i.tarifa && i.tarifa + '%'].filter(Boolean).join(' ');
+        dato(cabecera, fuente, datos.numero, 'col-md-4');
+        dato(cabecera, 'Fecha de emisión', datos.fecha, 'col-md-3');
+        dato(cabecera, 'Proveedor', datos.proveedor + ' · ' + datos.ruc, 'col-md-5');
+        dato(cabecera, 'Clave de acceso', datos.clave_acceso, 'col-md-7');
+        dato(cabecera, 'Comprador', [datos.comprador, datos.identificacion].filter(Boolean).join(' · '), 'col-md-5');
+        // Los importes llegan como texto. No convertir a Number ni recalcular los totales del emisor.
+        for (const [indice, linea] of datos.lineas.entries()) {
+            const fila = detalle.insertRow();
+            fila.insertCell().textContent = indice + 1;
+            fila.insertCell().textContent = [linea.codigo, linea.descripcion].filter(Boolean).join(' · ');
+            const impuestos = linea.impuestos.map(i => nombreImpuesto(i) + ' · ' + i.valor).join(' / ');
+            for (const valor of [linea.cantidad, linea.precio, linea.descuento, linea.subtotal, impuestos]) {
+                const celda = fila.insertCell();
+                celda.className = 'text-end text-nowrap';
+                celda.textContent = valor || '—';
+            }
+        }
+        for (const pago of datos.pagos) {
+            const item = document.createElement('li');
+            const forma = Array.from(confirmar.elements.forma_pago.options).find(opcion => opcion.value === pago.codigo);
+            item.textContent = [forma?.textContent || pago.codigo, pago.importe, [pago.plazo, pago.unidad].join(' ').trim()].filter(Boolean).join(' · ');
+            pagos.append(item);
+        }
+        if (!datos.pagos.length) pagos.textContent = 'Sin formas de pago en el XML.';
+        dato(totales, 'Descuento', datos.descuento, '');
+        dato(totales, 'Subtotal sin impuestos', datos.subtotal, '');
+        for (const impuesto of datos.impuestos) dato(totales, nombreImpuesto(impuesto), impuesto.valor, '');
+        dato(totales, 'Propina', datos.propina, '');
+        dato(totales, ['Total', datos.moneda].filter(Boolean).join(' · '), datos.total, 'factura-total');
+        manual.classList.add('d-none');
+        vista.hidden = false;
+    }
+
     function limpiarRevision() {
         contenido = null;
         factura = null;
+        vista.hidden = true;
         ++consulta;
         if (activarCotejo) activarCotejo.checked = false;
         limpiarSeguimiento();
@@ -712,6 +767,10 @@
             }
             const datos = await enviar(carga.action, consultarSri ? { clave_compra: clave.value } : { xml_compra: xml });
             const fuente = consultarSri ? 'XML autorizado recibido del SRI' : 'XML del proveedor cargado';
+            if (datos.solo_consulta) {
+                mostrarOriginal(datos, fuente);
+                return;
+            }
             panel.querySelector('[data-xml-factura]').textContent =
                 `${fuente} · ${datos.numero} · ${datos.fecha} · ${datos.proveedor} (${datos.ruc}) · USD ${datos.total}`;
             for (const [indice, linea] of datos.lineas.entries()) {
@@ -747,14 +806,19 @@
         }
     }
     archivo.addEventListener('change', limpiarRevision);
+    clave.addEventListener('input', () => {
+        if (factura || !vista.hidden || !error.hidden) limpiarRevision();
+    });
     carga.addEventListener('submit', revisarFactura);
     sri.addEventListener('submit', revisarFactura);
-    cancelar.addEventListener('click', () => {
+    function empezarOtra() {
         carga.reset();
         sri.reset();
         confirmar.reset();
         limpiarRevision();
-    });
+    }
+    cancelar.addEventListener('click', empezarOtra);
+    vista.querySelector('[data-xml-cerrar]').addEventListener('click', empezarOtra);
 
     confirmar.addEventListener('submit', async evento => {
         evento.preventDefault();

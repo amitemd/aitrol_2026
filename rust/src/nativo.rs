@@ -1809,6 +1809,15 @@ mod pruebas {
             let importada = json!({"xml_compra":xml,"productos":[null]}).to_string();
             let compras = "/compras/documentos";
             assert!(pedir("POST","/compras/documentos/importar-xml",&sesion,&importada,200).contains("26.88"));
+            let excedida = importada.replace("12.500000", "100001.123456");
+            let vista = pedir("POST","/compras/documentos/importar-xml",&sesion,&excedida,200);
+            let datos: serde_json::Value = serde_json::from_str(vista.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(datos["data"]["solo_consulta"], true);
+            assert_eq!(datos["data"]["lineas"][0]["precio"], "100001.123456");
+            assert_eq!(datos["data"]["total"], "26.88");
+            pedir("POST","/compras/documentos/importar-xml",&sesion_ajena,&excedida,422);
+            pedir("POST","/compras/documentos/importar-xml",&solo_lectura,&excedida,403);
+            assert!(pedir("POST",compras,&sesion,&excedida,422).contains("precio unitario"));
             for datos in [&manual,&importada] {
                 assert!(pedir("POST",compras,&sesion,datos,422).contains("Activa la contabilización automática"));
             }

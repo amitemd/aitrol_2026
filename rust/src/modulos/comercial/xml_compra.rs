@@ -34,7 +34,26 @@ pub struct Linea {
 const FECHA_SERIE: &str = "La fecha, numeración o clave de acceso del XML es incorrecta.";
 const FACTOR_BASE: u64 = 100_000;
 
+pub(super) enum Revision {
+    Registrable(Factura),
+    Consulta { motivo: String, datos: Value },
+}
+
+struct Importes {
+    subtotal: u64,
+    impuesto: u64,
+    lineas: Vec<Linea>,
+    pagos: Vec<Value>,
+}
+
 pub fn leer(contenido: &str, ruc_empresa: &str) -> Result<Factura, Error> {
+    match revisar(contenido, ruc_empresa)? {
+        Revision::Registrable(factura) => Ok(factura),
+        Revision::Consulta { motivo, .. } => Err(error_xml(motivo)),
+    }
+}
+
+pub(super) fn revisar(contenido: &str, ruc_empresa: &str) -> Result<Revision, Error> {
     let doc = xml::leer(contenido).map_err(error_xml)?;
     let interno;
     let (doc, autorizacion) = if doc.nombre() == "autorizacion" {
@@ -100,6 +119,62 @@ pub fn leer(contenido: &str, ruc_empresa: &str) -> Result<Factura, Error> {
         !ruc_empresa.is_empty() && coincide,
         "El comprador del XML no coincide con la empresa activa.",
     )?;
+    // La identidad y la autorización se comprueban también para la consulta.
+    // Solo el registro necesita convertir los decimales a las unidades del libro.
+    let importes = match leer_importes(doc, factura) {
+        Ok(importes) => importes,
+        Err(Error::Campo(_, motivo)) => {
+            let datos = vista_original(doc, emisor, factura, &numero, &fecha);
+            return Ok(Revision::Consulta { motivo, datos });
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(Revision::Registrable(Factura {
+        numero,
+        fecha,
+        ruc: ruc.to_owned(),
+        proveedor: proveedor.to_owned(),
+        direccion: (!direccion.is_empty()).then_some(direccion),
+        subtotal: importes.subtotal,
+        impuesto: importes.impuesto,
+        lineas: importes.lineas,
+        fiscal: json!({"clave_acceso":clave,"ambiente":ambiente,"pagos":importes.pagos,"xml_recibido":contenido,"fuente_compra":"archivo"}),
+    }))
+}
+
+fn vista_original(doc: &Nodo<'_>, emisor: &Nodo<'_>, factura: &Nodo<'_>, numero: &str, fecha: &str) -> Value {
+    let impuestos = |nodo: &Nodo<'_>, grupo, nombre| {
+        filas(nodo, grupo, nombre).map(|i| json!({
+            "codigo": i.valor("codigo"), "tarifa": i.valor("tarifa"),
+            "base": i.valor("baseImponible"), "valor": i.valor("valor")
+        })).collect::<Vec<_>>()
+    };
+    let lineas: Vec<_> = filas(doc, "detalles", "detalle").map(|l| {
+        let codigo = match l.valor("codigoPrincipal") {
+            "" => l.valor("codigoAuxiliar"),
+            codigo => codigo,
+        };
+        json!({
+            "codigo":codigo, "descripcion":l.valor("descripcion"), "cantidad":l.valor("cantidad"),
+            "precio":l.valor("precioUnitario"), "descuento":campo_opcional(l,"descuento"),
+            "subtotal":l.valor("precioTotalSinImpuesto"), "impuestos":impuestos(l,"impuestos","impuesto")
+        })
+    }).collect();
+    let pagos: Vec<_> = filas(factura, "pagos", "pago").map(|p| json!({
+        "codigo":p.valor("formaPago"), "importe":p.valor("total"),
+        "plazo":p.valor("plazo"), "unidad":p.valor("unidadTiempo")
+    })).collect();
+    json!({
+        "numero":numero, "fecha":fecha, "ruc":emisor.valor("ruc"), "proveedor":emisor.valor("razonSocial"),
+        "clave_acceso":emisor.valor("claveAcceso"), "comprador":factura.valor("razonSocialComprador"),
+        "identificacion":factura.valor("identificacionComprador"), "moneda":factura.valor("moneda"),
+        "subtotal":factura.valor("totalSinImpuestos"), "total":factura.valor("importeTotal"),
+        "descuento":factura.valor("totalDescuento"), "propina":factura.valor("propina"),
+        "impuestos":impuestos(factura,"totalConImpuestos","totalImpuesto"), "pagos":pagos, "lineas":lineas
+    })
+}
+
+fn leer_importes(doc: &Nodo<'_>, factura: &Nodo<'_>) -> Result<Importes, Error> {
     validar(
         matches!(
             factura.valor("moneda").to_uppercase().as_str(),
@@ -110,7 +185,11 @@ pub fn leer(contenido: &str, ruc_empresa: &str) -> Result<Factura, Error> {
 
     let lineas = filas(doc, "detalles", "detalle")
         .take(101)
-        .map(leer_linea)
+        .enumerate()
+        .map(|(i, linea)| leer_linea(linea).map_err(|e| match e {
+            Error::Campo(c, mensaje) => Error::Campo(c, format!("Línea {}. {mensaje}", i + 1)),
+            otro => otro,
+        }))
         .collect::<Result<Vec<_>, _>>()?;
     validar(
         (1..=100).contains(&lineas.len()),
@@ -144,17 +223,7 @@ pub fn leer(contenido: &str, ruc_empresa: &str) -> Result<Factura, Error> {
         pagos.is_empty() || total_pagos == total,
         "Los importes de las formas de pago no coinciden con el total de la factura.",
     )?;
-    Ok(Factura {
-        numero,
-        fecha,
-        ruc: ruc.to_owned(),
-        proveedor: proveedor.to_owned(),
-        direccion: (!direccion.is_empty()).then_some(direccion),
-        subtotal,
-        impuesto,
-        lineas,
-        fiscal: json!({"clave_acceso":clave,"ambiente":ambiente,"pagos":pagos,"xml_recibido":contenido,"fuente_compra":"archivo"}),
-    })
+    Ok(Importes { subtotal, impuesto, lineas, pagos })
 }
 
 fn leer_linea(detalle: &Nodo<'_>) -> Result<Linea, Error> {
@@ -163,8 +232,8 @@ fn leer_linea(detalle: &Nodo<'_>) -> Result<Linea, Error> {
         !descripcion.is_empty() && descripcion.chars().count() <= 255,
         "El concepto de cada línea debe tener entre 1 y 255 caracteres.",
     )?;
-    let cantidad = valor(detalle.valor("cantidad"), 3, 1_000_000)?;
-    let precio = valor(detalle.valor("precioUnitario"), 4, 100_000)?;
+    let cantidad = valor_campo(detalle.valor("cantidad"), 3, 1_000_000, "La cantidad")?;
+    let precio = valor_campo(detalle.valor("precioUnitario"), 4, 100_000, "El precio unitario")?;
     let descuento = valor(campo_opcional(detalle, "descuento"), 2, 100_000_000_000)?;
     let bruto_sin_redondear = cantidad * precio;
     let bruto = (bruto_sin_redondear + FACTOR_BASE / 2) / FACTOR_BASE;
@@ -255,19 +324,29 @@ fn fecha_iso(texto: &str) -> Option<String> {
 }
 
 fn valor(texto: &str, escala: u32, maximo: u64) -> Result<u64, Error> {
+    valor_campo(texto, escala, maximo, "El importe")
+}
+
+fn valor_campo(texto: &str, escala: u32, maximo: u64, campo: &str) -> Result<u64, Error> {
     let (entero, fraccion) = texto.split_once('.').unwrap_or((texto, ""));
     validar(
-        (1..=14).contains(&entero.len())
+        !entero.is_empty()
             && entero.bytes().all(|b| b.is_ascii_digit())
-            && fraccion.len() <= 9
             && fraccion.bytes().all(|b| b.is_ascii_digit())
             && (!texto.contains('.') || !fraccion.is_empty()),
         "El XML contiene una cantidad, precio o importe inválido.",
     )?;
-    let compacto = format!("{entero}.{}", fraccion.trim_end_matches('0'));
+    let decimales = fraccion.trim_end_matches('0');
+    if decimales.len() > escala as usize || fraccion.len() > 9 {
+        return Err(error_xml(format!("{campo} supera la precisión de {escala} decimales del registro de compras.")));
+    }
+    if entero.len() > 14 {
+        return Err(error_xml(format!("{campo} supera la longitud admitida para el registro de compras.")));
+    }
+    let compacto = format!("{entero}.{decimales}");
     numero(Some(&json!(compacto)), escala)
         .filter(|n| *n <= maximo * 10_u64.pow(escala))
-        .ok_or_else(|| error_xml("El XML supera la precisión o el importe admitidos."))
+        .ok_or_else(|| error_xml(format!("{campo} supera el máximo de {maximo} admitido para registrar la compra.")))
 }
 
 pub fn decimal(n: u64, escala: u32) -> String {
@@ -363,6 +442,25 @@ pub(crate) mod pruebas {
                 ("Material A & B", Some(2))
             );
             assert_eq!(factura.fiscal["xml_recibido"], xml);
+        }
+    }
+
+    #[test]
+    fn la_consulta_conserva_los_importes_como_texto_y_exige_el_comprador_y_la_autorizacion() {
+        for (antes, original, campo) in [
+            ("2.000000", "2.000001", "cantidad"),
+            ("12.500000", "123456789012345678901.123456", "precio"),
+            ("12.500000", "100001.00", "precio"),
+        ] {
+            let xml = autorizado().replace(&format!(">{antes}<"), &format!(">{original}<"));
+            let Revision::Consulta { datos, .. } = revisar(&xml, "1000000000001").unwrap() else {
+                panic!("se permitió registrar un importe no representable");
+            };
+            assert_eq!(datos["lineas"][0][campo], original);
+            assert_eq!(datos["proveedor"], "Proveedor & Asociados");
+            assert!(leer(&xml, "1000000000001").is_err());
+            assert!(revisar(&xml, "1000000000002").is_err());
+            assert!(revisar(&xml.replace(">AUTORIZADO<", ">NO AUTORIZADO<"), "1000000000001").is_err());
         }
     }
 
