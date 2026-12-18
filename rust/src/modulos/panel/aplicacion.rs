@@ -40,7 +40,18 @@ pub fn orden_solicitado(datos: &Value) -> Option<Vec<u64>> {
         .collect()
 }
 
+#[test]
+fn catalogo_administrativo_con_destinos_nativos() {
+    let catalogo: Value = serde_json::from_str(include_str!("../configuracion/catalogos-acceso.json")).unwrap();
+    let destinos = catalogo["destinos"].as_object().unwrap();
+    let faltan: Vec<_> = destinos.keys().filter(|k| !ruta_nativa(k).is_some_and(|v| v.starts_with('/'))).collect();
+    assert!(!destinos.is_empty() && faltan.is_empty(), "Destinos sin ruta: {faltan:?}");
+}
+
 pub fn ruta_nativa(ruta: &str) -> Option<&'static str> {
+    if let Some(destino) = crate::modulos::tributario::ruta_menu(ruta) {
+        return Some(destino);
+    }
     if let Some(destino) = crate::modulos::rrhh::ruta_menu(ruta) {
         return Some(destino);
     }
@@ -58,6 +69,7 @@ pub fn ruta_nativa(ruta: &str) -> Option<&'static str> {
     }
     match ruta {
         "dashboard" => Some("/"),
+        "swagger.index" => Some("/docs/api"),
         "hospitalizacion.cuentas" => Some(crate::modulos::clinica::cuenta::RUTA_ADMIN),
         "configuracion.importaciones.index" => Some("/configuracion/importaciones"),
         "configuracion.importaciones.productos.index" => {

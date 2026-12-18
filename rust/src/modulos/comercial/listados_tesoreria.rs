@@ -365,6 +365,7 @@ impl Filtros {
         }
         let estado = match seccion {
             Seccion::Cuentas => valor("activo"),
+            Seccion::Cierres => valor("abierta"),
             Seccion::Conciliacion => valor("conciliado"),
             _ => None,
         }
@@ -395,6 +396,7 @@ impl Filtros {
                         | "hasta"
                         | "activo"
                         | "conciliado"
+                        | "abierta"
                         | "id_extracto"
                         | "per_page"
                 )
@@ -566,6 +568,8 @@ fn seleccion(
         sql.push_str(match (seccion, estado) {
             (Seccion::Cuentas, true) => " AND c.activo",
             (Seccion::Cuentas, false) => " AND NOT c.activo",
+            (Seccion::Cierres, true) => " AND r.cerrado_at IS NULL",
+            (Seccion::Cierres, false) => " AND r.cerrado_at IS NOT NULL",
             (_, true) => " AND r.id_asiento IS NOT NULL",
             (_, false) => " AND r.id_asiento IS NULL",
         });
@@ -932,9 +936,11 @@ fn listado(
         <form action="{ruta}" data-ajax-search method="GET" class="row g-2 align-items-end m-0 p-3 border-bottom" role="search">
         <div class="col-12 col-sm-4 col-lg-3"><label for="cb-q" class="form-label">Buscar</label>
         <input id="cb-q" name="q" class="form-control" maxlength="120" value="{}"></div>"#,e(&f.q)).unwrap();
-    if matches!(seccion, Seccion::Cuentas | Seccion::Conciliacion) {
+    if matches!(seccion, Seccion::Cuentas | Seccion::Conciliacion | Seccion::Cierres) {
         let (campo, true_text, false_text) = if seccion == Seccion::Cuentas {
             ("activo", "Activo", "Inactivo")
+        } else if seccion == Seccion::Cierres {
+            ("abierta", "Abierta", "Cerrada")
         } else {
             ("conciliado", "Conciliado", "Pendiente")
         };

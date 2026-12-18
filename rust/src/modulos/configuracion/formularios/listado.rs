@@ -273,8 +273,7 @@ pub(super) fn renderizar(
             .map(|fila| (None, Some(Registro::from(fila)))),
     );
     filtros_ui(html, filtros);
-    let escribe = sesion.cuenta.permiso(EDITOR, "escribir");
-    let publica = sesion.cuenta.permiso(EDITOR, "actualizar");
+
     html.push_str(r#"<div class="table-responsive"><table class="table align-middle table-hover mb-0"><thead class="clientes-tabla-cabecera"><tr><th scope="col">Formulario</th><th scope="col">Tipo</th><th scope="col">Estado</th><th scope="col">Revisión publicada</th><th scope="col">Acciones</th></tr></thead><tbody>"#);
     if filas.is_empty() {
         let texto = if filtros.pagina > 0 {
@@ -288,7 +287,7 @@ pub(super) fn renderizar(
     }
     let siguiente = filas.len() > POR_PAGINA;
     for (base, registro) in filas.iter().take(POR_PAGINA) {
-        fila_ui(html, *base, registro.as_ref(), filtros, escribe, publica);
+        fila_ui(html, *base, registro.as_ref(), filtros, sesion);
     }
     html.push_str("</tbody></table></div>");
     if filtros.pagina > 0 || siguiente {
@@ -356,9 +355,10 @@ fn fila_ui(
     base: Option<Base>,
     registro: Option<&Registro>,
     filtros: &Filtros,
-    escribe: bool,
-    publica: bool,
+    sesion: &Sesion,
 ) {
+    let escribe = sesion.cuenta.permiso(EDITOR, "escribir");
+    let publica = sesion.cuenta.permiso(EDITOR, "actualizar");
     let titulo_base = base.map(Base::titulo);
     let titulo = registro
         .map(|r| r.titulo.as_str())
@@ -426,6 +426,13 @@ fn fila_ui(
             e(&filtros.url(&format!("{DISENO}/{}/sandbox", r.id), None))
         )
         .unwrap();
+        if base.is_none() && r.publicada.is_some() && sesion.cuenta.permiso(super::CATALOGO, "leer") {
+            let url = format!("{}/{}", super::PUBLICADOS, r.id);
+            write!(html, r#"<a class="btn btn-sm btn-outline-success" href="{url}">Abrir publicada</a>"#).unwrap();
+            if sesion.cuenta.permiso(super::CATALOGO, "actualizar") {
+                write!(html, r#"<a class="btn btn-sm btn-outline-secondary" href="{url}/respuestas">Respuestas</a>"#).unwrap();
+            }
+        }
         if publica && estado(registro) == "listo" {
             publicar(html, r.id, r.revision, filtros);
         }

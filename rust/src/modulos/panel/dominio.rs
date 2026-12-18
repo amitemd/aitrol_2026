@@ -62,6 +62,7 @@ pub struct Indicador {
     pub titulo: &'static str,
     pub icono: &'static str,
     pub valores: Vec<(String, i64)>,
+    pub destino: Option<String>,
     pub nota: String,
 }
 
@@ -77,7 +78,7 @@ pub struct Datos {
     pub personalizable: bool,
     pub indicadores: Vec<Indicador>,
     pub series: Vec<Value>,
-    pub alertas: Vec<(&'static str, u64)>,
+    pub alertas: Vec<(&'static str, u64, &'static str)>,
     pub accesos: Vec<Acceso>,
     pub productos: Option<Vec<Producto>>,
 }

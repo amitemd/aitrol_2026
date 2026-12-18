@@ -1,5 +1,22 @@
 # Matriz de paridad HTTP
 
+## Panel y Tributario · 17 de diciembre de 2026
+
+| Flujo | Referencia | Rust nativo |
+| --- | --- | --- |
+| Administrar menú | Destinos y permisos del catálogo de acceso | 121 destinos resueltos, incluidos 18 de RR. HH., 10 de Proveedores y la bandeja de aprobaciones. Se conserva la configuración por empresa. |
+| Panel general | Reportes de cartera, compras pendientes, existencias y tesorería | Accesos a registros, saldos, vencimientos, órdenes por aprobar, por recibir y por facturar, movimientos sin conciliar y cajas abiertas. |
+| Caja y bancos | Alta de movimiento y consulta de cierres | Ruta explícita para el alta y filtro de cajas abiertas o cerradas, incluida la paginación. |
+| Papeles de trabajo | `packages/modules/tributario/routes/tributario.php` y `PreparacionTributaria` | Web de 103 mensual, 104 mensual o semestral, 107 anual, nómina y ATS. Preparación, consulta, CSV, revisión, reapertura y constancia externa. |
+| Gestión documental y procesos | `TributarioSql` y tablas `tr_*` | Archivos privados, comprobación SHA-256, descarga por empresa y formato, bitácora por usuario y enlace a la bandeja electrónica existente. |
+
+### Evidencia y alcance
+
+- `catalogo_administrativo_con_destinos_nativos` valida los 121 destinos configurables. La documentación API se monta por separado en `main.rs`.
+- `panel_y_tributario_en_postgresql` realiza peticiones HTTP con sesiones sintéticas contra un servidor local y PostgreSQL descartable. De 120 destinos, 116 respondieron 200 para el administrador de empresa. Mantenimiento, Ubicaciones, Diseñador y Formularios publicados exigieron acceso adicional y respondieron 200 para el administrador global.
+- El mismo ensayo comprueba las alertas y los saldos de dos sucursales, el consolidado de IVA, la nómina anual, los cuatro formatos, el CSV, los cambios de estado, el acuse obligatorio, el rechazo de un duplicado, la separación entre empresas y los eventos de auditoría.
+- El alcance es la interfaz web administrativa. Las pruebas de acceso no certifican todos los casos de escritura, la API de Laravel ni la paridad visual en navegador. El proceso anterior de firma y validación de comprobantes SRI utiliza PHP CLI.
+
 ## Cuenta y expediente hospitalario
 
 | Flujo | Referencia | Rust nativo |
@@ -61,6 +78,7 @@
 
 | Flujo | Referencia Laravel | Rust nativo y evidencia |
 | --- | --- | --- |
+| Crear, modificar y utilizar formularios | Borrador, prueba y publicación por revisión | Las tres plantillas admiten edición. Edge verificó la duplicación de campos y deshacer y rehacer. La prueba HTTP con MariaDB descartable verificó publicación, respuestas y acceso por empresa. |
 | Retirar componentes de un formulario predeterminado | Los formularios operativos conservan sus controles propios. | La prueba HTTP publicó Nueva compra sin componentes adicionales mediante el sandbox y comprobó la ausencia de estos campos en la pantalla operativa. |
 | Buscar y editar formularios existentes | El diseñador de Laravel lista formularios de la empresa con su revisión y las acciones de edición, prueba y publicación. | El listado nativo reúne predeterminados y personalizados, busca por nombre, filtra por tipo y estado y conserva la búsqueda al editar o publicar. La lista aplica el permiso de cada formulario predeterminado. |
 | Buscador Select2 y manipulación del lienzo | Los formularios nativos de Compras y Ventas usan selectores de catálogo. | El diseñador permite usar una consulta autorizada como origen remoto, cargar más resultados al escribir y volver a validar la opción en el servidor. El asa de movimiento y los ajustes de tamaño admiten puntero y teclado. |
@@ -189,6 +207,8 @@ Nuevo turno carga profesionales, consultorios, quirófanos, especialidades y seg
 El panel izquierdo concentra los formularios clínicos que habilitan el estado y los permisos del turno. Consultas y evoluciones guarda el diagnóstico, su tipo, el CIE-10 y el plan. En atenciones cerradas los datos nuevos se registran en una evolución.
 Rust valida el triaje y las órdenes pendientes, guarda adjuntos cifrados compatibles con Laravel y actualiza los perfiles y las observaciones de antecedentes. La receta estructurada consulta el catálogo, calcula la cantidad a dispensar y tiene impresión y retiro.
 Las tarjetas de secciones clínicas conservan encabezados, acciones y filas alineadas en el resumen, la vista de trabajo y la vista dividida. Verificado en Edge entre 320 y 1900 píxeles.
+
+La cuadrícula de Emergencia permite recorrer todas las tarjetas con el desplazamiento de la página. Verificada en las vistas habitual y dividida a 1900 y 390 píxeles con una página local de 24 tarjetas.
 Rust puede dirigir Ambulatorio al origen de Laravel mediante `AITROL_CLINICA_LARAVEL_ORIGIN`, incluso si la base se configura en un perfil separado. La ficha de Laravel conserva los controles de trabajo y consulta paralela en atenciones cerradas.
 Nueva factura de venta coloca las líneas nuevas al inicio tanto en Laravel como en Rust.
 Los listados de Ventas y Compras muestran su menú contextual, el asiento y su reversión. Rust permite consultar la trazabilidad, registrar cobros y retenciones recibidas, generar el asiento pendiente y adjuntar respaldos de compra. El historial SRI lee los eventos almacenados.

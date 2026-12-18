@@ -285,6 +285,49 @@
 .hosp-espacio-estancia[data-ficha-vista] .amb-selector-secciones > .amb-card-grid {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 14.5rem), 1fr));
 }
+@media screen {
+    .hosp-espacio-estancia--emergencia > .amb-indice-clinico {
+        position: static;
+        max-height: none;
+        overflow: visible;
+    }
+    .hosp-espacio-estancia--emergencia[data-ficha-vista="dividida"] {
+        grid-template-areas: "ficha indice" "ficha consulta";
+        grid-template-rows: auto 1fr;
+    }
+    .hosp-espacio-estancia--emergencia[data-ficha-vista="dividida"] > .amb-ficha-contenido {
+        grid-area: ficha;
+        display: grid;
+    }
+    .hosp-espacio-estancia--emergencia[data-ficha-vista="dividida"] > .amb-ficha-contenido > :is(.amb-selector-resumen, #panel-clinico) {
+        grid-area: auto;
+    }
+    .hosp-espacio-estancia--emergencia[data-ficha-vista="dividida"] .amb-selector-secciones > .amb-card-grid {
+        position: static;
+        width: auto;
+        max-height: none;
+        overflow: visible;
+        margin-top: 8px;
+    }
+    .hosp-espacio-estancia--emergencia[data-ficha-vista="dividida"] .amb-selector-secciones > summary {
+        position: sticky;
+        top: 8px;
+        z-index: 1;
+    }
+}
+@media screen and (max-width: 740px) {
+    .hosp-espacio-estancia--emergencia[data-ficha-vista="dividida"] {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas: "indice" "ficha" "consulta";
+        grid-template-rows: auto;
+    }
+    .hosp-espacio-estancia--emergencia[data-ficha-vista="dividida"] .amb-selector-resumen > .amb-contexto-clinico {
+        width: 100%;
+    }
+    .hosp-espacio-estancia--emergencia .amb-indice-clinico .amb-card-grid {
+        display: grid;
+    }
+}
 .hosp-espacio-estancia .amb-clinical-card {
     container-type: normal;
     display: grid;

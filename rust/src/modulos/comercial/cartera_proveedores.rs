@@ -102,7 +102,7 @@ fn contexto(db: &mut Conexion, sesion: &administracion::Sesion) -> Result<Ambito
     })
 }
 
-fn facturas(db: &Conexion) -> String {
+pub(in crate::modulos) fn facturas(db: &Conexion) -> String {
     facturas_filtradas(db, None)
 }
 

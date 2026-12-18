@@ -918,6 +918,9 @@
         acciones.append(nodo.posicion
             ? boton('Volver a la cuadrícula', 'cuadricula')
             : boton('Posición libre', 'posicion-libre'));
+        if (!decorativos.has(nodo.tipo) && !nodo.vinculo && !nodo.consulta_sql) {
+            acciones.append(boton('Duplicar campo', 'duplicar'));
+        }
         acciones.append(boton('Eliminar', 'eliminar', 'btn btn-sm btn-outline-danger'));
         inspector.append(acciones);
     }
@@ -2057,6 +2060,84 @@
         visor.style.setProperty('--fd-vista-alto', Math.ceil(escenario.offsetHeight * escala) + 'px');
     }
 
+    const inicio = formulario.querySelector('[data-fd-inicio]');
+    const deshacer = formulario.querySelector('[data-fd-deshacer]');
+    const rehacer = formulario.querySelector('[data-fd-rehacer]');
+    const resumen = formulario.querySelector('[data-fd-resumen]');
+    const probar = formulario.querySelector('[data-fd-probar]');
+    const presentacion = formulario.elements.namedItem('presentacion');
+    const anteriores = [];
+    const siguientes = [];
+    let actual;
+    let original;
+    let ultimoControl;
+    let ultimaEdicion = 0;
+    let restaurando = false;
+
+    function registrarCambio(control = null) {
+        const nuevo = JSON.stringify([tituloFormulario.value, presentacion.value, serializado.value]);
+        if (actual === nuevo) return;
+        const ahora = Date.now();
+        if (actual && !restaurando) {
+            if (!control || control !== ultimoControl || ahora - ultimaEdicion > 800) {
+                anteriores.push(actual);
+                if (anteriores.length > 40) anteriores.shift();
+            }
+            siguientes.length = 0;
+        }
+        ultimoControl = control;
+        ultimaEdicion = ahora;
+        actual = nuevo;
+        original ??= actual;
+        deshacer.disabled = !anteriores.length;
+        rehacer.disabled = !siguientes.length;
+        if (inicio) inicio.hidden = estado.elementos.length > 0;
+        const campos = nodosFormulario().filter(nodo => !decorativos.has(nodo.tipo));
+        const obligatorios = campos.filter(nodo => nodo.requerido).length;
+        resumen.textContent = campos.length + '/30 campos · ' + obligatorios + ' obligatorios'
+            + (actual !== original ? ' · Cambios sin guardar' : '');
+        resumen.classList.toggle('text-danger', campos.length > 30);
+    }
+
+    function restaurar(origen, destino) {
+        if (!origen.length) return;
+        destino.push(actual);
+        const [titulo, modo, diseno] = JSON.parse(origen.pop());
+        restaurando = true;
+        try {
+            cancelarColumna();
+            cerrarMenu();
+            for (const clave of Object.keys(estado)) delete estado[clave];
+            Object.assign(estado, JSON.parse(diseno));
+            tituloFormulario.value = titulo;
+            presentacion.value = modo;
+            validarTitulo();
+            seleccionar(null);
+        } finally {
+            restaurando = false;
+        }
+    }
+
+    deshacer.addEventListener('click', () => restaurar(anteriores, siguientes));
+    rehacer.addEventListener('click', () => restaurar(siguientes, anteriores));
+    tituloFormulario.addEventListener('input', () => registrarCambio(tituloFormulario));
+    presentacion.addEventListener('change', () => registrarCambio());
+    inicio?.addEventListener('click', evento => {
+        const boton = evento.target.closest('[data-fd-plantilla]');
+        if (!boton || estado.elementos.length) return;
+        const plantilla = JSON.parse(boton.dataset.fdPlantilla);
+        if (!tituloFormulario.value.trim()) tituloFormulario.value = plantilla.titulo;
+        validarTitulo();
+        estado.elementos = plantilla.elementos;
+        seleccionar(estado.elementos[0]);
+    });
+    if (probar) probar.disabled = false;
+    window.addEventListener('beforeunload', evento => {
+        if (actual === original) return;
+        evento.preventDefault();
+        evento.returnValue = true;
+    });
+
     function pintar() {
         estado.ancho = limitar(estado.ancho, 320, 1440, 1080);
         estado.alto = limitar(estado.alto, 240, 1400, 340);
@@ -2070,6 +2151,8 @@
         pintarNodos(cuadricula, estado.elementos);
         sincronizarPlantilla();
         serializado.value = JSON.stringify(estado);
+        const control = document.activeElement;
+        registrarCambio(inspector.contains(control) && control.matches('input[type=text], textarea, input[type=number]') ? control : null);
         completarResumen();
         const entradas = pintarEstructura();
         marcarDestinosColumna();
@@ -2282,6 +2365,21 @@
                 delete seleccion.posicion;
                 seleccionar(seleccion);
                 break;
+            case 'duplicar': {
+                const nuevo = crearNodo(seleccion.tipo);
+                if (!nuevo) return;
+                const copia = JSON.parse(JSON.stringify(seleccion));
+                delete copia.referencia;
+                delete copia.posicion;
+                delete copia.clave_dato;
+                delete copia.campo;
+                if (nuevo.clave_dato) copia.clave_dato = nuevo.clave_dato;
+                copia.etiqueta = [...copia.etiqueta].slice(0, 112).join('') + ' (copia)';
+                lista.splice(indice + 1, 0, copia);
+                seleccionar(copia);
+                inspector.querySelector('[data-lienzo-propiedad="etiqueta"]')?.select();
+                break;
+            }
             case 'eliminar':
                 if (seleccion.hijos?.length) {
                     const resultado = await window.aitrolAlertas.presentar({
@@ -2413,10 +2511,59 @@
         }
     }
     tituloFormulario.addEventListener('input', validarTitulo);
+    function revisarCampos(campos) {
+        const claves = new Set();
+        for (const nodo of campos) {
+            const clave = nodo.clave_dato?.trim();
+            if (!nodo.etiqueta?.trim()) return [nodo, 'etiqueta', 'Escribe la etiqueta del campo.'];
+            if (clave) {
+                if (!/^[a-z][a-z0-9_]{0,47}$/.test(clave)) {
+                    return [nodo, 'clave_dato', 'La clave debe empezar con una letra minúscula. Usa letras minúsculas, números y guiones bajos.'];
+                }
+                if (claves.has(clave)) return [nodo, 'clave_dato', 'Otro campo ya usa la clave «' + clave + '».'];
+                claves.add(clave);
+            }
+            if (abarca.has(nodo.tipo) && !nodo.origen && !nodo.consulta_sql && !nodo.vinculo) {
+                const opciones = new Set(valores(nodo).map(valor => valor.trim()).filter(Boolean));
+                if (opciones.size < 2 || opciones.size > 30 || [...opciones].some(valor => [...valor].length > 120)) {
+                    return [nodo, 'opciones', 'Escribe entre 2 y 30 opciones distintas, una por línea, de hasta 120 caracteres.'];
+                }
+            }
+        }
+    }
+
     formulario.addEventListener('submit', evento => {
         validarTitulo();
         if (!tituloFormulario.reportValidity()) evento.preventDefault();
-        else serializado.value = JSON.stringify(estado);
+        else {
+            const campos = nodosFormulario().filter(nodo => !decorativos.has(nodo.tipo));
+            if ((!predeterminado && !campos.length) || campos.length > 30) {
+                evento.preventDefault();
+                window.aitrolAlertas.presentar({
+                    titleText: campos.length ? 'Máximo 30 campos de respuesta' : 'Agrega al menos un campo de respuesta',
+                    text: campos.length ? 'Quita los campos sobrantes antes de guardar.' : 'Elige una plantilla o agrega un campo desde la caja de herramientas.',
+                    icon: 'warning',
+                });
+                return;
+            }
+            const problema = revisarCampos(campos);
+            if (problema) {
+                evento.preventDefault();
+                const [nodo, propiedad, mensaje] = problema;
+                seleccionar(nodo);
+                const control = inspector.querySelector('[data-lienzo-propiedad="' + propiedad + '"]');
+                if (control) {
+                    control.setCustomValidity(mensaje);
+                    control.reportValidity();
+                    control.setCustomValidity('');
+                } else {
+                    window.aitrolAlertas.presentar({titleText: mensaje, icon: 'warning'});
+                }
+                return;
+            }
+            serializado.value = JSON.stringify(estado);
+            queueMicrotask(() => { if (!evento.defaultPrevented) original = actual; });
+        }
     });
 
     editor.addEventListener('keydown', evento => {
@@ -2445,7 +2592,11 @@
     editor.hidden = false;
     guardar.disabled = false;
     seleccionar(null);
-    const observador = new ResizeObserver(medirVista);
+    let ajustePendiente;
+    const observador = new ResizeObserver(() => {
+        cancelAnimationFrame(ajustePendiente);
+        ajustePendiente = requestAnimationFrame(medirVista);
+    });
     observador.observe(visor);
     observador.observe(escenario);
 })();

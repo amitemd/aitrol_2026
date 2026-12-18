@@ -1,8 +1,31 @@
 # Estado de la migración
 
+## Administración nativa · 17 de diciembre de 2026
+
+Se conserva el escritorio de pestañas, la disposición de tarjetas, la selección de empresa, sucursal y ejercicio, las tablas y los diálogos actuales. Las nuevas consultas, validaciones, rutas, escrituras y exportaciones se ejecutan en Rust. El usuario con permiso de configuración puede elegir los destinos añadidos en Administrar menú. El catálogo por sí solo no asigna permisos ni cambia el menú guardado.
+
+| Referencia funcional | Aplicación en Aitrol |
+| --- | --- |
+| [Odoo · facturas de proveedor](https://www.odoo.com/documentation/19.0/es/applications/finance/accounting/vendor_bills.html) | Reutilización del saldo abierto del reporte, con pagos parciales, ajustes y reversas. |
+| [Dynamics 365 Finance · facturas de proveedor](https://learn.microsoft.com/es-es/dynamics365/finance/accounts-payable/vendor-invoices-workspace) | Alertas con acceso al listado filtrado para aprobar, recibir, facturar y conciliar. |
+| [Contífico · control de cartera](https://contifico.portaldeclientes.siigo.ec/basedeconocimiento/consultar-reporte-control-de-cartera/) | Consulta desde el panel de la deuda de la empresa y de los vencimientos de clientes y proveedores. |
+| [SAP Business One · antigüedad de saldos](https://help.sap.com/docs/SAP_BUSINESS_ONE/68a2e87fb29941b5bf959a184d9c6727/d71937a2513444dea6f1fcdc3f656143.html?locale=es-CO) | Detalle de saldos vencidos por contraparte y acceso al informe de antigüedad ya disponible en Proveedores. |
+
+El panel usa la fecha local de Guayaquil para cartera y el ejercicio seleccionado para ventas, compras y tesorería. Respeta la fuente consolidada de empresa cuando está explícitamente configurada y disponible. El resto de la cartera usa la sucursal seleccionada. Una misma orden parcialmente recibida puede aparecer en las dos colas de compras.
+
+Tributario consolida la empresa y conserva el detalle de cada preparación en las tablas existentes. Los formularios 103, 104, 107 y ATS son papeles de trabajo internos. El registro de una entrega requiere la referencia, la fecha y el archivo de constancia. El 107 utiliza la nómina tributaria anual informada. Estos flujos no presentan declaraciones ante el SRI ni generan asientos duplicados. Los asientos siguen asociados a las operaciones originales.
+
+### Verificación de Administración
+
+Pasaron 86 pruebas distintas por grupos. Se ejecutaron 73 pruebas de los módulos administrativos, nueve con PostgreSQL 17, tres de compatibilidad con MariaDB y una para el XSD de la guía de remisión. Se usaron bases locales desechables. La cobertura incluye menú, cartera, Tributario, empresa y sucursal, importaciones, productos, compras, cotejo, ventas, retenciones, RR. HH. y pagos parciales a proveedores, con comprobaciones de asientos, inventario y reversas. La prueba de separación de documentos en MariaDB actualizó su tabla temporal para incluir `id_documento_origen`.
+
+El inventario comparativo completo de rutas PHP quedó sin ejecutar. La revisión local cubrió los destinos del menú y sus accesos HTTP mediante pruebas Rust. No se realizaron envíos reales al SRI ni despliegues. En `rust/src/modulos/configuracion/empresas/firma.rs` permanece la dependencia anterior de PHP CLI, DOM y OpenSSL para certificados, validación XSD y firma electrónica. La migración completa de ese componente sigue pendiente.
+
 ## Cuenta y expediente hospitalario en Rust
 
 En la vista dividida de la estancia, el resumen y las secciones hospitalarias se abren y cierran desde su encabezado. La simulación de eventos en Node verificó que el paso del mouse no cambia su estado, que abrir uno cierra el otro y que Escape devuelve el foco al encabezado. Ambulatorio mantiene la apertura al pasar el mouse.
+
+En Emergencia las secciones hospitalarias se expanden con el desplazamiento de la página. La vista dividida conserva el formulario a la izquierda y muestra la consulta debajo de las tarjetas de la derecha. Una página de prueba con 24 tarjetas y las hojas de estilos del proyecto verificó en Edge, a 1900 y 390 píxeles, el acceso a la última tarjeta y el cierre del selector sin desplazamiento interno.
 
 **Antecedentes en Emergencia** permite añadir un detalle a cada una de las 103 opciones del catálogo. Aplicar activa el autoguardado de la valoración. Cancelar descarta la edición del modal y limpiar conserva el texto libre. Las cinco pruebas de Emergencia y las dos del PDF clínico pasaron, incluida la comprobación de antecedentes personales y familiares en la sección E del 008. La prueba independiente en PostgreSQL descartable verificó el guardado y la lectura del 008, con respuesta 403 sin permiso y 404 desde otra empresa.
 
@@ -112,6 +135,10 @@ El contenedor compartido aplica un margen adaptable a las vistas administrativas
 - Se comprobaron ejemplos XML de los seis tipos con los XSD locales. La guía de traslado generada por Rust pasó su XSD. Las pruebas de PostgreSQL descartable de ventas y retenciones verificaron el registro, los asientos y la reversión de operaciones fallidas. La prueba HTTP de la bandeja rechazó un campo inválido antes de firmar, descargó la factura válida 2.1.0 y renovó una firma anterior con la misma clave y un solo registro. Pasaron 103 pruebas generales de Rust y nueve pruebas de Laravel del certificado y la firma.
 
 ## Formularios dinámicos en Rust
+
+El diseñador permite comenzar en blanco o usar una plantilla de insumos, incidencias o satisfacción. Cada plantilla guarda respuestas sin crear documentos operativos. El historial local permite deshacer y rehacer hasta 40 cambios durante la edición. La acción Guardar y probar abre el borrador recién guardado en el sandbox. El listado mantiene disponible la última versión publicada durante la edición de otra revisión.
+
+Pasaron 14 pruebas de formularios. En MariaDB descartable se verificaron las tres plantillas, el rechazo de respuestas incompletas, la prueba previa a publicar, la protección frente a revisiones antiguas, el envío repetido sin duplicados y el aislamiento entre empresas.
 
 La vista «Formulario original» de los formularios predeterminados reutiliza la tipografía, AdminLTE y Bootstrap Icons del panel. Conserva los iconos de la pantalla operativa, incluido el de importación de factura electrónica, y sincroniza el tema del diseñador. La vista previa se mantiene aislada y de solo lectura. La prueba HTTP con MariaDB descartable comprobó el recurso de iconos en los cinco formularios y cotejó los iconos del importador y de la captura con los de Nueva compra.
 

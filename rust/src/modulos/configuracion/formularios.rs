@@ -32,8 +32,8 @@ const EDITOR: &str = "disenador-formularios.index";
 pub(crate) const CATALOGO: &str = "formularios-dinamicos.index";
 const MAX_CAMPOS: usize = 30;
 const RECURSOS_EDITOR: &str = r#"<script src="/formularios-dinamicos.js?v=7" defer></script>"#;
-const ESTILOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=11">"#;
-const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=17" defer></script>"#;
+const ESTILOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=12">"#;
+const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=18" defer></script>"#;
 const TIPOS: [(&str, &str); 5] = [
     ("texto", "Texto"),
     ("parrafo", "Párrafo"),
@@ -352,7 +352,12 @@ async fn guardar(
             }
             db.exec_first(format!("{sql} RETURNING id"), parametros)?.ok_or(Error::Base)
         })?;
-        Ok(sesion.resultado(&filtros.url(&format!("{DISENO}/{id}/editar"), Some("guardado=1")), "Borrador guardado.", false))
+        let destino = if datos["siguiente"] == "probar" && sesion.cuenta.permiso(EDITOR, "leer") {
+            filtros.url(&format!("{DISENO}/{id}/sandbox"), None)
+        } else {
+            filtros.url(&format!("{DISENO}/{id}/editar"), Some("guardado=1"))
+        };
+        Ok(sesion.resultado(&destino, "Borrador guardado.", false))
     }).await
 }
 
@@ -639,6 +644,33 @@ struct Editor<'a> {
     filtros: listado::Filtros,
 }
 
+fn plantillas_iniciales() -> Value {
+    json!([
+        {"titulo":"Solicitud de insumos","icono":"box-seam","elementos":[
+            {"tipo":"texto","etiqueta":"Solicitante","ancho":6,"requerido":true},
+            {"tipo":"texto","etiqueta":"Área solicitante","ancho":6,"requerido":true},
+            {"tipo":"texto","etiqueta":"Insumo y presentación","ancho":8,"requerido":true},
+            {"tipo":"numero","etiqueta":"Cantidad solicitada","ancho":4,"requerido":true},
+            {"tipo":"fecha","etiqueta":"Fecha requerida","ancho":6,"requerido":true},
+            {"tipo":"opciones","etiqueta":"Prioridad","ancho":6,"opciones":["Normal","Urgente"],"requerido":true},
+            {"tipo":"parrafo","etiqueta":"Justificación","ancho":12}
+        ]},
+        {"titulo":"Reporte de incidencia","icono":"tools","elementos":[
+            {"tipo":"texto","etiqueta":"Área o ubicación","ancho":6,"requerido":true},
+            {"tipo":"fecha","etiqueta":"Fecha de la incidencia","ancho":6,"requerido":true},
+            {"tipo":"opciones","etiqueta":"Categoría","ancho":6,"opciones":["Equipos","Instalaciones","Sistemas","Otra"],"requerido":true},
+            {"tipo":"correo","etiqueta":"Correo de contacto","ancho":6},
+            {"tipo":"parrafo","etiqueta":"¿Qué ocurrió?","ancho":12,"requerido":true},
+            {"tipo":"parrafo","etiqueta":"Acciones realizadas","ancho":12}
+        ]},
+        {"titulo":"Encuesta de satisfacción","icono":"chat-square-heart","elementos":[
+            {"tipo":"texto","etiqueta":"Servicio recibido","ancho":12,"requerido":true},
+            {"tipo":"radio","etiqueta":"¿Cómo califica la atención?","opciones":["Muy buena","Buena","Regular","Mala"],"ancho":12,"requerido":true},
+            {"tipo":"parrafo","etiqueta":"¿Qué podríamos mejorar?","ancho":12}
+        ]}
+    ])
+}
+
 impl Editor<'_> {
     fn mostrar(&self, db: &mut Conexion, sesion: &Sesion) -> Result<Response, Error> {
         let predeterminado = predeterminados::Base::desde(self.lienzo["base"].as_str().unwrap_or(""));
@@ -708,8 +740,25 @@ impl Editor<'_> {
             }
             html.push_str(r#"</template><p class="small text-body-secondary">Elige una zona y coloca los componentes en el lienzo. Ajusta su tamaño con las asas o desde Propiedades.</p>"#);
         }
+        if self.id.is_none() && predeterminado.is_none() && self.error.is_none() {
+            html.push_str(r#"<section class="fd-inicio" data-fd-inicio hidden><strong>Empieza con una plantilla o añade campos al lienzo vacío</strong>
+                <div class="d-flex flex-wrap gap-2 my-2">"#);
+            for plantilla in plantillas_iniciales().as_array().unwrap() {
+                write!(html, r#"<button type="button" class="btn btn-outline-primary btn-sm" data-fd-plantilla="{}"><i class="bi bi-{} me-2" aria-hidden="true"></i>{}</button>"#,
+                    e(&plantilla.to_string()), plantilla["icono"].as_str().unwrap(), e(plantilla["titulo"].as_str().unwrap())).unwrap();
+            }
+            html.push_str(r#"</div><small>Estas plantillas registran respuestas. No generan movimientos de inventario ni órdenes de trabajo.</small></section>"#);
+        }
+        html.push_str(r#"<div class="fd-edicion d-flex flex-wrap align-items-center gap-2 mb-2">
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-fd-deshacer disabled><i class="bi bi-arrow-counterclockwise"></i> Deshacer</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-fd-rehacer disabled><i class="bi bi-arrow-clockwise"></i> Rehacer</button>
+            <span class="small me-auto" data-fd-resumen role="status"></span>"#);
+        if sesion.cuenta.permiso(EDITOR, "leer") {
+            html.push_str(r#"<button type="submit" name="siguiente" value="probar" class="btn btn-sm btn-outline-primary" data-fd-probar disabled>Guardar y probar</button>"#);
+        }
+        html.push_str(r#"</div>"#);
         lienzo::herramientas(&mut html, &self.lienzo);
-        html.push_str(r#"</div><div class="card-footer text-end"><button class="btn btn-primary" type="submit" data-lienzo-guardar disabled>Guardar borrador</button></div></form>"#);
+        html.push_str(r#"</div><div class="card-footer d-flex flex-wrap gap-2 align-items-center justify-content-between"><small>Guarda el borrador y valida una respuesta de prueba antes de publicar.</small><button class="btn btn-primary" type="submit" data-lienzo-guardar disabled>Guardar borrador</button></div></form>"#);
         html.push_str(ESTILOS_LIENZO);
         html.push_str(RECURSOS_EDITOR);
         html.push_str(RECURSOS_LIENZO);
@@ -1092,6 +1141,28 @@ fn fecha_valida(valor: &str) -> bool {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn plantillas_admiten_respuestas_validas_y_exigen_datos_obligatorios() {
+        let ejemplos = [
+            json!(["Ana", "Bodega", "Cajas", "5", "2026-12-17", "Normal", ""]),
+            json!(["Oficina", "2026-12-17", "Equipos", "ana@example.org", "Sin señal", ""]),
+            json!(["Recepción", "Buena", ""]),
+        ];
+        let plantillas = plantillas_iniciales();
+        let lista = plantillas.as_array().unwrap();
+        assert_eq!(lista.len(), ejemplos.len());
+        for (plantilla, ejemplo) in lista.iter().zip(ejemplos) {
+            let esquema = validar_campos(&json!({"lienzo": plantilla})).unwrap();
+            let campos = esquema.as_array().unwrap();
+            assert_eq!(campos.len(), ejemplo.as_array().unwrap().len());
+            assert!(validar_respuestas(&ejemplo, campos).is_ok());
+            assert!(validar_respuestas(&json!([]), campos).is_err());
+            let mut html = String::new();
+            lienzo::renderizar(&mut html, campos, PUBLICADOS);
+            assert!(html.contains(campos[0]["etiqueta"].as_str().unwrap()));
+        }
+    }
 
     #[test]
     fn agrega_campos_en_orden_y_conserva_el_esquema_anterior() {

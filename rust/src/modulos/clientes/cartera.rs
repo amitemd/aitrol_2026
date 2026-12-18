@@ -8,7 +8,7 @@ use crate::{
     vista_acceso::escapar,
 };
 
-fn facturas(db: &Conexion, buscar: bool) -> String {
+pub(in crate::modulos) fn facturas(db: &Conexion, buscar: bool) -> String {
     let entero = db.sql("SIGNED", "BIGINT");
     let nota_aplicada = crate::modulos::comercial::nota_credito::aplicada_sql(db,"d");
     let vencimiento = db.sql(

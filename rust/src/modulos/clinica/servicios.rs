@@ -455,7 +455,8 @@ pub(super) fn espacio_estancia(
     let modo = if dividida { "dividida" } else { "habitual" };
     let solo_consulta = trabajo.is_none() && consulta.is_some();
     let clase_consulta = if solo_consulta { " hosp-solo-consulta" } else { "" };
-    write!(html, r#"<div id="espacio-estancia" class="amb-ficha-grid hosp-espacio-estancia{clase_consulta}" data-ficha-nativa data-ficha-vista="{modo}" data-panel-activo="resumen">
+    let clase_emergencia = if desde_emergencia { " hosp-espacio-estancia--emergencia" } else { "" };
+    write!(html, r#"<div id="espacio-estancia" class="amb-ficha-grid hosp-espacio-estancia{clase_consulta}{clase_emergencia}" data-ficha-nativa data-ficha-vista="{modo}" data-panel-activo="resumen">
         <div class="amb-stack amb-ficha-contenido">"#).unwrap();
     if en_hospitalizacion {
         accesos_medicos(html, vista, &secciones, principal, paralelo);

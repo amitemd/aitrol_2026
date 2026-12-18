@@ -87,6 +87,16 @@ pub(super) async fn pagina(
     }).await
 }
 
+pub(in crate::modulos) fn ordenes_pendientes(
+    db: &mut Conexion, empresa: u64, sucursal: u64,
+) -> mysql::Result<(u64, u64)> {
+    let sql = consulta(db, "todos");
+    Ok(db.exec_first(format!("{sql} SELECT
+        COUNT(DISTINCT CASE WHEN por_recibir > 0 THEN id_orden END),
+        COUNT(DISTINCT CASE WHEN por_facturar > 0 THEN id_orden END)
+        FROM pendientes"), (empresa, sucursal, "%"))?.unwrap_or_default())
+}
+
 fn consulta(db: &Conexion, estado: &str) -> String {
     let entero = db.sql("SIGNED", "BIGINT");
     let texto = db.sql("CHAR", "TEXT");

@@ -5,6 +5,7 @@ pub(in crate::modulos) mod cartera_proveedores;
 mod cobro;
 pub(in crate::modulos) mod compra;
 mod compras_pendientes;
+pub(in crate::modulos) use compras_pendientes::ordenes_pendientes;
 mod cotejo;
 pub(in crate::modulos) mod dominio;
 pub(crate) mod http;

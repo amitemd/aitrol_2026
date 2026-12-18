@@ -281,7 +281,7 @@ impl Cuenta {
 
     pub fn datos(
         &self,
-        db: &mut impl Consulta,
+        db: &mut crate::persistencia::Conexion,
         cabecera: &Cabecera,
         hoy: &str,
         cartera: [bool; 2],
@@ -362,10 +362,13 @@ impl Cuenta {
                 icono,
                 valores,
                 nota: periodo.to_string(),
+                destino: Some(format!("/{id}/reportes?desde={desde}&hasta={periodo}-12-31")),
             });
         }
         let usa_cuentas = (self.permiso("caja-bancos.cuentas.index", "leer")
             || self.permiso("caja-bancos.cierres.index", "leer"))
+            && existe(db, "cb_cuentas", Some("id_sucursal"))?;
+        let conciliacion = self.permiso("caja-bancos.conciliacion.index", "leer")
             && existe(db, "cb_cuentas", Some("id_sucursal"))?;
         if self.permiso("caja-bancos.cuentas.index", "leer") {
             let valores = if usa_cuentas {
@@ -379,9 +382,10 @@ impl Cuenta {
                 icono: "bi-bank",
                 valores,
                 nota: hoy.into(),
+                destino: Some("/caja-bancos/cuentas?activo=1".into()),
             });
         }
-        for (habilitada, id, permiso, titulo, icono, tabla, consulta) in [
+        for (habilitada, id, permiso, mut titulo, icono, tabla, consulta) in [
             (
                 cartera[0],
                 "cobrar",
@@ -401,18 +405,48 @@ impl Cuenta {
                 "SELECT moneda, SUM(saldo_centavos) FROM vicky_cartera_pagar WHERE id_empresa = ? AND saldo_centavos > 0 AND CAST(? AS CHAR(10)) IS NOT NULL GROUP BY moneda ORDER BY moneda",
             ),
         ] {
-            if !self.permiso(permiso, "leer") {
+            let cobrar = id == "cobrar";
+            let (permiso_mora, ruta_mora, alerta) = if cobrar {
+                ("clientes.reportes.cartera-vencida", "/clientes/reportes/cartera-vencida", "Facturas de clientes vencidas")
+            } else {
+                ("proveedores.reportes.pagos-vencidos", "/proveedores/reportes/pagos-vencidos", "Facturas de proveedores vencidas")
+            };
+            let ver_saldo = self.permiso(permiso, "leer");
+            let ver_mora = self.permiso(permiso_mora, "leer");
+            if !ver_saldo && !ver_mora {
                 continue;
             }
             let mut valores = Vec::new();
-            let nota = if habilitada && existe(db, tabla, None)? {
+            let mut destino = None;
+            let nota = if ver_saldo && habilitada && existe(db, tabla, None)? {
                 valores = db.exec(consulta, (e, hoy))?;
                 if valores.is_empty() {
                     valores.push(("USD".into(), 0));
                 }
                 format!("Consolidado de empresa · {hoy}")
+            } else if existe(db, "cb_operaciones", Some("id_sucursal"))?
+                && existe(db, "com_documentos", Some("datos_factura"))?
+                && (cobrar || existe(db, "co_asientos", Some("id_origen"))?)
+            {
+                let (total, vencido, cantidad) = resumen_cartera(db, e, s, hoy, cobrar)?;
+                if ver_mora {
+                    datos.alertas.push((alerta, cantidad, ruta_mora));
+                }
+                if !ver_saldo { continue; }
+                let (importe, ruta) = if cobrar && ver_mora {
+                    (vencido, ruta_mora)
+                } else if cobrar {
+                    titulo = "Cuentas por cobrar";
+                    (total, "/clientes/reportes/cuentas-por-cobrar")
+                } else {
+                    (total, "/proveedores/reportes/cuentas-por-pagar")
+                };
+                destino = Some(ruta.into());
+                valores.push(("USD".into(), importe));
+                format!("Sucursal · {hoy}")
             } else {
-                "Fuente de cartera pendiente de conectar".into()
+                if !ver_saldo { continue; }
+                "Cartera no disponible".into()
             };
             datos.indicadores.push(Indicador {
                 id,
@@ -420,6 +454,7 @@ impl Cuenta {
                 icono,
                 valores,
                 nota,
+                destino,
             });
         }
         if self.permiso("inventarios.existencias.index", "leer")
@@ -437,7 +472,7 @@ impl Cuenta {
                 .unwrap_or(0);
             datos
                 .alertas
-                .push(("Existencias en mínimo o por debajo", total));
+                .push(("Existencias en mínimo o por debajo", total, "/inventarios/existencias?bajo_minimo=1"));
         }
         if self.permiso("caja-bancos.cierres.index", "leer")
             && usa_cuentas
@@ -445,9 +480,33 @@ impl Cuenta {
         {
             let total = db.exec_first(
                 "SELECT COUNT(*) FROM cb_cierres c JOIN cb_cuentas a ON a.id = c.id_cuenta AND a.id_empresa = c.id_empresa
-                 WHERE a.id_empresa = ? AND a.id_sucursal = ? AND c.cerrado_at IS NULL", (e, s),
+                 WHERE a.id_empresa = ? AND a.id_sucursal = ? AND c.cerrado_at IS NULL
+                 AND c.created_at >= ? AND c.created_at < ?", (e, s, &desde, &hasta),
             )?.unwrap_or(0);
-            datos.alertas.push(("Cajas con cierre pendiente", total));
+            datos.alertas.push(("Cajas con cierre pendiente", total, "/caja-bancos/cierres?abierta=1"));
+        }
+        if conciliacion && existe(db, "cb_lineas_extracto", Some("id_asiento"))? {
+            let total = db.exec_first("SELECT COUNT(*) FROM cb_lineas_extracto r
+                JOIN cb_cuentas c ON c.id_empresa=r.id_empresa AND c.id=r.id_cuenta
+                WHERE r.id_empresa=? AND c.id_sucursal=? AND r.fecha>=? AND r.fecha<? AND r.id_asiento IS NULL",
+                (e,s,&desde,&hasta))?.unwrap_or(0);
+            datos.alertas.push(("Movimientos por conciliar", total, "/caja-bancos/conciliacion?conciliado=0"));
+        }
+        if self.permiso("compras.ordenes-compra.index", "leer")
+            && (self.permiso("compras.aprobaciones.index", "leer")
+                || self.permiso("compras.aprobaciones.index", "actualizar"))
+            && existe(db,"com_documentos",Some("estado_aprobacion"))? {
+            let total = db.exec_first("SELECT COUNT(*) FROM com_documentos WHERE id_empresa=? AND id_sucursal=?
+                AND modulo='compras' AND tipo='ordenes-compra' AND anulado_at IS NULL AND estado_aprobacion='pendiente'",
+                (e,s))?.unwrap_or(0);
+            datos.alertas.push(("Órdenes por aprobar",total,"/compras/ordenes-compra/aprobaciones?estado=pendiente"));
+        }
+        if self.permiso("compras.reportes.index","leer")
+            && existe(db,"com_aplicaciones_recepcion", Some("id_linea_recepcion"))?
+            && existe(db,"inv_productos",Some("tipo_producto"))? {
+            let (recibir,facturar) = crate::modulos::comercial::ordenes_pendientes(db,e,s)?;
+            datos.alertas.push(("Órdenes por recibir", recibir,"/compras/reportes/pendientes?estado=por-recibir"));
+            datos.alertas.push(("Órdenes recibidas por facturar", facturar,"/compras/reportes/pendientes?estado=por-facturar"));
         }
         for (ruta, nombre, icono, accion) in [
             (
@@ -469,6 +528,12 @@ impl Cuenta {
                 true,
             ),
             ("ventas.documentos.index", "Ventas", "bi-cart-check", false),
+            ("compras.documentos.index", "Nueva compra", "bi-bag-plus", true),
+            ("proveedores.index", "Proveedores", "bi-truck", false),
+            ("contabilidad.asientos.index", "Asientos contables", "bi-journal-text", false),
+            ("tributario.declaraciones.index", "Declaraciones", "bi-file-earmark-text", false),
+            ("rrhh.empleados.index", "Empleados", "bi-person-badge", false),
+            ("activos-fijos.activos.index", "Activos fijos", "bi-building", false),
             (
                 "compras.ordenes-compra.index",
                 "Órdenes de compra",
@@ -491,6 +556,8 @@ impl Cuenta {
         ] {
             let permiso = if ruta == "clientes.index" {
                 "clientes.lista"
+            } else if ruta == "proveedores.index" {
+                "proveedores.lista"
             } else {
                 ruta
             };
@@ -539,6 +606,21 @@ fn productos_recientes(
             imagen,
         })
         .collect())
+}
+
+// Las mismas facturas y ajustes de los reportes, al mismo corte de la sucursal.
+fn resumen_cartera(db: &mut crate::persistencia::Conexion, empresa:u64, sucursal:u64, corte:&str, cobrar:bool)
+    -> mysql::Result<(i64,i64,u64)> {
+    let (sql, params): (_, mysql::Params) = if cobrar {
+        (crate::modulos::clientes::cartera::facturas(db,false),(empresa,sucursal,0u64,corte).into())
+    } else {
+        (crate::modulos::comercial::cartera_proveedores::facturas(db),(empresa,sucursal,corte,None::<String>).into())
+    };
+    let entero=db.sql("SIGNED","BIGINT");
+    Ok(db.exec_first(format!("{sql} SELECT CAST(COALESCE(SUM(saldo),0) AS {entero}),
+        CAST(COALESCE(SUM(CASE WHEN vence < cfg.corte THEN saldo ELSE 0 END),0) AS {entero}),
+        COUNT(CASE WHEN vence < cfg.corte THEN 1 END)
+        FROM saldos CROSS JOIN cfg WHERE saldo > 0"),params)?.unwrap_or_default())
 }
 
 pub fn existe(db: &mut impl Consulta, tabla: &str, columna: Option<&str>) -> mysql::Result<bool> {

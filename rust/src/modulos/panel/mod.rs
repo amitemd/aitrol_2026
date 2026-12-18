@@ -1,4 +1,6 @@
 mod aplicacion;
+#[cfg(test)]
+pub(crate) use aplicacion::ruta_nativa;
 mod dominio;
 pub(crate) use dominio::{Cabecera, GRAFICOS};
 pub(crate) mod http;

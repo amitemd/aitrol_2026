@@ -416,7 +416,7 @@ mod pruebas {
         )
         .unwrap();
         db.query_drop("ALTER TABLE com_documentos ADD id_usuario_creacion BIGINT, ADD id_usuario_anulacion BIGINT,
-            ADD created_at DATETIME, ADD updated_at DATETIME").unwrap();
+            ADD id_documento_origen BIGINT UNSIGNED NULL, ADD created_at DATETIME, ADD updated_at DATETIME").unwrap();
         db.query_drop("CREATE TEMPORARY TABLE users (id BIGINT, id_empresa BIGINT, name VARCHAR(100))").unwrap();
         let mut db = Conexion::Maria(db);
         let ambito = Ambito {

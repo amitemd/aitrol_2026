@@ -507,12 +507,17 @@ pub fn dashboard(c: &Cabecera, d: &Datos, idioma: &str) -> String {
     html
 }
 
+fn enlace_panel(url: &str, titulo: &str) -> String {
+    let url = e(url);
+    format!(r#"href="{url}" data-workspace-link="panel.{url}" data-workspace-label="{}" data-workspace-forward"#, e(titulo))
+}
+
 fn indicador(html: &mut String, i: &Indicador, mover: &str, idioma: &str) {
     let titulo = texto(idioma, i.titulo);
     let nota = texto(idioma, &i.nota);
     let (id, icono) = (i.id, i.icono);
-    let titulo = if matches!(id, "ventas" | "compras" | "bancos") {
-        format!("<a {PENDIENTE}>{titulo}</a>")
+    let titulo = if let Some(url) = &i.destino {
+        format!("<a {}>{titulo}</a>", enlace_panel(url, &titulo))
     } else {
         titulo
     };
@@ -562,9 +567,10 @@ fn cuerpo_panel(html: &mut String, id: &str, d: &Datos, idioma: &str) {
                 )
                 .unwrap();
             }
-            for (nombre, cantidad) in &d.alertas {
+            for (nombre, cantidad, url) in &d.alertas {
                 let clase = if *cantidad > 0 { " has-items" } else { "" };
-                write!(html, r#"<li><a {PENDIENTE}><span>{}</span><strong class="dashboard-alert-count{clase}">{cantidad}</strong></a></li>"#, t(nombre)).unwrap();
+                let destino = enlace_panel(url, &t(nombre));
+                write!(html, r#"<li><a {destino}><span>{}</span><strong class="dashboard-alert-count{clase}">{cantidad}</strong></a></li>"#, t(nombre)).unwrap();
             }
             html.push_str("</ul>");
         }
@@ -581,10 +587,14 @@ fn cuerpo_panel(html: &mut String, id: &str, d: &Datos, idioma: &str) {
             for item in &d.accesos {
                 let url = match (item.ruta, item.accion) {
                     ("ventas.documentos.index", true) => Some("/ventas/documentos/crear"),
+                    ("compras.documentos.index", true) => Some("/compras/documentos/crear"),
+                    ("compras.ordenes-compra.index", true) => Some("/compras/ordenes-compra/crear"),
+                    ("caja-bancos.movimientos.index", true) => Some("/caja-bancos/movimientos/crear"),
                     (ruta, false) => ruta_nativa(ruta),
                     _ => None,
                 };
-                let destino = url.map_or_else(|| PENDIENTE.to_owned(), |url| format!(r#"href="{url}""#));
+                let Some(url) = url else { continue };
+                let destino = enlace_panel(url, &t(item.nombre));
                 let flecha = if item.accion {
                     "bi-plus-lg"
                 } else {
@@ -620,13 +630,15 @@ fn cuerpo_panel(html: &mut String, id: &str, d: &Datos, idioma: &str) {
                         || r#"<i class="bi bi-box-seam" aria-hidden="true"></i>"#.into(),
                         |id| format!(r#"<img width="40" height="40" class="rounded object-fit-contain" loading="lazy" alt="" src="/inventarios/productos/{}/imagen/{id}">"#, producto.id),
                     );
-                    write!(html, r#"<li>{imagen}<a {PENDIENTE}>
+                    let destino = enlace_panel(&format!("/inventarios/productos/{}", producto.id), &producto.nombre);
+                    write!(html, r#"<li>{imagen}<a {destino}>
                         <span>{}</span><small class="text-body-secondary">{}</small></a>{valor}</li>"#, e(&producto.nombre), e(&producto.codigo)).unwrap();
                 }
             }
             write!(
                 html,
-                r#"</ul><a class="dashboard-list-more" {PENDIENTE}>{}</a>"#,
+                r#"</ul><a class="dashboard-list-more" {}>{}</a>"#,
+                enlace_panel("/inventarios/productos", &t("Productos")),
                 t("Ver todos los productos")
             )
             .unwrap();
@@ -713,9 +725,10 @@ mod pruebas {
                 icono: "bi-cart-check",
                 valores: vec![("USD".into(), 2125)],
                 nota: "2026".into(),
+                destino: Some("/ventas/reportes?desde=2026-01-01&hasta=2026-12-31".into()),
             }],
             series: vec![json!({"id":"ventas","titulo":"Ventas netas","valores":[21.25]})],
-            alertas: vec![],
+            alertas: vec![("Cajas con cierre pendiente", 1, "/caja-bancos/cierres?abierta=1")],
             accesos: vec![Acceso {
                 ruta: "ventas.documentos.index",
                 nombre: "Nueva factura",
@@ -732,6 +745,9 @@ mod pruebas {
             &dashboard(&cuenta, &datos, "es"),
         )
         .0;
+        assert!(inicio.contains("/ventas/reportes?desde=2026-01-01&amp;hasta=2026-12-31"));
+        assert!(inicio.contains("/caja-bancos/cierres?abierta=1"));
+        assert!(inicio.contains("/ventas/documentos/crear"));
         let clientes = shell(
             &cuenta,
             "es",

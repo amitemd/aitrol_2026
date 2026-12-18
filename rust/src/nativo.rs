@@ -436,6 +436,7 @@ async fn rutas_con_base(
         .merge(crate::modulos::clientes::http::rutas())
         .merge(crate::modulos::proveedores::rutas())
         .merge(crate::modulos::comercial::http::rutas())
+        .merge(crate::modulos::tributario::rutas())
         .merge(crate::modulos::activos_fijos::rutas())
         .merge(crate::modulos::rrhh::rutas())
         .merge(crate::modulos::contabilidad::rutas())
@@ -1120,11 +1121,14 @@ async fn recuperacion(State(estado): State<Estado>, headers: HeaderMap) -> Respo
     vista_acceso::recuperacion(idioma(&estado, &headers)).into_response()
 }
 
+#[cfg(all(test, any(windows, target_os = "linux")))]
+mod administracion_pruebas;
+
 #[cfg(test)]
 mod pruebas {
     use super::*;
 
-    fn estado_prueba() -> Estado {
+    pub(super) fn estado_prueba() -> Estado {
         Estado {
             base: Base::Maria(mysql::Opts::default()),
             cartera: [false; 2],

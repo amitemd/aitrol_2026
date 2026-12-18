@@ -106,6 +106,10 @@ pub(super) fn alta(clave: &str) -> Option<&'static str> {
 
 pub(super) fn rutas() -> Router<Estado> {
     Router::new()
+        // La ruta de detalle /movimientos/{registro} gana a /{seccion}/crear en Axum.
+        .route("/caja-bancos/movimientos/crear", get(|estado:State<Estado>,headers:HeaderMap| {
+            formulario_alta(estado,headers,Path("movimientos".to_owned()))
+        }))
         .route("/caja-bancos/{seccion}/crear", get(formulario_alta))
         .route("/caja-bancos/{seccion}/opciones/{tipo}", get(opciones))
         .route(
