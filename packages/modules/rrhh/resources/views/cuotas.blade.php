@@ -49,17 +49,42 @@
                                 <div class="col-md-6"><label class="form-label d-block">Primera cuota<input name="inicio" type="date" min="{{ $prestamo->inicio }}" value="{{ old('inicio') }}" class="form-control" required></label></div>
                                 <div class="col-md-6"><label class="form-label d-block">Interés nominal anual (%)<input class="form-control" name="tasa" type="number" min="0" max="100" step="0.01" value="{{ $prestamo->tipo === 'anticipo' ? 0 : old('tasa', 0) }}" @readonly($prestamo->tipo === 'anticipo')></label></div>
                                 <div class="col-12 small text-body-secondary">0 % sin interés. Solo para préstamos con tasa pactada y verificada. Se calcula sobre el saldo de cada mes. Los anticipos no generan intereses.</div>
-                                <div class="col-md-6"><label class="form-label d-block">Número de meses<input name="cuotas" type="number" min="1" max="60" value="{{ old('cuotas') }}" class="form-control" placeholder="Ej. 20"></label></div>
-                                <div class="col-md-6"><label class="form-label d-block">O cuota máxima mensual (USD)<input name="cuota_maxima" type="number" min="0.01" step="0.01" max="9999999.99" value="{{ old('cuota_maxima') }}" class="form-control" placeholder="Ej. 250.00"></label></div>
+                                <input type="hidden" name="calcular_por" value="{{ old('calcular_por') }}">
+                                <div class="col-md-6"><label class="form-label d-block">Número de meses <small class="text-primary" data-auto-meses></small><input name="cuotas" type="number" min="1" max="60" value="{{ old('cuotas') }}" class="form-control" placeholder="Ej. 20"></label></div>
+                                <div class="col-md-6"><label class="form-label d-block">Cuota mensual (USD) <small class="text-primary" data-auto-cuota></small><input name="cuota_maxima" type="number" min="0.01" step="0.01" max="9999999.99" value="{{ old('cuota_maxima') }}" class="form-control" placeholder="Ej. 250.00"></label></div>
                                 <div class="col-12"><output class="d-block alert alert-info mb-0" aria-live="polite">Indica los meses o el máximo que puede pagar cada mes, incluido el interés.</output></div>
                                 <div class="col-12"><label class="form-label d-block">Referencia de la autorización de descuento del empleado<input name="autorizacion" class="form-control" maxlength="120" value="{{ old('autorizacion') }}" required></label></div>
                                 <div class="col-12">Cada cuota debe aprobarse en Novedades de nómina antes de cerrar el rol.</div>
                                 <div class="col-12"><button class="btn btn-primary">Programar cuotas</button></div>
                             </form>
-                            <script defer src="{{ asset('rrhh-prestamos.js') }}"></script>
+                            <script nonce="{{ request()->attributes->get('csp_nonce') }}" defer src="{{ asset('rrhh-prestamos.js') }}?v=20261218-plan"></script>
                         </section>
                     @endif
                 @endif
+                @isset($beneficios)
+                    <section class="factura-seccion">
+                        <h2>Abono con décimos o utilidades</h2>
+                        @if ($beneficios->isEmpty())
+                            <p>En Décimos y beneficios registra y aprueba el décimo tercero, décimo cuarto o las utilidades del empleado antes de cerrar la nómina.</p>
+                        @else
+                            <form method="post" action="{{ route('rrhh.prestamos.abonos', $prestamo->id) }}" class="row g-3">
+                                @csrf
+                                <div class="col-md-8"><label class="form-label d-block">Beneficio aprobado
+                                    <select name="id_beneficio" class="form-select" required>
+                                        <option value="">Selecciona el beneficio</option>
+                                        @foreach ($beneficios as $b)
+                                            <option value="{{ $b->id }}" @selected(old('id_beneficio') == $b->id)>{{ config('rrhh.procesos.decimos.tipos.'.$b->tipo) }} #{{ $b->id }} · {{ $b->inicio }} · USD {{ $dinero($b->importe) }}</option>
+                                        @endforeach
+                                    </select>
+                                </label></div>
+                                <div class="col-md-4"><label class="form-label d-block">Abono a capital (USD)<input class="form-control" type="number" min="0.01" max="{{ $dinero($saldo) }}" step="0.01" name="abono" value="{{ old('abono') }}" required></label></div>
+                                <div class="col-12"><label class="form-label d-block">Referencia de la autorización expresa del empleado<input class="form-control" name="autorizacion_abono" maxlength="120" value="{{ old('autorizacion_abono') }}" required></label></div>
+                                <div class="col-12 small">Verifica la autorización y la procedencia legal. El abono se suma a la cuota del mes. Apruébalo en Novedades de nómina. Al cerrar se ajustan las cuotas futuras pendientes.</div>
+                                <div class="col-12"><button type="submit" class="btn btn-primary">Solicitar abono</button></div>
+                            </form>
+                        @endif
+                    </section>
+                @endisset
                 <section class="factura-seccion">
                     <h2>Historial de cuotas</h2>
                     <div class="table-responsive"><table class="table align-middle">
@@ -73,6 +98,9 @@
                                 <td class="text-end fw-semibold">{{ $dinero($cuota->importe + $cuota->interes_cuota) }}</td>
                                 <td>{{ $cuota->id_nomina ? 'Aplicada' : ['aprobado' => 'Aprobada', 'rechazado' => 'Rechazada', 'pendiente' => 'Pendiente'][$cuota->estado] }}</td>
                                 <td>
+                                    @if ($cuota->id_beneficio)
+                                        {{ $cuota->titulo }}<br>
+                                    @endif
                                     @if ($cuota->id_nomina)
                                         Nómina #{{ $cuota->id_nomina }}
                                         @if ($cuota->rol && Gate::allows('permiso', ['rrhh.roles.index', 'leer']))
@@ -98,7 +126,9 @@
                     <dl class="factura-totales">
                         <div><dt>Importe original</dt><dd>USD {{ $dinero($prestamo->importe) }}</dd></div>
                         <div><dt>Capital descontado</dt><dd>USD {{ $dinero($prestamo->importe - $saldo) }}</dd></div>
-                        <div class="factura-total"><dt>Saldo de capital</dt><dd>USD {{ $dinero($saldo) }}</dd></div>
+                        <div><dt>Interés pagado</dt><dd>USD {{ $dinero($interesPagado) }}</dd></div>
+                        <div><dt>Total pagado</dt><dd>USD {{ $dinero($prestamo->importe - $saldo + $interesPagado) }}</dd></div>
+                        <div class="factura-total"><dt>Saldo a la fecha</dt><dd>USD {{ $dinero($saldo) }}</dd></div>
                         <div><dt>Capital programado</dt><dd>USD {{ $dinero($programado) }}</dd></div>
                         <div><dt>Por programar</dt><dd>USD {{ $dinero($saldo - $programado) }}</dd></div>
                         <div><dt>Interés del plan</dt><dd>USD {{ $dinero($cuotas->where('estado', '!=', 'rechazado')->sum('interes_cuota')) }}</dd></div>

@@ -1,5 +1,21 @@
 # Estado de la migración
 
+## Estado de cuenta y abonos con beneficios · 18 de diciembre de 2026
+
+En Préstamos y anticipos, la lista y el detalle distinguen el importe original, el capital aplicado, los intereses pagados y el saldo de capital. El detalle reconstruye los pagos por cierre de nómina y muestra el saldo después de cada movimiento. El plan usa el último campo editado para calcular los meses o la cuota. Por plazo se mantiene la amortización de capital constante. Por importe mensual se respeta el máximo, incluido el interés. El servidor vuelve a calcular en centavos.
+
+En Plan de cuotas, el usuario puede solicitar un abono parcial o total de un décimo tercero, décimo cuarto o participación en utilidades ya registrados y aprobados. Se exige la referencia de autorización expresa. RR. HH. debe comprobar su soporte y la procedencia del descuento. Se permite un solo abono vigente por beneficio. La cuota ordinaria del mes sigue vigente. El abono se aprueba en Novedades y reduce capital al cerrar la nómina que incluye el beneficio. El rol conserva el ingreso íntegro y el descuento separado. La contrapartida de cartera queda en el asiento del cierre. El ajuste de cuotas automáticas pendientes conserva el capital e interés anteriores en el detalle y respeta los compromisos aprobados.
+
+El despliegue requiere la migración `2026_12_18_143035_vincular_beneficios_a_cuotas_de_prestamos` antes de activar el binario y las vistas actualizadas. La relación opcional de `rh_procesos.id_beneficio` conserva los registros anteriores. En bases locales descartables pasaron las 8 pruebas de RR. HH. de PHPUnit con 323 aserciones, la prueba unitaria de cálculo en Rust y la integración nativa `rrhh_funciona_en_postgresql`. Se verificó el cálculo en Edge con el formulario local de Rust.
+
+## Alta mínima de empleados y validación de la ficha · 18 de diciembre de 2026
+
+La ficha permite registrar al empleado con el primer nombre o conservar un nombre completo histórico. El código se genera dentro de la empresa. La identificación, los apellidos, el contacto, la formación, los documentos y las fechas pueden completarse después. La migración `2026_12_18_144054_permitir_ingreso_pendiente_en_rh_empleados` admite una fecha de ingreso nula y conserva las fechas anteriores. Una ficha con ingreso pendiente se identifica en el listado y permanece fuera del cálculo de nómina; los contratos y la liquidación requieren la fecha de ingreso. Al editar datos básicos se conservan las fechas y demás campos omitidos.
+
+Laravel aporta mensajes y nombres de campos específicos; Rust devuelve las validaciones por campo. La ficha presenta las incidencias mediante el componente SweetAlert existente, enfoca el campo afectado y conserva la información ingresada. El cliente identifica también respuestas HTTP de permiso, validación, archivos demasiado grandes, sesión y fallos del servicio, incluso cuando la respuesta carece de contenido JSON.
+
+**Verificación.** PHPUnit de Recursos Humanos aprobó 8 pruebas y 311 aserciones en SQLite en memoria, la batería ordinaria de Rust aprobó 147 casos y `cargo check --bins` aprobó. La integración `rrhh_funciona_en_postgresql` aprobó en 163,44 s con alta mínima, ingreso pendiente, rechazo de contrato y salida sin ingreso, actualización parcial y regresión de nómina. Edge comprobó con respuestas sintéticas la ausencia del primer nombre, correo inválido y error 503, la invocación del componente de alertas dentro del diálogo, los campos resaltados y la conservación del formulario abierto. Pint aprobó. La migración se aplicó únicamente en bases descartables. Queda pendiente su aplicación al esquema operativo.
+
 ## Nombres separados y alineación de RR. HH. · 18 de diciembre de 2026
 
 En la ficha de empleados, Datos personales ordena la identificación, los dos nombres, los dos apellidos, el código y el correo en pares de campos junto a la fotografía. Las tarjetas de formación y documentos mantienen alineados títulos, formatos y botones; en Edge se midieron las mismas coordenadas verticales en las tres tarjetas del fragmento de prueba.

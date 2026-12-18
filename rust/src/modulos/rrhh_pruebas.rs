@@ -190,6 +190,21 @@ pub(crate) fn flujo(
         .contains("Personal de prueba")
     );
 
+    pedir("POST", empleados, sesion, r#"{"primer_nombre":"","nombre":""}"#, 422);
+    pedir("POST", empleados, sesion, r#"{"codigo":"EMP-PEND","primer_nombre":"Luz","ingreso":"","salida":"","correo":"","identificacion":"","id_departamento":"","id_cargo":"","id_ciudad":""}"#, 200);
+    let pendiente: u64 = db.exec_first("SELECT id FROM rh_empleados WHERE id_empresa=? AND codigo='EMP-PEND' AND ingreso IS NULL", (empresa,)).unwrap().unwrap();
+    let ficha_pendiente = format!("{empleados}/{pendiente}");
+    assert!(pedir("GET", empleados, sesion, "", 200).contains("Ingreso pendiente"));
+    let contrato_pendiente = json!({"id_empleado":pendiente,"tipo":"Indefinido","inicio":fecha_ingreso,"sueldo":"1000.00","horas_semanales":40});
+    assert!(pedir("POST", "/rrhh/contratos", sesion, &contrato_pendiente.to_string(), 422).contains("Completa la fecha de ingreso"));
+    let sin_ingreso = json!({"primer_nombre":"Luz","salida":fecha_ingreso});
+    assert!(pedir("PUT", &ficha_pendiente, sesion, &sin_ingreso.to_string(), 422).contains("Registra la fecha de ingreso"));
+    let completar = json!({"primer_nombre":"Luz","ingreso":fecha_ingreso,"correo":"luz@example.test"});
+    pedir("PUT",&ficha_pendiente,sesion,&completar.to_string(),200);
+    pedir("PUT",&ficha_pendiente,sesion,r#"{"primer_nombre":"Luz","primer_apellido":"Reyes"}"#,200);
+    let datos_pendiente: (String,String,String) = db.exec_first("SELECT nombre,CAST(ingreso AS TEXT),correo FROM rh_empleados WHERE id=?",(pendiente,)).unwrap().unwrap();
+    assert_eq!(datos_pendiente,("Luz Reyes".into(),fecha_ingreso.clone(),"luz@example.test".into()));
+
     let contratos = "/rrhh/contratos";
     let formulario_contrato = pedir("GET", "/rrhh/contratos/crear", sesion, "", 200);
     assert!(formulario_contrato.contains("Condiciones laborales"));
@@ -335,7 +350,7 @@ pub(crate) fn flujo(
     let plan=json!({"inicio":format!("{siguiente_anio}-01-31"),"cuota_maxima":"8.10","cuotas":1,"calcular_por":"cuota","tasa":"12","autorizacion":"Prueba"}).to_string();
     pedir("POST",&cuotas,sesion,&plan,201);
     let detalle=pedir("GET",&ruta_prestamo,sesion,"",200);
-    assert!(detalle.contains("Sin pagos aplicados") && detalle.contains("USD 10.01"));
+    assert!(detalle.contains("Sin pagos aplicados") && detalle.contains("USD 10.01") && detalle.contains("Plan de cuotas"));
     pedir("POST","/rrhh/decimos",sesion,&format!("id_empleado={id}&tipo=utilidades&titulo=Utilidades&inicio={siguiente_anio}-01-15&importe=3.00"),303);
     let beneficio:u64=db.exec_first("SELECT id FROM rh_procesos WHERE id_empresa=? AND tipo='utilidades'",(empresa,)).unwrap().unwrap();
     pedir("PATCH",&format!("/rrhh/decimos/{beneficio}/estado"),sesion,"estado=aprobado",303);
@@ -344,6 +359,7 @@ pub(crate) fn flujo(
     pedir("POST",&abonos,lector,&abono,403);
     pedir("POST",&abonos,ajena,&abono,404);
     pedir("POST",&abonos,sesion,&abono.replace("2.01","3.01"),422);
+    pedir("POST",&abonos,sesion,&abono.replace("2.01","2.02"),422);
     pedir("POST",&abonos,sesion,&abono,303);
     pedir("POST",&abonos,sesion,&abono,409);
     let extra:u64=db.exec_first("SELECT id FROM rh_procesos WHERE id_beneficio=?",(beneficio,)).unwrap().unwrap();

@@ -88,6 +88,9 @@ fn preparar(db: &mut Conexion, a: Alcance, empleado: u64, entrada: &Value) -> Re
     datos["motivo"] = json!(motivo);
     transaccion_empresa(db, a.empresa, |db| {
         let titular = registro(db, a, seccion("empleados").unwrap(), empleado)?;
+        if titular["ingreso"].is_null() {
+            return Err(Error::Campo("fecha_salida", "Completa la fecha de ingreso del empleado antes de preparar su liquidación."));
+        }
         if salida < texto(&titular, "ingreso")
             || titular["salida"].as_str().is_some_and(|f| f != salida)
         {
@@ -172,6 +175,7 @@ async fn nueva(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<
     administracion::ejecutar(estado,headers,Acceso::Operativo(PERMISO,"escribir"),false,move|db,s|{
         if !s.cuenta.permiso(EMPLEADOS,"leer"){return Err(Error::Estado(StatusCode::FORBIDDEN));}
         let a=Alcance::de(&s)?;let titular=registro(db,a,seccion("empleados").unwrap(),id)?;let(hoy,_)=crate::modulos::panel::infraestructura::fecha(db)?;
+        if titular["ingreso"].is_null() {return Err(Error::Conflicto("Completa la fecha de ingreso del empleado antes de preparar su liquidación."));}
         let entero=db.sql("SIGNED","BIGINT");
         let deuda:u64=db.exec_first(format!("SELECT CAST(COALESCE(SUM(GREATEST(CAST(p.importe AS {entero})-COALESCE((SELECT SUM(CAST(c.importe AS {entero})) FROM rh_procesos c WHERE c.id_empresa=p.id_empresa AND c.id_sucursal=p.id_sucursal AND c.id_prestamo=p.id AND c.id_nomina IS NOT NULL),0),0)),0) AS {entero}) FROM rh_procesos p WHERE p.id_empresa=? AND p.id_sucursal=? AND p.id_empleado=? AND p.seccion='prestamos' AND p.estado='aprobado'"),(a.empresa,a.sucursal,id))?.unwrap_or_default();
         let mut html=format!(r#"<link rel="stylesheet" href="/factura-venta.css"><main class="app-content factura-venta py-3 py-lg-4"><div class="container-fluid"><header class="factura-cabecera"><div><a href="{RUTA}" data-workspace-link="rrhh.liquidaciones.index" data-workspace-label="Liquidaciones" data-workspace-forward><i class="bi bi-arrow-left" aria-hidden="true"></i> Liquidaciones</a><h1>Preparar liquidación laboral</h1><p>{}</p></div></header><form class="factura-distribucion" method="post" action="/rrhh/empleados/{id}/liquidacion" data-liquidacion-rrhh><div class="factura-cuerpo"><section class="factura-seccion"><h2>Terminación laboral</h2><p>Ingreso {} · Saldo de préstamos registrado USD {}.</p><div class="row g-3"><div class="col-md-4"><label for="liq-fecha" class="form-label">Fecha de salida</label><input id="liq-fecha" name="fecha_salida" type="date" min="{}" value="{}" required class="form-control"></div><div class="col-md-8"><label for="liq-motivo" class="form-label">Motivo y referencias de cálculo</label><textarea id="liq-motivo" name="motivo" class="form-control" maxlength="500" required></textarea></div></div></section>"#,e(texto(&titular,"nombre")),e(texto(&titular,"ingreso")),importe_texto(deuda),e(texto(&titular,"ingreso")),e(titular["salida"].as_str().unwrap_or(&hoy)));

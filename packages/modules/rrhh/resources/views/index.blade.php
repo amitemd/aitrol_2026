@@ -62,7 +62,7 @@
                                     <td>
                                         @switch($seccion)
                                             @case('empleados')
-                                                {{ $registro->codigo }} · Ingreso {{ $registro->ingreso }}
+                                                {{ $registro->codigo }} · {{ $registro->ingreso ? 'Ingreso '.$registro->ingreso : 'Ingreso pendiente' }}
                                                 @break
                                             @case('contratos')
                                                 {{ $registro->tipo }} · {{ $registro->inicio }}{{ $registro->fin ? ' a '.$registro->fin : '' }}
@@ -96,7 +96,7 @@
                                     </td>
                                     <td>
                                         @if ($seccion === 'empleados')
-                                            {{ $registro->salida && $registro->salida < today()->toDateString() ? 'Desvinculado' : ($registro->ingreso > today()->toDateString() ? 'Por ingresar' : 'Activo') }}
+                                            {{ !$registro->ingreso ? 'Ingreso pendiente' : ($registro->salida && $registro->salida < today()->toDateString() ? 'Desvinculado' : ($registro->ingreso > today()->toDateString() ? 'Por ingresar' : 'Activo')) }}
                                         @elseif ($seccion === 'contratos')
                                             {{ $registro->fin && $registro->fin < today()->toDateString() ? 'Vencido' : ($registro->inicio > today()->toDateString() ? 'Programado' : 'Vigente') }}
                                         @elseif ($seccion === 'organizacion')

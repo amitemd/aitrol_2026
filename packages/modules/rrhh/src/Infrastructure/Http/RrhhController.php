@@ -49,10 +49,11 @@ final readonly class RrhhController
             $busqueda = [...$busqueda, 'e.identificacion', 'rh_procesos.estado'];
             $cuotas = DB::table('rh_procesos as c')->whereColumn('c.id_prestamo', 'rh_procesos.id')
                 ->whereColumn('c.id_empresa', 'rh_procesos.id_empresa')->whereColumn('c.id_sucursal', 'rh_procesos.id_sucursal')
-                ->where('c.seccion', 'novedades')->where('c.tipo', 'cuota')->selectRaw('coalesce(sum(c.importe), 0)');
-            $consulta->selectSub((clone $cuotas)->whereNotNull('c.id_nomina'), 'descontado')
-                ->selectSub((clone $cuotas)->select([])->selectRaw('coalesce(sum(c.interes_cuota), 0)')->whereNotNull('c.id_nomina'), 'interes_pagado')
-                ->selectSub($cuotas->whereNull('c.id_nomina')->whereIn('c.estado', ['pendiente', 'aprobado']), 'programado')
+                ->whereColumn('c.id_empleado', 'rh_procesos.id_empleado')->where('c.seccion', 'novedades')->where('c.tipo', 'cuota');
+            $capital = (clone $cuotas)->selectRaw('coalesce(sum(c.importe), 0)');
+            $consulta->selectSub((clone $capital)->whereNotNull('c.id_nomina'), 'descontado')
+                ->selectSub($cuotas->selectRaw('coalesce(sum(c.interes_cuota), 0)')->whereNotNull('c.id_nomina'), 'interes_pagado')
+                ->selectSub($capital->whereNull('c.id_nomina')->whereIn('c.estado', ['pendiente', 'aprobado']), 'programado')
                 ->selectSub(DB::table('co_asientos')->whereColumn('id_empresa', 'rh_procesos.id_empresa')
                     ->whereColumn('id_origen', 'rh_procesos.id')->where('origen', 'rrhh.prestamo')->select('numero'), 'asiento');
         }
@@ -139,8 +140,8 @@ final readonly class RrhhController
             $pagos = $this->datos->procedimientos('novedades')->where('tipo', 'cuota')->where('id_prestamo', $registro->id)
                 ->where('id_empleado', $registro->id_empleado)->whereNotNull('id_nomina')
                 ->select('rh_procesos.*')->selectSub($this->datos->tabla('rh_nominas')
-                    ->whereColumn('rh_nominas.id', 'rh_procesos.id_nomina')->select('cerrada_at'), 'cierre')
-                ->selectSub($this->datos->procedimientos('decimos')->from('rh_procesos as b')
+                ->whereColumn('rh_nominas.id', 'rh_procesos.id_nomina')->select('cerrada_at'), 'cierre')
+                ->selectSub(DB::table('rh_procesos as b')->where('b.seccion', 'decimos')
                     ->whereColumn('b.id', 'rh_procesos.id_beneficio')->whereColumn('b.id_empleado', 'rh_procesos.id_empleado')
                     ->whereColumn('b.id_empresa', 'rh_procesos.id_empresa')->whereColumn('b.id_sucursal', 'rh_procesos.id_sucursal')
                     ->select('b.tipo'), 'beneficio')
@@ -206,7 +207,7 @@ final readonly class RrhhController
                 'primer_nombre' => [...Persona::reglasPerfil()['primer_nombre'], 'required_without:nombre'],
                 'tipo_identificacion' => ['nullable', Rule::enum(TipoIdentificacion::class)],
                 'identificacion' => ['nullable', 'string', 'max:40'], 'correo' => ['nullable', 'email', 'max:150'],
-                'ingreso' => $fecha, 'salida' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:ingreso'],
+                'ingreso' => ['nullable', 'date_format:Y-m-d'], 'salida' => ['nullable', 'date_format:Y-m-d'],
                 'id_departamento' => ['nullable', 'integer', 'min:1'], 'id_cargo' => ['nullable', 'integer', 'min:1'],
                 'id_ciudad' => ['nullable', 'integer', 'exists:ciudades,id'], 'direccion' => ['nullable', 'string', 'max:250'],
                 'telefono' => ['nullable', 'string', 'max:40'], 'correo_personal' => ['nullable', 'email', 'max:150'],
@@ -246,7 +247,35 @@ final readonly class RrhhController
             $reglas['adjuntos_'.$categoria] = ['nullable', 'array', 'max:5'];
             $reglas['adjuntos_'.$categoria.'.*'] = ['file', 'mimes:pdf,jpg,jpeg,png', 'max:8192'];
         }
-        $datos = $request->validate($reglas);
+        $mensajes = $seccion === 'empleados' ? [
+            'primer_nombre.required_without' => 'Ingresa el primer nombre del empleado.',
+            'primer_nombre.required_with' => 'Ingresa el primer nombre para completar los nombres y apellidos.',
+            'codigo.regex' => 'El código de empleado admite letras, números, guiones o guiones bajos.',
+            'correo.email' => 'Ingresa un correo de trabajo válido.',
+            'correo_personal.email' => 'Ingresa un correo personal válido.',
+            'ingreso.date_format' => 'Selecciona una fecha de ingreso válida.',
+            'salida.date_format' => 'Selecciona una fecha de salida válida.',
+            'foto.image' => 'Selecciona una fotografía JPG, PNG o WebP de hasta 3 MB.',
+            'foto.mimes' => 'Selecciona una fotografía JPG, PNG o WebP.',
+            'foto.max' => 'La foto del empleado no puede superar 3 MB.',
+        ] : [];
+        $atributos = [];
+        if ($seccion === 'empleados') {
+            $atributos = [
+                'codigo' => 'código de empleado', 'nombre' => 'nombre completo', 'primer_nombre' => 'primer nombre',
+                'segundo_nombre' => 'segundo nombre', 'primer_apellido' => 'primer apellido', 'segundo_apellido' => 'segundo apellido',
+                'tipo_identificacion' => 'tipo de identificación', 'identificacion' => 'identificación', 'correo' => 'correo de trabajo',
+                'ingreso' => 'fecha de ingreso', 'salida' => 'fecha de salida', 'id_departamento' => 'departamento', 'id_cargo' => 'cargo',
+                'id_ciudad' => 'ciudad', 'direccion' => 'dirección residencial', 'telefono' => 'teléfono personal', 'correo_personal' => 'correo personal',
+                'nivel_estudios' => 'nivel de estudios', 'profesion' => 'profesión o especialidad', 'institucion_formacion' => 'institución de formación',
+                'formacion_adicional' => 'estudios adicionales y capacitaciones', 'foto' => 'foto del empleado',
+            ];
+            foreach ($categorias as $categoria => $etiqueta) {
+                $atributos['adjuntos_'.$categoria] = $etiqueta;
+                $atributos['adjuntos_'.$categoria.'.*'] = $etiqueta;
+            }
+        }
+        $datos = $request->validate($reglas, $mensajes, $atributos);
         $foto = $datos['foto'] ?? null;
         unset($datos['foto']);
         $adjuntos = [];
@@ -362,7 +391,7 @@ final readonly class RrhhController
                 'primer_apellido' => ['Primer apellido', 'text', false], 'segundo_apellido' => ['Segundo apellido', 'text', false],
                 'codigo' => ['Código de empleado', 'text', false], 'correo' => ['Correo de trabajo', 'email', false],
                 'nombre' => ['Nombre completo', 'text', false],
-                'ingreso' => ['Fecha de ingreso', 'date', true], 'salida' => ['Fecha de salida', 'date', false],
+                'ingreso' => ['Fecha de ingreso', 'date', false], 'salida' => ['Fecha de salida', 'date', false],
                 'id_departamento' => ['Departamento', 'select', false, $organizacion('departamento', $registro?->id_departamento)],
                 'id_cargo' => ['Cargo', 'select', false, $organizacion('cargo', $registro?->id_cargo)],
                 'id_ciudad' => ['Ubicación', 'ubicacion', false], 'direccion' => ['Dirección residencial', 'text', false],

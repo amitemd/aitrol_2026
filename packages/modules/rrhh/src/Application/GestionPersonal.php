@@ -99,6 +99,11 @@ final readonly class GestionPersonal
             abort_unless($actual->estado === 'pendiente', 409, 'El registro ya fue resuelto.');
             if ($estado === 'aprobado') {
                 $this->validarMesAbierto($seccion, $actual->inicio);
+                if ($seccion === 'novedades' && $actual->tipo === 'cuota' && $actual->id_beneficio === null && $actual->tasa_anual_pb === 0
+                    && $this->datos->procedimientos('novedades')->where('id_prestamo', $actual->id_prestamo)->whereNotNull('id_beneficio')
+                        ->whereNull('id_nomina')->whereIn('estado', ['pendiente', 'aprobado'])->where('inicio', '<', substr($actual->inicio, 0, 7).'-01')->exists()) {
+                    throw ValidationException::withMessages(['estado' => 'Resuelve el abono de un mes anterior antes de aprobar esta cuota.']);
+                }
                 if ($seccion === 'novedades' && $actual->tipo === 'cuota' && $actual->tasa_anual_pb > 0) {
                     $prestamo = $this->datos->registro($this->datos->procedimientos('prestamos'), $actual->id_prestamo);
                     $cuotas = $this->datos->procedimientos('novedades')->where('tipo', 'cuota')->where('id_prestamo', $prestamo->id);
@@ -146,6 +151,15 @@ final readonly class GestionPersonal
 
     private function empleado(array $campos, ?int $registro, ?\stdClass $actual): array
     {
+        $ingreso = $campos['ingreso'] ?? $actual?->ingreso;
+        $salida = array_key_exists('salida', $campos) ? $campos['salida'] : $actual?->salida;
+        if ($salida !== null && $ingreso === null) {
+            throw ValidationException::withMessages(['ingreso' => 'Registra la fecha de ingreso antes de indicar una fecha de salida.']);
+        }
+        if ($salida !== null && $salida < $ingreso) {
+            throw ValidationException::withMessages(['salida' => 'La fecha de salida debe ser igual o posterior al ingreso.']);
+        }
+        $campos['ingreso'] = $ingreso;
         $componentes = Persona::normalizarNombre(array_intersect_key($campos, Persona::COMPONENTES_NOMBRE));
         $campos = array_diff_key($campos, Persona::COMPONENTES_NOMBRE);
         if (isset($componentes['nombres'])) {
@@ -213,6 +227,9 @@ final readonly class GestionPersonal
     {
         $empleado = $this->datos->registro($this->datos->tabla('rh_empleados'), (int) $campos['id_empleado']);
         abort_if($empleadoAnterior !== null && $empleadoAnterior !== $empleado->id, 409, 'El titular del contrato no puede cambiar.');
+        if ($empleado->ingreso === null) {
+            throw ValidationException::withMessages(['id_empleado' => 'Completa la fecha de ingreso del empleado antes de registrar un contrato.']);
+        }
         if ($campos['inicio'] < $empleado->ingreso || ($empleado->salida && $campos['inicio'] > $empleado->salida)) {
             throw ValidationException::withMessages(['inicio' => 'La fecha inicial debe estar dentro de la relación laboral.']);
         }

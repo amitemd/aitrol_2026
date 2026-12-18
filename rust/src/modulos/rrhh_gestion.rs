@@ -277,9 +277,16 @@ fn empleado(
             ));
         }
     }
-    let ingreso = fecha(datos, "ingreso", true)?.unwrap_or_default();
-    let salida = fecha(datos, "salida", false)?;
-    if salida.is_some_and(|s| s < ingreso) {
+    let ingreso = fecha(datos, "ingreso", false)?.or_else(|| actual.and_then(|r| r["ingreso"].as_str()));
+    let salida = if datos.get("salida").is_some() {
+        fecha(datos, "salida", false)?
+    } else {
+        actual.and_then(|r| r["salida"].as_str())
+    };
+    if salida.is_some() && ingreso.is_none() {
+        return Err(Error::Campo("ingreso", "Registra la fecha de ingreso antes de indicar una fecha de salida."));
+    }
+    if salida.zip(ingreso).is_some_and(|(salida, ingreso)| salida < ingreso) {
         return Err(Error::Campo(
             "salida",
             "La salida debe ser igual o posterior al ingreso.",
@@ -288,10 +295,12 @@ fn empleado(
     let mut campos = vec![
         ("codigo", codigo.into()),
         ("nombre", nombre.clone().into()),
-        ("correo", correo.into()),
         ("ingreso", ingreso.into()),
         ("salida", salida.into()),
     ];
+    if datos.get("correo").is_some() {
+        campos.push(("correo", correo.into()));
+    }
     if datos.get("id_ciudad").is_some() {
         let ciudad=identificador(datos,"id_ciudad",false)?;
         if let Some(ciudad)=ciudad {
@@ -313,6 +322,9 @@ fn empleado(
         campos.push(("nivel_estudios",nivel.into()));
     }
     for (campo, tipo) in [("id_departamento", "departamento"), ("id_cargo", "cargo")] {
+        if datos.get(campo).is_none() {
+            continue;
+        }
         let valor = identificador(datos, campo, false)?;
         if let Some(valor) = valor {
             let fila = registro(db, a, seccion("organizacion").unwrap(), valor)?;
@@ -433,6 +445,9 @@ fn contrato(
 ) -> Result<Campos, Error> {
     let empleado = identificador(datos, "id_empleado", true)?.ok_or(NO_ENCONTRADO)?;
     let titular = registro(db, a, seccion("empleados").unwrap(), empleado)?;
+    if titular["ingreso"].is_null() {
+        return Err(Error::Campo("id_empleado", "Completa la fecha de ingreso del empleado antes de registrar un contrato."));
+    }
     if actual.is_some_and(|r| entero(&r["id_empleado"]) != Some(empleado)) {
         return Err(Error::Conflicto(
             "El titular del contrato no puede cambiar.",
@@ -582,8 +597,8 @@ pub(super) fn resolver(
     }
     if estado == "aprobado" {
         validar_mes(db, a, s, texto(&actual, "inicio"))?;
-        if s.clave=="novedades" && texto(&actual,"tipo")=="cuota" && numero(&actual,"tasa_anual_pb")>0 {
-            super::prestamos::verificar_interes(db,a,&actual)?;
+        if s.clave=="novedades" && texto(&actual,"tipo")=="cuota" && actual["id_beneficio"].is_null() && !actual["tasa_anual_pb"].is_null() {
+            super::prestamos::verificar_cuota(db,a,&actual)?;
         }
         if s.clave == "permisos" {
             validar_permiso(db, a, &actual)?;

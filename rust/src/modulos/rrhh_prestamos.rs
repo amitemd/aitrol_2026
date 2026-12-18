@@ -133,14 +133,23 @@ fn calcular(saldo: u64, plazo: u64, tope: u64, tasa: u64) -> Result<Vec<(u64, u6
     ))
 }
 
-pub(super) fn verificar_interes(db: &mut Conexion, a: Alcance, cuota: &Value) -> Result<(), Error> {
+pub(super) fn verificar_cuota(db: &mut Conexion, a: Alcance, cuota: &Value) -> Result<(), Error> {
     let id = administracion::entero(&cuota["id_prestamo"]).ok_or(NO_ENCONTRADO)?;
+    let mes = format!("{}-01", &texto(cuota, "inicio")[..7]);
+    if numero(cuota, "tasa_anual_pb") == 0 {
+        if db.exec_first::<u64,_>("SELECT id FROM rh_procesos WHERE id_empresa=? AND id_sucursal=? AND id_prestamo=?
+            AND inicio<? AND id_beneficio IS NOT NULL AND id_nomina IS NULL AND estado IN ('pendiente','aprobado') LIMIT 1",
+            (a.empresa,a.sucursal,id,&mes))?.is_some() {
+            return Err(Error::Campo("estado","Resuelve el abono de un mes anterior antes de aprobar esta cuota."));
+        }
+        return Ok(());
+    }
     let p = registro(db, a, seccion("prestamos").unwrap(), id)?;
     let r = resumen(db, a, id, numero(&p, "importe") as u64)?;
     let anterior=db.exec_first::<u64,_>("SELECT id FROM rh_procesos WHERE id_empresa=? AND id_sucursal=? AND seccion='novedades'
         AND tipo='cuota' AND id_prestamo=? AND inicio<? AND (id_beneficio IS NULL OR inicio<?)
         AND id_nomina IS NULL AND estado IN ('pendiente','aprobado') LIMIT 1",
-        (a.empresa,a.sucursal,id,texto(cuota,"inicio"),format!("{}-01",&texto(cuota,"inicio")[..7])))?.is_some();
+        (a.empresa,a.sucursal,id,texto(cuota,"inicio"),&mes))?.is_some();
     let saldo = r.importe.saturating_sub(r.aplicada);
     if anterior
         || (saldo * numero(cuota, "tasa_anual_pb") as u64 + 60000) / 120000
@@ -299,11 +308,24 @@ async fn abono_web(
             if db.exec_first::<u64,_>("SELECT id FROM rh_procesos WHERE id_empresa=? AND id_sucursal=? AND id_beneficio=? AND estado<>'rechazado' LIMIT 1",(a.empresa,a.sucursal,origen))?.is_some(){
                 return Err(Error::Conflicto("Este beneficio ya tiene un abono registrado."));
             }
+            // Reservar el plan hasta el último compromiso, incluso si se solicitan abonos en orden inverso.
             let fin=nomina::fin_mes(db,&mes)?;
+            let compromisos=registros(db,"'fecha',inicio,'interes',interes_cuota",
+                "FROM rh_procesos WHERE id_empresa=? AND id_sucursal=? AND id_prestamo=? AND seccion='novedades' AND tipo='cuota'
+                 AND id_nomina IS NULL AND inicio>? AND estado IN ('pendiente','aprobado')
+                 AND (id_beneficio IS NOT NULL OR estado='aprobado' OR tasa_anual_pb IS NULL) ORDER BY inicio DESC",
+                (a.empresa,a.sucursal,id,&fin))?;
+            if compromisos.iter().any(|c|numero(c,"interes")>0) {
+                return Err(Error::Campo("abono","El abono cambiaría intereses ya aprobados de un mes posterior. Revisa el plan."));
+            }
+            let hasta=match compromisos.first() {
+                Some(c)=>nomina::fin_mes(db,&format!("{}-01",&texto(c,"fecha")[..7]))?,
+                None=>fin,
+            };
             let entero=db.sql("UNSIGNED","BIGINT");
             let reservado:u64=db.exec_first(format!("SELECT CAST(COALESCE(SUM(importe),0) AS {entero}) FROM rh_procesos
               WHERE id_empresa=? AND id_sucursal=? AND seccion='novedades' AND tipo='cuota' AND id_prestamo=? AND estado<>'rechazado'
-              AND (id_nomina IS NOT NULL OR inicio<=? OR id_beneficio IS NOT NULL OR estado='aprobado' OR tasa_anual_pb IS NULL)"),(a.empresa,a.sucursal,id,&fin))?.unwrap_or_default();
+              AND (id_nomina IS NOT NULL OR inicio<=?)"),(a.empresa,a.sucursal,id,&hasta))?.unwrap_or_default();
             if monto==0 || monto>numero(&b,"importe") as u64 || reservado+monto>numero(&p,"importe") as u64 {
                 return Err(Error::Campo("abono","Revisa el importe del beneficio y el capital disponible después de las cuotas comprometidas."));
             }
@@ -425,7 +447,7 @@ pub(super) fn estado_cuenta(
         }
         html.push_str("</tbody></table></div>");
     }
-    html.push_str("</section>");
+    write!(html,r#"<a class="btn btn-sm btn-outline-primary mt-2" href="/rrhh/prestamos/{id}/cuotas" data-workspace-link="rrhh.prestamos.{id}.cuotas" data-workspace-label="Plan de cuotas" data-workspace-forward>Plan de cuotas</a></section>"#).unwrap();
     Ok(())
 }
 

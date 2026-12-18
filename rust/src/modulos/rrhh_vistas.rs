@@ -168,13 +168,10 @@ fn informacion(html: &mut String, s: Seccion, fila: &Value) {
         format!(" a {}", e(fin))
     };
     match s.clave {
-        "empleados" => write!(
-            html,
-            "{} · Ingreso {}",
-            e(texto(fila, "codigo")),
-            e(texto(fila, "ingreso"))
-        )
-        .unwrap(),
+        "empleados" => {
+            let ingreso = fila["ingreso"].as_str().map_or_else(|| "Ingreso pendiente".to_owned(), |fecha| format!("Ingreso {}", e(fecha)));
+            write!(html, "{} · {ingreso}", e(texto(fila, "codigo"))).unwrap();
+        },
         "contratos" => write!(
             html,
             r#"{} · {}{fin}<div class="small text-body-secondary">USD {} mensuales</div>"#,
@@ -250,6 +247,10 @@ fn informacion(html: &mut String, s: Seccion, fila: &Value) {
 }
 
 fn estado_listado(html: &mut String, s: Seccion, fila: &Value, hoy: &str) {
+    if s.clave == "empleados" && fila["ingreso"].is_null() {
+        html.push_str("Ingreso pendiente");
+        return;
+    }
     if matches!(s.clave, "empleados" | "contratos") {
         let (inicio, fin, futura, anterior, vigente) = if s.clave == "empleados" {
             (
@@ -488,7 +489,7 @@ fn campos(db: &mut Conexion, a: Alcance, s: Seccion, fila: &Value) -> Result<Vec
                 c("codigo", "Código de empleado", "text", false),
                 c("correo", "Correo de trabajo", "email", false),
                 c("nombre", "Nombre completo", "text", false),
-                c("ingreso", "Fecha de ingreso", "date", true),
+                c("ingreso", "Fecha de ingreso", "date", false),
                 c("salida", "Fecha de salida", "date", false),
                 Campo::selector(
                     "id_departamento",
@@ -642,7 +643,7 @@ pub(super) fn formulario(
         "Nuevo registro"
     };
     let mut html = cabecera(s, false);
-    let envio=if s.clave=="empleados"{r#"enctype="multipart/form-data" data-ajax-archivos-json data-ajax-action data-ajax-destino="/rrhh/empleados""#}else{"data-ajax-urlencoded"};
+    let envio=if s.clave=="empleados"{r#"enctype="multipart/form-data" novalidate data-ajax-archivos-json data-ajax-action data-ajax-destino="/rrhh/empleados""#}else{"data-ajax-urlencoded"};
     let clase = if s.clave == "empleados" { "card ficha-empleado" } else { "card" };
     write!(html, r#"{CONTENEDOR}<form class="{clase}" method="post" data-ajax-form {envio} data-usuario-form
         action="{accion}"><div class="card-header"><h2 class="card-title">{titulo}</h2></div><div class="card-body">"#).unwrap();
@@ -728,6 +729,7 @@ fn bloque<'a>(
 ) {
     write!(html, r#"<section class="ficha-bloque"{atributos}><h2 class="ficha-bloque-titulo h6"><i class="bi {icono} me-2" aria-hidden="true"></i>{titulo}</h2>"#).unwrap();
     if con_foto {
+        html.push_str(r#"<p class="small text-body-secondary">Para abrir la ficha solo necesitas el primer nombre. Completa los demás datos cuando estén disponibles.</p>"#);
         html.push_str(r#"<div class="ficha-perfil">"#);
     }
     html.push_str(r#"<div class="row g-3">"#);
@@ -775,6 +777,7 @@ fn bloque<'a>(
                 let extra = if *tipo == "number" { r#" step="0.01" min="0""#.to_owned() } else if *clave=="codigo" {r#" maxlength="30" placeholder="Automático al guardar""#.to_owned()}else if let Some((_,_,limite))=crate::modulos::clientes::dominio::COMPONENTES.iter().find(|(campo,_,_)|campo==clave){format!(r#" maxlength="{limite}""#)}else{ String::new() };
                 write!(html, r#"<input class="form-control" type="{tipo}" id="rrhh-{clave}" name="{clave}" value="{}"{requisito}{extra}>"#, e(&valor)).unwrap();
                 if *clave=="codigo"{html.push_str(r#"<small class="form-text">Único por empresa.</small>"#);}
+                if *clave=="ingreso"{html.push_str(r#"<small class="form-text">Puedes completarla más adelante. Se requiere para registrar contratos.</small>"#);}
             }
         }
         html.push_str("</div>");

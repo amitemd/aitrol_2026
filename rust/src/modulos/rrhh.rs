@@ -797,7 +797,7 @@ impl Seccion {
             _ => ("LEFT JOIN rh_empleados e ON e.id = r.id_empleado AND e.id_empresa = r.id_empresa AND e.id_sucursal = r.id_sucursal",
                 "'titulo',r.titulo,'tipo',r.tipo,'estado',r.estado,'inicio',r.inicio,'fin',r.fin,'importe',r.importe,'cantidad',r.cantidad,
                 'detalle',r.detalle,'activo',r.activo,'id_empleado',r.id_empleado,'id_prestamo',r.id_prestamo,'empleado',e.nombre,
-                'tasa_anual_pb',r.tasa_anual_pb,'interes_cuota',r.interes_cuota,'autorizacion_descuento',r.autorizacion_descuento,'id_nomina',r.id_nomina"),
+                'tasa_anual_pb',r.tasa_anual_pb,'interes_cuota',r.interes_cuota,'autorizacion_descuento',r.autorizacion_descuento,'id_nomina',r.id_nomina,'id_beneficio',r.id_beneficio"),
         };
         let mut sql = format!(
             "FROM {} r {join} WHERE r.id_empresa = ? AND r.id_sucursal = ?",

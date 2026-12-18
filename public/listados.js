@@ -51,12 +51,53 @@
         });
     }
 
-    function showErrors(messages, form, fields) {
+    async function showErrors(messages, form, fields) {
+        const empleado = form.matches('.ficha-empleado');
+        const fieldName = (name) => name.split('.').map((part, index) => index ? '[' + part + ']' : part).join('');
+        const campo = (name) => form.elements.namedItem(fieldName(name)) ?? form.elements.namedItem(name.split('.')[0] + '[]');
+        if (empleado && Object.keys(fields).length) {
+            messages = Object.entries(fields).flatMap(([name, mensajes]) => {
+                const input = campo(name);
+                const titulo = input?.getAttribute?.('aria-labelledby')?.split(' ')[0];
+                const etiqueta = (titulo && form.ownerDocument.getElementById(titulo)?.textContent?.trim())
+                    || input?.labels?.[0]?.textContent?.trim();
+                return [mensajes].flat().map(mensaje => etiqueta && !mensaje.toLocaleLowerCase().includes(etiqueta.toLocaleLowerCase())
+                    ? `${etiqueta} · ${mensaje}` : mensaje);
+            });
+        }
+        for (const name of Object.keys(fields)) {
+            const input = campo(name);
+            if (input instanceof form.ownerDocument.defaultView.HTMLElement) {
+                input.classList.add('is-invalid');
+                input.setAttribute('aria-invalid', 'true');
+            }
+        }
+        const first = form.querySelector('[aria-invalid="true"]');
+        function enfocar() {
+            first?.closest('[data-ficha-panel], [data-usuario-panel]')?.dispatchEvent(new CustomEvent('aitrol:ficha-error', { bubbles: true }));
+            const detalle = first?.closest('details');
+            if (detalle) detalle.open = true;
+            first?.focus();
+        }
+        if (empleado) {
+            const alertas = form.ownerDocument.defaultView.aitrolAlertas;
+            if (alertas) {
+                try {
+                    await alertas.presentar({
+                        icon: 'warning', titleText: 'Revisa los datos del empleado',
+                        text: messages.join('\n'), confirmButtonText: 'Entendido', allowOutsideClick: false,
+                    });
+                    enfocar();
+                    return;
+                } catch {
+                    // Si no se puede abrir la alerta, conserva el aviso accesible del formulario.
+                }
+            }
+        }
         if (!dialog.open) {
             notify(messages.join(' '), true);
             return;
         }
-
         const details = document.createElement('ul');
         details.className = 'mb-0';
         for (const message of messages) {
@@ -66,17 +107,7 @@
         }
         errors.replaceChildren(details);
         errors.hidden = false;
-        const fieldName = (name) => name.split('.').map((part, index) => index ? '[' + part + ']' : part).join('');
-        for (const name of Object.keys(fields)) {
-            const input = form.elements.namedItem(fieldName(name)) ?? form.elements.namedItem(name.split('.')[0] + '[]');
-            if (input instanceof form.ownerDocument.defaultView.HTMLElement) {
-                input.classList.add('is-invalid');
-                input.setAttribute('aria-invalid', 'true');
-            }
-        }
-        const first = form.querySelector('[aria-invalid="true"]');
-        first?.closest('[data-ficha-panel], [data-usuario-panel]')?.dispatchEvent(new CustomEvent('aitrol:ficha-error', { bubbles: true }));
-        first?.focus();
+        enfocar();
     }
 
     async function loadHtml(url, signal, headers = {}, precarga) {
@@ -175,6 +206,11 @@
         buttons.forEach((button) => { button.disabled = true; });
         try {
             const data = new FormData(form);
+            if (form.matches('.ficha-empleado') && !String(data.get('primer_nombre') ?? '').trim() && !String(data.get('nombre') ?? '').trim()) {
+                const mensaje = 'Ingresa el primer nombre del empleado.';
+                await showErrors([mensaje], form, { primer_nombre: [mensaje] });
+                return;
+            }
             const headers = { Accept: 'application/json' };
             let payload = form.hasAttribute('data-ajax-urlencoded') ? new URLSearchParams(data) : data;
             if (form.hasAttribute('data-ajax-archivos-json')) {
@@ -186,7 +222,7 @@
                         const limite = Number(form.elements.namedItem(campo)?.dataset.adjuntoMax);
                         if (!valor.size || valor.size > limite) {
                             const mensaje = 'El archivo está vacío o supera el tamaño permitido.';
-                            showErrors([mensaje], form, { [campo]: [mensaje] });
+                            await showErrors([mensaje], form, { [campo]: [mensaje] });
                             return;
                         }
                         const url = await new Promise((resolver, rechazar) => {
@@ -214,22 +250,34 @@
             });
 
             if ([401, 419].includes(response.status)) {
-                showErrors(['Tu sesión venció. Vuelve a iniciar sesión.'], form, {});
-                return;
-            }
-
-            const result = await response.json();
-            if ([409, 422].includes(response.status)) {
-                const fields = result.errors ?? {};
-                const messages = Object.values(fields).flat();
-                showErrors(messages.length ? messages : [result.message], form, fields);
+                await showErrors(['Tu sesión venció. Vuelve a iniciar sesión.'], form, {});
                 return;
             }
             if (response.status === 403) {
-                showErrors(['Tu cuenta no tiene permiso para realizar esta acción.'], form, {});
+                await showErrors(['Tu cuenta no tiene permiso para realizar esta acción.'], form, {});
                 return;
             }
-            if (!response.ok) throw new Error();
+            const result = await response.json().catch(() => null);
+            if ([409, 422].includes(response.status)) {
+                const fields = result?.errors ?? {};
+                const messages = Object.values(fields).flat();
+                await showErrors(messages.length ? messages : [result?.message || 'Revisa la información ingresada. El servidor rechazó el formulario.'], form, fields);
+                return;
+            }
+            if (form.matches('.ficha-empleado') && (!response.ok || !result)) {
+                const explicaciones = {
+                    404: 'El empleado ya no está disponible en esta empresa o sucursal. Actualiza el listado.',
+                    413: 'Los archivos seleccionados superan el tamaño permitido. Reduce su tamaño o guarda menos archivos a la vez.',
+                    429: 'Se realizaron demasiadas solicitudes. Espera un momento antes de volver a guardar.',
+                    500: 'Ocurrió un error interno al guardar la ficha. Tus datos siguen en el formulario. Revisa el listado antes de reintentar.',
+                    503: 'El servidor no pudo completar el guardado en la base de datos de empleados. Tus datos siguen en la ficha. Revisa el listado antes de reintentar.',
+                };
+                await showErrors([explicaciones[response.status] || (response.redirected && new URL(response.url).pathname === '/login'
+                    ? 'Tu sesión venció. Vuelve a iniciar sesión.'
+                    : 'El servidor respondió sin confirmar el guardado. Revisa el listado antes de volver a intentarlo.')], form, {});
+                return;
+            }
+            if (!response.ok || !result) throw new Error();
             if (!dialog.open && form.dataset.ajaxDestino) {
                 location.assign(form.dataset.ajaxDestino);
                 return;
@@ -254,7 +302,9 @@
             dialog.dispatchEvent(new CustomEvent('aitrol:form-saved', { detail: result }));
             if (list) await loadList(listUrl, true);
         } catch {
-            showErrors(['No se pudo confirmar el cambio. Revisa el listado antes de volver a intentar.'], form, {});
+            await showErrors([form.matches('.ficha-empleado')
+                ? 'No se recibió confirmación del servidor. Tus datos siguen en la ficha. Revisa la conexión y el listado antes de volver a guardar.'
+                : 'No se pudo confirmar el cambio. Revisa el listado antes de volver a intentar.'], form, {});
         } finally {
             buttons.forEach((button) => { button.disabled = false; });
             saving = false;

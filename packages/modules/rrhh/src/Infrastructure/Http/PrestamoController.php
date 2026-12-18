@@ -5,6 +5,7 @@ namespace Aitrol\Rrhh\Infrastructure\Http;
 use Aitrol\Rrhh\Application\AsientosNomina;
 use Aitrol\Rrhh\Application\DatosRrhh;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -17,7 +18,7 @@ final readonly class PrestamoController
 {
     public function __construct(private DatosRrhh $datos, private AsientosNomina $diario) {}
 
-    private function beneficiosDisponibles(stdClass $prestamo): \Illuminate\Database\Query\Builder
+    private function beneficiosDisponibles(stdClass $prestamo): Builder
     {
         return $this->datos->procedimientos('decimos')->where('id_empleado', $prestamo->id_empleado)
             ->whereIn('tipo', ['decimo-tercero', 'decimo-cuarto', 'utilidades'])
@@ -65,10 +66,20 @@ final readonly class PrestamoController
             $mes = CarbonImmutable::parse($b->inicio);
             abort_if($this->datos->tabla('rh_nominas')->where('periodo', $mes->startOfMonth()->toDateString())
                 ->whereIn('estado', ['cerrada', 'pagada'])->exists(), 409, 'La nómina del beneficio ya está cerrada.');
-            $reservado = $this->datos->procedimientos('novedades')->where('tipo', 'cuota')->where('id_prestamo', $registro)
-                ->where('estado', '<>', 'rechazado')->where(fn ($q) => $q->whereNotNull('id_nomina')
-                    ->orWhere('inicio', '<=', $mes->endOfMonth()->toDateString())->orWhereNotNull('id_beneficio')
-                    ->orWhere('estado', 'aprobado')->orWhereNull('tasa_anual_pb'))->sum('importe');
+            $cuotas = $this->datos->procedimientos('novedades')->where('tipo', 'cuota')->where('id_prestamo', $registro)
+                ->where('estado', '<>', 'rechazado');
+            $hasta = $mes->endOfMonth()->toDateString();
+            // Conservar el plan hasta el último compromiso aunque se pidan los abonos en orden inverso.
+            $compromisos = (clone $cuotas)->whereNull('id_nomina')->where('inicio', '>', $hasta)
+                ->where(fn ($q) => $q->whereNotNull('id_beneficio')->orWhere('estado', 'aprobado')->orWhereNull('tasa_anual_pb'))
+                ->get(['inicio', 'interes_cuota']);
+            if ($compromisos->contains('interes_cuota', '>', 0)) {
+                throw ValidationException::withMessages(['abono' => 'El abono cambiaría intereses ya aprobados de un mes posterior. Revisa el plan.']);
+            }
+            if ($compromisos->isNotEmpty()) {
+                $hasta = CarbonImmutable::parse($compromisos->max('inicio'))->endOfMonth()->toDateString();
+            }
+            $reservado = $cuotas->where(fn ($q) => $q->whereNotNull('id_nomina')->orWhere('inicio', '<=', $hasta))->sum('importe');
             $abono = DatosRrhh::centavos($v['abono']);
             if ($abono > $b->importe || $reservado + $abono > $p->importe) {
                 throw ValidationException::withMessages(['abono' => 'Revisa el importe del beneficio y el capital disponible después de las cuotas comprometidas.']);

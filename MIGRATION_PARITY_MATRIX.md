@@ -1,5 +1,26 @@
 # Matriz de paridad HTTP
 
+## Préstamos y beneficios de nómina · 18 de diciembre de 2026
+
+| Flujo en Laravel y Rust | Resultado comprobado |
+| --- | --- |
+| GET `/rrhh/prestamos`, detalle y plan | Importe, pagado y saldo. Historial por nómina, origen del abono y capital restante. Solo las cuotas aplicadas reducen el capital. |
+| POST `/rrhh/prestamos/{registro}/cuotas` | El campo `calcular_por` identifica la entrada. Tanto por meses como por importe se valida el plan en servidor. Se conservan las solicitudes anteriores con un único valor. |
+| POST `/rrhh/prestamos/{registro}/abonos` | Requiere lectura de préstamos y beneficios y escritura de novedades. Valida empresa, sucursal, empleado, período, autorización, aprobación, importe disponible y ausencia de otro abono activo para el beneficio. |
+| PATCH de novedades y cierre de nómina | El beneficio y su descuento corresponden al mismo empleado y período. El asiento incluye la reducción de cartera una sola vez. Se recalculan los intereses pendientes sobre el nuevo saldo sin alterar pagos aplicados. |
+
+Evidencia local con datos ficticios. En PHPUnit, `RecursosHumanosTest` comprobó los tres beneficios, el rechazo de duplicados, la protección de intereses aprobados y el cierre con USD 250 de cuota más tres abonos de USD 200. El saldo pasó de USD 4.750 a USD 3.900 y el haber de cartera fue USD 850. En Edge se probó el formulario de Rust con USD 5.000 a USD 200 mensuales, el cambio entre plazo y cuota, la tasa y la recuperación tras un importe insuficiente. En Rust se ejercitan cálculo y redondeo en `diferimiento_por_capacidad_y_capital_exacto` y el flujo HTTP, permisos, rol y asientos en `rrhh_funciona_en_postgresql`.
+
+## Alta mínima y avisos de empleados · 18 de diciembre de 2026
+
+| Flujo | Laravel y Rust | Control |
+| --- | --- | --- |
+| Alta y edición | POST /rrhh/empleados y PUT /rrhh/empleados/{registro} | Primer nombre o nombre histórico y código automático. Datos opcionales, ingreso pendiente y conservación de datos omitidos. Validación de la relación entre ingreso y salida. |
+| Contratos | POST /rrhh/contratos | La fecha de ingreso se exige al iniciar la relación contractual, con indicación del campo afectado. |
+| Interfaz | GET /rrhh/empleados/crear y GET /rrhh/empleados/{registro}/editar | Formulario de alta mínima, estado de ingreso pendiente, SweetAlert con validaciones específicas y foco en el campo o pestaña. |
+
+La migración hace opcional el ingreso en la ficha, sin asignar fechas automáticas a empleados históricos ni crear contratos. Las consultas de nómina excluyen ingresos pendientes. PHPUnit aprobó 8 pruebas y 311 aserciones, Rust aprobó 147 pruebas ordinarias y la compilación. La integración `rrhh_funciona_en_postgresql` aprobó en 163,44 s. La simulación del diálogo en Edge verificó el envío de mensajes al componente de alertas, el resaltado del campo correspondiente y el manejo de una respuesta 503 vacía.
+
 ## Nombres separados de empleados · 18 de diciembre de 2026
 
 | Flujo | Laravel y Rust | Control |

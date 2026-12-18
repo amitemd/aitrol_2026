@@ -33,7 +33,7 @@
     @include('rrhh::cabecera')
     <div class="app-content">
         <div class="container-fluid">
-            <form @class(['card', 'ficha-empleado' => $seccion === 'empleados']) method="POST" data-ajax-form data-usuario-form @if ($seccion === 'empleados') enctype="multipart/form-data" @endif action="{{ $registro ? route($ruta.'.update', $registro->id) : route($ruta.'.store') }}">
+            <form @class(['card', 'ficha-empleado' => $seccion === 'empleados']) method="POST" data-ajax-form data-usuario-form @if ($seccion === 'empleados') enctype="multipart/form-data" novalidate @endif action="{{ $registro ? route($ruta.'.update', $registro->id) : route($ruta.'.store') }}">
                 @csrf
                 @if ($registro)
                     @method('PUT')
@@ -61,6 +61,7 @@
                         @php
                             $conFoto = $seccion === 'empleados' && $grupo === 'general';
                         @endphp
+                        @if ($conFoto)<p class="small text-body-secondary">Para abrir la ficha solo necesitas el primer nombre. Completa los demás datos cuando estén disponibles.</p>@endif
                         @if ($conFoto)<div class="ficha-perfil">@endif
                         <div class="row g-3">
                     @foreach ($camposGrupo as $clave => $campo)
@@ -108,6 +109,7 @@
                                     @if ($conFoto && isset(\App\Models\Persona::COMPONENTES_NOMBRE[$clave])) maxlength="{{ \App\Models\Persona::COMPONENTES_NOMBRE[$clave][1] }}" @endif
                                     @if ($clave === 'codigo' && $seccion === 'empleados') maxlength="30" placeholder="Automático al guardar" @endif>
                                 @if ($clave === 'codigo' && $seccion === 'empleados')<small class="form-text">Único por empresa.</small>@endif
+                                @if ($clave === 'ingreso' && $seccion === 'empleados')<small class="form-text">Puedes completarla más adelante. Se requiere para registrar contratos.</small>@endif
                             @endif
                             @error($clave)<div class="invalid-feedback">{{ $message }}</div>@enderror
                         </div>
