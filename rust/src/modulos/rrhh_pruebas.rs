@@ -351,6 +351,17 @@ pub(crate) fn flujo(
     assert_eq!(fecha_contable,hoy);
     assert_eq!(flujo,"inversion");
     pedir("POST",&desembolso,sesion,&datos,409);
+    let original:u64=db.exec_first("SELECT id FROM co_asientos WHERE id_empresa=? AND origen='rrhh.prestamo' AND id_origen=?",(empresa,prestamo)).unwrap().unwrap();
+    let fecha_errada=format!("{siguiente_anio}-01-01");
+    db.exec_drop("UPDATE co_asientos SET fecha=CAST(? AS DATE) WHERE id_empresa=? AND id=?",(&fecha_errada,empresa,original)).unwrap();
+    let rectificar=format!("{ruta_prestamo}/rectificar-desembolso");
+    let correccion=format!("asiento_original={original}&fecha_desembolso={hoy}&motivo=Fecha+efectiva");
+    assert!(pedir("GET",&cuotas,sesion,"",200).contains("Rectificar fecha del desembolso"));
+    pedir("POST",&rectificar,lector,&correccion,403);
+    pedir("POST",&rectificar,sesion,&correccion,303);
+    pedir("POST",&rectificar,sesion,&correccion,409);
+    assert_eq!(db.exec_first::<String,_>("SELECT CAST(fecha AS TEXT) FROM co_asientos WHERE id_empresa=? AND origen='rrhh.prestamo' AND id_origen=?",(empresa,prestamo)).unwrap(),Some(hoy.clone()));
+    assert_eq!(db.exec_first::<String,_>("SELECT CAST(fecha AS TEXT) FROM co_asientos WHERE id_empresa=? AND origen='rrhh.prestamo.reversion' AND id_reversa_de=?",(empresa,original)).unwrap(),Some(fecha_errada));
     let plan=json!({"inicio":format!("{siguiente_anio}-01-31"),"cuota_maxima":"8.10","cuotas":1,"calcular_por":"cuota","tasa":"12","autorizacion":"Prueba"}).to_string();
     pedir("POST",&cuotas,sesion,&plan,201);
     let detalle=pedir("GET",&ruta_prestamo,sesion,"",200);
@@ -399,7 +410,7 @@ pub(crate) fn flujo(
     pedir("PATCH",&cambiar_nomina,sesion,&format!("estado=pagar&banco={caja}&fecha_pago={siguiente_anio}-01-31&referencia=TR002"),303);
     let asientos:Vec<(String,i64,i64)>=db.exec("SELECT j.origen,CAST(SUM(l.debe) AS BIGINT),CAST(SUM(l.haber) AS BIGINT) FROM co_asientos j JOIN co_lineas l ON l.id_asiento=j.id WHERE j.id_empresa=? AND j.origen LIKE 'rrhh.%' GROUP BY j.origen ORDER BY j.origen",(empresa,)).unwrap();
     pedir("PATCH",&cambiar_nomina,sesion,reabrir,409);
-    assert_eq!(asientos.len(),5);
+    assert_eq!(asientos.len(),7);
     assert!(asientos.iter().all(|(_,debe,haber)| *debe>0 && debe==haber));
     assert_eq!(db.exec_first::<u64,_>("SELECT haber FROM co_lineas WHERE id_cuenta=? AND haber>0",(cartera,)).unwrap(),Some(1001));
     assert_eq!(db.exec_first::<u64,_>("SELECT haber FROM co_lineas WHERE id_cuenta=? AND haber>0",(interes,)).unwrap(),Some(10));

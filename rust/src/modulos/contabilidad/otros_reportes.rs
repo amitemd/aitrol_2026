@@ -515,6 +515,7 @@ fn caja(db: &mut Conexion, empresa: u64, f: &Filtros<'_>) -> Result<Datos, Error
                 SELECT CASE WHEN a.fecha<CAST(? AS DATE) THEN 'previo' ELSE COALESCE(a.flujo,'') END AS flujo,
                     SUM(-({SALDO})) AS neto
                 {PARTIDAS} WHERE l.id_empresa=? AND a.fecha<=CAST(? AS DATE) AND c.efectivo=TRUE
+                    AND (a.origen IS NULL OR a.origen NOT IN ('rrhh.prestamo.historial','rrhh.prestamo.reversion'))
                 GROUP BY a.id,a.fecha,a.flujo
             ) efectivo GROUP BY flujo"),
         (f.desde, empresa, f.hasta),

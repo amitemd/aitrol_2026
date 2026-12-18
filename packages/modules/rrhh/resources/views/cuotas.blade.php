@@ -25,6 +25,20 @@
                         <h2>Desembolso</h2>
                         @if ($asiento)
                             @include('rrhh::asiento')
+                            <p class="small mt-2">Fecha contable del desembolso: {{ $asiento->fecha }}</p>
+                            @if ($cuotas->whereNotNull('id_nomina')->isEmpty() && $cuotas->where('seccion', 'cobros')->isEmpty() && Gate::allows('permiso', ['rrhh.prestamos.index', 'actualizar']) && Gate::allows('permiso', ['contabilidad.asientos.index', 'escribir']))
+                                <details class="mt-2" @if(old('asiento_original')) open @endif>
+                                    <summary>Rectificar fecha del desembolso</summary>
+                                    <form method="post" action="{{ route('rrhh.prestamos.rectificar-desembolso', $prestamo->id) }}" class="mt-3">
+                                        @csrf
+                                        <input type="hidden" name="asiento_original" value="{{ $asiento->id }}">
+                                        <label class="form-label d-block">Fecha real del desembolso<input class="form-control" type="date" name="fecha_desembolso" max="{{ now('America/Guayaquil')->toDateString() }}" value="{{ old('fecha_desembolso', now('America/Guayaquil')->toDateString()) }}" required></label>
+                                        <label class="form-label d-block">Motivo de la rectificación<input class="form-control" name="motivo" maxlength="120" value="{{ old('motivo') }}" required></label>
+                                        <p class="small">Se conservará el comprobante original, se registrará su reversión y se generará el asiento con la fecha correcta.</p>
+                                        <button class="btn btn-primary">Confirmar rectificación contable</button>
+                                    </form>
+                                </details>
+                            @endif
                         @else
                             <p>Sin asiento vinculado. Confirma la entrega efectiva de USD {{ $dinero($prestamo->importe) }} (fecha prevista: {{ $prestamo->inicio }}) y revisa el diario para evitar duplicados. Esta acción registra el asiento.</p>
                             @if ($saldo > 0 && $prestamo->tipo === 'prestamo')

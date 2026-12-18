@@ -17,10 +17,16 @@ pub(super) struct Control {
     origenes: Vec<Origen>,
 }
 
-pub(super) fn consultar(db: &mut Conexion, empresa: u64, hasta: &str, incluir_origenes: bool) -> Result<Control, Error> {
+pub(super) fn consultar(
+    db: &mut Conexion,
+    empresa: u64,
+    hasta: &str,
+    incluir_origenes: bool,
+) -> Result<Control, Error> {
     let fecha = db.sql("CHAR", "TEXT");
     let (posteriores, ultima_fecha) = db.exec_first::<(u64, Option<String>), _>(
-        format!("SELECT COUNT(*),CAST(MAX(fecha) AS {fecha}) FROM co_asientos WHERE id_empresa=? AND fecha>CAST(? AS DATE)"),
+        format!("SELECT COUNT(*),CAST(MAX(fecha) AS {fecha}) FROM co_asientos WHERE id_empresa=? AND fecha>CAST(? AS DATE)
+            AND (origen IS NULL OR origen NOT IN ('rrhh.prestamo.historial','rrhh.prestamo.reversion'))"),
         (empresa, hasta),
     )?.ok_or(Error::Base)?;
     let inconsistentes = db.exec_first::<u64, _>(
@@ -32,11 +38,19 @@ pub(super) fn consultar(db: &mut Conexion, empresa: u64, hasta: &str, incluir_or
         (empresa, hasta),
     )?.ok_or(Error::Base)?;
     let origenes = if incluir_origenes {
-        db.exec(include_str!("../../../../packages/modules/contabilidad/database/control-origenes.sql"), (empresa, hasta))?
+        db.exec(
+            include_str!("../../../../packages/modules/contabilidad/database/control-origenes.sql"),
+            (empresa, hasta),
+        )?
     } else {
         Vec::new()
     };
-    Ok(Control { posteriores, ultima_fecha, inconsistentes, origenes })
+    Ok(Control {
+        posteriores,
+        ultima_fecha,
+        inconsistentes,
+        origenes,
+    })
 }
 
 impl Control {
@@ -60,7 +74,9 @@ impl Control {
     }
 
     pub(super) fn detalle(&self) -> String {
-        let mut html = String::from(r#"<details class="m-3 border rounded p-3"><summary class="fw-semibold">Control de operaciones contabilizables</summary><p class="small text-body-secondary mt-2">Operaciones con importe hasta el corte y su vínculo con el diario. Revisa los registros sin asiento, incluidas las operaciones anteriores a la activación contable y los préstamos cuya entrega todavía está pendiente de confirmar.</p><div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr><th>Operación</th><th class="text-end">Registros</th><th class="text-end">Sin asiento vinculado</th><th>Primer registro por revisar</th></tr></thead><tbody>"#);
+        let mut html = String::from(
+            r#"<details class="m-3 border rounded p-3"><summary class="fw-semibold">Control de operaciones contabilizables</summary><p class="small text-body-secondary mt-2">Operaciones con importe hasta el corte y su vínculo con el diario. Revisa los registros sin asiento, incluidas las operaciones anteriores a la activación contable y los préstamos cuya entrega todavía está pendiente de confirmar.</p><div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr><th>Operación</th><th class="text-end">Registros</th><th class="text-end">Sin asiento vinculado</th><th>Primer registro por revisar</th></tr></thead><tbody>"#,
+        );
         for (grupo, operaciones, sin_asiento, pendiente) in &self.origenes {
             let id = pendiente.map_or_else(|| "—".to_owned(), |id| id.to_string());
             write!(html, r#"<tr><td>{}</td><td class="text-end">{operaciones}</td><td class="text-end">{sin_asiento}</td><td>{id}</td></tr>"#, e(grupo)).unwrap();

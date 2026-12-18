@@ -143,7 +143,12 @@ pub(super) async fn desembolso(
                     return Err(Error::Conflicto("El desembolso ya está contabilizado."));
                 }
                 let hoy = crate::modulos::panel::infraestructura::fecha(db)?.0;
-                let fecha = datos["fecha_desembolso"].as_str().filter(|f| !f.is_empty()).unwrap_or(texto(&p, "inicio"));
+                let fecha = match &datos["fecha_desembolso"] {
+                    Value::Null => texto(&p, "inicio"),
+                    Value::String(fecha) if fecha.is_empty() => texto(&p, "inicio"),
+                    Value::String(fecha) => fecha.as_str(),
+                    _ => return Err(Error::Campo("fecha_desembolso", "Indica la fecha efectiva de entrega del dinero, hasta hoy.")),
+                };
                 if !aitrol::fiscal::fecha_iso_valida(fecha) || fecha > hoy.as_str() {
                     return Err(Error::Campo("fecha_desembolso", "Indica la fecha efectiva de entrega del dinero, hasta hoy."));
                 }
@@ -186,6 +191,61 @@ pub(super) async fn desembolso(
         },
     )
     .await
+}
+
+pub(super) async fn rectificar_desembolso(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+    r: Request,
+) -> Response {
+    let datos = match administracion::datos(r).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    administracion::ejecutar(estado, headers, Acceso::Operativo("rrhh.prestamos.index", "actualizar"), true, move |db, s| {
+        acceso(&s)?;
+        let a = Alcance::de(&s)?;
+        let fecha = gestion::requerido(&datos, "fecha_desembolso", 10)?;
+        let hoy = crate::modulos::panel::infraestructura::fecha(db)?.0;
+        if !aitrol::fiscal::fecha_iso_valida(fecha) || fecha > hoy.as_str() {
+            return Err(Error::Campo("fecha_desembolso", "Indica la fecha efectiva de entrega del dinero, hasta hoy."));
+        }
+        let motivo = gestion::requerido(&datos, "motivo", 120)?;
+        let esperado = administracion::entero(&datos["asiento_original"]).ok_or(Error::Campo("asiento_original", "Actualiza el plan de cuotas."))?;
+        let asiento = transaccion_empresa(db, a.empresa, |db| {
+            let p = registro(db, a, seccion("prestamos").unwrap(), id)?;
+            if texto(&p, "estado") != "aprobado" {
+                return Err(Error::Conflicto("El préstamo debe estar aprobado."));
+            }
+            let tipo_fecha = db.sql("CHAR", "TEXT");
+            let (original, numero_asiento, fecha_original, flujo_original): (u64, u64, String, Option<String>) = db.exec_first(
+                format!("SELECT id,numero,CAST(fecha AS {tipo_fecha}),flujo FROM co_asientos WHERE id_empresa=? AND origen=? AND id_origen=? AND id_reversa_de IS NULL FOR UPDATE"), (a.empresa, PRESTAMO, id))?
+                .ok_or(Error::Conflicto("No se encontró el desembolso contabilizado."))?;
+            if original != esperado || fecha == fecha_original || db.exec_first::<u64,_>("SELECT id FROM co_asientos WHERE id_empresa=? AND id_reversa_de=?", (a.empresa, original))?.is_some() {
+                return Err(Error::Conflicto("El asiento cambió o la fecha coincide. Actualiza el plan de cuotas."));
+            }
+            if db.exec_first::<u64,_>("SELECT id FROM rh_procesos WHERE id_empresa=? AND id_sucursal=? AND id_prestamo=? AND (id_nomina IS NOT NULL OR seccion='cobros') LIMIT 1", (a.empresa,a.sucursal,id))?.is_some() {
+                return Err(Error::Conflicto("El préstamo tiene cobros o cuotas aplicadas. Revisa sus movimientos antes de rectificar."));
+            }
+            if db.exec_first::<u64,_>("SELECT id FROM rh_procesos WHERE id_empresa=? AND id_sucursal=? AND id_prestamo=? AND estado<>'rechazado' AND inicio<CAST(? AS DATE) LIMIT 1", (a.empresa,a.sucursal,id,fecha))?.is_some() {
+                return Err(Error::Campo("fecha_desembolso", "La fecha de entrega no puede ser posterior a una cuota vigente."));
+            }
+            let lineas: Vec<(u64,u64,u64,bool)> = db.exec("SELECT l.id_cuenta,l.debe,l.haber,c.efectivo FROM co_lineas l JOIN co_cuentas c ON c.id_empresa=l.id_empresa AND c.id=l.id_cuenta WHERE l.id_empresa=? AND l.id_asiento=? ORDER BY l.id", (a.empresa,original))?;
+            let valor = numero(&p,"importe") as u64;
+            if lineas.iter().map(|l| l.1).sum::<u64>() != valor || lineas.iter().map(|l| l.2).sum::<u64>() != valor {
+                return Err(Error::Conflicto("Verifica el valor del asiento original y del préstamo."));
+            }
+            let efectivo: Vec<u64> = lineas.iter().filter(|l| l.3).map(|l| l.0).collect();
+            let reversal = lineas.iter().map(|l| (l.0,l.2,l.1)).collect();
+            let concepto = format!("Rectificación fecha préstamo #{id} · asiento {numero_asiento} · {motivo}");
+            let reversion = asiento_operativo(db,a.empresa,a.usuario,original,&fecha_original,&concepto,reversal,"rrhh.prestamo.reversion",&efectivo,flujo_original.as_deref(),true).map_err(error_diario)?;
+            db.exec_drop("UPDATE co_asientos SET id_reversa_de=? WHERE id_empresa=? AND id=?", (original,a.empresa,reversion))?;
+            db.exec_drop("UPDATE co_asientos SET origen='rrhh.prestamo.historial',id_origen=id,id_usuario_modificacion=?,updated_at=CURRENT_TIMESTAMP WHERE id_empresa=? AND id=?", (a.usuario,a.empresa,original))?;
+            asiento_operativo(db,a.empresa,a.usuario,id,fecha,&concepto,lineas.into_iter().map(|l| (l.0,l.1,l.2)).collect(),PRESTAMO,&efectivo,Some(if texto(&p,"tipo")=="prestamo"{"inversion"}else{"operacion"}),true).map_err(error_diario)
+        })?;
+        Ok(if s.json { (StatusCode::CREATED, Json(json!({"data":{"asiento":asiento}}))).into_response() } else { Redirect::to(&format!("/rrhh/prestamos/{id}/cuotas")).into_response() })
+    }).await
 }
 
 fn totales(db: &mut Conexion, a: Alcance, id: u64) -> Result<(u64, u64), Error> {
@@ -435,15 +495,25 @@ pub(super) fn panel_prestamo(
     html.push_str(r#"<section class="factura-seccion"><h2>Desembolso</h2>"#);
     if let Some(j) = buscar(db, a, PRESTAMO, id)? {
         html.push_str(&enlace(s, j));
+        let hoy = crate::modulos::panel::infraestructura::fecha(db)?.0;
+        let tipo_fecha = db.sql("CHAR", "TEXT");
+        let fecha_entrega: String = db.exec_first(format!("SELECT CAST(fecha AS {tipo_fecha}) FROM co_asientos WHERE id_empresa=? AND id=?",), (a.empresa,j.0))?.ok_or(Error::Conflicto("No se encontró el asiento de desembolso."))?;
+        write!(html, "<p class=\"small mt-2\">Fecha contable del desembolso: {}</p>", e(&fecha_entrega)).unwrap();
+        if saldo == numero(p,"importe") as u64 && acceso(s).is_ok() && s.cuenta.permiso("rrhh.prestamos.index", "actualizar") {
+            write!(html,r#"<details class="mt-2"><summary>Rectificar fecha del desembolso</summary>
+            <form method="post" action="/rrhh/prestamos/{id}/rectificar-desembolso" class="mt-3">
+            <input type="hidden" name="asiento_original" value="{}">
+            <label class="form-label d-block">Fecha real del desembolso<input class="form-control" type="date" name="fecha_desembolso" max="{}" value="{}" required></label>
+            <label class="form-label d-block">Motivo de la rectificación<input class="form-control" name="motivo" maxlength="120" required></label>
+            <p class="small">Se conservará el comprobante original, se registrará su reversión y se generará el asiento con la fecha correcta.</p>
+            <button class="btn btn-primary">Confirmar rectificación contable</button></form></details>"#,j.0,e(&hoy),e(&hoy)).unwrap();
+        }
         if saldo > 0
             && texto(p, "tipo") == "prestamo"
             && acceso(s).is_ok()
             && s.cuenta.permiso("rrhh.prestamos.index", "actualizar")
         {
             let cuentas = catalogo(db, a)?;
-            let hoy = crate::modulos::panel::infraestructura::fecha(db)?.0;
-            let tipo_fecha = db.sql("CHAR", "TEXT");
-            let fecha_entrega: String = db.exec_first(format!("SELECT CAST(fecha AS {tipo_fecha}) FROM co_asientos WHERE id_empresa=? AND id=?"), (a.empresa,j.0))?.ok_or(Error::Conflicto("No se encontró el asiento de desembolso."))?;
             write!(html,r#"</section><section class="factura-seccion"><h2>Pago externo del empleado</h2>
             <p class="small">Registra solo dinero ya recibido. El abono reduce el capital de inmediato y ajusta las cuotas automáticas pendientes. No se descuenta por nómina.</p>
             <form class="row g-3" method="post" action="/rrhh/prestamos/{id}/cobros">

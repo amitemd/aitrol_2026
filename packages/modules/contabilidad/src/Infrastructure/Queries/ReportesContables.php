@@ -39,6 +39,7 @@ final readonly class ReportesContables
     public function control(string $hasta, bool $incluirOrigenes): array
     {
         $posteriores = $this->datos->tabla('co_asientos')->where('fecha', '>', $hasta)
+            ->where(fn (Builder $q) => $q->whereNull('origen')->orWhereNotIn('origen', ['rrhh.prestamo.historial', 'rrhh.prestamo.reversion']))
             ->selectRaw('count(*) as cantidad, max(fecha) as ultima_fecha')->first();
         $partidas = $this->datos->tabla('co_asientos')->where('co_asientos.fecha', '<=', $hasta)
             ->leftJoin('co_lineas', function ($join): void {
@@ -224,6 +225,7 @@ final readonly class ReportesContables
             ->selectRaw("coalesce(sum(case when asiento.fecha < ? then $neto else 0 end),0) as apertura", [$desde])
             ->selectRaw("coalesce(sum($neto),0) as cierre")->first();
         $porAsiento = $lineas->where('asiento.fecha', '>=', $desde)->whereNotNull('asiento.flujo')->where('asiento.flujo', '<>', 'traslado')
+            ->where(fn (Builder $q) => $q->whereNull('asiento.origen')->orWhereNotIn('asiento.origen', ['rrhh.prestamo.historial', 'rrhh.prestamo.reversion']))
             ->select('asiento.flujo', 'asiento.id')->selectRaw("sum($neto) as neto")->groupBy('asiento.flujo', 'asiento.id');
         $agrupadas = DB::query()->fromSub($porAsiento, 'movimientos')->select('flujo')
             ->selectRaw('sum(case when neto > 0 then neto else 0 end) as ingresos, sum(case when neto < 0 then -neto else 0 end) as egresos, sum(neto) as neto')

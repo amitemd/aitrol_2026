@@ -564,6 +564,7 @@ pub(super) mod pruebas {
     ) {
         let emitir =
             |db: &mut Conexion, titular, empresa_token, secreto: &str, alcance, vencido: bool| {
+                let secreto = format!("{secreto}-{empresa_token}-{titular}");
                 let huella = format!("{:x}", Sha256::digest(secreto.as_bytes()));
                 let id: u64 = db
                     .exec_first(

@@ -19,6 +19,7 @@ fn usuario(db: &mut Conexion, empresa: u64, nombre: &str, admin: bool) -> u64 {
 }
 
 fn token(db: &mut Conexion, empresa: u64, usuario: u64, alcance: &str, secreto: &str) -> String {
+    let secreto = format!("{secreto}-{empresa}-{usuario}");
     let huella = format!("{:x}", Sha256::digest(secreto.as_bytes()));
     let id: u64 = db.exec_first(
         "INSERT INTO personal_access_tokens (id_empresa,tokenable_type,tokenable_id,name,token,abilities)

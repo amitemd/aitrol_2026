@@ -114,6 +114,28 @@ final readonly class AsientosNomina
         ], $p->tipo === 'prestamo' ? 'inversion' : 'operacion');
     }
 
+    public function rectificarDesembolso(stdClass $prestamo, array $entrada): int
+    {
+        Gate::authorize('permiso', ['contabilidad.asientos.index', 'escribir']);
+        $original = $this->tabla('co_asientos')->where('origen', 'rrhh.prestamo')->where('id_origen', $prestamo->id)->lockForUpdate()->first();
+        abort_if(! $original || (int) $original->id !== (int) $entrada['asiento_original'] || $original->fecha === $entrada['fecha_desembolso'], 409, 'El asiento cambió o la fecha coincide. Actualiza el plan de cuotas.');
+        abort_if($this->datos->pagosPrestamo($prestamo->id)->exists(), 409, 'El préstamo tiene cobros o cuotas aplicadas. Revisa sus movimientos antes de rectificar.');
+        if ($this->datos->movimientosPrestamo($prestamo->id)->where('estado', '<>', 'rechazado')->where('inicio', '<', $entrada['fecha_desembolso'])->exists()) {
+            throw ValidationException::withMessages(['fecha_desembolso' => 'La fecha de entrega no puede ser posterior a una cuota vigente.']);
+        }
+        $partidas = $this->tabla('co_lineas')->where('id_asiento', $original->id)->orderBy('id')->get();
+        $lineas = $partidas->map(fn (stdClass $fila): array => [
+            'id_cuenta' => $fila->id_cuenta, 'debe' => $fila->debe, 'haber' => $fila->haber, 'detalle' => $fila->detalle,
+            'id_centro_costo' => $fila->id_centro_costo, 'movimiento_patrimonio' => $fila->movimiento_patrimonio,
+        ])->all();
+        abort_unless((int) $partidas->sum('debe') === (int) $prestamo->importe && (int) $partidas->sum('haber') === (int) $prestamo->importe, 409, 'Verifica el valor del asiento original y del préstamo.');
+        $motivo = 'Rectificación fecha préstamo #'.$prestamo->id.' · asiento '.$original->numero.' · '.$entrada['motivo'];
+        $this->libro->revertir($original->id, ['fecha' => $original->fecha, 'motivo' => $motivo], ['origen' => 'rrhh.prestamo.reversion', 'id_origen' => $original->id]);
+        $this->tabla('co_asientos')->where('id', $original->id)->update(['origen' => 'rrhh.prestamo.historial', 'id_origen' => $original->id, 'id_usuario_modificacion' => auth()->id(), 'updated_at' => now()]);
+
+        return $this->registrar('rrhh.prestamo', $prestamo->id, $entrada['fecha_desembolso'], $motivo, $lineas, $prestamo->tipo === 'prestamo' ? 'inversion' : 'operacion');
+    }
+
     private function activa(string $fecha): bool
     {
         return $this->tabla('co_integraciones')->where('activa', true)->where('fecha_inicio', '<=', $fecha)->exists();

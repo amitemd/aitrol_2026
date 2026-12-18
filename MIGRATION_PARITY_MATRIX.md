@@ -4,9 +4,10 @@
 
 | Flujo | Laravel y Rust | Verificación |
 | --- | --- | --- |
-| GET `/contabilidad/reportes/*` y GET `/api/v1/contabilidad/reportes/*` | Fecha efectiva del asiento, aislamiento de empresa, aviso de comprobantes posteriores y detección de partidas descuadradas. La API incorpora `control`. | Regresión SQLite con préstamo de USD 5.000 y siete reportes, dos cortes y saldo final cuadrado. |
+| GET `/contabilidad/reportes/*` y GET `/api/v1/contabilidad/reportes/*` | Fecha efectiva del asiento, aislamiento de empresa, aviso de comprobantes posteriores y detección de partidas descuadradas. La API incorpora `control`. | Regresión SQLite con préstamo de USD 5.000 y siete reportes, dos cortes y saldo final cuadrado. Bloque contable nativo web/API completado en PostgreSQL; la integración general falló después en el alta de ubicación. |
 | GET estado de situación financiera | Consulta SQL compartida de operaciones y vínculos de diario por origen. Los registros pendientes se identifican por módulo y primer ID. | Regresión de préstamo aprobado sin desembolso y préstamo contabilizado. El control incluye operaciones históricas y requiere revisión. |
 | POST `/rrhh/prestamos/{registro}/desembolso` y `/cobros` | Fecha de entrega efectiva, período abierto, cuentas auxiliares, registro único y validación de fecha de cobro. | Regresión SQLite de fecha futura, desembolso anticipado respecto al plan y resultados contables. |
+| POST `/rrhh/prestamos/{registro}/rectificar-desembolso` | Permisos de RR. HH. y escritura contable, reversión en fecha original, asiento nuevo de fecha real, vínculo vigente, motivo y atomicidad. La rectificación excluye del flujo bruto el par histórico compensado. | SQLite, rectificación de USD 5.000 del 22 al 18, ambos cortes cuadrados y rechazo de reintento. Integración nativa RR. HH. en PostgreSQL descartable con permiso de lectura rechazado, corrección, vínculo vigente y reintento. |
 
 ## Correcciones de nómina y pagos externos · 18 de diciembre de 2026
 

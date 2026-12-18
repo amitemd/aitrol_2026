@@ -601,6 +601,7 @@ pub(super) mod pruebas {
         db: &mut Conexion,
         pedir: &impl Fn(&str, &str, &str, &str, u16) -> String,
         empresa: u64,
+        empresa_ajena: u64,
         sesion: &str,
         periodo: u64,
         usuario: u64,
@@ -819,8 +820,8 @@ pub(super) mod pruebas {
             .unwrap();
         let ajeno: u64 = db.exec_first(
             "INSERT INTO co_centros_costos (id_empresa,codigo,nombre)
-             SELECT id,'DEMO','Centro de otra empresa' FROM erp_empresas WHERE id<>? ORDER BY id LIMIT 1 RETURNING id",
-            (empresa,),
+             VALUES (?,'DEMO','Centro de otra empresa') RETURNING id",
+            (empresa_ajena,),
         ).unwrap().unwrap();
         db.exec_drop(
             "UPDATE co_lineas SET id_centro_costo=? WHERE id_empresa=? AND id_asiento=? AND id_cuenta=?",

@@ -168,6 +168,22 @@ final readonly class PrestamoController
         return $request->wantsJson() ? response()->json(['data' => ['asiento' => $asiento]], 201) : to_route('rrhh.prestamos.cuotas', $registro);
     }
 
+    public function rectificarDesembolso(Request $request, int $registro): JsonResponse|RedirectResponse
+    {
+        $entrada = $request->validate([
+            'asiento_original' => 'required|integer|min:1', 'motivo' => 'required|string|max:120',
+            'fecha_desembolso' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.now('America/Guayaquil')->toDateString()],
+        ], ['fecha_desembolso.*' => 'Indica la fecha efectiva de entrega del dinero, hasta hoy.']);
+        $asiento = $this->datos->transaccion(function () use ($entrada, $registro): int {
+            $prestamo = $this->datos->registro($this->datos->procedimientos('prestamos'), $registro);
+            abort_unless($prestamo->estado === 'aprobado', 409, 'El préstamo debe estar aprobado.');
+
+            return $this->diario->rectificarDesembolso($prestamo, $entrada);
+        });
+
+        return $request->wantsJson() ? response()->json(['data' => ['asiento' => $asiento]], 201) : to_route('rrhh.prestamos.cuotas', $registro);
+    }
+
     public function programar(Request $request, int $registro): JsonResponse|RedirectResponse
     {
         // El valor calculado es informativo. Solo manda el último campo editado.

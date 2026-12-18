@@ -1631,7 +1631,7 @@ pub(crate) mod pruebas {
             (otra_empresa,),
         )
         .unwrap();
-        super::balance::pruebas::balance_web(db, pedir, empresa, sesion, periodo, actor);
+        super::balance::pruebas::balance_web(db, pedir, empresa, otra_empresa, sesion, periodo, actor);
         super::asientos::pruebas::asientos_web(db, pedir, empresa, actor, sesion, otra_sesion);
         super::pruebas_api::operaciones(db, pedir, empresa, otra_empresa);
     }

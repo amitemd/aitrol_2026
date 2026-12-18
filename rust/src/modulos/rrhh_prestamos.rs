@@ -46,6 +46,7 @@ pub(super) fn rutas() -> Router<Estado> {
             "/rrhh/prestamos/{registro}/desembolso",
             post(asientos::desembolso),
         )
+        .route("/rrhh/prestamos/{registro}/rectificar-desembolso", post(asientos::rectificar_desembolso))
 }
 
 struct Resumen {
