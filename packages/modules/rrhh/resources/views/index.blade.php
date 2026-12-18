@@ -86,7 +86,11 @@
                                                     <div class="small">{{ $flujo['cantidad'] }} {{ $registro->cantidad }}</div>
                                                 @endif
                                                 @if ($seccion === 'prestamos' && $registro->estado === 'aprobado')
-                                                    <div class="small">Saldo USD {{ DatosRrhh::importe($registro->importe - $registro->descontado) }}</div>
+                                                    <div class="fw-semibold">Saldo USD {{ DatosRrhh::importe($registro->importe - $registro->descontado) }}</div>
+                                                    <div class="small">Aplicado USD {{ DatosRrhh::importe($registro->descontado) }} · Programado USD {{ DatosRrhh::importe($registro->programado) }}</div>
+                                                    <div class="small">{{ $registro->asiento ? 'Asiento de desembolso N.º '.$registro->asiento : 'Sin asiento de desembolso' }}</div>
+                                                @elseif ($seccion === 'novedades' && $registro->tipo === 'cuota')
+                                                    <div class="small">Interés USD {{ DatosRrhh::importe($registro->interes_cuota) }} · Total USD {{ DatosRrhh::importe($registro->importe + $registro->interes_cuota) }}</div>
                                                 @endif
                                         @endswitch
                                     </td>
@@ -110,7 +114,10 @@
                                         @else
                                             <div class="d-inline-flex flex-wrap gap-1 justify-content-end">
                                                 <a class="btn btn-sm btn-outline-primary" href="{{ route($ruta.'.show', $registro->id) }}" data-ajax-open="Detalle de {{ mb_strtolower($titulo) }}">{{ __('Ver') }}</a>
-                                                @if (Gate::allows('permiso', [$permiso, 'actualizar']) && (! $procesable || $registro->estado === 'pendiente' || ($seccion === 'conceptos' && $registro->estado === 'aprobado')))
+                                                @if ($seccion === 'prestamos')
+                                                    <a class="btn btn-sm btn-outline-primary" href="{{ route('rrhh.prestamos.cuotas', $registro->id) }}" data-workspace-link="rrhh.prestamos.{{ $registro->id }}.cuotas" data-workspace-label="Plan de cuotas" data-workspace-forward>Cuotas</a>
+                                                @endif
+                                                @if (!isset($registro->tasa_anual_pb) && Gate::allows('permiso', [$permiso, 'actualizar']) && (! $procesable || $registro->estado === 'pendiente' || ($seccion === 'conceptos' && $registro->estado === 'aprobado')))
                                                     <a class="btn btn-sm btn-outline-secondary" href="{{ route($ruta.'.edit', $registro->id) }}" data-ajax-open="{{ __('Editar registro') }}">{{ $seccion === 'conceptos' && $registro->estado === 'aprobado' ? 'Cambiar estado' : 'Editar' }}</a>
                                                 @endif
                                                 @if ($procesable && $registro->estado === 'pendiente' && Gate::allows('permiso', [$permiso, 'actualizar']))

@@ -10,7 +10,7 @@ use stdClass;
 
 final readonly class Nomina
 {
-    public function __construct(private DatosRrhh $datos) {}
+    public function __construct(private DatosRrhh $datos, private AsientosNomina $diario) {}
 
     public function abrir(string $mes): int
     {
@@ -24,18 +24,32 @@ final readonly class Nomina
         });
     }
 
-    public function cambiarEstado(int $id, string $accion, ?string $referencia): void
+    public function cambiarEstado(int $id, string $accion, ?string $referencia, array $entrada = []): void
     {
-        $this->datos->transaccion(function () use ($id, $accion, $referencia): void {
+        $this->datos->transaccion(function () use ($id, $accion, $referencia, $entrada): void {
             $nomina = $this->datos->registro($this->datos->tabla('rh_nominas'), $id);
+            if ($accion === 'devengar') {
+                abort_unless(in_array($nomina->estado, ['cerrada', 'pagada'], true), 409, 'Primero cierra la nómina.');
+                $this->diario->devengar($nomina, $entrada, true);
+
+                return;
+            }
+            if ($accion === 'contabilizar_pago') {
+                abort_unless($nomina->estado === 'pagada', 409, 'El pago aún no está registrado.');
+                $this->diario->pago($nomina, $entrada, true);
+
+                return;
+            }
             if ($accion === 'cerrar') {
                 abort_unless($nomina->estado === 'borrador', 409, 'Esta nómina ya fue cerrada.');
                 $this->cerrar($nomina);
+                $this->diario->devengar($nomina, $entrada, false);
 
                 return;
             }
 
             abort_unless($nomina->estado === 'cerrada', 409, 'Solo se puede confirmar el pago de una nómina cerrada.');
+            $this->diario->pago($nomina, $entrada + ['referencia' => $referencia], false);
             $this->datos->tabla('rh_nominas')->where('id', $id)->update([
                 'estado' => 'pagada', 'pagada_por' => auth()->id(), 'pagada_at' => now(),
                 'referencia_pago' => $referencia, 'updated_at' => now(),
@@ -79,6 +93,9 @@ final readonly class Nomina
                 return $tramo->sueldo * $dias;
             });
             $sueldo = intdiv($base + intdiv($mes->daysInMonth, 2), $mes->daysInMonth);
+            if ($porEmpleado->get($empleado, collect())->where('es_anticipo', true)->sum('importe') > intdiv($sueldo, 10)) {
+                throw ValidationException::withMessages(['estado' => 'Los anticipos superan el 10 % del sueldo del mes. Revisa las cuotas antes de cerrar.']);
+            }
             $lineas = [[
                 'concepto' => 'Sueldo base proporcional a días calendario', 'tipo' => 'ingreso',
                 'importe' => $sueldo,
@@ -97,7 +114,14 @@ final readonly class Nomina
                     'tipo' => in_array($item->tipo, ['cuota', 'descuento'], true) ? 'descuento' : 'ingreso',
                     'importe' => (int) $item->importe,
                     'id_novedad' => $item->id,
-                ];
+                ] + ($item->tipo === 'cuota' ? ['id_prestamo' => $item->id_prestamo, 'componente' => 'capital'] : []);
+                if ($item->tipo === 'cuota' && $item->interes_cuota > 0) {
+                    $lineas[] = [
+                        'concepto' => 'Interés préstamo #'.$item->id_prestamo, 'tipo' => 'descuento',
+                        'importe' => $item->interes_cuota, 'componente' => 'interes', 'id_prestamo' => $item->id_prestamo,
+                        'id_novedad' => $item->id,
+                    ];
+                }
             }
             $conceptos = collect($lineas)->groupBy('tipo');
             $ingresos = (int) $conceptos->get('ingreso', collect())->sum('importe');
@@ -122,6 +146,13 @@ final readonly class Nomina
         foreach ($incidencias->where('tipo', 'cuota')->groupBy('id_prestamo') as $id => $cuotas) {
             $prestamo = $this->datos->registro($this->datos->procedimientos('prestamos')->where('estado', 'aprobado'), (int) $id);
             $cobrado = $this->datos->procedimientos('novedades')->where('id_prestamo', $id)->whereNotNull('id_nomina')->sum('importe');
+            foreach ($cuotas as $cuota) {
+                $cuota->es_anticipo = $prestamo->tipo === 'anticipo';
+                if ($cuota->id_empleado !== $prestamo->id_empleado || ($cuota->es_anticipo && $cuota->tasa_anual_pb > 0)
+                    || (int) $cuota->interes_cuota !== intdiv(($prestamo->importe - $cobrado) * (int) $cuota->tasa_anual_pb + 60000, 120000)) {
+                    throw ValidationException::withMessages(['estado' => 'La cuota no corresponde al titular o saldo. Revisa los períodos anteriores.']);
+                }
+            }
             if ($cobrado + $cuotas->sum('importe') > $prestamo->importe) {
                 throw ValidationException::withMessages(['estado' => 'Una cuota de préstamo o anticipo supera el saldo pendiente.']);
             }

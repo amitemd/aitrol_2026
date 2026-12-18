@@ -134,6 +134,7 @@
                 keepalive: true,
             }).catch(() => {});
         }
+        const reabrirListado = active !== key && selected.cargada && /^rrhh\.(prestamos|novedades|nomina|roles)\.index$/.test(key);
         active = key;
         bar.hidden = tabs.size === 1;
         for (const [id, tab] of tabs) {
@@ -142,6 +143,10 @@
         }
         if (!selected.cargada && !selected.frame) {
             cargarPestana(selected, key);
+        }
+        if (reabrirListado) {
+            const doc = selected.frame ? selected.frame.contentDocument : document;
+            doc?.querySelector('[data-ajax-list]')?.dispatchEvent(new Event('aitrol:refrescar-listado'));
         }
         if (focus && !bar.hidden) {
             selected.button.focus({ preventScroll: true });

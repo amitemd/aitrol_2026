@@ -7,6 +7,7 @@ use Aitrol\Clientes\Domain\ValueObjects\TipoIdentificacion;
 use App\Models\Persona;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
@@ -15,30 +16,56 @@ final readonly class GestionPersonal
 {
     public function __construct(private DatosRrhh $datos) {}
 
-    public function guardar(string $seccion, ?int $registro, array $campos): void
+    public function guardar(string $seccion, ?int $registro, array $campos, array $adjuntos = []): void
     {
-        $this->datos->transaccion(function () use ($seccion, $registro, $campos): void {
-            $consulta = $this->consulta($seccion);
-            $actual = $registro === null ? null : $this->datos->registro(clone $consulta, $registro);
-            if (isset(config('rrhh.procesos')[$seccion]) && $seccion !== 'organizacion') {
-                abort_if($actual !== null && $actual->estado !== 'pendiente', 409, 'El registro ya fue resuelto.');
-            }
+        $nuevos = [];
+        try {
+            $this->datos->transaccion(function () use ($seccion, $registro, $campos, $adjuntos, &$nuevos): void {
+                $consulta = $this->consulta($seccion);
+                $actual = $registro === null ? null : $this->datos->registro(clone $consulta, $registro);
+                abort_if(isset($actual->tasa_anual_pb), 409, 'La cuota pertenece a un plan. Resuélvela en Novedades.');
+                if (isset(config('rrhh.procesos')[$seccion]) && $seccion !== 'organizacion') {
+                    abort_if($actual !== null && $actual->estado !== 'pendiente', 409, 'El registro ya fue resuelto.');
+                }
 
-            if (isset($campos['id_empleado'])) {
-                $this->datos->registro($this->datos->tabla('rh_empleados'), (int) $campos['id_empleado']);
-            }
-            $campos = match ($seccion) {
-                'empleados' => $this->empleado($campos, $registro, $actual),
-                'contratos' => $this->contrato($campos, $registro, $actual?->id_empleado),
-                default => $this->proceso($seccion, $campos),
-            };
-            if ($registro === null) {
-                $this->datos->insertar($consulta->from, $campos);
+                if (isset($campos['id_empleado'])) {
+                    $this->datos->registro($this->datos->tabla('rh_empleados'), (int) $campos['id_empleado']);
+                }
+                $campos = match ($seccion) {
+                    'empleados' => $this->empleado($campos, $registro, $actual),
+                    'contratos' => $this->contrato($campos, $registro, $actual?->id_empleado),
+                    default => $this->proceso($seccion, $campos, $registro),
+                };
+                if ($seccion === 'empleados' && $adjuntos !== []) {
+                    $documentos = json_decode($actual?->documentos ?? '[]', true, flags: JSON_THROW_ON_ERROR) ?? [];
+                    foreach ($adjuntos as $categoria => $archivos) {
+                        foreach ($archivos as $archivo) {
+                            $ruta = $archivo->store('rrhh/empleados', 'local');
+                            if (! $ruta) {
+                                throw new \RuntimeException('No se pudo guardar el documento del empleado.');
+                            }
+                            $nuevos[] = $ruta;
+                            $documentos[] = [
+                                'id' => (string) Str::uuid(), 'categoria' => $categoria,
+                                'nombre' => Str::limit(preg_replace('/[\x00-\x1F\x7F\/\\\\]/u', '', $archivo->getClientOriginalName()) ?: 'Documento', 180, ''),
+                                'ruta' => $ruta, 'fecha' => now()->toDateString(), 'cargado_por' => auth()->id(),
+                            ];
+                        }
+                    }
+                    $campos['documentos'] = json_encode($documentos, JSON_THROW_ON_ERROR);
+                }
+                if ($registro === null) {
+                    $this->datos->insertar($consulta->from, $campos);
 
-                return;
-            }
-            $consulta->where('id', $registro)->update($campos + ['updated_at' => now()]);
-        });
+                    return;
+                }
+                $consulta->where('id', $registro)->update($campos + ['updated_at' => now()]);
+            }, $adjuntos === [] ? 3 : 1);
+        } catch (\Throwable $error) {
+            Storage::disk('local')->delete($nuevos);
+
+            throw $error;
+        }
     }
 
     public function consulta(string $seccion): Builder
@@ -58,6 +85,15 @@ final readonly class GestionPersonal
             abort_unless($actual->estado === 'pendiente', 409, 'El registro ya fue resuelto.');
             if ($estado === 'aprobado') {
                 $this->validarMesAbierto($seccion, $actual->inicio);
+                if ($seccion === 'novedades' && $actual->tipo === 'cuota' && $actual->tasa_anual_pb > 0) {
+                    $prestamo = $this->datos->registro($this->datos->procedimientos('prestamos'), $actual->id_prestamo);
+                    $cuotas = $this->datos->procedimientos('novedades')->where('tipo', 'cuota')->where('id_prestamo', $prestamo->id);
+                    $saldo = $prestamo->importe - (clone $cuotas)->whereNotNull('id_nomina')->sum('importe');
+                    if ($cuotas->whereNull('id_nomina')->where('inicio', '<', $actual->inicio)->whereIn('estado', ['pendiente', 'aprobado'])->exists()
+                        || intdiv($saldo * $actual->tasa_anual_pb + 60000, 120000) !== (int) $actual->interes_cuota) {
+                        throw ValidationException::withMessages(['estado' => 'Revisa las cuotas anteriores y el saldo antes de aprobar el interés de este mes.']);
+                    }
+                }
             }
             if ($estado === 'aprobado' && $seccion === 'permisos') {
                 $aprobados = $this->datos->procedimientos('permisos')->where('id_empleado', $actual->id_empleado)->where('estado', 'aprobado');
@@ -94,7 +130,10 @@ final readonly class GestionPersonal
 
     private function empleado(array $campos, ?int $registro, ?\stdClass $actual): array
     {
-        $campos['codigo'] = Str::upper($campos['codigo']);
+        $campos['codigo'] = Str::upper($campos['codigo'] ?? $actual?->codigo ?? '');
+        if ($campos['codigo'] === '') {
+            $campos['codigo'] = $this->datos->codigoEmpleadoAutomatico();
+        }
         if ($this->datos->codigoEmpleadoOcupado($campos['codigo'], $registro)) {
             throw ValidationException::withMessages(['codigo' => 'El código ya está asignado en esta empresa.']);
         }
@@ -157,7 +196,7 @@ final readonly class GestionPersonal
         return $campos;
     }
 
-    private function proceso(string $seccion, array $campos): array
+    private function proceso(string $seccion, array $campos, ?int $registro): array
     {
         $this->validarMesAbierto($seccion, $campos['inicio'] ?? null);
         $campos['seccion'] = $seccion;
@@ -165,7 +204,12 @@ final readonly class GestionPersonal
         if ($campos['id_prestamo'] !== null) {
             $prestamo = $this->datos->procedimientos('prestamos')->where('estado', 'aprobado')
                 ->where('id_empleado', $campos['id_empleado'])->where('inicio', '<=', $campos['inicio']);
-            $this->datos->registro($prestamo, (int) $campos['id_prestamo']);
+            $titular = $this->datos->registro($prestamo, (int) $campos['id_prestamo']);
+            $ocupado = $this->datos->procedimientos('novedades')->where('tipo', 'cuota')->where('id_prestamo', $titular->id)
+                ->whereIn('estado', ['pendiente', 'aprobado'])->where('id', '<>', $registro ?? 0)->sum('importe');
+            if ($ocupado + DatosRrhh::centavos($campos['importe']) > $titular->importe) {
+                throw ValidationException::withMessages(['importe' => 'Las cuotas superan el capital disponible.']);
+            }
         }
         if (isset($campos['importe'])) {
             $campos['importe'] = DatosRrhh::centavos($campos['importe']);

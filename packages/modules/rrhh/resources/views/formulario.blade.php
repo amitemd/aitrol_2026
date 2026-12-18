@@ -4,7 +4,7 @@
     use Aitrol\Rrhh\Application\DatosRrhh;
     $ruta = 'rrhh.'.$seccion;
     $pestanas = match ($seccion) {
-        'empleados' => ['general' => ['Datos personales', 'bi-person'], 'laboral' => ['Información laboral', 'bi-diagram-3']],
+        'empleados' => ['general' => ['Datos personales', 'bi-person'], 'laboral' => ['Información laboral', 'bi-diagram-3'], 'ubicacion' => ['Ubicación y contacto', 'bi-geo-alt'], 'formacion' => ['Formación', 'bi-mortarboard'], 'documentos' => ['Documentos', 'bi-folder2-open']],
         'contratos' => ['general' => ['Contrato', 'bi-file-earmark-text'], 'laboral' => ['Condiciones laborales', 'bi-wallet2']],
         default => [],
     };
@@ -12,6 +12,14 @@
         ? ['ingreso', 'salida', 'id_departamento', 'id_cargo']
         : ['sueldo', 'horas_semanales']);
     $grupos = $pestanas ? ['general' => array_diff_key($campos, $laborales), 'laboral' => array_intersect_key($campos, $laborales)] : ['general' => $campos];
+    if ($seccion === 'empleados') {
+        $ubicacion = array_flip(['id_ciudad', 'direccion', 'telefono', 'correo_personal']);
+        $formacion = array_flip(['nivel_estudios', 'profesion', 'institucion_formacion', 'formacion_adicional']);
+        $grupos['general'] = array_diff_key($grupos['general'], $ubicacion, $formacion);
+        $grupos['ubicacion'] = array_intersect_key($campos, $ubicacion);
+        $grupos['formacion'] = array_intersect_key($campos, $formacion);
+        $grupos['documentos'] = [];
+    }
     $conInterruptor = in_array($seccion, ['conceptos', 'organizacion'], true);
     $estado = match ($seccion) {
         'nomina' => 'Borrador',
@@ -25,7 +33,7 @@
     @include('rrhh::cabecera')
     <div class="app-content">
         <div class="container-fluid">
-            <form class="card" method="POST" data-ajax-form data-usuario-form action="{{ $registro ? route($ruta.'.update', $registro->id) : route($ruta.'.store') }}">
+            <form class="card" method="POST" data-ajax-form data-usuario-form @if ($seccion === 'empleados') enctype="multipart/form-data" @endif action="{{ $registro ? route($ruta.'.update', $registro->id) : route($ruta.'.store') }}">
                 @csrf
                 @if ($registro)
                     @method('PUT')
@@ -47,7 +55,7 @@
                         @include('partials.pestanas-ficha', ['pestanas' => $pestanas, 'contexto' => 'rrhh'])
                     @endif
                     @foreach ($grupos as $grupo => $camposGrupo)
-                    @continue($camposGrupo === [])
+                    @continue($camposGrupo === [] && $grupo !== 'documentos')
                     <section class="ficha-bloque" @if ($pestanas) id="rrhh-{{ $grupo }}" role="tabpanel" aria-labelledby="rrhh-tab-{{ $grupo }}" data-usuario-panel="{{ $grupo }}" @endif>
                         @include('partials.ficha-bloque-titulo', ['tituloBloque' => $pestanas[$grupo][0] ?? config('rrhh.secciones.'.$seccion.'.0'), 'iconoBloque' => $pestanas[$grupo][1] ?? config('rrhh.secciones.'.$seccion.'.1')])
                         <div class="row g-3">
@@ -60,6 +68,10 @@
                             }
                             $valor = old($clave, $valor);
                         @endphp
+                        @if ($tipo === 'ubicacion')
+                            @include('partials.ubicacion-selects', ['idCiudad' => $valor])
+                            @continue
+                        @endif
                         <div class="{{ $tipo === 'textarea' ? 'col-12' : 'col-md-6 col-xl-4' }}">
                             <label class="form-label" for="rrhh-{{ $clave }}">{{ __($etiqueta) }}</label>
                             @if ($tipo === 'textarea')
@@ -78,12 +90,17 @@
                                 ])
                             @else
                                 <input class="form-control @error($clave) is-invalid @enderror" type="{{ $tipo }}" id="rrhh-{{ $clave }}"
-                                    name="{{ $clave }}" value="{{ $valor }}" @required($obligatorio) @if ($tipo === 'number') step="0.01" min="0" @endif>
+                                    name="{{ $clave }}" value="{{ $valor }}" @required($obligatorio) @if ($tipo === 'number') step="0.01" min="0" @endif
+                                    @if ($clave === 'codigo' && $seccion === 'empleados') maxlength="30" placeholder="Automático al guardar" @endif>
+                                @if ($clave === 'codigo' && $seccion === 'empleados')<small class="form-text">Código único por empresa. Puedes personalizarlo.</small>@endif
                             @endif
                             @error($clave)<div class="invalid-feedback">{{ $message }}</div>@enderror
                         </div>
                     @endforeach
                         </div>
+                        @if ($seccion === 'empleados' && in_array($grupo, ['formacion', 'documentos'], true))
+                            @include('rrhh::adjuntos-empleado', ['categorias' => config('rrhh.documentos_empleado.'.$grupo), 'registro' => $registro])
+                        @endif
                     </section>
                     @endforeach
                 </div>

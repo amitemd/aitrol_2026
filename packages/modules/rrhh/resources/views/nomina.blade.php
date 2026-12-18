@@ -32,6 +32,7 @@
                                 @csrf
                                 @method('PATCH')
                                 <input type="hidden" name="estado" value="cerrar">
+                                @include('rrhh::cuentas-nomina', ['esPago' => false])
                                 <button type="submit" class="btn btn-primary">Cerrar y emitir roles</button>
                             </form>
                         @endcan
@@ -59,6 +60,9 @@
                                 @csrf
                                 @method('PATCH')
                                 <input type="hidden" name="estado" value="pagar">
+                                @if ($devengo && $neto > 0)
+                                    @include('rrhh::cuentas-nomina', ['esPago' => true])
+                                @endif
                                 <div>
                                     <label class="form-label" for="rrhh-pago">Referencia del pago efectuado</label>
                                     <input class="form-control" id="rrhh-pago" name="referencia" maxlength="80" required>
@@ -70,6 +74,31 @@
                         <p class="card-footer mb-0">Referencia del pago {{ $nomina->referencia_pago }}</p>
                     @endif
                 @endif
+                <div class="card-footer">
+                    @if ($devengo)
+                        Devengo · @include('rrhh::asiento', ['asiento' => $devengo])
+                        @if ($pago)
+                            · Pago · @include('rrhh::asiento', ['asiento' => $pago])
+                        @elseif ($neto > 0)
+                            · Sin asiento de pago
+                        @endif
+                    @else
+                        Sin asiento de devengo. Para descontar cuotas del plan, contabiliza primero el desembolso.
+                    @endif
+                    @if ($nomina->estado !== 'borrador' && (!$devengo || ($nomina->estado === 'pagada' && !$pago && $neto > 0)) && Gate::allows('permiso', ['rrhh.nomina.index', 'actualizar']) && Gate::allows('permiso', ['contabilidad.asientos.index', 'escribir']))
+                        <details>
+                            <summary>{{ $devengo ? 'Contabilizar pago registrado' : 'Contabilizar roles emitidos' }}</summary>
+                            <p>Verifica primero que el movimiento no se haya contabilizado manualmente.</p>
+                            <form method="POST" action="{{ route('rrhh.nomina.estado', $nomina->id) }}" data-ajax-form>
+                                @csrf
+                                @method('PATCH')
+                                <input type="hidden" name="estado" value="{{ $devengo ? 'contabilizar_pago' : 'devengar' }}">
+                                @include('rrhh::cuentas-nomina', ['esPago' => (bool) $devengo])
+                                <button class="btn btn-primary">Registrar asiento</button>
+                            </form>
+                        </details>
+                    @endif
+                </div>
             </section>
         </div>
     </div>

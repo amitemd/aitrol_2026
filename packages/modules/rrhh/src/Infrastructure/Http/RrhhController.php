@@ -3,6 +3,7 @@
 namespace Aitrol\Rrhh\Infrastructure\Http;
 
 use Aitrol\Clientes\Domain\ValueObjects\TipoIdentificacion;
+use Aitrol\Rrhh\Application\AsientosNomina;
 use Aitrol\Rrhh\Application\DatosRrhh;
 use Aitrol\Rrhh\Application\GestionPersonal;
 use Aitrol\Rrhh\Application\Nomina;
@@ -11,8 +12,11 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use stdClass;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -42,12 +46,23 @@ final readonly class RrhhController
                 ->select('rh_procesos.*', 'e.nombre as empleado'), ['rh_procesos.titulo', 'e.nombre']],
         };
         if ($seccion === 'prestamos') {
-            $cuotas = $this->datos->procedimientos('novedades')->whereColumn('id_prestamo', 'prestamo.id')
-                ->whereNotNull('id_nomina')->selectRaw('coalesce(sum(importe), 0)');
-            $consulta->join('rh_procesos as prestamo', 'prestamo.id', '=', 'rh_procesos.id')->selectSub($cuotas, 'descontado');
+            $busqueda = [...$busqueda, 'e.identificacion', 'rh_procesos.estado'];
+            $cuotas = DB::table('rh_procesos as c')->whereColumn('c.id_prestamo', 'rh_procesos.id')
+                ->whereColumn('c.id_empresa', 'rh_procesos.id_empresa')->whereColumn('c.id_sucursal', 'rh_procesos.id_sucursal')
+                ->where('c.seccion', 'novedades')->where('c.tipo', 'cuota')->selectRaw('coalesce(sum(c.importe), 0)');
+            $consulta->selectSub((clone $cuotas)->whereNotNull('c.id_nomina'), 'descontado')
+                ->selectSub($cuotas->whereNull('c.id_nomina')->whereIn('c.estado', ['pendiente', 'aprobado']), 'programado')
+                ->selectSub(DB::table('co_asientos')->whereColumn('id_empresa', 'rh_procesos.id_empresa')
+                    ->whereColumn('id_origen', 'rh_procesos.id')->where('origen', 'rrhh.prestamo')->select('numero'), 'asiento');
         }
         if (isset($filtros['q'])) {
-            $consulta->where(function (Builder $q) use ($busqueda, $filtros): void {
+            $consulta->where(function (Builder $q) use ($busqueda, $filtros, $seccion): void {
+                if ($seccion === 'prestamos' && preg_match('/^\d{1,7}(?:[.,]\d{1,2})?$/D', $filtros['q'])) {
+                    $q->orWhere('rh_procesos.importe', DatosRrhh::centavos(str_replace(',', '.', $filtros['q'])));
+                    if (ctype_digit($filtros['q'])) {
+                        $q->orWhere('rh_procesos.id', $filtros['q']);
+                    }
+                }
                 foreach ($busqueda as $campo) {
                     $q->orWhereLike($campo, '%'.$filtros['q'].'%');
                 }
@@ -63,6 +78,7 @@ final readonly class RrhhController
         $seccion = $request->route('seccion');
         $id = $request->route('registro');
         $registro = $id === null ? null : $this->datos->registro($this->gestion->consulta($seccion), (int) $id);
+        abort_if(isset($registro->tasa_anual_pb), 409, 'La cuota pertenece a un plan. Resuélvela en Novedades.');
         if ($seccion === 'empleados' && isset($registro->id_persona)) {
             $persona = Persona::find($registro->id_persona);
             if ($persona !== null && $persona->id_tipo_identificacion !== null) {
@@ -88,11 +104,24 @@ final readonly class RrhhController
             if (($valor = $registro->{$clave} ?? null) === null) {
                 continue;
             }
+            if ($clave === 'id_ciudad') {
+                $ubicacion = DB::table('ciudades')->join('provincias', 'provincias.id', '=', 'ciudades.id_provincia')
+                    ->join('paises', 'paises.id', '=', 'provincias.id_pais')->where('ciudades.id', $valor)
+                    ->first(['ciudades.nombre as ciudad', 'provincias.nombre as provincia', 'paises.nombre as pais']);
+                $campos[$campo[0]] = $ubicacion ? implode(', ', (array) $ubicacion) : '';
+
+                continue;
+            }
             $campos[$campo[0]] = match (true) {
                 $campo[1] === 'select' => $campo[3][$valor] ?? $valor,
                 in_array($clave, ['importe', 'sueldo'], true) => 'USD '.DatosRrhh::importe((int) $valor),
                 default => $valor,
             };
+        }
+        if ($seccion === 'novedades' && $registro->tipo === 'cuota') {
+            $campos['Interés'] = 'USD '.DatosRrhh::importe($registro->interes_cuota);
+            $campos['Descuento total'] = 'USD '.DatosRrhh::importe($registro->importe + $registro->interes_cuota);
+            $campos['Autorización'] = $registro->autorizacion_descuento ?? '';
         }
         if (isset($registro->estado) && $seccion !== 'organizacion') {
             $campos['Estado'] = config('rrhh.procesos.'.$seccion.'.estados.'.$registro->estado, ucfirst($registro->estado));
@@ -103,7 +132,19 @@ final readonly class RrhhController
 
         return view('partials.detalle-ficha-simple', [
             'titulo' => config('rrhh.secciones.'.$seccion.'.0'), 'volver' => route('rrhh.'.$seccion.'.index'), 'campos' => $campos,
+            'archivosFicha' => $seccion === 'empleados' ? collect(json_decode($registro->documentos ?? '[]', true) ?? [])->map(fn (array $archivo) => ['nombre' => $archivo['nombre'], 'url' => route('rrhh.empleados.documento', [$registro->id, $archivo['id']])])->all() : [],
         ]);
+    }
+
+    public function documento(int $registro, string $archivo): StreamedResponse
+    {
+        $empleado = $this->datos->registro($this->datos->tabla('rh_empleados'), $registro);
+        $documento = collect(json_decode($empleado->documentos ?? '[]', true) ?? [])->firstWhere('id', $archivo);
+        abort_unless($documento && preg_match('#\Arrhh/empleados/[A-Za-z0-9_-]+\.(?:pdf|jpe?g|png)\z#Di', $documento['ruta'] ?? ''), 404);
+        $disco = Storage::disk('local');
+        abort_unless($disco->exists($documento['ruta']), 404);
+
+        return $disco->download($documento['ruta'], $documento['nombre'], ['Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
     }
 
     public function guardar(Request $request): RedirectResponse|JsonResponse
@@ -120,11 +161,16 @@ final readonly class RrhhController
         $fecha = ['required', 'date_format:Y-m-d'];
         $reglas = match ($seccion) {
             'empleados' => [
-                'codigo' => ['required', 'regex:/^[A-Za-z0-9_-]{1,30}$/'], 'nombre' => ['required', 'string', 'max:160'],
+                'codigo' => ['nullable', 'regex:/^[A-Za-z0-9_-]{1,30}$/'], 'nombre' => ['required', 'string', 'max:160'],
                 'tipo_identificacion' => ['nullable', Rule::enum(TipoIdentificacion::class)],
                 'identificacion' => ['nullable', 'string', 'max:40'], 'correo' => ['nullable', 'email', 'max:150'],
                 'ingreso' => $fecha, 'salida' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:ingreso'],
                 'id_departamento' => ['nullable', 'integer', 'min:1'], 'id_cargo' => ['nullable', 'integer', 'min:1'],
+                'id_ciudad' => ['nullable', 'integer', 'exists:ciudades,id'], 'direccion' => ['nullable', 'string', 'max:250'],
+                'telefono' => ['nullable', 'string', 'max:40'], 'correo_personal' => ['nullable', 'email', 'max:150'],
+                'nivel_estudios' => ['nullable', Rule::in(array_keys(config('rrhh.niveles_estudio')))],
+                'profesion' => ['nullable', 'string', 'max:160'], 'institucion_formacion' => ['nullable', 'string', 'max:160'],
+                'formacion_adicional' => ['nullable', 'string', 'max:3000'],
             ],
             'contratos' => [
                 'id_empleado' => ['required', 'integer', 'min:1'], 'tipo' => ['required', 'string', 'max:40'],
@@ -152,7 +198,23 @@ final readonly class RrhhController
         if (in_array($seccion, ['conceptos', 'organizacion'], true)) {
             $reglas['activo'] = ['sometimes', 'boolean'];
         }
+        $categorias = $seccion === 'empleados' ? array_merge(...array_values(config('rrhh.documentos_empleado'))) : [];
+        foreach ($categorias as $categoria => $etiqueta) {
+            $reglas['adjuntos_'.$categoria] = ['nullable', 'array', 'max:5'];
+            $reglas['adjuntos_'.$categoria.'.*'] = ['file', 'mimes:pdf,jpg,jpeg,png', 'max:8192'];
+        }
         $datos = $request->validate($reglas);
+        $adjuntos = [];
+        foreach ($categorias as $categoria => $etiqueta) {
+            $campo = 'adjuntos_'.$categoria;
+            if (! empty($datos[$campo])) {
+                $adjuntos[$categoria] = $datos[$campo];
+            }
+            unset($datos[$campo]);
+        }
+        if (array_sum(array_map('count', $adjuntos)) > 5) {
+            throw ValidationException::withMessages(['adjuntos' => 'Selecciona hasta cinco documentos por registro.']);
+        }
         if ($seccion === 'conceptos') {
             $datos += ['importe' => null, 'cantidad' => null];
         }
@@ -161,7 +223,7 @@ final readonly class RrhhController
 
             return $this->resultado($request, 'Nómina preparada para revisión.', 'rrhh.nomina.show', [$id]);
         }
-        $this->gestion->guardar($seccion, $request->route('registro') === null ? null : (int) $request->route('registro'), $datos);
+        $this->gestion->guardar($seccion, $request->route('registro') === null ? null : (int) $request->route('registro'), $datos, $adjuntos);
 
         return $this->resultado($request, 'Registro guardado.', 'rrhh.'.$seccion.'.index');
     }
@@ -172,10 +234,16 @@ final readonly class RrhhController
         $id = (int) $request->route('registro');
         if ($seccion === 'nomina') {
             $datos = $request->validate([
-                'estado' => ['required', 'in:cerrar,pagar'],
+                'estado' => ['required', 'in:cerrar,pagar,devengar,contabilizar_pago'],
+                'banco' => 'nullable|integer',
+                'fecha_pago' => 'nullable|date_format:Y-m-d',
+                'gasto' => 'nullable|integer',
+                'otros' => 'nullable|integer',
+                'intereses' => 'nullable|integer',
+                'sueldos' => 'nullable|integer',
                 'referencia' => ['exclude_unless:estado,pagar', 'required', 'string', 'max:80'],
             ]);
-            $this->nominas->cambiarEstado($id, $datos['estado'], $datos['referencia'] ?? null);
+            $this->nominas->cambiarEstado($id, $datos['estado'], $datos['referencia'] ?? null, $datos);
 
             return $this->resultado($request, 'Estado de nómina actualizado.', 'rrhh.nomina.show', [$id]);
         }
@@ -192,12 +260,17 @@ final readonly class RrhhController
             : to_route($ruta, $parametros)->with('status', $mensaje);
     }
 
-    public function nomina(int $registro): View
+    public function nomina(int $registro, AsientosNomina $diario): View
     {
         $nomina = $this->datos->registro($this->datos->tabla('rh_nominas'), $registro);
         $roles = $this->datos->tabla('rh_roles')->where('id_nomina', $registro)->orderBy('empleado')->orderBy('id')->paginate(30);
 
-        return view('rrhh::nomina', compact('nomina', 'roles'));
+        $cuentas = $diario->cuentas();
+        $devengo = $diario->buscar('rrhh.nomina', $registro);
+        $pago = $diario->buscar('rrhh.pago', $registro);
+        $neto = $this->datos->tabla('rh_roles')->where('id_nomina', $registro)->sum('neto');
+
+        return view('rrhh::nomina', compact('nomina', 'roles', 'cuentas', 'devengo', 'pago', 'neto'));
     }
 
     public function rol(int $registro): View
@@ -237,13 +310,18 @@ final readonly class RrhhController
 
         return match ($seccion) {
             'empleados' => [
-                'codigo' => ['Código', 'text', true], 'nombre' => ['Nombre completo', 'text', true],
+                'codigo' => ['Código de empleado', 'text', false], 'nombre' => ['Nombre completo', 'text', true],
                 'tipo_identificacion' => ['Tipo de identificación', 'select', false,
                     collect(TipoIdentificacion::cases())->mapWithKeys(fn (TipoIdentificacion $tipo): array => [$tipo->value => $tipo->etiqueta()])],
                 'identificacion' => ['Identificación', 'text', false], 'correo' => ['Correo de trabajo', 'email', false],
                 'ingreso' => ['Fecha de ingreso', 'date', true], 'salida' => ['Fecha de salida', 'date', false],
                 'id_departamento' => ['Departamento', 'select', false, $organizacion('departamento', $registro?->id_departamento)],
                 'id_cargo' => ['Cargo', 'select', false, $organizacion('cargo', $registro?->id_cargo)],
+                'id_ciudad' => ['Ubicación', 'ubicacion', false], 'direccion' => ['Dirección residencial', 'text', false],
+                'telefono' => ['Teléfono personal', 'tel', false], 'correo_personal' => ['Correo personal', 'email', false],
+                'nivel_estudios' => ['Nivel de estudios', 'select', false, config('rrhh.niveles_estudio')],
+                'profesion' => ['Profesión o especialidad', 'text', false], 'institucion_formacion' => ['Institución de formación', 'text', false],
+                'formacion_adicional' => ['Estudios adicionales y capacitaciones', 'textarea', false],
             ],
             'contratos' => [
                 'id_empleado' => $empleado(), 'tipo' => ['Modalidad contractual', 'text', true],

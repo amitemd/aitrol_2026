@@ -30,7 +30,17 @@ final readonly class DatosRrhh
     public function codigoEmpleadoOcupado(string $codigo, ?int $excluir): bool
     {
         return DB::table('rh_empleados')->where('id_empresa', $this->empresa->id())
-            ->where('codigo', $codigo)->when($excluir !== null, fn (Builder $q) => $q->where('id', '<>', $excluir))->exists();
+            ->whereRaw('UPPER(codigo) = ?', [$codigo])->when($excluir !== null, fn (Builder $q) => $q->where('id', '<>', $excluir))->exists();
+    }
+
+    public function codigoEmpleadoAutomatico(): string
+    {
+        $consecutivo = DB::table('rh_empleados')->where('id_empresa', $this->empresa->id())->count() + 1;
+        do {
+            $codigo = sprintf('EMP-%06d', $consecutivo++);
+        } while ($this->codigoEmpleadoOcupado($codigo, null));
+
+        return $codigo;
     }
 
     public function registro(Builder $consulta, int $id): stdClass
@@ -45,9 +55,9 @@ final readonly class DatosRrhh
         ]);
     }
 
-    public function transaccion(Closure $trabajo): mixed
+    public function transaccion(Closure $trabajo, int $intentos = 3): mixed
     {
-        return $this->empresa->transaccion($trabajo);
+        return $this->empresa->transaccion($trabajo, $intentos);
     }
 
     private function alcance(): array

@@ -98,7 +98,8 @@ fn cerrar(db: &mut Conexion, a: Alcance, id: u64, desde: &str) -> Result<(), Err
     let incidencias = registros(
         db,
         "'id',id,'id_empleado',id_empleado,'id_prestamo',id_prestamo,
-        'tipo',tipo,'titulo',titulo,'importe',importe",
+        'tipo',tipo,'titulo',titulo,'importe',importe,'interes',interes_cuota,'tasa',tasa_anual_pb,
+        'anticipo',CASE WHEN tipo='cuota' AND EXISTS (SELECT 1 FROM rh_procesos p WHERE p.id=rh_procesos.id_prestamo AND p.id_empresa=rh_procesos.id_empresa AND p.id_sucursal=rh_procesos.id_sucursal AND p.tipo='anticipo') THEN 1 ELSE 0 END",
         &format!("{consulta} AND estado = 'aprobado' ORDER BY id"),
         (a.empresa, a.sucursal, desde, &hasta),
     )?;
@@ -141,6 +142,10 @@ fn cerrar(db: &mut Conexion, a: Alcance, id: u64, desde: &str) -> Result<(), Err
             }
         }
         let sueldo = (base + dias_mes / 2) / dias_mes;
+        let anticipos:i64=novedades.get(&empleado).into_iter().flatten().filter(|i|numero(i,"anticipo")==1).map(|i|numero(i,"importe")).sum();
+        if anticipos > sueldo / 10 {
+            return Err(Error::Campo("estado","Los anticipos superan el 10 % del sueldo del mes. Revisa las cuotas antes de cerrar."));
+        }
         let lineas = lineas(sueldo, recurrentes.get(&empleado), novedades.get(&empleado))?;
         let ingresos = lineas
             .iter()
@@ -232,7 +237,15 @@ fn lineas(
         } else {
             "ingreso"
         };
-        lineas.push(json!({"concepto": fila["titulo"], "tipo": tipo, "importe": numero(fila, "importe"), "id_novedad": fila["id"]}));
+        let mut linea=json!({"concepto": fila["titulo"], "tipo": tipo, "importe": numero(fila, "importe"), "id_novedad": fila["id"]});
+        if texto(fila,"tipo")=="cuota" {
+            linea["id_prestamo"]=fila["id_prestamo"].clone();
+            linea["componente"]=json!("capital");
+        }
+        lineas.push(linea);
+        if tipo=="descuento" && texto(fila,"tipo")=="cuota" && numero(fila,"interes")>0 {
+            lineas.push(json!({"concepto":format!("Interés préstamo #{}",numero(fila,"id_prestamo")), "tipo":"descuento","importe":numero(fila,"interes"),"componente":"interes","id_novedad":fila["id"],"id_prestamo":fila["id_prestamo"]}));
+        }
     }
     Ok(lineas)
 }
@@ -249,9 +262,19 @@ fn validar_cuotas(db: &mut Conexion, a: Alcance, incidencias: &[Value]) -> Resul
         if texto(&prestamo, "estado") != "aprobado" {
             return Err(NO_ENCONTRADO);
         }
-        let utilizado = db.exec_first::<u64, _>("SELECT COALESCE(SUM(importe),0) FROM rh_procesos
-            WHERE id_empresa = ? AND id_sucursal = ? AND seccion = 'novedades' AND id_prestamo = ? AND id_nomina IS NOT NULL",
+        let entero=db.sql("UNSIGNED","BIGINT");
+        let utilizado = db.exec_first::<u64, _>(format!("SELECT CAST(COALESCE(SUM(importe),0) AS {entero}) FROM rh_procesos
+            WHERE id_empresa = ? AND id_sucursal = ? AND seccion = 'novedades' AND tipo='cuota' AND id_prestamo = ? AND id_nomina IS NOT NULL"),
             (a.empresa, a.sucursal, id))?.unwrap_or(0);
+        for fila in incidencias.iter().filter(|f|f["id_prestamo"].as_u64()==Some(id)) {
+            let tasa=numero(fila,"tasa");
+            let interes=numero(fila,"interes");
+            let saldo=numero(&prestamo,"importe") - utilizado as i64;
+            if fila["id_empleado"] != prestamo["id_empleado"] || (texto(&prestamo,"tipo")=="anticipo" && tasa>0)
+                || interes != (saldo*tasa+60000)/120000 {
+                return Err(Error::Campo("estado","La cuota no corresponde al titular o al saldo actual. Revisa los períodos anteriores y el plan."));
+            }
+        }
         if utilizado as i64 + cuota > numero(&prestamo, "importe") {
             return Err(Error::Campo(
                 "estado",

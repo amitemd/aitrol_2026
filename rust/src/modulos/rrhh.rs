@@ -6,7 +6,7 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{OriginalUri, Path, Query, Request, State},
+    extract::{DefaultBodyLimit, OriginalUri, Path, Query, Request, State},
     http::{HeaderMap, StatusCode, Uri, header},
     response::{IntoResponse, Redirect, Response},
     routing::{get, patch, post},
@@ -33,8 +33,12 @@ mod gestion;
 mod nomina;
 #[path = "rrhh_vistas.rs"]
 mod vistas;
+#[path = "rrhh_expediente.rs"]
+mod expediente;
 #[path = "rrhh_prestamos.rs"]
 mod prestamos;
+#[path = "rrhh_asientos.rs"]
+mod asientos;
 #[path = "rrhh_liquidaciones.rs"]
 mod liquidaciones;
 
@@ -168,13 +172,14 @@ pub(crate) fn rutas() -> Router<Estado> {
         .merge(liquidaciones::rutas())
         .route("/personas/formularios/empleados", post(buscar_personas))
         .route("/rrhh/panel", get(indice))
-        .route("/rrhh/empleados", get(indice).post(crear))
+        .route("/rrhh/empleados", get(indice).post(crear).layer(DefaultBodyLimit::max(super::clientes::archivos::LIMITE_PETICION)))
         .route("/rrhh/empleados/crear", get(formulario_nuevo))
         .route(
             "/rrhh/empleados/{registro}",
-            get(detalle).put(actualizar).post(actualizar),
+            get(detalle).put(actualizar).post(actualizar).layer(DefaultBodyLimit::max(super::clientes::archivos::LIMITE_PETICION)),
         )
         .route("/rrhh/empleados/{registro}/editar", get(formulario_editar))
+        .route("/rrhh/empleados/{registro}/documentos/{archivo}",get(expediente::descargar))
         .route("/rrhh/contratos", get(indice).post(crear))
         .route("/rrhh/contratos/crear", get(formulario_nuevo))
         .route(
@@ -561,6 +566,8 @@ async fn guardar(estado: Estado, s: Seccion, id: Option<u64>, request: Request) 
         Ok(datos) => datos,
         Err(respuesta) => return respuesta,
     };
+    let adjuntos=if s.clave=="empleados"{match expediente::adjuntos(&datos){Ok(adjuntos)=>adjuntos,Err(r)=>return r}}else{Vec::new()};
+    let raiz=estado.archivos_privados.clone();
     let accion = if id.is_some() {
         "actualizar"
     } else {
@@ -573,7 +580,8 @@ async fn guardar(estado: Estado, s: Seccion, id: Option<u64>, request: Request) 
         true,
         move |db, sesion| {
             let alcance = Alcance::de(&sesion)?;
-            let (destino, mensaje) = transaccion_empresa(db, alcance.empresa, |db| {
+            let mut nuevos=Vec::new();
+            let resultado_guardado = transaccion_empresa(db, alcance.empresa, |db| {
                 if s.clave == "nomina" {
                     let id = nomina::abrir(db, alcance, &datos)?;
                     return Ok((
@@ -581,9 +589,12 @@ async fn guardar(estado: Estado, s: Seccion, id: Option<u64>, request: Request) 
                         "Nómina preparada para revisión.",
                     ));
                 }
-                let mensaje = gestion::guardar(db, alcance, s, id, &datos)?;
+                let (mensaje,id) = gestion::guardar(db, alcance, s, id, &datos)?;
+                if !adjuntos.is_empty(){expediente::guardar(db,alcance,id,&raiz,adjuntos,&mut nuevos)?;}
                 Ok((s.ruta.to_owned(), mensaje))
-            })?;
+            });
+            if resultado_guardado.is_err(){for ruta in nuevos{let _=std::fs::remove_file(ruta);}}
+            let(destino,mensaje)=resultado_guardado?;
             Ok(resultado(&sesion, &destino, mensaje, s.clave == "nomina"))
         },
     )
@@ -611,7 +622,7 @@ async fn resolver(
             let alcance = Alcance::de(&sesion)?;
             let (destino, mensaje) = transaccion_empresa(db, alcance.empresa, |db| {
                 if s.clave == "nomina" {
-                    nomina::cambiar_estado(db, alcance, id, &datos)?;
+                    asientos::procesar_nomina(db, alcance, &sesion, id, &datos)?;
                     return Ok((format!("{}/{id}", s.ruta), "Estado de nómina actualizado."));
                 }
                 gestion::resolver(db, alcance, s, id, &datos)?;
@@ -749,7 +760,9 @@ impl Seccion {
             "empleados" => ("LEFT JOIN personas p ON p.id = r.id_persona",
                 "'codigo',r.codigo,'nombre',r.nombre,'identificacion',r.identificacion,'correo',r.correo,'ingreso',r.ingreso,'salida',r.salida,
                 'id_departamento',r.id_departamento,'id_cargo',r.id_cargo,'id_persona',r.id_persona,'id_tipo_identificacion',p.id_tipo_identificacion,
-                'persona_nombre',p.nombre,'persona_apellido',p.apellido"),
+                'persona_nombre',p.nombre,'persona_apellido',p.apellido,'id_ciudad',r.id_ciudad,'direccion',r.direccion,'telefono',r.telefono,
+                'correo_personal',r.correo_personal,'nivel_estudios',r.nivel_estudios,'profesion',r.profesion,'institucion_formacion',r.institucion_formacion,
+                'formacion_adicional',r.formacion_adicional,'documentos',r.documentos"),
             "contratos" => ("JOIN rh_empleados e ON e.id = r.id_empleado AND e.id_empresa = r.id_empresa AND e.id_sucursal = r.id_sucursal",
                 "'id_empleado',r.id_empleado,'empleado',e.nombre,'tipo',r.tipo,'inicio',r.inicio,'fin',r.fin,'sueldo',r.sueldo,'horas_semanales',r.horas_semanales"),
             "nomina" => ("", "'periodo',r.periodo,'estado',r.estado,'referencia_pago',r.referencia_pago"),
@@ -757,7 +770,8 @@ impl Seccion {
                 "'periodo',n.periodo,'estado',n.estado,'id_nomina',r.id_nomina,'empleado',r.empleado,'ingresos',r.ingresos,'descuentos',r.descuentos,'neto',r.neto,'lineas',r.lineas"),
             _ => ("LEFT JOIN rh_empleados e ON e.id = r.id_empleado AND e.id_empresa = r.id_empresa AND e.id_sucursal = r.id_sucursal",
                 "'titulo',r.titulo,'tipo',r.tipo,'estado',r.estado,'inicio',r.inicio,'fin',r.fin,'importe',r.importe,'cantidad',r.cantidad,
-                'detalle',r.detalle,'activo',r.activo,'id_empleado',r.id_empleado,'id_prestamo',r.id_prestamo,'empleado',e.nombre"),
+                'detalle',r.detalle,'activo',r.activo,'id_empleado',r.id_empleado,'id_prestamo',r.id_prestamo,'empleado',e.nombre,
+                'tasa_anual_pb',r.tasa_anual_pb,'interes_cuota',r.interes_cuota,'autorizacion_descuento',r.autorizacion_descuento"),
         };
         let mut sql = format!(
             "FROM {} r {join} WHERE r.id_empresa = ? AND r.id_sucursal = ?",
@@ -786,7 +800,10 @@ fn listado(
             "r.periodo"
         };
         let periodo = format!("CAST({periodo} AS {})", db.sql("CHAR", "TEXT"));
+        let importe = format!("CAST(r.importe / 100.0 AS {})", db.sql("CHAR", "TEXT"));
+        let id = format!("CAST(r.id AS {})", db.sql("CHAR", "TEXT"));
         let busqueda: &[&str] = match s.clave {
+            "prestamos" => &["r.titulo", "e.nombre", "e.identificacion", "r.estado", &importe, &id],
             "empleados" => &["r.nombre", "r.codigo"],
             "contratos" => &["e.nombre", "r.tipo"],
             "nomina" => &[&periodo],
@@ -813,7 +830,11 @@ fn listado(
     let columnas = if s.clave == "prestamos" {
         format!("{columnas},'descontado',(SELECT COALESCE(SUM(c.importe),0) FROM rh_procesos c
             WHERE c.id_empresa = r.id_empresa AND c.id_sucursal = r.id_sucursal AND c.seccion = 'novedades'
-              AND c.id_prestamo = r.id AND c.id_nomina IS NOT NULL)")
+              AND c.tipo='cuota' AND c.id_prestamo = r.id AND c.id_nomina IS NOT NULL),
+              'programado',(SELECT COALESCE(SUM(c.importe),0) FROM rh_procesos c
+              WHERE c.id_empresa=r.id_empresa AND c.id_sucursal=r.id_sucursal AND c.seccion='novedades'
+              AND c.tipo='cuota' AND c.id_prestamo=r.id AND c.estado IN ('pendiente','aprobado') AND c.id_nomina IS NULL),
+              'asiento',(SELECT numero FROM co_asientos WHERE id_empresa=r.id_empresa AND origen='rrhh.prestamo' AND id_origen=r.id)")
     } else {
         columnas.to_owned()
     };

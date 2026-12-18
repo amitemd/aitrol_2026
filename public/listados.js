@@ -23,6 +23,11 @@
         dialog.setAttribute('aria-labelledby', title.id);
     }
     let listUrl = new URL(location.href);
+    list?.addEventListener('aitrol:refrescar-listado', () => {
+        if (!dialog.open && !list.hasAttribute('aria-busy') && !busquedaPendiente) {
+            void loadList(listUrl);
+        }
+    });
     let listRequest;
     let terminarCarga;
     let busquedaPendiente;

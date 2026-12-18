@@ -1,5 +1,23 @@
 # Estado de la migración
 
+## Préstamos, anticipos y nómina · 18 de diciembre de 2026
+
+Al regresar a la pestaña se actualiza el listado de la empresa y sucursal sin cerrar un diálogo de edición. El préstamo permanece visible cuando se vincula una cuota a la nómina. El saldo resta solo capital aplicado. Las cuotas pendientes y aprobadas sin rol reservan capital y se muestran por separado.
+
+Laravel y Rust usan centavos y tasa nominal anual en puntos básicos. El plan de 1 a 60 meses admite capital repartido o cuota máxima con interés incluido. El interés se redondea cada mes sobre saldo. La última cuota se ajusta al capital restante. Los anticipos no admiten interés y se controla el total mensual contra el 10 % del sueldo base proporcional calculado. El convenio y la tasa de cada préstamo requieren revisión externa. La aplicación no determina el máximo legal aplicable.
+
+El desembolso requiere confirmación de entrega y referencia. El cierre emite un asiento consolidado cuando la integración está vigente, hay cuotas de un plan o de un préstamo contabilizado, o se seleccionan cuentas. El pago cancela el neto de ese asiento. Se conserva el flujo sin integración para nóminas sin estos supuestos. Para los roles históricos se pueden registrar asientos faltantes sin regenerar roles. Antes de hacerlo, revisar el diario por posibles cargas manuales sin referencia de origen.
+
+Aplicar la migración de RR. HH. 2026_12_18_134149_agregar_plan_de_pagos_a_rh_procesos.php antes de activar los cambios web y el binario. Los datos anteriores conservan sus importes sin intereses retroactivos. Las pruebas usan bases descartables. No se han conciliado datos reales ni ejecutado pagos.
+
+## Expediente del empleado · 18 de diciembre de 2026
+
+La ficha de RR. HH. conserva su diseño y navegación con cinco pestañas: datos personales, información laboral, ubicación y contacto, formación y documentos. Incorpora el catálogo geográfico existente, dirección, teléfono y correo personal, nivel de estudios, profesión, institución y formación adicional. Los archivos se clasifican en títulos, diplomas, capacitaciones, cédula, pasaporte, licencia, RUC y otros documentos personales. Ambas implementaciones usan el almacenamiento privado y una descarga con permisos de lectura y alcance de empresa y sucursal. Los archivos anteriores se conservan al añadir otros. Los códigos de empleado se generan al guardar cuando están vacíos, son editables y se comprueba su unicidad en toda la empresa, con bloqueo de la escritura de empresa y restricción única existente.
+
+La migración aditiva `2026_12_18_133558_agregar_expediente_laboral_a_empleados` añade campos opcionales y documentos JSON a `rh_empleados`. Se conserva la información histórica de los empleados. Se aplicó exclusivamente a SQLite de pruebas y PostgreSQL descartable `aitrol_pruebas`; la actualización del esquema operativo queda pendiente del despliegue autorizado. El inventario registra 789 coincidencias de 1.037 rutas Laravel (76,1 %), 248 entradas pendientes y 1.559 pares método/patrón Rust.
+
+**Verificación.** PHPUnit de Recursos Humanos aprobó cinco casos con 123 aserciones en SQLite. El escenario Rust `rrhh_funciona_en_postgresql` aprobó en 115,49 s con código automático, duplicidad entre sucursales, ubicación y formación, carga y descarga de documentos privados por empresa/sucursal, rechazo de archivos inválidos y regresión de los flujos de nómina. La batería ordinaria Rust pasó 145 casos y Pint finalizó correctamente. Los archivos usados en las pruebas son sintéticos. La interfaz se verificó mediante las estructuras HTML y los flujos HTTP de prueba.
+
 ## Diseñador y cronología de Emergencia · 18 de diciembre de 2026
 
 El diseñador distingue la revisión actual de la última versión publicada. Busca por cualquiera de los dos nombres y conserva la publicación cuando se modifica el borrador. Reúne cinco formularios comerciales personalizables, nueve operaciones vinculadas, plantillas para crear copias independientes y 73 modelos clínicos de consulta sin pacientes. Consultar el catálogo no crea registros ni publica documentos. Una copia independiente guarda sus propias respuestas y no reemplaza el flujo del módulo.

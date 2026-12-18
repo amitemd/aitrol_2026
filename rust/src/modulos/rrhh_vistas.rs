@@ -236,12 +236,14 @@ fn informacion(html: &mut String, s: Seccion, fila: &Value) {
                 .unwrap();
             }
             if s.clave == "prestamos" && texto(fila, "estado") == "aprobado" {
-                write!(
-                    html,
-                    r#"<div class="small">Saldo USD {}</div>"#,
-                    importe(numero(fila, "importe") - numero(fila, "descontado"))
-                )
-                .unwrap();
+                let saldo = numero(fila, "importe") - numero(fila, "descontado");
+                let estado = if saldo == 0 { "Capital cubierto" } else if numero(fila,"programado") == 0 { "Sin cuotas pendientes" } else { "En cobro" };
+                let asiento = fila["asiento"].as_u64().map_or_else(||"Sin asiento de desembolso".to_owned(), |n|format!("Asiento de desembolso N.º {n}"));
+                write!(html, r#"<div class="fw-semibold">Saldo USD {} · {estado}</div><div class="small">Aplicado USD {} · Programado USD {} · {asiento}</div>"#,
+                    importe(saldo),importe(numero(fila,"descontado")),importe(numero(fila,"programado"))).unwrap();
+            }
+            if s.clave == "novedades" && texto(fila,"tipo") == "cuota" {
+                write!(html,r#"<div class="small">Interés USD {} · Total USD {}</div>"#,importe(numero(fila,"interes_cuota")),importe(numero(fila,"importe")+numero(fila,"interes_cuota"))).unwrap();
             }
         }
     }
@@ -302,7 +304,7 @@ fn acciones(html: &mut String, s: Seccion, fila: &Value, puede_editar: bool) {
     let procesable = gestion::procesable(s);
     let pendiente = texto(fila, "estado") == "pendiente";
     let solo_estado = gestion::solo_estado(s, fila);
-    if editable && puede_editar && (!procesable || pendiente || solo_estado) {
+    if editable && puede_editar && fila["tasa_anual_pb"].is_null() && (!procesable || pendiente || solo_estado) {
         let accion = if solo_estado {
             "Cambiar estado"
         } else {
@@ -467,7 +469,7 @@ fn campos(db: &mut Conexion, a: Alcance, s: Seccion, fila: &Value) -> Result<Vec
                     AND tipo = ? AND (activo = TRUE OR id = ?) ORDER BY titulo,id", (a.empresa, a.sucursal, tipo, id))?))
             };
             vec![
-                c("codigo", "Código", "text", true),
+                c("codigo", "Código de empleado", "text", false),
                 c("nombre", "Nombre completo", "text", true),
                 Campo::selector(
                     "tipo_identificacion",
@@ -494,6 +496,14 @@ fn campos(db: &mut Conexion, a: Alcance, s: Seccion, fila: &Value) -> Result<Vec
                     false,
                     catalogo(db, "cargo", numero(fila, "id_cargo"))?,
                 ),
+                c("id_ciudad","Ubicación","ubicacion",false),
+                c("direccion","Dirección residencial","text",false),
+                c("telefono","Teléfono personal","tel",false),
+                c("correo_personal","Correo personal","email",false),
+                Campo::selector("nivel_estudios","Nivel de estudios",false,super::expediente::NIVELES.iter().map(|(codigo,nombre)|(codigo.to_string(),nombre.to_string())).collect()),
+                c("profesion","Profesión o especialidad","text",false),
+                c("institucion_formacion","Institución de formación","text",false),
+                c("formacion_adicional","Estudios adicionales y capacitaciones","textarea",false),
             ]
         }
         "contratos" => vec![
@@ -606,22 +616,10 @@ pub(super) fn formulario(
     } else {
         campos(db, a, s, &datos)?
     };
-    let pestanas = match s.clave {
-        "empleados" => Some((
-            [
-                ("Datos personales", "bi-person"),
-                ("Información laboral", "bi-diagram-3"),
-            ],
-            &["ingreso", "salida", "id_departamento", "id_cargo"][..],
-        )),
-        "contratos" => Some((
-            [
-                ("Contrato", "bi-file-earmark-text"),
-                ("Condiciones laborales", "bi-wallet2"),
-            ],
-            &["sueldo", "horas_semanales"][..],
-        )),
-        _ => None,
+    let pestanas:&[(&str,&str,&str)]=match s.clave{
+        "empleados"=>&[("general","Datos personales","bi-person"),("laboral","Información laboral","bi-diagram-3"),("ubicacion","Ubicación y contacto","bi-geo-alt"),("formacion","Formación","bi-mortarboard"),("documentos","Documentos","bi-folder2-open")],
+        "contratos"=>&[("general","Contrato","bi-file-earmark-text"),("laboral","Condiciones laborales","bi-wallet2")],
+        _=>&[],
     };
     let ruta = s.ruta;
     let accion = if editando {
@@ -635,7 +633,8 @@ pub(super) fn formulario(
         "Nuevo registro"
     };
     let mut html = cabecera(s, false);
-    write!(html, r#"{CONTENEDOR}<form class="card" method="post" data-ajax-form data-ajax-urlencoded data-usuario-form
+    let envio=if s.clave=="empleados"{r#"enctype="multipart/form-data" data-ajax-archivos-json data-ajax-action data-ajax-destino="/rrhh/empleados""#}else{"data-ajax-urlencoded"};
+    write!(html, r#"{CONTENEDOR}<form class="card" method="post" data-ajax-form {envio} data-usuario-form
         action="{accion}"><div class="card-header"><h2 class="card-title">{titulo}</h2></div><div class="card-body">"#).unwrap();
     if s.clave == "empleados" {
         html.push_str(r#"<input type="hidden" name="_token" value="">"#);
@@ -648,19 +647,16 @@ pub(super) fn formulario(
     } else if s.clave == "conceptos" {
         html.push_str(r#"<p class="text-body-secondary mb-0">La nómina aplica los conceptos activos y aprobados que estén vigentes al último día del mes.</p>"#);
     }
-    if let Some((tabs, laborales)) = pestanas {
-        let grupos = ["general", "laboral"];
+    if !pestanas.is_empty() {
         html.push_str(r#"<div class="nav nav-pills ficha-tabs usuario-tabs" role="tablist" aria-label="Secciones de la ficha" hidden>"#);
-        for (i, (titulo, icono)) in tabs.iter().enumerate() {
-            let grupo = grupos[i];
+        for (i, (grupo,titulo, icono)) in pestanas.iter().enumerate() {
             let (activa, tab) = if i == 0 { (" active", 0) } else { ("", -1) };
             write!(html, r#"<button type="button" class="nav-link{activa}" id="rrhh-tab-{grupo}" aria-controls="rrhh-{grupo}" aria-label="{titulo}" title="{titulo}"
                 role="tab" aria-selected="{}" tabindex="{tab}" data-usuario-tab="{grupo}"><i class="bi {icono}" aria-hidden="true"></i>
                 <span class="ficha-tab-etiqueta">{titulo}</span></button>"#, i == 0).unwrap();
         }
         html.push_str("</div>");
-        for (i, (titulo, icono)) in tabs.iter().enumerate() {
-            let grupo = grupos[i];
+        for (grupo,titulo, icono) in pestanas {
             let atributos = format!(
                 r#" id="rrhh-{grupo}" role="tabpanel" aria-labelledby="rrhh-tab-{grupo}" data-usuario-panel="{grupo}""#
             );
@@ -671,12 +667,13 @@ pub(super) fn formulario(
                 &atributos,
                 campos
                     .iter()
-                    .filter(|c| laborales.contains(&c.clave) == (i == 1)),
+                    .filter(|c| grupo_campo(c.clave) == *grupo),
                 &datos,
+                Some(grupo),
             );
         }
     } else if !campos.is_empty() {
-        bloque(&mut html, s.titulo, s.icono, "", campos.iter(), &datos);
+        bloque(&mut html, s.titulo, s.icono, "", campos.iter(), &datos,None);
     }
     html.push_str(r#"</div><div class="card-footer d-flex flex-wrap align-items-center gap-2">"#);
     if matches!(s.clave, "organizacion" | "conceptos") {
@@ -699,6 +696,15 @@ pub(super) fn formulario(
     Ok(html)
 }
 
+fn grupo_campo(clave:&str)->&'static str{
+    match clave {
+        "ingreso"|"salida"|"id_departamento"|"id_cargo"|"sueldo"|"horas_semanales"=>"laboral",
+        "id_ciudad"|"direccion"|"telefono"|"correo_personal"=>"ubicacion",
+        "nivel_estudios"|"profesion"|"institucion_formacion"|"formacion_adicional"=>"formacion",
+        _=>"general",
+    }
+}
+
 fn bloque<'a>(
     html: &mut String,
     titulo: &str,
@@ -706,6 +712,7 @@ fn bloque<'a>(
     atributos: &str,
     campos: impl Iterator<Item = &'a Campo>,
     fila: &Value,
+    grupo:Option<&str>,
 ) {
     write!(html, r#"<section class="ficha-bloque"{atributos}><h2 class="h6"><i class="bi {icono} me-2" aria-hidden="true"></i>{titulo}</h2><div class="row g-3">"#).unwrap();
     for Campo {
@@ -716,6 +723,7 @@ fn bloque<'a>(
         opciones,
     } in campos
     {
+        if *tipo=="ubicacion"{super::expediente::ubicacion(html,&valor(fila,clave));continue;}
         let columna = if *tipo == "textarea" {
             "col-12"
         } else {
@@ -740,13 +748,16 @@ fn bloque<'a>(
                 <div class="list-group mt-1 overflow-auto" style="max-height: 13rem" role="listbox" aria-label="Personas encontradas" data-persona-resultados hidden></div>
                 <p class="form-text mb-0" data-persona-estado role="status" hidden></p></div>"#, e(&valor)).unwrap(),
             _ => {
-                let extra = if *tipo == "number" { r#" step="0.01" min="0""# } else { "" };
+                let extra = if *tipo == "number" { r#" step="0.01" min="0""# } else if *clave=="codigo" {r#" maxlength="30" placeholder="Automático al guardar""#}else{ "" };
                 write!(html, r#"<input class="form-control" type="{tipo}" id="rrhh-{clave}" name="{clave}" value="{}"{requisito}{extra}>"#, e(&valor)).unwrap();
+                if *clave=="codigo"{html.push_str(r#"<small class="form-text">Código único por empresa. Puedes personalizarlo.</small>"#);}
             }
         }
         html.push_str("</div>");
     }
-    html.push_str("</div></section>");
+    html.push_str("</div>");
+    if let Some(grupo @ ("formacion"|"documentos"))=grupo{super::expediente::archivos_formulario(html,grupo,fila);}
+    html.push_str("</section>");
 }
 
 pub(super) fn detalle(
@@ -769,10 +780,18 @@ pub(super) fn detalle(
         if let Some((_, etiqueta)) = campo.opciones.iter().find(|(id, _)| id == &valor) {
             valor.clone_from(etiqueta);
         }
+        if campo.clave=="id_ciudad" {
+            if let Some((ciudad,provincia,pais))=db.exec_first::<(String,String,String),_>("SELECT c.nombre,p.nombre,n.nombre FROM ciudades c JOIN provincias p ON p.id=c.id_provincia JOIN paises n ON n.id=p.id_pais WHERE c.id=?",(numero(fila,"id_ciudad"),))?{valor=format!("{ciudad}, {provincia}, {pais}");}
+        }
         if matches!(campo.clave, "importe" | "sueldo") {
             valor = format!("USD {valor}");
         }
         ficha_campo(&mut html, campo.nombre, &valor);
+    }
+    if s.clave == "novedades" && texto(fila,"tipo")=="cuota" {
+        ficha_campo(&mut html,"Interés (USD)",&importe(numero(fila,"interes_cuota")));
+        ficha_campo(&mut html,"Descuento total (USD)",&importe(numero(fila,"importe")+numero(fila,"interes_cuota")));
+        ficha_campo(&mut html,"Autorización",texto(fila,"autorizacion_descuento"));
     }
     if s.clave != "organizacion" && !fila["estado"].is_null() {
         ficha_campo(&mut html, "Estado", etiqueta(s, texto(fila, "estado")));
@@ -780,7 +799,9 @@ pub(super) fn detalle(
     if matches!(s.clave, "organizacion" | "conceptos") {
         ficha_campo(&mut html, "Activación", activacion(fila).0);
     }
-    write!(html, r#"</dl></div></div></div><div class="card-footer d-flex justify-content-end gap-2">
+    html.push_str("</dl></div></div>");
+    if s.clave=="empleados"{super::expediente::archivos_detalle(&mut html,fila);}
+    write!(html, r#"</div><div class="card-footer d-flex justify-content-end gap-2">
         <a href="{}" class="btn btn-outline-secondary" data-ajax-close>Cerrar</a></div></section>{FIN}"#, s.ruta).unwrap();
     Ok(html)
 }
@@ -807,6 +828,7 @@ pub(super) fn nomina(
     let ruta = format!("{}/{id}", s.ruta);
     let estado = texto(fila, "estado");
     let actualizar = sesion.cuenta.permiso(s.permiso, "actualizar");
+    let (aviso,cuentas,pago) = super::asientos::panel_nomina(db,a,sesion,fila)?;
     write!(html, r#"{CONTENEDOR}<section class="card" data-ajax-form><div class="card-header d-flex flex-wrap align-items-center gap-2" data-ajax-conservar-cabecera>
         <h2 class="card-title me-auto">Nómina {} · {}</h2>
         <a class="btn btn-sm btn-outline-secondary" href="{}" data-ajax-close>Cerrar</a>"#,
@@ -816,7 +838,7 @@ pub(super) fn nomina(
         if actualizar {
             write!(html, r#"<form method="post" action="{ruta}/estado" data-ajax-form data-ajax-urlencoded data-ajax-destino="{ruta}"
                 data-ajax-mantener-modal data-accion-confirmar="El cierre emitirá los roles de pago y bloqueará los cambios en las novedades del período.">
-                <input type="hidden" name="estado" value="cerrar"><button type="submit" class="btn btn-primary">Cerrar y emitir roles</button></form>"#).unwrap();
+                <input type="hidden" name="estado" value="cerrar">{cuentas}<button type="submit" class="btn btn-primary">Cerrar y emitir roles</button></form>"#).unwrap();
         }
         html.push_str("</div>");
     } else {
@@ -850,7 +872,7 @@ pub(super) fn nomina(
         if estado == "cerrada" && actualizar {
             write!(html, r#"<form method="post" action="{ruta}/estado" class="card-footer d-flex flex-wrap gap-2 align-items-end"
                 data-ajax-form data-ajax-urlencoded data-ajax-destino="{ruta}" data-ajax-mantener-modal>
-                <input type="hidden" name="estado" value="pagar"><div><label class="form-label" for="rrhh-pago">Referencia del pago efectuado</label>
+                <input type="hidden" name="estado" value="pagar">{pago}<div><label class="form-label" for="rrhh-pago">Referencia del pago efectuado</label>
                 <input class="form-control" id="rrhh-pago" name="referencia" maxlength="80" required></div>
                 <button type="submit" class="btn btn-primary">Registrar pago</button></form>"#).unwrap();
         } else if estado == "pagada" {
@@ -862,7 +884,7 @@ pub(super) fn nomina(
             .unwrap();
         }
     }
-    write!(html, "</section>{FIN}").unwrap();
+    write!(html, r#"<div class="card-footer">{aviso}</div></section>{FIN}"#).unwrap();
     Ok(html)
 }
 

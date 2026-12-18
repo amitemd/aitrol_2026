@@ -41,8 +41,8 @@ impl Adjuntos {
     }
 }
 
-struct Archivo {
-    nombre: String,
+pub(in crate::modulos) struct Archivo {
+    pub(in crate::modulos) nombre: String,
     extension: &'static str,
     bytes: Vec<u8>,
 }
@@ -93,7 +93,7 @@ pub(in crate::modulos) async fn entrada(req: Request) -> Result<Entrada, Respons
     })
 }
 
-fn archivo(datos: &Value, foto: bool) -> Result<Archivo, Response> {
+pub(in crate::modulos) fn archivo(datos: &Value, foto: bool) -> Result<Archivo, Response> {
     let limite = if foto { 3 * MIB } else { 8 * MIB };
     let invalido = || {
         if foto {
@@ -211,7 +211,7 @@ pub(in crate::modulos) fn guardar(
     }
 }
 
-fn almacenar(
+pub(in crate::modulos) fn almacenar(
     raiz: &Ruta,
     carpeta: &str,
     archivo: Archivo,

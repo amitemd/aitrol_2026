@@ -140,6 +140,9 @@ pub(super) fn proceso(s: Seccion) -> Option<Proceso> {
 const RESUELTO: Error = Error::Conflicto("El registro ya fue resuelto.");
 
 pub(super) fn verificar_edicion(s: Seccion, fila: &Value) -> Result<(), Error> {
+    if s.clave == "novedades" && !fila["tasa_anual_pb"].is_null() {
+        return Err(Error::Conflicto("La cuota pertenece a un plan. Resuélvela desde Novedades."));
+    }
     if procesable(s) && texto(fila, "estado") != "pendiente" && !solo_estado(s, fila) {
         return Err(RESUELTO);
     }
@@ -160,7 +163,7 @@ pub(super) fn guardar(
     s: Seccion,
     id: Option<u64>,
     datos: &Value,
-) -> Result<&'static str, Error> {
+) -> Result<(&'static str,u64), Error> {
     let actual = id.map(|id| registro(db, alcance, s, id)).transpose()?;
     if let Some(actual) = &actual {
         if s.clave == "conceptos" && bandera(&datos["solo_estado"]) == Some(true) {
@@ -175,23 +178,25 @@ pub(super) fn guardar(
                 id.ok_or(NO_ENCONTRADO)?,
                 &[("activo", valor.into())],
             )?;
-            return Ok("Estado actualizado.");
+            return Ok(("Estado actualizado.",id.ok_or(NO_ENCONTRADO)?));
         }
         if procesable(s) && texto(actual, "estado") != "pendiente" {
             return Err(RESUELTO);
         }
+        verificar_edicion(s,actual)?;
     }
     let campos = match s.clave {
         "empleados" => empleado(db, alcance, id, actual.as_ref(), datos)?,
         "contratos" => contrato(db, alcance, id, actual.as_ref(), datos)?,
         _ => procedimiento(db, alcance, s, id, datos)?,
     };
-    if let Some(id) = id {
+    let registro = if let Some(id) = id {
         alcance.actualizar(db, s.tabla(), id, &campos)?;
+        id
     } else {
-        alcance.insertar(db, s.tabla(), &campos)?;
-    }
-    Ok("Registro guardado.")
+        alcance.insertar(db, s.tabla(), &campos)?
+    };
+    Ok(("Registro guardado.",registro))
 }
 
 type Campos = Vec<(&'static str, Sql)>;
@@ -203,7 +208,18 @@ fn empleado(
     actual: Option<&Value>,
     datos: &Value,
 ) -> Result<Campos, Error> {
-    let codigo = requerido(datos, "codigo", 30)?.to_ascii_uppercase();
+    let codigo = opcional(&datos["codigo"],"codigo",30)?.or_else(||actual.map(|fila|texto(fila,"codigo")).filter(|codigo|!codigo.is_empty()));
+    let codigo=match codigo {
+        Some(codigo)=>codigo.to_ascii_uppercase(),
+        None=>{
+            let mut consecutivo=db.exec_first::<u64,_>("SELECT COUNT(*) FROM rh_empleados WHERE id_empresa=?",(a.empresa,))?.unwrap_or_default()+1;
+            loop {
+                let candidato=format!("EMP-{consecutivo:06}");
+                if db.exec_first::<u64,_>("SELECT id FROM rh_empleados WHERE id_empresa=? AND UPPER(codigo)=? LIMIT 1",(a.empresa,&candidato))?.is_none(){break candidato;}
+                consecutivo+=1;
+            }
+        }
+    };
     if !codigo
         .bytes()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
@@ -215,7 +231,7 @@ fn empleado(
     }
     if db
         .exec_first::<u64, _>(
-            "SELECT id FROM rh_empleados WHERE id_empresa = ? AND codigo = ? AND id <> ?",
+            "SELECT id FROM rh_empleados WHERE id_empresa = ? AND UPPER(codigo) = ? AND id <> ?",
             (a.empresa, &codigo, id.unwrap_or(0)),
         )?
         .is_some()
@@ -256,6 +272,26 @@ fn empleado(
         ("ingreso", ingreso.into()),
         ("salida", salida.into()),
     ];
+    if datos.get("id_ciudad").is_some() {
+        let ciudad=identificador(datos,"id_ciudad",false)?;
+        if let Some(ciudad)=ciudad {
+            if db.exec_first::<u64,_>("SELECT id FROM ciudades WHERE id=?",(ciudad,))?.is_none(){return Err(Error::Campo("id_ciudad","Selecciona una ciudad del catálogo."));}
+        }
+        campos.push(("id_ciudad",ciudad.into()));
+    }
+    for (campo,maximo) in [("direccion",250),("telefono",40),("profesion",160),("institucion_formacion",160),("formacion_adicional",3000)] {
+        if datos.get(campo).is_some(){campos.push((campo,opcional(&datos[campo],campo,maximo)?.into()));}
+    }
+    if datos.get("correo_personal").is_some(){
+        let correo=opcional(&datos["correo_personal"],"correo_personal",150)?;
+        if correo.is_some_and(|valor|!valor.split_once('@').is_some_and(|(local,dominio)|!local.is_empty()&&!dominio.is_empty()&&!dominio.contains('@')&&!valor.chars().any(char::is_whitespace))){return Err(Error::Campo("correo_personal","Ingresa un correo electrónico válido."));}
+        campos.push(("correo_personal",correo.into()));
+    }
+    if datos.get("nivel_estudios").is_some(){
+        let nivel=opcional(&datos["nivel_estudios"],"nivel_estudios",25)?;
+        if nivel.is_some_and(|nivel|!super::expediente::NIVELES.iter().any(|(codigo,_)|*codigo==nivel)){return Err(Error::Campo("nivel_estudios","Selecciona un nivel de estudios válido."));}
+        campos.push(("nivel_estudios",nivel.into()));
+    }
     for (campo, tipo) in [("id_departamento", "departamento"), ("id_cargo", "cargo")] {
         let valor = identificador(datos, campo, false)?;
         if let Some(valor) = valor {
@@ -509,6 +545,9 @@ pub(super) fn resolver(
     }
     if estado == "aprobado" {
         validar_mes(db, a, s, texto(&actual, "inicio"))?;
+        if s.clave=="novedades" && texto(&actual,"tipo")=="cuota" && numero(&actual,"tasa_anual_pb")>0 {
+            super::prestamos::verificar_interes(db,a,&actual)?;
+        }
         if s.clave == "permisos" {
             validar_permiso(db, a, &actual)?;
         }

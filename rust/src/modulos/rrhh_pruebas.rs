@@ -98,6 +98,7 @@ pub(crate) fn flujo(
     let formulario_empleado = pedir("GET", "/rrhh/empleados/crear", sesion, "", 200);
     assert!(formulario_empleado.contains("Datos personales"));
     assert!(formulario_empleado.contains("Información laboral"));
+    assert!(formulario_empleado.contains("Ubicación y contacto")&&formulario_empleado.contains("Formación")&&formulario_empleado.contains("Expediente personal"));
     assert!(
         formulario_empleado.contains(r#"data-selector-persona="/personas/formularios/empleados""#)
     );
@@ -121,6 +122,26 @@ pub(crate) fn flujo(
     pedir("GET", &ficha, sesion, "", 404);
     assert!(!pedir("GET", empleados, sesion, "", 200).contains("Personal de prueba"));
     cambiar(sucursal, sesion);
+    let ciudad:u64=db.exec_first("SELECT id FROM ciudades ORDER BY id LIMIT 1",()).unwrap().unwrap();
+    use base64::{engine::general_purpose::STANDARD,Engine};
+    let pdf=STANDARD.encode(b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF");
+    let expediente=json!({"nombre":"Personal de prueba","ingreso":fecha_ingreso,"identificacion":persona,"tipo_identificacion":"pasaporte","id_ciudad":ciudad,"direccion":"Dirección de prueba","telefono":"0990000000","correo_personal":"personal@example.test","nivel_estudios":"tercer_nivel","profesion":"Contabilidad","institucion_formacion":"Instituto de prueba","adjuntos_titulo":[{"nombre":"titulo.pdf","base64":pdf}],"adjuntos_cedula":[{"nombre":"cedula.pdf","base64":pdf}]}).to_string();
+    pedir("PUT",&ficha,sesion,&expediente,200);
+    let (codigo,perfil,archivos):(String,String,String)=db.exec_first("SELECT codigo,profesion,CAST(documentos AS TEXT) FROM rh_empleados WHERE id_empresa=? AND id=?",(empresa,id)).unwrap().unwrap();
+    assert_eq!((codigo.as_str(),perfil.as_str()),("EMP-RH","Contabilidad"));
+    let documentos:Value=serde_json::from_str(&archivos).unwrap();assert_eq!(documentos.as_array().unwrap().len(),2);
+    let archivo=format!("{ficha}/documentos/{}",documentos[0]["id"].as_str().unwrap());
+    assert!(pedir("GET",&archivo,sesion,"",200).contains("%PDF-1.4"));
+    pedir("GET",&archivo,ajena,"",404);
+    assert!(pedir("GET",&format!("{ficha}/editar"),sesion,"",200).contains("titulo.pdf"));
+    let mut invalido:Value=serde_json::from_str(&expediente).unwrap();invalido["adjuntos_titulo"][0]["base64"]=json!(STANDARD.encode(b"archivo no permitido"));
+    pedir("PUT",&ficha,sesion,&invalido.to_string(),422);
+    cambiar(segunda,sesion);
+    pedir("GET",&archivo,sesion,"",404);
+    pedir("POST",empleados,sesion,&json!({"nombre":"Empleado de otra sucursal","ingreso":fecha_ingreso}).to_string(),200);
+    assert_eq!(db.exec_first::<String,_>("SELECT codigo FROM rh_empleados WHERE id_empresa=? AND id_sucursal=?",(empresa,segunda)).unwrap().as_deref(),Some("EMP-000002"));
+    pedir("POST",empleados,sesion,&json!({"nombre":"Duplicado","codigo":"emp-rh","ingreso":fecha_ingreso}).to_string(),422);
+    cambiar(sucursal,sesion);
     assert!(
         pedir(
             "POST",
@@ -236,7 +257,7 @@ pub(crate) fn flujo(
     let ruta_prestamo=format!("/rrhh/prestamos/{prestamo}");
     let cuotas=format!("{ruta_prestamo}/cuotas");
     let siguiente_anio=hoy[..4].parse::<u16>().unwrap()+1;
-    let plan=json!({"inicio":format!("{siguiente_anio}-01-31"),"cuotas":3}).to_string();
+    let plan=json!({"inicio":format!("{siguiente_anio}-01-31"),"cuotas":3,"autorizacion":"Convenio de prueba"}).to_string();
     pedir("POST", &cuotas, sesion, &plan, 409);
     pedir("PATCH", &format!("{ruta_prestamo}/estado"), sesion, "estado=aprobado", 303);
     assert!(pedir("GET", &cuotas, sesion, "", 200).contains("Programar cuotas"));
@@ -256,6 +277,59 @@ pub(crate) fn flujo(
     let excedente=format!("id_empleado={id}&tipo=cuota&titulo=Duplicada&inicio={siguiente_anio}-01-31&id_prestamo={prestamo}&importe=1");
     pedir("POST","/rrhh/novedades",sesion,&excedente,422);
     for (cuota,_,_) in filas {pedir("PATCH",&format!("/rrhh/novedades/{cuota}/estado"),sesion,"estado=rechazado",303);}
+
+    // Préstamo ya aprobado, sin asiento ni cuotas vigentes. Recuperación, cierre y pago.
+    let auxiliar = |db:&mut Conexion,codigo:&str,clase:&str,caja:bool| {
+        insertar_id(db,"INSERT INTO co_cuentas (id_empresa,codigo,nombre,clase,efectivo) VALUES (?,?,?,?,?)",
+                    (empresa,codigo,codigo,clase,caja)).unwrap()
+    };
+    let caja=auxiliar(db,"101","activo",true);
+    let cartera=auxiliar(db,"102","activo",false);
+    let pasivo=auxiliar(db,"201","pasivo",false);
+    let interes=auxiliar(db,"401","ingreso",false);
+    let gasto=auxiliar(db,"501","gasto",false);
+    db.exec_drop("INSERT INTO co_periodos (id_empresa,nombre,desde,hasta) VALUES (?,'Pruebas',?,?)",
+        (empresa,&fecha_ingreso,format!("{siguiente_anio}-12-31"))).unwrap();
+    let desembolso=format!("{ruta_prestamo}/desembolso");
+    let datos=format!("banco={caja}&cartera={cartera}&referencia=TR001");
+    pedir("POST",&desembolso,lector,&datos,403);
+    pedir("POST",&desembolso,sesion,&datos,303);
+    pedir("POST",&desembolso,sesion,&datos,409);
+    let plan=json!({"inicio":format!("{siguiente_anio}-01-31"),"cuota_maxima":"12","tasa":"12","autorizacion":"Prueba"}).to_string();
+    pedir("POST",&cuotas,sesion,&plan,201);
+    let cuota:u64=db.exec_first("SELECT id FROM rh_procesos WHERE id_empresa=? AND id_prestamo=? AND estado='pendiente' AND interes_cuota=10",(empresa,prestamo)).unwrap().unwrap();
+    pedir("PATCH",&format!("/rrhh/novedades/{cuota}/estado"),sesion,"estado=aprobado",303);
+    pedir("POST","/rrhh/nomina",sesion,&format!("periodo={siguiente_anio}-01"),303);
+    let nueva:u64=db.exec_first("SELECT id FROM rh_nominas WHERE id_empresa=? AND estado='borrador'",(empresa,)).unwrap().unwrap();
+    let cambiar_nomina=format!("/rrhh/nomina/{nueva}/estado");
+    pedir("PATCH",&cambiar_nomina,sesion,"estado=cerrar",422);
+    assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM rh_roles WHERE id_nomina=?",(nueva,)).unwrap(),Some(0));
+    pedir("PATCH",&cambiar_nomina,sesion,&format!("estado=cerrar&sueldos={pasivo}&otros={pasivo}&gasto={gasto}&intereses={interes}"),303);
+    assert!(pedir("GET","/rrhh/prestamos",sesion,"",200).contains("Saldo USD 0.00"));
+    assert!(pedir("GET",&cuotas,sesion,"",200).contains("Aplicada"));
+    pedir("PATCH",&cambiar_nomina,sesion,&format!("estado=pagar&banco={caja}&fecha_pago={siguiente_anio}-01-31&referencia=TR002"),303);
+    let asientos:Vec<(String,i64,i64)>=db.exec("SELECT j.origen,CAST(SUM(l.debe) AS BIGINT),CAST(SUM(l.haber) AS BIGINT) FROM co_asientos j JOIN co_lineas l ON l.id_asiento=j.id WHERE j.id_empresa=? AND j.origen LIKE 'rrhh.%' GROUP BY j.origen ORDER BY j.origen",(empresa,)).unwrap();
+    assert_eq!(asientos.len(),3);
+    assert!(asientos.iter().all(|(_,debe,haber)| *debe>0 && debe==haber));
+    assert_eq!(db.exec_first::<u64,_>("SELECT haber FROM co_lineas WHERE id_cuenta=? AND haber>0",(cartera,)).unwrap(),Some(1001));
+    assert_eq!(db.exec_first::<u64,_>("SELECT haber FROM co_lineas WHERE id_cuenta=?",(interes,)).unwrap(),Some(10));
+    // La nómina anterior ya estaba pagada sin integración. Vincular sus comprobantes no reemite roles.
+    let devengo=format!("estado=devengar&gasto={gasto}&sueldos={pasivo}&otros={pasivo}");
+    pedir("PATCH",&estado,sesion,&devengo,303);
+    pedir("PATCH",&estado,sesion,&devengo,409);
+    let pago=format!("estado=contabilizar_pago&fecha_pago={hoy}&banco={caja}");
+    pedir("PATCH",&estado,sesion,&pago,303);
+    pedir("PATCH",&estado,sesion,&pago,409);
+    assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM rh_roles WHERE id_nomina=?",(nomina,)).unwrap(),Some(1));
+    let anticipo=format!("id_empleado={id}&tipo=anticipo&titulo=Anticipo&inicio={hoy}&importe=5000.00");
+    pedir("POST","/rrhh/prestamos",sesion,&anticipo,303);
+    let anticipo:u64=db.exec_first("SELECT id FROM rh_procesos WHERE id_empresa=? AND tipo='anticipo'",(empresa,)).unwrap().unwrap();
+    pedir("PATCH",&format!("/rrhh/prestamos/{anticipo}/estado"),sesion,"estado=aprobado",303);
+    let plan_anticipo=format!("/rrhh/prestamos/{anticipo}/cuotas");
+    pedir("POST",&plan_anticipo,sesion,&plan,422);
+    let plan_capacidad=format!("inicio={siguiente_anio}-02-28&cuota_maxima=250&cuotas=&tasa=0&autorizacion=Convenio");
+    pedir("POST",&plan_anticipo,sesion,&plan_capacidad,303);
+    assert!(pedir("GET","/rrhh/prestamos?q=5000",sesion,"",200).contains("Programado USD 5000.00"));
 
     let liquidacion=format!("{ficha}/liquidacion");
     assert!(pedir("GET",&liquidacion,sesion,"",200).contains("factura-resumen"));

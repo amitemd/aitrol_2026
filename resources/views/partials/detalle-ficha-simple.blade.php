@@ -22,6 +22,14 @@
                         </div>
                     @endif
                 </div>
+                @if (!empty($archivosFicha))
+                    <h2 class="h6 mt-4">Documentos</h2>
+                    <ul class="list-group list-group-flush">
+                        @foreach ($archivosFicha as $archivo)
+                            <li class="list-group-item px-0"><a href="{{ $archivo['url'] }}"><i class="bi bi-file-earmark-arrow-down me-1" aria-hidden="true"></i>{{ $archivo['nombre'] }}</a></li>
+                        @endforeach
+                    </ul>
+                @endif
             </div>
             <div class="card-footer d-flex justify-content-end gap-2">
                 @isset($accionUrl)

@@ -1,6 +1,15 @@
 <?php
 
 return [
+    'niveles_estudio' => [
+        'primaria' => 'Educación básica', 'secundaria' => 'Bachillerato', 'tecnica' => 'Técnico',
+        'tecnologica' => 'Tecnológico', 'tercer_nivel' => 'Tercer nivel', 'cuarto_nivel' => 'Cuarto nivel',
+        'doctorado' => 'Doctorado', 'otro' => 'Otro',
+    ],
+    'documentos_empleado' => [
+        'formacion' => ['titulo' => 'Títulos profesionales', 'diploma' => 'Diplomas y certificados', 'capacitacion' => 'Capacitaciones y cursos'],
+        'documentos' => ['cedula' => 'Cédula de identidad', 'pasaporte' => 'Pasaporte', 'licencia' => 'Licencia de conducir', 'ruc' => 'RUC', 'otro' => 'Otros documentos personales'],
+    ],
     'secciones' => [
         'panel' => ['Panel de RR. HH.', 'bi-grid'],
         'empleados' => ['Empleados', 'bi-people'],
