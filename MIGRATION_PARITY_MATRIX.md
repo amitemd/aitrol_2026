@@ -1,5 +1,26 @@
 # Matriz de paridad HTTP
 
+## Control contable por fecha y operaciones de origen · 18 de diciembre de 2026
+
+| Flujo | Laravel y Rust | Verificación |
+| --- | --- | --- |
+| GET `/contabilidad/reportes/*` y GET `/api/v1/contabilidad/reportes/*` | Fecha efectiva del asiento, aislamiento de empresa, aviso de comprobantes posteriores y detección de partidas descuadradas. La API incorpora `control`. | Regresión SQLite con préstamo de USD 5.000 y siete reportes, dos cortes y saldo final cuadrado. |
+| GET estado de situación financiera | Consulta SQL compartida de operaciones y vínculos de diario por origen. Los registros pendientes se identifican por módulo y primer ID. | Regresión de préstamo aprobado sin desembolso y préstamo contabilizado. El control incluye operaciones históricas y requiere revisión. |
+| POST `/rrhh/prestamos/{registro}/desembolso` y `/cobros` | Fecha de entrega efectiva, período abierto, cuentas auxiliares, registro único y validación de fecha de cobro. | Regresión SQLite de fecha futura, desembolso anticipado respecto al plan y resultados contables. |
+
+## Correcciones de nómina y pagos externos · 18 de diciembre de 2026
+
+| Flujo | Laravel y Rust | Verificación |
+| --- | --- | --- |
+| GET de nómina y PATCH de estado con `reabrir` | Motivo, usuario, empresa y sucursal. Copia de roles y novedades, reposición de las cuotas ajustadas y retorno a borrador en una sola transacción. | Se rechazan un segundo intento, un rol pagado, un período contable cerrado y las operaciones fuera del alcance autorizado. |
+| Nuevo cierre y pago | La reversión `rrhh.reapertura` enlaza el devengo anterior. El asiento `rrhh.recierre` se identifica por la revisión y sirve de base al pago. | El rol original queda archivado. El nuevo cierre usa los importes corregidos y vuelve a exigir aprobación. |
+| POST `/rrhh/prestamos/{registro}/abonos` | Beneficio monetario aprobado del mismo empleado. Incluye `vacaciones-pago` y `beneficio`. | El cruce no modifica días de vacaciones. El capital baja al cerrar el rol y el ingreso se conserva separado del descuento. |
+| POST `/rrhh/prestamos/{registro}/cobros` | Cobro parcial o cancelación del capital libre, fecha efectiva, caja o banco, referencia única por empresa, asiento `rrhh.cobro`. | Rechazo de duplicado, sobrepago, falta de desembolso, cuenta inválida y acceso de otra empresa. Recalcula intereses y no genera una segunda retención. |
+| Lista, detalle, plan y saldo para liquidación | Incluyen los cobros externos además del capital descontado por rol. | La ficha distingue el recibo del número de nómina y el plan enlaza al asiento según permisos. |
+| Programación de cuotas | Diagnóstico de desembolso, salida y período bloqueado. | Se identifica el período del conflicto sin insertar cuotas parciales. |
+
+En Laravel se simuló un préstamo de USD 5.000 con cuotas de USD 200 sin interés desde enero de 2027. El bloqueo de noviembre de 2028 impidió crear cuotas parciales. Tras la reapertura, el plan se registró con 25 cuotas hasta enero de 2029.
+
 ## Préstamos y beneficios de nómina · 18 de diciembre de 2026
 
 | Flujo en Laravel y Rust | Resultado comprobado |

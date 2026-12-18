@@ -1,4 +1,5 @@
 mod anulacion;
+pub(in crate::modulos) use anulacion::revertir_asiento_vinculado;
 mod api_documentos;
 mod aplicacion;
 mod archivo_clientes;

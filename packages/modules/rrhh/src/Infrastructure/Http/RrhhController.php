@@ -49,11 +49,11 @@ final readonly class RrhhController
             $busqueda = [...$busqueda, 'e.identificacion', 'rh_procesos.estado'];
             $cuotas = DB::table('rh_procesos as c')->whereColumn('c.id_prestamo', 'rh_procesos.id')
                 ->whereColumn('c.id_empresa', 'rh_procesos.id_empresa')->whereColumn('c.id_sucursal', 'rh_procesos.id_sucursal')
-                ->whereColumn('c.id_empleado', 'rh_procesos.id_empleado')->where('c.seccion', 'novedades')->where('c.tipo', 'cuota');
+                ->whereColumn('c.id_empleado', 'rh_procesos.id_empleado')->whereIn('c.seccion', ['novedades', 'cobros'])->where('c.tipo', 'cuota');
             $capital = (clone $cuotas)->selectRaw('coalesce(sum(c.importe), 0)');
-            $consulta->selectSub((clone $capital)->whereNotNull('c.id_nomina'), 'descontado')
+            $consulta->selectSub((clone $capital)->where(fn ($q) => $q->whereNotNull('c.id_nomina')->orWhere('c.seccion', 'cobros')), 'descontado')
                 ->selectSub($cuotas->selectRaw('coalesce(sum(c.interes_cuota), 0)')->whereNotNull('c.id_nomina'), 'interes_pagado')
-                ->selectSub($capital->whereNull('c.id_nomina')->whereIn('c.estado', ['pendiente', 'aprobado']), 'programado')
+                ->selectSub($capital->where('c.seccion', 'novedades')->whereNull('c.id_nomina')->whereIn('c.estado', ['pendiente', 'aprobado']), 'programado')
                 ->selectSub(DB::table('co_asientos')->whereColumn('id_empresa', 'rh_procesos.id_empresa')
                     ->whereColumn('id_origen', 'rh_procesos.id')->where('origen', 'rrhh.prestamo')->select('numero'), 'asiento');
         }
@@ -137,15 +137,13 @@ final readonly class RrhhController
 
         if ($seccion === 'prestamos' && $registro->estado === 'aprobado') {
             unset($campos['Importe (USD)']);
-            $pagos = $this->datos->procedimientos('novedades')->where('tipo', 'cuota')->where('id_prestamo', $registro->id)
-                ->where('id_empleado', $registro->id_empleado)->whereNotNull('id_nomina')
-                ->select('rh_procesos.*')->selectSub($this->datos->tabla('rh_nominas')
-                ->whereColumn('rh_nominas.id', 'rh_procesos.id_nomina')->select('cerrada_at'), 'cierre')
+            $pagos = $this->datos->pagosPrestamo($registro->id)->where('id_empleado', $registro->id_empleado)
+                ->select('rh_procesos.*')->selectRaw('COALESCE((SELECT n.cerrada_at FROM rh_nominas n WHERE n.id=rh_procesos.id_nomina AND n.id_empresa=rh_procesos.id_empresa AND n.id_sucursal=rh_procesos.id_sucursal), rh_procesos.created_at) AS cierre')
                 ->selectSub(DB::table('rh_procesos as b')->where('b.seccion', 'decimos')
                     ->whereColumn('b.id', 'rh_procesos.id_beneficio')->whereColumn('b.id_empleado', 'rh_procesos.id_empleado')
                     ->whereColumn('b.id_empresa', 'rh_procesos.id_empresa')->whereColumn('b.id_sucursal', 'rh_procesos.id_sucursal')
                     ->select('b.tipo'), 'beneficio')
-                ->orderBy('cierre')->orderBy('id_nomina')->orderBy('id')->get();
+                ->orderBy('cierre')->orderBy('id')->get();
             $saldo = (int) $registro->importe;
             foreach ($pagos as $pago) {
                 $saldo -= $pago->importe;
@@ -308,7 +306,8 @@ final readonly class RrhhController
         $id = (int) $request->route('registro');
         if ($seccion === 'nomina') {
             $datos = $request->validate([
-                'estado' => ['required', 'in:cerrar,pagar,devengar,contabilizar_pago'],
+                'estado' => ['required', 'in:cerrar,pagar,devengar,contabilizar_pago,reabrir'],
+                'motivo' => ['exclude_unless:estado,reabrir', 'required', 'string', 'max:160'],
                 'banco' => 'nullable|integer',
                 'fecha_pago' => 'nullable|date_format:Y-m-d',
                 'gasto' => 'nullable|integer',
@@ -344,7 +343,12 @@ final readonly class RrhhController
         $pago = $diario->buscar('rrhh.pago', $registro);
         $neto = $this->datos->tabla('rh_roles')->where('id_nomina', $registro)->sum('neto');
 
-        return view('rrhh::nomina', compact('nomina', 'roles', 'cuentas', 'devengo', 'pago', 'neto'));
+        $reaperturas = $this->datos->tabla('rh_reaperturas')->leftJoin('co_asientos as j', fn ($join) => $join->on('j.id_empresa', '=', 'rh_reaperturas.id_empresa')
+            ->on('j.id_origen', '=', 'rh_reaperturas.id')->where('j.origen', 'rrhh.reapertura'))
+            ->where('rh_reaperturas.id_nomina', $registro)->orderByDesc('rh_reaperturas.id')
+            ->get(['rh_reaperturas.id as revision', 'rh_reaperturas.motivo', 'rh_reaperturas.creado_por', 'rh_reaperturas.created_at', 'j.id', 'j.numero']);
+
+        return view('rrhh::nomina', compact('nomina', 'roles', 'cuentas', 'devengo', 'pago', 'neto', 'reaperturas'));
     }
 
     public function rol(int $registro): View

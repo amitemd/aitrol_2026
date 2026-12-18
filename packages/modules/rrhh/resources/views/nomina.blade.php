@@ -99,6 +99,29 @@
                         </details>
                     @endif
                 </div>
+                @if ($nomina->estado === 'cerrada' && !$pago && Gate::allows('permiso', ['rrhh.nomina.index', 'actualizar']) && Gate::allows('permiso', ['contabilidad.asientos.index', 'escribir']))
+                    <details class="card-footer">
+                        <summary>Reabrir nómina</summary>
+                        <p>Solo para una nómina sin pagar. Se archivarán los roles, se revertirá el devengo si existe y las novedades y beneficios volverán a revisión. Aprueba primero los beneficios corregidos y después sus abonos.</p>
+                        <form method="post" action="{{ route('rrhh.nomina.estado', $nomina->id) }}" data-ajax-form data-accion-confirmar="¿Reabrir la nómina y revertir el devengo?">
+                            @csrf
+                            @method('PATCH')
+                            <input type="hidden" name="estado" value="reabrir">
+                            <label class="form-label d-block">Motivo de la corrección<input class="form-control" name="motivo" maxlength="160" required></label>
+                            <button class="btn btn-outline-danger">Reabrir nómina</button>
+                        </form>
+                    </details>
+                @elseif ($nomina->estado === 'pagada')
+                    <p class="card-footer mb-0">Nómina pagada. Registra las diferencias autorizadas en Novedades de nómina de un período abierto.</p>
+                @endif
+                @foreach ($reaperturas as $revision)
+                    <div class="card-footer small">
+                        Reapertura #{{ $revision->revision }} · {{ $revision->created_at }} · Usuario #{{ $revision->creado_por }} · {{ $revision->motivo }}
+                        @if ($revision->id)
+                            @include('rrhh::asiento', ['asiento' => $revision])
+                        @endif
+                    </div>
+                @endforeach
             </section>
         </div>
     </div>

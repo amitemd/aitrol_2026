@@ -86,6 +86,7 @@ async fn atender_api(
                 false,
                 claves.into_iter().zip(balance.montos),
             );
+            respuesta["control"] = super::control::consultar(db, empresa, &f.hasta, true)?.json();
             let indicadores = [
                 "liquidez_corriente",
                 "prueba_acida",
@@ -170,7 +171,8 @@ async fn atender(
                     (sesion.empresa,),
                 )?
                 .ok_or(Error::Base)?;
-            let html = vista(&balance, &empresa, &hasta);
+            let control = super::control::consultar(db, sesion.empresa, &hasta, true)?;
+            let html = vista(&balance, &empresa, &hasta, &control.aviso(RUTA_BALANCE, ""), &control.detalle());
             let mut respuesta = sesion.pagina(db, TITULO, CLAVE, &html)?;
             respuesta.headers_mut().insert(
                 header::CACHE_CONTROL,
@@ -199,11 +201,7 @@ pub(super) fn fecha_corte(
     let hasta = if let Some(hasta) = fecha("hasta")? {
         hasta.to_owned()
     } else {
-        let hoy = db.sql(
-            "SELECT DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%d')",
-            "SELECT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD')",
-        );
-        db.exec_first::<String, _>(hoy, ())?.ok_or(Error::Base)?
+        crate::modulos::panel::infraestructura::fecha(db)?.0
     };
     if fecha("desde")?.is_some_and(|desde| desde > hasta.as_str()) {
         return Err(Error::Campo(
@@ -419,7 +417,7 @@ fn razon(numerador: Option<i128>, denominador: Option<i128>, escala: i128) -> Op
     }
 }
 
-fn vista(balance: &Balance<'_>, empresa: &str, fecha: &str) -> String {
+fn vista(balance: &Balance<'_>, empresa: &str, fecha: &str, aviso: &str, control: &str) -> String {
     let mut html = format!(
         r#"<header class="app-content-header mb-2"><h1 class="h4">{TITULO}</h1></header>
         <section class="card balance-reporte" data-balance-financiero>
@@ -428,7 +426,7 @@ fn vista(balance: &Balance<'_>, empresa: &str, fecha: &str) -> String {
         <div class="col-auto d-flex flex-wrap gap-2"><button class="btn btn-outline-primary">Consultar</button>
         <a class="btn btn-outline-secondary" href="{RUTA_BALANCE}/exportar?hasta={fecha}">CSV</a>
         <button class="btn btn-outline-secondary" type="button" data-imprimir-balance>Imprimir</button></div></form>
-        <dl class="row g-2 m-0 px-3 py-2 border-bottom">"#
+        {aviso}<dl class="row g-2 m-0 px-3 py-2 border-bottom">"#
     );
     for (etiqueta, importe) in [
         "Activos",
@@ -446,7 +444,7 @@ fn vista(balance: &Balance<'_>, empresa: &str, fecha: &str) -> String {
             <dt class="small text-body-secondary">{etiqueta}</dt><dd class="mb-0 fw-semibold">{}</dd></div></div>"#, decimal(importe)).unwrap();
     }
     let fecha_mostrar = format!("{}/{}/{}", &fecha[8..], &fecha[5..7], &fecha[..4]);
-    write!(html, r#"</dl><section class="balance-hoja p-3 p-lg-4" aria-label="Detalle del estado de situación financiera">
+    write!(html, r#"</dl>{control}<section class="balance-hoja p-3 p-lg-4" aria-label="Detalle del estado de situación financiera">
         <header class="balance-encabezado"><h2 class="d-none d-print-block h4">{TITULO}</h2><strong>{}</strong>
         <p class="small text-body-secondary mb-0">Al {fecha_mostrar} · Expresado en USD</p></header>
         <div class="balance-columnas"><div class="balance-columna">"#, e(empresa)).unwrap();
@@ -671,10 +669,16 @@ pub(super) mod pruebas {
             "Patrimonio registrado",
             "/balance-financiero.css",
             "data-imprimir-balance",
+            "Hay 1 asiento(s) con fecha posterior a este corte",
+            "Consultar hasta el último asiento",
+            "Control de operaciones contabilizables",
         ] {
             assert!(reporte.contains(esperado), "{esperado}");
         }
         assert!(!reporte.contains("Grupo contable ajeno"));
+        let reporte_posterior = pedir("GET", &format!("{RUTA_BALANCE}?hasta=2020-07-01"), sesion, "", 200);
+        assert!(reporte_posterior.contains("Balance cuadrado · Activos 850.00"));
+        assert!(!reporte_posterior.contains("con fecha posterior a este corte"));
         let vacio = pedir(
             "GET",
             &format!("{RUTA_BALANCE}?hasta=2019-12-31"),

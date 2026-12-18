@@ -28,6 +28,11 @@ final readonly class Nomina
     {
         $this->datos->transaccion(function () use ($id, $accion, $referencia, $entrada): void {
             $nomina = $this->datos->registro($this->datos->tabla('rh_nominas'), $id);
+            if ($accion === 'reabrir') {
+                $this->reabrir($nomina, $entrada['motivo']);
+
+                return;
+            }
             if ($accion === 'devengar') {
                 abort_unless(in_array($nomina->estado, ['cerrada', 'pagada'], true), 409, 'Primero cierra la nómina.');
                 $this->diario->devengar($nomina, $entrada, true);
@@ -55,6 +60,51 @@ final readonly class Nomina
                 'referencia_pago' => $referencia, 'updated_at' => now(),
             ]);
         });
+    }
+
+    private function reabrir(stdClass $nomina, string $motivo): void
+    {
+        $id = $nomina->id;
+        $hasta = CarbonImmutable::parse($nomina->periodo)->endOfMonth()->toDateString();
+        $this->diario->validarReapertura($nomina, $hasta);
+        abort_if($this->datos->tabla('rh_nominas')->where('periodo', '>', $nomina->periodo)
+            ->whereIn('estado', ['cerrada', 'pagada'])->exists(), 409,
+            'Ya hay una nómina posterior cerrada. Corrige desde el último mes o registra una novedad en un mes abierto.');
+        $devengo = $this->diario->buscar('rrhh.nomina', $id);
+        $roles = $this->datos->tabla('rh_roles')->where('id_nomina', $id);
+        $procesos = $this->datos->tabla('rh_procesos')->where('id_nomina', $id)->whereIn('seccion', ['novedades', 'decimos']);
+        $movimientos = (clone $procesos)->lockForUpdate()->get();
+        abort_if(! $nomina->ajustes_prestamos && $movimientos->whereNotNull('id_beneficio')->isNotEmpty(), 409,
+            'Este cierre con abonos es anterior al respaldo de cuotas. Registra una corrección en un período abierto.');
+        $posteriores = $this->datos->tabla('rh_procesos')->whereIn('id_prestamo', $movimientos->pluck('id_prestamo')->filter())
+            ->whereNull('id_nomina')->where('estado', '<>', 'rechazado')
+            ->where(fn (Builder $q) => $q->where('seccion', 'cobros')->orWhere('inicio', '>', $hasta))
+            ->when($nomina->ultimo_proceso !== null, fn ($q) => $q->where('id', '>', $nomina->ultimo_proceso),
+                fn ($q) => $q->when($nomina->cerrada_at, fn ($consulta, $fecha) => $consulta->where('created_at', '>=', $fecha)));
+        abort_if($posteriores->exists(), 409, 'Hay pagos o cuotas posteriores del préstamo. Registra un ajuste sin alterar los movimientos posteriores.');
+        $revision = $this->datos->insertar('rh_reaperturas', [
+            'id_nomina' => $id, 'motivo' => $motivo,
+            'respaldo' => json_encode(['cierre' => $nomina, 'roles' => (clone $roles)->get(), 'movimientos' => $movimientos], JSON_THROW_ON_ERROR),
+        ]);
+        if ($devengo) {
+            $this->diario->revertirDevengo($devengo->id, $revision, $hasta, "Reapertura de nómina #{$id} · ".$motivo);
+        }
+        foreach (json_decode($nomina->ajustes_prestamos ?? '[]', true, flags: JSON_THROW_ON_ERROR) as $antes) {
+            $fila = $this->datos->registro($this->datos->procedimientos('novedades')->where('tipo', 'cuota')->lockForUpdate(), $antes['id']);
+            $actual = $antes['nuevo'] === 0 ? $fila->estado === 'rechazado' : ($fila->estado === 'pendiente'
+                && $fila->importe === $antes['nuevo'] && $fila->interes_cuota === $antes['interes_nuevo']);
+            abort_if(! $actual || $fila->id_nomina, 409, 'Hay una cuota modificada después del cierre. Revisa el préstamo antes de corregir el rol.');
+            $this->datos->procedimientos('novedades')->where('id', $fila->id)->update([
+                'importe' => $antes['capital'], 'interes_cuota' => $antes['interes'], 'detalle' => $antes['detalle'],
+                'estado' => 'pendiente', 'resuelto_por' => null, 'resuelto_at' => null, 'updated_at' => now(),
+            ]);
+        }
+        $procesos->update(['id_nomina' => null, 'estado' => 'pendiente', 'resuelto_por' => null, 'resuelto_at' => null, 'updated_at' => now()]);
+        $roles->delete();
+        $this->datos->tabla('rh_nominas')->where('id', $id)->update([
+            'estado' => 'borrador', 'cerrada_at' => null, 'cerrada_por' => null, 'ajustes_prestamos' => null,
+            'ultimo_proceso' => null, 'updated_at' => now(),
+        ]);
     }
 
     private function cerrar(stdClass $nomina): void
@@ -139,16 +189,22 @@ final readonly class Nomina
         $this->datos->tabla('rh_nominas')->where('id', $nomina->id)->update([
             'estado' => 'cerrada', 'cerrada_por' => auth()->id(), 'cerrada_at' => now(), 'updated_at' => now(),
         ]);
+        $ajustes = [];
         foreach ($aprobadas->whereNotNull('id_beneficio')->pluck('id_prestamo')->unique() as $prestamo) {
-            $this->ajustarPlan((int) $prestamo, $hasta);
+            array_push($ajustes, ...$this->ajustarPlan((int) $prestamo, $hasta));
         }
+        $this->datos->tabla('rh_nominas')->where('id', $nomina->id)->update([
+            'ajustes_prestamos' => json_encode($ajustes, JSON_THROW_ON_ERROR),
+            'ultimo_proceso' => $this->datos->tabla('rh_procesos')->max('id') ?? 0,
+        ]);
     }
 
-    private function ajustarPlan(int $id, string $hasta): void
+    public function ajustarPlan(int $id, string $hasta): array
     {
+        $ajustes = [];
         $prestamo = $this->datos->registro($this->datos->procedimientos('prestamos'), $id);
         $cuotas = $this->datos->procedimientos('novedades')->where('tipo', 'cuota')->where('id_prestamo', $id);
-        $saldo = $prestamo->importe - (clone $cuotas)->whereNotNull('id_nomina')->sum('importe');
+        $saldo = $prestamo->importe - $this->datos->pagosPrestamo($id)->sum('importe');
         $futuras = $cuotas->whereNull('id_nomina')->whereNull('id_beneficio')->whereIn('estado', ['pendiente', 'aprobado'])
             ->orderBy('inicio')->orderBy('id')->lockForUpdate()->get();
         foreach ($futuras as $fila) {
@@ -161,17 +217,21 @@ final readonly class Nomina
             if ($fila->estado !== 'pendiente' || $fila->tasa_anual_pb === null) {
                 throw ValidationException::withMessages(['estado' => 'El abono afecta una cuota manual o aprobada. Revisa el plan antes de cerrar.']);
             }
+            $ajustes[] = ['id' => $fila->id, 'capital' => $fila->importe, 'interes' => $fila->interes_cuota,
+                'detalle' => $fila->detalle, 'nuevo' => $capital, 'interes_nuevo' => $interes];
             $nota = "Ajuste por abono a capital al {$hasta}. Capital anterior USD ".DatosRrhh::importe($fila->importe).' · interés anterior USD '.DatosRrhh::importe($fila->interes_cuota).'.';
             $cambios = $capital === 0
                 ? ['estado' => 'rechazado', 'resuelto_por' => auth()->id(), 'resuelto_at' => now()]
                 : ['importe' => $capital, 'interes_cuota' => $interes];
             $this->datos->procedimientos('novedades')->where('id', $fila->id)->update($cambios + ['detalle' => $nota, 'updated_at' => now()]);
         }
+
+        return $ajustes;
     }
 
     private function validarCuotas(Collection $incidencias): void
     {
-        $beneficios = $incidencias->where('seccion', 'decimos')->whereIn('tipo', ['decimo-tercero', 'decimo-cuarto', 'utilidades'])->keyBy('id');
+        $beneficios = $incidencias->where('seccion', 'decimos')->whereIn('tipo', ['decimo-tercero', 'decimo-cuarto', 'utilidades', 'vacaciones-pago', 'beneficio'])->keyBy('id');
         foreach ($incidencias->whereNotNull('id_beneficio') as $abono) {
             $origen = $beneficios->pull($abono->id_beneficio);
             if (! $origen || $origen->id_empleado !== $abono->id_empleado || $origen->inicio !== $abono->inicio
@@ -181,7 +241,7 @@ final readonly class Nomina
         }
         foreach ($incidencias->where('tipo', 'cuota')->groupBy('id_prestamo') as $id => $cuotas) {
             $prestamo = $this->datos->registro($this->datos->procedimientos('prestamos')->where('estado', 'aprobado'), (int) $id);
-            $cobrado = $this->datos->procedimientos('novedades')->where('id_prestamo', $id)->whereNotNull('id_nomina')->sum('importe');
+            $cobrado = $this->datos->pagosPrestamo((int) $id)->sum('importe');
             foreach ($cuotas as $cuota) {
                 $cuota->es_anticipo = $prestamo->tipo === 'anticipo';
                 if ($cuota->id_empleado !== $prestamo->id_empleado || ($cuota->es_anticipo && $cuota->tasa_anual_pb > 0)

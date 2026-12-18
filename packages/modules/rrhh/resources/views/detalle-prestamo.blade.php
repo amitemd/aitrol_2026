@@ -25,7 +25,7 @@
                 </div>
             @endforeach
         </div>
-        <p class="small text-body-secondary my-2">Capital pagado USD {{ $dinero($capital) }} · Interés pagado USD {{ $dinero($interesPagado) }}. Solo el capital aplicado al cerrar nómina reduce el saldo.</p>
+        <p class="small text-body-secondary my-2">Capital pagado USD {{ $dinero($capital) }} · Interés pagado USD {{ $dinero($interesPagado) }}. El saldo incluye el capital aplicado por nómina y los pagos externos confirmados.</p>
         @if ($pagos->isEmpty())
             <p class="small mb-0">Sin pagos aplicados.</p>
         @else
@@ -36,7 +36,7 @@
                     <tbody>
                     @foreach ($pagos->reverse() as $pago)
                         <tr>
-                            <td>{{ $pago->inicio }}<small class="d-block text-body-secondary">{{ config('rrhh.procesos.decimos.tipos.'.$pago->beneficio, 'Cuota') }} · Nómina #{{ $pago->id_nomina }}</small></td>
+                            <td>{{ $pago->inicio }}<small class="d-block text-body-secondary">{{ $pago->referencia_cobro ? 'Pago externo · '.$pago->referencia_cobro : config('rrhh.procesos.decimos.tipos.'.$pago->beneficio, 'Cuota').' · Nómina #'.$pago->id_nomina }}</small></td>
                             <td>{{ $dinero($pago->importe) }}</td>
                             <td>{{ $dinero($pago->interes_cuota) }}</td>
                             <td class="fw-semibold">{{ $dinero($pago->importe + $pago->interes_cuota) }}</td>

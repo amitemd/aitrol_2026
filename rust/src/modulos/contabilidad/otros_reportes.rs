@@ -283,7 +283,9 @@ async fn atender(
             if exportar {
                 return Ok(descargar(reporte, &datos));
             }
-            sesion.pagina(db, reporte.titulo(), reporte.permiso(), &vista(reporte, &f, &datos, &centros))
+            let centro_aviso = f.centro.map_or_else(String::new, |id| format!("id_centro_costo={id}&amp;"));
+            let aviso = super::control::consultar(db, sesion.empresa, f.hasta, false)?.aviso(reporte.ruta(), &format!("desde={}&amp;{centro_aviso}",f.desde));
+            sesion.pagina(db, reporte.titulo(), reporte.permiso(), &vista(reporte, &f, &datos, &centros, &aviso))
         },
     ).await
 }
@@ -379,7 +381,9 @@ async fn atender_api(
             if exportar {
                 return Ok(descargar(reporte, &datos));
             }
-            Ok(Json(presentar_api(reporte, &filtros, datos, origen)).into_response())
+            let mut respuesta = presentar_api(reporte, &filtros, datos, origen);
+            respuesta["control"] = super::control::consultar(db, empresa, &filtros.hasta, false)?.json();
+            Ok(Json(respuesta).into_response())
         },
     )
     .await
@@ -871,7 +875,7 @@ fn csv(reporte: Reporte, filas: &[Fila]) -> String {
     contenido
 }
 
-fn vista(reporte: Reporte, f: &Filtros<'_>, datos: &Datos, centros: &[Centro]) -> String {
+fn vista(reporte: Reporte, f: &Filtros<'_>, datos: &Datos, centros: &[Centro], aviso: &str) -> String {
     let ruta = reporte.ruta();
     let (desde, hasta) = (f.desde, f.hasta);
     let centro = f
@@ -908,7 +912,7 @@ fn vista(reporte: Reporte, f: &Filtros<'_>, datos: &Datos, centros: &[Centro]) -
     }
     write!(html, r#"<div class="col-auto d-flex gap-2"><button class="btn btn-outline-primary">Consultar</button>
         <a class="btn btn-outline-secondary" href="{ruta}/exportar?{parametros}">CSV</a></div></form>
-        <dl class="row g-2 m-0 px-3 py-2 border-bottom">"#).unwrap();
+        {aviso}<dl class="row g-2 m-0 px-3 py-2 border-bottom">"#).unwrap();
     for &(etiqueta, importe) in &datos.totales {
         write!(
             html,

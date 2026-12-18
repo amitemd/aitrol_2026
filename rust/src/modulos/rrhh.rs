@@ -855,8 +855,8 @@ fn listado(
         .unwrap_or(0);
     let columnas = if s.clave == "prestamos" {
         format!("{columnas},'descontado',(SELECT COALESCE(SUM(c.importe),0) FROM rh_procesos c
-            WHERE c.id_empresa = r.id_empresa AND c.id_sucursal = r.id_sucursal AND c.seccion = 'novedades'
-              AND c.tipo='cuota' AND c.id_prestamo = r.id AND c.id_nomina IS NOT NULL),
+            WHERE c.id_empresa = r.id_empresa AND c.id_sucursal = r.id_sucursal AND c.seccion IN ('novedades','cobros')
+              AND c.tipo='cuota' AND c.id_prestamo = r.id AND (c.id_nomina IS NOT NULL OR c.seccion='cobros')),
               'interes_pagado',(SELECT COALESCE(SUM(c.interes_cuota),0) FROM rh_procesos c
               WHERE c.id_empresa=r.id_empresa AND c.id_sucursal=r.id_sucursal AND c.seccion='novedades'
               AND c.tipo='cuota' AND c.id_prestamo=r.id AND c.id_nomina IS NOT NULL),

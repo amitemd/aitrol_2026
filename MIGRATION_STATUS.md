@@ -1,5 +1,25 @@
 # Estado de la migración
 
+## Conciliación de movimientos y reportes contables · 18 de diciembre de 2026
+
+Laravel y Rust conservan la fecha contable como criterio de corte del diario, mayor, comprobación, resultados, situación financiera, flujo, patrimonio y reportes de centros de costos. Los informes muestran los asientos posteriores al corte, su última fecha y un acceso para ampliar la consulta. También comprueban el total, las partidas y la igualdad entre debe y haber de cada comprobante de la empresa.
+
+El estado de situación financiera añade un control compartido de operaciones con importe y su vínculo de origen con el diario. Comprende ventas, compras, recepciones, anulaciones, tesorería, inventario, activos fijos, préstamos, cobros, nóminas y liquidaciones laborales. Los registros sin vínculo requieren revisión del estado operativo, activación de integración, fecha de entrega y existencia de asientos históricos. La consulta no altera los comprobantes existentes ni genera asientos por eventos administrativos.
+
+RR. HH. permite indicar la fecha efectiva de desembolso, valida que no sea futura ni posterior a cuotas vigentes y utiliza el asiento de entrega para validar cobros. Los nuevos desembolsos de préstamos y sus cobros de capital se clasifican como inversión y los anticipos salariales como operación. La prueba de regresión en SQLite reproduce un desembolso de USD 5.000 el 22 de diciembre con corte al 18 y al 22, comprueba siete reportes, el aviso por fecha, el vínculo pendiente de otro préstamo y los rechazos por fecha futura (49 verificaciones). El control histórico queda disponible para ser ejecutado en la empresa una vez instalada la versión.
+
+## Reapertura de nómina y cobros de préstamos · 18 de diciembre de 2026
+
+En RR. HH. → Nómina → Ver, quien puede actualizar la nómina y escribir asientos puede reabrir un mes cerrado sin pago. Debe indicar el motivo. La operación conserva una copia de los roles y movimientos en `rh_reaperturas`, registra la reversión del devengo cuando corresponde y devuelve la nómina a borrador. Los beneficios y novedades aplicados quedan pendientes de revisión. Para modificar un abono generado, se rechaza en Novedades y se solicita el correcto desde el plan. Primero se aprueba el beneficio y luego el abono. Un nuevo cierre recalcula el rol y genera un nuevo devengo si el anterior fue revertido.
+
+No se reabre si ya hubo pago, el período contable está cerrado, hay una nómina posterior cerrada o el préstamo tiene movimientos posteriores incompatibles. Los cierres con cruces anteriores a la incorporación del respaldo de cuotas se protegen de la misma forma. En esos casos se documenta la diferencia en un período abierto, con revisión de RR. HH. y Contabilidad. La reapertura de nómina no abre el período fiscal ni revierte transferencias bancarias.
+
+En Préstamos y anticipos → Cuotas, el cruce acepta décimos, utilidades, vacaciones con importe monetario reconocido y otros beneficios aprobados. El usuario debe verificar la autorización y la procedencia de cada descuento. La opción de vacaciones no convierte días en dinero ni consume el saldo de descanso. Solo se registra un ingreso adicional si corresponde y no ha sido incluido ya en el rol.
+
+El pago externo requiere el asiento de desembolso, permiso de actualización de préstamos y escritura de asientos. El usuario registra la fecha real, el importe recibido, la caja o banco y una referencia única por empresa. Se carga el efectivo y se abona a la cuenta por cobrar del desembolso. El pago reduce capital en la misma transacción, conserva los compromisos y ajusta las cuotas automáticas pendientes. No se genera otra deducción por nómina.
+
+Aplicar la migración `2026_12_18_150016_registrar_cobros_y_reaperturas_de_nomina` antes de habilitar el binario Rust y las vistas actualizadas. La migración incorpora respaldo de ajustes, identificador del último proceso al cierre, referencia de cobro y registro de reaperturas. Las pruebas usaron datos ficticios en bases locales descartables. Laravel pasó las 9 pruebas de Recursos Humanos con 411 aserciones en SQLite. En Rust pasaron el cálculo de cuotas y la integración de RR. HH. en PostgreSQL.
+
 ## Estado de cuenta y abonos con beneficios · 18 de diciembre de 2026
 
 En Préstamos y anticipos, la lista y el detalle distinguen el importe original, el capital aplicado, los intereses pagados y el saldo de capital. El detalle reconstruye los pagos por cierre de nómina y muestra el saldo después de cada movimiento. El plan usa el último campo editado para calcular los meses o la cuota. Por plazo se mantiene la amortización de capital constante. Por importe mensual se respeta el máximo, incluido el interés. El servidor vuelve a calcular en centavos.

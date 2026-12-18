@@ -22,6 +22,7 @@ pub(super) mod api;
 pub(crate) mod asientos;
 pub(crate) mod balance;
 mod catalogos_api;
+mod control;
 pub(crate) mod integracion;
 pub(crate) mod libros;
 pub(crate) mod otros_reportes;

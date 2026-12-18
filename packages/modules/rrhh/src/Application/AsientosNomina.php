@@ -23,7 +23,46 @@ final readonly class AsientosNomina
 
     public function buscar(string $origen, int $id): ?stdClass
     {
-        return $this->tabla('co_asientos')->where('origen', $origen)->where('id_origen', $id)->first(['id', 'numero']);
+        if ($origen === 'rrhh.nomina') {
+            [$origen, $id] = $this->origenDevengo($id);
+        }
+
+        return $this->tabla('co_asientos')->where('origen', $origen)->where('id_origen', $id)->first(['id', 'numero', 'fecha']);
+    }
+
+    private function origenDevengo(int $id): array
+    {
+        $ultimo = $this->datos->tabla('rh_reaperturas')->where('id_nomina', $id)->max('id');
+
+        return $ultimo ? ['rrhh.recierre', (int) $ultimo] : ['rrhh.nomina', $id];
+    }
+
+    public function validarReapertura(stdClass $nomina, string $fecha): void
+    {
+        Gate::authorize('permiso', ['contabilidad.asientos.index', 'escribir']);
+        abort_if($nomina->estado !== 'cerrada' || $this->buscar('rrhh.pago', $nomina->id), 409,
+            'Solo puedes reabrir una nómina cerrada y sin pago. Corrige diferencias pagadas con una novedad en un mes abierto.');
+        abort_if($this->tabla('co_periodos')->where('desde', '<=', $fecha)->where('hasta', '>=', $fecha)->whereNotNull('cerrado_at')->exists(),
+            409, 'El período contable está cerrado. Registra una corrección en un período abierto.');
+    }
+
+    public function revertirDevengo(int $id, int $revision, string $fecha, string $motivo): void
+    {
+        $this->libro->revertir($id, ['fecha' => $fecha, 'motivo' => $motivo], ['origen' => 'rrhh.reapertura', 'id_origen' => $revision]);
+    }
+
+    public function cobro(int $id, stdClass $prestamo, array $v, int $monto): int
+    {
+        $asiento = $this->buscar('rrhh.prestamo', $prestamo->id);
+        abort_if(! $asiento || $this->tabla('co_asientos')->where('id_reversa_de', $asiento->id)->exists(), 409, 'Contabiliza primero el desembolso del préstamo.');
+        abort_if($v['fecha_cobro'] < $asiento->fecha, 409, 'La fecha del cobro debe ser igual o posterior a la entrega efectiva del préstamo.');
+        $cartera = $this->tabla('co_lineas')->where('id_asiento', $asiento->id)->where('debe', '>', 0)->value('id_cuenta');
+        abort_unless($cartera, 409, 'Verifica la cuenta por cobrar del desembolso.');
+
+        return $this->registrar('rrhh.cobro', $id, $v['fecha_cobro'], "Cobro de préstamo #{$prestamo->id} · ".$v['referencia_cobro'], [
+            $this->linea($this->cuenta($v, 'banco', 'activo'), $monto, 0),
+            $this->linea($this->cuenta(['cartera' => $cartera], 'cartera', 'activo'), 0, $monto),
+        ], 'inversion');
     }
 
     public function cuentas(): Collection
@@ -51,23 +90,28 @@ final readonly class AsientosNomina
         return ['id_cuenta' => $cuenta, 'debe' => $debe, 'haber' => $haber, 'detalle' => $detalle, 'movimiento_patrimonio' => null];
     }
 
-    private function registrar(string $origen, int $id, string $fecha, string $concepto, array $lineas): int
+    private function registrar(string $origen, int $id, string $fecha, string $concepto, array $lineas, string $flujo = 'operacion'): int
     {
         Gate::authorize('permiso', ['contabilidad.asientos.index', 'escribir']);
         abort_if($this->buscar($origen, $id) !== null, 409, 'El documento ya está contabilizado.');
 
+        $devengo = $origen === 'rrhh.nomina';
+        if ($devengo) {
+            [$origen, $id] = $this->origenDevengo($id);
+        }
+
         return $this->libro->registrarAutomatico($origen, $id, [
             'fecha' => $fecha, 'concepto' => $concepto, 'referencia' => $origen.'/'.$id,
-            'flujo' => $origen === 'rrhh.nomina' ? null : 'operacion',
+            'flujo' => $devengo ? null : $flujo,
         ], $lineas)->id;
     }
 
     public function desembolso(stdClass $p, array $v): int
     {
-        return $this->registrar('rrhh.prestamo', $p->id, $p->inicio, "Desembolso {$p->tipo} #{$p->id} · Empleado #{$p->id_empleado} · ".$v['referencia'], [
+        return $this->registrar('rrhh.prestamo', $p->id, $v['fecha_desembolso'], "Desembolso {$p->tipo} #{$p->id} · Empleado #{$p->id_empleado} · ".$v['referencia'], [
             $this->linea($this->cuenta($v, 'cartera', 'activo'), $p->importe, 0),
             $this->linea($this->cuenta($v, 'banco', 'activo'), 0, $p->importe),
-        ]);
+        ], $p->tipo === 'prestamo' ? 'inversion' : 'operacion');
     }
 
     private function activa(string $fecha): bool
@@ -83,7 +127,9 @@ final readonly class AsientosNomina
             ->selectSub($this->tabla('co_lineas')->whereColumn('id_asiento', 'co_asientos.id')->where('debe', '>', 0)->select('id_cuenta'), 'cuenta')
             ->addSelect('id_origen')->get()->pluck('cuenta', 'id_origen');
         $seleccion = array_filter(array_intersect_key($v, array_flip(['gasto', 'sueldos', 'otros', 'intereses'])));
-        if (! $manual && ! $seleccion && ! $this->activa($fecha) && $carteras->isEmpty() && $cuotas->whereNotNull('tasa_anual_pb')->isEmpty()) {
+        $recierre = $this->tabla('co_asientos')->where('origen', 'rrhh.reapertura')->whereIn('id_origen',
+            $this->datos->tabla('rh_reaperturas')->where('id_nomina', $nomina->id)->select('id'))->exists();
+        if (! $recierre && ! $manual && ! $seleccion && ! $this->activa($fecha) && $carteras->isEmpty() && $cuotas->whereNotNull('tasa_anual_pb')->isEmpty()) {
             return;
         }
         Gate::authorize('permiso', ['contabilidad.asientos.index', 'escribir']);

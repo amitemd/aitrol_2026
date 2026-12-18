@@ -228,14 +228,15 @@ async fn atender_api(
                 let datos = f.pagina_json(origen, libro.ruta(), total, datos);
                 let inicio = if mayor { 0 } else { 1 };
                 let fin = if mayor { 4 } else { 3 };
-                Ok(Json(api::respuesta_reporte(
+                let mut respuesta = api::respuesta_reporte(
                     datos,
                     Some(&f.desde),
                     &f.hasta,
                     false,
                     totales[inicio..fin].iter().copied(),
-                ))
-                .into_response())
+                );
+                respuesta["control"] = super::control::consultar(db, empresa, &f.hasta, false)?.json();
+                Ok(Json(respuesta).into_response())
             })
         },
     )
@@ -299,7 +300,9 @@ async fn atender(
                 (header::CACHE_CONTROL,"private, no-store".to_owned()),
             ],csv(libro,&filas)?).into_response());
         }
-        let contenido = vista(libro,&filtros,&filas,totales,seleccion.as_deref(),sesion.cuenta.permiso("contabilidad.asientos.index","leer"))?;
+        let cuenta_aviso = cuenta.map_or_else(String::new, |id| format!("id_cuenta={id}&amp;"));
+        let aviso = super::control::consultar(db, sesion.empresa, &hasta, false)?.aviso(libro.ruta(), &format!("desde={desde}&amp;{cuenta_aviso}"));
+        let contenido = vista(libro,&filtros,&filas,totales,seleccion.as_deref(),sesion.cuenta.permiso("contabilidad.asientos.index","leer"), &aviso)?;
         sesion.pagina(db,libro.titulo(),libro.permiso(),&contenido)
     }).await
 }
@@ -422,6 +425,7 @@ fn vista(
     (apertura, debe, haber, cierre): Totales,
     seleccion: Option<&str>,
     ver_asientos: bool,
+    aviso: &str,
 ) -> Result<String, Error> {
     let ruta = libro.ruta();
     let Filtros {
@@ -454,7 +458,7 @@ fn vista(
         <label class="col-auto">Hasta<input class="form-control" type="date" name="hasta" value="{hasta}" required></label>
         <div class="col-auto d-flex gap-2"><button class="btn btn-outline-primary">Consultar</button>
         <a class="btn btn-outline-secondary" href="{ruta}/exportar?desde={desde}&amp;hasta={hasta}{consultar_cuenta}">CSV</a></div>
-        </form><dl class="row g-2 m-0 px-3 py-2 border-bottom">"#).unwrap();
+        </form>{aviso}<dl class="row g-2 m-0 px-3 py-2 border-bottom">"#).unwrap();
     let tarjetas = [
         ("Saldo inicial", apertura),
         ("Debe", debe),

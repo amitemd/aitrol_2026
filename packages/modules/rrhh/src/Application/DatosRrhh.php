@@ -27,6 +27,17 @@ final readonly class DatosRrhh
         return $this->tabla('rh_procesos')->where('rh_procesos.seccion', $seccion);
     }
 
+    public function movimientosPrestamo(int $id): Builder
+    {
+        return $this->tabla('rh_procesos')->whereIn('seccion', ['novedades', 'cobros'])
+            ->where('tipo', 'cuota')->where('id_prestamo', $id);
+    }
+
+    public function pagosPrestamo(int $id): Builder
+    {
+        return $this->movimientosPrestamo($id)->where(fn (Builder $q) => $q->whereNotNull('id_nomina')->orWhere('seccion', 'cobros'));
+    }
+
     public function codigoEmpleadoOcupado(string $codigo, ?int $excluir): bool
     {
         return DB::table('rh_empleados')->where('id_empresa', $this->empresa->id())

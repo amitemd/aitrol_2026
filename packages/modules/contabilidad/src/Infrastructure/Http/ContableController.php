@@ -139,9 +139,15 @@ final readonly class ContableController
         ]);
         $modo = $request->route('clase_opcion');
         $consulta = $this->datos->tabla('co_cuentas')->where('auxiliar', $modo !== 'grupos');
-        if ($modo !== 'reportes') $consulta->where('activo', true);
-        if (isset($datos['clase'])) $consulta->where('clase', $datos['clase']);
-        if (isset($datos['efectivo'])) $consulta->where('efectivo', $datos['efectivo']);
+        if ($modo !== 'reportes') {
+            $consulta->where('activo', true);
+        }
+        if (isset($datos['clase'])) {
+            $consulta->where('clase', $datos['clase']);
+        }
+        if (isset($datos['efectivo'])) {
+            $consulta->where('efectivo', $datos['efectivo']);
+        }
         $filas = $this->datos->buscar($consulta, $datos['q'] ?? null, ['codigo', 'nombre'])->orderBy('codigo')->orderBy('id')->paginate(20);
 
         return response()->json([
@@ -211,6 +217,7 @@ final readonly class ContableController
         $api = $request->routeIs('api.*');
         $filtros = $this->filtros($request);
         $datos = $this->reportes->consulta($reporte, $filtros, mayorGeneral: ! $api);
+        $control = $this->reportes->control($filtros['hasta'], $reporte === 'balance-financiero');
         $columnas = $this->columnas($reporte);
         $balance = $reporte === 'balance-financiero' ? $this->reportes->detalleSituacion($datos['filas'], $datos['totales']) : null;
         if (isset($balance['indicadores']['capital_trabajo'])) {
@@ -228,7 +235,7 @@ final readonly class ContableController
             $indicadores = $balance === null ? [] : ['indicadores' => $balance['indicadores']];
 
             return response()->json(['moneda' => 'USD', 'desde' => $reporte === 'balance-financiero' ? null : $filtros['desde'], 'hasta' => $filtros['hasta'],
-                'totales' => (object) $totales, 'requiere_cuenta' => $requiereCuenta] + $indicadores
+                'totales' => (object) $totales, 'requiere_cuenta' => $requiereCuenta, 'control' => $control] + $indicadores
                 + ($registros instanceof LengthAwarePaginator ? $registros->toArray() : ['data' => $registros]));
         }
 
@@ -236,7 +243,7 @@ final readonly class ContableController
         $centros = $filtraCentro ? $this->datos->tabla('co_centros_costos')->orderBy('codigo')->get(['id', 'codigo', 'nombre', 'activo']) : collect();
         $empresaBalance = $balance === null ? null : $request->user()->empresa?->razon_social;
 
-        return view('contabilidad::reporte', compact('reporte', 'filtros', 'columnas', 'registros', 'totales', 'cuenta', 'filtraCentro', 'centros', 'balance', 'empresaBalance'));
+        return view('contabilidad::reporte', compact('reporte', 'filtros', 'columnas', 'registros', 'totales', 'cuenta', 'filtraCentro', 'centros', 'balance', 'empresaBalance', 'control'));
     }
 
     public function exportar(Request $request)
@@ -245,7 +252,9 @@ final readonly class ContableController
         $filtros = $this->filtros($request);
         $datos = $this->reportes->consulta($reporte, $filtros, mayorGeneral: ! $request->routeIs('api.*'));
         $columnas = $this->columnas($reporte);
-        if ($datos['filas'] === null) throw ValidationException::withMessages(['id_cuenta' => 'Selecciona una cuenta contable para exportar el mayor.']);
+        if ($datos['filas'] === null) {
+            throw ValidationException::withMessages(['id_cuenta' => 'Selecciona una cuenta contable para exportar el mayor.']);
+        }
 
         return response()->streamDownload(function () use ($datos, $columnas): void {
             $archivo = fopen('php://output', 'w');
@@ -269,7 +278,9 @@ final readonly class ContableController
     public function integracion(Request $request)
     {
         $config = $this->configIntegracion();
-        if ($request->routeIs('api.*')) return response()->json(['data' => $config]);
+        if ($request->routeIs('api.*')) {
+            return response()->json(['data' => $config]);
+        }
 
         $cuentas = $this->datos->tabla('co_cuentas')->whereIn('id', [...array_values($config['reglas']), ...array_values($config['tesoreria'])])
             ->get(['id', 'codigo', 'nombre'])->keyBy('id');
@@ -290,7 +301,9 @@ final readonly class ContableController
             throw ValidationException::withMessages(['fecha_inicio' => 'Indica desde cuándo se contabilizarán las operaciones.']);
         }
         foreach (array_keys($entrada['tesoreria'] ?? []) as $clave) {
-            if (! preg_match('/^[1-9][0-9]{0,17}$/', (string) $clave)) throw ValidationException::withMessages(['tesoreria' => 'Usa como clave el ID de la caja o banco.']);
+            if (! preg_match('/^[1-9][0-9]{0,17}$/', (string) $clave)) {
+                throw ValidationException::withMessages(['tesoreria' => 'Usa como clave el ID de la caja o banco.']);
+            }
         }
         $this->libro->guardarIntegracion($entrada);
 
@@ -336,10 +349,12 @@ final readonly class ContableController
     {
         $reglas = ['codigo' => [$editar || $request->routeIs('api.*') ? 'required' : 'sometimes', 'string', 'max:40'],
             'nombre' => ['required', 'string', 'max:160'], 'activo' => [$editar ? 'required' : 'sometimes', 'boolean']];
-        if (! $editar) $reglas += [
-            'clase' => ['sometimes', 'required', Rule::in(array_keys(config('contabilidad.clases')))], 'id_padre' => ['required', 'integer', 'min:1'],
-            'auxiliar' => ['sometimes', 'accepted'], 'efectivo' => ['sometimes', 'boolean'],
-        ];
+        if (! $editar) {
+            $reglas += [
+                'clase' => ['sometimes', 'required', Rule::in(array_keys(config('contabilidad.clases')))], 'id_padre' => ['required', 'integer', 'min:1'],
+                'auxiliar' => ['sometimes', 'accepted'], 'efectivo' => ['sometimes', 'boolean'],
+            ];
+        }
         $datos = $request->validate($reglas) + ['activo' => true];
         if (isset($datos['codigo'])) {
             $datos['codigo'] = Str::upper($datos['codigo']);
@@ -361,7 +376,9 @@ final readonly class ContableController
         unset($filtros['page']);
         $filtros['hasta'] ??= now()->toDateString();
         $filtros['desde'] ??= substr($filtros['hasta'], 0, 4).'-01-01';
-        if ($filtros['desde'] > $filtros['hasta']) throw ValidationException::withMessages(['hasta' => 'La fecha final debe ser igual o posterior a la inicial.']);
+        if ($filtros['desde'] > $filtros['hasta']) {
+            throw ValidationException::withMessages(['hasta' => 'La fecha final debe ser igual o posterior a la inicial.']);
+        }
 
         return $filtros;
     }
@@ -391,12 +408,18 @@ final readonly class ContableController
         unset($fila['huella']);
         foreach (['total', 'debe', 'haber', 'saldo', 'apertura', 'cierre', 'importe', 'ingresos', 'gastos', 'resultado', 'activos', 'pasivos',
             'patrimonio_registrado', 'resultado_acumulado', 'patrimonio', 'pasivo_patrimonio', 'diferencia', 'egresos', 'neto', 'aporte', 'retiro', 'distribucion', 'traspaso_resultado', 'otro', 'registro_inicial'] as $campo) {
-            if (isset($fila[$campo])) $fila[$campo] = Decimal::decimal((int) $fila[$campo], 2);
+            if (isset($fila[$campo])) {
+                $fila[$campo] = Decimal::decimal((int) $fila[$campo], 2);
+            }
         }
         foreach (['auxiliar', 'efectivo', 'activo'] as $campo) {
-            if (isset($fila[$campo])) $fila[$campo] = (bool) $fila[$campo];
+            if (isset($fila[$campo])) {
+                $fila[$campo] = (bool) $fila[$campo];
+            }
         }
-        if (isset($fila['lineas'])) $fila['lineas'] = $fila['lineas']->map($this->presentar(...));
+        if (isset($fila['lineas'])) {
+            $fila['lineas'] = $fila['lineas']->map($this->presentar(...));
+        }
 
         return $fila;
     }
@@ -408,7 +431,9 @@ final readonly class ContableController
 
             return response()->json(['data' => $this->presentar($registro)], $estado, $cabeceras);
         }
-        if ($request->expectsJson()) return response()->json(['message' => $mensaje], $estado);
+        if ($request->expectsJson()) {
+            return response()->json(['message' => $mensaje], $estado);
+        }
 
         return redirect()->route('contabilidad.'.$seccion.'.index')->with('status', $mensaje);
     }

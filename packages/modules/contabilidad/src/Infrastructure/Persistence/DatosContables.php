@@ -14,6 +14,11 @@ final readonly class DatosContables implements RepositorioContable
 {
     public function __construct(private EmpresaActiva $empresa) {}
 
+    public function empresaId(): int
+    {
+        return $this->empresa->id();
+    }
+
     public function tabla(string $tabla): Builder
     {
         return DB::table($tabla)->where($tabla.'.id_empresa', $this->empresa->id());
@@ -66,8 +71,12 @@ final readonly class DatosContables implements RepositorioContable
     public function lineas(): Builder
     {
         return $this->tabla('co_lineas')
-            ->join('co_asientos as asiento', 'asiento.id', '=', 'co_lineas.id_asiento')
-            ->join('co_cuentas as cuenta', 'cuenta.id', '=', 'co_lineas.id_cuenta')
+            ->join('co_asientos as asiento', function (JoinClause $union): void {
+                $union->on('asiento.id', '=', 'co_lineas.id_asiento')->on('asiento.id_empresa', '=', 'co_lineas.id_empresa');
+            })
+            ->join('co_cuentas as cuenta', function (JoinClause $union): void {
+                $union->on('cuenta.id', '=', 'co_lineas.id_cuenta')->on('cuenta.id_empresa', '=', 'co_lineas.id_empresa');
+            })
             ->leftJoin('co_centros_costos as centro', function (JoinClause $union): void {
                 $union->on('centro.id', '=', 'co_lineas.id_centro_costo')->on('centro.id_empresa', '=', 'co_lineas.id_empresa');
             })
@@ -204,7 +213,9 @@ final readonly class DatosContables implements RepositorioContable
 
     private function guardar(string $tabla, array $datos, ?int $id): int
     {
-        if ($id === null) return $this->crear($tabla, $datos);
+        if ($id === null) {
+            return $this->crear($tabla, $datos);
+        }
         $this->actualizar($tabla, $id, $datos);
 
         return $id;

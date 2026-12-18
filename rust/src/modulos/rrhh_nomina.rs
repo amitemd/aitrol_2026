@@ -190,10 +190,110 @@ fn cerrar(db: &mut Conexion, a: Alcance, id: u64, desde: &str) -> Result<(), Err
         WHERE id_empresa = ? AND id_sucursal = ? AND id = ?"), (a.usuario, a.empresa, a.sucursal, id))?;
     let prestamos:std::collections::BTreeSet<u64>=incidencias.iter().filter(|c|!c["id_beneficio"].is_null())
         .filter_map(|c|c["id_prestamo"].as_u64()).collect();
+    let mut ajustes=Vec::new();
     for prestamo in prestamos {
-        super::prestamos::ajustar_plan(db,a,prestamo,&hasta)?;
+        ajustes.extend(super::prestamos::ajustar_plan(db,a,prestamo,&hasta)?);
     }
+    let ultimo:u64=db.exec_first("SELECT COALESCE(MAX(id),0) FROM rh_procesos WHERE id_empresa=? AND id_sucursal=?",(a.empresa,a.sucursal))?.unwrap_or_default();
+    a.actualizar(db,"rh_nominas",id,&[("ajustes_prestamos",Value::Array(ajustes).to_string().into()),("ultimo_proceso",ultimo.into())])?;
     Ok(())
+}
+
+// Dentro de la transacción del devengo. Se retiran únicamente las proyecciones archivadas.
+pub(super) fn reabrir(
+    db: &mut Conexion,
+    a: Alcance,
+    id: u64,
+    desde: &str,
+    hasta: &str,
+    motivo: &str,
+) -> Result<u64, Error> {
+    if db.exec_first::<u64,_>("SELECT id FROM co_periodos WHERE id_empresa=? AND desde<=? AND hasta>=? AND cerrado_at IS NOT NULL LIMIT 1",(a.empresa,hasta,hasta))?.is_some(){
+        return Err(Error::Conflicto("El período contable está cerrado. Registra una corrección en un período abierto."));
+    }
+    if db.exec_first::<u64,_>("SELECT id FROM rh_nominas WHERE id_empresa=? AND id_sucursal=? AND periodo>? AND estado IN ('cerrada','pagada') LIMIT 1",(a.empresa,a.sucursal,desde))?.is_some(){
+        return Err(Error::Conflicto("Ya hay una nómina posterior cerrada. Corrige desde el último mes o registra una novedad en un mes abierto."));
+    }
+    let params = (a.empresa, a.sucursal, id);
+    if db.exec_first::<u64,_>("SELECT c.id FROM rh_procesos c JOIN rh_nominas n ON n.id=c.id_nomina AND n.id_empresa=c.id_empresa AND n.id_sucursal=c.id_sucursal
+      JOIN rh_procesos x ON x.id_empresa=c.id_empresa AND x.id_sucursal=c.id_sucursal AND x.id_prestamo=c.id_prestamo
+      WHERE c.id_empresa=? AND c.id_sucursal=? AND c.id_nomina=? AND x.id_nomina IS NULL AND (x.id>n.ultimo_proceso OR (n.ultimo_proceso IS NULL AND x.created_at>=n.cerrada_at))
+      AND (x.seccion='cobros' OR (x.seccion='novedades' AND x.estado<>'rechazado' AND x.id>c.id AND x.inicio>?) ) LIMIT 1",(a.empresa,a.sucursal,id,hasta))?.is_some(){
+        return Err(Error::Conflicto("Hay pagos o cuotas posteriores del préstamo. Registra un ajuste sin alterar los movimientos posteriores."));
+    }
+    let cierre=registros(db,"'periodo',periodo,'cerrada_at',cerrada_at,'cerrada_por',cerrada_por,'ajustes',ajustes_prestamos",
+        "FROM rh_nominas WHERE id_empresa=? AND id_sucursal=? AND id=?",params)?.pop().ok_or(NO_ENCONTRADO)?;
+    let roles = registros(
+        db,
+        "'id',id,'id_empleado',id_empleado,'empleado',empleado,'ingresos',ingresos,'descuentos',descuentos,'neto',neto,'lineas',lineas",
+        "FROM rh_roles WHERE id_empresa=? AND id_sucursal=? AND id_nomina=? ORDER BY id",
+        params,
+    )?;
+    let movimientos = registros(
+        db,
+        "'id',id,'tipo',tipo,'titulo',titulo,'inicio',inicio,'id_empleado',id_empleado,'id_prestamo',id_prestamo,'importe',importe,'interes_cuota',interes_cuota,'id_beneficio',id_beneficio,'detalle',detalle,'resuelto_por',resuelto_por,'resuelto_at',resuelto_at,'autorizacion',autorizacion_descuento",
+        "FROM rh_procesos WHERE id_empresa=? AND id_sucursal=? AND id_nomina=? ORDER BY id",
+        params,
+    )?;
+    if cierre["ajustes"].is_null() && movimientos.iter().any(|c| !c["id_beneficio"].is_null()) {
+        return Err(Error::Conflicto(
+            "Este cierre con abonos es anterior al respaldo de cuotas. Registra una corrección en un período abierto.",
+        ));
+    }
+    let cambios: Vec<Value> = serde_json::from_str(cierre["ajustes"].as_str().unwrap_or("[]"))
+        .map_err(|_| Error::Base)?;
+    let respaldo = json!({"cierre":cierre,"roles":roles,"movimientos":movimientos});
+    let revision = a.insertar(
+        db,
+        "rh_reaperturas",
+        &[
+            ("id_nomina", id.into()),
+            ("motivo", motivo.into()),
+            ("respaldo", respaldo.to_string().into()),
+        ],
+    )?;
+    for previo in cambios {
+        let cuota = numero(&previo, "id") as u64;
+        let f = registro(db, a, seccion("novedades").unwrap(), cuota)?;
+        let nuevo = numero(&previo, "nuevo");
+        if !f["id_nomina"].is_null()
+            || (nuevo == 0 && texto(&f, "estado") != "rechazado")
+            || (nuevo > 0
+                && (texto(&f, "estado") != "pendiente"
+                    || numero(&f, "importe") != nuevo
+                    || numero(&f, "interes_cuota") != numero(&previo, "interes_nuevo")))
+        {
+            return Err(Error::Conflicto(
+                "Hay una cuota modificada después del cierre. Revisa el préstamo antes de corregir el rol.",
+            ));
+        }
+        a.actualizar(
+            db,
+            "rh_procesos",
+            cuota,
+            &[
+                ("importe", numero(&previo, "capital").into()),
+                ("interes_cuota", numero(&previo, "interes").into()),
+                ("estado", "pendiente".into()),
+                ("resuelto_por", mysql::Value::NULL),
+                ("resuelto_at", mysql::Value::NULL),
+                (
+                    "detalle",
+                    previo["detalle"].as_str().map(str::to_owned).into(),
+                ),
+            ],
+        )?;
+    }
+    let marca = marca(db);
+    db.exec_drop(&format!("UPDATE rh_procesos SET id_nomina=NULL,estado='pendiente',resuelto_por=NULL,resuelto_at=NULL,updated_at={marca}
+       WHERE id_empresa=? AND id_sucursal=? AND id_nomina=? AND seccion IN ('novedades','decimos')"),params)?;
+    db.exec_drop(
+        "DELETE FROM rh_roles WHERE id_empresa=? AND id_sucursal=? AND id_nomina=?",
+        params,
+    )?;
+    db.exec_drop(&format!("UPDATE rh_nominas SET estado='borrador',cerrada_at=NULL,cerrada_por=NULL,ajustes_prestamos=NULL,ultimo_proceso=NULL,updated_at={marca}
+       WHERE id_empresa=? AND id_sucursal=? AND id=?"),params)?;
+    Ok(revision)
 }
 
 fn dia(fecha: &str) -> Result<i64, Error> {
@@ -261,7 +361,7 @@ fn validar_cuotas(db: &mut Conexion, a: Alcance, incidencias: &[Value]) -> Resul
     for fila in incidencias.iter().filter(|v| texto(v, "tipo") == "cuota") {
         if let Some(id)=fila["id_beneficio"].as_u64(){
             let valido=incidencias.iter().any(|b|b["id"].as_u64()==Some(id) && b["id_empleado"]==fila["id_empleado"]
-                && b["fecha"]==fila["fecha"] && matches!(texto(b,"tipo"),"decimo-tercero"|"decimo-cuarto"|"utilidades")
+                && b["fecha"]==fila["fecha"] && matches!(texto(b,"tipo"),"decimo-tercero"|"decimo-cuarto"|"utilidades"|"vacaciones-pago"|"beneficio")
                 && numero(b,"importe")>=numero(fila,"importe"));
             if !valido || !beneficios.insert(id) || texto(fila,"autorizacion").trim().is_empty() || numero(fila,"interes")!=0 {
                 return Err(Error::Campo("estado","Revisa el beneficio y la autorización del abono antes de cerrar."));
@@ -278,7 +378,7 @@ fn validar_cuotas(db: &mut Conexion, a: Alcance, incidencias: &[Value]) -> Resul
         }
         let entero=db.sql("UNSIGNED","BIGINT");
         let utilizado = db.exec_first::<u64, _>(format!("SELECT CAST(COALESCE(SUM(importe),0) AS {entero}) FROM rh_procesos
-            WHERE id_empresa = ? AND id_sucursal = ? AND seccion = 'novedades' AND tipo='cuota' AND id_prestamo = ? AND id_nomina IS NOT NULL"),
+            WHERE id_empresa = ? AND id_sucursal = ? AND seccion IN ('novedades','cobros') AND tipo='cuota' AND id_prestamo = ? AND (id_nomina IS NOT NULL OR seccion='cobros')"),
             (a.empresa, a.sucursal, id))?.unwrap_or(0);
         for fila in incidencias.iter().filter(|f|f["id_prestamo"].as_u64()==Some(id)) {
             let tasa=numero(fila,"tasa");

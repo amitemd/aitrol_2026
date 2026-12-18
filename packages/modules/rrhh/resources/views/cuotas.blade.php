@@ -26,12 +26,16 @@
                         @if ($asiento)
                             @include('rrhh::asiento')
                         @else
-                            <p>Sin asiento vinculado. Confirma la entrega de USD {{ $dinero($prestamo->importe) }} del {{ $prestamo->inicio }} y revisa el diario para evitar duplicados. Esta acción solo registra el asiento.</p>
+                            <p>Sin asiento vinculado. Confirma la entrega efectiva de USD {{ $dinero($prestamo->importe) }} (fecha prevista: {{ $prestamo->inicio }}) y revisa el diario para evitar duplicados. Esta acción registra el asiento.</p>
+                            @if ($saldo > 0 && $prestamo->tipo === 'prestamo')
+                                <p class="small">Para registrar un pago externo del empleado, primero contabiliza el desembolso.</p>
+                            @endif
                             @if (Gate::allows('permiso', ['rrhh.prestamos.index', 'actualizar']) && Gate::allows('permiso', ['contabilidad.asientos.index', 'escribir']))
                                 <details @if(old('referencia')) open @endif>
                                     <summary>Contabilizar desembolso</summary>
                                     <form method="post" action="{{ route('rrhh.prestamos.desembolso', $prestamo->id) }}" class="mt-3">
                                         @csrf
+                                        <label class="form-label d-block">Fecha real del desembolso<input class="form-control" type="date" name="fecha_desembolso" max="{{ now('America/Guayaquil')->toDateString() }}" value="{{ old('fecha_desembolso', now('America/Guayaquil')->toDateString()) }}" required></label>
                                         @include('rrhh::cuenta', ['campo' => 'cartera', 'tituloCuenta' => 'Cuenta por cobrar al empleado', 'clase' => 'activo'])
                                         @include('rrhh::cuenta', ['campo' => 'banco', 'tituloCuenta' => 'Caja o banco de origen', 'clase' => 'activo'])
                                         <label class="form-label d-block">Referencia de la entrega efectuada<input class="form-control" name="referencia" maxlength="80" value="{{ old('referencia') }}" required></label>
@@ -41,12 +45,26 @@
                             @endif
                         @endif
                     </section>
+                    @if ($asiento && $saldo > 0 && $prestamo->tipo === 'prestamo' && Gate::allows('permiso', ['rrhh.prestamos.index', 'actualizar']) && Gate::allows('permiso', ['contabilidad.asientos.index', 'escribir']))
+                        <section class="factura-seccion">
+                            <h2>Pago externo del empleado</h2>
+                            <p class="small">Registra solo dinero ya recibido. El abono reduce el capital de inmediato y ajusta las cuotas automáticas pendientes. No se descuenta por nómina.</p>
+                            <form class="row g-3" method="post" action="{{ route('rrhh.prestamos.cobros', $prestamo->id) }}">
+                                @csrf
+                                <div class="col-md-6"><label class="form-label d-block">Fecha de cobro<input class="form-control" type="date" name="fecha_cobro" min="{{ $asiento->fecha }}" max="{{ now('America/Guayaquil')->toDateString() }}" value="{{ old('fecha_cobro') }}" required></label></div>
+                                <div class="col-md-6"><label class="form-label d-block">Abono a capital (USD)<input class="form-control" name="importe" type="number" min="0.01" max="{{ $dinero($saldo) }}" step="0.01" value="{{ old('importe') }}" required></label></div>
+                                <div class="col-md-6">@include('rrhh::cuenta', ['campo' => 'banco', 'tituloCuenta' => 'Caja o banco receptor', 'clase' => 'activo'])</div>
+                                <div class="col-md-6"><label class="form-label d-block">Recibo o referencia de transferencia<input class="form-control" name="referencia_cobro" maxlength="80" value="{{ old('referencia_cobro') }}" required></label></div>
+                                <div class="col-12"><button class="btn btn-primary">Confirmar pago y contabilizar</button></div>
+                            </form>
+                        </section>
+                    @endif
                     @if ($saldo > 0 && !$programado && Gate::allows('permiso', ['rrhh.novedades.index', 'escribir']))
                         <section class="factura-seccion">
                             <h2>Programar saldo disponible</h2>
                             <form method="post" action="{{ route('rrhh.prestamos.programar', $prestamo->id) }}" class="row g-3" data-plan-prestamo="{{ $saldo }}">
                                 @csrf
-                                <div class="col-md-6"><label class="form-label d-block">Primera cuota<input name="inicio" type="date" min="{{ $prestamo->inicio }}" value="{{ old('inicio') }}" class="form-control" required></label></div>
+                                <div class="col-md-6"><label class="form-label d-block">Primera cuota<input name="inicio" type="date" min="{{ max($prestamo->inicio, $asiento?->fecha ?? $prestamo->inicio) }}" value="{{ old('inicio') }}" class="form-control" required></label></div>
                                 <div class="col-md-6"><label class="form-label d-block">Interés nominal anual (%)<input class="form-control" name="tasa" type="number" min="0" max="100" step="0.01" value="{{ $prestamo->tipo === 'anticipo' ? 0 : old('tasa', 0) }}" @readonly($prestamo->tipo === 'anticipo')></label></div>
                                 <div class="col-12 small text-body-secondary">0 % sin interés. Solo para préstamos con tasa pactada y verificada. Se calcula sobre el saldo de cada mes. Los anticipos no generan intereses.</div>
                                 <input type="hidden" name="calcular_por" value="{{ old('calcular_por') }}">
@@ -63,9 +81,10 @@
                 @endif
                 @isset($beneficios)
                     <section class="factura-seccion">
-                        <h2>Abono con décimos o utilidades</h2>
+                        <h2>Cruce con beneficios</h2>
+                            <p class="small">Puedes aplicar décimos, utilidades, vacaciones ya reconocidas en dinero u otro beneficio. Los días de descanso se conservan.</p>
                         @if ($beneficios->isEmpty())
-                            <p>En Décimos y beneficios registra y aprueba el décimo tercero, décimo cuarto o las utilidades del empleado antes de cerrar la nómina.</p>
+                            <p>Registra y aprueba el importe en Décimos y beneficios antes de cerrar la nómina.</p>
                         @else
                             <form method="post" action="{{ route('rrhh.prestamos.abonos', $prestamo->id) }}" class="row g-3">
                                 @csrf
@@ -96,12 +115,15 @@
                                 <td class="text-end">{{ $dinero($cuota->importe) }}</td>
                                 <td class="text-end">{{ $dinero($cuota->interes_cuota) }}<small class="d-block">{{ $dinero($cuota->tasa_anual_pb) }} % anual</small></td>
                                 <td class="text-end fw-semibold">{{ $dinero($cuota->importe + $cuota->interes_cuota) }}</td>
-                                <td>{{ $cuota->id_nomina ? 'Aplicada' : ['aprobado' => 'Aprobada', 'rechazado' => 'Rechazada', 'pendiente' => 'Pendiente'][$cuota->estado] }}</td>
+                                <td>{{ $cuota->referencia_cobro ? 'Cobrado' : ($cuota->id_nomina ? 'Aplicada' : ['aprobado' => 'Aprobada', 'rechazado' => 'Rechazada', 'pendiente' => 'Pendiente'][$cuota->estado]) }}</td>
                                 <td>
                                     @if ($cuota->id_beneficio)
                                         {{ $cuota->titulo }}<br>
                                     @endif
-                                    @if ($cuota->id_nomina)
+                                    @if ($cuota->referencia_cobro)
+                                                Pago externo · {{ $cuota->referencia_cobro }}<br>
+                                                @include('rrhh::asiento', ['asiento' => (object) ['id' => $cuota->asiento_id, 'numero' => $cuota->asiento_numero]])
+                                            @elseif ($cuota->id_nomina)
                                         Nómina #{{ $cuota->id_nomina }}
                                         @if ($cuota->rol && Gate::allows('permiso', ['rrhh.roles.index', 'leer']))
                                             · <a href="{{ route('rrhh.roles.show', $cuota->rol) }}" data-workspace-link="rrhh.roles.{{ $cuota->rol }}" data-workspace-forward data-workspace-label="Rol de pago">Rol #{{ $cuota->rol }}</a>
@@ -125,7 +147,7 @@
                     <h2>Saldo del préstamo</h2>
                     <dl class="factura-totales">
                         <div><dt>Importe original</dt><dd>USD {{ $dinero($prestamo->importe) }}</dd></div>
-                        <div><dt>Capital descontado</dt><dd>USD {{ $dinero($prestamo->importe - $saldo) }}</dd></div>
+                        <div><dt>Capital pagado</dt><dd>USD {{ $dinero($prestamo->importe - $saldo) }}</dd></div>
                         <div><dt>Interés pagado</dt><dd>USD {{ $dinero($interesPagado) }}</dd></div>
                         <div><dt>Total pagado</dt><dd>USD {{ $dinero($prestamo->importe - $saldo + $interesPagado) }}</dd></div>
                         <div class="factura-total"><dt>Saldo a la fecha</dt><dd>USD {{ $dinero($saldo) }}</dd></div>
@@ -133,7 +155,7 @@
                         <div><dt>Por programar</dt><dd>USD {{ $dinero($saldo - $programado) }}</dd></div>
                         <div><dt>Interés del plan</dt><dd>USD {{ $dinero($cuotas->where('estado', '!=', 'rechazado')->sum('interes_cuota')) }}</dd></div>
                     </dl>
-                    <p class="small">Solo el cierre de nómina reduce el saldo.</p>
+                    <p class="small">El saldo baja al cerrar la nómina o confirmar un pago externo.</p>
                 </section>
             </aside>
         </div>

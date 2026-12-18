@@ -36,6 +36,25 @@ final readonly class ReportesContables
         };
     }
 
+    public function control(string $hasta, bool $incluirOrigenes): array
+    {
+        $posteriores = $this->datos->tabla('co_asientos')->where('fecha', '>', $hasta)
+            ->selectRaw('count(*) as cantidad, max(fecha) as ultima_fecha')->first();
+        $partidas = $this->datos->tabla('co_asientos')->where('co_asientos.fecha', '<=', $hasta)
+            ->leftJoin('co_lineas', function ($join): void {
+                $join->on('co_lineas.id_asiento', '=', 'co_asientos.id')->on('co_lineas.id_empresa', '=', 'co_asientos.id_empresa');
+            })->groupBy('co_asientos.id', 'co_asientos.total')
+            ->selectRaw('co_asientos.id, co_asientos.total, coalesce(sum(co_lineas.debe), 0) as debe, coalesce(sum(co_lineas.haber), 0) as haber, count(distinct co_lineas.id_cuenta) as cuentas');
+        $inconsistentes = DB::query()->fromSub($partidas, 'partidas')
+            ->whereRaw('debe <> haber or debe <> total or cuentas < 2 or debe = 0')->count();
+        $origenes = $incluirOrigenes ? DB::select(file_get_contents(dirname(__DIR__, 3).'/database/control-origenes.sql'), [
+            $this->datos->empresaId(), $hasta,
+        ]) : [];
+
+        return ['posteriores' => (int) $posteriores->cantidad, 'ultima_fecha' => $posteriores->ultima_fecha,
+            'inconsistentes' => $inconsistentes, 'origenes' => $origenes];
+    }
+
     private function porCentro(string $desde, string $hasta, ?int $centro, bool $resumen): array
     {
         $consulta = $this->datos->lineas()->whereBetween('asiento.fecha', [$desde, $hasta]);

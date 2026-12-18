@@ -41,6 +41,7 @@ pub(super) fn rutas() -> Router<Estado> {
     Router::new()
         .route(RUTA, get(pagina).post(programar_web))
         .route("/rrhh/prestamos/{registro}/abonos", post(abono_web))
+        .route("/rrhh/prestamos/{registro}/cobros", post(asientos::cobro))
         .route(
             "/rrhh/prestamos/{registro}/desembolso",
             post(asientos::desembolso),
@@ -61,7 +62,7 @@ impl Resumen {
 
 fn resumen(db: &mut Conexion, a: Alcance, id: u64, importe: u64) -> Result<Resumen, Error> {
     let entero = db.sql("UNSIGNED", "BIGINT");
-    let(aplicada,programada):(u64,u64)=db.exec_first(format!("SELECT CAST(COALESCE(SUM(CASE WHEN id_nomina IS NOT NULL THEN importe ELSE 0 END),0) AS {entero}),CAST(COALESCE(SUM(CASE WHEN id_nomina IS NULL AND estado IN ('pendiente','aprobado') THEN importe ELSE 0 END),0) AS {entero}) FROM rh_procesos WHERE id_empresa=? AND id_sucursal=? AND seccion='novedades' AND tipo='cuota' AND id_prestamo=?"),(a.empresa,a.sucursal,id))?.unwrap_or_default();
+    let(aplicada,programada):(u64,u64)=db.exec_first(format!("SELECT CAST(COALESCE(SUM(CASE WHEN id_nomina IS NOT NULL OR seccion='cobros' THEN importe ELSE 0 END),0) AS {entero}),CAST(COALESCE(SUM(CASE WHEN seccion='novedades' AND id_nomina IS NULL AND estado IN ('pendiente','aprobado') THEN importe ELSE 0 END),0) AS {entero}) FROM rh_procesos WHERE id_empresa=? AND id_sucursal=? AND seccion IN ('novedades','cobros') AND tipo='cuota' AND id_prestamo=?"),(a.empresa,a.sucursal,id))?.unwrap_or_default();
     Ok(Resumen {
         importe,
         aplicada,
@@ -80,7 +81,7 @@ fn fecha_cuota(db: &mut Conexion, primera: &str, meses: u64) -> Result<String, E
     Ok(format!("{}-{:02}", &inicio[..7], dia.min(ultimo)))
 }
 
-fn decimal(v: &Value, campo: &'static str) -> Result<u64, Error> {
+pub(super) fn decimal(v: &Value, campo: &'static str) -> Result<u64, Error> {
     let valor = match &v[campo] {
         Value::Null => return Ok(0),
         Value::String(s) if s.trim().is_empty() => return Ok(0),
@@ -195,7 +196,10 @@ fn programar(db: &mut Conexion, a: Alcance, id: u64, entrada: &Value) -> Result<
                 "Aprueba el préstamo antes de programar cuotas.",
             ));
         }
-        if primera < texto(&prestamo, "inicio") {
+        let tipo_fecha = db.sql("CHAR", "TEXT");
+        let entrega: Option<String> = db.exec_first(format!("SELECT CAST(fecha AS {tipo_fecha}) FROM co_asientos WHERE id_empresa=? AND origen='rrhh.prestamo' AND id_origen=?"), (a.empresa,id))?;
+        let fecha_minima = entrega.as_deref().unwrap_or_default().max(texto(&prestamo,"inicio"));
+        if primera < fecha_minima {
             return Err(Error::Campo(
                 "inicio",
                 "La primera cuota debe ser posterior o igual al desembolso.",
@@ -226,8 +230,9 @@ fn programar(db: &mut Conexion, a: Alcance, id: u64, entrada: &Value) -> Result<
         let cantidad = plan.len() as u64;
         let ultima = fecha_cuota(db, primera, cantidad - 1)?;
         let primer_mes = format!("{}-01", &primera[..7]);
-        if db.exec_first::<u64,_>("SELECT id FROM rh_nominas WHERE id_empresa=? AND id_sucursal=? AND periodo BETWEEN ? AND ? AND estado IN ('cerrada','pagada') LIMIT 1",(a.empresa,a.sucursal,primer_mes,&ultima))?.is_some() {
-            return Err(Error::Campo("inicio","El plan incluye un mes con nómina cerrada. Elige el primer mes abierto."));
+        let tipo = db.sql("CHAR", "TEXT");
+        if let Some((periodo,estado))=db.exec_first::<(String,String),_>(format!("SELECT CAST(periodo AS {tipo}),estado FROM rh_nominas WHERE id_empresa=? AND id_sucursal=? AND periodo BETWEEN ? AND ? AND estado IN ('cerrada','pagada') ORDER BY periodo LIMIT 1"),(a.empresa,a.sucursal,primer_mes,&ultima))? {
+            return Err(Error::CampoDetallado("inicio".into(),format!("La nómina de {} está {estado}. Elige un mes abierto o revisa la nómina en RR. HH.",&periodo[..7])));
         }
         for (indice, (importe, interes)) in plan.into_iter().enumerate() {
             let fecha = fecha_cuota(db, primera, indice as u64)?;
@@ -235,9 +240,12 @@ fn programar(db: &mut Conexion, a: Alcance, id: u64, entrada: &Value) -> Result<
                 .as_str()
                 .is_some_and(|salida| fecha.as_str() > salida)
             {
-                return Err(Error::Campo(
-                    "inicio",
-                    "El plan de cuotas supera la fecha de salida del empleado.",
+                return Err(Error::CampoDetallado(
+                    "inicio".into(),
+                    format!(
+                        "La cuota del {fecha} supera la fecha de salida del empleado ({}). Revisa el plazo o la ficha del empleado.",
+                        texto(&titular, "salida")
+                    ),
                 ));
             }
             a.insertar(
@@ -265,13 +273,39 @@ fn programar(db: &mut Conexion, a: Alcance, id: u64, entrada: &Value) -> Result<
     })
 }
 
-fn nombre_beneficio(tipo: &str) -> Option<&'static str> {
+pub(super) fn nombre_beneficio(tipo: &str) -> Option<&'static str> {
     match tipo {
         "decimo-tercero" => Some("Décimo tercero"),
         "decimo-cuarto" => Some("Décimo cuarto"),
         "utilidades" => Some("Utilidades"),
+        "vacaciones-pago" => Some("Vacaciones · importe reconocido"),
+        "beneficio" => Some("Otro beneficio"),
         _ => None,
     }
+}
+
+pub(super) fn reservado(db: &mut Conexion, a: Alcance, id: u64, fin: String) -> Result<u64, Error> {
+    // Reservar el plan hasta el último compromiso, incluso si se solicitan abonos en orden inverso.
+    let compromisos=registros(db,"'fecha',inicio,'interes',interes_cuota",
+                "FROM rh_procesos WHERE id_empresa=? AND id_sucursal=? AND id_prestamo=? AND seccion='novedades' AND tipo='cuota'
+                 AND id_nomina IS NULL AND inicio>? AND estado IN ('pendiente','aprobado')
+                 AND (id_beneficio IS NOT NULL OR estado='aprobado' OR tasa_anual_pb IS NULL) ORDER BY inicio DESC",
+                (a.empresa,a.sucursal,id,&fin))?;
+    if compromisos.iter().any(|c| numero(c, "interes") > 0) {
+        return Err(Error::Campo(
+            "abono",
+            "El abono cambiaría intereses ya aprobados. Revisa el plan.",
+        ));
+    }
+    let hasta = match compromisos.first() {
+        Some(c) => nomina::fin_mes(db, &format!("{}-01", &texto(c, "fecha")[..7]))?,
+        None => fin,
+    };
+    let entero = db.sql("UNSIGNED", "BIGINT");
+    let reservado:u64=db.exec_first(format!("SELECT CAST(COALESCE(SUM(importe),0) AS {entero}) FROM rh_procesos
+              WHERE id_empresa=? AND id_sucursal=? AND seccion IN ('novedades','cobros') AND tipo='cuota' AND id_prestamo=? AND estado<>'rechazado'
+              AND (seccion='cobros' OR id_nomina IS NOT NULL OR inicio<=?)"),(a.empresa,a.sucursal,id,&hasta))?.unwrap_or_default();
+    Ok(reservado)
 }
 
 async fn abono_web(
@@ -308,24 +342,8 @@ async fn abono_web(
             if db.exec_first::<u64,_>("SELECT id FROM rh_procesos WHERE id_empresa=? AND id_sucursal=? AND id_beneficio=? AND estado<>'rechazado' LIMIT 1",(a.empresa,a.sucursal,origen))?.is_some(){
                 return Err(Error::Conflicto("Este beneficio ya tiene un abono registrado."));
             }
-            // Reservar el plan hasta el último compromiso, incluso si se solicitan abonos en orden inverso.
             let fin=nomina::fin_mes(db,&mes)?;
-            let compromisos=registros(db,"'fecha',inicio,'interes',interes_cuota",
-                "FROM rh_procesos WHERE id_empresa=? AND id_sucursal=? AND id_prestamo=? AND seccion='novedades' AND tipo='cuota'
-                 AND id_nomina IS NULL AND inicio>? AND estado IN ('pendiente','aprobado')
-                 AND (id_beneficio IS NOT NULL OR estado='aprobado' OR tasa_anual_pb IS NULL) ORDER BY inicio DESC",
-                (a.empresa,a.sucursal,id,&fin))?;
-            if compromisos.iter().any(|c|numero(c,"interes")>0) {
-                return Err(Error::Campo("abono","El abono cambiaría intereses ya aprobados de un mes posterior. Revisa el plan."));
-            }
-            let hasta=match compromisos.first() {
-                Some(c)=>nomina::fin_mes(db,&format!("{}-01",&texto(c,"fecha")[..7]))?,
-                None=>fin,
-            };
-            let entero=db.sql("UNSIGNED","BIGINT");
-            let reservado:u64=db.exec_first(format!("SELECT CAST(COALESCE(SUM(importe),0) AS {entero}) FROM rh_procesos
-              WHERE id_empresa=? AND id_sucursal=? AND seccion='novedades' AND tipo='cuota' AND id_prestamo=? AND estado<>'rechazado'
-              AND (id_nomina IS NOT NULL OR inicio<=?)"),(a.empresa,a.sucursal,id,&hasta))?.unwrap_or_default();
+            let reservado=reservado(db,a,id,fin)?;
             if monto==0 || monto>numero(&b,"importe") as u64 || reservado+monto>numero(&p,"importe") as u64 {
                 return Err(Error::Campo("abono","Revisa el importe del beneficio y el capital disponible después de las cuotas comprometidas."));
             }
@@ -347,13 +365,14 @@ pub(super) fn ajustar_plan(
     a: Alcance,
     id: u64,
     hasta: &str,
-) -> Result<(), Error> {
+) -> Result<Vec<Value>, Error> {
+    let mut cambios = Vec::new();
     let p = registro(db, a, seccion("prestamos").unwrap(), id)?;
     let r = resumen(db, a, id, numero(&p, "importe") as u64)?;
     let mut saldo = r.importe.saturating_sub(r.aplicada);
     let futuras = registros(
         db,
-        "'id',id,'capital',importe,'tasa',tasa_anual_pb,'interes',interes_cuota,'estado',estado,'beneficio',id_beneficio",
+        "'id',id,'capital',importe,'tasa',tasa_anual_pb,'interes',interes_cuota,'estado',estado,'beneficio',id_beneficio,'detalle',detalle",
         "FROM rh_procesos WHERE id_empresa=? AND id_sucursal=? AND seccion='novedades' AND tipo='cuota' AND id_prestamo=? AND estado IN ('pendiente','aprobado') AND id_nomina IS NULL ORDER BY inicio,id",
         (a.empresa, a.sucursal, id),
     )?;
@@ -375,6 +394,7 @@ pub(super) fn ajustar_plan(
             ));
         }
         let cuota = numero(&f, "id") as u64;
+        cambios.push(json!({"id":cuota,"capital":anterior,"interes":f["interes"],"detalle":f["detalle"],"nuevo":capital,"interes_nuevo":interes}));
         let nota = format!(
             "Ajuste por abono a capital al {hasta}. Capital anterior USD {} · interés anterior USD {}.",
             importe(anterior as i64),
@@ -396,7 +416,7 @@ pub(super) fn ajustar_plan(
             )?;
         }
     }
-    Ok(())
+    Ok(cambios)
 }
 
 pub(super) fn estado_cuenta(
@@ -407,11 +427,11 @@ pub(super) fn estado_cuenta(
 ) -> Result<(), Error> {
     let id = numero(p, "id") as u64;
     let hoy = crate::modulos::panel::infraestructura::fecha(db)?.0;
-    let cuotas=registros(db,"'capital',c.importe,'interes',c.interes_cuota,'fecha',c.inicio,'nomina',c.id_nomina,'beneficio',b.tipo",
+    let cuotas=registros(db,"'capital',c.importe,'interes',c.interes_cuota,'fecha',c.inicio,'nomina',c.id_nomina,'beneficio',b.tipo,'recibo',c.referencia_cobro",
         "FROM rh_procesos c LEFT JOIN rh_nominas n ON n.id=c.id_nomina AND n.id_empresa=c.id_empresa AND n.id_sucursal=c.id_sucursal
          LEFT JOIN rh_procesos b ON b.id=c.id_beneficio AND b.id_empresa=c.id_empresa AND b.id_sucursal=c.id_sucursal AND b.id_empleado=c.id_empleado
-         WHERE c.id_empresa=? AND c.id_sucursal=? AND c.id_prestamo=? AND c.id_empleado=? AND c.seccion='novedades' AND c.tipo='cuota' AND c.id_nomina IS NOT NULL
-         ORDER BY n.cerrada_at,c.id_nomina,c.id",(a.empresa,a.sucursal,id,numero(p,"id_empleado")))?;
+         WHERE c.id_empresa=? AND c.id_sucursal=? AND c.id_prestamo=? AND c.id_empleado=? AND c.seccion IN ('novedades','cobros') AND c.tipo='cuota' AND (c.id_nomina IS NOT NULL OR c.seccion='cobros')
+         ORDER BY COALESCE(n.cerrada_at,c.created_at),c.id",(a.empresa,a.sucursal,id,numero(p,"id_empleado")))?;
     let total = numero(p, "importe");
     let mut saldo = total;
     let mut intereses = 0;
@@ -421,8 +441,8 @@ pub(super) fn estado_cuenta(
         let interes = numero(&c, "interes");
         saldo -= capital;
         intereses += interes;
-        filas.push(format!(r#"<tr><td>{}<small class="d-block text-body-secondary">{} · Nómina #{}</small></td><td>{}</td><td>{}</td><td class="fw-semibold">{}</td><td>{}</td></tr>"#,
-            e(texto(&c,"fecha")),nombre_beneficio(texto(&c,"beneficio")).unwrap_or("Cuota"),numero(&c,"nomina"),importe(capital),importe(interes),importe(capital+interes),importe(saldo)));
+        filas.push(format!(r#"<tr><td>{}<small class="d-block text-body-secondary">{}</small></td><td>{}</td><td>{}</td><td class="fw-semibold">{}</td><td>{}</td></tr>"#,
+            e(texto(&c,"fecha")),if let Some(ref_pago)=c["recibo"].as_str(){format!("Pago externo · {}",e(ref_pago))}else{format!("{} · Nómina #{}",nombre_beneficio(texto(&c,"beneficio")).unwrap_or("Cuota"),numero(&c,"nomina"))},importe(capital),importe(interes),importe(capital+interes),importe(saldo)));
     }
     let titulo = if texto(p, "tipo") == "anticipo" {
         "Total del anticipo"
@@ -437,7 +457,7 @@ pub(super) fn estado_cuenta(
     ] {
         write!(html,r#"<div class="col-sm-4"><div class="border rounded p-2 h-100 text-end"><small>{nombre}</small><strong class="d-block text-{color}">USD {}</strong></div></div>"#,importe(valor)).unwrap();
     }
-    write!(html,r#"</div><p class="small text-body-secondary my-2">Capital pagado USD {} · Interés pagado USD {}. Solo el capital aplicado al cerrar nómina reduce el saldo.</p>"#,importe(total-saldo),importe(intereses)).unwrap();
+    write!(html,r#"</div><p class="small text-body-secondary my-2">Capital pagado USD {} · Interés pagado USD {}. El saldo incluye el capital aplicado por nómina y los pagos externos confirmados.</p>"#,importe(total-saldo),importe(intereses)).unwrap();
     if filas.is_empty() {
         html.push_str("<p class=\"small mb-0\">Sin pagos aplicados.</p>");
     } else {
@@ -457,9 +477,10 @@ async fn pagina(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path
         let prestamo=registro(db,a,seccion("prestamos").unwrap(),id)?;
         let r=resumen(db,a,id,numero(&prestamo,"importe") as u64)?;
         let texto_sql=db.sql("CHAR","TEXT");
-        let filas=registros(db,&format!("'id',c.id,'fecha',CAST(c.inicio AS {texto_sql}),'capital',c.importe,'interes',c.interes_cuota,'tasa',c.tasa_anual_pb,'estado',c.estado,'nomina',c.id_nomina,'rol',r.id,'autorizacion',c.autorizacion_descuento,'beneficio',c.id_beneficio,'titulo',c.titulo"),
+        let filas=registros(db,&format!("'id',c.id,'fecha',CAST(c.inicio AS {texto_sql}),'capital',c.importe,'interes',c.interes_cuota,'tasa',c.tasa_anual_pb,'estado',c.estado,'nomina',c.id_nomina,'rol',r.id,'autorizacion',c.autorizacion_descuento,'beneficio',c.id_beneficio,'titulo',c.titulo,'recibo',c.referencia_cobro,'asiento',j.id,'numero',j.numero"),
             "FROM rh_procesos c LEFT JOIN rh_roles r ON r.id_empresa=c.id_empresa AND r.id_sucursal=c.id_sucursal AND r.id_nomina=c.id_nomina AND r.id_empleado=c.id_empleado
-            WHERE c.id_empresa=? AND c.id_sucursal=? AND c.seccion='novedades' AND c.tipo='cuota' AND c.id_prestamo=? ORDER BY c.inicio,c.id",
+            LEFT JOIN co_asientos j ON j.id_empresa=c.id_empresa AND j.origen='rrhh.cobro' AND j.id_origen=c.id
+            WHERE c.id_empresa=? AND c.id_sucursal=? AND c.seccion IN ('novedades','cobros') AND c.tipo='cuota' AND c.id_prestamo=? ORDER BY c.inicio,c.id",
             (a.empresa,a.sucursal,id))?;
         let datos=|n:u64|super::importe(n as i64);
         let mut html=format!(r#"<link rel="stylesheet" href="/factura-venta.css"><main class="app-content factura-venta py-3 py-lg-4"><div class="container-fluid">
@@ -467,9 +488,11 @@ async fn pagina(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path
         <h1>Plan de cuotas · #{id}</h1><p>{} · {} · {}</p></div></header>
         <div class="factura-distribucion"><div class="factura-cuerpo">"#,e(texto(&prestamo,"empleado")),e(texto(&prestamo,"titulo")),e(texto(&prestamo,"estado")));
         if texto(&prestamo,"estado")=="aprobado" {
-            asientos::panel_prestamo(db,a,&s,id,&prestamo,&mut html)?;
+            asientos::panel_prestamo(db,a,&s,id,&prestamo,r.importe.saturating_sub(r.aplicada),&mut html)?;
         }
         if texto(&prestamo,"estado")=="aprobado" && r.disponible()>0 && r.programada==0 && s.cuenta.permiso(NOVEDADES,"escribir") {
+            let entrega: Option<String> = db.exec_first(format!("SELECT CAST(fecha AS {texto_sql}) FROM co_asientos WHERE id_empresa=? AND origen='rrhh.prestamo' AND id_origen=?"), (a.empresa,id))?;
+            let fecha_minima = entrega.as_deref().unwrap_or_default().max(texto(&prestamo,"inicio"));
             let tasa=if texto(&prestamo,"tipo")=="anticipo" {"readonly"}else{""};
             write!(html,r#"<section class="factura-seccion"><h2>Programar saldo disponible</h2>
             <form method="post" action="/rrhh/prestamos/{id}/cuotas" class="row g-3" data-plan-prestamo="{}">
@@ -482,17 +505,17 @@ async fn pagina(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path
             <div class="col-12"><output class="d-block alert alert-info mb-0" aria-live="polite">Indica los meses o el máximo que puede pagar cada mes, incluido el interés.</output></div>
             <div class="col-12"><label class="form-label" for="autorizacion">Referencia de la autorización de descuento del empleado</label><input name="autorizacion" id="autorizacion" class="form-control" maxlength="120" required></div>
             <div class="col-12">Cada cuota debe aprobarse en Novedades de nómina antes de cerrar el rol.</div>
-            <div class="col-12"><button class="btn btn-primary" type="submit">Programar cuotas</button></div></form></section><script defer src="/rrhh-prestamos.js?v=20261218-plan"></script>"#,r.disponible(),e(texto(&prestamo,"inicio"))).unwrap();
+            <div class="col-12"><button class="btn btn-primary" type="submit">Programar cuotas</button></div></form></section><script defer src="/rrhh-prestamos.js?v=20261218-plan"></script>"#,r.disponible(),e(fecha_minima)).unwrap();
         }
         if texto(&prestamo,"estado")=="aprobado" && texto(&prestamo,"tipo")=="prestamo" && r.aplicada<r.importe && s.cuenta.permiso(NOVEDADES,"escribir") && s.cuenta.permiso(BENEFICIOS,"leer"){
             let beneficios=registros(db,"'id',b.id,'tipo',b.tipo,'importe',b.importe,'fecha',b.inicio",
                 "FROM rh_procesos b WHERE b.id_empresa=? AND b.id_sucursal=? AND b.id_empleado=? AND b.inicio>=? AND b.seccion='decimos'
-                 AND b.estado='aprobado' AND b.id_nomina IS NULL AND b.tipo IN ('decimo-tercero','decimo-cuarto','utilidades')
+                 AND b.estado='aprobado' AND b.id_nomina IS NULL AND b.tipo IN ('decimo-tercero','decimo-cuarto','utilidades','vacaciones-pago','beneficio')
                  AND NOT EXISTS(SELECT 1 FROM rh_procesos c WHERE c.id_empresa=b.id_empresa AND c.id_sucursal=b.id_sucursal AND c.id_beneficio=b.id AND c.estado<>'rechazado')
                  ORDER BY b.inicio,b.id",(a.empresa,a.sucursal,numero(&prestamo,"id_empleado"),texto(&prestamo,"inicio")))?;
-            html.push_str(r#"<section class="factura-seccion"><h2>Abono con décimos o utilidades</h2>"#);
+            html.push_str(r#"<section class="factura-seccion"><h2>Cruce con beneficios</h2><p class="small">Puedes aplicar décimos, utilidades, vacaciones ya reconocidas en dinero u otro beneficio. Los días de descanso se conservan.</p>"#);
             if beneficios.is_empty(){
-                html.push_str("<p>En Décimos y beneficios registra y aprueba el décimo tercero, décimo cuarto o las utilidades del empleado antes de cerrar la nómina.</p>");
+                html.push_str("<p>Registra y aprueba el importe en Décimos y beneficios antes de cerrar la nómina.</p>");
             }else{
                 write!(html,r#"<form method="post" action="/rrhh/prestamos/{id}/abonos" class="row g-3"><div class="col-md-8"><label class="form-label d-block">Beneficio aprobado<select class="form-select" name="id_beneficio" required><option value="">Selecciona el beneficio</option>"#).unwrap();
                 for b in beneficios {
@@ -516,7 +539,10 @@ async fn pagina(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path
             let mut estado=match texto(&f,"estado"){"aprobado"=>"Aprobada","rechazado"=>"Rechazada",_=>"Pendiente"};
             if estado!="Rechazada"{intereses+=interes;}
             let mut doc=format!("Cuota #{n}");
-            if let Some(nomina)=f["nomina"].as_u64(){
+            if let Some(recibo)=f["recibo"].as_str(){
+                estado="Cobrado";
+                doc=format!("Pago externo · {}<br>{}",e(recibo),asientos::enlace(&s,(numero(&f,"asiento") as u64,numero(&f,"numero") as u64)));
+            }else if let Some(nomina)=f["nomina"].as_u64(){
                 pagados+=interes;
                 estado="Aplicada";
                 doc=format!("Nómina #{nomina}");
@@ -531,11 +557,11 @@ async fn pagina(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path
             e(texto(&f,"fecha")), e(texto(&f,"autorizacion")),importe(capital),importe(interes),importe(numero(&f,"tasa")),importe(capital+interes)).unwrap();
         }
         write!(html,r#"</tbody></table></div></section></div><aside class="factura-resumen"><section class="factura-seccion"><h2>Saldo del préstamo</h2><dl class="factura-totales">
-        <div><dt>Importe original</dt><dd>USD {}</dd></div><div><dt>Capital descontado</dt><dd>USD {}</dd></div>
+        <div><dt>Importe original</dt><dd>USD {}</dd></div><div><dt>Capital pagado</dt><dd>USD {}</dd></div>
         <div><dt>Interés pagado</dt><dd>USD {}</dd></div><div><dt>Total pagado</dt><dd>USD {}</dd></div>
         <div class="factura-total"><dt>Saldo a la fecha</dt><dd>USD {}</dd></div>
         <div><dt>Capital programado</dt><dd>USD {}</dd></div><div><dt>Por programar</dt><dd>USD {}</dd></div>
-        <div><dt>Interés del plan</dt><dd>USD {}</dd></div></dl><p class="small">Solo el cierre de nómina reduce el saldo.</p></section></aside></div></div></main>"#,
+        <div><dt>Interés del plan</dt><dd>USD {}</dd></div></dl><p class="small">El saldo baja al cerrar la nómina o confirmar un pago externo.</p></section></aside></div></div></main>"#,
         datos(r.importe),datos(r.aplicada),importe(pagados),importe(r.aplicada as i64+pagados),datos(r.importe.saturating_sub(r.aplicada)),datos(r.programada.min(r.importe.saturating_sub(r.aplicada))),datos(r.disponible()),importe(intereses)).unwrap();
         s.pagina(db,"Plan de cuotas de préstamo",PRESTAMOS,&html)
     }).await

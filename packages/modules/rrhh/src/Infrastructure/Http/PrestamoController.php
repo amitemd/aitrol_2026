@@ -4,12 +4,15 @@ namespace Aitrol\Rrhh\Infrastructure\Http;
 
 use Aitrol\Rrhh\Application\AsientosNomina;
 use Aitrol\Rrhh\Application\DatosRrhh;
+use Aitrol\Rrhh\Application\Nomina;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use stdClass;
@@ -21,7 +24,7 @@ final readonly class PrestamoController
     private function beneficiosDisponibles(stdClass $prestamo): Builder
     {
         return $this->datos->procedimientos('decimos')->where('id_empleado', $prestamo->id_empleado)
-            ->whereIn('tipo', ['decimo-tercero', 'decimo-cuarto', 'utilidades'])
+            ->whereIn('tipo', ['decimo-tercero', 'decimo-cuarto', 'utilidades', 'vacaciones-pago', 'beneficio'])
             ->where('estado', 'aprobado')->whereNull('id_nomina')->where('inicio', '>=', $prestamo->inicio)
             ->whereNotIn('id', $this->datos->procedimientos('novedades')->whereNotNull('id_beneficio')
                 ->where('estado', '<>', 'rechazado')->select('id_beneficio'));
@@ -31,12 +34,14 @@ final readonly class PrestamoController
     {
         $prestamo = $this->datos->registro($this->datos->procedimientos('prestamos'), $registro);
         $empleado = $this->datos->registro($this->datos->tabla('rh_empleados'), $prestamo->id_empleado);
-        $cuotas = $this->datos->procedimientos('novedades')->where('tipo', 'cuota')->where('id_prestamo', $registro)
-            ->select('rh_procesos.*')->selectSub($this->datos->tabla('rh_roles')->whereColumn('rh_roles.id_nomina', 'rh_procesos.id_nomina')
+        $cuotas = $this->datos->movimientosPrestamo($registro)
+            ->leftJoin('co_asientos as j', fn ($join) => $join->on('j.id_empresa', '=', 'rh_procesos.id_empresa')
+                ->on('j.id_origen', '=', 'rh_procesos.id')->where('j.origen', 'rrhh.cobro'))
+            ->select('rh_procesos.*', 'j.id as asiento_id', 'j.numero as asiento_numero')->selectSub($this->datos->tabla('rh_roles')->whereColumn('rh_roles.id_nomina', 'rh_procesos.id_nomina')
             ->whereColumn('rh_roles.id_empleado', 'rh_procesos.id_empleado')->select('id'), 'rol')
-            ->orderBy('inicio')->orderBy('id')->get();
-        $saldo = $prestamo->importe - $cuotas->whereNotNull('id_nomina')->sum('importe');
-        $programado = min($saldo, $cuotas->whereNull('id_nomina')->whereIn('estado', ['pendiente', 'aprobado'])->sum('importe'));
+            ->orderBy('rh_procesos.inicio')->orderBy('rh_procesos.id')->get();
+        $saldo = $prestamo->importe - $cuotas->filter(fn ($fila) => $fila->id_nomina || $fila->seccion === 'cobros')->sum('importe');
+        $programado = min($saldo, $cuotas->where('seccion', 'novedades')->whereNull('id_nomina')->whereIn('estado', ['pendiente', 'aprobado'])->sum('importe'));
         $interesPagado = $cuotas->whereNotNull('id_nomina')->sum('interes_cuota');
         $beneficios = $prestamo->estado === 'aprobado' && $prestamo->tipo === 'prestamo' && $saldo > 0
             && Gate::allows('permiso', ['rrhh.decimos.index', 'leer']) && Gate::allows('permiso', ['rrhh.novedades.index', 'escribir'])
@@ -45,6 +50,63 @@ final readonly class PrestamoController
         $cuentas = $this->diario->cuentas();
 
         return view('rrhh::cuotas', compact('prestamo', 'empleado', 'cuotas', 'saldo', 'programado', 'asiento', 'cuentas', 'interesPagado', 'beneficios'));
+    }
+
+    private function reservado(int $registro, string $hasta): int
+    {
+        $cuotas = $this->datos->movimientosPrestamo($registro)
+            ->where('estado', '<>', 'rechazado');
+        // Conservar el plan hasta el último compromiso aunque se pidan los abonos en orden inverso.
+        $compromisos = (clone $cuotas)->where('seccion', 'novedades')->whereNull('id_nomina')->where('inicio', '>', $hasta)
+            ->where(fn ($q) => $q->whereNotNull('id_beneficio')->orWhere('estado', 'aprobado')->orWhereNull('tasa_anual_pb'))
+            ->get(['inicio', 'interes_cuota']);
+        if ($compromisos->contains('interes_cuota', '>', 0)) {
+            throw ValidationException::withMessages(['abono' => 'El abono cambiaría intereses ya aprobados. Revisa el plan.']);
+        }
+        if ($compromisos->isNotEmpty()) {
+            $hasta = CarbonImmutable::parse($compromisos->max('inicio'))->endOfMonth()->toDateString();
+        }
+
+        return (int) $cuotas->where(fn ($q) => $q->where('seccion', 'cobros')->orWhereNotNull('id_nomina')->orWhere('inicio', '<=', $hasta))->sum('importe');
+    }
+
+    public function cobrar(Request $request, int $registro, Nomina $nomina): JsonResponse|RedirectResponse
+    {
+        $v = $request->validate([
+            'fecha_cobro' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.now('America/Guayaquil')->toDateString()],
+            'importe' => ['required', 'numeric', 'min:0.01', 'regex:/^\d{1,7}(\.\d{1,2})?$/D'],
+            'referencia_cobro' => 'required|string|max:80', 'banco' => 'required|integer',
+        ], [
+            'referencia_cobro.*' => 'Indica una referencia única de hasta 80 caracteres.',
+            'importe.*' => 'Indica un cobro positivo con hasta dos decimales.',
+            'fecha_cobro.*' => 'Indica la fecha real del cobro, hasta hoy.',
+            'banco.*' => 'Selecciona la caja o el banco receptor.',
+        ]);
+        $v['referencia_cobro'] = Str::upper(trim($v['referencia_cobro']));
+        if (Str::length($v['referencia_cobro']) > 80) {
+            throw ValidationException::withMessages(['referencia_cobro' => 'La referencia admite hasta 80 caracteres.']);
+        }
+        $resultado = $this->datos->transaccion(function () use ($registro, $v, $nomina): array {
+            $p = $this->datos->registro($this->datos->procedimientos('prestamos')->where('tipo', 'prestamo')->lockForUpdate(), $registro);
+            abort_if($p->estado !== 'aprobado', 409, 'Revisa la aprobación y la fecha de desembolso del préstamo.');
+            abort_if(DB::table('rh_procesos')->where('id_empresa', $p->id_empresa)->where('referencia_cobro', $v['referencia_cobro'])->exists(), 409,
+                'Ya se registró un cobro con esa referencia.');
+            $monto = DatosRrhh::centavos($v['importe']);
+            if ($monto > $p->importe - $this->reservado($registro, '1000-01-01')) {
+                throw ValidationException::withMessages(['importe' => 'Revisa el saldo y los descuentos ya comprometidos.']);
+            }
+            $cobro = $this->datos->insertar('rh_procesos', [
+                'seccion' => 'cobros', 'tipo' => 'cuota', 'estado' => 'aprobado', 'titulo' => 'Pago externo · préstamo #'.$registro,
+                'id_prestamo' => $registro, 'id_empleado' => $p->id_empleado, 'importe' => $monto,
+                'inicio' => $v['fecha_cobro'], 'referencia_cobro' => $v['referencia_cobro'],
+            ]);
+            $asiento = $this->diario->cobro($cobro, $p, $v, $monto);
+            $nomina->ajustarPlan($registro, $v['fecha_cobro']);
+
+            return compact('cobro', 'asiento');
+        });
+
+        return $request->wantsJson() ? response()->json(['data' => $resultado], 201) : to_route('rrhh.prestamos.cuotas', $registro);
     }
 
     public function abonar(Request $request, int $registro): JsonResponse|RedirectResponse
@@ -66,20 +128,7 @@ final readonly class PrestamoController
             $mes = CarbonImmutable::parse($b->inicio);
             abort_if($this->datos->tabla('rh_nominas')->where('periodo', $mes->startOfMonth()->toDateString())
                 ->whereIn('estado', ['cerrada', 'pagada'])->exists(), 409, 'La nómina del beneficio ya está cerrada.');
-            $cuotas = $this->datos->procedimientos('novedades')->where('tipo', 'cuota')->where('id_prestamo', $registro)
-                ->where('estado', '<>', 'rechazado');
-            $hasta = $mes->endOfMonth()->toDateString();
-            // Conservar el plan hasta el último compromiso aunque se pidan los abonos en orden inverso.
-            $compromisos = (clone $cuotas)->whereNull('id_nomina')->where('inicio', '>', $hasta)
-                ->where(fn ($q) => $q->whereNotNull('id_beneficio')->orWhere('estado', 'aprobado')->orWhereNull('tasa_anual_pb'))
-                ->get(['inicio', 'interes_cuota']);
-            if ($compromisos->contains('interes_cuota', '>', 0)) {
-                throw ValidationException::withMessages(['abono' => 'El abono cambiaría intereses ya aprobados de un mes posterior. Revisa el plan.']);
-            }
-            if ($compromisos->isNotEmpty()) {
-                $hasta = CarbonImmutable::parse($compromisos->max('inicio'))->endOfMonth()->toDateString();
-            }
-            $reservado = $cuotas->where(fn ($q) => $q->whereNotNull('id_nomina')->orWhere('inicio', '<=', $hasta))->sum('importe');
+            $reservado = $this->reservado($registro, $mes->endOfMonth()->toDateString());
             $abono = DatosRrhh::centavos($v['abono']);
             if ($abono > $b->importe || $reservado + $abono > $p->importe) {
                 throw ValidationException::withMessages(['abono' => 'Revisa el importe del beneficio y el capital disponible después de las cuotas comprometidas.']);
@@ -98,10 +147,20 @@ final readonly class PrestamoController
 
     public function desembolsar(Request $request, int $registro): JsonResponse|RedirectResponse
     {
-        $entrada = $request->validate(['referencia' => 'required|string|max:80', 'banco' => 'required|integer', 'cartera' => 'required|integer']);
+        $entrada = $request->validate([
+            'referencia' => 'required|string|max:80', 'banco' => 'required|integer', 'cartera' => 'required|integer',
+            'fecha_desembolso' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:'.now('America/Guayaquil')->toDateString()],
+        ], ['fecha_desembolso.*' => 'Indica la fecha efectiva de entrega del dinero, hasta hoy.']);
         $asiento = $this->datos->transaccion(function () use ($entrada, $registro): int {
             $prestamo = $this->datos->registro($this->datos->procedimientos('prestamos'), $registro);
             abort_unless($prestamo->estado === 'aprobado', 409, 'Primero aprueba el préstamo.');
+            $entrada['fecha_desembolso'] ??= $prestamo->inicio;
+            if ($entrada['fecha_desembolso'] > now('America/Guayaquil')->toDateString()) {
+                throw ValidationException::withMessages(['fecha_desembolso' => 'Indica la fecha efectiva de entrega del dinero, hasta hoy.']);
+            }
+            if ($this->datos->movimientosPrestamo($registro)->where('estado', '<>', 'rechazado')->where('inicio', '<', $entrada['fecha_desembolso'])->exists()) {
+                throw ValidationException::withMessages(['fecha_desembolso' => 'La fecha de entrega no puede ser posterior a una cuota o cobro vigente.']);
+            }
 
             return $this->diario->desembolso($prestamo, $entrada);
         });
@@ -137,7 +196,7 @@ final readonly class PrestamoController
             $empleado = $this->datos->registro($this->datos->tabla('rh_empleados'), $p->id_empleado);
             $cuotas = $this->datos->procedimientos('novedades')->where('tipo', 'cuota')->where('id_prestamo', $registro);
             abort_if((clone $cuotas)->whereNull('id_nomina')->whereIn('estado', ['pendiente', 'aprobado'])->exists(), 409, 'Ya hay cuotas sin aplicar.');
-            $capital = $p->importe - $cuotas->whereNotNull('id_nomina')->sum('importe');
+            $capital = $p->importe - $this->datos->pagosPrestamo($registro)->sum('importe');
             abort_if($capital <= 0, 409, 'El capital ya está cubierto.');
             $tasa = DatosRrhh::centavos($v['tasa'] ?? 0);
             $plazo = (int) ($v['cuotas'] ?? 0);
@@ -146,6 +205,7 @@ final readonly class PrestamoController
                 throw ValidationException::withMessages(['tasa' => 'Un anticipo de remuneración no admite intereses.']);
             }
             $primera = CarbonImmutable::parse($v['inicio']);
+            $fechaDesembolso = max($p->inicio, $this->diario->buscar('rrhh.prestamo', $registro)?->fecha ?? $p->inicio);
             $saldo = $capital;
             $plan = [];
             for ($i = 0; $saldo > 0; $i++) {
@@ -156,9 +216,15 @@ final readonly class PrestamoController
                 }
                 $fecha = $primera->addMonthsNoOverflow($i);
                 $inicio = $fecha->toDateString();
-                if ($inicio < $p->inicio || ($empleado->salida && $inicio > $empleado->salida) ||
-                    $this->datos->tabla('rh_nominas')->where('periodo', $fecha->startOfMonth()->toDateString())->whereIn('estado', ['cerrada', 'pagada'])->exists()) {
-                    throw ValidationException::withMessages(['inicio' => 'Revisa la fecha de desembolso, la salida del empleado y los meses cerrados.']);
+                if ($inicio < $fechaDesembolso) {
+                    throw ValidationException::withMessages(['inicio' => 'La primera cuota debe ser igual o posterior al desembolso del '.$fechaDesembolso.'.']);
+                }
+                if ($empleado->salida && $inicio > $empleado->salida) {
+                    throw ValidationException::withMessages(['inicio' => "La cuota del {$inicio} supera la fecha de salida del empleado ({$empleado->salida}). Revisa el plazo o la ficha del empleado."]);
+                }
+                $estado = $this->datos->tabla('rh_nominas')->where('periodo', $fecha->startOfMonth()->toDateString())->whereIn('estado', ['cerrada', 'pagada'])->value('estado');
+                if ($estado) {
+                    throw ValidationException::withMessages(['inicio' => 'La nómina de '.$fecha->format('Y-m').' está '.$estado.'. Elige un mes abierto o revisa la nómina en RR. HH.']);
                 }
                 $plan[] = ['inicio' => $inicio, 'importe' => $abono, 'interes_cuota' => $interes];
                 $saldo -= $abono;

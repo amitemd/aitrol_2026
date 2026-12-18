@@ -99,6 +99,15 @@ final readonly class GestionPersonal
             abort_unless($actual->estado === 'pendiente', 409, 'El registro ya fue resuelto.');
             if ($estado === 'aprobado') {
                 $this->validarMesAbierto($seccion, $actual->inicio);
+                if ($seccion === 'novedades' && $actual->tipo === 'cuota' && $actual->id_beneficio !== null) {
+                    $origen = $this->datos->procedimientos('decimos')->where('id', $actual->id_beneficio)
+                        ->whereIn('tipo', ['decimo-tercero', 'decimo-cuarto', 'utilidades', 'vacaciones-pago', 'beneficio'])
+                        ->where('estado', 'aprobado')->whereNull('id_nomina')->where('id_empleado', $actual->id_empleado)
+                        ->where('inicio', $actual->inicio)->where('importe', '>=', $actual->importe);
+                    if (! $origen->exists()) {
+                        throw ValidationException::withMessages(['estado' => 'Aprueba primero el beneficio del empleado. Si cambió la fecha o el importe ya no alcanza, rechaza el abono y solicita otro.']);
+                    }
+                }
                 if ($seccion === 'novedades' && $actual->tipo === 'cuota' && $actual->id_beneficio === null && $actual->tasa_anual_pb === 0
                     && $this->datos->procedimientos('novedades')->where('id_prestamo', $actual->id_prestamo)->whereNotNull('id_beneficio')
                         ->whereNull('id_nomina')->whereIn('estado', ['pendiente', 'aprobado'])->where('inicio', '<', substr($actual->inicio, 0, 7).'-01')->exists()) {
@@ -107,7 +116,7 @@ final readonly class GestionPersonal
                 if ($seccion === 'novedades' && $actual->tipo === 'cuota' && $actual->tasa_anual_pb > 0) {
                     $prestamo = $this->datos->registro($this->datos->procedimientos('prestamos'), $actual->id_prestamo);
                     $cuotas = $this->datos->procedimientos('novedades')->where('tipo', 'cuota')->where('id_prestamo', $prestamo->id);
-                    $saldo = $prestamo->importe - (clone $cuotas)->whereNotNull('id_nomina')->sum('importe');
+                    $saldo = $prestamo->importe - $this->datos->pagosPrestamo($prestamo->id)->sum('importe');
                     if ($cuotas->whereNull('id_nomina')->where('inicio', '<', $actual->inicio)
                         ->where(fn ($q) => $q->whereNull('id_beneficio')->orWhere('inicio', '<', substr($actual->inicio, 0, 7).'-01'))
                         ->whereIn('estado', ['pendiente', 'aprobado'])->exists()
@@ -254,7 +263,7 @@ final readonly class GestionPersonal
             $prestamo = $this->datos->procedimientos('prestamos')->where('estado', 'aprobado')
                 ->where('id_empleado', $campos['id_empleado'])->where('inicio', '<=', $campos['inicio']);
             $titular = $this->datos->registro($prestamo, (int) $campos['id_prestamo']);
-            $ocupado = $this->datos->procedimientos('novedades')->where('tipo', 'cuota')->where('id_prestamo', $titular->id)
+            $ocupado = $this->datos->movimientosPrestamo($titular->id)
                 ->whereIn('estado', ['pendiente', 'aprobado'])->where('id', '<>', $registro ?? 0)->sum('importe');
             if ($ocupado + DatosRrhh::centavos($campos['importe']) > $titular->importe) {
                 throw ValidationException::withMessages(['importe' => 'Las cuotas superan el capital disponible.']);

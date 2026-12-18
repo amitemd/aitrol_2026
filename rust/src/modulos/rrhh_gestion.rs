@@ -104,6 +104,7 @@ pub(super) fn proceso(s: Seccion) -> Option<Proceso> {
                 ("decimo-tercero", "Décimo tercero"),
                 ("decimo-cuarto", "Décimo cuarto"),
                 ("utilidades", "Utilidades"),
+                ("vacaciones-pago", "Vacaciones · importe reconocido"),
                 ("beneficio", "Otro beneficio"),
             ])
         },
@@ -552,7 +553,7 @@ fn procedimiento(
             return Err(NO_ENCONTRADO);
         }
         let entero = db.sql("UNSIGNED", "BIGINT");
-        let ocupado:u64=db.exec_first(format!("SELECT CAST(COALESCE(SUM(importe),0) AS {entero}) FROM rh_procesos WHERE id_empresa=? AND id_sucursal=? AND seccion='novedades' AND tipo='cuota' AND id_prestamo=? AND estado IN ('pendiente','aprobado') AND id<>?"),(a.empresa,a.sucursal,id,id_actual.unwrap_or(0)))?.unwrap_or_default();
+        let ocupado:u64=db.exec_first(format!("SELECT CAST(COALESCE(SUM(importe),0) AS {entero}) FROM rh_procesos WHERE id_empresa=? AND id_sucursal=? AND seccion IN ('novedades','cobros') AND tipo='cuota' AND id_prestamo=? AND estado IN ('pendiente','aprobado') AND id<>?"),(a.empresa,a.sucursal,id,id_actual.unwrap_or(0)))?.unwrap_or_default();
         if ocupado.saturating_add(valor.unwrap_or(0) as u64) > numero(&fila,"importe") as u64 {
             return Err(Error::Campo("importe","Las cuotas registradas superarían el importe del préstamo."));
         }
@@ -597,6 +598,15 @@ pub(super) fn resolver(
     }
     if estado == "aprobado" {
         validar_mes(db, a, s, texto(&actual, "inicio"))?;
+        if s.clave=="novedades" && texto(&actual,"tipo")=="cuota" && !actual["id_beneficio"].is_null() {
+            let origen=registro(db,a,seccion("decimos").unwrap(),numero(&actual,"id_beneficio") as u64)?;
+            if texto(&origen,"estado")!="aprobado" || !origen["id_nomina"].is_null()
+                || origen["id_empleado"]!=actual["id_empleado"] || origen["inicio"]!=actual["inicio"]
+                || numero(&origen,"importe")<numero(&actual,"importe")
+                || super::prestamos::nombre_beneficio(texto(&origen,"tipo")).is_none() {
+                return Err(Error::Campo("estado","Aprueba primero el beneficio del empleado. Si cambió la fecha o el importe ya no alcanza, rechaza el abono y solicita otro."));
+            }
+        }
         if s.clave=="novedades" && texto(&actual,"tipo")=="cuota" && actual["id_beneficio"].is_null() && !actual["tasa_anual_pb"].is_null() {
             super::prestamos::verificar_cuota(db,a,&actual)?;
         }

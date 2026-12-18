@@ -12,6 +12,8 @@ Route::prefix('rrhh')->name('rrhh.')->middleware(['web', 'auth', 'auth.session',
             ->middleware(['permiso:rrhh.prestamos.index,leer', 'permiso:rrhh.novedades.index,escribir'])->name('prestamos.programar');
         Route::post('prestamos/{registro}/abonos', [PrestamoController::class, 'abonar'])->whereNumber('registro')
             ->middleware(['permiso:rrhh.prestamos.index,leer', 'permiso:rrhh.decimos.index,leer', 'permiso:rrhh.novedades.index,escribir'])->name('prestamos.abonos');
+        Route::post('prestamos/{registro}/cobros', [PrestamoController::class, 'cobrar'])->whereNumber('registro')
+            ->middleware(['permiso:rrhh.prestamos.index,actualizar', 'permiso:contabilidad.asientos.index,escribir'])->name('prestamos.cobros');
         Route::post('prestamos/{registro}/desembolso', [PrestamoController::class, 'desembolsar'])->whereNumber('registro')
             ->middleware(['permiso:rrhh.prestamos.index,actualizar', 'permiso:contabilidad.asientos.index,escribir'])->name('prestamos.desembolso');
         Route::get('empleados/{registro}/documentos/{archivo}', [RrhhController::class, 'documento'])

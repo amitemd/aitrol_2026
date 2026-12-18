@@ -226,7 +226,7 @@ pub(super) fn revertir_asiento_con_origen(
     revertir_asiento_vinculado(db, empresa, usuario, hoy, documento, motivo, origenes, documento)
 }
 
-pub(super) fn revertir_asiento_vinculado(
+pub(in crate::modulos) fn revertir_asiento_vinculado(
     db: &mut Conexion, empresa: u64, usuario: u64, hoy: &str, documento: u64,
     motivo: &str, origenes: (&str, &str), id_reversion: u64,
 ) -> Result<bool, Error> {

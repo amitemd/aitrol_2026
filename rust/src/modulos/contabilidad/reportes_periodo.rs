@@ -163,14 +163,15 @@ async fn atender_api(
                 .map(|fila| fila.json(if comprobacion { "cierre" } else { "importe" }))
                 .collect();
             let data = f.pagina_json(origen, reporte.ruta(), filas.len() as u64, data);
-            Ok(Json(api::respuesta_reporte(
+            let mut respuesta = api::respuesta_reporte(
                 data,
                 Some(&f.desde),
                 &f.hasta,
                 false,
                 campos.iter().copied().zip(importes),
-            ))
-            .into_response())
+            );
+            respuesta["control"] = super::control::consultar(db, empresa, &f.hasta, false)?.json();
+            Ok(Json(respuesta).into_response())
         },
     )
     .await
@@ -223,7 +224,8 @@ async fn atender(
                     .into_response());
             }
             let totales = totales(reporte, &filas)?;
-            let contenido = vista(reporte, (desde, &hasta), (pagina, limite), &filas, &totales);
+            let aviso = super::control::consultar(db, sesion.empresa, &hasta, false)?.aviso(reporte.ruta(), &format!("desde={desde}&amp;"));
+            let contenido = vista(reporte, (desde, &hasta), (pagina, limite), &filas, &totales, &aviso);
             sesion.pagina(db, reporte.titulo(), reporte.permiso(), &contenido)
         },
     )
@@ -426,6 +428,7 @@ fn vista(
     (pagina, limite): (usize, usize),
     filas: &[Fila],
     totales: &[i128; 4],
+    aviso: &str,
 ) -> String {
     let ruta = reporte.ruta();
     let mut html = format!(
@@ -435,7 +438,7 @@ fn vista(
         <label class="col-sm-auto">Hasta<input class="form-control" type="date" name="hasta" value="{hasta}" required></label>
         <div class="col-auto d-flex gap-2"><button class="btn btn-outline-primary">Consultar</button>
         <a href="{ruta}/exportar?desde={desde}&amp;hasta={hasta}" class="btn btn-outline-secondary">CSV</a></div></form>
-        <dl class="row g-2 m-0 px-3 py-2 border-bottom">"#,
+        {aviso}<dl class="row g-2 m-0 px-3 py-2 border-bottom">"#,
         reporte.titulo()
     );
     for (etiqueta, monto) in reporte.totales().iter().zip(totales) {
