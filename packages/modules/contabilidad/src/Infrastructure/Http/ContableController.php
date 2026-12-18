@@ -374,7 +374,7 @@ final readonly class ContableController
             'page' => ['nullable', 'integer', 'between:1,100000'], 'per_page' => ['nullable', 'integer', 'between:1,100'],
         ]);
         unset($filtros['page']);
-        $filtros['hasta'] ??= now()->toDateString();
+        $filtros['hasta'] ??= now('America/Guayaquil')->toDateString();
         $filtros['desde'] ??= substr($filtros['hasta'], 0, 4).'-01-01';
         if ($filtros['desde'] > $filtros['hasta']) {
             throw ValidationException::withMessages(['hasta' => 'La fecha final debe ser igual o posterior a la inicial.']);
