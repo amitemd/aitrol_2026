@@ -18,7 +18,7 @@ final readonly class PlanificacionReposicion
 
     public function __construct(private EmpresaActiva $empresa, private ContextoOperativo $contexto, private DocumentosComerciales $documentos) {}
 
-    private function consulta(string $q, int $dias): array
+    private function consulta(string $q, int $dias, string $estado = 'activas'): array
     {
         $empresa = $this->empresa->id();
         $sucursal = $this->contexto->sucursal()->id;
@@ -26,7 +26,7 @@ final readonly class PlanificacionReposicion
         $desde = $hoy->copy()->subDays($dias)->toDateTimeString();
         $patron = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], mb_strtolower(trim($q))).'%';
 
-        return [file_get_contents(dirname(__DIR__, 2).'/database/reposicion-planificada.sql'), [$empresa, $sucursal, $empresa, $sucursal, $desde, $hoy->toDateTimeString(), $empresa, $sucursal, $empresa, $sucursal, $sucursal, $empresa, $patron, $patron]];
+        return [file_get_contents(dirname(__DIR__, 2).'/database/reposicion-planificada.sql'), [$empresa, $sucursal, $empresa, $sucursal, $desde, $hoy->toDateTimeString(), $empresa, $sucursal, $empresa, $sucursal, $sucursal, $empresa, $estado, $estado, $patron, $patron]];
     }
 
     private function calcular(stdClass $fila, int $dias): array
@@ -47,13 +47,22 @@ final readonly class PlanificacionReposicion
             'proyectada' => $posicion - $demanda, 'multiplo' => $multiplo, 'sugerida' => $sugerida];
     }
 
-    public function listar(string $q, int $dias, int $pagina): LengthAwarePaginator
+    public function listar(string $q, int $dias, int $pagina, string $estado): LengthAwarePaginator
     {
-        [$sql, $parametros] = $this->consulta($q, $dias);
+        [$sql, $parametros] = $this->consulta($q, $dias, $estado);
         $total = (int) DB::scalar($sql.' SELECT COUNT(*) FROM plan', $parametros);
         $filas = DB::select($sql.' '.self::COLUMNAS.' ORDER BY nombre,id_producto LIMIT 25 OFFSET '.(($pagina - 1) * 25), $parametros);
 
-        return (new LengthAwarePaginator(array_map(fn (stdClass $fila): array => $this->calcular($fila, $dias), $filas), $total, 25, $pagina, ['path' => request()->url()]))->withQueryString();
+        $planes = array_map(function (stdClass $fila) use ($dias, $estado): array {
+            $plan = $this->calcular($fila, $dias);
+            if ($estado === 'inactivas') {
+                $plan['sugerida'] = 0;
+            }
+
+            return $plan;
+        }, $filas);
+
+        return (new LengthAwarePaginator($planes, $total, 25, $pagina, ['path' => request()->url()]))->withQueryString();
     }
 
     public function plan(int $producto, int $dias): array

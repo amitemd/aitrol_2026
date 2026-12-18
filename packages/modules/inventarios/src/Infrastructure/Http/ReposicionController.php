@@ -20,12 +20,13 @@ final readonly class ReposicionController
 
     public function index(Request $request): View|JsonResponse
     {
-        $filtros = $request->validate(['q' => 'nullable|string|max:120', 'dias' => ['nullable', Rule::in([30, 60, 90])], 'page' => 'nullable|integer|min:1|max:100000']);
+        $filtros = $request->validate(['q' => 'nullable|string|max:120', 'dias' => ['nullable', Rule::in([30, 60, 90])], 'estado' => ['nullable', Rule::in(['activas', 'inactivas'])], 'page' => 'nullable|integer|min:1|max:100000']);
         $q = trim($filtros['q'] ?? '');
         $dias = (int) ($filtros['dias'] ?? 30);
-        $planes = $this->reposicion->listar($q, $dias, (int) ($filtros['page'] ?? 1));
+        $estado = $filtros['estado'] ?? 'activas';
+        $planes = $this->reposicion->listar($q, $dias, (int) ($filtros['page'] ?? 1), $estado);
 
-        return $request->wantsJson() ? response()->json(['data' => $planes->items(), 'total' => $planes->total(), 'dias_historial' => $dias]) : view('inventarios::reposicion-planificada', compact('planes', 'q', 'dias'));
+        return $request->wantsJson() ? response()->json(['data' => $planes->items(), 'total' => $planes->total(), 'dias_historial' => $dias, 'estado' => $estado]) : view('inventarios::reposicion-planificada', compact('planes', 'q', 'dias', 'estado'));
     }
 
     public function configurar(EmpresaActiva $empresa, ?int $producto = null): View

@@ -40,6 +40,7 @@ return [
         'clientes.crm.crear' => 'Nueva oportunidad CRM',
         'compras.acuerdos.index' => 'Compras · Acuerdos marco',
         'compras.acuerdos.create' => 'Nuevo acuerdo marco',
+        'inventarios.reposicion.index' => 'Inventarios · Reposición planificada',
         'clientes.create' => 'Nuevo cliente',
         'proveedores.index' => 'Lista de proveedores',
         'proveedores.create' => 'Nuevo proveedor',

@@ -797,7 +797,10 @@ async fn atender(
                     vista::detalle_cotizacion(ruta,&detalle,oportunidad)
                 } else if matches!(registro,Registro::OrdenCompra) {
                     let acuerdo=db.exec_first("SELECT a.id,a.numero FROM com_ordenes_acuerdo_compra v JOIN com_acuerdos_compra a ON a.id_empresa=v.id_empresa AND a.id_sucursal=v.id_sucursal AND a.id=v.id_acuerdo WHERE v.id_empresa=? AND v.id_sucursal=? AND v.id_orden=?",(empresa.id,contexto.id_sucursal().ok_or(Fallo::Sucursal)?,id)).map_err(error_db)?;
-                    vista::detalle_orden_acuerdo(ruta,&detalle,cuenta.permiso(registro.permiso(),"actualizar"),acuerdo)
+                    let reposicion=if cuenta.permiso("inventarios.reportes.index","leer")&&cuenta.permiso("compras.reportes.index","leer") {
+                        db.exec_first("SELECT p.codigo,p.nombre,o.dias_historial,o.cantidad_sugerida FROM inv_ordenes_reposicion o JOIN inv_reglas_reposicion r ON r.id_empresa=o.id_empresa AND r.id_sucursal=o.id_sucursal AND r.id=o.id_regla JOIN inv_productos p ON p.id_empresa=r.id_empresa AND p.id=r.id_producto WHERE o.id_empresa=? AND o.id_sucursal=? AND o.id_orden=?",(empresa.id,contexto.id_sucursal().ok_or(Fallo::Sucursal)?,id)).map_err(error_db)?
+                    }else{None};
+                    vista::detalle_orden_acuerdo(ruta,&detalle,cuenta.permiso(registro.permiso(),"actualizar"),acuerdo,reposicion)
                 } else {
                     vista::detalle(registro, ruta, &detalle, cuenta.permiso(registro.permiso(), "actualizar")
                         && (!matches!(registro, Registro::DevolucionCompra | Registro::NotaCreditoCompra) || puede_reponer))

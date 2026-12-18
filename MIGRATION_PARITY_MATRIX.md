@@ -1,5 +1,15 @@
 # Matriz de paridad HTTP
 
+## Reposición planificada de inventarios · 18 de diciembre de 2026
+
+| Flujo | Laravel y Rust | Verificación |
+| --- | --- | --- |
+| GET `/inventarios/reposicion` | Plan de demanda 30/60/90 días, mínimo, objetivo, seguridad, plazo, múltiplo, stock, compras confirmadas, pendientes y sugerencia; filtros de reglas activas e inactivas. | Escenario con consumo de 60 unidades en 30 días y sugerencia de 20 unidades, aislamiento de sucursal. |
+| GET `/inventarios/reposicion/reglas/crear`, GET `/inventarios/reposicion/reglas/{producto}`, POST `/inventarios/reposicion/reglas` | Alta y actualización de política por producto y sucursal, proveedor preferido, límites, activación y desactivación. | Regla persistente, producto y proveedor de empresa, máximo válido e inactivación/reactivación. |
+| GET `/inventarios/reposicion/opciones/{catalogo}` | Selector paginado de productos inventariables y proveedores activos, ámbito de empresa. | Integración en las vistas, filtros de búsqueda y consultas limitadas por empresa. |
+| GET y POST `/inventarios/reposicion/{producto}/orden` | Captura de precio e impuesto con proveedor de regla, verificación de cantidad y múltiplo, recalculo transaccional, aprobación e idempotencia. | Recomendación recalculada al crear/rechazar una orden, rechazo de sobrecantidad, generación desde formulario web, no asientos ni movimientos anticipados. |
+| GET `/compras/ordenes-compra/{registro}` | Origen de reposición con historial y cantidad sugerida original. | Vínculo al plan comprobado en ambos motores. |
+
 ## Acuerdos marco de compra · 18 de diciembre de 2026
 
 | Flujo | Laravel y Rust | Verificación |

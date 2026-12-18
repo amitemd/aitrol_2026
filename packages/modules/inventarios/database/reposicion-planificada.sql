@@ -38,6 +38,7 @@ WITH stock AS (
     LEFT JOIN inv_reglas_reposicion r ON r.id_empresa=p.id_empresa AND r.id_producto=p.id AND r.id_sucursal=?
     LEFT JOIN stock s ON s.id_producto=p.id LEFT JOIN consumo c ON c.id_producto=p.id LEFT JOIN compras o ON o.id_producto=p.id
     WHERE p.id_empresa=? AND p.activo AND p.tipo_producto='producto'
-        AND ((r.id IS NOT NULL AND r.activa) OR (r.id IS NULL AND p.stock_minimo>0))
+        AND ((?='activas' AND ((r.id IS NOT NULL AND r.activa) OR (r.id IS NULL AND p.stock_minimo>0)))
+            OR (?='inactivas' AND r.id IS NOT NULL AND NOT r.activa))
         AND (LOWER(p.codigo) LIKE ? ESCAPE '!' OR LOWER(p.nombre) LIKE ? ESCAPE '!')
 )

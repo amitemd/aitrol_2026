@@ -23,6 +23,9 @@
                         @if ($acuerdoCompra ?? null)
                             <div class="border rounded p-3 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>Acuerdo marco de origen</strong><div>{{ $acuerdoCompra->numero }}</div></div><a class="btn btn-outline-primary btn-sm" href="{{ route('compras.acuerdos.show', $acuerdoCompra->id) }}"><i class="bi bi-arrow-up-right-square"></i> Ver acuerdo</a></div>
                         @endif
+                        @if ($reposicion ?? null)
+                            <div class="border rounded p-3 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>Reposición planificada de origen</strong><div>{{ $reposicion->codigo }} · {{ $reposicion->nombre }}</div><small>Historial {{ $reposicion->dias_historial }} días · Sugerencia original {{ \Aitrol\Inventarios\Domain\CantidadInventario::decimal((int) $reposicion->cantidad_sugerida, 3) }}</small></div><a class="btn btn-outline-primary btn-sm" href="{{ route('inventarios.reposicion.index', ['q' => $reposicion->codigo, 'dias' => $reposicion->dias_historial]) }}"><i class="bi bi-arrow-up-right-square"></i> Ver planificación</a></div>
+                        @endif
                         @include('comercial::contenido-documento')
                     </div>
                     <div class="card-footer text-end">

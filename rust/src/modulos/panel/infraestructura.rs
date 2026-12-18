@@ -181,6 +181,7 @@ impl Cuenta {
             "clientes.crm.crear" => self.permiso("clientes.crm", "escribir"),
             "compras.acuerdos.index" => self.permiso("compras.ordenes-compra.index", "leer"),
             "compras.acuerdos.create" => self.permiso("compras.ordenes-compra.index", "leer") && self.permiso("compras.ordenes-compra.index", "escribir"),
+            "inventarios.reposicion.index" => self.permiso("inventarios.reportes.index", "leer") && self.permiso("compras.reportes.index", "leer"),
             "proveedores.index" => self.permiso("proveedores.lista", "leer"),
             "proveedores.create" => self.permiso("proveedores.lista", "escribir"),
             "inventarios.transferencias.index" => {

@@ -811,22 +811,22 @@ pub(super) fn archivo_directorio(ruta: &str, titulo: &str, tipo: &str, compra: b
 }
 
 pub(super) fn detalle_archivo_clientes(registro: Registro, ruta: &str, detalle: &Detalle, xml: bool) -> String {
-    contenido_detalle(registro,ruta,detalle,false,xml,None,None)
+    contenido_detalle(registro,ruta,detalle,false,xml,None,None,None)
 }
 
 pub fn detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_actualizar: bool) -> String {
-    contenido_detalle(registro,ruta,detalle,puede_actualizar,true,None,None)
+    contenido_detalle(registro,ruta,detalle,puede_actualizar,true,None,None,None)
 }
 
 pub(super) fn detalle_cotizacion(ruta: &str, detalle: &Detalle, oportunidad: Option<(u64,String,String,u64)>) -> String {
-    contenido_detalle(Registro::CotizacionVenta,ruta,detalle,false,false,oportunidad,None)
+    contenido_detalle(Registro::CotizacionVenta,ruta,detalle,false,false,oportunidad,None,None)
 }
 
-pub(super) fn detalle_orden_acuerdo(ruta: &str, detalle: &Detalle, puede_actualizar: bool, acuerdo: Option<(u64,String)>) -> String {
-    contenido_detalle(Registro::OrdenCompra,ruta,detalle,puede_actualizar,true,None,acuerdo)
+pub(super) fn detalle_orden_acuerdo(ruta: &str, detalle: &Detalle, puede_actualizar: bool, acuerdo: Option<(u64,String)>, reposicion: Option<(String,String,u64,u64)>) -> String {
+    contenido_detalle(Registro::OrdenCompra,ruta,detalle,puede_actualizar,true,None,acuerdo,reposicion)
 }
 
-fn contenido_detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_actualizar: bool, mostrar_xml: bool, oportunidad: Option<(u64,String,String,u64)>, acuerdo: Option<(u64,String)>) -> String {
+fn contenido_detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_actualizar: bool, mostrar_xml: bool, oportunidad: Option<(u64,String,String,u64)>, acuerdo: Option<(u64,String)>, reposicion: Option<(String,String,u64,u64)>) -> String {
     let d = &detalle.documento;
     let retencion = matches!(
         registro,
@@ -871,6 +871,9 @@ fn contenido_detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_ac
     }
     if let Some((id,numero))=acuerdo {
         write!(html,r#"<div class="border rounded p-3 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>Acuerdo marco de origen</strong><div>{}</div></div><a class="btn btn-outline-primary btn-sm" href="/compras/acuerdos/{id}"><i class="bi bi-arrow-up-right-square"></i> Ver acuerdo</a></div>"#,escapar(&numero)).unwrap();
+    }
+    if let Some((codigo,nombre,dias,sugerencia))=reposicion {
+        write!(html,r#"<div class="border rounded p-3 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>Reposición planificada de origen</strong><div>{} · {}</div><small>Historial {dias} días · Sugerencia original {}</small></div><a class="btn btn-outline-primary btn-sm" href="/inventarios/reposicion?q={}&amp;dias={dias}"><i class="bi bi-arrow-up-right-square"></i> Ver planificación</a></div>"#,escapar(&codigo),escapar(&nombre),decimal(sugerencia,1000,3),super::codificar_consulta(&codigo)).unwrap();
     }
     html.push_str("<dl class=\"row\">");
     let estado = if d.anulado { "Anulado" } else { "Vigente" };

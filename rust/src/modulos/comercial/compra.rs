@@ -447,7 +447,7 @@ pub(super) fn guardar_orden(
     })
 }
 
-pub(super) fn guardar_orden_en_transaccion(
+pub(in crate::modulos) fn guardar_orden_en_transaccion(
     db: &mut Conexion, ambito: &Ambito, usuario: u64, responsable: &str, datos: &Value,
     solicitud: Option<(u64, u64)>,
 ) -> Result<(u64, bool), Error> {

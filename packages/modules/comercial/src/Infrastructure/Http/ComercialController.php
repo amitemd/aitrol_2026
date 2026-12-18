@@ -405,12 +405,18 @@ final readonly class ComercialController
                 ->first(['o.id', 'o.titulo', 'c.valida_hasta', 'c.revision']);
         }
         $acuerdoCompra = null;
+        $reposicion = null;
         if ($modulo === 'compras' && $seccion === 'ordenes-compra') {
             $acuerdoCompra = DB::table('com_ordenes_acuerdo_compra as v')->join('com_acuerdos_compra as a', fn ($q) => $q->on('a.id_empresa', '=', 'v.id_empresa')->on('a.id_sucursal', '=', 'v.id_sucursal')->on('a.id', '=', 'v.id_acuerdo'))
                 ->where('v.id_empresa', $registro->id_empresa)->where('v.id_sucursal', $contexto->sucursal()->id)->where('v.id_orden', $registro->id)->first(['a.id', 'a.numero']);
+            if (Gate::allows('permiso', ['inventarios.reportes.index', 'leer']) && Gate::allows('permiso', ['compras.reportes.index', 'leer'])) {
+                $reposicion = DB::table('inv_ordenes_reposicion as o')->join('inv_reglas_reposicion as r', fn ($q) => $q->on('r.id_empresa', '=', 'o.id_empresa')->on('r.id_sucursal', '=', 'o.id_sucursal')->on('r.id', '=', 'o.id_regla'))
+                    ->join('inv_productos as p', fn ($q) => $q->on('p.id_empresa', '=', 'r.id_empresa')->on('p.id', '=', 'r.id_producto'))
+                    ->where('o.id_empresa', $registro->id_empresa)->where('o.id_sucursal', $contexto->sucursal()->id)->where('o.id_orden', $registro->id)->first(['p.codigo', 'p.nombre', 'o.dias_historial', 'o.cantidad_sugerida']);
+            }
         }
 
-        return view('comercial::detalle', compact('modulo', 'seccion', 'documento', 'visorFactura', 'verRespaldo', 'oportunidadCrm', 'acuerdoCompra') + $datosVisor);
+        return view('comercial::detalle', compact('modulo', 'seccion', 'documento', 'visorFactura', 'verRespaldo', 'oportunidadCrm', 'acuerdoCompra', 'reposicion') + $datosVisor);
     }
 
     public function formularioCobro(int $registro, CobroFacturaVenta $cobros): View

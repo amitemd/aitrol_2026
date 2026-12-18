@@ -25,6 +25,7 @@ mod guias;
 mod traslados;
 mod vista;
 mod reposicion;
+mod planificacion;
 
 use traslados::{Contexto, Retorno, Traslado};
 
@@ -43,6 +44,7 @@ pub fn rutas() -> Router<Estado> {
         .route("/inventarios/ajustes/{registro}", get(detalle_ajuste))
         .merge(consultas::rutas())
         .merge(reposicion::rutas())
+        .merge(planificacion::rutas())
         .merge(catalogos::rutas())
         .route("/inventarios/movimientos/crear", get(crear))
         .route(

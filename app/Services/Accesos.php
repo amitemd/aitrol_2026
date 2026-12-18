@@ -71,6 +71,7 @@ final class Accesos
             'clientes.crm.crear' => $this->permite($usuario, 'clientes.crm', 'escribir'),
             'compras.acuerdos.index' => $this->permite($usuario, 'compras.ordenes-compra.index', 'leer'),
             'compras.acuerdos.create' => $this->permite($usuario, 'compras.ordenes-compra.index', 'escribir') && $this->permite($usuario, 'compras.ordenes-compra.index', 'leer'),
+            'inventarios.reposicion.index' => $this->permite($usuario, 'inventarios.reportes.index', 'leer') && $this->permite($usuario, 'compras.reportes.index', 'leer'),
             'proveedores.index' => $this->permite($usuario, 'proveedores.lista', 'leer'),
             'proveedores.create' => $this->permite($usuario, 'proveedores.lista', 'escribir'),
             'inventarios.transferencias.index' => $this->permite($usuario, 'inventarios.movimientos.index', 'leer'),

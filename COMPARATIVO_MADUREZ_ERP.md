@@ -2,7 +2,30 @@
 
 Corte de evaluación: 18 de diciembre de 2026. Referentes: Odoo 19, SAP Business One y SAP Cloud ERP, Microsoft Dynamics 365, Acumatica, Oracle Fusion Cloud y Siigo Contífico.
 
-## Actualización: acuerdos marco y objetivo de catálogo combinado
+## Calificación sobre 10 · reposición planificada
+
+[Gráfico estadístico](outputs/estado-erp-grafico.png) · [Matriz interactiva y catálogo combinado](outputs/comparativo-erp-aitrol-2026.html).
+
+Se mantiene el catálogo de 23 capacidades, con un máximo de 46 puntos. La calificación sobre 10 equivale a puntos obtenidos ÷ 46 × 10. Aitrol incorpora la reposición por sucursal y producto, con reglas de mínimos, objetivo, seguridad, plazo y múltiplos, consumo de 30, 60 o 90 días, compras confirmadas y pendientes, generación controlada de órdenes con permisos y trazabilidad. Por ello, la capacidad de previsión y reposición pasa de parcial a integrada en el índice funcional.
+
+| ERP | Puntos de 46 | Calificación sobre 10 | Cobertura | Brecha relativa de Aitrol | Puntos faltantes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Odoo | 45 | 9,78 | 97,8 % | 40,0 % | 18 |
+| Microsoft Dynamics 365 | 44 | 9,57 | 95,7 % | 38,6 % | 17 |
+| Oracle NetSuite | 43 | 9,35 | 93,5 % | 39,5 % | 17 |
+| SAP | 41 | 8,91 | 89,1 % | 34,1 % | 14 |
+| Oracle Fusion | 41 | 8,91 | 89,1 % | 34,1 % | 14 |
+| Acumatica | 41 | 8,91 | 89,1 % | 36,6 % | 15 |
+| ERPNext | 41 | 8,91 | 89,1 % | 34,1 % | 14 |
+| **Aitrol 2026** | **28** | **6,09** | **60,9 %** | — | — |
+| Siigo Contífico | 23 | 5,00 | 50,0 % | 26,1 % | 6 |
+| **Catálogo combinado de ocho referentes** | **46** | **10,00** | **100 %** | **39,1 %** | **18** |
+
+Aitrol avanza de 5,87 a 6,09 sobre 10, con once capacidades integradas, seis parciales y seis pendientes. La distancia al mejor alcance combinado es de 3,91 puntos sobre 10. El índice compara cobertura documentada. La madurez de implantación, escalabilidad, disponibilidad, rendimiento y experiencia de uso requiere mediciones específicas.
+
+El nuevo plan aplica consumo histórico de salidas de inventario, excluyendo ajustes, traslados, el día en curso y ventas anuladas. Calcula la demanda durante el plazo mediante el promedio del intervalo elegido y el punto de pedido como máximo del mínimo configurado y la suma de seguridad y demanda durante el plazo. Los pedidos pendientes reducen nuevas solicitudes, y el múltiplo redondea la cantidad sugerida. La orden se genera mediante confirmación del operador y las aprobaciones existentes. Quedan pendientes la previsión estacional, las fechas estimadas de llegada y la automatización de reposición sin intervención. Referencias: [Odoo 19](https://www.odoo.com/documentation/19.0/applications/inventory_and_mrp/inventory/warehouses_storage/replenishment/reordering_rules.html), [Dynamics 365](https://learn.microsoft.com/en-us/dynamics365/supply-chain/master-planning/safety-stock-journal), [Oracle](https://docs.oracle.com/en/cloud/saas/supply-chain-and-manufacturing/26a/faurp/policy-assignment-sets.html), [Acumatica](https://beacon.acumatica.com/r/Implementation-Guide/Implementing-Order-Management/Replenishment-for-Stock-Items/Configuration-of-Replenishment-Demand-Forecast-Model).
+
+## Evaluación anterior: acuerdos marco y objetivo de catálogo combinado
 
 [Consultar gráfico actualizado](outputs/estado-erp-grafico.png) · [Explorar matriz interactiva](outputs/comparativo-erp-aitrol-2026.html).
 

@@ -28,7 +28,8 @@
         </div>
     @else
     @if ($seccion === 'reportes')
-        <div class="d-flex justify-content-end border-bottom px-3 py-2">
+        <div class="d-flex justify-content-end gap-2 border-bottom px-3 py-2">
+            @can('permiso', ['compras.reportes.index', 'leer'])<a class="btn btn-sm btn-outline-primary" href="{{ route('inventarios.reposicion.index') }}"><i class="bi bi-graph-up-arrow me-1"></i> Reposición planificada</a>@endcan
             <a class="btn btn-sm btn-outline-primary" href="{{ route($ruta.'.exportar', array_diff_key($filtros, ['page' => true, 'per_page' => true])) }}">
                 <i class="bi bi-download me-1" aria-hidden="true"></i> Exportar CSV
             </a>

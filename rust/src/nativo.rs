@@ -1326,6 +1326,84 @@ mod pruebas {
 
     #[tokio::test]
     #[ignore = "requiere la base PostgreSQL descartable aitrol_pruebas con las migraciones de Laravel"]
+    async fn reposicion_planificada_funciona_en_postgresql() {
+        use std::io::{Read, Write};
+        use crate::modulos::empresas::insertar_id;
+        let perfil=std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+        let valores:HashMap<_,_>=dotenvy::from_path_iter(perfil).unwrap().map(Result::unwrap).collect();
+        assert_eq!(valores["DB_HOST"],"127.0.0.1");assert_eq!(valores["DB_DATABASE"],"aitrol_pruebas");
+        let base=configurar_base(&valores).unwrap();let mut estado=estado_prueba();estado.base=base.clone();let mut db=Conexion::abrir(base.clone()).unwrap();
+        let (creador,ajeno,lector,segunda)=crate::modulos::rrhh::pruebas::datos(&mut db);
+        let empresa:u64=db.exec_first("SELECT id_empresa FROM users WHERE id=?",(creador,)).unwrap().unwrap();
+        let otra_empresa:u64=db.exec_first("SELECT id_empresa FROM users WHERE id=?",(ajeno,)).unwrap().unwrap();
+        let sucursal:u64=db.exec_first("SELECT id FROM erp_sucursales WHERE id_empresa=? AND codigo='PRINCIPAL'",(empresa,)).unwrap().unwrap();
+        let revisor=insertar_id(&mut db,"INSERT INTO users (id_empresa,name,email,is_admin,password) VALUES (?,'Revisor reposición',?,TRUE,'sesion sintetica')",(empresa,format!("revisor-reposicion-{empresa}@example.invalid"))).unwrap();
+        let bodega=insertar_id(&mut db,"INSERT INTO inv_bodegas (id_empresa,id_sucursal,codigo,nombre) VALUES (?,?,'RP-B','Bodega')",(empresa,sucursal)).unwrap();
+        let producto=insertar_id(&mut db,"INSERT INTO inv_productos (id_empresa,codigo,nombre,unidad) VALUES (?,'RP-01','Material de prueba','UN')",(empresa,)).unwrap();
+        let producto_ajeno=insertar_id(&mut db,"INSERT INTO inv_productos (id_empresa,codigo,nombre,unidad) VALUES (?,'RP-02','Material ajeno','UN')",(otra_empresa,)).unwrap();
+        let persona=insertar_id(&mut db,"INSERT INTO personas (nombre) VALUES ('Proveedor reposición')",()).unwrap();
+        let proveedor=insertar_id(&mut db,"INSERT INTO erp_proveedores (id_empresa,id_persona,tipo_identificacion,identificacion,nombre) VALUES (?,?,'ruc',?,'Proveedor reposición')",(empresa,persona,format!("6{empresa:012}"))).unwrap();
+        db.exec_drop("INSERT INTO inv_existencias (id_empresa,id_producto,id_bodega,cantidad) VALUES (?,?,?,6000)",(empresa,producto,bodega)).unwrap();
+        for (i,(tipo,cantidad,fecha)) in [("salida",60000_u64,"2026-12-10 10:00:00"),("ajuste_salida",200000,"2026-12-10 10:00:00"),("salida",90000,"2026-10-10 10:00:00"),("salida",10000,"2026-12-18 10:00:00")].into_iter().enumerate(){
+            db.exec_drop("INSERT INTO inv_operaciones (id_empresa,id_producto,id_bodega,tipo,cantidad,costo_unitario,motivo,huella,created_at) VALUES (?,?,?,?,?,10000,'Historial de prueba',?,?)",(empresa,producto,bodega,tipo,cantidad,format!("reposicion-{empresa}-{i}"),fecha)).unwrap();
+        }
+        let anulada=insertar_id(&mut db,"INSERT INTO inv_operaciones (id_empresa,id_producto,id_bodega,tipo,cantidad,costo_unitario,motivo,huella,created_at) VALUES (?,?,?,'salida',30000,10000,'Venta anulada','reposicion-anulada','2026-12-11 10:00:00')",(empresa,producto,bodega)).unwrap();
+        let venta=insertar_id(&mut db,"INSERT INTO com_documentos (id_empresa,id_sucursal,modulo,tipo,numero,tercero,fecha,subtotal,impuesto,total,anulado_at) VALUES (?,?,'ventas','documentos','VENTA-ANULADA','Cliente de prueba','2026-12-11',3000,0,3000,'2026-12-12 10:00:00')",(empresa,sucursal)).unwrap();
+        db.exec_drop("INSERT INTO com_lineas (id_empresa,id_documento,id_producto,id_operacion,descripcion,cantidad,precio,tasa,subtotal,impuesto,total) VALUES (?,?,?,?,'Material',30000,10000,0,3000,0,3000)",(empresa,venta,producto,anulada)).unwrap();
+        let otra_bodega=insertar_id(&mut db,"INSERT INTO inv_bodegas (id_empresa,id_sucursal,codigo,nombre) VALUES (?,?,'RP-B2','Otra bodega')",(empresa,segunda)).unwrap();
+        db.exec_drop("INSERT INTO inv_existencias (id_empresa,id_producto,id_bodega,cantidad) VALUES (?,?,?,900000)",(empresa,producto,otra_bodega)).unwrap();
+        let documento=|db:&mut Conexion,numero:&str,cantidad:u64,estado:Option<&str>,tipo:&str,origen:Option<u64>|{
+            let total=cantidad/10;
+            let d=insertar_id(db,"INSERT INTO com_documentos (id_empresa,id_sucursal,id_proveedor,modulo,tipo,numero,tercero,fecha,subtotal,impuesto,total,estado_aprobacion) VALUES (?,?,?,'compras',?,?,'Proveedor de prueba','2026-12-10',?,0,?,?)",(empresa,sucursal,proveedor,tipo,numero,total,total,estado)).unwrap();
+            insertar_id(db,"INSERT INTO com_lineas (id_empresa,id_documento,id_producto,id_linea_orden,descripcion,cantidad,precio,tasa,subtotal,impuesto,total) VALUES (?,?,?,?,'Material',?,10000,0,?,0,?)",(empresa,d,producto,origen,cantidad,total,total)).unwrap()
+        };
+        let partida=documento(&mut db,"OC-APROBADA",5000,Some("aprobada"),"ordenes-compra",None);
+        documento(&mut db,"REC-01",2000,None,"recepciones",Some(partida));
+        documento(&mut db,"OC-PENDIENTE",4000,Some("pendiente"),"ordenes-compra",None);
+        documento(&mut db,"OC-RECHAZADA",100000,Some("rechazada"),"ordenes-compra",None);
+        drop(db);
+        let sesion=|a|emitir_sesion(&estado,&HeaderMap::new(),a,false).headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
+        let (propia,revision,externa,limitada)=(sesion(creador),sesion(revisor),sesion(ajeno),sesion(lector));
+        let router=Router::new().merge(crate::modulos::inventarios::rutas()).merge(crate::modulos::comercial::http::rutas()).route("/configuraciones/contexto-operativo",post(panel::http::contexto)).with_state(estado);
+        let socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let direccion=socket.local_addr().unwrap();let servidor=tokio::spawn(async move{axum::serve(socket,router).await.unwrap()});
+        tokio::task::spawn_blocking(move||{
+            let mut db=Conexion::abrir(base).unwrap();
+            let pedir=|metodo:&str,ruta:&str,cookie:&str,cuerpo:&str,codigo:u16,json:bool|{
+                let mut tcp=std::net::TcpStream::connect(direccion).unwrap();tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                let tipo=if cuerpo.starts_with('{'){"application/json"}else{"application/x-www-form-urlencoded"};let aceptar=if json{"application/json"}else{"text/html"};
+                write!(tcp,"{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {cookie}\r\nAccept: {aceptar}\r\nContent-Type: {tipo}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}",cuerpo.len()).unwrap();
+                let mut respuesta=String::new();tcp.read_to_string(&mut respuesta).unwrap();assert!(respuesta.starts_with(&format!("HTTP/1.1 {codigo} ")),"{metodo} {ruta}: {respuesta:.700}");respuesta.split_once("\r\n\r\n").unwrap().1.to_owned()
+            };
+            for cookie in [&propia,&revision,&limitada]{pedir("POST","/configuraciones/contexto-operativo",cookie,&format!("id_sucursal={sucursal}"),302,false);}
+            let ruta="/inventarios/reposicion";let reglas=format!("{ruta}/reglas");let ficha=format!("{ruta}/{producto}/orden");
+            assert!(pedir("GET",&format!("{reglas}/crear"),&propia,"",200,false).contains("Nueva regla de reposición"));
+            let mut datos=serde_json::json!({"id_producto":producto,"id_proveedor":proveedor,"minimo":"10","maximo":"30","seguridad":"5","plazo_dias":5,"multiplo":"5","activa":true});
+            let mut ajena=datos.clone();ajena["id_producto"]=serde_json::json!(producto_ajeno);pedir("POST",&reglas,&propia,&ajena.to_string(),404,true);
+            let id=serde_json::from_str::<serde_json::Value>(&pedir("POST",&reglas,&propia,&datos.to_string(),200,true)).unwrap()["data"]["id"].as_u64().unwrap();
+            let plan=|cookie:&str|serde_json::from_str::<serde_json::Value>(&pedir("GET",ruta,cookie,"",200,true)).unwrap();
+            let anterior=plan(&propia);let fila=&anterior["data"][0];assert_eq!(fila["consumo"],60000);assert_eq!(fila["demanda_plazo"],10000);assert_eq!(fila["punto_pedido"],15000);assert_eq!(fila["confirmadas"],3000);assert_eq!(fila["por_aprobar"],4000);assert_eq!(fila["proyectada"],-1000);assert_eq!(fila["sugerida"],20000);
+            assert!(pedir("GET",ruta,&propia,"",200,false).contains("20.000"));assert!(pedir("GET",&ficha,&propia,"",200,false).contains("Nueva orden de reposición"));
+            let mut pedido=serde_json::json!({"clave_operacion":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dias_historial":30,"fecha":"2026-12-18","cantidad":"11","precio":"1.25","tasa":"15"});
+            pedir("POST",&ficha,&propia,&pedido.to_string(),422,true);pedido["cantidad"]=serde_json::json!("10");
+            db.exec_drop("INSERT INTO com_politicas_aprobacion_compra (id_empresa,activa,monto_minimo) VALUES (?,TRUE,1)",(empresa,)).unwrap();
+            let orden=serde_json::from_str::<serde_json::Value>(&pedir("POST",&ficha,&propia,&pedido.to_string(),201,true)).unwrap()["data"]["id"].as_u64().unwrap();
+            let reintento=serde_json::from_str::<serde_json::Value>(&pedir("POST",&ficha,&propia,&pedido.to_string(),200,true)).unwrap();assert_eq!(reintento["data"]["id"],orden);
+            assert_eq!(db.exec_first::<(u64,u64,u64,String),_>("SELECT subtotal,impuesto,total,estado_aprobacion FROM com_documentos WHERE id=?",(orden,)).unwrap(),Some((1250,188,1438,"pendiente".into())));
+            assert!(pedir("GET",&format!("/compras/ordenes-compra/{orden}"),&propia,"",200,false).contains("Reposición planificada de origen"));
+            assert_eq!(plan(&propia)["data"][0]["sugerida"],10000);
+            pedir("POST",&format!("/compras/ordenes-compra/{orden}/aprobacion"),&revision,r#"{"decision":"rechazada","motivo":"Cambio de requerimiento"}"#,200,true);assert_eq!(plan(&propia)["data"][0]["sugerida"],20000);
+            datos["activa"]=serde_json::json!(false);pedir("POST",&reglas,&propia,&datos.to_string(),200,true);assert_eq!(plan(&propia)["total"],0);
+            let inactiva=serde_json::from_str::<serde_json::Value>(&pedir("GET",&format!("{ruta}?estado=inactivas"),&propia,"",200,true)).unwrap();assert_eq!(inactiva["total"],1);assert_eq!(inactiva["data"][0]["sugerida"],0);
+            datos["activa"]=serde_json::json!(true);pedir("POST",&reglas,&propia,&datos.to_string(),200,true);
+            pedir("POST",&ficha,&propia,"clave_operacion=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&dias_historial=30&fecha=2026-12-18&cantidad=20&precio=1.25&tasa=15",303,false);
+            assert_eq!(plan(&propia)["data"][0]["sugerida"],0);
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM inv_ordenes_reposicion WHERE id_empresa=? AND id_regla=?",(empresa,id)).unwrap(),Some(2));assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM co_asientos WHERE id_empresa=?",(empresa,)).unwrap(),Some(0));assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM inv_operaciones WHERE id_empresa=?",(empresa,)).unwrap(),Some(5));
+            pedir("POST","/configuraciones/contexto-operativo",&propia,&format!("id_sucursal={segunda}"),302,false);assert_eq!(plan(&propia)["total"],0);assert_eq!(plan(&externa)["total"],0);pedir("GET",ruta,&limitada,"",403,true);
+        }).await.unwrap();servidor.abort();
+    }
+
+    #[tokio::test]
+    #[ignore = "requiere la base PostgreSQL descartable aitrol_pruebas con las migraciones de Laravel"]
     async fn acuerdos_compra_funcionan_en_postgresql() {
         use std::io::{Read, Write};
         use crate::modulos::empresas::insertar_id;
