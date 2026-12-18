@@ -7,6 +7,7 @@ mod consulta;
 mod dispensacion;
 pub(crate) mod cuenta;
 mod emergencia;
+mod datos_008;
 mod examen_fisico;
 pub(crate) mod dominio;
 mod ficha;

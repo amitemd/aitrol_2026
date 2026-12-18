@@ -133,6 +133,7 @@ pub fn shell(
     let mut accesos_formularios = String::new();
     let mut flotantes = String::new();
     let mut hay_modales = false;
+    let origen = crate::modulos::configuracion::formularios::origen_activo(activa, contenido);
     for acceso in &c.formularios {
         let id = &acceso.id;
         let clave = crate::modulos::configuracion::formularios::clave_publicada(*id);
@@ -143,7 +144,7 @@ pub fn shell(
             let (activo, actual) = if clave == activa { (" active", r#"aria-current="page""#) } else { ("", "") };
             write!(navegacion, r#"<li class="nav-item"><a class="nav-link{activo}" {link} {actual} data-panel-search-item><i class="nav-icon bi bi-card-checklist" aria-hidden="true"></i><p class="text-wrap text-break">{nombre}</p></a></li>"#).unwrap();
         }
-        if acceso.pagina.is_empty() || acceso.pagina != activa {
+        if acceso.pagina.is_empty() || acceso.pagina != (if acceso.modal { origen.as_str() } else { activa }) {
             continue;
         }
         if acceso.modal {

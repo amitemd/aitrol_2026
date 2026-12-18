@@ -3234,7 +3234,7 @@ mod pruebas {
         });
         let mut db = Conexion::abrir(base.clone()).unwrap();
         let mut empresa = |indice| {
-            let ruc = format!("7{:012}", 10 * std::process::id() + indice);
+            let ruc = format!("7{:012}", 100 * std::process::id() + 10 * u32::from(solo_antecedentes) + indice);
             db.exec_first::<u64,_>("INSERT INTO erp_empresas (ruc,razon_social,configuracion_inicial_pendiente)
                 VALUES (?,'Hospital de prueba',FALSE) RETURNING id", (ruc,)).unwrap().unwrap()
         };
@@ -3271,7 +3271,8 @@ mod pruebas {
             let peticion = |metodo: &str, ruta: &str, cookie: &str, cuerpo: &str, esperado: u16| {
                 let mut tcp = std::net::TcpStream::connect(direccion).unwrap();
                 tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-                write!(tcp, "{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {cookie}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}", cuerpo.len()).unwrap();
+                let aceptar = if cuerpo.contains("autoguardado=1") { "Accept: application/json\r\n" } else { "" };
+                write!(tcp, "{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\n{aceptar}Cookie: {cookie}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}", cuerpo.len()).unwrap();
                 let mut respuesta = Vec::new();
                 tcp.read_to_end(&mut respuesta).unwrap();
                 let respuesta = String::from_utf8_lossy(&respuesta).into_owned();
@@ -3292,15 +3293,28 @@ mod pruebas {
                 let anterior=db.exec_first::<u64,_>("SELECT id FROM hosp_emergencia_eventos WHERE id_movimiento=? AND tipo='triaje'",(movimiento,)).unwrap().unwrap();
                 let valorar=format!("accion=valoracion&movimiento={movimiento}&anterior={anterior}&clave=aaaa0000-0000-4000-a000-000000000094&hosp_campos%5Bdiagnostico%5D=Registro+ficticio&hosp_antecedentes%5Bpatologicos%5D=Asma+bronquial%3A+desde+2010&hosp_antecedentes%5Bfamiliares%5D=Diabetes+mellitus%3A+madre");
                 let valorar = format!("{valorar}&hosp_examen%5B%5D=1R&hosp_examen%5B%5D=9R&hosp_examen%5B%5D=2S&hosp_campos%5Bexamen_fisico%5D=Estado+piel+-+faneras%3A+ejemplo%0Asegunda+linea");
-                peticion("POST",&ruta_evento,&propia_sesion,&valorar,303);
+                let valorar = format!("{valorar}&autoguardado=1&hosp_campos%5Btrauma%5D=Nota+trauma&hosp_antecedentes%5Bhabitos%5D=Ejemplo+habitos");
+                peticion("POST",&ruta_evento,&propia_sesion,&valorar,200);
+                let editor = format!("{emergencia}?estancia={urgente}&trabajo=ed-valoracion");
+                for (sufijo, marcas) in [("",3),("&nuevo_registro=1",0)] {
+                    let html = peticion("GET",&format!("{editor}{sufijo}"),&propia_sesion,"",200);
+                    let examen = html.split_once("data-ed-examen>").unwrap().1.split_once("</section>").unwrap().0;
+                    assert_eq!(examen.matches(" checked>").count(),marcas);
+                }
                 let formulario = format!("/hospital/estancias/{urgente}/formularios/008");
                 let vista = peticion("GET", &formulario, &propia_sesion, "", 200);
                 assert!(vista.contains("ASMA BRONQUIAL: DESDE 2010") && vista.contains("DIABETES MELLITUS: MADRE"));
                 assert!(vista.contains("ESTADO PIEL - FANERAS: EJEMPLO\nSEGUNDA LINEA"));
                 assert_eq!(vista.matches(" checked>").count(), 3);
                 let pdf = peticion("GET", &format!("{formulario}?pdf=1"), &propia_sesion, "", 200);
+                assert_eq!(pdf.matches("SNS-MSP / HCU-form.008 / 2021").count(),2);
+                assert!(pdf.contains("NOTA TRAUMA") && pdf.contains("EJEMPLO HABITOS"));
                 let h = pdf.split_once("H. EXAMEN").unwrap().1.split_once("I. EXAMEN").unwrap().0;
-                assert!(h.contains("[X] 1R Piel") && h.contains("[X] 9R Axilas") && h.contains("[X] 2S Respiratorio"));
+                assert_eq!(h.matches("(X) Tj").count(), 3);
+                for nombre in ["PIEL - FANERAS","AXILAS - MAMAS","RESPIRATORIO"] {
+                    assert!(h.split_once(nombre).unwrap().1.split_once(" Tj ET\n").unwrap().1
+                        .split_once(" Tj ET\n").unwrap().0.contains("(X)"), "{nombre}");
+                }
                 assert!(h.contains("ESTADO PIEL - FANERAS: EJEMPLO") && h.contains("SEGUNDA LINEA"));
                 peticion("GET", &format!("{formulario}?pdf=1"), &ajena_sesion, "", 404);
                 peticion("GET", &format!("{formulario}?pdf=1"), &restringida_sesion, "", 403);
@@ -3332,7 +3346,12 @@ mod pruebas {
             ] {
                 let ruta = format!("/hospital/servicios/{area}");
                 let pagina = peticion("GET", &ruta, &propia_sesion, "", 200);
-                for esperado in ["hosp-listado-accesos", "filtros-hospitalarios", "resultados-hospitalarios", listado] {
+                let elementos = if area == "farmacia" {
+                    ["Origen de las prescripciones", "Estado de la entrega", "Prescripciones para dispensar", listado]
+                } else {
+                    ["hosp-listado-accesos", "filtros-hospitalarios", "resultados-hospitalarios", listado]
+                };
+                for esperado in elementos {
                     assert!(pagina.contains(esperado), "{ruta}: falta {esperado}");
                 }
             }
@@ -3645,7 +3664,11 @@ mod pruebas {
             let jornada = peticion("GET", &format!("{enfermeria}&panel=balance&fecha={hoy}"), &propia_sesion, "", 200);
             assert!(jornada.contains("125 mL") && jornada.contains("MOVIMIENTO FICTICIO"));
             let formulario = peticion("GET", &format!("{consumos}?dosis={}",turnos[0]), &propia_sesion, "", 200);
-            assert!(formulario.contains(&format!(r#"value="{medicamento}" selected"#)) && formulario.contains("name=\"id_dosis\""));
+            // Los despachos con saldo recibido se administran desde Enfermería.
+            assert!(!formulario.contains(&format!(r#"name="id_dosis" value="{}""#,turnos[0])));
+            let aplicacion = vista.split_once(&format!(r#"name="id_dosis" value="{}""#,turnos[0])).unwrap().1.split_once("</form>").unwrap().0;
+            assert!(aplicacion.contains(&format!(r#"name="id_producto" value="{medicamento}""#)));
+            assert!(aplicacion.contains(&format!(r#"name="id_solicitud" value="{dispensada}""#)));
             let administracion = format!("clave=aaaa0000-0000-4000-a000-000000000103&tipo=medicamento&id_producto={medicamento}&id_solicitud={dispensada}&cantidad=1");
             peticion("POST", &consumos, &propia_sesion, &format!("{administracion}&detalle=Solo+una+nota"), 422);
             let datos_dosis = format!("{administracion}&dosis=1+unidad+ficticia&via=Via+de+prueba&administrado_en=2026-12-13T11%3A35&cantidad_pauta=1");

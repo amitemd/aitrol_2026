@@ -1,5 +1,11 @@
 # Estado de la migración
 
+## Emergencia · Formulario 008 · 17 de diciembre de 2026
+
+El visor y la impresión de la estancia usan un PDF vectorial de Rust con los apartados A–F y G–P del SNS-MSP / HCU-form.008 / 2021. La referencia aportada coincide en código y año con el [Registro Oficial, pág. 22](https://esacc.corteconstitucional.gob.ec/storage/api/v1/10_DWL_FL/eyJjYXJwZXRhIjoicm8iLCJ1dWlkIjoiNGQzODU2ZWUtOTMzNy00OGRiLTg3MjMtZjExMzRiMDgxYjYxLnBkZiJ9#page=22) y la [solicitud de impresión de 2026, renglón 6](https://www.compraspublicas.gob.ec/ProcesoContratacion/compras/NCO/NCORegistroDetalle.cpe?id=-KUa1aGhaNHccLMiqtc75B0K9IMBwQzfYminrBqURkQ%2C&op=0). La adaptación no certifica vigencia normativa ni incorpora datos del ejemplo del paciente.
+
+Cada ingreso a Emergencia abre un par de hojas A4 con el triaje inicial y la última valoración. Los registros anteriores y el texto que supera las casillas pasan a continuación. Las órdenes se delimitan por el intervalo de ingreso y salida y por permisos de servicio. El apartado H solo marca áreas seleccionadas de forma explícita. Las órdenes sin coincidencia precisa en K conservan sus nombres. La valoración guarda los datos opcionales del 008 dentro del contenido cifrado existente. Los datos ausentes y los espacios de firma y sello quedan libres.
+
 ## Administración nativa · 17 de diciembre de 2026
 
 Se conserva el escritorio de pestañas, la disposición de tarjetas, la selección de empresa, sucursal y ejercicio, las tablas y los diálogos actuales. Las nuevas consultas, validaciones, rutas, escrituras y exportaciones se ejecutan en Rust. El usuario con permiso de configuración puede elegir los destinos añadidos en Administrar menú. El catálogo por sí solo no asigna permisos ni cambia el menú guardado.
@@ -135,6 +141,10 @@ El contenedor compartido aplica un margen adaptable a las vistas administrativas
 - Se comprobaron ejemplos XML de los seis tipos con los XSD locales. La guía de traslado generada por Rust pasó su XSD. Las pruebas de PostgreSQL descartable de ventas y retenciones verificaron el registro, los asientos y la reversión de operaciones fallidas. La prueba HTTP de la bandeja rechazó un campo inválido antes de firmar, descargó la factura válida 2.1.0 y renovó una firma anterior con la misma clave y un solo registro. Pasaron 103 pruebas generales de Rust y nueve pruebas de Laravel del certificado y la firma.
 
 ## Formularios dinámicos en Rust
+
+**Configurar apertura** permite a quien publica seleccionar una página del menú administrativo, un formulario predeterminado u otro formulario publicado de la empresa y colocar un botón superior o flotante para la versión modal publicada. La empresa puede cambiar o retirar ese acceso sin volver a publicar. El ajuste se conserva al editar el borrador y se excluye del esquema histórico. El formulario se carga al pulsar el botón y mantiene la revisión, los permisos y la clave de envío de la versión publicada.
+
+En MariaDB descartable se verificaron el aislamiento entre empresas, el rechazo de una revisión sin publicar, la protección frente a cambios simultáneos, el traslado del acceso a Clientes y su retiro. Edge comprobó apertura, cancelación y envío desde un segundo formulario publicado con el mismo nombre de campo sin perder el contenido de origen. El Panel general respondió 503 en la base descartable antes y después de configurar su acceso.
 
 El diseñador permite comenzar en blanco o usar una plantilla de insumos, incidencias o satisfacción. Cada plantilla guarda respuestas sin crear documentos operativos. El historial local permite deshacer y rehacer hasta 40 cambios durante la edición. La acción Guardar y probar abre el borrador recién guardado en el sandbox. El listado mantiene disponible la última versión publicada durante la edición de otra revisión.
 

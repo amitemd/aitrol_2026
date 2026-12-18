@@ -1,5 +1,12 @@
 # Matriz de paridad HTTP
 
+## Emergencia · 008 · 17 de diciembre de 2026
+
+| Flujo | Referencia | Rust nativo |
+| --- | --- | --- |
+| Valoración | Examen regional y sistémico, hábitos y datos complementarios del 008 | `POST /hospital/servicios/emergencia/{id}/eventos` valida el contenido, conserva el autoguardado del episodio y permite iniciar una valoración sin heredar las marcas del examen. |
+| Vista previa e impresión | SNS-MSP / HCU-form.008 / 2021 y modelo aportado | `GET /hospital/estancias/{id}/formularios/008?pdf=1` genera dos caras A4 por ingreso y anexos cuando hacen falta. Pruebas en `expediente::emergencia_008::pruebas` y `antecedentes_de_emergencia_en_el_008_respetan_empresa_y_permisos` con PostgreSQL aislado, respuestas 200, 403 y 404. |
+
 ## Panel y Tributario · 17 de diciembre de 2026
 
 | Flujo | Referencia | Rust nativo |
@@ -78,6 +85,7 @@
 
 | Flujo | Referencia Laravel | Rust nativo y evidencia |
 | --- | --- | --- |
+| Apertura de modales publicados | Formularios dinámicos publicados por empresa | Selector de páginas, formularios predeterminados y formularios publicados. Se excluye el propio modal. Se verificaron las dos ubicaciones del botón, la persistencia con un borrador nuevo y la consulta de la respuesta enviada desde Edge. |
 | Crear, modificar y utilizar formularios | Borrador, prueba y publicación por revisión | Las tres plantillas admiten edición. Edge verificó la duplicación de campos y deshacer y rehacer. La prueba HTTP con MariaDB descartable verificó publicación, respuestas y acceso por empresa. |
 | Retirar componentes de un formulario predeterminado | Los formularios operativos conservan sus controles propios. | La prueba HTTP publicó Nueva compra sin componentes adicionales mediante el sandbox y comprobó la ausencia de estos campos en la pantalla operativa. |
 | Buscar y editar formularios existentes | El diseñador de Laravel lista formularios de la empresa con su revisión y las acciones de edición, prueba y publicación. | El listado nativo reúne predeterminados y personalizados, busca por nombre, filtra por tipo y estado y conserva la búsqueda al editar o publicar. La lista aplica el permiso de cada formulario predeterminado. |

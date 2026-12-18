@@ -25,6 +25,7 @@ mod objetos;
 mod consultas;
 mod listado;
 mod apertura;
+pub(crate) use apertura::origen_activo;
 pub(in crate::modulos) mod predeterminados;
 
 pub const DISENO: &str = "/configuraciones/formularios-dinamicos";

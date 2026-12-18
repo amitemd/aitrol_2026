@@ -31,6 +31,7 @@ use super::{
 
 mod msp;
 mod pdf;
+mod emergencia_008;
 mod orden_pdf;
 mod episodio;
 
@@ -873,30 +874,15 @@ fn antecedentes_emergencia(html: &mut Documento, datos: &Value) {
     if datos["alergias"].is_null() && datos["antecedentes"].is_null() {
         return;
     }
-    if html.pdf.is_some() {
-        if let Some(alergias) = datos["alergias"].as_array() {
-            let alergias = alergias.iter().filter_map(Value::as_str).collect::<Vec<_>>();
-            if !alergias.is_empty() {
-                html.linea("Alergias registradas", true);
-                html.linea(alergias.join("; "), false);
-            }
-        }
-        literal(html, "E. Antecedentes por categoría", &datos["antecedentes"], super::valoracion::CATEGORIAS);
-    } else {
-        html.push_str("<h3>E. Antecedentes y alergias</h3>");
-        super::valoracion::antecedentes_visibles(html, datos);
-    }
+    html.push_str("<h3>E. Antecedentes y alergias</h3>");
+    super::valoracion::antecedentes_visibles(html, datos);
 }
 
-fn examen_emergencia(html: &mut Documento, datos: &Value, autor: &str, fecha: &str) {
+fn examen_emergencia(html: &mut Documento, datos: &Value) {
     use super::examen_fisico;
     let seleccion = examen_fisico::marcadas(datos);
     let texto = examen_fisico::hallazgos(datos);
     if seleccion.is_empty() && texto.is_empty() {
-        return;
-    }
-    if let Some(pdf) = &mut html.pdf {
-        pdf.examen_fisico(seleccion, &texto, autor, fecha);
         return;
     }
     html.push_str(r#"<section class="amb-record hosp-examen"><h3>H. Examen físico</h3>"#);
@@ -977,7 +963,12 @@ fn eventos_emergencia(
             campos,
             &[("diagnostico", "Diagnóstico registrado / CIE-10")],
         );
-        examen_emergencia(html, &datos, &autor, &fecha);
+        examen_emergencia(html, &datos);
+        if tipo=="valoracion" {
+            for (titulo, grupo) in super::datos_008::GRUPOS {
+                literal(html, titulo, campos, grupo);
+            }
+        }
         literal(
             html,
             "L. Diagnósticos presuntivos",
@@ -992,18 +983,6 @@ fn eventos_emergencia(
         );
         if tipo=="valoracion" {
             antecedentes_emergencia(html, &datos);
-            if html.pdf.is_some() {
-                for (tipo, titulo) in [("presuntivo", "L. Diagnósticos presuntivos CIE-10"), ("definitivo", "M. Diagnósticos definitivos CIE-10")] {
-                    let filas: Vec<_> = datos["diagnosticos"].as_array().into_iter().flatten()
-                        .filter(|dx| dx["tipo"] == tipo)
-                        .filter_map(|dx| Some(format!("{} · {}", dx["codigo"].as_str()?, dx["descripcion"].as_str()?)))
-                        .collect();
-                    if !filas.is_empty() {
-                        html.linea(titulo, true);
-                        for fila in filas { html.linea(fila, false); }
-                    }
-                }
-            }
             super::valoracion::diagnosticos_visibles(html,&datos,"presuntivo","L. Diagnósticos presuntivos CIE-10");
             super::valoracion::diagnosticos_visibles(html,&datos,"definitivo","M. Diagnósticos definitivos CIE-10");
         }
@@ -1203,6 +1182,13 @@ async fn ver(
                 &format!("/hospital/estancias/{id}/formularios")));
         }
         let pdf = q.get("pdf").is_some_and(|valor| valor == "1");
+        if pdf && matches!(f.fuente, Fuente::Emergencia) {
+            let bytes = emergencia_008::generar(db, &s, id, cifrado.as_deref())?;
+            return Ok(([(header::CONTENT_TYPE,"application/pdf"),
+                (header::CONTENT_DISPOSITION,"inline; filename=aitrol-008.pdf"),
+                (header::CACHE_CONTROL,"private, no-store"),
+                (header::X_CONTENT_TYPE_OPTIONS,"nosniff")], bytes).into_response());
+        }
         let visor = pdf || q.get("visor").is_some_and(|valor| valor == "1");
         let contenido_html = if visor {
             String::from(r#"<main class="amb-main hosp-doc-lectura"><section>"#)
@@ -1257,31 +1243,7 @@ async fn ver(
                 }
                 episodio::mostrar_movimientos(&mut html, &episodio::movimientos(db, &s, id, cifrado)?, false);
             }
-            Fuente::Emergencia=>{
-                if let Some(pdf) = &mut html.pdf {
-                    let (ingreso, motivo, autor, egreso, tipo): (String,String,String,Option<String>,Option<String>) = db.exec_first(
-                        "SELECT CONCAT_WS('',h.ingreso_at),h.motivo,u.name,
-                                CASE WHEN h.egreso_at IS NOT NULL THEN CONCAT_WS('',h.egreso_at) END,h.egreso
-                         FROM hosp_estancias h JOIN users u ON u.id=h.id_ingreso WHERE h.id_empresa=? AND h.id=?",
-                        (s.empresa,id))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
-                    pdf.seccion("B. Registro de admisión");
-                    pdf.fila("Fecha de admisión", ingreso);
-                    pdf.fila("Personal de admisión", autor);
-                    pdf.fila("Motivo de ingreso", dato(cifrado, &motivo));
-                    if let Some(egreso) = egreso.filter(|_| permiso(&s, "alta", "leer")) {
-                        pdf.seccion("O. Condición al egreso");
-                        pdf.fila("Fecha de egreso", egreso);
-                        if let Some(tipo) = tipo {
-                            pdf.fila("Tipo de egreso", tipo);
-                        }
-                    }
-                }
-                eventos_emergencia(&mut html,db,id,cifrado,false)?;
-                if html.pdf.is_some() && permiso(&s,"farmacia","leer") {
-                    html.pdf.as_mut().unwrap().prescripciones();
-                    ordenes(&mut html,db,&s,id,&["farmacia"],Parte::Solicitud,cifrado)?;
-                }
-            }
+            Fuente::Emergencia=>eventos_emergencia(&mut html,db,id,cifrado,false)?,
             Fuente::Constantes=>{
                 if permiso(&s,"emergencia","leer") { constantes(&mut html,db,id,cifrado)?; }
                 if permiso(&s,"enfermeria","leer") { episodio::constantes_enfermeria(&mut html,db,&s,id,cifrado)?; }
@@ -1435,23 +1397,12 @@ mod pruebas_pdf {
         }});
         let previo = json!({"campos":{"examen_fisico":"TEXTO PREVIO <123>"}});
         let mut documento = Documento { html: String::new(), pdf: None };
-        examen_emergencia(&mut documento, &datos, "Equipo", "2026-12-17 12:00");
-        examen_emergencia(&mut documento, &previo, "Anterior", "2026-12-17 10:00");
+        examen_emergencia(&mut documento, &datos);
+        examen_emergencia(&mut documento, &previo);
         assert_eq!(documento.html.matches(" checked>").count(), 3);
         assert!(documento.html.contains("TEXTO PREVIO &lt;123&gt;"));
-        documento.pdf = Some(pdf::Contenido::default());
-        for (registro, autor) in [(&datos, "Equipo"), (&previo, "Anterior")] {
-            examen_emergencia(&mut documento, registro, autor, "2026-12-17 12:00");
-        }
-        let bytes = pdf::generar("008", "Emergencia", &pdf::Paciente::default(), &documento.pdf.unwrap());
-        let pdf = String::from_utf8_lossy(&bytes);
-        let h = pdf.split_once("H. EXAMEN").unwrap().1.split_once("I. EXAMEN").unwrap().0;
-        assert_eq!(h.matches("[X]").count(), 3);
-        for texto in ["[X] 1R Piel", "[X] 9R Axilas", "[X] 2S Respiratorio", "[ ] 2R Cabeza",
-            "ESTADO PIEL - FANERAS: PRUEBA", "SEGUNDA LINEA", "TEXTO PREVIO", "Equipo", "Anterior"] {
-            assert!(h.contains(texto), "{texto}");
-        }
-        assert!(!h.contains("ESTADO RESPIRATORIO:"));
+        assert!(documento.html.contains("ESTADO PIEL - FANERAS: PRUEBA"));
+        assert!(!documento.html.contains("ESTADO RESPIRATORIO:"));
     }
 
     #[test]
@@ -1464,14 +1415,6 @@ mod pruebas_pdf {
         antecedentes_emergencia(&mut documento, &datos);
         assert!(documento.html.contains("ASMA BRONQUIAL: DESDE 2010"));
         assert!(documento.html.contains("DIABETES MELLITUS: MADRE"));
-        documento.pdf = Some(pdf::Contenido::default());
-        antecedentes_emergencia(&mut documento, &datos);
-        let bytes = pdf::generar("008", "Emergencia", &pdf::Paciente::default(), &documento.pdf.unwrap());
-        let pdf = String::from_utf8_lossy(&bytes);
-        let seccion = pdf.split_once("ANTECEDENTES PERSONALES Y FAMILIARES").unwrap().1
-            .split_once("ENFERMEDAD O PROBLEMA ACTUAL").unwrap().0;
-        assert!(seccion.contains("ASMA BRONQUIAL: DESDE 2010"));
-        assert!(seccion.contains("DIABETES MELLITUS: MADRE"));
     }
 
     #[test]
@@ -1480,7 +1423,7 @@ mod pruebas_pdf {
         literal(&mut documento, "Datos del paciente", &json!({"paciente": "Persona & Cía."}), &[("paciente", "Nombre")]);
         entrada(&mut documento, "Observaciones", &"Nota de prueba (A)\n".repeat(60), "Profesional", "2026-12-13 09:30:00");
         assert!(documento.html.contains("Persona &amp; Cía."));
-        let pdf = pdf::generar("008","Emergencia", &pdf::Paciente::default(), &documento.pdf.unwrap());
+        let pdf = pdf::generar("003","Hospitalización", &pdf::Paciente::default(), &documento.pdf.unwrap());
         assert!(pdf.starts_with(b"%PDF-1.4") && pdf.ends_with(b"%%EOF\n"));
         assert!(pdf.windows(b"Persona & C\xeda.".len()).any(|w| w == b"Persona & C\xeda."));
         let pdf = String::from_utf8_lossy(&pdf);

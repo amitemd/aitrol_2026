@@ -11,7 +11,7 @@ pub(super) const CATEGORIAS: &[(&str, &str)] = &[
     ("quirurgicos", "Quirúrgicos"), ("ginecologicos", "Ginecológicos"),
     ("pediatricos", "Pediátricos"), ("farmacologicos", "Farmacológicos"),
     ("clinicos", "Clínicos"), ("traumatologicos", "Traumatológicos"),
-    ("otros", "Otros antecedentes"),
+    ("habitos", "Hábitos"), ("otros", "Otros antecedentes"),
 ];
 const ALERGENOS: &[&str] = &[
     "MANÍ", "CHOCOLATE", "CAMARÓN", "PESCADO", "HUEVO", "LECHE", "TRIGO",
@@ -41,7 +41,7 @@ pub(super) fn dibujar(html: &mut String, datos: &Value, perfil: &Perfil) {
     write!(html,r#"</select></label><input type="hidden" name="revision_alergias" value="{}"><div class="hosp-form-grid hosp-antecedentes-grid">"#,perfil.revision).unwrap();
     for (id,titulo) in CATEGORIAS {
         let modal = format!("ed-antecedente-{id}");
-        let nombre = if *id == "otros" { titulo.to_string() } else { format!("Antecedentes {}", titulo.to_lowercase()) };
+        let nombre = if matches!(*id,"otros"|"habitos") { titulo.to_string() } else { format!("Antecedentes {}", titulo.to_lowercase()) };
         let grupos = CATALOGO[id].as_object();
         write!(html,r#"<div data-ed-antecedente><div class="hosp-antecedente-titulo"><label for="{modal}-texto">{nombre}</label>"#).unwrap();
         if grupos.is_some() {

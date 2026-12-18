@@ -8,13 +8,16 @@ pub(super) fn presentacion(db: &impl Consulta) -> &'static str {
     )
 }
 
-fn ventanas(db: &mut Conexion, sesion: &Sesion) -> Result<Vec<(String, String)>, Error> {
+fn ventanas(db: &mut Conexion, sesion: &Sesion, id: u64) -> Result<Vec<(String, String)>, Error> {
     let menu = sesion.cuenta.menu(db)?;
     let mut opciones = vec![("dashboard".to_owned(), "Panel general".to_owned())];
     for item in &menu {
         let Some(ruta) = item.ruta.as_deref() else {
             continue;
         };
+        if ruta.ends_with(".create") {
+            continue;
+        }
         if matches!(ruta, "dashboard" | "swagger.index") || ruta_nativa(ruta).is_none() {
             continue;
         }
@@ -25,7 +28,67 @@ fn ventanas(db: &mut Conexion, sesion: &Sesion) -> Result<Vec<(String, String)>,
         opciones.push((ruta.to_owned(), nombre));
     }
     opciones[1..].sort_by(|a, b| a.1.cmp(&b.1));
+    for (ruta, permiso, nombre) in [
+        (
+            "clientes.create",
+            "clientes.lista",
+            "Clientes · Nuevo cliente",
+        ),
+        (
+            "proveedores.create",
+            "proveedores.lista",
+            "Proveedores · Nuevo proveedor",
+        ),
+    ] {
+        if sesion.cuenta.permiso(permiso, "escribir") {
+            opciones.push((ruta.to_owned(), nombre.to_owned()));
+        }
+    }
+    for &base in predeterminados::Base::ACTIVAS {
+        if sesion.cuenta.permiso(base.permiso(), "escribir") {
+            opciones.push((origen_base(base), base.titulo().to_owned()));
+        }
+    }
+    if sesion.cuenta.permiso(CATALOGO, "leer") {
+        let exclusion = predeterminados::exclusion(db, "v");
+        let formularios: Vec<(u64, String, String)> = db.exec(
+            format!("SELECT f.id, v.titulo, v.campos FROM formularios_dinamicos f
+                JOIN formularios_versiones v ON v.id_formulario=f.id
+                WHERE f.id_empresa=? AND f.id<>?{exclusion}
+                AND v.revision=(SELECT MAX(p.revision) FROM formularios_versiones p WHERE p.id_formulario=f.id)
+                ORDER BY v.titulo, f.id"), (sesion.empresa, id))?;
+        for (origen, titulo, contenido) in formularios {
+            let esquema: Vec<Value> = serde_json::from_str(&contenido).map_err(|_| Error::Base)?;
+            if datos::autorizar(&esquema, sesion).is_ok() {
+                opciones.push((clave_publicada(origen), format!("{titulo} · #{origen}")));
+            }
+        }
+    }
     Ok(opciones)
+}
+
+fn origen_base(base: predeterminados::Base) -> String {
+    format!("{}.create", base.permiso().trim_end_matches(".index"))
+}
+
+pub(crate) fn origen_activo(activa: &str, contenido: &str) -> String {
+    for directorio in ["clientes", "proveedores"] {
+        if activa == format!("{directorio}.index")
+            && contenido.contains(&format!(
+                r#"action="/{directorio}" class="card ficha-cliente""#
+            ))
+        {
+            return format!("{directorio}.create");
+        }
+    }
+    if contenido.contains("data-formulario-extension")
+        && let Some(base) = predeterminados::Base::ACTIVAS
+            .iter()
+            .find(|base| base.permiso() == activa)
+    {
+        return origen_base(*base);
+    }
+    activa.to_owned()
 }
 
 fn publicado(db: &mut Conexion, sesion: &Sesion, id: u64) -> Result<(u64, String, String), Error> {
@@ -68,17 +131,28 @@ pub(super) async fn ver(
             <input type="hidden" name="revision" value="{rev}">
             <input type="hidden" name="cambio" value="{}">
             <div class="card-body"><p>El botón abrirá el formulario sobre la ventana elegida. Al cerrar volverás al mismo lugar.</p>
-            <label class="form-label" for="fd-ventana">Ventana de origen</label>
+            <label class="form-label" for="fd-ventana">Página o formulario de origen</label>
             <select class="form-select" id="fd-ventana" name="ventana">
-            <option value="">Sin botón en otra ventana</option>"#,
+            <option value="">Sin botón de acceso</option>"#,
             e(&filtros.url(&format!("{DISENO}/{id}/apertura"), None)), e(&titulo), ajuste["cambio"].as_u64().unwrap_or(0)).unwrap();
-        let opciones = ventanas(db, &sesion)?;
+        let opciones = ventanas(db, &sesion, id)?;
         if !pagina.is_empty() && !opciones.iter().any(|(ruta, _)| ruta == pagina) {
-            html.push_str(r#"<option selected disabled>Ventana anterior no disponible. Elige otra.</option>"#);
+            html.push_str(r#"<option selected disabled>Origen anterior no disponible. Elige otro.</option>"#);
         }
-        for (ruta, nombre) in opciones {
-            let marca = if ruta == pagina { " selected" } else { "" };
-            write!(html, r#"<option value="{}"{marca}>{}</option>"#, e(&ruta), e(&nombre)).unwrap();
+        for (grupo, etiqueta) in ["Páginas", "Formularios predeterminados", "Formularios publicados"].iter().enumerate() {
+            let mut abierto = false;
+            for (ruta, nombre) in &opciones {
+                let tipo = if ruta.starts_with(CATALOGO) && ruta.contains(':') { 2 }
+                    else if ruta.ends_with(".create") { 1 } else { 0 };
+                if tipo != grupo { continue; }
+                if !abierto {
+                    write!(html, r#"<optgroup label="{etiqueta}">"#).unwrap();
+                    abierto = true;
+                }
+                let marca = if ruta == pagina { " selected" } else { "" };
+                write!(html, r#"<option value="{}"{marca}>{}</option>"#, e(ruta), e(nombre)).unwrap();
+            }
+            if abierto { html.push_str("</optgroup>"); }
         }
         write!(html, r#"</select><div class="row g-3 mt-1">
             <div class="col-md-7"><label class="form-label" for="fd-boton">Texto del botón</label>
@@ -99,7 +173,7 @@ fn configurar(datos: &Value, opciones: &[(String, String)], anterior: u64) -> Re
         .filter(|ruta| ruta.is_empty() || opciones.iter().any(|(r, _)| r == ruta))
         .ok_or(Error::Campo(
             "ventana",
-            "Selecciona una ventana disponible.",
+            "Selecciona una página o un formulario disponible.",
         ))?;
     let posicion = datos["posicion"]
         .as_str()
@@ -137,7 +211,7 @@ pub(super) async fn guardar(
             let (rev, _, _) = publicado(db, &sesion, id)?;
             revision(&datos["revision"], rev)?;
             let cambio = esquema[0]["apertura_modal"]["cambio"].as_u64().unwrap_or(0);
-            esquema[0]["apertura_modal"] = configurar(&datos, &ventanas(db, &sesion)?, cambio)?;
+            esquema[0]["apertura_modal"] = configurar(&datos, &ventanas(db, &sesion, id)?, cambio)?;
             db.exec_drop("UPDATE formularios_dinamicos SET campos=?, updated_at=CURRENT_TIMESTAMP WHERE id_empresa=? AND id=?",
                 (serde_json::to_string(&esquema).map_err(|_| Error::Base)?, sesion.empresa, id))?;
             Ok(())
@@ -149,6 +223,39 @@ pub(super) async fn guardar(
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn distingue_el_formulario_de_compra_del_listado() {
+        assert_eq!(
+            origen_activo(
+                "clientes.index",
+                r#"<form action="/clientes" class="card ficha-cliente">"#
+            ),
+            "clientes.create"
+        );
+        assert_eq!(
+            origen_activo(
+                "clientes.index",
+                r#"<form action="/clientes/5" class="card ficha-cliente">"#
+            ),
+            "clientes.index"
+        );
+        assert_eq!(
+            origen_activo(
+                "compras.documentos.index",
+                "<form data-formulario-extension>"
+            ),
+            "compras.documentos.create"
+        );
+        assert_eq!(
+            origen_activo("compras.documentos.index", "<table>"),
+            "compras.documentos.index"
+        );
+        assert_eq!(
+            origen_activo(&clave_publicada(72), "<form>"),
+            clave_publicada(72)
+        );
+    }
 
     #[test]
     fn apertura_admite_solo_ventanas_disponibles_y_evita_sobrescribir_cambios() {

@@ -475,7 +475,8 @@ fn registro_evento(html: &mut String, tipo: &str, nivel: Option<u8>, autor: &str
         }
         glasgow_registrado(&mut mediciones, &datos["glasgow"]);
     } else {
-        for (clave, etiqueta) in campos(tipo) {
+        let adicionales = super::datos_008::GRUPOS.iter().flat_map(|(_, campos)| campos.iter());
+        for (clave, etiqueta) in campos(tipo).iter().chain(adicionales) {
             if *clave == "examen_fisico" { continue; }
             if let Some(texto) = valor(clave) {
                 campo_registro(&mut mediciones, etiqueta, texto, "");
@@ -557,6 +558,7 @@ fn formulario(
     for (campo, titulo) in campos(accion) {
         if *campo == "examen_fisico" {
             examen_fisico::editor(html, guardado, estado);
+            super::datos_008::editor(html, &guardado["campos"]);
             continue;
         }
         if *campo == "pa" {
@@ -777,7 +779,8 @@ fn contenido(datos: &Value, accion: &str) -> Result<(Value, Option<u8>), Error> 
             if accion == "triaje" && matches!(clave.as_str(), "pa_sistolica" | "pa_diastolica") {
                 continue;
             }
-            if !requeridos(clave) {
+            let opcional = accion == "valoracion" && super::datos_008::contiene(clave);
+            if !opcional && !requeridos(clave) {
                 return Err(Error::Campo(
                     "hosp_campos",
                     "El campo no pertenece a este registro.",
@@ -795,6 +798,7 @@ fn contenido(datos: &Value, accion: &str) -> Result<(Value, Option<u8>), Error> 
             if dato.is_empty() {
                 continue;
             }
+            if opcional { super::datos_008::validar(clave,dato)?; }
             valores.insert(
                 clave.clone(),
                 json!(if accion == "triaje" {
@@ -1046,6 +1050,22 @@ mod pruebas {
     }
 
     #[test]
+    fn datos_adicionales_008_solo_de_valoracion_y_sin_inferir_selecciones() {
+        let datos = json!({"hosp_campos":{"llegada":"AMBULANCIA","condicion":"ESTABLE",
+            "evento_fecha":"2026-12-17T10:25","accidente":"CAÍDA","peso":"75,2","trauma":"Ejemplo","gestas":"0"}});
+        let (registro,_) = contenido(&datos,"valoracion").unwrap();
+        assert_eq!(registro["campos"]["gestas"],"0");
+        assert!(registro["campos"]["sangrado"].is_null());
+        assert!(contenido(&datos,"triaje").is_err());
+        for (k,v) in [("peso","abc"),("evento_fecha","2026-12-17T45:25"),("condicion","OTRO"),("gestas","-1")] {
+            assert!(contenido(&json!({"hosp_campos":{(k):v}}),"valoracion").is_err());
+        }
+        let mut html=String::new();
+        super::super::datos_008::editor(&mut html,&registro["campos"]);
+        assert!(html.contains(r#"value="CAÍDA" selected"#) && html.contains(">EJEMPLO</textarea>"));
+    }
+
+    #[test]
     fn valoracion_conserva_detalles_y_ofrece_un_campo_por_opcion() {
         let datos = json!({"hosp_antecedentes": {
             "patologicos": "Asma bronquial: desde 2010\nNota libre",
@@ -1056,7 +1076,8 @@ mod pruebas {
         let mut html = String::new();
         valoracion::dibujar(&mut html, &registro, &perfil::Perfil::default());
         assert!(html.contains("DIABETES MELLITUS: MADRE &amp; PADRE"));
-        assert_eq!(html.matches("data-ed-catalogo").count(), 9);
+        assert!(html.contains("hosp_antecedentes[habitos]"));
+        assert_eq!(html.matches("data-ed-catalogo").count(), valoracion::CATEGORIAS.len());
         assert!(html.contains("data-ed-exigido"));
         assert_eq!(html.matches("data-ed-opcion").count(), html.matches("data-ed-detalle").count());
     }

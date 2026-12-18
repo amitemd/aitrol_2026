@@ -14,7 +14,6 @@ struct Bloque {
     filas: Vec<(String, String)>,
     fecha: String,
     prescripcion: bool,
-    areas_examen: Vec<&'static str>,
 }
 
 impl Contenido {
@@ -40,15 +39,6 @@ impl Contenido {
     pub(super) fn registro(&mut self, titulo: &str, fecha: &str) {
         self.seccion(titulo);
         self.bloques.last_mut().unwrap().fecha = fecha.to_owned();
-    }
-
-    pub(super) fn examen_fisico(&mut self, areas: Vec<&'static str>, texto: &str, autor: &str, fecha: &str) {
-        self.seccion("H. Examen físico");
-        self.bloques.last_mut().unwrap().areas_examen = areas;
-        self.fila("", format!("{autor} · {fecha}"));
-        if !texto.is_empty() {
-            self.fila("Hallazgos", texto);
-        }
     }
 
     pub(super) fn prescripciones(&mut self) {
@@ -88,7 +78,6 @@ pub(super) fn generar(
     hoja.pagina_nueva();
     match codigo {
         "005" => hoja.evolucion(contenido),
-        "008" => hoja.emergencia(contenido),
         _ => {
             for (indice, bloque) in contenido.bloques.iter().enumerate() {
                 if codigo == "003" && indice == 0 {
@@ -363,105 +352,6 @@ impl Hoja<'_> {
         }
     }
 
-    fn examen_fisico(&mut self, bloque: &Bloque) {
-        // Conservar las marcas y su procedencia juntas al cambiar de página.
-        self.espacio(238.0);
-        self.etiquetas(&[ANCHO], &[&bloque.filas[0].1]);
-        for (titulo, grupo) in super::super::examen_fisico::GRUPOS {
-            self.etiquetas(&[ANCHO], &[titulo]);
-            for fila in grupo.chunks(4) {
-                let mut celdas = [String::new(), String::new(), String::new(), String::new()];
-                for (celda, &(codigo, nombre)) in celdas.iter_mut().zip(fila) {
-                    let marca = if bloque.areas_examen.contains(&codigo) { "[X]" } else { "[ ]" };
-                    *celda = format!("{marca} {codigo} {nombre}");
-                }
-                self.filas_tabla(&[ANCHO / 4.0; 4], None, &celdas.each_ref().map(String::as_str), 17.0);
-            }
-        }
-        for (nombre, valor) in &bloque.filas[1..] {
-            self.campos(&[(nombre, valor)], 17.0);
-        }
-    }
-
-    fn emergencia(&mut self, contenido: &Contenido) {
-        fn literal_de(b: &Bloque) -> Option<char> {
-            if b.prescripcion {
-                return Some('N');
-            }
-            match b.titulo.as_bytes() {
-                [letra @ (b'B'..=b'P'), b'.', ..] => Some(*letra as char),
-                _ => match b.titulo.as_str() {
-                    "Triaje" => Some('G'),
-                    "Alergias registradas" => Some('E'),
-                    _ => None,
-                },
-            }
-        }
-        let secciones = [
-            ('B', "REGISTRO DE ADMISIÓN"),
-            ('C', "INICIO DE ATENCIÓN"),
-            ('D', "ACCIDENTE, VIOLENCIA, INTOXICACIÓN"),
-            ('E', "ANTECEDENTES PERSONALES Y FAMILIARES"),
-            ('F', "ENFERMEDAD O PROBLEMA ACTUAL"),
-            ('G', "CONSTANTES VITALES Y ANTROPOMETRÍA"),
-            ('H', "EXAMEN FÍSICO"),
-            ('I', "EXAMEN FÍSICO DE TRAUMA O CRÍTICO"),
-            ('J', "EMBARAZO Y PARTO"),
-            ('K', "EXÁMENES COMPLEMENTARIOS"),
-            ('L', "DIAGNÓSTICOS PRESUNTIVOS"),
-            ('M', "DIAGNÓSTICOS DEFINITIVOS"),
-            ('N', "PLAN DE TRATAMIENTO"),
-            ('O', "CONDICIÓN AL EGRESO"),
-            ('P', "DATOS DEL PROFESIONAL RESPONSABLE"),
-        ];
-        for (letra, titulo) in secciones {
-            if letra == 'G' {
-                self.pagina_nueva();
-            }
-            self.seccion(&format!("{letra}. {titulo}"));
-            let mut bloques = contenido
-                .bloques
-                .iter()
-                .filter(|b| literal_de(b) == Some(letra))
-                .peekable();
-            if bloques.peek().is_none() {
-                match letra {
-                    'G' => self.campos(
-                        &[
-                            ("Presión arterial", ""),
-                            ("Pulso", ""),
-                            ("Frecuencia respiratoria", ""),
-                            ("Temperatura", ""),
-                            ("SpO2", ""),
-                        ],
-                        17.0,
-                    ),
-                    'P' => self.campos(&[("Profesional", ""), ("Firma", ""), ("Sello", "")], 24.0),
-                    _ => self.filas_tabla(
-                        &[ANCHO],
-                        None,
-                        &[""],
-                        if matches!(letra, 'D' | 'E' | 'F' | 'H' | 'N') {
-                            36.0
-                        } else {
-                            17.0
-                        },
-                    ),
-                }
-            }
-            for bloque in bloques {
-                if letra == 'H' && !bloque.areas_examen.is_empty() {
-                    self.examen_fisico(bloque);
-                } else {
-                    self.filas_bloque(bloque);
-                }
-            }
-        }
-        for bloque in contenido.bloques.iter().filter(|b| literal_de(b).is_none()) {
-            self.seccion(&bloque.titulo);
-            self.filas_bloque(bloque);
-        }
-    }
 }
 
 #[derive(Clone, Copy)]

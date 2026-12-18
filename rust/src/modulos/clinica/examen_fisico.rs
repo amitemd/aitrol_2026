@@ -113,7 +113,7 @@ pub(super) fn editor(html: &mut String, datos: &Value, estado: &str) {
     let seleccion = marcadas(datos);
     write!(html, r#"<section class="hosp-examen" data-ed-examen>
         <header><h3>Examen físico</h3><small class="amb-muted" data-ed-examen-estado>{estado}</small></header>
-        <label for="ed-examen-hallazgos">Hallazgos observados y exploración por sistemas.</label>
+        <label for="ed-examen-hallazgos">Marca las áreas con patología y describe los hallazgos. Cada selección se imprime con una X en el 008.</label>
         <input type="hidden" name="hosp_examen_presente" value="1">
         <details open><summary>Seleccionar áreas del examen
         <span data-ed-examen-total aria-live="polite">{} / {TOTAL}</span></summary>"#, seleccion.len()).unwrap();
@@ -138,11 +138,11 @@ pub(super) fn cuadricula(html: &mut String, seleccion: &[&str], editable: bool) 
                 ""
             };
             let atributos = if editable {
-                r#"name="hosp_examen[]""#
+                format!(r#"name="hosp_examen[]" data-ed-area="{}""#, e(&prefijo(nombre)))
             } else {
-                "disabled"
+                "disabled".into()
             };
-            write!(html, r#"<label><input type="checkbox" {atributos} value="{codigo}" data-ed-area="{}"{marca}><small>{codigo}</small><span>{nombre}</span></label>"#, e(&prefijo(nombre))).unwrap();
+            write!(html, r#"<label><input type="checkbox" {atributos} value="{codigo}"{marca}><small>{codigo}</small><span>{nombre}</span></label>"#).unwrap();
         }
         html.push_str("</div></fieldset>");
     }

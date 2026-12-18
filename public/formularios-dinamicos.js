@@ -57,13 +57,14 @@
         const ventana = document.createElement('dialog');
         if (typeof ventana.showModal !== 'function') return;
         ventana.className = 'border-0 rounded-3 p-0 shadow bg-body text-body';
-        ventana.setAttribute('aria-labelledby', 'formulario-modal-titulo');
+        const prefijo = origen ? 'fd-modal-' + origen.dataset.fdAbrir.split('/').pop() + '-' : '';
+        ventana.setAttribute('aria-labelledby', prefijo + 'formulario-modal-titulo');
 
         const cabecera = document.createElement('div');
         cabecera.className = 'd-flex align-items-center justify-content-between gap-3 p-3';
         const titulo = document.createElement('h2');
         titulo.className = 'h5 mb-0';
-        titulo.id = 'formulario-modal-titulo';
+        titulo.id = prefijo + 'formulario-modal-titulo';
         titulo.textContent = formulario.dataset.formularioModal;
         const cerrar = document.createElement('button');
         cerrar.type = 'button';
@@ -76,6 +77,11 @@
             ventana.style.width = 'min(1140px, 96vw)';
             ventana.style.maxHeight = '94dvh';
             formulario.querySelector('[data-fd-configurar]')?.remove();
+            for (const elemento of formulario.querySelectorAll('[id]')) elemento.id = prefijo + elemento.id;
+            for (const etiqueta of formulario.querySelectorAll('label[for]')) etiqueta.htmlFor = prefijo + etiqueta.htmlFor;
+            for (const estilo of formulario.querySelectorAll('style')) {
+                estilo.textContent = estilo.textContent.replaceAll('#fd-formulario-personalizado', '#' + prefijo + 'fd-formulario-personalizado');
+            }
             ventana.append(cabecera, formulario);
             document.body.append(ventana);
             ventana.addEventListener('close', () => {
@@ -140,6 +146,9 @@
         ventana.addEventListener('close', () => abrir.focus());
         formulario.before(abrir, ventana);
         ventana.append(cabecera, formulario);
+        for (const barra of document.querySelectorAll('nav:has(> [data-fd-abrir])')) {
+            ventana.insertBefore(barra, formulario);
+        }
         ventana.showModal();
     }
 
