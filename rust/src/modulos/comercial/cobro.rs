@@ -36,12 +36,14 @@ pub(super) fn cartera(
     };
     let entero = db.sql("SIGNED", "BIGINT");
     let aplicada = super::nota_credito::aplicada_sql(db,"n");
+    let debito_aplicado = super::nota_debito::aplicada_sql(db,"n");
     let ajustes: Vec<(u64,i64,u64)> = db.exec(format!("SELECT id_documento_origen,
         CAST(SUM(CASE WHEN tipo='notas-debito' THEN CAST(total AS {entero}) ELSE -CAST(total AS {entero}) END) AS {entero}),
         CAST(SUM(CASE WHEN tipo='notas-credito' THEN total ELSE 0 END) AS {entero})
         FROM com_documentos n WHERE id_empresa=? AND id_sucursal=? AND id_documento_origen IN ({marcas})
           AND modulo='ventas' AND tipo IN ('notas-debito','notas-credito','retenciones') AND anulado_at IS NULL
           AND (tipo<>'notas-credito' OR {aplicada})
+          AND (tipo<>'notas-debito' OR {debito_aplicado})
         GROUP BY id_documento_origen"),valores())?;
     let mut cartera: BTreeMap<_, _> = ajustes
         .into_iter()

@@ -32,6 +32,8 @@ La muestra administrativa PHP obtuvo 50 de 60 casos aprobados (nueve fallos y un
 
 ### Backlog priorizado y criterios de aceptación
 
+**Frente operativo actual.** Completar primero la verificación de órdenes y solicitudes a página completa, las cuotas y liquidaciones de empleados, las rutas de retención y guía, y las notas de débito electrónicas. El siguiente cierre fiscal requiere emisión de liquidaciones de compra (03), retención sobre ese sustento, cartera y pago, RIDE y anulación fiscal de notas de débito, y firma y validación XSD íntegramente nativas. En nómina siguen el cálculo normativo de finiquito, el acta SUT, la conciliación del préstamo, el pago y el asiento. Estos cierres requieren pruebas de escrituras, permisos, bases descartables y servicios SRI simulados.
+
 | Etapa | Entrega | Referencia | Condición de cierre | Estado inicial |
 | --- | --- | --- | --- | --- |
 | P0 | Auditoría reproducible de rutas, permisos, contratos JSON, interfaz y efectos en BD | SAP, Dynamics | Cada entrada es nativa y tiene evidencia por flujo o una decisión documentada para rutas de framework/desarrollo | Inventario recuperado, verificación pendiente |

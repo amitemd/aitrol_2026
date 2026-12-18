@@ -21,6 +21,7 @@
     @include('rrhh::cabecera', [
         'crearUrl' => $seccion !== 'roles' && Gate::allows('permiso', [$permiso, 'escribir']) ? route($ruta.'.create') : null,
         'crearTexto' => $alta,
+        'crearWorkspace' => in_array($seccion, ['empleados', 'prestamos'], true) ? $ruta.'.create' : null,
     ])
     <div class="app-content">
         <div class="container-fluid">

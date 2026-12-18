@@ -24,6 +24,7 @@ mod codigo;
 mod objetos;
 mod consultas;
 mod listado;
+mod biblioteca;
 mod apertura;
 pub(crate) use apertura::origen_activo;
 pub(in crate::modulos) mod predeterminados;
@@ -35,7 +36,7 @@ pub(crate) const CATALOGO: &str = "formularios-dinamicos.index";
 const MAX_CAMPOS: usize = 30;
 const RECURSOS_EDITOR: &str = r#"<script src="/formularios-dinamicos.js?v=8" defer></script>"#;
 const ESTILOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=12">"#;
-const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=18" defer></script>"#;
+const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=19" defer></script>"#;
 const TIPOS: [(&str, &str); 5] = [
     ("texto", "Texto"),
     ("parrafo", "Párrafo"),
@@ -254,6 +255,13 @@ async fn disenador(
 }
 
 async fn nuevo(State(estado): State<Estado>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    if let Some(plantilla) = q.get("plantilla").cloned() {
+        return administracion::ejecutar(estado, headers, Acceso::Permiso(EDITOR, "escribir"), false, move |db, sesion| {
+            let (titulo, lienzo) = biblioteca::iniciar(&sesion, &plantilla)?;
+            Editor { id: None, revision: None, titulo: &titulo, modal: false, lienzo, error: None,
+                guardado: false, filtros: listado::Filtros::leer(&q) }.mostrar(db, &sesion)
+        }).await;
+    }
     abrir_editor(estado, headers, None, false, listado::Filtros::leer(&q)).await
 }
 
@@ -281,6 +289,7 @@ async fn abrir_editor(estado: Estado, headers: HeaderMap, id: Option<u64>, guard
                 .map_or("", |documento| documento.2.as_str());
             let revision = formulario.as_ref().map(|documento| documento.1);
             predeterminados::autorizar_diseno(&campos, &sesion)?;
+            datos::autorizar(&campos, &sesion)?;
             Editor {
                 id,
                 revision,
@@ -576,7 +585,31 @@ async fn catalogo(
             html.push_str(r#"<div class="alert alert-success" role="status">Respuesta registrada.</div>"#);
         }
         html.push_str(r#"<section class="card clientes-directorio overflow-hidden"><ul class="list-group list-group-flush">"#);
-        if filas.is_empty() {
+        let mut integrados = 0;
+        if pagina == 0 {
+            let base_sql = predeterminados::columna_base(db,"v");
+            let bases:Vec<(u64,String,u64,String)> = db.exec(format!("SELECT f.id,v.titulo,v.revision,{base_sql}
+                FROM formularios_dinamicos f JOIN formularios_versiones v ON v.id_formulario=f.id
+                WHERE f.id_empresa=? AND COALESCE({base_sql},'') <> ''
+                AND v.revision=(SELECT MAX(p.revision) FROM formularios_versiones p WHERE p.id_formulario=f.id)
+                ORDER BY v.titulo,f.id"),(sesion.empresa,))?;
+            for (id,titulo,rev,clave) in bases {
+                let Some(base)=predeterminados::Base::desde(&clave) else { continue; };
+                let abrir=sesion.cuenta.permiso(base.permiso(),"escribir");
+                let editar=sesion.cuenta.permiso(base.permiso(),"actualizar") && sesion.cuenta.permiso(EDITOR,"leer") && sesion.cuenta.permiso(EDITOR,"escribir");
+                if !abrir && !editar {continue;}
+                integrados+=1;
+                write!(html,r#"<li class="list-group-item d-flex flex-wrap justify-content-between gap-2"><span>{} · Versión {rev}<small class="d-block text-body-secondary">{}</small></span><div class="d-flex gap-2">"#,e(&titulo),e(base.titulo())).unwrap();
+                if abrir && let Some(ruta)=base.ruta() {
+                    write!(html,r#"<a class="btn btn-outline-primary btn-sm" href="{ruta}">Abrir en el módulo</a>"#).unwrap();
+                }
+                if editar {
+                    write!(html,r#"<a class="btn btn-outline-secondary btn-sm" href="{DISENO}/{id}/editar">Editar en el diseñador</a>"#).unwrap();
+                }
+                html.push_str("</div></li>");
+            }
+        }
+        if filas.is_empty() && integrados == 0 {
             html.push_str(r#"<li class="list-group-item clientes-vacio text-center text-body-secondary">Aún no hay formularios publicados.</li>"#);
         }
         for (id, titulo, rev) in filas.iter().take(20) {
@@ -780,7 +813,7 @@ impl Editor<'_> {
             }
             html.push_str(r#"</template><p class="small text-body-secondary">Elige una zona y coloca los componentes en el lienzo. Ajusta su tamaño con las asas o desde Propiedades.</p>"#);
         }
-        if self.id.is_none() && predeterminado.is_none() && self.error.is_none() {
+        if self.id.is_none() && predeterminado.is_none() && self.error.is_none() && self.titulo.is_empty() {
             html.push_str(r#"<section class="fd-inicio" data-fd-inicio hidden><strong>Empieza con una plantilla o añade campos al lienzo vacío</strong>
                 <div class="d-flex flex-wrap gap-2 my-2">"#);
             for plantilla in plantillas_iniciales().as_array().unwrap() {
@@ -788,6 +821,14 @@ impl Editor<'_> {
                     e(&plantilla.to_string()), plantilla["icono"].as_str().unwrap(), e(plantilla["titulo"].as_str().unwrap())).unwrap();
             }
             html.push_str(r#"</div><small>Estas plantillas registran respuestas. No generan movimientos de inventario ni órdenes de trabajo.</small></section>"#);
+        }
+        if self.id.is_none() && predeterminado.is_none() && !self.titulo.is_empty() && self.error.is_none() {
+            let mensaje = if self.lienzo["operacion"].as_str().is_some_and(|v| !v.is_empty()) {
+                "Plantilla vinculada. El sandbox simula la operación. Al enviar el formulario publicado se actualizará el catálogo correspondiente."
+            } else {
+                "Copia independiente para registrar respuestas. El formulario original y sus operaciones se conservan."
+            };
+            write!(html, r#"<p class="alert alert-info">{mensaje}</p>"#).unwrap();
         }
         html.push_str(r#"<div class="fd-edicion d-flex flex-wrap align-items-center gap-2 mb-2">
             <button type="button" class="btn btn-sm btn-outline-secondary" data-fd-deshacer disabled><i class="bi bi-arrow-counterclockwise"></i> Deshacer</button>

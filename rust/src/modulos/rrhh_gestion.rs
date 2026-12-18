@@ -184,7 +184,7 @@ pub(super) fn guardar(
     let campos = match s.clave {
         "empleados" => empleado(db, alcance, id, actual.as_ref(), datos)?,
         "contratos" => contrato(db, alcance, id, actual.as_ref(), datos)?,
-        _ => procedimiento(db, alcance, s, datos)?,
+        _ => procedimiento(db, alcance, s, id, datos)?,
     };
     if let Some(id) = id {
         alcance.actualizar(db, s.tabla(), id, &campos)?;
@@ -401,6 +401,7 @@ fn procedimiento(
     db: &mut Conexion,
     a: Alcance,
     s: Seccion,
+    id_actual: Option<u64>,
     datos: &Value,
 ) -> Result<Campos, Error> {
     let flujo = proceso(s).ok_or(NO_ENCONTRADO)?;
@@ -461,6 +462,11 @@ fn procedimiento(
             || texto(&fila, "inicio") > inicio.unwrap_or_default()
         {
             return Err(NO_ENCONTRADO);
+        }
+        let entero = db.sql("UNSIGNED", "BIGINT");
+        let ocupado:u64=db.exec_first(format!("SELECT CAST(COALESCE(SUM(importe),0) AS {entero}) FROM rh_procesos WHERE id_empresa=? AND id_sucursal=? AND seccion='novedades' AND tipo='cuota' AND id_prestamo=? AND estado IN ('pendiente','aprobado') AND id<>?"),(a.empresa,a.sucursal,id,id_actual.unwrap_or(0)))?.unwrap_or_default();
+        if ocupado.saturating_add(valor.unwrap_or(0) as u64) > numero(&fila,"importe") as u64 {
+            return Err(Error::Campo("importe","Las cuotas registradas superarían el importe del préstamo."));
         }
         Some(id)
     } else {

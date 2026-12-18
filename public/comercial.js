@@ -8,6 +8,51 @@
         return Number.isSafeInteger(valor) && valor > 0 ? BigInt(valor) : 0n;
     }
 
+    function actualizarResumenCompras(formulario) {
+        if (!formulario?.matches('[data-compras-resumen]')) return;
+        let subtotal = 0n, impuesto = 0n;
+        for (const linea of formulario.querySelectorAll('[data-comercial-linea]')) {
+            const cantidad = unidades(linea.querySelector('[name$="[cantidad]"]'), 1000);
+            const precio = unidades(linea.querySelector('[name$="[precio]"]'), 10000);
+            const tasa = unidades(linea.querySelector('[name$="[tasa]"]'), 100);
+            const base = (cantidad * precio + 50000n) / 100000n;
+            subtotal += base;
+            impuesto += (base * tasa + 5000n) / 10000n;
+        }
+        formulario.querySelector('[data-compras-subtotal]').textContent = moneda.format(Number(subtotal) / 100);
+        formulario.querySelector('[data-compras-impuesto]').textContent = moneda.format(Number(impuesto) / 100);
+        formulario.querySelector('[data-compras-total]').textContent = moneda.format(Number(subtotal + impuesto) / 100);
+    }
+    document.querySelectorAll('[data-compras-resumen]').forEach(actualizarResumenCompras);
+    document.addEventListener('aitrol:form-ready', ({ target }) => actualizarResumenCompras(target));
+    document.addEventListener('input', ({ target }) => actualizarResumenCompras(target.form));
+
+    function actualizarLiquidacionRrhh(formulario) {
+        if (!formulario?.matches('[data-liquidacion-rrhh]')) return;
+        const sumar = selector => Array.from(formulario.querySelectorAll(selector)).reduce((total, entrada) => total + unidades(entrada, 100), 0n);
+        const bruto = sumar('[data-liq-ingreso]');
+        const descuentos = sumar('[data-liq-deduccion]');
+        formulario.querySelector('[data-liq-bruto]').textContent = moneda.format(Number(bruto) / 100);
+        formulario.querySelector('[data-liq-descuento]').textContent = moneda.format(Number(descuentos) / 100);
+        formulario.querySelector('[data-liq-neto]').textContent = moneda.format(Number(bruto - descuentos) / 100);
+    }
+    document.querySelectorAll('[data-liquidacion-rrhh]').forEach(actualizarLiquidacionRrhh);
+    document.addEventListener('aitrol:form-ready', ({ target }) => actualizarLiquidacionRrhh(target));
+    document.addEventListener('input', ({ target }) => actualizarLiquidacionRrhh(target.form));
+
+    function actualizarNotaDebito(formulario) {
+        if (!formulario?.matches('[data-nota-debito]') || !formulario.elements.importe) return;
+        const base = unidades(formulario.elements.importe, 100);
+        const tasa = BigInt(formulario.elements.codigo_iva.selectedOptions[0]?.dataset.tasa || 0);
+        const iva = (base * tasa + 50n) / 100n;
+        formulario.querySelector('[data-nd-base]').textContent = moneda.format(Number(base) / 100);
+        formulario.querySelector('[data-nd-iva]').textContent = moneda.format(Number(iva) / 100);
+        formulario.querySelector('[data-nd-total]').textContent = moneda.format(Number(base + iva) / 100);
+    }
+    document.querySelectorAll('[data-nota-debito]').forEach(actualizarNotaDebito);
+    document.addEventListener('input', ({ target }) => actualizarNotaDebito(target.form));
+    document.addEventListener('change', ({ target }) => actualizarNotaDebito(target.form));
+
     function sugerirBaseRetencion(linea) {
         const base = linea.querySelector('[data-retencion-campo="base_retencion"]');
         const tipo = linea.querySelector('[data-retencion-tipo]').value;
@@ -649,6 +694,7 @@
         });
         actualizarFactura(formulario);
         actualizarCompra(formulario);
+        actualizarResumenCompras(formulario);
         if (formulario.matches('[data-formulario-retencion]')) actualizarRetencion(formulario);
     });
 })();

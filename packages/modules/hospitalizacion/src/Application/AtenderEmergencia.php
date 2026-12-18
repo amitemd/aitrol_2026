@@ -69,6 +69,11 @@ final class AtenderEmergencia
                     if ($previo->tipo !== $accion || $previo->id !== $ultimo?->id) {
                         throw ValidationException::withMessages(['accion' => 'Hay un registro posterior. Revisa la cronología antes de continuar.']);
                     }
+                    if ($accion === 'valoracion') {
+                        // La edición básica no envía las secciones adicionales del 008 de Rust.
+                        $contenido['campos'] += array_diff_key($previo->contenido['campos'] ?? [], FlujoEmergencia::CAMPOS[$accion]);
+                        $contenido += $previo->contenido;
+                    }
                     if ($previo->contenido !== $contenido || $previo->nivel !== $nivel) {
                         if ((int) $previo->id !== $datos['anterior']) {
                             throw ValidationException::withMessages(['accion' => 'La atención cambió. Recarga la ficha antes de guardar.']);

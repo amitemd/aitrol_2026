@@ -99,6 +99,7 @@ pub(in crate::modulos) struct Sesion {
     idioma: &'static str,
     contexto: Option<(u64, u64, u16)>,
     sucursal_operativa: Option<u64>,
+    solo_contenido: bool,
 }
 
 impl Sesion {
@@ -132,6 +133,9 @@ impl Sesion {
         menu: &str,
         contenido: &str,
     ) -> Result<Response, Error> {
+        if self.solo_contenido {
+            return Ok(Html(contenido.to_owned()).into_response());
+        }
         let (_, anio) = infraestructura::fecha(db)?;
         let contexto = self
             .contexto
@@ -197,6 +201,9 @@ pub(in crate::modulos) async fn ejecutar(
                 Ok(crate::nativo::redireccion_web("/"))
             };
         };
+        if estado.empresa_formularios.is_some_and(|id| id != empresa.id) {
+            return Err(Error::Estado(StatusCode::FORBIDDEN));
+        }
         if let Acceso::Lectura(opcion) | Acceso::Permiso(opcion, _) | Acceso::Operativo(opcion, _) | Acceso::OperativoAlguno(opcion, _) = acceso {
             if empresa.configuracion_inicial_pendiente
                 && !aitrol::accesos::permite_configuracion_inicial(opcion)
@@ -242,6 +249,7 @@ pub(in crate::modulos) async fn ejecutar(
                 idioma,
                 contexto,
                 sucursal_operativa,
+                solo_contenido: estado.empresa_formularios.is_some(),
             },
         )
     })

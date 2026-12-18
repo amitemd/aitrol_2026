@@ -512,8 +512,9 @@ fn validar_saldo(
     valor: u64,
     retencion: u64,
 ) -> Result<(), Error> {
-    let documentos: Vec<(String,u64)> = db.exec("SELECT tipo,total FROM com_documentos WHERE id_empresa = ? AND id_sucursal = ?
-        AND modulo = ? AND id_documento_origen = ? AND anulado_at IS NULL ORDER BY id FOR UPDATE",
+    let aplicada=super::nota_debito::aplicada_sql(db,"n");
+    let documentos: Vec<(String,u64)> = db.exec(format!("SELECT tipo,total FROM com_documentos n WHERE id_empresa = ? AND id_sucursal = ?
+        AND modulo = ? AND id_documento_origen = ? AND anulado_at IS NULL AND (tipo<>'notas-debito' OR {aplicada}) ORDER BY id FOR UPDATE"),
         (ambito.empresa,ambito.sucursal,modulo,origen))?;
     let mut neto = i128::from(valor);
     let mut retenido = i128::from(retencion);

@@ -12,13 +12,24 @@ use App\Http\Controllers\FormulariosDinamicosController;
 use App\Http\Controllers\ImportacionesController;
 use App\Http\Controllers\PersonaImportacionController;
 use App\Http\Controllers\ProductoImportacionController;
+use App\Http\Middleware\FormulariosRust;
 use Illuminate\Support\Facades\Route;
+
+Route::middleware(['web', 'auth', 'auth.session', 'empresa', 'permiso:disenador-formularios.index,leer', 'permiso:hospitalizacion.ficha,leer'])
+    ->get('/hospital/servicios/formularios/msp/modelos/{codigo}', [FormulariosDinamicosController::class, 'modeloClinico'])
+    ->where('codigo', '[A-Z0-9-]+')->name('disenador-formularios.modelo-clinico');
 
 Route::middleware(['web', 'auth', 'auth.session', 'empresa', 'permiso:disenador-formularios.index,leer'])
     ->prefix('configuraciones/formularios-dinamicos')->name('disenador-formularios.')
     ->controller(FormulariosDinamicosController::class)->group(function (): void {
-        Route::get('/', 'index')->name('index');
-        Route::middleware('permiso:disenador-formularios.index,escribir')->group(function (): void {
+        Route::get('/', 'index')->middleware(FormulariosRust::class)->name('index');
+        Route::middleware(['permiso:disenador-formularios.index,escribir', FormulariosRust::class])->group(function (): void {
+            Route::get('/objetos', 'requiereRust')->name('objetos');
+            Route::match(['get', 'post'], '/consulta', 'requiereRust')->name('consulta');
+            Route::get('/predeterminados/{base}', 'requiereRust')->name('base');
+            Route::get('/predeterminados/{base}/opciones/{campo}', 'requiereRust')->whereNumber('campo')->name('opciones-base');
+            Route::get('/{id}/opciones/{campo}', 'requiereRust')->whereNumber(['id', 'campo'])->name('opciones');
+            Route::post('/{id}', 'requiereRust')->whereNumber('id')->name('guardar-lienzo');
             Route::get('/crear', 'editar')->name('crear');
             Route::post('/', 'guardar')->name('guardar');
             Route::get('/{id}/editar', 'editar')->whereNumber('id')->name('editar');
@@ -26,19 +37,24 @@ Route::middleware(['web', 'auth', 'auth.session', 'empresa', 'permiso:disenador-
             Route::get('/{id}/sandbox', 'sandbox')->whereNumber('id')->name('sandbox');
             Route::post('/{id}/sandbox', 'probar')->whereNumber('id')->name('probar');
         });
-        Route::post('/{id}/publicar', 'publicar')->whereNumber('id')
-            ->middleware('permiso:disenador-formularios.index,actualizar')->name('publicar');
+        Route::middleware(['permiso:disenador-formularios.index,actualizar', FormulariosRust::class])->group(function (): void {
+            Route::match(['get', 'post'], '/{id}/apertura', 'requiereRust')->whereNumber('id')->name('apertura');
+            Route::post('/{id}/publicar', 'publicar')->whereNumber('id')->name('publicar');
+        });
     });
 
 Route::middleware(['web', 'auth', 'auth.session', 'empresa', 'permiso:formularios-dinamicos.index,leer'])
     ->prefix('formularios-dinamicos')->name('formularios-dinamicos.')
     ->controller(FormulariosDinamicosController::class)->group(function (): void {
-        Route::get('/', 'publicados')->name('index');
-        Route::get('/{id}', 'abrir')->whereNumber('id')->name('abrir');
+        Route::middleware(FormulariosRust::class)->group(function (): void {
+            Route::get('/', 'publicados')->name('index');
+            Route::get('/{id}/opciones/{campo}', 'requiereRust')->whereNumber(['id', 'campo'])->name('opciones');
+            Route::get('/{id}', 'abrir')->whereNumber('id')->name('abrir');
+        });
         Route::post('/{id}', 'enviar')->whereNumber('id')
-            ->middleware('permiso:formularios-dinamicos.index,escribir')->name('enviar');
+            ->middleware(['permiso:formularios-dinamicos.index,escribir', FormulariosRust::class])->name('enviar');
         Route::get('/{id}/respuestas', 'respuestas')->whereNumber('id')
-            ->middleware('permiso:formularios-dinamicos.index,actualizar')->name('respuestas');
+            ->middleware(['permiso:formularios-dinamicos.index,actualizar', FormulariosRust::class])->name('respuestas');
     });
 
 Route::middleware(['web', 'auth', 'auth.session', 'empresa', 'can:administrar-personas'])

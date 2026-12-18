@@ -1626,7 +1626,8 @@
             ejecutar.disabled = true;
             estadoConsulta.textContent = 'Consultando…';
             try {
-                const respuesta = await fetch(ruta, {method: 'POST', headers: {'Content-Type': 'application/json', Accept: 'application/json'},
+                const csrf = document.querySelector('[data-formulario-visual] input[name="_token"]')?.value;
+                const respuesta = await fetch(ruta, {method: 'POST', headers: {'Content-Type': 'application/json', Accept: 'application/json', ...(csrf ? {'X-CSRF-TOKEN': csrf} : {})},
                     body: JSON.stringify({sql: consulta}), cache: 'no-store'});
                 const datos = await respuesta.json();
                 if (!respuesta.ok) throw new Error(datos.message || 'No se pudo ejecutar la consulta.');

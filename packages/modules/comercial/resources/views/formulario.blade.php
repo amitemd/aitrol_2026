@@ -13,7 +13,15 @@
     $fiscalSustento = $retencionElectronica && $origen ? json_decode($origen->datos_factura ?? '{}', true, flags: JSON_THROW_ON_ERROR) : [];
 @endphp
 @section('title', $titulo)
+@if ($ruta === 'compras.ordenes-compra')
+    @push('styles')
+        <link rel="stylesheet" href="{{ asset('factura-venta.css') }}?v={{ filemtime(public_path('factura-venta.css')) }}">
+    @endpush
+@endif
 @section('content')
+    @if ($ruta === 'compras.ordenes-compra')
+        @include('comercial::captura-orden', ['solicitud' => false, 'lineasCaptura' => array_values((array) old('lineas', [[]]))])
+    @else
     <div class="app-content py-3">
         <div class="container-fluid">
             <form method="POST" action="{{ route($ruta.'.store') }}" class="card" data-ajax-form data-comercial-documento
@@ -154,4 +162,5 @@
             </form>
         </div>
     </div>
+    @endif
 @endsection

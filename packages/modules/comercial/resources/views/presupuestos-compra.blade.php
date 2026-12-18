@@ -36,7 +36,7 @@
                                         @if (!$presupuesto['centro_activo'])
                                             Centro inactivo
                                         @elseif (Gate::allows('permiso', ['compras.ordenes-compra.index', 'escribir']))
-                                            <a class="btn btn-sm btn-outline-primary" href="{{ route('compras.solicitudes.create', $presupuesto['id']) }}">Nueva solicitud</a>
+                                            <a class="btn btn-sm btn-outline-primary" href="{{ route('compras.solicitudes.create', $presupuesto['id']) }}" data-workspace-link="compras.solicitudes.create.{{ $presupuesto['id'] }}" data-workspace-label="Nueva solicitud de compra" data-workspace-forward>Nueva solicitud</a>
                                         @endif
                                     </td>
                                 </tr>

@@ -4,7 +4,7 @@
 @php
     $campos = old('campos');
     if (! is_array($campos) || $campos === []) {
-        $campos = array_map(fn (array $campo) => array_replace($campo, ['opciones' => implode("\n", $campo['opciones'] ?? [])]), $formulario?->campos ?? [[]]);
+        $campos = array_map(fn (array $campo) => array_replace($campo, ['opciones' => implode("\n", $campo['opciones'] ?? [])]), $formulario?->campos ?? $plantilla['campos'] ?? [[]]);
     }
 @endphp
 <div class="container-fluid py-3">
@@ -30,7 +30,7 @@
         <div class="card-body">
             <div class="mb-3">
                 <label class="form-label" for="formulario-titulo">Nombre del formulario</label>
-                <input class="form-control" id="formulario-titulo" name="titulo" required maxlength="120" value="{{ is_string(old('titulo')) ? old('titulo') : $formulario?->titulo }}">
+                <input class="form-control" id="formulario-titulo" name="titulo" required maxlength="120" value="{{ is_string(old('titulo')) ? old('titulo') : ($formulario?->titulo ?? $plantilla['titulo'] ?? '') }}">
             </div>
             <h2 class="h6">Campos</h2>
             <div data-formulario-campos>

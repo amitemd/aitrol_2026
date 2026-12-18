@@ -30,14 +30,15 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
         Registro::Compra => "Lista de compras",
         _ => registro.titulo(),
     };
-    let icono = if factura {"bi-receipt-cutoff"} else {"bi-receipt"};
+    let orden = matches!(registro, Registro::OrdenCompra);
+    let icono = if orden {"bi-clipboard-check"} else if factura {"bi-receipt-cutoff"} else {"bi-receipt"};
     let q = escapar(filtros.q);
     let desde = escapar(filtros.desde.unwrap_or_default());
     let hasta = escapar(filtros.hasta.unwrap_or_default());
     let por_pagina = filtros.por_pagina;
     let total = pagina.total;
     let (tercero, subtitulo) = if registro.origen().0 == "ventas" { ("Cliente","Ventas") } else { ("Proveedor","Compras") };
-    let auditoria_visible = factura || subtitulo == "Ventas";
+    let auditoria_visible = factura || orden || subtitulo == "Ventas";
     let numero_titulo = if matches!(registro,Registro::Compra) { "Número de comprobante" } else { "Número" };
     let buscar_texto = if matches!(registro,Registro::Compra) { "Número, clave de acceso o proveedor" }
         else if registro.origen().0 == "ventas" { "Número o cliente" } else { "Número o proveedor" };
@@ -49,22 +50,24 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     let crear = match (registro, acciones.crear) {
         (Registro::Compra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/documentos/crear" data-workspace-link="compras.documentos.create" data-workspace-label="Nueva compra" data-workspace-forward aria-label="Nueva compra"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva compra</span></a>"#,
         (Registro::Venta, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/ventas/documentos/crear" data-workspace-link="ventas.documentos.create" data-workspace-label="Nueva factura" data-workspace-forward aria-label="Nueva factura"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva factura</span></a>"#,
-        (Registro::RetencionCompra, true) => r#"<a class="btn btn-primary ms-auto" href="/compras/retenciones/crear"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva retención</a>"#,
-        (Registro::RetencionVenta, true) => r#"<a class="btn btn-primary ms-auto" href="/ventas/retenciones/crear"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva retención</a>"#,
-        (Registro::OrdenCompra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/ordenes-compra/crear" aria-label="Nueva orden de compra"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva orden</span></a>"#,
+        (Registro::RetencionCompra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/retenciones/crear" data-workspace-link="compras.retenciones.create" data-workspace-label="Nueva retención" data-workspace-forward><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva retención</a>"#,
+        (Registro::RetencionVenta, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/ventas/retenciones/crear" data-workspace-link="ventas.retenciones.create" data-workspace-label="Nueva retención recibida" data-workspace-forward><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva retención</a>"#,
+        (Registro::OrdenCompra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/ordenes-compra/crear" data-workspace-link="compras.ordenes-compra.create" data-workspace-label="Nueva orden de compra" data-workspace-forward aria-label="Nueva orden de compra"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva orden de compra</span></a>"#,
+        (Registro::NotaDebitoVenta, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/ventas/notas-debito/crear" data-workspace-link="ventas.notas-debito.create" data-workspace-label="Nueva nota de débito" data-workspace-forward><i class="bi bi-plus-lg me-1"></i>Nueva nota de débito</a>"#,
+        (Registro::NotaDebitoCompra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/notas-debito/crear" data-workspace-link="compras.notas-debito.create" data-workspace-label="Registrar nota de débito" data-workspace-forward><i class="bi bi-plus-lg me-1"></i>Registrar nota de débito</a>"#,
         _ => "",
     };
     let aprobaciones = if matches!(registro, Registro::OrdenCompra) && acciones.aprobaciones {
-        r#"<a class="btn btn-outline-primary" href="/compras/ordenes-compra/aprobaciones">Aprobaciones</a>"#
+        r#"<a class="btn btn-outline-primary" href="/compras/ordenes-compra/aprobaciones" data-workspace-link="compras.aprobaciones.index" data-workspace-label="Aprobaciones de compra" data-workspace-forward>Aprobaciones</a>"#
     } else { "" };
     let solicitudes = if matches!(registro, Registro::OrdenCompra) {
-        r#"<a class="btn btn-outline-primary" href="/compras/solicitudes">Solicitudes</a><a class="btn btn-outline-primary" href="/compras/presupuestos">Presupuestos</a>"#
+        r#"<a class="btn btn-outline-primary" href="/compras/solicitudes" data-workspace-link="compras.solicitudes.index" data-workspace-label="Solicitudes de compra" data-workspace-forward>Solicitudes</a><a class="btn btn-outline-primary" href="/compras/presupuestos" data-workspace-link="compras.presupuestos.index" data-workspace-label="Presupuestos de compra" data-workspace-forward>Presupuestos</a>"#
     } else { "" };
     let seguimiento = if matches!(registro, Registro::Compra | Registro::OrdenCompra) && acciones.seguimiento {
-        r#"<a class="btn btn-outline-primary" href="/compras/seguimiento"><i class="bi bi-bar-chart-line me-1" aria-hidden="true"></i>Seguimiento</a>"#
+        r#"<a class="btn btn-outline-primary" href="/compras/seguimiento" data-workspace-link="compras.seguimiento" data-workspace-label="Seguimiento de abastecimiento" data-workspace-forward><i class="bi bi-bar-chart-line me-1" aria-hidden="true"></i>Seguimiento</a>"#
     } else { "" };
-    let bandeja = if acciones.bandeja_sri && matches!(registro, Registro::Venta | Registro::RetencionCompra) {
-        let tipo = if matches!(registro, Registro::Venta) { "facturas" } else { "retenciones" };
+    let bandeja = if acciones.bandeja_sri && matches!(registro, Registro::Venta | Registro::RetencionCompra | Registro::NotaDebitoVenta) {
+        let tipo = match registro {Registro::Venta=>"facturas",Registro::NotaDebitoVenta=>"notas-debito",_=>"retenciones"};
         format!(r#"<a class="btn btn-outline-primary" href="{}?tipo={tipo}" data-workspace-link="tributario.comprobantes-electronicos.{tipo}" data-workspace-label="Comprobantes electrónicos" data-workspace-forward>Comprobantes electrónicos</a>"#,super::electronicos::RUTA)
     } else { String::new() };
     let cuentas_hospitalarias = if matches!(registro, Registro::Venta) {
@@ -77,19 +80,21 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     let titulos_auditoria = if auditoria_visible {
         "<th>Creado por</th><th>Creado el</th><th>Modificado por</th><th>Modificado el</th>"
     } else { "" };
+    let acciones_orden=if orden {format!("{solicitudes}{aprobaciones}{seguimiento}")} else {String::new()};
+    let seguimiento_cabecera=if orden {""} else {seguimiento};
     let mut html = format!(
         r#"<div class="app-content-header clientes-cabecera">
       <div class="container-fluid d-flex flex-nowrap flex-md-wrap align-items-center justify-content-between gap-2 gap-md-3">
       <div class="d-flex align-items-center gap-2 gap-md-3 listado-cabecera-titulo"><span class="clientes-icono" aria-hidden="true"><i class="bi {icono}"></i></span>
       <div><h1 class="mb-0 fs-3 fw-semibold">{titulo}</h1><p class="mb-0 text-body-secondary">{subtitulo}</p></div></div>
-      <div class="d-flex flex-wrap gap-2">{crear}{aprobaciones}{solicitudes}{seguimiento}{bandeja}{cuentas_hospitalarias}</div></div></div>
+      <div class="d-flex flex-wrap gap-2">{crear}{seguimiento_cabecera}{bandeja}{cuentas_hospitalarias}</div></div></div>
       <div class="app-content"><div class="container-fluid"><div class="card clientes-directorio" data-ajax-list>
       <form action="{ruta}" method="get" class="row g-2 align-items-end m-0 p-3 border-bottom" role="search" data-ajax-search>
         <div class="col-12 col-sm-5 col-lg-4"><label class="form-label" for="q">Buscar</label>
           <input class="form-control" id="q" type="search" name="q" value="{q}" maxlength="120" placeholder="{buscar_texto}"></div>
         <div class="col-6 col-sm-3 col-lg-auto"><label class="form-label" for="desde">Desde</label><input class="form-control" id="desde" type="date" name="desde" value="{desde}"></div>
         <div class="col-6 col-sm-3 col-lg-auto"><label class="form-label" for="hasta">Hasta</label><input class="form-control" id="hasta" type="date" name="hasta" value="{hasta}"></div>
-        <div class="col-auto d-flex gap-2"><input type="hidden" name="per_page" value="{por_pagina}"><button class="btn btn-outline-primary" type="submit">Filtrar</button>{limpiar}</div>
+        <div class="col-auto d-flex flex-wrap gap-2"><input type="hidden" name="per_page" value="{por_pagina}"><button class="btn btn-outline-primary" type="submit">Filtrar</button>{acciones_orden}{limpiar}</div>
         <div class="col-auto">{cuentas}</div>
       </form>
       <div class="px-3 py-2 small text-body-secondary border-bottom">{total} {registros}</div>
@@ -98,7 +103,8 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     );
     if pagina.documentos.is_empty() {
         let columnas = if ver_pagos { 12 } else if auditoria_visible { 10 } else { 6 };
-        write!(html,r#"<tr><td colspan="{columnas}" class="text-center p-4 text-body-secondary">No hay documentos para los filtros seleccionados.</td></tr>"#).unwrap();
+        let mensaje=if filtros.q.is_empty()&&filtros.desde.is_none()&&filtros.hasta.is_none(){"Todavía no hay documentos"}else{"No hay documentos con estos filtros"};
+        write!(html,r#"<tr><td colspan="{columnas}"><div class="text-center clientes-vacio"><span class="clientes-icono mx-auto mb-3" aria-hidden="true"><i class="bi {icono}"></i></span><p class="fw-semibold mb-0">{mensaje}</p></div></td></tr>"#).unwrap();
     }
     for d in &pagina.documentos {
         let (estado, clase) = if matches!(registro, Registro::Venta) {
@@ -163,13 +169,14 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
         } else {
             write!(celdas, r#"<td><span class="badge rounded-pill {clase}">{estado}</span>{estado_adicional}</td>"#).unwrap();
         }
+        let apertura=if orden {format!(r#"data-workspace-link="compras.ordenes-compra.{}" data-workspace-label="{detalle}" data-workspace-forward"#,d.id)}else{format!(r#"data-ajax-open="{detalle}""#)};
         write!(
             html,
-            r#"<tr><th scope="row"><a href="{ruta}/{}" data-ajax-open="{detalle}">{}</a>{referencia}</th><td class="text-nowrap">{}</td><td>{nombre}</td>
+            r#"<tr><th scope="row"><a href="{ruta}/{}" {apertura}>{}</a>{referencia}</th><td class="text-nowrap">{}</td><td>{nombre}</td>
             <td class="text-end">{}</td>
             {celdas}{auditoria}
             <td class="text-end"><div class="d-inline-flex gap-1 align-items-center"><a href="{ruta}/{}" class="btn btn-sm btn-outline-secondary accion-fila-icono"
-                title="Ver detalle" aria-label="{detalle}" data-ajax-open="{detalle}">
+                title="Ver detalle" aria-label="{detalle}" {apertura}>
                 <i class="bi bi-eye" aria-hidden="true"></i></a>{menu}</div></td></tr>"#,
             d.id,
             escapar(&d.numero),
@@ -270,11 +277,12 @@ fn menu_documento(registro:Registro,ruta:&str,d:&Documento,acciones:&Acciones)->
         agregar(&mut menu,&format!("{base}/respaldo"),"Subir archivo","bi-upload",false);
     }
     if d.acciones.xml {
-        if matches!(registro,Registro::NotaCreditoVenta) {
-            let ficha = format!("/tributario/comprobantes-electronicos/notas-credito/{id}/xml");
+        if matches!(registro,Registro::NotaCreditoVenta|Registro::NotaDebitoVenta) {
+            let clase=if matches!(registro,Registro::NotaCreditoVenta){"notas-credito"}else{"notas-debito"};
+            let ficha = format!("/tributario/comprobantes-electronicos/{clase}/{id}/xml");
             if acciones.bandeja_sri {
                 agregar(&mut menu,&format!("{ficha}/autorizado"),"Descargar XML","bi-download",false);
-                agregar(&mut menu,&format!("{ficha}/pdf"),"Descargar PDF","bi-file-earmark-pdf",false);
+                if matches!(registro,Registro::NotaCreditoVenta){agregar(&mut menu,&format!("{ficha}/pdf"),"Descargar PDF","bi-file-earmark-pdf",false);}
             }
         } else {
             let sufijo=if matches!(registro,Registro::Venta) { "sri/xml" } else { "xml" };
@@ -285,8 +293,9 @@ fn menu_documento(registro:Registro,ruta:&str,d:&Documento,acciones:&Acciones)->
     if d.acciones.estado_sri.is_some() && matches!(registro,Registro::Venta) {
         agregar(&mut menu,&format!("{base}/sri"),"Ver log del SRI","bi-clock-history",true);
     }
-    if matches!(registro,Registro::NotaCreditoVenta) && acciones.bandeja_sri && d.acciones.mostrar_estado_sri {
-        agregar(&mut menu,&format!("/tributario/comprobantes-electronicos/notas-credito/{id}"),"Estado SRI","bi-clock-history",false);
+    if matches!(registro,Registro::NotaCreditoVenta|Registro::NotaDebitoVenta) && acciones.bandeja_sri && d.acciones.mostrar_estado_sri {
+        let clase=if matches!(registro,Registro::NotaCreditoVenta){"notas-credito"}else{"notas-debito"};
+        agregar(&mut menu,&format!("/tributario/comprobantes-electronicos/{clase}/{id}"),"Estado SRI","bi-clock-history",false);
     }
     if matches!(registro,Registro::Venta) && acciones.nota_credito && !d.anulado && !d.credito_total() && d.acciones.xml {
         agregar(&mut menu,&format!("{base}/nota-credito"),"Emitir nota de crédito","bi-file-earmark-minus",false);
@@ -745,7 +754,7 @@ pub fn formulario_retencion(hoy: &str, periodo: u16, origen: Option<&(u64, Strin
         </form></div></div>{recursos}"#)
 }
 
-pub(super) fn importe(centavos: u64) -> String {
+pub(in crate::modulos) fn importe(centavos: u64) -> String {
     format!("{},{:02}", centavos / 100, centavos % 100)
 }
 

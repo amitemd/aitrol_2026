@@ -61,17 +61,51 @@ pub fn rutas() -> Router<Estado> {
         .route("/proveedores/{id}/documentos/{archivo}", get(archivos::documento_proveedor))
         .route("/proveedores/{id}/eliminar", post(eliminar))
         .route("/proveedores/documentos/liquidaciones-de-compra", get(liquidaciones))
+        .route("/proveedores/documentos/liquidaciones-de-compra/{id}",get(liquidacion_detalle))
         .layer(DefaultBodyLimit::max(archivos::LIMITE_PETICION))
 }
 
-async fn liquidaciones(State(estado): State<Estado>, headers: HeaderMap) -> Response {
-    use crate::modulos::configuracion::administracion::{self, Acceso};
-    const PERMISO: &str = "proveedores.documentos.liquidaciones-de-compra";
-    const TITULO: &str = "Liquidaciones de compra";
-    administracion::ejecutar(estado,headers,Acceso::Lectura(PERMISO),false,|db,sesion| {
-        sesion.pagina(db,TITULO,PERMISO,r#"<div class="app-content-header"><div class="container-fluid"><p class="text-body-secondary mb-1">Proveedores / Documentos</p>
-            <h1 class="fs-3 mb-0">Liquidaciones de compra</h1></div></div><div class="app-content"><div class="container-fluid"><div class="card"><div class="card-body">
-            <p class="mb-0 text-body-secondary">Esta sección aún no está conectada a una fuente de datos.</p></div></div></div></div>"#)
+const LIQUIDACIONES: &str = "/proveedores/documentos/liquidaciones-de-compra";
+const PERMISO_LIQUIDACIONES: &str = "proveedores.documentos.liquidaciones-de-compra";
+
+async fn liquidaciones(State(estado): State<Estado>, headers: HeaderMap, Query(q):Query<HashMap<String,String>>) -> Response {
+    use crate::modulos::configuracion::administracion::{self, Acceso, Error};
+    use crate::vista_acceso::escapar as e;
+    use std::fmt::Write;
+    administracion::ejecutar(estado,headers,Acceso::Operativo(PERMISO_LIQUIDACIONES,"leer"),false,move|db,sesion| {
+        let periodo=sesion.periodo(db)?;let sucursal=sesion.sucursal()?;
+        let buscar=q.get("q").map_or("",String::as_str).trim();
+        if buscar.chars().count()>100{return Err(Error::Campo("q","La búsqueda admite 100 caracteres."));}
+        let patron=format!("%{}%",buscar.to_lowercase());let texto=db.sql("CHAR","TEXT");
+        let parametros=(sesion.empresa,sucursal,format!("{periodo}-01-01"),format!("{periodo}-12-31"),&patron,&patron);
+        let condicion="FROM com_documentos d WHERE d.id_empresa=? AND d.id_sucursal=? AND d.modulo='compras' AND d.tipo='liquidaciones' AND d.fecha BETWEEN ? AND ? AND (LOWER(d.numero) LIKE ? OR LOWER(d.tercero) LIKE ?)";
+        let total:u64=db.exec_first(format!("SELECT COUNT(*) {condicion}"),parametros.clone())?.unwrap_or_default();
+        let pagina=q.get("page").and_then(|v|v.parse::<u64>().ok()).unwrap_or(1).clamp(1,1_000_000);
+        let filas:Vec<(u64,String,String,String,u64,bool)>=db.exec(format!("SELECT d.id,d.numero,CAST(d.fecha AS {texto}),d.tercero,d.total,d.anulado_at IS NOT NULL {condicion} ORDER BY d.fecha DESC,d.id DESC LIMIT 25 OFFSET ?"),(parametros.0,parametros.1,parametros.2,parametros.3,parametros.4,parametros.5,(pagina-1)*25))?;
+        let mut html=format!(r#"<div class="app-content-header clientes-cabecera"><div class="container-fluid d-flex justify-content-between align-items-center"><div class="d-flex gap-3 align-items-center"><span class="clientes-icono"><i class="bi bi-receipt-cutoff"></i></span><div><h1 class="fs-3 mb-0">Liquidaciones de compra</h1><p class="mb-0 text-body-secondary">Proveedores</p></div></div>"#);
+        if sesion.cuenta.permiso("tributario.documentos.index","leer") {html.push_str(r#"<a class="btn btn-outline-primary" href="/tributario/comprobantes-electronicos?tipo=liquidaciones" data-workspace-link="tributario.comprobantes-electronicos.liquidaciones" data-workspace-label="Liquidaciones electrónicas" data-workspace-forward>Comprobantes electrónicos</a>"#);}
+        write!(html,r#"</div></div><div class="app-content"><div class="container-fluid"><section class="card clientes-directorio"><form method="get" action="{LIQUIDACIONES}" class="card-body d-flex align-items-end gap-2"><div class="flex-grow-1"><label class="form-label" for="lc-q">Buscar</label><input id="lc-q" class="form-control" name="q" maxlength="100" placeholder="Número o proveedor" value="{}"></div><button class="btn btn-outline-primary">Filtrar</button></form><div class="px-3 py-2 small text-body-secondary border-top border-bottom">{total} documentos</div><div class="table-responsive"><table class="table align-middle mb-0"><thead class="clientes-tabla-cabecera"><tr><th>Número</th><th>Fecha</th><th>Proveedor</th><th class="text-end">Total</th><th>Estado</th><th class="text-end">Acciones</th></tr></thead><tbody>"#,e(buscar)).unwrap();
+        for (id,numero,fecha,tercero,importe,anulado) in &filas{write!(html,r#"<tr><th>{}</th><td>{}</td><td>{}</td><td class="text-end">USD {}</td><td>{}</td><td class="text-end"><a class="btn btn-sm btn-outline-primary" href="{LIQUIDACIONES}/{id}" data-workspace-link="proveedores.liquidaciones.{id}" data-workspace-label="Liquidación de compra" data-workspace-forward>Ver</a></td></tr>"#,e(numero),e(fecha),e(tercero),super::comercial::vista::importe(*importe),if *anulado{"Anulada"}else{"Registrada"}).unwrap();}
+        if filas.is_empty(){html.push_str(r#"<tr><td colspan="6"><div class="clientes-vacio text-center"><span class="clientes-icono mx-auto mb-3"><i class="bi bi-receipt-cutoff"></i></span><p class="fw-semibold">Todavía no hay documentos</p></div></td></tr>"#);}
+        let buscar=super::comercial::codificar_busqueda(buscar);let pie=super::comercial::paginacion_tabla(pagina,total,25,filas.len(),|p|format!("{LIQUIDACIONES}?q={buscar}&amp;page={p}"));
+        write!(html,r#"</tbody></table></div><div class="card-footer">{pie}</div></section></div></div>"#).unwrap();
+        sesion.pagina(db,"Liquidaciones de compra",PERMISO_LIQUIDACIONES,&html)
+    }).await
+}
+
+async fn liquidacion_detalle(State(estado):State<Estado>,headers:HeaderMap,Path(id):Path<u64>)->Response {
+    use crate::modulos::configuracion::administracion::{self,Acceso,Error};
+    use crate::vista_acceso::escapar as e;
+    use std::fmt::Write;
+    administracion::ejecutar(estado,headers,Acceso::Operativo(PERMISO_LIQUIDACIONES,"leer"),false,move|db,s|{
+        let texto=db.sql("CHAR","TEXT");let (numero,fecha,tercero,base,iva,total,fiscal):(String,String,String,u64,u64,u64,Option<String>)=db.exec_first(format!("SELECT numero,CAST(fecha AS {texto}),tercero,subtotal,impuesto,total,datos_factura FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=? AND modulo='compras' AND tipo='liquidaciones'"),(s.empresa,s.sucursal()?,id))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+        let fiscal:Value=fiscal.as_deref().and_then(|v|serde_json::from_str(v).ok()).unwrap_or_default();let clave=fiscal["clave_acceso"].as_str().unwrap_or("");
+        let filas:Vec<(String,u64,u64,u64)>=db.exec("SELECT descripcion,subtotal,impuesto,total FROM com_lineas WHERE id_empresa=? AND id_documento=? ORDER BY id",(s.empresa,id))?;
+        let mut html=format!(r#"<link rel="stylesheet" href="/factura-venta.css"><main class="app-content factura-venta py-3"><div class="container-fluid"><header class="factura-cabecera"><div><a href="{LIQUIDACIONES}" data-workspace-link="{PERMISO_LIQUIDACIONES}" data-workspace-label="Liquidaciones de compra" data-workspace-forward>Liquidaciones de compra</a><h1>Liquidación {}</h1><p>{} · {}</p></div></header><div class="factura-distribucion"><div class="factura-cuerpo"><section class="factura-seccion"><h2>Comprobante y proveedor</h2><p>Clave de acceso {}</p><table class="table"><thead><tr><th>Concepto</th><th class="text-end">Subtotal</th><th class="text-end">IVA</th><th class="text-end">Total</th></tr></thead><tbody>"#,e(&numero),e(&fecha),e(&tercero),e(clave));
+        for (concepto,base,iva,total) in filas{write!(html,r#"<tr><td>{}</td><td class="text-end">{}</td><td class="text-end">{}</td><td class="text-end">{}</td></tr>"#,e(&concepto),super::comercial::vista::importe(base),super::comercial::vista::importe(iva),super::comercial::vista::importe(total)).unwrap();}
+        write!(html,r#"</tbody></table></section></div><aside class="factura-resumen"><section class="factura-seccion"><h2>Resumen de liquidación</h2><dl class="factura-totales"><div><dt>Subtotal</dt><dd>USD {}</dd></div><div><dt>IVA</dt><dd>USD {}</dd></div><div class="factura-total"><dt>Total</dt><dd>USD {}</dd></div></dl>"#,super::comercial::vista::importe(base),super::comercial::vista::importe(iva),super::comercial::vista::importe(total)).unwrap();
+        if s.cuenta.permiso("tributario.documentos.index","leer"){write!(html,r#"<a class="btn btn-outline-primary w-100" href="/tributario/comprobantes-electronicos/liquidaciones/{id}" data-workspace-link="tributario.liquidaciones.{id}" data-workspace-label="Estado SRI" data-workspace-forward>Estado y archivos SRI</a>"#).unwrap();}
+        html.push_str("</section></aside></div></div></main>");s.pagina(db,"Liquidación de compra",PERMISO_LIQUIDACIONES,&html)
     }).await
 }
 

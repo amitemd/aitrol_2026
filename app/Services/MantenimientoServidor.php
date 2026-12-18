@@ -41,13 +41,14 @@ final class MantenimientoServidor
     public function __construct(
         private readonly string $directorioReinicio = '/var/lib/aitrol-mantenimiento',
         private readonly string $directorioSystemd = '/run/systemd/system',
+        private readonly string $archivoEstado = '/run/aitrol-rust-estado/estado.ini',
     ) {}
 
     /** @return array{estado: string, color: string, disponible: bool, pendiente: bool, nota: string} */
     public function servicioRust(): array
     {
-        $unidad = $this->estadoUnidad(self::SERVICIO_RUST);
-        $problema = $this->problemaReinicio($unidad);
+        [$unidad, $receptor, $indirecto] = $this->estadoReinicio();
+        $problema = $this->problemaReinicio($unidad, $receptor);
         $disponible = $problema === null;
         $pendiente = file_exists($this->archivoReinicio());
         [$estado, $color] = match (true) {
@@ -62,6 +63,7 @@ final class MantenimientoServidor
         $nota = match (true) {
             $pendiente => 'Hay un reinicio en curso o pendiente.',
             ! $disponible => $problema,
+            $indirecto => 'Estado publicado por el servidor cada 10 segundos.',
             default => '',
         };
 
@@ -70,7 +72,8 @@ final class MantenimientoServidor
 
     public function solicitarReinicio(User $usuario): void
     {
-        $problema = $this->problemaReinicio($this->estadoUnidad(self::SERVICIO_RUST));
+        [$unidad, $receptor] = $this->estadoReinicio();
+        $problema = $this->problemaReinicio($unidad, $receptor);
         abort_if($problema !== null, 503, $problema);
 
         $ruta = $this->archivoReinicio();
@@ -90,16 +93,42 @@ final class MantenimientoServidor
         return $this->directorioReinicio.'/reiniciar';
     }
 
-    /** @param array<string, string>|null $unidad */
-    private function problemaReinicio(?array $unidad): ?string
+    /** @return array{0: ?array, 1: ?array, 2: bool} */
+    private function estadoReinicio(): array
     {
-        if ($unidad === null) {
-            return 'PHP no pudo consultar systemd en este servidor. Comprueba la conexión con systemd y la disponibilidad de proc_open.';
+        $unidad = $this->estadoUnidad(self::SERVICIO_RUST);
+        $receptor = $this->estadoUnidad(self::RECEPTOR_REINICIO);
+        if ($unidad !== null && $receptor !== null) {
+            return [$unidad, $receptor, false];
+        }
+
+        clearstatcache(true, $this->archivoEstado);
+        $fecha = @filemtime($this->archivoEstado);
+        $ahora = time();
+        if ($fecha === false || $fecha > $ahora || $ahora - $fecha > 30
+            || ! is_file($this->archivoEstado) || is_link($this->archivoEstado)) {
+            return [$unidad, $receptor, false];
+        }
+
+        $contenido = @file_get_contents($this->archivoEstado, false, null, 0, 1025);
+        $estado = $contenido !== false && strlen($contenido) <= 1024
+            ? @parse_ini_string($contenido, true, INI_SCANNER_RAW) : false;
+        if (! isset($estado['servicio']['LoadState'], $estado['servicio']['ActiveState'],
+            $estado['receptor']['LoadState'], $estado['receptor']['ActiveState'])) {
+            return [$unidad, $receptor, false];
+        }
+
+        return [$unidad ?? $estado['servicio'], $receptor ?? $estado['receptor'], true];
+    }
+
+    private function problemaReinicio(?array $unidad, ?array $receptor): ?string
+    {
+        if ($unidad === null || $receptor === null) {
+            return 'PHP no pudo consultar systemd y no hay un estado reciente. Verifica aitrol-rust-estado.timer y los permisos de lectura de /run/aitrol-rust-estado/estado.ini. Si falta el temporizador, ejecuta bootstrap/instalar-mantenimiento-vps.sh en el servidor.';
         }
         if (($unidad['LoadState'] ?? '') !== 'loaded') {
             return 'systemd no tiene cargado aitrol-rust.service.';
         }
-        $receptor = $this->estadoUnidad(self::RECEPTOR_REINICIO);
         if (($receptor['LoadState'] ?? '') !== 'loaded') {
             return 'Falta cargar aitrol-rust-reiniciar.path en systemd.';
         }
@@ -116,7 +145,7 @@ final class MantenimientoServidor
     /** @return array<string, string>|null */
     private function estadoUnidad(string $unidad): ?array
     {
-        if (! is_dir($this->directorioSystemd) || ! function_exists('proc_open')) {
+        if (! @is_dir($this->directorioSystemd) || ! function_exists('proc_open')) {
             return null;
         }
 

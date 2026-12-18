@@ -111,7 +111,9 @@ final readonly class CobroFacturaVenta
     public function ajustesVigentes(?CarbonImmutable $corte = null): Builder
     {
         $consulta = DB::table('com_documentos')->where('id_empresa', $this->empresa->id())
-            ->where('modulo', 'ventas')->whereIn('tipo', DocumentosComerciales::VINCULADOS)->whereNotNull('id_documento_origen');
+            ->where('modulo', 'ventas')->whereIn('tipo', DocumentosComerciales::VINCULADOS)->whereNotNull('id_documento_origen')
+            ->where(fn (Builder $q) => $q->where('tipo', '<>', 'notas-debito')
+                ->orWhereNull('datos_factura->nota_debito_aplicada')->orWhere('datos_factura->nota_debito_aplicada', '1'));
 
         return $corte === null ? $consulta->whereNull('anulado_at') : $consulta->where('fecha', '<=', $corte->toDateString())
             ->where(fn (Builder $q) => $q->whereNull('anulado_at')->orWhere('anulado_at', '>=', $corte->addDay()->startOfDay()->utc()));

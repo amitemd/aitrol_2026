@@ -338,11 +338,12 @@ impl Cuenta {
             let mut valores = Vec::new();
             if existe(db, "com_documentos", Some("id_sucursal"))? {
                 let entero = db.sql("SIGNED", "BIGINT");
+                let aplicada=crate::modulos::comercial::nota_debito::aplicada_sql(db,"com_documentos");
                 let cifras = format!(
                     "SELECT EXTRACT(MONTH FROM fecha), SUM(CASE WHEN tipo = 'notas-credito' THEN -CAST(total AS {entero}) ELSE total END)
                      FROM com_documentos WHERE id_empresa = ? AND id_sucursal = ? AND modulo = ?
                      AND anulado_at IS NULL AND fecha >= ? AND fecha < ?
-                     AND tipo IN ('documentos', 'notas-debito', 'notas-credito') GROUP BY EXTRACT(MONTH FROM fecha)");
+                     AND tipo IN ('documentos', 'notas-debito', 'notas-credito') AND (tipo<>'notas-debito' OR {aplicada}) GROUP BY EXTRACT(MONTH FROM fecha)");
                 let filas: Vec<(u8, i64)> = db.exec(cifras, (e, s, id, &desde, &hasta))?;
                 let hay_movimientos = !filas.is_empty();
                 let mut mensual = [0_i64; 12];

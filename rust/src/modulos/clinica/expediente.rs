@@ -40,6 +40,13 @@ const INDICE: &str = "/hospital/servicios/formularios";
 const CATALOGO_MSP: &str = "/hospital/servicios/formularios/msp";
 const MODELOS_MSP: &str = "/hospital/servicios/formularios/msp/modelos";
 const FICHA: &str = "hospitalizacion.ficha";
+
+/// Sólo metadatos y plantillas de referencia, nunca una estancia ni sus datos.
+pub(in crate::modulos) fn modelos_diseno() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+    msp::catalogo()
+        .filter(|f| !matches!(f.renglon, 51 | 63))
+        .filter_map(|f| Some((msp::modelo_pdf(f.renglon)?.codigo, f.nombre(), f.grupo)))
+}
 const SERVICIOS_DE_SEGUIMIENTO: &[(&str, &str)] = &[
     ("nutricion", "Nutrición y dietas"),
     ("radioterapia", "Radioterapia"),

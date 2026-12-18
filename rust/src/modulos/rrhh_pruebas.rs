@@ -229,4 +229,61 @@ pub(crate) fn flujo(
         303,
     );
     assert!(pedir("GET", &ruta, sesion, "", 200).contains("TRANSFERENCIA-01"));
+
+    let prestamo = format!("id_empleado={id}&tipo=prestamo&titulo=Prestamo+de+prueba&inicio={hoy}&importe=10.01");
+    pedir("POST", "/rrhh/prestamos", sesion, &prestamo, 303);
+    let prestamo:u64=db.exec_first("SELECT id FROM rh_procesos WHERE id_empresa=? AND seccion='prestamos'",(empresa,)).unwrap().unwrap();
+    let ruta_prestamo=format!("/rrhh/prestamos/{prestamo}");
+    let cuotas=format!("{ruta_prestamo}/cuotas");
+    let siguiente_anio=hoy[..4].parse::<u16>().unwrap()+1;
+    let plan=json!({"inicio":format!("{siguiente_anio}-01-31"),"cuotas":3}).to_string();
+    pedir("POST", &cuotas, sesion, &plan, 409);
+    pedir("PATCH", &format!("{ruta_prestamo}/estado"), sesion, "estado=aprobado", 303);
+    assert!(pedir("GET", &cuotas, sesion, "", 200).contains("Programar cuotas"));
+    pedir("POST", &cuotas, lector, &plan, 403);
+    pedir("POST", &cuotas, ajena, &plan, 404);
+    cambiar(segunda,sesion);
+    pedir("POST", &cuotas,sesion,&plan,404);
+    cambiar(sucursal,sesion);
+    pedir("POST", &cuotas,sesion,&plan,201);
+    pedir("POST", &cuotas,sesion,&plan,409);
+    let filas:Vec<(u64,String,u64)>=db.exec("SELECT id,CAST(inicio AS TEXT),importe FROM rh_procesos WHERE id_empresa=? AND id_prestamo=? ORDER BY inicio",(empresa,prestamo)).unwrap();
+    assert_eq!(filas.len(),3);
+    assert_eq!(filas.iter().map(|f|f.2).collect::<Vec<_>>(),vec![334,334,333]);
+    assert_eq!(filas[0].1,format!("{siguiente_anio}-01-31"));
+    assert_eq!(filas[1].1,nomina::fin_mes(db,&format!("{siguiente_anio}-02-01")).unwrap());
+    assert_eq!(filas[2].1,format!("{siguiente_anio}-03-31"));
+    let excedente=format!("id_empleado={id}&tipo=cuota&titulo=Duplicada&inicio={siguiente_anio}-01-31&id_prestamo={prestamo}&importe=1");
+    pedir("POST","/rrhh/novedades",sesion,&excedente,422);
+    for (cuota,_,_) in filas {pedir("PATCH",&format!("/rrhh/novedades/{cuota}/estado"),sesion,"estado=rechazado",303);}
+
+    let liquidacion=format!("{ficha}/liquidacion");
+    assert!(pedir("GET",&liquidacion,sesion,"",200).contains("factura-resumen"));
+    let carga=json!({"fecha_salida":hoy,"motivo":"Terminación de prueba","remuneracion":"120.01","vacaciones":"25.00","anticipos":"10.01"}).to_string();
+    pedir("POST",&liquidacion,lector,&carga,403);
+    pedir("POST",&liquidacion,ajena,&carga,404);
+    pedir("POST",&liquidacion,sesion,&carga,201);
+    pedir("POST",&liquidacion,sesion,&carga,409);
+    let (liquidacion,total):(u64,u64)=db.exec_first("SELECT id,importe FROM rh_procesos WHERE id_empresa=? AND seccion='liquidaciones'",(empresa,)).unwrap().unwrap();
+    assert_eq!(total,13500);
+    let detalle=format!("/rrhh/liquidaciones/{liquidacion}");
+    let decidir=format!("{detalle}/decidir");
+    assert!(pedir("GET",&detalle,sesion,"",200).contains("135.00"));
+    pedir("GET",&detalle,ajena,"",404);
+    cambiar(segunda,sesion);
+    pedir("GET",&detalle,sesion,"",404);
+    cambiar(sucursal,sesion);
+    let aprobar=r#"{"estado":"aprobado","motivo":"Revisión de prueba"}"#;
+    pedir("POST",&decidir,sesion,aprobar,403);
+    pedir("POST",&decidir,lector,aprobar,403);
+    let revisor:u64=db.exec_first("SELECT id FROM users WHERE id_empresa=? AND name='lector'",(empresa,)).unwrap().unwrap();
+    for accion in ["leer","actualizar"] {
+        let permiso=insertar_id(db,"INSERT INTO permisos (id_empresa,opcion,accion) VALUES (?,'rrhh.incorporacion.index',?)",(empresa,accion)).unwrap();
+        db.exec_drop("INSERT INTO permiso_usuario (id_empresa,id_usuario,id_permiso,permitido) VALUES (?,?,?,TRUE)",(empresa,revisor,permiso)).unwrap();
+    }
+    pedir("POST",&decidir,lector,aprobar,422);
+    pedir("PUT",&ficha,sesion,&format!("{cuerpo}&salida={hoy}"),303);
+    pedir("POST",&decidir,lector,aprobar,200);
+    pedir("POST",&decidir,lector,aprobar,409);
+    assert_eq!(db.exec_first::<(String,u64),_>("SELECT estado,resuelto_por FROM rh_procesos WHERE id_empresa=? AND id=?",(empresa,liquidacion)).unwrap(),Some(("aprobado".into(),revisor)));
 }

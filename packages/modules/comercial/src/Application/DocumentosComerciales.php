@@ -288,6 +288,10 @@ final readonly class DocumentosComerciales
                 ->where('tipo', $seccion)->where('id', $id)->lockForUpdate()->first()
                 ?? abort(404, 'Documento no encontrado.');
             abort_if($documento->anulado_at !== null, 409, 'El documento ya está anulado.');
+            if ($seccion === 'notas-debito') {
+                $datosFiscal = json_decode($documento->datos_factura ?? '{}', true, flags: JSON_THROW_ON_ERROR);
+                abort_if(isset($datosFiscal['nota_debito_aplicada']), 409, 'Revisa el estado fiscal de la nota electrónica antes de solicitar su anulación.');
+            }
             $devolucion = $modulo === 'compras' && $seccion === 'notas-credito' && $this->lineas($id)->whereNotNull('id_linea_recepcion')->exists();
             if ($devolucion) {
                 Gate::authorize('permiso', ['inventarios.movimientos.index', 'escribir']);
@@ -469,6 +473,8 @@ final readonly class DocumentosComerciales
     {
         $filas = $this->filtrar($this->documentos($modulo, $conexion), $filtros)
             ->where('tipo', '<>', 'recepciones')
+            ->where(fn (Builder $q) => $q->where('tipo', '<>', 'notas-debito')
+                ->orWhereNull('datos_factura->nota_debito_aplicada')->orWhere('datos_factura->nota_debito_aplicada', '1'))
             ->select('tipo')->selectRaw('case when anulado_at is null then 0 else 1 end as anulado')
             ->selectRaw('count(*) as cantidad, sum(subtotal) as subtotal, sum(impuesto) as impuesto, sum(total) as total')
             ->groupBy('tipo')->groupByRaw('case when anulado_at is null then 0 else 1 end')->orderBy('tipo')->orderBy('anulado')->get();
@@ -533,6 +539,8 @@ final readonly class DocumentosComerciales
     {
         // Una lectura con bloqueo ve los importes confirmados aun bajo REPEATABLE READ.
         $saldos = $this->documentos($modulo)->where('id_documento_origen', $origen->id)->whereNull('anulado_at')
+            ->where(fn (Builder $q) => $q->where('tipo', '<>', 'notas-debito')
+                ->orWhereNull('datos_factura->nota_debito_aplicada')->orWhere('datos_factura->nota_debito_aplicada', '1'))
             ->lockForUpdate()->get(['tipo', 'total'])->groupBy('tipo')->map(fn ($filas) => $filas->sum('total'));
         $saldos[$tipo] = ($saldos[$tipo] ?? 0) + $monto;
         $valor = $origen->total + ($saldos['notas-debito'] ?? 0) - ($saldos['notas-credito'] ?? 0);

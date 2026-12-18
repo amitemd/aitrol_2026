@@ -1,0 +1,17 @@
+[Unit]
+Description=Publica el estado de Rust y del receptor de reinicios para Aitrol
+After=aitrol-rust-reiniciar.path
+
+[Service]
+Type=oneshot
+RuntimeDirectory=aitrol-rust-estado
+RuntimeDirectoryPreserve=yes
+RuntimeDirectoryMode=0755
+WorkingDirectory=/run/aitrol-rust-estado
+UMask=0022
+ExecStart=/usr/bin/bash -ec 'echo "[servicio]" > estado.tmp; /usr/bin/systemctl --no-pager show -p LoadState -p ActiveState aitrol-rust.service >> estado.tmp; echo "[receptor]" >> estado.tmp; /usr/bin/systemctl --no-pager show -p LoadState -p ActiveState aitrol-rust-reiniciar.path >> estado.tmp; /usr/bin/mv -fT estado.tmp estado.ini'
+TimeoutStartSec=8
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+PrivateTmp=true

@@ -12,7 +12,7 @@
         'titulo' => $titulo, 'subtitulo' => $config['titulo'], 'icono' => $icono,
         'crearUrl' => $alta && Gate::allows('permiso', [$ruta.'.index', 'escribir']) ? route($ruta.'.create') : null,
         'crearTexto' => $alta,
-        'crearWorkspace' => $seccion === 'documentos' ? $ruta.'.create' : null,
+        'crearWorkspace' => in_array($seccion, ['documentos', 'ordenes-compra', 'retenciones', 'notas-debito'], true) ? $ruta.'.create' : null,
     ])
     <div class="app-content">
         <div class="container-fluid">
@@ -39,11 +39,11 @@
                         @endisset
                         @if ($ruta === 'compras.ordenes-compra')
                             <a href="{{ route('compras.solicitudes.index') }}" class="btn btn-outline-primary"
-                                data-workspace-link="compras.solicitudes.index" data-workspace-label="Solicitudes de compra">Solicitudes</a>
+                                data-workspace-link="compras.solicitudes.index" data-workspace-label="Solicitudes de compra" data-workspace-forward>Solicitudes</a>
                             <a href="{{ route('compras.presupuestos.index') }}" class="btn btn-outline-primary"
-                                data-workspace-link="compras.presupuestos.index" data-workspace-label="Presupuestos de compra">Presupuestos</a>
+                                data-workspace-link="compras.presupuestos.index" data-workspace-label="Presupuestos de compra" data-workspace-forward>Presupuestos</a>
                             <a href="{{ route('compras.aprobaciones.index') }}" class="btn btn-outline-primary"
-                                data-workspace-link="compras.aprobaciones.index" data-workspace-label="Aprobaciones de compra">Aprobaciones</a>
+                                data-workspace-link="compras.aprobaciones.index" data-workspace-label="Aprobaciones de compra" data-workspace-forward>Aprobaciones</a>
                         @endif
                         @if ($ruta === 'ventas.documentos' && Gate::allows('permiso', [$ruta.'.index', 'escribir']))
                             <a href="{{ route('ventas.facturas-recurrentes.index') }}" class="btn btn-outline-primary"
@@ -112,7 +112,12 @@
                                         $pago = $pagosCompra?->get($fila['id']);
                                     @endphp
                                     <tr>
-                                        <th scope="row">{{ $fila['numero'] }}
+                                        <th scope="row">
+                                            @if ($ruta === 'compras.ordenes-compra')
+                                                <a href="{{ route($ruta.'.show', $fila['id']) }}" data-workspace-link="{{ $ruta.'.'.$fila['id'] }}" data-workspace-label="Orden {{ $fila['numero'] }}" data-workspace-forward>{{ $fila['numero'] }}</a>
+                                            @else
+                                                {{ $fila['numero'] }}
+                                            @endif
                                             @if ($ruta === 'compras.documentos' && !empty($fila['clave_acceso']))
                                                 <small class="d-block fw-normal text-body-secondary text-break">Clave: {{ $fila['clave_acceso'] }}</small>
                                             @endif
@@ -177,7 +182,7 @@
                                                     default => 'Documento',
                                                 };
                                             @endphp
-                                            @component('partials.acciones-fila', ['ver' => route($ruta.'.show', $fila['id']), 'tituloVer' => $tituloDetalle.' '.$fila['numero']])
+                                            @component('partials.acciones-fila', ['ver' => route($ruta.'.show', $fila['id']), 'tituloVer' => $tituloDetalle.' '.$fila['numero'], 'verWorkspace' => $ruta === 'compras.ordenes-compra' ? $ruta.'.'.$fila['id'] : null])
                                                 @if ($ruta === 'compras.ordenes-compra')
                                                     @if ($aprobacion !== null)
                                                         @include('partials.accion-fila-enlace', [

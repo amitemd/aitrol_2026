@@ -13,6 +13,7 @@ pub(crate) mod dominio;
 mod ficha;
 mod filiacion;
 mod expediente;
+pub(in crate::modulos) use expediente::modelos_diseno;
 pub(crate) mod http;
 mod hospital;
 mod listado;

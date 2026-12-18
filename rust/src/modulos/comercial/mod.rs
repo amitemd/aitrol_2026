@@ -25,6 +25,7 @@ mod sri;
 mod electronicos;
 mod factura_xml;
 pub(in crate::modulos) mod nota_credito;
+pub(in crate::modulos) mod nota_debito;
 mod ride;
 mod tesoreria;
 pub(crate) use tesoreria::listados::ruta_menu as ruta_tesoreria;
@@ -42,3 +43,9 @@ mod xml_compra;
 pub(crate) use xml_compra::pruebas::comprobante as comprobante_xml_prueba;
 #[cfg(test)]
 pub(crate) use trazabilidad::pruebas::comprobantes_web;
+
+#[cfg(test)]
+pub(crate) fn firmar_nota_debito_prueba(certificado: &str, xml: &str) -> String {
+    let cifrado = crate::modulos::clinica::cifrado::CifradoClinico::nuevo(&"P".repeat(32), "").unwrap();
+    crate::modulos::configuracion::empresas::firma::firmar(std::path::Path::new("."), Some(&cifrado), certificado, "notaDebito", xml).unwrap()
+}

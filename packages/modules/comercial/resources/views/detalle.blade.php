@@ -30,7 +30,9 @@
                                 class="btn btn-outline-primary" data-workspace-link="compras.recepciones.{{ $documento['id'] }}"
                                 data-workspace-label="Recepciones de la orden">Recepciones de la orden</a>
                         @endif
-                        <a href="{{ route($modulo.'.'.$seccion.'.index') }}" class="btn btn-outline-secondary" data-ajax-close>{{ __('Cerrar') }}</a>
+                        <a href="{{ route($modulo.'.'.$seccion.'.index') }}" class="btn btn-outline-secondary"
+                            @if ($modulo === 'compras' && $seccion === 'ordenes-compra') data-workspace-link="compras.ordenes-compra.index" data-workspace-label="Órdenes de compra" data-workspace-forward
+                            @else data-ajax-close @endif>{{ $modulo === 'compras' && $seccion === 'ordenes-compra' ? 'Volver a órdenes' : __('Cerrar') }}</a>
                     </div>
                 </section>
             @endif

@@ -1,0 +1,10 @@
+[Unit]
+Description=Actualiza el estado de Aitrol Rust para la página de mantenimiento
+
+[Timer]
+OnBootSec=5s
+OnUnitActiveSec=10s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

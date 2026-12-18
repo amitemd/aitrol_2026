@@ -44,7 +44,7 @@ fi
 
 install -d -m 0700 -o root -g root "$solicitudes"
 setfacl -m "u:$usuario_rust:rwx,u:$usuario_php:rwx" "$solicitudes"
-for archivo in aitrol-rust-reiniciar.path aitrol-rust-reiniciar.service aitrol-mantenimiento.service aitrol-mantenimiento.timer; do
+for archivo in aitrol-rust-reiniciar.path aitrol-rust-reiniciar.service aitrol-mantenimiento.service aitrol-mantenimiento.timer aitrol-rust-estado.service aitrol-rust-estado.timer; do
     install -m 0644 "$proyecto/bootstrap/$archivo" "$unidad/$archivo"
 done
 
@@ -63,3 +63,8 @@ systemctl daemon-reload
 systemctl enable --now aitrol-rust-reiniciar.path aitrol-mantenimiento.timer
 systemctl is-active --quiet aitrol-rust-reiniciar.path
 systemctl is-active --quiet aitrol-mantenimiento.timer
+systemctl enable --now aitrol-rust-estado.timer
+systemctl start aitrol-rust-estado.service
+systemctl is-active --quiet aitrol-rust-estado.timer
+runuser -u "$usuario_php" -- test -r /run/aitrol-rust-estado/estado.ini
+runuser -u "$usuario_php" -- test -w "$solicitudes"

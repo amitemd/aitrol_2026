@@ -571,7 +571,7 @@ fn plan_contable(
     Ok((partidas, reposiciones))
 }
 
-fn campos(xml: &mut String, campos: &[(&str, &str)]) {
+pub(super) fn campos(xml: &mut String, campos: &[(&str, &str)]) {
     for (nombre, valor) in campos {
         if !valor.is_empty() {
             write!(xml, "<{nombre}>{}</{nombre}>", e(valor)).unwrap();

@@ -1,6 +1,8 @@
 <div class="d-inline-flex gap-1 align-items-center">
     @isset($ver)
-        <a href="{{ $ver }}" class="btn btn-sm btn-outline-secondary accion-fila-icono" data-ajax-open="{{ $tituloVer ?? 'Ver detalle' }}"
+        <a href="{{ $ver }}" class="btn btn-sm btn-outline-secondary accion-fila-icono"
+            @isset($verWorkspace) data-workspace-link="{{ $verWorkspace }}" data-workspace-label="{{ $tituloVer ?? 'Ver detalle' }}" data-workspace-forward
+            @else data-ajax-open="{{ $tituloVer ?? 'Ver detalle' }}" @endisset
             title="Ver detalle" aria-label="{{ $tituloVer ?? 'Ver detalle' }}"><i class="bi bi-eye" aria-hidden="true"></i></a>
     @endisset
     @if (isset($editar) || !$slot->isEmpty())

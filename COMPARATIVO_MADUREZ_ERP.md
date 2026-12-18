@@ -35,6 +35,17 @@ El avance de abastecimiento es medible dentro de la misma escala general. Aitrol
 
 SAVA, incluido en la [evaluación anterior](COMPARATIVO_ERP_MUNDIAL.md), tiene evidencia histórica de distribución ecuatoriana. Su cobertura actual queda indeterminada hasta contar con documentación vigente suficiente para calificar las 18 capacidades.
 
+### Avance del 18 de diciembre de 2026 en RR. HH. y localización fiscal
+
+| Capacidad | Aitrol en esta entrega |
+| --- | --- |
+| Ficha laboral | Alta en una pestaña completa y conservación de la relación con persona, empresa y sucursal. |
+| Préstamos | Plan mensual del principal, cuotas pendientes de revisión y aplicación a nómina. |
+| Terminación laboral | Preparación del finiquito, revisión independiente y control de fecha de salida. Pendientes las reglas por causal, el acta SUT y el pago. |
+| Documentos ecuatorianos | Rutas de retenciones y guías; emisión y recepción de notas de débito; consulta de liquidaciones de compra. Pendiente la emisión de liquidaciones nuevas. |
+
+El puntaje global permanece en 21/36. RR. HH. ya tenía dos puntos y la localización ecuatoriana conserva un punto hasta completar la cobertura fiscal y la independencia del motor PHP de firma y validación. La cobertura estructural actual de rutas Rust es 76,1 % (788 de 1.036), una métrica diferente de la madurez funcional de producto.
+
 ## 2. Matriz de capacidades
 
 | Capacidad | Aitrol | Odoo | SAP | Dynamics | Acumatica | Oracle | Contífico |

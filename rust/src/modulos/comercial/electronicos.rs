@@ -96,7 +96,7 @@ const TIPOS: [Tipo; 6] = [
         codigo: "03",
         modulo: "compras",
         seccion: "liquidaciones",
-        permiso: "compras.liquidaciones.index",
+        permiso: "proveedores.documentos.liquidaciones-de-compra",
     },
 ];
 
@@ -120,6 +120,8 @@ impl Tipo {
 pub(super) fn rutas() -> Router<Estado> {
     Router::new()
         .route(RUTA, get(listado))
+        .route("/compras/retenciones/{registro}/emitir",post(emitir_retencion_compatible))
+        .route("/inventarios/movimientos/{registro}/guia-remision/sri/{accion}",post(accion_guia_compatible))
         .route(
             &format!("{RUTA}/{{tipo}}/{{id}}"),
             get(detalle).post(consultar_clave).layer(DefaultBodyLimit::max(2048)),
@@ -478,7 +480,7 @@ fn ficha(
         && !d.autorizado()
         && !d.clave.is_empty()
         && s.cuenta.permiso(tipo.permiso, "actualizar");
-    if tipo.codigo=="04" && d.autorizado.is_some() && d.fiscal["nota_credito_aplicada"]=="0"
+    if d.autorizado.is_some() && aplicacion_pendiente(tipo,&d.fiscal)
         && s.cuenta.permiso(tipo.permiso,"actualizar") {
         write!(html,r#"<div class="card-footer"><form method="post" action="{ruta}/accion/aplicar"><button class="btn btn-primary">Aplicar nota autorizada</button></form></div>"#).unwrap();
     }
@@ -827,16 +829,30 @@ fn bloqueo_produccion(db: &mut Conexion, empresa: u64, clave: &str, configuracio
     Ok((!configuracion.sri_envio_produccion).then_some("El servidor tiene deshabilitado el envío al SRI en producción. Habilita AITROL_SRI_ENVIO_PRODUCCION=1 en la configuración activa de Aitrol Rust."))
 }
 
+async fn emitir_retencion_compatible(State(estado):State<Estado>,headers:HeaderMap,Path(id):Path<u64>)->Response {
+    accion_documento(estado,headers,"retenciones".into(),id,"reprocesar".into(),Some(("compras.retenciones.index","actualizar",format!("/compras/retenciones/{id}")))).await
+}
+
+async fn accion_guia_compatible(State(estado):State<Estado>,headers:HeaderMap,Path((id,accion_sri)):Path<(u64,String)>)->Response {
+    let accion_sri=match accion_sri.as_str(){"enviar"=>"reprocesar","consultar"=>"consultar",_=>return StatusCode::NOT_FOUND.into_response()};
+    accion_documento(estado,headers,"guias".into(),id,accion_sri.into(),Some(("inventarios.movimientos.index","escribir",format!("/inventarios/movimientos/{id}/guia-remision")))).await
+}
+
 async fn accion(
     State(estado): State<Estado>,
     headers: HeaderMap,
     Path((tipo, id, accion)): Path<(String, u64, String)>,
 ) -> Response {
+    accion_documento(estado,headers,tipo,id,accion,None).await
+}
+
+async fn accion_documento(estado:Estado,headers:HeaderMap,tipo:String,id:u64,accion:String,compatibilidad:Option<(&'static str,&'static str,String)>)->Response {
     let configuracion = estado.clone();
-    administracion::ejecutar(estado,headers,Acceso::Operativo(PERMISO,"leer"),true,move |db,s| {
+    let (permiso,permiso_accion)=compatibilidad.as_ref().map_or((PERMISO,"actualizar"),|(permiso,accion,_)|(*permiso,*accion));
+    administracion::ejecutar(estado,headers,Acceso::Operativo(permiso,"leer"),true,move |db,s| {
         let tipo = Tipo::validar(&s,&tipo)?;
-        if !s.cuenta.permiso(tipo.permiso,"actualizar") { return Err(Error::Estado(StatusCode::FORBIDDEN)); }
-        if !matches!(accion.as_str(),"regenerar" | "firmar" | "consultar" | "reprocesar" | "aplicar") || (accion=="aplicar" && tipo.codigo!="04") { return Err(Error::Estado(StatusCode::NOT_FOUND)); }
+        if !s.cuenta.permiso(tipo.permiso,permiso_accion) { return Err(Error::Estado(StatusCode::FORBIDDEN)); }
+        if !matches!(accion.as_str(),"regenerar" | "firmar" | "consultar" | "reprocesar" | "aplicar") || (accion=="aplicar" && !matches!(tipo.codigo,"04"|"05")) { return Err(Error::Estado(StatusCode::NOT_FOUND)); }
         let mut aplicar_nota = false;
         let mut error_pre_envio = None;
         let resultado = db.escritura(|db| {
@@ -846,7 +862,7 @@ async fn accion(
                 return regenerar(db,&s,tipo,id,d,&configuracion);
             }
             if d.autorizado() {
-                aplicar_nota = tipo.codigo=="04" && d.autorizado.is_some() && d.fiscal["nota_credito_aplicada"]=="0"
+                aplicar_nota = d.autorizado.is_some() && aplicacion_pendiente(tipo,&d.fiscal)
                     && matches!(accion.as_str(),"aplicar" | "consultar");
                 return Ok("El comprobante ya está autorizado.");
             }
@@ -878,7 +894,7 @@ async fn accion(
                 let mut respuesta = sri::consultar(&d.clave,tipo.xml,#[cfg(test)] configuracion.sri_simulado.as_deref());
                 if !enviar || !reenviar(previo,respuesta.estado,d.firmado.is_some()) {
                     if let Some(estado) = esperar(previo,&respuesta) { respuesta.estado=estado; }
-                    aplicar_nota = tipo.codigo=="04" && respuesta.estado=="AUTORIZADO" && respuesta.xml.is_some() && d.fiscal["nota_credito_aplicada"]=="0";
+                    aplicar_nota = respuesta.estado=="AUTORIZADO" && respuesta.xml.is_some() && aplicacion_pendiente(tipo,&d.fiscal);
                     let texto = sri::etiqueta(respuesta.estado).0;
                     registrar(db,&s,tipo,id,respuesta)?;
                     return Ok(texto);
@@ -919,14 +935,14 @@ async fn accion(
         });
         let resultado = resultado.and_then(|mensaje| error_pre_envio.map_or(Ok(mensaje), Err)).and_then(|mensaje| {
             if aplicar_nota {
-                nota_credito::aplicar(db,&s,id)?;
+                if tipo.codigo=="05" {super::nota_debito::aplicar(db,&s,id)?;} else {nota_credito::aplicar(db,&s,id)?;}
                 return Ok("Nota autorizada y aplicada al estado de cuenta.");
             }
             Ok(mensaje)
         });
         let mensaje = match resultado {
             Ok(mensaje) => mensaje,
-            Err(error) if s.json => return Err(error),
+            Err(error) if s.json || compatibilidad.is_some() => return Err(error),
             Err(error) => {
                 let (estado,mensaje) = match &error {
                     Error::Campo(_, mensaje) => (StatusCode::UNPROCESSABLE_ENTITY,*mensaje),
@@ -940,10 +956,17 @@ async fn accion(
                 return Ok(respuesta);
             }
         };
+        if let Some((_,_,destino))=compatibilidad {
+            return Ok(if s.json {Json(json!({"message":mensaje,"modalUrl":destino,"actualizarListado":true})).into_response()}else{Redirect::to(&destino).into_response()});
+        }
         Ok(if s.json { Json(json!({"message":mensaje})).into_response() } else {
             Redirect::to(&format!("{RUTA}/{}/{id}",tipo.ruta)).into_response()
         })
     }).await
+}
+
+fn aplicacion_pendiente(tipo:Tipo,fiscal:&Value)->bool {
+    match tipo.codigo {"04"=>fiscal["nota_credito_aplicada"]=="0","05"=>fiscal["nota_debito_aplicada"]=="0",_=>false}
 }
 
 async fn archivo(

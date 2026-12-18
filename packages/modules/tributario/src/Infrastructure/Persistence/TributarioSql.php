@@ -108,6 +108,8 @@ final readonly class TributarioSql implements RepositorioTributario
     private function iva(PeriodoFiscal $periodo): array
     {
         $filas = $this->lineas($periodo)->whereNull('d.anulado_at')->whereIn('d.tipo', ['documentos', 'notas-credito', 'notas-debito'])
+            ->where(fn (Builder $q) => $q->where('d.tipo', '<>', 'notas-debito')
+                ->orWhereNull('d.datos_factura->nota_debito_aplicada')->orWhere('d.datos_factura->nota_debito_aplicada', '1'))
             ->select('d.modulo', 'com_lineas.tasa')
             ->selectRaw("sum(case when d.tipo = 'notas-credito' then -com_lineas.subtotal else com_lineas.subtotal end) as base")
             ->selectRaw("sum(case when d.tipo = 'notas-credito' then -com_lineas.impuesto else com_lineas.impuesto end) as impuesto")
@@ -141,6 +143,8 @@ final readonly class TributarioSql implements RepositorioTributario
     {
         $filas = $this->tabla('com_documentos')->whereBetween('com_documentos.fecha', [$periodo->desde, $periodo->hasta])
             ->whereIn('com_documentos.tipo', ['documentos', 'notas-credito', 'notas-debito', 'retenciones'])
+            ->where(fn (Builder $q) => $q->where('com_documentos.tipo', '<>', 'notas-debito')
+                ->orWhereNull('com_documentos.datos_factura->nota_debito_aplicada')->orWhere('com_documentos.datos_factura->nota_debito_aplicada', '1'))
             ->leftJoin('erp_clientes as c', 'c.id', '=', 'com_documentos.id_cliente')
             ->leftJoin('personas as persona_cliente', 'persona_cliente.id', '=', 'c.id_persona')
             ->leftJoin('tipos_identificacion as tipo_cliente', 'tipo_cliente.id', '=', 'persona_cliente.id_tipo_identificacion')

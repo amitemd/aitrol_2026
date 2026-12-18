@@ -101,7 +101,7 @@ fn captura(c: Captura<'_>) -> String {
     let Captura { titulo, regreso, etiqueta_regreso, periodo, accion, titulo_datos, datos, lineas, observacion, adicional, recursos, resumen, resumen_extra, guardar, descuento, historial } = c;
     let fila = fila(descuento, historial);
     format!(r#"<link rel="stylesheet" href="/factura-venta.css"><div class="app-content factura-venta py-3 py-lg-4"><div class="container-fluid">
-      <header class="factura-cabecera"><div><a href="{regreso}"><i class="bi bi-arrow-left" aria-hidden="true"></i> {etiqueta_regreso}</a><h1>{titulo}</h1><p>Período {periodo} · USD</p></div></header>
+      <header class="factura-cabecera"><div><a href="{regreso}" data-workspace-link="{clave_regreso}" data-workspace-label="{etiqueta_regreso}" data-workspace-forward><i class="bi bi-arrow-left" aria-hidden="true"></i> {etiqueta_regreso}</a><h1>{titulo}</h1><p>Período {periodo} · USD</p></div></header>
       <form class="factura-distribucion" method="post" action="{accion}" data-orden-compra data-formulario-extension>
         <div class="factura-cuerpo"><div class="alert alert-danger mb-0" role="alert" data-orden-error hidden></div>
           <section class="factura-seccion" aria-labelledby="orden-datos"><h2 id="orden-datos"><i class="bi bi-receipt" aria-hidden="true"></i> {titulo_datos}</h2>{datos}</section>
@@ -112,7 +112,7 @@ fn captura(c: Captura<'_>) -> String {
         <aside class="factura-resumen" aria-labelledby="orden-resumen"><section class="factura-seccion"><h2 id="orden-resumen"><i class="bi bi-calculator" aria-hidden="true"></i> {resumen}</h2>
           <dl class="factura-totales" aria-live="polite"><div><dt>Subtotal sin impuestos</dt><dd data-orden-total="subtotal">$0,00</dd></div><div><dt>Impuesto</dt><dd data-orden-total="impuesto">$0,00</dd></div><div class="factura-total"><dt>Total</dt><dd data-orden-total="total">$0,00</dd></div></dl>{resumen_extra}
           <button class="btn btn-primary w-100" type="submit"><i class="bi bi-check2-circle me-1" aria-hidden="true"></i>{guardar}</button></section></aside>
-      </form></div></div>{recursos}"#)
+      </form></div></div>{recursos}"#, clave_regreso=if regreso==RUTA_ORDENES {ORDEN} else {"compras.presupuestos.index"})
 }
 
 fn fila(con_descuento: bool, historial: bool) -> String {

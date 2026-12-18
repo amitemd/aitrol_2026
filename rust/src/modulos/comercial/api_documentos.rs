@@ -1,6 +1,6 @@
 //! Consultas versionadas de documentos comerciales que conservan el contrato Laravel.
 use super::{
-    compra, dominio,
+    anulacion, compra, dominio, retencion, venta,
     recepcion::compatibilidad,
     reportes_web::{codificar, decimal},
     solicitudes,
@@ -120,6 +120,10 @@ pub(super) fn rutas() -> Router<Estado> {
                 )
         })
         .route("/api/v1/compras/ordenes-compra", post(guardar_orden))
+        .route("/api/v1/compras/retenciones",post(|s,h,q,r|guardar_retencion(s,h,q,r,true)))
+        .route("/api/v1/ventas/retenciones",post(|s,h,q,r|guardar_retencion(s,h,q,r,false)))
+        .route("/api/v1/compras/retenciones/{registro}/anular",post(|s,h,id,q,r|anular_retencion(s,h,id,q,r,true)))
+        .route("/api/v1/ventas/retenciones/{registro}/anular",post(|s,h,id,q,r|anular_retencion(s,h,id,q,r,false)))
 }
 
 fn periodo(db: &mut Conexion, valor: &Value) -> Result<Option<u16>, Error> {
@@ -431,4 +435,41 @@ async fn guardar_orden(
         },
     )
     .await
+}
+
+async fn guardar_retencion(State(estado):State<Estado>,headers:HeaderMap,Query(q):Query<Filtros>,request:Request,compra:bool)->Response {
+    let entrada=match api::documento(request).await {Ok(v)=>completar_contexto(v,&q),Err(r)=>return r};
+    let registro=if compra {REGISTROS[4]} else {REGISTROS[10]};
+    let alcance=if compra {"compras:escribir"} else {"ventas:escribir"};
+    let fiscal=venta::Fiscal{inicio:estado.inicio_retencion,..estado.fiscal};
+    let proyecto=estado.raiz_proyecto.clone();
+    api::ejecutar_con_alcance(estado,headers,registro.permiso,Accion::Escribir,alcance,move|db,c|{
+        let a=solicitudes::ambito_api(db,&c,&entrada)?;
+        let (hoy,_)=fecha(db)?;
+        let fecha_documento=entrada["fecha"].as_str().filter(|f|aitrol::fiscal::fecha_iso_valida(f)).ok_or(Error::Campo("fecha","Selecciona una fecha válida."))?;
+        let p=periodo(db,&entrada["periodo"])?.unwrap_or_else(||fecha_documento[..4].parse().unwrap());
+        let ambito=dominio::Ambito{empresa:a.empresa,sucursal:a.sucursal,periodo:p};
+        let id=if compra {retencion::guardar(db,&ambito,c.usuario,&hoy,fiscal,&entrada,&proyecto).map_err(compatibilidad)?.id} else {retencion::guardar_recibida(db,&ambito,c.usuario,&hoy,&entrada).map_err(compatibilidad)?};
+        let datos=documento(db,registro,a.empresa,a.sucursal,Some(p),id,false)?;
+        Ok((StatusCode::CREATED,[(header::LOCATION,format!("{}/api/v1/{}/retenciones/{id}",c.origen,registro.modulo))],Json(json!({"data":datos}))).into_response())
+    }).await
+}
+
+fn completar_contexto(mut entrada:Value,q:&Filtros)->Value {
+    for campo in ["id_sucursal","periodo"] {if entrada[campo].is_null()&&let Some(v)=q.get(campo){entrada[campo]=json!(v);}}
+    entrada
+}
+
+async fn anular_retencion(State(estado):State<Estado>,headers:HeaderMap,Path(id):Path<String>,Query(q):Query<Filtros>,request:Request,compra:bool)->Response {
+    let entrada=match api::documento(request).await {Ok(v)=>completar_contexto(v,&q),Err(r)=>return r};
+    let registro=if compra {REGISTROS[4]} else {REGISTROS[10]};let alcance=if compra {"compras:escribir"} else {"ventas:escribir"};
+    api::ejecutar_con_alcance(estado,headers,registro.permiso,Accion::Actualizar,alcance,move|db,c| {
+        let a=solicitudes::ambito_api(db,&c,&entrada)?;let id=super::http::id_documento(&id).ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+        let texto=db.sql("CHAR","TEXT");let fecha_documento:String=db.exec_first(format!("SELECT CAST(fecha AS {texto}) FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=? AND modulo=? AND tipo='retenciones'"),(a.empresa,a.sucursal,id,registro.modulo))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+        let p=periodo(db,&entrada["periodo"])?.unwrap_or_else(||fecha_documento[..4].parse().unwrap());let (hoy,_)=fecha(db)?;let ambito=dominio::Ambito{empresa:a.empresa,sucursal:a.sucursal,periodo:p};
+        let resultado=if compra {anulacion::anular_retencion_compra(db,&ambito,c.usuario,&hoy,id,&entrada)}else{anulacion::anular_retencion_recibida(db,&ambito,c.usuario,&hoy,id,&entrada)};
+        resultado.map_err(compatibilidad)?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+        let datos=documento(db,registro,a.empresa,a.sucursal,Some(p),id,false)?;
+        Ok(Json(json!({"data":datos})).into_response())
+    }).await
 }

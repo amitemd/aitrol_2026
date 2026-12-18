@@ -70,6 +70,7 @@ pub fn rutas() -> axum::Router<Estado> {
     .merge(super::api_documentos::rutas())
     .merge(super::electronicos::rutas())
     .merge(super::nota_credito::rutas())
+    .merge(super::nota_debito::rutas())
     .route("/compras/retenciones/crear", get(formulario_retencion))
     .route("/compras/retenciones/opciones/{catalogo}", get(opciones_retencion))
     .route("/compras/retenciones/catalogo", get(catalogo_retenciones))

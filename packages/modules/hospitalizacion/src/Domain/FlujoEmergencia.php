@@ -2,8 +2,58 @@
 
 namespace Aitrol\Hospitalizacion\Domain;
 
+use Illuminate\Support\Str;
+
 final class FlujoEmergencia
 {
+    /** @return array{string, string} */
+    public static function etiquetaHistorial(string $tipo, string $campo): array
+    {
+        return self::CAMPOS[$tipo][$campo] ?? [match ($campo) {
+            'examen_fisico' => 'Examen físico',
+            'problema' => 'Enfermedad o problema actual',
+            'presuntivo' => 'Diagnóstico presuntivo / CIE-10',
+            'definitivo' => 'Diagnóstico definitivo / CIE-10',
+            'llegada' => 'Forma de llegada',
+            'fuente' => 'Fuente de información',
+            'entrega' => 'Institución o persona que entrega al paciente',
+            'tel_entrega' => 'Teléfono de quien entrega',
+            'contacto' => 'En caso necesario llamar a',
+            'direccion_contacto' => 'Dirección del contacto',
+            'tel_contacto' => 'Teléfono del contacto',
+            'condicion' => 'Condición de llegada',
+            'evento_fecha' => 'Fecha y hora del evento',
+            'evento_lugar' => 'Lugar del evento',
+            'evento_direccion' => 'Dirección del evento',
+            'custodia' => 'Custodia policial',
+            'notificacion' => 'Notificación',
+            'intoxicacion' => 'Intoxicación u otro evento',
+            'aliento' => 'Sugestivo de aliento alcohólico',
+            'evento_nota' => 'Observaciones del evento',
+            'peso' => 'Peso (kg)',
+            'talla' => 'Talla (m)',
+            'perimetro' => 'Perímetro cefálico (cm)',
+            'glicemia' => 'Glicemia capilar (mg/dl)',
+            'pupila_der' => 'Reacción pupila derecha',
+            'pupila_izq' => 'Reacción pupila izquierda',
+            'capilar' => 'Tiempo de llenado capilar',
+            'trauma' => 'Hallazgos de trauma o paciente crítico',
+            'cesareas' => 'Cesáreas',
+            'fum' => 'Fecha de última menstruación',
+            'semanas' => 'Semanas de gestación',
+            'fcf' => 'Frecuencia cardiaca fetal',
+            'ruptura' => 'Ruptura de membranas',
+            'afu' => 'AFU',
+            'presentacion' => 'Presentación',
+            'dilatacion' => 'Dilatación',
+            'pelvis' => 'Pelvis viable',
+            'sangrado' => 'Sangrado vaginal',
+            'score_mama' => 'Score MAMÁ',
+            'embarazo' => 'Observaciones de embarazo y parto',
+            default => Str::ucfirst(str_replace('_', ' ', $campo)),
+        }, ''];
+    }
+
     public const FASES = [
         'sin_triaje' => 'Sin triaje',
         'espera' => 'En espera',

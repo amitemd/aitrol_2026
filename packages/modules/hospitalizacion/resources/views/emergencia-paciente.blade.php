@@ -85,10 +85,10 @@
                 <ol class="hosp-timeline hosp-ed-timeline">
                     @foreach($historial as $evento)
                         <li>
-                            <strong>{{ Flujo::EVENTOS[$evento->tipo] }}</strong>
+                            <strong>{{ Flujo::EVENTOS[$evento->tipo] ?? 'Registro de Emergencia' }}</strong>
                             <small>{{ $evento->autor }} · @include('hospitalizacion::fecha', ['fecha' => $evento->created_at])</small>
                             @if($evento->tipo === 'triaje')
-                                <span class="hosp-ed-priority hosp-ed-level-{{ $evento->nivel }}">{{ $evento->nivel }} · {{ Flujo::NIVELES[$evento->nivel] }}</span>
+                                <span class="hosp-ed-priority hosp-ed-level-{{ $evento->nivel }}">{{ $evento->nivel }} · {{ Flujo::NIVELES[$evento->nivel] ?? 'Sin clasificar' }}</span>
                             @endif
                             @if(isset($evento->contenido['clasificacion']))
                                 @php($clasificacion = $evento->contenido['clasificacion'])
@@ -119,14 +119,15 @@
                                     </dl>
                                 </div>
                             @endif
-                            @if($evento->contenido['nota'])
+                            @if(is_scalar($evento->contenido['nota'] ?? null) && filled($evento->contenido['nota']))
                                 <p class="amb-catalog-detail">{{ $evento->contenido['nota'] }}</p>
                             @endif
-                            @if($evento->contenido['campos'] !== [])
+                            @if(!empty($evento->contenido['campos']) && is_array($evento->contenido['campos']))
                                 <dl class="hosp-ed-event-facts">
                                     @foreach($evento->contenido['campos'] as $id => $valor)
-                                        @php([$etiqueta, $unidad] = Flujo::CAMPOS[$evento->tipo][$id])
-                                        <div><dt>{{ $etiqueta }}</dt><dd class="amb-catalog-detail @if($unidad !== '') hosp-numeric @endif">{{ $id === 'toma' ? str_replace('T', ' ', $valor) : $valor }}@if($unidad !== '') <span class="hosp-unit-symbol">{{ $unidad }}</span>@endif</dd></div>
+                                        @continue(!is_scalar($valor) || blank($valor))
+                                        @php([$etiqueta, $unidad] = Flujo::etiquetaHistorial($evento->tipo, (string) $id))
+                                        <div><dt>{{ $etiqueta }}</dt><dd class="amb-catalog-detail @if($unidad !== '') hosp-numeric @endif">{{ in_array($id, ['toma', 'evento_fecha'], true) ? str_replace('T', ' ', (string) $valor) : $valor }}@if($unidad !== '') <span class="hosp-unit-symbol">{{ $unidad }}</span>@endif</dd></div>
                                     @endforeach
                                 </dl>
                             @endif

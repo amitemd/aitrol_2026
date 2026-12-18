@@ -5,4 +5,5 @@
     'icono' => $icono,
     'crearUrl' => $crearUrl ?? null,
     'crearTexto' => $crearTexto ?? null,
+    'crearWorkspace' => $crearWorkspace ?? null,
 ])

@@ -278,8 +278,9 @@ fn totales(filas: &[Resumen]) -> [i128; 3] {
 
 fn consultar_reporte(db:&mut Conexion,clave:&str,a:&Ambito,f:&Filtros<'_>)->Result<Vec<Resumen>,Error> {
     let (sql,p)=condicion(clave,a,f,false);
+    let aplicada=super::nota_debito::aplicada_sql(db,"com_documentos");
     let entero=db.sql("SIGNED","BIGINT");
-    Ok(db.exec(format!("SELECT tipo,anulado_at IS NOT NULL AS anulado,COUNT(*),CAST(SUM(subtotal) AS {entero}),CAST(SUM(impuesto) AS {entero}),CAST(SUM(total) AS {entero}) {sql} GROUP BY tipo,anulado_at IS NOT NULL ORDER BY tipo,anulado"),Params::Positional(p))?)
+    Ok(db.exec(format!("SELECT tipo,anulado_at IS NOT NULL AS anulado,COUNT(*),CAST(SUM(subtotal) AS {entero}),CAST(SUM(impuesto) AS {entero}),CAST(SUM(total) AS {entero}) {sql} AND (tipo<>'notas-debito' OR {aplicada}) GROUP BY tipo,anulado_at IS NOT NULL ORDER BY tipo,anulado"),Params::Positional(p))?)
 }
 
 fn csv_reporte(modulo:Modulo,filas:&[Resumen])->Response {

@@ -30,6 +30,7 @@ use tokio::sync::Semaphore;
 
 const SESION: Duration = Duration::from_secs(1800);
 const BLOQUEO: Duration = Duration::from_secs(300);
+pub(crate) mod formularios_web;
 
 #[cfg(test)]
 pub(crate) type SimuladorSri = dyn Fn(&str, &str) -> (u16, String) + Send + Sync;
@@ -37,6 +38,7 @@ pub(crate) type SimuladorSri = dyn Fn(&str, &str) -> (u16, String) + Send + Sync
 #[derive(Clone)]
 pub(crate) struct Estado {
     pub(crate) base: Base,
+    pub(crate) empresa_formularios: Option<u64>,
     cartera: [bool; 2],
     pub(crate) fiscal: crate::modulos::comercial::venta::Fiscal,
     pub(crate) sri_envio_produccion: bool,
@@ -382,6 +384,7 @@ async fn rutas_con_base(
     };
     let estado = Estado {
         base,
+        empresa_formularios: None,
         fiscal: crate::modulos::comercial::venta::Fiscal {
             ambiente: valor_fiscal("SRI_AMBIENTE", "1").parse().unwrap_or_default(),
             inicio: valor_fiscal("SRI_SECUENCIAL_INICIAL", "1").parse().unwrap_or_default(),
@@ -1131,6 +1134,7 @@ mod pruebas {
     pub(super) fn estado_prueba() -> Estado {
         Estado {
             base: Base::Maria(mysql::Opts::default()),
+            empresa_formularios: None,
             cartera: [false; 2],
             fiscal: crate::modulos::comercial::venta::Fiscal { ambiente: 1, inicio: 1 },
             sri_envio_produccion: false,
@@ -2189,6 +2193,72 @@ mod pruebas {
             }
             assert!(!lista.contains("Cobrado · USD"));
             pedir("POST",&origen,&sesion,r#"{"alcance":"total","motivo":"Duplicada"}"#,409);
+            // Una segunda factura mantiene independiente la prueba de débitos y las devoluciones anteriores.
+            let identidad_debito=aitrol::fiscal::identidad(aitrol::fiscal::DatosEmision{fecha:&fecha_factura,tipo:aitrol::fiscal::TipoDocumento::Factura,ruc:&ruc,ambiente:1,establecimiento:"001",punto_emision:"002",secuencial:87,codigo_numerico:11111111}).unwrap();
+            let factura_debito:u64=db.exec_first("INSERT INTO com_documentos (id_empresa,id_sucursal,modulo,tipo,numero,emisor,id_cliente,tercero,fecha,subtotal,impuesto,total) VALUES (?,?,'ventas','documentos',?,0,?,'Comprador',?,1000,150,1150) RETURNING id",(empresa,sucursal,&identidad_debito.numero,id_cliente,&fecha_factura)).unwrap().unwrap();
+            let autorizado:String=db.exec_first("SELECT xml_autorizado FROM com_sri_consultas WHERE id_empresa=? AND id_documento=? AND xml_autorizado IS NOT NULL AND estado='AUTORIZADO' ORDER BY id DESC LIMIT 1",(empresa,factura)).unwrap().unwrap();
+            let autorizado=autorizado.replace(&identidad.clave_acceso,&identidad_debito.clave_acceso).replace(&format!("<secuencial>{}</secuencial>",&identidad.clave_acceso[30..39]),"<secuencial>000000087</secuencial>");
+            db.exec_drop("INSERT INTO com_sri_consultas (id_empresa,id_documento,id_usuario,estado,mensajes,xml_autorizado,created_at) VALUES (?,?,?,'AUTORIZADO','[]',?,CURRENT_TIMESTAMP)",(empresa,factura_debito,propio,&autorizado)).unwrap();
+            let reglas:String=db.exec_first("SELECT reglas FROM co_integraciones WHERE id_empresa=?",(empresa,)).unwrap().unwrap();
+            let mut reglas:serde_json::Value=serde_json::from_str(&reglas).unwrap();reglas["clientes"]=json!(clientes);reglas["ventas"]=json!(ventas);reglas["impuesto_ventas"]=json!(iva);
+            let retencion_ventas=insertar(&mut db,"ND-RET-VENTA","activo",false);reglas["retencion_ventas"]=json!(retencion_ventas);
+            db.exec_drop("UPDATE co_integraciones SET reglas=? WHERE id_empresa=?",(reglas.to_string(),empresa)).unwrap();
+            db.exec_drop("INSERT INTO erp_parametros_fiscales (id_empresa,concepto,codigo,nombre,unidad,valor,vigente_desde,activo) VALUES (?,'iva','4','IVA 15%','porcentaje',15,?,TRUE) ON CONFLICT (id_empresa,concepto,codigo,vigente_desde) DO UPDATE SET valor=15,activo=TRUE",(empresa,&fecha_factura)).unwrap();
+            let alta="/ventas/notas-debito";
+            assert!(pedir("GET",&format!("{alta}/crear?origen={factura_debito}"),&sesion,"",200).contains("factura-resumen"));
+            let datos=json!({"id_documento_origen":factura_debito,"motivo":"Intereses de prueba","importe":"10.00","codigo_iva":4,"clave_operacion":"0a969f51-da26-4f1d-a658-a965460b5710"}).to_string();
+            pedir("POST",alta,&sesion_ajena,&datos,404);
+            let respuesta=pedir("POST",alta,&sesion,&datos,201);let respuesta:serde_json::Value=serde_json::from_str(respuesta.split_once("\r\n\r\n").unwrap().1).unwrap();let nota=respuesta["data"]["id"].as_u64().unwrap();
+            let repetida=pedir("POST",alta,&sesion,&datos,201);assert!(repetida.contains(&format!(r#""id":{nota}"#)));
+            let ruta=format!("{bandeja}/notas-debito/{nota}");
+            assert!(pedir("GET",&format!("{ruta}/xml/generado"),&sesion,"",200).contains("<notaDebito"));
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM co_asientos WHERE id_empresa=? AND id_origen=? AND origen='comercial.documento'",(empresa,nota)).unwrap(),Some(0));
+            let lista_debito=format!("/ventas/documentos?q={}",identidad_debito.numero);
+            assert!(pedir("GET",&lista_debito,&sesion,"",200).contains("Por cobrar · USD 11.50"));
+            pedir("POST",&format!("{ruta}/accion/firmar"),&sesion,"{}",200);
+            pedir("POST",&format!("{ruta}/accion/reprocesar"),&sesion,"{}",200);
+            assert!(pedir("POST",&format!("{ruta}/accion/consultar"),&sesion,"{}",200).contains("Nota autorizada y aplicada"));
+            pedir("POST",&format!("{ruta}/accion/aplicar"),&sesion,"{}",200);
+            let partidas:Vec<(u64,u64,u64)>=db.exec("SELECT l.id_cuenta,l.debe,l.haber FROM co_asientos a JOIN co_lineas l ON l.id_empresa=a.id_empresa AND l.id_asiento=a.id WHERE a.id_empresa=? AND a.origen='comercial.documento' AND a.id_origen=? ORDER BY l.id",(empresa,nota)).unwrap();
+            assert_eq!(partidas,vec![(clientes,1150,0),(ventas,0,1000),(iva,0,150)]);
+            assert!(pedir("GET",&lista_debito,&sesion,"",200).contains("Por cobrar · USD 23.00"));
+
+            // El simulador devuelve ahora una nota recibida, firmada con el certificado sintético de prueba.
+            let (proveedor_ruc,ruc_proveedor,nombre_proveedor):(u64,String,String)=db.exec_first("SELECT id,identificacion,nombre FROM erp_proveedores WHERE id_empresa=? AND identificacion='1792049504001'",(empresa,)).unwrap().unwrap();
+            let (compra_ruc,numero_compra):(u64,String)=db.exec_first("SELECT id,numero FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND modulo='compras' AND tipo='documentos' AND id_proveedor=? ORDER BY id DESC LIMIT 1",(empresa,sucursal,proveedor_ruc)).unwrap().unwrap();
+            let identidad_proveedor=aitrol::fiscal::identidad(aitrol::fiscal::DatosEmision{fecha:&fecha_factura,tipo:aitrol::fiscal::TipoDocumento::NotaDebito,ruc:&ruc_proveedor,ambiente:1,establecimiento:"001",punto_emision:"002",secuencial:89,codigo_numerico:23456789}).unwrap();
+            let (clave,xml): (String,String)=db.exec_first("SELECT datos_factura->>'clave_acceso',datos_factura->>'xml_generado' FROM com_documentos WHERE id_empresa=? AND id=?",(empresa,nota)).unwrap().unwrap();
+            let xml=xml.replace(&clave,&identidad_proveedor.clave_acceso).replace(&format!("<ruc>{ruc}</ruc>"),&format!("<ruc>{ruc_proveedor}</ruc>"))
+                .replace(&format!("<razonSocial>{}</razonSocial>",crate::vista_acceso::escapar(&razon)),&format!("<razonSocial>{}</razonSocial>",crate::vista_acceso::escapar(&nombre_proveedor)))
+                .replace(&format!("<secuencial>{}</secuencial>",&clave[30..39]),"<secuencial>000000089</secuencial>")
+                .replace(&identidad_debito.numero,&numero_compra).replace("<tipoIdentificacionComprador>05</tipoIdentificacionComprador>","<tipoIdentificacionComprador>04</tipoIdentificacionComprador>")
+                .replace("<razonSocialComprador>Comprador</razonSocialComprador>",&format!("<razonSocialComprador>{}</razonSocialComprador>",crate::vista_acceso::escapar(&razon)))
+                .replace("<identificacionComprador>0912345678</identificacionComprador>",&format!("<identificacionComprador>{ruc}</identificacionComprador>"));
+            let xml=crate::modulos::comercial::firmar_nota_debito_prueba(&cifrado,&xml);
+            servicios_sri.lock().unwrap().push(("recepción",xml));
+            let alta="/compras/notas-debito";let datos=json!({"id_documento_origen":compra_ruc,"clave_acceso":identidad_proveedor.clave_acceso}).to_string();
+            pedir("POST",alta,&sesion_ajena,&datos,404);
+            let recibida=pedir("POST",alta,&sesion,&datos,201);let recibida:serde_json::Value=serde_json::from_str(recibida.split_once("\r\n\r\n").unwrap().1).unwrap();let recibida=recibida["data"]["id"].as_u64().unwrap();
+            assert!(pedir("GET",&format!("{alta}/{recibida}/xml"),&sesion,"",200).contains("AUTORIZADO"));
+            pedir("GET",&format!("{alta}/{recibida}/xml"),&sesion_ajena,"",404);
+            let partidas:Vec<(u64,u64,u64)>=db.exec("SELECT l.id_cuenta,l.debe,l.haber FROM co_asientos a JOIN co_lineas l ON l.id_empresa=a.id_empresa AND l.id_asiento=a.id WHERE a.id_empresa=? AND a.origen='comercial.documento' AND a.id_origen=? ORDER BY l.id",(empresa,recibida)).unwrap();
+            assert_eq!(partidas,vec![(por_pagar,0,1150),(gasto,1000,0),(impuesto_compras,150,0)]);
+            let repetida=pedir("POST",alta,&sesion,&datos,201);assert!(repetida.contains(&format!(r#""id":{recibida}"#)));
+
+            pedir("POST",&format!("/ventas/documentos/{factura_debito}/contabilizar"),&sesion,"{}",200);
+            let retener_api=emitir(&mut db,&format!("retenciones-{sufijo}"),r#"["ventas:leer","ventas:escribir"]"#);
+            let retencion=json!({"id_sucursal":sucursal,"id_documento_origen":factura_debito,"numero":"RET-API-ND","fecha":fecha_factura,"lineas":[{"descripcion":"Retención recibida de prueba","tipo_retencion":"renta","codigo_retencion":"303","porcentaje_retencion":"10.00"}]}).to_string();
+            pedir("POST","/api/v1/ventas/retenciones",&solo_lectura_api,&retencion,403);
+            let respuesta=pedir("POST","/api/v1/ventas/retenciones",&retener_api,&retencion,201);let respuesta:serde_json::Value=serde_json::from_str(respuesta.split_once("\r\n\r\n").unwrap().1).unwrap();let retencion=respuesta["data"]["id"].as_u64().unwrap();
+            assert_eq!(db.exec_first::<u64,_>("SELECT total FROM com_documentos WHERE id_empresa=? AND id=?",(empresa,retencion)).unwrap(),Some(100));
+            pedir("POST",&format!("/api/v1/ventas/retenciones/{retencion}/anular?id_sucursal={sucursal}"),&retener_api,r#"{"motivo":"Anulación de prueba API"}"#,200);
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM co_asientos WHERE id_empresa=? AND id_origen=? AND origen='comercial.anulacion'",(empresa,retencion)).unwrap(),Some(1));
+
+            let archivo="/proveedores/documentos/liquidaciones-de-compra";
+            let liquidacion:u64=db.exec_first("INSERT INTO com_documentos (id_empresa,id_sucursal,modulo,tipo,numero,id_proveedor,tercero,fecha,subtotal,impuesto,total) VALUES (?,?,'compras','liquidaciones','LIQ-SINTETICA',?,'Proveedor de prueba',?,1000,150,1150) RETURNING id",(empresa,sucursal,proveedor,&fecha_factura)).unwrap().unwrap();
+            assert!(pedir("GET",archivo,&sesion,"",200).contains("LIQ-SINTETICA"));
+            assert!(pedir("GET",&format!("{archivo}/{liquidacion}"),&sesion,"",200).contains("factura-resumen"));
+            pedir("GET",&format!("{archivo}/{liquidacion}"),&sesion_ajena,"",404);
         }).await.unwrap();
         servidor.abort();
     }

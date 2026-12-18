@@ -346,9 +346,10 @@ fn responder(db: &mut Conexion, sesion: &Sesion, configuracion: &Configuracion, 
             let (hoy, _) = infraestructura::fecha(db)?;
             let desde = if anio { format!("{}-01-01", &hoy[..4]) } else { format!("{}-01", &hoy[..7]) };
             let (tipo, link, titulo) = if ventas { ("ventas", VENTAS, "Ventas netas") } else { ("compras", COMPRAS, "Compras netas") };
+            let aplicada=crate::modulos::comercial::nota_debito::aplicada_sql(db,"com_documentos");
             let (total, cantidad): (i64,u64) = db.exec_first(format!("SELECT CAST(COALESCE(SUM(CASE WHEN tipo='notas-credito' THEN -CAST(total AS {entero}) ELSE CAST(total AS {entero}) END),0) AS {entero}),COUNT(*)
                 FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND modulo=? AND tipo IN ('documentos','notas-credito','notas-debito')
-                AND anulado_at IS NULL AND fecha BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)"),
+                AND anulado_at IS NULL AND fecha BETWEEN CAST(? AS DATE) AND CAST(? AS DATE) AND (tipo<>'notas-debito' OR {aplicada})"),
                 (empresa,sesion.sucursal()?,tipo,&desde,&hoy))?.ok_or(Error::Base)?;
             enlace(&format!("{titulo} de la sucursal activa del {desde} al {hoy}: **{}** en {cantidad} documentos vigentes.",importe(total.into(),"USD")),link)
         }

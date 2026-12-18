@@ -33,6 +33,9 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     match argumentos.next() {
         None => servidor(false)?,
         Some(comando) if comando == "--nativo" && argumentos.next().is_none() => servidor(true)?,
+        Some(comando) if comando == "formularios-web" && argumentos.next().is_none() => {
+            nativo::formularios_web::ejecutar()?;
+        }
         Some(comando) if comando == "verificar-clave" && argumentos.next().is_none() => {
             return Ok(credenciales::verificar(io::stdin().lock())?);
         }

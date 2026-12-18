@@ -162,8 +162,9 @@ fn calcular(
 ) -> Result<(Value, Value, Value), Error> {
     let t = db.sql("CHAR", "TEXT");
     let n = db.sql("SIGNED", "BIGINT");
-    let lineas="FROM com_lineas l JOIN com_documentos d ON d.id_empresa=l.id_empresa AND d.id=l.id_documento
-        WHERE d.id_empresa=? AND d.fecha BETWEEN ? AND ? AND d.anulado_at IS NULL";
+    let aplicada=crate::modulos::comercial::nota_debito::aplicada_sql(db,"d");
+    let lineas=format!("FROM com_lineas l JOIN com_documentos d ON d.id_empresa=l.id_empresa AND d.id=l.id_documento
+        WHERE d.id_empresa=? AND d.fecha BETWEEN ? AND ? AND d.anulado_at IS NULL AND (d.tipo<>'notas-debito' OR {aplicada})");
     let parametros = (empresa, desde, hasta);
     let mut filas = Vec::new();
     let mut notas = Vec::new();
@@ -261,7 +262,7 @@ fn calcular(
                 LEFT JOIN personas p ON p.id=c.id_persona LEFT JOIN tipos_identificacion ti ON ti.id=p.id_tipo_identificacion
                 LEFT JOIN erp_proveedores r ON r.id_empresa=d.id_empresa AND r.id=d.id_proveedor
                 LEFT JOIN com_documentos o ON o.id_empresa=d.id_empresa AND o.id=d.id_documento_origen
-                WHERE d.id_empresa=? AND d.fecha BETWEEN ? AND ? AND d.tipo IN ('documentos','notas-credito','notas-debito','retenciones')
+                WHERE d.id_empresa=? AND d.fecha BETWEEN ? AND ? AND d.tipo IN ('documentos','notas-credito','notas-debito','retenciones') AND (d.tipo<>'notas-debito' OR {aplicada})
                 ORDER BY d.fecha,d.id"),parametros)?;
             let (mut anulados, mut faltan) = (0, 0);
             for (

@@ -33,6 +33,10 @@ mod gestion;
 mod nomina;
 #[path = "rrhh_vistas.rs"]
 mod vistas;
+#[path = "rrhh_prestamos.rs"]
+mod prestamos;
+#[path = "rrhh_liquidaciones.rs"]
+mod liquidaciones;
 
 #[derive(Clone, Copy)]
 struct Seccion {
@@ -160,6 +164,8 @@ pub(crate) fn icono_menu(permiso: &str) -> Option<&'static str> {
 
 pub(crate) fn rutas() -> Router<Estado> {
     Router::new()
+        .merge(prestamos::rutas())
+        .merge(liquidaciones::rutas())
         .route("/personas/formularios/empleados", post(buscar_personas))
         .route("/rrhh/panel", get(indice))
         .route("/rrhh/empleados", get(indice).post(crear))

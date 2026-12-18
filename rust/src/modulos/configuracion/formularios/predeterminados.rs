@@ -51,6 +51,10 @@ impl Base {
         }
     }
 
+    pub(super) fn ruta(self) -> Option<&'static str> {
+        crate::modulos::panel::ruta_nativa(&format!("{}.create", self.permiso().trim_end_matches(".index")))
+    }
+
     pub(super) fn titulo(self) -> &'static str {
         match self {
             Self::Compra => "Compras · Nueva compra",

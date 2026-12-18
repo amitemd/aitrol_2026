@@ -26,9 +26,14 @@ fn cabecera(s: Seccion, crear: bool) -> String {
         s.icono, s.titulo
     );
     if crear {
-        write!(html, r#"<a href="{}/crear" class="btn btn-primary listado-cabecera-alta" data-ajax-open="{}" aria-label="{}">
+        let apertura = if matches!(s.clave, "empleados" | "prestamos") {
+            format!(r#"data-workspace-link="rrhh.{}.create" data-workspace-label="{}" data-workspace-forward"#, s.clave, s.alta)
+        } else {
+            format!(r#"data-ajax-open="{}""#, s.alta)
+        };
+        write!(html, r#"<a href="{}/crear" class="btn btn-primary listado-cabecera-alta" {apertura} aria-label="{}">
             <i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">{}</span></a>"#,
-            s.ruta, s.alta, s.alta, s.alta).unwrap();
+            s.ruta, s.alta, s.alta).unwrap();
     }
     html.push_str(FIN);
     html
@@ -96,6 +101,9 @@ pub(super) fn listado(
         )
         .unwrap();
     }
+    if matches!(s.clave, "empleados" | "incorporacion") && sesion.cuenta.permiso("rrhh.incorporacion.index", "leer") {
+        html.push_str(r#"<a class="btn btn-outline-primary" href="/rrhh/liquidaciones" data-workspace-link="rrhh.liquidaciones.index" data-workspace-label="Liquidaciones de empleados" data-workspace-forward>Liquidaciones de empleados</a>"#);
+    }
     write!(html, r#"</form><div class="table-responsive"><table class="table table-hover align-middle mb-0">
         <thead><tr><th scope="col">{encabezado}</th><th scope="col">Información</th>
         <th scope="col">Estado</th><th scope="col" class="text-end">Acciones</th></tr></thead><tbody>"#).unwrap();
@@ -127,6 +135,13 @@ pub(super) fn listado(
         estado_listado(&mut html, s, fila, hoy);
         html.push_str(r#"</td><td class="text-end">"#);
         acciones(&mut html, s, fila, puede_editar);
+        let id = numero(fila, "id");
+        if s.clave == "prestamos" {
+            write!(html, r#" <a class="btn btn-sm btn-outline-primary" href="/rrhh/prestamos/{id}/cuotas" data-workspace-link="rrhh.prestamos.{id}.cuotas" data-workspace-label="Plan de cuotas" data-workspace-forward>Cuotas</a>"#).unwrap();
+        }
+        if s.clave == "empleados" && sesion.cuenta.permiso("rrhh.incorporacion.index", "escribir") {
+            write!(html, r#" <a class="btn btn-sm btn-outline-primary" href="/rrhh/empleados/{id}/liquidacion" data-workspace-link="rrhh.empleados.{id}.liquidacion" data-workspace-label="Preparar liquidación" data-workspace-forward>Liquidar</a>"#).unwrap();
+        }
         html.push_str("</td></tr>");
     }
     if filas.is_empty() {

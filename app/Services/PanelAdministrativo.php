@@ -4,6 +4,7 @@ namespace App\Services;
 
 use Aitrol\Inventarios\Application\RepositorioInventario;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
@@ -231,6 +232,8 @@ final readonly class PanelAdministrativo
         $filas = $conexion->table('com_documentos')->where('id_empresa', $this->empresa->id())
             ->where('id_sucursal', $sucursal)->where('modulo', $modulo)->whereNull('anulado_at')
             ->whereBetween('fecha', [$desde, $hasta])->whereIn('tipo', ['documentos', 'notas-debito', 'notas-credito'])
+            ->where(fn (Builder $q) => $q->where('tipo', '<>', 'notas-debito')
+                ->orWhereNull('datos_factura->nota_debito_aplicada')->orWhere('datos_factura->nota_debito_aplicada', '1'))
             ->select('tipo')->selectRaw("$mes AS mes, SUM(total) AS importe")
             ->groupBy('tipo', 'mes')->get();
         if ($filas->isEmpty()) {

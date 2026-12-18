@@ -86,6 +86,9 @@ async fn ciclo_compras_proveedores(base: Base) {
         let resultado=pedir("PUT",&format!("{compras}/presupuestos"),&operador,carga.clone(),200);
         assert_eq!(resultado["data"]["disponible"],"100.00");let presupuesto=resultado["data"]["id"].as_u64().unwrap();
         let html=web("/compras/presupuestos",&cookie,200);assert!(html.contains("100.00")&&html.contains("Solicitar compra"));
+        let listado=web("/compras/ordenes-compra",&cookie,200);
+        for campo in ["data-workspace-link=\"compras.ordenes-compra.create\"","Nueva orden de compra","Creado por","Modificado el","Solicitudes","Presupuestos"] {assert!(listado.contains(campo),"{campo}");}
+        assert!(!listado.contains("data-ajax-open=\"Nueva orden de compra\""));
         for ruta in ["/compras/ordenes-compra/crear".to_owned(),format!("/compras/presupuestos/{presupuesto}/solicitar")] {
             let html=web(&ruta,&cookie,200);
             for clase in ["factura-distribucion","factura-resumen","factura-linea","data-orden-total=\"subtotal\"","data-orden-historial"] { assert!(html.contains(clase),"{ruta}: {clase}"); }

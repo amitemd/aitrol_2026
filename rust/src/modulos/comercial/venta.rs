@@ -480,6 +480,7 @@ pub(super) fn identidad(
     let (modulo, seccion, emisor) = match tipo {
         TipoDocumento::Factura => ("ventas", "documentos", "AND emisor = 0"),
         TipoDocumento::NotaCredito => ("ventas", "notas-credito", "AND emisor = 0"),
+        TipoDocumento::NotaDebito => ("ventas", "notas-debito", "AND emisor = 0"),
         TipoDocumento::Retencion => ("compras", "retenciones", ""),
         TipoDocumento::GuiaRemision => return Err(campo("emisor", "Usa la numeración de guías de Inventarios.")),
     };

@@ -10,13 +10,15 @@ const TIPOS: &[(&str, &str)] = &[
     ("", "Todos los tipos"),
     ("predeterminado", "Predeterminados"),
     ("personalizado", "Personalizados"),
+    ("sistema", "Plantillas del sistema"),
+    ("clinico", "Formularios clínicos"),
 ];
 const ESTADOS: &[(&str, &str)] = &[
     ("", "Todos los estados"),
     ("original", "Original"),
     ("borrador", "Borrador"),
     ("listo", "Lista para publicar"),
-    ("publicado", "Publicada"),
+    ("publicado", "Con versión publicada"),
 ];
 
 #[derive(Default)]
@@ -79,6 +81,14 @@ impl Filtros {
     fn activa(&self) -> bool {
         !self.texto.is_empty() || !self.tipo.is_empty() || !self.estado.is_empty()
     }
+
+    pub(super) fn coincide(&self, nombre: &str) -> bool {
+        self.texto.is_empty() || sin_acentos(nombre).contains(&sin_acentos(&self.texto))
+    }
+
+    pub(super) fn admite(&self, tipo: &str) -> bool {
+        (self.tipo.is_empty() || self.tipo == tipo) && matches!(self.estado, "" | "original")
+    }
 }
 
 const ACENTOS: [char; 6] = ['á', 'é', 'í', 'ó', 'ú', 'ü'];
@@ -116,7 +126,15 @@ struct Registro {
     modal: bool,
 }
 
-type Fila = (u64, String, u64, Option<u64>, Option<u64>, Option<String>, Option<String>);
+type Fila = (
+    u64,
+    String,
+    u64,
+    Option<u64>,
+    Option<u64>,
+    Option<String>,
+    Option<String>,
+);
 
 impl From<Fila> for Registro {
     fn from((id, titulo, revision, probada, publicada, titulo_publicado, modo): Fila) -> Self {
@@ -157,7 +175,7 @@ fn originales(
         .copied()
         .filter(|base| sesion.cuenta.permiso(base.permiso(), "actualizar"))
         .collect();
-    if filtros.tipo == "personalizado" || bases.is_empty() {
+    if !matches!(filtros.tipo, "" | "predeterminado") || bases.is_empty() {
         return Ok(Vec::new());
     }
     let columna = predeterminados::columna_base(db, "f");
@@ -182,7 +200,15 @@ fn originales(
     let mut registros = HashMap::new();
     for (id, titulo, revision, probada, publicada, titulo_publicado, clave) in filas {
         registros.entry(clave).or_insert_with(|| {
-            Registro::from((id, titulo, revision, probada, publicada, titulo_publicado, None))
+            Registro::from((
+                id,
+                titulo,
+                revision,
+                probada,
+                publicada,
+                titulo_publicado,
+                None,
+            ))
         });
     }
     let texto = sin_acentos(&filtros.texto);
@@ -197,8 +223,12 @@ fn originales(
                             .as_deref()
                             .is_some_and(|nombre| sin_acentos(nombre).contains(&texto))
                 });
-            (coincide && (filtros.estado.is_empty() || filtros.estado == estado(registro.as_ref())))
-                .then_some((base, registro))
+            (coincide
+                && (filtros.estado.is_empty()
+                    || filtros.estado == estado(registro.as_ref())
+                    || (filtros.estado == "publicado"
+                        && registro.as_ref().is_some_and(|r| r.publicada.is_some()))))
+            .then_some((base, registro))
         })
         .collect())
 }
@@ -210,7 +240,7 @@ fn personalizados(
     salto: u64,
     limite: usize,
 ) -> Result<Vec<Fila>, Error> {
-    if filtros.tipo == "predeterminado" || filtros.estado == "original" {
+    if !matches!(filtros.tipo, "" | "personalizado") || filtros.estado == "original" {
         return Ok(Vec::new());
     }
     let mut sql = format!(
@@ -220,7 +250,7 @@ fn personalizados(
     );
     let mut parametros = vec![empresa.into()];
     sql.push_str(match filtros.estado {
-        "publicado" => " AND v.revision=f.revision",
+        "publicado" => " AND v.revision IS NOT NULL",
         "listo" => " AND COALESCE(v.revision,0)<>f.revision AND f.revision_probada=f.revision",
         "borrador" => {
             " AND COALESCE(v.revision,0)<>f.revision AND COALESCE(f.revision_probada,0)<>f.revision"
@@ -276,6 +306,15 @@ pub(super) fn renderizar(
             .map(|fila| (None, Some(Registro::from(fila)))),
     );
     filtros_ui(html, filtros);
+    let mut biblioteca = String::new();
+    if filtros.pagina == 0 {
+        super::biblioteca::listado(&mut biblioteca, sesion, filtros);
+    }
+    if filas.is_empty() && !biblioteca.is_empty() {
+        html.push_str("</section>");
+        html.push_str(&biblioteca);
+        return Ok(());
+    }
 
     html.push_str(r#"<div class="table-responsive"><table class="table align-middle table-hover mb-0"><thead class="clientes-tabla-cabecera"><tr><th scope="col">Formulario</th><th scope="col">Tipo</th><th scope="col">Estado</th><th scope="col">Revisión publicada</th><th scope="col">Acciones</th></tr></thead><tbody>"#);
     if filas.is_empty() {
@@ -317,6 +356,7 @@ pub(super) fn renderizar(
         html.push_str("</nav>");
     }
     html.push_str("</section>");
+    html.push_str(&biblioteca);
     Ok(())
 }
 
@@ -324,7 +364,7 @@ fn filtros_ui(html: &mut String, filtros: &Filtros) {
     write!(html, r#"<section class="card clientes-directorio"><div class="card-header bg-body">
         <form method="get" action="{DISENO}" role="search" class="row g-2 align-items-end">
             <div class="col-12 col-lg"><label class="form-label" for="fd-listado-q">Buscar formulario</label>
-            <input type="search" class="form-control" id="fd-listado-q" name="q" maxlength="120" placeholder="Ej. Nueva compra" value="{}"></div>"#,
+            <input type="search" class="form-control" id="fd-listado-q" name="q" maxlength="120" placeholder="Nombre, módulo o código clínico" value="{}"></div>"#,
         e(&filtros.texto)).unwrap();
     for (clave, etiqueta, actual, opciones) in [
         ("tipo", "Tipo", filtros.tipo, TIPOS),
@@ -402,7 +442,14 @@ fn fila_ui(
     }
     let publicada = registro
         .and_then(|r| r.publicada)
-        .map_or("—".into(), |rev| rev.to_string());
+        .map_or("—".into(), |rev| {
+            let nombre = registro
+                .and_then(|r| r.titulo_publicado.as_deref())
+                .filter(|t| *t != titulo)
+                .map(|t| format!(r#"<small class="d-block mt-1">{}</small>"#, e(t)))
+                .unwrap_or_default();
+            format!(r#"<span class="badge text-bg-success">Versión {rev}</span>{nombre}"#)
+        });
     write!(
         html,
         r#"</td><td>{publicada}</td><td><div class="d-flex flex-wrap gap-2">"#
@@ -423,6 +470,17 @@ fn fila_ui(
         }
     }
     if let Some(r) = registro {
+        if let Some(base) = base
+            && r.publicada.is_some()
+            && sesion.cuenta.permiso(base.permiso(), "escribir")
+            && let Some(ruta) = base.ruta()
+        {
+            write!(
+                html,
+                r#"<a class="btn btn-sm btn-outline-success" href="{ruta}">Abrir publicada</a>"#
+            )
+            .unwrap();
+        }
         write!(
             html,
             r#"<a class="btn btn-sm btn-outline-secondary" href="{}">Sandbox</a>"#,
@@ -433,9 +491,14 @@ fn fila_ui(
             let url = filtros.url(&format!("{DISENO}/{}/apertura", r.id), None);
             write!(html, r#"<a class="btn btn-sm btn-outline-primary" href="{}"><i class="bi bi-window me-1" aria-hidden="true"></i>Configurar apertura</a>"#, e(&url)).unwrap();
         }
-        if base.is_none() && r.publicada.is_some() && sesion.cuenta.permiso(super::CATALOGO, "leer") {
+        if base.is_none() && r.publicada.is_some() && sesion.cuenta.permiso(super::CATALOGO, "leer")
+        {
             let url = format!("{}/{}", super::PUBLICADOS, r.id);
-            write!(html, r#"<a class="btn btn-sm btn-outline-success" href="{url}">Abrir publicada</a>"#).unwrap();
+            write!(
+                html,
+                r#"<a class="btn btn-sm btn-outline-success" href="{url}">Abrir publicada</a>"#
+            )
+            .unwrap();
             if sesion.cuenta.permiso(super::CATALOGO, "actualizar") {
                 write!(html, r#"<a class="btn btn-sm btn-outline-secondary" href="{url}/respuestas">Respuestas</a>"#).unwrap();
             }

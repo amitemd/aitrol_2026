@@ -7,8 +7,11 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use stdClass;
@@ -22,19 +25,89 @@ final class FormulariosDinamicosController extends Controller
 
     public function __construct(private readonly EmpresaActiva $empresa) {}
 
-    public function index(): View
+    public function requiereRust(): Response
     {
-        return view('configuracion::formularios-dinamicos', [
-            'formularios' => $this->formularios()->addSelect('formularios_dinamicos.*')
-                ->selectSub($this->ultimaRevision(), 'publicada')->orderByDesc('id')->paginate(20),
+        return response('El editor visual requiere el binario Aitrol Rust actualizado. Comprueba AITROL_RUST_BINARIO.', 503);
+    }
+
+    private function catalogo(string $nombre): array
+    {
+        $archivo = base_path("rust/src/modulos/configuracion/formularios/{$nombre}.json");
+
+        return is_file($archivo) ? json_decode(file_get_contents($archivo), true, flags: JSON_THROW_ON_ERROR) : [];
+    }
+
+    private function plantillas(): array
+    {
+        return array_filter($this->catalogo('plantillas'), fn (array $p): bool => Gate::allows('permiso', [$p['permiso'] ?? $p['id'], 'leer']));
+    }
+
+    public function modeloClinico(string $codigo): Response
+    {
+        $archivo = base_path("rust/src/modulos/clinica/expediente/modelos/{$codigo}.pdf");
+        abort_unless(isset($this->catalogo('modelos-clinicos')[$codigo]) && is_file($archivo), 404);
+
+        return response(file_get_contents($archivo), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="modelo-'.$codigo.'.pdf"',
+            'Cache-Control' => 'private, no-store',
         ]);
     }
 
-    public function editar(?int $id = null): View
+    public function index(Request $request): View
     {
-        $formulario = $id === null ? null : $this->buscar($id);
+        $busqueda = Str::substr(trim((string) $request->string('q')), 0, 120);
+        $publicados = $request->query('estado') === 'publicado';
+        $consulta = $this->formularios()->select('formularios_dinamicos.*')
+            ->selectSub($this->ultimaRevision(), 'publicada')
+            ->selectSub(DB::table('formularios_versiones as v')->select('v.titulo')
+                ->whereColumn('v.id_formulario', 'formularios_dinamicos.id')->orderByDesc('v.revision')->limit(1), 'titulo_publicado');
+        if ($publicados) {
+            $consulta->whereExists(DB::table('formularios_versiones')->whereColumn('id_formulario', 'formularios_dinamicos.id'));
+        }
+        if ($busqueda !== '') {
+            $consulta->where(fn (Builder $q) => $q->whereLike('titulo', "%{$busqueda}%")
+                ->orWhereExists(DB::table('formularios_versiones as v')->whereColumn('v.id_formulario', 'formularios_dinamicos.id')
+                    ->where('v.revision', '=', $this->ultimaRevision())->whereLike('v.titulo', "%{$busqueda}%")));
+        }
+        $formularios = $consulta->orderByDesc('id')->paginate(20)->withQueryString();
+        $plantillas = $modelos = [];
+        if (! $publicados && $formularios->onFirstPage()) {
+            $coincide = fn (string $titulo): bool => $busqueda === '' || Str::contains(Str::ascii($titulo), Str::ascii($busqueda), ignoreCase: true);
+            $plantillas = array_filter($this->plantillas(), fn (array $p): bool => $coincide($p['titulo']));
+            if (Gate::allows('permiso', ['hospitalizacion.ficha', 'leer'])) {
+                $modelos = array_filter($this->catalogo('modelos-clinicos'), fn ($titulo, $codigo) => $coincide("$codigo $titulo"), ARRAY_FILTER_USE_BOTH);
+            }
+        }
 
-        return view('configuracion::formulario-diseno', ['formulario' => $formulario, 'tipos' => self::TIPOS]);
+        return view('configuracion::formularios-dinamicos', [
+            'formularios' => $formularios, 'plantillas' => $plantillas, 'modelos' => $modelos,
+            'busqueda' => $busqueda, 'publicados' => $publicados,
+        ]);
+    }
+
+    public function editar(Request $request, ?int $id = null): View
+    {
+        $formulario = $id === null ? null : $this->buscar($id, validarEditor: false);
+        if ($formulario->campos[0]['lienzo']['nativo'] ?? false) {
+            return view('configuracion.formulario-nativo', ['formulario' => $formulario]);
+        }
+        $plantilla = null;
+        if ($id === null && $request->has('plantilla')) {
+            $plantilla = array_find($this->plantillas(), fn ($p) => $p['id'] === $request->query('plantilla'));
+            abort_if($plantilla === null, 404);
+            $plantilla['campos'] = array_map(fn (string $etiqueta) => [
+                'etiqueta' => $etiqueta,
+                'tipo' => match (true) {
+                    str_starts_with($etiqueta, 'Fecha') => 'fecha',
+                    in_array($etiqueta, ['Importe', 'Cantidad', 'Cuotas', 'Debe', 'Haber'], true) => 'numero',
+                    in_array($etiqueta, ['Observación', 'Detalle', 'Descripción', 'Motivo'], true) => 'parrafo',
+                    default => 'texto',
+                },
+            ], $plantilla['campos']);
+        }
+
+        return view('configuracion::formulario-diseno', ['formulario' => $formulario, 'tipos' => self::TIPOS, 'plantilla' => $plantilla]);
     }
 
     public function guardar(Request $request, ?int $id = null): RedirectResponse
@@ -77,7 +150,12 @@ final class FormulariosDinamicosController extends Controller
 
     public function sandbox(int $id): View
     {
-        return view('configuracion::formulario-ejecucion', ['formulario' => $this->buscar($id), 'sandbox' => true]);
+        $formulario = $this->buscar($id, validarEditor: false);
+        if ($formulario->campos[0]['lienzo']['nativo'] ?? false) {
+            return view('configuracion.formulario-nativo', ['formulario' => $formulario]);
+        }
+
+        return view('configuracion::formulario-ejecucion', ['formulario' => $formulario, 'sandbox' => true]);
     }
 
     public function probar(Request $request, int $id): RedirectResponse
@@ -119,7 +197,12 @@ final class FormulariosDinamicosController extends Controller
 
     public function abrir(int $id): View
     {
-        return view('configuracion::formulario-ejecucion', ['formulario' => $this->version($id), 'sandbox' => false]);
+        $version = $this->version($id, validarEditor: false);
+        if ($version->campos[0]['lienzo']['nativo'] ?? false) {
+            return view('configuracion.formulario-nativo', ['formulario' => $version]);
+        }
+
+        return view('configuracion::formulario-ejecucion', ['formulario' => $version, 'sandbox' => false]);
     }
 
     public function enviar(Request $request, int $id): RedirectResponse
@@ -142,7 +225,10 @@ final class FormulariosDinamicosController extends Controller
 
     public function respuestas(int $id): View
     {
-        $version = $this->version($id);
+        $version = $this->version($id, validarEditor: false);
+        if ($version->campos[0]['lienzo']['nativo'] ?? false) {
+            return view('configuracion.formulario-nativo', ['formulario' => $version]);
+        }
         $respuestas = DB::table('formularios_respuestas as r')->join('formularios_versiones as v', 'v.id', '=', 'r.id_version')
             ->where('v.id_formulario', $id)->orderByDesc('r.id')
             ->paginate(15, ['r.created_at', 'r.contenido', 'v.revision', 'v.campos'])
@@ -186,12 +272,14 @@ final class FormulariosDinamicosController extends Controller
         return DB::table('formularios_versiones as publicada')->whereColumn('publicada.id_formulario', 'formularios_dinamicos.id')->selectRaw('MAX(publicada.revision)');
     }
 
-    private function version(int $id): stdClass
+    private function version(int $id, bool $validarEditor = true): stdClass
     {
         $version = $this->versiones()->where('v.id_formulario', $id)->orderByDesc('v.revision')->first(['v.*']);
         abort_if($version === null, 404);
         $version->campos = json_decode($version->campos, true, flags: JSON_THROW_ON_ERROR);
-        $this->validarMotor($version->campos);
+        if ($validarEditor) {
+            $this->validarMotor($version->campos);
+        }
 
         return $version;
     }
