@@ -91,6 +91,10 @@
             }
             const nombreAnterior = formulario.elements.namedItem('nombres')?.closest('details');
             if (nombreAnterior) nombreAnterior.open = !persona.primer_nombre && Boolean(persona.nombres);
+            const nombreAnteriorEmpleado = formulario.querySelector('[data-nombre-anterior-empleado]');
+            if (nombreAnteriorEmpleado) {
+                nombreAnteriorEmpleado.open = !persona.primer_nombre && Boolean(persona.nombre);
+            }
             if (id_ciudad != null || !mismaIdentificacion) {
                 ubicacion?.dispatchEvent(new CustomEvent('aitrol:persona-ciudad', { detail: id_ciudad }));
                 ciudadAplicada = id_ciudad != null;

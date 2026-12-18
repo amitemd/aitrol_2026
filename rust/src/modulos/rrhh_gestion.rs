@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use super::{Alcance, Error, NO_ENCONTRADO, Seccion, activo, numero, registro, seccion, texto};
 use crate::modulos::{
-    clientes::infraestructura::persona_por_identificacion,
+    clientes::{dominio::COMPONENTES, infraestructura::{actualizar_persona, persona_por_identificacion}},
     configuracion::{
         administracion::{bandera, entero, opcional},
         persistencia::marca,
@@ -103,6 +103,7 @@ pub(super) fn proceso(s: Seccion) -> Option<Proceso> {
             ..Proceso::nuevo(&[
                 ("decimo-tercero", "Décimo tercero"),
                 ("decimo-cuarto", "Décimo cuarto"),
+                ("utilidades", "Utilidades"),
                 ("beneficio", "Otro beneficio"),
             ])
         },
@@ -241,7 +242,26 @@ fn empleado(
             "El código ya está asignado en esta empresa.",
         ));
     }
-    let nombre = requerido(datos, "nombre", 160)?;
+    let mut componentes = COMPONENTES.iter().map(|(clave, _, limite)| {
+        Ok((*clave, opcional(&datos[*clave], clave, *limite)?.map(str::to_owned)))
+    }).collect::<Result<Vec<_>, Error>>()?;
+    let estructurado = componentes[0].1.is_some();
+    if !estructurado && componentes[1..].iter().any(|(_, valor)| valor.is_some()) {
+        return Err(Error::Campo("primer_nombre", "Ingresa el primer nombre."));
+    }
+    let nombre_anterior = opcional(&datos["nombre"], "nombre", 160)?;
+    let unir = |partes: &[(&str, Option<String>)]| {
+        partes.iter().filter_map(|(_, valor)| valor.as_deref()).collect::<Vec<_>>().join(" ")
+    };
+    let nombres = if estructurado { unir(&componentes[..2]) } else {
+        nombre_anterior.ok_or(Error::Campo("primer_nombre", "Ingresa el primer nombre."))?.to_owned()
+    };
+    let apellidos = unir(&componentes[2..]);
+    let nombre = format!("{nombres} {apellidos}").trim().to_owned();
+    if nombre.chars().count() > 160 {
+        return Err(Error::Campo("primer_nombre", "El nombre completo admite hasta 160 caracteres."));
+    }
+    let mut escribir_componentes = estructurado || actual.is_some_and(|fila| texto(fila, "nombre") != nombre);
     let correo = opcional(&datos["correo"], "correo", 150)?;
     if let Some(correo) = correo {
         let valido = correo.split_once('@').is_some_and(|(buzon, dominio)| {
@@ -267,7 +287,7 @@ fn empleado(
     }
     let mut campos = vec![
         ("codigo", codigo.into()),
-        ("nombre", nombre.into()),
+        ("nombre", nombre.clone().into()),
         ("correo", correo.into()),
         ("ingreso", ingreso.into()),
         ("salida", salida.into()),
@@ -351,23 +371,37 @@ fn empleado(
                 "ruc" => 2,
                 _ => 3,
             };
-            let vinculada = persona_por_identificacion(db, catalogo, numero, nombre, a.usuario)?;
+            let vinculada = persona_por_identificacion(db, catalogo, numero, &nombre, a.usuario)?;
             let perfil = db
-                .exec_first::<(Option<String>, Option<String>), _>(
-                    "SELECT nombre, apellido FROM personas WHERE id = ?",
+                .exec_first::<(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>), _>(
+                    "SELECT nombre, apellido, primer_nombre, segundo_nombre, primer_apellido, segundo_apellido FROM personas WHERE id = ?",
                     (vinculada,),
                 )?
                 .ok_or(Error::Base)?;
-            if format!(
+            let nombre_persona = format!(
                 "{} {}",
                 perfil.0.as_deref().unwrap_or(""),
                 perfil.1.as_deref().unwrap_or("")
-            )
-            .trim()
-                != nombre
-            {
-                let marca = marca(db);
-                db.exec_drop(&format!("UPDATE personas SET nombre = ?, apellido = NULL, updated_at = {marca} WHERE id = ?"), (nombre, vinculada))?;
+            );
+            let componentes_persona = [perfil.2, perfil.3, perfil.4, perfil.5];
+            let cambio = if estructurado {
+                perfil.0.as_deref() != Some(nombres.as_str())
+                    || perfil.1.as_deref() != (!apellidos.is_empty()).then_some(apellidos.as_str())
+                    || componentes.iter().map(|(_, valor)| valor).ne(componentes_persona.iter())
+            } else {
+                nombre_persona.trim() != nombre
+            };
+            if cambio {
+                let mut datos_persona = componentes.clone();
+                datos_persona.push(("nombre", Some(nombres.clone())));
+                datos_persona.push(("apellido", (!apellidos.is_empty()).then(|| apellidos.clone())));
+                actualizar_persona(db, vinculada, a.usuario, datos_persona)?;
+                escribir_componentes = true;
+            } else {
+                for ((_, destino), valor) in componentes.iter_mut().zip(componentes_persona) {
+                    *destino = valor;
+                }
+                escribir_componentes = true;
             }
             persona = Some(vinculada);
         }
@@ -383,6 +417,9 @@ fn empleado(
     ));
     if persona.is_some() || datos.get("identificacion").is_some() {
         campos.push(("id_persona", persona.into()));
+    }
+    if escribir_componentes {
+        campos.extend(componentes.into_iter().map(|(clave, valor)| (clave, valor.into())));
     }
     Ok(campos)
 }

@@ -519,11 +519,27 @@
 .ficha-archivo-guardado span { overflow-wrap: anywhere; min-width: 0; }
 .ficha-adjunto-seleccion small { margin-left: auto; flex: none; }
 .rrhh-adjuntos .ficha-adjunto { height: 100%; }
+.rrhh-adjuntos .ficha-adjunto-selector {
+    grid-template-rows: minmax(4rem, auto) auto;
+    align-items: start;
+}
+.rrhh-adjuntos .ficha-adjunto-texto strong {
+    display: block;
+    min-height: 2.5em;
+    line-height: 1.25;
+}
+.rrhh-adjuntos .ficha-adjunto-accion {
+    justify-self: stretch;
+    justify-content: center;
+    text-align: center;
+}
+.ficha-empleado .ficha-perfil { grid-template-columns: minmax(0, 1fr) minmax(11rem, 15rem); }
+.ficha-empleado .ficha-perfil .row > div { min-width: 0; }
 .ficha-archivo-guardado { padding: .45rem .65rem; text-decoration: none; }
 .ficha-archivo-guardado:hover { background: var(--aitrol-field, var(--bs-tertiary-bg)); border-radius: .5rem; }
 
 @media (max-width: 767.98px) {
-    .ficha-perfil { grid-template-columns: minmax(0, 1fr); }
+    .ficha-perfil, .ficha-empleado .ficha-perfil { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 420px) {

@@ -1,5 +1,15 @@
 # Matriz de paridad HTTP
 
+## Nombres separados de empleados · 18 de diciembre de 2026
+
+| Flujo | Laravel y Rust | Control |
+| --- | --- | --- |
+| Alta y edición de empleado | POST /rrhh/empleados y PUT /rrhh/empleados/{registro} | Cuatro componentes opcionales y nombre completo compuesto, hasta 160 caracteres. El primer nombre es obligatorio cuando se aportan componentes. Se preserva la entrada histórica con nombre completo y la integridad de la empresa y sucursal. |
+| Selección de persona | POST /personas/formularios/empleados | La coincidencia exacta devuelve los componentes del nombre con el permiso de escritura o actualización ya existente. Las consultas parciales mantienen la respuesta resumida. |
+| Ficha de empleados | GET /rrhh/empleados/crear y GET /rrhh/empleados/{registro}/editar | Campos en pares junto a la fotografía; conservación del nombre anterior y tarjetas documentales alineadas. |
+
+La migración añade los componentes a la ficha laboral, y las dos escrituras sincronizan estos datos con la persona cuando existe el vínculo. PHPUnit aprobó 12 pruebas y 331 aserciones para RR. HH. e Identidad de Empresa; Rust aprobó 147 pruebas ordinarias y la integración `rrhh_funciona_en_postgresql` en 129,14 s. Edge midió los títulos, las ayudas y las acciones alineados en el fragmento CSS de prueba. Se emplearon registros sintéticos y bases descartables.
+
 ## Reinicio del servicio · 18 de diciembre de 2026
 
 | Ruta de mantenimiento | Laravel y Rust | Evidencia local |
@@ -18,7 +28,7 @@ Sin reinicios en el servidor real ni cambios de esquema.
 | Retrato privado | GET /rrhh/empleados/{registro}/foto | Permiso de lectura, empresa y sucursal. La foto se reemplaza con una escritura transaccional y se elimina el archivo anterior tras confirmar la escritura. |
 | Interfaz | GET /rrhh/empleados y GET /rrhh/empleados/{registro}/editar | Iconos de ver y editar con etiquetas accesibles, componente de foto y adjuntos del diseño de clientes, documentos personales y de formación agrupados con descarga. |
 
-La ruta de fotografía es la entrada HTTP-ca054b98b20d del inventario. PHPUnit de Recursos Humanos aprobó 7 pruebas y 201 aserciones; las pruebas ordinarias de Rust aprobaron 147 casos y la compilación con cargo check fue correcta. Se usaron SQLite en memoria y archivos sintéticos. La migración también fue aplicada en la base PostgreSQL descartable aitrol_pruebas.
+La ruta de fotografía es la entrada HTTP-ca054b98b20d del inventario. PHPUnit de Recursos Humanos aprobó 7 pruebas y 201 aserciones; las pruebas ordinarias de Rust aprobaron 147 casos y la compilación con cargo check fue correcta. La integración `rrhh_funciona_en_postgresql` aprobó en 126,89 s, abarcando la foto privada, su reemplazo, la conservación de documentos, la validación y el aislamiento de empresa y sucursal. Se usaron SQLite en memoria, PostgreSQL descartable aitrol_pruebas y archivos sintéticos.
 
 ## Préstamos y registro contable de nómina · 18 de diciembre de 2026
 

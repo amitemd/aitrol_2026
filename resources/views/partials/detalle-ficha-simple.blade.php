@@ -22,6 +22,7 @@
                         </div>
                     @endif
                 </div>
+                @yield('detalle-adicional')
                 @if (!empty($archivosFicha))
                     <h2 class="h6 mt-4">Documentos</h2>
                     <ul class="list-group list-group-flush">

@@ -100,6 +100,9 @@ pub(crate) fn flujo(
     assert!(formulario_empleado.contains("Información laboral"));
     assert!(formulario_empleado.contains("Ubicación y contacto")&&formulario_empleado.contains("Formación")&&formulario_empleado.contains("Expediente personal"));
     assert!(formulario_empleado.contains("Foto del empleado") && formulario_empleado.contains("Seleccionar archivos") && formulario_empleado.contains("/adjuntos.js"));
+    for campo in ["primer_nombre", "segundo_nombre", "primer_apellido", "segundo_apellido"] {
+        assert!(formulario_empleado.contains(&format!(r#"name="{campo}""#)));
+    }
     assert!(
         formulario_empleado.contains(r#"data-selector-persona="/personas/formularios/empleados""#)
     );
@@ -157,10 +160,22 @@ pub(crate) fn flujo(
     pedir("PUT",&ficha,sesion,&reemplazo.to_string(),200);
     assert_ne!(db.exec_first::<String,_>("SELECT foto FROM rh_empleados WHERE id=?",(id,)).unwrap().as_deref(),Some(foto.as_str()));
     assert_eq!(db.exec_first::<String,_>("SELECT CAST(documentos AS TEXT) FROM rh_empleados WHERE id=?",(id,)).unwrap().as_deref(),Some(archivos.as_str()));
+    let nombres = json!({"primer_nombre":"Personal","segundo_nombre":"de","primer_apellido":"prueba","ingreso":fecha_ingreso,"identificacion":persona,"tipo_identificacion":"pasaporte"});
+    pedir("PUT", &ficha, sesion, &nombres.to_string(), 200);
+    let componentes: (String, String, String, String) = db.exec_first("SELECT nombre,primer_nombre,segundo_nombre,primer_apellido FROM rh_empleados WHERE id=?", (id,)).unwrap().unwrap();
+    assert_eq!(componentes, ("Personal de prueba".into(), "Personal".into(), "de".into(), "prueba".into()));
+    let vinculada: (String, String, String) = db.exec_first("SELECT p.nombre,p.apellido,p.primer_nombre FROM personas p JOIN rh_empleados e ON e.id_persona=p.id WHERE e.id=?", (id,)).unwrap().unwrap();
+    assert_eq!(vinculada, ("Personal de".into(), "prueba".into(), "Personal".into()));
+    let seleccion = pedir("POST", "/personas/formularios/empleados", sesion, &json!({"q":persona,"tipo":"pasaporte","exacta":true}).to_string(), 200);
+    assert!(seleccion.contains(r#""primer_nombre":"Personal""#));
+    pedir("PUT", &ficha, sesion, &cuerpo, 303);
+    assert_eq!(db.exec_first::<String,_>("SELECT primer_nombre FROM rh_empleados WHERE id=?", (id,)).unwrap().as_deref(), Some("Personal"));
+    pedir("PUT", &ficha, sesion, &json!({"primer_apellido":"prueba","ingreso":fecha_ingreso}).to_string(), 422);
     cambiar(segunda,sesion);
     pedir("GET",&archivo,sesion,"",404);
     pedir("GET",&foto_url,sesion,"",404);
-    pedir("POST",empleados,sesion,&json!({"nombre":"Empleado de otra sucursal","ingreso":fecha_ingreso}).to_string(),200);
+    pedir("POST",empleados,sesion,&json!({"primer_nombre":"Empleado","segundo_nombre":"de","primer_apellido":"otra","segundo_apellido":"sucursal","ingreso":fecha_ingreso}).to_string(),200);
+    assert_eq!(db.exec_first::<String,_>("SELECT segundo_apellido FROM rh_empleados WHERE id_empresa=? AND id_sucursal=?",(empresa,segunda)).unwrap().as_deref(),Some("sucursal"));
     assert_eq!(db.exec_first::<String,_>("SELECT codigo FROM rh_empleados WHERE id_empresa=? AND id_sucursal=?",(empresa,segunda)).unwrap().as_deref(),Some("EMP-000002"));
     pedir("POST",empleados,sesion,&json!({"nombre":"Duplicado","codigo":"emp-rh","ingreso":fecha_ingreso}).to_string(),422);
     cambiar(sucursal,sesion);
@@ -279,7 +294,7 @@ pub(crate) fn flujo(
     let ruta_prestamo=format!("/rrhh/prestamos/{prestamo}");
     let cuotas=format!("{ruta_prestamo}/cuotas");
     let siguiente_anio=hoy[..4].parse::<u16>().unwrap()+1;
-    let plan=json!({"inicio":format!("{siguiente_anio}-01-31"),"cuotas":3,"autorizacion":"Convenio de prueba"}).to_string();
+    let plan=json!({"inicio":format!("{siguiente_anio}-01-31"),"cuotas":3,"cuota_maxima":"3.34","calcular_por":"meses","autorizacion":"Convenio de prueba"}).to_string();
     pedir("POST", &cuotas, sesion, &plan, 409);
     pedir("PATCH", &format!("{ruta_prestamo}/estado"), sesion, "estado=aprobado", 303);
     assert!(pedir("GET", &cuotas, sesion, "", 200).contains("Programar cuotas"));
@@ -317,8 +332,22 @@ pub(crate) fn flujo(
     pedir("POST",&desembolso,lector,&datos,403);
     pedir("POST",&desembolso,sesion,&datos,303);
     pedir("POST",&desembolso,sesion,&datos,409);
-    let plan=json!({"inicio":format!("{siguiente_anio}-01-31"),"cuota_maxima":"12","tasa":"12","autorizacion":"Prueba"}).to_string();
+    let plan=json!({"inicio":format!("{siguiente_anio}-01-31"),"cuota_maxima":"8.10","cuotas":1,"calcular_por":"cuota","tasa":"12","autorizacion":"Prueba"}).to_string();
     pedir("POST",&cuotas,sesion,&plan,201);
+    let detalle=pedir("GET",&ruta_prestamo,sesion,"",200);
+    assert!(detalle.contains("Sin pagos aplicados") && detalle.contains("USD 10.01"));
+    pedir("POST","/rrhh/decimos",sesion,&format!("id_empleado={id}&tipo=utilidades&titulo=Utilidades&inicio={siguiente_anio}-01-15&importe=3.00"),303);
+    let beneficio:u64=db.exec_first("SELECT id FROM rh_procesos WHERE id_empresa=? AND tipo='utilidades'",(empresa,)).unwrap().unwrap();
+    pedir("PATCH",&format!("/rrhh/decimos/{beneficio}/estado"),sesion,"estado=aprobado",303);
+    let abonos=format!("{ruta_prestamo}/abonos");
+    let abono=format!("id_beneficio={beneficio}&abono=2.01&autorizacion_abono=Convenio");
+    pedir("POST",&abonos,lector,&abono,403);
+    pedir("POST",&abonos,ajena,&abono,404);
+    pedir("POST",&abonos,sesion,&abono.replace("2.01","3.01"),422);
+    pedir("POST",&abonos,sesion,&abono,303);
+    pedir("POST",&abonos,sesion,&abono,409);
+    let extra:u64=db.exec_first("SELECT id FROM rh_procesos WHERE id_beneficio=?",(beneficio,)).unwrap().unwrap();
+    pedir("PATCH",&format!("/rrhh/novedades/{extra}/estado"),sesion,"estado=aprobado",303);
     let cuota:u64=db.exec_first("SELECT id FROM rh_procesos WHERE id_empresa=? AND id_prestamo=? AND estado='pendiente' AND interes_cuota=10",(empresa,prestamo)).unwrap().unwrap();
     pedir("PATCH",&format!("/rrhh/novedades/{cuota}/estado"),sesion,"estado=aprobado",303);
     pedir("POST","/rrhh/nomina",sesion,&format!("periodo={siguiente_anio}-01"),303);
@@ -328,6 +357,9 @@ pub(crate) fn flujo(
     assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM rh_roles WHERE id_nomina=?",(nueva,)).unwrap(),Some(0));
     pedir("PATCH",&cambiar_nomina,sesion,&format!("estado=cerrar&sueldos={pasivo}&otros={pasivo}&gasto={gasto}&intereses={interes}"),303);
     assert!(pedir("GET","/rrhh/prestamos",sesion,"",200).contains("Saldo USD 0.00"));
+    let ficha_pago=pedir("GET",&ruta_prestamo,sesion,"",200);
+    assert!(ficha_pago.contains("USD 10.11") && ficha_pago.contains("Utilidades") && ficha_pago.contains("USD 0.00"));
+    assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM rh_procesos WHERE id_prestamo=? AND estado='pendiente'",(prestamo,)).unwrap(),Some(0));
     assert!(pedir("GET",&cuotas,sesion,"",200).contains("Aplicada"));
     pedir("PATCH",&cambiar_nomina,sesion,&format!("estado=pagar&banco={caja}&fecha_pago={siguiente_anio}-01-31&referencia=TR002"),303);
     let asientos:Vec<(String,i64,i64)>=db.exec("SELECT j.origen,CAST(SUM(l.debe) AS BIGINT),CAST(SUM(l.haber) AS BIGINT) FROM co_asientos j JOIN co_lineas l ON l.id_asiento=j.id WHERE j.id_empresa=? AND j.origen LIKE 'rrhh.%' GROUP BY j.origen ORDER BY j.origen",(empresa,)).unwrap();

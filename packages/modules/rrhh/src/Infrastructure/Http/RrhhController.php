@@ -51,6 +51,7 @@ final readonly class RrhhController
                 ->whereColumn('c.id_empresa', 'rh_procesos.id_empresa')->whereColumn('c.id_sucursal', 'rh_procesos.id_sucursal')
                 ->where('c.seccion', 'novedades')->where('c.tipo', 'cuota')->selectRaw('coalesce(sum(c.importe), 0)');
             $consulta->selectSub((clone $cuotas)->whereNotNull('c.id_nomina'), 'descontado')
+                ->selectSub((clone $cuotas)->select([])->selectRaw('coalesce(sum(c.interes_cuota), 0)')->whereNotNull('c.id_nomina'), 'interes_pagado')
                 ->selectSub($cuotas->whereNull('c.id_nomina')->whereIn('c.estado', ['pendiente', 'aprobado']), 'programado')
                 ->selectSub(DB::table('co_asientos')->whereColumn('id_empresa', 'rh_procesos.id_empresa')
                     ->whereColumn('id_origen', 'rh_procesos.id')->where('origen', 'rrhh.prestamo')->select('numero'), 'asiento');
@@ -84,6 +85,9 @@ final readonly class RrhhController
             if ($persona !== null && $persona->id_tipo_identificacion !== null) {
                 $registro->tipo_identificacion = TipoIdentificacion::desdeCatalogo((int) $persona->id_tipo_identificacion)->value;
                 $registro->nombre = $persona->nombreCompleto();
+                foreach (array_keys(Persona::COMPONENTES_NOMBRE) as $campo) {
+                    $registro->{$campo} = $persona->{$campo};
+                }
             }
         }
         $soloEstado = $seccion === 'conceptos' && $registro?->estado === 'aprobado';
@@ -130,6 +134,31 @@ final readonly class RrhhController
             $campos['Activación'] = $registro->activo ? 'Activo' : 'Inactivo';
         }
 
+        if ($seccion === 'prestamos' && $registro->estado === 'aprobado') {
+            unset($campos['Importe (USD)']);
+            $pagos = $this->datos->procedimientos('novedades')->where('tipo', 'cuota')->where('id_prestamo', $registro->id)
+                ->where('id_empleado', $registro->id_empleado)->whereNotNull('id_nomina')
+                ->select('rh_procesos.*')->selectSub($this->datos->tabla('rh_nominas')
+                    ->whereColumn('rh_nominas.id', 'rh_procesos.id_nomina')->select('cerrada_at'), 'cierre')
+                ->selectSub($this->datos->procedimientos('decimos')->from('rh_procesos as b')
+                    ->whereColumn('b.id', 'rh_procesos.id_beneficio')->whereColumn('b.id_empleado', 'rh_procesos.id_empleado')
+                    ->whereColumn('b.id_empresa', 'rh_procesos.id_empresa')->whereColumn('b.id_sucursal', 'rh_procesos.id_sucursal')
+                    ->select('b.tipo'), 'beneficio')
+                ->orderBy('cierre')->orderBy('id_nomina')->orderBy('id')->get();
+            $saldo = (int) $registro->importe;
+            foreach ($pagos as $pago) {
+                $saldo -= $pago->importe;
+                $pago->saldo = $saldo;
+            }
+            $interesPagado = $pagos->sum('interes_cuota');
+
+            return view('rrhh::detalle-prestamo', [
+                'titulo' => config('rrhh.secciones.prestamos.0'), 'volver' => route('rrhh.prestamos.index'),
+                'accionUrl' => route('rrhh.prestamos.cuotas', $registro->id), 'accionWorkspace' => 'rrhh.prestamos.'.$registro->id.'.cuotas',
+                'accionTexto' => 'Plan de cuotas',
+            ] + compact('campos', 'registro', 'pagos', 'saldo', 'interesPagado'));
+        }
+
         return view('partials.detalle-ficha-simple', [
             'titulo' => config('rrhh.secciones.'.$seccion.'.0'), 'volver' => route('rrhh.'.$seccion.'.index'), 'campos' => $campos,
             'fotoUrl' => $seccion === 'empleados' && ! empty($registro->foto) ? route('rrhh.empleados.foto', $registro->id) : null,
@@ -172,7 +201,9 @@ final readonly class RrhhController
         $fecha = ['required', 'date_format:Y-m-d'];
         $reglas = match ($seccion) {
             'empleados' => [
-                'codigo' => ['nullable', 'regex:/^[A-Za-z0-9_-]{1,30}$/'], 'nombre' => ['required', 'string', 'max:160'],
+                'codigo' => ['nullable', 'regex:/^[A-Za-z0-9_-]{1,30}$/'], 'nombre' => ['nullable', 'string', 'max:160'],
+                ...array_intersect_key(Persona::reglasPerfil(), Persona::COMPONENTES_NOMBRE),
+                'primer_nombre' => [...Persona::reglasPerfil()['primer_nombre'], 'required_without:nombre'],
                 'tipo_identificacion' => ['nullable', Rule::enum(TipoIdentificacion::class)],
                 'identificacion' => ['nullable', 'string', 'max:40'], 'correo' => ['nullable', 'email', 'max:150'],
                 'ingreso' => $fecha, 'salida' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:ingreso'],
@@ -324,10 +355,13 @@ final readonly class RrhhController
 
         return match ($seccion) {
             'empleados' => [
-                'codigo' => ['Código de empleado', 'text', false], 'nombre' => ['Nombre completo', 'text', true],
                 'tipo_identificacion' => ['Tipo de identificación', 'select', false,
                     collect(TipoIdentificacion::cases())->mapWithKeys(fn (TipoIdentificacion $tipo): array => [$tipo->value => $tipo->etiqueta()])],
-                'identificacion' => ['Identificación', 'text', false], 'correo' => ['Correo de trabajo', 'email', false],
+                'identificacion' => ['Identificación', 'text', false],
+                'primer_nombre' => ['Primer nombre', 'text', false], 'segundo_nombre' => ['Segundo nombre', 'text', false],
+                'primer_apellido' => ['Primer apellido', 'text', false], 'segundo_apellido' => ['Segundo apellido', 'text', false],
+                'codigo' => ['Código de empleado', 'text', false], 'correo' => ['Correo de trabajo', 'email', false],
+                'nombre' => ['Nombre completo', 'text', false],
                 'ingreso' => ['Fecha de ingreso', 'date', true], 'salida' => ['Fecha de salida', 'date', false],
                 'id_departamento' => ['Departamento', 'select', false, $organizacion('departamento', $registro?->id_departamento)],
                 'id_cargo' => ['Cargo', 'select', false, $organizacion('cargo', $registro?->id_cargo)],

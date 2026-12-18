@@ -76,7 +76,17 @@
                             @include('partials.ubicacion-selects', ['idCiudad' => $valor])
                             @continue
                         @endif
-                        <div class="{{ $tipo === 'textarea' || ($conFoto && $clave === 'nombre') ? 'col-12' : ($conFoto ? 'col-md-6' : 'col-md-6 col-xl-4') }}">
+                        @if ($conFoto && $clave === 'nombre')
+                            <details class="col-12" data-nombre-anterior-empleado @if((blank(old('primer_nombre', $registro?->primer_nombre)) && filled($valor)) || $errors->has('nombre')) open @endif>
+                                <summary>Nombre completo anterior</summary>
+                                <label class="form-label mt-2" for="rrhh-nombre">Nombre registrado</label>
+                                <input class="form-control @error('nombre') is-invalid @enderror" id="rrhh-nombre" name="nombre" value="{{ $valor }}" maxlength="160">
+                                @error('nombre')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                                <small class="form-text">Completa los nombres y apellidos de arriba para actualizar este registro.</small>
+                            </details>
+                            @continue
+                        @endif
+                        <div class="{{ $tipo === 'textarea' ? 'col-12' : ($conFoto ? 'col-md-6' : 'col-md-6 col-xl-4') }}">
                             <label class="form-label" for="rrhh-{{ $clave }}">{{ __($etiqueta) }}</label>
                             @if ($tipo === 'textarea')
                                 <textarea class="form-control @error($clave) is-invalid @enderror" id="rrhh-{{ $clave }}" name="{{ $clave }}" rows="3" maxlength="3000">{{ $valor }}</textarea>
@@ -95,8 +105,9 @@
                             @else
                                 <input class="form-control @error($clave) is-invalid @enderror" type="{{ $tipo }}" id="rrhh-{{ $clave }}"
                                     name="{{ $clave }}" value="{{ $valor }}" @required($obligatorio) @if ($tipo === 'number') step="0.01" min="0" @endif
+                                    @if ($conFoto && isset(\App\Models\Persona::COMPONENTES_NOMBRE[$clave])) maxlength="{{ \App\Models\Persona::COMPONENTES_NOMBRE[$clave][1] }}" @endif
                                     @if ($clave === 'codigo' && $seccion === 'empleados') maxlength="30" placeholder="Automático al guardar" @endif>
-                                @if ($clave === 'codigo' && $seccion === 'empleados')<small class="form-text">Código único por empresa. Puedes personalizarlo.</small>@endif
+                                @if ($clave === 'codigo' && $seccion === 'empleados')<small class="form-text">Único por empresa.</small>@endif
                             @endif
                             @error($clave)<div class="invalid-feedback">{{ $message }}</div>@enderror
                         </div>

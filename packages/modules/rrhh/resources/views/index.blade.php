@@ -79,15 +79,15 @@
                                                 @if ($registro->inicio)
                                                     <div class="text-body-secondary small">{{ $registro->inicio }}{{ $registro->fin ? ' a '.$registro->fin : '' }}</div>
                                                 @endif
-                                                @if ($registro->importe !== null)
+                                                @if ($registro->importe !== null && !($seccion === 'prestamos' && $registro->estado === 'aprobado'))
                                                     <div class="small">USD {{ DatosRrhh::importe($registro->importe) }}</div>
                                                 @endif
                                                 @if ($registro->cantidad !== null)
                                                     <div class="small">{{ $flujo['cantidad'] }} {{ $registro->cantidad }}</div>
                                                 @endif
                                                 @if ($seccion === 'prestamos' && $registro->estado === 'aprobado')
-                                                    <div class="fw-semibold">Saldo USD {{ DatosRrhh::importe($registro->importe - $registro->descontado) }}</div>
-                                                    <div class="small">Aplicado USD {{ DatosRrhh::importe($registro->descontado) }} · Programado USD {{ DatosRrhh::importe($registro->programado) }}</div>
+                                                    <div class="fw-semibold">Total USD {{ DatosRrhh::importe($registro->importe) }} · Pagado USD {{ DatosRrhh::importe($registro->descontado + $registro->interes_pagado) }} · Saldo USD {{ DatosRrhh::importe($registro->importe - $registro->descontado) }}</div>
+                                                    <div class="small">Programado USD {{ DatosRrhh::importe(min($registro->programado, $registro->importe - $registro->descontado)) }}</div>
                                                     <div class="small">{{ $registro->asiento ? 'Asiento de desembolso N.º '.$registro->asiento : 'Sin asiento de desembolso' }}</div>
                                                 @elseif ($seccion === 'novedades' && $registro->tipo === 'cuota')
                                                     <div class="small">Interés USD {{ DatosRrhh::importe($registro->interes_cuota) }} · Total USD {{ DatosRrhh::importe($registro->importe + $registro->interes_cuota) }}</div>

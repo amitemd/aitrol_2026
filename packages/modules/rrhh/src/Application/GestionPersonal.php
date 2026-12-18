@@ -103,7 +103,9 @@ final readonly class GestionPersonal
                     $prestamo = $this->datos->registro($this->datos->procedimientos('prestamos'), $actual->id_prestamo);
                     $cuotas = $this->datos->procedimientos('novedades')->where('tipo', 'cuota')->where('id_prestamo', $prestamo->id);
                     $saldo = $prestamo->importe - (clone $cuotas)->whereNotNull('id_nomina')->sum('importe');
-                    if ($cuotas->whereNull('id_nomina')->where('inicio', '<', $actual->inicio)->whereIn('estado', ['pendiente', 'aprobado'])->exists()
+                    if ($cuotas->whereNull('id_nomina')->where('inicio', '<', $actual->inicio)
+                        ->where(fn ($q) => $q->whereNull('id_beneficio')->orWhere('inicio', '<', substr($actual->inicio, 0, 7).'-01'))
+                        ->whereIn('estado', ['pendiente', 'aprobado'])->exists()
                         || intdiv($saldo * $actual->tasa_anual_pb + 60000, 120000) !== (int) $actual->interes_cuota) {
                         throw ValidationException::withMessages(['estado' => 'Revisa las cuotas anteriores y el saldo antes de aprobar el interés de este mes.']);
                     }
@@ -144,6 +146,17 @@ final readonly class GestionPersonal
 
     private function empleado(array $campos, ?int $registro, ?\stdClass $actual): array
     {
+        $componentes = Persona::normalizarNombre(array_intersect_key($campos, Persona::COMPONENTES_NOMBRE));
+        $campos = array_diff_key($campos, Persona::COMPONENTES_NOMBRE);
+        if (isset($componentes['nombres'])) {
+            $campos['nombre'] = trim($componentes['nombres'].' '.($componentes['apellidos'] ?? ''));
+            if (mb_strlen($campos['nombre']) > 160) {
+                throw ValidationException::withMessages(['primer_nombre' => 'El nombre completo admite hasta 160 caracteres.']);
+            }
+            $campos += array_intersect_key($componentes, Persona::COMPONENTES_NOMBRE);
+        } elseif ($actual && $campos['nombre'] !== $actual->nombre) {
+            $campos += array_fill_keys(array_keys(Persona::COMPONENTES_NOMBRE), null);
+        }
         $campos['codigo'] = Str::upper($campos['codigo'] ?? $actual?->codigo ?? '');
         if ($campos['codigo'] === '') {
             $campos['codigo'] = $this->datos->codigoEmpleadoAutomatico();
@@ -179,9 +192,14 @@ final readonly class GestionPersonal
             $persona = Persona::buscarOCrearConBloqueo([
                 'id_tipo_identificacion' => $tipo->idCatalogo(), 'identificacion' => $documento->numero,
             ], ['nombre' => $campos['nombre']]);
-            if ($persona->nombreCompleto() !== $campos['nombre']) {
+            if (isset($componentes['nombres'])) {
+                $persona->fill(array_intersect_key($componentes, Persona::COMPONENTES_NOMBRE) + [
+                    'nombre' => $componentes['nombres'], 'apellido' => $componentes['apellidos'],
+                ])->save();
+            } elseif ($persona->nombreCompleto() !== $campos['nombre']) {
                 $persona->fill(['nombre' => $campos['nombre'], 'apellido' => null])->save();
             }
+            $campos = array_replace($campos, $persona->only(array_keys(Persona::COMPONENTES_NOMBRE)));
             $campos['identificacion'] = $documento->numero;
             $campos['id_persona'] = $persona->id;
         } elseif (array_key_exists('identificacion', $campos)) {

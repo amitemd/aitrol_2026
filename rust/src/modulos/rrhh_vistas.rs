@@ -218,7 +218,7 @@ fn informacion(html: &mut String, s: Seccion, fila: &Value) {
                 )
                 .unwrap();
             }
-            if !fila["importe"].is_null() {
+            if !fila["importe"].is_null() && !(s.clave == "prestamos" && texto(fila,"estado") == "aprobado") {
                 write!(
                     html,
                     r#"<div class="small">USD {}</div>"#,
@@ -239,8 +239,8 @@ fn informacion(html: &mut String, s: Seccion, fila: &Value) {
                 let saldo = numero(fila, "importe") - numero(fila, "descontado");
                 let estado = if saldo == 0 { "Capital cubierto" } else if numero(fila,"programado") == 0 { "Sin cuotas pendientes" } else { "En cobro" };
                 let asiento = fila["asiento"].as_u64().map_or_else(||"Sin asiento de desembolso".to_owned(), |n|format!("Asiento de desembolso N.º {n}"));
-                write!(html, r#"<div class="fw-semibold">Saldo USD {} · {estado}</div><div class="small">Aplicado USD {} · Programado USD {} · {asiento}</div>"#,
-                    importe(saldo),importe(numero(fila,"descontado")),importe(numero(fila,"programado"))).unwrap();
+                write!(html, r#"<div class="fw-semibold">Total USD {} · Pagado USD {} · Saldo USD {}</div><div class="small">{estado} · Programado USD {} · {asiento}</div>"#,
+                    importe(numero(fila,"importe")),importe(numero(fila,"descontado")+numero(fila,"interes_pagado")),importe(saldo),importe(numero(fila,"programado").min(saldo))).unwrap();
             }
             if s.clave == "novedades" && texto(fila,"tipo") == "cuota" {
                 write!(html,r#"<div class="small">Interés USD {} · Total USD {}</div>"#,importe(numero(fila,"interes_cuota")),importe(numero(fila,"importe")+numero(fila,"interes_cuota"))).unwrap();
@@ -471,8 +471,6 @@ fn campos(db: &mut Conexion, a: Alcance, s: Seccion, fila: &Value) -> Result<Vec
                     AND tipo = ? AND (activo = TRUE OR id = ?) ORDER BY titulo,id", (a.empresa, a.sucursal, tipo, id))?))
             };
             vec![
-                c("codigo", "Código de empleado", "text", false),
-                c("nombre", "Nombre completo", "text", true),
                 Campo::selector(
                     "tipo_identificacion",
                     "Tipo de identificación",
@@ -483,7 +481,13 @@ fn campos(db: &mut Conexion, a: Alcance, s: Seccion, fila: &Value) -> Result<Vec
                         .collect(),
                 ),
                 c("identificacion", "Identificación", "text", false),
+                c("primer_nombre", "Primer nombre", "text", false),
+                c("segundo_nombre", "Segundo nombre", "text", false),
+                c("primer_apellido", "Primer apellido", "text", false),
+                c("segundo_apellido", "Segundo apellido", "text", false),
+                c("codigo", "Código de empleado", "text", false),
                 c("correo", "Correo de trabajo", "email", false),
+                c("nombre", "Nombre completo", "text", false),
                 c("ingreso", "Fecha de ingreso", "date", true),
                 c("salida", "Fecha de salida", "date", false),
                 Campo::selector(
@@ -610,6 +614,9 @@ pub(super) fn formulario(
                 texto(&datos, "persona_apellido")
             );
             datos["nombre"] = serde_json::json!(nombre.trim());
+            for (campo, _, _) in crate::modulos::clientes::dominio::COMPONENTES {
+                datos[campo] = datos[format!("persona_{campo}")].clone();
+            }
         }
     }
     let solo_estado = gestion::solo_estado(s, &datos);
@@ -733,7 +740,13 @@ fn bloque<'a>(
     } in campos
     {
         if *tipo=="ubicacion"{super::expediente::ubicacion(html,&valor(fila,clave));continue;}
-        let columna = if *tipo == "textarea" || (con_foto && *clave=="nombre") {
+        if con_foto && *clave == "nombre" {
+            let nombre = valor(fila, clave);
+            let abierto = if texto(fila, "primer_nombre").is_empty() && !nombre.is_empty() { " open" } else { "" };
+            write!(html, r#"<details class="col-12" data-nombre-anterior-empleado{abierto}><summary>Nombre completo anterior</summary><label class="form-label mt-2" for="rrhh-nombre">Nombre registrado</label><input class="form-control" id="rrhh-nombre" name="nombre" value="{}" maxlength="160"><small class="form-text">Completa los nombres y apellidos de arriba para actualizar este registro.</small></details>"#, e(&nombre)).unwrap();
+            continue;
+        }
+        let columna = if *tipo == "textarea" {
             "col-12"
         } else if con_foto {
             "col-md-6"
@@ -759,9 +772,9 @@ fn bloque<'a>(
                 <div class="list-group mt-1 overflow-auto" style="max-height: 13rem" role="listbox" aria-label="Personas encontradas" data-persona-resultados hidden></div>
                 <p class="form-text mb-0" data-persona-estado role="status" hidden></p></div>"#, e(&valor)).unwrap(),
             _ => {
-                let extra = if *tipo == "number" { r#" step="0.01" min="0""# } else if *clave=="codigo" {r#" maxlength="30" placeholder="Automático al guardar""#}else{ "" };
+                let extra = if *tipo == "number" { r#" step="0.01" min="0""#.to_owned() } else if *clave=="codigo" {r#" maxlength="30" placeholder="Automático al guardar""#.to_owned()}else if let Some((_,_,limite))=crate::modulos::clientes::dominio::COMPONENTES.iter().find(|(campo,_,_)|campo==clave){format!(r#" maxlength="{limite}""#)}else{ String::new() };
                 write!(html, r#"<input class="form-control" type="{tipo}" id="rrhh-{clave}" name="{clave}" value="{}"{requisito}{extra}>"#, e(&valor)).unwrap();
-                if *clave=="codigo"{html.push_str(r#"<small class="form-text">Código único por empresa. Puedes personalizarlo.</small>"#);}
+                if *clave=="codigo"{html.push_str(r#"<small class="form-text">Único por empresa.</small>"#);}
             }
         }
         html.push_str("</div>");
@@ -789,6 +802,7 @@ pub(super) fn detalle(
     );
     for campo in campos(db, a, s, fila)? {
         let mut valor = valor(fila, campo.clave);
+        if s.clave=="prestamos" && campo.clave=="importe" && texto(fila,"estado")=="aprobado" {continue;}
         if valor.is_empty() {
             continue;
         }
@@ -822,6 +836,9 @@ pub(super) fn detalle(
     }
     html.push_str("</div>");
     if s.clave=="empleados"{super::expediente::archivos_detalle(&mut html,fila);}
+    if s.clave=="prestamos" && texto(fila,"estado")=="aprobado" {
+        super::prestamos::estado_cuenta(db,a,fila,&mut html)?;
+    }
     write!(html, r#"</div><div class="card-footer d-flex justify-content-end gap-2">
         <a href="{}" class="btn btn-outline-secondary" data-ajax-close>Cerrar</a></div></section>{FIN}"#, s.ruta).unwrap();
     Ok(html)

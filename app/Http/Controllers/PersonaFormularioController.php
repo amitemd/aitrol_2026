@@ -46,7 +46,10 @@ final class PersonaFormularioController extends Controller
                 'tipo_identificacion' => TipoIdentificacion::desdeCatalogo((int) $persona->id_tipo_identificacion)->value,
                 'nombre' => $persona->nombreCompleto(),
             ];
-            if (in_array($formulario, ['empleados', 'nomina-tributaria'], true)) {
+            if ($formulario === 'empleados') {
+                return response()->json(['data' => $resultado + $persona->only(array_keys(Persona::COMPONENTES_NOMBRE))], 200, $cabeceras);
+            }
+            if ($formulario === 'nomina-tributaria') {
                 return response()->json(['data' => $resultado], 200, $cabeceras);
             }
 

@@ -139,10 +139,46 @@ final readonly class Nomina
         $this->datos->tabla('rh_nominas')->where('id', $nomina->id)->update([
             'estado' => 'cerrada', 'cerrada_por' => auth()->id(), 'cerrada_at' => now(), 'updated_at' => now(),
         ]);
+        foreach ($aprobadas->whereNotNull('id_beneficio')->pluck('id_prestamo')->unique() as $prestamo) {
+            $this->ajustarPlan((int) $prestamo, $hasta);
+        }
+    }
+
+    private function ajustarPlan(int $id, string $hasta): void
+    {
+        $prestamo = $this->datos->registro($this->datos->procedimientos('prestamos'), $id);
+        $cuotas = $this->datos->procedimientos('novedades')->where('tipo', 'cuota')->where('id_prestamo', $id);
+        $saldo = $prestamo->importe - (clone $cuotas)->whereNotNull('id_nomina')->sum('importe');
+        $futuras = $cuotas->whereNull('id_nomina')->whereNull('id_beneficio')->whereIn('estado', ['pendiente', 'aprobado'])
+            ->orderBy('inicio')->orderBy('id')->lockForUpdate()->get();
+        foreach ($futuras as $fila) {
+            $capital = min($saldo, $fila->importe);
+            $interes = intdiv($saldo * (int) $fila->tasa_anual_pb + 60000, 120000);
+            $saldo -= $capital;
+            if ($capital === $fila->importe && $interes === $fila->interes_cuota) {
+                continue;
+            }
+            if ($fila->estado !== 'pendiente' || $fila->tasa_anual_pb === null) {
+                throw ValidationException::withMessages(['estado' => 'El abono afecta una cuota manual o aprobada. Revisa el plan antes de cerrar.']);
+            }
+            $nota = "Ajuste por abono a capital al {$hasta}. Capital anterior USD ".DatosRrhh::importe($fila->importe).' · interés anterior USD '.DatosRrhh::importe($fila->interes_cuota).'.';
+            $cambios = $capital === 0
+                ? ['estado' => 'rechazado', 'resuelto_por' => auth()->id(), 'resuelto_at' => now()]
+                : ['importe' => $capital, 'interes_cuota' => $interes];
+            $this->datos->procedimientos('novedades')->where('id', $fila->id)->update($cambios + ['detalle' => $nota, 'updated_at' => now()]);
+        }
     }
 
     private function validarCuotas(Collection $incidencias): void
     {
+        $beneficios = $incidencias->where('seccion', 'decimos')->whereIn('tipo', ['decimo-tercero', 'decimo-cuarto', 'utilidades'])->keyBy('id');
+        foreach ($incidencias->whereNotNull('id_beneficio') as $abono) {
+            $origen = $beneficios->pull($abono->id_beneficio);
+            if (! $origen || $origen->id_empleado !== $abono->id_empleado || $origen->inicio !== $abono->inicio
+                || $origen->importe < $abono->importe || $abono->interes_cuota || blank($abono->autorizacion_descuento)) {
+                throw ValidationException::withMessages(['estado' => 'Revisa el beneficio y la autorización del abono antes de cerrar.']);
+            }
+        }
         foreach ($incidencias->where('tipo', 'cuota')->groupBy('id_prestamo') as $id => $cuotas) {
             $prestamo = $this->datos->registro($this->datos->procedimientos('prestamos')->where('estado', 'aprobado'), (int) $id);
             $cobrado = $this->datos->procedimientos('novedades')->where('id_prestamo', $id)->whereNotNull('id_nomina')->sum('importe');

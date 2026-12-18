@@ -1,5 +1,13 @@
 # Estado de la migración
 
+## Nombres separados y alineación de RR. HH. · 18 de diciembre de 2026
+
+En la ficha de empleados, Datos personales ordena la identificación, los dos nombres, los dos apellidos, el código y el correo en pares de campos junto a la fotografía. Las tarjetas de formación y documentos mantienen alineados títulos, formatos y botones; en Edge se midieron las mismas coordenadas verticales en las tres tarjetas del fragmento de prueba.
+
+La migración `2026_12_18_142620_agregar_componentes_nombre_a_rh_empleados` añade cuatro campos opcionales a `rh_empleados`. El nombre completo sigue disponible para las listas, la nómina, los consumidores existentes y los registros históricos. Los nombres estructurados se sincronizan con la persona vinculada, y se conservan también para empleados que no tienen identificación. El formulario conserva el nombre anterior si no está desglosado, sin deducir apellidos. El selector de personas devuelve los componentes al elegir una identificación exacta, dentro del permiso existente.
+
+**Verificación.** PHPUnit de Recursos Humanos e Identidad de Empresa aprobó 12 pruebas y 331 aserciones en SQLite en memoria; las 147 pruebas ordinarias de Rust, la compilación del ejecutable de pruebas y `cargo check --bins` aprobaron. La integración `rrhh_funciona_en_postgresql` aprobó en 129,14 s, incluidas la selección de una persona con sus componentes nominales, la conservación de los nombres con entradas anteriores y el alta de un empleado sin identificación. La migración se aplicó en PostgreSQL descartable. El esquema de la base operativa queda pendiente de actualización.
+
 ## Reinicio de Aitrol Rust desde Mantenimiento · 18 de diciembre de 2026
 
 El panel Laravel y el nativo pueden delegar el reinicio de `aitrol-rust.service` al trabajador que consume la cola existente. El informe local caduca a los 90 segundos. El trabajador vuelve a validar la autorización, verifica el receptor, crea una única solicitud y comprueba el cambio de InvocationID antes de informar éxito. Se conserva la solicitud directa para instalaciones que ya disponen de ese acceso. El instalador incluye al usuario del trabajador en la ACL del directorio de solicitudes.
@@ -12,7 +20,7 @@ La ficha de empleados en Laravel y Rust utiliza los componentes visuales de clie
 
 La migración `2026_12_18_140945_agregar_foto_a_rh_empleados` añade una columna opcional a `rh_empleados`. Se verificó en SQLite de pruebas y PostgreSQL descartable. Queda pendiente su aplicación en el esquema operativo. La auditoría registra 790 candidatos de coincidencia estructural entre 1.042 rutas Laravel y 1.558 pares método/patrón Rust; hay 252 entradas sin coincidencia automática.
 
-**Verificación.** PHPUnit de Recursos Humanos aprobó 7 pruebas y 201 aserciones; Rust aprobó 147 pruebas ordinarias y cargo check; Pint pasó. La comprobación HTTP cubre la presencia de las pestañas, el retrato, la selección de archivos, las acciones por icono, la validación de una imagen inválida, el reemplazo de la fotografía, la conservación de adjuntos y el acceso protegido. Se usaron archivos de prueba sintéticos.
+**Verificación.** PHPUnit de Recursos Humanos aprobó 7 pruebas y 201 aserciones; Rust aprobó 147 pruebas ordinarias y cargo check; Pint pasó. La integración `rrhh_funciona_en_postgresql` aprobó en 126,89 s desde la raíz del proyecto con PHP 8.4 para la firma fiscal simulada. La comprobación HTTP cubre la presencia de las pestañas, el retrato, la selección de archivos, las acciones por icono, la validación de una imagen inválida, el reemplazo de la fotografía, la conservación de adjuntos y el acceso protegido. Se usaron archivos de prueba sintéticos.
 
 ## Préstamos, anticipos y nómina · 18 de diciembre de 2026
 

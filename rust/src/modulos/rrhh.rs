@@ -476,16 +476,23 @@ async fn buscar_personas(State(estado): State<Estado>, request: Request) -> Resp
                 _ => return Err(Error::Campo("tipo", "Selecciona un tipo de identificación válido.")),
             };
             let (operador, termino) = if exacta { ("=", q) } else { ("LIKE", format!("{q}%")) };
-            let filas: Vec<(String, u64, Option<String>, Option<String>)> = db.exec(format!(
-                "SELECT identificacion,id_tipo_identificacion,nombre,apellido FROM personas
+            let filas: Vec<(String, u64, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> = db.exec(format!(
+                "SELECT identificacion,id_tipo_identificacion,nombre,apellido,primer_nombre,segundo_nombre,primer_apellido,segundo_apellido FROM personas
                  WHERE identificacion {operador} ? AND id_tipo_identificacion IN (1,2,3)
                    AND (? = 0 OR id_tipo_identificacion = ?)
                  ORDER BY identificacion,id_tipo_identificacion LIMIT 8"
             ), (termino, tipo, tipo))?;
-            let mut resultados = filas.into_iter().map(|(identificacion, catalogo, nombre, apellido)| {
+            let mut resultados = filas.into_iter().map(|(identificacion, catalogo, nombre, apellido, primer_nombre, segundo_nombre, primer_apellido, segundo_apellido)| {
                 let tipo = match catalogo { 1 => "cedula", 2 => "ruc", _ => "pasaporte" };
                 let nombre = format!("{} {}", nombre.unwrap_or_default(), apellido.unwrap_or_default());
-                json!({"identificacion": identificacion, "tipo_identificacion": tipo, "nombre": nombre.trim()})
+                let mut resultado = json!({"identificacion": identificacion, "tipo_identificacion": tipo, "nombre": nombre.trim()});
+                if exacta {
+                    resultado["primer_nombre"] = json!(primer_nombre);
+                    resultado["segundo_nombre"] = json!(segundo_nombre);
+                    resultado["primer_apellido"] = json!(primer_apellido);
+                    resultado["segundo_apellido"] = json!(segundo_apellido);
+                }
+                resultado
             });
             let data = if exacta { resultados.next().ok_or(NO_ENCONTRADO)? } else { Value::Array(resultados.collect()) };
             Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(json!({"data": data}))).into_response())
@@ -778,6 +785,8 @@ impl Seccion {
                 "'codigo',r.codigo,'nombre',r.nombre,'identificacion',r.identificacion,'correo',r.correo,'ingreso',r.ingreso,'salida',r.salida,
                 'id_departamento',r.id_departamento,'id_cargo',r.id_cargo,'id_persona',r.id_persona,'id_tipo_identificacion',p.id_tipo_identificacion,
                 'persona_nombre',p.nombre,'persona_apellido',p.apellido,'id_ciudad',r.id_ciudad,'direccion',r.direccion,'telefono',r.telefono,
+                'primer_nombre',r.primer_nombre,'segundo_nombre',r.segundo_nombre,'primer_apellido',r.primer_apellido,'segundo_apellido',r.segundo_apellido,
+                'persona_primer_nombre',p.primer_nombre,'persona_segundo_nombre',p.segundo_nombre,'persona_primer_apellido',p.primer_apellido,'persona_segundo_apellido',p.segundo_apellido,
                 'correo_personal',r.correo_personal,'nivel_estudios',r.nivel_estudios,'profesion',r.profesion,'institucion_formacion',r.institucion_formacion,
                 'formacion_adicional',r.formacion_adicional,'documentos',r.documentos,'foto',r.foto"),
             "contratos" => ("JOIN rh_empleados e ON e.id = r.id_empleado AND e.id_empresa = r.id_empresa AND e.id_sucursal = r.id_sucursal",
@@ -788,7 +797,7 @@ impl Seccion {
             _ => ("LEFT JOIN rh_empleados e ON e.id = r.id_empleado AND e.id_empresa = r.id_empresa AND e.id_sucursal = r.id_sucursal",
                 "'titulo',r.titulo,'tipo',r.tipo,'estado',r.estado,'inicio',r.inicio,'fin',r.fin,'importe',r.importe,'cantidad',r.cantidad,
                 'detalle',r.detalle,'activo',r.activo,'id_empleado',r.id_empleado,'id_prestamo',r.id_prestamo,'empleado',e.nombre,
-                'tasa_anual_pb',r.tasa_anual_pb,'interes_cuota',r.interes_cuota,'autorizacion_descuento',r.autorizacion_descuento"),
+                'tasa_anual_pb',r.tasa_anual_pb,'interes_cuota',r.interes_cuota,'autorizacion_descuento',r.autorizacion_descuento,'id_nomina',r.id_nomina"),
         };
         let mut sql = format!(
             "FROM {} r {join} WHERE r.id_empresa = ? AND r.id_sucursal = ?",
@@ -848,6 +857,9 @@ fn listado(
         format!("{columnas},'descontado',(SELECT COALESCE(SUM(c.importe),0) FROM rh_procesos c
             WHERE c.id_empresa = r.id_empresa AND c.id_sucursal = r.id_sucursal AND c.seccion = 'novedades'
               AND c.tipo='cuota' AND c.id_prestamo = r.id AND c.id_nomina IS NOT NULL),
+              'interes_pagado',(SELECT COALESCE(SUM(c.interes_cuota),0) FROM rh_procesos c
+              WHERE c.id_empresa=r.id_empresa AND c.id_sucursal=r.id_sucursal AND c.seccion='novedades'
+              AND c.tipo='cuota' AND c.id_prestamo=r.id AND c.id_nomina IS NOT NULL),
               'programado',(SELECT COALESCE(SUM(c.importe),0) FROM rh_procesos c
               WHERE c.id_empresa=r.id_empresa AND c.id_sucursal=r.id_sucursal AND c.seccion='novedades'
               AND c.tipo='cuota' AND c.id_prestamo=r.id AND c.estado IN ('pendiente','aprobado') AND c.id_nomina IS NULL),

@@ -97,7 +97,7 @@ fn cerrar(db: &mut Conexion, a: Alcance, id: u64, desde: &str) -> Result<(), Err
     }
     let incidencias = registros(
         db,
-        "'id',id,'id_empleado',id_empleado,'id_prestamo',id_prestamo,
+        "'id',id,'id_empleado',id_empleado,'id_prestamo',id_prestamo,'id_beneficio',id_beneficio,'fecha',inicio,'autorizacion',autorizacion_descuento,
         'tipo',tipo,'titulo',titulo,'importe',importe,'interes',interes_cuota,'tasa',tasa_anual_pb,
         'anticipo',CASE WHEN tipo='cuota' AND EXISTS (SELECT 1 FROM rh_procesos p WHERE p.id=rh_procesos.id_prestamo AND p.id_empresa=rh_procesos.id_empresa AND p.id_sucursal=rh_procesos.id_sucursal AND p.tipo='anticipo') THEN 1 ELSE 0 END",
         &format!("{consulta} AND estado = 'aprobado' ORDER BY id"),
@@ -188,6 +188,11 @@ fn cerrar(db: &mut Conexion, a: Alcance, id: u64, desde: &str) -> Result<(), Err
     )?;
     db.exec_drop(&format!("UPDATE rh_nominas SET estado = 'cerrada', cerrada_por = ?, cerrada_at = {marca}, updated_at = {marca}
         WHERE id_empresa = ? AND id_sucursal = ? AND id = ?"), (a.usuario, a.empresa, a.sucursal, id))?;
+    let prestamos:std::collections::BTreeSet<u64>=incidencias.iter().filter(|c|!c["id_beneficio"].is_null())
+        .filter_map(|c|c["id_prestamo"].as_u64()).collect();
+    for prestamo in prestamos {
+        super::prestamos::ajustar_plan(db,a,prestamo,&hasta)?;
+    }
     Ok(())
 }
 
@@ -252,7 +257,16 @@ fn lineas(
 
 fn validar_cuotas(db: &mut Conexion, a: Alcance, incidencias: &[Value]) -> Result<(), Error> {
     let mut cuotas = BTreeMap::<u64, i64>::new();
+    let mut beneficios=std::collections::BTreeSet::new();
     for fila in incidencias.iter().filter(|v| texto(v, "tipo") == "cuota") {
+        if let Some(id)=fila["id_beneficio"].as_u64(){
+            let valido=incidencias.iter().any(|b|b["id"].as_u64()==Some(id) && b["id_empleado"]==fila["id_empleado"]
+                && b["fecha"]==fila["fecha"] && matches!(texto(b,"tipo"),"decimo-tercero"|"decimo-cuarto"|"utilidades")
+                && numero(b,"importe")>=numero(fila,"importe"));
+            if !valido || !beneficios.insert(id) || texto(fila,"autorizacion").trim().is_empty() || numero(fila,"interes")!=0 {
+                return Err(Error::Campo("estado","Revisa el beneficio y la autorización del abono antes de cerrar."));
+            }
+        }
         *cuotas
             .entry(fila["id_prestamo"].as_u64().ok_or(NO_ENCONTRADO)?)
             .or_default() += numero(fila, "importe");
