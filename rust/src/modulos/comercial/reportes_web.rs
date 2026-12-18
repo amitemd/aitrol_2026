@@ -1,13 +1,14 @@
 use std::{collections::HashMap, fmt::Write};
 
 use axum::{
-    Router,
+    Json, Router,
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
 };
 use mysql::{Params, Value};
+use serde_json::json;
 
 use super::{
     dominio::{Ambito, Filtros, Registro, Repositorio},
@@ -17,6 +18,7 @@ use super::{
 };
 use crate::{
     modulos::configuracion::administracion::{self, Acceso, Error, Sesion},
+    modulos::contabilidad::api::{self, Accion},
     nativo::Estado,
     persistencia::{Conexion, Consulta},
     vista_acceso::escapar as e,
@@ -112,6 +114,11 @@ pub(super) fn rutas() -> Router<Estado> {
             "/compras/reportes/pendientes",
             get(super::compras_pendientes::pagina),
         )
+        .route("/api/v1/compras/reportes",get(|s,h,q| api_reporte(s,h,q,Modulo::Compras,false)))
+        .route("/api/v1/compras/reportes/exportar",get(|s,h,q| api_reporte(s,h,q,Modulo::Compras,true)))
+        .route("/api/v1/ventas/reportes",get(|s,h,q| api_reporte(s,h,q,Modulo::Ventas,false)))
+        .route("/api/v1/ventas/reportes/exportar",get(|s,h,q| api_reporte(s,h,q,Modulo::Ventas,true)))
+        .route("/api/v1/compras/reportes/pendientes",get(super::compras_pendientes::api_pagina))
 }
 
 fn ambito(db: &mut Conexion, sesion: &Sesion) -> Result<Ambito, Error> {
@@ -269,6 +276,39 @@ fn totales(filas: &[Resumen]) -> [i128; 3] {
     [neto, retenciones, neto - retenciones]
 }
 
+fn consultar_reporte(db:&mut Conexion,clave:&str,a:&Ambito,f:&Filtros<'_>)->Result<Vec<Resumen>,Error> {
+    let (sql,p)=condicion(clave,a,f,false);
+    let entero=db.sql("SIGNED","BIGINT");
+    Ok(db.exec(format!("SELECT tipo,anulado_at IS NOT NULL AS anulado,COUNT(*),CAST(SUM(subtotal) AS {entero}),CAST(SUM(impuesto) AS {entero}),CAST(SUM(total) AS {entero}) {sql} GROUP BY tipo,anulado_at IS NOT NULL ORDER BY tipo,anulado"),Params::Positional(p))?)
+}
+
+fn csv_reporte(modulo:Modulo,filas:&[Resumen])->Response {
+    let mut cuerpo=String::from("\u{feff}Tipo;Estado;Cantidad;Subtotal;Impuesto;Total\n");
+    for (tipo,anulado,cantidad,base,iva,total) in filas {
+        writeln!(cuerpo,"{};{};{cantidad};{};{};{}",modulo.tipo(tipo),estado_documento(*anulado),decimal((*base).into(),2),decimal((*iva).into(),2),decimal((*total).into(),2)).unwrap();
+    }
+    cuerpo.push('\n');
+    for (etiqueta,valor) in TOTALES.into_iter().zip(totales(filas)) {writeln!(cuerpo,"{etiqueta};;;;;{}",decimal(valor,2)).unwrap();}
+    let clave=modulo.datos().0;
+    ([(header::CONTENT_TYPE,"text/csv; charset=utf-8".to_owned()),(header::CONTENT_DISPOSITION,format!("attachment; filename=\"reporte-{clave}.csv\""))],cuerpo).into_response()
+}
+
+async fn api_reporte(State(estado):State<Estado>,headers:HeaderMap,Query(q):Query<HashMap<String,String>>,modulo:Modulo,csv:bool)->Response {
+    let (clave,_,_,permiso)=modulo.datos();
+    let alcance=match modulo{Modulo::Compras=>"compras:leer",Modulo::Ventas=>"ventas:leer"};
+    api::ejecutar_con_alcance(estado,headers,permiso,Accion::Leer,alcance,move|db,c| {
+        let a=super::solicitudes::ambito_api(db,&c,&json!(q))?;
+        let (_,periodo)=crate::modulos::panel::infraestructura::fecha(db)?;
+        let a=Ambito{empresa:a.empresa,sucursal:a.sucursal,periodo};
+        let f=filtros(&q)?;
+        let filas=consultar_reporte(db,clave,&a,&f)?;
+        if csv{return Ok(csv_reporte(modulo,&filas));}
+        let [neto,retenciones,neto_menos]=totales(&filas);
+        let filas:Vec<_>=filas.into_iter().map(|(tipo,anulado,cantidad,base,iva,total)|json!({"tipo":tipo,"anulado":anulado,"cantidad":cantidad,"subtotal":decimal(base.into(),2),"impuesto":decimal(iva.into(),2),"total":decimal(total.into(),2)})).collect();
+        Ok(Json(json!({"data":{"filas":filas,"neto":decimal(neto,2),"retenciones":decimal(retenciones,2),"neto_menos_retenciones":decimal(neto_menos,2)}})).into_response())
+    }).await
+}
+
 async fn reporte(
     State(estado): State<Estado>,
     headers: HeaderMap,
@@ -280,28 +320,15 @@ async fn reporte(
     administracion::ejecutar(estado,headers,Acceso::Operativo(permiso,"leer"),false,move |db,sesion| {
         let f = filtros(&q)?;
         let a = ambito(db,&sesion)?;
-        let (sql,p) = condicion(clave,&a,&f,false);
-        let entero = db.sql("SIGNED","BIGINT");
-        let filas: Vec<Resumen> = db.exec(format!("SELECT tipo,anulado_at IS NOT NULL AS anulado,COUNT(*),
-            CAST(SUM(subtotal) AS {entero}),CAST(SUM(impuesto) AS {entero}),CAST(SUM(total) AS {entero})
-            {sql} GROUP BY tipo,anulado_at IS NOT NULL ORDER BY tipo,anulado"),Params::Positional(p))?;
+        let filas=consultar_reporte(db,clave,&a,&f)?;
         let importes = totales(&filas);
-        let encabezados = ["Tipo","Estado","Cantidad","Subtotal","Impuesto","Total"];
         if csv {
-            let mut cuerpo = format!("\u{feff}{}\n",encabezados.join(";"));
-            for (tipo,anulado,cantidad,base,iva,total) in filas {
-                writeln!(cuerpo,"{};{};{cantidad};{};{};{}",modulo.tipo(&tipo),estado_documento(anulado),
-                    decimal(base.into(),2),decimal(iva.into(),2),decimal(total.into(),2)).unwrap();
-            }
-            cuerpo.push('\n');
-            for (etiqueta,valor) in TOTALES.into_iter().zip(importes) { writeln!(cuerpo,"{etiqueta};;;;;{}",decimal(valor,2)).unwrap(); }
-            return Ok(([(header::CONTENT_TYPE,"text/csv; charset=utf-8".to_owned()),
-                (header::CONTENT_DISPOSITION,format!("attachment; filename=\"reporte-{clave}.csv\""))],cuerpo).into_response());
+            return Ok(csv_reporte(modulo,&filas));
         }
         let cabecera = encabezado("Reportes",titulo,"bi-bar-chart-line");
         let formulario = formulario(&format!("/{clave}/reportes"),clave,&f,true);
-        let pendientes = if clave == "compras" { r#"<a class="btn btn-outline-primary m-3 mb-0" href="/compras/reportes/pendientes"
-            data-workspace-link="compras.reportes.pendientes" data-workspace-label="Compras pendientes" data-workspace-forward>Compras pendientes</a>"# } else { "" };
+        let pendientes = if clave == "compras" { r#"<div class="d-flex flex-wrap gap-2 px-3 pt-3"><a class="btn btn-outline-primary" href="/compras/reportes/pendientes"
+            data-workspace-link="compras.reportes.pendientes" data-workspace-label="Compras pendientes" data-workspace-forward>Compras pendientes</a><a class="btn btn-outline-primary" href="/compras/reportes/proveedores" data-workspace-link="compras.reportes.proveedores" data-workspace-label="Evaluación de proveedores" data-workspace-forward><i class="bi bi-bar-chart-line me-1" aria-hidden="true"></i>Evaluación de proveedores</a></div>"# } else { "" };
         let mut tarjetas = String::new();
         for (etiqueta,valor) in TOTALES.into_iter().zip(importes) {
             write!(tarjetas,r#"<div class="col-sm-4"><div class="rounded border bg-body-tertiary p-3 h-100"><div class="small text-body-secondary">{etiqueta}</div><strong class="fs-5">{}</strong></div></div>"#,decimal(valor,2)).unwrap();

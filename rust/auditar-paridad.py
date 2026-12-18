@@ -11,7 +11,7 @@ import subprocess
 
 RAIZ = Path(__file__).resolve().parent.parent
 METODOS = re.compile(r"\b(get|post|put|patch|delete|head|options)\s*\(\s*(?:([\w:]+)\s*(?=[),]))?")
-RUTA = re.compile(r'\.route\(\s*("[^"]*"|[A-Z_]+|ruta(?:_archivo|_reporte)?\b|&format!\("\{(?:[A-Z_]+|ruta(?:_archivo)?)\}[^"\n]*"\)),')
+RUTA = re.compile(r'\.route\(\s*("[^"]*"|[A-Z_]+|&?ruta(?:_archivo|_reporte)?\b|&format!\("\{(?:[A-Z_]+|ruta(?:_archivo)?)\}[^"\n]*"\)),')
 FORMATO_CONSTANTE = re.compile(r'&format!\("\{([A-Z_]+)\}([^"\n]*)"\)')
 FORMATO_RUTA = re.compile(r'&format!\("\{ruta\}([^"\n]*)"\)')
 CADENA = re.compile(r'r(#+)".*?"\1|"(?:\\.|[^"\\])*"', re.DOTALL)
@@ -117,6 +117,17 @@ def inventariar_rust():
         for entrada in RUTA.finditer(principal):
             linea = principal.count("\n", 0, entrada.start()) + 1
             ruta = entrada[1]
+            if archivo.name == "api_documentos.rs" and (ruta == "&ruta" or FORMATO_RUTA.fullmatch(ruta)):
+                registros = re.findall(r'Registro\s*\{\s*modulo:\s*"(compras|ventas)",\s*tipo:\s*"([\w-]+)"', principal)
+                if not registros:
+                    raise ValueError("No se encontraron los registros comerciales de API")
+                sufijo = "" if ruta == "&ruta" else "/{registro}"
+                handler = "listar" if not sufijo else "detalle"
+                for modulo, tipo in registros:
+                    valor = f"/api/v1/{modulo}/{tipo}{sufijo}"
+                    for verbo in ("GET", "HEAD"):
+                        inscritos[verbo, patron(valor)] = (valor, f"{archivo.relative_to(RAIZ).as_posix()}:{linea}", handler)
+                continue
             if archivo.name == "tributario.rs" and (ruta == "ruta" or FORMATO_RUTA.fullmatch(ruta)):
                 for valor, verbos in rutas_tributarias(ruta, principal):
                     for verbo in verbos:

@@ -794,7 +794,9 @@
         const plantilla = formulario.querySelector("[data-orden-plantilla]");
         const agregar = formulario.querySelector("[data-orden-agregar]");
         const error = formulario.querySelector("[data-orden-error]");
-        const total = formulario.querySelector("[data-orden-total]");
+        const totales = Object.fromEntries([...formulario.querySelectorAll("[data-orden-total]")].map(campo => [campo.dataset.ordenTotal, campo]));
+        const presupuesto = formulario.querySelector("[data-orden-presupuesto]");
+        const mostrar = centavos => moneda.format(Number(centavos) / 100);
 
         function catalogos(contenedor) {
             if (!window.jQuery?.fn.select2) return;
@@ -823,9 +825,85 @@
                 const descuento = leer("descuento", 100);
                 const neto = bruto > descuento ? bruto - descuento : 0n;
                 base += neto;
-                iva += (neto * leer("tasa", 100) + 5000n) / 10000n;
+                const impuesto = (neto * leer("tasa", 100) + 5000n) / 10000n;
+                iva += impuesto;
+                fila.querySelector("[data-orden-linea-total]").textContent = mostrar(neto + impuesto);
             }
-            total.textContent = "Total estimado " + moneda.format(Number(base + iva) / 100);
+            const total = base + iva;
+            totales.subtotal.textContent = mostrar(base);
+            totales.impuesto.textContent = mostrar(iva);
+            totales.total.textContent = mostrar(total);
+            if (presupuesto) {
+                const disponible = BigInt(presupuesto.dataset.ordenPresupuesto) - total;
+                presupuesto.querySelector("[data-orden-disponible]").textContent = mostrar(disponible);
+                formulario.querySelector("[data-orden-aviso-presupuesto]").hidden = disponible >= 0n;
+            }
+        }
+
+        function actualizarHistorial(fila) {
+            const boton = fila.querySelector("[data-orden-historial]");
+            if (!boton) return;
+            const producto = fila.querySelector('[data-orden-campo="id_producto"]').value;
+            const resultados = fila.querySelector("[data-orden-historial-resultados]");
+            boton.disabled = !producto;
+            resultados.hidden = true;
+            resultados.replaceChildren();
+        }
+
+        async function consultarHistorial(boton) {
+            const fila = boton.closest("[data-orden-linea]");
+            const selector = fila.querySelector('[data-orden-campo="id_producto"]');
+            const producto = selector.value;
+            const resultados = fila.querySelector("[data-orden-historial-resultados]");
+            if (!producto || boton.disabled) return;
+            boton.disabled = true;
+            resultados.hidden = false;
+            resultados.textContent = "Consultando referencias de compra…";
+            try {
+                const respuesta = await fetch(`/compras/ordenes-compra/historial-precios/${encodeURIComponent(producto)}`, {headers: {Accept: "application/json"}});
+                if (!respuesta.ok) throw new Error("No se pudo consultar el historial.");
+                const {data} = await respuesta.json();
+                if (!fila.isConnected || selector.value !== producto) return;
+                resultados.replaceChildren();
+                if (!Array.isArray(data) || data.length === 0) {
+                    resultados.textContent = "Sin compras vigentes de este producto en la sucursal.";
+                    return;
+                }
+                const titulo = document.createElement("p");
+                titulo.className = "small fw-semibold mb-2";
+                titulo.textContent = "Últimas referencias por proveedor · Precio unitario sin IVA";
+                resultados.append(titulo);
+                const lista = document.createElement("div");
+                lista.className = "list-group";
+                for (const referencia of data) {
+                    const item = document.createElement("div");
+                    item.className = "list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2";
+                    const detalle = document.createElement("div");
+                    const proveedor = document.createElement("strong");
+                    proveedor.className = "d-block";
+                    proveedor.textContent = referencia.proveedor;
+                    const fuente = document.createElement("small");
+                    fuente.className = "text-body-secondary";
+                    fuente.textContent = `${referencia.fecha} · ${referencia.numero} · USD ${referencia.precio}`;
+                    detalle.append(proveedor, fuente);
+                    const usar = document.createElement("button");
+                    usar.type = "button";
+                    usar.className = "btn btn-sm btn-outline-primary";
+                    usar.textContent = "Usar precio";
+                    usar.addEventListener("click", () => {
+                        if (selector.value !== producto) return;
+                        fila.querySelector('[data-orden-campo="precio"]').value = referencia.precio;
+                        recalcular();
+                    });
+                    item.append(detalle, usar);
+                    lista.append(item);
+                }
+                resultados.append(lista);
+            } catch {
+                if (fila.isConnected && selector.value === producto) resultados.textContent = "No se pudo consultar el historial de precios.";
+            } finally {
+                if (fila.isConnected) boton.disabled = !selector.value;
+            }
         }
 
         function actualizarFilas() {
@@ -838,6 +916,16 @@
         catalogos(formulario);
         actualizarFilas();
         formulario.addEventListener("input", recalcular);
+        // Select2 emite eventos jQuery para los cambios de producto.
+        if (window.jQuery) {
+            window.jQuery(formulario).on("change.ordenHistorial", '[data-orden-campo="id_producto"]', function () {
+                actualizarHistorial(this.closest("[data-orden-linea]"));
+            });
+        } else {
+            formulario.addEventListener("change", evento => {
+                if (evento.target.matches('[data-orden-campo="id_producto"]')) actualizarHistorial(evento.target.closest("[data-orden-linea]"));
+            });
+        }
         agregar.addEventListener("click", () => {
             const nueva = plantilla.content.cloneNode(true);
             lista.append(nueva);
@@ -847,6 +935,8 @@
             fila.querySelector('input[data-orden-campo="descripcion"]').focus();
         });
         lista.addEventListener("click", evento => {
+            const historial = evento.target.closest("[data-orden-historial]");
+            if (historial) { consultarHistorial(historial); return; }
             const quitar = evento.target.closest("[data-orden-quitar]");
             if (!quitar || filas().length === 1) return;
             const fila = quitar.closest("[data-orden-linea]");
@@ -873,13 +963,13 @@
                 });
                 const resultado = await respuesta.json().catch(() => ({}));
                 if (!respuesta.ok || !resultado.data?.url) {
-                    error.textContent = Object.values(resultado.errors ?? {}).flat()[0] ?? resultado.message ?? "No se pudo guardar la orden.";
+                    error.textContent = Object.values(resultado.errors ?? {}).flat()[0] ?? resultado.message ?? "No se pudo guardar el documento.";
                     error.hidden = false;
                     return;
                 }
                 window.location.assign(resultado.data.url);
             } catch {
-                error.textContent = "No se pudo confirmar el guardado. Consulta las órdenes antes de repetirlo.";
+                error.textContent = "No se pudo confirmar el guardado. Consulta el listado antes de repetirlo.";
                 error.hidden = false;
             } finally {
                 boton.disabled = false;

@@ -19,6 +19,7 @@ pub struct Acciones {
     pub nota_credito: bool,
     pub recepcion: bool,
     pub aprobaciones: bool,
+    pub seguimiento: bool,
     pub bandeja_sri: bool,
 }
 
@@ -50,7 +51,7 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
         (Registro::Venta, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/ventas/documentos/crear" data-workspace-link="ventas.documentos.create" data-workspace-label="Nueva factura" data-workspace-forward aria-label="Nueva factura"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva factura</span></a>"#,
         (Registro::RetencionCompra, true) => r#"<a class="btn btn-primary ms-auto" href="/compras/retenciones/crear"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva retención</a>"#,
         (Registro::RetencionVenta, true) => r#"<a class="btn btn-primary ms-auto" href="/ventas/retenciones/crear"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva retención</a>"#,
-        (Registro::OrdenCompra, true) => r#"<a class="btn btn-primary ms-auto" href="/compras/ordenes-compra/crear">Nueva orden</a>"#,
+        (Registro::OrdenCompra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/ordenes-compra/crear" aria-label="Nueva orden de compra"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva orden</span></a>"#,
         _ => "",
     };
     let aprobaciones = if matches!(registro, Registro::OrdenCompra) && acciones.aprobaciones {
@@ -58,6 +59,9 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     } else { "" };
     let solicitudes = if matches!(registro, Registro::OrdenCompra) {
         r#"<a class="btn btn-outline-primary" href="/compras/solicitudes">Solicitudes</a><a class="btn btn-outline-primary" href="/compras/presupuestos">Presupuestos</a>"#
+    } else { "" };
+    let seguimiento = if matches!(registro, Registro::Compra | Registro::OrdenCompra) && acciones.seguimiento {
+        r#"<a class="btn btn-outline-primary" href="/compras/seguimiento"><i class="bi bi-bar-chart-line me-1" aria-hidden="true"></i>Seguimiento</a>"#
     } else { "" };
     let bandeja = if acciones.bandeja_sri && matches!(registro, Registro::Venta | Registro::RetencionCompra) {
         let tipo = if matches!(registro, Registro::Venta) { "facturas" } else { "retenciones" };
@@ -78,7 +82,7 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
       <div class="container-fluid d-flex flex-nowrap flex-md-wrap align-items-center justify-content-between gap-2 gap-md-3">
       <div class="d-flex align-items-center gap-2 gap-md-3 listado-cabecera-titulo"><span class="clientes-icono" aria-hidden="true"><i class="bi {icono}"></i></span>
       <div><h1 class="mb-0 fs-3 fw-semibold">{titulo}</h1><p class="mb-0 text-body-secondary">{subtitulo}</p></div></div>
-      <div class="d-flex flex-wrap gap-2">{crear}{aprobaciones}{solicitudes}{bandeja}{cuentas_hospitalarias}</div></div></div>
+      <div class="d-flex flex-wrap gap-2">{crear}{aprobaciones}{solicitudes}{seguimiento}{bandeja}{cuentas_hospitalarias}</div></div></div>
       <div class="app-content"><div class="container-fluid"><div class="card clientes-directorio" data-ajax-list>
       <form action="{ruta}" method="get" class="row g-2 align-items-end m-0 p-3 border-bottom" role="search" data-ajax-search>
         <div class="col-12 col-sm-5 col-lg-4"><label class="form-label" for="q">Buscar</label>

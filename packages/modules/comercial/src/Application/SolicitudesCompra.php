@@ -8,6 +8,7 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 use stdClass;
 
@@ -84,6 +85,8 @@ final readonly class SolicitudesCompra
             abort_unless($solicitud->estado === 'pendiente', 409, 'La solicitud ya fue revisada.');
             abort_if((int) $solicitud->id_usuario_creacion === (int) auth()->id(), 403, 'Otro usuario debe revisar esta solicitud.');
             if ($estado === 'reservada') {
+                abort_if((Schema::hasTable('com_ofertas_compra') || Schema::hasView('com_ofertas_compra'))
+                    && DB::table('com_ofertas_compra')->where(['id_empresa' => $solicitud->id_empresa, 'id_sucursal' => $solicitud->id_sucursal, 'id_solicitud' => $id])->exists(), 409, 'Adjudica una oferta vigente para aprobar y reservar esta solicitud.');
                 $presupuesto = $this->presupuestos->consultar($solicitud->id_presupuesto);
                 $this->verificarPresupuesto($presupuesto, $solicitud->fecha);
                 $disponible = $this->presupuestos->disponible($presupuesto);
@@ -104,6 +107,23 @@ final readonly class SolicitudesCompra
             $this->verificarPresupuesto($presupuesto, $datos['fecha']);
             if ($datos['fecha'] < $solicitud->fecha) {
                 throw ValidationException::withMessages(['fecha' => 'La orden debe tener una fecha igual o posterior a la solicitud.']);
+            }
+            if (Schema::hasTable('com_adjudicaciones_compra') || Schema::hasView('com_adjudicaciones_compra')) {
+                $adjudicada = DB::table('com_adjudicaciones_compra as adjudicacion')
+                    ->join('com_ofertas_compra as oferta', function ($join): void {
+                        $join->on('oferta.id_empresa', '=', 'adjudicacion.id_empresa')
+                            ->on('oferta.id_solicitud', '=', 'adjudicacion.id_solicitud')
+                            ->on('oferta.id', '=', 'adjudicacion.id_oferta');
+                    })->where(['adjudicacion.id_empresa' => $solicitud->id_empresa, 'adjudicacion.id_sucursal' => $solicitud->id_sucursal, 'adjudicacion.id_solicitud' => $id])
+                    ->first(['oferta.id_proveedor', 'oferta.fecha', 'oferta.vigente_hasta']);
+                if ($adjudicada !== null) {
+                    if ((int) $datos['id_tercero'] !== (int) $adjudicada->id_proveedor) {
+                        throw ValidationException::withMessages(['id_tercero' => 'La orden debe emitirse al proveedor adjudicado.']);
+                    }
+                    if ($datos['fecha'] < $adjudicada->fecha || $datos['fecha'] > $adjudicada->vigente_hasta) {
+                        throw ValidationException::withMessages(['fecha' => 'La orden debe emitirse dentro de la vigencia de la oferta adjudicada.']);
+                    }
+                }
             }
             $lineas = $this->lineas($id)->get()->map(fn (stdClass $fila): array => [
                 'id_producto' => $fila->id_producto, 'descripcion' => $fila->descripcion,

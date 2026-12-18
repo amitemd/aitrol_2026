@@ -22,6 +22,9 @@ use crate::{
 };
 
 mod datos;
+mod ofertas;
+mod proveedores;
+mod seguimiento;
 use datos::{Actor, Ambito, Presupuesto};
 
 const ORDEN: &str = "compras.ordenes-compra.index";
@@ -32,6 +35,9 @@ type Filtros = HashMap<String, String>;
 
 pub(super) fn rutas() -> Router<Estado> {
     Router::new()
+        .merge(seguimiento::rutas())
+        .merge(proveedores::rutas())
+        .merge(ofertas::rutas())
         .route(
             PRESUPUESTOS,
             get(presupuestos)
@@ -156,7 +162,7 @@ fn resultado(s: &Sesion, id: u64, detalle: Value, creado: bool) -> Response {
 
 fn titulo(titulo: &str, enlace: &str, etiqueta: &str) -> String {
     format!(
-        r#"<div class="app-content-header clientes-cabecera"><div class="container-fluid d-flex flex-wrap justify-content-between gap-2 align-items-center"><h1 class="h3 mb-0">{titulo}</h1><a class="btn btn-outline-secondary" href="{enlace}">{etiqueta}</a></div></div><div class="app-content"><div class="container-fluid">"#
+        r#"<div class="app-content-header clientes-cabecera"><div class="container-fluid d-flex flex-wrap justify-content-between gap-2 align-items-center"><div class="d-flex gap-3 align-items-center listado-cabecera-titulo"><span class="clientes-icono" aria-hidden="true"><i class="bi bi-clipboard2-check"></i></span><div><h1 class="mb-0 fs-3 fw-semibold">{titulo}</h1><p class="mb-0 text-body-secondary">Compras</p></div></div><div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-primary" href="/compras/seguimiento"><i class="bi bi-bar-chart-line me-1" aria-hidden="true"></i>Seguimiento</a><a class="btn btn-outline-secondary" href="{enlace}">{etiqueta}</a></div></div></div><div class="app-content"><div class="container-fluid">"#
     )
 }
 
@@ -233,9 +239,7 @@ async fn nueva(
         if !p.activo { return Err(Error::Conflicto("El presupuesto pertenece a un centro de costo inactivo.")); }
         let (hoy, actual) = fecha(db)?;
         let fecha = if p.anio == actual { hoy } else { format!("{}-01-01", p.anio) };
-        let mut html = titulo("Nueva solicitud de compra", PRESUPUESTOS, "Presupuestos");
-        let fila = super::orden::fila(false);
-        write!(html, r#"<form class="card" method="post" action="{SOLICITUDES}" data-orden-compra><div class="card-body"><p>{} · {} · Disponible USD {}</p><input type="hidden" name="id_presupuesto" value="{}"><div class="row g-3 mb-3"><label class="col-md-4">Fecha<input class="form-control" name="fecha" type="date" value="{fecha}" min="{}-01-01" max="{}-12-31" required></label><label class="col-md-8">Motivo<textarea class="form-control" name="motivo" maxlength="500" required></textarea></label></div><div data-orden-lineas>{fila}</div><button type="button" class="btn btn-outline-primary my-3" data-orden-agregar>Agregar línea</button><template data-orden-plantilla>{fila}</template><p role="status" data-orden-total></p><p role="alert" data-orden-error hidden></p><button class="btn btn-primary" type="submit">Enviar a revisión</button></div></form></div></div>"#, e(&p.centro), p.anio, datos::decimal(p.disponible()?,2), p.id, p.anio, p.anio).unwrap();
+        let html = super::orden::formulario_solicitud(p.id,&p.centro,p.anio,&fecha,p.disponible()?,s.cuenta.permiso("compras.documentos.index","leer"));
         s.pagina(db,"Nueva solicitud de compra",ORDEN,&html)
     }).await
 }
@@ -250,17 +254,21 @@ async fn solicitudes(
         let p = pagina(&filtros);
         let (filas, total) = datos::solicitudes(db, ambito(&s)?, filtro, p)?;
         let mut html = titulo("Solicitudes de compra", PRESUPUESTOS, "Presupuestos de compra");
-        html.push_str(r#"<section class="card"><form method="get" class="card-header d-flex align-items-end gap-2"><label>Estado<select class="form-select" name="estado"><option value="">Todos</option>"#);
+        html.push_str(r#"<section class="card clientes-directorio"><form method="get" class="row g-2 align-items-end m-0 p-3 border-bottom"><label class="col-md-5"><span class="form-label d-block">Estado</span><select class="form-select" name="estado"><option value="">Todos</option>"#);
         for (clave, etiqueta) in datos::ESTADOS { write!(html, "<option value=\"{clave}\"{}>{etiqueta}</option>", if filtro == Some(clave) { " selected" } else { "" }).unwrap(); }
-        html.push_str(r#"</select></label><button class="btn btn-primary">Filtrar</button></form><div class="table-responsive"><table class="table table-hover mb-0"><thead><tr><th>Número</th><th>Fecha</th><th>Centro de costo</th><th>Estado</th><th>Total USD</th></tr></thead><tbody>"#);
+        write!(html,r#"</select></label><div class="col-auto"><button class="btn btn-primary">Filtrar</button></div></form><div class="px-3 py-2 small text-body-secondary border-bottom">{total} solicitudes</div><div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead class="clientes-tabla-cabecera"><tr><th>Número</th><th>Fecha</th><th>Centro de costo</th><th>Estado</th><th class="text-end">Total USD</th><th scope="col" class="text-end">Acciones</th></tr></thead><tbody>"#).unwrap();
         let cantidad = filas.len();
-        for fila in filas { write!(html, r#"<tr><td><a href="{SOLICITUDES}/{}">SOL-{}</a></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>"#, fila.id, fila.id, e(&fila.fecha), e(&fila.centro), datos::etiqueta(&fila.estado), datos::decimal(fila.total,2)).unwrap(); }
-        if total==0 {html.push_str("<tr><td colspan=\"5\" class=\"text-center text-body-secondary\">Sin solicitudes.</td></tr>");}
+        for fila in filas { write!(html, r#"<tr><th scope="row"><a href="{SOLICITUDES}/{id}">SOL-{id}</a></th><td>{}</td><td>{}</td><td><span class="badge {}">{}</span></td><td class="text-end">{}</td><td class="text-end"><a class="btn btn-sm btn-outline-primary" href="{SOLICITUDES}/{id}"><i class="bi bi-eye me-1" aria-hidden="true"></i>Ver detalle</a></td></tr>"#, e(&fila.fecha), e(&fila.centro), clase_estado(&fila.estado), datos::etiqueta(&fila.estado), datos::decimal(fila.total,2),id=fila.id).unwrap(); }
+        if total==0 {html.push_str("<tr><td colspan=\"6\" class=\"text-center text-body-secondary p-4\">Sin solicitudes.</td></tr>");}
         html.push_str("</tbody></table></div></section>");
         html.push_str(&super::vista::paginacion_tabla(p,total,25,cantidad,|p| format!("{SOLICITUDES}?estado={}&amp;page={p}",filtro.unwrap_or(""))));
         html.push_str("</div></div>");
         s.pagina(db,"Solicitudes de compra",ORDEN,&html)
     }).await
+}
+
+fn clase_estado(estado:&str)->&'static str {
+    match estado {"pendiente"=>"text-bg-warning","reservada"=>"text-bg-success","convertida"=>"text-bg-primary","rechazada"=>"text-bg-danger",_=>"text-bg-secondary"}
 }
 
 async fn detalle(
@@ -270,28 +278,40 @@ async fn detalle(
 ) -> Response {
     administracion::ejecutar(estado, headers, Acceso::Operativo(ORDEN,"leer"), false, move |db,s| {
         let id = id_ruta(&id)?;
-        let datos = datos::detalle(db, ambito(&s)?, id)?;
-        let mut html = titulo("Detalle de solicitud de compra", SOLICITUDES, "Solicitudes");
+        let a=ambito(&s)?;
+        let datos = datos::detalle(db, a, id)?;
+        let comparador=ofertas::disponible(db)?;
+        let hay_ofertas=ofertas::hay_ofertas(db,a,id)?;
+        let adjudicada=ofertas::adjudicacion(db,a,id)?;
         let solicitud = &datos["solicitud"];
         let texto = |clave: &str| e(solicitud[clave].as_str().unwrap_or(""));
         let estado = solicitud["estado"].as_str().unwrap_or("");
         let autor = solicitud["id_usuario_creacion"].as_u64() == Some(s.cuenta.usuario.id);
         let revisor = s.cuenta.permiso(APROBACION,"actualizar");
-        write!(html, r#"<section class="card"><div class="card-body"><h2 class="h5">SOL-{id} · {}</h2><p>{} · {}</p><p>{}</p><p>Total USD {} · Disponible USD {}</p><table class="table"><thead><tr><th>Concepto</th><th>Cantidad</th><th>Precio</th><th>Total USD</th></tr></thead><tbody>"#, datos::etiqueta(estado), texto("fecha"), texto("centro"), texto("motivo"), texto("total"), e(datos["presupuesto"]["disponible"].as_str().unwrap_or(""))).unwrap();
-        if let Some(lineas)=datos["lineas"].as_array() { for l in lineas { let campo=|c:&str|e(l[c].as_str().unwrap_or("")); write!(html,"<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",campo("descripcion"),campo("cantidad"),campo("precio"),campo("total")).unwrap(); } }
-        html.push_str("</tbody></table>");
-        if estado=="pendiente" && revisor && !autor { write!(html,r#"<form class="border rounded p-3 mb-3" method="post" action="{SOLICITUDES}/{id}/decidir"><label>Decisión<select class="form-select" name="decision"><option value="reservada">Aprobar y reservar</option><option value="rechazada">Rechazar</option></select></label><label class="d-block mt-2">Motivo<textarea class="form-control" name="motivo" maxlength="500"></textarea></label><button class="btn btn-primary mt-2">Registrar decisión</button></form>"#).unwrap(); }
-        if estado=="reservada" && s.cuenta.permiso(ORDEN,"escribir") {
-            let proveedores = datos::proveedores(db,s.empresa)?;
-            write!(html,r#"<form method="post" class="border rounded p-3 mb-3 row g-2" action="{SOLICITUDES}/{id}/generar-orden"><h3 class="h6">Generar orden de compra</h3><label class="col-md-5">Proveedor<select class="form-select" name="id_tercero" required><option value="">Selecciona</option>"#).unwrap();
-            for (id,nombre) in proveedores {write!(html,r#"<option value="{id}">{}</option>"#,e(&nombre)).unwrap();}
-            write!(html,r#"</select></label><label class="col-md-3">Número<input name="numero" class="form-control" maxlength="60" required></label><label class="col-md-4">Fecha<input type="date" name="fecha" class="form-control" value="{}" min="{}" required></label><div><button class="btn btn-primary">Generar orden</button></div></form>"#,texto("fecha"),texto("fecha")).unwrap();
+        let mut html=format!(r#"<link rel="stylesheet" href="/factura-venta.css"><div class="app-content factura-venta py-3 py-lg-4"><div class="container-fluid"><header class="factura-cabecera"><div><a href="{SOLICITUDES}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Solicitudes de compra</a><h1>Solicitud SOL-{id}</h1><p>{} · {}</p></div><span class="badge {}">{}</span></header><div class="factura-distribucion"><div class="factura-cuerpo">
+            <section class="factura-seccion"><h2><i class="bi bi-clipboard2-check" aria-hidden="true"></i> Solicitud de compra</h2><dl class="row mb-0"><dt class="col-sm-4">Centro de costo</dt><dd class="col-sm-8">{}</dd><dt class="col-sm-4">Fecha</dt><dd class="col-sm-8">{}</dd><dt class="col-sm-4">Motivo</dt><dd class="col-sm-8 text-break">{}</dd></dl></section>
+            <section class="factura-seccion factura-detalle"><h2><i class="bi bi-box-seam" aria-hidden="true"></i> Productos y servicios</h2><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Concepto</th><th class="text-end">Cantidad</th><th class="text-end">Precio</th><th class="text-end">Total USD</th></tr></thead><tbody>"#,texto("fecha"),texto("centro"),clase_estado(estado),datos::etiqueta(estado),texto("centro"),texto("fecha"),texto("motivo"));
+        if let Some(lineas)=datos["lineas"].as_array() { for l in lineas { let campo=|c:&str|e(l[c].as_str().unwrap_or("")); write!(html,"<tr><th scope=\"row\">{}</th><td class=\"text-end\">{}</td><td class=\"text-end\">{}</td><td class=\"text-end\">{}</td></tr>",campo("descripcion"),campo("cantidad"),campo("precio"),campo("total")).unwrap(); } }
+        html.push_str("</tbody></table></div></section>");
+        if comparador {write!(html,r#"<section class="factura-seccion"><div class="factura-seccion-barra"><h2><i class="bi bi-bar-chart-line" aria-hidden="true"></i> Cotizaciones de proveedores</h2><a class="btn btn-outline-primary" href="{SOLICITUDES}/{id}/ofertas">Comparar ofertas</a></div></section>"#).unwrap();}
+        if estado=="pendiente" && revisor && !autor {
+            let aprobar=if hay_ofertas {""} else {r#"<option value="reservada">Aprobar y reservar</option>"#};
+            write!(html,r#"<section class="factura-seccion"><h2><i class="bi bi-clipboard-check" aria-hidden="true"></i> Revisión</h2><form method="post" action="{SOLICITUDES}/{id}/decidir"><label class="form-label" for="solicitud-decision">Decisión</label><select id="solicitud-decision" class="form-select" name="decision">{aprobar}<option value="rechazada">Rechazar</option></select><label class="form-label mt-3" for="solicitud-revision-motivo">Motivo</label><textarea id="solicitud-revision-motivo" class="form-control" name="motivo" maxlength="500"></textarea><button class="btn btn-primary mt-3">Registrar decisión</button></form></section>"#).unwrap();
         }
-        if matches!(estado,"pendiente"|"reservada") && (autor || revisor) && s.cuenta.permiso(ORDEN,"actualizar") {write!(html,r#"<form method="post" class="border rounded p-3 mb-3" action="{SOLICITUDES}/{id}/cancelar"><label>Motivo de cancelación<textarea class="form-control" name="motivo" maxlength="500" required></textarea></label><button class="btn btn-outline-danger mt-2">Cancelar solicitud</button></form>"#).unwrap();}
-        if let Some(orden)=datos["orden"]["id"].as_u64() {write!(html,r#"<p><a href="/compras/ordenes-compra/{orden}">Ver orden de compra {}</a></p>"#,e(datos["orden"]["numero"].as_str().unwrap_or(""))).unwrap();}
-        html.push_str("<h3 class=\"h6\">Historial de revisiones</h3><ul class=\"list-group list-group-flush\">");
+        if estado=="reservada" && s.cuenta.permiso(ORDEN,"escribir") {
+            let proveedor=if let Some(j)=&adjudicada {format!(r#"<input type="hidden" name="id_tercero" value="{}"><input id="solicitud-proveedor" class="form-control" value="{}" readonly>"#,j.proveedor,e(&j.nombre))}else {r#"<select id="solicitud-proveedor" class="form-select" name="id_tercero" data-select2-url="/compras/ordenes-compra/opciones/proveedores" data-select2-min="0" data-select2-placeholder="Busca por nombre o identificación" required><option value=""></option></select>"#.into()};
+            let inicio=adjudicada.as_ref().map_or_else(||texto("fecha"),|j|e(&j.inicio));
+            let maximo=adjudicada.as_ref().map_or_else(String::new,|j|format!(r#"max="{}""#,e(&j.fin)));
+            write!(html,r#"<section class="factura-seccion"><h2><i class="bi bi-receipt" aria-hidden="true"></i> Generar orden de compra</h2><form method="post" class="row g-3" action="{SOLICITUDES}/{id}/generar-orden"><div class="col-md-7"><label class="form-label" for="solicitud-proveedor">Proveedor</label>{proveedor}</div><div class="col-md-5"><label class="form-label" for="solicitud-numero">Número de orden</label><input id="solicitud-numero" name="numero" class="form-control" maxlength="60" required></div><div class="col-md-5"><label class="form-label" for="solicitud-orden-fecha">Fecha</label><input id="solicitud-orden-fecha" type="date" name="fecha" class="form-control" value="{inicio}" min="{inicio}" {maximo} required></div><div class="col-12"><button class="btn btn-primary"><i class="bi bi-check2-circle me-1" aria-hidden="true"></i>Generar orden</button></div></form></section>"#).unwrap();
+        }
+        if matches!(estado,"pendiente"|"reservada") && (autor || revisor) && s.cuenta.permiso(ORDEN,"actualizar") {write!(html,r#"<section class="factura-seccion"><h2><i class="bi bi-x-circle" aria-hidden="true"></i> Cancelación</h2><form method="post" action="{SOLICITUDES}/{id}/cancelar"><label class="form-label" for="solicitud-cancelacion">Motivo de cancelación</label><textarea id="solicitud-cancelacion" class="form-control" name="motivo" maxlength="500" required></textarea><button class="btn btn-outline-danger mt-3">Cancelar solicitud</button></form></section>"#).unwrap();}
+        html.push_str("<section class=\"factura-seccion\"><h2><i class=\"bi bi-clock-history\" aria-hidden=\"true\"></i> Historial de revisiones</h2><ul class=\"list-group list-group-flush\">");
         if let Some(historial)=datos["historial"].as_array() { for h in historial { let campo=|c:&str|e(h[c].as_str().unwrap_or(""));write!(html,"<li class=\"list-group-item\">{} · {} · {}<br>{}</li>",datos::etiqueta(h["estado"].as_str().unwrap_or("")),campo("responsable"),campo("created_at"),campo("motivo")).unwrap(); } }
-        html.push_str("</ul></div></section></div></div>");
+        html.push_str("</ul></section></div><aside class=\"factura-resumen\"><section class=\"factura-seccion\"><h2><i class=\"bi bi-calculator\" aria-hidden=\"true\"></i> Resumen de la solicitud</h2><dl class=\"factura-totales\">");
+        for (etiqueta,clave) in [("Subtotal sin impuestos","subtotal"),("Impuesto","impuesto"),("Total","total")] {write!(html,r#"<div{}><dt>{etiqueta}</dt><dd>USD {}</dd></div>"#,if clave=="total"{" class=\"factura-total\""}else{""},texto(clave)).unwrap();}
+        write!(html,r#"</dl><p class="small mb-3">Disponible actual del presupuesto: <strong>USD {}</strong></p>"#,e(datos["presupuesto"]["disponible"].as_str().unwrap_or(""))).unwrap();
+        if let Some(orden)=datos["orden"]["id"].as_u64() {write!(html,r#"<a class="btn btn-outline-primary w-100" href="/compras/ordenes-compra/{orden}">Ver orden {}</a>"#,e(datos["orden"]["numero"].as_str().unwrap_or(""))).unwrap();}
+        html.push_str("</section></aside></div></div></div>");
         s.pagina(db,"Detalle de solicitud de compra",ORDEN,&html)
     }).await
 }
@@ -404,7 +424,7 @@ async fn cancelar(
     escritura(e, h, Some(id), r, Operacion::Cancelar).await
 }
 
-fn ambito_api(db: &mut Conexion, c: &api::Contexto<'_>, entrada: &Value) -> Result<Ambito, Error> {
+pub(super) fn ambito_api(db: &mut Conexion, c: &api::Contexto<'_>, entrada: &Value) -> Result<Ambito, Error> {
     let sucursales = c.cuenta.sucursales(db)?;
     let sucursal = if entrada["id_sucursal"].is_null() && sucursales.len() == 1 {
         Some(sucursales[0].id)

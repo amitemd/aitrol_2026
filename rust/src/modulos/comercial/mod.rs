@@ -1,4 +1,5 @@
 mod anulacion;
+mod api_documentos;
 mod aplicacion;
 mod archivo_clientes;
 pub(in crate::modulos) mod cartera_proveedores;

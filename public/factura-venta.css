@@ -47,6 +47,9 @@
     grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(5.5rem, auto) auto;
     row-gap: 0;
 }
+.factura-linea-sin-descuento {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(5.5rem, auto) auto;
+}
 .factura-linea-importes > div {
     display: grid;
     grid-row: span 3;

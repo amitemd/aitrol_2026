@@ -31,7 +31,7 @@ pub(super) fn etiqueta(estado: &str) -> &str {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Ambito {
+pub(in crate::modulos::comercial) struct Ambito {
     pub empresa: u64,
     pub sucursal: u64,
 }
@@ -129,10 +129,6 @@ pub(super) fn centros(
     Ok(db.exec("SELECT id,codigo,nombre FROM co_centros_costos WHERE id_empresa=? AND activo ORDER BY codigo,id",(empresa,))?)
 }
 
-pub(super) fn proveedores(db: &mut Conexion, empresa: u64) -> Result<Vec<(u64, String)>, Error> {
-    Ok(db.exec("SELECT id,nombre FROM erp_proveedores WHERE id_empresa=? AND activo AND deleted_at IS NULL ORDER BY nombre,id",(empresa,))?)
-}
-
 fn valor_id(datos: &Value, campo: &'static str) -> Result<u64, Error> {
     administracion::entero(&datos[campo])
         .filter(|id| (1..=i64::MAX as u64).contains(id))
@@ -201,8 +197,8 @@ pub(super) struct Solicitud {
     pub id: u64,
     pub fecha: String,
     pub estado: String,
-    presupuesto: u64,
-    autor: Option<u64>,
+    pub(super) presupuesto: u64,
+    pub(super) autor: Option<u64>,
     motivo: String,
     subtotal: u64,
     impuesto: u64,
@@ -253,7 +249,7 @@ fn base_solicitud(db: &Conexion) -> String {
         JOIN co_centros_costos c ON c.id_empresa=p.id_empresa AND c.id=p.id_centro_costo WHERE s.id_empresa=? AND s.id_sucursal=?")
 }
 
-fn solicitud(db: &mut Conexion, a: Ambito, id: u64) -> Result<Solicitud, Error> {
+pub(super) fn solicitud(db: &mut Conexion, a: Ambito, id: u64) -> Result<Solicitud, Error> {
     let sql = base_solicitud(db);
     db.exec_first::<FilaSolicitud, _>(format!("{sql} AND s.id=?"), (a.empresa, a.sucursal, id))?
         .map(Solicitud::from)
@@ -312,7 +308,7 @@ fn evento(
     Ok(())
 }
 
-fn transicionar(
+pub(super) fn transicionar(
     db: &mut Conexion,
     a: Ambito,
     actor: Actor<'_>,
@@ -325,7 +321,7 @@ fn transicionar(
     evento(db, a, actor, s.id, estado, motivo)
 }
 
-fn verificar_presupuesto(p: &Presupuesto, fecha: &str) -> Result<(), Error> {
+pub(super) fn verificar_presupuesto(p: &Presupuesto, fecha: &str) -> Result<(), Error> {
     if !p.activo {
         return Err(Error::Campo(
             "presupuesto",
@@ -341,7 +337,7 @@ fn verificar_presupuesto(p: &Presupuesto, fecha: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn requerido<'a>(entrada: &'a Value, campo: &str, max: usize) -> Result<&'a str, Error> {
+pub(super) fn requerido<'a>(entrada: &'a Value, campo: &str, max: usize) -> Result<&'a str, Error> {
     compra::requerido(objeto(entrada)?, campo, max).map_err(compatibilidad)
 }
 
@@ -407,6 +403,9 @@ pub(super) fn decidir(
             return Err(Error::Estado(StatusCode::FORBIDDEN));
         }
         if decision == "reservada" {
+            if super::ofertas::hay_ofertas(db,a,id)? {
+                return Err(Error::Conflicto("Adjudica una oferta vigente para aprobar y reservar esta solicitud."));
+            }
             let p = presupuesto(db, a, s.presupuesto)?;
             verificar_presupuesto(&p, &s.fecha)?;
             let disponible = p.disponible()?;
@@ -450,6 +449,7 @@ pub(super) fn convertir(
                 "La orden debe tener una fecha igual o posterior a la solicitud.",
             ));
         }
+        super::ofertas::verificar_conversion(db,a,id,proveedor,fecha)?;
         let lineas:Vec<_>=lineas(db,a,id)?.into_iter().map(|l|json!({"id_producto":l["id_producto"],"descripcion":l["descripcion"],"cantidad":l["cantidad"],"precio":l["precio"],"tasa":l["tasa"]})).collect();
         let ambito = dominio::Ambito {
             empresa: a.empresa,

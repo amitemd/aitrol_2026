@@ -5,8 +5,6 @@ use std::io::{Read, Write};
 #[tokio::test]
 #[ignore = "requiere la instancia MariaDB descartable aitrol_pruebas_compras en loopback"]
 async fn solicitudes_y_presupuestos_completan_el_ciclo_nativo() {
-    use serde_json::{Value,json};
-    use sha2::{Digest,Sha256};
     let url=std::env::var("AITROL_PRUEBA_COMPRAS_MYSQL").unwrap();
     let opciones=mysql::Opts::from_url(&url).unwrap();
     assert_eq!(opciones.get_ip_or_hostname(),"127.0.0.1");
@@ -14,11 +12,33 @@ async fn solicitudes_y_presupuestos_completan_el_ciclo_nativo() {
     let base=Base::Maria(opciones);
     let mut db=Conexion::abrir(base.clone()).unwrap();
     assert_eq!(db.exec_first::<String,_>("SELECT DATABASE()",()).unwrap().as_deref(),Some("aitrol_pruebas_compras"));
+    drop(db);
+    ciclo_compras_proveedores(base).await;
+}
+
+#[tokio::test]
+#[ignore = "requiere el perfil PostgreSQL local descartable aitrol_pruebas"]
+async fn compras_y_evaluacion_proveedores_en_postgresql() {
+    let perfil=std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+    let valores:HashMap<_,_>=dotenvy::from_path_iter(&perfil).unwrap().map(Result::unwrap).collect();
+    assert_eq!(valores["DB_HOST"],"127.0.0.1");
+    assert_eq!(valores["DB_DATABASE"],"aitrol_pruebas");
+    let base=configurar_base(&valores).unwrap();
+    let mut db=Conexion::abrir(base.clone()).unwrap();
+    assert_eq!(db.exec_first::<String,_>("SELECT current_database()",()).unwrap().as_deref(),Some("aitrol_pruebas"));
+    drop(db);
+    ciclo_compras_proveedores(base).await;
+}
+
+async fn ciclo_compras_proveedores(base: Base) {
+    use serde_json::{Value,json};
+    use sha2::{Digest,Sha256};
+    let mut db=Conexion::abrir(base.clone()).unwrap();
     let pid=std::process::id();
     let empresa=|db:&mut Conexion,n:u32|insertar_id(db,"INSERT INTO erp_empresas(ruc,razon_social,configuracion_inicial_pendiente) VALUES (?,'Compras nativas de prueba',FALSE)",(format!("7{:012}",u64::from(pid)*10+u64::from(n)),)).unwrap();
     let propia=empresa(&mut db,1);let ajena=empresa(&mut db,2);
     let usuario=|db:&mut Conexion,empresa,nombre:&str|insertar_id(db,"INSERT INTO users(id_empresa,name,email,password,is_admin,activo) VALUES (?,?,?,'prueba',TRUE,TRUE)",(empresa,nombre,format!("{nombre}-{empresa}@example.invalid"))).unwrap();
-    let creador=usuario(&mut db,propia,"creador");let revisor=usuario(&mut db,propia,"revisor");let externo=usuario(&mut db,ajena,"externo");
+    let creador=usuario(&mut db,propia,"creador");let revisor=usuario(&mut db,propia,"revisor");let externo=usuario(&mut db,ajena,"externo");let comprador=usuario(&mut db,propia,"comprador");let lector_comercial=usuario(&mut db,propia,"lector-comercial");
     let sucursal=|db:&mut Conexion,empresa,codigo:&str|insertar_id(db,"INSERT INTO erp_sucursales(id_empresa,codigo,nombre) VALUES (?,?,?)",(empresa,codigo,codigo)).unwrap();
     let matriz=sucursal(&mut db,propia,"M");let _=sucursal(&mut db,ajena,"A");
     let centro=insertar_id(&mut db,"INSERT INTO co_centros_costos(id_empresa,codigo,nombre,activo) VALUES (?,'COM','Compras',TRUE)",(propia,)).unwrap();
@@ -35,9 +55,13 @@ async fn solicitudes_y_presupuestos_completan_el_ciclo_nativo() {
     let operador=token(&mut db,propia,creador,json!(["compras:leer","compras:escribir","compras:presupuestar","compras:aprobar","compras:configurar-aprobaciones","inventarios:leer","inventarios:escribir"]),"operador");
     let revision=token(&mut db,propia,revisor,json!(["compras:leer","compras:aprobar"]),"revision");
     let lectura=token(&mut db,propia,creador,json!(["compras:leer"]),"lectura");
+    let inventario=token(&mut db,propia,creador,json!(["inventarios:leer"]),"solo-inventarios");
     let ajeno=token(&mut db,ajena,externo,json!(["compras:leer"]),"ajeno");
+    let ofertas_token=token(&mut db,propia,comprador,json!(["compras:leer","compras:escribir","compras:presupuestar","ventas:leer"]),"ofertas");
+    let documentos_token=token(&mut db,propia,lector_comercial,json!(["compras:leer","ventas:leer"]),"documentos");
     let mut estado=pruebas::estado_prueba();estado.base=base.clone();
     let cookie=emitir_sesion(&estado,&HeaderMap::new(),creador,false).headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
+    let cookie_ajena=emitir_sesion(&estado,&HeaderMap::new(),externo,false).headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
     let app=crate::modulos::comercial::http::rutas().merge(crate::modulos::inventarios::rutas()).with_state(estado);
     let socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let direccion=socket.local_addr().unwrap();
     let servidor=tokio::spawn(async move{axum::serve(socket,app).await.unwrap()});
@@ -52,13 +76,49 @@ async fn solicitudes_y_presupuestos_completan_el_ciclo_nativo() {
         };
         let compras="/api/v1/compras";
         let (_,anio)=infraestructura::fecha(&mut db).unwrap();let fecha=format!("{anio}-01-15");
+        let web=|ruta:&str,sesion:&str,codigo:u16| {
+            let mut tcp=std::net::TcpStream::connect(direccion).unwrap();tcp.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+            write!(tcp,"GET {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nCookie: {sesion}\r\nConnection: close\r\n\r\n").unwrap();
+            let mut respuesta=String::new();tcp.read_to_string(&mut respuesta).unwrap();assert!(respuesta.starts_with(&format!("HTTP/1.1 {codigo} ")),"{ruta}: {respuesta:.500}");respuesta
+        };
         let carga=json!({"id_centro_costo":centro,"anio":anio,"monto":"100.00"});
         pedir("PUT",&format!("{compras}/presupuestos"),&lectura,carga.clone(),403);
         let resultado=pedir("PUT",&format!("{compras}/presupuestos"),&operador,carga.clone(),200);
         assert_eq!(resultado["data"]["disponible"],"100.00");let presupuesto=resultado["data"]["id"].as_u64().unwrap();
-        let mut tcp=std::net::TcpStream::connect(direccion).unwrap();tcp.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-        write!(tcp,"GET /compras/presupuestos HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n").unwrap();let mut html=String::new();tcp.read_to_string(&mut html).unwrap();assert!(html.starts_with("HTTP/1.1 200 ")&&html.contains("100.00")&&html.contains("Solicitar compra"),"{html:.500}");
+        let html=web("/compras/presupuestos",&cookie,200);assert!(html.contains("100.00")&&html.contains("Solicitar compra"));
+        for ruta in ["/compras/ordenes-compra/crear".to_owned(),format!("/compras/presupuestos/{presupuesto}/solicitar")] {
+            let html=web(&ruta,&cookie,200);
+            for clase in ["factura-distribucion","factura-resumen","factura-linea","data-orden-total=\"subtotal\"","data-orden-historial"] { assert!(html.contains(clase),"{ruta}: {clase}"); }
+            assert_eq!(html.contains("data-orden-presupuesto"),ruta.contains("solicitar"));
+        }
+        let html=web("/compras/seguimiento",&cookie,200);assert!(html.contains("Seguimiento de abastecimiento")&&html.contains("USD 100.00"));
+        let solicitud_html=pedir("POST",&format!("{compras}/solicitudes"),&ofertas_token,json!({"id_presupuesto":presupuesto,"fecha":fecha,"motivo":"Comparador de prueba","lineas":[{"id_producto":producto,"cantidad":"1","precio":"10","tasa":"15"}]}),201)["data"]["solicitud"]["id"].as_u64().unwrap();
+        let html=web(&format!("/compras/solicitudes/{solicitud_html}/ofertas"),&cookie,200);assert!(html.contains("Cotizaciones de proveedores")&&html.contains("Registrar oferta")&&html.contains("factura-distribucion"));
+        assert!(web(&format!("/compras/solicitudes/{solicitud_html}"),&cookie,200).contains("Comparar ofertas"));
+        pedir("POST",&format!("{compras}/solicitudes/{solicitud_html}/cancelar"),&ofertas_token,json!({"motivo":"Cierre de prueba de interfaz"}),200);
+        let factura=|db:&mut Conexion,numero:&str,dia:&str,precio:u64,anulada:bool| {
+            let id=insertar_id(db,"INSERT INTO com_documentos(id_empresa,id_sucursal,modulo,tipo,numero,tercero,id_proveedor,fecha,subtotal,impuesto,total) VALUES (?,?,'compras','documentos',?,'Proveedor de prueba',?,?,1000,0,1000)",(propia,matriz,numero,proveedor,dia)).unwrap();
+            db.exec_drop("INSERT INTO com_lineas(id_empresa,id_documento,id_producto,descripcion,cantidad,precio,tasa,subtotal,impuesto,total) VALUES(?,?,?,'Material',1000,?,0,1000,0,1000)",(propia,id,producto,precio)).unwrap();
+            if anulada {db.exec_drop("UPDATE com_documentos SET anulado_at=CURRENT_TIMESTAMP WHERE id=?",(id,)).unwrap();}
+        };
+        factura(&mut db,"HIST-ANTERIOR",&format!("{anio}-01-01"),100000,false);
+        factura(&mut db,"HIST-VIGENTE",&fecha,125000,false);
+        factura(&mut db,"HIST-ANULADA",&format!("{anio}-01-16"),500000,true);
+        let historial=format!("/compras/ordenes-compra/historial-precios/{producto}");
+        let html=web(&historial,&cookie,200);let historial_json:Value=serde_json::from_str(html.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(historial_json["data"].as_array().unwrap().len(),1);assert_eq!(historial_json["data"][0]["numero"],"HIST-VIGENTE");assert_eq!(historial_json["data"][0]["precio"],"12.5000");
+        web(&historial,&cookie_ajena,404);
+        db.exec_drop("UPDATE erp_proveedores SET nombre='Proveedor <prueba>' WHERE id=?",(proveedor,)).unwrap();
+        let html=web("/compras/reportes/proveedores?q=Proveedor",&cookie,200);
+        assert!(html.contains("Evaluación de proveedores")&&html.contains("Proveedor &lt;prueba&gt;")&&!html.contains("Proveedor <prueba>"));
+        assert!(web("/compras/reportes",&cookie,200).contains("/compras/reportes/proveedores"));
+        db.exec_drop("UPDATE erp_proveedores SET nombre='Proveedor de prueba' WHERE id=?",(proveedor,)).unwrap();
         let otra=sucursal(&mut db,propia,"N");
+        let seguimiento=format!("{compras}/seguimiento?id_sucursal={matriz}&periodo={anio}");
+        let resumen=|token:&str|pedir("GET",&seguimiento,token,Value::Null,200)["data"].clone();
+        assert_eq!(resumen(&lectura)["presupuesto"]["saldo"],"100.00");
+        assert_eq!(pedir("GET",&format!("{compras}/seguimiento?id_sucursal={otra}"),&operador,Value::Null,200)["data"]["presupuesto"]["monto"],"0.00");
+        assert_eq!(pedir("GET",&format!("{compras}/seguimiento"),&ajeno,Value::Null,200)["data"]["presupuesto"]["monto"],"0.00");
         let cuenta=insertar_id(&mut db,"INSERT INTO co_cuentas(id_empresa,codigo,nombre,clase,auxiliar,activo) VALUES (?,'120','Inventario prueba','activo',TRUE,TRUE)",(propia,)).unwrap();
         let inv="/api/v1/inventarios";
         pedir("GET",&format!("{inv}/marcas"),&lectura,Value::Null,403);
@@ -86,18 +146,21 @@ async fn solicitudes_y_presupuestos_completan_el_ciclo_nativo() {
         pedir("POST",&format!("{ruta}/decidir?id_sucursal={matriz}"),&operador,json!({"decision":"reservada"}),403);
         let resultado=pedir("POST",&format!("{ruta}/decidir?id_sucursal={matriz}"),&revision,json!({"decision":"reservada"}),200);
         assert_eq!(resultado["data"]["presupuesto"]["reservado"],"69.00");
+        let indicadores=resumen(&lectura);assert_eq!(indicadores["presupuesto"]["reservado"],"69.00");assert_eq!(indicadores["presupuesto"]["saldo"],"31.00");assert_eq!(indicadores["solicitudes"]["reservada"]["cantidad"],1);
         let mut menor=carga.clone();menor["monto"]=json!("68.00");pedir("PUT",&format!("{compras}/presupuestos?id_sucursal={matriz}"),&operador,menor,422);
         let segundo=pedir("POST",&format!("{compras}/solicitudes?id_sucursal={matriz}"),&operador,datos.clone(),201)["data"]["solicitud"]["id"].as_u64().unwrap();
         pedir("POST",&format!("{compras}/solicitudes/{segundo}/decidir?id_sucursal={matriz}"),&revision,json!({"decision":"reservada"}),422);
         let orden=json!({"id_tercero":proveedor,"numero":"OC-NATIVA","fecha":fecha});
         let resultado=pedir("POST",&format!("{ruta}/generar-orden?id_sucursal={matriz}"),&operador,orden.clone(),201);
         let id_orden=resultado["data"]["orden"]["id"].as_u64().unwrap();assert_eq!(resultado["data"]["presupuesto"]["comprometido"],"69.00");
+        let indicadores=resumen(&lectura);assert_eq!(indicadores["presupuesto"]["comprometido"],"69.00");assert_eq!(indicadores["ordenes"]["no_requerida"]["cantidad"],1);assert_eq!(indicadores["pendientes_acumulados"]["por_recibir"],1);
         let reposicion=format!("/api/v1/inventarios/reportes/reposicion?id_sucursal={matriz}");
         pedir("GET",&reposicion,&lectura,Value::Null,403);
         let sugerencia=pedir("GET",&reposicion,&operador,Value::Null,200);assert_eq!(sugerencia["data"][0]["pendiente_recepcion"],"6.000");assert_eq!(sugerencia["data"][0]["cantidad_sugerida"],"4.000");
         pedir("POST",&format!("{ruta}/generar-orden?id_sucursal={matriz}"),&operador,orden,409);
         pedir("POST",&format!("{compras}/ordenes-compra/{id_orden}/anular?id_sucursal={matriz}"),&operador,json!({"motivo":"Compra cancelada"}),200);
         let resultado=pedir("GET",&format!("{ruta}?id_sucursal={matriz}"),&operador,Value::Null,200);assert_eq!(resultado["data"]["presupuesto"]["disponible"],"100.00");assert_eq!(resultado["data"]["solicitud"]["estado"],"cancelada");
+        let indicadores=resumen(&lectura);assert_eq!(indicadores["ordenes"]["anulada"]["cantidad"],1);assert_eq!(indicadores["presupuesto"]["saldo"],"100.00");assert_eq!(indicadores["pendientes_acumulados"]["por_recibir"],0);
         let sugerencia=pedir("GET",&reposicion,&operador,Value::Null,200);assert_eq!(sugerencia["data"][0]["pendiente_recepcion"],"0.000");assert_eq!(sugerencia["data"][0]["cantidad_sugerida"],"10.000");
         pedir("PUT",&format!("{compras}/ordenes-compra/politica-aprobacion"),&operador,json!({"activa":true,"monto_minimo":"0.00"}),200);
         pedir("POST",&format!("{compras}/solicitudes/{segundo}/decidir?id_sucursal={matriz}"),&revision,json!({"decision":"reservada"}),200);
@@ -116,6 +179,102 @@ async fn solicitudes_y_presupuestos_completan_el_ciclo_nativo() {
         assert_eq!(concurrentes.iter().filter(|r|r["data"]["solicitud"]["estado"]=="reservada").count(),1);
         assert_eq!(concurrentes.iter().filter(|r|r["errors"]["presupuesto"].is_array()).count(),1);
         let reservado:u64=db.exec_first("SELECT COALESCE(SUM(total),0) FROM com_solicitudes_compra WHERE id_empresa=? AND id_presupuesto=? AND estado='reservada'",(propia,presupuesto)).unwrap().unwrap();assert_eq!(reservado,6900);
+
+        // Documentos sintéticos para medir el estado de recepciones de varias órdenes.
+        let orden_indicador=|db:&mut Conexion,numero:&str,estado:Option<&str>,producto:Option<u64>|{
+            let id=insertar_id(db,"INSERT INTO com_documentos(id_empresa,id_sucursal,modulo,tipo,numero,tercero,id_proveedor,fecha,subtotal,impuesto,total,estado_aprobacion) VALUES (?,?,'compras','ordenes-compra',?,'Nombre histórico',?,?,1000,0,1000,?)",(propia,matriz,numero,proveedor,&fecha,estado)).unwrap();
+            let linea=insertar_id(db,"INSERT INTO com_lineas(id_empresa,id_documento,id_producto,descripcion,cantidad,precio,tasa,subtotal,impuesto,total) VALUES(?,?,?,'Partida de prueba',10000,10000,0,1000,0,1000)",(propia,id,producto)).unwrap();
+            (id,linea)
+        };
+        let completa=orden_indicador(&mut db,"EV-COMPLETA",Some("aprobada"),Some(producto));
+        let parcial=orden_indicador(&mut db,"EV-PARCIAL",None,Some(producto));
+        let sin_recibir=orden_indicador(&mut db,"EV-SIN-RECEPCION",Some("aprobada"),Some(producto));
+        orden_indicador(&mut db,"EV-SERVICIO",None,None);
+        orden_indicador(&mut db,"EV-PENDIENTE",Some("pendiente"),Some(producto));
+        let recepcion=|db:&mut Conexion,numero:&str,orden:(u64,u64),local,dia:&str,cantidad:u64,anulada:bool|{
+            let id=insertar_id(db,"INSERT INTO com_documentos(id_empresa,id_sucursal,modulo,tipo,numero,tercero,id_proveedor,id_documento_origen,fecha,subtotal,impuesto,total) VALUES (?,?,'compras','recepciones',?,'Proveedor de prueba',?,?,?,1000,0,1000)",(propia,local,numero,proveedor,orden.0,dia)).unwrap();
+            db.exec_drop("INSERT INTO com_lineas(id_empresa,id_documento,id_linea_orden,id_producto,descripcion,cantidad,precio,tasa,subtotal,impuesto,total) VALUES(?,?,?,?,'Material',?,10000,0,1000,0,1000)",(propia,id,orden.1,producto,cantidad)).unwrap();
+            if anulada{db.exec_drop("UPDATE com_documentos SET anulado_at=CURRENT_TIMESTAMP WHERE id=?",(id,)).unwrap();}
+        };
+        recepcion(&mut db,"EV-RC-UNO",completa,matriz,&format!("{anio}-01-17"),4000,false);
+        recepcion(&mut db,"EV-RC-DOS",completa,matriz,&format!("{}-01-02",anio+1),6000,false);
+        recepcion(&mut db,"EV-RC-PARCIAL",parcial,matriz,&format!("{anio}-01-19"),4000,false);
+        recepcion(&mut db,"EV-RC-ANULADA",sin_recibir,matriz,&format!("{anio}-01-16"),10000,true);
+        recepcion(&mut db,"EV-RC-OTRA",sin_recibir,otra,&format!("{anio}-01-16"),10000,false);
+        let ruc_alterno=format!("8{:012}",u64::from(pid));
+        let persona_alterna=insertar_id(&mut db,"INSERT INTO personas(id_tipo_identificacion,identificacion,nombre) VALUES (?,?,'Alternativo')",(tipo,&ruc_alterno)).unwrap();
+        let alterno=insertar_id(&mut db,"INSERT INTO erp_proveedores(id_empresa,id_persona,tipo_identificacion,identificacion,nombre,activo) VALUES (?,?,'ruc',?,'Alternativo',TRUE)",(propia,persona_alterna,&ruc_alterno)).unwrap();
+        insertar_id(&mut db,"INSERT INTO com_documentos(id_empresa,id_sucursal,modulo,tipo,numero,tercero,id_proveedor,fecha,subtotal,impuesto,total) VALUES (?,?,'compras','documentos','EV-FACTURA','Alternativo',?,?,3000,0,3000)",(propia,matriz,alterno,&fecha)).unwrap();
+        let evaluacion=format!("{compras}/reportes/proveedores?id_sucursal={matriz}&periodo={anio}");
+        pedir("GET",&evaluacion,&inventario,Value::Null,403);
+        pedir("GET",&evaluacion,"invalido",Value::Null,401);
+        pedir("GET",&format!("{evaluacion}&page=0"),&lectura,Value::Null,422);
+        pedir("GET",&evaluacion,&ajeno,Value::Null,422);
+        assert_eq!(pedir("GET",&format!("{compras}/reportes/proveedores?id_sucursal={otra}&periodo={anio}"),&lectura,Value::Null,200)["total"],0);
+        assert_eq!(pedir("GET",&format!("{compras}/reportes/proveedores"),&ajeno,Value::Null,200)["total"],0);
+        let reporte=pedir("GET",&evaluacion,&lectura,Value::Null,200);
+        assert_eq!(reporte["total"],2);assert_eq!(reporte["resumen"]["importe_facturado_bruto"],"50.00");
+        assert_eq!(reporte["data"][0]["id_proveedor"],alterno);assert!(reporte["data"][0]["indicadores"]["porcentaje_completas"].is_null());
+        assert_eq!(reporte["data"][1]["id_proveedor"],proveedor);
+        let medidas=&reporte["data"][1]["indicadores"];
+        assert_eq!(medidas["ordenes"],4);assert_eq!(medidas["importe_ordenado"],"40.00");assert_eq!(medidas["facturas"],2);assert_eq!(medidas["importe_facturado_bruto"],"20.00");
+        assert_eq!(medidas["ordenes_recepcionables"],3);assert_eq!(medidas["ordenes_sin_recepcion_fisica"],1);assert_eq!(medidas["recepciones_completas"],1);assert_eq!(medidas["recepciones_parciales"],1);assert_eq!(medidas["sin_recepcion"],1);assert_eq!(medidas["porcentaje_completas"],"33.33");assert_eq!(medidas["dias_promedio_primera_recepcion"],"3.0");
+        let filtrado=pedir("GET",&format!("{evaluacion}&q={ruc}"),&lectura,Value::Null,200);assert_eq!(filtrado["total"],1);assert_eq!(filtrado["data"][0]["id_proveedor"],proveedor);
+        assert_eq!(pedir("GET",&format!("{evaluacion}&page=2"),&lectura,Value::Null,200)["data"],json!([]));
+
+        let resumen=pedir("GET",&format!("{compras}/reportes?id_sucursal={matriz}"),&ofertas_token,Value::Null,200);assert_eq!(resumen["data"]["neto"],"50.00");
+        let ventas=pedir("GET",&format!("/api/v1/ventas/reportes?id_sucursal={matriz}"),&ofertas_token,Value::Null,200);assert_eq!(ventas["data"]["neto"],"0.00");
+        let pendientes=pedir("GET",&format!("{compras}/reportes/pendientes?id_sucursal={matriz}&estado=por-recibir"),&ofertas_token,Value::Null,200);assert_eq!(pendientes["data"]["totales"]["ordenes"],2);assert_eq!(pendientes["data"]["filas"]["total"],2);
+        for (modulo,importe) in [("compras","50.00"),("ventas","0.00")] {
+            let mut tcp=std::net::TcpStream::connect(direccion).unwrap();tcp.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+            write!(tcp,"GET /api/v1/{modulo}/reportes/exportar?id_sucursal={matriz} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nAuthorization: Bearer {ofertas_token}\r\nAccept: text/csv\r\nConnection: close\r\n\r\n").unwrap();let mut respuesta=String::new();tcp.read_to_string(&mut respuesta).unwrap();assert!(respuesta.starts_with("HTTP/1.1 200 ")&&respuesta.contains("text/csv")&&respuesta.contains(&format!("Importe neto;;;;;{importe}")),"{respuesta}");
+        }
+
+        let centro_ofertas=insertar_id(&mut db,"INSERT INTO co_centros_costos(id_empresa,codigo,nombre,activo) VALUES (?,'COT','Cotizaciones',TRUE)",(propia,)).unwrap();
+        let presupuesto_ofertas=pedir("PUT",&format!("{compras}/presupuestos?id_sucursal={matriz}"),&ofertas_token,json!({"id_centro_costo":centro_ofertas,"anio":anio,"monto":"100.00"}),200)["data"]["id"].as_u64().unwrap();
+        let solicitud_ofertas=pedir("POST",&format!("{compras}/solicitudes?id_sucursal={matriz}"),&ofertas_token,json!({"id_presupuesto":presupuesto_ofertas,"fecha":fecha,"motivo":"Compra competitiva","lineas":[{"id_producto":producto,"cantidad":"6","precio":"10","tasa":"15"}]}),201)["data"]["solicitud"]["id"].as_u64().unwrap();
+        let url_ofertas=format!("{compras}/solicitudes/{solicitud_ofertas}/ofertas");
+        let resultado=pedir("GET",&format!("{url_ofertas}?id_sucursal={matriz}"),&ofertas_token,Value::Null,200);
+        let linea=resultado["data"]["partidas"][0]["id"].as_u64().unwrap().to_string();
+        let (hoy,_)=infraestructura::fecha(&mut db).unwrap();
+        let ruc_tercero=format!("9{:012}",u64::from(pid));
+        let persona_tercera=insertar_id(&mut db,"INSERT INTO personas(id_tipo_identificacion,identificacion,nombre) VALUES (?,?,'Tercera oferta')",(tipo,&ruc_tercero)).unwrap();
+        let tercero=insertar_id(&mut db,"INSERT INTO erp_proveedores(id_empresa,id_persona,tipo_identificacion,identificacion,nombre,activo) VALUES (?,?,'ruc',?,'Tercera oferta',TRUE)",(propia,persona_tercera,&ruc_tercero)).unwrap();
+        let carga_oferta=|proveedor,referencia:&str,precio:&str,plazo|json!({"id_proveedor":proveedor,"referencia":referencia,"fecha":hoy,"vigente_hasta":format!("{anio}-12-31"),"plazo_dias":plazo,"condiciones":"Pago al recibir","precios":{(linea.clone()):precio}});
+        let cotizar=|cuerpo:Value,codigo|pedir("POST",&format!("{url_ofertas}?id_sucursal={matriz}"),&ofertas_token,cuerpo,codigo);
+        let mut incompleta=carga_oferta(proveedor,"FALTA","20",5);incompleta["precios"]=json!({});cotizar(incompleta,422);
+        let alta=cotizar(carga_oferta(proveedor,"C-1","20",5),201)["id_oferta"].as_u64().unwrap();
+        cotizar(carga_oferta(proveedor,"C-1","20",5),409);
+        cotizar(carga_oferta(alterno,"C-2","11",3),201);
+        let baja=cotizar(carga_oferta(tercero,"C-3","9",4),201)["id_oferta"].as_u64().unwrap();
+        let comparativo=pedir("GET",&format!("{url_ofertas}?id_sucursal={matriz}"),&ofertas_token,Value::Null,200);assert_eq!(comparativo["data"]["ofertas"].as_array().unwrap().len(),3);assert_eq!(comparativo["data"]["ofertas"][0]["total"],"62.10");
+        pedir("GET",&url_ofertas,&ajeno,Value::Null,404);pedir("GET",&format!("{url_ofertas}?id_sucursal={otra}"),&ofertas_token,Value::Null,404);
+        let decidir=|id,token:&str,codigo|pedir("POST",&format!("{url_ofertas}/{id}/adjudicar?id_sucursal={matriz}"),token,json!({"motivo":"Comparación de precio y plazo"}),codigo);
+        decidir(baja,&ofertas_token,403);decidir(alta,&revision,422);
+        pedir("POST",&format!("{compras}/solicitudes/{solicitud_ofertas}/decidir?id_sucursal={matriz}"),&revision,json!({"decision":"reservada"}),409);
+        let adjudicada=decidir(baja,&revision,200);assert_eq!(adjudicada["data"]["adjudicacion"]["total_estimado"],"69.00");assert_eq!(adjudicada["data"]["solicitud"]["total"],"62.10");assert_eq!(adjudicada["data"]["solicitud"]["estado"],"reservada");
+        decidir(baja,&revision,409);
+        let ruta_solicitud=format!("{compras}/solicitudes/{solicitud_ofertas}");
+        let detalle=pedir("GET",&format!("{ruta_solicitud}?id_sucursal={matriz}"),&ofertas_token,Value::Null,200);assert_eq!(detalle["data"]["presupuesto"]["reservado"],"62.10");assert_eq!(detalle["data"]["presupuesto"]["disponible"],"37.90");
+        pedir("POST",&format!("{ruta_solicitud}/generar-orden?id_sucursal={matriz}"),&ofertas_token,json!({"id_tercero":alterno,"numero":"OC-COTIZADA","fecha":hoy}),422);
+        let orden=pedir("POST",&format!("{ruta_solicitud}/generar-orden?id_sucursal={matriz}"),&ofertas_token,json!({"id_tercero":tercero,"numero":"OC-COTIZADA","fecha":hoy}),201);let id_orden=orden["data"]["orden"]["id"].as_u64().unwrap();assert_eq!(orden["data"]["presupuesto"]["comprometido"],"62.10");
+        assert_eq!(db.exec_first::<(u64,u64),_>("SELECT id_proveedor,total FROM com_documentos WHERE id_empresa=? AND id=?",(propia,id_orden)).unwrap(),Some((tercero,6210)));
+        pedir("POST",&format!("{compras}/ordenes-compra/{id_orden}/anular?id_sucursal={matriz}"),&ofertas_token,json!({"motivo":"Cierre de compra cotizada"}),200);
+        assert_eq!(pedir("GET",&format!("{ruta_solicitud}?id_sucursal={matriz}"),&ofertas_token,Value::Null,200)["data"]["presupuesto"]["disponible"],"100.00");
+
+        let alta_directa=pedir("POST",&format!("{compras}/ordenes-compra?id_sucursal={matriz}"),&ofertas_token,json!({"id_tercero":proveedor,"numero":"OC-API-DIRECTA","fecha":hoy,"lineas":[{"id_producto":producto,"cantidad":"2","precio":"10","tasa":"15"}]}),201);
+        let directa=alta_directa["data"]["id"].as_u64().unwrap();assert_eq!(alta_directa["data"]["total"],"23.00");assert_eq!(alta_directa["data"]["lineas"][0]["cantidad"],"2.000");
+        let lista=pedir("GET",&format!("{compras}/ordenes-compra?id_sucursal={matriz}&q=OC-API-DIRECTA&per_page=1"),&documentos_token,Value::Null,200);assert_eq!(lista["total"],1);assert_eq!(lista["data"][0]["id"],directa);assert_eq!(lista["data"][0]["estado_aprobacion"],"pendiente");assert!(lista["data"][0].get("datos_factura").is_none());
+        let detalle=pedir("GET",&format!("{compras}/ordenes-compra/{directa}?id_sucursal={matriz}&periodo={anio}"),&documentos_token,Value::Null,200);assert_eq!(detalle["data"]["lineas"][0]["precio"],"10.0000");assert_eq!(detalle["data"]["lineas"][0]["tasa"],"15.00");
+        pedir("GET",&format!("{compras}/ordenes-compra/{directa}?id_sucursal={otra}"),&documentos_token,Value::Null,404);
+        pedir("GET",&format!("{compras}/ordenes-compra/{directa}"),&ajeno,Value::Null,404);
+        pedir("POST",&format!("{compras}/ordenes-compra/{directa}/anular?id_sucursal={matriz}"),&ofertas_token,json!({"motivo":"Cierre de orden API"}),200);
+        let venta=insertar_id(&mut db,"INSERT INTO com_documentos(id_empresa,id_sucursal,modulo,tipo,numero,tercero,fecha,subtotal,impuesto,total,datos_factura) VALUES (?,?,'ventas','documentos','V-API','Cliente prueba',?,2000,300,2300,?)",(propia,matriz,&fecha,json!({"forma_pago":"01","xml_recibido":"privado","emisor":{"nombre":"reservado"}}).to_string())).unwrap();
+        db.exec_drop("INSERT INTO com_lineas(id_empresa,id_documento,descripcion,cantidad,precio,tasa,subtotal,impuesto,total) VALUES(?,?,'Servicio',2000,100000,1500,2000,300,2300)",(propia,venta)).unwrap();
+        for (modulo,tipos) in [("compras",["documentos","ordenes-compra","notas-credito","notas-debito","retenciones","anulaciones"]),("ventas",["documentos","cotizaciones","notas-credito","notas-debito","retenciones","anulaciones"])] {
+            for seccion in tipos {let ruta=format!("/api/v1/{modulo}/{seccion}");let res=pedir("GET",&format!("{ruta}?id_sucursal={matriz}&periodo={anio}&per_page=1"),&documentos_token,Value::Null,200);assert_eq!(res["per_page"],1);if let Some(id)=res["data"][0]["id"].as_u64(){let detalle=pedir("GET",&format!("{ruta}/{id}?id_sucursal={matriz}"),&documentos_token,Value::Null,200);assert_eq!(detalle["data"]["id"],id);assert!(detalle["data"]["lineas"].is_array());}}
+        }
+        let detalle=pedir("GET",&format!("/api/v1/ventas/documentos/{venta}?id_sucursal={matriz}"),&documentos_token,Value::Null,200);assert_eq!(detalle["data"]["forma_pago"],"01");assert!(detalle["data"].get("emisor").is_none()&&detalle["data"].get("xml_recibido").is_none()&&detalle["data"].get("datos_factura").is_none());
     }).await;
     servidor.abort();prueba.unwrap();
 }

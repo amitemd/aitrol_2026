@@ -1,13 +1,16 @@
 use std::{collections::HashMap, fmt::Write};
 
 use axum::{
+    Json,
     extract::{Query, State},
     http::HeaderMap,
-    response::Response,
+    response::{IntoResponse, Response},
 };
+use serde_json::json;
 
 use crate::{
     modulos::configuracion::administracion::{self, Acceso, Error},
+    modulos::contabilidad::api::{self, Accion},
     nativo::Estado,
     persistencia::{Conexion, Consulta},
     vista_acceso::escapar as e,
@@ -22,6 +25,27 @@ const ESTADOS: [(&str, &str); 3] = [
     ("por-recibir", "Por recibir"),
     ("por-facturar", "Por facturar"),
 ];
+
+pub(super) async fn api_pagina(State(estado):State<Estado>,headers:HeaderMap,Query(filtros):Query<HashMap<String,String>>)->Response {
+    api::ejecutar_con_alcance(estado,headers,PERMISO,Accion::Leer,"compras:leer",move|db,c| {
+        let a=super::solicitudes::ambito_api(db,&c,&json!(filtros))?;
+        let estado=filtros.get("estado").map_or("todos",String::as_str);
+        let q=filtros.get("q").map_or("",|valor|valor.trim());
+        let pagina=filtros.get("page").map_or(Some(1),|valor|valor.parse::<u64>().ok()).filter(|n|(1..=100_000).contains(n)).ok_or(Error::Campo("page","La página no es válida."))?;
+        if !ESTADOS.iter().any(|(opcion,_)|*opcion==estado)||q.chars().count()>120{return Err(Error::Campo("filtros","Revisa los filtros de compras pendientes."));}
+        let patron=format!("%{q}%");let parametros=(a.empresa,a.sucursal,patron.as_str());let sql=consulta(db,estado);let entero=db.sql("SIGNED","BIGINT");let fecha=db.sql("DATE_FORMAT(fecha,'%Y-%m-%d')","to_char(fecha,'YYYY-MM-DD')");
+        let (ordenes,total,base,filas)=db.lectura(|db|->Result<_,Error>{
+            let (ordenes,total,base):(u64,u64,i64)=db.exec_first(format!("{sql} SELECT COUNT(DISTINCT id_orden),COUNT(*),CAST(COALESCE(SUM(base_por_facturar),0) AS {entero}) FROM pendientes"),parametros)?.ok_or(Error::Base)?;
+            type Partida=(u64,u64,String,String,String,String,i64,i64,i64,i64,i64);
+            let filas:Vec<Partida>=db.exec(format!("{sql} SELECT id_orden,id_linea,numero,{fecha},proveedor,descripcion,ordenada,CAST(recibida AS {entero}),CAST(por_recibir AS {entero}),CAST(por_facturar AS {entero}),CAST(base_por_facturar AS {entero}) FROM pendientes ORDER BY fecha,id_orden,id_linea LIMIT 25 OFFSET ?"),(parametros.0,parametros.1,parametros.2,(pagina-1)*25))?;
+            Ok((ordenes,total,base,filas))
+        })?;
+        let filas=filas.into_iter().map(|(orden,linea,numero,fecha,proveedor,descripcion,ordenada,recibida,por_recibir,por_facturar,base)|json!({"id_orden":orden,"id_linea_orden":linea,"numero":numero,"fecha":fecha,"proveedor":proveedor,"descripcion":descripcion,"ordenada":decimal(ordenada.into(),3),"recibida":decimal(recibida.into(),3),"por_recibir":decimal(por_recibir.into(),3),"por_facturar":decimal(por_facturar.into(),3),"base_por_facturar":decimal(base.into(),2)})).collect();
+        let ruta=format!("{}/api/v1{RUTA_PENDIENTES}",c.origen);
+        let consulta=format!("id_sucursal={}&estado={estado}&q={}&",a.sucursal,codificar(q));
+        Ok(Json(json!({"data":{"totales":{"ordenes":ordenes,"base_por_facturar":decimal(base.into(),2)},"filas":api::paginado(pagina,25,total,&ruta,&consulta,filas)}})).into_response())
+    }).await
+}
 
 pub(super) async fn pagina(
     State(estado): State<Estado>,

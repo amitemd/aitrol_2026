@@ -1,0 +1,137 @@
+# Aitrol 2026 · Comparativo de capacidades y madurez ERP
+
+Corte de evaluación: 18 de diciembre de 2026. Referentes: Odoo 19, SAP Business One y SAP Cloud ERP, Microsoft Dynamics 365, Acumatica, Oracle Fusion Cloud y Siigo Contífico.
+
+## 1. Estado general
+
+Aitrol tiene un núcleo administrativo integrado para empresas ecuatorianas, con especialización en salud. Destacan el control financiero, compras presupuestadas, recepción y cotejo de facturas, inventarios, cuentas por cobrar y pagar, nómina, activos y continuidad entre la operación clínica y los registros administrativos. Su mayor distancia frente a los ERP internacionales está en fabricación, comercio minorista, planificación de cadena de suministro, gestión comercial y colaboración con proveedores.
+
+La evaluación asigna el mismo peso a 18 capacidades. Cada una recibe 2 puntos cuando se identifica un flujo integrado, 1 cuando existe una capacidad parcial o complementaria y 0 cuando existe una brecha o la evidencia consultada resulta insuficiente. El máximo es 36 puntos. Los tramos de cobertura funcional son inicial (menos de 40 %), base funcional (40–59 %), núcleo amplio (60–79 %) y catálogo extenso (80–100 %). Este índice propio ordena prioridades de producto. La oferta de los competidores se evalúa según sus documentos públicos y la de Aitrol según su código, rutas y pruebas disponibles. Capacidad funcional, escala de producción, rendimiento, facilidad de uso, seguridad certificada y cumplimiento normativo requieren mediciones distintas.
+
+| Producto | Integradas (2) | Parciales (1) | Brecha o evidencia insuficiente (0) | Puntos / 36 | Cobertura | Estado |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| **Aitrol 2026** | 7 | 7 | 4 | 21 | **58,3 %** | Base funcional con núcleo administrativo probado en escenarios seleccionados |
+| Odoo 19 | 17 | 1 | 0 | 35 | 97,2 % | Catálogo extenso |
+| SAP B1 / Cloud ERP | 15 | 2 | 1 | 32 | 88,9 % | Catálogo extenso, empresarial |
+| Microsoft Dynamics 365 | 16 | 2 | 0 | 34 | 94,4 % | Catálogo extenso, empresarial |
+| Acumatica | 15 | 1 | 2 | 31 | 86,1 % | Catálogo extenso, distribución y proyectos |
+| Oracle Fusion Cloud | 15 | 1 | 2 | 31 | 86,1 % | Catálogo extenso, empresarial |
+| Siigo Contífico | 6 | 9 | 3 | 21 | 58,3 % | Base funcional con especialización ecuatoriana |
+
+La brecha de Aitrol en este índice es de 14 puntos frente a Odoo, 11 frente a SAP, 13 frente a Dynamics, y 10 frente a Acumatica y Oracle. Frente a Contífico coincide la puntuación total, con ventajas y carencias diferentes en cada capacidad. Las suites internacionales agrupan aplicaciones y ediciones que pueden tener licencias separadas. Para SAP, Microsoft y Oracle se evalúa el conjunto de productos relacionados que ofrecen las capacidades consultadas.
+
+El avance de abastecimiento es medible dentro de la misma escala general. Aitrol ya integra internamente seis de ocho procesos de compras evaluados aquí (75 %). La escala general mantiene 21 puntos mientras quedan pendientes los acuerdos/contratos y la colaboración externa, que forman parte de la capacidad ampliada de proveedores.
+
+| Proceso de compras | Situación de Aitrol |
+| --- | --- |
+| Solicitud y presupuesto | Integrado |
+| Registro de ofertas recibidas | Integrado en Rust |
+| Comparación y adjudicación con reserva | Integrado en Rust |
+| Orden y aprobación | Integrado |
+| Recepción y cotejo de factura | Integrado |
+| Evaluación del proveedor | Integrado |
+| Acuerdos y contratos marco | Pendiente |
+| Invitación, negociación y colaboración por portal | Pendiente |
+
+SAVA, incluido en la [evaluación anterior](COMPARATIVO_ERP_MUNDIAL.md), tiene evidencia histórica de distribución ecuatoriana. Su cobertura actual queda indeterminada hasta contar con documentación vigente suficiente para calificar las 18 capacidades.
+
+## 2. Matriz de capacidades
+
+| Capacidad | Aitrol | Odoo | SAP | Dynamics | Acumatica | Oracle | Contífico |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| 1. Contabilidad, tesorería y bancos | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
+| 2. Localización fiscal ecuatoriana | 1 | 2 | 0 | 1 | 0 | 0 | 2 |
+| 3. Compras, recepción, factura y pago | 2 | 2 | 2 | 2 | 2 | 2 | 1 |
+| 4. Solicitudes, presupuesto y aprobaciones | 2 | 1 | 2 | 2 | 2 | 2 | 0 |
+| 5. Cotizaciones de proveedores, comparación y contratos | 1 | 2 | 2 | 2 | 2 | 2 | 0 |
+| 6. Ventas, facturación, cartera y cobros | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
+| 7. Inventario, bodegas, kárdex y valoración | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
+| 8. Almacén avanzado, lotes, serial y FEFO | 1 | 2 | 2 | 2 | 2 | 2 | 1 |
+| 9. Fabricación, MRP y calidad | 0 | 2 | 2 | 2 | 2 | 2 | 1 |
+| 10. CRM, oportunidades y campañas | 1 | 2 | 2 | 2 | 2 | 1 | 1 |
+| 11. Punto de venta minorista | 0 | 2 | 1 | 2 | 0 | 0 | 2 |
+| 12. RR. HH. y nómina | 2 | 2 | 2 | 1 | 1 | 2 | 1 |
+| 13. Activos y mantenimiento | 2 | 2 | 2 | 2 | 2 | 2 | 1 |
+| 14. Gestión de proyectos, tiempos y rentabilidad | 0 | 2 | 2 | 2 | 2 | 2 | 0 |
+| 15. Multiempresa, consolidación y multimoneda | 1 | 2 | 2 | 2 | 2 | 2 | 1 |
+| 16. Analítica, automatización e IA | 1 | 2 | 2 | 2 | 2 | 2 | 1 |
+| 17. APIs e integraciones | 1 | 2 | 2 | 2 | 2 | 2 | 2 |
+| 18. Portal y colaboración de terceros | 0 | 2 | 1 | 2 | 2 | 2 | 1 |
+| **Total** | **21** | **35** | **32** | **34** | **31** | **31** | **21** |
+
+La puntuación fiscal de Aitrol refleja la firma y validación pendientes de migrar completamente a Rust. En SAP, Oracle y Acumatica se requiere confirmar la localización ecuatoriana exacta de cada edición y sus complementos. Dynamics Business Central documenta una cobertura por socio. Los ceros de POS de Acumatica y Oracle reflejan que el alcance evaluado requiere verificar una caja minorista integrada de la edición concreta. La oferta de Oracle CX se considera parcialmente en CRM. La nota de Odoo en presupuesto de compras reconoce aprobaciones y gestión analítica, con verificación pendiente de un bloqueo equivalente al de Aitrol por centro, sucursal y ejercicio. La clínica integrada de Aitrol se evalúa aparte en el [comparativo hospitalario](COMPARATIVO_HOSPITALIZACION.md).
+
+Evidencia local: [módulos Rust](rust/src/modulos/), [módulos Laravel](packages/modules/), [matriz de paridad](MIGRATION_PARITY_MATRIX.md), [estado de migración](MIGRATION_STATUS.md), [inventario HTTP](outputs/paridad-rutas-auditoria.md) y [comparativo anterior](COMPARATIVO_ERP_MUNDIAL.md).
+
+## 3. Comparación individual y prácticas incorporadas
+
+| Referente | Fortaleza que puede aportar | Función disponible en Aitrol | Siguiente ampliación de la práctica |
+| --- | --- | --- | --- |
+| **Odoo** | RFQ, comparación de ofertas, conexión entre inventario y compras; aplicaciones especializadas de CRM, POS y MRP. | Ofertas por proveedor y solicitud con precios de cada partida, vigencia, plazo y condiciones, comparación de totales y adjudicación enlazada a la orden; historial de precios y reposición por mínimos. | Envío y recepción de RFQ desde un portal, anexos y revisiones versionadas de las ofertas; CRM y POS integrados. |
+| **SAP** | Control de adquisiciones, segregación de funciones, trazabilidad, planificación y control financiero. | Reserva y compromiso presupuestario, revisión independiente, reversa, indicadores de saldo y estados, bandeja de revisión y adjudicación con reserva al precio aceptado. | Matriz de aprobación por monto, centro y rol; acuerdos marco, análisis de desviaciones de precio y MRP. |
+| **Dynamics 365** | Espacios de trabajo por rol, procesos de adquisición, excepciones y automatización. | Centro de seguimiento de abastecimiento con indicadores, cantidades, pendientes por recibir y facturar y enlaces a los procesos. | Alertas por vencimiento y responsable, escalaciones, delegados, paneles por rol y automatización de tareas. |
+| **Acumatica** | Control de pedidos y distribución, requisiciones y coordinación con almacenes. | Solicitudes y órdenes integradas al presupuesto, saldo estimado en captura, recepción parcial, reposición considerando pedidos por recibir y evaluación de recepción por proveedor. | WMS con escaneo, ubicaciones y olas, órdenes de distribución, seguimiento de entregas contra fechas acordadas. |
+| **Oracle** | Sourcing estratégico, control de gasto, negociación, acuerdos, indicadores y colaboración de proveedores. | Registro de ofertas, adjudicación única documentada, bloqueo del proveedor adjudicado y evaluación con importe ordenado/facturado, completitud y plazo de recepción. | Rondas de negociación, contratos, categorías de gasto, evaluación contractual y portal de autoservicio. |
+| **Contífico** | Operación ecuatoriana sencilla, facturación electrónica, proformas y caja. | Experiencia homogénea de captura, detalle de líneas y resumen lateral de Compras en órdenes y solicitudes, más servicios contables y reportes existentes. | Cerrar firma nativa, simplificar onboarding contable e implementar POS integrado con caja, inventario y comprobantes SRI. |
+
+### Fuentes y alcance de cada referente
+
+- **Odoo 19** documenta la gestión de solicitudes de cotización, alternativas, inventario, nómina y localización de Ecuador. [RFQ](https://www.odoo.com/documentation/19.0/applications/inventory_and_mrp/purchase/manage_deals/rfq.html), [alternativas y licitaciones](https://www.odoo.com/documentation/18.0/applications/inventory_and_mrp/purchase/manage_deals/calls_for_tenders.html), [aplicaciones](https://www.odoo.com/es_ES/page/all-apps), [nómina](https://www.odoo.com/documentation/19.0/applications/hr/payroll.html), [Ecuador](https://www.odoo.com/documentation/19.0/es_419/applications/finance/accounting/customer_invoices/electronic_invoicing/ecuador.html).
+- **SAP** incluye en Business One finanzas y operación de pymes y en Cloud ERP alcance corporativo de adquisiciones, abastecimiento, proyectos, producción y control. [Business One](https://www.sap.com/products/erp/business-one/features.html), [Cloud ERP](https://www.sap.com/products/erp.html), [guía de compras S/4HANA](https://help.sap.com/doc/0fcc5ce29eab45d88a729c1f5b6e6fac/2502/en-US/PurchasingGuidePro.pdf#page=10).
+- **Microsoft Dynamics 365** integra productos especializados. Se consideraron Business Central, Finance, Supply Chain Management y los módulos conexos de ventas, comercio y proyectos. [Aplicaciones](https://www.microsoft.com/en-us/dynamics-365/what-is-dynamics-365), [Business Central](https://www.microsoft.com/en-us/dynamics-365/products/business-central), [Supply Chain](https://www.microsoft.com/en-us/dynamics-365/products/supply-chain-management), [aprobación de solicitudes](https://learn.microsoft.com/en-us/dynamics365/supply-chain/procurement/purchase-requisitions-workflow), [países y localizaciones](https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/compliance/apptest-countries-and-translations/).
+- **Acumatica** reúne finanzas, distribución, fabricación, proyectos, gestión de pedidos y portal de clientes. Sus requisiciones respaldan la planificación del comprador. [Familias de productos](https://www.acumatica.com/cloud-erp-software/), [distribución](https://www.acumatica.com/cloud-erp-software/distribution-management/), [fabricación](https://www.acumatica.com/resources/manufacturing-erp-software/), [gestión financiera](https://www.acumatica.com/cloud-erp-software/financial-management/), [requisiciones](https://beacon.acumatica.com/r/Order-Management-Guide/Processing-Purchase-Requests-and-Requisitions/Purchase-Requests-and-Requisitions-General-Information).
+- **Oracle** ofrece la suite Fusion ERP, SCM y aplicaciones HCM relacionadas. Sourcing cubre solicitudes, negociación, contratos y autoservicio. NetSuite constituye una referencia adicional de su oferta para empresas medianas. [ERP](https://www.oracle.com/erp/), [Procurement](https://www.oracle.com/erp/procurement/), [guía de Procurement](https://docs.oracle.com/en/cloud/saas/procurement/25c/fainp/about-oracle-fusion-cloud-procurement.html), [SCM](https://www.oracle.com/scm/), [HCM](https://www.oracle.com/human-capital-management/), [NetSuite](https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/section_N129046.html).
+- **Siigo Contífico** ofrece funciones de contabilidad, gestión fiscal, POS, cartera, inventario y herramientas de colaboración según el plan ecuatoriano. [Planes](https://www.siigo.com/ec/planes/), [funcionalidades](https://www.siigo.com/ec/blog/tecnologia-e-innovacion/funcionalidades-de-contifico/), [POS](https://www.siigo.com/ec/sistema-punto-de-venta/).
+
+## 4. Entrega nativa de compras
+
+| Mejora | Implementación HTTP y diseño |
+| --- | --- |
+| Captura homogénea de órdenes y solicitudes | Formularios Rust con la misma hoja `factura-venta.css`, cabecera, secciones, líneas y resumen lateral de Compras. Selector Select2 y diseño adaptable ya utilizado en Aitrol. |
+| Control de importes | Subtotal, IVA, total de línea y total del documento actualizados en la captura. En solicitudes, saldo proyectado y advertencia por insuficiencia. La reserva sigue aplicándose en la aprobación. |
+| Referencias históricas | `GET /compras/ordenes-compra/historial-precios/{producto}`. Última línea vigente por proveedor, fecha, número de compra y precio unitario. Solo para la empresa y sucursal activas, con permisos de escritura de órdenes y lectura de facturas. |
+| Seguimiento | `GET /compras/seguimiento` y `GET /api/v1/compras/seguimiento`. Presupuesto, reservas, compromisos, saldo, documentos por estado y colas operativas acumuladas. La API requiere alcance `compras:leer`. |
+| Navegación y revisión | Enlaces desde Compras, Órdenes, Solicitudes y Presupuestos. Listados y detalle de solicitudes y bandeja de aprobación comparten elementos visuales del módulo. |
+| Evaluación de proveedores | `GET /compras/reportes/proveedores` y `GET /api/v1/compras/reportes/proveedores`. Importe ordenado y facturado bruto, cantidad de órdenes/facturas, recepciones completas, parciales y pendientes, porcentaje recibido por completo y días promedio hasta primera recepción. Búsqueda, paginación, ámbito de empresa/sucursal y ejercicio; permiso de reportes y alcance `compras:leer`. |
+| Cotización competitiva | `GET/POST /compras/solicitudes/{id}/ofertas` y sus equivalentes API v1, más adjudicación. Precio por partida y proveedor, referencia, vigencia, plazo y condiciones. Selección documentada por revisor independiente, reserva al importe adjudicado y conversión únicamente al proveedor ganador. La actualización aditiva del esquema está preparada para el procedimiento de instalación de Aitrol. |
+| Consultas API migradas | Listado y detalle en los doce registros de Compras y Ventas, creación directa de orden de compra, reportes y CSV de ambos módulos y reporte de compras pendientes. Total de 30 entradas de referencia Laravel incorporadas al router Rust (más las rutas adicionales del comparador). |
+
+La referencia de precios proviene de compras reales existentes dentro del ámbito consultado. Las nuevas cotizaciones registran ofertas recibidas por el comprador y reservan el importe adjudicado con revisión independiente. Las invitaciones externas, rondas de negociación y contratos quedan programados. Los indicadores son de operación interna y los valores monetarios se calculan en centavos, con lectura consistente de los registros. Los pendientes de recepción y facturación incluyen órdenes vigentes de todos los ejercicios y aparecen solo con el permiso de reportes.
+
+El consumo de indicadores mediante API acepta `id_sucursal` y `periodo` como parámetros de consulta. El resultado `data` contiene `periodo`, `presupuesto` (monto, reservado, comprometido y saldo), `solicitudes` y `ordenes` (cantidad y total por estado), más `pendientes_acumulados` (por recibir y por facturar, o `null` sin permiso de reportes). Los importes se expresan como cadenas decimales USD. Se aplican los permisos y el alcance del token de las API de Compras existentes.
+
+La evaluación de proveedores acepta `id_sucursal`, `periodo`, `q` (nombre o identificación del proveedor) y `page`. Su respuesta incluye `data` con 25 proveedores por página, `total`, `current_page`, `last_page` y `resumen` de la selección completa. Los indicadores de recepción se devuelven por orden, preservando la comparabilidad cuando hay productos con unidades distintas. Las órdenes con recepción física inexistente no generan un plazo medido y las facturas anuladas quedan fuera de la estadística. La valoración de proveedores se mantiene en el nivel parcial de la matriz hasta completar negociación, contratos y evaluación contra plazos acordados.
+
+### Estadísticas técnicas de Aitrol
+
+| Indicador verificado | Resultado |
+| --- | ---: |
+| Inventario de entradas Laravel | 1.027 |
+| Coincidencias estructurales de método y URI | 769 (74,9 %) |
+| Entradas Laravel sin coincidencia automática | 258 (25,1 %) |
+| Pares Rust de método y patrón, incluidas variantes | 1.530 |
+| Casos ordinarios del binario Rust aprobados | 139 |
+| Casos de la biblioteca Rust aprobados | 5 |
+| Integraciones de compras, proveedores e inventarios con MariaDB y PostgreSQL descartables | 2 aprobadas |
+| Fallos en las pruebas Rust ejecutadas en esta entrega | 0 |
+| Integraciones especiales pendientes de reejecución | 26 |
+
+Las integraciones comprobaron en ambos motores las capturas, referencias de precio, controles de autorización, reserva de USD 69 frente a USD 100, saldo disponible de USD 31, conversión y saldo liberado a USD 100, así como las cantidades pendientes de recepción. También verificaron la evaluación de proveedores con USD 50 facturados, una orden completa, una parcial y una sin recibir (33,33 % recibidas por completo y 3,0 días de plazo medio en el escenario sintético). La prueba del HTML verifica el contrato de componentes. Queda por contrastar la presentación directa en navegador. Las coincidencias de rutas inician el cotejo y los resultados de prueba se limitan a sus escenarios.
+
+## 5. Hoja de ruta priorizada
+
+Los siguientes hitos se ordenan por dependencia y valor transversal para comercio y salud. La evidencia de aceptación especifica la condición de cierre.
+
+| Prioridad | Entrega | Referencias | Criterio de aceptación |
+| --- | --- | --- | --- |
+| P0 · Migración y estabilidad | Cerrar las rutas Laravel pendientes, validar pruebas administrativas históricas y reemplazar la firma/XSD que usa PHP CLI. | Contífico, SAP | Pruebas diferenciales por flujo en MariaDB y PostgreSQL, firma y validación nativas con fixtures, resultados contables equivalentes. |
+| P1 · Compras | Comparador, adjudicación y orden vinculada incorporados. Completar RFQ enviada a proveedores, anexos, revisión versionada y aprobaciones por niveles. | Odoo, Oracle, SAP | Tres ofertas evaluadas por precio/plazo, ganador autorizado, vínculo único y reserva presupuestaria consistente; después, ciclo de invitación y revisiones auditadas. |
+| P1 · Abastecimiento | Lotes, caducidad, FEFO, seriales, escaneo, ubicación y alertas; evaluación de entregas de proveedores. | Acumatica, SAP | Recepción, traslado, despacho y devolución conservan trazabilidad, cantidad y costo en ambas bases. Indicadores reales de puntualidad y entrega completa. |
+| P1 · POS ecuatoriano | Sesiones por caja, catálogo táctil, cobro mixto, factura electrónica y devolución. | Contífico, Odoo, Dynamics | Cierre conciliado por medio de pago, kárdex y asientos coherentes, contingencia fiscal comprobada. |
+| P2 · CRM y autoservicio | Oportunidades, actividades por responsable, pipeline, portal de pedidos, facturas y cotizaciones. | Odoo, Dynamics, Oracle | El prospecto se convierte en cliente y venta sin duplicados. Sesiones de terceros aisladas y permisos mínimos. |
+| P2 · Automatización | Aprobadores por centro/monto, recordatorios y escalación, paneles de excepción y exportación. | Dynamics, SAP | Reintentos idempotentes, historial de decisión, avisos configurables y métricas por responsable. |
+| P2 · Consolidación y proyectos | Multiempresa con moneda funcional, asientos intercompañía y eliminaciones; proyectos y costos. | SAP, Acumatica, Oracle | Consolidado reproducible, eliminación cuadrada y rentabilidad comparada con presupuesto. |
+| P3 · Industria | Listas de materiales, planificación de necesidades, producción, merma, reproceso y calidad. | Odoo, SAP, Oracle | Explosión de materiales, planificación, consumo, ingreso de terminado y costo conciliado. |
+| P3 · Operación empresarial | Indicadores de rendimiento, concurrencia, contingencia, recuperación y seguridad operativa. | Todos | Medición bajo carga acordada, restauración de respaldo y validación de autorización en una operación piloto. |
+
+El [plan nativo de migración](MIGRATION_ROADMAP.md) y la [matriz de paridad](MIGRATION_PARITY_MATRIX.md) contienen los hitos y la evidencia técnica de continuidad. Los módulos nuevos deben mantener los componentes del diseño actual, controles de empresa y sucursal, auditoría de escrituras y contratos API existentes.

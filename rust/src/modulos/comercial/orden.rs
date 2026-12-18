@@ -26,6 +26,7 @@ use crate::{
 
 const ORDEN: &str = "compras.ordenes-compra.index";
 const APROBACION: &str = "compras.aprobaciones.index";
+const FACTURAS: &str = "compras.documentos.index";
 const RUTA_ORDENES: &str = "/compras/ordenes-compra";
 const ESTADOS: &[(&str, &str)] = &[
     ("pendiente", "Pendiente de aprobación"),
@@ -39,6 +40,7 @@ pub(super) fn rutas() -> Router<Estado> {
         .route("/compras/ordenes-compra/crear", get(nueva))
         .route("/compras/ordenes-compra", post(guardar))
         .route("/compras/ordenes-compra/opciones/{catalogo}", get(opciones))
+        .route("/compras/ordenes-compra/historial-precios/{producto}", get(historial_precios))
         .route("/compras/ordenes-compra/aprobaciones", get(bandeja))
         .route(
             "/compras/ordenes-compra/{orden}/aprobacion",
@@ -58,43 +60,95 @@ async fn nueva(State(estado): State<Estado>, headers: HeaderMap) -> Response {
         let emision=if periodo==anio {hoy} else {format!("{periodo}-01-01")};
         use crate::modulos::configuracion::formularios::predeterminados::{self, Base};
         let extension=predeterminados::renderizar(db,sesion.empresa,&sesion.cuenta,Base::OrdenCompra,"orden-compra")?;
-        sesion.pagina(db,"Nueva orden de compra",ORDEN,&formulario(&emision, periodo, &extension))
+        sesion.pagina(db,"Nueva orden de compra",ORDEN,&formulario_con_historial(&emision, periodo, &extension, sesion.cuenta.permiso(FACTURAS,"leer")))
     }).await
 }
 
 pub(in crate::modulos) fn formulario(emision: &str, periodo: u16, extension: &crate::modulos::configuracion::formularios::predeterminados::Secciones) -> String {
-    let recursos = extension.recursos();
-    let (cabecera, lineas, pie, adicional) = (extension.zona("cabecera"), extension.zona("lineas"), extension.zona("pie"), extension.al_final());
-    format!(r#"<div class="app-content py-3"><div class="container-fluid">
-          <a class="btn btn-sm btn-outline-secondary mb-3" href="{RUTA_ORDENES}">Volver a órdenes</a>
-          <form class="card" method="post" action="{RUTA_ORDENES}" data-orden-compra data-formulario-extension>
-            <h1 class="card-header h5">Nueva orden de compra</h1><div class="card-body">
-            <div class="row g-3 mb-3">
-              <label class="col-md-3">Número<input class="form-control" name="numero" required maxlength="60"></label>
-              <label class="col-md-3">Fecha<input class="form-control" type="date" name="fecha" required value="{emision}" min="{periodo}-01-01" max="{periodo}-12-31"></label>
-              <label class="col-md-6">Proveedor<select class="form-select" name="id_tercero" required data-orden-catalogo="proveedores"><option></option></select></label>
-            </div>{cabecera}<div data-orden-lineas>{}</div><button class="btn btn-outline-primary my-3" type="button" data-orden-agregar>Agregar línea</button>
-            <template data-orden-plantilla>{}</template>
-            {lineas}<label class="d-block">Observación<textarea class="form-control" name="observacion" rows="2" maxlength="500"></textarea></label>
-            {pie}{adicional}
-            <p class="mt-3 mb-2" role="status" data-orden-total></p>
-            <p role="alert" data-orden-error hidden></p>
-            <button class="btn btn-primary" type="submit">Guardar orden</button>
-          </div></form></div></div>{recursos}"#,fila(true),fila(true))
+    formulario_con_historial(emision, periodo, extension, false)
 }
 
-pub(super) fn fila(con_descuento: bool) -> String {
-    let descuento = if con_descuento { r#"<label class="col-md">Descuento USD<input class="form-control" data-orden-campo="descuento" type="number" min="0" step="0.01" value="0"></label>"# } else { "" };
-    format!(r#"<fieldset class="border rounded p-3 mb-2" data-orden-linea>
-      <div class="row g-2">
-        <label class="col-md-5">Producto o servicio<select class="form-select" data-orden-catalogo="productos" data-orden-campo="id_producto"><option></option></select></label>
-        <label class="col-md-7">Concepto<input class="form-control" data-orden-campo="descripcion" maxlength="255"></label>
-        <label class="col-md">Cantidad<input class="form-control" data-orden-campo="cantidad" type="number" min="0.001" max="1000000" step="0.001" value="1" required></label>
-        <label class="col-md">Precio unitario<input class="form-control" data-orden-campo="precio" type="number" min="0.0001" max="100000" step="0.0001" required></label>
-        <label class="col-md">IVA (%)<input class="form-control" data-orden-campo="tasa" type="number" min="0" max="100" step="0.01" value="0"></label>
+fn formulario_con_historial(emision: &str, periodo: u16, extension: &crate::modulos::configuracion::formularios::predeterminados::Secciones, historial: bool) -> String {
+    let recursos = extension.recursos();
+    let (cabecera, lineas, pie, adicional) = (extension.zona("cabecera"), extension.zona("lineas"), extension.zona("pie"), extension.al_final());
+    let datos = format!(r#"<div class="row g-3">
+        <div class="col-md-7"><label class="form-label" for="orden-proveedor">Proveedor</label><select id="orden-proveedor" class="form-select" name="id_tercero" required data-orden-catalogo="proveedores"><option></option></select></div>
+        <div class="col-sm-6 col-md-5"><label class="form-label" for="orden-fecha">Fecha de emisión</label><input id="orden-fecha" class="form-control" type="date" name="fecha" required value="{}" min="{periodo}-01-01" max="{periodo}-12-31"></div>
+        <div class="col-md-6"><label class="form-label" for="orden-numero">Número de orden</label><input id="orden-numero" class="form-control" name="numero" required maxlength="60"></div>
+      </div>{cabecera}"#, e(emision));
+    let observacion = format!(r#"<label class="form-label" for="orden-observacion">Observación</label><textarea id="orden-observacion" class="form-control" name="observacion" rows="2" maxlength="500"></textarea>{pie}"#);
+    captura(Captura { titulo:"Nueva orden de compra", regreso:RUTA_ORDENES, etiqueta_regreso:"Lista de órdenes de compra", periodo, accion:RUTA_ORDENES, titulo_datos:"Proveedor y orden de compra", datos:&datos, lineas:&lineas, observacion:&observacion, adicional:&adicional, recursos:&recursos, resumen:"Resumen de la orden", resumen_extra:"", guardar:"Guardar orden", descuento:true, historial })
+}
+
+pub(super) fn formulario_solicitud(id: u64, centro: &str, periodo: u16, fecha: &str, disponible: u64, historial: bool) -> String {
+    let datos = format!(r#"<input type="hidden" name="id_presupuesto" value="{id}"><div class="row g-3">
+      <div class="col-md-7"><label class="form-label" for="solicitud-centro">Centro de costo</label><input id="solicitud-centro" class="form-control" value="{}" readonly></div>
+      <div class="col-sm-6 col-md-5"><label class="form-label" for="solicitud-fecha">Fecha de solicitud</label><input id="solicitud-fecha" class="form-control" name="fecha" type="date" value="{}" min="{periodo}-01-01" max="{periodo}-12-31" required></div></div>"#, e(centro), e(fecha));
+    let extra = format!(r#"<dl class="factura-totales border-top pt-2 mb-2" data-orden-presupuesto="{disponible}">
+      <div><dt>Disponible actual</dt><dd>USD {}</dd></div><div><dt>Disponible estimado</dt><dd data-orden-disponible>USD {}</dd></div></dl>
+      <div class="alert alert-warning py-2 small" role="status" data-orden-aviso-presupuesto hidden>El total excede el presupuesto disponible. Requiere capacidad suficiente al aprobar.</div>
+      <p class="small text-body-secondary">El presupuesto se reserva al aprobar la solicitud.</p>"#,super::xml_compra::decimal(disponible,2),super::xml_compra::decimal(disponible,2));
+    captura(Captura { titulo:"Nueva solicitud de compra", regreso:"/compras/presupuestos", etiqueta_regreso:"Presupuestos de compra", periodo, accion:"/compras/solicitudes", titulo_datos:"Presupuesto de compra", datos:&datos, lineas:"", observacion:r#"<label class="form-label" for="solicitud-motivo">Motivo de la solicitud</label><textarea id="solicitud-motivo" class="form-control" name="motivo" rows="2" maxlength="500" required></textarea>"#, adicional:"", recursos:"", resumen:"Resumen de la solicitud", resumen_extra:&extra, guardar:"Enviar a revisión", descuento:false, historial })
+}
+
+struct Captura<'a> {
+    titulo: &'a str, regreso: &'a str, etiqueta_regreso: &'a str, periodo: u16, accion: &'a str,
+    titulo_datos: &'a str, datos: &'a str, lineas: &'a str, observacion: &'a str, adicional: &'a str,
+    recursos: &'a str, resumen: &'a str, resumen_extra: &'a str, guardar: &'a str, descuento: bool, historial: bool,
+}
+
+fn captura(c: Captura<'_>) -> String {
+    let Captura { titulo, regreso, etiqueta_regreso, periodo, accion, titulo_datos, datos, lineas, observacion, adicional, recursos, resumen, resumen_extra, guardar, descuento, historial } = c;
+    let fila = fila(descuento, historial);
+    format!(r#"<link rel="stylesheet" href="/factura-venta.css"><div class="app-content factura-venta py-3 py-lg-4"><div class="container-fluid">
+      <header class="factura-cabecera"><div><a href="{regreso}"><i class="bi bi-arrow-left" aria-hidden="true"></i> {etiqueta_regreso}</a><h1>{titulo}</h1><p>Período {periodo} · USD</p></div></header>
+      <form class="factura-distribucion" method="post" action="{accion}" data-orden-compra data-formulario-extension>
+        <div class="factura-cuerpo"><div class="alert alert-danger mb-0" role="alert" data-orden-error hidden></div>
+          <section class="factura-seccion" aria-labelledby="orden-datos"><h2 id="orden-datos"><i class="bi bi-receipt" aria-hidden="true"></i> {titulo_datos}</h2>{datos}</section>
+          <section class="factura-seccion factura-detalle" aria-labelledby="orden-detalle"><div class="factura-seccion-barra mb-3"><h2 id="orden-detalle"><i class="bi bi-box-seam" aria-hidden="true"></i> Productos y servicios</h2><button class="btn btn-sm btn-outline-primary" type="button" data-orden-agregar><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Agregar línea</button></div>
+            <div class="d-grid gap-2" data-orden-lineas>{fila}</div><template data-orden-plantilla>{fila}</template>{lineas}</section>
+          <section class="factura-seccion">{observacion}</section>{adicional}
+        </div>
+        <aside class="factura-resumen" aria-labelledby="orden-resumen"><section class="factura-seccion"><h2 id="orden-resumen"><i class="bi bi-calculator" aria-hidden="true"></i> {resumen}</h2>
+          <dl class="factura-totales" aria-live="polite"><div><dt>Subtotal sin impuestos</dt><dd data-orden-total="subtotal">$0,00</dd></div><div><dt>Impuesto</dt><dd data-orden-total="impuesto">$0,00</dd></div><div class="factura-total"><dt>Total</dt><dd data-orden-total="total">$0,00</dd></div></dl>{resumen_extra}
+          <button class="btn btn-primary w-100" type="submit"><i class="bi bi-check2-circle me-1" aria-hidden="true"></i>{guardar}</button></section></aside>
+      </form></div></div>{recursos}"#)
+}
+
+fn fila(con_descuento: bool, historial: bool) -> String {
+    let descuento = if con_descuento { r#"<div><label class="form-label">Descuento USD</label><input class="form-control" aria-label="Descuento USD" data-orden-campo="descuento" type="number" min="0" step="0.01" value="0"></div>"# } else { "" };
+    let precios = if historial { r#"<button class="btn btn-sm btn-outline-secondary mt-2" type="button" data-orden-historial disabled><i class="bi bi-clock-history me-1" aria-hidden="true"></i>Historial de precios</button>"# } else {""};
+    let resultados = if historial {r#"<div class="mt-2" data-orden-historial-resultados hidden aria-live="polite"></div>"#} else {""};
+    let sin_descuento = if con_descuento { "" } else { " factura-linea-sin-descuento" };
+    format!(r#"<fieldset class="factura-linea" data-orden-linea>
+      <div class="factura-linea-conceptos"><div><label class="w-100"><span class="form-label d-block">Producto o servicio</span><select class="form-select" data-orden-catalogo="productos" data-orden-campo="id_producto"><option></option></select></label>{precios}</div>
+        <label><span class="form-label d-block">Concepto</span><input class="form-control" data-orden-campo="descripcion" maxlength="255"></label></div>
+      <div class="factura-linea-importes{sin_descuento}">
+        <div><label class="form-label">Cantidad</label><input class="form-control" aria-label="Cantidad" data-orden-campo="cantidad" type="number" min="0.001" max="1000000" step="0.001" value="1" required></div>
+        <div><label class="form-label">Precio unitario</label><input class="form-control" aria-label="Precio unitario" data-orden-campo="precio" type="number" min="0.0001" max="100000" step="0.0001" required></div>
+        <div><label class="form-label">IVA (%)</label><input class="form-control" aria-label="IVA (%)" data-orden-campo="tasa" type="number" min="0" max="100" step="0.01" value="0"></div>
         {descuento}
-        <div class="col-md-auto align-self-end"><button class="btn btn-outline-danger" data-orden-quitar type="button">Quitar línea</button></div>
-      </div></fieldset>"#)
+        <div class="factura-linea-total"><span class="form-label">Total</span><strong data-orden-linea-total>$0,00</strong></div><div class="factura-linea-accion"><button class="btn btn-outline-danger" data-orden-quitar type="button" aria-label="Quitar línea"><i class="bi bi-trash3" aria-hidden="true"></i></button></div>
+      </div>{resultados}</fieldset>"#)
+}
+
+async fn historial_precios(State(estado):State<Estado>,headers:HeaderMap,Path(producto):Path<String>)->Response {
+    administracion::ejecutar(estado,headers,Acceso::Operativo(ORDEN,"escribir"),false,move |db,sesion| {
+        if !sesion.cuenta.permiso(FACTURAS,"leer") {return Err(Error::Estado(StatusCode::FORBIDDEN));}
+        let producto=id_orden(&producto)?;
+        if db.exec_first::<u64,_>("SELECT id FROM inv_productos WHERE id_empresa=? AND id=? AND activo",(sesion.empresa,producto))?.is_none(){return Err(Error::Estado(StatusCode::NOT_FOUND));}
+        let fecha=db.sql("CAST(d.fecha AS CHAR)","CAST(d.fecha AS TEXT)");
+        type Fila=(u64,String,String,String,u64,u64,u64);
+        let filas: Vec<Fila>=db.exec(format!("SELECT id,numero,fecha,tercero,cantidad,precio,subtotal FROM (
+            SELECT d.id,d.numero,{fecha} fecha,d.tercero,l.cantidad,l.precio,l.subtotal,
+            ROW_NUMBER() OVER (PARTITION BY d.id_proveedor,CASE WHEN d.id_proveedor IS NULL THEN d.tercero ELSE '' END ORDER BY d.fecha DESC,d.id DESC,l.id DESC) posicion
+            FROM com_documentos d JOIN com_lineas l ON l.id_empresa=d.id_empresa AND l.id_documento=d.id
+            WHERE d.id_empresa=? AND d.id_sucursal=? AND d.modulo='compras' AND d.tipo='documentos' AND d.anulado_at IS NULL AND l.id_producto=?
+            ) precios WHERE posicion=1 ORDER BY fecha DESC,id DESC LIMIT 12"),(sesion.empresa,sesion.sucursal()?,producto))?;
+        let dec=super::xml_compra::decimal;
+        let precios:Vec<_>=filas.into_iter().map(|(id,numero,fecha,tercero,cantidad,precio,subtotal)|json!({"id":id,"numero":numero,"fecha":fecha,"proveedor":tercero,"cantidad":dec(cantidad,3),"precio":dec(precio,4),"subtotal":dec(subtotal,2)})).collect();
+        Ok(Json(json!({"data":precios})).into_response())
+    }).await
 }
 
 async fn opciones(
@@ -192,23 +246,22 @@ async fn bandeja(
              ((?='anulada' AND anulado_at IS NOT NULL) OR (anulado_at IS NULL AND estado_aprobacion=?))
              AND (LOWER(numero) LIKE ? OR LOWER(tercero) LIKE ?) ORDER BY id {orden} LIMIT 26 OFFSET ?"),
              (sesion.empresa,sesion.sucursal()?,estado,estado,&patron,&patron,25*(offset-1)))?;
-        let mut html=format!(r#"<div class="app-content py-3"><div class="container-fluid"><a href="{RUTA_ORDENES}">Volver a órdenes</a>
-            <h1 class="h4 mt-2">Aprobaciones de compras</h1>"#);
+        let mut html=format!(r#"<link rel="stylesheet" href="/factura-venta.css"><div class="app-content factura-venta py-3 py-lg-4"><div class="container-fluid"><header class="factura-cabecera"><div><a href="{RUTA_ORDENES}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Órdenes de compra</a><h1>Aprobaciones de compras</h1></div><div class="d-flex gap-2 flex-wrap"><a class="btn btn-outline-primary" href="/compras/seguimiento">Seguimiento</a>"#);
         if sesion.cuenta.usuario.administrador {
             write!(html,r#"<a class="btn btn-outline-primary mb-3" href="{RUTA_ORDENES}/politica-aprobacion">Política de aprobación</a>"#).unwrap();
         }
-        html.push_str(r#"<div class="card"><form class="card-header d-flex gap-2 align-items-end flex-wrap" method="get">
+        html.push_str(r#"</div></header><div class="card clientes-directorio"><form class="card-header d-flex gap-2 align-items-end flex-wrap" method="get">
           <label>Estado<select class="form-select" name="estado">"#);
         for (clave,etiqueta) in ESTADOS {
             let seleccionado=if estado==*clave {" selected"}else{""};
             write!(html,r#"<option value="{clave}"{seleccionado}>{etiqueta}</option>"#).unwrap();
         }
         write!(html,r#"</select></label><label>Buscar<input class="form-control" name="q" maxlength="120" value="{}"></label>
-          <button class="btn btn-primary">Filtrar</button></form><div class="table-responsive"><table class="table mb-0">
-          <thead><tr><th>Número</th><th>Fecha</th><th>Proveedor</th><th>Total USD</th><th>Acción</th></tr></thead><tbody>"#,e(q)).unwrap();
+          <button class="btn btn-primary">Filtrar</button></form><div class="table-responsive"><table class="table align-middle table-hover mb-0">
+          <thead class="clientes-tabla-cabecera"><tr><th>Número</th><th>Fecha</th><th>Proveedor</th><th class="text-end">Total USD</th><th>Acción</th></tr></thead><tbody>"#,e(q)).unwrap();
         if filas.is_empty() {html.push_str(r#"<tr><td colspan="5">Sin órdenes para esta selección.</td></tr>"#);}
         for (id,numero,fecha,tercero,total) in filas.iter().take(25) {
-            write!(html,r#"<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td><a href="{RUTA_ORDENES}/{id}/aprobacion">Ver aprobación</a></td></tr>"#,
+            write!(html,r#"<tr><td>{}</td><td>{}</td><td>{}</td><td class="text-end">{}</td><td><a class="btn btn-sm btn-outline-primary" href="{RUTA_ORDENES}/{id}/aprobacion">Ver aprobación</a></td></tr>"#,
                 e(numero),e(fecha),e(tercero),super::xml_compra::decimal(*total,2)).unwrap();
         }
         html.push_str("</tbody></table></div></div>");
@@ -278,11 +331,9 @@ async fn detalle(
             WHERE id_empresa=? AND id_sucursal=? AND id=? AND datos_factura IS NOT NULL",
             (empresa,sesion.sucursal()?,id))?;
         let dec=super::xml_compra::decimal;
-        let mut html=format!(r#"<div class="app-content py-3"><div class="container-fluid"><a href="{RUTA_ORDENES}/aprobaciones">Volver a aprobaciones</a>
-            <section class="card my-3"><header class="card-header"><h1 class="h5">Orden {}</h1>
-            <p class="mb-0">{} · USD {} · <strong>{}</strong></p></header><div class="card-body"><a href="{RUTA_ORDENES}/{id}">Ver documento</a>
-            <div class="table-responsive"><table class="table mt-3"><thead><tr><th>Concepto</th><th>Cantidad</th><th>Precio</th><th>Total</th></tr></thead><tbody>"#,
-            e(&orden.numero),e(&orden.tercero),dec(orden.total,2),estado_etiqueta(&orden.estado));
+        let mut html=format!(r#"<link rel="stylesheet" href="/factura-venta.css"><div class="app-content factura-venta py-3 py-lg-4"><div class="container-fluid"><header class="factura-cabecera"><div><a href="{RUTA_ORDENES}/aprobaciones"><i class="bi bi-arrow-left" aria-hidden="true"></i> Aprobaciones de compras</a><h1>Orden {}</h1><p>{} · {}</p></div><a class="btn btn-outline-primary" href="{RUTA_ORDENES}/{id}">Ver documento</a></header><div class="factura-distribucion"><div class="factura-cuerpo"><section class="factura-seccion"><h2><i class="bi bi-box-seam" aria-hidden="true"></i> Productos y servicios</h2>
+            <div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Concepto</th><th>Cantidad</th><th>Precio</th><th>Total</th></tr></thead><tbody>"#,
+            e(&orden.numero),e(&orden.tercero),estado_etiqueta(&orden.estado));
         for (descripcion,cantidad,precio,total) in lineas {
             write!(html,"<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",e(&descripcion),dec(cantidad,3),dec(precio,4),dec(total,2)).unwrap();
         }
@@ -290,25 +341,25 @@ async fn detalle(
         if let Some(fiscal) = fiscal.and_then(|dato| serde_json::from_str(&dato).ok()) {
             crate::modulos::configuracion::formularios::predeterminados::detalle(&mut html, &fiscal);
         }
-        html.push_str("<h2 class=\"h6\">Historial de aprobación</h2><ul>");
+        html.push_str("</section><section class=\"factura-seccion\"><h2>Historial de aprobación</h2><ul>");
         for (estado,responsable,motivo,umbral,fecha) in historial {
             write!(html,"<li>{} · {} · {}",estado_etiqueta(&estado),e(&responsable),e(&fecha)).unwrap();
             if let Some(umbral)=umbral {write!(html," · Umbral USD {}",dec(umbral,2)).unwrap();}
             if let Some(motivo)=motivo {write!(html,"<p>{}</p>",e(&motivo)).unwrap();}
             html.push_str("</li>");
         }
-        html.push_str("</ul>");
+        html.push_str("</ul></section>");
         if orden.estado=="pendiente" && sesion.cuenta.permiso(APROBACION,"actualizar") {
             if orden.autor==Some(sesion.cuenta.usuario.id) {
                 html.push_str(r#"<p class="alert alert-info">La revisión corresponde a otra persona con permiso de aprobación.</p>"#);
             } else {
-                write!(html,r#"<form method="post" action="{RUTA_ORDENES}/{id}/aprobacion">
+                write!(html,r#"<section class="factura-seccion"><h2>Decisión de aprobación</h2><form method="post" action="{RUTA_ORDENES}/{id}/aprobacion">
                     <label class="d-block mb-2">Motivo de la decisión<textarea name="motivo" class="form-control" maxlength="500"></textarea></label>
                     <button class="btn btn-primary" name="decision" value="aprobada">Aprobar orden</button>
-                    <button class="btn btn-outline-danger" name="decision" value="rechazada">Rechazar orden</button></form>"#).unwrap();
+                    <button class="btn btn-outline-danger" name="decision" value="rechazada">Rechazar orden</button></form></section>"#).unwrap();
             }
         }
-        html.push_str("</div></section></div></div>");
+        write!(html,r#"</div><aside class="factura-resumen"><section class="factura-seccion"><h2><i class="bi bi-calculator" aria-hidden="true"></i> Resumen de la orden</h2><dl class="factura-totales"><div><dt>Estado</dt><dd>{}</dd></div><div class="factura-total"><dt>Total</dt><dd>USD {}</dd></div></dl></section></aside></div></div></div>"#,estado_etiqueta(&orden.estado),dec(orden.total,2)).unwrap();
         sesion.pagina(db,"Aprobación de orden",ORDEN,&html)
     }).await
 }

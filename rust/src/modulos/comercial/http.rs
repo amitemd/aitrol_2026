@@ -67,6 +67,7 @@ pub fn rutas() -> axum::Router<Estado> {
     .merge(rutas_archivo_directorios())
     .merge(super::cartera_proveedores::rutas())
     .merge(super::reportes_web::rutas())
+    .merge(super::api_documentos::rutas())
     .merge(super::electronicos::rutas())
     .merge(super::nota_credito::rutas())
     .route("/compras/retenciones/crear", get(formulario_retencion))
@@ -762,6 +763,7 @@ async fn atender(
                     nota_credito:cuenta.permiso("ventas.notas-credito.index","escribir") && cuenta.permiso(super::electronicos::PERMISO,"leer"),
                     recepcion:puede_cotejar,
                     aprobaciones:cuenta.permiso("compras.aprobaciones.index","leer"),
+                    seguimiento:cuenta.permiso("compras.ordenes-compra.index","leer"),
                     bandeja_sri:cuenta.permiso(super::electronicos::PERMISO,"leer"),
                 })
             }

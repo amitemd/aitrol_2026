@@ -1,5 +1,39 @@
 # Matriz de paridad HTTP
 
+## Cotizaciones competitivas y APIs de documentos comerciales · 18 de diciembre de 2026
+
+| Flujo | Referencia | Rust nativo |
+| --- | --- | --- |
+| Registro de ofertas | Prácticas de Odoo, Oracle y SAP | `/compras/solicitudes/{id}/ofertas` y API v1 correspondiente. Cotización completa de partidas, precios, proveedor, plazo, vigencia y condiciones. El esquema aditivo conserva relaciones de empresa y solicitud. |
+| Adjudicación y reserva | Solicitud presupuestada y aprobación independiente | `POST /compras/solicitudes/{id}/ofertas/{oferta}/adjudicar` y API v1. Oferta vigente, proveedor activo, segregación de autor y registrador, suficiencia presupuestaria, adjudicación única y transición a reservada en transacción. |
+| Consulta de documentos | `ComercialController::index`, `show` y `DocumentosComerciales::listar`, `consultar` | 24 entradas API de listado y detalle de facturas, órdenes, cotizaciones de venta, notas de crédito/débito, retenciones y anulaciones. Filtros, paginación, importe decimal, detalle de partidas, asientos y metadatos fiscales permitidos. |
+| Orden directa | `ComercialController::store` en órdenes de compra | `POST /api/v1/compras/ordenes-compra`, usa el servicio de escritura y la política de aprobación Rust. |
+| Reportes y exportación | Reportes de compras, ventas y compras pendientes | Cinco entradas API comparten consultas y totales del módulo existente, con CSV y paginación del reporte de pendientes. |
+
+Inventario de referencia: 769 coincidencias estructurales y 258 entradas pendientes de coincidencia automática. Las pruebas HTTP y BD `solicitudes_y_presupuestos_completan_el_ciclo_nativo` y `compras_y_evaluacion_proveedores_en_postgresql` aprobaron en las dos bases descartables (3,14 s y 29,72 s). Verificaron tres ofertas, adjudicación de USD 62,10, rechazo por presupuesto insuficiente, revisión independiente, selección de proveedor, anulación, reportes y exportaciones, listados de las doce secciones y detalles representativos. PHPUnit de solicitudes en SQLite aprobó dos casos y 68 aserciones. La prueba diferencial completa por ruta y las operaciones restantes figuran en el plan de migración.
+
+## Evaluación de proveedores · 18 de diciembre de 2026
+
+| Flujo | Referencia funcional | Rust nativo |
+| --- | --- | --- |
+| Evaluación de proveedor por ejercicio | Oracle Procurement, SAP y Acumatica | `GET /compras/reportes/proveedores` y `GET /api/v1/compras/reportes/proveedores`. Consulta de órdenes aprobadas o sin aprobación requerida, importes facturados brutos, recepciones completas/parciales/sin recibir y plazo medio hasta primera recepción. Se usa la sucursal activa y el ejercicio de emisión de órdenes y facturas. Las recepciones vigentes pueden pertenecer a ejercicios posteriores. |
+| Autorización y navegación | Reportes y seguimiento de Compras | Permiso `compras.reportes.index` de lectura y alcance API `compras:leer`. La ficha enlaza desde Reportes y Seguimiento. Búsqueda por nombre o identificación, paginación y resumen de todos los resultados filtrados. |
+
+Evidencia HTTP y BD: `solicitudes_y_presupuestos_completan_el_ciclo_nativo` (MariaDB 12.3.3, 2,38 s) y `compras_y_evaluacion_proveedores_en_postgresql` (PostgreSQL 17.12, 24,54 s) aprobaron la misma secuencia. Además de los indicadores del nuevo informe, verificaron los estados y efectos del presupuesto, solicitudes, órdenes, catálogos, reposición y referencias de precios. Las bases eran descartables y locales.
+
+
+## Experiencia de órdenes, solicitudes y seguimiento de abastecimiento · 18 de diciembre de 2026
+
+| Flujo | Referencia | Rust nativo |
+| --- | --- | --- |
+| Captura de orden y solicitud | Compras, su formulario y componentes visuales existentes de Aitrol | Se comparten cabecera, secciones de captura, líneas, resumen lateral, Select2 y CSS adaptable. Totales por línea, subtotal, IVA, total y saldo presupuestario estimado. Se conserva el contrato de guardado y la reserva al aprobar. |
+| Aprobaciones y solicitud en detalle | Listados y ficha de compras | Ficha, navegación y decisiones con componentes del módulo de Compras. Las reglas anteriores de segregación, conversión, anulación y auditoría permanecen en los servicios nativos. |
+| Referencias de precios | Odoo RFQ y Oracle Procurement, práctica de consulta de antecedentes | `GET /compras/ordenes-compra/historial-precios/{producto}`. Devuelve el último precio vigente por proveedor en la empresa y sucursal activas. Requiere escritura de órdenes y lectura de facturas. |
+| Seguimiento de abastecimiento | Dynamics 365, Acumatica y Oracle | `GET /compras/seguimiento` y `GET /api/v1/compras/seguimiento`. Lectura consistente de indicadores presupuestarios, solicitudes, órdenes y colas de recepción/facturación. Requiere lectura de órdenes y alcance de API; las colas acumuladas requieren permiso de reportes. |
+| Inventario HTTP | Referencia Laravel y nuevas opciones nativas | 1.459 pares de método y patrón Rust, 739 candidatos estructurales y 288 entradas pendientes de coincidencia. Las tres rutas nuevas son capacidades adicionales. |
+
+La integración `solicitudes_y_presupuestos_completan_el_ciclo_nativo` verificó en MariaDB descartable las dos capturas HTML, los permisos y el aislamiento por empresa, la selección del último precio vigente, la exclusión de compras anuladas, los indicadores de reserva y compromiso, la anulación y la consulta de empresas y sucursales separadas. Resultado aprobado, 1,54 s. El [comparativo de madurez](COMPARATIVO_MADUREZ_ERP.md) detalla el alcance y las siguientes capacidades por referente.
+
 ## Compras y catálogos de Inventarios · 18 de diciembre de 2026
 
 | Flujo | Referencia Laravel | Rust nativo y evidencia |
