@@ -888,6 +888,27 @@ fn antecedentes_emergencia(html: &mut Documento, datos: &Value) {
     }
 }
 
+fn examen_emergencia(html: &mut Documento, datos: &Value, autor: &str, fecha: &str) {
+    use super::examen_fisico;
+    let seleccion = examen_fisico::marcadas(datos);
+    let texto = examen_fisico::hallazgos(datos);
+    if seleccion.is_empty() && texto.is_empty() {
+        return;
+    }
+    if let Some(pdf) = &mut html.pdf {
+        pdf.examen_fisico(seleccion, &texto, autor, fecha);
+        return;
+    }
+    html.push_str(r#"<section class="amb-record hosp-examen"><h3>H. Examen físico</h3>"#);
+    if !seleccion.is_empty() {
+        examen_fisico::cuadricula(html, &seleccion, false);
+    }
+    if !texto.is_empty() {
+        write!(html, r#"<p class="hosp-registro-nota">{}</p>"#, e(&texto)).unwrap();
+    }
+    html.push_str("</section>");
+}
+
 fn eventos_emergencia(
     html: &mut Documento,
     db: &mut Conexion,
@@ -956,12 +977,7 @@ fn eventos_emergencia(
             campos,
             &[("diagnostico", "Diagnóstico registrado / CIE-10")],
         );
-        literal(
-            html,
-            "H. Examen físico",
-            campos,
-            &[("examen_fisico", "Hallazgos")],
-        );
+        examen_emergencia(html, &datos, &autor, &fecha);
         literal(
             html,
             "L. Diagnósticos presuntivos",
@@ -1411,6 +1427,32 @@ async fn guardar(
 #[cfg(test)]
 mod pruebas_pdf {
     use super::*;
+
+    #[test]
+    fn examen_008_marca_por_valoracion_y_conserva_texto_anterior_sin_inferir_areas() {
+        let datos = json!({"examen_areas": ["1R","9R","2S"], "campos":{
+            "examen_fisico":"ESTADO PIEL - FANERAS: PRUEBA\nSEGUNDA LINEA\nESTADO RESPIRATORIO:"
+        }});
+        let previo = json!({"campos":{"examen_fisico":"TEXTO PREVIO <123>"}});
+        let mut documento = Documento { html: String::new(), pdf: None };
+        examen_emergencia(&mut documento, &datos, "Equipo", "2026-12-17 12:00");
+        examen_emergencia(&mut documento, &previo, "Anterior", "2026-12-17 10:00");
+        assert_eq!(documento.html.matches(" checked>").count(), 3);
+        assert!(documento.html.contains("TEXTO PREVIO &lt;123&gt;"));
+        documento.pdf = Some(pdf::Contenido::default());
+        for (registro, autor) in [(&datos, "Equipo"), (&previo, "Anterior")] {
+            examen_emergencia(&mut documento, registro, autor, "2026-12-17 12:00");
+        }
+        let bytes = pdf::generar("008", "Emergencia", &pdf::Paciente::default(), &documento.pdf.unwrap());
+        let pdf = String::from_utf8_lossy(&bytes);
+        let h = pdf.split_once("H. EXAMEN").unwrap().1.split_once("I. EXAMEN").unwrap().0;
+        assert_eq!(h.matches("[X]").count(), 3);
+        for texto in ["[X] 1R Piel", "[X] 9R Axilas", "[X] 2S Respiratorio", "[ ] 2R Cabeza",
+            "ESTADO PIEL - FANERAS: PRUEBA", "SEGUNDA LINEA", "TEXTO PREVIO", "Equipo", "Anterior"] {
+            assert!(h.contains(texto), "{texto}");
+        }
+        assert!(!h.contains("ESTADO RESPIRATORIO:"));
+    }
 
     #[test]
     fn antecedentes_con_detalle_aparecen_en_la_seccion_e_del_008() {

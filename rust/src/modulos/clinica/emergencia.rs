@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use super::hospital::{
     cerrar, etiqueta, exigir, id_ruta, id_valido, opcion, requerido, requerido_mayusculo, texto_mayusculo,
 };
-use super::{perfil, servicios::{SeccionEstancia, VistaEstancia, campo_registro}, valoracion};
+use super::{examen_fisico, perfil, servicios::{SeccionEstancia, VistaEstancia, campo_registro}, valoracion};
 use crate::{
     modulos::{
         configuracion::{
@@ -476,6 +476,7 @@ fn registro_evento(html: &mut String, tipo: &str, nivel: Option<u8>, autor: &str
         glasgow_registrado(&mut mediciones, &datos["glasgow"]);
     } else {
         for (clave, etiqueta) in campos(tipo) {
+            if *clave == "examen_fisico" { continue; }
             if let Some(texto) = valor(clave) {
                 campo_registro(&mut mediciones, etiqueta, texto, "");
             }
@@ -507,7 +508,10 @@ fn registro_evento(html: &mut String, tipo: &str, nivel: Option<u8>, autor: &str
     if let Some(nota) = datos["nota"].as_str() {
         write!(html, r#"<p class="hosp-registro-nota">{}</p>"#, e(nota)).unwrap();
     }
-    if tipo == "valoracion" { valoracion::resumen(html,datos); }
+    if tipo == "valoracion" {
+        examen_fisico::resumen(html, datos);
+        valoracion::resumen(html,datos);
+    }
     html.push_str("</li>");
 }
 
@@ -551,6 +555,10 @@ fn formulario(
     if accion == "triaje" { html.push_str(r#"<div class="hosp-form-grid">"#); }
     if let Some(perfil)=perfil { valoracion::dibujar(html,datos_previos.unwrap_or(guardado),perfil); }
     for (campo, titulo) in campos(accion) {
+        if *campo == "examen_fisico" {
+            examen_fisico::editor(html, guardado, estado);
+            continue;
+        }
         if *campo == "pa" {
             let presion = guardado["campos"]["pa"].as_str().and_then(|valor| valor.split_once('/'));
             let (sistolica, diastolica) = presion.unwrap_or_default();
@@ -711,7 +719,7 @@ async fn guardar(
                 if automatico {
                     if tipo!=accion || id!=ultimo {return Err(Error::Campo("accion","Hay un registro posterior. Revisa la cronología."));}
                     if accion=="valoracion" {
-                        for campo in ["antecedentes","diagnosticos","alergias"] {
+                        for campo in ["antecedentes","diagnosticos","alergias","examen_areas"] {
                             if contenido.get(campo).is_none() && let Some(valor)=guardado.get(campo) {
                                 contenido[campo]=valor.clone();
                             }
@@ -752,6 +760,7 @@ async fn guardar(
 
 fn contenido(datos: &Value, accion: &str) -> Result<(Value, Option<u8>), Error> {
     let nota = texto_mayusculo(datos, "hosp_detalle", 6000)?;
+    let areas = examen_fisico::seleccion(datos, accion)?;
     let campos_accion = campos(accion);
     let requeridos = |campo: &str| campos_accion.iter().any(|(clave, _)| *clave == campo);
     let mut valores = Map::new();
@@ -777,10 +786,11 @@ fn contenido(datos: &Value, accion: &str) -> Result<(Value, Option<u8>), Error> 
             if dato.is_null() {
                 continue;
             }
+            let limite = if clave == "examen_fisico" { examen_fisico::LIMITE } else { 2000 };
             let dato = dato
                 .as_str()
                 .map(str::trim)
-                .filter(|v| v.chars().count() <= 2000 && !v.contains('\0'))
+                .filter(|v| v.chars().count() <= limite && !v.contains('\0'))
                 .ok_or(Error::Campo("hosp_campos", "Revisa los campos clínicos."))?;
             if dato.is_empty() {
                 continue;
@@ -802,7 +812,7 @@ fn contenido(datos: &Value, accion: &str) -> Result<(Value, Option<u8>), Error> 
         }
     }
     let antecedentes=if accion=="valoracion" { valoracion::antecedentes(&datos["hosp_antecedentes"])? } else { Map::new() };
-    let estructurado=!antecedentes.is_empty() || ["hosp_lista_alergias","hosp_cie_presuntivo_lista","hosp_cie_definitivo_lista"].iter().any(|c|!datos[*c].is_null());
+    let estructurado=areas.as_ref().is_some_and(|a| !a.is_empty()) || !antecedentes.is_empty() || ["hosp_lista_alergias","hosp_cie_presuntivo_lista","hosp_cie_definitivo_lista"].iter().any(|c|!datos[*c].is_null());
     if (accion == "evolucion" || (accion == "valoracion" && valores.is_empty() && !estructurado)) && nota.is_none() {
         return Err(Error::Campo(
             "hosp_detalle",
@@ -821,6 +831,9 @@ fn contenido(datos: &Value, accion: &str) -> Result<(Value, Option<u8>), Error> 
         .all(|(campo, _)| valores.contains_key(*campo));
     let mut contenido =
         json!({"nota":nota,"campos":if valores.is_empty(){json!([])}else{Value::Object(valores)}});
+    if let Some(areas) = areas {
+        contenido["examen_areas"] = json!(areas);
+    }
     if accion=="valoracion" && !datos["hosp_antecedentes"].is_null() {
         contenido["antecedentes"]=if antecedentes.is_empty() {Value::Null} else {Value::Object(antecedentes)};
     }
@@ -1006,6 +1019,31 @@ fn presion_separada(campos: &Map<String, Value>) -> Result<Option<String>, Error
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn examen_fisico_conserva_seleccion_y_hallazgos_solo_en_su_valoracion() {
+        let datos = json!({"hosp_examen": ["2S","9R","1R"], "hosp_campos": {
+            "examen_fisico": "Estado piel - faneras: a & b\nEstado axilas - mamas:\nNota libre"
+        }});
+        let (registro, _) = contenido(&datos, "valoracion").unwrap();
+        assert_eq!(registro["examen_areas"], json!(["1R","9R","2S"]));
+        let mut html = String::new();
+        let borrador = ("clave".to_string(), registro.clone(), None);
+        formulario(&mut html, 1, 2, 3, "valoracion", None, Some(&borrador), None, None).unwrap();
+        assert_eq!(html.matches(r#"name="hosp_examen[]""#).count(), 25);
+        assert_eq!(html.matches(" checked>").count(), 3);
+        assert!(html.contains("3 / 25") && html.contains("ESTADO PIEL - FANERAS: A &amp; B"));
+        assert_eq!(examen_fisico::hallazgos(&registro), "ESTADO PIEL - FANERAS: A & B\nNOTA LIBRE");
+        let mut nuevo = String::new();
+        formulario(&mut nuevo, 1, 2, 3, "valoracion", None, None, None, Some(&registro)).unwrap();
+        assert!(nuevo.contains("0 / 25") && !nuevo.contains("NOTA LIBRE"));
+        for lista in [json!(["1R","1R"]), json!(["16R"]), json!(["11S"]), json!([1]), json!("1R")] {
+            assert!(contenido(&json!({"hosp_examen":lista, "hosp_detalle":"nota"}), "valoracion").is_err());
+        }
+        assert!(contenido(&json!({"hosp_examen":["1R"], "hosp_detalle":"nota"}), "evolucion").is_err());
+        let (limpio, _) = contenido(&json!({"hosp_examen_presente":"1", "hosp_detalle":"nota"}), "valoracion").unwrap();
+        assert_eq!(limpio["examen_areas"], json!([]));
+    }
 
     #[test]
     fn valoracion_conserva_detalles_y_ofrece_un_campo_por_opcion() {

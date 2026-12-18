@@ -113,12 +113,13 @@ struct Registro {
     probada: Option<u64>,
     publicada: Option<u64>,
     titulo_publicado: Option<String>,
+    modal: bool,
 }
 
-type Fila = (u64, String, u64, Option<u64>, Option<u64>, Option<String>);
+type Fila = (u64, String, u64, Option<u64>, Option<u64>, Option<String>, Option<String>);
 
 impl From<Fila> for Registro {
-    fn from((id, titulo, revision, probada, publicada, titulo_publicado): Fila) -> Self {
+    fn from((id, titulo, revision, probada, publicada, titulo_publicado, modo): Fila) -> Self {
         Self {
             id,
             titulo,
@@ -126,6 +127,7 @@ impl From<Fila> for Registro {
             probada,
             publicada,
             titulo_publicado,
+            modal: modo.as_deref() == Some("modal"),
         }
     }
 }
@@ -180,7 +182,7 @@ fn originales(
     let mut registros = HashMap::new();
     for (id, titulo, revision, probada, publicada, titulo_publicado, clave) in filas {
         registros.entry(clave).or_insert_with(|| {
-            Registro::from((id, titulo, revision, probada, publicada, titulo_publicado))
+            Registro::from((id, titulo, revision, probada, publicada, titulo_publicado, None))
         });
     }
     let texto = sin_acentos(&filtros.texto);
@@ -212,7 +214,8 @@ fn personalizados(
         return Ok(Vec::new());
     }
     let mut sql = format!(
-        "SELECT {COLUMNAS} {ORIGEN}{}",
+        "SELECT {COLUMNAS}, {} {ORIGEN}{}",
+        super::apertura::presentacion(db),
         predeterminados::exclusion(db, "f")
     );
     let mut parametros = vec![empresa.into()];
@@ -426,6 +429,10 @@ fn fila_ui(
             e(&filtros.url(&format!("{DISENO}/{}/sandbox", r.id), None))
         )
         .unwrap();
+        if publica && r.modal && base.is_none() {
+            let url = filtros.url(&format!("{DISENO}/{}/apertura", r.id), None);
+            write!(html, r#"<a class="btn btn-sm btn-outline-primary" href="{}"><i class="bi bi-window me-1" aria-hidden="true"></i>Configurar apertura</a>"#, e(&url)).unwrap();
+        }
         if base.is_none() && r.publicada.is_some() && sesion.cuenta.permiso(super::CATALOGO, "leer") {
             let url = format!("{}/{}", super::PUBLICADOS, r.id);
             write!(html, r#"<a class="btn btn-sm btn-outline-success" href="{url}">Abrir publicada</a>"#).unwrap();

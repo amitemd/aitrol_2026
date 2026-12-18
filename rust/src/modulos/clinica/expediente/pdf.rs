@@ -14,6 +14,7 @@ struct Bloque {
     filas: Vec<(String, String)>,
     fecha: String,
     prescripcion: bool,
+    areas_examen: Vec<&'static str>,
 }
 
 impl Contenido {
@@ -39,6 +40,15 @@ impl Contenido {
     pub(super) fn registro(&mut self, titulo: &str, fecha: &str) {
         self.seccion(titulo);
         self.bloques.last_mut().unwrap().fecha = fecha.to_owned();
+    }
+
+    pub(super) fn examen_fisico(&mut self, areas: Vec<&'static str>, texto: &str, autor: &str, fecha: &str) {
+        self.seccion("H. Examen físico");
+        self.bloques.last_mut().unwrap().areas_examen = areas;
+        self.fila("", format!("{autor} · {fecha}"));
+        if !texto.is_empty() {
+            self.fila("Hallazgos", texto);
+        }
     }
 
     pub(super) fn prescripciones(&mut self) {
@@ -353,6 +363,26 @@ impl Hoja<'_> {
         }
     }
 
+    fn examen_fisico(&mut self, bloque: &Bloque) {
+        // Conservar las marcas y su procedencia juntas al cambiar de página.
+        self.espacio(238.0);
+        self.etiquetas(&[ANCHO], &[&bloque.filas[0].1]);
+        for (titulo, grupo) in super::super::examen_fisico::GRUPOS {
+            self.etiquetas(&[ANCHO], &[titulo]);
+            for fila in grupo.chunks(4) {
+                let mut celdas = [String::new(), String::new(), String::new(), String::new()];
+                for (celda, &(codigo, nombre)) in celdas.iter_mut().zip(fila) {
+                    let marca = if bloque.areas_examen.contains(&codigo) { "[X]" } else { "[ ]" };
+                    *celda = format!("{marca} {codigo} {nombre}");
+                }
+                self.filas_tabla(&[ANCHO / 4.0; 4], None, &celdas.each_ref().map(String::as_str), 17.0);
+            }
+        }
+        for (nombre, valor) in &bloque.filas[1..] {
+            self.campos(&[(nombre, valor)], 17.0);
+        }
+    }
+
     fn emergencia(&mut self, contenido: &Contenido) {
         fn literal_de(b: &Bloque) -> Option<char> {
             if b.prescripcion {
@@ -420,7 +450,11 @@ impl Hoja<'_> {
                 }
             }
             for bloque in bloques {
-                self.filas_bloque(bloque);
+                if letra == 'H' && !bloque.areas_examen.is_empty() {
+                    self.examen_fisico(bloque);
+                } else {
+                    self.filas_bloque(bloque);
+                }
             }
         }
         for bloque in contenido.bloques.iter().filter(|b| literal_de(b).is_none()) {

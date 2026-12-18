@@ -1,4 +1,6 @@
 (() => {
+    if (document.documentElement.hasAttribute('data-fd-inicializado')) return;
+    document.documentElement.setAttribute('data-fd-inicializado', '');
     document.querySelectorAll('[data-formulario-diseno]').forEach((formulario) => {
         if (formulario.dataset.editorInicializado) return;
         formulario.dataset.editorInicializado = 'true';
@@ -51,7 +53,7 @@
         actualizarBotones();
     });
 
-    document.querySelectorAll('[data-formulario-modal]').forEach((formulario) => {
+    function abrirModal(formulario, origen) {
         const ventana = document.createElement('dialog');
         if (typeof ventana.showModal !== 'function') return;
         ventana.className = 'border-0 rounded-3 p-0 shadow bg-body text-body';
@@ -70,6 +72,66 @@
         cerrar.addEventListener('click', () => ventana.close());
         cabecera.append(titulo, cerrar);
 
+        if (origen) {
+            ventana.style.width = 'min(1140px, 96vw)';
+            ventana.style.maxHeight = '94dvh';
+            formulario.querySelector('[data-fd-configurar]')?.remove();
+            ventana.append(cabecera, formulario);
+            document.body.append(ventana);
+            ventana.addEventListener('close', () => {
+                ventana.remove();
+                origen.focus({preventScroll: true});
+            }, {once: true});
+            formulario.addEventListener('click', evento => {
+                const enlace = evento.target.closest('a[href="/formularios-dinamicos"]');
+                if (!enlace) return;
+                evento.preventDefault();
+                evento.stopPropagation();
+                if (!cerrar.disabled) ventana.close();
+            });
+            ventana.addEventListener('cancel', evento => {
+                if (cerrar.disabled) evento.preventDefault();
+            });
+            formulario.addEventListener('submit', async evento => {
+                evento.preventDefault();
+                evento.stopPropagation();
+                if (cerrar.disabled) return;
+                const aviso = formulario.querySelector('[data-formulario-aviso]');
+                const cuerpo = new URLSearchParams(new FormData(formulario));
+                cerrar.disabled = true;
+                formulario.setAttribute('aria-busy', 'true');
+                const campos = formulario.querySelector('fieldset');
+                campos.disabled = true;
+                aviso.hidden = false;
+                aviso.className = 'alert alert-info mt-3 mb-0';
+                aviso.textContent = 'Guardando respuesta…';
+                try {
+                    const respuesta = await fetch(formulario.action, {
+                        method: 'POST', body: cuerpo, headers: {Accept: 'application/json'},
+                        redirect: 'error', signal: AbortSignal.timeout(30000),
+                    });
+                    const datos = await respuesta.json();
+                    if (!respuesta.ok || !datos.message) {
+                        throw new Error(datos.message || 'Revisa los campos del formulario.');
+                    }
+                    ventana.close();
+                    const confirmacion = crearAviso(origen, datos.message, 'success');
+                    setTimeout(() => confirmacion.remove(), 5000);
+                } catch (error) {
+                    aviso.className = 'alert alert-danger mt-3 mb-0';
+                    aviso.textContent = error.constructor === Error ? error.message : 'No se pudo confirmar el guardado. Revisa la conexión y vuelve a intentarlo.';
+                    aviso.scrollIntoView({block: 'nearest'});
+                } finally {
+                    cerrar.disabled = false;
+                    campos.disabled = false;
+                    formulario.removeAttribute('aria-busy');
+                }
+            });
+            ventana.showModal();
+            iniciarFormulario(formulario);
+            formulario.querySelectorAll('.fd-publicado').forEach(medirSuperficie);
+            return;
+        }
         const abrir = document.createElement('button');
         abrir.type = 'button';
         abrir.className = 'btn btn-primary';
@@ -79,9 +141,47 @@
         formulario.before(abrir, ventana);
         ventana.append(cabecera, formulario);
         ventana.showModal();
-    });
+    }
 
-    document.querySelectorAll('[data-formulario-ejecucion], [data-formulario-extension]').forEach((formulario) => {
+    function crearAviso(origen, mensaje, tipo) {
+        const aviso = document.createElement('span');
+        aviso.className = 'alert alert-' + tipo + ' mb-0 py-1';
+        aviso.setAttribute('role', 'status');
+        aviso.dataset.fdResultado = '';
+        aviso.textContent = mensaje;
+        origen.after(aviso);
+        return aviso;
+    }
+
+    for (const origen of document.querySelectorAll('[data-fd-abrir]')) {
+        origen.addEventListener('click', async () => {
+            if (origen.disabled) return;
+            origen.disabled = true;
+            origen.setAttribute('aria-busy', 'true');
+            if (origen.nextElementSibling?.matches('[data-fd-resultado]')) origen.nextElementSibling.remove();
+            try {
+                const ruta = origen.dataset.fdAbrir;
+                const respuesta = await fetch(ruta, {
+                    headers: {Accept: 'text/html'}, redirect: 'error', cache: 'no-store',
+                    signal: AbortSignal.timeout(15000),
+                });
+                if (!respuesta.ok) throw new Error();
+                const pagina = new DOMParser().parseFromString(await respuesta.text(), 'text/html');
+                const formulario = pagina.querySelector('form[data-formulario-modal][data-formulario-ejecucion]');
+                if (!formulario || formulario.getAttribute('action') !== ruta) throw new Error();
+                abrirModal(document.importNode(formulario, true), origen);
+            } catch {
+                crearAviso(origen, 'No se pudo abrir el modal. Actualiza la ventana y revisa tus permisos.', 'danger');
+            } finally {
+                origen.disabled = false;
+                origen.removeAttribute('aria-busy');
+            }
+        });
+    }
+
+    document.querySelectorAll('[data-formulario-modal]').forEach(formulario => abrirModal(formulario));
+    document.querySelectorAll('[data-formulario-ejecucion], [data-formulario-extension]').forEach(iniciarFormulario);
+    function iniciarFormulario(formulario) {
         const aviso = formulario.querySelector('[data-formulario-aviso]');
         const reglas = JSON.parse(formulario.querySelector('[data-formulario-reglas]')?.value || '[]');
         const campoPorClave = (clave) => [...formulario.querySelectorAll('[data-formulario-clave]')]
@@ -155,9 +255,10 @@
                 campo.dispatchEvent(new Event('input', { bubbles: true }));
             });
         });
-    });
+    }
 
-    document.querySelectorAll('.fd-lienzo, .fd-publicado').forEach((superficie) => {
+    document.querySelectorAll('.fd-lienzo, .fd-publicado').forEach(medirSuperficie);
+    function medirSuperficie(superficie) {
         let solicitud = 0;
         let observados = new Set();
         const tamanio = new ResizeObserver(programarMedicion);
@@ -197,6 +298,12 @@
         const cambios = new MutationObserver(programarMedicion);
         cambios.observe(superficie, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style'] });
         tamanio.observe(superficie);
+        superficie.closest('dialog')?.addEventListener('close', () => {
+            if (superficie.isConnected) return;
+            cambios.disconnect();
+            tamanio.disconnect();
+            cancelAnimationFrame(solicitud);
+        }, {once: true});
         programarMedicion();
-    });
+    }
 })();

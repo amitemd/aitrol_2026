@@ -24,6 +24,7 @@ mod codigo;
 mod objetos;
 mod consultas;
 mod listado;
+mod apertura;
 pub(in crate::modulos) mod predeterminados;
 
 pub const DISENO: &str = "/configuraciones/formularios-dinamicos";
@@ -31,7 +32,7 @@ pub const PUBLICADOS: &str = "/formularios-dinamicos";
 const EDITOR: &str = "disenador-formularios.index";
 pub(crate) const CATALOGO: &str = "formularios-dinamicos.index";
 const MAX_CAMPOS: usize = 30;
-const RECURSOS_EDITOR: &str = r#"<script src="/formularios-dinamicos.js?v=7" defer></script>"#;
+const RECURSOS_EDITOR: &str = r#"<script src="/formularios-dinamicos.js?v=8" defer></script>"#;
 const ESTILOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=12">"#;
 const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=18" defer></script>"#;
 const TIPOS: [(&str, &str); 5] = [
@@ -46,7 +47,15 @@ pub(crate) fn clave_publicada(id: u64) -> String {
     format!("{CATALOGO}:{id}")
 }
 
-pub(crate) type AccesoPublicado = (u64, String, bool, String);
+pub(crate) struct AccesoPublicado {
+    pub id: u64,
+    pub titulo: String,
+    pub menu: bool,
+    pub pagina: String,
+    pub modal: bool,
+    pub boton: String,
+    pub flotante: bool,
+}
 
 pub(crate) fn accesos_publicados(
     db: &mut impl Consulta,
@@ -63,28 +72,36 @@ pub(crate) fn accesos_publicados(
         "JSON_UNQUOTE(JSON_EXTRACT(v.campos, '$[0].lienzo.pagina'))",
         "(v.campos::json->0->'lienzo'->>'pagina')",
     );
-    let filas: Vec<(u64, String, Option<String>, Option<String>)> = db.exec(format!(
-        "SELECT f.id, v.titulo, {menu}, {pagina} FROM formularios_dinamicos f
+    let presentacion = apertura::presentacion(db);
+    let apertura = db.sql(
+        "JSON_EXTRACT(f.campos, '$[0].apertura_modal')",
+        "(f.campos::json->0->'apertura_modal')::text",
+    );
+    let filas: Vec<(u64, String, Option<String>, Option<String>, Option<String>, Option<String>)> = db.exec(format!(
+        "SELECT f.id, v.titulo, {menu}, {pagina}, {presentacion}, {apertura} FROM formularios_dinamicos f
          JOIN formularios_versiones v ON v.id_formulario = f.id
          WHERE f.id_empresa = ? AND v.revision = (SELECT MAX(p.revision) FROM formularios_versiones p WHERE p.id_formulario = f.id)
-         AND ({menu} = 'true' OR COALESCE({pagina}, '') <> '')
+         AND ({menu} = 'true' OR COALESCE({pagina}, '') <> '' OR {apertura} IS NOT NULL)
          ORDER BY v.titulo, f.id"), (empresa,))?;
-    Ok(filas
-        .into_iter()
-        .map(|(id, titulo, menu, pagina)| {
-            (
-                id,
-                titulo,
-                menu.as_deref() == Some("true"),
-                pagina.unwrap_or_default(),
-            )
-        })
-        .collect())
+    Ok(filas.into_iter().map(|(id, titulo, menu, pagina, modo, config)| {
+        let modal = modo.as_deref() == Some("modal");
+        let ajuste: Value = config.filter(|_| modal).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        AccesoPublicado {
+            id,
+            menu: menu.as_deref() == Some("true"),
+            pagina: ajuste["pagina"].as_str().map(str::to_owned).or(pagina).unwrap_or_default(),
+            boton: ajuste["boton"].as_str().filter(|s| !s.is_empty()).unwrap_or(&titulo).to_owned(),
+            flotante: ajuste["posicion"] == "flotante",
+            titulo,
+            modal,
+        }
+    }).collect())
 }
 
 pub fn rutas() -> Router<Estado> {
     Router::new()
         .route(DISENO, get(disenador).post(crear))
+        .route("/configuraciones/formularios-dinamicos/{id}/apertura", get(apertura::ver).post(apertura::guardar))
         .route("/configuraciones/formularios-dinamicos/crear", get(nuevo))
         .route("/configuraciones/formularios-dinamicos/objetos", get(objetos_de_datos))
         .route("/configuraciones/formularios-dinamicos/consulta", get(fuentes_sql).post(previsualizar_sql))
@@ -226,6 +243,9 @@ async fn disenador(
         if query.get("publicado").is_some_and(|estado| estado == "1") {
             html.push_str(r#"<p class="alert alert-success" role="status" data-workspace-menu-changed>Versión publicada.</p>"#);
         }
+        if query.get("apertura").is_some_and(|valor| valor == "1") {
+            html.push_str(r#"<p class="alert alert-success" role="status">Apertura guardada. Si la ventana ya estaba abierta, actualízala para ver el cambio.</p>"#);
+        }
         listado::renderizar(&mut html, db, &sesion, &filtros)?;
         html.push_str(CIERRE_CONTENIDO);
         sesion.pagina(db, "Diseñador de formularios", EDITOR, &html)
@@ -332,9 +352,17 @@ async fn guardar(
             if let Some(id) = id {
                 let formulario = borrador(db, sesion.empresa, id, true)?;
                 revision(&datos["revision"], formulario.1)?;
-                if predeterminados::base_de(&self::campos(&formulario)?) != base {
+                let anterior = self::campos(&formulario)?;
+                if predeterminados::base_de(&anterior) != base {
                     return Err(Error::Conflicto("El formulario ya tiene un destino predeterminado."));
                 }
+                let campos = if let Some(ajuste) = anterior.first().and_then(|c| c.get("apertura_modal")) {
+                    let mut nuevos: Value = serde_json::from_str(&campos).map_err(|_| Error::Base)?;
+                    nuevos[0]["apertura_modal"] = ajuste.clone();
+                    nuevos.to_string()
+                } else {
+                    campos.clone()
+                };
                 db.exec_drop("UPDATE formularios_dinamicos SET titulo = ?, campos = ?, revision = revision + 1, revision_probada = NULL, probado_por = NULL, updated_at = CURRENT_TIMESTAMP WHERE id_empresa = ? AND id = ?", (titulo, &campos, sesion.empresa, id))?;
                 return Ok(id);
             }
@@ -398,6 +426,9 @@ async fn ejecucion(estado: Estado, headers: HeaderMap, id: u64, filtros: Option<
                 }
             }
         }
+        if !sandbox && es_modal(&campos) && sesion.cuenta.permiso(EDITOR, "actualizar") && sesion.cuenta.permiso(EDITOR, "leer") {
+            write!(acciones, r#"<a class="btn btn-outline-primary" href="{DISENO}/{id}/apertura">Configurar apertura</a>"#).unwrap();
+        }
         let mut html = encabezado(&documento.2, if sandbox { "bi-ui-checks-grid" } else { "bi-card-checklist" }, "Volver al listado", &volver, &acciones);
         if sandbox {
             html.push_str(r#"<div class="alert alert-warning">Sandbox. Usa datos ficticios.</div>"#);
@@ -413,6 +444,9 @@ async fn ejecucion(estado: Estado, headers: HeaderMap, id: u64, filtros: Option<
         let modal = es_modal(&campos).then(|| format!(r#"data-formulario-modal="{}""#, e(&documento.2))).unwrap_or_default();
         let puede_enviar = sesion.cuenta.permiso(menu, "escribir");
         write!(html, r#"<form class="card" {modal} data-formulario-ejecucion method="post" action="{}"><div class="card-body"><p>Revisión {}</p><input type="hidden" name="revision" value="{}">"#, e(&accion), documento.1, documento.1).unwrap();
+        if !sandbox && es_modal(&campos) && !acciones.is_empty() {
+            write!(html, r#"<a class="btn btn-sm btn-outline-secondary mb-3" data-fd-configurar href="{DISENO}/{id}/apertura">Configurar apertura</a>"#).unwrap();
+        }
         if let Some(destino) = datos::destino(datos::operacion(&campos)) {
             let modo = if sandbox { "Operación simulada" } else { "Destino del envío" };
             let etiqueta = destino.etiqueta;
@@ -504,13 +538,18 @@ async fn publicar(
             }
             datos::autorizar(&esquema, &sesion)?;
             datos::validar_vinculos_completos(&esquema)?;
-            let (_, rev, titulo, campos, probada) = documento;
+            let (_, rev, titulo, _, probada) = documento;
             revision(&datos["revision"], rev)?;
             if probada != Some(rev) {
                 return Err(Error::Conflicto("Prueba la revisión actual en el sandbox antes de publicarla."));
             }
             let publicada: Option<u64> = db.exec_first("SELECT id FROM formularios_versiones WHERE id_formulario = ? AND revision = ?", (id, rev))?;
             if publicada.is_none() {
+                let mut version = esquema;
+                if let Some(objeto) = version.first_mut().and_then(Value::as_object_mut) {
+                    objeto.remove("apertura_modal");
+                }
+                let campos = serde_json::to_string(&version).map_err(|_| Error::Base)?;
                 db.exec_drop("INSERT INTO formularios_versiones (id_formulario, revision, titulo, campos, publicado_por, publicado_at) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)", (id, rev, titulo, campos, sesion.cuenta.usuario.id))?;
             }
             Ok(())

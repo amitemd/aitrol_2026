@@ -131,16 +131,26 @@ pub fn shell(
     let mut navegacion = String::new();
     menu(c, None, activa, idioma, &mut navegacion);
     let mut accesos_formularios = String::new();
-    for (id, nombre, en_menu, pagina) in &c.formularios {
+    let mut flotantes = String::new();
+    let mut hay_modales = false;
+    for acceso in &c.formularios {
+        let id = &acceso.id;
         let clave = crate::modulos::configuracion::formularios::clave_publicada(*id);
         let destino = format!("{}/{id}", crate::modulos::configuracion::formularios::PUBLICADOS);
-        let nombre = e(nombre);
+        let nombre = e(&acceso.titulo);
         let link = format!(r#"href="{destino}" data-workspace-link="{clave}" data-workspace-label="{nombre}""#);
-        if *en_menu {
+        if acceso.menu {
             let (activo, actual) = if clave == activa { (" active", r#"aria-current="page""#) } else { ("", "") };
             write!(navegacion, r#"<li class="nav-item"><a class="nav-link{activo}" {link} {actual} data-panel-search-item><i class="nav-icon bi bi-card-checklist" aria-hidden="true"></i><p class="text-wrap text-break">{nombre}</p></a></li>"#).unwrap();
         }
-        if pagina == activa {
+        if acceso.pagina.is_empty() || acceso.pagina != activa {
+            continue;
+        }
+        if acceso.modal {
+            hay_modales = true;
+            let barra = if acceso.flotante { &mut flotantes } else { &mut accesos_formularios };
+            write!(barra, r#"<button type="button" class="btn btn-sm btn-primary text-break" data-fd-abrir="{destino}" aria-haspopup="dialog"><i class="bi bi-window me-2" aria-hidden="true"></i>{}</button>"#, e(&acceso.boton)).unwrap();
+        } else {
             write!(accesos_formularios, r#"<a class="btn btn-sm btn-outline-primary" {link} data-workspace-forward><i class="bi bi-card-checklist me-2" aria-hidden="true"></i>{nombre}</a>"#).unwrap();
         }
     }
@@ -149,6 +159,14 @@ pub fn shell(
     } else {
         format!(r#"<nav class="d-flex flex-wrap gap-2 pt-3" aria-label="Formularios de esta página">{accesos_formularios}</nav>"#)
     };
+    let flotantes = if flotantes.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<nav class="position-fixed bottom-0 start-50 translate-middle-x d-flex flex-wrap justify-content-center gap-2 mb-3 shadow" style="z-index:1025;max-width:85vw" aria-label="Formularios flotantes">{flotantes}</nav>"#)
+    };
+    let recursos_modales = if hay_modales {
+        r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=12"><script defer src="/formularios-dinamicos.js?v=8"></script>"#
+    } else { "" };
     let contrato_menu = if c.ordenar_menu {
         r#"data-menu-orden-url="/menu/preferencias" data-menu-orden-csrf="""#
     } else {
@@ -272,7 +290,7 @@ pub fn shell(
         ("idiomas", idiomas),
         ("navegacion", navegacion),
         ("contrato_menu", contrato_menu.to_string()),
-        ("contenido", format!("{accesos_formularios}{contenido}")),
+        ("contenido", format!("{accesos_formularios}{contenido}{flotantes}{recursos_modales}")),
         ("vicky", if c.empresa.is_some() && !c.configuracion_inicial_pendiente {
             crate::modulos::vicky::widget(c.administrador, c.menu.iter().filter_map(|opcion| opcion.ruta.as_deref()))
         } else { String::new() }),

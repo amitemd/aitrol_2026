@@ -523,8 +523,51 @@ if (estanciaClinica) {
     window.addEventListener("popstate", () => location.reload());
 }
 
+for (const examen of document.querySelectorAll("[data-ed-examen]")) {
+    const texto = examen.querySelector("[data-ed-hallazgos]");
+    const contador = examen.querySelector("[data-ed-examen-total]");
+    const aviso = examen.querySelector("[data-ed-examen-aviso]");
+    const areas = [...examen.querySelectorAll("[data-ed-area]")];
+    function contar() {
+        contador.textContent = areas.filter(area => area.checked).length + " / " + areas.length;
+    }
+    contar();
+    for (const area of areas) {
+        area.addEventListener("change", () => {
+            contar();
+            aviso.textContent = "";
+            const rotulo = area.dataset.edArea;
+            const lineas = texto.value.split("\n");
+            const normalizar = linea => linea.trim().toLocaleUpperCase("es");
+            const tieneRotulo = linea => normalizar(linea).startsWith(rotulo);
+            if (area.checked) {
+                if (lineas.some(tieneRotulo)) return;
+                const salto = texto.value && !texto.value.endsWith("\n") ? "\n" : "";
+                const nuevo = texto.value + salto + rotulo + " ";
+                if (nuevo.length > texto.maxLength) {
+                    aviso.textContent = "Área seleccionada. Falta espacio para añadir el renglón de hallazgos.";
+                    return;
+                }
+                texto.value = nuevo;
+                texto.scrollTop = texto.scrollHeight;
+            } else {
+                // Quitar únicamente el rótulo vacío. El texto clínico pertenece al profesional.
+                texto.value = lineas.filter(linea => normalizar(linea) !== rotulo).join("\n");
+                if (lineas.some(linea => tieneRotulo(linea) && normalizar(linea) !== rotulo)) {
+                    aviso.textContent = "Se desmarcó el área. Revisa el hallazgo escrito, que se conserva en el texto.";
+                }
+            }
+        });
+    }
+}
+
 for (const formulario of document.querySelectorAll("[data-emergencia-autoguardado]")) {
     const estado = formulario.querySelector("[data-emergencia-estado]");
+    const estadoExamen = formulario.querySelector("[data-ed-examen-estado]");
+    function mostrarEstado(mensaje) {
+        estado.textContent = mensaje;
+        if (estadoExamen) estadoExamen.textContent = mensaje;
+    }
     const alergias = formulario.querySelector("[data-ed-alergias]");
     const alerta = formulario.querySelector("[data-ed-alergias-alerta]");
     let cambio = 0;
@@ -579,7 +622,7 @@ for (const formulario of document.querySelectorAll("[data-emergencia-autoguardad
         if (!pendiente) {
             const invalido = [...formulario.elements].some(campo => campo.willValidate && !campo.validity.valid);
             if (invalido) {
-                estado.textContent = "Cambios pendientes. Completa los campos para guardar.";
+                mostrarEstado("Cambios pendientes. Completa los campos para guardar.");
                 return;
             }
             const datos = new FormData(formulario);
@@ -596,7 +639,7 @@ for (const formulario of document.querySelectorAll("[data-emergencia-autoguardad
             pendiente = {datos: new URLSearchParams(datos), revision: cambio};
         }
         guardando = true;
-        estado.textContent = "Guardando.";
+        mostrarEstado("Guardando…");
         const revisionEnviada = pendiente.revision;
         let transitorio = false;
         try {
@@ -611,7 +654,7 @@ for (const formulario of document.querySelectorAll("[data-emergencia-autoguardad
             if (!respuesta.ok || !resultado.registro) {
                 transitorio = respuesta.status >= 500;
                 if (!transitorio) pendiente = undefined;
-                estado.textContent = resultado.message || "Guardado pendiente. Revisa la conexión o la sesión.";
+                mostrarEstado(resultado.message || "Guardado pendiente. Revisa la conexión o la sesión.");
                 return;
             }
             formulario.elements.namedItem("anterior").value = resultado.registro;
@@ -621,7 +664,7 @@ for (const formulario of document.querySelectorAll("[data-emergencia-autoguardad
             guardado = pendiente.revision;
             pendiente = undefined;
             reintentos = 0;
-            estado.textContent = "Guardado automáticamente.";
+            mostrarEstado("Guardado automáticamente.");
             const url = new URL(location.href);
             if (url.searchParams.has("nuevo_registro")) {
                 url.searchParams.delete("nuevo_registro");
@@ -630,7 +673,7 @@ for (const formulario of document.querySelectorAll("[data-emergencia-autoguardad
             void refrescarEstancia();
         } catch {
             transitorio = true;
-            estado.textContent = "Guardado pendiente. Revisa la conexión.";
+            mostrarEstado("Guardado pendiente. Revisa la conexión.");
         } finally {
             guardando = false;
             if (transitorio && reintentos < 3) {
@@ -644,7 +687,7 @@ for (const formulario of document.querySelectorAll("[data-emergencia-autoguardad
         requerirParDePresion();
         cambio += 1;
         reintentos = 0;
-        estado.textContent = "Cambios pendientes.";
+        mostrarEstado("Cambios pendientes.");
         clearTimeout(temporizador);
         temporizador = setTimeout(guardar, 850);
     }

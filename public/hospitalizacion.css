@@ -1217,6 +1217,56 @@
 .hosp-antecedente-dialog [data-ed-detalle] { margin-top: .45rem; }
 .hosp-antecedente-dialog :is([data-ed-filtrar], [data-ed-detalle] input) { width: 100%; min-width: 0; text-transform: none; }
 .hosp-antecedente-dialog [hidden] { display: none !important; }
+.hosp-examen {
+    container-type: inline-size;
+    min-width: 0;
+    padding-block: 1rem;
+    border-block: 1px solid var(--amb-line);
+}
+.hosp-examen > header {
+    display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: .25rem .75rem;
+}
+.hosp-examen > header h3 { margin: 0; font-size: 1.05rem; }
+.hosp-examen > header small { font-size: .78rem; font-weight: 400; }
+.hosp-examen > label { margin: .2rem 0 .7rem; font-size: .8rem; }
+.hosp-examen > details {
+    border: 1px solid #d2e3e7; border-radius: .65rem; padding: .7rem .8rem; background: #f5fafa;
+}
+.hosp-examen > details > summary { color: #06676d; font-size: .86rem; font-weight: 700; }
+.hosp-examen [data-ed-examen-total] {
+    float: right; margin-inline-start: .5rem; padding: .05rem .55rem; background: #dfefee;
+    border-radius: 2rem; font-variant-numeric: tabular-nums;
+}
+.hosp-examen fieldset { min-width: 0; padding: 0; margin: .75rem 0 0; border: 0; }
+.hosp-examen legend {
+    float: none; margin: 0 0 .35rem; padding: 0; color: #415f72; font-size: .72rem; font-weight: 700;
+    text-transform: uppercase; letter-spacing: .045em;
+}
+.hosp-examen-opciones { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; }
+.hosp-examen .hosp-examen-opciones label {
+    display: flex; align-items: center; gap: .35rem; min-height: 2rem; padding: .35rem .45rem;
+    margin: 0; border: 1px solid #d8e3e8; border-radius: .35rem; background: white;
+    color: #163747; font-size: .8rem; font-weight: 500; line-height: 1.24; text-transform: none;
+}
+.hosp-examen .hosp-examen-opciones input[type="checkbox"] {
+    flex: 0 0 .95rem; width: .95rem; height: .95rem; min-height: 0; margin: 0; padding: 0;
+    accent-color: #087771;
+}
+.hosp-examen-opciones small { flex: none; font-variant-numeric: tabular-nums; }
+.hosp-examen-opciones span { min-width: 0; overflow-wrap: anywhere; }
+.hosp-examen-opciones label:has(:enabled) { cursor: pointer; }
+.hosp-examen-opciones label:has(:enabled):hover { border-color: #59a5a3; }
+.hosp-examen-opciones label:has(:focus-visible) { outline: 2px solid #087771; outline-offset: 1px; }
+.hosp-examen .hosp-examen-opciones label:has(:checked) {
+    background: #e3f5f1; border-color: #168c83; color: #075b58; font-weight: 700;
+}
+.hosp-examen textarea[data-ed-hallazgos] { margin-top: .65rem; min-height: 9.25rem; line-height: 1.6; }
+.hosp-examen [data-ed-examen-aviso]:empty { display: none; }
+.hosp-examen .hosp-registro-nota, .hosp-examen-resumen { margin-top: .65rem; overflow-wrap: anywhere; }
+.hosp-examen-resumen p { margin: .25rem 0; }
+@container (max-width: 46rem) { .hosp-examen-opciones { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container (max-width: 35rem) { .hosp-examen-opciones { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (max-width: 22rem) { .hosp-examen-opciones { grid-template-columns: 1fr; } }
 .hosp-documentos {
     display: grid;
     grid-template-columns: minmax(18rem, 2fr) minmax(0, 3fr);
