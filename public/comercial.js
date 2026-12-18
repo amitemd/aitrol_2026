@@ -816,7 +816,7 @@
             for (const fila of filas()) {
                 const leer = (campo, escala) => {
                     const dato = fila.querySelector('[data-orden-campo="' + campo + '"]');
-                    const entero = Math.round(dato.valueAsNumber * escala);
+                    const entero = Math.round((dato?.valueAsNumber ?? 0) * escala);
                     return Number.isSafeInteger(entero) && entero > 0 ? BigInt(entero) : 0n;
                 };
                 const bruto = (leer("cantidad", 1000) * leer("precio", 10000) + 50000n) / 100000n;

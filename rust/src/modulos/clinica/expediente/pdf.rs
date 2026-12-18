@@ -1,11 +1,30 @@
 use std::io::Write;
 
 use crate::modulos::inventarios::guia_pdf::{literal, paginas_pdf, win_ansi};
+mod borja;
+mod especiales;
+mod plantilla;
+#[cfg(test)]
+mod pruebas;
+pub(super) use borja::{FORMATOS, del_episodio};
 
 #[derive(Default)]
 pub(super) struct Contenido {
     bloques: Vec<Bloque>,
     prescripciones: bool,
+    ordenes: Vec<Orden>,
+    pub fichas: Vec<(String, String, serde_json::Value)>,
+    pub balance: Option<(String, i64, i64)>,
+}
+
+pub(super) struct Orden {
+    pub area: String,
+    pub datos: serde_json::Value,
+    pub prioridad: String,
+    pub estado: String,
+    pub fecha: String,
+    pub autor: String,
+    pub informe: Option<(String, String, String, serde_json::Value)>,
 }
 
 #[derive(Default)]
@@ -17,6 +36,10 @@ struct Bloque {
 }
 
 impl Contenido {
+    pub(super) fn orden(&mut self, orden: Orden) {
+        self.ordenes.push(orden);
+    }
+
     pub(super) fn seccion(&mut self, titulo: impl Into<String>) {
         self.bloques.push(Bloque {
             titulo: titulo.into(),
@@ -59,6 +82,11 @@ pub(super) struct Paciente {
     pub nacimiento: String,
     pub sexo: String,
     pub estancia: Option<u64>,
+    pub partes: [String; 4],
+    pub edad: String,
+    pub ingreso: String,
+    pub admisionista: String,
+    pub contacto: [String; 5],
 }
 
 pub(super) fn generar(
@@ -67,6 +95,14 @@ pub(super) fn generar(
     paciente: &Paciente,
     contenido: &Contenido,
 ) -> Vec<u8> {
+    paginas_pdf(
+        (595, 842),
+        paginas(codigo, titulo, paciente, contenido),
+        true,
+    )
+}
+
+fn paginas(codigo: &str, titulo: &str, paciente: &Paciente, contenido: &Contenido) -> Vec<Vec<u8>> {
     let mut hoja = Hoja {
         paginas: Vec::new(),
         pagina: Vec::new(),
@@ -79,10 +115,7 @@ pub(super) fn generar(
     match codigo {
         "005" => hoja.evolucion(contenido),
         _ => {
-            for (indice, bloque) in contenido.bloques.iter().enumerate() {
-                if codigo == "003" && indice == 0 {
-                    hoja.seccion("B. REGISTRO DE HOSPITALIZACIÓN");
-                }
+            for bloque in &contenido.bloques {
                 hoja.seccion(&bloque.titulo);
                 hoja.filas_bloque(bloque);
             }
@@ -91,7 +124,7 @@ pub(super) fn generar(
         }
     }
     hoja.cerrar_pagina();
-    paginas_pdf((595, 842), hoja.paginas, true)
+    hoja.paginas
 }
 
 const IZQUIERDA: f32 = 21.0;
@@ -351,7 +384,6 @@ impl Hoja<'_> {
             );
         }
     }
-
 }
 
 #[derive(Clone, Copy)]

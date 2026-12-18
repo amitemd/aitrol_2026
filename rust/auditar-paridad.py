@@ -11,7 +11,9 @@ import subprocess
 
 RAIZ = Path(__file__).resolve().parent.parent
 METODOS = re.compile(r"\b(get|post|put|patch|delete|head|options)\s*\(\s*(?:([\w:]+)\s*(?=[),]))?")
-RUTA = re.compile(r'\.route\(\s*("[^"]*"|[A-Z_]+|ruta(?:_archivo|_reporte)?\b|&format!\("\{ruta(?:_archivo)?\}/\{\{id\}\}"\)),')
+RUTA = re.compile(r'\.route\(\s*("[^"]*"|[A-Z_]+|ruta(?:_archivo|_reporte)?\b|&format!\("\{(?:[A-Z_]+|ruta(?:_archivo)?)\}[^"\n]*"\)),')
+FORMATO_CONSTANTE = re.compile(r'&format!\("\{([A-Z_]+)\}([^"\n]*)"\)')
+FORMATO_RUTA = re.compile(r'&format!\("\{ruta\}([^"\n]*)"\)')
 CADENA = re.compile(r'r(#+)".*?"\1|"(?:\\.|[^"\\])*"', re.DOTALL)
 
 
@@ -74,6 +76,25 @@ def metodo_de_tesoreria_disponible(ruta, metodo, valor):
     return True
 
 
+def rutas_tributarias(ruta, codigo):
+    secciones = re.findall(r'seccion!\("([\w-]+)"', codigo)
+    formatos = re.findall(r'seccion!\("([\w-]+)"', codigo.split("const DECLARACIONES", 1)[0])
+    nomina = "/tributario/formulario-107/nomina"
+    if ruta == "ruta":
+        return [("/tributario/" + clave, ["GET", "HEAD"] + (["POST"] if clave in formatos + ["documentos"] else []))
+                for clave in secciones] + [(nomina, ["GET", "HEAD", "POST"])]
+    sufijo = FORMATO_RUTA.fullmatch(ruta).group(1)
+    if sufijo == "/crear":
+        return [("/tributario/" + clave + sufijo, ["GET", "HEAD"]) for clave in formatos + ["documentos"]] + [(nomina + sufijo, ["GET", "HEAD"])]
+    sufijo = sufijo.replace("{{", "{").replace("}}", "}")
+    if "{accion}" in sufijo:
+        acciones = re.search(r"for accion in \[([^]]+)\]", codigo).group(1)
+        acciones = re.findall(r'"([\w-]+)"', acciones)
+        return [("/tributario/" + clave + sufijo.replace("{accion}", accion), ["GET", "HEAD", "POST"])
+                for clave in formatos + ["declaraciones"] for accion in acciones]
+    return [("/tributario/" + clave + sufijo, ["GET", "HEAD"]) for clave in formatos + ["declaraciones"]]
+
+
 def inventariar_rust():
     inscritos = {}
     archivos = sorted((RAIZ / "rust/src").rglob("*.rs"))
@@ -96,9 +117,17 @@ def inventariar_rust():
         for entrada in RUTA.finditer(principal):
             linea = principal.count("\n", 0, entrada.start()) + 1
             ruta = entrada[1]
+            if archivo.name == "tributario.rs" and (ruta == "ruta" or FORMATO_RUTA.fullmatch(ruta)):
+                for valor, verbos in rutas_tributarias(ruta, principal):
+                    for verbo in verbos:
+                        inscritos[verbo, patron(valor)] = (valor, f"{archivo.relative_to(RAIZ).as_posix()}:{linea}", "ruta tributaria generada")
+                continue
             if ruta.startswith('"'):
                 ruta = json.loads(ruta)
                 rutas = expandir_rutas_de_tesoreria(ruta, principal)
+            elif formato := FORMATO_CONSTANTE.fullmatch(ruta):
+                constante, sufijo = formato.groups()
+                rutas = [constantes_locales[constante] + sufijo.replace("{{", "{").replace("}}", "}")]
             elif ruta in constantes_locales:
                 rutas = [constantes_locales[ruta]]
             elif ruta == "ruta":

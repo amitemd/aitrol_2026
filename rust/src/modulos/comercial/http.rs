@@ -111,6 +111,7 @@ pub fn rutas() -> axum::Router<Estado> {
     .route("/compras/documentos", post(guardar_compra).layer(DefaultBodyLimit::max(3 * 1024 * 1024)))
     .merge(super::recepcion::rutas())
     .merge(super::orden::rutas())
+    .merge(super::solicitudes::rutas())
 }
 
 const ARCHIVOS_DIRECTORIOS: [(&str,&str,&str,&str,Registro); 8] = [

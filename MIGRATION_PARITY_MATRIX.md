@@ -1,5 +1,15 @@
 # Matriz de paridad HTTP
 
+## Compras y catálogos de Inventarios · 18 de diciembre de 2026
+
+| Flujo | Referencia Laravel | Rust nativo y evidencia |
+| --- | --- | --- |
+| Presupuestos y solicitudes | `compras/presupuestos`, `compras/presupuestos/{id}/solicitar`, `compras/solicitudes`, detalle, decisión, conversión, cancelación; API v1 correspondiente | Rutas y pantallas nativas con permisos de lectura/escritura/aprobación y alcances del token. Prueba HTTP y BD MariaDB descartable pasó con reserva de USD 69 sobre USD 100, bloqueo de revisión propia y de exceso de presupuesto, conversión única y liberación al anular. Dos aprobaciones concurrentes dejaron una única reserva válida de USD 69. |
+| Aprobaciones y anulación de órdenes | Bandeja, política, detalle y revisión; `compras/ordenes-compra/{id}/anular`, sus equivalentes API v1 | Se comparte la revisión con el flujo web existente. Al rechazar o anular una orden vinculada se registra un único evento y se libera el compromiso. La prueba HTTP verificó los estados de la solicitud y dos órdenes en BD, sin operaciones de inventario. |
+| Catálogos de inventario | API v1 de `bodegas`, `categorias`, `marcas`, `unidades`, `plantillas-contables` | Alta, consulta, listado y edición reutilizan lógica del catálogo web nativo. Pasó la prueba HTTP MariaDB de las 20 entradas, relación de categoría con plantilla y aislamiento entre sucursales. |
+| Reposición sugerida | Nueva opción de producto en el [comparativo ERP](COMPARATIVO_ERP_MUNDIAL.md) | `GET /inventarios/reportes/reposicion` y `GET /api/v1/inventarios/reportes/reposicion`. Calcula mínimo, stock, por recibir y diferencia. Prueba MariaDB comprobó cantidades y permiso de API. |
+| Inventario HTTP | `php artisan route:list --json` de PHP 8.4 y registro Axum | Auditor corregido para reconocer constantes de rutas y expansiones de Tributario. 739 de 1.027 candidatos estructurales, frente a 694 iniciales. Persisten 288 entradas sin coincidencia automática; revisar ruta y efectos por [inventario](outputs/paridad-rutas-auditoria.md). |
+
 ## Emergencia · 008 · 17 de diciembre de 2026
 
 | Flujo | Referencia | Rust nativo |

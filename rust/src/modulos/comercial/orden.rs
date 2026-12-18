@@ -80,20 +80,21 @@ pub(in crate::modulos) fn formulario(emision: &str, periodo: u16, extension: &cr
             <p class="mt-3 mb-2" role="status" data-orden-total></p>
             <p role="alert" data-orden-error hidden></p>
             <button class="btn btn-primary" type="submit">Guardar orden</button>
-          </div></form></div></div>{recursos}"#,fila(),fila())
+          </div></form></div></div>{recursos}"#,fila(true),fila(true))
 }
 
-fn fila() -> &'static str {
-    r#"<fieldset class="border rounded p-3 mb-2" data-orden-linea>
+pub(super) fn fila(con_descuento: bool) -> String {
+    let descuento = if con_descuento { r#"<label class="col-md">Descuento USD<input class="form-control" data-orden-campo="descuento" type="number" min="0" step="0.01" value="0"></label>"# } else { "" };
+    format!(r#"<fieldset class="border rounded p-3 mb-2" data-orden-linea>
       <div class="row g-2">
         <label class="col-md-5">Producto o servicio<select class="form-select" data-orden-catalogo="productos" data-orden-campo="id_producto"><option></option></select></label>
         <label class="col-md-7">Concepto<input class="form-control" data-orden-campo="descripcion" maxlength="255"></label>
         <label class="col-md">Cantidad<input class="form-control" data-orden-campo="cantidad" type="number" min="0.001" max="1000000" step="0.001" value="1" required></label>
         <label class="col-md">Precio unitario<input class="form-control" data-orden-campo="precio" type="number" min="0.0001" max="100000" step="0.0001" required></label>
         <label class="col-md">IVA (%)<input class="form-control" data-orden-campo="tasa" type="number" min="0" max="100" step="0.01" value="0"></label>
-        <label class="col-md">Descuento USD<input class="form-control" data-orden-campo="descuento" type="number" min="0" step="0.01" value="0"></label>
+        {descuento}
         <div class="col-md-auto align-self-end"><button class="btn btn-outline-danger" data-orden-quitar type="button">Quitar línea</button></div>
-      </div></fieldset>"#
+      </div></fieldset>"#)
 }
 
 async fn opciones(
@@ -228,21 +229,18 @@ struct Revision {
     total: u64,
     autor: Option<u64>,
     estado: String,
-    solicitud: Option<u64>,
 }
 fn revision(
     db: &mut Conexion,
     sesion: &Sesion,
     id: u64,
-    bloquear: bool,
 ) -> Result<Revision, Error> {
     let sql="SELECT numero,tercero,total,id_usuario_creacion,
-        CASE WHEN anulado_at IS NOT NULL THEN 'anulada' ELSE COALESCE(estado_aprobacion,'no_requerida') END,
-        id_solicitud_compra FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=? AND modulo='compras' AND tipo='ordenes-compra'";
-    let bloqueo = if bloquear { " FOR UPDATE" } else { "" };
-    let (numero, tercero, total, autor, estado, solicitud) = db
+        CASE WHEN anulado_at IS NOT NULL THEN 'anulada' ELSE COALESCE(estado_aprobacion,'no_requerida') END
+        FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=? AND modulo='compras' AND tipo='ordenes-compra'";
+    let (numero, tercero, total, autor, estado) = db
         .exec_first(
-            format!("{sql}{bloqueo}"),
+            sql,
             (sesion.empresa, sesion.sucursal()?, id),
         )?
         .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
@@ -252,7 +250,6 @@ fn revision(
         total,
         autor,
         estado,
-        solicitud,
     })
 }
 fn id_orden(orden: &str) -> Result<u64, Error> {
@@ -270,7 +267,7 @@ async fn detalle(
 ) -> Response {
     administracion::ejecutar(estado,headers,Acceso::Operativo(ORDEN,"leer"),false,move |db,sesion| {
         let id=id_orden(&orden)?;
-        let orden=revision(db,&sesion,id,false)?;
+        let orden=revision(db,&sesion,id)?;
         let empresa=sesion.empresa;
         let fecha=db.sql("CAST(created_at AS CHAR)","CAST(created_at AS TEXT)");
         let historial: Vec<(String,String,Option<String>,Option<u64>,String)>=db.exec(format!(
@@ -329,24 +326,28 @@ async fn decidir(
     administracion::ejecutar(estado,headers,Acceso::Operativo(ORDEN,"leer"),true,move |db,sesion| {
         if !sesion.cuenta.permiso(APROBACION,"actualizar") {return Err(Error::Estado(StatusCode::FORBIDDEN));}
         let id=id_orden(&orden)?;
-        let decision=datos["decision"].as_str().filter(|d|matches!(*d,"aprobada"|"rechazada"))
-            .ok_or(Error::Campo("decision","Selecciona aprobar o rechazar."))?;
-        let motivo=administracion::opcional(&datos["motivo"],"motivo",500)?;
-        if decision=="rechazada" && motivo.is_none() {return Err(Error::Campo("motivo","Indica el motivo del rechazo."));}
-        let empresa=sesion.empresa;
-        let actor=sesion.cuenta.usuario.id;
-        let responsable=&sesion.cuenta.nombre;
-        transaccion_empresa(db,empresa,|db| {
-            let actual=revision(db,&sesion,id,true)?;
-            if actual.estado!="pendiente" {return Err(Error::Conflicto("La orden no está pendiente de aprobación."));}
-            if actual.autor==Some(actor) {return Err(Error::Estado(StatusCode::FORBIDDEN));}
+        let decision=decidir_orden(db,sesion.empresa,sesion.sucursal()?,sesion.cuenta.usuario.id,&sesion.cuenta.nombre,id,&datos)?;
+        Ok(if sesion.json {Json(json!({"data":{"id":id,"estado":decision}})).into_response()}
+            else {Redirect::to(&format!("{RUTA_ORDENES}/{id}/aprobacion")).into_response()})
+    }).await
+}
+
+pub(super) fn decidir_orden<'a>(db:&mut Conexion,empresa:u64,sucursal:u64,actor:u64,responsable:&str,id:u64,datos:&'a serde_json::Value)->Result<&'a str,Error> {
+    let decision=datos["decision"].as_str().filter(|d|matches!(*d,"aprobada"|"rechazada"))
+        .ok_or(Error::Campo("decision","Selecciona aprobar o rechazar."))?;
+    let motivo=administracion::opcional(&datos["motivo"],"motivo",500)?;
+    if decision=="rechazada" && motivo.is_none() {return Err(Error::Campo("motivo","Indica el motivo del rechazo."));}
+    transaccion_empresa(db,empresa,|db| {
+            let (estado,autor,solicitud):(String,Option<u64>,Option<u64>)=db.exec_first("SELECT CASE WHEN anulado_at IS NOT NULL THEN 'anulada' ELSE COALESCE(estado_aprobacion,'no_requerida') END,
+                id_usuario_creacion,id_solicitud_compra FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=? AND modulo='compras' AND tipo='ordenes-compra' FOR UPDATE",(empresa,sucursal,id))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+            if estado!="pendiente" {return Err(Error::Conflicto("La orden no está pendiente de aprobación."));}
+            if autor==Some(actor) {return Err(Error::Estado(StatusCode::FORBIDDEN));}
             let marca=marca(db);
             db.exec_drop(&format!("UPDATE com_documentos SET estado_aprobacion=?,updated_at={marca} WHERE id_empresa=? AND id=?"),
                 (decision,empresa,id))?;
             db.exec_drop(&format!("INSERT INTO com_decisiones_orden_compra (id_empresa,id_orden,estado,motivo,id_usuario,responsable,created_at)
                 VALUES (?,?,?,?,?,?,{marca})"),(empresa,id,decision,motivo,actor,responsable))?;
-            if decision=="rechazada" && let Some(solicitud)=actual.solicitud {
-                let sucursal=sesion.sucursal()?;
+            if decision=="rechazada" && let Some(solicitud)=solicitud {
                 let estado: Option<String>=db.exec_first("SELECT estado FROM com_solicitudes_compra
                     WHERE id_empresa=? AND id_sucursal=? AND id=? FOR UPDATE",(empresa,sucursal,solicitud))?;
                 match estado.as_deref() {
@@ -361,10 +362,8 @@ async fn decidir(
                 }
             }
             Ok(())
-        })?;
-        Ok(if sesion.json {Json(json!({"data":{"id":id,"estado":decision}})).into_response()}
-            else {Redirect::to(&format!("{RUTA_ORDENES}/{id}/aprobacion")).into_response()})
-    }).await
+    })?;
+    Ok(decision)
 }
 
 const RUTA_POLITICA: &str = "/compras/ordenes-compra/politica-aprobacion";
@@ -397,22 +396,31 @@ async fn guardar_politica(
         Err(respuesta) => return respuesta,
     };
     administracion::ejecutar(estado,headers,Acceso::Empresa,true,move |db,sesion| {
-        let activa=datos["activa"].as_bool().or_else(|| match administracion::entero(&datos["activa"]) {Some(0)=>Some(false),Some(1)=>Some(true),_=>None})
+        let politica = guardar_politica_datos(db,sesion.empresa,sesion.cuenta.usuario.id,&datos)?;
+        Ok(if sesion.json {Json(json!({"data":politica})).into_response()}
+            else {Redirect::to(RUTA_POLITICA).into_response()})
+    }).await
+}
+
+pub(super) fn politica_json(db:&mut Conexion,empresa:u64)->Result<serde_json::Value,Error> {
+    let (activa,monto):(bool,u64)=db.exec_first("SELECT activa,monto_minimo FROM com_politicas_aprobacion_compra WHERE id_empresa=?",(empresa,))?.unwrap_or_default();
+    Ok(json!({"activa":activa,"monto_minimo":super::xml_compra::decimal(monto,2)}))
+}
+
+pub(super) fn guardar_politica_datos(db:&mut Conexion,empresa:u64,usuario:u64,datos:&serde_json::Value)->Result<serde_json::Value,Error> {
+    let activa=datos["activa"].as_bool().or_else(|| match administracion::entero(&datos["activa"]) {Some(0)=>Some(false),Some(1)=>Some(true),_=>None})
             .ok_or(Error::Campo("activa","Selecciona el estado de la política."))?;
         let monto=if !activa && (datos["monto_minimo"].is_null() || datos["monto_minimo"].as_str()==Some("")) {0}
             else {compra::numero(datos.get("monto_minimo"),2).filter(|monto|*monto<=1_000_000_000_000_000)
                 .ok_or(Error::Campo("monto_minimo","Indica un monto válido con hasta dos decimales."))?};
-        let empresa=sesion.empresa;
         transaccion_empresa(db,empresa,|db| {
             let marca=marca(db);
             let actualizar=db.sql("ON DUPLICATE KEY UPDATE activa=VALUES(activa),monto_minimo=VALUES(monto_minimo),id_usuario=VALUES(id_usuario),updated_at=VALUES(updated_at)",
                 "ON CONFLICT (id_empresa) DO UPDATE SET activa=EXCLUDED.activa,monto_minimo=EXCLUDED.monto_minimo,id_usuario=EXCLUDED.id_usuario,updated_at=EXCLUDED.updated_at");
             db.exec_drop(&format!("INSERT INTO com_politicas_aprobacion_compra
                 (id_empresa,activa,monto_minimo,id_usuario,created_at,updated_at) VALUES (?,?,?,?,{marca},{marca}) {actualizar}"),
-                (empresa,activa,monto,sesion.cuenta.usuario.id))?;
+                (empresa,activa,monto,usuario))?;
             Ok(())
         })?;
-        Ok(if sesion.json {Json(json!({"data":{"activa":activa,"monto_minimo":super::xml_compra::decimal(monto,2)}})).into_response()}
-            else {Redirect::to(RUTA_POLITICA).into_response()})
-    }).await
+    Ok(json!({"activa":activa,"monto_minimo":super::xml_compra::decimal(monto,2)}))
 }

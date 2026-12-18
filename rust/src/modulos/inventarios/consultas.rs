@@ -265,6 +265,9 @@ async fn inventario(
         if reporte {
             let consulta=e(&filtros.enlace(&["page","per_page"]));
             write!(html,r#"<a class="btn btn-outline-primary mb-3" href="{REPORTES}/exportar?{consulta}">Exportar CSV</a>"#).unwrap();
+            if sesion.cuenta.permiso("compras.reportes.index", "leer") {
+                html.push_str(r#" <a class="btn btn-outline-primary mb-3" href="/inventarios/reportes/reposicion">Reposición sugerida</a>"#);
+            }
         }
         tabla(&mut html,&COLUMNAS_STOCK,filas.is_empty());
         for (codigo,producto,bodega,unidad,unidades,minimo,costo) in filas.into_iter().take(filtros.filas as usize) {

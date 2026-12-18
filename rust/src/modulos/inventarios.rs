@@ -24,6 +24,7 @@ pub(in crate::modulos) mod guia_pdf;
 mod guias;
 mod traslados;
 mod vista;
+mod reposicion;
 
 use traslados::{Contexto, Retorno, Traslado};
 
@@ -41,6 +42,7 @@ pub fn rutas() -> Router<Estado> {
         .route(AJUSTES, get(ajustes))
         .route("/inventarios/ajustes/{registro}", get(detalle_ajuste))
         .merge(consultas::rutas())
+        .merge(reposicion::rutas())
         .merge(catalogos::rutas())
         .route("/inventarios/movimientos/crear", get(crear))
         .route(

@@ -16,4 +16,76 @@
 | 11 | Medir sobre datos equivalentes y ejecutar pruebas de concurrencia y aislamiento. |
 | 12 | Revisar el despliegue y obtener la aceptación antes de sustituir Laravel. |
 
-La matriz generada inicia la fase 0. La siguiente entrega debe revisar la entrada, el contexto de sucursal y las preferencias del panel, con las mismas sesiones y datos de dos empresas en entornos aislados.
+## Hoja de ruta de producto ERP y migración nativa · 18 de diciembre de 2026
+
+El objetivo es ofrecer un ERP ecuatoriano para comercio, distribución, servicios y salud, con los controles financieros y operativos comparados en [COMPARATIVO_ERP_MUNDIAL.md](COMPARATIVO_ERP_MUNDIAL.md). Laravel 13 se conserva como referencia ejecutable de los flujos existentes. Los nuevos flujos se desarrollan en Rust y usan esquema, contabilidad, permisos y catálogos compartidos.
+
+### Línea base de migración
+
+La auditoría del 18 de diciembre registró 1.027 entradas Laravel, inicialmente 694 con coincidencia estructural de URI y método en Axum y 333 sin coincidencia. Se reparó el generador para reconocer las rutas electrónicas y las rutas tributarias construidas dinámicamente. Con los cambios de Compras e Inventarios el inventario actual registra 739 coincidencias y 288 entradas sin coincidencia automática, con 1.453 pares de métodos y patrones Rust (incluidos HEAD y destinos adicionales). El conteo inicia la comprobación funcional. [Inventario detallado](outputs/paridad-rutas-auditoria.md).
+
+La muestra administrativa PHP obtuvo 50 de 60 casos aprobados (nueve fallos y un error), con SQLite descartable. Hay que revalidar los diez escenarios de la sección de pruebas del comparativo. El inventario de pruebas de Rust debe ejecutarse de forma independiente y las escrituras deben contrastarse con una base descartable del mismo esquema.
+
+### Backlog priorizado y criterios de aceptación
+
+| Etapa | Entrega | Referencia | Condición de cierre | Estado inicial |
+| --- | --- | --- | --- | --- |
+| P0 | Auditoría reproducible de rutas, permisos, contratos JSON, interfaz y efectos en BD | SAP, Dynamics | Cada entrada es nativa y tiene evidencia por flujo o una decisión documentada para rutas de framework/desarrollo | Inventario recuperado, verificación pendiente |
+| P0 | Aprobación de solicitudes y presupuestos, conversión a órdenes y liberación del compromiso | SAP | Reserva y compromiso exactos al corte, revisión independiente, aislamiento, rechazo/anulación y ausencia de duplicación | Implementado en Rust; HTTP/BD MariaDB aprobado, cotejo PostgreSQL y visual pendiente |
+| P0 | Completar APIs de Compras, Ventas, Caja y bancos, Activos fijos, Inventarios, RR. HH., Tributario, Configuración, clientes y proveedores | Dynamics, Odoo | Contratos de API v1 y permisos/alcances verificados frente a Laravel; reintentos sin duplicados | Parcial. Catálogos de Inventarios y solicitudes de Compras incorporados y comprobados en MariaDB |
+| P0 | Cerrar flujos web de documentos, catálogos, ajustes, conciliación, cartera e importaciones | Odoo, Contífico | Casos de punta a punta que incluyen escrituras, asiento, stock, descarga y reversión | Parcial |
+| P0 | Validar y firmar XML SRI nativamente, completar historial, rechazo, emisión en pruebas y reintentos | Contífico, Odoo | Independencia de PHP CLI para operación fiscal, validación XSD, equivalencia de firma y referencia criptográfica, y pruebas con servicios simulados | Pendiente del motor nativo |
+| P0 | Aplicar/validar esquema e instalación, soporte de datos históricos y migraciones sin PHP en ejecución | SAP | Base descartable nueva restaurable, actualización histórica comprobada y relaciones/secuencias conciliadas | Parcial |
+| P0 | Cierre financiero guiado, reconciliación de auxiliares y mayor; reparar los diez casos PHP de referencia | SAP | Cuentas conciliadas y cierre íntegro, pruebas reproducibles en ambos motores | Parcial |
+| P0 | Seguridad de acceso directo, archivos, cookies, recuperación de acceso, auditoría y permisos por empresa | SAP, Dynamics | Prueba de dos empresas, perfiles sensibles, recuperación y restauración | Parcial |
+| P1 | Punto de venta táctil con caja, turnos, múltiples medios de pago y devolución | Contífico, Odoo | Venta, stock, SRI, asiento, cobro y arqueo consistentes, reintentos seguros | Pendiente |
+| P1 | Pedido de venta, reserva, preparación, entrega parcial, factura, cobro | Odoo, SAP | Cantidad, costo y estado de todos los documentos conciliados y vinculados | Pendiente |
+| P1 | Lotes, números de serie, vencimientos, FEFO, conteo cíclico, reposición y mermas | Odoo, SAP, SAVA | Trazabilidad por unidad/lote, retiro y reversión con kárdex consistente; sugerencia según mínimo y compras por recibir | Reporte de reposición implementado y comprobado; otros flujos pendientes |
+| P1 | CRM con leads, oportunidades, actividades y cotización | Odoo, Dynamics | Pipeline auditable desde oportunidad a cobro | Pendiente |
+| P1 | Portales de cliente, proveedor y contador; tablero de pendientes por rol | Odoo, Contífico, Dynamics | Identidad, acceso a documentos, estados de cuenta y tareas por empresa | Parcial |
+| P1 | Salud. Completar paridad de Ambulatorio y Hospitalización, medicación segura, resultados y expediente | Aitrol, comparativo hospitalario | Atención integral, cuenta por pagador, datos clínicos cifrados, validación de permisos y circulación de documentos | Parcial |
+| P2 | Fabricación ligera, listas de materiales, órdenes, consumos, desperdicio, calidad y MRP | Odoo, SAP, Dynamics | Producción y costeo conciliados con inventario y contabilidad | Pendiente |
+| P2 | Multimoneda, revaluación, intercompañía y consolidación, planificación financiera | SAP, Dynamics | Saldos convertidos, diferencias y eliminaciones conciliados | Pendiente |
+| P2 | Proyectos, servicios, mantenimiento preventivo, evaluación de proveedores y RR. HH. ampliado | Odoo, SAP, Dynamics | Costos, trabajo, contratos y responsables relacionados con el ERP | Parcial |
+| P2 | Integraciones, webhooks, BI, flujos y aprobación configurable, Vicky con referencias y confirmación | Dynamics, SAP | Contratos, permisos, trazas, reintentos y respuestas verificables con fuentes de datos autorizadas | Parcial |
+| P3 | Calidad operativa: carga, concurrencia, observabilidad, recuperación, despliegue y aceptación | SAP, Dynamics | p50/p95/p99, errores, aislamiento, recuperación, respaldo y piloto aceptado | Pendiente |
+
+### Frentes pendientes de coincidencia HTTP
+
+El inventario generado permite dividir las 288 entradas aún sin coincidencia automática por módulo. Cada fila remite al detalle de rutas y controladores en el [inventario HTTP](outputs/paridad-rutas-auditoria.md); los cambios de esta entrega redujeron 45 entradas de Compras e Inventarios. Revisar los alias y flujos de framework antes de añadir nuevas rutas.
+
+| Frente | API v1 | Web/otras | Total | Siguiente alcance de comprobación |
+| --- | ---: | ---: | ---: | --- |
+| Ventas | 31 | 28 | 59 | Cotizaciones, documentos, recurrencias, cobro, firma fiscal, ajustes, reportes y respuestas API |
+| Tributario | 40 | 1 | 41 | Preparación, transiciones, exportación, nómina anual y constancias con token y equivalencia de importes |
+| Compras | 30 | 11 | 41 | Documentos, recepciones, devoluciones, retenciones, permisos de escritura, cotejo y reportes API |
+| Caja y bancos | 38 | 0 | 38 | API de cuentas, movimientos, transferencias, cierres, extractos, conciliación y reversas |
+| Activos fijos | 34 | 0 | 34 | API de catálogos, activos, mantenimiento, adquisiciones, depreciación y reportes |
+| Inventarios | 10 | 3 | 13 | API de existencias, movimientos, ajustes, kárdex y exportaciones, con contabilización y trazabilidad |
+| Hospitalización | 0 | 11 | 11 | Revisar formularios, permisos, firma/impresión y transiciones clínicas equivalentes |
+| Proveedores | 11 | 0 | 11 | Cartera, documentos, reportes y pagos mediante API |
+| Usuarios | 5 | 0 | 5 | API de administración y generación/reenvío de invitaciones |
+| Configuraciones | 0 | 4 | 4 | Completar formularios, dependencias y opciones pendientes |
+| Ambulatorio | 0 | 4 | 4 | Verificar ficha, permisos, archivos, recuperación y alias nativos |
+| Clientes | 4 | 0 | 4 | Completar cartera, documentos y API |
+| Transversales y framework | 0 | 23 | 23 | Recuperación de contraseña, acceso, sesiones, auditoría, asistente, recursos estáticos y alias |
+| **Total** | **203** | **85** | **288** | Diferencias estructurales a revisar, migrar o justificar por flujo |
+
+
+### Orden de ejecución
+
+1. Completar progresivamente P0 por módulo. Cada incorporación actualiza la matriz de paridad y el estado con evidencia HTTP, base de datos e interfaz donde corresponda.
+2. Incorporar P1 con los servicios nativos financieros, fiscales y de inventario ya estabilizados.
+3. Introducir P2 con migraciones compatibles y escenarios de consolidación, fabricación e integración.
+4. Validar P3 sobre datos equivalentes y una instalación descartable antes de cambiar el motor operativo.
+
+### Definición de migración completa
+
+- Inventario reproducible con todas las entradas de negocio cubiertas y los destinos de framework/desarrollo evaluados según su uso.
+- Mismas reglas, validaciones, permisos, interfaz esencial, documentos, escrituras relacionadas y efectos contables que la referencia en casos existentes.
+- API, tareas, colas, importaciones, recursos, documentos fiscales y clínicos ejecutables en Rust sin necesidad de Laravel o PHP en la instalación operativa.
+- Instalación nueva, actualización de datos históricos, respaldo y recuperación verificados en bases descartables.
+- Ausencia de accesos cruzados y escrituras duplicadas en la matriz de pruebas acordada; resultados correctos bajo concurrencia.
+- Pruebas de aceptación, rendimiento y recuperación medidas antes de sustituir el motor operativo.
+
+El estado de cada entrega se revisará contra estos criterios y se registrará en [MIGRATION_STATUS.md](MIGRATION_STATUS.md) y [MIGRATION_PARITY_MATRIX.md](MIGRATION_PARITY_MATRIX.md).

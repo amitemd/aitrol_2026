@@ -30,6 +30,7 @@ use super::{
 };
 
 mod msp;
+mod captura;
 mod pdf;
 mod emergencia_008;
 mod orden_pdf;
@@ -319,6 +320,8 @@ pub(super) fn visor_documentos(s: &Sesion, estancia: u64, cirugia: bool, ordenes
     for grupo in grupos {
         write!(html,r#"<section data-hosp-doc-grupo><h3>{}</h3><ul>"#,e(grupo)).unwrap();
         for f in msp::catalogo().filter(|f| f.grupo == grupo) {
+            // Un solo acceso por plantilla. Las rutas de los alias siguen funcionando.
+            if matches!(f.renglon, 51 | 63) {continue;}
             let codigo = f.edicion.map_or(f.codigo, |(codigo,_,_)| codigo);
             let buscar = normalizar_busqueda(&format!("{codigo} {} {} {} {} {grupo}",f.codigo, f.alias, f.nombre(), f.titulo));
             write!(html,r#"<li data-hosp-doc-fila="{}"><div><span class="hosp-doc-codigo">{}</span> <strong>{}</strong></div><div class="hosp-doc-acciones">"#,
@@ -335,6 +338,10 @@ pub(super) fn visor_documentos(s: &Sesion, estancia: u64, cirugia: bool, ordenes
                 }
             } else if f.registros.is_none() {
                 let url = format!("/hospital/estancias/{estancia}/formularios/msp-{}", f.renglon);
+                if f.renglon==66 { html.push_str("<small>Histórico 2019 · Para nuevas evaluaciones utiliza el 123.</small>"); }
+                if let Some(esquema)=captura::esquema(f.renglon) && permiso(s,esquema.area,"leer") {
+                    write!(html,r#"<a class="amb-btn" href="{url}">Abrir registro</a>"#).unwrap();
+                }
                 write!(html,r#"<a class="amb-btn" href="{url}?pdf=1" data-hosp-doc-ver="{url}?pdf=1" data-hosp-doc-titulo="{} · Datos del episodio">Ver PDF del episodio</a>
                     <a class="amb-btn" href="{url}?vista=pdf" target="_blank" rel="noopener">Abrir aparte</a>"#,e(f.nombre())).unwrap();
             } else {
@@ -673,6 +680,10 @@ fn balance(
         }
     }
     if movimientos.len() == total {
+        if total>0 && let Some(pdf)=&mut html.pdf {
+            pdf.balance=Some((dia.to_owned(),entradas,salidas));
+            pdf.seccion(format!("Balance hídrico · {dia}"));
+        }
         let neto = entradas - salidas;
         html.linea(format!("Ingresos: {entradas} mL · Egresos: {salidas} mL · Balance: {neto} mL"),false);
         write!(html,r#"<dl class="amb-measurements hosp-registro-datos"><div><dt>Ingresos</dt><dd>{entradas} mL</dd></div>
@@ -1020,15 +1031,17 @@ fn ordenes(
     let marcas = vec!["?";areas.len()].join(",");
     let mut parametros = vec![s.empresa.into(),id.into()];
     parametros.extend(areas.iter().map(|area| mysql::Value::from(*area)));
-    let filas:Vec<(u64,String,String,String,String,String,Option<String>,Option<String>,Option<String>)>=db.exec(
-        format!("SELECT o.id,o.area,o.estado,o.contenido,u.name,CONCAT_WS('',o.created_at),x.detalle,
-                CASE WHEN x.id IS NOT NULL THEN CONCAT_WS('',x.created_at) END, autor.name
+    let fecha_orden = emergencia_008::local(db, "o.created_at");
+    let fecha_informe = emergencia_008::local(db, "x.created_at");
+    let filas:Vec<(u64,String,String,String,String,String,Option<String>,Option<String>,Option<String>,String)>=db.exec(
+        format!("SELECT o.id,o.area,o.estado,o.contenido,u.name,{fecha_orden},x.detalle,
+                CASE WHEN x.id IS NOT NULL THEN {fecha_informe} END, autor.name,o.prioridad
          FROM hosp_solicitudes o JOIN hosp_estancias e ON e.id=o.id_estancia JOIN users u ON u.id=o.id_usuario LEFT JOIN hosp_solicitud_eventos x ON x.id=(
           SELECT MAX(v.id) FROM hosp_solicitud_eventos v WHERE v.id_solicitud=o.id AND v.estado='completada')
          LEFT JOIN users autor ON autor.id=x.id_usuario WHERE e.id_empresa=? AND o.id_estancia=? AND o.area IN ({marcas})
          ORDER BY o.id DESC"),mysql::Params::Positional(parametros))?;
     let mut cantidad = 0;
-    for (orden, area, estado, contenido, autor, fecha, resultado, hora, responsable) in filas {
+    for (orden, area, estado, contenido, autor, fecha, resultado, hora, responsable, prioridad) in filas {
         if matches!(parte, Parte::Informe) && resultado.is_none() {
             continue;
         }
@@ -1083,6 +1096,7 @@ fn ordenes(
                 pdf.notas_de_evolucion();
             }
         }
+        let mut informe_pdf = None;
         if let Some(respuesta) = resultado.filter(|_| !matches!(parte, Parte::Solicitud)) {
             let (nota, campos) = cifrado
                 .and_then(|c| super::servicios::abrir_informe(c, &respuesta))
@@ -1092,6 +1106,10 @@ fn ordenes(
                         serde_json::Map::new(),
                     )
                 });
+            if html.pdf.is_some() {
+                informe_pdf = Some((hora.clone().unwrap_or_default(), responsable.clone().unwrap_or_default(),
+                    nota.clone().unwrap_or_default(), Value::Object(campos.clone())));
+            }
             let titulo = match servicio {
                 Some(servicio) => format!("{servicio} · Informe registrado"),
                 None if area == "farmacia" => "Dispensación registrada".into(),
@@ -1118,6 +1136,9 @@ fn ordenes(
                 &Value::Object(campos),
                 super::servicios::campos_informe(&area),
             );
+        }
+        if let Some(pdf) = &mut html.pdf {
+            pdf.orden(pdf::Orden { area: area.clone(), datos, fecha, autor, prioridad, estado, informe: informe_pdf });
         }
         write!(html,r#"<p><a href="/hospital/servicios/{area}/solicitudes/{orden}">Abrir solicitud original</a></p>"#).unwrap();
         enlace_orden(html, s, &area, id, orden, false);
@@ -1215,10 +1236,12 @@ async fn ver(
         }
         match f.fuente{
             Fuente::Estancia|Fuente::Alta=>{
+                let inicio=emergencia_008::local(db,"h.ingreso_at");
+                let fin=emergencia_008::local(db,"h.egreso_at");
                 let (motivo,ingreso,egreso,tipo,alta,autor,autor_alta):(String,String,Option<String>,Option<String>,Option<String>,String,Option<String>)=db.exec_first(
-                    "SELECT h.motivo,CONCAT_WS('',h.ingreso_at),CASE WHEN h.egreso_at IS NOT NULL THEN CONCAT_WS('',h.egreso_at) END,
+                    format!("SELECT h.motivo,{inicio},{fin},
                         h.egreso,h.resumen_alta,u.name,v.name FROM hosp_estancias h JOIN users u ON u.id=h.id_ingreso
-                        LEFT JOIN users v ON v.id=h.id_egreso WHERE h.id_empresa=? AND h.id=?",(s.empresa,id))?
+                        LEFT JOIN users v ON v.id=h.id_egreso WHERE h.id_empresa=? AND h.id=?"),(s.empresa,id))?
                     .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
                 if matches!(f.fuente,Fuente::Estancia){entrada(&mut html,"B. Registro de admisión",&dato(cifrado,&motivo),&autor,&ingreso);}
                 if let Some(fecha)=egreso {
@@ -1246,7 +1269,12 @@ async fn ver(
             Fuente::Emergencia=>eventos_emergencia(&mut html,db,id,cifrado,false)?,
             Fuente::Constantes=>{
                 if permiso(&s,"emergencia","leer") { constantes(&mut html,db,id,cifrado)?; }
-                if permiso(&s,"enfermeria","leer") { episodio::constantes_enfermeria(&mut html,db,&s,id,cifrado)?; }
+                if permiso(&s,"enfermeria","leer") {
+                    episodio::constantes_enfermeria(&mut html,db,&s,id,cifrado)?;
+                    if pdf && crate::modulos::panel::infraestructura::existe(db,"hosp_registros_clinicos",None)? {
+                        balance(&mut html,db,&s,id,false,cifrado,q.get("fecha").map(String::as_str),false)?;
+                    }
+                }
             }
             Fuente::Evolucion=>{
                 if permiso(&s,"emergencia","leer") { eventos_emergencia(&mut html,db,id,cifrado,true)?; }
@@ -1257,7 +1285,13 @@ async fn ver(
             }
             Fuente::Ordenes(areas,parte)=>ordenes(&mut html,db,&s,id,areas,parte,cifrado)?,
             Fuente::Complemento(35) if pdf => {}
-            Fuente::Complemento(renglon) => episodio::contenido(&mut html,db,&s,id,renglon,cifrado)?,
+            Fuente::Complemento(renglon) => {
+                if let Some(esquema)=captura::esquema(renglon) {
+                    esquema.mostrar(&mut html,db,&s,id,&ruta,activa && !visor,cifrado)?;
+                } else {
+                    episodio::contenido(&mut html,db,&s,id,renglon,cifrado)?;
+                }
+            }
             Fuente::Administracion=>{
                 let filas:Vec<(String,u64,Option<String>,String,String)>=db.exec("SELECT p.nombre,c.cantidad_milesimas,c.detalle,u.name,CONCAT_WS('',c.created_at)
                     FROM hosp_consumos c JOIN inv_productos p ON p.id=c.id_producto JOIN users u ON u.id=c.id_usuario
@@ -1301,18 +1335,17 @@ async fn ver(
         }
         if let Some(lineas) = html.pdf {
             let codigo = if f.codigo == "017-protocolo" { "017" } else { f.codigo };
-            let (nombres, apellidos, nacimiento): (String, String, String) = db.exec_first(
-                "SELECT COALESCE(p.nombre,''),COALESCE(p.apellido,''),CONCAT_WS('',p.fecha_nacimiento)
-                 FROM hosp_estancias h JOIN personas p ON p.id=h.id_persona WHERE h.id_empresa=? AND h.id=?",
-                (s.empresa,id))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
-            let paciente = pdf::Paciente {
-                empresa: datos.0, identificacion: datos.1, sexo: datos.2.unwrap_or_default(),
-                nombres, apellidos, nacimiento, estancia: Some(id),
-            };
+            let paciente = emergencia_008::paciente_pdf(db, s.empresa, id)?;
+            let ficha = msp::catalogo().find(|item| match f.fuente {
+                Fuente::Complemento(renglon) => item.renglon == renglon,
+                _ => item.registros == Some(f.codigo),
+            });
             let pdf = if matches!(f.fuente, Fuente::Complemento(35)) {
                 orden_pdf::referencias(&paciente, &episodio::movimientos(db, &s, id, cifrado)?).ok_or(Error::Base)?
+            } else if let Some(ficha) = ficha {
+                pdf::del_episodio(ficha, &paciente, &lineas).ok_or(Error::Base)?
             } else { pdf::generar(codigo, f.titulo, &paciente, &lineas) };
-            let archivo = if complemento.is_some() { "episodio" } else { codigo };
+            let archivo = ficha.and_then(|f| msp::modelo_pdf(f.renglon)).map_or(codigo, |m| m.codigo);
             return Ok(([(header::CONTENT_TYPE,"application/pdf".to_owned()),
                 (header::CONTENT_DISPOSITION, format!("inline; filename=aitrol-{archivo}.pdf")),
                 (header::CACHE_CONTROL,"private, no-store".to_owned()),
@@ -1336,8 +1369,20 @@ async fn guardar(
     };
     administracion::ejecutar(estado,headers,Acceso::Lectura(FICHA),true,move |db,s|{
         exigir(&s,FICHA,"leer")?;
-        let f=formulario(&codigo)?;
-        let Fuente::Captura(area)=f.fuente else {return Err(Error::Estado(StatusCode::METHOD_NOT_ALLOWED));};
+        let complemento=episodio::formulario(&codigo);
+        let f=match &complemento {Some(f)=>f,None=>formulario(&codigo)?};
+        let esquema=match f.fuente {
+            Fuente::Complemento(n)=>captura::esquema(n),
+            _=>None,
+        };
+        let (area,tipo)=match (&esquema,f.fuente) {
+            (Some(esquema),_)=>{
+                exigir(&s,&super::servicios::permiso(esquema.area),"leer")?;
+                (esquema.area,esquema.codigo)
+            },
+            (_,Fuente::Captura(area))=>(area,f.codigo),
+            _=>return Err(Error::Estado(StatusCode::METHOD_NOT_ALLOWED)),
+        };
         exigir(&s,&super::servicios::permiso(area),"actualizar")?;
         if !crate::modulos::panel::infraestructura::existe(db,"hosp_registros_clinicos",None)? {
             return Err(Error::Conflicto("Aplica la migración del expediente hospitalario."));
@@ -1346,7 +1391,9 @@ async fn guardar(
         let clave=requerido(&datos,"clave",36)?;
         if !uuid_valido(clave){return Err(Error::Campo("clave","Vuelve a abrir el formulario."));}
         let (hoy,_)=fecha(db)?;
-        let (dia,contenido)=if f.codigo=="balance"{
+        let (dia,contenido)=if let Some(esquema)=&esquema{
+            (hoy.as_str(),esquema.validar(&datos)?)
+        }else if f.codigo=="balance"{
             let dia=requerido(&datos,"fecha",10)?;
             if !aitrol::fiscal::fecha_iso_valida(dia) || dia>hoy.as_str(){
                 return Err(Error::Campo("fecha","Selecciona la fecha del registro hasta el día actual."));
@@ -1365,7 +1412,7 @@ async fn guardar(
             let previo:Option<(u64,String,String,String)>=db.exec_first(
                 "SELECT id_usuario,formulario,CONCAT_WS('',fecha),contenido FROM hosp_registros_clinicos WHERE id_estancia=? AND clave=?",(id,clave))?;
             if let Some((autor,formulario,fecha,carga))=previo{
-                let mismo_formulario=formulario==f.codigo || (f.codigo=="018" && formulario=="017");
+                let mismo_formulario=formulario==tipo || (tipo=="018" && formulario=="017");
                 let mut anterior=cifrado.abrir(&carga).map_err(|_|Error::Base)?;
                 super::hospital::normalizar_campos_guardados(&mut anterior,&["detalle","valoracion","plan"]);
                 if autor==s.cuenta.usuario.id && mismo_formulario && dia==fecha && anterior==contenido{return Ok(());}
@@ -1374,13 +1421,13 @@ async fn guardar(
             let marcado=marca(db);
             let sellado=cifrado.sellar_valor(&contenido).map_err(|_|Error::Base)?;
             db.exec_drop(&format!("INSERT INTO hosp_registros_clinicos (id_estancia,id_usuario,clave,formulario,fecha,contenido,created_at)
-                VALUES (?,?,?,?,CAST(? AS DATE),?,{marcado})"),(id,s.cuenta.usuario.id,clave,f.codigo,dia,sellado))?;
+                VALUES (?,?,?,?,CAST(? AS DATE),?,{marcado})"),(id,s.cuenta.usuario.id,clave,tipo,dia,sellado))?;
             Ok(())
         })?;
         let destino = if f.codigo == "balance" && datos["regreso"] == "enfermeria" {
             format!("/hospital/servicios/enfermeria?estancia={id}&panel=balance&fecha={dia}#enfermeria-trabajo")
         } else {
-            format!("/hospital/estancias/{id}/formularios/{}?fecha={dia}", f.codigo)
+            format!("/hospital/estancias/{id}/formularios/{}?fecha={dia}", if esquema.is_some(){codigo.as_str()}else{f.codigo})
         };
         Ok(Redirect::to(&destino).into_response())
     }).await

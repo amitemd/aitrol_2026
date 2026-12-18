@@ -3488,6 +3488,18 @@ mod pruebas {
             assert!(visor.contains("/visor-pdf-clinico.js") && visor.contains("data-hosp-doc-canvas"));
             assert!(visor.contains(&format!("{ficha}/formularios/008?pdf=1")));
             assert!(!visor.contains(&format!("{ruta_modelos}/008")));
+            let historia=format!("{ficha}/formularios/msp-2");
+            let campos_002="clave=aaaa0000-0000-4000-a000-000000001002&hosp_documento%5Bmotivo_consulta%5D=MOTIVO+SINTETICO&hosp_documento%5Bexamen_fisico%5D=HALLAZGO+SINTETICO";
+            assert!(peticion("GET",&historia,&propia_sesion,"",200).contains("hosp_documento[examen_fisico]"));
+            peticion("POST",&historia,&restringida_sesion,campos_002,403);
+            peticion("POST",&historia,&ajena_sesion,campos_002,404);
+            for _ in 0..2 {peticion("POST",&historia,&propia_sesion,campos_002,303);}
+            let registros:Vec<String>=db.exec("SELECT contenido FROM hosp_registros_clinicos WHERE id_estancia=? AND formulario='002'",(estancia,)).unwrap();
+            assert_eq!(registros.len(),1);
+            assert!(!registros[0].contains("SINTETICO"));
+            let impreso=peticion("GET",&format!("{historia}?pdf=1"),&propia_sesion,"",200);
+            assert!(impreso.contains("MOTIVO SINTETICO") && impreso.contains("HALLAZGO SINTETICO"));
+            peticion("GET",&format!("{historia}?pdf=1"),&ajena_sesion,"",404);
             let catalogo = peticion("GET", ruta_catalogo, &propia_sesion, "", 200);
             assert!(catalogo.contains("75 entradas") && catalogo.contains("Notas de enfermería"));
             assert!(catalogo.contains(&format!("{ruta_modelos}/008?vista=pdf")));
@@ -3511,8 +3523,8 @@ mod pruebas {
             assert!(notas.contains("application/pdf") && notas.contains("%PDF-"));
             peticion("GET", &format!("{ruta_modelos}/000"), &propia_sesion, "", 404);
             for (codigo, campo) in [
-                ("003","B. REGISTRO DE HOSPITALIZACI"),
-                ("005","2. Prescripciones e indicaciones"),
+                ("003","/Borja "),
+                ("005","/MediaBox [ 0.0 0.0 612 1008 ]"),
                 ("007b","INTERCONSULTA"),
                 ("008","N. PLAN DE TRATAMIENTO"),
                 ("020","Sin constantes vitales registradas"),

@@ -1,0 +1,316 @@
+{
+  "116": {
+    "pie": "SNS-MSP / HCU-form.116 / 2021", "nombre": "CERTIFICADO DE DISCAPACIDAD-CONDICIÓN DISCAPACITANTE",
+    "secciones": [
+      ["B. EVALUACIÓN Y CONDICIÓN DE SALUD",[[56,["tipo_evaluacion","Tipo y motivo de evaluación"]],[56,["condicion_salud","Condición de salud y antecedentes"]],[56,["deficiencias","Deficiencias y estructuras o funciones afectadas"]]]],
+      ["C. ACTIVIDAD, PARTICIPACIÓN Y CONTEXTO",[[65,["actividad_participacion","Limitaciones de actividad y participación"]],[65,["factores_contextuales","Factores ambientales y personales"]]]],
+      ["D. CALIFICACIÓN Y RECOMENDACIONES",[[58,["calificacion","Resultado de la calificación"]],[64,["recomendaciones","Recomendaciones y seguimiento"]]]]
+    ]
+  },
+  "117": {
+    "pie": "SNS-MSP / HCU-form.117 / 2021", "nombre": "CERTIFICADO MÉDICO",
+    "secciones": [
+      ["B. MOTIVO Y CONDICIÓN CERTIFICADA",[[65,["motivo","Motivo de certificación"]],[65,["diagnostico","Diagnóstico o condición de salud"]]]],
+      ["C. VIGENCIA Y REPOSO",[[50,["fecha_inicio","Fecha de inicio"],["fecha_fin","Fecha de finalización"]],[50,["reposo","Días de reposo o incapacidad"]]]],
+      ["D. LIMITACIONES Y OBSERVACIONES",[[70,["limitaciones","Limitaciones y recomendaciones"]],[76,["observaciones","Observaciones"]]]]
+    ]
+  },
+  "120": {
+    "pie": "SNS-MSP / HCU-form.120 / 2021", "nombre": "INTERVENCIONES DE ENFERMERÍA",
+    "secciones": [
+      ["B. VALORACIÓN E INTERVENCIONES DE ENFERMERÍA",[[26,["fecha_hora","Fecha y hora"]],[58,["valoracion","Valoración y necesidades identificadas"]],[59,["intervenciones","Intervenciones de enfermería realizadas"]]]],
+      ["C. RESPUESTA Y CONTINUIDAD DE CUIDADOS",[[59,["respuesta","Respuesta y evolución del paciente"]],[58,["pendientes","Cuidados pendientes y continuidad"]],[64,["responsable","Profesional responsable"]]]]
+    ]
+  },
+  "121": {
+    "pie": "SNS-MSP / HCU-form.121 / 2021", "nombre": "PSICOLOGÍA CLÍNICA",
+    "secciones": [
+      ["B. MOTIVO Y ANTECEDENTES",[[59,["motivo","Motivo de consulta o interconsulta"]],[59,["antecedentes","Antecedentes personales, familiares y psicosociales"]]]],
+      ["C. EVALUACIÓN PSICOLÓGICA",[[70,["evaluacion","Evaluación psicológica y examen mental"]],[71,["instrumentos","Instrumentos o pruebas aplicadas"]]]],
+      ["D. DIAGNÓSTICO Y PLAN",[[62,["diagnostico","Impresión diagnóstica y CIE-10"]],[67,["plan","Plan de intervención y seguimiento"]]]]
+    ]
+  },
+  "002": {
+    "pie": "SNS-MSP / HCU-form.002 / 2021", "nombre": "CONSULTA EXTERNA / ANAMNESIS-EXAMEN FÍSICO",
+    "secciones": [
+      ["B. MOTIVO, ANTECEDENTES Y PROBLEMA ACTUAL",[[50,["motivo_consulta","Motivo de consulta"]],[50,["antecedentes","Antecedentes personales y familiares"]],[50,["enfermedad_actual","Enfermedad o problema actual"]]]],
+      ["C. CONSTANTES VITALES Y EXAMEN FÍSICO",[[58,["constantes","Constantes vitales y antropometría"]],[59,["examen_fisico","Examen físico"]]]],
+      ["D. DIAGNÓSTICOS, PLAN Y PRESCRIPCIONES",[[56,["diagnosticos","Diagnósticos y CIE-10"]],[60,["plan","Plan de manejo"],["prescripciones","Prescripciones e indicaciones"]]]]
+    ]
+  },
+  "007": {
+    "pie": "SNS-MSP / HCU-form.007 / 2021", "nombre": "INTERCONSULTA - SOLICITUD",
+    "secciones": [
+      ["B. CARACTERÍSTICAS DE LA SOLICITUD, MOTIVO Y PRIORIDAD DE ATENCIÓN",[[31,["especialidad_solicitada","Especialidad solicitada"]],[31,["motivo","Motivo de interconsulta"]],[30,["pregunta_clinica","Pregunta al interconsultor"]]]],
+      ["C. CUADRO CLÍNICO ACTUAL",[[50,["resumen_clinico","Resumen clínico y diagnóstico"]]]],
+      ["D. RESULTADOS DE EXÁMENES Y PROCEDIMIENTOS DIAGNÓSTICOS RELEVANTES",[[44,["resultados","Resultados de exámenes y procedimientos relevantes"]]]],
+      ["E. DIAGNÓSTICO",[[37,["diagnostico","Diagnóstico y CIE-10 (presuntivo o definitivo)"]]]],
+      ["F. PLAN TERAPÉUTICO REALIZADO",[[51,["plan","Plan terapéutico realizado"]]]]
+    ]
+  },
+  "007B": {
+    "pie": "SNS-MSP / HCU-form.007 / 2021", "nombre": "INTERCONSULTA - INFORME",
+    "secciones": [
+      ["B. CUADRO CLÍNICO DE INTERCONSULTA",[[46,["especialidad","Especialidad que responde"]],[45,["hallazgos","Hallazgos de la evaluación"]]]],
+      ["C. RESUMEN DEL CRITERIO CLÍNICO",[[49,["criterio_clinico","Resumen del criterio clínico"]]]],
+      ["D. DIAGNÓSTICO",[[42,["diagnostico","Diagnóstico"]]]],
+      ["E. PLAN DIAGNÓSTICO PROPUESTO",[[49,["plan_diagnostico","Plan diagnóstico propuesto"]]]],
+      ["F. PLAN TERAPÉUTICO PROPUESTO",[[57,["recomendaciones","Recomendaciones y plan terapéutico"]]]]
+    ]
+  },
+  "010A": {
+    "pie": "SNS-MSP / HCU-form.010A / 2021", "nombre": "LABORATORIO CLÍNICO - SOLICITUD",
+    "secciones": [
+      ["B. SERVICIO Y PRIORIDAD DE ATENCIÓN",[[41,["servicio","Servicio y prioridad de atención"],["diagnostico","Diagnóstico y CIE-10"]],[41,["tratamiento","Tratamiento terapéutico"]]]],
+      ["C. LISTADO DE EXÁMENES SOLICITADOS",[[154,["examenes","Exámenes de laboratorio solicitados"]]]]
+    ]
+  },
+  "010B": {
+    "pie": "SNS-MSP / HCU-form.010B / 2021", "nombre": "LABORATORIO CLÍNICO - INFORME",
+    "secciones": [
+      ["B. SERVICIO Y PRIORIDAD DE ATENCIÓN",[[41,["servicio","Servicio y prioridad de atención"],["diagnostico","Diagnóstico y CIE-10"]]]],
+      ["C. RESULTADO DE EXÁMENES",[[134,["resultados","Resultados de exámenes"],["unidades","Unidades y valores de referencia"]]]],
+      ["CONCLUSIÓN / OBSERVACIONES DEL INFORME",[[58,["conclusion","Conclusión del informe"]]]]
+    ]
+  },
+  "011": {
+    "pie": "SNS-MSP / HCU-form.011 / 2021", "nombre": "HOJA PARA INCORPORAR RESULTADOS DE EXÁMENES",
+    "secciones": [
+      ["B. IDENTIFICACIÓN DEL EXAMEN INCORPORADO",[[50,["fecha_examen","Fecha del examen"],["tipo_examen","Tipo de examen o documento incorporado"]],[50,["profesional","Profesional o servicio emisor"]]]],
+      ["C. RESULTADO O REFERENCIA DOCUMENTAL",[[104,["resultado","Resultado o referencia del documento"]]]],
+      ["D. OBSERVACIONES",[[70,["observaciones","Observaciones"]]]]
+    ]
+  },
+  "012A": {
+    "pie": "SNS-MSP / HCU-form.012A / 2021", "nombre": "IMAGENOLOGÍA - SOLICITUD",
+    "secciones": [
+      ["B. SERVICIO Y PRIORIDAD DE ATENCIÓN",[[31,["prioridad","Prioridad"]]]],
+      ["C. ESTUDIO DE IMAGENOLOGÍA SOLICITADO",[[45,["estudio","Estudio de imagen solicitado"]]]],
+      ["D. MOTIVO DE LA SOLICITUD",[[53,["indicacion","Indicación clínica"]]]],
+      ["E. RESUMEN CLÍNICO ACTUAL",[[68,["resumen_clinico","Resumen clínico actual"]]]],
+      ["F. DIAGNÓSTICO",[[53,["diagnostico_presuntivo","Diagnóstico presuntivo"]]]]
+    ]
+  },
+  "012B": {
+    "pie": "SNS-MSP / HCU-form.012B / 2021", "nombre": "IMAGENOLOGÍA - INFORME",
+    "secciones": [
+      ["C. ESTUDIO DE IMAGENOLOGÍA REALIZADO",[[38,["estudio","Estudio realizado"]],[38,["tecnica","Técnica"]]]],
+      ["D. HALLAZGOS POR IMAGENOLOGÍA",[[112,["hallazgos","Hallazgos"]]]],
+      ["E. CONCLUSIONES Y SUGERENCIAS",[[69,["conclusion","Conclusión"]]]]
+    ]
+  },
+  "013A": {
+    "pie": "SNS-MSP / HCU-form.013A / 2021", "nombre": "ANATOMÍA PATOLÓGICA - SOLICITUD",
+    "secciones": [
+      ["MUESTRA PARA ANATOMÍA PATOLÓGICA",[[50,["muestra","Muestra solicitada"],["sitio_anatomico","Sitio anatómico"]]]],
+      ["RESUMEN CLÍNICO Y ANTECEDENTES",[[100,["antecedentes","Antecedentes relevantes"]]]],
+      ["DIAGNÓSTICO PRESUNTIVO",[[75,["diagnostico_presuntivo","Diagnóstico presuntivo"]]]]
+    ]
+  },
+  "013B": {
+    "pie": "SNS-MSP / HCU-form.013B / 2021", "nombre": "ANATOMÍA PATOLÓGICA - INFORME",
+    "secciones": [
+      ["MUESTRA ESTUDIADA",[[35,["muestra","Muestra estudiada"]]]],
+      ["DESCRIPCIÓN MACROSCÓPICA",[[68,["macroscopia","Descripción macroscópica"]]]],
+      ["DESCRIPCIÓN MICROSCÓPICA",[[75,["microscopia","Descripción microscópica"]]]],
+      ["DIAGNÓSTICO ANATOMOPATOLÓGICO",[[72,["diagnostico","Diagnóstico anatomopatológico"]]]]
+    ]
+  },
+  "016": {
+    "pie": "SNS-MSP / HCU-form.016 / 2021", "nombre": "ATENCIÓN INMEDIATA AL RECIÉN NACIDO",
+    "secciones": [
+      ["B. PARTO Y CONDICIÓN AL NACIMIENTO",[[56,["datos_parto","Datos del parto y nacimiento"]],[56,["condicion_nacimiento","Condición al nacimiento"]],[56,["apgar","APGAR y valoración respiratoria"]]]],
+      ["C. ATENCIÓN INMEDIATA",[[56,["reanimacion","Reanimación y procedimientos"]],[56,["profilaxis","Profilaxis e inmunizaciones"]]]],
+      ["D. ANTROPOMETRÍA Y EXAMEN",[[60,["antropometria","Antropometría del recién nacido"]],[60,["examen_fisico","Examen físico y malformaciones"]]]],
+      ["E. DESTINO DEL RECIÉN NACIDO",[[49,["destino","Alojamiento, referencia o ingreso neonatal"]]]]
+    ]
+  },
+  "021": {
+    "pie": "SNS-MSP / HCU-form.021 / 2021", "nombre": "NOTAS DE ENFERMERÍA",
+    "secciones": [
+      ["B. VALORACIÓN DE ENFERMERÍA",[[26,["fecha_hora","Fecha y hora"]],[58,["valoracion","Valoración de enfermería"]],[59,["problemas","Problemas o diagnósticos de enfermería"]]]],
+      ["C. INTERVENCIONES Y RESPUESTA",[[71,["intervenciones","Intervenciones y cuidados realizados"]],[70,["respuesta","Respuesta y evolución del paciente"]]]],
+      ["D. EDUCACIÓN Y RESPONSABLE",[[50,["educacion","Educación al paciente o familia"]],[55,["responsable","Profesional responsable"]]]]
+    ]
+  },
+  "028": {
+    "pie": "SNS-MSP / HCU-form.028 / 2021", "nombre": "TEST DE DENVER II",
+    "secciones": [
+      ["B. EDAD PARA LA EVALUACIÓN",[[35,["edad_evaluacion","Edad cronológica y edad corregida"]]]],
+      ["C. ÁREAS DEL DESARROLLO",[[60,["personal_social","Área personal-social"],["motor_fino","Motricidad fina-adaptativa"]],[61,["lenguaje","Lenguaje"],["motor_grueso","Motricidad gruesa"]]]],
+      ["D. RESULTADO E INTERPRETACIÓN",[[60,["resultado","Resultado e interpretación"]]]],
+      ["E. CONDUCTA Y SEGUIMIENTO",[[65,["conducta","Conducta, orientación y seguimiento"]]]]
+    ]
+  },
+  "028A": {
+    "pie": "SNS-MSP / HCU-form.028A / 2021", "nombre": "ATENCIÓN AL NIÑO-NIÑA MENOR DE 2 MESES",
+    "secciones": [
+      ["B. MOTIVO, ANTECEDENTES Y ALIMENTACIÓN",[[50,["motivo","Motivo de atención"]],[50,["antecedentes","Antecedentes perinatales y familiares"]],[50,["alimentacion","Alimentación y lactancia"]]]],
+      ["C. CRECIMIENTO, DESARROLLO Y EXAMEN",[[52,["crecimiento","Crecimiento y antropometría"]],[53,["desarrollo","Desarrollo y signos de alarma"]],[53,["examen_fisico","Examen físico"]]]],
+      ["D. DIAGNÓSTICOS Y PLAN",[[59,["diagnosticos","Diagnósticos y riesgos"]],[63,["plan","Plan, consejería y seguimiento"]]]]
+    ]
+  },
+  "028A1": {
+    "pie": "SNS-MSP / HCU-form.028A1 / 2021", "nombre": "CURVAS DE CRECIMIENTO · NIÑA MENOR DE 5 AÑOS",
+    "secciones": [
+      ["B. CONTROL Y CURVAS DE CRECIMIENTO",[[56,["fecha_control","Fecha y edad del control"]],[56,["peso","Peso para la edad"],["talla","Talla para la edad"]],[56,["perimetro_cefalico","Perímetro cefálico"],["imc","Índice de masa corporal"]]]],
+      ["C. INTERPRETACIÓN Y CONDUCTA",[[80,["interpretacion","Interpretación y conducta"]]]]
+    ]
+  },
+  "028A2": {
+    "pie": "SNS-MSP / HCU-form.028A2 / 2021", "nombre": "CURVAS DE CRECIMIENTO · NIÑO MENOR DE 5 AÑOS",
+    "secciones": [
+      ["B. CONTROL Y CURVAS DE CRECIMIENTO",[[56,["fecha_control","Fecha y edad del control"]],[56,["peso","Peso para la edad"],["talla","Talla para la edad"]],[56,["perimetro_cefalico","Perímetro cefálico"],["imc","Índice de masa corporal"]]]],
+      ["C. INTERPRETACIÓN Y CONDUCTA",[[80,["interpretacion","Interpretación y conducta"]]]]
+    ]
+  },
+  "028A3": {
+    "pie": "SNS-MSP / HCU-form.028A3 / 2021", "nombre": "CURVAS DE CRECIMIENTO · NIÑA DE 5 A 9 AÑOS",
+    "secciones": [
+      ["B. CONTROL Y CURVAS DE CRECIMIENTO",[[62,["fecha_control","Fecha y edad del control"]],[61,["peso","Peso para la edad"],["talla","Talla para la edad"]],[62,["imc","Índice de masa corporal"]]]],
+      ["C. INTERPRETACIÓN Y CONDUCTA",[[80,["interpretacion","Interpretación y conducta"]]]]
+    ]
+  },
+  "028A4": {
+    "pie": "SNS-MSP / HCU-form.028A4 / 2021", "nombre": "CURVAS DE CRECIMIENTO · NIÑO DE 5 A 9 AÑOS",
+    "secciones": [
+      ["B. CONTROL Y CURVAS DE CRECIMIENTO",[[62,["fecha_control","Fecha y edad del control"]],[61,["peso","Peso para la edad"],["talla","Talla para la edad"]],[62,["imc","Índice de masa corporal"]]]],
+      ["C. INTERPRETACIÓN Y CONDUCTA",[[80,["interpretacion","Interpretación y conducta"]]]]
+    ]
+  },
+  "028B": {
+    "pie": "SNS-MSP / HCU-form.028B / 2021", "nombre": "AIEPI · NIÑO-NIÑA MENOR DE 2 MESES",
+    "secciones": [
+      ["B. EVALUACIÓN Y CLASIFICACIÓN AIEPI",[[59,["evaluacion","Evaluación AIEPI y clasificación"]],[59,["signos_peligro","Signos generales de peligro"]],[58,["problemas","Problemas de salud identificados"]]]],
+      ["C. ALIMENTACIÓN, TRATAMIENTO Y REFERENCIA",[[59,["alimentacion","Lactancia y alimentación"]],[59,["tratamiento","Tratamiento y medidas inmediatas"]],[63,["referencia","Referencia, consejería y seguimiento"]]]]
+    ]
+  },
+  "028C": {
+    "pie": "SNS-MSP / HCU-form.028C / 2021", "nombre": "ATENCIÓN INTEGRAL DEL NIÑO-NIÑA DE 2 MESES A 9 AÑOS",
+    "secciones": [
+      ["B. MOTIVO Y ANTECEDENTES",[[53,["motivo","Motivo de atención"]],[53,["antecedentes","Antecedentes y esquema de inmunización"]]]],
+      ["C. CRECIMIENTO Y DESARROLLO",[[53,["crecimiento","Crecimiento y estado nutricional"]],[53,["desarrollo","Desarrollo, visión y audición"]]]],
+      ["D. EXAMEN FÍSICO",[[65,["examen_fisico","Examen físico"]]]],
+      ["E. DIAGNÓSTICOS Y PLAN",[[56,["diagnosticos","Diagnósticos y riesgos identificados"]],[60,["plan","Plan, consejería y seguimiento"]]]]
+    ]
+  },
+  "028D": {
+    "pie": "SNS-MSP / HCU-form.028D / 2021", "nombre": "AIEPI · NIÑO-NIÑA DE 2 MESES A 9 AÑOS",
+    "secciones": [
+      ["B. EVALUACIÓN Y CLASIFICACIÓN AIEPI",[[59,["evaluacion","Evaluación AIEPI y clasificación"]],[59,["signos_peligro","Signos generales de peligro"]],[58,["problemas","Problemas de salud identificados"]]]],
+      ["C. NUTRICIÓN, TRATAMIENTO Y REFERENCIA",[[59,["nutricion","Nutrición, anemia y crecimiento"]],[59,["tratamiento","Tratamiento y medidas inmediatas"]],[63,["referencia","Referencia, consejería y seguimiento"]]]]
+    ]
+  },
+  "033": {
+    "pie": "SNS-MSP / HCU-form.033 / 2021", "nombre": "ODONTOLOGÍA",
+    "secciones": [
+      ["B. MOTIVO Y ANTECEDENTES",[[50,["motivo","Motivo de consulta odontológica"]],[50,["antecedentes","Antecedentes, alergias y riesgo médico"]]]],
+      ["C. EXAMEN Y ODONTOGRAMA",[[70,["examen","Examen del sistema estomatognático"]],[71,["odontograma","Odontograma y hallazgos por pieza"]]]],
+      ["D. DIAGNÓSTICOS Y PLAN",[[53,["diagnosticos","Diagnósticos odontológicos"]],[53,["plan","Plan de tratamiento"]]]],
+      ["E. EVOLUCIÓN Y PROCEDIMIENTOS",[[65,["evolucion","Evolución y procedimientos realizados"]]]]
+    ]
+  },
+  "038": {
+    "pie": "SNS-MSP / HCU-form.038 / 2021", "nombre": "TRABAJO SOCIAL",
+    "secciones": [
+      ["B. MOTIVO Y GRUPO FAMILIAR",[[53,["motivo","Motivo de intervención social"]],[53,["grupo_familiar","Composición y dinámica familiar"]]]],
+      ["C. SITUACIÓN SOCIAL",[[50,["vivienda","Vivienda y entorno"]],[49,["situacion_economica","Situación económica, educativa y laboral"]],[50,["red_apoyo","Red de apoyo y protección"]]]],
+      ["D. DIAGNÓSTICO Y PLAN SOCIAL",[[65,["diagnostico_social","Diagnóstico social"]],[69,["plan","Plan de intervención y seguimiento"]]]]
+    ]
+  },
+  "051": {
+    "pie": "SNS-MSP / HCU-form.051 / 2021", "nombre": "MATERNA PERINATAL",
+    "secciones": [
+      ["B. ANTECEDENTES Y GESTACIÓN ACTUAL",[[56,["antecedentes_obstetricos","Antecedentes personales, familiares y obstétricos"]],[56,["gestacion_actual","Datos de la gestación actual"]]]],
+      ["C. CONTROLES Y FACTORES DE RIESGO",[[55,["controles","Controles prenatales y exámenes"]],[56,["riesgos","Factores de riesgo y alertas maternas"]]]],
+      ["D. EXAMEN Y DIAGNÓSTICOS",[[60,["examen","Examen materno y obstétrico"]],[61,["diagnosticos","Diagnósticos"]]]],
+      ["E. PLAN Y SEGUIMIENTO",[[61,["plan","Plan, tratamiento y seguimiento"]]]]
+    ]
+  },
+  "051A": {
+    "pie": "SNS-MSP / HCU-form.051A / 2011", "nombre": "CURVAS DE GANANCIA DE PESO DE LA MUJER GESTANTE",
+    "secciones": [
+      ["B. EVALUACIÓN NUTRICIONAL INICIAL",[[56,["fecha_control","Fecha y semana de gestación"]],[56,["peso_pregestacional","Peso pregestacional"],["talla","Talla"]],[56,["imc","IMC pregestacional o del primer trimestre"]]]],
+      ["C. GANANCIA DE PESO",[[65,["peso_actual","Peso actual y ganancia acumulada"]],[65,["clasificacion","Clasificación de la ganancia de peso"]]]],
+      ["D. ORIENTACIÓN Y CONDUCTA",[[69,["conducta","Orientación y conducta nutricional"]]]]
+    ]
+  },
+  "054": {
+    "pie": "SNS-MSP / HCU-form.054 / 2021", "nombre": "CONCENTRADO DE LABORATORIO",
+    "secciones": [
+      ["B. PERÍODO Y EXÁMENES",[[56,["periodo","Período del concentrado"]],[56,["examenes","Exámenes realizados"]]]],
+      ["C. RESULTADOS SERIADOS",[[100,["resultados","Resultados seriados"]],[100,["unidades_referencias","Unidades y valores de referencia"]]]],
+      ["D. OBSERVACIONES",[[64,["observaciones","Observaciones"]]]]
+    ]
+  },
+  "055": {
+    "pie": "SNS-MSP / HCU-form.055 / 2021", "nombre": "CONCENTRADO DE EXÁMENES ESPECIALES",
+    "secciones": [
+      ["B. PERÍODO Y EXÁMENES ESPECIALES",[[56,["periodo","Período del concentrado"]],[56,["examenes","Exámenes y procedimientos especiales"]]]],
+      ["C. RESULTADOS",[[85,["resultados","Resultados seriados"]]]],
+      ["D. CONCLUSIONES Y OBSERVACIONES",[[64,["conclusiones","Conclusiones"]],[70,["observaciones","Observaciones"]]]]
+    ]
+  },
+  "056": {
+    "pie": "SNS-MSP / HCU-form.056 / 2021", "nombre": "ATENCIÓN ADOLESCENTES",
+    "secciones": [
+      ["B. MOTIVO Y ANTECEDENTES",[[53,["motivo","Motivo de atención"]],[53,["antecedentes","Antecedentes personales, familiares y psicosociales"]]]],
+      ["C. EVALUACIÓN INTEGRAL",[[50,["habitos","Hábitos, nutrición, actividad y sueño"]],[49,["salud_mental","Salud mental, violencia y riesgos"]],[50,["salud_sexual","Salud sexual y reproductiva"]],[50,["examen_fisico","Examen físico"]]]],
+      ["D. DIAGNÓSTICOS Y PLAN",[[59,["diagnosticos","Diagnósticos y riesgos"]],[63,["plan","Plan, consejería y seguimiento"]]]]
+    ]
+  },
+  "056A": {
+    "pie": "SNS-MSP / HCU-form.056A / 2021", "nombre": "CRECIMIENTO Y TANNER · ADOLESCENTE MUJER",
+    "secciones": [
+      ["B. CRECIMIENTO Y DESARROLLO PUBERAL",[[49,["fecha_control","Fecha y edad del control"]],[48,["antropometria","Peso, talla e IMC"]],[48,["crecimiento","Curvas de crecimiento"]],[49,["tanner","Estadios de Tanner"]],[48,["menarquia","Menarquia y desarrollo puberal"]]]],
+      ["C. INTERPRETACIÓN Y CONDUCTA",[[75,["interpretacion","Interpretación y conducta"]]]]
+    ]
+  },
+  "056B": {
+    "pie": "SNS-MSP / HCU-form.056B / 2021", "nombre": "CRECIMIENTO Y TANNER · ADOLESCENTE HOMBRE",
+    "secciones": [
+      ["B. CRECIMIENTO Y DESARROLLO PUBERAL",[[49,["fecha_control","Fecha y edad del control"]],[48,["antropometria","Peso, talla e IMC"]],[48,["crecimiento","Curvas de crecimiento"]],[49,["tanner","Estadios de Tanner"]],[48,["desarrollo_puberal","Desarrollo puberal"]]]],
+      ["C. INTERPRETACIÓN Y CONDUCTA",[[75,["interpretacion","Interpretación y conducta"]]]]
+    ]
+  },
+  "057": {
+    "pie": "SNS-MSP / HCU-form.057 / 2021", "nombre": "ATENCIÓN AL ADULTO MAYOR",
+    "secciones": [
+      ["B. MOTIVO, ANTECEDENTES Y MEDICACIÓN",[[53,["motivo","Motivo de atención"]],[53,["antecedentes","Antecedentes y síndromes geriátricos"]],[53,["medicacion","Medicación y conciliación"]]]],
+      ["C. VALORACIÓN GERIÁTRICA INTEGRAL",[[48,["funcional","Valoración funcional"]],[48,["cognitivo_afectivo","Valoración cognitiva y afectiva"]],[49,["nutricional","Valoración nutricional"]],[48,["social","Valoración social y red de apoyo"]]]],
+      ["D. RIESGOS Y PLAN INTEGRAL",[[65,["riesgos","Riesgos identificados"]],[71,["plan","Plan integral de cuidados"]]]]
+    ]
+  },
+  "057A": {
+    "pie": "SNS-MSP / HCU-form.057A / 2021", "nombre": "ESCALAS GERIÁTRICAS",
+    "secciones": [
+      ["B. ESCALAS FUNCIONALES Y COGNITIVAS",[[62,["barthel","Índice de Barthel"],["lawton_brody","Escala de Lawton y Brody"]],[62,["pfeiffer","Cuestionario de Pfeiffer"],["yesavage","Escala de Yesavage"]]]],
+      ["C. NUTRICIÓN Y RIESGOS",[[59,["mini_nutricional","Valoración nutricional"],["riesgo_caidas","Riesgo de caídas"]]]],
+      ["D. INTERPRETACIÓN INTEGRAL",[[69,["interpretacion","Interpretación integral y conducta"]]]]
+    ]
+  },
+  "078": {
+    "pie": "SNS-MSP / HCU-form.078 / 2019", "nombre": "HISTORIA CLÍNICA OCUPACIONAL",
+    "secciones": [
+      ["B. PUESTO Y EXPOSICIONES",[[56,["puesto_trabajo","Puesto, tareas y antigüedad"]],[56,["exposiciones","Riesgos y exposiciones ocupacionales"]]]],
+      ["C. EVALUACIÓN CLÍNICA OCUPACIONAL",[[52,["antecedentes","Antecedentes personales y laborales"]],[53,["examen_fisico","Examen físico ocupacional"]],[53,["examenes","Exámenes complementarios"]]]],
+      ["D. APTITUD, RESTRICCIONES Y RECOMENDACIONES",[[65,["aptitud","Conclusión de aptitud laboral"]],[69,["restricciones","Restricciones y recomendaciones"]]]]
+    ]
+  },
+  "ANEXO-1": {
+    "pie": "SNS-MSP / HCU-ANEXO 1", "nombre": "FICHA FAMILIAR",
+    "secciones": [
+      ["B. DOMICILIO E INTEGRANTES",[[59,["domicilio","Ubicación y datos del domicilio"]],[59,["integrantes","Integrantes del núcleo familiar"]]]],
+      ["C. DETERMINANTES Y RIESGOS",[[61,["determinantes","Condiciones y determinantes de salud"]],[62,["riesgos","Riesgos familiares y comunitarios"]]]],
+      ["D. FAMILIOGRAMA Y SEGUIMIENTO",[[64,["familiograma","Familiograma o descripción familiar"]],[70,["seguimiento","Intervenciones y seguimiento"]]]]
+    ]
+  },
+  "ANEXO-2": {
+    "pie": "SNS-MSP / HCU-ANEXO 2", "nombre": "ATENCIÓN PREHOSPITALARIA",
+    "secciones": [
+      ["B. EVENTO Y EVALUACIÓN INICIAL",[[53,["evento","Evento, lugar y mecanismo"]],[53,["evaluacion_inicial","Evaluación inicial y prioridad"]],[53,["constantes","Constantes y monitorización"]]]],
+      ["C. TRAUMA Y TRATAMIENTO",[[52,["trauma","Evaluación de trauma"]],[53,["procedimientos","Procedimientos y tratamiento prehospitalario"]],[53,["medicacion","Medicamentos y fluidos"]]]],
+      ["D. TRASLADO Y ENTREGA",[[64,["traslado","Traslado, destino y tiempos"]],[70,["entrega","Condición y entrega-recepción"]]]]
+    ]
+  }
+}

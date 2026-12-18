@@ -17,7 +17,8 @@ use crate::{
             administracion::{self, Acceso, Error, Sesion, bandera, entero, opcional},
             persistencia::{CUENTAS_PRODUCTO, marca},
         },
-        contabilidad::transaccion_empresa,
+        contabilidad::{api::{self, Accion}, transaccion_empresa},
+        panel::infraestructura::Cuenta,
         empresas::insertar_id,
     },
     nativo::Estado,
@@ -109,6 +110,16 @@ const NO_ENCONTRADO: Error = Error::Estado(StatusCode::NOT_FOUND);
 
 pub(super) fn rutas() -> Router<Estado> {
     Router::new()
+        .route("/api/v1/inventarios/bodegas",get(api_listado).post(api_crear))
+        .route("/api/v1/inventarios/bodegas/{registro}",get(api_detalle).put(api_actualizar))
+        .route("/api/v1/inventarios/categorias",get(api_listado).post(api_crear))
+        .route("/api/v1/inventarios/categorias/{registro}",get(api_detalle).put(api_actualizar))
+        .route("/api/v1/inventarios/marcas",get(api_listado).post(api_crear))
+        .route("/api/v1/inventarios/marcas/{registro}",get(api_detalle).put(api_actualizar))
+        .route("/api/v1/inventarios/unidades",get(api_listado).post(api_crear))
+        .route("/api/v1/inventarios/unidades/{registro}",get(api_detalle).put(api_actualizar))
+        .route("/api/v1/inventarios/plantillas-contables",get(api_listado).post(api_crear))
+        .route("/api/v1/inventarios/plantillas-contables/{registro}",get(api_detalle).put(api_actualizar))
         .route("/inventarios/bodegas", get(listado).post(crear))
         .route("/inventarios/bodegas/crear", get(formulario_nuevo))
         .route("/inventarios/bodegas/opciones/{catalogo}", get(opciones))
@@ -475,8 +486,8 @@ async fn guardar(
         move |db, sesion| {
             let a = c.alcance(&sesion)?;
             let id = registro.as_deref().map(id).transpose()?;
-            let estado = transaccion_empresa(db, a.empresa, |db| {
-                escribir(db, c, a, &sesion, id, solo_estado, &datos)
+            let (_, estado) = transaccion_empresa(db, a.empresa, |db| {
+                escribir(db, c, a, &sesion.cuenta, id, solo_estado, &datos)
             })?;
             let mensaje = if solo_estado {
                 if estado {
@@ -623,11 +634,11 @@ fn escribir(
     db: &mut Conexion,
     c: Catalogo,
     a: Alcance,
-    sesion: &Sesion,
+    cuenta: &Cuenta,
     id: Option<u64>,
     solo_estado: bool,
     datos: &Value,
-) -> Result<bool, Error> {
+) -> Result<(u64,bool), Error> {
     let anterior = id.map(|id| fila(db, c, a, id)).transpose()?;
     let activo = if datos.get("activo").is_some() || id.is_some() {
         bandera(&datos["activo"]).ok_or(Error::Campo("activo", "Selecciona un estado válido."))?
@@ -639,7 +650,7 @@ fn escribir(
             .as_ref()
             .is_some_and(|r| bandera(&r["activo"]) == Some(activo))
     {
-        return Ok(activo);
+        return Ok((id.ok_or(Error::Base)?,activo));
     }
     let mut campos = vec![("activo", activo.into())];
     if !solo_estado {
@@ -768,15 +779,96 @@ fn escribir(
         && !solo_estado
         && let Some(categorias) = datos.get("id_categorias")
     {
-        if !sesion
-            .cuenta
-            .permiso("inventarios.categorias.index", "actualizar")
+        if !cuenta.permiso("inventarios.categorias.index", "actualizar")
         {
             return Err(Error::Estado(StatusCode::FORBIDDEN));
         }
         asignar_categorias(db, a, registro, activo, categorias)?;
     }
-    Ok(activo)
+    Ok((registro,activo))
+}
+
+fn catalogo_api(uri:&Uri)->Catalogo {
+    let clave=uri.path().split('/').nth(4).unwrap_or_default();
+    *CATALOGOS.iter().find(|c|c.clave==clave).expect("catálogo API registrado")
+}
+
+fn alcance_api(db:&mut Conexion,c:Catalogo,contexto:&api::Contexto<'_>,datos:&Value)->Result<Alcance,Error> {
+    let sucursal=if c.bodega() {
+        let sucursales=contexto.cuenta.sucursales(db)?;
+        let elegida=if datos["id_sucursal"].is_null()&&sucursales.len()==1{Some(sucursales[0].id)}else{entero(&datos["id_sucursal"])};
+        Some(elegida.filter(|id|sucursales.iter().any(|s|s.id==*id)).ok_or(Error::Campo("id_sucursal","Selecciona una sucursal de tu empresa."))?)
+    } else {None};
+    Ok(Alcance{empresa:contexto.empresa,usuario:contexto.usuario,sucursal})
+}
+
+fn filas_api(db:&mut Conexion,c:Catalogo,condicion:&str,params:Vec<Sql>)->Result<Vec<Value>,Error> {
+    let extra=if c.bodega(){",'id_sucursal',r.id_sucursal,'es_principal',r.es_principal"}else if c.categoria(){",'id_plantilla_contable',r.id_plantilla_contable"}else if c.plantilla(){",'cuentas',r.cuentas"}else{""};
+    let objeto=db.sql("JSON_OBJECT","json_build_object");let texto=db.sql("CHAR","TEXT");
+    let seleccion=format!("CAST({objeto}('id',r.id,'id_empresa',r.id_empresa,'codigo',r.codigo,'nombre',r.nombre,'descripcion',r.descripcion,'activo',r.activo,
+        'id_usuario_creacion',r.id_usuario_creacion,'id_usuario_modificacion',r.id_usuario_modificacion,'created_at',CAST(r.created_at AS {texto}),'updated_at',CAST(r.updated_at AS {texto}){extra}) AS {texto})");
+    let filas:Vec<String>=db.exec(format!("SELECT {seleccion} FROM {} r WHERE {condicion}",c.tabla),Params::Positional(params))?;
+    filas.into_iter().map(|texto| {
+        let mut fila:Value=serde_json::from_str(&texto).map_err(|_|Error::Base)?;
+        if let Some(cuentas)=fila["cuentas"].as_str(){fila["cuentas"]=serde_json::from_str(cuentas).map_err(|_|Error::Base)?;}
+        if let Some(activo)=bandera(&fila["activo"]){fila["activo"]=json!(activo);}
+        if c.bodega(){fila["es_principal"]=json!(bandera(&fila["es_principal"]).unwrap_or(false));}
+        Ok(fila)
+    }).collect()
+}
+
+fn fila_api(db:&mut Conexion,c:Catalogo,a:Alcance,id:u64)->Result<Value,Error> {
+    let(mut condicion,mut params)=a.condicion("r.");condicion.push_str(" AND r.id=?");params.push(id.into());
+    filas_api(db,c,&condicion,params)?.into_iter().next().ok_or(NO_ENCONTRADO)
+}
+
+async fn api_listado(State(estado):State<Estado>,headers:HeaderMap,OriginalUri(uri):OriginalUri,Query(query):Query<HashMap<String,String>>)->Response {
+    let c=catalogo_api(&uri);
+    api::ejecutar_con_alcance(estado,headers,c.permiso,Accion::Leer,"inventarios:leer",move|db,contexto|{
+        let filtros=Filtro::leer(&query,false)?;let a=alcance_api(db,c,&contexto,&json!(query))?;
+        let(condicion,mut params)=filtros.condicion(a);
+        let total=db.exec_first::<u64,_>(format!("SELECT COUNT(*) FROM {} r WHERE {condicion}",c.tabla),Params::Positional(params.clone()))?.unwrap_or_default();
+        params.extend([filtros.cantidad.into(),((filtros.pagina-1)*filtros.cantidad).into()]);
+        let filas=filas_api(db,c,&format!("{condicion} ORDER BY r.nombre,r.id LIMIT ? OFFSET ?"),params)?;
+        let ruta=format!("{}/api/v1{}",contexto.origen,c.ruta);
+        let mut pares:Vec<_>=query.iter().filter(|(clave,_)|clave.as_str()!="page").collect();
+        pares.sort_unstable_by_key(|(clave,_)|*clave);
+        let consulta=pares.into_iter().map(|(clave,valor)|format!("{}={}&",super::vista::url(clave),super::vista::url(valor))).collect::<String>();
+        Ok(Json(api::paginado(filtros.pagina,filtros.cantidad,total,&ruta,&consulta,filas)).into_response())
+    }).await
+}
+
+async fn api_detalle(State(estado):State<Estado>,headers:HeaderMap,OriginalUri(uri):OriginalUri,Path(registro):Path<String>,Query(query):Query<HashMap<String,String>>)->Response {
+    let c=catalogo_api(&uri);
+    api::ejecutar_con_alcance(estado,headers,c.permiso,Accion::Leer,"inventarios:leer",move|db,contexto|{
+        let a=alcance_api(db,c,&contexto,&json!(query))?;
+        Ok(Json(json!({"data":fila_api(db,c,a,id(&registro)?)?})).into_response())
+    }).await
+}
+
+async fn api_crear(State(estado):State<Estado>,OriginalUri(uri):OriginalUri,Query(query):Query<HashMap<String,String>>,req:Request)->Response {
+    api_guardar(estado,catalogo_api(&uri),None,query,req).await
+}
+
+async fn api_actualizar(State(estado):State<Estado>,OriginalUri(uri):OriginalUri,Path(registro):Path<String>,Query(query):Query<HashMap<String,String>>,req:Request)->Response {
+    api_guardar(estado,catalogo_api(&uri),Some(registro),query,req).await
+}
+
+async fn api_guardar(estado:Estado,c:Catalogo,registro:Option<String>,query:HashMap<String,String>,req:Request)->Response {
+    let headers=req.headers().clone();
+    let mut datos=match api::documento(req).await{Ok(v)=>v,Err(r)=>return r};
+    if datos["id_sucursal"].is_null()&&let Some(sucursal)=query.get("id_sucursal"){datos["id_sucursal"]=json!(sucursal);}
+    if let Some(objeto)=datos.as_object_mut(){objeto.remove("id_categorias");}
+    let accion=if registro.is_some(){Accion::Actualizar}else{Accion::Escribir};
+    api::ejecutar_con_alcance(estado,headers,c.permiso,accion,"inventarios:escribir",move|db,contexto| {
+        let a=alcance_api(db,c,&contexto,&datos)?;let registro=registro.as_deref().map(id).transpose()?;
+        let fila=transaccion_empresa(db,a.empresa,|db| {
+            let(id,_)=escribir(db,c,a,contexto.cuenta,registro,false,&datos)?;
+            fila_api(db,c,a,id)
+        })?;
+        let id=fila["id"].as_u64().ok_or(Error::Base)?;
+        Ok(api::registro(fila,registro.is_none().then_some((contexto.origen,c.ruta,id))))
+    }).await
 }
 
 fn descripcion(valor: &Value) -> Result<Option<&str>, Error> {

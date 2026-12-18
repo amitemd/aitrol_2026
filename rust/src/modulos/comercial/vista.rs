@@ -56,6 +56,9 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     let aprobaciones = if matches!(registro, Registro::OrdenCompra) && acciones.aprobaciones {
         r#"<a class="btn btn-outline-primary" href="/compras/ordenes-compra/aprobaciones">Aprobaciones</a>"#
     } else { "" };
+    let solicitudes = if matches!(registro, Registro::OrdenCompra) {
+        r#"<a class="btn btn-outline-primary" href="/compras/solicitudes">Solicitudes</a><a class="btn btn-outline-primary" href="/compras/presupuestos">Presupuestos</a>"#
+    } else { "" };
     let bandeja = if acciones.bandeja_sri && matches!(registro, Registro::Venta | Registro::RetencionCompra) {
         let tipo = if matches!(registro, Registro::Venta) { "facturas" } else { "retenciones" };
         format!(r#"<a class="btn btn-outline-primary" href="{}?tipo={tipo}" data-workspace-link="tributario.comprobantes-electronicos.{tipo}" data-workspace-label="Comprobantes electrónicos" data-workspace-forward>Comprobantes electrónicos</a>"#,super::electronicos::RUTA)
@@ -75,7 +78,7 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
       <div class="container-fluid d-flex flex-nowrap flex-md-wrap align-items-center justify-content-between gap-2 gap-md-3">
       <div class="d-flex align-items-center gap-2 gap-md-3 listado-cabecera-titulo"><span class="clientes-icono" aria-hidden="true"><i class="bi {icono}"></i></span>
       <div><h1 class="mb-0 fs-3 fw-semibold">{titulo}</h1><p class="mb-0 text-body-secondary">{subtitulo}</p></div></div>
-      <div class="d-flex flex-wrap gap-2">{crear}{aprobaciones}{bandeja}{cuentas_hospitalarias}</div></div></div>
+      <div class="d-flex flex-wrap gap-2">{crear}{aprobaciones}{solicitudes}{bandeja}{cuentas_hospitalarias}</div></div></div>
       <div class="app-content"><div class="container-fluid"><div class="card clientes-directorio" data-ajax-list>
       <form action="{ruta}" method="get" class="row g-2 align-items-end m-0 p-3 border-bottom" role="search" data-ajax-search>
         <div class="col-12 col-sm-5 col-lg-4"><label class="form-label" for="q">Buscar</label>
@@ -297,11 +300,12 @@ fn menu_documento(registro:Registro,ruta:&str,d:&Documento,acciones:&Acciones)->
         Registro::Venta=>!d.acciones.xml && !d.credito_total(),
         Registro::RetencionCompra|Registro::RetencionVenta=>true,
         Registro::Compra=>d.acciones.cotejada,
+        Registro::OrdenCompra=>true,
         _=>false,
     };
     if acciones.actualizar && anulable && !d.anulado {
         if !menu.is_empty(){menu.push_str(r#"<hr class="dropdown-divider my-1">"#);}
-        let etiqueta=if matches!(registro,Registro::Venta|Registro::Compra) {"Anular factura"} else {"Anular retención"};
+        let etiqueta=match registro { Registro::Venta|Registro::Compra =>"Anular factura", Registro::OrdenCompra=>"Anular orden", _=>"Anular retención" };
         agregar(&mut menu,&format!("{base}/anular"),etiqueta,"bi-x-circle",false);
     }
     crate::modulos::clientes::presentacion::menu_contextual(&format!("acciones-comercial-{id}"),&menu)

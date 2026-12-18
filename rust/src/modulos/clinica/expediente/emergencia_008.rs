@@ -61,12 +61,32 @@ fn campo<'a>(v: &'a Value, clave: &str) -> &'a str {
     v[clave].as_str().unwrap_or_default().trim()
 }
 
-fn local(db: &Conexion, col: &str) -> String {
+pub(super) fn local(db: &Conexion, col: &str) -> String {
     db.sql(
         "DATE_FORMAT(DATE_SUB(VALOR, INTERVAL 5 HOUR), '%Y-%m-%d %H:%i')",
         "to_char(VALOR AT TIME ZONE 'UTC' AT TIME ZONE 'America/Guayaquil', 'YYYY-MM-DD HH24:MI')",
     )
     .replace("VALOR", col)
+}
+
+/// Misma filiación y edad a la fecha del ingreso para todo el expediente.
+pub(super) fn paciente_pdf(db: &mut Conexion, empresa: u64, id: u64) -> Result<super::pdf::Paciente, Error> {
+    let a = admision(db, empresa, id, None)?;
+    let (valor, unidad) = impresion::edad(&a.nacimiento, &a.fecha);
+    Ok(super::pdf::Paciente {
+        empresa: a.empresa,
+        identificacion: a.identificacion,
+        nombres: a.nombres[2..].join(" ").trim().to_owned(),
+        apellidos: a.nombres[..2].join(" ").trim().to_owned(),
+        partes: a.nombres,
+        nacimiento: a.nacimiento,
+        sexo: a.sexo,
+        estancia: Some(id),
+        edad: format!("{valor} {unidad}").trim().into(),
+        ingreso: a.fecha,
+        admisionista: a.admisionista,
+        contacto: [a.telefono, a.celular, a.provincia, a.ciudad, a.direccion],
+    })
 }
 
 fn admision(

@@ -319,16 +319,16 @@ fn validar_lineas(datos: &Map<String, Value>, usa_iva_producto: bool) -> Result<
         .collect()
 }
 
-struct Linea {
-    producto: Option<u64>,
-    descripcion: String,
+pub(super) struct Linea {
+    pub(super) producto: Option<u64>,
+    pub(super) descripcion: String,
     inventariable: bool,
     cuenta_compra: Option<u64>,
-    cantidad: u64,
-    precio: u64,
-    tasa: u64,
-    subtotal: u64,
-    impuesto: u64,
+    pub(super) cantidad: u64,
+    pub(super) precio: u64,
+    pub(super) tasa: u64,
+    pub(super) subtotal: u64,
+    pub(super) impuesto: u64,
     descontada: bool,
     operacion: Option<u64>,
 }
@@ -343,10 +343,10 @@ pub(in crate::modulos) fn id_regla(valor: &Value) -> Option<u64> {
 fn preparar_lineas(
     db: &mut Conexion,
     empresa: u64,
-    entrada: &Entrada<'_>,
+    filas: &[Fila<'_>],
+    usa_iva_producto: bool,
 ) -> Result<Vec<Linea>, Error> {
-    let ids: BTreeSet<_> = entrada
-        .lineas
+    let ids: BTreeSet<_> = filas
         .iter()
         .filter_map(|fila| fila.producto)
         .collect();
@@ -371,10 +371,10 @@ fn preparar_lineas(
                 .map(|(id, nombre, tipo, iva, cuentas)| (id, (nombre, tipo, iva, cuentas))),
         );
     }
-    entrada.lineas.iter().enumerate().map(|(indice, fila)| {
+    filas.iter().enumerate().map(|(indice, fila)| {
         let producto = fila.producto.map(|id| catalogo.get(&id).ok_or_else(||
             campo(format!("lineas.{indice}.id_producto"), "Selecciona un producto activo de tu empresa."))).transpose()?;
-        let tasa = if entrada.usa_iva_producto {
+        let tasa = if usa_iva_producto {
             match producto.and_then(|p| p.2.as_deref()) {
                 Some("0" | "6" | "7") => 0,
                 Some("2") => 1200,
@@ -409,6 +409,16 @@ fn preparar_lineas(
     }).collect()
 }
 
+pub(super) fn preparar_lineas_solicitud(
+    db: &mut Conexion, empresa: u64, datos: &Map<String, Value>,
+) -> Result<Vec<Linea>, Error> {
+    let filas = validar_lineas(datos, false)?;
+    if filas.iter().any(|fila| fila.descuento != 0) {
+        return Err(campo("lineas", "Las solicitudes se presupuestan sin descuentos."));
+    }
+    preparar_lineas(db, empresa, &filas, false)
+}
+
 #[derive(Debug)]
 pub struct Guardada {
     pub id: u64,
@@ -421,6 +431,16 @@ pub struct Guardada {
 pub(super) fn guardar_orden(
     db: &mut Conexion, ambito: &Ambito, usuario: u64, responsable: &str, datos: &Value,
 ) -> Result<(u64, bool), Error> {
+    db.escritura(|db| {
+        bloquear_contexto(db, ambito)?;
+        guardar_orden_en_transaccion(db, ambito, usuario, responsable, datos, None)
+    })
+}
+
+pub(super) fn guardar_orden_en_transaccion(
+    db: &mut Conexion, ambito: &Ambito, usuario: u64, responsable: &str, datos: &Value,
+    solicitud: Option<(u64, u64)>,
+) -> Result<(u64, bool), Error> {
     let datos = datos.as_object().ok_or_else(|| campo("orden", "Completa los datos de la orden."))?;
     let fecha = requerido(datos,"fecha",10)?;
     if !fiscal::fecha_iso_valida(fecha) || fecha[..4].parse() != Ok(ambito.periodo) {
@@ -432,8 +452,7 @@ pub(super) fn guardar_orden(
     let entrada = Entrada { proveedor, bodega:None, numero, fecha, observacion:texto(datos,"observacion",500)?,
         usa_iva_producto:false, fiscal:Value::Null, lineas:validar_lineas(datos,false)? };
     let empresa=ambito.empresa;
-    db.escritura(|db| {
-        bloquear_contexto(db,ambito)?;
+    {
         use crate::modulos::configuracion::formularios::predeterminados::{self, Base};
         let mut fiscal = Value::Null;
         predeterminados::capturar(db, empresa, usuario, Base::OrdenCompra, datos, &mut fiscal)
@@ -445,10 +464,13 @@ pub(super) fn guardar_orden(
             tipo='ordenes-compra' AND emisor=? AND numero=? LIMIT 1",(empresa,proveedor,&entrada.numero))?.is_some() {
             return Err(Error::Conflicto("El proveedor ya tiene una orden con ese número."));
         }
-        let lineas = preparar_lineas(db,empresa,&entrada)?;
+        let lineas = preparar_lineas(db,empresa,&entrada.lineas,entrada.usa_iva_producto)?;
         let subtotal:u64=lineas.iter().map(|linea|linea.subtotal).sum();
         let impuesto:u64=lineas.iter().map(|linea|linea.impuesto).sum();
         let total=subtotal+impuesto;
+        if solicitud.is_some_and(|(_, reservado)| reservado != total) {
+            return Err(Error::Conflicto("El total de la orden debe coincidir con el presupuesto reservado."));
+        }
         let umbral:Option<u64>=db.exec_first("SELECT monto_minimo FROM com_politicas_aprobacion_compra
             WHERE id_empresa=? AND activa AND monto_minimo<=? FOR UPDATE",(empresa,total))?;
         let estado=umbral.map(|_|"pendiente");
@@ -468,8 +490,12 @@ pub(super) fn guardar_orden(
             db.exec_drop(&format!("INSERT INTO com_decisiones_orden_compra (id_empresa,id_orden,estado,id_usuario,responsable,monto_minimo,created_at)
                 VALUES (?,?,'pendiente',?,?,?,{marca})"),(empresa,id,usuario,responsable,umbral))?;
         }
+        if let Some((solicitud, _)) = solicitud {
+            db.exec_drop("UPDATE com_documentos SET id_solicitud_compra=? WHERE id_empresa=? AND id_sucursal=? AND id=?",
+                (solicitud, empresa, ambito.sucursal, id))?;
+        }
         Ok((id,umbral.is_some()))
-    })
+    }
 }
 
 pub fn guardar(
@@ -529,7 +555,7 @@ fn registrar_en_contexto(
         (empresa, entrada.proveedor, &entrada.numero, serie))?.is_some() {
         return Err(Error::Conflicto("El número ya está registrado para este tipo de documento y emisor."));
     }
-    let mut lineas = preparar_lineas(db, empresa, &entrada)?;
+    let mut lineas = preparar_lineas(db, empresa, &entrada.lineas, entrada.usa_iva_producto)?;
     let bodega = if lineas.iter().any(|linea| linea.inventariable) {
         let principal: u64 = db.exec_first(
             "SELECT id FROM inv_bodegas WHERE id_empresa = ? AND activo AND es_principal LIMIT 1 FOR UPDATE", (empresa,))?

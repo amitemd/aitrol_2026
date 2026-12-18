@@ -88,7 +88,7 @@ fn valor(v: &Value) -> String {
         _ => String::new(),
     }
 }
-fn edad(nacimiento: &str, ingreso: &str) -> (String, &'static str) {
+pub(super) fn edad(nacimiento: &str, ingreso: &str) -> (String, &'static str) {
     let (a, b) = (fecha(nacimiento), fecha(ingreso));
     if !aitrol::fiscal::fecha_iso_valida(a) || !aitrol::fiscal::fecha_iso_valida(b) || a > b {
         return (String::new(), "");

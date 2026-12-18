@@ -58,6 +58,7 @@ pub(in crate::modulos) struct Contexto<'a> {
     pub empresa: u64,
     pub usuario: u64,
     pub origen: &'a str,
+    pub cuenta: &'a Cuenta,
 }
 
 pub(super) async fn leer(
@@ -92,6 +93,18 @@ pub(in crate::modulos) async fn ejecutar_con_alcance(
     permiso: &'static str,
     accion: Accion,
     alcance: &'static str,
+    operacion: impl FnOnce(&mut Conexion, Contexto<'_>) -> Result<Response, Error> + Send + 'static,
+) -> Response {
+    ejecutar_con_requisitos(estado, headers, permiso, accion, vec![alcance], Vec::new(), operacion).await
+}
+
+pub(in crate::modulos) async fn ejecutar_con_requisitos(
+    estado: Estado,
+    headers: HeaderMap,
+    permiso: &'static str,
+    accion: Accion,
+    alcances: Vec<&'static str>,
+    permisos_adicionales: Vec<(&'static str, Accion)>,
     operacion: impl FnOnce(&mut Conexion, Contexto<'_>) -> Result<Response, Error> + Send + 'static,
 ) -> Response {
     if !host_valido(&estado, &headers) {
@@ -146,15 +159,15 @@ pub(in crate::modulos) async fn ejecutar_con_alcance(
         };
         let habilidad = abilities.as_deref()
             .and_then(|valor| serde_json::from_str::<Vec<String>>(valor).ok())
-            .is_some_and(|valores| valores.iter().any(|valor| valor == "*" || valor == alcance));
+            .is_some_and(|valores| valores.iter().any(|valor| valor == "*") || alcances.iter().all(|alcance| valores.iter().any(|valor| valor == alcance)));
         let autorizado = match accion {
             Accion::Administrar => cuenta.usuario.administrador,
             otra => cuenta.permiso(permiso, otra.permiso()),
         };
-        if !habilidad || !autorizado {
+        if !habilidad || !autorizado || !permisos_adicionales.iter().all(|(opcion, accion)| cuenta.permiso(opcion, accion.permiso())) {
             return Ok(limites(error_http(StatusCode::FORBIDDEN), restante));
         }
-        Ok::<_, Error>(limites(operacion(&mut db, Contexto { empresa, usuario, origen: &origen })
+        Ok::<_, Error>(limites(operacion(&mut db, Contexto { empresa, usuario, origen: &origen, cuenta: &cuenta })
             .unwrap_or_else(error), restante))
     }).await;
     privado(match resultado {
@@ -463,7 +476,7 @@ pub(super) fn descargar_csv(ruta: &str, contenido: String) -> Response {
         .into_response()
 }
 
-pub(super) fn paginado(
+pub(in crate::modulos) fn paginado(
     pagina: u64,
     limite: u64,
     total: u64,
