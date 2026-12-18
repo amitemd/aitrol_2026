@@ -159,7 +159,7 @@ async fn opciones(
 ) -> Response {
     administracion::ejecutar(estado,headers,Acceso::Operativo(ORDEN,"escribir"),false,move |db,sesion| {
         let base=match catalogo.as_str() {
-            "proveedores"=>"SELECT id,CONCAT(nombre,' · ',identificacion) FROM erp_proveedores WHERE id_empresa=? AND activo AND deleted_at IS NULL AND
+            "proveedores"|"terceros"=>"SELECT id,CONCAT(nombre,' · ',identificacion) FROM erp_proveedores WHERE id_empresa=? AND activo AND deleted_at IS NULL AND
                 (LOWER(nombre) LIKE ? OR LOWER(identificacion) LIKE ?) ORDER BY nombre,id",
             "productos"=>"SELECT id,CONCAT(codigo,' · ',nombre) FROM inv_productos WHERE id_empresa=? AND activo AND
                 (LOWER(nombre) LIKE ? OR LOWER(codigo) LIKE ?) ORDER BY nombre,id",

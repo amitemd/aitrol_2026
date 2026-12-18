@@ -114,6 +114,7 @@ pub fn rutas() -> axum::Router<Estado> {
     .merge(super::recepcion::rutas())
     .merge(super::orden::rutas())
     .merge(super::solicitudes::rutas())
+    .merge(super::acuerdos::rutas())
 }
 
 const ARCHIVOS_DIRECTORIOS: [(&str,&str,&str,&str,Registro); 8] = [
@@ -788,6 +789,15 @@ async fn atender(
                         corte_pago: ver_pagos.then_some(hoy.as_str()),
                         kardex: cuenta.permiso("inventarios.kardex.index","leer"), respaldo,
                     }).map_err(error_db)?
+                } else if matches!(registro,Registro::CotizacionVenta) {
+                    let oportunidad=if cuenta.permiso("clientes.crm","leer") {
+                        let texto=db.sql("CHAR","TEXT");
+                        db.exec_first(format!("SELECT o.id,o.titulo,CAST(c.valida_hasta AS {texto}),c.revision FROM crm_cotizaciones c JOIN crm_oportunidades o ON o.id_empresa=c.id_empresa AND o.id_sucursal=c.id_sucursal AND o.id=c.id_oportunidad WHERE c.id_empresa=? AND c.id_sucursal=? AND c.id_documento=?"),(empresa.id,contexto.id_sucursal().ok_or(Fallo::Sucursal)?,id)).map_err(error_db)?
+                    }else{None};
+                    vista::detalle_cotizacion(ruta,&detalle,oportunidad)
+                } else if matches!(registro,Registro::OrdenCompra) {
+                    let acuerdo=db.exec_first("SELECT a.id,a.numero FROM com_ordenes_acuerdo_compra v JOIN com_acuerdos_compra a ON a.id_empresa=v.id_empresa AND a.id_sucursal=v.id_sucursal AND a.id=v.id_acuerdo WHERE v.id_empresa=? AND v.id_sucursal=? AND v.id_orden=?",(empresa.id,contexto.id_sucursal().ok_or(Fallo::Sucursal)?,id)).map_err(error_db)?;
+                    vista::detalle_orden_acuerdo(ruta,&detalle,cuenta.permiso(registro.permiso(),"actualizar"),acuerdo)
                 } else {
                     vista::detalle(registro, ruta, &detalle, cuenta.permiso(registro.permiso(), "actualizar")
                         && (!matches!(registro, Registro::DevolucionCompra | Registro::NotaCreditoCompra) || puede_reponer))

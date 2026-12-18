@@ -398,7 +398,19 @@ final readonly class ComercialController
         $verRespaldo = $visorFactura && $modulo === 'compras' && $request->boolean('respaldo');
         abort_if($verRespaldo && ! $documento['tiene_respaldo'], 404, 'Esta compra todavía no tiene un PDF o una imagen de respaldo.');
 
-        return view('comercial::detalle', compact('modulo', 'seccion', 'documento', 'visorFactura', 'verRespaldo') + $datosVisor);
+        $oportunidadCrm = null;
+        if ($modulo === 'ventas' && $seccion === 'cotizaciones' && Gate::allows('permiso', ['clientes.crm', 'leer'])) {
+            $oportunidadCrm = DB::table('crm_cotizaciones as c')->join('crm_oportunidades as o', fn ($q) => $q->on('o.id_empresa', '=', 'c.id_empresa')->on('o.id_sucursal', '=', 'c.id_sucursal')->on('o.id', '=', 'c.id_oportunidad'))
+                ->where('c.id_empresa', $registro->id_empresa)->where('c.id_sucursal', $contexto->sucursal()->id)->where('c.id_documento', $registro->id)
+                ->first(['o.id', 'o.titulo', 'c.valida_hasta', 'c.revision']);
+        }
+        $acuerdoCompra = null;
+        if ($modulo === 'compras' && $seccion === 'ordenes-compra') {
+            $acuerdoCompra = DB::table('com_ordenes_acuerdo_compra as v')->join('com_acuerdos_compra as a', fn ($q) => $q->on('a.id_empresa', '=', 'v.id_empresa')->on('a.id_sucursal', '=', 'v.id_sucursal')->on('a.id', '=', 'v.id_acuerdo'))
+                ->where('v.id_empresa', $registro->id_empresa)->where('v.id_sucursal', $contexto->sucursal()->id)->where('v.id_orden', $registro->id)->first(['a.id', 'a.numero']);
+        }
+
+        return view('comercial::detalle', compact('modulo', 'seccion', 'documento', 'visorFactura', 'verRespaldo', 'oportunidadCrm', 'acuerdoCompra') + $datosVisor);
     }
 
     public function formularioCobro(int $registro, CobroFacturaVenta $cobros): View

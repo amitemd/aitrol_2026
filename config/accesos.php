@@ -62,6 +62,7 @@ return [
     ...$accesosActivos,
     'clientes' => 'Clientes · todo el módulo',
     'clientes.lista' => 'Clientes · lista',
+    'clientes.crm' => 'Clientes · CRM y oportunidades',
     'pacientes.reportes' => 'Pacientes · reportes operativos',
     'clientes.documentos' => 'Clientes · todos los documentos',
     ...array_map(fn (string $titulo): string => 'Clientes · '.$titulo, (require __DIR__.'/clientes.php')['secciones']),

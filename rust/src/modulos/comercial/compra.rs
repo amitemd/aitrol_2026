@@ -319,16 +319,16 @@ fn validar_lineas(datos: &Map<String, Value>, usa_iva_producto: bool) -> Result<
         .collect()
 }
 
-pub(super) struct Linea {
-    pub(super) producto: Option<u64>,
-    pub(super) descripcion: String,
+pub(in crate::modulos) struct Linea {
+    pub(in crate::modulos) producto: Option<u64>,
+    pub(in crate::modulos) descripcion: String,
     inventariable: bool,
     cuenta_compra: Option<u64>,
-    pub(super) cantidad: u64,
-    pub(super) precio: u64,
-    pub(super) tasa: u64,
-    pub(super) subtotal: u64,
-    pub(super) impuesto: u64,
+    pub(in crate::modulos) cantidad: u64,
+    pub(in crate::modulos) precio: u64,
+    pub(in crate::modulos) tasa: u64,
+    pub(in crate::modulos) subtotal: u64,
+    pub(in crate::modulos) impuesto: u64,
     descontada: bool,
     operacion: Option<u64>,
 }
@@ -415,6 +415,16 @@ pub(super) fn preparar_lineas_solicitud(
     let filas = validar_lineas(datos, false)?;
     if filas.iter().any(|fila| fila.descuento != 0) {
         return Err(campo("lineas", "Las solicitudes se presupuestan sin descuentos."));
+    }
+    preparar_lineas(db, empresa, &filas, false)
+}
+
+pub(in crate::modulos) fn preparar_lineas_sin_descuento(
+    db: &mut Conexion, empresa: u64, datos: &Map<String, Value>,
+) -> Result<Vec<Linea>, Error> {
+    let filas = validar_lineas(datos, false)?;
+    if datos["lineas"].as_array().is_some_and(|filas| filas.iter().any(|fila| fila.get("descuento").is_some())) {
+        return Err(campo("lineas", "Revisa los campos del documento."));
     }
     preparar_lineas(db, empresa, &filas, false)
 }

@@ -142,6 +142,7 @@ pub fn rutas() -> Router<Estado> {
             Query(filtros): Query<HashMap<String,String>>| procesar(estado,headers,COMPROBANTES,Consulta::Comprobantes(filtros))))
         .route("/clientes/documentos/notas-de-venta", get(|State(estado): State<Estado>, headers: HeaderMap|
             procesar(estado,headers,NOTAS_VENTA,Consulta::NotasVenta)))
+        .merge(super::crm::rutas())
         .route("/clientes", get(listar).post(crear))
         .route("/clientes/create", get(formulario_alta))
         .route(

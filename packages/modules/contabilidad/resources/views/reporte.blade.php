@@ -77,7 +77,7 @@
                     @foreach ($totales as $campo => $valor)
                         <div class="col-6 col-md-4 col-xl-3">
                             <div class="bg-body-tertiary rounded border p-2 h-100">
-                                <dt class="small text-body-secondary">{{ $etiquetas[$campo] ?? $campo }}</dt><dd class="mb-0 fw-semibold">{{ $valor }}</dd>
+                                <dt class="small text-body-secondary">{{ $etiquetas[$campo] ?? $campo }}</dt><dd class="mb-0 fw-semibold">@if ($balance !== null) @include('contabilidad::balance-importe', ['importe' => $valor, 'tipoSaldo' => 'Negativo']) @else {{ $valor }} @endif</dd>
                             </div>
                         </div>
                     @endforeach

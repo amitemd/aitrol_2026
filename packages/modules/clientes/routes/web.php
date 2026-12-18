@@ -1,10 +1,25 @@
 <?php
 
 use Aitrol\Clientes\Infrastructure\Http\ClienteWebController;
+use Aitrol\Clientes\Infrastructure\Http\CrmController;
 use Aitrol\Comercial\Infrastructure\Http\ComercialController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(['web', 'auth', 'auth.session', 'empresa'])->group(function (): void {
+    Route::prefix('clientes/crm')->group(function (): void {
+        Route::get('/', [CrmController::class, 'index'])->middleware('permiso:clientes.crm,leer')->name('clientes.crm');
+        Route::get('/crear', [CrmController::class, 'create'])->middleware('permiso:clientes.crm,escribir')->name('clientes.crm.crear');
+        Route::get('/agenda', [CrmController::class, 'agenda'])->middleware('permiso:clientes.crm,leer')->name('clientes.crm.agenda');
+        Route::get('/clientes', [CrmController::class, 'clientes'])->middleware('permiso:clientes.crm,leer')->name('clientes.crm.clientes');
+        Route::post('/', [CrmController::class, 'store'])->middleware('permiso:clientes.crm,escribir')->name('clientes.crm.store');
+        Route::get('/{oportunidad}', [CrmController::class, 'show'])->whereNumber('oportunidad')->middleware('permiso:clientes.crm,leer')->name('clientes.crm.show');
+        Route::post('/{oportunidad}', [CrmController::class, 'update'])->whereNumber('oportunidad')->middleware('permiso:clientes.crm,actualizar')->name('clientes.crm.update');
+        Route::post('/{oportunidad}/etapa', [CrmController::class, 'etapa'])->whereNumber('oportunidad')->middleware('permiso:clientes.crm,actualizar')->name('clientes.crm.etapa');
+        Route::get('/{oportunidad}/cotizaciones/crear', [CrmController::class, 'nuevaCotizacion'])->whereNumber('oportunidad')->middleware(['permiso:clientes.crm,actualizar', 'permiso:ventas.cotizaciones.index,leer', 'permiso:ventas.cotizaciones.index,escribir'])->name('clientes.crm.cotizaciones.crear');
+        Route::post('/{oportunidad}/cotizaciones', [CrmController::class, 'guardarCotizacion'])->whereNumber('oportunidad')->middleware(['permiso:clientes.crm,actualizar', 'permiso:ventas.cotizaciones.index,leer', 'permiso:ventas.cotizaciones.index,escribir'])->name('clientes.crm.cotizaciones.store');
+        Route::post('/{oportunidad}/actividades', [CrmController::class, 'agendar'])->whereNumber('oportunidad')->middleware('permiso:clientes.crm,actualizar')->name('clientes.crm.agendar');
+        Route::post('/{oportunidad}/actividades/{actividad}/completar', [CrmController::class, 'completar'])->whereNumber('oportunidad')->whereNumber('actividad')->middleware('permiso:clientes.crm,actualizar')->name('clientes.crm.completar');
+    });
     Route::get('/clientes', [ClienteWebController::class, 'index'])->middleware('permiso:clientes.lista,leer')->name('clientes.index');
     Route::get('/clientes/create', [ClienteWebController::class, 'create'])->middleware('permiso:clientes.lista,escribir')->name('clientes.create');
     Route::get('/clientes/{cliente}', [ClienteWebController::class, 'show'])

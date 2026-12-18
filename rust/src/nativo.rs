@@ -1220,6 +1220,189 @@ mod pruebas {
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test]
     #[ignore = "requiere la base PostgreSQL descartable aitrol_pruebas con las migraciones de Laravel"]
+    async fn crm_funciona_en_postgresql() {
+        use std::io::{Read, Write};
+        use crate::modulos::empresas::insertar_id;
+        let perfil=std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+        let valores:HashMap<_,_>=dotenvy::from_path_iter(perfil).unwrap().map(Result::unwrap).collect();
+        assert_eq!(valores["DB_HOST"],"127.0.0.1");
+        assert_eq!(valores["DB_DATABASE"],"aitrol_pruebas");
+        let base=configurar_base(&valores).unwrap();
+        let mut estado=estado_prueba();
+        estado.base=base.clone();
+        let mut db=Conexion::abrir(base.clone()).unwrap();
+        let (propio,ajeno,lector,segunda)=crate::modulos::rrhh::pruebas::datos(&mut db);
+        let empresa:u64=db.exec_first("SELECT id_empresa FROM users WHERE id=?",(propio,)).unwrap().unwrap();
+        let sucursal:u64=db.exec_first("SELECT id FROM erp_sucursales WHERE id_empresa=? AND codigo='PRINCIPAL'",(empresa,)).unwrap().unwrap();
+        let persona=insertar_id(&mut db,"INSERT INTO personas (nombre) VALUES ('Cliente CRM de prueba')",()).unwrap();
+        let cliente=insertar_id(&mut db,"INSERT INTO erp_clientes (id_empresa,id_persona) VALUES (?,?)",(empresa,persona)).unwrap();
+        let otra_empresa:u64=db.exec_first("SELECT id_empresa FROM users WHERE id=?",(ajeno,)).unwrap().unwrap();
+        let producto=insertar_id(&mut db,"INSERT INTO inv_productos (id_empresa,codigo,nombre,unidad) VALUES (?,'CRM-01','Capacitación','unidad')",(empresa,)).unwrap();
+        let producto_ajeno=insertar_id(&mut db,"INSERT INTO inv_productos (id_empresa,codigo,nombre,unidad) VALUES (?,'CRM-02','Producto externo','unidad')",(otra_empresa,)).unwrap();
+        drop(db);
+        let sesion=|a| emitir_sesion(&estado,&HeaderMap::new(),a,false).headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
+        let (propia,externa,limitada)=(sesion(propio),sesion(ajeno),sesion(lector));
+        let router=Router::new().merge(crate::modulos::clientes::http::rutas()).merge(crate::modulos::comercial::http::rutas()).route("/configuraciones/contexto-operativo",post(panel::http::contexto)).with_state(estado);
+        let socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let direccion=socket.local_addr().unwrap();
+        let servidor=tokio::spawn(async move{axum::serve(socket,router).await.unwrap()});
+        tokio::task::spawn_blocking(move||{
+            let mut db=Conexion::abrir(base).unwrap();
+            let pedir=|metodo:&str,ruta:&str,cookie:&str,cuerpo:&str,codigo:u16,json:bool|{
+                let mut tcp=std::net::TcpStream::connect(direccion).unwrap();
+                tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                let tipo=if cuerpo.starts_with('{'){"application/json"}else{"application/x-www-form-urlencoded"};
+                let aceptar=if json{"application/json"}else{"text/html"};
+                write!(tcp,"{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {cookie}\r\nAccept: {aceptar}\r\nContent-Type: {tipo}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}",cuerpo.len()).unwrap();
+                let mut respuesta=String::new();tcp.read_to_string(&mut respuesta).unwrap();
+                assert!(respuesta.starts_with(&format!("HTTP/1.1 {codigo} ")),"{metodo} {ruta}: {respuesta:.600}");
+                respuesta.split_once("\r\n\r\n").unwrap().1.to_owned()
+            };
+            pedir("POST","/configuraciones/contexto-operativo",&propia,&format!("id_sucursal={sucursal}"),302,false);
+            let ruta="/clientes/crm";
+            let datos=serde_json::json!({"titulo":"Venta equipos","prospecto":"Prospecto CRM","importe":"1000.00","fecha_prevista":"2026-12-31"});
+            let alta=pedir("POST",ruta,&propia,&datos.to_string(),201,true);
+            let id=serde_json::from_str::<serde_json::Value>(&alta).unwrap()["data"]["id"].as_u64().unwrap();
+            let ficha=format!("{ruta}/{id}");
+            assert!(pedir("GET",ruta,&propia,"",200,false).contains("Pipeline por etapa"));
+            let lista=serde_json::from_str::<serde_json::Value>(&pedir("GET",ruta,&propia,"",200,true)).unwrap();
+            assert_eq!(lista["resumen"][0]["ponderado"],10000);
+            pedir("POST",&format!("{ficha}/etapa"),&propia,r#"{"etapa":"ganada","etapa_anterior":"prospecto"}"#,422,true);
+            pedir("POST",&format!("{ficha}/etapa"),&propia,r#"{"etapa":"propuesta","etapa_anterior":"prospecto"}"#,200,true);
+            pedir("POST",&format!("{ficha}/etapa"),&propia,r#"{"etapa":"negociacion","etapa_anterior":"prospecto"}"#,409,true);
+            pedir("POST",&format!("{ficha}/actividades"),&propia,r#"{"tipo":"llamada","fecha":"2026-12-17","descripcion":"Seguimiento"}"#,201,true);
+            let agenda=serde_json::from_str::<serde_json::Value>(&pedir("GET",&format!("{ruta}/agenda?estado=vencidas"),&propia,"",200,true)).unwrap();
+            assert_eq!(agenda["total"],1);
+            assert_eq!(agenda["data"][0]["vencida"],true);
+            let actividad:u64=db.exec_first("SELECT id FROM crm_actividades WHERE id_oportunidad=? AND tipo='llamada'",(id,)).unwrap().unwrap();
+            pedir("POST",&format!("{ficha}/actividades/{actividad}/completar"),&propia,r#"{"resultado":"Aceptada"}"#,200,true);
+            pedir("POST",&format!("{ficha}/actividades/{actividad}/completar"),&propia,r#"{"resultado":"Duplicada"}"#,409,true);
+            let agenda=serde_json::from_str::<serde_json::Value>(&pedir("GET",&format!("{ruta}/agenda?estado=completadas"),&propia,"",200,true)).unwrap();
+            assert_eq!(agenda["total"],1);
+            let mut vinculo=datos;vinculo["id_cliente"]=serde_json::json!(cliente);
+            pedir("POST",&ficha,&propia,&vinculo.to_string(),200,true);
+            let cotizar=format!("{ficha}/cotizaciones");
+            assert!(pedir("GET",&format!("{cotizar}/crear"),&propia,"",200,false).contains("Nueva cotización comercial"));
+            let catalogo=serde_json::from_str::<serde_json::Value>(&pedir("GET","/ventas/cotizaciones/opciones/productos?q=CRM",&propia,"",200,true)).unwrap();
+            assert_eq!(catalogo["results"].as_array().unwrap().len(),1);
+            assert_eq!(catalogo["results"][0]["id"],producto);
+            let cotizacion=serde_json::json!({"clave_operacion":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","fecha":"2026-12-18","valida_hasta":"2027-01-02","lineas":[{"descripcion":"Instalación","cantidad":"2","precio":"125","tasa":"15"},{"id_producto":producto,"cantidad":"1","precio":"50","tasa":"0"}]});
+            let mut vencida=cotizacion.clone();vencida["valida_hasta"]=serde_json::json!("2026-12-17");
+            pedir("POST",&cotizar,&propia,&vencida.to_string(),422,true);
+            let mut ajena=cotizacion.clone();ajena["lineas"][1]["id_producto"]=serde_json::json!(producto_ajeno);
+            pedir("POST",&cotizar,&propia,&ajena.to_string(),422,true);
+            let guardada=serde_json::from_str::<serde_json::Value>(&pedir("POST",&cotizar,&propia,&cotizacion.to_string(),201,true)).unwrap();
+            let documento=guardada["data"]["id"].as_u64().unwrap();
+            let repetida=serde_json::from_str::<serde_json::Value>(&pedir("POST",&cotizar,&propia,&cotizacion.to_string(),200,true)).unwrap();
+            assert_eq!(repetida["data"]["id"],documento);
+            assert_eq!(db.exec_first::<(u64,u64,u64),_>("SELECT subtotal,impuesto,total FROM com_documentos WHERE id_empresa=? AND id=? AND tipo='cotizaciones'",(empresa,documento)).unwrap(),Some((30000,3750,33750)));
+            assert_eq!(db.exec_first::<(String,u64),_>("SELECT descripcion,total FROM com_lineas WHERE id_empresa=? AND id_documento=? AND id_producto=?",(empresa,documento,producto)).unwrap(),Some(("Capacitación".to_string(),5000)));
+            let ficha_json=serde_json::from_str::<serde_json::Value>(&pedir("GET",&ficha,&propia,"",200,true)).unwrap();
+            assert_eq!(ficha_json["cotizaciones"][0]["total"],33750);
+            assert!(pedir("GET",&ficha,&propia,"",200,false).contains("Cotizaciones vinculadas"));
+            assert!(pedir("GET",&format!("/ventas/cotizaciones/{documento}"),&propia,"",200,false).contains("Oportunidad de origen"));
+            let mut revision=cotizacion.clone();revision["clave_operacion"]=serde_json::json!("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+            pedir("POST",&cotizar,&propia,"clave_operacion=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&fecha=2026-12-18&valida_hasta=2027-01-02&lineas%5B0%5D%5Bdescripcion%5D=Servicio&lineas%5B0%5D%5Bcantidad%5D=1&lineas%5B0%5D%5Bprecio%5D=50&lineas%5B0%5D%5Btasa%5D=0",303,false);
+            let mut otro_cliente=vinculo;otro_cliente["id_cliente"]=serde_json::Value::Null;
+            pedir("POST",&ficha,&propia,&otro_cliente.to_string(),422,true);
+            pedir("POST",&format!("{ficha}/etapa"),&propia,r#"{"etapa":"ganada","etapa_anterior":"propuesta"}"#,200,true);
+            revision["clave_operacion"]=serde_json::json!("cccccccccccccccccccccccccccccccc");
+            pedir("POST",&cotizar,&propia,&revision.to_string(),409,true);
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM crm_cotizaciones WHERE id_empresa=? AND id_oportunidad=?",(empresa,id)).unwrap(),Some(2));
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM inv_operaciones WHERE id_empresa=?",(empresa,)).unwrap(),Some(0));
+            assert!(pedir("GET",&ficha,&propia,"",200,false).contains("Ganada"));
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM co_asientos WHERE id_empresa=?",(empresa,)).unwrap(),Some(0));
+            pedir("POST","/configuraciones/contexto-operativo",&propia,&format!("id_sucursal={segunda}"),302,false);
+            pedir("GET",&ficha,&propia,"",404,true);
+            let agenda=serde_json::from_str::<serde_json::Value>(&pedir("GET",&format!("{ruta}/agenda?estado=todas"),&propia,"",200,true)).unwrap();
+            assert_eq!(agenda["total"],0);
+            pedir("GET",&ficha,&externa,"",404,true);
+            pedir("POST",&cotizar,&externa,&cotizacion.to_string(),404,true);
+            pedir("POST","/configuraciones/contexto-operativo",&limitada,&format!("id_sucursal={sucursal}"),302,false);
+            pedir("GET",ruta,&limitada,"",403,true);
+        }).await.unwrap();
+        servidor.abort();
+    }
+
+    #[tokio::test]
+    #[ignore = "requiere la base PostgreSQL descartable aitrol_pruebas con las migraciones de Laravel"]
+    async fn acuerdos_compra_funcionan_en_postgresql() {
+        use std::io::{Read, Write};
+        use crate::modulos::empresas::insertar_id;
+        let perfil=std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+        let valores:HashMap<_,_>=dotenvy::from_path_iter(perfil).unwrap().map(Result::unwrap).collect();
+        assert_eq!(valores["DB_HOST"],"127.0.0.1");
+        assert_eq!(valores["DB_DATABASE"],"aitrol_pruebas");
+        let base=configurar_base(&valores).unwrap();let mut estado=estado_prueba();estado.base=base.clone();
+        let mut db=Conexion::abrir(base.clone()).unwrap();
+        let (creador,ajeno,lector,segunda)=crate::modulos::rrhh::pruebas::datos(&mut db);
+        let empresa:u64=db.exec_first("SELECT id_empresa FROM users WHERE id=?",(creador,)).unwrap().unwrap();
+        let otra_empresa:u64=db.exec_first("SELECT id_empresa FROM users WHERE id=?",(ajeno,)).unwrap().unwrap();
+        let sucursal:u64=db.exec_first("SELECT id FROM erp_sucursales WHERE id_empresa=? AND codigo='PRINCIPAL'",(empresa,)).unwrap().unwrap();
+        let revisor=insertar_id(&mut db,"INSERT INTO users (id_empresa,name,email,is_admin,password) VALUES (?,'Revisor',?,TRUE,'sesion sintetica')",(empresa,format!("revisor-acuerdos-{empresa}@example.invalid"))).unwrap();
+        let crear_proveedor=|db:&mut Conexion,empresa:u64|{
+            let persona=insertar_id(db,"INSERT INTO personas (nombre) VALUES ('Proveedor de prueba')",()).unwrap();
+            insertar_id(db,"INSERT INTO erp_proveedores (id_empresa,id_persona,tipo_identificacion,identificacion,nombre) VALUES (?,?,'ruc',?,'Proveedor de prueba')",(empresa,persona,format!("7{empresa:012}"))).unwrap()
+        };
+        let proveedor=crear_proveedor(&mut db,empresa);let proveedor_ajeno=crear_proveedor(&mut db,otra_empresa);
+        let producto=insertar_id(&mut db,"INSERT INTO inv_productos (id_empresa,codigo,nombre,unidad) VALUES (?,'AC-01','Material de prueba','UN')",(empresa,)).unwrap();
+        let producto_ajeno=insertar_id(&mut db,"INSERT INTO inv_productos (id_empresa,codigo,nombre,unidad) VALUES (?,'AC-02','Material ajeno','UN')",(otra_empresa,)).unwrap();
+        drop(db);
+        let sesion=|a|emitir_sesion(&estado,&HeaderMap::new(),a,false).headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
+        let (propia,revision,externa,limitada)=(sesion(creador),sesion(revisor),sesion(ajeno),sesion(lector));
+        let router=Router::new().merge(crate::modulos::comercial::http::rutas()).route("/configuraciones/contexto-operativo",post(panel::http::contexto)).with_state(estado);
+        let socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let direccion=socket.local_addr().unwrap();
+        let servidor=tokio::spawn(async move{axum::serve(socket,router).await.unwrap()});
+        tokio::task::spawn_blocking(move||{
+            let mut db=Conexion::abrir(base).unwrap();
+            let pedir=|metodo:&str,ruta:&str,cookie:&str,cuerpo:&str,codigo:u16,json:bool|{
+                let mut tcp=std::net::TcpStream::connect(direccion).unwrap();tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                let tipo=if cuerpo.starts_with('{'){"application/json"}else{"application/x-www-form-urlencoded"};let aceptar=if json{"application/json"}else{"text/html"};
+                write!(tcp,"{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {cookie}\r\nAccept: {aceptar}\r\nContent-Type: {tipo}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}",cuerpo.len()).unwrap();
+                let mut respuesta=String::new();tcp.read_to_string(&mut respuesta).unwrap();assert!(respuesta.starts_with(&format!("HTTP/1.1 {codigo} ")),"{metodo} {ruta}: {respuesta:.700}");respuesta.split_once("\r\n\r\n").unwrap().1.to_owned()
+            };
+            for cookie in [&propia,&revision,&limitada]{pedir("POST","/configuraciones/contexto-operativo",cookie,&format!("id_sucursal={sucursal}"),302,false);}
+            let ruta="/compras/acuerdos";
+            assert!(pedir("GET",&format!("{ruta}/crear"),&propia,"",200,false).contains("Nuevo acuerdo marco"));
+            let datos=serde_json::json!({"numero":"MARCO-01","id_proveedor":proveedor,"vigente_desde":"2026-12-01","vigente_hasta":"2026-12-31","lineas":[{"id_producto":producto,"cantidad":"10","precio":"12.50","tasa":"15"}]});
+            let mut ajenos=datos.clone();ajenos["id_proveedor"]=serde_json::json!(proveedor_ajeno);pedir("POST",ruta,&propia,&ajenos.to_string(),422,true);
+            ajenos=datos.clone();ajenos["lineas"][0]["id_producto"]=serde_json::json!(producto_ajeno);pedir("POST",ruta,&propia,&ajenos.to_string(),422,true);
+            let id=serde_json::from_str::<serde_json::Value>(&pedir("POST",ruta,&propia,&datos.to_string(),201,true)).unwrap()["data"]["id"].as_u64().unwrap();
+            let ficha=format!("{ruta}/{id}");let liberar=format!("{ficha}/liberar");
+            pedir("POST",ruta,&propia,&datos.to_string(),422,true);
+            let linea:u64=db.exec_first("SELECT id FROM com_lineas_acuerdo_compra WHERE id_acuerdo=?",(id,)).unwrap().unwrap();
+            assert!(pedir("GET",&ficha,&propia,"",200,false).contains("Cantidades contratadas y utilizadas"));
+            let mut pedido=serde_json::json!({"clave_operacion":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","fecha":"2026-12-18","cantidades":{(linea.to_string()):"4"}});
+            pedir("POST",&liberar,&propia,&pedido.to_string(),409,true);
+            pedir("POST",&format!("{ficha}/activar"),&propia,"",200,true);
+            let mut vencido=pedido.clone();vencido["fecha"]=serde_json::json!("2027-01-01");pedir("POST",&liberar,&propia,&vencido.to_string(),422,true);
+            db.exec_drop("INSERT INTO com_politicas_aprobacion_compra (id_empresa,activa,monto_minimo) VALUES (?,TRUE,1)",(empresa,)).unwrap();
+            let orden=serde_json::from_str::<serde_json::Value>(&pedir("POST",&liberar,&propia,&pedido.to_string(),201,true)).unwrap()["data"]["id"].as_u64().unwrap();
+            let reintento=serde_json::from_str::<serde_json::Value>(&pedir("POST",&liberar,&propia,&pedido.to_string(),200,true)).unwrap();assert_eq!(reintento["data"]["id"],orden);
+            assert_eq!(db.exec_first::<(u64,String),_>("SELECT total,estado_aprobacion FROM com_documentos WHERE id=?",(orden,)).unwrap(),Some((5750,"pendiente".into())));
+            assert!(pedir("GET",&format!("/compras/ordenes-compra/{orden}"),&propia,"",200,false).contains("Acuerdo marco de origen"));
+            let disponible=|cookie:&str|serde_json::from_str::<serde_json::Value>(&pedir("GET",&ficha,cookie,"",200,true)).unwrap()["data"]["lineas"][0]["disponible"].as_u64().unwrap();
+            assert_eq!(disponible(&propia),6000);
+            pedido["clave_operacion"]=serde_json::json!("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");pedido["cantidades"][linea.to_string()]=serde_json::json!("7");pedir("POST",&liberar,&propia,&pedido.to_string(),422,true);
+            pedir("POST",&format!("/compras/ordenes-compra/{orden}/aprobacion"),&revision,r#"{"decision":"rechazada","motivo":"Cambio de requerimiento"}"#,200,true);
+            assert_eq!(disponible(&propia),10000);
+            pedir("POST",&liberar,&propia,&format!("clave_operacion=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&fecha=2026-12-18&cantidades%5B{linea}%5D=7"),303,false);
+            let segunda_orden:u64=db.exec_first("SELECT id_orden FROM com_ordenes_acuerdo_compra WHERE id_empresa=? AND id_acuerdo=? AND secuencia=2",(empresa,id)).unwrap().unwrap();
+            pedir("POST",&format!("/compras/ordenes-compra/{segunda_orden}/aprobacion"),&revision,r#"{"decision":"aprobada"}"#,200,true);
+            assert_eq!(disponible(&propia),3000);
+            pedir("POST",&format!("/compras/ordenes-compra/{segunda_orden}/anular"),&propia,r#"{"motivo":"Cancelación del pedido"}"#,200,true);
+            assert_eq!(disponible(&propia),10000);
+            pedir("POST",&format!("{ficha}/cerrar"),&propia,r#"{"motivo":"Fin del contrato"}"#,200,true);
+            pedido["clave_operacion"]=serde_json::json!("cccccccccccccccccccccccccccccccc");pedir("POST",&liberar,&propia,&pedido.to_string(),409,true);
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM com_ordenes_acuerdo_compra WHERE id_empresa=?",(empresa,)).unwrap(),Some(2));
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM co_asientos WHERE id_empresa=?",(empresa,)).unwrap(),Some(0));
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM inv_operaciones WHERE id_empresa=?",(empresa,)).unwrap(),Some(0));
+            pedir("POST","/configuraciones/contexto-operativo",&propia,&format!("id_sucursal={segunda}"),302,false);pedir("GET",&ficha,&propia,"",404,true);pedir("GET",&ficha,&externa,"",404,true);pedir("GET",ruta,&limitada,"",403,true);
+        }).await.unwrap();servidor.abort();
+    }
+
+    #[tokio::test]
+    #[ignore = "requiere la base PostgreSQL descartable aitrol_pruebas con las migraciones de Laravel"]
     async fn rrhh_funciona_en_postgresql() {
         use std::io::{Read, Write};
         use std::sync::atomic::{AtomicBool, Ordering};

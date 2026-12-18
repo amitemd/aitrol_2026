@@ -2,6 +2,79 @@
 
 Corte de evaluación: 18 de diciembre de 2026. Referentes: Odoo 19, SAP Business One y SAP Cloud ERP, Microsoft Dynamics 365, Acumatica, Oracle Fusion Cloud y Siigo Contífico.
 
+## Actualización: acuerdos marco y objetivo de catálogo combinado
+
+[Consultar gráfico actualizado](outputs/estado-erp-grafico.png) · [Explorar matriz interactiva](outputs/comparativo-erp-aitrol-2026.html).
+
+La capacidad de acuerdos marco pasa de pendiente a integrada en Laravel y Rust. Comprende captura de proveedor, productos y cantidades negociadas, precios e impuestos pactados, vigencia, activación y cierre, generación parcial de órdenes, control del saldo disponible, historial bidireccional y reglas existentes de aprobación de compras. El rechazo o la anulación de una orden libera las cantidades. Permanecen pendientes los contratos por valor, escalas de precio, modificaciones versionadas y colaboración externa.
+
+| Referente | Puntos de 46 | Cobertura funcional | Puntos faltantes | Brecha relativa | Capacidades por alcanzar |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Aitrol 2026** | **27** | **58,7 %** | — | — | — |
+| Odoo | 45 | 97,8 % | 19 | 42,2 % | 13 |
+| Dynamics 365 | 44 | 95,7 % | 18 | 40,9 % | 12 |
+| Oracle NetSuite | 43 | 93,5 % | 18 | 41,9 % | 12 |
+| SAP | 41 | 89,1 % | 15 | 36,6 % | 12 |
+| Oracle Fusion | 41 | 89,1 % | 15 | 36,6 % | 12 |
+| Acumatica | 41 | 89,1 % | 16 | 39,0 % | 12 |
+| ERPNext | 41 | 89,1 % | 15 | 36,6 % | 11 |
+| Siigo Contífico | 23 | 50,0 % | 6 | 26,1 % | 5 |
+| **Catálogo combinado de los ocho referentes** | **46** | **100 %** | **19** | **41,3 %** | **13** |
+
+El catálogo combinado toma el mejor puntaje documentado en cada una de las 23 capacidades entre los ocho referentes. Aitrol pasa de 25/46 (54,3 %) a 27/46 (58,7 %), un incremento de 4,3 puntos porcentuales sobre la misma base. Tiene diez capacidades integradas, siete parciales y seis pendientes. La paridad funcional del catálogo combinado requeriría recuperar los 19 puntos restantes. Alcanzarla permitirá efectuar una evaluación detallada de automatización, rendimiento, facilidad de uso, escalabilidad y especialización ecuatoriana.
+
+Se corrigieron las calificaciones anteriores de Acumatica, NetSuite y ERPNext en acuerdos marco de uno a dos puntos al confirmar su liberación de órdenes en documentación oficial. Se mantienen todas las demás evaluaciones de los referentes. Fuentes: [Odoo](https://www.odoo.com/documentation/18.0/applications/inventory_and_mrp/purchase/manage_deals/blanket_orders.html), [Dynamics 365](https://learn.microsoft.com/en-us/dynamics365/supply-chain/procurement/purchase-agreements), [SAP](https://help.sap.com/doc/e2048712f0ab45e791e6d15ba5e20c68/2020/en-US/FSD_OP2020_latest.pdf#page=146), [Oracle](https://docs.oracle.com/en/cloud/saas/procurement/25d/oaprc/blanket-purchase-agreement-lines.html), [Acumatica](https://beacon.acumatica.com/r/Order-Management-Guide/Processing-Blanket-Purchase-Orders), [NetSuite](https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/section_4077867135.html) y [ERPNext](https://docs.frappe.io/erpnext/blanket-order).
+
+## Evaluación anterior de 23 capacidades · cotizaciones generadas desde CRM
+
+[Consultar gráfico de brechas](outputs/estado-erp-grafico.png) y [reporte interactivo](outputs/comparativo-erp-aitrol-2026.html).
+
+Aitrol incorpora la captura de cotizaciones desde la oportunidad en Laravel y Rust. Conserva el cliente, permite consultar productos o registrar servicios manuales, registra vigencia y condiciones, calcula totales, identifica las revisiones, rechaza duplicados por referencia de operación y conserva la relación entre oportunidad y cotización en ambas vistas. La primera cotización mueve un prospecto o una oportunidad calificada a Propuesta. El pedido y la facturación vinculados permanecen pendientes, por lo cual la nueva capacidad recibe un punto de dos.
+
+| Referente | Puntos de 46 | Cobertura funcional | Puntos faltantes frente al referente | Brecha relativa | Capacidades por alcanzar |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **Aitrol 2026** | **25** | **54,3 %** | — | — | — |
+| Odoo | 45 | 97,8 % | 21 | 46,7 % | 14 |
+| Dynamics 365 | 44 | 95,7 % | 20 | 45,5 % | 13 |
+| Oracle NetSuite | 42 | 91,3 % | 19 | 45,2 % | 13 |
+| SAP | 41 | 89,1 % | 17 | 41,5 % | 13 |
+| Oracle Fusion | 41 | 89,1 % | 17 | 41,5 % | 13 |
+| Acumatica | 40 | 87,0 % | 17 | 42,5 % | 13 |
+| ERPNext | 40 | 87,0 % | 16 | 40,0 % | 12 |
+| Siigo Contífico | 23 | 50,0 % | 6 | 26,1 % | 5 |
+
+La escala conserva los 22 renglones anteriores y agrega «Oportunidad → cotización → pedido». En el catálogo de 46 puntos la base anterior se recalcula en 24/46 (52,2 %), frente a los 25/46 (54,3 %) de esta entrega. El incremento sin redondear equivale a 2,2 puntos porcentuales y se distribuye en nueve capacidades integradas, siete parciales y siete pendientes. Los comparativos anteriores mantienen sus propios denominadores. La brecha por referente se calcula mediante la suma de diferencias positivas por capacidad sobre el total de puntos del referente. Los puntajes reflejan alcance funcional y requieren mediciones adicionales de operación y madurez.
+
+Fuentes del nuevo criterio: [Odoo](https://www.odoo.com/documentation/19.0/applications/sales/crm/acquire_leads/send_quotes.html), [Dynamics 365](https://learn.microsoft.com/en-us/dynamics365/sales/create-edit-quote-sales), [SAP](https://help.sap.com/doc/278d9aa12f914fe9a005cbe3d08db61e/CLOUD/en-US/C4C-ERPviaHCI-E2E-Guide.pdf#page=145), [Acumatica](https://www.acumatica.com/media/2021/05/Q2C_Quote_To_Cash-PB-DST_RET-20240229.pdf#page=2), [Oracle CPQ](https://docs.oracle.com/en/cloud/saas/configure-price-quote/faicp/create-and-update-a-quote-for-an-opportunity.html), [NetSuite](https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/section_N1067079.html), [ERPNext](https://docs.frappe.io/erpnext/quotation) y [Contífico](https://contifico.com/planes/). Para Contífico se documentan las proformas, con cobertura parcial del ciclo evaluado.
+
+## Evaluación histórica de 22 capacidades · CRM y agenda
+
+[Abrir reporte gráfico y comparativo interactivo](outputs/comparativo-erp-aitrol-2026.html).
+
+La escala ampliada separa cotizaciones de proveedores de acuerdos marco, CRM de campañas, y agrega planificación de demanda y comercio electrónico. Cada capacidad vale de cero a dos puntos. El máximo es 44. Se incorporaron Oracle NetSuite y ERPNext como referentes adicionales. El cero indica una brecha o evidencia pública insuficiente para el producto o edición evaluados. La comparación mide alcance funcional documentado, no madurez de implantación ni calidad de servicio.
+
+El CRM de Aitrol incorpora oportunidades vinculadas a clientes o prospectos, responsable, origen, importe, cierre previsto, probabilidad por etapa, previsión ponderada, agenda consolidada de pendientes, vencimientos y completadas, historial, búsqueda, filtros y cierre ganado/perdido. Las oportunidades y actividades se limitan a empresa y sucursal, con permisos de lectura, escritura y actualización, y conservan la evidencia de cada transición. El catálogo de clientes se reutiliza. La conversión a cotización o pedido, las campañas y la colaboración externa permanecen como siguientes ampliaciones.
+
+| Referente | Puntos de 44 | Cobertura del catálogo evaluado | Puntos que faltan a Aitrol frente al referente | Brecha relativa | Capacidades por alcanzar |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **Aitrol 2026** | **24** | **54,5 %** | — | — | — |
+| Odoo | 43 | 97,7 % | 20 | 46,5 % | 13 |
+| SAP | 39 | 88,6 % | 16 | 41,0 % | 12 |
+| Dynamics 365 | 42 | 95,5 % | 19 | 45,2 % | 12 |
+| Acumatica | 38 | 86,4 % | 16 | 42,1 % | 12 |
+| Oracle Fusion | 39 | 88,6 % | 16 | 41,0 % | 12 |
+| Siigo Contífico | 22 | 50,0 % | 6 | 27,3 % | 5 |
+| Oracle NetSuite | 40 | 90,9 % | 18 | 45,0 % | 12 |
+| ERPNext | 38 | 86,4 % | 15 | 39,5 % | 11 |
+
+Con esta misma escala, Aitrol pasa de 22/44 a 24/44 con el CRM de oportunidades y actividades, un avance de 4,5 puntos porcentuales. Posee 9 capacidades integradas, 6 parciales y 7 pendientes. Para cada competidor, la brecha suma únicamente las diferencias positivas por capacidad y se divide por los puntos del referente. Esto reporta las carencias específicas aun cuando Aitrol obtiene ventajas en otras áreas. En Contífico, por ejemplo, destacan fiscalidad local y POS.
+
+El reporte incluye matriz de las 22 capacidades, gráficos, filtros por ERP, ventajas y brechas, fuentes oficiales y hoja de ruta. Los objetivos prioritarios son completar el reconocimiento contable de liquidaciones laborales y SRI nativo, conectar CRM con cotizaciones y pedidos, acuerdos con proveedores, WMS/FEFO, demanda y reposición, POS, proyectos, fabricación y portales. La localización ecuatoriana de las suites internacionales depende de confirmación por producto, edición y socio.
+
+Referencias adicionales de esta evaluación: [NetSuite](https://www.netsuite.com/portal/products.shtml), [ERPNext](https://erpnext.com/whitepapers/unified-platform-for-your-business), [Odoo CRM](https://www.odoo.com/documentation/19.0/applications/sales/crm/performance/win_loss.html), [Dynamics 365](https://learn.microsoft.com/en-us/dynamics365/sales/qualify-lead-convert-opportunity-sales), [SAP Sales](https://www.sap.com/products/s4hana-erp/features/sales.html), [Contífico](https://contifico.com/planes/). Las demás referencias se enlazan dentro del reporte gráfico. SAVA continúa sin puntuación hasta disponer de evidencia vigente suficiente.
+
+## Evaluación anterior con 18 capacidades
+
 ## 1. Estado general
 
 Aitrol tiene un núcleo administrativo integrado para empresas ecuatorianas, con especialización en salud. Destacan el control financiero, compras presupuestadas, recepción y cotejo de facturas, inventarios, cuentas por cobrar y pagar, nómina, activos y continuidad entre la operación clínica y los registros administrativos. Su mayor distancia frente a los ERP internacionales está en fabricación, comercio minorista, planificación de cadena de suministro, gestión comercial y colaboración con proveedores.

@@ -177,6 +177,10 @@ impl Cuenta {
             "configuracion.menu.index" | "configuracion.ubicaciones.index" => self.global,
             "clientes.index" => self.permiso("clientes.lista", "leer"),
             "clientes.create" => self.permiso("clientes.lista", "escribir"),
+            "clientes.crm.agenda" => self.permiso("clientes.crm", "leer"),
+            "clientes.crm.crear" => self.permiso("clientes.crm", "escribir"),
+            "compras.acuerdos.index" => self.permiso("compras.ordenes-compra.index", "leer"),
+            "compras.acuerdos.create" => self.permiso("compras.ordenes-compra.index", "leer") && self.permiso("compras.ordenes-compra.index", "escribir"),
             "proveedores.index" => self.permiso("proveedores.lista", "leer"),
             "proveedores.create" => self.permiso("proveedores.lista", "escribir"),
             "inventarios.transferencias.index" => {

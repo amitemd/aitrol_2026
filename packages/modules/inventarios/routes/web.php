@@ -1,11 +1,21 @@
 <?php
 
 use Aitrol\Inventarios\Infrastructure\Http\InventarioController;
+use Aitrol\Inventarios\Infrastructure\Http\ReposicionController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('inventarios')->name('inventarios.')
     ->middleware(['web', 'auth', 'auth.session', 'empresa'])
     ->group(function (): void {
+        Route::prefix('reposicion')->name('reposicion.')->middleware(['permiso:inventarios.reportes.index,leer', 'permiso:compras.reportes.index,leer'])->group(function (): void {
+            Route::get('/', [ReposicionController::class, 'index'])->name('index');
+            Route::get('reglas/crear', [ReposicionController::class, 'configurar'])->middleware('permiso:inventarios.productos.index,actualizar')->name('create');
+            Route::get('reglas/{producto}', [ReposicionController::class, 'configurar'])->whereNumber('producto')->middleware('permiso:inventarios.productos.index,actualizar')->name('edit');
+            Route::post('reglas', [ReposicionController::class, 'guardarRegla'])->middleware('permiso:inventarios.productos.index,actualizar')->name('store');
+            Route::get('opciones/{catalogo}', [ReposicionController::class, 'opciones'])->whereIn('catalogo', ['productos', 'proveedores'])->middleware('permiso:inventarios.productos.index,actualizar')->name('opciones');
+            Route::get('{producto}/orden', [ReposicionController::class, 'orden'])->whereNumber('producto')->middleware(['permiso:compras.ordenes-compra.index,leer', 'permiso:compras.ordenes-compra.index,escribir'])->name('orden');
+            Route::post('{producto}/orden', [ReposicionController::class, 'generarOrden'])->whereNumber('producto')->middleware(['permiso:compras.ordenes-compra.index,leer', 'permiso:compras.ordenes-compra.index,escribir'])->name('generar');
+        });
         Route::get('movimientos/{registro}/guia-remision', [InventarioController::class, 'guiaRemision'])
             ->whereNumber('registro')->middleware('permiso:inventarios.movimientos.index,leer')->name('movimientos.guia');
         Route::post('movimientos/{registro}/guia-remision', [InventarioController::class, 'guardarGuiaRemision'])

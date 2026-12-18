@@ -55,6 +55,22 @@
     font-variant-numeric: tabular-nums;
 }
 
+.balance-signo {
+    margin-inline-start: .25rem;
+    color: var(--bs-secondary-color);
+    font-size: .78em;
+    font-weight: 400;
+    line-height: 1.15;
+}
+
+.balance-fila .balance-signo,
+.balance-grupo-titulo .balance-signo,
+.balance-indicadores .balance-signo,
+.balance-reporte > dl .balance-signo {
+    display: block;
+    margin-inline-start: 0;
+}
+
 .balance-columnas-etiquetas {
     background: var(--bs-secondary-bg);
     font-weight: 600;

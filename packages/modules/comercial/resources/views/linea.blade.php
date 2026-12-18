@@ -6,7 +6,7 @@
                 <label class="form-label" for="com-{{ $indice }}-producto">Producto de inventario</label>
                 <select id="com-{{ $indice }}-producto" name="lineas[{{ $indice }}][id_producto]" class="form-select"
                     data-select2-url="{{ route($ruta.'.opciones', 'productos') }}" data-select2-min="0" data-select2-placeholder="Seleccionar producto"
-                    @if ($compra ?? false) data-compra-producto @required(!($importada ?? false)) @endif>
+                    @if ($compra ?? false) data-compra-producto @required(!($importada ?? false)) @elseif ($productoObligatorio ?? false) required @endif>
                     <option value="">Seleccionar producto</option>
                     @isset($productoSeleccionado)
                         <option value="{{ $productoSeleccionado->id }}" @if ($compra ?? false)

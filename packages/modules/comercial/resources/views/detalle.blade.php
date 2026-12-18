@@ -14,6 +14,15 @@
                 <section class="card" data-ajax-form>
                     <h1 class="card-header fs-5">Documento {{ $documento['numero'] }}</h1>
                     <div class="card-body">
+                        @if ($oportunidadCrm ?? null)
+                            <div class="border rounded p-3 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+                                <div><strong>Oportunidad de origen</strong><div>{{ $oportunidadCrm->titulo }}</div><small>Revisión {{ $oportunidadCrm->revision }} · Vigente hasta {{ $oportunidadCrm->valida_hasta }}</small></div>
+                                <a class="btn btn-outline-primary btn-sm" href="{{ route('clientes.crm.show', $oportunidadCrm->id) }}"><i class="bi bi-arrow-up-right-square"></i> Ver oportunidad</a>
+                            </div>
+                        @endif
+                        @if ($acuerdoCompra ?? null)
+                            <div class="border rounded p-3 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>Acuerdo marco de origen</strong><div>{{ $acuerdoCompra->numero }}</div></div><a class="btn btn-outline-primary btn-sm" href="{{ route('compras.acuerdos.show', $acuerdoCompra->id) }}"><i class="bi bi-arrow-up-right-square"></i> Ver acuerdo</a></div>
+                        @endif
                         @include('comercial::contenido-documento')
                     </div>
                     <div class="card-footer text-end">

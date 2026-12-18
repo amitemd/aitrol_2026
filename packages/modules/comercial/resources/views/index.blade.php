@@ -38,6 +38,7 @@
                                 data-workspace-link="proveedores.reportes.cuentas-por-pagar" data-workspace-label="Cuentas por pagar">Cuentas por pagar</a>
                         @endisset
                         @if ($ruta === 'compras.ordenes-compra')
+                            <a href="{{ route('compras.acuerdos.index') }}" class="btn btn-outline-primary" data-workspace-link="compras.acuerdos.index" data-workspace-label="Acuerdos marco de compra" data-workspace-forward>Acuerdos marco</a>
                             <a href="{{ route('compras.solicitudes.index') }}" class="btn btn-outline-primary"
                                 data-workspace-link="compras.solicitudes.index" data-workspace-label="Solicitudes de compra" data-workspace-forward>Solicitudes</a>
                             <a href="{{ route('compras.presupuestos.index') }}" class="btn btn-outline-primary"

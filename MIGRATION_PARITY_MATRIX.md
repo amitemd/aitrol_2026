@@ -1,5 +1,37 @@
 # Matriz de paridad HTTP
 
+## Acuerdos marco de compra · 18 de diciembre de 2026
+
+| Flujo | Laravel y Rust | Verificación |
+| --- | --- | --- |
+| GET `/compras/acuerdos`, GET `/compras/acuerdos/crear`, POST `/compras/acuerdos` | Listado, filtros, captura de página completa y registro por empresa y sucursal de proveedor y productos con cantidades, precio, impuesto y vigencia. | Vista, duplicado por empresa, producto y proveedor de otra empresa, usando SQLite y PostgreSQL descartables. |
+| GET `/compras/acuerdos/{acuerdo}`, POST `/compras/acuerdos/{acuerdo}/activar` y `/cerrar` | Detalle de compromiso y consumo, estados y usuario/fecha de activación y cierre, protección del estado terminal. | Activación, cierre, acceso ajeno y permiso insuficiente rechazado. |
+| POST `/compras/acuerdos/{acuerdo}/liberar` | Generación parcial de orden con precios pactados, límite de cantidad, control de vigencia, aprobación existente e idempotencia; el rechazo y la anulación liberan el saldo. | Acuerdo de 10 unidades, orden de 4 por USD 57,50, rechazo y segunda orden de 7, aprobación, anulación y conservación de 10 unidades disponibles; sin asiento ni movimiento de inventario. |
+| GET `/compras/ordenes-compra/{registro}` | Navegación al acuerdo de origen, manteniendo los controles de recepción, aprobación y anulación. | Vínculo visible en ambas plataformas. |
+
+## Cotizaciones vinculadas a CRM · 18 de diciembre de 2026
+
+| Flujo | Laravel y Rust | Verificación |
+| --- | --- | --- |
+| GET `/clientes/crm/{oportunidad}/cotizaciones/crear` | Captura de página completa, cliente vinculado, vigencia, líneas y resumen. | Vista comprobada en SQLite y PostgreSQL descartables. |
+| POST `/clientes/crm/{oportunidad}/cotizaciones` | Registro de documento y líneas, revisión única, importe, referencia idempotente, transición inicial a Propuesta e historial. | Dos líneas con USD 337,50; reintento, fechas, revisión, cierre y ausencia de asiento e inventario. |
+| GET `/clientes/crm/{oportunidad}` y GET `/ventas/cotizaciones/{registro}` | Cotizaciones vinculadas, vigencia, estado y navegación al origen, con permisos de ambas áreas. | Comprobación en ambas plataformas, ámbito de empresa y sucursal y cliente protegido. |
+| GET `/ventas/cotizaciones/opciones/productos` | Selector paginado de productos activos de la empresa. | Consulta comprobada en ambos motores y rechazo de escritura con un producto de otra empresa. |
+
+## Clientes y CRM · 18 de diciembre de 2026
+
+| Flujo | Laravel y Rust | Verificación |
+| --- | --- | --- |
+| GET `/clientes/crm`, `/clientes/crm/crear`, `/clientes/crm/{oportunidad}`, `/clientes/crm/clientes` | Listado, búsqueda por etapa y cliente, previsión, detalle, selector de clientes activos de la empresa y permisos independientes del directorio. | Regresión CRM SQLite y PostgreSQL descartable. |
+| POST `/clientes/crm`, `/clientes/crm/{oportunidad}`, `/clientes/crm/{oportunidad}/etapa` | Alta de prospecto o cliente, responsable autorizado, cambio de etapa, historial, importe ponderado y protección de cierre. | Cierre ganado, rechazo de cliente ajeno, pérdida sin motivo y transición repetida. |
+| GET `/clientes/crm/agenda`; POST `/clientes/crm/{oportunidad}/actividades` y `/clientes/crm/{oportunidad}/actividades/{actividad}/completar` | Agenda por estado y sucursal, programación, finalización y resultado, rechazo de finalización duplicada. | Regresión de actividad vencida, completada y consulta desde otra sucursal. |
+
+## Presentación del estado financiero · 18 de diciembre de 2026
+
+| Flujo | Laravel y Rust | Verificación |
+| --- | --- | --- |
+| GET `/contabilidad/reportes/balance-financiero` | Magnitudes absolutas visibles y marcas de saldo contrario a la naturaleza del grupo. Los importes de API y CSV conservan el signo, así como la ecuación contable. | Regresión con banco acreedor de USD 5.000 y cartera de USD 5.000, manteniendo el saldo total cuadrado. |
+
 ## Control contable por fecha y operaciones de origen · 18 de diciembre de 2026
 
 | Flujo | Laravel y Rust | Verificación |

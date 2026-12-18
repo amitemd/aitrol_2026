@@ -373,6 +373,13 @@ pub(super) fn decimal(centavos: i128) -> String {
     format_decimal(centavos, '.')
 }
 
+fn importe_visible(importe: &str, tipo_saldo: &str) -> String {
+    match importe.strip_prefix('-') {
+        Some(magnitud) => format!(r#"{magnitud}<small class="balance-signo">{tipo_saldo}</small>"#),
+        None => importe.to_owned(),
+    }
+}
+
 pub(super) fn celda_csv(valor: &str) -> String {
     let formula = valor.starts_with(['\t', '\r', '\n'])
         || valor
@@ -441,12 +448,13 @@ fn vista(balance: &Balance<'_>, empresa: &str, fecha: &str, aviso: &str, control
     .zip(balance.montos)
     {
         write!(html, r#"<div class="col-6 col-md-4 col-xl-3"><div class="bg-body-tertiary rounded border p-2 h-100">
-            <dt class="small text-body-secondary">{etiqueta}</dt><dd class="mb-0 fw-semibold">{}</dd></div></div>"#, decimal(importe)).unwrap();
+            <dt class="small text-body-secondary">{etiqueta}</dt><dd class="mb-0 fw-semibold">{}</dd></div></div>"#, importe_visible(&decimal(importe), "Negativo")).unwrap();
     }
     let fecha_mostrar = format!("{}/{}/{}", &fecha[8..], &fecha[5..7], &fecha[..4]);
     write!(html, r#"</dl>{control}<section class="balance-hoja p-3 p-lg-4" aria-label="Detalle del estado de situación financiera">
         <header class="balance-encabezado"><h2 class="d-none d-print-block h4">{TITULO}</h2><strong>{}</strong>
-        <p class="small text-body-secondary mb-0">Al {fecha_mostrar} · Expresado en USD</p></header>
+        <p class="small text-body-secondary mb-0">Al {fecha_mostrar} · Expresado en USD</p>
+        <p class="small text-body-secondary mb-0">Valores absolutos · Los importes marcados como «Resta» disminuyen el saldo de su grupo.</p></header>
         <div class="balance-columnas"><div class="balance-columna">"#, e(empresa)).unwrap();
     for ((clase, etiqueta), total) in
         SECCIONES
@@ -457,11 +465,11 @@ fn vista(balance: &Balance<'_>, empresa: &str, fecha: &str, aviso: &str, control
             html.push_str(r#"</div><div class="balance-columna">"#);
         }
         write!(html, r#"<section class="balance-grupo" aria-labelledby="balance-{clase}">
-            <header class="balance-grupo-titulo"><h3 id="balance-{clase}" class="h6 mb-0">{etiqueta}</h3><strong>{}</strong></header>
-            <div class="balance-fila balance-columnas-etiquetas" aria-hidden="true"><span>Código</span><span>Concepto</span><span class="text-end">Valor (USD)</span></div>"#, decimal(total)).unwrap();
+            <header class="balance-grupo-titulo"><h3 id="balance-{clase}" class="h6 mb-0">{etiqueta}</h3><strong class="text-end">{}</strong></header>
+            <div class="balance-fila balance-columnas-etiquetas" aria-hidden="true"><span>Código</span><span>Concepto</span><span class="text-end">Valor (USD)</span></div>"#, importe_visible(&decimal(total), if *clase == "activo" { "Saldo acreedor" } else { "Saldo deudor" })).unwrap();
         imprimir_ramas(&mut html, balance, clase);
         if *clase == "patrimonio" {
-            write!(html, r#"<div class="balance-fila balance-resultado"><span>—</span><span>Resultado acumulado pendiente de traspaso</span><strong class="text-end">{}</strong></div>"#, decimal(balance.montos[3])).unwrap();
+            write!(html, r#"<div class="balance-fila balance-resultado"><span>—</span><span>Resultado acumulado pendiente de traspaso</span><strong class="text-end">{}</strong></div>"#, importe_visible(&decimal(balance.montos[3]), "Resta · pérdida")).unwrap();
         }
         html.push_str("</section>");
     }
@@ -470,13 +478,14 @@ fn vista(balance: &Balance<'_>, empresa: &str, fecha: &str, aviso: &str, control
     let mensaje = if cuadrado {
         format!(
             "Balance cuadrado · Activos {} = Pasivo más patrimonio {}",
-            decimal(balance.montos[0]),
-            decimal(balance.montos[5])
+            importe_visible(&decimal(balance.montos[0]), "Negativo"),
+            importe_visible(&decimal(balance.montos[5]), "Negativo")
         )
     } else {
         format!(
-            "Diferencia de {} USD entre activos y pasivo más patrimonio.",
-            decimal(balance.montos[6])
+            "{} por {} USD.",
+            if balance.montos[6] < 0 { "El pasivo más patrimonio supera a los activos" } else { "Los activos superan al pasivo más patrimonio" },
+            decimal(balance.montos[6]).trim_start_matches('-')
         )
     };
     write!(html, r#"</div></div><p class="balance-cuadre small mb-0 mt-3 text-{clase}-emphasis">{mensaje}</p></section>"#).unwrap();
@@ -506,7 +515,7 @@ fn imprimir_ramas(html: &mut String, balance: &Balance<'_>, clase: &str) {
         };
         let codigo = e(&cuenta.codigo);
         let nombre = e(&cuenta.nombre);
-        let importe = decimal(balance.saldos[&cuenta.id]);
+        let importe = importe_visible(&decimal(balance.saldos[&cuenta.id]), if clase == "activo" { "Resta · acreedor" } else { "Resta · deudor" });
         let margen = nivel.min(4);
         if let Some(hijas) = balance.ramas.get(&(clase, Some(cuenta.id))) {
             let abrir = if nivel < 2 { " open" } else { "" };
@@ -584,7 +593,7 @@ fn indicadores(html: &mut String, balance: &Balance<'_>) {
             || "No aplica".into(),
             |valor| {
                 let separador = if unidad == "USD" { '.' } else { ',' };
-                format!("{} {unidad}", format_decimal(valor, separador))
+                importe_visible(&format!("{} {unidad}", format_decimal(valor, separador)), "Negativo")
             },
         );
         write!(html, r#"<div class="col-12 col-sm-6 col-xl-3"><div class="border rounded bg-body-tertiary h-100 p-3">
@@ -596,6 +605,29 @@ fn indicadores(html: &mut String, balance: &Balance<'_>) {
 #[cfg(test)]
 pub(super) mod pruebas {
     use super::*;
+
+    #[test]
+    fn importe_absoluto_visible_con_naturaleza_y_saldo_contable_original() {
+        let cuenta = |id, padre, codigo: &str, nombre: &str, clase: &str, debe_menos_haber| Cuenta {
+            id, padre, codigo: codigo.into(), nombre: nombre.into(), clase: clase.into(), debe_menos_haber,
+        };
+        let cuentas = [
+            cuenta(1, None, "1.01.01", "Efectivo", "activo", 0),
+            cuenta(2, Some(1), "1.01.01.03", "Bancos nacionales", "activo", -500_000),
+            cuenta(3, None, "1.01.02.05", "Cuentas por cobrar al personal", "activo", 500_000),
+            cuenta(4, None, "1.01.03.01", "Inventarios", "activo", 1_000_000),
+            cuenta(5, None, "3.01.01", "Capital", "patrimonio", -1_000_000),
+        ];
+        let balance = Balance::nuevo(&cuentas).unwrap();
+        assert_eq!(balance.saldos[&2], -500_000);
+        assert_eq!(balance.montos[0], 1_000_000);
+        assert_eq!(balance.montos[6], 0);
+        assert!(csv(&cuentas).contains("activo;-5000.00"));
+        let html = vista(&balance, "Empresa de prueba", "2026-01-31", "", "");
+        assert!(html.contains(r#"5000.00<small class="balance-signo">Resta · acreedor</small>"#));
+        assert!(html.contains("Balance cuadrado · Activos 10000.00 = Pasivo más patrimonio 10000.00"));
+        assert!(!html.contains("-5000.00"));
+    }
 
     pub(in crate::modulos::contabilidad) fn balance_web(
         db: &mut Conexion,

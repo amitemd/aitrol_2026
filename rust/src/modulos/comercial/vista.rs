@@ -61,7 +61,7 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
         r#"<a class="btn btn-outline-primary" href="/compras/ordenes-compra/aprobaciones" data-workspace-link="compras.aprobaciones.index" data-workspace-label="Aprobaciones de compra" data-workspace-forward>Aprobaciones</a>"#
     } else { "" };
     let solicitudes = if matches!(registro, Registro::OrdenCompra) {
-        r#"<a class="btn btn-outline-primary" href="/compras/solicitudes" data-workspace-link="compras.solicitudes.index" data-workspace-label="Solicitudes de compra" data-workspace-forward>Solicitudes</a><a class="btn btn-outline-primary" href="/compras/presupuestos" data-workspace-link="compras.presupuestos.index" data-workspace-label="Presupuestos de compra" data-workspace-forward>Presupuestos</a>"#
+        r#"<a class="btn btn-outline-primary" href="/compras/acuerdos" data-workspace-link="compras.acuerdos.index" data-workspace-label="Acuerdos marco de compra" data-workspace-forward>Acuerdos marco</a><a class="btn btn-outline-primary" href="/compras/solicitudes" data-workspace-link="compras.solicitudes.index" data-workspace-label="Solicitudes de compra" data-workspace-forward>Solicitudes</a><a class="btn btn-outline-primary" href="/compras/presupuestos" data-workspace-link="compras.presupuestos.index" data-workspace-label="Presupuestos de compra" data-workspace-forward>Presupuestos</a>"#
     } else { "" };
     let seguimiento = if matches!(registro, Registro::Compra | Registro::OrdenCompra) && acciones.seguimiento {
         r#"<a class="btn btn-outline-primary" href="/compras/seguimiento" data-workspace-link="compras.seguimiento" data-workspace-label="Seguimiento de abastecimiento" data-workspace-forward><i class="bi bi-bar-chart-line me-1" aria-hidden="true"></i>Seguimiento</a>"#
@@ -811,14 +811,22 @@ pub(super) fn archivo_directorio(ruta: &str, titulo: &str, tipo: &str, compra: b
 }
 
 pub(super) fn detalle_archivo_clientes(registro: Registro, ruta: &str, detalle: &Detalle, xml: bool) -> String {
-    contenido_detalle(registro,ruta,detalle,false,xml)
+    contenido_detalle(registro,ruta,detalle,false,xml,None,None)
 }
 
 pub fn detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_actualizar: bool) -> String {
-    contenido_detalle(registro,ruta,detalle,puede_actualizar,true)
+    contenido_detalle(registro,ruta,detalle,puede_actualizar,true,None,None)
 }
 
-fn contenido_detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_actualizar: bool, mostrar_xml: bool) -> String {
+pub(super) fn detalle_cotizacion(ruta: &str, detalle: &Detalle, oportunidad: Option<(u64,String,String,u64)>) -> String {
+    contenido_detalle(Registro::CotizacionVenta,ruta,detalle,false,false,oportunidad,None)
+}
+
+pub(super) fn detalle_orden_acuerdo(ruta: &str, detalle: &Detalle, puede_actualizar: bool, acuerdo: Option<(u64,String)>) -> String {
+    contenido_detalle(Registro::OrdenCompra,ruta,detalle,puede_actualizar,true,None,acuerdo)
+}
+
+fn contenido_detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_actualizar: bool, mostrar_xml: bool, oportunidad: Option<(u64,String,String,u64)>, acuerdo: Option<(u64,String)>) -> String {
     let d = &detalle.documento;
     let retencion = matches!(
         registro,
@@ -856,8 +864,15 @@ fn contenido_detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_ac
     let mut html = format!(
         r#"<div class="app-content py-3"><div class="container-fluid">
         <section class="card" data-ajax-form><div class="card-header d-flex justify-content-between align-items-center gap-2"><h1 class="fs-5 mb-0">Documento {numero}</h1><div class="d-flex flex-wrap gap-2">{recepciones}{devoluciones}{xml}{anular}</div></div>
-        <div class="card-body"><dl class="row">"#
+        <div class="card-body">"#
     );
+    if let Some((id,titulo,vigencia,revision))=oportunidad {
+        write!(html,r#"<div class="border rounded p-3 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>Oportunidad de origen</strong><div>{}</div><small>Revisión {revision} · Vigente hasta {}</small></div><a class="btn btn-outline-primary btn-sm" href="/clientes/crm/{id}"><i class="bi bi-arrow-up-right-square"></i> Ver oportunidad</a></div>"#,escapar(&titulo),escapar(&vigencia)).unwrap();
+    }
+    if let Some((id,numero))=acuerdo {
+        write!(html,r#"<div class="border rounded p-3 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>Acuerdo marco de origen</strong><div>{}</div></div><a class="btn btn-outline-primary btn-sm" href="/compras/acuerdos/{id}"><i class="bi bi-arrow-up-right-square"></i> Ver acuerdo</a></div>"#,escapar(&numero)).unwrap();
+    }
+    html.push_str("<dl class=\"row\">");
     let estado = if d.anulado { "Anulado" } else { "Vigente" };
     let asiento = detalle.numero_asiento.map(|numero| numero.to_string());
     for (nombre, valor) in [

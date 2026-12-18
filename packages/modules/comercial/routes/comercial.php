@@ -1,5 +1,6 @@
 <?php
 
+use Aitrol\Comercial\Infrastructure\Http\AcuerdoCompraController;
 use Aitrol\Comercial\Infrastructure\Http\AprobacionOrdenCompraController;
 use Aitrol\Comercial\Infrastructure\Http\ComercialController;
 use Aitrol\Comercial\Infrastructure\Http\DevolucionCompraController;
@@ -23,6 +24,17 @@ foreach (config('comercial') as $modulo => $datos) {
 
                 if ($modulo === 'compras') {
                     $lecturaOrden = $permisos('ordenes-compra', 'leer');
+                    if (! $api) {
+                        Route::prefix('acuerdos')->name('acuerdos.')->middleware($lecturaOrden)->group(function () use ($permisos): void {
+                            Route::get('/', [AcuerdoCompraController::class, 'index'])->name('index');
+                            Route::get('/crear', [AcuerdoCompraController::class, 'create'])->middleware($permisos('ordenes-compra', 'escribir'))->name('create');
+                            Route::post('/', [AcuerdoCompraController::class, 'store'])->middleware($permisos('ordenes-compra', 'escribir'))->name('store');
+                            Route::get('/{acuerdo}', [AcuerdoCompraController::class, 'show'])->whereNumber('acuerdo')->name('show');
+                            Route::post('/{acuerdo}/activar', [AcuerdoCompraController::class, 'activar'])->whereNumber('acuerdo')->middleware($permisos('ordenes-compra', 'actualizar'))->name('activar');
+                            Route::post('/{acuerdo}/cerrar', [AcuerdoCompraController::class, 'cerrar'])->whereNumber('acuerdo')->middleware($permisos('ordenes-compra', 'actualizar'))->name('cerrar');
+                            Route::post('/{acuerdo}/liberar', [AcuerdoCompraController::class, 'liberar'])->whereNumber('acuerdo')->middleware($permisos('ordenes-compra', 'escribir'))->name('liberar');
+                        });
+                    }
                     $decidirCompra = [
                         ...$lecturaOrden, 'permiso:compras.aprobaciones.index,actualizar',
                         ...($api ? [CheckAbilities::class.':compras:aprobar'] : []),
