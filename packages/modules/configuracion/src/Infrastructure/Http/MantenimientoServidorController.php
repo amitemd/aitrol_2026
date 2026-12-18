@@ -29,7 +29,10 @@ final readonly class MantenimientoServidorController
 
     public function estado(): JsonResponse
     {
-        return response()->json($this->mantenimiento->estado());
+        return response()->json([
+            ...$this->mantenimiento->estado(),
+            'servicioRust' => $this->mantenimiento->servicioRust(),
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     public function logs(Request $request, HistorialLogs $historial): Response
@@ -62,7 +65,7 @@ final readonly class MantenimientoServidorController
     public function reiniciar(Request $request): JsonResponse|RedirectResponse
     {
         try {
-            $this->mantenimiento->solicitarReinicio($request->user());
+            $enCola = $this->mantenimiento->solicitarReinicio($request->user());
         } catch (HttpException $error) {
             if ($request->expectsJson()) {
                 return response()->json(['message' => $error->getMessage()], $error->getStatusCode());
@@ -71,10 +74,12 @@ final readonly class MantenimientoServidorController
             return to_route('configuracion.mantenimiento.index')->with('error_reinicio_rust', $error->getMessage());
         }
 
-        $mensaje = 'Solicitud de reinicio enviada. Usa «Actualizar estado» para verificar que el servicio volvió a estar activo.';
+        $mensaje = $enCola
+            ? 'Reinicio en cola. El panel mostrará el resultado.'
+            : 'Solicitud de reinicio enviada. Usa «Actualizar estado» para verificar que el servicio volvió a estar activo.';
 
         return $request->expectsJson()
             ? response()->json(['message' => $mensaje], 202)
-            : to_route('configuracion.mantenimiento.index')->with('reinicio_rust', $mensaje);
+            : to_route('configuracion.mantenimiento.index')->with('reinicio_rust', $enCola ? null : $mensaje);
     }
 }

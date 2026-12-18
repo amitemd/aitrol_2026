@@ -132,8 +132,19 @@ final readonly class RrhhController
 
         return view('partials.detalle-ficha-simple', [
             'titulo' => config('rrhh.secciones.'.$seccion.'.0'), 'volver' => route('rrhh.'.$seccion.'.index'), 'campos' => $campos,
+            'fotoUrl' => $seccion === 'empleados' && ! empty($registro->foto) ? route('rrhh.empleados.foto', $registro->id) : null,
             'archivosFicha' => $seccion === 'empleados' ? collect(json_decode($registro->documentos ?? '[]', true) ?? [])->map(fn (array $archivo) => ['nombre' => $archivo['nombre'], 'url' => route('rrhh.empleados.documento', [$registro->id, $archivo['id']])])->all() : [],
         ]);
+    }
+
+    public function foto(int $registro): StreamedResponse
+    {
+        $empleado = $this->datos->registro($this->datos->tabla('rh_empleados'), $registro);
+        $ruta = $empleado->foto ?? '';
+        $disco = Storage::disk('local');
+        abort_unless(preg_match('#\Arrhh/fotos/[A-Za-z0-9_-]+\.(?:jpe?g|png|webp)\z#Di', $ruta) && $disco->exists($ruta), 404);
+
+        return $disco->response($ruta, headers: ['Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
     }
 
     public function documento(int $registro, string $archivo): StreamedResponse
@@ -171,6 +182,7 @@ final readonly class RrhhController
                 'nivel_estudios' => ['nullable', Rule::in(array_keys(config('rrhh.niveles_estudio')))],
                 'profesion' => ['nullable', 'string', 'max:160'], 'institucion_formacion' => ['nullable', 'string', 'max:160'],
                 'formacion_adicional' => ['nullable', 'string', 'max:3000'],
+                'foto' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:3072'],
             ],
             'contratos' => [
                 'id_empleado' => ['required', 'integer', 'min:1'], 'tipo' => ['required', 'string', 'max:40'],
@@ -204,6 +216,8 @@ final readonly class RrhhController
             $reglas['adjuntos_'.$categoria.'.*'] = ['file', 'mimes:pdf,jpg,jpeg,png', 'max:8192'];
         }
         $datos = $request->validate($reglas);
+        $foto = $datos['foto'] ?? null;
+        unset($datos['foto']);
         $adjuntos = [];
         foreach ($categorias as $categoria => $etiqueta) {
             $campo = 'adjuntos_'.$categoria;
@@ -223,7 +237,7 @@ final readonly class RrhhController
 
             return $this->resultado($request, 'Nómina preparada para revisión.', 'rrhh.nomina.show', [$id]);
         }
-        $this->gestion->guardar($seccion, $request->route('registro') === null ? null : (int) $request->route('registro'), $datos, $adjuntos);
+        $this->gestion->guardar($seccion, $request->route('registro') === null ? null : (int) $request->route('registro'), $datos, $adjuntos, $foto);
 
         return $this->resultado($request, 'Registro guardado.', 'rrhh.'.$seccion.'.index');
     }

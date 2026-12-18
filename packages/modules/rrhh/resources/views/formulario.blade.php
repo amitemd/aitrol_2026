@@ -33,7 +33,7 @@
     @include('rrhh::cabecera')
     <div class="app-content">
         <div class="container-fluid">
-            <form class="card" method="POST" data-ajax-form data-usuario-form @if ($seccion === 'empleados') enctype="multipart/form-data" @endif action="{{ $registro ? route($ruta.'.update', $registro->id) : route($ruta.'.store') }}">
+            <form @class(['card', 'ficha-empleado' => $seccion === 'empleados']) method="POST" data-ajax-form data-usuario-form @if ($seccion === 'empleados') enctype="multipart/form-data" @endif action="{{ $registro ? route($ruta.'.update', $registro->id) : route($ruta.'.store') }}">
                 @csrf
                 @if ($registro)
                     @method('PUT')
@@ -58,6 +58,10 @@
                     @continue($camposGrupo === [] && $grupo !== 'documentos')
                     <section class="ficha-bloque" @if ($pestanas) id="rrhh-{{ $grupo }}" role="tabpanel" aria-labelledby="rrhh-tab-{{ $grupo }}" data-usuario-panel="{{ $grupo }}" @endif>
                         @include('partials.ficha-bloque-titulo', ['tituloBloque' => $pestanas[$grupo][0] ?? config('rrhh.secciones.'.$seccion.'.0'), 'iconoBloque' => $pestanas[$grupo][1] ?? config('rrhh.secciones.'.$seccion.'.1')])
+                        @php
+                            $conFoto = $seccion === 'empleados' && $grupo === 'general';
+                        @endphp
+                        @if ($conFoto)<div class="ficha-perfil">@endif
                         <div class="row g-3">
                     @foreach ($camposGrupo as $clave => $campo)
                         @php
@@ -72,7 +76,7 @@
                             @include('partials.ubicacion-selects', ['idCiudad' => $valor])
                             @continue
                         @endif
-                        <div class="{{ $tipo === 'textarea' ? 'col-12' : 'col-md-6 col-xl-4' }}">
+                        <div class="{{ $tipo === 'textarea' || ($conFoto && $clave === 'nombre') ? 'col-12' : ($conFoto ? 'col-md-6' : 'col-md-6 col-xl-4') }}">
                             <label class="form-label" for="rrhh-{{ $clave }}">{{ __($etiqueta) }}</label>
                             @if ($tipo === 'textarea')
                                 <textarea class="form-control @error($clave) is-invalid @enderror" id="rrhh-{{ $clave }}" name="{{ $clave }}" rows="3" maxlength="3000">{{ $valor }}</textarea>
@@ -98,6 +102,17 @@
                         </div>
                     @endforeach
                         </div>
+                        @if ($conFoto)
+                            <aside class="ficha-perfil-foto">
+                                @include('partials.campo-adjunto', [
+                                    'campo' => 'foto', 'nombre' => 'foto', 'titulo' => 'Foto del empleado', 'iconoAdjunto' => 'bi-person',
+                                    'formatos' => 'image/jpeg,image/png,image/webp', 'ayuda' => 'JPG, PNG o WebP · máximo 3 MB',
+                                    'accion' => !empty($registro?->foto) ? 'Cambiar fotografía' : 'Seleccionar imagen',
+                                    'vistaPrevia' => true, 'urlImagen' => !empty($registro?->foto) ? route('rrhh.empleados.foto', $registro->id) : null,
+                                ])
+                            </aside>
+                        </div>
+                        @endif
                         @if ($seccion === 'empleados' && in_array($grupo, ['formacion', 'documentos'], true))
                             @include('rrhh::adjuntos-empleado', ['categorias' => config('rrhh.documentos_empleado.'.$grupo), 'registro' => $registro])
                         @endif

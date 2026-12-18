@@ -159,7 +159,7 @@
     opacity: .6;
 }
 
-.cliente-dialog:has([data-ficha-cliente], [name="email_contacto"], .form-accesos) {
+.cliente-dialog:has([data-ficha-cliente], [name="email_contacto"], .form-accesos, .ficha-empleado) {
     width: min(66rem, calc(100% - 2rem));
 }
 
@@ -518,6 +518,7 @@
 .ficha-adjunto-seleccion li span,
 .ficha-archivo-guardado span { overflow-wrap: anywhere; min-width: 0; }
 .ficha-adjunto-seleccion small { margin-left: auto; flex: none; }
+.rrhh-adjuntos .ficha-adjunto { height: 100%; }
 .ficha-archivo-guardado { padding: .45rem .65rem; text-decoration: none; }
 .ficha-archivo-guardado:hover { background: var(--aitrol-field, var(--bs-tertiary-bg)); border-radius: .5rem; }
 

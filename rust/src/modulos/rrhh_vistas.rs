@@ -295,9 +295,10 @@ fn acciones(html: &mut String, s: Seccion, fila: &Value, puede_editar: bool) {
     } else {
         s.titulo.into()
     };
+    let ver = if s.clave == "empleados" { r#"<i class="bi bi-eye" aria-hidden="true"></i>"# } else { "Ver" };
     write!(
         html,
-        r#"<a class="btn btn-sm btn-outline-primary" href="{url}" data-ajax-open="{}">Ver</a>"#,
+        r#"<a class="btn btn-sm btn-outline-primary" href="{url}" data-ajax-open="{}" title="Ver" aria-label="Ver">{ver}</a>"#,
         e(&abre)
     )
     .unwrap();
@@ -310,7 +311,8 @@ fn acciones(html: &mut String, s: Seccion, fila: &Value, puede_editar: bool) {
         } else {
             "Editar"
         };
-        write!(html, r#"<a class="btn btn-sm btn-outline-secondary" href="{url}/editar" data-ajax-open="Editar registro">{accion}</a>"#).unwrap();
+        let contenido = if s.clave == "empleados" { r#"<i class="bi bi-pencil-square" aria-hidden="true"></i>"# } else { accion };
+        write!(html, r#"<a class="btn btn-sm btn-outline-secondary" href="{url}/editar" data-ajax-open="Editar registro" title="{accion}" aria-label="{accion}">{contenido}</a>"#).unwrap();
     }
     if puede_editar && procesable && pendiente {
         let [_, aprobar, rechazar] = proceso(s)
@@ -634,7 +636,8 @@ pub(super) fn formulario(
     };
     let mut html = cabecera(s, false);
     let envio=if s.clave=="empleados"{r#"enctype="multipart/form-data" data-ajax-archivos-json data-ajax-action data-ajax-destino="/rrhh/empleados""#}else{"data-ajax-urlencoded"};
-    write!(html, r#"{CONTENEDOR}<form class="card" method="post" data-ajax-form {envio} data-usuario-form
+    let clase = if s.clave == "empleados" { "card ficha-empleado" } else { "card" };
+    write!(html, r#"{CONTENEDOR}<form class="{clase}" method="post" data-ajax-form {envio} data-usuario-form
         action="{accion}"><div class="card-header"><h2 class="card-title">{titulo}</h2></div><div class="card-body">"#).unwrap();
     if s.clave == "empleados" {
         html.push_str(r#"<input type="hidden" name="_token" value="">"#);
@@ -670,10 +673,11 @@ pub(super) fn formulario(
                     .filter(|c| grupo_campo(c.clave) == *grupo),
                 &datos,
                 Some(grupo),
+                s.clave == "empleados" && *grupo == "general",
             );
         }
     } else if !campos.is_empty() {
-        bloque(&mut html, s.titulo, s.icono, "", campos.iter(), &datos,None);
+        bloque(&mut html, s.titulo, s.icono, "", campos.iter(), &datos,None,false);
     }
     html.push_str(r#"</div><div class="card-footer d-flex flex-wrap align-items-center gap-2">"#);
     if matches!(s.clave, "organizacion" | "conceptos") {
@@ -713,8 +717,13 @@ fn bloque<'a>(
     campos: impl Iterator<Item = &'a Campo>,
     fila: &Value,
     grupo:Option<&str>,
+    con_foto: bool,
 ) {
-    write!(html, r#"<section class="ficha-bloque"{atributos}><h2 class="h6"><i class="bi {icono} me-2" aria-hidden="true"></i>{titulo}</h2><div class="row g-3">"#).unwrap();
+    write!(html, r#"<section class="ficha-bloque"{atributos}><h2 class="ficha-bloque-titulo h6"><i class="bi {icono} me-2" aria-hidden="true"></i>{titulo}</h2>"#).unwrap();
+    if con_foto {
+        html.push_str(r#"<div class="ficha-perfil">"#);
+    }
+    html.push_str(r#"<div class="row g-3">"#);
     for Campo {
         clave,
         nombre,
@@ -724,8 +733,10 @@ fn bloque<'a>(
     } in campos
     {
         if *tipo=="ubicacion"{super::expediente::ubicacion(html,&valor(fila,clave));continue;}
-        let columna = if *tipo == "textarea" {
+        let columna = if *tipo == "textarea" || (con_foto && *clave=="nombre") {
             "col-12"
+        } else if con_foto {
+            "col-md-6"
         } else {
             "col-md-6 col-xl-4"
         };
@@ -756,6 +767,10 @@ fn bloque<'a>(
         html.push_str("</div>");
     }
     html.push_str("</div>");
+    if con_foto {
+        super::expediente::foto_formulario(html, fila);
+        html.push_str("</div>");
+    }
     if let Some(grupo @ ("formacion"|"documentos"))=grupo{super::expediente::archivos_formulario(html,grupo,fila);}
     html.push_str("</section>");
 }
@@ -799,7 +814,13 @@ pub(super) fn detalle(
     if matches!(s.clave, "organizacion" | "conceptos") {
         ficha_campo(&mut html, "Activación", activacion(fila).0);
     }
-    html.push_str("</dl></div></div>");
+    html.push_str("</dl></div>");
+    if s.clave == "empleados" {
+        if let Some(url) = super::expediente::foto_url(fila) {
+            write!(html, r#"<div class="col-auto"><img class="d-block ficha-detalle-foto" src="{}" alt="Foto del empleado" width="144" height="144" decoding="async"></div>"#, e(&url)).unwrap();
+        }
+    }
+    html.push_str("</div>");
     if s.clave=="empleados"{super::expediente::archivos_detalle(&mut html,fila);}
     write!(html, r#"</div><div class="card-footer d-flex justify-content-end gap-2">
         <a href="{}" class="btn btn-outline-secondary" data-ajax-close>Cerrar</a></div></section>{FIN}"#, s.ruta).unwrap();

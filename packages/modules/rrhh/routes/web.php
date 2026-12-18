@@ -14,6 +14,8 @@ Route::prefix('rrhh')->name('rrhh.')->middleware(['web', 'auth', 'auth.session',
             ->middleware(['permiso:rrhh.prestamos.index,actualizar', 'permiso:contabilidad.asientos.index,escribir'])->name('prestamos.desembolso');
         Route::get('empleados/{registro}/documentos/{archivo}', [RrhhController::class, 'documento'])
             ->whereNumber('registro')->whereUuid('archivo')->middleware('permiso:rrhh.empleados.index,leer')->name('empleados.documento');
+        Route::get('empleados/{registro}/foto', [RrhhController::class, 'foto'])
+            ->whereNumber('registro')->middleware('permiso:rrhh.empleados.index,leer')->name('empleados.foto');
         foreach (array_keys((require config_path('rrhh.php'))['secciones']) as $seccion) {
             $permiso = 'permiso:rrhh.'.$seccion.'.index,';
             Route::get($seccion, [RrhhController::class, 'index'])->defaults('seccion', $seccion)

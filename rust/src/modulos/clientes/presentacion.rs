@@ -507,14 +507,15 @@ fn formulario_ficha(id: Option<u64>, edicion: &Edicion, vista: &Directorio, dest
     )
 }
 
-fn adjunto_ficha(campo: &str, titulo: &str, icono: &str, foto_url: Option<&str>) -> String {
+pub(in crate::modulos) fn adjunto_ficha(campo: &str, titulo: &str, icono: &str, foto_url: Option<&str>) -> String {
     let foto = campo == "foto";
+    let nombre_documentos = format!("{campo}[]");
     let (clase, nombre, multiple, formatos, limite, ayuda, accion) = if foto {
         (" ficha-adjunto-foto", "foto", "", "image/jpeg,image/png,image/webp", 3_145_728,
             "JPG, PNG o WebP · máximo 3 MB", if foto_url.is_some() { "Cambiar fotografía" } else { "Seleccionar imagen" })
     } else {
-        ("", "adjuntos[]", " multiple", "application/pdf,image/jpeg,image/png", 8_388_608,
-            "PDF, JPG o PNG · hasta 5 archivos de 8 MB cada uno", "Seleccionar archivos")
+        ("", nombre_documentos.as_str(), " multiple", "application/pdf,image/jpeg,image/png", 8_388_608,
+            if campo == "adjuntos" { "PDF, JPG o PNG · hasta 5 archivos de 8 MB cada uno" } else { "PDF, JPG o PNG" }, "Seleccionar archivos")
     };
     let (cabecera, texto, pie, icono_accion) = if foto {
         let imagen = foto_url.map_or("hidden".into(), |url| format!(r#"src="{url}""#));

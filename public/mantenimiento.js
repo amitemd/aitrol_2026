@@ -13,6 +13,8 @@
         aviso.before(conexion);
     }
     const tarjetas = [...panel.querySelectorAll('[data-mantenimiento-accion]')];
+    const reiniciar = document.querySelector('[data-reinicio-rust]');
+    let reinicioDisponible = reiniciar && !reiniciar.disabled;
     const horaGuayaquil = new Intl.DateTimeFormat('es-EC', {
         timeZone: 'America/Guayaquil',
         year: 'numeric', month: '2-digit', day: '2-digit',
@@ -33,6 +35,9 @@
     let temporizador;
 
     function actualizarBotones() {
+        if (reiniciar) {
+            reiniciar.disabled = enviando || ocupado || !estadoDisponible || !reinicioDisponible;
+        }
         for (const tarjeta of tarjetas) {
             tarjeta.querySelector('button').disabled = enviando || ocupado || !estadoDisponible || tarjeta.dataset.disponible !== '1';
         }
@@ -55,6 +60,23 @@
 
     function mostrar(datos) {
         ocupado = datos.ocupado;
+        const rust = datos.servicioRust;
+        if (reiniciar && rust) {
+            reinicioDisponible = rust.disponible === true && !rust.pendiente;
+            const distintivo = document.querySelector('[data-rust-estado]');
+            distintivo.className = 'badge text-bg-' + rust.color;
+            distintivo.textContent = rust.estado;
+            document.querySelector('[data-rust-nota]').textContent = rust.nota;
+        }
+        const resultado = document.querySelector('[data-rust-resultado]');
+        const solicitud = datos.estados?.reiniciar;
+        if (resultado && solicitud) {
+            const [estado, color] = opciones[solicitud.estado] ?? ['Sin confirmar', 'secondary'];
+            const momento = document.createElement('time');
+            mostrarFecha(momento, solicitud.finalizado_at ?? solicitud.iniciado_at ?? '');
+            resultado.className = 'mb-0 mt-2 text-' + color;
+            resultado.textContent = ['Último reinicio', estado, momento.textContent, solicitud.detalle].filter(Boolean).join(' · ');
+        }
         for (const tarjeta of tarjetas) {
             const registro = datos.estados[tarjeta.dataset.mantenimientoAccion];
             const [estado, color] = opciones[registro?.estado] ?? ['Sin ejecutar', 'secondary'];

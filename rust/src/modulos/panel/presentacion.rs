@@ -183,7 +183,7 @@ pub fn shell(
     } else if activa == "configuracion.usuarios.index" {
         r#"<script src="/usuarios-form.js?v=20261207" defer></script><script src="/adjuntos.js?v=20261207" defer></script>"#
     } else if activa == "rrhh.empleados.index" {
-        r#"<script src="/usuarios-form.js?v=20261207" defer></script><script src="/identificacion-persona.js?v=20261212-rrhh" defer></script>"#
+        r#"<script src="/usuarios-form.js?v=20261207" defer></script><script src="/identificacion-persona.js?v=20261212-rrhh" defer></script><script src="/adjuntos.js?v=20261207" defer></script>"#
     } else if activa == "rrhh.contratos.index" {
         r#"<script src="/usuarios-form.js?v=20261207" defer></script>"#
     } else if activa == "configuracion.empresas.index" {
@@ -191,7 +191,7 @@ pub fn shell(
     } else if matches!(activa, "caja-bancos.extractos.index" | "clientes.index" | "proveedores.index") {
         r#"<script src="/adjuntos.js?v=20261207" defer></script>"#
     } else if activa == "configuracion.mantenimiento.index" {
-        r#"<script src="/mantenimiento.js?v=20261212-hora" defer></script>"#
+        r#"<script src="/mantenimiento.js?v=20261218-reinicio" defer></script>"#
     } else {
         ""
     };

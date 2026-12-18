@@ -42,18 +42,52 @@ final class MantenimientoServidor
         private readonly string $directorioReinicio = '/var/lib/aitrol-mantenimiento',
         private readonly string $directorioSystemd = '/run/systemd/system',
         private readonly string $archivoEstado = '/run/aitrol-rust-estado/estado.ini',
+        private readonly ?string $archivoTrabajador = null,
     ) {}
+
+    private function informeRust(): EstadoServicioRust
+    {
+        return new EstadoServicioRust($this->archivoTrabajador ?? storage_path('framework/aitrol-rust.json'));
+    }
+
+    private function estadoTrabajador(): ?array
+    {
+        if (! $this->disponible('reiniciar')) {
+            return null;
+        }
+        $informe = $this->informeRust()->leer();
+
+        return $informe && $this->colaDisponible() ? $informe : null;
+    }
 
     /** @return array{estado: string, color: string, disponible: bool, pendiente: bool, nota: string} */
     public function servicioRust(): array
     {
-        [$unidad, $receptor, $indirecto] = $this->estadoReinicio();
-        $problema = $this->problemaReinicio($unidad, $receptor);
+        $informe = $this->estadoTrabajador();
+        $canal = $informe['canal'] ?? null;
+        $porCola = in_array($canal, ['listo', 'pendiente'], true);
+        if ($porCola) {
+            $unidad = ['ActiveState' => $informe['estado']];
+            $problema = null;
+            $indirecto = false;
+        } else {
+            [$unidad, $receptor, $indirecto] = $this->estadoReinicio();
+            $problema = $this->problemaReinicio($unidad, $receptor);
+            if ($problema && $informe) {
+                $unidad ??= ['ActiveState' => $informe['estado']];
+                $problema = match ($canal) {
+                    'permisos' => 'El trabajador no puede escribir en /var/lib/aitrol-mantenimiento. Actualiza los permisos con bootstrap/instalar-mantenimiento-vps.sh.',
+                    'receptor' => 'El servidor necesita activar aitrol-rust-reiniciar.path. Revisa bootstrap/instalar-mantenimiento-vps.sh.',
+                    default => 'Comprueba que aitrol-rust.service esté instalado y que systemd informe su estado.',
+                };
+            }
+        }
         $disponible = $problema === null;
-        $pendiente = file_exists($this->archivoReinicio());
+        $pendiente = $canal === 'pendiente' || @file_exists($this->archivoReinicio());
         [$estado, $color] = match (true) {
             ($unidad['LoadState'] ?? null) === 'not-found' => ['Servicio sin instalar', 'warning'],
             ($unidad['ActiveState'] ?? null) === 'active' => ['Activo', 'success'],
+            ($unidad['ActiveState'] ?? null) === 'reloading' => ['Recargando', 'primary'],
             ($unidad['ActiveState'] ?? null) === 'failed' => ['Fallido', 'danger'],
             ($unidad['ActiveState'] ?? null) === 'activating' => ['Iniciando', 'primary'],
             ($unidad['ActiveState'] ?? null) === 'deactivating' => ['Deteniéndose', 'primary'],
@@ -63,6 +97,7 @@ final class MantenimientoServidor
         $nota = match (true) {
             $pendiente => 'Hay un reinicio en curso o pendiente.',
             ! $disponible => $problema,
+            $porCola => 'El servicio de mantenimiento verificará el reinicio.',
             $indirecto => 'Estado publicado por el servidor cada 10 segundos.',
             default => '',
         };
@@ -70,12 +105,26 @@ final class MantenimientoServidor
         return compact('estado', 'color', 'disponible', 'pendiente', 'nota');
     }
 
-    public function solicitarReinicio(User $usuario): void
+    public function solicitarReinicio(User $usuario): bool
     {
+        $canal = $this->estadoTrabajador()['canal'] ?? null;
+        abort_if($canal === 'pendiente' || @file_exists($this->archivoReinicio()), 409, 'Ya hay una solicitud de reinicio pendiente.');
+        if ($canal === 'listo') {
+            $this->encolar('reiniciar', $usuario);
+
+            return true;
+        }
+        abort_if($this->estado()['ocupado'], 409, 'Ya hay una acción de mantenimiento en curso.');
         [$unidad, $receptor] = $this->estadoReinicio();
         $problema = $this->problemaReinicio($unidad, $receptor);
         abort_if($problema !== null, 503, $problema);
+        $this->crearSolicitud($usuario);
 
+        return false;
+    }
+
+    private function crearSolicitud(User $usuario): void
+    {
         $ruta = $this->archivoReinicio();
         $solicitud = @fopen($ruta, 'xb');
         if ($solicitud === false) {
@@ -124,7 +173,7 @@ final class MantenimientoServidor
     private function problemaReinicio(?array $unidad, ?array $receptor): ?string
     {
         if ($unidad === null || $receptor === null) {
-            return 'PHP no pudo consultar systemd y no hay un estado reciente. Verifica aitrol-rust-estado.timer y los permisos de lectura de /run/aitrol-rust-estado/estado.ini. Si falta el temporizador, ejecuta bootstrap/instalar-mantenimiento-vps.sh en el servidor.';
+            return 'Sin estado reciente de Rust. Revisa aitrol-mantenimiento.timer y aitrol-rust-estado.timer en el servidor. Si faltan, utiliza bootstrap/instalar-mantenimiento-vps.sh.';
         }
         if (($unidad['LoadState'] ?? '') !== 'loaded') {
             return 'systemd no tiene cargado aitrol-rust.service.';
@@ -135,7 +184,7 @@ final class MantenimientoServidor
         if (($receptor['ActiveState'] ?? '') !== 'active') {
             return 'aitrol-rust-reiniciar.path está instalado, pero no está activo.';
         }
-        if (! is_dir($this->directorioReinicio) || ! is_writable($this->directorioReinicio)) {
+        if (! @is_dir($this->directorioReinicio) || ! @is_writable($this->directorioReinicio)) {
             return 'La cuenta de PHP necesita acceso de escritura a la carpeta de solicitudes de reinicio.';
         }
 
@@ -143,14 +192,15 @@ final class MantenimientoServidor
     }
 
     /** @return array<string, string>|null */
-    private function estadoUnidad(string $unidad): ?array
+    private function estadoUnidad(string $unidad, bool $identificar = false): ?array
     {
         if (! @is_dir($this->directorioSystemd) || ! function_exists('proc_open')) {
             return null;
         }
 
         try {
-            $resultado = Process::timeout(3)->run(['/usr/bin/systemctl', '--no-pager', 'show', '--property=LoadState,ActiveState', $unidad]);
+            $propiedad = '--property=LoadState,ActiveState'.($identificar ? ',InvocationID' : '');
+            $resultado = Process::timeout(3)->run(['/usr/bin/systemctl', '--no-pager', 'show', $propiedad, $unidad]);
             $estado = [];
             foreach (explode("\n", trim($resultado->output())) as $linea) {
                 if (str_contains($linea, '=')) {
@@ -199,6 +249,12 @@ final class MantenimientoServidor
         abort_unless($this->disponible($accion), 403, 'Esta acción está deshabilitada en el servidor.');
         abort_if(in_array($accion, ['migrar', 'git'], true) && ! $this->usaPostgresql(), 503, self::POSTGRESQL_REQUERIDO);
         abort_unless($this->colaDisponible(), 503, 'Aplica la migración inicial de la cola antes de usar Mantenimiento web.');
+
+        return $this->encolar($accion, $usuario);
+    }
+
+    private function encolar(string $accion, User $usuario): int
+    {
         $this->expirar();
 
         try {
@@ -215,13 +271,65 @@ final class MantenimientoServidor
     public function procesarPendiente(): ?array
     {
         $this->configurarPerfilPostgresql();
-        $this->expirar();
-        $id = $this->tabla()->where('bloqueo', 1)->where('estado', 'pendiente')->value('id');
-        if ($id === null || ($detalle = $this->ejecutar((int) $id)) === null) {
-            return null;
-        }
+        try {
+            $this->expirar();
+            $id = $this->tabla()->where('bloqueo', 1)->where('estado', 'pendiente')->value('id');
+            if ($id === null || ($detalle = $this->ejecutar((int) $id)) === null) {
+                return null;
+            }
 
-        return ['id' => (int) $id, 'detalle' => $detalle];
+            return ['id' => (int) $id, 'detalle' => $detalle];
+        } finally {
+            rescue(fn () => $this->publicarEstadoRust());
+        }
+    }
+
+    private function publicarEstadoRust(): void
+    {
+        if (! $this->disponible('reiniciar') || ! @is_dir($this->directorioSystemd)) {
+            return;
+        }
+        clearstatcache();
+        $unidad = $this->estadoUnidad(self::SERVICIO_RUST, true);
+        $receptor = $this->estadoUnidad(self::RECEPTOR_REINICIO);
+        $canal = match (true) {
+            ! $this->unidadVerificable($unidad) => 'unidad',
+            ($receptor['LoadState'] ?? '') !== 'loaded' || ($receptor['ActiveState'] ?? '') !== 'active' => 'receptor',
+            $this->problemaReinicio($unidad, $receptor) !== null => 'permisos',
+            @file_exists($this->archivoReinicio()) || @is_link($this->archivoReinicio()) => 'pendiente',
+            default => 'listo',
+        };
+        $this->informeRust()->publicar($unidad['ActiveState'] ?? 'unknown', $canal);
+    }
+
+    private function unidadVerificable(?array $unidad): bool
+    {
+        return ($unidad['LoadState'] ?? '') === 'loaded'
+            && (in_array($unidad['ActiveState'] ?? '', ['inactive', 'failed'], true)
+                || (($unidad['ActiveState'] ?? '') === 'active' && preg_match('/^[0-9a-f]{32}$/Di', $unidad['InvocationID'] ?? '')));
+    }
+
+    private function reiniciarDesdeCola(User $usuario, int $id): ?string
+    {
+        $anterior = $this->estadoUnidad(self::SERVICIO_RUST, true);
+        $problema = $this->problemaReinicio($anterior, $this->estadoUnidad(self::RECEPTOR_REINICIO));
+        if ($problema !== null || ! $this->unidadVerificable($anterior)) {
+            return $problema ?? 'Espera a que systemd informe un estado estable y el identificador del servicio.';
+        }
+        $this->paso($id, 'Reinicio solicitado. Verificando que Aitrol Rust vuelva a estar activo.');
+        $this->crearSolicitud($usuario);
+        $limite = hrtime(true) + 90_000_000_000;
+        do {
+            usleep(500000);
+            clearstatcache();
+            $actual = $this->estadoUnidad(self::SERVICIO_RUST, true);
+            if (! @file_exists($this->archivoReinicio()) && $this->unidadVerificable($actual)
+                && $actual['ActiveState'] === 'active' && $actual['InvocationID'] !== ($anterior['InvocationID'] ?? null)) {
+                return null;
+            }
+        } while (hrtime(true) < $limite);
+
+        return 'No se pudo confirmar el reinicio. Revisa aitrol-rust.service y aitrol-rust-reiniciar.service antes de reintentar.';
     }
 
     public function migrarPostgresql(OutputInterface $salida, ?string $destino = null): int
@@ -373,6 +481,7 @@ final class MantenimientoServidor
                 $usuario === null || ! Gate::forUser($usuario)->allows('administrar-servidor') => 'El usuario ya no tiene autorización para ejecutar esta acción.',
                 ! $this->disponible($registro->accion) => 'Esta acción fue deshabilitada antes de ejecutarse.',
                 $registro->accion === 'migrar' && ! $this->usaPostgresql() => self::POSTGRESQL_REQUERIDO,
+                $registro->accion === 'reiniciar' => $this->reiniciarDesdeCola($usuario, $id),
                 $registro->accion === 'git' => $this->actualizarGit($id),
                 default => $this->artisan($id, $this->comandos($registro->accion)),
             };
@@ -386,6 +495,7 @@ final class MantenimientoServidor
         }
 
         $detalleExito = match ($registro->accion ?? null) {
+            'reiniciar' => 'Reinicio verificado. Aitrol Rust está activo.',
             'git' => 'Despliegue completado. Cachés de Laravel limpias y migraciones de PostgreSQL aplicadas.',
             'migrar' => 'Migraciones de PostgreSQL aplicadas.',
             default => 'Acción completada.',

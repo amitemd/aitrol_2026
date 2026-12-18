@@ -7,6 +7,7 @@ use Aitrol\Clientes\Domain\ValueObjects\TipoIdentificacion;
 use App\Models\Persona;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -16,11 +17,12 @@ final readonly class GestionPersonal
 {
     public function __construct(private DatosRrhh $datos) {}
 
-    public function guardar(string $seccion, ?int $registro, array $campos, array $adjuntos = []): void
+    public function guardar(string $seccion, ?int $registro, array $campos, array $adjuntos = [], ?UploadedFile $foto = null): void
     {
         $nuevos = [];
+        $fotoAnterior = null;
         try {
-            $this->datos->transaccion(function () use ($seccion, $registro, $campos, $adjuntos, &$nuevos): void {
+            $this->datos->transaccion(function () use ($seccion, $registro, $campos, $adjuntos, $foto, &$nuevos, &$fotoAnterior): void {
                 $consulta = $this->consulta($seccion);
                 $actual = $registro === null ? null : $this->datos->registro(clone $consulta, $registro);
                 abort_if(isset($actual->tasa_anual_pb), 409, 'La cuota pertenece a un plan. Resuélvela en Novedades.');
@@ -36,6 +38,15 @@ final readonly class GestionPersonal
                     'contratos' => $this->contrato($campos, $registro, $actual?->id_empleado),
                     default => $this->proceso($seccion, $campos, $registro),
                 };
+                if ($seccion === 'empleados' && $foto !== null) {
+                    $ruta = $foto->store('rrhh/fotos', 'local');
+                    if (! $ruta) {
+                        throw new \RuntimeException('No se pudo guardar la foto del empleado.');
+                    }
+                    $nuevos[] = $ruta;
+                    $fotoAnterior = $actual?->foto;
+                    $campos['foto'] = $ruta;
+                }
                 if ($seccion === 'empleados' && $adjuntos !== []) {
                     $documentos = json_decode($actual?->documentos ?? '[]', true, flags: JSON_THROW_ON_ERROR) ?? [];
                     foreach ($adjuntos as $categoria => $archivos) {
@@ -60,11 +71,14 @@ final readonly class GestionPersonal
                     return;
                 }
                 $consulta->where('id', $registro)->update($campos + ['updated_at' => now()]);
-            }, $adjuntos === [] ? 3 : 1);
+            }, $adjuntos === [] && $foto === null ? 3 : 1);
         } catch (\Throwable $error) {
             Storage::disk('local')->delete($nuevos);
 
             throw $error;
+        }
+        if ($fotoAnterior && preg_match('#\Arrhh/fotos/[A-Za-z0-9_-]+\.(?:jpe?g|png|webp)\z#Di', $fotoAnterior)) {
+            Storage::disk('local')->delete($fotoAnterior);
         }
     }
 

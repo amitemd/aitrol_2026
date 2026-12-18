@@ -25,7 +25,7 @@
                 <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
                     <div class="d-flex flex-wrap align-items-center gap-2">
                         <h2 id="mantenimiento-rust-titulo" class="h5 mb-0"><i class="bi bi-hdd-stack me-2 text-primary" aria-hidden="true"></i>Servicio Aitrol Rust</h2>
-                        <span class="badge text-bg-{{ $servicioRust['color'] }}">{{ $servicioRust['estado'] }}</span>
+                        <span data-rust-estado class="badge text-bg-{{ $servicioRust['color'] }}">{{ $servicioRust['estado'] }}</span>
                     </div>
                     <div class="d-flex flex-wrap gap-2">
                         <a class="btn btn-outline-primary" href="{{ route('configuracion.mantenimiento.index') }}">Actualizar estado</a>
@@ -33,15 +33,14 @@
                             data-confirmar-titulo="Reiniciar Aitrol Rust" data-confirmar-boton="Reiniciar servicio"
                             data-accion-confirmar="El servicio Rust se interrumpirá brevemente para todos los usuarios.">
                             @csrf
-                            <button type="submit" class="btn btn-outline-danger" @disabled(! $servicioRust['disponible'] || $servicioRust['pendiente'])>Reiniciar servicio</button>
+                            <button type="submit" data-reinicio-rust class="btn btn-outline-danger" @disabled($ocupado || ! $servicioRust['disponible'] || $servicioRust['pendiente'])>Reiniciar servicio</button>
                         </form>
                     </div>
                 </div>
                 <div class="card-body">
                     <code>{{ \App\Services\MantenimientoServidor::SERVICIO_RUST }}</code>
-                    @if ($servicioRust['nota'] !== '')
-                        <p class="text-body-secondary mb-0 mt-2">{{ $servicioRust['nota'] }}</p>
-                    @endif
+                    <p data-rust-nota class="text-body-secondary mb-0 mt-2">{{ $servicioRust['nota'] }}</p>
+                    <p data-rust-resultado class="mb-0 mt-2" role="status">{{ $estados['reiniciar']->detalle ?? '' }}</p>
                     @if (session('reinicio_rust'))
                         <p class="text-success mb-0 mt-2" role="status">{{ session('reinicio_rust') }}</p>
                     @elseif (session('error_reinicio_rust'))
@@ -99,5 +98,5 @@
 @endsection
 
 @push('scripts')
-    <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('mantenimiento.js') }}?v=20261212-hora" defer></script>
+    <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('mantenimiento.js') }}?v=20261218-reinicio" defer></script>
 @endpush

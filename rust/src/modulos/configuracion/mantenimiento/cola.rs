@@ -17,7 +17,7 @@ pub(super) const POSTGRESQL_REQUERIDO: &str =
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Configuracion {
-    web: bool,
+    pub(super) web: bool,
     git: bool,
 }
 
@@ -148,9 +148,9 @@ struct Registro {
 
 #[derive(Default)]
 pub(super) struct Cola {
-    tabla: bool,
+    pub(super) tabla: bool,
     postgresql: bool,
-    ocupado: bool,
+    pub(super) ocupado: bool,
     estados: HashMap<String, Registro>,
 }
 
@@ -221,6 +221,14 @@ pub(super) fn registrar(
     accion: &Accion,
     usuario: u64,
 ) -> mysql::Result<Option<u64>> {
+    encolar(db, accion.clave, usuario)
+}
+
+pub(super) fn reiniciar(db: &mut Conexion, usuario: u64) -> mysql::Result<Option<u64>> {
+    encolar(db, "reiniciar", usuario)
+}
+
+fn encolar(db: &mut Conexion, clave: &str, usuario: u64) -> mysql::Result<Option<u64>> {
     vencer(db)?;
     let ahora = marca(db);
     let sql = format!(
@@ -229,7 +237,7 @@ pub(super) fn registrar(
         VALUES (?,?,'pendiente',1,?,{ahora},{ahora})"
     );
     let valores = (
-        accion.clave,
+        clave,
         usuario,
         "En espera del servicio de mantenimiento del servidor.",
     );

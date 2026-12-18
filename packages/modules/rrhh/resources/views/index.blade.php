@@ -113,12 +113,15 @@
                                             <a class="btn btn-sm btn-outline-primary" href="{{ route($ruta.'.show', $registro->id) }}" data-ajax-open="{{ $titulo }}">{{ __('Ver') }}</a>
                                         @else
                                             <div class="d-inline-flex flex-wrap gap-1 justify-content-end">
-                                                <a class="btn btn-sm btn-outline-primary" href="{{ route($ruta.'.show', $registro->id) }}" data-ajax-open="Detalle de {{ mb_strtolower($titulo) }}">{{ __('Ver') }}</a>
+                                                <a class="btn btn-sm btn-outline-primary" href="{{ route($ruta.'.show', $registro->id) }}" data-ajax-open="Detalle de {{ mb_strtolower($titulo) }}" title="{{ __('Ver') }}" aria-label="{{ __('Ver') }}">@if ($seccion === 'empleados')<i class="bi bi-eye" aria-hidden="true"></i>@else{{ __('Ver') }}@endif</a>
                                                 @if ($seccion === 'prestamos')
                                                     <a class="btn btn-sm btn-outline-primary" href="{{ route('rrhh.prestamos.cuotas', $registro->id) }}" data-workspace-link="rrhh.prestamos.{{ $registro->id }}.cuotas" data-workspace-label="Plan de cuotas" data-workspace-forward>Cuotas</a>
                                                 @endif
                                                 @if (!isset($registro->tasa_anual_pb) && Gate::allows('permiso', [$permiso, 'actualizar']) && (! $procesable || $registro->estado === 'pendiente' || ($seccion === 'conceptos' && $registro->estado === 'aprobado')))
-                                                    <a class="btn btn-sm btn-outline-secondary" href="{{ route($ruta.'.edit', $registro->id) }}" data-ajax-open="{{ __('Editar registro') }}">{{ $seccion === 'conceptos' && $registro->estado === 'aprobado' ? 'Cambiar estado' : 'Editar' }}</a>
+                                                    @php
+                                                        $accion = $seccion === 'conceptos' && $registro->estado === 'aprobado' ? 'Cambiar estado' : 'Editar';
+                                                    @endphp
+                                                    <a class="btn btn-sm btn-outline-secondary" href="{{ route($ruta.'.edit', $registro->id) }}" data-ajax-open="{{ __('Editar registro') }}" title="{{ $accion }}" aria-label="{{ $accion }}">@if ($seccion === 'empleados')<i class="bi bi-pencil-square" aria-hidden="true"></i>@else{{ $accion }}@endif</a>
                                                 @endif
                                                 @if ($procesable && $registro->estado === 'pendiente' && Gate::allows('permiso', [$permiso, 'actualizar']))
                                                     <form method="POST" action="{{ route($ruta.'.estado', $registro->id) }}">

@@ -1,5 +1,19 @@
 # Estado de la migración
 
+## Reinicio de Aitrol Rust desde Mantenimiento · 18 de diciembre de 2026
+
+El panel Laravel y el nativo pueden delegar el reinicio de `aitrol-rust.service` al trabajador que consume la cola existente. El informe local caduca a los 90 segundos. El trabajador vuelve a validar la autorización, verifica el receptor, crea una única solicitud y comprueba el cambio de InvocationID antes de informar éxito. Se conserva la solicitud directa para instalaciones que ya disponen de ese acceso. El instalador incluye al usuario del trabajador en la ACL del directorio de solicitudes.
+
+Pruebas locales con systemd simulado en Laravel (11 pruebas y 145 aserciones), 6 pruebas Rust de mantenimiento y simulación del sondeo del panel en Node. La validación en una instancia Linux con systemd queda para el despliegue descrito en DEPLOYMENT.md.
+
+## Fotografía y documentos del empleado · 18 de diciembre de 2026
+
+La ficha de empleados en Laravel y Rust utiliza los componentes visuales de clientes para la fotografía circular, la vista previa, la selección de archivos por categoría y la lista de documentos guardados con tipo, fecha e icono de descarga. La lista de empleados muestra iconos de consulta y edición con nombres accesibles. La foto admite JPG, PNG y WebP de hasta 3 MB. Se almacena por empleado en forma privada, con el permiso de lectura de RR. HH. y el alcance de la empresa y sucursal. El reemplazo conserva los documentos existentes y retira la fotografía anterior después de confirmar el guardado.
+
+La migración `2026_12_18_140945_agregar_foto_a_rh_empleados` añade una columna opcional a `rh_empleados`. Se verificó en SQLite de pruebas y PostgreSQL descartable. Queda pendiente su aplicación en el esquema operativo. La auditoría registra 790 candidatos de coincidencia estructural entre 1.042 rutas Laravel y 1.558 pares método/patrón Rust; hay 252 entradas sin coincidencia automática.
+
+**Verificación.** PHPUnit de Recursos Humanos aprobó 7 pruebas y 201 aserciones; Rust aprobó 147 pruebas ordinarias y cargo check; Pint pasó. La comprobación HTTP cubre la presencia de las pestañas, el retrato, la selección de archivos, las acciones por icono, la validación de una imagen inválida, el reemplazo de la fotografía, la conservación de adjuntos y el acceso protegido. Se usaron archivos de prueba sintéticos.
+
 ## Préstamos, anticipos y nómina · 18 de diciembre de 2026
 
 Al regresar a la pestaña se actualiza el listado de la empresa y sucursal sin cerrar un diálogo de edición. El préstamo permanece visible cuando se vincula una cuota a la nómina. El saldo resta solo capital aplicado. Las cuotas pendientes y aprobadas sin rol reservan capital y se muestran por separado.

@@ -99,6 +99,7 @@ pub(crate) fn flujo(
     assert!(formulario_empleado.contains("Datos personales"));
     assert!(formulario_empleado.contains("Información laboral"));
     assert!(formulario_empleado.contains("Ubicación y contacto")&&formulario_empleado.contains("Formación")&&formulario_empleado.contains("Expediente personal"));
+    assert!(formulario_empleado.contains("Foto del empleado") && formulario_empleado.contains("Seleccionar archivos") && formulario_empleado.contains("/adjuntos.js"));
     assert!(
         formulario_empleado.contains(r#"data-selector-persona="/personas/formularios/empleados""#)
     );
@@ -114,6 +115,10 @@ pub(crate) fn flujo(
     pedir("POST", empleados, sesion, &cuerpo, 422);
     let id = db.exec_first::<u64,_>("SELECT id FROM rh_empleados WHERE id_empresa = ? AND codigo = 'EMP-RH' AND id_persona IS NOT NULL", (empresa,)).unwrap().unwrap();
     let ficha = format!("{empleados}/{id}");
+    let foto_url=format!("{ficha}/foto");
+    pedir("GET",&foto_url,sesion,"",404);
+    let listado=pedir("GET",empleados,sesion,"",200);
+    assert!(listado.contains("bi-eye") && listado.contains("bi-pencil-square"));
     assert!(
         pedir("GET", &format!("{ficha}/editar"), sesion, "", 200).contains("Información laboral")
     );
@@ -125,19 +130,36 @@ pub(crate) fn flujo(
     let ciudad:u64=db.exec_first("SELECT id FROM ciudades ORDER BY id LIMIT 1",()).unwrap().unwrap();
     use base64::{engine::general_purpose::STANDARD,Engine};
     let pdf=STANDARD.encode(b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF");
-    let expediente=json!({"nombre":"Personal de prueba","ingreso":fecha_ingreso,"identificacion":persona,"tipo_identificacion":"pasaporte","id_ciudad":ciudad,"direccion":"Dirección de prueba","telefono":"0990000000","correo_personal":"personal@example.test","nivel_estudios":"tercer_nivel","profesion":"Contabilidad","institucion_formacion":"Instituto de prueba","adjuntos_titulo":[{"nombre":"titulo.pdf","base64":pdf}],"adjuntos_cedula":[{"nombre":"cedula.pdf","base64":pdf}]}).to_string();
+    let png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aF30AAAAASUVORK5CYII=";
+    let expediente=json!({"nombre":"Personal de prueba","ingreso":fecha_ingreso,"identificacion":persona,"tipo_identificacion":"pasaporte","id_ciudad":ciudad,"direccion":"Dirección de prueba","telefono":"0990000000","correo_personal":"personal@example.test","nivel_estudios":"tercer_nivel","profesion":"Contabilidad","institucion_formacion":"Instituto de prueba","foto":{"nombre":"perfil.png","base64":png},"adjuntos_titulo":[{"nombre":"titulo.pdf","base64":pdf}],"adjuntos_cedula":[{"nombre":"cedula.pdf","base64":pdf}]}).to_string();
     pedir("PUT",&ficha,sesion,&expediente,200);
     let (codigo,perfil,archivos):(String,String,String)=db.exec_first("SELECT codigo,profesion,CAST(documentos AS TEXT) FROM rh_empleados WHERE id_empresa=? AND id=?",(empresa,id)).unwrap().unwrap();
     assert_eq!((codigo.as_str(),perfil.as_str()),("EMP-RH","Contabilidad"));
     let documentos:Value=serde_json::from_str(&archivos).unwrap();assert_eq!(documentos.as_array().unwrap().len(),2);
+    let foto:String=db.exec_first("SELECT foto FROM rh_empleados WHERE id=?",(id,)).unwrap().unwrap();
+    assert!(foto.starts_with("rrhh/fotos/") && foto.ends_with(".png"));
+    let respuesta=pedir("GET",&foto_url,sesion,"",200);
+    assert!(respuesta.to_lowercase().contains("content-type: image/png"));
+    pedir("GET",&foto_url,ajena,"",404);
+    let editado=pedir("GET",&format!("{ficha}/editar"),sesion,"",200);
+    assert!(editado.contains(&foto_url) && editado.contains("Cambiar fotografía"));
+    assert!(pedir("GET",&ficha,sesion,"",200).contains(&foto_url));
     let archivo=format!("{ficha}/documentos/{}",documentos[0]["id"].as_str().unwrap());
     assert!(pedir("GET",&archivo,sesion,"",200).contains("%PDF-1.4"));
     pedir("GET",&archivo,ajena,"",404);
     assert!(pedir("GET",&format!("{ficha}/editar"),sesion,"",200).contains("titulo.pdf"));
     let mut invalido:Value=serde_json::from_str(&expediente).unwrap();invalido["adjuntos_titulo"][0]["base64"]=json!(STANDARD.encode(b"archivo no permitido"));
     pedir("PUT",&ficha,sesion,&invalido.to_string(),422);
+    let foto_invalida=json!({"nombre":"Personal de prueba","ingreso":fecha_ingreso,"foto":{"nombre":"perfil.pdf","base64":pdf}});
+    pedir("PUT",&ficha,sesion,&foto_invalida.to_string(),422);
+    assert_eq!(db.exec_first::<String,_>("SELECT foto FROM rh_empleados WHERE id=?",(id,)).unwrap().as_deref(),Some(foto.as_str()));
+    let reemplazo=json!({"nombre":"Personal de prueba","ingreso":fecha_ingreso,"identificacion":persona,"tipo_identificacion":"pasaporte","foto":{"nombre":"perfil-nuevo.png","base64":png}});
+    pedir("PUT",&ficha,sesion,&reemplazo.to_string(),200);
+    assert_ne!(db.exec_first::<String,_>("SELECT foto FROM rh_empleados WHERE id=?",(id,)).unwrap().as_deref(),Some(foto.as_str()));
+    assert_eq!(db.exec_first::<String,_>("SELECT CAST(documentos AS TEXT) FROM rh_empleados WHERE id=?",(id,)).unwrap().as_deref(),Some(archivos.as_str()));
     cambiar(segunda,sesion);
     pedir("GET",&archivo,sesion,"",404);
+    pedir("GET",&foto_url,sesion,"",404);
     pedir("POST",empleados,sesion,&json!({"nombre":"Empleado de otra sucursal","ingreso":fecha_ingreso}).to_string(),200);
     assert_eq!(db.exec_first::<String,_>("SELECT codigo FROM rh_empleados WHERE id_empresa=? AND id_sucursal=?",(empresa,segunda)).unwrap().as_deref(),Some("EMP-000002"));
     pedir("POST",empleados,sesion,&json!({"nombre":"Duplicado","codigo":"emp-rh","ingreso":fecha_ingreso}).to_string(),422);

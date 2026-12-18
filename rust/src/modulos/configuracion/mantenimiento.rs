@@ -13,7 +13,7 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 mod cola;
 pub(crate) use cola::Configuracion;
@@ -159,28 +159,85 @@ fn sin_cache(mut respuesta: Response) -> Response {
     respuesta
 }
 
+// El informe del trabajador permite usar la cola. Nunca autoriza comandos o unidades.
+fn informe(datos: &[u8], ahora: u64) -> Option<Servicio> {
+    let valor: Value = serde_json::from_slice(datos).ok()?;
+    if valor["servicio"] != SERVICIO || ahora.checked_sub(valor["ts"].as_u64()?)? > 90 {
+        return None;
+    }
+    let activo = match valor["estado"].as_str()? {
+        "active" => true,
+        "failed" | "inactive" => false,
+        _ => return None,
+    };
+    let pendiente = match valor["canal"].as_str()? {
+        "listo" => false,
+        "pendiente" => true,
+        _ => return None,
+    };
+    Some(Servicio {
+        activo: Some(activo),
+        detalle: "El servicio de mantenimiento verificará el reinicio.".into(),
+        reinicio_disponible: true,
+        reinicio_pendiente: pendiente,
+        problema_reinicio: None,
+    })
+}
+
+fn trabajador(ruta: &Path, habilitado: bool) -> Option<Servicio> {
+    use std::{io::Read, time::SystemTime};
+    if !habilitado || !ruta.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(ruta)
+        .ok()?
+        .take(513)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > 512 {
+        return None;
+    }
+    informe(
+        &bytes,
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .ok()?
+            .as_secs(),
+    )
+}
+
 async fn indice(
     State(estado): State<Estado>,
     headers: HeaderMap,
     Query(filtros): Query<HashMap<String, String>>,
 ) -> Response {
     let configuracion = estado.mantenimiento;
-    administracion::ejecutar(estado, headers, Acceso::Mantenimiento, false, move |db, sesion| {
-        let cola = cola::leer(db)?;
-        let mut contenido = super::vista::encabezado(TITULO, "bi-tools");
-        contenido.push_str(&vista(
-            &servicio(),
-            filtros.get("reinicio").map(String::as_str),
-        ));
-        contenido.push_str(&cola.vista(
-            configuracion,
-            filtros.get("mantenimiento").map(String::as_str),
-            RUTA,
-            ESTADO,
-        ));
-        contenido.push_str("</div></div>");
-        Ok(sin_cache(sesion.pagina(db, TITULO, MENU, &contenido)?))
-    })
+    let ruta = estado
+        .raiz_proyecto
+        .join("storage/framework/aitrol-rust.json");
+    administracion::ejecutar(
+        estado,
+        headers,
+        Acceso::Mantenimiento,
+        false,
+        move |db, sesion| {
+            let cola = cola::leer(db)?;
+            let mut rust =
+                trabajador(&ruta, configuracion.web && cola.tabla).unwrap_or_else(servicio);
+            rust.reinicio_disponible &= !cola.ocupado;
+            let mut contenido = super::vista::encabezado(TITULO, "bi-tools");
+            contenido.push_str(&vista(&rust, filtros.get("reinicio").map(String::as_str)));
+            contenido.push_str(&cola.vista(
+                configuracion,
+                filtros.get("mantenimiento").map(String::as_str),
+                RUTA,
+                ESTADO,
+            ));
+            contenido.push_str("</div></div>");
+            Ok(sin_cache(sesion.pagina(db, TITULO, MENU, &contenido)?))
+        },
+    )
     .await
 }
 
@@ -189,10 +246,26 @@ async fn estado(
     headers: HeaderMap,
     Query(filtros): Query<HashMap<String, String>>,
 ) -> Response {
+    let web = estado.mantenimiento.web;
+    let ruta = estado
+        .raiz_proyecto
+        .join("storage/framework/aitrol-rust.json");
     administracion::ejecutar(estado, headers, Acceso::Mantenimiento, false, move |db, _| {
-        let mut datos = cola::leer(db)?.json();
+        let cola = cola::leer(db)?;
+        let mut datos = cola.json();
+        let informe = trabajador(&ruta, web && cola.tabla);
+        if let Some(rust) = &informe {
+            let activo = rust.activo == Some(true);
+            datos["servicioRust"] = json!({
+                "estado": if activo {"Activo"} else {"No activo"},
+                "color": if activo {"success"} else {"warning"},
+                "disponible": rust.reinicio_disponible,
+                "pendiente": rust.reinicio_pendiente,
+                "nota": if rust.reinicio_pendiente {"Hay un reinicio en curso o pendiente."} else {""}
+            });
+        }
         if !filtros.get("cola").is_some_and(|valor| valor == "1") {
-            let servicio = servicio();
+            let servicio = informe.unwrap_or_else(servicio);
             datos["servicio"] = json!(SERVICIO);
             datos["activo"] = json!(servicio.activo);
             datos["detalle"] = json!(servicio.detalle);
@@ -211,48 +284,55 @@ async fn ejecutar(
     Ruta(clave): Ruta<String>,
 ) -> Response {
     let configuracion = estado.mantenimiento;
-    administracion::ejecutar(estado, headers, Acceso::Mantenimiento, true, move |db, sesion| {
-        let accion =
-            cola::accion(&clave).ok_or(administracion::Error::Estado(StatusCode::NOT_FOUND))?;
-        let resultado = |estado, codigo, datos| {
-            sin_cache(if sesion.json {
-                (estado, Json(datos)).into_response()
-            } else {
-                Redirect::to(&format!("{RUTA}?mantenimiento={codigo}")).into_response()
-            })
-        };
-        if !configuracion.permite(accion) {
-            return Ok(resultado(
-                StatusCode::FORBIDDEN,
-                "deshabilitada",
-                json!({"message":"Esta acción está deshabilitada en el servidor."}),
-            ));
-        }
-        if accion.requiere_postgresql() && matches!(db, crate::persistencia::Conexion::Maria(_)) {
-            return Ok(resultado(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "postgresql-requerido",
-                json!({"message":cola::POSTGRESQL_REQUERIDO}),
-            ));
-        }
-        if !cola::disponible(db)? {
-            return Ok(resultado(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "sin-tabla",
-                json!({"message":cola::SIN_TABLA}),
-            ));
-        }
-        let Some(id) = cola::registrar(db, accion, sesion.cuenta.usuario.id)? else {
-            return Ok(resultado(
-                StatusCode::CONFLICT,
-                "ocupado",
-                json!({"message":"Ya hay una acción de mantenimiento en curso."}),
-            ));
-        };
-        let mut datos = cola::leer(db)?.json();
-        datos["id"] = json!(id);
-        Ok(resultado(StatusCode::ACCEPTED, "solicitada", datos))
-    })
+    administracion::ejecutar(
+        estado,
+        headers,
+        Acceso::Mantenimiento,
+        true,
+        move |db, sesion| {
+            let accion =
+                cola::accion(&clave).ok_or(administracion::Error::Estado(StatusCode::NOT_FOUND))?;
+            let resultado = |estado, codigo, datos| {
+                sin_cache(if sesion.json {
+                    (estado, Json(datos)).into_response()
+                } else {
+                    Redirect::to(&format!("{RUTA}?mantenimiento={codigo}")).into_response()
+                })
+            };
+            if !configuracion.permite(accion) {
+                return Ok(resultado(
+                    StatusCode::FORBIDDEN,
+                    "deshabilitada",
+                    json!({"message":"Esta acción está deshabilitada en el servidor."}),
+                ));
+            }
+            if accion.requiere_postgresql() && matches!(db, crate::persistencia::Conexion::Maria(_))
+            {
+                return Ok(resultado(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "postgresql-requerido",
+                    json!({"message":cola::POSTGRESQL_REQUERIDO}),
+                ));
+            }
+            if !cola::disponible(db)? {
+                return Ok(resultado(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "sin-tabla",
+                    json!({"message":cola::SIN_TABLA}),
+                ));
+            }
+            let Some(id) = cola::registrar(db, accion, sesion.cuenta.usuario.id)? else {
+                return Ok(resultado(
+                    StatusCode::CONFLICT,
+                    "ocupado",
+                    json!({"message":"Ya hay una acción de mantenimiento en curso."}),
+                ));
+            };
+            let mut datos = cola::leer(db)?.json();
+            datos["id"] = json!(id);
+            Ok(resultado(StatusCode::ACCEPTED, "solicitada", datos))
+        },
+    )
     .await
 }
 
@@ -262,10 +342,22 @@ fn registrar_solicitud(ruta: &Path) -> io::Result<()> {
 }
 
 async fn reiniciar(State(estado): State<Estado>, headers: HeaderMap) -> Response {
-    administracion::ejecutar(estado, headers, Acceso::Global, true, |_, sesion| {
+    let web = estado.mantenimiento.web;
+    let ruta = estado
+        .raiz_proyecto
+        .join("storage/framework/aitrol-rust.json");
+    administracion::ejecutar(estado, headers, Acceso::Global, true, move |db, sesion| {
         let solicitud = Path::new(SOLICITUD);
-        let principal = estado_unidad(SERVICIO);
-        let (estado, codigo, mensaje) = if let Some(problema) = problema_reinicio(solicitud, principal.as_ref()) {
+        let cola = cola::leer(db)?;
+        let (estado, codigo, mensaje) = if cola.ocupado || solicitud.exists() {
+            (StatusCode::CONFLICT, "ocupado", "Ya hay una solicitud de mantenimiento en curso.")
+        } else if let Some(informe) = trabajador(&ruta, web && cola.tabla) {
+            if informe.reinicio_pendiente || cola::reiniciar(db, sesion.cuenta.usuario.id)?.is_none() {
+                (StatusCode::CONFLICT, "ocupado", "Ya hay una solicitud de mantenimiento en curso.")
+            } else {
+                (StatusCode::ACCEPTED, "cola", "Reinicio en cola. El panel mostrará el resultado.")
+            }
+        } else if let Some(problema) = problema_reinicio(solicitud, estado_unidad(SERVICIO).as_ref()) {
             (StatusCode::SERVICE_UNAVAILABLE, "sin-receptor", problema)
         } else {
             match registrar_solicitud(solicitud) {
@@ -299,6 +391,9 @@ fn vista(servicio: &Servicio, reinicio: Option<&str>) -> String {
         None => ("Estado no disponible", "secondary"),
     };
     let aviso = match reinicio {
+        Some("ocupado") => {
+            r#"<p class="alert alert-warning" role="status">Ya hay una solicitud de mantenimiento en curso.</p>"#
+        }
         Some("solicitado") => {
             r#"<p class="alert alert-info" role="status">Solicitud enviada. Aitrol se interrumpirá brevemente. Usa «Actualizar estado» para comprobar que volvió a estar activo.</p>"#
         }
@@ -332,15 +427,15 @@ fn vista(servicio: &Servicio, reinicio: Option<&str>) -> String {
         <div class="card mb-0"><div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-3">
         <div class="d-flex flex-wrap align-items-center gap-2">
         <h2 id="mantenimiento-rust-titulo" class="h5 mb-0"><i class="bi bi-hdd-stack me-2 text-primary" aria-hidden="true"></i>Servicio Aitrol Rust</h2>
-        <span class="badge text-bg-{color}">{estado}</span></div>
+        <span class="badge text-bg-{color}" data-rust-estado>{estado}</span></div>
         <div class="d-flex flex-wrap align-items-center gap-2">
         <a class="btn btn-outline-primary" href="{RUTA}"><i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>Actualizar estado</a>
         <form method="post" action="{REINICIAR}" data-confirmar-titulo="Reiniciar Aitrol"
             data-accion-confirmar="El servicio se interrumpirá brevemente para todos los usuarios." data-confirmar-boton="Reiniciar servicio">
-        <button type="submit" class="btn btn-outline-danger"{deshabilitado}>Reiniciar servicio</button></form></div></div>
+        <button type="submit" data-reinicio-rust class="btn btn-outline-danger"{deshabilitado}>Reiniciar servicio</button></form></div></div>
         <div class="card-body"><p><code>{SERVICIO}</code></p>
         <pre class="bg-body-tertiary border rounded p-3 mb-0" aria-label="Salida del estado del servicio">{}</pre>
-        {nota}</div></div></section>"#,
+        <div data-rust-nota>{nota}</div><p data-rust-resultado class="mb-0 mt-2" role="status"></p></div></div></section>"#,
         e(&servicio.detalle)
     )
 }
@@ -348,6 +443,21 @@ fn vista(servicio: &Servicio, reinicio: Option<&str>) -> String {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn solo_admite_informe_reciente_para_el_servicio_fijo() {
+        let mut datos = json!({"servicio":SERVICIO, "ts":100, "estado":"active", "canal":"listo"});
+        let leer = |v: &Value, ahora| informe(v.to_string().as_bytes(), ahora);
+        assert_eq!(leer(&datos, 190).unwrap().activo, Some(true));
+        assert!(leer(&datos, 191).is_none() && leer(&datos, 99).is_none());
+        datos["canal"] = json!("pendiente");
+        assert!(leer(&datos, 101).unwrap().reinicio_pendiente);
+        datos["canal"] = json!("receptor");
+        assert!(leer(&datos, 101).is_none());
+        datos["canal"] = json!("listo");
+        datos["servicio"] = json!("otro.service");
+        assert!(leer(&datos, 101).is_none());
+    }
 
     #[test]
     fn el_reinicio_no_sobrescribe_una_solicitud_pendiente() {

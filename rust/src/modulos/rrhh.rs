@@ -180,6 +180,7 @@ pub(crate) fn rutas() -> Router<Estado> {
         )
         .route("/rrhh/empleados/{registro}/editar", get(formulario_editar))
         .route("/rrhh/empleados/{registro}/documentos/{archivo}",get(expediente::descargar))
+        .route("/rrhh/empleados/{registro}/foto",get(expediente::foto))
         .route("/rrhh/contratos", get(indice).post(crear))
         .route("/rrhh/contratos/crear", get(formulario_nuevo))
         .route(
@@ -567,6 +568,14 @@ async fn guardar(estado: Estado, s: Seccion, id: Option<u64>, request: Request) 
         Err(respuesta) => return respuesta,
     };
     let adjuntos=if s.clave=="empleados"{match expediente::adjuntos(&datos){Ok(adjuntos)=>adjuntos,Err(r)=>return r}}else{Vec::new()};
+    let foto = if s.clave == "empleados" {
+        match expediente::archivo_foto(&datos) {
+            Ok(foto) => foto,
+            Err(respuesta) => return respuesta,
+        }
+    } else {
+        None
+    };
     let raiz=estado.archivos_privados.clone();
     let accion = if id.is_some() {
         "actualizar"
@@ -587,14 +596,22 @@ async fn guardar(estado: Estado, s: Seccion, id: Option<u64>, request: Request) 
                     return Ok((
                         format!("{}/{id}", s.ruta),
                         "Nómina preparada para revisión.",
+                        None,
                     ));
                 }
                 let (mensaje,id) = gestion::guardar(db, alcance, s, id, &datos)?;
-                if !adjuntos.is_empty(){expediente::guardar(db,alcance,id,&raiz,adjuntos,&mut nuevos)?;}
-                Ok((s.ruta.to_owned(), mensaje))
+                let foto_anterior = if !adjuntos.is_empty() || foto.is_some() {
+                    expediente::guardar(db, alcance, id, &raiz, adjuntos, foto, &mut nuevos)?
+                } else {
+                    None
+                };
+                Ok((s.ruta.to_owned(), mensaje, foto_anterior))
             });
             if resultado_guardado.is_err(){for ruta in nuevos{let _=std::fs::remove_file(ruta);}}
-            let(destino,mensaje)=resultado_guardado?;
+            let (destino, mensaje, foto_anterior) = resultado_guardado?;
+            if let Some(ruta) = foto_anterior.and_then(|ruta| expediente::ruta_foto(&raiz, &ruta)) {
+                let _ = std::fs::remove_file(ruta);
+            }
             Ok(resultado(&sesion, &destino, mensaje, s.clave == "nomina"))
         },
     )
@@ -762,7 +779,7 @@ impl Seccion {
                 'id_departamento',r.id_departamento,'id_cargo',r.id_cargo,'id_persona',r.id_persona,'id_tipo_identificacion',p.id_tipo_identificacion,
                 'persona_nombre',p.nombre,'persona_apellido',p.apellido,'id_ciudad',r.id_ciudad,'direccion',r.direccion,'telefono',r.telefono,
                 'correo_personal',r.correo_personal,'nivel_estudios',r.nivel_estudios,'profesion',r.profesion,'institucion_formacion',r.institucion_formacion,
-                'formacion_adicional',r.formacion_adicional,'documentos',r.documentos"),
+                'formacion_adicional',r.formacion_adicional,'documentos',r.documentos,'foto',r.foto"),
             "contratos" => ("JOIN rh_empleados e ON e.id = r.id_empleado AND e.id_empresa = r.id_empresa AND e.id_sucursal = r.id_sucursal",
                 "'id_empleado',r.id_empleado,'empleado',e.nombre,'tipo',r.tipo,'inicio',r.inicio,'fin',r.fin,'sueldo',r.sueldo,'horas_semanales',r.horas_semanales"),
             "nomina" => ("", "'periodo',r.periodo,'estado',r.estado,'referencia_pago',r.referencia_pago"),

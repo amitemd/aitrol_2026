@@ -17,9 +17,9 @@ solicitudes=/var/lib/aitrol-mantenimiento
 unidad=/etc/systemd/system
 
 usuario_rust=$(systemctl show --property=User --value aitrol-rust.service)
-for usuario in "$usuario_rust" "$usuario_php"; do
+for usuario in "$usuario_rust" "$usuario_php" administrador; do
     if [[ ! "$usuario" =~ ^[a-z_][a-z0-9_-]*$ ]] || ! uid=$(id -u -- "$usuario") || [[ $uid == 0 ]]; then
-        printf 'Configura cuentas Linux fijas y sin privilegios para Rust y PHP.\n' >&2
+        printf 'Configura cuentas Linux fijas y sin privilegios para Rust, PHP y el trabajador administrador.\n' >&2
         exit 1
     fi
 done
@@ -42,8 +42,14 @@ if [[ -n "$perfil" ]]; then
     fi
 fi
 
+if ! runuser -u administrador -g apache -- test -w "$proyecto/storage/framework"; then
+    printf 'El trabajador administrador con grupo apache necesita escritura en %s/storage/framework para publicar el estado.\n' "$proyecto" >&2
+    exit 1
+fi
 install -d -m 0700 -o root -g root "$solicitudes"
-setfacl -m "u:$usuario_rust:rwx,u:$usuario_php:rwx" "$solicitudes"
+for usuario in "$usuario_rust" "$usuario_php" administrador; do
+    setfacl -m "u:$usuario:rwx" "$solicitudes"
+done
 for archivo in aitrol-rust-reiniciar.path aitrol-rust-reiniciar.service aitrol-mantenimiento.service aitrol-mantenimiento.timer aitrol-rust-estado.service aitrol-rust-estado.timer; do
     install -m 0644 "$proyecto/bootstrap/$archivo" "$unidad/$archivo"
 done
@@ -68,3 +74,5 @@ systemctl start aitrol-rust-estado.service
 systemctl is-active --quiet aitrol-rust-estado.timer
 runuser -u "$usuario_php" -- test -r /run/aitrol-rust-estado/estado.ini
 runuser -u "$usuario_php" -- test -w "$solicitudes"
+runuser -u administrador -g apache -- test -w "$solicitudes"
+printf 'Receptor activo. Espera al próximo ciclo de mantenimiento (30 s) y pulsa Actualizar estado en el sitio.\n'
