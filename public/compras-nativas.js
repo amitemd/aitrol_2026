@@ -450,6 +450,12 @@
         if (!enlace || dialogo.open || evento.button !== 0 || evento.ctrlKey || evento.metaKey || evento.shiftKey || evento.altKey) return;
         selectorAlta = enlace.closest('[data-xml-producto], fieldset')?.querySelector('select[data-select2-url]');
     }, true);
+    dialogo.addEventListener('aitrol:form-ready', ({ target }) => {
+        if (!selectorAlta?.isConnected || !target.matches('[data-ficha-producto]')) return;
+        const nombre = target.elements.namedItem('nombre');
+        const concepto = selectorAlta.dataset.descripcionXml;
+        if (concepto && !nombre.value && concepto.length <= nombre.maxLength) nombre.value = concepto;
+    });
     dialogo.addEventListener('close', () => { selectorAlta = null; });
     dialogo.addEventListener('aitrol:form-saved', ({ detail }) => {
         const selector = selectorAlta;
@@ -731,7 +737,7 @@
     function limpiarRevision() {
         contenido = null;
         factura = null;
-        vista.hidden = true;
+        if (vista) vista.hidden = true;
         ++consulta;
         if (activarCotejo) activarCotejo.checked = false;
         limpiarSeguimiento();
@@ -768,6 +774,7 @@
             const datos = await enviar(carga.action, consultarSri ? { clave_compra: clave.value } : { xml_compra: xml });
             const fuente = consultarSri ? 'XML autorizado recibido del SRI' : 'XML del proveedor cargado';
             if (datos.solo_consulta) {
+                if (!vista) throw new Error('Actualiza la página para ver los valores originales del comprobante.');
                 mostrarOriginal(datos, fuente);
                 return;
             }
@@ -782,6 +789,7 @@
                 base.textContent = linea.subtotal;
                 iva.textContent = linea.iva;
                 const selector = fila.querySelector('[data-xml-producto] select');
+                selector.dataset.descripcionXml = linea.descripcion;
                 selector.setAttribute('aria-label', `Producto de la línea ${indice + 1}`);
                 if (linea.producto) {
                     const opcion = new Option(linea.producto.nombre, String(linea.producto.id), true, true);
@@ -807,7 +815,7 @@
     }
     archivo.addEventListener('change', limpiarRevision);
     clave.addEventListener('input', () => {
-        if (factura || !vista.hidden || !error.hidden) limpiarRevision();
+        if (factura || vista?.hidden === false || !error.hidden) limpiarRevision();
     });
     carga.addEventListener('submit', revisarFactura);
     sri.addEventListener('submit', revisarFactura);
@@ -818,7 +826,7 @@
         limpiarRevision();
     }
     cancelar.addEventListener('click', empezarOtra);
-    vista.querySelector('[data-xml-cerrar]').addEventListener('click', empezarOtra);
+    vista?.querySelector('[data-xml-cerrar]').addEventListener('click', empezarOtra);
 
     confirmar.addEventListener('submit', async evento => {
         evento.preventDefault();

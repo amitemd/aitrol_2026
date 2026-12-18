@@ -38,32 +38,41 @@ pub(super) fn dibujar(html: &mut String, datos: &Value, perfil: &Perfil) {
     for &alergia in ALERGENOS.iter().filter(|v| !actuales.contains(v)) {
         write!(html, r#"<option value="{}">{}</option>"#,e(alergia),e(alergia)).unwrap();
     }
-    write!(html,r#"</select></label><input type="hidden" name="revision_alergias" value="{}"><div class="hosp-form-grid">"#,perfil.revision).unwrap();
+    write!(html,r#"</select></label><input type="hidden" name="revision_alergias" value="{}"><div class="hosp-form-grid hosp-antecedentes-grid">"#,perfil.revision).unwrap();
     for (id,titulo) in CATEGORIAS {
         let modal = format!("ed-antecedente-{id}");
-        write!(html,r#"<div data-ed-antecedente><label>{titulo}<textarea name="hosp_antecedentes[{id}]" maxlength="2000" rows="2" data-ed-texto>{}</textarea></label>"#,
+        let nombre = if *id == "otros" { titulo.to_string() } else { format!("Antecedentes {}", titulo.to_lowercase()) };
+        let grupos = CATALOGO[id].as_object();
+        write!(html,r#"<div data-ed-antecedente><div class="hosp-antecedente-titulo"><label for="{modal}-texto">{nombre}</label>"#).unwrap();
+        if grupos.is_some() {
+            write!(html,r#"<button type="button" data-ed-catalogo aria-haspopup="dialog" aria-controls="{modal}" aria-label="Abrir catálogo de {nombre}" title="Abrir catálogo">
+                <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 5h3m2 0h11M2 10h3m2 0h11M2 15h3m2 0h11"/></svg></button>"#).unwrap();
+        }
+        write!(html,r#"</div><textarea id="{modal}-texto" name="hosp_antecedentes[{id}]" maxlength="2000" rows="3" data-ed-texto>{}</textarea>"#,
             e(datos["antecedentes"][id].as_str().unwrap_or_default())).unwrap();
-        if let Some(grupos) = CATALOGO[id].as_object() {
-            write!(html,r#"<button class="amb-btn amb-small" type="button" data-ed-catalogo>Catálogo</button>
-                <dialog id="{modal}" class="hosp-antecedente-dialog" aria-label="{titulo}">
-                <div class="amb-panel-head"><h3>{titulo}</h3><button type="button" class="amb-btn" data-ed-cerrar>Cerrar</button></div>
-                <div class="hosp-panel-contenido"><label>Buscar antecedente<input type="search" data-ed-filtrar></label>"#).unwrap();
+        if let Some(grupos) = grupos {
+            write!(html,r#"<dialog id="{modal}" class="hosp-antecedente-dialog" aria-label="{nombre}">
+                <header class="amb-panel-head"><h3>{nombre}</h3><button type="button" aria-label="Cerrar" data-ed-cerrar>×</button></header>
+                <div class="hosp-panel-contenido"><input type="search" aria-label="Buscar antecedente" placeholder="Buscar antecedente…" data-ed-filtrar>"#).unwrap();
             for (grupo, opciones) in grupos {
-                write!(html,r#"<fieldset class="hosp-triaje-grupo" data-ed-grupo><legend>{}</legend><div class="hosp-form-grid">"#,e(grupo)).unwrap();
+                write!(html,r#"<section data-ed-grupo><h4>{}</h4><div class="hosp-form-grid">"#,e(grupo)).unwrap();
                 for opcion in opciones.as_array().into_iter().flatten() {
                     let Some(nombre) = opcion["nombre"].as_str() else { continue };
                     let requerido = opcion["requiere_detalle"].as_bool().unwrap_or(false);
-                    let detalle = opcion["detalle"].as_str().or((*id=="familiares").then_some("Familiar y detalle"));
-                    write!(html,r#"<div data-ed-opcion><label><input type="checkbox" value="{}"> {}</label>"#,e(nombre),e(nombre)).unwrap();
-                    if let Some(campo)=detalle {
-                        write!(html,r#"<label data-ed-detalle hidden>{}<input type="text" maxlength="120"{}></label>"#,e(campo),
-                            if requerido {" data-ed-exigido"} else {""}).unwrap();
-                    }
-                    html.push_str("</div>");
+                    let detalle = match (*id, opcion["detalle"].as_str()) {
+                        ("familiares", Some(campo)) => format!("Indique el familiar. {campo}"),
+                        ("familiares", None) => "Indique el familiar y, si corresponde, el detalle".into(),
+                        (_, campo) => campo.unwrap_or("Detalle adicional (opcional)").to_owned(),
+                    };
+                    write!(html,r#"<div data-ed-opcion><label><input type="checkbox" value="{0}"> {0}</label>
+                        <label data-ed-detalle hidden><input type="text" disabled maxlength="120" aria-label="{0}. {1}" placeholder="{1}"{2}></label></div>"#,
+                        e(nombre),e(&detalle),if requerido {r#" data-ed-exigido aria-required="true""#} else {""}).unwrap();
                 }
-                html.push_str("</div></fieldset>");
+                html.push_str("</div></section>");
             }
-            html.push_str(r#"</div><div class="amb-panel-head"><button class="amb-btn hosp-btn-action" type="button" data-ed-aplicar>Aplicar selección</button></div></dialog>"#);
+            html.push_str(r#"</div><footer class="amb-panel-head"><button class="amb-btn" type="button" data-ed-limpiar>Limpiar selección</button>
+                <button class="amb-btn" type="button" data-ed-cerrar>Cancelar</button>
+                <button class="amb-btn" type="button" data-ed-aplicar>Aplicar y guardar</button></footer></dialog>"#);
         }
         html.push_str("</div>");
     }

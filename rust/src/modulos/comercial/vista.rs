@@ -346,6 +346,7 @@ pub(super) fn formulario_cobro(d: &Documento, hoy: &str, saldo: u64, cuentas: &[
 }
 
 use crate::modulos::configuracion::formularios::predeterminados::Secciones;
+use crate::modulos::inventarios::productos;
 
 #[derive(Default)]
 pub(in crate::modulos) struct OpcionesFormularioCompra<'a> {
@@ -369,9 +370,10 @@ pub fn formulario_compra(hoy: &str, periodo: u16, opciones: OpcionesFormularioCo
     let editar_proveedor = if opciones.puede_editar_proveedor {
         r##"<a class="btn btn-sm btn-outline-secondary mt-2" href="#" data-compra-editar-proveedor data-ajax-open="Editar proveedor" hidden><i class="bi bi-pencil me-1" aria-hidden="true"></i>Editar proveedor</a>"##
     } else { "" };
-    let crear_producto = if opciones.puede_crear_producto {
-        r#"<a class="btn btn-sm btn-outline-primary mt-2" href="/inventarios/productos/crear" data-ajax-open="Nuevo producto" data-ajax-icono="bi-box-seam" data-compra-crear-producto><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nuevo producto</a>"#
-    } else { "" };
+    let (crear_producto, recursos_producto) = if opciones.puede_crear_producto {
+        let enlace = format!(r#"<a class="btn btn-sm btn-outline-primary mt-2" {} data-compra-crear-producto><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nuevo producto</a>"#, productos::ABRIR_NUEVO);
+        (enlace, productos::RECURSOS_FICHA)
+    } else { (String::new(), "") };
     let cotejo = if opciones.puede_cotejar {
         r#"<label class="form-check mb-2"><input type="checkbox" class="form-check-input" data-cotejo-activar> Cotejar con recepciones de compra</label>
         <fieldset class="ficha-bloque d-none mb-3" data-cotejo disabled>
@@ -520,7 +522,7 @@ pub fn formulario_compra(hoy: &str, periodo: u16, opciones: OpcionesFormularioCo
             </dl>
             <button type="submit" class="btn btn-primary w-100"><i class="bi bi-check2-circle me-1" aria-hidden="true"></i>Registrar compra</button>
           </section></aside>
-        </form></div></div>{recursos}"##)
+        </form></div></div>{recursos}{recursos_producto}"##)
 }
 
 pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)], extension: &Secciones, puede_crear_cliente: bool) -> String {
@@ -1070,6 +1072,26 @@ fn decimal(valor: u64, escala: u64, precision: usize) -> String {
 mod pruebas {
     use super::*;
     use crate::modulos::comercial::dominio::{CarteraVenta, DatosAcciones};
+
+    #[test]
+    fn alta_de_producto_comparte_la_ficha_en_compra_manual_y_xml() {
+        let secciones = Secciones::default();
+        let compra = |puede_crear_producto| formulario_compra("2026-12-14", 2026,
+            OpcionesFormularioCompra { puede_crear_producto, ..Default::default() },
+            &secciones, &secciones);
+        let html = compra(true);
+        for plantilla in ["data-compra-plantilla", "data-xml-fila"] {
+            let fila = html.split_once(plantilla).unwrap().1.split_once("</template>").unwrap().0;
+            assert!(fila.contains(productos::ABRIR_NUEVO) && fila.contains("data-compra-crear-producto"));
+        }
+        for recurso in ["/usuarios-form.js", "/producto-galeria.js"] {
+            assert_eq!(html.matches(recurso).count(), 1);
+        }
+        let sin_alta = compra(false);
+        assert!(!sin_alta.contains("data-compra-crear-producto"));
+        assert!(!sin_alta.contains(productos::RECURSOS_FICHA));
+        assert!(sin_alta.contains("/compras/documentos/opciones/productos"));
+    }
 
     #[test]
     fn pagos_de_compra_separan_la_consulta_del_permiso_de_tesoreria() {

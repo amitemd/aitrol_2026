@@ -30,6 +30,7 @@ const LIMITE: usize = 34 * 1024 * 1024;
 type ConsultaWeb = HashMap<String, String>;
 
 pub(in crate::modulos) use datos::guardar_vinculado;
+pub(in crate::modulos) use vista::{ABRIR_NUEVO, RECURSOS_FICHA};
 
 pub(super) fn rutas() -> Router<Estado> {
     Router::new()

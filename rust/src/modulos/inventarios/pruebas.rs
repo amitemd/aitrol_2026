@@ -533,6 +533,8 @@ pub(crate) fn productos_web(
     let codigo = format!("PRODUCTO-PRUEBA-{empresa}");
     let inicio = "/inventarios/productos";
     let nuevo = pedir("GET", &format!("{inicio}/crear"), sesion, "", 200);
+    assert!(nuevo.contains("data-ficha-producto") && nuevo.contains("data-galeria-producto"));
+    assert_eq!(nuevo.matches("data-usuario-tab=").count(), 5);
     assert!(nuevo.contains("Precios y costos"));
     assert!(nuevo.contains("Trazabilidad y referencias externas"));
     assert!(nuevo.contains(r#"data-usuario-tab="documentos""#) && nuevo.contains(r#"data-producto-categoria"#));
@@ -557,6 +559,7 @@ pub(crate) fn productos_web(
     pedir("POST", inicio, sesion, &formulario.to_string(), 422);
 
     let buscado = pedir("GET", &format!("{inicio}?q=QR%20exacto"), sesion, "", 200);
+    assert!(buscado.contains(super::productos::RECURSOS_FICHA) && buscado.contains(super::productos::ABRIR_NUEVO));
     assert!(buscado.contains(&codigo));
     assert!(buscado.contains("Stock sucursal") && buscado.contains(r#"data-ajax-open="Ver detalle""#));
     assert!(buscado.contains(&format!(r#"popovertarget="acciones-producto-{producto}""#)));

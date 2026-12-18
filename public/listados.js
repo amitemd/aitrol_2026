@@ -310,6 +310,9 @@
     }
 
     document.addEventListener('submit', (event) => {
+        // El diálogo de una pestaña puede estar montado en el documento principal.
+        // Su propio manejador ya se encargó de guardar el formulario.
+        if (event.defaultPrevented) return;
         const form = event.target;
         if (list && form.matches('[data-ajax-search]')) {
             event.preventDefault();

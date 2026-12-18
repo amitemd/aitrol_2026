@@ -1371,6 +1371,10 @@ mod pruebas {
             assert!(pedir("GET", &format!("{diseno}/predeterminados/orden-compra"), &sesion, "", 200).contains("Guardar orden"));
             let alta = "/compras/documentos/crear";
             let inicial = pedir("GET", alta, &sesion, "", 200);
+            for script in ["/usuarios-form.js", "/producto-galeria.js"] {
+                assert_eq!(inicial.matches(script).count(), 1, "{script}");
+            }
+            assert_eq!(inicial.matches(r#"href="/inventarios/productos/crear""#).count(), 2);
             let original = vista_base.split_once("srcdoc=\"").unwrap().1.split_once('"').unwrap().0;
             assert!(original.contains("bootstrap-icons.min.css"));
             assert!(original.contains("bi-file-earmark-code"));
@@ -3197,6 +3201,18 @@ mod pruebas {
     #[tokio::test]
     #[ignore = "requiere PostgreSQL local descartable aitrol_pruebas"]
     async fn servicios_hospitalarios_comparten_la_estancia_en_postgresql() {
+        probar_estancia_hospitalaria(false).await;
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test]
+    #[ignore = "requiere PostgreSQL local descartable aitrol_pruebas"]
+    async fn antecedentes_de_emergencia_en_el_008_respetan_empresa_y_permisos() {
+        probar_estancia_hospitalaria(true).await;
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    async fn probar_estancia_hospitalaria(solo_antecedentes: bool) {
         use std::io::{Read, Write};
 
         let perfil = std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
@@ -3258,6 +3274,27 @@ mod pruebas {
                 assert!(respuesta.starts_with(&format!("HTTP/1.1 {esperado} ")), "{metodo} {ruta}: {respuesta:.300}");
                 respuesta
             };
+            if solo_antecedentes {
+                let ingreso_urgente=format!("tipo_documento=3&hosp_documento=EMER-{propia}&hosp_nombre=UrgenciaFicticia&unidad=emergencia&procedencia=emergencia&hosp_motivo=PruebaClinica");
+                peticion("POST","/hospital/estancias",&propia_sesion,&ingreso_urgente,303);
+                let (urgente,movimiento)=db.exec_first::<(u64,u64),_>(
+                    "SELECT e.id,m.id FROM hosp_estancias e JOIN hosp_movimientos m ON m.id_estancia=e.id
+                     WHERE e.id_empresa=? AND e.unidad='emergencia' AND m.tipo='ingreso'",(propia,)).unwrap().unwrap();
+                let emergencia="/hospital/servicios/emergencia";
+                let ruta_evento=format!("{emergencia}/{urgente}/eventos");
+                let triaje=format!("accion=triaje&movimiento={movimiento}&anterior=0&clave=aaaa0000-0000-4000-a000-000000000093&nivel=3&hosp_clasificacion%5Bhallazgo%5D=2");
+                let triaje=format!("{triaje}&hosp_clasificacion%5Bjustificacion%5D=Justificacion+ficticia");
+                peticion("POST",&ruta_evento,&propia_sesion,&triaje,303);
+                let anterior=db.exec_first::<u64,_>("SELECT id FROM hosp_emergencia_eventos WHERE id_movimiento=? AND tipo='triaje'",(movimiento,)).unwrap().unwrap();
+                let valorar=format!("accion=valoracion&movimiento={movimiento}&anterior={anterior}&clave=aaaa0000-0000-4000-a000-000000000094&hosp_campos%5Bdiagnostico%5D=Registro+ficticio&hosp_antecedentes%5Bpatologicos%5D=Asma+bronquial%3A+desde+2010&hosp_antecedentes%5Bfamiliares%5D=Diabetes+mellitus%3A+madre");
+                peticion("POST",&ruta_evento,&propia_sesion,&valorar,303);
+                let formulario = format!("/hospital/estancias/{urgente}/formularios/008");
+                let vista = peticion("GET", &formulario, &propia_sesion, "", 200);
+                assert!(vista.contains("ASMA BRONQUIAL: DESDE 2010") && vista.contains("DIABETES MELLITUS: MADRE"));
+                peticion("GET", &formulario, &ajena_sesion, "", 404);
+                peticion("GET", &formulario, &restringida_sesion, "", 403);
+                return;
+            }
             let portada = peticion("GET", "/hospital", &propia_sesion, "", 200);
             let rt = "/hospital/servicios/radioterapia";
             let qt = "/hospital/servicios/quimioterapia";

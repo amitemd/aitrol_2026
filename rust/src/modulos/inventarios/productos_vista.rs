@@ -19,8 +19,9 @@ use crate::{
 };
 
 const FIN: &str = "</div></div>";
-const GALERIA_JS: &str = r#"<script src="/producto-galeria.js?v=20261211" defer></script>"#;
-const FICHA_JS: &str = r#"<script src="/usuarios-form.js" defer></script>"#;
+// El diálogo AJAX importa solo el formulario. La página que lo abre carga sus recursos.
+pub(in crate::modulos) const RECURSOS_FICHA: &str = r#"<script src="/producto-galeria.js?v=20261211" defer></script><script src="/usuarios-form.js" defer></script>"#;
+pub(in crate::modulos) const ABRIR_NUEVO: &str = r#"href="/inventarios/productos/crear" data-ajax-open="Nuevo producto" data-ajax-icono="bi-box-seam""#;
 const STOCK_JS: &str = r#"<script src="/verificar-producto.js" defer></script>"#;
 
 pub(super) struct Acciones {
@@ -63,7 +64,7 @@ pub(super) fn listado(tabla: &str, q: &ConsultaWeb, permisos: &Acciones) -> Stri
         acciones.push_str(r#"<a href="/configuraciones/importaciones/productos" class="btn btn-outline-primary"><i class="bi bi-upload" aria-hidden="true"></i> Importar productos</a>"#);
     }
     if permisos.alta {
-        acciones.push_str(r#"<a href="/inventarios/productos/crear" data-ajax-open="Nuevo producto" data-ajax-icono="bi-box-seam" class="btn btn-primary"><i class="bi bi-plus-lg" aria-hidden="true"></i> Nuevo producto</a>"#);
+        write!(acciones, r#"<a {ABRIR_NUEVO} class="btn btn-primary"><i class="bi bi-plus-lg" aria-hidden="true"></i> Nuevo producto</a>"#).unwrap();
     }
     let mut html = cabecera("Productos y servicios", "bi-box-seam", false, &acciones);
     let filtro = |k: &str| q.get(k).map(String::as_str).unwrap_or("");
@@ -89,8 +90,7 @@ pub(super) fn listado(tabla: &str, q: &ConsultaWeb, permisos: &Acciones) -> Stri
         opcion("0", "Inactivos", activo, ""), e(filtro("per_page")), e(filtro("vencimiento_hasta"))).unwrap();
     html.push_str(&dialogo_existencias());
     html.push_str(STOCK_JS);
-    html.push_str(GALERIA_JS);
-    html.push_str(FICHA_JS);
+    html.push_str(RECURSOS_FICHA);
     html.push_str(FIN);
     html
 }
@@ -430,7 +430,7 @@ pub(super) fn formulario(
         <input type="checkbox" class="form-check-input" role="switch" aria-label="Activo" name="activo" value="1"{activo}>
         <span class="ficha-estado-activo" aria-hidden="true">Activo</span><span class="ficha-estado-inactivo" aria-hidden="true">Inactivo</span></label>
         <div class="ms-auto d-flex gap-2"><a href="{volver}" class="btn btn-outline-secondary" data-ajax-close>Cancelar</a>
-        <button class="btn btn-primary"><i class="bi bi-check2 me-1" aria-hidden="true"></i>Guardar</button></div></div></form>{GALERIA_JS}{FICHA_JS}{FIN}"#).unwrap();
+        <button class="btn btn-primary"><i class="bi bi-check2 me-1" aria-hidden="true"></i>Guardar</button></div></div></form>{RECURSOS_FICHA}{FIN}"#).unwrap();
     Ok(html)
 }
 
@@ -609,8 +609,7 @@ pub(super) fn detalle(
     write!(html, r#"</div><div class="card-footer text-end"><a href="{RUTA}" class="btn btn-outline-secondary" data-ajax-close>Cerrar</a></div></section>"#).unwrap();
     html.push_str(&dialogo_existencias());
     html.push_str(STOCK_JS);
-    html.push_str(GALERIA_JS);
-    html.push_str(FICHA_JS);
+    html.push_str(RECURSOS_FICHA);
     html.push_str(FIN);
     Ok(html)
 }

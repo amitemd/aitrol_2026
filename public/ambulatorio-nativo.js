@@ -457,12 +457,14 @@ for (const barra of barrasClinicas) {
             if (otra !== barra) otra.open = false;
         }
     });
-    barra.addEventListener("pointerenter", (evento) => {
-        if (vistaDividida() && evento.pointerType === "mouse") barra.open = true;
-    });
-    barra.addEventListener("pointerleave", (evento) => {
-        if (vistaDividida() && evento.pointerType === "mouse" && !barra.contains(document.activeElement)) barra.open = false;
-    });
+    if (!ficha.classList.contains("hosp-espacio-estancia")) {
+        barra.addEventListener("pointerenter", (evento) => {
+            if (vistaDividida() && evento.pointerType === "mouse") barra.open = true;
+        });
+        barra.addEventListener("pointerleave", (evento) => {
+            if (vistaDividida() && evento.pointerType === "mouse" && !barra.contains(document.activeElement)) barra.open = false;
+        });
+    }
     barra.addEventListener("keydown", (evento) => {
         if (vistaDividida() && evento.key === "Escape" && barra.open) {
             evento.preventDefault();
@@ -704,7 +706,22 @@ for (const bloque of document.querySelectorAll("[data-ed-antecedente]")) {
         dialogo.showModal();
         filtro.focus();
     });
-    dialogo.querySelector("[data-ed-cerrar]").addEventListener("click", () => dialogo.close());
+    for (const cerrar of dialogo.querySelectorAll("[data-ed-cerrar]")) {
+        cerrar.addEventListener("click", () => dialogo.close());
+    }
+    dialogo.querySelector("[data-ed-limpiar]")?.addEventListener("click", () => {
+        for (const opcion of opciones) {
+            opcion.casilla.checked = false;
+            if (opcion.detalle) opcion.detalle.querySelector("input").value = "";
+            mostrarDetalle(opcion);
+        }
+        filtro.value = "";
+        filtrar();
+        filtro.focus();
+    });
+    dialogo.addEventListener("keydown", evento => {
+        if (evento.key === "Enter" && evento.target.matches("input")) evento.preventDefault();
+    });
     dialogo.querySelector("[data-ed-aplicar]").addEventListener("click", () => {
         const lineas = texto.value.split("\n").map(l => l.trim()).filter(l => l && !opciones.some(o => buscarLinea(l,o)));
         for (const opcion of opciones.filter(o => o.casilla.checked)) {

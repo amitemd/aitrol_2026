@@ -1008,6 +1008,22 @@ mod pruebas {
     use super::*;
 
     #[test]
+    fn valoracion_conserva_detalles_y_ofrece_un_campo_por_opcion() {
+        let datos = json!({"hosp_antecedentes": {
+            "patologicos": "Asma bronquial: desde 2010\nNota libre",
+            "familiares": "Diabetes mellitus: madre & padre"
+        }});
+        let (registro, _) = contenido(&datos, "valoracion").unwrap();
+        assert_eq!(registro["antecedentes"]["patologicos"], "ASMA BRONQUIAL: DESDE 2010\nNOTA LIBRE");
+        let mut html = String::new();
+        valoracion::dibujar(&mut html, &registro, &perfil::Perfil::default());
+        assert!(html.contains("DIABETES MELLITUS: MADRE &amp; PADRE"));
+        assert_eq!(html.matches("data-ed-catalogo").count(), 9);
+        assert!(html.contains("data-ed-exigido"));
+        assert_eq!(html.matches("data-ed-opcion").count(), html.matches("data-ed-detalle").count());
+    }
+
+    #[test]
     fn triaje_normaliza_los_signos_del_formulario_web() {
         let datos = json!({"nivel":"3", "hosp_campos":{
             "pa":"115 / 70", "fc":"69", "fr":"20", "temp":"36,6", "spo2":"98", "toma":"2026-12-09T04:31"

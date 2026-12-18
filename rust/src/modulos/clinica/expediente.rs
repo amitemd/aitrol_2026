@@ -869,6 +869,25 @@ const MEDICIONES_TRIAGE: &[(&str, &str)] = &[
     ("spo2", "Saturación de oxígeno (%)"), ("toma", "Hora de toma"),
 ];
 
+fn antecedentes_emergencia(html: &mut Documento, datos: &Value) {
+    if datos["alergias"].is_null() && datos["antecedentes"].is_null() {
+        return;
+    }
+    if html.pdf.is_some() {
+        if let Some(alergias) = datos["alergias"].as_array() {
+            let alergias = alergias.iter().filter_map(Value::as_str).collect::<Vec<_>>();
+            if !alergias.is_empty() {
+                html.linea("Alergias registradas", true);
+                html.linea(alergias.join("; "), false);
+            }
+        }
+        literal(html, "E. Antecedentes por categoría", &datos["antecedentes"], super::valoracion::CATEGORIAS);
+    } else {
+        html.push_str("<h3>E. Antecedentes y alergias</h3>");
+        super::valoracion::antecedentes_visibles(html, datos);
+    }
+}
+
 fn eventos_emergencia(
     html: &mut Documento,
     db: &mut Conexion,
@@ -956,15 +975,8 @@ fn eventos_emergencia(
             &[("definitivo", "Diagnóstico / CIE-10")],
         );
         if tipo=="valoracion" {
+            antecedentes_emergencia(html, &datos);
             if html.pdf.is_some() {
-                if let Some(alergias) = datos["alergias"].as_array() {
-                    let alergias = alergias.iter().filter_map(Value::as_str).collect::<Vec<_>>();
-                    if !alergias.is_empty() {
-                        html.linea("Alergias registradas", true);
-                        html.linea(alergias.join("; "), false);
-                    }
-                }
-                literal(html, "E. Antecedentes por categoría", &datos["antecedentes"], super::valoracion::CATEGORIAS);
                 for (tipo, titulo) in [("presuntivo", "L. Diagnósticos presuntivos CIE-10"), ("definitivo", "M. Diagnósticos definitivos CIE-10")] {
                     let filas: Vec<_> = datos["diagnosticos"].as_array().into_iter().flatten()
                         .filter(|dx| dx["tipo"] == tipo)
@@ -975,10 +987,6 @@ fn eventos_emergencia(
                         for fila in filas { html.linea(fila, false); }
                     }
                 }
-            }
-            if !datos["alergias"].is_null() || !datos["antecedentes"].is_null() {
-                html.push_str("<h3>E. Antecedentes y alergias</h3>");
-                super::valoracion::antecedentes_visibles(html,&datos);
             }
             super::valoracion::diagnosticos_visibles(html,&datos,"presuntivo","L. Diagnósticos presuntivos CIE-10");
             super::valoracion::diagnosticos_visibles(html,&datos,"definitivo","M. Diagnósticos definitivos CIE-10");
@@ -1403,6 +1411,26 @@ async fn guardar(
 #[cfg(test)]
 mod pruebas_pdf {
     use super::*;
+
+    #[test]
+    fn antecedentes_con_detalle_aparecen_en_la_seccion_e_del_008() {
+        let datos = json!({"antecedentes": {
+            "patologicos": "ASMA BRONQUIAL: DESDE 2010",
+            "familiares": "DIABETES MELLITUS: MADRE"
+        }});
+        let mut documento = Documento { html: String::new(), pdf: None };
+        antecedentes_emergencia(&mut documento, &datos);
+        assert!(documento.html.contains("ASMA BRONQUIAL: DESDE 2010"));
+        assert!(documento.html.contains("DIABETES MELLITUS: MADRE"));
+        documento.pdf = Some(pdf::Contenido::default());
+        antecedentes_emergencia(&mut documento, &datos);
+        let bytes = pdf::generar("008", "Emergencia", &pdf::Paciente::default(), &documento.pdf.unwrap());
+        let pdf = String::from_utf8_lossy(&bytes);
+        let seccion = pdf.split_once("ANTECEDENTES PERSONALES Y FAMILIARES").unwrap().1
+            .split_once("ENFERMEDAD O PROBLEMA ACTUAL").unwrap().0;
+        assert!(seccion.contains("ASMA BRONQUIAL: DESDE 2010"));
+        assert!(seccion.contains("DIABETES MELLITUS: MADRE"));
+    }
 
     #[test]
     fn el_pdf_clinico_conserva_el_texto_y_paginas_de_la_ficha() {
