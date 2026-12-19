@@ -1,6 +1,6 @@
 # Paridad de rutas
 
-La matriz se genera con `php artisan route:list --json` y los registros del router nativo. La comparación reconoce patrones con diferentes nombres de parámetros y los HEAD de los GET. Las rutas de desarrollador y framework quedan en el inventario hasta que se revise su alcance.
+El [inventario de rutas](outputs/paridad-rutas-auditoria.md) se genera con `php artisan route:list --json` y los registros del router nativo. La comparación reconoce patrones con diferentes nombres de parámetros, los HEAD de los GET y los métodos pendientes de cada entrada. Registra además los middleware Laravel y distingue los resultados de pruebas por flujo. Las rutas de desarrollador y framework quedan en el inventario hasta que se revise su alcance.
 
 En Windows, desde la raíz del repositorio:
 

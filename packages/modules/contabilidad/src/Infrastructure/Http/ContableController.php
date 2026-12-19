@@ -217,7 +217,7 @@ final readonly class ContableController
         $api = $request->routeIs('api.*');
         $filtros = $this->filtros($request);
         $datos = $this->reportes->consulta($reporte, $filtros, mayorGeneral: ! $api);
-        $control = $this->reportes->control($filtros['hasta'], $reporte === 'balance-financiero');
+        $control = $this->reportes->control($filtros['hasta']);
         $columnas = $this->columnas($reporte);
         $balance = $reporte === 'balance-financiero' ? $this->reportes->detalleSituacion($datos['filas'], $datos['totales']) : null;
         if (isset($balance['indicadores']['capital_trabajo'])) {

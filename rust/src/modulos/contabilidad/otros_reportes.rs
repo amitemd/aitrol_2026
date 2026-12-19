@@ -284,7 +284,8 @@ async fn atender(
                 return Ok(descargar(reporte, &datos));
             }
             let centro_aviso = f.centro.map_or_else(String::new, |id| format!("id_centro_costo={id}&amp;"));
-            let aviso = super::control::consultar(db, sesion.empresa, f.hasta, false)?.aviso(reporte.ruta(), &format!("desde={}&amp;{centro_aviso}",f.desde));
+            let control = super::control::consultar(db, sesion.empresa, f.hasta)?;
+            let aviso = control.aviso(reporte.ruta(), &format!("desde={}&amp;{centro_aviso}",f.desde)) + &control.detalle();
             sesion.pagina(db, reporte.titulo(), reporte.permiso(), &vista(reporte, &f, &datos, &centros, &aviso))
         },
     ).await
@@ -382,7 +383,7 @@ async fn atender_api(
                 return Ok(descargar(reporte, &datos));
             }
             let mut respuesta = presentar_api(reporte, &filtros, datos, origen);
-            respuesta["control"] = super::control::consultar(db, empresa, &filtros.hasta, false)?.json();
+            respuesta["control"] = super::control::consultar(db, empresa, &filtros.hasta)?.json();
             Ok(Json(respuesta).into_response())
         },
     )

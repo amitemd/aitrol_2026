@@ -86,7 +86,7 @@ async fn atender_api(
                 false,
                 claves.into_iter().zip(balance.montos),
             );
-            respuesta["control"] = super::control::consultar(db, empresa, &f.hasta, true)?.json();
+            respuesta["control"] = super::control::consultar(db, empresa, &f.hasta)?.json();
             let indicadores = [
                 "liquidez_corriente",
                 "prueba_acida",
@@ -171,7 +171,7 @@ async fn atender(
                     (sesion.empresa,),
                 )?
                 .ok_or(Error::Base)?;
-            let control = super::control::consultar(db, sesion.empresa, &hasta, true)?;
+            let control = super::control::consultar(db, sesion.empresa, &hasta)?;
             let html = vista(&balance, &empresa, &hasta, &control.aviso(RUTA_BALANCE, ""), &control.detalle());
             let mut respuesta = sesion.pagina(db, TITULO, CLAVE, &html)?;
             respuesta.headers_mut().insert(

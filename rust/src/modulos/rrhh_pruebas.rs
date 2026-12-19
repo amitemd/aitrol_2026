@@ -263,7 +263,23 @@ pub(crate) fn flujo(
         Some(0)
     );
     pedir("PATCH", &novedad, sesion, "estado=aprobado", 303);
-    let cierre = pedir("POST", &estado, sesion, r#"{"estado":"cerrar"}"#, 200);
+    pedir("POST", &estado, sesion, r#"{"estado":"cerrar"}"#, 422);
+    assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM rh_roles WHERE id_nomina=?",(nomina,)).unwrap(),Some(0));
+    let siguiente_anio=hoy[..4].parse::<u16>().unwrap()+1;
+    let auxiliar = |db:&mut Conexion,codigo:&str,clase:&str,caja:bool| {
+        insertar_id(db,"INSERT INTO co_cuentas (id_empresa,codigo,nombre,clase,efectivo) VALUES (?,?,?,?,?)",
+                    (empresa,codigo,codigo,clase,caja)).unwrap()
+    };
+    let caja=auxiliar(db,"101","activo",true);
+    let cartera=auxiliar(db,"102","activo",false);
+    let anticipos_externos=auxiliar(db,"103","activo",false);
+    let pasivo=auxiliar(db,"201","pasivo",false);
+    let interes=auxiliar(db,"401","ingreso",false);
+    let gasto=auxiliar(db,"501","gasto",false);
+    db.exec_drop("INSERT INTO co_periodos (id_empresa,nombre,desde,hasta) VALUES (?,'Pruebas',?,?)",
+        (empresa,&fecha_ingreso,format!("{siguiente_anio}-12-31"))).unwrap();
+    let cierre_entrada=json!({"estado":"cerrar","gasto":gasto,"sueldos":pasivo,"otros":pasivo}).to_string();
+    let cierre = pedir("POST", &estado, sesion, &cierre_entrada, 200);
     assert!(cierre.contains(&format!(r#""modalUrl":"{ruta}""#)));
     let (rol, ingresos, descuentos, neto) = db
         .exec_first::<(u64, u64, u64, u64), _>(
@@ -285,6 +301,7 @@ pub(crate) fn flujo(
     assert!(
         pedir("GET", &format!("{ruta}/exportar"), sesion, "", 200).contains("945.00;5.00;940.00")
     );
+    pedir("PATCH",&estado,sesion,"estado=pagar&referencia=TRANSFERENCIA-01",422);
     pedir(
         "POST",
         "/rrhh/novedades",
@@ -298,17 +315,21 @@ pub(crate) fn flujo(
         "PATCH",
         &estado,
         sesion,
-        "estado=pagar&referencia=TRANSFERENCIA-01",
+        &format!("estado=pagar&referencia=TRANSFERENCIA-01&banco={caja}&fecha_pago={hoy}"),
         303,
     );
     assert!(pedir("GET", &ruta, sesion, "", 200).contains("TRANSFERENCIA-01"));
+    assert_eq!(db.exec_first::<u64,_>("SELECT total FROM co_asientos WHERE id_empresa=? AND origen='rrhh.nomina' AND id_origen=?",(empresa,nomina)).unwrap(),Some(94500));
+    assert_eq!(db.exec_first::<u64,_>("SELECT total FROM co_asientos WHERE id_empresa=? AND origen='rrhh.pago' AND id_origen=?",(empresa,nomina)).unwrap(),Some(94000));
+    // Reproduce una nómina histórica sin vínculo para probar la recuperación más adelante.
+    db.exec_drop("DELETE FROM co_lineas WHERE id_empresa=? AND id_asiento IN (SELECT id FROM co_asientos WHERE id_empresa=? AND origen IN ('rrhh.nomina','rrhh.pago') AND id_origen=?)",(empresa,empresa,nomina)).unwrap();
+    db.exec_drop("DELETE FROM co_asientos WHERE id_empresa=? AND origen IN ('rrhh.nomina','rrhh.pago') AND id_origen=?",(empresa,nomina)).unwrap();
 
     let prestamo = format!("id_empleado={id}&tipo=prestamo&titulo=Prestamo+de+prueba&inicio={hoy}&importe=10.01");
     pedir("POST", "/rrhh/prestamos", sesion, &prestamo, 303);
     let prestamo:u64=db.exec_first("SELECT id FROM rh_procesos WHERE id_empresa=? AND seccion='prestamos'",(empresa,)).unwrap().unwrap();
     let ruta_prestamo=format!("/rrhh/prestamos/{prestamo}");
     let cuotas=format!("{ruta_prestamo}/cuotas");
-    let siguiente_anio=hoy[..4].parse::<u16>().unwrap()+1;
     let plan=json!({"inicio":format!("{siguiente_anio}-01-31"),"cuotas":3,"cuota_maxima":"3.34","calcular_por":"meses","autorizacion":"Convenio de prueba"}).to_string();
     pedir("POST", &cuotas, sesion, &plan, 409);
     pedir("PATCH", &format!("{ruta_prestamo}/estado"), sesion, "estado=aprobado", 303);
@@ -331,17 +352,6 @@ pub(crate) fn flujo(
     for (cuota,_,_) in filas {pedir("PATCH",&format!("/rrhh/novedades/{cuota}/estado"),sesion,"estado=rechazado",303);}
 
     // Préstamo ya aprobado, sin asiento ni cuotas vigentes. Recuperación, cierre y pago.
-    let auxiliar = |db:&mut Conexion,codigo:&str,clase:&str,caja:bool| {
-        insertar_id(db,"INSERT INTO co_cuentas (id_empresa,codigo,nombre,clase,efectivo) VALUES (?,?,?,?,?)",
-                    (empresa,codigo,codigo,clase,caja)).unwrap()
-    };
-    let caja=auxiliar(db,"101","activo",true);
-    let cartera=auxiliar(db,"102","activo",false);
-    let pasivo=auxiliar(db,"201","pasivo",false);
-    let interes=auxiliar(db,"401","ingreso",false);
-    let gasto=auxiliar(db,"501","gasto",false);
-    db.exec_drop("INSERT INTO co_periodos (id_empresa,nombre,desde,hasta) VALUES (?,'Pruebas',?,?)",
-        (empresa,&fecha_ingreso,format!("{siguiente_anio}-12-31"))).unwrap();
     let desembolso=format!("{ruta_prestamo}/desembolso");
     let datos=format!("banco={caja}&cartera={cartera}&referencia=TR001");
     pedir("POST",&desembolso,lector,&datos,403);
@@ -479,7 +489,29 @@ pub(crate) fn flujo(
     }
     pedir("POST",&decidir,lector,aprobar,422);
     pedir("PUT",&ficha,sesion,&format!("{cuerpo}&salida={hoy}"),303);
-    pedir("POST",&decidir,lector,aprobar,200);
-    pedir("POST",&decidir,lector,aprobar,409);
+    pedir("POST",&decidir,lector,aprobar,403);
+    let permiso=insertar_id(db,"INSERT INTO permisos (id_empresa,opcion,accion) VALUES (?,'contabilidad.asientos.index','escribir')",(empresa,)).unwrap();
+    db.exec_drop("INSERT INTO permiso_usuario (id_empresa,id_usuario,id_permiso,permitido) VALUES (?,?,?,TRUE)",(empresa,revisor,permiso)).unwrap();
+    pedir("POST",&decidir,lector,aprobar,422);
+    assert_eq!(db.exec_first::<String,_>("SELECT estado FROM rh_procesos WHERE id_empresa=? AND id=?",(empresa,liquidacion)).unwrap(),Some("pendiente".into()));
+    let aprobar=json!({"estado":"aprobado","motivo":"Revisión de prueba","remuneracion":gasto,"vacaciones":pasivo,"anticipos":anticipos_externos,"neto_por_pagar":pasivo}).to_string();
+    pedir("POST",&decidir,lector,&aprobar,200);
+    pedir("POST",&decidir,lector,&aprobar,409);
     assert_eq!(db.exec_first::<(String,u64),_>("SELECT estado,resuelto_por FROM rh_procesos WHERE id_empresa=? AND id=?",(empresa,liquidacion)).unwrap(),Some(("aprobado".into(),revisor)));
+    assert_eq!(db.exec_first::<u64,_>("SELECT total FROM co_asientos WHERE id_empresa=? AND origen='rrhh.liquidacion' AND id_origen=?",(empresa,liquidacion)).unwrap(),Some(14501));
+    let pago=json!({"fecha_pago":hoy,"referencia_pago":"FIN-001","banco":caja}).to_string();
+    let pagar=format!("{detalle}/pagar");
+    pedir("POST",&pagar,ajena,&pago,404);
+    pedir("POST",&pagar,sesion,&pago,200);
+    pedir("POST",&pagar,sesion,&pago,409);
+    assert_eq!(db.exec_first::<u64,_>("SELECT total FROM co_asientos WHERE id_empresa=? AND origen='rrhh.liquidacion.pago' AND id_origen=?",(empresa,liquidacion)).unwrap(),Some(13500));
+    let vista=pedir("GET",&detalle,sesion,"",200);
+    assert!(vista.contains("Pago · <a") && vista.contains("Asiento N.º"));
+    let corte=format!("desde={fecha_ingreso}&hasta={hoy}");
+    for reporte in ["libro-diario","mayorizacion","balance-comprobacion","estado-resultados","balance-financiero","flujo-caja","cambios-patrimonio","resultados-centros-costos","movimientos-centros-costos"] {
+        let vista=pedir("GET",&format!("/contabilidad/reportes/{reporte}?{corte}"),sesion,"",200);
+        assert!(vista.contains("Control de operaciones contabilizables") && vista.contains("Liquidaciones laborales aprobadas") && vista.contains("Pagos de liquidaciones laborales"),"{reporte}");
+    }
+    let diario=pedir("GET",&format!("/contabilidad/reportes/libro-diario?{corte}"),sesion,"",200);
+    assert!(diario.contains("Liquidación laboral") && diario.contains("Pago liquidación"));
 }

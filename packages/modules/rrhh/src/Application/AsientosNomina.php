@@ -136,28 +136,20 @@ final readonly class AsientosNomina
         return $this->registrar('rrhh.prestamo', $prestamo->id, $entrada['fecha_desembolso'], $motivo, $lineas, $prestamo->tipo === 'prestamo' ? 'inversion' : 'operacion');
     }
 
-    private function activa(string $fecha): bool
-    {
-        return $this->tabla('co_integraciones')->where('activa', true)->where('fecha_inicio', '<=', $fecha)->exists();
-    }
-
-    public function devengar(stdClass $nomina, array $v, bool $manual): void
+    public function devengar(stdClass $nomina, array $v): void
     {
         $fecha = CarbonImmutable::parse($nomina->periodo)->endOfMonth()->toDateString();
         $cuotas = $this->datos->procedimientos('novedades')->where('tipo', 'cuota')->where('id_nomina', $nomina->id)->get();
         $carteras = $this->tabla('co_asientos')->where('origen', 'rrhh.prestamo')->whereIn('id_origen', $cuotas->pluck('id_prestamo'))
             ->selectSub($this->tabla('co_lineas')->whereColumn('id_asiento', 'co_asientos.id')->where('debe', '>', 0)->select('id_cuenta'), 'cuenta')
             ->addSelect('id_origen')->get()->pluck('cuenta', 'id_origen');
-        $seleccion = array_filter(array_intersect_key($v, array_flip(['gasto', 'sueldos', 'otros', 'intereses'])));
-        $recierre = $this->tabla('co_asientos')->where('origen', 'rrhh.reapertura')->whereIn('id_origen',
-            $this->datos->tabla('rh_reaperturas')->where('id_nomina', $nomina->id)->select('id'))->exists();
-        if (! $recierre && ! $manual && ! $seleccion && ! $this->activa($fecha) && $carteras->isEmpty() && $cuotas->whereNotNull('tasa_anual_pb')->isEmpty()) {
-            return;
-        }
-        Gate::authorize('permiso', ['contabilidad.asientos.index', 'escribir']);
         $roles = $this->datos->tabla('rh_roles')->where('id_nomina', $nomina->id)->get(['ingresos', 'neto']);
         $bruto = $roles->sum('ingresos');
         $neto = $roles->sum('neto');
+        if (! $bruto) {
+            return;
+        }
+        Gate::authorize('permiso', ['contabilidad.asientos.index', 'escribir']);
         $lineas = [$this->linea($this->cuenta($v, 'gasto', 'gasto'), $bruto, 0)];
         foreach ($cuotas->groupBy('id_prestamo') as $id => $filas) {
             if (! isset($carteras[$id])) {
@@ -182,11 +174,9 @@ final readonly class AsientosNomina
     public function pago(stdClass $nomina, array $v, bool $manual): void
     {
         $devengo = $this->buscar('rrhh.nomina', $nomina->id);
-        if (! $devengo && ! $manual && empty($v['banco']) && ! $this->activa(CarbonImmutable::parse($nomina->periodo)->endOfMonth()->toDateString())) {
-            return;
-        }
-        abort_unless($devengo !== null, 409, 'Contabiliza primero el devengo de nómina.');
-        $neto = $this->datos->tabla('rh_roles')->where('id_nomina', $nomina->id)->sum('neto');
+        $roles = $this->datos->tabla('rh_roles')->where('id_nomina', $nomina->id)->get(['ingresos', 'neto']);
+        abort_if($roles->sum('ingresos') > 0 && $devengo === null, 409, 'Contabiliza primero el devengo de nómina.');
+        $neto = $roles->sum('neto');
         if (! $neto) {
             return;
         }

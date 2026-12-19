@@ -36,7 +36,7 @@ final readonly class ReportesContables
         };
     }
 
-    public function control(string $hasta, bool $incluirOrigenes): array
+    public function control(string $hasta): array
     {
         $posteriores = $this->datos->tabla('co_asientos')->where('fecha', '>', $hasta)
             ->where(fn (Builder $q) => $q->whereNull('origen')->orWhereNotIn('origen', ['rrhh.prestamo.historial', 'rrhh.prestamo.reversion']))
@@ -48,12 +48,43 @@ final readonly class ReportesContables
             ->selectRaw('co_asientos.id, co_asientos.total, coalesce(sum(co_lineas.debe), 0) as debe, coalesce(sum(co_lineas.haber), 0) as haber, count(distinct co_lineas.id_cuenta) as cuentas');
         $inconsistentes = DB::query()->fromSub($partidas, 'partidas')
             ->whereRaw('debe <> haber or debe <> total or cuentas < 2 or debe = 0')->count();
-        $origenes = $incluirOrigenes ? DB::select(file_get_contents(dirname(__DIR__, 3).'/database/control-origenes.sql'), [
+        $gramatica = DB::connection()->getQueryGrammar();
+        $motor = DB::connection()->getDriverName();
+        $fechaLocal = fn (string $campo): string => match ($motor) {
+            'sqlite' => "DATE($campo, '-5 hours')",
+            'pgsql' => "DATE($campo - INTERVAL '5 hours')",
+            default => "DATE(DATE_SUB($campo, INTERVAL 5 HOUR))",
+        };
+        $finMes = fn (string $campo): string => match ($motor) {
+            'sqlite' => "DATE($campo, 'start of month', '+1 month', '-1 day')",
+            'pgsql' => "DATE($campo + INTERVAL '1 month' - INTERVAL '1 day')",
+            default => "LAST_DAY($campo)",
+        };
+        $datoLiquidacion = fn (string $clave): string => match ($motor) {
+            'sqlite' => "CASE WHEN p.seccion='liquidaciones' AND json_valid(p.detalle) THEN json_extract(p.detalle, '$.$clave') END",
+            'pgsql' => "CASE WHEN p.seccion='liquidaciones' THEN CAST(p.detalle AS JSONB)->>'$clave' END",
+            default => "CASE WHEN p.seccion='liquidaciones' AND JSON_VALID(p.detalle) THEN JSON_UNQUOTE(JSON_EXTRACT(p.detalle, '$.$clave')) END",
+        };
+        $consulta = strtr(file_get_contents(dirname(__DIR__, 3).'/database/control-origenes.sql'), [
+            '{{credito_aplicado}}' => 'COALESCE('.$gramatica->wrap('d.datos_factura->nota_credito_aplicada').", '1') = '1'",
+            '{{debito_aplicado}}' => 'COALESCE('.$gramatica->wrap('d.datos_factura->nota_debito_aplicada').", '1') = '1'",
+            '{{anulacion_local}}' => $fechaLocal('d.anulado_at'),
+            '{{autorizacion_local}}' => $fechaLocal('s.created_at'),
+            '{{inventario_local}}' => $fechaLocal('o.created_at'),
+            '{{depreciacion_local}}' => $fechaLocal('a.created_at'),
+            '{{pago_local}}' => $fechaLocal('n.pagada_at'),
+            '{{fin_mes_depreciacion}}' => $finMes('a.periodo'),
+            '{{fin_mes_nomina}}' => $finMes('n.periodo'),
+            '{{liquidacion_bruto}}' => $datoLiquidacion('bruto'),
+            '{{liquidacion_pago}}' => $datoLiquidacion('fecha_pago'),
+        ]);
+        $origenes = DB::select($consulta, [
             $this->datos->empresaId(), $hasta,
-        ]) : [];
+        ]);
 
         return ['posteriores' => (int) $posteriores->cantidad, 'ultima_fecha' => $posteriores->ultima_fecha,
-            'inconsistentes' => $inconsistentes, 'origenes' => $origenes];
+            'inconsistentes' => $inconsistentes, 'origenes' => $origenes,
+            'sin_asiento' => (int) array_sum(array_column($origenes, 'sin_asiento'))];
     }
 
     private function porCentro(string $desde, string $hasta, ?int $centro, bool $resumen): array

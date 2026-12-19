@@ -4,6 +4,7 @@ pub(crate) mod archivo;
 mod datos;
 mod vista;
 mod productos_api;
+pub(in crate::modulos) use productos_api::documento_multipart;
 
 use axum::{
     Form, Json, Router,

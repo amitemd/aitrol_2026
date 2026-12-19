@@ -4,24 +4,33 @@ WITH contexto AS (
     SELECT d.id_empresa, d.id, 'comercial.documento' AS origen,
            CASE WHEN d.modulo = 'ventas' THEN 'Ventas' ELSE 'Compras' END AS grupo
     FROM com_documentos d JOIN contexto t ON d.id_empresa = t.empresa
-    WHERE d.fecha <= t.hasta AND d.total > 0 AND (d.anulado_at IS NULL OR DATE(d.anulado_at)>t.hasta OR EXISTS (
+    WHERE d.fecha <= t.hasta AND (d.total > 0 OR (d.modulo = 'ventas' AND d.tipo = 'documentos' AND EXISTS (
+        SELECT 1 FROM com_lineas l JOIN inv_operaciones i ON i.id_empresa=l.id_empresa AND i.id=l.id_operacion
+        WHERE l.id_empresa=d.id_empresa AND l.id_documento=d.id
+          AND CAST(i.cantidad AS DECIMAL(30,0))*CAST(i.costo_unitario AS DECIMAL(30,0)) >= 50000)))
+      AND (d.anulado_at IS NULL OR {{anulacion_local}}>t.hasta OR EXISTS (
         SELECT 1 FROM co_asientos a WHERE a.id_empresa=d.id_empresa AND a.origen='comercial.documento' AND a.id_origen=d.id))
       AND d.tipo IN ('documentos', 'notas-credito', 'notas-debito', 'retenciones', 'liquidaciones')
+      AND ((d.tipo <> 'notas-credito' OR {{credito_aplicado}})
+           AND (d.tipo <> 'notas-debito' OR {{debito_aplicado}})
+           OR EXISTS (SELECT 1 FROM com_sri_consultas s WHERE s.id_empresa = d.id_empresa
+                      AND s.id_documento = d.id AND s.estado = 'AUTORIZADO'
+                      AND {{autorizacion_local}} <= t.hasta))
     UNION ALL
     SELECT d.id_empresa, d.id, 'comercial.recepcion', 'Recepciones de compra'
     FROM com_documentos d JOIN contexto t ON d.id_empresa = t.empresa
     WHERE d.fecha <= t.hasta AND d.subtotal > 0 AND d.tipo = 'recepciones'
-      AND (d.anulado_at IS NULL OR DATE(d.anulado_at)>t.hasta OR EXISTS (
+      AND (d.anulado_at IS NULL OR {{anulacion_local}}>t.hasta OR EXISTS (
         SELECT 1 FROM co_asientos a WHERE a.id_empresa=d.id_empresa AND a.origen='comercial.recepcion' AND a.id_origen=d.id))
     UNION ALL
     SELECT d.id_empresa, d.id, 'comercial.anulacion', 'Anulaciones comerciales'
     FROM com_documentos d JOIN contexto t ON d.id_empresa = t.empresa
-    WHERE DATE(d.anulado_at) <= t.hasta AND EXISTS (
+    WHERE {{anulacion_local}} <= t.hasta AND EXISTS (
         SELECT 1 FROM co_asientos a WHERE a.id_empresa = d.id_empresa AND a.origen = 'comercial.documento' AND a.id_origen = d.id)
     UNION ALL
     SELECT d.id_empresa, d.id, 'comercial.anulacion-recepcion', 'Anulaciones de recepción'
     FROM com_documentos d JOIN contexto t ON d.id_empresa = t.empresa
-    WHERE DATE(d.anulado_at) <= t.hasta AND EXISTS (
+    WHERE {{anulacion_local}} <= t.hasta AND EXISTS (
         SELECT 1 FROM co_asientos a WHERE a.id_empresa = d.id_empresa AND a.origen = 'comercial.recepcion' AND a.id_origen = d.id)
     UNION ALL
     SELECT o.id_empresa, o.id, 'tesoreria.operacion', 'Caja y bancos'
@@ -30,7 +39,7 @@ WITH contexto AS (
     UNION ALL
     SELECT o.id_empresa, o.id, 'inventario.movimiento', 'Movimientos valorados de inventario'
     FROM inv_operaciones o JOIN contexto t ON o.id_empresa = t.empresa
-    WHERE DATE(o.created_at) <= t.hasta AND o.tipo IN ('entrada', 'salida', 'ajuste_entrada', 'ajuste_salida')
+    WHERE {{inventario_local}} <= t.hasta AND o.tipo IN ('entrada', 'salida', 'ajuste_entrada', 'ajuste_salida')
       AND CAST(o.cantidad AS DECIMAL(30,0)) * CAST(o.costo_unitario AS DECIMAL(30,0)) >= 50000
       AND NOT EXISTS (SELECT 1 FROM com_lineas l WHERE l.id_empresa = o.id_empresa
                       AND (l.id_operacion = o.id OR l.id_operacion_reversa = o.id))
@@ -41,7 +50,8 @@ WITH contexto AS (
     UNION ALL
     SELECT a.id_empresa, a.id, 'activos.depreciacion', 'Depreciaciones'
     FROM af_depreciaciones a JOIN contexto t ON a.id_empresa = t.empresa
-    WHERE a.periodo <= t.hasta AND a.importe > 0
+    WHERE a.importe > 0 AND a.periodo <= t.hasta
+      AND ({{depreciacion_local}} <= t.hasta OR {{fin_mes_depreciacion}} <= t.hasta)
     UNION ALL
     SELECT m.id_empresa, m.id, 'activos.baja', 'Bajas de activos fijos'
     FROM af_movimientos m JOIN contexto t ON m.id_empresa = t.empresa
@@ -59,7 +69,8 @@ WITH contexto AS (
     UNION ALL
     SELECT n.id_empresa, n.id, 'rrhh.pago', 'Nóminas pagadas'
     FROM rh_nominas n JOIN contexto t ON n.id_empresa = t.empresa
-    WHERE n.estado = 'pagada' AND DATE(n.pagada_at) <= t.hasta
+    WHERE n.estado = 'pagada' AND ({{pago_local}} <= t.hasta OR EXISTS (
+        SELECT 1 FROM co_asientos a WHERE a.id_empresa = n.id_empresa AND a.origen = 'rrhh.pago' AND a.id_origen = n.id AND a.fecha <= t.hasta))
       AND EXISTS (SELECT 1 FROM rh_roles r WHERE r.id_empresa = n.id_empresa AND r.id_nomina = n.id AND r.neto > 0)
     UNION ALL
     SELECT n.id_empresa, COALESCE(r.id, n.id),
@@ -67,16 +78,27 @@ WITH contexto AS (
     FROM rh_nominas n JOIN contexto t ON n.id_empresa = t.empresa
     LEFT JOIN (SELECT id_empresa, id_nomina, MAX(id) AS id FROM rh_reaperturas GROUP BY id_empresa, id_nomina) r
       ON r.id_empresa = n.id_empresa AND r.id_nomina = n.id
-    WHERE n.estado IN ('cerrada', 'pagada') AND n.periodo <= t.hasta
+    WHERE n.estado IN ('cerrada', 'pagada') AND {{fin_mes_nomina}} <= t.hasta
       AND EXISTS (SELECT 1 FROM rh_roles r WHERE r.id_empresa = n.id_empresa AND r.id_nomina = n.id AND r.ingresos > 0)
     UNION ALL
     SELECT p.id_empresa, p.id, 'rrhh.liquidacion', 'Liquidaciones laborales aprobadas'
     FROM rh_procesos p JOIN contexto t ON p.id_empresa = t.empresa
-    WHERE p.seccion = 'liquidaciones' AND p.estado = 'aprobado' AND p.importe > 0 AND p.inicio <= t.hasta
+    WHERE p.seccion = 'liquidaciones' AND p.estado = 'aprobado' AND p.inicio <= t.hasta
+      AND COALESCE(CAST({{liquidacion_bruto}} AS DECIMAL(30,0)), p.importe) > 0
+    UNION ALL
+    SELECT p.id_empresa, p.id, 'rrhh.liquidacion.pago', 'Pagos de liquidaciones laborales'
+    FROM rh_procesos p JOIN contexto t ON p.id_empresa=t.empresa
+    WHERE p.seccion='liquidaciones' AND p.estado='aprobado' AND p.importe>0
+      AND DATE({{liquidacion_pago}}) <= t.hasta
+), cobertura AS (
+    SELECT o.*, CASE WHEN EXISTS (
+        SELECT 1 FROM co_asientos a JOIN contexto t ON a.id_empresa = t.empresa
+        WHERE a.id_empresa = o.id_empresa AND a.origen = o.origen AND a.id_origen = o.id
+          AND a.fecha <= t.hasta
+    ) THEN 0 ELSE 1 END AS pendiente
+    FROM operaciones o
 )
-SELECT o.grupo, COUNT(*) AS operaciones,
-       COUNT(CASE WHEN a.id IS NULL THEN 1 END) AS sin_asiento,
-       MIN(CASE WHEN a.id IS NULL THEN o.id END) AS primer_pendiente
-FROM operaciones o
-LEFT JOIN co_asientos a ON a.id_empresa = o.id_empresa AND a.origen = o.origen AND a.id_origen = o.id
-GROUP BY o.grupo ORDER BY o.grupo
+SELECT grupo, COUNT(*) AS operaciones,
+       COUNT(CASE WHEN pendiente = 1 THEN 1 END) AS sin_asiento,
+       MIN(CASE WHEN pendiente = 1 THEN id END) AS primer_pendiente
+FROM cobertura GROUP BY grupo ORDER BY grupo

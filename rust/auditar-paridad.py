@@ -15,6 +15,7 @@ RUTA = re.compile(r'\.route\(\s*("[^"]*"|[A-Z_]+|&?ruta(?:_archivo|_reporte)?\b|
 FORMATO_CONSTANTE = re.compile(r'&format!\("\{([A-Z_]+)\}([^"\n]*)"\)')
 FORMATO_RUTA = re.compile(r'&format!\("\{ruta\}([^"\n]*)"\)')
 CADENA = re.compile(r'r(#+)".*?"\1|"(?:\\.|[^"\\])*"', re.DOTALL)
+TOKENS_RUST = re.compile(r'//[^\n]*|/\*.*?\*/|r(#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^\'\\\n])\'', re.DOTALL)
 
 
 def url(uri):
@@ -34,8 +35,30 @@ def cerrar_expresion(codigo, inicio):
     raise ValueError("Expresión .route sin cierre")
 
 
+def codigo_productivo(codigo):
+    """Conserva atributos de prueba aislados y excluye los módulos y funciones de pruebas."""
+    inicio_prueba = re.compile(r'#\[cfg\((?:test|all\(test,[^\n]+\))\)\]\s*(?:#\[[^\n]+\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:mod|fn)\s+\w+[^;{]*\{')
+    mascara = TOKENS_RUST.sub(lambda coincidencia: re.sub(r"[^\n]", " ", coincidencia[0]), codigo)
+    intervalos = []
+    for prueba in inicio_prueba.finditer(mascara):
+        nivel = 1
+        for llave in re.finditer(r"[{}]", mascara[prueba.end():]):
+            nivel += 1 if llave[0] == "{" else -1
+            if nivel == 0:
+                intervalos.append((prueba.start(), prueba.end() + llave.end()))
+                break
+    for inicio, fin in reversed(intervalos):
+        codigo = codigo[:inicio] + re.sub(r"[^\n]", " ", codigo[inicio:fin]) + codigo[fin:]
+    return codigo
+
+
 def expandir_rutas_de_tesoreria(ruta, codigo):
-    if ruta.startswith("/activos-fijos/{seccion}"):
+    if ruta.startswith("/api/v1/tributario/{seccion}"):
+        secciones = re.findall(r'seccion!\("([\w-]+)"', codigo)
+        if ruta != "/api/v1/tributario/{seccion}":
+            secciones = [s for s in secciones if s not in {"documentos", "procesos"}]
+        return [ruta.replace("{seccion}", s) for s in secciones]
+    if ruta.removeprefix("/api/v1").startswith("/activos-fijos/{seccion}"):
         secciones = re.findall(r'\(\s*"([a-z]+)",\s*"[^"]+",\s*"bi-[^"]+",\s*"[^"]*"\s*,?\s*\)', codigo)
         if ruta.endswith("/{registro}"):
             secciones = [s for s in secciones if s != "reportes"]
@@ -44,6 +67,13 @@ def expandir_rutas_de_tesoreria(ruta, codigo):
         elif ruta.endswith("/crear") or ruta.endswith("/opciones/{origen}"):
             secciones = [s for s in secciones if s not in {"adquisiciones", "reportes"}]
         return [ruta.replace("{seccion}", s) for s in secciones]
+    if ruta.startswith("/api/v1/caja-bancos/{seccion}"):
+        secciones = re.findall(r'Seccion::\w+,\s*"([^"]+)",\s*"/caja-bancos/[^"]+"', codigo)
+        if ruta.endswith("/revertir"):
+            secciones = [s for s in secciones if s in {"movimientos", "transferencias", "depositos", "notas-debito", "notas-credito"}]
+        elif ruta.endswith("/{registro}"):
+            secciones = [s for s in secciones if s != "reportes"]
+        return [ruta.replace("{seccion}", seccion) for seccion in secciones]
     if ruta.startswith("/caja-bancos/{seccion}"):
         if ruta in ("/caja-bancos/{seccion}/crear", "/caja-bancos/{seccion}/opciones/{tipo}",
                     "/caja-bancos/{seccion}/{registro}/revertir"):
@@ -62,6 +92,11 @@ def expandir_rutas_de_tesoreria(ruta, codigo):
 
 
 def metodo_de_tesoreria_disponible(ruta, metodo, valor):
+    if ruta == "/api/v1/tributario/{seccion}" and metodo == "post":
+        return valor.rsplit("/", 1)[-1] not in {"declaraciones", "procesos"}
+    if ruta.startswith(("/api/v1/activos-fijos/", "/api/v1/caja-bancos/")):
+        ruta = ruta.removeprefix("/api/v1")
+        valor = valor.removeprefix("/api/v1")
     if ruta == "/activos-fijos/{seccion}" and metodo == "post":
         return valor.rsplit("/", 1)[-1] not in {"adquisiciones", "reportes"}
     if ruta == "/activos-fijos/{seccion}/{registro}" and metodo in {"put", "post"}:
@@ -97,7 +132,8 @@ def rutas_tributarias(ruta, codigo):
 
 def inventariar_rust():
     inscritos = {}
-    archivos = sorted((RAIZ / "rust/src").rglob("*.rs"))
+    archivos = sorted(archivo for archivo in (RAIZ / "rust/src").rglob("*.rs")
+                      if archivo.stem not in {"pruebas", "tests"} and not archivo.stem.endswith(("_pruebas", "_test")))
     textos = {archivo: archivo.read_text(encoding="utf8") for archivo in archivos}
     declaracion = re.compile(r'const ([A-Z_]+): &str = "(/[^"]*)";')
     rutas_por_constante = {}
@@ -106,7 +142,7 @@ def inventariar_rust():
             rutas_por_constante.setdefault(nombre, set()).add(ruta)
     constantes = {nombre: next(iter(rutas)) for nombre, rutas in rutas_por_constante.items() if len(rutas) == 1}
     for archivo, codigo in textos.items():
-        principal = codigo.split("#[cfg(test)]", 1)[0]
+        principal = codigo_productivo(codigo)
         constantes_locales = constantes | dict(declaracion.findall(principal))
         if archivo.relative_to(RAIZ).as_posix() == "rust/src/modulos/configuracion/http.rs":
             constantes_locales.update(declaracion.findall(textos[archivo.with_name("mod.rs")]))
@@ -135,7 +171,12 @@ def inventariar_rust():
                 continue
             if ruta.startswith('"'):
                 ruta = json.loads(ruta)
-                rutas = expandir_rutas_de_tesoreria(ruta, principal)
+                origen_secciones = {"activos_fijos_api.rs": "activos_fijos.rs", "api_tesoreria.rs": "listados_tesoreria.rs"}
+                if archivo == RAIZ / "rust/src/modulos/tributario/api_http.rs":
+                    fuente_secciones = textos[archivo.parent.with_suffix(".rs")]
+                else:
+                    fuente_secciones = textos[archivo.with_name(origen_secciones[archivo.name])] if archivo.name in origen_secciones else principal
+                rutas = expandir_rutas_de_tesoreria(ruta, fuente_secciones)
             elif formato := FORMATO_CONSTANTE.fullmatch(ruta):
                 constante, sufijo = formato.groups()
                 rutas = [constantes_locales[constante] + sufijo.replace("{{", "{").replace("}}", "}")]
@@ -210,6 +251,7 @@ def celda(valor):
 def matriz(rutas, nativas):
     fuentes = indice_php()
     conteo = Counter()
+    por_modulo = {}
     filas = []
     clinicas_probadas = {
         "ambulatorio.index", "ambulatorio.ficha", "ambulatorio.turnos.store",
@@ -262,9 +304,28 @@ def matriz(rutas, nativas):
             "cuentas-por-cobrar", "saldos-de-cartera", "cartera-vencida", "edad-de-cartera",
         )
     } | {"clientes.estado-cuenta"}
+    api_probada = {
+        "activos-fijos.activos.store", "activos-fijos.activos.show", "activos-fijos.activos.index",
+        "activos-fijos.grupos.store", "activos-fijos.grupos.show", "activos-fijos.grupos.index",
+        "activos-fijos.tipos.store", "activos-fijos.subtipos.store", "activos-fijos.ubicaciones.store",
+        "activos-fijos.reportes.index", "activos-fijos.reportes.exportar",
+        "inventarios.movimientos.store", "inventarios.movimientos.show", "inventarios.ajustes.store",
+        "inventarios.existencias.index", "inventarios.kardex.index", "inventarios.reportes.exportar",
+        "caja-bancos.cuentas.store", "caja-bancos.cuentas.show", "caja-bancos.movimientos.store",
+        "caja-bancos.movimientos.revertir", "caja-bancos.extractos.store", "caja-bancos.conciliacion.index",
+        "caja-bancos.conciliacion.candidatos", "caja-bancos.conciliacion.conciliar",
+        "caja-bancos.conciliacion.desconciliar", "caja-bancos.reportes.index", "caja-bancos.reportes.exportar",
+        "tributario.formulario-103.store", "tributario.formulario-103.index", "tributario.formulario-103.show",
+        "tributario.formulario-103.exportar", "tributario.formulario-103.revisar",
+        "tributario.formulario-103.reabrir", "tributario.formulario-103.registrar-entrega",
+        "tributario.documentos.store", "tributario.documentos.archivo", "tributario.procesos.index",
+    }
+    api_probada = {"api.v1." + nombre for nombre in api_probada}
     for entrada in rutas:
         modulo, controlador, vista, servicios = detalle_laravel(entrada, fuentes)
         metodos = entrada["method"].split("|")
+        disponibles = [metodo for metodo in metodos if (metodo, patron(entrada["uri"])) in nativas]
+        pendientes = [metodo for metodo in metodos if metodo not in disponibles]
         coincidencias = {
             nativas[metodo, patron(entrada["uri"])]
             for metodo in metodos
@@ -273,7 +334,7 @@ def matriz(rutas, nativas):
         destino = ", ".join(sorted({dato[0] for dato in coincidencias})) or "—"
         handler = ", ".join(sorted(f"{fuente} ({funcion})" for _, fuente, funcion in coincidencias)) or "—"
         clinica = any("/clinica/" in fuente for _, fuente, _ in coincidencias)
-        estado = "PARTIAL" if coincidencias else "NOT_STARTED"
+        estado = "NOT_STARTED" if not coincidencias else ("METHODS_PENDING" if pendientes else "PARTIAL")
         nombre = entrada.get("name")
         contabilidad = any(fuente.startswith(("rust/src/modulos/contabilidad.rs:", "rust/src/modulos/contabilidad/"))
                            for _, fuente, _ in coincidencias)
@@ -286,11 +347,17 @@ def matriz(rutas, nativas):
         orden = any("/comercial/orden.rs:" in fuente and funcion in {
             "nueva", "guardar", "opciones", "bandeja", "decidir", "guardar_politica"
         } for _, fuente, funcion in coincidencias)
-        probada = (clinica and nombre in clinicas_probadas) or (coincidencias and nombre in administracion_probada | tesoreria_probada) or contabilidad or inventarios or comercio or recepcion or orden
+        probada = (clinica and nombre in clinicas_probadas) or (coincidencias and nombre in administracion_probada | tesoreria_probada) or comercio or recepcion or orden
         prueba = "HTTP Rust con PostgreSQL descartable" if probada else "Sin prueba por ruta"
+        if not probada and (contabilidad or inventarios):
+            prueba = "Pruebas del módulo; falta cotejar el contrato individual"
+        if coincidencias and nombre in api_probada:
+            prueba = "HTTP Rust con PostgreSQL descartable (escenario integrado)"
         if coincidencias and nombre in clientes_navegacion:
             prueba = "Navegador con PostgreSQL descartable"
         conteo[estado] += 1
+        canal = "API" if entrada["uri"].startswith("api/") else "Web y soporte"
+        por_modulo.setdefault((canal, modulo), Counter())[estado] += 1
         identidad = json.dumps([entrada.get("domain"), entrada["method"], entrada["uri"], entrada.get("name")])
         codigo = sha256(identidad.encode()).hexdigest()[:12]
         filas.append((f"HTTP-{codigo}", modulo, url(entrada["uri"]), entrada["method"],
@@ -299,14 +366,18 @@ def matriz(rutas, nativas):
             "Cotejar campos clínicos, pantallas y efectos con Laravel" if clinica else
             "Completar los tipos de movimiento, la guía electrónica y el cotejo visual donde corresponda" if inventarios else
             "Cotejar la consulta y completar las acciones de escritura del módulo donde corresponda" if comercio else
-            "Revisar comportamiento y efectos" if coincidencias else "Buscar alias o migrar"))
+            "Revisar comportamiento y efectos" if coincidencias else "Buscar alias o migrar",
+            "|".join(disponibles) or "—", "|".join(pendientes) or "—",
+            ", ".join(entrada.get("middleware") or []) or "—"))
     encabezados = ("ID", "Módulo", "Ruta Laravel", "Método", "Controlador", "Vista", "Servicios del controlador",
-        "Ruta Rust", "Handler", "Persistencia", "Estado funcional", "Estado visual", "Pruebas", "Pendientes")
+        "Ruta Rust", "Handler", "Persistencia", "Estado funcional", "Estado visual", "Pruebas", "Pendientes",
+        "Métodos Rust", "Métodos pendientes", "Middleware Laravel")
     lineas = [
         "# Matriz de paridad HTTP",
         "",
         f"Laravel registró {len(rutas)} entradas. Rust registra {len(nativas)} pares método y patrón, incluidos los HEAD automáticos de GET.",
-        f"Hay {conteo['PARTIAL']} candidatos con coincidencia estructural y {conteo['NOT_STARTED']} entradas sin coincidencia automática.",
+        f"Hay {conteo['PARTIAL']} candidatos con todos los métodos HTTP coincidentes, {conteo['METHODS_PENDING']} con métodos pendientes y {conteo['NOT_STARTED']} entradas sin coincidencia automática.",
+        f"Cobertura estructural completa por entrada: {100 * conteo['PARTIAL'] / len(rutas):.1f} %.",
         "Las coincidencias son candidatos para revisión. Los alias, las rutas con parámetros opcionales y el comportamiento real se contrastan en ROUTE_PARITY.md.",
         "Las vistas son referencias directas detectadas y los servicios son importaciones del controlador. Las vistas indirectas, las delegaciones de negocio y la persistencia se verifican por flujo.",
         "Para el alcance de las pruebas de sucursales, contexto y documentos fiscales, consulta MIGRATION_STATUS.md.",
@@ -335,9 +406,10 @@ def matriz(rutas, nativas):
         "Rust puede dirigir Ambulatorio al origen de Laravel mediante `AITROL_CLINICA_LARAVEL_ORIGIN`, incluso si la base se configura en un perfil separado. La ficha de Laravel conserva los controles de trabajo y consulta paralela en atenciones cerradas.",
         "Nueva factura de venta coloca las líneas nuevas al inicio tanto en Laravel como en Rust.",
         "Los listados de Ventas y Compras muestran su menú contextual, el asiento y su reversión. Rust permite consultar la trazabilidad, registrar cobros y retenciones recibidas, generar el asiento pendiente y adjuntar respaldos de compra. El historial SRI lee los eventos almacenados.",
-        "Caja y bancos registra las 72 rutas web de la referencia. Rust incorpora movimientos manuales, transferencias, depósitos, notas bancarias y sus reversiones, además de las consultas y escrituras anteriores. Siguen pendientes la integración completa del nuevo flujo con una base descartable, el cotejo visual y la API con token.",
+        "Caja y bancos registra las 72 entradas web y las 38 entradas API de la referencia. La API con token reutiliza las transacciones de movimientos manuales, transferencias, depósitos, notas bancarias, reversiones, cierres y conciliación. El cotejo visual y la revisión de cada contrato siguen pendientes.",
         "El cotejo de plantillas de Caja y bancos con aitrol_2026 - copia cubre encabezados, menú de acciones, paginación, estados, auditoría, detalles y formularios disponibles. Empresas replica el estado del listado y la ficha con logo. Queda pendiente la comparación visual con ambas aplicaciones autenticadas.",
-        "Activos fijos tiene los diez destinos del menú y 56 coincidencias web por ruta y método. Rust incorpora catálogos, registro, adquisiciones, movimientos y bajas, depreciación, mantenimiento y CSV. La integración con una base descartable, el cotejo visual y la API con token siguen pendientes.",
+        "Activos fijos incorpora 56 entradas web y 34 entradas API. La API utiliza los mismos procesos de catálogos, adquisición, movimientos, depreciación, mantenimiento y CSV. El cotejo individual de contratos y pantallas continúa.",
+        "Inventarios incorpora la API de existencias, kárdex, ajustes y movimientos directos, con asiento obligatorio para movimientos valorizados y ajustes. Tributario incorpora las 40 entradas API de papeles de trabajo, nómina fiscal, transiciones de revisión y respaldos y completa la opción web de declaraciones. Las autorizaciones electrónicas externas se prueban por separado.",
         "Recursos humanos registra las 105 rutas web de la referencia. Inventarios incorpora 40 rutas web de Bodegas, Categorías, Marcas, Unidades de medida y Plantillas contables, incluidos sus formularios y selectores. El cotejo visual completo sigue pendiente.",
         "El manejador compartido de Select2 evita la apertura superpuesta del selector nativo en campos dentro de etiquetas. El modal de Usuarios se probó en Edge con clic y teclado.",
         "Clientes y Proveedores permiten el alta, la edición y la eliminación lógica en PostgreSQL. El estado de cuenta del cliente incluye las notas, retenciones y cobros de su sucursal.",
@@ -351,6 +423,10 @@ def matriz(rutas, nativas):
         "El estado de la guía muestra el XML preparado y la bitácora de generación y anulación interna. El menú abre existencias, ajustes, Kárdex, reportes de inventario, cotizaciones, órdenes de compra y notas de débito y crédito. Los reportes de inventario exportan CSV.",
         "",
     ]
+    lineas.extend(["## Resumen por módulo", "", "| Canal | Módulo | Total | Métodos coincidentes | Parciales por método | Sin coincidencia |", "| --- | --- | --- | --- | --- | --- |"])
+    for (canal, modulo), estados in sorted(por_modulo.items()):
+        lineas.append(f"| {canal} | {modulo} | {sum(estados.values())} | {estados['PARTIAL']} | {estados['METHODS_PENDING']} | {estados['NOT_STARTED']} |")
+    lineas.extend(["", "## Inventario por ruta", ""])
     for fila in [encabezados, ("---",) * len(encabezados), *filas]:
         lineas.append("| " + " | ".join(map(celda, fila)) + " |")
     return "\n".join(lineas) + "\n", conteo
@@ -360,7 +436,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--php", default="php", help="PHP con el que arranca Laravel")
     parser.add_argument("--rutas", type=Path, help="JSON de artisan route:list ya obtenido")
-    parser.add_argument("--salida", type=Path, default=RAIZ / "MIGRATION_PARITY_MATRIX.md")
+    parser.add_argument("--salida", type=Path, default=RAIZ / "outputs/paridad-rutas-auditoria.md")
     parser.add_argument("--check", action="store_true", help="Compara el inventario actual con el documento guardado")
     parser.add_argument("--catalogos-menu", action="store_true", help="Actualiza los catálogos de administración de menú y permisos usados por Rust")
     args = parser.parse_args()

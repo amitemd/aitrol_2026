@@ -27,10 +27,34 @@ use crate::{
 
 #[path = "activos_fijos_escrituras.rs"]
 mod escrituras;
+#[path = "activos_fijos_api.rs"]
+mod api;
 
 const BASE: &str = "/activos-fijos";
 const NO_ENCONTRADO: Error = Error::Estado(StatusCode::NOT_FOUND);
 type Campo = (&'static str, &'static str, &'static str);
+
+struct ContextoActivo {
+    empresa: u64,
+    usuario: u64,
+    sucursal: Option<u64>,
+    periodo: Option<u16>,
+}
+
+impl ContextoActivo {
+    fn web(db: &mut Conexion, sesion: &Sesion) -> Result<Self, Error> {
+        Ok(Self {
+            empresa: sesion.empresa,
+            usuario: sesion.cuenta.usuario.id,
+            sucursal: sesion.sucursal().ok(),
+            periodo: Some(sesion.periodo(db)?),
+        })
+    }
+
+    fn sucursal(&self) -> Result<u64, Error> {
+        self.sucursal.ok_or(Error::Conflicto("Selecciona una sucursal para continuar."))
+    }
+}
 
 const SECCIONES: &[(&str, &str, &str, &str)] = &[
     (
@@ -325,6 +349,7 @@ pub(crate) fn rutas() -> Router<Estado> {
         )
         .route("/activos-fijos/{seccion}/opciones/{origen}", get(opciones))
         .route("/activos-fijos/reportes/exportar", get(exportar))
+        .merge(api::rutas())
 }
 
 struct Filtros<'a> {
@@ -438,8 +463,8 @@ struct ConsultaActivos {
 }
 
 fn consulta(
-    db: &mut Conexion,
-    sesion: &Sesion,
+    _db: &mut Conexion,
+    sesion: &ContextoActivo,
     s: Seccion,
     filtros: &Filtros<'_>,
     id: Option<u64>,
@@ -538,8 +563,7 @@ fn consulta(
                 args.push(valor.into());
             }
         }
-        if s.historial() || s.0 == "adquisiciones" {
-            let periodo = sesion.periodo(db)?;
+        if (s.historial() || s.0 == "adquisiciones") && let Some(periodo) = sesion.periodo {
             write!(sql, " AND {fecha}>=? AND {fecha}<?").unwrap();
             args.extend([
                 format!("{periodo}-01-01").into(),
@@ -687,7 +711,8 @@ async fn indice(
         false,
         move |db, sesion| {
             let filtros = Filtros::leer(&parametros, s)?;
-            let c = consulta(db, &sesion, s, &filtros, None)?;
+            let contexto = ContextoActivo::web(db, &sesion)?;
+            let c = consulta(db, &contexto, s, &filtros, None)?;
             let (total, registros, resumen) = db.lectura::<_, Error>(|db| {
                 let total = db
                     .exec_first::<u64, _>(
@@ -941,7 +966,7 @@ fn campos_detalle(s: Seccion) -> Vec<Campo> {
     campos
 }
 
-fn registro(db: &mut Conexion, sesion: &Sesion, s: Seccion, id: u64) -> Result<Value, Error> {
+fn registro(db: &mut Conexion, sesion: &ContextoActivo, s: Seccion, id: u64) -> Result<Value, Error> {
     let parametros = HashMap::new();
     let filtros = Filtros::leer(&parametros, s)?;
     let c = consulta(db, sesion, s, &filtros, Some(id))?;
@@ -962,7 +987,8 @@ async fn detalle(
         return StatusCode::NOT_FOUND.into_response();
     }
     administracion::ejecutar(estado,headers,s.acceso("leer"),false,move |db,sesion|{
-        let fila=registro(db,&sesion,s,id)?;
+        let contexto=ContextoActivo::web(db,&sesion)?;
+        let fila=registro(db,&contexto,s,id)?;
         let mut html=String::from(r#"<div class="app-content py-3"><div class="container-fluid"><section class="card" data-ajax-form>
             <h1 class="card-header fs-5">Detalle del registro</h1><div class="card-body"><dl class="row mb-0">"#);
         if let Some(n)=fila["asiento"].as_u64(){write!(html,r#"<dt class="col-sm-5">Contabilidad</dt><dd class="col-sm-7">Asiento N.º {n}</dd>"#).unwrap();}
@@ -982,7 +1008,14 @@ async fn exportar(
     let s = seccion("reportes").unwrap();
     administracion::ejecutar(estado,headers,s.acceso("leer"),false,move |db,sesion|{
         let f=Filtros::leer(&parametros,s)?;
-        let c=consulta(db,&sesion,s,&f,None)?;
+        let contexto=ContextoActivo::web(db,&sesion)?;
+        exportar_csv(db,&contexto,&f)
+    }).await
+}
+
+fn exportar_csv(db: &mut Conexion, contexto: &ContextoActivo, f: &Filtros<'_>) -> Result<Response, Error> {
+        let s=seccion("reportes").unwrap();
+        let c=consulta(db,contexto,s,f,None)?;
         let columnas=[("codigo","","r.codigo"),("nombre","","r.nombre"),("grupo","","grupo.nombre"),("tipo","","tipo.nombre"),
             ("subtipo","","sub.nombre"),("ubicacion","","ubi.nombre"),ESTADO_BIEN,COSTO,DEPRECIADO,LIBROS];
         let mut csv=String::from("﻿Código;Activo;Grupo;Tipo;Subtipo;Ubicación;Estado;Costo;Depreciación acumulada;Valor en libros\r\n");
@@ -1005,7 +1038,6 @@ async fn exportar(
             Ok(())
         })?;
         Ok(([(header::CONTENT_TYPE,"text/csv; charset=UTF-8"),(header::CONTENT_DISPOSITION,"attachment; filename=activos-fijos.csv"),(header::CACHE_CONTROL,"private, no-store")],csv).into_response())
-    }).await
 }
 
 fn selector_estatico(
@@ -1293,7 +1325,8 @@ async fn formulario_editar(
         s.acceso("actualizar"),
         false,
         move |db, sesion| {
-            let fila = registro(db, &sesion, s, id)?;
+            let contexto = ContextoActivo::web(db, &sesion)?;
+            let fila = registro(db, &contexto, s, id)?;
             sesion.pagina(
                 db,
                 "Actualizar registro",
@@ -1382,7 +1415,7 @@ fn identificador(datos: &Value, campo: &'static str) -> Result<u64, Error> {
 
 fn guardar_catalogo(
     db: &mut Conexion,
-    sesion: &Sesion,
+    sesion: &ContextoActivo,
     s: Seccion,
     id: Option<u64>,
     datos: &Value,
@@ -1466,24 +1499,24 @@ fn guardar_catalogo(
         }
         db.exec_drop(&format!("UPDATE af_catalogos SET codigo=?,nombre=?,descripcion=?,vida_util_meses=?,activo=?,
             id_usuario_modificacion=?,updated_at={marca} WHERE id_empresa=? AND clase=? AND id=?"),
-            (&codigo,nombre,descripcion,vida,activo,sesion.cuenta.usuario.id,sesion.empresa,s.0,id))?;
+            (&codigo,nombre,descripcion,vida,activo,sesion.usuario,sesion.empresa,s.0,id))?;
         Ok(id)
     } else {
         Ok(insertar_id(db,&format!("INSERT INTO af_catalogos
             (id_empresa,clase,codigo,nombre,descripcion,id_padre,vida_util_meses,activo,id_usuario_creacion,created_at,updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,{marca},{marca})"),(sesion.empresa,s.0,&codigo,nombre,descripcion,padre,vida,activo,sesion.cuenta.usuario.id))?)
+            VALUES (?,?,?,?,?,?,?,?,?,{marca},{marca})"),(sesion.empresa,s.0,&codigo,nombre,descripcion,padre,vida,activo,sesion.usuario))?)
     }
 }
 
 fn guardar_orden(
     db: &mut Conexion,
-    sesion: &Sesion,
+    sesion: &ContextoActivo,
     id: Option<u64>,
     datos: &Value,
 ) -> Result<u64, Error> {
     let sucursal = sesion.sucursal()?;
     let empresa = sesion.empresa;
-    let usuario = sesion.cuenta.usuario.id;
+    let usuario = sesion.usuario;
     let marca = marca(db);
     if let Some(id) = id {
         let estado = texto(datos, "estado", 20)?;
@@ -1580,20 +1613,8 @@ async fn guardar(estado: Estado, s: Seccion, id: Option<u64>, request: Request) 
         s.acceso(permiso),
         true,
         move |db, sesion| {
-            let registro = db.escritura::<_, Error>(|db| {
-                db.exec_first::<u64, _>(
-                    "SELECT id FROM erp_empresas WHERE id=? AND deleted_at IS NULL FOR UPDATE",
-                    (sesion.empresa,),
-                )?
-                .ok_or(NO_ENCONTRADO)?;
-                match s.0 {
-                    "activos" => escrituras::guardar_bien(db, &sesion, id, &datos),
-                    "movimientos" => escrituras::mover(db, &sesion, &datos),
-                    "depreciaciones" => escrituras::depreciar(db, &sesion, &datos),
-                    "ordenes" => guardar_orden(db, &sesion, id, &datos),
-                    _ => guardar_catalogo(db, &sesion, s, id, &datos),
-                }
-            })?;
+            let contexto=ContextoActivo::web(db,&sesion)?;
+            let registro = persistir(db, &contexto, s, id, &datos)?;
             if sesion.json {
                 let status = if id.is_some() {
                     StatusCode::OK
@@ -1611,6 +1632,22 @@ async fn guardar(estado: Estado, s: Seccion, id: Option<u64>, request: Request) 
         },
     )
     .await
+}
+
+fn persistir(db: &mut Conexion, contexto: &ContextoActivo, s: Seccion, id: Option<u64>, datos: &Value) -> Result<u64, Error> {
+    db.escritura::<_, Error>(|db| {
+        db.exec_first::<u64, _>(
+            "SELECT id FROM erp_empresas WHERE id=? AND deleted_at IS NULL FOR UPDATE",
+            (contexto.empresa,),
+        )?.ok_or(NO_ENCONTRADO)?;
+        match s.0 {
+            "activos" => escrituras::guardar_bien(db, contexto, id, datos),
+            "movimientos" => escrituras::mover(db, contexto, datos),
+            "depreciaciones" => escrituras::depreciar(db, contexto, datos),
+            "ordenes" => guardar_orden(db, contexto, id, datos),
+            _ => guardar_catalogo(db, contexto, s, id, datos),
+        }
+    })
 }
 
 async fn crear(

@@ -425,18 +425,7 @@ async fn cancelar(
 }
 
 pub(super) fn ambito_api(db: &mut Conexion, c: &api::Contexto<'_>, entrada: &Value) -> Result<Ambito, Error> {
-    let sucursales = c.cuenta.sucursales(db)?;
-    let sucursal = if entrada["id_sucursal"].is_null() && sucursales.len() == 1 {
-        Some(sucursales[0].id)
-    } else {
-        administracion::entero(&entrada["id_sucursal"])
-    };
-    let sucursal = sucursal
-        .filter(|id| sucursales.iter().any(|s| s.id == *id))
-        .ok_or(Error::Campo(
-            "id_sucursal",
-            "Selecciona una sucursal de tu empresa.",
-        ))?;
+    let sucursal = c.sucursal(db, &entrada["id_sucursal"])?;
     Ok(Ambito {
         empresa: c.empresa,
         sucursal,

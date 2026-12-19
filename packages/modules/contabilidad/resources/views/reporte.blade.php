@@ -72,6 +72,9 @@
             @if ($control['inconsistentes'] > 0)
                 <div class="alert alert-danger m-3 mb-0" role="alert">Se detectaron {{ $control['inconsistentes'] }} asientos con partidas incompletas o descuadradas al corte. Revisa el diario antes de emitir informes.</div>
             @endif
+            @if ($control['sin_asiento'] > 0)
+                <div class="alert alert-warning m-3 mb-0" role="alert">Hay {{ $control['sin_asiento'] }} operación(es) por revisar sin asiento vinculado al corte. Consulta el control de operaciones contabilizables.</div>
+            @endif
             @if ($totales)
                 <dl class="row g-2 m-0 px-3 py-2 border-bottom">
                     @foreach ($totales as $campo => $valor)
@@ -83,12 +86,11 @@
                     @endforeach
                 </dl>
             @endif
-            @if ($balance !== null)
                 <details class="m-3 border rounded p-3">
                     <summary class="fw-semibold">Control de operaciones contabilizables</summary>
                     <p class="small text-body-secondary mt-2">Operaciones con importe hasta el corte y su vínculo con el diario. Revisa los registros sin asiento, incluidas las operaciones anteriores a la activación contable y los préstamos cuya entrega todavía está pendiente de confirmar.</p>
                     <div class="table-responsive"><table class="table table-sm align-middle mb-0">
-                        <thead><tr><th>Operación</th><th class="text-end">Registros</th><th class="text-end">Sin asiento vinculado</th><th>Primer registro por revisar</th></tr></thead>
+                        <thead><tr><th>Operación</th><th class="text-end">Registros</th><th class="text-end">Sin asiento al corte</th><th>Primer registro por revisar</th></tr></thead>
                         <tbody>
                             @forelse ($control['origenes'] as $origen)
                                 <tr><td>{{ $origen->grupo }}</td><td class="text-end">{{ $origen->operaciones }}</td><td class="text-end">{{ $origen->sin_asiento }}</td><td>{{ $origen->primer_pendiente ?? '—' }}</td></tr>
@@ -98,6 +100,7 @@
                         </tbody>
                     </table></div>
                 </details>
+            @if ($balance !== null)
                 @include('contabilidad::balance-situacion')
             @else
             <div class="table-responsive">

@@ -170,7 +170,7 @@ async fn atender_api(
                 false,
                 campos.iter().copied().zip(importes),
             );
-            respuesta["control"] = super::control::consultar(db, empresa, &f.hasta, false)?.json();
+            respuesta["control"] = super::control::consultar(db, empresa, &f.hasta)?.json();
             Ok(Json(respuesta).into_response())
         },
     )
@@ -224,7 +224,8 @@ async fn atender(
                     .into_response());
             }
             let totales = totales(reporte, &filas)?;
-            let aviso = super::control::consultar(db, sesion.empresa, &hasta, false)?.aviso(reporte.ruta(), &format!("desde={desde}&amp;"));
+            let control = super::control::consultar(db, sesion.empresa, &hasta)?;
+            let aviso = control.aviso(reporte.ruta(), &format!("desde={desde}&amp;")) + &control.detalle();
             let contenido = vista(reporte, (desde, &hasta), (pagina, limite), &filas, &totales, &aviso);
             sesion.pagina(db, reporte.titulo(), reporte.permiso(), &contenido)
         },

@@ -164,7 +164,7 @@ pub(super) fn dinero(datos: &Value, campo: &'static str, minimo: u64) -> Result<
         ))
 }
 
-fn guardar_cuenta(
+pub(super) fn guardar_cuenta(
     db: &mut Conexion,
     contexto: &Ambito,
     usuario: u64,
@@ -251,7 +251,7 @@ fn apertura(db: &mut Conexion, contexto: &Ambito, id: u64) -> Result<Option<u64>
     )?)
 }
 
-fn abrir(db: &mut Conexion, contexto: &Ambito, id: u64, usuario: u64) -> Result<u64, Error> {
+pub(super) fn abrir(db: &mut Conexion, contexto: &Ambito, id: u64, usuario: u64) -> Result<u64, Error> {
     let marca = marca(db);
     db.escritura(|db| {
         bloquear_empresa(db, contexto)?;
@@ -284,7 +284,7 @@ fn cierre(db: &mut Conexion, contexto: &Ambito, id: u64) -> Result<(u64, bool), 
     .ok_or(NO_ENCONTRADO)
 }
 
-fn cerrar(
+pub(super) fn cerrar(
     db: &mut Conexion,
     contexto: &Ambito,
     id: u64,
@@ -473,7 +473,7 @@ fn lineas(datos: &Value, hoy: &str) -> Result<Vec<Linea>, Error> {
         .collect()
 }
 
-fn importar(
+pub(super) fn importar(
     db: &mut Conexion,
     contexto: &Ambito,
     usuario: u64,

@@ -84,6 +84,32 @@ fn texto_de_parte<'a>(valor: &'a str, clave: &str) -> Option<&'a str> {
 }
 
 fn parte_archivo(tipo: &str, cuerpo: Bytes) -> Option<(String, Bytes)> {
+    let mut archivo=None;
+    recorrer_formulario(tipo,&cuerpo,|campo,nombre,bytes|{
+        if campo=="archivo" {
+            if archivo.is_some(){return None;}
+            archivo=Some((nombre?.to_owned(),bytes));
+        }
+        Some(())
+    })?;
+    archivo
+}
+
+pub(in crate::modulos) fn documento_multipart(tipo:&str,cuerpo:Bytes)->Option<serde_json::Value>{
+    use base64::{Engine,engine::general_purpose::STANDARD};
+    let mut documento=serde_json::Map::new();
+    recorrer_formulario(tipo,&cuerpo,|campo,nombre,bytes|{
+        let valor=match nombre {
+            Some(nombre)=>json!({"nombre":nombre,"base64":STANDARD.encode(&bytes)}),
+            None=>json!(std::str::from_utf8(&bytes).ok()?),
+        };
+        if documento.insert(campo.to_owned(),valor).is_some(){return None;}
+        Some(())
+    })?;
+    Some(serde_json::Value::Object(documento))
+}
+
+fn recorrer_formulario(tipo:&str,cuerpo:&Bytes,mut procesar:impl FnMut(&str,Option<&str>,Bytes)->Option<()>)->Option<()> {
     let mut tipo = tipo.split(';');
     if !tipo
         .next()?
@@ -106,7 +132,6 @@ fn parte_archivo(tipo: &str, cuerpo: Bytes) -> Option<(String, Bytes)> {
         .strip_prefix(primero.as_bytes())
         .map(|_| primero.len())?;
     let siguiente = format!("\r\n{separador}");
-    let mut encontrado = None;
     loop {
         let encabezado = &cuerpo[inicio..];
         let fin = encabezado
@@ -140,13 +165,11 @@ fn parte_archivo(tipo: &str, cuerpo: Bytes) -> Option<(String, Bytes)> {
                     _ => None,
                 }
             })?;
-        if parametros.iter().find_map(|p| texto_de_parte(p, "name")) == Some("archivo") {
-            if encontrado.is_some() {
-                return None;
-            }
-            let nombre = parametros
+        let campo=parametros.iter().find_map(|p|texto_de_parte(p,"name"))?;
+        if campo.is_empty()||campo.chars().count()>160||campo.chars().any(char::is_control){return None;}
+        let nombre = if let Some(nombre)=parametros
                 .iter()
-                .find_map(|p| texto_de_parte(p, "filename"))?;
+                .find_map(|p| texto_de_parte(p, "filename")) {
             let nombre = nombre.rsplit(['/', '\\']).next()?;
             if nombre.is_empty()
                 || nombre.chars().count() > 255
@@ -154,13 +177,12 @@ fn parte_archivo(tipo: &str, cuerpo: Bytes) -> Option<(String, Bytes)> {
             {
                 return None;
             }
-            encontrado = Some((nombre.to_owned(), cuerpo.slice(dato..posicion)));
-        }
+            Some(nombre)
+        }else{None};
+        procesar(campo,nombre,cuerpo.slice(dato..posicion))?;
         if termina {
             let resto = &cuerpo[posicion + siguiente.len() + 2..];
-            return (resto.is_empty() || resto == b"\r\n")
-                .then_some(encontrado)
-                .flatten();
+            return (resto.is_empty() || resto == b"\r\n").then_some(());
         }
         inicio = posicion + siguiente.len() + 2;
     }

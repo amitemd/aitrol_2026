@@ -27,12 +27,12 @@ fn formato_valido(ext: &str, bytes: &[u8]) -> bool {
 
 pub(super) fn adjuntar(
     db: &mut Conexion,
-    s: &Sesion,
-    anio: u16,
+    s: &ContextoTributario<'_>,
+    anio: Option<u16>,
     v: &Value,
     raiz: &Directorio,
     pendiente: &mut Option<PathBuf>,
-) -> Result<(), Error> {
+) -> Result<u64, Error> {
     let id = administracion::entero(&v["id_declaracion"]).ok_or(Error::Campo(
         "id_declaracion",
         "Selecciona un papel de trabajo.",
@@ -81,9 +81,10 @@ pub(super) fn adjuntar(
     f.write_all(&bytes)
         .and_then(|_| f.sync_all())
         .map_err(|_| Error::Base)?;
-    db.exec_drop("INSERT INTO tr_documentos(id_empresa,id_declaracion,tipo,nombre,archivo,extension,sha256,bytes,id_usuario_creacion,created_at,updated_at)
+    let documento=crate::modulos::empresas::insertar_id(db,"INSERT INTO tr_documentos(id_empresa,id_declaracion,tipo,nombre,archivo,extension,sha256,bytes,id_usuario_creacion,created_at,updated_at)
         VALUES(?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",(s.empresa,id,tipo,nombre,&ruta,&ext,&huella,bytes.len() as u64,s.cuenta.usuario.id))?;
-    datos::evento(db, s, id, "respaldo_adjunto", Some(nombre))
+    datos::evento(db, s, id, "respaldo_adjunto", Some(nombre))?;
+    Ok(documento)
 }
 
 type Referencia = (String, String, String, u64);
@@ -146,13 +147,17 @@ pub(super) async fn descargar(
     let raiz = estado.archivos_privados.clone();
     administracion::ejecutar(estado,headers,Acceso::Lectura(DOCUMENTOS.permiso),false,move |db,s|{
         let anio=s.periodo(db)?;
+        descargar_privado(db,&ContextoTributario::from(&s),Some(anio),id,&raiz)
+    }).await
+}
+
+pub(super) fn descargar_privado(db:&mut Conexion,s:&ContextoTributario<'_>,anio:Option<u16>,id:u64,raiz:&Directorio)->Result<Response,Error>{
         let (papel,ruta,ext,sha,bytes):(u64,String,String,String,u64)=db.exec_first("SELECT id_declaracion,archivo,extension,sha256,bytes FROM tr_documentos WHERE id_empresa=? AND id=?",(s.empresa,id))?
             .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
-        datos::obtener(db,&s,anio,DOCUMENTOS,papel)?;
-        let (ext,datos)=leer(&raiz,s.empresa,(ruta,ext,sha,bytes))?;
+        datos::obtener(db,s,anio,DOCUMENTOS,papel)?;
+        let (ext,datos)=leer(raiz,s.empresa,(ruta,ext,sha,bytes))?;
         Ok(([("content-type","application/octet-stream"),("cache-control","private, no-store"),
             ("x-content-type-options","nosniff"),("content-disposition",&format!("attachment; filename=\"respaldo-{id}.{ext}\""))],datos).into_response())
-    }).await
 }
 #[test]
 fn valida_formato_antes_de_guardar() {

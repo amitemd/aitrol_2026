@@ -1546,6 +1546,7 @@ mod pruebas {
         let (sesion, sesion_ajena, solo_lectura) = (id(propio), id(ajeno), id(lector));
         let servidor = Router::new()
             .merge(crate::modulos::rrhh::rutas())
+            .merge(crate::modulos::contabilidad::rutas())
             .merge(crate::modulos::inventarios::rutas())
             .merge(crate::modulos::configuracion::http::rutas())
             .merge(crate::modulos::configuracion::importaciones::rutas())

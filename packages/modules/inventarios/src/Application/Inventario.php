@@ -64,7 +64,9 @@ final readonly class Inventario
                     'costo_unitario' => $costo, 'clave_operacion' => $clave, 'huella' => $huella,
                 ]), $lineas);
                 if ($contabilizar) {
-                    $obligatoria = $cuentaApertura !== null || $cuentasTraslado !== null || in_array($registro->tipo, ['ajuste_entrada', 'ajuste_salida'], true);
+                    $valor = intdiv($registro->cantidad * $registro->costo_unitario + 50000, 100000);
+                    $obligatoria = $cuentaApertura !== null || $cuentasTraslado !== null || in_array($registro->tipo, ['ajuste_entrada', 'ajuste_salida'], true)
+                        || ($registro->tipo !== 'transferencia' && $valor > 0);
                     event(new OperacionContabilizable('inventario.movimiento', (int) $registro->id, $obligatoria, $cuentaApertura, $cuentasTraslado));
                     if ($obligatoria) {
                         $registro = $this->repositorio->operacion((int) $registro->id, $bodegaOrigenExterna);

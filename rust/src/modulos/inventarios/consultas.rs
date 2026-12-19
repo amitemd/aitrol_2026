@@ -26,11 +26,11 @@ pub const REPORTES: &str = "/inventarios/reportes";
 const CLAVE_EXISTENCIAS: &str = "inventarios.existencias.index";
 const CLAVE_KARDEX: &str = "inventarios.kardex.index";
 const CLAVE_REPORTES: &str = "inventarios.reportes.index";
-const STOCK: &str = "FROM inv_existencias x
+pub(super) const STOCK: &str = "FROM inv_existencias x
     JOIN inv_productos p ON p.id_empresa=x.id_empresa AND p.id=x.id_producto
     JOIN inv_bodegas b ON b.id_empresa=x.id_empresa AND b.id=x.id_bodega
     WHERE x.id_empresa=? AND b.id_sucursal=?";
-const KARDEX_SQL: &str = "FROM inv_kardex x
+pub(super) const KARDEX_SQL: &str = "FROM inv_kardex x
     JOIN inv_productos p ON p.id_empresa=x.id_empresa AND p.id=x.id_producto
     JOIN inv_bodegas b ON b.id_empresa=x.id_empresa AND b.id=x.id_bodega
     JOIN inv_operaciones o ON o.id_empresa=x.id_empresa AND o.id=x.id_operacion
@@ -54,7 +54,8 @@ pub(super) fn rutas() -> Router<Estado> {
 
 async fn opciones_filtro(estado: Estado, headers: HeaderMap, permiso: &'static str, catalogo: String,
     q: HashMap<String,String>) -> Response {
-    administracion::ejecutar(estado,headers,Acceso::Operativo(permiso,"leer"),false,move |db,sesion| {
+    let acceso=if permiso=="inventarios.ajustes.index"{Acceso::OperativoAlguno(permiso,&["leer","escribir"])}else{Acceso::Operativo(permiso,"leer")};
+    administracion::ejecutar(estado,headers,acceso,false,move |db,sesion| {
         let ambito = contexto(&sesion)?;
         if !matches!(catalogo.as_str(),"productos" | "bodegas") {
             return Err(Error::Estado(StatusCode::NOT_FOUND));
@@ -293,8 +294,15 @@ async fn exportar(
         Acceso::Operativo(CLAVE_REPORTES, "leer"),
         false,
         move |db, sesion| {
-            let filtros = Filtros::nuevo(&q)?;
-            let filas = stock(db, contexto(&sesion)?, &filtros, true)?;
+            csv_stock(db,contexto(&sesion)?,&q)
+        },
+    )
+    .await
+}
+
+pub(super) fn csv_stock(db:&mut Conexion,ambito:Contexto,q:&HashMap<String,String>)->Result<Response,Error>{
+            let filtros = Filtros::nuevo(q)?;
+            let filas = stock(db, ambito, &filtros, true)?;
             let mut csv = format!("\u{feff}{}\r\n", COLUMNAS_STOCK.join(";"));
             for (codigo, producto, bodega, unidad, unidades, minimo, costo) in filas {
                 writeln!(
@@ -323,9 +331,6 @@ async fn exportar(
                 csv,
             )
                 .into_response())
-        },
-    )
-    .await
 }
 
 fn celda_csv(texto: &str) -> String {

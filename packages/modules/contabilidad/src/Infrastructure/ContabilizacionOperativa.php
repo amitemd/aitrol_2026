@@ -26,7 +26,19 @@ final readonly class ContabilizacionOperativa
 
             return;
         }
-        $this->procesar($evento, $evento->contabilizacionObligatoria);
+        $obligatorio = $evento->contabilizacionObligatoria;
+        if ($evento->origen === 'comercial.documento' && ! $obligatorio) {
+            $doc = $this->datos->fila('com_documentos', $evento->id);
+            $obligatorio = in_array($doc->tipo, ['documentos', 'notas-credito', 'notas-debito', 'retenciones'], true)
+                && (int) $doc->total > 0;
+            if (! $obligatorio && $doc->modulo === 'ventas' && $doc->tipo === 'documentos') {
+                $obligatorio = $this->lineasComerciales($doc->id)
+                    ->join('inv_operaciones as movimiento', fn ($join) => $join->on('movimiento.id_empresa', '=', 'com_lineas.id_empresa')
+                        ->on('movimiento.id', '=', 'com_lineas.id_operacion'))
+                    ->whereRaw('cast(movimiento.cantidad as decimal(30,0)) * cast(movimiento.costo_unitario as decimal(30,0)) >= 50000')->exists();
+            }
+        }
+        $this->procesar($evento, $obligatorio);
     }
 
     private function revertirTraslado(int $id): void
@@ -126,10 +138,10 @@ final readonly class ContabilizacionOperativa
         }
     }
 
-    private function comercial(OperacionContabilizable $evento, string $inicio, array $reglas): void
+    private function comercial(OperacionContabilizable $evento, ?string $inicio, array $reglas): void
     {
         $doc = $this->datos->fila('com_documentos', $evento->id);
-        if ($doc->fecha < $inicio || ! in_array($doc->tipo, ['documentos', 'notas-credito', 'notas-debito', 'retenciones'], true)) {
+        if ($inicio === null || $doc->fecha < $inicio || ! in_array($doc->tipo, ['documentos', 'notas-credito', 'notas-debito', 'retenciones'], true)) {
             return;
         }
         if ($doc->tipo === 'retenciones' && (int) $doc->total === 0) {
@@ -343,7 +355,7 @@ final readonly class ContabilizacionOperativa
                 ->whereIn('id_origen', $this->datos->tabla('af_activos')->where('id_compra', $doc->id)->select('af_activos.id'))->exists();
             abort_if($vinculados, 409, 'La compra tiene activos capitalizados y requiere resolver la reclasificación antes de anularla.');
         }
-        $fecha = substr($doc->anulado_at, 0, 10);
+        $fecha = Carbon::parse($doc->anulado_at, config('app.timezone'))->setTimezone('America/Guayaquil')->toDateString();
         $this->revertir($evento, $original, $fecha, $doc->motivo_anulacion);
         if ($doc->modulo === 'compras' && $doc->tipo === 'documentos') {
             $diferencia = 0;
@@ -359,10 +371,9 @@ final readonly class ContabilizacionOperativa
     private function inventario(OperacionContabilizable $evento, ?string $inicio, array $reglas): void
     {
         $op = $this->datos->fila('inv_operaciones', $evento->id);
-        $fecha = substr($op->created_at, 0, 10);
+        $fecha = Carbon::parse($op->created_at, config('app.timezone'))->setTimezone('America/Guayaquil')->toDateString();
         $valor = $this->valorInventario($op);
         if ($evento->contabilizacionObligatoria) {
-            $fecha = Carbon::parse($op->created_at, config('app.timezone'))->setTimezone('America/Guayaquil')->toDateString();
             if ($inicio === null || $fecha < $inicio) {
                 $this->falta('La contabilización automática debe estar vigente en la fecha del movimiento.');
             }
@@ -441,20 +452,18 @@ final readonly class ContabilizacionOperativa
         return array_filter(array_intersect_key($cuentas, array_flip(['inventario', 'costo_ventas', 'ajustes_inventario']))) + $reglas;
     }
 
-    private function tesoreria(OperacionContabilizable $evento, string $inicio, array $reglas, array $tesoreria): void
+    private function tesoreria(OperacionContabilizable $evento, ?string $inicio, array $reglas, array $tesoreria): void
     {
         $op = $this->datos->fila('cb_operaciones', $evento->id);
         if ($op->tipo === 'reversa') {
             $original = $this->asientoOrigen('tesoreria.operacion', $op->id_reversa_de);
-            abort_if($original === null && $op->id_factura_compra !== null, 409, 'El pago a proveedor no tiene asiento de origen. Revisa el movimiento antes de revertirlo.');
-            if ($original !== null) {
-                $this->revertir($evento, $original, $op->fecha, $op->concepto);
-            }
+            abort_if($original === null, 409, 'El movimiento no tiene asiento de origen. Revisa su contabilización antes de revertirlo.');
+            $this->revertir($evento, $original, $op->fecha, $op->concepto);
 
             return;
         }
-        if ($op->fecha < $inicio) {
-            return;
+        if ($inicio === null || $op->fecha < $inicio) {
+            $this->falta('La contabilización automática debe estar vigente desde la fecha del movimiento de caja o bancos.');
         }
         abort_unless($op->moneda === 'USD', 422, 'La contabilidad automática usa USD. Esta operación requiere conversión contable.');
         if ($op->id_factura_venta !== null) {
@@ -495,14 +504,17 @@ final readonly class ContabilizacionOperativa
         $this->publicar($evento, $op->fecha, $op->concepto, $lineas, $traslado ? 'traslado' : ($op->flujo_contable ?? 'operacion'));
     }
 
-    private function activos(OperacionContabilizable $evento, string $inicio, array $reglas): void
+    private function activos(OperacionContabilizable $evento, ?string $inicio, array $reglas): void
     {
         $lineas = [];
         if ($evento->origen === 'activos.alta') {
             $activo = $this->datos->fila('af_activos', $evento->id);
             $fecha = $activo->fecha_adquisicion;
-            if ($fecha < $inicio || ! $activo->costo) {
+            if (! $activo->costo) {
                 return;
+            }
+            if ($inicio === null || $fecha < $inicio) {
+                $this->falta('La contabilización automática debe estar vigente desde la fecha de adquisición.');
             }
             if ($activo->id_compra !== null) {
                 $compra = $this->datos->fila('com_documentos', $activo->id_compra);
@@ -515,24 +527,43 @@ final readonly class ContabilizacionOperativa
             $this->par($lineas, $reglas, 'activo_fijo', $activo->id_compra !== null ? 'compras' : 'pasivo_activo', (int) $activo->costo);
         } elseif ($evento->origen === 'activos.depreciacion') {
             $registro = $this->datos->fila('af_depreciaciones', $evento->id);
-            $fecha = min(now()->toDateString(), Carbon::parse($registro->periodo)->endOfMonth()->toDateString());
-            if ($fecha < $inicio) {
-                return;
+            $fecha = min(now('America/Guayaquil')->toDateString(), Carbon::parse($registro->periodo)->endOfMonth()->toDateString());
+            if ($inicio === null || $fecha < $inicio) {
+                $this->falta('La contabilización automática debe estar vigente en la fecha de depreciación.');
             }
             $activo = $this->datos->fila('af_activos', $registro->id_activo);
+            $this->validarHistorialActivo($activo->id, $fecha, (int) $registro->id);
             $this->par($lineas, $reglas, 'depreciacion', 'depreciacion_acumulada', (int) $registro->importe);
         } else {
             $registro = $this->datos->fila('af_movimientos', $evento->id);
             $fecha = $registro->fecha;
-            if ($fecha < $inicio) {
+            $activo = $this->datos->fila('af_activos', $registro->id_activo);
+            if (! $activo->costo) {
                 return;
             }
-            $activo = $this->datos->fila('af_activos', $registro->id_activo);
+            if ($inicio === null || $fecha < $inicio) {
+                $this->falta('La contabilización automática debe estar vigente en la fecha de baja.');
+            }
+            $this->validarHistorialActivo($activo->id, $fecha);
             $this->linea($lineas, $reglas, 'depreciacion_acumulada', (int) $activo->depreciado);
             $this->linea($lineas, $reglas, 'baja_activo', $activo->costo - $activo->depreciado);
             $this->linea($lineas, $reglas, 'activo_fijo', -(int) $activo->costo);
         }
         $this->publicar($evento, $fecha, ucfirst(str_replace('activos.', '', $evento->origen)).' · '.$activo->codigo, $lineas);
+    }
+
+    private function validarHistorialActivo(int $activo, string $fecha, int $depreciacion = 0): void
+    {
+        if (! $this->datos->tabla('co_asientos')->where('origen', 'activos.alta')->where('id_origen', $activo)->where('fecha', '<=', $fecha)->exists()) {
+            $this->falta('Contabiliza el alta del activo antes de registrar su depreciación o baja.');
+        }
+        $pendiente = $this->datos->tabla('af_depreciaciones')->where('id_activo', $activo)->where('id', '<>', $depreciacion)
+            ->where('importe', '>', 0)->whereNotExists(fn (Builder $consulta) => $consulta->from('co_asientos as asiento')->selectRaw('1')
+            ->whereColumn('asiento.id_empresa', 'af_depreciaciones.id_empresa')->whereColumn('asiento.id_origen', 'af_depreciaciones.id')
+            ->where('asiento.origen', 'activos.depreciacion')->where('asiento.fecha', '<=', $fecha))->exists();
+        if ($pendiente) {
+            $this->falta('Revisa las depreciaciones anteriores sin asiento antes de registrar este movimiento.');
+        }
     }
 
     private function asientoOrigen(string $origen, int $id): ?int

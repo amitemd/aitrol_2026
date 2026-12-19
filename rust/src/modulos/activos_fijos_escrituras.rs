@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use super::{
-    Conexion, Consulta, Error, NO_ENCONTRADO, Sesion, identificador, insertar_id, marca, opcional,
+    Conexion, Consulta, Error, NO_ENCONTRADO, ContextoActivo, identificador, insertar_id, marca, opcional,
     texto,
 };
 use crate::modulos::{
@@ -22,7 +22,7 @@ pub(super) struct Bien {
     responsable: Option<u64>,
 }
 
-fn bien(db: &mut Conexion, s: &Sesion, id: u64) -> Result<Bien, Error> {
+fn bien(db: &mut Conexion, s: &ContextoActivo, id: u64) -> Result<Bien, Error> {
     let fechas=db.sql("CAST(fecha_adquisicion AS CHAR), CAST(inicio_depreciacion AS CHAR), CAST(fecha_baja AS CHAR)",
         "CAST(fecha_adquisicion AS TEXT), CAST(inicio_depreciacion AS TEXT), CAST(fecha_baja AS TEXT)");
     db.exec_first(format!("SELECT codigo,{fechas},vida_util_meses,costo,valor_residual,depreciado,id_ubicacion,id_responsable
@@ -54,7 +54,7 @@ fn importe_opcional(datos: &Value, campo: &'static str) -> Result<Option<u64>, E
 
 fn catalogo(
     db: &mut Conexion,
-    s: &Sesion,
+    s: &ContextoActivo,
     id: u64,
     clase: &str,
     campo: &'static str,
@@ -66,7 +66,7 @@ fn catalogo(
 
 fn responsable(
     db: &mut Conexion,
-    s: &Sesion,
+    s: &ContextoActivo,
     id: Option<u64>,
     campo: &'static str,
 ) -> Result<(), Error> {
@@ -112,14 +112,32 @@ fn referencia_asiento(
         .is_some())
 }
 
-fn reglas(db: &mut Conexion, empresa: u64, fecha: &str) -> Result<Option<Value>, Error> {
-    db.exec_first::<String,_>("SELECT reglas FROM co_integraciones WHERE id_empresa=? AND activa AND fecha_inicio<=? FOR UPDATE",(empresa,fecha))?
-        .map(|reglas|serde_json::from_str(&reglas).map_err(|_|Error::Base)).transpose()
+fn reglas(db: &mut Conexion, empresa: u64, fecha: &str) -> Result<Value, Error> {
+    let reglas: String = db.exec_first("SELECT reglas FROM co_integraciones WHERE id_empresa=? AND activa AND fecha_inicio<=? FOR UPDATE",(empresa,fecha))?
+        .ok_or(Error::Campo("contabilidad", "Activa la contabilización automática para la fecha del movimiento de activo fijo."))?;
+    serde_json::from_str(&reglas).map_err(|_| Error::Base)
+}
+
+fn validar_historial_activo(
+    db: &mut Conexion,
+    empresa: u64,
+    activo: u64,
+    fecha: &str,
+    depreciacion: u64,
+) -> Result<(), Error> {
+    if db.exec_first::<u64,_>("SELECT id FROM co_asientos WHERE id_empresa=? AND origen='activos.alta' AND id_origen=? AND fecha<=?",(empresa,activo,fecha))?.is_none() {
+        return Err(Error::Campo("contabilidad","Contabiliza el alta del activo antes de registrar su depreciación o baja."));
+    }
+    if db.exec_first::<u64,_>("SELECT d.id FROM af_depreciaciones d WHERE d.id_empresa=? AND d.id_activo=? AND d.id<>? AND d.importe>0
+        AND NOT EXISTS(SELECT 1 FROM co_asientos a WHERE a.id_empresa=d.id_empresa AND a.origen='activos.depreciacion' AND a.id_origen=d.id AND a.fecha<=?) LIMIT 1",(empresa,activo,depreciacion,fecha))?.is_some() {
+        return Err(Error::Campo("contabilidad","Revisa las depreciaciones anteriores sin asiento antes de registrar este movimiento."));
+    }
+    Ok(())
 }
 
 fn contabilizar(
     db: &mut Conexion,
-    s: &Sesion,
+    s: &ContextoActivo,
     reglas: &Value,
     origen: &str,
     id: u64,
@@ -148,7 +166,7 @@ fn contabilizar(
     compra::asiento_operativo(
         db,
         s.empresa,
-        s.cuenta.usuario.id,
+        s.usuario,
         id,
         fecha,
         &format!("{titulo} · {codigo}"),
@@ -164,13 +182,13 @@ fn contabilizar(
 
 pub(super) fn guardar_bien(
     db: &mut Conexion,
-    s: &Sesion,
+    s: &ContextoActivo,
     id: Option<u64>,
     datos: &Value,
 ) -> Result<u64, Error> {
     let empresa = s.empresa;
     let sucursal = s.sucursal()?;
-    let usuario = s.cuenta.usuario.id;
+    let usuario = s.usuario;
     let codigo = texto(datos, "codigo", 40)?.to_uppercase();
     if codigo.chars().count() > 40 {
         return Err(Error::Campo(
@@ -250,6 +268,11 @@ pub(super) fn guardar_bien(
                 "El costo ya fue contabilizado. Corrige el valor mediante el proceso contable.",
             ));
         }
+        if anterior.costo != costo && anterior.costo > 0 {
+            return Err(Error::Conflicto(
+                "Revisa la contabilización del alta histórica antes de modificar su costo.",
+            ));
+        }
         let args = mysql::Params::Positional(vec![
             (&codigo).into(),
             nombre.into(),
@@ -269,6 +292,9 @@ pub(super) fn guardar_bien(
         db.exec_drop(&format!("UPDATE af_activos SET codigo=?,nombre=?,descripcion=?,marca=?,modelo=?,serie=?,vida_util_meses=?,
             costo=?,valor_residual=?,inicio_depreciacion=?,id_usuario_modificacion=?,updated_at={marca}
             WHERE id_empresa=? AND id_sucursal=? AND id=?"),args)?;
+        if anterior.costo == 0 && costo > 0 {
+            contabilizar_alta(db, s, id, &anterior.adquisicion, &codigo, costo)?;
+        }
         return Ok(id);
     }
     let (hoy, _) = fecha(db)?;
@@ -280,13 +306,10 @@ pub(super) fn guardar_bien(
     let a_cargo = entero_opcional(datos, "id_responsable")?;
     responsable(db, s, a_cargo, "id_responsable")?;
     let compra = entero_opcional(datos, "id_compra")?;
-    let fecha_compra = if let Some(compra) = compra {
-        let f = db.sql("CAST(fecha AS CHAR)", "CAST(fecha AS TEXT)");
-        Some(db.exec_first::<String,_>(format!("SELECT {f} FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=? AND {COMPRA_VIGENTE}"),
-            (empresa,sucursal,compra))?.ok_or(Error::Campo("id_compra","Selecciona una compra vigente de tu empresa."))?)
-    } else {
-        None
-    };
+    if let Some(compra) = compra {
+        db.exec_first::<u64,_>(format!("SELECT id FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=? AND {COMPRA_VIGENTE}"),
+            (empresa,sucursal,compra))?.ok_or(Error::Campo("id_compra","Selecciona una compra vigente de tu empresa."))?;
+    }
     let vida = vida.or(sugerida).ok_or(Error::Campo(
         "vida_util_meses",
         "Indica la vida útil o configúrala en el subtipo. Usa 0 para un bien no depreciable.",
@@ -323,62 +346,77 @@ pub(super) fn guardar_bien(
     let id=insertar_id(db,&format!("INSERT INTO af_activos (id_empresa,id_sucursal,codigo,nombre,descripcion,marca,modelo,serie,id_subtipo,id_ubicacion,
         id_compra,id_responsable,fecha_adquisicion,inicio_depreciacion,vida_util_meses,costo,valor_residual,id_usuario_creacion,created_at,updated_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),args)?;
-    if costo > 0
-        && let Some(reglas) = reglas(db, empresa, adquisicion)?
-    {
-        if let (Some(compra), Some(fecha_compra)) = (compra, fecha_compra) {
-            if !referencia_asiento(db, empresa, "comercial.documento", compra)? {
-                return Err(Error::Conflicto(
-                    "Contabiliza primero la compra vinculada al activo.",
-                ));
-            }
-            if adquisicion < fecha_compra.as_str() {
-                return Err(Error::Campo(
-                    "fecha_adquisicion",
-                    "La fecha de alta no puede ser anterior a la compra vinculada.",
-                ));
-            }
-            let texto = db.sql("CHAR", "TEXT");
-            let base: Option<String> = db.exec_first(
-                format!(
-                    "SELECT CAST(COALESCE(SUM(subtotal),0) AS {texto})
-                FROM com_lineas WHERE id_empresa=? AND id_documento=? AND id_operacion IS NULL"
-                ),
-                (empresa, compra),
-            )?;
-            let usado: Option<String> = db.exec_first(
-                format!(
-                    "SELECT CAST(COALESCE(SUM(costo),0) AS {texto})
-                FROM af_activos WHERE id_empresa=? AND id_sucursal=? AND id_compra=?"
-                ),
-                (empresa, sucursal, compra),
-            )?;
-            let monto =
-                |n: Option<String>| n.and_then(|s| s.parse::<u128>().ok()).ok_or(Error::Base);
-            if monto(usado)? > monto(base)? {
-                return Err(Error::Campo(
-                    "costo",
-                    "El costo capitalizado supera el subtotal de compra que no ingresó a inventario.",
-                ));
-            }
-        }
-        let contra = if compra.is_some() {
-            "compras"
-        } else {
-            "pasivo_activo"
-        };
-        contabilizar(
-            db,
-            s,
-            &reglas,
-            "activos.alta",
-            id,
-            adquisicion,
-            &codigo,
-            &[("activo_fijo", costo as i64), (contra, -(costo as i64))],
-        )?;
+    if costo > 0 {
+        contabilizar_alta(db, s, id, adquisicion, &codigo, costo)?;
     }
     Ok(id)
+}
+
+fn contabilizar_alta(
+    db: &mut Conexion,
+    s: &ContextoActivo,
+    id: u64,
+    adquisicion: &str,
+    codigo: &str,
+    costo: u64,
+) -> Result<(), Error> {
+    let empresa = s.empresa;
+    let sucursal = s.sucursal()?;
+    let reglas = reglas(db, empresa, adquisicion)?;
+    let compra: Option<u64> = db.exec_first("SELECT id_compra FROM af_activos WHERE id_empresa=? AND id_sucursal=? AND id=? AND id_compra IS NOT NULL", (empresa,sucursal,id))?;
+    if let Some(compra) = compra {
+        let f = db.sql("CAST(fecha AS CHAR)", "CAST(fecha AS TEXT)");
+        let fecha_compra = db.exec_first::<String,_>(format!("SELECT {f} FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=? AND {COMPRA_VIGENTE}"),
+                (empresa,sucursal,compra))?.ok_or(Error::Campo("id_compra","Selecciona una compra vigente de tu empresa."))?;
+        if !referencia_asiento(db, empresa, "comercial.documento", compra)? {
+            return Err(Error::Conflicto(
+                "Contabiliza primero la compra vinculada al activo.",
+            ));
+        }
+        if adquisicion < fecha_compra.as_str() {
+            return Err(Error::Campo(
+                "fecha_adquisicion",
+                "La fecha de alta no puede ser anterior a la compra vinculada.",
+            ));
+        }
+        let texto = db.sql("CHAR", "TEXT");
+        let base: Option<String> = db.exec_first(
+            format!(
+                "SELECT CAST(COALESCE(SUM(subtotal),0) AS {texto})
+                FROM com_lineas WHERE id_empresa=? AND id_documento=? AND id_operacion IS NULL"
+            ),
+            (empresa, compra),
+        )?;
+        let usado: Option<String> = db.exec_first(
+            format!(
+                "SELECT CAST(COALESCE(SUM(costo),0) AS {texto})
+                FROM af_activos WHERE id_empresa=? AND id_sucursal=? AND id_compra=?"
+            ),
+            (empresa, sucursal, compra),
+        )?;
+        let monto = |n: Option<String>| n.and_then(|s| s.parse::<u128>().ok()).ok_or(Error::Base);
+        if monto(usado)? > monto(base)? {
+            return Err(Error::Campo(
+                "costo",
+                "El costo capitalizado supera el subtotal de compra que no ingresó a inventario.",
+            ));
+        }
+    }
+    let contra = if compra.is_some() {
+        "compras"
+    } else {
+        "pasivo_activo"
+    };
+    contabilizar(
+        db,
+        s,
+        &reglas,
+        "activos.alta",
+        id,
+        adquisicion,
+        codigo,
+        &[("activo_fijo", costo as i64), (contra, -(costo as i64))],
+    )
 }
 
 fn valores_financieros<'a>(
@@ -403,7 +441,7 @@ fn valores_financieros<'a>(
     Ok((vida > 0).then_some(inicio))
 }
 
-pub(super) fn mover(db: &mut Conexion, s: &Sesion, datos: &Value) -> Result<u64, Error> {
+pub(super) fn mover(db: &mut Conexion, s: &ContextoActivo, datos: &Value) -> Result<u64, Error> {
     let id = identificador(datos, "id_activo")?;
     let bien = bien(db, s, id)?;
     if bien.baja.is_some() {
@@ -415,7 +453,7 @@ pub(super) fn mover(db: &mut Conexion, s: &Sesion, datos: &Value) -> Result<u64,
     let motivo = texto(datos, "motivo", 250)?;
     let empresa = s.empresa;
     let sucursal = s.sucursal()?;
-    let usuario = s.cuenta.usuario.id;
+    let usuario = s.usuario;
     let ultimo = db.sql("CAST(fecha AS CHAR)", "CAST(fecha AS TEXT)");
     let anterior: Option<String> = db
         .exec_first::<String, _>(
@@ -474,9 +512,9 @@ pub(super) fn mover(db: &mut Conexion, s: &Sesion, datos: &Value) -> Result<u64,
     let movimiento=insertar_id(db,&format!("INSERT INTO af_movimientos (id_empresa,id_activo,tipo,fecha,motivo,id_ubicacion_anterior,
         id_ubicacion_destino,id_responsable_anterior,id_responsable_destino,id_usuario_creacion,created_at,updated_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),(empresa,id,tipo,fecha,motivo,bien.ubicacion,ubicacion,bien.responsable,destino,usuario))?;
-    if tipo == "baja"
-        && let Some(reglas) = reglas(db, empresa, fecha)?
-    {
+    if tipo == "baja" && bien.costo > 0 {
+        let reglas = reglas(db, empresa, fecha)?;
+        validar_historial_activo(db, empresa, id, fecha, 0)?;
         let saldo = bien.costo.checked_sub(bien.depreciado).ok_or(Error::Base)?;
         contabilizar(
             db,
@@ -523,7 +561,7 @@ fn cuota(costo: u64, residual: u64, previo: u64, numero: u64, vida: u64) -> Opti
     Some((acumulado.checked_sub(previo)?, acumulado))
 }
 
-pub(super) fn depreciar(db: &mut Conexion, s: &Sesion, datos: &Value) -> Result<u64, Error> {
+pub(super) fn depreciar(db: &mut Conexion, s: &ContextoActivo, datos: &Value) -> Result<u64, Error> {
     let id = identificador(datos, "id_activo")?;
     let activo = bien(db, s, id)?;
     let (hoy, _) = fecha(db)?;
@@ -576,7 +614,7 @@ pub(super) fn depreciar(db: &mut Conexion, s: &Sesion, datos: &Value) -> Result<
     ))?;
     let marca = marca(db);
     let libros = activo.costo - acumulado;
-    let usuario = s.cuenta.usuario.id;
+    let usuario = s.usuario;
     db.exec_drop(&format!("UPDATE af_activos SET depreciado=?,id_usuario_modificacion=?,updated_at={marca} WHERE id_empresa=? AND id_sucursal=? AND id=?"),
         (acumulado,usuario,s.empresa,s.sucursal()?,id))?;
     let depreciacion=insertar_id(db,&format!("INSERT INTO af_depreciaciones (id_empresa,id_activo,periodo,importe,acumulado,valor_libros,
@@ -587,9 +625,9 @@ pub(super) fn depreciar(db: &mut Conexion, s: &Sesion, datos: &Value) -> Result<
         .find(|f| aitrol::fiscal::fecha_iso_valida(f))
         .ok_or(Error::Base)?;
     let fecha = fin.as_str().min(&hoy);
-    if cuota > 0
-        && let Some(reglas) = reglas(db, s.empresa, fecha)?
-    {
+    if cuota > 0 {
+        let reglas = reglas(db, s.empresa, fecha)?;
+        validar_historial_activo(db, s.empresa, id, fecha, depreciacion)?;
         contabilizar(
             db,
             s,

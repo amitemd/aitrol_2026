@@ -25,6 +25,9 @@ use crate::{
     vista_acceso::escapar as e,
 };
 
+#[path = "api_tesoreria.rs"]
+mod api_http;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Seccion {
     Cuentas,
@@ -152,6 +155,7 @@ pub(super) fn rutas() -> Router<Estado> {
         )
         .route("/caja-bancos/{seccion}/filtros/cuentas", get(opciones))
         .route("/caja-bancos/reportes/exportar", get(exportar))
+        .merge(api_http::rutas())
 }
 
 fn pantalla(
@@ -456,6 +460,10 @@ fn seleccion(
     filtros: &Filtros,
     registro: Option<u64>,
 ) -> Seleccion {
+    seleccion_periodo(seccion,contexto,filtros,registro,Some(contexto.periodo))
+}
+
+fn seleccion_periodo(seccion:Seccion,contexto:&Ambito,filtros:&Filtros,registro:Option<u64>,periodo:Option<u16>)->Seleccion {
     const CUENTA: &str = "JOIN cb_cuentas c ON c.id_empresa=r.id_empresa AND c.id=r.id_cuenta";
     let (id, tabla, origen, rama, fecha, orden, buscables) = match seccion {
         Seccion::Cuentas => (
@@ -579,13 +587,13 @@ fn seleccion(
         valores.push(extracto.into());
     }
     if let Some(fecha) = fecha {
-        let periodo_desde = format!("{:04}-01-01", contexto.periodo);
-        let periodo_hasta = format!("{:04}-12-31", contexto.periodo);
+        let periodo_desde = periodo.map(|p|format!("{p:04}-01-01"));
+        let periodo_hasta = periodo.map(|p|format!("{p:04}-12-31"));
         let mut desde = filtros.desde.as_deref();
         let mut hasta = filtros.hasta.as_deref();
-        if seccion != Seccion::Libro {
-            desde = Some(desde.unwrap_or(&periodo_desde).max(&periodo_desde));
-            hasta = Some(hasta.unwrap_or(&periodo_hasta).min(&periodo_hasta));
+        if seccion != Seccion::Libro && let (Some(inicio),Some(fin))=(periodo_desde.as_deref(),periodo_hasta.as_deref()) {
+            desde = Some(desde.unwrap_or(inicio).max(inicio));
+            hasta = Some(hasta.unwrap_or(fin).min(fin));
         }
         for (op, valor) in [(">=", desde), ("<=", hasta)] {
             if let Some(valor) = valor {
@@ -810,7 +818,12 @@ async fn exportar(
     administracion::ejecutar(estado,headers,Acceso::Operativo("caja-bancos.reportes.index","leer"),false,move |db,sesion| {
         let contexto=ambito(db,&sesion)?;
         let filtros=Filtros::leer(query,Seccion::Libro)?;
-        let mut consulta=seleccion(Seccion::Libro,&contexto,&filtros,None);
+        exportar_csv(db,&contexto,&filtros)
+    }).await
+}
+
+fn exportar_csv(db:&mut Conexion,contexto:&Ambito,filtros:&Filtros)->Result<Response,Error> {
+        let mut consulta=seleccion(Seccion::Libro,contexto,filtros,None);
         let columnas=["m.fecha","c.nombre","m.tipo","m.concepto","m.referencia","m.moneda","r.variacion","r.saldo_anterior","r.saldo"];
         let mut salida=String::from("\u{feff}Fecha;Cuenta;Tipo;Concepto;Referencia;Moneda;Variación;Saldo anterior;Saldo\r\n");
         db.lectura::<_,Error>(|db| {
@@ -845,7 +858,6 @@ async fn exportar(
         Ok(([(header::CONTENT_TYPE,"text/csv; charset=UTF-8"),
             (header::CONTENT_DISPOSITION,"attachment; filename=libro-caja-bancos.csv"),
             (header::CACHE_CONTROL,"private, no-store")],salida).into_response())
-    }).await
 }
 
 fn celda_csv(valor: &str) -> String {

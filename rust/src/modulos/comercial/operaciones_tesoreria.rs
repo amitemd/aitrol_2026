@@ -347,8 +347,8 @@ fn contabilizar(
             id,
         )
         .map_err(compatibilidad)?;
-        if datos.compra.is_some() && !revertido {
-            return Err(Error::Conflicto("El pago a proveedor no tiene asiento de origen. Revisa el movimiento antes de revertirlo."));
+        if !revertido {
+            return Err(Error::Conflicto("El movimiento no tiene asiento de origen. Revisa su contabilización antes de revertirlo."));
         }
         return Ok(());
     }
@@ -361,10 +361,7 @@ fn contabilizar(
         (contexto.empresa, datos.fecha),
     )?;
     let Some((reglas, tesoreria)) = config else {
-        if datos.compra.is_some() {
-            return Err(Error::Campo("contabilidad","Activa la contabilización automática para la fecha del pago."));
-        }
-        return Ok(());
+        return Err(Error::Campo("contabilidad","Activa la contabilización automática para la fecha del movimiento de caja o bancos."));
     };
     if moneda != "USD" {
         return Err(Error::Campo(
@@ -587,24 +584,7 @@ pub(super) async fn crear(estado: Estado, clave: &str, request: Request) -> Resp
         true,
         move |db, sesion| {
             let contexto = ambito(db, &sesion)?;
-            let (hoy, _) = fecha(db)?;
-            let (movimiento, cambios) = entrada(seccion, &datos, &hoy)?;
-            let (id, nuevo) = db.escritura::<_, Error>(|db| {
-                cuentas::bloquear_empresa(db, &contexto)?;
-                if let Some(id) = repetida(db, &contexto, &movimiento, &cambios)? {
-                    return Ok((id, false));
-                }
-                Ok((
-                    aplicar(
-                        db,
-                        &contexto,
-                        sesion.cuenta.usuario.id,
-                        &movimiento,
-                        &cambios,
-                    )?,
-                    true,
-                ))
-            })?;
+            let (id, nuevo) = registrar_operacion(db, &contexto, sesion.cuenta.usuario.id, seccion.clave, &datos)?;
             let (estado, mensaje) = if nuevo {
                 (StatusCode::CREATED, "Registro guardado.")
             } else {
@@ -614,6 +594,19 @@ pub(super) async fn crear(estado: Estado, clave: &str, request: Request) -> Resp
         },
     )
     .await
+}
+
+pub(super) fn registrar_operacion(db: &mut Conexion, contexto: &Ambito, usuario: u64, clave: &str, datos: &Value) -> Result<(u64,bool),Error> {
+    let seccion=seccion(clave).ok_or(NO_ENCONTRADO)?;
+    let (hoy, _) = fecha(db)?;
+    let (movimiento, cambios) = entrada(seccion, datos, &hoy)?;
+    db.escritura::<_, Error>(|db| {
+        cuentas::bloquear_empresa(db, contexto)?;
+        if let Some(id) = repetida(db, contexto, &movimiento, &cambios)? {
+            return Ok((id, false));
+        }
+        Ok((aplicar(db, contexto, usuario, &movimiento, &cambios)?, true))
+    })
 }
 
 fn original(
@@ -655,16 +648,23 @@ async fn revertir(
     };
     administracion::ejecutar(estado,headers,Acceso::Operativo(seccion.permiso,"actualizar"),true,move |db,sesion| {
         let contexto = ambito(db,&sesion)?;
-        let motivo = datos["motivo"].as_str().map(str::trim).filter(|s| !s.is_empty() && !s.contains('\0') && s.chars().count()<=250)
+        let reversa = revertir_operacion(db,&contexto,sesion.cuenta.usuario.id,&clave,id,&datos)?;
+        Ok(responder(sesion.json,seccion.ruta,reversa,StatusCode::OK,"Cambio registrado."))
+    }).await
+}
+
+pub(super) fn revertir_operacion(db:&mut Conexion,contexto:&Ambito,usuario:u64,clave:&str,id:u64,datos:&Value)->Result<u64,Error> {
+    let seccion=seccion(clave).ok_or(NO_ENCONTRADO)?;
+    let motivo = datos["motivo"].as_str().map(str::trim).filter(|s| !s.is_empty() && !s.contains('\0') && s.chars().count()<=250)
             .ok_or(Error::Campo("motivo","Indica un motivo de hasta 250 caracteres."))?;
         let (hoy,_) = fecha(db)?;
-        let reversa = db.escritura::<_,Error>(|db| {
-            cuentas::bloquear_empresa(db,&contexto)?;
-            let (importe,compra) = original(db,&contexto,seccion,id)?;
-            let mut cambios = partidas(db,&contexto,id)?;
+        db.escritura::<_,Error>(|db| {
+            cuentas::bloquear_empresa(db,contexto)?;
+            let (importe,compra) = original(db,contexto,seccion,id)?;
+            let mut cambios = partidas(db,contexto,id)?;
             if cambios.is_empty() { return Err(Error::Conflicto("La operación carece de partidas para revertir.")); }
             for (&cuenta,variacion) in &mut cambios {
-                cuentas::cuenta(db,&contexto,cuenta,true)?;
+                cuentas::cuenta(db,contexto,cuenta,true)?;
                 *variacion = variacion.checked_neg().ok_or(Error::Base)?;
             }
             if db.exec_first::<u64,_>("SELECT x.id FROM cb_lineas_extracto x JOIN cb_asientos a
@@ -675,10 +675,8 @@ async fn revertir(
             let referencia = format!("Operación {id}");
             let movimiento = Movimiento { tipo:"reversa", fecha:&hoy, importe, concepto:motivo, referencia:Some(&referencia),
                 flujo:None, clave:None, reversa:Some(id), compra };
-            aplicar(db,&contexto,sesion.cuenta.usuario.id,&movimiento,&cambios)
-        })?;
-        Ok(responder(sesion.json,seccion.ruta,reversa,StatusCode::OK,"Cambio registrado."))
-    }).await
+            aplicar(db,contexto,usuario,&movimiento,&cambios)
+        })
 }
 
 async fn opciones(

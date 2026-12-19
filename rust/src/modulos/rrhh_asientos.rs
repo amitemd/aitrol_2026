@@ -11,7 +11,7 @@ const PAGO: &str = "rrhh.pago";
 type Cuenta = (u64, String, String, String, bool);
 type Asiento = (u64, u64);
 
-fn error_diario(error: crate::modulos::comercial::compra::Error) -> Error {
+pub(super) fn error_diario(error: crate::modulos::comercial::compra::Error) -> Error {
     use crate::modulos::comercial::compra::Error as Diario;
     match error {
         Diario::Campo(k, m) => Error::CampoDetallado(k, m),
@@ -28,7 +28,7 @@ fn origen_devengo(db: &mut Conexion, a: Alcance, id: u64) -> Result<(&'static st
         .unwrap_or((ROL, id)))
 }
 
-fn buscar(db: &mut Conexion, a: Alcance, origen: &str, id: u64) -> Result<Option<Asiento>, Error> {
+pub(super) fn buscar(db: &mut Conexion, a: Alcance, origen: &str, id: u64) -> Result<Option<Asiento>, Error> {
     let (origen, id) = if origen == ROL {
         origen_devengo(db, a, id)?
     } else {
@@ -40,16 +40,7 @@ fn buscar(db: &mut Conexion, a: Alcance, origen: &str, id: u64) -> Result<Option
     )?)
 }
 
-fn activa(db: &mut Conexion, a: Alcance, fecha: &str) -> Result<bool, Error> {
-    Ok(db
-        .exec_first::<u64, _>(
-            "SELECT id FROM co_integraciones WHERE id_empresa=? AND activa AND fecha_inicio<=?",
-            (a.empresa, fecha),
-        )?
-        .is_some())
-}
-
-fn cuenta(
+pub(super) fn cuenta(
     db: &mut Conexion,
     a: Alcance,
     v: &Value,
@@ -62,7 +53,7 @@ fn cuenta(
        (a.empresa,id,clase,efectivo))?.ok_or(Error::Campo(campo,"Selecciona una cuenta auxiliar activa de la clase correspondiente."))
 }
 
-fn acceso(s: &Sesion) -> Result<(), Error> {
+pub(super) fn acceso(s: &Sesion) -> Result<(), Error> {
     if !s.cuenta.permiso(DIARIO, "escribir") {
         return Err(Error::Estado(StatusCode::FORBIDDEN));
     }
@@ -255,6 +246,9 @@ fn totales(db: &mut Conexion, a: Alcance, id: u64) -> Result<(u64, u64), Error> 
 
 fn devengar(db: &mut Conexion, a: Alcance, id: u64, fecha: &str, v: &Value) -> Result<(), Error> {
     let (bruto, neto) = totales(db, a, id)?;
+    if bruto == 0 {
+        return Ok(());
+    }
     let gasto = cuenta(db, a, v, "gasto", "gasto", false)?;
     let mut partidas = vec![(gasto, bruto, 0)];
     let mut capitales = BTreeMap::<u64, u64>::new();
@@ -318,19 +312,6 @@ fn devengar(db: &mut Conexion, a: Alcance, id: u64, fecha: &str, v: &Value) -> R
     Ok(())
 }
 
-// Las cuotas manuales anteriores, sin un asiento de origen, conservan el flujo no integrado.
-fn obligatorio(db: &mut Conexion, a: Alcance, desde: &str, hasta: &str) -> Result<bool, Error> {
-    let recierre=db.exec_first::<u64,_>("SELECT j.id FROM rh_nominas n JOIN rh_reaperturas r ON r.id_empresa=n.id_empresa AND r.id_sucursal=n.id_sucursal AND r.id_nomina=n.id
-        JOIN co_asientos j ON j.id_empresa=r.id_empresa AND j.origen='rrhh.reapertura' AND j.id_origen=r.id
-        WHERE n.id_empresa=? AND n.id_sucursal=? AND n.periodo=? LIMIT 1",(a.empresa,a.sucursal,desde))?.is_some();
-    Ok(recierre || activa(db,a,hasta)? || db.exec_first::<u64,_>(
-        "SELECT c.id FROM rh_procesos c WHERE c.id_empresa=? AND c.id_sucursal=? AND c.seccion='novedades'
-          AND c.tipo='cuota' AND c.estado='aprobado' AND c.inicio BETWEEN ? AND ?
-          AND (c.tasa_anual_pb IS NOT NULL OR EXISTS (SELECT 1 FROM co_asientos j WHERE j.id_empresa=c.id_empresa
-            AND j.origen='rrhh.prestamo' AND j.id_origen=c.id_prestamo)) LIMIT 1",
-        (a.empresa,a.sucursal,desde,hasta))?.is_some())
-}
-
 // Se llama dentro de la misma transacción de empresa que genera los roles y aplica las cuotas.
 pub(super) fn procesar_nomina(
     db: &mut Conexion,
@@ -344,7 +325,6 @@ pub(super) fn procesar_nomina(
     let estado = texto(&fila, "estado");
     let accion = texto(v, "estado");
     let previo = buscar(db, a, ROL, id)?;
-    let integrada = obligatorio(db, a, texto(&fila, "periodo"), &fecha)?;
     match accion {
         "reabrir" => {
             acceso(s)?;
@@ -380,10 +360,7 @@ pub(super) fn procesar_nomina(
             }
             if accion == "cerrar" {
                 nomina::cambiar_estado(db, a, id, v)?;
-                let selecciono_cuentas = ["gasto", "sueldos", "otros", "intereses"]
-                    .iter()
-                    .any(|campo| administracion::entero(&v[*campo]).is_some());
-                if !integrada && !selecciono_cuentas {
+                if totales(db, a, id)?.0 == 0 {
                     return Ok(());
                 }
             } else if !matches!(estado, "cerrada" | "pagada") {
@@ -398,19 +375,14 @@ pub(super) fn procesar_nomina(
             } else if estado != "pagada" {
                 return Err(Error::Conflicto("El pago aún no está registrado."));
             }
-            let Some((devengo, _)) = previo else {
-                if !integrada && accion == "pagar" && administracion::entero(&v["banco"]).is_none()
-                {
-                    return Ok(());
-                }
-                return Err(Error::Conflicto(
-                    "Contabiliza primero el devengo de nómina.",
-                ));
-            };
+            let (bruto, neto) = totales(db, a, id)?;
+            if bruto == 0 {
+                return Ok(());
+            }
+            let (devengo, _) = previo.ok_or(Error::Conflicto("Contabiliza primero el devengo de nómina."))?;
             if buscar(db, a, PAGO, id)?.is_some() {
                 return Err(Error::Conflicto("El pago ya está contabilizado."));
             }
-            let (_, neto) = totales(db, a, id)?;
             if neto == 0 {
                 return Ok(());
             }
@@ -446,10 +418,10 @@ pub(super) fn procesar_nomina(
     }
 }
 
-fn catalogo(db: &mut Conexion, a: Alcance) -> Result<Vec<Cuenta>, Error> {
+pub(super) fn catalogo(db: &mut Conexion, a: Alcance) -> Result<Vec<Cuenta>, Error> {
     Ok(db.exec("SELECT id,codigo,nombre,clase,efectivo FROM co_cuentas WHERE id_empresa=? AND auxiliar AND activo ORDER BY codigo",(a.empresa,))?)
 }
-fn selector(
+pub(super) fn selector(
     cuentas: &[Cuenta],
     campo: &str,
     nombre: &str,
@@ -573,14 +545,7 @@ pub(super) fn panel_nomina(
             aviso.push_str(" · Sin neto por pagar");
         }
     } else {
-        let desde = texto(fila, "periodo");
-        let hasta = nomina::fin_mes(db, desde)?;
-        let obligatorio = obligatorio(db, a, desde, &hasta)?;
-        aviso.push_str(if obligatorio {
-            "Sin asiento de devengo. Contabiliza los desembolsos antes de registrar el rol."
-        } else {
-            "Sin asiento de devengo. Selecciona las cuentas para contabilizar el rol."
-        });
+        aviso.push_str("Sin asiento de devengo. Selecciona las cuentas del rol y contabiliza los desembolsos de los préstamos incluidos.");
         if puede {
             cierre = r#"<fieldset class="row g-2 my-2"><legend class="fs-6">Contabilidad del rol</legend>"#.to_owned();
             for (campo, nombre, clase, req) in [
@@ -607,7 +572,7 @@ pub(super) fn panel_nomina(
                         campo,
                         nombre,
                         clase,
-                        req && (obligatorio || estado != "borrador")
+                        req
                     )
                 )
                 .unwrap();

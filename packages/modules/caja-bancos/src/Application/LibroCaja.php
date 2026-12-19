@@ -172,7 +172,7 @@ final readonly class LibroCaja
             $this->datos->crear('cb_asientos', $fila + ['id_operacion' => $op], false);
             $this->datos->actualizar('cb_cuentas', $fila['id_cuenta'], ['saldo' => $fila['saldo']]);
         }
-        event(new OperacionContabilizable('tesoreria.operacion', $op, isset($cabecera['id_factura_venta']) || isset($cabecera['id_factura_compra'])));
+        event(new OperacionContabilizable('tesoreria.operacion', $op, true));
 
         return $this->datos->operacion($op);
     }

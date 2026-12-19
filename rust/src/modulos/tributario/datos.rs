@@ -16,8 +16,8 @@ pub(super) struct Papel {
 
 pub(super) fn obtener(
     db: &mut Conexion,
-    s: &Sesion,
-    anio: u16,
+    s: &ContextoTributario<'_>,
+    anio: Option<u16>,
     seccion: Seccion,
     id: u64,
 ) -> Result<Papel, Error> {
@@ -37,7 +37,7 @@ pub(super) fn obtener(
         format!("SELECT formato,CAST(desde AS {t}),CAST(hasta AS {t}),estado,CAST(resumen AS {t}),
         CAST(detalle AS {t}),CAST(observaciones AS {t}),referencia_externa,CAST(fecha_externa AS {t})
         FROM tr_declaraciones WHERE id_empresa=? AND id=? AND desde>=? AND hasta<=?"),
-        (s.empresa,id,format!("{anio}-01-01"),format!("{anio}-12-31")))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+        (s.empresa,id,format!("{}-01-01",anio.unwrap_or(1900)),format!("{}-12-31",anio.unwrap_or(9999))))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
     let formato = FORMATOS
         .into_iter()
         .find(|f| {
@@ -106,7 +106,7 @@ fn monto(v: &Value, k: &'static str) -> Result<u64, Error> {
 }
 pub(super) fn evento(
     db: &mut Conexion,
-    s: &Sesion,
+    s: &ContextoTributario<'_>,
     id: u64,
     accion: &str,
     detalle: Option<&str>,
@@ -117,7 +117,7 @@ pub(super) fn evento(
 }
 pub(super) fn preparar(
     db: &mut Conexion,
-    s: &Sesion,
+    s: &ContextoTributario<'_>,
     anio: u16,
     f: Seccion,
     v: &Value,
@@ -305,11 +305,11 @@ fn calcular(
 
 pub(super) fn nomina(
     db: &mut Conexion,
-    s: &Sesion,
+    s: &ContextoTributario<'_>,
     anio: u16,
     v: &Value,
     hoy: &str,
-) -> Result<(), Error> {
+) -> Result<u64, Error> {
     let (desde, hasta) = periodo(anio, "formulario-107", v, hoy)?;
     let previo:Option<(u64,String)>=db.exec_first("SELECT id,estado FROM tr_declaraciones WHERE id_empresa=? AND formato='formulario-107' AND desde=? AND hasta=? FOR UPDATE",
         (s.empresa,desde,hasta))?;
@@ -330,18 +330,19 @@ pub(super) fn nomina(
         monto(v, "aporte_personal")?,
         monto(v, "retencion")?,
     );
-    if let Some(id)=db.exec_first::<u64,_>("SELECT id FROM tr_nomina WHERE id_empresa=? AND ejercicio=? AND identificacion=? FOR UPDATE",(s.empresa,anio,identificacion))?{
+    let registro=if let Some(id)=db.exec_first::<u64,_>("SELECT id FROM tr_nomina WHERE id_empresa=? AND ejercicio=? AND identificacion=? FOR UPDATE",(s.empresa,anio,identificacion))?{
         if !s.cuenta.permiso(NOMINA.permiso,"actualizar"){return Err(Error::Estado(StatusCode::FORBIDDEN));}
         db.exec_drop("UPDATE tr_nomina SET nombre=?,ingresos_gravados=?,ingresos_exentos=?,aporte_personal=?,retencion=?,id_usuario_modificacion=?,updated_at=CURRENT_TIMESTAMP
             WHERE id_empresa=? AND id=?",(nombre,gravados,exentos,aporte,retencion,uid,s.empresa,id))?;
+        id
     }else{
-        db.exec_drop("INSERT INTO tr_nomina(id_empresa,ejercicio,identificacion,nombre,ingresos_gravados,ingresos_exentos,aporte_personal,retencion,id_usuario_creacion,created_at,updated_at)
-            VALUES(?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",(s.empresa,anio,identificacion,nombre,gravados,exentos,aporte,retencion,uid))?;
-    }
+        insertar_id(db,"INSERT INTO tr_nomina(id_empresa,ejercicio,identificacion,nombre,ingresos_gravados,ingresos_exentos,aporte_personal,retencion,id_usuario_creacion,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",(s.empresa,anio,identificacion,nombre,gravados,exentos,aporte,retencion,uid))?
+    };
     if let Some((id, _)) = previo {
         evento(db, s, id, "nomina_actualizada", None)?;
     }
-    Ok(())
+    Ok(registro)
 }
 pub(super) fn destino(p: &Papel, accion: &str) -> Result<&'static str, Error> {
     match (p.estado.as_str(), accion) {
@@ -360,7 +361,7 @@ pub(super) fn destino(p: &Papel, accion: &str) -> Result<&'static str, Error> {
 
 pub(super) fn transicion(
     db: &mut Conexion,
-    s: &Sesion,
+    s: &ContextoTributario<'_>,
     p: &Papel,
     accion: &str,
     v: &Value,

@@ -2,11 +2,11 @@
 
 namespace Aitrol\ActivosFijos\Application;
 
-use App\Events\OperacionContabilizable;
 use Aitrol\Contabilidad\Infrastructure\Queries\ReferenciaAsiento;
 use Aitrol\Inventarios\Domain\CantidadInventario as Decimal;
-use App\Services\EmpresaActiva;
+use App\Events\OperacionContabilizable;
 use App\Services\ContextoOperativo;
+use App\Services\EmpresaActiva;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
@@ -30,7 +30,9 @@ final readonly class RegistroActivos
             $consulta = $this->tabla('af_catalogos')->where('af_catalogos.clase', $seccion)
                 ->leftJoin('af_catalogos as padre', fn ($join) => $join->on('padre.id', '=', 'af_catalogos.id_padre')->on('padre.id_empresa', '=', 'af_catalogos.id_empresa'))
                 ->select('af_catalogos.*', 'padre.nombre as padre')->orderBy('af_catalogos.nombre')->orderBy('af_catalogos.id');
-            if (isset($filtros['activo'])) $consulta->where('af_catalogos.activo', $filtros['activo']);
+            if (isset($filtros['activo'])) {
+                $consulta->where('af_catalogos.activo', $filtros['activo']);
+            }
 
             return $this->buscar($consulta, $filtros, ['af_catalogos.codigo', 'af_catalogos.nombre']);
         }
@@ -39,8 +41,12 @@ final readonly class RegistroActivos
             $consulta = $this->tabla($tabla)
                 ->join('af_activos as bien', fn ($join) => $join->on('bien.id', '=', $tabla.'.id_activo')->on('bien.id_empresa', '=', $tabla.'.id_empresa'))
                 ->select($tabla.'.*', 'bien.codigo as codigo_activo', 'bien.nombre as activo')->orderByDesc($tabla.'.id');
-            if (isset($filtros['id_activo'])) $consulta->where($tabla.'.id_activo', $filtros['id_activo']);
-            if ($seccion === 'ordenes' && isset($filtros['estado'])) $consulta->where($tabla.'.estado', $filtros['estado']);
+            if (isset($filtros['id_activo'])) {
+                $consulta->where($tabla.'.id_activo', $filtros['id_activo']);
+            }
+            if ($seccion === 'ordenes' && isset($filtros['estado'])) {
+                $consulta->where($tabla.'.estado', $filtros['estado']);
+            }
             if ($seccion === 'movimientos') {
                 $consulta->leftJoin('af_catalogos as anterior', 'anterior.id', '=', 'af_movimientos.id_ubicacion_anterior')
                     ->leftJoin('af_catalogos as destino', 'destino.id', '=', 'af_movimientos.id_ubicacion_destino')
@@ -49,7 +55,9 @@ final readonly class RegistroActivos
                     ->addSelect('anterior.nombre as ubicacion_anterior', 'destino.nombre as ubicacion_destino', 'previo.name as responsable_anterior', 'nuevo.name as responsable_destino');
                 ReferenciaAsiento::agregar($consulta, 'activos.baja', 'af_movimientos.id');
             }
-            if ($seccion === 'depreciaciones') ReferenciaAsiento::agregar($consulta, 'activos.depreciacion', 'af_depreciaciones.id');
+            if ($seccion === 'depreciaciones') {
+                ReferenciaAsiento::agregar($consulta, 'activos.depreciacion', 'af_depreciaciones.id');
+            }
 
             return $this->buscar($consulta, $filtros, ['bien.codigo', 'bien.nombre']);
         }
@@ -66,8 +74,12 @@ final readonly class RegistroActivos
             $filtros['activo'] ? $consulta->whereNull('af_activos.fecha_baja') : $consulta->whereNotNull('af_activos.fecha_baja');
         }
         ReferenciaAsiento::agregar($consulta, 'activos.alta', 'af_activos.id');
-        if (isset($filtros['desde'])) $consulta->where('af_activos.fecha_adquisicion', '>=', $filtros['desde']);
-        if (isset($filtros['hasta'])) $consulta->where('af_activos.fecha_adquisicion', '<=', $filtros['hasta']);
+        if (isset($filtros['desde'])) {
+            $consulta->where('af_activos.fecha_adquisicion', '>=', $filtros['desde']);
+        }
+        if (isset($filtros['hasta'])) {
+            $consulta->where('af_activos.fecha_adquisicion', '<=', $filtros['hasta']);
+        }
 
         return $this->buscar($consulta, $filtros, ['af_activos.codigo', 'af_activos.nombre', 'af_activos.serie', 'compra.numero', 'compra.tercero'])
             ->orderByDesc('af_activos.id');
@@ -149,9 +161,12 @@ final readonly class RegistroActivos
 
                 if ($anterior !== null && (int) $anterior->costo !== (int) $datos['costo']) {
                     event(new OperacionContabilizable('activos.costo', $id));
+                    abort_if((int) $anterior->costo > 0, 409, 'Revisa la contabilización del alta histórica antes de modificar su costo.');
                 }
                 $activoId = $this->guardar('af_activos', $datos, $id);
-                if ($id === null) event(new OperacionContabilizable('activos.alta', $activoId));
+                if ((int) $datos['costo'] > 0 && ($anterior === null || (int) $anterior->costo === 0)) {
+                    event(new OperacionContabilizable('activos.alta', $activoId, true));
+                }
 
                 return $this->registro('activos', $activoId);
             });
@@ -181,7 +196,9 @@ final readonly class RegistroActivos
             $this->guardar('af_activos', $cambios, $activo->id);
 
             $id = $this->guardar('af_movimientos', $datos);
-            if ($datos['tipo'] === 'baja') event(new OperacionContabilizable('activos.baja', $id));
+            if ($datos['tipo'] === 'baja' && (int) $activo->costo > 0) {
+                event(new OperacionContabilizable('activos.baja', $id, true));
+            }
 
             return $this->registro('movimientos', $id);
         });
@@ -210,7 +227,9 @@ final readonly class RegistroActivos
                     'id_activo' => $activo->id, 'periodo' => $periodo, 'importe' => $acumulado - $activo->depreciado,
                     'acumulado' => $acumulado, 'valor_libros' => $activo->costo - $acumulado,
                 ]);
-                event(new OperacionContabilizable('activos.depreciacion', $id));
+                if ($acumulado > $activo->depreciado) {
+                    event(new OperacionContabilizable('activos.depreciacion', $id, true));
+                }
 
                 return $this->registro('depreciaciones', $id);
             });
@@ -347,7 +366,9 @@ final readonly class RegistroActivos
     private function fila(string $tabla, int $id, ?string $clase = null): stdClass
     {
         $consulta = $this->tabla($tabla)->where('id', $id);
-        if ($clase !== null) $consulta->where('clase', $clase);
+        if ($clase !== null) {
+            $consulta->where('clase', $clase);
+        }
 
         return $consulta->lockForUpdate()->first() ?? abort(404, 'Registro de activos fijos no encontrado.');
     }
@@ -358,6 +379,7 @@ final readonly class RegistroActivos
             if ($tabla === 'af_activos') {
                 $datos['id_sucursal'] = $this->contexto->sucursal()->id;
             }
+
             return (int) DB::table($tabla)->insertGetId($datos + [
                 'id_empresa' => $this->empresa->id(), 'id_usuario_creacion' => auth()->id(), 'created_at' => now(), 'updated_at' => now(),
             ]);

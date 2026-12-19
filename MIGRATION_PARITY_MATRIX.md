@@ -1,5 +1,30 @@
 # Matriz de paridad HTTP
 
+## Auditoría integral de rutas · 18 de diciembre de 2026
+
+| Área | Entradas Laravel coincidentes | Evidencia y alcance |
+| --- | ---: | --- |
+| Activos fijos | 90/90 | API autenticada para catálogos, altas, movimientos, depreciación, mantenimiento y consultas. Alta por USD 1.200 comprobada con asiento y aislamiento. |
+| Inventarios | 116/116 | Entradas, salidas, ajustes, kárdex, existencias, reportes y CSV. Prueba con entrada y ajuste, reintento y reversión atómica ante ausencia de contabilización. |
+| Caja y bancos | 110/110 | API y web comparten el dominio; prueba de ingreso, conciliación, desconciliación, reversión y cifras del libro. |
+| Contabilidad | 86/86 | Correspondencia de métodos en web y API. Las pruebas de los nueve reportes figuran en la sección de integridad contable. |
+| Recursos humanos | 113/113 | Correspondencia estructural de los métodos web de Laravel. |
+| Tributario | 102/102 | Formulario 103, nómina fiscal, papeles de trabajo, documentos y estados; prueba HTTP de preparación, revisión, reapertura, carga multipart, descarga y entrega local de respaldo. |
+| Total aplicación | 959/1.070 | 89,6 % de cobertura estructural, 111 pendientes de coincidencia. [Inventario de cada entrada](outputs/paridad-rutas-auditoria.md). |
+
+Cada entrada conserva la información del controlador y los middleware Laravel. La comprobación de todos los métodos no certifica automáticamente persistencia, autorización, fiscalidad ni presentación equivalentes. Las pruebas del escenario financiero se registran por las rutas que se ejercitaron directamente.
+
+## Integridad de operaciones y reportes contables · 18 de diciembre de 2026
+
+| Flujo | Laravel y Rust | Verificación |
+| --- | --- | --- |
+| GET `/contabilidad/reportes/{reporte}` y API equivalente | Control de operaciones hasta el corte para los nueve informes, vínculo por empresa, origen, identificador y fecha, aviso de pendientes y descuadres. | Pruebas de operaciones integradas, corte anterior al asiento, corte posterior y aislamiento de empresa en SQLite. Los nueve informes web nativos se verificaron en PostgreSQL. |
+| POST de movimientos, depósitos, transferencias, notas y reversiones de Caja y bancos | Registro y asiento en la misma transacción. Exige configuración vigente y origen contabilizado para revertir. | Rechazo sin configuración y conservación del saldo. Cobro, depósito y reversión vinculados al diario. |
+| POST/PUT de altas, depreciaciones y bajas de activos fijos | Reconocimiento obligatorio con valor monetario y validación del alta y depreciaciones anteriores. | Alta con compra vinculada, depreciación, baja y rechazo atómico ante falta de integración. |
+| POST de venta, compra, notas, retenciones e inventario valorizado | Laravel exige asiento por sus operaciones directas con valor. Rust mantiene sus flujos comerciales integrados, apertura y transferencias contables. | Revisión de flujos comerciales y movimientos de inventario. Las operaciones administrativas conservan su naturaleza. |
+| Cambio de estado de nómina y pago | Cierre con haberes y pago de neto requieren comprobantes vinculados. Se conservan los reintentos y la recuperación histórica. | Pruebas de roles, rechazo sin cuentas, devengo, pago, desembolso y descuentos de préstamo. |
+| POST `/rrhh/liquidaciones/{registro}/decidir`, `/contabilizar` y `/pagar` | Implementación nativa de reconocimiento y pago con cuentas auxiliares seleccionadas, permisos, separación entre creador y revisor y vínculo al diario. | Integración PostgreSQL aprobada con haberes por USD 145,01 y pago por USD 135,00, rechazo por falta de permisos y duplicados, y control visible en los reportes. |
+
 ## Reposición planificada de inventarios · 18 de diciembre de 2026
 
 | Flujo | Laravel y Rust | Verificación |

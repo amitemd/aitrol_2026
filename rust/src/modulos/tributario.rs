@@ -2,7 +2,7 @@
 use crate::{
     modulos::{
         configuracion::administracion::{self, Acceso, Error, Sesion},
-        panel::infraestructura::fecha,
+        panel::infraestructura::{Cuenta,fecha},
     },
     nativo::Estado,
     persistencia::{Conexion, Consulta},
@@ -19,6 +19,16 @@ use std::collections::HashMap;
 mod archivos;
 mod datos;
 mod vista;
+mod api_http;
+
+struct ContextoTributario<'a> {
+    empresa:u64,
+    cuenta:&'a Cuenta,
+}
+
+impl<'a> From<&'a Sesion> for ContextoTributario<'a> {
+    fn from(s:&'a Sesion)->Self{Self{empresa:s.empresa,cuenta:&s.cuenta}}
+}
 
 #[derive(Clone, Copy)]
 struct Seccion {
@@ -122,7 +132,8 @@ pub(crate) fn rutas() -> Router<Estado> {
     router.route(
         "/tributario/documentos/{id}/descargar",
         get(archivos::descargar),
-    )
+    ).route("/tributario/documentos/opciones/declaraciones",get(api_http::opciones_web))
+    .merge(api_http::rutas())
 }
 
 async fn mostrar(
@@ -149,7 +160,7 @@ async fn mostrar(
                 return Err(Error::Estado(StatusCode::FORBIDDEN));
             }
             let html = if let Some(id) = id {
-                let papel = datos::obtener(db, &s, anio, seccion, id)?;
+                let papel = datos::obtener(db, &ContextoTributario::from(&s), Some(anio), seccion, id)?;
                 match accion {
                     "exportar" => return vista::exportar(&papel),
                     "detalle" => vista::detalle(db, &s, seccion, &papel)?,
@@ -203,6 +214,7 @@ async fn guardar(
                 ));
             }
             let mut pendiente = None;
+            let contexto=ContextoTributario::from(&s);
             let resultado = db.escritura(|db| -> Result<_, Error> {
                 // Serializa preparación, revisión y registro de períodos que pudieran solaparse.
                 db.exec_first::<u64, _>(
@@ -211,21 +223,21 @@ async fn guardar(
                 )?
                 .ok_or(Error::Base)?;
                 if let Some(id) = id {
-                    let p = datos::obtener(db, &s, anio, seccion, id)?;
-                    datos::transicion(db, &s, &p, accion, &entrada, &hoy, &raiz)?;
+                    let p = datos::obtener(db, &contexto, Some(anio), seccion, id)?;
+                    datos::transicion(db, &contexto, &p, accion, &entrada, &hoy, &raiz)?;
                     return Ok((format!("{}/{id}", seccion.ruta), "Estado actualizado."));
                 }
                 match seccion.clave {
                     "nomina" => {
-                        datos::nomina(db, &s, anio, &entrada, &hoy)?;
+                        datos::nomina(db, &contexto, anio, &entrada, &hoy)?;
                         Ok((seccion.ruta.into(), "Nómina guardada."))
                     }
                     "documentos" => {
-                        archivos::adjuntar(db, &s, anio, &entrada, &raiz, &mut pendiente)?;
+                        archivos::adjuntar(db, &contexto, Some(anio), &entrada, &raiz, &mut pendiente)?;
                         Ok((seccion.ruta.into(), "Respaldo guardado."))
                     }
                     _ => {
-                        let id = datos::preparar(db, &s, anio, seccion, &entrada, &hoy)?;
+                        let id = datos::preparar(db, &contexto, anio, seccion, &entrada, &hoy)?;
                         Ok((
                             format!("{}/{id}", seccion.ruta),
                             "Papel de trabajo preparado.",

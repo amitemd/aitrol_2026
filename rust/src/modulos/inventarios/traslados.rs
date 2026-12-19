@@ -169,6 +169,70 @@ impl<'a> Traslado<'a> {
     }
 }
 
+pub(super) fn registrar_directo(db: &mut Conexion, contexto: Contexto, datos: &Value, ajuste: bool) -> Result<(u64, bool), Error> {
+    let tipo = datos["tipo"].as_str().filter(|tipo| if ajuste { matches!(*tipo,"ajuste_entrada"|"ajuste_salida") } else { matches!(*tipo,"entrada"|"salida") })
+        .ok_or(Error::Campo("tipo","Selecciona un tipo de movimiento válido."))?;
+    let producto = obligatorio(datos,"id_producto")?;
+    let bodega = obligatorio(datos,"id_bodega")?;
+    let cantidad = cantidad(datos)?;
+    let motivo = motivo(datos)?;
+    let referencia = texto(datos,"referencia",120)?;
+    let clave = clave(datos)?;
+    let entrada = matches!(tipo,"entrada"|"ajuste_entrada");
+    let precio = if entrada && !datos["costo_unitario"].is_null() && datos["costo_unitario"].as_str()!=Some("") {
+        Some(numero(datos.get("costo_unitario"),4).filter(|n| *n<=1_000_000_000).ok_or(Error::Campo("costo_unitario","Ingresa un costo válido de hasta 100000 y cuatro decimales."))?)
+    } else { None };
+    if tipo=="entrada" && precio.is_none() {return Err(Error::Campo("costo_unitario","Indica el costo unitario de la entrada."));}
+    let precio_huella=precio.map_or("null".to_owned(),|n|n.to_string());
+    let huella=format!("{:x}",Sha256::digest(format!(r#"{{"tipo":"{tipo}","id_producto":{producto},"id_bodega":{bodega},"id_bodega_destino":null,"cantidad":{cantidad},"costo_unitario":{precio_huella},"motivo":{},"referencia":{}}}"#,asientos::php_json_texto(Some(motivo)),asientos::php_json_texto(referencia))));
+    transaccion_empresa(db,contexto.empresa,|db|{
+        let empresa=contexto.empresa;
+        let entero_uuid=db.sql("?","CAST(? AS UUID)");
+        if let Some(clave)=&clave {
+            if let Some((id,previa,ambito))=db.exec_first::<(u64,String,Option<u64>),_>(format!("SELECT o.id,o.huella,b.id_sucursal FROM inv_operaciones o JOIN inv_bodegas b ON b.id_empresa=o.id_empresa AND b.id=o.id_bodega WHERE o.id_empresa=? AND o.clave_operacion={entero_uuid}"),(empresa,clave))? {
+                if previa!=huella || ambito!=Some(contexto.sucursal) {return Err(Error::Conflicto(CLAVE_USADA));}
+                return Ok((id,true));
+            }
+        }
+        if db.exec_first::<u64,_>("SELECT id FROM inv_productos WHERE id_empresa=? AND id=? AND activo AND tipo_producto='producto' FOR UPDATE",(empresa,producto))?.is_none() {
+            return Err(Error::Campo("id_producto","Selecciona un producto inventariable activo de tu empresa."));
+        }
+        if db.exec_first::<u64,_>("SELECT id FROM inv_bodegas WHERE id_empresa=? AND id_sucursal=? AND id=? AND activo FOR UPDATE",(empresa,contexto.sucursal,bodega))?.is_none() {
+            return Err(Error::Campo("id_bodega","Selecciona una bodega activa de la sucursal actual."));
+        }
+        let sql=db.sql("INSERT INTO inv_existencias (id_empresa,id_producto,id_bodega) VALUES (?,?,?) ON DUPLICATE KEY UPDATE id=id","INSERT INTO inv_existencias (id_empresa,id_producto,id_bodega) VALUES (?,?,?) ON CONFLICT (id_empresa,id_producto,id_bodega) DO NOTHING");
+        db.exec_drop(sql,(empresa,producto,bodega))?;
+        let anterior:(u64,u64)=db.exec_first("SELECT cantidad,costo_promedio FROM inv_existencias WHERE id_empresa=? AND id_producto=? AND id_bodega=? FOR UPDATE",(empresa,producto,bodega))?.ok_or(Error::Base)?;
+        let costo=precio.unwrap_or(anterior.1);
+        let variacion=if entrada {cantidad as i64}else{-(cantidad as i64)};
+        let (nuevo,promedio)=saldo(anterior,variacion,costo,false)?;
+        let importe=valor(cantidad,costo);
+        if ajuste && importe==0 {return Err(Error::Campo("costo_unitario","El ajuste debe tener un valor de al menos USD 0,01."));}
+        let marca=marca(db);
+        let id=insertar_id(db,&format!("INSERT INTO inv_operaciones (id_empresa,id_usuario,id_producto,id_bodega,tipo,cantidad,costo_unitario,motivo,referencia,clave_operacion,huella,created_at) VALUES (?,?,?,?,?,?,?,?,?,{entero_uuid},?,{marca})"),(empresa,contexto.actor,producto,bodega,tipo,cantidad,costo,motivo,referencia,clave.as_deref(),huella))?;
+        db.exec_drop("UPDATE inv_existencias SET cantidad=?,costo_promedio=? WHERE id_empresa=? AND id_producto=? AND id_bodega=?",(nuevo,promedio,empresa,producto,bodega))?;
+        db.exec_drop("INSERT INTO inv_kardex (id_empresa,id_operacion,id_producto,id_bodega,variacion,saldo_anterior,saldo,costo_unitario,costo_promedio) VALUES (?,?,?,?,?,?,?,?,?)",(empresa,id,producto,bodega,variacion,anterior.0,nuevo,costo,promedio))?;
+        if importe>0 {contabilizar_directo(db,contexto,id,producto,entrada,importe,motivo)?;}
+        Ok((id,false))
+    })
+}
+
+fn contabilizar_directo(db:&mut Conexion,contexto:Contexto,id:u64,producto:u64,entrada:bool,importe:u64,motivo:&str)->Result<(),Error>{
+    use crate::modulos::comercial::{compra,compatibilidad_contable};
+    let (fecha,_)=crate::modulos::panel::infraestructura::fecha(db)?;
+    let texto=db.sql("CHAR","TEXT");
+    let reglas:String=db.exec_first(format!("SELECT CAST(reglas AS {texto}) FROM co_integraciones WHERE id_empresa=? AND activa AND fecha_inicio<=? FOR UPDATE"),(contexto.empresa,&fecha))?.ok_or(Error::Campo("contabilidad","Activa la contabilización automática para la fecha del movimiento."))?;
+    let reglas:Value=serde_json::from_str(&reglas).map_err(|_|Error::Base)?;
+    let propias:Option<String>=db.exec_first::<(Option<String>,u64),_>(format!("SELECT CAST(CASE WHEN t.id IS NOT NULL THEN t.cuentas ELSE p.cuentas END AS {texto}),p.id FROM inv_productos p LEFT JOIN inv_categorias c ON c.id_empresa=p.id_empresa AND c.id=p.id_categoria LEFT JOIN inv_plantillas_contables t ON t.id_empresa=c.id_empresa AND t.id=c.id_plantilla_contable WHERE p.id_empresa=? AND p.id=?"),(contexto.empresa,producto))?.ok_or(Error::Base)?.0;
+    let propias:Value=propias.map(|r|serde_json::from_str(&r)).transpose().map_err(|_|Error::Base)?.unwrap_or_else(||serde_json::json!({}));
+    let cuenta=|clave:&str|compra::id_regla(&propias[clave]).or_else(||compra::id_regla(&reglas[clave])).ok_or(Error::CampoDetallado("contabilidad".into(),format!("Configura la cuenta contable de {clave}.")));
+    let inventario=cuenta("inventario")?;
+    let ajustes=cuenta("ajustes_inventario")?;
+    let (debe,haber)=if entrada{(inventario,ajustes)}else{(ajustes,inventario)};
+    compra::asiento_operativo(db,contexto.empresa,contexto.actor,id,&fecha,motivo,vec![(debe,importe,0),(haber,0,importe)],"inventario.movimiento",&[],None,false).map_err(compatibilidad_contable)?;
+    Ok(())
+}
+
 impl<'a> Retorno<'a> {
     pub fn validar(datos: &'a Value) -> Result<Self, Error> {
         let cantidad = match datos["alcance"].as_str() {

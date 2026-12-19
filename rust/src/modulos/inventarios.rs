@@ -26,6 +26,7 @@ mod traslados;
 mod vista;
 mod reposicion;
 mod planificacion;
+mod operaciones_api;
 
 use traslados::{Contexto, Retorno, Traslado};
 
@@ -40,7 +41,8 @@ pub fn rutas() -> Router<Estado> {
     Router::new()
         .route(TRANSFERENCIAS, get(transferencias))
         .route(MOVIMIENTOS, get(movimientos).post(registrar))
-        .route(AJUSTES, get(ajustes))
+        .route(AJUSTES, get(ajustes).post(registrar_ajuste))
+        .route("/inventarios/ajustes/crear", get(crear_ajuste))
         .route("/inventarios/ajustes/{registro}", get(detalle_ajuste))
         .merge(consultas::rutas())
         .merge(reposicion::rutas())
@@ -74,6 +76,7 @@ pub fn rutas() -> Router<Estado> {
         )
         .layer(DefaultBodyLimit::max(32 * 1024))
         .merge(productos::rutas())
+        .merge(operaciones_api::rutas())
 }
 
 fn contexto(sesion: &Sesion) -> Result<Contexto, Error> {
@@ -137,7 +140,7 @@ async fn indice(
                 &filtros,
                 periodo,
                 seccion,
-                seccion != vista::Seccion::Ajustes && sesion.cuenta.permiso(PERMISO, "escribir"),
+                sesion.cuenta.permiso(permiso, "escribir"),
             )?;
             sesion.pagina(db, titulo, menu, &html)
         },
@@ -165,18 +168,32 @@ async fn detalle_ajuste(
     }).await
 }
 
-async fn crear(State(estado): State<Estado>, headers: HeaderMap) -> Response {
+async fn crear(State(estado): State<Estado>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>) -> Response {
     administracion::ejecutar(
         estado,
         headers,
         Acceso::Operativo(PERMISO, "escribir"),
         false,
-        |db, sesion| {
-            let html = vista::crear(sesion.cuenta.permiso(CONTABILIDAD, "escribir"))?;
-            sesion.pagina(db, "Nueva transferencia", MENU, &html)
+        move |db, sesion| {
+            let tipo=q.get("tipo").map(String::as_str).unwrap_or("transferencia");
+            if tipo=="transferencia" {
+                let html = vista::crear(sesion.cuenta.permiso(CONTABILIDAD, "escribir"))?;
+                sesion.pagina(db, "Nueva transferencia", MENU, &html)
+            } else {
+                let html=vista::crear_directo(tipo,false)?;
+                sesion.pagina(db,"Nuevo movimiento",PERMISO,&html)
+            }
         },
     )
     .await
+}
+
+async fn crear_ajuste(State(estado):State<Estado>,headers:HeaderMap,Query(q):Query<HashMap<String,String>>)->Response {
+    administracion::ejecutar(estado,headers,Acceso::Operativo("inventarios.ajustes.index","escribir"),false,move |db,sesion|{
+        let tipo=q.get("tipo").map(String::as_str).unwrap_or("ajuste_entrada");
+        let html=vista::crear_directo(tipo,true)?;
+        sesion.pagina(db,"Nuevo ajuste","inventarios.ajustes.index",&html)
+    }).await
 }
 
 async fn opciones(
@@ -249,6 +266,14 @@ async fn detalle(
 }
 
 async fn registrar(State(estado): State<Estado>, headers: HeaderMap, request: Request) -> Response {
+    registrar_web(estado, headers, request, false).await
+}
+
+async fn registrar_ajuste(State(estado):State<Estado>,headers:HeaderMap,request:Request)->Response {
+    registrar_web(estado,headers,request,true).await
+}
+
+async fn registrar_web(estado: Estado, headers: HeaderMap, request: Request, ajuste: bool) -> Response {
     let datos = match administracion::datos(request).await {
         Ok(datos) => datos,
         Err(respuesta) => return respuesta,
@@ -256,18 +281,22 @@ async fn registrar(State(estado): State<Estado>, headers: HeaderMap, request: Re
     administracion::ejecutar(
         estado,
         headers,
-        Acceso::Operativo(PERMISO, "escribir"),
+        Acceso::Operativo(if ajuste {"inventarios.ajustes.index"}else{PERMISO}, "escribir"),
         true,
         move |db, sesion| {
             let contexto = contexto(&sesion)?;
-            let traslado = Traslado::validar(&datos)?;
-            if traslado.cuentas.is_some() && !sesion.cuenta.permiso(CONTABILIDAD, "escribir") {
-                return Err(Error::Estado(StatusCode::FORBIDDEN));
-            }
-            let (_, repetida) = traslados::registrar(db, contexto, &traslado)?;
+            let (id, repetida, asiento_traslado) = if datos["tipo"]=="transferencia" && !ajuste {
+                let traslado=Traslado::validar(&datos)?;
+                if traslado.cuentas.is_some() && !sesion.cuenta.permiso(CONTABILIDAD,"escribir") {return Err(Error::Estado(StatusCode::FORBIDDEN));}
+                let (id,repetida)=traslados::registrar(db,contexto,&traslado)?;
+                (id,repetida,traslado.cuentas.is_some())
+            }else{
+                let (id,repetida)=traslados::registrar_directo(db,contexto,&datos,ajuste)?;
+                (id,repetida,false)
+            };
             let mensaje = if repetida {
                 "La operación ya estaba registrada."
-            } else if traslado.cuentas.is_some() {
+            } else if asiento_traslado {
                 "Transferencia y asiento registrados."
             } else {
                 "Operación registrada en Kardex."
@@ -279,11 +308,11 @@ async fn registrar(State(estado): State<Estado>, headers: HeaderMap, request: Re
                     } else {
                         StatusCode::CREATED
                     },
-                    Json(json!({"message":mensaje})),
+                    Json(json!({"message":mensaje,"data":{"id":id}})),
                 )
                     .into_response()
             } else {
-                Redirect::to(MOVIMIENTOS).into_response()
+                Redirect::to(if ajuste{AJUSTES}else{MOVIMIENTOS}).into_response()
             })
         },
     )

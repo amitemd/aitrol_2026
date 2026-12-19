@@ -44,7 +44,7 @@ impl Seccion {
 }
 
 pub(super) const POR_PAGINA: u64 = 25;
-const OPERACIONES: &str = "FROM inv_operaciones o
+pub(super) const OPERACIONES: &str = "FROM inv_operaciones o
     JOIN inv_productos p ON p.id_empresa=o.id_empresa AND p.id=o.id_producto
     JOIN inv_bodegas b ON b.id_empresa=o.id_empresa AND b.id=o.id_bodega
     LEFT JOIN inv_bodegas d ON d.id_empresa=o.id_empresa AND d.id=o.id_bodega_destino
@@ -250,7 +250,11 @@ pub(super) fn indice(
         .unwrap();
     }
     if puede_crear {
-        write!(html, r#"<a class="btn btn-primary" href="{MOVIMIENTOS}/crear?tipo=transferencia">Nueva transferencia</a>"#).unwrap();
+        match seccion {
+            Seccion::Ajustes => write!(html,r#"<a class="btn btn-primary" href="{AJUSTES}/crear?tipo=ajuste_entrada">Ajuste de entrada</a><a class="btn btn-outline-primary" href="{AJUSTES}/crear?tipo=ajuste_salida">Ajuste de salida</a>"#).unwrap(),
+            Seccion::Movimientos => write!(html,r#"<a class="btn btn-primary" href="{MOVIMIENTOS}/crear?tipo=entrada">Nueva entrada</a><a class="btn btn-outline-primary" href="{MOVIMIENTOS}/crear?tipo=salida">Nueva salida</a><a class="btn btn-outline-primary" href="{MOVIMIENTOS}/crear?tipo=transferencia">Nueva transferencia</a>"#).unwrap(),
+            Seccion::Transferencias => write!(html,r#"<a class="btn btn-primary" href="{MOVIMIENTOS}/crear?tipo=transferencia">Nueva transferencia</a>"#).unwrap(),
+        }
     }
     write!(html, r#"</div></div><div class="card mb-3"><div class="card-body"><form class="row g-2 align-items-end" action="{ruta}" method="get">
         <label class="col-auto flex-grow-1">Buscar<input class="form-control" type="search" name="q" value="{}" maxlength="120" placeholder="Producto, bodega o referencia"></label>
@@ -370,12 +374,32 @@ pub(super) fn url(texto: &str) -> String {
 }
 
 fn selector(campo: &str, etiqueta: &str, catalogo: &str, requerido: bool) -> String {
+    selector_en(MOVIMIENTOS,campo,etiqueta,catalogo,requerido)
+}
+
+fn selector_en(ruta:&str,campo:&str,etiqueta:&str,catalogo:&str,requerido:bool)->String {
     let requerido = if requerido { " required" } else { "" };
     format!(
         r#"<label class="col-md-6">{etiqueta}<select class="form-select" name="{campo}"{requerido}
-        data-select2-min="0" data-select2-placeholder="Buscar y seleccionar" data-select2-url="{MOVIMIENTOS}/opciones/{catalogo}">
+        data-select2-min="0" data-select2-placeholder="Buscar y seleccionar" data-select2-url="{ruta}/opciones/{catalogo}">
         <option value=""></option></select></label>"#
     )
+}
+
+pub(super) fn crear_directo(tipo:&str,ajuste:bool)->Result<String,Error>{
+    let titulo=match(tipo,ajuste){("entrada",false)=>"Nueva entrada de inventario",("salida",false)=>"Nueva salida de inventario",("ajuste_entrada",true)=>"Ajuste de entrada",("ajuste_salida",true)=>"Ajuste de salida",_=>return Err(Error::Campo("tipo","Selecciona un tipo de movimiento válido."))};
+    let ruta=if ajuste{AJUSTES}else{MOVIMIENTOS};
+    let clave=identificador().ok_or(Error::Base)?;
+    let mut html=format!(r#"<div class="container-fluid py-3"><a href="{ruta}">Volver al listado</a><h1 class="h3 mt-3">{titulo}</h1><div class="card"><div class="card-body"><form class="row g-3" action="{ruta}" method="post"><input type="hidden" name="tipo" value="{tipo}"><input type="hidden" name="clave_operacion" value="{clave}">"#);
+    html.push_str(&selector_en(ruta,"id_producto","Producto","productos",true));
+    html.push_str(&selector_en(ruta,"id_bodega","Bodega","bodegas",true));
+    html.push_str(r#"<label class="col-md-6">Cantidad<input class="form-control" type="number" name="cantidad" min="0.001" max="1000000" step="0.001" required></label>"#);
+    if matches!(tipo,"entrada"|"ajuste_entrada") {
+        let requerido=if tipo=="entrada"{"required"}else{"placeholder=\"Costo promedio de la bodega\""};
+        write!(html,r#"<label class="col-md-6">Costo unitario USD<input class="form-control" type="number" name="costo_unitario" min="0" max="100000" step="0.0001" {requerido}></label>"#).unwrap();
+    }
+    html.push_str(r#"<label class="col-md-6">Motivo<input class="form-control" name="motivo" maxlength="250" required></label><label class="col-md-6">Referencia opcional<input class="form-control" name="referencia" maxlength="120"></label><div class="col-12"><button class="btn btn-primary">Registrar movimiento</button></div></form></div></div></div>"#);
+    Ok(html)
 }
 
 pub(super) fn crear(contabilidad: bool) -> Result<String, Error> {

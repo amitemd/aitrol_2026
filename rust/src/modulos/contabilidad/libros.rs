@@ -235,7 +235,7 @@ async fn atender_api(
                     false,
                     totales[inicio..fin].iter().copied(),
                 );
-                respuesta["control"] = super::control::consultar(db, empresa, &f.hasta, false)?.json();
+                respuesta["control"] = super::control::consultar(db, empresa, &f.hasta)?.json();
                 Ok(Json(respuesta).into_response())
             })
         },
@@ -301,7 +301,8 @@ async fn atender(
             ],csv(libro,&filas)?).into_response());
         }
         let cuenta_aviso = cuenta.map_or_else(String::new, |id| format!("id_cuenta={id}&amp;"));
-        let aviso = super::control::consultar(db, sesion.empresa, &hasta, false)?.aviso(libro.ruta(), &format!("desde={desde}&amp;{cuenta_aviso}"));
+        let control = super::control::consultar(db, sesion.empresa, &hasta)?;
+        let aviso = control.aviso(libro.ruta(), &format!("desde={desde}&amp;{cuenta_aviso}")) + &control.detalle();
         let contenido = vista(libro,&filtros,&filas,totales,seleccion.as_deref(),sesion.cuenta.permiso("contabilidad.asientos.index","leer"), &aviso)?;
         sesion.pagina(db,libro.titulo(),libro.permiso(),&contenido)
     }).await

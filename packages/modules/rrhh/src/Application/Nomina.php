@@ -35,7 +35,7 @@ final readonly class Nomina
             }
             if ($accion === 'devengar') {
                 abort_unless(in_array($nomina->estado, ['cerrada', 'pagada'], true), 409, 'Primero cierra la nómina.');
-                $this->diario->devengar($nomina, $entrada, true);
+                $this->diario->devengar($nomina, $entrada);
 
                 return;
             }
@@ -48,7 +48,7 @@ final readonly class Nomina
             if ($accion === 'cerrar') {
                 abort_unless($nomina->estado === 'borrador', 409, 'Esta nómina ya fue cerrada.');
                 $this->cerrar($nomina);
-                $this->diario->devengar($nomina, $entrada, false);
+                $this->diario->devengar($nomina, $entrada);
 
                 return;
             }

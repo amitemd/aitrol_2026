@@ -170,7 +170,7 @@ async fn guardar(
     Path((id, clave)): Path<(String, String)>,
     request: Request,
 ) -> Response {
-    let (Some(id), Some(accion)) = (id_documento(&id), Accion::buscar(&clave)) else {
+    let (Some(id), Some(_)) = (id_documento(&id), Accion::buscar(&clave)) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let headers = request.headers().clone();
@@ -180,7 +180,13 @@ async fn guardar(
     };
     administracion::ejecutar(estado,headers,Acceso::Operativo(PERMISO,"actualizar"),true,move |db,sesion| {
         let contexto=ambito(db,&sesion)?;
-        let usuario=sesion.cuenta.usuario.id;
+        guardar_conciliacion(db,&contexto,sesion.cuenta.usuario.id,id,&clave,&datos)?;
+        Ok(if sesion.json {Json(json!({"message":"Cambio registrado."})).into_response()} else {Redirect::to(RUTA_CONCILIACION_BANCARIA).into_response()})
+    }).await
+}
+
+pub(super) fn guardar_conciliacion(db:&mut Conexion,contexto:&Ambito,usuario:u64,id:u64,clave:&str,datos:&serde_json::Value)->Result<(),Error> {
+        let accion=Accion::buscar(clave).ok_or(NO_ENCONTRADO)?;
         let (asiento,motivo)=match accion {
             Accion::Conciliar=>(Some(administracion::entero(&datos["id_asiento"]).filter(|id|(1..=i64::MAX as u64).contains(id))
                 .ok_or(PARTIDA_INVALIDA)?),None),
@@ -189,10 +195,10 @@ async fn guardar(
                 .ok_or(Error::Campo("motivo","Indica un motivo de hasta 250 caracteres."))?)),
         };
         db.escritura::<_,Error>(|db| {
-            let cuenta=linea(db,&contexto,id,false)?.cuenta;
+            let cuenta=linea(db,contexto,id,false)?.cuenta;
             db.exec_first::<u64,_>("SELECT id FROM cb_cuentas WHERE id_empresa=? AND id_sucursal=? AND id=? FOR UPDATE",
                 (contexto.empresa,contexto.sucursal,cuenta))?.ok_or(NO_ENCONTRADO)?;
-            let linea=linea(db,&contexto,id,true)?;
+            let linea=linea(db,contexto,id,true)?;
             if linea.cuenta!=cuenta {return Err(NO_ENCONTRADO);}
             validar(accion,&linea)?;
             let (partida,evento)=if let Some(asiento)=asiento {
@@ -207,7 +213,5 @@ async fn guardar(
             db.exec_drop("INSERT INTO cb_conciliaciones (id_empresa,id_linea_extracto,id_asiento,accion,motivo,id_usuario_creacion,created_at,updated_at)
                 VALUES (?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)", (contexto.empresa,id,partida,evento,motivo,usuario))?;
             Ok(())
-        })?;
-        Ok(if sesion.json {Json(json!({"message":"Cambio registrado."})).into_response()} else {Redirect::to(RUTA_CONCILIACION_BANCARIA).into_response()})
-    }).await
+        })
 }

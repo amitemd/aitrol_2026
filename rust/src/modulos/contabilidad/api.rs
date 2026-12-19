@@ -61,6 +61,19 @@ pub(in crate::modulos) struct Contexto<'a> {
     pub cuenta: &'a Cuenta,
 }
 
+impl Contexto<'_> {
+    pub(in crate::modulos) fn sucursal(&self, db: &mut Conexion, seleccion: &Value) -> Result<u64, Error> {
+        let sucursales = self.cuenta.sucursales(db)?;
+        let id = if seleccion.is_null() && sucursales.len() == 1 {
+            Some(sucursales[0].id)
+        } else {
+            crate::modulos::configuracion::administracion::entero(seleccion)
+        };
+        id.filter(|id| sucursales.iter().any(|s| s.id == *id))
+            .ok_or(Error::Campo("id_sucursal", "Selecciona una sucursal de tu empresa."))
+    }
+}
+
 pub(super) async fn leer(
     estado: Estado,
     headers: HeaderMap,
@@ -178,6 +191,11 @@ pub(in crate::modulos) async fn ejecutar_con_requisitos(
 }
 
 pub(in crate::modulos) async fn documento(request: Request) -> Result<Value, Response> {
+    let tipo=request.headers().get(header::CONTENT_TYPE).and_then(|v|v.to_str().ok()).unwrap_or("").to_owned();
+    if tipo.split(';').next().is_some_and(|v|v.trim().eq_ignore_ascii_case("multipart/form-data")){
+        let cuerpo=axum::body::to_bytes(request.into_body(),15*1024*1024).await.map_err(|_|privado(aviso(StatusCode::PAYLOAD_TOO_LARGE,"El archivo supera el límite permitido.")))?;
+        return crate::modulos::configuracion::importaciones::documento_multipart(&tipo,cuerpo).ok_or_else(||privado(aviso(StatusCode::UNPROCESSABLE_ENTITY,"Revisa el archivo y los campos enviados.")));
+    }
     let datos = crate::modulos::configuracion::administracion::datos(request)
         .await
         .map_err(privado)?;
