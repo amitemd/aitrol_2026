@@ -255,7 +255,11 @@
                 url,
                 dataType: 'json',
                 delay: 250,
-                data: (params) => ({ q: params.term ?? '', page: params.page ?? 1, ...(retencion ? datosRetencion() : {}) }),
+                data: (params) => {
+                    const filtro = select.dataset.select2Filtro;
+                    const valor = filtro ? select.form?.elements.namedItem(filtro)?.value : null;
+                    return { q: params.term ?? '', page: params.page ?? 1, ...(valor ? { [filtro]: valor } : {}), ...(retencion ? datosRetencion() : {}) };
+                },
                 processResults: (datos) => {
                     requiereBusqueda = datos.searchRequired === true;
                     return datos;

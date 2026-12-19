@@ -131,16 +131,16 @@ async fn formulario(State(estado): State<Estado>, headers: HeaderMap) -> Respons
       <div class="alert alert-danger mb-0" role="alert" data-importacion-compra-error hidden></div>
       <section class="factura-seccion" aria-labelledby="imp-expediente"><h2 id="imp-expediente"><i class="bi bi-receipt" aria-hidden="true"></i> Orden de compra y expediente</h2>
         <div class="row g-3">
-          <div class="col-md-7">{}<div class="form-text">Selecciona una orden aprobada disponible.</div></div>
+          <div class="col-md-7"><label class="form-label" for="imp-proveedor">Proveedor</label><select class="form-select" id="imp-proveedor" name="id_proveedor" data-importacion-proveedor data-select2-url="{BASE}/opciones/proveedores" data-select2-min="0" data-select2-placeholder="Buscar por nombre o identificación" required><option value=""></option></select></div>
           <div class="col-md-5"><label class="form-label" for="imp-fecha">Fecha de apertura</label><input id="imp-fecha" type="date" name="fecha" value="{hoy}" max="{hoy}" class="form-control" required></div>
-          <div class="col-md-7"><label class="form-label" for="imp-numero">Referencia del expediente</label><input id="imp-numero" class="form-control" name="numero" maxlength="60" required placeholder="IMP-{periodo}-001"></div>
-          <div class="col-md-5"><label class="form-label" for="imp-proveedor">Proveedor de la orden</label><input id="imp-proveedor" class="form-control" data-importacion-proveedor readonly placeholder="Según orden seleccionada"></div>
+          <div class="col-md-7"><label class="form-label" for="imp-id_orden">Orden de compra</label><select class="form-select" id="imp-id_orden" name="id_orden" data-select2-url="{BASE}/opciones/ordenes" data-select2-filtro="id_proveedor" data-select2-min="0" data-select2-placeholder="Buscar orden aprobada" required><option value=""></option></select><div class="form-text">Selecciona una orden aprobada disponible del proveedor.</div></div>
+          <div class="col-md-5"><label class="form-label" for="imp-numero">Referencia del expediente</label><input id="imp-numero" class="form-control" name="numero" maxlength="60" required placeholder="IMP-{periodo}-001"></div>
         </div>
       </section>
       <section class="factura-seccion factura-detalle" aria-labelledby="imp-logistica"><h2 id="imp-logistica"><i class="bi bi-globe-americas" aria-hidden="true"></i> Logística y destino</h2>
         <div class="row g-3">
           <div class="col-md-7">{}</div>
-          <div class="col-md-5"><label class="form-label" for="imp-procedencia">País / procedencia</label><input id="imp-procedencia" name="procedencia" class="form-control" maxlength="120" required></div>
+          <div class="col-md-5">{}</div>
           <div class="col-12"><label class="form-label" for="imp-embarque">Referencia de embarque o aduana <span class="text-body-secondary small">(opcional)</span></label><input id="imp-embarque" class="form-control" name="referencia_embarque" maxlength="120"></div>
         </div>
       </section>
@@ -155,7 +155,7 @@ async fn formulario(State(estado): State<Estado>, headers: HeaderMap) -> Respons
       <p class="small text-body-secondary">El costo definitivo se calcula con las facturas y gastos del expediente, después de su apertura.</p>
       <button class="btn btn-primary w-100" type="submit"><i class="bi bi-check2-circle me-1" aria-hidden="true"></i>Crear expediente</button>
     </section></aside></form></div></div>"#,
-    seleccionar("id_orden","Orden de compra","ordenes"),seleccionar("id_bodega","Bodega de destino","bodegas"),seleccionar("id_cuenta_transito","Cuenta de mercadería en tránsito","cuentas")).unwrap();
+    seleccionar("id_bodega","Bodega de destino","bodegas"),seleccionar("id_pais","País / procedencia","paises"),seleccionar("id_cuenta_transito","Cuenta de mercadería en tránsito","cuentas")).unwrap();
     s.pagina(db,"Nueva importación",MENU,&html)
 }).await
 }
@@ -168,10 +168,12 @@ async fn opciones(
     administracion::ejecutar(estado,headers,Acceso::Operativo(ORDEN,"leer"),false,move|db,s|{
     let a=ambito(&s)?;let Some((patron,offset,inicial))=selectores::consulta(&q)else{return Ok(selectores::respuesta(Vec::<(u64,String)>::new()));};
     if catalogo=="ordenes" {
-        let filas:Vec<(u64,String,String,u64,u64,u64)>=db.exec("SELECT d.id,d.numero,d.tercero,d.subtotal,d.impuesto,d.total FROM com_documentos d WHERE d.id_empresa=? AND d.id_sucursal=? AND d.modulo='compras' AND d.tipo='ordenes-compra' AND d.anulado_at IS NULL AND (d.estado_aprobacion IS NULL OR d.estado_aprobacion='aprobada') AND NOT EXISTS(SELECT 1 FROM com_importaciones_compra i WHERE i.id_empresa=d.id_empresa AND i.id_orden=d.id) AND (LOWER(d.numero) LIKE ? ESCAPE '!' OR LOWER(d.tercero) LIKE ? ESCAPE '!') ORDER BY d.id DESC LIMIT 21 OFFSET ?",(a.empresa,a.sucursal,&patron,&patron,offset))?;
-        return Ok(selectores::respuesta_opciones(filas.into_iter().map(|(id,numero,proveedor,subtotal,impuesto,total)|json!({"id":id.to_string(),"text":format!("{numero} · {proveedor}"),"proveedor":proveedor,"subtotal":dinero(subtotal),"impuesto":dinero(impuesto),"total":dinero(total)})).collect(),inicial));
+        let proveedor=q.get("id_proveedor").filter(|v|!v.is_empty()).map(|v| v.parse::<u64>().ok().filter(|id|(1..=i64::MAX as u64).contains(id)).ok_or(Error::Campo("id_proveedor","Selecciona un proveedor válido."))).transpose()?.unwrap_or(0);
+        let filas:Vec<(u64,String,u64,String,u64,u64,u64)>=db.exec("SELECT d.id,d.numero,d.id_proveedor,d.tercero,d.subtotal,d.impuesto,d.total FROM com_documentos d WHERE d.id_empresa=? AND d.id_sucursal=? AND d.modulo='compras' AND d.tipo='ordenes-compra' AND d.id_proveedor IS NOT NULL AND (?=0 OR d.id_proveedor=?) AND d.anulado_at IS NULL AND (d.estado_aprobacion IS NULL OR d.estado_aprobacion='aprobada') AND NOT EXISTS(SELECT 1 FROM com_importaciones_compra i WHERE i.id_empresa=d.id_empresa AND i.id_orden=d.id) AND (LOWER(d.numero) LIKE ? ESCAPE '!' OR LOWER(d.tercero) LIKE ? ESCAPE '!') ORDER BY d.id DESC LIMIT 21 OFFSET ?",(a.empresa,a.sucursal,proveedor,proveedor,&patron,&patron,offset))?;
+        return Ok(selectores::respuesta_opciones(filas.into_iter().map(|(id,numero,id_proveedor,proveedor,subtotal,impuesto,total)|json!({"id":id.to_string(),"text":format!("{numero} · {proveedor}"),"id_proveedor":id_proveedor.to_string(),"proveedor":proveedor,"subtotal":dinero(subtotal),"impuesto":dinero(impuesto),"total":dinero(total)})).collect(),inicial));
     }
     let filas:Vec<(u64,String)>=match catalogo.as_str(){
+        "paises"=>db.exec("SELECT id,nombre FROM paises WHERE LOWER(nombre) LIKE ? ESCAPE '!' OR LOWER(codigo) LIKE ? ESCAPE '!' ORDER BY nombre,id LIMIT 21 OFFSET ?",(&patron,&patron,offset))?,
         "bodegas"=>db.exec("SELECT id,CONCAT(codigo,' · ',nombre) FROM inv_bodegas WHERE id_empresa=? AND id_sucursal=? AND activo AND (LOWER(codigo) LIKE ? ESCAPE '!' OR LOWER(nombre) LIKE ? ESCAPE '!') ORDER BY nombre LIMIT 21 OFFSET ?",(a.empresa,a.sucursal,&patron,&patron,offset))?,
         "cuentas"=>{exigir(&s,&[(CONTABILIDAD,"leer")])?;db.exec("SELECT id,CONCAT(codigo,' · ',nombre) FROM co_cuentas WHERE id_empresa=? AND activo AND auxiliar AND NOT efectivo AND clase='activo' AND (LOWER(codigo) LIKE ? ESCAPE '!' OR LOWER(nombre) LIKE ? ESCAPE '!') ORDER BY codigo LIMIT 21 OFFSET ?",(a.empresa,&patron,&patron,offset))?},
         "proveedores"=>db.exec("SELECT id,CONCAT(identificacion,' · ',nombre) FROM erp_proveedores WHERE id_empresa=? AND activo AND deleted_at IS NULL AND (LOWER(identificacion) LIKE ? ESCAPE '!' OR LOWER(nombre) LIKE ? ESCAPE '!') ORDER BY nombre LIMIT 21 OFFSET ?",(a.empresa,&patron,&patron,offset))?,

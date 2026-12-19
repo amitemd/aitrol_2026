@@ -79,7 +79,7 @@ pub(super) fn pagina(
     } else {
         "habitual"
     };
-    write!(html, r#"<div class="amb-ficha-grid" data-ficha-nativa data-ficha-vista="{vista}" data-panel-activo="{}">
+    write!(html, r#"<div class="amb-ficha-grid amb-ficha-movil" data-ficha-nativa data-ficha-vista="{vista}" data-panel-activo="{}">
         <div class="amb-stack amb-ficha-contenido"><details class="amb-selector-resumen" data-selector-ficha{abierta}>
         {}<div id="resumen-paciente" class="amb-contexto-clinico amb-stack" role="region" aria-label="Resumen del paciente">"#,
         principal.clave(), barra("contact", "Resumen del paciente")).unwrap();
@@ -94,10 +94,9 @@ pub(super) fn pagina(
         mediciones_triaje(&mut html, &datos);
         html.push_str("</div></section>");
     }
-    write!(html, r#"</div></details><div id="panel-clinico">{}</div></div>
-        <aside class="amb-stack amb-indice-clinico"><details class="amb-selector-secciones" data-selector-ficha{abierta}>
-        {}<nav class="amb-card-grid" aria-label="Secciones de la historia clínica">"#,
-        panel_html(turno.id, trabajo, principal, paralelo, false, cifrado, notas), barra("grid", "Secciones clínicas")).unwrap();
+    write!(html, r#"</div></details><div id="panel-clinico">{}</div></div>"#,
+        panel_html(turno.id, trabajo, principal, paralelo, false, cifrado, notas)).unwrap();
+    inicio_indice_movil(&mut html, abierta, "Secciones clínicas");
 
     for seccion in SECCIONES_CLINICAS {
         let registros = conteos
@@ -151,7 +150,7 @@ pub(super) fn pagina(
             "Sin turnos próximos"
         },
     );
-    html.push_str("</nav></details></aside>");
+    cerrar_indice_movil(&mut html, "resumen-paciente-encabezado", "Navegación rápida de la historia clínica");
     if let (Some(consulta), Some(paralelo)) = (consulta, paralelo) {
         write!(
             html,
@@ -174,6 +173,22 @@ pub(super) fn barra(simbolo: &str, nombre: &str) -> String {
     )
 }
 
+pub(super) fn inicio_indice_movil(html: &mut String, abierta: &str, titulo: &str) {
+    write!(html,r#"<aside class="amb-stack amb-indice-clinico"><details class="amb-selector-secciones" data-selector-ficha data-clinica-selector{abierta}>
+        <summary class="amb-selector-secciones-titulo">{}<strong class="amb-movil-secciones-escritorio">{}</strong><strong class="amb-movil-secciones-movil">Secciones</strong>{}</summary>
+        <div class="amb-movil-menu"><div class="amb-movil-filtro"><label for="clinica-buscar-seccion">Secciones clínicas</label>
+        <div>{}<input id="clinica-buscar-seccion" type="search" placeholder="Buscar sección" autocomplete="off" data-clinica-buscar></div></div>
+        <p class="amb-muted amb-movil-sin-secciones" role="status" data-clinica-sin-secciones hidden>Sin secciones que coincidan.</p>
+        <nav class="amb-card-grid" aria-label="{}">"#, icono("grid"), escapar(titulo), icono("chevron-down"), icono("search"), escapar(titulo)).unwrap();
+}
+
+pub(super) fn cerrar_indice_movil(html: &mut String, resumen: &str, etiqueta: &str) {
+    write!(html,r##"</nav></div></details><nav class="amb-movil-accesos" aria-label="{}">
+        <a href="#{}" class="amb-movil-acceso">{}<span>Resumen</span></a>
+        <a href="#panel-clinico" class="amb-movil-acceso" data-clinica-ir-registro>{}<span>Registro</span></a>
+        <a href="#panel-consulta" class="amb-movil-acceso" data-clinica-ir-consulta>{}<span>Consulta</span></a>
+        </nav></aside>"##, escapar(etiqueta), escapar(resumen), icono("contact"), icono("clipboard2-plus"), icono("eye")).unwrap();
+}
 fn detalle_tarjeta(titulo: &str, fecha: &str, autor: &str) -> String {
     format!(
         r#"<div class="amb-card-ultimo"><strong>{}</strong><span>{} · {}</span></div>"#,
@@ -277,7 +292,7 @@ fn encabezado(
         .map_or("Sin registrar", |(_, etiqueta)| *etiqueta);
     let sangre = valor("sangre");
     let sangre = mostrar(sangre.unwrap_or_default());
-    write!(html, r#"<section class="amb-hero amb-patient"><div class="amb-identidad">
+    write!(html, r#"<section id="resumen-paciente-encabezado" class="amb-hero amb-patient"><div class="amb-identidad">
         <span class="amb-hero-label">Historia clínica</span><h1>{}</h1><p>{}{nacimiento}</p>
         <dl class="amb-identidad-datos"><div title="Edad al momento de la visita"><dt>Edad</dt><dd>{edad}</dd></div>
         <div><dt>Sexo registrado</dt><dd>{sexo}</dd></div><div><dt>Grupo sanguíneo</dt><dd>{sangre}</dd></div></dl></div>

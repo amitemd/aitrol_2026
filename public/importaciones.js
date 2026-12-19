@@ -9,9 +9,16 @@
         const importes = formulario.querySelectorAll('[data-importacion-importe]');
         const error = formulario.querySelector('[data-importacion-compra-error]');
         const boton = formulario.querySelector('button[type="submit"]');
+        let proveedorOrden = null;
 
         function actualizar(eleccion) {
-            proveedor.value = eleccion?.proveedor ?? '';
+            proveedorOrden = eleccion?.id_proveedor ?? null;
+            if (proveedorOrden && proveedor.value !== proveedorOrden) {
+                if (![...proveedor.options].some(opcion => opcion.value === proveedorOrden)) {
+                    proveedor.add(new Option(eleccion.proveedor, proveedorOrden));
+                }
+                window.jQuery(proveedor).val(proveedorOrden).trigger('change.select2');
+            }
             for (const importe of importes) {
                 const valor = eleccion?.[importe.dataset.importacionImporte];
                 importe.textContent = valor == null ? '—' : formato.format(Number(valor));
@@ -24,6 +31,11 @@
             control.on('select2:clear', () => actualizar(null));
             control.on('change', () => {
                 if (!orden.value) actualizar(null);
+            });
+            window.jQuery(proveedor).on('change', () => {
+                if (orden.value && proveedor.value !== proveedorOrden) {
+                    control.val(null).trigger('change');
+                }
             });
             if (orden.value && control.data('select2')) actualizar(control.select2('data')[0]);
         }

@@ -1,5 +1,13 @@
 # Estado de la migración
 
+## Estado de activos, catálogos internacionales y navegación clínica móvil · 19 de diciembre de 2026
+
+La ficha nativa de activo fijo incorpora el interruptor administrativo persistente, con filtro de bienes activos, inactivos y dados de baja. La baja patrimonial conserva su proceso contable independiente. La creación en importaciones usa Select2 de proveedores y países, filtra las órdenes por proveedor y valida que corresponda a la orden vinculada. Se agregó el catálogo ISO 3166-1 de 249 países y territorios en español, conservando los registros existentes y el nombre histórico de procedencia.
+
+La cabecera comercial compacta las acciones con sus iconos en móvil y conserva el texto en escritorio. Las fichas hospitalarias y ambulatorias comparten el selector inferior de secciones, búsqueda y navegación a los paneles abiertos; las pantallas clínicas generales reutilizan sus enlaces autorizados en el menú móvil.
+
+Las dos migraciones se aplicaron en PostgreSQL descartable. Pasaron las integraciones de importaciones (incluido el cambio de estado del activo sin duplicar el asiento), emergencia, seguimiento ambulatorio y servicios hospitalarios integrales, además de 144 pruebas Rust ordinarias. La comprobación de Edge local validó las vistas de compras, CRM, importaciones, Emergencia, ficha de estancia y ambulatorio, con anchos de 320, 390 y 1.360 píxeles. Pendiente de aplicar las migraciones y publicar la versión en el servidor operativo.
+
 ## Navegación móvil de compras y emergencia · 19 de diciembre de 2026
 
 Los listados comerciales nativos muestran las acciones de cabecera como iconos accesibles en móvil y conservan sus etiquetas de escritorio. La ficha de Emergencia dispone de un selector inferior persistente, búsqueda por nombre de sección, acciones de registro y consulta permitidas, y accesos a los paneles abiertos y al resumen sin recargar el formulario. Las tarjetas y los selectores de escritorio mantienen su disposición.

@@ -330,7 +330,7 @@ const ESTADO_CATALOGO: Campo = (
 const ESTADO_BIEN: Campo = (
     "estado",
     "Estado",
-    "CASE WHEN r.fecha_baja IS NULL THEN 'activo' ELSE 'baja' END",
+    "CASE WHEN r.fecha_baja IS NOT NULL THEN 'baja' WHEN r.activo THEN 'activo' ELSE 'inactivo' END",
 );
 const COSTO: Campo = ("costo", "Costo", "r.costo");
 const DEPRECIADO: Campo = ("depreciado", "Depreciación acumulada", "r.depreciado");
@@ -391,7 +391,7 @@ impl<'a> Filtros<'a> {
             return Err(Error::Campo("q", "Ingresa hasta 120 caracteres."));
         }
         let activo = if s.historial() { "" } else { v("activo") };
-        if !matches!(activo, "" | "0" | "1") {
+        if !matches!(activo, "" | "0" | "1") && !(activo == "2" && !s.catalogo()) {
             return Err(Error::Campo("activo", "Selecciona un estado válido."));
         }
         let estado = if s.0 == "ordenes" { v("estado") } else { "" };
@@ -538,8 +538,9 @@ fn consulta(
     sql.push_str(match (s.catalogo(), filtros.activo) {
         (true, "1") => " AND r.activo",
         (true, "0") => " AND NOT r.activo",
-        (_, "1") => " AND r.fecha_baja IS NULL",
+        (_, "1") => " AND r.fecha_baja IS NULL AND r.activo",
         (_, "0") => " AND r.fecha_baja IS NOT NULL",
+        (_, "2") => " AND r.fecha_baja IS NULL AND NOT r.activo",
         _ => "",
     });
     if let Some(id) = filtros.activo_id {
@@ -793,7 +794,7 @@ fn listado(
         }
     );
     if !s.historial() {
-        let opciones = [
+        let mut opciones = vec![
             ("", "Todos"),
             ("1", "Activos"),
             (
@@ -805,6 +806,7 @@ fn listado(
                 },
             ),
         ];
+        if !s.catalogo() { opciones.push(("2", "Inactivos")); }
         write!(
             html,
             r#"<div class="col-6 col-sm-3 col-lg-2">{}</div>"#,
@@ -1252,9 +1254,8 @@ fn ficha_bien(
     };
     write!(
         adquisicion,
-        r#"<div class="col-sm-6">{}</div><div class="col-sm-6">{}</div>"#,
-        campo_consulta("procedencia", "Procedencia", procedencia),
-        campo_consulta("estado", "Estado del activo", "Activo")
+        r#"<div class="col-sm-6">{}</div>"#,
+        campo_consulta("procedencia", "Procedencia", procedencia)
     )
     .unwrap();
     let costo = valores["costo"].as_u64().map(importe).unwrap_or_default();
@@ -1387,7 +1388,8 @@ fn formulario(s: Seccion, registro: Option<(u64, &Value)>, hoy: &str, contabilid
             return Err(Error::Conflicto("El activo está dado de baja."));
         }
         campos.push_str(&ficha_bien(s, valores, editar, hoy, contabilidad));
-        String::new()
+        let checked = if !editar || valores["estado"] == "activo" { " checked" } else { "" };
+        format!(r#"<label class="form-check form-switch ficha-estado"><input type="hidden" name="activo" value="0"><input type="checkbox" name="activo" value="1" role="switch" aria-label="Activo" class="form-check-input"{checked}><span class="ficha-estado-activo" aria-hidden="true">Activo</span><span class="ficha-estado-inactivo" aria-hidden="true">Inactivo</span></label>"#)
     } else if s.0 == "movimientos" {
         write!(campos,r#"<div class="col-sm-6">{}</div><div class="col-sm-6">{}</div>
             <div class="col-sm-6 af-destino-traslado">{}</div><div class="col-sm-6 af-destino-asignacion">{}

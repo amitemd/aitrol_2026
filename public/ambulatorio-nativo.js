@@ -475,49 +475,63 @@ for (const barra of barrasClinicas) {
 }
 
 const estanciaClinica = document.querySelector(".hosp-espacio-estancia");
-const selectorEmergencia = estanciaClinica?.querySelector("[data-emergencia-selector]");
-const pantallaEmergenciaMovil = window.matchMedia("(max-width: 740px)");
-if (selectorEmergencia) {
-    const indice = selectorEmergencia.closest(".amb-indice-clinico");
-    const buscador = selectorEmergencia.querySelector("[data-emergencia-buscar]");
-    const sinSecciones = selectorEmergencia.querySelector("[data-emergencia-sin-secciones]");
+const fichaClinicaMovil = document.querySelector(".amb-ficha-movil");
+const selectorClinica = fichaClinicaMovil?.querySelector("[data-clinica-selector]");
+const pantallaClinicaMovil = window.matchMedia("(max-width: 740px)");
+if (selectorClinica) {
+    const indice = selectorClinica.closest(".amb-indice-clinico");
+    const buscador = selectorClinica.querySelector("[data-clinica-buscar]");
+    const sinSecciones = selectorClinica.querySelector("[data-clinica-sin-secciones]");
     const normalizar = texto => texto.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "").trim();
+    const accesos = document.querySelector(".amb-ficha-shortcuts");
+    if (accesos) {
+        const secciones = selectorClinica.querySelector(".amb-card-grid");
+        for (const enlace of accesos.querySelectorAll("a[href]")) {
+            const atajo = enlace.cloneNode(true);
+            atajo.className = "amb-movil-atajo";
+            atajo.setAttribute("data-clinica-atajo", "");
+            secciones.append(atajo);
+        }
+        accesos.classList.add("amb-accesos-integrados");
+    }
 
     function filtrarSecciones() {
-        const termino = pantallaEmergenciaMovil.matches ? normalizar(buscador.value) : "";
+        const termino = pantallaClinicaMovil.matches ? normalizar(buscador.value) : "";
         let visibles = 0;
-        for (const tarjeta of selectorEmergencia.querySelectorAll("[data-seccion-hospitalaria]")) {
-            tarjeta.hidden = !normalizar(tarjeta.querySelector(".amb-clinical-head strong").textContent).includes(termino);
+        for (const tarjeta of selectorClinica.querySelectorAll("[data-seccion-hospitalaria], [data-tarjeta-clinica], [data-clinica-atajo]")) {
+            tarjeta.hidden = !normalizar(tarjeta.querySelector("strong").textContent).includes(termino);
             if (!tarjeta.hidden) visibles++;
         }
         sinSecciones.hidden = visibles !== 0;
     }
 
     function ajustarNavegacion() {
-        selectorEmergencia.open = !pantallaEmergenciaMovil.matches && estanciaClinica.dataset.fichaVista !== "dividida";
+        selectorClinica.open = !pantallaClinicaMovil.matches && fichaClinicaMovil.dataset.fichaVista !== "dividida";
         buscador.value = "";
         filtrarSecciones();
     }
 
     ajustarNavegacion();
-    pantallaEmergenciaMovil.addEventListener("change", ajustarNavegacion);
+    pantallaClinicaMovil.addEventListener("change", ajustarNavegacion);
     buscador.addEventListener("input", filtrarSecciones);
-    selectorEmergencia.addEventListener("toggle", () => {
-        if (!selectorEmergencia.open) {
+    selectorClinica.addEventListener("toggle", () => {
+        if (!selectorClinica.open) {
             buscador.value = "";
             filtrarSecciones();
         }
     });
-    new MutationObserver(filtrarSecciones).observe(selectorEmergencia, { childList: true, subtree: true });
+    new MutationObserver(filtrarSecciones).observe(selectorClinica, { childList: true, subtree: true });
     indice.addEventListener("click", evento => {
-        if (!pantallaEmergenciaMovil.matches) return;
+        if (!pantallaClinicaMovil.matches) return;
         const enlace = evento.target.closest("a");
         if (!enlace) return;
-        selectorEmergencia.open = false;
-        if (enlace.matches(".hosp-emergencia-acceso")) {
+        selectorClinica.open = false;
+        if (enlace.matches(".amb-movil-acceso")) {
             const panel = document.getElementById(enlace.hash.slice(1));
             if (!panel) return;
             evento.preventDefault();
+            indice.querySelectorAll(".amb-movil-acceso[aria-current]").forEach(acceso => acceso.removeAttribute("aria-current"));
+            enlace.setAttribute("aria-current", "location");
             panel.scrollIntoView({ block: "start" });
             const titulo = panel.querySelector("h2");
             if (titulo) {
@@ -527,17 +541,65 @@ if (selectorEmergencia) {
         }
     });
     document.addEventListener("pointerdown", evento => {
-        if (pantallaEmergenciaMovil.matches && selectorEmergencia.open && !indice.contains(evento.target)) {
-            selectorEmergencia.open = false;
+        if (pantallaClinicaMovil.matches && selectorClinica.open && !indice.contains(evento.target)) {
+            selectorClinica.open = false;
         }
     });
     indice.addEventListener("keydown", evento => {
-        if (pantallaEmergenciaMovil.matches && selectorEmergencia.open && evento.key === "Escape") {
+        if (pantallaClinicaMovil.matches && selectorClinica.open && evento.key === "Escape") {
             evento.preventDefault();
-            selectorEmergencia.open = false;
-            selectorEmergencia.querySelector("summary").focus();
+            selectorClinica.open = false;
+            selectorClinica.querySelector("summary").focus();
         }
     });
+}
+if (!selectorClinica) {
+    const principal = document.querySelector(".hosp-main, .amb-shell > main");
+    const inicio = document.querySelector(".hosp-brand, .amb-brand");
+    if (principal && inicio) {
+        const enlaces = [
+            ...principal.querySelectorAll(".hosp-home-service-grid a, .hosp-home-grid .amb-shortcut, .amb-agenda-shortcuts a, .hosp-service-grid a, .hosp-module-actions a, .amb-ficha-shortcuts a, nav.amb-actions a"),
+            ...document.querySelectorAll(".hosp-top .hosp-actions a, .amb-top .amb-account a"),
+        ];
+        const destinos = new Set();
+        const menu = document.createElement("aside");
+        menu.className = "amb-movil-general";
+        menu.innerHTML = '<details><summary class="amb-movil-acceso"><svg class="amb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 9h16M9 9v11"/></svg><span>Opciones</span></summary><div class="amb-movil-menu"><div class="amb-movil-filtro"><label for="clinica-buscar-opcion">Opciones del módulo</label><div><input id="clinica-buscar-opcion" type="search" placeholder="Buscar opción" autocomplete="off"></div></div><nav class="amb-movil-enlaces" aria-label="Opciones disponibles"></nav><p class="amb-muted" hidden>Sin opciones que coincidan.</p></div></details><a class="amb-movil-acceso" data-clinica-inicio><svg class="amb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m3 10 9-7 9 7v10H3zM9 20v-7h6v7"/></svg><span>Inicio</span></a><button class="amb-movil-acceso" type="button" data-clinica-arriba><svg class="amb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 20V4m-6 6 6-6 6 6"/></svg><span>Arriba</span></button>';
+        const opciones = menu.querySelector(".amb-movil-enlaces");
+        for (const enlace of enlaces) {
+            const url = new URL(enlace.href, location.href);
+            const etiqueta = enlace.querySelector("strong")?.textContent.trim() || enlace.textContent.trim();
+            if (!etiqueta || url.origin !== location.origin || destinos.has(url.href)) continue;
+            destinos.add(url.href);
+            const opcion = document.createElement("a");
+            opcion.href = enlace.href;
+            opcion.textContent = etiqueta;
+            if (enlace.hasAttribute("aria-current")) opcion.setAttribute("aria-current", "page");
+            const icono = enlace.querySelector("svg");
+            if (icono) opcion.prepend(icono.cloneNode(true));
+            opciones.append(opcion);
+        }
+        if (opciones.children.length) {
+            const detalle = menu.querySelector("details");
+            const buscar = menu.querySelector("input");
+            const sinOpciones = menu.querySelector("p");
+            menu.querySelector("[data-clinica-inicio]").href = inicio.href;
+            menu.querySelector("[data-clinica-arriba]").addEventListener("click", () => {
+                detalle.open = false;
+                window.scrollTo({ top: 0 });
+            });
+            buscar.addEventListener("input", () => {
+                const normalizar = texto => texto.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
+                const termino = normalizar(buscar.value.trim());
+                for (const opcion of opciones.children) opcion.hidden = !normalizar(opcion.textContent).includes(termino);
+                sinOpciones.hidden = [...opciones.children].some(opcion => !opcion.hidden);
+            });
+            document.addEventListener("pointerdown", evento => {
+                if (detalle.open && !menu.contains(evento.target)) detalle.open = false;
+            });
+            document.body.append(menu);
+        }
+    }
 }
 if (estanciaClinica) {
     let consultaEnCurso;
@@ -567,7 +629,7 @@ if (estanciaClinica) {
             estanciaClinica.dataset.fichaVista = nueva.dataset.fichaVista;
             for (const selector of [".amb-selector-resumen", ".amb-selector-secciones"]) {
                 const detalle = estanciaClinica.querySelector(selector);
-                detalle.open = detalle === selectorEmergencia && pantallaEmergenciaMovil.matches
+                detalle.open = detalle === selectorClinica && pantallaClinicaMovil.matches
                     ? false : nueva.querySelector(selector).open;
             }
             const consulta = formulario.elements.namedItem("consulta_estancia");

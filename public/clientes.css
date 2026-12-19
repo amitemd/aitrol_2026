@@ -3,6 +3,7 @@
 }
 
 .listado-cabecera-titulo { min-width: 0; }
+.cabecera-icono-movil { display: none; }
 
 @media (max-width: 767.98px) {
     .listado-cabecera-acciones { flex: 0 0 auto; }
@@ -17,6 +18,44 @@
         border-radius: .8rem;
         font-size: 1.2rem;
     }
+    .cabecera-acciones-fila {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: nowrap !important;
+        gap: .5rem !important;
+    }
+    .cabecera-acciones-fila.cabecera-acciones-muchas { flex-wrap: wrap !important; }
+    .cabecera-titulo-movil { min-width: 0; flex: 1 1 auto; }
+    .cabecera-titulo-movil h1 { overflow-wrap: anywhere; }
+    .cabecera-acciones-grupo {
+        display: flex;
+        align-items: center;
+        flex: 0 0 auto;
+        flex-wrap: nowrap !important;
+        gap: .5rem !important;
+    }
+    .cabecera-acciones-muchas .cabecera-acciones-grupo { flex-wrap: wrap !important; }
+    .cabecera-accion-movil {
+        display: inline-grid;
+        place-items: center;
+        flex: 0 0 auto;
+        width: 2.75rem;
+        height: 2.75rem;
+        padding: 0;
+        border-radius: .8rem;
+        font-size: 0;
+        gap: 0;
+        white-space: nowrap;
+    }
+    .cabecera-accion-movil :is(.bi, svg, [data-icon]) {
+        font-size: 1.2rem;
+        margin: 0 !important;
+        width: 1.2rem;
+        height: 1.2rem;
+    }
+    .cabecera-accion-movil > :not(.bi, svg, [data-icon]):not(:has(.bi, svg, [data-icon])) { display: none !important; }
+    .cabecera-accion-movil .cabecera-icono-movil { display: inline-block; }
 }
 
 .clientes-icono {

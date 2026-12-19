@@ -205,6 +205,7 @@ fn guardar_bien_base(db: &mut Conexion, s: &ContextoActivo, id: Option<u64>, dat
         ));
     }
     let nombre = texto(datos, "nombre", 160)?;
+    let activo = datos.get("activo").map(|valor| super::bandera(valor).ok_or(Error::Campo("activo", "Indica si el bien está activo."))).transpose()?;
     let descripcion = opcional(&datos["descripcion"], "descripcion", 500)?;
     let marca_bien = opcional(&datos["marca"], "marca", 80)?;
     let modelo = opcional(&datos["modelo"], "modelo", 80)?;
@@ -292,13 +293,14 @@ fn guardar_bien_base(db: &mut Conexion, s: &ContextoActivo, id: Option<u64>, dat
             costo.into(),
             residual.into(),
             inicio.into(),
+            activo.into(),
             usuario.into(),
             empresa.into(),
             sucursal.into(),
             id.into(),
         ]);
         db.exec_drop(&format!("UPDATE af_activos SET codigo=?,nombre=?,descripcion=?,marca=?,modelo=?,serie=?,vida_util_meses=?,
-            costo=?,valor_residual=?,inicio_depreciacion=?,id_usuario_modificacion=?,updated_at={marca}
+            costo=?,valor_residual=?,inicio_depreciacion=?,activo=COALESCE(?,activo),id_usuario_modificacion=?,updated_at={marca}
             WHERE id_empresa=? AND id_sucursal=? AND id=?"),args)?;
         if anterior.costo == 0 && costo > 0 {
             contabilizar_alta(db, s, id, &anterior.adquisicion, &codigo, costo)?;
@@ -352,11 +354,12 @@ fn guardar_bien_base(db: &mut Conexion, s: &ContextoActivo, id: Option<u64>, dat
         vida.into(),
         costo.into(),
         residual.into(),
+        activo.unwrap_or(true).into(),
         usuario.into(),
     ]);
     let id=insertar_id(db,&format!("INSERT INTO af_activos (id_empresa,id_sucursal,codigo,nombre,descripcion,marca,modelo,serie,id_subtipo,id_ubicacion,
-        id_compra,id_responsable,fecha_adquisicion,inicio_depreciacion,vida_util_meses,costo,valor_residual,id_usuario_creacion,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),args)?;
+        id_compra,id_responsable,fecha_adquisicion,inicio_depreciacion,vida_util_meses,costo,valor_residual,activo,id_usuario_creacion,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),args)?;
     if costo > 0 {
         if let Some(patrimonio) = patrimonio {
             let reglas = reglas(db, empresa, adquisicion)?;

@@ -1,5 +1,13 @@
 # Matriz de paridad HTTP
 
+## Estado administrativo y navegación móvil ampliada · 19 de diciembre de 2026
+
+| Flujo nativo | Evidencia |
+| --- | --- |
+| GET/POST/PUT de `/activos-fijos/activos` | Selector de estado administrativo, persistencia y filtro de inactivos. La integración confirmó dos cambios de estado sin modificar el valor contable ni duplicar el asiento de alta. |
+| GET/POST `/compras/importaciones` y catálogos | País seleccionado del catálogo internacional y orden filtrada por proveedor, validación del vínculo y expedientes anteriores compatibles. |
+| Cabeceras comerciales y fichas de `/hospital` y `/ambulatorio` | Iconos y selector móvil reutilizable con búsqueda de secciones y accesos reales. Pruebas HTTP de aislamiento y permisos, y representación en navegador local. |
+
 ## Ajustes de interacción móvil · 19 de diciembre de 2026
 
 | Flujo nativo | Evidencia |

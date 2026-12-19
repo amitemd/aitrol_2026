@@ -2532,7 +2532,7 @@ mod pruebas {
         use std::io::{Read, Write};
 
         let perfil = std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
-        let valores: HashMap<_, _> = dotenvy::from_path_iter(perfil).unwrap().map(Result::unwrap).collect();
+        let valores: HashMap<_, _> = dotenvy::from_path_iter(&perfil).unwrap().map(Result::unwrap).collect();
         assert_eq!(valores["DB_HOST"], "127.0.0.1");
         assert_eq!(valores["DB_DATABASE"], "aitrol_pruebas");
         let base = configurar_base(&valores).unwrap();
@@ -2605,6 +2605,12 @@ mod pruebas {
             pedir("GET", &control, &otra, "", 404);
             let ficha = pedir("GET", &format!("/ambulatorio/turnos/{turno}?panel=biopsias"), &sesion, "", 200);
             assert!(ficha.contains(&ruta) && ficha.contains("Datos personales incompletos") && ficha.contains("Completar datos personales"));
+            assert!(ficha.contains("data-clinica-selector") && ficha.contains("Navegación rápida de la historia clínica"));
+            if let Some(destino)=std::env::var_os("AITROL_PRUEBA_VISTA_MOVIL") {
+                let destino=std::path::PathBuf::from(destino);
+                assert!(destino.starts_with(std::path::PathBuf::from(&perfil).parent().unwrap()));
+                std::fs::write(destino.join("vista-ambulatorio-movil.html"),ficha.split_once("\r\n\r\n").map_or(ficha.as_str(),|(_,html)|html)).unwrap();
+            }
             let datos_personales = format!("/ambulatorio/turnos/{turno}/datos-personales");
             pedir("POST", &datos_personales, &otra, "hosp_celular=0990123456", 404);
             pedir("POST", &datos_personales, &sesion, "hosp_celular=0990123456", 303);
@@ -3630,10 +3636,12 @@ mod pruebas {
                 let editor = format!("{emergencia}?estancia={urgente}&trabajo=ed-valoracion");
                 let ficha = format!("{emergencia}?estancia={urgente}");
                 let menu = peticion("GET",&ficha,&propia_sesion,"",200);
-                for texto in ["data-emergencia-selector", "data-emergencia-buscar", "Navegación rápida de Emergencia", "href=\"#resumen-estancia\"", "data-seccion-hospitalaria=\"ed-triaje\"", "data-seccion-hospitalaria=\"ed-historial\""] {
+                for texto in ["data-clinica-selector", "data-clinica-buscar", "Navegación rápida de Emergencia", "href=\"#resumen-estancia\"", "data-seccion-hospitalaria=\"ed-triaje\"", "data-seccion-hospitalaria=\"ed-historial\""] {
                     assert!(menu.contains(texto), "Falta {texto}");
                 }
                 let consulta = peticion("GET",&format!("{editor}&consulta=ed-triaje"),&propia_sesion,"",200);
+                let estancia = peticion("GET",&format!("/hospital/estancias/{urgente}"),&propia_sesion,"",200);
+                assert!(estancia.contains("data-clinica-selector") && estancia.contains("Navegación rápida de la estancia"));
                 assert!(consulta.contains(r#"data-ficha-vista="dividida""#));
                 assert!(consulta.contains("Cerrar edición") && consulta.contains("Cerrar consulta"));
                 peticion("GET",&ficha,&ajena_sesion,"",404);
@@ -3643,6 +3651,7 @@ mod pruebas {
                     assert!(destino.starts_with(std::path::PathBuf::from(&perfil).parent().unwrap()));
                     std::fs::write(destino.join("vista-emergencia-movil.html"),menu.split_once("\r\n\r\n").unwrap().1).unwrap();
                     std::fs::write(destino.join("vista-emergencia-dividida-movil.html"),consulta.split_once("\r\n\r\n").unwrap().1).unwrap();
+                    std::fs::write(destino.join("vista-hospital-movil.html"),estancia.split_once("\r\n\r\n").unwrap().1).unwrap();
                 }
                 for (sufijo, marcas) in [("",3),("&nuevo_registro=1",0)] {
                     let html = peticion("GET",&format!("{editor}{sufijo}"),&propia_sesion,"",200);

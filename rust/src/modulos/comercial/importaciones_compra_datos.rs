@@ -157,11 +157,18 @@ pub(super) fn crear(db: &mut Conexion, a: Ambito, d: &Value) -> Result<u64, Erro
     let bodega = id(d, "id_bodega")?;
     let cuenta = id(d, "id_cuenta_transito")?;
     let numero = texto(d, "numero", 60)?;
-    let procedencia = texto(d, "procedencia", 120)?;
+    let pais = d.get("id_pais").map(|_| id(d,"id_pais")).transpose()?;
+    let proveedor = d.get("id_proveedor").map(|_| id(d,"id_proveedor")).transpose()?;
     let embarque = opcional(&d["referencia_embarque"], "referencia_embarque", 120)?;
     let obs = opcional(&d["observacion"], "observacion", 500)?;
     transaccion_empresa(db, a.empresa, |db| {
-        orden(db, a, oc)?;
+        let (proveedor_orden, _) = orden(db, a, oc)?;
+        if proveedor.is_some_and(|id| id != proveedor_orden) {
+            return Err(Error::Campo("id_proveedor", "El proveedor debe corresponder a la orden de compra."));
+        }
+        let procedencia = if let Some(pais)=pais {
+            db.exec_first::<String,_>("SELECT nombre FROM paises WHERE id=?",(pais,))?.ok_or(Error::Campo("id_pais","Selecciona un país del catálogo."))?
+        } else { texto(d,"procedencia",120)?.to_owned() };
         sin_recepciones(db, a, oc)?;
         cuenta_transito(db, a, cuenta)?;
         partidas_orden(db, a, oc)?;
@@ -180,7 +187,7 @@ pub(super) fn crear(db: &mut Conexion, a: Ambito, d: &Value) -> Result<u64, Erro
                 bodega,
                 cuenta,
                 numero,
-                procedencia,
+                &procedencia,
                 embarque,
                 obs,
                 fecha,
