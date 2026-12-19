@@ -238,6 +238,10 @@
     background: var(--aitrol-field, var(--bs-tertiary-bg));
 }
 
+[data-ficha-activo] .ficha-bloque + .ficha-bloque:not([hidden]) {
+    margin-top: 0;
+}
+
 @media (max-width: 575.98px) {
     .ficha-activo-fijo .ficha-tabs > .nav-link {
         flex-direction: column;
