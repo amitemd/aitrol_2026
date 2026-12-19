@@ -229,7 +229,16 @@
 
     function preparar(select) {
         if (!pertenece(select) || select.matches(geografico + ', [data-select2-nativo]') || select.closest('.swal2-container')) return;
-        const url = select.dataset.select2Url;
+        const catalogoOrden = select.dataset.ordenCatalogo;
+        const urlOrden = ['proveedores', 'productos'].includes(catalogoOrden)
+            ? `/compras/ordenes-compra/opciones/${catalogoOrden}` : null;
+        const url = select.dataset.select2Url || urlOrden;
+        const primeraOpcionVacia = select.options[0]?.value === '';
+        const marcadorOrden = catalogoOrden === 'proveedores'
+            ? 'Buscar por nombre o identificación' : 'Buscar por código o nombre';
+        const marcador = select.dataset.select2Placeholder || (urlOrden && marcadorOrden)
+            || (primeraOpcionVacia && !select.options[0].text.trim() ? (url ? 'Buscar o seleccionar' : 'Seleccionar') : null);
+        const seleccion = marcador ? { placeholder: marcador, allowClear: Boolean(url || select.dataset.select2Placeholder) } : {};
         const retencion = select.hasAttribute('data-retencion-catalogo');
         const medicamento = select.hasAttribute('data-select2-medicamento');
         let requiereBusqueda = false;
@@ -238,9 +247,9 @@
             fecha: select.form.elements.fecha.value,
         });
         const campo = inicializar(select, url ? {
-            ...(select.dataset.select2Placeholder ? { placeholder: select.dataset.select2Placeholder, allowClear: true } : {}),
+            ...seleccion,
             ...(medicamento ? { templateResult: resultadoMedicamento } : {}),
-            minimumInputLength: Number(select.dataset.select2Min || 1),
+            minimumInputLength: Number(select.dataset.select2Min || (urlOrden ? 0 : 1)),
             language: { noResults: () => requiereBusqueda ? 'Escribe para buscar' : 'No se encontraron resultados' },
             ajax: {
                 url,
@@ -268,7 +277,7 @@
                     if (!resultados.some((resultado) => String(resultado.id).toUpperCase() === codigo)) resultados.push(opcion);
                 },
             } : {}),
-        } : {});
+        } : seleccion);
         if (medicamento && campo) {
             const detalle = select.parentElement.querySelector('[data-medicamento-presentacion]');
             campo.off('change.aitrolMedicamento').on('change.aitrolMedicamento', () => {

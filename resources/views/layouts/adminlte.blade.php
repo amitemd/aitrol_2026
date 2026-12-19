@@ -104,6 +104,7 @@
   <link rel="stylesheet" href="{{ asset('archivo-documentos.css') }}?v={{ filemtime(public_path('archivo-documentos.css')) }}" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/select2@4.0.13/dist/css/select2.min.css" />
   <link rel="stylesheet" href="{{ asset('adminlte/css/adminlte-select2.min.css') }}" />
+  <link rel="stylesheet" href="{{ asset('aitrol-select2.css') }}?v={{ filemtime(public_path('aitrol-select2.css')) }}" />
   @stack('styles')
   <link rel="stylesheet" href="{{ asset('aitrol-brand.css') }}?v={{ filemtime(public_path('aitrol-brand.css')) }}" />
   <link rel="stylesheet" href="{{ asset('aitrol-shell.css') }}?v={{ filemtime(public_path('aitrol-shell.css')) }}" />

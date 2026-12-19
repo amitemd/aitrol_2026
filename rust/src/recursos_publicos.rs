@@ -164,6 +164,8 @@ mod pruebas {
                 "/adminlte/css/select2-4.0.13.min.css",
                 "text/css; charset=utf-8",
             ),
+            ("/aitrol-select2.css", "text/css; charset=utf-8"),
+            ("/selectores.js", "text/javascript; charset=utf-8"),
         ] {
             let respuesta = recursos
                 .responder(&Method::GET, &ruta.parse().unwrap())

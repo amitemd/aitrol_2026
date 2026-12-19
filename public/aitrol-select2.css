@@ -1,0 +1,105 @@
+/* Select2 4.0.13 must preserve the metrics of the Bootstrap form control even when empty. */
+select.select2-hidden-accessible {
+    pointer-events: none;
+}
+
+select.select2-hidden-accessible + .select2-container {
+    min-width: 0;
+    max-width: 100%;
+    vertical-align: middle;
+}
+
+.select2-container--default .select2-selection--single {
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    min-height: calc(1.5em + .75rem + 2 * var(--bs-border-width, 1px));
+}
+
+.select2-container--default .select2-selection--single .select2-selection__rendered {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 1.5em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+:is(.form-select-sm, .form-control-sm) + .select2-container--default .select2-selection--single {
+    min-height: calc(1.5em + .5rem + 2 * var(--bs-border-width, 1px));
+}
+
+:is(.form-select-lg, .form-control-lg) + .select2-container--default .select2-selection--single {
+    min-height: calc(1.5em + 1rem + 2 * var(--bs-border-width, 1px));
+}
+
+/* Clínicas usan una tipografía base de 15 px y controles de 38 px. */
+:where(.amb-form, .amb-main, .hosp-main) .select2-container--default :is(.select2-selection--single, .select2-selection--multiple) {
+    min-height: 38px;
+    font: inherit;
+    font-weight: 400;
+    line-height: 1.35;
+}
+
+:where(.amb-form, .amb-main, .hosp-main) .select2-container--default .select2-selection--single {
+    padding: 0 2.25rem 0 9px;
+}
+
+.input-group > select.select2-hidden-accessible:first-child + .select2-container--default .select2-selection {
+    border-top-left-radius: var(--bs-border-radius, .375rem);
+    border-bottom-left-radius: var(--bs-border-radius, .375rem);
+}
+
+/* The original select is visually hidden. Its explicit spacing belongs to the visible control. */
+select.mt-1 + .select2-container { margin-top: .25rem; }
+select.mt-2 + .select2-container { margin-top: .5rem; }
+select.mb-2 + .select2-container { margin-bottom: .5rem; }
+select.mb-3 + .select2-container { margin-bottom: 1rem; }
+
+.select2-container--default .select2-selection--multiple {
+    box-sizing: border-box;
+    min-width: 0;
+    align-items: center;
+}
+
+.select2-container--default .select2-selection--multiple .select2-selection__choice {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+/* In Select2 4.0 the choice text is a text node beside the remove control. */
+.select2-container--default .select2-selection__choice:not(:has(.select2-selection__choice__display)) {
+    padding-inline-end: .375rem;
+}
+
+.select2-container--default .select2-selection__choice:not(:has(.select2-selection__choice__display)) .select2-selection__choice__remove {
+    margin-inline-end: .375rem;
+}
+
+.select2-container--default .select2-selection--multiple .select2-search__field {
+    max-width: 100%;
+}
+
+.select2-container--default .select2-dropdown {
+    box-sizing: border-box;
+}
+
+.select2-container--default .select2-results__option {
+    overflow-wrap: anywhere;
+}
+
+.select2-container--default .select2-results__option:is([aria-selected="true"], .select2-results__option--selected) {
+    background-color: var(--bs-primary-bg-subtle, #dbeafe);
+    color: var(--bs-primary-text-emphasis, #174276);
+}
+
+.select2-container--default .select2-results__option--highlighted:is([aria-selected], .select2-results__option--selectable) {
+    background-color: #1756a9;
+    color: #fff;
+}
+
+.select2-container--default .select2-results__option:is([aria-disabled="true"], .select2-results__option--disabled) {
+    color: var(--bs-secondary-color, #66717c);
+}

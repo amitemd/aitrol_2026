@@ -844,18 +844,6 @@
         const presupuesto = formulario.querySelector("[data-orden-presupuesto]");
         const mostrar = centavos => moneda.format(Number(centavos) / 100);
 
-        function catalogos(contenedor) {
-            if (!window.jQuery?.fn.select2) return;
-            for (const campo of contenedor.querySelectorAll("[data-orden-catalogo]:not(.select2-hidden-accessible)")) {
-                window.jQuery(campo).select2({
-                    width: "100%", placeholder: "Buscar", allowClear: true,
-                    ajax: {url: "/compras/ordenes-compra/opciones/" + campo.dataset.ordenCatalogo, delay: 250,
-                        data: params => ({q: params.term ?? "", page: params.page ?? 1}),
-                    },
-                });
-            }
-        }
-
         function filas() { return [...lista.querySelectorAll("[data-orden-linea]")]; }
 
         function recalcular() {
@@ -959,7 +947,6 @@
             recalcular();
         }
 
-        catalogos(formulario);
         actualizarFilas();
         formulario.addEventListener("input", recalcular);
         // Select2 emite eventos jQuery para los cambios de producto.
@@ -976,7 +963,6 @@
             const nueva = plantilla.content.cloneNode(true);
             lista.append(nueva);
             const fila = filas().at(-1);
-            catalogos(fila);
             actualizarFilas();
             fila.querySelector('input[data-orden-campo="descripcion"]').focus();
         });
