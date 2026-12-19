@@ -54,12 +54,14 @@ pub(super) fn documento(titulo: &str, cuerpo: String) -> Html<String> {
     <link rel="stylesheet" href="/aitrol-select2.css?v=20261218">
         <link rel="stylesheet" href="/ambulatorio.css?v=20261219-navegacion">
         <link rel="stylesheet" href="/hospitalizacion.css?v=20261219-navegacion">
+        <link rel="stylesheet" href="/tablas.css?v=20261219-listados">
         <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11.26.25/dist/sweetalert2.min.css" crossorigin="anonymous">
         <script src="/adminlte/js/jquery-3.7.1.min.js" defer></script>
     <script src="/adminlte/js/select2-4.0.13.full.min.js" defer></script>
     <script src="/selectores.js?v=20261218-select2" defer></script>
         <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.26.25/dist/sweetalert2.min.js" defer></script>
         <script src="/alertas.js" defer></script>
+        <script src="/tablas.js?v=20261219-listados" defer></script>
     <script defer src="/ambulatorio-nativo.js?v=20261219-navegacion"></script></head><body>{cuerpo}</body></html>"#
     ))
 }

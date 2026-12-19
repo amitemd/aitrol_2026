@@ -52,6 +52,10 @@ async fn importaciones_datos_y_compras_en_postgresql() {
         json_http("POST",&format!("/proveedores/pagos/{saldo_proveedor}"),json!({"id_cuenta":banco,"fecha":hoy,"importe":"10.00","referencia":"PAGO-APERTURA","clave_operacion":"0349b599-8685-4e54-a564-9bde7030c8f7"}),201);
         assert_eq!(db.exec_first::<u64,_>("SELECT saldo FROM cb_cuentas WHERE id=?",(banco,)).unwrap(),Some(49500));
         let base_ruta="/compras/importaciones";
+        let listado_vacio=peticion("GET",base_ruta,&cookie_admin,"","text/plain","text/html",200);
+        for texto in ["clientes-directorio", "clientes-busqueda", "clientes-tabla-cabecera", "clientes-vacio", "0 importaciones", "0 registros"] {
+            assert!(listado_vacio.contains(texto), "Falta {texto} en el listado de importaciones");
+        }
         let captura=peticion("GET",&format!("{base_ruta}/crear"),&cookie_admin,"","text/plain","text/html",200);
         for texto in ["factura-venta.css","factura-distribucion","Orden de compra y expediente","Logística y destino","Resumen de la orden","data-importacion-proveedor","data-importacion-importe"]{assert!(captura.contains(texto),"Falta {texto}");}
         let opciones=format!("{base_ruta}/opciones/ordenes?q=OC-IMP");
@@ -72,6 +76,10 @@ async fn importaciones_datos_y_compras_en_postgresql() {
         let formulario=format!("numero=EXP-001&id_orden={orden}&id_proveedor={proveedor}&id_bodega={bodega}&id_cuenta_transito={transito}&id_pais={}&observacion=Embarque+de+prueba&fecha={inicio}",pais.0);
         peticion("POST",base_ruta,&cookie_admin,&formulario.replace(&format!("id_proveedor={proveedor}"),"id_proveedor=999999999"),"application/x-www-form-urlencoded","application/json",422);
         let exp=serde_json::from_str::<Value>(&peticion("POST",base_ruta,&cookie_admin,&formulario,"application/x-www-form-urlencoded","application/json",201)).unwrap()["data"]["id"].as_u64().unwrap();
+        let listado=peticion("GET",&format!("{base_ruta}?q=EXP-001&page=999"),&cookie_admin,"","text/plain","text/html",200);
+        assert!(listado.contains("1 importación") && listado.contains("Mostrando 1 de 1 registro") && listado.contains(&format!("{base_ruta}/{exp}")));
+        assert!(peticion("GET",&format!("{base_ruta}?q=sin-coincidencia"),&cookie_admin,"","text/plain","text/html",200).contains("No hay coincidencias"));
+        assert!(peticion("GET",base_ruta,&cookie_ajeno,"","text/plain","text/html",200).contains("0 importaciones"));
         assert_eq!(db.exec_first::<String,_>("SELECT procedencia FROM com_importaciones_compra WHERE id=?",(exp,)).unwrap(),Some(pais.1));
         let ruta=format!("{base_ruta}/{exp}");let detalle=peticion("GET",&ruta,&cookie_admin,"","text/plain","text/html",200);
         for texto in ["Registrar factura internacional","factura-distribucion","Resumen del costo","Embarque de prueba"]{assert!(detalle.contains(texto),"Falta {texto}");}
@@ -79,7 +87,7 @@ async fn importaciones_datos_y_compras_en_postgresql() {
         json_http("POST",&format!("/compras/ordenes-compra/{orden}/recepciones"),json!({"id_bodega":bodega,"clave_operacion":"f64c2a34-eca3-4d9b-9bc2-50f0bc0b1f48","lineas":[{"id_linea_orden":linea,"cantidad":"2.000"}]}),409);
         json_http("POST",&format!("{ruta}/facturas"),json!({"id_proveedor":proveedor,"clase":"mercaderia","referencia":"EX-1","fecha":inicio,"moneda":"EUR","importe":"100.00","tipo_cambio":"2.000000","plazo_dias":30}),200);json_http("POST",&format!("{ruta}/facturas"),json!({"id_proveedor":proveedor,"clase":"gasto","referencia":"FLETE-1","fecha":inicio,"moneda":"USD","importe":"20.00","tipo_cambio":"1","plazo_dias":30}),200);json_http("POST",&format!("{ruta}/gastos"),json!({"id_documento":local}),200);
         assert!(peticion("GET",&format!("/compras/ordenes-compra/{orden}"),&cookie_admin,"","text/plain","text/html",200).contains(&format!("/compras/importaciones/{exp}")));
-        if let Some(destino)=std::env::var_os("AITROL_PRUEBA_IMPORTACIONES_VISTA") { let destino=std::path::PathBuf::from(destino);assert!(destino.starts_with(std::path::PathBuf::from(&perfil).parent().unwrap()));std::fs::write(destino.join("vista-datos-importacion.html"),panel).unwrap();std::fs::write(destino.join("vista-nueva-importacion.html"),captura).unwrap();std::fs::write(destino.join("vista-expediente-importacion.html"),peticion("GET",&ruta,&cookie_admin,"","text/plain","text/html",200)).unwrap(); }
+        if let Some(destino)=std::env::var_os("AITROL_PRUEBA_IMPORTACIONES_VISTA") { let destino=std::path::PathBuf::from(destino);assert!(destino.starts_with(std::path::PathBuf::from(&perfil).parent().unwrap()));std::fs::write(destino.join("vista-datos-importacion.html"),panel).unwrap();std::fs::write(destino.join("vista-nueva-importacion.html"),captura).unwrap();std::fs::write(destino.join("vista-expediente-importacion.html"),peticion("GET",&ruta,&cookie_admin,"","text/plain","text/html",200)).unwrap();std::fs::write(destino.join("vista-listado-importacion-vacio.html"),listado_vacio).unwrap();std::fs::write(destino.join("vista-listado-importacion.html"),listado).unwrap();std::fs::write(destino.join("vista-listado-clientes.html"),peticion("GET","/clientes",&cookie_ajeno,"","text/plain","text/html",200)).unwrap(); }
         if let Some(destino)=std::env::var_os("AITROL_PRUEBA_VISTA_MOVIL") {
             let destino=std::path::PathBuf::from(destino);assert!(destino.starts_with(std::path::PathBuf::from(&perfil).parent().unwrap()));
             let compras=peticion("GET","/compras/documentos",&cookie_admin,"","text/plain","text/html",200);

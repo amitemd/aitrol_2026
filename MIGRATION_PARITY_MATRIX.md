@@ -1,5 +1,12 @@
 # Matriz de paridad HTTP
 
+## Presentación uniforme de listados · 19 de diciembre de 2026
+
+| Flujo nativo | Evidencia |
+| --- | --- |
+| GET `/compras/importaciones` | Cabecera y tarjeta coherentes con el directorio de clientes, búsqueda, total real, estado vacío, acciones con iconos y paginación de cien registros. Integración PostgreSQL descartable para búsqueda, conteo y aislamiento por empresa. |
+| Tablas del panel nativo, hospital y ambulatorio | Estilos y comportamiento reutilizables con las vistas de referencia de Laravel. Se preservan filtros, formularios, acciones y paginación. Comprobaciones representativas de desplazamiento, estados vacíos, tablas dinámicas y modo oscuro en tres tamaños de pantalla. |
+
 ## Consulta de catastro en el registro de empresas · 19 de diciembre de 2026
 
 | Flujo nativo | Evidencia |

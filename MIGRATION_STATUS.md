@@ -1,5 +1,13 @@
 # Estado de la migración
 
+## Presentación uniforme de listados · 19 de diciembre de 2026
+
+Los listados del panel y las tablas clínicas reutilizan los estilos y el comportamiento de tablas compartidos, tomando el directorio de clientes como referencia. Las tarjetas de listado incorporan encabezados sombreados, buscadores agrupados, contadores, estados vacíos centrados, pies de tabla y desplazamiento interno en pantallas pequeñas. Se conservan los filtros, la paginación existente y los controles editables. Las tablas de detalle y los informes especializados conservan su estructura y reciben los estilos comunes aplicables.
+
+Importaciones de compras utiliza la cabecera y tarjeta del directorio. El listado consulta el total real de expedientes según empresa, sucursal y búsqueda, y permite recorrer páginas de cien registros.
+
+La suite ordinaria de Rust obtuvo 148 pruebas aprobadas y 36 omitidas por defecto. La integración de importaciones en PostgreSQL descartable aprobó las comprobaciones de estado vacío, búsqueda, paginación y aislamiento por empresa, además de su flujo contable. En Edge local se verificaron listados de clientes, importaciones, compras y CRM, junto con ejemplos de RR. HH. y tablas clínicas, formularios editables, actualización dinámica y modo oscuro a 320, 390 y 1.360 píxeles. La publicación en el servidor permanece pendiente.
+
 ## Catastro de RUC para el alta inicial · 19 de diciembre de 2026
 
 El alta inicial nativa consulta el catastro al salir del campo de identificación. Un campo vacío no genera solicitudes; se aceptan diez dígitos de cédula o trece de RUC y se muestra el error de formato debajo del campo. Para una cédula se busca el RUC correspondiente con sufijo 001 y solo se completa el RUC si se encuentra en el catastro. Los campos disponibles quedan editables para confirmar el registro. La consulta muestra el estado, los datos de actividad y establecimiento, la provincia fuente y la antigüedad de la carga. Las respuestas anteriores se descartan cuando cambia la identificación.

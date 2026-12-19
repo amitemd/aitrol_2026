@@ -2,7 +2,7 @@ use super::importaciones_compra_datos::{self as datos, Ambito, NO_ENCONTRADO};
 use crate::{
     modulos::{
         configuracion::administracion::{self, Acceso, Error, Sesion},
-        panel::infraestructura::fecha,
+        panel::{infraestructura::fecha, presentacion::cabecera_listado},
         selectores,
     },
     nativo::Estado,
@@ -111,13 +111,65 @@ async fn indice(
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
-    administracion::ejecutar(estado,headers,Acceso::Operativo(ORDEN,"leer"),false,move|db,s|{
-    exigir(&s,&[(COMPRAS,"leer")])?;let a=ambito(&s)?;let q=q.get("q").map_or("",|t|t.trim());if q.chars().count()>100{return Err(Error::Campo("q","La búsqueda admite hasta 100 caracteres."));}let patron=selectores::patron(q);let fecha=db.sql("CAST(i.fecha AS CHAR)","CAST(i.fecha AS TEXT)");
-    let filas:Vec<(u64,String,String,String,String,String,u64)>=db.exec(format!("SELECT i.id,i.numero,o.numero,o.tercero,{fecha},i.estado,COALESCE((SELECT SUM(d.subtotal) FROM com_documentos_importacion v JOIN com_documentos d ON d.id_empresa=v.id_empresa AND d.id=v.id_documento WHERE v.id_empresa=i.id_empresa AND v.id_importacion=i.id AND d.anulado_at IS NULL),0) FROM com_importaciones_compra i JOIN com_documentos o ON o.id_empresa=i.id_empresa AND o.id=i.id_orden WHERE i.id_empresa=? AND i.id_sucursal=? AND (LOWER(i.numero) LIKE ? ESCAPE '!' OR LOWER(o.tercero) LIKE ? ESCAPE '!') ORDER BY i.id DESC LIMIT 100"),(a.empresa,a.sucursal,&patron,&patron))?;
-    let nueva=if s.cuenta.permiso(ORDEN,"escribir"){format!(r#"<a class="btn btn-primary" href="{BASE}/crear"><i class="bi bi-plus-lg me-1"></i>Nueva importación</a>"#)}else{String::new()};
-    let mut html=format!(r#"<div class="app-content py-3"><div class="container-fluid"><div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-3"><div class="d-flex align-items-center gap-3"><span class="clientes-icono"><i class="bi bi-globe-americas" aria-hidden="true"></i></span><div><h1 class="h3 mb-0">Importaciones de compras</h1><p class="text-body-secondary mb-0">Compras internacionales</p></div></div>{nueva}</div>"#);write!(html,r#"<section class="card"><div class="card-body"><form class="d-flex flex-wrap gap-2 align-items-end" method="get" action="{BASE}"><div class="flex-grow-1" style="max-width:32rem"><label for="imp-buscar" class="form-label">Buscar</label><input id="imp-buscar" name="q" class="form-control" value="{}" placeholder="Expediente o proveedor"></div><button class="btn btn-outline-primary">Buscar</button></form></div><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Expediente</th><th>Orden</th><th>Proveedor</th><th>Fecha</th><th>Estado</th><th class="text-end">Costo documentado</th><th class="text-end">Acciones</th></tr></thead><tbody>"#,e(q)).unwrap();
-    if filas.is_empty(){html.push_str(r#"<tr><td colspan="7" class="text-center py-4 text-body-secondary">Todavía no hay importaciones.</td></tr>"#);}for (id,numero,orden,prov,fecha,estado,total) in filas{let (color,etiqueta)=match estado.as_str(){"liquidada"=>("success","Liquidada"),"cancelada"=>("secondary","Cancelada"),_=>("primary","Abierta")};write!(html,r#"<tr><td class="fw-semibold">{}</td><td>{}</td><td>{}</td><td>{}</td><td><span class="badge text-bg-{color}">{etiqueta}</span></td><td class="text-end">{}</td><td class="text-end"><a href="{BASE}/{id}" class="btn btn-sm btn-outline-primary" aria-label="Ver importación" title="Ver importación"><i class="bi bi-eye"></i></a></td></tr>"#,e(&numero),e(&orden),e(&prov),e(&fecha),dinero(total)).unwrap();}html.push_str("</tbody></table></div></section></div></div>");s.pagina(db,"Importaciones de compras",MENU,&html)
-}).await
+    administracion::ejecutar(estado, headers, Acceso::Operativo(ORDEN, "leer"), false, move |db, s| {
+        exigir(&s, &[(COMPRAS, "leer")])?;
+        let a = ambito(&s)?;
+        let busqueda = q.get("q").map_or("", |t| t.trim());
+        if busqueda.chars().count() > 100 {
+            return Err(Error::Campo("q", "La búsqueda admite hasta 100 caracteres."));
+        }
+        let patron = selectores::patron(busqueda);
+        let filtro = "FROM com_importaciones_compra i JOIN com_documentos o ON o.id_empresa=i.id_empresa AND o.id=i.id_orden WHERE i.id_empresa=? AND i.id_sucursal=? AND (LOWER(i.numero) LIKE ? ESCAPE '!' OR LOWER(o.tercero) LIKE ? ESCAPE '!')";
+        let total: u64 = db.exec_first(format!("SELECT COUNT(*) {filtro}"), (a.empresa, a.sucursal, &patron, &patron))?.unwrap_or(0);
+        let por_pagina = 100;
+        let pagina = q.get("page").and_then(|valor| valor.parse::<u64>().ok()).unwrap_or(1)
+            .clamp(1, total.div_ceil(por_pagina).clamp(1, 1_000_000));
+        let fecha = db.sql("CAST(i.fecha AS CHAR)", "CAST(i.fecha AS TEXT)");
+        let filas: Vec<FilaImportacion> = db.exec(format!("SELECT i.id,i.numero,o.numero,o.tercero,{fecha},i.estado,COALESCE((SELECT SUM(d.subtotal) FROM com_documentos_importacion v JOIN com_documentos d ON d.id_empresa=v.id_empresa AND d.id=v.id_documento WHERE v.id_empresa=i.id_empresa AND v.id_importacion=i.id AND d.anulado_at IS NULL),0) {filtro} ORDER BY i.id DESC LIMIT {por_pagina} OFFSET ?"), (a.empresa, a.sucursal, &patron, &patron, (pagina - 1) * por_pagina))?;
+        let html = listado(&filas, busqueda, pagina, total, s.cuenta.permiso(ORDEN, "escribir"));
+        s.pagina(db, "Importaciones de compras", MENU, &html)
+    }).await
+}
+
+type FilaImportacion = (u64, String, String, String, String, String, u64);
+
+fn listado(filas: &[FilaImportacion], busqueda: &str, pagina: u64, total: u64, puede_crear: bool) -> String {
+    let nueva = if puede_crear {
+        format!(r#"<a class="btn btn-primary listado-cabecera-alta" href="{BASE}/crear" aria-label="Nueva importación"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva importación</span></a>"#)
+    } else { String::new() };
+    let mut html = cabecera_listado("Importaciones de compras", "Compras internacionales", "bi-globe-americas", &nueva);
+    write!(html, r#"<div class="app-content"><div class="container-fluid"><section class="card clientes-directorio" data-listado-tabla>
+        <div class="card-header bg-body p-3"><form class="d-flex flex-wrap gap-2" method="get" action="{BASE}" role="search">
+        <label class="visually-hidden" for="imp-buscar">Buscar importaciones</label><div class="input-group clientes-busqueda">
+        <span class="input-group-text bg-body-tertiary"><i class="bi bi-search" aria-hidden="true"></i></span>
+        <input id="imp-buscar" name="q" type="search" maxlength="100" class="form-control" value="{}" placeholder="Expediente o proveedor">
+        <button type="submit" class="btn btn-outline-primary">Buscar</button></div>"#, e(busqueda)).unwrap();
+    if !busqueda.is_empty() {
+        write!(html, r#"<a href="{BASE}" class="btn btn-outline-secondary">Limpiar</a>"#).unwrap();
+    }
+    write!(html, r#"</form></div><div class="px-3 py-2 small text-body-secondary border-bottom">{total} {}</div>
+        <div class="table-responsive"><table class="table table-hover align-middle mb-0"><caption class="visually-hidden">Importaciones de compras</caption>
+        <thead class="clientes-tabla-cabecera"><tr><th scope="col">Expediente</th><th scope="col">Orden</th><th scope="col">Proveedor</th><th scope="col">Fecha</th><th scope="col">Estado</th><th scope="col" class="text-end">Costo documentado</th><th scope="col" class="text-end">Acciones</th></tr></thead><tbody>"#, if total == 1 { "importación" } else { "importaciones" }).unwrap();
+    if filas.is_empty() {
+        let (mensaje, ayuda) = if !busqueda.is_empty() {
+            ("No hay coincidencias", "Prueba con otro número de expediente o proveedor.")
+        } else if puede_crear {
+            ("Todavía no hay importaciones", "Usa Nueva importación para agregar el primer expediente.")
+        } else { ("Todavía no hay importaciones", "") };
+        write!(html, r#"<tr><td colspan="7" class="text-center clientes-vacio"><span class="clientes-icono mx-auto mb-3" aria-hidden="true"><i class="bi bi-globe-americas"></i></span><p class="fw-semibold mb-1">{mensaje}</p>"#).unwrap();
+        if !ayuda.is_empty() {
+            write!(html, r#"<p class="text-body-secondary mb-0">{ayuda}</p>"#).unwrap();
+        }
+        html.push_str("</td></tr>");
+    }
+    for (id, numero, orden, proveedor, fecha, estado, costo) in filas {
+        let (color, etiqueta) = match estado.as_str() { "liquidada" => ("success", "Liquidada"), "cancelada" => ("secondary", "Cancelada"), _ => ("primary", "Abierta") };
+        write!(html, r#"<tr><th scope="row">{}</th><td>{}</td><td>{}</td><td class="text-nowrap">{}</td><td><span class="badge text-bg-{color}">{etiqueta}</span></td><td class="text-end text-nowrap clientes-identificacion">{}</td><td class="text-end"><a href="{BASE}/{id}" class="btn btn-sm btn-outline-secondary accion-fila-icono" aria-label="Ver importación" title="Ver importación"><i class="bi bi-eye" aria-hidden="true"></i></a></td></tr>"#,e(numero),e(orden),e(proveedor),e(fecha),dinero(*costo)).unwrap();
+    }
+    let q = super::codificar_consulta(busqueda);
+    let pie = super::paginacion_tabla(pagina, total, 100, filas.len(), |p| format!("{BASE}?q={q}&amp;page={p}"));
+    write!(html, r#"</tbody></table></div><div class="card-footer">{pie}</div></section></div></div>"#).unwrap();
+    html
 }
 
 async fn formulario(State(estado): State<Estado>, headers: HeaderMap) -> Response {
