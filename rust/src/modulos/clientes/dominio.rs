@@ -105,6 +105,7 @@ pub struct DatosCliente {
     pub activo: bool,
     pub persona: Vec<(&'static str, Option<String>)>,
     pub perfil: serde_json::Value,
+    pub nombre_simple: bool,
 }
 
 #[derive(Debug)]

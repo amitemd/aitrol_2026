@@ -55,6 +55,61 @@
         select(invalid?.dataset.usuarioPanel ?? inicial?.dataset.usuarioTab);
         tablist.hidden = false;
 
+        if (form.hasAttribute('data-ficha-activo')) {
+            const campo = (nombre) => form.querySelector(`#af-${nombre}`);
+            const subtipo = campo('id_subtipo');
+            const compra = campo('id_compra');
+            const vida = campo('vida_util_meses');
+            const configuracion = JSON.parse(form.querySelector('[data-af-contabilidad]').dataset.afContabilidad);
+            const formato = (centavos) => (centavos / 100).toFixed(2);
+            const datosSeleccion = (selector) => selector?.value && window.jQuery?.(selector).data('select2')
+                ? window.jQuery(selector).select2('data')[0] : null;
+            function actualizarContabilidad() {
+                const costo = Math.round(Number(campo('costo').value) * 100);
+                const residual = Math.round(Number(campo('valor_residual').value) * 100);
+                const depreciado = Math.round(Number(campo('depreciado').value) * 100);
+                const meses = vida.value === '' ? datosSeleccion(subtipo)?.vida_util_meses : Number(vida.value);
+                campo('metodo').value = meses === 0 ? 'No depreciable' : 'Línea recta mensual';
+                campo('tasa').value = meses > 0 ? `${(1200 / meses).toFixed(2)} %` : '—';
+                campo('cuota').value = meses > 0 && costo >= residual ? formato(Math.floor((costo - residual) / meses)) : '—';
+                campo('libros').value = costo >= depreciado ? formato(costo - depreciado) : '—';
+                const aviso = form.querySelector('[data-af-aviso]');
+                if (!aviso) return;
+                const vinculada = compra ? Boolean(compra.value) : campo('procedencia').value === 'Compra vinculada';
+                const cuenta = configuracion.cuentas?.[vinculada ? 'compras' : 'pasivo_activo'];
+                campo('cuenta-contra').value = cuenta || 'Sin configurar';
+                const fecha = campo('adquisicion')?.value || campo('fecha_adquisicion')?.value;
+                const vigente = configuracion.activa && configuracion.desde && fecha >= configuracion.desde;
+                const disponible = vigente && cuenta && configuracion.cuentas?.activo_fijo;
+                aviso.textContent = costo === 0 && campo('costo').value !== ''
+                    ? 'El alta con costo cero se registra sin importe contable.'
+                    : disponible ? (vinculada ? 'Al registrar se capitaliza el costo contra la cuenta de compras.' : 'Al registrar se reconoce el activo contra el pasivo configurado.')
+                    : 'Revisa las reglas de contabilización automática para la fecha de adquisición antes de registrar un costo.';
+                aviso.classList.toggle('text-danger', costo > 0 && !disponible);
+            }
+            function actualizarSubtipo() {
+                const datos = datosSeleccion(subtipo);
+                campo('grupo').value = datos?.grupo || 'Según el subtipo';
+                campo('tipo').value = datos?.tipo || 'Según el subtipo';
+                vida.placeholder = datos?.vida_util_meses ?? '';
+                actualizarContabilidad();
+            }
+            function actualizarCompra() {
+                const datos = datosSeleccion(compra);
+                campo('proveedor').value = datos?.proveedor || 'Sin vincular';
+                campo('fecha-factura').value = datos?.fecha || '—';
+                campo('saldo-compra').value = datos?.disponible == null ? '—' : formato(datos.disponible);
+                campo('procedencia').value = compra.value ? 'Compra vinculada' : 'Alta directa';
+                actualizarContabilidad();
+            }
+            subtipo?.addEventListener('change', actualizarSubtipo);
+            compra?.addEventListener('change', actualizarCompra);
+            for (const nombre of ['costo', 'valor_residual', 'vida_util_meses', 'adquisicion']) {
+                campo(nombre)?.addEventListener('input', actualizarContabilidad);
+            }
+            actualizarContabilidad();
+        }
+
         if (form.hasAttribute('data-ficha-producto')) {
             const tipo = form.querySelector('[data-producto-tipo]');
             const stock = form.querySelector('[data-producto-stock]');

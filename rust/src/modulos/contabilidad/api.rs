@@ -33,6 +33,7 @@ pub(in crate::modulos) enum Accion {
     Leer,
     Escribir,
     Actualizar,
+    Eliminar,
     Administrar,
 }
 
@@ -42,6 +43,7 @@ impl Accion {
             Self::Leer => "leer",
             Self::Escribir => "escribir",
             Self::Actualizar => "actualizar",
+            Self::Eliminar => "eliminar",
             Self::Administrar => "administrar",
         }
     }
@@ -49,7 +51,7 @@ impl Accion {
     fn alcance(self) -> &'static str {
         match self {
             Self::Leer => "contabilidad:leer",
-            Self::Escribir | Self::Actualizar | Self::Administrar => "contabilidad:escribir",
+            Self::Escribir | Self::Actualizar | Self::Eliminar | Self::Administrar => "contabilidad:escribir",
         }
     }
 }

@@ -118,6 +118,7 @@ pub fn validar(
         activo: campo("activo") == "1",
         persona,
         perfil: validar_perfil(datos)?,
+        nombre_simple: false,
     })
 }
 

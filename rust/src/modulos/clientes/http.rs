@@ -157,6 +157,7 @@ pub fn rutas() -> Router<Estado> {
         )
         .route("/clientes/{id}/eliminar", post(eliminar))
         .route("/clientes/{id}/estado-de-cuenta", get(estado_cuenta))
+        .merge(crate::modulos::directorios_api::rutas_clientes())
         .layer(DefaultBodyLimit::max(archivos::LIMITE_PETICION))
 }
 

@@ -13,6 +13,7 @@ use serde_json::json;
 use crate::{
     modulos::{
         configuracion::administracion::{self, Acceso, Error},
+        contabilidad::api::{self,Accion},
         panel::infraestructura::fecha,
         selectores,
     },
@@ -92,6 +93,95 @@ pub(super) fn rutas() -> Router<Estado> {
     .route("/proveedores/{id}/compras", get(compras_proveedor))
     .route("/proveedores/pagos/{factura}/crear", get(formulario_pago))
     .route("/proveedores/pagos/{factura}", post(guardar_pago).layer(DefaultBodyLimit::max(8 * 1024)))
+    .merge(rutas_api())
+}
+
+fn rutas_api()->Router<Estado>{
+    Router::new()
+        .route("/api/v1/proveedores/reportes/cuentas-por-pagar",get(|e,h,q|reporte_api(e,h,q,VISTAS[0])))
+        .route("/api/v1/proveedores/reportes/pagos-vencidos",get(|e,h,q|reporte_api(e,h,q,VISTAS[1])))
+        .route("/api/v1/proveedores/reportes/saldos-por-proveedor",get(|e,h,q|reporte_api(e,h,q,VISTAS[2])))
+        .route("/api/v1/proveedores/reportes/antiguedad-de-saldos",get(|e,h,q|reporte_api(e,h,q,VISTAS[3])))
+        .route("/api/v1/proveedores/documentos/comprobantes-de-pago",get(|e,h,q|reporte_api(e,h,q,VISTAS[4])))
+        .route("/api/v1/proveedores/pagos/{factura}",post(guardar_pago_api))
+}
+
+async fn reporte_api(State(estado):State<Estado>,headers:HeaderMap,Query(filtros):Query<HashMap<String,String>>,(permiso,ruta,_,vista):(&'static str,&'static str,&'static str,Vista))->Response{
+    api::ejecutar_con_alcance(estado,headers,permiso,Accion::Leer,"proveedores:leer",move|db,c|{
+        let (hoy,periodo)=fecha(db)?;
+        let corte=filtros.get("corte").filter(|v|!v.is_empty()).map_or(hoy.as_str(),String::as_str);
+        if !super::http::fecha_valida(corte)||corte>hoy.as_str(){return Err(Error::Campo("corte","Selecciona una fecha de corte hasta hoy."));}
+        let pagina=pagina_valida(&filtros)?;
+        let q=filtros.get("q").map_or("",|v|v.trim());
+        if q.chars().count()>160{return Err(Error::Campo("q","La búsqueda admite hasta 160 caracteres."));}
+        let ambito=Ambito{empresa:c.empresa,sucursal:c.sucursal(db,&json!(filtros.get("id_sucursal")))?,periodo};
+        let (total,datos,totales)=db.lectura::<_,Error>(|db|{
+            if matches!(vista,Vista::Comprobantes){let (total,datos)=comprobantes_api(db,&ambito,corte,pagina)?;Ok((total,datos,None))}
+            else{let (total,datos,totales)=cartera_api(db,&ambito,vista,corte,q,pagina)?;Ok((total,datos,Some(totales)))}
+        })?;
+        let filtros_pagina=filtros.iter().filter(|(k,_)|k.as_str()!="page").map(|(k,v)|format!("{}={}&",super::codificar_consulta(k),super::codificar_consulta(v))).collect::<String>();
+        let resultados=api::paginado(pagina,POR_PAGINA,total,&format!("{}/api/v1{ruta}",c.origen),&filtros_pagina,datos);
+        let mut salida=json!({"corte":corte,"resultados":resultados});
+        if let Some(totales)=totales{salida["totales"]=totales;}
+        Ok(Json(salida).into_response())
+    }).await
+}
+
+fn cartera_api(db:&mut Conexion,ambito:&Ambito,vista:Vista,corte:&str,q:&str,pagina:u64)->Result<(u64,Vec<serde_json::Value>,serde_json::Value),Error>{
+    let agrupado=matches!(vista,Vista::Saldos|Vista::Edad);
+    let vencido=if matches!(vista,Vista::Vencidos){"WHERE dias>0"}else{""};
+    let entero=db.sql("SIGNED","BIGINT");let texto=db.sql("CHAR","TEXT");
+    let consulta=format!("{} , filas AS (SELECT * FROM saldos {vencido})",facturas(db));
+    let patron=(!q.is_empty()).then(||selectores::patron(q));
+    let params=(ambito.empresa,ambito.sucursal,corte,patron.as_deref());
+    let (pendiente,vencido,a_favor):(i64,i64,i64)=db.exec_first(format!("{consulta} SELECT CAST(COALESCE(SUM(GREATEST(saldo,0)),0) AS {entero}),
+        CAST(COALESCE(SUM(CASE WHEN dias>0 THEN GREATEST(saldo,0) ELSE 0 END),0) AS {entero}),CAST(COALESCE(SUM(GREATEST(-saldo,0)),0) AS {entero}) FROM filas"),params)?.ok_or(Error::Base)?;
+    let totales=json!({"pendiente":pendiente,"vencido":vencido,"a_favor":a_favor});
+    let salto=(pagina-1)*POR_PAGINA;
+    let parametros=(ambito.empresa,ambito.sucursal,corte,patron.as_deref(),salto);
+    if agrupado{
+        let total=db.exec_first::<u64,_>(format!("{consulta} SELECT COUNT(*) FROM (SELECT id_proveedor,proveedor FROM filas WHERE saldo>0 GROUP BY id_proveedor,proveedor) g"),params)?.unwrap_or(0);
+        let tramos=["dias<=0","dias BETWEEN 1 AND 30","dias BETWEEN 31 AND 60","dias BETWEEN 61 AND 90","dias>90"].map(|condicion|format!("CAST(SUM(CASE WHEN {condicion} THEN saldo ELSE 0 END) AS {entero})"));
+        type Grupo=(Option<u64>,String,i64,i64,i64,i64,i64,i64);
+        let filas:Vec<Grupo>=db.exec(format!("{consulta} SELECT id_proveedor,proveedor,CAST(SUM(saldo) AS {entero}),{} FROM filas WHERE saldo>0 GROUP BY id_proveedor,proveedor ORDER BY SUM(saldo) DESC,proveedor,id_proveedor LIMIT {POR_PAGINA} OFFSET ?",tramos.join(",")),parametros)?;
+        let datos=filas.into_iter().map(|(id,tercero,pendiente,vigente,dias_1_30,dias_31_60,dias_61_90,dias_91)|{
+            if matches!(vista,Vista::Edad){json!({"id_proveedor":id,"tercero":tercero,"pendiente":pendiente,"vigente":vigente,"dias_1_30":dias_1_30,"dias_31_60":dias_31_60,"dias_61_90":dias_61_90,"dias_91":dias_91})}
+            else{json!({"id_proveedor":id,"tercero":tercero,"pendiente":pendiente})}
+        }).collect();
+        return Ok((total,datos,totales));
+    }
+    let total=db.exec_first::<u64,_>(format!("{consulta} SELECT COUNT(*) FROM filas WHERE saldo>0"),params)?.unwrap_or(0);
+    type FacturaApi=(u64,Option<u64>,String,String,String,String,i64,i64,i64,i64,u64);
+    let filas:Vec<FacturaApi>=db.exec(format!("{consulta} SELECT f.id,f.id_proveedor,f.proveedor,f.numero,CAST(f.fecha AS {texto}),CAST(f.vence AS {texto}),f.importe,CAST(f.ajuste AS {entero}),CAST(f.pagado AS {entero}),CAST(f.saldo AS {entero}),
+        (SELECT a.id FROM co_asientos a WHERE a.id_empresa=cfg.empresa AND a.id_origen=f.id AND a.origen='comercial.documento' AND a.fecha<=cfg.corte ORDER BY a.id LIMIT 1)
+        FROM filas f CROSS JOIN cfg WHERE f.saldo>0 ORDER BY f.vence,f.id LIMIT {POR_PAGINA} OFFSET ?"),parametros)?;
+    let datos=filas.into_iter().map(|(id,id_proveedor,tercero,numero,fecha,vencimiento,total,ajustes,pagado,saldo,id_asiento)|json!({"id":id,"id_proveedor":id_proveedor,"tercero":tercero,"numero":numero,"fecha":fecha,"vencimiento":vencimiento,"total":total,"ajustes":ajustes,"pagado":pagado,"saldo":saldo,"id_asiento":id_asiento})).collect();
+    Ok((total,datos,totales))
+}
+
+fn comprobantes_api(db:&mut Conexion,ambito:&Ambito,corte:&str,pagina:u64)->Result<(u64,Vec<serde_json::Value>),Error>{
+    let texto=db.sql("CHAR","TEXT");
+    let base="FROM cb_operaciones p JOIN com_documentos c ON c.id_empresa=p.id_empresa AND c.id_sucursal=p.id_sucursal AND c.id=p.id_factura_compra AND c.modulo='compras' AND c.tipo='documentos' WHERE p.id_empresa=? AND p.id_sucursal=? AND p.tipo='egreso' AND p.fecha<=? AND p.id_reversa_de IS NULL";
+    let total=db.exec_first::<u64,_>(format!("SELECT COUNT(*) {base}"),(ambito.empresa,ambito.sucursal,corte))?.unwrap_or(0);
+    type Comprobante=(u64,String,u64,Option<String>,u64,String,String,Option<u64>);
+    let filas:Vec<Comprobante>=db.exec(format!("SELECT p.id,CAST(p.fecha AS {texto}),p.importe,p.referencia,p.id_factura_compra,c.numero,c.tercero,
+        (SELECT r.id FROM cb_operaciones r WHERE r.id_empresa=p.id_empresa AND r.id_sucursal=p.id_sucursal AND r.id_reversa_de=p.id AND r.fecha<=? LIMIT 1)
+        {base} ORDER BY p.fecha DESC,p.id DESC LIMIT {POR_PAGINA} OFFSET ?"),(corte,ambito.empresa,ambito.sucursal,corte,(pagina-1)*POR_PAGINA))?;
+    Ok((total,filas.into_iter().map(|(id,fecha,importe,referencia,id_factura_compra,numero,tercero,id_reversa)|json!({"id":id,"fecha":fecha,"importe":importe,"referencia":referencia,"id_factura_compra":id_factura_compra,"numero":numero,"tercero":tercero,"id_reversa":id_reversa})).collect()))
+}
+
+async fn guardar_pago_api(State(estado):State<Estado>,Path(id):Path<String>,Query(q):Query<HashMap<String,String>>,req:Request)->Response{
+    let Some(id)=id_documento(&id)else{return StatusCode::NOT_FOUND.into_response()};
+    let headers=req.headers().clone();let datos=match api::documento(req).await{Ok(datos)=>datos,Err(error)=>return error};
+    api::ejecutar_con_requisitos(estado,headers,CUENTAS,Accion::Leer,vec!["proveedores:pagar"],vec![(MOVIMIENTOS,Accion::Escribir)],move|db,c|{
+        let (hoy,periodo)=fecha(db)?;
+        let seleccion=if datos["id_sucursal"].is_null(){json!(q.get("id_sucursal"))}else{datos["id_sucursal"].clone()};
+        let ambito=Ambito{empresa:c.empresa,sucursal:c.sucursal(db,&seleccion)?,periodo};
+        let (pago,nuevo)=operaciones::pagar_factura(db,&ambito,c.usuario,id,&hoy,&datos)?;
+        let texto=db.sql("CHAR","TEXT");
+        let (fecha,importe,referencia,reversion):(String,u64,Option<String>,Option<u64>)=db.exec_first(format!("SELECT CAST(p.fecha AS {texto}),p.importe,p.referencia,(SELECT r.id FROM cb_operaciones r WHERE r.id_empresa=p.id_empresa AND r.id_sucursal=p.id_sucursal AND r.id_reversa_de=p.id LIMIT 1) FROM cb_operaciones p WHERE p.id_empresa=? AND p.id_sucursal=? AND p.id=?"),(c.empresa,ambito.sucursal,pago))?.ok_or(Error::Base)?;
+        Ok((if nuevo{StatusCode::CREATED}else{StatusCode::OK},Json(json!({"message":"Pago registrado en Caja y bancos.","data":{"id":pago,"id_factura_compra":id,"fecha":fecha,"importe_centavos":importe,"referencia":referencia,"id_reversion":reversion}}))).into_response())
+    }).await
 }
 
 fn contexto(db: &mut Conexion, sesion: &administracion::Sesion) -> Result<Ambito, Error> {

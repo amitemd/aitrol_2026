@@ -65,6 +65,10 @@ pub(crate) fn paginar(
     db: &mut Conexion,
     consulta: &Consulta<'_>,
 ) -> mysql::Result<(u64, Vec<u64>)> {
+    db.lectura(|db| paginar_en_consulta(db,consulta))
+}
+
+pub(super) fn paginar_en_consulta(db:&mut Conexion,consulta:&Consulta<'_>)->mysql::Result<(u64,Vec<u64>)>{
     let (tablas, orden, filtro, coincidencias) = match consulta.directorio {
         Directorio::Clientes => (
             "erp_clientes d JOIN personas p ON p.id = d.id_persona",
@@ -88,19 +92,17 @@ pub(crate) fn paginar(
     };
     let alcance =
         format!("FROM {tablas} WHERE d.id_empresa = ? AND d.deleted_at IS NULL{condicion}");
-    db.lectura(|transaccion| {
-        let total: Option<u64> = transaccion.exec_first(
+        let total: Option<u64> = db.exec_first(
             format!("SELECT COUNT(*) {alcance}"),
             mysql::Params::Positional(parametros.clone()),
         )?;
         parametros.push(consulta.por_pagina.into());
         parametros.push(((consulta.pagina - 1) * consulta.por_pagina).into());
-        let ids = transaccion.exec(
+        let ids = db.exec(
             format!("SELECT d.id {alcance} ORDER BY {orden} LIMIT ? OFFSET ?"),
             mysql::Params::Positional(parametros),
         )?;
         Ok((total.unwrap_or(0), ids))
-    })
 }
 
 fn invalida() -> io::Error {

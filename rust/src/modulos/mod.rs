@@ -6,6 +6,7 @@ pub(crate) mod comercial;
 pub(crate) mod configuracion;
 pub(crate) mod contabilidad;
 pub(crate) mod directorios;
+mod directorios_api;
 pub(crate) mod empresas;
 pub(crate) mod inventarios;
 pub(crate) mod panel;

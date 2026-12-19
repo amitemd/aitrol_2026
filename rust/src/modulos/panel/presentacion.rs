@@ -186,6 +186,8 @@ pub fn shell(
         r#"<script src="/usuarios-form.js?v=20261207" defer></script><script src="/identificacion-persona.js?v=20261218-rrhh" defer></script><script src="/adjuntos.js?v=20261207" defer></script>"#
     } else if activa == "rrhh.contratos.index" {
         r#"<script src="/usuarios-form.js?v=20261207" defer></script>"#
+    } else if activa == "activos-fijos.activos.index" {
+        r#"<script src="/usuarios-form.js?v=20261218-activos" defer></script>"#
     } else if activa == "configuracion.empresas.index" {
         r#"<script src="/usuarios-form.js?v=20261207" defer></script><script src="/adjuntos.js?v=20261207" defer></script>"#
     } else if matches!(activa, "caja-bancos.extractos.index" | "clientes.index" | "proveedores.index") {

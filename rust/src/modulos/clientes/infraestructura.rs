@@ -198,12 +198,12 @@ pub(in crate::modulos) fn eliminar(
         })
 }
 
-pub(super) fn guardar(
+pub(in crate::modulos) fn guardar(
     tx: &mut Conexion,
     empresa: u64,
     usuario: u64,
     id: Option<u64>,
-    datos: DatosCliente,
+    mut datos: DatosCliente,
 ) -> Result<(u64, u64), ErrorEscritura> {
     validar_ciudad(tx, &datos)?;
     let marca = marca(tx);
@@ -236,6 +236,14 @@ pub(super) fn guardar(
         datos.persona[0].1.as_deref().unwrap_or_default(),
         usuario,
     )?;
+    if datos.nombre_simple {
+        let (nombre,apellido):(String,Option<String>)=tx.exec_first("SELECT nombre,apellido FROM personas WHERE id=?",(persona,))?.ok_or(ErrorEscritura::Almacenamiento)?;
+        let completo=format!("{nombre} {}",apellido.as_deref().unwrap_or("")).trim_end().to_owned();
+        if datos.persona[0].1.as_deref()==Some(&completo) {
+            datos.persona[0].1=Some(nombre);
+            datos.persona[1].1=apellido;
+        }
+    }
     let duplicado: Option<u64> = tx
         .exec_first(
             "SELECT id FROM erp_clientes WHERE id_empresa = ? AND id_persona = ?

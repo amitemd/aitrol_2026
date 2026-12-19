@@ -230,6 +230,26 @@
     width: min(68rem, calc(100% - 2rem));
 }
 
+.cliente-dialog:has([data-ficha-activo]) {
+    width: min(56rem, calc(100% - 1.5rem));
+}
+
+.ficha-activo-fijo [data-af-contabilidad] {
+    background: var(--aitrol-field, var(--bs-tertiary-bg));
+}
+
+@media (max-width: 575.98px) {
+    .ficha-activo-fijo .ficha-tabs > .nav-link {
+        flex-direction: column;
+        gap: .2rem;
+        font-size: .95rem;
+    }
+    .ficha-activo-fijo .ficha-tab-etiqueta {
+        display: inline;
+        font-size: .72rem;
+    }
+}
+
 .ficha-bloque {
     padding: clamp(.85rem, 2vw, 1.25rem);
     border: 1px solid var(--aitrol-border, var(--bs-border-color));

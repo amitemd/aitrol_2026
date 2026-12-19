@@ -196,6 +196,7 @@ impl Seccion {
                 ),
                 ("factura", "Documento de compra", "doc.numero"),
                 ("proveedor", "Proveedor", "doc.tercero"),
+                ("compra_anulada_at", "Compra anulada el", "doc.anulado_at"),
                 COSTO,
             ],
             "reportes" => &[
@@ -667,7 +668,7 @@ fn valor(clave: &str, valor: &Value) -> String {
         let (clase, etiqueta) = match s.as_str() {
             "activo" => ("success", "Activo"),
             "inactivo" => ("secondary", "Inactivo"),
-            "baja" => ("secondary", "Baja"),
+            "baja" => ("secondary", "Dado de baja"),
             "pendiente" => ("warning", "Pendiente"),
             "en_proceso" => ("primary", "En proceso"),
             "completada" => ("success", "Completada"),
@@ -963,6 +964,10 @@ fn campos_detalle(s: Seccion) -> Vec<Campo> {
             campos.push(*campo);
         }
     }
+    if matches!(s.0, "activos" | "adquisiciones") {
+        let orden = ["codigo", "nombre", "descripcion", "marca", "modelo", "serie", "grupo", "tipo", "subtipo", "ubicacion", "responsable", "fecha_adquisicion", "factura", "proveedor", "compra_anulada_at", "vida_util_meses", "inicio_depreciacion", "costo", "valor_residual", "depreciado", "valor_libros", "estado", "fecha_baja"];
+        campos.sort_by_key(|campo| orden.iter().position(|clave| *clave == campo.0).unwrap_or(orden.len()));
+    }
     campos
 }
 
@@ -993,8 +998,9 @@ async fn detalle(
             <h1 class="card-header fs-5">Detalle del registro</h1><div class="card-body"><dl class="row mb-0">"#);
         if let Some(n)=fila["asiento"].as_u64(){write!(html,r#"<dt class="col-sm-5">Contabilidad</dt><dd class="col-sm-7">Asiento N.º {n}</dd>"#).unwrap();}
         for (clave,titulo,_) in campos_detalle(s){
-            if clave!="id_padre"{write!(html,r#"<dt class="col-sm-5">{titulo}</dt><dd class="col-sm-7">{}</dd>"#,valor(clave,&fila[clave])).unwrap();}
+            if clave!="id_padre" && !fila[clave].is_null(){write!(html,r#"<dt class="col-sm-5">{titulo}</dt><dd class="col-sm-7">{}</dd>"#,valor(clave,&fila[clave])).unwrap();}
         }
+        if !fila["creado"].is_null() {write!(html,r#"<dt class="col-sm-5">Creado el</dt><dd class="col-sm-7">{}</dd>"#,valor("creado",&fila["creado"])).unwrap();}
         write!(html,r#"</dl></div><div class="card-footer text-end"><a class="btn btn-outline-secondary" href="{BASE}/{}" data-ajax-close>Cerrar</a></div></section></div></div>"#,s.0).unwrap();
         sesion.pagina(db,"Detalle de Activos fijos",s.4,&html)
     }).await
@@ -1049,11 +1055,7 @@ fn selector_estatico(
 ) -> String {
     let mut html = format!(
         r#"<label for="af-{campo}" class="form-label">{titulo}</label><select id="af-{campo}" name="{campo}" class="form-select" {}>"#,
-        if requerido {
-            "required data-select2-nativo"
-        } else {
-            ""
-        }
+        if requerido { "required" } else { "" }
     );
     for (id, etiqueta) in opciones {
         write!(
@@ -1077,19 +1079,19 @@ fn selector_remoto(
     let seleccionado = seleccion.map_or_else(String::new, |(id, texto)| {
         format!(r#"<option value="{id}" selected>{}</option>"#, e(&texto))
     });
-    let requerido = if matches!(
+    let atributos = if matches!(
         campo,
         "id_padre" | "id_activo" | "id_subtipo" | "id_ubicacion"
     ) {
         "required"
     } else {
-        ""
+        r#"data-select2-placeholder="Seleccionar""#
     };
     format!(
         r#"<label for="af-{campo}" class="form-label">{titulo}</label>
-        <select id="af-{campo}" name="{campo}" class="form-select" {requerido} data-select2-url="{BASE}/{}/opciones/{origen}"
-        data-select2-min="0"><option value="">Seleccionar</option>{seleccionado}</select>"#,
-        s.0
+        <select id="af-{campo}" name="{campo}" class="form-select" {atributos} data-select2-url="{BASE}/{}/opciones/{origen}"
+        data-select2-min="0" {}><option value="">Seleccionar</option>{seleccionado}</select>"#,
+        s.0, if matches!(campo,"id_subtipo"|"id_compra") { "data-select2-notificar" } else { "" }
     )
 }
 
@@ -1101,7 +1103,105 @@ fn transiciones(estado: &str) -> &'static [&'static str] {
     }
 }
 
-fn formulario(s: Seccion, registro: Option<(u64, &Value)>, hoy: &str) -> Result<String, Error> {
+fn campo_consulta(id: &str, etiqueta: &str, valor: &str) -> String {
+    format!(r#"<label class="form-label" for="af-{id}">{etiqueta}</label><input id="af-{id}" class="form-control" value="{}" readonly>"#, e(valor))
+}
+
+fn contabilidad_ficha(db: &mut Conexion, empresa: u64, activo: Option<u64>) -> Result<Value, Error> {
+    let fecha = db.sql("CAST(fecha_inicio AS CHAR)", "CAST(fecha_inicio AS TEXT)");
+    let configuracion: Option<(bool, Option<String>, String)> = db.exec_first(format!("SELECT activa,{fecha},reglas FROM co_integraciones WHERE id_empresa=?"), (empresa,))?;
+    let mut cuentas = json!({});
+    let (activa, desde) = if let Some((activa, desde, reglas)) = configuracion {
+        let reglas: Value = serde_json::from_str(&reglas).map_err(|_| Error::Base)?;
+        for clave in ["activo_fijo", "pasivo_activo", "compras", "depreciacion", "depreciacion_acumulada"] {
+            if let Some(id) = super::comercial::compra::id_regla(&reglas[clave]) {
+                let cuenta: Option<String> = db.exec_first("SELECT CONCAT(codigo,' · ',nombre) FROM co_cuentas WHERE id_empresa=? AND id=? AND activo AND auxiliar", (empresa,id))?;
+                cuentas[clave] = json!(cuenta);
+            }
+        }
+        (activa, desde)
+    } else { (false, None) };
+    let mut partidas = Vec::new();
+    if let Some(activo) = activo {
+        let filas: Vec<(String,u64,u64)> = db.exec("SELECT CONCAT(c.codigo,' · ',c.nombre),l.debe,l.haber FROM co_asientos a
+            JOIN co_lineas l ON l.id_asiento=a.id AND l.id_empresa=a.id_empresa JOIN co_cuentas c ON c.id=l.id_cuenta AND c.id_empresa=l.id_empresa
+            WHERE a.id_empresa=? AND a.origen='activos.alta' AND a.id_origen=? ORDER BY l.id", (empresa,activo))?;
+        partidas = filas.into_iter().map(|(cuenta,debe,haber)| json!({"cuenta":cuenta,"debe":debe,"haber":haber})).collect();
+    }
+    Ok(json!({"activa":activa,"desde":desde,"cuentas":cuentas,"partidas":partidas}))
+}
+
+fn ficha_bien(s: Seccion, valores: &Value, editar: bool, hoy: &str, contabilidad: &Value) -> String {
+    let mut general = String::new();
+    let mut adquisicion = String::new();
+    let mut contable = String::new();
+    for (clave,titulo,max,ancho) in [("codigo","Código",40,4),("nombre","Nombre",160,8),("marca","Marca",80,4),("modelo","Modelo",80,4),("serie","Número de serie",100,4)] {
+        write!(general,r#"<div class="col-sm-{ancho}"><label for="af-{clave}" class="form-label">{titulo}</label><input class="form-control" id="af-{clave}" name="{clave}" maxlength="{max}" value="{}" {}></div>"#,
+            e(valores[clave].as_str().unwrap_or("")),match clave{"codigo"=>"required autofocus","nombre"=>"required",_=>""}).unwrap();
+    }
+    if editar {
+        for (clave,titulo) in [("grupo","Grupo"),("tipo","Tipo"),("subtipo","Subtipo"),("ubicacion","Ubicación"),("responsable","Responsable")] {
+            write!(general,r#"<div class="col-sm-6">{}</div>"#,campo_consulta(clave,titulo,valores[clave].as_str().unwrap_or("Sin asignar"))).unwrap();
+        }
+        write!(general,r#"<div class="col-12 form-text">Para cambiar ubicación o responsable, utiliza <a href="{BASE}/movimientos">Movimientos y bajas</a>. El traslado conserva el historial.</div>"#).unwrap();
+        for (clave,titulo) in [("factura","Documento de compra"),("proveedor","Proveedor / acreedor"),("fecha_adquisicion","Fecha de adquisición")] {
+            write!(adquisicion,r#"<div class="col-sm-6">{}</div>"#,campo_consulta(clave,titulo,valores[clave].as_str().unwrap_or("Sin vincular"))).unwrap();
+        }
+    } else {
+        for (clave,origen,titulo) in [("id_subtipo","subtipos","Subtipo"),("id_ubicacion","ubicaciones","Ubicación"),("id_responsable","responsables","Responsable")] {
+            write!(general,r#"<div class="col-sm-6">{}</div>"#,selector_remoto(s,origen,clave,titulo,None)).unwrap();
+        }
+        for (clave,titulo) in [("grupo","Grupo"),("tipo","Tipo")] {
+            write!(general,r#"<div class="col-sm-6">{}</div>"#,campo_consulta(clave,titulo,"Según el subtipo")).unwrap();
+        }
+        write!(adquisicion,r#"<div class="col-sm-6">{}<div class="form-text">Selecciona una factura de compra de esta sucursal si corresponde.</div></div><div class="col-sm-6">{}</div>
+            <div class="col-sm-6"><label for="af-adquisicion" class="form-label">Fecha de adquisición</label><input type="date" class="form-control" id="af-adquisicion" name="fecha_adquisicion" value="{}" required></div>
+            <div class="col-sm-6">{}</div><div class="col-sm-6">{}</div>"#,
+            selector_remoto(s,"compras","id_compra","Documento de compra",None),campo_consulta("proveedor","Proveedor / acreedor","Sin vincular"),e(hoy),
+            campo_consulta("fecha-factura","Fecha de factura","—"),campo_consulta("saldo-compra","Subtotal disponible para capitalizar (USD)","—")).unwrap();
+    }
+    let procedencia = if valores["factura"].is_string() { "Compra vinculada" } else { "Alta directa" };
+    write!(adquisicion,r#"<div class="col-sm-6">{}</div><div class="col-sm-6">{}</div>"#,campo_consulta("procedencia","Procedencia",procedencia),campo_consulta("estado","Estado del activo","Activo")).unwrap();
+    let costo=valores["costo"].as_u64().map(importe).unwrap_or_default();
+    let costo_bloqueado=if valores["asiento"].is_null(){""}else{"readonly"};
+    write!(adquisicion,r#"<div class="col-sm-6"><label for="af-costo" class="form-label">Costo de adquisición (USD)</label><input id="af-costo" name="costo" type="number" min="0" max="1000000000" step="0.01" class="form-control" value="{costo}" required {costo_bloqueado}></div>"#).unwrap();
+    write!(general,r#"<div class="col-12"><label for="af-descripcion" class="form-label">Descripción</label><textarea class="form-control" id="af-descripcion" name="descripcion" maxlength="500" rows="2">{}</textarea></div>"#,e(valores["descripcion"].as_str().unwrap_or(""))).unwrap();
+
+    let ayuda=if editar{""}else{"<div class=\"form-text\">Si lo dejas vacío, se usa la vida útil del subtipo. Usa 0 para un bien no depreciable.</div>"};
+    write!(contable,r#"<div class="col-sm-6"><label for="af-inicio" class="form-label">Inicio de depreciación</label><input type="date" class="form-control" id="af-inicio" name="inicio_depreciacion" value="{}"><div class="form-text">Si lo dejas vacío, se usa la fecha de adquisición.</div></div>
+        <div class="col-sm-6"><label for="af-vida_util_meses" class="form-label">Vida útil (meses)</label><input id="af-vida_util_meses" name="vida_util_meses" type="number" class="form-control" min="0" max="600" value="{}">{ayuda}</div>
+        <div class="col-sm-6">{}</div><div class="col-sm-6">{}</div><div class="col-sm-6"><label for="af-valor_residual" class="form-label">Valor residual (USD)</label><input id="af-valor_residual" name="valor_residual" type="number" min="0" max="1000000000" step="0.01" class="form-control" value="{}"></div>
+        <div class="col-sm-6">{}</div><div class="col-sm-6">{}</div><div class="col-sm-6">{}</div>"#,
+        e(valores["inicio_depreciacion"].as_str().unwrap_or("")),valores["vida_util_meses"].as_u64().map(|v|v.to_string()).unwrap_or_default(),
+        campo_consulta("metodo","Método de depreciación","Línea recta mensual"),campo_consulta("tasa","Tasa anual (referencial)","—"),valores["valor_residual"].as_u64().map(importe).unwrap_or_else(||"0.00".into()),
+        campo_consulta("depreciado","Depreciación acumulada (USD)",&importe(valores["depreciado"].as_u64().unwrap_or(0))),
+        campo_consulta("cuota","Cuota mensual de referencia (USD)","—"),campo_consulta("libros","Valor en libros (USD)",&importe(valores["valor_libros"].as_u64().unwrap_or(0)))).unwrap();
+    write!(contable,r#"<div class="col-12"><section class="ficha-bloque" data-af-contabilidad="{}"><h3 class="fs-6 mb-2"><i class="bi bi-journal-check me-1" aria-hidden="true"></i>Contabilización</h3>"#,e(&contabilidad.to_string())).unwrap();
+    if let Some(partidas)=contabilidad["partidas"].as_array().filter(|p|!p.is_empty()) {
+        write!(contable,r#"<p class="small text-body-secondary">Asiento de alta N.º {} registrado.</p><div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Cuenta contable</th><th class="text-end">Debe</th><th class="text-end">Haber</th></tr></thead><tbody>"#,valores["asiento"].as_u64().unwrap_or(0)).unwrap();
+        for partida in partidas {
+            write!(contable,r#"<tr><td>{}</td><td class="text-end">{}</td><td class="text-end">{}</td></tr>"#,e(partida["cuenta"].as_str().unwrap_or("")),importe(partida["debe"].as_u64().unwrap_or(0)),importe(partida["haber"].as_u64().unwrap_or(0))).unwrap();
+        }
+        contable.push_str("</tbody></table></div>");
+    } else {
+        write!(contable,r#"<p class="small mb-2" data-af-aviso role="status"></p><div class="row g-3"><div class="col-sm-6">{}</div><div class="col-sm-6">{}</div></div>"#,
+            campo_consulta("cuenta-activo","Debe · activo fijo",contabilidad["cuentas"]["activo_fijo"].as_str().unwrap_or("Sin configurar")),campo_consulta("cuenta-contra","Haber · contrapartida","Según la procedencia")).unwrap();
+    }
+    write!(contable,r#"<div class="row g-3 mt-1"><div class="col-sm-6">{}</div><div class="col-sm-6">{}</div></div><p class="form-text mb-0 mt-2">Las depreciaciones se registran mes a mes desde <a href="{BASE}/depreciaciones">Depreciaciones</a> con su asiento contable.</p></section></div>"#,
+        campo_consulta("cuenta-gasto","Gasto por depreciación",contabilidad["cuentas"]["depreciacion"].as_str().unwrap_or("Sin configurar")),campo_consulta("cuenta-acumulada","Depreciación acumulada",contabilidad["cuentas"]["depreciacion_acumulada"].as_str().unwrap_or("Sin configurar"))).unwrap();
+    let pestanas=[("general","General","bi-card-list",general),("adquisicion","Adquisición","bi-receipt",adquisicion),("contabilidad","Contabilidad","bi-calculator",contable)];
+    let mut html=String::from(r#"<div class="nav nav-pills ficha-tabs usuario-tabs" role="tablist" aria-label="Ficha de activo fijo" hidden>"#);
+    for (i,(clave,titulo,icono,_)) in pestanas.iter().enumerate() {
+        write!(html,r#"<button type="button" class="nav-link{}" id="af-tab-{clave}" role="tab" data-usuario-tab="{clave}" aria-controls="af-panel-{clave}" aria-selected="{}" tabindex="{}" aria-label="{titulo}" title="{titulo}"><i class="bi {icono}" aria-hidden="true"></i><span class="ficha-tab-etiqueta">{titulo}</span></button>"#,if i==0{" active"}else{""},i==0,if i==0{0}else{-1}).unwrap();
+    }
+    html.push_str("</div>");
+    for (clave,titulo,icono,contenido) in pestanas {
+        write!(html,r#"<section class="ficha-bloque" id="af-panel-{clave}" role="tabpanel" aria-labelledby="af-tab-{clave}" data-usuario-panel="{clave}"><h2 class="h6"><i class="bi {icono} me-1" aria-hidden="true"></i>{titulo}</h2><div class="row g-3 align-items-start">{contenido}</div></section>"#).unwrap();
+    }
+    html
+}
+
+fn formulario(s: Seccion, registro: Option<(u64, &Value)>, hoy: &str, contabilidad: &Value) -> Result<String, Error> {
     let ruta = format!("{BASE}/{}", s.0);
     let editar = registro.is_some();
     let vacio = Value::Null;
@@ -1126,8 +1226,8 @@ fn formulario(s: Seccion, registro: Option<(u64, &Value)>, hoy: &str) -> Result<
             ("nombre", "Nombre", 160, "col-sm-8"),
         ] {
             write!(campos,r#"<div class="{clase}"><label for="af-{clave}" class="form-label">{titulo}</label>
-                <input class="form-control" name="{clave}" id="af-{clave}" maxlength="{longitud}" value="{}" required></div>"#,
-                e(valores[clave].as_str().unwrap_or(""))).unwrap();
+                <input class="form-control" name="{clave}" id="af-{clave}" maxlength="{longitud}" value="{}" required{}></div>"#,
+                e(valores[clave].as_str().unwrap_or("")),if clave=="codigo"{" autofocus"}else{""}).unwrap();
         }
         if let Some(padre) = s.padre() {
             let etiqueta = if padre == "grupos" { "Grupo" } else { "Tipo" };
@@ -1145,12 +1245,13 @@ fn formulario(s: Seccion, registro: Option<(u64, &Value)>, hoy: &str) -> Result<
             }
         }
         if s.0 == "subtipos" {
-            write!(campos,r#"<div class="col-sm-6"><label for="af-vida" class="form-label">Vida útil sugerida en meses</label>
-                <input id="af-vida" name="vida_util_meses" type="number" class="form-control" min="0" max="600" value="{}"></div>"#,
+            write!(campos,r#"<div class="col-sm-6"><label for="af-vida_util_meses" class="form-label">Vida útil sugerida (meses)</label>
+                <input id="af-vida_util_meses" name="vida_util_meses" type="number" class="form-control" min="0" max="600" value="{}">
+                <div class="form-text">Usa 0 para un bien no depreciable. Puedes dejarla sin definir.</div></div>"#,
                 valores["vida_util_meses"].as_u64().map_or_else(String::new,|v|v.to_string())).unwrap();
         }
         write!(campos,r#"<div class="col-12"><label for="af-descripcion" class="form-label">Descripción</label>
-            <textarea name="descripcion" id="af-descripcion" class="form-control" maxlength="500" rows="3">{}</textarea></div>"#,
+            <textarea name="descripcion" id="af-descripcion" class="form-control" maxlength="500" rows="2">{}</textarea></div>"#,
             e(valores["descripcion"].as_str().unwrap_or(""))).unwrap();
         let checked = if !editar || valores["estado"] == "activo" {
             " checked"
@@ -1166,62 +1267,7 @@ fn formulario(s: Seccion, registro: Option<(u64, &Value)>, hoy: &str) -> Result<
         if editar && valores["estado"] == "baja" {
             return Err(Error::Conflicto("El activo está dado de baja."));
         }
-        for (clave, titulo, max, ancho) in [
-            ("codigo", "Código", 40, 4),
-            ("nombre", "Nombre", 160, 8),
-            ("marca", "Marca", 80, 4),
-            ("modelo", "Modelo", 80, 4),
-            ("serie", "Número de serie", 100, 4),
-        ] {
-            write!(campos,r#"<div class="col-sm-{ancho}"><label for="af-{clave}" class="form-label">{titulo}</label>
-                <input class="form-control" id="af-{clave}" name="{clave}" maxlength="{max}" value="{}" {}></div>"#,
-                e(valores[clave].as_str().unwrap_or("")),if matches!(clave,"codigo"|"nombre"){"required"}else{""}).unwrap();
-        }
-        if !editar {
-            for (clave, origen, etiqueta) in [
-                ("id_subtipo", "subtipos", "Subtipo"),
-                ("id_ubicacion", "ubicaciones", "Ubicación"),
-                ("id_responsable", "responsables", "Responsable"),
-                ("id_compra", "compras", "Documento de compra"),
-            ] {
-                write!(
-                    campos,
-                    r#"<div class="col-sm-6">{}</div>"#,
-                    selector_remoto(s, origen, clave, etiqueta, None)
-                )
-                .unwrap();
-            }
-            write!(campos,r#"<div class="col-sm-6"><label for="af-adquisicion" class="form-label">Fecha de adquisición</label>
-                <input type="date" class="form-control" id="af-adquisicion" name="fecha_adquisicion" value="{}" required></div>"#,e(hoy)).unwrap();
-        }
-        write!(campos,r#"<div class="col-sm-6"><label for="af-inicio" class="form-label">Inicio de depreciación</label>
-            <input type="date" class="form-control" id="af-inicio" name="inicio_depreciacion" value="{}">
-            <div class="form-text">Si lo dejas vacío, se usa la fecha de adquisición.</div></div>
-            <div class="col-sm-4"><label for="af-vida" class="form-label">Vida útil (meses)</label>
-            <input id="af-vida" name="vida_util_meses" type="number" class="form-control" min="0" max="600" value="{}">
-            <div class="form-text">Usa 0 para un bien no depreciable.</div></div>"#,
-            e(valores["inicio_depreciacion"].as_str().unwrap_or("")),valores["vida_util_meses"].as_u64().map_or_else(String::new,|v|v.to_string())).unwrap();
-        for (clave, titulo) in [
-            ("costo", "Costo de adquisición"),
-            ("valor_residual", "Valor residual"),
-        ] {
-            let valor = valores[clave].as_u64().map_or_else(
-                || {
-                    if clave == "valor_residual" {
-                        "0.00".into()
-                    } else {
-                        String::new()
-                    }
-                },
-                importe,
-            );
-            write!(campos,r#"<div class="col-sm-4"><label for="af-{clave}" class="form-label">{titulo}</label><input id="af-{clave}"
-                name="{clave}" type="number" min="0" max="1000000000" step="0.01" class="form-control" value="{valor}" {}></div>"#,
-                if clave=="costo"{"required"}else{""}).unwrap();
-        }
-        write!(campos,r#"<div class="col-12"><label for="af-descripcion" class="form-label">Descripción</label>
-            <textarea class="form-control" id="af-descripcion" name="descripcion" maxlength="500" rows="2">{}</textarea></div>"#,
-            e(valores["descripcion"].as_str().unwrap_or(""))).unwrap();
+        campos.push_str(&ficha_bien(s, valores, editar, hoy, contabilidad));
         String::new()
     } else if s.0 == "movimientos" {
         write!(campos,r#"<div class="col-sm-6">{}</div><div class="col-sm-6">{}</div>
@@ -1256,29 +1302,32 @@ fn formulario(s: Seccion, registro: Option<(u64, &Value)>, hoy: &str) -> Result<
                     .filter(|(estado, _)| estados.contains(estado)),
             )
             .collect();
-        write!(campos,r#"<div class="col-sm-6">{}</div><div class="col-sm-6 af-costo-orden">
+        write!(campos,r#"<div class="col-12"><p class="mb-0"><strong>{} · {}</strong></p></div>
+            <div class="col-sm-6">{}</div><div class="col-sm-6 af-costo-orden">
             <label class="form-label" for="af-costo">Costo de mantenimiento</label><input class="form-control" id="af-costo"
                 name="costo_mantenimiento" type="number" min="0" max="1000000000" step="0.01"></div>
-            <div class="col-12"><label class="form-label" for="af-resultado">Resultado</label>
+            <div class="col-12"><label class="form-label" for="af-resultado">Resultado o motivo de cancelación</label>
             <textarea id="af-resultado" name="resultado" class="form-control" maxlength="500" rows="3">{}</textarea></div>"#,
-            selector_estatico("estado","Estado",&opciones,"",true),e(valores["resultado"].as_str().unwrap_or(""))).unwrap();
+            e(valores["codigo_activo"].as_str().unwrap_or("")),e(valores["activo"].as_str().unwrap_or("")),selector_estatico("estado","Estado",&opciones,"",true),e(valores["resultado"].as_str().unwrap_or(""))).unwrap();
         String::new()
     } else {
         write!(campos,r#"<div class="col-sm-6">{}</div><div class="col-sm-6">{}</div>
             <div class="col-sm-6"><label for="af-fecha" class="form-label">Fecha programada</label>
-            <input name="fecha_programada" id="af-fecha" type="date" class="form-control" required></div>
-            <div class="col-12"><label class="form-label" for="af-detalle">Detalle</label>
+            <input name="fecha_programada" id="af-fecha" type="date" class="form-control" value="{}" required></div>
+            <div class="col-12"><label class="form-label" for="af-detalle">Trabajo solicitado</label>
             <textarea name="detalle" id="af-detalle" class="form-control" maxlength="500" rows="3" required></textarea></div>"#,
             selector_remoto(s,"activos","id_activo","Activo",None),
-            selector_estatico("tipo","Mantenimiento",&[("preventivo","Preventivo"),("correctivo","Correctivo")],"preventivo",true)).unwrap();
+            selector_estatico("tipo","Tipo de mantenimiento",&[("preventivo","Preventivo"),("correctivo","Correctivo")],"preventivo",true),e(hoy)).unwrap();
         String::new()
     };
+    let guardar = if editar { "Guardar cambios" } else { "Registrar" };
+    let (atributos, cuerpo) = if s.0 == "activos" { ("data-usuario-form data-ficha-activo", "card-body") } else { ("", "card-body row g-3") };
     Ok(format!(
         r#"<div class="app-content py-3"><div class="container-fluid"><form method="post" action="{accion}"
-        class="card ficha-activo-fijo" data-ajax-form data-ajax-action data-ajax-urlencoded data-ajax-destino="{ruta}">
-        <h1 class="card-header fs-5">{titulo}</h1><div class="card-body row g-3">{campos}</div>
-        <div class="card-footer d-flex flex-wrap gap-2 align-items-center">{estado}<div class="ms-auto d-flex gap-2">
-        <a class="btn btn-outline-secondary" href="{ruta}" data-ajax-close>Cancelar</a><button class="btn btn-primary">Guardar</button></div>
+        class="card ficha-activo-fijo" {atributos} data-ajax-form data-ajax-action data-ajax-urlencoded data-ajax-destino="{ruta}">
+        <h1 class="card-header fs-5">{titulo}</h1><div class="{cuerpo}">{campos}</div>
+        <div class="card-footer ficha-acciones d-flex flex-wrap gap-2 align-items-center">{estado}<div class="ms-auto d-flex gap-2">
+        <a class="btn btn-outline-secondary" href="{ruta}" data-ajax-close>Cancelar</a><button class="btn btn-primary"><i class="bi bi-check2 me-1" aria-hidden="true"></i>{guardar}</button></div>
         </div></form></div></div>"#
     ))
 }
@@ -1305,7 +1354,8 @@ async fn formulario_nuevo(
         false,
         move |db, sesion| {
             let (hoy, _) = super::panel::infraestructura::fecha(db)?;
-            sesion.pagina(db, s.3, s.4, &formulario(s, None, &hoy)?)
+            let contabilidad = if s.0 == "activos" { contabilidad_ficha(db,sesion.empresa,None)? } else { Value::Null };
+            sesion.pagina(db, s.3, s.4, &formulario(s, None, &hoy, &contabilidad)?)
         },
     )
     .await
@@ -1327,11 +1377,12 @@ async fn formulario_editar(
         move |db, sesion| {
             let contexto = ContextoActivo::web(db, &sesion)?;
             let fila = registro(db, &contexto, s, id)?;
+            let contabilidad = if s.0 == "activos" { contabilidad_ficha(db,sesion.empresa,Some(id))? } else { Value::Null };
             sesion.pagina(
                 db,
                 "Actualizar registro",
                 s.4,
-                &formulario(s, Some((id, &fila)), "")?,
+                &formulario(s, Some((id, &fila)), "", &contabilidad)?,
             )
         },
     )
@@ -1379,6 +1430,26 @@ async fn opciones(
                 (id,texto)
             }).collect::<Vec<_>>();
             return Ok(selectores::respuesta_catalogo(filas,inicial));
+        }
+        if s.0=="activos" && origen=="subtipos" {
+            argumentos.extend([(&patron).into(),patron.into(),inicio.into()]);
+            let filas:Vec<(u64,String,String,String,Option<u64>)>=db.exec("SELECT sub.id,CONCAT(sub.codigo,' · ',sub.nombre),tipo.nombre,grupo.nombre,sub.vida_util_meses
+                FROM af_catalogos sub JOIN af_catalogos tipo ON tipo.id_empresa=sub.id_empresa AND tipo.id=sub.id_padre
+                JOIN af_catalogos grupo ON grupo.id_empresa=tipo.id_empresa AND grupo.id=tipo.id_padre
+                WHERE sub.id_empresa=? AND sub.clase='subtipos' AND sub.activo AND (LOWER(sub.codigo) LIKE ? ESCAPE '!' OR LOWER(sub.nombre) LIKE ? ESCAPE '!')
+                ORDER BY sub.nombre,sub.id LIMIT 21 OFFSET ?",Params::Positional(argumentos))?;
+            return Ok(selectores::respuesta_opciones(filas.into_iter().map(|(id,text,tipo,grupo,vida)|json!({"id":id.to_string(),"text":text,"tipo":tipo,"grupo":grupo,"vida_util_meses":vida})).collect(),inicial));
+        }
+        if s.0=="activos" && origen=="compras" {
+            argumentos.push(sesion.sucursal()?.into());
+            argumentos.extend([(&patron).into(),patron.into(),inicio.into()]);
+            let fecha=db.sql("CAST(fecha AS CHAR)","CAST(fecha AS TEXT)");
+            let filas:Vec<(u64,String,String,String,u64)>=db.exec(format!("SELECT com_documentos.id,CONCAT(numero,' · ',tercero),tercero,{fecha},
+                GREATEST(0,COALESCE((SELECT SUM(l.subtotal) FROM com_lineas l WHERE l.id_empresa=com_documentos.id_empresa AND l.id_documento=com_documentos.id AND l.id_operacion IS NULL),0)
+                -COALESCE((SELECT SUM(a.costo) FROM af_activos a WHERE a.id_empresa=com_documentos.id_empresa AND a.id_sucursal=com_documentos.id_sucursal AND a.id_compra=com_documentos.id),0))
+                FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND {} AND (LOWER(numero) LIKE ? ESCAPE '!' OR LOWER(tercero) LIKE ? ESCAPE '!')
+                ORDER BY tercero,id LIMIT 21 OFFSET ?",escrituras::origen_compra()),Params::Positional(argumentos))?;
+            return Ok(selectores::respuesta_opciones(filas.into_iter().map(|(id,text,proveedor,fecha,disponible)|json!({"id":id.to_string(),"text":text,"proveedor":proveedor,"fecha":fecha,"disponible":disponible})).collect(),inicial));
         }
         let (sql,codigo,nombre)=match origen.as_str(){
             "activos"=>{
@@ -1682,15 +1753,36 @@ mod pruebas {
         for ((clave, _, _, _), permiso) in SECCIONES.iter().zip(PERMISOS) {
             assert_eq!(ruta_menu(permiso), Some(format!("{BASE}/{clave}").as_str()));
         }
-        let nuevo = formulario(seccion("activos").unwrap(), None, "2026-12-06").unwrap();
+        let nuevo = formulario(seccion("activos").unwrap(), None, "2026-12-06", &Value::Null).unwrap();
         assert!(nuevo.contains("/activos-fijos/activos/opciones/subtipos"));
         assert!(nuevo.contains(r#"name="fecha_adquisicion" value="2026-12-06""#));
+        assert!(nuevo.contains("Si lo dejas vacío, se usa la vida útil del subtipo."));
+        assert!(nuevo.contains("bi-check2 me-1"));
+        assert!(nuevo.contains(">Registrar</button>"));
+        assert!(nuevo.contains(r#"required autofocus"#));
+        for tab in ["general", "adquisicion", "contabilidad"] {
+            assert!(nuevo.contains(&format!(r#"data-usuario-tab="{tab}""#)));
+            assert!(nuevo.contains(&format!(r#"data-usuario-panel="{tab}""#)));
+        }
+        assert!(nuevo.contains("Depreciación acumulada (USD)"));
+        assert!(nuevo.contains("Subtotal disponible para capitalizar"));
+        assert!(nuevo.contains("data-af-contabilidad"));
+        assert!(nuevo.contains(r#"data-select2-placeholder="Seleccionar" data-select2-url="/activos-fijos/activos/opciones/compras""#));
+        let activo = json!({"id":1,"estado":"activo","codigo":"AF001","nombre":"Equipo","costo":125000,"valor_residual":10000});
+        let ficha = formulario(seccion("activos").unwrap(), Some((1, &activo)), "", &Value::Null).unwrap();
+        assert!(ficha.contains(">Guardar cambios</button>"));
+        assert!(ficha.contains(r#"value="1250.00""#));
+        assert!(!ficha.contains(r#"name="id_compra""#));
+        assert!(!ficha.contains(r#"name="fecha_adquisicion""#));
         let baja = json!({"id":1,"estado":"baja"});
-        assert!(formulario(seccion("activos").unwrap(), Some((1, &baja)), "").is_err());
+        assert!(formulario(seccion("activos").unwrap(), Some((1, &baja)), "", &Value::Null).is_err());
         let orden = json!({"id":2,"estado":"en_proceso"});
-        let editar = formulario(seccion("ordenes").unwrap(), Some((2, &orden)), "").unwrap();
+        let editar = formulario(seccion("ordenes").unwrap(), Some((2, &orden)), "", &Value::Null).unwrap();
         assert!(editar.contains(r#"value="completada""#));
         assert!(!editar.contains(r#"value="en_proceso""#));
+        assert!(editar.contains("Resultado o motivo de cancelación"));
+        let mantenimiento = formulario(seccion("ordenes").unwrap(), None, "2026-12-06", &Value::Null).unwrap();
+        assert!(mantenimiento.contains(r#"value="2026-12-06" required"#));
         assert!(transiciones("cancelada").is_empty());
     }
 }

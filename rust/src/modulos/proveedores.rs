@@ -62,6 +62,7 @@ pub fn rutas() -> Router<Estado> {
         .route("/proveedores/{id}/eliminar", post(eliminar))
         .route("/proveedores/documentos/liquidaciones-de-compra", get(liquidaciones))
         .route("/proveedores/documentos/liquidaciones-de-compra/{id}",get(liquidacion_detalle))
+        .merge(super::directorios_api::rutas_proveedores())
         .layer(DefaultBodyLimit::max(archivos::LIMITE_PETICION))
 }
 
@@ -403,7 +404,7 @@ async fn modificar(
     }
 }
 
-fn guardar(
+pub(super) fn guardar(
     db: &mut Conexion,
     empresa: u64,
     usuario: u64,
@@ -418,13 +419,15 @@ fn guardar(
     };
     let marca = marca(db);
     let mut perfil = serde_json::Map::new();
+    let mut contacto_anterior = (None::<String>,None::<String>,None::<String>);
     if let Some(id) = id {
-        let anterior: Option<(u64, Option<String>)> = db.exec_first(
-            "SELECT id,perfil FROM erp_proveedores
+        let anterior: Option<(u64, Option<String>,Option<String>,Option<String>,Option<String>)> = db.exec_first(
+            "SELECT id,perfil,email,telefono,direccion FROM erp_proveedores
             WHERE id_empresa = ? AND id = ? AND deleted_at IS NULL FOR UPDATE",
             (empresa, id),
         )?;
-        let (_, anterior) = anterior.ok_or(ErrorEscritura::NoExiste)?;
+        let (_, anterior,email,telefono,direccion) = anterior.ok_or(ErrorEscritura::NoExiste)?;
+        contacto_anterior=(email,telefono,direccion);
         if let Some(anterior) = anterior {
             let valor: Value =
                 serde_json::from_str(&anterior).map_err(|_| ErrorEscritura::Almacenamiento)?;
@@ -454,7 +457,11 @@ fn guardar(
     }
     perfil.extend(datos.perfil.as_object().expect("perfil validado").clone());
     let perfil = Value::Object(perfil).to_string();
-    let (correo, telefono, direccion) = (campo("email"), campo("telefono"), campo("direccion"));
+    let (correo_persona,telefono_persona,direccion_persona):(Option<String>,Option<String>,Option<String>)=db.exec_first("SELECT email,telefono,direccion FROM personas WHERE id=?",(persona,))?.ok_or(ErrorEscritura::Almacenamiento)?;
+    let contacto = |clave,persona:Option<String>,anterior:Option<String>| {
+        if datos.persona.iter().any(|(nombre,_)| *nombre==clave) {campo(clave).map(str::to_owned)} else {persona.or(anterior)}
+    };
+    let (correo, telefono, direccion) = (contacto("email",correo_persona,contacto_anterior.0),contacto("telefono",telefono_persona,contacto_anterior.1),contacto("direccion",direccion_persona,contacto_anterior.2));
     let id = if let Some(id) = id {
         db.exec_drop(&format!("UPDATE erp_proveedores SET id_persona = ?,tipo_identificacion = ?,identificacion = ?,
             nombre = ?,email = ?,telefono = ?,direccion = ?,activo = ?,perfil = ?,id_usuario_modificacion = ?,updated_at = {marca}
