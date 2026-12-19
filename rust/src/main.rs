@@ -1,4 +1,5 @@
 mod consola;
+mod catastro_sri;
 mod credenciales;
 mod identificacion;
 mod laravel;
@@ -50,6 +51,9 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         }
         Some(comando) if comando == "consultar-persona" && argumentos.next().is_none() => {
             personas::consultar(io::stdin().lock(), io::stdout().lock())?;
+        }
+        Some(comando) if comando == "catastro-sri" => {
+            catastro_sri::ejecutar(argumentos)?;
         }
         Some(comando) if comando == "resolver-permisos" && argumentos.next().is_none() => {
             permisos::resolver(io::stdin().lock(), io::stdout().lock())?;

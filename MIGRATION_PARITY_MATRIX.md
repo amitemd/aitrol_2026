@@ -1,5 +1,13 @@
 # Matriz de paridad HTTP
 
+## Consulta de catastro en el registro de empresas · 19 de diciembre de 2026
+
+| Flujo nativo | Evidencia |
+| --- | --- |
+| POST `/empresa-inicial/consultar-ruc` | Consulta indexada por identificación de 10 o 13 dígitos, sesión de alta inicial vigente, origen validado y datos editables. Comprobación con PostgreSQL descartable de la consulta y el rechazo de usuarios no habilitados. |
+| GET `/` durante el alta inicial | Validación bajo el campo y consulta automática al perder el foco según el formato. JavaScript conserva datos escritos manualmente, evita búsqueda vacía y descarta resultados de una identificación anterior. |
+| CLI `catastro-sri actualizar`, `cargar`, `estado` | Catastro oficial provincial con índices privados de búsqueda binaria, carga CSV/TXT/ZIP y sustitución atómica por provincia. Pruebas Rust con registros ficticios y preservación de la versión anterior ante un archivo inválido. |
+
 ## Asistente inicial y acceso localizado · 19 de diciembre de 2026
 
 | Flujo nativo | Evidencia |

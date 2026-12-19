@@ -1,5 +1,13 @@
 # Estado de la migración
 
+## Catastro de RUC para el alta inicial · 19 de diciembre de 2026
+
+El alta inicial nativa consulta el catastro al salir del campo de identificación. Un campo vacío no genera solicitudes; se aceptan diez dígitos de cédula o trece de RUC y se muestra el error de formato debajo del campo. Para una cédula se busca el RUC correspondiente con sufijo 001 y solo se completa el RUC si se encuentra en el catastro. Los campos disponibles quedan editables para confirmar el registro. La consulta muestra el estado, los datos de actividad y establecimiento, la provincia fuente y la antigüedad de la carga. Las respuestas anteriores se descartan cuando cambia la identificación.
+
+El comando nativo `aitrol catastro-sri actualizar` descarga los ZIP de las 24 provincias publicados en el [portal de datos abiertos del SRI](https://www.sri.gob.ec/datasets). También admite actualizar una provincia, cargar un ZIP, CSV o TXT previamente descargado con `aitrol catastro-sri cargar provincia archivo.zip` y consultar el avance con `aitrol catastro-sri estado`. Los índices se conservan en `storage/app/private/catastro-sri`, independientemente de la base contable; una actualización inválida preserva el índice anterior. El servicio y el comando deben utilizar la misma raíz de proyecto.
+
+La suite Rust obtuvo 148 pruebas aprobadas y 36 omitidas por defecto. La integración del alta inicial en PostgreSQL descartable confirmó sesión, origen, rechazo del formato incorrecto, recuperación del RUC y rechazo de la cuenta desactivada, sin asociar una empresa durante la consulta. Las pruebas de datos ficticios cubrieron el formato provincial separado por barras, codificación Windows-1252, ZIP comprimido y actualización de índices. El ejecutable compilado completó los comandos de ayuda, carga y estado con un directorio de prueba. La prueba JavaScript confirmó el evento de pérdida de foco, los valores vacíos e inválidos, el autocompletado y la conservación de ediciones manuales. La descarga real del catastro y publicación de la versión siguen pendientes en el servidor.
+
 ## Alta guiada, idiomas y galería del acceso · 19 de diciembre de 2026
 
 La configuración inicial nativa permite registrar la empresa con el RUC y la razón social, dejando los datos de contacto como opcionales. El asistente añade categorías y plantillas contables de bienes y servicios vinculadas al plan de cuentas existente, sin sustituir configuraciones de la empresa. La entrada al panel requiere siete comprobaciones operativas y admite un catálogo sin productos. El panel ofrece accesos guiados según los permisos vigentes; el primer producto puede recibir una categoría recomendada, unidad sugerida y código automático.

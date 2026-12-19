@@ -361,6 +361,10 @@ fn u32_en(b: &[u8], i: usize) -> Option<usize> {
 
 impl<'a> Libro<'a> {
     fn abrir(datos: &'a [u8]) -> Result<Self, &'static str> {
+        Self::abrir_con_nombres(datos, false)
+    }
+
+    fn abrir_con_nombres(datos: &'a [u8], tabulares: bool) -> Result<Self, &'static str> {
         let abrir = || -> Option<Self> {
             let ultimo = datos.len().checked_sub(22)?;
             let fin = (datos.len().saturating_sub(65_557)..=ultimo)
@@ -387,7 +391,13 @@ impl<'a> Libro<'a> {
                     return None;
                 }
                 let largo = usize::from(u16_en(datos, pos + 28)?);
-                let nombre = std::str::from_utf8(datos.get(pos + 46..pos + 46 + largo)?).ok()?;
+                let nombre_bytes = datos.get(pos + 46..pos + 46 + largo)?;
+                let nombre = match std::str::from_utf8(nombre_bytes) {
+                    Ok(nombre) => nombre,
+                    // Los catastros antiguos pueden llevar nombres ZIP en CP437.
+                    Err(_) if tabulares => std::str::from_utf8(nombre_bytes.get(largo.checked_sub(4)?..)?).unwrap_or(""),
+                    Err(_) => return None,
+                };
                 let entrada = Entrada {
                     inicio: u32_en(datos, pos + 42)?,
                     comprimido: u32_en(datos, pos + 20)?,
@@ -435,6 +445,32 @@ impl<'a> Libro<'a> {
         }
         Ok(xml)
     }
+}
+
+/// Lee los archivos tabulares del ZIP sin extraer nombres o rutas al disco.
+pub(crate) fn tabulares_zip(
+    datos: &[u8],
+    limite: usize,
+    mut procesar: impl FnMut(&[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let invalido = |mensaje: &'static str| std::io::Error::new(std::io::ErrorKind::InvalidData, mensaje);
+    let zip = Libro::abrir_con_nombres(datos, true).map_err(invalido)?;
+    let mut restante = limite;
+    let mut encontrados = 0;
+    for (nombre, entrada) in &zip.entradas {
+        let nombre = nombre.to_ascii_lowercase();
+        if !nombre.ends_with(".txt") && !nombre.ends_with(".csv") {
+            continue;
+        }
+        let contenido = zip.descomprimir(*entrada, restante).map_err(invalido)?;
+        restante -= contenido.len();
+        procesar(&contenido)?;
+        encontrados += 1;
+    }
+    if encontrados == 0 {
+        return Err(invalido("El ZIP no contiene archivos CSV o TXT."));
+    }
+    Ok(())
 }
 
 pub(crate) fn archivos_zip<const N: usize>(

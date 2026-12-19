@@ -76,7 +76,19 @@ pub fn empresa_inicial(
         )
         .unwrap();
     }
-    contenido.push_str(r#"<form method="post" action="/empresa-inicial" class="access-form" data-empresa-inicial>"#);
+    write!(contenido, r#"<form method="post" action="/empresa-inicial" class="access-form" data-empresa-inicial
+        data-ruc-url="/empresa-inicial/consultar-ruc" data-ruc-invalido="{}" data-ruc-buscando="{}"
+        data-ruc-encontrado="{}" data-ruc-sin-catastro="{}" data-ruc-no-encontrado="{}"
+        data-ruc-no-asociado="{}" data-ruc-error-consulta="{}" data-ruc-requiere-completo="{}">"#,
+        texto(idioma, "Escribe exactamente 10 o 13 dígitos numéricos."),
+        texto(idioma, "Buscando en el catastro del SRI…"),
+        texto(idioma, "Datos encontrados. Revisa la información antes de registrar."),
+        texto(idioma, "El catastro aún no está cargado. Puedes escribir los datos manualmente."),
+        texto(idioma, "No encontramos ese RUC en las provincias cargadas. Puedes consultar el SRI o completar los datos."),
+        texto(idioma, "No encontramos un RUC asociado a esa cédula en las provincias cargadas. Escribe el RUC completo de 13 dígitos."),
+        texto(idioma, "No pudimos consultar el catastro. Puedes completar los datos manualmente o volver a intentar."),
+        texto(idioma, "Para registrar la empresa necesitas el RUC de 13 dígitos.")
+    ).unwrap();
     for campo in crate::modulos::empresas::CAMPOS {
         let clave = campo.clave;
         if clave == "nombre_comercial" {
@@ -88,14 +100,17 @@ pub fn empresa_inicial(
         let etiqueta = texto(idioma, campo.etiqueta);
         let valor = escapar(datos.get(clave).map_or("", String::as_str));
         let obligatorio = if campo.requerido { "required" } else { "" };
+        let maximo = if clave == "ruc" { 32 } else { campo.limite };
         let formato = if clave == "ruc" {
-            r#"inputmode="numeric" pattern="[0-9]{13}""#
+            r#"inputmode="numeric" pattern="[0-9]{10}(?:[0-9]{3})?""#
         } else {
             ""
         };
         let error = mensaje.filter(|(campo, _)| *campo == clave);
         let accesibilidad = if error.is_some() {
             format!(r#"aria-invalid="true" aria-describedby="{clave}-error""#)
+        } else if clave == "ruc" {
+            r#"aria-describedby="ruc-ayuda ruc-consulta-estado""#.into()
         } else {
             String::new()
         };
@@ -104,7 +119,7 @@ pub fn empresa_inicial(
             r#"<div class="access-field"><label for="{clave}">{etiqueta}</label>
             <input id="{clave}" name="{clave}" type="{}" maxlength="{}" value="{valor}"
             {obligatorio} {formato} {accesibilidad}>"#,
-            campo.tipo, campo.limite
+            campo.tipo, maximo
         )
         .unwrap();
         if let Some((_, aviso)) = error {
@@ -114,9 +129,28 @@ pub fn empresa_inicial(
                 texto(idioma, aviso)
             )
             .unwrap();
-        } else if clave == "ruc" || clave == "razon_social" {
+        } else if clave == "razon_social" {
             write!(contenido, r#"<small class="access-field-help">{}</small>"#,
-                texto(idioma, if clave == "ruc" { "Escribe los 13 dígitos del RUC de tu empresa." } else { "Escribe el nombre registrado en el RUC." })).unwrap();
+                texto(idioma, "Escribe el nombre registrado en el RUC.")).unwrap();
+        }
+        if clave == "ruc" {
+            write!(contenido, r#"<small id="ruc-ayuda" class="access-field-help">{}</small>
+                <p id="ruc-consulta-estado" class="access-ruc-status" role="status" aria-live="polite" hidden></p>
+                <details class="access-company-extra access-ruc-detalle" data-ruc-detalle hidden><summary>{}</summary><dl class="mb-0 mt-2">"#,
+                texto(idioma, "Escribe 10 dígitos de cédula o 13 de RUC. La búsqueda se realiza al salir del campo."),
+                texto(idioma, "Información del catastro SRI")).unwrap();
+            for (campo, etiqueta) in [
+                ("razon_social", "Razón social"), ("estado", "Estado del contribuyente"),
+                ("tipo", "Tipo de contribuyente"), ("regimen", "Régimen tributario"),
+                ("obligado", "Obligado a llevar contabilidad"), ("actividad", "Actividad económica"),
+                ("numero_establecimiento", "Establecimiento consultado"), ("ubicacion", "Ubicación"),
+                ("fecha_actualizacion", "Fecha de actualización del contribuyente"),
+                ("fuente", "Provincia del catastro"), ("dias_desde_carga", "Días desde la carga del catastro"),
+            ] {
+                write!(contenido, r#"<div data-ruc-fila="{campo}" hidden><dt>{}</dt><dd class="mb-2" data-ruc-valor></dd></div>"#, texto(idioma, etiqueta)).unwrap();
+            }
+            write!(contenido, r#"</dl></details><a class="d-inline-block mt-2" href="{}" target="_blank" rel="noopener noreferrer">{}</a>"#,
+                crate::catastro_sri::PORTAL, texto(idioma, "Verificar RUC en el SRI")).unwrap();
         }
         contenido.push_str("</div>");
     }
@@ -135,7 +169,7 @@ pub fn empresa_inicial(
         texto(idioma, "Cerrar sesión")
     )
     .unwrap();
-    pagina(idioma, &titulo, &contenido, "")
+    pagina(idioma, &titulo, &contenido, r#"<script src="/empresa-catastro.js?v=1" defer></script>"#)
 }
 
 pub fn cambio_inicial(
@@ -391,6 +425,11 @@ mod pruebas {
         assert!(html.contains(r#"aria-describedby="ruc-error""#));
         assert!(html.contains("Empresa &quot;Matriz&quot;"));
         assert!(html.contains(r#"action="/logout""#));
+        assert!(html.contains(r#"data-ruc-url="/empresa-inicial/consultar-ruc""#));
+        assert!(html.contains(r#"pattern="[0-9]{10}(?:[0-9]{3})?""#));
+        assert!(html.contains(r#"id="ruc" name="ruc" type="text" maxlength="32""#));
+        assert!(html.contains("ruc-consulta-estado"));
+        assert!(html.contains("/empresa-catastro.js"));
     }
 
     #[test]

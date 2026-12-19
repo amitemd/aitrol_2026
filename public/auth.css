@@ -418,6 +418,13 @@
 .access-company-extra { border: 1px solid #385371; border-radius: .65rem; padding: .85rem; color: #d1e3f6; }
 .access-company-extra summary { cursor: pointer; font-weight: 600; }
 .access-field-help { display: block; color: #b5c7db; margin-top: .4rem; line-height: 1.4; }
+.access-ruc-status { margin: .45rem 0 0; font-size: .82rem; color: #b5c7db; line-height: 1.45; }
+.access-ruc-status.is-error { color: #ffafba; }
+.access-ruc-status.is-success { color: #a2e3bd; }
+.access-ruc-detalle { margin-top: .75rem; font-size: .84rem; overflow-wrap: anywhere; }
+.access-ruc-detalle dt { color: #e5effc; }
+.access-ruc-detalle dd { color: #b5c7db; }
+.access-ruc-status[hidden], .access-ruc-detalle[hidden], .access-ruc-detalle [hidden] { display: none; }
 .access-logout-button {
     width: 100%;
     min-height: 2.8rem;

@@ -453,6 +453,7 @@ async fn rutas_con_base(
             get(mostrar_cambio_inicial).post(guardar_cambio_inicial),
         )
         .route("/empresa-inicial", post(registrar_empresa))
+        .route("/empresa-inicial/consultar-ruc", post(consultar_ruc_empresa))
         .route("/idioma", post(cambiar_idioma))
         .route("/forgot-password", get(recuperacion))
         .route("/logout", post(salir))
@@ -611,6 +612,43 @@ async fn pagina(State(estado): State<Estado>, headers: HeaderMap) -> Response {
             idioma,
             "No se pudo consultar la cuenta.",
         ),
+    }
+}
+
+async fn consultar_ruc_empresa(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Form(datos): Form<HashMap<String, String>>,
+) -> Response {
+    if !origen_valido(&estado, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(id) = id_sesion(&estado, &headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let Some(ruc) = datos.get("ruc").and_then(|ruc| crate::catastro_sri::ruc_consulta(ruc)) else {
+        return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"estado":"invalido"}))).into_response();
+    };
+    let dir = crate::catastro_sri::directorio(&estado.raiz_proyecto);
+    let base = estado.base.clone();
+    let resultado = tokio::task::spawn_blocking(move || -> Result<Response, StatusCode> {
+        let mut db = Conexion::abrir(base).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let habilitado: Option<bool> = db.exec_first(
+            "SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND activo AND NOT debe_cambiar_clave AND id_empresa IS NULL)", (id,),
+        ).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        if habilitado != Some(true) { return Err(StatusCode::FORBIDDEN); }
+        let consulta = crate::catastro_sri::buscar(&dir, &ruc).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let respuesta = match consulta.ficha {
+            Some(ficha) => json!({"estado":"encontrado", "datos": ficha.formulario(&ruc), "provincias": consulta.provincias}),
+            None if consulta.provincias == 0 => json!({"estado":"sin_catastro", "provincias": 0}),
+            None => json!({"estado":"no_encontrado", "provincias": consulta.provincias}),
+        };
+        Ok(Json(respuesta).into_response())
+    }).await;
+    match resultado {
+        Ok(Ok(respuesta)) => respuesta,
+        Ok(Err(status)) => status.into_response(),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
 
@@ -1153,6 +1191,65 @@ mod pruebas {
             memoria: Arc::new(Mutex::new(Memoria::default())),
             verificaciones: Arc::new(Semaphore::new(1)),
         }
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test]
+    #[ignore = "requiere el PostgreSQL local descartable aitrol_pruebas"]
+    async fn consulta_catastro_de_empresa_inicial_exige_sesion_y_no_modifica_la_empresa() {
+        let perfil = std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+        let valores: HashMap<_, _> = dotenvy::from_path_iter(perfil).unwrap().map(Result::unwrap).collect();
+        assert_eq!(valores["DB_HOST"], "127.0.0.1");
+        assert_eq!(valores["DB_DATABASE"], "aitrol_pruebas");
+        let base = configurar_base(&valores).unwrap();
+        let mut db = Conexion::abrir(base.clone()).unwrap();
+        let mut nonce = [0u8; 8];
+        getrandom::fill(&mut nonce).unwrap();
+        let nonce = u64::from_le_bytes(nonce);
+        let correo = format!("catastro-{nonce:x}@example.test");
+        let usuario = empresas::insertar_id(&mut db,
+            "INSERT INTO users (name,email,password,activo,debe_cambiar_clave) VALUES ('Prueba catastro',?,'sin uso',TRUE,FALSE)", (&correo,)).unwrap();
+        let raiz = std::env::temp_dir().join(format!("aitrol-catastro-http-{nonce:x}"));
+        let dir = crate::catastro_sri::directorio(&raiz);
+        std::fs::create_dir_all(&dir).unwrap();
+        let origen = raiz.join("prueba.txt");
+        std::fs::write(&origen, "NUMERO_RUC|RAZON_SOCIAL|ESTADO_CONTRIBUYENTE\n0912345678001|EMPRESA DE PRUEBA|ACTIVO\n").unwrap();
+        crate::catastro_sri::cargar(&dir, "Guayas", &origen).unwrap();
+        let mut estado = estado_prueba();
+        estado.base = base;
+        estado.raiz_proyecto = raiz.clone();
+        let token = "a".repeat(64);
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_static("127.0.0.1:8083"));
+        headers.insert(header::ORIGIN, HeaderValue::from_static("http://127.0.0.1:8083"));
+        let form = || Form(HashMap::from([("ruc".into(), "0912345678".into())]));
+        assert_eq!(consultar_ruc_empresa(State(estado.clone()), headers.clone(), form()).await.status(), StatusCode::UNAUTHORIZED);
+        estado.memoria.lock().unwrap().sesiones.insert(token.clone(), Sesion {
+            usuario, cambio_pendiente: false, fin: Instant::now() + SESION, contexto: None, busqueda_ambulatoria: None,
+        });
+        headers.insert(header::COOKIE, HeaderValue::from_str(&format!("{}={token}",estado.cookie)).unwrap());
+        let mut ajeno = headers.clone();
+        ajeno.insert(header::ORIGIN, HeaderValue::from_static("https://otro.example.test"));
+        assert_eq!(consultar_ruc_empresa(State(estado.clone()), ajeno, form()).await.status(), StatusCode::FORBIDDEN);
+        let invalido = Form(HashMap::from([("ruc".into(), "123".into())]));
+        assert_eq!(consultar_ruc_empresa(State(estado.clone()), headers.clone(), invalido).await.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let respuesta = consultar_ruc_empresa(State(estado.clone()), headers.clone(), form()).await;
+        assert_eq!(respuesta.status(), StatusCode::OK);
+        let cuerpo = axum::body::to_bytes(respuesta.into_body(), 32_768).await.unwrap();
+        let datos: serde_json::Value = serde_json::from_slice(&cuerpo).unwrap();
+        assert_eq!(datos["datos"]["ruc"], "0912345678001");
+        assert_eq!(datos["datos"]["campos"]["razon_social"], "EMPRESA DE PRUEBA");
+        assert_eq!(db.exec_first::<bool,_>("SELECT id_empresa IS NULL FROM users WHERE id=?", (usuario,)).unwrap(), Some(true));
+        db.exec_drop("UPDATE users SET activo=FALSE WHERE id=?", (usuario,)).unwrap();
+        assert_eq!(consultar_ruc_empresa(State(estado), headers, form()).await.status(), StatusCode::FORBIDDEN);
+        db.exec_drop("DELETE FROM users WHERE id=?", (usuario,)).unwrap();
+        std::fs::remove_file(origen).unwrap();
+        std::fs::remove_file(dir.join("guayas.ruc")).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+        std::fs::remove_dir(dir.parent().unwrap()).unwrap();
+        std::fs::remove_dir(dir.parent().unwrap().parent().unwrap()).unwrap();
+        std::fs::remove_dir(raiz.join("storage")).unwrap();
+        std::fs::remove_dir(raiz).unwrap();
     }
 
     #[tokio::test]
