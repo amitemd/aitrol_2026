@@ -5,7 +5,9 @@
 .listado-cabecera-titulo { min-width: 0; }
 
 @media (max-width: 767.98px) {
-    .listado-cabecera-alta {
+    .listado-cabecera-acciones { flex: 0 0 auto; }
+    .listado-cabecera-alta,
+    .listado-cabecera-accion {
         display: inline-grid;
         flex: 0 0 auto;
         place-items: center;

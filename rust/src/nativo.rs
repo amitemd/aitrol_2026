@@ -3552,7 +3552,7 @@ mod pruebas {
         use std::io::{Read, Write};
 
         let perfil = std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
-        let valores: HashMap<_, _> = dotenvy::from_path_iter(perfil).unwrap().map(Result::unwrap).collect();
+        let valores: HashMap<_, _> = dotenvy::from_path_iter(&perfil).unwrap().map(Result::unwrap).collect();
         assert_eq!(valores["DB_HOST"], "127.0.0.1");
         assert_eq!(valores["DB_DATABASE"], "aitrol_pruebas");
         let base = Base::Postgres(crate::postgresql::Configuracion {
@@ -3628,6 +3628,22 @@ mod pruebas {
                 let valorar = format!("{valorar}&autoguardado=1&hosp_campos%5Btrauma%5D=Nota+trauma&hosp_antecedentes%5Bhabitos%5D=Ejemplo+habitos");
                 peticion("POST",&ruta_evento,&propia_sesion,&valorar,200);
                 let editor = format!("{emergencia}?estancia={urgente}&trabajo=ed-valoracion");
+                let ficha = format!("{emergencia}?estancia={urgente}");
+                let menu = peticion("GET",&ficha,&propia_sesion,"",200);
+                for texto in ["data-emergencia-selector", "data-emergencia-buscar", "Navegación rápida de Emergencia", "href=\"#resumen-estancia\"", "data-seccion-hospitalaria=\"ed-triaje\"", "data-seccion-hospitalaria=\"ed-historial\""] {
+                    assert!(menu.contains(texto), "Falta {texto}");
+                }
+                let consulta = peticion("GET",&format!("{editor}&consulta=ed-triaje"),&propia_sesion,"",200);
+                assert!(consulta.contains(r#"data-ficha-vista="dividida""#));
+                assert!(consulta.contains("Cerrar edición") && consulta.contains("Cerrar consulta"));
+                peticion("GET",&ficha,&ajena_sesion,"",404);
+                peticion("GET",&ficha,&restringida_sesion,"",403);
+                if let Some(destino) = std::env::var_os("AITROL_PRUEBA_VISTA_MOVIL") {
+                    let destino = std::path::PathBuf::from(destino);
+                    assert!(destino.starts_with(std::path::PathBuf::from(&perfil).parent().unwrap()));
+                    std::fs::write(destino.join("vista-emergencia-movil.html"),menu.split_once("\r\n\r\n").unwrap().1).unwrap();
+                    std::fs::write(destino.join("vista-emergencia-dividida-movil.html"),consulta.split_once("\r\n\r\n").unwrap().1).unwrap();
+                }
                 for (sufijo, marcas) in [("",3),("&nuevo_registro=1",0)] {
                     let html = peticion("GET",&format!("{editor}{sufijo}"),&propia_sesion,"",200);
                     let examen = html.split_once("data-ed-examen>").unwrap().1.split_once("</section>").unwrap().0;

@@ -478,15 +478,37 @@ pub(super) fn espacio_estancia(
         }
         html.push_str("</div></section>");
     }
+    let barra_secciones = if desde_emergencia {
+        format!(r#"<summary class="amb-selector-secciones-titulo">{}<strong class="hosp-emergencia-secciones-escritorio">Secciones hospitalarias</strong><strong class="hosp-emergencia-secciones-movil">Secciones</strong>{}</summary>"#,
+            super::vista::icono("grid"), super::vista::icono("chevron-down"))
+    } else {
+        super::ficha::barra("grid", "Secciones hospitalarias")
+    };
+    let selector_emergencia = if desde_emergencia { " data-emergencia-selector" } else { "" };
     write!(html, r#"</div></div><aside class="amb-stack amb-indice-clinico">
-        <details class="amb-selector-secciones" data-selector-ficha{abierta}>{}
-        <nav class="amb-card-grid" aria-label="Secciones hospitalarias">"#,
-        super::ficha::barra("grid", "Secciones hospitalarias")).unwrap();
+        <details class="amb-selector-secciones" data-selector-ficha{selector_emergencia}{abierta}>{barra_secciones}"#).unwrap();
+    if desde_emergencia {
+        write!(html, r#"<div class="hosp-emergencia-menu"><div class="hosp-emergencia-filtro">
+            <label for="emergencia-buscar-seccion">Secciones clínicas</label>
+            <div>{}<input id="emergencia-buscar-seccion" type="search" placeholder="Buscar sección" autocomplete="off" data-emergencia-buscar></div>
+        </div><p class="amb-muted hosp-emergencia-sin-secciones" role="status" data-emergencia-sin-secciones hidden>Sin secciones que coincidan.</p>"#, super::vista::icono("search")).unwrap();
+    }
+    html.push_str(r#"<nav class="amb-card-grid" aria-label="Secciones hospitalarias">"#);
     let destacada = |s: &&SeccionEstancia| desde_emergencia && s.clave == "farmacia";
     for seccion in secciones.iter().filter(destacada).chain(propias).chain(secciones.iter().filter(|s| !destacada(s))) {
         tarjeta_estancia(html, vista, seccion, principal, paralelo);
     }
-    html.push_str(r#"</nav></details></aside><div id="panel-consulta">"#);
+    html.push_str("</nav>");
+    if desde_emergencia { html.push_str("</div>"); }
+    html.push_str("</details>");
+    if desde_emergencia {
+        write!(html, r##"<nav class="hosp-emergencia-accesos" aria-label="Navegación rápida de Emergencia">
+            <a href="#resumen-estancia" class="hosp-emergencia-acceso">{0}<span>Resumen</span></a>
+            <a href="#panel-clinico" class="hosp-emergencia-acceso" data-emergencia-ir-registro>{1}<span>Registro</span></a>
+            <a href="#panel-consulta" class="hosp-emergencia-acceso" data-emergencia-ir-consulta>{2}<span>Consulta</span></a>
+        </nav>"##,super::vista::icono("contact"),super::vista::icono("clipboard2-plus"),super::vista::icono("eye")).unwrap();
+    }
+    html.push_str(r#"</aside><div id="panel-consulta">"#);
     if let Some(seccion) = consulta {
         let cerrar = vista.url(principal, None);
         abrir_panel(html, seccion.titulo, "Cerrar consulta", &cerrar, "eye");

@@ -475,6 +475,70 @@ for (const barra of barrasClinicas) {
 }
 
 const estanciaClinica = document.querySelector(".hosp-espacio-estancia");
+const selectorEmergencia = estanciaClinica?.querySelector("[data-emergencia-selector]");
+const pantallaEmergenciaMovil = window.matchMedia("(max-width: 740px)");
+if (selectorEmergencia) {
+    const indice = selectorEmergencia.closest(".amb-indice-clinico");
+    const buscador = selectorEmergencia.querySelector("[data-emergencia-buscar]");
+    const sinSecciones = selectorEmergencia.querySelector("[data-emergencia-sin-secciones]");
+    const normalizar = texto => texto.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "").trim();
+
+    function filtrarSecciones() {
+        const termino = pantallaEmergenciaMovil.matches ? normalizar(buscador.value) : "";
+        let visibles = 0;
+        for (const tarjeta of selectorEmergencia.querySelectorAll("[data-seccion-hospitalaria]")) {
+            tarjeta.hidden = !normalizar(tarjeta.querySelector(".amb-clinical-head strong").textContent).includes(termino);
+            if (!tarjeta.hidden) visibles++;
+        }
+        sinSecciones.hidden = visibles !== 0;
+    }
+
+    function ajustarNavegacion() {
+        selectorEmergencia.open = !pantallaEmergenciaMovil.matches && estanciaClinica.dataset.fichaVista !== "dividida";
+        buscador.value = "";
+        filtrarSecciones();
+    }
+
+    ajustarNavegacion();
+    pantallaEmergenciaMovil.addEventListener("change", ajustarNavegacion);
+    buscador.addEventListener("input", filtrarSecciones);
+    selectorEmergencia.addEventListener("toggle", () => {
+        if (!selectorEmergencia.open) {
+            buscador.value = "";
+            filtrarSecciones();
+        }
+    });
+    new MutationObserver(filtrarSecciones).observe(selectorEmergencia, { childList: true, subtree: true });
+    indice.addEventListener("click", evento => {
+        if (!pantallaEmergenciaMovil.matches) return;
+        const enlace = evento.target.closest("a");
+        if (!enlace) return;
+        selectorEmergencia.open = false;
+        if (enlace.matches(".hosp-emergencia-acceso")) {
+            const panel = document.getElementById(enlace.hash.slice(1));
+            if (!panel) return;
+            evento.preventDefault();
+            panel.scrollIntoView({ block: "start" });
+            const titulo = panel.querySelector("h2");
+            if (titulo) {
+                titulo.tabIndex = -1;
+                titulo.focus({ preventScroll: true });
+            }
+        }
+    });
+    document.addEventListener("pointerdown", evento => {
+        if (pantallaEmergenciaMovil.matches && selectorEmergencia.open && !indice.contains(evento.target)) {
+            selectorEmergencia.open = false;
+        }
+    });
+    indice.addEventListener("keydown", evento => {
+        if (pantallaEmergenciaMovil.matches && selectorEmergencia.open && evento.key === "Escape") {
+            evento.preventDefault();
+            selectorEmergencia.open = false;
+            selectorEmergencia.querySelector("summary").focus();
+        }
+    });
+}
 if (estanciaClinica) {
     let consultaEnCurso;
     estanciaClinica.addEventListener("click", async (evento) => {
@@ -502,7 +566,9 @@ if (estanciaClinica) {
             if (accesos) estanciaClinica.querySelector(".hosp-accesos-medicos")?.replaceWith(accesos);
             estanciaClinica.dataset.fichaVista = nueva.dataset.fichaVista;
             for (const selector of [".amb-selector-resumen", ".amb-selector-secciones"]) {
-                estanciaClinica.querySelector(selector).open = nueva.querySelector(selector).open;
+                const detalle = estanciaClinica.querySelector(selector);
+                detalle.open = detalle === selectorEmergencia && pantallaEmergenciaMovil.matches
+                    ? false : nueva.querySelector(selector).open;
             }
             const consulta = formulario.elements.namedItem("consulta_estancia");
             if (consulta) consulta.value = destino.searchParams.get("consulta") || "";

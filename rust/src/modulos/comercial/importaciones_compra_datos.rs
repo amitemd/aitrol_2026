@@ -32,6 +32,7 @@ pub(super) struct Expediente {
     pub numero: String,
     pub procedencia: String,
     pub embarque: Option<String>,
+    pub observacion: Option<String>,
     pub fecha: String,
     pub estado: String,
     pub asiento: Option<u64>,
@@ -101,7 +102,7 @@ pub(super) fn expediente(
     bloqueo: bool,
 ) -> Result<Expediente, Error> {
     let fecha = db.sql("CAST(fecha AS CHAR)", "CAST(fecha AS TEXT)");
-    let (orden,bodega,transito,numero,procedencia,embarque,fecha,estado,asiento):(u64,u64,u64,String,String,Option<String>,String,String,Option<u64>)=db.exec_first(format!("SELECT id_orden,id_bodega,id_cuenta_transito,numero,procedencia,referencia_embarque,{fecha},estado,id_asiento FROM com_importaciones_compra WHERE id_empresa=? AND id_sucursal=? AND id=?{}",if bloqueo{" FOR UPDATE"}else{""}),(a.empresa,a.sucursal,id))?.ok_or(NO_ENCONTRADO)?;
+    let (orden,bodega,transito,numero,procedencia,embarque,observacion,fecha,estado,asiento):(u64,u64,u64,String,String,Option<String>,Option<String>,String,String,Option<u64>)=db.exec_first(format!("SELECT id_orden,id_bodega,id_cuenta_transito,numero,procedencia,referencia_embarque,observacion,{fecha},estado,id_asiento FROM com_importaciones_compra WHERE id_empresa=? AND id_sucursal=? AND id=?{}",if bloqueo{" FOR UPDATE"}else{""}),(a.empresa,a.sucursal,id))?.ok_or(NO_ENCONTRADO)?;
     Ok(Expediente {
         orden,
         bodega,
@@ -109,6 +110,7 @@ pub(super) fn expediente(
         numero,
         procedencia,
         embarque,
+        observacion,
         fecha,
         estado,
         asiento,

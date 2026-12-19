@@ -53,14 +53,14 @@ pub(super) fn documento(titulo: &str, cuerpo: String) -> Html<String> {
     <link rel="stylesheet" href="/adminlte/css/adminlte-select2.min.css">
     <link rel="stylesheet" href="/aitrol-select2.css?v=20261218">
         <link rel="stylesheet" href="/ambulatorio.css?v=20261214-admision">
-        <link rel="stylesheet" href="/hospitalizacion.css?v=20261217-examen008">
+        <link rel="stylesheet" href="/hospitalizacion.css?v=20261219-movil">
         <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11.26.25/dist/sweetalert2.min.css" crossorigin="anonymous">
         <script src="/adminlte/js/jquery-3.7.1.min.js" defer></script>
     <script src="/adminlte/js/select2-4.0.13.full.min.js" defer></script>
     <script src="/selectores.js?v=20261218-select2" defer></script>
         <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.26.25/dist/sweetalert2.min.js" defer></script>
         <script src="/alertas.js" defer></script>
-    <script defer src="/ambulatorio-nativo.js?v=20261217-examen008"></script></head><body>{cuerpo}</body></html>"#
+    <script defer src="/ambulatorio-nativo.js?v=20261219-movil"></script></head><body>{cuerpo}</body></html>"#
     ))
 }
 
@@ -878,7 +878,7 @@ pub(super) fn portada_modulo(area: &str, titulo: &str, volver: &str, etiqueta: &
 }
 
 pub(super) fn encabezado_estancia(paciente: &str, datos: &[(&str, &str)], enlaces: &str, filiacion: &str) -> String {
-    let mut html = format!(r#"<section class="hosp-episode"><div><small>Estancia hospitalaria</small><h2>{}</h2><ul>"#, escapar(paciente));
+    let mut html = format!(r#"<section id="resumen-estancia" class="hosp-episode"><div><small>Estancia hospitalaria</small><h2>{}</h2><ul>"#, escapar(paciente));
     for &(etiqueta, valor) in datos {
         write!(html, "<li>{} <strong>{}</strong></li>", escapar(etiqueta), escapar(valor)).unwrap();
     }

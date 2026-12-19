@@ -43,11 +43,33 @@ async fn importaciones_datos_y_compras_en_postgresql() {
         json_http("POST",&format!("/ventas/documentos/{saldo_cliente}/cobro"),json!({"id_cuenta":banco,"fecha":hoy,"importe":"5.00","referencia":"COBRO-APERTURA","clave_operacion":"aa98c6b3-52d1-4a32-9529-f23696e680b6"}),200);
         json_http("POST",&format!("/proveedores/pagos/{saldo_proveedor}"),json!({"id_cuenta":banco,"fecha":hoy,"importe":"10.00","referencia":"PAGO-APERTURA","clave_operacion":"0349b599-8685-4e54-a564-9bde7030c8f7"}),201);
         assert_eq!(db.exec_first::<u64,_>("SELECT saldo FROM cb_cuentas WHERE id=?",(banco,)).unwrap(),Some(49500));
-        let base_ruta="/compras/importaciones";let exp=json_http("POST",base_ruta,json!({"numero":"EXP-001","id_orden":orden,"id_bodega":bodega,"id_cuenta_transito":transito,"procedencia":"Canadá","fecha":inicio}),201)["data"]["id"].as_u64().unwrap();let ruta=format!("{base_ruta}/{exp}");assert!(peticion("GET",&ruta,&cookie_admin,"","text/plain","text/html",200).contains("Registrar factura internacional"));peticion("GET",&ruta,&cookie_ajeno,"","text/plain","text/html",404);
+        let base_ruta="/compras/importaciones";
+        let captura=peticion("GET",&format!("{base_ruta}/crear"),&cookie_admin,"","text/plain","text/html",200);
+        for texto in ["factura-venta.css","factura-distribucion","Orden de compra y expediente","Logística y destino","Resumen de la orden","data-importacion-proveedor","data-importacion-importe"]{assert!(captura.contains(texto),"Falta {texto}");}
+        let opciones=format!("{base_ruta}/opciones/ordenes?q=OC-IMP");
+        let catalogo:Value=serde_json::from_str(&peticion("GET",&opciones,&cookie_admin,"","text/plain","application/json",200)).unwrap();
+        assert_eq!(catalogo["results"][0]["id"],orden.to_string());
+        assert_eq!(catalogo["results"][0]["proveedor"],"Proveedor de prueba");
+        assert_eq!(catalogo["results"][0]["subtotal"],"200.00");
+        assert_eq!(catalogo["results"][0]["impuesto"],"0.00");
+        assert_eq!(catalogo["results"][0]["total"],"200.00");
+        let ajeno:Value=serde_json::from_str(&peticion("GET",&opciones,&cookie_ajeno,"","text/plain","application/json",200)).unwrap();
+        assert_eq!(ajeno["results"],json!([]));
+        let formulario=format!("numero=EXP-001&id_orden={orden}&id_bodega={bodega}&id_cuenta_transito={transito}&procedencia=Canad%C3%A1&observacion=Embarque+de+prueba&fecha={inicio}");
+        let exp=serde_json::from_str::<Value>(&peticion("POST",base_ruta,&cookie_admin,&formulario,"application/x-www-form-urlencoded","application/json",201)).unwrap()["data"]["id"].as_u64().unwrap();
+        let ruta=format!("{base_ruta}/{exp}");let detalle=peticion("GET",&ruta,&cookie_admin,"","text/plain","text/html",200);
+        for texto in ["Registrar factura internacional","factura-distribucion","Resumen del costo","Embarque de prueba"]{assert!(detalle.contains(texto),"Falta {texto}");}
+        peticion("GET",&ruta,&cookie_ajeno,"","text/plain","text/html",404);
         json_http("POST",&format!("/compras/ordenes-compra/{orden}/recepciones"),json!({"id_bodega":bodega,"clave_operacion":"f64c2a34-eca3-4d9b-9bc2-50f0bc0b1f48","lineas":[{"id_linea_orden":linea,"cantidad":"2.000"}]}),409);
         json_http("POST",&format!("{ruta}/facturas"),json!({"id_proveedor":proveedor,"clase":"mercaderia","referencia":"EX-1","fecha":inicio,"moneda":"EUR","importe":"100.00","tipo_cambio":"2.000000","plazo_dias":30}),200);json_http("POST",&format!("{ruta}/facturas"),json!({"id_proveedor":proveedor,"clase":"gasto","referencia":"FLETE-1","fecha":inicio,"moneda":"USD","importe":"20.00","tipo_cambio":"1","plazo_dias":30}),200);json_http("POST",&format!("{ruta}/gastos"),json!({"id_documento":local}),200);
         assert!(peticion("GET",&format!("/compras/ordenes-compra/{orden}"),&cookie_admin,"","text/plain","text/html",200).contains(&format!("/compras/importaciones/{exp}")));
-        if let Some(destino)=std::env::var_os("AITROL_PRUEBA_IMPORTACIONES_VISTA") { let destino=std::path::PathBuf::from(destino);assert!(destino.starts_with(std::path::PathBuf::from(perfil).parent().unwrap()));std::fs::write(destino.join("vista-datos-importacion.html"),panel).unwrap();std::fs::write(destino.join("vista-expediente-importacion.html"),peticion("GET",&ruta,&cookie_admin,"","text/plain","text/html",200)).unwrap(); }
+        if let Some(destino)=std::env::var_os("AITROL_PRUEBA_IMPORTACIONES_VISTA") { let destino=std::path::PathBuf::from(destino);assert!(destino.starts_with(std::path::PathBuf::from(&perfil).parent().unwrap()));std::fs::write(destino.join("vista-datos-importacion.html"),panel).unwrap();std::fs::write(destino.join("vista-nueva-importacion.html"),captura).unwrap();std::fs::write(destino.join("vista-expediente-importacion.html"),peticion("GET",&ruta,&cookie_admin,"","text/plain","text/html",200)).unwrap(); }
+        if let Some(destino)=std::env::var_os("AITROL_PRUEBA_VISTA_MOVIL") {
+            let destino=std::path::PathBuf::from(destino);assert!(destino.starts_with(std::path::PathBuf::from(&perfil).parent().unwrap()));
+            let compras=peticion("GET","/compras/documentos",&cookie_admin,"","text/plain","text/html",200);
+            assert!(compras.contains("listado-cabecera-accion") && compras.contains("Seguimiento de abastecimiento"));
+            std::fs::write(destino.join("vista-compras-movil.html"),compras).unwrap();
+        }
         json_http("POST",&format!("{ruta}/liquidar"),json!({"fecha":hoy}),200);json_http("POST",&format!("{ruta}/liquidar"),json!({"fecha":hoy}),200);assert_eq!(db.exec_first::<(u64,u64),_>("SELECT cantidad,costo_promedio FROM inv_existencias WHERE id_empresa=? AND id_producto=? AND id_bodega=?",(propia,producto,bodega)).unwrap(),Some((2000,1150000)));
         assert_eq!(db.exec_first::<u64,_>("SELECT total FROM co_asientos WHERE id_empresa=? AND origen='comercial.importacion-liquidacion' AND id_origen=?",(propia,exp)).unwrap(),Some(23000));assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM com_partidas_importacion WHERE id_empresa=? AND id_importacion=?",(propia,exp)).unwrap(),Some(1));let saldo: (u64,u64)=db.exec_first("SELECT CAST(SUM(debe) AS BIGINT),CAST(SUM(haber) AS BIGINT) FROM co_lineas WHERE id_empresa=?",(propia,)).unwrap().unwrap();assert_eq!(saldo.0,saldo.1);assert!(peticion("GET",&ruta,&cookie_admin,"","text/plain","text/html",200).contains("Liquidada"));
         let informe=peticion("GET",&format!("/contabilidad/reportes/balance-financiero?hasta={hoy}"),&cookie_admin,"","text/plain","text/html",200);assert!(informe.contains("Liquidaciones de importaciones")&&!informe.contains("operación(es) por revisar sin asiento vinculado"));

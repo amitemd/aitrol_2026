@@ -281,6 +281,11 @@
         grid-template-rows: auto;
     }
 }
+.hosp-emergencia-menu { display: contents; }
+.hosp-emergencia-secciones-movil,
+.hosp-emergencia-filtro,
+.hosp-emergencia-sin-secciones,
+.hosp-emergencia-accesos { display: none; }
 .hosp-espacio-estancia .amb-card-grid,
 .hosp-espacio-estancia[data-ficha-vista] .amb-selector-secciones > .amb-card-grid {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 14.5rem), 1fr));
@@ -302,7 +307,7 @@
     .hosp-espacio-estancia--emergencia[data-ficha-vista="dividida"] > .amb-ficha-contenido > :is(.amb-selector-resumen, #panel-clinico) {
         grid-area: auto;
     }
-    .hosp-espacio-estancia--emergencia[data-ficha-vista="dividida"] .amb-selector-secciones > .amb-card-grid {
+    .hosp-espacio-estancia--emergencia[data-ficha-vista="dividida"] .hosp-emergencia-menu > .amb-card-grid {
         position: static;
         width: auto;
         max-height: none;
@@ -376,6 +381,186 @@
 }
 .hosp-espacio-estancia .amb-card-plus[aria-expanded="true"]::after { opacity: 0; }
 .hosp-espacio-estancia [aria-expanded="true"].amb-card-ver { background: #dff6f4; border-color: #66b1b1; }
+@media screen and (max-width: 740px) {
+    .hosp-main--estancia:has(.hosp-espacio-estancia--emergencia) {
+        padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px));
+    }
+    .hosp-espacio-estancia--emergencia[data-ficha-vista] {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas: "ficha" "consulta";
+        grid-template-rows: auto;
+    }
+    .hosp-espacio-estancia--emergencia.hosp-solo-consulta {
+        grid-template-areas: "consulta" "ficha";
+    }
+    .hosp-espacio-estancia--emergencia > .amb-ficha-contenido { grid-area: ficha; }
+    .hosp-espacio-estancia--emergencia > #panel-consulta { grid-area: consulta; }
+    .hosp-espacio-estancia--emergencia[data-ficha-vista="dividida"] .amb-selector-resumen { position: static; }
+    .hosp-espacio-estancia--emergencia[data-ficha-vista="dividida"] .amb-selector-resumen > .amb-contexto-clinico {
+        position: static;
+        max-height: none;
+        margin-top: 8px;
+        padding: 0;
+        border: 0;
+        box-shadow: none;
+        overflow: visible;
+    }
+    .hosp-espacio-estancia--emergencia :is(#panel-clinico, #panel-consulta) {
+        scroll-margin-block: 12px 76px;
+    }
+    .hosp-espacio-estancia--emergencia[data-ficha-vista] > .amb-indice-clinico {
+        position: fixed;
+        inset: auto 0 0;
+        z-index: 25;
+        display: flex;
+        align-items: stretch;
+        gap: 8px;
+        padding: 7px 12px calc(7px + env(safe-area-inset-bottom, 0px));
+        border-top: 1px solid var(--amb-line);
+        background: var(--amb-paper);
+        box-shadow: 0 -4px 15px #162e4217;
+    }
+    .hosp-espacio-estancia--emergencia > .amb-indice-clinico > .amb-selector-secciones {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+    .hosp-espacio-estancia--emergencia > .amb-indice-clinico > .amb-selector-secciones > summary,
+    .hosp-emergencia-acceso {
+        position: static;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        gap: 3px;
+        min-height: 50px;
+        padding: 4px;
+        border: 1px solid transparent;
+        border-radius: 9px;
+        color: var(--amb-accent);
+        font-size: .79rem;
+        font-weight: 650;
+        line-height: 1.2;
+        text-decoration: none;
+        list-style: none;
+        cursor: pointer;
+    }
+    .hosp-espacio-estancia--emergencia > .amb-indice-clinico > .amb-selector-secciones > summary {
+        background: var(--amb-accent-bg);
+        border-color: #c8dfe9;
+    }
+    .hosp-espacio-estancia--emergencia > .amb-indice-clinico > .amb-selector-secciones[open] > summary {
+        color: white;
+        background: var(--amb-gradient);
+    }
+    .hosp-emergencia-secciones-escritorio,
+    .hosp-espacio-estancia--emergencia .amb-selector-secciones > summary > .amb-icon:last-child { display: none; }
+    .hosp-emergencia-secciones-movil { display: block; }
+    .hosp-emergencia-accesos {
+        display: flex;
+        flex: 1 1 0;
+        gap: 6px;
+        min-width: 0;
+    }
+    .hosp-emergencia-acceso { flex: 1 1 0; min-width: 0; }
+    .hosp-emergencia-acceso:hover,
+    .hosp-emergencia-acceso:focus-visible { background: var(--amb-accent-bg); }
+    .hosp-emergencia-accesos :is([data-emergencia-ir-registro], [data-emergencia-ir-consulta]) { display: none; }
+    .hosp-espacio-estancia--emergencia:has(#panel-clinico > section) [data-emergencia-ir-registro],
+    .hosp-espacio-estancia--emergencia:has(#panel-consulta > section) [data-emergencia-ir-consulta] { display: flex; }
+    .hosp-espacio-estancia--emergencia:has(#panel-clinico > section) .hosp-emergencia-accesos,
+    .hosp-espacio-estancia--emergencia:has(#panel-consulta > section) .hosp-emergencia-accesos { flex-grow: 2; }
+    .hosp-espacio-estancia--emergencia:has(#panel-clinico > section):has(#panel-consulta > section) .hosp-emergencia-accesos { flex-grow: 3; }
+    .hosp-espacio-estancia--emergencia .amb-selector-secciones:not([open]) > .hosp-emergencia-menu { display: none; }
+    .hosp-espacio-estancia--emergencia .amb-selector-secciones[open] > .hosp-emergencia-menu {
+        position: absolute;
+        inset: auto 8px calc(100% + 8px);
+        display: flex;
+        flex-direction: column;
+        max-height: min(66dvh, 570px);
+        padding: 12px;
+        gap: 8px;
+        background: var(--amb-paper);
+        border: 1px solid var(--amb-line);
+        border-radius: 14px;
+        box-shadow: 0 8px 32px #14364e35;
+        overflow: hidden;
+    }
+    .hosp-emergencia-filtro { display: grid; gap: 7px; font-weight: 700; }
+    .hosp-emergencia-filtro > div {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding-inline: 10px;
+        border: 1px solid var(--amb-line);
+        border-radius: 8px;
+        background: var(--amb-bg);
+        color: var(--amb-muted);
+    }
+    .hosp-emergencia-filtro input {
+        width: 100%;
+        min-width: 0;
+        min-height: 44px;
+        padding: 6px 0;
+        color: var(--amb-ink);
+        background: transparent;
+        border: 0;
+        font: inherit;
+        font-size: 16px;
+        font-weight: 400;
+    }
+    .hosp-emergencia-sin-secciones:not([hidden]) { display: block; margin: 0; padding: 6px; }
+    .hosp-espacio-estancia--emergencia[data-ficha-vista] .hosp-emergencia-menu > .amb-card-grid {
+        position: static;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        grid-auto-rows: minmax(64px, auto);
+        gap: 6px;
+        width: auto;
+        min-height: 0;
+        max-height: none;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        box-shadow: none;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+    .hosp-espacio-estancia--emergencia[data-ficha-vista] .hosp-emergencia-menu .amb-clinical-card {
+        grid-row: auto;
+        grid-template-rows: auto auto;
+        min-height: 64px;
+        border-radius: 8px;
+        row-gap: 0;
+    }
+    .hosp-espacio-estancia--emergencia[data-ficha-vista] .hosp-emergencia-menu .amb-clinical-card[hidden] { display: none; }
+    .hosp-emergencia-menu .amb-clinical-card::before { display: none; }
+    .hosp-emergencia-menu .amb-clinical-head {
+        min-height: 0;
+        padding: 8px 6px 2px 8px;
+        color: var(--amb-ink);
+    }
+    .hosp-emergencia-menu .amb-icon-tile {
+        width: 30px;
+        height: 30px;
+        flex-basis: 30px;
+        color: var(--amb-accent);
+        background: var(--amb-accent-bg);
+    }
+    .hosp-espacio-estancia--emergencia[data-ficha-vista] .hosp-emergencia-menu .amb-card-resumen {
+        grid-area: 2 / 1;
+        padding: 0 6px 7px 44px;
+    }
+    .hosp-emergencia-menu :is(.amb-card-plus, .amb-card-ver) {
+        grid-row: 1 / 3;
+        width: 44px;
+        height: 44px;
+        margin-inline-end: 5px;
+        border: 1px solid var(--amb-line);
+        border-radius: 8px;
+        color: var(--amb-accent);
+        background: var(--amb-accent-bg);
+    }
+}
 .hosp-panel-estancia > .amb-panel-head { color: #fff; background: var(--amb-gradient); border-radius: 10px 10px 0 0; }
 .hosp-panel-estancia > .amb-panel-head h2 { display: flex; align-items: center; gap: 8px; }
 .hosp-panel-contenido { display: grid; gap: 10px; min-width: 0; padding: clamp(10px, 1.2vw, 16px); overflow-wrap: anywhere; }

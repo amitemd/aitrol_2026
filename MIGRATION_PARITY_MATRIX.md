@@ -1,12 +1,19 @@
 # Matriz de paridad HTTP
 
+## Ajustes de interacción móvil · 19 de diciembre de 2026
+
+| Flujo nativo | Evidencia |
+| --- | --- |
+| GET `/compras/documentos` y listados comerciales | Acciones de cabecera alineadas en pantallas pequeñas, con destinos y permisos existentes; comprobación HTTP y visual en Edge. |
+| GET `/hospital/servicios/emergencia?estancia={id}` | Selector móvil de secciones existentes, filtro por texto y acceso a registro, consulta y resumen. Comprobados los permisos, el aislamiento de empresa y la conservación de un borrador abierto. |
+
 ## Funcionalidades nuevas en Rust · 19 de diciembre de 2026
 
 | Flujo nativo | Implementación |
 | --- | --- |
 | GET/POST `/configuracion/importaciones/datos/{clase}`, plantilla, revisión y confirmación | Cinco clases de carga con CSV/XLSX, validación por fila, aislamiento de empresa y sucursal, transacción integral e historial de reintentos. |
 | Saldos de apertura de clientes, proveedores y bancos | Documentos de cartera y movimientos bancarios con asientos de apertura de patrimonio. Los pagos y cobros reutilizan tesorería. |
-| GET/POST `/compras/importaciones`, creación, opciones y detalle | Expediente asociado a una orden de compra aprobada, bodega y cuenta de tránsito, visible en el menú de compras y desde la orden. |
+| GET/POST `/compras/importaciones`, creación, opciones y detalle | Expediente asociado a una orden de compra aprobada, bodega y cuenta de tránsito, visible en el menú de compras y desde la orden. Diseño de órdenes de compra compartido, con resumen real de proveedor e importes, apertura por formulario y detalle de costos adaptable. Verificados por HTTP y representación local en Edge. |
 | POST de facturas, gastos, retiro y cancelación de expediente | Facturas de importación con moneda y conversión, cuentas por pagar, gastos de facturas locales, validación de asientos y reversión de documentos abiertos. |
 | POST `/compras/importaciones/{id}/liquidar` y consulta de documento | Distribución de costo por mercancía, entradas valorizadas, asiento de capitalización, protección de duplicados y control contable. |
 

@@ -50,11 +50,11 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     let crear = match (registro, acciones.crear) {
         (Registro::Compra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/documentos/crear" data-workspace-link="compras.documentos.create" data-workspace-label="Nueva compra" data-workspace-forward aria-label="Nueva compra"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva compra</span></a>"#,
         (Registro::Venta, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/ventas/documentos/crear" data-workspace-link="ventas.documentos.create" data-workspace-label="Nueva factura" data-workspace-forward aria-label="Nueva factura"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva factura</span></a>"#,
-        (Registro::RetencionCompra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/retenciones/crear" data-workspace-link="compras.retenciones.create" data-workspace-label="Nueva retención" data-workspace-forward><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva retención</a>"#,
-        (Registro::RetencionVenta, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/ventas/retenciones/crear" data-workspace-link="ventas.retenciones.create" data-workspace-label="Nueva retención recibida" data-workspace-forward><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva retención</a>"#,
+        (Registro::RetencionCompra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/retenciones/crear" data-workspace-link="compras.retenciones.create" data-workspace-label="Nueva retención" data-workspace-forward aria-label="Nueva retención" title="Nueva retención"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva retención</span></a>"#,
+        (Registro::RetencionVenta, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/ventas/retenciones/crear" data-workspace-link="ventas.retenciones.create" data-workspace-label="Nueva retención recibida" data-workspace-forward aria-label="Nueva retención recibida" title="Nueva retención recibida"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva retención</span></a>"#,
         (Registro::OrdenCompra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/ordenes-compra/crear" data-workspace-link="compras.ordenes-compra.create" data-workspace-label="Nueva orden de compra" data-workspace-forward aria-label="Nueva orden de compra"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva orden de compra</span></a>"#,
-        (Registro::NotaDebitoVenta, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/ventas/notas-debito/crear" data-workspace-link="ventas.notas-debito.create" data-workspace-label="Nueva nota de débito" data-workspace-forward><i class="bi bi-plus-lg me-1"></i>Nueva nota de débito</a>"#,
-        (Registro::NotaDebitoCompra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/notas-debito/crear" data-workspace-link="compras.notas-debito.create" data-workspace-label="Registrar nota de débito" data-workspace-forward><i class="bi bi-plus-lg me-1"></i>Registrar nota de débito</a>"#,
+        (Registro::NotaDebitoVenta, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/ventas/notas-debito/crear" data-workspace-link="ventas.notas-debito.create" data-workspace-label="Nueva nota de débito" data-workspace-forward aria-label="Nueva nota de débito" title="Nueva nota de débito"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva nota de débito</span></a>"#,
+        (Registro::NotaDebitoCompra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/notas-debito/crear" data-workspace-link="compras.notas-debito.create" data-workspace-label="Registrar nota de débito" data-workspace-forward aria-label="Registrar nota de débito" title="Registrar nota de débito"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Registrar nota de débito</span></a>"#,
         _ => "",
     };
     let aprobaciones = if matches!(registro, Registro::OrdenCompra) && acciones.aprobaciones {
@@ -64,14 +64,14 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
         r#"<a class="btn btn-outline-primary" href="/compras/acuerdos" data-workspace-link="compras.acuerdos.index" data-workspace-label="Acuerdos marco de compra" data-workspace-forward>Acuerdos marco</a><a class="btn btn-outline-primary" href="/compras/solicitudes" data-workspace-link="compras.solicitudes.index" data-workspace-label="Solicitudes de compra" data-workspace-forward>Solicitudes</a><a class="btn btn-outline-primary" href="/compras/presupuestos" data-workspace-link="compras.presupuestos.index" data-workspace-label="Presupuestos de compra" data-workspace-forward>Presupuestos</a>"#
     } else { "" };
     let seguimiento = if matches!(registro, Registro::Compra | Registro::OrdenCompra) && acciones.seguimiento {
-        r#"<a class="btn btn-outline-primary" href="/compras/seguimiento" data-workspace-link="compras.seguimiento" data-workspace-label="Seguimiento de abastecimiento" data-workspace-forward><i class="bi bi-bar-chart-line me-1" aria-hidden="true"></i>Seguimiento</a>"#
+        r#"<a class="btn btn-outline-primary listado-cabecera-accion" href="/compras/seguimiento" data-workspace-link="compras.seguimiento" data-workspace-label="Seguimiento de abastecimiento" data-workspace-forward aria-label="Seguimiento de abastecimiento" title="Seguimiento de abastecimiento"><i class="bi bi-bar-chart-line me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Seguimiento</span></a>"#
     } else { "" };
     let bandeja = if acciones.bandeja_sri && matches!(registro, Registro::Venta | Registro::RetencionCompra | Registro::NotaDebitoVenta) {
         let tipo = match registro {Registro::Venta=>"facturas",Registro::NotaDebitoVenta=>"notas-debito",_=>"retenciones"};
-        format!(r#"<a class="btn btn-outline-primary" href="{}?tipo={tipo}" data-workspace-link="tributario.comprobantes-electronicos.{tipo}" data-workspace-label="Comprobantes electrónicos" data-workspace-forward>Comprobantes electrónicos</a>"#,super::electronicos::RUTA)
+        format!(r#"<a class="btn btn-outline-primary listado-cabecera-accion" href="{}?tipo={tipo}" data-workspace-link="tributario.comprobantes-electronicos.{tipo}" data-workspace-label="Comprobantes electrónicos" data-workspace-forward aria-label="Comprobantes electrónicos" title="Comprobantes electrónicos"><i class="bi bi-file-earmark-check d-md-none" aria-hidden="true"></i><span class="d-none d-md-inline">Comprobantes electrónicos</span></a>"#,super::electronicos::RUTA)
     } else { String::new() };
     let cuentas_hospitalarias = if matches!(registro, Registro::Venta) {
-        r#"<a class="btn btn-outline-primary" href="/administracion/cuentas-hospitalarias" data-workspace-link="hospitalizacion.cuentas" data-workspace-label="Cuentas hospitalarias" data-workspace-forward>Cuentas hospitalarias</a>"#
+        r#"<a class="btn btn-outline-primary listado-cabecera-accion" href="/administracion/cuentas-hospitalarias" data-workspace-link="hospitalizacion.cuentas" data-workspace-label="Cuentas hospitalarias" data-workspace-forward aria-label="Cuentas hospitalarias" title="Cuentas hospitalarias"><i class="bi bi-hospital d-md-none" aria-hidden="true"></i><span class="d-none d-md-inline">Cuentas hospitalarias</span></a>"#
     } else { "" };
     let ver_pagos = matches!(registro, Registro::Compra) && acciones.pagos_compra.is_some();
     let (titulos_estado, cuentas) = if ver_pagos {
@@ -80,14 +80,15 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     let titulos_auditoria = if auditoria_visible {
         "<th>Creado por</th><th>Creado el</th><th>Modificado por</th><th>Modificado el</th>"
     } else { "" };
-    let acciones_orden=if orden {format!("{solicitudes}{aprobaciones}{seguimiento}")} else {String::new()};
-    let seguimiento_cabecera=if orden {""} else {seguimiento};
+    let seguimiento_orden=if orden && !seguimiento.is_empty() {format!(r#"<span class="d-none d-md-inline-flex">{seguimiento}</span>"#)} else {String::new()};
+    let acciones_orden=if orden {format!("{solicitudes}{aprobaciones}{seguimiento_orden}")} else {String::new()};
+    let seguimiento_cabecera=if orden && !seguimiento.is_empty() {format!(r#"<span class="d-md-none">{seguimiento}</span>"#)} else {seguimiento.to_owned()};
     let mut html = format!(
         r#"<div class="app-content-header clientes-cabecera">
       <div class="container-fluid d-flex flex-nowrap flex-md-wrap align-items-center justify-content-between gap-2 gap-md-3">
       <div class="d-flex align-items-center gap-2 gap-md-3 listado-cabecera-titulo"><span class="clientes-icono" aria-hidden="true"><i class="bi {icono}"></i></span>
       <div><h1 class="mb-0 fs-3 fw-semibold">{titulo}</h1><p class="mb-0 text-body-secondary">{subtitulo}</p></div></div>
-      <div class="d-flex flex-wrap gap-2">{crear}{seguimiento_cabecera}{bandeja}{cuentas_hospitalarias}</div></div></div>
+      <div class="d-flex flex-nowrap flex-md-wrap align-items-center gap-2 listado-cabecera-acciones">{crear}{seguimiento_cabecera}{bandeja}{cuentas_hospitalarias}</div></div></div>
       <div class="app-content"><div class="container-fluid"><div class="card clientes-directorio" data-ajax-list>
       <form action="{ruta}" method="get" class="row g-2 align-items-end m-0 p-3 border-bottom" role="search" data-ajax-search>
         <div class="col-12 col-sm-5 col-lg-4"><label class="form-label" for="q">Buscar</label>

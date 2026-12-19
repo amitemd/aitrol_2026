@@ -1,4 +1,67 @@
 (() => {
+    const formato = new Intl.NumberFormat('es-EC', { style: 'currency', currency: 'USD' });
+
+    function preparar(formulario) {
+        if (formulario.dataset.importacionPreparada) return;
+        formulario.dataset.importacionPreparada = 'true';
+        const orden = formulario.elements.id_orden;
+        const proveedor = formulario.querySelector('[data-importacion-proveedor]');
+        const importes = formulario.querySelectorAll('[data-importacion-importe]');
+        const error = formulario.querySelector('[data-importacion-compra-error]');
+        const boton = formulario.querySelector('button[type="submit"]');
+
+        function actualizar(eleccion) {
+            proveedor.value = eleccion?.proveedor ?? '';
+            for (const importe of importes) {
+                const valor = eleccion?.[importe.dataset.importacionImporte];
+                importe.textContent = valor == null ? '—' : formato.format(Number(valor));
+            }
+        }
+
+        if (window.jQuery) {
+            const control = window.jQuery(orden);
+            control.on('select2:select', evento => actualizar(evento.params.data));
+            control.on('select2:clear', () => actualizar(null));
+            control.on('change', () => {
+                if (!orden.value) actualizar(null);
+            });
+            if (orden.value && control.data('select2')) actualizar(control.select2('data')[0]);
+        }
+
+        formulario.addEventListener('submit', async evento => {
+            evento.preventDefault();
+            if (boton.disabled) return;
+            boton.disabled = true;
+            error.hidden = true;
+            try {
+                const respuesta = await fetch(formulario.action, {
+                    method: 'POST',
+                    headers: { Accept: 'application/json' },
+                    body: new URLSearchParams(new FormData(formulario)),
+                });
+                const resultado = await respuesta.json().catch(() => ({}));
+                if (!respuesta.ok || !resultado.data?.id) {
+                    error.textContent = Object.values(resultado.errors ?? {}).flat()[0] ?? resultado.message ?? 'No se pudo crear el expediente.';
+                    error.hidden = false;
+                    return;
+                }
+                location.assign(formulario.action.replace(/\/$/, '') + '/' + resultado.data.id);
+            } catch {
+                error.textContent = 'No se pudo confirmar la apertura. Consulta la lista de importaciones antes de reintentar.';
+                error.hidden = false;
+            } finally {
+                boton.disabled = false;
+            }
+        });
+    }
+
+    document.querySelectorAll('[data-importacion-compra]').forEach(preparar);
+    document.addEventListener('aitrol:form-ready', ({ target }) => {
+        if (target.matches('[data-importacion-compra]')) preparar(target);
+    });
+})();
+
+(() => {
     const carga = document.querySelector('[data-importacion-carga]');
     if (carga) {
         const boton = carga.querySelector('button[type="submit"]');

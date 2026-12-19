@@ -1,5 +1,17 @@
 # Estado de la migración
 
+## Navegación móvil de compras y emergencia · 19 de diciembre de 2026
+
+Los listados comerciales nativos muestran las acciones de cabecera como iconos accesibles en móvil y conservan sus etiquetas de escritorio. La ficha de Emergencia dispone de un selector inferior persistente, búsqueda por nombre de sección, acciones de registro y consulta permitidas, y accesos a los paneles abiertos y al resumen sin recargar el formulario. Las tarjetas y los selectores de escritorio mantienen su disposición.
+
+Las integraciones `antecedentes_de_emergencia_en_el_008_respetan_empresa_y_permisos` e `importaciones_datos_y_compras_en_postgresql` aprobaron en PostgreSQL descartable. La suite ordinaria registró 144 pruebas aprobadas y 35 omitidas por defecto. En Edge local se verificaron los anchos de 320, 390 y 1.360 píxeles, las 22 secciones del caso de prueba y la conservación de un borrador durante la navegación. La integración hospitalaria ampliada encontró que la base descartable no contiene `hosp_dispensaciones` ni `hosp_dispensacion_despachos`, por lo que no completó la cobertura de Farmacia.
+
+## Diseño de importaciones de compras · 19 de diciembre de 2026
+
+La creación y el detalle de los expedientes reutilizan el diseño nativo de compras y órdenes de compra: cabecera, tarjetas de información, logística y contabilización, formularios de facturas y gastos, y resumen lateral de costos. El listado presenta la acción de apertura en la cabecera. El selector de órdenes devuelve el proveedor y los importes reales de la orden, con búsqueda por empresa y sucursal. La apertura conserva los datos ante un error de validación.
+
+La integración HTTP en PostgreSQL descartable verificó la ficha, los importes del selector, el aislamiento por empresa, la apertura mediante formulario, la observación guardada y la liquidación por USD 230 con asiento balanceado. Se verificó el diseño en Edge local a 1.360 y 390 píxeles, con selectores de 38 píxeles de alto y tablas contenidas en su tarjeta. La suite ordinaria de Rust aprobó 144 pruebas, con 35 integraciones omitidas por defecto. La revisión no altera rutas ni métodos HTTP.
+
 ## Importaciones de datos y compras internacionales · 19 de diciembre de 2026
 
 Configuración → Importaciones incorpora cinco cargas masivas nativas: activos fijos, medicamentos, saldos iniciales de clientes, saldos iniciales de proveedores y saldos iniciales de bancos. Las nuevas pantallas ofrecen plantillas CSV utilizables en Excel, lectura de XLSX y CSV, preparación de hasta 1.000 filas, revisión individual de errores, confirmación de la carga en una transacción e historial por empresa y sucursal. El archivo confirmado se identifica por su huella y el reintento recupera el resultado. La carga de activos usa el valor de apertura y vida útil restante con asiento de patrimonio. Medicamentos registra productos de la categoría clínica y admite existencias iniciales valorizadas mediante la apertura de inventarios existente. Los saldos pendientes de cobro y pago se distinguen como documentos de apertura en cartera, con los flujos de cobro y pago correspondientes; los bancos USD sin movimientos anteriores registran su asiento de apertura y saldo operativo.
