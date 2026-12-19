@@ -10,9 +10,22 @@
 | Contabilidad | 86/86 | Correspondencia de métodos en web y API. Las pruebas de los nueve reportes figuran en la sección de integridad contable. |
 | Recursos humanos | 113/113 | Correspondencia estructural de los métodos web de Laravel. |
 | Tributario | 102/102 | Formulario 103, nómina fiscal, papeles de trabajo, documentos y estados; prueba HTTP de preparación, revisión, reapertura, carga multipart, descarga y entrega local de respaldo. |
-| Total aplicación | 959/1.070 | 89,6 % de cobertura estructural, 111 pendientes de coincidencia. [Inventario de cada entrada](outputs/paridad-rutas-auditoria.md). |
+| Clientes | 31/31 | Cuatro entradas API de directorio; alta, edición, perfil, contactos e identificación de persona compartida. |
+| Proveedores | 28/28 | Once entradas API; directorio, eliminación lógica, cuatro reportes de cartera, comprobantes y pago contable. |
+| Comercial | 164/222 | Seguimiento, registro y anulación de recepciones incorporados a la API; prueba del impacto en existencia y asiento. |
+| Total aplicación | 977/1.070 | 91,3 % de cobertura estructural, 93 pendientes de coincidencia. [Inventario de cada entrada](outputs/paridad-rutas-auditoria.md). |
 
 Cada entrada conserva la información del controlador y los middleware Laravel. La comprobación de todos los métodos no certifica automáticamente persistencia, autorización, fiscalidad ni presentación equivalentes. Las pruebas del escenario financiero se registran por las rutas que se ejercitaron directamente.
+
+## Registro de activos y directorios · 18 de diciembre de 2026
+
+| Flujo | Rust | Verificación |
+| --- | --- | --- |
+| GET `/activos-fijos/activos/crear`, GET `/activos-fijos/activos/{registro}/editar` y opciones | Ficha General, Adquisición y Contabilidad con catálogos y datos derivados, cuentas de integración y partidas del asiento registrado. | Formulario HTTP y Edge en escritorio y móvil. Selectores alineados y valores derivados de subtipo y compra. |
+| POST `/activos-fijos/activos`, PUT `/activos-fijos/activos/{registro}`, POST `/activos-fijos/depreciaciones` | Alta contable, límite capitalizable, edición protegida de costo, depreciación mensual y consulta de valor en libros. | PostgreSQL descartable: USD 1.200 de alta, USD 33,33 de depreciación, USD 100 de compra capitalizada y rechazo de exceso. |
+| GET/POST `/api/v1/clientes`, GET/PUT `/api/v1/clientes/{cliente}`, GET/POST `/api/v1/proveedores`, GET/PUT/DELETE `/api/v1/proveedores/{proveedor}` | Directorio, identidad y perfil compartidos, paginación, permisos y aislamiento. | Alta, edición, duplicados, borrado lógico y acceso ajeno rechazado. |
+| API de reportes, comprobantes y pagos de proveedores | Consulta de cartera y abono a través de la operación de tesorería con asiento. | Factura de USD 100, pago de USD 35 y saldo de USD 65; reintento y aislamiento. |
+| GET/POST `/api/v1/compras/ordenes-compra/{orden}/recepciones`, POST `/api/v1/compras/ordenes-compra/{orden}/recepciones/{recepcion}/anular` | Seguimiento de órdenes, cantidades y saldos por facturar; registro y reversión de inventario y asiento en transacción. | Recepción de USD 100, reintento idempotente, saldo de USD 50 tras cotejo parcial, bloqueo de anulación con factura vigente y reversión posterior. |
 
 ## Integridad de operaciones y reportes contables · 18 de diciembre de 2026
 
