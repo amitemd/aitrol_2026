@@ -365,9 +365,15 @@ fn validar(v: &Value, editar: bool, catalogo: Catalogo, hoy: &str) -> Result<Dat
             perfil.remove(campo);
         }
     }
-    if v.get("contactos").is_none()
-        && administracion::bandera(&v["contactos_presentes"]) != Some(true)
-    {
+    let contactos_presentes = if let Some(valor) = v.get("contactos_presentes") {
+        administracion::bandera(valor).ok_or(Error::Campo(
+            "contactos_presentes",
+            "Indica si deseas actualizar los contactos.",
+        ))?
+    } else {
+        false
+    };
+    if v.get("contactos").is_none() && !contactos_presentes {
         perfil.remove("contactos");
     }
     for campo in ["ciudad", "provincia"] {

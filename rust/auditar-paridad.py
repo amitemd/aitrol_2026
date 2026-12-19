@@ -277,6 +277,9 @@ def matriz(rutas, nativas):
         "configuracion.usuarios.edit", "configuracion.usuarios.update", "configuracion.usuarios.foto",
         "configuracion.usuarios.permisos", "configuracion.usuarios.permisos.update", "auditoria.logs.index",
         "configuracion.ubicaciones.index", "configuracion.ubicaciones.store", "configuracion.ubicaciones.opciones",
+        "activos-fijos.activos.create", "activos-fijos.activos.store", "activos-fijos.activos.edit",
+        "activos-fijos.activos.update", "activos-fijos.activos.show", "activos-fijos.activos.opciones",
+        "activos-fijos.depreciaciones.store",
     }
     comercio_probado = {
         "ventas.cotizaciones", "ventas.notas-credito", "ventas.notas-debito",
@@ -319,6 +322,13 @@ def matriz(rutas, nativas):
         "tributario.formulario-103.exportar", "tributario.formulario-103.revisar",
         "tributario.formulario-103.reabrir", "tributario.formulario-103.registrar-entrega",
         "tributario.documentos.store", "tributario.documentos.archivo", "tributario.procesos.index",
+        "clientes.index", "clientes.store", "clientes.show", "clientes.update",
+        "proveedores.index", "proveedores.store", "proveedores.show", "proveedores.update", "proveedores.destroy",
+        "proveedores.pagos.store", "proveedores.documentos.comprobantes-de-pago",
+        "proveedores.reportes.cuentas-por-pagar", "proveedores.reportes.pagos-vencidos",
+        "proveedores.reportes.saldos-por-proveedor", "proveedores.reportes.antiguedad-de-saldos",
+        "compras.ordenes-compra.recepciones.index", "compras.ordenes-compra.recepciones.store",
+        "compras.ordenes-compra.recepciones.anular",
     }
     api_probada = {"api.v1." + nombre for nombre in api_probada}
     for entrada in rutas:

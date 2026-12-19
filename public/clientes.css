@@ -242,6 +242,10 @@
     margin-top: 0;
 }
 
+[data-ficha-activo] input[readonly] {
+    background-color: var(--bs-tertiary-bg);
+}
+
 @media (max-width: 575.98px) {
     .ficha-activo-fijo .ficha-tabs > .nav-link {
         flex-direction: column;

@@ -149,6 +149,14 @@ async fn registro_activos_y_directorios_api_en_postgresql() {
         assert_eq!(db.exec_first::<u64,_>("SELECT cantidad FROM inv_existencias WHERE id_empresa=? AND id_producto=? AND id_bodega=?",(propia,producto,bodega)).unwrap(),Some(1000));
         let seguimiento=api("GET",&ruta,&lectura,Value::Null,200)["data"].clone();
         assert_eq!(seguimiento["lineas"][0]["pendiente"],"0.000");assert_eq!(seguimiento["recepciones"]["data"][0]["base_por_facturar"],"100.00");assert_eq!(seguimiento["recepciones"]["data"][0]["facturable"],true);
+        let parcial=insertar_id(&mut db,"INSERT INTO com_documentos(id_empresa,id_sucursal,modulo,tipo,numero,id_proveedor,id_documento_origen,tercero,fecha,subtotal,impuesto,total) VALUES (?,?,'compras','documentos','FACT-PARCIAL',?,?,'Ana Prueba',?,5000,0,5000)",(propia,matriz,id_proveedor,orden,&inicio)).unwrap();
+        let partida:u64=db.exec_first("SELECT id FROM com_lineas WHERE id_empresa=? AND id_documento=?",(propia,recepcion)).unwrap().unwrap();
+        db.exec_drop("INSERT INTO com_facturas_recepciones(id_empresa,id_factura,id_recepcion) VALUES (?,?,?)",(propia,parcial,recepcion)).unwrap();
+        db.exec_drop("INSERT INTO com_aplicaciones_recepcion(id_empresa,id_factura,id_linea_recepcion,cantidad,subtotal,impuesto) VALUES (?,?,?,500,5000,0)",(propia,parcial,partida)).unwrap();
+        let seguimiento=api("GET",&ruta,&lectura,Value::Null,200)["data"]["recepciones"]["data"][0].clone();
+        assert_eq!(seguimiento["base_por_facturar"],"50.00");assert_eq!(seguimiento["lineas"][0]["cantidad_por_facturar"],"0.500");assert_eq!(seguimiento["id_factura"],parcial);
+        api("POST",&format!("{ruta}/{recepcion}/anular"),&completa,json!({"motivo":"Factura vigente"}),409);
+        db.exec_drop("UPDATE com_documentos SET anulado_at=CURRENT_TIMESTAMP WHERE id_empresa=? AND id=?",(propia,parcial)).unwrap();
         api("POST",&format!("{ruta}/{recepcion}/anular"),&completa,json!({"motivo":"Prueba de reversión"}),204);
         assert_eq!(db.exec_first::<u64,_>("SELECT cantidad FROM inv_existencias WHERE id_empresa=? AND id_producto=? AND id_bodega=?",(propia,producto,bodega)).unwrap(),Some(0));
         assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM co_asientos WHERE id_empresa=? AND id_origen=? AND origen IN ('comercial.recepcion','comercial.anulacion-recepcion')",(propia,recepcion)).unwrap(),Some(2));

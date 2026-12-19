@@ -1104,55 +1104,140 @@ fn transiciones(estado: &str) -> &'static [&'static str] {
 }
 
 fn campo_consulta(id: &str, etiqueta: &str, valor: &str) -> String {
-    format!(r#"<label class="form-label" for="af-{id}">{etiqueta}</label><input id="af-{id}" class="form-control" value="{}" readonly>"#, e(valor))
+    format!(
+        r#"<label class="form-label" for="af-{id}">{etiqueta}</label><input id="af-{id}" class="form-control" value="{}" readonly>"#,
+        e(valor)
+    )
 }
 
-fn contabilidad_ficha(db: &mut Conexion, empresa: u64, activo: Option<u64>) -> Result<Value, Error> {
+fn contabilidad_ficha(
+    db: &mut Conexion,
+    empresa: u64,
+    activo: Option<u64>,
+) -> Result<Value, Error> {
     let fecha = db.sql("CAST(fecha_inicio AS CHAR)", "CAST(fecha_inicio AS TEXT)");
-    let configuracion: Option<(bool, Option<String>, String)> = db.exec_first(format!("SELECT activa,{fecha},reglas FROM co_integraciones WHERE id_empresa=?"), (empresa,))?;
+    let configuracion: Option<(bool, Option<String>, String)> = db.exec_first(
+        format!("SELECT activa,{fecha},reglas FROM co_integraciones WHERE id_empresa=?"),
+        (empresa,),
+    )?;
     let mut cuentas = json!({});
     let (activa, desde) = if let Some((activa, desde, reglas)) = configuracion {
         let reglas: Value = serde_json::from_str(&reglas).map_err(|_| Error::Base)?;
-        for clave in ["activo_fijo", "pasivo_activo", "compras", "depreciacion", "depreciacion_acumulada"] {
+        for clave in [
+            "activo_fijo",
+            "pasivo_activo",
+            "compras",
+            "depreciacion",
+            "depreciacion_acumulada",
+        ] {
             if let Some(id) = super::comercial::compra::id_regla(&reglas[clave]) {
                 let cuenta: Option<String> = db.exec_first("SELECT CONCAT(codigo,' · ',nombre) FROM co_cuentas WHERE id_empresa=? AND id=? AND activo AND auxiliar", (empresa,id))?;
                 cuentas[clave] = json!(cuenta);
             }
         }
         (activa, desde)
-    } else { (false, None) };
+    } else {
+        (false, None)
+    };
     let mut partidas = Vec::new();
     if let Some(activo) = activo {
         let filas: Vec<(String,u64,u64)> = db.exec("SELECT CONCAT(c.codigo,' · ',c.nombre),l.debe,l.haber FROM co_asientos a
             JOIN co_lineas l ON l.id_asiento=a.id AND l.id_empresa=a.id_empresa JOIN co_cuentas c ON c.id=l.id_cuenta AND c.id_empresa=l.id_empresa
             WHERE a.id_empresa=? AND a.origen='activos.alta' AND a.id_origen=? ORDER BY l.id", (empresa,activo))?;
-        partidas = filas.into_iter().map(|(cuenta,debe,haber)| json!({"cuenta":cuenta,"debe":debe,"haber":haber})).collect();
+        partidas = filas
+            .into_iter()
+            .map(|(cuenta, debe, haber)| json!({"cuenta":cuenta,"debe":debe,"haber":haber}))
+            .collect();
     }
     Ok(json!({"activa":activa,"desde":desde,"cuentas":cuentas,"partidas":partidas}))
 }
 
-fn ficha_bien(s: Seccion, valores: &Value, editar: bool, hoy: &str, contabilidad: &Value) -> String {
+fn ficha_bien(
+    s: Seccion,
+    valores: &Value,
+    editar: bool,
+    hoy: &str,
+    contabilidad: &Value,
+) -> String {
     let mut general = String::new();
     let mut adquisicion = String::new();
     let mut contable = String::new();
-    for (clave,titulo,max,ancho) in [("codigo","Código",40,4),("nombre","Nombre",160,8),("marca","Marca",80,4),("modelo","Modelo",80,4),("serie","Número de serie",100,4)] {
+    for (clave, titulo, max, ancho) in [
+        ("codigo", "Código", 40, 4),
+        ("nombre", "Nombre", 160, 8),
+        ("marca", "Marca", 80, 4),
+        ("modelo", "Modelo", 80, 4),
+        ("serie", "Número de serie", 100, 4),
+    ] {
         write!(general,r#"<div class="col-sm-{ancho}"><label for="af-{clave}" class="form-label">{titulo}</label><input class="form-control" id="af-{clave}" name="{clave}" maxlength="{max}" value="{}" {}></div>"#,
             e(valores[clave].as_str().unwrap_or("")),match clave{"codigo"=>"required autofocus","nombre"=>"required",_=>""}).unwrap();
     }
     if editar {
-        for (clave,titulo) in [("grupo","Grupo"),("tipo","Tipo"),("subtipo","Subtipo"),("ubicacion","Ubicación"),("responsable","Responsable")] {
-            write!(general,r#"<div class="col-sm-6">{}</div>"#,campo_consulta(clave,titulo,valores[clave].as_str().unwrap_or("Sin asignar"))).unwrap();
+        for (clave, titulo) in [
+            ("grupo", "Grupo"),
+            ("tipo", "Tipo"),
+            ("subtipo", "Subtipo"),
+            ("ubicacion", "Ubicación"),
+            ("responsable", "Responsable"),
+        ] {
+            let columnas = if matches!(clave, "grupo" | "tipo" | "subtipo") {
+                4
+            } else {
+                6
+            };
+            write!(
+                general,
+                r#"<div class="col-sm-{columnas}">{}</div>"#,
+                campo_consulta(
+                    clave,
+                    titulo,
+                    valores[clave].as_str().unwrap_or("Sin asignar")
+                )
+            )
+            .unwrap();
         }
         write!(general,r#"<div class="col-12 form-text">Para cambiar ubicación o responsable, utiliza <a href="{BASE}/movimientos">Movimientos y bajas</a>. El traslado conserva el historial.</div>"#).unwrap();
-        for (clave,titulo) in [("factura","Documento de compra"),("proveedor","Proveedor / acreedor"),("fecha_adquisicion","Fecha de adquisición")] {
-            write!(adquisicion,r#"<div class="col-sm-6">{}</div>"#,campo_consulta(clave,titulo,valores[clave].as_str().unwrap_or("Sin vincular"))).unwrap();
+        for (clave, titulo) in [
+            ("factura", "Documento de compra"),
+            ("proveedor", "Proveedor / acreedor"),
+            ("fecha_adquisicion", "Fecha de adquisición"),
+        ] {
+            write!(
+                adquisicion,
+                r#"<div class="col-sm-6">{}</div>"#,
+                campo_consulta(
+                    clave,
+                    titulo,
+                    valores[clave].as_str().unwrap_or("Sin vincular")
+                )
+            )
+            .unwrap();
         }
     } else {
-        for (clave,origen,titulo) in [("id_subtipo","subtipos","Subtipo"),("id_ubicacion","ubicaciones","Ubicación"),("id_responsable","responsables","Responsable")] {
-            write!(general,r#"<div class="col-sm-6">{}</div>"#,selector_remoto(s,origen,clave,titulo,None)).unwrap();
+        write!(
+            general,
+            r#"<div class="col-sm-4">{}</div>"#,
+            selector_remoto(s, "subtipos", "id_subtipo", "Subtipo", None)
+        )
+        .unwrap();
+        for (clave, titulo) in [("grupo", "Grupo"), ("tipo", "Tipo")] {
+            write!(
+                general,
+                r#"<div class="col-sm-4">{}</div>"#,
+                campo_consulta(clave, titulo, "Según el subtipo")
+            )
+            .unwrap();
         }
-        for (clave,titulo) in [("grupo","Grupo"),("tipo","Tipo")] {
-            write!(general,r#"<div class="col-sm-6">{}</div>"#,campo_consulta(clave,titulo,"Según el subtipo")).unwrap();
+        for (clave, origen, titulo) in [
+            ("id_ubicacion", "ubicaciones", "Ubicación"),
+            ("id_responsable", "responsables", "Responsable"),
+        ] {
+            write!(
+                general,
+                r#"<div class="col-sm-6">{}</div>"#,
+                selector_remoto(s, origen, clave, titulo, None)
+            )
+            .unwrap();
         }
         write!(adquisicion,r#"<div class="col-sm-6">{}<div class="form-text">Selecciona una factura de compra de esta sucursal si corresponde.</div></div><div class="col-sm-6">{}</div>
             <div class="col-sm-6"><label for="af-adquisicion" class="form-label">Fecha de adquisición</label><input type="date" class="form-control" id="af-adquisicion" name="fecha_adquisicion" value="{}" required></div>
@@ -1160,14 +1245,32 @@ fn ficha_bien(s: Seccion, valores: &Value, editar: bool, hoy: &str, contabilidad
             selector_remoto(s,"compras","id_compra","Documento de compra",None),campo_consulta("proveedor","Proveedor / acreedor","Sin vincular"),e(hoy),
             campo_consulta("fecha-factura","Fecha de factura","—"),campo_consulta("saldo-compra","Subtotal disponible para capitalizar (USD)","—")).unwrap();
     }
-    let procedencia = if valores["factura"].is_string() { "Compra vinculada" } else { "Alta directa" };
-    write!(adquisicion,r#"<div class="col-sm-6">{}</div><div class="col-sm-6">{}</div>"#,campo_consulta("procedencia","Procedencia",procedencia),campo_consulta("estado","Estado del activo","Activo")).unwrap();
-    let costo=valores["costo"].as_u64().map(importe).unwrap_or_default();
-    let costo_bloqueado=if valores["asiento"].is_null(){""}else{"readonly"};
+    let procedencia = if valores["factura"].is_string() {
+        "Compra vinculada"
+    } else {
+        "Alta directa"
+    };
+    write!(
+        adquisicion,
+        r#"<div class="col-sm-6">{}</div><div class="col-sm-6">{}</div>"#,
+        campo_consulta("procedencia", "Procedencia", procedencia),
+        campo_consulta("estado", "Estado del activo", "Activo")
+    )
+    .unwrap();
+    let costo = valores["costo"].as_u64().map(importe).unwrap_or_default();
+    let costo_bloqueado = if valores["asiento"].is_null() {
+        ""
+    } else {
+        "readonly"
+    };
     write!(adquisicion,r#"<div class="col-sm-6"><label for="af-costo" class="form-label">Costo de adquisición (USD)</label><input id="af-costo" name="costo" type="number" min="0" max="1000000000" step="0.01" class="form-control" value="{costo}" required {costo_bloqueado}></div>"#).unwrap();
     write!(general,r#"<div class="col-12"><label for="af-descripcion" class="form-label">Descripción</label><textarea class="form-control" id="af-descripcion" name="descripcion" maxlength="500" rows="2">{}</textarea></div>"#,e(valores["descripcion"].as_str().unwrap_or(""))).unwrap();
 
-    let ayuda=if editar{""}else{"<div class=\"form-text\">Si lo dejas vacío, se usa la vida útil del subtipo. Usa 0 para un bien no depreciable.</div>"};
+    let ayuda = if editar {
+        ""
+    } else {
+        "<div class=\"form-text\">Si lo dejas vacío, se usa la vida útil del subtipo. Usa 0 para un bien no depreciable.</div>"
+    };
     write!(contable,r#"<div class="col-sm-6"><label for="af-inicio" class="form-label">Inicio de depreciación</label><input type="date" class="form-control" id="af-inicio" name="inicio_depreciacion" value="{}"><div class="form-text">Si lo dejas vacío, se usa la fecha de adquisición.</div></div>
         <div class="col-sm-6"><label for="af-vida_util_meses" class="form-label">Vida útil (meses)</label><input id="af-vida_util_meses" name="vida_util_meses" type="number" class="form-control" min="0" max="600" value="{}">{ayuda}</div>
         <div class="col-sm-6">{}</div><div class="col-sm-6">{}</div><div class="col-sm-6"><label for="af-valor_residual" class="form-label">Valor residual (USD)</label><input id="af-valor_residual" name="valor_residual" type="number" min="0" max="1000000000" step="0.01" class="form-control" value="{}"></div>
@@ -1177,10 +1280,20 @@ fn ficha_bien(s: Seccion, valores: &Value, editar: bool, hoy: &str, contabilidad
         campo_consulta("depreciado","Depreciación acumulada (USD)",&importe(valores["depreciado"].as_u64().unwrap_or(0))),
         campo_consulta("cuota","Cuota mensual de referencia (USD)","—"),campo_consulta("libros","Valor en libros (USD)",&importe(valores["valor_libros"].as_u64().unwrap_or(0)))).unwrap();
     write!(contable,r#"<div class="col-12"><section class="ficha-bloque" data-af-contabilidad="{}"><h3 class="fs-6 mb-2"><i class="bi bi-journal-check me-1" aria-hidden="true"></i>Contabilización</h3>"#,e(&contabilidad.to_string())).unwrap();
-    if let Some(partidas)=contabilidad["partidas"].as_array().filter(|p|!p.is_empty()) {
+    if let Some(partidas) = contabilidad["partidas"]
+        .as_array()
+        .filter(|p| !p.is_empty())
+    {
         write!(contable,r#"<p class="small text-body-secondary">Asiento de alta N.º {} registrado.</p><div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Cuenta contable</th><th class="text-end">Debe</th><th class="text-end">Haber</th></tr></thead><tbody>"#,valores["asiento"].as_u64().unwrap_or(0)).unwrap();
         for partida in partidas {
-            write!(contable,r#"<tr><td>{}</td><td class="text-end">{}</td><td class="text-end">{}</td></tr>"#,e(partida["cuenta"].as_str().unwrap_or("")),importe(partida["debe"].as_u64().unwrap_or(0)),importe(partida["haber"].as_u64().unwrap_or(0))).unwrap();
+            write!(
+                contable,
+                r#"<tr><td>{}</td><td class="text-end">{}</td><td class="text-end">{}</td></tr>"#,
+                e(partida["cuenta"].as_str().unwrap_or("")),
+                importe(partida["debe"].as_u64().unwrap_or(0)),
+                importe(partida["haber"].as_u64().unwrap_or(0))
+            )
+            .unwrap();
         }
         contable.push_str("</tbody></table></div>");
     } else {
@@ -1189,13 +1302,19 @@ fn ficha_bien(s: Seccion, valores: &Value, editar: bool, hoy: &str, contabilidad
     }
     write!(contable,r#"<div class="row g-3 mt-1"><div class="col-sm-6">{}</div><div class="col-sm-6">{}</div></div><p class="form-text mb-0 mt-2">Las depreciaciones se registran mes a mes desde <a href="{BASE}/depreciaciones">Depreciaciones</a> con su asiento contable.</p></section></div>"#,
         campo_consulta("cuenta-gasto","Gasto por depreciación",contabilidad["cuentas"]["depreciacion"].as_str().unwrap_or("Sin configurar")),campo_consulta("cuenta-acumulada","Depreciación acumulada",contabilidad["cuentas"]["depreciacion_acumulada"].as_str().unwrap_or("Sin configurar"))).unwrap();
-    let pestanas=[("general","General","bi-card-list",general),("adquisicion","Adquisición","bi-receipt",adquisicion),("contabilidad","Contabilidad","bi-calculator",contable)];
-    let mut html=String::from(r#"<div class="nav nav-pills ficha-tabs usuario-tabs" role="tablist" aria-label="Ficha de activo fijo" hidden>"#);
-    for (i,(clave,titulo,icono,_)) in pestanas.iter().enumerate() {
+    let pestanas = [
+        ("general", "General", "bi-card-list", general),
+        ("adquisicion", "Adquisición", "bi-receipt", adquisicion),
+        ("contabilidad", "Contabilidad", "bi-calculator", contable),
+    ];
+    let mut html = String::from(
+        r#"<div class="nav nav-pills ficha-tabs usuario-tabs" role="tablist" aria-label="Ficha de activo fijo" hidden>"#,
+    );
+    for (i, (clave, titulo, icono, _)) in pestanas.iter().enumerate() {
         write!(html,r#"<button type="button" class="nav-link{}" id="af-tab-{clave}" role="tab" data-usuario-tab="{clave}" aria-controls="af-panel-{clave}" aria-selected="{}" tabindex="{}" aria-label="{titulo}" title="{titulo}"><i class="bi {icono}" aria-hidden="true"></i><span class="ficha-tab-etiqueta">{titulo}</span></button>"#,if i==0{" active"}else{""},i==0,if i==0{0}else{-1}).unwrap();
     }
     html.push_str("</div>");
-    for (clave,titulo,icono,contenido) in pestanas {
+    for (clave, titulo, icono, contenido) in pestanas {
         write!(html,r#"<section class="ficha-bloque" id="af-panel-{clave}" role="tabpanel" aria-labelledby="af-tab-{clave}" data-usuario-panel="{clave}"><h2 class="h6"><i class="bi {icono} me-1" aria-hidden="true"></i>{titulo}</h2><div class="row g-3 align-items-start">{contenido}</div></section>"#).unwrap();
     }
     html

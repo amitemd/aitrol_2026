@@ -506,28 +506,107 @@ fn anular_recepcion(db:&mut Conexion,empresa:u64,sucursal:u64,usuario:u64,orden_
         })
 }
 
-async fn guardar_api(State(estado):State<Estado>,Path(orden_id):Path<String>,Query(q):Query<std::collections::HashMap<String,String>>,request:Request)->Response{
-    let headers=request.headers().clone();let datos=match api::documento(request).await{Ok(datos)=>datos,Err(r)=>return r};
-    api::ejecutar_con_requisitos(estado,headers,ORDEN,Accion::Leer,vec!["compras:leer","compras:escribir"],vec![(ORDEN,Accion::Actualizar),(MOVIMIENTOS,Accion::Escribir)],move|db,c|{
-        let seleccion=if datos["id_sucursal"].is_null(){json!(q.get("id_sucursal"))}else{datos["id_sucursal"].clone()};
-        if !datos["lineas"].is_array(){return Err(Error::Campo("lineas","Selecciona las líneas de la recepción."));}
-        let sucursal=c.sucursal(db,&seleccion)?;
-        let (guardada,repetida)=registrar_recepcion(db,c.empresa,sucursal,c.usuario,id(&orden_id)?,&datos)?;
-        Ok((if repetida{StatusCode::OK}else{StatusCode::CREATED},Json(json!({"data":guardada}))).into_response())
-    }).await
+async fn guardar_api(
+    State(estado): State<Estado>,
+    Path(orden_id): Path<String>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+    request: Request,
+) -> Response {
+    let headers = request.headers().clone();
+    let datos = match api::documento(request).await {
+        Ok(datos) => datos,
+        Err(r) => return r,
+    };
+    api::ejecutar_con_requisitos(
+        estado,
+        headers,
+        ORDEN,
+        Accion::Leer,
+        vec!["compras:leer", "compras:escribir"],
+        vec![(ORDEN, Accion::Actualizar), (MOVIMIENTOS, Accion::Escribir)],
+        move |db, c| {
+            let seleccion = if datos["id_sucursal"].is_null() {
+                json!(q.get("id_sucursal"))
+            } else {
+                datos["id_sucursal"].clone()
+            };
+            if !datos["lineas"].as_array().is_some_and(|filas| {
+                filas.iter().all(|fila| {
+                    fila.as_object().is_some_and(|campos| {
+                        campos
+                            .keys()
+                            .all(|clave| matches!(clave.as_str(), "id_linea_orden" | "cantidad"))
+                    })
+                })
+            }) {
+                return Err(Error::Campo(
+                    "lineas",
+                    "Selecciona las líneas de la recepción.",
+                ));
+            }
+            let sucursal = c.sucursal(db, &seleccion)?;
+            let (guardada, repetida) =
+                registrar_recepcion(db, c.empresa, sucursal, c.usuario, id(&orden_id)?, &datos)?;
+            Ok((
+                if repetida {
+                    StatusCode::OK
+                } else {
+                    StatusCode::CREATED
+                },
+                Json(json!({"data":guardada})),
+            )
+                .into_response())
+        },
+    )
+    .await
 }
 
-async fn anular_api(State(estado):State<Estado>,Path((orden_id,recepcion)):Path<(String,String)>,Query(q):Query<std::collections::HashMap<String,String>>,request:Request)->Response{
-    let headers=request.headers().clone();let datos=match api::documento(request).await{Ok(datos)=>datos,Err(r)=>return r};
-    api::ejecutar_con_requisitos(estado,headers,ORDEN,Accion::Leer,vec!["compras:leer","compras:escribir"],vec![(ORDEN,Accion::Actualizar),(MOVIMIENTOS,Accion::Escribir)],move|db,c|{
-        let seleccion=if datos["id_sucursal"].is_null(){json!(q.get("id_sucursal"))}else{datos["id_sucursal"].clone()};
-        let sucursal=c.sucursal(db,&seleccion)?;
-        anular_recepcion(db,c.empresa,sucursal,c.usuario,id(&orden_id)?,id(&recepcion)?,&datos)?;
-        Ok(StatusCode::NO_CONTENT.into_response())
-    }).await
+async fn anular_api(
+    State(estado): State<Estado>,
+    Path((orden_id, recepcion)): Path<(String, String)>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+    request: Request,
+) -> Response {
+    let headers = request.headers().clone();
+    let datos = match api::documento(request).await {
+        Ok(datos) => datos,
+        Err(r) => return r,
+    };
+    api::ejecutar_con_requisitos(
+        estado,
+        headers,
+        ORDEN,
+        Accion::Leer,
+        vec!["compras:leer", "compras:escribir"],
+        vec![(ORDEN, Accion::Actualizar), (MOVIMIENTOS, Accion::Escribir)],
+        move |db, c| {
+            let seleccion = if datos["id_sucursal"].is_null() {
+                json!(q.get("id_sucursal"))
+            } else {
+                datos["id_sucursal"].clone()
+            };
+            let sucursal = c.sucursal(db, &seleccion)?;
+            anular_recepcion(
+                db,
+                c.empresa,
+                sucursal,
+                c.usuario,
+                id(&orden_id)?,
+                id(&recepcion)?,
+                &datos,
+            )?;
+            Ok(StatusCode::NO_CONTENT.into_response())
+        },
+    )
+    .await
 }
 
-async fn seguimiento_api(State(estado):State<Estado>,Path(orden_id):Path<String>,Query(q):Query<std::collections::HashMap<String,String>>,headers:HeaderMap)->Response{
+async fn seguimiento_api(
+    State(estado): State<Estado>,
+    Path(orden_id): Path<String>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
     api::ejecutar_con_requisitos(estado,headers,ORDEN,Accion::Leer,vec!["compras:leer"],vec![],move|db,c|{
         let sucursal=c.sucursal(db,&json!(q.get("id_sucursal")))?;
         let pagina=q.get("page").and_then(|p|p.parse::<u64>().ok()).filter(|p|(1..=100_000).contains(p)).unwrap_or(1);
@@ -551,13 +630,13 @@ async fn seguimiento_api(State(estado):State<Estado>,Path(orden_id):Path<String>
         }).collect();
         let total:u64=db.exec_first("SELECT COUNT(*) FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id_documento_origen=? AND modulo='compras' AND tipo='recepciones'",(c.empresa,sucursal,orden_id))?.ok_or(Error::Base)?;
         let texto=db.sql("CHAR","TEXT");
-        let recepciones:Vec<(u64,String,String,u64,u64,u64,Option<String>,Option<u64>,Option<String>,Option<String>)>=db.exec(format!("SELECT d.id,d.numero,CAST(d.fecha AS {texto}),d.subtotal,d.impuesto,d.id_bodega,b.nombre,(SELECT a.numero FROM co_asientos a WHERE a.id_empresa=d.id_empresa AND a.origen='{ORIGEN}' AND a.id_origen=d.id LIMIT 1),CAST(d.anulado_at AS {texto}),d.motivo_anulacion
+        let recepciones:Vec<(u64,String,String,u64,u64,Option<u64>,Option<String>,Option<u64>,Option<String>,Option<String>)>=db.exec(format!("SELECT d.id,d.numero,CAST(d.fecha AS {texto}),d.subtotal,d.impuesto,d.id_bodega,b.nombre,(SELECT a.numero FROM co_asientos a WHERE a.id_empresa=d.id_empresa AND a.origen='{ORIGEN}' AND a.id_origen=d.id LIMIT 1),CAST(d.anulado_at AS {texto}),d.motivo_anulacion
             FROM com_documentos d LEFT JOIN inv_bodegas b ON b.id_empresa=d.id_empresa AND b.id=d.id_bodega WHERE d.id_empresa=? AND d.id_sucursal=? AND d.id_documento_origen=? AND d.modulo='compras' AND d.tipo='recepciones' ORDER BY d.id DESC LIMIT 25 OFFSET ?"),(c.empresa,sucursal,orden_id,(pagina-1)*25))?;
         let mut resultados=Vec::with_capacity(recepciones.len());
         for (id,numero,fecha,base,iva,bodega,nombre,asiento,anulado,motivo) in recepciones {
             let facturas:Vec<(u64,String)>=db.exec("SELECT d.id,d.numero FROM com_facturas_recepciones v JOIN com_documentos d ON d.id=v.id_factura AND d.id_empresa=v.id_empresa WHERE v.id_empresa=? AND v.id_recepcion=? AND d.anulado_at IS NULL ORDER BY d.id",(c.empresa,id))?;
             let completa:bool=db.exec_first("SELECT EXISTS(SELECT 1 FROM com_facturas_recepciones v JOIN com_documentos d ON d.id=v.id_factura AND d.id_empresa=v.id_empresa WHERE v.id_empresa=? AND v.id_recepcion=? AND d.anulado_at IS NULL AND NOT EXISTS(SELECT 1 FROM com_aplicaciones_recepcion x WHERE x.id_empresa=v.id_empresa AND x.id_factura=v.id_factura))",(c.empresa,id))?.ok_or(Error::Base)?;
-            let partidas:Vec<(u64,String,u64,u64,u64,u64,Option<u64>,u64,u64,u64)>=db.exec("SELECT l.id_linea_orden,l.descripcion,l.cantidad,l.precio,l.subtotal,l.impuesto,l.id_operacion,COALESCE(a.cantidad,0),COALESCE(a.subtotal,0),COALESCE(a.impuesto,0)
+            let partidas:Vec<(Option<u64>,String,u64,u64,u64,u64,Option<u64>,u64,u64,u64)>=db.exec("SELECT l.id_linea_orden,l.descripcion,l.cantidad,l.precio,l.subtotal,l.impuesto,l.id_operacion,COALESCE(a.cantidad,0),COALESCE(a.subtotal,0),COALESCE(a.impuesto,0)
                 FROM com_lineas l LEFT JOIN (SELECT x.id_linea_recepcion,SUM(x.cantidad) cantidad,SUM(x.subtotal) subtotal,SUM(x.impuesto) impuesto FROM com_aplicaciones_recepcion x JOIN com_documentos d ON d.id=x.id_factura AND d.id_empresa=x.id_empresa WHERE x.id_empresa=? AND d.anulado_at IS NULL GROUP BY x.id_linea_recepcion) a ON a.id_linea_recepcion=l.id
                 WHERE l.id_empresa=? AND l.id_documento=? ORDER BY l.id",(c.empresa,c.empresa,id))?;
             let mut base_pendiente=0i128;let mut facturable=false;
