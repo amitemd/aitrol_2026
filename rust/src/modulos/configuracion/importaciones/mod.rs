@@ -4,6 +4,7 @@ pub(crate) mod archivo;
 mod datos;
 mod vista;
 mod productos_api;
+pub(crate) mod masivos;
 pub(in crate::modulos) use productos_api::documento_multipart;
 
 use axum::{
@@ -124,6 +125,7 @@ pub fn rutas() -> Router<Estado> {
         )
         .route("/api/v1/personas/consultar", post(api::consultar))
         .merge(productos_api::rutas())
+        .merge(masivos::rutas())
 }
 
 enum Pantalla {

@@ -372,6 +372,9 @@ fn registrar_recepcion(db:&mut Conexion,empresa:u64,sucursal:u64,usuario:u64,ord
         let cantidades = cantidades(&datos["lineas"])?;
         transaccion_empresa(db, empresa, |db| {
             let orden = orden(db,empresa,sucursal,orden_id)?;
+            if super::importaciones_compra_datos::orden_vinculada(db,empresa,orden_id)? {
+                return Err(Error::Conflicto("Gestiona el ingreso de esta orden desde su expediente de importación de compras."));
+            }
             let fecha_sql = db.sql("CAST(fecha AS CHAR)", "CAST(fecha AS TEXT)");
             let previa: Option<(u64,u64,u64,Option<String>,String,u64,u64,bool)> = db.exec_first(format!(
                 "SELECT id,id_documento_origen,id_bodega,observacion,{fecha_sql},subtotal,impuesto,anulado_at IS NOT NULL

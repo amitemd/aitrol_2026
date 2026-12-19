@@ -26,6 +26,7 @@ WITH stock AS (
     LEFT JOIN recibidas r ON r.id_linea_orden=l.id
     WHERE d.id_empresa=? AND d.id_sucursal=? AND d.modulo='compras' AND d.tipo='ordenes-compra'
         AND d.anulado_at IS NULL AND l.id_producto IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM com_importaciones_compra i WHERE i.id_empresa=d.id_empresa AND i.id_orden=d.id AND i.estado='liquidada')
         AND (d.estado_aprobacion IS NULL OR d.estado_aprobacion IN ('aprobada','pendiente'))
     GROUP BY l.id_producto
 ), plan AS (

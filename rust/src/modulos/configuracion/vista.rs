@@ -159,6 +159,7 @@ pub fn inicio(estado: Option<&EstadoInicial>, arranque: bool, error: Option<&str
            <div class="progress-bar" style="width:{porcentaje}%"></div></div></div></section>"#).unwrap();
     }
 
+    html.push_str(r#"<h2 class="h5 mb-3">Catálogos y activos</h2>"#);
     html.push_str(r#"<div class="row row-cols-1 row-cols-md-2 g-3 mb-4">"#);
     let productos = match estado.productos {
         0 => "Sin registros activos".into(),
@@ -197,6 +198,9 @@ pub fn inicio(estado: Option<&EstadoInicial>, arranque: bool, error: Option<&str
             )),
         );
     }
+    super::importaciones::masivos::tarjetas(&mut html, false);
+    html.push_str(r#"</div><h2 class="h5 mb-3">Saldos de apertura</h2><div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-3 mb-4">"#);
+    super::importaciones::masivos::tarjetas(&mut html, true);
     html.push_str(r#"</div><section class="card"><div class="card-header"><h2 class="h5 mb-0">Datos para empezar a operar</h2></div>
         <div class="list-group list-group-flush">"#);
     for (paso, (listo, detalle)) in PASOS.into_iter().zip(&estado.pasos) {

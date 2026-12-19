@@ -1,0 +1,282 @@
+use super::importaciones_compra_datos::{self as datos, Ambito, NO_ENCONTRADO};
+use crate::{
+    modulos::{
+        configuracion::administracion::{self, Acceso, Error, Sesion},
+        panel::infraestructura::fecha,
+        selectores,
+    },
+    nativo::Estado,
+    persistencia::Consulta,
+    vista_acceso::escapar as e,
+};
+use axum::{
+    Json, Router,
+    extract::{Path, Query, Request, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Redirect, Response},
+    routing::{get, post},
+};
+use serde_json::{Value, json};
+use std::{collections::HashMap, fmt::Write};
+
+const BASE: &str = "/compras/importaciones";
+const MENU: &str = "compras.importaciones.index";
+const ORDEN: &str = "compras.ordenes-compra.index";
+const COMPRAS: &str = "compras.documentos.index";
+const INVENTARIO: &str = "inventarios.movimientos.index";
+const CONTABILIDAD: &str = "contabilidad.asientos.index";
+
+pub(super) fn rutas() -> Router<Estado> {
+    Router::new()
+        .route(BASE, get(indice).post(crear))
+        .route("/compras/importaciones/crear", get(formulario))
+        .route("/compras/importaciones/opciones/{catalogo}", get(opciones))
+        .route("/compras/importaciones/{id}", get(detalle))
+        .route(
+            "/compras/importaciones/{id}/facturas",
+            post(|e, h, r| operar(e, h, r, "factura")),
+        )
+        .route(
+            "/compras/importaciones/{id}/gastos",
+            post(|e, h, r| operar(e, h, r, "gasto")),
+        )
+        .route(
+            "/compras/importaciones/{id}/liquidar",
+            post(|e, h, r| operar(e, h, r, "liquidar")),
+        )
+        .route(
+            "/compras/importaciones/{id}/cancelar",
+            post(|e, h, r| operar(e, h, r, "cancelar")),
+        )
+        .route(
+            "/compras/importaciones/{id}/documentos/{doc}/retirar",
+            post(retirar),
+        )
+        .route(
+            "/compras/importaciones/documento/{doc}",
+            get(documento_cartera),
+        )
+}
+fn ambito(s: &Sesion) -> Result<Ambito, Error> {
+    Ok(Ambito {
+        empresa: s.empresa,
+        sucursal: s.sucursal()?,
+        usuario: s.cuenta.usuario.id,
+    })
+}
+fn exigir(s: &Sesion, permisos: &[(&str, &str)]) -> Result<(), Error> {
+    if permisos.iter().all(|(r, a)| s.cuenta.permiso(r, a)) {
+        Ok(())
+    } else {
+        Err(Error::Estado(StatusCode::FORBIDDEN))
+    }
+}
+fn dinero(n: u64) -> String {
+    format!("{}.{:02}", n / 100, n % 100)
+}
+fn cabecera(titulo: &str, subtitulo: &str) -> String {
+    format!(
+        r#"<div class="app-content py-3"><div class="container-fluid"><div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-3"><div class="d-flex align-items-center gap-3"><span class="clientes-icono"><i class="bi bi-globe-americas" aria-hidden="true"></i></span><div><h1 class="h3 mb-0">{}</h1><p class="text-body-secondary mb-0">{}</p></div></div><a class="btn btn-outline-secondary" href="{BASE}"><i class="bi bi-arrow-left me-1"></i>Importaciones</a></div>"#,
+        e(titulo),
+        e(subtitulo)
+    )
+}
+fn seleccionar(campo: &str, titulo: &str, catalogo: &str) -> String {
+    format!(
+        r#"<label class="form-label" for="imp-{campo}">{titulo}</label><select class="form-select" id="imp-{campo}" name="{campo}" data-select2-url="{BASE}/opciones/{catalogo}" data-select2-min="0" required><option value="">Buscar o seleccionar</option></select>"#
+    )
+}
+fn resultado(s: &Sesion, id: u64, nuevo: bool) -> Response {
+    if s.json {
+        (
+            if nuevo {
+                StatusCode::CREATED
+            } else {
+                StatusCode::OK
+            },
+            Json(json!({"data":{"id":id}})),
+        )
+            .into_response()
+    } else {
+        Redirect::to(&format!("{BASE}/{id}")).into_response()
+    }
+}
+
+async fn indice(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    administracion::ejecutar(estado,headers,Acceso::Operativo(ORDEN,"leer"),false,move|db,s|{
+    exigir(&s,&[(COMPRAS,"leer")])?;let a=ambito(&s)?;let q=q.get("q").map_or("",|t|t.trim());if q.chars().count()>100{return Err(Error::Campo("q","La búsqueda admite hasta 100 caracteres."));}let patron=selectores::patron(q);let fecha=db.sql("CAST(i.fecha AS CHAR)","CAST(i.fecha AS TEXT)");
+    let filas:Vec<(u64,String,String,String,String,String,u64)>=db.exec(format!("SELECT i.id,i.numero,o.numero,o.tercero,{fecha},i.estado,COALESCE((SELECT SUM(d.subtotal) FROM com_documentos_importacion v JOIN com_documentos d ON d.id_empresa=v.id_empresa AND d.id=v.id_documento WHERE v.id_empresa=i.id_empresa AND v.id_importacion=i.id AND d.anulado_at IS NULL),0) FROM com_importaciones_compra i JOIN com_documentos o ON o.id_empresa=i.id_empresa AND o.id=i.id_orden WHERE i.id_empresa=? AND i.id_sucursal=? AND (LOWER(i.numero) LIKE ? ESCAPE '!' OR LOWER(o.tercero) LIKE ? ESCAPE '!') ORDER BY i.id DESC LIMIT 100"),(a.empresa,a.sucursal,&patron,&patron))?;
+    let mut html=cabecera("Importaciones de compras","Compras internacionales · Expedientes y liquidación de costos");let nueva=if s.cuenta.permiso(ORDEN,"escribir"){format!(r#"<a class="btn btn-primary" href="{BASE}/crear"><i class="bi bi-plus-lg me-1"></i>Nueva importación</a>"#)}else{String::new()};
+    write!(html,r#"<section class="card"><div class="card-body"><form class="d-flex flex-wrap gap-2" method="get" action="{BASE}"><input name="q" class="form-control" style="max-width:32rem" value="{}" placeholder="Buscar por expediente o proveedor" aria-label="Buscar"><button class="btn btn-outline-primary">Buscar</button><div class="ms-auto">{nueva}</div></form></div><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Expediente</th><th>Orden</th><th>Proveedor</th><th>Fecha</th><th>Estado</th><th class="text-end">Costo documentado</th><th class="text-end">Acciones</th></tr></thead><tbody>"#,e(q)).unwrap();
+    if filas.is_empty(){html.push_str(r#"<tr><td colspan="7" class="text-center py-4 text-body-secondary">Todavía no hay importaciones.</td></tr>"#);}for (id,numero,orden,prov,fecha,estado,total) in filas{let (color,etiqueta)=match estado.as_str(){"liquidada"=>("success","Liquidada"),"cancelada"=>("secondary","Cancelada"),_=>("primary","Abierta")};write!(html,r#"<tr><td class="fw-semibold">{}</td><td>{}</td><td>{}</td><td>{}</td><td><span class="badge text-bg-{color}">{etiqueta}</span></td><td class="text-end">{}</td><td class="text-end"><a href="{BASE}/{id}" class="btn btn-sm btn-outline-primary" aria-label="Ver importación" title="Ver importación"><i class="bi bi-eye"></i></a></td></tr>"#,e(&numero),e(&orden),e(&prov),e(&fecha),dinero(total)).unwrap();}html.push_str("</tbody></table></div></section></div></div>");s.pagina(db,"Importaciones de compras",MENU,&html)
+}).await
+}
+
+async fn formulario(State(estado): State<Estado>, headers: HeaderMap) -> Response {
+    administracion::ejecutar(estado,headers,Acceso::Operativo(ORDEN,"escribir"),false,move|db,s|{
+    exigir(&s,&[(COMPRAS,"leer"),(INVENTARIO,"leer"),(CONTABILIDAD,"leer")])?;let (hoy,_)=fecha(db)?;let mut html=cabecera("Nueva importación","Vincula una orden aprobada y prepara su liquidación");
+    write!(html,r#"<form action="{BASE}" method="post" class="card"><div class="card-body row g-3"><div class="col-md-6"><label class="form-label" for="imp-numero">Referencia del expediente</label><input id="imp-numero" class="form-control" name="numero" maxlength="60" required placeholder="IMP-2026-001"></div><div class="col-md-6"><label class="form-label" for="imp-fecha">Fecha</label><input id="imp-fecha" type="date" name="fecha" value="{hoy}" max="{hoy}" class="form-control" required></div><div class="col-md-6">{}</div><div class="col-md-6">{}</div><div class="col-md-6"><label class="form-label" for="imp-procedencia">País / procedencia</label><input id="imp-procedencia" name="procedencia" class="form-control" maxlength="120" required></div><div class="col-md-6"><label class="form-label" for="imp-embarque">Referencia de embarque o aduana</label><input id="imp-embarque" class="form-control" name="referencia_embarque" maxlength="120"></div><div class="col-md-6">{}<div class="form-text">Cuenta de activo auxiliar donde se acumulan las facturas internacionales hasta su liquidación.</div></div><div class="col-12"><label class="form-label" for="imp-observacion">Observación</label><textarea id="imp-observacion" class="form-control" rows="2" name="observacion" maxlength="500"></textarea></div></div><div class="card-footer d-flex justify-content-end"><button class="btn btn-primary"><i class="bi bi-check2 me-1"></i>Crear expediente</button></div></form></div></div>"#,seleccionar("id_orden","Orden de compra","ordenes"),seleccionar("id_bodega","Bodega de destino","bodegas"),seleccionar("id_cuenta_transito","Cuenta de mercadería en tránsito","cuentas")).unwrap();s.pagina(db,"Nueva importación",MENU,&html)
+}).await
+}
+async fn opciones(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(catalogo): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    administracion::ejecutar(estado,headers,Acceso::Operativo(ORDEN,"leer"),false,move|db,s|{
+    let a=ambito(&s)?;let Some((patron,offset,inicial))=selectores::consulta(&q)else{return Ok(selectores::respuesta(Vec::<(u64,String)>::new()));};let filas:Vec<(u64,String)>=match catalogo.as_str(){
+        "ordenes"=>db.exec("SELECT d.id,CONCAT(d.numero,' · ',d.tercero) FROM com_documentos d WHERE d.id_empresa=? AND d.id_sucursal=? AND d.modulo='compras' AND d.tipo='ordenes-compra' AND d.anulado_at IS NULL AND (d.estado_aprobacion IS NULL OR d.estado_aprobacion='aprobada') AND NOT EXISTS(SELECT 1 FROM com_importaciones_compra i WHERE i.id_empresa=d.id_empresa AND i.id_orden=d.id) AND (LOWER(d.numero) LIKE ? ESCAPE '!' OR LOWER(d.tercero) LIKE ? ESCAPE '!') ORDER BY d.id DESC LIMIT 21 OFFSET ?",(a.empresa,a.sucursal,&patron,&patron,offset))?,
+        "bodegas"=>db.exec("SELECT id,CONCAT(codigo,' · ',nombre) FROM inv_bodegas WHERE id_empresa=? AND id_sucursal=? AND activo AND (LOWER(codigo) LIKE ? ESCAPE '!' OR LOWER(nombre) LIKE ? ESCAPE '!') ORDER BY nombre LIMIT 21 OFFSET ?",(a.empresa,a.sucursal,&patron,&patron,offset))?,
+        "cuentas"=>{exigir(&s,&[(CONTABILIDAD,"leer")])?;db.exec("SELECT id,CONCAT(codigo,' · ',nombre) FROM co_cuentas WHERE id_empresa=? AND activo AND auxiliar AND NOT efectivo AND clase='activo' AND (LOWER(codigo) LIKE ? ESCAPE '!' OR LOWER(nombre) LIKE ? ESCAPE '!') ORDER BY codigo LIMIT 21 OFFSET ?",(a.empresa,&patron,&patron,offset))?},
+        "proveedores"=>db.exec("SELECT id,CONCAT(identificacion,' · ',nombre) FROM erp_proveedores WHERE id_empresa=? AND activo AND deleted_at IS NULL AND (LOWER(identificacion) LIKE ? ESCAPE '!' OR LOWER(nombre) LIKE ? ESCAPE '!') ORDER BY nombre LIMIT 21 OFFSET ?",(a.empresa,&patron,&patron,offset))?,
+        "gastos"=>{exigir(&s,&[(COMPRAS,"leer")])?;db.exec("SELECT d.id,CONCAT(d.numero,' · ',d.tercero) FROM com_documentos d WHERE d.id_empresa=? AND d.id_sucursal=? AND d.modulo='compras' AND d.tipo='documentos' AND d.anulado_at IS NULL AND NOT EXISTS(SELECT 1 FROM com_documentos_importacion v WHERE v.id_empresa=d.id_empresa AND v.id_documento=d.id) AND NOT EXISTS(SELECT 1 FROM com_lineas l WHERE l.id_empresa=d.id_empresa AND l.id_documento=d.id AND l.id_operacion IS NOT NULL) AND (LOWER(d.numero) LIKE ? ESCAPE '!' OR LOWER(d.tercero) LIKE ? ESCAPE '!') ORDER BY d.id DESC LIMIT 21 OFFSET ?",(a.empresa,a.sucursal,&patron,&patron,offset))?},_=>return Err(NO_ENCONTRADO)};Ok(selectores::respuesta_catalogo(filas,inicial))
+}).await
+}
+
+async fn crear(State(estado): State<Estado>, req: Request) -> Response {
+    let headers = req.headers().clone();
+    let d = match administracion::datos(req).await {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    administracion::ejecutar(
+        estado,
+        headers,
+        Acceso::Operativo(ORDEN, "escribir"),
+        true,
+        move |db, s| {
+            exigir(
+                &s,
+                &[
+                    (COMPRAS, "leer"),
+                    (INVENTARIO, "leer"),
+                    (CONTABILIDAD, "leer"),
+                ],
+            )?;
+            let id = datos::crear(db, ambito(&s)?, &d)?;
+            Ok(resultado(&s, id, true))
+        },
+    )
+    .await
+}
+async fn operar(
+    State(estado): State<Estado>,
+    Path(id): Path<u64>,
+    req: Request,
+    accion: &'static str,
+) -> Response {
+    let headers = req.headers().clone();
+    let d = if accion == "cancelar" {
+        Value::Null
+    } else {
+        match administracion::datos(req).await {
+            Ok(d) => d,
+            Err(r) => return r,
+        }
+    };
+    administracion::ejecutar(
+        estado,
+        headers,
+        Acceso::Operativo(ORDEN, "leer"),
+        true,
+        move |db, s| {
+            let a = ambito(&s)?;
+            match accion {
+                "factura" => {
+                    exigir(&s, &[(COMPRAS, "escribir"), (CONTABILIDAD, "escribir")])?;
+                    datos::factura(db, a, id, &d)?;
+                }
+                "gasto" => {
+                    exigir(&s, &[(COMPRAS, "escribir"), (CONTABILIDAD, "leer")])?;
+                    datos::gasto(db, a, id, &d)?;
+                }
+                "liquidar" => {
+                    exigir(
+                        &s,
+                        &[
+                            (ORDEN, "actualizar"),
+                            (COMPRAS, "escribir"),
+                            (INVENTARIO, "escribir"),
+                            (CONTABILIDAD, "escribir"),
+                        ],
+                    )?;
+                    datos::liquidar(db, a, id, &d)?;
+                }
+                "cancelar" => {
+                    exigir(&s, &[(ORDEN, "actualizar")])?;
+                    datos::cancelar(db, a, id)?;
+                }
+                _ => return Err(NO_ENCONTRADO),
+            }
+            Ok(resultado(&s, id, false))
+        },
+    )
+    .await
+}
+async fn retirar(
+    State(estado): State<Estado>,
+    Path((exp, doc)): Path<(u64, u64)>,
+    req: Request,
+) -> Response {
+    let headers = req.headers().clone();
+    let d = match administracion::datos(req).await {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    administracion::ejecutar(
+        estado,
+        headers,
+        Acceso::Operativo(COMPRAS, "actualizar"),
+        true,
+        move |db, s| {
+            exigir(&s, &[(ORDEN, "leer"), (CONTABILIDAD, "escribir")])?;
+            datos::retirar(db, ambito(&s)?, exp, doc, &d)?;
+            Ok(resultado(&s, exp, false))
+        },
+    )
+    .await
+}
+
+async fn detalle(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+) -> Response {
+    administracion::ejecutar(estado,headers,Acceso::Operativo(ORDEN,"leer"),false,move|db,s|{
+    exigir(&s,&[(COMPRAS,"leer")])?;let a=ambito(&s)?;let exp=datos::expediente(db,a,id,false)?;let docs=datos::documentos(db,a,id)?;let (mercaderia,gastos)=datos::totales(&docs);let (hoy,_)=fecha(db)?;let mut html=cabecera(&format!("Importación {}",exp.numero),"Expediente de compra internacional");let origen:(String,String)=db.exec_first("SELECT numero,tercero FROM com_documentos WHERE id_empresa=? AND id=?",(a.empresa,exp.orden))?.ok_or(NO_ENCONTRADO)?;let bodega:String=db.exec_first("SELECT nombre FROM inv_bodegas WHERE id_empresa=? AND id=?",(a.empresa,exp.bodega))?.ok_or(NO_ENCONTRADO)?;let cuenta:String=db.exec_first("SELECT CONCAT(codigo,' · ',nombre) FROM co_cuentas WHERE id_empresa=? AND id=?",(a.empresa,exp.transito))?.ok_or(NO_ENCONTRADO)?;
+    let editar=exp.estado=="abierta"&&s.cuenta.permiso(COMPRAS,"escribir")&&s.cuenta.permiso(CONTABILIDAD,"escribir");let liquidar=editar&&s.cuenta.permiso(INVENTARIO,"escribir")&&s.cuenta.permiso(ORDEN,"actualizar");
+    write!(html,r#"<div class="row g-3 mb-3"><div class="col-lg-8"><section class="card h-100"><div class="card-header"><h2 class="h5 mb-0">General</h2></div><div class="card-body row g-3"><div class="col-md-6"><div class="small text-body-secondary">Orden de compra</div><a href="/compras/ordenes-compra/{}">{}</a></div><div class="col-md-6"><div class="small text-body-secondary">Proveedor</div>{}</div><div class="col-md-6"><div class="small text-body-secondary">Bodega</div>{}</div><div class="col-md-6"><div class="small text-body-secondary">Procedencia</div>{}</div><div class="col-md-6"><div class="small text-body-secondary">Fecha de apertura</div>{}</div><div class="col-md-6"><div class="small text-body-secondary">Embarque / aduana</div>{}</div><div class="col-md-6"><div class="small text-body-secondary">Cuenta de tránsito</div>{}</div><div class="col-md-6"><div class="small text-body-secondary">Estado</div><strong>{}</strong></div></div></section></div><div class="col-lg-4"><section class="card h-100"><div class="card-header"><h2 class="h5 mb-0">Resumen del costo</h2></div><div class="card-body"><div class="d-flex justify-content-between mb-3"><span>Mercadería</span><strong>USD {}</strong></div><div class="d-flex justify-content-between mb-3"><span>Gastos capitalizables</span><strong>USD {}</strong></div><hr><div class="d-flex justify-content-between fs-5"><span>Costo total</span><strong>USD {}</strong></div>"#,exp.orden,e(&origen.0),e(&origen.1),e(&bodega),e(&exp.procedencia),e(&exp.fecha),e(exp.embarque.as_deref().unwrap_or("—")),e(&cuenta),match exp.estado.as_str(){"liquidada"=>"Liquidada","cancelada"=>"Cancelada",_=>"Abierta"},dinero(mercaderia),dinero(gastos),dinero(mercaderia+gastos)).unwrap();
+    if let Some(asiento)=exp.asiento{write!(html,r#"<a class="btn btn-outline-primary w-100 mt-3" href="/contabilidad/asientos/{asiento}">Ver asiento de liquidación</a>"#).unwrap();}else if liquidar{write!(html,r#"<form method="post" action="{BASE}/{id}/liquidar" class="mt-3"><label class="form-label" for="imp-fecha-liq">Fecha de ingreso</label><input id="imp-fecha-liq" name="fecha" type="date" class="form-control mb-2" value="{hoy}" max="{hoy}" required><button class="btn btn-primary w-100" {}><i class="bi bi-check2-circle me-1"></i>Liquidar e ingresar bodega</button></form>"#,if mercaderia==0{"disabled"}else{""}).unwrap();}html.push_str("</div></section></div></div>");
+    html.push_str(r#"<section class="card mb-3"><div class="card-header"><h2 class="h5 mb-0">Facturas y gastos</h2></div><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Documento</th><th>Proveedor</th><th>Concepto</th><th>Fecha</th><th class="text-end">Base USD</th><th class="text-end">Impuesto</th><th class="text-end">Acciones</th></tr></thead><tbody>"#);
+    if docs.is_empty(){html.push_str(r#"<tr><td colspan="7" class="text-center text-body-secondary py-3">Agrega las facturas de mercadería y los gastos relacionados.</td></tr>"#);}for d in &docs{let enlace=if d.tipo=="documentos"{format!("/compras/documentos/{}",d.id)}else{format!("{BASE}/documento/{}",d.id)};write!(html,r#"<tr><td><a href="{enlace}">{}</a>{}</td><td>{}</td><td>{}</td><td>{}</td><td class="text-end">{}</td><td class="text-end">{}</td><td class="text-end">"#,e(&d.numero),if d.anulado{" <span class=\"badge text-bg-secondary\">Anulada</span>"}else{""},e(&d.tercero),if d.clase=="mercaderia"{"Mercadería"}else{"Gasto"},e(&d.fecha),dinero(d.base),dinero(d.impuesto)).unwrap();if editar&&s.cuenta.permiso(COMPRAS,"actualizar")&&!d.anulado{if d.tipo=="documentos"{write!(html,r#"<form method="post" action="{BASE}/{id}/documentos/{}/retirar"><button class="btn btn-sm btn-outline-danger" title="Desvincular gasto" aria-label="Desvincular gasto"><i class="bi bi-link-45deg"></i></button></form>"#,d.id).unwrap();}else{write!(html,r#"<details><summary>Revertir</summary><form method="post" action="{BASE}/{id}/documentos/{}/retirar"><input class="form-control form-control-sm mb-1" name="motivo" aria-label="Motivo de reversión" placeholder="Motivo" required maxlength="250"><button class="btn btn-sm btn-outline-danger">Revertir</button></form></details>"#,d.id).unwrap();}}html.push_str("</td></tr>");}html.push_str("</tbody></table></div></section>");
+    if editar{formularios(&mut html,id,&hoy);}
+    html.push_str(r#"<section class="card"><div class="card-header"><h2 class="h5 mb-0">Distribución del costo por mercancía</h2></div><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Producto</th><th class="text-end">Cantidad</th><th class="text-end">Mercadería</th><th class="text-end">Gastos</th><th class="text-end">Costo total</th><th class="text-end">Costo unitario</th></tr></thead><tbody>"#);
+    if exp.estado=="liquidada"{let filas:Vec<(String,u64,u64,u64,u64)>=db.exec("SELECT p.nombre,l.cantidad,l.costo_mercaderia,l.costo_gastos,l.costo_unitario FROM com_partidas_importacion l JOIN inv_productos p ON p.id_empresa=l.id_empresa AND p.id=l.id_producto WHERE l.id_empresa=? AND l.id_importacion=? ORDER BY l.id",(a.empresa,id))?;for (nombre,cantidad,base,gasto,costo) in filas{fila_costo(&mut html,&nombre,cantidad,base,gasto,Some(costo));}}else if let Ok(partidas)=datos::partidas_orden(db,a,exp.orden){let pesos=partidas.iter().map(|p|p.peso).collect::<Vec<_>>();let bases=datos::repartir(&pesos,mercaderia);let cargos=datos::repartir(&pesos,gastos);for (i,p) in partidas.iter().enumerate(){fila_costo(&mut html,&p.nombre,p.cantidad,bases[i],cargos[i],datos::costo_unitario(p.cantidad,bases[i]+cargos[i]).ok());}}
+    html.push_str("</tbody></table></div></section>");if exp.estado=="abierta"&&docs.iter().all(|d|d.anulado)&&s.cuenta.permiso(ORDEN,"actualizar"){write!(html,r#"<form class="mt-3" method="post" action="{BASE}/{id}/cancelar"><button class="btn btn-outline-secondary">Cancelar expediente</button></form>"#).unwrap();}html.push_str("</div></div>");s.pagina(db,"Importación de compra",MENU,&html)
+}).await
+}
+fn formularios(html: &mut String, id: u64, hoy: &str) {
+    write!(html,r#"<div class="row g-3 mb-3"><div class="col-lg-8"><section class="card h-100"><div class="card-header"><h2 class="h5 mb-0">Registrar factura internacional</h2></div><form method="post" action="{BASE}/{id}/facturas"><div class="card-body row g-3"><div class="col-md-6">{}</div><div class="col-md-6"><label class="form-label" for="imp-clase">Tipo de costo</label><select id="imp-clase" name="clase" class="form-select"><option value="mercaderia">Mercadería</option><option value="gasto">Flete, seguro u otro gasto</option></select></div><div class="col-md-6"><label class="form-label" for="imp-ref">Número de factura internacional</label><input id="imp-ref" name="referencia" class="form-control" maxlength="50" required></div><div class="col-md-6"><label class="form-label" for="imp-factura-fecha">Fecha</label><input id="imp-factura-fecha" name="fecha" type="date" class="form-control" value="{hoy}" max="{hoy}" required></div><div class="col-md-4"><label class="form-label" for="imp-moneda">Moneda original</label><input id="imp-moneda" name="moneda" class="form-control" value="USD" maxlength="3" required></div><div class="col-md-4"><label class="form-label" for="imp-importe">Importe original</label><input id="imp-importe" name="importe" type="number" class="form-control" min="0.01" step="0.01" required></div><div class="col-md-4"><label class="form-label" for="imp-cambio">USD por unidad de moneda</label><input id="imp-cambio" name="tipo_cambio" type="number" class="form-control" min="0.000001" step="0.000001" value="1" required></div><div class="col-md-6"><label class="form-label" for="imp-plazo">Plazo (días)</label><input id="imp-plazo" name="plazo_dias" type="number" value="0" min="0" max="365" class="form-control" required></div></div><div class="card-footer text-end"><button class="btn btn-primary">Registrar factura y asiento</button></div></form></section></div><div class="col-lg-4"><section class="card h-100"><div class="card-header"><h2 class="h5 mb-0">Vincular gasto local</h2></div><form method="post" action="{BASE}/{id}/gastos"><div class="card-body">{}<p class="form-text">Factura contabilizada sin ingreso de inventario. Se capitaliza su base elegible.</p></div><div class="card-footer"><button class="btn btn-outline-primary">Vincular gasto</button></div></form></section></div></div>"#,seleccionar("id_proveedor","Proveedor","proveedores"),seleccionar("id_documento","Factura de gasto","gastos")).unwrap();
+}
+fn fila_costo(
+    html: &mut String,
+    nombre: &str,
+    cantidad: u64,
+    base: u64,
+    gasto: u64,
+    costo: Option<u64>,
+) {
+    write!(html,r#"<tr><td>{}</td><td class="text-end">{}.{:03}</td><td class="text-end">{}</td><td class="text-end">{}</td><td class="text-end">{}</td><td class="text-end">{}</td></tr>"#,e(nombre),cantidad/1000,cantidad%1000,dinero(base),dinero(gasto),dinero(base+gasto),costo.map(|c|format!("{}.{:04}",c/10000,c%10000)).unwrap_or_else(||"—".into())).unwrap();
+}
+async fn documento_cartera(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(doc): Path<u64>,
+) -> Response {
+    administracion::ejecutar(estado,headers,Acceso::Operativo(COMPRAS,"leer"),false,move|db,s|{let a=ambito(&s)?;let fecha=db.sql("CAST(d.fecha AS CHAR)","CAST(d.fecha AS TEXT)");let (numero,tercero,fecha,tipo,total,anulada,asiento,exp,datos):(String,String,String,String,u64,bool,Option<u64>,Option<u64>,Option<String>)=db.exec_first(format!("SELECT d.numero,d.tercero,{fecha},d.tipo,d.total,d.anulado_at IS NOT NULL,(SELECT id FROM co_asientos a WHERE a.id_empresa=d.id_empresa AND a.origen='comercial.documento' AND a.id_origen=d.id LIMIT 1),(SELECT v.id_importacion FROM com_documentos_importacion v WHERE v.id_empresa=d.id_empresa AND v.id_documento=d.id LIMIT 1),d.datos_factura FROM com_documentos d WHERE d.id_empresa=? AND d.id_sucursal=? AND d.id=? AND d.modulo='compras' AND d.tipo IN ('saldos-iniciales','facturas-importacion')"),(a.empresa,a.sucursal,doc))?.ok_or(NO_ENCONTRADO)?;let mut html=cabecera(&numero,if tipo=="saldos-iniciales"{"Saldo inicial de proveedor"}else{"Factura internacional"});write!(html,r#"<section class="card"><div class="card-body"><p><strong>Proveedor</strong> {}</p><p><strong>Fecha</strong> {}</p><p><strong>Total en USD</strong> {}</p><p><strong>Estado</strong> {}</p>"#,e(&tercero),e(&fecha),dinero(total),if anulada{"Anulada"}else{"Registrada"}).unwrap();if let Some(datos)=datos.and_then(|d|serde_json::from_str::<Value>(&d).ok()){if let (Some(moneda),Some(importe),Some(cambio))=(datos["moneda_original"].as_str(),datos["importe_original"].as_u64(),datos["tipo_cambio"].as_u64()){write!(html,"<p>Moneda original {} · importe {} · cambio {}.{:06}</p>",e(moneda),dinero(importe),cambio/1_000_000,cambio%1_000_000).unwrap();}}if let Some(id)=asiento{write!(html,r#"<a href="/contabilidad/asientos/{id}" class="btn btn-outline-primary me-2">Asiento contable</a>"#).unwrap();}if let Some(id)=exp{write!(html,r#"<a href="{BASE}/{id}" class="btn btn-outline-secondary">Ver expediente</a>"#).unwrap();}html.push_str("</div></section></div></div>");s.pagina(db,&numero,MENU,&html)}).await
+}

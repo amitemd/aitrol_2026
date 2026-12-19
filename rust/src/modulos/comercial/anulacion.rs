@@ -297,6 +297,9 @@ pub(super) fn anular_compra_cotejada(
         }
         validar_fecha_anulacion(&factura.fecha,factura.anulada,hoy)?;
         let empresa = ambito.empresa;
+        if super::importaciones_compra_datos::documento_vinculado(db,empresa,id)? {
+            return Err(Error::Conflicto("Retira el gasto del expediente de importación antes de anular la compra."));
+        }
         let pago: Option<u64> = db.exec_first("SELECT p.id FROM cb_operaciones p
             WHERE p.id_empresa = ? AND p.id_factura_compra = ? AND p.tipo = 'egreso'
               AND NOT EXISTS(SELECT 1 FROM cb_operaciones r WHERE r.id_empresa = p.id_empresa AND r.id_reversa_de = p.id)

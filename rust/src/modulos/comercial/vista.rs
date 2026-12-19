@@ -811,22 +811,22 @@ pub(super) fn archivo_directorio(ruta: &str, titulo: &str, tipo: &str, compra: b
 }
 
 pub(super) fn detalle_archivo_clientes(registro: Registro, ruta: &str, detalle: &Detalle, xml: bool) -> String {
-    contenido_detalle(registro,ruta,detalle,false,xml,None,None,None)
+    contenido_detalle(registro,ruta,detalle,false,xml,None,None,None,None)
 }
 
 pub fn detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_actualizar: bool) -> String {
-    contenido_detalle(registro,ruta,detalle,puede_actualizar,true,None,None,None)
+    contenido_detalle(registro,ruta,detalle,puede_actualizar,true,None,None,None,None)
 }
 
 pub(super) fn detalle_cotizacion(ruta: &str, detalle: &Detalle, oportunidad: Option<(u64,String,String,u64)>) -> String {
-    contenido_detalle(Registro::CotizacionVenta,ruta,detalle,false,false,oportunidad,None,None)
+    contenido_detalle(Registro::CotizacionVenta,ruta,detalle,false,false,oportunidad,None,None,None)
 }
 
-pub(super) fn detalle_orden_acuerdo(ruta: &str, detalle: &Detalle, puede_actualizar: bool, acuerdo: Option<(u64,String)>, reposicion: Option<(String,String,u64,u64)>) -> String {
-    contenido_detalle(Registro::OrdenCompra,ruta,detalle,puede_actualizar,true,None,acuerdo,reposicion)
+pub(super) fn detalle_orden_acuerdo(ruta: &str, detalle: &Detalle, puede_actualizar: bool, acuerdo: Option<(u64,String)>, reposicion: Option<(String,String,u64,u64)>, importacion:Option<(u64,String)>) -> String {
+    contenido_detalle(Registro::OrdenCompra,ruta,detalle,puede_actualizar,true,None,acuerdo,reposicion,importacion)
 }
 
-fn contenido_detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_actualizar: bool, mostrar_xml: bool, oportunidad: Option<(u64,String,String,u64)>, acuerdo: Option<(u64,String)>, reposicion: Option<(String,String,u64,u64)>) -> String {
+fn contenido_detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_actualizar: bool, mostrar_xml: bool, oportunidad: Option<(u64,String,String,u64)>, acuerdo: Option<(u64,String)>, reposicion: Option<(String,String,u64,u64)>, importacion:Option<(u64,String)>) -> String {
     let d = &detalle.documento;
     let retencion = matches!(
         registro,
@@ -839,7 +839,9 @@ fn contenido_detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_ac
         ("Cantidad", "Precio unitario")
     };
     let numero = escapar(&d.numero);
-    let recepciones = if matches!(registro, Registro::OrdenCompra) {
+    let recepciones = if let Some((id,numero))=&importacion {
+        format!(r#"<a class="btn btn-sm btn-outline-primary" href="/compras/importaciones/{id}"><i class="bi bi-globe-americas me-1"></i>Importación {}</a>"#,escapar(numero))
+    } else if matches!(registro, Registro::OrdenCompra) {
         format!(r#"<a class="btn btn-sm btn-outline-primary" href="{ruta}/{id}/aprobacion">Aprobación</a>
             <a class="btn btn-sm btn-outline-primary" href="{ruta}/{id}/recepciones/gestionar">Recepciones</a>"#, id=d.id)
     } else { String::new() };

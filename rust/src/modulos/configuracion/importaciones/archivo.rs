@@ -11,6 +11,42 @@ const LIMITE_LIBRO: &str = "El libro Excel supera el límite de procesamiento.";
 const LIMITE_FILAS: &str = "El archivo supera el límite de filas.";
 const INVALIDO: &str = "El archivo Excel está dañado o usa un formato no compatible.";
 
+/// Lee la primera hoja que contiene los encabezados de una plantilla de carga.
+pub(super) fn leer_plantilla(bytes: &[u8], excel: bool, requeridas: &[&str], limite: usize) -> Result<Vec<Fila>, &'static str> {
+    let detectar = |fila: &[String]| {
+        let columnas: Vec<_> = fila.iter().map(|texto| normalizar(texto)).collect();
+        requeridas.iter().all(|clave| columnas.iter().any(|c| c == clave)).then_some(columnas)
+    };
+    let obtener = |filas: Vec<Vec<String>>| -> Result<Option<Vec<Fila>>, &'static str> {
+        let Some((indice, columnas)) = filas.iter().take(30).enumerate().find_map(|(i,f)| detectar(f).map(|c|(i,c))) else { return Ok(None); };
+        let mut presupuesto = XML_PRODUCTOS;
+        let mut datos = Vec::new();
+        for fila in filas.into_iter().skip(indice+1) {
+            if let Some(fila) = registro(fila,&columnas,&mut presupuesto)? {
+                if datos.len() >= limite { return Err(LIMITE_FILAS); }
+                datos.push(fila);
+            }
+        }
+        Ok(Some(datos))
+    };
+    if !excel {
+        return obtener(csv(bytes,';')?)?.ok_or("El archivo no contiene los encabezados requeridos de la plantilla.");
+    }
+    let libro = Libro::abrir(bytes)?;
+    let compartidos = libro.entradas.iter().find(|(nombre,_)| *nombre=="xl/sharedStrings.xml")
+        .map(|(_,entrada)| libro.xml(*entrada,XML_PRODUCTOS).and_then(|xml|cadenas(&xml))).transpose()?.unwrap_or_default();
+    let mut presupuesto=XML_PRODUCTOS;
+    for &(nombre,entrada) in &libro.entradas {
+        if !nombre.starts_with("xl/worksheets/") || !nombre.ends_with(".xml") || nombre["xl/worksheets/".len()..].contains('/') { continue; }
+        presupuesto=presupuesto.checked_sub(entrada.descomprimido).ok_or(LIMITE_LIBRO)?;
+        let xml=libro.xml(entrada,XML_PRODUCTOS)?;
+        let mut filas=Vec::new();
+        hoja(&xml,&compartidos,limite+30,XML_PRODUCTOS,|_,fila|{ filas.push(fila); Ok(()) })?;
+        if let Some(datos)=obtener(filas)? { return Ok(datos); }
+    }
+    Err("El libro no contiene los encabezados requeridos de la plantilla.")
+}
+
 pub fn leer(bytes: &[u8], excel: bool, personas: bool) -> Result<Vec<Fila>, &'static str> {
     if !excel {
         return encabezados(csv(bytes, ';')?, personas)

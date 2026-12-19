@@ -161,7 +161,7 @@ fn cartera_api(db:&mut Conexion,ambito:&Ambito,vista:Vista,corte:&str,q:&str,pag
 
 fn comprobantes_api(db:&mut Conexion,ambito:&Ambito,corte:&str,pagina:u64)->Result<(u64,Vec<serde_json::Value>),Error>{
     let texto=db.sql("CHAR","TEXT");
-    let base="FROM cb_operaciones p JOIN com_documentos c ON c.id_empresa=p.id_empresa AND c.id_sucursal=p.id_sucursal AND c.id=p.id_factura_compra AND c.modulo='compras' AND c.tipo='documentos' WHERE p.id_empresa=? AND p.id_sucursal=? AND p.tipo='egreso' AND p.fecha<=? AND p.id_reversa_de IS NULL";
+    let base="FROM cb_operaciones p JOIN com_documentos c ON c.id_empresa=p.id_empresa AND c.id_sucursal=p.id_sucursal AND c.id=p.id_factura_compra AND c.modulo='compras' AND c.tipo IN ('documentos','saldos-iniciales','facturas-importacion') WHERE p.id_empresa=? AND p.id_sucursal=? AND p.tipo='egreso' AND p.fecha<=? AND p.id_reversa_de IS NULL";
     let total=db.exec_first::<u64,_>(format!("SELECT COUNT(*) {base}"),(ambito.empresa,ambito.sucursal,corte))?.unwrap_or(0);
     type Comprobante=(u64,String,u64,Option<String>,u64,String,String,Option<u64>);
     let filas:Vec<Comprobante>=db.exec(format!("SELECT p.id,CAST(p.fecha AS {texto}),p.importe,p.referencia,p.id_factura_compra,c.numero,c.tercero,
@@ -217,13 +217,13 @@ fn facturas_filtradas(db: &Conexion, marcas: Option<&str>) -> String {
         CAST(d.total AS {entero}) importe
       FROM com_documentos d CROSS JOIN cfg
       WHERE d.id_empresa=cfg.empresa AND d.id_sucursal=cfg.sucursal AND d.modulo='compras'
-        AND d.tipo IN ('documentos','notas-debito','notas-credito','retenciones') {documentos}
+        AND d.tipo IN ('documentos','saldos-iniciales','facturas-importacion','notas-debito','notas-credito','retenciones') {documentos}
         AND d.fecha<=cfg.corte AND (d.anulado_at IS NULL OR d.anulado_at>={fin})
         AND EXISTS (SELECT 1 FROM co_asientos a WHERE a.id_empresa=d.id_empresa AND a.id_origen=d.id
           AND a.origen='comercial.documento' AND a.fecha<=cfg.corte)
     ), ajustes AS (
       SELECT id_documento_origen factura,SUM(CASE WHEN tipo='notas-debito' THEN importe ELSE -importe END) total
-      FROM contabilizados WHERE tipo<>'documentos' GROUP BY id_documento_origen
+      FROM contabilizados WHERE tipo IN ('notas-debito','notas-credito','retenciones') GROUP BY id_documento_origen
     ), pagos AS (
       SELECT p.id_factura_compra factura,SUM(p.importe) total
       FROM cb_operaciones p CROSS JOIN cfg
@@ -239,7 +239,7 @@ fn facturas_filtradas(db: &Conexion, marcas: Option<&str>) -> String {
       FROM contabilizados d CROSS JOIN cfg
       LEFT JOIN erp_proveedores p ON p.id_empresa=cfg.empresa AND p.id=d.id_proveedor
       LEFT JOIN ajustes a ON a.factura=d.id LEFT JOIN pagos o ON o.factura=d.id
-      WHERE d.tipo='documentos' AND (cfg.patron IS NULL OR LOWER(d.numero) LIKE cfg.patron ESCAPE '!'
+      WHERE d.tipo IN ('documentos','saldos-iniciales','facturas-importacion') AND (cfg.patron IS NULL OR LOWER(d.numero) LIKE cfg.patron ESCAPE '!'
         OR LOWER(d.tercero) LIKE cfg.patron ESCAPE '!' OR LOWER(p.nombre) LIKE cfg.patron ESCAPE '!'
         OR LOWER(p.identificacion) LIKE cfg.patron ESCAPE '!')
     ), saldos AS (SELECT b.*,{dias} dias FROM base b CROSS JOIN cfg) ")
@@ -296,7 +296,7 @@ pub(super) fn resumenes(db: &mut Conexion, ambito: &Ambito, corte: &str, ids: &[
         FROM com_documentos d CROSS JOIN cfg LEFT JOIN saldos s ON s.id=d.id
         LEFT JOIN erp_proveedores p ON p.id=d.id_proveedor AND p.id_empresa=d.id_empresa AND p.deleted_at IS NULL
         WHERE d.id_empresa=cfg.empresa AND d.id_sucursal=cfg.sucursal AND d.modulo='compras'
-          AND d.tipo='documentos' AND d.id IN ({marcas})"), Params::Positional(params))?;
+          AND d.tipo IN ('documentos','saldos-iniciales','facturas-importacion') AND d.id IN ({marcas})"), Params::Positional(params))?;
     Ok(filas.into_iter().map(|(id, proveedor, anulada, futura, vence, ajuste, pagado, saldo)| {
         let estado = match (anulada, futura, saldo, pagado) {
             (true, ..) => ("Anulada", "text-bg-secondary"),
@@ -466,7 +466,7 @@ async fn estado_de_cuenta(
             let (cantidad, bruto): (u64, i64) = db.exec_first(format!("{}
                 SELECT COUNT(*),CAST(COALESCE(SUM(d.total),0) AS {entero}) FROM com_documentos d CROSS JOIN cfg
                 WHERE d.id_empresa=cfg.empresa AND d.id_sucursal=cfg.sucursal AND d.id_proveedor=?
-                AND d.modulo='compras' AND d.tipo='documentos' AND d.fecha<=cfg.corte
+                AND d.modulo='compras' AND d.tipo IN ('documentos','saldos-iniciales','facturas-importacion') AND d.fecha<=cfg.corte
                 AND (d.anulado_at IS NULL OR d.anulado_at>={fin})
                 AND NOT EXISTS (SELECT 1 FROM contabilizados c WHERE c.id=d.id)", facturas(db)), params)?.ok_or(Error::Base)?;
             if cantidad > 0 {
@@ -485,8 +485,12 @@ async fn estado_de_cuenta(
             celda_estado(&mut html, estado_pago(*saldo, *abono), *saldo > 0 && vence.as_str() < corte);
             html.push_str(r#"<td><div class="d-flex flex-wrap gap-1">"#);
             if puede_ver_compras && emision.starts_with(&ambito.periodo.to_string()) {
-                enlace_compra(&mut html, *factura);
-                write!(html, r#"<a class="btn btn-sm btn-outline-secondary" href="/compras/documentos/{factura}/trazabilidad" data-ajax-open="Trazabilidad de la compra">Trazabilidad</a>"#).unwrap();
+                if numero.starts_with("SALDO-") || numero.starts_with("IMP-") {
+                    write!(html,r#"<a class="btn btn-sm btn-outline-primary" href="/compras/importaciones/documento/{factura}">Ver documento</a>"#).unwrap();
+                } else {
+                    enlace_compra(&mut html, *factura);
+                    write!(html, r#"<a class="btn btn-sm btn-outline-secondary" href="/compras/documentos/{factura}/trazabilidad" data-ajax-open="Trazabilidad de la compra">Trazabilidad</a>"#).unwrap();
+                }
             }
             if puede_pagar && *saldo > 0 {
                 write!(html, r#"<a class="btn btn-sm btn-outline-primary" href="/proveedores/pagos/{factura}/crear" data-ajax-open="Registrar pago" data-ajax-icono="bi-cash-stack">Registrar pago</a>"#).unwrap();
@@ -819,7 +823,7 @@ fn comprobantes(
 ) -> Result<String, Error> {
     let texto = db.sql("CHAR", "TEXT");
     let base = "FROM cb_operaciones p JOIN com_documentos c ON c.id_empresa=p.id_empresa AND c.id_sucursal=p.id_sucursal
-        AND c.id=p.id_factura_compra AND c.modulo='compras' AND c.tipo='documentos'
+        AND c.id=p.id_factura_compra AND c.modulo='compras' AND c.tipo IN ('documentos','saldos-iniciales','facturas-importacion')
         WHERE p.id_empresa=? AND p.id_sucursal=? AND p.tipo='egreso' AND p.fecha<=? AND p.id_reversa_de IS NULL";
     let total = db
         .exec_first(

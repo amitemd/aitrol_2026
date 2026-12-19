@@ -1840,6 +1840,11 @@ fn persistir(db: &mut Conexion, contexto: &ContextoActivo, s: Seccion, id: Optio
     })
 }
 
+/// Alta masiva dentro de la transacción de importación de la empresa.
+pub(in crate::modulos) fn importar_bien(db: &mut Conexion, empresa: u64, sucursal: u64, usuario: u64, datos: &Value, patrimonio: u64) -> Result<u64, Error> {
+    escrituras::guardar_bien_apertura(db, &ContextoActivo { empresa, usuario, sucursal: Some(sucursal), periodo: None }, datos, patrimonio)
+}
+
 async fn crear(
     State(estado): State<Estado>,
     Path(clave): Path<String>,

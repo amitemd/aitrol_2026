@@ -13,7 +13,7 @@ use crate::{
 
 use super::{
     compra::{Error, bloquear_contexto, campo, id_regla, importe, publicar_cobro, requerido},
-    dominio::{Ambito, CarteraVenta},
+    dominio::{Ambito, CarteraVenta, Documento, DatosAcciones},
 };
 
 pub(super) fn cartera(
@@ -89,6 +89,15 @@ pub(super) fn clave_nueva() -> Result<String, Error> {
     ))
 }
 
+pub(super) fn documento_apertura(db:&mut Conexion,ambito:&Ambito,id:u64)->mysql::Result<Option<Documento>>{
+    let fecha=db.sql("CAST(d.fecha AS CHAR)","CAST(d.fecha AS TEXT)");
+    let fila:Option<(String,String,String,u64,bool,Option<u64>)>=db.exec_first(format!("SELECT d.numero,{fecha},d.tercero,d.total,d.anulado_at IS NOT NULL,(SELECT a.numero FROM co_asientos a WHERE a.id_empresa=d.id_empresa AND a.origen='comercial.documento' AND a.id_origen=d.id LIMIT 1) FROM com_documentos d WHERE d.id_empresa=? AND d.id_sucursal=? AND d.modulo='ventas' AND d.tipo='saldos-iniciales' AND d.id=?"),(ambito.empresa,ambito.sucursal,id))?;
+    let Some((numero,fecha,tercero,total,anulado,asiento))=fila else{return Ok(None);};
+    if anulado||asiento.is_none(){return Ok(None);}
+    let acciones=DatosAcciones{cartera:cartera(db,ambito,&[id])?.remove(&id).unwrap_or_default(),..Default::default()};
+    Ok(Some(Documento{id,numero,fecha,tercero,subtotal:total,impuesto:0,total,anulado,acciones}))
+}
+
 pub(super) fn guardar(
     db: &mut Conexion,
     ambito: &Ambito,
@@ -123,8 +132,8 @@ pub(super) fn guardar(
         let sucursal=ambito.sucursal;
         let fecha_sql=db.sql("CAST(fecha AS CHAR)","CAST(fecha AS TEXT)");
         let factura:Option<(String,String,u64,bool)>=db.exec_first(format!("SELECT numero,{fecha_sql},total,anulado_at IS NOT NULL
-             FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=? AND modulo='ventas' AND tipo='documentos'
-             AND fecha BETWEEN ? AND ? FOR UPDATE"),(empresa,sucursal,documento,format!("{}-01-01",ambito.periodo),format!("{}-12-31",ambito.periodo)))?;
+             FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=? AND modulo='ventas' AND tipo IN ('documentos','saldos-iniciales')
+             AND (tipo='saldos-iniciales' OR fecha BETWEEN ? AND ?) FOR UPDATE"),(empresa,sucursal,documento,format!("{}-01-01",ambito.periodo),format!("{}-12-31",ambito.periodo)))?;
         let Some((numero,fecha_factura,total,anulada))=factura else {return Ok(None);};
         if anulada {return Err(Error::Conflicto("La factura está anulada."));}
         let existente:Option<(u64,Option<u64>,Option<u64>,String,String,u64,Option<String>,Option<u64>)>=db.exec_first(

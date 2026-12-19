@@ -306,7 +306,7 @@ pub(in crate::modulos::comercial) fn pagar_factura(
     db.escritura(|db| {
         cuentas::bloquear_empresa(db,contexto)?;
         db.exec_first::<u64,_>("SELECT id FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=?
-            AND modulo='compras' AND tipo='documentos' AND anulado_at IS NULL FOR UPDATE",
+            AND modulo='compras' AND tipo IN ('documentos','saldos-iniciales','facturas-importacion') AND anulado_at IS NULL FOR UPDATE",
             (contexto.empresa,contexto.sucursal,factura))?.ok_or(NO_ENCONTRADO)?;
         let cabecera = cartera_proveedores::factura(db,contexto,factura,hoy)?;
         let concepto = format!("Pago a proveedor · {}", cabecera.numero);

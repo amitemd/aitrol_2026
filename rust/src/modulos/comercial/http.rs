@@ -115,6 +115,7 @@ pub fn rutas() -> axum::Router<Estado> {
     .merge(super::orden::rutas())
     .merge(super::solicitudes::rutas())
     .merge(super::acuerdos::rutas())
+    .merge(super::importaciones_compra::rutas())
 }
 
 const ARCHIVOS_DIRECTORIOS: [(&str,&str,&str,&str,Registro); 8] = [
@@ -800,7 +801,10 @@ async fn atender(
                     let reposicion=if cuenta.permiso("inventarios.reportes.index","leer")&&cuenta.permiso("compras.reportes.index","leer") {
                         db.exec_first("SELECT p.codigo,p.nombre,o.dias_historial,o.cantidad_sugerida FROM inv_ordenes_reposicion o JOIN inv_reglas_reposicion r ON r.id_empresa=o.id_empresa AND r.id_sucursal=o.id_sucursal AND r.id=o.id_regla JOIN inv_productos p ON p.id_empresa=r.id_empresa AND p.id=r.id_producto WHERE o.id_empresa=? AND o.id_sucursal=? AND o.id_orden=?",(empresa.id,contexto.id_sucursal().ok_or(Fallo::Sucursal)?,id)).map_err(error_db)?
                     }else{None};
-                    vista::detalle_orden_acuerdo(ruta,&detalle,cuenta.permiso(registro.permiso(),"actualizar"),acuerdo,reposicion)
+                    let importacion=if cuenta.permiso("compras.documentos.index","leer") && panel::existe(&mut db,"com_importaciones_compra",None).map_err(error_db)? {
+                        db.exec_first("SELECT id,numero FROM com_importaciones_compra WHERE id_empresa=? AND id_sucursal=? AND id_orden=? AND estado<>'cancelada'",(empresa.id,contexto.id_sucursal().ok_or(Fallo::Sucursal)?,id)).map_err(error_db)?
+                    } else {None};
+                    vista::detalle_orden_acuerdo(ruta,&detalle,cuenta.permiso(registro.permiso(),"actualizar"),acuerdo,reposicion,importacion)
                 } else {
                     vista::detalle(registro, ruta, &detalle, cuenta.permiso(registro.permiso(), "actualizar")
                         && (!matches!(registro, Registro::DevolucionCompra | Registro::NotaCreditoCompra) || puede_reponer))
@@ -842,15 +846,17 @@ async fn atender(
                 return Ok(Json(json!({"message":"Asiento de la factura registrado.","data":{"id_asiento":asiento}})).into_response());
             }
             Peticion::FormularioCobro(documento) => {
-                let detalle=aplicacion::detalle(&mut repositorio,&contexto,cabecera.periodo,registro,documento)
-                    .map_err(fallo)?.ok_or(StatusCode::NOT_FOUND)?;
-                if detalle.documento.anulado || detalle.numero_asiento.is_none() {return Err(StatusCode::CONFLICT.into());}
                 let ambito=Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};
-                let saldo = detalle.documento.acciones.cartera.saldo(detalle.documento.total);
+                let detalle=aplicacion::detalle(&mut repositorio,&contexto,cabecera.periodo,registro,documento).map_err(fallo)?;
+                let doc=if let Some(detalle)=detalle {
+                    if detalle.documento.anulado || detalle.numero_asiento.is_none() {return Err(StatusCode::CONFLICT.into());}
+                    detalle.documento
+                } else {super::cobro::documento_apertura(&mut db,&ambito,documento).map_err(error_db)?.ok_or(StatusCode::NOT_FOUND)?};
+                let saldo = doc.acciones.cartera.saldo(doc.total);
                 if saldo<=0 {return Err(StatusCode::CONFLICT.into());}
                 let cuentas=super::cobro::cuentas(&mut db,&ambito).map_err(error_db)?;
                 let clave=super::cobro::clave_nueva().map_err(Fallo::Guardado)?;
-                vista::formulario_cobro(&detalle.documento,&hoy,saldo.min(i128::from(u64::MAX)) as u64,&cuentas,&clave)
+                vista::formulario_cobro(&doc,&hoy,saldo.min(i128::from(u64::MAX)) as u64,&cuentas,&clave)
             }
             Peticion::GuardarCobro(documento,datos) => {
                 let ambito=Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};

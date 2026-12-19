@@ -420,6 +420,9 @@ fn recibir(
     estado: &Estado,
 ) -> Result<u64, Error> {
     compra::bloquear_contexto(db, a).map_err(error)?;
+    if super::importaciones_compra_datos::documento_vinculado(db,a.empresa,id)? {
+        return Err(Error::Conflicto("Retira el gasto del expediente de importación antes de aplicar una nota de débito."));
+    }
     let (numero, sustento, proveedor, tercero, _, _) = origen(db, a, id, false)?;
     if clave_recibida(db, a, id, &json!({"clave_acceso":clave}))? != clave {
         return Err(INVALIDA);

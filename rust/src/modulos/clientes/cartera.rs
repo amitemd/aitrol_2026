@@ -49,7 +49,7 @@ facturas AS (
     LEFT JOIN erp_clientes c ON c.id = f.id_cliente AND c.id_empresa = f.id_empresa
     LEFT JOIN personas p ON p.id = c.id_persona
     WHERE f.id_empresa = cfg.empresa AND f.id_sucursal = cfg.sucursal AND (cfg.cliente = 0 OR f.id_cliente = cfg.cliente)
-      AND f.modulo = 'ventas' AND f.tipo = 'documentos' AND f.fecha <= cfg.corte
+      AND f.modulo = 'ventas' AND f.tipo IN ('documentos','saldos-iniciales') AND f.fecha <= cfg.corte
       AND (f.anulado_at IS NULL OR f.anulado_at >= {fin_dia})
       {filtro}
 ), movimientos AS (

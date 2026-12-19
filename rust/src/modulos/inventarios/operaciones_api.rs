@@ -195,7 +195,7 @@ fn consulta(
     Ok((sql, args))
 }
 
-const VINCULO_ASIENTO: &str = "FROM co_asientos a WHERE a.id_empresa=o.id_empresa AND ((a.origen='inventario.movimiento' AND a.id_origen=o.id) OR EXISTS(SELECT 1 FROM com_lineas l WHERE l.id_empresa=a.id_empresa AND l.id_documento=a.id_origen AND ((a.origen IN ('comercial.documento','comercial.recepcion') AND l.id_operacion=o.id) OR (a.origen IN ('comercial.anulacion','comercial.anulacion-recepcion') AND l.id_operacion_reversa=o.id)))) ORDER BY a.id LIMIT 1";
+const VINCULO_ASIENTO: &str = "FROM co_asientos a WHERE a.id_empresa=o.id_empresa AND ((a.origen='inventario.movimiento' AND a.id_origen=o.id) OR EXISTS(SELECT 1 FROM com_lineas l WHERE l.id_empresa=a.id_empresa AND l.id_documento=a.id_origen AND ((a.origen IN ('comercial.documento','comercial.recepcion') AND l.id_operacion=o.id) OR (a.origen IN ('comercial.anulacion','comercial.anulacion-recepcion') AND l.id_operacion_reversa=o.id))) OR (a.origen='comercial.importacion-liquidacion' AND EXISTS(SELECT 1 FROM com_partidas_importacion i WHERE i.id_empresa=o.id_empresa AND i.id_importacion=a.id_origen AND i.id_operacion=o.id))) ORDER BY a.id LIMIT 1";
 
 fn proyeccion(db: &crate::persistencia::Conexion, s: Seccion) -> String {
     let texto = db.sql("CHAR", "TEXT");

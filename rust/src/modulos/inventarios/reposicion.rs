@@ -76,6 +76,7 @@ fn listar(
         proximas AS (SELECT l.id_producto,SUM(GREATEST(CAST(l.cantidad AS {entero})-COALESCE(r.cantidad,0),0)) cantidad FROM com_documentos d
             JOIN com_lineas l ON l.id_empresa=d.id_empresa AND l.id_documento=d.id LEFT JOIN recibidas r ON r.id_linea_orden=l.id CROSS JOIN cfg
             WHERE d.id_empresa=cfg.empresa AND d.id_sucursal=cfg.sucursal AND d.modulo='compras' AND d.tipo='ordenes-compra' AND d.anulado_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM com_importaciones_compra i WHERE i.id_empresa=d.id_empresa AND i.id_orden=d.id AND i.estado='liquidada')
             AND (d.estado_aprobacion IS NULL OR d.estado_aprobacion='aprobada') AND l.id_producto IS NOT NULL GROUP BY l.id_producto),
         pendientes AS (SELECT p.id,p.codigo,p.nombre,p.unidad,p.stock_minimo,CAST(COALESCE(s.cantidad,0) AS {entero}) existencia,CAST(COALESCE(c.cantidad,0) AS {entero}) pendiente
             FROM inv_productos p CROSS JOIN cfg LEFT JOIN stock s ON s.id_producto=p.id LEFT JOIN proximas c ON c.id_producto=p.id

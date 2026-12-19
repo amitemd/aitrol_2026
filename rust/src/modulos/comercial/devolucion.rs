@@ -304,6 +304,9 @@ pub(super) fn guardar(
 
     db.escritura(|db| {
         compra::bloquear_contexto(db, ambito)?;
+        if super::importaciones_compra_datos::documento_vinculado(db,ambito.empresa,factura_id)? {
+            return Err(Error::Conflicto("Retira la factura del expediente de importación antes de registrar una devolución."));
+        }
         let Some(factura) = factura(db, ambito, factura_id)? else {
             return Ok(None);
         };

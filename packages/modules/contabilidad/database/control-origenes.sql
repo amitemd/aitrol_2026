@@ -10,7 +10,7 @@ WITH contexto AS (
           AND CAST(i.cantidad AS DECIMAL(30,0))*CAST(i.costo_unitario AS DECIMAL(30,0)) >= 50000)))
       AND (d.anulado_at IS NULL OR {{anulacion_local}}>t.hasta OR EXISTS (
         SELECT 1 FROM co_asientos a WHERE a.id_empresa=d.id_empresa AND a.origen='comercial.documento' AND a.id_origen=d.id))
-      AND d.tipo IN ('documentos', 'notas-credito', 'notas-debito', 'retenciones', 'liquidaciones')
+      AND d.tipo IN ('documentos', 'notas-credito', 'notas-debito', 'retenciones', 'liquidaciones', 'saldos-iniciales', 'facturas-importacion')
       AND ((d.tipo <> 'notas-credito' OR {{credito_aplicado}})
            AND (d.tipo <> 'notas-debito' OR {{debito_aplicado}})
            OR EXISTS (SELECT 1 FROM com_sri_consultas s WHERE s.id_empresa = d.id_empresa
@@ -43,6 +43,11 @@ WITH contexto AS (
       AND CAST(o.cantidad AS DECIMAL(30,0)) * CAST(o.costo_unitario AS DECIMAL(30,0)) >= 50000
       AND NOT EXISTS (SELECT 1 FROM com_lineas l WHERE l.id_empresa = o.id_empresa
                       AND (l.id_operacion = o.id OR l.id_operacion_reversa = o.id))
+      AND NOT EXISTS (SELECT 1 FROM com_partidas_importacion l WHERE l.id_empresa=o.id_empresa AND l.id_operacion=o.id)
+    UNION ALL
+    SELECT i.id_empresa, i.id, 'comercial.importacion-liquidacion', 'Liquidaciones de importaciones'
+    FROM com_importaciones_compra i JOIN contexto t ON i.id_empresa=t.empresa
+    WHERE i.estado='liquidada' AND i.fecha_liquidacion<=t.hasta
     UNION ALL
     SELECT a.id_empresa, a.id, 'activos.alta', 'Altas de activos fijos'
     FROM af_activos a JOIN contexto t ON a.id_empresa = t.empresa

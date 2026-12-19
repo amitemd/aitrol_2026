@@ -186,6 +186,14 @@ pub(super) fn guardar_bien(
     id: Option<u64>,
     datos: &Value,
 ) -> Result<u64, Error> {
+    guardar_bien_base(db, s, id, datos, None)
+}
+
+pub(super) fn guardar_bien_apertura(db: &mut Conexion, s: &ContextoActivo, datos: &Value, patrimonio: u64) -> Result<u64, Error> {
+    guardar_bien_base(db, s, None, datos, Some(patrimonio))
+}
+
+fn guardar_bien_base(db: &mut Conexion, s: &ContextoActivo, id: Option<u64>, datos: &Value, patrimonio: Option<u64>) -> Result<u64, Error> {
     let empresa = s.empresa;
     let sucursal = s.sucursal()?;
     let usuario = s.usuario;
@@ -307,6 +315,9 @@ pub(super) fn guardar_bien(
     responsable(db, s, a_cargo, "id_responsable")?;
     let compra = entero_opcional(datos, "id_compra")?;
     if let Some(compra) = compra {
+        if crate::modulos::comercial::compra_en_importacion(db,empresa,compra)? {
+            return Err(Error::Conflicto("La compra está vinculada a una importación de mercadería."));
+        }
         db.exec_first::<u64,_>(format!("SELECT id FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=? AND {COMPRA_VIGENTE}"),
             (empresa,sucursal,compra))?.ok_or(Error::Campo("id_compra","Selecciona una compra vigente de tu empresa."))?;
     }
@@ -347,7 +358,18 @@ pub(super) fn guardar_bien(
         id_compra,id_responsable,fecha_adquisicion,inicio_depreciacion,vida_util_meses,costo,valor_residual,id_usuario_creacion,created_at,updated_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),args)?;
     if costo > 0 {
-        contabilizar_alta(db, s, id, adquisicion, &codigo, costo)?;
+        if let Some(patrimonio) = patrimonio {
+            let reglas = reglas(db, empresa, adquisicion)?;
+            let activo = compra::id_regla(&reglas["activo_fijo"]).ok_or(Error::Campo("contabilidad", "Configura la cuenta de activos fijos."))?;
+            for (id, clase) in [(activo,"activo"),(patrimonio,"patrimonio")] {
+                if db.exec_first::<u64,_>("SELECT id FROM co_cuentas WHERE id_empresa=? AND id=? AND clase=? AND activo AND auxiliar AND NOT efectivo",(empresa,id,clase))?.is_none() {
+                    return Err(Error::Campo("contabilidad","Revisa las cuentas de apertura de activos fijos."));
+                }
+            }
+            compra::asiento_operativo(db,empresa,usuario,id,adquisicion,&format!("Apertura activo fijo · {codigo}"),vec![(activo,costo,0),(patrimonio,0,costo)],"activos.alta",&[],Some("apertura"),false).map_err(compatibilidad_contable)?;
+        } else {
+            contabilizar_alta(db, s, id, adquisicion, &codigo, costo)?;
+        }
     }
     Ok(id)
 }

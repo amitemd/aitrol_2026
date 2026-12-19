@@ -161,6 +161,7 @@ fn consulta(db: &Conexion, estado: &str) -> String {
             LEFT JOIN inv_productos p ON p.id=l.id_producto AND p.id_empresa=l.id_empresa
             LEFT JOIN recibidas r ON r.id_linea_orden=l.id CROSS JOIN cfg
             WHERE d.tipo='ordenes-compra' AND (d.estado_aprobacion IS NULL OR d.estado_aprobacion='aprobada')
+                AND NOT EXISTS (SELECT 1 FROM com_importaciones_compra i WHERE i.id_empresa=d.id_empresa AND i.id_orden=d.id AND i.estado<>'cancelada')
                 AND (p.tipo_producto='producto' OR r.id_linea_orden IS NOT NULL)
                 AND (LOWER(d.numero) LIKE cfg.patron OR LOWER(d.tercero) LIKE cfg.patron OR LOWER(l.descripcion) LIKE cfg.patron)
         ), pendientes AS (SELECT * FROM ordenes WHERE {filtro})")

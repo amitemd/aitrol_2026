@@ -1,5 +1,17 @@
 # Matriz de paridad HTTP
 
+## Funcionalidades nuevas en Rust · 19 de diciembre de 2026
+
+| Flujo nativo | Implementación |
+| --- | --- |
+| GET/POST `/configuracion/importaciones/datos/{clase}`, plantilla, revisión y confirmación | Cinco clases de carga con CSV/XLSX, validación por fila, aislamiento de empresa y sucursal, transacción integral e historial de reintentos. |
+| Saldos de apertura de clientes, proveedores y bancos | Documentos de cartera y movimientos bancarios con asientos de apertura de patrimonio. Los pagos y cobros reutilizan tesorería. |
+| GET/POST `/compras/importaciones`, creación, opciones y detalle | Expediente asociado a una orden de compra aprobada, bodega y cuenta de tránsito, visible en el menú de compras y desde la orden. |
+| POST de facturas, gastos, retiro y cancelación de expediente | Facturas de importación con moneda y conversión, cuentas por pagar, gastos de facturas locales, validación de asientos y reversión de documentos abiertos. |
+| POST `/compras/importaciones/{id}/liquidar` y consulta de documento | Distribución de costo por mercancía, entradas valorizadas, asiento de capitalización, protección de duplicados y control contable. |
+
+Se agregaron 24 pares método/patrón nativos para estos procesos nuevos, sin una ruta Laravel de referencia que aumente la cobertura estructural anterior.
+
 ## Auditoría integral de rutas · 18 de diciembre de 2026
 
 | Área | Entradas Laravel coincidentes | Evidencia y alcance |

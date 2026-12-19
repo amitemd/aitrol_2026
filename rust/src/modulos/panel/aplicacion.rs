@@ -140,6 +140,7 @@ pub fn ruta_nativa(ruta: &str) -> Option<&'static str> {
         "ventas.reportes.index" => Some("/ventas/reportes"),
         "compras.ordenes-compra.index" => Some("/compras/ordenes-compra"),
         "compras.acuerdos.index" => Some("/compras/acuerdos"),
+        "compras.importaciones.index" => Some("/compras/importaciones"),
         "compras.acuerdos.create" => Some("/compras/acuerdos/crear"),
         "compras.ordenes-compra.create" => Some("/compras/ordenes-compra/crear"),
         "compras.aprobaciones.index" => Some("/compras/ordenes-compra/aprobaciones"),

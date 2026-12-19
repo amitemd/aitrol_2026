@@ -637,7 +637,7 @@ fn campo(fila: &Fila, clave: &str, max: usize) -> Option<String> {
     (!campo.is_empty() && !campo.contains('\0')).then(|| campo.chars().take(max).collect())
 }
 
-fn fecha(texto: Option<String>) -> Option<String> {
+pub(super) fn fecha(texto: Option<String>) -> Option<String> {
     let texto = texto?;
     let normal = if let Some((d, resto)) = texto.split_once('/') {
         let (m, a) = resto.split_once('/')?;
