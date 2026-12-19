@@ -13,17 +13,13 @@
 </head>
 <body class="aitrol-access" data-bs-theme="dark">
     <main class="access-shell">
-        <aside class="access-brand" data-bs-theme="dark" aria-label="Aitrol ERP administrativo">
+        <aside class="access-brand" data-bs-theme="dark" aria-label="Aitrol {{ __('ERP administrativo') }}">
             <div class="access-logo">
                 @include('partials.aitrol-mark')
                 <div>
                     <strong class="aitrol-wordmark">Aitrol</strong>
                     <span class="access-product">{{ __('ERP administrativo') }}</span>
                 </div>
-            </div>
-            <div class="access-brand-copy">
-                <p class="access-brand-title">Tus empresas, bajo control.</p>
-                <p>Centraliza la administración de una o varias empresas.</p>
             </div>
             @include('partials.auth-showcase')
         </aside>
@@ -42,7 +38,7 @@
             </div>
         </section>
     </main>
-    <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('auth-showcase.js') }}" defer></script>
+    <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('auth-showcase.js') }}?v={{ filemtime(public_path('auth-showcase.js')) }}" defer></script>
     <script nonce="{{ request()->attributes->get('csp_nonce') }}" src="{{ asset('aitrol-brand.js') }}" defer></script>
     @include('partials.alertas')
     @stack('scripts')

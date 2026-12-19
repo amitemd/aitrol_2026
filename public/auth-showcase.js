@@ -1,12 +1,15 @@
 const showcase = document.querySelector('[data-auth-showcase]');
+const brand = showcase.closest('.access-brand');
 const slides = [...showcase.querySelectorAll('[data-showcase-slide]')];
 const selectors = [...showcase.querySelectorAll('[data-showcase-select]')];
 const controls = showcase.querySelector('[data-showcase-controls]');
 const label = showcase.querySelector('[data-showcase-label]');
+const title = brand.querySelector('[data-showcase-title]');
+const description = brand.querySelector('[data-showcase-description]');
 const playback = showcase.querySelector('[data-showcase-playback]');
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const desktopShowcase = window.matchMedia('(min-width: 768px)');
-const canvas = showcase.closest('.access-brand').querySelector('.access-network');
+const canvas = brand.querySelector('.access-network');
 const context = canvas.getContext('2d');
 
 const columns = 6;
@@ -34,7 +37,10 @@ let height;
 
 function show(index) {
     current = index % slides.length;
+    const slide = slides[current];
     label.textContent = selectors[current].getAttribute('aria-label');
+    if (title && slide.dataset.slideTitle) title.textContent = slide.dataset.slideTitle;
+    if (description && slide.dataset.slideDescription) description.textContent = slide.dataset.slideDescription;
     slides.forEach((slide, position) => {
         const active = position === current;
         slide.classList.toggle('is-active', active);

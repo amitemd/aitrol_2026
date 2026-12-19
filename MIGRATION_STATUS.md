@@ -6,6 +6,8 @@ La configuración inicial nativa permite registrar la empresa con el RUC y la ra
 
 El acceso, el cambio inicial de contraseña, el registro de empresa y el asistente principal incorporan textos en español, inglés, portugués, italiano, francés y chino simplificado. La galería distribuye sus ocho imágenes en un orden aleatorio y vuelve a mezclarlas al completar un ciclo, evitando repeticiones inmediatas y conservando los controles manuales.
 
+Cada imagen tiene un título y una descripción propios traducidos a los seis idiomas. La vista inicial de Rust y la vista de referencia de Laravel presentan el mensaje de la primera imagen activa; la rotación automática y la selección manual actualizan la imagen, los dos textos y la etiqueta conjuntamente. Aprobaron las cuatro pruebas Rust de acceso, la comprobación del comportamiento JavaScript y la prueba de selección de idiomas de Laravel con 37 aserciones en SQLite en memoria.
+
 La integración de alta inicial aprobó en PostgreSQL descartable, incluyendo la preparación idempotente, el ingreso sin productos y la creación posterior de un servicio con código automático. La suite ordinaria obtuvo 146 pruebas aprobadas y 35 omitidas por defecto. Se comprobó también la rotación de ocho imágenes sin repetición dentro de cada ciclo, la pausa y la selección manual mediante JavaScript. La publicación de la nueva versión está pendiente.
 
 ## Estado de activos, catálogos internacionales y navegación clínica móvil · 19 de diciembre de 2026

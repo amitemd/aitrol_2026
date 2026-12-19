@@ -7,6 +7,7 @@
 | GET/POST `/empresa-inicial` | Dos datos obligatorios, detalles opcionales desplegables y creación de la empresa con configuración existente. |
 | GET `/configuracion/importaciones` y POST `/configuracion/importaciones/preparar` y `/finalizar` | Recomendaciones contables vinculadas al plan de la empresa, transacción con bloqueo por empresa, validación de las siete comprobaciones y avance sin catálogo obligatorio. La prueba PostgreSQL confirma la idempotencia y la creación posterior de un servicio. |
 | GET `/`, `/login`, `/establecer-contrasena` y POST `/idioma` | Diccionario de seis idiomas para los formularios de acceso y alta inicial, imágenes traducidas y galería de orden variable con selección de una imagen y pausa. |
+| Galería compartida de acceso | Cada fotografía presenta su título, descripción y etiqueta en el idioma elegido. La vista inicial y los cambios automáticos o manuales conservan la correspondencia entre imagen y texto, verificada mediante pruebas Rust y JavaScript. |
 
 ## Estado administrativo y navegación móvil ampliada · 19 de diciembre de 2026
 

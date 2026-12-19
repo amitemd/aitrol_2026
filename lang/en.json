@@ -336,5 +336,19 @@
     "Falta la cuenta de devoluciones sobre ventas en el plan de cuentas.": "The sales returns account is missing from the chart of accounts.",
     "Falta la cuenta de ingresos por servicios en el plan de cuentas.": "The service revenue account is missing from the chart of accounts.",
     "Falta la cuenta de costo de servicios en el plan de cuentas.": "The cost of services account is missing from the chart of accounts.",
-    "Una plantilla recomendada está desactivada. Revísala desde la configuración detallada.": "A recommended template is inactive. Review it in detailed settings."
+    "Una plantilla recomendada está desactivada. Revísala desde la configuración detallada.": "A recommended template is inactive. Review it in detailed settings.",
+    "Coordina la atención médica.": "Coordinate patient care.",
+    "Gestiona pacientes, citas y servicios de salud.": "Manage patients, appointments and healthcare services.",
+    "Tus cuentas, al día.": "Keep your accounts up to date.",
+    "Consulta tus movimientos contables y estados financieros.": "View your accounting transactions and financial statements.",
+    "Conoce tu inventario.": "Know your inventory.",
+    "Controla existencias, movimientos y bodegas.": "Track stock, movements and warehouses.",
+    "Gestiona tus impuestos.": "Manage your taxes.",
+    "Organiza tus comprobantes y obligaciones tributarias.": "Organize your tax documents and obligations.",
+    "Controla tus importaciones.": "Manage your imports.",
+    "Gestiona compras internacionales y sus costos.": "Manage international purchases and their costs.",
+    "Coordina cada entrega.": "Coordinate every delivery.",
+    "Organiza traslados, despachos y guías de remisión.": "Organize transfers, shipments and delivery notes.",
+    "Organiza tus servicios.": "Organize your services.",
+    "Gestiona tus servicios, clientes y facturación.": "Manage services, customers and invoicing."
 }

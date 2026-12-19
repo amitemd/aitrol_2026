@@ -11,15 +11,15 @@ pub(crate) const IDIOMAS: [(&str, &str); 6] = [
     ("fr", "Français"),
     ("zh_CN", "简体中文"),
 ];
-const AREAS: [(&str, &str); 8] = [
-    ("empresas", "Empresas"),
-    ("medica", "Administración médica"),
-    ("contabilidad", "Contabilidad"),
-    ("inventario", "Inventario"),
-    ("tributacion", "Tributación"),
-    ("importaciones", "Importaciones"),
-    ("logistica", "Logística"),
-    ("servicios", "Servicios"),
+const AREAS: [(&str, &str, &str, &str); 8] = [
+    ("empresas", "Empresas", "Tus empresas, bajo control.", "Centraliza la administración de una o varias empresas."),
+    ("medica", "Administración médica", "Coordina la atención médica.", "Gestiona pacientes, citas y servicios de salud."),
+    ("contabilidad", "Contabilidad", "Tus cuentas, al día.", "Consulta tus movimientos contables y estados financieros."),
+    ("inventario", "Inventario", "Conoce tu inventario.", "Controla existencias, movimientos y bodegas."),
+    ("tributacion", "Tributación", "Gestiona tus impuestos.", "Organiza tus comprobantes y obligaciones tributarias."),
+    ("importaciones", "Importaciones", "Controla tus importaciones.", "Gestiona compras internacionales y sus costos."),
+    ("logistica", "Logística", "Coordina cada entrega.", "Organiza traslados, despachos y guías de remisión."),
+    ("servicios", "Servicios", "Organiza tus servicios.", "Gestiona tus servicios, clientes y facturación."),
 ];
 const LOGIN: &str = r#"<header class="access-heading">
     <h1 id="access-title">{titulo}</h1><p>{introduccion}</p>
@@ -263,7 +263,7 @@ pub fn pagina(idioma: &str, titulo: &str, contenido: &str, script: &str) -> Html
     let (codigo, nombre) = IDIOMAS.iter().find(|(codigo, _)| *codigo == idioma).copied().unwrap_or(IDIOMAS[0]);
     write!(idiomas, r#"<option value="{codigo}" lang="{}" selected>{nombre}</option>"#,
         codigo.replace('_', "-")).unwrap();
-    let (diapositivas, selectores, primera_area) = galeria(idioma);
+    let galeria = galeria(idioma);
     Html(
         traducir(
             include_str!("acceso.html"),
@@ -272,8 +272,6 @@ pub fn pagina(idioma: &str, titulo: &str, contenido: &str, script: &str) -> Html
                 ("{producto}", "ERP administrativo"),
                 ("{etiqueta_idioma}", "Idioma"),
                 ("{aplicar}", "Aplicar"),
-                ("{marca_titulo}", "Tus empresas, bajo control."),
-                ("{marca_descripcion}", "Centraliza la administración de una o varias empresas."),
                 ("{areas}", "Áreas de gestión"),
                 ("{elegir_imagen}", "Elegir imagen"),
                 ("{pausar}", "Pausar"),
@@ -282,9 +280,11 @@ pub fn pagina(idioma: &str, titulo: &str, contenido: &str, script: &str) -> Html
         )
         .replace("{idioma}", &idioma.replace('_', "-"))
         .replace("{titulo}", titulo)
-        .replace("{diapositivas}", &diapositivas)
-        .replace("{selectores}", &selectores)
-        .replace("{primera_area}", &primera_area)
+        .replace("{diapositivas}", &galeria.diapositivas)
+        .replace("{selectores}", &galeria.selectores)
+        .replace("{primera_area}", &galeria.etiqueta)
+        .replace("{marca_titulo}", &galeria.titulo)
+        .replace("{marca_descripcion}", &galeria.descripcion)
         .replace("{idiomas}", &idiomas)
         .replace("{script}", script)
         .replace("{contenido}", contenido),
@@ -334,31 +334,48 @@ fn traducir(plantilla: &str, idioma: &str, claves: &[(&str, &str)]) -> String {
         })
 }
 
-fn galeria(idioma: &str) -> (String, String, String) {
-        let mut areas = AREAS;
-        let mut aleatorio = [0u8; AREAS.len() - 1];
-        if getrandom::fill(&mut aleatorio).is_ok() {
-            for (indice, byte) in (1..areas.len()).rev().zip(aleatorio) {
-                areas.swap(indice, usize::from(byte) % (indice + 1));
-            }
+struct Galeria {
+    diapositivas: String,
+    selectores: String,
+    etiqueta: String,
+    titulo: String,
+    descripcion: String,
+}
+
+fn galeria(idioma: &str) -> Galeria {
+    let mut areas = AREAS;
+    let mut aleatorio = [0u8; AREAS.len() - 1];
+    if getrandom::fill(&mut aleatorio).is_ok() {
+        for (indice, byte) in (1..areas.len()).rev().zip(aleatorio) {
+            areas.swap(indice, usize::from(byte) % (indice + 1));
         }
-        let mut fotos = String::new();
-        let mut botones = String::new();
-        for (indice, (archivo, etiqueta)) in areas.iter().enumerate() {
-            let etiqueta = texto(idioma, etiqueta);
-            let activo = indice == 0;
-            let clase = if activo { " is-active" } else { "" };
-            let prioridad = if activo { "high" } else { "low" };
-            let oculto = !activo;
-            write!(fotos, r#"<figure class="access-slide{clase}" data-showcase-slide aria-hidden="{oculto}">
-                <picture><source media="(min-width: 768px)" srcset="/auth-erp/{archivo}.jpg">
-                <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
-                    alt="" draggable="false" decoding="async" fetchpriority="{prioridad}"></picture>
-                <figcaption>{etiqueta}</figcaption></figure>"#).unwrap();
-            write!(botones, r#"<button type="button" data-showcase-select aria-label="{etiqueta}"
-                aria-controls="access-showcase-photos" aria-current="{activo}"></button>"#).unwrap();
-        }
-        (fotos, botones, texto(idioma, areas[0].1))
+    }
+    let mut diapositivas = String::new();
+    let mut selectores = String::new();
+    for (indice, (archivo, etiqueta, titulo, descripcion)) in areas.iter().enumerate() {
+        let etiqueta = texto(idioma, etiqueta);
+        let titulo = texto(idioma, titulo);
+        let descripcion = texto(idioma, descripcion);
+        let activo = indice == 0;
+        let clase = if activo { " is-active" } else { "" };
+        let prioridad = if activo { "high" } else { "low" };
+        let oculto = !activo;
+        write!(diapositivas, r#"<figure class="access-slide{clase}" data-showcase-slide data-slide-title="{titulo}" data-slide-description="{descripcion}" aria-hidden="{oculto}">
+            <picture><source media="(min-width: 768px)" srcset="/auth-erp/{archivo}.jpg">
+            <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+                alt="" draggable="false" decoding="async" fetchpriority="{prioridad}"></picture>
+            <figcaption>{etiqueta}</figcaption></figure>"#).unwrap();
+        write!(selectores, r#"<button type="button" data-showcase-select aria-label="{etiqueta}"
+            aria-controls="access-showcase-photos" aria-current="{activo}"></button>"#).unwrap();
+    }
+    let (_, etiqueta, titulo, descripcion) = areas[0];
+    Galeria {
+        diapositivas,
+        selectores,
+        etiqueta: texto(idioma, etiqueta),
+        titulo: texto(idioma, titulo),
+        descripcion: texto(idioma, descripcion),
+    }
 }
 
 #[cfg(test)]
@@ -410,6 +427,20 @@ mod pruebas {
             let registro = empresa_inicial(idioma, &Default::default(), None).0;
             assert!(registro.contains(&texto(idioma, "Más datos (opcional)")));
             assert!(!registro.contains("Comienza con dos datos de tu empresa."));
+            let primera = html.split(r#"<figure class="access-slide is-active""#).nth(1).unwrap().split("</figure>").next().unwrap();
+            for (archivo, _, titulo, descripcion) in AREAS {
+                let titulo_traducido = texto(idioma, titulo);
+                let descripcion_traducida = texto(idioma, descripcion);
+                assert_ne!(titulo_traducido, titulo, "{idioma}: {titulo}");
+                assert_ne!(descripcion_traducida, descripcion, "{idioma}: {descripcion}");
+                let metadatos = format!(r#"data-slide-title="{titulo_traducido}" data-slide-description="{descripcion_traducida}""#);
+                assert!(html.contains(&metadatos));
+                if primera.contains(&format!("/auth-erp/{archivo}.jpg")) {
+                    assert!(primera.contains(&metadatos));
+                    assert!(html.contains(&format!("data-showcase-title>{titulo_traducido}</p>")));
+                    assert!(html.contains(&format!("data-showcase-description>{descripcion_traducida}</p>")));
+                }
+            }
         }
     }
 
@@ -417,15 +448,17 @@ mod pruebas {
     fn galeria_varia_el_orden_y_mantiene_la_imagen_inicial_con_su_etiqueta() {
         let mut ordenes = std::collections::HashSet::new();
         for _ in 0..12 {
-            let (fotos, botones, primera) = galeria("en");
-            for (archivo, _) in AREAS {
-                assert_eq!(fotos.matches(&format!("/auth-erp/{archivo}.jpg")).count(), 1);
+            let galeria = galeria("en");
+            for (archivo, _, _, _) in AREAS {
+                assert_eq!(galeria.diapositivas.matches(&format!("/auth-erp/{archivo}.jpg")).count(), 1);
             }
-            assert_eq!(fotos.matches("is-active").count(), 1);
-            assert_eq!(botones.matches(r#"aria-current="true""#).count(), 1);
-            assert!(fotos.split("</figure>").next().unwrap().contains(&format!("<figcaption>{primera}</figcaption>")));
-            assert!(botones.split("</button>").next().unwrap().contains(&format!(r#"aria-label="{primera}""#)));
-            ordenes.insert(fotos);
+            assert_eq!(galeria.diapositivas.matches("is-active").count(), 1);
+            assert_eq!(galeria.selectores.matches(r#"aria-current="true""#).count(), 1);
+            let primera = galeria.diapositivas.split("</figure>").next().unwrap();
+            assert!(primera.contains(&format!("<figcaption>{}</figcaption>",galeria.etiqueta)));
+            assert!(primera.contains(&format!(r#"data-slide-title="{}" data-slide-description="{}""#,galeria.titulo,galeria.descripcion)));
+            assert!(galeria.selectores.split("</button>").next().unwrap().contains(&format!(r#"aria-label="{}""#,galeria.etiqueta)));
+            ordenes.insert(galeria.diapositivas);
         }
         assert!(ordenes.len() > 1);
     }
