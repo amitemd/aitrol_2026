@@ -10,7 +10,7 @@
 | POST de facturas, gastos, retiro y cancelación de expediente | Facturas de importación con moneda y conversión, cuentas por pagar, gastos de facturas locales, validación de asientos y reversión de documentos abiertos. |
 | POST `/compras/importaciones/{id}/liquidar` y consulta de documento | Distribución de costo por mercancía, entradas valorizadas, asiento de capitalización, protección de duplicados y control contable. |
 
-Se agregaron 24 pares método/patrón nativos para estos procesos nuevos, sin una ruta Laravel de referencia que aumente la cobertura estructural anterior.
+Se agregaron 24 pares método/patrón nativos para estos procesos nuevos, sin una ruta Laravel de referencia que aumente la cobertura estructural anterior. La integración HTTP en PostgreSQL comprobó los cinco tipos de carga, el rechazo de una carga inválida, reintentos e aislamiento, cobro y pago de cartera, cambio de moneda, costo adicional de compra y liquidación por USD 230 con asiento balanceado y control financiero. Aprobaron las regresiones Rust de activos, inventarios y compras y ocho pruebas PHP de las consultas compartidas en SQLite.
 
 ## Auditoría integral de rutas · 18 de diciembre de 2026
 
