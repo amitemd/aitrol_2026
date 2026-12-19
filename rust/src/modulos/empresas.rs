@@ -443,11 +443,33 @@ mod pruebas {
         };
         let estado = consultar(&mut db);
         assert_eq!(estado.completos(), 5);
-        assert!(!vista::inicio(Some(&estado), true, None).contains("Entrar al sistema"));
+        assert!(!vista::inicio(Some(&estado), true, None, "es").contains("Entrar al sistema"));
         assert!(matches!(
             persistencia::finalizar(&mut db, empresa, &estado),
             Err(persistencia::Error::Datos(_))
         ));
+        let guiado = db.escritura(|db| -> Result<(), persistencia::Error> {
+            persistencia::preparar_recomendada(db, empresa, usuario)?;
+            persistencia::preparar_recomendada(db, empresa, usuario)?;
+            let estado = persistencia::consultar(db, empresa, Some(sucursal), 1, Some("Matriz"), &hoy, false)?;
+            assert!(estado.listo_para_operar());
+            assert_eq!(estado.requeridos_completos(), 7);
+            assert_eq!(estado.productos, 0);
+            assert!(vista::inicio(Some(&estado), true, None, "en").contains("Open the system"));
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM inv_categorias WHERE id_empresa=?", (empresa,))?, Some(2));
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM inv_plantillas_contables WHERE id_empresa=?", (empresa,))?, Some(2));
+            let ficha = persistencia::ficha(db, empresa, Paso::Productos)?;
+            let unidad = ficha.unidad_sugerida.unwrap().0.to_string();
+            let categoria_servicio = ficha.categoria_servicio.unwrap().0;
+            persistencia::finalizar(db, empresa, &estado)?;
+            let datos = [("nombre".into(), "Servicio de prueba".into()), ("tipo".into(), "servicio".into()), ("unidad".into(), unidad), ("precio".into(), "12.50".into())].into();
+            persistencia::guardar(db, empresa, Some(sucursal), usuario, Paso::Productos, &datos, &[])?;
+            let producto: Option<(String,u64)> = db.exec_first("SELECT codigo,id_categoria FROM inv_productos WHERE id_empresa=?", (empresa,))?;
+            assert!(producto.is_some_and(|(codigo, categoria)| codigo.starts_with("P-") && categoria == categoria_servicio));
+            Err(persistencia::Error::Datos("revertir escenario guiado"))
+        });
+        assert!(matches!(guiado, Err(persistencia::Error::Datos("revertir escenario guiado"))), "{guiado:?}");
+        assert_eq!(consultar(&mut db).completos(), 5);
         let guardar = |db: &mut Conexion, paso, datos: &[(&str, &str)]| {
             let datos = datos
                 .iter()
@@ -561,7 +583,7 @@ mod pruebas {
         assert!(opciones(&mut db, "categorias-sin-plantilla", "%").is_empty());
         let estado = consultar(&mut db);
         assert_eq!(estado.completos(), 8);
-        assert!(vista::inicio(Some(&estado), true, None).contains("Entrar al sistema"));
+        assert!(vista::inicio(Some(&estado), true, None, "es").contains("Entrar al sistema"));
         let ficha = persistencia::ficha(&mut db, empresa, Paso::Integracion).unwrap();
         let mut mapeo: HashMap<String, String> = ficha
             .integracion

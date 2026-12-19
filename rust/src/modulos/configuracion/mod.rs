@@ -41,6 +41,9 @@ pub const PASOS: [Paso; 8] = [
 ];
 
 impl Paso {
+    pub fn obligatorio(self) -> bool {
+        self != Self::Productos
+    }
     pub fn clave(self) -> &'static str {
         match self {
             Self::Sucursales => "sucursales",
@@ -103,5 +106,19 @@ pub struct EstadoInicial {
 impl EstadoInicial {
     pub fn completos(&self) -> usize {
         self.pasos.iter().filter(|(listo, _)| *listo).count()
+    }
+
+    pub fn requeridos(&self) -> usize {
+        PASOS.into_iter().filter(|paso| paso.obligatorio()).count()
+    }
+
+    pub fn requeridos_completos(&self) -> usize {
+        PASOS.into_iter().zip(&self.pasos)
+            .filter(|(paso, (listo, _))| paso.obligatorio() && *listo)
+            .count()
+    }
+
+    pub fn listo_para_operar(&self) -> bool {
+        self.requeridos_completos() == self.requeridos()
     }
 }

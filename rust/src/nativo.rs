@@ -569,7 +569,7 @@ async fn pagina(State(estado): State<Estado>, headers: HeaderMap) -> Response {
         {
             let titulo = "Configuración inicial";
             let contenido =
-                configuracion::http::mostrar(&mut conexion, &cuenta, &cabecera, &hoy, None)?;
+                configuracion::http::mostrar(&mut conexion, &cuenta, &cabecera, &hoy, None, idioma)?;
             return Ok(Some(
                 panel::presentacion::shell(&cabecera, idioma, titulo, "dashboard", &contenido)
                     .into_response(),

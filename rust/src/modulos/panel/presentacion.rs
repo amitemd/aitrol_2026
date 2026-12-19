@@ -475,6 +475,7 @@ pub fn dashboard(c: &Cabecera, d: &Datos, idioma: &str) -> String {
         ""
     };
     html.push_str(r#"</header><p class="dashboard-status text-body-secondary small" data-dashboard-status role="status"></p>"#);
+    guia_primeros_pasos(&mut html, d, idioma);
     html.push_str(r#"<section class="dashboard-metrics" data-dashboard-lane="indicadores" aria-label="Indicadores">"#);
     if let Some(ids) = d.preferencias["distribucion"]["indicadores"].as_array() {
         for id in ids.iter().filter_map(|v| v.as_str()) {
@@ -526,6 +527,34 @@ pub fn dashboard(c: &Cabecera, d: &Datos, idioma: &str) -> String {
     }
     html.push_str("</section></div></div>");
     html
+}
+
+fn guia_primeros_pasos(html: &mut String, d: &Datos, idioma: &str) {
+    let t = |s| texto(idioma, s);
+    let tareas = [
+        ("Productos", "Añade lo que vendes", "Registra los productos o servicios que ofrece tu negocio.", "/inventarios/productos"),
+        ("Clientes", "Registra a tus clientes", "Agrega las personas o empresas que te compran.", "/clientes"),
+        ("Proveedores", "Registra a tus proveedores", "Agrega a las personas o empresas que te venden.", "/proveedores"),
+        ("Nueva compra", "Registra una compra", "Ingresa una factura que recibiste de un proveedor.", "/compras/documentos/crear"),
+        ("Nueva factura", "Registra una venta", "Crea una factura para tu cliente.", "/ventas/documentos/crear"),
+    ];
+    let tareas: Vec<_> = tareas.into_iter().filter_map(|(nombre, titulo, descripcion, url)| {
+        let acceso = d.accesos.iter().find(|acceso| acceso.nombre == nombre)?;
+        let url = if acceso.accion { url } else { ruta_nativa(acceso.ruta)? };
+        Some((acceso, titulo, descripcion, url))
+    }).collect();
+    if tareas.is_empty() {
+        return;
+    }
+    let abierto = if d.productos.as_ref().is_some_and(Vec::is_empty) { "open" } else { "" };
+    write!(html, r#"<details class="dashboard-card p-3 mb-3" {abierto}><summary class="fw-semibold">{}</summary><p class="text-body-secondary mt-2 mb-3">{}</p><div class="row row-cols-1 row-cols-sm-2 row-cols-xl-3 g-2">"#,
+        t("Primeros pasos"), t("Elige lo que necesitas hacer hoy. Puedes completar los demás datos después.")).unwrap();
+    for (acceso, titulo, descripcion, url) in tareas {
+        let destino = enlace_panel(url, &t(acceso.nombre));
+        write!(html, r#"<div class="col"><a {destino} class="d-flex align-items-start gap-2 h-100 border rounded-3 p-3 text-decoration-none"><i class="bi {} fs-5" aria-hidden="true"></i><span><strong class="d-block">{}</strong><small class="text-body-secondary d-block">{}</small></span><i class="bi bi-chevron-right ms-auto" aria-hidden="true"></i></a></div>"#,
+            acceso.icono, t(titulo), t(descripcion)).unwrap();
+    }
+    html.push_str("</div></details>");
 }
 
 fn enlace_panel(url: &str, titulo: &str) -> String {

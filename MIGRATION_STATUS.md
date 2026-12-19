@@ -1,5 +1,13 @@
 # Estado de la migración
 
+## Alta guiada, idiomas y galería del acceso · 19 de diciembre de 2026
+
+La configuración inicial nativa permite registrar la empresa con el RUC y la razón social, dejando los datos de contacto como opcionales. El asistente añade categorías y plantillas contables de bienes y servicios vinculadas al plan de cuentas existente, sin sustituir configuraciones de la empresa. La entrada al panel requiere siete comprobaciones operativas y admite un catálogo sin productos. El panel ofrece accesos guiados según los permisos vigentes; el primer producto puede recibir una categoría recomendada, unidad sugerida y código automático.
+
+El acceso, el cambio inicial de contraseña, el registro de empresa y el asistente principal incorporan textos en español, inglés, portugués, italiano, francés y chino simplificado. La galería distribuye sus ocho imágenes en un orden aleatorio y vuelve a mezclarlas al completar un ciclo, evitando repeticiones inmediatas y conservando los controles manuales.
+
+La integración de alta inicial aprobó en PostgreSQL descartable, incluyendo la preparación idempotente, el ingreso sin productos y la creación posterior de un servicio con código automático. La suite ordinaria obtuvo 146 pruebas aprobadas y 35 omitidas por defecto. Se comprobó también la rotación de ocho imágenes sin repetición dentro de cada ciclo, la pausa y la selección manual mediante JavaScript. La publicación de la nueva versión está pendiente.
+
 ## Estado de activos, catálogos internacionales y navegación clínica móvil · 19 de diciembre de 2026
 
 La ficha nativa de activo fijo incorpora el interruptor administrativo persistente, con filtro de bienes activos, inactivos y dados de baja. La baja patrimonial conserva su proceso contable independiente. La creación en importaciones usa Select2 de proveedores y países, filtra las órdenes por proveedor y valida que corresponda a la orden vinculada. Se agregó el catálogo ISO 3166-1 de 249 países y territorios en español, conservando los registros existentes y el nombre histórico de procedencia.

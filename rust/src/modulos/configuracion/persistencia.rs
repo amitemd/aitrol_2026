@@ -18,6 +18,8 @@ pub const CUENTAS_PRODUCTO: [(&str, &str, &str); 6] = [
     ("devolucion", "Devoluciones de ventas", "ingreso"),
     ("ajustes_inventario", "Ajustes de inventario", "gasto"),
 ];
+const CODIGO_BIENES: &str = "AITROL-BIENES";
+const CODIGO_SERVICIOS: &str = "AITROL-SERVICIOS";
 
 #[derive(Default)]
 pub struct Ficha {
@@ -26,6 +28,9 @@ pub struct Ficha {
     pub cuentas_elegidas: Opciones,
     pub reglas: Vec<(String, Option<String>)>,
     pub integracion: Integracion,
+    pub categoria_sugerida: Option<(u64, String)>,
+    pub categoria_servicio: Option<(u64, String)>,
+    pub unidad_sugerida: Option<(u64, String)>,
 }
 
 #[derive(Clone, Default)]
@@ -155,6 +160,10 @@ pub fn consultar(
             (empresa,),
         )?
         .unwrap_or(0);
+    let categorias_configuradas = db.exec_first::<u64,_>(
+        "SELECT COUNT(*) FROM inv_categorias c JOIN inv_plantillas_contables t ON t.id=c.id_plantilla_contable AND t.id_empresa=c.id_empresa AND t.activo WHERE c.id_empresa=? AND c.activo",
+        (empresa,),
+    )?.unwrap_or(0);
     let personas = if mostrar_personas {
         db.exec_first(
             "SELECT EXISTS(SELECT 1 FROM personas WHERE identificacion IS NOT NULL)",
@@ -240,8 +249,10 @@ pub fn consultar(
         } else {
             format!("Asigna una plantilla activa a {nombres} y {resto} más.")
         }
+    } else if categorias_configuradas == 0 {
+        "Asigna una plantilla a tu primera categoría o usa la configuración recomendada.".into()
     } else if productos == 0 {
-        "Las plantillas se revisan cuando una categoría tiene productos o servicios activos.".into()
+        "Ya puedes registrar productos y servicios con las cuentas preparadas.".into()
     } else {
         "Las categorías en uso tienen una plantilla activa.".into()
     };
@@ -273,13 +284,13 @@ pub fn consultar(
                     _ => format!("{categorias} categorías activas."),
                 },
             ),
-            (categorias > 0 && sin_plantilla.is_empty(), plantillas_texto),
+            (categorias_configuradas > 0 && sin_plantilla.is_empty(), plantillas_texto),
             (
                 productos > 0,
                 if productos > 0 {
                     "El catálogo tiene registros activos."
                 } else {
-                    "Registra tu primer producto o servicio, o impórtalo desde Excel."
+                    "Puedes registrar tu primer producto o servicio cuando lo necesites."
                 }
                 .into(),
             ),
@@ -330,6 +341,20 @@ pub fn ficha(db: &mut impl Consulta, empresa: u64, paso: Paso) -> mysql::Result<
             (empresa,),
         )?;
     }
+    if paso == Paso::Productos {
+        ficha.categoria_sugerida = db.exec_first(
+            "SELECT c.id,c.nombre FROM inv_categorias c JOIN inv_plantillas_contables t ON t.id_empresa=c.id_empresa AND t.id=c.id_plantilla_contable AND t.activo WHERE c.id_empresa=? AND c.activo AND c.codigo=?",
+            (empresa, CODIGO_BIENES),
+        )?;
+        ficha.categoria_servicio = db.exec_first(
+            "SELECT c.id,c.nombre FROM inv_categorias c JOIN inv_plantillas_contables t ON t.id_empresa=c.id_empresa AND t.id=c.id_plantilla_contable AND t.activo WHERE c.id_empresa=? AND c.activo AND c.codigo=?",
+            (empresa, CODIGO_SERVICIOS),
+        )?;
+        ficha.unidad_sugerida = db.exec_first(
+            "SELECT id,nombre FROM inv_unidades WHERE id_empresa=? AND activo ORDER BY CASE WHEN codigo='UND' THEN 0 ELSE 1 END,id LIMIT 1",
+            (empresa,),
+        )?;
+    }
     if matches!(paso, Paso::Integracion | Paso::Tesoreria) {
         ficha.integracion = integracion(db, empresa)?;
     }
@@ -376,13 +401,79 @@ pub fn finalizar(
     empresa: u64,
     estado: &EstadoInicial,
 ) -> Result<(), Error> {
-    if estado.completos() != super::PASOS.len() {
+    if !estado.listo_para_operar() {
         return Err(Error::Datos(
-            "Todavía hay pasos pendientes. Revisa la configuración inicial.",
+            "Todavía hay tareas necesarias. Revisa las marcadas como pendientes en el asistente.",
         ));
     }
     let marca = marca(db);
     db.exec_drop(&format!("UPDATE erp_empresas SET configuracion_inicial_pendiente = FALSE, updated_at = {marca} WHERE id = ?"), (empresa,))?;
+    Ok(())
+}
+
+/// Completa el catálogo mínimo usando el plan de cuentas de la propia empresa.
+/// Las categorías y plantillas existentes se mantienen, incluida su configuración.
+pub fn preparar_recomendada(
+    db: &mut impl Consulta,
+    empresa: u64,
+    usuario: u64,
+) -> Result<(), Error> {
+    let integracion = integracion(db, empresa)?;
+    let disponibles = cuentas(db, empresa)?;
+    let cuenta_regla = |clave: &str, clase: &str| {
+        cuenta_id(integracion.reglas.get(clave))
+            .filter(|id| disponibles.iter().any(|c| c.0 == *id && c.2 == clase && !c.3))
+            .ok_or(Error::Datos("Revisa la configuración de cuentas recomendadas antes de continuar."))
+    };
+    let devolucion = db.exec_first::<u64,_>("SELECT id FROM co_cuentas WHERE id_empresa=? AND codigo='4.01.03' AND clase='ingreso' AND activo AND auxiliar AND NOT efectivo",(empresa,))?
+        .ok_or(Error::Datos("Falta la cuenta de devoluciones sobre ventas en el plan de cuentas."))?;
+    let ingresos_servicios = db.exec_first::<u64,_>("SELECT id FROM co_cuentas WHERE id_empresa=? AND codigo='4.01.02' AND clase='ingreso' AND activo AND auxiliar AND NOT efectivo",(empresa,))?
+        .ok_or(Error::Datos("Falta la cuenta de ingresos por servicios en el plan de cuentas."))?;
+    let costos_servicios = db.exec_first::<u64,_>("SELECT id FROM co_cuentas WHERE id_empresa=? AND codigo='5.01.02' AND clase='gasto' AND activo AND auxiliar AND NOT efectivo",(empresa,))?
+        .ok_or(Error::Datos("Falta la cuenta de costo de servicios en el plan de cuentas."))?;
+    let compras = cuenta_regla("compras", "gasto")?;
+    let bienes = vec![
+        ("inventario", cuenta_regla("inventario", "activo")?),
+        ("compras", compras),
+        ("ventas", cuenta_regla("ventas", "ingreso")?),
+        ("costo_ventas", cuenta_regla("costo_ventas", "gasto")?),
+        ("devolucion", devolucion),
+        ("ajustes_inventario", cuenta_regla("ajustes_inventario", "gasto")?),
+    ];
+    let servicios = vec![
+        ("compras", compras),
+        ("ventas", ingresos_servicios),
+        ("costo_ventas", costos_servicios),
+        ("devolucion", devolucion),
+    ];
+    for (codigo, nombre, mapeo) in [
+        (CODIGO_BIENES, "Productos y mercancías", bienes),
+        (CODIGO_SERVICIOS, "Servicios", servicios),
+    ] {
+        let categoria: Option<(u64,bool,Option<u64>)> = db.exec_first(
+            "SELECT id,activo,id_plantilla_contable FROM inv_categorias WHERE id_empresa=? AND codigo=? FOR UPDATE", (empresa,codigo),
+        )?;
+        if categoria.is_some_and(|(_, activa, plantilla)| !activa || plantilla.is_some()) {
+            continue;
+        }
+        let categoria = if let Some((id,_,_)) = categoria { id } else {
+            let datos = [("codigo".into(),codigo.into()),("nombre".into(),nombre.into())].into();
+            guardar(db,empresa,None,usuario,Paso::Categorias,&datos,&[])?;
+            db.exec_first::<u64,_>("SELECT id FROM inv_categorias WHERE id_empresa=? AND codigo=?",(empresa,codigo))?.ok_or(Error::Base)?
+        };
+        let plantilla: Option<(u64,bool)> = db.exec_first(
+            "SELECT id,activo FROM inv_plantillas_contables WHERE id_empresa=? AND codigo=? FOR UPDATE",(empresa,codigo),
+        )?;
+        let mut datos: HashMap<String,String> = [("codigo".into(),codigo.into()),("nombre".into(),nombre.into())].into();
+        if let Some((id,true)) = plantilla {
+            datos.insert("plantilla".into(),id.to_string());
+        } else if plantilla.is_some() {
+            return Err(Error::Datos("Una plantilla recomendada está desactivada. Revísala desde la configuración detallada."));
+        } else {
+            datos.extend(mapeo.into_iter().map(|(clave,id)|(clave.to_owned(),id.to_string())));
+        }
+        guardar(db,empresa,None,usuario,Paso::Plantillas,&datos,&[categoria.to_string()])?;
+    }
     Ok(())
 }
 
@@ -494,12 +585,27 @@ pub fn guardar(
                 WHERE id_empresa = ? AND id_plantilla_contable IS NULL AND id IN ({marcas})"), mysql::Params::Positional(parametros))?;
         }
         Paso::Productos => {
-            let (categoria, nombre_categoria) = elegir(db, empresa, "inv_categorias", id("categoria")?)?;
-            let (unidad, nombre_unidad) = elegir(db, empresa, "inv_unidades", id("unidad")?)?;
             let tipo = leer("tipo");
             if !matches!(tipo, "producto" | "no_inventariable" | "servicio") {
                 return Err(Error::Datos("Selecciona un tipo de producto válido."));
             }
+            let categoria = if leer("categoria").is_empty() {
+                let sugerencias = ficha(db, empresa, Paso::Productos)?;
+                if tipo == "servicio" { sugerencias.categoria_servicio } else { sugerencias.categoria_sugerida }
+                    .ok_or(Error::Datos("Selecciona una categoría de productos o servicios."))?.0
+            } else { id("categoria")? };
+            let (categoria, nombre_categoria) = elegir(db, empresa, "inv_categorias", categoria)?;
+            let (unidad, nombre_unidad) = elegir(db, empresa, "inv_unidades", id("unidad")?)?;
+            let codigo = if leer("codigo").is_empty() {
+                let mut siguiente = db.exec_first::<u64,_>("SELECT COALESCE(MAX(id),0) FROM inv_productos WHERE id_empresa=?",(empresa,))?.unwrap_or(0);
+                loop {
+                    siguiente = siguiente.checked_add(1).ok_or(Error::Base)?;
+                    let codigo = format!("P-{siguiente:06}");
+                    if db.exec_first::<u64,_>("SELECT id FROM inv_productos WHERE id_empresa=? AND codigo=?",(empresa,&codigo))?.is_none() {
+                        break codigo;
+                    }
+                }
+            } else { texto("codigo",60)?.to_owned() };
             let precio = leer("precio").replace(',', ".");
             let (entero, decimales) = precio.split_once('.').unwrap_or((&precio, ""));
             if !entero.bytes().all(|b| b.is_ascii_digit()) || entero.parse::<u32>().is_err()
@@ -510,7 +616,7 @@ pub fn guardar(
             }
             db.exec_drop(&format!("INSERT INTO inv_productos (id_empresa,codigo,nombre,id_categoria,categoria,id_unidad,unidad,tipo_producto,
                 precio_venta,id_usuario_creacion,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,{auditoria})"),
-                (empresa, texto("codigo", 60)?, texto("nombre", 160)?, categoria, nombre_categoria, unidad, nombre_unidad, tipo, precio, usuario))?;
+                (empresa, &codigo, texto("nombre", 160)?, categoria, nombre_categoria, unidad, nombre_unidad, tipo, precio, usuario))?;
         }
         Paso::Integracion => {
             let cuentas = cuentas(db, empresa)?;

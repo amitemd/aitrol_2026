@@ -24,6 +24,7 @@ const points = Array.from({ length: columns * rows }, (_, index) => {
 });
 
 let current = 0;
+let pending = [];
 let paused = false;
 let rotation;
 let animation;
@@ -40,6 +41,24 @@ function show(index) {
         slide.setAttribute('aria-hidden', String(!active));
         selectors[position].setAttribute('aria-current', String(active));
     });
+}
+
+function shuffle(indexes) {
+    for (let position = indexes.length - 1; position > 0; position--) {
+        const other = Math.floor(Math.random() * (position + 1));
+        [indexes[position], indexes[other]] = [indexes[other], indexes[position]];
+    }
+    return indexes;
+}
+
+function nextSlide() {
+    if (!pending.length) {
+        pending = shuffle(slides.map((_, index) => index));
+        if (pending.length > 1 && pending[0] === current) {
+            [pending[0], pending[1]] = [pending[1], pending[0]];
+        }
+    }
+    show(pending.shift());
 }
 
 function drawNetwork() {
@@ -102,23 +121,28 @@ function updatePlayback() {
     window.cancelAnimationFrame(animation);
     previousFrame = undefined;
     playback.hidden = reducedMotion.matches;
-    playback.textContent = paused ? 'Reanudar' : 'Pausar';
+    playback.textContent = paused ? (playback.dataset.reanudar || 'Reanudar') : (playback.dataset.pausar || 'Pausar');
 
     const playing = desktopShowcase.matches && !paused && !reducedMotion.matches && !document.hidden;
     showcase.classList.toggle('is-playing', playing);
     if (!playing) return;
 
-    rotation = window.setInterval(() => show(current + 1), 7000);
+    rotation = window.setInterval(nextSlide, 7000);
     if (context) {
         resizeNetwork();
         animation = window.requestAnimationFrame(animateNetwork);
     }
 }
 
+if (!showcase.hasAttribute('data-showcase-shuffled')) {
+    show(Math.floor(Math.random() * slides.length));
+}
+pending = shuffle(slides.map((_, index) => index).filter(index => index !== current));
 controls.hidden = false;
 selectors.forEach((selector, index) => {
     selector.addEventListener('click', () => {
         show(index);
+        pending = shuffle(slides.map((_, position) => position).filter(position => position !== index));
         updatePlayback();
     });
 });

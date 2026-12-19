@@ -40,6 +40,7 @@ pub fn rutas() -> Router<Estado> {
         .route("/configuraciones/importaciones", get(inicio))
         .route("/configuraciones/importaciones/finalizar", post(finalizar))
         .route("/configuracion/importaciones/finalizar", post(finalizar))
+        .route("/configuracion/importaciones/preparar", post(preparar))
         .route("/configuracion/selectores/{catalogo}", get(buscar_opciones))
         .route(
             "/configuracion/importaciones/{paso}",
@@ -101,6 +102,7 @@ pub fn mostrar(
     cabecera: &Cabecera,
     hoy: &str,
     error: Option<&str>,
+    idioma: &str,
 ) -> mysql::Result<String> {
     let Some(empresa) = cuenta.empresa else {
         return Ok(String::new());
@@ -122,6 +124,7 @@ pub fn mostrar(
         estado.as_ref(),
         empresa.configuracion_inicial_pendiente,
         error,
+        idioma,
     ))
 }
 
@@ -181,7 +184,7 @@ async fn mostrar_pagina(
                 } else {
                     "Importaciones"
                 },
-                mostrar(&mut db, &cuenta, &cabecera, &hoy, mensaje)?,
+                mostrar(&mut db, &cuenta, &cabecera, &hoy, mensaje, idioma)?,
             )
         };
         let status = if mensaje.is_some() {
@@ -220,7 +223,7 @@ async fn guardar(
         return StatusCode::NOT_FOUND.into_response();
     };
     let (datos, categorias) = separar_categorias(campos);
-    escritura(&estado, &headers, Some(paso), datos, categorias).await
+    escritura(&estado, &headers, Some(paso), false, datos, categorias).await
 }
 
 fn separar_categorias(campos: Vec<(String, String)>) -> (HashMap<String, String>, Vec<String>) {
@@ -237,13 +240,18 @@ fn separar_categorias(campos: Vec<(String, String)>) -> (HashMap<String, String>
 }
 
 async fn finalizar(State(estado): State<Estado>, headers: HeaderMap) -> Response {
-    escritura(&estado, &headers, None, HashMap::new(), Vec::new()).await
+    escritura(&estado, &headers, None, false, HashMap::new(), Vec::new()).await
+}
+
+async fn preparar(State(estado): State<Estado>, headers: HeaderMap) -> Response {
+    escritura(&estado, &headers, None, true, HashMap::new(), Vec::new()).await
 }
 
 async fn escritura(
     estado: &Estado,
     headers: &HeaderMap,
     paso: Option<Paso>,
+    preparar: bool,
     datos: HashMap<String, String>,
     categorias: Vec<String>,
 ) -> Response {
@@ -272,6 +280,8 @@ async fn escritura(
             let cabecera = cuenta.cabecera(db, seleccion(contexto, empresa.id), anio)?;
             if let Some(paso) = paso {
                 persistencia::guardar(db, empresa.id, cabecera.sucursal, id, paso, &datos, &categorias)?;
+            } else if preparar && pendiente {
+                persistencia::preparar_recomendada(db, empresa.id, id)?;
             } else if pendiente {
                 if cabecera.sucursal.is_none() {
                     return Err(Error::Datos("Selecciona una sucursal de tu empresa para completar la configuración inicial."));
@@ -285,7 +295,7 @@ async fn escritura(
     }).await;
     match resultado {
         Ok(Ok(StatusCode::SEE_OTHER)) => {
-            Redirect::to(if paso.is_some() && !desde_contexto { RUTA } else { "/" }).into_response()
+            Redirect::to(if preparar || (paso.is_some() && !desde_contexto) { RUTA } else { "/" }).into_response()
         }
         Ok(Ok(status)) => status.into_response(),
         Ok(Err(Error::Datos(mensaje))) => {

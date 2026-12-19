@@ -25,7 +25,7 @@ const LOGIN: &str = r#"<header class="access-heading">
     <h1 id="access-title">{titulo}</h1><p>{introduccion}</p>
 </header>
 {aviso}
-<form method="POST" action="/login" class="access-form" data-login-form>
+<form method="POST" action="/login" class="access-form" data-login-form data-verificando="{verificando}">
     <div class="access-field">
         <label for="email">{correo}</label>
         <input id="email" name="email" type="email" autocomplete="username" maxlength="255"
@@ -65,7 +65,7 @@ pub fn empresa_inicial(
         <p>{}</p></header>"#,
         texto(
             idioma,
-            "Completa estos datos para abrir el espacio de trabajo de tu empresa."
+            "Comienza con dos datos de tu empresa. Aitrol te ayudará con lo demás."
         )
     );
     if let Some(("", aviso)) = mensaje {
@@ -79,6 +79,12 @@ pub fn empresa_inicial(
     contenido.push_str(r#"<form method="post" action="/empresa-inicial" class="access-form" data-empresa-inicial>"#);
     for campo in crate::modulos::empresas::CAMPOS {
         let clave = campo.clave;
+        if clave == "nombre_comercial" {
+            let abierto = crate::modulos::empresas::CAMPOS.iter().filter(|campo| !campo.requerido)
+                .any(|campo| datos.get(campo.clave).is_some_and(|valor| !valor.is_empty()) || mensaje.is_some_and(|(clave, _)| clave == campo.clave));
+            write!(contenido, r#"<details class="access-company-extra" {}><summary>{}</summary><div class="access-form mt-3">"#,
+                if abierto { "open" } else { "" }, texto(idioma, "Más datos (opcional)")).unwrap();
+        }
         let etiqueta = texto(idioma, campo.etiqueta);
         let valor = escapar(datos.get(clave).map_or("", String::as_str));
         let obligatorio = if campo.requerido { "required" } else { "" };
@@ -108,17 +114,24 @@ pub fn empresa_inicial(
                 texto(idioma, aviso)
             )
             .unwrap();
+        } else if clave == "ruc" || clave == "razon_social" {
+            write!(contenido, r#"<small class="access-field-help">{}</small>"#,
+                texto(idioma, if clave == "ruc" { "Escribe los 13 dígitos del RUC de tu empresa." } else { "Escribe el nombre registrado en el RUC." })).unwrap();
         }
         contenido.push_str("</div>");
     }
+    contenido.push_str("</div></details>");
     write!(
         contenido,
         r#"<button type="submit" class="btn btn-primary access-button">{titulo}</button></form>
         <form method="post" action="/logout" class="access-company-logout"
-            data-accion-confirmar="¿Deseas salir del sistema?" data-confirmar-titulo="{}"
-            data-confirmar-boton="Sí, cerrar sesión" data-confirmar-cancelar="Seguir trabajando">
+            data-accion-confirmar="{}" data-confirmar-titulo="{}"
+            data-confirmar-boton="{}" data-confirmar-cancelar="{}">
         <button type="submit" class="btn access-logout-button">{}</button></form>"#,
+        texto(idioma, "¿Deseas salir del sistema?"),
         texto(idioma, "Cerrar sesión"),
+        texto(idioma, "Sí, cerrar sesión"),
+        texto(idioma, "Seguir trabajando"),
         texto(idioma, "Cerrar sesión")
     )
     .unwrap();
@@ -220,6 +233,7 @@ pub fn login(idioma: &str, mensaje: &str) -> Html<String> {
             ("{mostrar}", "Mostrar contraseña"),
             ("{recuperar}", "¿Olvidaste tu contraseña?"),
             ("{entrar}", "Entrar al ERP"),
+            ("{verificando}", "Verificando acceso…"),
         ],
     )
     .replace("{aviso}", &aviso);
@@ -228,7 +242,7 @@ pub fn login(idioma: &str, mensaje: &str) -> Html<String> {
         idioma,
         &titulo,
         &contenido,
-        r#"<script src="/auth.js" defer></script>"#,
+        r#"<script src="/auth.js?v=idiomas" defer></script>"#,
     )
 }
 
@@ -236,8 +250,10 @@ pub fn recuperacion(idioma: &str) -> Html<String> {
     let titulo = texto(idioma, "Recuperar contraseña");
     let contenido = format!(
         r#"<header class="access-heading"><h1 id="access-title">{titulo}</h1>
-        <p>La recuperación de contraseña está disponible en el acceso habitual de Aitrol.</p></header>
-        <a href="/login">Volver al inicio de sesión</a>"#
+        <p>{}</p></header>
+        <a href="/login">{}</a>"#,
+        texto(idioma, "La recuperación de contraseña está disponible en el acceso habitual de Aitrol."),
+        texto(idioma, "Volver al inicio de sesión")
     );
     pagina(idioma, &titulo, &contenido, "")
 }
@@ -247,7 +263,7 @@ pub fn pagina(idioma: &str, titulo: &str, contenido: &str, script: &str) -> Html
     let (codigo, nombre) = IDIOMAS.iter().find(|(codigo, _)| *codigo == idioma).copied().unwrap_or(IDIOMAS[0]);
     write!(idiomas, r#"<option value="{codigo}" lang="{}" selected>{nombre}</option>"#,
         codigo.replace('_', "-")).unwrap();
-    let (diapositivas, selectores) = galeria();
+    let (diapositivas, selectores, primera_area) = galeria(idioma);
     Html(
         traducir(
             include_str!("acceso.html"),
@@ -256,12 +272,19 @@ pub fn pagina(idioma: &str, titulo: &str, contenido: &str, script: &str) -> Html
                 ("{producto}", "ERP administrativo"),
                 ("{etiqueta_idioma}", "Idioma"),
                 ("{aplicar}", "Aplicar"),
+                ("{marca_titulo}", "Tus empresas, bajo control."),
+                ("{marca_descripcion}", "Centraliza la administración de una o varias empresas."),
+                ("{areas}", "Áreas de gestión"),
+                ("{elegir_imagen}", "Elegir imagen"),
+                ("{pausar}", "Pausar"),
+                ("{reanudar}", "Reanudar"),
             ],
         )
         .replace("{idioma}", &idioma.replace('_', "-"))
         .replace("{titulo}", titulo)
-        .replace("{diapositivas}", diapositivas)
-        .replace("{selectores}", selectores)
+        .replace("{diapositivas}", &diapositivas)
+        .replace("{selectores}", &selectores)
+        .replace("{primera_area}", &primera_area)
         .replace("{idiomas}", &idiomas)
         .replace("{script}", script)
         .replace("{contenido}", contenido),
@@ -311,12 +334,18 @@ fn traducir(plantilla: &str, idioma: &str, claves: &[(&str, &str)]) -> String {
         })
 }
 
-fn galeria() -> &'static (String, String) {
-    static GALERIA: OnceLock<(String, String)> = OnceLock::new();
-    GALERIA.get_or_init(|| {
+fn galeria(idioma: &str) -> (String, String, String) {
+        let mut areas = AREAS;
+        let mut aleatorio = [0u8; AREAS.len() - 1];
+        if getrandom::fill(&mut aleatorio).is_ok() {
+            for (indice, byte) in (1..areas.len()).rev().zip(aleatorio) {
+                areas.swap(indice, usize::from(byte) % (indice + 1));
+            }
+        }
         let mut fotos = String::new();
         let mut botones = String::new();
-        for (indice, (archivo, etiqueta)) in AREAS.iter().enumerate() {
+        for (indice, (archivo, etiqueta)) in areas.iter().enumerate() {
+            let etiqueta = texto(idioma, etiqueta);
             let activo = indice == 0;
             let clase = if activo { " is-active" } else { "" };
             let prioridad = if activo { "high" } else { "low" };
@@ -329,8 +358,7 @@ fn galeria() -> &'static (String, String) {
             write!(botones, r#"<button type="button" data-showcase-select aria-label="{etiqueta}"
                 aria-controls="access-showcase-photos" aria-current="{activo}"></button>"#).unwrap();
         }
-        (fotos, botones)
-    })
+        (fotos, botones, texto(idioma, areas[0].1))
 }
 
 #[cfg(test)]
@@ -368,5 +396,37 @@ mod pruebas {
         assert_eq!(html.matches("is-active").count(), 1);
         assert!(html.contains("Clave &lt;inválida&gt;"));
         assert!(!html.contains(r#"name="referrer""#));
+    }
+
+    #[test]
+    fn cambio_inicial_y_registro_traducen_el_formulario_y_la_galeria() {
+        for (idioma, _) in IDIOMAS.into_iter().filter(|(idioma, _)| *idioma != "es") {
+            let html = cambio_inicial(idioma, Some(("password_confirmation", "Las contraseñas no coinciden."))).0;
+            for clave in ["Establece tu contraseña", "Contraseña inicial", "Nueva contraseña", "Confirmar contraseña", "Guardar y continuar", "Las contraseñas no coinciden.", "Tus empresas, bajo control.", "Centraliza la administración de una o varias empresas."] {
+                let traducido = texto(idioma, clave);
+                assert_ne!(traducido, clave, "{idioma}: {clave}");
+                assert!(html.contains(&traducido), "{idioma}: {clave}");
+            }
+            let registro = empresa_inicial(idioma, &Default::default(), None).0;
+            assert!(registro.contains(&texto(idioma, "Más datos (opcional)")));
+            assert!(!registro.contains("Comienza con dos datos de tu empresa."));
+        }
+    }
+
+    #[test]
+    fn galeria_varia_el_orden_y_mantiene_la_imagen_inicial_con_su_etiqueta() {
+        let mut ordenes = std::collections::HashSet::new();
+        for _ in 0..12 {
+            let (fotos, botones, primera) = galeria("en");
+            for (archivo, _) in AREAS {
+                assert_eq!(fotos.matches(&format!("/auth-erp/{archivo}.jpg")).count(), 1);
+            }
+            assert_eq!(fotos.matches("is-active").count(), 1);
+            assert_eq!(botones.matches(r#"aria-current="true""#).count(), 1);
+            assert!(fotos.split("</figure>").next().unwrap().contains(&format!("<figcaption>{primera}</figcaption>")));
+            assert!(botones.split("</button>").next().unwrap().contains(&format!(r#"aria-label="{primera}""#)));
+            ordenes.insert(fotos);
+        }
+        assert!(ordenes.len() > 1);
     }
 }

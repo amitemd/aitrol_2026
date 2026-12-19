@@ -14,7 +14,7 @@ function setPasswordVisible(visible) {
 
 function setSubmitting(submitting) {
     submitButton.disabled = submitting;
-    submitLabel.textContent = submitting ? 'Verificando acceso…' : idleLabel;
+    submitLabel.textContent = submitting ? (form.dataset.verificando || 'Verificando acceso…') : idleLabel;
     progress.hidden = !submitting;
     feedback.textContent = submitting ? submitLabel.textContent : '';
 }

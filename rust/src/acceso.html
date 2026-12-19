@@ -10,11 +10,11 @@
     <link rel="stylesheet" href="/adminlte/css/adminlte-select2.min.css">
     <link rel="stylesheet" href="/aitrol-select2.css?v=20261218">
     <link rel="stylesheet" href="/aitrol-brand.css">
-    <link rel="stylesheet" href="/auth.css?v=sucursales">
+    <link rel="stylesheet" href="/auth.css?v=inicio-guiado">
 </head>
 <body class="aitrol-access" data-bs-theme="dark">
     <main class="access-shell">
-        <aside class="access-brand" data-bs-theme="dark" aria-label="Aitrol ERP administrativo">
+        <aside class="access-brand" data-bs-theme="dark" aria-label="Aitrol {producto}">
             <div class="access-logo">
                 <span class="aitrol-mark" aria-hidden="true">
                     <img src="/aitrol-icon.png" width="96" height="96" alt="">
@@ -26,16 +26,16 @@
                 </div>
             </div>
             <div class="access-brand-copy">
-                <p class="access-brand-title">Tus empresas, bajo control.</p>
-                <p>Centraliza la administración de una o varias empresas.</p>
+                <p class="access-brand-title">{marca_titulo}</p>
+                <p>{marca_descripcion}</p>
             </div>
             <canvas class="access-network" aria-hidden="true"></canvas>
-            <section class="access-showcase" aria-label="Áreas de gestión" data-auth-showcase>
+            <section class="access-showcase" aria-label="{areas}" data-auth-showcase data-showcase-shuffled>
                 <div class="access-showcase-frame" id="access-showcase-photos">{diapositivas}</div>
                 <div class="access-showcase-controls" data-showcase-controls hidden>
-                    <span class="access-showcase-label" data-showcase-label>Empresas</span>
-                    <div class="access-showcase-dots" role="group" aria-label="Elegir imagen">{selectores}</div>
-                    <button type="button" class="access-showcase-playback" data-showcase-playback>Pausar</button>
+                    <span class="access-showcase-label" data-showcase-label>{primera_area}</span>
+                    <div class="access-showcase-dots" role="group" aria-label="{elegir_imagen}">{selectores}</div>
+                    <button type="button" class="access-showcase-playback" data-showcase-playback data-pausar="{pausar}" data-reanudar="{reanudar}">{pausar}</button>
                 </div>
             </section>
         </aside>
@@ -49,7 +49,7 @@
             </div>
         </section>
     </main>
-    <script src="/auth-showcase.js" defer></script>
+    <script src="/auth-showcase.js?v=galeria-aleatoria" defer></script>
     <script src="/adminlte/js/jquery-3.7.1.min.js" defer></script>
     <script src="/adminlte/js/select2-4.0.13.full.min.js" defer></script>
     <script src="/selectores.js?v=20261218-select2" defer></script>

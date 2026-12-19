@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use crate::{modulos::panel::Cabecera, vista_acceso::escapar};
+use crate::{modulos::panel::Cabecera, vista_acceso::{escapar, texto}};
 
 use super::{
     EstadoInicial, PASOS, Paso, RUTA,
@@ -116,14 +116,14 @@ fn aviso(html: &mut String, mensaje: &str) {
     .unwrap();
 }
 
-pub fn inicio(estado: Option<&EstadoInicial>, arranque: bool, error: Option<&str>) -> String {
+pub fn inicio(estado: Option<&EstadoInicial>, arranque: bool, error: Option<&str>, idioma: &str) -> String {
     let titulo = if arranque {
         "Configuración inicial"
     } else {
         "Importaciones"
     };
     let mut html = encabezado(
-        titulo,
+        &texto(idioma, titulo),
         if arranque {
             "bi-list-check"
         } else {
@@ -136,27 +136,12 @@ pub fn inicio(estado: Option<&EstadoInicial>, arranque: bool, error: Option<&str
     };
 
     if let Some(error) = error {
-        aviso(&mut html, error);
+        write!(html, r#"<div class="alert alert-warning" role="alert">{}</div>"#, texto(idioma, error)).unwrap();
     }
     if arranque {
-        let total = PASOS.len();
-        let completos = estado.completos();
-        let porcentaje = 100 * completos / total;
-        let frase = if completos == total {
-            "Tu empresa está lista para operar"
-        } else {
-            "Completa los pasos pendientes"
-        };
-        write!(html, r#"<section class="card mb-4" aria-labelledby="configuracion-avance"><div class="card-body">
-            <div class="d-flex flex-wrap align-items-start justify-content-between gap-3"><div>
-              <h2 id="configuracion-avance" class="h5 mb-1">{frase}</h2>
-              <p class="text-body-secondary mb-0">{completos} de {total} pasos configurados.</p></div>"#).unwrap();
-        if completos == total {
-            write!(html, r#"<form method="post" action="{RUTA}/finalizar"><button class="btn btn-primary">Entrar al sistema <i class="bi bi-arrow-right" aria-hidden="true"></i></button></form>"#).unwrap();
-        }
-        write!(html, r#"</div><div class="progress mt-3" role="progressbar" aria-labelledby="configuracion-avance"
-           aria-valuenow="{completos}" aria-valuemin="0" aria-valuemax="{total}">
-           <div class="progress-bar" style="width:{porcentaje}%"></div></div></div></section>"#).unwrap();
+        asistente(&mut html, estado, idioma);
+        write!(html, r#"<details class="card p-3 mb-4" {}><summary class="fw-semibold">{}</summary><div class="mt-3">"#,
+            if error.is_some() { "open" } else { "" }, texto(idioma, "Configuración detallada e importaciones")).unwrap();
     }
 
     html.push_str(r#"<h2 class="h5 mb-3">Catálogos y activos</h2>"#);
@@ -211,6 +196,8 @@ pub fn inicio(estado: Option<&EstadoInicial>, arranque: bool, error: Option<&str
         };
         let (color, estado) = if *listo {
             ("success", "Configurado")
+        } else if arranque && !paso.obligatorio() {
+            ("secondary", "Opcional")
         } else {
             ("warning", "Pendiente")
         };
@@ -219,8 +206,51 @@ pub fn inicio(estado: Option<&EstadoInicial>, arranque: bool, error: Option<&str
           <span class="d-flex align-items-center gap-2"><span class="badge text-bg-{color}">{estado}</span><i class="bi bi-chevron-right" aria-hidden="true"></i></span></a>"#,
           paso.titulo(), escapar(detalle)).unwrap();
     }
-    html.push_str("</div></section></div></div>");
+    html.push_str("</div></section>");
+    if arranque {
+        html.push_str("</div></details>");
+    }
+    html.push_str("</div></div>");
     html
+}
+
+fn asistente(html: &mut String, estado: &EstadoInicial, idioma: &str) {
+    let t = |s| texto(idioma, s);
+    let total = estado.requeridos();
+    let completos = estado.requeridos_completos();
+    let porcentaje = 100 * completos / total;
+    let listo = estado.listo_para_operar();
+    let titulo = t(if listo { "Tu empresa está lista para operar" } else { "Vamos a preparar tu empresa" });
+    write!(html, r#"<section class="card mb-4" aria-labelledby="configuracion-avance"><div class="card-body p-3 p-md-4">
+        <h2 class="h3 mb-2" id="configuracion-avance">{titulo}</h2><p class="text-body-secondary">{}</p>
+        <div class="d-flex justify-content-between small mb-2"><span>{}</span><strong>{completos}/{total}</strong></div>
+        <div class="progress mb-4" role="progressbar" aria-labelledby="configuracion-avance" aria-valuenow="{completos}" aria-valuemin="0" aria-valuemax="{total}"><div class="progress-bar" style="width:{porcentaje}%"></div></div>
+        <div class="row row-cols-1 row-cols-md-3 g-3 mb-4">"#,
+        t("Aitrol prepara la configuración contable por ti. Puedes añadir tus productos y clientes cuando estés listo."),
+        t("Pasos necesarios completados")).unwrap();
+    for (icono, titulo, detalle, terminado) in [
+        ("bi-building", "Tu empresa", "Ya registraste los datos básicos de tu negocio.", true),
+        ("bi-gear", "Preparar el sistema", "Aitrol configura las categorías de productos y servicios usando tu plan de cuentas.", listo),
+        ("bi-rocket-takeoff", "Empieza a trabajar", "Registra compras, ventas y tus contactos desde el panel general.", false),
+    ] {
+        write!(html, r#"<div class="col"><div class="border rounded-3 p-3 h-100"><div class="d-flex align-items-center gap-2 mb-2"><span class="clientes-icono" aria-hidden="true"><i class="bi {icono}"></i></span><h3 class="h6 mb-0">{}</h3>{}</div><p class="mb-0 text-body-secondary small">{}</p></div></div>"#,
+            t(titulo), if terminado { r#"<i class="bi bi-check-circle-fill text-success ms-auto" aria-hidden="true"></i>"# } else { "" }, t(detalle)).unwrap();
+    }
+    html.push_str(r#"</div><div class="d-flex flex-wrap gap-2 align-items-center">"#);
+    if listo {
+        write!(html, r#"<form method="post" action="{RUTA}/finalizar"><button class="btn btn-primary">{} <i class="bi bi-arrow-right" aria-hidden="true"></i></button></form><a class="btn btn-outline-primary" href="{RUTA}/productos"><i class="bi bi-plus-lg" aria-hidden="true"></i> {}</a>"#,
+            t("Entrar al sistema"), t("Añadir producto o servicio (opcional)")).unwrap();
+    } else {
+        if PASOS.iter().zip(&estado.pasos).any(|(paso, (completo, _))| matches!(paso, Paso::Categorias | Paso::Plantillas) && !completo) {
+            write!(html, r#"<form method="post" action="{RUTA}/preparar"><button class="btn btn-primary"><i class="bi bi-magic" aria-hidden="true"></i> {}</button></form>"#,
+                t("Configurar mi empresa")).unwrap();
+        }
+        if let Some((paso, _)) = PASOS.iter().zip(&estado.pasos).find(|(paso, (completo, _))| paso.obligatorio() && !completo && !matches!(paso, Paso::Categorias | Paso::Plantillas)) {
+            let destino = if *paso == Paso::Sucursales { RUTA_SUCURSALES.to_owned() } else { format!("{RUTA}/{}", paso.clave()) };
+            write!(html, r#"<a class="btn btn-outline-primary" href="{destino}">{} <i class="bi bi-arrow-right" aria-hidden="true"></i></a>"#, t(paso.titulo())).unwrap();
+        }
+    }
+    html.push_str("</div></div></section>");
 }
 
 fn tarjeta(
@@ -357,25 +387,26 @@ pub fn editar(paso: Paso, ficha: &Ficha, cabecera: &Cabecera, error: Option<&str
             }
         }
         Paso::Productos => {
-            codigo_nombre(&mut html, true);
+            campo(&mut html, "nombre", "¿Qué vendes o compras?", "text", r#"maxlength="160" placeholder="Ej. Camiseta o consulta" required"#);
+            campo(&mut html, "codigo", "Código (opcional)", "text", r#"maxlength="60" placeholder="Se genera automáticamente""#);
+            html.push_str(r#"<div class="col-md-6"><label class="form-label" for="tipo">¿Qué tipo es?</label><select class="form-select" id="tipo" name="tipo" required>
+                <option value="producto" selected>Producto que almacenas</option><option value="servicio">Servicio que prestas</option><option value="no_inventariable">Producto sin control de inventario</option></select></div>"#);
             seleccionar(
                 &mut html,
                 "categoria",
                 "Categoría",
                 "categorias",
                 None,
-                "Selecciona una categoría",
+                "Automática según el tipo",
             );
             seleccionar(
                 &mut html,
                 "unidad",
                 "Unidad de medida",
                 "unidades",
-                None,
+                ficha.unidad_sugerida.as_ref(),
                 "Selecciona una unidad",
             );
-            html.push_str(r#"<div class="col-md-6"><label class="form-label" for="tipo">Tipo de producto</label><select class="form-select" id="tipo" name="tipo" data-select2-url="/selectores/tipos-producto" data-select2-min="0">
-                <option value="producto" selected>Producto inventariable</option></select></div>"#);
             campo(
                 &mut html,
                 "precio",

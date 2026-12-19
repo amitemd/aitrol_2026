@@ -415,6 +415,9 @@
 }
 .access-button:hover { background: linear-gradient(115deg, #1d6aeb, #1b50c7); }
 .access-company-logout { margin-top: .75rem; }
+.access-company-extra { border: 1px solid #385371; border-radius: .65rem; padding: .85rem; color: #d1e3f6; }
+.access-company-extra summary { cursor: pointer; font-weight: 600; }
+.access-field-help { display: block; color: #b5c7db; margin-top: .4rem; line-height: 1.4; }
 .access-logout-button {
     width: 100%;
     min-height: 2.8rem;
