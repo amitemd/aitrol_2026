@@ -1,5 +1,17 @@
 # Estado de la migración
 
+## Cobertura completa del inventario HTTP histórico · 20 de diciembre de 2026
+
+La auditoría estructural registra las 1.070 entradas HTTP de Laravel con sus métodos coincidentes en Rust (100 %), de un inventario nativo de 2.040 pares método y patrón. Las diez coincidencias adicionales incorporan los antecedentes clínicos ambulatorios, el orden personal de servicios hospitalarios, la importación de retenciones recibidas, las valoraciones y el correo de Vicky, la demostración local de AdminLTE, el endpoint de cookie CSRF y las operaciones de almacenamiento privado con URLs firmadas.
+
+Los antecedentes reutilizan el catálogo clínico, registran diagnósticos, datos familiares y observaciones cifrados y conservan revisiones e historial. La portada hospitalaria guarda el orden de las opciones visibles por usuario y empresa. La importación de retenciones electrónicas 1.0.0 y 2.0.0 identifica la factura de sustento, valida contribuyentes y clave de acceso, conserva las bases e importes del XML y publica el asiento con el motor contable existente. El formulario admite archivo o consulta por clave del SRI.
+
+Vicky asocia las valoraciones con consultas autorizadas y valida los permisos antes de enviar correcciones al Core. El correo exige configuración habilitada, administrador, destinatario y confirmación explícita; utiliza el transporte sendmail del servidor. Las rutas de almacenamiento exigen firma HMAC relativa, vencimiento y ámbito de ruta, separan descarga y carga y comprueban límites y seguridad de los archivos. La demostración AdminLTE se limita al entorno local. La cookie CSRF se entrega con SameSite estricto y el servidor conserva la comprobación de origen.
+
+La coincidencia de rutas es un hito estructural. Siguen siendo necesarias la certificación de todos los contratos funcionales, la comprobación en MariaDB si se usa ese motor, la validación visual completa y la certificación de integraciones externas en un entorno autorizado.
+
+La suite ordinaria aprobó 155 pruebas (150 del binario y cinco de biblioteca). Aprobaron la comprobación de binarios, el análisis sintáctico de JavaScript y la integración HTTP de las últimas rutas en PostgreSQL descartable, con retenciones 1.0.0 y 2.0.0, autorización SRI simulada y comprobación de las bases exactas, partida doble, vínculos, duplicados y permisos. La integración también ejercitó antecedentes cifrados y revisiones concurrentes, orden personal, valoración de una guía de Vicky Core simulado, validación previa al envío de correo, URLs de almacenamiento con firma y expiración, CSRF y demostración local junto con el CSS público. Aprobaron además las regresiones de recuperación de acceso y agenda quirúrgica y de servicios hospitalarios.
+
 ## Recuperación de acceso, usuarios API y agenda quirúrgica · 20 de diciembre de 2026
 
 La auditoría estructural alcanza 1.060 de 1.070 entradas HTTP de Laravel (99,1 %), con 24 coincidencias adicionales respecto al avance anterior. La recuperación de contraseñas nativa admite códigos de un solo uso con vencimiento, limitación de intentos y revocación de sesiones y credenciales API. La entrega de enlaces admite un transporte sendmail configurado; la consola de administración también permite emitir un código de recuperación.
@@ -78,8 +90,8 @@ El inventario registra 1.000 de las 1.070 entradas HTTP de Laravel con métodos 
 
 | Etapa | Estado al 20 de diciembre de 2026 | Trabajo restante |
 | --- | --- | --- |
-| 1. Migración a Rust | En ejecución, 1.060/1.070 entradas HTTP coincidentes (99,1 %). | Diez entradas pendientes y paridad funcional de las restantes. |
-| 2. Integración SRI | Avanzada, seis tipos de comprobantes con captura y emisión nativa implementada, incluidos los flujos de notas y guías de remisión desde traslados y ventas autorizadas. | Certificación operativa con SRI, notas de crédito recibidas de proveedores, otros motivos de guía, casos fiscales especiales y anulación fiscal de comprobantes enviados. |
+| 1. Migración a Rust | Inventario HTTP completo, 1.070/1.070 entradas coincidentes (100 %). | Certificación de paridad funcional, visual y operativa de todos los flujos. |
+| 2. Integración SRI | Avanzada, seis tipos de comprobantes con captura y emisión nativa implementada, incluidos los flujos de notas, guías de remisión desde traslados y ventas autorizadas e importación de retenciones recibidas. | Certificación operativa con SRI, notas de crédito recibidas de proveedores, otros motivos de guía, casos fiscales especiales y anulación fiscal de comprobantes enviados. |
 | 3. POS | Pendiente, con caja, inventario y ventas como base. | Sesiones por caja, punto de venta táctil, cobros mixtos, arqueo y devoluciones. |
 | 4. MRP | Pendiente, con catálogo de productos y reposición planificada. | Listas de materiales, recursos, órdenes de producción, consumo y costeo. |
 | 5. Proyectos | Parcial, con centros de costo y presupuestos de compras. | Expediente de proyectos, tareas, ejecución presupuestaria y rentabilidad. |

@@ -26,6 +26,10 @@ pub(super) fn procedimientos_quirurgicos() -> &'static Map<String, Value> {
     CATALOGO["quirurgicos"].as_object().expect("El catálogo incluye procedimientos quirúrgicos")
 }
 
+pub(super) fn catalogo_antecedentes(categoria: &str) -> Option<&'static Map<String, Value>> {
+    CATALOGO.get(categoria)?.as_object()
+}
+
 pub(super) fn dibujar(html: &mut String, datos: &Value, perfil: &Perfil) {
     let alergias = perfil.datos.get("alergias_hospitalarias").and_then(Value::as_array);
     html.push_str(r#"<fieldset class="hosp-triaje-grupo"><legend>Antecedentes y alergias</legend>

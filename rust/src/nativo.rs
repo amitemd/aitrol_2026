@@ -32,6 +32,7 @@ const SESION: Duration = Duration::from_secs(1800);
 const BLOQUEO: Duration = Duration::from_secs(300);
 pub(crate) mod formularios_web;
 mod recuperacion;
+mod infraestructura_http;
 
 #[cfg(test)]
 pub(crate) type SimuladorSri = dyn Fn(&str, &str) -> (u16, String) + Send + Sync;
@@ -55,6 +56,7 @@ pub(crate) struct Estado {
     pub(crate) mantenimiento: crate::modulos::configuracion::mantenimiento::Configuracion,
     pub(crate) vicky: crate::modulos::vicky::Configuracion,
     pub(crate) correo: crate::correo::Configuracion,
+    infraestructura_http: infraestructura_http::Configuracion,
     host: String,
     origen: String,
     cookie: String,
@@ -245,7 +247,7 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
             .into_iter()
             .flatten()
             .filter_map(Result::ok)
-            .filter(|(clave, _)| matches!(clave.as_str(), "APP_KEY" | "APP_PREVIOUS_KEYS" | "MAIL_MAILER" | "MAIL_FROM_ADDRESS" | "AITROL_SENDMAIL_PATH") || clave.starts_with("VICKY_"))
+            .filter(|(clave, _)| matches!(clave.as_str(), "APP_KEY" | "APP_PREVIOUS_KEYS" | "APP_ENV" | "MAIL_MAILER" | "MAIL_FROM_ADDRESS" | "AITROL_SENDMAIL_PATH") || clave.starts_with("VICKY_"))
             .collect()
     } else {
         HashMap::new()
@@ -278,7 +280,8 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
     }
     let vicky = crate::modulos::vicky::Configuracion::leer(proyecto, &configuracion_clave);
     let correo=crate::correo::Configuracion::leer(&configuracion_clave);
-    rutas_con_base(proyecto, direccion, host, origen, origen_clinica, valores, base, cifrado_clinico, vicky, correo).await
+    let infraestructura_http=infraestructura_http::Configuracion::nueva(&configuracion_clave("APP_ENV"),&clave,&configuracion_clave("APP_PREVIOUS_KEYS"));
+    rutas_con_base(proyecto, direccion, host, origen, origen_clinica, valores, base, cifrado_clinico, vicky, correo,infraestructura_http).await
 }
 
 pub(crate) fn configurar_base(valores: &HashMap<String, String>) -> io::Result<Base> {
@@ -376,6 +379,7 @@ async fn rutas_con_base(
     cifrado_clinico: Option<Arc<crate::modulos::clinica::cifrado::CifradoClinico>>,
     vicky: crate::modulos::vicky::Configuracion,
     correo: crate::correo::Configuracion,
+    infraestructura_http: infraestructura_http::Configuracion,
 ) -> io::Result<Router> {
     let hash_anonimo = tokio::task::spawn_blocking(|| {
         bcrypt::hash_with_result("cuenta ausente", 12)
@@ -408,6 +412,7 @@ async fn rutas_con_base(
         mantenimiento: crate::modulos::configuracion::mantenimiento::Configuracion::leer(proyecto),
         vicky,
         correo,
+        infraestructura_http,
         cartera: ["VICKY_CARTERA_COBRAR", "VICKY_CARTERA_PAGAR"].map(|clave| {
             std::env::var(clave)
                 .ok()
@@ -470,6 +475,7 @@ async fn rutas_con_base(
         .route("/empresa-inicial/consultar-ruc", post(consultar_ruc_empresa))
         .route("/idioma", post(cambiar_idioma))
         .merge(recuperacion::rutas())
+        .merge(infraestructura_http::rutas())
         .route("/logout", post(salir))
         .layer(DefaultBodyLimit::max(4096))
         .with_state(estado))
@@ -1045,6 +1051,7 @@ pub(crate) fn origen_valido(estado: &Estado, headers: &HeaderMap) -> bool {
             .get(header::ORIGIN)
             .and_then(|valor| valor.to_str().ok())
             == Some(&estado.origen)
+        && headers.get("x-xsrf-token").is_none_or(|valor|valor.to_str().ok().is_some_and(|valor|valor.len()==64&&valor.bytes().all(|b|b.is_ascii_hexdigit())&&cookie(headers,"XSRF-TOKEN")==Some(valor)))
 }
 
 fn origen_rechazado(estado: &Estado, headers: &HeaderMap) -> Response {
@@ -1194,6 +1201,7 @@ mod pruebas {
             mantenimiento: Default::default(),
             vicky: Default::default(),
             correo: Default::default(),
+            infraestructura_http: Default::default(),
             host: "127.0.0.1:8083".into(),
             origen: "http://127.0.0.1:8083".into(),
             cookie: "aitrol_rust_8083".into(),

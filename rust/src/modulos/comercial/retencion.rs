@@ -25,13 +25,23 @@ pub(super) fn guardar_recibida(
     hoy: &str,
     datos: &Value,
 ) -> Result<u64, Error> {
+    guardar_recibida_interna(db,ambito,usuario,hoy,datos,None)
+}
+
+pub(super) fn importar_recibida(db:&mut Conexion,ambito:&Ambito,usuario:u64,hoy:&str,contenido:&str,consultada:Option<&str>,origen:Option<u64>)->Result<u64,Error>{
+    let xml=super::xml_retencion::leer(contenido,consultada)?;
+    let datos=json!({"numero":xml.numero,"fecha":xml.fecha,"id_documento_origen":origen,"lineas":xml.lineas});
+    guardar_recibida_interna(db,ambito,usuario,hoy,&datos,Some(&xml))
+}
+
+fn guardar_recibida_interna(db:&mut Conexion,ambito:&Ambito,usuario:u64,hoy:&str,datos:&Value,importada:Option<&super::xml_retencion::Recibida>)->Result<u64,Error>{
     let datos = datos.as_object().ok_or_else(|| campo("retencion", "Completa la retención."))?;
     let numero = requerido(datos, "numero", 60)?;
     let fecha = requerido(datos, "fecha", 10)?;
     if !fiscal::fecha_iso_valida(fecha) || fecha > hoy || fecha[..4].parse() != Ok(ambito.periodo) {
         return Err(campo("fecha", "Elige una fecha del ejercicio seleccionado hasta el día de hoy."));
     }
-    let origen = importe(datos, "id_documento_origen", 0, 1, i64::MAX as u64, false)?.unwrap();
+    let origen = importe(datos, "id_documento_origen", 0, 1, i64::MAX as u64, importada.is_some())?;
     let observacion = texto(datos, "observacion", 500)?;
     let filas = datos.get("lineas").and_then(Value::as_array).filter(|f| (1..=100).contains(&f.len()))
         .ok_or_else(|| campo("lineas", "Agrega entre una y cien líneas de retención."))?;
@@ -39,6 +49,19 @@ pub(super) fn guardar_recibida(
         super::compra::bloquear_contexto(db, ambito)?;
         let empresa = ambito.empresa;
         let sucursal = ambito.sucursal;
+        let origen=if let Some(xml)=importada {
+            let ruc:String=db.exec_first("SELECT ruc FROM erp_empresas WHERE id=?",(empresa,))?.ok_or(Error::Conflicto("Selecciona la empresa."))?;
+            if xml.retenido!=ruc {return Err(campo("xml_retencion","La retención corresponde a otro contribuyente."));}
+            let registro:Option<(u64,String,Option<String>)>=db.exec_first("SELECT d.id,p.identificacion,d.datos_factura FROM com_documentos d JOIN erp_clientes c ON c.id=d.id_cliente AND c.id_empresa=d.id_empresa JOIN personas p ON p.id=c.id_persona WHERE d.id_empresa=? AND d.id_sucursal=? AND d.modulo='ventas' AND d.tipo='documentos' AND d.anulado_at IS NULL AND d.numero=? AND d.fecha=? AND (?=0 OR d.id=?) FOR UPDATE",
+                (empresa,sucursal,&xml.factura,&xml.fecha_factura,origen.unwrap_or(0),origen.unwrap_or(0)))?;
+            let (id,identificacion,fiscal)=registro.ok_or_else(||campo("id_documento_origen","La factura de sustento no coincide con una venta vigente de esta sucursal."))?;
+            let fiscal:Value=fiscal.as_deref().map(serde_json::from_str).transpose().map_err(|_|campo("xml_retencion","Los datos fiscales de la factura no son válidos."))?.unwrap_or_default();
+            let identificacion=fiscal["cliente"]["identificacion"].as_str().unwrap_or(&identificacion);
+            if identificacion!=xml.emisor && format!("{identificacion}001")!=xml.emisor || (!xml.clave_factura.is_empty()&&fiscal["clave_acceso"].as_str().is_some_and(|c|c!=xml.clave_factura)) {
+                return Err(campo("xml_retencion","El emisor o la clave de la factura no coincide con la venta."));
+            }
+            id
+        } else {origen.ok_or_else(||campo("id_documento_origen","Selecciona una factura de venta."))?};
         let fecha_sql = db.sql("CAST(fecha AS CHAR)", "CAST(fecha AS TEXT)");
         let factura: Option<(u64, String, String, u64, u64, u64)> = db.exec_first(
             format!("SELECT id_cliente,tercero,{fecha_sql},subtotal,impuesto,total FROM com_documentos
@@ -67,13 +90,14 @@ pub(super) fn guardar_recibida(
                 let descripcion = requerido(datos, "descripcion", 255)?;
                 let codigo = requerido(datos, "codigo_retencion", 32)?;
                 let tipo = requerido(datos, "tipo_retencion", 5)?;
-                let base = match tipo { "renta" => subtotal, "iva" => impuesto, _ => 0 };
+                let base_factura = match tipo { "renta" => subtotal, "iva" => impuesto, "otra" if importada.is_some()=>valor, _ => 0 };
+                let base=if importada.is_some(){importe(datos,"base_retencion",2,1,base_factura,false)?.unwrap()}else{base_factura};
                 if base == 0 {
                     return Err(campo("tipo_retencion", "La factura de origen no tiene base para este tipo de retención."));
                 }
-                let tasa = importe(datos, "porcentaje_retencion", 2, 1, 10_000, false)?.unwrap();
+                let tasa = importe(datos, "porcentaje_retencion", 2, if importada.is_some(){0}else{1}, 10_000, false)?.unwrap();
                 let retenido = ((u128::from(base) * u128::from(tasa) + 5000) / 10_000) as u64;
-                if retenido == 0 {
+                if retenido == 0 && importada.is_none() {
                     return Err(campo("porcentaje_retencion", "El importe retenido debe ser al menos 0.01."));
                 }
                 Ok((descripcion, Linea { tipo, codigo, tasa, base, retenido }))
@@ -87,7 +111,7 @@ pub(super) fn guardar_recibida(
             lineas.push(linea);
         }
         validar_saldo(db, ambito, "ventas", origen, valor, total)?;
-        let mut fiscal = Value::Null;
+        let mut fiscal = importada.map_or(Value::Null,|xml|xml.fiscal.clone());
         predeterminados::capturar(db, empresa, usuario, Base::RetencionVenta, datos, &mut fiscal)
             .map_err(super::compra::error_formulario)?;
         let marca = marca(db);

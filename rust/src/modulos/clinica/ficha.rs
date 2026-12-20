@@ -84,7 +84,7 @@ pub(super) fn pagina(
         {}<div id="resumen-paciente" class="amb-contexto-clinico amb-stack" role="region" aria-label="Resumen del paciente">"#,
         principal.clave(), barra("contact", "Resumen del paciente")).unwrap();
     resumen_paciente(&mut html, turno, identidad, proximo, notas, paralelo);
-    antecedentes_paciente(&mut html, turno.id, &notas.antecedentes);
+    antecedentes_paciente(&mut html, turno.id, &notas.antecedentes, notas.escritura && (turno.id_profesional == notas.actor || notas.administrador) && registro::permitido("antecedentes", &turno.estado));
     if let Some((triaje, _, _)) = conteos.iter().find(|(registro, _, _)| registro.tipo == "triaje")
         && let Some(datos) = abrir_registro(triaje, cifrado)
     {
@@ -317,7 +317,7 @@ fn encabezado(
     html.push_str("</div></section>");
 }
 
-fn antecedentes_paciente(html: &mut String, turno: u64, antecedentes: &[(String, Value)]) {
+pub(super) fn antecedentes_paciente(html: &mut String, turno: u64, antecedentes: &[(String, Value)], editar: bool) {
     write!(html, r#"<section class="amb-panel amb-antecedentes"><header class="amb-panel-head">
         <h2>Antecedentes del paciente</h2><a class="amb-inline-action" href="/ambulatorio/turnos/{turno}?panel=antecedentes#panel-clinico">Ver historial</a>
         </header><div class="amb-antecedentes-grid">"#).unwrap();
@@ -330,8 +330,12 @@ fn antecedentes_paciente(html: &mut String, turno: u64, antecedentes: &[(String,
     ] {
         let detalle = antecedentes.iter().find(|(categoria, _)| categoria == clave)
             .and_then(|(_, datos)| datos["amb_detalle"].as_str()).filter(|texto| !texto.is_empty());
-        write!(html, r#"<article class="amb-antecedente"><strong>{titulo}</strong><p>{}</p></article>"#,
+        write!(html, r#"<article class="amb-antecedente"><strong>{titulo}</strong><p>{}</p>"#,
             escapar(detalle.unwrap_or("Sin registro en esta categoría"))).unwrap();
+        if editar {
+            write!(html,r#"<a class="amb-inline-action" href="/ambulatorio/turnos/{turno}/antecedentes/{clave}">{} Editar</a>"#,icono("edit")).unwrap();
+        }
+        html.push_str("</article>");
     }
     html.push_str("</div></section>");
 }

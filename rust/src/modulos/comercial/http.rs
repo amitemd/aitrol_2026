@@ -84,6 +84,7 @@ pub fn rutas() -> axum::Router<Estado> {
     .route("/compras/retenciones", post(guardar_retencion).layer(DefaultBodyLimit::max(128 * 1024)))
     .route("/ventas/retenciones/crear", get(formulario_retencion_recibida))
     .route("/ventas/retenciones/recibida", get(formulario_retencion_recibida))
+    .route("/ventas/retenciones/importar", post(importar_retencion_recibida).layer(DefaultBodyLimit::max(3*1024*1024)))
     .route("/ventas/retenciones/opciones/{catalogo}", get(opciones_retencion_recibida))
     .route("/ventas/retenciones/catalogo", get(catalogo_retenciones_recibidas))
     .route("/ventas/retenciones/{id}/xml", get(xml_retencion_recibida))
@@ -187,6 +188,7 @@ enum Peticion {
     FormularioRespaldo(u64),
     GuardarRespaldo(u64, Value),
     GuardarRetencion(Value),
+    ImportarRetencion { contenido:String, clave:bool, origen:Option<u64> },
     FormularioAnulacion(u64),
     AnularDocumento(u64, Value),
 }
@@ -443,6 +445,32 @@ async fn guardar_retencion_recibida(State(estado): State<Estado>, headers: Heade
     recibir_documento(estado, headers, req, Registro::RetencionVenta).await
 }
 
+async fn importar_retencion_recibida(State(estado):State<Estado>,headers:HeaderMap,req:Request)->Response{
+    use base64::{Engine,engine::general_purpose::STANDARD};
+    if !origen_valido(&estado,&headers){return StatusCode::FORBIDDEN.into_response();}
+    if id_sesion(&estado,&headers).is_none(){return sin_sesion(&headers);}
+    let datos=match crate::modulos::contabilidad::api::documento(req).await{Ok(d)=>d,Err(r)=>return r};
+    let origen=match &datos["id_documento_origen"] {
+        Value::Null=>None, Value::String(v) if v.trim().is_empty()=>None,
+        v=>match crate::modulos::configuracion::administracion::entero(v).filter(|id|(1..=i64::MAX as u64).contains(id)){
+            Some(id)=>Some(id),None=>return error_json(StatusCode::UNPROCESSABLE_ENTITY,"id_documento_origen","Selecciona una factura válida.")
+        }
+    };
+    let clave=datos["clave_acceso"].as_str().map(str::trim).filter(|v|!v.is_empty());
+    let xml=datos["xml_retencion"].as_str().filter(|v|!v.trim().is_empty()).map(str::to_owned).or_else(||{
+        let archivo=&datos["xml_retencion"];
+        archivo["nombre"].as_str().filter(|n|n.to_ascii_lowercase().ends_with(".xml"))?;
+        let bytes=STANDARD.decode(archivo["base64"].as_str()?).ok()?;
+        String::from_utf8(bytes).ok().filter(|v|!v.is_empty())
+    });
+    let (contenido,clave)=match (clave,xml){
+        (Some(clave),None) if super::xml_retencion::clave_valida(clave)=>(clave.to_owned(),true),
+        (None,Some(xml)) if xml.len()<=1_900*1024=>(xml,false),
+        _=>return error_json(StatusCode::UNPROCESSABLE_ENTITY,"xml_retencion","Selecciona un archivo XML o una clave de acceso de retención de 49 dígitos.")
+    };
+    atender(estado,headers,Registro::RetencionVenta,retencion::RUTA_RETENCION_VENTA,Peticion::ImportarRetencion{contenido,clave,origen}).await
+}
+
 async fn archivo_respaldo(
     State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>, Query(query): Query<HashMap<String, String>>,
 ) -> Response {
@@ -672,6 +700,8 @@ async fn atender(
     let archivos_privados = estado.archivos_privados.clone();
     let proyecto = estado.raiz_proyecto.clone();
     let fiscal_retencion = venta::Fiscal { inicio: estado.inicio_retencion, ..fiscal };
+    #[cfg(test)]
+    let simulador=estado.sri_simulado.clone();
     let resultado = tokio::task::spawn_blocking(move || {
         let error_db = |_| StatusCode::SERVICE_UNAVAILABLE;
         let mut db = Conexion::abrir(base).map_err(error_db)?;
@@ -707,7 +737,7 @@ async fn atender(
         .map_err(|_| Fallo::Sucursal)?;
         let es_escritura = matches!(peticion, Peticion::FormularioCompra | Peticion::OpcionesCompra(..) | Peticion::GuardarCompra(_) | Peticion::RevisarXmlCompra { .. } | Peticion::SeguimientoCotejo(_) | Peticion::GuardarCotejo(..)
             | Peticion::FormularioVenta | Peticion::OpcionesVenta(..) | Peticion::AltaClienteFactura | Peticion::VincularClienteFactura(_) | Peticion::GuardarVenta(_)
-            | Peticion::FormularioRetencion(_) | Peticion::OpcionesRetencion(..) | Peticion::CatalogoRetenciones(_) | Peticion::GuardarRetencion(_));
+            | Peticion::FormularioRetencion(_) | Peticion::OpcionesRetencion(..) | Peticion::CatalogoRetenciones(_) | Peticion::GuardarRetencion(_) | Peticion::ImportarRetencion{..});
         let subir_respaldo = matches!(peticion, Peticion::FormularioRespaldo(_) | Peticion::GuardarRespaldo(..));
         let contabilizar = matches!(peticion, Peticion::ContabilizarFactura(_));
         let accion = if subir_respaldo || contabilizar || matches!(peticion, Peticion::FormularioAnulacion(_) | Peticion::AnularDocumento(..)) {
@@ -1125,6 +1155,16 @@ async fn atender(
                 let ambito=Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};
                 super::respaldo::guardar(&mut db,&archivos_privados,&ambito,id,&datos).map_err(Fallo::Guardado)?;
                 return Ok((StatusCode::CREATED,Json(json!({"message":"Archivo de respaldo guardado.","data":{"id":id}}))).into_response());
+            }
+            Peticion::ImportarRetencion{contenido,clave,origen}=>{
+                let ambito=Ambito{empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};
+                let xml=if clave{
+                    let resultado=super::sri::consultar(&contenido,"comprobanteRetencion",#[cfg(test)] simulador.as_deref());
+                    resultado.xml.ok_or_else(||Fallo::Guardado(compra::campo("clave_acceso",resultado.mensajes.join(" "))))?
+                }else{contenido.clone()};
+                let registro=retencion::importar_recibida(&mut db,&ambito,id,&hoy,&xml,clave.then_some(contenido.as_str()),origen).map_err(Fallo::Guardado)?;
+                if !json{return Ok(axum::response::Redirect::to(&format!("{ruta}/{registro}")).into_response());}
+                return Ok(Json(json!({"message":"Retención recibida y vinculada a la venta.","data":{"id":registro}})).into_response());
             }
             Peticion::GuardarRetencion(datos) => {
                 let ambito = Ambito { empresa: contexto.id_empresa(),

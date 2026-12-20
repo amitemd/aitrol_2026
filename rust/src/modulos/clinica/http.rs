@@ -121,6 +121,7 @@ fn rutas_ambulatorio_nativo() -> Router<Estado> {
     }).post(guardar_seguimiento).layer(DefaultBodyLimit::max(32 * 1024)))
     .route("/ambulatorio/pacientes/identificar", post(identificar_paciente))
     .route("/ambulatorio/sugerencias/{tipo}",get(sugerencias))
+    .merge(super::antecedentes::rutas())
     .route("/ambulatorio/turnos/{turno}/contacto",put(super::filiacion::actualizar_contacto))
     .route("/ambulatorio/selectores/{campo}", get(buscar_opciones))
     .route("/ambulatorio/catalogos/opciones", get(opciones_agenda))
@@ -1138,12 +1139,14 @@ async fn cargar(
                     .then(|| repo.indicadores(empresa.id))
                     .transpose()
                     .map_err(fallo)?;
+                let orden=super::hospital::orden_servicios(repo.0,empresa.id,usuario).map_err(fallo)?;
                 vista::hospital(
                     &cuenta.nombre,
                     ambulatorio,
                     &hoy,
                     camas.as_deref(),
                     recepcion && cuenta.permiso("hospitalizacion.recepcion", "escribir"),
+                    &orden,
                     |area| if matches!(area,"formularios"|"pendientes") { cuenta.permiso("hospitalizacion.ficha","leer") }
                         else { cuenta.permiso(&super::servicios::permiso(area), "leer") },
                 )

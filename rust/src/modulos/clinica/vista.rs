@@ -62,7 +62,7 @@ pub(super) fn documento(titulo: &str, cuerpo: String) -> Html<String> {
         <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.26.25/dist/sweetalert2.min.js" defer></script>
         <script src="/alertas.js" defer></script>
         <script src="/tablas.js?v=20261219-listados" defer></script>
-    <script defer src="/ambulatorio-nativo.js?v=20261220-agenda"></script></head><body>{cuerpo}</body></html>"#
+    <script defer src="/ambulatorio-nativo.js?v=20261220-rutas-finales"></script></head><body>{cuerpo}</body></html>"#
     ))
 }
 
@@ -761,7 +761,7 @@ fn formulario_recurso(html: &mut String, tipo: &str, recurso: Option<&RecursoCli
     }
     html.push_str(r#"<button class="amb-btn amb-primary" type="submit">Guardar</button></form>"#);
 }
-const AREAS: &[(&str, &str, &str, &str, &str)] = &[
+pub(super) const AREAS: &[(&str, &str, &str, &str, &str)] = &[
     ("emergencia", "Emergencia", "Triaje y observación", "ambulance", "rojo"),
     (
         "cirugia",
@@ -901,6 +901,7 @@ pub fn hospital(
     hoy: &str,
     camas: Option<&[(String, u64)]>,
     admitir: bool,
+    orden: &[String],
     permitido: impl Fn(&str) -> bool,
 ) -> Html<String> {
     let mut html = cabecera_hospital(usuario, ambulatorio);
@@ -920,7 +921,13 @@ pub fn hospital(
             </div><span class="hosp-reception-link">Ver camas →</span></a>"#,
             icono("bed"), total(camas, "disponible"), total(camas, "ocupada"), total(camas, "limpieza")).unwrap();
     }
-    html.push_str(r#"<section class="hosp-home-services"><div class="hosp-home-services-head"><h2>Servicios hospitalarios</h2></div><ul class="hosp-home-service-grid">"#);
+    let mut areas: Vec<_> = AREAS.iter().filter(|(area, ..)| permitido(area)).collect();
+    areas.sort_by_key(|(area,..)| orden.iter().position(|clave|clave==area).unwrap_or(usize::MAX));
+    html.push_str(r#"<section class="hosp-home-services" data-hosp-orden><div class="hosp-home-services-head"><h2>Servicios hospitalarios</h2>"#);
+    if areas.len()>1 {
+        html.push_str(r#"<button type="button" class="amb-btn amb-small" data-hosp-orden-editar>Ordenar servicios</button>"#);
+    }
+    html.push_str(r#"</div><p data-hosp-orden-estado role="status"></p><ul class="hosp-home-service-grid" data-hosp-orden-lista>"#);
     if permitido("pendientes") {
         write!(html,r#"<li><a class="hosp-home-service hosp-azul" href="{}"><span class="hosp-service-icon">{}</span>
             <span class="hosp-service-copy"><strong>Pendientes clínicos</strong><small>Resultados, dosis y recepciones de traslado</small></span>
@@ -929,11 +936,11 @@ pub fn hospital(
     if admitir {
         write!(html, r#"<li><a class="hosp-home-service hosp-azul" href="/hospital/estancias/nueva"><span class="hosp-service-icon">{}</span><span class="hosp-service-copy"><strong>Admisión hospitalaria</strong><small>Registrar un ingreso</small></span><span class="hosp-chevron">{}</span></a></li>"#, icono("clipboard2-plus"), icono("arrow-right")).unwrap();
     }
-    for &(area, nombre, descripcion, simbolo, tono) in AREAS.iter().filter(|(area, ..)| permitido(area)) {
-        write!(html, r#"<li><a class="hosp-home-service hosp-{tono}" href="/hospital/servicios/{area}">
+    for &(area, nombre, descripcion, simbolo, tono) in areas {
+        write!(html, r#"<li data-hosp-area="{area}"><a class="hosp-home-service hosp-{tono}" href="/hospital/servicios/{area}">
             <span class="hosp-service-icon">{}</span>
             <span class="hosp-service-copy"><strong>{nombre}</strong><small>{descripcion}</small></span>
-            <span class="hosp-chevron">{}</span></a></li>"#, icono(simbolo), icono("arrow-right")).unwrap();
+            <span class="hosp-chevron">{}</span></a><div data-hosp-orden-controles hidden><button type="button" class="amb-btn amb-small" data-hosp-orden-mover="-1" aria-label="Subir {nombre}">↑</button> <button type="button" class="amb-btn amb-small" data-hosp-orden-mover="1" aria-label="Bajar {nombre}">↓</button></div></li>"#, icono(simbolo), icono("arrow-right")).unwrap();
     }
     html.push_str("</ul></section></div></main>");
     documento("Área médica y hospitalización", html)
@@ -1066,7 +1073,7 @@ mod pruebas {
 
     #[test]
     fn limita_los_servicios_y_la_recepcion_segun_el_permiso() {
-        let html = hospital("Usuario", false, "2026-12-03", None, false, |area| area == "uci").0;
+        let html = hospital("Usuario", false, "2026-12-03", None, false, &[], |area| area == "uci").0;
         assert!(html.contains("<strong>UCI</strong>"));
         assert!(html.contains(r#"href="/hospital/servicios/uci""#));
         assert!(!html.contains("<strong>Emergencia</strong>"));
@@ -1076,7 +1083,7 @@ mod pruebas {
 
     #[test]
     fn muestra_iconos_y_accesos_del_catalogo_hospitalario() {
-        let html = hospital("Usuario", true, "2026-12-09", Some(&[]), true, |_| true).0;
+        let html = hospital("Usuario", true, "2026-12-09", Some(&[]), true, &[], |_| true).0;
         for (area, _, _, icono, tono) in AREAS {
             let tarjeta = format!(r#"class="hosp-home-service hosp-{tono}" href="/hospital/servicios/{area}">"#);
             let contenido = html.split_once(&tarjeta).unwrap().1.split_once("</li>").unwrap().0;

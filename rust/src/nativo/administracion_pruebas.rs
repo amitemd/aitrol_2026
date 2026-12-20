@@ -4,6 +4,176 @@ use std::io::{Read, Write};
 
 #[tokio::test]
 #[ignore = "requiere PostgreSQL local descartable aitrol_pruebas"]
+async fn rutas_finales_documentos_clinica_vicky_e_infraestructura_en_postgresql(){
+    use serde_json::{Value,json};
+    use hmac::{Hmac,Mac};
+    use sha2::Sha256;
+    use std::sync::atomic::{AtomicUsize,Ordering};
+    let perfil=std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+    let valores:HashMap<_,_>=dotenvy::from_path_iter(&perfil).unwrap().map(Result::unwrap).collect();
+    assert_eq!(valores["DB_HOST"],"127.0.0.1");assert_eq!(valores["DB_DATABASE"],"aitrol_pruebas");
+    let base=configurar_base(&valores).unwrap();let mut db=Conexion::abrir(base.clone()).unwrap();
+    assert_eq!(db.exec_first::<String,_>("SELECT current_database()",()).unwrap().as_deref(),Some("aitrol_pruebas"));
+    let pid=std::process::id();
+    let ruc=format!("9{:012}",u64::from(pid)*10+1);
+    let emisor=format!("9{:012}",u64::from(pid)*10+3);
+    let empresa=|db:&mut Conexion,ruc:&str|insertar_id(db,"INSERT INTO erp_empresas(ruc,razon_social,configuracion_inicial_pendiente) VALUES (?,'Rutas finales descartable',FALSE)",(ruc,)).unwrap();
+    let propia=empresa(&mut db,&ruc);let otra=empresa(&mut db,&format!("9{:012}",u64::from(pid)*10+2));
+    let usuario=|db:&mut Conexion,empresa,rol:&str,admin|insertar_id(db,"INSERT INTO users(id_empresa,name,email,password,is_admin,activo) VALUES (?,?,?,'prueba',?,TRUE)",(empresa,rol,format!("final-{empresa}-{rol}@example.invalid"),admin)).unwrap();
+    let admin=usuario(&mut db,propia,"administrador",true);let externo=usuario(&mut db,otra,"externo",true);let limitado=usuario(&mut db,propia,"limitado",false);
+    let sucursal=|db:&mut Conexion,empresa|insertar_id(db,"INSERT INTO erp_sucursales(id_empresa,codigo,nombre) VALUES (?,'M','Matriz')",(empresa,)).unwrap();
+    let matriz=sucursal(&mut db,propia);sucursal(&mut db,otra);
+    let persona=insertar_id(&mut db,"INSERT INTO personas(id_tipo_identificacion,identificacion,nombre) VALUES (2,?,'Emisor de prueba')",(&emisor,)).unwrap();
+    let cliente=insertar_id(&mut db,"INSERT INTO erp_clientes(id_empresa,id_persona,activo) VALUES (?,?,TRUE)",(propia,persona)).unwrap();
+    let paciente=insertar_id(&mut db,"INSERT INTO amb_pacientes(id_empresa,id_persona) VALUES (?,?)",(propia,persona)).unwrap();
+    let turno=insertar_id(&mut db,"INSERT INTO amb_turnos(id_empresa,id_paciente,id_profesional,id_creador,inicio,fin,tipo,estado) VALUES (?,?,?,?,NOW(),NOW(),'consulta','atencion')",(propia,paciente,admin,admin)).unwrap();
+    let (hoy,anio)=infraestructura::fecha(&mut db).unwrap();let inicio=format!("{anio}-01-01");let fin=format!("{anio}-12-31");
+    let periodo=insertar_id(&mut db,"INSERT INTO co_periodos(id_empresa,nombre,desde,hasta) VALUES (?,'Apertura de prueba',?,?)",(propia,&inicio,&fin)).unwrap();
+    let cuenta=|db:&mut Conexion,codigo:&str,clase:&str|insertar_id(db,"INSERT INTO co_cuentas(id_empresa,codigo,nombre,clase,auxiliar,activo) VALUES (?,?,?,?,TRUE,TRUE)",(propia,codigo,codigo,clase)).unwrap();
+    let cartera=cuenta(&mut db,"120","activo");let retencion=cuenta(&mut db,"145","activo");let ingreso=cuenta(&mut db,"410","ingreso");
+    db.exec_drop("INSERT INTO co_integraciones(id_empresa,activa,fecha_inicio,reglas,tesoreria) VALUES (?,TRUE,?,?,?)",(propia,&inicio,json!({"clientes":cartera,"retencion_ventas":retencion,"ventas":ingreso}).to_string(),"{}")).unwrap();
+    let factura=insertar_id(&mut db,"INSERT INTO com_documentos(id_empresa,id_sucursal,modulo,tipo,numero,id_cliente,tercero,fecha,subtotal,impuesto,total) VALUES (?,?,'ventas','documentos','001-001-000000001',?,'Emisor de prueba',?,5000,0,5000)",(propia,matriz,cliente,&hoy)).unwrap();
+    let asiento=insertar_id(&mut db,"INSERT INTO co_asientos(id_empresa,id_periodo,numero,fecha,concepto,total,origen,id_origen) VALUES (?,?,1,?,'Venta de prueba',5000,'comercial.documento',?)",(propia,periodo,&hoy,factura)).unwrap();
+    db.exec_drop("INSERT INTO co_lineas(id_empresa,id_asiento,id_cuenta,debe,haber) VALUES (?,?,?,5000,0),(?,?,?,0,5000)",(propia,asiento,cartera,propia,asiento,ingreso)).unwrap();
+    drop(db);
+    let contador=Arc::new(AtomicUsize::new(0));let usado=contador.clone();
+    let core=Router::new()
+        .route("/v1/business/consult/aitrol_2026",post(|Json(datos):Json<Value>|async move{
+            assert_eq!(datos["workflow"],"accounting");
+            Json(json!({"answer":"Guía de prueba","requestId":datos["requestId"],"agent":"accounting"}))
+        }))
+        .route("/v1/business/feedback/aitrol_2026",post(move|Json(datos):Json<Value>|{let usado=usado.clone();async move{
+            assert_eq!(datos["rating"],"needs_review");assert_eq!(datos["correction"]["step"],"journal_entry");assert_eq!(datos["tenantKey"].as_str().unwrap().len(),64);
+            usado.fetch_add(1,Ordering::SeqCst);StatusCode::NO_CONTENT
+        }}));
+    let core_socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let url_core=format!("http://{}",core_socket.local_addr().unwrap());
+    let core_servidor=tokio::spawn(async move{axum::serve(core_socket,core).await.unwrap()});
+    let mut estado=pruebas::estado_prueba();estado.base=base.clone();
+    let cifrado=Arc::new(crate::modulos::clinica::cifrado::CifradoClinico::nuevo(&"F".repeat(32),"").unwrap());estado.cifrado_clinico=Some(cifrado.clone());
+    let fecha=format!("{}/{}/{}",&hoy[8..],&hoy[5..7],&hoy[..4]);
+    let llave_base=format!("{}07{emisor}1001001000000001000000011",fecha.replace('/',""));
+    assert_eq!(llave_base.len(),48);
+    let clave=format!("{llave_base}{}",aitrol::fiscal::verificador(&llave_base).unwrap());
+    let xml=format!(r#"<comprobanteRetencion version="2.0.0"><infoTributaria><claveAcceso>{clave}</claveAcceso><ruc>{emisor}</ruc><codDoc>07</codDoc><ambiente>1</ambiente><tipoEmision>1</tipoEmision><estab>001</estab><ptoEmi>001</ptoEmi><secuencial>000000001</secuencial></infoTributaria><infoCompRetencion><fechaEmision>{fecha}</fechaEmision><tipoIdentificacionSujetoRetenido>04</tipoIdentificacionSujetoRetenido><identificacionSujetoRetenido>{ruc}</identificacionSujetoRetenido></infoCompRetencion><docsSustento><docSustento><codDocSustento>01</codDocSustento><numDocSustento>001001000000001</numDocSustento><fechaEmisionDocSustento>{fecha}</fechaEmisionDocSustento><retenciones><retencion><codigo>1</codigo><codigoRetencion>303</codigoRetencion><baseImponible>20.00</baseImponible><porcentajeRetener>10.00</porcentajeRetener><valorRetenido>2.00</valorRetenido></retencion></retenciones></docSustento></docsSustento></comprobanteRetencion>"#);
+    let base_sri=llave_base.replace("001001000000001","001001000000002");
+    let clave_sri=format!("{base_sri}{}",aitrol::fiscal::verificador(&base_sri).unwrap());
+    let xml_sri=xml.replace(&clave,&clave_sri).replace("<secuencial>000000001</secuencial>","<secuencial>000000002</secuencial>");
+    let clave_consulta=clave_sri.clone();
+    estado.sri_simulado=Some(Arc::new(move |_,soap|{
+        assert!(soap.contains(&clave_consulta));
+        (200,format!(r#"<Envelope><Body><autorizacionComprobanteResponse><RespuestaAutorizacionComprobante><claveAccesoConsultada>{clave_consulta}</claveAccesoConsultada><numeroComprobantes>1</numeroComprobantes><autorizaciones><autorizacion><estado>AUTORIZADO</estado><numeroAutorizacion>{clave_consulta}</numeroAutorizacion><fechaAutorizacion>2026-12-20T10:00:00</fechaAutorizacion><ambiente>PRUEBAS</ambiente><comprobante><![CDATA[{xml_sri}]]></comprobante></autorizacion></autorizaciones></RespuestaAutorizacionComprobante></autorizacionComprobanteResponse></Body></Envelope>"#))
+    }));
+
+    estado.vicky=crate::modulos::vicky::Configuracion::leer(&estado.raiz_proyecto,&|clave|match clave{"VICKY_CORE_URL"=>url_core.clone(),"VICKY_CORE_ERP_TOKEN"=>"a".repeat(40),"VICKY_CORREO"=>"true".into(),_=>String::new()});
+    let clave_storage="F".repeat(32);
+    estado.infraestructura_http=super::infraestructura_http::Configuracion::nueva("local",&clave_storage,"");
+    let carpeta=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(format!("rutas-finales-{pid}"));
+    std::fs::create_dir(&carpeta).unwrap();estado.archivos_privados=carpeta.clone();
+    let cookie=|usuario|format!("Cookie: {}",emitir_sesion(&estado,&HeaderMap::new(),usuario,false).headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap());
+    let sesion=cookie(admin);let externa=cookie(externo);let restringida=cookie(limitado);
+    let app=crate::modulos::clinica::http::rutas(None).merge(crate::modulos::comercial::http::rutas()).merge(crate::modulos::vicky::rutas()).merge(super::infraestructura_http::rutas()).with_state(estado);
+    let socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let direccion=socket.local_addr().unwrap();
+    let servidor=tokio::spawn(async move{axum::serve(socket,app).await.unwrap()});
+    let carpeta_prueba=carpeta.clone();
+    tokio::task::spawn_blocking(move||{
+        let mut db=Conexion::abrir(base).unwrap();
+        let pedir=|metodo:&str,ruta:&str,credencial:&str,cuerpo:&str,tipo:&str,acepta:&str,status:u16|{
+            let mut tcp=std::net::TcpStream::connect(direccion).unwrap();tcp.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+            let credencial=if credencial.is_empty(){"User-Agent: Aitrol Test"}else{credencial};
+            write!(tcp,"{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\n{credencial}\r\nAccept: {acepta}\r\nContent-Type: {tipo}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}",cuerpo.len()).unwrap();
+            let mut respuesta=String::new();tcp.read_to_string(&mut respuesta).unwrap();
+            assert!(respuesta.starts_with(&format!("HTTP/1.1 {status} ")),"{metodo} {ruta}: {respuesta:.2000}");
+            respuesta
+        };
+        let web=|metodo:&str,ruta:&str,sesion:&str,datos:Value,status|{
+            let cuerpo=if datos.is_null(){String::new()}else{datos.to_string()};
+            let respuesta=pedir(metodo,ruta,sesion,&cuerpo,"application/json","application/json",status);
+            serde_json::from_str::<Value>(respuesta.split_once("\r\n\r\n").unwrap().1).unwrap_or(Value::Null)
+        };
+        let ruta=format!("/ambulatorio/turnos/{turno}/antecedentes/patologicos");
+        let editor=web("GET",&ruta,&sesion,Value::Null,200);
+        assert!(editor["formulario"].as_str().unwrap().contains("Hipertensión arterial"));
+        web("GET",&ruta,&externa,Value::Null,404);web("GET",&ruta,&restringida,Value::Null,403);
+        let antecedente=json!({"clave":"ff84d620-23fc-4e79-a80a-4a39360c7aa1","revision":0,"amb_observacion":"Seguimiento","amb_seleccion":[{"nombre":"Hipertensión arterial","paciente":false,"parentescos":["Padre"],"familiares":[{"parentesco":"Padre","situacion":"actual","edad_diagnostico":50,"nota":"Control"}]}]});
+        web("POST",&ruta,&sesion,antecedente.clone(),200);web("POST",&ruta,&sesion,antecedente.clone(),200);
+        let actual=web("GET",&ruta,&sesion,Value::Null,200);
+        assert_eq!(actual["actual"]["amb_seleccion"]["Hipertensión arterial"]["familiares"]["Padre"]["edad_diagnostico"],50);
+        assert!(actual["actual"]["amb_detalle"].as_str().unwrap().contains("HIPERTENSIÓN"));
+        let mut cambio=antecedente.clone();cambio["clave"]=json!("ff84d620-23fc-4e79-a80a-4a39360c7aa2");web("POST",&ruta,&sesion,cambio.clone(),422);
+        cambio["revision"]=actual["revision"].clone();cambio["amb_seleccion"]=json!([{"nombre":"Inventado","paciente":true}]);web("POST",&ruta,&sesion,cambio,422);
+        let historial=db.exec_first::<String,_>("SELECT contenido FROM amb_registros WHERE id_turno=?",(turno,)).unwrap().unwrap();
+        assert!(!historial.contains("Hipertensión"));assert_eq!(cifrado.abrir(&historial).unwrap()["amb_observacion"],"SEGUIMIENTO");
+        let portada=pedir("GET","/hospital",&sesion,"","text/plain","text/html",200);
+        let mut orden=portada.split("data-hosp-area=\"").skip(1).map(|s|s.split('"').next().unwrap()).collect::<Vec<_>>();
+        assert!(orden.len()>2);orden.reverse();
+        let orden_ruta="/hospital/servicios/orden-personal";
+        web("PUT",orden_ruta,&restringida,json!({"orden":orden}),403);
+        web("PUT",orden_ruta,&sesion,json!({"orden":["emergencia","emergencia"]}),422);
+        web("PUT",orden_ruta,&sesion,json!({"orden":orden}),204);
+        let portada=pedir("GET","/hospital",&sesion,"","text/plain","text/html",200);
+        assert_eq!(portada.split("data-hosp-area=\"").nth(1).unwrap().split('"').next(),orden.first().copied());
+        assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM hosp_servicios_preferencias WHERE id_empresa=? AND id_usuario=?",(otra,externo)).unwrap(),Some(0));
+        let ruta_imp="/ventas/retenciones/importar";
+        web("POST",ruta_imp,&externa,json!({"xml_retencion":xml}),422);
+        web("POST",ruta_imp,&restringida,json!({"xml_retencion":xml}),403);
+        web("POST",ruta_imp,&sesion,json!({"xml_retencion":xml.replace("<valorRetenido>2.00","<valorRetenido>3.00")}),422);
+        let carga=web("POST",ruta_imp,&sesion,json!({"xml_retencion":xml}),200);
+        let id=carga["data"]["id"].as_u64().unwrap();
+        assert_eq!(db.exec_first::<(u64,u64),_>("SELECT total,id_documento_origen FROM com_documentos WHERE id=?",(id,)).unwrap(),Some((200,factura)));
+        assert_eq!(db.exec_first::<u64,_>("SELECT base_retencion FROM com_lineas WHERE id_documento=?",(id,)).unwrap(),Some(2000));
+        assert_eq!(db.exec_first::<(u64,u64),_>("SELECT SUM(l.debe),SUM(l.haber) FROM co_lineas l JOIN co_asientos a ON a.id=l.id_asiento WHERE a.id_empresa=? AND a.origen='comercial.documento' AND a.id_origen=?",(propia,id)).unwrap(),Some((200,200)));
+        web("POST",ruta_imp,&sesion,json!({"xml_retencion":xml}),422);
+        assert!(pedir("GET",&format!("/ventas/retenciones/{id}/xml"),&sesion,"","text/plain","application/xml",200).contains(&clave));
+        let autorizada=web("POST",ruta_imp,&sesion,json!({"clave_acceso":clave_sri}),200)["data"]["id"].as_u64().unwrap();
+        let fiscal=serde_json::from_str::<Value>(&db.exec_first::<String,_>("SELECT datos_factura FROM com_documentos WHERE id=?",(autorizada,)).unwrap().unwrap()).unwrap();
+        assert_eq!(fiscal["estado_retencion"],"Autorizada en el SRI");
+        assert_eq!(db.exec_first::<u64,_>("SELECT total FROM com_documentos WHERE id=?",(autorizada,)).unwrap(),Some(200));
+        let base_antigua=llave_base.replace("001001000000001","001001000000003");
+        let clave_antigua=format!("{base_antigua}{}",aitrol::fiscal::verificador(&base_antigua).unwrap());
+        let xml_anterior=xml.split_once("<docsSustento>").unwrap().0.replace(&clave,&clave_antigua).replace("<secuencial>000000001</secuencial>","<secuencial>000000003</secuencial>").replace("2.0.0","1.0.0");
+        let xml_anterior=format!(r#"{xml_anterior}<impuestos><impuesto><codigo>1</codigo><codigoRetencion>303</codigoRetencion><baseImponible>10.00</baseImponible><porcentajeRetener>10.00</porcentajeRetener><valorRetenido>1.00</valorRetenido><codDocSustento>01</codDocSustento><numDocSustento>001001000000001</numDocSustento><fechaEmisionDocSustento>{fecha}</fechaEmisionDocSustento></impuesto></impuestos></comprobanteRetencion>"#);
+        let antigua=web("POST",ruta_imp,&sesion,json!({"xml_retencion":xml_anterior}),200)["data"]["id"].as_u64().unwrap();
+        assert_eq!(db.exec_first::<u64,_>("SELECT total FROM com_documentos WHERE id=?",(antigua,)).unwrap(),Some(100));
+
+        let guia=web("POST","/asistente/vicky",&sesion,json!({"pregunta":"Cómo funciona contabilidad"}),200);
+        let consulta_id=guia["consulta_id"].as_str().unwrap();
+        let valoracion=json!({"consulta_id":consulta_id,"valoracion":"needs_review","confirmada":true,"correccion":{"step":"journal_entry","relation":"before","relatedStep":"ledger"}});
+        web("POST","/asistente/vicky/valoracion",&externa,valoracion.clone(),404);
+        let mut invalida=valoracion.clone();invalida["correccion"]["relatedStep"]=json!("journal_entry");
+        web("POST","/asistente/vicky/valoracion",&sesion,invalida,422);
+        assert_eq!(web("POST","/asistente/vicky/valoracion",&sesion,valoracion,200)["guardada"],true);
+        let correo=json!({"destinatario":"prueba@example.invalid","asunto":"Prueba","mensaje":"Mensaje sintético","confirmado":false});
+        web("POST","/asistente/vicky/correo",&sesion,correo.clone(),422);
+        web("POST","/asistente/vicky/correo",&restringida,correo.clone(),403);
+        let mut correo=correo;correo["confirmado"]=json!(true);web("POST","/asistente/vicky/correo",&sesion,correo,503);
+        let csrf=pedir("GET","/sanctum/csrf-cookie","","","text/plain","application/json",204);
+        assert!(csrf.to_lowercase().contains("set-cookie: xsrf-token="));
+        assert!(pedir("GET","/adminlte/index.html","","","text/plain","text/html",200).contains("AdminLTE"));
+        assert!(pedir("GET","/adminlte/css/adminlte.min.css","","","text/plain","text/css",200).contains("text/css"));
+        pedir("GET","/storage/prueba.txt","","","text/plain","text/plain",404);
+        let firma=|subir:bool|{
+            let vence=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()+60;
+            let mut ruta=format!("/storage/sub/prueba.txt?expires={vence}");
+            if subir{ruta.push_str("&upload=1");}
+            let mut mac=Hmac::<Sha256>::new_from_slice(clave_storage.as_bytes()).unwrap();mac.update(ruta.as_bytes());
+            format!("{ruta}&signature={:x}",mac.finalize().into_bytes())
+        };
+        let subida=firma(true);let descarga=firma(false);
+        pedir("PUT",&descarga,"","archivo de prueba","text/plain","text/plain",404);
+        pedir("PUT",&subida,"","archivo de prueba","text/plain","text/plain",204);
+        pedir("GET",&subida,"","","text/plain","text/plain",404);
+        assert!(pedir("GET",&descarga,"","","text/plain","text/plain",200).ends_with("archivo de prueba"));
+        assert_eq!(std::fs::read_to_string(carpeta_prueba.join("sub/prueba.txt")).unwrap(),"archivo de prueba");
+    }).await.unwrap();
+    assert_eq!(contador.load(Ordering::SeqCst),1);
+    servidor.abort();core_servidor.abort();
+    std::fs::remove_file(carpeta.join("sub/prueba.txt")).unwrap();
+    std::fs::remove_dir(carpeta.join("sub")).unwrap();
+    std::fs::remove_dir(carpeta).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requiere PostgreSQL local descartable aitrol_pruebas"]
 async fn recuperacion_usuarios_y_agenda_nativos_en_postgresql() {
     use serde_json::{Value, json};
     use sha2::{Digest, Sha256};

@@ -1,4 +1,4 @@
-use std::{fmt::Write, fs, io::Read, net::IpAddr, path::Path, time::Duration};
+use std::{collections::HashMap,fmt::Write, fs, io::Read, net::IpAddr, path::Path, sync::{Arc,Mutex},time::{Duration,Instant}};
 
 use axum::{
     Json, Router,
@@ -34,7 +34,12 @@ pub(crate) struct Configuracion {
     estado_core: &'static str,
     cartera: [bool; 2],
     pacientes: bool,
+    correo: bool,
+    guias: Arc<Mutex<HashMap<String,Recibo>>>,
 }
+
+#[derive(Clone)]
+struct Recibo {empresa:u64,usuario:u64,flujo:&'static str,permiso:&'static str,vence:Instant}
 
 impl Configuracion {
     pub(crate) fn leer(proyecto: &Path, valor: &impl Fn(&str) -> String) -> Self {
@@ -67,6 +72,8 @@ impl Configuracion {
             core, estado_core,
             cartera: [habilitado("VICKY_CARTERA_COBRAR"), habilitado("VICKY_CARTERA_PAGAR")],
             pacientes: habilitado("VICKY_PACIENTES"),
+            correo: habilitado("VICKY_CORREO"),
+            guias: Default::default(),
         }
     }
 }
@@ -122,16 +129,21 @@ impl Core {
         Some(Self { destino, autorizacion, token, cliente })
     }
 
-    async fn preguntar(&self, empresa: u64, flujo: &str) -> Result<String, (StatusCode, &'static str)> {
-        let sin_conexion = (StatusCode::SERVICE_UNAVAILABLE, "Vicky Core no respondió desde la red del servidor de Aitrol.");
-        let mut hmac = Hmac::<Sha256>::new_from_slice(self.token.as_bytes()).map_err(|_| sin_conexion)?;
+    fn tenant(&self,empresa:u64)->String {
+        let mut hmac=Hmac::<Sha256>::new_from_slice(self.token.as_bytes()).expect("HMAC acepta cualquier clave");
         hmac.update(empresa.to_string().as_bytes());
-        let tenant: String = hmac.finalize().into_bytes().iter().map(|byte| format!("{byte:02x}")).collect();
+        hmac.finalize().into_bytes().iter().map(|byte|format!("{byte:02x}")).collect()
+    }
+
+    async fn preguntar(&self, empresa: u64, flujo: &str) -> Result<(String,Option<(String,String)>), (StatusCode, &'static str)> {
+        let sin_conexion = (StatusCode::SERVICE_UNAVAILABLE, "Vicky Core no respondió desde la red del servidor de Aitrol.");
+        let tenant=self.tenant(empresa);
+        let id=identificador().ok_or(sin_conexion)?;
         let solicitud = axum::http::Request::builder().method("POST").uri(&self.destino)
             .header(header::AUTHORIZATION, self.autorizacion.clone())
             .header(header::ACCEPT, "application/json")
             .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(json!({"requestId": identificador().ok_or(sin_conexion)?, "tenantKey":tenant,"workflow":flujo}).to_string()))
+            .body(Body::from(json!({"requestId": id, "tenantKey":tenant,"workflow":flujo}).to_string()))
             .map_err(|_| sin_conexion)?;
         tokio::time::timeout(Duration::from_secs(33), async {
             let respuesta = self.cliente.request(solicitud).await.map_err(|_| sin_conexion)?;
@@ -142,8 +154,24 @@ impl Core {
             let bytes = to_bytes(Body::new(respuesta.into_body()), 64 * 1024).await.map_err(|_| sin_conexion)?;
             let datos: Value = serde_json::from_slice(&bytes).map_err(|_| sin_conexion)?;
             let respuesta = datos["answer"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or(sin_conexion)?;
-            Ok(respuesta.chars().take(3000).collect())
+            let recibo=datos["requestId"].as_str().filter(|v|*v==id).and_then(|_|datos["agent"].as_str())
+                .filter(|v|v.len()<=64&&v.as_bytes().first().is_some_and(u8::is_ascii_lowercase)&&v.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||matches!(b,b'_'|b'-')))
+                .map(|agente|(id,agente.to_owned()));
+            Ok((respuesta.chars().take(3000).collect(),recibo))
         }).await.map_err(|_| (StatusCode::GATEWAY_TIMEOUT, "Vicky Core agotó el tiempo de respuesta."))?
+    }
+
+    async fn valorar(&self,empresa:u64,id:&str,valoracion:&str,correccion:Option<Value>)->StatusCode{
+        let mut partes=self.destino.clone().into_parts();
+        partes.path_and_query=Some("/v1/business/feedback/aitrol_2026".parse().unwrap());
+        let Ok(uri)=Uri::from_parts(partes) else{return StatusCode::SERVICE_UNAVAILABLE;};
+        let mut datos=json!({"requestId":id,"tenantKey":self.tenant(empresa),"rating":valoracion});
+        if let Some(correccion)=correccion{datos["correction"]=correccion;}
+        let Ok(solicitud)=axum::http::Request::builder().method("POST").uri(uri)
+            .header(header::AUTHORIZATION,self.autorizacion.clone()).header(header::CONTENT_TYPE,"application/json").header(header::ACCEPT,"application/json")
+            .body(Body::from(datos.to_string())) else{return StatusCode::SERVICE_UNAVAILABLE;};
+        tokio::time::timeout(Duration::from_secs(8),self.cliente.request(solicitud)).await.ok().and_then(Result::ok)
+            .map(|r|r.status()).unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
     }
 }
 
@@ -160,7 +188,10 @@ fn host_privado(host: &str) -> bool {
 }
 
 pub(crate) fn rutas() -> Router<Estado> {
-    Router::new().route("/asistente/vicky", post(consultar)).layer(DefaultBodyLimit::max(16 * 1024))
+    Router::new().route("/asistente/vicky", post(consultar))
+        .route("/asistente/vicky/valoracion",post(valorar))
+        .route("/asistente/vicky/correo",post(enviar_correo))
+        .layer(DefaultBodyLimit::max(32 * 1024))
 }
 
 async fn consultar(State(estado): State<Estado>, headers: HeaderMap, solicitud: Request) -> Response {
@@ -179,6 +210,7 @@ async fn consultar(State(estado): State<Estado>, headers: HeaderMap, solicitud: 
     };
     let app = estado.clone();
     let core = estado.vicky.core.clone();
+    let guias=estado.vicky.guias.clone();
     let consulta_db = consulta.clone();
     let respuesta = administracion::ejecutar(estado,headers,acceso,true,move |db,sesion| {
         if sesion.cuenta.empresa.as_ref().is_some_and(|e| e.configuracion_inicial_pendiente) {
@@ -191,18 +223,39 @@ async fn consultar(State(estado): State<Estado>, headers: HeaderMap, solicitud: 
             return Err(Error::Estado(StatusCode::FORBIDDEN));
         }
         if matches!(consulta_db, ConsultaVicky::Guia(..)) {
-            return Ok(Json(json!({"empresa_autorizada":sesion.empresa})).into_response());
+            return Ok(Json(json!({"empresa_autorizada":sesion.empresa,"usuario":sesion.cuenta.usuario.id,"corregir":sesion.cuenta.usuario.administrador&&consulta_db.permiso().is_some_and(|p|sesion.cuenta.permiso(p,"actualizar"))})).into_response());
+        }
+        if matches!(consulta_db,ConsultaVicky::Correo) {
+            if !(app.vicky.correo&&sesion.cuenta.usuario.administrador){return Err(Error::Estado(StatusCode::FORBIDDEN));}
+            if !app.correo.disponible(){return Err(Error::Conflicto("Configura el correo saliente de Aitrol."));}
+            return Ok(Json(json!({"respuesta":"Completa el destinatario, asunto y mensaje. Confirma los datos antes de enviarlo.","componer_correo":true})).into_response());
         }
         responder(db, &sesion, &app.vicky, consulta_db).map(|datos| Json(datos).into_response())
     }).await;
     if let ConsultaVicky::Guia(flujo, link) = consulta && respuesta.status().is_success() {
         let contexto = to_bytes(respuesta.into_body(), 1024).await.ok().and_then(|b|serde_json::from_slice::<Value>(&b).ok());
-        let Some(empresa) = contexto.and_then(|v|v["empresa_autorizada"].as_u64()) else {
+        let Some(contexto)=contexto else{return StatusCode::SERVICE_UNAVAILABLE.into_response();};
+        let (Some(empresa),Some(usuario)) = (contexto["empresa_autorizada"].as_u64(),contexto["usuario"].as_u64()) else {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         };
         return match core {
             Some(core) => match core.preguntar(empresa, flujo).await {
-                Ok(texto) => Json(enlace(&texto, link)).into_response(),
+                Ok((texto,recibo)) => {
+                    let mut respuesta=enlace(&texto,link);
+                    if let Some((id,agente))=recibo {
+                        if let Ok(mut guias)=guias.lock(){
+                            let ahora=Instant::now();
+                            guias.retain(|_,r|r.vence>ahora);
+                            if guias.len()<10_000 {
+                                guias.insert(id.clone(),Recibo{empresa,usuario,flujo,permiso:link.permiso,vence:ahora+Duration::from_secs(3600)});
+                                respuesta["consulta_id"]=json!(id);
+                                respuesta["agente"]=json!(agente);
+                                if contexto["corregir"].as_bool()==Some(true){respuesta["pasos_correccion"]=json!(pasos(flujo));}
+                            }
+                        }
+                    }
+                    Json(respuesta).into_response()
+                }
                 Err((estado, mensaje)) => crate::nativo::error_json(estado, "pregunta", mensaje),
             },
             None => Json(enlace("Vicky Core requiere configuración. Puedes abrir el módulo para consultar sus opciones.", link)).into_response(),
@@ -215,6 +268,91 @@ async fn consultar(State(estado): State<Estado>, headers: HeaderMap, solicitud: 
         );
     }
     respuesta
+}
+
+fn pasos(flujo:&str)->Value{
+    match flujo{
+        "accounting"=>json!({"journal_entry":"Asiento contable","ledger":"Libro mayor","reconciliation":"Conciliación contable","trial_balance":"Balance de comprobación","close":"Cierre contable","invoice":"Factura contabilizada","credit_note":"Nota de crédito contabilizada","payment":"Pago contabilizado","accounting_period":"Período contable"}),
+        "sales"=>json!({"quote":"Cotización","order":"Pedido","invoice":"Factura de venta","credit_note":"Nota de crédito de venta","payment":"Pago de una venta","delivery":"Entrega al cliente","customer":"Ficha de cliente","return":"Devolución de venta"}),
+        "purchasing"=>json!({"purchase_request":"Solicitud de compra","purchase_order":"Orden de compra","receipt":"Recepción de compras","supplier_invoice":"Factura de proveedor","payment":"Pago de una compra","supplier":"Ficha de proveedor","return":"Devolución de compra"}),
+        "finance"=>json!({"budget":"Presupuesto","cash_flow":"Flujo de caja","collection":"Cobro bancario","payment":"Pago bancario","treasury":"Tesorería","forecast":"Proyección financiera","reconciliation":"Conciliación bancaria"}),
+        _=>json!({})
+    }
+}
+
+fn validar_correccion(datos:&Value,recibo:&Recibo,s:&Sesion)->Result<Option<Value>,Error>{
+    if datos["correccion"].is_null(){return Ok(None);}
+    if !s.cuenta.usuario.administrador||!s.cuenta.permiso(recibo.permiso,"actualizar"){return Err(Error::Estado(StatusCode::FORBIDDEN));}
+    if datos["valoracion"].as_str()!=Some("needs_review")||!aceptado(&datos["confirmada"]){
+        return Err(Error::Campo("correccion","Confirma la regla antes de guardar una corrección."));
+    }
+    let pasos=pasos(recibo.flujo);
+    let error=||Error::Campo("correccion","Revisa los pasos y la relación seleccionados.");
+    let c=datos["correccion"].as_object().filter(|c|c.keys().all(|k|matches!(k.as_str(),"step"|"relation"|"relatedStep"))).ok_or_else(error)?;
+    let step=c.get("step").and_then(Value::as_str).filter(|v|pasos.get(*v).is_some()).ok_or_else(error)?;
+    let relacion=c.get("relation").and_then(Value::as_str).filter(|v|matches!(*v,"before"|"after"|"requires_approval"|"requires_review")).ok_or_else(error)?;
+    let mut correccion=json!({"step":step,"relation":relacion});
+    if matches!(relacion,"before"|"after"){
+        let otro=c.get("relatedStep").and_then(Value::as_str).filter(|v|*v!=step&&pasos.get(*v).is_some()).ok_or_else(error)?;
+        correccion["relatedStep"]=json!(otro);
+    }else if c.get("relatedStep").is_some_and(|v|!v.is_null()&&v.as_str()!=Some("")){return Err(error());}
+    Ok(Some(correccion))
+}
+
+fn aceptado(valor:&Value)->bool{
+    administracion::bandera(valor).unwrap_or_else(||matches!(valor.as_str(),Some("on"|"yes"|"true")))
+}
+
+async fn valorar(State(estado):State<Estado>,headers:HeaderMap,solicitud:Request)->Response{
+    let datos=match administracion::datos(solicitud).await{Ok(d)=>d,Err(r)=>return r};
+    let Some(id)=datos["consulta_id"].as_str().filter(|id|id.len()==36&&id.bytes().all(|b|b.is_ascii_hexdigit()||b==b'-')).map(str::to_owned)else{
+        return crate::nativo::error_json(StatusCode::UNPROCESSABLE_ENTITY,"consulta_id","La referencia de la consulta no es válida.");
+    };
+    let Some(valoracion)=datos["valoracion"].as_str().filter(|v|matches!(*v,"helpful"|"needs_review")).map(str::to_owned)else{
+        return crate::nativo::error_json(StatusCode::UNPROCESSABLE_ENTITY,"valoracion","Selecciona una valoración válida.");
+    };
+    let core=estado.vicky.core.clone();
+    let app=estado.clone();
+    let consulta=id.clone();
+    let autorizada=administracion::ejecutar(estado,headers,Acceso::Catalogo,true,move|_,s|{
+        if !app.admitir_consulta_vicky(s.cuenta.usuario.id){return Err(Error::Estado(StatusCode::TOO_MANY_REQUESTS));}
+        let recibo=app.vicky.guias.lock().map_err(|_|Error::Base)?.get(&consulta).cloned()
+            .filter(|r|r.empresa==s.empresa&&r.usuario==s.cuenta.usuario.id&&r.vence>Instant::now())
+            .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+        if !s.cuenta.permiso(recibo.permiso,"leer"){return Err(Error::Estado(StatusCode::FORBIDDEN));}
+        let correccion=validar_correccion(&datos,&recibo,&s)?;
+        Ok(Json(json!({"empresa":s.empresa,"correccion":correccion})).into_response())
+    }).await;
+    if !autorizada.status().is_success(){return autorizada;}
+    let Some(contexto)=to_bytes(autorizada.into_body(),4096).await.ok().and_then(|b|serde_json::from_slice::<Value>(&b).ok())else{return StatusCode::SERVICE_UNAVAILABLE.into_response();};
+    let (Some(empresa),Some(core))=(contexto["empresa"].as_u64(),core)else{return StatusCode::SERVICE_UNAVAILABLE.into_response();};
+    let correccion=contexto["correccion"].as_object().map(|_|contexto["correccion"].clone());
+    let estado=core.valorar(empresa,&id,&valoracion,correccion).await;
+    if estado.is_success(){Json(json!({"guardada":true})).into_response()}
+    else{
+        let (codigo,mensaje)=match estado{
+            StatusCode::NOT_FOUND=>(StatusCode::NOT_FOUND,"Esta guía ya no está disponible para valorar."),
+            StatusCode::CONFLICT|StatusCode::UNPROCESSABLE_ENTITY=>(StatusCode::UNPROCESSABLE_ENTITY,"Revisa la valoración o los pasos seleccionados."),
+            _=>(StatusCode::SERVICE_UNAVAILABLE,"Vicky no pudo guardar la valoración. Intenta de nuevo.")
+        };
+        crate::nativo::error_json(codigo,"valoracion",mensaje)
+    }
+}
+
+async fn enviar_correo(State(estado):State<Estado>,headers:HeaderMap,solicitud:Request)->Response{
+    let datos=match administracion::datos(solicitud).await{Ok(d)=>d,Err(r)=>return r};
+    let app=estado.clone();
+    administracion::ejecutar(estado,headers,Acceso::Empresa,true,move|_,s|{
+        if !app.vicky.correo||!s.cuenta.usuario.administrador{return Err(Error::Estado(StatusCode::FORBIDDEN));}
+        if !app.admitir_consulta_vicky(s.cuenta.usuario.id){return Err(Error::Estado(StatusCode::TOO_MANY_REQUESTS));}
+        let destinatario=datos["destinatario"].as_str().filter(|v|crate::credenciales::correo_valido(v)&&v.len()<=254).ok_or(Error::Campo("destinatario","Ingresa un correo electrónico válido."))?;
+        let asunto=datos["asunto"].as_str().filter(|v|!v.trim().is_empty()&&v.chars().count()<=160&&!v.chars().any(char::is_control)).ok_or(Error::Campo("asunto","Ingresa un asunto de hasta 160 caracteres."))?;
+        let mensaje=datos["mensaje"].as_str().filter(|v|!v.trim().is_empty()&&v.chars().count()<=5000&&!v.contains('\0')).ok_or(Error::Campo("mensaje","Ingresa un mensaje de hasta 5000 caracteres."))?;
+        if !aceptado(&datos["confirmado"]){return Err(Error::Campo("confirmado","Confirma los datos antes de enviar el correo."));}
+        if !app.correo.disponible(){return Err(Error::Estado(StatusCode::SERVICE_UNAVAILABLE));}
+        app.correo.enviar(destinatario,asunto,mensaje).map_err(|_|Error::Estado(StatusCode::SERVICE_UNAVAILABLE))?;
+        Ok(Json(json!({"enviado":true})).into_response())
+    }).await
 }
 
 #[derive(Clone, Copy)]
@@ -236,6 +374,7 @@ const BANCOS: Enlace = Enlace { permiso: PERMISO_BANCOS, titulo: "Caja y bancos"
 #[derive(Clone)]
 enum ConsultaVicky {
     Ayuda,
+    Correo,
     Estado,
     Navegar(Enlace),
     Guia(&'static str, Enlace),
@@ -260,7 +399,7 @@ impl ConsultaVicky {
             Self::Cartera(false) => Some(PERMISO_PAGAR),
             Self::Resultados => Some(PERMISO_RESULTADOS),
             Self::AsientosDescuadrados => Some(PERMISO_ASIENTOS),
-            Self::Ayuda | Self::Estado => None,
+            Self::Ayuda | Self::Estado | Self::Correo => None,
         }
     }
 }
@@ -277,6 +416,7 @@ fn reconocer(pregunta: &str) -> ConsultaVicky {
     let guia = tiene(&["como funciona", "como uso", "guia", "explica", "ejemplo"]);
     let consulta = tiene(&["cuanto", "cuantos", "total", "cuenta", "contar"]);
     let anio = tiene(&["ano", "anual"]);
+    if tiene(&["correo","email"])&&tiene(&["redact","prepar","envi","compon","escrib"]) {return Correo;}
     if tiene(&["edita", "actualiza", "elimina", "borra", "envia", "registrar", "crea"]) {
         return Ayuda;
     }
@@ -325,7 +465,7 @@ fn responder(db: &mut Conexion, sesion: &Sesion, configuracion: &Configuracion, 
         Ayuda => json!({"respuesta":"Puedo orientarte en Aitrol y consultar ventas, compras, bancos, cartera, directorios y contabilidad según tus permisos. Prueba «Cuánto vendí este mes», «Cuántos proveedores tengo», «Revisa asientos descuadrados» o «Estado de Vicky»."}),
         Estado => json!({"respuesta":format!("Vicky está abierta en el panel nativo de Rust. {}",configuracion.estado_core)}),
         Navegar(modulo) => enlace(&format!("Puedes abrir {} desde aquí.",modulo.titulo),modulo),
-        Guia(..) => unreachable!(),
+        Guia(..) | Correo => unreachable!(),
         Contar(modulo) => {
             let sql = if modulo.permiso == CLIENTES.permiso {
                 "SELECT COUNT(*) FROM erp_clientes WHERE id_empresa=? AND activo"
@@ -474,7 +614,7 @@ mod pruebas {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}",listener.local_addr().unwrap());
         let servidor = tokio::spawn(async move { axum::serve(listener,endpoint).await.unwrap(); });
-        assert_eq!(Core::nuevo(&url, "a".repeat(40)).unwrap().preguntar(19,"accounting").await.unwrap(),"Guía sintética de contabilidad");
+        assert_eq!(Core::nuevo(&url, "a".repeat(40)).unwrap().preguntar(19,"accounting").await.unwrap().0,"Guía sintética de contabilidad");
         servidor.abort();
     }
 }

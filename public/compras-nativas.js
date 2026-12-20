@@ -1,5 +1,45 @@
 (() => {
     'use strict';
+    const formulario = document.querySelector('[data-retencion-importar]');
+    if (!formulario) return;
+    const aviso = formulario.querySelector('[data-retencion-importar-error]');
+    const boton = formulario.querySelector('button[type="submit"]');
+    formulario.addEventListener('submit', async evento => {
+        evento.preventDefault();
+        aviso.hidden = true;
+        const archivo = formulario.elements.xml_retencion.files[0];
+        const clave = formulario.elements.clave_acceso.value.trim();
+        if (Boolean(archivo) === Boolean(clave)) {
+            aviso.textContent = 'Selecciona un XML o escribe la clave de acceso.';
+            aviso.hidden = false;
+            return;
+        }
+        if (archivo && (!archivo.name.toLowerCase().endsWith('.xml') || archivo.size > 1900 * 1024)) {
+            aviso.textContent = 'Selecciona un archivo XML de hasta 1900 KB.';
+            aviso.hidden = false;
+            return;
+        }
+        boton.disabled = true;
+        try {
+            const datos = new FormData();
+            if (archivo) datos.append('xml_retencion', archivo);
+            else datos.append('clave_acceso', clave);
+            const respuesta = await fetch(formulario.action, {method: 'POST', headers: {Accept: 'application/json'}, body: datos});
+            const resultado = await respuesta.json().catch(() => ({}));
+            if (!respuesta.ok) throw new Error(Object.values(resultado.errors ?? {}).flat().join(' ') || resultado.message || 'No se pudo registrar la retención.');
+            const id = String(resultado.data?.id ?? '');
+            if (!/^[1-9][0-9]*$/.test(id)) throw new Error('Revisa el listado para confirmar el registro.');
+            location.assign('/ventas/retenciones/' + id);
+        } catch (error) {
+            aviso.textContent = error.message;
+            aviso.hidden = false;
+            boton.disabled = false;
+        }
+    });
+})();
+
+(() => {
+    'use strict';
     const formulario = document.querySelector('[data-respaldo-compra], [data-cobro-venta]');
     if (!formulario) return;
     const aviso = formulario.querySelector('[data-respaldo-error]');

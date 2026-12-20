@@ -5,7 +5,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use serde_json::{Value, json};
 
@@ -87,6 +87,7 @@ pub(super) fn rutas() -> Router<Estado> {
             administracion::ejecutar(estado,headers,Acceso::Lectura("hospitalizacion.index"),false,|_,_|Ok(Redirect::permanent("/hospital").into_response())).await
         }))
         .route("/hospital/servicios/alta", get(altas))
+        .route("/hospital/servicios/orden-personal", put(guardar_orden_servicios))
         .route("/hospital/estancias/nueva", get(nueva))
         .route("/hospital/recepcion/identificar", post(identificar))
         .route("/hospital/recepcion/buscar",post(buscar_paciente))
@@ -111,6 +112,41 @@ pub(super) fn rutas() -> Router<Estado> {
         .route("/hospital/recepcion/camas/{cama}/detalle", get(detalle_cama))
         .route("/hospital/recepcion/camas/{cama}/mover", post(mover_cama))
         .layer(DefaultBodyLimit::max(64 * 1024))
+}
+
+pub(super) fn areas_visibles(cuenta: &crate::modulos::panel::infraestructura::Cuenta) -> Vec<&'static str> {
+    super::vista::AREAS.iter().map(|(area, ..)| *area)
+        .filter(|area| if *area == "formularios" { cuenta.permiso("hospitalizacion.ficha", "leer") }
+            else { cuenta.permiso(&super::servicios::permiso(area), "leer") }).collect()
+}
+
+pub(super) fn orden_servicios(db: &mut Conexion, empresa: u64, usuario: u64) -> mysql::Result<Vec<String>> {
+    let orden: Option<String> = db.exec_first("SELECT orden FROM hosp_servicios_preferencias WHERE id_empresa=? AND id_usuario=?", (empresa,usuario))?;
+    Ok(orden.and_then(|orden| serde_json::from_str(&orden).ok()).unwrap_or_default())
+}
+
+async fn guardar_orden_servicios(State(estado): State<Estado>, headers: HeaderMap, solicitud: Request) -> Response {
+    let datos=match administracion::datos(solicitud).await {Ok(d)=>d,Err(r)=>return r};
+    administracion::ejecutar(estado,headers,Acceso::Lectura("hospitalizacion.index"),true,move|db,s|{
+        let visibles=areas_visibles(&s.cuenta);
+        if visibles.len()<2 {return Err(Error::Estado(StatusCode::FORBIDDEN));}
+        let orden=datos["orden"].as_array().ok_or(Error::Campo("orden","Selecciona el orden de los servicios."))?;
+        let mut claves=Vec::with_capacity(visibles.len());
+        for area in orden {
+            let clave=area.as_str().filter(|a|visibles.contains(a)&&!claves.contains(a))
+                .ok_or(Error::Campo("orden","El orden contiene un servicio no disponible o repetido."))?;
+            claves.push(clave);
+        }
+        let legacy=visibles.iter().filter(|a|!matches!(**a,"procedimientos"|"resultados"|"radioterapia"|"quimioterapia"|"formularios")).copied().collect::<Vec<_>>();
+        if claves.len()!=visibles.len() && !(claves.len()==legacy.len() && claves.iter().all(|a|legacy.contains(a))) {
+            return Err(Error::Campo("orden","Incluye todos los servicios disponibles."));
+        }
+        for area in visibles {if !claves.contains(&area){claves.push(area);}}
+        db.exec_drop(db.sql("INSERT INTO hosp_servicios_preferencias(id_empresa,id_usuario,orden) VALUES (?,?,?) ON DUPLICATE KEY UPDATE orden=VALUES(orden)",
+            "INSERT INTO hosp_servicios_preferencias(id_empresa,id_usuario,orden) VALUES (?,?,?) ON CONFLICT(id_empresa,id_usuario) DO UPDATE SET orden=EXCLUDED.orden"),
+            (s.empresa,s.cuenta.usuario.id,json!(claves).to_string()))?;
+        Ok(StatusCode::NO_CONTENT.into_response())
+    }).await
 }
 
 fn instante()->u64 {std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()}

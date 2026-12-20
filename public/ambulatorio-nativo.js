@@ -1725,3 +1725,142 @@ for (const formulario of document.querySelectorAll("[data-cirugia-agenda]")) {
         }
     });
 }
+
+for (const panel of document.querySelectorAll("[data-hosp-orden]")) {
+    const editar = panel.querySelector("[data-hosp-orden-editar]");
+    if (!editar) continue;
+    const lista = panel.querySelector("[data-hosp-orden-lista]");
+    const estado = panel.querySelector("[data-hosp-orden-estado]");
+    const areas = () => [...lista.querySelectorAll("[data-hosp-area]")];
+    let guardado = areas();
+    let activo = false;
+    function actualizar() {
+        areas().forEach((area, indice, elementos) => {
+            area.querySelector("[data-hosp-orden-controles]").hidden = !activo;
+            area.querySelector('[data-hosp-orden-mover="-1"]').disabled = indice === 0;
+            area.querySelector('[data-hosp-orden-mover="1"]').disabled = indice === elementos.length - 1;
+        });
+        editar.textContent = activo ? "Guardar orden" : "Ordenar servicios";
+    }
+    lista.addEventListener("click", evento => {
+        const boton = evento.target.closest("[data-hosp-orden-mover]");
+        if (!activo || !boton) return;
+        const area = boton.closest("[data-hosp-area]");
+        const elementos = areas();
+        const vecino = elementos[elementos.indexOf(area) + Number(boton.dataset.hospOrdenMover)];
+        if (!vecino) return;
+        if (Number(boton.dataset.hospOrdenMover) < 0) vecino.before(area);
+        else vecino.after(area);
+        actualizar();
+        boton.focus();
+    });
+    editar.addEventListener("click", async () => {
+        if (!activo) {
+            estado.textContent = "Usa las flechas para mover cada servicio.";
+            activo = true;
+            actualizar();
+            return;
+        }
+        editar.disabled = true;
+        try {
+            const respuesta = await fetch("/hospital/servicios/orden-personal", {
+                method: "PUT",
+                headers: {"Content-Type": "application/json", Accept: "application/json"},
+                body: JSON.stringify({orden: areas().map(area => area.dataset.hospArea)})
+            });
+            if (respuesta.status !== 204) throw new Error("No se pudo guardar el orden.");
+            guardado = areas();
+            estado.textContent = "Orden guardado.";
+        } catch (error) {
+            lista.append(...guardado);
+            estado.textContent = error.message;
+        } finally {
+            activo = false;
+            editar.disabled = false;
+            actualizar();
+        }
+    });
+}
+
+for (const formulario of document.querySelectorAll("[data-antecedente-categoria]")) {
+    const estado = formulario.querySelector("[data-antecedente-estado]");
+    const filas = () => [...formulario.querySelectorAll("[data-antecedente-item]")];
+    function actualizar(fila) {
+        const elegido = fila.querySelector("[data-antecedente-seleccion]").checked;
+        fila.querySelector("[data-antecedente-campos]").hidden = !elegido;
+        const paciente = fila.querySelector("[data-antecedente-paciente]");
+        const familia = fila.querySelector("[data-antecedente-familiares]");
+        if (!familia) return;
+        familia.hidden = Boolean(paciente?.checked);
+        const parentescos = [...familia.querySelector("[data-antecedente-parentescos]").selectedOptions].map(o => o.value);
+        for (const datos of familia.querySelectorAll("[data-antecedente-familiar]")) {
+            datos.hidden = !parentescos.includes(datos.dataset.antecedenteFamiliar);
+        }
+    }
+    formulario.addEventListener("change", evento => {
+        const fila = evento.target.closest("[data-antecedente-item]");
+        if (fila) actualizar(fila);
+    });
+    formulario.querySelector("[data-antecedente-cie-agregar]")?.addEventListener("click", () => {
+        const plantilla = formulario.querySelector("[data-antecedente-cie-plantilla]");
+        const fila = plantilla.content.firstElementChild.cloneNode(true);
+        fila.querySelector("[data-antecedente-seleccion]").checked = true;
+        formulario.querySelector("[data-antecedente-cie-lista]").append(fila);
+        actualizar(fila);
+        fila.querySelector("[data-antecedente-codigo]").focus();
+    });
+    filas().forEach(actualizar);
+    formulario.addEventListener("submit", async evento => {
+        evento.preventDefault();
+        const boton = formulario.querySelector('button[type="submit"]');
+        const seleccion = [];
+        for (const fila of filas()) {
+            const check = fila.querySelector("[data-antecedente-seleccion]");
+            if (!check.checked) continue;
+            const codigo = fila.querySelector("[data-antecedente-codigo]");
+            const detalle = fila.querySelector("[data-antecedente-detalle]");
+            if ((codigo && !codigo.value.trim()) || (detalle.hasAttribute("data-detalle-requerido") && !detalle.value.trim())) {
+                estado.textContent = "Completa el código o detalle del antecedente seleccionado.";
+                (codigo && !codigo.value.trim() ? codigo : detalle).focus();
+                return;
+            }
+            const item = codigo ? {codigo: codigo.value.trim().toUpperCase()} : {nombre: check.value};
+            item.detalle = detalle.value;
+            const paciente = fila.querySelector("[data-antecedente-paciente]");
+            if (paciente) item.paciente = paciente.checked;
+            const parentescos = fila.querySelector("[data-antecedente-parentescos]");
+            if (parentescos && !paciente?.checked) {
+                item.parentescos = [...parentescos.selectedOptions].map(o => o.value);
+                if (!item.parentescos.length) {
+                    estado.textContent = "Selecciona al menos un parentesco para cada antecedente familiar.";
+                    parentescos.focus();
+                    return;
+                }
+                item.familiares = [...fila.querySelectorAll("[data-antecedente-familiar]")].filter(f => item.parentescos.includes(f.dataset.antecedenteFamiliar)).map(f => {
+                    const detalle = {parentesco: f.dataset.antecedenteFamiliar, referencia: f.querySelector("[data-familiar-referencia]").value,
+                        situacion: f.querySelector("[data-familiar-situacion]").value, nota: f.querySelector("[data-familiar-nota]").value};
+                    const edad = f.querySelector("[data-familiar-edad]").value;
+                    if (edad !== "") detalle.edad_diagnostico = Number(edad);
+                    return detalle;
+                });
+            }
+            seleccion.push(item);
+        }
+        boton.disabled = true;
+        estado.textContent = "Guardando antecedentes…";
+        try {
+            const respuesta = await fetch(formulario.action, {
+                method: "POST", headers: {Accept: "application/json", "Content-Type": "application/json"},
+                body: JSON.stringify({revision: formulario.elements.revision.value, clave: formulario.elements.clave.value,
+                    amb_observacion: formulario.elements.amb_observacion.value, amb_seleccion: seleccion})
+            });
+            const datos = await respuesta.json();
+            if (!respuesta.ok) throw new Error(datos.message || "No se pudo guardar el antecedente.");
+            window.location.assign(datos.destino);
+        } catch (error) {
+            estado.textContent = error.message;
+        } finally {
+            boton.disabled = false;
+        }
+    });
+}

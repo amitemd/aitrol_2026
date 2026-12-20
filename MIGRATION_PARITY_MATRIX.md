@@ -1,5 +1,21 @@
 # Matriz de paridad HTTP
 
+## Últimas diez entradas históricas · 20 de diciembre de 2026
+
+| Flujo nativo | Implementación |
+| --- | --- |
+| GET/POST `/ambulatorio/turnos/{turno}/antecedentes/{categoria}` | Editor y registro estructurado mediante el catálogo, CIE-10, parentescos, observaciones y revisión concurrente del historial cifrado. |
+| PUT `/hospital/servicios/orden-personal` | Persistencia y aplicación del orden de servicios visibles, propia de cada empresa y usuario, con controles de reordenamiento. |
+| POST `/ventas/retenciones/importar` | Lectura XML 1.0.0/2.0.0 o consulta nativa por clave, validación del sustento, conservación de valores fiscales, contabilización y descarga. |
+| POST `/asistente/vicky/valoracion`, POST `/asistente/vicky/correo` | Recibo temporal de consulta, permisos y validación de reglas; composición y confirmación de correo con transporte nativo configurado. |
+| GET `/adminlte/{page}` | Lectura de demostraciones HTML del proyecto en entorno local. |
+| GET `/sanctum/csrf-cookie` | Cookie CSRF de compatibilidad y comprobación de origen y valor remitido por el cliente. |
+| GET/PUT `/storage/{path}` | Lectura y escritura privadas, con firma HMAC relativa, expiración y controles separados de carga y descarga. |
+
+La auditoría estructural alcanza 1.070/1.070 entradas HTTP (100 %). Las rutas de Rust incluyen 2.040 pares de método y patrón. La revisión funcional sigue documentándose mediante integraciones y regresiones.
+
+La integración HTTP de las últimas rutas y las regresiones de recuperación de acceso, agenda quirúrgica y servicios hospitalarios aprobaron en PostgreSQL descartable. También aprobaron 155 pruebas ordinarias y la comprobación de binarios. El SRI y Vicky Core se simularon localmente. La entrega de correo permanece por verificar con el transporte de un entorno autorizado.
+
 ## Recuperación de acceso, usuarios API y agenda quirúrgica · 20 de diciembre de 2026
 
 | Flujo nativo | Evidencia |

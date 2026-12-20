@@ -93,6 +93,7 @@ pub(super) async fn procesar(
         mantenimiento: configuracion::mantenimiento::Configuracion::leer(&proyecto),
         vicky: crate::modulos::vicky::Configuracion::leer(&proyecto, &|_| String::new()),
         correo: Default::default(),
+        infraestructura_http: Default::default(),
         host: "formularios.local".into(),
         origen: "http://formularios.local".into(),
         cookie: "aitrol_local".into(),

@@ -258,6 +258,12 @@ pub(super) struct Solicitud {
 }
 
 impl Solicitud {
+    pub(super) fn con_seleccion(mut self, seleccion: Value, detalle: String) -> Self {
+        self.campos.push(("amb_seleccion", seleccion));
+        self.campos.push(("amb_detalle", json!(detalle)));
+        self
+    }
+
     pub(super) fn leer(datos: Value) -> Result<Self, Error> {
         let nombre = datos["tipo_registro"].as_str().unwrap_or_default();
         let panel = datos["panel_registro"].as_str();
@@ -694,6 +700,7 @@ pub(super) fn guardar(
             if actual.as_ref().map_or(0, |(id, _)| *id) != solicitud.revision {
                 return Err(Error::Campo("revision", "El antecedente cambió. Recarga la ficha antes de guardar."));
             }
+            if !solicitud.campos.iter().any(|(campo,_)|*campo=="amb_seleccion") {
             let actual = actual.map(|(_, cifrado_anterior)| cifrado.abrir(&cifrado_anterior).map_err(|_| Error::Cifrado))
                 .transpose()?.unwrap_or(Value::Null);
             let seleccion = actual.get("amb_seleccion").cloned().unwrap_or_else(|| json!([]));
@@ -714,6 +721,7 @@ pub(super) fn guardar(
             }
             solicitud.campos.push(("amb_detalle", json!(detalle)));
             solicitud.campos.push(("amb_seleccion", seleccion));
+            }
         }
         if solicitud.tipo == "datos_clinicos" {
             perfil::guardar(db, cifrado, empresa, turno, actor, solicitud.revision, &solicitud.campos)?;

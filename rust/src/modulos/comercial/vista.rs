@@ -678,6 +678,15 @@ pub(in crate::modulos) fn formulario_retencion_recibida(hoy: &str, periodo: u16,
         super::xml_compra::decimal(*subtotal,2), super::xml_compra::decimal(*impuesto,2), escapar(texto)
     )).unwrap_or_default();
     format!(r#"<div class="app-content py-3"><div class="container-fluid">
+      <form class="card mb-3" method="post" action="/ventas/retenciones/importar" enctype="multipart/form-data" data-retencion-importar>
+        <div class="card-header"><i class="bi bi-file-earmark-code me-2" aria-hidden="true"></i>Importar retención electrónica recibida</div>
+        <div class="card-body"><div class="alert alert-danger" data-retencion-importar-error role="alert" hidden></div><div class="row g-3 align-items-end">
+          <label class="col-md-6"><span class="form-label d-block">Archivo XML</span><input class="form-control" type="file" name="xml_retencion" accept=".xml,application/xml,text/xml"></label>
+          <label class="col-md-6"><span class="form-label d-block">Clave de acceso del SRI</span><input class="form-control" name="clave_acceso" inputmode="numeric" maxlength="49" pattern="[0-9]{{49}}" placeholder="49 dígitos"></label>
+          <div class="col"><p class="form-text mb-0">Selecciona una opción. Aitrol verifica la factura, el emisor y los importes antes de registrar y contabilizar la retención.</p></div>
+          <div class="col-auto"><button class="btn btn-primary" type="submit"><i class="bi bi-upload me-1" aria-hidden="true"></i>Importar retención</button></div>
+        </div></div>
+      </form>
       <form class="card" method="post" action="/ventas/retenciones" data-retencion-nativa data-formulario-extension>
         <h1 class="card-header fs-5">Registrar retención recibida</h1>
         <div class="card-body">

@@ -2,7 +2,7 @@
   <button class="vicky-launcher" type="button" aria-label="Abrir chat con Vicky" aria-haspopup="dialog" aria-controls="vicky-chat" data-vicky-open>
     <i class="bi bi-stars" aria-hidden="true"></i><span>Vicky</span>
   </button>
-  <dialog class="vicky-dialog" id="vicky-chat" aria-labelledby="vicky-title" data-endpoint="/asistente/vicky">
+  <dialog class="vicky-dialog" id="vicky-chat" aria-labelledby="vicky-title" data-endpoint="/asistente/vicky" data-valoracion="/asistente/vicky/valoracion" data-correo="/asistente/vicky/correo">
     <header class="vicky-heading">
       <span class="vicky-icon" aria-hidden="true"><i class="bi bi-stars"></i></span>
       <div class="vicky-heading-text"><h2 id="vicky-title">Vicky</h2><p>Asistente de Aitrol</p></div>
@@ -22,5 +22,14 @@
       <div class="vicky-input-actions"><button class="vicky-send" type="submit">Preguntar <i class="bi bi-arrow-up-right" aria-hidden="true"></i></button></div>
       <small>Ctrl + Enter para enviar</small>
     </form>
+    <template data-vicky-correo>
+      <form class="vicky-correo">
+        <label>Para <input name="destinatario" type="email" maxlength="254" autocomplete="off" required></label>
+        <label>Asunto <input name="asunto" maxlength="160" required></label>
+        <label>Mensaje <textarea name="mensaje" rows="4" maxlength="5000" required></textarea></label>
+        <label><input name="confirmado" type="checkbox" value="1" required> Confirmo el destinatario y el contenido.</label>
+        <button type="submit">Enviar correo</button><span role="status"></span>
+      </form>
+    </template>
   </dialog>
 </template>

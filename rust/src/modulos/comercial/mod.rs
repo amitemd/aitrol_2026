@@ -47,6 +47,7 @@ pub(in crate::modulos) use reportes_web::codificar as codificar_consulta;
 
 pub(in crate::modulos) mod xml;
 mod xml_compra;
+mod xml_retencion;
 
 #[cfg(test)]
 pub(crate) use xml_compra::pruebas::comprobante as comprobante_xml_prueba;

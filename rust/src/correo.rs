@@ -44,10 +44,6 @@ impl Configuracion {
         origen: &str,
         codigo: &str,
     ) -> io::Result<()> {
-        let transporte = self
-            .transporte
-            .as_ref()
-            .ok_or_else(|| io::Error::other("Correo saliente no configurado"))?;
         if !credenciales::correo_valido(destinatario)
             || !codigo.bytes().all(|b| b.is_ascii_hexdigit())
             || !origen.starts_with("http")
@@ -61,6 +57,39 @@ impl Configuracion {
             origen.trim_end_matches('/'),
             codificar(destinatario)
         );
+        self.enviar(destinatario,"Aitrol - Recuperación de acceso",&format!("Usa este enlace para establecer tu contraseña de Aitrol. Vence en 60 minutos y solo se puede usar una vez.\n\n{enlace}\n\nSi no solicitaste el cambio, ignora este mensaje.\n"))
+    }
+
+    pub(crate) fn enviar(&self, destinatario: &str, asunto: &str, mensaje: &str) -> io::Result<()> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        if !credenciales::correo_valido(destinatario)
+            || asunto.is_empty()
+            || asunto.chars().count() > 160
+            || asunto.chars().any(char::is_control)
+            || mensaje.is_empty()
+            || mensaje.chars().count() > 5000
+            || mensaje.contains('\0')
+        {
+            return Err(io::Error::other("Datos del correo inválidos"));
+        }
+        let transporte = self
+            .transporte
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Correo saliente no configurado"))?;
+        let mut palabras = Vec::new();
+        let mut palabra = String::new();
+        for c in asunto.chars() {
+            if palabra.len() + c.len_utf8() > 36 {
+                palabras.push(format!("=?UTF-8?B?{}?=", STANDARD.encode(&palabra)));
+                palabra.clear();
+            }
+            palabra.push(c);
+        }
+        if !palabra.is_empty() {
+            palabras.push(format!("=?UTF-8?B?{}?=", STANDARD.encode(palabra)));
+        }
+        let asunto = palabras.join("\r\n ");
+        let cuerpo = STANDARD.encode(mensaje.replace("\r\n", "\n").replace('\n', "\r\n"));
         let mut comando = if cfg!(target_os = "linux") {
             let mut c = Command::new("/usr/bin/timeout");
             c.args(["--kill-after=1s", "15s"]).arg(transporte);
@@ -78,11 +107,18 @@ impl Configuracion {
             .stdin
             .take()
             .ok_or_else(|| io::Error::other("Correo saliente no disponible"))?;
-        let escrito = write!(
-            entrada,
-            "From: {}\r\nTo: {}\r\nSubject: Aitrol - Recuperacion de acceso\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\nUsa este enlace para establecer tu contrasena de Aitrol. Vence en 60 minutos y solo se puede usar una vez.\r\n\r\n{enlace}\r\n\r\nSi no solicitaste el cambio, ignora este mensaje.\r\n",
-            self.remitente, destinatario
-        );
+        let escrito = (|| -> io::Result<()> {
+            write!(
+                entrada,
+                "From: {}\r\nTo: {}\r\nSubject: {asunto}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n",
+                self.remitente, destinatario
+            )?;
+            for linea in cuerpo.as_bytes().chunks(76) {
+                entrada.write_all(linea)?;
+                entrada.write_all(b"\r\n")?;
+            }
+            Ok(())
+        })();
         drop(entrada);
         let estado = proceso.wait()?;
         escrito?;
