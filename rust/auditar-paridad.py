@@ -282,6 +282,7 @@ def matriz(rutas, nativas):
         "activos-fijos.depreciaciones.store",
         "ventas.cotizaciones.create", "ventas.cotizaciones.opciones", "ventas.cotizaciones.store",
         "ventas.cotizaciones.confirmar", "ventas.cotizaciones.anular",
+        "ventas.documentos.sri.consultar", "ventas.documentos.sri.descargar",
     }
     comercio_probado = {
         "ventas.cotizaciones", "ventas.notas-credito", "ventas.notas-debito",

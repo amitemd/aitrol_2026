@@ -1,5 +1,14 @@
 # Matriz de paridad HTTP
 
+## Motor fiscal nativo y rutas históricas · 20 de diciembre de 2026
+
+| Flujo nativo | Evidencia |
+| --- | --- |
+| Configuración de empresas y motor fiscal | Apertura de PKCS#12, vigencia, coincidencia RSA de clave y certificado, conservación del cifrado existente y validación XSD local mediante OpenSSL 3 y libxml2. |
+| Firma electrónica de los comprobantes disponibles | Canonicalización XML, referencias del comprobante, certificado y propiedades firmadas. Firma RSA-SHA1 y número de serie decimal, incluido el certificado sintético de 20 bytes verificado de manera independiente. |
+| POST `/ventas/documentos/{registro}/sri/consultar` | Reutiliza la consulta y la bitácora del comprobante electrónico con autorización de la empresa y sucursal. |
+| GET `/ventas/documentos/{registro}/sri/{formato}` | Descarga del XML autorizado o RIDE PDF mediante el flujo de ventas existente. El formato se limita a XML y PDF. |
+
 ## Paridad comercial de compras, cobros y cotizaciones · 20 de diciembre de 2026
 
 | Flujo nativo | Evidencia |

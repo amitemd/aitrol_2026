@@ -18,7 +18,7 @@ use crate::{
     vista_acceso::escapar as e,
 };
 
-pub(in crate::modulos) mod firma;
+pub(crate) mod firma;
 mod fiscal;
 mod vista;
 pub(crate) use fiscal::RUTA as RUTA_FISCAL;

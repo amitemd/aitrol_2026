@@ -93,8 +93,7 @@ pub fn rutas() -> axum::Router<Estado> {
     .merge(super::tesoreria::rutas())
     .route("/ventas/documentos/{id}/trazabilidad", get(trazabilidad_venta))
     .route("/ventas/documentos/{id}/sri", get(log_sri))
-    .route("/ventas/documentos/{id}/sri/xml", get(xml_sri))
-    .route("/ventas/documentos/{id}/sri/pdf", get(pdf_sri))
+    .route("/ventas/documentos/{id}/sri/{formato}", get(archivo_sri))
     .route("/ventas/documentos/{id}/contabilizar", post(contabilizar_venta).layer(DefaultBodyLimit::max(4096)))
     .route("/ventas/documentos/{id}/cobro", get(formulario_cobro).post(guardar_cobro).layer(DefaultBodyLimit::max(8192)))
     .route("/compras/documentos/{id}/trazabilidad", get(trazabilidad_compra))
@@ -458,14 +457,14 @@ async fn log_sri(State(estado): State<Estado>, headers: HeaderMap, Path(id): Pat
     atender(estado,headers,Registro::Venta,venta::RUTA_VENTA,Peticion::LogSri(id)).await
 }
 
-async fn xml_sri(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+async fn archivo_sri(State(estado): State<Estado>, headers: HeaderMap, Path((id,formato)): Path<(String,String)>) -> Response {
     let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
-    atender(estado,headers,Registro::Venta,venta::RUTA_VENTA,Peticion::XmlSri(id)).await
-}
-
-async fn pdf_sri(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
-    atender(estado,headers,Registro::Venta,venta::RUTA_VENTA,Peticion::PdfSri(id)).await
+    let peticion=match formato.as_str() {
+        "xml"=>Peticion::XmlSri(id),
+        "pdf"=>Peticion::PdfSri(id),
+        _=>return StatusCode::NOT_FOUND.into_response(),
+    };
+    atender(estado,headers,Registro::Venta,venta::RUTA_VENTA,peticion).await
 }
 
 async fn formulario_cobro(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {

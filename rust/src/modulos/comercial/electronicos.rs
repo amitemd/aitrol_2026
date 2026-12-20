@@ -120,6 +120,7 @@ impl Tipo {
 pub(super) fn rutas() -> Router<Estado> {
     Router::new()
         .route(RUTA, get(listado))
+        .route("/ventas/documentos/{registro}/sri/consultar",post(consultar_factura_compatible))
         .route("/compras/retenciones/{registro}/emitir",post(emitir_retencion_compatible))
         .route("/inventarios/movimientos/{registro}/guia-remision/sri/{accion}",post(accion_guia_compatible))
         .route(
@@ -831,6 +832,11 @@ fn bloqueo_produccion(db: &mut Conexion, empresa: u64, clave: &str, configuracio
 
 async fn emitir_retencion_compatible(State(estado):State<Estado>,headers:HeaderMap,Path(id):Path<u64>)->Response {
     accion_documento(estado,headers,"retenciones".into(),id,"reprocesar".into(),Some(("compras.retenciones.index","actualizar",format!("/compras/retenciones/{id}")))).await
+}
+
+async fn consultar_factura_compatible(State(estado):State<Estado>,headers:HeaderMap,Path(id):Path<String>)->Response {
+    let Some(id)=super::http::id_documento(&id) else {return StatusCode::NOT_FOUND.into_response();};
+    accion_documento(estado,headers,"facturas".into(),id,"consultar".into(),Some(("ventas.documentos.index","actualizar",format!("/ventas/documentos/{id}/sri")))).await
 }
 
 async fn accion_guia_compatible(State(estado):State<Estado>,headers:HeaderMap,Path((id,accion_sri)):Path<(u64,String)>)->Response {

@@ -1,5 +1,15 @@
 # Estado de la migración
 
+## Motor fiscal nativo y rutas históricas SRI · 20 de diciembre de 2026
+
+El motor de apertura de certificados P12/PFX, validación XSD y firma electrónica funciona mediante Rust y las bibliotecas de ejecución OpenSSL 3 y libxml2. Se conserva el formato cifrado compatible con la clave de aplicación existente. El motor selecciona el XSD que corresponde a cada uno de los seis tipos admitidos, rechaza documentos con DTD, firma duplicada o versión incorrecta y sus diagnósticos identifican el elemento XSD cuando corresponde. La firma XAdES-BES utiliza canonicalización XML 1.0, las tres referencias y la clave RSA del certificado. El proceso auxiliar se ejecuta con el binario de Aitrol y recibe la credencial por entrada privada. Se conserva el reintento aislado previsto para la política estándar de Red Hat si bloquea RSA-SHA1.
+
+La consulta histórica de estado SRI de una factura se conecta al flujo actual de autorización. La descarga histórica distingue PDF y XML autorizado, aplicando la identificación y permisos del documento. El inventario HTTP registra 992 de 1.070 entradas coincidentes (92,7 %), con 78 sin coincidencia automática. La migración de los demás contratos HTTP y la emisión de liquidaciones de compra siguen pendientes.
+
+La verificación en Windows utilizó OpenSSL 3 y libxml2 de una instalación local de prueba. Una guía de remisión válida aprobó el esquema, y la firma nativa pasó la verificación criptográfica independiente de sus tres referencias. El ejecutable de producción firmó un comprobante con un certificado sintético de serie de 20 bytes, caracteres especiales y espacio de nombres heredado, incluso con la ruta de PHP configurada como inexistente. La verificación de la política de Red Hat en el servidor y la publicación quedan pendientes.
+
+La prueba HTTP ampliada `rrhh_funciona_en_postgresql` aprobó en la base descartable con SRI simulado. Incluyó la carga y el rechazo de contraseña del certificado, firma y regeneración de facturas, retenciones y notas, recepción incierta y reintentos, autorización y descarga, aislamiento entre empresas y las rutas históricas de consulta y descarga. Aprobaron las dos verificaciones explícitas de guías, la comparación independiente de vigencia y de firma, 148 pruebas ordinarias de Rust (37 omitidas por defecto) y la compilación del binario de uso normal.
+
 ## Paridad comercial de compras, cobros y cotizaciones · 20 de diciembre de 2026
 
 Las API de Rust incorporan el registro de facturas de compra, la anulación de compras y ventas, el cobro de una factura de venta y la consulta y registro de devoluciones de compras cotejadas. El alta de compra por API acepta la forma de pago opcional de la referencia y reutiliza el registro contable de la compra. El cobro comprueba el alcance del token y los permisos de actualización de ventas y escritura de tesorería. Las devoluciones conservan la paginación, los límites de cantidades y los efectos sobre inventario y cuentas por pagar.

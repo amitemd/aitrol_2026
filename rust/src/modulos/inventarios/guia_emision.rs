@@ -475,9 +475,7 @@ fn xml(
 mod pruebas {
     use super::*;
 
-    #[test]
-    #[ignore = "requiere PHP CLI con DOM y los esquemas XSD del proyecto"]
-    fn guia_de_traslado_cumple_xsd_1_1() {
+    fn guia_prueba() -> String {
         let fiscal = Emisor {
             ruc: "1792049504001",
             razon: "Emisor de prueba",
@@ -514,10 +512,24 @@ mod pruebas {
             codigo_numerico: 12345678,
         })
         .unwrap();
-        let xml = xml(&documento, &fiscal, &transporte, ("P01", "Material", "Traslado", 1000))
-            .unwrap();
+        xml(&documento, &fiscal, &transporte, ("P01", "Material", "Traslado", 1000)).unwrap()
+    }
+
+    #[test]
+    #[ignore = "requiere libxml2 local y los esquemas XSD del proyecto"]
+    fn guia_de_traslado_cumple_xsd_1_1() {
+        let xml=guia_prueba();
         let proyecto = Ruta::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         firma::validar_xml(proyecto, "guiaRemision", &xml, false).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requiere libxml2, OpenSSL 3 y PHP de referencia para verificar la firma de prueba"]
+    fn guia_firmada_nativa_verifica_las_tres_referencias() {
+        let proyecto=Ruta::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let xml=guia_prueba().replace("<guiaRemision id=", "<guiaRemision xmlns:prueba=\"urn:aitrol:prueba\" id=")
+            .replace("Material", "Material &amp; café");
+        firma::verificar_motor_prueba(proyecto,"guiaRemision",&xml);
     }
 }
 

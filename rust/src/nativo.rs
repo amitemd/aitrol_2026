@@ -2442,11 +2442,17 @@ mod pruebas {
             let en_espera = pedir("GET",&documento,&sesion,"",200);
             assert!(en_espera.contains("Recepción confirmada") && !en_espera.contains("Reintentar envío al SRI"));
             autorizar_xml.store(true,Ordering::Relaxed);
-            assert!(pedir("POST",&consultar,&sesion,"{}",200).contains("Autorizado"));
+            let consulta_compatible=format!("/ventas/documentos/{factura}/sri/consultar");
+            pedir("POST",&consulta_compatible,&sesion_ajena,"{}",404);
+            assert!(pedir("POST",&consulta_compatible,&sesion,"{}",200).contains("Autorizado"));
             let autorizado = pedir("GET",&format!("{documento}/xml/autorizado"),&sesion,"",200);
             let comprobante_autorizado = autorizado.split_once("<comprobante><![CDATA[").unwrap().1
                 .split_once("]]></comprobante>").unwrap().0;
             assert_eq!(comprobante_autorizado, nuevo.trim());
+            let archivo_compatible=format!("/ventas/documentos/{factura}/sri/xml");
+            assert!(pedir("GET",&archivo_compatible,&sesion,"",200).contains(&identidad.clave_acceso));
+            pedir("GET",&archivo_compatible,&sesion_ajena,"",404);
+            pedir("GET",&format!("/ventas/documentos/{factura}/sri/otro"),&sesion,"",404);
             pedir("POST",&regenerar,&sesion,"{}",409);
             pedir("POST",&procesar,&sesion,"{}",200);
             assert_eq!(servicios_sri.lock().unwrap().len(),5);

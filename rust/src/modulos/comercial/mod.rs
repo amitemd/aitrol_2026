@@ -53,5 +53,6 @@ pub(crate) use trazabilidad::pruebas::comprobantes_web;
 #[cfg(test)]
 pub(crate) fn firmar_nota_debito_prueba(certificado: &str, xml: &str) -> String {
     let cifrado = crate::modulos::clinica::cifrado::CifradoClinico::nuevo(&"P".repeat(32), "").unwrap();
-    crate::modulos::configuracion::empresas::firma::firmar(std::path::Path::new("."), Some(&cifrado), certificado, "notaDebito", xml).unwrap()
+    let proyecto = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    crate::modulos::configuracion::empresas::firma::firmar(proyecto, Some(&cifrado), certificado, "notaDebito", xml).unwrap()
 }

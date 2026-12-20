@@ -42,20 +42,25 @@ type Celda = unsafe extern "C" fn(*const c_void, c_int, c_int) -> *const c_char;
 type EsNula = unsafe extern "C" fn(*const c_void, c_int, c_int) -> c_int;
 type Tipo = unsafe extern "C" fn(*const c_void, c_int) -> u32;
 
-struct Biblioteca(NonNull<c_void>);
+pub(crate) struct Biblioteca(NonNull<c_void>);
 
 impl Biblioteca {
     #[cfg(windows)]
     fn abrir(ruta: &Path) -> io::Result<Self> {
+        Self::abrir_nativa(ruta, "libpq.dll")
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn abrir_nativa(ruta: &Path, nombre: &str) -> io::Result<Self> {
         if !ruta.is_absolute() || !ruta.is_file() {
             return Err(io::Error::other(
-                "Indica la ruta absoluta a libpq.dll con AITROL_LIBPQ",
+                format!("Indica una ruta absoluta a {nombre}"),
             ));
         }
         let ruta = ruta.canonicalize()?;
         let ruta: Vec<_> = ruta.as_os_str().encode_wide().chain([0]).collect();
         if ruta[..ruta.len() - 1].contains(&0) {
-            return Err(io::Error::other("Ruta de libpq inválida"));
+            return Err(io::Error::other("Ruta de biblioteca inválida"));
         }
         // La ruta es explícita y las dependencias se buscan junto a ella y en System32.
         let modulo = unsafe { LoadLibraryExW(ruta.as_ptr(), ptr::null_mut(), 0x100 | 0x800) };
@@ -66,34 +71,39 @@ impl Biblioteca {
 
     #[cfg(target_os = "linux")]
     fn abrir(ruta: &Path) -> io::Result<Self> {
+        Self::abrir_nativa(ruta, "libpq.so.5")
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn abrir_nativa(ruta: &Path, sistema: &str) -> io::Result<Self> {
         use std::os::unix::ffi::OsStrExt;
 
-        let nombre = if ruta == Path::new("libpq.so.5") {
-            c"libpq.so.5".to_owned()
+        let nombre = if ruta == Path::new(sistema) {
+            CString::new(sistema).map_err(|_| io::Error::other("Nombre de biblioteca inválido"))?
         } else {
             if !ruta.is_absolute() || !ruta.is_file() {
                 return Err(io::Error::other(
-                    "AITROL_LIBPQ debe indicar una ruta absoluta a libpq",
+                    "La biblioteca debe indicar una ruta absoluta",
                 ));
             }
             CString::new(ruta.canonicalize()?.as_os_str().as_bytes())
-                .map_err(|_| io::Error::other("Ruta de libpq inválida"))?
+                .map_err(|_| io::Error::other("Ruta de biblioteca inválida"))?
         };
         // RTLD_NOW resuelve los símbolos al cargar. El ámbito local es el predeterminado.
         let modulo = unsafe { dlopen(nombre.as_ptr(), 2) };
         NonNull::new(modulo).map(Self).ok_or_else(|| {
-            io::Error::other("No se pudo cargar libpq. Instala el cliente PostgreSQL del sistema")
+            io::Error::other(format!("No se pudo cargar {sistema}"))
         })
     }
 
-    fn simbolo(&self, nombre: &CStr) -> io::Result<NonNull<c_void>> {
+    pub(crate) fn simbolo(&self, nombre: &CStr) -> io::Result<NonNull<c_void>> {
         // El módulo vive durante toda la invocación de sus símbolos.
         #[cfg(windows)]
         let puntero = unsafe { GetProcAddress(self.0.as_ptr(), nombre.as_ptr()) };
         #[cfg(target_os = "linux")]
         let puntero = unsafe { dlsym(self.0.as_ptr(), nombre.as_ptr()) };
         NonNull::new(puntero)
-            .ok_or_else(|| io::Error::other("La biblioteca no exporta la API de libpq requerida"))
+            .ok_or_else(|| io::Error::other("La biblioteca no exporta el símbolo requerido"))
     }
 }
 

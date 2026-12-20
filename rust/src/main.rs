@@ -43,6 +43,9 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         Some(comando) if comando == "validar-identificacion" && argumentos.next().is_none() => {
             return Ok(identificacion::validar_entrada(io::stdin().lock())?);
         }
+        Some(comando) if comando == "motor-fiscal" && argumentos.next().is_none() => {
+            modulos::configuracion::empresas::firma::ejecutar_cli(io::stdin().lock(), io::stdout().lock())?;
+        }
         Some(comando) if comando == "preferencias-panel" && argumentos.next().is_none() => {
             preferencias_panel::procesar(io::stdin().lock(), io::stdout().lock())?;
         }
