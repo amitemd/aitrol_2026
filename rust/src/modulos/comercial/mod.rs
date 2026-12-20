@@ -25,6 +25,8 @@ pub(in crate::modulos) use recepcion::compatibilidad as compatibilidad_contable;
 mod mysql;
 mod retencion;
 mod trazabilidad;
+pub(super) mod liquidacion;
+mod terceros;
 mod respaldo;
 mod reportes_web;
 mod sri;

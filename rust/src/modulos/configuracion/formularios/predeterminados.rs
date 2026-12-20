@@ -138,6 +138,7 @@ impl Base {
             Self::Compra => vista::formulario_compra(hoy, periodo, vista::OpcionesFormularioCompra {
                 puede_cotejar: cuenta.permiso("compras.ordenes-compra.index", "leer"),
                 puede_editar_proveedor: cuenta.permiso("proveedores.lista", "actualizar"),
+                puede_crear_proveedor: cuenta.permiso("proveedores.lista", "escribir"),
                 puede_crear_producto: cuenta.permiso("inventarios.productos.index", "escribir"),
                 ..Default::default()
             }, &extension, &extension),

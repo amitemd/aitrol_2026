@@ -1,5 +1,32 @@
 # Matriz de paridad HTTP
 
+## Firma local de factura · 20 de diciembre de 2026
+
+| Flujo nativo | Evidencia |
+| --- | --- |
+| GET `/api/v1/ventas/documentos/{registro}/firma-local` | Estado compatible con el contrato histórico, con fecha de firma, situación de recepción y empresa/sucursal del token. |
+| POST `/ventas/documentos/{registro}/firma-local` y POST `/api/v1/ventas/documentos/{registro}/firma-local` | Firma local idempotente del ambiente de pruebas con el motor Rust y validación de acceso y estado del comprobante. |
+| GET `/ventas/documentos/{registro}/firma-local/xml` y GET `/api/v1/ventas/documentos/{registro}/firma-local/xml` | XML firmado privado con el nombre de descarga histórico y bloqueo de documentos anulados. |
+| POST `/ventas/documentos/{registro}/firma-local/enviar` y POST `/api/v1/ventas/documentos/{registro}/firma-local/enviar` | Envío manual de certificación habilitado por configuración, consulta previa al reintento, límite por usuario, bitácora y autorización simulada sin duplicar envíos. |
+
+| Nuevo flujo de liquidación de compra en Rust | Evidencia |
+| --- | --- |
+| GET `/proveedores/documentos/liquidaciones-de-compra/crear`, GET `/proveedores/documentos/liquidaciones-de-compra/opciones/{catalogo}` | Formulario de compras con catálogos reales, IVA vigente y numeración automática. |
+| POST `/proveedores/documentos/liquidaciones-de-compra` y POST `/api/v1/proveedores/documentos/liquidaciones-de-compra` | Validación XSD 1.1.0, registro de documento 03, asiento de compra, inventario y control de reintentos en una transacción. |
+| `/tributario/comprobantes-electronicos/liquidaciones/{id}` y sus acciones y archivos | Generación de XML desde el expediente, firma nativa, recepción, autorización y RIDE PDF. |
+| Retención, cartera, pago y GET/POST `/proveedores/documentos/liquidaciones-de-compra/{id}/anular` | Sustento 03, retención de IVA correspondiente, saldo neto del proveedor y reversión local previa a la firma. |
+
+Las rutas nuevas de alta y anulación de liquidaciones amplían la funcionalidad disponible y se excluyen del numerador de coincidencias con Laravel.
+
+## Terceros en compras y ventas · 20 de diciembre de 2026
+
+| Flujo nativo | Evidencia |
+| --- | --- |
+| GET `/ventas/documentos/clientes/buscar` y GET `/api/v1/ventas/documentos/clientes/buscar` | Directorio activo de la empresa, búsqueda paginada, consulta restringida de Personas y opción de alta web con los permisos correspondientes. |
+| POST `/ventas/documentos/clientes/vincular-persona` y POST `/api/v1/ventas/documentos/clientes/vincular` | Vínculo idempotente a Personas, validación nativa, creación de ficha y conservación de datos previos. La API exige ambos alcances de escritura. |
+| GET `/compras/documentos/proveedores/buscar` y POST `/compras/documentos/proveedores/vincular-persona` | Búsqueda de proveedores activos e inactivos, permisos separados, alta mediante la persona existente y control de duplicados. Los tokens históricos de importación requieren recarga del XML. |
+| GET/PATCH `/ventas/documentos/cliente/{cliente}/contacto` | Aislamiento por empresa, verificación de cliente activo, validación de los tres campos, actualización transaccional y auditoría del usuario. |
+
 ## Motor fiscal nativo y rutas históricas · 20 de diciembre de 2026
 
 | Flujo nativo | Evidencia |

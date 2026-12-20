@@ -68,6 +68,7 @@ pub fn rutas() -> axum::Router<Estado> {
     .merge(super::cartera_proveedores::rutas())
     .merge(super::reportes_web::rutas())
     .merge(super::api_documentos::rutas())
+    .merge(super::terceros::rutas())
     .merge(super::electronicos::rutas())
     .merge(super::nota_credito::rutas())
     .merge(super::nota_debito::rutas())
@@ -887,6 +888,7 @@ async fn atender(
                     bodega: bodega.as_deref(),
                     puede_cotejar,
                     puede_editar_proveedor: cuenta.permiso("proveedores.lista","actualizar"),
+                    puede_crear_proveedor: cuenta.permiso("proveedores.lista","escribir"),
                     puede_crear_producto: cuenta.permiso("inventarios.productos.index","escribir"),
                 };
                 vista::formulario_compra(&hoy, cabecera.periodo, opciones, &manual, &xml)
@@ -997,7 +999,7 @@ async fn atender(
                 let sucursal = contexto.id_sucursal().ok_or(Fallo::Sucursal)?;
                 let origen = if let Some(id) = origen {
                     let opcion: (u64, String, u64, u64) = db.exec_first("SELECT id,CONCAT(numero,' · ',tercero),subtotal,impuesto FROM com_documentos
-                        WHERE id_empresa = ? AND id_sucursal = ? AND id = ? AND modulo = ? AND tipo = 'documentos' AND anulado_at IS NULL
+                        WHERE id_empresa = ? AND id_sucursal = ? AND id = ? AND modulo = ? AND (tipo = 'documentos' OR (modulo='compras' AND tipo='liquidaciones')) AND anulado_at IS NULL
                           AND (modulo = 'compras' OR fecha BETWEEN ? AND ?)",
                         (empresa.id,sucursal,id,modulo,format!("{}-01-01",cabecera.periodo),format!("{}-12-31",cabecera.periodo)))
                         .map_err(error_db)?.ok_or(StatusCode::NOT_FOUND)?;
@@ -1034,7 +1036,7 @@ async fn atender(
                     return Ok(selectores::respuesta_opciones(resultados,inicial));
                 }
                 let opciones: Vec<(u64, String)> = db.exec("SELECT id,CONCAT(numero,' · ',tercero) FROM com_documentos
-                    WHERE id_empresa = ? AND id_sucursal = ? AND modulo = ? AND tipo = 'documentos' AND anulado_at IS NULL
+                    WHERE id_empresa = ? AND id_sucursal = ? AND modulo = ? AND (tipo = 'documentos' OR (modulo='compras' AND tipo='liquidaciones')) AND anulado_at IS NULL
                     AND (modulo = 'compras' OR fecha BETWEEN ? AND ?)
                     AND (LOWER(numero) LIKE ? ESCAPE '!' OR LOWER(tercero) LIKE ? ESCAPE '!') ORDER BY fecha DESC,id DESC LIMIT 21 OFFSET ?",
                     (empresa.id,sucursal,registro.origen().0,format!("{}-01-01",cabecera.periodo),format!("{}-12-31",cabecera.periodo),
@@ -1167,7 +1169,7 @@ async fn atender(
             Peticion::VincularClienteFactura(datos) => {
                 use crate::modulos::clientes::{dominio::ErrorEscritura, infraestructura::{self, ErrorVinculo}};
                 let (cliente, texto) = infraestructura::vincular_para_factura(
-                    &mut db, contexto.id_empresa(), id, &datos,
+                    &mut db, contexto.id_empresa(), id, &datos, None,
                 ).map_err(|error| match error {
                     ErrorVinculo::Campo(campo, mensaje) => Fallo::Guardado(compra::Error::Campo(campo.into(), mensaje.into())),
                     ErrorVinculo::Escritura(ErrorEscritura::Ubicacion) => Fallo::Guardado(compra::Error::Campo(

@@ -305,8 +305,8 @@ pub(in crate::modulos::comercial) fn pagar_factura(
     if !uuid_valido(clave) { return Err(Error::Campo("clave_operacion","La clave de operación no es válida.")); }
     db.escritura(|db| {
         cuentas::bloquear_empresa(db,contexto)?;
-        db.exec_first::<u64,_>("SELECT id FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=?
-            AND modulo='compras' AND tipo IN ('documentos','saldos-iniciales','facturas-importacion') AND anulado_at IS NULL FOR UPDATE",
+        let (tipo,impuesto):(String,u64)=db.exec_first("SELECT tipo,impuesto FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=?
+            AND modulo='compras' AND tipo IN ('documentos','saldos-iniciales','facturas-importacion','liquidaciones') AND anulado_at IS NULL FOR UPDATE",
             (contexto.empresa,contexto.sucursal,factura))?.ok_or(NO_ENCONTRADO)?;
         let cabecera = cartera_proveedores::factura(db,contexto,factura,hoy)?;
         let concepto = format!("Pago a proveedor · {}", cabecera.numero);
@@ -314,6 +314,16 @@ pub(in crate::modulos::comercial) fn pagar_factura(
         let movimiento = Movimiento { tipo:"egreso",fecha,importe,concepto:&concepto,referencia:Some(referencia),
             flujo:None,clave:Some(clave.to_ascii_lowercase()),reversa:None,compra:Some(factura) };
         if let Some(id) = repetida(db,contexto,&movimiento,&cambios)? { return Ok((id,false)); }
+        if tipo=="liquidaciones" && impuesto>0 {
+            let entero=db.sql("SIGNED","BIGINT");
+            let retenido:u64=db.exec_first(format!("SELECT CAST(COALESCE(SUM(l.total),0) AS {entero}) FROM com_documentos r
+                JOIN com_lineas l ON l.id_empresa=r.id_empresa AND l.id_documento=r.id
+                WHERE r.id_empresa=? AND r.id_sucursal=? AND r.id_documento_origen=? AND r.modulo='compras' AND r.tipo='retenciones'
+                AND r.anulado_at IS NULL AND r.fecha<=? AND l.tipo_retencion='iva'
+                AND EXISTS (SELECT 1 FROM co_asientos a WHERE a.id_empresa=r.id_empresa AND a.id_origen=r.id AND a.origen='comercial.documento')"),
+                (contexto.empresa,contexto.sucursal,factura,fecha))?.unwrap_or_default();
+            if retenido!=impuesto { return Err(Error::Conflicto("Registra y contabiliza la retención de IVA de la liquidación antes de pagarla.")); }
+        }
         if fecha < cabecera.fecha.as_str() {
             return Err(Error::Campo("fecha","La fecha del pago debe ser igual o posterior a la factura."));
         }

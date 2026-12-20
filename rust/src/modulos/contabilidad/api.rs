@@ -61,9 +61,14 @@ pub(in crate::modulos) struct Contexto<'a> {
     pub usuario: u64,
     pub origen: &'a str,
     pub cuenta: &'a Cuenta,
+    habilidades: &'a [String],
 }
 
 impl Contexto<'_> {
+    pub(in crate::modulos) fn tiene_alcance(&self, alcance: &str) -> bool {
+        self.habilidades.iter().any(|valor| valor == "*" || valor == alcance)
+    }
+
     pub(in crate::modulos) fn sucursal(&self, db: &mut Conexion, seleccion: &Value) -> Result<u64, Error> {
         let sucursales = self.cuenta.sucursales(db)?;
         let id = if seleccion.is_null() && sucursales.len() == 1 {
@@ -172,9 +177,11 @@ pub(in crate::modulos) async fn ejecutar_con_requisitos(
                 return Ok(limites(respuesta, 0));
             }
         };
-        let habilidad = abilities.as_deref()
+        let habilidades = abilities.as_deref()
             .and_then(|valor| serde_json::from_str::<Vec<String>>(valor).ok())
-            .is_some_and(|valores| valores.iter().any(|valor| valor == "*") || alcances.iter().all(|alcance| valores.iter().any(|valor| valor == alcance)));
+            .unwrap_or_default();
+        let contexto = Contexto { empresa, usuario, origen: &origen, cuenta: &cuenta, habilidades: &habilidades };
+        let habilidad = alcances.iter().all(|alcance| contexto.tiene_alcance(alcance));
         let autorizado = match accion {
             Accion::Administrar => cuenta.usuario.administrador,
             otra => cuenta.permiso(permiso, otra.permiso()),
@@ -182,7 +189,7 @@ pub(in crate::modulos) async fn ejecutar_con_requisitos(
         if !habilidad || !autorizado || !permisos_adicionales.iter().all(|(opcion, accion)| cuenta.permiso(opcion, accion.permiso())) {
             return Ok(limites(error_http(StatusCode::FORBIDDEN), restante));
         }
-        Ok::<_, Error>(limites(operacion(&mut db, Contexto { empresa, usuario, origen: &origen, cuenta: &cuenta })
+        Ok::<_, Error>(limites(operacion(&mut db, contexto)
             .unwrap_or_else(error), restante))
     }).await;
     privado(match resultado {

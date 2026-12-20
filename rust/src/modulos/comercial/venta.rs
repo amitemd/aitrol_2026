@@ -436,7 +436,7 @@ pub(super) fn contabilizar_registrada(db: &mut Conexion, ambito: &Ambito, usuari
     })
 }
 
-fn identificacion_sri(tipo: u64, id: &str) -> Option<&'static str> {
+pub(super) fn identificacion_sri(tipo: u64, id: &str) -> Option<&'static str> {
     let digitos = |cantidad| id.len() == cantidad && id.bytes().all(|c| c.is_ascii_digit());
     match tipo {
         1 if digitos(10) => Some("05"),
@@ -479,6 +479,7 @@ pub(super) fn identidad(
     );
     let (modulo, seccion, emisor) = match tipo {
         TipoDocumento::Factura => ("ventas", "documentos", "AND emisor = 0"),
+        TipoDocumento::LiquidacionCompra => ("compras", "liquidaciones", ""),
         TipoDocumento::NotaCredito => ("ventas", "notas-credito", "AND emisor = 0"),
         TipoDocumento::NotaDebito => ("ventas", "notas-debito", "AND emisor = 0"),
         TipoDocumento::Retencion => ("compras", "retenciones", ""),

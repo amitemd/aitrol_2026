@@ -1,5 +1,46 @@
 # Estado de la migración
 
+## Firma local de facturas y comprobantes de compra · 20 de diciembre de 2026
+
+Las siete entradas históricas de firma local de factura ya están en Rust. Las rutas web y API de estado, firma, descarga y envío de certificación reutilizan el motor fiscal nativo, preservan los permisos de lectura y actualización y aplican el alcance de empresa y sucursal. El envío histórico utiliza el indicador existente `SRI_ENVIO_FACTURAS_PRUEBAS`, exige una factura de pruebas vigente con XML firmado y consulta el SRI antes de reintentar una recepción anterior. Una recepción confirmada se consulta hasta resolver la autorización. La descarga devuelve XML privado con el nombre de archivo del contrato histórico.
+
+La integración HTTP en PostgreSQL descartable pasó la firma idempotente, la descarga web/API, el rechazo de accesos sin permiso y de documentos en otro ambiente, una recepción incierta, el reintento después de consultar la clave, la recuperación de una autorización y la repetición del envío autorizado sin duplicar solicitudes al SRI simulado.
+
+La auditoría HTTP registra 1.007 de 1.070 entradas de Laravel con métodos coincidentes (94,1 %). Quedan 63 entradas sin coincidencia automática, con 28 comerciales, 15 clínicas y 20 administrativas o de soporte.
+
+### Liquidaciones de compra nacionales
+
+La opción Proveedores → Liquidaciones de compra permite registrar bienes y servicios con proveedor, fecha, forma de pago, plazo, código de IVA vigente y líneas de productos o conceptos manuales. Rust asigna la numeración y clave de acceso independientes del comprobante 03, genera el XML 1.1.0 y lo valida frente al esquema local antes de confirmar el registro, las entradas de inventario y el asiento de cuentas por pagar en la misma transacción. La referencia de operación evita duplicar la liquidación y sus movimientos al reintentar. La bandeja electrónica reutiliza el motor de firma, envío, consulta y descarga de XML autorizado y RIDE PDF.
+
+El documento participa en la cartera del proveedor y permite registrar la retención con código de comprobante de sustento 03. Cuando causa IVA, el pago requiere que se haya contabilizado la retención correspondiente al 100 % del impuesto causado. Las liquidaciones aún sin firma ni recepción pueden anularse con la reversión de inventario y contabilidad, en ausencia de pagos o documentos vinculados vigentes. Las liquidaciones firmadas o enviadas requieren gestión fiscal en el SRI. El alcance de la captura corresponde a liquidaciones nacionales ordinarias; las operaciones especiales con reembolsos y la certificación operativa contra el SRI quedan pendientes. Referencias oficiales: [facturación electrónica y esquemas XSD](https://www.sri.gob.ec/web/intersri/facturacion-electronica), [normativa de retenciones](https://www.sri.gob.ec/web/intersri/normativa-para-agentes-de-retencion-y-contribuyentes-especiales).
+
+La integración HTTP `rrhh_funciona_en_postgresql` aprobó en 173,35 segundos. Registró una liquidación con USD 10,00 de gasto, USD 4,00 de inventario, USD 2,10 de IVA y USD 16,10 de deuda de proveedores. El reintento por API conservó el documento, el asiento y la entrada de una unidad de inventario en la bodega principal. Se verificaron XML 03, firma, recepción y autorización simulada, RIDE PDF, aislamiento, listado de cartera, bloqueo del pago previo a la retención, retención de USD 2,10 con documento de sustento 03, pago neto de USD 14,00 y la anulación de una segunda liquidación con reversión de inventario y asiento. La anulación local del documento autorizado fue rechazada. El secuencial inicial es configurable mediante `SRI_SECUENCIAL_LIQUIDACION`. La revisión interactiva de la interfaz y la publicación en el servidor permanecen pendientes.
+
+También aprobó la integración `registro_activos_y_directorios_api_en_postgresql` (33,29 segundos), incluyendo las compras ordinarias, cotejo, cobros, anulaciones y directorios. La suite ordinaria de Rust aprobó 148 casos del binario y cinco de biblioteca, sin fallos y con 37 integraciones omitidas por defecto. La comprobación de los binarios de ejecución mediante `cargo check --bins`, la comprobación sintáctica del JavaScript y la auditoría de rutas aprobaron.
+
+## Terceros en compras y ventas · 20 de diciembre de 2026
+
+Rust incorpora las ocho rutas de búsqueda de clientes y proveedores, vinculación de Personas a la empresa, alta de cliente por API y consulta y actualización de contacto de facturación. Los buscadores de los formularios nativos consultan estas rutas y conservan la apertura de las fichas de alta y edición. La consulta de Personas se habilita a partir de tres caracteres y requiere el permiso de escritura del directorio correspondiente. El acceso por API requiere además el alcance `clientes:escribir` para consultar Personas y el alcance `ventas:escribir` para operar en facturas. Los resultados y las fichas se entregan sin almacenamiento en caché. Las vinculaciones reutilizan las personas existentes, conservan su perfil y verifican los registros inactivos o eliminados, mientras que la actualización de contacto conserva la auditoría del usuario.
+
+El contrato histórico de vinculación de proveedores mediante un token de importación XML de Laravel pide volver a cargar el comprobante en el formulario nativo. El registro nativo por XML aplica sus propias comprobaciones de la identificación del proveedor. Queda pendiente la equivalencia de los tokens históricos de importación y las variantes de firmas locales de factura.
+
+El inventario registra 1.000 de las 1.070 entradas HTTP de Laravel con métodos coincidentes (93,5 %), frente a 992 (92,7 %) en la auditoría anterior. Quedan 70 sin coincidencia automática, con 35 comerciales, 15 clínicas y 20 administrativas o de soporte. La prueba HTTP de directorios sobre PostgreSQL descartable confirmó búsqueda, aislamiento del contacto por empresa, alcances del token, altas repetidas sin duplicados, conservación del perfil, validaciones de contacto y la conexión de los buscadores en ambos formularios. Aprobaron 148 pruebas ordinarias del binario y cinco de biblioteca, además de la integración explícita de directorios. Quedaron 37 integraciones omitidas por defecto. La comprobación sintáctica del JavaScript y la auditoría de rutas aprobaron. La revisión interactiva en navegador y la publicación en el servidor quedan pendientes.
+
+### Estado actualizado de la hoja de ruta ERP
+
+| Etapa | Estado al 20 de diciembre de 2026 | Trabajo restante |
+| --- | --- | --- |
+| 1. Migración a Rust | En ejecución, 1.007/1.070 entradas HTTP coincidentes (94,1 %). | 63 entradas pendientes y paridad funcional de las restantes. |
+| 2. Integración SRI | Avanzada, seis tipos de comprobantes con captura y emisión nativa implementada, incluida la liquidación ordinaria de compra y las rutas históricas de firma local de factura. | Certificación operativa con SRI, casos fiscales especiales, anulación fiscal de comprobantes enviados y paridad de las rutas comerciales restantes. |
+| 3. POS | Pendiente, con caja, inventario y ventas como base. | Sesiones por caja, punto de venta táctil, cobros mixtos, arqueo y devoluciones. |
+| 4. MRP | Pendiente, con catálogo de productos y reposición planificada. | Listas de materiales, recursos, órdenes de producción, consumo y costeo. |
+| 5. Proyectos | Parcial, con centros de costo y presupuestos de compras. | Expediente de proyectos, tareas, ejecución presupuestaria y rentabilidad. |
+| 6. WMS | Parcial, con bodegas, kárdex, traslados, recepciones y reposición. | Ubicaciones internas, escaneo, lotes y reservas, FEFO, picking y packing. |
+| 7. BI y consolidación | Parcial, con panel empresarial y reportes financieros por empresa. | Modelos de análisis configurables y consolidación de grupos con eliminaciones intercompañía. |
+| 8. Comercio electrónico y portales | Pendiente, con catálogos, CRM y documentos comerciales disponibles. | Tienda, pedidos y pagos en línea, autoservicio de clientes y portal de proveedores. |
+
+La calificación funcional del comparativo de 23 capacidades permanece en 28/46 (6,09/10). El avance de rutas y de emisión fiscal aporta cobertura técnica; la evaluación integral requiere completar la paridad de los flujos restantes y la comprobación operativa.
+
 ## Motor fiscal nativo y rutas históricas SRI · 20 de diciembre de 2026
 
 El motor de apertura de certificados P12/PFX, validación XSD y firma electrónica funciona mediante Rust y las bibliotecas de ejecución OpenSSL 3 y libxml2. Se conserva el formato cifrado compatible con la clave de aplicación existente. El motor selecciona el XSD que corresponde a cada uno de los seis tipos admitidos, rechaza documentos con DTD, firma duplicada o versión incorrecta y sus diagnósticos identifican el elemento XSD cuando corresponde. La firma XAdES-BES utiliza canonicalización XML 1.0, las tres referencias y la clave RSA del certificado. El proceso auxiliar se ejecuta con el binario de Aitrol y recibe la credencial por entrada privada. Se conserva el reintento aislado previsto para la política estándar de Red Hat si bloquea RSA-SHA1.

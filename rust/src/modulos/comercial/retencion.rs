@@ -137,6 +137,7 @@ struct Linea<'a> {
 
 struct Compra {
     id: u64,
+    codigo_doc: &'static str,
     proveedor: u64,
     identificacion: String,
     tipo_id: &'static str,
@@ -303,6 +304,18 @@ fn registrar(
         ));
     }
     calcular_lineas(db, &mut solicitud, &compra)?;
+    if compra.codigo_doc=="03" && compra.impuesto>0 {
+        let entero=db.sql("SIGNED","BIGINT");
+        let previo:u64=db.exec_first(format!("SELECT CAST(COALESCE(SUM(l.total),0) AS {entero})
+            FROM com_documentos r JOIN com_lineas l ON l.id_empresa=r.id_empresa AND l.id_documento=r.id
+            WHERE r.id_empresa=? AND r.id_sucursal=? AND r.modulo='compras' AND r.tipo='retenciones'
+            AND r.id_documento_origen=? AND r.anulado_at IS NULL AND l.tipo_retencion='iva'"),
+            (empresa,ambito.sucursal,solicitud.origen))?.unwrap_or_default();
+        let nuevo:u64=solicitud.lineas.iter().filter(|linea|linea.tipo=="iva").map(|linea|linea.retenido).sum();
+        if previo.checked_add(nuevo)!=Some(compra.impuesto) {
+            return Err(campo("lineas","La retención de una liquidación de compra debe cubrir el 100 % del IVA causado."));
+        }
+    }
     let total: u64 = solicitud.lineas.iter().map(|fila| fila.retenido).sum();
     validar_saldo(db, ambito, "compras", solicitud.origen, compra.total, total)?;
     let impuestos = impuestos_sustento(db, empresa, &emisor.ruc, &compra, solicitud.iva_cero)?;
@@ -388,11 +401,11 @@ fn obtener_emisor(db: &mut Conexion, ambito: &Ambito) -> Result<Emisor, Error> {
 
 fn obtener_compra(db: &mut Conexion, ambito: &Ambito, id: u64) -> Result<Compra, Error> {
     let fecha = db.sql("CAST(fecha AS CHAR)", "CAST(fecha AS TEXT)");
-    let compra: Option<(Option<u64>,String,String,u64,u64,u64,Option<String>)> = db.exec_first(format!("SELECT id_proveedor,numero,{fecha},
-        subtotal,impuesto,total,datos_factura FROM com_documentos WHERE id_empresa = ? AND id_sucursal = ? AND id = ?
-        AND modulo = 'compras' AND tipo = 'documentos' AND anulado_at IS NULL FOR UPDATE"),
+    let compra: Option<(Option<u64>,String,String,u64,u64,u64,Option<String>,String)> = db.exec_first(format!("SELECT id_proveedor,numero,{fecha},
+        subtotal,impuesto,total,datos_factura,tipo FROM com_documentos WHERE id_empresa = ? AND id_sucursal = ? AND id = ?
+        AND modulo = 'compras' AND tipo IN ('documentos','liquidaciones') AND anulado_at IS NULL FOR UPDATE"),
         (ambito.empresa,ambito.sucursal,id))?;
-    let (id_proveedor, numero, fecha, subtotal, impuesto, total, fiscal) =
+    let (id_proveedor, numero, fecha, subtotal, impuesto, total, fiscal, tipo_documento) =
         compra.ok_or_else(|| {
             campo(
                 "id_documento_origen",
@@ -453,6 +466,7 @@ fn obtener_compra(db: &mut Conexion, ambito: &Ambito, id: u64) -> Result<Compra,
     }
     Ok(Compra {
         id,
+        codigo_doc: if tipo_documento=="liquidaciones" {"03"} else {"01"},
         proveedor: id_proveedor,
         identificacion,
         tipo_id,
@@ -579,6 +593,8 @@ fn impuestos_sustento(
                 return Err(campo("id_documento_origen", "Los importes registrados difieren del XML de la compra."));
             }
             linea.iva_codigo
+        } else if compra.codigo_doc=="03" {
+            compra.fiscal["lineas"].get(indice).and_then(|linea|linea["iva_codigo"].as_u64())
         } else if tasa == 0 {
             iva_cero
         } else {
@@ -789,7 +805,7 @@ fn xml_ats(
     xml.push_str("</infoCompRetencion><docsSustento><docSustento>");
     for (campo, valor) in [
         ("codSustento", solicitud.sustento),
-        ("codDocSustento", "01"),
+        ("codDocSustento", compra.codigo_doc),
         ("numDocSustento", compra.numero.as_str()),
         ("fechaEmisionDocSustento", fecha_xml(&compra.fecha).as_str()),
         (

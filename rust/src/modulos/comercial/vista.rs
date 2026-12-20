@@ -372,6 +372,7 @@ pub(in crate::modulos) struct OpcionesFormularioCompra<'a> {
     pub bodega: Option<&'a str>,
     pub puede_cotejar: bool,
     pub puede_editar_proveedor: bool,
+    pub puede_crear_proveedor: bool,
     pub puede_crear_producto: bool,
 }
 
@@ -388,6 +389,9 @@ pub fn formulario_compra(hoy: &str, periodo: u16, opciones: OpcionesFormularioCo
     let bodega = escapar(opciones.bodega.unwrap_or("Sin bodega principal configurada"));
     let editar_proveedor = if opciones.puede_editar_proveedor {
         r##"<a class="btn btn-sm btn-outline-secondary mt-2" href="#" data-compra-editar-proveedor data-ajax-open="Editar proveedor" hidden><i class="bi bi-pencil me-1" aria-hidden="true"></i>Editar proveedor</a>"##
+    } else { "" };
+    let crear_proveedor = if opciones.puede_crear_proveedor {
+        r#"<a class="btn btn-sm btn-outline-primary mt-2" href="/proveedores/create" data-ajax-open="Nuevo proveedor" data-compra-crear-proveedor><i class="bi bi-person-plus me-1" aria-hidden="true"></i>Nuevo proveedor</a>"#
     } else { "" };
     let (crear_producto, recursos_producto) = if opciones.puede_crear_producto {
         let enlace = format!(r#"<a class="btn btn-sm btn-outline-primary mt-2" {} data-compra-crear-producto><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nuevo producto</a>"#, productos::ABRIR_NUEVO);
@@ -487,8 +491,8 @@ pub fn formulario_compra(hoy: &str, periodo: u16, opciones: OpcionesFormularioCo
               <div class="row g-3">
                 <div class="col-md-7">
                   <label class="form-label" for="compra-proveedor">Proveedor</label>
-                  <select id="compra-proveedor" name="id_tercero" class="form-select" required data-select2-url="/compras/documentos/opciones/terceros" data-select2-min="0" data-select2-notificar data-select2-placeholder="Busca por nombre o identificación"><option value=""></option></select>
-                  {editar_proveedor}
+                  <select id="compra-proveedor" name="id_tercero" class="form-select" required data-select2-url="/compras/documentos/proveedores/buscar" data-select2-min="0" data-select2-notificar data-select2-placeholder="Busca por nombre o identificación"><option value=""></option></select>
+                  {crear_proveedor} {editar_proveedor}
                 </div>
                 <div class="col-sm-6 col-md-5">
                   <label class="form-label" for="compra-fecha">Fecha de emisión</label>
@@ -579,7 +583,7 @@ pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)], exte
               <div class="row g-3">
                 <div class="col-lg-8"><label class="form-label" for="factura-cliente">Cliente</label>
                   <select id="factura-cliente" name="id_tercero" class="form-select" required data-select2-notificar
-                    data-select2-url="/ventas/documentos/opciones/terceros" data-select2-min="0" data-select2-placeholder="Busca por nombre o identificación"><option value=""></option></select></div>
+                    data-select2-url="/ventas/documentos/clientes/buscar" data-select2-min="0" data-select2-placeholder="Busca por nombre o identificación"><option value=""></option></select></div>
                 <div class="col-sm-5 col-lg-4"><label class="form-label" for="factura-fecha">Fecha de emisión</label>
                   <input id="factura-fecha" name="fecha" type="date" class="form-control" required min="{periodo}-01-01" max="{fecha}" value="{fecha}"></div>
                 <div class="col-12" data-venta-contacto hidden><div class="row g-3">

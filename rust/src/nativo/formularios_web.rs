@@ -81,9 +81,11 @@ pub(super) async fn procesar(
             inicio: 1,
         },
         sri_envio_produccion: false,
+        sri_envio_pruebas: false,
         #[cfg(test)]
         sri_simulado: None,
         inicio_retencion: 1,
+        inicio_liquidacion: 1,
         inicio_guia_remision: 1,
         archivos_privados: proyecto.join("storage/app/private"),
         raiz_proyecto: proyecto.clone(),

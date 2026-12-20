@@ -28,7 +28,7 @@ use crate::{
 };
 
 #[derive(Clone, Copy)]
-enum Catalogo {
+pub(super) enum Catalogo {
     Cliente,
     Proveedor,
 }
@@ -216,7 +216,7 @@ fn fichas(
         .collect()
 }
 
-fn ficha(db: &mut Conexion, empresa: u64, catalogo: Catalogo, id: u64) -> Result<Value, Error> {
+pub(super) fn ficha(db: &mut Conexion, empresa: u64, catalogo: Catalogo, id: u64) -> Result<Value, Error> {
     fichas(db, empresa, catalogo, &[id])?
         .pop()
         .ok_or(NO_ENCONTRADO)
@@ -243,6 +243,10 @@ fn texto_campo(v: &Value, campo: &'static str) -> Result<Option<String>, Error> 
 }
 
 fn validar(v: &Value, editar: bool, catalogo: Catalogo, hoy: &str) -> Result<DatosCliente, Error> {
+    validar_con_campos(v, editar, catalogo, hoy).map(|(datos, _)| datos)
+}
+
+pub(super) fn validar_con_campos(v: &Value, editar: bool, catalogo: Catalogo, hoy: &str) -> Result<(DatosCliente, HashMap<String, String>), Error> {
     let mut campos = HashMap::new();
     for campo in [
         "tipo_identificacion",
@@ -384,7 +388,7 @@ fn validar(v: &Value, editar: bool, catalogo: Catalogo, hoy: &str) -> Result<Dat
             );
         }
     }
-    Ok(datos)
+    Ok((datos, campos))
 }
 
 async fn listar(

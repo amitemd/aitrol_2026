@@ -1,6 +1,7 @@
 #[derive(Clone, Copy)]
 pub enum TipoDocumento {
     Factura,
+    LiquidacionCompra,
     NotaCredito,
     NotaDebito,
     Retencion,
@@ -11,6 +12,7 @@ impl TipoDocumento {
     fn codigo(self) -> &'static str {
         match self {
             Self::Factura => "01",
+            Self::LiquidacionCompra => "03",
             Self::NotaCredito => "04",
             Self::NotaDebito => "05",
             Self::Retencion => "07",

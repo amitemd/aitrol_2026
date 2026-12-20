@@ -5,6 +5,7 @@ pub(super) fn generar(xml: &str) -> Option<Vec<u8>> {
     let comprobante = xml::leer(autorizacion.valor("comprobante")).ok()?;
     let (titulo, info) = match comprobante.nombre() {
         "factura" => ("Factura electrónica", "infoFactura"),
+        "liquidacionCompra" => ("Liquidación de compra electrónica", "infoLiquidacionCompra"),
         "notaCredito" => ("Nota de crédito electrónica", "infoNotaCredito"),
         _ => return None,
     };
@@ -55,6 +56,9 @@ pub(super) fn generar(xml: &str) -> Option<Vec<u8>> {
             ("razonSocialComprador", "Cliente"),
             ("identificacionComprador", "Identificación"),
             ("direccionComprador", "Dirección"),
+            ("razonSocialProveedor", "Proveedor"),
+            ("identificacionProveedor", "Identificación del proveedor"),
+            ("direccionProveedor", "Dirección del proveedor"),
             ("numDocModificado", "Factura sustento"),
             ("fechaEmisionDocSustento", "Fecha del sustento"),
             ("motivo", "Motivo"),

@@ -121,6 +121,60 @@
     const guardar = formulario.querySelector('button[type="submit"]');
 
     const moneda = new Intl.NumberFormat('es-EC', { style: 'currency', currency: 'USD' });
+    function seleccionarTercero(selector, id, texto) {
+        const valor = String(id);
+        const opcion = [...selector.options].find(item => item.value === valor);
+        if (opcion) opcion.text = texto;
+        else selector.add(new Option(texto, valor));
+        selector.value = valor;
+        window.jQuery?.(selector).trigger('change.select2');
+        selector.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    function prepararTercero(selector, url, alta, editar) {
+        const campo = window.jQuery?.(selector);
+        if (!campo) return;
+        campo.on('select2:selecting', async evento => {
+            const opcion = evento.params.args.data;
+            if (!opcion.origen && opcion.activo !== false) return;
+            evento.preventDefault();
+            campo.select2('close');
+            if (opcion.origen === 'nuevo') {
+                alta?.click();
+                return;
+            }
+            if (opcion.activo === false) {
+                if (editar) {
+                    editar.href = `/proveedores/${encodeURIComponent(opcion.id)}/edit`;
+                    editar.click();
+                }
+                return;
+            }
+            if (selector.disabled || opcion.origen !== 'persona') return;
+            selector.disabled = true;
+            const estabaBloqueado = guardar.disabled;
+            guardar.disabled = true;
+            aviso.hidden = true;
+            try {
+                const respuesta = await fetch(url, {
+                    method: 'POST',
+                    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ persona: opcion.id.slice('persona:'.length) }),
+                });
+                const resultado = await respuesta.json();
+                if (!respuesta.ok) throw new Error(Object.values(resultado.errors ?? {}).flat().join(' ') || resultado.message || 'No se pudo vincular la persona.');
+                const datos = resultado.data;
+                seleccionarTercero(selector, datos.id, `${datos.identificacion} · ${datos.nombre}`);
+            } catch (error) {
+                aviso.textContent = error instanceof SyntaxError ? 'No se pudo confirmar el vínculo. Vuelve a seleccionar la persona.' : error.message;
+                aviso.hidden = false;
+            } finally {
+                selector.disabled = false;
+                guardar.disabled = estabaBloqueado;
+            }
+        });
+    }
+
     let tarifasVenta = null;
     function unidades(campo, escala) {
         const valor = Math.round(campo.valueAsNumber * escala);
@@ -330,16 +384,11 @@
 
         const cliente = formulario.elements.id_tercero;
         const contacto = formulario.querySelector('[data-venta-contacto]');
+        prepararTercero(cliente, '/ventas/documentos/clientes/vincular-persona', formulario.querySelector('[data-venta-abrir-cliente]'));
         document.querySelector('[data-ajax-dialog]')?.addEventListener('aitrol:form-saved', ({ detail }) => {
             const seleccionado = detail.data;
             if (seleccionado?.origen !== 'factura') return;
-            const { id, text } = seleccionado;
-            const opcion = [...cliente.options].find(item => item.value === id);
-            if (opcion) opcion.text = text;
-            else cliente.add(new Option(text, id));
-            cliente.value = id;
-            window.jQuery?.(cliente).trigger('change.select2');
-            cliente.dispatchEvent(new Event('change', { bubbles: true }));
+            seleccionarTercero(cliente, seleccionado.id, seleccionado.text);
         });
         let consultaContacto;
         cliente.addEventListener('change', async () => {
@@ -348,8 +397,7 @@
             if (!cliente.value) return;
             const consulta = consultaContacto = new AbortController();
             try {
-                const parametros = new URLSearchParams({ id: cliente.value });
-                const respuesta = await fetch(`/ventas/documentos/opciones/contacto?${parametros}`, {signal: consulta.signal});
+                const respuesta = await fetch(`/ventas/documentos/cliente/${encodeURIComponent(cliente.value)}/contacto`, {signal: consulta.signal});
                 if (!respuesta.ok) return;
                 const datos = await respuesta.json();
                 if (consulta.signal.aborted) return;
@@ -382,6 +430,7 @@
         lineas.addEventListener('input', actualizarResumenCompra);
         const proveedor = formulario.elements.id_tercero;
         const editar = formulario.querySelector('[data-compra-editar-proveedor]');
+        prepararTercero(proveedor, '/compras/documentos/proveedores/vincular-persona', formulario.querySelector('[data-compra-crear-proveedor]'), editar);
         proveedor.addEventListener('change', () => {
             if (!editar) return;
             editar.hidden = !proveedor.value;

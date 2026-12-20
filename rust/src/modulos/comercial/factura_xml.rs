@@ -238,7 +238,7 @@ fn construir(
     Ok(xml)
 }
 
-fn campos(xml: &mut String, campos: &[(&str, &str)]) {
+pub(super) fn campos(xml: &mut String, campos: &[(&str, &str)]) {
     for (nombre, valor) in campos.iter().filter(|(_, valor)| !valor.trim().is_empty()) {
         write!(xml, "<{nombre}>{}</{nombre}>", escapar(valor)).unwrap();
     }

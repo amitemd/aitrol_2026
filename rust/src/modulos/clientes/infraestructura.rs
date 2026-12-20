@@ -350,6 +350,7 @@ pub(in crate::modulos) fn vincular_para_factura(
     empresa: u64,
     usuario: u64,
     entrada: &HashMap<String, String>,
+    mut datos_validados: Option<DatosCliente>,
 ) -> Result<(u64, String), ErrorVinculo> {
     use super::aplicacion::{validar, validar_identificacion, validar_perfil};
     let campo = |(clave, mensaje)| ErrorVinculo::Campo(clave, mensaje);
@@ -381,7 +382,10 @@ pub(in crate::modulos) fn vincular_para_factura(
             )?;
             (bloqueada.ok_or(ErrorVinculo::Escritura(ErrorEscritura::NoExiste))?, None)
         } else {
-            let datos = validar(entrada).map_err(campo)?;
+            let datos = match datos_validados.take() {
+                Some(datos) => datos,
+                None => validar(entrada).map_err(campo)?,
+            };
             validar_ciudad(tx, &datos).map_err(ErrorVinculo::Escritura)?;
             let campos: Vec<_> = datos.persona.iter()
                 .map(|(campo, valor)| (*campo, valor.as_deref()))
@@ -400,7 +404,10 @@ pub(in crate::modulos) fn vincular_para_factura(
                 let marca = marca(tx);
                 let perfil = match perfil {
                     Some(perfil) => perfil,
-                    None => validar_perfil(entrada).map_err(campo)?,
+                    None => match datos_validados.take() {
+                        Some(datos) => datos.perfil,
+                        None => validar_perfil(entrada).map_err(campo)?,
+                    },
                 };
                 super::super::empresas::insertar_id(tx, &format!(
                     "INSERT INTO erp_clientes (id_empresa,id_persona,activo,perfil,id_usuario_creacion,created_at,updated_at)

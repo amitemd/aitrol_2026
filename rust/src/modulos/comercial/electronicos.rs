@@ -23,6 +23,7 @@ use crate::{
 use super::{factura_xml, nota_credito, ride, sri, xml};
 
 mod consulta_clave;
+mod firma_local;
 
 pub(super) const RUTA: &str = "/tributario/comprobantes-electronicos";
 pub(super) const PERMISO: &str = "tributario.documentos.index";
@@ -119,6 +120,7 @@ impl Tipo {
 
 pub(super) fn rutas() -> Router<Estado> {
     Router::new()
+        .merge(firma_local::rutas())
         .route(RUTA, get(listado))
         .route("/ventas/documentos/{registro}/sri/consultar",post(consultar_factura_compatible))
         .route("/compras/retenciones/{registro}/emitir",post(emitir_retencion_compatible))
@@ -257,7 +259,17 @@ fn cargar(
     id: u64,
     bloquear: bool,
 ) -> Result<Documento, Error> {
-    let sucursal = s.sucursal()?;
+    cargar_en_ambito(db,s.empresa,s.sucursal()?,tipo,id,bloquear)
+}
+
+fn cargar_en_ambito(
+    db: &mut Conexion,
+    empresa: u64,
+    sucursal: u64,
+    tipo: Tipo,
+    id: u64,
+    bloquear: bool,
+) -> Result<Documento, Error> {
     let lock = if bloquear { " FOR UPDATE" } else { "" };
     let falta = || Error::Estado(StatusCode::NOT_FOUND);
     if tipo.guia() {
@@ -275,7 +287,7 @@ fn cargar(
         let fecha = sri::fecha_evento(db, "COALESCE(g.updated_at,g.created_at)");
         let (numero,clave,estado,generado,firmado,autorizado,mensajes,fecha_mensajes,tiene_respuesta_guia): Guia = db.exec_first(
             format!("SELECT g.numero_sri,g.clave_acceso,g.estado_sri,g.xml_generado,g.xml_firmado,g.xml_autorizado,g.mensajes_sri,{fecha},g.respuestas_sri IS NOT NULL
-                {GUIAS} AND g.id_operacion=? AND g.numero_sri IS NOT NULL{lock}"),(s.empresa,sucursal,id))?.ok_or_else(falta)?;
+                {GUIAS} AND g.id_operacion=? AND g.numero_sri IS NOT NULL{lock}"),(empresa,sucursal,id))?.ok_or_else(falta)?;
         let anulado = estado.as_deref() == Some("ANULADA_INTERNA");
         return Ok(Documento {
             numero,
@@ -296,7 +308,7 @@ fn cargar(
     let (numero,fecha,fiscal,anulado): (String,String,Option<String>,bool) = db.exec_first(
         format!("SELECT d.numero,{fecha},d.datos_factura,d.anulado_at IS NOT NULL FROM com_documentos d
             WHERE d.id_empresa=? AND d.id_sucursal=? AND d.id=? AND d.modulo=? AND d.tipo=?{lock}"),
-        (s.empresa,sucursal,id,tipo.modulo,tipo.seccion))?.ok_or_else(falta)?;
+        (empresa,sucursal,id,tipo.modulo,tipo.seccion))?.ok_or_else(falta)?;
     let fiscal: Value = fiscal
         .as_deref()
         .and_then(|datos| serde_json::from_str(datos).ok())
@@ -311,12 +323,12 @@ fn cargar(
         .map(str::to_owned);
     let firmado = db.exec_first(
         "SELECT xml_firmado FROM com_firmas_facturas WHERE id_empresa=? AND id_documento=?",
-        (s.empresa, id),
+        (empresa, id),
     )?;
     let evento: Option<(String,String,Option<String>)> = db.exec_first("SELECT estado,mensajes,xml_autorizado FROM com_sri_consultas
         WHERE id_empresa=? AND id_documento=?
         ORDER BY CASE WHEN estado='AUTORIZADO' AND xml_autorizado IS NOT NULL THEN 0
-            WHEN estado='AUTORIZADO' THEN 1 ELSE 2 END,id DESC LIMIT 1",(s.empresa,id))?;
+            WHEN estado='AUTORIZADO' THEN 1 ELSE 2 END,id DESC LIMIT 1",(empresa,id))?;
     let (mut estado, mensajes, autorizado) = evento
         .map_or((None, None, None), |(estado, mensajes, xml)| {
             (Some(estado), Some(mensajes), xml)
@@ -327,7 +339,7 @@ fn cargar(
                'EN_PROCESO','RECIBIDA','RECEPCION_CONFIRMADA','RECEPCION_INCIERTA','XML_INVALIDO',
                'NO_AUTORIZADO','RECEPCION_RECHAZADA','DEVUELTA','PENDIENTE_FIRMA'
              ) ORDER BY id DESC LIMIT 1",
-            (s.empresa, id),
+            (empresa, id),
         )?;
         if recepcion_en_espera(recepcion.as_deref()) {
             estado = recepcion;
@@ -462,7 +474,7 @@ fn ficha(
         ),
         (!matches!(tipo.codigo,"01" | "04") && d.firmado.is_some(), "firmado", "XML firmado"),
         (d.autorizado.is_some(), "autorizado", "Descargar XML"),
-        (matches!(tipo.codigo,"01" | "04") && d.autorizado.is_some(), "pdf", "Descargar PDF"),
+        (matches!(tipo.codigo,"01" | "03" | "04") && d.autorizado.is_some(), "pdf", "Descargar PDF"),
     ] {
         if visible {
             write!(
@@ -727,17 +739,29 @@ fn firmar(
     d: &mut Documento,
     estado: &Estado,
 ) -> Result<(), Error> {
+    firmar_comprobante(db,s.empresa,s.cuenta.usuario.id,tipo,id,d,estado)
+}
+
+fn firmar_comprobante(
+    db: &mut Conexion,
+    empresa: u64,
+    usuario: u64,
+    tipo: Tipo,
+    id: u64,
+    d: &mut Documento,
+    estado: &Estado,
+) -> Result<(), Error> {
     let certificado: String = db
         .exec_first(
             "SELECT certificado_cifrado FROM erp_identidad_empresas
         WHERE id_empresa=? AND certificado_cifrado IS NOT NULL",
-            (s.empresa,),
+            (empresa,),
         )?
         .ok_or(Error::Campo(
             "firma",
             "Sube el certificado PKCS#12 vigente en Configuración → Empresas.",
         ))?;
-    let xml = generado(db, s.empresa, tipo, id, d)?;
+    let xml = generado(db, empresa, tipo, id, d)?;
     validar_xml(tipo, &d.clave, &xml)?;
     let firmado = firma::firmar(
         &estado.raiz_proyecto,
@@ -749,18 +773,19 @@ fn firmar(
     validar_xml(tipo, &d.clave, &firmado)?;
     let marca = marca(db);
     if tipo.guia() {
-        db.exec_drop(&format!("UPDATE inv_guias_remision SET xml_firmado=?,updated_at={marca} WHERE id_empresa=? AND id_operacion=?"),(&firmado,s.empresa,id))?;
+        db.exec_drop(&format!("UPDATE inv_guias_remision SET xml_firmado=?,updated_at={marca} WHERE id_empresa=? AND id_operacion=?"),(&firmado,empresa,id))?;
     } else if d.firmado.is_some() {
         db.exec_drop(&format!("UPDATE com_firmas_facturas SET xml_firmado=?,id_usuario=?,firmado_at={marca} WHERE id_empresa=? AND id_documento=?"),
-            (&firmado,s.cuenta.usuario.id,s.empresa,id))?;
+            (&firmado,usuario,empresa,id))?;
     } else {
         db.exec_drop(&format!("INSERT INTO com_firmas_facturas (id_empresa,id_documento,id_usuario,xml_firmado,firmado_at) VALUES (?,?,?,?,{marca})"),
-            (s.empresa,id,s.cuenta.usuario.id,&firmado))?;
+            (empresa,id,usuario,&firmado))?;
     }
     d.firmado = Some(firmado);
-    registrar(
+    registrar_en_empresa(
         db,
-        s,
+        empresa,
+        usuario,
         tipo,
         id,
         sri::Resultado::nuevo("FIRMADO", "XML firmado con el certificado de la empresa."),
@@ -774,6 +799,17 @@ fn registrar(
     id: u64,
     resultado: sri::Resultado,
 ) -> Result<(), Error> {
+    registrar_en_empresa(db,s.empresa,s.cuenta.usuario.id,tipo,id,resultado)
+}
+
+fn registrar_en_empresa(
+    db: &mut Conexion,
+    empresa: u64,
+    usuario: u64,
+    tipo: Tipo,
+    id: u64,
+    resultado: sri::Resultado,
+) -> Result<(), Error> {
     let marca = marca(db);
     let mensajes = json!(resultado.mensajes).to_string();
     let respuestas = (!resultado.intercambios.is_empty()).then(|| {
@@ -782,10 +818,10 @@ fn registrar(
     });
     if tipo.guia() {
         db.exec_drop(&format!("UPDATE inv_guias_remision SET estado_sri=?,mensajes_sri=?,respuestas_sri=?,xml_autorizado=COALESCE(?,xml_autorizado),
-            updated_at={marca} WHERE id_empresa=? AND id_operacion=?"),(resultado.estado,mensajes,respuestas,resultado.xml,s.empresa,id))?;
+            updated_at={marca} WHERE id_empresa=? AND id_operacion=?"),(resultado.estado,mensajes,respuestas,resultado.xml,empresa,id))?;
     } else {
         db.exec_drop(&format!("INSERT INTO com_sri_consultas (id_empresa,id_documento,id_usuario,estado,mensajes,respuestas_sri,xml_autorizado,created_at)
-            VALUES (?,?,?,?,?,?,?,{marca})"),(s.empresa,id,s.cuenta.usuario.id,resultado.estado,mensajes,respuestas,resultado.xml))?;
+            VALUES (?,?,?,?,?,?,?,{marca})"),(empresa,id,usuario,resultado.estado,mensajes,respuestas,resultado.xml))?;
     }
     Ok(())
 }
@@ -989,7 +1025,7 @@ async fn archivo(
         move |db, s| {
             let tipo = Tipo::validar(&s, &tipo)?;
             let d = cargar(db, &s, tipo, id, false)?;
-            if archivo=="pdf" && matches!(tipo.codigo,"01" | "04") {
+            if archivo=="pdf" && matches!(tipo.codigo,"01" | "03" | "04") {
                 return d.autorizado.as_deref().and_then(ride::generar).map(super::sri::respuesta_pdf)
                     .ok_or(Error::Estado(StatusCode::NOT_FOUND));
             }

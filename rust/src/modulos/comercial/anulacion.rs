@@ -288,6 +288,29 @@ pub(super) fn anular_compra(
     id: u64,
     datos: &Value,
 ) -> Result<Option<bool>, Error> {
+    anular_compra_tipo(db,ambito,usuario,hoy,id,datos,"documentos")
+}
+
+pub(super) fn anular_liquidacion(
+    db: &mut Conexion,
+    ambito: &Ambito,
+    usuario: u64,
+    hoy: &str,
+    id: u64,
+    datos: &Value,
+) -> Result<Option<bool>, Error> {
+    anular_compra_tipo(db,ambito,usuario,hoy,id,datos,"liquidaciones")
+}
+
+fn anular_compra_tipo(
+    db: &mut Conexion,
+    ambito: &Ambito,
+    usuario: u64,
+    hoy: &str,
+    id: u64,
+    datos: &Value,
+    tipo: &'static str,
+) -> Result<Option<bool>, Error> {
     let motivo = motivo_compra(datos)?;
     db.escritura(|db| {
         super::compra::bloquear_contexto(db, ambito)?;
@@ -295,10 +318,16 @@ pub(super) fn anular_compra(
         let texto = db.sql("CHAR", "TEXT");
         let factura: Option<(String,bool,bool)> = db.exec_first(format!("SELECT CAST(f.fecha AS {texto}), f.anulado_at IS NOT NULL,
             EXISTS (SELECT 1 FROM com_facturas_recepciones v WHERE v.id_empresa=f.id_empresa AND v.id_factura=f.id)
-            FROM com_documentos f WHERE f.id_empresa=? AND f.id_sucursal=? AND f.id=? AND f.modulo='compras' AND f.tipo='documentos'
-            AND f.fecha BETWEEN ? AND ? FOR UPDATE"), (empresa,ambito.sucursal,id,format!("{}-01-01",ambito.periodo),format!("{}-12-31",ambito.periodo)))?;
+            FROM com_documentos f WHERE f.id_empresa=? AND f.id_sucursal=? AND f.id=? AND f.modulo='compras' AND f.tipo=?
+            AND f.fecha BETWEEN ? AND ? FOR UPDATE"), (empresa,ambito.sucursal,id,tipo,format!("{}-01-01",ambito.periodo),format!("{}-12-31",ambito.periodo)))?;
         let Some((fecha,anulada,cotejada)) = factura else { return Ok(None); };
         validar_fecha_anulacion(&fecha,anulada,hoy)?;
+        if tipo=="liquidaciones" && db.exec_first::<u64,_>("SELECT id FROM com_firmas_facturas WHERE id_empresa=? AND id_documento=?
+            UNION ALL SELECT id FROM com_sri_consultas WHERE id_empresa=? AND id_documento=? AND
+            (xml_autorizado IS NOT NULL OR estado IN ('FIRMADO','AUTORIZADO','RECEPCION_CONFIRMADA','RECEPCION_INCIERTA','EN_PROCESO','XML_INVALIDO','RECEPCION_RECHAZADA','NO_AUTORIZADO')) LIMIT 1",
+            (empresa,id,empresa,id))?.is_some() {
+            return Err(Error::Conflicto("Gestiona la anulación fiscal del comprobante firmado o enviado en el SRI."));
+        }
         if super::importaciones_compra_datos::documento_vinculado(db,empresa,id)? {
             return Err(Error::Conflicto("Retira el gasto del expediente de importación antes de anular la compra."));
         }

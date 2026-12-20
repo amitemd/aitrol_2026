@@ -42,9 +42,11 @@ pub(crate) struct Estado {
     cartera: [bool; 2],
     pub(crate) fiscal: crate::modulos::comercial::venta::Fiscal,
     pub(crate) sri_envio_produccion: bool,
+    pub(crate) sri_envio_pruebas: bool,
     #[cfg(test)]
     pub(crate) sri_simulado: Option<Arc<SimuladorSri>>,
     pub(crate) inicio_retencion: u32,
+    pub(crate) inicio_liquidacion: u32,
     pub(crate) inicio_guia_remision: u32,
     pub(crate) archivos_privados: std::path::PathBuf,
     pub(crate) raiz_proyecto: std::path::PathBuf,
@@ -390,9 +392,11 @@ async fn rutas_con_base(
             inicio: valor_fiscal("SRI_SECUENCIAL_INICIAL", "1").parse().unwrap_or_default(),
         },
         sri_envio_produccion: matches!(valor_fiscal("AITROL_SRI_ENVIO_PRODUCCION", "0").as_str(), "1" | "true"),
+        sri_envio_pruebas: matches!(valor_fiscal("SRI_ENVIO_FACTURAS_PRUEBAS", "false").as_str(), "1" | "true"),
         #[cfg(test)]
         sri_simulado: None,
         inicio_retencion: valor_fiscal("SRI_SECUENCIAL_RETENCION", "1").parse().unwrap_or_default(),
+        inicio_liquidacion: valor_fiscal("SRI_SECUENCIAL_LIQUIDACION", "1").parse().unwrap_or_default(),
         inicio_guia_remision: valor_fiscal("SRI_SECUENCIAL_GUIA_REMISION", "1").parse().unwrap_or_default(),
         archivos_privados: proyecto.join("storage/app/private"),
         raiz_proyecto: proyecto.to_path_buf(),
@@ -1176,9 +1180,11 @@ mod pruebas {
             cartera: [false; 2],
             fiscal: crate::modulos::comercial::venta::Fiscal { ambiente: 1, inicio: 1 },
             sri_envio_produccion: false,
+            sri_envio_pruebas: false,
             sri_simulado: None,
             inicio_guia_remision: 1,
             inicio_retencion: 1,
+            inicio_liquidacion: 1,
             archivos_privados: Default::default(),
             raiz_proyecto: std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."),
             cifrado_clinico: None,
@@ -1598,6 +1604,7 @@ mod pruebas {
         let servicios_sri = Arc::new(Mutex::new(Vec::new()));
         let recibir_xml = Arc::new(AtomicBool::new(false));
         let autorizar_xml = Arc::new(AtomicBool::new(false));
+        estado.sri_envio_pruebas = true;
         estado.sri_simulado = Some(Arc::new({
             let servicios = Arc::clone(&servicios_sri);
             let recibir = Arc::clone(&recibir_xml);
@@ -2624,6 +2631,134 @@ mod pruebas {
             assert!(pedir("GET",archivo,&sesion,"",200).contains("LIQ-SINTETICA"));
             assert!(pedir("GET",&format!("{archivo}/{liquidacion}"),&sesion,"",200).contains("factura-resumen"));
             pedir("GET",&format!("{archivo}/{liquidacion}"),&sesion_ajena,"",404);
+
+            let identidad_local=aitrol::fiscal::identidad(aitrol::fiscal::DatosEmision{
+                fecha:&fecha_factura,tipo:aitrol::fiscal::TipoDocumento::Factura,ruc:&ruc,ambiente:1,
+                establecimiento:"001",punto_emision:"002",secuencial:99,codigo_numerico:12345678,
+            }).unwrap();
+            let mut fiscal_local:serde_json::Value=serde_json::from_str(&fiscal).unwrap();
+            fiscal_local["clave_acceso"]=json!(identidad_local.clave_acceso);
+            let factura_local:u64=db.exec_first("INSERT INTO com_documentos (id_empresa,id_sucursal,modulo,tipo,numero,tercero,fecha,subtotal,impuesto,total,datos_factura)
+                VALUES (?,?,'ventas','documentos',?,'Comprador',?,1000,150,1150,?) RETURNING id",
+                (empresa,sucursal,&identidad_local.numero,&fecha_factura,fiscal_local.to_string())).unwrap().unwrap();
+            db.exec_drop("INSERT INTO com_lineas (id_empresa,id_documento,descripcion,cantidad,precio,tasa,subtotal,impuesto,total)
+                VALUES (?,?,'Servicio de certificación',1000,100000,1500,1000,150,1150)",(empresa,factura_local)).unwrap();
+            let local_web=format!("/ventas/documentos/{factura_local}/firma-local");
+            let local_api=format!("/api/v1/ventas/documentos/{factura_local}/firma-local");
+            let local_token=emitir(&mut db,&format!("firma-{sufijo}"),r#"["ventas:leer","ventas:escribir"]"#);
+            let local_lectura=emitir(&mut db,&format!("firma-lectura-{sufijo}"),r#"["ventas:leer"]"#);
+            let con_sucursal=|ruta:&str|format!("{ruta}?id_sucursal={sucursal}");
+            let cuerpo_local=|respuesta:String| -> serde_json::Value {
+                serde_json::from_str(respuesta.split_once("\r\n\r\n").unwrap().1).unwrap()
+            };
+            assert_eq!(cuerpo_local(pedir("GET",&con_sucursal(&local_api),&local_lectura,"",200))["data"]["estado"],"pendiente_firma");
+            pedir("POST",&con_sucursal(&local_api),&local_lectura,"{}",403);
+            pedir("POST",&local_web,&solo_lectura,"{}",403);
+            pedir("POST",&local_web,&sesion_ajena,"{}",404);
+            pedir("GET",&format!("{local_web}/xml"),&sesion,"",404);
+            pedir("POST",&format!("{local_web}/enviar"),&sesion,"{}",409);
+            let firmada=cuerpo_local(pedir("POST",&con_sucursal(&local_api),&local_token,"{}",200));
+            assert_eq!(firmada["data"]["estado"],"firmada_pendiente_envio");
+            assert!(firmada["data"]["firmado_at"].is_string());
+            pedir("POST",&local_web,&sesion,"",303);
+            let firma_web=pedir("GET",&format!("{local_web}/xml"),&sesion,"",200);
+            let firma_api=pedir("GET",&con_sucursal(&format!("{local_api}/xml")),&local_lectura,"",200);
+            assert!(firma_web.contains(&format!("factura-pruebas-{factura_local}-firmada.xml")) && firma_web.contains("private, no-store"));
+            assert_eq!(firma_web.split_once("\r\n\r\n").unwrap().1,firma_api.split_once("\r\n\r\n").unwrap().1);
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM com_firmas_facturas WHERE id_empresa=? AND id_documento=?",(empresa,factura_local)).unwrap(),Some(1));
+            let antes=servicios_sri.lock().unwrap().len();
+            autorizar_xml.store(false,Ordering::Relaxed);
+            recibir_xml.store(false,Ordering::Relaxed);
+            let ruta_envio_api=con_sucursal(&format!("{local_api}/enviar"));
+            let envio=cuerpo_local(pedir("POST",&ruta_envio_api,&local_token,"{}",200));
+            assert_eq!(envio["data"]["estado"],"recepcion_por_confirmar");
+            assert_eq!(servicios_sri.lock().unwrap().len(),antes+1);
+            recibir_xml.store(true,Ordering::Relaxed);
+            let envio=cuerpo_local(pedir("POST",&format!("{local_web}/enviar"),&sesion,"{}",200));
+            assert_eq!(envio["data"]["estado"],"enviada_pendiente_autorizacion");
+            assert_eq!(envio["data"]["resultado_consulta"],"SIN_RESPUESTA");
+            assert_eq!(servicios_sri.lock().unwrap().len(),antes+4);
+            autorizar_xml.store(true,Ordering::Relaxed);
+            let envio=cuerpo_local(pedir("POST",&ruta_envio_api,&local_token,"{}",200));
+            assert_eq!(envio["data"]["estado"],"autorizada");
+            assert_eq!(envio["data"]["resultado_consulta"],"AUTORIZADO");
+            assert_eq!(servicios_sri.lock().unwrap().len(),antes+5);
+            let envio=cuerpo_local(pedir("POST",&ruta_envio_api,&local_token,"{}",200));
+            assert_eq!(envio["data"]["estado"],"autorizada");
+            assert_eq!(servicios_sri.lock().unwrap().len(),antes+5);
+            let fiscal_produccion=json!({"clave_acceso":produccion.clave_acceso,"ambiente":"2"}).to_string();
+            db.exec_drop("UPDATE com_documentos SET datos_factura=? WHERE id_empresa=? AND id=?",(fiscal_produccion,empresa,factura_produccion)).unwrap();
+            pedir("POST",&format!("/ventas/documentos/{factura_produccion}/firma-local"),&sesion,"{}",409);
+            pedir("POST",&format!("/ventas/documentos/{factura_produccion}/firma-local/enviar"),&sesion,"{}",409);
+            assert_eq!(servicios_sri.lock().unwrap().len(),antes+5);
+
+            let formulario_liq=pedir("GET",&format!("{archivo}/crear"),&sesion,"",200);
+            assert!(formulario_liq.contains("Nueva liquidación de compra")&&formulario_liq.contains("liquidacion-compra.js"));
+            assert!(pedir("GET",&format!("{archivo}/opciones/tarifas?fecha={fecha_factura}"),&sesion,"{}",200).contains(r#""4":15"#));
+            db.exec_drop("UPDATE erp_empresas SET direccion='Matriz de prueba' WHERE id=?",(empresa,)).unwrap();
+            let retencion_compras=insertar(&mut db,"LC-RET-COMPRAS","pasivo",false);
+            reglas["retencion_compras"]=json!(retencion_compras);
+            db.exec_drop("UPDATE co_integraciones SET reglas=? WHERE id_empresa=?",(reglas.to_string(),empresa)).unwrap();
+            let alta_liq=json!({"id_sucursal":sucursal,"id_tercero":proveedor_ruc,"fecha":fecha_factura,"forma_pago":"20","plazo_dias":0,
+                "clave_operacion":"95e4b757-dabe-41e3-ba2f-af276c6f224f","lineas":[
+                {"descripcion":"Servicio liquidado","cantidad":"1","precio":"10.00","iva_codigo":4,"descuento":"0"},
+                {"id_producto":id_producto,"descripcion":"Bien liquidado","cantidad":"1","precio":"4.00","iva_codigo":4,"descuento":"0"}]});
+            let mut incorrecta=alta_liq.clone();incorrecta["lineas"][0]["iva_codigo"]=json!(99);
+            pedir("POST",archivo,&sesion,&incorrecta.to_string(),422);
+            let bodega_liq:u64=db.exec_first("SELECT id FROM inv_bodegas WHERE id_empresa=? AND activo AND es_principal LIMIT 1",(empresa,)).unwrap().unwrap();
+            let stock_antes:u64=db.exec_first("SELECT COALESCE((SELECT cantidad FROM inv_existencias WHERE id_empresa=? AND id_bodega=? AND id_producto=?),0)",(empresa,bodega_liq,id_producto)).unwrap().unwrap();
+            let alta=cuerpo_local(pedir("POST",archivo,&sesion,&alta_liq.to_string(),201));
+            let nueva_liq=alta["data"]["id"].as_u64().unwrap();
+            let asiento_liq=alta["data"]["id_asiento"].as_u64().unwrap();
+            assert_eq!(db.exec_first::<(u64,u64,u64),_>("SELECT subtotal,impuesto,total FROM com_documentos WHERE id_empresa=? AND id=? AND tipo='liquidaciones' AND emisor=0",(empresa,nueva_liq)).unwrap(),Some((1400,210,1610)));
+            let partidas:Vec<(u64,u64,u64)>=db.exec("SELECT id_cuenta,debe,haber FROM co_lineas WHERE id_empresa=? AND id_asiento=?",(empresa,asiento_liq)).unwrap();
+            assert!(partidas.contains(&(gasto,1000,0))&&partidas.contains(&(inventario_compra,400,0))&&partidas.contains(&(impuesto_compras,210,0))&&partidas.contains(&(por_pagar,0,1610)));
+            assert_eq!(db.exec_first::<u64,_>("SELECT id_bodega FROM com_documentos WHERE id_empresa=? AND id=?",(empresa,nueva_liq)).unwrap(),Some(bodega_liq));
+            assert_eq!(db.exec_first::<u64,_>("SELECT cantidad FROM inv_existencias WHERE id_empresa=? AND id_bodega=? AND id_producto=?",(empresa,bodega_liq,id_producto)).unwrap(),Some(stock_antes+1000));
+            let api_liq=emitir(&mut db,&format!("liquidacion-{sufijo}"),r#"["proveedores:escribir"]"#);
+            assert_eq!(cuerpo_local(pedir("POST","/api/v1/proveedores/documentos/liquidaciones-de-compra",&api_liq,&alta_liq.to_string(),201)),alta);
+            let mut diferente=alta_liq.clone();diferente["lineas"][0]["precio"]=json!("11");
+            pedir("POST",archivo,&sesion,&diferente.to_string(),409);
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM co_asientos WHERE id_empresa=? AND id_origen=? AND origen='comercial.documento'",(empresa,nueva_liq)).unwrap(),Some(1));
+            assert_eq!(db.exec_first::<u64,_>("SELECT cantidad FROM inv_existencias WHERE id_empresa=? AND id_bodega=? AND id_producto=?",(empresa,bodega_liq,id_producto)).unwrap(),Some(stock_antes+1000));
+            let ruta_liq=format!("{bandeja}/liquidaciones/{nueva_liq}");
+            let xml_liq=pedir("GET",&format!("{ruta_liq}/xml/generado"),&sesion,"",200);
+            assert!(xml_liq.contains("<liquidacionCompra")&&xml_liq.contains("<codDoc>03</codDoc>")&&xml_liq.contains("<importeTotal>16.10</importeTotal>"));
+            pedir("GET",&format!("{ruta_liq}/xml/generado"),&sesion_ajena,"",404);
+            pedir("POST",&format!("{ruta_liq}/accion/firmar"),&sesion,"{}",200);
+            assert!(pedir("GET",&format!("{ruta_liq}/xml/firmado"),&sesion,"",200).contains("<ds:Signature"));
+            pedir("POST",&format!("{ruta_liq}/accion/reprocesar"),&sesion,"{}",200);
+            pedir("POST",&format!("{ruta_liq}/accion/consultar"),&sesion,"{}",200);
+            assert!(pedir("GET",&format!("{ruta_liq}/xml/autorizado"),&sesion,"",200).contains("AUTORIZADO"));
+            assert!(pedir("GET",&format!("{ruta_liq}/xml/pdf"),&sesion,"",200).contains("%PDF-1.4"));
+            let pago_liq=format!("/proveedores/pagos/{nueva_liq}");
+            let pago=json!({"id_cuenta":banco,"fecha":fecha_factura,"importe":"14.00","referencia":"Pago liquidación de prueba","clave_operacion":"9c844a3b-aedc-4552-b276-984fe2aa766e"});
+            assert!(pedir("GET",&format!("/proveedores/{proveedor_ruc}/estado-de-cuenta"),&sesion,"",200).contains(alta["data"]["numero"].as_str().unwrap()));
+            assert!(pedir("POST",&pago_liq,&sesion,&pago.to_string(),409).contains("retención de IVA"));
+            let origen_ret=format!("/compras/retenciones/crear?origen={nueva_liq}");
+            assert!(pedir("GET",&origen_ret,&sesion,"",200).contains(alta["data"]["numero"].as_str().unwrap()));
+            let ret_liq=json!({"id_documento_origen":nueva_liq,"fecha":fecha_factura,"codigo_sustento":"01","parte_relacionada":"NO","lineas":[{"tipo_retencion":"iva","codigo_retencion":"3","porcentaje_retencion":"100.00"}]});
+            let ret=cuerpo_local(pedir("POST","/compras/retenciones",&sesion,&ret_liq.to_string(),200));
+            let id_ret=ret["data"]["id"].as_u64().unwrap();
+            let xml_ret=pedir("GET",&format!("{bandeja}/retenciones/{id_ret}/xml/generado"),&sesion,"",200);
+            assert!(xml_ret.contains("<codDocSustento>03</codDocSustento>")&&xml_ret.contains("<valorRetenido>2.10</valorRetenido>"));
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM co_asientos WHERE id_empresa=? AND id_origen=? AND origen='comercial.documento'",(empresa,id_ret)).unwrap(),Some(1));
+            pedir("POST",&pago_liq,&sesion,&pago.to_string(),201);
+            let motivo_liq=r#"{"motivo":"Corrección de liquidación de prueba"}"#;
+            pedir("POST",&format!("{archivo}/{nueva_liq}/anular"),&sesion,motivo_liq,409);
+            let ajuste_liq=insertar(&mut db,"LC-AJUSTE","gasto",false);
+            reglas["ajustes_inventario"]=json!(ajuste_liq);
+            db.exec_drop("UPDATE co_integraciones SET reglas=? WHERE id_empresa=?",(reglas.to_string(),empresa)).unwrap();
+            let stock_previo:u64=db.exec_first("SELECT cantidad FROM inv_existencias WHERE id_empresa=? AND id_bodega=? AND id_producto=?",(empresa,bodega_liq,id_producto)).unwrap().unwrap();
+            let borrador_liq=json!({"id_tercero":proveedor_ruc,"fecha":fecha_factura,"forma_pago":"20","clave_operacion":"317f5b53-f554-4d11-ad76-e7b7fa7aec32",
+                "lineas":[{"id_producto":id_producto,"descripcion":"Prueba de reversión","cantidad":"1","precio":"4.00","iva_codigo":0}]});
+            let borrador=cuerpo_local(pedir("POST",archivo,&sesion,&borrador_liq.to_string(),201))["data"]["id"].as_u64().unwrap();
+            assert!(pedir("GET",&format!("{archivo}/{borrador}/anular"),&sesion,"",200).contains("Confirmar anulación"));
+            pedir("POST",&format!("{archivo}/{borrador}/anular"),&sesion_ajena,motivo_liq,404);
+            pedir("POST",&format!("{archivo}/{borrador}/anular"),&sesion,motivo_liq,200);
+            assert_eq!(db.exec_first::<u64,_>("SELECT cantidad FROM inv_existencias WHERE id_empresa=? AND id_bodega=? AND id_producto=?",(empresa,bodega_liq,id_producto)).unwrap(),Some(stock_previo));
+            assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM co_asientos WHERE id_empresa=? AND id_origen=? AND origen='comercial.anulacion'",(empresa,borrador)).unwrap(),Some(1));
+            pedir("POST",&format!("{archivo}/{borrador}/anular"),&sesion,motivo_liq,409);
         }).await.unwrap();
         servidor.abort();
     }
