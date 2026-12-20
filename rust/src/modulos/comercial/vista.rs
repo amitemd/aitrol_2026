@@ -56,6 +56,7 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
         (Registro::RetencionVenta, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/ventas/retenciones/crear" data-workspace-link="ventas.retenciones.create" data-workspace-label="Nueva retención recibida" data-workspace-forward aria-label="Nueva retención recibida" title="Nueva retención recibida"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva retención</span></a>"#,
         (Registro::OrdenCompra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/ordenes-compra/crear" data-workspace-link="compras.ordenes-compra.create" data-workspace-label="Nueva orden de compra" data-workspace-forward aria-label="Nueva orden de compra"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva orden de compra</span></a>"#,
         (Registro::NotaCreditoVenta, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/ventas/notas-credito/crear" data-workspace-link="ventas.notas-credito.create" data-workspace-label="Nueva nota de crédito" data-workspace-forward aria-label="Nueva nota de crédito" title="Nueva nota de crédito"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva nota de crédito</span></a>"#,
+        (Registro::NotaCreditoCompra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/notas-credito/crear" data-workspace-link="compras.notas-credito.create" data-workspace-label="Nueva nota de crédito" data-workspace-forward aria-label="Nueva nota de crédito" title="Nueva nota de crédito"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva nota de crédito</span></a>"#,
         (Registro::NotaDebitoVenta, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/ventas/notas-debito/crear" data-workspace-link="ventas.notas-debito.create" data-workspace-label="Nueva nota de débito" data-workspace-forward aria-label="Nueva nota de débito" title="Nueva nota de débito"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva nota de débito</span></a>"#,
         (Registro::NotaDebitoCompra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/notas-debito/crear" data-workspace-link="compras.notas-debito.create" data-workspace-label="Registrar nota de débito" data-workspace-forward aria-label="Registrar nota de débito" title="Registrar nota de débito"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Registrar nota de débito</span></a>"#,
         _ => "",
@@ -321,11 +322,12 @@ fn menu_documento(registro:Registro,ruta:&str,d:&Documento,acciones:&Acciones)->
         Registro::RetencionCompra|Registro::RetencionVenta=>true,
         Registro::Compra|Registro::CotizacionVenta=>true,
         Registro::OrdenCompra=>true,
+        Registro::NotaCreditoVenta|Registro::NotaDebitoVenta|Registro::NotaDebitoCompra=>!d.acciones.xml,
         _=>false,
     };
     if acciones.actualizar && anulable && !d.anulado {
         if !menu.is_empty(){menu.push_str(r#"<hr class="dropdown-divider my-1">"#);}
-        let etiqueta=match registro { Registro::Venta|Registro::Compra =>"Anular factura", Registro::OrdenCompra=>"Anular orden", Registro::CotizacionVenta=>"Anular cotización", _=>"Anular retención" };
+        let etiqueta=match registro { Registro::Venta|Registro::Compra =>"Anular factura", Registro::OrdenCompra=>"Anular orden", Registro::CotizacionVenta=>"Anular cotización",Registro::NotaCreditoVenta|Registro::NotaDebitoVenta|Registro::NotaDebitoCompra=>"Anular nota", _=>"Anular retención" };
         agregar(&mut menu,&format!("{base}/anular"),etiqueta,"bi-x-circle",false);
     }
     crate::modulos::clientes::presentacion::menu_contextual(&format!("acciones-comercial-{id}"),&menu)
@@ -579,7 +581,7 @@ pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)], exte
         <header class="factura-cabecera"><div>
           <a href="/ventas/documentos" data-workspace-link="ventas.documentos.index" data-workspace-label="Lista de ventas" data-workspace-forward><i class="bi bi-arrow-left" aria-hidden="true"></i> Lista de ventas</a>
           <h1>Nueva factura</h1><p>Período {periodo} · USD</p>
-        </div></header>
+        </div><a class="btn btn-outline-primary" href="/ventas/facturas-recurrentes"><i class="bi bi-arrow-repeat me-1"></i>Facturas recurrentes</a></header>
         <form class="factura-distribucion" method="post" action="/ventas/documentos" data-venta-nativa data-formulario-extension>
           <div class="factura-cuerpo">
             <div class="alert alert-danger mb-0" role="alert" data-compra-error hidden></div>
@@ -631,6 +633,8 @@ pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)], exte
                   <input id="factura-plazo" name="plazo_dias" type="number" class="form-control" min="0" max="3650" value="0"></div>
                 <div class="col-12"><label class="form-label" for="factura-observacion">Observación <span class="text-body-secondary fw-normal">opcional</span></label>
                   <textarea id="factura-observacion" name="observacion" class="form-control" maxlength="500" rows="2"></textarea></div>
+                <div class="col-md-6"><label class="form-label" for="factura-frecuencia">Repetir factura</label><select id="factura-frecuencia" name="frecuencia" class="form-select"><option value="">Sin programación</option><option value="semanal">Semanal</option><option value="mensual">Mensual</option><option value="anual">Anual</option></select></div>
+                <div class="col-md-6"><label class="form-label" for="factura-primera-fecha">Primera fecha programada</label><input id="factura-primera-fecha" name="primera_fecha" type="date" class="form-control"><div class="form-text">Solo para facturas recurrentes.</div></div>
                 <div class="col-12">
                   <div class="d-flex flex-wrap align-items-center gap-2 mb-2"><span class="form-label mb-0">Datos adicionales</span>
                     <button type="button" class="btn btn-sm btn-outline-primary" data-venta-adicional-agregar><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Agregar dato</button></div>
@@ -1078,6 +1082,7 @@ pub fn formulario_anulacion(registro: Registro, ruta: &str, detalle: &Detalle) -
         Registro::Compra if detalle.compra_cotejada => ("Anular compra cotejada", "La anulación libera las cantidades aplicadas a las recepciones y revierte el asiento de compra."),
         Registro::Compra => ("Anular compra", "La anulación revierte el asiento contable y retira las unidades recibidas de su bodega. Si el costo cambió, se contabiliza la diferencia de valoración."),
         Registro::DevolucionCompra => ("Anular devolución", "La anulación devuelve las unidades a su bodega, habilita el saldo para devolver y revierte el asiento de la nota de crédito."),
+        Registro::NotaCreditoVenta|Registro::NotaDebitoVenta|Registro::NotaDebitoCompra => ("Anular nota", "La anulación interna está disponible antes de la firma o el envío fiscal. Se libera el ajuste de cartera y se revierte el asiento cuando corresponda."),
         _ => ("Anular factura", "La anulación repone los productos en su bodega y revierte el asiento contable."),
     };
     if registro.origen().0 == "ventas" {

@@ -213,6 +213,9 @@ pub(super) async fn rectificar_desembolso(
             let (original, numero_asiento, fecha_original, flujo_original): (u64, u64, String, Option<String>) = db.exec_first(
                 format!("SELECT id,numero,CAST(fecha AS {tipo_fecha}),flujo FROM co_asientos WHERE id_empresa=? AND origen=? AND id_origen=? AND id_reversa_de IS NULL FOR UPDATE"), (a.empresa, PRESTAMO, id))?
                 .ok_or(Error::Conflicto("No se encontró el desembolso contabilizado."))?;
+            if flujo_original.as_deref()==Some("apertura"){
+                return Err(Error::Conflicto("Este préstamo corresponde a un saldo inicial. Revisa su asiento de apertura en Contabilidad."));
+            }
             if original != esperado || fecha == fecha_original || db.exec_first::<u64,_>("SELECT id FROM co_asientos WHERE id_empresa=? AND id_reversa_de=?", (a.empresa, original))?.is_some() {
                 return Err(Error::Conflicto("El asiento cambió o la fecha coincide. Actualiza el plan de cuotas."));
             }
@@ -469,9 +472,10 @@ pub(super) fn panel_prestamo(
         html.push_str(&enlace(s, j));
         let hoy = crate::modulos::panel::infraestructura::fecha(db)?.0;
         let tipo_fecha = db.sql("CHAR", "TEXT");
-        let fecha_entrega: String = db.exec_first(format!("SELECT CAST(fecha AS {tipo_fecha}) FROM co_asientos WHERE id_empresa=? AND id=?",), (a.empresa,j.0))?.ok_or(Error::Conflicto("No se encontró el asiento de desembolso."))?;
-        write!(html, "<p class=\"small mt-2\">Fecha contable del desembolso: {}</p>", e(&fecha_entrega)).unwrap();
-        if saldo == numero(p,"importe") as u64 && acceso(s).is_ok() && s.cuenta.permiso("rrhh.prestamos.index", "actualizar") {
+        let (fecha_entrega,flujo):(String,Option<String>)=db.exec_first(format!("SELECT CAST(fecha AS {tipo_fecha}),flujo FROM co_asientos WHERE id_empresa=? AND id=?",), (a.empresa,j.0))?.ok_or(Error::Conflicto("No se encontró el asiento del préstamo."))?;
+        let apertura=flujo.as_deref()==Some("apertura");
+        write!(html, "<p class=\"small mt-2\">{} {}</p>",if apertura{"Fecha del saldo inicial:"}else{"Fecha contable del desembolso:"},e(&fecha_entrega)).unwrap();
+        if !apertura && saldo == numero(p,"importe") as u64 && acceso(s).is_ok() && s.cuenta.permiso("rrhh.prestamos.index", "actualizar") {
             write!(html,r#"<details class="mt-2"><summary>Rectificar fecha del desembolso</summary>
             <form method="post" action="/rrhh/prestamos/{id}/rectificar-desembolso" class="mt-3">
             <input type="hidden" name="asiento_original" value="{}">

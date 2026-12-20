@@ -941,8 +941,10 @@ fn listado(
     html.push_str("</div>");
     if seccion == Seccion::Cuentas && sesion.cuenta.usuario.administrador {
         html.push_str(r#"<div class="container-fluid mt-2">
-            <a class="btn btn-sm btn-outline-secondary" href="/configuraciones/importaciones">
-            <i class="bi bi-arrow-left me-1" aria-hidden="true"></i> Volver a Importaciones</a></div>"#);
+            <div class="d-flex flex-wrap gap-2"><a class="btn btn-sm btn-outline-primary" href="/caja-bancos/saldos-iniciales"><i class="bi bi-bank me-1"></i> Saldos iniciales de bancos</a>
+            <a class="btn btn-sm btn-outline-primary" href="/caja-bancos/cajas/saldos-iniciales"><i class="bi bi-cash-stack me-1"></i> Saldos iniciales de cajas</a>
+            <a class="btn btn-sm btn-outline-primary" href="/caja-bancos/obligaciones-bancarias/saldos-iniciales"><i class="bi bi-credit-card me-1"></i> Obligaciones bancarias</a>
+            <a class="btn btn-sm btn-outline-secondary" href="/configuracion/importaciones">Importaciones</a></div></div>"#);
     }
     write!(html,r#"</div><div class="app-content"><div class="container-fluid"><div class="card clientes-directorio" data-ajax-list>
         <form action="{ruta}" data-ajax-search method="GET" class="row g-2 align-items-end m-0 p-3 border-bottom" role="search">

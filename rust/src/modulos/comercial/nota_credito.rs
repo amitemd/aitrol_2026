@@ -5,7 +5,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Redirect, Response},
-    routing::get,
+    routing::{get, post},
 };
 use serde_json::{Value, json};
 
@@ -48,6 +48,7 @@ fn error_comercial(error: compra::Error) -> Error {
 pub(super) fn rutas() -> Router<Estado> {
     Router::new()
         .route("/ventas/notas-credito/crear", get(elegir_factura))
+        .route("/ventas/notas-credito", post(guardar_desde_lista))
         .route("/ventas/notas-credito/opciones/{catalogo}", get(opciones_factura))
         .route(
         "/ventas/documentos/{id}/nota-credito",
@@ -295,6 +296,15 @@ async fn guardar(
         Ok(datos) => datos,
         Err(r) => return r,
     };
+    guardar_respuesta(estado,headers,Some(id),datos).await
+}
+
+async fn guardar_desde_lista(State(estado):State<Estado>,headers:HeaderMap,req:Request)->Response {
+    let datos=match administracion::datos(req).await {Ok(datos)=>datos,Err(r)=>return r};
+    guardar_respuesta(estado,headers,None,datos).await
+}
+
+async fn guardar_respuesta(estado:Estado,headers:HeaderMap,id:Option<u64>,datos:Value)->Response {
     let configuracion = estado.clone();
     administracion::ejecutar(
         estado,
@@ -303,9 +313,12 @@ async fn guardar(
         true,
         move |db, s| {
             let a = ambito(&s, db)?;
-            let nota = db.escritura(|db| {
-                preparar(db, &a, s.cuenta.usuario.id, id, &datos, &configuracion)
-            })?;
+            if datos["credito_total"]==true&&!s.cuenta.permiso(VENTA,"actualizar") {
+                return Err(Error::Estado(StatusCode::FORBIDDEN));
+            }
+            let id=id.or_else(||administracion::entero(&datos["id_documento_origen"]))
+                .ok_or(Error::Campo("id_documento_origen","Selecciona la factura de sustento."))?;
+            let nota = registrar(db,&a,s.cuenta.usuario.id,id,&datos,&configuracion)?;
             let url = format!("/tributario/comprobantes-electronicos/notas-credito/{nota}");
             Ok(if s.json {
                 (
@@ -319,6 +332,21 @@ async fn guardar(
         },
     )
     .await
+}
+
+pub(super) fn registrar(db:&mut Conexion,a:&Ambito,usuario:u64,id:u64,datos:&Value,estado:&Estado)->Result<u64,Error> {
+    let mut datos=datos.clone();
+    if datos["alcance"].is_null() && matches!(&datos["credito_total"],Value::Bool(true)) {
+        datos["alcance"]=json!("total");
+    }
+    if datos["motivo"].is_null() {
+        datos["motivo"]=datos["observacion"].clone();
+    }
+    let (hoy,_)=infraestructura::fecha(db)?;
+    if datos["fecha"].as_str().is_some_and(|fecha|fecha!=hoy) {
+        return Err(Error::Campo("fecha","La nota electrónica se emite con la fecha actual."));
+    }
+    db.escritura(|db| preparar(db,a,usuario,id,&datos,estado))
 }
 
 fn preparar(

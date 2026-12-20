@@ -101,6 +101,9 @@ pub(super) fn listado(
         )
         .unwrap();
     }
+    if s.clave=="prestamos"&&sesion.cuenta.usuario.administrador {
+        html.push_str(r#"<a class="btn btn-outline-primary" href="/rrhh/prestamos/saldos-iniciales"><i class="bi bi-wallet2 me-1"></i>Saldos iniciales de préstamos</a>"#);
+    }
     if matches!(s.clave, "empleados" | "incorporacion") && sesion.cuenta.permiso("rrhh.incorporacion.index", "leer") {
         html.push_str(r#"<a class="btn btn-outline-primary" href="/rrhh/liquidaciones" data-workspace-link="rrhh.liquidaciones.index" data-workspace-label="Liquidaciones de empleados" data-workspace-forward>Liquidaciones de empleados</a>"#);
     }

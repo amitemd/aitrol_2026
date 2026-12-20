@@ -111,7 +111,7 @@ pub fn rutas() -> Router<Estado> {
         .route("/configuraciones/formularios-dinamicos/predeterminados/{base}/opciones/{campo}", get(opciones_predeterminadas))
         .route(
             "/configuraciones/formularios-dinamicos/{id}",
-            post(actualizar),
+            post(actualizar).put(actualizar),
         )
         .route(
             "/configuraciones/formularios-dinamicos/{id}/editar",

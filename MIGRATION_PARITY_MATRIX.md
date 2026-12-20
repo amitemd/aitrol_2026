@@ -1,5 +1,19 @@
 # Matriz de paridad HTTP
 
+## Aperturas contables y nuevas coincidencias comerciales · 20 de diciembre de 2026
+
+| Flujo nativo | Evidencia |
+| --- | --- |
+| GET `/configuracion/importaciones/datos/{clase}/plantilla-excel` | Nueve libros XLSX con instrucciones y encabezados compatibles con el importador nativo. |
+| GET/POST `/configuracion/importaciones/datos/{clase}/manual` y GET `/configuracion/importaciones/datos/{clase}/opciones/{campo}` | Registro manual con catálogos de empresa/sucursal y preparación de un lote de revisión. |
+| POST `/configuracion/importaciones/datos/{clase}/{id}/confirmar` | Cartera, bancos, cajas, activos, medicamentos, préstamos a empleados, obligaciones y otros saldos. Confirmación atómica y reintentos idempotentes, con asientos de apertura. |
+| GET `/contabilidad/saldos-iniciales` y accesos desde los módulos | Acceso al catálogo de aperturas y la carga Excel por tipo. |
+| API de ventas, notas, devoluciones y cotejo de recepciones | Reutilización de los motores de documentos y cotejo existentes, con permisos, ámbito de empresa y sucursal. Revisión de contratos históricos pendiente. |
+| GET/POST `/ventas/facturas-recurrentes/borradores/{borrador}`, GET `/ventas/facturas-recurrentes` y POST `/{recurrencia}/estado` | Listados, programación, pausa, reanudación y emisión del borrador mediante el motor de ventas. Edición integral del borrador histórico pendiente. |
+| PUT `/configuraciones/formularios-dinamicos/{id}`, GET `/ventas/retenciones/recibida` y rutas de anulación de notas | Conexión con los manejadores nativos correspondientes. |
+
+La auditoría estructural alcanza 1.035/1.070 entradas de Laravel (96,7 %), con 35 pendientes. Las aperturas nuevas amplían la operación de Rust independientemente de las coincidencias con Laravel.
+
 ## Notas electrónicas y guías de remisión · 20 de diciembre de 2026
 
 | Flujo nativo | Evidencia |

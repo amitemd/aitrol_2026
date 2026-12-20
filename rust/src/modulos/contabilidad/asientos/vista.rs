@@ -14,12 +14,16 @@ pub(super) fn listado(
     limite: u64,
     periodo: u16,
     crear: bool,
+    apertura: bool,
 ) -> String {
-    let alta = if crear {
+    let mut alta = if crear {
         format!(r#"<a href="{RUTA_ASIENTOS}/crear" class="btn btn-primary"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nuevo asiento</a>"#)
     } else {
         String::new()
     };
+    if apertura {
+        alta=format!(r#"<div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-primary" href="/contabilidad/saldos-iniciales"><i class="bi bi-journal-plus me-1"></i>Saldos iniciales</a>{alta}</div>"#);
+    }
     let mut html = cabecera_listado("Asientos contables", &format!("Período {periodo} · USD"), "bi-journal-text", &alta);
     write!(html,r#"<section class="card clientes-directorio">
         <div class="card-header bg-body p-3 d-flex flex-wrap gap-3 align-items-center justify-content-between">

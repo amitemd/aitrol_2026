@@ -72,6 +72,8 @@ pub fn rutas() -> axum::Router<Estado> {
     .merge(super::electronicos::rutas())
     .merge(super::nota_credito::rutas())
     .merge(super::nota_debito::rutas())
+    .merge(super::devolucion::rutas())
+    .merge(super::recurrencias::rutas())
     .merge(super::cotizaciones::rutas())
     .route("/ventas/cotizaciones/{id}/anular", get(formulario_anulacion_cotizacion).post(anular_cotizacion).layer(DefaultBodyLimit::max(4096)))
     .route("/compras/retenciones/crear", get(formulario_retencion))
@@ -81,6 +83,7 @@ pub fn rutas() -> axum::Router<Estado> {
     .route("/compras/retenciones/{id}/anular", get(formulario_anulacion_retencion).post(anular_retencion).layer(DefaultBodyLimit::max(4096)))
     .route("/compras/retenciones", post(guardar_retencion).layer(DefaultBodyLimit::max(128 * 1024)))
     .route("/ventas/retenciones/crear", get(formulario_retencion_recibida))
+    .route("/ventas/retenciones/recibida", get(formulario_retencion_recibida))
     .route("/ventas/retenciones/opciones/{catalogo}", get(opciones_retencion_recibida))
     .route("/ventas/retenciones/catalogo", get(catalogo_retenciones_recibidas))
     .route("/ventas/retenciones/{id}/xml", get(xml_retencion_recibida))
@@ -106,6 +109,9 @@ pub fn rutas() -> axum::Router<Estado> {
     .route("/compras/documentos/{id}/devoluciones", get(seguimiento_devolucion).post(guardar_devolucion).layer(DefaultBodyLimit::max(32 * 1024)))
     .route("/compras/documentos/{id}/anular", get(formulario_anular_compra).post(anular_compra).layer(DefaultBodyLimit::max(4096)))
     .route("/compras/notas-credito/{id}/anular", get(formulario_anular_devolucion).post(anular_devolucion).layer(DefaultBodyLimit::max(4096)))
+    .route("/ventas/notas-credito/{id}/anular",get(|s,h,p|formulario_anular_nota(s,h,p,Registro::NotaCreditoVenta)).post(|s,h,p,r|anular_nota(s,h,p,r,Registro::NotaCreditoVenta)))
+    .route("/ventas/notas-debito/{id}/anular",get(|s,h,p|formulario_anular_nota(s,h,p,Registro::NotaDebitoVenta)).post(|s,h,p,r|anular_nota(s,h,p,r,Registro::NotaDebitoVenta)))
+    .route("/compras/notas-debito/{id}/anular",get(|s,h,p|formulario_anular_nota(s,h,p,Registro::NotaDebitoCompra)).post(|s,h,p,r|anular_nota(s,h,p,r,Registro::NotaDebitoCompra)))
     .route("/compras/documentos/crear", get(formulario_compra))
     .route("/compras/documentos/opciones/{catalogo}", get(opciones_compra))
     .route("/compras/documentos/importar-xml", post(revisar_xml_compra).layer(DefaultBodyLimit::max(3 * 1024 * 1024)))
@@ -316,7 +322,11 @@ async fn descargar_xml_compra(State(estado): State<Estado>, headers: HeaderMap, 
     atender(estado, headers, Registro::Compra, compra::RUTA_COMPRA, Peticion::XmlCompra(id)).await
 }
 
-async fn formulario_venta(State(estado): State<Estado>, headers: HeaderMap) -> Response {
+async fn formulario_venta(State(estado): State<Estado>, headers: HeaderMap, Query(q):Query<HashMap<String,String>>) -> Response {
+    if let Some(borrador)=q.get("borrador") {
+        let Some(id)=id_documento(borrador) else{return StatusCode::NOT_FOUND.into_response()};
+        return axum::response::Redirect::to(&format!("/ventas/facturas-recurrentes/borradores/{id}")).into_response();
+    }
     atender(estado, headers, Registro::Venta, venta::RUTA_VENTA, Peticion::FormularioVenta).await
 }
 
@@ -524,6 +534,24 @@ async fn anular_retencion(State(estado): State<Estado>, headers: HeaderMap, Path
 
 async fn anular_venta(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>, req: Request) -> Response {
     recibir_anulacion(estado, headers, &id, req, Registro::Venta, venta::RUTA_VENTA).await
+}
+
+fn ruta_nota(registro:Registro)->&'static str {
+    match registro {
+        Registro::NotaCreditoVenta=>"/ventas/notas-credito",
+        Registro::NotaDebitoVenta=>"/ventas/notas-debito",
+        Registro::NotaDebitoCompra=>"/compras/notas-debito",
+        _=>unreachable!("registro de nota"),
+    }
+}
+
+async fn formulario_anular_nota(State(estado):State<Estado>,headers:HeaderMap,Path(id):Path<String>,registro:Registro)->Response {
+    let Some(id)=id_documento(&id) else{return StatusCode::NOT_FOUND.into_response()};
+    atender(estado,headers,registro,ruta_nota(registro),Peticion::FormularioAnulacion(id)).await
+}
+
+async fn anular_nota(State(estado):State<Estado>,headers:HeaderMap,Path(id):Path<String>,req:Request,registro:Registro)->Response {
+    recibir_anulacion(estado,headers,&id,req,registro,ruta_nota(registro)).await
 }
 
 async fn recibir_anulacion(
@@ -1151,6 +1179,10 @@ async fn atender(
                     Registro::RetencionVenta => (anulacion::anular_retencion_recibida(&mut db,&ambito,id,&hoy,documento,&datos), "Retención anulada."),
                     Registro::Compra => (anulacion::anular_compra(&mut db,&ambito,id,&hoy,documento,&datos), "Compra anulada."),
                     Registro::DevolucionCompra => (anulacion::anular_devolucion_compra(&mut db,&ambito,id,&hoy,documento,&datos), "Devolución anulada."),
+                    Registro::NotaCreditoVenta|Registro::NotaDebitoVenta|Registro::NotaDebitoCompra => {
+                        let (modulo,tipo)=registro.origen();
+                        (anulacion::anular_nota(&mut db,&ambito,id,&hoy,documento,&datos,modulo,tipo),"Nota anulada.")
+                    },
                     Registro::CotizacionVenta => (super::cotizaciones::anular(&mut db,&ambito,id,documento,&datos), "Cotización anulada."),
                     _ => (anulacion::anular_venta(&mut db,&ambito,id,&hoy,documento,&datos), "Factura anulada."),
                 };

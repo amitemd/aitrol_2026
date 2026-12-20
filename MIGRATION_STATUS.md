@@ -1,5 +1,21 @@
 # Estado de la migración
 
+## Aperturas contables e importaciones Excel · 20 de diciembre de 2026
+
+Configuración → Importaciones ofrece nueve plantillas XLSX descargables con encabezados e instrucciones para activos fijos, medicamentos, cartera de clientes, cartera de proveedores, bancos, cajas, obligaciones bancarias, préstamos a empleados y otros saldos contables. Conserva la carga CSV. Los siete tipos de saldo tienen además registro manual, con búsqueda de auxiliares y cuentas, revisión e historial de las cargas. Los módulos de Clientes, Proveedores, Caja y bancos, Préstamos de RR. HH. y Asientos contables incluyen accesos a las aperturas correspondientes. El registro y la confirmación exigen un administrador de la empresa.
+
+La revisión valida los auxiliares, importes, fecha, integración contable, cuenta de contrapartida y duplicados. La confirmación vuelve a validar y registra auxiliares y asientos en una transacción de empresa. El reintento de la carga confirmada devuelve los registros existentes. Las cuentas por cobrar y pagar ingresan a la cartera pendiente, las aperturas de bancos y cajas actualizan el saldo de tesorería, y los préstamos a empleados ingresan al módulo de préstamos con el importe pendiente y su asiento de cuentas por cobrar al personal. Las obligaciones bancarias y otros saldos se guardan con la referencia, cuenta, importe, fecha, contrapartida y asiento. Los préstamos bancarios registran el capital pendiente y su vencimiento; el plan de amortización de la deuda y el seguimiento especializado de pagos siguen pendientes. El flujo de apertura se distingue de las operaciones corrientes en los movimientos contables.
+
+La migración `2026_12_20_141411_crear_saldos_iniciales_contables.php` incorpora el registro de las nuevas aperturas contables y su vínculo con el lote y el asiento. Se aplicó exclusivamente en PostgreSQL descartable. La integración HTTP aprobó en 22,18 segundos: verificó las nueve descargas XLSX, una carga XLSX real de medicamentos con existencias valorizadas y su asiento, aperturas de cartera, bancos, cajas, activos, obligaciones y préstamos a empleados, reintentos, aislamiento, rechazo de cargas inválidas y conciliación entre débitos y créditos. Aprobaron las 154 pruebas ordinarias de Rust, incluidas las nueve plantillas, y Laravel Pint.
+
+## Rutas comerciales y facturas recurrentes · 20 de diciembre de 2026
+
+La auditoría identifica 1.035 de 1.070 entradas HTTP de Laravel con todos los métodos coincidentes (96,7 %), 24 adicionales. Rust incorpora las rutas API de registro de facturas y notas, cotejo de recepciones, anulaciones ordinarias de notas y las rutas web de facturas recurrentes. La revisión de borradores recurrentes permite confirmar la factura con su fecha de emisión mediante el motor de venta nativo. El formulario histórico de borrador admite modificaciones más amplias, cuya paridad queda pendiente. Los contratos API de documentos fiscales y cotejo requieren su revisión individual. Las anulaciones locales verifican estados fiscales y operaciones vinculadas.
+
+Quedan 35 entradas sin coincidencia automática: una comercial (importación de retención recibida), 15 clínicas, siete de configuración y 12 de autenticación, asistencia, auditoría y soporte. El inventario sigue siendo una medición estructural. La certificación fiscal frente al SRI real y las comprobaciones funcionales y visuales restantes continúan como trabajo pendiente.
+
+La regresión `rrhh_funciona_en_postgresql` aprobó en 181,77 segundos con SRI simulado, incluida la firma electrónica, las retenciones, notas y guías. El certificado sintético se generó con una ruta de estado aleatorio escribible de OpenSSL en Windows. También aprobó `registro_activos_y_directorios_api_en_postgresql` en 33,05 segundos, con regresiones de compras, devoluciones, cobros y directorios. La compilación de binarios y la auditoría reproducible aprobaron.
+
 ## Notas de crédito, notas de débito y guías de remisión · 20 de diciembre de 2026
 
 La lista de notas de crédito de ventas incluye el alta y el acceso a la bandeja electrónica. El formulario permite buscar una factura autorizada por número o cliente y abre el flujo de devolución o descuento con alcance total o parcial. Las notas de débito emitidas y recibidas disponen de búsqueda paginada del documento de sustento por Select2. Las notas emitidas seleccionan facturas autorizadas y generan el comprobante 05. Los documentos emitidos incluyen descarga del XML generado, firmado y autorizado, y del RIDE en PDF. Las notas de crédito y débito se aplican a la contabilidad y cartera después de confirmar la autorización y conservan sus vínculos con la factura.
@@ -40,7 +56,7 @@ El inventario registra 1.000 de las 1.070 entradas HTTP de Laravel con métodos 
 
 | Etapa | Estado al 20 de diciembre de 2026 | Trabajo restante |
 | --- | --- | --- |
-| 1. Migración a Rust | En ejecución, 1.011/1.070 entradas HTTP coincidentes (94,5 %). | 59 entradas pendientes y paridad funcional de las restantes. |
+| 1. Migración a Rust | En ejecución, 1.035/1.070 entradas HTTP coincidentes (96,7 %). | 35 entradas pendientes y paridad funcional de las restantes. |
 | 2. Integración SRI | Avanzada, seis tipos de comprobantes con captura y emisión nativa implementada, incluidos los flujos de notas y guías de remisión desde traslados y ventas autorizadas. | Certificación operativa con SRI, notas de crédito recibidas de proveedores, otros motivos de guía, casos fiscales especiales y anulación fiscal de comprobantes enviados. |
 | 3. POS | Pendiente, con caja, inventario y ventas como base. | Sesiones por caja, punto de venta táctil, cobros mixtos, arqueo y devoluciones. |
 | 4. MRP | Pendiente, con catálogo de productos y reposición planificada. | Listas de materiales, recursos, órdenes de producción, consumo y costeo. |

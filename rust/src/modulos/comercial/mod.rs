@@ -24,6 +24,7 @@ pub(crate) mod recepcion;
 pub(in crate::modulos) use recepcion::compatibilidad as compatibilidad_contable;
 mod mysql;
 mod retencion;
+mod recurrencias;
 mod trazabilidad;
 pub(super) mod liquidacion;
 mod terceros;

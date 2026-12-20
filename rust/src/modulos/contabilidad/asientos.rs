@@ -262,6 +262,7 @@ async fn indice(
                     limite,
                     periodo,
                     sesion.cuenta.permiso(CLAVE, "escribir"),
+                    sesion.cuenta.usuario.administrador,
                 ),
             )
         },

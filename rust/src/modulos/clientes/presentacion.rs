@@ -69,6 +69,7 @@ pub struct Acciones {
     pub estado_cuenta: bool,
     pub compras: bool,
     pub eliminar: bool,
+    pub apertura: bool,
 }
 
 pub fn listado(pagina: &Pagina, filtros: &Filtros, acciones: Acciones) -> String {
@@ -177,9 +178,12 @@ fn directorio_listado(
     } else {
         String::new()
     };
-    let crear = if acciones.crear {
+    let mut crear = if acciones.crear {
         format!(r#"<a href="{ruta}/create" class="btn btn-primary listado-cabecera-alta" data-ajax-open="Nuevo {singular}" aria-label="Nuevo {singular}"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nuevo {singular}</span></a>"#)
     } else { String::new() };
+    if acciones.apertura {
+        crear=format!(r#"<div class="d-flex flex-nowrap gap-2"><a class="btn btn-outline-primary listado-cabecera-accion" href="{ruta}/saldos-iniciales" title="Saldos iniciales" aria-label="Saldos iniciales"><i class="bi bi-wallet2 me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Saldos iniciales</span></a>{crear}</div>"#);
+    }
     LISTADO
         .replace("{crear}", &crear)
         .replace("{icono}", icono)

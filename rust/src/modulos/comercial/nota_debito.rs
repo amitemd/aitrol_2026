@@ -621,27 +621,7 @@ async fn guardar(
                 "id_documento_origen",
                 "Selecciona la factura de sustento.",
             ))?;
-            let usuario = s.cuenta.usuario.id;
-            let nota = if emitida {
-                db.escritura(|db| emitir(db, &a, usuario, id, &datos, &config))?
-            } else {
-                let clave = clave_recibida(db, &a, id, &datos)?;
-                if clave.as_bytes()[23]
-                    != b'0' + ambiente_sri(db, a.empresa, config.fiscal.ambiente)?
-                {
-                    return Err(Error::Campo(
-                        "clave_acceso",
-                        "La nota corresponde a otro ambiente del SRI.",
-                    ));
-                }
-                let consulta = sri::consultar(
-                    &clave,
-                    "notaDebito",
-                    #[cfg(test)]
-                    config.sri_simulado.as_deref(),
-                );
-                db.escritura(|db| recibir(db, &a, usuario, id, &clave, consulta, &config))?
-            };
+            let nota = registrar(db,&a,s.cuenta.usuario.id,id,&datos,&config,emitida)?;
             let destino = if emitida {
                 format!("/tributario/comprobantes-electronicos/notas-debito/{nota}")
             } else {
@@ -659,6 +639,22 @@ async fn guardar(
         },
     )
     .await
+}
+
+pub(super) fn registrar(db:&mut Conexion,a:&Ambito,usuario:u64,id:u64,datos:&Value,config:&Estado,emitida:bool)->Result<u64,Error> {
+    if emitida {
+        let (hoy,_)=fecha(db)?;
+        if datos["fecha"].as_str().is_some_and(|fecha|fecha!=hoy) {
+            return Err(Error::Campo("fecha","La nota electrónica se emite con la fecha actual."));
+        }
+        return db.escritura(|db| emitir(db,a,usuario,id,datos,config));
+    }
+    let clave=clave_recibida(db,a,id,datos)?;
+    if clave.as_bytes()[23]!=b'0'+ambiente_sri(db,a.empresa,config.fiscal.ambiente)? {
+        return Err(Error::Campo("clave_acceso","La nota corresponde a otro ambiente del SRI."));
+    }
+    let consulta=sri::consultar(&clave,"notaDebito",#[cfg(test)] config.sri_simulado.as_deref());
+    db.escritura(|db|recibir(db,a,usuario,id,&clave,consulta,config))
 }
 
 pub(in crate::modulos) fn aplicada_sql(db: &Conexion, alias: &str) -> String {

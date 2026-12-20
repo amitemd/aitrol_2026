@@ -17,8 +17,12 @@ async fn importaciones_datos_y_compras_en_postgresql() {
     let (hoy,anio)=infraestructura::fecha(&mut db).unwrap();let inicio=format!("{anio}-01-01");let fin=format!("{anio}-12-31");let periodo=insertar_id(&mut db,"INSERT INTO co_periodos(id_empresa,nombre,desde,hasta) VALUES (?,'Período de prueba',?,?)",(propia,&inicio,&fin)).unwrap();
     let cuenta=|db:&mut Conexion,codigo:&str,clase:&str,efectivo:bool|insertar_id(db,"INSERT INTO co_cuentas(id_empresa,codigo,nombre,clase,auxiliar,activo,efectivo) VALUES (?,?,?,?,TRUE,TRUE,?)",(propia,codigo,codigo,clase,efectivo)).unwrap();
     let activo=cuenta(&mut db,"140","activo",false);let cliente_cuenta=cuenta(&mut db,"120","activo",false);let pasivo=cuenta(&mut db,"210","pasivo",false);let gasto=cuenta(&mut db,"510","gasto",false);let efectivo=cuenta(&mut db,"110","activo",true);let inventario=cuenta(&mut db,"130","activo",false);let transito=cuenta(&mut db,"135","activo",false);let patrimonio=cuenta(&mut db,"310","patrimonio",false);let impuesto=cuenta(&mut db,"145","activo",false);
+    let cuenta_prestamo=cuenta(&mut db,"125","activo",false);let obligacion=cuenta(&mut db,"220","pasivo",false);
+    let otro_pasivo=cuenta(&mut db,"230","pasivo",false);let efectivo_caja=cuenta(&mut db,"111","activo",true);
     let banco=insertar_id(&mut db,"INSERT INTO cb_cuentas(id_empresa,id_sucursal,codigo,nombre,tipo,moneda,saldo) VALUES (?,?,'BANCO','Banco','banco','USD',0)",(propia,matriz)).unwrap();
-    db.exec_drop("INSERT INTO co_integraciones(id_empresa,activa,fecha_inicio,reglas,tesoreria) VALUES (?,TRUE,?,?,?)",(propia,&inicio,json!({"activo_fijo":activo,"clientes":cliente_cuenta,"proveedores":pasivo,"inventario":inventario,"compras":gasto,"impuesto_compras":impuesto}).to_string(),json!({(banco.to_string()):efectivo}).to_string())).unwrap();
+    let caja=insertar_id(&mut db,"INSERT INTO cb_cuentas(id_empresa,id_sucursal,codigo,nombre,tipo,moneda,saldo) VALUES (?,?,'CAJA','Caja','caja','USD',0)",(propia,matriz)).unwrap();
+    let empleado=insertar_id(&mut db,"INSERT INTO rh_empleados(id_empresa,id_sucursal,creado_por,codigo,nombre,ingreso) VALUES (?,?,?,'EMP-AP','Empleado de apertura',?)",(propia,matriz,admin,&inicio)).unwrap();
+    db.exec_drop("INSERT INTO co_integraciones(id_empresa,activa,fecha_inicio,reglas,tesoreria) VALUES (?,TRUE,?,?,?)",(propia,&inicio,json!({"activo_fijo":activo,"clientes":cliente_cuenta,"proveedores":pasivo,"inventario":inventario,"compras":gasto,"impuesto_compras":impuesto}).to_string(),json!({(banco.to_string()):efectivo,(caja.to_string()):efectivo_caja}).to_string())).unwrap();
     let grupo=insertar_id(&mut db,"INSERT INTO af_catalogos(id_empresa,clase,codigo,nombre,activo) VALUES (?,'grupos','G','Equipos',TRUE)",(propia,)).unwrap();let tipo=insertar_id(&mut db,"INSERT INTO af_catalogos(id_empresa,clase,codigo,nombre,id_padre,activo) VALUES (?,'tipos','T','Equipos',?,TRUE)",(propia,grupo)).unwrap();let _subtipo=insertar_id(&mut db,"INSERT INTO af_catalogos(id_empresa,clase,codigo,nombre,id_padre,activo) VALUES (?,'subtipos','S','Portátiles',?,TRUE)",(propia,tipo)).unwrap();let _ubicacion=insertar_id(&mut db,"INSERT INTO af_catalogos(id_empresa,clase,codigo,nombre,activo) VALUES (?,'ubicaciones','U','Oficina',TRUE)",(propia,)).unwrap();
     let plantilla=insertar_id(&mut db,"INSERT INTO inv_plantillas_contables(id_empresa,codigo,nombre,cuentas,activo) VALUES (?,'MED','MEDICAMENTOS',?,TRUE)",(propia,json!({"inventario":inventario}).to_string())).unwrap();
     let _categoria=insertar_id(&mut db,"INSERT INTO inv_categorias(id_empresa,codigo,nombre,id_plantilla_contable,activo) VALUES (?,'MED','MEDICAMENTOS',?,TRUE)",(propia,plantilla)).unwrap();
@@ -29,9 +33,35 @@ async fn importaciones_datos_y_compras_en_postgresql() {
     drop(db);let mut estado=pruebas::estado_prueba();estado.base=base.clone();let cookie=|usuario|emitir_sesion(&estado,&HeaderMap::new(),usuario,false).headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();let cookie_admin=cookie(admin);let cookie_ajeno=cookie(externo);
     let app=crate::modulos::configuracion::importaciones::rutas().merge(crate::modulos::configuracion::http::rutas()).merge(crate::modulos::comercial::http::rutas()).merge(crate::modulos::clientes::http::rutas()).merge(crate::modulos::contabilidad::rutas()).merge(crate::modulos::activos_fijos::rutas()).with_state(estado);let socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let direccion=socket.local_addr().unwrap();let servidor=tokio::spawn(async move{axum::serve(socket,app).await.unwrap()});
     tokio::task::spawn_blocking(move||{
-        let mut db=Conexion::abrir(base).unwrap();let peticion=|metodo:&str,ruta:&str,cookie:&str,cuerpo:&str,tipo:&str,acepta:&str,status:u16|{let mut tcp=std::net::TcpStream::connect(direccion).unwrap();tcp.set_read_timeout(Some(Duration::from_secs(30))).unwrap();write!(tcp,"{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {cookie}\r\nAccept: {acepta}\r\nContent-Type: {tipo}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}",cuerpo.len()).unwrap();let mut respuesta=String::new();tcp.read_to_string(&mut respuesta).unwrap();assert!(respuesta.starts_with(&format!("HTTP/1.1 {status} ")),"{metodo} {ruta}: {respuesta:.3000}");respuesta.split_once("\r\n\r\n").unwrap().1.to_owned()};
+        let mut db=Conexion::abrir(base).unwrap();
+        let peticion_binaria=|metodo:&str,ruta:&str,cookie:&str,cuerpo:&[u8],tipo:&str,acepta:&str,status:u16| {
+            let mut tcp=std::net::TcpStream::connect(direccion).unwrap();
+            tcp.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+            write!(tcp,"{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {cookie}\r\nAccept: {acepta}\r\nContent-Type: {tipo}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",cuerpo.len()).unwrap();
+            tcp.write_all(cuerpo).unwrap();
+            let mut respuesta=Vec::new();tcp.read_to_end(&mut respuesta).unwrap();
+            assert!(respuesta.starts_with(format!("HTTP/1.1 {status} ").as_bytes()),"{metodo} {ruta}: {:.3000}",String::from_utf8_lossy(&respuesta));
+            let limite=respuesta.windows(4).position(|v|v==b"\r\n\r\n").unwrap();
+            (String::from_utf8(respuesta[..limite].to_vec()).unwrap(),respuesta[limite+4..].to_vec())
+        };
+        let peticion=|metodo:&str,ruta:&str,cookie:&str,cuerpo:&str,tipo:&str,acepta:&str,status:u16|String::from_utf8(peticion_binaria(metodo,ruta,cookie,cuerpo.as_bytes(),tipo,acepta,status).1).unwrap();
         let json_http=|m:&str,r:&str,d:Value,status|{let cuerpo=d.to_string();serde_json::from_str::<Value>(&peticion(m,r,&cookie_admin,&cuerpo,"application/json","application/json",status)).unwrap_or(Value::Null)};
         let subir=|clase:&str,csv:&str|{let ruta=format!("/configuracion/importaciones/datos/{clase}");let cuerpo=format!("--AITROLTEST\r\nContent-Disposition: form-data; name=\"archivo\"; filename=\"prueba.csv\"\r\nContent-Type: text/csv\r\n\r\n{csv}\r\n--AITROLTEST--\r\n");let r=peticion("POST",&ruta,&cookie_admin,&cuerpo,"multipart/form-data; boundary=AITROLTEST","application/json",201);serde_json::from_str::<Value>(&r).unwrap()["data"]["id"].as_u64().unwrap()};
+        let subir_excel=|clase:&str,libro:&[u8]| {
+            let ruta=format!("/configuracion/importaciones/datos/{clase}");
+            let mut cuerpo=b"--AITROLTEST\r\nContent-Disposition: form-data; name=\"archivo\"; filename=\"prueba.xlsx\"\r\nContent-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n".to_vec();
+            cuerpo.extend_from_slice(libro);
+            cuerpo.extend_from_slice(b"\r\n--AITROLTEST--\r\n");
+            let respuesta=peticion_binaria("POST",&ruta,&cookie_admin,&cuerpo,"multipart/form-data; boundary=AITROLTEST","application/json",201).1;
+            serde_json::from_slice::<Value>(&respuesta).unwrap()["data"]["id"].as_u64().unwrap()
+        };
+        for clase in ["activos","medicamentos","saldos-clientes","saldos-proveedores","saldos-bancos","saldos-cajas","saldos-obligaciones","saldos-prestamos","saldos-contables"] {
+            let ruta=format!("/configuracion/importaciones/datos/{clase}/plantilla-excel");
+            let (cabeceras,libro)=peticion_binaria("GET",&ruta,&cookie_admin,b"","text/plain","*/*",200);
+            assert!(cabeceras.contains("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+            assert!(cabeceras.contains(&format!("plantilla-{clase}.xlsx")));
+            assert!(libro.starts_with(b"PK\x03\x04"));
+        }
         let confirmar=|clase:&str,id:u64,status|json_http("POST",&format!("/configuracion/importaciones/datos/{clase}/{id}/confirmar"),json!({}),status);
         let panel=peticion("GET","/configuracion/importaciones",&cookie_admin,"","text/plain","text/html",200);for titulo in ["Activos fijos","Medicamentos","Saldos iniciales de clientes","Saldos iniciales de proveedores","Saldos iniciales de bancos","Importaciones de compras"]{assert!(panel.contains(titulo),"Opción ausente {titulo}");}
         let malas=format!("codigo_banco;fecha;importe;cuenta_patrimonio\nBANCO;{inicio};500.00;310\nINVALIDO;{inicio};20;310");let carga=subir("saldos-bancos",&malas);let ruta=format!("/configuracion/importaciones/datos/saldos-bancos/{carga}");assert!(peticion("GET",&ruta,&cookie_admin,"","text/plain","text/html",200).contains("1 con errores"));peticion("GET",&ruta,&cookie_ajeno,"","text/plain","text/html",404);confirmar("saldos-bancos",carga,422);assert_eq!(db.exec_first::<u64,_>("SELECT saldo FROM cb_cuentas WHERE id=?",(banco,)).unwrap(),Some(0));
@@ -45,11 +75,42 @@ async fn importaciones_datos_y_compras_en_postgresql() {
         json_http("PUT",&ficha_activo,json!({"codigo":"AF-IMP","nombre":"Portátil","activo":true}),200);
         assert_eq!(db.exec_first::<bool,_>("SELECT activo FROM af_activos WHERE id=?",(bien,)).unwrap(),Some(true));
         assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM co_asientos WHERE id_empresa=? AND origen='activos.alta' AND id_origen=?",(propia,bien)).unwrap(),Some(1));
-        let carga=subir("medicamentos","codigo;nombre;principio_activo;concentracion;presentacion;precio_venta;cantidad_inicial;costo_unitario_inicial;bodega;cuenta_patrimonio\nMED-001;Medicamento de prueba;Principio de prueba;10 mg;Caja;5,00;10;2,00;B;310");let med=confirmar("medicamentos",carga,200)["data"][0]["id"].as_u64().unwrap();assert_eq!(db.exec_first::<String,_>("SELECT categoria FROM inv_productos WHERE id=?",(med,)).unwrap().as_deref(),Some("MEDICAMENTOS"));assert_eq!(db.exec_first::<(u64,u64),_>("SELECT cantidad,costo_promedio FROM inv_existencias WHERE id_empresa=? AND id_producto=? AND id_bodega=?",(propia,med,bodega)).unwrap(),Some((10000,20000)));
+        let carga=subir_excel("medicamentos",include_bytes!("prueba-importacion-medicamentos.xlsx"));let med=confirmar("medicamentos",carga,200)["data"][0]["id"].as_u64().unwrap();assert_eq!(db.exec_first::<String,_>("SELECT categoria FROM inv_productos WHERE id=?",(med,)).unwrap().as_deref(),Some("MEDICAMENTOS"));assert_eq!(db.exec_first::<(u64,u64),_>("SELECT cantidad,costo_promedio FROM inv_existencias WHERE id_empresa=? AND id_producto=? AND id_bodega=?",(propia,med,bodega)).unwrap(),Some((10000,20000)));
         let cliente_csv=format!("identificacion;referencia;fecha;importe;plazo_dias;cuenta_patrimonio\n{identificacion};C-001;{inicio};150;30;310");let carga=subir("saldos-clientes",&cliente_csv);let saldo_cliente=confirmar("saldos-clientes",carga,200)["data"][0]["id"].as_u64().unwrap();let proveedor_csv=format!("identificacion;referencia;fecha;importe;plazo_dias;cuenta_patrimonio\n{identificacion};P-001;{inicio};200;30;310");let carga=subir("saldos-proveedores",&proveedor_csv);let saldo_proveedor=confirmar("saldos-proveedores",carga,200)["data"][0]["id"].as_u64().unwrap();
         assert!(peticion("GET","/clientes/reportes/cuentas-por-cobrar",&cookie_admin,"","text/plain","text/html",200).contains("SALDO-C-001"));assert!(peticion("GET","/proveedores/reportes/cuentas-por-pagar",&cookie_admin,"","text/plain","text/html",200).contains("SALDO-P-001"));assert!(peticion("GET",&format!("/ventas/documentos/{saldo_cliente}/cobro"),&cookie_admin,"","text/plain","text/html",200).contains("SALDO-C-001"));assert!(peticion("GET",&format!("/proveedores/pagos/{saldo_proveedor}/crear"),&cookie_admin,"","text/plain","text/html",200).contains("SALDO-P-001"));
         json_http("POST",&format!("/ventas/documentos/{saldo_cliente}/cobro"),json!({"id_cuenta":banco,"fecha":hoy,"importe":"5.00","referencia":"COBRO-APERTURA","clave_operacion":"aa98c6b3-52d1-4a32-9529-f23696e680b6"}),200);
         json_http("POST",&format!("/proveedores/pagos/{saldo_proveedor}"),json!({"id_cuenta":banco,"fecha":hoy,"importe":"10.00","referencia":"PAGO-APERTURA","clave_operacion":"0349b599-8685-4e54-a564-9bde7030c8f7"}),201);
+        assert_eq!(db.exec_first::<u64,_>("SELECT saldo FROM cb_cuentas WHERE id=?",(banco,)).unwrap(),Some(49500));
+        for (clase,titulo) in [("saldos-cajas","Saldos iniciales de cajas"),("saldos-obligaciones","Saldos iniciales de obligaciones bancarias"),("saldos-prestamos","Saldos iniciales de préstamos a empleados"),("saldos-contables","Otros saldos iniciales contables")] {
+            assert!(panel.contains(titulo),"Falta {titulo}");
+            let html=peticion("GET",&format!("/configuracion/importaciones/datos/{clase}"),&cookie_admin,"","text/plain","text/html",200);
+            assert!(html.contains("Plantilla Excel")&&html.contains("Registro manual"));
+        }
+        let manual="/configuracion/importaciones/datos/saldos-clientes/manual";
+        assert!(peticion("GET",manual,&cookie_admin,"","text/plain","text/html",200).contains("Revisar y contabilizar"));
+        let datos=json!({"identificacion":identificacion,"referencia":"C-002","fecha":inicio,"importe":"25.00","plazo_dias":"15","cuenta_patrimonio":"310"});
+        let carga=json_http("POST",manual,datos.clone(),201)["data"]["id"].as_u64().unwrap();
+        let registrado=confirmar("saldos-clientes",carga,200)["data"][0]["id"].as_u64().unwrap();
+        assert_eq!(json_http("POST",manual,datos,201)["data"]["id"].as_u64(),Some(carga));
+        assert_eq!(db.exec_first::<u64,_>("SELECT total FROM com_documentos WHERE id_empresa=? AND id=? AND tipo='saldos-iniciales'",(propia,registrado)).unwrap(),Some(2500));
+        let carga=subir("saldos-cajas",&format!("codigo_caja;fecha;importe;cuenta_patrimonio\nCAJA;{inicio};75.00;310"));
+        confirmar("saldos-cajas",carga,200);
+        assert_eq!(db.exec_first::<u64,_>("SELECT saldo FROM cb_cuentas WHERE id=?",(caja,)).unwrap(),Some(7500));
+        let carga=subir("saldos-obligaciones",&format!("acreedor;referencia;fecha;vencimiento;importe;cuenta;cuenta_patrimonio\nBanco de prueba;PREST-01;{inicio};{fin};1000.00;220;310\nBanco de prueba;PREST-02;{inicio};{fin};250.00;220;310"));
+        let resultado=confirmar("saldos-obligaciones",carga,200);
+        let asiento=resultado["data"][0]["id"].as_u64().unwrap();
+        assert_eq!(db.exec_first::<(u64,u64),_>("SELECT id_cuenta,haber FROM co_lineas WHERE id_empresa=? AND id_asiento=? AND haber>0",(propia,asiento)).unwrap(),Some((obligacion,100000)));
+        assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM co_saldos_iniciales WHERE id_empresa=? AND clase='saldos-obligaciones' AND id_asiento IS NOT NULL",(propia,)).unwrap(),Some(2));
+        assert_eq!(confirmar("saldos-obligaciones",carga,200),resultado);
+        let carga=subir("saldos-prestamos",&format!("codigo_empleado;referencia;fecha;importe;cuenta;cuenta_patrimonio\nEMP-AP;EMP-PREST-01;{inicio};300.00;125;310"));
+        let prestamo=confirmar("saldos-prestamos",carga,200)["data"][0]["id"].as_u64().unwrap();
+        assert_eq!(db.exec_first::<(u64,u64,String),_>("SELECT id_empleado,importe,estado FROM rh_procesos WHERE id_empresa=? AND id=?",(propia,prestamo)).unwrap(),Some((empleado,30000,"aprobado".into())));
+        assert_eq!(db.exec_first::<(u64,u64,String),_>("SELECT l.id_cuenta,l.debe,a.flujo FROM co_asientos a JOIN co_lineas l ON l.id_empresa=a.id_empresa AND l.id_asiento=a.id WHERE a.id_empresa=? AND a.origen='rrhh.prestamo' AND a.id_origen=? AND l.debe>0",(propia,prestamo)).unwrap(),Some((cuenta_prestamo,30000,"apertura".into())));
+        let carga=subir("saldos-contables",&format!("referencia;fecha;importe;naturaleza;cuenta;cuenta_patrimonio\nOTRO-PASIVO;{inicio};125.00;haber;230;310"));
+        let asiento=confirmar("saldos-contables",carga,200)["data"][0]["id"].as_u64().unwrap();
+        assert_eq!(db.exec_first::<(u64,u64),_>("SELECT id_cuenta,haber FROM co_lineas WHERE id_empresa=? AND id_asiento=? AND haber>0",(propia,asiento)).unwrap(),Some((otro_pasivo,12500)));
+        let incorrecta=subir("saldos-contables",&format!("referencia;fecha;importe;naturaleza;cuenta;cuenta_patrimonio\nDUPLICA-CARTERA;{inicio};10.00;debe;120;310"));
+        confirmar("saldos-contables",incorrecta,422);
         assert_eq!(db.exec_first::<u64,_>("SELECT saldo FROM cb_cuentas WHERE id=?",(banco,)).unwrap(),Some(49500));
         let base_ruta="/compras/importaciones";
         let listado_vacio=peticion("GET",base_ruta,&cookie_admin,"","text/plain","text/html",200);

@@ -248,6 +248,7 @@ async fn responder(estado: Estado, headers: HeaderMap, peticion: Peticion) -> Re
                             eliminar: cuenta.permiso("proveedores.lista", "eliminar"),
                             estado_cuenta: cuenta.permiso(CUENTAS, "leer"),
                             compras: cuenta.permiso(COMPRAS, "leer"),
+                            apertura: cuenta.usuario.administrador,
                         },
                     ),
                 )

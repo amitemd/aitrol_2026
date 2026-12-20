@@ -1,4 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
+use axum::{Json,Router,extract::{Path,Query,Request,State},http::{HeaderMap,StatusCode},response::{IntoResponse,Redirect,Response},routing::get};
+use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
@@ -10,9 +12,72 @@ use super::{
     xml_compra::decimal,
 };
 use crate::{
-    modulos::{configuracion::persistencia::marca, empresas::insertar_id},
+    modulos::{configuracion::{administracion::{self,Acceso,Error as ErrorWeb,Sesion},persistencia::marca}, empresas::insertar_id},
+    nativo::Estado,
     persistencia::{Conexion, Consulta},
 };
+
+const NOTAS:&str="compras.notas-credito.index";
+const RUTA_NOTAS:&str="/compras/notas-credito";
+
+pub(super) fn rutas()->Router<Estado> {
+    Router::new().route("/compras/notas-credito/crear",get(formulario_nota))
+        .route("/compras/notas-credito/opciones/{catalogo}",get(opciones_nota))
+        .route("/compras/notas-credito",axum::routing::post(guardar_nota))
+}
+
+fn ambito_nota(db:&mut Conexion,s:&Sesion)->Result<Ambito,ErrorWeb>{
+    if !s.cuenta.permiso("compras.documentos.index","leer")||!s.cuenta.permiso("inventarios.movimientos.index","escribir"){
+        return Err(ErrorWeb::Estado(StatusCode::FORBIDDEN));
+    }
+    Ok(Ambito{empresa:s.empresa,sucursal:s.sucursal()?,periodo:s.periodo(db)?})
+}
+
+async fn formulario_nota(State(estado):State<Estado>,headers:HeaderMap,Query(q):Query<HashMap<String,String>>)->Response {
+    administracion::ejecutar(estado,headers,Acceso::Operativo(NOTAS,"escribir"),false,move|db,s|{
+        let a=ambito_nota(db,&s)?;
+        if let Some(origen)=q.get("origen"){
+            let id=super::http::id_documento(origen).ok_or(ErrorWeb::Campo("origen","Selecciona una factura válida."))?;
+            let f=factura(db,&a,id).map_err(super::recepcion::compatibilidad)?.ok_or(ErrorWeb::Estado(StatusCode::NOT_FOUND))?;
+            if f.anulada{return Err(ErrorWeb::Conflicto("La factura de compra está anulada."));}
+            return Ok(Redirect::to(&format!("/compras/documentos/{id}/devoluciones")).into_response());
+        }
+        let html=format!(r#"<link rel="stylesheet" href="/factura-venta.css"><main class="app-content factura-venta py-3"><div class="container-fluid">
+            <header class="factura-cabecera"><div><a href="{RUTA_NOTAS}">Volver a notas de crédito</a><h1>Registrar devolución y nota de crédito</h1><p>Período {} · USD</p></div></header>
+            <section class="factura-seccion"><h2>Factura de compra cotejada</h2>
+            <form method="get" action="{RUTA_NOTAS}/crear" class="row g-3 align-items-end"><label class="col-md-9">Factura de sustento
+            <select name="origen" class="form-select" required data-select2-url="{RUTA_NOTAS}/opciones/origenes" data-select2-min="0" data-select2-placeholder="Buscar número o proveedor"><option value=""></option></select></label>
+            <div class="col-md-3"><button class="btn btn-primary w-100">Continuar</button></div></form></section></div></main>"#,a.periodo);
+        s.pagina(db,"Nueva nota de crédito de compra",NOTAS,&html)
+    }).await
+}
+
+async fn opciones_nota(State(estado):State<Estado>,headers:HeaderMap,Path(catalogo):Path<String>,Query(q):Query<HashMap<String,String>>)->Response{
+    administracion::ejecutar(estado,headers,Acceso::Operativo(NOTAS,"escribir"),false,move|db,s|{
+        if catalogo!="origenes"{return Err(ErrorWeb::Estado(StatusCode::NOT_FOUND));}
+        let a=ambito_nota(db,&s)?;
+        let (patron,salto,inicial)=crate::modulos::selectores::consulta(&q).ok_or(ErrorWeb::Campo("q","Revisa los parámetros de búsqueda."))?;
+        let filas:Vec<(u64,String)>=db.exec("SELECT f.id,CONCAT(f.numero,' · ',f.tercero) FROM com_documentos f
+            WHERE f.id_empresa=? AND f.id_sucursal=? AND f.modulo='compras' AND f.tipo='documentos' AND f.anulado_at IS NULL
+            AND EXISTS(SELECT 1 FROM com_facturas_recepciones v WHERE v.id_empresa=f.id_empresa AND v.id_factura=f.id)
+            AND (LOWER(f.numero) LIKE ? ESCAPE '!' OR LOWER(f.tercero) LIKE ? ESCAPE '!') ORDER BY f.fecha DESC,f.id DESC LIMIT 21 OFFSET ?",
+            (a.empresa,a.sucursal,&patron,&patron,salto))?;
+        Ok(crate::modulos::selectores::respuesta_catalogo(filas,inicial))
+    }).await
+}
+
+async fn guardar_nota(State(estado):State<Estado>,headers:HeaderMap,request:Request)->Response {
+    let datos=match administracion::datos(request).await {Ok(v)=>v,Err(r)=>return r};
+    administracion::ejecutar(estado,headers,Acceso::Operativo(NOTAS,"escribir"),true,move|db,s|{
+        let a=ambito_nota(db,&s)?;
+        let origen=administracion::entero(&datos["id_documento_origen"]).ok_or(ErrorWeb::Campo("id_documento_origen","Selecciona la factura de compra."))?;
+        let (hoy,_)=crate::modulos::panel::infraestructura::fecha(db)?;
+        let guardada=guardar(db,&a,s.cuenta.usuario.id,&hoy,origen,&datos).map_err(super::recepcion::compatibilidad)?
+            .ok_or(ErrorWeb::Estado(StatusCode::NOT_FOUND))?;
+        Ok(if s.json {(StatusCode::CREATED,Json(json!({"data":{"id":guardada.id,"id_asiento":guardada.asiento,"total":decimal(guardada.total,2)}}))).into_response()}
+            else {Redirect::to(&format!("{RUTA_NOTAS}/{}",guardada.id)).into_response()})
+    }).await
+}
 
 pub(super) struct Factura {
     pub numero: String,

@@ -51,6 +51,8 @@ struct Factura<'a> {
     propina: bool,
     adicionales: Vec<Value>,
     filas: Vec<Fila<'a>>,
+    borrador: Option<u64>,
+    recurrencia: Option<(&'a str,&'a str)>,
 }
 
 struct Fila<'a> {
@@ -85,7 +87,7 @@ fn validar<'a>(datos: &'a Value, ambito: &Ambito, hoy: &str) -> Result<Factura<'
             "Elige una fecha del ejercicio seleccionado hasta el día de hoy.",
         ));
     }
-    for clave in ["id_bodega", "borrador", "frecuencia", "primera_fecha"] {
+    for clave in ["id_bodega"] {
         if datos
             .get(clave)
             .is_some_and(|v| !v.is_null() && v.as_str() != Some(""))
@@ -96,6 +98,15 @@ fn validar<'a>(datos: &'a Value, ambito: &Ambito, hoy: &str) -> Result<Factura<'
             ));
         }
     }
+    let borrador=importe(datos,"borrador",0,1,i64::MAX as u64,true)?;
+    let frecuencia=texto(datos,"frecuencia",12)?;
+    let primera=texto(datos,"primera_fecha",10)?;
+    let recurrencia=match (frecuencia,primera) {
+        (None,None)=>None,
+        (Some(f),Some(p)) if matches!(f,"semanal"|"mensual"|"anual")&&borrador.is_none()
+            &&fiscal::fecha_iso_valida(p)&&p>fecha&&p>=hoy=>Some((f,p)),
+        _=>return Err(campo("primera_fecha","Selecciona una frecuencia y una primera fecha futura posterior a la emisión."))
+    };
     let cliente = importe(datos, "id_tercero", 0, 1, i64::MAX as u64, false)?.unwrap();
     let pago = requerido(datos, "forma_pago", 2)?;
     if !PAGOS.iter().any(|(codigo, _)| *codigo == pago) {
@@ -207,6 +218,8 @@ fn validar<'a>(datos: &'a Value, ambito: &Ambito, hoy: &str) -> Result<Factura<'
         propina,
         adicionales,
         filas,
+        borrador,
+        recurrencia,
     })
 }
 
@@ -256,6 +269,13 @@ fn registrar(
         ambiente: crate::modulos::configuracion::empresas::ambiente_sri(db, empresa, fiscal.ambiente)?,
         ..fiscal
     };
+    if let Some(borrador)=factura.borrador {
+        if db.exec_first::<u64,_>("SELECT p.id FROM com_facturas_programadas p JOIN com_recurrencias r ON r.id=p.id_recurrencia
+            WHERE p.id=? AND r.id_empresa=? AND r.id_sucursal=? AND p.id_documento IS NULL FOR UPDATE",
+            (borrador,empresa,ambito.sucursal))?.is_none(){
+            return Err(campo("borrador","La factura programada ya fue registrada o no está disponible."));
+        }
+    }
     let cliente: Option<(String, String, u64, Option<String>, Option<String>, Option<String>)> = db.exec_first(
         "SELECT TRIM(CONCAT(COALESCE(p.nombre,''),' ',COALESCE(p.apellido,''))),COALESCE(p.identificacion,''),COALESCE(p.id_tipo_identificacion,0),p.direccion,p.telefono,p.email
          FROM erp_clientes c JOIN personas p ON p.id = c.id_persona WHERE c.id_empresa = ? AND c.id = ? AND c.activo AND c.deleted_at IS NULL FOR UPDATE", (empresa, factura.cliente)
@@ -366,6 +386,24 @@ fn registrar(
         &format!("Ventas · {}", identidad.numero),
         partidas,
     )?;
+    if let Some(borrador)=factura.borrador {
+        db.exec_drop(&format!("UPDATE com_facturas_programadas SET id_documento=?,updated_at={marca} WHERE id=?"),(id,borrador))?;
+    }
+    if let Some((frecuencia,primera))=factura.recurrencia {
+        use super::xml_compra::decimal;
+        let plantilla=json!({
+            "id_tercero":factura.cliente,"forma_pago":factura.pago,"plazo_dias":factura.plazo,
+            "observacion":factura.observacion,"aplicar_propina":factura.propina,"informacion_adicional":factura.adicionales,
+            "lineas":factura.filas.iter().zip(&lineas).map(|(fila,linea)|json!({
+                "id_producto":fila.producto,"id_bodega":fila.bodega,"descripcion":linea.descripcion,
+                "cantidad":decimal(fila.cantidad,3),"precio":decimal(fila.precio,4),
+                "iva_codigo":linea.iva,"descuento":decimal(fila.descuento,2)
+            })).collect::<Vec<_>>()
+        });
+        db.exec_drop(&format!("INSERT INTO com_recurrencias (id_empresa,id_sucursal,id_documento,frecuencia,primera_fecha,proxima_fecha,datos,created_at,updated_at)
+            VALUES (?,?,?,?,CAST(? AS DATE),CAST(? AS DATE),?,{marca},{marca})"),
+            (empresa,ambito.sucursal,id,frecuencia,primera,primera,plantilla.to_string()))?;
+    }
     Ok(Guardada {
         id,
         numero: identidad.numero,

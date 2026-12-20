@@ -1,6 +1,6 @@
 //! Consultas versionadas de documentos comerciales que conservan el contrato Laravel.
 use super::{
-    anulacion, cobro, compra, cotizaciones, devolucion, dominio, retencion, venta,
+    anulacion, cobro, compra, cotizaciones, cotejo, devolucion, dominio, nota_credito, nota_debito, retencion, venta,
     recepcion::compatibilidad,
     reportes_web::{codificar, decimal},
     solicitudes,
@@ -120,6 +120,16 @@ pub(super) fn rutas() -> Router<Estado> {
                 )
         })
         .route("/api/v1/compras/documentos", post(guardar_compra))
+        .route("/api/v1/ventas/documentos",post(guardar_venta))
+        .route("/api/v1/ventas/notas-credito",post(guardar_nota_credito))
+        .route("/api/v1/ventas/notas-debito",post(|s,h,q,r|guardar_nota_debito(s,h,q,r,true)))
+        .route("/api/v1/compras/notas-debito",post(|s,h,q,r|guardar_nota_debito(s,h,q,r,false)))
+        .route("/api/v1/compras/notas-credito",post(guardar_nota_credito_compra))
+        .route("/api/v1/compras/notas-credito/{registro}/anular",post(|s,h,id,q,r|anular_nota(s,h,id,q,r,REGISTROS[2])))
+        .route("/api/v1/compras/notas-debito/{registro}/anular",post(|s,h,id,q,r|anular_nota(s,h,id,q,r,REGISTROS[3])))
+        .route("/api/v1/ventas/notas-credito/{registro}/anular",post(|s,h,id,q,r|anular_nota(s,h,id,q,r,REGISTROS[8])))
+        .route("/api/v1/ventas/notas-debito/{registro}/anular",post(|s,h,id,q,r|anular_nota(s,h,id,q,r,REGISTROS[9])))
+        .route("/api/v1/compras/ordenes-compra/{orden}/recepciones/facturar",post(guardar_cotejo).layer(axum::extract::DefaultBodyLimit::max(3*1024*1024)))
         .route("/api/v1/compras/documentos/{registro}/anular", post(|s,h,id,q,r| anular_factura(s,h,id,q,r,true)))
         .route("/api/v1/ventas/documentos/{registro}/anular", post(|s,h,id,q,r| anular_factura(s,h,id,q,r,false)))
         .route("/api/v1/ventas/documentos/{registro}/cobro", post(guardar_cobro))
@@ -482,6 +492,90 @@ async fn guardar_compra(State(estado):State<Estado>,headers:HeaderMap,Query(q):Q
     }).await
 }
 
+async fn guardar_venta(State(estado):State<Estado>,headers:HeaderMap,Query(q):Query<Filtros>,request:Request)->Response {
+    let entrada=match api::documento(request).await {Ok(v)=>completar_contexto(v,&q),Err(r)=>return r};
+    let registro=REGISTROS[6];
+    let fiscal=estado.fiscal;
+    let proyecto=estado.raiz_proyecto.clone();
+    api::ejecutar_con_alcance(estado,headers,registro.permiso,Accion::Escribir,"ventas:escribir",move|db,c|{
+        let a=solicitudes::ambito_api(db,&c,&entrada)?;
+        let (hoy,_)=fecha(db)?;
+        let fecha_documento=entrada["fecha"].as_str().filter(|f|aitrol::fiscal::fecha_iso_valida(f))
+            .ok_or(Error::Campo("fecha","Selecciona una fecha válida."))?;
+        let p=periodo(db,&entrada["periodo"])?.unwrap_or_else(||fecha_documento[..4].parse().unwrap());
+        let ambito=dominio::Ambito{empresa:a.empresa,sucursal:a.sucursal,periodo:p};
+        let guardada=venta::guardar(db,&ambito,c.usuario,&hoy,fiscal,&entrada,&proyecto).map_err(compatibilidad)?;
+        let datos=documento(db,registro,a.empresa,a.sucursal,Some(p),guardada.id,true)?;
+        Ok(api::registro(datos,Some((c.origen,venta::RUTA_VENTA,guardada.id))))
+    }).await
+}
+
+async fn guardar_nota_credito(State(estado):State<Estado>,headers:HeaderMap,Query(q):Query<Filtros>,request:Request)->Response {
+    let entrada=match api::documento(request).await {Ok(v)=>completar_contexto(v,&q),Err(r)=>return r};
+    let config=estado.clone();
+    let registro=REGISTROS[8];
+    api::ejecutar_con_requisitos(estado,headers,registro.permiso,Accion::Escribir,vec!["ventas:escribir"],
+        vec![(REGISTROS[6].permiso,Accion::Leer),(super::electronicos::PERMISO,Accion::Leer)],move|db,c|{
+        if entrada["credito_total"]==true&&!c.cuenta.permiso(REGISTROS[6].permiso,"actualizar") {return Err(Error::Estado(StatusCode::FORBIDDEN));}
+        let a=solicitudes::ambito_api(db,&c,&entrada)?;
+        let (_,actual)=fecha(db)?;
+        let ambito=dominio::Ambito{empresa:a.empresa,sucursal:a.sucursal,periodo:periodo(db,&entrada["periodo"])?.unwrap_or(actual)};
+        let origen=administracion::entero(&entrada["id_documento_origen"]).ok_or(Error::Campo("id_documento_origen","Selecciona la factura de sustento."))?;
+        let id=nota_credito::registrar(db,&ambito,c.usuario,origen,&entrada,&config)?;
+        let datos=documento(db,registro,a.empresa,a.sucursal,Some(ambito.periodo),id,true)?;
+        Ok(api::registro(datos,Some((c.origen,"/ventas/notas-credito",id))))
+    }).await
+}
+
+async fn guardar_nota_debito(State(estado):State<Estado>,headers:HeaderMap,Query(q):Query<Filtros>,request:Request,emitida:bool)->Response {
+    let entrada=match api::documento(request).await {Ok(v)=>completar_contexto(v,&q),Err(r)=>return r};
+    let config=estado.clone();
+    let (registro,alcance,original)=if emitida {(REGISTROS[9],"ventas:escribir",REGISTROS[6])}else{(REGISTROS[3],"compras:escribir",REGISTROS[0])};
+    let mut permisos=vec![(original.permiso,Accion::Leer)];
+    if emitida {permisos.push((super::electronicos::PERMISO,Accion::Leer));}
+    api::ejecutar_con_requisitos(estado,headers,registro.permiso,Accion::Escribir,vec![alcance],permisos,move|db,c|{
+        let a=solicitudes::ambito_api(db,&c,&entrada)?;
+        let (_,actual)=fecha(db)?;
+        let ambito=dominio::Ambito{empresa:a.empresa,sucursal:a.sucursal,periodo:periodo(db,&entrada["periodo"])?.unwrap_or(actual)};
+        let origen=administracion::entero(&entrada["id_documento_origen"]).ok_or(Error::Campo("id_documento_origen","Selecciona la factura de sustento."))?;
+        let id=nota_debito::registrar(db,&ambito,c.usuario,origen,&entrada,&config,emitida)?;
+        let datos=documento(db,registro,a.empresa,a.sucursal,Some(ambito.periodo),id,true)?;
+        let ruta=if emitida{"/ventas/notas-debito"}else{"/compras/notas-debito"};
+        Ok(api::registro(datos,Some((c.origen,ruta,id))))
+    }).await
+}
+
+async fn guardar_nota_credito_compra(State(estado):State<Estado>,headers:HeaderMap,Query(q):Query<Filtros>,request:Request)->Response{
+    let entrada=match api::documento(request).await {Ok(v)=>completar_contexto(v,&q),Err(r)=>return r};
+    let registro=REGISTROS[2];
+    api::ejecutar_con_requisitos(estado,headers,registro.permiso,Accion::Escribir,vec!["compras:escribir"],
+        vec![(REGISTROS[0].permiso,Accion::Leer),("inventarios.movimientos.index",Accion::Escribir)],move|db,c|{
+        let a=solicitudes::ambito_api(db,&c,&entrada)?;
+        let (hoy,actual)=fecha(db)?;
+        let p=periodo(db,&entrada["periodo"])?.unwrap_or(actual);
+        let ambito=dominio::Ambito{empresa:a.empresa,sucursal:a.sucursal,periodo:p};
+        let origen=administracion::entero(&entrada["id_documento_origen"]).ok_or(Error::Campo("id_documento_origen","Selecciona la factura de compra."))?;
+        let guardada=devolucion::guardar(db,&ambito,c.usuario,&hoy,origen,&entrada).map_err(compatibilidad)?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+        let datos=documento(db,registro,a.empresa,a.sucursal,Some(p),guardada.id,true)?;
+        Ok(api::registro(datos,Some((c.origen,"/compras/notas-credito",guardada.id))))
+    }).await
+}
+
+async fn guardar_cotejo(State(estado):State<Estado>,headers:HeaderMap,Path(orden):Path<u64>,Query(q):Query<Filtros>,request:Request)->Response {
+    let entrada=match api::documento(request).await {Ok(v)=>completar_contexto(v,&q),Err(r)=>return r};
+    api::ejecutar_con_requisitos(estado,headers,REGISTROS[0].permiso,Accion::Escribir,vec!["compras:escribir"],
+        vec![(REGISTROS[1].permiso,Accion::Leer)],move|db,c|{
+        let a=solicitudes::ambito_api(db,&c,&entrada)?;
+        let (hoy,actual)=fecha(db)?;
+        let p=periodo(db,&entrada["periodo"])?.unwrap_or(actual);
+        let ambito=dominio::Ambito{empresa:a.empresa,sucursal:a.sucursal,periodo:p};
+        let actor=cotejo::Actor{id:c.usuario,nombre:&c.cuenta.nombre,aprueba_diferencias:c.cuenta.permiso("contabilidad.asientos.index","escribir")};
+        let guardada=cotejo::guardar(db,&ambito,actor,&hoy,orden,&entrada).map_err(compatibilidad)?;
+        let datos=documento(db,REGISTROS[0],a.empresa,a.sucursal,Some(p),guardada.id,true)?;
+        Ok(api::registro(datos,Some((c.origen,"/compras/documentos",guardada.id))))
+    }).await
+}
+
 async fn guardar_cotizacion(State(estado):State<Estado>,headers:HeaderMap,Query(q):Query<Filtros>,request:Request) -> Response {
     let entrada=match api::documento(request).await {Ok(v)=>completar_contexto(v,&q),Err(r)=>return r};
     let registro=REGISTROS[7];
@@ -529,6 +623,27 @@ async fn anular_factura(State(estado):State<Estado>,headers:HeaderMap,Path(id):P
         resultado.map_err(compatibilidad)?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
         let anulaciones=if es_compra { REGISTROS[5] } else { REGISTROS[11] };
         let datos=documento(db,anulaciones,ambito.empresa,ambito.sucursal,Some(ambito.periodo),id,false)?;
+        Ok(api::registro(datos,None))
+    }).await
+}
+
+async fn anular_nota(State(estado):State<Estado>,headers:HeaderMap,Path(id):Path<String>,Query(q):Query<Filtros>,request:Request,registro:Registro)->Response {
+    let entrada=match api::documento(request).await {Ok(v)=>completar_contexto(v,&q),Err(r)=>return r};
+    let compra=registro.modulo=="compras";
+    let alcance=if compra{"compras:escribir"}else{"ventas:escribir"};
+    let devuelve=compra&&registro.tipo=="notas-credito";
+    let permisos=if devuelve {vec![("inventarios.movimientos.index",Accion::Escribir)]}else{Vec::new()};
+    api::ejecutar_con_requisitos(estado,headers,registro.permiso,Accion::Actualizar,vec![alcance],permisos,move|db,c|{
+        let id=super::http::id_documento(&id).ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+        let ambito=ambito_factura(db,&c,&entrada,registro,id)?;
+        let (hoy,_)=fecha(db)?;
+        let resultado=if devuelve{
+            anulacion::anular_devolucion_compra(db,&ambito,c.usuario,&hoy,id,&entrada)
+        }else{
+            anulacion::anular_nota(db,&ambito,c.usuario,&hoy,id,&entrada,registro.modulo,registro.tipo)
+        };
+        resultado.map_err(compatibilidad)?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+        let datos=documento(db,registro,ambito.empresa,ambito.sucursal,Some(ambito.periodo),id,true)?;
         Ok(api::registro(datos,None))
     }).await
 }
