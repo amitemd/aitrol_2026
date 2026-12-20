@@ -844,7 +844,7 @@ mod pruebas {
             Err(Error::Conflicto(_))
         ));
         assert!(matches!(
-            anulacion::anular_compra_cotejada(&mut db, &ambito, 42, hoy, primera.id, &motivo),
+            anulacion::anular_compra(&mut db, &ambito, 42, hoy, primera.id, &motivo),
             Err(Error::Conflicto(_))
         ));
         assert_eq!(
@@ -880,12 +880,12 @@ mod pruebas {
         db.exec_drop("INSERT INTO cb_operaciones (id,id_empresa,tipo,fecha,moneda,importe,concepto,id_factura_compra)
             VALUES (305,1,'egreso','2026-01-16','USD',100,'Pago a proveedor',?)",(primera.id,)).unwrap();
         assert!(
-            matches!(anulacion::anular_compra_cotejada(&mut db,&ambito,42,hoy,primera.id,&motivo),Err(Error::Conflicto(m)) if m.contains("pagos"))
+            matches!(anulacion::anular_compra(&mut db,&ambito,42,hoy,primera.id,&motivo),Err(Error::Conflicto(m)) if m.contains("pagos"))
         );
         db.exec_drop("DELETE FROM cb_operaciones WHERE id = 305", ())
             .unwrap();
         assert_eq!(
-            anulacion::anular_compra_cotejada(&mut db, &ambito, 42, hoy, primera.id, &motivo)
+            anulacion::anular_compra(&mut db, &ambito, 42, hoy, primera.id, &motivo)
                 .unwrap(),
             Some(true)
         );

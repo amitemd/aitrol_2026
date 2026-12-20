@@ -280,7 +280,7 @@ pub(in crate::modulos) fn revertir_asiento_vinculado(
         WHERE id_empresa = ? AND id_asiento = ? ORDER BY id", (id,empresa,original))?;
     Ok(true)
 }
-pub(super) fn anular_compra_cotejada(
+pub(super) fn anular_compra(
     db: &mut Conexion,
     ambito: &Ambito,
     usuario: u64,
@@ -291,12 +291,14 @@ pub(super) fn anular_compra_cotejada(
     let motivo = motivo_compra(datos)?;
     db.escritura(|db| {
         super::compra::bloquear_contexto(db, ambito)?;
-        let Some(factura) = super::devolucion::factura(db,ambito,id)? else { return Ok(None); };
-        if factura.fecha.get(..4).and_then(|f| f.parse().ok()) != Some(ambito.periodo) {
-            return Ok(None);
-        }
-        validar_fecha_anulacion(&factura.fecha,factura.anulada,hoy)?;
         let empresa = ambito.empresa;
+        let texto = db.sql("CHAR", "TEXT");
+        let factura: Option<(String,bool,bool)> = db.exec_first(format!("SELECT CAST(f.fecha AS {texto}), f.anulado_at IS NOT NULL,
+            EXISTS (SELECT 1 FROM com_facturas_recepciones v WHERE v.id_empresa=f.id_empresa AND v.id_factura=f.id)
+            FROM com_documentos f WHERE f.id_empresa=? AND f.id_sucursal=? AND f.id=? AND f.modulo='compras' AND f.tipo='documentos'
+            AND f.fecha BETWEEN ? AND ? FOR UPDATE"), (empresa,ambito.sucursal,id,format!("{}-01-01",ambito.periodo),format!("{}-12-31",ambito.periodo)))?;
+        let Some((fecha,anulada,cotejada)) = factura else { return Ok(None); };
+        validar_fecha_anulacion(&fecha,anulada,hoy)?;
         if super::importaciones_compra_datos::documento_vinculado(db,empresa,id)? {
             return Err(Error::Conflicto("Retira el gasto del expediente de importación antes de anular la compra."));
         }
@@ -314,18 +316,53 @@ pub(super) fn anular_compra_cotejada(
         if capitalizada.is_some() {
             return Err(Error::Conflicto("La compra tiene activos capitalizados. Resuelve su reclasificación antes de anularla."));
         }
-        let movimiento: Option<u64> = db.exec_first("SELECT id FROM com_lineas
-            WHERE id_empresa = ? AND id_documento = ? AND id_operacion IS NOT NULL LIMIT 1",(empresa,id))?;
-        if movimiento.is_some() {
+        let esperados: u64 = db.exec_first("SELECT COUNT(*) FROM com_lineas
+            WHERE id_empresa = ? AND id_documento = ? AND id_operacion IS NOT NULL",(empresa,id))?.unwrap_or_default();
+        if cotejada && esperados != 0 {
             return Err(Error::Conflicto("La factura cotejada tiene movimientos propios. Revisa la trazabilidad antes de anularla."));
         }
         let reversa = revertir_asiento(db,empresa,usuario,hoy,id,motivo)?;
         if !reversa {
-            return Err(Error::Conflicto("No se encontró el asiento de la compra cotejada."));
+            return Err(Error::Conflicto("No se encontró el asiento de la compra. Contabilízala antes de anular."));
+        }
+        if esperados != 0 {
+            revertir_entradas_compra(db,empresa,usuario,hoy,id,esperados)?;
         }
         marcar_anulacion(db,empresa,usuario,id,motivo)?;
         Ok(Some(true))
     })
+}
+
+fn revertir_entradas_compra(db: &mut Conexion, empresa: u64, usuario: u64, hoy: &str, id: u64, esperados: u64) -> Result<(), Error> {
+    let entradas: Vec<(u64,u64,u64,u64,u64)> = db.exec("SELECT l.id,m.id_producto,m.id_bodega,m.cantidad,l.subtotal
+        FROM com_lineas l JOIN inv_operaciones m ON m.id_empresa=l.id_empresa AND m.id=l.id_operacion
+        WHERE l.id_empresa=? AND l.id_documento=? AND l.id_operacion_reversa IS NULL AND m.tipo='entrada'
+        AND m.id_producto=l.id_producto AND m.cantidad=l.cantidad AND m.cantidad>0 ORDER BY m.id_producto,m.id_bodega,l.id FOR UPDATE",(empresa,id))?;
+    if entradas.len() as u64 != esperados {
+        return Err(Error::Conflicto("Revisa las entradas de inventario vinculadas a la compra."));
+    }
+    let base: u64 = entradas.iter().map(|entrada| entrada.4).sum();
+    let referencia = format!("compras/{id}");
+    let mut retirado = 0;
+    for (linea,producto,bodega,cantidad,_) in entradas {
+        let (operacion,valor) = super::movimientos::salida(db,super::movimientos::Movimiento {
+            empresa,usuario,producto,bodega,cantidad,motivo:"Anulación de compra",referencia:&referencia,
+        })?;
+        retirado += valor;
+        db.exec_drop("UPDATE com_lineas SET id_operacion_reversa=? WHERE id_empresa=? AND id=?",(operacion,empresa,linea))?;
+    }
+    if retirado != base {
+        let reglas = super::compra::reglas_contables(db,empresa,hoy)?;
+        let inventario = super::compra::id_regla(&reglas["inventario"]).ok_or_else(||campo("contabilidad","Configura la cuenta de inventario."))?;
+        let ajuste = super::compra::id_regla(&reglas["ajustes_inventario"]).ok_or_else(||campo("contabilidad","Configura la cuenta de ajustes de inventario."))?;
+        let original: Option<u64> = db.exec_first("SELECT l.id_cuenta FROM co_asientos a JOIN co_lineas l ON l.id_empresa=a.id_empresa AND l.id_asiento=a.id
+            WHERE a.id_empresa=? AND a.origen='comercial.documento' AND a.id_origen=? AND l.id_cuenta=? AND l.debe=? LIMIT 1",(empresa,id,inventario,base))?;
+        if base != 0 && original.is_none() { return Err(Error::Conflicto("La cuenta de inventario cambió desde la compra. Revisa la diferencia de costo antes de anular.")); }
+        let importe = retirado.abs_diff(base);
+        let (debe,haber) = if retirado > base { (ajuste,inventario) } else { (inventario,ajuste) };
+        super::compra::publicar_asiento_con_origen(db,empresa,usuario,id,hoy,"Diferencia de costo en anulación de compra",vec![(debe,importe,0),(haber,0,importe)],"comercial.ajuste-anulacion")?;
+    }
+    Ok(())
 }
 
 pub(super) fn anular_devolucion_compra(

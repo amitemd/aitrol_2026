@@ -71,6 +71,8 @@ pub fn rutas() -> axum::Router<Estado> {
     .merge(super::electronicos::rutas())
     .merge(super::nota_credito::rutas())
     .merge(super::nota_debito::rutas())
+    .merge(super::cotizaciones::rutas())
+    .route("/ventas/cotizaciones/{id}/anular", get(formulario_anulacion_cotizacion).post(anular_cotizacion).layer(DefaultBodyLimit::max(4096)))
     .route("/compras/retenciones/crear", get(formulario_retencion))
     .route("/compras/retenciones/opciones/{catalogo}", get(opciones_retencion))
     .route("/compras/retenciones/catalogo", get(catalogo_retenciones))
@@ -253,6 +255,15 @@ async fn formulario_anular_compra(State(estado): State<Estado>, headers: HeaderM
 async fn formulario_anular_devolucion(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
     let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
     atender(estado,headers,Registro::DevolucionCompra,RUTA_NOTAS_COMPRA,Peticion::FormularioAnulacion(id)).await
+}
+
+async fn formulario_anulacion_cotizacion(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    let Some(id) = id_documento(&id) else { return StatusCode::NOT_FOUND.into_response(); };
+    atender(estado,headers,Registro::CotizacionVenta,super::cotizaciones::RUTA,Peticion::FormularioAnulacion(id)).await
+}
+
+async fn anular_cotizacion(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path<String>, req: Request) -> Response {
+    recibir_anulacion(estado,headers,&id,req,Registro::CotizacionVenta,super::cotizaciones::RUTA).await
 }
 
 async fn formulario_compra(State(estado): State<Estado>, headers: HeaderMap) -> Response {
@@ -795,7 +806,7 @@ async fn atender(
                         let texto=db.sql("CHAR","TEXT");
                         db.exec_first(format!("SELECT o.id,o.titulo,CAST(c.valida_hasta AS {texto}),c.revision FROM crm_cotizaciones c JOIN crm_oportunidades o ON o.id_empresa=c.id_empresa AND o.id_sucursal=c.id_sucursal AND o.id=c.id_oportunidad WHERE c.id_empresa=? AND c.id_sucursal=? AND c.id_documento=?"),(empresa.id,contexto.id_sucursal().ok_or(Fallo::Sucursal)?,id)).map_err(error_db)?
                     }else{None};
-                    vista::detalle_cotizacion(ruta,&detalle,oportunidad)
+                    vista::detalle_cotizacion(ruta,&detalle,oportunidad,cuenta.permiso(registro.permiso(),"actualizar"))
                 } else if matches!(registro,Registro::OrdenCompra) {
                     let acuerdo=db.exec_first("SELECT a.id,a.numero FROM com_ordenes_acuerdo_compra v JOIN com_acuerdos_compra a ON a.id_empresa=v.id_empresa AND a.id_sucursal=v.id_sucursal AND a.id=v.id_acuerdo WHERE v.id_empresa=? AND v.id_sucursal=? AND v.id_orden=?",(empresa.id,contexto.id_sucursal().ok_or(Fallo::Sucursal)?,id)).map_err(error_db)?;
                     let reposicion=if cuenta.permiso("inventarios.reportes.index","leer")&&cuenta.permiso("compras.reportes.index","leer") {
@@ -1120,7 +1131,6 @@ async fn atender(
             Peticion::FormularioAnulacion(id) => {
                 let detalle = aplicacion::detalle(&mut repositorio, &contexto, cabecera.periodo, registro, id)
                     .map_err(fallo)?.ok_or(StatusCode::NOT_FOUND)?;
-                if matches!(registro, Registro::Compra) && !detalle.compra_cotejada { return Err(StatusCode::NOT_FOUND.into()); }
                 if detalle.documento.anulado {
                     return Ok(axum::response::Redirect::to(&format!("{ruta}/{id}")).into_response());
                 }
@@ -1135,8 +1145,9 @@ async fn atender(
                 let (resultado, mensaje) = match registro {
                     Registro::RetencionCompra => (anulacion::anular_retencion_compra(&mut db,&ambito,id,&hoy,documento,&datos), "Retención anulada."),
                     Registro::RetencionVenta => (anulacion::anular_retencion_recibida(&mut db,&ambito,id,&hoy,documento,&datos), "Retención anulada."),
-                    Registro::Compra => (anulacion::anular_compra_cotejada(&mut db,&ambito,id,&hoy,documento,&datos), "Compra anulada."),
+                    Registro::Compra => (anulacion::anular_compra(&mut db,&ambito,id,&hoy,documento,&datos), "Compra anulada."),
                     Registro::DevolucionCompra => (anulacion::anular_devolucion_compra(&mut db,&ambito,id,&hoy,documento,&datos), "Devolución anulada."),
+                    Registro::CotizacionVenta => (super::cotizaciones::anular(&mut db,&ambito,id,documento,&datos), "Cotización anulada."),
                     _ => (anulacion::anular_venta(&mut db,&ambito,id,&hoy,documento,&datos), "Factura anulada."),
                 };
                 let reversa = resultado.map_err(Fallo::Guardado)?.ok_or(StatusCode::NOT_FOUND)?;

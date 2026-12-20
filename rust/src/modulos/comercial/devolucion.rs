@@ -231,18 +231,19 @@ pub(super) fn seguimiento(
             "cantidad_disponible":decimal(disponible,3)})
     }).collect();
     let fecha = db.sql("CAST(n.fecha AS CHAR)", "CAST(n.fecha AS TEXT)");
-    let notas: Vec<(u64,String,String,Option<String>,u64,bool)> = db.exec(format!("SELECT n.id,n.numero,{fecha},n.observacion,n.total,n.anulado_at IS NOT NULL
-        FROM com_documentos n WHERE n.id_empresa = ? AND n.id_sucursal = ? AND n.id_documento_origen = ?
+    let condicion = "FROM com_documentos n WHERE n.id_empresa = ? AND n.id_sucursal = ? AND n.id_documento_origen = ?
           AND n.modulo = 'compras' AND n.tipo = 'notas-credito' AND EXISTS (
-            SELECT 1 FROM com_lineas l WHERE l.id_empresa = n.id_empresa AND l.id_documento = n.id AND l.id_linea_recepcion IS NOT NULL)
-        ORDER BY n.id DESC LIMIT 26 OFFSET ?"), (ambito.empresa,ambito.sucursal,id,(pagina-1)*25))?;
-    let mas = notas.len() > 25;
-    let notas: Vec<_> = notas.into_iter().take(25).map(|(id,numero,fecha,motivo,total,anulada)| json!({
+            SELECT 1 FROM com_lineas l WHERE l.id_empresa = n.id_empresa AND l.id_documento = n.id AND l.id_linea_recepcion IS NOT NULL)";
+    let total: u64 = db.exec_first(format!("SELECT COUNT(*) {condicion}"),(ambito.empresa,ambito.sucursal,id))?.unwrap_or_default();
+    let notas: Vec<(u64,String,String,Option<String>,u64,bool)> = db.exec(format!("SELECT n.id,n.numero,{fecha},n.observacion,n.total,n.anulado_at IS NOT NULL {condicion}
+        ORDER BY n.id DESC LIMIT 25 OFFSET ?"), (ambito.empresa,ambito.sucursal,id,(pagina-1)*25))?;
+    let mas = pagina < total.div_ceil(25);
+    let notas: Vec<_> = notas.into_iter().map(|(id,numero,fecha,motivo,total,anulada)| json!({
         "id":id.to_string(),"numero":numero,"fecha":fecha,"motivo":motivo,"total":decimal(total,2),"anulada":anulada
     })).collect();
     Ok(Some(
         json!({"factura":{"id":id.to_string(),"numero":factura.numero,"proveedor":factura.tercero,"anulada":factura.anulada},
-        "lineas":lineas,"notas":{"data":notas,"pagina":pagina,"mas":mas}}),
+        "lineas":lineas,"notas":{"data":notas,"pagina":pagina,"mas":mas,"total":total}}),
     ))
 }
 

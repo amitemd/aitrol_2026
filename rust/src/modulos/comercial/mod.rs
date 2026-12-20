@@ -14,6 +14,7 @@ pub(in crate::modulos) use importaciones_compra_datos::documento_vinculado as co
 mod solicitudes;
 pub(in crate::modulos) use compras_pendientes::ordenes_pendientes;
 mod cotejo;
+mod cotizaciones;
 pub(in crate::modulos) mod dominio;
 pub(crate) mod http;
 mod devolucion;

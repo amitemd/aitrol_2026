@@ -50,6 +50,7 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     let crear = match (registro, acciones.crear) {
         (Registro::Compra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/documentos/crear" data-workspace-link="compras.documentos.create" data-workspace-label="Nueva compra" data-workspace-forward aria-label="Nueva compra"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva compra</span></a>"#,
         (Registro::Venta, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/ventas/documentos/crear" data-workspace-link="ventas.documentos.create" data-workspace-label="Nueva factura" data-workspace-forward aria-label="Nueva factura"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva factura</span></a>"#,
+        (Registro::CotizacionVenta, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/ventas/cotizaciones/crear" data-workspace-link="ventas.cotizaciones.create" data-workspace-label="Nueva cotización" data-workspace-forward aria-label="Nueva cotización"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva cotización</span></a>"#,
         (Registro::RetencionCompra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/retenciones/crear" data-workspace-link="compras.retenciones.create" data-workspace-label="Nueva retención" data-workspace-forward aria-label="Nueva retención" title="Nueva retención"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva retención</span></a>"#,
         (Registro::RetencionVenta, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/ventas/retenciones/crear" data-workspace-link="ventas.retenciones.create" data-workspace-label="Nueva retención recibida" data-workspace-forward aria-label="Nueva retención recibida" title="Nueva retención recibida"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva retención</span></a>"#,
         (Registro::OrdenCompra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/ordenes-compra/crear" data-workspace-link="compras.ordenes-compra.create" data-workspace-label="Nueva orden de compra" data-workspace-forward aria-label="Nueva orden de compra"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva orden de compra</span></a>"#,
@@ -313,13 +314,13 @@ fn menu_documento(registro:Registro,ruta:&str,d:&Documento,acciones:&Acciones)->
     let anulable=match registro {
         Registro::Venta=>!d.acciones.xml && !d.credito_total(),
         Registro::RetencionCompra|Registro::RetencionVenta=>true,
-        Registro::Compra=>d.acciones.cotejada,
+        Registro::Compra|Registro::CotizacionVenta=>true,
         Registro::OrdenCompra=>true,
         _=>false,
     };
     if acciones.actualizar && anulable && !d.anulado {
         if !menu.is_empty(){menu.push_str(r#"<hr class="dropdown-divider my-1">"#);}
-        let etiqueta=match registro { Registro::Venta|Registro::Compra =>"Anular factura", Registro::OrdenCompra=>"Anular orden", _=>"Anular retención" };
+        let etiqueta=match registro { Registro::Venta|Registro::Compra =>"Anular factura", Registro::OrdenCompra=>"Anular orden", Registro::CotizacionVenta=>"Anular cotización", _=>"Anular retención" };
         agregar(&mut menu,&format!("{base}/anular"),etiqueta,"bi-x-circle",false);
     }
     crate::modulos::clientes::presentacion::menu_contextual(&format!("acciones-comercial-{id}"),&menu)
@@ -819,8 +820,8 @@ pub fn detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_actualiz
     contenido_detalle(registro,ruta,detalle,puede_actualizar,true,None,None,None,None)
 }
 
-pub(super) fn detalle_cotizacion(ruta: &str, detalle: &Detalle, oportunidad: Option<(u64,String,String,u64)>) -> String {
-    contenido_detalle(Registro::CotizacionVenta,ruta,detalle,false,false,oportunidad,None,None,None)
+pub(super) fn detalle_cotizacion(ruta: &str, detalle: &Detalle, oportunidad: Option<(u64,String,String,u64)>, puede_actualizar: bool) -> String {
+    contenido_detalle(Registro::CotizacionVenta,ruta,detalle,puede_actualizar,false,oportunidad,None,None,None)
 }
 
 pub(super) fn detalle_orden_acuerdo(ruta: &str, detalle: &Detalle, puede_actualizar: bool, acuerdo: Option<(u64,String)>, reposicion: Option<(String,String,u64,u64)>, importacion:Option<(u64,String)>) -> String {
@@ -850,7 +851,8 @@ fn contenido_detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_ac
         match registro {
             Registro::Venta => format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular factura</a>"#, d.id),
             Registro::RetencionCompra | Registro::RetencionVenta => format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular retención</a>"#, d.id),
-            Registro::Compra if detalle.compra_cotejada => format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular compra</a>"#, d.id),
+            Registro::Compra => format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular compra</a>"#, d.id),
+            Registro::CotizacionVenta => format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular cotización</a>"#, d.id),
             Registro::DevolucionCompra | Registro::NotaCreditoCompra if detalle.factura_devolucion.is_some() =>
                 format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular devolución</a>"#, d.id),
             _ => String::new(),
@@ -1062,8 +1064,10 @@ pub fn formulario_anulacion(registro: Registro, ruta: &str, detalle: &Detalle) -
     let numero = escapar(&detalle.documento.numero);
     let (titulo, aviso) = match registro {
         Registro::RetencionCompra => ("Anular retención", "La anulación restituye el saldo de la compra y revierte el asiento de retención si existe."),
+        Registro::CotizacionVenta => ("Anular cotización", "La cotización quedará anulada y su historial continuará disponible."),
         Registro::RetencionVenta => ("Anular retención", "La anulación restituye el saldo de la factura y revierte el asiento de retención si existe."),
-        Registro::Compra => ("Anular compra cotejada", "La anulación libera las cantidades aplicadas a las recepciones y revierte el asiento de compra."),
+        Registro::Compra if detalle.compra_cotejada => ("Anular compra cotejada", "La anulación libera las cantidades aplicadas a las recepciones y revierte el asiento de compra."),
+        Registro::Compra => ("Anular compra", "La anulación revierte el asiento contable y retira las unidades recibidas de su bodega. Si el costo cambió, se contabiliza la diferencia de valoración."),
         Registro::DevolucionCompra => ("Anular devolución", "La anulación devuelve las unidades a su bodega, habilita el saldo para devolver y revierte el asiento de la nota de crédito."),
         _ => ("Anular factura", "La anulación repone los productos en su bodega y revierte el asiento contable."),
     };

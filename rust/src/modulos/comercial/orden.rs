@@ -91,6 +91,14 @@ pub(super) fn formulario_solicitud(id: u64, centro: &str, periodo: u16, fecha: &
     captura(Captura { titulo:"Nueva solicitud de compra", regreso:"/compras/presupuestos", etiqueta_regreso:"Presupuestos de compra", periodo, accion:"/compras/solicitudes", titulo_datos:"Presupuesto de compra", datos:&datos, lineas:"", observacion:r#"<label class="form-label" for="solicitud-motivo">Motivo de la solicitud</label><textarea id="solicitud-motivo" class="form-control" name="motivo" rows="2" maxlength="500" required></textarea>"#, adicional:"", recursos:"", resumen:"Resumen de la solicitud", resumen_extra:&extra, guardar:"Enviar a revisión", descuento:false, historial })
 }
 
+pub(super) fn formulario_cotizacion(emision: &str, periodo: u16) -> String {
+    let datos=format!(r#"<div class="row g-3">
+      <div class="col-md-7"><label class="form-label" for="cotizacion-cliente">Cliente</label><select id="cotizacion-cliente" class="form-select" name="id_tercero" required data-select2-url="/ventas/cotizaciones/opciones/terceros" data-select2-min="0"><option></option></select></div>
+      <div class="col-sm-6 col-md-5"><label class="form-label" for="cotizacion-fecha">Fecha de emisión</label><input id="cotizacion-fecha" class="form-control" name="fecha" type="date" value="{}" min="{periodo}-01-01" max="{periodo}-12-31" required></div>
+      <div class="col-md-6"><label class="form-label" for="cotizacion-numero">Número de cotización</label><input id="cotizacion-numero" class="form-control" name="numero" maxlength="60" required></div></div>"#,e(emision));
+    captura(Captura { titulo:"Nueva cotización", regreso:"/ventas/cotizaciones", etiqueta_regreso:"Lista de cotizaciones", periodo, accion:"/ventas/cotizaciones", titulo_datos:"Cliente y cotización", datos:&datos, lineas:"", observacion:r#"<label class="form-label" for="cotizacion-observacion">Observación</label><textarea id="cotizacion-observacion" class="form-control" name="observacion" rows="2" maxlength="500"></textarea>"#, adicional:"", recursos:"", resumen:"Resumen de la cotización", resumen_extra:"", guardar:"Guardar cotización", descuento:false, historial:false })
+}
+
 struct Captura<'a> {
     titulo: &'a str, regreso: &'a str, etiqueta_regreso: &'a str, periodo: u16, accion: &'a str,
     titulo_datos: &'a str, datos: &'a str, lineas: &'a str, observacion: &'a str, adicional: &'a str,
@@ -99,7 +107,8 @@ struct Captura<'a> {
 
 fn captura(c: Captura<'_>) -> String {
     let Captura { titulo, regreso, etiqueta_regreso, periodo, accion, titulo_datos, datos, lineas, observacion, adicional, recursos, resumen, resumen_extra, guardar, descuento, historial } = c;
-    let fila = fila(descuento, historial);
+    let cotizacion=regreso=="/ventas/cotizaciones";
+    let fila = fila(descuento, historial, cotizacion);
     format!(r#"<link rel="stylesheet" href="/factura-venta.css"><div class="app-content factura-venta py-3 py-lg-4"><div class="container-fluid">
       <header class="factura-cabecera"><div><a href="{regreso}" data-workspace-link="{clave_regreso}" data-workspace-label="{etiqueta_regreso}" data-workspace-forward><i class="bi bi-arrow-left" aria-hidden="true"></i> {etiqueta_regreso}</a><h1>{titulo}</h1><p>Período {periodo} · USD</p></div></header>
       <form class="factura-distribucion" method="post" action="{accion}" data-orden-compra data-formulario-extension>
@@ -112,16 +121,17 @@ fn captura(c: Captura<'_>) -> String {
         <aside class="factura-resumen" aria-labelledby="orden-resumen"><section class="factura-seccion"><h2 id="orden-resumen"><i class="bi bi-calculator" aria-hidden="true"></i> {resumen}</h2>
           <dl class="factura-totales" aria-live="polite"><div><dt>Subtotal sin impuestos</dt><dd data-orden-total="subtotal">$0,00</dd></div><div><dt>Impuesto</dt><dd data-orden-total="impuesto">$0,00</dd></div><div class="factura-total"><dt>Total</dt><dd data-orden-total="total">$0,00</dd></div></dl>{resumen_extra}
           <button class="btn btn-primary w-100" type="submit"><i class="bi bi-check2-circle me-1" aria-hidden="true"></i>{guardar}</button></section></aside>
-      </form></div></div>{recursos}"#, clave_regreso=if regreso==RUTA_ORDENES {ORDEN} else {"compras.presupuestos.index"})
+      </form></div></div>{recursos}"#, clave_regreso=if regreso==RUTA_ORDENES {ORDEN} else if cotizacion {"ventas.cotizaciones.index"} else {"compras.presupuestos.index"})
 }
 
-fn fila(con_descuento: bool, historial: bool) -> String {
+fn fila(con_descuento: bool, historial: bool, cotizacion: bool) -> String {
     let descuento = if con_descuento { r#"<div><label class="form-label">Descuento USD</label><input class="form-control" aria-label="Descuento USD" data-orden-campo="descuento" type="number" min="0" step="0.01" value="0"></div>"# } else { "" };
     let precios = if historial { r#"<button class="btn btn-sm btn-outline-secondary mt-2" type="button" data-orden-historial disabled><i class="bi bi-clock-history me-1" aria-hidden="true"></i>Historial de precios</button>"# } else {""};
     let resultados = if historial {r#"<div class="mt-2" data-orden-historial-resultados hidden aria-live="polite"></div>"#} else {""};
     let sin_descuento = if con_descuento { "" } else { " factura-linea-sin-descuento" };
+    let selector = if cotizacion { r#" data-select2-url="/ventas/cotizaciones/opciones/productos""# } else { "" };
     format!(r#"<fieldset class="factura-linea" data-orden-linea>
-      <div class="factura-linea-conceptos"><div><label class="w-100"><span class="form-label d-block">Producto o servicio</span><select class="form-select" data-orden-catalogo="productos" data-orden-campo="id_producto"><option></option></select></label>{precios}</div>
+      <div class="factura-linea-conceptos"><div><label class="w-100"><span class="form-label d-block">Producto o servicio</span><select class="form-select" data-orden-catalogo="productos" data-orden-campo="id_producto"{selector}><option></option></select></label>{precios}</div>
         <label><span class="form-label d-block">Concepto</span><input class="form-control" data-orden-campo="descripcion" maxlength="255"></label></div>
       <div class="factura-linea-importes{sin_descuento}">
         <div><label class="form-label">Cantidad</label><input class="form-control" aria-label="Cantidad" data-orden-campo="cantidad" type="number" min="0.001" max="1000000" step="0.001" value="1" required></div>

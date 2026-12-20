@@ -160,7 +160,7 @@ pub(in crate::modulos) fn importe(
         })
 }
 
-fn validar(datos: &Value, periodo: u16) -> Result<Entrada<'_>, Error> {
+fn validar(datos: &Value, periodo: u16, exige_pago: bool) -> Result<Entrada<'_>, Error> {
     let datos = datos
         .as_object()
         .ok_or_else(|| campo("documento", "Envia los datos de la compra."))?;
@@ -227,13 +227,16 @@ fn validar(datos: &Value, periodo: u16) -> Result<Entrada<'_>, Error> {
             "El número debe tener hasta 60 caracteres en mayúsculas.",
         ));
     }
-    let pago = requerido(datos, "forma_pago", 2)?;
-    if !PAGOS.iter().any(|(codigo, _)| *codigo == pago) {
+    let pago = texto(datos, "forma_pago", 2)?;
+    if (exige_pago && pago.is_none()) || pago.is_some_and(|pago| !PAGOS.iter().any(|(codigo, _)| *codigo == pago)) {
         return Err(campo("forma_pago", "Selecciona una forma de pago."));
     }
     let plazo = importe(datos, "plazo_dias", 0, 0, 3650, true)?;
     let observacion = texto(datos, "observacion", 500)?;
-    let mut fiscal = json!({"forma_pago":pago});
+    let mut fiscal = json!({});
+    if let Some(pago) = pago {
+        fiscal["forma_pago"] = json!(pago);
+    }
     if let Some(plazo) = plazo {
         fiscal["plazo_dias"] = json!(plazo);
     }
@@ -514,7 +517,15 @@ pub fn guardar(
     usuario: u64,
     datos: &Value,
 ) -> Result<Guardada, Error> {
-    let mut entrada = validar(datos, ambito.periodo)?;
+    guardar_documento(db, ambito, usuario, datos, true)
+}
+
+pub(super) fn guardar_api(db: &mut Conexion, ambito: &Ambito, usuario: u64, datos: &Value) -> Result<Guardada, Error> {
+    guardar_documento(db, ambito, usuario, datos, false)
+}
+
+fn guardar_documento(db: &mut Conexion, ambito: &Ambito, usuario: u64, datos: &Value, exige_pago: bool) -> Result<Guardada, Error> {
+    let mut entrada = validar(datos, ambito.periodo, exige_pago)?;
     let datos = datos.as_object().ok_or_else(|| campo("compra", "Completa la compra."))?;
     db.escritura(|db| {
         bloquear_contexto(db, ambito)?;
@@ -1228,27 +1239,31 @@ mod pruebas {
     #[test]
     fn valida_serie_proveedor_periodo_y_precision_de_las_lineas() {
         let datos = compra("5");
-        assert_eq!(validar(&datos, 2026).unwrap().numero, "001-002-000000005");
-        assert!(matches!(validar(&datos, 2025), Err(Error::Campo(c, _)) if c == "fecha"));
+        assert_eq!(validar(&datos, 2026, true).unwrap().numero, "001-002-000000005");
+        assert!(matches!(validar(&datos, 2025, true), Err(Error::Campo(c, _)) if c == "fecha"));
         let mut invalida = datos.clone();
         invalida["clave_acceso"] = json!("1501202607179001234500110010020000000050012345616");
-        assert!(matches!(validar(&invalida, 2026), Err(Error::Campo(c, _)) if c == "clave_acceso"));
+        assert!(matches!(validar(&invalida, 2026, true), Err(Error::Campo(c, _)) if c == "clave_acceso"));
         invalida = datos.clone();
         invalida["lineas"][0]["cantidad"] = json!("1.0001");
         assert!(
-            matches!(validar(&invalida, 2026), Err(Error::Campo(c, _)) if c == "lineas.0.cantidad")
+            matches!(validar(&invalida, 2026, true), Err(Error::Campo(c, _)) if c == "lineas.0.cantidad")
         );
         invalida = datos.clone();
         invalida["forma_pago"] = json!("99");
-        assert!(matches!(validar(&invalida, 2026), Err(Error::Campo(c, _)) if c == "forma_pago"));
+        assert!(matches!(validar(&invalida, 2026, true), Err(Error::Campo(c, _)) if c == "forma_pago"));
+        assert!(matches!(validar(&invalida, 2026, false), Err(Error::Campo(c, _)) if c == "forma_pago"));
+        invalida.as_object_mut().unwrap().remove("forma_pago");
+        assert!(matches!(validar(&invalida, 2026, true), Err(Error::Campo(c, _)) if c == "forma_pago"));
+        assert!(validar(&invalida, 2026, false).unwrap().fiscal.get("forma_pago").is_none());
         invalida = datos.clone();
         invalida["lineas"][0]["id_producto"] = Value::Null;
         assert!(
-            matches!(validar(&invalida, 2026), Err(Error::Campo(c, _)) if c == "lineas.0.id_producto")
+            matches!(validar(&invalida, 2026, true), Err(Error::Campo(c, _)) if c == "lineas.0.id_producto")
         );
         invalida = datos;
         invalida["clave_acceso"] = json!("1501202601179001234500110010020000000050012345618");
-        assert!(validar(&invalida, 2026).is_ok());
+        assert!(validar(&invalida, 2026, true).is_ok());
     }
 
     #[cfg(any(windows, target_os = "linux"))]

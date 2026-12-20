@@ -1,5 +1,15 @@
 # Matriz de paridad HTTP
 
+## Paridad comercial de compras, cobros y cotizaciones · 20 de diciembre de 2026
+
+| Flujo nativo | Evidencia |
+| --- | --- |
+| POST `/api/v1/compras/documentos` | Comparte el motor de compra, contabilización e inventario, con forma de pago opcional en el contrato API. |
+| POST `/api/v1/compras/documentos/{registro}/anular` y POST `/api/v1/ventas/documentos/{registro}/anular` | Anulación con empresa, sucursal y autorización del contrato API. Las compras directas revierten simultáneamente existencias y asiento, incluyendo una partida de ajuste si cambia el costo. |
+| GET/POST `/api/v1/compras/documentos/{registro}/devoluciones` | Seguimiento paginado, cantidades pendientes, devolución valorizada y controles de permisos y documentos vinculados. |
+| POST `/api/v1/ventas/documentos/{registro}/cobro` | Reutiliza la tesorería y conserva el alcance específico del token, reintentos, saldo y asiento del cobro. |
+| GET/POST `/ventas/cotizaciones`, `/crear`, `/opciones/{catalogo}`, `/{registro}/anular` y API de cotizaciones | Registro independiente de cotizaciones, selectores, importes, anulación y trazabilidad. Interfaz con acciones accesibles y estilo de compra. |
+
 ## Presentación uniforme de listados · 19 de diciembre de 2026
 
 | Flujo nativo | Evidencia |

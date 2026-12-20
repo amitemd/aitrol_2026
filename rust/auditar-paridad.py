@@ -280,6 +280,8 @@ def matriz(rutas, nativas):
         "activos-fijos.activos.create", "activos-fijos.activos.store", "activos-fijos.activos.edit",
         "activos-fijos.activos.update", "activos-fijos.activos.show", "activos-fijos.activos.opciones",
         "activos-fijos.depreciaciones.store",
+        "ventas.cotizaciones.create", "ventas.cotizaciones.opciones", "ventas.cotizaciones.store",
+        "ventas.cotizaciones.confirmar", "ventas.cotizaciones.anular",
     }
     comercio_probado = {
         "ventas.cotizaciones", "ventas.notas-credito", "ventas.notas-debito",
@@ -329,6 +331,10 @@ def matriz(rutas, nativas):
         "proveedores.reportes.saldos-por-proveedor", "proveedores.reportes.antiguedad-de-saldos",
         "compras.ordenes-compra.recepciones.index", "compras.ordenes-compra.recepciones.store",
         "compras.ordenes-compra.recepciones.anular",
+        "compras.documentos.store", "compras.documentos.anular",
+        "compras.documentos.devoluciones.index", "compras.documentos.devoluciones.store",
+        "ventas.documentos.anular", "ventas.documentos.cobro.store",
+        "ventas.cotizaciones.store", "ventas.cotizaciones.anular",
     }
     api_probada = {"api.v1." + nombre for nombre in api_probada}
     for entrada in rutas:

@@ -1,5 +1,17 @@
 # Estado de la migración
 
+## Paridad comercial de compras, cobros y cotizaciones · 20 de diciembre de 2026
+
+Las API de Rust incorporan el registro de facturas de compra, la anulación de compras y ventas, el cobro de una factura de venta y la consulta y registro de devoluciones de compras cotejadas. El alta de compra por API acepta la forma de pago opcional de la referencia y reutiliza el registro contable de la compra. El cobro comprueba el alcance del token y los permisos de actualización de ventas y escritura de tesorería. Las devoluciones conservan la paginación, los límites de cantidades y los efectos sobre inventario y cuentas por pagar.
+
+La anulación de compras directas amplía el proceso web y API existente. Revierte el asiento original y las unidades recibidas dentro de la misma transacción. Si el costo promedio cambió, registra la diferencia en las cuentas de inventario y ajustes de inventario. Los pagos, notas vigentes, activos capitalizados y gastos vinculados a expedientes de importación siguen protegiendo la operación original.
+
+Las cotizaciones comerciales individuales tienen una pantalla nativa con cliente, número, fecha, productos, servicios, impuestos y resumen. La creación y la anulación están disponibles desde el listado y por API, aplican empresa, sucursal y permisos, e impiden el número duplicado. Se conserva la consulta de cotizaciones originadas desde CRM. Las cotizaciones no generan movimientos de inventario ni asientos hasta que corresponda registrar una transacción económica.
+
+El inventario HTTP registra 990 de 1.070 entradas Laravel con métodos coincidentes (92,5 %), frente a 977 (91,3 %) en la auditoría anterior. Se agregaron 13 entradas de referencia: ocho API y cinco web. Quedan 80 entradas sin coincidencia automática, incluidas 45 comerciales, 15 clínicas y 20 administrativas o de soporte. El inventario sigue siendo una medida estructural. Las dependencias PHP de firma y validación XSD y la revisión funcional del resto de rutas continúan pendientes.
+
+La suite ordinaria de Rust aprobó 148 pruebas y dejó 36 omitidas por defecto. La prueba HTTP `registro_activos_y_directorios_api_en_postgresql` aprobó en PostgreSQL descartable con alta, consulta y cancelación de cotizaciones por web y API, aislamiento y permisos, validación de duplicados, una devolución de USD 25 y su reversión, compras de USD 20 y USD 60 con ajuste de USD 20 por cambio del costo promedio y saldo final de inventario cero, además de un cobro de USD 10 aplicado una sola vez y el bloqueo de una factura con cobros vigentes. Las regresiones de compras y cotejo de recepciones aprobaron también en PostgreSQL. No se han publicado los cambios en el servidor.
+
 ## Presentación uniforme de listados · 19 de diciembre de 2026
 
 Los listados del panel y las tablas clínicas reutilizan los estilos y el comportamiento de tablas compartidos, tomando el directorio de clientes como referencia. Las tarjetas de listado incorporan encabezados sombreados, buscadores agrupados, contadores, estados vacíos centrados, pies de tabla y desplazamiento interno en pantallas pequeñas. Se conservan los filtros, la paginación existente y los controles editables. Las tablas de detalle y los informes especializados conservan su estructura y reciben los estilos comunes aplicables.
