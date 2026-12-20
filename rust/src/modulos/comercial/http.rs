@@ -741,6 +741,7 @@ async fn atender(
                         volver: ruta, asiento: cuenta.permiso("contabilidad.asientos.index","leer"),
                         corte_pago: ver_pagos.then_some(hoy.as_str()),
                         documentos: cuenta.permiso(registro.permiso(),"leer"),
+                        guia_venta: cuenta.permiso("inventarios.movimientos.index","escribir") && cuenta.permiso("ventas.documentos.index","leer"),
                         kardex: cuenta.permiso("inventarios.kardex.index","leer"), respaldo: None,
                     }).map_err(error_db)?
                 } else {
@@ -775,6 +776,7 @@ async fn atender(
                     retencion:cuenta.permiso(if matches!(registro,Registro::Venta) {"ventas.retenciones.index"} else {"compras.retenciones.index"},"escribir"),
                     devolucion:puede_devolver,
                     nota_credito:cuenta.permiso("ventas.notas-credito.index","escribir") && cuenta.permiso(super::electronicos::PERMISO,"leer"),
+                    guia_venta:cuenta.permiso("inventarios.movimientos.index","escribir"),
                     recepcion:puede_cotejar,
                     aprobaciones:cuenta.permiso("compras.aprobaciones.index","leer"),
                     seguimiento:cuenta.permiso("compras.ordenes-compra.index","leer"),
@@ -798,6 +800,7 @@ async fn atender(
                     let ambito = Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};
                     super::archivo_clientes::factura(&mut db,&ambito,&detalle,registro,super::archivo_clientes::Opciones {
                         volver: ruta, asiento: cuenta.permiso("contabilidad.asientos.index","leer"), documentos: true,
+                        guia_venta: cuenta.permiso("inventarios.movimientos.index","escribir"),
                         corte_pago: ver_pagos.then_some(hoy.as_str()),
                         kardex: cuenta.permiso("inventarios.kardex.index","leer"), respaldo,
                     }).map_err(error_db)?

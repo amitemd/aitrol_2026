@@ -35,6 +35,16 @@ pub(super) fn registrar(
     id: u64,
     evento: &'static str,
 ) -> Result<(), Error> {
+    registrar_en_empresa(db,contexto.empresa,contexto.actor,id,evento)
+}
+
+pub(in crate::modulos) fn registrar_en_empresa(
+    db: &mut Conexion,
+    empresa: u64,
+    usuario: u64,
+    id: u64,
+    evento: &str,
+) -> Result<(), Error> {
     let solicitud = identificador().ok_or(Error::Base)?;
     let marca = marca(db);
     let uuid = db.sql("?", "CAST(? AS UUID)");
@@ -42,7 +52,7 @@ pub(super) fn registrar(
         metodo,estado_http,modulo,usuario_nombre,canal,destino,created_at)
         VALUES (?,?,'info','aplicacion',?,{uuid},?,'POST',200,'inventarios',
         (SELECT name FROM users WHERE id_empresa=? AND id=?),'Web',?,{marca})"),
-        (contexto.empresa,contexto.actor,evento,solicitud,RUTA_AUDITORIA,contexto.empresa,contexto.actor,ruta(id)))?;
+        (empresa,usuario,evento,solicitud,RUTA_AUDITORIA,empresa,usuario,ruta(id)))?;
     Ok(())
 }
 
@@ -51,6 +61,7 @@ pub(super) async fn detalle(
     headers: HeaderMap,
     Path(registro): Path<String>,
 ) -> Response {
+    let envio_produccion=estado.sri_envio_produccion;
     administracion::ejecutar(estado, headers, Acceso::Operativo(PERMISO,"leer"), false, move |db,sesion| {
         let id = id(&registro)?;
         let contexto = contexto(&sesion)?;
@@ -58,10 +69,10 @@ pub(super) async fn detalle(
             "DATE_FORMAT(DATE_SUB(COALESCE(g.updated_at,g.created_at), INTERVAL 5 HOUR), '%d/%m/%Y %H:%i:%s')",
             "to_char(COALESCE(g.updated_at,g.created_at) - INTERVAL '5 hours', 'DD/MM/YYYY HH24:MI:SS')",
         );
-        type Guia = (Option<String>,Option<String>,Option<String>,bool,bool,bool,Option<String>);
-        let (numero,clave,estado,xml,firmado,autorizado,actualizada): Guia = db
+        type Guia = (Option<String>,Option<String>,Option<String>,bool,bool,bool,Option<String>,u64,Option<String>,bool);
+        let (numero,clave,estado,xml,firmado,autorizado,actualizada,sucursal_origen,mensajes,tiene_respuesta): Guia = db
             .exec_first(format!("SELECT g.numero_sri,g.clave_acceso,g.estado_sri,g.xml_generado IS NOT NULL,
-                g.xml_firmado IS NOT NULL,g.xml_autorizado IS NOT NULL,{fecha_guia} {GUIA}"),
+                g.xml_firmado IS NOT NULL,g.xml_autorizado IS NOT NULL,{fecha_guia},b.id_sucursal,g.mensajes_sri,g.respuestas_sri IS NOT NULL {GUIA}"),
                 (contexto.empresa,id,contexto.sucursal,contexto.sucursal))?
             .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
         let fecha = db.sql(
@@ -80,7 +91,8 @@ pub(super) async fn detalle(
             return Ok(([(header::CACHE_CONTROL,"private, no-store")],Json(json!({
                 "estado":codigo,"etiqueta":etiqueta,"numero":numero,"clave_acceso":clave,
                 "actualizada":actualizada,"xml_preparado":xml,"xml_firmado":firmado,
-                "xml_autorizado":autorizado,"historial":historial
+                "xml_autorizado":autorizado,"historial":historial,
+                "mensajes":mensajes.as_deref().and_then(|v|serde_json::from_str::<Vec<String>>(v).ok()).unwrap_or_default()
             }))).into_response());
         }
         let guia = format!("{MOVIMIENTOS}/{id}/guia-remision");
@@ -94,7 +106,8 @@ pub(super) async fn detalle(
             <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3 mb-2">
             <h1 class="h3 mb-0">Estado de la guía de remisión</h1><span class="badge {clase}">{}</span></div>
             <div class="card"><div class="card-body"><dl class="row mb-2">"#,e(etiqueta));
-        for (campo,valor) in [("Traslado",format!("#{id}")),("Número",numero.unwrap_or_else(|| "Por generar".into())),
+        let produccion=clave.as_deref().is_some_and(|v|v.as_bytes().get(23)==Some(&b'2'));
+        for (campo,valor) in [("Movimiento",format!("#{id}")),("Número",numero.unwrap_or_else(|| "Por generar".into())),
             ("Clave de acceso",clave.unwrap_or_else(|| "Por generar".into())),
             ("Último cambio",actualizada.unwrap_or_else(|| "Sin fecha registrada".into())),
             ("XML",if xml { "Preparado" } else { "Pendiente de generar" }.into()),
@@ -106,6 +119,42 @@ pub(super) async fn detalle(
         html.push_str("</dl>");
         if xml {
             write!(html,r#"<a class="btn btn-outline-primary" href="{guia}/archivo/xml">Descargar XML</a>"#).unwrap();
+        }
+        if firmado {
+            write!(html,r#"<a class="btn btn-outline-primary ms-2" href="{guia}/archivo/firmado">XML firmado</a>"#).unwrap();
+        }
+        if autorizado {
+            write!(html,r#"<a class="btn btn-outline-primary ms-2" href="{guia}/archivo/autorizado">XML autorizado</a><a class="btn btn-outline-primary ms-2" href="{guia}/archivo/pdf?descargar=1">Descargar RIDE PDF</a>"#).unwrap();
+        }
+        if xml && !autorizado && codigo!="ANULADA_INTERNA" && sesion.cuenta.permiso(PERMISO,"escribir") {
+            if sucursal_origen==contexto.sucursal {
+                let espera=matches!(codigo,"RECIBIDA"|"RECEPCION_CONFIRMADA"|"RECEPCION_INCIERTA"|"EN_PROCESO"|"XML_INVALIDO");
+                let renovar=matches!(codigo,"RECEPCION_RECHAZADA"|"NO_AUTORIZADO");
+                html.push_str(r#"<div class="d-flex flex-wrap gap-2 mt-3">"#);
+                for (visible,accion,titulo,clase) in [
+                    (!espera&&(!firmado||renovar),"firmar",if firmado{"Volver a firmar"}else{"Firmar XML"},"btn-outline-primary"),
+                    ((!espera||codigo=="RECEPCION_INCIERTA"&&firmado)&&(!produccion||envio_produccion),"enviar",if codigo=="RECEPCION_INCIERTA"{"Reintentar envío al SRI"}else{"Enviar al SRI"},"btn-primary"),
+                    (true,"consultar","Consultar autorización","btn-outline-secondary"),
+                ] {
+                    if visible {
+                        write!(html,r#"<form method="post" action="{guia}/sri/{accion}"><button class="btn {clase}" type="submit">{titulo}</button></form>"#).unwrap();
+                    }
+                }
+                html.push_str("</div>");
+                if produccion&&!envio_produccion {
+                    html.push_str(r#"<p class="form-text mt-2 mb-0">El envío a producción está deshabilitado en el servidor.</p>"#);
+                }
+            } else {
+                html.push_str(r#"<p class="form-text mt-3 mb-0">Selecciona la sucursal de origen para firmar y enviar este comprobante.</p>"#);
+            }
+        }
+        if let Some(mensajes)=mensajes.as_deref().and_then(|v|serde_json::from_str::<Vec<String>>(v).ok()).filter(|v|!v.is_empty()) {
+            html.push_str(r#"<ul class="alert alert-info mt-3 ps-4">"#);
+            for mensaje in mensajes {write!(html,"<li>{}</li>",e(&mensaje)).unwrap();}
+            html.push_str("</ul>");
+        }
+        if tiene_respuesta && sucursal_origen==contexto.sucursal && sesion.cuenta.permiso("tributario.documentos.index","leer") {
+            write!(html,r#"<a class="btn btn-sm btn-outline-secondary mt-2" href="/tributario/comprobantes-electronicos/guias/{id}/respuesta-sri/0" target="_blank" rel="noopener">Ver respuesta original del SRI</a>"#).unwrap();
         }
         html.push_str(r#"</div></div><section class="card"><h2 class="card-header h5">Historial de la guía</h2>"#);
         if historial.is_empty() {

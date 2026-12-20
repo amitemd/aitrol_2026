@@ -468,13 +468,13 @@ fn ficha(
             e(&d.clave), match d.clave.as_bytes().get(23) {Some(b'1')=>"Pruebas",Some(b'2')=>"Producción",_=>"Por generar"}).unwrap();
     for (visible, nombre, titulo) in [
         (
-            !matches!(tipo.codigo,"01" | "04") && d.generado.is_some(),
+            tipo.codigo!="01" && d.generado.is_some(),
             "generado",
             "XML generado",
         ),
-        (!matches!(tipo.codigo,"01" | "04") && d.firmado.is_some(), "firmado", "XML firmado"),
+        (tipo.codigo!="01" && d.firmado.is_some(), "firmado", "XML firmado"),
         (d.autorizado.is_some(), "autorizado", "Descargar XML"),
-        (matches!(tipo.codigo,"01" | "03" | "04") && d.autorizado.is_some(), "pdf", "Descargar PDF"),
+        (matches!(tipo.codigo,"01" | "03" | "04" | "05") && d.autorizado.is_some(), "pdf", "Descargar PDF"),
     ] {
         if visible {
             write!(
@@ -492,7 +492,8 @@ fn ficha(
     let tiene_acciones = !d.anulado
         && !d.autorizado()
         && !d.clave.is_empty()
-        && s.cuenta.permiso(tipo.permiso, "actualizar");
+        && (s.cuenta.permiso(tipo.permiso, "actualizar")
+            || tipo.guia() && s.cuenta.permiso(tipo.permiso, "escribir"));
     if d.autorizado.is_some() && aplicacion_pendiente(tipo,&d.fiscal)
         && s.cuenta.permiso(tipo.permiso,"actualizar") {
         write!(html,r#"<div class="card-footer"><form method="post" action="{ruta}/accion/aplicar"><button class="btn btn-primary">Aplicar nota autorizada</button></form></div>"#).unwrap();
@@ -817,8 +818,16 @@ fn registrar_en_empresa(
         serde_json::Value::Array(registros).to_string()
     });
     if tipo.guia() {
-        db.exec_drop(&format!("UPDATE inv_guias_remision SET estado_sri=?,mensajes_sri=?,respuestas_sri=?,xml_autorizado=COALESCE(?,xml_autorizado),
+        let respuestas=if let Some(nuevas)=respuestas {
+            let existentes:Option<String>=db.exec_first("SELECT respuestas_sri FROM inv_guias_remision WHERE id_empresa=? AND id_operacion=? AND respuestas_sri IS NOT NULL",(empresa,id))?;
+            let mut historial=existentes.as_deref().and_then(|v|serde_json::from_str::<Vec<Value>>(v).ok()).unwrap_or_default();
+            historial.extend(serde_json::from_str::<Vec<Value>>(&nuevas).map_err(|_|Error::Base)?);
+            if historial.len()>20 {historial.drain(..historial.len()-20);}
+            Some(json!(historial).to_string())
+        } else {None};
+        db.exec_drop(&format!("UPDATE inv_guias_remision SET estado_sri=?,mensajes_sri=?,respuestas_sri=COALESCE(?,respuestas_sri),xml_autorizado=COALESCE(?,xml_autorizado),
             updated_at={marca} WHERE id_empresa=? AND id_operacion=?"),(resultado.estado,mensajes,respuestas,resultado.xml,empresa,id))?;
+        crate::modulos::inventarios::guia_estado::registrar_en_empresa(db,empresa,usuario,id,sri::etiqueta(resultado.estado).0)?;
     } else {
         db.exec_drop(&format!("INSERT INTO com_sri_consultas (id_empresa,id_documento,id_usuario,estado,mensajes,respuestas_sri,xml_autorizado,created_at)
             VALUES (?,?,?,?,?,?,?,{marca})"),(empresa,id,usuario,resultado.estado,mensajes,respuestas,resultado.xml))?;
@@ -876,8 +885,8 @@ async fn consultar_factura_compatible(State(estado):State<Estado>,headers:Header
 }
 
 async fn accion_guia_compatible(State(estado):State<Estado>,headers:HeaderMap,Path((id,accion_sri)):Path<(u64,String)>)->Response {
-    let accion_sri=match accion_sri.as_str(){"enviar"=>"reprocesar","consultar"=>"consultar",_=>return StatusCode::NOT_FOUND.into_response()};
-    accion_documento(estado,headers,"guias".into(),id,accion_sri.into(),Some(("inventarios.movimientos.index","escribir",format!("/inventarios/movimientos/{id}/guia-remision")))).await
+    let accion_sri=match accion_sri.as_str(){"firmar"=>"firmar","enviar"=>"reprocesar","consultar"=>"consultar",_=>return StatusCode::NOT_FOUND.into_response()};
+    accion_documento(estado,headers,"guias".into(),id,accion_sri.into(),Some(("inventarios.movimientos.index","escribir",format!("/inventarios/movimientos/{id}/guia-remision/estado")))).await
 }
 
 async fn accion(
@@ -893,7 +902,10 @@ async fn accion_documento(estado:Estado,headers:HeaderMap,tipo:String,id:u64,acc
     let (permiso,permiso_accion)=compatibilidad.as_ref().map_or((PERMISO,"actualizar"),|(permiso,accion,_)|(*permiso,*accion));
     administracion::ejecutar(estado,headers,Acceso::Operativo(permiso,"leer"),true,move |db,s| {
         let tipo = Tipo::validar(&s,&tipo)?;
-        if !s.cuenta.permiso(tipo.permiso,permiso_accion) { return Err(Error::Estado(StatusCode::FORBIDDEN)); }
+        if !(s.cuenta.permiso(tipo.permiso,permiso_accion)
+            || tipo.guia() && compatibilidad.is_none() && s.cuenta.permiso(tipo.permiso,"escribir")) {
+            return Err(Error::Estado(StatusCode::FORBIDDEN));
+        }
         if !matches!(accion.as_str(),"regenerar" | "firmar" | "consultar" | "reprocesar" | "aplicar") || (accion=="aplicar" && !matches!(tipo.codigo,"04"|"05")) { return Err(Error::Estado(StatusCode::NOT_FOUND)); }
         let mut aplicar_nota = false;
         let mut error_pre_envio = None;
@@ -1025,7 +1037,7 @@ async fn archivo(
         move |db, s| {
             let tipo = Tipo::validar(&s, &tipo)?;
             let d = cargar(db, &s, tipo, id, false)?;
-            if archivo=="pdf" && matches!(tipo.codigo,"01" | "03" | "04") {
+            if archivo=="pdf" && matches!(tipo.codigo,"01" | "03" | "04" | "05") {
                 return d.autorizado.as_deref().and_then(ride::generar).map(super::sri::respuesta_pdf)
                     .ok_or(Error::Estado(StatusCode::NOT_FOUND));
             }

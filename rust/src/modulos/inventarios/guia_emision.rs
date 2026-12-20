@@ -1,11 +1,15 @@
-use std::{fmt::Write, path::Path as Ruta};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt::Write,
+    path::Path as Ruta,
+};
 
 use aitrol::fiscal::{
     DatosEmision, IdentidadElectronica, TipoDocumento, fecha_iso_valida, identidad, serie_valida,
 };
 use axum::{
     Json,
-    extract::{Path, Request, State},
+    extract::{Path, Query, Request, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Redirect, Response},
 };
@@ -14,7 +18,8 @@ use serde_json::{Value, json};
 
 use crate::{
     modulos::{
-        configuracion::{empresas::firma, persistencia::marca}, contabilidad::transaccion_empresa,
+        configuracion::{empresas::firma, persistencia::marca},
+        contabilidad::transaccion_empresa,
         panel::infraestructura::fecha,
     },
     persistencia::{Conexion, Consulta},
@@ -60,6 +65,22 @@ type FilaTransporte = (
     String,
     String,
 );
+
+struct DestinoGuia {
+    identificacion: Option<String>,
+    nombre: Option<String>,
+    motivo: String,
+    establecimiento: Option<String>,
+    sustento: Option<(String, String, String)>,
+}
+
+struct CargaGuia {
+    establecimiento: Option<String>,
+    punto: Option<String>,
+    direccion_establecimiento: Option<String>,
+    destinatario: DestinoGuia,
+    productos: Vec<(String, String, u64)>,
+}
 
 fn traslado(db: &mut Conexion, contexto: Contexto, id: u64) -> Result<FilaTraslado, Error> {
     db.exec_first("SELECT o.cantidad,o.motivo,p.codigo,p.nombre,so.establecimiento_sri,so.punto_emision_sri,
@@ -218,152 +239,407 @@ fn generar(
                 "El traslado fue revertido en su totalidad.",
             ));
         }
-        let (ruc, razon, comercial, direccion): (String, String, Option<String>, Option<String>) =
-            db.exec_first(
-                "SELECT ruc,razon_social,nombre_comercial,direccion FROM erp_empresas WHERE id=?",
-                (empresa,),
-            )?
-            .ok_or(Error::Base)?;
-        let direccion = direccion
-            .as_deref()
-            .filter(|valor| !valor.trim().is_empty());
-        let dir_matriz = direccion
-            .filter(|_| {
-                !razon.trim().is_empty()
-                    && ruc.len() == 13
-                    && ruc.bytes().all(|b| b.is_ascii_digit())
-            })
-            .ok_or(Error::Campo(
-                "sri",
-                "Completa el RUC, la razón social y la dirección matriz en la ficha de la empresa.",
-            ))?;
-        let (establecimiento, punto) = estab
-            .as_deref()
-            .zip(punto.as_deref())
-            .filter(|(estab, punto)| serie_valida(estab) && serie_valida(punto))
-            .ok_or(Error::Campo(
-                "sri",
-                "Completa el establecimiento y punto de emisión SRI de la sucursal de origen.",
-            ))?;
         let cod_destino = cod_destino
-            .as_deref()
             .filter(|valor| serie_valida(valor))
             .ok_or(Error::Campo(
                 "sri",
                 "Completa el establecimiento SRI de la sucursal de destino.",
             ))?;
-        let identificacion = transporte.identificacion.as_bytes();
-        let valida = match transporte.tipo {
-            "04" => identificacion.len() == 13 && identificacion.iter().all(u8::is_ascii_digit),
-            "05" => identificacion.len() == 10 && identificacion.iter().all(u8::is_ascii_digit),
-            _ => identificacion.len() <= 13 && identificacion.iter().all(u8::is_ascii_alphanumeric),
+        let carga = CargaGuia {
+            establecimiento: estab,
+            punto,
+            direccion_establecimiento: dir_estab,
+            destinatario: DestinoGuia {
+                identificacion: None,
+                nombre: None,
+                motivo,
+                establecimiento: Some(cod_destino),
+                sustento: None,
+            },
+            productos: vec![(codigo, producto, cantidad)],
         };
-        if !valida {
-            return Err(Error::Campo(
-                "sri",
-                "Revisa la identificación del transportista y el tipo seleccionado.",
+        emitir(
+            db,
+            contexto,
+            id,
+            (ambiente_del_servidor, secuencial_inicial),
+            transporte,
+            carga,
+            existente.is_some(),
+            proyecto,
+        )
+    })
+}
+
+struct Despacho {
+    ancla: u64,
+    bodega: String,
+    guia: bool,
+    carga: CargaGuia,
+}
+
+fn despachos(
+    db: &mut Conexion,
+    contexto: Contexto,
+    factura: u64,
+) -> Result<(String, String, BTreeMap<u64, Despacho>), Error> {
+    use crate::modulos::comercial::xml::leer;
+    let fecha_sql = db.sql("CAST(d.fecha AS CHAR)", "CAST(d.fecha AS TEXT)");
+    let (numero, fecha, ruc, autorizacion): (String, String, String, Option<String>) = db
+        .exec_first(
+            format!(
+        "SELECT d.numero,{fecha_sql},e.ruc,(SELECT c.xml_autorizado FROM com_sri_consultas c
+         WHERE c.id_empresa=d.id_empresa AND c.id_documento=d.id AND c.estado='AUTORIZADO'
+         AND c.xml_autorizado IS NOT NULL ORDER BY c.id DESC LIMIT 1)
+         FROM com_documentos d JOIN erp_empresas e ON e.id=d.id_empresa
+         WHERE d.id_empresa=? AND d.id_sucursal=? AND d.id=? AND d.modulo='ventas'
+         AND d.tipo='documentos' AND d.anulado_at IS NULL"),
+            (contexto.empresa, contexto.sucursal, factura),
+        )?
+        .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+    let invalida = || Error::Conflicto("La factura de venta debe tener un XML autorizado válido.");
+    let autorizacion = autorizacion.ok_or_else(invalida)?;
+    let raiz = leer(&autorizacion).map_err(|_| invalida())?;
+    if raiz.nombre() != "autorizacion"
+        || raiz.valor("estado") != "AUTORIZADO"
+        || !fecha_iso_valida(&fecha)
+    {
+        return Err(invalida());
+    }
+    let xml = leer(raiz.valor("comprobante")).map_err(|_| invalida())?;
+    let tributaria = xml.hijo("infoTributaria").ok_or_else(invalida)?;
+    let comprador = xml.hijo("infoFactura").ok_or_else(invalida)?;
+    let clave =
+        aitrol::fiscal::clave_de_acceso(tributaria.valor("claveAcceso")).ok_or_else(invalida)?;
+    let identificacion = comprador.valor("identificacionComprador");
+    let nombre = comprador.valor("razonSocialComprador");
+    if xml.nombre() != "factura"
+        || tributaria.valor("ruc") != ruc
+        || &clave[8..10] != "01"
+        || clave != raiz.valor("numeroAutorizacion")
+        || [&clave[24..27], &clave[27..30], &clave[30..39]].join("-") != numero
+        || identificacion.is_empty()
+        || nombre.is_empty()
+    {
+        return Err(invalida());
+    }
+    if identificacion == "9999999999999" {
+        return Err(Error::Conflicto(
+            "Para emitir una guía, la factura debe identificar al destinatario de la mercadería.",
+        ));
+    }
+    let direccion = comprador.valor("direccionComprador").to_owned();
+    type Fila = (
+        u64,
+        u64,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        String,
+        String,
+        u64,
+        bool,
+    );
+    let filas:Vec<Fila>=db.exec(
+        "SELECT o.id,b.id,b.nombre,s.establecimiento_sri,s.punto_emision_sri,s.direccion,
+         p.codigo,l.descripcion,o.cantidad,EXISTS(SELECT 1 FROM inv_guias_remision g
+             WHERE g.id_empresa=o.id_empresa AND g.id_operacion=o.id)
+         FROM com_lineas l JOIN inv_operaciones o ON o.id_empresa=l.id_empresa AND o.id=l.id_operacion
+         JOIN inv_bodegas b ON b.id_empresa=o.id_empresa AND b.id=o.id_bodega
+         JOIN erp_sucursales s ON s.id_empresa=b.id_empresa AND s.id=b.id_sucursal
+         JOIN inv_productos p ON p.id_empresa=o.id_empresa AND p.id=o.id_producto
+         WHERE l.id_empresa=? AND l.id_documento=? AND b.id_sucursal=? AND o.tipo='salida'
+         AND o.id_producto=l.id_producto AND o.cantidad=l.cantidad ORDER BY b.id,o.id",
+        (contexto.empresa,factura,contexto.sucursal))?;
+    let (esperadas,unicas):(u64,u64)=db.exec_first(
+        "SELECT COUNT(*),COUNT(DISTINCT id_operacion) FROM com_lineas WHERE id_empresa=? AND id_documento=? AND id_operacion IS NOT NULL",
+        (contexto.empresa,factura))?.ok_or(Error::Base)?;
+    if esperadas != filas.len() as u64 || unicas != esperadas {
+        return Err(Error::Conflicto(
+            "Hay movimientos de inventario que requieren revisión antes de emitir la guía.",
+        ));
+    }
+    let mut grupos = BTreeMap::new();
+    for (ancla, bodega, etiqueta, estab, punto, partida, codigo, producto, cantidad, guia) in filas
+    {
+        let despacho = grupos.entry(bodega).or_insert_with(|| Despacho {
+            ancla,
+            bodega: etiqueta,
+            guia,
+            carga: CargaGuia {
+                establecimiento: estab,
+                punto,
+                direccion_establecimiento: partida,
+                destinatario: DestinoGuia {
+                    identificacion: Some(identificacion.to_owned()),
+                    nombre: Some(nombre.to_owned()),
+                    motivo: "Venta de mercadería".into(),
+                    establecimiento: None,
+                    sustento: Some((numero.clone(), clave.to_owned(), fecha.clone())),
+                },
+                productos: Vec::new(),
+            },
+        });
+        despacho.carga.productos.push((codigo, producto, cantidad));
+    }
+    if grupos.is_empty() {
+        return Err(Error::Conflicto(
+            "La factura no tiene salidas de inventario en la sucursal seleccionada.",
+        ));
+    }
+    Ok((numero, direccion, grupos))
+}
+
+fn validar_despacho(db: &mut Conexion, contexto: Contexto, factura: u64) -> Result<(), Error> {
+    let notas:Vec<String>=db.exec(
+        "SELECT COALESCE(datos_factura,'null') FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id_documento_origen=?
+         AND modulo='ventas' AND tipo='notas-credito' AND anulado_at IS NULL",
+        (contexto.empresa,contexto.sucursal,factura))?;
+    for nota in notas {
+        let datos: Value = serde_json::from_str(&nota).unwrap_or_default();
+        if datos["nota_credito_aplicada"] != "0"
+            && !datos["nota_credito_reposiciones"]
+                .as_array()
+                .is_some_and(|v| v.is_empty())
+        {
+            return Err(Error::Conflicto(
+                "La factura tiene devoluciones o ajustes de inventario. Revisa las cantidades antes de emitir otra guía.",
             ));
         }
-        let (hoy, _) = fecha(db)?;
-        if transporte.inicio < hoy.as_str() {
-            return Err(Error::Campo(
-                "sri",
-                "La fecha de inicio del transporte debe ser igual o posterior a la emisión de la guía.",
-            ));
+    }
+    Ok(())
+}
+
+pub(super) async fn formulario_venta(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(registro): Path<String>,
+    Query(consulta): Query<HashMap<String, String>>,
+) -> Response {
+    administracion::ejecutar(estado,headers,Acceso::Operativo(PERMISO,"escribir"),false,move|db,sesion|{
+        if !sesion.cuenta.permiso("ventas.documentos.index","leer") {
+            return Err(Error::Estado(StatusCode::FORBIDDEN));
         }
-        let ambiente = crate::modulos::configuracion::empresas::ambiente_sri(
-            db, empresa, ambiente_del_servidor,
-        )?;
-        if !matches!(ambiente, 1 | 2) || !(1..=999_999_999).contains(&secuencial_inicial) {
-            return Err(Error::Campo(
-                "sri",
-                "Revisa el ambiente SRI de la empresa y el secuencial inicial de guías del servidor.",
-            ));
+        let factura=id(&registro)?;
+        let contexto=contexto(&sesion)?;
+        let (numero,direccion,mut grupos)=despachos(db,contexto,factura)?;
+        let ruta=format!("/ventas/documentos/{factura}/guia-remision");
+        let bodega=consulta.get("bodega").and_then(|v|v.parse::<u64>().ok())
+            .or_else(||(grupos.len()==1).then(||*grupos.keys().next().unwrap()));
+        let mut html=format!(r#"<div class="container-fluid py-3"><a href="/ventas/documentos/{factura}">Volver a la factura</a>
+            <h1 class="h3 mt-3">Guía de remisión</h1><p>Factura {}</p><div class="card"><div class="card-body">"#,e(&numero));
+        let Some(bodega)=bodega else {
+            html.push_str("<h2 class=\"h5\">Selecciona la bodega de salida</h2>");
+            for (bodega,despacho) in grupos {
+                write!(html,r#"<p><a class="btn btn-outline-primary" href="{ruta}?bodega={bodega}">{}{}</a></p>"#,
+                    e(&despacho.bodega),if despacho.guia{" · Ver guía"}else{""}).unwrap();
+            }
+            html.push_str("</div></div></div>");
+            return sesion.pagina(db,"Guía de remisión",super::MENU,&html);
+        };
+        let despacho=grupos.remove(&bodega).ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+        if despacho.guia {
+            return Ok(Redirect::to(&format!("{MOVIMIENTOS}/{}/guia-remision",despacho.ancla)).into_response());
         }
-        let serie = format!("{establecimiento}-{punto}-");
-        let ultimo: Option<String> = db.exec_first(
-            "SELECT numero_sri FROM inv_guias_remision
-            WHERE id_empresa=? AND numero_sri BETWEEN ? AND ? ORDER BY numero_sri DESC LIMIT 1",
-            (
-                empresa,
-                format!("{serie}000000001"),
-                format!("{serie}999999999"),
-            ),
-        )?;
-        let secuencial = secuencial_inicial.max(
-            1 + ultimo
-                .as_deref()
-                .and_then(|numero| numero.strip_prefix(&serie))
-                .and_then(|secuencial| secuencial.parse::<u32>().ok())
-                .unwrap_or_default(),
-        );
-        let mut aleatorio = [0; 4];
-        getrandom::fill(&mut aleatorio).map_err(|_| Error::Base)?;
-        let documento = identidad(DatosEmision {
-            fecha: &hoy,
-            tipo: TipoDocumento::GuiaRemision,
-            ruc: &ruc,
-            ambiente,
-            establecimiento,
-            punto_emision: punto,
-            secuencial,
-            codigo_numerico: u32::from_le_bytes(aleatorio) % 100_000_000,
+        validar_despacho(db,contexto,factura)?;
+        let destinatario=&despacho.carga.destinatario;
+        write!(html,"<h2 class=\"h5\">{} · {}</h2><p>{}</p><ul>",
+            e(&despacho.bodega),e(destinatario.nombre.as_deref().unwrap_or_default()),e(destinatario.identificacion.as_deref().unwrap_or_default())).unwrap();
+        for (codigo,nombre,cantidad) in &despacho.carga.productos {
+            write!(html,"<li>{} · {} · {}.{:03}</li>",e(codigo),e(nombre),cantidad/1000,cantidad%1000).unwrap();
+        }
+        write!(html,r#"</ul><form method="post" action="{ruta}" class="row g-3"><input type="hidden" name="id_bodega" value="{bodega}">"#).unwrap();
+        let (hoy,_)=fecha(db)?;
+        campos_formulario(&mut html,[despacho.carga.direccion_establecimiento.unwrap_or_default(),direccion,String::new(),String::new(),String::new(),String::new()],hoy.clone(),hoy);
+        html.push_str("</div></div></div>");
+        sesion.pagina(db,"Guía de remisión",super::MENU,&html)
+    }).await
+}
+
+pub(super) async fn guardar_venta(
+    State(estado): State<Estado>,
+    headers: HeaderMap,
+    Path(registro): Path<String>,
+    request: Request,
+) -> Response {
+    let datos = match administracion::datos(request).await {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let config = (estado.fiscal.ambiente, estado.inicio_guia_remision);
+    let proyecto = estado.raiz_proyecto.clone();
+    administracion::ejecutar(estado,headers,Acceso::Operativo(PERMISO,"escribir"),true,move|db,sesion|{
+        if !sesion.cuenta.permiso("ventas.documentos.index","leer") {
+            return Err(Error::Estado(StatusCode::FORBIDDEN));
+        }
+        let factura=id(&registro)?;
+        let contexto=contexto(&sesion)?;
+        let bodega=datos["id_bodega"].as_u64().or_else(||datos["id_bodega"].as_str()?.parse().ok())
+            .ok_or(Error::Campo("id_bodega","Selecciona una bodega de salida."))?;
+        let ancla=transaccion_empresa(db,contexto.empresa,|db|{
+            let (_,_,mut grupos)=despachos(db,contexto,factura)?;
+            let despacho=grupos.remove(&bodega).ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+            if !despacho.guia {
+                validar_despacho(db,contexto,factura)?;
+                emitir(db,contexto,despacho.ancla,config,Transporte::validar(&datos)?,despacho.carga,false,&proyecto)?;
+            }
+            Ok(despacho.ancla)
+        })?;
+        let ruta=format!("{MOVIMIENTOS}/{ancla}/guia-remision");
+        Ok(if sesion.json {Json(json!({"message":"Guía electrónica generada.","modalUrl":ruta,"data":{"id":ancla}})).into_response()}
+            else {Redirect::to(&ruta).into_response()})
+    }).await
+}
+
+fn emitir(
+    db: &mut Conexion,
+    contexto: Contexto,
+    id: u64,
+    (ambiente_del_servidor, secuencial_inicial): (u8, u32),
+    transporte: Transporte<'_>,
+    carga: CargaGuia,
+    existente: bool,
+    proyecto: &Ruta,
+) -> Result<(), Error> {
+    let empresa = contexto.empresa;
+    let (ruc, razon, comercial, direccion): (String, String, Option<String>, Option<String>) = db
+        .exec_first(
+            "SELECT ruc,razon_social,nombre_comercial,direccion FROM erp_empresas WHERE id=?",
+            (empresa,),
+        )?
+        .ok_or(Error::Base)?;
+    let direccion = direccion
+        .as_deref()
+        .filter(|valor| !valor.trim().is_empty());
+    let dir_matriz = direccion
+        .filter(|_| {
+            !razon.trim().is_empty() && ruc.len() == 13 && ruc.bytes().all(|b| b.is_ascii_digit())
         })
         .ok_or(Error::Campo(
             "sri",
-            "Se agotó el secuencial de guías de este punto de emisión.",
+            "Completa el RUC, la razón social y la dirección matriz en la ficha de la empresa.",
         ))?;
-        let fiscal = Emisor {
-            ruc: &ruc,
-            razon: &razon,
-            comercial: comercial.as_deref(),
-            dir_matriz,
-            dir_establecimiento: dir_estab
-                .as_deref()
-                .filter(|v| !v.trim().is_empty())
-                .unwrap_or(transporte.origen),
-            ambiente,
-            establecimiento,
-            punto,
-            cod_destino,
-            secuencial,
-        };
-        let xml = xml(
-            &documento,
-            &fiscal,
-            &transporte,
-            (&codigo, &producto, &motivo, cantidad),
-        )?;
-        firma::validar_xml(proyecto, "guiaRemision", &xml, false)?;
-        let marca = marca(db);
-        let datos = vec![
-            Sql::from(transporte.origen),
-            Sql::from(transporte.destino),
-            Sql::from(transporte.nombre),
-            Sql::from(transporte.identificacion),
-            Sql::from(transporte.placa),
-            Sql::from(transporte.inicio),
-            Sql::from(transporte.fin),
-            Sql::from(transporte.ruta),
-            Sql::from(documento.numero),
-            Sql::from(documento.clave_acceso),
-            Sql::from(xml),
-        ];
-        let mut parametros = datos;
-        let sql = if existente.is_some() {
-            parametros.extend([Sql::from(empresa), Sql::from(id)]);
-            format!("UPDATE inv_guias_remision SET direccion_origen=?,direccion_destino=?,transportista=?,identificacion_transportista=?,
+    let (establecimiento, punto) = carga
+        .establecimiento
+        .as_deref()
+        .zip(carga.punto.as_deref())
+        .filter(|(estab, punto)| serie_valida(estab) && serie_valida(punto))
+        .ok_or(Error::Campo(
+            "sri",
+            "Completa el establecimiento y punto de emisión SRI de la sucursal de origen.",
+        ))?;
+    let identificacion = transporte.identificacion.as_bytes();
+    let valida = match transporte.tipo {
+        "04" => identificacion.len() == 13 && identificacion.iter().all(u8::is_ascii_digit),
+        "05" => identificacion.len() == 10 && identificacion.iter().all(u8::is_ascii_digit),
+        _ => identificacion.len() <= 13 && identificacion.iter().all(u8::is_ascii_alphanumeric),
+    };
+    if !valida {
+        return Err(Error::Campo(
+            "sri",
+            "Revisa la identificación del transportista y el tipo seleccionado.",
+        ));
+    }
+    let (hoy, _) = fecha(db)?;
+    if transporte.inicio < hoy.as_str() {
+        return Err(Error::Campo(
+            "sri",
+            "La fecha de inicio del transporte debe ser igual o posterior a la emisión de la guía.",
+        ));
+    }
+    let ambiente =
+        crate::modulos::configuracion::empresas::ambiente_sri(db, empresa, ambiente_del_servidor)?;
+    if !matches!(ambiente, 1 | 2) || !(1..=999_999_999).contains(&secuencial_inicial) {
+        return Err(Error::Campo(
+            "sri",
+            "Revisa el ambiente SRI de la empresa y el secuencial inicial de guías del servidor.",
+        ));
+    }
+    let serie = format!("{establecimiento}-{punto}-");
+    let ultimo: Option<String> = db.exec_first(
+        "SELECT numero_sri FROM inv_guias_remision
+            WHERE id_empresa=? AND numero_sri BETWEEN ? AND ? ORDER BY numero_sri DESC LIMIT 1",
+        (
+            empresa,
+            format!("{serie}000000001"),
+            format!("{serie}999999999"),
+        ),
+    )?;
+    let secuencial = secuencial_inicial.max(
+        1 + ultimo
+            .as_deref()
+            .and_then(|numero| numero.strip_prefix(&serie))
+            .and_then(|secuencial| secuencial.parse::<u32>().ok())
+            .unwrap_or_default(),
+    );
+    let mut aleatorio = [0; 4];
+    getrandom::fill(&mut aleatorio).map_err(|_| Error::Base)?;
+    let documento = identidad(DatosEmision {
+        fecha: &hoy,
+        tipo: TipoDocumento::GuiaRemision,
+        ruc: &ruc,
+        ambiente,
+        establecimiento,
+        punto_emision: punto,
+        secuencial,
+        codigo_numerico: u32::from_le_bytes(aleatorio) % 100_000_000,
+    })
+    .ok_or(Error::Campo(
+        "sri",
+        "Se agotó el secuencial de guías de este punto de emisión.",
+    ))?;
+    let fiscal = Emisor {
+        ruc: &ruc,
+        razon: &razon,
+        comercial: comercial.as_deref(),
+        dir_matriz,
+        dir_establecimiento: carga
+            .direccion_establecimiento
+            .as_deref()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or(transporte.origen),
+        ambiente,
+        establecimiento,
+        punto,
+        secuencial,
+    };
+    let xml = xml(
+        &documento,
+        &fiscal,
+        &transporte,
+        &carga.destinatario,
+        &carga.productos,
+    )?;
+    firma::validar_xml(proyecto, "guiaRemision", &xml, false)?;
+    let marca = marca(db);
+    let datos = vec![
+        Sql::from(transporte.origen),
+        Sql::from(transporte.destino),
+        Sql::from(transporte.nombre),
+        Sql::from(transporte.identificacion),
+        Sql::from(transporte.placa),
+        Sql::from(transporte.inicio),
+        Sql::from(transporte.fin),
+        Sql::from(transporte.ruta),
+        Sql::from(documento.numero),
+        Sql::from(documento.clave_acceso),
+        Sql::from(xml),
+    ];
+    let mut parametros = datos;
+    let sql = if existente {
+        parametros.extend([Sql::from(empresa), Sql::from(id)]);
+        format!("UPDATE inv_guias_remision SET direccion_origen=?,direccion_destino=?,transportista=?,identificacion_transportista=?,
                 placa=?,fecha_inicio=CAST(? AS DATE),fecha_fin=CAST(? AS DATE),ruta=?,numero_sri=?,clave_acceso=?,xml_generado=?,
                 estado_sri='PENDIENTE_FIRMA',updated_at={marca} WHERE id_empresa=? AND id_operacion=?")
-        } else {
-            parametros.extend([Sql::from(empresa), Sql::from(id), Sql::from(contexto.actor)]);
-            format!("INSERT INTO inv_guias_remision (direccion_origen,direccion_destino,transportista,identificacion_transportista,
+    } else {
+        parametros.extend([Sql::from(empresa), Sql::from(id), Sql::from(contexto.actor)]);
+        format!("INSERT INTO inv_guias_remision (direccion_origen,direccion_destino,transportista,identificacion_transportista,
                 placa,fecha_inicio,fecha_fin,ruta,numero_sri,clave_acceso,xml_generado,id_empresa,id_operacion,id_usuario,estado_sri,created_at,updated_at)
                 VALUES (?,?,?,?,?,CAST(? AS DATE),CAST(? AS DATE),?,?,?,?,?,?,?,'PENDIENTE_FIRMA',{marca},{marca})")
-        };
-        db.exec_drop(&sql, Params::Positional(parametros))?;
-        super::guia_estado::registrar(db, contexto, id, super::guia_estado::PREPARADO)
-    })
+    };
+    db.exec_drop(&sql, Params::Positional(parametros))?;
+    super::guia_estado::registrar(db, contexto, id, super::guia_estado::PREPARADO)
 }
 
 struct Emisor<'a> {
@@ -375,7 +651,6 @@ struct Emisor<'a> {
     ambiente: u8,
     establecimiento: &'a str,
     punto: &'a str,
-    cod_destino: &'a str,
     secuencial: u32,
 }
 
@@ -400,7 +675,8 @@ fn xml(
     documento: &IdentidadElectronica,
     fiscal: &Emisor<'_>,
     t: &Transporte<'_>,
-    (codigo, producto, motivo, cantidad): (&str, &str, &str, u64),
+    destino: &DestinoGuia,
+    productos: &[(String, String, u64)],
 ) -> Result<String, Error> {
     let mut xml = String::from(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -442,32 +718,56 @@ fn xml(
     campos(
         &mut xml,
         &[
-            ("identificacionDestinatario", fiscal.ruc),
-            ("razonSocialDestinatario", fiscal.razon),
+            (
+                "identificacionDestinatario",
+                destino.identificacion.as_deref().unwrap_or(fiscal.ruc),
+            ),
+            (
+                "razonSocialDestinatario",
+                destino.nombre.as_deref().unwrap_or(fiscal.razon),
+            ),
             ("dirDestinatario", t.destino),
-            ("motivoTraslado", motivo),
-            ("codEstabDestino", fiscal.cod_destino),
+            ("motivoTraslado", &destino.motivo),
+            (
+                "codEstabDestino",
+                destino.establecimiento.as_deref().unwrap_or_default(),
+            ),
             ("ruta", t.ruta),
         ],
     )?;
-    xml.push_str("<detalles><detalle>");
-    let codigo = if codigo.chars().count() <= 25 {
-        codigo
-    } else {
-        ""
-    };
-    campos(
-        &mut xml,
-        &[
-            ("codigoInterno", codigo),
-            ("descripcion", producto),
-            (
-                "cantidad",
-                &format!("{}.{:03}", cantidad / 1000, cantidad % 1000),
-            ),
-        ],
-    )?;
-    xml.push_str("</detalle></detalles></destinatario></destinatarios></guiaRemision>\n");
+    if let Some((numero, clave, fecha)) = &destino.sustento {
+        campos(
+            &mut xml,
+            &[
+                ("codDocSustento", "01"),
+                ("numDocSustento", numero),
+                ("numAutDocSustento", clave),
+                ("fechaEmisionDocSustento", &fecha_xml(fecha)),
+            ],
+        )?;
+    }
+    xml.push_str("<detalles>");
+    for (codigo, producto, cantidad) in productos {
+        xml.push_str("<detalle>");
+        let codigo = if codigo.chars().count() <= 25 {
+            codigo.as_str()
+        } else {
+            ""
+        };
+        campos(
+            &mut xml,
+            &[
+                ("codigoInterno", codigo),
+                ("descripcion", producto),
+                (
+                    "cantidad",
+                    &format!("{}.{:03}", cantidad / 1000, cantidad % 1000),
+                ),
+            ],
+        )?;
+        xml.push_str("</detalle>");
+    }
+    xml.push_str("</detalles></destinatario></destinatarios></guiaRemision>\n");
     Ok(xml)
 }
 
@@ -485,7 +785,6 @@ mod pruebas {
             ambiente: 1,
             establecimiento: "001",
             punto: "002",
-            cod_destino: "003",
             secuencial: 7,
         };
         let transporte = Transporte {
@@ -512,13 +811,27 @@ mod pruebas {
             codigo_numerico: 12345678,
         })
         .unwrap();
-        xml(&documento, &fiscal, &transporte, ("P01", "Material", "Traslado", 1000)).unwrap()
+        let destino = DestinoGuia {
+            identificacion: None,
+            nombre: None,
+            motivo: "Traslado".into(),
+            establecimiento: Some("003".into()),
+            sustento: None,
+        };
+        xml(
+            &documento,
+            &fiscal,
+            &transporte,
+            &destino,
+            &[("P01".into(), "Material".into(), 1000)],
+        )
+        .unwrap()
     }
 
     #[test]
     #[ignore = "requiere libxml2 local y los esquemas XSD del proyecto"]
     fn guia_de_traslado_cumple_xsd_1_1() {
-        let xml=guia_prueba();
+        let xml = guia_prueba();
         let proyecto = Ruta::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         firma::validar_xml(proyecto, "guiaRemision", &xml, false).unwrap();
     }
@@ -526,10 +839,14 @@ mod pruebas {
     #[test]
     #[ignore = "requiere libxml2, OpenSSL 3 y PHP de referencia para verificar la firma de prueba"]
     fn guia_firmada_nativa_verifica_las_tres_referencias() {
-        let proyecto=Ruta::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let xml=guia_prueba().replace("<guiaRemision id=", "<guiaRemision xmlns:prueba=\"urn:aitrol:prueba\" id=")
+        let proyecto = Ruta::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let xml = guia_prueba()
+            .replace(
+                "<guiaRemision id=",
+                "<guiaRemision xmlns:prueba=\"urn:aitrol:prueba\" id=",
+            )
             .replace("Material", "Material &amp; café");
-        firma::verificar_motor_prueba(proyecto,"guiaRemision",&xml);
+        firma::verificar_motor_prueba(proyecto, "guiaRemision", &xml);
     }
 }
 
@@ -564,11 +881,18 @@ pub(super) fn formulario(
         <h1 class="h3 mt-3">Generar guía de remisión</h1><div class="card"><div class="card-body">
         <form method="post" action="{MOVIMIENTOS}/{id}/guia-remision" class="row g-3">"#
     );
-    for ((campo, etiqueta, max), valor) in
-        CAMPOS
-            .into_iter()
-            .zip([salida, llegada, nombre, identificacion, placa, ruta])
-    {
+    campos_formulario(
+        &mut html,
+        [salida, llegada, nombre, identificacion, placa, ruta],
+        inicio,
+        fin,
+    );
+    html.push_str("</div></div></div>");
+    Ok(html)
+}
+
+fn campos_formulario(html: &mut String, valores: [String; 6], inicio: String, fin: String) {
+    for ((campo, etiqueta, max), valor) in CAMPOS.into_iter().zip(valores) {
         write!(html,r#"<label class="col-md-6">{etiqueta}<input required class="form-control" name="{campo}" value="{}" maxlength="{max}"></label>"#,e(&valor)).unwrap();
     }
     for (campo, etiqueta, valor) in [
@@ -582,6 +906,5 @@ pub(super) fn formulario(
         <label class="col-md-4">Obligado a llevar contabilidad<select class="form-select" name="obligado_contabilidad">
         <option value=""></option><option value="SI">Sí</option><option value="NO">No</option></select></label>
         <label class="col-md-4">Contribuyente especial<input class="form-control" name="contribuyente_especial" minlength="3" maxlength="13"></label>
-        <div class="col-12"><button class="btn btn-primary" type="submit">Generar XML</button></div></form></div></div></div>"#);
-    Ok(html)
+        <div class="col-12"><button class="btn btn-primary" type="submit">Generar XML</button></div></form>"#);
 }

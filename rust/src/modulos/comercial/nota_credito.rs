@@ -1,8 +1,8 @@
-use std::{collections::BTreeMap, fmt::Write};
+use std::{collections::{BTreeMap, HashMap}, fmt::Write};
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, Request, State},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Redirect, Response},
     routing::get,
@@ -46,12 +46,55 @@ fn error_comercial(error: compra::Error) -> Error {
 }
 
 pub(super) fn rutas() -> Router<Estado> {
-    Router::new().route(
+    Router::new()
+        .route("/ventas/notas-credito/crear", get(elegir_factura))
+        .route("/ventas/notas-credito/opciones/{catalogo}", get(opciones_factura))
+        .route(
         "/ventas/documentos/{id}/nota-credito",
         get(formulario)
             .post(guardar)
             .layer(DefaultBodyLimit::max(64 * 1024)),
     )
+}
+
+async fn elegir_factura(
+    State(estado): State<Estado>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>,
+) -> Response {
+    administracion::ejecutar(estado,headers,Acceso::Operativo(PERMISO,"escribir"),false,move|db,s|{
+        let a=ambito(&s,db)?;
+        if let Some(origen)=q.get("origen") {
+            let id=super::http::id_documento(origen).ok_or(Error::Campo("origen","Selecciona una factura válida."))?;
+            factura(db,&a,id,false)?;
+            return Ok(Redirect::to(&format!("/ventas/documentos/{id}/nota-credito")).into_response());
+        }
+        let html=format!(r#"<link rel="stylesheet" href="/factura-venta.css"><main class="app-content factura-venta py-3 py-lg-4"><div class="container-fluid">
+            <header class="factura-cabecera"><div><a href="/ventas/notas-credito" data-workspace-link="{PERMISO}" data-workspace-label="Notas de crédito" data-workspace-forward><i class="bi bi-arrow-left"></i> Notas de crédito</a>
+            <h1>Nueva nota de crédito</h1><p>Período {} · USD</p></div></header>
+            <section class="factura-seccion"><h2><i class="bi bi-receipt"></i> Factura de sustento</h2>
+            <form method="get" action="/ventas/notas-credito/crear" class="row g-3 align-items-end"><label class="col-md-9"><span class="form-label d-block">Selecciona la factura autorizada</span>
+            <select name="origen" class="form-select" required data-select2-url="/ventas/notas-credito/opciones/origenes" data-select2-min="0" data-select2-placeholder="Buscar número o cliente"><option value=""></option></select></label>
+            <div class="col-md-3"><button class="btn btn-primary w-100" type="submit">Continuar <i class="bi bi-arrow-right"></i></button></div>
+            </form></section></div></main>"#,a.periodo);
+        s.pagina(db,"Nueva nota de crédito",PERMISO,&html)
+    }).await
+}
+
+async fn opciones_factura(
+    State(estado): State<Estado>, headers: HeaderMap, Path(catalogo): Path<String>, Query(q): Query<HashMap<String,String>>,
+) -> Response {
+    administracion::ejecutar(estado,headers,Acceso::Operativo(PERMISO,"escribir"),false,move|db,s|{
+        if catalogo!="origenes"{return Err(Error::Estado(StatusCode::NOT_FOUND));}
+        let a=ambito(&s,db)?;
+        let Some((patron,salto,inicial))=crate::modulos::selectores::consulta(&q) else {
+            return Err(Error::Campo("q","Revisa los parámetros de búsqueda."));
+        };
+        let filas:Vec<(u64,String)>=db.exec("SELECT d.id,CONCAT(d.numero,' · ',d.tercero) FROM com_documentos d
+            WHERE d.id_empresa=? AND d.id_sucursal=? AND d.modulo='ventas' AND d.tipo='documentos' AND d.anulado_at IS NULL
+            AND d.propina=0 AND EXISTS (SELECT 1 FROM com_sri_consultas c WHERE c.id_empresa=d.id_empresa AND c.id_documento=d.id AND c.estado='AUTORIZADO' AND c.xml_autorizado IS NOT NULL)
+            AND (LOWER(d.numero) LIKE ? ESCAPE '!' OR LOWER(d.tercero) LIKE ? ESCAPE '!') ORDER BY d.fecha DESC,d.id DESC LIMIT 21 OFFSET ?",
+            (a.empresa,a.sucursal,&patron,&patron,salto))?;
+        Ok(crate::modulos::selectores::respuesta_catalogo(filas,inicial))
+    }).await
 }
 
 // Las notas históricas sin esta marca siguen el tratamiento de cartera existente.

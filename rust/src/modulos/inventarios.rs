@@ -19,7 +19,7 @@ pub(super) mod consultas;
 pub(super) mod catalogos;
 pub(super) mod productos;
 mod guia_emision;
-mod guia_estado;
+pub(in crate::modulos) mod guia_estado;
 pub(in crate::modulos) mod guia_pdf;
 mod guias;
 mod traslados;
@@ -65,6 +65,10 @@ pub fn rutas() -> Router<Estado> {
         .route(
             "/inventarios/movimientos/{registro}/guia-remision",
             get(guias::detalle).post(guia_emision::guardar),
+        )
+        .route(
+            "/ventas/documentos/{registro}/guia-remision",
+            get(guia_emision::formulario_venta).post(guia_emision::guardar_venta),
         )
         .route(
             "/inventarios/movimientos/{registro}/guia-remision/archivo/{archivo}",

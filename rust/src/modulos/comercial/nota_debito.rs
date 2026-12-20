@@ -42,6 +42,8 @@ pub(super) fn rutas() -> Router<Estado> {
             "/compras/notas-debito/crear",
             get(|s, h, q| formulario(s, h, q, false)),
         )
+        .route("/ventas/notas-debito/opciones/{catalogo}", get(|s,h,p,q| opciones(s,h,p,q,true)))
+        .route("/compras/notas-debito/opciones/{catalogo}", get(|s,h,p,q| opciones(s,h,p,q,false)))
         .route(
             "/ventas/notas-debito",
             post(|s, h, r| guardar(s, h, r, true)),
@@ -96,7 +98,29 @@ fn origen(db: &mut Conexion, a: &Ambito, id: u64, emitida: bool) -> Result<Orige
     } else {
         ("compras", "id_proveedor")
     };
-    db.exec_first(format!("SELECT numero,CAST(fecha AS {texto}),{tercero},tercero,subtotal,total FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=? AND modulo=? AND tipo='documentos' AND {tercero} IS NOT NULL AND anulado_at IS NULL"),(a.empresa,a.sucursal,id,modulo))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))
+    db.exec_first(format!("SELECT numero,CAST(fecha AS {texto}),{tercero},tercero,subtotal,total FROM com_documentos d WHERE id_empresa=? AND id_sucursal=? AND id=? AND modulo=? AND tipo='documentos' AND {tercero} IS NOT NULL AND anulado_at IS NULL AND (d.modulo='compras' OR EXISTS(SELECT 1 FROM com_sri_consultas c WHERE c.id_empresa=d.id_empresa AND c.id_documento=d.id AND c.estado='AUTORIZADO' AND c.xml_autorizado IS NOT NULL))"),(a.empresa,a.sucursal,id,modulo))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))
+}
+
+async fn opciones(
+    State(estado):State<Estado>,headers:HeaderMap,Path(catalogo):Path<String>,
+    Query(q):Query<HashMap<String,String>>,emitida:bool,
+)->Response {
+    let permiso=if emitida{VENTA}else{COMPRA};
+    administracion::ejecutar(estado,headers,Acceso::Operativo(permiso,"escribir"),false,move|db,s|{
+        if catalogo!="origenes"{return Err(Error::Estado(StatusCode::NOT_FOUND));}
+        let a=ambito(db,&s,emitida)?;
+        let Some((patron,salto,inicial))=crate::modulos::selectores::consulta(&q)else{
+            return Err(Error::Campo("q","Revisa los parámetros de búsqueda."));
+        };
+        let modulo=if emitida{"ventas"}else{"compras"};
+        let filas:Vec<(u64,String)>=db.exec("SELECT d.id,CONCAT(d.numero,' · ',d.tercero) FROM com_documentos d
+            WHERE d.id_empresa=? AND d.id_sucursal=? AND d.modulo=? AND d.tipo='documentos' AND d.anulado_at IS NULL
+            AND ((d.modulo='compras' AND d.id_proveedor IS NOT NULL) OR (d.modulo='ventas' AND d.id_cliente IS NOT NULL
+                AND EXISTS(SELECT 1 FROM com_sri_consultas c WHERE c.id_empresa=d.id_empresa AND c.id_documento=d.id AND c.estado='AUTORIZADO' AND c.xml_autorizado IS NOT NULL)))
+            AND (LOWER(d.numero) LIKE ? ESCAPE '!' OR LOWER(d.tercero) LIKE ? ESCAPE '!') ORDER BY d.fecha DESC,d.id DESC LIMIT 21 OFFSET ?",
+            (a.empresa,a.sucursal,modulo,&patron,&patron,salto))?;
+        Ok(crate::modulos::selectores::respuesta_catalogo(filas,inicial))
+    }).await
 }
 
 async fn formulario(
@@ -113,13 +137,13 @@ async fn formulario(
         let buscar=q.get("q").map_or("",String::as_str).trim();
         if buscar.chars().count()>100{return Err(Error::Campo("q","La búsqueda admite 100 caracteres."));}
         let patron=format!("%{}%",buscar.to_lowercase());
-        let filas:Vec<(u64,String,String)>=db.exec("SELECT id,numero,tercero FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND modulo=? AND tipo='documentos' AND anulado_at IS NULL AND (LOWER(numero) LIKE ? OR LOWER(tercero) LIKE ?) ORDER BY fecha DESC,id DESC LIMIT 100",(a.empresa,a.sucursal,modulo,&patron,&patron))?;
+        let filas:Vec<(u64,String,String)>=db.exec("SELECT d.id,d.numero,d.tercero FROM com_documentos d WHERE d.id_empresa=? AND d.id_sucursal=? AND d.modulo=? AND d.tipo='documentos' AND d.anulado_at IS NULL AND ((d.modulo='compras' AND d.id_proveedor IS NOT NULL) OR (d.modulo='ventas' AND d.id_cliente IS NOT NULL AND EXISTS(SELECT 1 FROM com_sri_consultas c WHERE c.id_empresa=d.id_empresa AND c.id_documento=d.id AND c.estado='AUTORIZADO' AND c.xml_autorizado IS NOT NULL))) AND (LOWER(d.numero) LIKE ? OR LOWER(d.tercero) LIKE ?) ORDER BY d.fecha DESC,d.id DESC LIMIT 100",(a.empresa,a.sucursal,modulo,&patron,&patron))?;
         let elegido=q.get("origen").and_then(|id|id.parse::<u64>().ok());
         let mut opciones=String::new();
         if let Some(id)=elegido{let(n,_,_,t,_,_)=origen(db,&a,id,emitida)?;write!(opciones,r#"<option value="{id}" selected>{} · {}</option>"#,e(&n),e(&t)).unwrap();}
         for (id,n,t) in filas {if Some(id)!=elegido{write!(opciones,r#"<option value="{id}">{} · {}</option>"#,e(&n),e(&t)).unwrap();}}
         let titulo=if emitida{"Nueva nota de débito de cliente"}else{"Registrar nota de débito de proveedor"};
-        let mut html=format!(r#"<link rel="stylesheet" href="/factura-venta.css"><main class="app-content factura-venta py-3"><div class="container-fluid"><header class="factura-cabecera"><div><a href="{ruta}" data-workspace-link="{permiso}" data-workspace-label="Notas de débito" data-workspace-forward><i class="bi bi-arrow-left"></i> Notas de débito</a><h1>{titulo}</h1><p>Período {} · USD</p></div></header><form method="get" action="{ruta}/crear" class="factura-seccion mb-3"><label for="nd-buscar" class="form-label">Buscar factura de sustento</label><div class="input-group"><input class="form-control" id="nd-buscar" name="q" maxlength="100" value="{}"><button class="btn btn-outline-primary">Buscar</button></div></form><form class="factura-distribucion" method="post" action="{ruta}" data-nota-debito><input type="hidden" name="clave_operacion" value="{operacion}"><div class="factura-cuerpo"><section class="factura-seccion"><h2>Comprobante de sustento</h2><label class="form-label" for="nd-origen">Factura vigente</label><select class="form-select" id="nd-origen" name="id_documento_origen" required><option value="">Selecciona factura</option>{opciones}</select></section>"#,a.periodo,e(buscar));
+        let mut html=format!(r#"<link rel="stylesheet" href="/factura-venta.css"><main class="app-content factura-venta py-3"><div class="container-fluid"><header class="factura-cabecera"><div><a href="{ruta}" data-workspace-link="{permiso}" data-workspace-label="Notas de débito" data-workspace-forward><i class="bi bi-arrow-left"></i> Notas de débito</a><h1>{titulo}</h1><p>Período {} · USD</p></div></header><form method="get" action="{ruta}/crear" class="factura-seccion mb-3"><label for="nd-buscar" class="form-label">Buscar factura de sustento</label><div class="input-group"><input class="form-control" id="nd-buscar" name="q" maxlength="100" value="{}"><button class="btn btn-outline-primary">Buscar</button></div></form><form class="factura-distribucion" method="post" action="{ruta}" data-nota-debito><input type="hidden" name="clave_operacion" value="{operacion}"><div class="factura-cuerpo"><section class="factura-seccion"><h2>Comprobante de sustento</h2><label class="form-label" for="nd-origen">Factura vigente</label><select class="form-select" id="nd-origen" name="id_documento_origen" required data-select2-url="{ruta}/opciones/origenes" data-select2-min="0" data-select2-placeholder="Buscar número o tercero"><option value="">Selecciona factura</option>{opciones}</select></section>"#,a.periodo,e(buscar));
         if emitida {
             let mut opciones=String::new();for (codigo,tasa) in venta::tarifas(db,a.empresa,&hoy).map_err(error)? {write!(opciones,r#"<option value="{codigo}" data-tasa="{tasa}">{codigo} · IVA {tasa}%</option>"#).unwrap();}
             write!(html,r#"<section class="factura-seccion"><h2>Cargo adicional</h2><p class="small text-body-secondary">Intereses o gastos posteriores sustentados por la factura original.</p><div class="row g-3"><label class="col-12">Motivo<input class="form-control mt-1" name="motivo" maxlength="250" required></label><label class="col-md-6">Importe sin impuestos<input class="form-control mt-1" name="importe" type="number" min="0.01" max="99999999.99" step="0.01" required></label><label class="col-md-6">Tarifa de IVA<select class="form-select mt-1" name="codigo_iva" required>{opciones}</select></label></div></section>"#).unwrap();

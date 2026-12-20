@@ -17,6 +17,7 @@ pub struct Acciones {
     pub retencion: bool,
     pub devolucion: bool,
     pub nota_credito: bool,
+    pub guia_venta: bool,
     pub recepcion: bool,
     pub aprobaciones: bool,
     pub seguimiento: bool,
@@ -54,6 +55,7 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
         (Registro::RetencionCompra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/retenciones/crear" data-workspace-link="compras.retenciones.create" data-workspace-label="Nueva retención" data-workspace-forward aria-label="Nueva retención" title="Nueva retención"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva retención</span></a>"#,
         (Registro::RetencionVenta, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/ventas/retenciones/crear" data-workspace-link="ventas.retenciones.create" data-workspace-label="Nueva retención recibida" data-workspace-forward aria-label="Nueva retención recibida" title="Nueva retención recibida"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva retención</span></a>"#,
         (Registro::OrdenCompra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/ordenes-compra/crear" data-workspace-link="compras.ordenes-compra.create" data-workspace-label="Nueva orden de compra" data-workspace-forward aria-label="Nueva orden de compra"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva orden de compra</span></a>"#,
+        (Registro::NotaCreditoVenta, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/ventas/notas-credito/crear" data-workspace-link="ventas.notas-credito.create" data-workspace-label="Nueva nota de crédito" data-workspace-forward aria-label="Nueva nota de crédito" title="Nueva nota de crédito"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva nota de crédito</span></a>"#,
         (Registro::NotaDebitoVenta, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/ventas/notas-debito/crear" data-workspace-link="ventas.notas-debito.create" data-workspace-label="Nueva nota de débito" data-workspace-forward aria-label="Nueva nota de débito" title="Nueva nota de débito"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Nueva nota de débito</span></a>"#,
         (Registro::NotaDebitoCompra, true) => r#"<a class="btn btn-primary listado-cabecera-alta" href="/compras/notas-debito/crear" data-workspace-link="compras.notas-debito.create" data-workspace-label="Registrar nota de débito" data-workspace-forward aria-label="Registrar nota de débito" title="Registrar nota de débito"><i class="bi bi-plus-lg me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Registrar nota de débito</span></a>"#,
         _ => "",
@@ -67,8 +69,8 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     let seguimiento = if matches!(registro, Registro::Compra | Registro::OrdenCompra) && acciones.seguimiento {
         r#"<a class="btn btn-outline-primary listado-cabecera-accion" href="/compras/seguimiento" data-workspace-link="compras.seguimiento" data-workspace-label="Seguimiento de abastecimiento" data-workspace-forward aria-label="Seguimiento de abastecimiento" title="Seguimiento de abastecimiento"><i class="bi bi-bar-chart-line me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Seguimiento</span></a>"#
     } else { "" };
-    let bandeja = if acciones.bandeja_sri && matches!(registro, Registro::Venta | Registro::RetencionCompra | Registro::NotaDebitoVenta) {
-        let tipo = match registro {Registro::Venta=>"facturas",Registro::NotaDebitoVenta=>"notas-debito",_=>"retenciones"};
+    let bandeja = if acciones.bandeja_sri && matches!(registro, Registro::Venta | Registro::RetencionCompra | Registro::NotaDebitoVenta | Registro::NotaCreditoVenta) {
+        let tipo = match registro {Registro::Venta=>"facturas",Registro::NotaDebitoVenta=>"notas-debito",Registro::NotaCreditoVenta=>"notas-credito",_=>"retenciones"};
         format!(r#"<a class="btn btn-outline-primary listado-cabecera-accion" href="{}?tipo={tipo}" data-workspace-link="tributario.comprobantes-electronicos.{tipo}" data-workspace-label="Comprobantes electrónicos" data-workspace-forward aria-label="Comprobantes electrónicos" title="Comprobantes electrónicos"><i class="bi bi-file-earmark-check d-md-none" aria-hidden="true"></i><span class="d-none d-md-inline">Comprobantes electrónicos</span></a>"#,super::electronicos::RUTA)
     } else { String::new() };
     let cuentas_hospitalarias = if matches!(registro, Registro::Venta) {
@@ -284,7 +286,7 @@ fn menu_documento(registro:Registro,ruta:&str,d:&Documento,acciones:&Acciones)->
             let ficha = format!("/tributario/comprobantes-electronicos/{clase}/{id}/xml");
             if acciones.bandeja_sri {
                 agregar(&mut menu,&format!("{ficha}/autorizado"),"Descargar XML","bi-download",false);
-                if matches!(registro,Registro::NotaCreditoVenta){agregar(&mut menu,&format!("{ficha}/pdf"),"Descargar PDF","bi-file-earmark-pdf",false);}
+                agregar(&mut menu,&format!("{ficha}/pdf"),"Descargar PDF","bi-file-earmark-pdf",false);
             }
         } else {
             let sufijo=if matches!(registro,Registro::Venta) { "sri/xml" } else { "xml" };
@@ -301,6 +303,9 @@ fn menu_documento(registro:Registro,ruta:&str,d:&Documento,acciones:&Acciones)->
     }
     if matches!(registro,Registro::Venta) && acciones.nota_credito && !d.anulado && !d.credito_total() && d.acciones.xml {
         agregar(&mut menu,&format!("{base}/nota-credito"),"Emitir nota de crédito","bi-file-earmark-minus",false);
+    }
+    if matches!(registro,Registro::Venta) && acciones.guia_venta && !d.anulado && d.acciones.xml {
+        agregar(&mut menu,&format!("{base}/guia-remision"),"Guía de remisión","bi-truck",false);
     }
     if matches!(registro,Registro::Compra) && d.acciones.cotejada && acciones.devolucion && !d.anulado {
         agregar(&mut menu,&format!("{base}/devoluciones"),"Devoluciones de mercadería","bi-box-arrow-up-right",false);

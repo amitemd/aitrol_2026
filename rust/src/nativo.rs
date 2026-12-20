@@ -2514,6 +2514,52 @@ mod pruebas {
                     .flat_map(|cuenta| [empresa,asiento_venta,cuenta]).map(mysql::Value::from).collect())).unwrap();
             db.exec_drop("UPDATE com_documentos SET id_cliente=? WHERE id_empresa=? AND id=?",(id_cliente,empresa,factura)).unwrap();
             db.exec_drop("UPDATE erp_sucursales SET establecimiento_sri='001',punto_emision_sri='002' WHERE id_empresa=? AND id=?",(empresa,sucursal)).unwrap();
+            db.exec_drop("UPDATE erp_empresas SET direccion='Matriz de prueba' WHERE id=?",(empresa,)).unwrap();
+            assert!(pedir("GET","/ventas/notas-credito",&sesion,"",200).contains("Nueva nota de crédito"));
+            assert!(pedir("GET","/ventas/notas-credito/crear",&sesion,"",200).contains("Selecciona la factura autorizada"));
+            assert!(pedir("GET",&format!("/ventas/notas-credito/opciones/origenes?q={}",identidad.numero),&sesion,"{}",200).contains(&identidad.numero));
+            assert!(!pedir("GET",&format!("/ventas/notas-credito/opciones/origenes?q={}",identidad.numero),&sesion_ajena,"{}",200).contains(&identidad.numero));
+            pedir("GET",&format!("/ventas/notas-credito/crear?origen={factura}"),&sesion,"",303);
+
+            let guia_venta=format!("/ventas/documentos/{factura}/guia-remision");
+            let guia=format!("/inventarios/movimientos/{salida}/guia-remision");
+            assert!(pedir("GET",&guia_venta,&sesion,"",200).contains("Generar XML"));
+            pedir("GET",&guia_venta,&sesion_ajena,"",404);
+            let traslado=json!({"id_bodega":bodega,"direccion_origen":"Salida & Norte","direccion_destino":"Llegada",
+                "transportista":"Transportista prueba","identificacion_transportista":"TEST123","tipo_transportista":"06",
+                "placa":"abc-1234","fecha_inicio":fecha_factura,"fecha_fin":fecha_factura,"ruta":"Ruta de prueba"});
+            let conteos=|db:&mut Conexion| db.exec_first::<(u64,u64),_>(
+                "SELECT (SELECT count(*) FROM inv_operaciones WHERE id_empresa=?),(SELECT count(*) FROM co_asientos WHERE id_empresa=?)",(empresa,empresa)).unwrap().unwrap();
+            let antes_guia=conteos(&mut db);
+            pedir("POST",&guia_venta,&sesion,&traslado.to_string(),200);
+            pedir("POST",&guia_venta,&sesion,&traslado.to_string(),200);
+            let ficha_guia=pedir("GET",&guia,&sesion,"",200);
+            assert!(ficha_guia.contains("Despacho de venta")&&ficha_guia.contains("Mercadería")&&ficha_guia.contains(&identidad.numero));
+            let xml=pedir("GET",&format!("{guia}/archivo/xml"),&sesion,"",200);
+            assert!(xml.contains("<codDoc>06</codDoc>")&&xml.contains("<identificacionDestinatario>0912345678</identificacionDestinatario>")
+                &&xml.contains(&format!("<numDocSustento>{}</numDocSustento>",identidad.numero)));
+            assert!(pedir("GET",&format!("{guia}/estado"),&sesion,"",200).contains("Firmar XML"));
+            pedir("POST",&format!("{guia}/sri/firmar"),&sesion,"{}",200);
+            assert!(pedir("GET",&format!("{guia}/archivo/firmado"),&sesion,"",200).contains("<ds:Signature"));
+            autorizar_xml.store(false,Ordering::Relaxed);
+            recibir_xml.store(false,Ordering::Relaxed);
+            pedir("POST",&format!("{guia}/sri/enviar"),&sesion,"{}",200);
+            assert!(pedir("GET",&format!("{guia}/estado"),&sesion,"{}",200).contains("RECEPCION_INCIERTA"));
+            recibir_xml.store(true,Ordering::Relaxed);
+            pedir("POST",&format!("{guia}/sri/enviar"),&sesion,"{}",200);
+            autorizar_xml.store(true,Ordering::Relaxed);
+            pedir("POST",&format!("{guia}/sri/consultar"),&sesion,"{}",200);
+            assert!(pedir("GET",&format!("{guia}/archivo/autorizado"),&sesion,"",200).contains("AUTORIZADO"));
+            assert!(pedir("GET",&format!("{guia}/archivo/pdf"),&sesion,"",200).contains("%PDF-1.4"));
+            assert!(pedir("GET",&format!("{guia}/estado"),&sesion,"{}",200).contains("XML preparado y guardado"));
+            let respuestas=pedir("GET",&format!("{bandeja}/guias/{salida}/respuesta-sri/0"),&sesion,"",200);
+            assert!(respuestas.contains("Servicio no disponible")&&respuestas.contains("AUTORIZADO"));
+            pedir("GET",&format!("{guia}/archivo/xml"),&sesion_ajena,"",404);
+            let llamadas=servicios_sri.lock().unwrap().len();
+            pedir("POST",&format!("{guia}/sri/enviar"),&sesion,"{}",200);
+            assert_eq!(servicios_sri.lock().unwrap().len(),llamadas);
+            assert_eq!(conteos(&mut db),antes_guia);
+
             let origen = format!("/ventas/documentos/{factura}/nota-credito");
             let proceso = format!("/ventas/documentos/{factura}/trazabilidad");
             assert!(pedir("GET",&origen,&sesion,"",200).contains("Parcial por cantidad"));
@@ -2578,6 +2624,7 @@ mod pruebas {
             db.exec_drop("INSERT INTO erp_parametros_fiscales (id_empresa,concepto,codigo,nombre,unidad,valor,vigente_desde,activo) VALUES (?,'iva','4','IVA 15%','porcentaje',15,?,TRUE) ON CONFLICT (id_empresa,concepto,codigo,vigente_desde) DO UPDATE SET valor=15,activo=TRUE",(empresa,&fecha_factura)).unwrap();
             let alta="/ventas/notas-debito";
             assert!(pedir("GET",&format!("{alta}/crear?origen={factura_debito}"),&sesion,"",200).contains("factura-resumen"));
+            assert!(pedir("GET",&format!("{alta}/opciones/origenes?q={}",identidad_debito.numero),&sesion,"{}",200).contains(&identidad_debito.numero));
             let datos=json!({"id_documento_origen":factura_debito,"motivo":"Intereses de prueba","importe":"10.00","codigo_iva":4,"clave_operacion":"0a969f51-da26-4f1d-a658-a965460b5710"}).to_string();
             pedir("POST",alta,&sesion_ajena,&datos,404);
             let respuesta=pedir("POST",alta,&sesion,&datos,201);let respuesta:serde_json::Value=serde_json::from_str(respuesta.split_once("\r\n\r\n").unwrap().1).unwrap();let nota=respuesta["data"]["id"].as_u64().unwrap();
@@ -2590,6 +2637,7 @@ mod pruebas {
             pedir("POST",&format!("{ruta}/accion/firmar"),&sesion,"{}",200);
             pedir("POST",&format!("{ruta}/accion/reprocesar"),&sesion,"{}",200);
             assert!(pedir("POST",&format!("{ruta}/accion/consultar"),&sesion,"{}",200).contains("Nota autorizada y aplicada"));
+            assert!(pedir("GET",&format!("{ruta}/xml/pdf"),&sesion,"",200).contains("%PDF-1.4"));
             pedir("POST",&format!("{ruta}/accion/aplicar"),&sesion,"{}",200);
             let partidas:Vec<(u64,u64,u64)>=db.exec("SELECT l.id_cuenta,l.debe,l.haber FROM co_asientos a JOIN co_lineas l ON l.id_empresa=a.id_empresa AND l.id_asiento=a.id WHERE a.id_empresa=? AND a.origen='comercial.documento' AND a.id_origen=? ORDER BY l.id",(empresa,nota)).unwrap();
             assert_eq!(partidas,vec![(clientes,1150,0),(ventas,0,1000),(iva,0,150)]);
@@ -2759,6 +2807,25 @@ mod pruebas {
             assert_eq!(db.exec_first::<u64,_>("SELECT cantidad FROM inv_existencias WHERE id_empresa=? AND id_bodega=? AND id_producto=?",(empresa,bodega_liq,id_producto)).unwrap(),Some(stock_previo));
             assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM co_asientos WHERE id_empresa=? AND id_origen=? AND origen='comercial.anulacion'",(empresa,borrador)).unwrap(),Some(1));
             pedir("POST",&format!("{archivo}/{borrador}/anular"),&sesion,motivo_liq,409);
+
+            // La guía del traslado utiliza la misma firma y autorización sin volver a contabilizarlo.
+            let bodega_destino:u64=db.exec_first("INSERT INTO inv_bodegas (id_empresa,id_sucursal,codigo,nombre,activo)
+                VALUES (?,?,'GUIA-DESTINO','Bodega destino de certificación',TRUE) RETURNING id",(empresa,sucursal)).unwrap().unwrap();
+            let cuenta_destino=insertar(&mut db,"GUIA-DESTINO","activo",false);
+            let movimiento=json!({"tipo":"transferencia","id_producto":id_producto,"id_bodega":bodega,"id_bodega_destino":bodega_destino,
+                "cantidad":"0.500","motivo":"Traslado de prueba fiscal","cuenta_origen":inventario_compra,"cuenta_destino":cuenta_destino,
+                "clave_operacion":"86a5efb3-97b2-4902-97ae-ca6b300c852b"});
+            let id_traslado=cuerpo_local(pedir("POST","/inventarios/movimientos",&sesion,&movimiento.to_string(),201))["data"]["id"].as_u64().unwrap();
+            let guia_traslado=format!("/inventarios/movimientos/{id_traslado}/guia-remision");
+            let antes_traslado=conteos(&mut db);
+            pedir("POST",&guia_traslado,&sesion,&traslado.to_string(),200);
+            assert!(pedir("GET",&format!("{guia_traslado}/archivo/xml"),&sesion,"",200).contains("<codEstabDestino>001</codEstabDestino>"));
+            pedir("POST",&format!("{guia_traslado}/sri/firmar"),&sesion,"{}",200);
+            pedir("POST",&format!("{guia_traslado}/sri/enviar"),&sesion,"{}",200);
+            pedir("POST",&format!("{guia_traslado}/sri/consultar"),&sesion,"{}",200);
+            assert!(pedir("GET",&format!("{guia_traslado}/archivo/autorizado"),&sesion,"",200).contains("AUTORIZADO"));
+            assert!(pedir("GET",&format!("{guia_traslado}/archivo/pdf"),&sesion,"",200).contains("%PDF-1.4"));
+            assert_eq!(conteos(&mut db),antes_traslado);
         }).await.unwrap();
         servidor.abort();
     }

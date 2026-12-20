@@ -117,9 +117,12 @@ pub(super) fn generar(
             ),
             format!("Ruta: {}", d("ruta")),
             format!("Motivo del traslado: {}", d("motivoTraslado")),
-            String::new(),
-            "PRODUCTOS".into(),
         ]);
+        if !d("numDocSustento").is_empty() {
+            lineas.push(format!("Documento de sustento: {} · {}",d("numDocSustento"),d("fechaEmisionDocSustento")));
+            lineas.push(format!("Autorización del sustento: {}",d("numAutDocSustento")));
+        }
+        lineas.extend([String::new(),"PRODUCTOS".into()]);
         if let Some(detalles) = destino.hijo("detalles") {
             for detalle in detalles.hijos.iter().filter(|d| d.nombre() == "detalle") {
                 lineas.push(format!(

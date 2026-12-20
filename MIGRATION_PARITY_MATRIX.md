@@ -1,5 +1,17 @@
 # Matriz de paridad HTTP
 
+## Notas electrónicas y guías de remisión · 20 de diciembre de 2026
+
+| Flujo nativo | Evidencia |
+| --- | --- |
+| GET /ventas/notas-credito/crear y GET /ventas/notas-credito/opciones/{catalogo} | Acceso desde listado y búsqueda paginada de facturas autorizadas, con alcance de empresa y sucursal. |
+| GET /ventas/notas-debito/opciones/{catalogo} y GET /compras/notas-debito/opciones/{catalogo} | Selección paginada de facturas vigentes de emisión propia o recibidas, según el flujo. |
+| /tributario/comprobantes-electronicos/notas-credito/{id} y /notas-debito/{id} | Descargas del XML generado, firmado y autorizado, RIDE PDF, firma, recepción, consulta y aplicación contable. |
+| GET/POST /ventas/documentos/{registro}/guia-remision | Guía desde factura autorizada y salidas de inventario existentes, destinatario de la factura, líneas agrupadas por bodega y documento de sustento en el XML 06. |
+| /inventarios/movimientos/{registro}/guia-remision/estado y POST /inventarios/movimientos/{registro}/guia-remision/sri/{accion} | Acciones de firma, envío y consulta con acceso de la sucursal de origen, descarga y bitácora de respuestas. |
+
+La auditoría de métodos y patrones detecta cuatro coincidencias adicionales. La guía desde la factura amplía las funciones de Rust independientemente de las rutas de Laravel. La integración HTTP fiscal final aprobó con PostgreSQL descartable y SRI simulado, incluyendo firma, recepción, autorización, RIDE y reintentos de guías de venta y de traslado, y los asientos de las notas autorizadas.
+
 ## Firma local de factura · 20 de diciembre de 2026
 
 | Flujo nativo | Evidencia |

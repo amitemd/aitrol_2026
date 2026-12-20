@@ -7,6 +7,7 @@ pub(super) fn generar(xml: &str) -> Option<Vec<u8>> {
         "factura" => ("Factura electrónica", "infoFactura"),
         "liquidacionCompra" => ("Liquidación de compra electrónica", "infoLiquidacionCompra"),
         "notaCredito" => ("Nota de crédito electrónica", "infoNotaCredito"),
+        "notaDebito" => ("Nota de débito electrónica", "infoNotaDebito"),
         _ => return None,
     };
     let emisor = comprobante.hijo("infoTributaria")?;
@@ -65,21 +66,28 @@ pub(super) fn generar(xml: &str) -> Option<Vec<u8>> {
         ],
     );
     lineas.push(String::new());
-    lineas.push("DETALLE · Código | Descripción | Cantidad | Precio | Descuento | Base".into());
-    for linea in &comprobante.hijo("detalles")?.hijos {
-        let codigo = ["codigoPrincipal", "codigoInterno"]
-            .into_iter()
-            .map(|c| linea.valor(c))
-            .find(|v| !v.is_empty())
-            .unwrap_or("—");
-        lineas.push(format!(
-            "{codigo} | {} | {} | {} | {} | {}",
-            linea.valor("descripcion"),
-            linea.valor("cantidad"),
-            linea.valor("precioUnitario"),
-            linea.valor("descuento"),
-            linea.valor("precioTotalSinImpuesto")
-        ));
+    if comprobante.nombre()=="notaDebito" {
+        lineas.push("MOTIVOS · Concepto | Valor".into());
+        for motivo in &comprobante.hijo("motivos")?.hijos {
+            lineas.push(format!("{} | {}",motivo.valor("razon"),motivo.valor("valor")));
+        }
+    } else {
+        lineas.push("DETALLE · Código | Descripción | Cantidad | Precio | Descuento | Base".into());
+        for linea in &comprobante.hijo("detalles")?.hijos {
+            let codigo = ["codigoPrincipal", "codigoInterno"]
+                .into_iter()
+                .map(|c| linea.valor(c))
+                .find(|v| !v.is_empty())
+                .unwrap_or("—");
+            lineas.push(format!(
+                "{codigo} | {} | {} | {} | {} | {}",
+                linea.valor("descripcion"),
+                linea.valor("cantidad"),
+                linea.valor("precioUnitario"),
+                linea.valor("descuento"),
+                linea.valor("precioTotalSinImpuesto")
+            ));
+        }
     }
     lineas.push(String::new());
     agregar(
@@ -90,7 +98,7 @@ pub(super) fn generar(xml: &str) -> Option<Vec<u8>> {
             ("totalDescuento", "Descuento total"),
         ],
     );
-    if let Some(impuestos) = datos.hijo("totalConImpuestos") {
+    if let Some(impuestos) = datos.hijo("totalConImpuestos").or_else(||datos.hijo("impuestos")) {
         for impuesto in &impuestos.hijos {
             lineas.push(format!(
                 "Impuesto {} / tarifa {} | Base {} | Valor {}",
@@ -108,6 +116,7 @@ pub(super) fn generar(xml: &str) -> Option<Vec<u8>> {
             ("propina", "Propina"),
             ("importeTotal", "Importe total"),
             ("valorModificacion", "Valor de la nota"),
+            ("valorTotal", "Valor total de la nota"),
             ("moneda", "Moneda"),
         ],
     );

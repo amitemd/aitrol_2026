@@ -1,5 +1,15 @@
 # Estado de la migración
 
+## Notas de crédito, notas de débito y guías de remisión · 20 de diciembre de 2026
+
+La lista de notas de crédito de ventas incluye el alta y el acceso a la bandeja electrónica. El formulario permite buscar una factura autorizada por número o cliente y abre el flujo de devolución o descuento con alcance total o parcial. Las notas de débito emitidas y recibidas disponen de búsqueda paginada del documento de sustento por Select2. Las notas emitidas seleccionan facturas autorizadas y generan el comprobante 05. Los documentos emitidos incluyen descarga del XML generado, firmado y autorizado, y del RIDE en PDF. Las notas de crédito y débito se aplican a la contabilidad y cartera después de confirmar la autorización y conservan sus vínculos con la factura.
+
+Las guías de remisión 06 incluyen el flujo existente de traslados internos y el nuevo despacho de mercadería vinculado a una venta autorizada. El despacho toma el cliente, el documento de sustento y las salidas de inventario registradas en la sucursal, agrupa las líneas por bodega y genera una guía por grupo. El registro reutiliza la numeración fiscal, el XSD 1.1.0 y el motor nativo de firma electrónica. La ficha de seguimiento permite firmar, enviar, consultar, reintentar una recepción incierta y descargar los XML y el RIDE. Las respuestas se conservan en el historial de la guía. La emisión de una guía de venta documenta las salidas existentes y conserva los movimientos y asientos originales. Las operaciones con devoluciones que modifican existencias requieren revisar la cantidad del despacho antes de emitir una nueva guía.
+
+La auditoría estructural registra 1.011 de 1.070 entradas HTTP de Laravel con todos los métodos coincidentes (94,5 %). Quedan 59 entradas sin coincidencia automática, repartidas en 24 comerciales, 15 clínicas y 20 administrativas o de soporte. Las rutas nuevas de guías de venta amplían la cobertura funcional. Quedan pendientes la certificación con el SRI real, la resolución de anulaciones electrónicas, la recepción fiscal de notas de crédito de proveedores y los demás motivos de guía fuera de despachos de venta y traslados internos.
+
+La suite ordinaria aprobó 153 pruebas y las dos comprobaciones explícitas de guía de remisión aprobaron el XSD y las tres referencias de la firma. La integración HTTP final en PostgreSQL descartable aprobó en 182,01 segundos. Incluyó autorización simulada de notas y guías de venta y de traslado interno, reintento tras recepción incierta, descargas, historial de respuestas, aislamiento y preservación de existencias y asientos. La comprobación de binarios de ejecución también aprobó. La prueba clínica general adicional se detuvo durante la preparación de datos geográficos por reutilizar un país sintético existente en la base descartable. El escenario específico de transferencia y guía completó la prueba fiscal final.
+
 ## Firma local de facturas y comprobantes de compra · 20 de diciembre de 2026
 
 Las siete entradas históricas de firma local de factura ya están en Rust. Las rutas web y API de estado, firma, descarga y envío de certificación reutilizan el motor fiscal nativo, preservan los permisos de lectura y actualización y aplican el alcance de empresa y sucursal. El envío histórico utiliza el indicador existente `SRI_ENVIO_FACTURAS_PRUEBAS`, exige una factura de pruebas vigente con XML firmado y consulta el SRI antes de reintentar una recepción anterior. Una recepción confirmada se consulta hasta resolver la autorización. La descarga devuelve XML privado con el nombre de archivo del contrato histórico.
@@ -30,8 +40,8 @@ El inventario registra 1.000 de las 1.070 entradas HTTP de Laravel con métodos 
 
 | Etapa | Estado al 20 de diciembre de 2026 | Trabajo restante |
 | --- | --- | --- |
-| 1. Migración a Rust | En ejecución, 1.007/1.070 entradas HTTP coincidentes (94,1 %). | 63 entradas pendientes y paridad funcional de las restantes. |
-| 2. Integración SRI | Avanzada, seis tipos de comprobantes con captura y emisión nativa implementada, incluida la liquidación ordinaria de compra y las rutas históricas de firma local de factura. | Certificación operativa con SRI, casos fiscales especiales, anulación fiscal de comprobantes enviados y paridad de las rutas comerciales restantes. |
+| 1. Migración a Rust | En ejecución, 1.011/1.070 entradas HTTP coincidentes (94,5 %). | 59 entradas pendientes y paridad funcional de las restantes. |
+| 2. Integración SRI | Avanzada, seis tipos de comprobantes con captura y emisión nativa implementada, incluidos los flujos de notas y guías de remisión desde traslados y ventas autorizadas. | Certificación operativa con SRI, notas de crédito recibidas de proveedores, otros motivos de guía, casos fiscales especiales y anulación fiscal de comprobantes enviados. |
 | 3. POS | Pendiente, con caja, inventario y ventas como base. | Sesiones por caja, punto de venta táctil, cobros mixtos, arqueo y devoluciones. |
 | 4. MRP | Pendiente, con catálogo de productos y reposición planificada. | Listas de materiales, recursos, órdenes de producción, consumo y costeo. |
 | 5. Proyectos | Parcial, con centros de costo y presupuestos de compras. | Expediente de proyectos, tareas, ejecución presupuestaria y rentabilidad. |

@@ -17,6 +17,7 @@ pub(super) struct Opciones<'a> {
     pub volver: &'a str,
     pub asiento: bool,
     pub documentos: bool,
+    pub guia_venta: bool,
     pub kardex: bool,
     pub respaldo: Option<&'a str>,
 }
@@ -327,6 +328,9 @@ pub(super) fn factura(
             {
                 write!(sri,r#"<a class="btn btn-sm btn-outline-primary" href="/ventas/documentos/{id}/sri/xml">Descargar XML</a>
                     <a class="btn btn-sm btn-outline-primary" href="/ventas/documentos/{id}/sri/pdf">Descargar PDF</a>"#).unwrap();
+                if opciones.guia_venta && !d.anulado {
+                    write!(sri,r#"<a class="btn btn-sm btn-outline-primary" href="/ventas/documentos/{id}/guia-remision"><i class="bi bi-truck"></i> Guía de remisión</a>"#).unwrap();
+                }
             }
             write!(sri,r#"<a class="btn btn-sm btn-outline-secondary" href="/ventas/documentos/{id}/sri">Ver log</a>"#).unwrap();
         }
