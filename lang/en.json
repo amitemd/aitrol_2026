@@ -370,5 +370,17 @@
     "Provincia del catastro": "Register province",
     "Días desde la carga del catastro": "Days since the register was loaded",
     "Verificar RUC en el SRI": "Verify tax ID on SRI",
-    "No encontramos un RUC asociado a esa cédula en las provincias cargadas. Escribe el RUC completo de 13 dígitos.": "No tax ID was found for this identity number in the loaded provinces. Enter the full 13-digit tax ID."
+    "No encontramos un RUC asociado a esa cédula en las provincias cargadas. Escribe el RUC completo de 13 dígitos.": "No tax ID was found for this identity number in the loaded provinces. Enter the full 13-digit tax ID.",
+    "Ingresa el correo de tu cuenta para recibir un enlace de recuperación.": "Enter your account email to receive a recovery link.",
+    "Solicita al administrador de Aitrol un código de recuperación para tu cuenta.": "Ask the Aitrol administrator for a recovery code for your account.",
+    "Enviar enlace": "Send link",
+    "Usar código de recuperación": "Use recovery code",
+    "Código de recuperación": "Recovery code",
+    "Usa al menos 12 caracteres para proteger tu acceso a Aitrol.": "Use at least 12 characters to protect your access to Aitrol.",
+    "Guardar contraseña": "Save password",
+    "Volver a recuperación": "Back to recovery",
+    "El servicio de recuperación por correo aún no está disponible.": "Email recovery is not yet available.",
+    "Si existe una cuenta con ese correo, recibirás un enlace para cambiar la contraseña.": "If an account exists with that email, you will receive a link to change your password.",
+    "El código es inválido o ha vencido. Solicita uno nuevo.": "The code is invalid or has expired. Request a new code.",
+    "Contraseña actualizada. Ya puedes iniciar sesión.": "Password updated. You can now sign in."
 }

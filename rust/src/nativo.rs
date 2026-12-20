@@ -31,6 +31,7 @@ use tokio::sync::Semaphore;
 const SESION: Duration = Duration::from_secs(1800);
 const BLOQUEO: Duration = Duration::from_secs(300);
 pub(crate) mod formularios_web;
+mod recuperacion;
 
 #[cfg(test)]
 pub(crate) type SimuladorSri = dyn Fn(&str, &str) -> (u16, String) + Send + Sync;
@@ -53,6 +54,7 @@ pub(crate) struct Estado {
     pub(crate) cifrado_clinico: Option<Arc<crate::modulos::clinica::cifrado::CifradoClinico>>,
     pub(crate) mantenimiento: crate::modulos::configuracion::mantenimiento::Configuracion,
     pub(crate) vicky: crate::modulos::vicky::Configuracion,
+    pub(crate) correo: crate::correo::Configuracion,
     host: String,
     origen: String,
     cookie: String,
@@ -243,7 +245,7 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
             .into_iter()
             .flatten()
             .filter_map(Result::ok)
-            .filter(|(clave, _)| matches!(clave.as_str(), "APP_KEY" | "APP_PREVIOUS_KEYS") || clave.starts_with("VICKY_"))
+            .filter(|(clave, _)| matches!(clave.as_str(), "APP_KEY" | "APP_PREVIOUS_KEYS" | "MAIL_MAILER" | "MAIL_FROM_ADDRESS" | "AITROL_SENDMAIL_PATH") || clave.starts_with("VICKY_"))
             .collect()
     } else {
         HashMap::new()
@@ -275,7 +277,8 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
         }).await.map_err(io::Error::other)?.map_err(io::Error::other)?;
     }
     let vicky = crate::modulos::vicky::Configuracion::leer(proyecto, &configuracion_clave);
-    rutas_con_base(proyecto, direccion, host, origen, origen_clinica, valores, base, cifrado_clinico, vicky).await
+    let correo=crate::correo::Configuracion::leer(&configuracion_clave);
+    rutas_con_base(proyecto, direccion, host, origen, origen_clinica, valores, base, cifrado_clinico, vicky, correo).await
 }
 
 pub(crate) fn configurar_base(valores: &HashMap<String, String>) -> io::Result<Base> {
@@ -372,6 +375,7 @@ async fn rutas_con_base(
     base: Base,
     cifrado_clinico: Option<Arc<crate::modulos::clinica::cifrado::CifradoClinico>>,
     vicky: crate::modulos::vicky::Configuracion,
+    correo: crate::correo::Configuracion,
 ) -> io::Result<Router> {
     let hash_anonimo = tokio::task::spawn_blocking(|| {
         bcrypt::hash_with_result("cuenta ausente", 12)
@@ -403,6 +407,7 @@ async fn rutas_con_base(
         cifrado_clinico,
         mantenimiento: crate::modulos::configuracion::mantenimiento::Configuracion::leer(proyecto),
         vicky,
+        correo,
         cartera: ["VICKY_CARTERA_COBRAR", "VICKY_CARTERA_PAGAR"].map(|clave| {
             std::env::var(clave)
                 .ok()
@@ -446,12 +451,17 @@ async fn rutas_con_base(
         .merge(crate::modulos::tributario::rutas())
         .merge(crate::modulos::activos_fijos::rutas())
         .merge(crate::modulos::rrhh::rutas())
+        .merge(crate::modulos::personas::rutas())
         .merge(crate::modulos::contabilidad::rutas())
         .merge(crate::modulos::inventarios::rutas())
         .merge(crate::modulos::clinica::http::rutas(origen_clinica))
         .merge(configuracion::http::rutas())
         .merge(configuracion::importaciones::rutas())
         .route("/login", get(mostrar_login).post(ingresar))
+        .route("/panel-anterior", get(|State(estado):State<Estado>, headers:HeaderMap| async move {
+            if !host_valido(&estado,&headers){return StatusCode::BAD_REQUEST.into_response();}
+            Redirect::to("/").into_response()
+        }))
         .route(
             "/establecer-contrasena",
             get(mostrar_cambio_inicial).post(guardar_cambio_inicial),
@@ -459,7 +469,7 @@ async fn rutas_con_base(
         .route("/empresa-inicial", post(registrar_empresa))
         .route("/empresa-inicial/consultar-ruc", post(consultar_ruc_empresa))
         .route("/idioma", post(cambiar_idioma))
-        .route("/forgot-password", get(recuperacion))
+        .merge(recuperacion::rutas())
         .route("/logout", post(salir))
         .layer(DefaultBodyLimit::max(4096))
         .with_state(estado))
@@ -1159,13 +1169,6 @@ async fn cambiar_idioma(
     respuesta
 }
 
-async fn recuperacion(State(estado): State<Estado>, headers: HeaderMap) -> Response {
-    if !host_valido(&estado, &headers) {
-        return StatusCode::BAD_REQUEST.into_response();
-    }
-    vista_acceso::recuperacion(idioma(&estado, &headers)).into_response()
-}
-
 #[cfg(all(test, any(windows, target_os = "linux")))]
 mod administracion_pruebas;
 
@@ -1190,6 +1193,7 @@ mod pruebas {
             cifrado_clinico: None,
             mantenimiento: Default::default(),
             vicky: Default::default(),
+            correo: Default::default(),
             host: "127.0.0.1:8083".into(),
             origen: "http://127.0.0.1:8083".into(),
             cookie: "aitrol_rust_8083".into(),
@@ -1650,6 +1654,7 @@ mod pruebas {
         let (sesion, sesion_ajena, solo_lectura) = (id(propio), id(ajeno), id(lector));
         let servidor = Router::new()
             .merge(crate::modulos::rrhh::rutas())
+        .merge(crate::modulos::personas::rutas())
             .merge(crate::modulos::contabilidad::rutas())
             .merge(crate::modulos::inventarios::rutas())
             .merge(crate::modulos::configuracion::http::rutas())

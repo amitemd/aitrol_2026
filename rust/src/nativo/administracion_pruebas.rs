@@ -3,6 +3,232 @@ use crate::modulos::empresas::insertar_id;
 use std::io::{Read, Write};
 
 #[tokio::test]
+#[ignore = "requiere PostgreSQL local descartable aitrol_pruebas"]
+async fn recuperacion_usuarios_y_agenda_nativos_en_postgresql() {
+    use serde_json::{Value, json};
+    use sha2::{Digest, Sha256};
+    let perfil = std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+    let valores: HashMap<_, _> = dotenvy::from_path_iter(perfil).unwrap().map(Result::unwrap).collect();
+    assert_eq!(valores["DB_HOST"], "127.0.0.1");
+    assert_eq!(valores["DB_DATABASE"], "aitrol_pruebas");
+    let base = configurar_base(&valores).unwrap();
+    let mut db = Conexion::abrir(base.clone()).unwrap();
+    assert_eq!(db.exec_first::<String,_>("SELECT current_database()",()).unwrap().as_deref(),Some("aitrol_pruebas"));
+    let pid = std::process::id();
+    let empresa = |db: &mut Conexion, n:u64| {
+        let empresa=insertar_id(db,"INSERT INTO erp_empresas(ruc,razon_social,configuracion_inicial_pendiente) VALUES (?,'Ruta descartable',FALSE)",(format!("8{:012}",u64::from(pid)*10+n),)).unwrap();
+        insertar_id(db,"INSERT INTO erp_sucursales(id_empresa,codigo,nombre) VALUES (?,'M','Matriz')",(empresa,)).unwrap();
+        empresa
+    };
+    let propia=empresa(&mut db,1); let otra=empresa(&mut db,2);
+    let usuario=|db:&mut Conexion,empresa,rol:&str,admin|{
+        insertar_id(db,"INSERT INTO users(id_empresa,name,email,password,is_admin,activo,debe_cambiar_clave) VALUES (?,?,?,'prueba',?,TRUE,FALSE)",(empresa,rol,format!("ruta-{empresa}-{rol}@example.invalid"),admin)).unwrap()
+    };
+    let administrador=usuario(&mut db,propia,"admin",true);
+    let cirujano=usuario(&mut db,propia,"cirujano",false);
+    let anestesia=usuario(&mut db,propia,"anestesia",false);
+    let externo=usuario(&mut db,otra,"admin",true);
+    let token=|db:&mut Conexion,empresa,usuario,nombre:&str,alcances:Value|{
+        let clave=format!("ruta-{pid}-{nombre}");
+        let huella=format!("{:x}",Sha256::digest(clave.as_bytes()));
+        let id=insertar_id(db,"INSERT INTO personal_access_tokens(id_empresa,tokenable_type,tokenable_id,name,token,abilities) VALUES (?,?,?,?,?,?)",(empresa,r"App\Models\User",usuario,nombre,huella,alcances.to_string())).unwrap();
+        format!("{id}|{clave}")
+    };
+    let completa=token(&mut db,propia,administrador,"completa",json!(["usuarios:leer","usuarios:escribir"]));
+    let lectura=token(&mut db,propia,administrador,"lectura",json!(["usuarios:leer"]));
+    let ajena=token(&mut db,otra,externo,"externo",json!(["usuarios:leer","usuarios:escribir"]));
+    let correo=format!("ruta-{propia}-admin@example.invalid");
+    let crate::credenciales::CodigoRecuperacion::Emitido(codigo)=crate::credenciales::emitir_recuperacion(&mut db,&correo,false).unwrap() else {panic!("No se generó código")};
+    assert!(matches!(crate::credenciales::emitir_recuperacion(&mut db,&correo,true).unwrap(),crate::credenciales::CodigoRecuperacion::Espera));
+    assert_ne!(db.exec_first::<String,_>("SELECT token FROM password_reset_tokens WHERE email=?",(&correo,)).unwrap().as_deref(),Some(codigo.as_str()));
+    let persona=insertar_id(&mut db,"INSERT INTO personas(id_tipo_identificacion,identificacion,nombre,apellido) VALUES (3,?,'Paciente','Agenda')",(format!("AGENDA-{pid}"),)).unwrap();
+    let estancia=insertar_id(&mut db,"INSERT INTO hosp_estancias(id_empresa,id_persona,id_persona_activa,id_ingreso,unidad,procedencia,motivo,ingreso_at) VALUES (?,?,?,?,'emergencia','domicilio','Prueba',CURRENT_TIMESTAMP)",(propia,persona,persona,administrador)).unwrap();
+    drop(db);
+    let mut estado=pruebas::estado_prueba();
+    estado.base=base.clone();
+    estado.cifrado_clinico=Some(Arc::new(crate::modulos::clinica::cifrado::CifradoClinico::nuevo(&"A".repeat(32),"").unwrap()));
+    let cookie=|usuario| emitir_sesion(&estado,&HeaderMap::new(),usuario,false).headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
+    let sesion=format!("Cookie: {}",cookie(administrador));
+    let externa=format!("Cookie: {}",cookie(externo));
+    let restringida=format!("Cookie: {}",cookie(cirujano));
+    let memoria=estado.memoria.clone();
+    let app=super::recuperacion::rutas().merge(crate::modulos::configuracion::http::rutas()).merge(crate::modulos::clinica::http::rutas(None)).with_state(estado);
+    let socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let direccion=socket.local_addr().unwrap();
+    let servidor=tokio::spawn(async move{axum::serve(socket,app).await.unwrap()});
+    tokio::task::spawn_blocking(move||{
+        let mut db=Conexion::abrir(base).unwrap();
+        let pedir=|metodo:&str,ruta:&str,credencial:&str,datos:Value,acepta:&str,status:u16|{
+            let cuerpo=if datos.is_null(){String::new()}else{datos.to_string()};
+            let credencial=if credencial.is_empty(){"User-Agent: Aitrol Test"}else{credencial};
+            let mut tcp=std::net::TcpStream::connect(direccion).unwrap();
+            tcp.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+            write!(tcp,"{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\n{credencial}\r\nAccept: {acepta}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}",cuerpo.len()).unwrap();
+            let mut respuesta=String::new();tcp.read_to_string(&mut respuesta).unwrap();
+            assert!(respuesta.starts_with(&format!("HTTP/1.1 {status} ")),"{metodo} {ruta}: {respuesta:.2000}");
+            respuesta.split_once("\r\n\r\n").unwrap().1.to_owned()
+        };
+        let api=|metodo:&str,ruta:&str,token:&str,datos:Value,status|{
+            let respuesta=pedir(metodo,ruta,&format!("Authorization: Bearer {token}"),datos,"application/json",status);
+            serde_json::from_str::<Value>(&respuesta).unwrap_or(Value::Null)
+        };
+        let web=|metodo:&str,ruta:&str,sesion:&str,datos:Value,status|{
+            let respuesta=pedir(metodo,ruta,sesion,datos,"application/json",status);
+            serde_json::from_str::<Value>(&respuesta).unwrap_or(Value::Null)
+        };
+        api("GET","/api/v1/usuarios",&completa,Value::Null,200);
+        api("GET",&format!("/api/v1/usuarios/{cirujano}"),&ajena,Value::Null,404);
+        api("POST","/api/v1/usuarios",&lectura,json!({}),403);
+        api("PUT",&format!("/api/v1/usuarios/{administrador}"),&completa,json!({}),403);
+        let alta=json!({"tipo_identificacion":"pasaporte","identificacion":format!("USUARIO-{pid}"),"primer_nombre":"Nuevo","primer_apellido":"Usuario","email":format!("nuevo-{pid}@example.invalid")});
+        let creado=api("POST","/api/v1/usuarios",&completa,alta.clone(),201);
+        let id=creado["data"]["id"].as_u64().unwrap();
+        assert_eq!(db.exec_first::<bool,_>("SELECT debe_cambiar_clave FROM users WHERE id=?",(id,)).unwrap(),Some(true));
+        api("GET",&format!("/api/v1/usuarios/{id}"),&completa,Value::Null,200);
+        api("PUT",&format!("/api/v1/usuarios/{id}"),&completa,alta,200);
+        api("POST",&format!("/api/v1/usuarios/{id}/invitacion"),&completa,Value::Null,200);
+        let base_ruta="/hospital/servicios/cirugia";
+        let censo=pedir("GET",base_ruta,&sesion,Value::Null,"text/html",200);
+        assert!(censo.contains("Censo de pacientes") && censo.contains("vista=agenda"));
+        assert!(pedir("GET",&format!("{base_ruta}?vista=agenda"),&sesion,Value::Null,"text/html",200).contains("Programar cirugía"));
+        let salas=format!("{base_ruta}/quirofanos");
+        web("POST",&salas,&restringida,json!({"nombre":"Restringido"}),403);
+        let sala=web("POST",&salas,&sesion,json!({"nombre":"QUIRÓFANO PRUEBA"}),201)["data"]["id"].as_u64().unwrap();
+        web("POST",&salas,&sesion,json!({"nombre":"QUIRÓFANO PRUEBA"}),422);
+        let casos=format!("{base_ruta}/casos");
+        let horario=json!({"clave":"36abf408-3157-4d87-a320-3aefa011f626","estancia":estancia,"quirofano":sala,"cirujano":cirujano,"anestesia":anestesia,"inicio":"2026-12-20T09:00","preparacion":30,"duracion":60,"limpieza":30,"prioridad":"normal","procedimiento":"Procedimiento reservado"});
+        let respuesta=web("POST",&casos,&sesion,horario.clone(),201);
+        let caso=respuesta["data"]["id"].as_u64().unwrap();
+        assert_eq!(web("POST",&casos,&sesion,horario.clone(),201)["data"]["id"],caso);
+        let mut cruce=horario.clone();
+        cruce["clave"]=json!("36abf408-3157-4d87-a320-3aefa011f627");
+        web("POST",&casos,&sesion,cruce,422);
+        let bloques=web("POST",&format!("{base_ruta}/disponibilidad"),&sesion,horario.clone(),200);
+        assert!(!bloques["bloques"].as_array().unwrap().is_empty());
+        assert_eq!(web("POST",&format!("{base_ruta}/estancias/buscar"),&sesion,json!({"q":"Paciente Agenda"}),200)["results"][0]["id"],estancia);
+        let ruta=format!("{casos}/{caso}");
+        assert!(pedir("GET",&ruta,&sesion,Value::Null,"text/html",200).contains("Procedimiento reservado"));
+        pedir("GET",&ruta,&externa,Value::Null,"text/html",404);
+        assert!(pedir("GET",&format!("{base_ruta}?fecha=2026-12-20"),&sesion,Value::Null,"text/html",200).contains("Procedimiento reservado"));
+        let mut cambio=horario.clone();cambio["inicio"]=json!("2026-12-20T14:00");cambio["detalle"]=json!("Cambio de horario");
+        web("POST",&format!("{ruta}/reprogramar"),&sesion,cambio,200);
+        let avanzar=format!("{ruta}/avanzar");
+        web("POST",&avanzar,&sesion,json!({"estado":"preparacion","detalle":"Preparado"}),200);
+        web("POST",&avanzar,&sesion,json!({"estado":"anestesia","detalle":"Preparado"}),422);
+        for destino in ["anestesia","cirugia","recuperacion","finalizada"]{
+            web("POST",&avanzar,&sesion,json!({"estado":destino,"detalle":"Verificación de prueba","verificado":true}),200);
+        }
+        assert_eq!(db.exec_first::<String,_>("SELECT estado FROM hosp_cirugias WHERE id=?",(caso,)).unwrap().as_deref(),Some("finalizada"));
+        assert!(!db.exec_first::<String,_>("SELECT contenido FROM hosp_cirugias WHERE id=?",(caso,)).unwrap().unwrap().contains("Procedimiento reservado"));
+        assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM hosp_cirugia_eventos WHERE id_cirugia=?",(caso,)).unwrap(),Some(7));
+        let reset=json!({"email":correo,"token":codigo,"password":"NuevaClaveSegura123","password_confirmation":"NuevaClaveSegura123"});
+        pedir("GET","/forgot-password","",Value::Null,"text/html",200);
+        web("POST","/reset-password","",reset.clone(),200);
+        web("POST","/reset-password","",reset,422);
+        assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM password_reset_tokens WHERE email=?",(correo,)).unwrap(),Some(0));
+        assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM personal_access_tokens WHERE tokenable_id=?",(administrador,)).unwrap(),Some(0));
+        assert!(memoria.lock().unwrap().sesiones.values().all(|s|s.usuario!=administrador));
+    }).await.unwrap();
+    servidor.abort();
+}
+
+#[tokio::test]
+#[ignore = "requiere PostgreSQL local descartable aitrol_pruebas"]
+async fn identificacion_compartida_prioriza_registros_en_postgresql() {
+    use serde_json::{Value, json};
+    let perfil = std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+    let valores: HashMap<_,_> = dotenvy::from_path_iter(&perfil).unwrap().map(Result::unwrap).collect();
+    assert_eq!(valores["DB_HOST"],"127.0.0.1");
+    assert_eq!(valores["DB_DATABASE"],"aitrol_pruebas");
+    let base = configurar_base(&valores).unwrap();
+    let mut db = Conexion::abrir(base.clone()).unwrap();
+    assert_eq!(db.exec_first::<String,_>("SELECT current_database()",()).unwrap().as_deref(),Some("aitrol_pruebas"));
+    let pid = std::process::id();
+    let empresa = |db: &mut Conexion, n:u64| insertar_id(db,"INSERT INTO erp_empresas(ruc,razon_social,configuracion_inicial_pendiente) VALUES (?,'Identificación descartable',FALSE)",(format!("6{:012}",u64::from(pid)*10+n),)).unwrap();
+    let propia = empresa(&mut db,1);
+    let ajena = empresa(&mut db,2);
+    let usuario = |db: &mut Conexion, empresa, rol:&str, admin| insertar_id(db,"INSERT INTO users(id_empresa,name,email,password,is_admin,activo) VALUES (?,'Usuario de prueba',?,'prueba',?,TRUE)",(empresa,format!("identificacion-{empresa}-{rol}@example.invalid"),admin)).unwrap();
+    let administrador=usuario(&mut db,propia,"admin",true);
+    let externo=usuario(&mut db,ajena,"admin",true);
+    let limitado=usuario(&mut db,propia,"limitado",false);
+    let sucursal=|db:&mut Conexion,empresa|insertar_id(db,"INSERT INTO erp_sucursales(id_empresa,codigo,nombre) VALUES (?,'M','Matriz')",(empresa,)).unwrap();
+    let _matriz=sucursal(&mut db,propia);
+    let _=sucursal(&mut db,ajena);
+    let identificacion=format!("PERSONA-{pid}");
+    let persona=insertar_id(&mut db,"INSERT INTO personas(id_tipo_identificacion,identificacion,nombre,apellido,primer_nombre,segundo_nombre,primer_apellido,segundo_apellido,email,telefono,observacion) VALUES (3,?,'Ana Maria','Prueba Uno','Ana','Maria','Prueba','Uno','ana@example.invalid','0991111111','Nota reservada')",(&identificacion,)).unwrap();
+    drop(db);
+    let mut estado=pruebas::estado_prueba();
+    estado.base=base.clone();
+    let cookie=|usuario|emitir_sesion(&estado,&HeaderMap::new(),usuario,false).headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
+    let (sesion,otra,restringida)=(cookie(administrador),cookie(externo),cookie(limitado));
+    let app=crate::modulos::personas::rutas().merge(crate::modulos::clientes::http::rutas())
+        .merge(crate::modulos::proveedores::rutas()).merge(crate::modulos::configuracion::http::rutas())
+        .merge(crate::modulos::rrhh::rutas()).merge(crate::modulos::clinica::http::rutas(None)).with_state(estado);
+    let socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let direccion=socket.local_addr().unwrap();
+    let servidor=tokio::spawn(async move{axum::serve(socket,app).await.unwrap()});
+    tokio::task::spawn_blocking(move||{
+        let mut db=Conexion::abrir(base).unwrap();
+        let pedir=|metodo:&str,ruta:&str,cookie:&str,datos:Value,status:u16| {
+            let cuerpo=if datos.is_null(){String::new()}else{datos.to_string()};
+            let mut tcp=std::net::TcpStream::connect(direccion).unwrap();
+            tcp.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+            write!(tcp,"{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {cookie}\r\nAccept: application/json\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}",cuerpo.len()).unwrap();
+            let mut respuesta=String::new();tcp.read_to_string(&mut respuesta).unwrap();
+            assert!(respuesta.starts_with(&format!("HTTP/1.1 {status} ")),"{metodo} {ruta}: {respuesta:.2000}");
+            serde_json::from_str::<Value>(respuesta.split_once("\r\n\r\n").unwrap().1).unwrap_or(Value::Null)
+        };
+        let buscar=|module:&str,cookie:&str,numero:&str,status| pedir("POST",&format!("/personas/formularios/{module}"),cookie,json!({"q":numero,"tipo":"pasaporte","exacta":true}),status)["data"].clone();
+        for modulo in ["clientes","proveedores","usuarios","empleados"] {
+            let datos=buscar(modulo,&sesion,&identificacion,200);
+            assert_eq!(datos["origen"],"personas");
+            assert_eq!(datos["primer_nombre"],"Ana");
+            assert_eq!(datos["primer_apellido"],"Prueba");
+            assert!(datos.get("registro").is_none() && datos.get("observacion").is_none());
+            buscar(modulo,&restringida,&identificacion,403);
+        }
+        buscar("proveedores",&sesion,&format!("NUEVA-{pid}"),404);
+        pedir("POST","/personas/formularios/clientes",&sesion,json!({"q":"123","tipo":"cedula","exacta":true}),422);
+        let alta=json!({"tipo_identificacion":"pasaporte","identificacion":identificacion,"activo":"1"});
+        pedir("POST","/proveedores",&sesion,alta.clone(),201);
+        let datos=buscar("proveedores",&sesion,&identificacion,200);
+        assert_eq!(datos["origen"],"registro");
+        assert_eq!(datos["registro"]["nombre"],"Ana Maria Prueba Uno");
+        assert_eq!(datos["email"],"ana@example.invalid");
+        assert_eq!(buscar("clientes",&sesion,&identificacion,200)["origen"],"personas");
+        assert_eq!(buscar("proveedores",&otra,&identificacion,200)["origen"],"personas");
+        pedir("POST","/proveedores",&sesion,alta.clone(),422);
+        pedir("POST","/clientes",&sesion,alta.clone(),201);
+        assert_eq!(buscar("clientes",&sesion,&identificacion,200)["origen"],"registro");
+        pedir("POST","/clientes",&sesion,alta.clone(),422);
+        let datos_usuario=json!({"tipo_identificacion":"pasaporte","identificacion":identificacion,"email":format!("persona-{pid}@example.invalid"),"password":"ClaveTemporalPrueba123","password_confirmation":"ClaveTemporalPrueba123"});
+        pedir("POST","/configuraciones/usuarios",&sesion,datos_usuario,201);
+        assert_eq!(buscar("usuarios",&sesion,&identificacion,200)["origen"],"registro");
+        pedir("POST","/rrhh/empleados",&sesion,alta.clone(),200);
+        assert_eq!(buscar("empleados",&sesion,&identificacion,200)["origen"],"registro");
+        pedir("POST","/rrhh/empleados",&sesion,alta,422);
+        for tabla in ["erp_clientes","erp_proveedores","users","rh_empleados"] {
+            assert_eq!(db.exec_first::<u64,_>(format!("SELECT COUNT(*) FROM {tabla} WHERE id_empresa=? AND id_persona=?"),(propia,persona)).unwrap(),Some(1));
+        }
+        assert_eq!(db.exec_first::<String,_>("SELECT observacion FROM personas WHERE id=?",(persona,)).unwrap().as_deref(),Some("Nota reservada"));
+        assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM personas WHERE id_tipo_identificacion=3 AND identificacion=?",(&identificacion,)).unwrap(),Some(1));
+        let solicitud=json!({"tipo_documento":3,"amb_documento":identificacion});
+        assert_eq!(pedir("POST","/ambulatorio/pacientes/identificar",&sesion,solicitud.clone(),200)["paciente"]["origen"],"personas");
+        insertar_id(&mut db,"INSERT INTO amb_pacientes(id_empresa,id_persona) VALUES (?,?)",(propia,persona)).unwrap();
+        assert_eq!(pedir("POST","/ambulatorio/pacientes/identificar",&sesion,solicitud.clone(),200)["paciente"]["origen"],"pacientes");
+        assert_eq!(pedir("POST","/ambulatorio/pacientes/identificar",&otra,solicitud,200)["paciente"]["origen"],"personas");
+        let ingreso=json!({"tipo_documento":3,"hosp_documento":identificacion});
+        assert_eq!(pedir("POST","/hospital/recepcion/identificar",&sesion,ingreso.clone(),200)["persona"]["origen"],"personas");
+        let estancia=insertar_id(&mut db,"INSERT INTO hosp_estancias(id_empresa,id_persona,id_persona_activa,id_ingreso,unidad,procedencia,motivo,ingreso_at) VALUES (?,?,?,?,'emergencia','domicilio','Motivo de prueba',CURRENT_TIMESTAMP)",(propia,persona,persona,administrador)).unwrap();
+        let hospital=pedir("POST","/hospital/recepcion/identificar",&sesion,ingreso.clone(),200);
+        assert_eq!(hospital["persona"]["origen"],"pacientes");
+        assert_eq!(hospital["persona"]["estancia_activa"],estancia);
+        assert!(pedir("POST","/hospital/recepcion/identificar",&otra,ingreso,200)["persona"].get("estancia_activa").is_none());
+    }).await.unwrap();
+    servidor.abort();
+}
+
+#[tokio::test]
 #[ignore = "requiere PostgreSQL local descartable aitrol_pruebas con el esquema de importaciones"]
 async fn importaciones_datos_y_compras_en_postgresql() {
     use serde_json::{Value,json};
@@ -1006,6 +1232,7 @@ async fn panel_y_tributario_en_postgresql() {
         .merge(crate::modulos::comercial::http::rutas())
         .merge(crate::modulos::activos_fijos::rutas())
         .merge(crate::modulos::rrhh::rutas())
+        .merge(crate::modulos::personas::rutas())
         .merge(crate::modulos::contabilidad::rutas())
         .merge(crate::modulos::inventarios::rutas())
         .merge(crate::modulos::clinica::http::rutas(None))

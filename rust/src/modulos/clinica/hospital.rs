@@ -83,9 +83,13 @@ pub(super) const CAMPOS_EPICRISIS: &[(&str, &str)] = &[
 
 pub(super) fn rutas() -> Router<Estado> {
     Router::new()
+        .route("/hospital/inicio", get(|State(estado):State<Estado>,headers:HeaderMap|async move{
+            administracion::ejecutar(estado,headers,Acceso::Lectura("hospitalizacion.index"),false,|_,_|Ok(Redirect::permanent("/hospital").into_response())).await
+        }))
         .route("/hospital/servicios/alta", get(altas))
         .route("/hospital/estancias/nueva", get(nueva))
         .route("/hospital/recepcion/identificar", post(identificar))
+        .route("/hospital/recepcion/buscar",post(buscar_paciente))
         .route("/hospital/configuracion/camas", get(configurar_camas))
         .route("/hospital/configuracion/pisos", post(crear_piso))
         .route("/hospital/configuracion/pisos/{piso}", post(editar_piso))
@@ -107,6 +111,63 @@ pub(super) fn rutas() -> Router<Estado> {
         .route("/hospital/recepcion/camas/{cama}/detalle", get(detalle_cama))
         .route("/hospital/recepcion/camas/{cama}/mover", post(mover_cama))
         .layer(DefaultBodyLimit::max(64 * 1024))
+}
+
+fn instante()->u64 {std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()}
+
+async fn buscar_paciente(State(estado):State<Estado>,headers:HeaderMap,request:Request)->Response {
+    let datos=match administracion::datos(request).await{Ok(d)=>d,Err(r)=>return r};
+    let cifrado=estado.cifrado_clinico.clone();
+    administracion::ejecutar(estado,headers,Acceso::Lectura(RECEPCION),true,move|_,s|{
+        exigir(&s,RECEPCION,"leer")?;
+        let censo=datos["censo"].as_str().unwrap_or("activos");
+        if !matches!(censo,"activos"|"egresados"){return Err(Error::Campo("censo","Selecciona estancias activas o egresadas."));}
+        let buscar=texto(&datos,"hosp_buscar",100)?.unwrap_or_default();
+        let mut ruta=format!("/hospital/recepcion?censo={censo}");
+        if !buscar.is_empty(){
+            if buscar.chars().count()<2{return Err(Error::Campo("hosp_buscar","Ingresa al menos dos caracteres."));}
+            let cifrado=cifrado.as_deref().ok_or(Error::Conflicto("Configura el cifrado clínico antes de buscar pacientes."))?;
+            let token=cifrado.sellar_valor(&json!({"empresa":s.empresa,"usuario":s.cuenta.usuario.id,"vence":instante()+1800,"buscar":buscar})).map_err(|_|Error::Base)?;
+            ruta.push_str("&busqueda=");ruta.push_str(&crate::modulos::comercial::codificar_consulta(&token));
+        }
+        ruta.push_str("#censo");
+        Ok(if s.json{Json(json!({"destino":ruta})).into_response()}else{Redirect::to(&ruta).into_response()})
+    }).await
+}
+
+pub(super) async fn censo_recepcion(estado:Estado,headers:HeaderMap,q:HashMap<String,String>)->Response{
+    let cifrado=estado.cifrado_clinico.clone();
+    administracion::ejecutar(estado,headers,Acceso::Lectura(RECEPCION),false,move|db,s|{
+        exigir(&s,RECEPCION,"leer")?;
+        let censo=q.get("censo").map_or("activos",String::as_str);
+        if !matches!(censo,"activos"|"egresados"){return Err(Error::Campo("censo","Selecciona estancias activas o egresadas."));}
+        let token=q.get("busqueda").map_or("",String::as_str);
+        let buscar=if token.is_empty(){String::new()}else{
+            let datos=cifrado.as_deref().and_then(|c|c.abrir(token).ok()).ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+            if datos["empresa"].as_u64()!=Some(s.empresa)||datos["usuario"].as_u64()!=Some(s.cuenta.usuario.id)||datos["vence"].as_u64().is_none_or(|v|v<instante()){return Err(Error::Estado(StatusCode::NOT_FOUND));}
+            datos["buscar"].as_str().filter(|v|(2..=100).contains(&v.chars().count())).ok_or(Error::Estado(StatusCode::NOT_FOUND))?.to_owned()
+        };
+        let pagina=q.get("pagina").map_or(Some(1),|p|p.parse::<u32>().ok()).filter(|p|(1..=10_000).contains(p)).ok_or(Error::Campo("pagina","Selecciona una página válida."))?;
+        let patron=format!("%{}%",buscar.to_lowercase().replace('!',"!!").replace('%',"!%").replace('_',"!_"));
+        let filas:Vec<(u64,String,String,String,String)>=db.exec("SELECT e.id,TRIM(CONCAT_WS(' ',p.nombre,p.apellido)),COALESCE(p.identificacion,''),e.unidad,CONCAT_WS('',e.ingreso_at) FROM hosp_estancias e JOIN personas p ON p.id=e.id_persona WHERE e.id_empresa=? AND (e.egreso_at IS NOT NULL)=? AND LOWER(CONCAT_WS(' ',p.nombre,p.apellido,p.identificacion)) LIKE ? ESCAPE '!' ORDER BY e.ingreso_at DESC,e.id DESC LIMIT 31 OFFSET ?",(s.empresa,censo=="egresados",patron,u64::from(pagina-1)*30))?;
+        let mut html=inicio(&s,"Censo de pacientes","/hospital/recepcion","Volver a recepción");
+        html.push_str(&formulario_busqueda());
+        html.push_str(r#"<section class="amb-panel" id="censo"><header class="amb-panel-head"><h2>Estancias encontradas</h2></header><div class="amb-table-wrap"><table class="amb-table"><thead><tr><th>Paciente</th><th>Identificación</th><th>Unidad</th><th>Ingreso</th></tr></thead><tbody>"#);
+        for (id,nombre,documento,unidad,ingreso) in filas.iter().take(30){
+            let paciente=if s.cuenta.permiso(FICHA,"leer"){format!(r#"<a href="/hospital/estancias/{id}">{}</a>"#,e(nombre))}else{e(nombre)};
+            write!(html,"<tr><td>{paciente}</td><td>{}</td><td>{}</td><td>{}</td></tr>",e(documento),e(nombre_unidad(unidad)),e(ingreso)).unwrap();
+        }
+        if filas.is_empty(){html.push_str(r#"<tr><td colspan="4">Sin pacientes para estos filtros.</td></tr>"#);}
+        html.push_str("</tbody></table></div>");
+        let ruta=format!("/hospital/recepcion?censo={censo}&busqueda={}",crate::modulos::comercial::codificar_consulta(token));
+        super::vista::paginacion(&mut html,&ruta,pagina,filas.len()>30);
+        html.push_str("</section>");
+        Ok(([(header::CACHE_CONTROL,"private, no-store"),(header::REFERRER_POLICY,"no-referrer")],cerrar("Censo de pacientes",html)).into_response())
+    }).await
+}
+
+pub(super) fn formulario_busqueda()->String {
+    r#"<section class="amb-panel"><header class="amb-panel-head"><h2>Buscar paciente</h2></header><form method="post" action="/hospital/recepcion/buscar" class="amb-form"><div class="hosp-form-grid"><label>Nombre o identificación<input name="hosp_buscar" maxlength="100" autocomplete="off"></label><label>Estancias<select name="censo"><option value="activos">Activas</option><option value="egresados">Egresadas</option></select></label><div><button class="amb-btn" type="submit">Buscar</button></div></div></form></section>"#.to_owned()
 }
 
 async fn altas(
@@ -292,13 +353,20 @@ async fn identificar(
         exigir(&sesion,RECEPCION,"escribir")?;
         let documento=identificacion(&datos)?;
         let faltantes = super::filiacion::faltantes_sql();
-        let persona: Option<(String,Option<String>,Option<String>,u8)> = db.exec_first(
-            format!("SELECT nombre,apellido,fecha_nacimiento,{faltantes} FROM personas p
-                WHERE id_tipo_identificacion=? AND identificacion=?"),documento)?;
+        let estancia: Option<(String,Option<String>,Option<String>,u8,u64,bool)> = db.exec_first(
+            format!("SELECT p.nombre,p.apellido,p.fecha_nacimiento,{faltantes},e.id,e.id_persona_activa IS NOT NULL FROM hosp_estancias e
+                JOIN personas p ON p.id=e.id_persona WHERE e.id_empresa=? AND p.id_tipo_identificacion=? AND p.identificacion=?
+                ORDER BY CASE WHEN e.id_persona_activa IS NOT NULL THEN 0 ELSE 1 END,e.id DESC LIMIT 1"),(sesion.empresa,documento.0,&documento.1))?;
+        let persona = if let Some((nombre,apellido,nacimiento,mascara,id,activa))=estancia {
+            Some(json!({"nombre":nombre,"apellido":apellido,"nacimiento":nacimiento,"mascara":mascara,"origen":"pacientes","estancia_activa":activa.then_some(id)}))
+        } else {
+            let persona: Option<(String,Option<String>,Option<String>,u8)> = db.exec_first(
+                format!("SELECT nombre,apellido,fecha_nacimiento,{faltantes} FROM personas p
+                    WHERE id_tipo_identificacion=? AND identificacion=?"),documento)?;
+            persona.map(|(nombre,apellido,nacimiento,mascara)|json!({"nombre":nombre,"apellido":apellido,"nacimiento":nacimiento,"mascara":mascara,"origen":"personas"}))
+        };
         Ok(([(header::CACHE_CONTROL,"private, no-store")],Json(json!({
-            "persona":persona.map(|(nombre,apellido,nacimiento,mascara)| json!({
-                "nombre":nombre,"apellido":apellido,"nacimiento":nacimiento,"mascara":mascara,
-            }))
+            "persona":persona
         }))).into_response())
     }).await
 }

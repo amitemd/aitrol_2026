@@ -1013,7 +1013,7 @@ if (turnoNuevo) {
         solicitud = new AbortController();
         const signal = solicitud.signal;
         buscar.disabled = true;
-        resultado.textContent = "Buscando en Personas…";
+        resultado.textContent = "Buscando identificación del paciente…";
         try {
             const respuesta = await fetch(turnoNuevo.dataset.identificar, {
                 method: "POST",
@@ -1035,7 +1035,7 @@ if (turnoNuevo) {
             turnoNuevo.querySelector("[data-persona-ciudad]").hidden = !paciente?.ciudad;
             bloquearDatos();
             resultado.textContent = paciente
-                ? "Persona encontrada. Puedes agendar con estos datos o habilitar la edición."
+                ? (paciente.origen === "pacientes" ? "Paciente registrado. Puedes agendar con sus datos." : "Persona encontrada. Puedes agendar con sus datos o habilitar la edición.")
                 : "Persona nueva. Completa sus datos para guardar el turno.";
             if (explicita && !paciente) nombres.focus();
         } catch {
@@ -1056,6 +1056,7 @@ if (turnoNuevo) {
         reiniciarConsulta();
         if (tipo.value === "1" && documentoValido()) void identificar(false);
     });
+    documento.addEventListener("blur", () => void identificar(false));
     documento.addEventListener("keydown", (evento) => {
         if (evento.key === "Enter") { evento.preventDefault(); void identificar(true); }
     });
@@ -1404,6 +1405,9 @@ if (ingresoHospitalario) {
     };
     const filiacion = [...ingresoHospitalario.querySelectorAll("[data-filiacion-campo]")];
     let pacienteConsultado = false;
+    let consultaActiva;
+    let ultimaIdentificacion;
+    let estanciaActiva = false;
 
     function habilitarFiliacion(mascara) {
         for (const etiqueta of filiacion) {
@@ -1426,6 +1430,11 @@ if (ingresoHospitalario) {
     }
 
     function cambiarDocumento() {
+        consultaActiva?.abort();
+        consultaActiva = undefined;
+        ultimaIdentificacion = undefined;
+        estanciaActiva = false;
+        botones.disabled = false;
         aviso.textContent = "";
         if (!pacienteConsultado) return;
         for (const etiqueta of filiacion) etiqueta.querySelector("input, select").value = "";
@@ -1438,9 +1447,20 @@ if (ingresoHospitalario) {
     documento.addEventListener("input", cambiarDocumento);
     filtrarCamas();
 
-    botones.addEventListener("click", async () => {
-        if (!documento.reportValidity()) return;
-        const identificacion = {tipo_documento: tipo.value, hosp_documento: documento.value.trim()};
+    async function identificar(explicita) {
+        const numero = documento.value.trim().toUpperCase();
+        if (!numero) return;
+        const valido = tipo.value === "1" ? /^\d{10}$/.test(numero) : /^[A-Z0-9][A-Z0-9-]{2,29}$/.test(numero);
+        if (!valido) {
+            aviso.textContent = tipo.value === "1" ? "Ingresa los 10 dígitos de la cédula." : "Ingresa un pasaporte válido.";
+            return;
+        }
+        const clave = `${tipo.value}:${numero}`;
+        if (clave === ultimaIdentificacion || consultaActiva) return;
+        documento.value = numero;
+        const identificacion = {tipo_documento: tipo.value, hosp_documento: numero};
+        const controlador = new AbortController();
+        consultaActiva = controlador;
         botones.disabled = true;
         aviso.textContent = "Buscando paciente…";
         try {
@@ -1448,32 +1468,55 @@ if (ingresoHospitalario) {
                 method: "POST",
                 headers: {"Content-Type": "application/json", Accept: "application/json"},
                 cache: "no-store",
+                signal: controlador.signal,
                 body: JSON.stringify(identificacion),
             });
             const datos = await respuesta.json();
-            if (documento.value.trim() !== identificacion.hosp_documento || tipo.value !== identificacion.tipo_documento) return;
+            if (controlador.signal.aborted || documento.value.trim() !== identificacion.hosp_documento || tipo.value !== identificacion.tipo_documento) return;
             if (!respuesta.ok) {
                 aviso.textContent = datos.message || "Revisa la identificación y vuelve a buscar.";
                 return;
             }
+            ultimaIdentificacion = clave;
             if (!datos.persona) {
                 aviso.textContent = "Paciente nuevo. Completa sus datos para registrar el ingreso.";
-                datosPaciente.nombre.focus();
+                if (explicita) datosPaciente.nombre.focus();
                 return;
             }
             for (const [clave, campo] of Object.entries(datosPaciente)) campo.value = datos.persona[clave] ?? "";
             pacienteConsultado = true;
             habilitarFiliacion(datos.persona.mascara ?? 255);
+            if (datos.persona.estancia_activa) {
+                estanciaActiva = true;
+                aviso.textContent = "El paciente ya tiene una estancia abierta. ";
+                const enlace = document.createElement("a");
+                enlace.href = `/hospital/estancias/${datos.persona.estancia_activa}`;
+                enlace.textContent = "Abrir estancia";
+                aviso.append(enlace);
+                return;
+            }
             const primero = filiacion.map((etiqueta) => etiqueta.querySelector("input, select"))
                 .find((campo) => !campo.disabled && !campo.readOnly && !campo.closest("label").hidden);
-            aviso.textContent = primero ? "Paciente encontrado. Completa sus datos pendientes cuando estén disponibles."
-                : "Paciente encontrado. Continúa con los datos del ingreso.";
-            (primero || unidad).focus();
+            const origen = datos.persona.origen === "pacientes" ? "Paciente registrado." : "Persona encontrada.";
+            aviso.textContent = primero ? `${origen} Completa sus datos pendientes cuando estén disponibles.`
+                : `${origen} Continúa con los datos del ingreso.`;
+            if (explicita) (primero || unidad).focus();
         } catch {
-            aviso.textContent = "No se pudo consultar al paciente. Vuelve a intentarlo.";
+            if (!controlador.signal.aborted) aviso.textContent = "No se pudo consultar al paciente. Vuelve a intentarlo.";
         } finally {
-            botones.disabled = false;
+            if (consultaActiva === controlador) {
+                consultaActiva = undefined;
+                botones.disabled = false;
+            }
         }
+    }
+    botones.addEventListener("click", () => void identificar(true));
+    documento.addEventListener("blur", () => void identificar(false));
+    documento.addEventListener("keydown", (evento) => {
+        if (evento.key === "Enter") { evento.preventDefault(); void identificar(true); }
+    });
+    ingresoHospitalario.addEventListener("submit", (evento) => {
+        if (consultaActiva || estanciaActiva) evento.preventDefault();
     });
 }
 
@@ -1641,3 +1684,44 @@ document.addEventListener("click", async evento => {
         boton.disabled = false;
     }
 });
+
+for (const formulario of document.querySelectorAll("[data-cirugia-agenda]")) {
+    const boton = formulario.querySelector("[data-cirugia-disponibilidad]");
+    const resultados = formulario.querySelector("[data-cirugia-horas]");
+    boton.addEventListener("click", async () => {
+        const campos = ["estancia", "quirofano", "cirujano", "anestesia", "inicio", "preparacion", "duracion", "limpieza"];
+        const invalido = campos.map(nombre => formulario.elements[nombre]).find(campo => !campo.checkValidity());
+        if (invalido) {
+            invalido.reportValidity();
+            return;
+        }
+        boton.disabled = true;
+        resultados.textContent = "Consultando disponibilidad…";
+        try {
+            const respuesta = await fetch("/hospital/servicios/cirugia/disponibilidad", {
+                method: "POST",
+                headers: {Accept: "application/json"},
+                body: new URLSearchParams(new FormData(formulario)),
+                cache: "no-store",
+            });
+            const datos = await respuesta.json();
+            if (!respuesta.ok) throw new Error(datos.message || "Revisa los datos del horario.");
+            resultados.textContent = datos.bloques.length ? "Horarios disponibles: " : "No hay horarios disponibles próximos a la hora solicitada.";
+            for (const bloque of datos.bloques) {
+                const opcion = document.createElement("button");
+                opcion.type = "button";
+                opcion.className = "amb-btn";
+                opcion.textContent = bloque.etiqueta;
+                opcion.addEventListener("click", () => {
+                    formulario.elements.inicio.value = bloque.hora;
+                    resultados.textContent = "Horario seleccionado: " + bloque.etiqueta;
+                });
+                resultados.append(opcion);
+            }
+        } catch (error) {
+            resultados.textContent = error.message;
+        } finally {
+            boton.disabled = false;
+        }
+    });
+}

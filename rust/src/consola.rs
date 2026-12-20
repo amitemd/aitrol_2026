@@ -14,6 +14,7 @@ use crate::{nativo, persistencia::Conexion};
 
 pub(crate) fn reconoce(comando: &OsStr) -> bool {
     comando == "aitrol:facturas-programar"
+        || comando == "aitrol:enlace-recuperacion"
         || comando == "ambulatorio:vademecum-fda"
         || comando.to_str().is_some_and(tokens::reconoce)
 }
@@ -22,6 +23,7 @@ enum Tarea {
     Recurrencias,
     Credencial(tokens::Operacion),
     Vademecum(PathBuf),
+    Recuperacion { correo: String, codigo: bool },
 }
 
 pub(crate) fn ejecutar(
@@ -42,6 +44,7 @@ pub(crate) fn ejecutar(
     if matches!(argumentos.as_slice(), [opcion] if matches!(opcion.as_str(), "--help" | "-h")) {
         let ejemplo = match comando {
             "aitrol:facturas-programar" => "aitrol:facturas-programar",
+            "aitrol:enlace-recuperacion" => "aitrol:enlace-recuperacion <correo> [--codigo]",
             "ambulatorio:vademecum-fda" => "ambulatorio:vademecum-fda <ndctext.zip>",
             _ => {
                 let modulo = if comando.starts_with("comercial:") {
@@ -66,6 +69,12 @@ pub(crate) fn ejecutar(
     let tarea = match comando {
         "aitrol:facturas-programar" if argumentos.is_empty() => Tarea::Recurrencias,
         "aitrol:facturas-programar" => return Err(entrada("Uso: aitrol:facturas-programar")),
+        "aitrol:enlace-recuperacion" => {
+            let (correo,codigo)=match argumentos.as_slice(){[correo]=>(correo,false),[correo,opcion] if opcion=="--codigo"=>(correo,true),_=>return Err(entrada("Uso: aitrol:enlace-recuperacion <correo> [--codigo]"))};
+            let correo=correo.trim().to_ascii_lowercase();
+            if !crate::credenciales::correo_valido(&correo){return Err(entrada("Indica un correo electrónico válido."));}
+            Tarea::Recuperacion {correo,codigo}
+        }
         "ambulatorio:vademecum-fda" => {
             let [archivo] = argumentos.as_slice() else {
                 return Err(entrada("Uso: ambulatorio:vademecum-fda <ndctext.zip>"));
@@ -83,6 +92,14 @@ pub(crate) fn ejecutar(
         .map_err(|_| io::Error::other("No se pudo conectar a la base de Aitrol."))?;
     let mensaje = match tarea {
         Tarea::Credencial(tarea) => tarea.ejecutar(&mut db)?,
+        Tarea::Recuperacion{correo,codigo}=>{
+            let crate::credenciales::CodigoRecuperacion::Emitido(token)=crate::credenciales::emitir_recuperacion(&mut db,&correo,false).map_err(|_|falla_base())? else {return Err(entrada("No se encontró una cuenta activa con ese correo."));};
+            if codigo {token} else {
+                // El código sirve también cuando aún no se ha configurado el origen público.
+                let origen=env::var("AITROL_PUBLIC_ORIGIN").ok().or_else(||perfil.get("AITROL_PUBLIC_ORIGIN").cloned()).filter(|o|o.starts_with("http://")||o.starts_with("https://"));
+                match origen {Some(origen)=>format!("{}/reset-password/{}?email={}",origen.trim_end_matches('/'),token,crate::correo::codificar(&correo)),None=>format!("Código de recuperación: {token}")}
+            }
+        }
         Tarea::Recurrencias => {
             let (hoy, _) =
                 crate::modulos::panel::infraestructura::fecha(&mut db).map_err(|_| falla_base())?;

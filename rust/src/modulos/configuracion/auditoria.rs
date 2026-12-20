@@ -1,11 +1,12 @@
 use std::{collections::HashMap, fmt::Write};
+use std::{sync::{LazyLock,Mutex},time::{Duration,Instant}};
 
 use axum::{
     Router,
-    extract::{Query, State},
-    http::HeaderMap,
-    response::Response,
-    routing::get,
+    extract::{Query, State, Request},
+    http::{HeaderMap,StatusCode},
+    response::{Response,IntoResponse},
+    routing::{get,post},
 };
 use mysql::{Params, Value as Sql};
 use serde_json::Value;
@@ -21,6 +22,7 @@ use super::administracion::{self, Acceso, Error};
 
 pub const RUTA_BITACORA: &str = "/auditoria/bitacora";
 const CLAVE: &str = "auditoria.logs.index";
+static NAVEGACIONES:LazyLock<Mutex<HashMap<u64,(Instant,u8)>>>=LazyLock::new(||Mutex::new(HashMap::new()));
 const NIVELES: &[(&str, &str)] = &[
     ("info", "Información"),
     ("warning", "Advertencia"),
@@ -53,7 +55,31 @@ const MODULOS: &[(&str, &str)] = &[
 ];
 
 pub fn rutas() -> Router<Estado> {
-    Router::new().route(RUTA_BITACORA, get(indice))
+    Router::new().route(RUTA_BITACORA, get(indice)).route("/auditoria/navegacion",post(navegacion))
+}
+
+async fn navegacion(State(estado):State<Estado>,request:Request)->Response{
+    let headers=request.headers().clone();
+    let datos=match administracion::datos(request).await{Ok(d)=>d,Err(r)=>return r};
+    administracion::ejecutar(estado,headers,Acceso::Catalogo,true,move|db,s|{
+        let ruta=datos["ruta"].as_str().filter(|v|!v.is_empty()&&v.len()<=100&&v.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'-'|b'_'))).ok_or(Error::Campo("ruta","Selecciona un módulo válido."))?;
+        let destino=crate::modulos::panel::ruta_nativa(ruta).ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+        let opcion=s.cuenta.menu(db)?.into_iter().find(|opcion|opcion.ruta.as_deref()==Some(ruta)).ok_or(Error::Estado(StatusCode::FORBIDDEN))?;
+        {let ahora=Instant::now();let mut ventanas=NAVEGACIONES.lock().map_err(|_|Error::Base)?;
+            ventanas.retain(|_,(inicio,_)|ahora.duration_since(*inicio)<Duration::from_secs(60));
+            let (_,cantidad)=ventanas.entry(s.cuenta.usuario.id).or_insert((ahora,0));
+            if *cantidad>=90{return Ok(StatusCode::TOO_MANY_REQUESTS.into_response());}*cantidad+=1;}
+        let grupo=ruta.split('.').next().unwrap_or("otros");
+        let modulo=if MODULOS.iter().any(|(clave,_)|*clave==grupo){grupo}else{"otros"};
+        let mut bytes=[0u8;16];getrandom::fill(&mut bytes).map_err(|_|Error::Base)?;bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
+        let hex=bytes.iter().map(|b|format!("{b:02x}")).collect::<String>();
+        let solicitud=format!("{}-{}-{}-{}-{}",&hex[..8],&hex[8..12],&hex[12..16],&hex[16..20],&hex[20..]);
+        let uuid=db.sql("?","CAST(? AS UUID)");
+        let ahora=db.sql("UTC_TIMESTAMP()","(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')");
+        let evento=format!("Abrió el módulo {}",opcion.nombre.chars().take(150).collect::<String>());
+        db.exec_drop(&format!("INSERT INTO auditoria_eventos(id_empresa,id_usuario,nivel,origen,evento,solicitud,ruta,metodo,estado_http,created_at,modulo,usuario_nombre,canal,destino) VALUES (?,?,'info','rust',?,{uuid},?,'GET',200,{ahora},?,?,'web',?)"),(s.empresa,s.cuenta.usuario.id,evento,solicitud,ruta,modulo,&s.cuenta.nombre,destino))?;
+        Ok(StatusCode::NO_CONTENT.into_response())
+    }).await
 }
 
 async fn indice(

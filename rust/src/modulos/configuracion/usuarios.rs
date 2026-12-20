@@ -12,7 +12,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, Method, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get,post},
 };
 use mysql::{Params, Value as Sql};
 use serde_json::{Value, json};
@@ -83,6 +83,10 @@ pub fn rutas() -> Router<Estado> {
         )
         .route("/configuraciones/usuarios/{usuario}/editar", get(editar))
         .route("/configuraciones/usuarios/{usuario}/foto", get(foto))
+        .route("/configuraciones/usuarios/{usuario}/invitacion",post(invitacion_web))
+        .route("/api/v1/usuarios",get(indice_api).post(crear_api))
+        .route("/api/v1/usuarios/{usuario}",get(detalle_api).put(actualizar_api))
+        .route("/api/v1/usuarios/{usuario}/invitacion",post(invitacion_api))
         .layer(DefaultBodyLimit::max(LIMITE_FOTO.div_ceil(3) * 4 + 64 * 1024))
 }
 
@@ -159,6 +163,101 @@ fn perfil(db: &mut Conexion, id: Option<u64>) -> Result<Value, Error> {
     })
 }
 
+use crate::modulos::contabilidad::api::{self, Accion};
+
+fn usuario_json(db:&mut Conexion, cuenta:&Usuario)->Result<Value,Error>{
+    let perfil=perfil(db,cuenta.persona)?;
+    let mut datos=json!({"id":cuenta.id,"id_persona":cuenta.persona,"name":cuenta.nombre,"email":cuenta.correo,
+        "is_admin":cuenta.administrador,"activo":cuenta.activo,"nombres":perfil["nombres"],"apellidos":perfil["apellidos"],"id_ciudad":perfil["id_ciudad"],
+        "identificacion":perfil["identificacion"],"id_tipo_identificacion":perfil["id_tipo_identificacion"]});
+    for (campo,_,_,_) in PERFILES {datos[*campo]=perfil[*campo].clone();}
+    Ok(datos)
+}
+
+fn buscar_usuarios(db:&mut Conexion,empresa:u64,filtros:&HashMap<String,String>)->Result<(u64,Vec<FilaUsuario>,u64,String),Error>{
+    let busqueda=filtros.get("q").map_or("",String::as_str).trim();
+    if busqueda.chars().count()>160{return Err(Error::Campo("q","Escribe hasta 160 caracteres."));}
+    let pagina=filtros.get("page").map_or(Some(1),|v|v.parse::<u64>().ok()).filter(|p|(1..=1_000_000).contains(p)).ok_or(Error::Campo("page","La página no es válida."))?;
+    let patron=format!("%{}%",busqueda.to_lowercase().replace('!',"!!").replace('%',"!%").replace('_',"!_"));
+    let origen="FROM users WHERE id_empresa = ? AND (LOWER(name) LIKE ? ESCAPE '!' OR LOWER(email) LIKE ? ESCAPE '!')";
+    let (total,filas)=db.lectura::<_,Error>(|db|{
+        let total=db.exec_first::<u64,_>(format!("SELECT COUNT(*) {origen}"),(empresa,&patron,&patron))?.unwrap_or(0);
+        let filas=db.exec::<FilaUsuario,_>(format!("SELECT {COLUMNAS} {origen} ORDER BY name,id LIMIT ? OFFSET ?"),(empresa,&patron,&patron,POR_PAGINA,(pagina-1)*POR_PAGINA))?;
+        Ok((total,filas))
+    })?;
+    Ok((total,filas,pagina,busqueda.into()))
+}
+
+async fn indice_api(State(estado):State<Estado>,headers:HeaderMap,Query(filtros):Query<HashMap<String,String>>)->Response{
+    api::ejecutar_con_alcance(estado,headers,CLAVE,Accion::Administrar,"usuarios:leer",move|db,c|{
+        let (total,filas,pagina,busqueda)=buscar_usuarios(db,c.empresa,&filtros)?;
+        let datos=filas.into_iter().map(|fila|usuario_json(db,&Usuario::from(fila))).collect::<Result<Vec<_>,_>>()?;
+        let filtros=if busqueda.is_empty(){String::new()}else{format!("q={}&",codificar_consulta(&busqueda))};
+        Ok(axum::Json(api::paginado(pagina,POR_PAGINA,total,&format!("{}/api/v1/usuarios",c.origen),&filtros,datos)).into_response())
+    }).await
+}
+
+async fn detalle_api(State(estado):State<Estado>,headers:HeaderMap,Path(id):Path<u64>)->Response{
+    api::ejecutar_con_alcance(estado,headers,CLAVE,Accion::Administrar,"usuarios:leer",move|db,c|{
+        let cuenta=usuario(db,c.empresa,id,false)?;
+        Ok(api::registro(usuario_json(db,&cuenta)?,None))
+    }).await
+}
+
+async fn crear_api(State(estado):State<Estado>,headers:HeaderMap,request:Request)->Response{
+    guardar_api(estado,headers,None,request).await
+}
+
+async fn actualizar_api(State(estado):State<Estado>,headers:HeaderMap,Path(id):Path<u64>,request:Request)->Response{
+    guardar_api(estado,headers,Some(id),request).await
+}
+
+async fn guardar_api(estado:Estado,headers:HeaderMap,id:Option<u64>,request:Request)->Response{
+    let mut datos=match api::documento(request).await{Ok(v)=>v,Err(r)=>return r};
+    let campos=datos.as_object_mut().expect("objeto validado");
+    for campo in ["foto","activo","id_especialidad_ambulatoria","is_admin","is_admin_global"]{campos.remove(campo);}
+    // Las cuentas creadas por integración pueden recibir un código de recuperación sin exponer una contraseña temporal.
+    if id.is_none() && datos["password"].is_null(){
+        let Ok(clave)=crate::credenciales::secreto_recuperacion()else{return StatusCode::SERVICE_UNAVAILABLE.into_response();};
+        datos["password"]=json!(clave);datos["password_confirmation"]=datos["password"].clone();
+    }
+    let archivos=estado.archivos_privados.clone();let correo=estado.correo.clone();
+    api::ejecutar_con_alcance(estado,headers,CLAVE,Accion::Administrar,"usuarios:escribir",move|db,c|{
+        if let Some(id)=id {if usuario(db,c.empresa,id,false)?.administrador{return Err(Error::Estado(StatusCode::FORBIDDEN));}}
+        let (registro,_)=persistir(db,c.cuenta,c.empresa,id,&datos,&archivos,true)?;
+        let cuenta=usuario(db,c.empresa,registro,false)?;
+        let mut mensaje=if id.is_none(){"Usuario creado.".to_owned()}else{"Usuario actualizado.".to_owned()};
+        if id.is_none(){
+            mensaje.push(' ');
+            mensaje.push_str(correo.invitar(db,&cuenta.correo,c.origen).unwrap_or("La invitación quedó pendiente. Puedes reenviarla desde la lista de usuarios."));
+        }
+        let respuesta=axum::Json(json!({"data":usuario_json(db,&cuenta)?,"message":mensaje}));
+        Ok(if id.is_none(){(StatusCode::CREATED,[(header::LOCATION,format!("{}/api/v1/usuarios/{registro}",c.origen))],respuesta).into_response()}else{respuesta.into_response()})
+    }).await
+}
+
+fn reenviar(db:&mut Conexion,empresa:u64,id:u64,correo:&crate::correo::Configuracion,origen:&str)->Result<&'static str,Error>{
+    let cuenta=usuario(db,empresa,id,false)?;
+    if cuenta.administrador||!cuenta.pendiente{return Err(Error::Conflicto("La cuenta no tiene una invitación pendiente."));}
+    if !cuenta.activo{return Ok("Activa la cuenta antes de enviar la invitación.");}
+    Ok(correo.invitar(db,&cuenta.correo,origen)?)
+}
+
+async fn invitacion_web(State(estado):State<Estado>,headers:HeaderMap,Path(id):Path<u64>)->Response{
+    let correo=estado.correo.clone();let origen=estado.origen_publico().to_owned();
+    administracion::ejecutar(estado,headers,Acceso::Empresa,true,move|db,s|{
+        let mensaje=reenviar(db,s.empresa,id,&correo,&origen)?;
+        Ok(s.resultado(RUTA,mensaje,false))
+    }).await
+}
+
+async fn invitacion_api(State(estado):State<Estado>,headers:HeaderMap,Path(id):Path<u64>)->Response{
+    let correo=estado.correo.clone();
+    api::ejecutar_con_alcance(estado,headers,CLAVE,Accion::Administrar,"usuarios:escribir",move|db,c|{
+        Ok(axum::Json(json!({"message":reenviar(db,c.empresa,id,&correo,c.origen)?})).into_response())
+    }).await
+}
+
 async fn indice(
     State(estado): State<Estado>,
     headers: HeaderMap,
@@ -170,38 +269,10 @@ async fn indice(
         Acceso::Empresa,
         false,
         move |db, sesion| {
-            let busqueda = filtros
-                .get("q")
-                .map(String::as_str)
-                .unwrap_or_default()
-                .trim();
-            if busqueda.chars().count() > 160 {
-                return Err(Error::Campo("q", "Escribe hasta 160 caracteres."));
-            }
-            let pagina = filtros
-                .get("page")
-                .map_or(Some(1), |valor| valor.parse::<u64>().ok())
-                .filter(|pagina| (1..=1_000_000).contains(pagina))
-                .ok_or(Error::Campo("page", "La página no es válida."))?;
-            let patron = format!(
-                "%{}%",
-                busqueda
-                    .to_lowercase()
-                    .replace('!', "!!")
-                    .replace('%', "!%")
-                    .replace('_', "!_")
-            );
-            let origen = "FROM users WHERE id_empresa = ? AND (LOWER(name) LIKE ? ESCAPE '!' OR LOWER(email) LIKE ? ESCAPE '!')";
-            let (total, filas) = db.lectura::<_, Error>(|db| {
-                let total = db.exec_first::<u64,_>(format!("SELECT COUNT(*) {origen}"),
-                    (sesion.empresa,&patron,&patron))?.unwrap_or(0);
-                let filas = db.exec::<FilaUsuario,_>(format!("SELECT {COLUMNAS} {origen} ORDER BY name,id LIMIT ? OFFSET ?"),
-                    (sesion.empresa,&patron,&patron,POR_PAGINA,(pagina-1)*POR_PAGINA))?;
-                Ok((total,filas))
-            })?;
+            let (total,filas,pagina,busqueda)=buscar_usuarios(db,sesion.empresa,&filtros)?;
             let html = lista(
                 &filas,
-                busqueda,
+                &busqueda,
                 pagina,
                 total,
                 sesion.cuenta.es_global(),
@@ -256,7 +327,11 @@ async fn detalle(
         if cuenta.foto.is_some() {
             write!(html, r#"<div class="col-auto"><img width="144" height="144" class="d-block ficha-detalle-foto" src="{RUTA}/{id}/foto" alt="Foto del usuario"></div>"#).unwrap();
         }
-        write!(html, r#"</div></div><div class="card-footer d-flex justify-content-end gap-2">
+        html.push_str("</div></div><div class=\"card-footer d-flex flex-wrap justify-content-end gap-2\">");
+        if cuenta.pendiente && !cuenta.administrador && cuenta.activo {
+            write!(html,r#"<form method="post" action="{RUTA}/{id}/invitacion" data-ajax-form data-ajax-urlencoded data-ajax-action data-ajax-destino="{RUTA}"><button class="btn btn-outline-primary"><i class="bi bi-envelope"></i> Reenviar invitación</button></form>"#).unwrap();
+        }
+        write!(html, r#"
             <a class="btn btn-outline-secondary" href="{RUTA}" data-ajax-close>Cerrar</a>
             <a class="btn btn-outline-primary" href="{RUTA}/{id}/editar" data-ajax-open="Editar usuario" data-ajax-modal-page>Editar</a>
             </div></section></div></div>"#).unwrap();
@@ -342,7 +417,7 @@ async fn guardar(
     }
     let archivos = estado.archivos_privados.clone();
     administracion::ejecutar(estado, headers, Acceso::Empresa, true, move |db, sesion| {
-        match persistir(db, &sesion, id, &datos, &archivos) {
+        match persistir(db, &sesion.cuenta, sesion.empresa, id, &datos, &archivos, false) {
             Ok((usuario_id, foto_nueva)) if sesion.json => {
                 let mensaje = if id.is_none() {
                     "Usuario creado."
@@ -466,11 +541,16 @@ fn valores_perfil<'a>(
 
 fn persistir(
     db: &mut Conexion,
-    sesion: &Sesion,
+    cuenta_actor: &Cuenta,
+    empresa: u64,
     id: Option<u64>,
     datos: &Value,
     archivos: &ArchivoPath,
+    solo_operativas: bool,
 ) -> Result<(u64, Option<String>), Error> {
+    let mut entrada = datos.clone();
+    if id.is_none() { crate::modulos::personas::completar_usuario(db,&mut entrada)?; }
+    let datos = &entrada;
     let foto = super::empresas::archivo(datos, "foto", LIMITE_FOTO)?
         .map(|(_, bytes)| preparar_foto(bytes)).transpose()?;
     let correo_cuenta = opcional(&datos["email"], "email", 255)?
@@ -565,15 +645,15 @@ fn persistir(
     } else {
         None
     };
-    let actor = sesion.cuenta.usuario.id;
-    let empresa = sesion.empresa;
+    let actor = cuenta_actor.usuario.id;
     let mut foto_guardada = None;
     let resultado = db.escritura(|db| {
         db.exec_first::<u64, _>("SELECT id FROM erp_empresas WHERE id = ? FOR UPDATE", (empresa,))?
             .ok_or(Error::Estado(StatusCode::FORBIDDEN))?;
         let anterior = id.map(|id| usuario(db, empresa, id, true)).transpose()?;
+        if solo_operativas && anterior.as_ref().is_some_and(|cuenta|cuenta.administrador){return Err(Error::Estado(StatusCode::FORBIDDEN));}
         let cambio_correo = anterior.as_ref().is_some_and(|cuenta| cuenta.correo != correo_cuenta);
-        let global_protegido = anterior.as_ref().is_some_and(|cuenta| cuenta.global) && !sesion.cuenta.es_global();
+        let global_protegido = anterior.as_ref().is_some_and(|cuenta| cuenta.global) && !cuenta_actor.es_global();
         let activo = activo.unwrap_or_else(|| anterior.as_ref().is_none_or(|cuenta| cuenta.activo));
         if global_protegido && cambio_correo { return Err(Error::Estado(StatusCode::FORBIDDEN)); }
         if anterior.as_ref().is_some_and(|cuenta| cuenta.activo != activo) && (id == Some(actor) || global_protegido) {
@@ -929,7 +1009,9 @@ fn formulario_html(
             )
             .unwrap();
         }
-        write!(html, r#"</select></label><label class="col-md-4">Identificación<input class="form-control" name="identificacion" maxlength="30" value="{}"></label>"#, e(valor("identificacion"))).unwrap();
+        write!(html, r#"</select></label><div class="col-md-4"><label class="form-label" for="usuario-identificacion">Identificación</label>
+            <div data-selector-persona="/personas/formularios/usuarios" data-persona-registro="{}"><input class="form-control" id="usuario-identificacion" name="identificacion" maxlength="30" value="{}" autocomplete="off" data-identificacion-persona>
+            <div class="list-group mt-1" data-persona-resultados hidden></div><p class="form-text mb-0" data-persona-estado role="status" hidden></p></div></div>"#, id.unwrap_or(0),e(valor("identificacion"))).unwrap();
     }
     write!(html, r#"<label class="col-md-6">Nombres registrados<input class="form-control" name="nombres" maxlength="255" value="{}"></label>
         <label class="col-md-6">Apellidos registrados<input class="form-control" name="apellidos" maxlength="100" value="{}"></label>"#,

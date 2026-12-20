@@ -50,6 +50,14 @@ pub(crate) fn validar_cambio(
     if actual.is_empty() || actual.len() > 72 || actual.contains('\0') {
         return Err(("current_password", "Ingresa una contraseña inicial válida."));
     }
+    validar_nueva(nueva, confirmacion)?;
+    if actual == nueva {
+        return Err(("password", "Elige una contraseña distinta de la inicial."));
+    }
+    Ok(())
+}
+
+pub(crate) fn validar_nueva(nueva: &str, confirmacion: &str) -> Result<(), ErrorClave> {
     if nueva.chars().count() < 12 || nueva.len() > 72 || nueva.contains('\0') {
         return Err((
             "password",
@@ -59,10 +67,68 @@ pub(crate) fn validar_cambio(
     if nueva != confirmacion {
         return Err(("password_confirmation", "Las contraseñas no coinciden."));
     }
-    if actual == nueva {
-        return Err(("password", "Elige una contraseña distinta de la inicial."));
-    }
     Ok(())
+}
+
+pub(crate) fn correo_valido(valor: &str) -> bool {
+    valor.len() <= 255 && valor.is_ascii() && valor.split_once('@').is_some_and(|(usuario,dominio)| {
+        !usuario.is_empty() && usuario.bytes().all(|b|b.is_ascii_alphanumeric() || b".!#$%&'*+-/=?^_`{|}~".contains(&b))
+            && dominio.contains('.') && dominio.split('.').all(|p|!p.is_empty() && p.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'))
+    })
+}
+
+pub(crate) enum CodigoRecuperacion {
+    Emitido(String),
+    Espera,
+    NoDisponible,
+}
+
+pub(crate) fn emitir_recuperacion(db: &mut Conexion, correo: &str, limitar: bool) -> mysql::Result<CodigoRecuperacion> {
+    db.escritura(|db| {
+        let cuenta:Option<(u64,String)>=db.exec_first("SELECT id,email FROM users WHERE LOWER(email)=? AND activo FOR UPDATE",(correo,))?;
+        let Some((_, correo))=cuenta else {return Ok(CodigoRecuperacion::NoDisponible);};
+        let reciente=db.sql("UTC_TIMESTAMP() - INTERVAL 60 SECOND", "(CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '60 seconds'");
+        if limitar && db.exec_first::<bool,_>(format!("SELECT EXISTS(SELECT 1 FROM password_reset_tokens WHERE email=? AND created_at>{reciente})"),(&correo,))?==Some(true) {
+            return Ok(CodigoRecuperacion::Espera);
+        }
+        let codigo = secreto_recuperacion()?;
+        let hash = bcrypt::hash_with_result(&codigo,12).map_err(|_|mysql::Error::IoError(io::Error::other("No se pudo generar el código")))?.format_for_version(bcrypt::Version::TwoY);
+        let marca=db.sql("UTC_TIMESTAMP()","(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')");
+        db.exec_drop("DELETE FROM password_reset_tokens WHERE email=?",(&correo,))?;
+        db.exec_drop(&format!("INSERT INTO password_reset_tokens(email,token,created_at) VALUES (?,?,{marca})"),(&correo,hash))?;
+        Ok(CodigoRecuperacion::Emitido(codigo))
+    })
+}
+
+pub(crate) fn secreto_recuperacion() -> mysql::Result<String> {
+    let mut aleatorio=[0u8;32];
+    getrandom::fill(&mut aleatorio).map_err(|_|mysql::Error::IoError(io::Error::other("No se pudo generar un secreto")))?;
+    Ok(aleatorio.iter().map(|byte|format!("{byte:02x}")).collect())
+}
+
+pub(crate) enum Restablecimiento {
+    Guardado(u64),
+    Invalido,
+    ClaveInicial,
+}
+
+pub(crate) fn canjear_recuperacion(db: &mut Conexion, correo: &str, codigo: &str, nueva: &str, hash_anonimo: &str) -> mysql::Result<Restablecimiento> {
+    db.escritura(|db| {
+        let cuenta:Option<(u64,String,String,bool)>=db.exec_first("SELECT id,email,password,debe_cambiar_clave FROM users WHERE LOWER(email)=? AND activo FOR UPDATE",(correo,))?;
+        let Some((usuario,correo,clave,pendiente))=cuenta else { let _=coincide(codigo,hash_anonimo); return Ok(Restablecimiento::Invalido); };
+        let vigencia=db.sql("UTC_TIMESTAMP() - INTERVAL 60 MINUTE", "(CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '60 minutes'");
+        let hash:Option<String>=db.exec_first(format!("SELECT token FROM password_reset_tokens WHERE email=? AND created_at>={vigencia} FOR UPDATE"),(&correo,))?;
+        let Some(hash)=hash else { let _=coincide(codigo,hash_anonimo); return Ok(Restablecimiento::Invalido); };
+        if !coincide(codigo,&hash) {return Ok(Restablecimiento::Invalido);}
+        if pendiente && coincide(nueva,&clave) {return Ok(Restablecimiento::ClaveInicial);}
+        let hash = bcrypt::hash_with_result(nueva,12).map_err(|_|mysql::Error::IoError(io::Error::other("No se pudo generar el hash")))?.format_for_version(bcrypt::Version::TwoY);
+        let marca=db.sql("UTC_TIMESTAMP()","(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')");
+        db.exec_drop(&format!("UPDATE users SET password=?,debe_cambiar_clave=FALSE,remember_token=NULL,updated_at={marca} WHERE id=?"),(hash,usuario))?;
+        db.exec_drop("DELETE FROM password_reset_tokens WHERE email=?",(&correo,))?;
+        db.exec_drop("DELETE FROM personal_access_tokens WHERE tokenable_type=? AND tokenable_id=?",(TIPO_USUARIO,usuario))?;
+        db.exec_drop("DELETE FROM sessions WHERE user_id=?",(usuario,))?;
+        Ok(Restablecimiento::Guardado(usuario))
+    })
 }
 
 pub(crate) enum CambioInicial {

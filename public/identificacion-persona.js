@@ -3,180 +3,201 @@
 
     const preparados = new WeakSet();
     const propietarioDialogo = Symbol.for('aitrol.dialogo.propietario');
-    const etiquetas = { cedula: 'Cédula', ruc: 'RUC', pasaporte: 'Pasaporte' };
-    let consecutivo = 0;
 
     function preparar(contenedor) {
         if (preparados.has(contenedor)) return;
         preparados.add(contenedor);
-
         const campo = contenedor.querySelector('[data-identificacion-persona]');
         const lista = contenedor.querySelector('[data-persona-resultados]');
         const estado = contenedor.querySelector('[data-persona-estado]');
         const formulario = campo.form;
+        if (!formulario) return;
         const tipo = formulario.elements.namedItem('tipo_identificacion');
-        lista.id = 'lista-personas-' + ++consecutivo;
-        campo.setAttribute('aria-controls', lista.id);
+        const tipoInicial = tipo?.value;
+        const ubicacion = formulario.querySelector('[data-ubicacion]');
+        const registroActual = Number(contenedor.dataset.personaRegistro || formulario.dataset.personaRegistro || 0);
+        const permiteExistente = contenedor.hasAttribute('data-persona-permitir-existente');
         let solicitud;
         let espera;
-        let opcionActiva = -1;
-        let seleccionPendiente = false;
+        let consultada;
+        let duplicado = false;
         let ciudadAplicada = false;
         const aplicados = new Map();
-        const ubicacion = formulario.querySelector('[data-ubicacion]');
 
-        function informar(mensaje = '') {
+        function informar(mensaje = '', error = false) {
             estado.textContent = mensaje;
             estado.hidden = !mensaje;
+            estado.classList.toggle('text-danger', error);
+            campo.classList.toggle('is-invalid', error);
+            campo.setAttribute('aria-invalid', String(error));
         }
 
         function cerrar() {
             lista.replaceChildren();
             lista.hidden = true;
-            opcionActiva = -1;
             campo.setAttribute('aria-expanded', 'false');
-            campo.removeAttribute('aria-activedescendant');
         }
 
-        async function consultar(datos) {
-            solicitud?.abort();
-            const controlador = new AbortController();
-            solicitud = controlador;
-            try {
-                const respuesta = await fetch(contenedor.dataset.selectorPersona, {
-                    method: 'POST',
-                    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': formulario.elements.namedItem('_token').value },
-                    body: JSON.stringify(datos),
-                    signal: controlador.signal,
-                });
-                if (controlador.signal.aborted || !contenedor.isConnected) return;
-                if (respuesta.status === 404 && datos.exacta) return null;
-                if (!respuesta.ok) throw new Error();
-                const resultado = await respuesta.json();
-                return controlador.signal.aborted || !contenedor.isConnected ? undefined : resultado.data;
-            } catch {
-                if (!controlador.signal.aborted && contenedor.isConnected) informar('No se pudo consultar personas. Puedes continuar ingresando los datos.');
-            }
-        }
-
-        async function seleccionar(opcion) {
-            cerrar();
-            campo.value = opcion.identificacion;
-            if (tipo) {
-                tipo.value = opcion.tipo_identificacion;
-                window.jQuery?.(tipo).trigger('change.select2');
-            }
-            seleccionPendiente = true;
-            informar('Cargando datos de la persona…');
-            const persona = await consultar({ q: opcion.identificacion, tipo: opcion.tipo_identificacion, exacta: true });
-            seleccionPendiente = false;
-            if (persona === undefined) return;
-            if (persona === null) {
-                informar('La identificación ya no está en personas. Puedes ingresar los datos.');
-                return;
-            }
-
-            const { identificacion, id_ciudad, ...datos } = persona;
-            delete datos.tipo_identificacion;
-            const mismaIdentificacion = identificacion === campo.defaultValue;
-            if (formulario.elements.namedItem('email_contacto')) {
-                datos.email_contacto = datos.email;
-                delete datos.email;
-            }
-            for (const [nombre, valor] of Object.entries(datos)) {
-                const entrada = formulario.elements.namedItem(nombre);
-                if (!entrada || entrada.type === 'hidden' || (valor == null && mismaIdentificacion)) continue;
-                entrada.value = valor ?? '';
-                aplicados.set(entrada, entrada.value);
-            }
-            const nombreAnterior = formulario.elements.namedItem('nombres')?.closest('details');
-            if (nombreAnterior) nombreAnterior.open = !persona.primer_nombre && Boolean(persona.nombres);
-            const nombreAnteriorEmpleado = formulario.querySelector('[data-nombre-anterior-empleado]');
-            if (nombreAnteriorEmpleado) {
-                nombreAnteriorEmpleado.open = !persona.primer_nombre && Boolean(persona.nombre);
-            }
-            if (id_ciudad != null || !mismaIdentificacion) {
-                ubicacion?.dispatchEvent(new CustomEvent('aitrol:persona-ciudad', { detail: id_ciudad }));
-                ciudadAplicada = id_ciudad != null;
-            }
-            informar('Datos de la persona cargados. Puedes revisarlos y completarlos.');
-        }
-
-        function buscar() {
+        function limpiarConsulta() {
             clearTimeout(espera);
             solicitud?.abort();
+            solicitud = undefined;
+            consultada = undefined;
+            duplicado = false;
             cerrar();
             informar();
             for (const [entrada, valor] of aplicados) {
                 if (entrada.value === valor) entrada.value = '';
             }
             aplicados.clear();
-            if (ciudadAplicada) {
-                ubicacion?.dispatchEvent(new CustomEvent('aitrol:persona-ciudad', { detail: null }));
-                ciudadAplicada = false;
-            }
-            const q = campo.value.trim();
-            if (!/^[A-Za-z0-9][A-Za-z0-9-]{2,29}$/.test(q)) return;
-
-            espera = setTimeout(async () => {
-                const personas = await consultar({ q });
-                if (!personas || campo.ownerDocument.activeElement !== campo) return;
-                if (!personas.length) {
-                    informar('Sin coincidencias en personas. Puedes conservar la identificación y completar los datos.');
-                    return;
-                }
-                personas.forEach((persona, indice) => {
-                    const boton = campo.ownerDocument.createElement('button');
-                    boton.type = 'button';
-                    boton.tabIndex = -1;
-                    boton.id = lista.id + '-' + indice;
-                    boton.className = 'list-group-item list-group-item-action';
-                    boton.setAttribute('role', 'option');
-                    boton.setAttribute('aria-selected', 'false');
-                    boton.textContent = `${persona.identificacion} · ${persona.nombre} (${etiquetas[persona.tipo_identificacion]})`;
-                    boton.addEventListener('pointerdown', (evento) => evento.preventDefault());
-                    boton.addEventListener('click', () => seleccionar(persona));
-                    lista.append(boton);
-                });
-                lista.hidden = false;
-                campo.setAttribute('aria-expanded', 'true');
-            }, 250);
+            if (ciudadAplicada) ubicacion?.dispatchEvent(new CustomEvent('aitrol:persona-ciudad', { detail: null }));
+            ciudadAplicada = false;
         }
 
-        campo.addEventListener('input', buscar);
-        formulario.addEventListener('submit', (evento) => {
-            if (!seleccionPendiente) return;
-            evento.preventDefault();
-            evento.stopPropagation();
-        });
-        campo.addEventListener('blur', () => {
-            clearTimeout(espera);
-            if (!lista.hidden) cerrar();
-        });
-        campo.addEventListener('keydown', (evento) => {
-            if (evento.key === 'Escape' && !lista.hidden) {
-                evento.preventDefault();
-                evento.stopPropagation();
-                cerrar();
+        function identificacion() {
+            const numero = campo.value.trim().toUpperCase();
+            const seleccionado = tipo?.value || (/^\d{10}$/.test(numero) ? 'cedula' : /^\d{13}$/.test(numero) ? 'ruc' : 'pasaporte');
+            const valido = seleccionado === 'cedula' ? /^\d{10}$/.test(numero)
+                : seleccionado === 'ruc' ? /^\d{13}$/.test(numero)
+                    : /^[A-Z0-9][A-Z0-9-]{2,29}$/.test(numero);
+            return { numero, seleccionado, valido, clave: `${seleccionado}:${numero}` };
+        }
+
+        function cargarDatos(persona) {
+            const { identificacion, id_ciudad, tipo_identificacion, origen, registro, ...datos } = persona;
+            if (formulario.elements.namedItem('email_contacto')) {
+                datos.email_contacto = datos.email;
+                delete datos.email;
+            } else if (formulario.elements.namedItem('correo_personal')) {
+                datos.correo_personal = datos.email;
+                delete datos.email;
+            }
+            for (const [nombre, valor] of Object.entries(datos)) {
+                const entrada = formulario.elements.namedItem(nombre);
+                if (!entrada || entrada.type === 'hidden' || valor == null) continue;
+                entrada.value = valor;
+                aplicados.set(entrada, entrada.value);
+            }
+            const nombreAnterior = formulario.elements.namedItem('nombres')?.closest('details');
+            if (nombreAnterior) nombreAnterior.open = !persona.primer_nombre && Boolean(persona.nombres);
+            const nombreAnteriorEmpleado = formulario.querySelector('[data-nombre-anterior-empleado]');
+            if (nombreAnteriorEmpleado) nombreAnteriorEmpleado.open = !persona.primer_nombre && Boolean(persona.nombre);
+            if (id_ciudad != null) {
+                ubicacion?.dispatchEvent(new CustomEvent('aitrol:persona-ciudad', { detail: id_ciudad }));
+                ciudadAplicada = true;
+            }
+        }
+
+        function mostrarRegistro(persona) {
+            const registro = persona.registro;
+            if (registro.id && registro.id === registroActual) {
+                informar('Esta identificación corresponde al registro que estás editando.');
                 return;
             }
-            const opciones = [...lista.children];
-            if (!opciones.length) return;
-            if (evento.key === 'Enter' && opcionActiva >= 0) {
-                evento.preventDefault();
-                opciones[opcionActiva].click();
+            if (permiteExistente && registro.activo && !registro.eliminado) {
+                cargarDatos(persona);
+                informar('Registro encontrado. Puedes utilizar sus datos.');
+                return;
             }
-            if (!['ArrowDown', 'ArrowUp'].includes(evento.key)) return;
-            evento.preventDefault();
-            const paso = evento.key === 'ArrowDown' ? 1 : -1;
-            opcionActiva = opcionActiva < 0 ? (paso === 1 ? 0 : opciones.length - 1) : (opcionActiva + paso + opciones.length) % opciones.length;
-            opciones.forEach((opcion, indice) => {
-                opcion.classList.toggle('active', indice === opcionActiva);
-                opcion.setAttribute('aria-selected', String(indice === opcionActiva));
-            });
-            campo.setAttribute('aria-activedescendant', opciones[opcionActiva].id);
-            opciones[opcionActiva].scrollIntoView({ block: 'nearest' });
+            if (!registro.otra_sucursal) cargarDatos(persona);
+            duplicado = true;
+            let mensaje = registro.otra_sucursal ? 'La persona ya está registrada en otra sucursal de esta empresa.'
+                : registro.eliminado || registro.activo === false ? 'Ya existe un registro inactivo o eliminado con esta identificación. Revisa su ficha.'
+                    : 'Esta identificación ya está registrada en este módulo.';
+            if (registro.nombre) mensaje += ` ${registro.nombre}.`;
+            informar(mensaje, true);
+            if (registro.url) {
+                const enlace = campo.ownerDocument.createElement('a');
+                enlace.className = 'btn btn-sm btn-outline-primary mt-1';
+                enlace.href = registro.url;
+                enlace.textContent = 'Abrir ficha existente';
+                lista.append(enlace);
+                lista.hidden = false;
+            }
+        }
+
+        async function buscarExacta() {
+            clearTimeout(espera);
+            const { numero, seleccionado, valido, clave } = identificacion();
+            if (!numero) return;
+            if (!valido) {
+                solicitud?.abort();
+                solicitud = undefined;
+                informar(seleccionado === 'cedula' ? 'Ingresa los 10 dígitos de la cédula.'
+                    : seleccionado === 'ruc' ? 'Ingresa los 13 dígitos del RUC.'
+                        : 'Ingresa un pasaporte válido.', true);
+                return;
+            }
+            if (consultada === clave || solicitud) return;
+            // Al editar, los datos propios ya están cargados en la ficha.
+            if ((registroActual || !contenedor.hasAttribute('data-persona-registro')) && numero === campo.defaultValue.trim().toUpperCase() && tipoInicial === tipo?.value) return;
+            campo.value = numero;
+            if (tipo && !tipo.value) {
+                tipo.value = seleccionado;
+                window.jQuery?.(tipo).trigger('change.select2');
+            }
+            const controlador = new AbortController();
+            solicitud = controlador;
+            informar('Buscando identificación…');
+            const headers = { Accept: 'application/json', 'Content-Type': 'application/json' };
+            const token = formulario.elements.namedItem('_token')?.value;
+            if (token) headers['X-CSRF-TOKEN'] = token;
+            const datos = { q: numero, tipo: seleccionado, exacta: true };
+            const ejercicio = formulario.elements.namedItem('ejercicio')?.value || formulario.elements.namedItem('anio')?.value;
+            if (ejercicio) datos.ejercicio = ejercicio;
+            try {
+                const respuesta = await fetch(contenedor.dataset.selectorPersona, {
+                    method: 'POST', headers, body: JSON.stringify(datos), signal: controlador.signal, cache: 'no-store',
+                });
+                if (controlador.signal.aborted || !contenedor.isConnected || identificacion().clave !== clave) return;
+                if (respuesta.status === 404) {
+                    consultada = clave;
+                    informar('Identificación nueva. Completa los datos para registrarla.');
+                    return;
+                }
+                if (!respuesta.ok) throw new Error();
+                const { data: persona } = await respuesta.json();
+                if (controlador.signal.aborted || !contenedor.isConnected || identificacion().clave !== clave) return;
+                consultada = clave;
+                if (!persona) {
+                    informar('Identificación nueva. Completa los datos para registrarla.');
+                    return;
+                }
+                if (persona.registro) {
+                    mostrarRegistro(persona);
+                } else {
+                    cargarDatos(persona);
+                    informar('Persona encontrada. Revisa y completa los datos para crear su registro.');
+                }
+            } catch {
+                if (!controlador.signal.aborted && contenedor.isConnected) informar('No se pudo consultar la identificación. Vuelve a intentarlo o completa los datos.', true);
+            } finally {
+                if (solicitud === controlador) solicitud = undefined;
+            }
+        }
+
+        campo.addEventListener('input', () => {
+            limpiarConsulta();
+            const { seleccionado, valido } = identificacion();
+            if (valido && seleccionado !== 'pasaporte') espera = setTimeout(buscarExacta, 250);
         });
+        campo.addEventListener('blur', buscarExacta);
+        campo.addEventListener('keydown', (evento) => {
+            if (evento.key === 'Enter') {
+                evento.preventDefault();
+                void buscarExacta();
+            }
+        });
+        const cambiarTipo = () => { limpiarConsulta(); void buscarExacta(); };
+        tipo?.addEventListener('change', cambiarTipo);
+        if (tipo && window.jQuery) window.jQuery(tipo).on('select2:select.persona', cambiarTipo);
+        formulario.addEventListener('submit', (evento) => {
+            if (!solicitud && !duplicado) return;
+            evento.preventDefault();
+            evento.stopImmediatePropagation();
+            if (solicitud) informar('Espera a que finalice la consulta de identificación.');
+            if (duplicado) campo.focus();
+        }, true);
     }
 
     function prepararFormularios(raiz) {
@@ -188,7 +209,6 @@
         const propietario = target.closest('[data-ajax-dialog]')?.[propietarioDialogo];
         if (!propietario || propietario === window) prepararFormularios(target);
     }
-
     document.addEventListener('aitrol:form-ready', prepararFormulario);
     document.querySelector('[data-ajax-dialog]')?.addEventListener('aitrol:form-ready', prepararFormulario);
 })();

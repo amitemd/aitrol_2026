@@ -10,6 +10,7 @@ mod directorios_api;
 pub(crate) mod empresas;
 pub(crate) mod inventarios;
 pub(crate) mod panel;
+pub(crate) mod personas;
 pub(crate) mod proveedores;
 pub(crate) mod selectores;
 pub(crate) mod tributario;

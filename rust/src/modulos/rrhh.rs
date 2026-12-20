@@ -1,8 +1,4 @@
-use std::{
-    collections::HashMap,
-    sync::{LazyLock, Mutex},
-    time::{Duration, Instant},
-};
+use std::collections::HashMap;
 
 use axum::{
     Json, Router,
@@ -170,7 +166,6 @@ pub(crate) fn rutas() -> Router<Estado> {
     Router::new()
         .merge(prestamos::rutas())
         .merge(liquidaciones::rutas())
-        .route("/personas/formularios/empleados", post(buscar_personas))
         .route("/rrhh/panel", get(indice))
         .route("/rrhh/empleados", get(indice).post(crear).layer(DefaultBodyLimit::max(super::clientes::archivos::LIMITE_PETICION)))
         .route("/rrhh/empleados/crear", get(formulario_nuevo))
@@ -435,69 +430,6 @@ async fn exportar(
         move |db, sesion| nomina::exportar(db, Alcance::de(&sesion)?, id),
     )
     .await
-}
-
-type VentanasPersonas = HashMap<u64, (Instant, u8)>;
-static SOLICITUDES_PERSONAS: LazyLock<Mutex<VentanasPersonas>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-async fn buscar_personas(State(estado): State<Estado>, request: Request) -> Response {
-    let headers = request.headers().clone();
-    let datos = match administracion::datos(request).await {
-        Ok(datos) => datos,
-        Err(respuesta) => return respuesta,
-    };
-    administracion::ejecutar(
-        estado, headers, Acceso::OperativoAlguno("rrhh.empleados.index", &["escribir", "actualizar"]), true,
-        move |db, sesion| {
-            {
-                let ahora = Instant::now();
-                let mut ventanas = SOLICITUDES_PERSONAS.lock().map_err(|_| Error::Base)?;
-                ventanas.retain(|_, (inicio, _)| ahora.duration_since(*inicio) < Duration::from_secs(60));
-                let (_, solicitudes) = ventanas.entry(sesion.cuenta.usuario.id).or_insert((ahora, 0));
-                if *solicitudes >= 60 {
-                    return Ok((StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "60")]).into_response());
-                }
-                *solicitudes += 1;
-            }
-            let q = gestion::requerido(&datos, "q", 30)?.to_ascii_uppercase();
-            if q.len() < 3 || !q.as_bytes()[0].is_ascii_alphanumeric() ||
-                !q.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
-                return Err(Error::Campo("q", "Ingresa una identificación válida."));
-            }
-            let exacta = if datos.get("exacta").is_some() {
-                administracion::bandera(&datos["exacta"]).ok_or(Error::Campo("exacta", "La opción debe ser booleana."))?
-            } else { false };
-            let tipo = match datos["tipo"].as_str().unwrap_or_default() {
-                "cedula" => 1,
-                "ruc" => 2,
-                "pasaporte" => 3,
-                "" if !exacta && datos["tipo"].is_null() => 0,
-                _ => return Err(Error::Campo("tipo", "Selecciona un tipo de identificación válido.")),
-            };
-            let (operador, termino) = if exacta { ("=", q) } else { ("LIKE", format!("{q}%")) };
-            let filas: Vec<(String, u64, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> = db.exec(format!(
-                "SELECT identificacion,id_tipo_identificacion,nombre,apellido,primer_nombre,segundo_nombre,primer_apellido,segundo_apellido FROM personas
-                 WHERE identificacion {operador} ? AND id_tipo_identificacion IN (1,2,3)
-                   AND (? = 0 OR id_tipo_identificacion = ?)
-                 ORDER BY identificacion,id_tipo_identificacion LIMIT 8"
-            ), (termino, tipo, tipo))?;
-            let mut resultados = filas.into_iter().map(|(identificacion, catalogo, nombre, apellido, primer_nombre, segundo_nombre, primer_apellido, segundo_apellido)| {
-                let tipo = match catalogo { 1 => "cedula", 2 => "ruc", _ => "pasaporte" };
-                let nombre = format!("{} {}", nombre.unwrap_or_default(), apellido.unwrap_or_default());
-                let mut resultado = json!({"identificacion": identificacion, "tipo_identificacion": tipo, "nombre": nombre.trim()});
-                if exacta {
-                    resultado["primer_nombre"] = json!(primer_nombre);
-                    resultado["segundo_nombre"] = json!(segundo_nombre);
-                    resultado["primer_apellido"] = json!(primer_apellido);
-                    resultado["segundo_apellido"] = json!(segundo_apellido);
-                }
-                resultado
-            });
-            let data = if exacta { resultados.next().ok_or(NO_ENCONTRADO)? } else { Value::Array(resultados.collect()) };
-            Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(json!({"data": data}))).into_response())
-        },
-    ).await
 }
 
 async fn formulario_nuevo(

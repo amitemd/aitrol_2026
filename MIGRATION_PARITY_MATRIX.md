@@ -1,5 +1,29 @@
 # Matriz de paridad HTTP
 
+## Recuperación de acceso, usuarios API y agenda quirúrgica · 20 de diciembre de 2026
+
+| Flujo nativo | Evidencia |
+| --- | --- |
+| GET/POST `/forgot-password`, GET `/reset-password/{token}`, POST `/reset-password` | Códigos de recuperación con hash, expiración, limitación de solicitudes y revocación de sesiones al guardar la nueva contraseña. |
+| GET/POST `/api/v1/usuarios`, GET/PUT `/api/v1/usuarios/{usuario}`, POST `/api/v1/usuarios/{usuario}/invitacion`, POST `/configuraciones/usuarios/{usuario}/invitacion` | Administración de usuarios e invitaciones con aislamiento por empresa y alcance de credencial. |
+| POST `/auditoria/navegacion`, GET `/configuraciones/mantenimiento/logs`, GET `/panel-anterior` | Navegación auditada, consulta del diario del servicio Rust y acceso al panel nativo. |
+| GET `/hospital/inicio`, POST `/hospital/recepcion/buscar`, PUT `/ambulatorio/turnos/{turno}/contacto`, GET `/ambulatorio/sugerencias/{tipo}` | Acceso a hospitalización, búsqueda de estancias vinculada a la sesión, actualización de contacto y sugerencias por empresa y usuario. |
+| GET `/hospital/servicios/cirugia`, POST `/hospital/servicios/cirugia/casos`, GET `/hospital/servicios/cirugia/casos/{cirugia}`, POST `/hospital/servicios/cirugia/casos/{cirugia}/reprogramar`, POST `/hospital/servicios/cirugia/casos/{cirugia}/avanzar`, POST `/hospital/servicios/cirugia/disponibilidad`, POST `/hospital/servicios/cirugia/estancias/buscar`, POST `/hospital/servicios/cirugia/quirofanos` | Agenda con disponibilidad, alta de salas y casos, historial cifrado, controles de cruces y transiciones con confirmaciones. |
+
+La auditoría estructural alcanza 1.060/1.070 entradas (99,1 %), con diez pendientes.
+
+La integración HTTP de recuperación, usuarios y agenda aprobó en PostgreSQL descartable en 20,76 segundos. Después de incorporar el acceso a la agenda desde el censo existente, aprobaron nuevamente dicha integración y la regresión de servicios hospitalarios, en 120,13 segundos combinados. La suite ordinaria aprobó 154 pruebas. La entrega de correo y la operación de systemd requieren comprobación en un entorno Linux configurado.
+
+## Identificación compartida de personas · 20 de diciembre de 2026
+
+| Flujo nativo | Evidencia |
+| --- | --- |
+| POST `/personas/formularios/{formulario}` | Consulta exacta por tipo y número de identificación, priorizando Clientes, Proveedores, Usuarios, Empleados o Nómina según el formulario, con recuperación posterior desde Personas. Acceso por permisos de escritura, aislamiento del registro por empresa y límite de consultas. |
+| Altas de clientes, proveedores, usuarios y empleados | Reutilización del vínculo con la persona existente y conservación de datos personales. Control de fichas duplicadas. |
+| POST `/ambulatorio/pacientes/identificar` y POST `/hospital/recepcion/identificar` | Consulta prioritaria del paciente de la empresa, recuperación de Personas y aviso de una estancia activa. |
+
+La auditoría estructural alcanza 1.036/1.070 entradas de Laravel, con 34 pendientes.
+
 ## Aperturas contables y nuevas coincidencias comerciales · 20 de diciembre de 2026
 
 | Flujo nativo | Evidencia |

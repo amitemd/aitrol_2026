@@ -370,5 +370,17 @@
     "Provincia del catastro": "Province du registre",
     "Días desde la carga del catastro": "Jours depuis le chargement du registre",
     "Verificar RUC en el SRI": "Vérifier le RUC sur le SRI",
-    "No encontramos un RUC asociado a esa cédula en las provincias cargadas. Escribe el RUC completo de 13 dígitos.": "Aucun RUC trouvé pour cette pièce d’identité dans les provinces chargées. Saisissez le RUC complet de 13 chiffres."
+    "No encontramos un RUC asociado a esa cédula en las provincias cargadas. Escribe el RUC completo de 13 dígitos.": "Aucun RUC trouvé pour cette pièce d’identité dans les provinces chargées. Saisissez le RUC complet de 13 chiffres.",
+    "Ingresa el correo de tu cuenta para recibir un enlace de recuperación.": "Saisissez l’adresse e-mail de votre compte pour recevoir un lien de récupération.",
+    "Solicita al administrador de Aitrol un código de recuperación para tu cuenta.": "Demandez à l’administrateur d’Aitrol un code de récupération pour votre compte.",
+    "Enviar enlace": "Envoyer le lien",
+    "Usar código de recuperación": "Utiliser le code de récupération",
+    "Código de recuperación": "Code de récupération",
+    "Usa al menos 12 caracteres para proteger tu acceso a Aitrol.": "Utilisez au moins 12 caractères pour protéger votre accès à Aitrol.",
+    "Guardar contraseña": "Enregistrer le mot de passe",
+    "Volver a recuperación": "Retour à la récupération",
+    "El servicio de recuperación por correo aún no está disponible.": "La récupération par e-mail n’est pas encore disponible.",
+    "Si existe una cuenta con ese correo, recibirás un enlace para cambiar la contraseña.": "Si un compte existe avec cette adresse, vous recevrez un lien pour modifier votre mot de passe.",
+    "El código es inválido o ha vencido. Solicita uno nuevo.": "Le code est invalide ou a expiré. Demandez-en un nouveau.",
+    "Contraseña actualizada. Ya puedes iniciar sesión.": "Mot de passe mis à jour. Vous pouvez maintenant vous connecter."
 }

@@ -143,5 +143,17 @@
     "Provincia del catastro": "Provincia del catastro",
     "Días desde la carga del catastro": "Días desde la carga del catastro",
     "Verificar RUC en el SRI": "Verificar RUC en el SRI",
-    "No encontramos un RUC asociado a esa cédula en las provincias cargadas. Escribe el RUC completo de 13 dígitos.": "No encontramos un RUC asociado a esa cédula en las provincias cargadas. Escribe el RUC completo de 13 dígitos."
+    "No encontramos un RUC asociado a esa cédula en las provincias cargadas. Escribe el RUC completo de 13 dígitos.": "No encontramos un RUC asociado a esa cédula en las provincias cargadas. Escribe el RUC completo de 13 dígitos.",
+    "Ingresa el correo de tu cuenta para recibir un enlace de recuperación.": "Ingresa el correo de tu cuenta para recibir un enlace de recuperación.",
+    "Solicita al administrador de Aitrol un código de recuperación para tu cuenta.": "Solicita al administrador de Aitrol un código de recuperación para tu cuenta.",
+    "Enviar enlace": "Enviar enlace",
+    "Usar código de recuperación": "Usar código de recuperación",
+    "Código de recuperación": "Código de recuperación",
+    "Usa al menos 12 caracteres para proteger tu acceso a Aitrol.": "Usa al menos 12 caracteres para proteger tu acceso a Aitrol.",
+    "Guardar contraseña": "Guardar contraseña",
+    "Volver a recuperación": "Volver a recuperación",
+    "El servicio de recuperación por correo aún no está disponible.": "El servicio de recuperación por correo aún no está disponible.",
+    "Si existe una cuenta con ese correo, recibirás un enlace para cambiar la contraseña.": "Si existe una cuenta con ese correo, recibirás un enlace para cambiar la contraseña.",
+    "El código es inválido o ha vencido. Solicita uno nuevo.": "El código es inválido o ha vencido. Solicita uno nuevo.",
+    "Contraseña actualizada. Ya puedes iniciar sesión.": "Contraseña actualizada. Ya puedes iniciar sesión."
 }

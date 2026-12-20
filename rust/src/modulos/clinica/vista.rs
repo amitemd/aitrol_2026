@@ -62,7 +62,7 @@ pub(super) fn documento(titulo: &str, cuerpo: String) -> Html<String> {
         <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.26.25/dist/sweetalert2.min.js" defer></script>
         <script src="/alertas.js" defer></script>
         <script src="/tablas.js?v=20261219-listados" defer></script>
-    <script defer src="/ambulatorio-nativo.js?v=20261219-navegacion"></script></head><body>{cuerpo}</body></html>"#
+    <script defer src="/ambulatorio-nativo.js?v=20261220-agenda"></script></head><body>{cuerpo}</body></html>"#
     ))
 }
 
@@ -958,11 +958,15 @@ pub(super) fn censo(
     let egresos = format!("{ruta}?censo=egresadas");
     let censo = if egresadas { "egresadas" } else { "activas" };
     let simbolo = ficha_listado(unidad.clave()).2;
-    listado::accesos(&mut html, ("Censo de pacientes", "Estancias de esta unidad", simbolo), &[
+    let mut accesos = vec![
         (registros.as_str(), "Solicitudes y resultados", "Consultar registros del servicio", "clipboard2-plus"),
         (activos.as_str(), "Estancias activas", "Pacientes que permanecen en la unidad", "bed"),
         (egresos.as_str(), "Estancias egresadas", "Consultar atenciones finalizadas", "file-earmark-text"),
-    ]);
+    ];
+    if unidad.clave() == "cirugia" {
+        accesos.insert(0, ("/hospital/servicios/cirugia?vista=agenda", "Agenda quirúrgica", "Programación, quirófanos y seguimiento", "calendar-week"));
+    }
+    listado::accesos(&mut html, ("Censo de pacientes", "Estancias de esta unidad", simbolo), &accesos);
     listado::filtros(&mut html, &ruta, filtro, "Paciente o identificación", true, &[("censo", "Estancia", listado::ESTANCIAS, censo)], None);
     listado::resultados(&mut html, "Censo de pacientes", &filtro.periodo());
     if estancias.is_empty() {

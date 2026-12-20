@@ -254,6 +254,9 @@ pub(in crate::modulos) fn guardar(
     if duplicado.is_some() {
         return Err(ErrorEscritura::Duplicado);
     }
+    if id.is_none() {
+        datos.persona.retain(|(_,valor)|valor.is_some());
+    }
     let perfil = perfil.to_string();
     let id = if let Some(id) = id {
         tx.exec_drop(

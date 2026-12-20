@@ -648,7 +648,8 @@ pub(super) fn formulario(
     let mut html = cabecera(s, false);
     let envio=if s.clave=="empleados"{r#"enctype="multipart/form-data" novalidate data-ajax-archivos-json data-ajax-action data-ajax-destino="/rrhh/empleados""#}else{"data-ajax-urlencoded"};
     let clase = if s.clave == "empleados" { "card ficha-empleado" } else { "card" };
-    write!(html, r#"{CONTENEDOR}<form class="{clase}" method="post" data-ajax-form {envio} data-usuario-form
+    let registro_persona = if editando { numero(&datos,"id") } else { 0 };
+    write!(html, r#"{CONTENEDOR}<form class="{clase}" method="post" data-ajax-form {envio} data-usuario-form data-persona-registro="{registro_persona}"
         action="{accion}"><div class="card-header"><h2 class="card-title">{titulo}</h2></div><div class="card-body">"#).unwrap();
     if s.clave == "empleados" {
         html.push_str(r#"<input type="hidden" name="_token" value="">"#);

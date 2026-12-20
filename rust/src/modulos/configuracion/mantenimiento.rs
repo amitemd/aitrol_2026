@@ -34,6 +34,7 @@ pub(super) fn rutas() -> Router<Estado> {
     Router::new()
         .route(RUTA, get(indice))
         .route(ESTADO, get(estado))
+        .route("/configuraciones/mantenimiento/logs",get(logs))
         .route(REINICIAR, post(reiniciar))
         .route("/configuraciones/mantenimiento/{accion}", post(ejecutar))
 }
@@ -227,6 +228,7 @@ async fn indice(
                 trabajador(&ruta, configuracion.web && cola.tabla).unwrap_or_else(servicio);
             rust.reinicio_disponible &= !cola.ocupado;
             let mut contenido = super::vista::encabezado(TITULO, "bi-tools");
+            contenido.push_str(r#"<div class="mb-3"><a class="btn btn-outline-primary" href="/configuraciones/mantenimiento/logs"><i class="bi bi-journal-text"></i> Historial del servicio Rust</a></div>"#);
             contenido.push_str(&vista(&rust, filtros.get("reinicio").map(String::as_str)));
             contenido.push_str(&cola.vista(
                 configuracion,
@@ -239,6 +241,41 @@ async fn indice(
         },
     )
     .await
+}
+
+async fn logs(State(estado):State<Estado>,headers:HeaderMap,Query(q):Query<HashMap<String,String>>)->Response{
+    use std::fmt::Write as _;
+    administracion::ejecutar(estado,headers,Acceso::Mantenimiento,false,move|db,s|{
+        use super::administracion::Error;
+        let desde=q.get("desde").map_or("",String::as_str);
+        let hasta=q.get("hasta").map_or("",String::as_str);
+        let descripcion=q.get("descripcion").map_or("",String::as_str).trim();
+        for (campo,dia) in [("desde",desde),("hasta",hasta)] {if !dia.is_empty()&&!aitrol::fiscal::fecha_iso_valida(dia){return Err(Error::Campo(campo,"Indica una fecha válida."));}}
+        if !desde.is_empty()&&!hasta.is_empty()&&desde>hasta{return Err(Error::Campo("hasta","La fecha final debe ser igual o posterior a la inicial."));}
+        if descripcion.chars().count()>150{return Err(Error::Campo("descripcion","Escribe hasta 150 caracteres."));}
+        let mut contenido=super::vista::encabezado("Historial del servicio Rust","bi-journal-text");
+        write!(contenido,r#"<a class="btn btn-outline-secondary mb-3" href="{RUTA}">Volver a mantenimiento</a><section class="card"><div class="card-body"><form class="row g-3 align-items-end" method="get"><label class="col-md-3">Desde<input class="form-control" type="date" name="desde" value="{}"></label><label class="col-md-3">Hasta<input class="form-control" type="date" name="hasta" value="{}"></label><label class="col-md-4">Descripción<input class="form-control" name="descripcion" maxlength="150" value="{}"></label><div class="col-md-2"><button class="btn btn-primary">Filtrar</button></div></form></div><div class="table-responsive"><table class="table mb-0"><thead><tr><th>Evento del servicio</th></tr></thead><tbody>"#,e(desde),e(hasta),e(descripcion)).unwrap();
+        let salida=if systemd_disponible(){
+            let mut comando=Command::new("/usr/bin/timeout");
+            comando.args(["--kill-after=1s","8s","/usr/bin/journalctl","--unit=aitrol-rust.service","--no-pager","--output=short-iso","--lines=200","--reverse","--quiet"]);
+            if !desde.is_empty(){comando.arg(format!("--since={desde} 00:00:00"));}
+            if !hasta.is_empty(){comando.arg(format!("--until={hasta} 23:59:59"));}
+            comando.env_clear().env("LC_ALL","C").stdin(Stdio::null()).output().ok().filter(|s|s.status.success())
+        }else{None};
+        if let Some(salida)=salida {
+            let texto=String::from_utf8_lossy(&salida.stdout);let filtro=descripcion.to_lowercase();let mut n=0;
+            for linea in texto.lines().take(200){
+                let limpia=linea.split(" {\"").next().unwrap_or("");let minuscula=limpia.to_lowercase();
+                if !minuscula.contains(&filtro){continue;}
+                let visible=if ["password","contraseña","authorization","bearer ","token=","secret=","db_password","private key"].iter().any(|p|minuscula.contains(p)){"Evento con credenciales omitido".to_owned()}else{limpia.chars().take(1500).collect()};
+                write!(contenido,"<tr><td class=\"text-break\">{}</td></tr>",e(&visible)).unwrap();n+=1;
+            }
+            if n==0{contenido.push_str(r#"<tr><td class="text-body-secondary">Sin eventos para los filtros seleccionados.</td></tr>"#);}
+        }else{contenido.push_str(r#"<tr><td class="text-body-secondary">El diario del servicio está disponible en Linux con systemd y acceso de lectura al servicio Aitrol.</td></tr>"#);}
+        contenido.push_str("</tbody></table></div><div class=\"card-footer small text-body-secondary\">Hasta 200 eventos recientes del servicio Aitrol.</div></section></div></div>");
+        let mut respuesta=sin_cache(s.pagina(db,"Historial del servicio Rust",MENU,&contenido)?);
+        respuesta.headers_mut().insert("referrer-policy",header::HeaderValue::from_static("no-referrer"));Ok(respuesta)
+    }).await
 }
 
 async fn estado(

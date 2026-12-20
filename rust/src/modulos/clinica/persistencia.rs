@@ -191,18 +191,21 @@ impl From<mysql::Error> for ErrorTransaccion {
 }
 
 impl DatosClinicos<'_> {
-    pub fn persona_documento(&mut self, tipo: u8, documento: &str) -> mysql::Result<Option<serde_json::Value>> {
+    pub fn persona_documento(&mut self, empresa: u64, tipo: u8, documento: &str) -> mysql::Result<Option<serde_json::Value>> {
         let objeto = self.0.sql("JSON_OBJECT", "JSON_BUILD_OBJECT");
-        let fila: Option<String> = self.0.exec_first(
-            format!("SELECT {objeto}('nombre', p.nombre, 'apellido', p.apellido,
+        let campos = "'nombre', p.nombre, 'apellido', p.apellido,
               'fecha_nacimiento', p.fecha_nacimiento, 'email', p.email, 'telefono', p.telefono,
               'celular', p.celular, 'direccion', p.direccion, 'ciudad', c.nombre,
               'urbanizacion', p.urbanizacion, 'etapa', p.etapa, 'manzana', p.manzana, 'villa', p.villa,
-              'referencia', p.referencia)
-             FROM personas p LEFT JOIN ciudades c ON c.id = p.id_ciudad
-             WHERE p.id_tipo_identificacion = ? AND p.identificacion = ?"),
-            (tipo, documento),
-        )?;
+              'referencia', p.referencia";
+        let fila: Option<String> = self.0.exec_first(format!("SELECT {objeto}({campos},'origen','pacientes')
+             FROM amb_pacientes a JOIN personas p ON p.id=a.id_persona LEFT JOIN ciudades c ON c.id=p.id_ciudad
+             WHERE a.id_empresa=? AND p.id_tipo_identificacion=? AND p.identificacion=?"),(empresa,tipo,documento))?;
+        let fila = match fila {
+            Some(fila) => Some(fila),
+            None => self.0.exec_first(format!("SELECT {objeto}({campos},'origen','personas') FROM personas p LEFT JOIN ciudades c ON c.id=p.id_ciudad
+             WHERE p.id_tipo_identificacion=? AND p.identificacion=?"),(tipo,documento))?,
+        };
         fila.map(|valor| serde_json::from_str(&valor).map_err(|error| mysql::Error::IoError(std::io::Error::other(error))))
             .transpose()
     }

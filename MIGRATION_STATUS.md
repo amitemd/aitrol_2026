@@ -1,5 +1,27 @@
 # Estado de la migración
 
+## Recuperación de acceso, usuarios API y agenda quirúrgica · 20 de diciembre de 2026
+
+La auditoría estructural alcanza 1.060 de 1.070 entradas HTTP de Laravel (99,1 %), con 24 coincidencias adicionales respecto al avance anterior. La recuperación de contraseñas nativa admite códigos de un solo uso con vencimiento, limitación de intentos y revocación de sesiones y credenciales API. La entrega de enlaces admite un transporte sendmail configurado; la consola de administración también permite emitir un código de recuperación.
+
+La API de usuarios incorpora el listado paginado, consulta, creación, actualización y reenvío de invitaciones, con permisos del administrador y alcances de la credencial. Las operaciones clínicas incorporan la búsqueda de pacientes de recepción con términos cifrados, actualización de contactos de los turnos, sugerencias del catálogo y agenda de cirugía. El censo de cirugía conserva su acceso inicial e incorpora un acceso a la agenda quirúrgica. La agenda registra quirófanos, casos, horarios alternativos, conflictos de recursos, reprogramaciones y etapas con confirmaciones de seguridad, e historial cifrado. La navegación se registra en la bitácora nativa y mantenimiento permite consultar el diario de la unidad del servicio Rust en Linux.
+
+Las diez entradas sin coincidencia automática corresponden a antecedentes ambulatorios (dos), Vicky (dos), orden personal de servicios hospitalarios, importación de retenciones recibidas y cuatro rutas de infraestructura o desarrollo (AdminLTE, Sanctum y dos operaciones de almacenamiento). La validación de equivalencia funcional de las rutas coincidentes sigue siendo necesaria.
+
+La suite ordinaria aprobó 154 pruebas de Rust (149 del binario y cinco de biblioteca). La integración `recuperacion_usuarios_y_agenda_nativos_en_postgresql` aprobó en 20,76 segundos, con comprobaciones de códigos almacenados con hash, reenvío limitado, revocación y rechazo del código reutilizado, administración API, permisos de lectura y escritura, aislamiento, programación idempotente de cirugías, cruces de horarios, disponibilidad, reprogramación, confirmaciones y conservación cifrada del historial. También aprobaron las regresiones de identificación compartida y de activos y directorios. La entrega real de correo y la consulta del diario systemd quedan por comprobar en un entorno Linux configurado. La comprobación de binarios y la validación sintáctica del JavaScript de la agenda aprobaron.
+
+La nueva ejecución después de restaurar el acceso inicial al censo aprobó las 154 pruebas ordinarias y las integraciones de recuperación, usuarios y agenda y de servicios hospitalarios en 120,13 segundos combinados. Todas las pruebas de base de datos se ejecutaron en PostgreSQL descartable.
+
+## Identificación compartida de personas · 20 de diciembre de 2026
+
+Los formularios nativos de Clientes, Proveedores, Usuarios, Empleados y Nómina tributaria consultan `/personas/formularios/{formulario}`. La búsqueda exacta valida el tipo y número de identificación, consulta primero el registro de la empresa en el módulo, y después el directorio de Personas. El formulario recupera los datos personales disponibles, avisa de fichas existentes y ofrece acceso a estas según los permisos. El registro manual queda disponible cuando la identificación es nueva. Las altas reutilizan la persona existente y conservan los datos compartidos que no se completan en la nueva ficha. RR. HH. controla personas duplicadas dentro de la empresa e informa de registros de otra sucursal sin exponer su expediente. Los datos de acceso, nómina, adjuntos y expedientes clínicos permanecen sujetos a sus permisos propios.
+
+Ambulatorio consulta primero `amb_pacientes` de la empresa y luego Personas. Hospitalización consulta las estancias de esa empresa antes del directorio general, señala si ya existe un ingreso abierto y permite acceder a él. Ambas consultas se activan también al salir del campo de identificación y reutilizan la persona al registrar la atención.
+
+La auditoría estructural registra 1.036 de 1.070 entradas HTTP de Laravel coincidentes (96,8 %), con 34 entradas pendientes. La nueva coincidencia corresponde al selector compartido de Personas.
+
+La integración `identificacion_compartida_prioriza_registros_en_postgresql` aprobó en 8,92 segundos. Registró un proveedor, un cliente, un usuario y un empleado con la misma identificación y verificó que todos reutilizaran la misma persona, el rechazo de duplicados, la conservación de datos, el aislamiento de los registros por empresa, los permisos y las consultas clínicas antes y después de registrar al paciente. Aprobaron 154 pruebas ordinarias, la regresión de directorios y activos (33,40 segundos), la regresión de RR. HH. y operaciones fiscales (183,08 segundos), la comprobación de binarios y las comprobaciones del autocompletado JavaScript, incluido el correo de acceso separado del correo personal.
+
 ## Aperturas contables e importaciones Excel · 20 de diciembre de 2026
 
 Configuración → Importaciones ofrece nueve plantillas XLSX descargables con encabezados e instrucciones para activos fijos, medicamentos, cartera de clientes, cartera de proveedores, bancos, cajas, obligaciones bancarias, préstamos a empleados y otros saldos contables. Conserva la carga CSV. Los siete tipos de saldo tienen además registro manual, con búsqueda de auxiliares y cuentas, revisión e historial de las cargas. Los módulos de Clientes, Proveedores, Caja y bancos, Préstamos de RR. HH. y Asientos contables incluyen accesos a las aperturas correspondientes. El registro y la confirmación exigen un administrador de la empresa.
@@ -56,7 +78,7 @@ El inventario registra 1.000 de las 1.070 entradas HTTP de Laravel con métodos 
 
 | Etapa | Estado al 20 de diciembre de 2026 | Trabajo restante |
 | --- | --- | --- |
-| 1. Migración a Rust | En ejecución, 1.035/1.070 entradas HTTP coincidentes (96,7 %). | 35 entradas pendientes y paridad funcional de las restantes. |
+| 1. Migración a Rust | En ejecución, 1.060/1.070 entradas HTTP coincidentes (99,1 %). | Diez entradas pendientes y paridad funcional de las restantes. |
 | 2. Integración SRI | Avanzada, seis tipos de comprobantes con captura y emisión nativa implementada, incluidos los flujos de notas y guías de remisión desde traslados y ventas autorizadas. | Certificación operativa con SRI, notas de crédito recibidas de proveedores, otros motivos de guía, casos fiscales especiales y anulación fiscal de comprobantes enviados. |
 | 3. POS | Pendiente, con caja, inventario y ventas como base. | Sesiones por caja, punto de venta táctil, cobros mixtos, arqueo y devoluciones. |
 | 4. MRP | Pendiente, con catálogo de productos y reposición planificada. | Listas de materiales, recursos, órdenes de producción, consumo y costeo. |

@@ -210,6 +210,9 @@ fn empleado(
     actual: Option<&Value>,
     datos: &Value,
 ) -> Result<Campos, Error> {
+    let mut entrada = datos.clone();
+    if id.is_none() { crate::modulos::personas::completar_empleado(db,&mut entrada)?; }
+    let datos = &entrada;
     let codigo = opcional(&datos["codigo"],"codigo",30)?.or_else(||actual.map(|fila|texto(fila,"codigo")).filter(|codigo|!codigo.is_empty()));
     let codigo=match codigo {
         Some(codigo)=>codigo.to_ascii_uppercase(),
@@ -385,6 +388,9 @@ fn empleado(
                 _ => 3,
             };
             let vinculada = persona_por_identificacion(db, catalogo, numero, &nombre, a.usuario)?;
+            if db.exec_first::<u64,_>("SELECT id FROM rh_empleados WHERE id_empresa=? AND id<>? AND (id_persona=? OR (id_persona IS NULL AND UPPER(identificacion)=?)) LIMIT 1",(a.empresa,id.unwrap_or(0),vinculada,numero))?.is_some() {
+                return Err(Error::Campo("identificacion","Esta persona ya está registrada como empleado de la empresa."));
+            }
             let perfil = db
                 .exec_first::<(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>), _>(
                     "SELECT nombre, apellido, primer_nombre, segundo_nombre, primer_apellido, segundo_apellido FROM personas WHERE id = ?",

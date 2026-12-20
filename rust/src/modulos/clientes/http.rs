@@ -308,7 +308,10 @@ async fn modificar(
             ))?;
         let mut repo = ClientesSql(&mut conexion);
         let resultado = match datos {
-            Some(archivos::Entrada { campos, adjuntos }) => {
+            Some(archivos::Entrada { mut campos, adjuntos }) => {
+                if id.is_none() {
+                    crate::modulos::personas::completar_directorio(repo.0,&mut campos).map_err(|_| (StatusCode::SERVICE_UNAVAILABLE,"","No se pudo consultar la persona."))?;
+                }
                 let datos = aplicacion::validar(&campos).map_err(|(campo, mensaje)| {
                     (StatusCode::UNPROCESSABLE_ENTITY, campo, mensaje)
                 })?;

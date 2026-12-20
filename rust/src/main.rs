@@ -1,6 +1,7 @@
 mod consola;
 mod catastro_sri;
 mod credenciales;
+mod correo;
 mod identificacion;
 mod laravel;
 mod modulos;

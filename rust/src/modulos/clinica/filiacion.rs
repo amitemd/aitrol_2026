@@ -320,6 +320,30 @@ pub(super) async fn guardar_turno(
     .await
 }
 
+pub(super) async fn actualizar_contacto(State(estado):State<Estado>,headers:HeaderMap,Path(id):Path<u64>,request:Request)->Response{
+    let datos=match administracion::datos(request).await{Ok(d)=>d,Err(r)=>return r};
+    administracion::ejecutar(estado,headers,Acceso::Permiso("ambulatorio.ficha","escribir"),true,move|db,sesion|{
+        if !sesion.cuenta.permiso("ambulatorio.index","leer")||!sesion.cuenta.permiso("ambulatorio.ficha","leer"){return Err(Error::Estado(StatusCode::FORBIDDEN));}
+        let mut valores=Vec::new();
+        for (campo,maximo) in [("telefono",30),("celular",30),("email",254),("direccion",255),("referencia",255)] {
+            if datos.get(campo).is_none(){return Err(Error::Campo(campo,"Envía el dato de contacto, incluso si está vacío."));}
+            let valor=texto(&datos,campo,maximo)?;
+            if campo=="email"&&valor.is_some_and(|v|!super::aplicacion::correo_valido(v)){return Err(Error::Campo("email","Revisa el correo electrónico."));}
+            valores.push(valor.map(str::to_owned).into());
+        }
+        transaccion_empresa(db,sesion.empresa,|db|{
+            let (persona,profesional):(u64,u64)=db.exec_first("SELECT a.id_persona,t.id_profesional FROM amb_turnos t JOIN amb_pacientes a ON a.id=t.id_paciente AND a.id_empresa=t.id_empresa WHERE t.id_empresa=? AND t.id=? FOR UPDATE",(sesion.empresa,id))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+            if !sesion.cuenta.usuario.administrador&&sesion.cuenta.usuario.id!=profesional{return Err(Error::Estado(StatusCode::FORBIDDEN));}
+            db.exec_first::<u64,_>("SELECT id FROM personas WHERE id=? FOR UPDATE",(persona,))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+            valores.extend([sesion.cuenta.usuario.id.into(),persona.into()]);
+            let actualizado=marca(db);
+            db.exec_drop(&format!("UPDATE personas SET telefono=?,celular=?,email=?,direccion=?,referencia=?,id_usuario_modificacion=?,updated_at={actualizado} WHERE id=?"),Params::Positional(valores))?;
+            Ok(())
+        })?;
+        Ok(if sesion.json {Json(json!({"message":"Contacto del paciente actualizado."})).into_response()}else{Redirect::to(&format!("/ambulatorio/turnos/{id}?contacto=1")).into_response()})
+    }).await
+}
+
 fn responder(sesion: &Sesion, ruta: &str, mascara: u8, cambio: bool) -> Response {
     if sesion.json {
         ([(header::CACHE_CONTROL,"private, no-store")], Json(json!({

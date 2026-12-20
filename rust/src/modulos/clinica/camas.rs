@@ -199,6 +199,7 @@ pub(super) fn vista(
         "Recepción y gestión de camas",
     );
     resumen_ocupacion(&mut html, mapa, estado);
+    html.push_str(&super::hospital::formulario_busqueda());
     if permisos.crear {
         formularios(&mut html, &mapa.pisos);
     }

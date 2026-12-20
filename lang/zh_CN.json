@@ -370,5 +370,17 @@
     "Provincia del catastro": "登记库所属省份",
     "Días desde la carga del catastro": "登记库加载后的天数",
     "Verificar RUC en el SRI": "在 SRI 验证税号",
-    "No encontramos un RUC asociado a esa cédula en las provincias cargadas. Escribe el RUC completo de 13 dígitos.": "已加载的省份中未找到该身份证号关联的税号，请输入完整的 13 位税号。"
+    "No encontramos un RUC asociado a esa cédula en las provincias cargadas. Escribe el RUC completo de 13 dígitos.": "已加载的省份中未找到该身份证号关联的税号，请输入完整的 13 位税号。",
+    "Ingresa el correo de tu cuenta para recibir un enlace de recuperación.": "输入帐户电子邮件以获取找回链接。",
+    "Solicita al administrador de Aitrol un código de recuperación para tu cuenta.": "请向 Aitrol 管理员申请帐户找回代码。",
+    "Enviar enlace": "发送链接",
+    "Usar código de recuperación": "使用找回代码",
+    "Código de recuperación": "找回代码",
+    "Usa al menos 12 caracteres para proteger tu acceso a Aitrol.": "请至少使用 12 个字符保护您的 Aitrol 帐户。",
+    "Guardar contraseña": "保存密码",
+    "Volver a recuperación": "返回找回页面",
+    "El servicio de recuperación por correo aún no está disponible.": "邮件找回服务暂不可用。",
+    "Si existe una cuenta con ese correo, recibirás un enlace para cambiar la contraseña.": "如果该邮箱存在帐户，您将收到更改密码的链接。",
+    "El código es inválido o ha vencido. Solicita uno nuevo.": "代码无效或已过期，请重新申请。",
+    "Contraseña actualizada. Ya puedes iniciar sesión.": "密码已更新，您现在可以登录。"
 }

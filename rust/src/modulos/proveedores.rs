@@ -344,7 +344,10 @@ async fn modificar(
                 "",
                 "Tu cuenta no tiene permiso para realizar esta acción.",
             ))?;
-        let resultado = if let Some(archivos::Entrada { campos: formulario, adjuntos }) = formulario {
+        let resultado = if let Some(archivos::Entrada { campos: mut formulario, adjuntos }) = formulario {
+            if id.is_none() {
+                crate::modulos::personas::completar_directorio(&mut db,&mut formulario).map_err(|_|(StatusCode::SERVICE_UNAVAILABLE,"","No se pudo consultar la persona."))?;
+            }
             let mut datos = aplicacion::validar(&formulario)
                 .map_err(|(campo, mensaje)| (StatusCode::UNPROCESSABLE_ENTITY, campo, mensaje))?;
             let mut perfil = json!({"contactos":datos.perfil["contactos"]});
@@ -365,8 +368,8 @@ async fn modificar(
                 }
             }
             datos.perfil = perfil;
-            datos.persona.retain(|(campo, _)| {
-                matches!(*campo, "nombre" | "apellido") || formulario.contains_key(*campo)
+            datos.persona.retain(|(campo, valor)| {
+                (id.is_some() || valor.is_some()) && (matches!(*campo, "nombre" | "apellido") || formulario.contains_key(*campo))
             });
             archivos::guardar(&mut db, &raiz, empresa.id, true, adjuntos, |tx|
                 guardar(tx, empresa.id, usuario, id, datos))

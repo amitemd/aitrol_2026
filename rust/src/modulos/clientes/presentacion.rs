@@ -459,6 +459,9 @@ fn formulario_ficha(id: Option<u64>, edicion: &Edicion, vista: &Directorio, dest
         contactos.push_str(&campo(edicion, clave, etiqueta, limite, tipo, "col-md-4"));
     }
     let identificacion = escapar(edicion.valor("identificacion"));
+    let formulario_persona = &ruta[1..];
+    let registro_persona = id.unwrap_or(0);
+    let permite_existente = if destino.is_some() { " data-persona-permitir-existente" } else { "" };
     let ayuda_identificacion = if destino.is_some() {
         r#"<p class="form-text mb-0" id="ficha-ayuda-identificacion">Si la identificación ya está registrada, puedes guardar con ese dato. Si es nueva, completa el nombre.</p>"#
     } else {
@@ -482,7 +485,10 @@ fn formulario_ficha(id: Option<u64>, edicion: &Edicion, vista: &Directorio, dest
                         <div class="col-md-6"><label class="form-label" for="tipo_identificacion">Tipo de identificación</label>
                             <select class="form-select" id="tipo_identificacion" name="tipo_identificacion" required data-select2-url="/selectores/identificacion-cliente" data-select2-min="0">{opciones}</select></div>
                         <div class="col-md-6"><label class="form-label" for="identificacion">Identificación</label>
-                            <input class="form-control text-end" id="identificacion" name="identificacion" maxlength="30" value="{identificacion}" required autofocus{descripcion_identificacion}>{ayuda_identificacion}</div>
+                            <div data-selector-persona="/personas/formularios/{formulario_persona}" data-persona-registro="{registro_persona}"{permite_existente}>
+                                <input class="form-control text-end" id="identificacion" name="identificacion" maxlength="30" value="{identificacion}" required autofocus{descripcion_identificacion} autocomplete="off" spellcheck="false" data-identificacion-persona>
+                                <div class="list-group mt-1" data-persona-resultados hidden></div><p class="form-text mb-0" data-persona-estado role="status" hidden></p>
+                            </div>{ayuda_identificacion}</div>
                         {nombre}{anterior}{nacimiento}
                         <div class="col-12"><label class="form-label" for="observacion">Observación</label>
                             <textarea id="observacion" name="observacion" class="form-control" rows="2" maxlength="3000">{observacion}</textarea></div>

@@ -280,16 +280,35 @@ pub fn login(idioma: &str, mensaje: &str) -> Html<String> {
     )
 }
 
-pub fn recuperacion(idioma: &str) -> Html<String> {
+pub fn recuperacion(idioma: &str, disponible: bool, correo: &str, aviso: &str, error: bool) -> Html<String> {
     let titulo = texto(idioma, "Recuperar contraseña");
-    let contenido = format!(
+    let mut contenido = format!(
         r#"<header class="access-heading"><h1 id="access-title">{titulo}</h1>
-        <p>{}</p></header>
-        <a href="/login">{}</a>"#,
-        texto(idioma, "La recuperación de contraseña está disponible en el acceso habitual de Aitrol."),
-        texto(idioma, "Volver al inicio de sesión")
+        <p>{}</p></header>"#,
+        texto(idioma, if disponible {"Ingresa el correo de tu cuenta para recibir un enlace de recuperación."} else {"Solicita al administrador de Aitrol un código de recuperación para tu cuenta."}),
     );
+    if !aviso.is_empty() { write!(contenido,r#"<p class="{}" role="status">{}</p>"#,if error{"access-error"}else{"access-status"},texto(idioma,aviso)).unwrap(); }
+    if disponible {
+        write!(contenido,r#"<form method="post" action="/forgot-password" class="access-form"><div class="access-field"><label for="email">{}</label><input id="email" name="email" type="email" maxlength="255" autocomplete="username" value="{}" required></div><button type="submit" class="btn btn-primary access-button">{}</button></form>"#,texto(idioma,"Correo electrónico"),escapar(correo),texto(idioma,"Enviar enlace")).unwrap();
+    }
+    write!(contenido,r#"<div class="access-form"><a class="{}" href="/forgot-password?modo=codigo">{}</a><a class="access-back" href="/login">{}</a></div>"#,if disponible{"access-back"}else{"btn btn-primary access-button"},texto(idioma,"Usar código de recuperación"),texto(idioma,"Volver al inicio de sesión")).unwrap();
     pagina(idioma, &titulo, &contenido, "")
+}
+
+pub fn restablecer(idioma:&str, codigo:&str, correo:&str, aviso:&str)->Html<String> {
+    let t=|clave|texto(idioma,clave);
+    let titulo=t("Nueva contraseña");
+    let mut contenido=format!(r#"<header class="access-heading"><h1 id="access-title">{titulo}</h1><p>{}</p></header>"#,t("Usa al menos 12 caracteres para proteger tu acceso a Aitrol."));
+    if !aviso.is_empty(){write!(contenido,r#"<p class="access-error" role="alert">{}</p>"#,t(aviso)).unwrap();}
+    contenido.push_str(r#"<form method="post" action="/reset-password" class="access-form">"#);
+    if codigo.is_empty(){write!(contenido,r#"<div class="access-field"><label for="token">{}</label><input id="token" name="token" type="password" maxlength="72" autocomplete="one-time-code" required></div>"#,t("Código de recuperación")).unwrap();}
+    else {write!(contenido,r#"<input type="hidden" name="token" value="{}">"#,escapar(codigo)).unwrap();}
+    write!(contenido,r#"<div class="access-field"><label for="email">{}</label><input id="email" name="email" type="email" maxlength="255" autocomplete="username" value="{}" required></div>"#,t("Correo electrónico"),escapar(correo)).unwrap();
+    for (campo,etiqueta) in [("password","Nueva contraseña"),("password_confirmation","Confirmar contraseña")] {
+        write!(contenido,r#"<div class="access-field"><label for="{campo}">{}</label><input id="{campo}" name="{campo}" type="password" minlength="12" maxlength="72" autocomplete="new-password" required></div>"#,t(etiqueta)).unwrap();
+    }
+    write!(contenido,r#"<button type="submit" class="btn btn-primary access-button">{}</button><a class="access-back" href="/forgot-password">{}</a></form>"#,t("Guardar contraseña"),t("Volver a recuperación")).unwrap();
+    pagina(idioma,&titulo,&contenido,"")
 }
 
 pub fn pagina(idioma: &str, titulo: &str, contenido: &str, script: &str) -> Html<String> {

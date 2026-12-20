@@ -3,7 +3,7 @@ use axum::{
     extract::{DefaultBodyLimit, FromRequest, OriginalUri, Path, Query, Request, State},
     http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Redirect, Response},
-    routing::{any, delete, get, post},
+    routing::{any, delete, get, post, put},
 };
 use std::collections::HashMap;
 
@@ -45,8 +45,10 @@ pub fn rutas(origen_laravel: Option<String>) -> Router<Estado> {
     .fold(Router::new(), |router, (ruta, pantalla)| {
         router.route(
             ruta,
-            get(move |State(estado), headers, Query(filtros)| {
-                cargar(estado, headers, filtros, pantalla)
+            get(move |State(estado), headers, Query(filtros):Query<HashMap<String,String>>| async move {
+                if matches!(pantalla,Pantalla::Camas) && (filtros.contains_key("censo")||filtros.contains_key("busqueda")) {
+                    super::hospital::censo_recepcion(estado,headers,filtros).await
+                } else { cargar(estado, headers, filtros, pantalla).await }
             }),
         )
     })
@@ -66,6 +68,7 @@ pub fn rutas(origen_laravel: Option<String>) -> Router<Estado> {
         ),
     )
     .merge(super::hospital::rutas())
+    .merge(super::cirugia_agenda::rutas())
     .merge(super::servicios::rutas())
     .merge(super::dispensacion::rutas())
     .merge(super::emergencia::rutas())
@@ -76,6 +79,10 @@ pub fn rutas(origen_laravel: Option<String>) -> Router<Estado> {
         Some(origen) => rutas_ambulatorio_laravel(origen),
         None => rutas_ambulatorio_nativo(),
     })
+}
+
+pub(super) async fn censo_cirugia(estado:Estado,headers:HeaderMap,filtros:HashMap<String,String>)->Response {
+    cargar(estado,headers,filtros,Pantalla::Censo(Unidad::desde("cirugia").expect("unidad de cirugía"))).await
 }
 
 fn rutas_ambulatorio_laravel(origen: String) -> Router<Estado> {
@@ -113,6 +120,8 @@ fn rutas_ambulatorio_nativo() -> Router<Estado> {
         cargar(estado, headers, filtros, Pantalla::Seguimiento(registro))
     }).post(guardar_seguimiento).layer(DefaultBodyLimit::max(32 * 1024)))
     .route("/ambulatorio/pacientes/identificar", post(identificar_paciente))
+    .route("/ambulatorio/sugerencias/{tipo}",get(sugerencias))
+    .route("/ambulatorio/turnos/{turno}/contacto",put(super::filiacion::actualizar_contacto))
     .route("/ambulatorio/selectores/{campo}", get(buscar_opciones))
     .route("/ambulatorio/catalogos/opciones", get(opciones_agenda))
     .route("/configuraciones/catalogos-ambulatorio", get(pagina_catalogos).post(guardar_catalogo).layer(DefaultBodyLimit::max(16 * 1024)))
@@ -181,6 +190,20 @@ fn rutas_ambulatorio_nativo() -> Router<Estado> {
         )
         .layer(DefaultBodyLimit::max(65_536)),
     )
+}
+
+async fn sugerencias(State(estado):State<Estado>,headers:HeaderMap,Path(tipo):Path<String>,Query(q):Query<HashMap<String,String>>)->Response{
+    if !host_valido(&estado,&headers){return StatusCode::BAD_REQUEST.into_response();}
+    let Some(actor)=id_sesion(&estado,&headers)else{return StatusCode::UNAUTHORIZED.into_response();};
+    let personal=tipo=="favoritos";
+    if !matches!(tipo.as_str(),"favoritos"|"medicinas"|"plantillas"){return StatusCode::NOT_FOUND.into_response();}
+    let texto=q.get("q").map_or("",String::as_str).trim();
+    if texto.chars().count()>100{return error_json(StatusCode::UNPROCESSABLE_ENTITY,"q","La búsqueda admite hasta 100 caracteres.");}
+    let patron=format!("%{}%",texto.to_lowercase().replace('!',"!!").replace('%',"!%").replace('_',"!_"));
+    ejecutar_mutacion(estado,actor,"ambulatorio.ficha","escribir",move|db,empresa,_|{
+        let filas:Vec<(String,String)>=db.exec("SELECT nombre,detalle FROM amb_recursos_clinicos WHERE id_empresa=? AND tipo=? AND (NOT ? OR id_usuario=?) AND LOWER(nombre) LIKE ? ESCAPE '!' ORDER BY nombre,id LIMIT 20",(empresa,tipo,personal,actor,patron)).map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
+        Ok(([(axum::http::header::CACHE_CONTROL,"private, no-store")],Json(filas.into_iter().map(|(nombre,detalle)|serde_json::json!({"nombre":nombre,"detalle":detalle})).collect::<Vec<_>>())).into_response())
+    }).await
 }
 
 async fn buscar_cie10(
@@ -540,8 +563,8 @@ async fn identificar_paciente(
     let Some((tipo, documento)) = aplicacion::documento(&form) else {
         return error_json(StatusCode::UNPROCESSABLE_ENTITY, "amb_documento", "Revisa el tipo y número de identificación.");
     };
-    ejecutar_mutacion(estado, actor, "ambulatorio.index", "escribir", move |db, _, _| {
-        let paciente = DatosClinicos(db).persona_documento(tipo, &documento).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    ejecutar_mutacion(estado, actor, "ambulatorio.index", "escribir", move |db, empresa, _| {
+        let paciente = DatosClinicos(db).persona_documento(empresa, tipo, &documento).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         Ok(([(axum::http::header::CACHE_CONTROL, "private, no-store")], Json(serde_json::json!({"paciente":paciente}))).into_response())
     }).await
 }

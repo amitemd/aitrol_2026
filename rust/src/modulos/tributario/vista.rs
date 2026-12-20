@@ -320,16 +320,14 @@ pub(super) fn crear(
             } else {
                 Default::default()
             };
-            body.push_str(&campo(
-                "identificacion",
-                "Identificación",
-                &ident,
-                if id.is_some() {
-                    "required readonly"
-                } else {
-                    "maxlength=30 required"
-                },
-            ));
+            if id.is_some() {
+                body.push_str(&campo("identificacion","Identificación",&ident,"required readonly"));
+            } else {
+                body.push_str(r#"<div class="col-md-6"><label for="tr-identificacion" class="form-label">Identificación</label>
+                    <div data-selector-persona="/personas/formularios/nomina-tributaria" data-persona-permitir-existente>
+                    <input id="tr-identificacion" name="identificacion" class="form-control" maxlength="30" required autocomplete="off" data-identificacion-persona>
+                    <div class="list-group mt-1" data-persona-resultados hidden></div><p class="form-text mb-0" data-persona-estado role="status" hidden></p></div></div>"#);
+            }
             body.push_str(&campo(
                 "nombre",
                 "Trabajador",
