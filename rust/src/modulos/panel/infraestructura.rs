@@ -260,10 +260,21 @@ impl Cuenta {
             "SELECT id, padre_id, nombre, ruta, icono, solo_administrador FROM menu WHERE activo ORDER BY orden, id", (),
         )?.into_iter().map(|(id, padre, nombre, ruta, icono, solo_administrador)|
             Opcion { id, padre, nombre, ruta, icono, solo_administrador }).collect();
+        let padre_compras=opciones.iter().find(|o|o.ruta.as_deref()==Some("compras.documentos.index")).and_then(|o|o.padre);
         opciones.retain(|opcion| {
             (administrador || !opcion.solo_administrador)
                 && opcion.ruta.as_deref().is_none_or(|ruta| self.muestra(ruta))
         });
+        if self.empresa.is_some_and(|e|!e.configuracion_inicial_pendiente)
+            && self.permiso("proveedores.documentos.liquidaciones-de-compra","leer")
+            && let Some(padre)=padre_compras
+        {
+            if let Some(opcion)=opciones.iter_mut().find(|o|o.ruta.as_deref()==Some("proveedores.documentos.liquidaciones-de-compra")) {
+                opcion.padre=Some(padre);
+            } else {
+                opciones.push(Opcion{id:4_294_967_005,padre:Some(padre),nombre:"Liquidaciones de compra".into(),ruta:Some("proveedores.documentos.liquidaciones-de-compra".into()),icono:Some("bi-receipt-cutoff".into()),solo_administrador:false});
+            }
+        }
         if self.empresa.is_some_and(|e|!e.configuracion_inicial_pendiente)
             && self.permiso("ventas.documentos.index","escribir")
             && self.permiso("caja-bancos.movimientos.index","escribir")

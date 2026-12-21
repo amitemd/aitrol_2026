@@ -42,20 +42,29 @@ fn consultar(
     let (modulo, tipo) = registro.origen();
     let inicio = format!("{:04}-01-01", ambito.periodo);
     let fin = format!("{:04}-12-31", ambito.periodo);
-    let mut condiciones = String::from(
-        "WHERE id_empresa = ? AND id_sucursal = ? AND modulo = ? AND tipo = ? AND fecha BETWEEN ? AND ?",
-    );
-    let mut valores = vec![
-        ambito.empresa.into(),
-        ambito.sucursal.into(),
-        modulo.into(),
-        tipo.into(),
+    let mut condiciones = String::from("WHERE id_empresa = ? AND id_sucursal = ? AND modulo = ?");
+    let mut valores = vec![ambito.empresa.into(),ambito.sucursal.into(),modulo.into()];
+    match filtros.compras.as_ref().filter(|_|matches!(registro,Registro::Compra)) {
+        Some(f) if f.liquidaciones && f.comprobante!="factura" => {
+            if matches!(f.comprobante,"liquidacion"|"reembolso") {
+                condiciones.push_str(" AND tipo='liquidaciones'");
+                if f.comprobante=="reembolso" {
+                    condiciones.push_str(db.sql(" AND JSON_TYPE(JSON_EXTRACT(datos_factura,'$.reembolso'))='OBJECT'"," AND jsonb_typeof(CAST(datos_factura AS jsonb)->'reembolso')='object'"));
+                }
+            } else {
+                condiciones.push_str(" AND tipo IN ('documentos','liquidaciones')");
+            }
+        }
+        _=>{condiciones.push_str(" AND tipo=?");valores.push(tipo.into());}
+    }
+    condiciones.push_str(" AND fecha BETWEEN ? AND ?");
+    valores.extend([
         filtros
             .desde
             .map_or(inicio.as_str(), |d| d.max(&inicio))
             .into(),
         filtros.hasta.map_or(fin.as_str(), |h| h.min(&fin)).into(),
-    ];
+    ]);
     if !filtros.q.is_empty() {
         let patron = format!("%{}%", filtros.q);
         condiciones.push_str(" AND (LOWER(numero) LIKE LOWER(?) OR LOWER(tercero) LIKE LOWER(?)");
@@ -85,8 +94,43 @@ fn consultar(
         condiciones.push(')');
     }
 
+    let (cte,fuente,marca_destino)=if let Some(f)=filtros.compras.as_ref().filter(|_|matches!(registro,Registro::Compra)) {
+        let cte=format!("WITH seleccion AS (SELECT * FROM com_documentos {condiciones}),
+            tipos_linea AS (
+                SELECT d.id,l.subtotal,CASE WHEN l.id_producto IS NOT NULL AND COALESCE(p.tipo_producto,'producto')='producto'
+                    THEN CASE WHEN EXISTS(SELECT 1 FROM inv_fabricacion_componentes c
+                        JOIN inv_fabricacion_recetas r ON r.id_empresa=c.id_empresa AND r.id=c.id_receta
+                        WHERE c.id_empresa=l.id_empresa AND c.id_producto=l.id_producto AND r.activa)
+                    THEN 'materia_prima' ELSE 'inventario' END ELSE 'gasto' END AS destino
+                FROM seleccion d JOIN com_lineas l ON l.id_empresa=d.id_empresa AND l.id_documento=d.id
+                LEFT JOIN inv_productos p ON p.id_empresa=l.id_empresa AND p.id=l.id_producto
+            ), bases AS (
+                SELECT id,SUM(CASE WHEN destino='inventario' THEN subtotal ELSE 0 END) mercaderia,
+                    SUM(CASE WHEN destino='materia_prima' THEN subtotal ELSE 0 END) materia_prima,
+                    SUM(CASE WHEN destino='gasto' THEN subtotal ELSE 0 END) servicios
+                FROM tipos_linea GROUP BY id
+            ), bienes AS (
+                SELECT d.id,SUM(a.costo) costo FROM seleccion d
+                JOIN af_activos a ON a.id_empresa=d.id_empresa AND a.id_sucursal=d.id_sucursal AND a.id_compra=d.id GROUP BY d.id
+            ), clasificados AS (
+                SELECT d.*,COALESCE(b.mercaderia,0) mercaderia,COALESCE(b.materia_prima,0) materia_prima,
+                    COALESCE(a.costo,0) activos,GREATEST(0,COALESCE(b.servicios,0)-COALESCE(a.costo,0)) gastos
+                FROM seleccion d LEFT JOIN bases b ON b.id=d.id LEFT JOIN bienes a ON a.id=d.id
+            )");
+        let condicion=match f.destino {
+            "inventario"=>"mercaderia>0 OR materia_prima>0",
+            "materia_prima"=>"materia_prima>0",
+            "activo"=>"activos>0",
+            "gasto"=>"gastos>0",
+            "mixta"=>"(CASE WHEN mercaderia>0 THEN 1 ELSE 0 END + CASE WHEN materia_prima>0 THEN 1 ELSE 0 END + CASE WHEN activos>0 THEN 1 ELSE 0 END + CASE WHEN gastos>0 THEN 1 ELSE 0 END)>1",
+            "sin_clasificar"=>"mercaderia=0 AND materia_prima=0 AND activos=0 AND gastos=0",
+            _=>"TRUE",
+        };
+        let destinos="CONCAT(CASE WHEN mercaderia>0 THEN 'inventario,' ELSE '' END,CASE WHEN materia_prima>0 THEN 'materia_prima,' ELSE '' END,CASE WHEN activos>0 THEN 'activo,' ELSE '' END,CASE WHEN gastos>0 THEN 'gasto,' ELSE '' END)";
+        (cte,format!("FROM clasificados WHERE ({condicion})"),destinos)
+    }else{(String::new(),format!("FROM com_documentos {condiciones}"),"''")};
     let total: Option<u64> = db.exec_first(
-        format!("SELECT COUNT(*) FROM com_documentos {condiciones}"),
+        format!("{cte} SELECT COUNT(*) {fuente}"),
         Params::Positional(valores.clone()),
     )?;
     valores.extend([
@@ -101,9 +145,9 @@ fn consultar(
         && crate::modulos::panel::infraestructura::existe(db,"com_documentos",Some("estado_aprobacion"))? {
         "estado_aprobacion"
     } else { "NULL" };
-    let filas: Vec<(u64,String,String,String,u64,u64,u64,bool,Option<String>,Option<String>)> = db.exec(
-        format!("SELECT id, numero, {fecha}, tercero, subtotal, impuesto, total, anulado_at IS NOT NULL,datos_factura,{aprobacion}
-            FROM com_documentos {condiciones} ORDER BY fecha DESC, id DESC LIMIT ? OFFSET ?"),
+    let filas: Vec<(u64,String,String,String,u64,u64,u64,bool,Option<String>,Option<String>,String,String)> = db.exec(
+        format!("{cte} SELECT id, numero, {fecha}, tercero, subtotal, impuesto, total, anulado_at IS NOT NULL,datos_factura,{aprobacion},tipo,{marca_destino}
+            {fuente} ORDER BY fecha DESC, id DESC LIMIT ? OFFSET ?"),
         Params::Positional(valores),
     )?;
     let ids: Vec<_> = filas.iter().map(|fila| fila.0).collect();
@@ -124,8 +168,10 @@ fn consultar(
         db.exec(format!("SELECT DISTINCT id_documento FROM com_lineas WHERE id_empresa=? AND id_documento IN ({marcas}) AND id_linea_recepcion IS NOT NULL AND id_operacion IS NOT NULL"),
             Params::Positional(std::iter::once(ambito.empresa).chain(ids.iter().copied()).map(Value::from).collect()))?
     } else { Vec::new() };
-    let documentos = filas.into_iter().map(|(id, mut numero, fecha, tercero, subtotal, impuesto, total, anulado, fiscal, estado_aprobacion)| {
+    let documentos = filas.into_iter().map(|(id, mut numero, fecha, tercero, subtotal, impuesto, total, anulado, fiscal, estado_aprobacion,tipo,destinos_compra)| {
         let datos: serde_json::Value = fiscal.as_deref().and_then(|texto|serde_json::from_str(texto).ok()).unwrap_or_default();
+        let liquidacion=tipo=="liquidaciones";
+        let reembolso=liquidacion && datos["reembolso"].is_object();
         let tiene_clave = datos["clave_acceso"].as_str().and_then(fiscal::clave_de_acceso).is_some() || matches!(registro,Registro::Compra) && fiscal::clave_de_acceso(&numero).is_some();
         let (asiento,reversion)=asientos.get(&id).copied().unwrap_or_default();
         let clave_compra = matches!(registro,Registro::Compra).then(||
@@ -134,6 +180,7 @@ fn consultar(
             && let Some(serie)=fiscal::numero_de_compra(&numero) { numero=serie; }
         let xml = match registro {
             Registro::Venta | Registro::NotaCreditoVenta | Registro::NotaDebitoVenta | Registro::NotaDebitoCompra => estados.get(&id).is_some_and(|(_,xml)|*xml),
+            Registro::Compra if liquidacion => estados.get(&id).is_some_and(|(_,xml)|*xml),
             Registro::Compra => datos["xml_recibido"].as_str().is_some_and(|s|!s.is_empty()),
             Registro::NotaCreditoCompra => datos["xml_recibido"].as_str().is_some_and(|s|!s.is_empty()),
             Registro::RetencionCompra | Registro::RetencionVenta =>
@@ -145,9 +192,9 @@ fn consultar(
                 respaldo: datos["respaldo_compra"]["ruta"].as_str().is_some_and(|s|!s.is_empty()),cotejada:cotejadas.contains(&id),devolucion_fisica:devoluciones_fisicas.contains(&id),
                 cartera: cartera.remove(&id).unwrap_or_default(),
                 estado_sri:(matches!(registro,Registro::Venta|Registro::NotaCreditoVenta|Registro::NotaDebitoVenta|Registro::NotaDebitoCompra|Registro::NotaCreditoCompra|Registro::Compra|Registro::RetencionCompra|Registro::RetencionVenta) && (estados.contains_key(&id) || tiene_clave))
-                    .then(||estados.get(&id).map_or_else(||if matches!(registro,Registro::NotaCreditoCompra|Registro::Compra|Registro::RetencionVenta)&&xml{"XML_RECIBIDO".to_owned()}else{"PENDIENTE".to_owned()},|(estado,_)|estado.clone())),
+                    .then(||estados.get(&id).map_or_else(||if !liquidacion&&matches!(registro,Registro::NotaCreditoCompra|Registro::Compra|Registro::RetencionVenta)&&xml{"XML_RECIBIDO".to_owned()}else{"PENDIENTE".to_owned()},|(estado,_)|estado.clone())),
                 mostrar_estado_sri: matches!(registro,Registro::Venta|Registro::NotaCreditoVenta|Registro::NotaDebitoVenta|Registro::NotaDebitoCompra|Registro::NotaCreditoCompra|Registro::Compra|Registro::RetencionCompra|Registro::RetencionVenta) && tiene_clave,
-                auditoria: autores.remove(&id).unwrap_or_default() } }
+                auditoria: autores.remove(&id).unwrap_or_default(),liquidacion,reembolso,destinos_compra } }
     }).collect();
     Ok(Pagina {
         total: total.unwrap_or(0),
@@ -444,6 +491,7 @@ mod pruebas {
             q: "",
             pagina: 1,
             por_pagina: 20,
+            compras: None,
         };
         for (registro, numero, total, anulado) in [
             (Registro::Venta, "V1", 14197, false),

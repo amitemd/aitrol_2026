@@ -4,6 +4,7 @@ if (empresaForm) {
     const rucInput = empresaForm.elements.namedItem('ruc');
     const estado = empresaForm.querySelector('#ruc-consulta-estado');
     const detalle = empresaForm.querySelector('[data-ruc-detalle]');
+    const opcionales = empresaForm.querySelector('[data-ruc-opcionales]');
     const errorServidor = empresaForm.querySelector('#ruc-error');
     const filas = [...detalle.querySelectorAll('[data-ruc-fila]')];
     const sugeridos = new Map();
@@ -58,10 +59,13 @@ if (empresaForm) {
         const valoresPrevios = new Map(['razon_social', 'nombre_comercial', 'direccion'].map(campo => [campo, empresaForm.elements.namedItem(campo).value]));
         mensaje(empresaForm.dataset.rucBuscando);
         try {
+            const cuerpo = new URLSearchParams({ruc: identificacion});
+            const token = empresaForm.elements.namedItem('_token');
+            if (token) cuerpo.set('_token', token.value);
             const respuesta = await fetch(empresaForm.dataset.rucUrl, {
                 method: 'POST',
                 headers: {Accept: 'application/json'},
-                body: new URLSearchParams({ruc: identificacion}),
+                body: cuerpo,
                 signal: controller.signal,
             });
             if (!respuesta.ok) throw new Error('Consulta no disponible');
@@ -85,6 +89,10 @@ if (empresaForm) {
                     fila.querySelector('[data-ruc-valor]').textContent = fila.hidden ? '' : valor;
                 }
                 detalle.hidden = false;
+                detalle.open = true;
+                if (opcionales && (sugeridos.has('nombre_comercial') || sugeridos.has('direccion'))) {
+                    opcionales.open = true;
+                }
                 const texto = ficha.estado ? `${empresaForm.dataset.rucEncontrado} (${ficha.estado})` : empresaForm.dataset.rucEncontrado;
                 mensaje(texto, 'success');
             } else {

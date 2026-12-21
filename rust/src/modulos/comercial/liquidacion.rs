@@ -37,7 +37,7 @@ use crate::{
 };
 
 pub(super) const RUTA: &str = "/proveedores/documentos/liquidaciones-de-compra";
-const PERMISO: &str = "proveedores.documentos.liquidaciones-de-compra";
+pub(super) const PERMISO: &str = "proveedores.documentos.liquidaciones-de-compra";
 
 pub(in crate::modulos) fn rutas() -> Router<Estado> {
     Router::new()

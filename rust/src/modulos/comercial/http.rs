@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::{
     anulacion, aplicacion, compra, cotejo,
-    dominio::{Ambito, Filtros, Registro},
+    dominio::{Ambito, Filtros, FiltrosCompras, Registro},
     devolucion, mysql as persistencia, retencion, venta, vista,
 };
 use crate::{
@@ -193,6 +193,12 @@ enum Peticion {
     ImportarRetencion { contenido:String, clave:bool, origen:Option<u64> },
     FormularioAnulacion(u64),
     AnularDocumento(u64, Value),
+}
+
+pub(in crate::modulos) async fn listado_liquidaciones(
+    State(estado): State<Estado>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>,
+) -> Response {
+    atender(estado,headers,Registro::Compra,super::liquidacion::RUTA,Peticion::Listado(q)).await
 }
 
 enum Fallo {
@@ -727,6 +733,7 @@ async fn atender(
         });
         let (permiso,titulo) = match &peticion {
             Peticion::ArchivoDirectorio(permiso,titulo,..) | Peticion::DetalleArchivoDirectorio(permiso,titulo,_) => (*permiso,*titulo),
+            Peticion::Listado(_) if ruta == super::liquidacion::RUTA => (super::liquidacion::PERMISO,"Liquidaciones de compra"),
             _ => (registro.permiso(),registro.titulo()),
         };
         let contexto = ContextoAutorizado::validar(
@@ -761,7 +768,7 @@ async fn atender(
         }
         let puede_cobrar=cuenta.permiso("caja-bancos.movimientos.index","escribir");
         let ver_pagos = matches!(registro, Registro::Compra)
-            && cuenta.permiso(registro.permiso(), "leer")
+            && cuenta.permiso(if ruta==super::liquidacion::RUTA {super::liquidacion::PERMISO}else{registro.permiso()}, "leer")
             && cuenta.permiso(super::cartera_proveedores::CUENTAS, "leer");
         if matches!(peticion, Peticion::FormularioCobro(_) | Peticion::GuardarCobro(..)) && !puede_cobrar {
             return Err(Fallo::Http(StatusCode::FORBIDDEN));
@@ -811,7 +818,23 @@ async fn atender(
                 }
             }
             Peticion::Listado(q) => {
-                let filtros = filtros(&q).ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+                let mut filtros = filtros(&q).ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+                let solo_liquidaciones = ruta == super::liquidacion::RUTA;
+                if matches!(registro, Registro::Compra) {
+                    let liquidaciones = cuenta.permiso(super::liquidacion::PERMISO,"leer");
+                    let comprobante = if solo_liquidaciones {
+                        if q.get("comprobante").is_some_and(|c|c=="reembolso"){"reembolso"}else{"liquidacion"}
+                    } else {q.get("comprobante").map_or("",String::as_str)};
+                    let destino = q.get("destino").map_or("",String::as_str);
+                    if !matches!(comprobante,""|"factura"|"liquidacion"|"reembolso")
+                        || !matches!(destino,""|"inventario"|"materia_prima"|"activo"|"gasto"|"mixta"|"sin_clasificar") {
+                        return Err(StatusCode::UNPROCESSABLE_ENTITY.into());
+                    }
+                    if matches!(comprobante,"liquidacion"|"reembolso") && !liquidaciones {
+                        return Err(StatusCode::FORBIDDEN.into());
+                    }
+                    filtros.compras=Some(FiltrosCompras{comprobante,destino,liquidaciones});
+                }
                 let pagina = aplicacion::listar(
                     &mut repositorio,
                     &contexto,
@@ -828,8 +851,10 @@ async fn atender(
                 vista::listado(registro, ruta, &filtros, &pagina, &vista::Acciones {
                     pagos_compra,
                     ver_proveedores: cuenta.permiso("proveedores.lista", "leer"),
-                    crear:cuenta.permiso(registro.permiso(),"escribir"),
-                    actualizar:cuenta.permiso(registro.permiso(),"actualizar"),
+                    crear:!solo_liquidaciones && cuenta.permiso(registro.permiso(),"escribir"),
+                    actualizar:!solo_liquidaciones && cuenta.permiso(registro.permiso(),"actualizar"),
+                    crear_liquidacion:matches!(registro,Registro::Compra) && cuenta.permiso(super::liquidacion::PERMISO,"leer") && cuenta.permiso(super::liquidacion::PERMISO,"escribir"),
+                    actualizar_liquidacion:matches!(registro,Registro::Compra) && cuenta.permiso(super::liquidacion::PERMISO,"actualizar"),
                     asiento:cuenta.permiso("contabilidad.asientos.index","leer"),
                     contabilizar:cuenta.permiso("contabilidad.asientos.index","escribir") && cuenta.permiso(registro.permiso(),"actualizar"),
                     cobrar:puede_cobrar,
@@ -1396,6 +1421,7 @@ pub(super) fn filtros(datos: &HashMap<String, String>) -> Option<Filtros<'_>> {
         q,
         pagina,
         por_pagina,
+        compras: None,
     })
 }
 

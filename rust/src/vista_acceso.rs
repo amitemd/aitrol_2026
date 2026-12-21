@@ -94,7 +94,7 @@ pub fn empresa_inicial(
         if clave == "nombre_comercial" {
             let abierto = crate::modulos::empresas::CAMPOS.iter().filter(|campo| !campo.requerido)
                 .any(|campo| datos.get(campo.clave).is_some_and(|valor| !valor.is_empty()) || mensaje.is_some_and(|(clave, _)| clave == campo.clave));
-            write!(contenido, r#"<details class="access-company-extra" {}><summary>{}</summary><div class="access-form mt-3">"#,
+            write!(contenido, r#"<details class="access-company-extra" data-ruc-opcionales {}><summary>{}</summary><div class="access-form mt-3">"#,
                 if abierto { "open" } else { "" }, texto(idioma, "Más datos (opcional)")).unwrap();
         }
         let etiqueta = texto(idioma, campo.etiqueta);
@@ -169,7 +169,7 @@ pub fn empresa_inicial(
         texto(idioma, "Cerrar sesión")
     )
     .unwrap();
-    pagina(idioma, &titulo, &contenido, r#"<script src="/empresa-catastro.js?v=1" defer></script>"#)
+    pagina(idioma, &titulo, &contenido, r#"<script src="/empresa-catastro.js?v=2" defer></script>"#)
 }
 
 pub fn cambio_inicial(
@@ -313,9 +313,12 @@ pub fn restablecer(idioma:&str, codigo:&str, correo:&str, aviso:&str)->Html<Stri
 
 pub fn pagina(idioma: &str, titulo: &str, contenido: &str, script: &str) -> Html<String> {
     let mut idiomas = String::new();
-    let (codigo, nombre) = IDIOMAS.iter().find(|(codigo, _)| *codigo == idioma).copied().unwrap_or(IDIOMAS[0]);
-    write!(idiomas, r#"<option value="{codigo}" lang="{}" selected>{nombre}</option>"#,
-        codigo.replace('_', "-")).unwrap();
+    let seleccionado = IDIOMAS.iter().find(|(codigo, _)| *codigo == idioma).copied().unwrap_or(IDIOMAS[0]).0;
+    for (codigo, nombre) in IDIOMAS {
+        let atributo = if codigo == seleccionado { " selected" } else { "" };
+        write!(idiomas, r#"<option value="{codigo}" lang="{}"{atributo}>{nombre}</option>"#,
+            codigo.replace('_', "-")).unwrap();
+    }
     let galeria = galeria(idioma);
     Html(
         traducir(
@@ -324,7 +327,6 @@ pub fn pagina(idioma: &str, titulo: &str, contenido: &str, script: &str) -> Html
             &[
                 ("{producto}", "ERP administrativo"),
                 ("{etiqueta_idioma}", "Idioma"),
-                ("{aplicar}", "Aplicar"),
                 ("{areas}", "Áreas de gestión"),
                 ("{elegir_imagen}", "Elegir imagen"),
                 ("{pausar}", "Pausar"),
@@ -471,6 +473,12 @@ mod pruebas {
         assert_eq!(html.matches("is-active").count(), 1);
         assert!(html.contains("Clave &lt;inválida&gt;"));
         assert!(!html.contains(r#"name="referrer""#));
+        let formulario = html.split(r#"action="/idioma""#).nth(1).unwrap().split("</form>").next().unwrap();
+        assert!(formulario.contains("data-access-language-form"));
+        assert!(formulario.contains("data-select2-notificar"));
+        assert_eq!(formulario.matches("<option ").count(), IDIOMAS.len());
+        assert_eq!(formulario.matches(" selected").count(), 1);
+        assert!(!formulario.contains("<button"));
     }
 
     #[test]

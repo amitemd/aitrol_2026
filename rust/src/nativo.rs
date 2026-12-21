@@ -647,12 +647,7 @@ async fn consultar_ruc_empresa(
             "SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND activo AND NOT debe_cambiar_clave AND id_empresa IS NULL)", (id,),
         ).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         if habilitado != Some(true) { return Err(StatusCode::FORBIDDEN); }
-        let consulta = crate::catastro_sri::buscar(&dir, &ruc).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        let respuesta = match consulta.ficha {
-            Some(ficha) => json!({"estado":"encontrado", "datos": ficha.formulario(&ruc), "provincias": consulta.provincias}),
-            None if consulta.provincias == 0 => json!({"estado":"sin_catastro", "provincias": 0}),
-            None => json!({"estado":"no_encontrado", "provincias": consulta.provincias}),
-        };
+        let respuesta = crate::catastro_sri::consultar_json(&dir, &ruc).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         Ok(Json(respuesta).into_response())
     }).await;
     match resultado {

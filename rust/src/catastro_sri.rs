@@ -538,6 +538,15 @@ pub(crate) fn buscar(dir: &Path, ruc: &str) -> io::Result<Consulta> {
     Ok(consulta)
 }
 
+pub(crate) fn consultar_json(dir: &Path, ruc: &str) -> io::Result<Value> {
+    let consulta = buscar(dir, ruc)?;
+    Ok(match consulta.ficha {
+        Some(ficha) => serde_json::json!({"estado":"encontrado", "datos": ficha.formulario(ruc), "provincias": consulta.provincias}),
+        None if consulta.provincias == 0 => serde_json::json!({"estado":"sin_catastro", "provincias": 0}),
+        None => serde_json::json!({"estado":"no_encontrado", "provincias": consulta.provincias}),
+    })
+}
+
 fn descargar(dir: &Path, provincia: &str) -> io::Result<(usize, u64)> {
     fs::create_dir_all(dir)?;
     let temp = temporal(dir, "descarga")?;
@@ -597,6 +606,12 @@ pub(crate) fn ejecutar(argumentos: impl Iterator<Item = OsString>) -> io::Result
     let dir = directorio(&raiz);
     let argumentos: Vec<_> = argumentos.collect();
     match argumentos.as_slice() {
+        [accion] if accion == "consultar" => {
+            let entrada: Value = serde_json::from_reader(io::stdin().lock().take(1024))?;
+            let ruc = entrada["ruc"].as_str().and_then(ruc_consulta)
+                .ok_or_else(|| invalido("Escribe exactamente 10 o 13 dígitos numéricos."))?;
+            println!("{}", consultar_json(&dir, &ruc)?);
+        }
         [accion] if accion == "estado" => {
             let mut total = 0;
             for provincia in PROVINCIAS {
@@ -651,7 +666,7 @@ pub(crate) fn ejecutar(argumentos: impl Iterator<Item = OsString>) -> io::Result
         }
         [] | [_] if argumentos.is_empty() || argumentos[0] == "ayuda" => {
             println!(
-                "aitrol catastro-sri actualizar [provincia]\naitrol catastro-sri cargar provincia archivo.zip\naitrol catastro-sri estado"
+                "aitrol catastro-sri actualizar [provincia]\naitrol catastro-sri cargar provincia archivo.zip\naitrol catastro-sri estado\naitrol catastro-sri consultar (JSON por entrada estándar)"
             );
         }
         _ => return Err(invalido("Usa: aitrol catastro-sri ayuda")),
@@ -690,12 +705,17 @@ mod pruebas {
         let dir = temporal(&std::env::temp_dir(), "aitrol-catastro-prueba").unwrap();
         fs::create_dir(&dir).unwrap();
         let origen = dir.join("catastro.txt");
+        assert_eq!(consultar_json(&dir, "1790000000001").unwrap()["estado"], "sin_catastro");
         let encabezado = "NUMERO_RUC|RAZON_SOCIAL|CODIGO_JURISDICCION|ESTADO_CONTRIBUYENTE|CLASE_CONTRIBUYENTE|FECHA_INICIO_ACTIVIDADES|FECHA_ACTUALIZACION|FECHA_SUSPENSION_DEFINITIVA|FECHA_REINICIO_ACTIVIDADES|OBLIGADO|TIPO_CONTRIBUYENTE|NUMERO_ESTABLECIMIENTO|NOMBRE_FANTASIA_COMERCIAL|ESTADO_ESTABLECIMIENTO|DESCRIPCION_PROVINCIA_EST|DESCRIPCION_CANTON_EST|DESCRIPCION_PARROQUIA_EST|CODIGO_CIIU|ACTIVIDAD_ECONOMICA|AGENTE_RETENCION|ESPECIAL";
         let contenido = format!(
             "{encabezado}\n1790000000001|EMPRESA DE PRUEBA|09|ACTIVO|GENERAL||2026-08-01|||SI|SOCIEDAD|002|SUCURSAL|CERRADO|GUAYAS|GUAYAQUIL|CENTRO|G4610|COMERCIO|NO|NO\n0912345678001|ANA PRUEBA|09|ACTIVO|GENERAL|||||NO|PERSONA NATURAL|001|TIENDA|ABIERTO|GUAYAS|GUAYAQUIL|CENTRO|G4610|VENTAS|NO|NO\n1790000000001|EMPRESA DE PRUEBA|09|ACTIVO|GENERAL||2026-08-01|||SI|SOCIEDAD|001|PRUEBA COMERCIAL|ABIERTO|GUAYAS|GUAYAQUIL|CENTRO|G4610|COMERCIO|NO|NO\n"
         );
         fs::write(&origen, contenido).unwrap();
         assert_eq!(cargar(&dir, "Guayas", &origen).unwrap(), (2, 0));
+        let respuesta = consultar_json(&dir, "1790000000001").unwrap();
+        assert_eq!(respuesta["estado"], "encontrado");
+        assert_eq!(respuesta["datos"]["campos"]["razon_social"], "EMPRESA DE PRUEBA");
+        assert_eq!(consultar_json(&dir, "0999999999001").unwrap()["estado"], "no_encontrado");
         let consulta = buscar(&dir, "1790000000001").unwrap();
         assert_eq!(consulta.provincias, 1);
         let ficha = consulta.ficha.unwrap();

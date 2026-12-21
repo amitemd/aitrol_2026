@@ -25,14 +25,13 @@
         </aside>
         <section class="access-main" aria-labelledby="access-title">
             <div class="login-box">
-                <form class="d-flex justify-content-end gap-2 mb-3" method="POST" action="{{ route('idioma.actualizar') }}">
+                <form class="d-flex justify-content-end mb-3" method="POST" action="{{ route('idioma.actualizar') }}" data-access-language-form>
                     @csrf
                     <select class="form-select form-select-sm w-auto" name="idioma" aria-label="{{ __('Idioma') }}">
                         @foreach (config('app.idiomas') ?? ['es' => 'Español'] as $codigo => $nombreIdioma)
                             <option value="{{ $codigo }}" lang="{{ str_replace('_', '-', $codigo) }}" @selected(app()->getLocale() === $codigo)>{{ $nombreIdioma }}</option>
                         @endforeach
                     </select>
-                    <button type="submit" class="btn btn-sm btn-outline-secondary">{{ __('Aplicar') }}</button>
                 </form>
                 @yield('content')
             </div>

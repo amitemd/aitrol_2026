@@ -73,6 +73,13 @@ pub struct Filtros<'a> {
     pub q: &'a str,
     pub pagina: u64,
     pub por_pagina: u64,
+    pub compras: Option<FiltrosCompras<'a>>,
+}
+
+pub struct FiltrosCompras<'a> {
+    pub comprobante: &'a str,
+    pub destino: &'a str,
+    pub liquidaciones: bool,
 }
 
 #[derive(Debug)]
@@ -151,6 +158,9 @@ pub struct DatosAcciones {
     pub estado_sri: Option<String>,
     pub mostrar_estado_sri: bool,
     pub auditoria: [Option<String>; 4],
+    pub liquidacion: bool,
+    pub reembolso: bool,
+    pub destinos_compra: String,
 }
 
 pub struct Detalle {

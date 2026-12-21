@@ -10,6 +10,26 @@ use SensitiveParameter;
 
 final class MotorRust
 {
+    /** @return array<string, mixed> */
+    public function consultarCatastro(string $ruc): array
+    {
+        $binario = config('app.rust_binario') ?: '/usr/local/bin/aitrol-rust';
+
+        try {
+            $resultado = Process::path(base_path())->timeout(10)
+                ->input(json_encode(['ruc' => $ruc], JSON_THROW_ON_ERROR))
+                ->run([$binario, 'catastro-sri', 'consultar']);
+        } catch (RuntimeException) {
+            abort(503, 'No pudimos consultar el catastro.');
+        }
+
+        abort_unless($resultado->successful(), 503, 'No pudimos consultar el catastro.');
+        $datos = json_decode($resultado->output(), true);
+        abort_unless(is_array($datos) && in_array($datos['estado'] ?? null, ['encontrado', 'sin_catastro', 'no_encontrado'], true), 503, 'No pudimos consultar el catastro.');
+
+        return $datos;
+    }
+
     public function disponible(): bool
     {
         $binario = config('app.rust_binario');

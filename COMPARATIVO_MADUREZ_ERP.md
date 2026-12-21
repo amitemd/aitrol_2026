@@ -1,5 +1,9 @@
 # Aitrol 2026 · Comparativo de capacidades y madurez ERP
 
+## Mejora de Compras · 21 de diciembre de 2026
+
+Aitrol integra facturas y liquidaciones en una lista común de Compras, con permisos de documento, clasificación por destino, compras mixtas, paginación y acceso a sus documentos y asientos originales. Esta mejora profundiza la capacidad de compras a pago, que ya tenía dos puntos. La valoración global se mantiene en **36/46 (7,83/10)**.
+
 ## Avance de consolidación financiera · 21 de diciembre de 2026
 
 Se incorporaron grupos multiempresa, plan de cuentas consolidado, equivalencias, eliminaciones intercompañía parciales, ajustes y reversiones, moneda de presentación y estados consolidados auditables. La prueba HTTP de PostgreSQL verificó los balances USD y EUR y la participación no controladora. La calificación funcional global se mantiene en **36/46 puntos (7,83/10)**. El criterio de multiempresa, multimoneda y consolidación sigue parcial mientras se completan la operación financiera en divisas, revaluaciones y escenarios avanzados. El criterio de inteligencia empresarial y planificación financiera también sigue parcial.

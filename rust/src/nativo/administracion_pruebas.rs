@@ -4,6 +4,106 @@ use std::io::{Read, Write};
 
 #[tokio::test]
 #[ignore = "requiere PostgreSQL local descartable aitrol_pruebas"]
+async fn compras_liquidaciones_y_destinos_en_postgresql() {
+    use serde_json::json;
+    let perfil=std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+    let valores:HashMap<_,_>=dotenvy::from_path_iter(perfil).unwrap().map(Result::unwrap).collect();
+    assert_eq!(valores["DB_HOST"],"127.0.0.1");assert_eq!(valores["DB_DATABASE"],"aitrol_pruebas");
+    let base=configurar_base(&valores).unwrap();let mut db=Conexion::abrir(base.clone()).unwrap();
+    assert_eq!(db.exec_first::<String,_>("SELECT current_database()",()).unwrap().as_deref(),Some("aitrol_pruebas"));
+    let pid=u64::from(std::process::id());
+    let empresa=|db:&mut Conexion,n|insertar_id(db,"INSERT INTO erp_empresas(ruc,razon_social,configuracion_inicial_pendiente) VALUES (?,'Compras descartables',FALSE)",(format!("8{:09}001",pid*10+n),)).unwrap();
+    let propia=empresa(&mut db,1);let ajena=empresa(&mut db,2);
+    let usuario=|db:&mut Conexion,e,n,admin|insertar_id(db,"INSERT INTO users(id_empresa,name,email,password,is_admin,activo,debe_cambiar_clave) VALUES (?,'Compras descartables',?,'prueba',?,TRUE,FALSE)",(e,format!("clasificacion-{pid}-{n}@example.invalid"),admin)).unwrap();
+    let admin=usuario(&mut db,propia,1,true);let compras=usuario(&mut db,propia,2,false);let liquidaciones=usuario(&mut db,propia,3,false);
+    let suc=|db:&mut Conexion,e,codigo:&str|insertar_id(db,"INSERT INTO erp_sucursales(id_empresa,codigo,nombre) VALUES (?,?,?)",(e,codigo,codigo)).unwrap();
+    let matriz=suc(&mut db,propia,"M");let secundaria=suc(&mut db,propia,"S");let suc_ajena=suc(&mut db,ajena,"M");
+    for (usuario,opcion) in [(compras,"compras.documentos.index"),(liquidaciones,"proveedores.documentos.liquidaciones-de-compra")] {
+        let permiso=insertar_id(&mut db,"INSERT INTO permisos(id_empresa,opcion,accion) VALUES (?,?,'leer')",(propia,opcion)).unwrap();
+        db.exec_drop("INSERT INTO permiso_usuario(id_empresa,id_usuario,id_permiso,permitido) VALUES (?,?,?,TRUE)",(propia,usuario,permiso)).unwrap();
+    }
+    let (hoy,anio)=crate::modulos::panel::infraestructura::fecha(&mut db).unwrap();
+    let producto=|db:&mut Conexion,codigo:&str|insertar_id(db,"INSERT INTO inv_productos(id_empresa,codigo,nombre,unidad,tipo_producto,activo) VALUES (?,?,?,'UN','producto',TRUE)",(propia,codigo,codigo)).unwrap();
+    let inventario=producto(&mut db,"MERCADERIA");let materia=producto(&mut db,"MATERIA");let terminado=producto(&mut db,"TERMINADO");
+    let receta=insertar_id(&mut db,"INSERT INTO inv_fabricacion_recetas(id_empresa,id_producto,nombre,version,rendimiento,clave_operacion,huella,creado_por,created_at,updated_at) VALUES (?,?,'Receta de prueba',1,1000,'525b15d8-2154-48aa-90bd-c45a22830001','prueba',?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",(propia,terminado,admin)).unwrap();
+    db.exec_drop("INSERT INTO inv_fabricacion_componentes(id_empresa,id_receta,id_producto,cantidad,merma) VALUES (?,?,?,1000,0)",(propia,receta,materia)).unwrap();
+    let documento=|db:&mut Conexion,e,s,tipo:&str,numero:&str,total:u64,fiscal:Option<String>|insertar_id(db,"INSERT INTO com_documentos(id_empresa,id_sucursal,modulo,tipo,numero,tercero,fecha,subtotal,impuesto,total,datos_factura) VALUES (?,?,'compras',?,?,'Proveedor de prueba',?,?,0,?,?)",(e,s,tipo,numero,&hoy,total,total,fiscal)).unwrap();
+    let linea=|db:&mut Conexion,e,d,p:Option<u64>,subtotal:u64|db.exec_drop("INSERT INTO com_lineas(id_empresa,id_documento,id_producto,descripcion,cantidad,precio,tasa,subtotal,impuesto,total) VALUES (?,?,?,'Concepto de prueba',1000,100000,0,?,0,?)",(e,d,p,subtotal,subtotal)).unwrap();
+    let inv=documento(&mut db,propia,matriz,"documentos","CLAS-INV",1000,None);linea(&mut db,propia,inv,Some(inventario),1000);
+    let mp=documento(&mut db,propia,matriz,"documentos","CLAS-MAT",2000,None);linea(&mut db,propia,mp,Some(materia),2000);
+    let gasto=documento(&mut db,propia,matriz,"documentos","CLAS-GAS",3000,None);linea(&mut db,propia,gasto,None,3000);
+    let activo=documento(&mut db,propia,matriz,"documentos","CLAS-ACT",4000,None);linea(&mut db,propia,activo,None,4000);
+    let mixto=documento(&mut db,propia,matriz,"documentos","CLAS-MIX",5000,None);linea(&mut db,propia,mixto,Some(inventario),3000);linea(&mut db,propia,mixto,None,2000);
+    let liq=documento(&mut db,propia,matriz,"liquidaciones","CLAS-LIQ",6000,None);linea(&mut db,propia,liq,Some(materia),6000);
+    let reembolso=documento(&mut db,propia,matriz,"liquidaciones","CLAS-REE",7000,Some(json!({"reembolso":{"comprobantes":[]}}).to_string()));linea(&mut db,propia,reembolso,None,7000);
+    let fuera=documento(&mut db,propia,secundaria,"documentos","CLAS-SUCURSAL",8000,None);linea(&mut db,propia,fuera,None,8000);
+    let fuera=documento(&mut db,ajena,suc_ajena,"documentos","CLAS-AJENA",9000,None);linea(&mut db,ajena,fuera,None,9000);
+    let grupo=insertar_id(&mut db,"INSERT INTO af_catalogos(id_empresa,clase,codigo,nombre,activo) VALUES (?,'grupos','G','Equipos',TRUE)",(propia,)).unwrap();
+    let tipo=insertar_id(&mut db,"INSERT INTO af_catalogos(id_empresa,clase,codigo,nombre,id_padre,activo) VALUES (?,'tipos','T','Equipos',?,TRUE)",(propia,grupo)).unwrap();
+    let subtipo=insertar_id(&mut db,"INSERT INTO af_catalogos(id_empresa,clase,codigo,nombre,id_padre,activo) VALUES (?,'subtipos','S','Computadores',?,TRUE)",(propia,tipo)).unwrap();
+    let ubicacion=insertar_id(&mut db,"INSERT INTO af_catalogos(id_empresa,clase,codigo,nombre,activo) VALUES (?,'ubicaciones','U','Oficina',TRUE)",(propia,)).unwrap();
+    db.exec_drop("INSERT INTO af_activos(id_empresa,id_sucursal,codigo,nombre,id_subtipo,id_ubicacion,id_compra,fecha_adquisicion,vida_util_meses,costo,valor_residual,activo) VALUES (?,?,'ACT','Activo registrado',?,?,?, ?,36,4000,0,TRUE)",(propia,matriz,subtipo,ubicacion,activo,&hoy)).unwrap();
+    let cuenta=crate::modulos::panel::infraestructura::Cuenta::cargar(&mut db,admin).unwrap().unwrap();
+    let menu=cuenta.menu(&mut db).unwrap();
+    let p=menu.iter().find(|o|o.ruta.as_deref()==Some("compras.documentos.index")).unwrap().padre;
+    assert!(p.is_some());
+    assert_eq!(menu.iter().find(|o|o.ruta.as_deref()==Some("proveedores.documentos.liquidaciones-de-compra")).unwrap().padre,p);
+    drop(db);
+    let mut estado=pruebas::estado_prueba();estado.base=base.clone();
+    let cookie=|usuario|emitir_sesion(&estado,&HeaderMap::new(),usuario,false).headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
+    let admin=cookie(admin);let solo_compras=cookie(compras);let solo_liquidaciones=cookie(liquidaciones);
+    for cookie in [&admin,&solo_compras,&solo_liquidaciones] {
+        let mut headers=HeaderMap::new();
+        headers.insert(header::COOKIE,cookie.parse().unwrap());
+        estado.seleccionar_contexto(&headers,propia,matriz,anio);
+    }
+    let app=crate::modulos::comercial::http::rutas().merge(crate::modulos::proveedores::rutas()).with_state(estado);
+    let socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let direccion=socket.local_addr().unwrap();
+    let servidor=tokio::spawn(async move{axum::serve(socket,app).await.unwrap()});
+    tokio::task::spawn_blocking(move||{
+        let pedir=|ruta:&str,cookie:&str,estado:u16|{
+            let mut tcp=std::net::TcpStream::connect(direccion).unwrap();tcp.set_read_timeout(Some(Duration::from_secs(40))).unwrap();
+            write!(tcp,"GET {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nCookie: {cookie}\r\nAccept: text/html\r\nConnection: close\r\n\r\n").unwrap();
+            let mut r=String::new();tcp.read_to_string(&mut r).unwrap();assert!(r.starts_with(&format!("HTTP/1.1 {estado} ")),"{ruta}: {r:.700}");r
+        };
+        let r="/compras/documentos";
+        let html=pedir(r,&admin,200);
+        for numero in ["CLAS-INV","CLAS-MAT","CLAS-GAS","CLAS-ACT","CLAS-MIX","CLAS-LIQ","CLAS-REE"]{assert!(html.contains(numero),"{numero}");}
+        assert!(!html.contains("CLAS-SUCURSAL")&&!html.contains("CLAS-AJENA"));
+        assert!(html.contains(&format!("/proveedores/documentos/liquidaciones-de-compra/{liq}")));
+        assert!(!html.contains(&format!("/compras/documentos/{liq}/contabilizar")));
+        for (destino,tienen,no_tienen) in [
+            ("inventario",vec!["CLAS-INV","CLAS-MAT","CLAS-MIX","CLAS-LIQ"],vec!["CLAS-ACT","CLAS-GAS","CLAS-REE"]),
+            ("materia_prima",vec!["CLAS-MAT","CLAS-LIQ"],vec!["CLAS-INV","CLAS-MIX","CLAS-GAS"]),
+            ("activo",vec!["CLAS-ACT"],vec!["CLAS-GAS","CLAS-MIX"]),
+            ("gasto",vec!["CLAS-GAS","CLAS-MIX","CLAS-REE"],vec!["CLAS-ACT","CLAS-MAT"]),
+            ("mixta",vec!["CLAS-MIX"],vec!["CLAS-INV","CLAS-GAS","CLAS-LIQ"]),
+        ]{
+            let html=pedir(&format!("{r}?destino={destino}"),&admin,200);
+            for esperado in tienen{assert!(html.contains(esperado),"{destino} {esperado}");}
+            for excluido in no_tienen{assert!(!html.contains(excluido),"{destino} {excluido}");}
+        }
+        let html=pedir(&format!("{r}?comprobante=liquidacion&destino=materia_prima"),&admin,200);assert!(html.contains("CLAS-LIQ")&&!html.contains("CLAS-MAT")&&!html.contains("CLAS-REE"));
+        let html=pedir(&format!("{r}?comprobante=reembolso"),&admin,200);assert!(html.contains("CLAS-REE")&&!html.contains("CLAS-LIQ"));
+        let html=pedir(&format!("{r}?comprobante=liquidacion&per_page=1"),&admin,200);
+        assert!(html.contains("1-1 de 2 registros"));
+        let enlace=html.split_once(" rel=\"next\"").unwrap().0.rsplit_once("href=\"").unwrap().1.strip_suffix('"').unwrap().replace("&amp;","&");
+        assert!(enlace.contains("comprobante="));
+        let segunda=pedir(&enlace,&admin,200);
+        assert!(segunda.contains("2-2 de 2 registros")&&segunda.contains("CLAS-LIQ")&&!segunda.contains("CLAS-REE"));
+        let html=pedir(r,&solo_compras,200);assert!(html.contains("CLAS-INV")&&!html.contains("CLAS-LIQ")&&!html.contains("Nueva liquidación de compra"));
+        pedir(&format!("{r}?comprobante=liquidacion"),&solo_compras,403);
+        pedir(r,&solo_liquidaciones,403);
+        let html=pedir("/proveedores/documentos/liquidaciones-de-compra",&solo_liquidaciones,200);assert!(html.contains("CLAS-LIQ")&&html.contains("CLAS-REE")&&!html.contains("CLAS-INV"));
+        pedir(&format!("{r}?destino=invalido"),&admin,422);
+        let mut db=Conexion::abrir(base).unwrap();
+        assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM co_asientos WHERE id_empresa=?",(propia,)).unwrap(),Some(0));
+    }).await.unwrap();
+    servidor.abort();
+}
+
+#[tokio::test]
+#[ignore = "requiere PostgreSQL local descartable aitrol_pruebas"]
 async fn consolidacion_financiera_intercompania_en_postgresql() {
     use serde_json::{Value,json};
     let perfil=std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();

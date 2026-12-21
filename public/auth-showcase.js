@@ -1,3 +1,14 @@
+for (const formulario of document.querySelectorAll('[data-access-language-form]')) {
+    const selector = formulario.elements.namedItem('idioma');
+    let idiomaActual = selector.value;
+    selector.addEventListener('change', () => {
+        if (selector.value && selector.value !== idiomaActual) {
+            idiomaActual = selector.value;
+            formulario.requestSubmit();
+        }
+    });
+}
+
 const showcase = document.querySelector('[data-auth-showcase]');
 const brand = showcase.closest('.access-brand');
 const slides = [...showcase.querySelectorAll('[data-showcase-slide]')];

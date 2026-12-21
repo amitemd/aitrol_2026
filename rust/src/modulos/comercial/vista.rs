@@ -11,6 +11,8 @@ pub struct Acciones {
     pub ver_proveedores: bool,
     pub crear: bool,
     pub actualizar: bool,
+    pub crear_liquidacion: bool,
+    pub actualizar_liquidacion: bool,
     pub asiento: bool,
     pub contabilizar: bool,
     pub cobrar: bool,
@@ -26,8 +28,10 @@ pub struct Acciones {
 
 pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &Pagina, acciones: &Acciones) -> String {
     let factura = matches!(registro, Registro::Venta | Registro::Compra);
+    let solo_liquidaciones=ruta==super::liquidacion::RUTA;
     let titulo = match registro {
         Registro::Venta => "Lista de ventas",
+        Registro::Compra if solo_liquidaciones => "Liquidaciones de compra",
         Registro::Compra => "Lista de compras",
         _ => registro.titulo(),
     };
@@ -43,7 +47,8 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     let numero_titulo = if matches!(registro,Registro::Compra) { "Número de comprobante" } else { "Número" };
     let buscar_texto = if matches!(registro,Registro::Compra) { "Número, clave de acceso o proveedor" }
         else if registro.origen().0 == "ventas" { "Número o cliente" } else { "Número o proveedor" };
-    let limpiar = if !filtros.q.is_empty() || filtros.desde.is_some() || filtros.hasta.is_some() {
+    let limpiar = if !filtros.q.is_empty() || filtros.desde.is_some() || filtros.hasta.is_some()
+        || filtros.compras.as_ref().is_some_and(|f|!f.destino.is_empty()||(!solo_liquidaciones&&!f.comprobante.is_empty())||f.comprobante=="reembolso") {
         format!(r#"<a class="btn btn-outline-secondary" href="{ruta}" data-ajax-list-link>Limpiar</a>"#)
     } else { String::new() };
     let registros=if total==1 {"documento"}else{"documentos"};
@@ -71,7 +76,7 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
         r#"<a class="btn btn-outline-primary listado-cabecera-accion" href="/compras/seguimiento" data-workspace-link="compras.seguimiento" data-workspace-label="Seguimiento de abastecimiento" data-workspace-forward aria-label="Seguimiento de abastecimiento" title="Seguimiento de abastecimiento"><i class="bi bi-bar-chart-line me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Seguimiento</span></a>"#
     } else { "" };
     let bandeja = if acciones.bandeja_sri && matches!(registro, Registro::Venta | Registro::RetencionCompra | Registro::NotaDebitoVenta | Registro::NotaCreditoVenta | Registro::Compra | Registro::RetencionVenta | Registro::NotaCreditoCompra | Registro::NotaDebitoCompra) {
-        let tipo = match registro {Registro::Venta=>"facturas",Registro::NotaDebitoVenta=>"notas-debito",Registro::NotaCreditoVenta=>"notas-credito",Registro::Compra=>"facturas-recibidas",Registro::RetencionVenta=>"retenciones-recibidas",Registro::NotaCreditoCompra=>"notas-credito-recibidas",Registro::NotaDebitoCompra=>"notas-debito-recibidas",_=>"retenciones"};
+        let tipo = match registro {Registro::Venta=>"facturas",Registro::NotaDebitoVenta=>"notas-debito",Registro::NotaCreditoVenta=>"notas-credito",Registro::Compra if solo_liquidaciones=>"liquidaciones",Registro::Compra=>"facturas-recibidas",Registro::RetencionVenta=>"retenciones-recibidas",Registro::NotaCreditoCompra=>"notas-credito-recibidas",Registro::NotaDebitoCompra=>"notas-debito-recibidas",_=>"retenciones"};
         format!(r#"<a class="btn btn-outline-primary listado-cabecera-accion" href="{}?tipo={tipo}" data-workspace-link="tributario.comprobantes-electronicos.{tipo}" data-workspace-label="Comprobantes electrónicos" data-workspace-forward aria-label="Comprobantes electrónicos" title="Comprobantes electrónicos"><i class="bi bi-file-earmark-check d-md-none" aria-hidden="true"></i><span class="d-none d-md-inline">Comprobantes electrónicos</span></a>"#,super::electronicos::RUTA)
     } else { String::new() };
     let cuentas_hospitalarias = if matches!(registro, Registro::Venta) {
@@ -82,6 +87,19 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
         Registro::NotaCreditoCompra if acciones.crear => r#"<a class="btn btn-outline-primary listado-cabecera-accion" href="/compras/notas-credito/importar" data-workspace-link="compras.notas-credito.importar" data-workspace-label="Nota electrónica recibida" data-workspace-forward title="Importar nota electrónica" aria-label="Importar nota electrónica"><i class="bi bi-file-earmark-arrow-down me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Importar XML</span></a>"#,
         _ => "",
     };
+    let liquidaciones=if acciones.crear_liquidacion {
+        let clase=if solo_liquidaciones{"btn-primary"}else{"btn-outline-primary"};
+        let reembolso=if solo_liquidaciones {format!(r#"<a class="btn btn-outline-primary listado-cabecera-accion" href="{}/crear?modo=reembolso" data-workspace-link="proveedores.liquidaciones.reembolso" data-workspace-label="Reembolso a empleado" data-workspace-forward title="Reembolso a empleado" aria-label="Reembolso a empleado"><i class="bi bi-person-badge me-md-1"></i><span class="d-none d-md-inline">Reembolso</span></a>"#,super::liquidacion::RUTA)}else{String::new()};
+        format!(r#"{reembolso}<a class="btn {clase} listado-cabecera-accion" href="{}/crear" data-workspace-link="proveedores.liquidaciones.crear" data-workspace-label="Nueva liquidación" data-workspace-forward title="Nueva liquidación de compra" aria-label="Nueva liquidación de compra"><i class="bi bi-receipt me-md-1"></i><span class="d-none d-md-inline">Nueva liquidación</span></a>"#,super::liquidacion::RUTA)
+    }else{String::new()};
+    let clasificacion=filtros.compras.as_ref().map(|f|{
+        let opcion=|valor:&str,texto:&str,actual:&str|format!(r#"<option value="{valor}" {}>{texto}</option>"#,if valor==actual{"selected"}else{""});
+        let comprobantes=if solo_liquidaciones{[("liquidacion","Todas las liquidaciones"),("reembolso","Reembolso a empleado")].into_iter().map(|(v,t)|opcion(v,t,f.comprobante)).collect::<String>()}
+            else if f.liquidaciones{[("","Todos"),("factura","Facturas de compra"),("liquidacion","Liquidaciones de compra"),("reembolso","Reembolso a empleado")].into_iter().map(|(v,t)|opcion(v,t,f.comprobante)).collect::<String>()}else{opcion("","Facturas de compra",f.comprobante)};
+        let destinos=[("","Todos"),("inventario","Inventario (incluye materia prima)"),("materia_prima","Materia prima de recetas"),("activo","Activos vinculados"),("gasto","Gastos y servicios"),("mixta","Compra mixta"),("sin_clasificar","Sin clasificación")].into_iter().map(|(v,t)|opcion(v,t,f.destino)).collect::<String>();
+        format!(r#"<div class="col-12 col-sm-6 col-lg-auto"><label class="form-label" for="comprobante">Comprobante</label><select class="form-select" id="comprobante" name="comprobante">{comprobantes}</select></div><div class="col-12 col-sm-6 col-lg-auto"><label class="form-label" for="destino">Destino de compra</label><select class="form-select" id="destino" name="destino">{destinos}</select></div>"#)
+    }).unwrap_or_default();
+    let columna_destino=if filtros.compras.is_some(){"<th>Destino</th>"}else{""};
     let ver_pagos = matches!(registro, Registro::Compra) && acciones.pagos_compra.is_some();
     let (titulos_estado, cuentas) = if ver_pagos {
         (cartera_proveedores::COLUMNAS_PAGO, r#"<a class="btn btn-outline-primary" href="/proveedores/reportes/cuentas-por-pagar" data-workspace-link="proveedores.reportes.cuentas-por-pagar" data-workspace-label="Cuentas por pagar" data-workspace-forward><i class="bi bi-wallet2 me-1" aria-hidden="true"></i>Cuentas por pagar</a>"#)
@@ -97,23 +115,24 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
       <div class="container-fluid d-flex flex-nowrap flex-md-wrap align-items-center justify-content-between gap-2 gap-md-3">
       <div class="d-flex align-items-center gap-2 gap-md-3 listado-cabecera-titulo"><span class="clientes-icono" aria-hidden="true"><i class="bi {icono}"></i></span>
       <div><h1 class="mb-0 fs-3 fw-semibold">{titulo}</h1><p class="mb-0 text-body-secondary">{subtitulo}</p></div></div>
-      <div class="d-flex flex-nowrap flex-md-wrap align-items-center gap-2 listado-cabecera-acciones">{crear}{opcion_adicional}{seguimiento_cabecera}{bandeja}{cuentas_hospitalarias}</div></div></div>
+      <div class="d-flex flex-nowrap flex-md-wrap align-items-center gap-2 listado-cabecera-acciones">{crear}{liquidaciones}{opcion_adicional}{seguimiento_cabecera}{bandeja}{cuentas_hospitalarias}</div></div></div>
       <div class="app-content"><div class="container-fluid"><div class="card clientes-directorio" data-ajax-list>
       <form action="{ruta}" method="get" class="row g-2 align-items-end m-0 p-3 border-bottom" role="search" data-ajax-search>
         <div class="col-12 col-sm-5 col-lg-4"><label class="form-label" for="q">Buscar</label>
           <input class="form-control" id="q" type="search" name="q" value="{q}" maxlength="120" placeholder="{buscar_texto}"></div>
         <div class="col-6 col-sm-3 col-lg-auto"><label class="form-label" for="desde">Desde</label><input class="form-control" id="desde" type="date" name="desde" value="{desde}"></div>
         <div class="col-6 col-sm-3 col-lg-auto"><label class="form-label" for="hasta">Hasta</label><input class="form-control" id="hasta" type="date" name="hasta" value="{hasta}"></div>
+        {clasificacion}
         <div class="col-auto d-flex flex-wrap gap-2"><input type="hidden" name="per_page" value="{por_pagina}"><button class="btn btn-outline-primary" type="submit">Filtrar</button>{acciones_orden}{limpiar}</div>
         <div class="col-auto">{cuentas}</div>
       </form>
       <div class="px-3 py-2 small text-body-secondary border-bottom">{total} {registros}</div>
       <div class="table-responsive"><table class="table table-hover align-middle mb-0"><caption class="visually-hidden">{titulo}</caption>
-      <thead class="clientes-tabla-cabecera"><tr><th>{numero_titulo}</th><th>Fecha</th><th>{tercero}</th><th class="text-end">Total</th>{titulos_estado}{titulos_auditoria}<th scope="col" class="text-end">Acciones</th></tr></thead><tbody>"#
+      <thead class="clientes-tabla-cabecera"><tr><th>{numero_titulo}</th><th>Fecha</th><th>{tercero}</th>{columna_destino}<th class="text-end">Total</th>{titulos_estado}{titulos_auditoria}<th scope="col" class="text-end">Acciones</th></tr></thead><tbody>"#
     );
     if pagina.documentos.is_empty() {
-        let columnas = if ver_pagos { 12 } else if auditoria_visible { 10 } else { 6 };
-        let mensaje=if filtros.q.is_empty()&&filtros.desde.is_none()&&filtros.hasta.is_none(){"Todavía no hay documentos"}else{"No hay documentos con estos filtros"};
+        let columnas = (if ver_pagos { 12 } else if auditoria_visible { 10 } else { 6 })+usize::from(filtros.compras.is_some());
+        let mensaje=if filtros.q.is_empty()&&filtros.desde.is_none()&&filtros.hasta.is_none()&&filtros.compras.as_ref().is_none_or(|f|f.destino.is_empty()&&(f.comprobante.is_empty()||solo_liquidaciones)){"Todavía no hay documentos"}else{"No hay documentos con estos filtros"};
         write!(html,r#"<tr><td colspan="{columnas}"><div class="text-center clientes-vacio"><span class="clientes-icono mx-auto mb-3" aria-hidden="true"><i class="bi {icono}"></i></span><p class="fw-semibold mb-0">{mensaje}</p></div></td></tr>"#).unwrap();
     }
     for d in &pagina.documentos {
@@ -129,6 +148,23 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
             }
         };
         let mut referencia=String::new();
+        let mut destino_compra=String::new();
+        if filtros.compras.is_some() {
+            let etiqueta=if d.acciones.reembolso{"Reembolso"}else if d.acciones.liquidacion{"Liquidación de compra"}else{"Factura de compra"};
+            let clase=if d.acciones.liquidacion{"text-bg-info"}else{"text-bg-light"};
+            write!(referencia,r#"<span class="badge {clase} d-inline-block mt-1">{etiqueta}</span>"#).unwrap();
+            let destinos:Vec<_>=d.acciones.destinos_compra.split(',').filter(|s|!s.is_empty()).collect();
+            destino_compra.push_str(r#"<td><div class="d-flex flex-wrap gap-1">"#);
+            for destino in &destinos {
+                let (texto,clase)=match *destino{
+                    "inventario"=>("Inventario","text-bg-primary"),"materia_prima"=>("Materia prima","text-bg-info"),
+                    "activo"=>("Activo fijo","text-bg-success"),"gasto"=>("Gasto / servicio","text-bg-secondary"),_=>continue,
+                };
+                write!(destino_compra,r#"<span class="badge {clase}">{texto}</span>"#).unwrap();
+            }
+            if destinos.is_empty(){destino_compra.push_str(r#"<span class="text-body-secondary small">Sin clasificación</span>"#);}
+            destino_compra.push_str("</div></td>");
+        }
         if let Some(clave)=&d.acciones.clave_compra {
             write!(referencia,r#"<small class="d-block fw-normal text-body-secondary text-break">Clave: {}</small>"#,escapar(clave)).unwrap();
         }
@@ -149,6 +185,7 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
         if let Some(sri)=d.acciones.estado_sri.as_deref().filter(|_| d.acciones.mostrar_estado_sri) {
             let (etiqueta,clase)=super::sri::etiqueta(sri);
             write!(estado_adicional,r#"<span class="badge {clase} mt-1">SRI · {}</span>"#,escapar(etiqueta)).unwrap();
+            if ver_pagos && d.acciones.liquidacion{referencia.push_str(&estado_adicional);}
         }
         if d.acciones.asiento.is_some() || d.acciones.reversion.is_some() {
             let numero=d.acciones.asiento.map(|(_,n)|format!("Asiento N.º {n}"));
@@ -164,6 +201,7 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
         }
         let detalle = match registro {
             Registro::Venta => format!("Factura {}",escapar(&d.numero)),
+            Registro::Compra if d.acciones.liquidacion => format!("Liquidación {}",escapar(&d.numero)),
             Registro::Compra => format!("Factura de compra {}",escapar(&d.numero)),
             _ => "Detalle del documento".to_owned(),
         };
@@ -179,13 +217,15 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
         } else {
             write!(celdas, r#"<td><span class="badge rounded-pill {clase}">{estado}</span>{estado_adicional}</td>"#).unwrap();
         }
-        let apertura=if orden {format!(r#"data-workspace-link="compras.ordenes-compra.{}" data-workspace-label="{detalle}" data-workspace-forward"#,d.id)}else{format!(r#"data-ajax-open="{detalle}""#)};
+        let ruta_fila=if d.acciones.liquidacion{super::liquidacion::RUTA}else{ruta};
+        let apertura=if d.acciones.liquidacion{format!(r#"data-workspace-link="proveedores.liquidaciones.{}" data-workspace-label="{detalle}" data-workspace-forward"#,d.id)}
+            else if orden {format!(r#"data-workspace-link="compras.ordenes-compra.{}" data-workspace-label="{detalle}" data-workspace-forward"#,d.id)}else{format!(r#"data-ajax-open="{detalle}""#)};
         write!(
             html,
-            r#"<tr><th scope="row"><a href="{ruta}/{}" {apertura}>{}</a>{referencia}</th><td class="text-nowrap">{}</td><td>{nombre}</td>
+            r#"<tr><th scope="row"><a href="{ruta_fila}/{}" {apertura}>{}</a>{referencia}</th><td class="text-nowrap">{}</td><td>{nombre}</td>{destino_compra}
             <td class="text-end">{}</td>
             {celdas}{auditoria}
-            <td class="text-end"><div class="d-inline-flex gap-1 align-items-center"><a href="{ruta}/{}" class="btn btn-sm btn-outline-secondary accion-fila-icono"
+            <td class="text-end"><div class="d-inline-flex gap-1 align-items-center"><a href="{ruta_fila}/{}" class="btn btn-sm btn-outline-secondary accion-fila-icono"
                 title="Ver detalle" aria-label="{detalle}" {apertura}>
                 <i class="bi bi-eye" aria-hidden="true"></i></a>{menu}</div></td></tr>"#,
             d.id,
@@ -206,8 +246,9 @@ fn paginacion_documentos(ruta: &str, filtros: &Filtros<'_>, pagina: &Pagina) -> 
     let desde = filtros.desde.unwrap_or("");
     let hasta = filtros.hasta.unwrap_or("");
     let por_pagina = filtros.por_pagina;
+    let compras=filtros.compras.as_ref().map(|f|format!("&amp;comprobante={}&amp;destino={}",super::reportes_web::codificar(f.comprobante),super::reportes_web::codificar(f.destino))).unwrap_or_default();
     paginacion_tabla(filtros.pagina,pagina.total,por_pagina,pagina.documentos.len(),
-        |pagina| format!("{ruta}?q={q}&amp;desde={desde}&amp;hasta={hasta}&amp;per_page={por_pagina}&amp;page={pagina}"))
+        |pagina| format!("{ruta}?q={q}&amp;desde={desde}&amp;hasta={hasta}&amp;per_page={por_pagina}{compras}&amp;page={pagina}"))
 }
 
 pub(in crate::modulos) fn paginacion_tabla(p: u64, n: u64, por_pagina: u64, cantidad: usize, enlace: impl Fn(u64) -> String) -> String {
@@ -257,6 +298,24 @@ fn menu_documento(registro:Registro,ruta:&str,d:&Documento,acciones:&Acciones)->
         write!(menu,r#"<a href="{}" class="dropdown-item d-flex gap-2 align-items-center"{apertura}><i class="bi {icono}" aria-hidden="true"></i>{}</a>"#,
             escapar(destino),escapar(etiqueta)).unwrap();
     };
+    if d.acciones.liquidacion {
+        if acciones.cobrar && !d.anulado && acciones.pagos_compra.as_ref().and_then(|p|p.get(&id)).and_then(|p|p.saldo).is_some_and(|s|s>0) {
+            agregar(&mut menu,&format!("/proveedores/pagos/{id}/crear"),"Registrar pago","bi-cash-coin",true);
+        }
+        if let Some((asiento,_))=d.acciones.asiento.filter(|_|acciones.asiento) {
+            agregar(&mut menu,&format!("/contabilidad/asientos/{asiento}"),"Ver asiento","bi-journal-text",true);
+        }
+        if !d.anulado && !d.acciones.reembolso && acciones.retencion && d.acciones.asiento.is_some() {
+            agregar(&mut menu,&format!("/compras/retenciones/crear?origen={id}"),"Generar retención","bi-percent",false);
+        }
+        if acciones.bandeja_sri {
+            agregar(&mut menu,&format!("/tributario/comprobantes-electronicos/liquidaciones/{id}"),"Estado y archivos SRI","bi-file-earmark-check",false);
+        }
+        if acciones.actualizar_liquidacion && !d.anulado && !d.acciones.xml && !matches!(d.acciones.estado_sri.as_deref(),Some("AUTORIZADO"|"ANULADO"|"PENDIENTE_ANULAR")) {
+            agregar(&mut menu,&format!("{}/{id}/anular",super::liquidacion::RUTA),"Anular liquidación","bi-x-circle",false);
+        }
+        return crate::modulos::clientes::presentacion::menu_contextual(&format!("acciones-comercial-{id}"),&menu);
+    }
     if matches!(registro, Registro::Compra) && acciones.cobrar && !d.anulado
         && acciones.pagos_compra.as_ref().and_then(|pagos| pagos.get(&id)).and_then(|p| p.saldo).is_some_and(|saldo| saldo > 0) {
         agregar(&mut menu, &format!("/proveedores/pagos/{id}/crear"), "Registrar pago", "bi-cash-coin", true);
@@ -1190,7 +1249,7 @@ mod pruebas {
             id: 22, numero: "C-22".into(), fecha: "2026-11-01".into(), tercero: "Proveedor".into(),
             subtotal: 10000, impuesto: 0, total: 10000, anulado: false, acciones: DatosAcciones::default(),
         }] };
-        let filtros = Filtros { desde: None, hasta: None, q: "", pagina: 1, por_pagina: 20 };
+        let filtros = Filtros { desde: None, hasta: None, q: "", pagina: 1, por_pagina: 20, compras: None };
         let mostrar = |acciones: &Acciones| listado(Registro::Compra, "/compras/documentos", &filtros, &pagina, acciones);
         let mut acciones = Acciones::default();
         assert!(!mostrar(&acciones).contains("Estado de pago"));
@@ -1233,6 +1292,7 @@ mod pruebas {
             q: "",
             pagina: 1,
             por_pagina: 20,
+            compras: None,
         };
         let mostrar = |documento| {
             listado(

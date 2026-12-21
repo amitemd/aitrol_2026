@@ -6,8 +6,10 @@ use Aitrol\Configuracion\Infrastructure\Persistence\EmpresaModel;
 use App\Models\User;
 use App\Services\ConfiguracionContableInicial;
 use App\Services\EmpresaActiva;
+use App\Services\MotorRust;
 use App\Services\UnidadesInventarioIniciales;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -17,6 +19,18 @@ use Illuminate\Validation\ValidationException;
 
 final class EmpresaInicialController
 {
+    public function consultarRuc(Request $request, MotorRust $motor): JsonResponse
+    {
+        $usuario = $request->user();
+        abort_unless($usuario->activo && ! $usuario->debe_cambiar_clave && $usuario->id_empresa === null, 403);
+
+        $datos = $request->validate([
+            'ruc' => ['required', 'string', 'regex:/\A[0-9]{10}(?:[0-9]{3})?\z/'],
+        ]);
+
+        return response()->json($motor->consultarCatastro($datos['ruc']));
+    }
+
     public function store(Request $request, EmpresaActiva $empresaActiva, ConfiguracionContableInicial $contabilidad, UnidadesInventarioIniciales $unidades): RedirectResponse
     {
         if ($request->user()->id_empresa !== null) {

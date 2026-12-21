@@ -1,5 +1,21 @@
 # Matriz de paridad HTTP
 
+## Idioma y alta inicial de empresa
+
+| Ruta nativa | Evidencia |
+| --- | --- |
+| POST `/idioma` | Selector de seis idiomas que aplica el cambio sin botón adicional en acceso, registro y cambio de contraseña. |
+| POST `/empresa-inicial/consultar-ruc` | Comparte la búsqueda en Rust con la vista de referencia. La validación admite 10 o 13 dígitos, comprueba la sesión y la ausencia de empresa, y devuelve los datos del índice local sin registrar una empresa. Las pruebas de referencia cubren resultado encontrado, catastro ausente, motor no disponible y acceso restringido. La regresión HTTP de Rust aprobó en 1,36 s en PostgreSQL descartable. |
+| GET `/` (registro inicial) | Consulta al perder foco, campos básicos y sección opcional, estado de la consulta y detalle del catastro. Cinco pruebas PHP de acceso, idioma y consulta aprobadas en SQLite descartable. |
+
+## Compras unificadas por comprobante y destino · 21 de diciembre de 2026
+
+| Ruta nativa | Evidencia |
+| --- | --- |
+| GET `/compras/documentos` con `comprobante`, `destino`, fechas, búsqueda y paginación | Listado y conteo de facturas y liquidaciones autorizadas; inventario y materia prima de recetas, activos vinculados, gastos no capitalizados, compras mixtas y filtros combinados. |
+| GET `/proveedores/documentos/liquidaciones-de-compra` | Reutiliza la lista nativa, con permiso propio y documentos de liquidación. Entrada de menú bajo Compras. |
+| Acciones de cada comprobante | Enlaces según tipo al documento, SRI, asiento, pago, retención y anulación. La prueba PostgreSQL verificó aislamiento, permisos, paginación y ausencia de asientos adicionales por consulta en 9,45 s (referencia) y 9,38 s (nombres físicos nativos). |
+
 ## Consolidación financiera · 21 de diciembre de 2026
 
 | Ruta nativa | Evidencia |

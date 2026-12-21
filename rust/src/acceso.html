@@ -41,15 +41,14 @@
         </aside>
         <section class="access-main" aria-labelledby="access-title">
             <div class="login-box">
-                <form class="d-flex justify-content-end gap-2 mb-3" method="POST" action="/idioma">
-                    <select class="form-select form-select-sm w-auto" name="idioma" data-select2-url="/selectores/idiomas" data-select2-min="0" data-select2-width="110px" aria-label="{etiqueta_idioma}">{idiomas}</select>
-                    <button type="submit" class="btn btn-sm btn-outline-secondary">{aplicar}</button>
+                <form class="d-flex justify-content-end mb-3" method="POST" action="/idioma" data-access-language-form>
+                    <select class="form-select form-select-sm w-auto" name="idioma" data-select2-notificar data-select2-width="125px" aria-label="{etiqueta_idioma}">{idiomas}</select>
                 </form>
                 {contenido}
             </div>
         </section>
     </main>
-    <script src="/auth-showcase.js?v=galeria-textos" defer></script>
+    <script src="/auth-showcase.js?v=galeria-textos-idioma" defer></script>
     <script src="/adminlte/js/jquery-3.7.1.min.js" defer></script>
     <script src="/adminlte/js/select2-4.0.13.full.min.js" defer></script>
     <script src="/selectores.js?v=20261218-select2" defer></script>

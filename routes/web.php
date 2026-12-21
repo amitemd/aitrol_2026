@@ -46,6 +46,8 @@ Route::middleware(['auth', 'auth.session'])->group(function (): void {
         ->middleware(['empresa', 'throttle:90,1'])->name('auditoria.navegacion');
     Route::view('/panel-anterior', 'dashboard')->middleware('empresa')->name('dashboard.previous');
     Route::post('/empresa-inicial', [EmpresaInicialController::class, 'store'])->middleware('throttle:10,1')->name('empresa.inicial');
+    Route::post('/empresa-inicial/consultar-ruc', [EmpresaInicialController::class, 'consultarRuc'])
+        ->middleware('throttle:30,1')->name('empresa.inicial.consultar-ruc');
     Route::get('/establecer-contrasena', [RecuperacionClaveController::class, 'mostrarCambioInicial'])->name('password.initial');
     Route::post('/establecer-contrasena', [RecuperacionClaveController::class, 'cambiarInicial'])
         ->middleware('throttle:restablecer-clave')->name('password.initial.update');
