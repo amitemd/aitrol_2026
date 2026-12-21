@@ -9,7 +9,7 @@
     </header>
 
     <form method="POST" action="{{ route('empresa.inicial') }}" class="access-form" data-empresa-inicial
-        data-ruc-url="{{ route('empresa.inicial.consultar-ruc') }}"
+        data-ruc-url="{{ route('empresa.inicial.consultar-ruc', [], false) }}"
         data-ruc-invalido="{{ __('Escribe exactamente 10 o 13 dígitos numéricos.') }}"
         data-ruc-buscando="{{ __('Buscando en el catastro del SRI…') }}"
         data-ruc-encontrado="{{ __('Datos encontrados. Revisa la información antes de registrar.') }}"
@@ -17,6 +17,10 @@
         data-ruc-no-encontrado="{{ __('No encontramos ese RUC en las provincias cargadas. Puedes consultar el SRI o completar los datos.') }}"
         data-ruc-no-asociado="{{ __('No encontramos un RUC asociado a esa cédula en las provincias cargadas. Escribe el RUC completo de 13 dígitos.') }}"
         data-ruc-error-consulta="{{ __('No pudimos consultar el catastro. Puedes completar los datos manualmente o volver a intentar.') }}"
+        data-ruc-incompleto="{{ __('Hay archivos del catastro que no se pueden leer. Revisa sus permisos o integridad.') }}"
+        data-ruc-sesion="{{ __('Actualiza la página e inicia sesión nuevamente para consultar el catastro.') }}"
+        data-ruc-servicio="{{ __('La consulta del catastro no está disponible. Revisa el servicio de Aitrol y sus permisos de lectura.') }}"
+        data-ruc-motor-desactualizado="{{ __('Actualiza el ejecutable de Aitrol Rust para habilitar la consulta del catastro.') }}"
         data-ruc-requiere-completo="{{ __('Para registrar la empresa necesitas el RUC de 13 dígitos.') }}">
         @csrf
         <div class="access-field">

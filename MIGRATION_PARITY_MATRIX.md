@@ -1,5 +1,11 @@
 # Matriz de paridad HTTP
 
+## Consulta resiliente del catastro SRI
+
+| Ruta nativa | Evidencia |
+| --- | --- |
+| POST `/empresa-inicial/consultar-ruc` | Una provincia ilegible no impide encontrar el RUC en otra provincia. Si la consulta es incompleta, la respuesta indica las provincias afectadas. La regresión HTTP PostgreSQL aprobó en 1,93 s, incluidos sesión, origen, consulta parcial y ausencia de escrituras. La referencia Laravel fija la raíz del proyecto y distingue un ejecutable que aún desconoce el comando de consulta. |
+
 ## Idioma y alta inicial de empresa
 
 | Ruta nativa | Evidencia |

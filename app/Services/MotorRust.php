@@ -4,6 +4,7 @@ namespace App\Services;
 
 use Illuminate\Contracts\Process\ProcessResult;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
 use RuntimeException;
 use SensitiveParameter;
@@ -13,21 +14,42 @@ final class MotorRust
     /** @return array<string, mixed> */
     public function consultarCatastro(string $ruc): array
     {
-        $binario = config('app.rust_binario') ?: '/usr/local/bin/aitrol-rust';
-
-        try {
-            $resultado = Process::path(base_path())->timeout(10)
-                ->input(json_encode(['ruc' => $ruc], JSON_THROW_ON_ERROR))
-                ->run([$binario, 'catastro-sri', 'consultar']);
-        } catch (RuntimeException) {
-            abort(503, 'No pudimos consultar el catastro.');
+        $configurado = config('app.rust_binario');
+        $candidatos = array_unique(array_filter([$configurado, '/usr/local/bin/aitrol-rust', '/usr/local/bin/aitrol']));
+        $binarios = array_filter($candidatos, fn (string $archivo): bool => is_file($archivo) && is_executable($archivo));
+        if ($binarios === []) {
+            $binarios = [$configurado ?: '/usr/local/bin/aitrol-rust'];
         }
 
-        abort_unless($resultado->successful(), 503, 'No pudimos consultar el catastro.');
-        $datos = json_decode($resultado->output(), true);
-        abort_unless(is_array($datos) && in_array($datos['estado'] ?? null, ['encontrado', 'sin_catastro', 'no_encontrado'], true), 503, 'No pudimos consultar el catastro.');
+        $motorDesactualizado = false;
+        foreach ($binarios as $binario) {
+            try {
+                $resultado = Process::path(base_path())->timeout(10)
+                    ->env(['AITROL_PROJECT_ROOT' => base_path()])
+                    ->input(json_encode(['ruc' => $ruc], JSON_THROW_ON_ERROR))
+                    ->run([$binario, 'catastro-sri', 'consultar']);
+            } catch (RuntimeException) {
+                Log::warning('No se pudo iniciar el motor Rust para consultar el catastro SRI.', ['binario' => $binario]);
 
-        return $datos;
+                continue;
+            }
+            if (! $resultado->successful()) {
+                $motorDesactualizado = $motorDesactualizado || str_contains($resultado->errorOutput(), 'Usa: aitrol catastro-sri ayuda')
+                    || str_contains($resultado->errorOutput(), 'Comando desconocido');
+                Log::warning('El motor Rust no pudo consultar el catastro SRI.', ['binario' => $binario, 'codigo' => $resultado->exitCode()]);
+
+                continue;
+            }
+            $datos = json_decode($resultado->output(), true);
+            if (is_array($datos) && in_array($datos['estado'] ?? null, ['encontrado', 'sin_catastro', 'no_encontrado', 'catastro_incompleto'], true)) {
+                return $datos;
+            }
+            Log::warning('El motor Rust devolvió una respuesta de catastro incompatible.', ['binario' => $binario]);
+        }
+        if ($motorDesactualizado) {
+            return ['estado' => 'motor_desactualizado'];
+        }
+        abort(503, 'No pudimos consultar el catastro.');
     }
 
     public function disponible(): bool

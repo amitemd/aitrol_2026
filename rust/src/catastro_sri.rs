@@ -141,6 +141,7 @@ pub(crate) struct Ficha {
 pub(crate) struct Consulta {
     pub ficha: Option<Ficha>,
     pub provincias: usize,
+    pub provincias_con_error: Vec<&'static str>,
 }
 
 fn invalido(mensaje: impl Into<String>) -> io::Error {
@@ -507,29 +508,44 @@ pub(crate) fn buscar(dir: &Path, ruc: &str) -> io::Result<Consulta> {
     let mut consulta = Consulta {
         ficha: None,
         provincias: 0,
+        provincias_con_error: Vec::new(),
     };
     let mut mejor = (u8::MAX, u32::MAX, u64::MAX);
     for provincia in PROVINCIAS {
         let (mut archivo, cantidad) = match abrir_indice(&indice(dir, provincia)) {
             Ok(indice) => indice,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
+            Err(error) => {
+                eprintln!("Catastro SRI: no se pudo abrir el índice de {provincia}: {error}");
+                consulta.provincias_con_error.push(provincia);
+                continue;
+            }
+        };
+        let datos = match buscar_indice(&mut archivo, cantidad, numero) {
+            Ok(None) => {
+                consulta.provincias += 1;
+                continue;
+            }
+            Ok(Some(Value::Object(datos))) => datos,
+            Ok(Some(_)) => {
+                eprintln!("Catastro SRI: registro inválido en {provincia}");
+                consulta.provincias_con_error.push(provincia);
+                continue;
+            }
+            Err(error) => {
+                eprintln!("Catastro SRI: no se pudo leer el índice de {provincia}: {error}");
+                consulta.provincias_con_error.push(provincia);
+                continue;
+            }
         };
         consulta.provincias += 1;
-        let Some(datos) = buscar_indice(&mut archivo, cantidad, numero)? else {
-            continue;
-        };
-        let (orden, numero) = prioridad(
-            datos
-                .as_object()
-                .ok_or_else(|| invalido("El registro no es válido."))?,
-        );
+        let (orden, numero) = prioridad(&datos);
         let dias = dias_desde_carga(&archivo);
         let calidad = (orden, numero, dias.unwrap_or(u64::MAX));
         if calidad < mejor {
             mejor = calidad;
             consulta.ficha = Some(Ficha {
-                datos,
+                datos: Value::Object(datos),
                 fuente: provincia,
                 dias_desde_carga: dias,
             });
@@ -540,11 +556,20 @@ pub(crate) fn buscar(dir: &Path, ruc: &str) -> io::Result<Consulta> {
 
 pub(crate) fn consultar_json(dir: &Path, ruc: &str) -> io::Result<Value> {
     let consulta = buscar(dir, ruc)?;
-    Ok(match consulta.ficha {
-        Some(ficha) => serde_json::json!({"estado":"encontrado", "datos": ficha.formulario(ruc), "provincias": consulta.provincias}),
-        None if consulta.provincias == 0 => serde_json::json!({"estado":"sin_catastro", "provincias": 0}),
-        None => serde_json::json!({"estado":"no_encontrado", "provincias": consulta.provincias}),
-    })
+    let estado = match &consulta.ficha {
+        Some(_) => "encontrado",
+        None if !consulta.provincias_con_error.is_empty() => "catastro_incompleto",
+        None if consulta.provincias == 0 => "sin_catastro",
+        None => "no_encontrado",
+    };
+    let mut respuesta = serde_json::json!({"estado": estado, "provincias": consulta.provincias});
+    if !consulta.provincias_con_error.is_empty() {
+        respuesta["provincias_con_error"] = serde_json::json!(consulta.provincias_con_error);
+    }
+    if let Some(ficha) = consulta.ficha {
+        respuesta["datos"] = ficha.formulario(ruc);
+    }
+    Ok(respuesta)
 }
 
 fn descargar(dir: &Path, provincia: &str) -> io::Result<(usize, u64)> {
@@ -614,6 +639,8 @@ pub(crate) fn ejecutar(argumentos: impl Iterator<Item = OsString>) -> io::Result
         }
         [accion] if accion == "estado" => {
             let mut total = 0;
+            let mut errores = 0;
+            println!("Directorio del catastro: {}", dir.display());
             for provincia in PROVINCIAS {
                 match abrir_indice(&indice(&dir, provincia)) {
                     Ok((archivo, registros)) => {
@@ -628,10 +655,14 @@ pub(crate) fn ejecutar(argumentos: impl Iterator<Item = OsString>) -> io::Result
                     Err(error) if error.kind() == io::ErrorKind::NotFound => {
                         println!("{}: pendiente", provincia.replace('_', " "))
                     }
-                    Err(error) => eprintln!("{provincia}: {error}"),
+                    Err(error) => {
+                        errores += 1;
+                        eprintln!("{provincia}: {error}");
+                    }
                 }
             }
             println!("Cobertura: {total}/{} provincias.", PROVINCIAS.len());
+            println!("Provincias con errores de lectura: {errores}.");
         }
         [accion, nombre, ruta] if accion == "cargar" => {
             let provincia = provincia(&nombre.to_string_lossy())?;
@@ -698,6 +729,37 @@ mod pruebas {
         ] {
             assert_eq!(ruc_consulta(invalido), None);
         }
+    }
+
+    #[test]
+    fn una_provincia_con_indice_danado_no_impide_consultar_las_demas() {
+        let dir = temporal(&std::env::temp_dir(), "aitrol-catastro-incompleto").unwrap();
+        fs::create_dir(&dir).unwrap();
+        let origen = dir.join("catastro.txt");
+        fs::write(&origen, "NUMERO_RUC|RAZON_SOCIAL\n0912345678001|EMPRESA DE PRUEBA\n").unwrap();
+        cargar(&dir, "Guayas", &origen).unwrap();
+        fs::write(indice(&dir, "Azuay"), b"AITRUC00").unwrap();
+        let corrupto = Registro { prioridad: (0, 1), datos: b"json invalido".to_vec() };
+        escribir_indice(&indice(&dir, "Pichincha"), [(912_345_678_001u64, corrupto)].into()).unwrap();
+
+        let encontrado = consultar_json(&dir, "0912345678001").unwrap();
+        assert_eq!(encontrado["estado"], "encontrado");
+        assert_eq!(encontrado["datos"]["campos"]["razon_social"], "EMPRESA DE PRUEBA");
+        assert_eq!(encontrado["provincias"], 1);
+        assert_eq!(encontrado["provincias_con_error"], serde_json::json!(["Azuay", "Pichincha"]));
+        let sin_resultado = consultar_json(&dir, "9999999999999").unwrap();
+        assert_eq!(sin_resultado["estado"], "catastro_incompleto");
+        assert_eq!(sin_resultado["provincias"], 2);
+        assert_eq!(sin_resultado["provincias_con_error"], serde_json::json!(["Azuay"]));
+
+        fs::remove_file(indice(&dir, "Guayas")).unwrap();
+        fs::remove_file(indice(&dir, "Pichincha")).unwrap();
+        let inaccesible = consultar_json(&dir, "0912345678001").unwrap();
+        assert_eq!(inaccesible["estado"], "catastro_incompleto");
+        assert_eq!(inaccesible["provincias"], 0);
+        fs::remove_file(indice(&dir, "Azuay")).unwrap();
+        fs::remove_file(origen).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 
     #[test]

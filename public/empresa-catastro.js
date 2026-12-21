@@ -68,9 +68,29 @@ if (empresaForm) {
                 body: cuerpo,
                 signal: controller.signal,
             });
-            if (!respuesta.ok) throw new Error('Consulta no disponible');
+            if (controller.signal.aborted || rucInput.value.trim() !== identificacion) return;
+            if (respuesta.redirected || [401, 403, 419].includes(respuesta.status)) {
+                mensaje(empresaForm.dataset.rucSesion, 'error');
+                return;
+            }
+            if (!respuesta.ok) {
+                if (respuesta.status === 503) {
+                    const fallo = await respuesta.json().catch(() => null);
+                    if (controller.signal.aborted || rucInput.value.trim() !== identificacion) return;
+                    if (fallo?.estado === 'motor_desactualizado') {
+                        mensaje(empresaForm.dataset.rucMotorDesactualizado || empresaForm.dataset.rucServicio, 'error');
+                        return;
+                    }
+                }
+                mensaje([404, 405, 500, 502, 503, 504].includes(respuesta.status)
+                    ? empresaForm.dataset.rucServicio : empresaForm.dataset.rucErrorConsulta, 'error');
+                return;
+            }
             const resultado = await respuesta.json();
             if (controller.signal.aborted || rucInput.value.trim() !== identificacion) return;
+            const provinciasConError = (resultado.provincias_con_error ?? []).map(provincia => provincia.replaceAll('_', ' '));
+            const avisoIncompleto = provinciasConError.length
+                ? `${empresaForm.dataset.rucIncompleto} (${provinciasConError.join(', ')})` : '';
             if (resultado.estado === 'encontrado') {
                 const ficha = resultado.datos;
                 rucInput.value = ficha.ruc;
@@ -94,11 +114,13 @@ if (empresaForm) {
                     opcionales.open = true;
                 }
                 const texto = ficha.estado ? `${empresaForm.dataset.rucEncontrado} (${ficha.estado})` : empresaForm.dataset.rucEncontrado;
-                mensaje(texto, 'success');
+                mensaje([texto, avisoIncompleto].filter(Boolean).join(' '), 'success');
             } else {
                 if (resultado.estado === 'sin_catastro') {
                     const texto = identificacion.length === 10 ? `${empresaForm.dataset.rucSinCatastro} ${empresaForm.dataset.rucRequiereCompleto}` : empresaForm.dataset.rucSinCatastro;
                     mensaje(texto);
+                } else if (resultado.estado === 'catastro_incompleto') {
+                    mensaje(avisoIncompleto || empresaForm.dataset.rucIncompleto, 'error');
                 } else {
                     consultado = identificacion;
                     mensaje(identificacion.length === 10 ? empresaForm.dataset.rucNoAsociado : empresaForm.dataset.rucNoEncontrado);

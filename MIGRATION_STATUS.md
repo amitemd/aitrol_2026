@@ -1,5 +1,11 @@
 # Estado de la migración
 
+## Diagnóstico y continuidad de la consulta del catastro SRI
+
+El registro inicial conserva la consulta en los índices locales cuando una provincia contiene un índice ilegible o dañado. Si encuentra el RUC, completa los campos disponibles e informa las provincias con errores. Si no encuentra el RUC y hubo errores de lectura, identifica la consulta como incompleta. El comando de estado indica la ruta de los índices y contabiliza los errores de apertura. La vista Laravel invoca Rust con la raíz explícita de la instalación, comprueba los ejecutables disponibles y distingue el motor desactualizado cuando el comando de consulta aún no existe.
+
+En la instalación de pruebas se confirmó la cobertura de 24/24 provincias y el rechazo del comando `catastro-sri consultar` por un ejecutable anterior. Se requiere publicar el binario actualizado para utilizar la consulta desde la pantalla existente. Las 165 pruebas ordinarias Rust aprobaron. La prueba HTTP en PostgreSQL descartable verificó un RUC encontrado y una búsqueda incompleta con un índice provincial dañado, los permisos y la ausencia de escrituras en empresa (1,93 s). Las dos pruebas PHP específicas aprobaron con 21 aserciones, incluido el diagnóstico del ejecutable anterior.
+
 ## Selector de idioma y registro inicial de empresa
 
 Las pantallas de acceso aplican la selección de idioma automáticamente. La vista nativa incluye los seis idiomas disponibles en el selector y envía el formulario al cambiar de opción. La vista de referencia Laravel recupera el registro con RUC y razón social, datos opcionales desplegables y consulta al perder el foco. La consulta utiliza los mismos índices locales de Rust mediante el comando `catastro-sri consultar`, con autorización de usuario activo sin empresa y sin cambio inicial de contraseña pendiente. La consulta también muestra los datos encontrados y permite completar manualmente los campos cuando el catastro no está disponible.

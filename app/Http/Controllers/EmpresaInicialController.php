@@ -28,7 +28,9 @@ final class EmpresaInicialController
             'ruc' => ['required', 'string', 'regex:/\A[0-9]{10}(?:[0-9]{3})?\z/'],
         ]);
 
-        return response()->json($motor->consultarCatastro($datos['ruc']));
+        $resultado = $motor->consultarCatastro($datos['ruc']);
+
+        return response()->json($resultado, $resultado['estado'] === 'motor_desactualizado' ? 503 : 200);
     }
 
     public function store(Request $request, EmpresaActiva $empresaActiva, ConfiguracionContableInicial $contabilidad, UnidadesInventarioIniciales $unidades): RedirectResponse

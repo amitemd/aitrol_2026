@@ -79,7 +79,8 @@ pub fn empresa_inicial(
     write!(contenido, r#"<form method="post" action="/empresa-inicial" class="access-form" data-empresa-inicial
         data-ruc-url="/empresa-inicial/consultar-ruc" data-ruc-invalido="{}" data-ruc-buscando="{}"
         data-ruc-encontrado="{}" data-ruc-sin-catastro="{}" data-ruc-no-encontrado="{}"
-        data-ruc-no-asociado="{}" data-ruc-error-consulta="{}" data-ruc-requiere-completo="{}">"#,
+        data-ruc-no-asociado="{}" data-ruc-error-consulta="{}" data-ruc-incompleto="{}"
+        data-ruc-sesion="{}" data-ruc-servicio="{}" data-ruc-requiere-completo="{}">"#,
         texto(idioma, "Escribe exactamente 10 o 13 dígitos numéricos."),
         texto(idioma, "Buscando en el catastro del SRI…"),
         texto(idioma, "Datos encontrados. Revisa la información antes de registrar."),
@@ -87,6 +88,9 @@ pub fn empresa_inicial(
         texto(idioma, "No encontramos ese RUC en las provincias cargadas. Puedes consultar el SRI o completar los datos."),
         texto(idioma, "No encontramos un RUC asociado a esa cédula en las provincias cargadas. Escribe el RUC completo de 13 dígitos."),
         texto(idioma, "No pudimos consultar el catastro. Puedes completar los datos manualmente o volver a intentar."),
+        texto(idioma, "Hay archivos del catastro que no se pueden leer. Revisa sus permisos o integridad."),
+        texto(idioma, "Actualiza la página e inicia sesión nuevamente para consultar el catastro."),
+        texto(idioma, "La consulta del catastro no está disponible. Revisa el servicio de Aitrol y sus permisos de lectura."),
         texto(idioma, "Para registrar la empresa necesitas el RUC de 13 dígitos.")
     ).unwrap();
     for campo in crate::modulos::empresas::CAMPOS {
@@ -169,7 +173,7 @@ pub fn empresa_inicial(
         texto(idioma, "Cerrar sesión")
     )
     .unwrap();
-    pagina(idioma, &titulo, &contenido, r#"<script src="/empresa-catastro.js?v=2" defer></script>"#)
+    pagina(idioma, &titulo, &contenido, r#"<script src="/empresa-catastro.js?v=3" defer></script>"#)
 }
 
 pub fn cambio_inicial(
