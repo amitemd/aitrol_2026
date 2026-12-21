@@ -509,6 +509,21 @@ fn ficha(
     }
     html.push_str("</div>");
     vigencia::acciones(&mut html, s, tipo, &d, &ruta);
+    if tipo.codigo == "04" && !tipo.recibido() && !d.anulado {
+        let reposiciones = d.fiscal["nota_credito_reposiciones"].as_array().map_or(0, Vec::len);
+        if reposiciones > 0 {
+            let (clase, mensaje) = if aplicacion_pendiente(tipo, &d.fiscal) {
+                if estado == Some("AUTORIZADO") && d.autorizado.is_some() {
+                    ("warning", "La nota está autorizada. Aplica la nota para completar el reingreso de mercadería al inventario y su asiento contable.")
+                } else {
+                    ("info", "Devolución de mercadería pendiente. Se reingresará a la bodega original cuando el SRI autorice la nota y Aitrol confirme la aplicación.")
+                }
+            } else {
+                ("success", "Devolución de mercadería aplicada. Consulta el kardex del producto para ver la entrada y la existencia actualizada.")
+            };
+            write!(html,r#"<div class="card-footer"><div class="alert alert-{clase} mb-0" role="status"><i class="bi bi-box-seam me-1"></i>{mensaje}</div></div>"#).unwrap();
+        }
+    }
     let tiene_acciones = !tipo.recibido() && !d.anulado
         && !d.autorizado()
         && !d.clave.is_empty()
@@ -516,7 +531,7 @@ fn ficha(
             || tipo.guia() && s.cuenta.permiso(tipo.permiso, "escribir"));
     if !d.anulado && estado == Some("AUTORIZADO") && d.autorizado.is_some() && aplicacion_pendiente(tipo,&d.fiscal)
         && s.cuenta.permiso(tipo.permiso,"actualizar") {
-        write!(html,r#"<div class="card-footer"><form method="post" action="{ruta}/accion/aplicar"><button class="btn btn-primary">Aplicar nota autorizada</button></form></div>"#).unwrap();
+        write!(html,r#"<div class="card-footer"><form method="post" action="{ruta}/accion/aplicar" data-ajax-action data-ajax-urlencoded data-ajax-destino="{ruta}"><button class="btn btn-primary">Aplicar nota autorizada</button></form></div>"#).unwrap();
     }
     if tiene_acciones {
         html.push_str(r#"<div id="acciones-sri" class="card-footer d-flex gap-2 flex-wrap">"#);
@@ -939,9 +954,9 @@ async fn accion_documento(estado:Estado,headers:HeaderMap,tipo:String,id:u64,acc
             if matches!(d.estado.as_deref(),Some("ANULADO" | "PENDIENTE_ANULAR" | "VIGENCIA_NO_AUTORIZADO")) {
                 return Err(Error::Conflicto("Revisa la vigencia fiscal del comprobante antes de continuar."));
             }
-            if d.autorizado() && !(accion=="consultar" && d.autorizado.is_none()) {
+            if d.autorizado() && !(matches!(accion.as_str(),"consultar" | "reprocesar") && d.autorizado.is_none()) {
                 aplicar_nota = d.autorizado.is_some() && aplicacion_pendiente(tipo,&d.fiscal)
-                    && matches!(accion.as_str(),"aplicar" | "consultar");
+                    && matches!(accion.as_str(),"aplicar" | "consultar" | "reprocesar");
                 return Ok("El comprobante ya está autorizado.");
             }
             if accion=="aplicar" { return Err(Error::Conflicto("Espera la autorización del SRI antes de aplicar la nota.")); }
@@ -956,7 +971,7 @@ async fn accion_documento(estado:Estado,headers:HeaderMap,tipo:String,id:u64,acc
                 }
                 return Ok("XML firmado.");
             }
-            let enviar = accion == "reprocesar";
+            let enviar = accion == "reprocesar" && !d.autorizado();
             if enviar {
                 if d.regenerado_pendiente() {
                     return Err(Error::Conflicto("Vuelve a firmar el XML regenerado antes de procesar el envío."));
@@ -1008,13 +1023,21 @@ async fn accion_documento(estado:Estado,headers:HeaderMap,tipo:String,id:u64,acc
                 recepcion.intercambios = consulta.intercambios;
             }
             let texto = sri::etiqueta(recepcion.estado).0;
+            let consultar_nota = tipo.codigo == "04" && recepcion.estado == "RECEPCION_CONFIRMADA" && aplicacion_pendiente(tipo,&d.fiscal);
             registrar(db,&s,tipo,id,recepcion)?;
+            if consultar_nota {
+                let mut respuesta = sri::consultar(&d.clave,tipo.xml,#[cfg(test)] configuracion.sri_simulado.as_deref());
+                if let Some(estado) = esperar(Some("RECEPCION_CONFIRMADA"),&respuesta) { respuesta.estado=estado; }
+                aplicar_nota = respuesta.estado == "AUTORIZADO" && respuesta.xml.is_some();
+                let texto = sri::etiqueta(respuesta.estado).0;
+                registrar(db,&s,tipo,id,respuesta)?;
+                return Ok(texto);
+            }
             Ok(texto)
         });
         let resultado = resultado.and_then(|mensaje| error_pre_envio.map_or(Ok(mensaje), Err)).and_then(|mensaje| {
             if aplicar_nota {
-                if tipo.codigo=="05" {super::nota_debito::aplicar(db,&s,id)?;} else {nota_credito::aplicar(db,&s,id)?;}
-                return Ok("Nota autorizada y aplicada al estado de cuenta.");
+                return aplicar_nota_autorizada(db,&s,tipo,id);
             }
             Ok(mensaje)
         });
@@ -1046,6 +1069,16 @@ async fn accion_documento(estado:Estado,headers:HeaderMap,tipo:String,id:u64,acc
 fn aplicacion_pendiente(tipo:Tipo,fiscal:&Value)->bool {
     if tipo.recibido() { return false; }
     match tipo.codigo {"04"=>fiscal["nota_credito_aplicada"]=="0","05"=>fiscal["nota_debito_aplicada"]=="0",_=>false}
+}
+
+fn aplicar_nota_autorizada(db: &mut Conexion, s: &Sesion, tipo: Tipo, id: u64) -> Result<&'static str, Error> {
+    if tipo.codigo == "05" {
+        super::nota_debito::aplicar(db,s,id)?;
+        Ok("Nota autorizada y aplicada al estado de cuenta.")
+    } else {
+        nota_credito::aplicar(db,s,id)?;
+        Ok("Nota autorizada y aplicada al estado de cuenta. Las devoluciones registradas se reflejan en inventario y contabilidad.")
+    }
 }
 
 async fn archivo(

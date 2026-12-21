@@ -8,6 +8,10 @@ use super::{
 };
 use crate::persistencia::{Conexion, Consulta};
 
+pub(super) fn revision_vigente(datos: &Value) -> bool {
+    datos["rust_revision"] == true && datos["version"] == 4
+}
+
 pub struct Tarea {
     pub id: String,
     pub archivo: String,
@@ -136,6 +140,9 @@ fn preparar_en(
     let mut categorias = BTreeMap::new();
     let mut stock = 0;
     let mut invalidas = 0;
+    let mut iva_pendiente = 0;
+    let mut iva_por_completar = 0;
+    let tarifas = tarifas_importacion(db, empresa)?;
     let mut incidencias = Vec::new();
     for (indice, fila) in filas.iter().enumerate() {
         let apertura = match validar_fila(fila) {
@@ -148,10 +155,23 @@ fn preparar_en(
                 continue;
             }
         };
+        let iva = match super::iva::resolver(fila, &tarifas) {
+            Ok(iva) => iva,
+            Err(error) => {
+                invalidas += 1;
+                if incidencias.len() < 15 {
+                    incidencias.push(json!({"fila": indice + 1, "motivo": error}));
+                }
+                continue;
+            }
+        };
         let codigo = fila["codigo"].to_uppercase();
-        if id_producto_por_codigo(db, empresa, &codigo)?.is_some() {
+        if let Some((_, iva_actual)) = producto_por_codigo(db, empresa, &codigo)? {
+            if iva_actual.is_none() && iva.is_some() { iva_por_completar += 1; }
+            if iva_actual.is_none() && iva.is_none() { iva_pendiente += 1; }
             continue;
         }
+        if iva.is_none() { iva_pendiente += 1; }
         let con_stock = apertura.0 > 0;
         stock += usize::from(con_stock);
         for (campo, tabla) in [
@@ -172,7 +192,7 @@ fn preparar_en(
     }
     let marca = super::super::persistencia::marca(db);
     let datos = json!({"rust_filas":filas, "rust_revision":true, "categorias":categorias, "filas_existencias":stock,
-        "filas_invalidas":invalidas,"incidencias":incidencias,"version":3}).to_string();
+        "filas_invalidas":invalidas,"incidencias":incidencias,"iva_pendiente":iva_pendiente,"iva_por_completar":iva_por_completar,"version":4}).to_string();
     db.exec_drop(&format!("UPDATE inv_importaciones SET preparacion = ?, total = ?, estado = 'por_confirmar', updated_at = {marca}
         WHERE id = ? AND id_empresa = ? AND estado IN ('preparando','por_confirmar')"), (datos, filas.len(), id, empresa))?;
     Ok(())
@@ -222,7 +242,7 @@ pub fn confirmar(
         };
         let filas: Vec<Fila> = serde_json::from_value(datos["rust_filas"].clone())
             .map_err(|_| mysql::Error::IoError(std::io::Error::other("Preparación inválida")))?;
-        if datos["rust_revision"] != true || formulario.get("revalidar").is_some_and(|s| s == "1") {
+        if !revision_vigente(&datos) || formulario.get("revalidar").is_some_and(|s| s == "1") {
             preparar_en(db, ambito, usuario, id, &filas)?;
             return Ok(Some(Confirmacion::Revalidada));
         }
@@ -340,7 +360,7 @@ pub fn selecciones(
             }
         }
     }
-    if datos["filas_existencias"].as_u64().unwrap_or_default() > 0 && datos["rust_revision"] == true
+    if datos["filas_existencias"].as_u64().unwrap_or_default() > 0 && revision_vigente(datos)
     {
         let campo = "id_bodega_apertura";
         let filtro = if formulario.contains_key(campo) {
@@ -422,10 +442,11 @@ pub fn procesar(
             }
             let apertura = seleccion.map(|s| apertura::validar(db, ambito, s)).transpose()?;
             let catalogos = if clase == Clase::Productos { Catalogos::cargar(db, ambito)? } else { Catalogos::default() };
+            let tarifas = if clase == Clase::Productos { tarifas_importacion(db, ambito)? } else { BTreeMap::new() };
             let (mut nuevas, mut existentes, mut omitidas, mut ingresos) = (0, 0, 0, 0);
             for (indice, fila) in lote.iter().enumerate() {
                 let resultado = match clase {
-                    Clase::Productos => producto(db, ambito, usuario, fila, &catalogos, apertura.as_ref(), id, inicio + indice + 1)?,
+                    Clase::Productos => producto(db, ambito, usuario, fila, &catalogos, &tarifas, apertura.as_ref(), id, inicio + indice + 1)?,
                     Clase::Personas => persona(db, usuario, fila)?,
                 };
                 match resultado {
@@ -630,6 +651,15 @@ fn id_producto_por_codigo(
         "SELECT id FROM inv_productos WHERE id_empresa = ? AND codigo = ?",
         (empresa, codigo),
     )
+}
+
+fn producto_por_codigo(db: &mut Conexion, empresa: u64, codigo: &str) -> mysql::Result<Option<(u64, Option<u64>)>> {
+    db.exec_first("SELECT id,iva_codigo FROM inv_productos WHERE id_empresa = ? AND codigo = ?", (empresa,codigo))
+}
+
+fn tarifas_importacion(db: &mut Conexion, empresa: u64) -> Result<BTreeMap<u64, u64>, Error> {
+    let (hoy, _) = crate::modulos::panel::infraestructura::fecha(db)?;
+    crate::modulos::comercial::venta::tarifas(db, empresa, &hoy).map_err(|_| Error::Base)
 }
 
 fn campo(fila: &Fila, clave: &str, max: usize) -> Option<String> {
@@ -853,6 +883,7 @@ fn producto(
     usuario: u64,
     fila: &Fila,
     catalogos: &Catalogos,
+    tarifas: &BTreeMap<u64, u64>,
     apertura: Option<&Apertura>,
     importacion: &str,
     indice: usize,
@@ -860,8 +891,15 @@ fn producto(
     let Ok((cantidad, costo)) = validar_fila(fila) else {
         return Ok(FilaGuardada::Omitida);
     };
+    let Ok(iva) = super::iva::resolver(fila, tarifas) else {
+        return Ok(FilaGuardada::Omitida);
+    };
     let codigo = fila["codigo"].to_uppercase();
-    if id_producto_por_codigo(db, empresa, &codigo)?.is_some() {
+    if let Some((id, iva_actual)) = producto_por_codigo(db, empresa, &codigo)? {
+        if let Some(iva) = iva.filter(|_| iva_actual.is_none()) {
+            let tiempo = super::super::persistencia::marca(db);
+            db.exec_drop(&format!("UPDATE inv_productos SET iva_codigo=?,id_usuario_modificacion=?,updated_at={tiempo} WHERE id_empresa=? AND id=? AND iva_codigo IS NULL"), (iva,usuario,empresa,id))?;
+        }
         return Ok(FilaGuardada::Existente);
     }
     let nombre = &fila["nombre"];
@@ -912,8 +950,8 @@ fn producto(
     let id_categoria = categoria.as_ref().map(|(id, _, _)| *id);
     let tiempo = super::super::persistencia::marca(db);
     let sql = format!("INSERT INTO inv_productos (id_empresa,codigo,nombre,unidad,id_unidad,categoria,id_categoria,marca,id_marca,tipo_producto,precio_venta,codigo_barras,
-        descripcion,fecha_vencimiento,registro_sanitario,fabricante,codigo_externo,id_producto_externo,sistema_externo,codigo_qr,id_usuario_creacion,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,{tiempo},{tiempo})");
+        descripcion,fecha_vencimiento,registro_sanitario,fabricante,codigo_externo,id_producto_externo,sistema_externo,codigo_qr,iva_codigo,id_usuario_creacion,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,{tiempo},{tiempo})");
     let valores = vec![
         empresa.into(),
         (&codigo).into(),
@@ -935,6 +973,7 @@ fn producto(
         campo(fila, "id_producto_externo", 120).into(),
         campo(fila, "sistema_externo", 100).into(),
         campo(fila, "codigo_qr", 1024).into(),
+        iva.into(),
         usuario.into(),
     ];
     let resultado = insertar(db, &sql, valores)?;
@@ -1020,6 +1059,7 @@ mod pruebas {
         for tabla in [
             "erp_empresas",
             "erp_sucursales",
+            "erp_parametros_fiscales",
             "inv_plantillas_contables",
             "inv_bodegas",
             "co_cuentas",
@@ -1049,9 +1089,10 @@ mod pruebas {
             }
         }
         db.exec_drop("INSERT INTO pg_temp.erp_empresas (id,ruc,razon_social) VALUES (1001,'1111111111001','Prueba'),(1002,'2222222222001','Otra')", ()).unwrap();
+        db.exec_drop("INSERT INTO pg_temp.erp_parametros_fiscales (id_empresa,concepto,codigo,nombre,unidad,valor,vigente_desde,activo) VALUES (1001,'iva','4','IVA general','porcentaje',15,'2020-01-01',TRUE)", ()).unwrap();
         db.exec_drop("INSERT INTO pg_temp.inv_plantillas_contables (id,id_empresa,codigo,nombre,cuentas) VALUES (10,1001,'P','Prueba','{}')", ()).unwrap();
         let productos = super::super::archivo::leer(
-            "Código;Nombre;Unidad;Categoría;Marca;Precio de venta\nA1;Producto;Caja;Instrumental;Marca de prueba;12,25\nA1;Repetido;Caja;Instrumental;Marca de prueba;1".as_bytes(),
+            "Código;Nombre;Unidad;Categoría;Marca;Precio de venta;Tiene IVA\nA1;Producto;Caja;Instrumental;Marca de prueba;12,25;\nA1;Repetido;Caja;Instrumental;Marca de prueba;1;\nIVA2;Producto gravado;Caja;Instrumental;Marca de prueba;20;Sí\nIVA3;Producto sin gravar;Caja;Instrumental;Marca de prueba;20;No\nIVA4;Producto inválido;Caja;Instrumental;Marca de prueba;20;desconocido".as_bytes(),
             false, false).unwrap();
         let id = super::super::identificador().unwrap();
         crear(
@@ -1106,15 +1147,29 @@ mod pruebas {
             .unwrap();
         assert_eq!(
             (tarea.estado.as_str(), tarea.nuevas, tarea.existentes),
-            ("completada", 1, 1)
+            ("completada", 3, 1)
         );
+        assert_eq!(tarea.omitidas, 1);
         let guardado: Option<(String, String)> = db
             .exec_first(
-                "SELECT nombre, CAST(precio_venta AS TEXT) FROM pg_temp.inv_productos",
+                "SELECT nombre, CAST(precio_venta AS TEXT) FROM pg_temp.inv_productos WHERE codigo='A1'",
                 (),
             )
             .unwrap();
         assert_eq!(guardado, Some(("Producto".into(), "12.25".into())));
+        let codigos: Vec<(String, Option<u64>)> = db.exec("SELECT codigo,iva_codigo FROM pg_temp.inv_productos WHERE id_empresa=1001 ORDER BY codigo", ()).unwrap();
+        assert_eq!(codigos, vec![("A1".into(),None),("IVA2".into(),Some(4)),("IVA3".into(),Some(0))]);
+
+        // Reimportar los códigos existentes solo completa el IVA pendiente y conserva el precio.
+        let correccion = super::super::archivo::leer("Código;Nombre;Unidad;Precio de venta;IVA\nA1;Cambio ignorado;Caja;99;No\nIVA2;Cambio ignorado;Caja;99;No".as_bytes(), false, false).unwrap();
+        let nuevo = super::super::identificador().unwrap();
+        crear(&mut db, Clase::Productos, 1001, 2001, &nuevo, "iva.csv", false).unwrap();
+        preparar(&mut db, 1001, 2001, &nuevo, &correccion).unwrap();
+        assert_eq!(preparada(&mut db, 1001, &nuevo).unwrap().unwrap().1["iva_por_completar"], 1);
+        let Some(Confirmacion::Importar(filas, seleccion)) = confirmar(&mut db, 1001, 2001, &nuevo, &HashMap::new()).unwrap() else { panic!("Corrección pendiente") };
+        procesar(&mut db, Clase::Productos, 1001, 2001, &nuevo, &filas, seleccion).unwrap();
+        let guardados: Vec<(String, String, Option<u64>)> = db.exec("SELECT codigo,CAST(precio_venta AS TEXT),iva_codigo FROM pg_temp.inv_productos WHERE id_empresa=1001 ORDER BY codigo", ()).unwrap();
+        assert_eq!(guardados, vec![("A1".into(),"12.25".into(),Some(0)),("IVA2".into(),"20.00".into(),Some(4)),("IVA3".into(),"20.00".into(),Some(0))]);
 
         let id = super::super::identificador().unwrap();
         let personas = [

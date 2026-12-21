@@ -1,5 +1,33 @@
 # Estado de la migración
 
+## IVA de importaciones y devolución de ventas · 20 de diciembre de 2026
+
+Las plantillas nativas de productos y medicamentos incluyen el tratamiento de IVA. Rust admite indicadores afirmativos y negativos, porcentajes vigentes y códigos fiscales explícitos, diferencia la tarifa cero de los tratamientos exento y no objeto y avisa cuando el archivo deja el IVA pendiente. Al volver a importar un producto existente, se completa su IVA pendiente sin duplicar el producto, sus existencias ni su saldo contable de apertura. Los valores ya configurados se conservan.
+
+La nota de crédito de ventas distingue el crédito financiero de la devolución física solicitada. El asiento revierte las cuentas de clientes, ventas e IVA de la factura original en la proporción acreditada. Si se solicita devolución, se registra una entrada en el kardex de la bodega original y se incluyen las partidas de inventario y reversión del costo de ventas en el asiento. Rust aplica la nota cuando obtiene la autorización del SRI al consultar después de recibir el comprobante o al actualizar su vigencia. Una nota autorizada que aún esté pendiente puede aplicarse nuevamente sin duplicar movimientos ni asientos. El historial del producto muestra el estado de la nota y su reingreso.
+
+Verificación sobre PostgreSQL descartable: aprobaron la importación de catálogos con IVA explícito y corrección por código, la importación XLSX de medicamentos con IVA cero, la integración POS y notas de crédito y la prueba integral `rrhh_funciona_en_postgresql` (187,25 s), que incluye notas parciales, totales, espera de autorización y aplicación inmediata tras recibirla. La prueba contable comprobó una devolución con los cargos a inventario y abonos a costo de ventas, una nota con IVA sin devolución que solo revierte cartera, ingreso e impuesto, y la ausencia de entradas o asientos duplicados al reaplicar. Aprobaron también las 160 pruebas ordinarias de Rust (155 del binario y cinco de biblioteca).
+
+## Homologación real SRI y contingencia del punto de venta · 20 de diciembre de 2026
+
+El SRI de certificación (`celcer.sri.gob.ec`, ambiente 1) recibió y autorizó los seis comprobantes generados y firmados por los constructores fiscales nativos de Aitrol, utilizando el certificado vigente facilitado por el usuario. Las seis recepciones devolvieron HTTP 200 y el estado final AUTORIZADO. Se comprobó la coherencia del número de autorización y el SHA-256 de cada XML firmado con la evidencia de envío. La retención recibió confirmación de recepción y obtuvo su autorización mediante una consulta posterior, sin retransmisión. ConsultaComprobante confirmó también la vigencia AUTORIZADO de la factura. Se generaron los seis RIDE PDF a partir de las autorizaciones reales. La clave del certificado se suministró al motor mediante entrada estándar; el procedimiento utilizó únicamente documentos de certificación y archivos locales de evidencia.
+
+| Comprobante | Código | Autorización real de pruebas |
+| --- | --- | --- |
+| Factura | 01 | AUTORIZADO |
+| Liquidación de compra | 03 | AUTORIZADO |
+| Nota de crédito | 04 | AUTORIZADO |
+| Nota de débito | 05 | AUTORIZADO |
+| Guía de remisión | 06 | AUTORIZADO |
+| Retención sobre liquidación | 07 | AUTORIZADO |
+
+El comando nativo `homologar-sri` permite preparar la factura de ejemplo y los documentos derivados, firmar con un certificado por entrada estándar, enviar previa consulta de autorización, consultar la autorización y vigencia y exportar el RIDE. Rechaza claves del ambiente de producción. La evidencia de esta ejecución está en `rust/target/homologacion-sri-real-20261220` (respuestas SOAP, XML autorizados, PDF y resumen de certificación). Referencia oficial: [Ambiente de certificación SRI](https://www.sri.gob.ec/web/intersri/facturacion-electronica).
+
+El POS registra la referencia de la autorización de tarjeta o transferencia, comprueba duplicados por cuenta y conserva el vínculo con el movimiento contable. Dispone de existencias consultadas por bodega, resumen del turno de caja, tickets térmicos de 58 y 80 mm y envío fiscal opcional tras confirmar la venta. La contingencia conserva en el navegador el catálogo consultado y las ventas pendientes por empresa, sucursal y cajero. Durante una desconexión permite capturar cobros en efectivo desde la pantalla abierta, conservar su referencia y sincronizar al restablecer el servicio. Antes de registrar, Rust comprueba la fecha original, caja abierta, contexto, precio, IVA, existencias y pagos. Las incidencias se mantienen pendientes para revisión y los reintentos conservan el identificador original. La apertura de una pantalla nueva durante una desconexión total, los dispositivos físicos específicos y la conexión directa con adquirentes de tarjetas requieren validación o integración adicional.
+
+Aprobaron 159 pruebas ordinarias de Rust (154 del binario y cinco de biblioteca), la prueba de generación de RIDE desde seis autorizaciones reales, la integración POS y comprobantes sobre PostgreSQL descartable (45,69 segundos), las pruebas de persistencia y aislamiento en JavaScript y la simulación de corte y recuperación de red en Edge. La auditoría registra 1.070/1.070 rutas históricas con coincidencia estructural y 2.070 pares nativos de método y patrón. El núcleo funcional de fiscalidad y POS alcanza dos puntos cada uno en el comparativo de 23 capacidades, con 31/46 puntos (67,4 %, 6,74/10). La operación productiva, los supuestos tributarios especiales y los dispositivos de un local real quedan como validaciones operativas.
+
+
 ## Integración fiscal: vigencia, anulaciones, RIDE y devoluciones · 20 de diciembre de 2026
 
 La bandeja tributaria Rust incorpora la consulta oficial de vigencia mediante ConsultaComprobante y distingue seis tipos de emisión y cuatro tipos de comprobantes recibidos. Conserva el XML de autorización histórico junto con las respuestas originales del SRI. Una anulación confirmada prevalece sobre consultas posteriores e impide reenviar o imprimir un RIDE como vigente. Los errores de comunicación conservan el último estado conocido. Las solicitudes y aceptaciones de anulación se realizan en SRI en Línea y se concilian en Aitrol cuando el servicio confirma ANULADO. Referencias: [Ficha técnica de comprobantes electrónicos del SRI, versión 2.32](https://www.sri.gob.ec/web/intersri/facturacion-electronica) y [Resolución NAC-DGERCGC25-00000014](https://www.sri.gob.ec/o/sri-portlet-biblioteca-alfresco-internet/descargar?id=137046a6-787c-47fb-a2d7-176595d292dc&nombre=NAC-DGERCGC25-00000014.pdf).
@@ -121,15 +149,15 @@ El inventario registra 1.000 de las 1.070 entradas HTTP de Laravel con métodos 
 | Etapa | Estado al 20 de diciembre de 2026 | Trabajo restante |
 | --- | --- | --- |
 | 1. Migración a Rust | Inventario HTTP completo, 1.070/1.070 entradas coincidentes (100 %). | Certificación de paridad funcional, visual y operativa de todos los flujos. |
-| 2. Integración SRI | Avanzada. Seis tipos de emisión y cuatro de recepción consultables, XML, firma, autorización, RIDE, conciliación de anulaciones confirmadas, guías de devolución y créditos distribuidos. | Certificación operativa con SRI en ambiente autorizado y casos fiscales especiales de liquidaciones y transporte. |
-| 3. POS | Venta identificada o a consumidor final, catálogo, caja, inventario, cobros combinados, historial, ticket, devolución fiscal y reembolso contabilizado. | Contingencia sin conexión, terminales de pago, impresoras físicas y validación en operación. |
+| 2. Integración SRI | Certificación real del ambiente de pruebas aprobada para los seis tipos emitidos, con XML, firma, recepción, autorización, RIDE y consulta de vigencia. | Validación en producción del contribuyente y casos fiscales especiales de liquidaciones, transporte y gestión de anulaciones en el portal. |
+| 3. POS | Núcleo funcional integrado: venta, caja, stock, cobros, referencias de pago, resumen del turno, tickets, devolución, reembolso y contingencia local sincronizable. | Validación de terminales e impresoras físicas, conexión directa al adquirente y arranque offline completo con acceso seguro. |
 | 4. MRP | Pendiente, con catálogo de productos y reposición planificada. | Listas de materiales, recursos, órdenes de producción, consumo y costeo. |
 | 5. Proyectos | Parcial, con centros de costo y presupuestos de compras. | Expediente de proyectos, tareas, ejecución presupuestaria y rentabilidad. |
 | 6. WMS | Parcial, con bodegas, kárdex, traslados, recepciones y reposición. | Ubicaciones internas, escaneo, lotes y reservas, FEFO, picking y packing. |
 | 7. BI y consolidación | Parcial, con panel empresarial y reportes financieros por empresa. | Modelos de análisis configurables y consolidación de grupos con eliminaciones intercompañía. |
 | 8. Comercio electrónico y portales | Pendiente, con catálogos, CRM y documentos comerciales disponibles. | Tienda, pedidos y pagos en línea, autoservicio de clientes y portal de proveedores. |
 
-La calificación funcional del comparativo de 23 capacidades avanza a 29/46 (6,30/10), al incorporar el POS en nivel parcial. El avance de rutas y de emisión fiscal aporta cobertura técnica. La evaluación integral requiere completar la paridad de los flujos restantes y la comprobación operativa.
+La calificación funcional del comparativo de 23 capacidades avanza a 31/46 (6,74/10), al verificar el núcleo POS y la certificación real de los seis comprobantes SRI. El avance de rutas y de emisión fiscal aporta cobertura técnica. La evaluación integral requiere completar la paridad de los flujos restantes y la comprobación operativa.
 
 ## Motor fiscal nativo y rutas históricas SRI · 20 de diciembre de 2026
 

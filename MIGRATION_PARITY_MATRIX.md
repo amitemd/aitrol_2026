@@ -1,5 +1,27 @@
 # Matriz de paridad HTTP
 
+## IVA de importación y devolución de notas de crédito · 20 de diciembre de 2026
+
+| Flujo | Implementación nativa |
+| --- | --- |
+| `/configuraciones/importaciones/productos` y API de importación de productos | Lee el IVA del Excel o CSV, valida el tratamiento con las tarifas de la empresa, conserva el código fiscal en la ficha y completa el IVA pendiente de productos existentes por código. La revisión informa las filas inválidas y las que quedan pendientes. |
+| `/configuracion/importaciones/datos/medicamentos` | Plantilla con columna de IVA, persistencia del tratamiento y corrección de fichas con IVA pendiente sin repetir existencias de apertura. |
+| `/ventas/documentos/{id}/nota-credito` y API de notas de crédito | Validación explícita de la devolución y de la salida original de inventario. El crédito financiero se aplica aunque la casilla de devolución esté desmarcada. |
+| `/tributario/comprobantes-electronicos/notas-credito/{id}/accion/{accion}` | Tras confirmar la recepción consulta autorización y aplica la nota si el XML autorizado está disponible. La actualización de vigencia recupera igualmente la aplicación pendiente, con kardex y asiento en una transacción idempotente. |
+| `/inventarios/productos/{id}/historial` | Muestra las notas de crédito de ventas, su estado de aplicación, el vínculo al comprobante y el estado del reingreso. |
+
+## POS con contingencia y certificación real del SRI · 20 de diciembre de 2026
+
+| Flujo | Evidencia |
+| --- | --- |
+| GET `/ventas/punto-de-venta/operaciones/{clave}` | Recuperación de operación confirmada por identificador, con aislamiento de empresa, sucursal y cajero. |
+| GET `/ventas/punto-de-venta/cajas/{cierre}/resumen` | Ventas vigentes, apertura, ingresos, egresos y saldo del turno activo. |
+| POST `/ventas/punto-de-venta` | Contexto y fecha de captura, IVA vigente, referencias bancarias únicas, mismo identificador e idempotencia. El navegador conserva las ventas pendientes y sincroniza con Rust. |
+| GET `/ventas/punto-de-venta/productos`, GET `/ventas/punto-de-venta/{id}/ticket` | Existencias por bodega, catálogo guardado y tickets de 58/80 mm. |
+| Comando `homologar-sri` | Generación fiscal nativa, firma con P12, envío restringido a ambiente 1, consulta y RIDE. El SRI real autorizó los seis tipos 01, 03, 04, 05, 06 y 07. |
+
+La prueba POS aprobó en PostgreSQL descartable (45,69 segundos), la captura y recuperación de red se verificó en Edge, y los seis PDF se generaron desde las autorizaciones reales. El inventario conserva 1.070/1.070 entradas Laravel y 2.070 pares nativos.
+
 ## Vigencia y conciliación fiscal · 20 de diciembre de 2026
 
 | Flujo nativo | Implementación |

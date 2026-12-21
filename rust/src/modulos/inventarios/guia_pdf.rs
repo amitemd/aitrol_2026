@@ -4,7 +4,7 @@ use crate::modulos::comercial::xml;
 
 use super::guias::estado_sri;
 
-pub(super) fn generar(
+pub(in crate::modulos) fn generar(
     xml_generado: &str,
     xml_autorizado: Option<&str>,
     estado: &str,

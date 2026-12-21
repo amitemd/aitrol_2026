@@ -36,6 +36,11 @@ const VENTA: &str = "ventas.documentos.index";
 const INVALIDA: Error =
     Error::Conflicto("La factura debe tener un XML autorizado y estar vigente.");
 
+pub(super) fn solicita_reposicion(datos: &Value) -> Result<bool, Error> {
+    if datos["reponer"].is_null() { return Ok(false); }
+    administracion::bandera(&datos["reponer"]).ok_or(Error::Campo("reponer", "Indica si la mercadería será devuelta al inventario."))
+}
+
 fn error_comercial(error: compra::Error) -> Error {
     match error {
         compra::Error::Campo(campo, mensaje) => Error::CampoDetallado(campo, mensaje),
@@ -272,7 +277,8 @@ async fn formulario(
             <header class="card-header"><h1 class="h5 mb-0">Nota de crédito · {}</h1></header><div class="card-body">
             <p class="mb-3">{}</p><div class="row g-3 mb-3"><label class="col-md-4">Alcance<select class="form-select mt-1" name="alcance"><option value="total">Total pendiente</option><option value="parcial">Parcial por cantidad</option></select></label>
             <label class="col-md-8">Motivo <input class="form-control mt-1" name="motivo" maxlength="250" required></label></div>
-            <label class="form-check mb-3"><input class="form-check-input" name="reponer" type="checkbox" value="1" {reponer}> Reingresar al inventario la mercadería devuelta</label>
+            <label class="form-check mb-1"><input class="form-check-input" name="reponer" type="checkbox" value="1" {reponer}> Reingresar al inventario la mercadería devuelta</label>
+            <p class="form-text mb-3">Al autorizarse la nota en el SRI, se devolverán las cantidades acreditadas a su bodega de origen y se revertirá el costo de venta.</p>
             <div class="table-responsive"><table class="table"><thead><tr><th>Detalle</th><th>Disponible</th><th>Cantidad para nota parcial</th></tr></thead><tbody>"#, e(&f.numero),e(&f.tercero));
         let mut hay_saldo = false;
         for l in lineas(db,&a,id)? {
@@ -320,7 +326,7 @@ async fn guardar_respuesta(estado:Estado,headers:HeaderMap,id:Option<u64>,datos:
             if datos["credito_total"]==true&&!s.cuenta.permiso(VENTA,"actualizar") {
                 return Err(Error::Estado(StatusCode::FORBIDDEN));
             }
-            if (datos["reponer"]==true||datos["reponer"]=="1")&&!s.cuenta.permiso("inventarios.movimientos.index","escribir") {
+            if solicita_reposicion(&datos)?&&!s.cuenta.permiso("inventarios.movimientos.index","escribir") {
                 return Err(Error::Estado(StatusCode::FORBIDDEN));
             }
             let id=id.or_else(||administracion::entero(&datos["id_documento_origen"]))
@@ -406,7 +412,7 @@ fn preparar(
         Some("parcial") => false,
         _ => return Err(Error::Campo("alcance", "Selecciona nota total o parcial.")),
     };
-    let restituir = datos["reponer"] == "1" || datos["reponer"] == true;
+    let restituir = solicita_reposicion(datos)?;
     let autorizacion = xml::leer(&f.autorizado).map_err(|_| INVALIDA)?;
     let original = xml::leer(autorizacion.valor("comprobante")).map_err(|_| INVALIDA)?;
     let cabecera = original.hijo("infoFactura").ok_or(INVALIDA)?;
@@ -551,7 +557,7 @@ fn preparar(
     );
     firma::validar_xml(&estado.raiz_proyecto, "notaCredito", &contenido, false)?;
     let fiscal = json!({"clave_acceso":identidad.clave_acceso,"ambiente":ambiente.to_string(),"tipo_emision":"1","xml_generado":contenido,
-        "nota_credito_aplicada":"0", "nota_credito_operacion":operacion, "nota_credito_partidas":partidas,"nota_credito_reposiciones":reposiciones,
+        "nota_credito_aplicada":"0", "nota_credito_reponer":restituir, "nota_credito_operacion":operacion, "nota_credito_partidas":partidas,"nota_credito_reposiciones":reposiciones,
         "nota_credito_lineas":acreditadas.iter().map(|l|(l.origen.id,l.cantidad,l.base,l.iva)).collect::<Vec<_>>()});
     let marca = marca(db);
     let nota = insertar_id(db,&format!("INSERT INTO com_documentos (id_empresa,id_sucursal,modulo,tipo,numero,emisor,id_cliente,tercero,fecha,id_documento_origen,subtotal,impuesto,total,observacion,datos_factura,id_usuario_creacion,created_at,updated_at)
@@ -614,10 +620,10 @@ fn plan_contable(
         let reglas = venta::reglas_venta(db, a.empresa, hoy).map_err(error_comercial)?;
         let costos = filas.as_slice();
         for (indice, l) in lineas.iter().enumerate() {
-            let (Some(operacion), Some(producto), Some(bodega)) =
-                (l.origen.operacion, l.origen.producto, l.origen.bodega)
-            else {
-                continue;
+            let (operacion, producto, bodega) = match (l.origen.operacion, l.origen.producto, l.origen.bodega) {
+                (Some(operacion), Some(producto), Some(bodega)) => (operacion, producto, bodega),
+                (None, _, None) => continue,
+                _ => return Err(Error::Conflicto("La mercadería de la factura no tiene vinculada su salida de inventario. Revisa la trazabilidad antes de devolverla.")),
             };
             let (unitario, cuentas): (u64,Option<String>) = db.exec_first("SELECT m.costo_unitario,COALESCE(t.cuentas,p.cuentas) FROM inv_operaciones m
                 JOIN inv_productos p ON p.id_empresa=m.id_empresa AND p.id=m.id_producto

@@ -517,7 +517,7 @@ async fn guardar_nota_credito(State(estado):State<Estado>,headers:HeaderMap,Quer
     api::ejecutar_con_requisitos(estado,headers,registro.permiso,Accion::Escribir,vec!["ventas:escribir"],
         vec![(REGISTROS[6].permiso,Accion::Leer),(super::electronicos::PERMISO,Accion::Leer)],move|db,c|{
         if entrada["credito_total"]==true&&!c.cuenta.permiso(REGISTROS[6].permiso,"actualizar") {return Err(Error::Estado(StatusCode::FORBIDDEN));}
-        if (entrada["reponer"]==true||entrada["reponer"]=="1")&&!c.cuenta.permiso("inventarios.movimientos.index","escribir") {return Err(Error::Estado(StatusCode::FORBIDDEN));}
+        if nota_credito::solicita_reposicion(&entrada)?&&!c.cuenta.permiso("inventarios.movimientos.index","escribir") {return Err(Error::Estado(StatusCode::FORBIDDEN));}
         let a=solicitudes::ambito_api(db,&c,&entrada)?;
         let (_,actual)=fecha(db)?;
         let ambito=dominio::Ambito{empresa:a.empresa,sucursal:a.sucursal,periodo:periodo(db,&entrada["periodo"])?.unwrap_or(actual)};

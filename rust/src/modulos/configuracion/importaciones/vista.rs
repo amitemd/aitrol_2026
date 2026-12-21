@@ -34,7 +34,7 @@ pub fn inicio(clase: Clase, tareas: &[Tarea], arranque: bool) -> String {
             "Archivo de productos",
             "Preparar importación",
             ".xlsx,.csv",
-            "Completa código, nombre y unidad. Para cargar existencias, añade categoría, cantidad inicial y costo unitario en USD. AITROL prepara las categorías, unidades y marcas y te pide revisar las plantillas y los datos de apertura antes de registrar existencias. Hasta 4 MB y 20.000 filas. Los códigos existentes se conservan. También se aceptan CSV UTF-8 separados por punto y coma.",
+            "Completa código, nombre, unidad e IVA (Sí, No, porcentaje vigente, Exento o No objeto de IVA). Para cargar existencias, añade categoría, cantidad inicial y costo unitario en USD. Aitrol prepara los catálogos y te pide revisar los datos de apertura. Puedes volver a importar para completar el IVA pendiente de productos existentes. Hasta 4 MB y 20.000 filas. También se aceptan CSV UTF-8 separados por punto y coma.",
         ),
         Clase::Personas => (
             "Configuración · Personas",
@@ -254,16 +254,26 @@ pub fn revision(
         .as_u64()
         .unwrap_or_default();
     let invalidas = preparacion["filas_invalidas"].as_u64().unwrap_or_default();
-    let revalidar = preparacion["rust_revision"] != true;
+    let revalidar = !super::datos::revision_vigente(preparacion);
     let archivo = escapar(archivo);
     write!(html, r#"<div class="app-content"><div class="container-fluid">
         <form method="post" action="{PRODUCTOS}/{id}/confirmar">
         <section class="card mb-3"><div class="card-body"><h2 class="h5">{archivo}</h2>
         <p class="text-body-secondary mb-0">{total} filas leídas. {stock} filas candidatas a un ingreso inicial.</p>"#).unwrap();
     if revalidar {
-        html.push_str(r#"<p class="text-body-secondary mt-2 mb-0" role="status">Actualiza la revisión del archivo guardado con las reglas vigentes de cantidades y costos.</p>"#);
+        html.push_str(r#"<p class="text-body-secondary mt-2 mb-0" role="status">Actualiza la revisión del archivo guardado con las reglas vigentes de cantidades, costos e IVA.</p>"#);
     } else if invalidas > 0 {
         write!(html, r#"<p class="text-warning-emphasis mt-2 mb-0" role="status">Filas con errores de validación: {invalidas}. Si confirmas esta carga, esas filas se omitirán. Puedes corregir el Excel y subirlo de nuevo.</p>"#).unwrap();
+    }
+    if !revalidar {
+        let pendientes = preparacion["iva_pendiente"].as_u64().unwrap_or_default();
+        let completar = preparacion["iva_por_completar"].as_u64().unwrap_or_default();
+        if pendientes > 0 {
+            write!(html, r#"<p class="text-warning-emphasis mt-2 mb-0">{pendientes} filas sin tratamiento de IVA. Quedarán pendientes de configurar antes de facturar. Completa la columna IVA en el Excel para evitarlas.</p>"#).unwrap();
+        }
+        if completar > 0 {
+            write!(html, r#"<p class="text-success mt-2 mb-0">{completar} filas permitirán completar el IVA de productos existentes, conservando sus demás datos y existencias.</p>"#).unwrap();
+        }
     }
     if let Some(error) = error {
         write!(html, r#"<div class="alert alert-warning mt-3 mb-0" role="alert"><ul class="mb-0 ps-3"><li>{}</li></ul></div>"#, escapar(error)).unwrap();

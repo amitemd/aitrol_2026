@@ -1,5 +1,27 @@
 # Aitrol 2026 · Comparativo de capacidades y madurez ERP
 
+## Calificación actual sobre 10 · certificación SRI y punto de venta
+
+Corte al 20 de diciembre de 2026, hora de Ecuador. Se mantienen los 23 criterios y 46 puntos posibles. Aitrol acredita dos puntos en fiscalidad electrónica tras recibir autorización real del SRI de certificación para los seis tipos de comprobantes, y dos puntos en el núcleo funcional del POS por la cobertura de caja, ventas, inventario, cobros, referencias de terminal, devolución, reembolso, tickets y recuperación de ventas ante cortes de red. La conexión directa con un adquirente específico, el arranque sin red y la prueba de dispositivos físicos forman parte de la validación operativa y ampliaciones del POS. Se conserva la evaluación documentada del 18 de diciembre para los ocho referentes.
+
+| ERP | Puntos de 46 | Calificación sobre 10 | Cobertura | Brecha relativa de Aitrol | Puntos faltantes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Odoo | 45 | 9,78 | 97,8 % | 33,3 % | 15 |
+| Microsoft Dynamics 365 | 44 | 9,57 | 95,7 % | 34,1 % | 15 |
+| Oracle NetSuite | 43 | 9,35 | 93,5 % | 34,9 % | 15 |
+| SAP | 41 | 8,91 | 89,1 % | 31,7 % | 13 |
+| Oracle Fusion | 41 | 8,91 | 89,1 % | 31,7 % | 13 |
+| Acumatica | 41 | 8,91 | 89,1 % | 34,1 % | 14 |
+| ERPNext | 41 | 8,91 | 89,1 % | 29,3 % | 12 |
+| **Aitrol 2026** | **31** | **6,74** | **67,4 %** | — | — |
+| Siigo Contífico | 23 | 5,00 | 50,0 % | 13,0 % | 3 |
+| **Catálogo combinado de ocho referentes** | **46** | **10,00** | **100 %** | **32,6 %** | **15** |
+
+El índice pasa de 29/46 a 31/46, con 13 capacidades integradas, cinco parciales y cinco pendientes. Seis comprobantes del SRI real de pruebas obtuvieron autorización y se generaron sus RIDE. Se validó la contingencia del POS en Edge y los registros y saldos asociados en PostgreSQL descartable. La evidencia fiscal se conserva en el directorio de homologación local y en el estado de migración.
+
+[Gráfico estadístico actualizado](outputs/estado-erp-grafico.png) · [Matriz interactiva](outputs/comparativo-erp-aitrol-2026.html).
+
+
 ## Calificación sobre 10 · punto de venta y recepción fiscal
 
 Corte de Aitrol al 20 de diciembre de 2026. Se conserva la evaluación documentada del 18 de diciembre de los ocho referentes y la misma escala de 23 capacidades, con dos puntos para flujo integrado, uno para parcial y cero para pendiente. El POS minorista de Aitrol pasa de cero a un punto por la primera versión operativa con caja abierta, inventario, pagos combinados, factura y contabilidad. La fiscalidad incorpora seis comprobantes emitidos, cuatro categorías recibidas, consulta oficial de vigencia, conciliación de anulaciones, RIDE de retenciones, guías de devolución y distribución contable parcial. Conserva un punto en esta escala hasta verificar la operación con el SRI real y completar los casos fiscales especializados.

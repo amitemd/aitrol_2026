@@ -241,6 +241,23 @@ fn derivado(
     Ok((tipo, contenido))
 }
 
+fn ride_autorizado(autorizado: &str) -> io::Result<Vec<u8>> {
+    let autorizacion = xml::leer(autorizado).map_err(error)?;
+    let contenido = autorizacion.valor("comprobante");
+    let (tipo, clave) = validar_pruebas(contenido)?;
+    if autorizacion.valor("estado") != "AUTORIZADO"
+        || autorizacion.valor("numeroAutorizacion") != clave
+    {
+        return Err(error("Se requiere el XML de autorización del SRI."));
+    }
+    if tipo.guia() {
+        crate::modulos::inventarios::guia_pdf::generar(contenido, Some(autorizado), "AUTORIZADO")
+    } else {
+        super::super::ride::generar(autorizado)
+    }
+    .ok_or_else(|| error("No se pudo representar el comprobante autorizado."))
+}
+
 fn registrar_resultado(resultado: sri::Resultado) -> Value {
     json!({"estado":resultado.estado,"mensajes":resultado.mensajes,"xml_autorizado":resultado.xml,
         "intercambios":resultado.intercambios.iter().map(sri::Intercambio::json).collect::<Vec<_>>()})
@@ -256,7 +273,7 @@ pub(crate) fn ejecutar(
     let argumentos = argumentos.collect::<Vec<_>>();
     let uso = || {
         error(
-            "Uso: homologar-sri factura <fecha ISO> <RUC> <razón social> <secuencial> <punto> <06|07> <identificación> <nombre>; derivado <03|04|05|06|07> <xml autorizado> <fecha ISO> <secuencial>; firmar <xml> <P12>; enviar <xml firmado>; consultar <xml firmado>.",
+            "Uso: homologar-sri factura <fecha ISO> <RUC> <razón social> <secuencial> <punto> <06|07> <identificación> <nombre>; derivado <03|04|05|06|07> <xml autorizado> <fecha ISO> <secuencial>; firmar <xml> <P12>; enviar <xml firmado>; consultar <xml firmado>; vigencia <xml firmado>; ride <xml autorizado> <pdf>.",
         )
     };
     let accion = argumentos
@@ -296,7 +313,16 @@ pub(crate) fn ejecutar(
             .map_err(fiscal)?;
         return salida.write_all(contenido.as_bytes());
     }
-    if !matches!(accion, "firmar" | "enviar" | "consultar")
+    if accion == "ride" && argumentos.len() == 3 {
+        let contenido = std::fs::read_to_string(&argumentos[1])?;
+        let pdf = ride_autorizado(&contenido)?;
+        let mut archivo = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&argumentos[2])?;
+        return archivo.write_all(&pdf);
+    }
+    if !matches!(accion, "firmar" | "enviar" | "consultar" | "vigencia")
         || argumentos.len() != if accion == "firmar" { 3 } else { 2 }
     {
         return Err(uso());
@@ -384,5 +410,68 @@ mod pruebas {
             validar_pruebas(&factura.replace("<ambiente>1</ambiente>", "<ambiente>2</ambiente>"))
                 .is_err()
         );
+    }
+    #[test]
+    fn prepara_los_seis_tipos_en_el_motor_nativo() {
+        let fecha = "2026-12-20";
+        let proyecto = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap();
+        let factura = factura_ejemplo(
+            fecha,
+            "1790012345001",
+            "PRUEBA SRI",
+            100,
+            "001",
+            "06",
+            "AITROLPRUEBA2026",
+            "CLIENTE PRUEBA",
+        )
+        .unwrap();
+        let autorizar = |contenido: &str| {
+            let (_, clave) = validar_pruebas(contenido).unwrap();
+            format!(
+                "<autorizacion><estado>AUTORIZADO</estado><numeroAutorizacion>{clave}</numeroAutorizacion><fechaAutorizacion>{fecha}T10:00:00</fechaAutorizacion><comprobante><![CDATA[{contenido}]]></comprobante></autorizacion>"
+            )
+        };
+        let autorizada = autorizar(&factura);
+        let mut liquidacion = String::new();
+        for (i, codigo) in ["03", "04", "05", "06"].into_iter().enumerate() {
+            let (tipo, contenido) = derivado(codigo, &autorizada, fecha, 101 + i as u32).unwrap();
+            assert_eq!(tipo.codigo, codigo);
+            firma::validar_xml(proyecto, tipo.xml, &contenido, false).unwrap();
+            if codigo == "03" {
+                liquidacion = contenido;
+            }
+        }
+        let (tipo, contenido) = derivado("07", &autorizar(&liquidacion), fecha, 107).unwrap();
+        assert_eq!(tipo.codigo, "07");
+        firma::validar_xml(proyecto, tipo.xml, &contenido, false).unwrap();
+    }
+    #[test]
+    #[ignore = "requiere las autorizaciones de certificación ya obtenidas y guardadas fuera de Git"]
+    fn genera_rides_desde_autorizaciones_reales() {
+        let base =
+            std::path::PathBuf::from(std::env::var_os("AITROL_HOMOLOGACION_EVIDENCIA").unwrap())
+                .canonicalize()
+                .unwrap();
+        let objetivo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .canonicalize()
+            .unwrap();
+        assert!(base.starts_with(objetivo));
+        for (codigo, archivo) in [
+            ("01", "01-factura-autorizada.xml"),
+            ("03", "03-liquidacion-autorizado.xml"),
+            ("04", "04-nota-credito-autorizado.xml"),
+            ("05", "05-nota-debito-autorizado.xml"),
+            ("06", "06-guia-remision-autorizado.xml"),
+            ("07", "07-retencion-autorizado.xml"),
+        ] {
+            let autorizado = std::fs::read_to_string(base.join(archivo)).unwrap();
+            let pdf = ride_autorizado(&autorizado).unwrap();
+            assert!(pdf.starts_with(b"%PDF"));
+            std::fs::write(base.join(format!("{codigo}-ride.pdf")), pdf).unwrap();
+        }
     }
 }

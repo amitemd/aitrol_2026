@@ -2601,8 +2601,15 @@ mod pruebas {
                 assert!(trazabilidad.contains(&format!("Saldo por cobrar</dt><dd class=\"col-sm-8\">USD {saldo_anterior}</dd>")));
                 assert!(!trazabilidad.contains("Reverso por nota de crédito") || !parcial);
                 pedir("POST",&format!("{ruta}/accion/firmar"),&sesion,"{}",200);
-                assert!(pedir("POST",&format!("{ruta}/accion/reprocesar"),&sesion,"{}",200).contains("Recepción confirmada"));
-                assert!(pedir("POST",&format!("{ruta}/accion/consultar"),&sesion,"{}",200).contains("Nota autorizada y aplicada"));
+                if parcial {
+                    autorizar_xml.store(false,Ordering::Relaxed);
+                    assert!(pedir("POST",&format!("{ruta}/accion/reprocesar"),&sesion,"{}",200).contains("Recepción confirmada"));
+                    assert!(pedir("GET",ruta,&sesion,"",200).contains("Devolución de mercadería pendiente"));
+                    autorizar_xml.store(true,Ordering::Relaxed);
+                    assert!(pedir("POST",&format!("{ruta}/accion/consultar"),&sesion,"{}",200).contains("Nota autorizada y aplicada"));
+                } else {
+                    assert!(pedir("POST",&format!("{ruta}/accion/reprocesar"),&sesion,"{}",200).contains("Nota autorizada y aplicada"));
+                }
                 pedir("POST",&format!("{ruta}/accion/aplicar"),&sesion,"{}",200);
                 let asiento: Vec<(u64,u64,u64)> = db.exec("SELECT l.id_cuenta,l.debe,l.haber FROM co_asientos a JOIN co_lineas l ON l.id_empresa=a.id_empresa AND l.id_asiento=a.id WHERE a.id_empresa=? AND a.origen='comercial.documento' AND a.id_origen=? ORDER BY l.id",(empresa,nota)).unwrap();
                 let costo_devuelto = if parcial { 225 } else { 226 };

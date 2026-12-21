@@ -113,6 +113,9 @@
 
     window.addEventListener('offline', () => { conectado = false; pintarPendientes(); });
     window.addEventListener('online', () => { conectado = true; pintarPendientes(); sincronizar(); });
+    window.addEventListener('beforeunload', evento => {
+        if (persistencia.listar().length) { evento.preventDefault(); evento.returnValue = ''; }
+    });
     window.addEventListener('storage', evento => {
         if (evento.key?.startsWith(persistencia.prefijo)) pintarPendientes();
     });
@@ -278,7 +281,15 @@
                     pintarPendientes();
                 }
             }
-            if (!catalogo) catalogo = persistencia.buscar(texto, bodega);
+            if (!catalogo) {
+                const pendientes = persistencia.listar().filter(v => Number(v.datos.id_bodega) === bodega && v.datos.clave_operacion !== campo('clave').value);
+                catalogo = persistencia.buscar(texto, bodega).map(producto => {
+                    if (producto.stock == null) return producto;
+                    const reservado = pendientes.flatMap(v => v.datos.lineas).filter(l => l.id_producto === producto.id)
+                        .reduce((suma,l) => suma + Math.round(Number(l.cantidad) * 1000),0);
+                    return {...producto,stock:Math.max(0,producto.stock-reservado)};
+                });
+            }
             if (actual !== consulta || texto !== buscador.value.trim()) return;
             resultados = catalogo;
             const exacto = resultados.find(producto => [producto.codigo, producto.codigo_barras].some(codigo => codigo?.toLowerCase() === texto.toLowerCase()));
@@ -453,12 +464,12 @@
         }
     }
 
-    async function emitirSiSolicitado(venta, registrada) {
+    async function emitirSiSolicitado(venta, registrada, destino = campo('comprobante')) {
         if (!venta.emitir) return;
         const estado = document.createElement('p');
         estado.className = 'small mt-2';
         estado.textContent = 'Procesando comprobante electrónico...';
-        campo('comprobante').append(estado);
+        destino.append(estado);
         try {
             const respuesta = await fetch(`/tributario/comprobantes-electronicos/facturas/${registrada.id}/accion/reprocesar`, {
                 method: 'POST', headers: {Accept:'application/json','Content-Type':'application/json'}, body: '{}'
@@ -475,7 +486,7 @@
         if (sincronizando || ocupado || !navigator.onLine) return;
         sincronizando = true;
         pintarPendientes();
-        let registradas = 0;
+        const registradas = [];
         try {
             for (const venta of persistencia.listar()) {
                 if (clave ? venta.datos.clave_operacion !== clave : venta.estado !== 'pendiente') continue;
@@ -483,11 +494,16 @@
                 const resultado = await solicitarVenta(venta);
                 if (resultado.estado === 'registrada') {
                     persistencia.eliminar(venta.datos.clave_operacion);
-                    registradas++;
-                    if (venta.emitir) {
-                        // La venta está confirmada. Un error fiscal jamás la duplica.
-                        await emitirSiSolicitado(venta, resultado.data);
-                    }
+                    const detalle = document.createElement('div');
+                    const enlace = document.createElement('a');
+                    enlace.href = `/ventas/punto-de-venta/${resultado.data.id}/ticket`;
+                    enlace.target = '_blank';
+                    enlace.rel = 'noopener';
+                    enlace.textContent = `Venta ${resultado.data.numero} · USD ${resultado.data.total}`;
+                    detalle.append(enlace);
+                    // Una incidencia fiscal posterior a la venta no vuelve a crear el cobro.
+                    await emitirSiSolicitado(venta, resultado.data, detalle);
+                    registradas.push(detalle);
                 } else {
                     venta.estado = resultado.estado;
                     venta.error = resultado.error;
@@ -495,17 +511,18 @@
                     if (!conectado) break;
                 }
             }
-            if (registradas) {
+            if (registradas.length) {
                 resumenCaja();
                 const caja = campo('comprobante');
                 caja.className = 'alert alert-success mt-3';
                 caja.hidden = false;
                 const resumen = document.createElement('p');
-                resumen.textContent = `${registradas} venta(s) pendiente(s) confirmadas en el servidor.`;
+                resumen.textContent = `${registradas.length} venta(s) pendiente(s) confirmadas en el servidor.`;
                 const historial = document.createElement('a');
                 historial.href = '/ventas/punto-de-venta/historial';
                 historial.textContent = 'Ver historial y comprobantes';
-                caja.replaceChildren(resumen, historial);
+                if (!completado) caja.replaceChildren(resumen, ...registradas, historial);
+                else caja.append(resumen, ...registradas, historial);
             }
         } finally {
             sincronizando = false;
@@ -606,8 +623,10 @@
                 venta.estado = resultado.estado;
                 venta.error = resultado.error;
                 const guardada = persistencia.guardar(venta);
-                if (resultado.estado === 'pendiente' && guardada) mostrarResultado(venta, null);
-                else mensaje(resultado.error);
+                if (resultado.estado === 'pendiente') {
+                    mostrarResultado(venta, null);
+                    if (!guardada) mensaje('La venta pendiente se conserva únicamente en esta pestaña. Manténla abierta y sincroniza cuando regrese la conexión.');
+                } else mensaje(resultado.error);
             }
         } catch (error) {
             mensaje(error.message);

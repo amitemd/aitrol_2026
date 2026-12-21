@@ -164,6 +164,7 @@ async fn consultar(
     administracion::ejecutar(estado, headers, Acceso::Operativo(PERMISO,"leer"), true, move |db,s| {
         let tipo = Tipo::validar(&s,&tipo)?;
         if !permiso(&s,tipo) { return Err(Error::Estado(StatusCode::FORBIDDEN)); }
+        let mut aplicar_nota = false;
         let mensaje = db.escritura(|db| -> Result<&'static str,Error> {
             let d = cargar(db,&s,tipo,id,true)?;
             if tipo.guia() && d.anulado { return Err(Error::Conflicto("La guía fue anulada internamente antes de su emisión.")); }
@@ -216,9 +217,12 @@ async fn consultar(
                     _ => "VIGENCIA_ERROR",
                 };
             }
+            aplicar_nota = !d.anulado && estado == "AUTORIZADO"
+                && (d.autorizado.is_some() || resultado.xml.is_some()) && aplicacion_pendiente(tipo,&d.fiscal);
             registrar(db,&s,tipo,id,resultado)?;
             Ok(mensaje)
         })?;
+        let mensaje = if aplicar_nota { aplicar_nota_autorizada(db,&s,tipo,id)? } else { mensaje };
         Ok(respuesta(&s,tipo,id,mensaje))
     }).await
 }

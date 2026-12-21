@@ -124,7 +124,8 @@ async fn pos_y_notas_credito_recibidas_en_postgresql() {
             let clave:String=db.exec_first("SELECT datos_factura->>'clave_acceso' FROM com_documentos WHERE id=?",(id,)).unwrap().unwrap();
             let contenido=format!("<autorizacion><estado>AUTORIZADO</estado><numeroAutorizacion>{clave}</numeroAutorizacion><fechaAutorizacion>{hoy}T10:00:00</fechaAutorizacion><ambiente>PRUEBAS</ambiente><comprobante><![CDATA[{comprobante}]]></comprobante></autorizacion>");
             autorizaciones.lock().unwrap().insert(clave,contenido);
-            pedir("POST",&format!("/tributario/comprobantes-electronicos/{tipo}/{id}/accion/consultar"),&sesion,Some(json!({})),"application/json",200);
+            let accion=if tipo=="notas-credito" {"vigencia"}else{"consultar"};
+            pedir("POST",&format!("/tributario/comprobantes-electronicos/{tipo}/{id}/accion/{accion}"),&sesion,Some(json!({})),"application/json",200);
         };
         let reembolso=format!("{pos}/{factura}/reembolsos");
         let devolver=json!({"clave_operacion":"550e8400-e29b-41d4-a716-446655440010","id_cuenta":caja,"importe":"5.00","referencia":"Entrega de efectivo"});
@@ -132,10 +133,17 @@ async fn pos_y_notas_credito_recibidas_en_postgresql() {
         autorizar(&mut db,factura,"facturas",&fiscal);
         let ruta_nota=format!("/ventas/documentos/{factura}/nota-credito");
         assert!(pedir("GET",&ruta_nota,&sesion,None,"text/html",200).contains("Mercadería POS"));
-        let nota_venta=serde_json::from_str::<Value>(&pedir("POST",&ruta_nota,&sesion,Some(json!({"alcance":"total","reponer":true,"motivo":"Devolución de mercadería POS","clave_operacion":"550e8400-e29b-41d4-a716-446655440011"})),"application/json",201)).unwrap()["data"]["id"].as_u64().unwrap();
+        let nota_venta=serde_json::from_str::<Value>(&pedir("POST",&ruta_nota,&sesion,Some(json!({"alcance":"total","reponer":1,"motivo":"Devolución de mercadería POS","clave_operacion":"550e8400-e29b-41d4-a716-446655440011"})),"application/json",201)).unwrap()["data"]["id"].as_u64().unwrap();
         let xml_nota=pedir("GET",&format!("/tributario/comprobantes-electronicos/notas-credito/{nota_venta}/xml/generado"),&sesion,None,"text/html",200);
         pedir("POST",&reembolso,&sesion,Some(devolver.clone()),"application/json",422);
+        let historial_producto=format!("/inventarios/productos/{producto}/historial");
+        assert!(pedir("GET",&historial_producto,&sesion,None,"text/html",200).contains("Pendiente de aplicación"));
         autorizar(&mut db,nota_venta,"notas-credito",&xml_nota);
+        assert_eq!(db.exec_first::<u64,_>("SELECT cantidad FROM inv_existencias WHERE id_empresa=? AND id_producto=?",(propia,producto)).unwrap(),Some(3000));
+        let partidas:Vec<(u64,u64,u64)>=db.exec("SELECT l.id_cuenta,l.debe,l.haber FROM co_asientos a JOIN co_lineas l ON l.id_empresa=a.id_empresa AND l.id_asiento=a.id WHERE a.id_empresa=? AND a.origen='comercial.documento' AND a.id_origen=? ORDER BY l.id",(propia,nota_venta)).unwrap();
+        assert_eq!(partidas,vec![(clientes,0,1250),(ventas,1250,0),(inventario,400,0),(costo,0,400)]);
+        assert!(pedir("GET",&historial_producto,&sesion,None,"text/html",200).contains("Devuelto al inventario"));
+        pedir("POST",&format!("/tributario/comprobantes-electronicos/notas-credito/{nota_venta}/accion/aplicar"),&sesion,Some(json!({})),"application/json",200);
         assert_eq!(db.exec_first::<u64,_>("SELECT cantidad FROM inv_existencias WHERE id_empresa=? AND id_producto=?",(propia,producto)).unwrap(),Some(3000));
         assert!(pedir("GET",&reembolso,&sesion,None,"text/html",200).contains("12.50"));
         pedir("POST",&reembolso,&sesion_ajena,Some(devolver.clone()),"application/json",404);
@@ -266,6 +274,27 @@ async fn pos_y_notas_credito_recibidas_en_postgresql() {
         assert_eq!(db.exec_first::<u64,_>("SELECT cantidad FROM inv_existencias WHERE id_empresa=? AND id_producto=?",(propia,producto)).unwrap(),Some(2500));
         pedir("POST",&format!("{ruta_guia_sri}/accion/reprocesar"),&sesion,Some(json!({})),"application/json",409);
         pedir("POST",&format!("{ruta_guia_sri}/anular-local"),&sesion,Some(motivo),"application/json",403);
+
+        // La casilla desmarcada es un crédito exclusivamente financiero, incluso con IVA.
+        let impuesto_ventas=insertar_id(&mut db,"INSERT INTO co_cuentas(id_empresa,codigo,nombre,clase,auxiliar,activo,efectivo) VALUES (?,'220','IVA ventas','pasivo',TRUE,TRUE,FALSE)",(propia,)).unwrap();
+        let reglas:String=db.exec_first("SELECT reglas FROM co_integraciones WHERE id_empresa=?",(propia,)).unwrap().unwrap();
+        let mut reglas:Value=serde_json::from_str(&reglas).unwrap();reglas["impuesto_ventas"]=json!(impuesto_ventas);
+        db.exec_drop("UPDATE co_integraciones SET reglas=? WHERE id_empresa=?",(reglas.to_string(),propia)).unwrap();
+        db.exec_drop("INSERT INTO erp_parametros_fiscales(id_empresa,concepto,codigo,nombre,unidad,valor,vigente_desde,activo) VALUES (?,'iva','4','IVA general','porcentaje',15,?,TRUE)",(propia,&hoy)).unwrap();
+        db.exec_drop("UPDATE inv_productos SET iva_codigo=4 WHERE id_empresa=? AND id=?",(propia,producto)).unwrap();
+        let venta:Value=serde_json::from_str(&pedir("POST","/ventas/documentos",&sesion,Some(json!({"fecha":hoy,"id_tercero":cliente,"forma_pago":"20","plazo_dias":30,"lineas":[{"id_producto":producto,"id_bodega":bodega,"cantidad":"1.000","precio":"12.50","iva_codigo":4}]})),"application/json",201)).unwrap();
+        let factura=venta["data"]["id"].as_u64().unwrap();
+        let contenido=pedir("GET",&format!("/tributario/comprobantes-electronicos/facturas/{factura}/xml/generado"),&sesion,None,"text/html",200);
+        autorizar(&mut db,factura,"facturas",&contenido);
+        let antes=db.exec_first::<u64,_>("SELECT cantidad FROM inv_existencias WHERE id_empresa=? AND id_producto=? AND id_bodega=?",(propia,producto,bodega)).unwrap();
+        let nota:Value=serde_json::from_str(&pedir("POST",&format!("/ventas/documentos/{factura}/nota-credito"),&sesion,Some(json!({"alcance":"total","motivo":"Descuento comercial sin devolución"})),"application/json",201)).unwrap();
+        let nota=nota["data"]["id"].as_u64().unwrap();
+        let contenido=pedir("GET",&format!("/tributario/comprobantes-electronicos/notas-credito/{nota}/xml/generado"),&sesion,None,"text/html",200);
+        autorizar(&mut db,nota,"notas-credito",&contenido);
+        assert_eq!(db.exec_first::<u64,_>("SELECT cantidad FROM inv_existencias WHERE id_empresa=? AND id_producto=? AND id_bodega=?",(propia,producto,bodega)).unwrap(),antes);
+        assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM com_lineas WHERE id_empresa=? AND id_documento=? AND id_operacion IS NOT NULL",(propia,nota)).unwrap(),Some(0));
+        let partidas:Vec<(u64,u64,u64)>=db.exec("SELECT l.id_cuenta,l.debe,l.haber FROM co_asientos a JOIN co_lineas l ON l.id_empresa=a.id_empresa AND l.id_asiento=a.id WHERE a.id_empresa=? AND a.origen='comercial.documento' AND a.id_origen=? ORDER BY l.id",(propia,nota)).unwrap();
+        assert_eq!(partidas,vec![(clientes,0,1438),(ventas,1250,0),(impuesto_ventas,188,0)]);
         assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM (SELECT a.id FROM co_asientos a JOIN co_lineas l ON l.id_asiento=a.id AND l.id_empresa=a.id_empresa WHERE a.id_empresa=? GROUP BY a.id HAVING SUM(l.debe)<>SUM(l.haber)) x",(propia,)).unwrap(),Some(0));
     }).await.unwrap();servidor.abort();
 }
@@ -739,7 +768,7 @@ async fn importaciones_datos_y_compras_en_postgresql() {
         json_http("PUT",&ficha_activo,json!({"codigo":"AF-IMP","nombre":"Portátil","activo":true}),200);
         assert_eq!(db.exec_first::<bool,_>("SELECT activo FROM af_activos WHERE id=?",(bien,)).unwrap(),Some(true));
         assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM co_asientos WHERE id_empresa=? AND origen='activos.alta' AND id_origen=?",(propia,bien)).unwrap(),Some(1));
-        let carga=subir_excel("medicamentos",include_bytes!("prueba-importacion-medicamentos.xlsx"));let med=confirmar("medicamentos",carga,200)["data"][0]["id"].as_u64().unwrap();assert_eq!(db.exec_first::<String,_>("SELECT categoria FROM inv_productos WHERE id=?",(med,)).unwrap().as_deref(),Some("MEDICAMENTOS"));assert_eq!(db.exec_first::<(u64,u64),_>("SELECT cantidad,costo_promedio FROM inv_existencias WHERE id_empresa=? AND id_producto=? AND id_bodega=?",(propia,med,bodega)).unwrap(),Some((10000,20000)));
+        let carga=subir_excel("medicamentos",include_bytes!("prueba-importacion-medicamentos.xlsx"));let med=confirmar("medicamentos",carga,200)["data"][0]["id"].as_u64().unwrap();assert_eq!(db.exec_first::<(String,Option<u64>),_>("SELECT categoria,iva_codigo FROM inv_productos WHERE id=?",(med,)).unwrap(),Some(("MEDICAMENTOS".into(),Some(0))));assert_eq!(db.exec_first::<(u64,u64),_>("SELECT cantidad,costo_promedio FROM inv_existencias WHERE id_empresa=? AND id_producto=? AND id_bodega=?",(propia,med,bodega)).unwrap(),Some((10000,20000)));
         let cliente_csv=format!("identificacion;referencia;fecha;importe;plazo_dias;cuenta_patrimonio\n{identificacion};C-001;{inicio};150;30;310");let carga=subir("saldos-clientes",&cliente_csv);let saldo_cliente=confirmar("saldos-clientes",carga,200)["data"][0]["id"].as_u64().unwrap();let proveedor_csv=format!("identificacion;referencia;fecha;importe;plazo_dias;cuenta_patrimonio\n{identificacion};P-001;{inicio};200;30;310");let carga=subir("saldos-proveedores",&proveedor_csv);let saldo_proveedor=confirmar("saldos-proveedores",carga,200)["data"][0]["id"].as_u64().unwrap();
         assert!(peticion("GET","/clientes/reportes/cuentas-por-cobrar",&cookie_admin,"","text/plain","text/html",200).contains("SALDO-C-001"));assert!(peticion("GET","/proveedores/reportes/cuentas-por-pagar",&cookie_admin,"","text/plain","text/html",200).contains("SALDO-P-001"));assert!(peticion("GET",&format!("/ventas/documentos/{saldo_cliente}/cobro"),&cookie_admin,"","text/plain","text/html",200).contains("SALDO-C-001"));assert!(peticion("GET",&format!("/proveedores/pagos/{saldo_proveedor}/crear"),&cookie_admin,"","text/plain","text/html",200).contains("SALDO-P-001"));
         json_http("POST",&format!("/ventas/documentos/{saldo_cliente}/cobro"),json!({"id_cuenta":banco,"fecha":hoy,"importe":"5.00","referencia":"COBRO-APERTURA","clave_operacion":"aa98c6b3-52d1-4a32-9529-f23696e680b6"}),200);

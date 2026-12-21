@@ -2,6 +2,7 @@ mod apertura;
 mod api;
 pub(crate) mod archivo;
 mod datos;
+mod iva;
 mod vista;
 mod productos_api;
 pub(crate) mod masivos;

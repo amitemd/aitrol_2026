@@ -953,7 +953,7 @@ pub(super) fn existencias(
         (producto, empresa))?)
 }
 
-pub(super) type Movimiento = (u64, String, String, String, bool, u64);
+pub(super) type Movimiento = (u64, String, String, String, String, String, u64);
 pub(super) fn historial(
     db: &mut Conexion,
     empresa: u64,
@@ -965,12 +965,18 @@ pub(super) fn historial(
     let texto = db.sql("CHAR", "TEXT");
     let desde = format!("{periodo}-01-01");
     let hasta = format!("{}-01-01", periodo + 1);
+    let aplicada = crate::modulos::comercial::nota_credito::aplicada_sql(db, "d");
     Ok(db.exec(
         format!(
-            "SELECT d.id,d.modulo,COALESCE(d.numero,''),CAST(d.fecha AS {texto}),
-        d.anulado_at IS NOT NULL,l.cantidad
+            "SELECT d.id,d.modulo,d.tipo,COALESCE(d.numero,''),CAST(d.fecha AS {texto}),
+        CASE WHEN d.anulado_at IS NOT NULL THEN 'Anulado'
+             WHEN d.tipo='notas-credito' AND NOT ({aplicada}) THEN 'Pendiente de aplicación'
+             WHEN d.tipo='notas-credito' AND l.id_operacion IS NOT NULL THEN 'Devuelto al inventario'
+             WHEN d.tipo='notas-credito' THEN 'Aplicada sin reingreso'
+             ELSE 'Vigente' END,l.cantidad
         FROM com_lineas l JOIN com_documentos d ON d.id_empresa=l.id_empresa AND d.id=l.id_documento
-        WHERE l.id_empresa=? AND d.id_sucursal=? AND l.id_producto=? AND d.tipo='documentos'
+        WHERE l.id_empresa=? AND d.id_sucursal=? AND l.id_producto=?
+        AND (d.tipo='documentos' OR (d.modulo='ventas' AND d.tipo='notas-credito'))
         AND d.fecha>=CAST(? AS DATE) AND d.fecha<CAST(? AS DATE)
         ORDER BY d.fecha DESC,l.id DESC LIMIT 26 OFFSET ?"
         ),

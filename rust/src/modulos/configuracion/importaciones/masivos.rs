@@ -107,7 +107,7 @@ impl Clase {
                 "Registra el valor en libros de apertura y vida útil restante, con su asiento de apertura. Usa códigos de subtipos y ubicaciones existentes. La fecha corresponde al inicio de reconocimiento en Aitrol."
             }
             Self::Medicamentos => {
-                "Importa productos de la categoría MEDICAMENTOS, con principio activo, concentración, presentación y precio de venta. Puedes incluir existencias iniciales valorizadas, bodega y cuenta de patrimonio; se contabilizan con fecha de hoy."
+                "Importa productos de la categoría MEDICAMENTOS, con principio activo, concentración, presentación, precio de venta e IVA. Indica Sí, No, el porcentaje vigente o el tratamiento de IVA. Puedes incluir existencias iniciales valorizadas; se contabilizan con fecha de hoy. Una nueva carga completa el IVA pendiente de medicamentos existentes."
             }
             Self::Clientes => {
                 "Carga documentos pendientes de cobro por identificación del cliente y referencia. Se registran en cartera y contabilidad como saldos de apertura."
@@ -154,6 +154,7 @@ impl Clase {
                 "costo_unitario_inicial",
                 "bodega",
                 "cuenta_patrimonio",
+                "iva",
             ],
             Self::Clientes | Self::Proveedores => &[
                 "identificacion",
@@ -587,6 +588,8 @@ enum Plan {
         categoria: u64,
         unidad: String,
         precio: u64,
+        iva: Option<u64>,
+        existente: Option<u64>,
         stock: Option<StockMedicamento>,
     },
     Cartera {
@@ -651,7 +654,11 @@ impl Plan {
                 datos["codigo"].as_str().unwrap_or(""),
                 datos["nombre"].as_str().unwrap_or("")
             ),
-            Self::Medicamento { codigo, nombre, .. } => format!("{codigo} · {nombre}"),
+            Self::Medicamento { codigo, nombre, iva, existente, .. } => {
+                let estado = if existente.is_some() { " · Completar IVA" } else { "" };
+                let tratamiento = iva.and_then(|codigo| crate::modulos::comercial::venta::TARIFAS.iter().find(|(c,_)| *c==codigo).map(|(_,t)| match codigo {6=>"No objeto de IVA".into(),7=>"Exento de IVA".into(),_=>format!("IVA {t}%")})).unwrap_or_else(|| "IVA pendiente".into());
+                format!("{codigo} · {nombre} · {tratamiento}{estado}")
+            },
             Self::Cartera {
                 nombre, referencia, ..
             } => format!("{nombre} · {referencia}"),
@@ -729,19 +736,19 @@ fn preparar(db: &mut Conexion, a: Ambito, c: Clase, f: &Fila, hoy: &str) -> Resu
         let principio = texto(f, "principio_activo", 150)?;
         let concentracion = texto(f, "concentracion", 80)?;
         let presentacion = texto(f, "presentacion", 100)?;
+        let tarifas = crate::modulos::comercial::venta::tarifas(db, a.empresa, hoy).map_err(|_| Error::Base)?;
+        let iva = super::iva::resolver(f, &tarifas).map_err(|m| Error::Campo("iva", m))?;
         let categoria=db.exec_first("SELECT id FROM inv_categorias WHERE id_empresa=? AND UPPER(nombre)='MEDICAMENTOS' AND activo ORDER BY id LIMIT 1",(a.empresa,))?.ok_or(Error::Campo("categoria","Crea o activa primero la categoría MEDICAMENTOS en Inventarios."))?;
-        if db
-            .exec_first::<u64, _>(
-                "SELECT id FROM inv_productos WHERE id_empresa=? AND codigo=?",
+        let existente = db
+            .exec_first::<(u64, Option<u64>, Option<u64>), _>(
+                "SELECT id,iva_codigo,id_categoria FROM inv_productos WHERE id_empresa=? AND codigo=?",
                 (a.empresa, &codigo),
-            )?
-            .is_some()
-        {
-            return Err(Error::Campo(
-                "codigo",
-                "El código del medicamento ya existe.",
-            ));
-        }
+            )?;
+        let existente = match existente {
+            Some((id, None, Some(cat))) if iva.is_some() && cat == categoria => Some(id),
+            Some(_) => return Err(Error::Campo("codigo", "El código del medicamento ya existe. Solo se completa el IVA pendiente de medicamentos de la empresa.")),
+            None => None,
+        };
         let descripcion = format!(
             "Principio activo: {principio}. Concentración: {concentracion}. Presentación: {presentacion}. Laboratorio: {}",
             opcional(f, "laboratorio", 100)?.unwrap_or("Sin registrar")
@@ -753,7 +760,7 @@ fn preparar(db: &mut Conexion, a: Ambito, c: Clase, f: &Fila, hoy: &str) -> Resu
                 "Nombre y concentración deben sumar hasta 160 caracteres.",
             ));
         }
-        let stock = stock_medicamento(db, a, f, categoria, hoy)?;
+        let stock = if existente.is_some() { None } else { stock_medicamento(db, a, f, categoria, hoy)? };
         return Ok(Plan::Medicamento {
             codigo,
             nombre,
@@ -765,6 +772,8 @@ fn preparar(db: &mut Conexion, a: Ambito, c: Clase, f: &Fila, hoy: &str) -> Resu
             } else {
                 0
             },
+            iva,
+            existente,
             stock,
         });
     }
@@ -931,12 +940,18 @@ fn aplicar(db: &mut Conexion, a: Ambito, p: Plan, lote: u64) -> Result<u64, Erro
             categoria,
             unidad,
             precio,
+            iva,
+            existente,
             stock,
         } => {
+            if let Some(id) = existente {
+                db.exec_drop(&format!("UPDATE inv_productos SET iva_codigo=?,id_usuario_modificacion=?,updated_at={marca} WHERE id_empresa=? AND id=? AND iva_codigo IS NULL"), (iva,a.usuario,a.empresa,id))?;
+                return Ok(id);
+            }
             let id = insertar_id(
                 db,
                 &format!(
-                    "INSERT INTO inv_productos(id_empresa,codigo,nombre,descripcion,id_categoria,categoria,unidad,tipo_producto,precio_venta,activo,id_usuario_creacion,created_at,updated_at) VALUES (?,?,?,?,?,'MEDICAMENTOS',?,'producto',?,TRUE,?,{marca},{marca})"
+                    "INSERT INTO inv_productos(id_empresa,codigo,nombre,descripcion,id_categoria,categoria,unidad,tipo_producto,precio_venta,iva_codigo,activo,id_usuario_creacion,created_at,updated_at) VALUES (?,?,?,?,?,'MEDICAMENTOS',?,'producto',?,?,TRUE,?,{marca},{marca})"
                 ),
                 (
                     a.empresa,
@@ -946,6 +961,7 @@ fn aplicar(db: &mut Conexion, a: Ambito, p: Plan, lote: u64) -> Result<u64, Erro
                     categoria,
                     unidad,
                     precio,
+                    iva,
                     a.usuario,
                 ),
             )?;

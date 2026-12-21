@@ -14,7 +14,7 @@ const INVALIDO: &str = "El archivo Excel está dañado o usa un formato no compa
 /// Lee la primera hoja que contiene los encabezados de una plantilla de carga.
 pub(super) fn leer_plantilla(bytes: &[u8], excel: bool, requeridas: &[&str], limite: usize) -> Result<Vec<Fila>, &'static str> {
     let detectar = |fila: &[String]| {
-        let columnas: Vec<_> = fila.iter().map(|texto| normalizar(texto)).collect();
+        let columnas: Vec<_> = fila.iter().map(|texto| super::iva::columna(normalizar(texto))).collect();
         requeridas.iter().all(|clave| columnas.iter().any(|c| c == clave)).then_some(columnas)
     };
     let obtener = |filas: Vec<Vec<String>>| -> Result<Option<Vec<Fila>>, &'static str> {
@@ -225,6 +225,7 @@ fn leer_columnas(fila: &[String], personas: bool) -> Option<Vec<String>> {
             "correo" | "correo_electronico" | "e_mail" => "email".into(),
             "domicilio" => "direccion".into(),
             "fecha_de_nacimiento" | "fechanacimiento" | "f_nacimiento" => "fecha_nacimiento".into(),
+            _ if !personas => super::iva::columna(nombre),
             _ => nombre,
         })
         .collect();

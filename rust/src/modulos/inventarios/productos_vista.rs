@@ -721,14 +721,17 @@ pub(super) fn historial(
     if movimientos.is_empty() {
         tabla.push_str(r#"<tr><td colspan="5">Sin documentos comerciales en esta sucursal y período.</td></tr>"#);
     }
-    for (_, modulo, numero, fecha, anulado, cantidad) in movimientos.iter().take(25) {
-        let estado = if *anulado { "Anulado" } else { "Vigente" };
+    for (documento, modulo, tipo, numero, fecha, estado, cantidad) in movimientos.iter().take(25) {
+        let es_nota = tipo == "notas-credito";
+        let numero = if es_nota {
+            format!(r#"<a href="/tributario/comprobantes-electronicos/notas-credito/{documento}">{}</a>"#, e(numero))
+        } else { e(numero) };
+        let modulo = if es_nota { format!("{} · Nota de crédito", e(modulo)) } else { e(modulo) };
         write!(
             tabla,
-            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{estado}</td><td>{}</td></tr>",
+            "<tr><td>{}</td><td>{numero}</td><td>{modulo}</td><td>{}</td><td>{}</td></tr>",
             e(fecha),
-            e(numero),
-            e(modulo),
+            e(estado),
             stock(*cantidad)
         )
         .unwrap();
