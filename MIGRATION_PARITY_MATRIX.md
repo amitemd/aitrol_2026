@@ -1,5 +1,17 @@
 # Matriz de paridad HTTP
 
+## Tarjetas empresariales de tesorería · 20 de diciembre de 2026
+
+| Flujo nativo | Implementación |
+| --- | --- |
+| GET/POST `/caja-bancos/cuentas`, GET `/caja-bancos/cuentas/crear`, GET/PUT `/caja-bancos/cuentas/{registro}` | Registro y consulta de tarjetas, vinculación bancaria o contable, cupo de crédito y datos enmascarados. |
+| GET `/caja-bancos/cuentas/opciones/{tipo}` y selectores de movimientos | Búsqueda Select2 de bancos de la sucursal, cuentas de pasivo y medios de pago aplicables. |
+| POST `/proveedores/pagos/{factura}` y POST `/caja-bancos/movimientos` | Egresos con tarjetas de la empresa, cargo al banco o al pasivo, trazabilidad en el libro y asiento. |
+| POST `/caja-bancos/transferencias` y operaciones de reversión | Pago de deuda de tarjeta de crédito desde caja o banco, clasificación del flujo y reversión. |
+| API v1 de tesorería y reportes | Vínculos de tarjetas, saldo disponible, deuda y movimientos con el identificador original. |
+
+La migración de PostgreSQL descartable y la simulación de Select2 en Edge aprobaron. La integración HTTP específica aprobó en 8,24 segundos, incluidos los dos tipos de tarjeta, registro de pagos de proveedores, abonos a tarjeta de crédito, partida doble, cupo, reversas, reintentos y el rechazo de relaciones de empresas ajenas. Las 156 pruebas ordinarias del ejecutable y las cinco de biblioteca aprobaron, junto con las regresiones de POS, notas de crédito, RR. HH. y tesorería. Se compiló el ejecutable nativo correctamente y se verificó la búsqueda de personas en Edge con Select2.
+
 ## Ayuda de Faustito · 20 de diciembre de 2026
 
 En ambos paneles se conservan `faustito.js`, `faustito.css` y `faustito.png`. La prueba local en Edge del componente compartido pasó 16 comprobaciones de movimiento, apertura de ayuda, búsqueda, acceso a Vicky, pausa y movimiento reducido. Se verificó también el botón sin Vicky. No cambian las rutas ni los datos del usuario.
