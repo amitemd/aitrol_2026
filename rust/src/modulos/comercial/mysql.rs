@@ -355,6 +355,14 @@ fn buscar(
     } else {
         Default::default()
     };
+    let mut extension=serde_json::json!({"campos_personalizados":datos["campos_personalizados"]});
+    if matches!(registro,Registro::OrdenCompra) {
+        if let Some(fecha)=datos["fecha_entrega_prevista"].as_str().filter(|f|aitrol::fiscal::fecha_iso_valida(f)) {
+            let bodega:Option<String>=db.exec_first("SELECT b.nombre FROM com_documentos d JOIN inv_bodegas b ON b.id_empresa=d.id_empresa AND b.id=d.id_bodega AND b.id_sucursal=d.id_sucursal WHERE d.id_empresa=? AND d.id_sucursal=? AND d.id=?",(ambito.empresa,ambito.sucursal,id))?;
+            extension["fecha_entrega_prevista"]=serde_json::json!(fecha);
+            extension["bodega_entrega"]=serde_json::json!(bodega);
+        }
+    }
     Ok(Some(Detalle {
         documento: Documento {
             id,
@@ -374,7 +382,7 @@ fn buscar(
         clave_acceso,
         ambiente,
         estado_sri,
-        extension: serde_json::json!({"campos_personalizados":datos["campos_personalizados"]}),
+        extension,
         xml_compra: datos["xml_recibido"].as_str().is_some_and(|xml| !xml.is_empty()),
         respaldo_mime: datos["respaldo_compra"]["ruta"].as_str()
             .filter(|ruta| !ruta.is_empty())

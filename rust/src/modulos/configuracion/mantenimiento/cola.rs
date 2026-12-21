@@ -13,7 +13,7 @@ use super::super::persistencia::marca;
 const TABLA: &str = "ejecuciones_mantenimiento";
 pub(super) const SIN_TABLA: &str = "La tabla de mantenimiento todavía no está disponible.";
 pub(super) const POSTGRESQL_REQUERIDO: &str =
-    "Desplegar desde Git y Aplicar migraciones requieren la conexión PostgreSQL de Aitrol.";
+    "El mantenimiento nativo requiere la conexión PostgreSQL de Aitrol.";
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Configuracion {
@@ -42,7 +42,7 @@ impl Configuracion {
         })
     }
 
-    fn desde(valor: impl Fn(&str) -> Option<String>) -> Self {
+    pub(crate) fn desde(valor: impl Fn(&str) -> Option<String>) -> Self {
         let bandera = |valor: &str| {
             matches!(
                 valor.trim().to_ascii_lowercase().as_str(),
@@ -70,59 +70,18 @@ pub(super) struct Accion {
     confirmar: bool,
 }
 
-impl Accion {
-    pub(super) fn requiere_postgresql(&self) -> bool {
-        matches!(self.clave, "git" | "migrar")
-    }
-}
-
 const ACCIONES: &[Accion] = &[
     Accion {
         clave: "git",
-        titulo: "Desplegar desde Git",
-        descripcion: "Actualiza la rama configurada, limpia las cachés de Laravel y aplica las migraciones pendientes en PostgreSQL.",
+        titulo: "Actualizar código desde Git",
+        descripcion: "Descarga la revisión autorizada para que el actualizador de Rust compile, compruebe el esquema y publique el nuevo binario.",
         icono: "bi-git",
         confirmar: true,
     },
     Accion {
-        clave: "cache",
-        titulo: "Vaciar caché de aplicación",
-        descripcion: "Elimina los valores de la caché predeterminada de Laravel.",
-        icono: "bi-eraser",
-        confirmar: true,
-    },
-    Accion {
-        clave: "vistas",
-        titulo: "Limpiar vistas",
-        descripcion: "Elimina las vistas Blade compiladas.",
-        icono: "bi-layout-text-window",
-        confirmar: false,
-    },
-    Accion {
-        clave: "rutas",
-        titulo: "Limpiar rutas",
-        descripcion: "Elimina las rutas compiladas de Laravel.",
-        icono: "bi-signpost-split",
-        confirmar: false,
-    },
-    Accion {
-        clave: "config",
-        titulo: "Limpiar configuración",
-        descripcion: "Elimina la configuración compilada de Laravel.",
-        icono: "bi-sliders",
-        confirmar: false,
-    },
-    Accion {
-        clave: "limpiar",
-        titulo: "Limpiar cachés de Laravel",
-        descripcion: "Limpia configuración, rutas, eventos y vistas compiladas.",
-        icono: "bi-arrow-repeat",
-        confirmar: false,
-    },
-    Accion {
-        clave: "optimizar",
-        titulo: "Optimizar Laravel",
-        descripcion: "Compila configuración, rutas, eventos y vistas.",
+        clave: "estadisticas",
+        titulo: "Actualizar estadísticas de PostgreSQL",
+        descripcion: "Actualiza las estadísticas de las tablas de Aitrol para optimizar las consultas.",
         icono: "bi-lightning-charge",
         confirmar: false,
     },
@@ -175,6 +134,39 @@ fn vencer(db: &mut Conexion) -> mysql::Result<()> {
             OR (estado='ejecutando' AND iniciado_at < {ejecutando}))"),
         ("El servicio no recogió la solicitud. Revisa aitrol-mantenimiento.timer.",
          "El servicio de mantenimiento superó el tiempo de espera. Revisa su registro antes de reintentar."))
+}
+
+pub(super) struct Solicitud {
+    pub(super) id: u64,
+    pub(super) accion: String,
+    pub(super) usuario: Option<u64>,
+}
+
+pub(super) fn tomar(db: &mut Conexion) -> mysql::Result<Option<Solicitud>> {
+    vencer(db)?;
+    let ahora = marca(db);
+    let fila: Option<(u64, String, Option<u64>)> = db.exec_first(format!(
+        "UPDATE ejecuciones_mantenimiento SET estado='ejecutando', iniciado_at={ahora}, updated_at={ahora}
+        WHERE bloqueo=1 AND estado='pendiente' RETURNING id,accion,id_usuario"), ())?;
+    Ok(fila.map(|(id, accion, usuario)| Solicitud {
+        id,
+        accion,
+        usuario,
+    }))
+}
+
+pub(super) fn finalizar(
+    db: &mut Conexion,
+    id: u64,
+    correcto: bool,
+    detalle: &str,
+) -> mysql::Result<bool> {
+    let ahora = marca(db);
+    let estado = if correcto { "correcto" } else { "fallido" };
+    let detalle: String = detalle.chars().take(250).collect();
+    Ok(db.exec_first::<u64, _>(format!("UPDATE ejecuciones_mantenimiento SET estado=?, bloqueo=NULL,
+        detalle=?, finalizado_at={ahora}, updated_at={ahora} WHERE id=? AND estado='ejecutando' AND bloqueo=1 RETURNING id"),
+        (estado, detalle, id))? == Some(id))
 }
 
 pub(super) fn leer(db: &mut Conexion) -> mysql::Result<Cola> {
@@ -281,8 +273,8 @@ impl Cola {
         estado: &str,
     ) -> String {
         let mut html = format!(
-            r#"<section class="mb-4" aria-labelledby="mantenimiento-laravel-titulo" data-mantenimiento data-estado-url="{estado}?cola=1">
-            <h2 id="mantenimiento-laravel-titulo" class="h5 mb-3">Git y mantenimiento de Laravel</h2>
+            r#"<section class="mb-4" aria-labelledby="mantenimiento-nativo-titulo" data-mantenimiento data-estado-url="{estado}?cola=1">
+            <h2 id="mantenimiento-nativo-titulo" class="h5 mb-3">Actualización y mantenimiento de Aitrol</h2>
             <p class="alert alert-warning" role="status" data-mantenimiento-conexion hidden></p>
             <div class="alert alert-danger" role="alert" data-mantenimiento-error hidden></div>"#
         );
@@ -305,7 +297,7 @@ impl Cola {
         if !self.tabla {
             write!(html, r#"<p class="alert alert-secondary">{SIN_TABLA}</p>"#).unwrap();
         } else if !configuracion.web {
-            html.push_str(r#"<p class="alert alert-secondary">Las acciones de Laravel se habilitan mediante <code>AITROL_MANTENIMIENTO_WEB=true</code>.</p>"#);
+            html.push_str(r#"<p class="alert alert-secondary">Las acciones de mantenimiento se habilitan mediante <code>AITROL_MANTENIMIENTO_WEB=true</code>.</p>"#);
         } else if !configuracion.git {
             html.push_str(r#"<p class="alert alert-secondary">Git se habilita mediante <code>AITROL_MANTENIMIENTO_GIT=true</code>.</p>"#);
         }
@@ -330,9 +322,7 @@ impl Cola {
                 Some("fallido") => ("Fallido", "danger"),
                 _ => ("Sin ejecutar", "secondary"),
             };
-            let disponible = self.tabla
-                && configuracion.permite(accion)
-                && (self.postgresql || !accion.requiere_postgresql());
+            let disponible = self.tabla && self.postgresql && configuracion.permite(accion);
             let deshabilitar = if disponible && !self.ocupado {
                 ""
             } else {
@@ -378,10 +368,11 @@ mod pruebas {
             "APP_ENV" => Some("local".into()),
             _ => None,
         });
-        assert!(configuracion.permite(accion("vistas").unwrap()));
+        assert!(configuracion.permite(accion("estadisticas").unwrap()));
         assert!(!configuracion.permite(accion("git").unwrap()));
         assert!(accion("reiniciar").is_none());
         assert!(accion("cache:clear").is_none());
+        assert!(accion("vistas").is_none());
     }
 
     #[test]
@@ -391,7 +382,7 @@ mod pruebas {
             postgresql: true,
             ocupado: true,
             estados: HashMap::from([(
-                "rutas".into(),
+                "estadisticas".into(),
                 Registro {
                     estado: "ejecutando".into(),
                     detalle: "<detalle>".into(),
@@ -410,14 +401,19 @@ mod pruebas {
             "/mantenimiento",
             "/mantenimiento/estado",
         );
-        assert!(html.contains("/mantenimiento/git") && html.contains("/mantenimiento/rutas"));
+        assert!(
+            html.contains("/mantenimiento/git") && html.contains("/mantenimiento/estadisticas")
+        );
         assert!(html.contains("En ejecución") && html.contains("&lt;detalle&gt;"));
         assert_eq!(html.matches(" disabled>").count(), ACCIONES.len());
-        assert_eq!(cola.json()["estados"]["rutas"]["detalle"], "<detalle>");
+        assert_eq!(
+            cola.json()["estados"]["estadisticas"]["detalle"],
+            "<detalle>"
+        );
     }
 
     #[test]
-    fn solamente_las_acciones_con_migraciones_requieren_postgresql() {
+    fn mantenimiento_nativo_requiere_postgresql() {
         let cola = Cola {
             tabla: true,
             ..Cola::default()
@@ -434,6 +430,6 @@ mod pruebas {
         assert!(html.contains(POSTGRESQL_REQUERIDO));
         assert!(html.contains(r#"data-mantenimiento-accion="migrar" data-disponible="0""#));
         assert!(html.contains(r#"data-mantenimiento-accion="git" data-disponible="0""#));
-        assert!(html.contains(r#"data-mantenimiento-accion="rutas" data-disponible="1""#));
+        assert!(html.contains(r#"data-mantenimiento-accion="estadisticas" data-disponible="0""#));
     }
 }

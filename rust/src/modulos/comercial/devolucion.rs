@@ -561,7 +561,8 @@ fn registrar(
     for linea in lineas {
         let r = linea.recibida;
         movimientos::verificar_bodega(db, empresa, Some(ambito.sucursal), r.producto, r.bodega)?;
-        let (operacion, costo) = movimientos::salida(
+        let original:u64=db.exec_first("SELECT id_operacion FROM com_lineas WHERE id_empresa=? AND id=?",(empresa,r.id))?.ok_or(Error::Conflicto("La recepción carece de movimiento de inventario."))?;
+        let (operacion, costo) = movimientos::salida_original(
             db,
             Movimiento {
                 empresa,
@@ -572,6 +573,7 @@ fn registrar(
                 motivo: &motivo_stock,
                 referencia: &referencia,
             },
+            original,
         )?;
         db.exec_drop("INSERT INTO com_lineas (id_empresa,id_documento,id_linea_recepcion,id_linea_orden,id_bodega,id_producto,id_operacion,
             descripcion,cantidad,precio,tasa,subtotal,impuesto,total) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",

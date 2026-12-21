@@ -329,6 +329,8 @@ pub(super) fn guardar(
                 seguimiento.orden.proveedor.into(),seguimiento.orden.proveedor.into(),seguimiento.orden.tercero.into(),
                 (&factura.fecha).into(),id_orden.into(),factura.subtotal.into(),factura.impuesto.into(),
                 (factura.subtotal+factura.impuesto).into(),observacion.into(),factura.fiscal.to_string().into(),actor.id.into()]))?;
+        let proyecto=crate::modulos::proyectos::comercial::seleccion(datos.get("id_proyecto"))?;
+        crate::modulos::proyectos::comercial::asignar(db,ambito,id,proyecto)?;
         for (orden, linea) in lineas.iter().zip(&factura.lineas) {
             db.exec_drop("INSERT INTO com_lineas (id_empresa,id_documento,id_linea_orden,id_producto,descripcion,cantidad,precio,tasa,
                 subtotal,impuesto,total) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -605,6 +607,7 @@ mod pruebas {
             "com_lineas",
             "com_facturas_recepciones",
             "com_aplicaciones_recepcion",
+            "com_sri_consultas",
             "co_integraciones",
             "co_periodos",
             "co_cuentas",
@@ -879,15 +882,28 @@ mod pruebas {
 
         db.exec_drop("INSERT INTO cb_operaciones (id,id_empresa,tipo,fecha,moneda,importe,concepto,id_factura_compra)
             VALUES (305,1,'egreso','2026-01-16','USD',100,'Pago a proveedor',?)",(primera.id,)).unwrap();
+        // La factura cotejada contiene el XML recibido. La anulación requiere
+        // la confirmación fiscal antes de revertir aplicaciones y partidas.
         assert!(
-            matches!(anulacion::anular_compra(&mut db,&ambito,42,hoy,primera.id,&motivo),Err(Error::Conflicto(m)) if m.contains("pagos"))
+            matches!(anulacion::anular_compra(&mut db,&ambito,42,hoy,primera.id,&motivo),Err(Error::Conflicto(m)) if m.contains("fiscal"))
+        );
+        assert!(
+            matches!(anulacion::anular_fiscal_confirmada(&mut db,&ambito,42,hoy,primera.id,&motivo,"compras","documentos"),Err(Error::Conflicto(m)) if m.contains("confirmado"))
+        );
+        db.exec_drop("INSERT INTO com_sri_consultas(id_empresa,id_documento,id_usuario,estado,mensajes,created_at)
+            VALUES (1,?,42,'ANULADO','[]','2026-01-16 12:00:00')",(primera.id,)).unwrap();
+        assert!(
+            matches!(anulacion::anular_fiscal_confirmada(&mut db,&ambito,42,hoy,primera.id,&motivo,"compras","documentos"),Err(Error::Conflicto(m)) if m.contains("pagos"))
         );
         db.exec_drop("DELETE FROM cb_operaciones WHERE id = 305", ())
             .unwrap();
         assert_eq!(
-            anulacion::anular_compra(&mut db, &ambito, 42, hoy, primera.id, &motivo)
-                .unwrap(),
+            anulacion::anular_fiscal_confirmada(&mut db, &ambito, 42, hoy, primera.id, &motivo,"compras","documentos").unwrap(),
             Some(true)
+        );
+        assert_eq!(
+            anulacion::anular_fiscal_confirmada(&mut db, &ambito, 42, hoy, primera.id, &motivo,"compras","documentos").unwrap(),
+            Some(false)
         );
         assert_eq!(stock(&mut db), 3000);
         assert_eq!(

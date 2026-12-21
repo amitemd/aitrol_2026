@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="es" data-bs-theme="light">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="referrer" content="same-origin">
+    <title>Terminal de ventas · Aitrol</title>
+    <link rel="icon" href="/favicon.ico">
+    <link rel="stylesheet" href="/adminlte/css/adminlte.min.css">
+    <link rel="stylesheet" href="/adminlte/css/select2-4.0.13.min.css">
+    <link rel="stylesheet" href="/adminlte/css/adminlte-select2.min.css">
+    <link rel="stylesheet" href="/aitrol-select2.css">
+    <link rel="stylesheet" href="/factura-venta.css">
+    <link rel="stylesheet" href="/pos-terminal.css">
+    <script defer src="/adminlte/js/jquery-3.7.1.min.js"></script>
+    <script defer src="/adminlte/js/select2-4.0.13.full.min.js"></script>
+    <script defer src="/pos-nativo.js"></script>
+    <script defer src="/pos-terminal-almacen.js"></script>
+    <script defer src="/pos-terminal.js"></script>
+</head>
+<body class="bg-body-tertiary">
+    <header class="terminal-marca">
+        <div><strong>Aitrol</strong><span class="ms-3">Terminal de ventas</span></div>
+        <a href="/ventas/punto-de-venta" class="btn btn-sm btn-outline-light">Volver al punto de venta</a>
+    </header>
+    <main class="container py-4" data-terminal-acceso>
+        <section class="card terminal-acceso mx-auto">
+            <div class="card-body p-4">
+                <h1 class="h4 mb-3">Caja sin conexión</h1>
+                <p class="text-body-secondary" data-terminal-estado role="status" aria-live="polite">Comprobando el almacenamiento seguro…</p>
+                <div data-terminal-error class="alert alert-danger" role="alert" hidden></div>
+                <form data-terminal-preparar hidden>
+                    <div class="mb-3"><label for="terminal-caja" class="form-label">Caja abierta</label><select id="terminal-caja" class="form-select" required></select></div>
+                    <div class="mb-3"><label for="terminal-bodega" class="form-label">Bodega de salida</label><select id="terminal-bodega" class="form-select" required></select></div>
+                    <div class="mb-3"><label for="terminal-frase" class="form-label">Frase de acceso local (mínimo 12 caracteres)</label><input id="terminal-frase" type="password" class="form-control" minlength="12" maxlength="128" autocomplete="new-password" required></div>
+                    <div class="mb-3"><label for="terminal-confirmar" class="form-label">Confirma la frase de acceso</label><input id="terminal-confirmar" type="password" class="form-control" minlength="12" maxlength="128" autocomplete="new-password" required></div>
+                    <p class="small text-body-secondary">Recuerda esta frase. La necesitarás para recuperar tus ventas pendientes en este navegador, incluso sin conexión. El turno, el catálogo y los clientes quedarán cifrados en este dispositivo. Conserva los datos del navegador hasta sincronizar las ventas.</p>
+                    <button class="btn btn-primary w-100" type="submit">Preparar y abrir caja sin conexión</button>
+                </form>
+                <form data-terminal-desbloquear hidden>
+                    <div class="mb-3"><label for="terminal-abrir-frase" class="form-label">Frase de acceso local</label><input id="terminal-abrir-frase" type="password" class="form-control" maxlength="128" autocomplete="current-password" required></div>
+                    <button class="btn btn-primary w-100" type="submit">Desbloquear terminal</button>
+                </form>
+                <button type="button" class="btn btn-outline-primary mt-3 w-100" data-terminal-reintentar hidden>Reintentar preparación</button>
+            </div>
+        </section>
+    </main>
+    <div data-terminal-operacion hidden>
+        <div class="terminal-contexto px-3 py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div><strong data-terminal-identidad></strong><div class="small" data-terminal-vigencia role="status"></div></div>
+            <div class="d-flex gap-2 flex-wrap"><button class="btn btn-sm btn-outline-primary" data-terminal-renovar type="button">Preparar otro turno</button><button class="btn btn-sm btn-primary" data-terminal-bloquear type="button">Bloquear terminal</button></div>
+        </div>
+        {{pos}}
+    </div>
+</body>
+</html>

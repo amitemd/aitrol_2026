@@ -949,6 +949,7 @@ async fn atender(
                     puede_editar_proveedor: cuenta.permiso("proveedores.lista","actualizar"),
                     puede_crear_proveedor: cuenta.permiso("proveedores.lista","escribir"),
                     puede_crear_producto: cuenta.permiso("inventarios.productos.index","escribir"),
+                    puede_proyectos: cuenta.permiso("proyectos.index","leer"),
                 };
                 vista::formulario_compra(&hoy, cabecera.periodo, opciones, &manual, &xml)
             }
@@ -1057,9 +1058,10 @@ async fn atender(
                 let modulo = registro.origen().0;
                 let sucursal = contexto.id_sucursal().ok_or(Fallo::Sucursal)?;
                 let origen = if let Some(id) = origen {
-                    let opcion: (u64, String, u64, u64) = db.exec_first("SELECT id,CONCAT(numero,' · ',tercero),subtotal,impuesto FROM com_documentos
+                    let reembolso=db.sql("JSON_EXTRACT(datos_factura,'$.reembolso') IS NULL","CAST(datos_factura AS JSONB)->'reembolso' IS NULL");
+                    let opcion: (u64, String, u64, u64) = db.exec_first(format!("SELECT id,CONCAT(numero,' · ',tercero),subtotal,impuesto FROM com_documentos
                         WHERE id_empresa = ? AND id_sucursal = ? AND id = ? AND modulo = ? AND (tipo = 'documentos' OR (modulo='compras' AND tipo='liquidaciones')) AND anulado_at IS NULL
-                          AND (modulo = 'compras' OR fecha BETWEEN ? AND ?)",
+                          AND (tipo <> 'liquidaciones' OR {reembolso}) AND (modulo = 'compras' OR fecha BETWEEN ? AND ?)"),
                         (empresa.id,sucursal,id,modulo,format!("{}-01-01",cabecera.periodo),format!("{}-12-31",cabecera.periodo)))
                         .map_err(error_db)?.ok_or(StatusCode::NOT_FOUND)?;
                     Some(opcion)
@@ -1094,10 +1096,12 @@ async fn atender(
                         json!({"id":id.to_string(),"text":texto,"base_renta":moneda(subtotal),"base_iva":moneda(impuesto)})).collect();
                     return Ok(selectores::respuesta_opciones(resultados,inicial));
                 }
-                let opciones: Vec<(u64, String)> = db.exec("SELECT id,CONCAT(numero,' · ',tercero) FROM com_documentos
+                let reembolso=db.sql("JSON_EXTRACT(datos_factura,'$.reembolso') IS NULL","CAST(datos_factura AS JSONB)->'reembolso' IS NULL");
+                let opciones: Vec<(u64, String)> = db.exec(format!("SELECT id,CONCAT(numero,' · ',tercero) FROM com_documentos
                     WHERE id_empresa = ? AND id_sucursal = ? AND modulo = ? AND (tipo = 'documentos' OR (modulo='compras' AND tipo='liquidaciones')) AND anulado_at IS NULL
+                    AND (tipo <> 'liquidaciones' OR {reembolso})
                     AND (modulo = 'compras' OR fecha BETWEEN ? AND ?)
-                    AND (LOWER(numero) LIKE ? ESCAPE '!' OR LOWER(tercero) LIKE ? ESCAPE '!') ORDER BY fecha DESC,id DESC LIMIT 21 OFFSET ?",
+                    AND (LOWER(numero) LIKE ? ESCAPE '!' OR LOWER(tercero) LIKE ? ESCAPE '!') ORDER BY fecha DESC,id DESC LIMIT 21 OFFSET ?"),
                     (empresa.id,sucursal,registro.origen().0,format!("{}-01-01",cabecera.periodo),format!("{}-12-31",cabecera.periodo),
                         &patron,&patron,salto)).map_err(error_db)?;
                 return Ok(selectores::respuesta_catalogo(opciones,inicial));
@@ -1236,7 +1240,7 @@ async fn atender(
                 let extension = predeterminados::renderizar(&mut db,empresa.id,&cuenta,Base::Venta,"venta-manual")
                     .map_err(compra::error_formulario).map_err(Fallo::Guardado)?;
                 vista::formulario_venta(&hoy, cabecera.periodo, &bodegas, &extension,
-                    cuenta.permiso("clientes.lista", "escribir"))
+                    cuenta.permiso("clientes.lista", "escribir"),cuenta.permiso("proyectos.index","leer"))
             }
             Peticion::AltaClienteFactura => crate::modulos::clientes::presentacion::formulario_para_factura(),
             Peticion::VincularClienteFactura(datos) => {

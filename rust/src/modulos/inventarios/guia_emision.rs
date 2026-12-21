@@ -91,8 +91,8 @@ fn traslado(db: &mut Conexion, contexto: Contexto, id: u64) -> Result<FilaTrasla
         JOIN inv_bodegas d ON d.id_empresa=o.id_empresa AND d.id=o.id_bodega_destino
         LEFT JOIN erp_sucursales so ON so.id_empresa=b.id_empresa AND so.id=b.id_sucursal
         LEFT JOIN erp_sucursales sd ON sd.id_empresa=d.id_empresa AND sd.id=d.id_sucursal
-        WHERE o.id_empresa=? AND o.id=? AND o.tipo='transferencia' AND (b.id_sucursal=? OR d.id_sucursal=?)",
-        (contexto.empresa,id,contexto.sucursal,contexto.sucursal))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))
+        WHERE o.id_empresa=? AND o.id=? AND o.tipo='transferencia' AND b.id_sucursal=?",
+        (contexto.empresa,id,contexto.sucursal))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))
 }
 
 #[derive(Debug)]
@@ -108,6 +108,7 @@ struct Transporte<'a> {
     tipo: &'a str,
     obligado: Option<&'a str>,
     especial: Option<&'a str>,
+    aduanero: Option<&'a str>,
 }
 
 impl<'a> Transporte<'a> {
@@ -149,6 +150,10 @@ impl<'a> Transporte<'a> {
             return Err(Error::Campo("obligado_contabilidad", "Selecciona Sí o No."));
         }
         let especial = texto(datos, "contribuyente_especial", 13)?;
+        let aduanero = texto(datos, "documento_aduanero", 20)?;
+        if aduanero.is_some_and(|v|v.contains(['\n','\r'])) {
+            return Err(Error::Campo("documento_aduanero","Ingresa el número aduanero en una sola línea."));
+        }
         if especial.is_some_and(|valor| {
             valor.len() < 3 || !valor.bytes().all(|b| b.is_ascii_alphanumeric())
         }) {
@@ -176,6 +181,7 @@ impl<'a> Transporte<'a> {
             tipo,
             obligado,
             especial,
+            aduanero,
         })
     }
 }
@@ -197,7 +203,7 @@ pub(super) async fn guardar(
             return Err(Error::Estado(StatusCode::FORBIDDEN));
         }
         let id = id(&registro)?;
-        generar(db,contexto(&sesion)?,id,config,Transporte::validar(&datos)?,&proyecto)?;
+        generar(db,contexto(&sesion)?,id,config,Transporte::validar(&datos)?,&datos,&proyecto)?;
         let ruta = format!("{MOVIMIENTOS}/{id}/guia-remision");
         Ok(if sesion.json {
             Json(json!({"message":"Guía electrónica generada. El XML está disponible.","modalUrl":ruta,
@@ -212,6 +218,7 @@ fn generar(
     id: u64,
     (ambiente_del_servidor, secuencial_inicial): (u8, u32),
     transporte: Transporte<'_>,
+    datos: &Value,
     proyecto: &Ruta,
 ) -> Result<(), Error> {
     let empresa = contexto.empresa;
@@ -240,23 +247,12 @@ fn generar(
                 "El traslado fue revertido en su totalidad.",
             ));
         }
-        let cod_destino = cod_destino
-            .filter(|valor| serie_valida(valor))
-            .ok_or(Error::Campo(
-                "sri",
-                "Completa el establecimiento SRI de la sucursal de destino.",
-            ))?;
+        let destinatario = destino_traslado(db,empresa,datos,motivo,cod_destino)?;
         let carga = CargaGuia {
             establecimiento: estab,
             punto,
             direccion_establecimiento: dir_estab,
-            destinatario: DestinoGuia {
-                identificacion: None,
-                nombre: None,
-                motivo,
-                establecimiento: Some(cod_destino),
-                sustento: None,
-            },
+            destinatario,
             productos: vec![(codigo, producto, cantidad)],
         };
         emitir(
@@ -269,6 +265,53 @@ fn generar(
             existente.is_some(),
             proyecto,
         )
+    })
+}
+
+fn destino_traslado(
+    db: &mut Conexion, empresa: u64, datos: &Value, motivo: String, codigo_destino: Option<String>,
+) -> Result<DestinoGuia,Error> {
+    let clase = texto(datos,"clase_destino",20)?;
+    let tipo = texto(datos,"tipo_identificacion",15)?;
+    let numero = texto(datos,"identificacion",20)?;
+    let nombre = texto(datos,"nombre",300)?;
+    if clase.is_none() {
+        if tipo.is_some() || numero.is_some() || nombre.is_some() {
+            return Err(Error::Campo("clase_destino","Selecciona el motivo de traslado al destinatario externo."));
+        }
+        let codigo = codigo_destino.filter(|c| serie_valida(c)).ok_or(Error::Campo(
+            "sri","Completa el establecimiento SRI de la sucursal de destino.",
+        ))?;
+        return Ok(DestinoGuia { identificacion:None,nombre:None,motivo,establecimiento:Some(codigo),sustento:None });
+    }
+    let motivo_fiscal = match clase {
+        Some("consignacion") => "Traslado para venta en consignación",
+        Some("exhibicion") => "Traslado para exhibición",
+        Some("demostracion") => "Traslado para demostración",
+        _ => return Err(Error::Campo("clase_destino","Selecciona un motivo de traslado válido.")),
+    };
+    let tipo = tipo.ok_or(Error::Campo("tipo_identificacion","Selecciona el tipo de identificación del destinatario."))?;
+    let numero = numero.ok_or(Error::Campo("identificacion","Ingresa la identificación del destinatario."))?.to_ascii_uppercase();
+    if !crate::identificacion::formato_valido(tipo,&numero).unwrap_or(false) {
+        return Err(Error::Campo("identificacion","La identificación del destinatario no corresponde al tipo seleccionado."));
+    }
+    let nombre = crate::modulos::personas::nombre_destinatario_guia(db,empresa,tipo,&numero)?
+        .filter(|n|!n.trim().is_empty())
+        .or_else(||nombre.map(str::to_owned))
+        .ok_or(Error::Campo("nombre","Completa el nombre del destinatario."))?;
+    if nombre.chars().count()>300 || nombre.contains(['\n','\r']) {
+        return Err(Error::Campo("nombre","El nombre o razón social debe tener hasta 300 caracteres en una sola línea."));
+    }
+    let ruc: String = db.exec_first("SELECT ruc FROM erp_empresas WHERE id=?", (empresa,))?.ok_or(Error::Base)?;
+    if numero == ruc {
+        return Err(Error::Campo("identificacion","Para trasladar bienes a otro establecimiento de la empresa, utiliza el traslado interno."));
+    }
+    Ok(DestinoGuia {
+        identificacion:Some(numero),
+        nombre:Some(nombre),
+        motivo:format!("{motivo_fiscal}: {motivo}"),
+        establecimiento:None,
+        sustento:None,
     })
 }
 
@@ -516,6 +559,9 @@ async fn guardar_despacho(estado:Estado,headers:HeaderMap,registro:String,reques
     let config = (estado.fiscal.ambiente, estado.inicio_guia_remision);
     let proyecto = estado.raiz_proyecto.clone();
     administracion::ejecutar(estado,headers,Acceso::Operativo(PERMISO,"escribir"),true,move|db,sesion|{
+        if texto(&datos,"clase_destino",20)?.is_some() {
+            return Err(Error::Campo("clase_destino","La guía de venta o devolución conserva el destinatario del documento original."));
+        }
         let permiso=if devolucion {"compras.notas-credito.index"} else {"ventas.documentos.index"};
         if !sesion.cuenta.permiso(permiso,"leer") { return Err(Error::Estado(StatusCode::FORBIDDEN)); }
         let factura=id(&registro)?;
@@ -726,7 +772,7 @@ pub(in crate::modulos) fn ejemplo_certificacion(
         dir_establecimiento:emisor.valor("dirMatriz"),ambiente:1,establecimiento:&clave[24..27],punto:&clave[27..30],
         secuencial:clave[30..39].parse().map_err(|_|Error::Base)?};
     let transporte=Transporte{origen:"DOMICILIO DE CERTIFICACION",destino:"DESTINO DE CERTIFICACION",nombre:emisor.valor("razonSocial"),
-        identificacion:emisor.valor("ruc"),placa:"ABC1234".into(),ruta:"RECORRIDO DE CERTIFICACION",inicio:hoy,fin:hoy,tipo:"04",obligado:None,especial:None};
+        identificacion:emisor.valor("ruc"),placa:"ABC1234".into(),ruta:"RECORRIDO DE CERTIFICACION",inicio:hoy,fin:hoy,tipo:"04",obligado:None,especial:None,aduanero:None};
     let destino=DestinoGuia{identificacion:Some(comprador.valor("identificacionComprador").into()),nombre:Some(comprador.valor("razonSocialComprador").into()),
         motivo:"PRUEBA CERTIFICACION - VENTA".into(),establecimiento:None,sustento:Some((numero.into(),clave_sustento.into(),fecha_sustento.into()))};
     xml(documento,&fiscal,&transporte,&destino,&[("CERT01".into(),"MERCADERIA DE CERTIFICACION".into(),1000)])
@@ -789,6 +835,7 @@ fn xml(
             ),
             ("dirDestinatario", t.destino),
             ("motivoTraslado", &destino.motivo),
+            ("docAduaneroUnico", t.aduanero.unwrap_or_default()),
             (
                 "codEstabDestino",
                 destino.establecimiento.as_deref().unwrap_or_default(),
@@ -860,6 +907,7 @@ mod pruebas {
             tipo: "05",
             obligado: None,
             especial: None,
+            aduanero: None,
         };
         let documento = identidad(DatosEmision {
             fecha: transporte.inicio,
@@ -895,6 +943,87 @@ mod pruebas {
         let xml = guia_prueba();
         let proyecto = Ruta::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         firma::validar_xml(proyecto, "guiaRemision", &xml, false).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requiere PostgreSQL local descartable aitrol_pruebas y libxml2"]
+    fn guia_consignacion_custodia_y_dau_en_postgresql() {
+        use crate::modulos::empresas::insertar_id;
+        use super::super::traslados::{Traslado,registrar};
+        let perfil=std::path::PathBuf::from(std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap());
+        let valores=crate::nativo::leer_perfil(&perfil).unwrap();
+        assert_eq!(valores["DB_HOST"],"127.0.0.1");
+        assert_eq!(valores["DB_DATABASE"],"aitrol_pruebas");
+        let mut db=Conexion::abrir(crate::nativo::configurar_base(&valores).unwrap()).unwrap();
+        assert_eq!(db.exec_first::<String,_>("SELECT current_database()",()).unwrap().as_deref(),Some("aitrol_pruebas"));
+        let empresa=insertar_id(&mut db,"INSERT INTO erp_empresas(ruc,razon_social,direccion) VALUES ('9900000000001','Emisor de prueba','Matriz')",()).unwrap();
+        let otra=insertar_id(&mut db,"INSERT INTO erp_empresas(ruc,razon_social,direccion) VALUES ('9900000000002','Otra empresa','Otra matriz')",()).unwrap();
+        let actor=insertar_id(&mut db,"INSERT INTO users(id_empresa,name,email,password,is_admin) VALUES (?,'Usuario de prueba','guias@example.invalid','prueba',TRUE)",(empresa,)).unwrap();
+        let sucursal=insertar_id(&mut db,"INSERT INTO erp_sucursales(id_empresa,codigo,nombre,establecimiento_sri,punto_emision_sri,direccion) VALUES (?,'M','Matriz','001','001','Origen')",(empresa,)).unwrap();
+        let custodia=insertar_id(&mut db,"INSERT INTO erp_sucursales(id_empresa,codigo,nombre,direccion) VALUES (?,'C','Custodia externa','Destino')",(empresa,)).unwrap();
+        let origen=insertar_id(&mut db,"INSERT INTO inv_bodegas(id_empresa,id_sucursal,codigo,nombre) VALUES (?,?,'M','Bodega matriz')",(empresa,sucursal)).unwrap();
+        let destino=insertar_id(&mut db,"INSERT INTO inv_bodegas(id_empresa,id_sucursal,codigo,nombre) VALUES (?,?,'C','Mercadería en custodia')",(empresa,custodia)).unwrap();
+        let producto=insertar_id(&mut db,"INSERT INTO inv_productos(id_empresa,codigo,nombre,unidad) VALUES (?,'P-01','Mercadería de prueba','UN')",(empresa,)).unwrap();
+        db.exec_drop("INSERT INTO inv_existencias(id_empresa,id_producto,id_bodega,cantidad,costo_promedio) VALUES (?,?,?,10000,100000)",(empresa,producto,origen)).unwrap();
+        let (hoy,periodo)=fecha(&mut db).unwrap();
+        db.exec_drop("INSERT INTO co_periodos(id_empresa,nombre,desde,hasta) VALUES (?,?,?,?)",(empresa,periodo.to_string(),format!("{periodo}-01-01"),format!("{periodo}-12-31"))).unwrap();
+        db.exec_drop("INSERT INTO co_integraciones(id_empresa,activa,fecha_inicio,reglas,tesoreria) VALUES (?,TRUE,?,'{}','{}')",(empresa,&hoy)).unwrap();
+        let cuenta=|db:&mut Conexion,codigo:&str,nombre:&str| insertar_id(db,"INSERT INTO co_cuentas(id_empresa,codigo,nombre,clase,auxiliar,efectivo) VALUES (?,?,?,'activo',TRUE,FALSE)",(empresa,codigo,nombre)).unwrap();
+        let cuenta_origen=cuenta(&mut db,"1.01","Inventario bodega");
+        let cuenta_destino=cuenta(&mut db,"1.02","Inventario en custodia");
+        let persona=insertar_id(&mut db,"INSERT INTO personas(id_tipo_identificacion,identificacion,nombre) VALUES (2,'9999900000001','Persona general')",()).unwrap();
+        db.exec_drop("INSERT INTO erp_proveedores(id_empresa,id_persona,tipo_identificacion,identificacion,nombre) VALUES (?,?,'ruc','9999900000001','Consignatario de prueba')",(empresa,persona)).unwrap();
+        let externa=insertar_id(&mut db,"INSERT INTO personas(id_tipo_identificacion,identificacion,nombre) VALUES (2,'9999900000002','Persona del catálogo')",()).unwrap();
+        db.exec_drop("INSERT INTO erp_proveedores(id_empresa,id_persona,tipo_identificacion,identificacion,nombre) VALUES (?,?,'ruc','9999900000002','Nombre privado otra empresa')",(otra,externa)).unwrap();
+        assert_eq!(crate::modulos::personas::nombre_destinatario_guia(&mut db,empresa,"ruc","9999900000002").unwrap().as_deref(),Some("Persona del catálogo"));
+        assert_eq!(crate::modulos::personas::nombre_destinatario_guia(&mut db,otra,"ruc","9999900000002").unwrap().as_deref(),Some("Nombre privado otra empresa"));
+        let exhibicion=destino_traslado(&mut db,empresa,&json!({
+            "clase_destino":"exhibicion","tipo_identificacion":"ruc","identificacion":"9999900000002","nombre":"Ignorar"
+        }),"Material en exposición".into(),None).unwrap();
+        assert_eq!(exhibicion.nombre.as_deref(),Some("Persona del catálogo"));
+        assert!(exhibicion.motivo.contains("exhibición")&&exhibicion.establecimiento.is_none());
+        let demostracion=destino_traslado(&mut db,empresa,&json!({
+            "clase_destino":"demostracion","tipo_identificacion":"pasaporte","identificacion":"PRUEBA-001","nombre":"Destinatario nuevo"
+        }),"Muestra de material".into(),None).unwrap();
+        assert_eq!(demostracion.nombre.as_deref(),Some("Destinatario nuevo"));
+        assert!(demostracion.motivo.contains("demostración")&&demostracion.establecimiento.is_none());
+        let contexto=Contexto{empresa,sucursal,actor};
+        let datos=json!({"tipo":"transferencia","id_bodega":origen,"id_bodega_destino":destino,"id_producto":producto,"cantidad":"2.500","motivo":"Custodia comercial","cuenta_origen":cuenta_origen,"cuenta_destino":cuenta_destino});
+        let (id,repetido)=registrar(&mut db,contexto,&Traslado::validar(&datos).unwrap()).unwrap();
+        assert!(!repetido);
+        let pantalla=formulario(&mut db,contexto,id,None).unwrap();
+        assert!(pantalla.contains("/personas/formularios/guia-destinatario")&&pantalla.contains("Documento aduanero único"));
+        let mut transporte=json!({"direccion_origen":"Origen","direccion_destino":"Custodia","transportista":"Transportista de prueba","identificacion_transportista":"0912345678","placa":"ABC1234","ruta":"Origen a destino","fecha_inicio":hoy,"fecha_fin":hoy,"tipo_transportista":"05","clase_destino":"consignacion","tipo_identificacion":"ruc","identificacion":"9999900000001","nombre":"Nombre a resolver","documento_aduanero":"DAU-PRUEBA-001"});
+        let proyecto=Ruta::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let emitida=|db:&mut Conexion| db.exec_first::<u64,_>("SELECT COUNT(*) FROM inv_guias_remision WHERE id_empresa=? AND id_operacion=?",(empresa,id)).unwrap().unwrap();
+        transporte["identificacion"]=json!("123");
+        assert!(matches!(generar(&mut db,contexto,id,(1,1),Transporte::validar(&transporte).unwrap(),&transporte,proyecto),Err(Error::Campo("identificacion",_))));
+        assert_eq!(emitida(&mut db),0);
+        transporte["identificacion"]=json!("9999900000001");
+        let contexto_destino=Contexto{empresa,sucursal:custodia,actor};
+        assert!(generar(&mut db,contexto_destino,id,(1,1),Transporte::validar(&transporte).unwrap(),&transporte,proyecto).is_err());
+        assert_eq!(emitida(&mut db),0);
+        generar(&mut db,contexto,id,(1,1),Transporte::validar(&transporte).unwrap(),&transporte,proyecto).unwrap();
+        let (numero,documento):(String,String)=db.exec_first("SELECT numero_sri,xml_generado FROM inv_guias_remision WHERE id_empresa=? AND id_operacion=?",(empresa,id)).unwrap().unwrap();
+        assert!(numero.starts_with("001-001-"));
+        let raiz=crate::modulos::comercial::xml::leer(&documento).unwrap();
+        let destinatario=raiz.hijo("destinatarios").unwrap().hijo("destinatario").unwrap();
+        assert_eq!(destinatario.valor("razonSocialDestinatario"),"Consignatario de prueba");
+        assert_eq!(destinatario.valor("identificacionDestinatario"),"9999900000001");
+        assert_eq!(destinatario.valor("docAduaneroUnico"),"DAU-PRUEBA-001");
+        assert!(destinatario.valor("codEstabDestino").is_empty());
+        assert!(destinatario.valor("motivoTraslado").contains("consignación"));
+        assert_eq!(destinatario.hijo("detalles").unwrap().hijo("detalle").unwrap().valor("cantidad"),"2.500");
+        let pdf=super::super::guia_pdf::generar(&documento,None,"PENDIENTE_FIRMA").unwrap();
+        assert!(pdf.windows(b"DAU-PRUEBA-001".len()).any(|v|v==b"DAU-PRUEBA-001"));
+        generar(&mut db,contexto,id,(1,1),Transporte::validar(&transporte).unwrap(),&transporte,proyecto).unwrap();
+        assert_eq!(emitida(&mut db),1);
+        assert_eq!(db.exec_first::<String,_>("SELECT numero_sri FROM inv_guias_remision WHERE id_empresa=? AND id_operacion=?",(empresa,id)).unwrap().as_deref(),Some(numero.as_str()));
+        assert_eq!(db.exec_first::<u64,_>("SELECT cantidad FROM inv_existencias WHERE id_empresa=? AND id_bodega=? AND id_producto=?",(empresa,origen,producto)).unwrap(),Some(7500));
+        assert_eq!(db.exec_first::<u64,_>("SELECT cantidad FROM inv_existencias WHERE id_empresa=? AND id_bodega=? AND id_producto=?",(empresa,destino,producto)).unwrap(),Some(2500));
+        assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM inv_operaciones WHERE id_empresa=?",(empresa,)).unwrap(),Some(1));
+        assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM co_asientos WHERE id_empresa=?",(empresa,)).unwrap(),Some(1));
+        assert_eq!(db.exec_first::<(u64,u64),_>("SELECT CAST(SUM(debe) AS BIGINT),CAST(SUM(haber) AS BIGINT) FROM co_lineas WHERE id_empresa=?",(empresa,)).unwrap(),Some((2500,2500)));
     }
 
     #[test]
@@ -942,6 +1071,19 @@ pub(super) fn formulario(
         <h1 class="h3 mt-3">Generar guía de remisión</h1><div class="card"><div class="card-body">
         <form method="post" action="{MOVIMIENTOS}/{id}/guia-remision" class="row g-3">"#
     );
+    html.push_str(r#"<details class="col-12 border rounded p-3">
+        <summary class="fw-semibold">Destinatario externo (opcional)</summary>
+        <div class="row g-3 mt-1"><label class="col-md-6">Motivo especial
+        <select name="clase_destino" class="form-select"><option value="">Traslado interno entre bodegas</option>
+        <option value="consignacion">Consignación sin ICE</option><option value="exhibicion">Exhibición</option><option value="demostracion">Demostración</option></select></label>
+        <label class="col-md-6">Tipo de identificación del destinatario<select name="tipo_identificacion" class="form-select">
+        <option value="">Selecciona si es externo</option><option value="ruc">RUC</option><option value="cedula">Cédula</option><option value="pasaporte">Pasaporte</option></select></label>
+        <div class="col-md-6"><label class="form-label" for="guia-destinatario-id">Identificación del destinatario</label>
+        <div data-selector-persona="/personas/formularios/guia-destinatario" data-persona-permitir-existente data-persona-uso-documento>
+        <input id="guia-destinatario-id" name="identificacion" class="form-control" maxlength="20" autocomplete="off" data-identificacion-persona>
+        <div class="list-group mt-1" data-persona-resultados hidden></div><small class="text-body-secondary" data-persona-estado hidden></small></div></div>
+        <label class="col-md-6">Nombre o razón social<input name="nombre" maxlength="300" class="form-control"></label>
+        <p class="form-text mb-0">En consignación, exhibición o demostración, selecciona la bodega que controla las existencias en custodia y registra al destinatario externo.</p></div></details>"#);
     campos_formulario(
         &mut html,
         [salida, llegada, nombre, identificacion, placa, ruta],
@@ -967,5 +1109,6 @@ fn campos_formulario(html: &mut String, valores: [String; 6], inicio: String, fi
         <label class="col-md-4">Obligado a llevar contabilidad<select class="form-select" name="obligado_contabilidad">
         <option value=""></option><option value="SI">Sí</option><option value="NO">No</option></select></label>
         <label class="col-md-4">Contribuyente especial<input class="form-control" name="contribuyente_especial" minlength="3" maxlength="13"></label>
+        <label class="col-md-6">Documento aduanero único (cuando corresponda)<input class="form-control" name="documento_aduanero" maxlength="20"></label>
         <div class="col-12"><button class="btn btn-primary" type="submit">Generar XML</button></div></form>"#);
 }

@@ -198,6 +198,9 @@ pub(super) fn guardar_cuenta(
     db.escritura(|db| {
         bloquear_empresa(db, contexto)?;
         let anterior = id.map(|id| cuenta(db, contexto, id, true)).transpose()?;
+        if anterior.as_ref().is_some_and(|cuenta|cuenta.tipo=="adquirente") {
+            return Err(Error::Conflicto("Gestiona esta cuenta desde Adquirentes POS."));
+        }
         let duplicada: Option<u64> = db.exec_first(
             "SELECT id FROM cb_cuentas WHERE id_empresa=? AND codigo=?",
             (contexto.empresa, &codigo),
@@ -273,7 +276,7 @@ pub(super) fn guardar_cuenta(
                 return Err(Error::Conflicto("Para desactivar la cuenta, deja el saldo o la deuda en cero y cierra la caja si corresponde."));
             }
             if !activo && tipo=="banco" && db.exec_first::<u64,_>("SELECT id FROM cb_cuentas WHERE id_empresa=? AND id_cuenta_bancaria=? AND activo LIMIT 1",(contexto.empresa,id))?.is_some(){
-                return Err(Error::Conflicto("Desactiva las tarjetas de débito vinculadas antes de desactivar el banco."));
+                return Err(Error::Conflicto("Desactiva las tarjetas y adquirentes vinculados antes de desactivar el banco."));
             }
             db.exec_drop(&format!("UPDATE cb_cuentas SET codigo=?,nombre=?,activo=?,banco=?,
                 ultimos_digitos=?,limite_credito=?,id_usuario_modificacion=?,updated_at={marca}

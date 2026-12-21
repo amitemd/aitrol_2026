@@ -51,3 +51,11 @@ fi
 if [[ ! "/proc/$pid/exe" -ef "$ejecutable" ]]; then
     systemctl try-restart "$servicio"
 fi
+
+# El trabajador duradero también debe cambiar al nuevo binario publicado.
+if systemctl is-active --quiet aitrol-importaciones.service; then
+    pid_importaciones=$(systemctl show --property=MainPID --value aitrol-importaciones.service)
+    if [[ "$pid_importaciones" =~ ^[1-9][0-9]*$ && ! "/proc/$pid_importaciones/exe" -ef "$ejecutable" ]]; then
+        systemctl try-restart aitrol-importaciones.service
+    fi
+fi

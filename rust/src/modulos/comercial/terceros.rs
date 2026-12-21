@@ -38,6 +38,13 @@ const CLIENTES: &str = "clientes.lista";
 const PROVEEDORES: &str = "proveedores.lista";
 const NO_ENCONTRADO: Error = Error::Estado(StatusCode::NOT_FOUND);
 type Filtros = HashMap<String, String>;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FormatoBusqueda {
+    Web,
+    Api,
+    Saldo,
+}
+
 type Ventanas = HashMap<(&'static str, u64), (Instant, u8)>;
 static LIMITES: LazyLock<Mutex<Ventanas>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -138,7 +145,7 @@ async fn buscar_contexto(
                 s.cuenta
                     .permiso(if proveedor { PROVEEDORES } else { CLIENTES }, "escribir"),
                 false,
-                false,
+                FormatoBusqueda::Web,
             )
         },
     )
@@ -187,6 +194,41 @@ fn privado(valor: Value) -> Response {
     ([(header::CACHE_CONTROL, "private, no-store")], Json(valor)).into_response()
 }
 
+pub(in crate::modulos) fn buscar_saldo(
+    db: &mut Conexion,
+    s: &Sesion,
+    filtros: &Filtros,
+    proveedor: bool,
+) -> Result<Response, Error> {
+    limitar("buscar-tercero-documento", s.cuenta.usuario.id, 60)?;
+    buscar(
+        db,
+        s.empresa,
+        filtros,
+        proveedor,
+        s.cuenta.permiso(if proveedor { PROVEEDORES } else { CLIENTES }, "escribir"),
+        false,
+        FormatoBusqueda::Saldo,
+    )
+}
+
+pub(in crate::modulos) fn vincular_saldo(
+    db: &mut Conexion,
+    s: &Sesion,
+    datos: &Value,
+    proveedor: bool,
+) -> Result<Response, Error> {
+    if !s.cuenta.permiso(if proveedor { PROVEEDORES } else { CLIENTES }, "escribir") {
+        return Err(Error::Estado(StatusCode::FORBIDDEN));
+    }
+    limitar("vincular-tercero-documento", s.cuenta.usuario.id, 20)?;
+    if proveedor {
+        asociar_proveedor(db, s, datos)
+    } else {
+        asociar_cliente(db, s, datos)
+    }
+}
+
 pub(super) fn buscar(
     db: &mut Conexion,
     empresa: u64,
@@ -194,8 +236,9 @@ pub(super) fn buscar(
     proveedor: bool,
     puede_vincular: bool,
     puede_editar: bool,
-    api: bool,
+    formato: FormatoBusqueda,
 ) -> Result<Response, Error> {
+    let api = formato == FormatoBusqueda::Api;
     let termino = filtros.get("q").map_or("", |q| q.trim());
     if termino.chars().count() > 120 {
         return Err(Error::Campo(
@@ -218,26 +261,39 @@ pub(super) fn buscar(
     }
     let patron = format!("%{termino}%");
     let prefijo = format!("{termino}%");
+    let identificacion_completa = formato == FormatoBusqueda::Saldo
+        && matches!(termino.len(), 10 | 13)
+        && termino.bytes().all(|caracter| caracter.is_ascii_digit());
+    let patron_proveedor = if identificacion_completa {
+        termino
+    } else if formato == FormatoBusqueda::Saldo {
+        &patron
+    } else {
+        &prefijo
+    };
+    let patron_cliente = if identificacion_completa { termino } else { &patron };
+    let patron_persona = if identificacion_completa { termino } else { &prefijo };
     let offset = (pagina - 1) * 20;
     let filas: Vec<(u64, String, String, bool)> = if proveedor {
         db.exec(
             "SELECT id,identificacion,nombre,activo FROM erp_proveedores
             WHERE id_empresa=? AND deleted_at IS NULL AND (activo OR ? <> '')
-            AND (LOWER(identificacion) LIKE LOWER(?) OR LOWER(nombre) LIKE LOWER(?))
+            AND (LOWER(identificacion) LIKE LOWER(?) OR (NOT ? AND LOWER(nombre) LIKE LOWER(?)))
             ORDER BY activo DESC,nombre,id LIMIT 21 OFFSET ?",
-            (empresa, termino, &prefijo, &patron, offset),
+            (empresa, termino, patron_proveedor, identificacion_completa, &patron, offset),
         )?
     } else {
         db.exec("SELECT c.id,p.identificacion,TRIM(CONCAT(COALESCE(p.nombre,''),' ',COALESCE(p.apellido,''))),c.activo
             FROM erp_clientes c JOIN personas p ON p.id=c.id_persona
-            WHERE c.id_empresa=? AND c.deleted_at IS NULL AND (c.activo OR ? <> '')
-            AND (LOWER(p.identificacion) LIKE LOWER(?) OR LOWER(CONCAT(COALESCE(p.nombre,''),' ',COALESCE(p.apellido,''))) LIKE LOWER(?))
-            ORDER BY c.activo DESC,p.nombre,p.apellido,c.id LIMIT 21 OFFSET ?", (empresa, if api {""} else {termino}, &patron, &patron, offset))?
+            WHERE c.id_empresa=? AND c.deleted_at IS NULL AND p.identificacion IS NOT NULL AND (c.activo OR ? <> '')
+            AND (LOWER(p.identificacion) LIKE LOWER(?) OR (NOT ? AND LOWER(CONCAT(COALESCE(p.nombre,''),' ',COALESCE(p.apellido,''))) LIKE LOWER(?)))
+            ORDER BY c.activo DESC,p.nombre,p.apellido,c.id LIMIT 21 OFFSET ?", (empresa, if api {""} else {termino}, patron_cliente, identificacion_completa, &patron, offset))?
     };
     if !filas.is_empty() || pagina > 1 || termino.chars().count() < 3 || !puede_vincular {
         let mas = filas.len() > 20;
         let resultados = filas.into_iter().take(20).map(|(id, identificacion, nombre, activo)| {
-            let mut fila = json!({"id":id,"text":format!("{identificacion} · {nombre}{}",if activo { "" } else { " (Inactivo)" })});
+            let valor = if formato == FormatoBusqueda::Saldo { json!(identificacion) } else { json!(id) };
+            let mut fila = json!({"id":valor,"text":format!("{identificacion} · {nombre}{}",if activo { "" } else { " (Inactivo)" })});
             if proveedor || !activo {
                 fila["activo"] = json!(activo);
                 fila["disabled"] = json!(!activo && !puede_editar);
@@ -249,9 +305,9 @@ pub(super) fn buscar(
     let personas: Vec<(u64, String, String, u64)> = db.exec(
         "SELECT id,identificacion,TRIM(CONCAT(COALESCE(nombre,''),' ',COALESCE(apellido,''))),id_tipo_identificacion
          FROM personas WHERE id_tipo_identificacion IN (1,2,3) AND identificacion IS NOT NULL
-         AND (LOWER(identificacion) LIKE LOWER(?) OR LOWER(apellido) LIKE LOWER(?)
-              OR LOWER(CONCAT(COALESCE(nombre,''),' ',COALESCE(apellido,''))) LIKE LOWER(?))
-         ORDER BY CASE WHEN identificacion=? THEN 0 ELSE 1 END,nombre,apellido,id LIMIT 20", (&prefijo, &patron, &patron, termino))?;
+         AND (LOWER(identificacion) LIKE LOWER(?) OR (NOT ? AND (LOWER(apellido) LIKE LOWER(?)
+              OR LOWER(CONCAT(COALESCE(nombre,''),' ',COALESCE(apellido,''))) LIKE LOWER(?))))
+         ORDER BY CASE WHEN identificacion=? THEN 0 ELSE 1 END,nombre,apellido,id LIMIT 20", (patron_persona, identificacion_completa, &patron, &patron, termino))?;
     let etiqueta = if api {
         "Registrar como cliente"
     } else {
@@ -295,7 +351,7 @@ async fn buscar_cliente(
                 false,
                 s.cuenta.permiso(CLIENTES, "escribir"),
                 false,
-                false,
+                FormatoBusqueda::Web,
             )
         },
     )
@@ -321,7 +377,7 @@ async fn buscar_proveedor(
                 true,
                 s.cuenta.permiso(PROVEEDORES, "escribir"),
                 s.cuenta.permiso(PROVEEDORES, "actualizar"),
-                false,
+                FormatoBusqueda::Web,
             )
         },
     )
@@ -347,7 +403,7 @@ async fn buscar_cliente_api(
                 false,
                 c.cuenta.permiso(CLIENTES, "escribir") && c.tiene_alcance("clientes:escribir"),
                 false,
-                true,
+                FormatoBusqueda::Api,
             )
         },
     )

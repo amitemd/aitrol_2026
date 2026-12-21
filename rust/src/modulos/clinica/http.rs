@@ -1,9 +1,9 @@
 use axum::{
     Form, Json, Router,
-    extract::{DefaultBodyLimit, FromRequest, OriginalUri, Path, Query, Request, State},
-    http::{HeaderMap, Method, StatusCode},
+    extract::{DefaultBodyLimit, FromRequest, Path, Query, Request, State},
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Redirect, Response},
-    routing::{any, delete, get, post, put},
+    routing::{delete, get, post, put},
 };
 use std::collections::HashMap;
 
@@ -36,7 +36,7 @@ enum Pantalla {
     Censo(Unidad),
 }
 
-pub fn rutas(origen_laravel: Option<String>) -> Router<Estado> {
+pub fn rutas() -> Router<Estado> {
     [
         ("/hospital", Pantalla::Hospital),
         ("/hospital/recepcion", Pantalla::Camas),
@@ -75,37 +75,11 @@ pub fn rutas(origen_laravel: Option<String>) -> Router<Estado> {
     .merge(super::cuenta::rutas())
     .merge(super::expediente::rutas())
     .merge(super::pendientes::rutas())
-    .merge(match origen_laravel {
-        Some(origen) => rutas_ambulatorio_laravel(origen),
-        None => rutas_ambulatorio_nativo(),
-    })
+    .merge(rutas_ambulatorio_nativo())
 }
 
 pub(super) async fn censo_cirugia(estado:Estado,headers:HeaderMap,filtros:HashMap<String,String>)->Response {
     cargar(estado,headers,filtros,Pantalla::Censo(Unidad::desde("cirugia").expect("unidad de cirugía"))).await
-}
-
-fn rutas_ambulatorio_laravel(origen: String) -> Router<Estado> {
-    let redirigir = move |metodo: Method, OriginalUri(uri): OriginalUri| {
-        let origen = origen.clone();
-        async move {
-            if !matches!(metodo, Method::GET | Method::HEAD) {
-                return (
-                    StatusCode::CONFLICT,
-                    "Ambulatorio está en Laravel. Vuelve a abrir la ficha para continuar allí.",
-                )
-                    .into_response();
-            }
-
-            let ruta = uri.path_and_query().map_or("/ambulatorio", |ruta| ruta.as_str());
-            Redirect::temporary(&format!("{origen}{ruta}")).into_response()
-        }
-    };
-
-    Router::new()
-        .route("/ambulatorio", any(redirigir.clone()))
-        .route("/ambulatorio/{*ruta}", any(redirigir.clone()))
-        .route("/configuraciones/catalogos-ambulatorio", any(redirigir))
 }
 
 fn rutas_ambulatorio_nativo() -> Router<Estado> {

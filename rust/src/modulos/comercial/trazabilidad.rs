@@ -253,7 +253,7 @@ pub(super) fn pagina(
             write!(
                 html,
                 r#"<li class="list-group-item px-0">{} · USD {} · {} · {}<small class="d-block text-body-secondary">{} · {}</small>{enlaces}</li>"#,
-                if cobro.9=="egreso"{"Reembolso"}else{"Cobro"}, importe(*importe_cobro), e(fecha), e(&referencia_cobro(cobro)),
+                match cobro.9.as_str(){"egreso"|"reembolso_pos"=>"Reembolso","contracargo_pos"=>"Contracargo",_=>"Cobro"}, importe(*importe_cobro), e(fecha), e(&referencia_cobro(cobro)),
                 e(destino.as_deref().unwrap_or("—")), estado_cobro(cobro)
             )
             .unwrap();
@@ -401,6 +401,8 @@ fn estado_cobro(cobro: &Cobro) -> &str {
     match (cobro.7.as_deref(), cobro.8) {
         (Some("caja"), _) if cobro.9=="egreso" => "Reembolsado en caja",
         (Some("caja"), _) => "Cobrado en caja",
+        (Some("adquirente"), _) if cobro.9=="reembolso_pos" || cobro.9=="contracargo_pos" => "Ajuste del adquirente registrado",
+        (Some("adquirente"), _) => "Cobro mediante adquirente",
         (_, Some(_)) => "Conciliado",
         (Some(_), None) => "Pendiente de conciliación",
         _ => "Cobro registrado",
@@ -410,7 +412,7 @@ fn estado_cobro(cobro: &Cobro) -> &str {
 fn enlaces_cobro(cobro: &Cobro, cuenta: &Cuenta) -> String {
     let mut enlaces = String::new();
     if cuenta.permiso("caja-bancos.movimientos.index", "leer") {
-        write!(enlaces, r#"<a class="me-2" href="/caja-bancos/movimientos/{}" data-ajax-modal-page>{}</a>"#, cobro.0,if cobro.9=="egreso"{"Ver egreso"}else{"Ver ingreso"}).unwrap();
+        write!(enlaces, r#"<a class="me-2" href="/caja-bancos/movimientos/{}" data-ajax-modal-page>{}</a>"#, cobro.0,if cobro.9=="ingreso"{"Ver ingreso"}else{"Ver egreso"}).unwrap();
     }
     if let Some(id) = cobro.8
         && cuenta.permiso("caja-bancos.conciliacion.index", "leer")
@@ -434,10 +436,11 @@ fn cobros(db: &mut Conexion, ambito: &Ambito, id: u64) -> mysql::Result<Vec<Cobr
         WHERE r.id_empresa=m.id_empresa AND r.id_reversa_de=m.id),m.referencia,COALESCE({alta},''),c.nombre,c.tipo,x.id,m.tipo
         FROM cb_operaciones m
         LEFT JOIN cb_asientos a ON a.id_empresa=m.id_empresa AND a.id_operacion=m.id AND a.id=(
-            SELECT MIN(p.id) FROM cb_asientos p WHERE p.id_empresa=m.id_empresa AND p.id_operacion=m.id)
+            SELECT p.id FROM cb_asientos p JOIN cb_cuentas t ON t.id_empresa=p.id_empresa AND t.id=p.id_cuenta
+            WHERE p.id_empresa=m.id_empresa AND p.id_operacion=m.id ORDER BY CASE WHEN t.tipo='banco' THEN 0 ELSE 1 END,p.id LIMIT 1)
         LEFT JOIN cb_cuentas c ON c.id_empresa=a.id_empresa AND c.id=a.id_cuenta AND c.id_sucursal=m.id_sucursal
         LEFT JOIN cb_lineas_extracto x ON x.id_empresa=c.id_empresa AND x.id_cuenta=c.id AND x.id_asiento=a.id
-        WHERE m.id_empresa=? AND m.id_sucursal=? AND m.id_factura_venta=? AND m.tipo IN ('ingreso','egreso')
+        WHERE m.id_empresa=? AND m.id_sucursal=? AND m.id_factura_venta=? AND m.tipo IN ('ingreso','egreso','reembolso_pos','contracargo_pos')
         ORDER BY m.fecha,m.id,a.id"), (ambito.empresa,ambito.sucursal,id))
 }
 
@@ -672,7 +675,9 @@ pub(crate) mod pruebas {
         assert!(!peticion("GET","/clientes/documentos/comprobantes-de-pago?q=Cobro",ajena,"",200).contains("VENTA-CTX"));
         let por_cobrar = peticion("GET","/clientes/reportes/cuentas-por-cobrar?q=VENTA-CTX",sesion,"",200);
         assert!(por_cobrar.contains("VENTA-CTX") && por_cobrar.contains("USD 99.50") && por_cobrar.contains(&cobro));
-        assert!(!peticion("GET","/clientes/reportes/cuentas-por-cobrar?q=VENTA-CTX",ajena,"",200).contains("VENTA-CTX"));
+        let cartera_ajena = peticion("GET", "/clientes/reportes/cuentas-por-cobrar?q=VENTA-CTX", ajena, "", 200);
+        assert!(cartera_ajena.contains("No hay registros para esta consulta."));
+        assert!(!cartera_ajena.contains(&cobro) && !cartera_ajena.contains("USD 99.50"));
         let saldos = peticion("GET","/clientes/reportes/saldos-de-cartera?q=VENTA-CTX",sesion,"",200);
         assert!(saldos.contains("Saldo neto") && saldos.contains("USD 99.50") && !saldos.contains(&cobro));
         let edad = peticion("GET","/clientes/reportes/edad-de-cartera?q=VENTA-CTX",sesion,"",200);

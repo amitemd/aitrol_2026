@@ -402,9 +402,11 @@ pub(in crate::modulos) struct OpcionesFormularioCompra<'a> {
     pub puede_editar_proveedor: bool,
     pub puede_crear_proveedor: bool,
     pub puede_crear_producto: bool,
+    pub puede_proyectos: bool,
 }
 
 pub fn formulario_compra(hoy: &str, periodo: u16, opciones: OpcionesFormularioCompra<'_>, manual: &Secciones, extension_xml: &Secciones) -> String {
+    let selector_proyecto=crate::modulos::proyectos::comercial::selector(opciones.puede_proyectos);
     let recursos = manual.recursos();
     let (cabecera, lineas, pie, adicional) = (manual.zona("cabecera"), manual.zona("lineas"), manual.zona("pie"), manual.al_final());
     let (xml_cabecera, xml_lineas, xml_pie, xml_adicional) = (
@@ -487,7 +489,7 @@ pub fn formulario_compra(hoy: &str, periodo: u16, opciones: OpcionesFormularioCo
           </section>
             <form class="mt-3 d-none" data-xml-confirmar data-formulario-extension method="post" action="/compras/documentos">
               <p class="fw-semibold mb-2" data-xml-factura></p>
-              {xml_cabecera}
+              {selector_proyecto}{xml_cabecera}
               {cotejo}
               <p class="small text-body-secondary" data-xml-ayuda>Los productos inventariables vinculados ingresan a la bodega principal. Las líneas sin producto se registran como gasto.</p>
               <div class="table-responsive"><table class="table align-middle"><thead><tr>
@@ -539,7 +541,7 @@ pub fn formulario_compra(hoy: &str, periodo: u16, opciones: OpcionesFormularioCo
                 <div class="col-sm-6 col-md-3"><label class="form-label" for="compra-recepcion">Bodega de recepción</label><input id="compra-recepcion" class="form-control" data-compra-bodega data-bodega-principal="{bodega}" value="{bodega}" readonly></div>
                 <div class="col-sm-6 col-md-3"><label class="form-label" for="compra-plazo">Plazo de pago en días</label><input id="compra-plazo" name="plazo_dias" type="number" class="form-control" min="0" max="3650" step="1"><small class="form-text">Sin plazo indicado, se usa la fecha de la factura para la cartera.</small></div>
               </div>
-              {cabecera}
+              {selector_proyecto}{cabecera}
             </section>
             <section class="factura-seccion factura-detalle" aria-labelledby="compra-detalle">
               <div class="factura-seccion-barra"><h2 id="compra-detalle"><i class="bi bi-box-seam" aria-hidden="true"></i> Productos y servicios</h2><button class="btn btn-sm btn-outline-primary" type="button" data-compra-agregar><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Agregar línea</button></div>
@@ -576,7 +578,8 @@ pub fn formulario_compra(hoy: &str, periodo: u16, opciones: OpcionesFormularioCo
         </form></div></div>{recursos}{recursos_producto}"##)
 }
 
-pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)], extension: &Secciones, puede_crear_cliente: bool) -> String {
+pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)], extension: &Secciones, puede_crear_cliente: bool, puede_proyectos:bool) -> String {
+    let selector_proyecto=crate::modulos::proyectos::comercial::selector(puede_proyectos);
     let recursos = extension.recursos();
     let (cabecera, lineas, pie, adicional) = (extension.zona("cabecera"), extension.zona("lineas"), extension.zona("pie"), extension.al_final());
     let alta_cliente = if puede_crear_cliente {
@@ -619,7 +622,7 @@ pub fn formulario_venta(hoy: &str, periodo: u16, bodegas: &[(u64, String)], exte
                   <label class="col-md-4"><span class="form-label d-block">Teléfono</span><input class="form-control" data-venta-contacto-campo="telefono" placeholder="Sin registrar" readonly></label>
                   <label class="col-md-4"><span class="form-label d-block">Correo electrónico</span><input class="form-control" data-venta-contacto-campo="email" placeholder="Sin registrar" readonly></label>
                 </div></div>
-              </div>{cabecera}
+              {selector_proyecto}</div>{cabecera}
             </section>
             <section class="factura-seccion factura-detalle" aria-labelledby="factura-encabezado-detalle">
               <div class="factura-seccion-barra"><h2 id="factura-encabezado-detalle"><i class="bi bi-box-seam" aria-hidden="true"></i> Productos y servicios</h2>
@@ -939,6 +942,8 @@ fn contenido_detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_ac
         ("Motivo de anulación", detalle.motivo.as_deref()),
         ("Fecha de anulación", detalle.anulado_el.as_deref()),
         ("Observación", detalle.observacion.as_deref()),
+        ("Entrega prevista", detalle.extension["fecha_entrega_prevista"].as_str()),
+        ("Bodega de destino", detalle.extension["bodega_entrega"].as_str()),
     ] {
         if let Some(valor) = valor.filter(|valor| !valor.is_empty()) {
             write!(

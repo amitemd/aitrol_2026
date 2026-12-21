@@ -43,6 +43,7 @@ pub(super) fn rutas() -> Router<Estado> {
             get(pantalla),
         )
         .route("/compras/ordenes-compra/{orden}/recepciones", post(guardar))
+        .route("/compras/ordenes-compra/{orden}/entrega", post(programar_entrega))
         .route(
             "/compras/ordenes-compra/{orden}/recepciones/{recepcion}/anular",
             post(anular),
@@ -59,6 +60,8 @@ struct Orden {
     fecha: String,
     aprobacion: Option<String>,
     anulada: bool,
+    bodega_entrega: Option<u64>,
+    fecha_entrega: Option<String>,
 }
 
 impl Orden {
@@ -122,17 +125,19 @@ pub(in crate::modulos) fn compatibilidad(error: compra::Error) -> Error {
 
 fn orden(db: &mut Conexion, empresa: u64, sucursal: u64, id: u64) -> Result<Orden, Error> {
     let fecha = db.sql("CAST(fecha AS CHAR)", "CAST(fecha AS TEXT)");
-    let (proveedor, tercero, numero, fecha, aprobacion, anulada): (
+    let (proveedor, tercero, numero, fecha, aprobacion, anulada, bodega_entrega, datos): (
         Option<u64>,
         String,
         String,
         String,
         Option<String>,
         bool,
+        Option<u64>,
+        Option<String>,
     ) = db
         .exec_first(
             format!(
-            "SELECT id_proveedor,tercero,numero,{fecha},estado_aprobacion,anulado_at IS NOT NULL
+            "SELECT id_proveedor,tercero,numero,{fecha},estado_aprobacion,anulado_at IS NOT NULL,id_bodega,datos_factura
         FROM com_documentos WHERE id_empresa = ? AND id_sucursal = ? AND id = ?
         AND modulo = 'compras' AND tipo = 'ordenes-compra'"
         ),
@@ -149,6 +154,9 @@ fn orden(db: &mut Conexion, empresa: u64, sucursal: u64, id: u64) -> Result<Orde
         fecha,
         aprobacion,
         anulada,
+        bodega_entrega,
+        fecha_entrega: datos.and_then(|datos|serde_json::from_str::<Value>(&datos).ok())
+            .and_then(|datos|datos["fecha_entrega_prevista"].as_str().filter(|f|aitrol::fiscal::fecha_iso_valida(f)).map(str::to_owned)),
     })
 }
 
@@ -478,16 +486,16 @@ fn anular_recepcion(db:&mut Conexion,empresa:u64,sucursal:u64,usuario:u64,orden_
                 ON l.id_empresa = a.id_empresa AND l.id_asiento = a.id
                 WHERE a.id_empresa = ? AND a.origen = ? AND a.id_origen = ? AND l.debe > 0 ORDER BY l.id LIMIT 1",
                 (empresa,ORIGEN,recepcion))?.ok_or(Error::Conflicto("La recepción requiere su asiento original para poderse anular."))?;
-            let lineas: Vec<(u64,u64,u64)> = db.exec("SELECT id,id_producto,cantidad FROM com_lineas
+            let lineas: Vec<(u64,u64,u64,u64)> = db.exec("SELECT id,id_producto,cantidad,id_operacion FROM com_lineas
                 WHERE id_empresa = ? AND id_documento = ? ORDER BY id_producto,id",(empresa,recepcion))?;
             let referencia = format!("recepciones-compra/{recepcion}");
             let motivo_inventario = format!("Reversión de recepción de {}",orden.numero);
             let mut retirado = 0;
-            for (linea,producto,cantidad) in lineas {
+            for (linea,producto,cantidad,original) in lineas {
                 movimientos::verificar_bodega(db,empresa,Some(sucursal),producto,bodega).map_err(compatibilidad)?;
-                let (operacion,valor) = movimientos::salida(db,Movimiento {
+                let (operacion,valor) = movimientos::salida_original(db,Movimiento {
                     empresa,usuario,producto,bodega,cantidad,motivo:&motivo_inventario,referencia:&referencia,
-                }).map_err(compatibilidad)?;
+                },original).map_err(compatibilidad)?;
                 retirado += valor;
                 db.exec_drop("UPDATE com_lineas SET id_operacion_reversa = ? WHERE id_empresa = ? AND id = ?",
                     (operacion,empresa,linea))?;
@@ -615,10 +623,12 @@ async fn seguimiento_api(
         let pagina=q.get("page").and_then(|p|p.parse::<u64>().ok()).filter(|p|(1..=100_000).contains(p)).unwrap_or(1);
         let orden_id=id(&orden_id)?;
         let fecha=db.sql("CAST(fecha AS CHAR)","CAST(fecha AS TEXT)");
-        let (numero,fecha_orden,base,iva,proveedor,anulada,aprobacion):(String,String,u64,u64,String,bool,Option<String>)=db.exec_first(format!("SELECT numero,{fecha},subtotal,impuesto,tercero,anulado_at IS NOT NULL,estado_aprobacion FROM com_documentos
+        let (numero,fecha_orden,base,iva,proveedor,anulada,aprobacion,bodega_entrega,datos):(String,String,u64,u64,String,bool,Option<String>,Option<u64>,Option<String>)=db.exec_first(format!("SELECT numero,{fecha},subtotal,impuesto,tercero,anulado_at IS NOT NULL,estado_aprobacion,id_bodega,datos_factura FROM com_documentos
             WHERE id_empresa=? AND id_sucursal=? AND id=? AND modulo='compras' AND tipo='ordenes-compra'"),(c.empresa,sucursal,orden_id))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
         let mut orden=resumen(orden_id,&numero,&fecha_orden,base,iva,anulada);
         orden["proveedor"]=json!(proveedor);orden["estado_aprobacion"]=json!(aprobacion);
+        orden["id_bodega_entrega"]=json!(bodega_entrega);
+        orden["fecha_entrega_prevista"]=datos.and_then(|datos|serde_json::from_str::<Value>(&datos).ok()).map_or(Value::Null,|datos|datos["fecha_entrega_prevista"].clone());
         let lineas:Vec<(u64,String,Option<String>,u64,u64,u64,u64,u64)>=db.exec("SELECT l.id,l.descripcion,p.tipo_producto,l.cantidad,l.precio,l.tasa,
             COALESCE((SELECT SUM(m.cantidad) FROM com_lineas m JOIN com_documentos d ON d.id=m.id_documento AND d.id_empresa=m.id_empresa
                 WHERE m.id_empresa=l.id_empresa AND m.id_linea_orden=l.id AND d.id_documento_origen=l.id_documento AND d.id_sucursal=? AND d.modulo='compras' AND d.tipo='recepciones' AND d.anulado_at IS NULL),0),
@@ -674,6 +684,58 @@ fn ruta(orden: u64) -> String {
     format!("/compras/ordenes-compra/{orden}/recepciones")
 }
 
+async fn programar_entrega(
+    State(estado): State<Estado>, Path(orden_id): Path<String>, headers: HeaderMap, req: Request,
+) -> Response {
+    let datos=match administracion::datos(req).await {Ok(d)=>d,Err(r)=>return r};
+    administracion::ejecutar(estado,headers,Acceso::Operativo(ORDEN,"actualizar"),true,move|db,sesion|{
+        let orden_id=id(&orden_id)?;
+        let empresa=sesion.empresa;
+        let sucursal=sesion.sucursal()?;
+        let entrega=administracion::opcional(&datos["fecha_entrega"],"fecha_entrega",10)?
+            .filter(|f|aitrol::fiscal::fecha_iso_valida(f)).ok_or(Error::Campo("fecha_entrega","Indica la fecha de entrega prevista."))?;
+        let bodega=entero(&datos["id_bodega_entrega"]).filter(|b|*b>0&&*b<=i64::MAX as u64)
+            .ok_or(Error::Campo("id_bodega_entrega","Selecciona la bodega de destino."))?;
+        let motivo=administracion::opcional(&datos["motivo"],"motivo",250)?
+            .ok_or(Error::Campo("motivo","Indica el motivo del cambio de programación."))?;
+        transaccion_empresa(db,empresa,|db|{
+            let (_,metadata):(u64,Option<String>)=db.exec_first(
+                "SELECT id,datos_factura FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=? AND modulo='compras' AND tipo='ordenes-compra' FOR UPDATE",
+                (empresa,sucursal,orden_id))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+            let o=orden(db,empresa,sucursal,orden_id)?;
+            if o.anulada||o.aprobacion.as_deref().is_some_and(|estado|!matches!(estado,"aprobada"|"pendiente")){
+                return Err(Error::Conflicto("Solo una orden vigente puede reprogramarse."));
+            }
+            if entrega<o.fecha.as_str(){
+                return Err(Error::Campo("fecha_entrega","La fecha de entrega debe ser igual o posterior a la emisión."));
+            }
+            if o.fecha_entrega.as_deref()==Some(entrega)&&o.bodega_entrega==Some(bodega){return Ok(());}
+            if db.exec_first::<u64,_>("SELECT id FROM inv_bodegas WHERE id_empresa=? AND id_sucursal=? AND id=? AND activo FOR UPDATE",(empresa,sucursal,bodega))?.is_none(){
+                return Err(Error::Campo("id_bodega_entrega","Selecciona una bodega activa de esta sucursal."));
+            }
+            if !lineas_orden(db,empresa,orden_id)?.iter().any(|l|l.recibida<l.cantidad){
+                return Err(Error::Conflicto("La orden ya no tiene productos pendientes de recibir."));
+            }
+            if db.exec_first::<u64,_>("SELECT id FROM com_importaciones_compra WHERE id_empresa=? AND id_orden=? AND estado='liquidada'",(empresa,orden_id))?.is_some(){
+                return Err(Error::Conflicto("La importación asociada ya fue liquidada."));
+            }
+            let mut fiscal=metadata.map_or(Ok(json!({})),|m|serde_json::from_str::<Value>(&m).map_err(|_|Error::Base))?;
+            let ahora=marca(db);
+            let texto=db.sql("CHAR","TEXT");
+            let registro:String=db.exec_first(format!("SELECT CAST({ahora} AS {texto})"),())?.ok_or(Error::Base)?;
+            let mut historial=fiscal["historial_entrega"].as_array().cloned().unwrap_or_default();
+            historial.push(json!({"fecha_anterior":o.fecha_entrega,"bodega_anterior":o.bodega_entrega,
+                "fecha_nueva":entrega,"bodega_nueva":bodega,"motivo":motivo,"usuario":sesion.cuenta.usuario.id,"registrado_en":registro}));
+            fiscal["historial_entrega"]=json!(historial);
+            fiscal["fecha_entrega_prevista"]=json!(entrega);
+            db.exec_drop(&format!("UPDATE com_documentos SET datos_factura=?,id_bodega=?,updated_at={ahora} WHERE id_empresa=? AND id_sucursal=? AND id=?"),
+                (fiscal.to_string(),bodega,empresa,sucursal,orden_id))?;
+            Ok(())
+        })?;
+        Ok(respuesta(&sesion,orden_id,StatusCode::OK,json!({"data":{"id":orden_id,"fecha_entrega_prevista":entrega,"id_bodega_entrega":bodega},"message":"Entrega programada."})))
+    }).await
+}
+
 fn respuesta(sesion: &Sesion, orden: u64, estado: StatusCode, datos: Value) -> Response {
     if sesion.json {
         (estado, Json(datos)).into_response()
@@ -698,6 +760,17 @@ async fn pantalla(
         let mut html = format!(r#"<div class="app-content py-3"><div class="container-fluid">
             <a class="btn btn-sm btn-outline-secondary mb-3" href="/compras/ordenes-compra/{orden_id}">Volver a la orden</a>
             <h1 class="h4 mb-1">Recepciones de compra</h1><p class="text-body-secondary">Orden {} · {}</p>"#,e(&orden.numero),e(&orden.tercero));
+        if let Some(entrega)=&orden.fecha_entrega {
+            let bodega:Option<String>=db.exec_first("SELECT nombre FROM inv_bodegas WHERE id_empresa=? AND id_sucursal=? AND id=?",(empresa,sucursal,orden.bodega_entrega))?;
+            let _=write!(html,r#"<p class="alert alert-info">Entrega prevista {} · {}</p>"#,e(entrega),e(bodega.as_deref().unwrap_or("Bodega de destino")));
+        }
+        if sesion.cuenta.permiso(ORDEN,"actualizar")&&!orden.anulada&&orden.aprobacion.as_deref().is_none_or(|estado|matches!(estado,"pendiente"|"aprobada"))
+            &&lineas_orden(db,empresa,orden_id)?.iter().any(|l|l.recibida<l.cantidad){
+            let bodegas:Vec<(u64,String)>=db.exec("SELECT id,nombre FROM inv_bodegas WHERE id_empresa=? AND id_sucursal=? AND activo ORDER BY nombre,id",(empresa,sucursal))?;
+            let _=write!(html,r#"<details class="card mb-3"><summary class="card-header fw-semibold">Programar entrega pendiente</summary><form method="post" action="/compras/ordenes-compra/{orden_id}/entrega" class="card-body" data-ajax-action data-ajax-urlencoded data-ajax-destino="{ruta}/gestionar"><div class="row g-3"><div class="col-md-4"><label class="form-label" for="entrega-fecha">Fecha de entrega</label><input class="form-control" id="entrega-fecha" type="date" name="fecha_entrega" value="{}" required></div><div class="col-md-4"><label class="form-label" for="entrega-bodega">Bodega de destino</label><select id="entrega-bodega" name="id_bodega_entrega" class="form-select" required><option value="">Seleccionar</option>"#,e(orden.fecha_entrega.as_deref().unwrap_or(&hoy)));
+            for (id,nombre) in bodegas {let _=write!(html,r#"<option value="{id}" {}>{}</option>"#,if orden.bodega_entrega==Some(id){"selected"}else{""},e(&nombre));}
+            html.push_str(r#"</select></div><div class="col-md-4"><label class="form-label" for="entrega-motivo">Motivo</label><input class="form-control" id="entrega-motivo" name="motivo" maxlength="250" required></div></div><button class="btn btn-outline-primary mt-3" type="submit"><i class="bi bi-calendar-check me-1"></i>Guardar programación</button></form></details>"#);
+        }
         if editable && orden.admite_recepcion(&hoy) {
             let bodegas: Vec<(u64,String)> = db.exec("SELECT id,nombre FROM inv_bodegas
                 WHERE id_empresa = ? AND id_sucursal = ? AND activo ORDER BY nombre,id",(empresa,sucursal))?;
@@ -713,7 +786,7 @@ async fn pantalla(
                     <input type="hidden" name="clave_operacion" value="{clave}">
                     <div class="row g-3 mb-3"><div class="col-md-5"><label class="form-label" for="bodega-recepcion">Bodega</label>
                     <select class="form-select" id="bodega-recepcion" name="id_bodega" required><option value="">Selecciona una bodega</option>"#);
-                for (id,nombre) in bodegas { let _ = write!(html,r#"<option value="{id}">{}</option>"#,e(&nombre)); }
+                for (id,nombre) in bodegas { let _ = write!(html,r#"<option value="{id}" {}>{}</option>"#,if orden.bodega_entrega==Some(id){"selected"}else{""},e(&nombre)); }
                 html.push_str(r#"</select></div><div class="col-md-7"><label class="form-label" for="nota-recepcion">Observación</label>
                     <input class="form-control" name="observacion" id="nota-recepcion" maxlength="500"></div></div>
                     <div class="table-responsive"><table class="table align-middle"><thead><tr><th>Producto</th><th>Pendiente</th><th>Cantidad a recibir</th></tr></thead><tbody>"#);

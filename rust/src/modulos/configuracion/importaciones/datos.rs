@@ -99,9 +99,9 @@ pub fn crear(
     let marca = super::super::persistencia::marca(db);
     match clase {
         Clase::Productos => db.exec_drop(&format!("INSERT INTO inv_importaciones (id,id_empresa,id_usuario,archivo,formato,estado,created_at,updated_at)
-            VALUES (?,?,?,?,?,'preparando',{marca},{marca})"), (id, ambito, usuario, archivo, if excel { "xlsx" } else { "csv" })),
+            VALUES (?,?,?,?,?,'pendiente',{marca},{marca})"), (id, ambito, usuario, archivo, if excel { "xlsx" } else { "csv" })),
         Clase::Personas => db.exec_drop(&format!("INSERT INTO personas_importaciones (id,id_usuario,archivo,estado,created_at,updated_at)
-            VALUES (?,?,?,'preparando',{marca},{marca})"), (id, usuario, archivo)),
+            VALUES (?,?,?,'pendiente',{marca},{marca})"), (id, usuario, archivo)),
     }
 }
 
@@ -115,6 +115,23 @@ pub fn preparar(
     db.escritura(|db| {
         bloquear_empresa(db, ambito)?;
         preparar_en(db, ambito, usuario, id, filas)
+    })
+}
+
+pub(super) fn recuperar_preparacion(
+    db: &mut Conexion,
+    ambito: u64,
+    usuario: u64,
+    id: &str,
+    filas: &[Fila],
+) -> Result<(), Error> {
+    db.escritura(|db| {
+        bloquear_empresa(db, ambito)?;
+        let marca = super::super::persistencia::marca(db);
+        db.exec_drop(&format!("UPDATE inv_importaciones SET estado='preparando',updated_at={marca} WHERE id=? AND id_empresa=? AND estado='procesando'"),(id,ambito))?;
+        preparar_en(db, ambito, usuario, id, filas)?;
+        db.exec_drop(&format!("UPDATE inv_importaciones SET estado='procesando',updated_at={marca} WHERE id=? AND id_empresa=? AND estado='por_confirmar'"),(id,ambito))?;
+        Ok(())
     })
 }
 
@@ -191,10 +208,14 @@ fn preparar_en(
         }
     }
     let marca = super::super::persistencia::marca(db);
+    let con_apertura_anterior = db.exec_first::<bool,_>("SELECT procesadas>0 AND id_bodega_apertura IS NOT NULL FROM inv_importaciones WHERE id=? AND id_empresa=?",(id,empresa))?.unwrap_or(false);
+    if con_apertura_anterior {
+        stock = stock.max(1);
+    }
     let datos = json!({"rust_filas":filas, "rust_revision":true, "categorias":categorias, "filas_existencias":stock,
         "filas_invalidas":invalidas,"incidencias":incidencias,"iva_pendiente":iva_pendiente,"iva_por_completar":iva_por_completar,"version":4}).to_string();
     db.exec_drop(&format!("UPDATE inv_importaciones SET preparacion = ?, total = ?, estado = 'por_confirmar', updated_at = {marca}
-        WHERE id = ? AND id_empresa = ? AND estado IN ('preparando','por_confirmar')"), (datos, filas.len(), id, empresa))?;
+        WHERE id = ? AND id_empresa = ? AND estado IN ('pendiente','preparando','por_confirmar')"), (datos, filas.len(), id, empresa))?;
     Ok(())
 }
 
@@ -203,12 +224,16 @@ pub fn preparada(
     ambito: u64,
     id: &str,
 ) -> mysql::Result<Option<(String, Value)>> {
-    let fila: Option<(String, Option<String>)> = db.exec_first(
-        "SELECT archivo, preparacion FROM inv_importaciones WHERE id = ? AND id_empresa = ? AND estado = 'por_confirmar'",
+    let fila: Option<(String, Option<String>, u64, Option<u64>, Option<u64>)> = db.exec_first(
+        "SELECT archivo, preparacion, procesadas, id_bodega_apertura, id_cuenta_apertura FROM inv_importaciones WHERE id = ? AND id_empresa = ? AND estado = 'por_confirmar'",
         (id, ambito),
     )?;
-    Ok(fila.and_then(|(nombre, json)| {
-        let datos: Value = serde_json::from_str(&json?).ok()?;
+    Ok(fila.and_then(|(nombre, json, procesadas, bodega, cuenta)| {
+        let mut datos: Value = serde_json::from_str(&json?).ok()?;
+        if procesadas > 0 {
+            datos["bodega_original"] = json!(bodega);
+            datos["cuenta_original"] = json!(cuenta);
+        }
         datos["rust_filas"].is_array().then_some((nombre, datos))
     }))
 }
@@ -218,6 +243,7 @@ pub enum Confirmacion {
     Revalidada,
 }
 
+#[cfg(test)]
 pub fn confirmar(
     db: &mut Conexion,
     ambito: u64,
@@ -225,19 +251,23 @@ pub fn confirmar(
     id: &str,
     formulario: &HashMap<String, String>,
 ) -> Result<Option<Confirmacion>, Error> {
-    db.escritura(|db| {
+    db.escritura(|db| confirmar_en(db, ambito, usuario, id, formulario))
+}
+
+pub(super) fn confirmar_en(
+    db: &mut Conexion,
+    ambito: u64,
+    usuario: u64,
+    id: &str,
+    formulario: &HashMap<String, String>,
+) -> Result<Option<Confirmacion>, Error> {
         bloquear_empresa(db, ambito)?;
-        if db
-            .exec_first::<String, _>(
-                "SELECT estado FROM inv_importaciones WHERE id = ? AND id_empresa = ? FOR UPDATE",
-                (id, ambito),
-            )?
-            .as_deref()
-            != Some("por_confirmar")
-        {
+        let Some((procesadas, bodega_original, cuenta_original)) = db.exec_first::<(u64, Option<u64>, Option<u64>), _>(
+            "SELECT procesadas,id_bodega_apertura,id_cuenta_apertura FROM inv_importaciones WHERE id = ? AND id_empresa = ? AND estado='por_confirmar' FOR UPDATE", (id, ambito),
+        )? else {
             return Ok(None);
-        }
-        let Some((_, datos)) = preparada(db, ambito, id)? else {
+        };
+        let Some((_, mut datos)) = preparada(db, ambito, id)? else {
             return Ok(None);
         };
         let filas: Vec<Fila> = serde_json::from_value(datos["rust_filas"].clone())
@@ -246,13 +276,18 @@ pub fn confirmar(
             preparar_en(db, ambito, usuario, id, &filas)?;
             return Ok(Some(Confirmacion::Revalidada));
         }
-        let seleccion = if datos["filas_existencias"].as_u64().unwrap_or(0) > 0 {
+        let seleccion = if datos["filas_existencias"].as_u64().unwrap_or(0) > 0 || procesadas > 0 && bodega_original.is_some() {
             let opcion = |nombre| formulario.get(nombre).and_then(|s| s.parse().ok());
             let seleccion = Seleccion {
                 bodega: opcion("id_bodega_apertura").ok_or(Error::Datos("Selecciona una bodega activa de tu empresa."))?,
                 cuenta: opcion("id_cuenta_apertura").ok_or(Error::Datos("Selecciona una cuenta auxiliar activa de patrimonio."))?,
             };
-            apertura::validar(db, ambito, seleccion)?;
+            if procesadas > 0 && (Some(seleccion.bodega) != bodega_original || Some(seleccion.cuenta) != cuenta_original) {
+                return Err(Error::Datos("Conserva la bodega y la cuenta originales para continuar los lotes ya contabilizados."));
+            }
+            if procesadas == 0 {
+                apertura::validar(db, ambito, seleccion)?;
+            }
             Some(seleccion)
         } else {
             None
@@ -272,15 +307,15 @@ pub fn confirmar(
         if revision(db, ambito, &datos)?.categorias.iter().any(|c| !c.lista) {
             return Err(Error::Datos("Completa las plantillas pendientes. Las categorías con existencias requieren una cuenta de inventario activa."));
         }
+        datos["rust_confirmador"] = json!(usuario);
         db.exec_drop(
             &format!(
                 "UPDATE inv_importaciones SET estado = 'procesando', inicio_progreso = {marca},
-            id_bodega_apertura = ?, id_cuenta_apertura = ?, confirmada_en = {marca}, updated_at = {marca} WHERE id = ? AND id_empresa = ?"
+            id_bodega_apertura = ?, id_cuenta_apertura = ?, preparacion = ?, confirmada_en = CASE WHEN procesadas>0 THEN COALESCE(confirmada_en,{marca}) ELSE {marca} END, error = NULL, updated_at = {marca} WHERE id = ? AND id_empresa = ?"
             ),
-            (seleccion.map(|s| s.bodega), seleccion.map(|s| s.cuenta), id, ambito),
+            (seleccion.map(|s| s.bodega), seleccion.map(|s| s.cuenta), datos.to_string(), id, ambito),
         )?;
         Ok(Some(Confirmacion::Importar(filas, seleccion)))
-    })
 }
 
 pub struct Categoria {
@@ -363,14 +398,15 @@ pub fn selecciones(
     if datos["filas_existencias"].as_u64().unwrap_or_default() > 0 && revision_vigente(datos)
     {
         let campo = "id_bodega_apertura";
-        let filtro = if formulario.contains_key(campo) {
+        let bodega = id(campo).or_else(|| datos["bodega_original"].as_u64());
+        let filtro = if formulario.contains_key(campo) || bodega.is_some() {
             "b.id = ?"
         } else {
             "b.es_principal"
         };
         let mut parametros = vec![mysql::Value::from(empresa)];
-        if formulario.contains_key(campo) {
-            parametros.push(id(campo).into());
+        if formulario.contains_key(campo) || bodega.is_some() {
+            parametros.push(bodega.into());
         }
         let fila = db.exec_first(
             format!(
@@ -384,7 +420,7 @@ pub fn selecciones(
             elegidas.insert(campo.into(), fila);
         }
         let campo = "id_cuenta_apertura";
-        if let Some(id) = id(campo) {
+        if let Some(id) = id(campo).or_else(|| datos["cuenta_original"].as_u64()) {
             if let Some(fila) = db.exec_first("SELECT id,CONCAT(codigo,' · ',nombre) FROM co_cuentas
                 WHERE id_empresa = ? AND id = ? AND activo AND auxiliar AND NOT efectivo AND clase = 'patrimonio'",
                 (empresa,id))? {
@@ -395,25 +431,7 @@ pub fn selecciones(
     Ok(elegidas)
 }
 
-pub fn fallar(
-    db: &mut Conexion,
-    clase: Clase,
-    ambito: u64,
-    id: &str,
-    error: &str,
-) -> mysql::Result<()> {
-    let marca = super::super::persistencia::marca(db);
-    db.exec_drop(
-        &format!(
-            "UPDATE {} SET estado = 'fallida', error = ?, updated_at = {marca}
-        WHERE id = ? AND {} = ? AND estado IN ('preparando','procesando')",
-            clase.tabla(),
-            clase.ambito()
-        ),
-        (error, id, ambito),
-    )
-}
-
+#[cfg(test)]
 pub fn procesar(
     db: &mut Conexion,
     clase: Clase,
@@ -423,24 +441,51 @@ pub fn procesar(
     filas: &[Fila],
     seleccion: Option<Seleccion>,
 ) -> Result<(), Error> {
+    procesar_validando(db, clase, ambito, usuario, id, filas, seleccion, |_| Ok(()))
+}
+
+pub(super) fn procesar_validando(
+    db: &mut Conexion,
+    clase: Clase,
+    ambito: u64,
+    usuario: u64,
+    id: &str,
+    filas: &[Fila],
+    seleccion: Option<Seleccion>,
+    mut revalidar: impl FnMut(&mut Conexion) -> Result<(), Error>,
+) -> Result<(), Error> {
     let tabla = clase.tabla();
     let llave = clase.ambito();
     let marca = super::super::persistencia::marca(db);
     if clase == Clase::Personas {
         db.exec_drop(&format!("UPDATE {tabla} SET estado = 'procesando', total = ?, inicio_progreso = {marca}, updated_at = {marca}
-            WHERE id = ? AND {llave} = ? AND estado = 'preparando'"), (filas.len(), id, ambito))?;
+            WHERE id = ? AND {llave} = ? AND estado IN ('pendiente','preparando') AND (procesadas = 0 OR total = ?)"), (filas.len(), id, ambito, filas.len()))?;
     }
-    for (indice_lote, lote) in filas.chunks(100).enumerate() {
-        let inicio = indice_lote * 100;
-        db.escritura(|db| -> Result<(), Error> {
+    loop {
+        let continuar = db.escritura(|db| -> Result<bool, Error> {
             if clase == Clase::Productos {
                 bloquear_empresa(db, ambito)?;
             }
-            if db.exec_first::<u64,_>(format!("SELECT procesadas FROM {tabla} WHERE id = ? AND {llave} = ?
-                AND estado = 'procesando' FOR UPDATE"), (id, ambito))? != Some(inicio as u64) {
-                return Ok(());
+            let Some((procesadas,total)) = db.exec_first::<(u64,u64),_>(format!("SELECT procesadas,total FROM {tabla} WHERE id = ? AND {llave} = ?
+                AND estado = 'procesando' FOR UPDATE"), (id, ambito))? else { return Ok(false); };
+            if total != filas.len() as u64 || procesadas > total {
+                return Err(Error::Datos("El archivo recuperado no coincide con el avance de la importación."));
             }
-            let apertura = seleccion.map(|s| apertura::validar(db, ambito, s)).transpose()?;
+            if procesadas == total {
+                let limpiar = if clase == Clase::Productos { ", preparacion = NULL" } else { "" };
+                db.exec_drop(&format!("UPDATE {tabla} SET estado = 'completada', error = NULL, updated_at = {marca}{limpiar}
+                    WHERE id = ? AND {llave} = ? AND estado = 'procesando' AND procesadas = total"), (id, ambito))?;
+                return Ok(false);
+            }
+            revalidar(db)?;
+            let inicio = procesadas as usize;
+            let lote = &filas[inicio..(inicio + 100).min(filas.len())];
+            let apertura = if let Some(seleccion) = seleccion {
+                let fecha = db.sql("DATE_FORMAT(confirmada_en - INTERVAL 5 HOUR, '%Y-%m-%d')", "to_char(confirmada_en AT TIME ZONE 'UTC' AT TIME ZONE 'America/Guayaquil', 'YYYY-MM-DD')");
+                let dia: Option<String> = db.exec_first(format!("SELECT COALESCE({fecha},'') FROM inv_importaciones WHERE id = ? AND id_empresa = ?"), (id, ambito))?;
+                let dia = dia.filter(|d| !d.is_empty()).ok_or(Error::Datos("Confirma la fecha de apertura de la importación."))?;
+                Some(apertura::validar_fecha(db, ambito, seleccion, &dia)?)
+            } else { None };
             let catalogos = if clase == Clase::Productos { Catalogos::cargar(db, ambito)? } else { Catalogos::default() };
             let tarifas = if clase == Clase::Productos { tarifas_importacion(db, ambito)? } else { BTreeMap::new() };
             let (mut nuevas, mut existentes, mut omitidas, mut ingresos) = (0, 0, 0, 0);
@@ -465,21 +510,10 @@ pub fn procesar(
             db.exec_drop(&format!("UPDATE {tabla} SET procesadas = procesadas + ?, importadas = importadas + ?,
                 existentes = existentes + ?, omitidas = omitidas + ?{stock}, updated_at = {marca} WHERE id = ? AND {llave} = ?"),
                 mysql::Params::Positional(parametros))?;
-            Ok(())
+            Ok(true)
         })?;
+        if !continuar { break; }
     }
-    let limpiar = if clase == Clase::Productos {
-        ", preparacion = NULL"
-    } else {
-        ""
-    };
-    db.exec_drop(
-        &format!(
-            "UPDATE {tabla} SET estado = 'completada', updated_at = {marca}{limpiar}
-        WHERE id = ? AND {llave} = ? AND estado = 'procesando' AND procesadas = total"
-        ),
-        (id, ambito),
-    )?;
     Ok(())
 }
 

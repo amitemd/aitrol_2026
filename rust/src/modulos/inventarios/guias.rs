@@ -107,11 +107,16 @@ pub(super) async fn detalle(
             }
         }
         datos.push_str("</dl>");
-        if !traslado {
-            if let Some(raiz)=generado.as_deref().and_then(|v|crate::modulos::comercial::xml::leer(v).ok()) {
-                if let Some(destino)=raiz.hijo("destinatarios").and_then(|v|v.hijo("destinatario")) {
-                    write!(datos,"<p><strong>Destinatario</strong> {} · {}</p><p><strong>Comprobante de sustento</strong> {}</p>",
-                        e(destino.valor("razonSocialDestinatario")),e(destino.valor("identificacionDestinatario")),e(destino.valor("numDocSustento"))).unwrap();
+        if let Some(raiz)=generado.as_deref().and_then(|v|crate::modulos::comercial::xml::leer(v).ok()) {
+            if let Some(destino)=raiz.hijo("destinatarios").and_then(|v|v.hijo("destinatario")) {
+                write!(datos,"<p><strong>Destinatario</strong> {} · {}</p>",
+                    e(destino.valor("razonSocialDestinatario")),e(destino.valor("identificacionDestinatario"))).unwrap();
+                for (etiqueta,campo) in [("Motivo fiscal","motivoTraslado"),("Documento aduanero único","docAduaneroUnico"),("Comprobante de sustento","numDocSustento")] {
+                    let valor=destino.valor(campo);
+                    if campo=="motivoTraslado" && valor==motivo {continue;}
+                    if !valor.is_empty(){write!(datos,"<p><strong>{etiqueta}</strong> {}</p>",e(valor)).unwrap();}
+                }
+                if !traslado {
                     if let Some(detalles)=destino.hijo("detalles") {
                         datos.push_str("<h2 class=\"h5\">Mercadería</h2><ul>");
                         for linea in &detalles.hijos {

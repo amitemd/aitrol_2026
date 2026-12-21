@@ -51,7 +51,7 @@ pub(super) fn cartera(
         .collect();
     if existe(db, "cb_operaciones", Some("id_sucursal"))? {
         let cobros:Vec<(u64,u64)>=db.exec(format!("SELECT op.id_factura_venta,CAST(SUM(CASE WHEN op.tipo='ingreso' THEN CAST(op.importe AS {entero}) ELSE -CAST(op.importe AS {entero}) END) AS {entero})
-            FROM cb_operaciones op WHERE op.id_empresa=? AND op.id_sucursal=? AND op.id_factura_venta IN ({marcas}) AND op.tipo IN ('ingreso','egreso')
+            FROM cb_operaciones op WHERE op.id_empresa=? AND op.id_sucursal=? AND op.id_factura_venta IN ({marcas}) AND op.tipo IN ('ingreso','egreso','reembolso_pos','contracargo_pos')
             AND NOT EXISTS(SELECT 1 FROM cb_operaciones r WHERE r.id_empresa=op.id_empresa AND r.id_reversa_de=op.id)
             GROUP BY op.id_factura_venta"),valores())?;
         for (id, importe) in cobros {
@@ -114,6 +114,12 @@ pub(super) fn guardar(
 pub(super) fn guardar_en_transaccion(
     db:&mut Conexion,ambito:&Ambito,documento:u64,usuario:u64,hoy:&str,datos:&Value,
 )->Result<Option<u64>,Error>{
+    guardar_pos_en_transaccion(db,ambito,documento,usuario,hoy,datos,false)
+}
+
+pub(super) fn guardar_pos_en_transaccion(
+    db:&mut Conexion,ambito:&Ambito,documento:u64,usuario:u64,hoy:&str,datos:&Value,adquirente:bool,
+)->Result<Option<u64>,Error>{
     let datos = datos
         .as_object()
         .ok_or_else(|| campo("importe", "Completa los datos del cobro."))?;
@@ -164,9 +170,10 @@ pub(super) fn guardar_en_transaccion(
             return Err(campo("importe","El cobro supera el saldo pendiente de la factura."));
         }
         let destino:Option<(String,u64)>=db.exec_first("SELECT tipo,saldo FROM cb_cuentas WHERE id_empresa=?
-            AND id_sucursal=? AND id=? AND activo AND moneda='USD' AND tipo IN ('caja','banco') FOR UPDATE",
-            (empresa,sucursal,cuenta))?;
-        let (tipo,saldo)=destino.ok_or_else(||campo("id_cuenta","Selecciona una caja o un banco en USD de la sucursal activa."))?;
+            AND id_sucursal=? AND id=? AND activo AND moneda='USD' AND (tipo IN ('caja','banco') OR (? AND tipo='adquirente')) FOR UPDATE",
+            (empresa,sucursal,cuenta,adquirente))?;
+        let (tipo,saldo)=destino.ok_or_else(||campo("id_cuenta","Selecciona un medio de cobro activo en USD de la sucursal."))?;
+        if adquirente != (tipo=="adquirente") {return Err(campo("id_cuenta","Selecciona el adquirente confirmado para este cobro."));}
         let saldo_nuevo=saldo.checked_add(monto).filter(|s|*s<=100_000_000_000)
             .ok_or_else(||campo("importe","El saldo de la cuenta superaría el máximo admitido."))?;
         let fecha_mov=db.sql("CAST(o.fecha AS CHAR)","CAST(o.fecha AS TEXT)");
@@ -178,7 +185,7 @@ pub(super) fn guardar_en_transaccion(
         }
         let mut cierre=None;
         if tipo=="caja" {
-            let apertura=db.sql("DATE_FORMAT(created_at,'%Y-%m-%d')","to_char(created_at,'YYYY-MM-DD')");
+            let apertura=db.sql("DATE_FORMAT(created_at - INTERVAL 5 HOUR,'%Y-%m-%d')","to_char(created_at - INTERVAL '5 hours','YYYY-MM-DD')");
             let (id,inicio):(u64,String)=db.exec_first(format!("SELECT id,{apertura} FROM cb_cierres
                 WHERE id_empresa=? AND id_cuenta=? AND cerrado_at IS NULL ORDER BY id DESC LIMIT 1 FOR UPDATE"),(empresa,cuenta))?
                 .ok_or(Error::Conflicto("Abre la caja antes de registrar el cobro."))?;
@@ -211,7 +218,12 @@ pub(super) fn guardar_en_transaccion(
             VALUES (?,?,?,?,?,?,?)",(empresa,operacion,cuenta,cierre,monto,saldo,saldo_nuevo))?;
         db.exec_drop(&format!("UPDATE cb_cuentas SET saldo=?,id_usuario_modificacion=?,updated_at={marca} WHERE id_empresa=? AND id=?"),
             (saldo_nuevo,usuario,empresa,cuenta))?;
-        publicar_cobro(db,empresa,usuario,operacion,fecha,&concepto,monto,efectivo,cliente)?;
+        if adquirente {
+            super::compra::asiento_operativo(db,empresa,usuario,operacion,fecha,&concepto,
+                vec![(efectivo,monto,0),(cliente,0,monto)],"tesoreria.operacion",&[],None,true)?;
+        } else {
+            publicar_cobro(db,empresa,usuario,operacion,fecha,&concepto,monto,efectivo,cliente)?;
+        }
         Ok(Some(operacion))
     }
 }

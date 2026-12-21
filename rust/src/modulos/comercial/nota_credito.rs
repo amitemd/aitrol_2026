@@ -563,6 +563,7 @@ fn preparar(
     let nota = insertar_id(db,&format!("INSERT INTO com_documentos (id_empresa,id_sucursal,modulo,tipo,numero,emisor,id_cliente,tercero,fecha,id_documento_origen,subtotal,impuesto,total,observacion,datos_factura,id_usuario_creacion,created_at,updated_at)
         VALUES (?,?,'ventas','notas-credito',?,0,?,?,?,?,?,?,?,?,?,?,{marca},{marca})"), mysql::Params::Positional(vec![
             a.empresa.into(),a.sucursal.into(),identidad.numero.into(),f.cliente.into(),f.tercero.into(),hoy.into(),id.into(),subtotal.into(),impuesto.into(),total_nota.into(),motivo.into(),fiscal.to_string().into(),usuario.into()]))?;
+    crate::modulos::proyectos::comercial::heredar(db,a.empresa,nota).map_err(error_comercial)?;
     for l in acreditadas {
         db.exec_drop("INSERT INTO com_lineas (id_empresa,id_documento,id_producto,id_bodega,descripcion,cantidad,precio,tasa,subtotal,impuesto,total) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (a.empresa,nota,l.origen.producto,l.origen.bodega,&l.origen.descripcion,l.cantidad,l.origen.precio,l.origen.tasa,l.base,l.iva,l.base+l.iva))?;
@@ -817,10 +818,13 @@ pub(super) fn aplicar(db: &mut Conexion, s: &Sesion, nota: u64) -> Result<(), Er
         let lineas_de_nota: Vec<u64> = if reposiciones.is_empty() { Vec::new() } else {
             db.exec("SELECT id FROM com_lineas WHERE id_empresa=? AND id_documento=? ORDER BY id",(a.empresa,nota))?
         };
+        let lineas_origen:Vec<(u64,u64,u64,u64)>=serde_json::from_value(fiscal["nota_credito_lineas"].clone()).map_err(|_|Error::Base)?;
         for (producto,bodega,indice,cantidad,unitario) in reposiciones {
             let linea = lineas_de_nota.get(indice).ok_or(Error::Base)?;
-            let operacion = movimientos::reponer(db,movimientos::Movimiento {empresa:a.empresa,usuario,producto,bodega,cantidad,
-                motivo:"Devolución con nota de crédito",referencia:&format!("notas-credito/{nota}")},unitario).map_err(error_comercial)?;
+            let id_linea=lineas_origen.get(indice).ok_or(Error::Base)?.0;
+            let original:u64=db.exec_first("SELECT id_operacion FROM com_lineas WHERE id_empresa=? AND id_documento=? AND id=?",(a.empresa,id,id_linea))?.ok_or(Error::Base)?;
+            let operacion = movimientos::reponer_original(db,movimientos::Movimiento {empresa:a.empresa,usuario,producto,bodega,cantidad,
+                motivo:"Devolución con nota de crédito",referencia:&format!("notas-credito/{nota}")},unitario,Some(original)).map_err(error_comercial)?;
             db.exec_drop("UPDATE com_lineas SET id_operacion=? WHERE id_empresa=? AND id=?",(operacion,a.empresa,*linea))?;
         }
         publicar_asiento(db,a.empresa,usuario,nota,&fecha,&format!("Nota de crédito {numero} · factura {}",f.numero),partidas).map_err(error_comercial)?;

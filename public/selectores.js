@@ -229,6 +229,7 @@
 
     function prepararTercero(select, campo, url) {
         const rol = select.dataset.terceroVincular;
+        const porIdentificacion = select.dataset.terceroValor === 'identificacion';
         if (!rol || !campo || campo.data('aitrolTercero')) return;
         campo.data('aitrolTercero', true);
         const aviso = document.createElement('p');
@@ -241,8 +242,9 @@
             aviso.hidden = !mensaje;
         };
         const seleccionar = (id, texto) => {
-            const valor = String(id);
-            if (!/^[1-9]\d*$/.test(valor)) throw new Error('El registro no devolvió una identificación válida.');
+            const valor = String(id ?? '');
+            const valido = porIdentificacion ? valor.trim().length > 0 && valor.length <= 30 : /^[1-9]\d*$/.test(valor);
+            if (!valido) throw new Error('El registro no devolvió una identificación válida.');
             const opcion = [...select.options].find(item => item.value === valor);
             if (opcion) opcion.text = texto;
             else select.add(new Option(texto, valor));
@@ -322,7 +324,7 @@
                 });
                 const resultado = await respuesta.json();
                 if (!respuesta.ok) throw new Error(Object.values(resultado.errors ?? {}).flat().join(' ') || resultado.message || 'No se pudo vincular la persona.');
-                seleccionar(resultado.data.id, `${resultado.data.identificacion} · ${resultado.data.nombre}`);
+                seleccionar(porIdentificacion ? resultado.data.identificacion : resultado.data.id, `${resultado.data.identificacion} · ${resultado.data.nombre}`);
             } catch (error) {
                 informar(error instanceof SyntaxError ? 'No se pudo confirmar el registro. Vuelve a seleccionar la persona.' : error.message);
             } finally {

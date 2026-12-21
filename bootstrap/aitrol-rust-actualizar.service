@@ -6,6 +6,7 @@ After=network-online.target
 Type=oneshot
 User=administrador
 WorkingDirectory=/var/www/html/aitrol
+EnvironmentFile=-/etc/aitrol/mantenimiento.env
 CacheDirectory=aitrol-rust-actualizar
 ExecCondition=/usr/bin/systemctl is-active --quiet aitrol-rust.service
 ExecStart=/usr/bin/bash /var/www/html/aitrol/rust/actualizar-vps.sh

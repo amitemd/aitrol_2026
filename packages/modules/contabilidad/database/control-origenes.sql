@@ -44,6 +44,45 @@ WITH contexto AS (
       AND NOT EXISTS (SELECT 1 FROM com_lineas l WHERE l.id_empresa = o.id_empresa
                       AND (l.id_operacion = o.id OR l.id_operacion_reversa = o.id))
       AND NOT EXISTS (SELECT 1 FROM com_partidas_importacion l WHERE l.id_empresa=o.id_empresa AND l.id_operacion=o.id)
+      AND NOT EXISTS (SELECT 1 FROM inv_fabricacion_consumos l WHERE l.id_empresa=o.id_empresa AND (l.id_operacion=o.id OR l.id_operacion_reversa=o.id))
+      AND NOT EXISTS (SELECT 1 FROM inv_fabricacion_ordenes l WHERE l.id_empresa=o.id_empresa AND (l.id_operacion_entrada=o.id OR l.id_operacion_reversa=o.id))
+      AND NOT EXISTS (SELECT 1 FROM inv_fabricacion_lotes l WHERE l.id_empresa=o.id_empresa AND (l.id_operacion=o.id OR l.id_operacion_reversa=o.id))
+      AND NOT EXISTS (SELECT 1 FROM inv_fabricacion_lote_materiales l WHERE l.id_empresa=o.id_empresa AND (l.id_operacion=o.id OR l.id_operacion_reversa=o.id))
+      AND NOT EXISTS (SELECT 1 FROM pr_materiales l WHERE l.id_empresa=o.id_empresa AND (l.id_operacion=o.id OR l.id_operacion_reversa=o.id))
+    UNION ALL
+    SELECT o.id_empresa, o.id, 'fabricacion.produccion', 'Órdenes de fabricación contabilizadas'
+    FROM inv_fabricacion_ordenes o JOIN contexto t ON o.id_empresa=t.empresa
+    WHERE o.fecha_cierre<=t.hasta AND o.estado IN ('completada','revertida')
+      AND NOT EXISTS (SELECT 1 FROM inv_fabricacion_lotes l WHERE l.id_empresa=o.id_empresa AND l.id_orden=o.id)
+    UNION ALL
+    SELECT o.id_empresa, o.id, 'fabricacion.reversion', 'Reversiones de órdenes de fabricación'
+    FROM inv_fabricacion_ordenes o JOIN contexto t ON o.id_empresa=t.empresa
+    WHERE o.fecha_reversion<=t.hasta AND o.estado='revertida'
+      AND NOT EXISTS (SELECT 1 FROM inv_fabricacion_lotes l WHERE l.id_empresa=o.id_empresa AND l.id_orden=o.id)
+    UNION ALL
+    SELECT l.id_empresa, l.id, 'fabricacion.parcial', 'Movimientos parciales de fabricación'
+    FROM inv_fabricacion_lotes l JOIN contexto t ON l.id_empresa=t.empresa
+    WHERE l.fecha<=t.hasta AND (l.importe>0 OR l.costo_merma>0)
+    UNION ALL
+    SELECT l.id_empresa, l.id, 'fabricacion.parcial.reversion', 'Reversiones parciales de fabricación'
+    FROM inv_fabricacion_lotes l JOIN contexto t ON l.id_empresa=t.empresa
+    WHERE {{fabricacion_reversion_local}}<=t.hasta AND (l.importe>0 OR l.costo_merma>0)
+    UNION ALL
+    SELECT p.id_empresa, p.id, 'proyectos.costo', 'Costos asignados a proyectos'
+    FROM pr_costos p JOIN contexto t ON p.id_empresa=t.empresa
+    WHERE p.fecha<=t.hasta AND p.importe>0
+    UNION ALL
+    SELECT p.id_empresa, p.id, 'proyectos.costo.reversion', 'Reversiones de costos de proyectos'
+    FROM pr_costos p JOIN contexto t ON p.id_empresa=t.empresa
+    WHERE {{proyecto_costo_reversion_local}}<=t.hasta AND p.importe>0
+    UNION ALL
+    SELECT p.id_empresa, p.id, 'proyectos.material', 'Materiales consumidos por proyectos'
+    FROM pr_materiales p JOIN contexto t ON p.id_empresa=t.empresa
+    WHERE p.fecha<=t.hasta AND p.importe>0
+    UNION ALL
+    SELECT p.id_empresa, p.id, 'proyectos.material.reversion', 'Devoluciones de materiales de proyectos'
+    FROM pr_materiales p JOIN contexto t ON p.id_empresa=t.empresa
+    WHERE {{proyecto_material_reversion_local}}<=t.hasta AND p.importe>0
     UNION ALL
     SELECT i.id_empresa, i.id, 'comercial.importacion-liquidacion', 'Liquidaciones de importaciones'
     FROM com_importaciones_compra i JOIN contexto t ON i.id_empresa=t.empresa

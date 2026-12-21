@@ -229,6 +229,20 @@ fn persistir(
         }
         let mut cuentas_usadas = HashSet::new();
         let mut tesoreria_valida = Map::new();
+        // Las cuentas por cobrar a adquirentes se administran desde el POS y
+        // deben conservarse cuando se editan las reglas generales de efectivo.
+        let anterior=integracion(db,empresa)?;
+        let adquirentes:HashSet<u64>=db.exec::<u64,_>("SELECT id FROM cb_cuentas WHERE id_empresa=? AND tipo='adquirente'",(empresa,))?.into_iter().collect();
+        for adquirente in &adquirentes {
+            if let Some(cuenta)=anterior.tesoreria.get(&adquirente.to_string()) {
+                let id=entero(cuenta).ok_or(Error::Campo("tesoreria","Revisa la cuenta contable del adquirente POS."))?;
+                if reglas_validas.values().any(|regla|entero(regla)==Some(id)) {
+                    return Err(Error::Campo("reglas","La cuenta por cobrar al adquirente POS debe permanecer exclusiva para sus cobros y liquidaciones."));
+                }
+                cuentas_usadas.insert(id);
+                tesoreria_valida.insert(adquirente.to_string(),cuenta.clone());
+            }
+        }
         for (clave, valor) in tesoreria {
             let caja = clave
                 .parse::<u64>()
@@ -244,6 +258,12 @@ fn persistir(
             else {
                 continue;
             };
+            if adquirentes.contains(&caja) {
+                if tesoreria_valida.get(&clave).and_then(entero)!=Some(id) {
+                    return Err(Error::CampoAnidado(format!("tesoreria.{clave}"),"Gestiona la cuenta por cobrar del adquirente desde Punto de venta."));
+                }
+                continue;
+            }
             if !cuentas_usadas.insert(id) {
                 return Err(Error::Campo(
                     "tesoreria",
@@ -395,7 +415,7 @@ fn vista(
             r#"<p class="text-body-secondary mb-0">Todavía no hay cajas o bancos en USD.</p>"#,
         );
     }
-    html.push_str("</div></div></fieldset>");
+    html.push_str(r#"</div><p class="small text-body-secondary mt-3 mb-0">Las cuentas por cobrar a procesadores de tarjetas se gestionan en <a href="/ventas/punto-de-venta/adquirentes">Adquirentes POS</a>.</p></div></fieldset>"#);
     if editando {
         html.push_str(r#"<div class="card-footer text-end"><button class="btn btn-primary">Guardar reglas</button></div>"#);
     }

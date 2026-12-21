@@ -207,6 +207,7 @@ async fn subir(State(estado): State<Estado>, request: Request) -> Response {
         );
     };
     let base = estado.base.clone();
+    let raiz = estado.archivos_privados.clone();
     api::ejecutar_con_alcance(
         estado,
         headers,
@@ -238,6 +239,7 @@ async fn subir(State(estado): State<Estado>, request: Request) -> Response {
             }
             let (id, recepcion) = encolar_archivo(
                 base,
+                raiz,
                 Clase::Productos,
                 c.empresa,
                 c.usuario,
@@ -360,6 +362,7 @@ async fn confirmar(State(estado): State<Estado>, Path(id): Path<String>, req: Re
         Err(r) => return r,
     };
     let base = estado.base.clone();
+    let raiz = estado.archivos_privados.clone();
     api::ejecutar_con_alcance(
         estado,
         headers,
@@ -382,7 +385,7 @@ async fn confirmar(State(estado): State<Estado>, Path(id): Path<String>, req: Re
             }
             let campos = campos_confirmacion(&entrada)?;
             let recepcion =
-                encolar_confirmacion(base, c.usuario, id.clone(), campos).map_err(Error::Estado)?;
+                encolar_confirmacion(base, raiz, c.usuario, id.clone(), campos).map_err(Error::Estado)?;
             match recepcion.blocking_recv() {
                 Ok(Ok(StatusCode::SEE_OTHER)) => Ok(respuesta_aceptada(c.origen, &id)),
                 Ok(Ok(StatusCode::OK)) => ficha(db, c.empresa, &id, c.origen),

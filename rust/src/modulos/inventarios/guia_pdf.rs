@@ -118,6 +118,9 @@ pub(in crate::modulos) fn generar(
             format!("Ruta: {}", d("ruta")),
             format!("Motivo del traslado: {}", d("motivoTraslado")),
         ]);
+        if !d("docAduaneroUnico").is_empty() {
+            lineas.push(format!("Documento aduanero único: {}",d("docAduaneroUnico")));
+        }
         if !d("numDocSustento").is_empty() {
             lineas.push(format!("Documento de sustento: {} · {}",d("numDocSustento"),d("fechaEmisionDocSustento")));
             lineas.push(format!("Autorización del sustento: {}",d("numAutDocSustento")));

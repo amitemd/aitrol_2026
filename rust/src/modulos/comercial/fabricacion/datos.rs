@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::capacidad;
 use crate::{
     modulos::{
         comercial::{
@@ -209,8 +210,13 @@ pub(super) fn crear_receta(
     let nombre = requerido(d, "nombre", 120)?;
     let rendimiento = cantidad(&d["rendimiento"], "rendimiento")?;
     let materiales = materiales(d)?;
+    let pasos = capacidad::pasos_datos(d)?;
     let clave = clave(d)?;
-    let huella = huella(json!([producto, nombre, rendimiento, materiales]));
+    let huella = if pasos.is_empty() {
+        huella(json!([producto, nombre, rendimiento, materiales]))
+    } else {
+        huella(json!([producto, nombre, rendimiento, materiales, pasos]))
+    };
     transaccion_empresa(db, a.empresa, |db| {
         if let Some((id,anterior))=db.exec_first::<(u64,String),_>("SELECT id,huella FROM inv_fabricacion_recetas WHERE id_empresa=? AND clave_operacion=?",(a.empresa,clave))? {
             return if anterior==huella {Ok(id)} else {Err(Error::Conflicto("La referencia de operación ya corresponde a otra receta."))};
@@ -242,11 +248,12 @@ pub(super) fn crear_receta(
         for (material, (cantidad, merma)) in materiales {
             db.exec_drop("INSERT INTO inv_fabricacion_componentes(id_empresa,id_receta,id_producto,cantidad,merma) VALUES (?,?,?,?,?)",(a.empresa,receta,material,cantidad,merma))?;
         }
+        capacidad::guardar_pasos(db, a.empresa, receta, &pasos)?;
         Ok(receta)
     })
 }
 
-fn requerimiento(
+pub(super) fn requerimiento_total(
     rendimiento: u64,
     cantidad_orden: u64,
     cantidad_receta: u64,
@@ -257,17 +264,40 @@ fn requerimiento(
     }
     let base = (u128::from(cantidad_orden) * u128::from(cantidad_receta))
         .div_ceil(u128::from(rendimiento));
-    let desperdicio = (base * u128::from(merma)).div_ceil(10_000);
-    if base == 0 || base + desperdicio > u128::from(MAX_CANTIDAD) {
+    let desperdicio = base
+        .checked_mul(u128::from(merma))
+        .map(|n| n.div_ceil(10_000));
+    if base == 0
+        || desperdicio
+            .and_then(|n| base.checked_add(n))
+            .is_none_or(|n| n > u128::from(u64::MAX))
+    {
         return Err(Error::Campo(
             "cantidad",
             "La cantidad de material requerida está fuera del límite admitido.",
         ));
     }
-    Ok((base as u64, desperdicio as u64))
+    Ok((base as u64, desperdicio.ok_or(Error::Base)? as u64))
 }
 
-fn cuenta_activa(db: &mut Conexion, empresa: u64, cuenta: u64) -> Result<(), Error> {
+fn requerimiento(
+    rendimiento: u64,
+    cantidad_orden: u64,
+    cantidad_receta: u64,
+    merma: u64,
+) -> Result<(u64, u64), Error> {
+    let (base, desperdicio) =
+        requerimiento_total(rendimiento, cantidad_orden, cantidad_receta, merma)?;
+    if base + desperdicio > MAX_CANTIDAD {
+        return Err(Error::Campo(
+            "cantidad",
+            "La cantidad de material requerida está fuera del límite admitido.",
+        ));
+    }
+    Ok((base, desperdicio))
+}
+
+pub(super) fn cuenta_activa(db: &mut Conexion, empresa: u64, cuenta: u64) -> Result<(), Error> {
     db.exec_first::<u64,_>("SELECT id FROM co_cuentas WHERE id_empresa=? AND id=? AND activo AND auxiliar AND clase='activo' AND NOT efectivo FOR UPDATE",(empresa,cuenta))?.map(|_|()).ok_or(Error::Campo("contabilidad","Selecciona una cuenta auxiliar activa de inventario o producción en proceso."))
 }
 
@@ -356,6 +386,16 @@ pub(super) fn crear_orden(
         for (producto, base, merma, tasa) in plan {
             db.exec_drop("INSERT INTO inv_fabricacion_consumos(id_empresa,id_orden,id_producto,cantidad_plan,merma_plan,tasa_merma) VALUES (?,?,?,?,?,?)",(a.empresa,orden,producto,base,merma,tasa))?;
         }
+        capacidad::reservar(
+            db,
+            a,
+            orden,
+            id_receta,
+            rendimiento,
+            cantidad_orden,
+            &hoy,
+            prevista,
+        )?;
         Ok(orden)
     })
 }
@@ -452,6 +492,9 @@ pub(super) fn controlar(
                 "La cantidad aceptada supera la orden planificada.",
             ));
         }
+        if resultado=="aprobada"&&cantidad<o.producida.unwrap_or(0){
+            return Err(Error::Campo("cantidad_aceptada","La cantidad aprobada acumulada no puede ser menor que la producción registrada."));
+        }
         let marca = marca(db);
         db.exec_drop(&format!("INSERT INTO inv_fabricacion_calidad(id_empresa,id_orden,clave_operacion,resultado,cantidad_aceptada,observacion,creado_por,created_at,updated_at) VALUES (?,?,?,?,?,?,?,{marca},{marca})"),(a.empresa,id,clave,resultado,cantidad,nota,usuario))?;
         Ok(())
@@ -497,7 +540,7 @@ fn reales(d: &Value) -> Result<BTreeMap<u64, (u64, u64)>, Error> {
     Ok(reales)
 }
 
-fn cuenta_inventario(
+pub(in crate::modulos) fn cuenta_inventario(
     db: &mut Conexion,
     empresa: u64,
     producto: u64,
@@ -531,6 +574,9 @@ pub(super) fn completar(
     };
     transaccion_empresa(db, a.empresa, |db| {
         let o = orden(db, a, id, true)?;
+        if super::parcial::existe_historial(db,a,id)?{
+            return Err(Error::Conflicto("Esta orden tiene producción parcial. Utiliza el cierre de producción en proceso."));
+        }
         let lineas = consumos(db, a, id)?;
         if reales.len() != lineas.len() || lineas.iter().any(|l| !reales.contains_key(&l.0)) {
             return Err(Error::Campo(
@@ -548,6 +594,9 @@ pub(super) fn completar(
             };
         }
         abierta(&o)?;
+        if db.exec_first::<u64,_>("SELECT id FROM inv_fabricacion_ruta_orden WHERE id_empresa=? AND id_orden=? AND estado<>'completada' LIMIT 1",(a.empresa,id))?.is_some(){
+            return Err(Error::Conflicto("Completa las operaciones de fabricación antes de contabilizar la producción."));
+        }
         let (hoy, anio) = fecha(db)?;
         if a.periodo != anio {
             return Err(Error::Campo(
@@ -689,6 +738,12 @@ pub(super) fn cancelar(
             return Ok(());
         }
         abierta(&o)?;
+        if db.exec_first::<u64,_>("SELECT id FROM inv_fabricacion_ruta_orden WHERE id_empresa=? AND id_orden=? AND estado='ejecutando' LIMIT 1",(a.empresa,id))?.is_some(){
+            return Err(Error::Conflicto("Pausa o completa la operación en ejecución antes de cancelar la orden."));
+        }
+        if super::parcial::existen_activos(db,a,id)?{
+            return Err(Error::Conflicto("Revierte los movimientos parciales vigentes antes de cancelar la orden."));
+        }
         let (hoy, _) = fecha(db)?;
         let marca = marca(db);
         db.exec_drop(&format!("UPDATE inv_fabricacion_ordenes SET estado='cancelada',fecha_cierre=?,motivo_cierre=?,cerrado_por=?,updated_at={marca} WHERE id_empresa=? AND id_sucursal=? AND id=?"),(hoy,motivo,usuario,a.empresa,a.sucursal,id))?;
@@ -721,13 +776,16 @@ pub(super) fn revertir(
                 "Selecciona el período actual para registrar la reversión.",
             ));
         }
+        if super::parcial::existe_historial(db,a,id)?{
+            return super::parcial::revertir_orden_en_transaccion(db,a,usuario,&o,&hoy,motivo);
+        }
         let producida = o.producida.ok_or(Error::Base)?;
         let total = o.costo.ok_or(Error::Base)?;
         let referencia = format!("fabricacion/{id}/reversion");
         let concepto = format!("Reversión fabricación OF-{id:06}");
         movimientos::verificar_bodega(db, a.empresa, Some(a.sucursal), o.producto, o.destino)
             .map_err(compatibilidad)?;
-        let (salida, valor) = movimientos::salida(
+        let (salida, valor) = movimientos::salida_original(
             db,
             Movimiento {
                 empresa: a.empresa,
@@ -738,6 +796,7 @@ pub(super) fn revertir(
                 motivo: &concepto,
                 referencia: &referencia,
             },
+            o.entrada.ok_or(Error::Base)?,
         )
         .map_err(compatibilidad)?;
         if valor != total {
@@ -756,7 +815,7 @@ pub(super) fn revertir(
             }
             movimientos::verificar_bodega(db, a.empresa, Some(a.sucursal), material, o.bodega)
                 .map_err(compatibilidad)?;
-            let entrada = movimientos::reponer(
+            let entrada = movimientos::reponer_original(
                 db,
                 Movimiento {
                     empresa: a.empresa,
@@ -768,6 +827,7 @@ pub(super) fn revertir(
                     referencia: &referencia,
                 },
                 unitario,
+                Some(operacion),
             )
             .map_err(compatibilidad)?;
             db.exec_drop("UPDATE inv_fabricacion_consumos SET id_operacion_reversa=? WHERE id_empresa=? AND id_orden=? AND id=?",(entrada,a.empresa,id,linea))?;
@@ -805,13 +865,14 @@ pub(super) fn necesidades(
     a: &Ambito,
     hasta: &str,
 ) -> Result<Vec<Necesidad>, Error> {
-    Ok(db.exec("SELECT c.id_producto,o.id_bodega,p.codigo,p.nombre,b.nombre,SUM(c.cantidad_plan+c.merma_plan),COALESCE(x.cantidad,0),
-        COALESCE((SELECT SUM(pr.cantidad) FROM inv_fabricacion_ordenes pr JOIN inv_fabricacion_recetas r ON r.id_empresa=pr.id_empresa AND r.id=pr.id_receta WHERE pr.id_empresa=o.id_empresa AND pr.id_sucursal=o.id_sucursal AND pr.id_destino=o.id_bodega AND r.id_producto=c.id_producto AND pr.estado='planificada' AND pr.fecha_prevista<=?),0),
+    let disponible=crate::modulos::inventarios::wms::disponibilidad_en_bodega(db,"o.id_empresa","c.id_producto","o.id_bodega","x.cantidad");
+    Ok(db.exec(format!("SELECT c.id_producto,o.id_bodega,p.codigo,p.nombre,b.nombre,SUM(CASE WHEN c.cantidad_plan+c.merma_plan>COALESCE(c.cantidad_real,0)+COALESCE(c.merma_real,0) THEN c.cantidad_plan+c.merma_plan-COALESCE(c.cantidad_real,0)-COALESCE(c.merma_real,0) ELSE 0 END),MAX({disponible}),
+        COALESCE((SELECT SUM(CASE WHEN pr.cantidad>COALESCE(pr.cantidad_producida,0) THEN pr.cantidad-COALESCE(pr.cantidad_producida,0) ELSE 0 END) FROM inv_fabricacion_ordenes pr JOIN inv_fabricacion_recetas r ON r.id_empresa=pr.id_empresa AND r.id=pr.id_receta WHERE pr.id_empresa=o.id_empresa AND pr.id_sucursal=o.id_sucursal AND pr.id_destino=o.id_bodega AND r.id_producto=c.id_producto AND pr.estado='planificada' AND pr.fecha_prevista<=?),0),
         (SELECT r.id FROM inv_fabricacion_recetas r WHERE r.id_empresa=o.id_empresa AND r.id_producto=c.id_producto AND r.activa ORDER BY r.version DESC LIMIT 1)
         FROM inv_fabricacion_consumos c JOIN inv_fabricacion_ordenes o ON o.id_empresa=c.id_empresa AND o.id=c.id_orden JOIN inv_productos p ON p.id_empresa=c.id_empresa AND p.id=c.id_producto JOIN inv_bodegas b ON b.id_empresa=o.id_empresa AND b.id=o.id_bodega
         LEFT JOIN inv_existencias x ON x.id_empresa=o.id_empresa AND x.id_producto=c.id_producto AND x.id_bodega=o.id_bodega
         WHERE o.id_empresa=? AND o.id_sucursal=? AND o.estado='planificada' AND o.fecha_prevista<=?
-        GROUP BY o.id_empresa,o.id_sucursal,c.id_producto,o.id_bodega,p.codigo,p.nombre,b.nombre,x.cantidad ORDER BY b.nombre,p.nombre,c.id_producto LIMIT 500",(hasta,a.empresa,a.sucursal,hasta))?)
+        GROUP BY o.id_empresa,o.id_sucursal,c.id_producto,o.id_bodega,p.codigo,p.nombre,b.nombre,x.cantidad ORDER BY b.nombre,p.nombre,c.id_producto LIMIT 500"),(hasta,a.empresa,a.sucursal,hasta))?)
 }
 
 #[cfg(test)]

@@ -212,6 +212,8 @@ pub(super) fn registrar_directo(db: &mut Conexion, contexto: Contexto, datos: &V
         let id=insertar_id(db,&format!("INSERT INTO inv_operaciones (id_empresa,id_usuario,id_producto,id_bodega,tipo,cantidad,costo_unitario,motivo,referencia,clave_operacion,huella,created_at) VALUES (?,?,?,?,?,?,?,?,?,{entero_uuid},?,{marca})"),(empresa,contexto.actor,producto,bodega,tipo,cantidad,costo,motivo,referencia,clave.as_deref(),huella))?;
         db.exec_drop("UPDATE inv_existencias SET cantidad=?,costo_promedio=? WHERE id_empresa=? AND id_producto=? AND id_bodega=?",(nuevo,promedio,empresa,producto,bodega))?;
         db.exec_drop("INSERT INTO inv_kardex (id_empresa,id_operacion,id_producto,id_bodega,variacion,saldo_anterior,saldo,costo_unitario,costo_promedio) VALUES (?,?,?,?,?,?,?,?,?)",(empresa,id,producto,bodega,variacion,anterior.0,nuevo,costo,promedio))?;
+        let fisico=super::wms::Movimiento{empresa,usuario:contexto.actor,producto,bodega,operacion:id,cantidad,anterior:anterior.0};
+        if entrada{super::wms::entrada(db,fisico,None)}else{super::wms::salida(db,fisico,None)}.map_err(crate::modulos::comercial::compatibilidad_contable)?;
         if importe>0 {contabilizar_directo(db,contexto,id,producto,entrada,importe,motivo)?;}
         Ok((id,false))
     })
@@ -231,6 +233,35 @@ fn contabilizar_directo(db:&mut Conexion,contexto:Contexto,id:u64,producto:u64,e
     let (debe,haber)=if entrada{(inventario,ajustes)}else{(ajustes,inventario)};
     compra::asiento_operativo(db,contexto.empresa,contexto.actor,id,&fecha,motivo,vec![(debe,importe,0),(haber,0,importe)],"inventario.movimiento",&[],None,false).map_err(compatibilidad_contable)?;
     Ok(())
+}
+
+pub(super) fn ajuste_wms(db:&mut Conexion,contexto:Contexto,bodega:u64,producto:u64,ubicacion:u64,traza:u64,variacion:i64,precio:Option<u64>,original:Option<u64>,referencia:&str,motivo:&str)->Result<(u64,u64,u64),Error>{
+    use crate::modulos::comercial::{movimientos,compatibilidad_contable,revertir_asiento_vinculado};
+    let empresa=contexto.empresa;
+    movimientos::verificar_bodega(db,empresa,Some(contexto.sucursal),producto,bodega).map_err(compatibilidad_contable)?;
+    let cantidad=variacion.unsigned_abs();let entrada=variacion>0;
+    if cantidad==0||cantidad>MAXIMO{return Err(Error::Campo("cantidad","El ajuste físico debe ser positivo y estar dentro del límite admitido."));}
+    let insertar=db.sql("INSERT INTO inv_existencias (id_empresa,id_producto,id_bodega) VALUES (?,?,?) ON DUPLICATE KEY UPDATE id=id","INSERT INTO inv_existencias (id_empresa,id_producto,id_bodega) VALUES (?,?,?) ON CONFLICT (id_empresa,id_producto,id_bodega) DO NOTHING");
+    db.exec_drop(insertar,(empresa,producto,bodega))?;
+    let anterior:(u64,u64)=db.exec_first("SELECT cantidad,costo_promedio FROM inv_existencias WHERE id_empresa=? AND id_producto=? AND id_bodega=? FOR UPDATE",(empresa,producto,bodega))?.ok_or(Error::Base)?;
+    let costo=if original.is_some(){precio.ok_or(Error::Base)?}else if entrada&&anterior.1==0{precio.ok_or(Error::Campo("costo_unitario","Indica el costo unitario para valorar las unidades encontradas."))?}else{anterior.1};
+    let (nuevo,promedio)=saldo(anterior,variacion,costo,original.is_some()&&!entrada)?;
+    let importe=valor(cantidad,costo);
+    if importe==0{return Err(Error::Campo("costo_unitario","La diferencia del conteo debe tener un valor de al menos USD 0,01."));}
+    let tipo=if entrada{"ajuste_entrada"}else{"ajuste_salida"};
+    let huella=format!("{:x}",Sha256::digest(serde_json::json!({"tipo":tipo,"id_producto":producto,"id_bodega":bodega,"cantidad":cantidad,"costo_unitario":costo,"id_ubicacion":ubicacion,"id_traza":traza,"motivo":motivo,"referencia":referencia,"id_movimiento_original":original}).to_string().as_bytes()));
+    let marca=marca(db);
+    let operacion=insertar_id(db,&format!("INSERT INTO inv_operaciones(id_empresa,id_usuario,id_producto,id_bodega,tipo,cantidad,costo_unitario,motivo,referencia,huella,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,{marca})"),(empresa,contexto.actor,producto,bodega,tipo,cantidad,costo,motivo,referencia,huella))?;
+    db.exec_drop("UPDATE inv_existencias SET cantidad=?,costo_promedio=? WHERE id_empresa=? AND id_producto=? AND id_bodega=?",(nuevo,promedio,empresa,producto,bodega))?;
+    db.exec_drop("INSERT INTO inv_kardex(id_empresa,id_operacion,id_producto,id_bodega,variacion,saldo_anterior,saldo,costo_unitario,costo_promedio) VALUES (?,?,?,?,?,?,?,?,?)",(empresa,operacion,producto,bodega,variacion,anterior.0,nuevo,costo,promedio))?;
+    let fisico=super::wms::Movimiento{empresa,usuario:contexto.actor,producto,bodega,operacion,cantidad,anterior:anterior.0};
+    super::wms::ajuste_fisico(db,fisico,ubicacion,traza,entrada,original).map_err(compatibilidad_contable)?;
+    if let Some(original)=original{
+        let (hoy,_)=crate::modulos::panel::infraestructura::fecha(db)?;
+        if !revertir_asiento_vinculado(db,empresa,contexto.actor,&hoy,original,motivo,("inventario.movimiento","inventario.movimiento"),operacion).map_err(compatibilidad_contable)?{return Err(Error::Conflicto("No se encontró el asiento de origen del ajuste."));}
+    }else{contabilizar_directo(db,contexto,operacion,producto,entrada,importe,motivo)?;}
+    let asiento=db.exec_first("SELECT id FROM co_asientos WHERE id_empresa=? AND origen='inventario.movimiento' AND id_origen=?",(empresa,operacion))?.ok_or(Error::Base)?;
+    Ok((operacion,asiento,costo))
 }
 
 impl<'a> Retorno<'a> {
@@ -526,6 +557,8 @@ fn mover(
             (saldo,promedio,empresa,datos.producto,bodega))?;
         db.exec_drop("INSERT INTO inv_kardex (id_empresa,id_operacion,id_producto,id_bodega,variacion,saldo_anterior,saldo,costo_unitario,costo_promedio)
             VALUES (?,?,?,?,?,?,?,?,?)", (empresa,id,datos.producto,bodega,variacion,anterior,saldo,costo,promedio))?;
+        let fisico=super::wms::Movimiento{empresa,usuario:contexto.actor,producto:datos.producto,bodega,operacion:id,cantidad:datos.cantidad,anterior};
+        if variacion<0{super::wms::salida(db,fisico,retorno.map(|(id,_)|id))}else{super::wms::entrada(db,fisico,Some(id))}.map_err(crate::modulos::comercial::compatibilidad_contable)?;
     }
     let [origen, destino] = nombres;
     Ok((id, valor(datos.cantidad, costo), origen, destino))

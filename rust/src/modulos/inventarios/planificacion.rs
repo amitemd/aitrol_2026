@@ -31,6 +31,10 @@ const PRODUCTOS: &str = "inventarios.productos.index";
 const ORDEN: &str = "compras.ordenes-compra.index";
 const SQL: &str =
     include_str!("../../../../packages/modules/inventarios/database/reposicion-planificada.sql");
+fn sql_plan(db:&mut Conexion)->String{
+    let disponible=super::wms::disponibilidad_en_bodega(db,"x.id_empresa","x.id_producto","x.id_bodega","x.cantidad");
+    SQL.replacen("SUM(x.cantidad)",&format!("SUM({disponible})"),1)
+}
 const COLUMNAS: &str = "SELECT id_producto,CONCAT(codigo,' · ',nombre,' (',unidad,')'),id_proveedor,minimo,maximo,seguridad,plazo_dias,multiplo,existencia,consumo,confirmadas,por_aprobar FROM plan";
 const MAXIMO: u64 = 1_000_000_000;
 type Filtros = HashMap<String, String>;
@@ -231,8 +235,9 @@ fn calcular_plan(
 ) -> Result<Plan, Error> {
     let mut parametros = parametros(db, empresa, sucursal, "", dias, "activas")?;
     parametros.push(producto.into());
+    let sql=sql_plan(db);
     db.exec_first::<Fila, _>(
-        format!("{SQL} {COLUMNAS} WHERE id_producto=?"),
+        format!("{sql} {COLUMNAS} WHERE id_producto=?"),
         mysql::Params::Positional(parametros),
     )?
     .map(|f| Plan::calcular(f, dias))
@@ -310,9 +315,10 @@ async fn listado(
         if !matches!(estado_reglas,"activas"|"inactivas"){return Err(Error::Campo("estado","Selecciona un estado válido."));}
         let pagina=f.get("page").and_then(|v|v.parse::<u64>().ok()).unwrap_or(1).clamp(1,100000);
         let mut params=parametros(db,empresa,sucursal,q,dias,estado_reglas)?;
-        let total:u64=db.exec_first(format!("{SQL} SELECT COUNT(*) FROM plan"),mysql::Params::Positional(params.clone()))?.unwrap_or(0);
+        let sql=sql_plan(db);
+        let total:u64=db.exec_first(format!("{sql} SELECT COUNT(*) FROM plan"),mysql::Params::Positional(params.clone()))?.unwrap_or(0);
         params.push(((pagina-1)*25).into());
-        let filas:Vec<Fila>=db.exec(format!("{SQL} {COLUMNAS} ORDER BY nombre,id_producto LIMIT 25 OFFSET ?"),mysql::Params::Positional(params))?;
+        let filas:Vec<Fila>=db.exec(format!("{sql} {COLUMNAS} ORDER BY nombre,id_producto LIMIT 25 OFFSET ?"),mysql::Params::Positional(params))?;
         let planes:Vec<_>=filas.into_iter().map(|f|{let mut plan=Plan::calcular(f,dias);if estado_reglas=="inactivas"{plan.sugerida=0;}plan}).collect();
         if s.json{return Ok(Json(json!({"data":planes.iter().map(Plan::json).collect::<Vec<_>>(),"total":total,"dias_historial":dias,"estado":estado_reglas})).into_response());}
         let html=render_listado(&planes,q,dias,pagina,total,estado_reglas,s.cuenta.permiso(PRODUCTOS,"actualizar"),autorizar_orden(&s).is_ok());

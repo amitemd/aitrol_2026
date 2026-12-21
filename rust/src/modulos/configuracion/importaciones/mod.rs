@@ -5,8 +5,10 @@ mod datos;
 mod iva;
 mod vista;
 mod productos_api;
+mod cola;
 pub(crate) mod masivos;
 pub(in crate::modulos) use productos_api::documento_multipart;
+pub(crate) use cola::ejecutar as procesar_cola;
 
 use axum::{
     Form, Json, Router,
@@ -16,7 +18,7 @@ use axum::{
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
 };
-use std::collections::HashMap;
+use std::{collections::HashMap, path::PathBuf};
 use tokio::sync::Semaphore;
 
 use crate::{
@@ -277,7 +279,7 @@ async fn subir(estado: Estado, solicitud: Request, clase: Clase) -> Response {
     if bytes.is_empty() {
         return aviso(StatusCode::UNPROCESSABLE_ENTITY, "El archivo está vacío.");
     }
-    let (id, recepcion) = match encolar_archivo(estado.base, clase, ambito, usuario, nombre, excel, bytes) {
+    let (id, recepcion) = match encolar_archivo(estado.base, estado.archivos_privados, clase, ambito, usuario, nombre, excel, bytes) {
         Ok(cola) => cola,
         Err(status) => return aviso(status, "No se pudo iniciar la importación. Si hay otra en curso, vuelve a intentar."),
     };
@@ -295,59 +297,24 @@ async fn subir(estado: Estado, solicitud: Request, clase: Clase) -> Response {
     }
 }
 
-fn encolar_archivo(base: Base, clase: Clase, ambito: u64, usuario: u64, nombre: String, excel: bool,
+fn encolar_archivo(base: Base, raiz: PathBuf, clase: Clase, ambito: u64, usuario: u64, nombre: String, excel: bool,
     bytes: impl AsRef<[u8]> + Send + 'static) -> Result<(String, tokio::sync::oneshot::Receiver<bool>), StatusCode> {
-    let turno = OPERACIONES.try_acquire().map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
     let id = identificador().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let trabajo = id.clone();
     let (registrada, recepcion) = tokio::sync::oneshot::channel();
     tokio::task::spawn_blocking(move || {
-        let _turno = turno;
         let mut db = match Conexion::abrir(base) {
             Ok(db) => db,
             Err(_) => return,
         };
-        let guardada =
-            datos::crear(&mut db, clase, ambito, usuario, &trabajo, &nombre, excel).is_ok();
+        let guardada = cola::guardar_y_encolar(&mut db, &raiz, clase, ambito, usuario, &trabajo, &nombre, excel, bytes.as_ref()).is_ok();
         let _ = registrada.send(guardada);
         if !guardada {
             return;
         }
-        let personas = clase == Clase::Personas;
-        let limite = if personas {
-            archivo::FILAS_PERSONAS
-        } else {
-            archivo::FILAS_PRODUCTOS
-        };
-        let filas = match archivo::leer(bytes.as_ref(), excel, personas) {
-            Ok(filas) if !filas.is_empty() && filas.len() <= limite => filas,
-            resultado => {
-                let motivo = resultado
-                    .err()
-                    .unwrap_or(if personas {
-                        "El archivo no contiene filas o supera 150.000 registros."
-                    } else {
-                        "El archivo no contiene filas o supera 20.000 registros."
-                    });
-                let _ = datos::fallar(&mut db, clase, ambito, &trabajo, motivo);
-                return;
-            }
-        };
         drop(bytes);
-        let resultado = match clase {
-            Clase::Productos => datos::preparar(&mut db, ambito, usuario, &trabajo, &filas),
-            Clase::Personas => {
-                datos::procesar(&mut db, clase, ambito, usuario, &trabajo, &filas, None)
-            }
-        };
-        if resultado.is_err() {
-            let _ = datos::fallar(
-                &mut db,
-                clase,
-                ambito,
-                &trabajo,
-                "No se pudo guardar la importación.",
-            );
+        if let Ok(_turno) = OPERACIONES.try_acquire() {
+            let _ = cola::procesar_disponibles(&mut db, &raiz);
         }
     });
     Ok((id, recepcion))
@@ -368,7 +335,7 @@ async fn confirmar(
     if !uuid_valido(&id) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let Ok(recepcion) = encolar_confirmacion(estado.base.clone(), usuario, id.clone(), formulario.clone()) else {
+    let Ok(recepcion) = encolar_confirmacion(estado.base.clone(), estado.archivos_privados.clone(), usuario, id.clone(), formulario.clone()) else {
         return aviso(
             StatusCode::TOO_MANY_REQUESTS,
             "Hay importaciones en curso. Vuelve a intentarlo.",
@@ -395,11 +362,9 @@ async fn confirmar(
 
 type Confirmacion = tokio::sync::oneshot::Receiver<Result<StatusCode, &'static str>>;
 
-fn encolar_confirmacion(base: Base, usuario: u64, trabajo: String, campos: HashMap<String, String>) -> Result<Confirmacion, StatusCode> {
-    let turno = OPERACIONES.try_acquire().map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+fn encolar_confirmacion(base: Base, raiz: PathBuf, usuario: u64, trabajo: String, campos: HashMap<String, String>) -> Result<Confirmacion, StatusCode> {
     let (confirmada, recepcion) = tokio::sync::oneshot::channel();
     tokio::task::spawn_blocking(move || {
-        let _turno = turno;
         let Ok(mut db) = Conexion::abrir(base) else {
             return;
         };
@@ -411,9 +376,14 @@ fn encolar_confirmacion(base: Base, usuario: u64, trabajo: String, campos: HashM
             let _ = confirmada.send(Ok(StatusCode::FORBIDDEN));
             return;
         };
-        let (filas, seleccion) =
-            match datos::confirmar(&mut db, empresa, usuario, &trabajo, &campos) {
-                Ok(Some(datos::Confirmacion::Importar(filas, seleccion))) => (filas, seleccion),
+        match db.escritura(|db| -> Result<_, apertura::Error> {
+            let resultado = datos::confirmar_en(db, empresa, usuario, &trabajo, &campos)?;
+            if matches!(resultado, Some(datos::Confirmacion::Importar(..))) {
+                cola::registrar_confirmacion(db, &raiz, &trabajo)?;
+            }
+            Ok(resultado)
+        }) {
+                Ok(Some(datos::Confirmacion::Importar(..))) => (),
                 Ok(Some(datos::Confirmacion::Revalidada)) => {
                     let _ = confirmada.send(Ok(StatusCode::OK));
                     return;
@@ -427,22 +397,10 @@ fn encolar_confirmacion(base: Base, usuario: u64, trabajo: String, campos: HashM
                     return;
                 }
                 Err(apertura::Error::Base) => return,
-            };
+            }
         let _ = confirmada.send(Ok(StatusCode::SEE_OTHER));
-        if let Err(error) = datos::procesar(
-            &mut db,
-            Clase::Productos,
-            empresa,
-            usuario,
-            &trabajo,
-            &filas,
-            seleccion,
-        ) {
-            let mensaje = match error {
-                apertura::Error::Datos(mensaje) => mensaje,
-                apertura::Error::Base => "No se pudo terminar la importación.",
-            };
-            let _ = datos::fallar(&mut db, Clase::Productos, empresa, &trabajo, mensaje);
+        if let Ok(_turno) = OPERACIONES.try_acquire() {
+            let _ = cola::procesar_disponibles(&mut db, &raiz);
         }
     });
     Ok(recepcion)

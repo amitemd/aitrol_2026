@@ -21,15 +21,19 @@ pub struct Apertura {
 
 pub fn validar(db: &mut Conexion, empresa: u64, seleccion: Seleccion) -> Result<Apertura, Error> {
     let (hoy, _) = fecha(db)?;
+    validar_fecha(db, empresa, seleccion, &hoy)
+}
+
+pub(super) fn validar_fecha(db: &mut Conexion, empresa: u64, seleccion: Seleccion, hoy: &str) -> Result<Apertura, Error> {
     if db.exec_first::<u64,_>(
         "SELECT id FROM co_integraciones WHERE id_empresa = ? AND activa AND fecha_inicio <= ? FOR UPDATE",
-        (empresa, &hoy),
+        (empresa, hoy),
     )?.is_none() {
         return Err(Error::Datos("Activa la contabilización automática con una fecha de inicio vigente."));
     }
     let periodo = db.exec_first::<u64,_>(
         "SELECT id FROM co_periodos WHERE id_empresa = ? AND cerrado_at IS NULL AND desde <= ? AND hasta >= ? ORDER BY desde LIMIT 1 FOR UPDATE",
-        (empresa, &hoy, &hoy),
+        (empresa, hoy, hoy),
     )?.ok_or(Error::Datos("Abre un período contable que incluya la fecha de hoy."))?;
     if db
         .exec_first::<u64, _>(
@@ -47,7 +51,7 @@ pub fn validar(db: &mut Conexion, empresa: u64, seleccion: Seleccion) -> Result<
     }
     Ok(Apertura {
         seleccion,
-        hoy,
+        hoy: hoy.to_owned(),
         periodo,
     })
 }

@@ -111,7 +111,7 @@ pub(super) fn campo_valido(campo: &str) -> bool {
     CAMPOS.iter().any(|(clave, _)| *clave == campo)
 }
 
-pub(super) fn clave_nombre(nombre: &str) -> String {
+pub(crate) fn clave_nombre(nombre: &str) -> String {
     format!(
         "{:x}",
         Sha256::digest(nombre.trim().to_lowercase().as_bytes())

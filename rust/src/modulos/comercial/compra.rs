@@ -10,6 +10,7 @@ use crate::{
 };
 
 use super::{dominio::Ambito, xml_compra};
+use crate::modulos::proyectos::comercial as proyectos;
 
 pub const RUTA_COMPRA: &str = "/compras/documentos";
 pub const PAGOS: [(&str, &str); 8] = [
@@ -55,6 +56,7 @@ pub(super) fn error_formulario(error: administracion::Error) -> Error {
 #[derive(Debug)]
 struct Entrada<'a> {
     proveedor: u64,
+    proyecto: Option<u64>,
     bodega: Option<u64>,
     numero: String,
     fecha: &'a str,
@@ -250,7 +252,7 @@ fn validar(datos: &Value, periodo: u16, exige_pago: bool) -> Result<Entrada<'_>,
         fiscal["clave_acceso"] = json!(clave);
     }
     let lineas = validar_lineas(datos, usa_iva_producto)?;
-    Ok(Entrada { proveedor, bodega, numero, fecha, observacion, usa_iva_producto, fiscal, lineas })
+    Ok(Entrada { proveedor, proyecto:proyectos::seleccion(datos.get("id_proyecto"))?, bodega, numero, fecha, observacion, usa_iva_producto, fiscal, lineas })
 }
 
 fn validar_lineas(datos: &Map<String, Value>, usa_iva_producto: bool) -> Result<Vec<Fila<'_>>, Error> {
@@ -467,7 +469,15 @@ pub(in crate::modulos) fn guardar_orden_en_transaccion(
     let proveedor = importe(datos,"id_tercero",0,1,i64::MAX as u64,false)?.unwrap();
     let numero = requerido(datos,"numero",60)?.to_uppercase();
     if numero.chars().count()>60 {return Err(campo("numero","Usa hasta 60 caracteres en mayúsculas."));}
-    let entrada = Entrada { proveedor, bodega:None, numero, fecha, observacion:texto(datos,"observacion",500)?,
+    let entrega=texto(datos,"fecha_entrega",10)?;
+    let bodega=importe(datos,"id_bodega_entrega",0,1,i64::MAX as u64,true)?;
+    match (&entrega,bodega) {
+        (Some(entrega),Some(_)) if fiscal::fecha_iso_valida(entrega)&&*entrega>=fecha => (),
+        (None,None) => (),
+        (Some(_),None) => return Err(campo("id_bodega_entrega","Selecciona la bodega para la entrega prevista.")),
+        _ => return Err(campo("fecha_entrega","Indica una fecha de entrega igual o posterior a la emisión.")),
+    }
+    let entrada = Entrada { proveedor, proyecto:proyectos::seleccion(datos.get("id_proyecto"))?, bodega, numero, fecha, observacion:texto(datos,"observacion",500)?,
         usa_iva_producto:false, fiscal:Value::Null, lineas:validar_lineas(datos,false)? };
     let empresa=ambito.empresa;
     {
@@ -475,6 +485,12 @@ pub(in crate::modulos) fn guardar_orden_en_transaccion(
         let mut fiscal = Value::Null;
         predeterminados::capturar(db, empresa, usuario, Base::OrdenCompra, datos, &mut fiscal)
             .map_err(error_formulario)?;
+        if let Some(bodega)=bodega {
+            if db.exec_first::<u64,_>("SELECT id FROM inv_bodegas WHERE id_empresa=? AND id_sucursal=? AND id=? AND activo FOR UPDATE",(empresa,ambito.sucursal,bodega))?.is_none() {
+                return Err(campo("id_bodega_entrega","Selecciona una bodega activa de esta sucursal."));
+            }
+            fiscal["fecha_entrega_prevista"]=json!(entrega);
+        }
         let tercero: String = db.exec_first("SELECT nombre FROM erp_proveedores
             WHERE id_empresa=? AND id=? AND activo AND deleted_at IS NULL FOR UPDATE",(empresa,proveedor))?
             .ok_or_else(|| campo("id_tercero","Selecciona un proveedor activo de tu empresa."))?;
@@ -494,11 +510,12 @@ pub(in crate::modulos) fn guardar_orden_en_transaccion(
         let estado=umbral.map(|_|"pendiente");
         let marca=marca(db);
         let id=insertar_id(db,&format!("INSERT INTO com_documentos (id_empresa,id_sucursal,modulo,tipo,numero,emisor,id_proveedor,
-            tercero,fecha,subtotal,impuesto,total,observacion,id_usuario_creacion,estado_aprobacion,datos_factura,created_at,updated_at)
-            VALUES (?,?,'compras','ordenes-compra',?,?,?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),
+            tercero,fecha,id_bodega,subtotal,impuesto,total,observacion,id_usuario_creacion,estado_aprobacion,datos_factura,created_at,updated_at)
+            VALUES (?,?,'compras','ordenes-compra',?,?,?,?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),
             mysql::Params::Positional(vec![empresa.into(),ambito.sucursal.into(),entrada.numero.into(),proveedor.into(),
-                proveedor.into(),tercero.into(),fecha.into(),subtotal.into(),impuesto.into(),total.into(),entrada.observacion.into(),
+                proveedor.into(),tercero.into(),fecha.into(),entrada.bodega.into(),subtotal.into(),impuesto.into(),total.into(),entrada.observacion.into(),
                 usuario.into(),estado.into(),fiscal.as_object().map(|_| fiscal.to_string()).into()]))?;
+        proyectos::asignar(db,ambito,id,entrada.proyecto)?;
         for linea in lineas {
             db.exec_drop("INSERT INTO com_lineas (id_empresa,id_documento,id_producto,descripcion,cantidad,precio,tasa,subtotal,impuesto,total)
                 VALUES (?,?,?,?,?,?,?,?,?,?)",(empresa,id,linea.producto,linea.descripcion,linea.cantidad,linea.precio,linea.tasa,
@@ -548,6 +565,7 @@ pub(super) fn guardar_liquidacion(
     config: super::venta::Fiscal,
     datos: &Value,
     proyecto: &std::path::Path,
+    consultar_sustento: &impl Fn(&str) -> Result<String, Error>,
 ) -> Result<Guardada, Error> {
     let recibido = datos.as_object().ok_or_else(|| campo("datos", "Completa la liquidación de compra."))?;
     let clave = requerido(recibido,"clave_operacion",36)?;
@@ -559,27 +577,20 @@ pub(super) fn guardar_liquidacion(
         return Err(campo("fecha","La fecha debe pertenecer al período activo y ser igual o anterior a hoy."));
     }
     let huella = format!("{:x}", Sha256::digest(datos.to_string()));
+    let es_reembolso = match datos["modo"].as_str() {
+        None | Some("ordinaria") if datos["claves_reembolso"].is_null() => false,
+        Some(super::liquidacion_reembolso::MODO) if datos["lineas"].as_array().is_none_or(Vec::is_empty) => true,
+        _ => return Err(campo("modo","Selecciona el tipo de liquidación y sus comprobantes de sustento correspondientes.")),
+    };
+    if let Some(anterior)=liquidacion_previa(db,ambito,clave,&huella)? { return Ok(anterior); }
+    // Las consultas externas se completan antes de bloquear el registro contable de la empresa.
+    let sustentos = if es_reembolso {
+        let ambiente=crate::modulos::configuracion::empresas::ambiente_sri(db,ambito.empresa,config.ambiente)?;
+        Some(super::liquidacion_reembolso::preparar(db,ambito,fecha,ambiente,datos,consultar_sustento)?)
+    } else { None };
     db.escritura(|db| {
         bloquear_contexto(db,ambito)?;
-        let campo_clave = db.sql(
-            "JSON_UNQUOTE(JSON_EXTRACT(d.datos_factura,'$.clave_operacion'))",
-            "CAST(d.datos_factura AS JSONB)->>'clave_operacion'",
-        );
-        let campo_huella = db.sql(
-            "JSON_UNQUOTE(JSON_EXTRACT(d.datos_factura,'$.huella_operacion'))",
-            "CAST(d.datos_factura AS JSONB)->>'huella_operacion'",
-        );
-        type Anterior = (u64,String,u64,u64,Option<u64>,Option<String>,bool,u64);
-        let anterior:Option<Anterior> = db.exec_first(format!("SELECT d.id,d.numero,d.subtotal,d.impuesto,
-            (SELECT a.id FROM co_asientos a WHERE a.id_empresa=d.id_empresa AND a.origen='comercial.documento' AND a.id_origen=d.id LIMIT 1),
-            {campo_huella},d.anulado_at IS NOT NULL,d.id_sucursal FROM com_documentos d WHERE d.id_empresa=? AND d.modulo='compras'
-            AND d.tipo='liquidaciones' AND {campo_clave}=?"),(ambito.empresa,clave))?;
-        if let Some((id,numero,subtotal,impuesto,asiento,previa,anulada,sucursal)) = anterior {
-            if previa.as_deref() != Some(huella.as_str()) || anulada || sucursal != ambito.sucursal {
-                return Err(Error::Conflicto("La referencia de operación corresponde a otra liquidación."));
-            }
-            return Ok(Guardada{id,numero,subtotal,impuesto,asiento:asiento.ok_or(Error::Conflicto("La liquidación previa no tiene un asiento vinculado."))?});
-        }
+        if let Some(anterior)=liquidacion_previa(db,ambito,clave,&huella)? { return Ok(anterior); }
         let (ruc,razon_social,direccion):(String,String,String)=db.exec_first("SELECT ruc,razon_social,COALESCE(direccion,'')
             FROM erp_empresas WHERE id=? AND activo AND NOT configuracion_inicial_pendiente AND deleted_at IS NULL",(ambito.empresa,))?
             .filter(|(ruc,nombre,direccion):&(String,String,String)|ruc.len()==13 && ruc.bytes().all(|c|c.is_ascii_digit())
@@ -597,21 +608,44 @@ pub(super) fn guardar_liquidacion(
         }
         let config=super::venta::Fiscal{ambiente:crate::modulos::configuracion::empresas::ambiente_sri(db,ambito.empresa,config.ambiente)?,..config};
         let identidad=super::venta::identidad(db,ambito,fecha,&ruc,config,fiscal::TipoDocumento::LiquidacionCompra)?;
-        let tarifas=super::venta::tarifas(db,ambito.empresa,fecha)?;
         let mut entrada=datos.clone();
         entrada["numero"]=json!(identidad.numero);
-        let filas=entrada["lineas"].as_array_mut().filter(|filas|(1..=100).contains(&filas.len()))
-            .ok_or_else(||campo("lineas","Agrega entre una y cien líneas."))?;
-        let codigos=filas.iter_mut().enumerate().map(|(indice,fila)|{
-            let fila=fila.as_object_mut().ok_or_else(||campo(format!("lineas.{indice}"),"Revisa la línea de compra."))?;
-            let codigo=numero(fila.get("iva_codigo"),0).filter(|codigo|tarifas.contains_key(codigo))
-                .ok_or_else(||campo(format!("lineas.{indice}.iva_codigo"),"Selecciona un código de IVA vigente."))?;
-            fila.remove("iva_codigo");
-            fila.insert("tasa".into(),json!(tarifas[&codigo]));
-            Ok(codigo)
-        }).collect::<Result<Vec<_>,Error>>()?;
+        for campo in ["establecimiento","punto_emision","secuencial","clave_acceso"] {
+            entrada.as_object_mut().unwrap().remove(campo);
+        }
+        let (codigos,reembolso) = if let Some(sustentos)=&sustentos {
+            let reembolso=super::liquidacion_reembolso::verificar(db,ambito,fecha,config.ambiente,datos,sustentos)?;
+            let mut codigos=Vec::new();
+            let mut filas=Vec::new();
+            for linea in sustentos.facturas.iter().flat_map(|f| &f.lineas) {
+                let codigo=linea.iva_codigo.ok_or_else(||campo("claves_reembolso","El código de IVA original no es compatible."))?;
+                codigos.push(codigo);
+                let decimal=|valor,escala|super::reportes_web::decimal(i128::from(valor),escala);
+                filas.push(json!({"descripcion":linea.descripcion,"cantidad":decimal(linea.cantidad,3),"precio":decimal(linea.precio,4),
+                    "descuento":decimal(linea.descuento,2),"tasa":decimal(linea.tasa,2)}));
+            }
+            entrada["lineas"]=json!(filas);
+            (codigos,Some(reembolso))
+        } else {
+            let tarifas=super::venta::tarifas(db,ambito.empresa,fecha)?;
+            let filas=entrada["lineas"].as_array_mut().filter(|filas|(1..=100).contains(&filas.len()))
+                .ok_or_else(||campo("lineas","Agrega entre una y cien líneas."))?;
+            let codigos=filas.iter_mut().enumerate().map(|(indice,fila)|{
+                let fila=fila.as_object_mut().ok_or_else(||campo(format!("lineas.{indice}"),"Revisa la línea de compra."))?;
+                let codigo=numero(fila.get("iva_codigo"),0).filter(|codigo|tarifas.contains_key(codigo))
+                    .ok_or_else(||campo(format!("lineas.{indice}.iva_codigo"),"Selecciona un código de IVA vigente."))?;
+                fila.remove("iva_codigo");
+                fila.insert("tasa".into(),json!(tarifas[&codigo]));
+                Ok(codigo)
+            }).collect::<Result<Vec<_>,Error>>()?;
+            (codigos,None)
+        };
         let mut entrada=validar(&entrada,ambito.periodo,true)?;
-        let lineas=preparar_lineas(db,ambito.empresa,&entrada.lineas,false)?;
+        let lineas=if let Some(sustentos)=&sustentos {
+            sustentos.facturas.iter().flat_map(|f| &f.lineas).map(|l|Linea{producto:None,descripcion:l.descripcion.clone(),inventariable:false,
+                cuenta_compra:None,cantidad:l.cantidad,precio:l.precio,tasa:l.tasa,subtotal:l.subtotal,impuesto:l.impuesto,
+                descontada:l.descuento>0,operacion:None}).collect()
+        } else { preparar_lineas(db,ambito.empresa,&entrada.lineas,false)? };
         let fiscal_lineas=lineas.iter().zip(&entrada.lineas).zip(codigos).map(|((linea,fila),codigo)|json!({
             "iva_codigo":codigo,"descuento_centavos":fila.descuento,
             "cantidad":linea.cantidad,"precio":linea.precio,"subtotal":linea.subtotal,"impuesto":linea.impuesto,
@@ -625,11 +659,30 @@ pub(super) fn guardar_liquidacion(
         entrada.fiscal["lineas"]=json!(fiscal_lineas);
         entrada.fiscal["clave_operacion"]=json!(clave);
         entrada.fiscal["huella_operacion"]=json!(huella);
+        if let (Some(reembolso), Some(sustentos))=(reembolso,&sustentos) {
+            entrada.fiscal["reembolso"]=reembolso;
+            entrada.fiscal["claves_reembolso"]=json!(sustentos.claves);
+        }
         let xml=super::liquidacion::generar_xml(&entrada.fiscal,fecha,&lineas)?;
         crate::modulos::configuracion::empresas::firma::validar_xml(proyecto,"liquidacionCompra",&xml,false).map_err(error_formulario)?;
         entrada.fiscal["xml_generado"]=json!(xml);
         registrar_compra(db,ambito,usuario,entrada,"liquidaciones",Some(lineas))
     })
+}
+
+fn liquidacion_previa(db: &mut Conexion, ambito: &Ambito, clave: &str, huella: &str) -> Result<Option<Guardada>,Error> {
+    let campo_clave = db.sql("JSON_UNQUOTE(JSON_EXTRACT(d.datos_factura,'$.clave_operacion'))", "CAST(d.datos_factura AS JSONB)->>'clave_operacion'");
+    let campo_huella = db.sql("JSON_UNQUOTE(JSON_EXTRACT(d.datos_factura,'$.huella_operacion'))", "CAST(d.datos_factura AS JSONB)->>'huella_operacion'");
+    type Anterior = (u64,String,u64,u64,Option<u64>,Option<String>,bool,u64);
+    let anterior:Option<Anterior> = db.exec_first(format!("SELECT d.id,d.numero,d.subtotal,d.impuesto,
+        (SELECT a.id FROM co_asientos a WHERE a.id_empresa=d.id_empresa AND a.origen='comercial.documento' AND a.id_origen=d.id LIMIT 1),
+        {campo_huella},d.anulado_at IS NOT NULL,d.id_sucursal FROM com_documentos d WHERE d.id_empresa=? AND d.modulo='compras'
+        AND d.tipo='liquidaciones' AND {campo_clave}=?"),(ambito.empresa,clave))?;
+    let Some((id,numero,subtotal,impuesto,asiento,previa,anulada,sucursal))=anterior else { return Ok(None) };
+    if previa.as_deref()!=Some(huella) || anulada || sucursal!=ambito.sucursal {
+        return Err(Error::Conflicto("La referencia de operación corresponde a otra liquidación."));
+    }
+    Ok(Some(Guardada{id,numero,subtotal,impuesto,asiento:asiento.ok_or(Error::Conflicto("La liquidación previa no tiene un asiento vinculado."))?}))
 }
 
 pub(super) fn bloquear_contexto(db: &mut Conexion, ambito: &Ambito) -> Result<(), Error> {
@@ -672,7 +725,7 @@ fn registrar_compra(
     preparadas: Option<Vec<Linea>>,
 ) -> Result<Guardada, Error> {
     let empresa = ambito.empresa;
-    let tercero: String = db.exec_first("SELECT nombre FROM erp_proveedores WHERE id_empresa = ? AND id = ? AND activo AND deleted_at IS NULL FOR UPDATE",
+    let (tercero,identificacion): (String,String) = db.exec_first("SELECT nombre,identificacion FROM erp_proveedores WHERE id_empresa = ? AND id = ? AND activo AND deleted_at IS NULL FOR UPDATE",
         (empresa, entrada.proveedor))?.ok_or_else(|| campo("id_tercero", "Selecciona un proveedor activo de tu empresa."))?;
     let serie = entrada.numero.replace('-', "");
     let serie = (entrada.numero.len() == 17
@@ -680,6 +733,10 @@ fn registrar_compra(
         && serie.bytes().all(|b| b.is_ascii_digit()))
     .then_some(&serie);
     let emisor = if tipo == "liquidaciones" { 0 } else { entrada.proveedor };
+    if tipo=="documentos" && (entrada.fiscal["clave_acceso"].as_str().map(|clave|super::liquidacion_reembolso::usado(db,empresa,clave)).transpose()?.unwrap_or(false)
+        || super::liquidacion_reembolso::usado_numero(db,empresa,&identificacion,&entrada.numero)?) {
+        return Err(Error::Conflicto("Esta factura ya sustenta una liquidación de reembolso vigente."));
+    }
     if db.exec_first::<u64, _>("SELECT id FROM com_documentos WHERE id_empresa = ? AND modulo = 'compras' AND tipo = ? AND emisor = ?
         AND (numero = ? OR (LENGTH(numero) = 49 AND SUBSTR(numero,9,2) = '01' AND SUBSTR(numero,24,1) IN ('1','2') AND SUBSTR(numero,25,15) = ?)) LIMIT 1",
         (empresa, tipo, emisor, &entrada.numero, serie))?.is_some() {
@@ -718,6 +775,7 @@ fn registrar_compra(
             emisor.into(),entrada.proveedor.into(),tercero.into(),entrada.fecha.into(),bodega.into(),
             subtotal.into(),impuesto.into(),(subtotal+impuesto).into(),entrada.observacion.into(),
             entrada.fiscal.to_string().into(),usuario.into()]))?;
+    proyectos::asignar(db,ambito,id,entrada.proyecto)?;
     if let Some(bodega) = bodega {
         let mut orden: Vec<_> = lineas
             .iter_mut()
@@ -733,7 +791,9 @@ fn registrar_compra(
             VALUES (?,?,?,?,?,?,?,?,?,?,?)", (empresa, id, linea.producto, linea.operacion, &linea.descripcion,
             linea.cantidad, linea.precio, linea.tasa, linea.subtotal, linea.impuesto, linea.subtotal + linea.impuesto))?;
     }
-    let asiento = contabilizar(
+    let asiento = if tipo=="liquidaciones" && entrada.fiscal["reembolso"].is_object() {
+        super::liquidacion_reembolso::asiento(db,ambito,usuario,id,entrada.fecha,&entrada.numero,subtotal,impuesto,&entrada.fiscal["reembolso"])?
+    } else { contabilizar(
         db,
         empresa,
         usuario,
@@ -741,7 +801,7 @@ fn registrar_compra(
         (entrada.fecha, &entrada.numero),
         lineas.iter().map(|l| (l.producto, l.inventariable, l.cuenta_compra, l.subtotal)),
         (subtotal, impuesto),
-    )?;
+    )? };
     Ok(Guardada {
         id,
         numero: entrada.numero,
@@ -878,6 +938,7 @@ pub fn guardar_xml(
             .collect();
         let entrada = Entrada {
             proveedor,
+            proyecto: proyectos::seleccion(datos.get("id_proyecto"))?,
             bodega: None,
             numero: factura.numero,
             fecha: &factura.fecha,
@@ -952,6 +1013,9 @@ fn validar_compra_xml(db: &mut Conexion, ambito: &Ambito, factura: &xml_compra::
         return Err(Error::Conflicto(
             "Este comprobante ya está registrado como compra del proveedor.",
         ));
+    }
+    if super::liquidacion_reembolso::usado_numero(db,ambito.empresa,&factura.ruc,&factura.numero)? {
+        return Err(Error::Conflicto("Este comprobante ya sustenta una liquidación de reembolso vigente."));
     }
     Ok(())
 }
@@ -1057,10 +1121,12 @@ fn entrada_stock(
     db.exec_drop(sql, (empresa, producto, bodega, saldo, promedio))?;
     db.exec_drop("INSERT INTO inv_kardex (id_empresa,id_operacion,id_producto,id_bodega,variacion,saldo_anterior,saldo,costo_unitario,costo_promedio)
         VALUES (?,?,?,?,?,?,?,?,?)", (empresa, operacion, producto, bodega, linea.cantidad, anterior, saldo, costo, promedio))?;
+    use crate::modulos::inventarios::wms;
+    wms::entrada(db,wms::Movimiento{empresa,usuario,producto,bodega,operacion,cantidad:linea.cantidad,anterior},None)?;
     Ok(operacion)
 }
 
-pub(super) fn reglas_contables(
+pub(in crate::modulos) fn reglas_contables(
     db: &mut Conexion,
     empresa: u64,
     fecha: &str,
@@ -1330,6 +1396,7 @@ pub(in crate::modulos) fn asiento_operativo(
         db.exec_drop("INSERT INTO co_lineas (id_empresa,id_asiento,id_cuenta,debe,haber,movimiento_patrimonio)
             VALUES (?,?,?,?,?,?)", (empresa, id, cuenta, debe, haber, patrimonio))?;
     }
+    proyectos::imputar(db,empresa,doc,id,origen)?;
     Ok(id)
 }
 

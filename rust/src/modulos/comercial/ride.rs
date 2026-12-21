@@ -150,6 +150,19 @@ pub(super) fn generar(xml: &str) -> Option<Vec<u8>> {
             ));
         }
     }
+    if let Some(reembolsos)=comprobante.hijo("reembolsos") {
+        lineas.push(String::new());
+        lineas.push("COMPROBANTES ORIGINALES DEL REEMBOLSO".into());
+        for c in &reembolsos.hijos {
+            lineas.push(format!("RUC {} | {}-{}-{} | {}",c.valor("identificacionProveedorReembolso"),c.valor("estabDocReembolso"),
+                c.valor("ptoEmiDocReembolso"),c.valor("secuencialDocReembolso"),c.valor("fechaEmisionDocReembolso")));
+            lineas.push(format!("Autorización {}",c.valor("numeroautorizacionDocReemb")));
+            for i in &c.hijo("detalleImpuestos")?.hijos {
+                lineas.push(format!("IVA {} % | Base {} | Valor {}",i.valor("tarifa"),i.valor("baseImponibleReembolso"),i.valor("impuestoReembolso")));
+            }
+        }
+        agregar(&mut lineas,datos,&[("totalBaseImponibleReembolso","Base reembolsada"),("totalImpuestoReembolso","IVA reembolsado"),("totalComprobantesReembolso","Total reembolsado")]);
+    }
     Some(crate::modulos::inventarios::guia_pdf::documento(
         titulo,
         &lineas,

@@ -31,6 +31,7 @@ enum Formulario {
     Usuarios,
     Empleados,
     Nomina,
+    DestinatarioGuia,
 }
 
 impl Formulario {
@@ -41,6 +42,7 @@ impl Formulario {
             "usuarios" => Self::Usuarios,
             "empleados" => Self::Empleados,
             "nomina-tributaria" => Self::Nomina,
+            "guia-destinatario" => Self::DestinatarioGuia,
             _ => return None,
         })
     }
@@ -52,6 +54,7 @@ impl Formulario {
             Self::Usuarios => Acceso::Empresa,
             Self::Empleados => Acceso::OperativoAlguno("rrhh.empleados.index", ESCRITURA),
             Self::Nomina => Acceso::PermisoAlguno("tributario.formulario-107.index", ESCRITURA),
+            Self::DestinatarioGuia => Acceso::Operativo("inventarios.movimientos.index", "escribir"),
         }
     }
 
@@ -62,6 +65,7 @@ impl Formulario {
             Self::Usuarios => "/configuraciones/usuarios",
             Self::Empleados => "/rrhh/empleados",
             Self::Nomina => "/tributario/formulario-107",
+            Self::DestinatarioGuia => "/inventarios/movimientos",
         }
     }
 }
@@ -169,8 +173,39 @@ fn registro(
             let ejercicio = administracion::entero(&datos["ejercicio"]).and_then(|v|u16::try_from(v).ok()).unwrap_or(sesion.periodo(db)?);
             db.exec_first("SELECT id,NULL,nombre,TRUE,FALSE,NULL FROM tr_nomina WHERE id_empresa=? AND ejercicio=? AND identificacion=?", (empresa,ejercicio,numero))?
         }
+        Formulario::DestinatarioGuia => None,
     };
     Ok(fila)
+}
+
+/// Resuelve los nombres de los directorios de la empresa antes del catálogo global.
+pub(in crate::modulos) fn nombre_destinatario_guia(
+    db: &mut Conexion, empresa: u64, tipo: &str, numero: &str,
+) -> Result<Option<String>, Error> {
+    let id_tipo = match tipo {
+        "cedula" => 1u64,
+        "ruc" => 2,
+        "pasaporte" => 3,
+        _ => return Err(Error::Campo("tipo_identificacion","Selecciona un tipo de identificación válido.")),
+    };
+    if let Some(nombre) = db.exec_first::<String,_>(
+        "SELECT TRIM(CONCAT(COALESCE(p.nombre,''),' ',COALESCE(p.apellido,''))) FROM erp_clientes c JOIN personas p ON p.id=c.id_persona
+         WHERE c.id_empresa=? AND c.activo AND c.deleted_at IS NULL AND p.id_tipo_identificacion=? AND p.identificacion=? ORDER BY c.id LIMIT 1",
+        (empresa,id_tipo,numero),
+    )? {
+        return Ok(Some(nombre));
+    }
+    if let Some(nombre) = db.exec_first::<String,_>(
+        "SELECT r.nombre FROM erp_proveedores r LEFT JOIN personas p ON p.id=r.id_persona
+         WHERE r.id_empresa=? AND r.activo AND r.deleted_at IS NULL AND ((r.tipo_identificacion=? AND r.identificacion=?) OR (p.id_tipo_identificacion=? AND p.identificacion=?)) ORDER BY r.id LIMIT 1",
+        (empresa,tipo,numero,id_tipo,numero),
+    )? {
+        return Ok(Some(nombre));
+    }
+    Ok(db.exec_first(
+        "SELECT TRIM(CONCAT(COALESCE(nombre,''),' ',COALESCE(apellido,''))) FROM personas WHERE id_tipo_identificacion=? AND identificacion=?",
+        (id_tipo,numero),
+    )?)
 }
 
 fn perfil(
@@ -328,6 +363,12 @@ fn buscar_exacta(
     numero: &str,
     datos: &Value,
 ) -> Result<Option<Value>, Error> {
+    if formulario == Formulario::DestinatarioGuia {
+        let tipo = tipo_identificacion(tipo);
+        return Ok(nombre_destinatario_guia(db,sesion.empresa,tipo,numero)?.map(|nombre| {
+            json!({"identificacion":numero,"tipo_identificacion":tipo,"nombre":nombre,"origen":"documento"})
+        }));
+    }
     let existente = registro(db, sesion, formulario, tipo, numero, datos)?;
     let otra_sucursal = match &existente {
         Some((_, _, _, _, _, Some(sucursal))) if formulario == Formulario::Empleados => {
@@ -367,6 +408,7 @@ fn buscar_exacta(
             Formulario::Empleados => sesion.cuenta.permiso("rrhh.empleados.index", "leer"),
             Formulario::Usuarios => true,
             Formulario::Nomina => false,
+            Formulario::DestinatarioGuia => false,
         };
         resultado["registro"] = json!({"id":id,"nombre":nombre,"activo":activo,"eliminado":eliminado,"url":(leer&&!eliminado).then(||format!("{}/{id}",formulario.ruta()))});
     }

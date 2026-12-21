@@ -91,7 +91,7 @@ fn anular(
     }
     let reversa = revertir_asiento(db, empresa, usuario, hoy, id, motivo)?;
     if confirmada && !reversa { return Err(Error::Conflicto("La factura carece de asiento contable. Revisa su contabilización.")); }
-    let movimientos: Vec<(u64,u64,u64,u64,u64)> = db.exec("SELECT l.id,m.id_producto,m.id_bodega,m.cantidad,m.costo_unitario
+    let movimientos: Vec<(u64,u64,u64,u64,u64,u64)> = db.exec("SELECT l.id,m.id_producto,m.id_bodega,m.cantidad,m.costo_unitario,m.id
         FROM com_lineas l JOIN inv_operaciones m ON m.id_empresa = l.id_empresa AND m.id = l.id_operacion
         WHERE l.id_empresa = ? AND l.id_documento = ? AND m.tipo = 'salida'
         ORDER BY m.id_producto,m.id_bodega,l.id FOR UPDATE", (empresa,id))?;
@@ -107,8 +107,8 @@ fn anular(
             "Revisa los movimientos de inventario asociados a la factura.",
         ));
     }
-    for (linea, producto, bodega, cantidad, costo) in movimientos {
-        let operacion = super::movimientos::reponer(
+    for (linea, producto, bodega, cantidad, costo, original) in movimientos {
+        let operacion = super::movimientos::reponer_original(
             db,
             super::movimientos::Movimiento {
                 empresa,
@@ -120,6 +120,7 @@ fn anular(
                 referencia: &format!("ventas/{id}"),
             },
             costo,
+            Some(original),
         )?;
         db.exec_drop(
             "UPDATE com_lineas SET id_operacion_reversa = ? WHERE id_empresa = ? AND id = ?",
@@ -248,6 +249,12 @@ pub(in crate::modulos) fn revertir_asiento_vinculado(
     let Some((original, numero_original, total, flujo, fecha, reversa_de)) = original else {
         return Ok(false);
     };
+    if super::fabricacion::parcial::fuente_asignada(db,empresa,original)? {
+        return Err(Error::Conflicto("El asiento tiene costos asignados a fabricación. Revierte primero esas asignaciones."));
+    }
+    if crate::modulos::proyectos::costos::fuente_asignada(db,empresa,original)? {
+        return Err(Error::Conflicto("El asiento tiene costos asignados a proyectos. Revierte primero esas asignaciones."));
+    }
     let reversa: Option<u64> = db.exec_first(
         "SELECT id FROM co_asientos WHERE id_empresa = ? AND id_reversa_de = ?",
         (empresa, original),
@@ -382,7 +389,7 @@ fn anular_compra_tipo(
 }
 
 fn revertir_entradas_compra(db: &mut Conexion, empresa: u64, usuario: u64, hoy: &str, id: u64, esperados: u64) -> Result<(), Error> {
-    let entradas: Vec<(u64,u64,u64,u64,u64)> = db.exec("SELECT l.id,m.id_producto,m.id_bodega,m.cantidad,l.subtotal
+    let entradas: Vec<(u64,u64,u64,u64,u64,u64)> = db.exec("SELECT l.id,m.id_producto,m.id_bodega,m.cantidad,l.subtotal,m.id
         FROM com_lineas l JOIN inv_operaciones m ON m.id_empresa=l.id_empresa AND m.id=l.id_operacion
         WHERE l.id_empresa=? AND l.id_documento=? AND l.id_operacion_reversa IS NULL AND m.tipo='entrada'
         AND m.id_producto=l.id_producto AND m.cantidad=l.cantidad AND m.cantidad>0 ORDER BY m.id_producto,m.id_bodega,l.id FOR UPDATE",(empresa,id))?;
@@ -392,10 +399,10 @@ fn revertir_entradas_compra(db: &mut Conexion, empresa: u64, usuario: u64, hoy: 
     let base: u64 = entradas.iter().map(|entrada| entrada.4).sum();
     let referencia = format!("compras/{id}");
     let mut retirado = 0;
-    for (linea,producto,bodega,cantidad,_) in entradas {
-        let (operacion,valor) = super::movimientos::salida(db,super::movimientos::Movimiento {
+    for (linea,producto,bodega,cantidad,_,original) in entradas {
+        let (operacion,valor) = super::movimientos::salida_original(db,super::movimientos::Movimiento {
             empresa,usuario,producto,bodega,cantidad,motivo:"Anulación de compra",referencia:&referencia,
-        })?;
+        },original)?;
         retirado += valor;
         db.exec_drop("UPDATE com_lineas SET id_operacion_reversa=? WHERE id_empresa=? AND id=?",(operacion,empresa,linea))?;
     }
@@ -452,7 +459,7 @@ fn anular_devolucion_compra_modo(
             return Err(Error::Conflicto("Revisa el estado de la factura de origen antes de anular la devolución."));
         }
         verificar_vinculos_compra(db,empresa,id)?;
-        let salidas: Vec<(u64,u64,u64,u64,u64)> = db.exec("SELECT l.id,m.id_producto,m.id_bodega,m.cantidad,m.costo_unitario
+        let salidas: Vec<(u64,u64,u64,u64,u64,u64)> = db.exec("SELECT l.id,m.id_producto,m.id_bodega,m.cantidad,m.costo_unitario,m.id
             FROM com_lineas l JOIN inv_operaciones m ON m.id_empresa = l.id_empresa AND m.id = l.id_operacion
             WHERE l.id_empresa = ? AND l.id_documento = ? AND l.id_linea_recepcion IS NOT NULL AND l.id_operacion_reversa IS NULL
               AND m.tipo = 'salida' AND m.id_producto = l.id_producto AND m.id_bodega = l.id_bodega AND m.cantidad = l.cantidad AND m.cantidad > 0
@@ -466,11 +473,11 @@ fn anular_devolucion_compra_modo(
             return Err(Error::Conflicto("No se encontró el asiento de la devolución."));
         }
         let referencia = format!("compras/{id}");
-        for (linea,producto,bodega,cantidad,costo) in salidas {
+        for (linea,producto,bodega,cantidad,costo,original) in salidas {
             super::movimientos::verificar_bodega(db,empresa,None,producto,bodega)?;
-            let operacion = super::movimientos::reponer(db,super::movimientos::Movimiento {
+            let operacion = super::movimientos::reponer_original(db,super::movimientos::Movimiento {
                 empresa,usuario,producto,bodega,cantidad,motivo:"Anulación de compra",referencia:&referencia,
-            },costo)?;
+            },costo,Some(original))?;
             db.exec_drop("UPDATE com_lineas SET id_operacion_reversa = ? WHERE id_empresa = ? AND id = ?",(operacion,empresa,linea))?;
         }
         marcar_anulacion(db,empresa,usuario,id,motivo)?;
@@ -598,14 +605,14 @@ pub(super) fn anular_fiscal_confirmada(
 }
 
 fn revertir_reposiciones_nota(db:&mut Conexion,empresa:u64,usuario:u64,id:u64,esperadas:u64)->Result<(),Error> {
-    let entradas:Vec<(u64,u64,u64,u64,u64)>=db.exec("SELECT l.id,m.id_producto,m.id_bodega,m.cantidad,m.costo_unitario
+    let entradas:Vec<(u64,u64,u64,u64,u64,u64)>=db.exec("SELECT l.id,m.id_producto,m.id_bodega,m.cantidad,m.costo_unitario,m.id
         FROM com_lineas l JOIN inv_operaciones m ON m.id_empresa=l.id_empresa AND m.id=l.id_operacion
         WHERE l.id_empresa=? AND l.id_documento=? AND l.id_operacion_reversa IS NULL AND m.tipo='entrada' AND m.cantidad>0
         ORDER BY m.id_producto,m.id_bodega,l.id FOR UPDATE",(empresa,id))?;
     if entradas.len() as u64!=esperadas { return Err(Error::Conflicto("Revisa las reposiciones de inventario de la nota.")); }
-    for (linea,producto,bodega,cantidad,costo) in entradas {
-        let (operacion,valor)=super::movimientos::salida(db,super::movimientos::Movimiento{empresa,usuario,producto,bodega,cantidad,
-            motivo:"Anulación fiscal de nota de crédito",referencia:&format!("notas-credito/{id}")})?;
+    for (linea,producto,bodega,cantidad,costo,original) in entradas {
+        let (operacion,valor)=super::movimientos::salida_original(db,super::movimientos::Movimiento{empresa,usuario,producto,bodega,cantidad,
+            motivo:"Anulación fiscal de nota de crédito",referencia:&format!("notas-credito/{id}")},original)?;
         if valor!=super::movimientos::valor(cantidad,costo) {
             return Err(Error::Conflicto("El costo del inventario cambió desde la devolución. Revisa su valoración antes de conciliar."));
         }

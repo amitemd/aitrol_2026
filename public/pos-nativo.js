@@ -1,6 +1,60 @@
 (() => {
     'use strict';
     document.querySelector('[data-pos-imprimir]')?.addEventListener('click', () => window.print());
+    for (const form of document.querySelectorAll('[data-pos-adquirente-form]')) {
+        const tipoAjuste = form.querySelector('select[name="tipo"]');
+        const caso = form.querySelector('select[name="caso"]');
+        if (tipoAjuste && caso) {
+            caso.addEventListener('change', () => {
+                if (!caso.value) return;
+                tipoAjuste.value = 'contracargo';
+                window.jQuery?.(tipoAjuste).trigger('change.select2');
+            });
+            tipoAjuste.addEventListener('change', () => {
+                if (tipoAjuste.value !== 'reembolso') return;
+                caso.value = '';
+                window.jQuery?.(caso).trigger('change.select2');
+            });
+        }
+        const resumen = form.querySelector('[data-pos-bruto]');
+        if (resumen) {
+            const formato = new Intl.NumberFormat('es-EC', {style:'currency', currency:'USD'});
+            const cents = valor => Math.round(Number(valor || 0) * 100);
+            const actualizar = () => {
+                const bruto = [...form.querySelectorAll('input[name^="cobros["]')].reduce((total, campo) => total + cents(campo.value), 0);
+                const diferencia = bruto - ['neto', 'comision', 'deducciones'].reduce((total, clave) => total + cents(form.elements[clave].value), 0);
+                resumen.textContent = formato.format(bruto / 100);
+                const balance = form.querySelector('[data-pos-diferencia]');
+                balance.textContent = formato.format(diferencia / 100);
+                balance.classList.toggle('text-danger', diferencia !== 0);
+            };
+            form.addEventListener('input', actualizar);
+            actualizar();
+        }
+        form.addEventListener('submit', async evento => {
+            evento.preventDefault();
+            const boton = form.querySelector('button[type="submit"]');
+            if (!boton || boton.disabled) return;
+            boton.disabled = true;
+            const error = form.querySelector('[data-pos-adquirente-error]') || document.createElement('div');
+            error.className = 'alert alert-danger m-2';
+            error.setAttribute('role', 'alert');
+            error.setAttribute('data-pos-adquirente-error', '');
+            error.hidden = true;
+            if (!error.parentElement) form.prepend(error);
+            try {
+                const respuesta = await fetch(form.action, {method:'POST', headers:{Accept:'application/json'}, body:new URLSearchParams(new FormData(form))});
+                const datos = await respuesta.json().catch(() => ({}));
+                if (!respuesta.ok || !datos.data) throw new Error(Object.values(datos.errors ?? {}).flat().join(' ') || datos.message || 'No se pudo confirmar la operación. Revisa los movimientos antes de reintentar.');
+                if (/^\/ventas\/punto-de-venta\/adquirentes\/[1-9]\d*\/liquidaciones$/.test(datos.data.url || '')) location.assign(datos.data.url);
+                else location.reload();
+            } catch (aviso) {
+                error.textContent = aviso.message;
+                error.hidden = false;
+                boton.disabled = false;
+            }
+        });
+    }
     const reembolso = document.querySelector('[data-pos-reembolso]');
     if (reembolso) {
         const cuenta = reembolso.elements.id_cuenta;
@@ -29,8 +83,9 @@
             }
         });
     }
-    const panel = document.querySelector('[data-pos]');
-    if (!panel) return;
+    function iniciarPos(panel, opciones = {}) {
+    if (!panel || panel.dataset.posIniciado) return;
+    panel.dataset.posIniciado = 'true';
 
     const campo = nombre => panel.querySelector(`[data-pos-${nombre}]`);
     const carrito = new Map();
@@ -51,7 +106,7 @@
     let sincronizando = false;
     let almacenamiento;
     try { almacenamiento = window.localStorage; } catch { almacenamiento = null; }
-    const persistencia = new globalThis.AitrolPosPersistencia(panel.dataset.contexto, almacenamiento);
+    const persistencia = opciones.persistencia || new globalThis.AitrolPosPersistencia(panel.dataset.contexto, almacenamiento);
     const fechaCaptura = panel.dataset.fecha;
     const contexto = panel.dataset.contexto;
 
@@ -90,6 +145,12 @@
             }
             const botones = document.createElement('div');
             botones.className = 'd-flex gap-2 flex-wrap';
+            if (opciones.imprimirPendiente) {
+                const imprimir = document.createElement('button');
+                Object.assign(imprimir,{type:'button',className:'btn btn-sm btn-outline-secondary',textContent:'Constancia'});
+                imprimir.addEventListener('click',()=>opciones.imprimirPendiente(venta));
+                botones.append(imprimir);
+            }
             const reintentar = document.createElement('button');
             reintentar.type = 'button';
             reintentar.className = 'btn btn-sm btn-outline-primary';
@@ -97,6 +158,13 @@
             reintentar.disabled = sincronizando || ocupado || !navigator.onLine || (campo('clave').value === venta.datos.clave_operacion && carrito.size > 0);
             reintentar.addEventListener('click', () => sincronizar(venta.datos.clave_operacion));
             botones.append(reintentar);
+            if (campo('dialogo-conciliar')) {
+                const conciliar = document.createElement('button');
+                Object.assign(conciliar,{type:'button',className:'btn btn-sm btn-outline-primary',textContent:'Conciliar'});
+                conciliar.disabled = sincronizando || ocupado || !navigator.onLine || carrito.size > 0;
+                conciliar.addEventListener('click',()=>conciliarPendiente(venta));
+                botones.append(conciliar);
+            }
             if (venta.estado === 'revisar') {
                 const revisar = document.createElement('button');
                 revisar.type = 'button';
@@ -111,10 +179,10 @@
         }
     }
 
-    window.addEventListener('offline', () => { conectado = false; pintarPendientes(); });
+    window.addEventListener('offline', () => { conectado = false; opciones.sinConexion?.(); actualizarPagos(); });
     window.addEventListener('online', () => { conectado = true; pintarPendientes(); sincronizar(); });
     window.addEventListener('beforeunload', evento => {
-        if (persistencia.listar().length) { evento.preventDefault(); evento.returnValue = ''; }
+        if (opciones.terminal ? (ocupado || sincronizando || (carrito.size && !completado)) : persistencia.listar().length) { evento.preventDefault(); evento.returnValue = ''; }
     });
     window.addEventListener('storage', evento => {
         if (evento.key?.startsWith(persistencia.prefijo)) pintarPendientes();
@@ -150,18 +218,28 @@
         }
         let pagado = 0;
         for (const fila of filas) {
-            const efectivo = fila.querySelector('[data-pos-forma]').value === '01';
+            const forma = fila.querySelector('[data-pos-forma]').value;
+            const efectivo = forma === '01';
+            const destino = fila.querySelector('[data-pos-cuenta]');
+            for (const opcion of destino.options) {
+                if (opcion.hasAttribute('data-adquirente')) opcion.disabled = forma === '20';
+            }
+            if (destino.selectedOptions[0]?.disabled) {
+                destino.value = '';
+                window.jQuery?.(destino).trigger('change.select2');
+            }
+            const adquirente = destino.selectedOptions[0]?.hasAttribute('data-adquirente');
             const monto = centavos(fila.querySelector('[data-pos-importe]').value);
             const recibido = centavos(fila.querySelector('[data-pos-entregado]').value);
             fila.querySelector('[data-pos-cuenta-label]').hidden = efectivo;
             fila.querySelector('[data-pos-referencia-label]').hidden = efectivo;
             fila.querySelector('[data-pos-entregado-label]').hidden = !efectivo;
-            fila.querySelector('[data-pos-cambio]').textContent = efectivo ? `Cambio: ${importe(Math.max(0, recibido - monto))}` : '';
+            fila.querySelector('[data-pos-cambio]').textContent = efectivo ? `Cambio: ${importe(Math.max(0, recibido - monto))}` : adquirente ? 'Cobro pendiente de liquidación al banco' : '';
             fila.querySelector('[data-pos-retirar-pago]').disabled = ocupado || completado || filas.length === 1;
             pagado += monto;
         }
         campo('pendiente').textContent = importe(total - pagado);
-        boton.disabled = ocupado || completado || !campo('caja').value || total <= 0 || total !== pagado;
+        boton.disabled = ocupado || sincronizando || completado || !campo('caja').value || total <= 0 || total !== pagado || (opciones.puedeCapturar && !opciones.puedeCapturar());
         pintarPendientes();
         return total;
     }
@@ -223,7 +301,7 @@
             retirar.setAttribute('aria-label', `Retirar ${linea.nombre}`);
             const icono = document.createElement('i');
             icono.className = 'bi bi-trash';
-            retirar.append(icono);
+            if (opciones.terminal) retirar.textContent = '×'; else retirar.append(icono);
             celda(fila, '').append(retirar);
             retirar.addEventListener('click', () => {
                 carrito.delete(linea.id);
@@ -266,7 +344,9 @@
         const bodega = Number(campo('bodega').value || 0);
         try {
             let catalogo;
-            if (conectado && navigator.onLine) {
+            // El catálogo de una terminal preparada permanece ligado al usuario y
+            // empresa que lo descargaron, incluso si en otra pestaña cambia la sesión.
+            if (!opciones.terminal && conectado && navigator.onLine) {
                 try {
                     const respuesta = await fetch(`/ventas/punto-de-venta/productos?q=${encodeURIComponent(texto)}&bodega=${bodega}`, { headers: { Accept: 'application/json' }, signal: actual.signal });
                     if (!respuesta.ok) throw new Error('No se pudo buscar en el catálogo.');
@@ -281,15 +361,14 @@
                     pintarPendientes();
                 }
             }
-            if (!catalogo) {
-                const pendientes = persistencia.listar().filter(v => Number(v.datos.id_bodega) === bodega && v.datos.clave_operacion !== campo('clave').value);
-                catalogo = persistencia.buscar(texto, bodega).map(producto => {
-                    if (producto.stock == null) return producto;
-                    const reservado = pendientes.flatMap(v => v.datos.lineas).filter(l => l.id_producto === producto.id)
-                        .reduce((suma,l) => suma + Math.round(Number(l.cantidad) * 1000),0);
-                    return {...producto,stock:Math.max(0,producto.stock-reservado)};
-                });
-            }
+            if (!catalogo) catalogo = persistencia.buscar(texto, bodega);
+            const pendientes = persistencia.listar().filter(v => Number(v.datos.id_bodega) === bodega && v.datos.clave_operacion !== campo('clave').value);
+            catalogo = catalogo.map(producto => {
+                if (producto.stock == null) return producto;
+                const reservado = pendientes.flatMap(v => v.datos.lineas).filter(l => l.id_producto === producto.id)
+                    .reduce((suma,l) => suma + Math.round(Number(l.cantidad) * 1000),0);
+                return {...producto,stock:Math.max(0,producto.stock-reservado)};
+            });
             if (actual !== consulta || texto !== buscador.value.trim()) return;
             resultados = catalogo;
             const exacto = resultados.find(producto => [producto.codigo, producto.codigo_barras].some(codigo => codigo?.toLowerCase() === texto.toLowerCase()));
@@ -331,12 +410,17 @@
         buscar(true);
     });
 
-    function agregarPago() {
-        if (pagos.children.length >= 8 || ocupado || completado) return;
+    function agregarPago(forzar = false) {
+        if (pagos.children.length >= 8 || (ocupado && !forzar) || completado) return;
         const fila = campo('plantilla-pago').content.firstElementChild.cloneNode(true);
         pagos.append(fila);
         const monto = fila.querySelector('[data-pos-importe]');
         const recibido = fila.querySelector('[data-pos-entregado]');
+        if(opciones.terminal) {
+            const forma = fila.querySelector('[data-pos-forma]');
+            for (const opcion of [...forma.options]) if (opcion.value !== '01') opcion.remove();
+            fila.querySelector('[data-pos-retirar-pago]').textContent = '×';
+        }
         monto.addEventListener('input', () => {
             fila.dataset.manual = 'true';
             if (fila.dataset.entregado !== 'true') recibido.value = monto.value;
@@ -344,13 +428,15 @@
         });
         recibido.addEventListener('input', () => { fila.dataset.entregado = 'true'; actualizarPagos(); });
         fila.querySelector('[data-pos-forma]').addEventListener('change', () => actualizarPagos());
+        fila.querySelector('[data-pos-cuenta]').addEventListener('change', () => actualizarPagos());
         fila.querySelector('[data-pos-retirar-pago]').addEventListener('click', () => { fila.remove(); actualizarPagos(true); });
         actualizarPagos(true);
     }
-    campo('agregar-pago').addEventListener('click', agregarPago);
+    campo('agregar-pago').addEventListener('click', () => agregarPago());
     async function resumenCaja() {
         const caja = campo('caja').value;
         const resumen = campo('resumen-caja');
+        if (opciones.terminal) { resumen.textContent = 'Turno preparado. Consulta el saldo y arqueo en el punto de venta conectado.'; return; }
         if (!caja) { resumen.textContent = 'Selecciona una caja para consultar el turno.'; return; }
         if (!conectado) { resumen.textContent = 'Resumen del turno pendiente de actualizar.'; return; }
         try {
@@ -377,7 +463,7 @@
 
     function bloquearVenta(bloqueada) {
         for (const control of panel.querySelectorAll('input, select, button')) {
-            if (control.closest('[data-pos-panel-pendientes]') || control === campo('sincronizar')) continue;
+            if (control.closest('[data-pos-panel-pendientes], [data-pos-dialogo-conciliar]') || control === campo('sincronizar')) continue;
             if (control === campo('emitir-sri') && control.closest('[hidden]')) continue;
             control.disabled = bloqueada;
         }
@@ -396,7 +482,7 @@
         campo('clave').value = nuevaClave();
         pagos.replaceChildren();
         bloquearVenta(false);
-        agregarPago();
+        agregarPago(true);
         mostrarCarrito();
         buscador.focus();
     }
@@ -411,6 +497,12 @@
             : `Venta de ${importe(venta.total)} guardada localmente. Pendiente de confirmación, contabilización y comprobante fiscal.`;
         comprobante.replaceChildren(texto);
         if (!registrada) {
+            if(opciones.imprimirPendiente) {
+                const imprimir = document.createElement('button');
+                Object.assign(imprimir,{type:'button',className:'btn btn-outline-secondary',textContent:'Imprimir constancia provisional'});
+                imprimir.addEventListener('click',()=>opciones.imprimirPendiente(venta));
+                comprobante.append(imprimir);
+            }
             limpiarVenta();
             return;
         }
@@ -448,6 +540,7 @@
             const resultado = await respuesta.json().catch(() => ({}));
             conectado = true;
             if (!respuesta.ok) {
+                if (respuesta.status === 401) return {estado:'pendiente',detener:true,error:'Inicia sesión con el cajero y la empresa originales y vuelve a sincronizar.'};
                 const error = Object.values(resultado.errors ?? {}).flat().join(' ') || resultado.message || 'Revisa la venta en el servidor.';
                 return { estado: respuesta.status >= 500 ? 'pendiente' : 'revisar', error };
             }
@@ -465,6 +558,13 @@
     }
 
     async function emitirSiSolicitado(venta, registrada, destino = campo('comprobante')) {
+        if (registrada.requiere_revision_fiscal) {
+            const aviso = document.createElement('p');
+            aviso.className = 'alert alert-warning mt-2';
+            aviso.textContent = 'La venta conserva su fecha anterior. Revisa el comprobante electrónico con el responsable tributario antes de emitirlo.';
+            destino.append(aviso);
+            return;
+        }
         if (!venta.emitir) return;
         const estado = document.createElement('p');
         estado.className = 'small mt-2';
@@ -482,18 +582,120 @@
         }
     }
 
+    async function peticionConciliar(ruta, datos) {
+        const controlador=new AbortController();
+        const limite=setTimeout(()=>controlador.abort(),20000);
+        try {
+            const respuesta=await fetch(`/ventas/punto-de-venta/terminal/conciliar${ruta}`,{method:'POST',headers:{Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify(datos),signal:controlador.signal});
+            const resultado=await respuesta.json().catch(()=>({}));
+            if(!respuesta.ok || !resultado.data) {
+                const error=respuesta.status===401 || respuesta.status===403 ? 'La conciliación requiere un administrador. Abre Aitrol en otra pestaña con un administrador de la empresa y sucursal originales y vuelve a esta venta.' : respuesta.status===404 ? 'El turno no está disponible en la empresa y sucursal seleccionadas.' : Object.values(resultado.errors ?? {}).flat().join(' ') || resultado.message || 'No se confirmó la conciliación. Conserva la referencia y reintenta.';
+                throw new Error(error);
+            }
+            return resultado.data;
+        } finally {clearTimeout(limite);}
+    }
+
+    function dialogoConciliar(venta, datos) {
+        const dialogo=campo('dialogo-conciliar');
+        const formulario=campo('formulario-conciliar');
+        const detalle=campo('detalle-conciliar');
+        const error=campo('error-conciliar');
+        const confirmar=campo('confirmar-conciliar');
+        const cerrar=campo('cerrar-conciliar');
+        const cancelar=campo('cancelar-conciliar');
+        const caja=formulario.elements.id_cierre_destino;
+        formulario.reset();
+        error.hidden=true;
+        detalle.textContent=`${datos.caja_original} · Turno #${datos.cierre_original} · Venta del ${venta.datos.fecha_operacion} · Total ${importe(venta.total)}. El cobro se registrará en la caja receptora el ${datos.fecha_cobro}.`;
+        if(datos.diferencia!=null) detalle.textContent+=` Diferencia del arqueo original: ${importe(datos.diferencia)}.`;
+        if(datos.requiere_revision_fiscal) detalle.textContent+=' La emisión electrónica de esta venta anterior requiere revisión tributaria.';
+        const cajas=datos.cerrada || datos.fecha_cobro!==venta.datos.fecha_operacion ? datos.cajas : datos.cajas.filter(c=>c.id===datos.cierre_original);
+        if(!datos.periodo_abierto || !cajas.length) {
+            mensaje(!datos.periodo_abierto ? 'Los períodos contables de la venta y del cobro deben estar abiertos. Selecciona el ejercicio actual.' : 'Abre una caja receptora antes de conciliar.');
+            return Promise.resolve(null);
+        }
+        caja.replaceChildren(new Option('Selecciona una caja',''),...cajas.map(c=>new Option(`${c.nombre} · Turno #${c.id}`,String(c.id))));
+        if(cajas.length===1)caja.value=String(cajas[0].id);
+        formulario.elements.incluido_arqueo.value='';
+        formulario.querySelector('#pos-arqueo-si').disabled=!(datos.cerrada && datos.diferencia>0);
+        if(formulario.querySelector('#pos-arqueo-si').disabled) formulario.elements.incluido_arqueo.value='no';
+        dialogo.showModal();
+        if(window.jQuery?.fn?.select2) window.jQuery(caja).select2({width:'100%',dropdownParent:window.jQuery(dialogo)});
+        return new Promise(resolver=>{
+            let enviando=false;
+            let registro=null;
+            const salir=()=>{if(!enviando)dialogo.close();};
+            const escapar=evento=>{if(enviando)evento.preventDefault();};
+            const finalizar=()=>{
+                formulario.removeEventListener('submit',enviar);
+                cerrar.removeEventListener('click',salir);
+                cancelar.removeEventListener('click',salir);
+                dialogo.removeEventListener('cancel',escapar);
+                if(window.jQuery?.fn?.select2 && window.jQuery(caja).data('select2'))window.jQuery(caja).select2('destroy');
+                resolver(registro);
+            };
+            const enviar=async evento=>{
+                evento.preventDefault();
+                if(enviando)return;
+                enviando=true;
+                confirmar.disabled=cerrar.disabled=cancelar.disabled=true;
+                error.hidden=true;
+                try {
+                    registro=await peticionConciliar('',{venta:venta.datos,id_cierre_destino:caja.value,motivo:formulario.elements.motivo.value,incluido_arqueo:formulario.elements.incluido_arqueo.value==='si',efectivo_verificado:formulario.elements.efectivo_verificado.checked});
+                    if(!/^[1-9]\d*$/.test(String(registro?.id ?? '')))throw new Error('Respuesta incompleta. Reintenta con la referencia original.');
+                    dialogo.close();
+                } catch(fallo) {registro=null;error.textContent=fallo.name==='AbortError'?'No se recibió confirmación. Reintenta con la misma referencia.':fallo.message;error.hidden=false;}
+                finally {enviando=false;confirmar.disabled=cerrar.disabled=cancelar.disabled=false;}
+            };
+            formulario.addEventListener('submit',enviar);
+            cerrar.addEventListener('click',salir);
+            cancelar.addEventListener('click',salir);
+            dialogo.addEventListener('cancel',escapar);
+            dialogo.addEventListener('close',finalizar,{once:true});
+        });
+    }
+
+    async function conciliarPendiente(venta) {
+        if(ocupado || sincronizando || carrito.size || !navigator.onLine)return;
+        ocupado=true;
+        bloquearVenta(true);
+        mensaje('');
+        try {
+            const datos=await peticionConciliar('/revisar',venta.datos);
+            const registro=datos.registrada || await dialogoConciliar(venta,datos);
+            if(!registro)return;
+            if(!/^[1-9]\d*$/.test(String(registro.id ?? '')))throw new Error('No se confirmó la referencia original.');
+            await persistencia.eliminar(venta.datos.clave_operacion);
+            mostrarResultado(venta,registro);
+            await emitirSiSolicitado(venta,registro);
+            resumenCaja();
+        } catch(fallo) {mensaje(fallo.name==='AbortError'?'No se confirmó la referencia. Reintenta la conciliación.':fallo.message);}
+        finally {ocupado=false;if(!completado)bloquearVenta(false);actualizarPagos();}
+    }
+
+    async function verificarTerminal() {
+        if (!opciones.verificarConexion) return true;
+        const resultado = await opciones.verificarConexion();
+        conectado = resultado.conectado;
+        if (resultado.mensaje) mensaje(resultado.mensaje);
+        actualizarPagos();
+        return resultado.enviar;
+    }
+
     async function sincronizar(clave = null) {
         if (sincronizando || ocupado || !navigator.onLine) return;
         sincronizando = true;
-        pintarPendientes();
+        actualizarPagos();
         const registradas = [];
         try {
+            if (!await verificarTerminal()) return;
             for (const venta of persistencia.listar()) {
                 if (clave ? venta.datos.clave_operacion !== clave : venta.estado !== 'pendiente') continue;
                 if (carrito.size && campo('clave').value === venta.datos.clave_operacion) continue;
                 const resultado = await solicitarVenta(venta);
                 if (resultado.estado === 'registrada') {
-                    persistencia.eliminar(venta.datos.clave_operacion);
+                    await persistencia.eliminar(venta.datos.clave_operacion);
                     const detalle = document.createElement('div');
                     const enlace = document.createElement('a');
                     enlace.href = `/ventas/punto-de-venta/${resultado.data.id}/ticket`;
@@ -507,8 +709,8 @@
                 } else {
                     venta.estado = resultado.estado;
                     venta.error = resultado.error;
-                    persistencia.guardar(venta);
-                    if (!conectado) break;
+                    if (!await persistencia.guardar(venta)) { mensaje('No se pudo actualizar el estado local. La referencia se conserva para un nuevo intento.'); break; }
+                    if (!conectado || resultado.detener) break;
                 }
             }
             if (registradas.length) {
@@ -524,27 +726,35 @@
                 if (!completado) caja.replaceChildren(resumen, ...registradas, historial);
                 else caja.append(resumen, ...registradas, historial);
             }
+        } catch {
+            mensaje('No se pudo actualizar la cola local. Reintenta la sincronización conservando las mismas referencias.');
         } finally {
             sincronizando = false;
-            pintarPendientes();
+            actualizarPagos();
         }
     }
 
     async function revisarPendiente(venta) {
         if (ocupado || sincronizando || carrito.size) return;
-        if (venta.datos.fecha_operacion !== fechaCaptura) {
-            mensaje('La venta corresponde a otra fecha. Conserva su referencia y revisa el registro contable y fiscal con el responsable de caja.');
-            return;
-        }
+        ocupado = true;
+        bloquearVenta(true);
+        const controlador = new AbortController();
+        const limite = setTimeout(() => controlador.abort(), 20000);
         try {
-            const respuesta = await fetch(`/ventas/punto-de-venta/operaciones/${venta.datos.clave_operacion}?contexto=${encodeURIComponent(contexto)}`, {headers:{Accept:'application/json'}});
+            if (!await verificarTerminal()) return;
+            const respuesta = await fetch(`/ventas/punto-de-venta/operaciones/${venta.datos.clave_operacion}?contexto=${encodeURIComponent(contexto)}`, {headers:{Accept:'application/json'},signal:controlador.signal});
             if (respuesta.ok) {
                 const registro = (await respuesta.json()).data;
-                persistencia.eliminar(venta.datos.clave_operacion);
+                await persistencia.eliminar(venta.datos.clave_operacion);
                 mostrarResultado(venta, registro);
+                await emitirSiSolicitado(venta, registro);
                 return;
             }
             if (respuesta.status !== 404) throw new Error('No se pudo confirmar si la referencia ya está registrada.');
+            if (venta.datos.fecha_operacion !== fechaCaptura || (opciones.puedeCapturar && !opciones.puedeCapturar())) {
+                mensaje('La venta corresponde a otro turno o fecha. Conserva su referencia y revisa el registro contable y fiscal con el responsable de caja.');
+                return;
+            }
             limpiarVenta();
             campo('clave').value = venta.datos.clave_operacion;
             campo('caja').value = String(venta.datos.id_cierre);
@@ -562,7 +772,7 @@
             for (const linea of venta.productos) carrito.set(linea.id, {...linea});
             pagos.replaceChildren();
             for (const pago of venta.datos.pagos) {
-                agregarPago();
+                agregarPago(true);
                 const fila = pagos.lastElementChild;
                 fila.dataset.manual = 'true';
                 fila.dataset.entregado = 'true';
@@ -575,11 +785,17 @@
             if (!campo('emitir-sri').disabled) campo('emitir-sri').checked = venta.emitir;
             mostrarCarrito();
             mensaje('Revisa la venta rechazada y corrige el carrito o la caja. Conserva la referencia y los pagos ya recibidos.');
-        } catch (error) { mensaje(error.message); }
+        } catch (error) { mensaje(error.name === 'AbortError' ? 'No se confirmó la referencia a tiempo. Reintenta la consulta.' : error.message); }
+        finally {
+            clearTimeout(limite);
+            ocupado = false;
+            if (!completado) bloquearVenta(false);
+            actualizarPagos();
+        }
     }
 
     boton.addEventListener('click', async () => {
-        if (ocupado || completado) return;
+        if (ocupado || sincronizando || completado) return;
         mensaje('');
         try {
             if (!consumidorFinal.checked && !campo('cliente').value) throw new Error('Selecciona un cliente.');
@@ -596,7 +812,7 @@
                 if (forma !== '01' && (!cuenta || !referencia)) throw new Error('Selecciona la cuenta e ingresa la referencia de autorización o transferencia confirmada.');
                 return { forma_pago: forma, importe: monto.value, recibido: recibido.value, id_cuenta: cuenta, referencia: forma === '01' ? '' : referencia };
             });
-            if (!conectado && formas.some(f => f.forma_pago !== '01')) throw new Error('Durante la contingencia solo se admiten nuevos cobros en efectivo.');
+            if ((!conectado || opciones.terminal || !navigator.onLine) && formas.some(f => f.forma_pago !== '01')) throw new Error('Durante la contingencia solo se admiten nuevos cobros en efectivo.');
             const datos = {
                 clave_operacion: campo('clave').value, contexto, fecha_operacion: fechaCaptura,
                 id_cierre: campo('caja').value, id_cliente: consumidorFinal.checked ? null : campo('cliente').value, consumidor_final: consumidorFinal.checked, id_bodega: campo('bodega').value,
@@ -604,28 +820,37 @@
             };
             const venta = {datos, capturada:new Date().toISOString(), productos:[...carrito.values()].map(l=>({...l})), total:totalizar(),
                 emitir:!campo('emitir-sri').disabled && campo('emitir-sri').checked, estado:'pendiente'};
-            const durable = persistencia.guardar(venta);
+            if (carrito.size > 100) throw new Error('Registra un máximo de cien productos por venta.');
+            if (opciones.terminal) {
+                ocupado = true;
+                bloquearVenta(true);
+                await verificarTerminal();
+                if (!opciones.puedeCapturar()) throw new Error('El turno preparado no permite nuevas ventas. Revisa su vigencia y contexto conectado.');
+            }
+            ocupado = true;
+            bloquearVenta(true);
+            const durable = await persistencia.guardar(venta);
+            if (opciones.terminal && !durable) throw new Error('No se pudo guardar la venta cifrada. El carrito sigue abierto, reintenta antes de entregar el comprobante.');
             if (!conectado || !navigator.onLine) {
-                if (!durable) { persistencia.eliminar(datos.clave_operacion); throw new Error('Habilita el almacenamiento del navegador para guardar ventas sin conexión.'); }
+                if (!durable) { throw new Error('Habilita el almacenamiento del navegador para guardar ventas sin conexión.'); }
                 mostrarResultado(venta, null);
                 pintarPendientes();
                 return;
             }
-            ocupado = true;
-            bloquearVenta(true);
             const resultado = await solicitarVenta(venta);
             if (resultado.estado === 'registrada') {
-                persistencia.eliminar(datos.clave_operacion);
+                try { await persistencia.eliminar(datos.clave_operacion); }
+                catch { mensaje('Venta confirmada. La referencia local sigue pendiente de limpieza y puede reintentarse sin duplicar el cobro.'); }
                 mostrarResultado(venta, resultado.data);
                 resumenCaja();
                 await emitirSiSolicitado(venta, resultado.data);
             } else {
                 venta.estado = resultado.estado;
                 venta.error = resultado.error;
-                const guardada = persistencia.guardar(venta);
+                const guardada = await persistencia.guardar(venta);
                 if (resultado.estado === 'pendiente') {
                     mostrarResultado(venta, null);
-                    if (!guardada) mensaje('La venta pendiente se conserva únicamente en esta pestaña. Manténla abierta y sincroniza cuando regrese la conexión.');
+                    if (!guardada) mensaje(opciones.terminal ? 'La venta cifrada sigue pendiente. No se pudo actualizar su estado local; conserva su referencia y reintenta.' : 'La venta pendiente se conserva únicamente en esta pestaña. Manténla abierta y sincroniza cuando regrese la conexión.');
                 } else mensaje(resultado.error);
             }
         } catch (error) {
@@ -643,4 +868,9 @@
 
     agregarPago();
     mostrarCarrito();
+    return {actualizar:actualizarPagos, puedeCerrar:()=>!ocupado && !sincronizando && (!carrito.size || completado)};
+    }
+    globalThis.AitrolIniciarPos = iniciarPos;
+    const panel = document.querySelector('[data-pos]');
+    if (panel && !panel.closest('[data-terminal-operacion]')) iniciarPos(panel);
 })();

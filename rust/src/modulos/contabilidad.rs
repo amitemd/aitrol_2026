@@ -22,6 +22,7 @@ pub(super) mod api;
 pub(crate) mod asientos;
 pub(crate) mod balance;
 mod catalogos_api;
+pub(crate) mod consolidacion;
 mod control;
 pub(crate) mod integracion;
 pub(crate) mod libros;
@@ -88,6 +89,7 @@ pub fn rutas() -> Router<Estado> {
         .merge(libros::rutas())
         .merge(otros_reportes::rutas())
         .merge(reportes_periodo::rutas())
+        .merge(consolidacion::rutas())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

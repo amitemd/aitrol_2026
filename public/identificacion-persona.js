@@ -17,6 +17,7 @@
         const ubicacion = formulario.querySelector('[data-ubicacion]');
         const registroActual = Number(contenedor.dataset.personaRegistro || formulario.dataset.personaRegistro || 0);
         const permiteExistente = contenedor.hasAttribute('data-persona-permitir-existente');
+        const usoDocumento = contenedor.hasAttribute('data-persona-uso-documento');
         let solicitud;
         let espera;
         let consultada;
@@ -152,7 +153,7 @@
                 if (controlador.signal.aborted || !contenedor.isConnected || identificacion().clave !== clave) return;
                 if (respuesta.status === 404) {
                     consultada = clave;
-                    informar('Identificación nueva. Completa los datos para registrarla.');
+                    informar(usoDocumento ? 'Identificación nueva. Completa los datos del destinatario.' : 'Identificación nueva. Completa los datos para registrarla.');
                     return;
                 }
                 if (!respuesta.ok) throw new Error();
@@ -160,14 +161,14 @@
                 if (controlador.signal.aborted || !contenedor.isConnected || identificacion().clave !== clave) return;
                 consultada = clave;
                 if (!persona) {
-                    informar('Identificación nueva. Completa los datos para registrarla.');
+                    informar(usoDocumento ? 'Identificación nueva. Completa los datos del destinatario.' : 'Identificación nueva. Completa los datos para registrarla.');
                     return;
                 }
                 if (persona.registro) {
                     mostrarRegistro(persona);
                 } else {
                     cargarDatos(persona);
-                    informar('Persona encontrada. Revisa y completa los datos para crear su registro.');
+                    informar(usoDocumento ? 'Persona encontrada. Revisa los datos del destinatario.' : 'Persona encontrada. Revisa y completa los datos para crear su registro.');
                 }
             } catch {
                 if (!controlador.signal.aborted && contenedor.isConnected) informar('No se pudo consultar la identificación. Vuelve a intentarlo o completa los datos.', true);

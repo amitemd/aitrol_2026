@@ -208,7 +208,8 @@ fn calcular(
             let valores:Vec<(String,u64,i64,i64)>=db.exec(format!("SELECT d.modulo,l.tasa,
                 CAST(SUM(CASE WHEN d.tipo='notas-credito' THEN -CAST(l.subtotal AS {n}) ELSE l.subtotal END) AS {n}),
                 CAST(SUM(CASE WHEN d.tipo='notas-credito' THEN -CAST(l.impuesto AS {n}) ELSE l.impuesto END) AS {n})
-                {lineas} AND d.tipo IN ('documentos','notas-credito','notas-debito') GROUP BY d.modulo,l.tasa ORDER BY d.modulo,l.tasa"),parametros)?;
+                {lineas} AND (d.tipo IN ('documentos','notas-credito','notas-debito') OR (d.modulo='compras' AND d.tipo='liquidaciones'))
+                GROUP BY d.modulo,l.tasa ORDER BY d.modulo,l.tasa"),parametros)?;
             let mut iva = json!({"iva_ventas":0,"iva_compras":0,"iva_retenido_compras":0,"iva_retenido_ventas":0});
             for (modulo, tasa, base, impuesto) in valores {
                 let k = format!("iva_{modulo}");
@@ -225,6 +226,14 @@ fn calcular(
             for (modulo, valor) in retenidos {
                 iva[format!("iva_retenido_{modulo}")] = json!(valor);
             }
+            let liquidaciones:Vec<(i64,String)>=db.exec("SELECT impuesto,datos_factura FROM com_documentos WHERE id_empresa=? AND fecha BETWEEN ? AND ? AND modulo='compras' AND tipo='liquidaciones' AND anulado_at IS NULL AND datos_factura IS NOT NULL",parametros)?;
+            let mut iva_sin_credito=0;
+            for (impuesto,fiscal) in liquidaciones {
+                if serde_json::from_str::<Value>(&fiscal).is_ok_and(|f|f["reembolso"]["iva_credito"]==false) {
+                    iva_sin_credito=add(iva_sin_credito,impuesto)?;
+                }
+            }
+            iva["iva_reembolsos_sin_credito"]=json!(iva_sin_credito);
             notas.push(
                 "Verifica las compensaciones, el crédito tributario y las operaciones externas.",
             );
@@ -262,8 +271,21 @@ fn calcular(
                 LEFT JOIN personas p ON p.id=c.id_persona LEFT JOIN tipos_identificacion ti ON ti.id=p.id_tipo_identificacion
                 LEFT JOIN erp_proveedores r ON r.id_empresa=d.id_empresa AND r.id=d.id_proveedor
                 LEFT JOIN com_documentos o ON o.id_empresa=d.id_empresa AND o.id=d.id_documento_origen
-                WHERE d.id_empresa=? AND d.fecha BETWEEN ? AND ? AND d.tipo IN ('documentos','notas-credito','notas-debito','retenciones') AND (d.tipo<>'notas-debito' OR {aplicada})
+                WHERE d.id_empresa=? AND d.fecha BETWEEN ? AND ?
+                AND (d.tipo IN ('documentos','notas-credito','notas-debito','retenciones') OR (d.modulo='compras' AND d.tipo='liquidaciones'))
+                AND (d.tipo<>'notas-debito' OR {aplicada})
                 ORDER BY d.fecha,d.id"),parametros)?;
+            let sustentos:Vec<(String,String)>=db.exec("SELECT numero,datos_factura FROM com_documentos WHERE id_empresa=? AND fecha BETWEEN ? AND ? AND modulo='compras' AND tipo='liquidaciones' AND datos_factura IS NOT NULL",parametros)?;
+            let mut reembolsos=std::collections::BTreeMap::new();
+            let mut fiscales_incompletos=0;
+            for (numero,fiscal) in sustentos {
+                let Ok(fiscal)=serde_json::from_str::<Value>(&fiscal) else { fiscales_incompletos+=1; continue; };
+                if let Some(comprobantes)=fiscal["reembolso"]["comprobantes"].as_array(){
+                    let originales:Vec<Value>=comprobantes.iter().map(|c|json!({"ruc":c["ruc"],"numero":c["numero"],"fecha":c["fecha"],"clave_acceso":c["clave_acceso"],
+                        "subtotal":c["subtotal"],"impuesto":c["impuesto"],"impuestos":c["impuestos"]})).collect();
+                    reembolsos.insert(numero,originales);
+                }
+            }
             let (mut anulados, mut faltan) = (0, 0);
             for (
                 fecha,
@@ -289,13 +311,21 @@ fn calcular(
                 {
                     faltan += 1;
                 }
-                filas.push(json!({"fecha":fecha,"numero":numero,"tipo":tipo,"modulo":modulo,"tercero":tercero,"base":base,"impuesto":impuesto,"total":total,
-                "anulado_at":anulado,"documento_origen":origen,"identificacion":identificacion,"tipo_identificacion":clase}));
+                let mut fila=json!({"fecha":fecha,"numero":numero,"tipo":tipo,"modulo":modulo,"tercero":tercero,"base":base,"impuesto":impuesto,"total":total,
+                    "anulado_at":anulado,"documento_origen":origen,"identificacion":identificacion,"tipo_identificacion":clase});
+                if modulo=="compras" && tipo=="liquidaciones" && let Some(originales)=reembolsos.get(&numero) {
+                    let referencias=originales.iter().filter_map(|c|c["clave_acceso"].as_str()).collect::<Vec<_>>().join(" · ");
+                    fila["codigo_reembolso"]=json!("41");
+                    fila["comprobantes_reembolso"]=json!(referencias);
+                    fila["detalle_reembolso"]=json!(originales);
+                }
+                filas.push(fila);
             }
             notas.push("Revisa las autorizaciones, el sustento tributario y las formas de pago antes de elaborar el anexo oficial.");
             if faltan > 0 {
                 notas.push("Hay comprobantes sin identificación del tercero.");
             }
+            if fiscales_incompletos>0 { notas.push("Hay liquidaciones con datos fiscales históricos que requieren revisión del sustento."); }
             json!({"comprobantes":filas.len(),"anulados":anulados,"sin_identificacion":faltan})
         }
         _ => return Err(Error::Base),

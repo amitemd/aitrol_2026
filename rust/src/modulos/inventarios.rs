@@ -28,6 +28,7 @@ mod vista;
 mod reposicion;
 mod planificacion;
 mod operaciones_api;
+pub(in crate::modulos) mod wms;
 
 use traslados::{Contexto, Retorno, Traslado};
 
@@ -48,6 +49,7 @@ pub fn rutas() -> Router<Estado> {
         .merge(consultas::rutas())
         .merge(reposicion::rutas())
         .merge(planificacion::rutas())
+        .merge(wms::rutas())
         .merge(crate::modulos::comercial::fabricacion::rutas())
         .merge(catalogos::rutas())
         .route("/inventarios/movimientos/crear", get(crear))

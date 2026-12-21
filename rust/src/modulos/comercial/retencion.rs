@@ -472,6 +472,9 @@ fn obtener_compra(db: &mut Conexion, ambito: &Ambito, id: u64) -> Result<Compra,
                 "Revisa los datos fiscales de la factura de sustento.",
             )
         })?;
+    if tipo_documento=="liquidaciones" && fiscal["reembolso"].is_object() {
+        return Err(campo("id_documento_origen", "La liquidación de reembolso al empleado no genera retención sobre el reembolso. Revisa las retenciones de los comprobantes originales cuando correspondan."));
+    }
     let mut numero = numero.replace('-', "");
     if let Some(serie) = fiscal::numero_de_compra(&numero) {
         if fiscal["clave_acceso"].is_null() {

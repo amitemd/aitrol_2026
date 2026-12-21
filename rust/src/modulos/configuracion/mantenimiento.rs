@@ -16,7 +16,9 @@ use axum::{
 use serde_json::{Value, json};
 
 mod cola;
+mod trabajo;
 pub(crate) use cola::Configuracion;
+pub(crate) use trabajo::procesar;
 
 use super::administracion::{self, Acceso};
 use crate::{nativo::Estado, vista_acceso::escapar as e};
@@ -343,7 +345,7 @@ async fn ejecutar(
                     json!({"message":"Esta acción está deshabilitada en el servidor."}),
                 ));
             }
-            if accion.requiere_postgresql() && matches!(db, crate::persistencia::Conexion::Maria(_))
+            if matches!(db, crate::persistencia::Conexion::Maria(_))
             {
                 return Ok(resultado(
                     StatusCode::SERVICE_UNAVAILABLE,

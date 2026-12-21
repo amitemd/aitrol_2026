@@ -6,7 +6,7 @@ use super::{
 use crate::{
     modulos::{
         activos_fijos,
-        comercial::{compatibilidad_contable, compra},
+        comercial::{buscar_saldo, compatibilidad_contable, compra, vincular_saldo},
         configuracion::{
             administracion::{self, Acceso, Error, Sesion},
             persistencia::marca,
@@ -249,7 +249,7 @@ pub(super) fn rutas() -> Router<Estado> {
         )
         .route("/configuracion/importaciones/datos/{clase}/plantilla-excel",get(plantilla_excel))
         .route("/configuracion/importaciones/datos/{clase}/manual",get(manual).post(preparar_manual))
-        .route("/configuracion/importaciones/datos/{clase}/opciones/{campo}",get(opciones_manual))
+        .route("/configuracion/importaciones/datos/{clase}/opciones/{campo}",get(opciones_manual).post(vincular_manual))
         .route("/clientes/saldos-iniciales",get(||async{Redirect::to("/configuracion/importaciones/datos/saldos-clientes/manual")}))
         .route("/proveedores/saldos-iniciales",get(||async{Redirect::to("/configuracion/importaciones/datos/saldos-proveedores/manual")}))
         .route("/caja-bancos/saldos-iniciales",get(||async{Redirect::to("/configuracion/importaciones/datos/saldos-bancos/manual")}))
@@ -317,9 +317,18 @@ async fn manual(State(estado):State<Estado>,headers:HeaderMap,Path(clave):Path<S
         write!(html,r#"<section class="card"><div class="card-body"><h2 class="h5">Registrar un saldo inicial</h2><p class="text-body-secondary">{}</p><form method="post" action="{ruta}/manual" class="row g-3">"#,e(c.ayuda())).unwrap();
         for &campo in c.columnas(){
             let requerido=if c.requeridas().contains(&campo){"required"}else{""};
-            write!(html,r#"<label class="col-md-6"><span class="form-label d-block">{}</span>"#,etiqueta_campo(campo)).unwrap();
+            let etiqueta = match (c, campo) {
+                (Clase::Clientes, "identificacion") => "Cliente",
+                (Clase::Proveedores, "identificacion") => "Proveedor",
+                _ => etiqueta_campo(campo),
+            };
+            write!(html,r#"<label class="col-md-6"><span class="form-label d-block">{etiqueta}</span>"#).unwrap();
             match campo {
-                "identificacion"|"codigo_banco"|"codigo_caja"|"codigo_empleado"|"cuenta"|"cuenta_patrimonio"=>{
+                "identificacion"=>{
+                    let rol = if c == Clase::Proveedores { "proveedor" } else { "cliente" };
+                    write!(html,r#"<select class="form-select" name="{campo}" data-select2-url="{ruta}/opciones/{campo}" data-tercero-vincular="{rol}" data-tercero-valor="identificacion" data-select2-min="0" data-select2-placeholder="Buscar por nombre o identificación" {requerido}><option value=""></option></select>"#).unwrap();
+                }
+                "codigo_banco"|"codigo_caja"|"codigo_empleado"|"cuenta"|"cuenta_patrimonio"=>{
                     write!(html,r#"<select class="form-select" name="{campo}" data-select2-url="{ruta}/opciones/{campo}" data-select2-min="0" data-select2-placeholder="Buscar o seleccionar" {requerido}><option value=""></option></select>"#).unwrap();
                 }
                 "naturaleza"=>html.push_str(r#"<select class="form-select" name="naturaleza" required><option value="">Seleccionar</option><option value="debe">Debe · saldo deudor</option><option value="haber">Haber · saldo acreedor</option></select>"#),
@@ -331,7 +340,7 @@ async fn manual(State(estado):State<Estado>,headers:HeaderMap,Path(clave):Path<S
             }
             html.push_str("</label>");
         }
-        write!(html,r#"<div class="col-12 d-flex flex-wrap gap-2"><button class="btn btn-primary">Revisar y contabilizar</button><a href="{ruta}" class="btn btn-outline-secondary">Importar Excel y ver historial</a><a href="/contabilidad/saldos-iniciales" class="btn btn-outline-secondary">Todos los saldos iniciales</a></div></form></div></section></div></div>"#).unwrap();
+        write!(html,r#"<div class="col-12 d-flex flex-wrap gap-2"><button type="submit" class="btn btn-primary">Revisar y contabilizar</button><a href="{ruta}" class="btn btn-outline-secondary">Importar Excel y ver historial</a><a href="/contabilidad/saldos-iniciales" class="btn btn-outline-secondary">Todos los saldos iniciales</a></div></form></div></section></div></div>"#).unwrap();
         s.pagina(db,c.titulo(),MENU,&html)
     }).await
 }
@@ -341,10 +350,11 @@ async fn opciones_manual(State(estado):State<Estado>,headers:HeaderMap,Path((cla
         let c=Clase::desde(&clave)?;
         if !c.saldo()||!c.columnas().contains(&campo.as_str()){return Err(NO_ENCONTRADO);}
         let suc=sucursal(db,&s)?;
+        if campo == "identificacion" && matches!(c, Clase::Clientes | Clase::Proveedores) {
+            return buscar_saldo(db, &s, &q, c == Clase::Proveedores);
+        }
         let (patron,salto,inicial)=crate::modulos::selectores::consulta(&q).ok_or(Error::Campo("q","Revisa la búsqueda."))?;
         let (sql,por_sucursal)=match (c,campo.as_str()){
-            (Clase::Clientes,"identificacion")=>("SELECT p.identificacion,CONCAT(p.identificacion,' · ',p.nombre,' ',COALESCE(p.apellido,'')) FROM erp_clientes c JOIN personas p ON p.id=c.id_persona WHERE c.id_empresa=? AND c.activo AND c.deleted_at IS NULL AND p.identificacion IS NOT NULL AND (LOWER(p.identificacion) LIKE ? ESCAPE '!' OR LOWER(CONCAT(p.nombre,' ',COALESCE(p.apellido,''))) LIKE ? ESCAPE '!') ORDER BY p.nombre,c.id LIMIT 21 OFFSET ?",false),
-            (Clase::Proveedores,"identificacion")=>("SELECT identificacion,CONCAT(identificacion,' · ',nombre) FROM erp_proveedores WHERE id_empresa=? AND activo AND deleted_at IS NULL AND (LOWER(identificacion) LIKE ? ESCAPE '!' OR LOWER(nombre) LIKE ? ESCAPE '!') ORDER BY nombre,id LIMIT 21 OFFSET ?",false),
             (Clase::Bancos,"codigo_banco")=>("SELECT codigo,CONCAT(codigo,' · ',nombre) FROM cb_cuentas WHERE id_empresa=? AND id_sucursal=? AND tipo='banco' AND moneda='USD' AND activo AND (LOWER(codigo) LIKE ? ESCAPE '!' OR LOWER(nombre) LIKE ? ESCAPE '!') ORDER BY nombre,id LIMIT 21 OFFSET ?",true),
             (Clase::Cajas,"codigo_caja")=>("SELECT codigo,CONCAT(codigo,' · ',nombre) FROM cb_cuentas WHERE id_empresa=? AND id_sucursal=? AND tipo='caja' AND moneda='USD' AND activo AND (LOWER(codigo) LIKE ? ESCAPE '!' OR LOWER(nombre) LIKE ? ESCAPE '!') ORDER BY nombre,id LIMIT 21 OFFSET ?",true),
             (Clase::Prestamos,"codigo_empleado")=>("SELECT codigo,CONCAT(codigo,' · ',nombre) FROM rh_empleados WHERE id_empresa=? AND id_sucursal=? AND (LOWER(codigo) LIKE ? ESCAPE '!' OR LOWER(nombre) LIKE ? ESCAPE '!') ORDER BY nombre,id LIMIT 21 OFFSET ?",true),
@@ -359,6 +369,18 @@ async fn opciones_manual(State(estado):State<Estado>,headers:HeaderMap,Path((cla
         parametros.extend([patron.clone().into(),patron.into(),salto.into()]);
         let filas:Vec<(String,String)>=db.exec(sql,mysql::Params::Positional(parametros))?;
         Ok(crate::modulos::selectores::respuesta_catalogo(filas,inicial))
+    }).await
+}
+
+async fn vincular_manual(State(estado):State<Estado>,headers:HeaderMap,Path((clave,campo)):Path<(String,String)>,request:Request)->Response{
+    let datos=match administracion::datos(request).await{Ok(v)=>v,Err(r)=>return r};
+    administracion::ejecutar(estado,headers,Acceso::Empresa,true,move|db,s|{
+        let c = Clase::desde(&clave)?;
+        if campo != "identificacion" || !matches!(c, Clase::Clientes | Clase::Proveedores) {
+            return Err(NO_ENCONTRADO);
+        }
+        sucursal(db, &s)?;
+        vincular_saldo(db, &s, &datos, c == Clase::Proveedores)
     }).await
 }
 
@@ -878,7 +900,7 @@ fn preparar(db: &mut Conexion, a: Ambito, c: Clase, f: &Fila, hoy: &str) -> Resu
         return Ok(Plan::Contable{clase:c,referencia,acreedor,dia:dia.to_owned(),vencimiento,importe,debe,cuenta,patrimonio});
     }
     let cliente = c == Clase::Clientes;
-    let identificacion = texto(f, "identificacion", 25)?;
+    let identificacion = texto(f, "identificacion", 30)?;
     let referencia = texto(f, "referencia", 50)?.to_uppercase();
     if referencia.chars().count() > 50 {
         return Err(Error::Campo("referencia", "La referencia admite hasta 50 caracteres."));

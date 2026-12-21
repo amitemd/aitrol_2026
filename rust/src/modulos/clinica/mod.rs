@@ -3,7 +3,7 @@ mod antecedentes;
 mod camas;
 mod catalogos;
 mod cirugia_agenda;
-pub(crate) use catalogos::{Error as ErrorCatalogo, asignar_especialidad, guardar_catalogo_formulario, profesionales};
+pub(crate) use catalogos::{Error as ErrorCatalogo, asignar_especialidad, clave_nombre, guardar_catalogo_formulario, profesionales};
 pub(crate) mod cifrado;
 mod consulta;
 mod dispensacion;

@@ -334,6 +334,7 @@ fn emitir(
             usuario.into(),
         ]),
     )?;
+    crate::modulos::proyectos::comercial::heredar(db,a.empresa,nota).map_err(error)?;
     db.exec_drop("INSERT INTO com_lineas (id_empresa,id_documento,descripcion,cantidad,precio,tasa,subtotal,impuesto,total) VALUES (?,?,?,1000,?,?,?,?,?)",(a.empresa,nota,motivo,base*100,tasa*100,base,iva,total))?;
     Ok(nota)
 }

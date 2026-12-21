@@ -361,17 +361,21 @@ fn cobros(
     {
         let destino = format!("{mapa}-cobro-{id}");
         let nombre = referencia_cobro(cobro);
-        let reembolso=cobro.9=="egreso";
+        let (evento,comprobante)=match cobro.9.as_str(){
+            "egreso"|"reembolso_pos"=>("Reembolso entregado","Comprobante de reembolso"),
+            "contracargo_pos"=>("Contracargo confirmado","Comprobante de contracargo"),
+            _=>("Pago recibido","Comprobante de pago"),
+        };
         recorrido.evento(
             (fecha, alta),
             &destino,
-            if reembolso {"Reembolso entregado"}else{"Pago recibido"},
+            evento,
             "bi-credit-card",
             &nombre,
         );
         recorrido.relaciones.push(Ficha {
             destino: destino.clone(),
-            etiqueta: if reembolso {"Comprobante de reembolso"}else{"Comprobante de pago"},
+            etiqueta: comprobante,
             icono: "bi-credit-card",
             referencia: nombre.clone(),
         });

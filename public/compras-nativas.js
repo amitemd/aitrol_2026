@@ -990,7 +990,7 @@
                 observacion: confirmar.elements.observacion.value,
             };
             for (const [nombre, valor] of new FormData(confirmar)) {
-                if (nombre === 'revision_campos' || nombre.startsWith('campos_personalizados[')) parametros[nombre] = valor;
+                if (nombre === 'revision_campos' || nombre === 'id_proyecto' || nombre.startsWith('campos_personalizados[')) parametros[nombre] = valor;
             }
             let ruta = confirmar.action;
             if (activarCotejo?.checked) {

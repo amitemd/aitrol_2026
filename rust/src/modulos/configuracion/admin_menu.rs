@@ -196,10 +196,87 @@ async fn guardar(
 
 fn bloquear(db: &mut Conexion) -> Result<(), Error> {
     db.exec_first::<u64, _>(
-        "SELECT id FROM menu WHERE protegido ORDER BY id LIMIT 1 FOR UPDATE",
+        "SELECT id FROM menu ORDER BY protegido DESC,id LIMIT 1 FOR UPDATE",
         (),
     )?;
     Ok(())
+}
+
+/// Revisa las opciones de los módulos del comando histórico y las nuevas opciones
+/// de esos mismos grupos. El catálogo procede de la instalación inicial de Rust.
+pub(crate) fn diagnosticar_catalogo(
+    db: &mut Conexion,
+    restaurar: bool,
+) -> std::io::Result<(Vec<String>, bool)> {
+    let catalogo: Value = serde_json::from_str(include_str!("../../../esquema-base-postgresql.json"))
+        .map_err(std::io::Error::other)?;
+    let filas = catalogo["catalogos"]
+        .as_array()
+        .and_then(|tablas| tablas.iter().find(|t| t["tabla"] == "menu"))
+        .and_then(|t| t["filas"].as_array())
+        .ok_or_else(|| std::io::Error::other("Falta el catálogo inicial del menú."))?;
+    let grupos = [
+        "Inventarios", "Ventas", "Compras", "Activos fijos", "Caja y bancos",
+        "Tributario", "Recursos humanos",
+    ];
+    let padres: HashMap<_, _> = filas.iter().filter_map(|fila| {
+        let nombre = fila[2].as_str()?;
+        let id = fila[0].as_str()?;
+        (fila[1].is_null() && fila[3].is_null() && grupos.contains(&nombre)).then_some((id, nombre))
+    }).collect();
+    let mut catalogo: Vec<_> = filas.iter().filter_map(|fila| {
+        let grupo = padres.get(fila[1].as_str()?)?;
+        Some((
+            *grupo,
+            fila[2].as_str()?,
+            fila[3].as_str()?,
+            fila[4].as_str()?,
+            fila[5].as_str()?.parse::<u16>().ok()?,
+        ))
+    }).collect();
+    if padres.len() != grupos.len() || catalogo.is_empty() || catalogo.iter().any(|(_, _, ruta, _, _)| {
+        crate::modulos::panel::ruta_nativa(ruta).is_none() || !administracion::destinos().contains_key(*ruta)
+    }) {
+        return Err(std::io::Error::other("El menú inicial contiene destinos que no están registrados en Rust."));
+    }
+    catalogo.sort_by_key(|(grupo, _, _, _, orden)| (grupos.iter().position(|g| g == grupo), *orden));
+    let revisar = |db: &mut Conexion| -> Result<_, Error> {
+        let opciones = opciones(db)?;
+        let rutas: HashSet<&str> = opciones.iter().filter_map(|opcion| opcion.ruta.as_deref()).collect();
+        let mut mensajes = Vec::new();
+        let mut completo = true;
+        for (grupo, nombre, ruta, icono, orden) in catalogo {
+            if rutas.contains(ruta) {
+                continue;
+            }
+            let padre = opciones.iter().find(|opcion| opcion.padre.is_none() && opcion.ruta.is_none() && opcion.nombre == grupo);
+            let mensaje = match (restaurar, padre) {
+                (true, Some(padre)) => {
+                    db.exec_drop("INSERT INTO menu (padre_id,nombre,ruta,icono,orden,activo,solo_administrador,created_at,updated_at) VALUES (?,?,?,?,?,TRUE,FALSE,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)", (padre.id,nombre,ruta,icono,orden))?;
+                    "Restaurada"
+                }
+                (_, None) => {
+                    completo = false;
+                    "Falta el grupo original"
+                }
+                _ => {
+                    completo = false;
+                    "Falta la opción"
+                }
+            };
+            mensajes.push(format!("{grupo} | {ruta} | {mensaje}"));
+        }
+        Ok((mensajes, completo))
+    };
+    let resultado = if restaurar {
+        db.escritura(|db| {
+            bloquear(db)?;
+            revisar(db)
+        })
+    } else {
+        revisar(db)
+    };
+    resultado.map_err(|_| std::io::Error::other("No se pudo consultar o restaurar el menú. Comprueba el esquema de Aitrol."))
 }
 
 fn editar(filas: &[Opcion], id: u64) -> Result<&Opcion, Error> {

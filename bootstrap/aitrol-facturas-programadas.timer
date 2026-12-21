@@ -1,0 +1,10 @@
+[Unit]
+Description=Prepara cada cinco minutos las facturas recurrentes de Aitrol
+
+[Timer]
+OnCalendar=*-*-* *:00/5:00
+Persistent=true
+Unit=aitrol-facturas-programadas.service
+
+[Install]
+WantedBy=timers.target

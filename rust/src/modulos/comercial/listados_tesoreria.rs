@@ -185,7 +185,7 @@ type Columna = (&'static str, &'static str, Formato);
 impl Seccion {
     fn tipos(self) -> Option<&'static str> {
         match self {
-            Self::Movimientos => Some("'ingreso','egreso','reversa'"),
+            Self::Movimientos => Some("'ingreso','egreso','reversa','liquidacion_pos','reembolso_pos','contracargo_pos'"),
             Self::Transferencias => Some("'transferencia'"),
             Self::Depositos => Some("'deposito'"),
             Self::Debito => Some("'debito'"),
@@ -805,7 +805,7 @@ async fn detalle(
             if seccion==Seccion::Cuentas {
                 let cuenta=super::cuentas::cuenta(db,&contexto,id,false)?;
                 match cuenta.tipo.as_str() {
-                    "tarjeta_debito"=>columnas.push(("Cuenta bancaria vinculada","(SELECT CONCAT(b.codigo,' · ',b.nombre) FROM cb_cuentas b WHERE b.id_empresa=c.id_empresa AND b.id_sucursal=c.id_sucursal AND b.id=c.id_cuenta_bancaria)",T)),
+                    "tarjeta_debito"|"adquirente"=>columnas.push(("Cuenta bancaria vinculada","(SELECT CONCAT(b.codigo,' · ',b.nombre) FROM cb_cuentas b WHERE b.id_empresa=c.id_empresa AND b.id_sucursal=c.id_sucursal AND b.id=c.id_cuenta_bancaria)",T)),
                     "tarjeta_credito"=>columnas.extend([
                         ("Cuenta contable de deuda","(SELECT CONCAT(p.codigo,' · ',p.nombre) FROM co_cuentas p WHERE p.id_empresa=c.id_empresa AND p.id=c.id_cuenta_pasivo)",T),
                         ("Cupo de crédito","c.limite_credito",D),
@@ -821,7 +821,11 @@ async fn detalle(
             for (columna,valor) in columnas.into_iter().zip(&fila) {
                 write!(html,r#"<dt class="col-sm-5">{}</dt><dd class="col-sm-7">{}</dd>"#,columna.0,valor_visible(seccion,columna.0,columna.2,valor)).unwrap();
             }
-            write!(html,r#"</dl></div><div class="card-footer text-end"><a class="btn btn-outline-secondary" href="{ruta}" data-ajax-close>Cerrar</a></div></section></div></div>"#).unwrap();
+            html.push_str("</dl>");
+            if seccion==Seccion::Cierres {
+                html.push_str(&super::super::pos::detalle_conciliaciones(db,&contexto,id,sesion.cuenta.permiso("ventas.documentos.index","leer"))?);
+            }
+            write!(html,r#"</div><div class="card-footer text-end"><a class="btn btn-outline-secondary" href="{ruta}" data-ajax-close>Cerrar</a></div></section></div></div>"#).unwrap();
             html
         };
         sesion.pagina(db,"Detalle de Caja y bancos",permiso,&html)
@@ -915,6 +919,10 @@ pub(super) fn nombre_tipo(tipo: &str) -> &str {
         "caja" => "Caja",
         "banco" => "Banco",
         "tarjeta_credito" => "Tarjeta de crédito",
+        "adquirente" => "Adquirente POS",
+        "liquidacion_pos" => "Liquidación POS",
+        "reembolso_pos" => "Reembolso de adquirente",
+        "contracargo_pos" => "Contracargo POS",
         "tarjeta_debito" => "Tarjeta de débito",
         otro => otro,
     }
@@ -1127,6 +1135,7 @@ fn acciones_fila(
     ver_lineas: bool,
 ) {
     let menu = match (seccion, editar) {
+        (Seccion::Cuentas, _) if fila.get(2).and_then(Value::as_str)==Some("adquirente") => format!(r#"<a class="dropdown-item d-flex gap-2 align-items-center" href="/ventas/punto-de-venta/adquirentes/{id}/liquidaciones"><i class="bi bi-credit-card" aria-hidden="true"></i>Liquidaciones POS</a>"#),
         (Seccion::Extractos, _) if ver_lineas => format!(
             r#"<a class="dropdown-item d-flex gap-2 align-items-center"
             href="/caja-bancos/conciliacion?id_extracto={id}" data-workspace-link="caja-bancos.conciliacion.index"
@@ -1148,7 +1157,7 @@ fn acciones_fila(
                 }
                 (seccion, true)
                     if seccion.tipos().is_some()
-                        && fila.get(1).and_then(Value::as_str) != Some("reversa")
+                        && !matches!(fila.get(1).and_then(Value::as_str),Some("reversa"|"liquidacion_pos"|"reembolso_pos"|"contracargo_pos"))
                         && fila.last().and_then(Value::as_str) == Some("Registrado") =>
                 {
                     Some(("revertir", "Revertir", "bi-arrow-counterclockwise"))

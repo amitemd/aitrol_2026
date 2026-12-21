@@ -36,8 +36,9 @@ pub(super) fn listado(
     let origen = "FROM cb_operaciones op
         JOIN com_documentos f ON f.id = op.id_factura_venta AND f.id_empresa = op.id_empresa AND f.id_sucursal = op.id_sucursal
         JOIN cb_asientos a ON a.id_operacion = op.id AND a.id_empresa = op.id_empresa
+            AND a.id=(SELECT MIN(z.id) FROM cb_asientos z WHERE z.id_empresa=op.id_empresa AND z.id_operacion=op.id)
         JOIN cb_cuentas c ON c.id = a.id_cuenta AND c.id_empresa = op.id_empresa
-        WHERE op.id_empresa = ? AND op.id_sucursal = ? AND op.tipo IN ('ingreso','egreso')
+        WHERE op.id_empresa = ? AND op.id_sucursal = ? AND op.tipo IN ('ingreso','egreso','reembolso_pos','contracargo_pos')
             AND op.fecha BETWEEN ? AND ?
             AND (? = '' OR LOWER(f.numero) LIKE LOWER(?) OR LOWER(f.tercero) LIKE LOWER(?) OR LOWER(op.referencia) LIKE LOWER(?))";
     let fecha = db.sql(
@@ -56,10 +57,12 @@ pub(super) fn listado(
         String,
         i64,
         bool,
+        String,
     );
     let error_db = |_| StatusCode::SERVICE_UNAVAILABLE;
-    let filas: Vec<Fila> = db.exec(format!("SELECT op.id,{fecha},f.tercero,f.id_cliente,f.numero,op.referencia,c.nombre,op.moneda,a.variacion,
-        EXISTS(SELECT 1 FROM cb_operaciones r WHERE r.id_reversa_de = op.id AND r.id_empresa = op.id_empresa)
+    let entero=db.sql("SIGNED","BIGINT");
+    let filas: Vec<Fila> = db.exec(format!("SELECT op.id,{fecha},f.tercero,f.id_cliente,f.numero,op.referencia,c.nombre,op.moneda,CASE WHEN op.tipo='ingreso' THEN CAST(op.importe AS {entero}) ELSE -CAST(op.importe AS {entero}) END,
+        EXISTS(SELECT 1 FROM cb_operaciones r WHERE r.id_reversa_de = op.id AND r.id_empresa = op.id_empresa),op.tipo
         {origen} ORDER BY op.fecha DESC,op.id DESC LIMIT 25 OFFSET {desplazamiento}"),valores).map_err(error_db)?;
     let total = db
         .exec_first::<u64, _>(format!("SELECT COUNT(*) {origen}"), valores)
@@ -77,9 +80,11 @@ pub(super) fn listado(
         divisa,
         importe,
         revertido,
+        tipo,
     ) in filas
     {
         let referencia = escapar(referencia.as_deref().unwrap_or(""));
+        let referencia = if tipo=="contracargo_pos" {format!("Contracargo · {referencia}")} else {referencia};
         let referencia = if ver_movimiento {
             let etiqueta = if referencia.is_empty() {
                 if importe<0 {"Ver reembolso"}else{"Ver cobro"}

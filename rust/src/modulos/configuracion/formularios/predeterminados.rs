@@ -140,10 +140,11 @@ impl Base {
                 puede_editar_proveedor: cuenta.permiso("proveedores.lista", "actualizar"),
                 puede_crear_proveedor: cuenta.permiso("proveedores.lista", "escribir"),
                 puede_crear_producto: cuenta.permiso("inventarios.productos.index", "escribir"),
+                puede_proyectos: cuenta.permiso("proyectos.index", "leer"),
                 ..Default::default()
             }, &extension, &extension),
             Self::Venta => vista::formulario_venta(hoy, periodo, &[], &extension,
-                cuenta.permiso("clientes.lista", "escribir")),
+                cuenta.permiso("clientes.lista", "escribir"),cuenta.permiso("proyectos.index","leer")),
             Self::OrdenCompra => orden::formulario(hoy, periodo, &extension),
             Self::RetencionCompra => vista::formulario_retencion(hoy, periodo, None, &extension),
             Self::RetencionVenta => {

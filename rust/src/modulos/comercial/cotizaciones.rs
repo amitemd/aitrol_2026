@@ -57,7 +57,7 @@ async fn nueva(State(estado): State<Estado>, headers: HeaderMap) -> Response {
                 db,
                 "Nueva cotización",
                 PERMISO,
-                &orden::formulario_cotizacion(&emision, periodo),
+                &orden::formulario_cotizacion(&emision, periodo,sesion.cuenta.permiso("proyectos.index","leer")),
             )
         },
     )
@@ -155,6 +155,8 @@ pub(super) fn guardar(
         let marca=marca(db);
         let id=insertar_id(db,&format!("INSERT INTO com_documentos(id_empresa,id_sucursal,modulo,tipo,numero,emisor,id_cliente,tercero,fecha,subtotal,impuesto,total,observacion,id_usuario_creacion,created_at,updated_at)
             VALUES (?,?,'ventas','cotizaciones',?,0,?,?,?,?,?,?,?,?,{marca},{marca})"),(empresa,ambito.sucursal,&numero,cliente,nombre,fecha,subtotal,impuesto,subtotal+impuesto,observacion,usuario))?;
+        let proyecto=crate::modulos::proyectos::comercial::seleccion(datos.get("id_proyecto"))?;
+        crate::modulos::proyectos::comercial::asignar(db,ambito,id,proyecto)?;
         for linea in lineas {
             db.exec_drop("INSERT INTO com_lineas(id_empresa,id_documento,id_producto,descripcion,cantidad,precio,tasa,subtotal,impuesto,total) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (empresa,id,linea.producto,linea.descripcion,linea.cantidad,linea.precio,linea.tasa,linea.subtotal,linea.impuesto,linea.subtotal+linea.impuesto))?;
@@ -184,6 +186,7 @@ pub(super) fn anular(
             (empresa,ambito.sucursal,id,format!("{}-01-01",ambito.periodo),format!("{}-12-31",ambito.periodo)))?;
         let Some(anulada)=anulada else {return Ok(None);};
         if anulada {return Err(Error::Conflicto("La cotización ya está anulada."));}
+        if db.exec_first::<u64,_>("SELECT id FROM inv_wms_pedidos WHERE id_empresa=? AND id_cotizacion=? AND estado<>'cancelado' LIMIT 1",(empresa,id))?.is_some(){return Err(Error::Conflicto("Cancela primero el saldo pendiente del pedido de almacén."));}
         if db.exec_first::<u64,_>("SELECT id FROM com_documentos WHERE id_empresa=? AND id_documento_origen=? AND anulado_at IS NULL LIMIT 1",(empresa,id))?.is_some(){return Err(Error::Conflicto("La cotización tiene documentos vinculados vigentes."));}
         let marca=marca(db);
         db.exec_drop(&format!("UPDATE com_documentos SET anulado_at={marca},updated_at={marca},motivo_anulacion=?,id_usuario_anulacion=? WHERE id_empresa=? AND id=?"),(motivo,usuario,empresa,id))?;

@@ -68,8 +68,9 @@ fn listar(
     }
     let entero = db.sql("SIGNED", "BIGINT");
     let texto = db.sql("CHAR", "TEXT");
+    let disponible=super::wms::disponibilidad_en_bodega(db,"x.id_empresa","x.id_producto","x.id_bodega","x.cantidad");
     let consulta = format!("WITH cfg AS (SELECT CAST(? AS {entero}) empresa, CAST(? AS {entero}) sucursal, LOWER(CAST(? AS {texto})) patron),
-        stock AS (SELECT x.id_producto, SUM(x.cantidad) cantidad FROM inv_existencias x JOIN inv_bodegas b ON b.id_empresa=x.id_empresa AND b.id=x.id_bodega CROSS JOIN cfg
+        stock AS (SELECT x.id_producto, SUM({disponible}) cantidad FROM inv_existencias x JOIN inv_bodegas b ON b.id_empresa=x.id_empresa AND b.id=x.id_bodega CROSS JOIN cfg
             WHERE x.id_empresa=cfg.empresa AND b.id_sucursal=cfg.sucursal AND b.activo GROUP BY x.id_producto),
         recibidas AS (SELECT l.id_linea_orden, SUM(l.cantidad) cantidad FROM com_documentos d JOIN com_lineas l ON l.id_empresa=d.id_empresa AND l.id_documento=d.id CROSS JOIN cfg
             WHERE d.id_empresa=cfg.empresa AND d.id_sucursal=cfg.sucursal AND d.modulo='compras' AND d.tipo='recepciones' AND d.anulado_at IS NULL AND l.id_linea_orden IS NOT NULL GROUP BY l.id_linea_orden),

@@ -277,7 +277,16 @@ pub(super) fn guardar_pos_en_transaccion(
 ) -> Result<Guardada, Error> {
     let factura = validar(datos, ambito, hoy, consumidor_final)?;
     let datos = datos.as_object().ok_or_else(|| campo("venta", "Completa la factura."))?;
-    registrar(db, ambito, usuario, fiscal, factura, datos, proyecto)
+    registrar(db, ambito, usuario, fiscal, factura, datos, proyecto,None)
+}
+
+pub(in crate::modulos) fn guardar_wms_en_transaccion(
+    db:&mut Conexion,ambito:&Ambito,usuario:u64,hoy:&str,fiscal:Fiscal,datos:&Value,proyecto:&Path,reservas:&[Vec<(u64,u64)>],
+)->Result<Guardada,Error>{
+    let factura=validar(datos,ambito,hoy,false)?;
+    if factura.filas.len()!=reservas.len(){return Err(Error::Conflicto("El despacho debe corresponder a las partidas de la factura."));}
+    let datos=datos.as_object().ok_or_else(||campo("venta","Completa la factura."))?;
+    registrar(db,ambito,usuario,fiscal,factura,datos,proyecto,Some(reservas))
 }
 
 fn registrar(
@@ -288,6 +297,7 @@ fn registrar(
     factura: Factura<'_>,
     datos: &serde_json::Map<String, Value>,
     proyecto: &Path,
+    reservas: Option<&[Vec<(u64,u64)>]>,
 ) -> Result<Guardada, Error> {
     let empresa = ambito.empresa;
     let (ruc, razon_social, direccion): (String, String, String) = db.exec_first(
@@ -373,6 +383,8 @@ fn registrar(
         mysql::Params::Positional(vec![empresa.into(),ambito.sucursal.into(),(&identidad.numero).into(),
             factura.cliente.into(),nombre.into(),factura.fecha.into(),subtotal.into(),impuesto.into(),propina.into(),total.into(),
             factura.observacion.into(),detalle_fiscal.to_string().into(),usuario.into()]))?;
+    let id_proyecto=crate::modulos::proyectos::comercial::seleccion(datos.get("id_proyecto"))?;
+    crate::modulos::proyectos::comercial::asignar(db,ambito,id,id_proyecto)?;
     let mut partidas = partidas_cabecera(&reglas, total, subtotal, impuesto, propina)?;
     let mut orden = factura
         .filas
@@ -384,18 +396,16 @@ fn registrar(
     let mut costos = BTreeMap::new();
     for (i, fila) in orden {
         let producto = fila.producto.unwrap();
-        let (operacion, costo) = super::movimientos::salida(
-            db,
-            super::movimientos::Movimiento {
-                empresa,
-                usuario,
-                producto,
-                bodega: fila.bodega.unwrap(),
-                cantidad: fila.cantidad,
-                motivo: "Registro de venta",
-                referencia: &format!("ventas/{id}"),
-            },
-        )?;
+        let referencia=format!("ventas/{id}");
+        let movimiento=super::movimientos::Movimiento {
+            empresa,usuario,producto,bodega:fila.bodega.unwrap(),cantidad:fila.cantidad,
+            motivo:"Registro de venta",referencia:&referencia,
+        };
+        let (operacion,costo)=if let Some(reservas)=reservas{
+            super::movimientos::salida_reservada(db,movimiento,&reservas[i])?
+        }else{
+            super::movimientos::salida(db,movimiento)?
+        };
         lineas[i].operacion = Some(operacion);
         if costo > 0 {
             let (cuenta_costo, cuenta_inventario) = cuentas_costo(&lineas[i].cuentas, &reglas)?;
@@ -431,7 +441,7 @@ fn registrar(
     if let Some((frecuencia,primera))=factura.recurrencia {
         use super::xml_compra::decimal;
         let plantilla=json!({
-            "id_tercero":factura.cliente,"forma_pago":factura.pago,"plazo_dias":factura.plazo,
+            "id_tercero":factura.cliente,"forma_pago":factura.pago,"plazo_dias":factura.plazo,"id_proyecto":id_proyecto,
             "observacion":factura.observacion,"aplicar_propina":factura.propina,"informacion_adicional":factura.adicionales,
             "lineas":factura.filas.iter().zip(&lineas).map(|(fila,linea)|json!({
                 "id_producto":fila.producto,"id_bodega":fila.bodega,"descripcion":linea.descripcion,

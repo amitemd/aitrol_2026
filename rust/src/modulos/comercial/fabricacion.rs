@@ -1,4 +1,8 @@
+mod capacidad;
 mod datos;
+mod plan;
+pub(in crate::modulos) mod parcial;
+pub(in crate::modulos) use datos::cuenta_inventario;
 mod vista;
 
 use std::collections::HashMap;
@@ -33,6 +37,8 @@ const CONTABILIDAD: &str = "contabilidad.asientos.index";
 
 pub(in crate::modulos) fn rutas() -> Router<Estado> {
     Router::new()
+        .merge(capacidad::rutas())
+        .merge(parcial::rutas())
         .route(RUTA, get(indice))
         .route(
             "/inventarios/fabricacion/recetas",
@@ -171,6 +177,7 @@ async fn formulario_receta(
                 Some((
                     datos::receta(db, s.empresa, id)?,
                     datos::componentes(db, s.empresa, id)?,
+                    capacidad::pasos(db, s.empresa, id)?,
                 ))
             } else {
                 None
@@ -224,14 +231,18 @@ async fn ver_receta(
         move |db, s| {
             let receta = datos::receta(db, s.empresa, id)?;
             let materiales = datos::componentes(db, s.empresa, id)?;
+            let pasos = capacidad::pasos(db, s.empresa, id)?;
             if s.json {
-                return Ok(Json(json!({"data":receta,"componentes":materiales})).into_response());
+                return Ok(Json(
+                    json!({"data":receta,"componentes":materiales,"operaciones":pasos}),
+                )
+                .into_response());
             }
             s.pagina(
                 db,
                 "Lista de materiales",
                 MENU,
-                &vista::receta(&receta, &materiales, visible(&s, "escribir")),
+                &vista::receta(&receta, &materiales, &pasos, visible(&s, "escribir")),
             )
         },
     )
@@ -250,8 +261,9 @@ async fn formulario_orden(
         let bodegas:Vec<(u64,String)>=db.exec("SELECT id,CONCAT(codigo,' · ',nombre) FROM inv_bodegas WHERE id_empresa=? AND id_sucursal=? AND activo ORDER BY es_principal DESC,nombre,id",(a.empresa,a.sucursal))?;
         let cuenta:Option<(u64,String)>=db.exec_first("SELECT id,CONCAT(codigo,' · ',nombre) FROM co_cuentas WHERE id_empresa=? AND codigo='1.01.03.03' AND activo AND auxiliar AND clase='activo' AND NOT efectivo",(a.empresa,))?;
         let cantidad=q.get("cantidad").and_then(|c|super::compra::numero(Some(&Value::String(c.clone())),3)).filter(|c|*c>0&&*c<=1_000_000_000).unwrap_or(1000);
-        let destino=q.get("destino").and_then(|b|b.parse::<u64>().ok());
-        s.pagina(db,"Nueva orden de fabricación",MENU,&vista::formulario_orden(receta.as_ref(),&bodegas,cuenta.as_ref(),&hoy,cantidad,destino,&clave()?))
+        let destino=q.get("destino").and_then(|b|b.parse::<u64>().ok()).filter(|id|bodegas.iter().any(|(b,_)|b==id));
+        let prevista=q.get("fecha").filter(|f|aitrol::fiscal::fecha_iso_valida(f)&&f.as_str()>=hoy.as_str()).map_or(hoy.as_str(),String::as_str);
+        s.pagina(db,"Nueva orden de fabricación",MENU,&vista::formulario_orden(receta.as_ref(),&bodegas,cuenta.as_ref(),&hoy,prevista,cantidad,destino,&clave()?))
     }).await
 }
 
@@ -288,12 +300,14 @@ async fn ver_orden(
     administracion::ejecutar(estado,headers,Acceso::Operativo(MENU,"leer"),false,move|db,s|{
         let a=ambito(db,&s)?;let orden=datos::orden(db,&a,id,false)?;
         let consumos=datos::consumos(db,&a,id)?;let controles=datos::controles(db,&a,id)?;
+        let programa=capacidad::detalle_orden(db,&a,id)?;
+        let parcial=parcial::resumen(db,&a,id)?;
         let bodega=|db:&mut Conexion,id|->Result<String,Error>{db.exec_first("SELECT CONCAT(codigo,' · ',nombre) FROM inv_bodegas WHERE id_empresa=? AND id_sucursal=? AND id=?",(a.empresa,a.sucursal,id))?.ok_or(datos::NO_ENCONTRADO)};
         let origen=bodega(db,orden.bodega)?;let destino=bodega(db,orden.destino)?;
         let cuenta:String=db.exec_first("SELECT CONCAT(codigo,' · ',nombre) FROM co_cuentas WHERE id_empresa=? AND id=?",(a.empresa,orden.cuenta_proceso))?.ok_or(datos::NO_ENCONTRADO)?;
         let existencias:Vec<(u64,u64)>=db.exec("SELECT id_producto,cantidad FROM inv_existencias WHERE id_empresa=? AND id_bodega=?",(a.empresa,orden.bodega))?;
-        if s.json{return Ok(Json(json!({"data":{"id":orden.id,"estado":orden.estado,"cantidad":orden.cantidad,"cantidad_producida":orden.producida,"costo":orden.costo,"costo_merma":orden.costo_merma,"id_asiento":orden.asiento,"id_asiento_reversa":orden.reversa},"componentes":consumos,"calidad":controles})).into_response());}
-        s.pagina(db,"Orden de fabricación",MENU,&vista::orden(&orden,&consumos,&controles,&existencias,&origen,&destino,&cuenta,visible(&s,"actualizar"),puede_contabilizar(&s),&clave()?))
+        if s.json{return Ok(Json(json!({"data":{"id":orden.id,"estado":orden.estado,"cantidad":orden.cantidad,"cantidad_producida":orden.producida,"costo":orden.costo,"costo_merma":orden.costo_merma,"id_asiento":orden.asiento,"id_asiento_reversa":orden.reversa},"componentes":consumos,"calidad":controles,"operaciones":programa.operaciones,"reservas":programa.reservas,"ejecucion":programa.ejecucion,"eventos_operacion":programa.eventos,"reprogramaciones":programa.cambios,"reservas_historicas":programa.tramos_historicos,"parciales":parcial.json()})).into_response());}
+        s.pagina(db,"Orden de fabricación",MENU,&vista::orden(&orden,&consumos,&controles,&programa,&parcial,&existencias,&origen,&destino,&cuenta,visible(&s,"actualizar"),puede_contabilizar(&s),&clave()?))
     }).await
 }
 
@@ -330,6 +344,10 @@ async fn operar(
                 "cancelar" => {
                     datos::cancelar(db, &a, usuario, id, &d)?;
                     "Orden de fabricación cancelada."
+                }
+                "reprogramar" => {
+                    capacidad::reprogramacion::reprogramar(db, &a, usuario, id, &d)?;
+                    "Orden de fabricación reprogramada."
                 }
                 "revertir" => {
                     datos::revertir(db, &a, usuario, id, &d)?;
@@ -372,15 +390,17 @@ async fn mrp(
                     "Selecciona una fecha de planificación válida.",
                 ));
             }
-            let filas = datos::necesidades(db, &a, &hasta)?;
+            let (filas, plan) = db.lectura(|db| {
+                Ok::<_, Error>((datos::necesidades(db, &a, &hasta)?, plan::calcular(db, &a, &hasta)?))
+            })?;
             if s.json {
-                return Ok(Json(json!({"data":filas,"hasta":hasta})).into_response());
+                return Ok(Json(json!({"data":filas,"hasta":hasta,"plan_multinivel":plan.iter().map(plan::Fila::json).collect::<Vec<_>>()})).into_response());
             }
             s.pagina(
                 db,
                 "Planificación de materiales",
                 MENU,
-                &vista::mrp(&filas, &hoy, &hasta, visible(&s, "escribir")),
+                &vista::mrp(&plan, &hoy, &hasta, visible(&s, "escribir"), s.cuenta.permiso("compras.ordenes-compra.index", "escribir")),
             )
         },
     )
@@ -398,6 +418,7 @@ async fn opciones(
         let filas:Vec<(u64,String)>=match catalogo.as_str(){
             "productos"=>db.exec("SELECT id,CONCAT(codigo,' · ',nombre,' · ',unidad) FROM inv_productos WHERE id_empresa=? AND activo AND tipo_producto='producto' AND (LOWER(nombre) LIKE ? ESCAPE '!' OR LOWER(codigo) LIKE ? ESCAPE '!') ORDER BY nombre,id LIMIT 21 OFFSET ?",(s.empresa,&patron,&patron,salto))?,
             "recetas"=>db.exec("SELECT r.id,CONCAT(p.codigo,' · ',p.nombre,' · ',r.nombre,' v',r.version) FROM inv_fabricacion_recetas r JOIN inv_productos p ON p.id_empresa=r.id_empresa AND p.id=r.id_producto WHERE r.id_empresa=? AND r.activa AND p.activo AND (LOWER(r.nombre) LIKE ? ESCAPE '!' OR LOWER(p.nombre) LIKE ? ESCAPE '!' OR LOWER(p.codigo) LIKE ? ESCAPE '!') ORDER BY p.nombre,r.id LIMIT 21 OFFSET ?",(s.empresa,&patron,&patron,&patron,salto))?,
+            "centros-trabajo"=>db.exec("SELECT id,CONCAT(codigo,' · ',nombre) FROM inv_fabricacion_centros WHERE id_empresa=? AND activo AND (LOWER(codigo) LIKE ? ESCAPE '!' OR LOWER(nombre) LIKE ? ESCAPE '!') ORDER BY nombre,id LIMIT 21 OFFSET ?",(s.empresa,&patron,&patron,salto))?,
             "cuentas-proceso"|"cuentas-merma"=>db.exec("SELECT id,CONCAT(codigo,' · ',nombre) FROM co_cuentas WHERE id_empresa=? AND activo AND auxiliar AND NOT efectivo AND clase=? AND (LOWER(nombre) LIKE ? ESCAPE '!' OR LOWER(codigo) LIKE ? ESCAPE '!') ORDER BY codigo,id LIMIT 21 OFFSET ?",(s.empresa,if catalogo=="cuentas-proceso"{"activo"}else{"gasto"},&patron,&patron,salto))?,
             _=>return Err(datos::NO_ENCONTRADO),
         };

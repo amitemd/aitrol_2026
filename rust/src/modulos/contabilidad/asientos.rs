@@ -877,6 +877,14 @@ fn insertar(
     (clave, huella): (Option<&str>, Option<&str>),
     reversa: Option<u64>,
 ) -> Result<u64, Error> {
+    if let Some(id)=reversa{
+        if crate::modulos::comercial::fabricacion::parcial::fuente_asignada(db,empresa,id)? {
+            return Err(Error::Conflicto("El asiento tiene costos asignados a fabricación. Revierte primero esas asignaciones."));
+        }
+        if crate::modulos::proyectos::costos::fuente_asignada(db,empresa,id)? {
+            return Err(Error::Conflicto("El asiento tiene costos asignados a proyectos. Revierte primero esas asignaciones."));
+        }
+    }
     let periodo = db
         .exec_first::<(u64, bool), _>(
             "SELECT id,cerrado_at IS NULL FROM co_periodos

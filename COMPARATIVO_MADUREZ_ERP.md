@@ -1,6 +1,75 @@
 # Aitrol 2026 · Comparativo de capacidades y madurez ERP
 
-## Calificación actual sobre 10 · Fabricación y MRP
+## Avance de consolidación financiera · 21 de diciembre de 2026
+
+Se incorporaron grupos multiempresa, plan de cuentas consolidado, equivalencias, eliminaciones intercompañía parciales, ajustes y reversiones, moneda de presentación y estados consolidados auditables. La prueba HTTP de PostgreSQL verificó los balances USD y EUR y la participación no controladora. La calificación funcional global se mantiene en **36/46 puntos (7,83/10)**. El criterio de multiempresa, multimoneda y consolidación sigue parcial mientras se completan la operación financiera en divisas, revaluaciones y escenarios avanzados. El criterio de inteligencia empresarial y planificación financiera también sigue parcial.
+
+## Calificación actual · gestión de almacenes · 21 de diciembre de 2026
+
+Aitrol completa el criterio funcional de WMS con ubicación y trazabilidad por lote y serie, FEFO, calidad, preparación, reservas, despacho, conteos cíclicos, ajustes y reversiones contables, y disponibilidad en planificación y reposición. La regresión integral de PostgreSQL aprobó en 64,90 s. El índice cuenta con 16 capacidades integradas, cuatro parciales y tres pendientes.
+
+| ERP | Puntos de 46 | Calificación sobre 10 | Cobertura | Brecha relativa de Aitrol | Puntos faltantes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Odoo | 45 | 9,78 | 97,8 % | 22,2 % | 10 |
+| Microsoft Dynamics 365 | 44 | 9,57 | 95,7 % | 22,7 % | 10 |
+| Oracle NetSuite | 43 | 9,35 | 93,5 % | 23,3 % | 10 |
+| SAP | 41 | 8,91 | 89,1 % | 19,5 % | 8 |
+| Oracle Fusion | 41 | 8,91 | 89,1 % | 19,5 % | 8 |
+| Acumatica | 41 | 8,91 | 89,1 % | 22,0 % | 9 |
+| ERPNext | 41 | 8,91 | 89,1 % | 17,1 % | 7 |
+| **Aitrol 2026** | **36** | **7,83** | **78,3 %** | — | — |
+| Siigo Contífico | 23 | 5,00 | 50,0 % | 8,7 % | 2 |
+| **Catálogo combinado de ocho referentes** | **46** | **10,00** | **100 %** | **21,7 %** | **10** |
+
+[Matriz interactiva](outputs/comparativo-erp-aitrol-2026.html) · [Gráfico actualizado](outputs/estado-erp-grafico.png) · [Hoja de ruta](MIGRATION_ROADMAP.md). Se conserva la evaluación documentada de los referentes. La cobertura funcional y la madurez de implantación se verifican con criterios diferenciados.
+
+## Calificación actual · proyectos y rentabilidad · 21 de diciembre de 2026
+
+Aitrol completa el criterio funcional de proyectos con planificación de tareas, capacidad, presupuestos, horas, facturación, contabilización de costos reales, consumo y devolución de materiales y rentabilidad conciliada con el centro de costo. La regresión PostgreSQL aprobó en 24,89 s. El índice alcanza 15 capacidades integradas, cinco parciales y tres pendientes sobre la misma escala de 46 puntos.
+
+| ERP | Puntos de 46 | Calificación sobre 10 | Cobertura | Brecha relativa de Aitrol | Puntos faltantes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Odoo | 45 | 9,78 | 97,8 % | 24,4 % | 11 |
+| Microsoft Dynamics 365 | 44 | 9,57 | 95,7 % | 25,0 % | 11 |
+| Oracle NetSuite | 43 | 9,35 | 93,5 % | 25,6 % | 11 |
+| SAP | 41 | 8,91 | 89,1 % | 22,0 % | 9 |
+| Oracle Fusion | 41 | 8,91 | 89,1 % | 22,0 % | 9 |
+| Acumatica | 41 | 8,91 | 89,1 % | 24,4 % | 10 |
+| ERPNext | 41 | 8,91 | 89,1 % | 19,5 % | 8 |
+| **Aitrol 2026** | **35** | **7,61** | **76,1 %** | — | — |
+| Siigo Contífico | 23 | 5,00 | 50,0 % | 8,7 % | 2 |
+| **Catálogo combinado de ocho referentes** | **46** | **10,00** | **100 %** | **23,9 %** | **11** |
+
+[Matriz interactiva](outputs/comparativo-erp-aitrol-2026.html) · [Gráfico actualizado](outputs/estado-erp-grafico.png) · [Hoja de ruta](MIGRATION_ROADMAP.md). El índice de cobertura funcional conserva las evaluaciones documentadas de los referentes. La madurez operativa exige aceptación y pruebas de carga.
+
+## Evaluación anterior · producción parcial y costos reales · 21 de diciembre de 2026
+
+Aitrol completa el criterio de fabricación en la escala de cobertura funcional con consumo parcial, capacidad y ejecución, asignación de costos reales de mano de obra e indirectos, ingresos de productos terminados, control acumulado de calidad, cierre de producción en proceso y reversiones conciliadas con inventario y contabilidad. La regresión PostgreSQL aprobó en 50,82 s. El sistema cuenta con 14 capacidades integradas, cinco parciales y cuatro pendientes. Se conserva la valoración documentada de los ocho referentes y se recalculan las brechas sobre los mismos 46 puntos posibles.
+
+| ERP | Puntos de 46 | Calificación sobre 10 | Cobertura | Brecha relativa de Aitrol | Puntos faltantes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Odoo | 45 | 9,78 | 97,8 % | 28,9 % | 13 |
+| Microsoft Dynamics 365 | 44 | 9,57 | 95,7 % | 29,5 % | 13 |
+| Oracle NetSuite | 43 | 9,35 | 93,5 % | 30,2 % | 13 |
+| SAP | 41 | 8,91 | 89,1 % | 26,8 % | 11 |
+| Oracle Fusion | 41 | 8,91 | 89,1 % | 26,8 % | 11 |
+| Acumatica | 41 | 8,91 | 89,1 % | 29,3 % | 12 |
+| ERPNext | 41 | 8,91 | 89,1 % | 24,4 % | 10 |
+| **Aitrol 2026** | **33** | **7,17** | **71,7 %** | — | — |
+| Siigo Contífico | 23 | 5,00 | 50,0 % | 8,7 % | 2 |
+| **Catálogo combinado de ocho referentes** | **46** | **10,00** | **100 %** | **28,3 %** | **13** |
+
+[Matriz interactiva](outputs/comparativo-erp-aitrol-2026.html) · [Gráfico de cobertura y brecha](outputs/estado-erp-grafico.png) · [Hoja de ruta](MIGRATION_ROADMAP.md). La puntuación mide alcance funcional verificado. La madurez de implantación incluye aceptación operativa, carga y los controles pendientes documentados en cada frente.
+
+## Actualización de fabricación · 21 de diciembre de 2026
+
+Aitrol incorporó el plan MRP multinivel por fecha, bodega y material con cálculo de subensambles, rendimiento, merma, saldo proyectado y acceso directo a las propuestas de fabricación y compra. Añadió órdenes de compra programadas, saldo de recepción parcial, reprogramación auditada y consideración del estado de aprobación. Los centros de trabajo disponen de calendario por sucursal, operaciones de receta, reserva de capacidad sin solapamientos, reprogramación y control del tiempo real de ejecución. La regresión nativa PostgreSQL verificó dos niveles y dos bodegas, recepciones posteriores, secuencias de trabajo, aislamiento, movimientos y conservación de la partida doble. El frente de fabricación conserva su punto parcial hasta completar producción parcial y costos de conversión. La calificación comparable se mantiene en 32 de 46 puntos (6,96/10).
+
+## Actualización del POS · 21 de diciembre de 2026
+
+La capacidad POS ya evaluada incorpora arranque sin conexión, recuperación supervisada de ventas y liquidación bancaria de cobros por tarjeta con conciliación, comisiones, deducciones sustentadas, reversiones y reembolsos vinculados a notas de crédito. Los nuevos ajustes permiten reembolsos parciales compensados y contracargos confirmados con su principal, comisiones, cartera y débitos bancarios, además del seguimiento de disputas con plazos, evidencia, resolución y reapertura vinculados a la captura original. Se validaron la partida doble y los efectos en el estado de situación financiera y flujo de caja sobre PostgreSQL descartable. Se mantienen los 32 puntos de 46 (6,96/10) de la matriz comparativa porque estas mejoras profundizan una capacidad que ya tenía los dos puntos de cobertura. La madurez operativa completa requiere los casos pendientes identificados en la [hoja de ruta](MIGRATION_ROADMAP.md).
+
+## Evaluación anterior sobre 10 · Fabricación y MRP
 
 Corte al 20 de diciembre de 2026, hora de Ecuador. Se mantienen los 23 criterios y 46 puntos posibles. La nueva fabricación nativa suma un punto al incorporar recetas versionadas, órdenes, necesidades de materiales por bodega, inspección de calidad, consumo valorizado, merma y reversión contable. El nivel integrado requiere capacidad, recursos, costo de conversión, entregas parciales y planificación multinivel. Se conserva la evaluación documentada del 18 de diciembre de los referentes.
 

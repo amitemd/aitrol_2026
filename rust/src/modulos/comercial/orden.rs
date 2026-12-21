@@ -53,31 +53,55 @@ pub(super) fn rutas() -> Router<Estado> {
         .layer(DefaultBodyLimit::max(128 * 1024))
 }
 
-async fn nueva(State(estado): State<Estado>, headers: HeaderMap) -> Response {
-    administracion::ejecutar(estado,headers,Acceso::Operativo(ORDEN,"escribir"),false,|db,sesion| {
+struct PropuestaMrp {
+    producto: u64,
+    nombre: String,
+    cantidad: u64,
+    id_bodega: u64,
+    bodega: String,
+    necesaria: String,
+}
+
+async fn nueva(State(estado): State<Estado>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>) -> Response {
+    administracion::ejecutar(estado,headers,Acceso::Operativo(ORDEN,"escribir"),false,move|db,sesion| {
         let periodo=sesion.periodo(db)?;
         let (hoy,anio)=fecha(db)?;
         let emision=if periodo==anio {hoy} else {format!("{periodo}-01-01")};
         use crate::modulos::configuracion::formularios::predeterminados::{self, Base};
         let extension=predeterminados::renderizar(db,sesion.empresa,&sesion.cuenta,Base::OrdenCompra,"orden-compra")?;
-        sesion.pagina(db,"Nueva orden de compra",ORDEN,&formulario_con_historial(&emision, periodo, &extension, sesion.cuenta.permiso(FACTURAS,"leer")))
+        let propuesta=if let Some(id)=q.get("producto") {
+            let producto=id.parse::<u64>().map_err(|_|Error::Campo("producto","Selecciona un producto válido."))?;
+            let nombre=db.exec_first("SELECT CONCAT(codigo,' · ',nombre) FROM inv_productos WHERE id_empresa=? AND id=? AND activo AND tipo_producto='producto'",(sesion.empresa,producto))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+            let id_bodega=q.get("bodega").and_then(|b|b.parse::<u64>().ok()).ok_or(Error::Campo("bodega","Selecciona la bodega de la necesidad."))?;
+            let bodega=db.exec_first("SELECT nombre FROM inv_bodegas WHERE id_empresa=? AND id_sucursal=? AND id=? AND activo",(sesion.empresa,sesion.sucursal()?,id_bodega))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+            let cantidad=q.get("cantidad").and_then(|n|compra::numero(Some(&json!(n)),3)).filter(|n|*n>0&&*n<=1_000_000_000).ok_or(Error::Campo("cantidad","Indica una cantidad válida."))?;
+            let necesaria=q.get("necesaria").filter(|f|aitrol::fiscal::fecha_iso_valida(f)).cloned().ok_or(Error::Campo("necesaria","Indica la fecha de necesidad."))?;
+            Some(PropuestaMrp{producto,nombre,cantidad,id_bodega,bodega,necesaria})
+        }else{None};
+        sesion.pagina(db,"Nueva orden de compra",ORDEN,&formulario_con_historial(&emision, periodo, &extension, sesion.cuenta.permiso(FACTURAS,"leer"), propuesta.as_ref(),sesion.cuenta.permiso("proyectos.index","leer")))
     }).await
 }
 
 pub(in crate::modulos) fn formulario(emision: &str, periodo: u16, extension: &crate::modulos::configuracion::formularios::predeterminados::Secciones) -> String {
-    formulario_con_historial(emision, periodo, extension, false)
+    formulario_con_historial(emision, periodo, extension, false, None,false)
 }
 
-fn formulario_con_historial(emision: &str, periodo: u16, extension: &crate::modulos::configuracion::formularios::predeterminados::Secciones, historial: bool) -> String {
+fn formulario_con_historial(emision: &str, periodo: u16, extension: &crate::modulos::configuracion::formularios::predeterminados::Secciones, historial: bool, propuesta: Option<&PropuestaMrp>,puede_proyectos:bool) -> String {
+    let selector_proyecto=crate::modulos::proyectos::comercial::selector(puede_proyectos);
     let recursos = extension.recursos();
     let (cabecera, lineas, pie, adicional) = (extension.zona("cabecera"), extension.zona("lineas"), extension.zona("pie"), extension.al_final());
+    let fecha_entrega=propuesta.map_or("",|p|p.necesaria.as_str().max(emision));
+    let elegida=propuesta.map_or(String::new(),|p|format!(r#"<option value="{}" selected>{}</option>"#,p.id_bodega,e(&p.bodega)));
     let datos = format!(r#"<div class="row g-3">
         <div class="col-md-7"><label class="form-label" for="orden-proveedor">Proveedor</label><select id="orden-proveedor" class="form-select" name="id_tercero" required data-orden-catalogo="proveedores" data-select2-url="/comercial/terceros/orden-compra" data-tercero-vincular="proveedor"><option></option></select></div>
         <div class="col-sm-6 col-md-5"><label class="form-label" for="orden-fecha">Fecha de emisión</label><input id="orden-fecha" class="form-control" type="date" name="fecha" required value="{}" min="{periodo}-01-01" max="{periodo}-12-31"></div>
         <div class="col-md-6"><label class="form-label" for="orden-numero">Número de orden</label><input id="orden-numero" class="form-control" name="numero" required maxlength="60"></div>
-      </div>{cabecera}"#, e(emision));
-    let observacion = format!(r#"<label class="form-label" for="orden-observacion">Observación</label><textarea id="orden-observacion" class="form-control" name="observacion" rows="2" maxlength="500"></textarea>{pie}"#);
-    captura(Captura { titulo:"Nueva orden de compra", regreso:RUTA_ORDENES, etiqueta_regreso:"Lista de órdenes de compra", periodo, accion:RUTA_ORDENES, titulo_datos:"Proveedor y orden de compra", datos:&datos, lineas:&lineas, observacion:&observacion, adicional:&adicional, recursos:&recursos, resumen:"Resumen de la orden", resumen_extra:"", guardar:"Guardar orden", descuento:true, historial })
+        <div class="col-md-6"><label class="form-label" for="orden-entrega">Entrega prevista (opcional)</label><input id="orden-entrega" class="form-control" type="date" name="fecha_entrega" value="{}"><div class="form-text">Fecha acordada de recepción; se utiliza en la planificación de materiales.</div></div>
+        <div class="col-md-6"><label class="form-label" for="orden-bodega-entrega">Bodega de destino</label><select id="orden-bodega-entrega" class="form-select" name="id_bodega_entrega" data-select2-url="/compras/ordenes-compra/opciones/bodegas" data-select2-placeholder="Selecciona la bodega"><option></option>{elegida}</select></div>
+      {selector_proyecto}</div>{cabecera}"#, e(emision),e(fecha_entrega));
+    let nota=propuesta.map_or(String::new(),|p|e(&format!("Necesidad MRP al {} · Bodega {}",p.necesaria,p.bodega)));
+    let observacion = format!(r#"<label class="form-label" for="orden-observacion">Observación</label><textarea id="orden-observacion" class="form-control" name="observacion" rows="2" maxlength="500">{nota}</textarea>{pie}"#);
+    captura_con_linea(Captura { titulo:"Nueva orden de compra", regreso:RUTA_ORDENES, etiqueta_regreso:"Lista de órdenes de compra", periodo, accion:RUTA_ORDENES, titulo_datos:"Proveedor y orden de compra", datos:&datos, lineas:&lineas, observacion:&observacion, adicional:&adicional, recursos:&recursos, resumen:"Resumen de la orden", resumen_extra:"", guardar:"Guardar orden", descuento:true, historial }, propuesta)
 }
 
 pub(super) fn formulario_solicitud(id: u64, centro: &str, periodo: u16, fecha: &str, disponible: u64, historial: bool) -> String {
@@ -91,11 +115,12 @@ pub(super) fn formulario_solicitud(id: u64, centro: &str, periodo: u16, fecha: &
     captura(Captura { titulo:"Nueva solicitud de compra", regreso:"/compras/presupuestos", etiqueta_regreso:"Presupuestos de compra", periodo, accion:"/compras/solicitudes", titulo_datos:"Presupuesto de compra", datos:&datos, lineas:"", observacion:r#"<label class="form-label" for="solicitud-motivo">Motivo de la solicitud</label><textarea id="solicitud-motivo" class="form-control" name="motivo" rows="2" maxlength="500" required></textarea>"#, adicional:"", recursos:"", resumen:"Resumen de la solicitud", resumen_extra:&extra, guardar:"Enviar a revisión", descuento:false, historial })
 }
 
-pub(super) fn formulario_cotizacion(emision: &str, periodo: u16) -> String {
+pub(super) fn formulario_cotizacion(emision: &str, periodo: u16,puede_proyectos:bool) -> String {
+    let proyecto=crate::modulos::proyectos::comercial::selector(puede_proyectos);
     let datos=format!(r#"<div class="row g-3">
       <div class="col-md-7"><label class="form-label" for="cotizacion-cliente">Cliente</label><select id="cotizacion-cliente" class="form-select" name="id_tercero" required data-select2-url="/comercial/terceros/cotizacion" data-tercero-vincular="cliente" data-select2-min="0"><option></option></select></div>
       <div class="col-sm-6 col-md-5"><label class="form-label" for="cotizacion-fecha">Fecha de emisión</label><input id="cotizacion-fecha" class="form-control" name="fecha" type="date" value="{}" min="{periodo}-01-01" max="{periodo}-12-31" required></div>
-      <div class="col-md-6"><label class="form-label" for="cotizacion-numero">Número de cotización</label><input id="cotizacion-numero" class="form-control" name="numero" maxlength="60" required></div></div>"#,e(emision));
+      <div class="col-md-6"><label class="form-label" for="cotizacion-numero">Número de cotización</label><input id="cotizacion-numero" class="form-control" name="numero" maxlength="60" required></div>{proyecto}</div>"#,e(emision));
     captura(Captura { titulo:"Nueva cotización", regreso:"/ventas/cotizaciones", etiqueta_regreso:"Lista de cotizaciones", periodo, accion:"/ventas/cotizaciones", titulo_datos:"Cliente y cotización", datos:&datos, lineas:"", observacion:r#"<label class="form-label" for="cotizacion-observacion">Observación</label><textarea id="cotizacion-observacion" class="form-control" name="observacion" rows="2" maxlength="500"></textarea>"#, adicional:"", recursos:"", resumen:"Resumen de la cotización", resumen_extra:"", guardar:"Guardar cotización", descuento:false, historial:false })
 }
 
@@ -106,16 +131,21 @@ struct Captura<'a> {
 }
 
 fn captura(c: Captura<'_>) -> String {
+    captura_con_linea(c,None)
+}
+
+fn captura_con_linea(c: Captura<'_>, propuesta: Option<&PropuestaMrp>) -> String {
     let Captura { titulo, regreso, etiqueta_regreso, periodo, accion, titulo_datos, datos, lineas, observacion, adicional, recursos, resumen, resumen_extra, guardar, descuento, historial } = c;
     let cotizacion=regreso=="/ventas/cotizaciones";
-    let fila = fila(descuento, historial, cotizacion);
+    let inicial = fila(descuento, historial, cotizacion, propuesta);
+    let fila = fila(descuento, historial, cotizacion,None);
     format!(r#"<link rel="stylesheet" href="/factura-venta.css"><div class="app-content factura-venta py-3 py-lg-4"><div class="container-fluid">
       <header class="factura-cabecera"><div><a href="{regreso}" data-workspace-link="{clave_regreso}" data-workspace-label="{etiqueta_regreso}" data-workspace-forward><i class="bi bi-arrow-left" aria-hidden="true"></i> {etiqueta_regreso}</a><h1>{titulo}</h1><p>Período {periodo} · USD</p></div></header>
       <form class="factura-distribucion" method="post" action="{accion}" data-orden-compra data-formulario-extension>
         <div class="factura-cuerpo"><div class="alert alert-danger mb-0" role="alert" data-orden-error hidden></div>
           <section class="factura-seccion" aria-labelledby="orden-datos"><h2 id="orden-datos"><i class="bi bi-receipt" aria-hidden="true"></i> {titulo_datos}</h2>{datos}</section>
           <section class="factura-seccion factura-detalle" aria-labelledby="orden-detalle"><div class="factura-seccion-barra mb-3"><h2 id="orden-detalle"><i class="bi bi-box-seam" aria-hidden="true"></i> Productos y servicios</h2><button class="btn btn-sm btn-outline-primary" type="button" data-orden-agregar><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Agregar línea</button></div>
-            <div class="d-grid gap-2" data-orden-lineas>{fila}</div><template data-orden-plantilla>{fila}</template>{lineas}</section>
+            <div class="d-grid gap-2" data-orden-lineas>{inicial}</div><template data-orden-plantilla>{fila}</template>{lineas}</section>
           <section class="factura-seccion">{observacion}</section>{adicional}
         </div>
         <aside class="factura-resumen" aria-labelledby="orden-resumen"><section class="factura-seccion"><h2 id="orden-resumen"><i class="bi bi-calculator" aria-hidden="true"></i> {resumen}</h2>
@@ -124,17 +154,20 @@ fn captura(c: Captura<'_>) -> String {
       </form></div></div>{recursos}"#, clave_regreso=if regreso==RUTA_ORDENES {ORDEN} else if cotizacion {"ventas.cotizaciones.index"} else {"compras.presupuestos.index"})
 }
 
-fn fila(con_descuento: bool, historial: bool, cotizacion: bool) -> String {
+fn fila(con_descuento: bool, historial: bool, cotizacion: bool, propuesta: Option<&PropuestaMrp>) -> String {
     let descuento = if con_descuento { r#"<div><label class="form-label">Descuento USD</label><input class="form-control" aria-label="Descuento USD" data-orden-campo="descuento" type="number" min="0" step="0.01" value="0"></div>"# } else { "" };
-    let precios = if historial { r#"<button class="btn btn-sm btn-outline-secondary mt-2" type="button" data-orden-historial disabled><i class="bi bi-clock-history me-1" aria-hidden="true"></i>Historial de precios</button>"# } else {""};
+    let precios = if historial { format!(r#"<button class="btn btn-sm btn-outline-secondary mt-2" type="button" data-orden-historial {}><i class="bi bi-clock-history me-1" aria-hidden="true"></i>Historial de precios</button>"#,if propuesta.is_none(){"disabled"}else{""}) } else {String::new()};
     let resultados = if historial {r#"<div class="mt-2" data-orden-historial-resultados hidden aria-live="polite"></div>"#} else {""};
     let sin_descuento = if con_descuento { "" } else { " factura-linea-sin-descuento" };
     let selector = if cotizacion { r#" data-select2-url="/ventas/cotizaciones/opciones/productos""# } else { "" };
+    let elegido=propuesta.map_or(String::new(),|p|format!(r#"<option value="{}" selected>{}</option>"#,p.producto,e(&p.nombre)));
+    let cantidad=propuesta.map_or("1".to_owned(),|p|super::xml_compra::decimal(p.cantidad,3));
+    let concepto=propuesta.map_or(String::new(),|p|e(&p.nombre));
     format!(r#"<fieldset class="factura-linea" data-orden-linea>
-      <div class="factura-linea-conceptos"><div><label class="w-100"><span class="form-label d-block">Producto o servicio</span><select class="form-select" data-orden-catalogo="productos" data-orden-campo="id_producto"{selector}><option></option></select></label>{precios}</div>
-        <label><span class="form-label d-block">Concepto</span><input class="form-control" data-orden-campo="descripcion" maxlength="255"></label></div>
+      <div class="factura-linea-conceptos"><div><label class="w-100"><span class="form-label d-block">Producto o servicio</span><select class="form-select" data-orden-catalogo="productos" data-orden-campo="id_producto"{selector}><option></option>{elegido}</select></label>{precios}</div>
+        <label><span class="form-label d-block">Concepto</span><input class="form-control" data-orden-campo="descripcion" maxlength="255" value="{concepto}"></label></div>
       <div class="factura-linea-importes{sin_descuento}">
-        <div><label class="form-label">Cantidad</label><input class="form-control" aria-label="Cantidad" data-orden-campo="cantidad" type="number" min="0.001" max="1000000" step="0.001" value="1" required></div>
+        <div><label class="form-label">Cantidad</label><input class="form-control" aria-label="Cantidad" data-orden-campo="cantidad" type="number" min="0.001" max="1000000" step="0.001" value="{cantidad}" required></div>
         <div><label class="form-label">Precio unitario</label><input class="form-control" aria-label="Precio unitario" data-orden-campo="precio" type="number" min="0.0001" max="100000" step="0.0001" required></div>
         <div><label class="form-label">IVA (%)</label><input class="form-control" aria-label="IVA (%)" data-orden-campo="tasa" type="number" min="0" max="100" step="0.01" value="0"></div>
         {descuento}
@@ -173,13 +206,16 @@ async fn opciones(
                 (LOWER(nombre) LIKE ? OR LOWER(identificacion) LIKE ?) ORDER BY nombre,id",
             "productos"=>"SELECT id,CONCAT(codigo,' · ',nombre) FROM inv_productos WHERE id_empresa=? AND activo AND
                 (LOWER(nombre) LIKE ? OR LOWER(codigo) LIKE ?) ORDER BY nombre,id",
+            "bodegas"=>"SELECT id,CONCAT(codigo,' · ',nombre) FROM inv_bodegas WHERE id_empresa=? AND id_sucursal=? AND activo AND
+                (LOWER(nombre) LIKE ? OR LOWER(codigo) LIKE ?) ORDER BY nombre,id",
             _=>return Err(Error::Estado(StatusCode::NOT_FOUND)),
         };
         let texto=filtros.get("q").map_or("",String::as_str).trim();
         if texto.chars().count()>120 {return Err(Error::Campo("q","Usa hasta 120 caracteres."));}
         let patron=format!("%{}%",texto.to_lowercase().replace(['%','_','\\']," "));
         let pagina=filtros.get("page").and_then(|p|p.parse::<u64>().ok()).unwrap_or(1).clamp(1,1000);
-        let filas:Vec<(u64,String)>=db.exec(format!("{base} LIMIT 21 OFFSET ?"),(sesion.empresa,&patron,&patron,(pagina-1)*20))?;
+        let consulta=format!("{base} LIMIT 21 OFFSET ?");
+        let filas:Vec<(u64,String)>=if catalogo=="bodegas" {db.exec(consulta,(sesion.empresa,sesion.sucursal()?,&patron,&patron,(pagina-1)*20))?}else{db.exec(consulta,(sesion.empresa,&patron,&patron,(pagina-1)*20))?};
         let results:Vec<_>=filas.iter().take(20).map(|(id,texto)|json!({"id":id.to_string(),"text":texto})).collect();
         Ok(Json(json!({"results":results,"pagination":{"more":filas.len()>20}})).into_response())
     }).await

@@ -171,7 +171,7 @@ impl Cuenta {
         }
         match ruta {
             "dashboard" => true,
-            "configuracion.mantenimiento.index" | "configuracion.personas.importaciones.index" => {
+            "configuracion.mantenimiento.index" | "configuracion.personas.importaciones.index" | "contabilidad.consolidaciones.index" => {
                 self.global && self.usuario.administrador
             }
             "configuracion.menu.index" | "configuracion.ubicaciones.index" => self.global,
@@ -283,6 +283,36 @@ impl Cuenta {
             } else {
                 opciones.push(Opcion{id:4_294_967_001,padre:None,nombre:"Fabricación y MRP".into(),ruta:Some("inventarios.fabricacion.index".into()),icono:Some("bi-gear-wide-connected".into()),solo_administrador:false});
             }
+        }
+        if self.empresa.is_some_and(|e| !e.configuracion_inicial_pendiente)
+            && self.permiso("inventarios.wms.index","leer")
+            && !opciones.iter().any(|o|o.ruta.as_deref()==Some("inventarios.wms.index"))
+            && existe(db,"inv_wms_productos",None)?
+        {
+            let padre=opciones.iter().find(|o|o.ruta.as_deref()==Some("inventarios.productos.index")).or_else(||opciones.iter().find(|o|o.ruta.as_deref()==Some("inventarios.movimientos.index"))).and_then(|o|o.padre);
+            opciones.push(Opcion{id:4_294_967_003,padre,nombre:"Gestión de almacenes".into(),ruta:Some("inventarios.wms.index".into()),icono:Some("bi-boxes".into()),solo_administrador:false});
+        }
+        if self.empresa.is_some_and(|e| !e.configuracion_inicial_pendiente)
+            && self.permiso("proyectos.index", "leer")
+            && !opciones.iter().any(|o| o.ruta.as_deref() == Some("proyectos.index"))
+            && existe(db, "pr_proyectos", None)?
+        {
+            opciones.push(Opcion {
+                id: 4_294_967_002,
+                padre: None,
+                nombre: "Proyectos y rentabilidad".into(),
+                ruta: Some("proyectos.index".into()),
+                icono: Some("bi-kanban".into()),
+                solo_administrador: false,
+            });
+        }
+        if self.es_global()
+            && self.empresa.is_some_and(|e| !e.configuracion_inicial_pendiente)
+            && !opciones.iter().any(|o| o.ruta.as_deref() == Some("contabilidad.consolidaciones.index"))
+            && existe(db, "co_consolidaciones", None)?
+        {
+            let padre = opciones.iter().find(|o| o.ruta.as_deref() == Some("contabilidad.asientos.index")).and_then(|o| o.padre);
+            opciones.push(Opcion{id:4_294_967_004,padre,nombre:"Consolidación financiera".into(),ruta:Some("contabilidad.consolidaciones.index".into()),icono:Some("bi-diagram-3".into()),solo_administrador:true});
         }
         if !administrador
             || self

@@ -1,5 +1,244 @@
 # Matriz de paridad HTTP
 
+## Consolidación financiera · 21 de diciembre de 2026
+
+| Ruta nativa | Evidencia |
+| --- | --- |
+| GET/POST `/contabilidad/consolidaciones`, GET `/contabilidad/consolidaciones/{id}` | Perímetro, matriz, moneda de presentación, plan de cuentas, participación y acceso global. |
+| POST `/contabilidad/consolidaciones/{id}/acciones/{accion}` | Entidades, mapeo por código y manual, tasas históricas, conciliación intercompañía parcial, eliminaciones, ajuste sustentado, reversión e idempotencia. |
+| GET `/contabilidad/consolidaciones/{id}/opciones/{catalogo}` | Cuentas del plan local y consolidado, y partidas recíprocas asociadas a entidades mapeadas. |
+| GET `/contabilidad/consolidaciones/{id}/cierres/{cierre}`, POST `/publicar` y GET `/exportar` | Estados consolidados USD y EUR, diferencias de conversión, participación no controladora, trazabilidad CSV, publicación inmutable y validación de huella ante cambios en el diario. Escenario HTTP PostgreSQL aprobado en 18,51 s con esquema de referencia y 18,79 s con nombres físicos activos. |
+
+## Conteos cíclicos y disponibilidad de almacén · 21 de diciembre de 2026
+
+| Ruta nativa | Evidencia |
+| --- | --- |
+| GET/POST `/inventarios/wms/conteos`, GET `/conteos/{id}`, POST `/encontrado`, `/lineas/{linea}`, `/lineas/{linea}/refrescar` | Conteo ciego, instantánea de existencia, identificación de series y control de movimientos concurrentes. |
+| POST `/conteos/{id}/aprobar`, `/anular`, `/revertir` | Ajustes físicos exactos, costo, partida doble, control de origen y reversión vinculada con reintentos. |
+| Reposición, planificación MRP y consultas POS | Disponibilidad física libre de reservas, vencimientos, bloqueos y cuarentena. |
+| Regresión PostgreSQL | WMS completo 64,90 s; reposición 12,50 s; fabricación 73,93 s; proyectos 37,51 s; POS 135,78 s; cotejo 2,43 s. Instalación nativa 142 y actualización 139 y 141 verificadas. |
+
+## Gestión de almacenes y pedidos · 21 de diciembre de 2026
+
+| Ruta nativa | Evidencia |
+| --- | --- |
+| GET `/inventarios/wms`, GET/POST de ubicaciones y activación de productos | Conciliación física, valoración, ubicación y trazabilidad activada por producto sin modificar el kárdex. |
+| GET/POST `/inventarios/wms/pendientes/{id}`, `/existencias/{id}`, `/trazas/{id}` | Identificación de ingresos, reubicación, lote y serie, caducidad, protección de cuarentena, bloqueo y liberación, historial, permisos y aislamiento. |
+| Registro de ventas, compras, recepción, transferencias, producción y materiales | FEFO, movimientos físicos enlazados al kárdex, devolución exacta, ingreso pendiente y reversión protegida. |
+| GET/POST `/inventarios/wms/pedidos`, GET `/pedidos/{id}`, POST `/partidas`, `/confirmar`, `/cancelar` | Pedido directo y desde cotización, confirmación y cancelación con liberación de reservas. |
+| POST `/pedidos/{id}/reservar`, `/reservas/{registro}/recoger`, `/ajustar`, `/paquetes`, `/paquetes/{registro}/anular`, `/despachar` | Reserva parcial, escaneo, empaque, desarme, facturación y entrega parcial y total en una transacción con stock, partida doble y reintentos. Regresión HTTP de PostgreSQL aprobada en 33,91 s. |
+
+## Proyectos, costos reales y materiales · 21 de diciembre de 2026
+
+| Ruta nativa | Evidencia |
+| --- | --- |
+| POST `/proyectos/{id}/facturar`, POST `/proyectos/{id}/facturacion/{registro}/liberar` | Factura nativa de horas aprobadas con XML, centro contable, idempotencia, liberación controlada y refacturación. |
+| POST `/proyectos/{id}/costos`, POST `/proyectos/{id}/costos/{registro}/revertir`, GET `/proyectos/{id}/opciones-costos/{catalogo}` | Asignación de gasto real, control compartido con MRP, bloqueo de reversión del origen imputado y reclasificación inversa. |
+| POST `/proyectos/{id}/materiales`, POST `/proyectos/{id}/materiales/{registro}/revertir`, GET `/proyectos/{id}/opciones-materiales/productos` | Consumo valorizado, partida doble, centro de costo, devolución a bodega, costo original, permisos y reintentos. |
+| GET `/proyectos/{id}`, reportes financieros y control por origen | Rentabilidad de USD 237,50 y conciliación de operaciones sin duplicar el movimiento genérico. Pruebas HTTP de proyectos y MRP aprobadas en 24,89 s y 54,90 s. |
+
+## Gestión de proyectos · primera etapa · 21 de diciembre de 2026
+
+| Ruta nativa | Evidencia |
+| --- | --- |
+| GET/POST `/proyectos`, GET `/proyectos/crear`, GET/POST `/proyectos/{id}`, POST `/proyectos/{id}/estado` | Expediente y centro de costo por empresa y sucursal, permisos, reintentos, consulta, edición y restricciones de cierre. |
+| POST `/proyectos/{id}/recursos`, `/tareas`, `/tareas/{registro}`, `/tareas/{registro}/estado`, `/tiempos`, `/tiempos/{registro}` | Equipo, dependencias, progreso, duración, capacidad diaria, tarifas capturadas y aprobación de horas. |
+| POST `/proyectos/{id}/presupuestos`, `/presupuestos/{registro}`, GET `/proyectos/opciones/{catalogo}` | Versiones de presupuesto y aprobación, selectores de clientes, responsables, centros y empleados. |
+| POST `/compras/documentos`, `/ventas/documentos`, `/compras/ordenes-compra`, GET `/proyectos/{id}` | Documentos y asientos atribuidos al centro de costo, margen y compromisos. Regresión HTTP PostgreSQL aprobada en 11,11 s. |
+
+## Producción parcial y costos de fabricación · 21 de diciembre de 2026
+
+| Ruta nativa | Evidencia |
+| --- | --- |
+| POST `/inventarios/fabricacion/ordenes/{orden}/parciales/{accion}` | Consumo parcial con kárdex y asiento, merma extraordinaria, asignación de partidas de gasto a producción en proceso, productos terminados aprobados y cierre con saldo cero. Reintentos e aislamiento de empresa verificados. |
+| GET `/inventarios/fabricacion/ordenes/{orden}/costos-disponibles`, GET `/inventarios/fabricacion/ordenes/{id}` | Partidas de costos con disponibilidad real, historial de movimientos, importes, inventario y vínculos con el diario. |
+| POST `/inventarios/fabricacion/ordenes/{orden}/parciales/{lote}/revertir`, POST `/inventarios/fabricacion/ordenes/{id}/revertir` | Reversión individual en orden inverso e integral, protección del origen de costo asignado y restauración de existencias con asiento inverso. |
+| GET `/inventarios/fabricacion/mrp`, GET `/contabilidad/reportes/balance-financiero` | Demanda y suministro pendientes descontando movimientos realizados. Control de cobertura de los asientos de producción y sus reversiones. Prueba HTTP PostgreSQL aprobada en 50,82 s. |
+
+## Ejecución y reprogramación de fabricación · 21 de diciembre de 2026
+
+| Ruta nativa | Evidencia |
+| --- | --- |
+| POST `/inventarios/fabricacion/ordenes/{id}/operaciones/{operacion}/{accion}` | Inicio, pausa, reanudación y finalización con tiempo real, usuario, motivo, secuencia, exclusión de operación simultánea y reintentos. |
+| POST `/inventarios/fabricacion/ordenes/{id}/reprogramar`, GET `/inventarios/fabricacion/ordenes/{id}` | Reprogramación transaccional previa al inicio, historial de reservas, fecha actualizada, estados de ejecución y eventos. |
+| POST `/inventarios/fabricacion/ordenes/{id}/completar` y `/revertir`, GET `/inventarios/fabricacion/mrp` | Cierre condicionado a etapas completas y calidad, asiento e inventario, reversión conservando la ejecución, demanda de materiales desde el inicio real. Regresión PostgreSQL aprobada en 35,14 s. |
+
+## Centros y capacidad de fabricación · 21 de diciembre de 2026
+
+| Ruta nativa | Evidencia |
+| --- | --- |
+| GET/POST `/inventarios/fabricacion/centros`, GET `/inventarios/fabricacion/centros/crear`, GET/POST `/inventarios/fabricacion/centros/{id}` | Catálogo de recursos por empresa con código único, estado y permisos. |
+| POST `/inventarios/fabricacion/centros/{id}/calendario` y POST `/inventarios/fabricacion/centros/{id}/excepciones` | Jornadas por sucursal, días cerrados y excepciones. Protección de los tramos activos frente a cambios incompatibles. |
+| GET `/inventarios/fabricacion/capacidad`, POST `/inventarios/fabricacion/recetas`, POST `/inventarios/fabricacion/ordenes` | Operaciones versionadas, cálculo de minutos, reserva transaccional sin solapamientos, uso del calendario y precedencias, rechazo por falta de capacidad y liberación al cancelar. MRP vinculado a las fechas de las reservas. Regresión HTTP en PostgreSQL aprobada en 28,93 s. |
+
+## Compras programadas en MRP · 21 de diciembre de 2026
+
+| Ruta nativa | Evidencia |
+| --- | --- |
+| GET `/compras/ordenes-compra/crear`, POST `/compras/ordenes-compra`, GET `/compras/ordenes-compra/opciones/bodegas` | Fecha y destino opcionales asociados a la orden, precarga MRP, validación de pareja de campos y bodega de empresa y sucursal. Mantiene los formularios y operaciones históricas sin programación. |
+| POST `/compras/ordenes-compra/{orden}/entrega`, GET `/compras/ordenes-compra/{orden}/recepciones/gestionar` | Reprogramación del saldo pendiente, historial y destino preseleccionado de recepción. Permisos, aislamiento y reintento idempotente. |
+| GET `/inventarios/fabricacion/mrp`, POST `/compras/ordenes-compra/{orden}/recepciones` y anulación | Plan de compras confirmadas por fecha y bodega, recepción parcial contabilizada, saldo pendiente, aprobación independiente y anulación con reversión. Regresión PostgreSQL aprobada en 17,00 s. |
+
+## Planificación multinivel de materiales · 21 de diciembre de 2026
+
+| Ruta nativa | Evidencia |
+| --- | --- |
+| GET `/inventarios/fabricacion/mrp` | Plan por fecha, bodega y nivel con rendimiento, merma, producción prevista y faltantes. Conserva `data` y añade `plan_multinivel`. Instantánea de solo lectura, aislamiento, horizonte y dos bodegas en PostgreSQL. |
+| GET `/inventarios/fabricacion/ordenes/crear` y GET `/compras/ordenes-compra/crear` | Precarga de propuestas con cantidad y producto o receta, fecha y bodega verificadas. Las operaciones se confirman en sus formularios existentes. Regresión HTTP aprobada en 11,66 s, sin modificar inventario o contabilidad desde las consultas. |
+
+## Seguimiento de disputas POS · 21 de diciembre de 2026
+
+| Flujo | Implementación y evidencia |
+| --- | --- |
+| GET `/ventas/punto-de-venta/adquirentes/{id}/disputas` | Bandeja por adquirente, filtro por estado, referencias, captura y vencimiento. Incluye expedientes de capturas históricas. |
+| GET/POST `/ventas/punto-de-venta/adquirentes/{id}/cobros/{operacion}/disputas` | Consulta del expediente y apertura con principal, plazo, motivo, evidencia y confirmación externa. La actuación conserva identidad y empresa, requiere permisos, admite reintentos y valida duplicados y principal. Los movimientos contables se producen al confirmar el contracargo. |
+| POST `/ventas/punto-de-venta/adquirentes/{id}/cobros/{operacion}/disputas/{caso}/estado` | Evidencia, resolución ganada, parcial o perdida y reapertura, con historial auditado y verificación de los contracargos netos. |
+| GET/POST `/ventas/punto-de-venta/adquirentes/{id}/cobros/{operacion}/ajustes`, POST `/ventas/punto-de-venta/adquirentes/{id}/ajustes/{operacion}/revertir`, POST `/ventas/punto-de-venta/adquirentes/{id}/cobros/{operacion}/revertir` | Vinculación del contracargo a la disputa activa, cargo parcial, reversión de partida doble, restitución del último estado activo por reversión y protección de capturas con disputas abiertas. Bloqueo de la factura antes de consultar o modificar los metadatos. Regresión PostgreSQL aprobada inicialmente en 84,71 s y nuevamente tras revisar el bloqueo, con expediente archivado después de la cancelación. |
+
+## Ajustes posteriores a capturas POS · 21 de diciembre de 2026
+
+| Flujo | Implementación y evidencia |
+| --- | --- |
+| GET/POST `/ventas/punto-de-venta/adquirentes/{id}/cobros/{operacion}/ajustes` | Formulario y contabilización vinculados a una captura. Reembolso parcial por nota de crédito autorizada o contracargo confirmado. Distribución del principal y comisiones entre saldo pendiente y banco, validación del saldo disponible y del período, confirmación externa, aislamiento, permisos y reintentos seguros. |
+| POST `/ventas/punto-de-venta/adquirentes/{id}/ajustes/{operacion}/revertir` | Reversión exacta confirmada por el adquirente, protección de cargos conciliados y de importes compensados utilizados posteriormente. Regresión PostgreSQL aprobada en 73,60 s con reembolso parcial, contracargo mixto y exclusivamente bancario. |
+| GET `/ventas/punto-de-venta/adquirentes/{id}/liquidaciones`, GET `/ventas/punto-de-venta/{id}/ticket`, GET `/ventas/documentos/{id}/trazabilidad` | Presentación del principal ajustado, comisiones, referencias, estados y saldos disponibles. Las liquidaciones posteriores respetan los ajustes realizados y el comprobante mantiene su vinculación original. |
+| GET `/clientes/{id}/estado-de-cuenta`, GET `/clientes/documentos/comprobantes-de-pago`, GET `/clientes/reportes/cuentas-por-cobrar`, GET `/contabilidad/reportes/flujo-caja/exportar` | Identificación de contracargos y reembolsos, principal por cobrar y abono o débito bancario efectivo. Pruebas PostgreSQL con partida doble, conciliación, saldo reabierto de USD 15,00 y su cancelación al revertir el contracargo. |
+
+| Flujo relacionado de saldos iniciales | Evidencia de regresión |
+| --- | --- |
+| GET/POST `/configuracion/importaciones/datos/{clase}/opciones/identificacion`, GET/POST `/configuracion/importaciones/datos/{clase}/manual`, POST `/configuracion/importaciones/datos/{clase}/{id}/confirmar` | Para `saldos-clientes` y `saldos-proveedores`, búsqueda de la persona por identificación o nombre, prioridad del directorio, vinculación idempotente con permisos y empresa de sesión, y contabilización de USD 12,34 por rol, con prueba PostgreSQL de importaciones aprobada en 29,43 s. |
+
+## Adquirentes y liquidación POS · 21 de diciembre de 2026
+
+| Flujo | Implementación y evidencia |
+| --- | --- |
+| GET/POST `/ventas/punto-de-venta/adquirentes`, POST `/ventas/punto-de-venta/adquirentes/{id}/estado` | Directorio, alta y estado con permisos, aislamiento, cuenta auxiliar exclusiva y banco activo de la sucursal. Se impide desactivar con saldo pendiente. La edición de las reglas contables generales conserva el enlace. |
+| POST `/ventas/punto-de-venta` | Captura por referencia externa en cuenta por cobrar al adquirente, asiento contra cartera del cliente y saldo real de banco sin variación. Se conserva el cobro directo por banco. |
+| GET/POST `/ventas/punto-de-venta/adquirentes/{id}/liquidaciones` | Liquidación individual o agrupada y parcial, neto, comisiones y deducciones sustentadas. Cada operación vincula capturas, asiento contable y movimiento de banco; admite reintentos seguros. Regresión PostgreSQL de 55,10 s, con USD 40,00 liquidados y USD 36,00 acreditados. |
+| POST `/ventas/punto-de-venta/adquirentes/{id}/liquidaciones/{operacion}/revertir`, POST `/ventas/punto-de-venta/adquirentes/{id}/cobros/{operacion}/revertir` | Reversión exacta de las partidas, protección de liquidación conciliada y de reembolsos vinculados, y cancelación completa de captura sin importe liquidado previa confirmación externa. |
+| GET/POST `/ventas/punto-de-venta/{id}/reembolsos`, POST `/caja-bancos/conciliacion/{registro}/{accion}` | Reembolso de un cobro liquidado desde su banco receptor con nota de crédito autorizada y aplicada, conciliación por abono neto y desconciliación auditada. Verificadas las rutas, saldos y partida doble en PostgreSQL descartable. |
+| GET `/contabilidad/reportes/flujo-caja/exportar`, GET `/contabilidad/reportes/balance-financiero/exportar`, GET `/contabilidad/reportes/libro-diario/exportar`, GET `/contabilidad/reportes/balance-comprobacion/exportar`, GET `/contabilidad/reportes/estado-resultados/exportar`, GET `/contabilidad/reportes/cambios-patrimonio/exportar` | Verificación del abono efectivo en flujo de caja, saldos de adquirente y deducciones en el balance y el asiento en el diario; generación de los demás reportes y cuadre de todos los asientos. |
+
+## Conciliación supervisada POS · 21 de diciembre de 2026
+
+| Flujo | Implementación y evidencia |
+| --- | --- |
+| POST `/ventas/punto-de-venta/terminal/conciliar/revisar` | Verifica referencia y huella original, empresa, sucursal y permisos de administrador. Recupera un registro existente o presenta la caja y arqueo de origen, las cajas abiertas y el estado de los períodos. |
+| POST `/ventas/punto-de-venta/terminal/conciliar` | Recibe el efectivo confirmado, preserva los importes capturados y registra la venta y el cobro de forma atómica e idempotente. Identifica las fechas de venta y de ingreso de caja, cajero original, supervisor y ambos turnos. Regresión HTTP PostgreSQL de 41,38 s con permisos, arqueo, importe, reintentos, inventario y asientos verificados. |
+| GET `/caja-bancos/cierres/{id}`, GET `/ventas/punto-de-venta/historial`, GET `/ventas/punto-de-venta/{id}/ticket` | Detalle del arqueo con sobrante explicado, ventas conciliadas y vínculo al movimiento de caja receptor. Indicador de conciliación en historial y referencia original en ticket. La prueba comprobó el escape del motivo registrado por el supervisor. |
+
+## Terminal POS sin conexión · 21 de diciembre de 2026
+
+| Flujo | Implementación y evidencia |
+| --- | --- |
+| GET `/ventas/punto-de-venta/terminal` | Plantilla pública sin datos de empresas o clientes, reutiliza la captura de ventas nativa y permite abrir la terminal tras una recarga sin red. |
+| GET `/ventas/punto-de-venta/terminal/preparar`, con y sin `cierre` y `bodega` | Selección de turno autorizado y catálogo de la empresa y bodega; devuelve JSON privado, verifica el período contable abierto, comprueba permisos y rechaza selecciones ajenas. Pruebas HTTP en PostgreSQL aprobadas en 33,02 s y 34,10 s. |
+| POST `/ventas/punto-de-venta` y GET `/ventas/punto-de-venta/operaciones/{clave}` | Reutiliza la operación contable y fiscal idempotente existente; cola cifrada, reserva local, constancia provisional, confirmación y recuperación de la venta. Pruebas de Edge con la plantilla real y servidor simulado, más la regresión del POS conectado, aprobadas. |
+
+## Reembolsos de gastos de empleados · 21 de diciembre de 2026
+
+| Flujo | Implementación y evidencia |
+| --- | --- |
+| Liquidación de compra `modo=reembolso`, Web y API | Consulta de vigencia y autorización de facturas originales, cotejo de identidad y relación laboral, prevención de duplicados, XML 1.1.0 con código 41, asiento de gasto e IVA contra cuenta de pasivo del empleado y reintento idempotente. Pruebas HTTP PostgreSQL con firma sintética y SRI simulado aprobadas en 188,74 s y 182,05 s, con rechazo del comprobante anulado y de la doble contabilización como compra. |
+| `POST /proveedores/documentos/liquidaciones-de-compra/reembolsos/revisar` y `GET /proveedores/documentos/liquidaciones-de-compra/{id}/sustentos/{indice}/xml` | Consulta previa sin escritura, relación de comprobantes, importes calculados desde XML autorizado y descarga privada por empresa y sucursal. |
+| Pago, retención, anulación, RIDE, formulario 104 y ATS | Autorización antes de desembolsar, pago y reversión sobre la cuenta por pagar original, rechazo de retención del reembolso, contabilización alternativa del IVA en gasto, anulación del borrador, PDF con referencias, diferenciación del IVA en gasto y papel ATS con sustentos. Regresiones de compra, POS, tesorería y tributario aprobadas. |
+
+## Liquidaciones de compra en IVA y ATS · 21 de diciembre de 2026
+
+| Flujo | Implementación y evidencia |
+| --- | --- |
+| Formulario 104 y papel ATS (`/tributario/formulario-104`, `/tributario/ats`) | Incorporación de liquidaciones vigentes al cálculo de IVA y de liquidaciones con estado de anulación al detalle ATS y CSV. Regresión HTTP PostgreSQL aprobada en 58,93 s, con alcance por empresa y período, liquidaciones de gasto e inventario y contraste del panel comercial. |
+
+## Guías de remisión para custodia externa · 21 de diciembre de 2026
+
+| Flujo | Implementación y evidencia |
+| --- | --- |
+| Guía de consignación, exhibición o demostración | Traslado real a bodega de custodia y destino externo con identidad del directorio por empresa o catálogo Personas. La guía de consignación aprobó XSD y conservó el saldo de 7,500 y 2,500 unidades, el asiento de USD 25,00 y el único XML ante reintentos; prueba PostgreSQL aprobada en 0,62 s. |
+| Consulta de destinatario y documento aduanero | Consulta nativa del destinatario mediante el formulario de Personas, emisión desde la sucursal de salida y documento aduanero único reflejado en el XML y PDF de las guías. |
+
+## Regresión de negocio sobre esquema Rust · 21 de diciembre de 2026
+
+| Flujo | Evidencia |
+| --- | --- |
+| Compras, ventas, retenciones, cartera, notas de crédito e inventario | 14 regresiones PostgreSQL comerciales y operativas aprobadas, incluidas reversiones y conciliación contable. El cotejo exige confirmación fiscal antes de revertir el asiento, y la reposición usa fechas relativas. |
+| Administración y salud | Diez regresiones adicionales aprobadas, incluyendo las 124 opciones de menú con HTTP 200, aislamiento, accesos clínicos y hospitalarios, activos, selector compartido y recuperación de accesos. El contexto operativo aprobó en el esquema nativo completo en 8,86 s. |
+
+## Respaldo integral de la instalación · 21 de diciembre de 2026
+
+| Flujo | Implementación y evidencia |
+| --- | --- |
+| `aitrol respaldo-integral` (crear, verificar, restaurar) | Copia de PostgreSQL y archivos privados con inventario SHA-256 y huella de las claves de cifrado. Prueba de restauración con dos clústeres PostgreSQL descartables aprobada en 12,01 s, incluida manipulación de archivos, destino con datos, clave diferente, conexiones activas y reintento de preparación. |
+
+## Registro histórico completo de PostgreSQL · 21 de diciembre de 2026
+
+| Flujo | Implementación y evidencia |
+| --- | --- |
+| Actualización histórica nativa | Registro de las 133 migraciones del esquema (1.470 sentencias). Cotejo de definiciones y secuencias frente a Laravel y pruebas adicionales a partir de las revisiones 3, 10, 19 y 40. El ejecutable actualizó además las revisiones 1 y 2 y permitió repetir la operación sin cambios. |
+| Identidad y tenencia | Enlace de usuarios y clientes con Personas, cliente y proveedor con identidad compartida, roles y permisos históricos, denegaciones preservadas y asignación explícita de empresa. Reversión íntegra cuando falta la empresa de destino. |
+| Sucursales y menú | Sucursales principales reconstruidas desde datos operativos por empresa, saldo bancario preservado, menú personalizado y rutas nuevas vinculadas a los grupos existentes. |
+
+## Ampliación de actualizaciones históricas PostgreSQL · 21 de diciembre de 2026
+
+| Flujo | Implementación y evidencia |
+| --- | --- |
+| `aitrol esquema-postgresql --aplicar` desde las revisiones 50 a 132 | 83 migraciones consecutivas y 633 sentencias. Pruebas adicionales desde 50, 74 y 76, con nombres lógicos y físicos. |
+| Identidad, inventario y configuración inicial | Conservación de una persona vinculada a clientes de dos empresas, datos comerciales, catálogos históricos, cuentas personalizadas, 22 reglas contables y asiento de USD 123,45. |
+| Seguridad e integridad | Administrador histórico opcional con hash bcrypt válido, repetición sin duplicados, aislamiento por empresa y reversión íntegra ante documentación incompatible. |
+
+## Actualizaciones históricas PostgreSQL · 20 de diciembre de 2026
+
+| Flujo | Implementación y evidencia |
+| --- | --- |
+| `aitrol esquema-postgresql --aplicar` desde las revisiones 83 a 132 | Registro de las 50 migraciones consecutivas y 464 sentencias contrastadas con la referencia Laravel. Aprobó desde revisiones 83, 85, 92 y 115 sobre bases descartables, incluida la conversión de nombres físicos, la conservación del asiento contable, saldo, producto, empleado, menús y permisos. |
+| Migraciones de datos clínicas | Reconstrucción de los catálogos de agenda desde turnos y de habitaciones desde camas, con deduplicación, datos conservados y aislamiento por empresa. CIE-10 y vademécum incorporados desde sus catálogos de referencia. |
+| Integridad de la actualización | La revisión 83 revirtió el lote al detectar una estructura incompatible. El reintento sobre la estructura corregida terminó con 133/133 migraciones y 147/147 tablas. Las cuatro revisiones comprobaron la idempotencia de la aplicación. |
+
+## Consola administrativa nativa · 20 de diciembre de 2026
+
+| Flujo | Implementación y evidencia |
+| --- | --- |
+| `aitrol:menu [--restaurar]` | Diagnóstico de 74 opciones de módulos, restauración idempotente en los grupos originales, respeto a la configuración personalizada y validación de destinos nativos. Incluye importaciones de compras. |
+| `aitrol:usuario-crear` | Cuenta y Persona vinculadas en una transacción, contraseña protegida, perfil administrativo y validación de duplicados. Entrada de contraseña desde terminal y envío de invitación mediante la configuración nativa. |
+| `ubicaciones:importar [--directorio=carpeta] [--completo]` | Importación por lotes de países, provincias y ciudades, conservación de los registros existentes, lectura incremental del ZIP, verificación de integridad y reversión completa ante errores. |
+
+Las tres operaciones aprobaron juntas las pruebas en PostgreSQL descartable con nombres físicos (8,04 s) y lógicos (8,22 s), incluidos la recuperación del menú y el rechazo de duplicados, la ficha de Persona, la importación de 512 ciudades, la repetición de la carga y la reversión por CRC incorrecto. La descarga de archivos públicos y el envío real de correo quedan pendientes de aceptación en el entorno correspondiente.
+
+## Importaciones y tareas programadas · 20 de diciembre de 2026
+
+| Flujo | Implementación y evidencia |
+| --- | --- |
+| Carga, revisión y confirmación de Productos, incluida su API | Almacenamiento privado persistente, cola nativa y confirmación transaccional. El trabajador continúa desde el contador confirmado y conserva las existencias, los asientos y el usuario de contabilización. La prueba de 105 productos, interrupción después de cien, recuperación, aislamiento y concurrencia aprobó en 1,63 s. |
+| Carga e historial de Personas | Cola nativa compartida, autorización global y avance persistente entre lotes. El procesamiento de personas, identificaciones y duplicados aprobó en la regresión de catálogo de PostgreSQL en 1,22 s. El nuevo binario importó una persona desde un libro Excel persistido y una segunda ejecución informó cero solicitudes. |
+| `aitrol:importaciones-procesar` | Procesamiento de solicitudes vencidas y reintentos, control de fallos y recuperación explícita de archivos históricos. El servicio systemd y su reinicio tras publicación tienen configuración nativa pendiente de aceptación en AlmaLinux. |
+| `aitrol:facturas-programar` | Temporizador nativo con frecuencia equivalente a la referencia Laravel. Prueba de consola y recurrencias aprobada en PostgreSQL descartable en 0,44 s. |
+
+## Mantenimiento del motor Rust · 20 de diciembre de 2026
+
+| Flujo | Implementación y evidencia |
+| --- | --- |
+| GET `/configuraciones/mantenimiento`, GET `/configuraciones/mantenimiento/estado` | Panel de acciones nativas, historial de solicitudes, estado del servicio y acceso exclusivo a administradores globales. |
+| POST `/configuraciones/mantenimiento/{accion}` | Solicita actualización de código, migraciones o estadísticas PostgreSQL. Verificados permisos, origen y exclusión de solicitudes duplicadas en PostgreSQL descartable. Las acciones de caché y vistas Blade corresponden al motor de referencia. |
+| `aitrol aitrol:mantenimiento-procesar` | Trabajador nativo con reserva atómica, revalidación del permiso, registro terminal, reinicio por receptor de systemd y aplicación incremental del esquema. Pruebas de cola y concurrencia aprobadas. |
+| `aitrol respaldo-postgresql` | Archivo PostgreSQL verificado y recuperación transaccional en una segunda base descartable. Se conciliaron 147 tablas, 20.273 filas, 120 secuencias, los nombres físicos y el asiento y saldo bancario de USD 123,45. Se rechazó el archivo incompleto y el destino que ya contenía datos. |
+
+## Instalación y acceso clínico nativos · 20 de diciembre de 2026
+
+| Flujo | Implementación y evidencia |
+| --- | --- |
+| `aitrol esquema-postgresql` | Instalación y restablecimiento transaccionales desde el binario, consulta de revisión, nombres físicos y usuario inicial. En PostgreSQL descartable se verificaron 147 tablas, 120 secuencias, 133 migraciones y 20.249 filas de catálogos idénticas a una instalación limpia de referencia. Actualización incremental de las tres últimas migraciones desde la revisión 130 con datos y permisos conservados, reversión ante discrepancias y reintentos sin duplicados. |
+| GET `/ambulatorio` y rutas de turnos, agenda, ficha, receta y catálogos | El router de Axum conserva la sesión nativa, sin origen externo de Ambulatorio. Pruebas de acceso sin sesión y rechazo de POST externo aprobadas. |
+| GET `/hospital` y rutas clínicas | Continúan en el mismo router y sesión. Aprobó la integración de servicios hospitalarios y estancia compartida en 68,00 s, la de documentos, clínica e infraestructura en 7,49 s y la regresión clínica extensa sobre la base instalada por Rust en 160,73 s. Se comprobaron escrituras, permisos, aislamiento, reintentos y compatibilidad de cifrado. |
+
+## Personas en saldos iniciales · 20 de diciembre de 2026
+
+| Flujo nativo | Implementación |
+| --- | --- |
+| GET `/configuracion/importaciones/datos/saldos-clientes/opciones/identificacion` y `/configuracion/importaciones/datos/saldos-proveedores/opciones/identificacion` | Select2 busca por identificación o nombre en el directorio propio y después en Personas. Una cédula o RUC completo exige coincidencia exacta. |
+| POST en ambos selectores | Vincula la persona a la empresa y al directorio correspondiente, con permiso, idempotencia y datos de identificación conservados. |
+| POST `/configuracion/importaciones/datos/{clase}/manual` y POST `/{id}/confirmar` del mismo flujo | La identificación seleccionada se emplea para generar el saldo de apertura y su asiento. |
+
+Verificado en la integración de importaciones de PostgreSQL descartable en 32,31 segundos, incluida la partida doble de clientes y proveedores, permisos, reintentos y aislamiento entre empresas. Las simulaciones en Edge comprobaron los dos Select2 y el flujo de alta desde los comprobantes. Aprobaron las 157 pruebas ordinarias del ejecutable, la regresión de identificación compartida en 14,30 segundos y la compilación nativa.
+
 ## Liquidaciones en compras netas · 20 de diciembre de 2026
 
 | Destino nativo | Comportamiento verificado |
@@ -715,7 +954,7 @@ Nuevo turno carga profesionales, consultorios, quirófanos, especialidades y seg
 El panel izquierdo concentra los formularios clínicos que habilitan el estado y los permisos del turno. Consultas y evoluciones guarda el diagnóstico, su tipo, el CIE-10 y el plan. En atenciones cerradas los datos nuevos se registran en una evolución.
 Rust valida el triaje y las órdenes pendientes, guarda adjuntos cifrados compatibles con Laravel y actualiza los perfiles y las observaciones de antecedentes. La receta estructurada consulta el catálogo, calcula la cantidad a dispensar y tiene impresión y retiro.
 Las tarjetas de secciones clínicas conservan encabezados, acciones y filas alineadas en el resumen, la vista de trabajo y la vista dividida. Verificado en Edge entre 320 y 1900 píxeles.
-Rust puede dirigir Ambulatorio al origen de Laravel mediante `AITROL_CLINICA_LARAVEL_ORIGIN`, incluso si la base se configura en un perfil separado. La ficha de Laravel conserva los controles de trabajo y consulta paralela en atenciones cerradas.
+Ambulatorio y Hospitalización utilizan siempre el router y la sesión nativos de Rust. La ficha de Laravel se conserva como referencia para verificar el trabajo y la consulta paralela en atenciones cerradas.
 Nueva factura de venta coloca las líneas nuevas al inicio tanto en Laravel como en Rust.
 Los listados de Ventas y Compras muestran su menú contextual, el asiento y su reversión. Rust permite consultar la trazabilidad, registrar cobros y retenciones recibidas, generar el asiento pendiente y adjuntar respaldos de compra. El historial SRI lee los eventos almacenados.
 Caja y bancos registra las 72 rutas web de la referencia. Rust incorpora movimientos manuales, transferencias, depósitos, notas bancarias y sus reversiones, además de las consultas y escrituras anteriores. Siguen pendientes la integración completa del nuevo flujo con una base descartable, el cotejo visual y la API con token.
