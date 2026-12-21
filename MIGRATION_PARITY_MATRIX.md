@@ -8,6 +8,7 @@
 | POST `/contabilidad/consolidaciones/{id}/acciones/{accion}` | Entidades, mapeo por código y manual, tasas históricas, conciliación intercompañía parcial, eliminaciones, ajuste sustentado, reversión e idempotencia. |
 | GET `/contabilidad/consolidaciones/{id}/opciones/{catalogo}` | Cuentas del plan local y consolidado, y partidas recíprocas asociadas a entidades mapeadas. |
 | GET `/contabilidad/consolidaciones/{id}/cierres/{cierre}`, POST `/publicar` y GET `/exportar` | Estados consolidados USD y EUR, diferencias de conversión, participación no controladora, trazabilidad CSV, publicación inmutable y validación de huella ante cambios en el diario. Escenario HTTP PostgreSQL aprobado en 18,51 s con esquema de referencia y 18,79 s con nombres físicos activos. |
+| Menú y solicitudes HTTP de administración | Regresión general aprobada en 91,49 s, con 126 respuestas correctas para el administrador de empresa, cinco destinos de acceso restringido verificados y ningún fallo. |
 
 ## Conteos cíclicos y disponibilidad de almacén · 21 de diciembre de 2026
 
