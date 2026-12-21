@@ -193,6 +193,17 @@ pub(in crate::modulos) fn firmar(
         .ok_or(Error::Base)
 }
 
+pub(in crate::modulos) fn firmar_certificacion(
+    proyecto: &Path, certificado:&[u8], clave:&str, tipo:&str, xml:&str,
+)->Result<String,Error> {
+    if certificado.is_empty() || certificado.len()>1024*1024 || clave.is_empty() || clave.chars().count()>255 || clave.contains('\0') {
+        return Err(Error::Campo("firma","Revisa el certificado y su contraseña."));
+    }
+    let credencial=json!({"pkcs12":STANDARD.encode(certificado),"clave":clave});
+    motor(proyecto,json!({"credencial":credencial,"tipo":tipo,"xml":xml}))?["xml"]
+        .as_str().map(str::to_owned).ok_or(Error::Base)
+}
+
 pub(in crate::modulos) fn validar_xml(
     proyecto: &Path,
     tipo: &str,

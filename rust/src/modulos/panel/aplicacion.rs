@@ -126,6 +126,7 @@ pub fn ruta_nativa(ruta: &str) -> Option<&'static str> {
         "proveedores.documentos.liquidaciones-de-compra" => Some("/proveedores/documentos/liquidaciones-de-compra"),
         "proveedores.create" => Some("/proveedores/create"),
         "ventas.documentos.index" => Some("/ventas/documentos"),
+        "ventas.pos.index" => Some("/ventas/punto-de-venta"),
         "ventas.documentos.create" => Some("/ventas/documentos/crear"),
         "compras.documentos.index" => Some("/compras/documentos"),
         "compras.documentos.create" => Some("/compras/documentos/crear"),

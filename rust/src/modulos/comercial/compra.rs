@@ -336,6 +336,11 @@ pub(in crate::modulos) struct Linea {
     operacion: Option<u64>,
 }
 
+pub(super) fn linea_certificacion()->Linea {
+    Linea{producto:None,descripcion:"SERVICIO DE CERTIFICACION".into(),inventariable:false,cuenta_compra:None,
+        cantidad:1000,precio:10000,tasa:1500,subtotal:100,impuesto:15,descontada:false,operacion:None}
+}
+
 pub(in crate::modulos) fn id_regla(valor: &Value) -> Option<u64> {
     valor
         .as_u64()

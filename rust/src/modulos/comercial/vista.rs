@@ -70,13 +70,18 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     let seguimiento = if matches!(registro, Registro::Compra | Registro::OrdenCompra) && acciones.seguimiento {
         r#"<a class="btn btn-outline-primary listado-cabecera-accion" href="/compras/seguimiento" data-workspace-link="compras.seguimiento" data-workspace-label="Seguimiento de abastecimiento" data-workspace-forward aria-label="Seguimiento de abastecimiento" title="Seguimiento de abastecimiento"><i class="bi bi-bar-chart-line me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Seguimiento</span></a>"#
     } else { "" };
-    let bandeja = if acciones.bandeja_sri && matches!(registro, Registro::Venta | Registro::RetencionCompra | Registro::NotaDebitoVenta | Registro::NotaCreditoVenta) {
-        let tipo = match registro {Registro::Venta=>"facturas",Registro::NotaDebitoVenta=>"notas-debito",Registro::NotaCreditoVenta=>"notas-credito",_=>"retenciones"};
+    let bandeja = if acciones.bandeja_sri && matches!(registro, Registro::Venta | Registro::RetencionCompra | Registro::NotaDebitoVenta | Registro::NotaCreditoVenta | Registro::Compra | Registro::RetencionVenta | Registro::NotaCreditoCompra | Registro::NotaDebitoCompra) {
+        let tipo = match registro {Registro::Venta=>"facturas",Registro::NotaDebitoVenta=>"notas-debito",Registro::NotaCreditoVenta=>"notas-credito",Registro::Compra=>"facturas-recibidas",Registro::RetencionVenta=>"retenciones-recibidas",Registro::NotaCreditoCompra=>"notas-credito-recibidas",Registro::NotaDebitoCompra=>"notas-debito-recibidas",_=>"retenciones"};
         format!(r#"<a class="btn btn-outline-primary listado-cabecera-accion" href="{}?tipo={tipo}" data-workspace-link="tributario.comprobantes-electronicos.{tipo}" data-workspace-label="Comprobantes electrónicos" data-workspace-forward aria-label="Comprobantes electrónicos" title="Comprobantes electrónicos"><i class="bi bi-file-earmark-check d-md-none" aria-hidden="true"></i><span class="d-none d-md-inline">Comprobantes electrónicos</span></a>"#,super::electronicos::RUTA)
     } else { String::new() };
     let cuentas_hospitalarias = if matches!(registro, Registro::Venta) {
         r#"<a class="btn btn-outline-primary listado-cabecera-accion" href="/administracion/cuentas-hospitalarias" data-workspace-link="hospitalizacion.cuentas" data-workspace-label="Cuentas hospitalarias" data-workspace-forward aria-label="Cuentas hospitalarias" title="Cuentas hospitalarias"><i class="bi bi-hospital d-md-none" aria-hidden="true"></i><span class="d-none d-md-inline">Cuentas hospitalarias</span></a>"#
     } else { "" };
+    let opcion_adicional = match registro {
+        Registro::Venta if acciones.crear && acciones.cobrar => r#"<a class="btn btn-outline-primary listado-cabecera-accion" href="/ventas/punto-de-venta" data-workspace-link="ventas.pos.index" data-workspace-label="Punto de venta" data-workspace-forward title="Punto de venta" aria-label="Punto de venta"><i class="bi bi-shop me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Punto de venta</span></a>"#,
+        Registro::NotaCreditoCompra if acciones.crear => r#"<a class="btn btn-outline-primary listado-cabecera-accion" href="/compras/notas-credito/importar" data-workspace-link="compras.notas-credito.importar" data-workspace-label="Nota electrónica recibida" data-workspace-forward title="Importar nota electrónica" aria-label="Importar nota electrónica"><i class="bi bi-file-earmark-arrow-down me-md-1" aria-hidden="true"></i><span class="d-none d-md-inline">Importar XML</span></a>"#,
+        _ => "",
+    };
     let ver_pagos = matches!(registro, Registro::Compra) && acciones.pagos_compra.is_some();
     let (titulos_estado, cuentas) = if ver_pagos {
         (cartera_proveedores::COLUMNAS_PAGO, r#"<a class="btn btn-outline-primary" href="/proveedores/reportes/cuentas-por-pagar" data-workspace-link="proveedores.reportes.cuentas-por-pagar" data-workspace-label="Cuentas por pagar" data-workspace-forward><i class="bi bi-wallet2 me-1" aria-hidden="true"></i>Cuentas por pagar</a>"#)
@@ -92,7 +97,7 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
       <div class="container-fluid d-flex flex-nowrap flex-md-wrap align-items-center justify-content-between gap-2 gap-md-3">
       <div class="d-flex align-items-center gap-2 gap-md-3 listado-cabecera-titulo"><span class="clientes-icono" aria-hidden="true"><i class="bi {icono}"></i></span>
       <div><h1 class="mb-0 fs-3 fw-semibold">{titulo}</h1><p class="mb-0 text-body-secondary">{subtitulo}</p></div></div>
-      <div class="d-flex flex-nowrap flex-md-wrap align-items-center gap-2 listado-cabecera-acciones">{crear}{seguimiento_cabecera}{bandeja}{cuentas_hospitalarias}</div></div></div>
+      <div class="d-flex flex-nowrap flex-md-wrap align-items-center gap-2 listado-cabecera-acciones">{crear}{opcion_adicional}{seguimiento_cabecera}{bandeja}{cuentas_hospitalarias}</div></div></div>
       <div class="app-content"><div class="container-fluid"><div class="card clientes-directorio" data-ajax-list>
       <form action="{ruta}" method="get" class="row g-2 align-items-end m-0 p-3 border-bottom" role="search" data-ajax-search>
         <div class="col-12 col-sm-5 col-lg-4"><label class="form-label" for="q">Buscar</label>
@@ -287,26 +292,41 @@ fn menu_documento(registro:Registro,ruta:&str,d:&Documento,acciones:&Acciones)->
             let ficha = format!("/tributario/comprobantes-electronicos/{clase}/{id}/xml");
             if acciones.bandeja_sri {
                 agregar(&mut menu,&format!("{ficha}/autorizado"),"Descargar XML","bi-download",false);
-                agregar(&mut menu,&format!("{ficha}/pdf"),"Descargar PDF","bi-file-earmark-pdf",false);
+                if d.acciones.estado_sri.as_deref()==Some("AUTORIZADO") && !d.anulado { agregar(&mut menu,&format!("{ficha}/pdf"),"Descargar PDF","bi-file-earmark-pdf",false); }
             }
         } else {
             let sufijo=if matches!(registro,Registro::Venta) { "sri/xml" } else { "xml" };
             agregar(&mut menu,&format!("{base}/{sufijo}"),"Descargar XML","bi-download",false);
-            if matches!(registro,Registro::Venta) { agregar(&mut menu,&format!("{base}/sri/pdf"),"Descargar PDF","bi-file-earmark-pdf",false); }
+            if matches!(registro,Registro::Venta) && d.acciones.estado_sri.as_deref()==Some("AUTORIZADO") && !d.anulado { agregar(&mut menu,&format!("{base}/sri/pdf"),"Descargar PDF","bi-file-earmark-pdf",false); }
         }
     }
     if d.acciones.estado_sri.is_some() && matches!(registro,Registro::Venta) {
         agregar(&mut menu,&format!("{base}/sri"),"Ver log del SRI","bi-clock-history",true);
     }
-    if matches!(registro,Registro::NotaCreditoVenta|Registro::NotaDebitoVenta) && acciones.bandeja_sri && d.acciones.mostrar_estado_sri {
-        let clase=if matches!(registro,Registro::NotaCreditoVenta){"notas-credito"}else{"notas-debito"};
-        agregar(&mut menu,&format!("/tributario/comprobantes-electronicos/{clase}/{id}"),"Estado SRI","bi-clock-history",false);
+    if acciones.bandeja_sri && d.acciones.mostrar_estado_sri {
+        let tipo = match registro {
+            Registro::Venta => Some("facturas"),
+            Registro::Compra => Some("facturas-recibidas"),
+            Registro::NotaCreditoVenta => Some("notas-credito"),
+            Registro::NotaDebitoVenta => Some("notas-debito"),
+            Registro::NotaCreditoCompra => Some("notas-credito-recibidas"),
+            Registro::NotaDebitoCompra => Some("notas-debito-recibidas"),
+            Registro::RetencionCompra => Some("retenciones"),
+            Registro::RetencionVenta => Some("retenciones-recibidas"),
+            _=>None,
+        };
+        if let Some(tipo)=tipo {
+            agregar(&mut menu,&format!("/tributario/comprobantes-electronicos/{tipo}/{id}"),"Vigencia SRI","bi-clock-history",false);
+        }
     }
-    if matches!(registro,Registro::Venta) && acciones.nota_credito && !d.anulado && !d.credito_total() && d.acciones.xml {
+    if matches!(registro,Registro::Venta) && acciones.nota_credito && !d.anulado && !d.credito_total() && d.acciones.xml && d.acciones.estado_sri.as_deref()==Some("AUTORIZADO") {
         agregar(&mut menu,&format!("{base}/nota-credito"),"Emitir nota de crédito","bi-file-earmark-minus",false);
     }
     if matches!(registro,Registro::Venta) && acciones.guia_venta && !d.anulado && d.acciones.xml {
         agregar(&mut menu,&format!("{base}/guia-remision"),"Guía de remisión","bi-truck",false);
+    }
+    if matches!(registro,Registro::NotaCreditoCompra) && acciones.guia_venta && d.acciones.devolucion_fisica && !d.anulado {
+        agregar(&mut menu,&format!("{base}/guia-remision"),"Guía de devolución","bi-truck",false);
     }
     if matches!(registro,Registro::Compra) && d.acciones.cotejada && acciones.devolucion && !d.anulado {
         agregar(&mut menu,&format!("{base}/devoluciones"),"Devoluciones de mercadería","bi-box-arrow-up-right",false);
@@ -318,9 +338,10 @@ fn menu_documento(registro:Registro,ruta:&str,d:&Documento,acciones:&Acciones)->
         agregar(&mut menu,&format!("{base}/recepciones/gestionar"),"Recepciones de la orden","bi-box-arrow-in-down",false);
     }
     let anulable=match registro {
-        Registro::Venta=>!d.acciones.xml && !d.credito_total(),
-        Registro::RetencionCompra|Registro::RetencionVenta=>true,
-        Registro::Compra|Registro::CotizacionVenta=>true,
+        Registro::Venta=>!d.acciones.xml && !d.credito_total() && !matches!(d.acciones.estado_sri.as_deref(),Some("AUTORIZADO"|"ANULADO"|"PENDIENTE_ANULAR"|"VIGENCIA_NO_AUTORIZADO")),
+        Registro::RetencionCompra=>!matches!(d.acciones.estado_sri.as_deref(),Some("AUTORIZADO"|"ANULADO"|"PENDIENTE_ANULAR"|"VIGENCIA_NO_AUTORIZADO")),
+        Registro::RetencionVenta|Registro::Compra=>!d.acciones.mostrar_estado_sri,
+        Registro::CotizacionVenta=>true,
         Registro::OrdenCompra=>true,
         Registro::NotaCreditoVenta|Registro::NotaDebitoVenta|Registro::NotaDebitoCompra=>!d.acciones.xml,
         _=>false,
@@ -875,13 +896,13 @@ fn contenido_detalle(registro: Registro, ruta: &str, detalle: &Detalle, puede_ac
             Registro::RetencionCompra | Registro::RetencionVenta => format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular retención</a>"#, d.id),
             Registro::Compra => format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular compra</a>"#, d.id),
             Registro::CotizacionVenta => format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular cotización</a>"#, d.id),
-            Registro::DevolucionCompra | Registro::NotaCreditoCompra if detalle.factura_devolucion.is_some() =>
+            Registro::DevolucionCompra | Registro::NotaCreditoCompra if detalle.factura_devolucion.is_some() && !detalle.xml_compra =>
                 format!(r#"<a class="btn btn-sm btn-outline-danger" href="{ruta}/{}/anular">Anular devolución</a>"#, d.id),
             _ => String::new(),
         }
     } else { String::new() };
     let puede_descargar = matches!(registro, Registro::RetencionCompra | Registro::RetencionVenta) && detalle.xml_retencion
-        || matches!(registro, Registro::Compra) && detalle.xml_compra;
+        || matches!(registro, Registro::Compra | Registro::NotaCreditoCompra) && detalle.xml_compra;
     let xml = if mostrar_xml && puede_descargar {
         format!(r#"<a class="btn btn-sm btn-outline-primary" href="{ruta}/{}/xml">Descargar XML</a>"#, d.id)
     } else { String::new() };

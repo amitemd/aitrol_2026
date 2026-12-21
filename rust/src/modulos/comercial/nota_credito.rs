@@ -164,6 +164,9 @@ fn factura(db: &mut Conexion, a: &Ambito, id: u64, bloquear: bool) -> Result<Fac
         "SELECT f.numero,{fecha},f.id_cliente,f.tercero,f.subtotal,f.impuesto,f.total,f.propina FROM com_documentos f
           WHERE f.id_empresa=? AND f.id_sucursal=? AND f.id=? AND f.modulo='ventas' AND f.tipo='documentos' AND f.anulado_at IS NULL{lock}"), (a.empresa,a.sucursal,id))?
         .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+    if !super::sri::estados(db,a.empresa,&[id])?.get(&id).is_some_and(|(estado,_)|estado=="AUTORIZADO") {
+        return Err(INVALIDA);
+    }
     let autorizado: String = db
         .exec_first(
             "SELECT xml_autorizado FROM com_sri_consultas WHERE id_empresa=? AND id_documento=?
@@ -262,13 +265,14 @@ async fn formulario(
         let f = factura(db,&a,id,false)?;
         let consumidas = reservadas(db,&a,id,false)?;
         let operacion = super::cobro::clave_nueva().map_err(error_comercial)?;
+        let reponer = if s.cuenta.permiso("inventarios.movimientos.index","escribir") { "" } else { "disabled" };
         let mut html = format!(r#"<div class="container-fluid py-3"><a href="/ventas/documentos">Volver a ventas</a>
             <form method="post" action="/ventas/documentos/{id}/nota-credito" class="card mt-3">
             <input type="hidden" name="clave_operacion" value="{operacion}">
             <header class="card-header"><h1 class="h5 mb-0">Nota de crédito · {}</h1></header><div class="card-body">
             <p class="mb-3">{}</p><div class="row g-3 mb-3"><label class="col-md-4">Alcance<select class="form-select mt-1" name="alcance"><option value="total">Total pendiente</option><option value="parcial">Parcial por cantidad</option></select></label>
             <label class="col-md-8">Motivo <input class="form-control mt-1" name="motivo" maxlength="250" required></label></div>
-            <label class="form-check mb-3"><input class="form-check-input" name="reponer" type="checkbox" value="1"> Reingresar al inventario la mercadería devuelta</label>
+            <label class="form-check mb-3"><input class="form-check-input" name="reponer" type="checkbox" value="1" {reponer}> Reingresar al inventario la mercadería devuelta</label>
             <div class="table-responsive"><table class="table"><thead><tr><th>Detalle</th><th>Disponible</th><th>Cantidad para nota parcial</th></tr></thead><tbody>"#, e(&f.numero),e(&f.tercero));
         let mut hay_saldo = false;
         for l in lineas(db,&a,id)? {
@@ -314,6 +318,9 @@ async fn guardar_respuesta(estado:Estado,headers:HeaderMap,id:Option<u64>,datos:
         move |db, s| {
             let a = ambito(&s, db)?;
             if datos["credito_total"]==true&&!s.cuenta.permiso(VENTA,"actualizar") {
+                return Err(Error::Estado(StatusCode::FORBIDDEN));
+            }
+            if (datos["reponer"]==true||datos["reponer"]=="1")&&!s.cuenta.permiso("inventarios.movimientos.index","escribir") {
                 return Err(Error::Estado(StatusCode::FORBIDDEN));
             }
             let id=id.or_else(||administracion::entero(&datos["id_documento_origen"]))
@@ -650,6 +657,13 @@ pub(super) fn campos(xml: &mut String, campos: &[(&str, &str)]) {
     }
 }
 
+pub(super) fn ejemplo_certificacion(emisor:&xml::Nodo<'_>,comprador:&xml::Nodo<'_>,numero:&str,fecha:&str,clave:&str,hoy:&str)->String {
+    let factura=Factura{numero:numero.into(),fecha:fecha.into(),cliente:None,tercero:String::new(),subtotal:100,impuesto:15,total:115,autorizado:String::new()};
+    let linea=Linea{id:0,descripcion:"AJUSTE DE CERTIFICACION".into(),cantidad:1000,precio:10000,tasa:1500,base:100,iva:15,producto:None,bodega:None,operacion:None};
+    let acreditada=Acreditada{origen:&linea,cantidad:200,cantidad_previa:0,base:20,iva:3,codigo:"CERT01".into(),tarifa:"4".into()};
+    generar_xml(emisor,comprador,&factura,clave,hoy,"PRUEBA DE CERTIFICACION",&[acreditada],20,23)
+}
+
 fn generar_xml(
     emisor: &xml::Nodo<'_>,
     comprador: &xml::Nodo<'_>,
@@ -778,6 +792,9 @@ pub(super) fn aplicar(db: &mut Conexion, s: &Sesion, nota: u64) -> Result<(), Er
             .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
         let mut fiscal: Value = serde_json::from_str(fiscal.as_deref().unwrap_or("null")).map_err(|_|Error::Base)?;
         if fiscal["nota_credito_aplicada"] != "0" { return Ok(()); }
+        if !super::sri::estados(db,a.empresa,&[nota])?.get(&nota).is_some_and(|(estado,_)|estado=="AUTORIZADO") {
+            return Err(Error::Conflicto("La nota debe estar autorizada y vigente en el SRI."));
+        }
         let autorizado: String = db.exec_first("SELECT xml_autorizado FROM com_sri_consultas WHERE id_empresa=? AND id_documento=? AND estado='AUTORIZADO' AND xml_autorizado IS NOT NULL ORDER BY id DESC LIMIT 1",(a.empresa,nota))?
             .ok_or(Error::Conflicto("Espera la autorización del SRI antes de aplicar la nota de crédito."))?;
         let f = factura(db,&a,id,true)?;

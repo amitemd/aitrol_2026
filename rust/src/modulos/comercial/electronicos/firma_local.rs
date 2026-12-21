@@ -166,8 +166,12 @@ fn estado_local(
         (ambito.empresa, id),
     )?;
     let ambiente = ambiente(d);
-    let estado = if d.anulado {
+    let estado = if d.anulado || d.estado.as_deref()==Some("ANULADO") {
         "anulada"
+    } else if d.estado.as_deref()==Some("PENDIENTE_ANULAR") {
+        "pendiente_anulacion"
+    } else if d.estado.as_deref()==Some("VIGENCIA_NO_AUTORIZADO") {
+        "no_autorizada"
     } else if ambiente.is_none() {
         "sin_datos_fiscales"
     } else if d.autorizado() {

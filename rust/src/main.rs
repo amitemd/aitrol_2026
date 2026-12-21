@@ -56,6 +56,9 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         Some(comando) if comando == "consultar-persona" && argumentos.next().is_none() => {
             personas::consultar(io::stdin().lock(), io::stdout().lock())?;
         }
+        Some(comando) if comando == "homologar-sri" => {
+            modulos::comercial::homologar_sri(argumentos, io::stdin().lock(), io::stdout().lock())?;
+        }
         Some(comando) if comando == "catastro-sri" => {
             catastro_sri::ejecutar(argumentos)?;
         }

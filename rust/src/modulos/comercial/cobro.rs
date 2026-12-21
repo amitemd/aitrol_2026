@@ -50,8 +50,8 @@ pub(super) fn cartera(
         .map(|(id, ajuste_documentos, acreditado)| (id, CarteraVenta { ajuste_documentos, acreditado, cobrado: 0 }))
         .collect();
     if existe(db, "cb_operaciones", Some("id_sucursal"))? {
-        let cobros:Vec<(u64,u64)>=db.exec(format!("SELECT op.id_factura_venta,CAST(SUM(op.importe) AS {entero})
-            FROM cb_operaciones op WHERE op.id_empresa=? AND op.id_sucursal=? AND op.id_factura_venta IN ({marcas}) AND op.tipo='ingreso'
+        let cobros:Vec<(u64,u64)>=db.exec(format!("SELECT op.id_factura_venta,CAST(SUM(CASE WHEN op.tipo='ingreso' THEN CAST(op.importe AS {entero}) ELSE -CAST(op.importe AS {entero}) END) AS {entero})
+            FROM cb_operaciones op WHERE op.id_empresa=? AND op.id_sucursal=? AND op.id_factura_venta IN ({marcas}) AND op.tipo IN ('ingreso','egreso')
             AND NOT EXISTS(SELECT 1 FROM cb_operaciones r WHERE r.id_empresa=op.id_empresa AND r.id_reversa_de=op.id)
             GROUP BY op.id_factura_venta"),valores())?;
         for (id, importe) in cobros {
@@ -106,6 +106,12 @@ pub(super) fn guardar(
     hoy: &str,
     datos: &Value,
 ) -> Result<Option<u64>, Error> {
+    db.escritura(|db|guardar_en_transaccion(db,ambito,documento,usuario,hoy,datos))
+}
+
+pub(super) fn guardar_en_transaccion(
+    db:&mut Conexion,ambito:&Ambito,documento:u64,usuario:u64,hoy:&str,datos:&Value,
+)->Result<Option<u64>,Error>{
     let datos = datos
         .as_object()
         .ok_or_else(|| campo("importe", "Completa los datos del cobro."))?;
@@ -126,7 +132,7 @@ pub(super) fn guardar(
             "Elige una fecha válida hasta el día de hoy.",
         ));
     }
-    db.escritura(|db| {
+    {
         bloquear_contexto(db,ambito)?;
         let empresa=ambito.empresa;
         let sucursal=ambito.sucursal;
@@ -205,5 +211,5 @@ pub(super) fn guardar(
             (saldo_nuevo,usuario,empresa,cuenta))?;
         publicar_cobro(db,empresa,usuario,operacion,fecha,&concepto,monto,efectivo,cliente)?;
         Ok(Some(operacion))
-    })
+    }
 }

@@ -30,7 +30,10 @@ pub(super) fn estado_sri(estado: &str) -> &str {
         "RECEPCION_RECHAZADA" => "Rechazada en recepción",
         "RECEPCION_INCIERTA" => "Recepción por confirmar",
         "AUTORIZADO" => "Autorizado",
-        "NO_AUTORIZADO" => "No autorizado",
+        "ANULADO" => "Anulado por el SRI",
+        "PENDIENTE_ANULAR" => "Pendiente de anulación",
+        "VIGENCIA_ERROR" => "No se pudo confirmar la vigencia",
+        "VIGENCIA_NO_AUTORIZADO" | "NO_AUTORIZADO" => "No autorizado",
         "PENDIENTE" => "Pendiente de consulta",
         "SIN_RESPUESTA" => "Sin registro en el SRI",
         "EN_PROCESO" => "En proceso",
@@ -77,17 +80,19 @@ pub(super) async fn detalle(
             return sesion.pagina(db,"Generar guía de remisión",MENU,&html);
         }
         let (origen,destino,transportista,identificacion,placa,inicio,fin,ruta)=transporte;
-        let (remitente, bodega, bodega_destino, producto, cantidad, motivo, referencia, tipo, factura, generado): (String,String,String,String,u64,String,Option<String>,String,Option<u64>,Option<String>) =
+        let (remitente, bodega, bodega_destino, producto, cantidad, motivo, referencia, tipo, factura, devolucion, generado): (String,String,String,String,u64,String,Option<String>,String,Option<u64>,Option<u64>,Option<String>) =
             db.exec_first(format!("SELECT CONCAT(e.razon_social,' · ',e.ruc),CONCAT(b.codigo,' · ',b.nombre),
                 CASE WHEN d.id IS NULL THEN '' ELSE CONCAT(d.codigo,' · ',d.nombre) END,CONCAT(p.codigo,' · ',p.nombre),o.cantidad,o.motivo,o.referencia,
                 o.tipo,(SELECT l.id_documento FROM com_lineas l JOIN com_documentos f ON f.id_empresa=l.id_empresa AND f.id=l.id_documento
                   WHERE l.id_empresa=o.id_empresa AND l.id_operacion=o.id AND f.modulo='ventas' AND f.tipo='documentos' LIMIT 1),
+                (SELECT l.id_documento FROM com_lineas l JOIN com_documentos f ON f.id_empresa=l.id_empresa AND f.id=l.id_documento
+                  WHERE l.id_empresa=o.id_empresa AND l.id_operacion=o.id AND f.modulo='compras' AND f.tipo='notas-credito' LIMIT 1),
                 g.xml_generado {GUIA}"),
             (contexto.empresa,id,contexto.sucursal,contexto.sucursal))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
         let cantidad = format!("{}.{:03}", cantidad/1000, cantidad%1000);
         let estado = estado_sri(sri.as_deref().unwrap_or_default());
         let traslado=tipo=="transferencia";
-        let origen_documento=if traslado {format!("Transferencia N.º {id}")} else {format!("Despacho de venta N.º {}",factura.unwrap_or(id))};
+        let origen_documento=if traslado {format!("Transferencia N.º {id}")} else if let Some(nota)=devolucion {format!("Devolución de compra N.º {nota}")} else {format!("Despacho de venta N.º {}",factura.unwrap_or(id))};
         let mut datos = format!(r#"<p><strong>{}</strong></p><p>{}</p><dl class="guia-datos">"#,e(estado),e(&origen_documento));
         for (nombre, valor) in [
             ("Número",numero.as_deref().unwrap_or("Sin número")), ("Remitente",&remitente),
@@ -105,7 +110,7 @@ pub(super) async fn detalle(
         if !traslado {
             if let Some(raiz)=generado.as_deref().and_then(|v|crate::modulos::comercial::xml::leer(v).ok()) {
                 if let Some(destino)=raiz.hijo("destinatarios").and_then(|v|v.hijo("destinatario")) {
-                    write!(datos,"<p><strong>Destinatario</strong> {} · {}</p><p><strong>Factura</strong> {}</p>",
+                    write!(datos,"<p><strong>Destinatario</strong> {} · {}</p><p><strong>Comprobante de sustento</strong> {}</p>",
                         e(destino.valor("razonSocialDestinatario")),e(destino.valor("identificacionDestinatario")),e(destino.valor("numDocSustento"))).unwrap();
                     if let Some(detalles)=destino.hijo("detalles") {
                         datos.push_str("<h2 class=\"h5\">Mercadería</h2><ul>");
@@ -133,6 +138,8 @@ pub(super) async fn detalle(
         }
         let (volver,etiqueta)=if let Some(factura)=factura.filter(|_|!traslado) {
             (format!("/ventas/documentos/{factura}"),"Volver a la factura".to_owned())
+        } else if let Some(nota)=devolucion {
+            (format!("/compras/notas-credito/{nota}"),"Volver a la devolución".to_owned())
         } else {(format!("{MOVIMIENTOS}/{id}"),format!("Volver al traslado #{id}"))};
         let mut html = format!(r#"{estilo}<div class="container-fluid py-3"><a href="{volver}">{etiqueta}</a>
             <h1 class="h3 mt-3">Guía de remisión</h1><div class="card"><div class="card-body">{datos}"#);

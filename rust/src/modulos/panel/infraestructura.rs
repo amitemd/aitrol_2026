@@ -264,6 +264,15 @@ impl Cuenta {
             (administrador || !opcion.solo_administrador)
                 && opcion.ruta.as_deref().is_none_or(|ruta| self.muestra(ruta))
         });
+        if self.empresa.is_some_and(|e|!e.configuracion_inicial_pendiente)
+            && self.permiso("ventas.documentos.index","escribir")
+            && self.permiso("caja-bancos.movimientos.index","escribir")
+            && !opciones.iter().any(|opcion|opcion.ruta.as_deref()==Some("ventas.pos.index"))
+        {
+            if let Some(padre)=opciones.iter().find(|opcion|opcion.ruta.as_deref()==Some("ventas.documentos.index")).and_then(|opcion|opcion.padre) {
+                opciones.push(Opcion{id:4_294_967_000,padre:Some(padre),nombre:"Punto de venta".into(),ruta:Some("ventas.pos.index".into()),icono:Some("bi-shop".into()),solo_administrador:false});
+            }
+        }
         if !administrador
             || self
                 .empresa

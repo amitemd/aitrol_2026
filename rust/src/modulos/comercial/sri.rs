@@ -244,11 +244,11 @@ pub(super) struct Vigencia {
     pub fecha: String,
 }
 
-pub(super) fn consultar_vigencia(clave: &str) -> (Option<Vigencia>, Intercambio) {
+pub(super) fn consultar_vigencia(clave: &str, #[cfg(test)] simulador: Option<&crate::nativo::SimuladorSri>) -> (Option<Vigencia>, Intercambio) {
     let consulta = format!(
         r#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:sri="http://ec.gob.sri.ws.consultas"><soap:Body><sri:consultarEstadoAutorizacionComprobante><claveAcceso>{clave}</claveAcceso></sri:consultarEstadoAutorizacionComprobante></soap:Body></soap:Envelope>"#
     );
-    let respuesta = solicitar(clave, "ConsultaComprobante", &consulta, #[cfg(test)] None);
+    let respuesta = solicitar(clave, "ConsultaComprobante", &consulta, #[cfg(test)] simulador);
     let vigencia = respuesta.cuerpo_exitoso().and_then(|cuerpo| interpretar_vigencia(cuerpo, clave));
     (vigencia, respuesta)
 }
@@ -529,6 +529,11 @@ mod pruebas {
     }
 }
 
+// La vigencia fiscal prevalece sobre una autorización histórica y sobre las consultas fallidas.
+pub(in crate::modulos) const PRIORIDAD_ESTADO: &str = "CASE WHEN c.estado='ANULADO' THEN 0
+    WHEN c.estado IN ('AUTORIZADO','PENDIENTE_ANULAR','VIGENCIA_NO_AUTORIZADO') THEN 1
+    WHEN c.estado='VIGENCIA_ERROR' THEN 3 ELSE 2 END,c.id DESC";
+
 pub(super) fn estados(
     db: &mut Conexion,
     empresa: u64,
@@ -545,11 +550,11 @@ pub(super) fn estados(
             .collect(),
     );
     let filas:Vec<(u64,String,bool)>=db.exec(format!("SELECT c.id_documento,c.estado,c.xml_autorizado IS NOT NULL AND c.xml_autorizado<>''
-        FROM com_sri_consultas c WHERE c.id_empresa=? AND c.id_documento IN ({marcas}) ORDER BY c.id DESC"),valores)?;
+        FROM com_sri_consultas c WHERE c.id_empresa=? AND c.id_documento IN ({marcas}) ORDER BY {PRIORIDAD_ESTADO}"),valores)?;
     let mut estados = BTreeMap::new();
     for (id, estado, xml) in filas {
         let valor = estados.entry(id).or_insert_with(|| (estado.clone(), false));
-        if xml && estado == "AUTORIZADO" { *valor=(estado,true); }
+        if xml && estado == "AUTORIZADO" { valor.1 = true; }
     }
     Ok(estados)
 }
@@ -557,12 +562,14 @@ pub(super) fn estados(
 pub(super) fn etiqueta(estado: &str) -> (&str, &str) {
     match estado {
         "PENDIENTE" => ("Pendiente de consulta", "text-bg-secondary"),
+        "XML_RECIBIDO" => ("XML recibido", "text-bg-info"),
         "PENDIENTE_FIRMA" => ("Pendiente de firma", "text-bg-secondary"),
         "FIRMADO" => ("XML firmado", "text-bg-info"),
         "SIN_RESPUESTA" => ("Sin registro en el SRI", "text-bg-secondary"),
         "EN_PROCESO" => ("En proceso", "text-bg-warning"),
         "ERROR" => ("Consulta fallida", "text-bg-warning"),
-        "NO_AUTORIZADO" => ("No autorizado", "text-bg-danger"),
+        "NO_AUTORIZADO" | "VIGENCIA_NO_AUTORIZADO" => ("No autorizado", "text-bg-danger"),
+        "VIGENCIA_ERROR" => ("No se pudo confirmar la vigencia", "text-bg-warning"),
         "AUTORIZADO" => ("Autorizado", "text-bg-success"),
         "ANULADO" => ("Anulado por el SRI", "text-bg-danger"),
         "PENDIENTE_ANULAR" => ("Pendiente de anulación", "text-bg-warning"),
@@ -673,6 +680,10 @@ pub(super) fn xml(db: &mut Conexion, empresa: u64, id: u64) -> mysql::Result<Res
 }
 
 pub(super) fn pdf(db: &mut Conexion, empresa: u64, id: u64) -> mysql::Result<Response> {
+    if !estados(db,empresa,&[id])?.get(&id).is_some_and(|(estado,_)|estado=="AUTORIZADO")
+        || db.exec_first::<bool,_>("SELECT anulado_at IS NOT NULL FROM com_documentos WHERE id_empresa=? AND id=?",(empresa,id))?!=Some(false) {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    }
     let autorizado: Option<String> = db.exec_first("SELECT xml_autorizado FROM com_sri_consultas WHERE id_empresa=? AND id_documento=?
         AND estado='AUTORIZADO' AND xml_autorizado IS NOT NULL ORDER BY id DESC LIMIT 1",(empresa,id))?;
     Ok(autorizado.as_deref().and_then(super::ride::generar).map(respuesta_pdf).unwrap_or_else(||StatusCode::NOT_FOUND.into_response()))

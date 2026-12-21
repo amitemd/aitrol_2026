@@ -60,9 +60,9 @@ facturas AS (
       AND (d.tipo <> 'notas-credito' OR {nota_aplicada})
       AND (d.tipo <> 'notas-debito' OR {debito_aplicado})
     UNION ALL
-    SELECT op.id_factura_venta, op.fecha, 'cobro', COALESCE(op.referencia, op.concepto), op.importe
+    SELECT op.id_factura_venta, op.fecha, CASE WHEN op.tipo='egreso' THEN 'reembolso' ELSE 'cobro' END, COALESCE(op.referencia, op.concepto), op.importe
     FROM cb_operaciones op JOIN facturas f ON f.id = op.id_factura_venta CROSS JOIN cfg
-    WHERE op.id_empresa = cfg.empresa AND op.id_sucursal = cfg.sucursal AND op.tipo = 'ingreso' AND op.fecha <= cfg.corte
+    WHERE op.id_empresa = cfg.empresa AND op.id_sucursal = cfg.sucursal AND op.tipo IN ('ingreso','egreso') AND op.fecha <= cfg.corte
       AND NOT EXISTS (SELECT 1 FROM cb_operaciones r WHERE r.id_empresa = op.id_empresa
           AND r.id_reversa_de = op.id AND r.fecha <= cfg.corte)
 ), ajustes AS (
@@ -70,7 +70,7 @@ facturas AS (
            SUM(CASE WHEN tipo = 'notas-debito' THEN importe ELSE 0 END) AS debitos,
            SUM(CASE WHEN tipo = 'notas-credito' THEN importe ELSE 0 END) AS creditos,
            SUM(CASE WHEN tipo = 'retenciones' THEN importe ELSE 0 END) AS retenido,
-           SUM(CASE WHEN tipo = 'cobro' THEN importe ELSE 0 END) AS cobrado
+           SUM(CASE WHEN tipo = 'cobro' THEN CAST(importe AS {entero}) WHEN tipo = 'reembolso' THEN -CAST(importe AS {entero}) ELSE 0 END) AS cobrado
     FROM movimientos GROUP BY factura
 ), saldos AS (
     SELECT f.*, COALESCE(a.debitos,0) AS debitos, COALESCE(a.creditos,0) AS creditos,
@@ -334,6 +334,7 @@ pub(super) fn reporte(
                     "notas-debito" => "Nota de débito",
                     "notas-credito" => "Nota de crédito",
                     "retenciones" => "Retención",
+                    "reembolso" => "Reembolso",
                     _ => "Cobro",
                 };
                 write!(movimientos.entry(id).or_default(), r#"<li class="mb-1"><span class="text-body-secondary">{fecha}</span> {etiqueta} · {} · {}</li>"#,

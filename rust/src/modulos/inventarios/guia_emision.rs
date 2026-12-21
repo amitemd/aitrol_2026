@@ -66,6 +66,7 @@ type FilaTransporte = (
     String,
 );
 
+#[derive(Clone)]
 struct DestinoGuia {
     identificacion: Option<String>,
     nombre: Option<String>,
@@ -297,6 +298,11 @@ fn despachos(
             (contexto.empresa, contexto.sucursal, factura),
         )?
         .ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+    let prioridad=crate::modulos::comercial::PRIORIDAD_ESTADO_SRI;
+    let estado:Option<String>=db.exec_first(format!("SELECT c.estado FROM com_sri_consultas c WHERE c.id_empresa=? AND c.id_documento=? ORDER BY {prioridad} LIMIT 1"),(contexto.empresa,factura))?;
+    if estado.as_deref()!=Some("AUTORIZADO") {
+        return Err(Error::Conflicto("La factura de venta debe estar autorizada y vigente en el SRI."));
+    }
     let invalida = || Error::Conflicto("La factura de venta debe tener un XML autorizado válido.");
     let autorizacion = autorizacion.ok_or_else(invalida)?;
     let raiz = leer(&autorizacion).map_err(|_| invalida())?;
@@ -329,6 +335,16 @@ fn despachos(
         ));
     }
     let direccion = comprador.valor("direccionComprador").to_owned();
+    let destinatario=DestinoGuia{
+        identificacion:Some(identificacion.to_owned()),nombre:Some(nombre.to_owned()),
+        motivo:"Venta de mercadería".into(),establecimiento:None,
+        sustento:Some((numero.clone(),clave.to_owned(),fecha)),
+    };
+    let grupos=agrupar_despachos(db,contexto,factura,destinatario)?;
+    Ok((numero,direccion,grupos))
+}
+
+fn agrupar_despachos(db:&mut Conexion,contexto:Contexto,documento:u64,destinatario:DestinoGuia)->Result<BTreeMap<u64,Despacho>,Error> {
     type Fila = (
         u64,
         u64,
@@ -351,10 +367,10 @@ fn despachos(
          JOIN inv_productos p ON p.id_empresa=o.id_empresa AND p.id=o.id_producto
          WHERE l.id_empresa=? AND l.id_documento=? AND b.id_sucursal=? AND o.tipo='salida'
          AND o.id_producto=l.id_producto AND o.cantidad=l.cantidad ORDER BY b.id,o.id",
-        (contexto.empresa,factura,contexto.sucursal))?;
+        (contexto.empresa,documento,contexto.sucursal))?;
     let (esperadas,unicas):(u64,u64)=db.exec_first(
         "SELECT COUNT(*),COUNT(DISTINCT id_operacion) FROM com_lineas WHERE id_empresa=? AND id_documento=? AND id_operacion IS NOT NULL",
-        (contexto.empresa,factura))?.ok_or(Error::Base)?;
+        (contexto.empresa,documento))?.ok_or(Error::Base)?;
     if esperadas != filas.len() as u64 || unicas != esperadas {
         return Err(Error::Conflicto(
             "Hay movimientos de inventario que requieren revisión antes de emitir la guía.",
@@ -371,13 +387,7 @@ fn despachos(
                 establecimiento: estab,
                 punto,
                 direccion_establecimiento: partida,
-                destinatario: DestinoGuia {
-                    identificacion: Some(identificacion.to_owned()),
-                    nombre: Some(nombre.to_owned()),
-                    motivo: "Venta de mercadería".into(),
-                    establecimiento: None,
-                    sustento: Some((numero.clone(), clave.to_owned(), fecha.clone())),
-                },
+                destinatario: destinatario.clone(),
                 productos: Vec::new(),
             },
         });
@@ -385,10 +395,43 @@ fn despachos(
     }
     if grupos.is_empty() {
         return Err(Error::Conflicto(
-            "La factura no tiene salidas de inventario en la sucursal seleccionada.",
+            "El documento no tiene salidas de inventario en la sucursal seleccionada.",
         ));
     }
-    Ok((numero, direccion, grupos))
+    Ok(grupos)
+}
+
+fn devoluciones(db:&mut Conexion,contexto:Contexto,nota:u64)->Result<(String,String,BTreeMap<u64,Despacho>),Error> {
+    let fecha=db.sql("CAST(f.fecha AS CHAR)","CAST(f.fecha AS TEXT)");
+    let (numero,origen,numero_factura,fecha_factura,datos,ruc,nombre,direccion):(String,u64,String,String,Option<String>,String,String,Option<String>)=
+        db.exec_first(format!("SELECT n.numero,f.id,f.numero,{fecha},f.datos_factura,p.identificacion,p.nombre,p.direccion
+        FROM com_documentos n JOIN com_documentos f ON f.id_empresa=n.id_empresa AND f.id=n.id_documento_origen AND f.id_sucursal=n.id_sucursal
+        JOIN erp_proveedores p ON p.id_empresa=n.id_empresa AND p.id=n.id_proveedor AND p.id=f.id_proveedor
+        WHERE n.id_empresa=? AND n.id_sucursal=? AND n.id=? AND n.modulo='compras' AND n.tipo='notas-credito' AND n.anulado_at IS NULL
+        AND f.modulo='compras' AND f.tipo='documentos' AND f.anulado_at IS NULL
+        AND EXISTS(SELECT 1 FROM co_asientos a WHERE a.id_empresa=n.id_empresa AND a.origen='comercial.documento' AND a.id_origen=n.id AND NOT EXISTS(SELECT 1 FROM co_asientos r WHERE r.id_empresa=a.id_empresa AND r.id_reversa_de=a.id))
+        AND EXISTS(SELECT 1 FROM com_lineas l WHERE l.id_empresa=n.id_empresa AND l.id_documento=n.id AND l.id_linea_recepcion IS NOT NULL)"),
+        (contexto.empresa,contexto.sucursal,nota))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
+    let prioridad=crate::modulos::comercial::PRIORIDAD_ESTADO_SRI;
+    for documento in [origen,nota] {
+        let estado:Option<String>=db.exec_first(format!("SELECT c.estado FROM com_sri_consultas c WHERE c.id_empresa=? AND c.id_documento=? ORDER BY {prioridad} LIMIT 1"),(contexto.empresa,documento))?;
+        if matches!(estado.as_deref(),Some("ANULADO"|"PENDIENTE_ANULAR"|"VIGENCIA_NO_AUTORIZADO")) {
+            return Err(Error::Conflicto("Revisa la vigencia fiscal de los documentos relacionados con la devolución."));
+        }
+    }
+    let fiscal:Value=datos.as_deref().and_then(|v|serde_json::from_str(v).ok()).unwrap_or_default();
+    let clave=fiscal["clave_acceso"].as_str().or_else(||aitrol::fiscal::clave_de_acceso(&numero_factura))
+        .and_then(aitrol::fiscal::clave_de_acceso).filter(|clave|clave.get(8..10)==Some("01") && clave.get(10..23)==Some(ruc.as_str())
+            && aitrol::fiscal::verificador(&clave[..48])==Some(clave.as_bytes()[48]-b'0'))
+        .ok_or(Error::Conflicto("Registra la clave de acceso de la factura electrónica del proveedor antes de emitir la guía de devolución."))?;
+    let serie=[&clave[24..27],&clave[27..30],&clave[30..39]].join("-");
+    if (numero_factura!=serie && numero_factura!=clave) || !fecha_iso_valida(&fecha_factura) ||
+        format!("{}{}{}",&fecha_factura[8..],&fecha_factura[5..7],&fecha_factura[..4])!=&clave[..8] {
+        return Err(Error::Conflicto("La clave de acceso no coincide con la numeración y fecha de la compra."));
+    }
+    let destinatario=DestinoGuia{identificacion:Some(ruc),nombre:Some(nombre),motivo:"Devolución de mercadería a proveedor".into(),
+        establecimiento:None,sustento:Some((serie,clave.to_owned(),fecha_factura))};
+    Ok((numero,direccion.unwrap_or_default(),agrupar_despachos(db,contexto,nota,destinatario)?))
 }
 
 fn validar_despacho(db: &mut Conexion, contexto: Contexto, factura: u64) -> Result<(), Error> {
@@ -411,24 +454,26 @@ fn validar_despacho(db: &mut Conexion, contexto: Contexto, factura: u64) -> Resu
     Ok(())
 }
 
-pub(super) async fn formulario_venta(
-    State(estado): State<Estado>,
-    headers: HeaderMap,
-    Path(registro): Path<String>,
-    Query(consulta): Query<HashMap<String, String>>,
-) -> Response {
+pub(super) async fn formulario_venta(State(estado): State<Estado>,headers:HeaderMap,Path(registro):Path<String>,Query(consulta):Query<HashMap<String,String>>)->Response {
+    formulario_despacho(estado,headers,registro,consulta,false).await
+}
+pub(super) async fn formulario_devolucion(State(estado): State<Estado>,headers:HeaderMap,Path(registro):Path<String>,Query(consulta):Query<HashMap<String,String>>)->Response {
+    formulario_despacho(estado,headers,registro,consulta,true).await
+}
+async fn formulario_despacho(estado:Estado,headers:HeaderMap,registro:String,consulta:HashMap<String,String>,devolucion:bool)->Response {
     administracion::ejecutar(estado,headers,Acceso::Operativo(PERMISO,"escribir"),false,move|db,sesion|{
-        if !sesion.cuenta.permiso("ventas.documentos.index","leer") {
+        let (permiso,base,etiqueta)=if devolucion {("compras.notas-credito.index","/compras/notas-credito","Devolución")} else {("ventas.documentos.index","/ventas/documentos","Factura")};
+        if !sesion.cuenta.permiso(permiso,"leer") {
             return Err(Error::Estado(StatusCode::FORBIDDEN));
         }
         let factura=id(&registro)?;
         let contexto=contexto(&sesion)?;
-        let (numero,direccion,mut grupos)=despachos(db,contexto,factura)?;
-        let ruta=format!("/ventas/documentos/{factura}/guia-remision");
+        let (numero,direccion,mut grupos)=if devolucion {devoluciones(db,contexto,factura)?} else {despachos(db,contexto,factura)?};
+        let ruta=format!("{base}/{factura}/guia-remision");
         let bodega=consulta.get("bodega").and_then(|v|v.parse::<u64>().ok())
             .or_else(||(grupos.len()==1).then(||*grupos.keys().next().unwrap()));
-        let mut html=format!(r#"<div class="container-fluid py-3"><a href="/ventas/documentos/{factura}">Volver a la factura</a>
-            <h1 class="h3 mt-3">Guía de remisión</h1><p>Factura {}</p><div class="card"><div class="card-body">"#,e(&numero));
+        let mut html=format!(r#"<div class="container-fluid py-3"><a href="{base}/{factura}">Volver al documento</a>
+            <h1 class="h3 mt-3">Guía de remisión</h1><p>{etiqueta} {}</p><div class="card"><div class="card-body">"#,e(&numero));
         let Some(bodega)=bodega else {
             html.push_str("<h2 class=\"h5\">Selecciona la bodega de salida</h2>");
             for (bodega,despacho) in grupos {
@@ -442,7 +487,7 @@ pub(super) async fn formulario_venta(
         if despacho.guia {
             return Ok(Redirect::to(&format!("{MOVIMIENTOS}/{}/guia-remision",despacho.ancla)).into_response());
         }
-        validar_despacho(db,contexto,factura)?;
+        if !devolucion { validar_despacho(db,contexto,factura)?; }
         let destinatario=&despacho.carga.destinatario;
         write!(html,"<h2 class=\"h5\">{} · {}</h2><p>{}</p><ul>",
             e(&despacho.bodega),e(destinatario.nombre.as_deref().unwrap_or_default()),e(destinatario.identificacion.as_deref().unwrap_or_default())).unwrap();
@@ -457,12 +502,13 @@ pub(super) async fn formulario_venta(
     }).await
 }
 
-pub(super) async fn guardar_venta(
-    State(estado): State<Estado>,
-    headers: HeaderMap,
-    Path(registro): Path<String>,
-    request: Request,
-) -> Response {
+pub(super) async fn guardar_venta(State(estado): State<Estado>,headers:HeaderMap,Path(registro):Path<String>,request:Request)->Response {
+    guardar_despacho(estado,headers,registro,request,false).await
+}
+pub(super) async fn guardar_devolucion(State(estado): State<Estado>,headers:HeaderMap,Path(registro):Path<String>,request:Request)->Response {
+    guardar_despacho(estado,headers,registro,request,true).await
+}
+async fn guardar_despacho(estado:Estado,headers:HeaderMap,registro:String,request:Request,devolucion:bool)->Response {
     let datos = match administracion::datos(request).await {
         Ok(v) => v,
         Err(r) => return r,
@@ -470,18 +516,17 @@ pub(super) async fn guardar_venta(
     let config = (estado.fiscal.ambiente, estado.inicio_guia_remision);
     let proyecto = estado.raiz_proyecto.clone();
     administracion::ejecutar(estado,headers,Acceso::Operativo(PERMISO,"escribir"),true,move|db,sesion|{
-        if !sesion.cuenta.permiso("ventas.documentos.index","leer") {
-            return Err(Error::Estado(StatusCode::FORBIDDEN));
-        }
+        let permiso=if devolucion {"compras.notas-credito.index"} else {"ventas.documentos.index"};
+        if !sesion.cuenta.permiso(permiso,"leer") { return Err(Error::Estado(StatusCode::FORBIDDEN)); }
         let factura=id(&registro)?;
         let contexto=contexto(&sesion)?;
         let bodega=datos["id_bodega"].as_u64().or_else(||datos["id_bodega"].as_str()?.parse().ok())
             .ok_or(Error::Campo("id_bodega","Selecciona una bodega de salida."))?;
         let ancla=transaccion_empresa(db,contexto.empresa,|db|{
-            let (_,_,mut grupos)=despachos(db,contexto,factura)?;
+            let (_,_,mut grupos)=if devolucion {devoluciones(db,contexto,factura)?} else {despachos(db,contexto,factura)?};
             let despacho=grupos.remove(&bodega).ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
             if !despacho.guia {
-                validar_despacho(db,contexto,factura)?;
+                if !devolucion { validar_despacho(db,contexto,factura)?; }
                 emitir(db,contexto,despacho.ancla,config,Transporte::validar(&datos)?,despacho.carga,false,&proyecto)?;
             }
             Ok(despacho.ancla)
@@ -669,6 +714,22 @@ fn campos(xml: &mut String, campos: &[(&str, &str)]) -> Result<(), Error> {
         write!(xml, "<{nombre}>{}</{nombre}>", e(valor)).unwrap();
     }
     Ok(())
+}
+
+pub(in crate::modulos) fn ejemplo_certificacion(
+    emisor:&crate::modulos::comercial::xml::Nodo<'_>,
+    comprador:&crate::modulos::comercial::xml::Nodo<'_>,
+    numero:&str,clave_sustento:&str,fecha_sustento:&str,hoy:&str,documento:&IdentidadElectronica,
+)->Result<String,Error> {
+    let clave=&documento.clave_acceso;
+    let fiscal=Emisor{ruc:emisor.valor("ruc"),razon:emisor.valor("razonSocial"),comercial:None,dir_matriz:emisor.valor("dirMatriz"),
+        dir_establecimiento:emisor.valor("dirMatriz"),ambiente:1,establecimiento:&clave[24..27],punto:&clave[27..30],
+        secuencial:clave[30..39].parse().map_err(|_|Error::Base)?};
+    let transporte=Transporte{origen:"DOMICILIO DE CERTIFICACION",destino:"DESTINO DE CERTIFICACION",nombre:emisor.valor("razonSocial"),
+        identificacion:emisor.valor("ruc"),placa:"ABC1234".into(),ruta:"RECORRIDO DE CERTIFICACION",inicio:hoy,fin:hoy,tipo:"04",obligado:None,especial:None};
+    let destino=DestinoGuia{identificacion:Some(comprador.valor("identificacionComprador").into()),nombre:Some(comprador.valor("razonSocialComprador").into()),
+        motivo:"PRUEBA CERTIFICACION - VENTA".into(),establecimiento:None,sustento:Some((numero.into(),clave_sustento.into(),fecha_sustento.into()))};
+    xml(documento,&fiscal,&transporte,&destino,&[("CERT01".into(),"MERCADERIA DE CERTIFICACION".into(),1000)])
 }
 
 fn xml(

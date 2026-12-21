@@ -98,8 +98,8 @@ pub(super) async fn detalle(
         let guia = format!("{MOVIMIENTOS}/{id}/guia-remision");
         let clase = match codigo {
             "AUTORIZADO" => "text-bg-success",
-            "ANULADA_INTERNA" | "RECEPCION_RECHAZADA" | "NO_AUTORIZADO" => "text-bg-danger",
-            "PENDIENTE_FIRMA" | "RECEPCION_INCIERTA" => "text-bg-warning",
+            "ANULADO" | "ANULADA_INTERNA" | "RECEPCION_RECHAZADA" | "VIGENCIA_NO_AUTORIZADO" | "NO_AUTORIZADO" => "text-bg-danger",
+            "PENDIENTE_ANULAR" | "VIGENCIA_ERROR" | "PENDIENTE_FIRMA" | "RECEPCION_INCIERTA" => "text-bg-warning",
             _ => "text-bg-secondary",
         };
         let mut html = format!(r#"<div class="container-fluid py-3"><a href="{guia}">Volver a la guía</a>
@@ -124,9 +124,12 @@ pub(super) async fn detalle(
             write!(html,r#"<a class="btn btn-outline-primary ms-2" href="{guia}/archivo/firmado">XML firmado</a>"#).unwrap();
         }
         if autorizado {
-            write!(html,r#"<a class="btn btn-outline-primary ms-2" href="{guia}/archivo/autorizado">XML autorizado</a><a class="btn btn-outline-primary ms-2" href="{guia}/archivo/pdf?descargar=1">Descargar RIDE PDF</a>"#).unwrap();
+            write!(html,r#"<a class="btn btn-outline-primary ms-2" href="{guia}/archivo/autorizado">XML de autorización</a>"#).unwrap();
+            if codigo=="AUTORIZADO" {
+                write!(html,r#"<a class="btn btn-outline-primary ms-2" href="{guia}/archivo/pdf?descargar=1">Descargar RIDE PDF</a>"#).unwrap();
+            }
         }
-        if xml && !autorizado && codigo!="ANULADA_INTERNA" && sesion.cuenta.permiso(PERMISO,"escribir") {
+        if xml && !autorizado && !matches!(codigo,"ANULADA_INTERNA"|"ANULADO"|"PENDIENTE_ANULAR"|"VIGENCIA_NO_AUTORIZADO") && sesion.cuenta.permiso(PERMISO,"escribir") {
             if sucursal_origen==contexto.sucursal {
                 let espera=matches!(codigo,"RECIBIDA"|"RECEPCION_CONFIRMADA"|"RECEPCION_INCIERTA"|"EN_PROCESO"|"XML_INVALIDO");
                 let renovar=matches!(codigo,"RECEPCION_RECHAZADA"|"NO_AUTORIZADO");
@@ -152,6 +155,9 @@ pub(super) async fn detalle(
             html.push_str(r#"<ul class="alert alert-info mt-3 ps-4">"#);
             for mensaje in mensajes {write!(html,"<li>{}</li>",e(&mensaje)).unwrap();}
             html.push_str("</ul>");
+        }
+        if xml && sucursal_origen==contexto.sucursal && sesion.cuenta.permiso("tributario.documentos.index","leer") {
+            write!(html,r#"<a class="btn btn-outline-primary mt-2" href="/tributario/comprobantes-electronicos/guias/{id}">Consultar vigencia y anulación fiscal</a>"#).unwrap();
         }
         if tiene_respuesta && sucursal_origen==contexto.sucursal && sesion.cuenta.permiso("tributario.documentos.index","leer") {
             write!(html,r#"<a class="btn btn-sm btn-outline-secondary mt-2" href="/tributario/comprobantes-electronicos/guias/{id}/respuesta-sri/0" target="_blank" rel="noopener">Ver respuesta original del SRI</a>"#).unwrap();

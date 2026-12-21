@@ -15,6 +15,7 @@ use crate::{
 };
 
 pub const RUTA_VENTA: &str = "/ventas/documentos";
+pub(super) const LIMITE_CONSUMIDOR_FINAL: u64 = 5_000;
 pub const TARIFAS: [(u64, u64); 8] = [
     (0, 0),
     (2, 12),
@@ -44,7 +45,7 @@ pub struct Guardada {
 
 struct Factura<'a> {
     fecha: &'a str,
-    cliente: u64,
+    cliente: Option<u64>,
     pago: &'a str,
     plazo: u64,
     observacion: Option<&'a str>,
@@ -76,7 +77,7 @@ struct Linea {
     operacion: Option<u64>,
 }
 
-fn validar<'a>(datos: &'a Value, ambito: &Ambito, hoy: &str) -> Result<Factura<'a>, Error> {
+fn validar<'a>(datos: &'a Value, ambito: &Ambito, hoy: &str, consumidor_final: bool) -> Result<Factura<'a>, Error> {
     let datos = datos
         .as_object()
         .ok_or_else(|| campo("factura", "Completa la factura."))?;
@@ -107,12 +108,16 @@ fn validar<'a>(datos: &'a Value, ambito: &Ambito, hoy: &str) -> Result<Factura<'
             &&fiscal::fecha_iso_valida(p)&&p>fecha&&p>=hoy=>Some((f,p)),
         _=>return Err(campo("primera_fecha","Selecciona una frecuencia y una primera fecha futura posterior a la emisión."))
     };
-    let cliente = importe(datos, "id_tercero", 0, 1, i64::MAX as u64, false)?.unwrap();
+    let cliente = importe(datos, "id_tercero", 0, 1, i64::MAX as u64, consumidor_final)?;
+    if consumidor_final && (cliente.is_some() || borrador.is_some() || recurrencia.is_some()) {
+        return Err(campo("id_tercero", "El consumidor final corresponde a una venta puntual sin cliente identificado."));
+    }
     let pago = requerido(datos, "forma_pago", 2)?;
     if !PAGOS.iter().any(|(codigo, _)| *codigo == pago) {
         return Err(campo("forma_pago", "Selecciona una forma de pago válida."));
     }
     let plazo = importe(datos, "plazo_dias", 0, 0, 3650, true)?.unwrap_or_default();
+    if consumidor_final && plazo != 0 { return Err(campo("plazo_dias", "El punto de venta a consumidor final requiere pago inmediato.")); }
     let observacion = texto(datos, "observacion", 500)?;
     let propina = match datos.get("aplicar_propina") {
         None | Some(Value::Bool(false)) => false,
@@ -235,6 +240,25 @@ pub fn guardar(
     db.escritura(|db| guardar_en_transaccion(db, ambito, usuario, hoy, fiscal, datos, proyecto))
 }
 
+fn pagos_fiscales(entrada:Option<&Value>,forma:&str,plazo:u64,total:u64)->Result<Option<Value>,Error>{
+    let Some(entrada)=entrada else{return Ok(None);};
+    let error=||campo("pagos_fiscales","Las formas de pago deben ser válidas y sumar exactamente el total de la factura.");
+    let pagos=entrada.as_array().filter(|v|(1..=8).contains(&v.len())&&plazo==0).ok_or_else(error)?;
+    let mut resultado=Vec::new();
+    let mut suma=0_u64;
+    let mut formas=BTreeSet::new();
+    for pago in pagos{
+        let campos=pago.as_object().filter(|v|v.keys().all(|k|matches!(k.as_str(),"forma_pago"|"importe"))).ok_or_else(error)?;
+        let codigo=requerido(campos,"forma_pago",2)?;
+        if !PAGOS.iter().any(|(k,_)|*k==codigo)||!formas.insert(codigo){return Err(error());}
+        let monto=importe(campos,"importe",2,1,10_000_000_000,false)?.unwrap();
+        suma=suma.checked_add(monto).ok_or_else(error)?;
+        resultado.push(json!({"forma_pago":codigo,"total_centavos":monto}));
+    }
+    if suma!=total||resultado[0]["forma_pago"]!=forma{return Err(error());}
+    Ok(Some(json!(resultado)))
+}
+
 pub(in crate::modulos) fn guardar_en_transaccion(
     db: &mut Conexion,
     ambito: &Ambito,
@@ -244,7 +268,14 @@ pub(in crate::modulos) fn guardar_en_transaccion(
     datos: &Value,
     proyecto: &Path,
 ) -> Result<Guardada, Error> {
-    let factura = validar(datos, ambito, hoy)?;
+    guardar_pos_en_transaccion(db, ambito, usuario, hoy, fiscal, datos, proyecto, false)
+}
+
+pub(super) fn guardar_pos_en_transaccion(
+    db: &mut Conexion, ambito: &Ambito, usuario: u64, hoy: &str, fiscal: Fiscal,
+    datos: &Value, proyecto: &Path, consumidor_final: bool,
+) -> Result<Guardada, Error> {
+    let factura = validar(datos, ambito, hoy, consumidor_final)?;
     let datos = datos.as_object().ok_or_else(|| campo("venta", "Completa la factura."))?;
     registrar(db, ambito, usuario, fiscal, factura, datos, proyecto)
 }
@@ -276,9 +307,10 @@ fn registrar(
             return Err(campo("borrador","La factura programada ya fue registrada o no está disponible."));
         }
     }
+    let (nombre, identificacion, tipo_sri, dir, telefono, email) = if let Some(id_cliente)=factura.cliente {
     let cliente: Option<(String, String, u64, Option<String>, Option<String>, Option<String>)> = db.exec_first(
         "SELECT TRIM(CONCAT(COALESCE(p.nombre,''),' ',COALESCE(p.apellido,''))),COALESCE(p.identificacion,''),COALESCE(p.id_tipo_identificacion,0),p.direccion,p.telefono,p.email
-         FROM erp_clientes c JOIN personas p ON p.id = c.id_persona WHERE c.id_empresa = ? AND c.id = ? AND c.activo AND c.deleted_at IS NULL FOR UPDATE", (empresa, factura.cliente)
+         FROM erp_clientes c JOIN personas p ON p.id = c.id_persona WHERE c.id_empresa = ? AND c.id = ? AND c.activo AND c.deleted_at IS NULL FOR UPDATE", (empresa, id_cliente)
     )?;
     let invalido = || {
         campo(
@@ -291,6 +323,8 @@ fn registrar(
     let tipo_sri = identificacion_sri(tipo, &identificacion)
         .filter(|_| !nombre.is_empty())
         .ok_or_else(invalido)?;
+    (nombre, identificacion, tipo_sri, dir, telefono, email)
+    } else { ("CONSUMIDOR FINAL".into(), "9999999999999".into(), "07", None, None, None) };
     let tarifas = tarifas(db, empresa, factura.fecha)?;
     let mut lineas = factura
         .filas
@@ -306,6 +340,10 @@ fn registrar(
         0
     };
     let total = subtotal + impuesto + propina;
+    if factura.cliente.is_none() && total > LIMITE_CONSUMIDOR_FINAL {
+        return Err(campo("id_tercero", "La venta a consumidor final supera USD 50,00. Identifica al comprador antes de facturar."));
+    }
+    let pagos_fiscales=pagos_fiscales(datos.get("pagos_fiscales"),factura.pago,factura.plazo,total)?;
     let reglas = reglas_venta(db, empresa, factura.fecha)?;
     let identidad = identidad(
         db,
@@ -325,6 +363,7 @@ fn registrar(
         "numero":identidad.numero,"clave_acceso":identidad.clave_acceso,"ambiente":fiscal.ambiente.to_string(),
         "tipo_emision":"1","propina_centavos":propina,"total_pago_centavos":total
     });
+    if let Some(pagos)=pagos_fiscales{detalle_fiscal["pagos_fiscales"]=pagos;}
     use crate::modulos::configuracion::formularios::predeterminados::{self, Base};
     predeterminados::capturar(db, empresa, usuario, Base::Venta, datos, &mut detalle_fiscal).map_err(super::compra::error_formulario)?;
     let marca = marca(db);
@@ -715,13 +754,13 @@ mod pruebas {
             periodo: 2026,
         };
         let mut entrada = factura();
-        assert!(validar(&entrada, &ambito, "2026-11-20").is_ok());
+        assert!(validar(&entrada, &ambito, "2026-11-20", false).is_ok());
         entrada["lineas"][0]["precio"] = json!("1.00001");
         assert!(
-            matches!(validar(&entrada,&ambito,"2026-11-20"), Err(Error::Campo(c,_)) if c == "lineas.0.precio")
+            matches!(validar(&entrada,&ambito,"2026-11-20",false), Err(Error::Campo(c,_)) if c == "lineas.0.precio")
         );
         assert!(
-            matches!(validar(&entrada,&ambito,"2026-11-19"), Err(Error::Campo(c,_)) if c == "fecha")
+            matches!(validar(&entrada,&ambito,"2026-11-19",false), Err(Error::Campo(c,_)) if c == "fecha")
         );
     }
 

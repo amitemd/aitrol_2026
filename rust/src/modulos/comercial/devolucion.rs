@@ -44,7 +44,7 @@ async fn formulario_nota(State(estado):State<Estado>,headers:HeaderMap,Query(q):
         }
         let html=format!(r#"<link rel="stylesheet" href="/factura-venta.css"><main class="app-content factura-venta py-3"><div class="container-fluid">
             <header class="factura-cabecera"><div><a href="{RUTA_NOTAS}">Volver a notas de crédito</a><h1>Registrar devolución y nota de crédito</h1><p>Período {} · USD</p></div></header>
-            <section class="factura-seccion"><h2>Factura de compra cotejada</h2>
+            <section class="factura-seccion"><h2>Factura de compra cotejada</h2><p><a class="btn btn-outline-primary" href="{RUTA_NOTAS}/importar"><i class="bi bi-file-earmark-code me-1"></i>Importar nota electrónica recibida</a></p>
             <form method="get" action="{RUTA_NOTAS}/crear" class="row g-3 align-items-end"><label class="col-md-9">Factura de sustento
             <select name="origen" class="form-select" required data-select2-url="{RUTA_NOTAS}/opciones/origenes" data-select2-min="0" data-select2-placeholder="Buscar número o proveedor"><option value=""></option></select></label>
             <div class="col-md-3"><button class="btn btn-primary w-100">Continuar</button></div></form></section></div></main>"#,a.periodo);

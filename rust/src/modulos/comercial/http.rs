@@ -73,6 +73,8 @@ pub fn rutas() -> axum::Router<Estado> {
     .merge(super::nota_credito::rutas())
     .merge(super::nota_debito::rutas())
     .merge(super::devolucion::rutas())
+    .merge(super::nota_credito_recibida::rutas())
+    .merge(super::pos::rutas())
     .merge(super::recurrencias::rutas())
     .merge(super::cotizaciones::rutas())
     .route("/ventas/cotizaciones/{id}/anular", get(formulario_anulacion_cotizacion).post(anular_cotizacion).layer(DefaultBodyLimit::max(4096)))

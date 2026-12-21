@@ -781,6 +781,15 @@ fn elemento(xml: &mut String, etiqueta: &str, valor: &str) {
     write!(xml, "</{etiqueta}>").unwrap();
 }
 
+pub(super) fn ejemplo_certificacion(emisor:&super::xml::Nodo<'_>,proveedor:&super::xml::Nodo<'_>,numero:&str,fecha:&str,clave:&str,hoy:&str,identidad:&IdentidadElectronica)->String {
+    let emisor=Emisor{ruc:emisor.valor("ruc").into(),razon_social:emisor.valor("razonSocial").into(),matriz:emisor.valor("dirMatriz").into(),sucursal:None};
+    let compra=Compra{id:0,codigo_doc:"03",proveedor:0,identificacion:proveedor.valor("identificacionProveedor").into(),tipo_id:"06",nombre:proveedor.valor("razonSocialProveedor").into(),
+        numero:numero.replace("-",""),fecha:fecha.into(),subtotal:100,impuesto:15,total:115,fiscal:json!({"clave_acceso":clave})};
+    let solicitud=Solicitud{origen:0,fecha:hoy,sustento:"01",relacionada:"NO",iva_cero:None,forma_pago:Some("01"),observacion:None,
+        lineas:vec![Linea{tipo:"iva",codigo:"3",tasa:10000,base:15,retenido:15}]};
+    xml_ats(&solicitud,&compra,&emisor,identidad,1,&BTreeMap::from([(4,Impuesto{base:100,iva:15,tasa:1500})]),&[("01".into(),"1.15".into())])
+}
+
 fn xml_ats(
     solicitud: &Solicitud<'_>,
     compra: &Compra,

@@ -38,16 +38,16 @@ fn tipo_clave(clave: &str) -> Result<Tipo, Error> {
         ))
 }
 
-pub(super) fn verificar<'a>(sesion: &Sesion, clave: &'a str) -> Result<Consulta<'a>, Error> {
+pub(super) fn verificar<'a>(sesion: &Sesion, clave: &'a str, _configuracion: &crate::nativo::Estado) -> Result<Consulta<'a>, Error> {
     let tipo = tipo_clave(clave)?;
-    if !sesion.cuenta.permiso(tipo.permiso, "leer") {
+    if !TIPOS.iter().any(|opcion| opcion.codigo == tipo.codigo && sesion.cuenta.permiso(opcion.permiso, "leer")) {
         return Err(Error::Estado(StatusCode::FORBIDDEN));
     }
-    let (vigencia, respuesta_vigencia) = sri::consultar_vigencia(clave);
+    let (vigencia, respuesta_vigencia) = sri::consultar_vigencia(clave, #[cfg(test)] _configuracion.sri_simulado.as_deref());
     let autorizacion = vigencia
         .as_ref()
         .is_none_or(|vigencia| matches!(vigencia.estado, "AUTORIZADO" | "PENDIENTE_ANULAR"))
-        .then(|| sri::consultar(clave, tipo.xml, #[cfg(test)] None));
+        .then(|| sri::consultar(clave, tipo.xml, #[cfg(test)] _configuracion.sri_simulado.as_deref()));
     Ok(Consulta {
         clave,
         tipo,

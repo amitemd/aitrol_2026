@@ -37,7 +37,7 @@ pub(super) fn listado(
         JOIN com_documentos f ON f.id = op.id_factura_venta AND f.id_empresa = op.id_empresa AND f.id_sucursal = op.id_sucursal
         JOIN cb_asientos a ON a.id_operacion = op.id AND a.id_empresa = op.id_empresa
         JOIN cb_cuentas c ON c.id = a.id_cuenta AND c.id_empresa = op.id_empresa
-        WHERE op.id_empresa = ? AND op.id_sucursal = ? AND op.tipo = 'ingreso'
+        WHERE op.id_empresa = ? AND op.id_sucursal = ? AND op.tipo IN ('ingreso','egreso')
             AND op.fecha BETWEEN ? AND ?
             AND (? = '' OR LOWER(f.numero) LIKE LOWER(?) OR LOWER(f.tercero) LIKE LOWER(?) OR LOWER(op.referencia) LIKE LOWER(?))";
     let fecha = db.sql(
@@ -58,7 +58,7 @@ pub(super) fn listado(
         bool,
     );
     let error_db = |_| StatusCode::SERVICE_UNAVAILABLE;
-    let filas: Vec<Fila> = db.exec(format!("SELECT op.id,{fecha},f.tercero,f.id_cliente,f.numero,op.referencia,c.nombre,op.moneda,op.importe,
+    let filas: Vec<Fila> = db.exec(format!("SELECT op.id,{fecha},f.tercero,f.id_cliente,f.numero,op.referencia,c.nombre,op.moneda,a.variacion,
         EXISTS(SELECT 1 FROM cb_operaciones r WHERE r.id_reversa_de = op.id AND r.id_empresa = op.id_empresa)
         {origen} ORDER BY op.fecha DESC,op.id DESC LIMIT 25 OFFSET {desplazamiento}"),valores).map_err(error_db)?;
     let total = db
@@ -82,12 +82,12 @@ pub(super) fn listado(
         let referencia = escapar(referencia.as_deref().unwrap_or(""));
         let referencia = if ver_movimiento {
             let etiqueta = if referencia.is_empty() {
-                "Ver cobro"
+                if importe<0 {"Ver reembolso"}else{"Ver cobro"}
             } else {
                 &referencia
             };
             format!(
-                r#"<a href="/caja-bancos/movimientos/{id}" data-ajax-open="Detalle del cobro">{etiqueta}</a>"#
+                r#"<a href="/caja-bancos/movimientos/{id}" data-ajax-open="Detalle del movimiento">{etiqueta}</a>"#
             )
         } else {
             referencia
@@ -108,7 +108,7 @@ pub(super) fn listado(
         .unwrap();
     }
     if tabla.is_empty() {
-        tabla.push_str(r#"<tr><td colspan="7" class="text-center p-4 text-body-secondary">No hay cobros de facturas para esta consulta.</td></tr>"#);
+        tabla.push_str(r#"<tr><td colspan="7" class="text-center p-4 text-body-secondary">No hay cobros ni reembolsos de facturas para esta consulta.</td></tr>"#);
     }
     let pendientes = if ver_estado {
         r#"<a class="btn btn-outline-primary btn-sm" href="/clientes/reportes/cuentas-por-cobrar" data-workspace-link="clientes.reportes.cuentas-por-cobrar" data-workspace-label="Cuentas por cobrar" data-workspace-forward>Ver facturas pendientes</a>"#

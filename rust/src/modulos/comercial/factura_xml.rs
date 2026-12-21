@@ -38,7 +38,7 @@ pub(super) fn generar(
     )
 }
 
-fn construir(
+pub(super) fn construir(
     fecha: &str,
     clave: &str,
     fiscal: &Value,
@@ -202,18 +202,27 @@ fn construir(
             ("moneda", "DOLAR"),
         ],
     );
-    xml.push_str("<pagos><pago>");
-    campos(
-        &mut xml,
-        &[("formaPago", &pago), ("total", &decimal(total, 2))],
-    );
-    if let Some(plazo) = numero(fiscal.get("plazo_dias"), 0).filter(|plazo| *plazo > 0) {
-        campos(
-            &mut xml,
-            &[("plazo", &plazo.to_string()), ("unidadTiempo", "dias")],
-        );
+    xml.push_str("<pagos>");
+    if let Some(pagos)=fiscal.get("pagos_fiscales"){
+        let pagos=pagos.as_array().filter(|v|(1..=8).contains(&v.len())).ok_or_else(incompleta)?;
+        let mut suma=0_u64;
+        let mut formas=std::collections::BTreeSet::new();
+        for item in pagos{
+            let codigo=item["forma_pago"].as_str().filter(|c|super::compra::PAGOS.iter().any(|(k,_)|k==c)&&formas.insert(*c)).ok_or_else(incompleta)?;
+            let monto=item["total_centavos"].as_u64().filter(|v|*v>0).ok_or_else(incompleta)?;
+            suma=suma.checked_add(monto).ok_or_else(incompleta)?;
+            xml.push_str("<pago>");campos(&mut xml,&[("formaPago",codigo),("total",&decimal(monto,2))]);xml.push_str("</pago>");
+        }
+        if suma!=total||pagos[0]["forma_pago"].as_str()!=Some(pago.as_str())||numero(fiscal.get("plazo_dias"),0).is_some_and(|n|n>0){return Err(incompleta());}
+    }else{
+        xml.push_str("<pago>");
+        campos(&mut xml,&[("formaPago",&pago),("total",&decimal(total,2))]);
+        if let Some(plazo)=numero(fiscal.get("plazo_dias"),0).filter(|plazo|*plazo>0){
+            campos(&mut xml,&[("plazo",&plazo.to_string()),("unidadTiempo","dias")]);
+        }
+        xml.push_str("</pago>");
     }
-    xml.push_str("</pago></pagos></infoFactura>");
+    xml.push_str("</pagos></infoFactura>");
     xml.push_str(&detalles);
     if let Some(adicionales) = fiscal["informacion_adicional"]
         .as_array()

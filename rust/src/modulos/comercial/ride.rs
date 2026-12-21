@@ -7,6 +7,7 @@ pub(super) fn generar(xml: &str) -> Option<Vec<u8>> {
         "factura" => ("Factura electrónica", "infoFactura"),
         "liquidacionCompra" => ("Liquidación de compra electrónica", "infoLiquidacionCompra"),
         "notaCredito" => ("Nota de crédito electrónica", "infoNotaCredito"),
+        "comprobanteRetencion" => ("Comprobante de retención electrónico", "infoCompRetencion"),
         "notaDebito" => ("Nota de débito electrónica", "infoNotaDebito"),
         _ => return None,
     };
@@ -63,10 +64,30 @@ pub(super) fn generar(xml: &str) -> Option<Vec<u8>> {
             ("numDocModificado", "Factura sustento"),
             ("fechaEmisionDocSustento", "Fecha del sustento"),
             ("motivo", "Motivo"),
+            ("razonSocialSujetoRetenido", "Sujeto retenido"),
+            ("identificacionSujetoRetenido", "Identificación del sujeto retenido"),
+            ("periodoFiscal", "Período fiscal"),
         ],
     );
     lineas.push(String::new());
-    if comprobante.nombre()=="notaDebito" {
+    if comprobante.nombre()=="comprobanteRetencion" {
+        lineas.push("RETENCIONES · Impuesto | Código | Base | % | Valor retenido".into());
+        let mut total=0u64;
+        if let Some(documentos)=comprobante.hijo("docsSustento") {
+            for documento in &documentos.hijos {
+                agregar(&mut lineas,documento,&[("numDocSustento","Documento sustento"),("fechaEmisionDocSustento","Fecha del sustento"),("numAutDocSustento","Autorización del sustento")]);
+                for retencion in &documento.hijo("retenciones")?.hijos {
+                    total=total.checked_add(linea_retencion(&mut lineas,retencion)?)?;
+                }
+            }
+        } else {
+            for retencion in &comprobante.hijo("impuestos")?.hijos {
+                agregar(&mut lineas,retencion,&[("numDocSustento","Documento sustento"),("fechaEmisionDocSustento","Fecha del sustento")]);
+                total=total.checked_add(linea_retencion(&mut lineas,retencion)?)?;
+            }
+        }
+        lineas.push(format!("Total retenido USD {}.{:02}",total/100,total%100));
+    } else if comprobante.nombre()=="notaDebito" {
         lineas.push("MOTIVOS · Concepto | Valor".into());
         for motivo in &comprobante.hijo("motivos")?.hijos {
             lineas.push(format!("{} | {}",motivo.valor("razon"),motivo.valor("valor")));
@@ -136,11 +157,37 @@ pub(super) fn generar(xml: &str) -> Option<Vec<u8>> {
     ))
 }
 
+fn linea_retencion(lineas: &mut Vec<String>, retencion: &Nodo<'_>) -> Option<u64> {
+    let valor=retencion.valor("valorRetenido");
+    let total=super::compra::numero(Some(&serde_json::Value::String(valor.to_owned())),2)?;
+    lineas.push(format!("{} | {} | {} | {} | {}",retencion.valor("codigo"),retencion.valor("codigoRetencion"),retencion.valor("baseImponible"),retencion.valor("porcentajeRetener"),valor));
+    Some(total)
+}
+
 fn agregar(lineas: &mut Vec<String>, nodo: &Nodo<'_>, campos: &[(&str, &str)]) {
     for (campo, etiqueta) in campos {
         let valor = nodo.valor(campo);
         if !valor.is_empty() {
             lineas.push(format!("{etiqueta} {valor}"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn ride_retencion_versiones_uno_y_dos() {
+        let clave="1501202607179001234500110010020000000050012345616";
+        let retencion="<codigo>1</codigo><codigoRetencion>312</codigoRetencion><baseImponible>100.00</baseImponible><porcentajeRetener>2</porcentajeRetener><valorRetenido>2.00</valorRetenido>";
+        for (version,detalle) in [
+            ("1.0.0",format!("<impuestos><impuesto>{retencion}<numDocSustento>001002000000003</numDocSustento></impuesto></impuestos>")),
+            ("2.0.0",format!("<docsSustento><docSustento><numDocSustento>001002000000003</numDocSustento><retenciones><retencion>{retencion}</retencion></retenciones></docSustento></docsSustento>")),
+        ] {
+            let xml=format!("<autorizacion><estado>AUTORIZADO</estado><numeroAutorizacion>{clave}</numeroAutorizacion><fechaAutorizacion>2026-01-15T10:00:00</fechaAutorizacion><comprobante><![CDATA[<comprobanteRetencion version='{version}'><infoTributaria><ambiente>1</ambiente><claveAcceso>{clave}</claveAcceso><ruc>1790012345001</ruc></infoTributaria><infoCompRetencion><razonSocialSujetoRetenido>Proveedor</razonSocialSujetoRetenido><periodoFiscal>01/2026</periodoFiscal></infoCompRetencion>{detalle}</comprobanteRetencion>]]></comprobante></autorizacion>");
+            assert!(generar(&xml).is_some_and(|pdf|pdf.starts_with(b"%PDF")));
+            assert!(generar(&xml.replace(">AUTORIZADO<",">ANULADO<")).is_none());
         }
     }
 }

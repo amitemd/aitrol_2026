@@ -1,35 +1,87 @@
 (() => {
     'use strict';
-    const formulario = document.querySelector('[data-retencion-importar]');
+    const formulario = document.querySelector('[data-retencion-importar], [data-nota-credito-importar]');
     if (!formulario) return;
-    const aviso = formulario.querySelector('[data-retencion-importar-error]');
+    const nota = formulario.matches('[data-nota-credito-importar]');
+    const campoXml = nota ? 'xml' : 'xml_retencion';
+    const aviso = formulario.querySelector('[data-retencion-importar-error], [data-nota-credito-error]');
     const boton = formulario.querySelector('button[type="submit"]');
+    const distribucion = formulario.querySelector('[data-nc-distribucion]');
+    const listadoCuentas = formulario.querySelector('[data-nc-cuentas]');
+    if (nota && distribucion && listadoCuentas) {
+        const factura = formulario.elements.id_documento_origen;
+        let solicitud = 0;
+        const cargarCuentas = async () => {
+            const actual = ++solicitud;
+            distribucion.hidden = true;
+            listadoCuentas.replaceChildren();
+            if (!/^[1-9][0-9]*$/.test(factura.value)) return;
+            try {
+                const respuesta = await fetch('/compras/notas-credito/importar/cuentas/' + factura.value,
+                    {headers: {Accept: 'application/json'}});
+                const resultado = await respuesta.json();
+                if (!respuesta.ok || actual !== solicitud) return;
+                const cuentas = resultado.data ?? [];
+                if (cuentas.length < 2) return;
+                for (const cuenta of cuentas) {
+                    const etiqueta = document.createElement('label');
+                    etiqueta.className = 'col-md-6';
+                    etiqueta.textContent = cuenta.codigo + ' · ' + cuenta.nombre;
+                    const input = document.createElement('input');
+                    input.type = 'number';
+                    input.min = '0';
+                    input.max = String(cuenta.disponible);
+                    input.step = '0.01';
+                    input.className = 'form-control mt-1';
+                    input.dataset.ncCuenta = cuenta.id;
+                    input.placeholder = 'Disponible ' + cuenta.disponible;
+                    etiqueta.append(input);
+                    listadoCuentas.append(etiqueta);
+                }
+                distribucion.hidden = false;
+            } catch {
+                // El servidor también valida cualquier distribución requerida.
+            }
+        };
+        factura.addEventListener('change', cargarCuentas);
+        if (window.jQuery) window.jQuery(factura).on('select2:select select2:clear', cargarCuentas);
+        cargarCuentas();
+    }
     formulario.addEventListener('submit', async evento => {
         evento.preventDefault();
         aviso.hidden = true;
-        const archivo = formulario.elements.xml_retencion.files[0];
+        const archivo = formulario.elements[campoXml].files[0];
         const clave = formulario.elements.clave_acceso.value.trim();
         if (Boolean(archivo) === Boolean(clave)) {
             aviso.textContent = 'Selecciona un XML o escribe la clave de acceso.';
             aviso.hidden = false;
             return;
         }
-        if (archivo && (!archivo.name.toLowerCase().endsWith('.xml') || archivo.size > 1900 * 1024)) {
-            aviso.textContent = 'Selecciona un archivo XML de hasta 1900 KB.';
+        const limite = nota ? 1024 : 1900;
+        if (archivo && (!archivo.name.toLowerCase().endsWith('.xml') || archivo.size > limite * 1024)) {
+            aviso.textContent = `Selecciona un archivo XML de hasta ${limite} KB.`;
             aviso.hidden = false;
             return;
         }
         boton.disabled = true;
         try {
             const datos = new FormData();
-            if (archivo) datos.append('xml_retencion', archivo);
+            if (nota) {
+                datos.append('id_documento_origen', formulario.elements.id_documento_origen.value);
+                const importes = {};
+                for (const campo of formulario.querySelectorAll('[data-nc-cuenta]')) {
+                    if (campo.value !== '') importes[campo.dataset.ncCuenta] = campo.value;
+                }
+                if (Object.keys(importes).length) datos.append('distribucion', JSON.stringify(importes));
+            }
+            if (archivo) datos.append(campoXml, archivo);
             else datos.append('clave_acceso', clave);
             const respuesta = await fetch(formulario.action, {method: 'POST', headers: {Accept: 'application/json'}, body: datos});
             const resultado = await respuesta.json().catch(() => ({}));
-            if (!respuesta.ok) throw new Error(Object.values(resultado.errors ?? {}).flat().join(' ') || resultado.message || 'No se pudo registrar la retención.');
+            if (!respuesta.ok) throw new Error(Object.values(resultado.errors ?? {}).flat().join(' ') || resultado.message || 'No se pudo registrar el comprobante.');
             const id = String(resultado.data?.id ?? '');
             if (!/^[1-9][0-9]*$/.test(id)) throw new Error('Revisa el listado para confirmar el registro.');
-            location.assign('/ventas/retenciones/' + id);
+            location.assign((nota ? '/compras/notas-credito/' : '/ventas/retenciones/') + id);
         } catch (error) {
             aviso.textContent = error.message;
             aviso.hidden = false;

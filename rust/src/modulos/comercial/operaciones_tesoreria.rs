@@ -128,6 +128,7 @@ struct Movimiento<'a> {
     clave: Option<String>,
     reversa: Option<u64>,
     compra: Option<u64>,
+    venta: Option<u64>,
 }
 
 fn entrada<'a>(
@@ -197,6 +198,7 @@ fn entrada<'a>(
             referencia: opcional(&datos["referencia"], "referencia", 120)?,
             reversa: None,
             compra: None,
+            venta: None,
         },
         partidas,
     ))
@@ -209,6 +211,7 @@ fn huella(datos: &Movimiento<'_>, cambios: &Partidas) -> String {
         format!(",\"flujo_contable\":{}", php_json_texto(Some(s)))
     });
     let factura = datos.compra.map_or_else(String::new, |id| format!(",\"id_factura_compra\":{id}"));
+    let venta = datos.venta.map_or_else(String::new, |id| format!(",\"id_factura_venta\":{id}"));
     let mut asientos: Vec<_> = cambios.iter().collect();
     if asientos.len() > 1 {
         asientos.sort_by_key(|(_, monto)| **monto);
@@ -219,7 +222,7 @@ fn huella(datos: &Movimiento<'_>, cambios: &Partidas) -> String {
         .collect::<Vec<_>>()
         .join(",");
     let contenido = format!(
-        r#"[{{"tipo":{},"fecha":{},"importe":{},"concepto":{},"referencia":{}{flujo}{factura}}},{{{asientos}}}]"#,
+        r#"[{{"tipo":{},"fecha":{},"importe":{},"concepto":{},"referencia":{}{flujo}{factura}{venta}}},{{{asientos}}}]"#,
         php_json_texto(Some(datos.tipo)),
         php_json_texto(Some(datos.fecha)),
         datos.importe,
@@ -260,21 +263,23 @@ fn repetida(
         Option<String>,
         bool,
         Option<u64>,
+        Option<u64>,
     )> = db.exec_first(
         format!(
             "SELECT id,id_sucursal,tipo,{fecha},importe,concepto,referencia,flujo_contable,
-            id_factura_venta IS NULL AND id_reversa_de IS NULL,id_factura_compra
+            id_reversa_de IS NULL,id_factura_compra,id_factura_venta
             FROM cb_operaciones WHERE id_empresa=? AND clave_operacion=?"
         ),
         (contexto.empresa, clave),
     )?;
-    let Some((id, sucursal, tipo, fecha, importe, concepto, referencia, flujo, directa, compra)) = original
+    let Some((id, sucursal, tipo, fecha, importe, concepto, referencia, flujo, directa, compra, venta)) = original
     else {
         return Ok(None);
     };
     if !directa
         || sucursal != Some(contexto.sucursal)
         || compra != datos.compra
+        || venta != datos.venta
         || tipo != datos.tipo
         || fecha != datos.fecha
         || importe != datos.importe
@@ -312,7 +317,7 @@ pub(in crate::modulos::comercial) fn pagar_factura(
         let concepto = format!("Pago a proveedor · {}", cabecera.numero);
         let cambios = BTreeMap::from([(cuenta,-(importe as i64))]);
         let movimiento = Movimiento { tipo:"egreso",fecha,importe,concepto:&concepto,referencia:Some(referencia),
-            flujo:None,clave:Some(clave.to_ascii_lowercase()),reversa:None,compra:Some(factura) };
+            flujo:None,clave:Some(clave.to_ascii_lowercase()),reversa:None,compra:Some(factura),venta:None };
         if let Some(id) = repetida(db,contexto,&movimiento,&cambios)? { return Ok((id,false)); }
         if tipo=="liquidaciones" && impuesto>0 {
             let entero=db.sql("SIGNED","BIGINT");
@@ -333,6 +338,49 @@ pub(in crate::modulos::comercial) fn pagar_factura(
             return Err(Error::Campo("importe","El pago supera el saldo pendiente de la factura."));
         }
         Ok((aplicar(db,contexto,usuario,&movimiento,&cambios)?,true))
+    })
+}
+
+pub(in crate::modulos::comercial) fn cuentas_reembolso_pos(db: &mut Conexion, contexto: &Ambito, factura: u64) -> Result<Vec<(u64,String,u64)>,Error> {
+    let entero=db.sql("SIGNED","BIGINT");
+    Ok(db.exec(format!("SELECT c.id,c.nombre,CAST(SUM(a.variacion) AS {entero}) FROM cb_operaciones o JOIN cb_asientos a ON a.id_empresa=o.id_empresa AND a.id_operacion=o.id
+        JOIN cb_cuentas c ON c.id_empresa=a.id_empresa AND c.id=a.id_cuenta WHERE o.id_empresa=? AND o.id_sucursal=? AND o.id_factura_venta=? AND o.tipo IN ('ingreso','egreso')
+        AND c.id_sucursal=o.id_sucursal AND c.activo AND c.moneda='USD' AND c.tipo IN ('caja','banco')
+        AND NOT EXISTS(SELECT 1 FROM cb_operaciones r WHERE r.id_empresa=o.id_empresa AND r.id_reversa_de=o.id)
+        GROUP BY c.id,c.nombre HAVING SUM(a.variacion)>0 ORDER BY c.nombre,c.id"),(contexto.empresa,contexto.sucursal,factura))?)
+}
+
+pub(in crate::modulos::comercial) fn reembolsar_pos(db: &mut Conexion, contexto: &Ambito, usuario: u64, administrador: bool, factura: u64, hoy: &str, datos: &Value) -> Result<u64,Error> {
+    let cuenta=cuentas::id_cuenta(datos)?;
+    let importe=cuentas::dinero(datos,"importe",1)?;
+    let referencia=cuentas::requerido(datos,"referencia",120)?;
+    let clave=cuentas::requerido(datos,"clave_operacion",36)?;
+    if !uuid_valido(clave){return Err(Error::Campo("clave_operacion","Abre nuevamente la ficha del reembolso."));}
+    db.escritura(|db| {
+        cuentas::bloquear_empresa(db,contexto)?;
+        let (numero,total,fiscal,actor):(String,u64,String,Option<u64>)=db.exec_first("SELECT numero,total,datos_factura,id_usuario_creacion FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=? AND modulo='ventas' AND tipo='documentos' AND anulado_at IS NULL FOR UPDATE",(contexto.empresa,contexto.sucursal,factura))?.ok_or(NO_ENCONTRADO)?;
+        let fiscal:Value=serde_json::from_str(&fiscal).map_err(|_|Error::Base)?;
+        if !fiscal["pos"]["clave"].is_string() || (!administrador && actor!=Some(usuario)){return Err(NO_ENCONTRADO);}
+        if fiscal["cliente"]["tipo_sri"]=="07" {return Err(Error::Conflicto("La factura a consumidor final requiere revisión fiscal y no admite este reembolso por nota de crédito."));}
+        let concepto=format!("Reembolso POS · {numero}");
+        let cambios=BTreeMap::from([(cuenta,-(importe as i64))]);
+        let movimiento=Movimiento{tipo:"egreso",fecha:hoy,importe,concepto:&concepto,referencia:Some(referencia),flujo:Some("operacion"),clave:Some(clave.to_ascii_lowercase()),reversa:None,compra:None,venta:Some(factura)};
+        if let Some(id)=repetida(db,contexto,&movimiento,&cambios)? {return Ok(id);}
+        let cartera=cobro::cartera(db,contexto,&[factura])?.remove(&factura).unwrap_or_default();
+        let saldo=cartera.saldo(total);
+        if cartera.acreditado==0 || saldo>=0 || i128::from(importe)>-saldo {return Err(Error::Campo("importe","El reembolso debe corresponder al saldo a favor de una nota de crédito aplicada."));}
+        let entero=db.sql("SIGNED","BIGINT");
+        let aplicada=super::super::nota_credito::aplicada_sql(db,"n");
+        let credito_autorizado:u64=db.exec_first(format!("SELECT CAST(COALESCE(SUM(n.total),0) AS {entero}) FROM com_documentos n WHERE n.id_empresa=? AND n.id_sucursal=? AND n.id_documento_origen=? AND n.modulo='ventas' AND n.tipo='notas-credito' AND n.anulado_at IS NULL AND {aplicada}
+            AND (SELECT s.estado FROM com_sri_consultas s WHERE s.id_empresa=n.id_empresa AND s.id_documento=n.id ORDER BY CASE WHEN s.estado='ANULADO' THEN 0 WHEN s.estado IN ('AUTORIZADO','PENDIENTE_ANULAR','VIGENCIA_NO_AUTORIZADO') THEN 1 WHEN s.estado='VIGENCIA_ERROR' THEN 3 ELSE 2 END,s.id DESC LIMIT 1)='AUTORIZADO'
+            AND EXISTS(SELECT 1 FROM co_asientos a WHERE a.id_empresa=n.id_empresa AND a.id_origen=n.id AND a.origen='comercial.documento' AND NOT EXISTS(SELECT 1 FROM co_asientos r WHERE r.id_empresa=a.id_empresa AND r.id_reversa_de=a.id))"),(contexto.empresa,contexto.sucursal,factura))?.unwrap_or_default();
+        let reembolsado:u64=db.exec_first(format!("SELECT CAST(COALESCE(SUM(o.importe),0) AS {entero}) FROM cb_operaciones o WHERE o.id_empresa=? AND o.id_factura_venta=? AND o.tipo='egreso' AND NOT EXISTS(SELECT 1 FROM cb_operaciones r WHERE r.id_empresa=o.id_empresa AND r.id_reversa_de=o.id)"),(contexto.empresa,factura))?.unwrap_or_default();
+        if reembolsado.saturating_add(importe)>credito_autorizado{return Err(Error::Campo("importe","El reembolso excede el importe de las notas de crédito autorizadas y contabilizadas."));}
+        let disponible=cuentas_reembolso_pos(db,contexto,factura)?.into_iter().find(|v|v.0==cuenta).map_or(0,|v|v.2);
+        if importe>disponible{return Err(Error::Campo("id_cuenta","Elige una cuenta del cobro original con importe suficiente por devolver."));}
+        let origen=cuentas::cuenta(db,contexto,cuenta,true)?;
+        if origen.tipo=="caja" && !db.exec_first::<bool,_>("SELECT EXISTS(SELECT 1 FROM cb_cierres WHERE id_empresa=? AND id_cuenta=? AND cerrado_at IS NULL AND (id_usuario_creacion=? OR ?))",(contexto.empresa,cuenta,usuario,administrador))?.unwrap_or_default(){return Err(Error::Conflicto("Abre la caja del cobro original antes de registrar el reembolso."));}
+        aplicar(db,contexto,usuario,&movimiento,&cambios)
     })
 }
 
@@ -394,6 +442,11 @@ fn contabilizar(
             return Err(Error::Campo("contabilidad","La regla de proveedores debe coincidir con la cuenta por pagar del asiento de la factura."));
         }
     }
+    if let Some(factura) = datos.venta {
+        let cliente = compra::id_regla(&reglas["clientes"]).ok_or(Error::Campo("contabilidad","Configura la cuenta por cobrar de clientes."))?;
+        let coincide=db.exec_first::<bool,_>("SELECT EXISTS(SELECT 1 FROM co_asientos a JOIN co_lineas l ON l.id_empresa=a.id_empresa AND l.id_asiento=a.id WHERE a.id_empresa=? AND a.id_origen=? AND a.origen='comercial.documento' AND l.id_cuenta=? AND l.debe>0 AND NOT EXISTS(SELECT 1 FROM co_asientos r WHERE r.id_empresa=a.id_empresa AND r.id_reversa_de=a.id))",(contexto.empresa,factura,cliente))?.unwrap_or_default();
+        if !coincide {return Err(Error::Campo("contabilidad","La cuenta de clientes debe coincidir con el asiento de la factura de venta."));}
+    }
     let traslado = cambios.len() == 2;
     let mut lineas = Vec::new();
     let mut efectivo = Vec::new();
@@ -410,6 +463,7 @@ fn contabilizar(
         if !traslado {
             let regla = match datos.tipo {
                 _ if datos.compra.is_some() => "proveedores",
+                _ if datos.venta.is_some() => "clientes",
                 "debito" => "comisiones",
                 "credito" => "abonos",
                 _ => "puente_tesoreria",
@@ -459,7 +513,7 @@ fn aplicar(
     );
     for (&id, &variacion) in cambios {
         let cuenta = cuentas::cuenta(db, contexto, id, true)?;
-        if datos.compra.is_some() && (cuenta.moneda != "USD" || !matches!(cuenta.tipo.as_str(),"caja" | "banco")) {
+        if (datos.compra.is_some() || datos.venta.is_some()) && (cuenta.moneda != "USD" || !matches!(cuenta.tipo.as_str(),"caja" | "banco")) {
             return Err(Error::Campo("id_cuenta","Selecciona una caja o un banco en USD de la sucursal activa."));
         }
         if !cuenta.activo {
@@ -543,12 +597,13 @@ fn aplicar(
         datos.flujo.into(),
         datos.reversa.into(),
         datos.compra.into(),
+        datos.venta.into(),
         usuario.into(),
     ]);
     let id = insertar_id(db,&format!("INSERT INTO cb_operaciones
         (id_empresa,id_sucursal,tipo,fecha,moneda,importe,concepto,referencia,clave_operacion,huella,flujo_contable,
-        id_reversa_de,id_factura_compra,id_usuario_creacion,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),valores)?;
+        id_reversa_de,id_factura_compra,id_factura_venta,id_usuario_creacion,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),valores)?;
     for (cuenta, cierre, variacion, anterior, saldo) in filas {
         db.exec_drop("INSERT INTO cb_asientos (id_empresa,id_operacion,id_cuenta,id_cierre,variacion,saldo_anterior,saldo)
             VALUES (?,?,?,?,?,?,?)",(contexto.empresa,id,cuenta,cierre,variacion,anterior,saldo))?;
@@ -625,8 +680,8 @@ fn original(
     seccion: &Seccion,
     id: u64,
 ) -> Result<(u64, Option<u64>), Error> {
-    let (tipo,importe,compra): (String,u64,Option<u64>) = db.exec_first(
-        "SELECT tipo,importe,id_factura_compra FROM cb_operaciones WHERE id_empresa=? AND id_sucursal=? AND id=?",
+    let (tipo,importe,compra,venta): (String,u64,Option<u64>,Option<u64>) = db.exec_first(
+        "SELECT tipo,importe,id_factura_compra,id_factura_venta FROM cb_operaciones WHERE id_empresa=? AND id_sucursal=? AND id=?",
         (contexto.empresa,contexto.sucursal,id))?.ok_or(NO_ENCONTRADO)?;
     if !(tipo == seccion.tipo
         || seccion.tipo.is_empty() && matches!(tipo.as_str(), "ingreso" | "egreso" | "reversa"))
@@ -635,6 +690,11 @@ fn original(
     }
     if tipo == "reversa" {
         return Err(Error::Conflicto("Las reversiones quedan en el historial."));
+    }
+    if tipo=="ingreso" && let Some(venta)=venta {
+        if db.exec_first::<bool,_>("SELECT EXISTS(SELECT 1 FROM cb_operaciones o WHERE o.id_empresa=? AND o.id_factura_venta=? AND o.tipo='egreso' AND NOT EXISTS(SELECT 1 FROM cb_operaciones r WHERE r.id_empresa=o.id_empresa AND r.id_reversa_de=o.id))",(contexto.empresa,venta))?.unwrap_or_default(){
+            return Err(Error::Conflicto("Revierte primero los reembolsos asociados a la factura antes de revertir un cobro."));
+        }
     }
     if db.exec_first::<u64,_>("SELECT id FROM cb_operaciones WHERE id_empresa=? AND id_sucursal=? AND id_reversa_de=?",
         (contexto.empresa,contexto.sucursal,id))?.is_some() {
@@ -684,7 +744,7 @@ pub(super) fn revertir_operacion(db:&mut Conexion,contexto:&Ambito,usuario:u64,c
             }
             let referencia = format!("Operación {id}");
             let movimiento = Movimiento { tipo:"reversa", fecha:&hoy, importe, concepto:motivo, referencia:Some(&referencia),
-                flujo:None, clave:None, reversa:Some(id), compra };
+                flujo:None, clave:None, reversa:Some(id), compra, venta:None };
             aplicar(db,contexto,usuario,&movimiento,&cambios)
         })
 }

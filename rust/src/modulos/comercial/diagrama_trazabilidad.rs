@@ -353,7 +353,7 @@ fn cobros(
         html,
         "cobros",
         "bi-cash-coin",
-        "Cobros registrados",
+        "Cobros registrados y reembolsos",
         total,
         "ul",
     );
@@ -361,16 +361,17 @@ fn cobros(
     {
         let destino = format!("{mapa}-cobro-{id}");
         let nombre = referencia_cobro(cobro);
+        let reembolso=cobro.9=="egreso";
         recorrido.evento(
             (fecha, alta),
             &destino,
-            "Pago recibido",
+            if reembolso {"Reembolso entregado"}else{"Pago recibido"},
             "bi-credit-card",
             &nombre,
         );
         recorrido.relaciones.push(Ficha {
             destino: destino.clone(),
-            etiqueta: "Comprobante de pago",
+            etiqueta: if reembolso {"Comprobante de reembolso"}else{"Comprobante de pago"},
             icono: "bi-credit-card",
             referencia: nombre.clone(),
         });

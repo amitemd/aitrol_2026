@@ -146,6 +146,7 @@ pub struct DatosAcciones {
     pub xml: bool,
     pub respaldo: bool,
     pub cotejada: bool,
+    pub devolucion_fisica: bool,
     pub cartera: CarteraVenta,
     pub estado_sri: Option<String>,
     pub mostrar_estado_sri: bool,

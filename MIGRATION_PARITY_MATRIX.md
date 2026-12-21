@@ -1,5 +1,36 @@
 # Matriz de paridad HTTP
 
+## Vigencia y conciliación fiscal · 20 de diciembre de 2026
+
+| Flujo nativo | Implementación |
+| --- | --- |
+| POST `/tributario/comprobantes-electronicos/{tipo}/{id}/accion/vigencia` | Consulta oficial por clave del documento de la empresa y sucursal, diez categorías de bandeja, historial y conservación del XML histórico. |
+| POST `/tributario/comprobantes-electronicos/{tipo}/{id}/anular-local` | Reversión idempotente de documentos con estado oficial ANULADO, permisos por tipo y comprobación transaccional de contabilidad, saldos y existencias. |
+| GET `/tributario/comprobantes-electronicos/{tipo}/{id}/xml/pdf` | RIDE para retenciones 1.0.0 y 2.0.0; control de vigencia. |
+| GET/POST `/compras/notas-credito/{registro}/guia-remision` | Guía 06 por bodega de salida de devolución física contabilizada, destinatario proveedor, sustento electrónico y cantidades originales. |
+| GET `/compras/notas-credito/importar/cuentas/{id}` | Cuentas de gasto y costo del asiento original con saldo de crédito disponible; el POST de importación valida y contabiliza la distribución exacta. |
+
+La integración HTTP ampliada aprobó en PostgreSQL descartable en 40,54 segundos, con cambios de vigencia simulados, aislamiento, conservación de XML, distribución contable parcial y reversión idempotente de facturas, notas e inventario; también verificó la guía de devolución y su vigencia. La regresión de RR. HH. y emisión fiscal aprobó en 276,40 segundos, con certificados de prueba, XML, firma, recepción, autorización, reintentos y guías existentes. Auditoría estructural: 1.070/1.070 entradas Laravel coincidentes y 2.066 pares nativos de método y patrón.
+
+## Ampliación del punto de venta · 20 de diciembre de 2026
+
+| Flujo nativo | Implementación |
+| --- | --- |
+| POST `/ventas/punto-de-venta` | Consumidor final con límite fiscal de USD 50,00, forma de pago inmediata y XML de identificación 07. |
+| GET `/ventas/punto-de-venta/historial`, GET `/ventas/punto-de-venta/{id}/ticket` | Historial propio por empresa y sucursal, estado fiscal, acceso al detalle, nota de crédito y ticket de cobro imprimible. |
+| GET/POST `/ventas/punto-de-venta/{id}/reembolsos` | Saldo a favor derivado de nota autorizada y contabilizada, límite por cuenta original, egreso, asiento, idempotencia y ajuste de cartera. |
+
+Se conservan 1.070 coincidencias estructurales de Laravel y 2.059 pares nativos. Los estados de cuenta y comprobantes de clientes y la trazabilidad incluyen los reembolsos vinculados a la factura, con saldo neto y exclusión de movimientos revertidos. La integración HTTP de POS y notas aprobó en PostgreSQL descartable (19,55 segundos), incluidos consumidor final en el límite fiscal, XML, rechazo de valores superiores, reembolso mixto, saldo e inventario, aislamiento y reintento idempotente.
+
+## Ampliación fiscal y punto de venta · 20 de diciembre de 2026
+
+| Flujo nativo | Implementación |
+| --- | --- |
+| GET/POST `/compras/notas-credito/importar`, GET `/compras/notas-credito/importar/opciones`, GET `/compras/notas-credito/{id}/xml` | Recepción XML 1.1.0 o consulta por clave, selección del sustento, asiento de ajuste de servicios o asociación con devolución física previamente contabilizada y descarga privada. |
+| GET/POST `/ventas/punto-de-venta`, GET `/ventas/punto-de-venta/productos` | Catálogo por código de barras, carrito, caja abierta, pagos combinados, factura electrónica, contabilización y cobros en una sola transacción con referencia idempotente. |
+
+Se conservan las 1.070 coincidencias estructurales históricas (100 %). El inventario ampliado contiene 2.052 pares de método y patrón. La integración específica de POS y notas recibidas aprobó en PostgreSQL descartable (7,23 segundos), con el XML de factura de pago mixto, saldo de caja y banco, existencias, asiento original y nota fiscal, aislamiento y reintentos. La suite ordinaria aprobó 155 pruebas y la consulta electrónica utilizó el simulador SRI.
+
 ## Últimas diez entradas históricas · 20 de diciembre de 2026
 
 | Flujo nativo | Implementación |
@@ -14,7 +45,7 @@
 
 La auditoría estructural alcanza 1.070/1.070 entradas HTTP (100 %). Las rutas de Rust incluyen 2.040 pares de método y patrón. La revisión funcional sigue documentándose mediante integraciones y regresiones.
 
-La integración HTTP de las últimas rutas y las regresiones de recuperación de acceso, agenda quirúrgica y servicios hospitalarios aprobaron en PostgreSQL descartable. También aprobaron 155 pruebas ordinarias y la comprobación de binarios. El SRI y Vicky Core se simularon localmente. La entrega de correo permanece por verificar con el transporte de un entorno autorizado.
+La integración HTTP de las últimas rutas y las regresiones de recuperación de acceso, agenda quirúrgica y servicios hospitalarios aprobaron en PostgreSQL descartable. La regresión independiente de RR. HH. y comprobantes fiscales aprobó en 280,22 segundos. También aprobaron 155 pruebas ordinarias y la comprobación de binarios. El SRI y Vicky Core se simularon localmente. La entrega de correo permanece por verificar con el transporte de un entorno autorizado.
 
 ## Recuperación de acceso, usuarios API y agenda quirúrgica · 20 de diciembre de 2026
 

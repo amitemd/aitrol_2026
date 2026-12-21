@@ -1,5 +1,26 @@
 # Aitrol 2026 · Comparativo de capacidades y madurez ERP
 
+## Calificación sobre 10 · punto de venta y recepción fiscal
+
+Corte de Aitrol al 20 de diciembre de 2026. Se conserva la evaluación documentada del 18 de diciembre de los ocho referentes y la misma escala de 23 capacidades, con dos puntos para flujo integrado, uno para parcial y cero para pendiente. El POS minorista de Aitrol pasa de cero a un punto por la primera versión operativa con caja abierta, inventario, pagos combinados, factura y contabilidad. La fiscalidad incorpora seis comprobantes emitidos, cuatro categorías recibidas, consulta oficial de vigencia, conciliación de anulaciones, RIDE de retenciones, guías de devolución y distribución contable parcial. Conserva un punto en esta escala hasta verificar la operación con el SRI real y completar los casos fiscales especializados.
+
+| ERP | Puntos de 46 | Calificación sobre 10 | Cobertura | Brecha relativa de Aitrol | Puntos faltantes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Odoo | 45 | 9,78 | 97,8 % | 37,8 % | 17 |
+| Microsoft Dynamics 365 | 44 | 9,57 | 95,7 % | 36,4 % | 16 |
+| Oracle NetSuite | 43 | 9,35 | 93,5 % | 37,2 % | 16 |
+| SAP | 41 | 8,91 | 89,1 % | 31,7 % | 13 |
+| Oracle Fusion | 41 | 8,91 | 89,1 % | 31,7 % | 13 |
+| Acumatica | 41 | 8,91 | 89,1 % | 34,1 % | 14 |
+| ERPNext | 41 | 8,91 | 89,1 % | 31,7 % | 13 |
+| **Aitrol 2026** | **29** | **6,30** | **63,0 %** | — | — |
+| Siigo Contífico | 23 | 5,00 | 50,0 % | 21,7 % | 5 |
+| **Catálogo combinado de ocho referentes** | **46** | **10,00** | **100 %** | **37,0 %** | **17** |
+
+La integración HTTP en PostgreSQL descartable comprobó la venta de USD 12,50, los cobros de USD 5,00 y USD 7,50, el cambio de USD 5,00, la salida valorizada de inventario, las dos formas de pago del XML, el reintento idempotente y el equilibrio de los asientos. También comprobó la recepción de una nota de crédito por USD 5,00, su asiento contra la factura, la descarga, la autorización simulada y el aislamiento de ambas empresas. La segunda iteración añade consumidor final, historial, ticket imprimible, devolución con nota fiscal aplicada y reembolso por caja y banco. Se mantiene la calificación parcial de POS, con contingencia sin conexión, terminales e impresoras físicas y validación operativa pendientes.
+
+[Gráfico estadístico](outputs/estado-erp-grafico.png) · [Matriz interactiva](outputs/comparativo-erp-aitrol-2026.html).
+
 Corte de evaluación: 18 de diciembre de 2026. Referentes: Odoo 19, SAP Business One y SAP Cloud ERP, Microsoft Dynamics 365, Acumatica, Oracle Fusion Cloud y Siigo Contífico.
 
 ## Calificación sobre 10 · reposición planificada

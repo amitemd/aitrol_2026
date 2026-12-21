@@ -21,7 +21,7 @@ pub fn anular_venta(
         .as_object()
         .ok_or_else(|| campo("motivo", "Indica el motivo de anulación."))?;
     let motivo = requerido(datos, "motivo", 250)?;
-    db.escritura(|db| anular(db, ambito, usuario, hoy, id, motivo))
+    db.escritura(|db| anular(db, ambito, usuario, hoy, id, motivo, false))
 }
 
 fn anular(
@@ -31,6 +31,7 @@ fn anular(
     hoy: &str,
     id: u64,
     motivo: &str,
+    confirmada: bool,
 ) -> Result<Option<bool>, Error> {
     let empresa = ambito.empresa;
     let habilitada: Option<bool> = db.exec_first(
@@ -49,7 +50,9 @@ fn anular(
     let Some((fecha, anulado)) = documento else {
         return Ok(None);
     };
+    if confirmada { confirmar_anulacion(db,empresa,id)?; }
     if anulado {
+        if confirmada { return Ok(Some(false)); }
         return Err(Error::Conflicto("La factura ya está anulada."));
     }
     if fecha.as_str() > hoy {
@@ -79,14 +82,15 @@ fn anular(
     }
     let fiscal: Option<u64> = db.exec_first("SELECT id FROM com_firmas_facturas WHERE id_empresa = ? AND id_documento = ?
         UNION ALL SELECT id FROM com_sri_consultas WHERE id_empresa = ? AND id_documento = ?
-        AND (xml_autorizado IS NOT NULL OR estado IN ('AUTORIZADO','RECEPCION_CONFIRMADA','RECEPCION_INCIERTA')) LIMIT 1",
+        AND (xml_autorizado IS NOT NULL OR estado IN ('AUTORIZADO','ANULADO','PENDIENTE_ANULAR','VIGENCIA_NO_AUTORIZADO','RECIBIDA','EN_PROCESO','XML_INVALIDO','RECEPCION_CONFIRMADA','RECEPCION_INCIERTA')) LIMIT 1",
         (empresa,id,empresa,id))?;
-    if fiscal.is_some() {
+    if !confirmada && fiscal.is_some() {
         return Err(Error::Conflicto(
             "Gestiona la anulación de la factura firmada o enviada desde el flujo tributario.",
         ));
     }
     let reversa = revertir_asiento(db, empresa, usuario, hoy, id, motivo)?;
+    if confirmada && !reversa { return Err(Error::Conflicto("La factura carece de asiento contable. Revisa su contabilización.")); }
     let movimientos: Vec<(u64,u64,u64,u64,u64)> = db.exec("SELECT l.id,m.id_producto,m.id_bodega,m.cantidad,m.costo_unitario
         FROM com_lineas l JOIN inv_operaciones m ON m.id_empresa = l.id_empresa AND m.id = l.id_operacion
         WHERE l.id_empresa = ? AND l.id_documento = ? AND m.tipo = 'salida'
@@ -141,7 +145,7 @@ pub fn anular_retencion_compra(
     id: u64,
     datos: &Value,
 ) -> Result<Option<bool>, Error> {
-    anular_retencion(db, ambito, usuario, hoy, id, datos, "compras")
+    anular_retencion(db, ambito, usuario, hoy, id, datos, "compras", false)
 }
 
 pub(super) fn anular_retencion_recibida(
@@ -152,7 +156,7 @@ pub(super) fn anular_retencion_recibida(
     id: u64,
     datos: &Value,
 ) -> Result<Option<bool>, Error> {
-    anular_retencion(db, ambito, usuario, hoy, id, datos, "ventas")
+    anular_retencion(db, ambito, usuario, hoy, id, datos, "ventas", false)
 }
 
 fn anular_retencion(
@@ -163,6 +167,7 @@ fn anular_retencion(
     id: u64,
     datos: &Value,
     modulo: &str,
+    confirmada: bool,
 ) -> Result<Option<bool>, Error> {
     let datos = datos
         .as_object()
@@ -181,7 +186,9 @@ fn anular_retencion(
             AND fecha >= ? AND fecha <= ? FOR UPDATE"),
             (empresa, ambito.sucursal, id, modulo, format!("{}-01-01", ambito.periodo), format!("{}-12-31", ambito.periodo)))?;
         let Some((fecha, anulado, fiscal)) = documento else { return Ok(None); };
+        if confirmada { confirmar_anulacion(db,empresa,id)?; }
         if anulado {
+            if confirmada { return Ok(Some(false)); }
             return Err(Error::Conflicto("La retención ya está anulada."));
         }
         if fecha.as_str() > hoy {
@@ -190,12 +197,13 @@ fn anular_retencion(
         let fiscal: Value = serde_json::from_str(fiscal.as_deref().unwrap_or("{}"))
             .map_err(|_| campo("retencion", "Revisa los datos fiscales de la retención."))?;
         let autorizado: Option<u64> = db.exec_first("SELECT id FROM com_sri_consultas
-            WHERE id_empresa = ? AND id_documento = ? AND (xml_autorizado IS NOT NULL OR estado IN ('AUTORIZADO','RECEPCION_CONFIRMADA','RECEPCION_INCIERTA'))
+            WHERE id_empresa = ? AND id_documento = ? AND (xml_autorizado IS NOT NULL OR estado IN ('AUTORIZADO','ANULADO','PENDIENTE_ANULAR','VIGENCIA_NO_AUTORIZADO','RECIBIDA','EN_PROCESO','XML_INVALIDO','RECEPCION_CONFIRMADA','RECEPCION_INCIERTA'))
             LIMIT 1", (empresa,id))?;
-        if autorizado.is_some() || !fiscal["xml_firmado"].is_null() {
+        if !confirmada && (autorizado.is_some() || !fiscal["xml_firmado"].is_null() || fiscal["xml_retencion"].is_string() && modulo=="ventas") {
             return Err(Error::Conflicto("Gestiona la anulación de la retención firmada o enviada desde el flujo tributario."));
         }
         let reversa = revertir_asiento(db, empresa, usuario, hoy, id, motivo)?;
+        if confirmada && !reversa { return Err(Error::Conflicto("La retención carece de asiento contable. Revisa su contabilización.")); }
         let marca = marca(db);
         db.exec_drop(&format!("UPDATE com_documentos SET anulado_at = {marca},updated_at = {marca},
             motivo_anulacion = ?,id_usuario_anulacion = ? WHERE id_empresa = ? AND id = ?"), (motivo,usuario,empresa,id))?;
@@ -288,7 +296,7 @@ pub(super) fn anular_compra(
     id: u64,
     datos: &Value,
 ) -> Result<Option<bool>, Error> {
-    anular_compra_tipo(db,ambito,usuario,hoy,id,datos,"documentos")
+    anular_compra_tipo(db,ambito,usuario,hoy,id,datos,"documentos",false)
 }
 
 pub(super) fn anular_liquidacion(
@@ -299,7 +307,7 @@ pub(super) fn anular_liquidacion(
     id: u64,
     datos: &Value,
 ) -> Result<Option<bool>, Error> {
-    anular_compra_tipo(db,ambito,usuario,hoy,id,datos,"liquidaciones")
+    anular_compra_tipo(db,ambito,usuario,hoy,id,datos,"liquidaciones",false)
 }
 
 fn anular_compra_tipo(
@@ -309,7 +317,8 @@ fn anular_compra_tipo(
     hoy: &str,
     id: u64,
     datos: &Value,
-    tipo: &'static str,
+    tipo: &str,
+    confirmada: bool,
 ) -> Result<Option<bool>, Error> {
     let motivo = motivo_compra(datos)?;
     db.escritura(|db| {
@@ -321,12 +330,22 @@ fn anular_compra_tipo(
             FROM com_documentos f WHERE f.id_empresa=? AND f.id_sucursal=? AND f.id=? AND f.modulo='compras' AND f.tipo=?
             AND f.fecha BETWEEN ? AND ? FOR UPDATE"), (empresa,ambito.sucursal,id,tipo,format!("{}-01-01",ambito.periodo),format!("{}-12-31",ambito.periodo)))?;
         let Some((fecha,anulada,cotejada)) = factura else { return Ok(None); };
+        if confirmada {
+            confirmar_anulacion(db,empresa,id)?;
+            if anulada { return Ok(Some(false)); }
+        }
         validar_fecha_anulacion(&fecha,anulada,hoy)?;
-        if tipo=="liquidaciones" && db.exec_first::<u64,_>("SELECT id FROM com_firmas_facturas WHERE id_empresa=? AND id_documento=?
+        if !confirmada && tipo=="liquidaciones" && db.exec_first::<u64,_>("SELECT id FROM com_firmas_facturas WHERE id_empresa=? AND id_documento=?
             UNION ALL SELECT id FROM com_sri_consultas WHERE id_empresa=? AND id_documento=? AND
-            (xml_autorizado IS NOT NULL OR estado IN ('FIRMADO','AUTORIZADO','RECEPCION_CONFIRMADA','RECEPCION_INCIERTA','EN_PROCESO','XML_INVALIDO','RECEPCION_RECHAZADA','NO_AUTORIZADO')) LIMIT 1",
+            (xml_autorizado IS NOT NULL OR estado IN ('FIRMADO','AUTORIZADO','ANULADO','PENDIENTE_ANULAR','VIGENCIA_NO_AUTORIZADO','RECIBIDA','RECEPCION_CONFIRMADA','RECEPCION_INCIERTA','EN_PROCESO','XML_INVALIDO','RECEPCION_RECHAZADA','NO_AUTORIZADO')) LIMIT 1",
             (empresa,id,empresa,id))?.is_some() {
             return Err(Error::Conflicto("Gestiona la anulación fiscal del comprobante firmado o enviado en el SRI."));
+        }
+        if !confirmada && tipo=="documentos" {
+            let (numero,fiscal): (String,Option<String>) = db.exec_first("SELECT numero,datos_factura FROM com_documentos WHERE id_empresa=? AND id=?",(empresa,id))?.ok_or(Error::Conflicto("No se encontró la compra."))?;
+            if aitrol::fiscal::clave_de_acceso(&numero).is_some() || fiscal.as_deref().and_then(|v|serde_json::from_str::<Value>(v).ok()).is_some_and(|v| v["xml_recibido"].is_string() || v["clave_acceso"].as_str().and_then(aitrol::fiscal::clave_de_acceso).is_some()) {
+                return Err(Error::Conflicto("Confirma la anulación fiscal de la factura recibida en el SRI."));
+            }
         }
         if super::importaciones_compra_datos::documento_vinculado(db,empresa,id)? {
             return Err(Error::Conflicto("Retira el gasto del expediente de importación antes de anular la compra."));
@@ -402,6 +421,12 @@ pub(super) fn anular_devolucion_compra(
     id: u64,
     datos: &Value,
 ) -> Result<Option<bool>, Error> {
+    anular_devolucion_compra_modo(db,ambito,usuario,hoy,id,datos,false)
+}
+
+fn anular_devolucion_compra_modo(
+    db: &mut Conexion, ambito: &Ambito, usuario: u64, hoy: &str, id: u64, datos: &Value, confirmada: bool,
+) -> Result<Option<bool>, Error> {
     let motivo = motivo_compra(datos)?;
     db.escritura(|db| {
         super::compra::bloquear_contexto(db,ambito)?;
@@ -413,7 +438,15 @@ pub(super) fn anular_devolucion_compra(
                 SELECT 1 FROM com_lineas l WHERE l.id_empresa = n.id_empresa AND l.id_documento = n.id AND l.id_linea_recepcion IS NOT NULL)
             FOR UPDATE"),(empresa,ambito.sucursal,id,format!("{}-01-01",ambito.periodo),format!("{}-12-31",ambito.periodo)))?;
         let Some((fecha,anulada,origen)) = nota else { return Ok(None); };
+        if confirmada {
+            confirmar_anulacion(db,empresa,id)?;
+            if anulada { return Ok(Some(false)); }
+        }
         validar_fecha_anulacion(&fecha,anulada,hoy)?;
+        let datos:Option<String>=db.exec_first("SELECT COALESCE(datos_factura,'{}') FROM com_documentos WHERE id_empresa=? AND id=?",(empresa,id))?;
+        if !confirmada && datos.as_deref().and_then(|v|serde_json::from_str::<Value>(v).ok()).is_some_and(|v|v["xml_recibido"].is_string()){
+            return Err(Error::Conflicto("Gestiona primero la anulación fiscal de la nota de crédito recibida."));
+        }
         let Some(factura) = super::devolucion::factura(db,ambito,origen)? else { return Ok(None); };
         if factura.anulada {
             return Err(Error::Conflicto("Revisa el estado de la factura de origen antes de anular la devolución."));
@@ -455,6 +488,12 @@ fn motivo_compra(datos: &Value) -> Result<&str, Error> {
 pub(super) fn anular_nota(
     db:&mut Conexion,ambito:&Ambito,usuario:u64,hoy:&str,id:u64,datos:&Value,modulo:&str,tipo:&str,
 )->Result<Option<bool>,Error> {
+    anular_nota_modo(db,ambito,usuario,hoy,id,datos,modulo,tipo,false)
+}
+
+fn anular_nota_modo(
+    db:&mut Conexion,ambito:&Ambito,usuario:u64,hoy:&str,id:u64,datos:&Value,modulo:&str,tipo:&str,confirmada:bool,
+)->Result<Option<bool>,Error> {
     let motivo=motivo_compra(datos)?;
     db.escritura(|db|{
         super::compra::bloquear_contexto(db,ambito)?;
@@ -466,20 +505,25 @@ pub(super) fn anular_nota(
              AND fecha BETWEEN ? AND ? FOR UPDATE"),(empresa,ambito.sucursal,id,modulo,tipo,
              format!("{}-01-01",ambito.periodo),format!("{}-12-31",ambito.periodo)))?;
         let Some((fecha,anulada,fiscal,origen))=nota else{return Ok(None)};
+        if confirmada {
+            confirmar_anulacion(db,empresa,id)?;
+            if anulada { return Ok(Some(false)); }
+        }
         validar_fecha_anulacion(&fecha,anulada,hoy)?;
         let fiscal:Value=serde_json::from_str(fiscal.as_deref().unwrap_or("{}"))
             .map_err(|_|campo("nota","Revisa los datos fiscales de la nota."))?;
         let enviada=db.exec_first::<u64,_>("SELECT id FROM com_firmas_facturas WHERE id_empresa=? AND id_documento=?
             UNION ALL SELECT id FROM com_sri_consultas WHERE id_empresa=? AND id_documento=? AND
-            (xml_autorizado IS NOT NULL OR estado IN ('FIRMADO','AUTORIZADO','RECIBIDA','RECEPCION_CONFIRMADA','RECEPCION_INCIERTA','EN_PROCESO','XML_INVALIDO','RECEPCION_RECHAZADA','NO_AUTORIZADO')) LIMIT 1",
+            (xml_autorizado IS NOT NULL OR estado IN ('FIRMADO','AUTORIZADO','ANULADO','PENDIENTE_ANULAR','VIGENCIA_NO_AUTORIZADO','RECIBIDA','RECEPCION_CONFIRMADA','RECEPCION_INCIERTA','EN_PROCESO','XML_INVALIDO','RECEPCION_RECHAZADA','NO_AUTORIZADO')) LIMIT 1",
             (empresa,id,empresa,id))?.is_some();
-        if enviada||!fiscal["xml_firmado"].is_null() {
+        if !confirmada && (enviada || !fiscal["xml_firmado"].is_null() || fiscal["xml_recibido"].is_string()) {
             return Err(Error::Conflicto("Gestiona la anulación fiscal de la nota firmada, recibida o enviada en el SRI."));
         }
         if db.exec_first::<u64,_>("SELECT id FROM com_documentos WHERE id_empresa=? AND id_documento_origen=? AND anulado_at IS NULL LIMIT 1 FOR UPDATE",(empresa,id))?.is_some() {
             return Err(Error::Conflicto("Anula primero los documentos vigentes vinculados a la nota."));
         }
-        if db.exec_first::<u64,_>("SELECT id FROM com_lineas WHERE id_empresa=? AND id_documento=? AND id_operacion IS NOT NULL LIMIT 1",(empresa,id))?.is_some(){
+        let reposiciones:u64=db.exec_first("SELECT COUNT(*) FROM com_lineas WHERE id_empresa=? AND id_documento=? AND id_operacion IS NOT NULL",(empresa,id))?.unwrap_or_default();
+        if reposiciones>0 && !(confirmada && modulo=="ventas" && tipo=="notas-credito") {
             return Err(Error::Conflicto("Revisa los movimientos de inventario vinculados a la nota antes de anularla."));
         }
         let asiento=db.exec_first::<u64,_>("SELECT id FROM co_asientos WHERE id_empresa=? AND origen='comercial.documento' AND id_origen=?",(empresa,id))?;
@@ -493,9 +537,81 @@ pub(super) fn anular_nota(
             }
         }
         let reversa=revertir_asiento(db,empresa,usuario,hoy,id,motivo)?;
+        if confirmada && !reversa && (modulo=="compras" || fiscal["nota_credito_aplicada"]=="1" || fiscal["nota_debito_aplicada"]=="1") {
+            return Err(Error::Conflicto("No se encontró el asiento de la nota contabilizada."));
+        }
+        if reposiciones>0 {
+            if !reversa { return Err(Error::Conflicto("No se encontró el asiento de la nota de crédito.")); }
+            revertir_reposiciones_nota(db,empresa,usuario,id,reposiciones)?;
+        }
         marcar_anulacion(db,empresa,usuario,id,motivo)?;
+        if confirmada && modulo=="ventas" && tipo=="notas-credito" {
+            if let Some(origen)=origen {
+                let original:Option<(u64,Option<String>)>=db.exec_first("SELECT total,datos_factura FROM com_documentos WHERE id_empresa=? AND id=? FOR UPDATE",(empresa,origen))?;
+                if let Some((total,Some(datos)))=original {
+                    let mut datos:Value=serde_json::from_str(&datos).map_err(|_|campo("nota","Revisa los datos de la factura original."))?;
+                    if datos["credito_total"]=="1" {
+                        let aplicada=db.sql("JSON_UNQUOTE(JSON_EXTRACT(datos_factura,'$.nota_credito_aplicada'))","datos_factura->>'nota_credito_aplicada'");
+                        let acreditado:u64=db.exec_first(format!("SELECT COALESCE(SUM(total),0) FROM com_documentos WHERE id_empresa=? AND id_documento_origen=? AND modulo='ventas' AND tipo='notas-credito' AND anulado_at IS NULL AND {aplicada}='1'"),(empresa,origen))?.unwrap_or_default();
+                        if acreditado<total {
+                            datos["credito_total"]=serde_json::json!("0");
+                            let marca=marca(db);
+                            db.exec_drop(&format!("UPDATE com_documentos SET datos_factura=?,updated_at={marca} WHERE id_empresa=? AND id=?"),(datos.to_string(),empresa,origen))?;
+                        }
+                    }
+                }
+            }
+        }
         Ok(Some(reversa))
     })
+}
+
+// Solo se invoca desde la conciliación fiscal. Se comprueba el estado dentro
+// de la misma transacción y después de bloquear el documento y la empresa.
+fn confirmar_anulacion(db:&mut Conexion,empresa:u64,id:u64)->Result<(),Error> {
+    let prioridad=super::sri::PRIORIDAD_ESTADO;
+    let estado:Option<String>=db.exec_first(format!("SELECT c.estado FROM com_sri_consultas c WHERE c.id_empresa=? AND c.id_documento=? ORDER BY {prioridad} LIMIT 1"),(empresa,id))?;
+    if estado.as_deref()!=Some("ANULADO") {
+        return Err(Error::Conflicto("El SRI todavía no ha confirmado la anulación."));
+    }
+    Ok(())
+}
+
+pub(super) fn anular_fiscal_confirmada(
+    db:&mut Conexion,ambito:&Ambito,usuario:u64,hoy:&str,id:u64,datos:&Value,modulo:&str,tipo:&str,
+)->Result<Option<bool>,Error> {
+    match (modulo,tipo) {
+        ("ventas","documentos") => {
+            let motivo=motivo_compra(datos)?;
+            db.escritura(|db|anular(db,ambito,usuario,hoy,id,motivo,true))
+        }
+        ("compras"|"ventas","retenciones") => anular_retencion(db,ambito,usuario,hoy,id,datos,modulo,true),
+        ("compras","documentos"|"liquidaciones") => anular_compra_tipo(db,ambito,usuario,hoy,id,datos,tipo,true),
+        ("compras","notas-credito") => {
+            let fisica=db.exec_first::<u64,_>("SELECT l.id FROM com_lineas l JOIN com_documentos d ON d.id_empresa=l.id_empresa AND d.id=l.id_documento WHERE l.id_empresa=? AND d.id_sucursal=? AND l.id_documento=? AND l.id_linea_recepcion IS NOT NULL LIMIT 1",(ambito.empresa,ambito.sucursal,id))?.is_some();
+            if fisica { anular_devolucion_compra_modo(db,ambito,usuario,hoy,id,datos,true) }
+            else { anular_nota_modo(db,ambito,usuario,hoy,id,datos,modulo,tipo,true) }
+        }
+        ("ventas","notas-credito"|"notas-debito") | ("compras","notas-debito") => anular_nota_modo(db,ambito,usuario,hoy,id,datos,modulo,tipo,true),
+        _ => Ok(None),
+    }
+}
+
+fn revertir_reposiciones_nota(db:&mut Conexion,empresa:u64,usuario:u64,id:u64,esperadas:u64)->Result<(),Error> {
+    let entradas:Vec<(u64,u64,u64,u64,u64)>=db.exec("SELECT l.id,m.id_producto,m.id_bodega,m.cantidad,m.costo_unitario
+        FROM com_lineas l JOIN inv_operaciones m ON m.id_empresa=l.id_empresa AND m.id=l.id_operacion
+        WHERE l.id_empresa=? AND l.id_documento=? AND l.id_operacion_reversa IS NULL AND m.tipo='entrada' AND m.cantidad>0
+        ORDER BY m.id_producto,m.id_bodega,l.id FOR UPDATE",(empresa,id))?;
+    if entradas.len() as u64!=esperadas { return Err(Error::Conflicto("Revisa las reposiciones de inventario de la nota.")); }
+    for (linea,producto,bodega,cantidad,costo) in entradas {
+        let (operacion,valor)=super::movimientos::salida(db,super::movimientos::Movimiento{empresa,usuario,producto,bodega,cantidad,
+            motivo:"Anulación fiscal de nota de crédito",referencia:&format!("notas-credito/{id}")})?;
+        if valor!=super::movimientos::valor(cantidad,costo) {
+            return Err(Error::Conflicto("El costo del inventario cambió desde la devolución. Revisa su valoración antes de conciliar."));
+        }
+        db.exec_drop("UPDATE com_lineas SET id_operacion_reversa=? WHERE id_empresa=? AND id=?",(operacion,empresa,linea))?;
+    }
+    Ok(())
 }
 
 fn validar_fecha_anulacion(fecha: &str, anulado: bool, hoy: &str) -> Result<(), Error> {

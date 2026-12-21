@@ -258,6 +258,9 @@ fn emitir(
         .ok_or(Error::Campo("codigo_iva", "La tarifa no está vigente."))?;
     let iva = (base * tasa + 50) / 100;
     let total = base + iva;
+    if !super::sri::estados(db,a.empresa,&[id])?.get(&id).is_some_and(|(estado,_)|estado=="AUTORIZADO") {
+        return Err(INVALIDA);
+    }
     let autorizado:String=db.exec_first("SELECT xml_autorizado FROM com_sri_consultas WHERE id_empresa=? AND id_documento=? AND estado='AUTORIZADO' AND xml_autorizado IS NOT NULL ORDER BY id DESC LIMIT 1",(a.empresa,id))?.ok_or(INVALIDA)?;
     let autorizacion = xml::leer(&autorizado).map_err(|_| INVALIDA)?;
     let factura = xml::leer(autorizacion.valor("comprobante")).map_err(|_| INVALIDA)?;
@@ -335,7 +338,7 @@ fn emitir(
     Ok(nota)
 }
 
-fn generar(
+pub(super) fn generar(
     em: &xml::Nodo<'_>,
     cab: &xml::Nodo<'_>,
     clave: &str,
@@ -670,6 +673,9 @@ pub(super) fn aplicar(db: &mut Conexion, s: &Sesion, nota: u64) -> Result<(), Er
         let a=Ambito{empresa:s.empresa,sucursal:s.sucursal()?,periodo:s.periodo(db)?};compra::bloquear_contexto(db,&a).map_err(error)?;
         let texto=db.sql("CHAR","TEXT");let(id,numero,fecha,total,fiscal):(u64,String,String,u64,String)=db.exec_first(format!("SELECT id_documento_origen,numero,CAST(fecha AS {texto}),total,datos_factura FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=? AND modulo='ventas' AND tipo='notas-debito' AND anulado_at IS NULL FOR UPDATE"),(a.empresa,a.sucursal,nota))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
         let mut fiscal:Value=serde_json::from_str(&fiscal).map_err(|_|Error::Base)?;if fiscal["nota_debito_aplicada"]!="0"{return Ok(());}
+        if !super::sri::estados(db,a.empresa,&[nota])?.get(&nota).is_some_and(|(estado,_)|estado=="AUTORIZADO") {
+            return Err(Error::Conflicto("La nota debe estar autorizada y vigente en el SRI."));
+        }
         let autorizado:String=db.exec_first("SELECT xml_autorizado FROM com_sri_consultas WHERE id_empresa=? AND id_documento=? AND estado='AUTORIZADO' AND xml_autorizado IS NOT NULL ORDER BY id DESC LIMIT 1",(a.empresa,nota))?.ok_or(Error::Conflicto("Espera la autorización del SRI."))?;
         let (sustento,_,_,_,_,_)=origen(db,&a,id,true)?;let autorizacion=xml::leer(&autorizado).map_err(|_|INVALIDA)?;let nodo=xml::leer(autorizacion.valor("comprobante")).map_err(|_|INVALIDA)?;let info=nodo.hijo("infoNotaDebito").ok_or(INVALIDA)?;
         if info.valor("numDocModificado")!=sustento||importe(info,"valorTotal")!=Some(total)||nodo.hijo("infoTributaria").ok_or(INVALIDA)?.valor("claveAcceso")!=fiscal["clave_acceso"].as_str().ok_or(INVALIDA)?{return Err(INVALIDA);}

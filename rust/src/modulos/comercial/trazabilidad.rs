@@ -49,6 +49,7 @@ type Cobro = (
     Option<String>,
     Option<String>,
     Option<u64>,
+    String,
 );
 type Concepto = (String, u64, u64, Option<String>, Option<String>);
 
@@ -245,14 +246,14 @@ pub(super) fn pagina(
         write!(html, r#"<h2 class="h6 mt-3">Pagos y reversiones</h2>{}"#, pagos.concat()).unwrap();
     }
     if cobros.iter().any(|cobro| !cobro.3) {
-        html.push_str(r#"<h2 class="h6 mt-3">Cobros registrados</h2><ul class="list-group list-group-flush">"#);
+        html.push_str(r#"<h2 class="h6 mt-3">Cobros registrados y reembolsos</h2><ul class="list-group list-group-flush">"#);
         for cobro in cobros.iter().filter(|cobro| !cobro.3) {
             let (_, fecha, importe_cobro, _, _, _, destino, ..) = cobro;
             let enlaces = enlaces_cobro(cobro, cuenta);
             write!(
                 html,
-                r#"<li class="list-group-item px-0">USD {} · {} · {}<small class="d-block text-body-secondary">{} · {}</small>{enlaces}</li>"#,
-                importe(*importe_cobro), e(fecha), e(&referencia_cobro(cobro)),
+                r#"<li class="list-group-item px-0">{} · USD {} · {} · {}<small class="d-block text-body-secondary">{} · {}</small>{enlaces}</li>"#,
+                if cobro.9=="egreso"{"Reembolso"}else{"Cobro"}, importe(*importe_cobro), e(fecha), e(&referencia_cobro(cobro)),
                 e(destino.as_deref().unwrap_or("—")), estado_cobro(cobro)
             )
             .unwrap();
@@ -398,6 +399,7 @@ fn referencia_cobro(cobro: &Cobro) -> String {
 
 fn estado_cobro(cobro: &Cobro) -> &str {
     match (cobro.7.as_deref(), cobro.8) {
+        (Some("caja"), _) if cobro.9=="egreso" => "Reembolsado en caja",
         (Some("caja"), _) => "Cobrado en caja",
         (_, Some(_)) => "Conciliado",
         (Some(_), None) => "Pendiente de conciliación",
@@ -408,7 +410,7 @@ fn estado_cobro(cobro: &Cobro) -> &str {
 fn enlaces_cobro(cobro: &Cobro, cuenta: &Cuenta) -> String {
     let mut enlaces = String::new();
     if cuenta.permiso("caja-bancos.movimientos.index", "leer") {
-        write!(enlaces, r#"<a class="me-2" href="/caja-bancos/movimientos/{}" data-ajax-modal-page>Ver ingreso</a>"#, cobro.0).unwrap();
+        write!(enlaces, r#"<a class="me-2" href="/caja-bancos/movimientos/{}" data-ajax-modal-page>{}</a>"#, cobro.0,if cobro.9=="egreso"{"Ver egreso"}else{"Ver ingreso"}).unwrap();
     }
     if let Some(id) = cobro.8
         && cuenta.permiso("caja-bancos.conciliacion.index", "leer")
@@ -429,13 +431,13 @@ fn cobros(db: &mut Conexion, ambito: &Ambito, id: u64) -> mysql::Result<Vec<Cobr
     let fecha = db.sql("CAST(m.fecha AS CHAR)", "CAST(m.fecha AS TEXT)");
     let alta = hora_local(db, "m.created_at");
     db.exec(format!("SELECT m.id,{fecha},m.importe,EXISTS(SELECT 1 FROM cb_operaciones r
-        WHERE r.id_empresa=m.id_empresa AND r.id_reversa_de=m.id),m.referencia,COALESCE({alta},''),c.nombre,c.tipo,x.id
+        WHERE r.id_empresa=m.id_empresa AND r.id_reversa_de=m.id),m.referencia,COALESCE({alta},''),c.nombre,c.tipo,x.id,m.tipo
         FROM cb_operaciones m
         LEFT JOIN cb_asientos a ON a.id_empresa=m.id_empresa AND a.id_operacion=m.id AND a.id=(
             SELECT MIN(p.id) FROM cb_asientos p WHERE p.id_empresa=m.id_empresa AND p.id_operacion=m.id)
         LEFT JOIN cb_cuentas c ON c.id_empresa=a.id_empresa AND c.id=a.id_cuenta AND c.id_sucursal=m.id_sucursal
         LEFT JOIN cb_lineas_extracto x ON x.id_empresa=c.id_empresa AND x.id_cuenta=c.id AND x.id_asiento=a.id
-        WHERE m.id_empresa=? AND m.id_sucursal=? AND m.id_factura_venta=? AND m.tipo='ingreso'
+        WHERE m.id_empresa=? AND m.id_sucursal=? AND m.id_factura_venta=? AND m.tipo IN ('ingreso','egreso')
         ORDER BY m.fecha,m.id,a.id"), (ambito.empresa,ambito.sucursal,id))
 }
 

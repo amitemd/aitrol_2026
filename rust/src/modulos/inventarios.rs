@@ -19,6 +19,7 @@ pub(super) mod consultas;
 pub(super) mod catalogos;
 pub(super) mod productos;
 mod guia_emision;
+pub(in crate::modulos) use guia_emision::ejemplo_certificacion as guia_certificacion;
 pub(in crate::modulos) mod guia_estado;
 pub(in crate::modulos) mod guia_pdf;
 mod guias;
@@ -69,6 +70,10 @@ pub fn rutas() -> Router<Estado> {
         .route(
             "/ventas/documentos/{registro}/guia-remision",
             get(guia_emision::formulario_venta).post(guia_emision::guardar_venta),
+        )
+        .route(
+            "/compras/notas-credito/{registro}/guia-remision",
+            get(guia_emision::formulario_devolucion).post(guia_emision::guardar_devolucion),
         )
         .route(
             "/inventarios/movimientos/{registro}/guia-remision/archivo/{archivo}",
