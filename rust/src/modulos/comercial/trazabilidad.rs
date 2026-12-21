@@ -630,6 +630,7 @@ pub(crate) mod pruebas {
         assert!(peticion("GET", "/ventas/documentos", sesion, "", 200).contains("Registrar cobro"));
         let html = peticion("GET", &cobro, sesion, "", 200);
         assert!(html.contains("Banco de pruebas") && html.contains("Confirmar cobro"));
+        assert!(html.contains("data-ajax-form data-ajax-urlencoded") && html.contains("data-ajax-close"));
         let pago = |cuenta: u64, importe: &str| {
             json!({"id_cuenta":cuenta,"importe":importe,"fecha":hoy,"referencia":"Cobro de prueba",
             "clave_operacion":"70b344c6-e873-4a44-82ee-b4a3ff32c151"})

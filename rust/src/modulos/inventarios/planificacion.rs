@@ -542,7 +542,7 @@ fn render_regla(
         )
         .unwrap();
     }
-    write!(html,r#"</select></div><div class="col-md-6"><label for="rep-proveedor" class="form-label">Proveedor preferido</label><select id="rep-proveedor" name="id_proveedor" class="form-select" data-select2-url="{RUTA}/opciones/proveedores" data-select2-min="0" data-select2-placeholder="Buscar proveedor"><option value=""></option>"#).unwrap();
+    write!(html,r#"</select></div><div class="col-md-6"><label for="rep-proveedor" class="form-label">Proveedor preferido</label><select id="rep-proveedor" name="id_proveedor" class="form-select" data-select2-url="/comercial/terceros/reposicion" data-tercero-vincular="proveedor" data-select2-min="0" data-select2-placeholder="Buscar proveedor"><option value=""></option>"#).unwrap();
     if let Some((id, nombre)) = proveedor {
         write!(
             html,

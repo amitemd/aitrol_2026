@@ -273,6 +273,17 @@ impl Cuenta {
                 opciones.push(Opcion{id:4_294_967_000,padre:Some(padre),nombre:"Punto de venta".into(),ruta:Some("ventas.pos.index".into()),icono:Some("bi-shop".into()),solo_administrador:false});
             }
         }
+        if self.empresa.is_some_and(|e|!e.configuracion_inicial_pendiente)
+            && self.permiso("inventarios.fabricacion.index","leer")
+            && !opciones.iter().any(|opcion|opcion.ruta.as_deref()==Some("inventarios.fabricacion.index"))
+            && existe(db,"inv_fabricacion_ordenes",None)?
+        {
+            if let Some(padre)=opciones.iter().find(|opcion|opcion.ruta.as_deref()==Some("inventarios.productos.index")).or_else(||opciones.iter().find(|opcion|opcion.ruta.as_deref()==Some("inventarios.movimientos.index"))).and_then(|opcion|opcion.padre) {
+                opciones.push(Opcion{id:4_294_967_001,padre:Some(padre),nombre:"Fabricación y MRP".into(),ruta:Some("inventarios.fabricacion.index".into()),icono:Some("bi-gear-wide-connected".into()),solo_administrador:false});
+            } else {
+                opciones.push(Opcion{id:4_294_967_001,padre:None,nombre:"Fabricación y MRP".into(),ruta:Some("inventarios.fabricacion.index".into()),icono:Some("bi-gear-wide-connected".into()),solo_administrador:false});
+            }
+        }
         if !administrador
             || self
                 .empresa

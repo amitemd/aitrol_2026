@@ -1,5 +1,15 @@
 # Estado de la migración
 
+## Fabricación, planificación de materiales y cobro de cartera · 20 de diciembre de 2026
+
+Inventarios → Fabricación y MRP incorpora listas de materiales versionadas, órdenes de producción por bodega, necesidades de materiales por fecha, inspecciones de calidad, consumo real y merma. La planificación muestra existencias, producción pendiente y faltantes. La orden conserva su versión y sus cantidades previstas. La contabilización registra salida de materias primas, entrada del producto terminado y partidas de producción en proceso e inventario. La merma extraordinaria se registra en la cuenta de gasto seleccionada. La reversión repone los materiales y revierte el asiento, con validación de cantidad y costo del producto terminado.
+
+El formulario de registro de cobro en Cuentas por cobrar se integra con el diálogo de Aitrol. Puede cobrar facturas y saldos de períodos anteriores, siempre que estén vigentes, tengan asiento original y saldo pendiente, y la fecha del cobro corresponda a un período abierto. El diálogo muestra el error específico cuando la factura está anulada, pendiente de contabilizar o pagada.
+
+La migración de las cinco tablas de fabricación aprobó en PostgreSQL descartable. La integración HTTP comprobó el cobro por USD 4,00 de una factura histórica de USD 9,00, el saldo de USD 5,00 y los cargos a banco y abonos a clientes. Para fabricación comprobó las cantidades planificadas, control de dependencias circulares, rechazo de producción sin calidad aprobada, reversión total tras un error de configuración de merma, consumo de siete unidades a USD 2,00, capitalización de USD 13,20 y gasto extraordinario de USD 0,80. Los reintentos conservaron el cobro, los movimientos y los asientos originales. La reversión restauró el inventario y se comprobó el aislamiento entre empresas. La integración aprobó en 9,05 segundos y también aprobaron las 156 pruebas ordinarias del ejecutable.
+
+La fabricación obtiene un punto de dos en el índice funcional. Quedan pendientes centros de trabajo, tiempos y costos de mano de obra y gastos indirectos, programación de capacidad, órdenes con entregas parciales y explosión multinivel automática del MRP.
+
 ## IVA de importaciones y devolución de ventas · 20 de diciembre de 2026
 
 Las plantillas nativas de productos y medicamentos incluyen el tratamiento de IVA. Rust admite indicadores afirmativos y negativos, porcentajes vigentes y códigos fiscales explícitos, diferencia la tarifa cero de los tratamientos exento y no objeto y avisa cuando el archivo deja el IVA pendiente. Al volver a importar un producto existente, se completa su IVA pendiente sin duplicar el producto, sus existencias ni su saldo contable de apertura. Los valores ya configurados se conservan.
@@ -151,13 +161,13 @@ El inventario registra 1.000 de las 1.070 entradas HTTP de Laravel con métodos 
 | 1. Migración a Rust | Inventario HTTP completo, 1.070/1.070 entradas coincidentes (100 %). | Certificación de paridad funcional, visual y operativa de todos los flujos. |
 | 2. Integración SRI | Certificación real del ambiente de pruebas aprobada para los seis tipos emitidos, con XML, firma, recepción, autorización, RIDE y consulta de vigencia. | Validación en producción del contribuyente y casos fiscales especiales de liquidaciones, transporte y gestión de anulaciones en el portal. |
 | 3. POS | Núcleo funcional integrado: venta, caja, stock, cobros, referencias de pago, resumen del turno, tickets, devolución, reembolso y contingencia local sincronizable. | Validación de terminales e impresoras físicas, conexión directa al adquirente y arranque offline completo con acceso seguro. |
-| 4. MRP | Pendiente, con catálogo de productos y reposición planificada. | Listas de materiales, recursos, órdenes de producción, consumo y costeo. |
+| 4. MRP | Primera versión nativa verificada con recetas, órdenes, control de calidad, planificación por bodega, merma, valorización y reversión contable. | Recursos, rutas de trabajo, capacidad, mano de obra, costos indirectos, producción parcial y MRP multinivel. |
 | 5. Proyectos | Parcial, con centros de costo y presupuestos de compras. | Expediente de proyectos, tareas, ejecución presupuestaria y rentabilidad. |
 | 6. WMS | Parcial, con bodegas, kárdex, traslados, recepciones y reposición. | Ubicaciones internas, escaneo, lotes y reservas, FEFO, picking y packing. |
 | 7. BI y consolidación | Parcial, con panel empresarial y reportes financieros por empresa. | Modelos de análisis configurables y consolidación de grupos con eliminaciones intercompañía. |
 | 8. Comercio electrónico y portales | Pendiente, con catálogos, CRM y documentos comerciales disponibles. | Tienda, pedidos y pagos en línea, autoservicio de clientes y portal de proveedores. |
 
-La calificación funcional del comparativo de 23 capacidades avanza a 31/46 (6,74/10), al verificar el núcleo POS y la certificación real de los seis comprobantes SRI. El avance de rutas y de emisión fiscal aporta cobertura técnica. La evaluación integral requiere completar la paridad de los flujos restantes y la comprobación operativa.
+La calificación funcional del comparativo de 23 capacidades avanza a 32/46 (6,96/10), con la incorporación de fabricación y MRP tras la certificación SRI y el núcleo POS. La evaluación integral requiere completar la paridad de los flujos restantes y la comprobación operativa.
 
 ## Motor fiscal nativo y rutas históricas SRI · 20 de diciembre de 2026
 

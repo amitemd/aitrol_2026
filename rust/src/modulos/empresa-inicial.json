@@ -142,6 +142,7 @@
         "inventarios.bodegas.index",
         "inventarios.existencias.index",
         "inventarios.movimientos.index",
+        "inventarios.fabricacion.index",
         "inventarios.ajustes.index",
         "inventarios.kardex.index",
         "inventarios.reportes.index",

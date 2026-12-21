@@ -38,6 +38,7 @@ mod factura_xml;
 pub(in crate::modulos) mod nota_credito;
 mod nota_credito_recibida;
 mod pos;
+pub(in crate::modulos) mod fabricacion;
 pub(in crate::modulos) mod nota_debito;
 mod ride;
 mod tesoreria;

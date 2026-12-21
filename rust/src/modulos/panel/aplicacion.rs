@@ -98,6 +98,7 @@ pub fn ruta_nativa(ruta: &str) -> Option<&'static str> {
         "inventarios.kardex.index" => Some(crate::modulos::inventarios::consultas::KARDEX),
         "inventarios.reportes.index" => Some(crate::modulos::inventarios::consultas::REPORTES),
         "inventarios.reposicion.index" => Some("/inventarios/reposicion"),
+        "inventarios.fabricacion.index" => Some(crate::modulos::comercial::fabricacion::RUTA),
         "contabilidad.cuentas.index" => Some(crate::modulos::contabilidad::RUTA_CUENTAS),
         "contabilidad.asientos.index" => Some(crate::modulos::contabilidad::asientos::RUTA_ASIENTOS),
         "contabilidad.reportes.libro-diario" => Some(crate::modulos::contabilidad::libros::RUTA_DIARIO),

@@ -72,7 +72,7 @@ fn formulario_con_historial(emision: &str, periodo: u16, extension: &crate::modu
     let recursos = extension.recursos();
     let (cabecera, lineas, pie, adicional) = (extension.zona("cabecera"), extension.zona("lineas"), extension.zona("pie"), extension.al_final());
     let datos = format!(r#"<div class="row g-3">
-        <div class="col-md-7"><label class="form-label" for="orden-proveedor">Proveedor</label><select id="orden-proveedor" class="form-select" name="id_tercero" required data-orden-catalogo="proveedores"><option></option></select></div>
+        <div class="col-md-7"><label class="form-label" for="orden-proveedor">Proveedor</label><select id="orden-proveedor" class="form-select" name="id_tercero" required data-orden-catalogo="proveedores" data-select2-url="/comercial/terceros/orden-compra" data-tercero-vincular="proveedor"><option></option></select></div>
         <div class="col-sm-6 col-md-5"><label class="form-label" for="orden-fecha">Fecha de emisión</label><input id="orden-fecha" class="form-control" type="date" name="fecha" required value="{}" min="{periodo}-01-01" max="{periodo}-12-31"></div>
         <div class="col-md-6"><label class="form-label" for="orden-numero">Número de orden</label><input id="orden-numero" class="form-control" name="numero" required maxlength="60"></div>
       </div>{cabecera}"#, e(emision));
@@ -93,7 +93,7 @@ pub(super) fn formulario_solicitud(id: u64, centro: &str, periodo: u16, fecha: &
 
 pub(super) fn formulario_cotizacion(emision: &str, periodo: u16) -> String {
     let datos=format!(r#"<div class="row g-3">
-      <div class="col-md-7"><label class="form-label" for="cotizacion-cliente">Cliente</label><select id="cotizacion-cliente" class="form-select" name="id_tercero" required data-select2-url="/ventas/cotizaciones/opciones/terceros" data-select2-min="0"><option></option></select></div>
+      <div class="col-md-7"><label class="form-label" for="cotizacion-cliente">Cliente</label><select id="cotizacion-cliente" class="form-select" name="id_tercero" required data-select2-url="/comercial/terceros/cotizacion" data-tercero-vincular="cliente" data-select2-min="0"><option></option></select></div>
       <div class="col-sm-6 col-md-5"><label class="form-label" for="cotizacion-fecha">Fecha de emisión</label><input id="cotizacion-fecha" class="form-control" name="fecha" type="date" value="{}" min="{periodo}-01-01" max="{periodo}-12-31" required></div>
       <div class="col-md-6"><label class="form-label" for="cotizacion-numero">Número de cotización</label><input id="cotizacion-numero" class="form-control" name="numero" maxlength="60" required></div></div>"#,e(emision));
     captura(Captura { titulo:"Nueva cotización", regreso:"/ventas/cotizaciones", etiqueta_regreso:"Lista de cotizaciones", periodo, accion:"/ventas/cotizaciones", titulo_datos:"Cliente y cotización", datos:&datos, lineas:"", observacion:r#"<label class="form-label" for="cotizacion-observacion">Observación</label><textarea id="cotizacion-observacion" class="form-control" name="observacion" rows="2" maxlength="500"></textarea>"#, adicional:"", recursos:"", resumen:"Resumen de la cotización", resumen_extra:"", guardar:"Guardar cotización", descuento:false, historial:false })

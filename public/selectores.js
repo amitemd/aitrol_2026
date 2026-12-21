@@ -227,6 +227,111 @@
         );
     }
 
+    function prepararTercero(select, campo, url) {
+        const rol = select.dataset.terceroVincular;
+        if (!rol || !campo || campo.data('aitrolTercero')) return;
+        campo.data('aitrolTercero', true);
+        const aviso = document.createElement('p');
+        aviso.className = 'form-text text-danger mb-0';
+        aviso.setAttribute('role', 'alert');
+        aviso.hidden = true;
+        (select.nextElementSibling || select).after(aviso);
+        const informar = mensaje => {
+            aviso.textContent = mensaje;
+            aviso.hidden = !mensaje;
+        };
+        const seleccionar = (id, texto) => {
+            const valor = String(id);
+            if (!/^[1-9]\d*$/.test(valor)) throw new Error('El registro no devolvió una identificación válida.');
+            const opcion = [...select.options].find(item => item.value === valor);
+            if (opcion) opcion.text = texto;
+            else select.add(new Option(texto, valor));
+            select.value = valor;
+            campo.trigger('change.select2');
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+        const abrirRegistro = termino => {
+            const dialogo = document.querySelector('[data-ajax-dialog]');
+            if (!dialogo || dialogo.open) {
+                informar('Abre el directorio y registra la persona para seleccionarla aquí.');
+                return;
+            }
+            const enlace = document.createElement('a');
+            enlace.href = rol === 'proveedor' ? '/proveedores/create' : '/clientes/create';
+            enlace.dataset.ajaxOpen = rol === 'proveedor' ? 'Nuevo proveedor' : 'Nuevo cliente';
+            enlace.dataset.ajaxIcono = rol === 'proveedor' ? 'bi-truck' : 'bi-people';
+            enlace.hidden = true;
+            const eventos = new AbortController();
+            const opciones = { signal: eventos.signal };
+            dialogo.addEventListener('aitrol:form-ready', ({ target }) => {
+                if (!/^\d{10}$|^\d{13}$/.test(termino)) return;
+                const tipo = target.elements.namedItem('tipo_identificacion');
+                const identificacion = target.elements.namedItem('identificacion');
+                if (tipo && identificacion && !identificacion.value) {
+                    tipo.value = termino.length === 13 ? 'ruc' : 'cedula';
+                    tipo.dispatchEvent(new Event('change', { bubbles: true }));
+                    identificacion.value = termino;
+                    identificacion.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+            }, opciones);
+            dialogo.addEventListener('aitrol:form-saved', async () => {
+                const identificacion = dialogo.querySelector('[name="identificacion"]')?.value.trim();
+                if (!identificacion) return;
+                try {
+                    const consulta = await fetch(url + '?' + new URLSearchParams({ q: identificacion }), { headers: { Accept: 'application/json' } });
+                    if (!consulta.ok) throw new Error();
+                    const { results } = await consulta.json();
+                    const registrado = results.find(item => !item.origen && !item.disabled && item.text.toUpperCase().startsWith(identificacion.toUpperCase() + ' · '));
+                    if (!registrado) throw new Error();
+                    seleccionar(registrado.id, registrado.text);
+                } catch {
+                    informar('El registro se guardó. Búscalo nuevamente para seleccionarlo.');
+                }
+            }, opciones);
+            dialogo.addEventListener('close', () => eventos.abort(), { once: true });
+            document.body.append(enlace);
+            enlace.click();
+            enlace.remove();
+        };
+        campo.on('select2:selecting.aitrolTercero', async evento => {
+            const opcion = evento.params.args.data;
+            if (!opcion.origen && opcion.activo !== false) {
+                informar('');
+                return;
+            }
+            evento.preventDefault();
+            campo.select2('close');
+            if (opcion.origen === 'nuevo') {
+                abrirRegistro(opcion.termino || '');
+                return;
+            }
+            if (opcion.activo === false) {
+                informar('El registro está inactivo. Actívalo en su directorio antes de utilizarlo.');
+                return;
+            }
+            if (opcion.origen !== 'persona' || select.disabled) return;
+            select.disabled = true;
+            const botones = [...(select.form?.querySelectorAll('button[type="submit"]') || [])].filter(boton => !boton.disabled);
+            botones.forEach(boton => { boton.disabled = true; });
+            informar('');
+            try {
+                const respuesta = await fetch(url, {
+                    method: 'POST',
+                    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ persona: opcion.id.slice('persona:'.length) }),
+                });
+                const resultado = await respuesta.json();
+                if (!respuesta.ok) throw new Error(Object.values(resultado.errors ?? {}).flat().join(' ') || resultado.message || 'No se pudo vincular la persona.');
+                seleccionar(resultado.data.id, `${resultado.data.identificacion} · ${resultado.data.nombre}`);
+            } catch (error) {
+                informar(error instanceof SyntaxError ? 'No se pudo confirmar el registro. Vuelve a seleccionar la persona.' : error.message);
+            } finally {
+                select.disabled = false;
+                botones.forEach(boton => { boton.disabled = false; });
+            }
+        });
+    }
+
     function preparar(select) {
         if (!pertenece(select) || select.matches(geografico + ', [data-select2-nativo]') || select.closest('.swal2-container')) return;
         const catalogoOrden = select.dataset.ordenCatalogo;
@@ -282,6 +387,7 @@
                 },
             } : {}),
         } : seleccion);
+        prepararTercero(select, campo, url);
         if (medicamento && campo) {
             const detalle = select.parentElement.querySelector('[data-medicamento-presentacion]');
             campo.off('change.aitrolMedicamento').on('change.aitrolMedicamento', () => {

@@ -287,7 +287,7 @@ async fn formulario(State(estado): State<Estado>, headers: HeaderMap) -> Respons
             <div class="factura-cuerpo"><div class="alert alert-danger" data-liquidacion-error role="alert" hidden></div>
               <section class="factura-seccion"><h2><i class="bi bi-receipt"></i> Proveedor y datos fiscales</h2>
                 <div class="row g-3">
-                  <label class="col-md-7"><span class="form-label d-block">Proveedor</span><select class="form-select" name="id_tercero" required data-select2-url="{RUTA}/opciones/proveedores" data-select2-min="0" data-select2-placeholder="Buscar nombre o identificación"><option value=""></option></select></label>
+                  <label class="col-md-7"><span class="form-label d-block">Proveedor</span><select class="form-select" name="id_tercero" required data-select2-url="/comercial/terceros/liquidacion" data-tercero-vincular="proveedor" data-select2-min="0" data-select2-placeholder="Buscar nombre o identificación"><option value=""></option></select></label>
                   <label class="col-md-5"><span class="form-label d-block">Fecha de emisión</span><input class="form-control" type="date" name="fecha" required value="{fecha}" min="{periodo}-01-01" max="{hoy}"></label>
                   <label class="col-md-7"><span class="form-label d-block">Forma de pago</span><select name="forma_pago" class="form-select" required><option value="">Seleccionar</option>{pagos}</select></label>
                   <label class="col-md-5"><span class="form-label d-block">Plazo (días)</span><input name="plazo_dias" class="form-control" type="number" min="0" max="3650" step="1" value="0"></label>
@@ -331,11 +331,12 @@ async fn opciones(
             let fecha=q.get("fecha").filter(|f|aitrol::fiscal::fecha_iso_valida(f)).ok_or(Error::Campo("fecha","Selecciona una fecha válida."))?;
             return Ok(Json(venta::tarifas(db,s.empresa,fecha).map_err(compatibilidad)?).into_response());
         }
+        if catalogo=="proveedores" {
+            super::terceros::limitar("buscar-tercero-documento",s.cuenta.usuario.id,60)?;
+            return super::terceros::buscar(db,s.empresa,&q,true,s.cuenta.permiso("proveedores.lista","escribir"),false,false);
+        }
         let Some((patron,salto,inicial))=selectores::consulta(&q) else {return Err(Error::Campo("q","Revisa los parámetros de búsqueda."));};
         let filas:Vec<(u64,String)>=match catalogo.as_str(){
-            "proveedores"=>db.exec("SELECT id,CONCAT(identificacion,' · ',nombre) FROM erp_proveedores
-                WHERE id_empresa=? AND activo AND deleted_at IS NULL AND (LOWER(nombre) LIKE ? ESCAPE '!' OR LOWER(identificacion) LIKE ? ESCAPE '!') ORDER BY nombre,id LIMIT 21 OFFSET ?",
-                (s.empresa,&patron,&patron,salto))?,
             "productos"=>db.exec("SELECT id,CONCAT(codigo,' · ',nombre) FROM inv_productos
                 WHERE id_empresa=? AND activo AND (LOWER(nombre) LIKE ? ESCAPE '!' OR LOWER(codigo) LIKE ? ESCAPE '!') ORDER BY nombre,id LIMIT 21 OFFSET ?",
                 (s.empresa,&patron,&patron,salto))?,

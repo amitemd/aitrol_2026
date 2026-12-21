@@ -112,7 +112,11 @@
 
     async function loadHtml(url, signal, headers = {}, precarga) {
         const response = await (precarga ?? fetch(url, { headers: { Accept: 'text/html', 'X-Aitrol-Fragmento': 'contenido', ...headers }, signal, cache: 'no-store' }));
-        if (!response?.ok) throw new Error('No se pudo cargar la información.');
+        if (!response?.ok) {
+            const resultado = headers['X-Requested-With'] ? await response?.json().catch(() => null) : null;
+            const mensaje = resultado?.message || Object.values(resultado?.errors ?? {}).flat().join(' ');
+            throw new Error(mensaje || 'No se pudo cargar la información.');
+        }
         const page = new DOMParser().parseFromString(await response.text(), 'text/html');
         if (page.querySelector('[data-login-form]')) throw new Error('Tu sesión venció. Vuelve a iniciar sesión.');
         return page;

@@ -4,6 +4,142 @@ use std::io::{Read, Write};
 
 #[tokio::test]
 #[ignore = "requiere PostgreSQL local descartable aitrol_pruebas"]
+async fn fabricacion_y_cobro_de_cartera_en_postgresql() {
+    use crate::modulos::panel::infraestructura;
+    use serde_json::{Value, json};
+    let perfil = std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+    let valores: HashMap<_, _> = dotenvy::from_path_iter(perfil).unwrap().map(Result::unwrap).collect();
+    assert_eq!(valores["DB_HOST"], "127.0.0.1");
+    assert_eq!(valores["DB_DATABASE"], "aitrol_pruebas");
+    let base = configurar_base(&valores).unwrap();
+    let mut db = Conexion::abrir(base.clone()).unwrap();
+    assert_eq!(db.exec_first::<String,_>("SELECT current_database()",()).unwrap().as_deref(),Some("aitrol_pruebas"));
+    let pid = u64::from(std::process::id());
+    let crear_empresa = |db: &mut Conexion, numero| {
+        insertar_id(db,"INSERT INTO erp_empresas(ruc,razon_social,direccion,configuracion_inicial_pendiente) VALUES (?,'Prueba fabricación','Matriz',FALSE)",(format!("7{:09}001",pid*10+numero),)).unwrap()
+    };
+    let empresa = crear_empresa(&mut db, 1);
+    let otra = crear_empresa(&mut db, 2);
+    let usuario = |db: &mut Conexion, empresa| {
+        insertar_id(db,"INSERT INTO users(id_empresa,name,email,password,is_admin,activo) VALUES (?,'Prueba fabricación',?,'prueba',TRUE,TRUE)",(empresa,format!("fab-{empresa}@example.invalid"))).unwrap()
+    };
+    let admin = usuario(&mut db,empresa);
+    let externo = usuario(&mut db,otra);
+    let sucursal = |db: &mut Conexion, empresa| insertar_id(db,"INSERT INTO erp_sucursales(id_empresa,codigo,nombre,establecimiento_sri,punto_emision_sri) VALUES (?,'M','Matriz','001','001')",(empresa,)).unwrap();
+    let matriz = sucursal(&mut db,empresa);
+    sucursal(&mut db,otra);
+    let (hoy,anio) = infraestructura::fecha(&mut db).unwrap();
+    let inicio = format!("{anio}-01-01");
+    let fin = format!("{anio}-12-31");
+    insertar_id(&mut db,"INSERT INTO co_periodos(id_empresa,nombre,desde,hasta) VALUES (?,'Actual',?,?)",(empresa,&inicio,&fin)).unwrap();
+    let anterior = format!("{}-12-31",anio-1);
+    let periodo_anterior = insertar_id(&mut db,"INSERT INTO co_periodos(id_empresa,nombre,desde,hasta) VALUES (?,'Anterior',?,?)",(empresa,format!("{}-01-01",anio-1),&anterior)).unwrap();
+    let cuenta = |db: &mut Conexion,codigo:&str,clase:&str,efectivo| insertar_id(db,"INSERT INTO co_cuentas(id_empresa,codigo,nombre,clase,auxiliar,activo,efectivo) VALUES (?,?,?,?,TRUE,TRUE,?)",(empresa,codigo,codigo,clase,efectivo)).unwrap();
+    let materias = cuenta(&mut db,"131","activo",false);
+    let terminados = cuenta(&mut db,"132","activo",false);
+    let proceso = cuenta(&mut db,"133","activo",false);
+    let merma = cuenta(&mut db,"510","gasto",false);
+    let clientes = cuenta(&mut db,"120","activo",false);
+    let ventas = cuenta(&mut db,"410","ingreso",false);
+    let efectivo = cuenta(&mut db,"110","activo",true);
+    let banco = insertar_id(&mut db,"INSERT INTO cb_cuentas(id_empresa,id_sucursal,codigo,nombre,tipo,moneda,saldo) VALUES (?,?,'B','Banco prueba','banco','USD',0)",(empresa,matriz)).unwrap();
+    db.exec_drop("INSERT INTO co_integraciones(id_empresa,activa,fecha_inicio,reglas,tesoreria) VALUES (?,TRUE,?,?,?)",(empresa,&inicio,json!({"inventario":materias,"clientes":clientes,"ventas":ventas}).to_string(),json!({(banco.to_string()):efectivo}).to_string())).unwrap();
+    let bodega = insertar_id(&mut db,"INSERT INTO inv_bodegas(id_empresa,id_sucursal,codigo,nombre,activo) VALUES (?,?,'B','Bodega',TRUE)",(empresa,matriz)).unwrap();
+    let producto=|db:&mut Conexion,codigo:&str,cuenta| insertar_id(db,"INSERT INTO inv_productos(id_empresa,codigo,nombre,unidad,tipo_producto,iva_codigo,cuentas,activo) VALUES (?,?,?,'UN','producto',0,?,TRUE)",(empresa,codigo,codigo,json!({"inventario":cuenta}).to_string())).unwrap();
+    let materia = producto(&mut db,"MAT-FAB",materias);
+    let terminado = producto(&mut db,"FIN-FAB",terminados);
+    db.exec_drop("INSERT INTO inv_existencias(id_empresa,id_producto,id_bodega,cantidad,costo_promedio) VALUES (?,?,?,11000,20000)",(empresa,materia,bodega)).unwrap();
+    let persona=insertar_id(&mut db,"INSERT INTO personas(id_tipo_identificacion,identificacion,nombre) VALUES (2,?,'Cliente histórico')",(format!("7{:09}001",pid*10+3),)).unwrap();
+    let cliente=insertar_id(&mut db,"INSERT INTO erp_clientes(id_empresa,id_persona,activo) VALUES (?,?,TRUE)",(empresa,persona)).unwrap();
+    let factura=insertar_id(&mut db,"INSERT INTO com_documentos(id_empresa,id_sucursal,modulo,tipo,numero,id_cliente,tercero,fecha,subtotal,impuesto,total) VALUES (?,?,'ventas','documentos','HIST-FAB',?,'Cliente histórico',?,900,0,900)",(empresa,matriz,cliente,&anterior)).unwrap();
+    let asiento=insertar_id(&mut db,"INSERT INTO co_asientos(id_empresa,id_periodo,numero,fecha,concepto,total,origen,id_origen) VALUES (?,?,1,?,'Venta histórica',900,'comercial.documento',?)",(empresa,periodo_anterior,&anterior,factura)).unwrap();
+    db.exec_drop("INSERT INTO co_lineas(id_empresa,id_asiento,id_cuenta,debe,haber) VALUES (?,?,?,900,0),(?,?,?,0,900)",(empresa,asiento,clientes,empresa,asiento,ventas)).unwrap();
+    drop(db);
+    let mut estado=pruebas::estado_prueba();
+    estado.base=base.clone();
+    let cookie=|usuario|emitir_sesion(&estado,&HeaderMap::new(),usuario,false).headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
+    let sesion=cookie(admin);
+    let sesion_ajena=cookie(externo);
+    let app=crate::modulos::inventarios::rutas().merge(crate::modulos::comercial::http::rutas()).merge(crate::modulos::clientes::http::rutas()).with_state(estado);
+    let socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let direccion=socket.local_addr().unwrap();
+    let servidor=tokio::spawn(async move{axum::serve(socket,app).await.unwrap()});
+    tokio::task::spawn_blocking(move||{
+        let mut db=Conexion::abrir(base).unwrap();
+        let pedir=|metodo:&str,ruta:&str,sesion:&str,cuerpo:&str,tipo:&str,acepta:&str,status:u16|{
+            let mut tcp=std::net::TcpStream::connect(direccion).unwrap();
+            tcp.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+            write!(tcp,"{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {sesion}\r\nAccept: {acepta}\r\nContent-Type: {tipo}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}",cuerpo.len()).unwrap();
+            let mut respuesta=String::new();
+            tcp.read_to_string(&mut respuesta).unwrap();
+            assert!(respuesta.starts_with(&format!("HTTP/1.1 {status} ")),"{metodo} {ruta}: {respuesta:.2500}");
+            respuesta.split_once("\r\n\r\n").unwrap().1.to_owned()
+        };
+        let cobro=format!("/ventas/documentos/{factura}/cobro");
+        let cartera="/clientes/reportes/cuentas-por-cobrar?q=HIST-FAB";
+        assert!(pedir("GET",cartera,&sesion,"","text/plain","text/html",200).contains(&cobro));
+        let modal=pedir("GET",&cobro,&sesion,"","text/plain","text/html",200);
+        assert!(modal.contains("HIST-FAB") && modal.contains("data-ajax-form data-ajax-urlencoded") && modal.contains("Banco prueba"));
+        pedir("GET",&cobro,&sesion_ajena,"","text/plain","text/html",404);
+        let pago=format!("id_cuenta={banco}&importe=4.00&fecha={hoy}&referencia=Prueba+modal&clave_operacion=1b3445c6-e873-4a44-82ee-b4a3ff32c151");
+        for _ in 0..2 { pedir("POST",&cobro,&sesion,&pago,"application/x-www-form-urlencoded","application/json",200); }
+        assert!(pedir("GET",cartera,&sesion,"","text/plain","text/html",200).contains("USD 5.00"));
+        let partidas:Vec<(u64,u64,u64)>=db.exec("SELECT l.id_cuenta,l.debe,l.haber FROM co_lineas l JOIN co_asientos a ON a.id=l.id_asiento JOIN cb_operaciones o ON o.id=a.id_origen AND o.id_empresa=a.id_empresa WHERE a.id_empresa=? AND o.id_factura_venta=? AND a.origen='tesoreria.operacion' ORDER BY l.debe DESC",(empresa,factura)).unwrap();
+        assert_eq!(partidas,[(efectivo,400,0),(clientes,0,400)]);
+        let ruta="/inventarios/fabricacion";
+        let post=|ruta:&str,d:Value,status|serde_json::from_str::<Value>(&pedir("POST",ruta,&sesion,&d.to_string(),"application/json","application/json",status)).unwrap();
+        let get=|ruta:&str|serde_json::from_str::<Value>(&pedir("GET",ruta,&sesion,"","text/plain","application/json",200)).unwrap();
+        let receta_ruta=format!("{ruta}/recetas");
+        let receta_datos=json!({"id_producto":terminado,"nombre":"Receta final","rendimiento":"1","componentes":[{"id_producto":materia,"cantidad":"2","merma":"10"}],"clave_operacion":"1b3445c6-e873-4a44-82ee-b4a3ff32c152"});
+        let receta=post(&receta_ruta,receta_datos.clone(),201)["data"]["id"].as_u64().unwrap();
+        assert_eq!(post(&receta_ruta,receta_datos,201)["data"]["id"],receta);
+        let ciclo=json!({"id_producto":materia,"nombre":"Receta circular","rendimiento":"1","componentes":[{"id_producto":terminado,"cantidad":"1"}],"clave_operacion":"1b3445c6-e873-4a44-82ee-b4a3ff32c153"});
+        post(&receta_ruta,ciclo,422);
+        let ordenes=format!("{ruta}/ordenes");
+        let mut datos=json!({"id_receta":receta,"id_bodega":bodega,"id_destino":bodega,"id_cuenta_proceso":proceso,"cantidad":"3","fecha_prevista":hoy,"clave_operacion":"1b3445c6-e873-4a44-82ee-b4a3ff32c154"});
+        let orden=post(&ordenes,datos.clone(),201)["data"]["id"].as_u64().unwrap();
+        assert_eq!(post(&ordenes,datos.clone(),201)["data"]["id"],orden);
+        datos["cantidad"]=json!("4"); datos["clave_operacion"]=json!("1b3445c6-e873-4a44-82ee-b4a3ff32c155");
+        let segunda=post(&ordenes,datos,201)["data"]["id"].as_u64().unwrap();
+        let mrp=get(&format!("{ruta}/mrp?hasta={hoy}"));
+        assert_eq!(mrp["data"][0][5],15400);
+        assert_eq!(mrp["data"][0][6],11000);
+        post(&format!("{ordenes}/{segunda}/cancelar"),json!({"motivo":"Ajuste del plan"}),200);
+        let detalle=format!("{ordenes}/{orden}");
+        pedir("GET",&detalle,&sesion_ajena,"","text/plain","application/json",404);
+        assert!(pedir("GET",&detalle,&sesion,"","text/plain","text/html",200).contains("MAT-FAB"));
+        let linea=db.exec_first::<u64,_>("SELECT id FROM inv_fabricacion_consumos WHERE id_empresa=? AND id_orden=?",(empresa,orden)).unwrap().unwrap();
+        let mut produccion=json!({"cantidad_real":{(linea.to_string()):"6"},"merma_real":{(linea.to_string()):"1"}});
+        let completar=format!("{detalle}/completar");
+        post(&completar,produccion.clone(),409);
+        post(&format!("{detalle}/calidad"),json!({"resultado":"rechazada","cantidad_aceptada":0,"observacion":"Revisión requerida","clave_operacion":"1b3445c6-e873-4a44-82ee-b4a3ff32c156"}),200);
+        post(&completar,produccion.clone(),409);
+        post(&format!("{detalle}/calidad"),json!({"resultado":"aprobada","cantidad_aceptada":"3","observacion":"Conforme","clave_operacion":"1b3445c6-e873-4a44-82ee-b4a3ff32c157"}),200);
+        post(&completar,produccion.clone(),422);
+        let existencia=|db:&mut Conexion,producto|db.exec_first::<(u64,u64),_>("SELECT cantidad,costo_promedio FROM inv_existencias WHERE id_empresa=? AND id_producto=? AND id_bodega=?",(empresa,producto,bodega)).unwrap();
+        assert_eq!(existencia(&mut db,materia),Some((11000,20000)));
+        assert_eq!(existencia(&mut db,terminado),None);
+        produccion["id_cuenta_merma"]=json!(merma);
+        post(&completar,produccion.clone(),200);
+        post(&completar,produccion,200);
+        assert_eq!(existencia(&mut db,materia),Some((4000,20000)));
+        assert_eq!(existencia(&mut db,terminado),Some((3000,44000)));
+        let asiento:u64=db.exec_first("SELECT id_asiento FROM inv_fabricacion_ordenes WHERE id_empresa=? AND id=? AND estado='completada' AND costo_total=1320 AND costo_merma=80",(empresa,orden)).unwrap().unwrap();
+        let mut partidas:Vec<(u64,u64,u64)>=db.exec("SELECT id_cuenta,debe,haber FROM co_lineas WHERE id_empresa=? AND id_asiento=?",(empresa,asiento)).unwrap();
+        partidas.sort();
+        let mut esperadas=vec![(proceso,1320,0),(merma,80,0),(materias,0,1400),(terminados,1320,0),(proceso,0,1320)];
+        esperadas.sort();
+        assert_eq!(partidas,esperadas);
+        for _ in 0..2 {post(&format!("{detalle}/revertir"),json!({"motivo":"Prueba de reversión"}),200);}
+        assert_eq!(existencia(&mut db,materia),Some((11000,20000)));
+        assert_eq!(existencia(&mut db,terminado).unwrap().0,0);
+        assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM co_asientos WHERE id_empresa=? AND id_origen=? AND origen IN ('fabricacion.produccion','fabricacion.reversion')",(empresa,orden)).unwrap(),Some(2));
+    }).await.unwrap();
+    servidor.abort();
+}
+
+#[tokio::test]
+#[ignore = "requiere PostgreSQL local descartable aitrol_pruebas"]
 async fn pos_y_notas_credito_recibidas_en_postgresql() {
     use serde_json::{Value,json};
     use aitrol::fiscal::{DatosEmision,TipoDocumento,identidad};
@@ -623,6 +759,8 @@ async fn identificacion_compartida_prioriza_registros_en_postgresql() {
     let _=sucursal(&mut db,ajena);
     let identificacion=format!("PERSONA-{pid}");
     let persona=insertar_id(&mut db,"INSERT INTO personas(id_tipo_identificacion,identificacion,nombre,apellido,primer_nombre,segundo_nombre,primer_apellido,segundo_apellido,email,telefono,observacion) VALUES (3,?,'Ana Maria','Prueba Uno','Ana','Maria','Prueba','Uno','ana@example.invalid','0991111111','Nota reservada')",(&identificacion,)).unwrap();
+    let identificacion_documento=format!("DOC-{pid}");
+    let persona_documento=insertar_id(&mut db,"INSERT INTO personas(id_tipo_identificacion,identificacion,nombre,apellido) VALUES (3,?,'Persona Documento','Apellido compartido')",(&identificacion_documento,)).unwrap();
     drop(db);
     let mut estado=pruebas::estado_prueba();
     estado.base=base.clone();
@@ -630,7 +768,8 @@ async fn identificacion_compartida_prioriza_registros_en_postgresql() {
     let (sesion,otra,restringida)=(cookie(administrador),cookie(externo),cookie(limitado));
     let app=crate::modulos::personas::rutas().merge(crate::modulos::clientes::http::rutas())
         .merge(crate::modulos::proveedores::rutas()).merge(crate::modulos::configuracion::http::rutas())
-        .merge(crate::modulos::rrhh::rutas()).merge(crate::modulos::clinica::http::rutas(None)).with_state(estado);
+        .merge(crate::modulos::rrhh::rutas()).merge(crate::modulos::clinica::http::rutas(None))
+        .merge(crate::modulos::comercial::http::rutas()).with_state(estado);
     let socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let direccion=socket.local_addr().unwrap();
     let servidor=tokio::spawn(async move{axum::serve(socket,app).await.unwrap()});
@@ -646,6 +785,28 @@ async fn identificacion_compartida_prioriza_registros_en_postgresql() {
             serde_json::from_str::<Value>(respuesta.split_once("\r\n\r\n").unwrap().1).unwrap_or(Value::Null)
         };
         let buscar=|module:&str,cookie:&str,numero:&str,status| pedir("POST",&format!("/personas/formularios/{module}"),cookie,json!({"q":numero,"tipo":"pasaporte","exacta":true}),status)["data"].clone();
+        let liquidacion="/comercial/terceros/liquidacion";
+        let consulta=format!("{liquidacion}?q={identificacion_documento}");
+        let origen=pedir("GET",&consulta,&sesion,Value::Null,200);
+        assert_eq!(origen["results"][0]["id"],format!("persona:{persona_documento}"));
+        assert_eq!(origen["results"][0]["origen"],"persona");
+        pedir("GET",&consulta,&restringida,Value::Null,403);
+        pedir("POST",liquidacion,&restringida,json!({"persona":persona_documento}),403);
+        let proveedor=pedir("POST",liquidacion,&sesion,json!({"persona":persona_documento}),200)["data"]["id"].as_u64().unwrap();
+        assert_eq!(pedir("POST",liquidacion,&sesion,json!({"persona":persona_documento}),200)["data"]["id"],proveedor);
+        assert_eq!(pedir("GET",&consulta,&sesion,Value::Null,200)["results"][0]["id"],proveedor);
+        assert_eq!(pedir("GET",&consulta,&otra,Value::Null,200)["results"][0]["id"],format!("persona:{persona_documento}"));
+        for contexto in ["orden-compra","importacion","reposicion"] {
+            assert_eq!(pedir("GET",&format!("/comercial/terceros/{contexto}?q={identificacion_documento}"),&sesion,Value::Null,200)["results"][0]["id"],proveedor);
+        }
+        let cliente=pedir("POST","/comercial/terceros/cotizacion",&sesion,json!({"persona":persona_documento}),200)["data"]["id"].as_u64().unwrap();
+        for contexto in ["pos","crm","cotizacion"] {
+            assert_eq!(pedir("GET",&format!("/comercial/terceros/{contexto}?q={identificacion_documento}"),&sesion,Value::Null,200)["results"][0]["id"],cliente);
+        }
+        assert_eq!(pedir("GET",&format!("{liquidacion}?q=INEXISTENTE-{pid}"),&sesion,Value::Null,200)["results"][0]["origen"],"nuevo");
+        for tabla in ["erp_proveedores","erp_clientes"] {
+            assert_eq!(db.exec_first::<u64,_>(format!("SELECT COUNT(*) FROM {tabla} WHERE id_empresa=? AND id_persona=?"),(propia,persona_documento)).unwrap(),Some(1));
+        }
         for modulo in ["clientes","proveedores","usuarios","empleados"] {
             let datos=buscar(modulo,&sesion,&identificacion,200);
             assert_eq!(datos["origen"],"personas");

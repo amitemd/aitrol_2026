@@ -1,5 +1,26 @@
 # Aitrol 2026 · Comparativo de capacidades y madurez ERP
 
+## Calificación actual sobre 10 · Fabricación y MRP
+
+Corte al 20 de diciembre de 2026, hora de Ecuador. Se mantienen los 23 criterios y 46 puntos posibles. La nueva fabricación nativa suma un punto al incorporar recetas versionadas, órdenes, necesidades de materiales por bodega, inspección de calidad, consumo valorizado, merma y reversión contable. El nivel integrado requiere capacidad, recursos, costo de conversión, entregas parciales y planificación multinivel. Se conserva la evaluación documentada del 18 de diciembre de los referentes.
+
+| ERP | Puntos de 46 | Calificación sobre 10 | Cobertura | Brecha relativa de Aitrol | Puntos faltantes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Odoo | 45 | 9,78 | 97,8 % | 31,1 % | 14 |
+| Microsoft Dynamics 365 | 44 | 9,57 | 95,7 % | 31,8 % | 14 |
+| Oracle NetSuite | 43 | 9,35 | 93,5 % | 32,6 % | 14 |
+| SAP | 41 | 8,91 | 89,1 % | 29,3 % | 12 |
+| Oracle Fusion | 41 | 8,91 | 89,1 % | 29,3 % | 12 |
+| Acumatica | 41 | 8,91 | 89,1 % | 31,7 % | 13 |
+| ERPNext | 41 | 8,91 | 89,1 % | 26,8 % | 11 |
+| **Aitrol 2026** | **32** | **6,96** | **69,6 %** | — | — |
+| Siigo Contífico | 23 | 5,00 | 50,0 % | 8,7 % | 2 |
+| **Catálogo combinado de ocho referentes** | **46** | **10,00** | **100 %** | **30,4 %** | **14** |
+
+Aitrol cuenta con 13 capacidades integradas, seis parciales y cuatro pendientes. La prueba de fabricación aprobó con inventario y partida doble, incluidos costo del producto terminado, merma extraordinaria, reversión y reintentos. Esta calificación representa alcance funcional documentado sobre la misma escala de las entregas previas. Las referencias de fabricación son las [listas de materiales de Odoo](https://www.odoo.com/documentation/19.0/applications/inventory_and_mrp/manufacturing/basic_setup/bill_configuration.html), la [finalización de órdenes de Dynamics 365](https://learn.microsoft.com/en-us/dynamics365/supply-chain/production-control/report-production-orders-as-finished), la [planificación de producción de Dynamics 365](https://learn.microsoft.com/en-us/dynamics365/supply-chain/master-planning/planning-optimization/production-planning) y la [descripción de alcance de SAP Cloud ERP](https://help.sap.com/doc/7c9e0bbbd1664c2581b2038a1c7ae4b3/2608.500/en-US/FSD_CE2608.pdf#page=133).
+
+[Gráfico estadístico actualizado](outputs/estado-erp-grafico.png) · [Matriz interactiva](outputs/comparativo-erp-aitrol-2026.html).
+
 ## Calificación actual sobre 10 · certificación SRI y punto de venta
 
 Corte al 20 de diciembre de 2026, hora de Ecuador. Se mantienen los 23 criterios y 46 puntos posibles. Aitrol acredita dos puntos en fiscalidad electrónica tras recibir autorización real del SRI de certificación para los seis tipos de comprobantes, y dos puntos en el núcleo funcional del POS por la cobertura de caja, ventas, inventario, cobros, referencias de terminal, devolución, reembolso, tickets y recuperación de ventas ante cortes de red. La conexión directa con un adquirente específico, el arranque sin red y la prueba de dispositivos físicos forman parte de la validación operativa y ampliaciones del POS. Se conserva la evaluación documentada del 18 de diciembre para los ocho referentes.

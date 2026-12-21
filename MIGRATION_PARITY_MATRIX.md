@@ -1,5 +1,18 @@
 # Matriz de paridad HTTP
 
+## Fabricación nativa y cobros de cartera · 20 de diciembre de 2026
+
+| Flujo nativo | Implementación |
+| --- | --- |
+| GET/POST `/inventarios/fabricacion/recetas` | Recetas, versiones, componentes, rendimiento, merma planificada y control de ciclos. |
+| GET `/inventarios/fabricacion/recetas/crear`, GET `/inventarios/fabricacion/recetas/{id}` | Alta, consulta y nueva versión de receta con los componentes previos. |
+| GET `/inventarios/fabricacion`, POST `/inventarios/fabricacion/ordenes`, GET `/inventarios/fabricacion/ordenes/crear` y `/inventarios/fabricacion/ordenes/{id}` | Planificación por bodega de origen y destino, versión de receta, cantidades, estado y trazabilidad. |
+| POST `/inventarios/fabricacion/ordenes/{id}/{accion}` | Calidad, finalización con consumo real, merma capitalizable o extraordinaria, kardex, asiento, cancelación y reversión vinculada. |
+| GET `/inventarios/fabricacion/mrp` y `/inventarios/fabricacion/opciones/{catalogo}` | Necesidades de componentes y faltantes por bodega y fecha, búsqueda de productos, recetas y cuentas. |
+| GET/POST `/ventas/documentos/{id}/cobro` | Formulario modal desde cartera, aceptación de facturas históricas, verificación de vigencia y saldo, pago idempotente y asiento de tesorería. |
+
+La integración HTTP de fabricación y cobros aprobó en PostgreSQL descartable (9,05 s), incluyendo enlace de cartera, formulario compatible con el diálogo, envío codificado de un cobro de otro período, idempotencia, saldo, asiento, planificación, calidad, merma, reingresos, reversión y aislamiento entre empresas. La migración nueva aprobó y se conservaron las 156 pruebas ordinarias del ejecutable.
+
 ## IVA de importación y devolución de notas de crédito · 20 de diciembre de 2026
 
 | Flujo | Implementación nativa |

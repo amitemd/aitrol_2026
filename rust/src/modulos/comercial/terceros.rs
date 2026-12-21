@@ -21,7 +21,7 @@ use crate::{
             infraestructura::{self, ErrorVinculo},
         },
         configuracion::{
-            administracion::{self, Acceso, Error},
+            administracion::{self, Acceso, Error, Sesion},
             persistencia::marca,
         },
         contabilidad::api::{self, Accion},
@@ -41,7 +41,7 @@ type Filtros = HashMap<String, String>;
 type Ventanas = HashMap<(&'static str, u64), (Instant, u8)>;
 static LIMITES: LazyLock<Mutex<Ventanas>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn limitar(opcion: &'static str, usuario: u64, maximo: u8) -> Result<(), Error> {
+pub(super) fn limitar(opcion: &'static str, usuario: u64, maximo: u8) -> Result<(), Error> {
     let ahora = Instant::now();
     let mut limites = LIMITES.lock().map_err(|_| Error::Base)?;
     limites.retain(|_, (inicio, _)| ahora.duration_since(*inicio) < Duration::from_secs(60));
@@ -84,13 +84,110 @@ pub(super) fn rutas() -> Router<Estado> {
             "/api/v1/ventas/documentos/clientes/vincular",
             post(vincular_cliente_api),
         )
+        .route(
+            "/comercial/terceros/{contexto}",
+            get(buscar_contexto).post(vincular_contexto),
+        )
+}
+
+// Cada formulario conserva los permisos de escritura de su propio módulo.
+fn contexto(clave: &str) -> Option<(&'static str, bool)> {
+    Some(match clave {
+        "liquidacion" => ("proveedores.documentos.liquidaciones-de-compra", true),
+        "orden-compra" | "importacion" => ("compras.ordenes-compra.index", true),
+        "cotizacion" => ("ventas.cotizaciones.index", false),
+        "pos" => (VENTAS, false),
+        "crm" => ("clientes.crm", false),
+        "reposicion" => ("inventarios.productos.index", true),
+        _ => return None,
+    })
+}
+
+fn acceso_contexto(clave: &str, permiso: &'static str) -> Acceso {
+    match clave {
+        "crm" => Acceso::OperativoAlguno(permiso, &["escribir", "actualizar"]),
+        "reposicion" => Acceso::Operativo(permiso, "actualizar"),
+        _ => Acceso::Operativo(permiso, "escribir"),
+    }
+}
+
+async fn buscar_contexto(
+    State(e): State<Estado>,
+    h: HeaderMap,
+    Path(clave): Path<String>,
+    Query(q): Query<Filtros>,
+) -> Response {
+    let Some((permiso, proveedor)) = contexto(&clave) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    administracion::ejecutar(
+        e,
+        h,
+        acceso_contexto(&clave, permiso),
+        false,
+        move |db, s| {
+            if clave == "reposicion" && !s.cuenta.permiso("inventarios.reportes.index", "leer") {
+                return Err(Error::Estado(StatusCode::FORBIDDEN));
+            }
+            limitar("buscar-tercero-documento", s.cuenta.usuario.id, 60)?;
+            buscar(
+                db,
+                s.empresa,
+                &q,
+                proveedor,
+                s.cuenta
+                    .permiso(if proveedor { PROVEEDORES } else { CLIENTES }, "escribir"),
+                false,
+                false,
+            )
+        },
+    )
+    .await
+}
+
+async fn vincular_contexto(
+    State(e): State<Estado>,
+    h: HeaderMap,
+    Path(clave): Path<String>,
+    r: Request,
+) -> Response {
+    let Some((permiso, proveedor)) = contexto(&clave) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let datos = match administracion::datos(r).await {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    administracion::ejecutar(
+        e,
+        h,
+        acceso_contexto(&clave, permiso),
+        true,
+        move |db, s| {
+            if clave == "reposicion" && !s.cuenta.permiso("inventarios.reportes.index", "leer") {
+                return Err(Error::Estado(StatusCode::FORBIDDEN));
+            }
+            if !s
+                .cuenta
+                .permiso(if proveedor { PROVEEDORES } else { CLIENTES }, "escribir")
+            {
+                return Err(Error::Estado(StatusCode::FORBIDDEN));
+            }
+            limitar("vincular-tercero-documento", s.cuenta.usuario.id, 20)?;
+            if proveedor {
+                return asociar_proveedor(db, &s, &datos);
+            }
+            asociar_cliente(db, &s, &datos)
+        },
+    )
+    .await
 }
 
 fn privado(valor: Value) -> Response {
     ([(header::CACHE_CONTROL, "private, no-store")], Json(valor)).into_response()
 }
 
-fn buscar(
+pub(super) fn buscar(
     db: &mut Conexion,
     empresa: u64,
     filtros: &Filtros,
@@ -133,15 +230,15 @@ fn buscar(
     } else {
         db.exec("SELECT c.id,p.identificacion,TRIM(CONCAT(COALESCE(p.nombre,''),' ',COALESCE(p.apellido,''))),c.activo
             FROM erp_clientes c JOIN personas p ON p.id=c.id_persona
-            WHERE c.id_empresa=? AND c.activo AND c.deleted_at IS NULL
+            WHERE c.id_empresa=? AND c.deleted_at IS NULL AND (c.activo OR ? <> '')
             AND (LOWER(p.identificacion) LIKE LOWER(?) OR LOWER(CONCAT(COALESCE(p.nombre,''),' ',COALESCE(p.apellido,''))) LIKE LOWER(?))
-            ORDER BY p.nombre,p.apellido,c.id LIMIT 21 OFFSET ?", (empresa, &patron, &patron, offset))?
+            ORDER BY c.activo DESC,p.nombre,p.apellido,c.id LIMIT 21 OFFSET ?", (empresa, if api {""} else {termino}, &patron, &patron, offset))?
     };
     if !filas.is_empty() || pagina > 1 || termino.chars().count() < 3 || !puede_vincular {
         let mas = filas.len() > 20;
         let resultados = filas.into_iter().take(20).map(|(id, identificacion, nombre, activo)| {
             let mut fila = json!({"id":id,"text":format!("{identificacion} · {nombre}{}",if activo { "" } else { " (Inactivo)" })});
-            if proveedor {
+            if proveedor || !activo {
                 fila["activo"] = json!(activo);
                 fila["disabled"] = json!(!activo && !puede_editar);
             }
@@ -154,7 +251,7 @@ fn buscar(
          FROM personas WHERE id_tipo_identificacion IN (1,2,3) AND identificacion IS NOT NULL
          AND (LOWER(identificacion) LIKE LOWER(?) OR LOWER(apellido) LIKE LOWER(?)
               OR LOWER(CONCAT(COALESCE(nombre,''),' ',COALESCE(apellido,''))) LIKE LOWER(?))
-         ORDER BY nombre,apellido,id LIMIT 20", (&prefijo, &prefijo, &prefijo))?;
+         ORDER BY CASE WHEN identificacion=? THEN 0 ELSE 1 END,nombre,apellido,id LIMIT 20", (&prefijo, &patron, &patron, termino))?;
     let etiqueta = if api {
         "Registrar como cliente"
     } else {
@@ -321,19 +418,23 @@ async fn vincular_cliente(State(e): State<Estado>, h: HeaderMap, r: Request) -> 
                 return Err(Error::Estado(StatusCode::FORBIDDEN));
             }
             limitar("vincular-cliente", s.cuenta.usuario.id, 20)?;
-            let (_, tipo, identificacion, nombre) = persona(db, &datos, false)?;
-            let campos = HashMap::from([
-                (
-                    "tipo_identificacion".into(),
-                    tipo_identificacion(tipo).into(),
-                ),
-                ("identificacion".into(), identificacion),
-                ("nombres".into(), nombre.chars().take(160).collect()),
-            ]);
-            vinculo_cliente(db, s.empresa, s.cuenta.usuario.id, &campos, None)
+            asociar_cliente(db, &s, &datos)
         },
     )
     .await
+}
+
+fn asociar_cliente(db: &mut Conexion, s: &Sesion, datos: &Value) -> Result<Response, Error> {
+    let (_, tipo, identificacion, nombre) = persona(db, datos, false)?;
+    let campos = HashMap::from([
+        (
+            "tipo_identificacion".into(),
+            tipo_identificacion(tipo).into(),
+        ),
+        ("identificacion".into(), identificacion),
+        ("nombres".into(), nombre.chars().take(160).collect()),
+    ]);
+    vinculo_cliente(db, s.empresa, s.cuenta.usuario.id, &campos, None)
 }
 
 async fn vincular_cliente_api(State(e): State<Estado>, h: HeaderMap, r: Request) -> Response {
@@ -363,14 +464,31 @@ async fn vincular_proveedor(State(e): State<Estado>, h: HeaderMap, r: Request) -
         Ok(d) => d,
         Err(r) => return r,
     };
-    administracion::ejecutar(e,h,Acceso::Operativo(COMPRAS,"escribir"),true,move|db,s|{
-        if !s.cuenta.permiso(PROVEEDORES,"escribir") { return Err(Error::Estado(StatusCode::FORBIDDEN)); }
-        limitar("vincular-proveedor",s.cuenta.usuario.id,20)?;
-        if !datos["importacion_compra"].is_null() && datos["importacion_compra"].as_str() != Some("") {
-            return Err(Error::Campo("importacion_compra","Vuelve a cargar el comprobante XML en el formulario de compras."));
-        }
-        let id = db.escritura::<_,Error>(|tx| {
-            let (persona,tipo,identificacion,nombre) = persona(tx,&datos,true)?;
+    administracion::ejecutar(
+        e,
+        h,
+        Acceso::Operativo(COMPRAS, "escribir"),
+        true,
+        move |db, s| {
+            if !s.cuenta.permiso(PROVEEDORES, "escribir") {
+                return Err(Error::Estado(StatusCode::FORBIDDEN));
+            }
+            limitar("vincular-proveedor", s.cuenta.usuario.id, 20)?;
+            asociar_proveedor(db, &s, &datos)
+        },
+    )
+    .await
+}
+
+fn asociar_proveedor(db: &mut Conexion, s: &Sesion, datos: &Value) -> Result<Response, Error> {
+    if !datos["importacion_compra"].is_null() && datos["importacion_compra"].as_str() != Some("") {
+        return Err(Error::Campo(
+            "importacion_compra",
+            "Vuelve a cargar el comprobante XML en el formulario de compras.",
+        ));
+    }
+    let id = db.escritura::<_,Error>(|tx| {
+            let (persona,tipo,identificacion,nombre) = persona(tx,datos,true)?;
             let tipo = tipo_identificacion(tipo);
             let existente: Option<(u64,bool)> = tx.exec_first("SELECT id,activo AND deleted_at IS NULL FROM erp_proveedores
                 WHERE id_empresa=? AND tipo_identificacion=? AND identificacion=? FOR UPDATE",(s.empresa,tipo,&identificacion))?;
@@ -385,8 +503,9 @@ async fn vincular_proveedor(State(e): State<Estado>, h: HeaderMap, r: Request) -
                 direccion,TRUE,?,{marca},{marca} FROM personas WHERE id=?"),
                 (s.empresa,tipo,identificacion,nombre,s.cuenta.usuario.id,persona)).map_err(Error::from)
         })?;
-        Ok(privado(json!({"data":directorios_api::ficha(db,s.empresa,Catalogo::Proveedor,id)?})))
-    }).await
+    Ok(privado(
+        json!({"data":directorios_api::ficha(db,s.empresa,Catalogo::Proveedor,id)?}),
+    ))
 }
 
 async fn contacto(State(e): State<Estado>, h: HeaderMap, Path(cliente): Path<String>) -> Response {

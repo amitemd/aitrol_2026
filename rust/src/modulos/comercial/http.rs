@@ -921,13 +921,9 @@ async fn atender(
             }
             Peticion::FormularioCobro(documento) => {
                 let ambito=Ambito {empresa:empresa.id,sucursal:contexto.id_sucursal().ok_or(Fallo::Sucursal)?,periodo:cabecera.periodo};
-                let detalle=aplicacion::detalle(&mut repositorio,&contexto,cabecera.periodo,registro,documento).map_err(fallo)?;
-                let doc=if let Some(detalle)=detalle {
-                    if detalle.documento.anulado || detalle.numero_asiento.is_none() {return Err(StatusCode::CONFLICT.into());}
-                    detalle.documento
-                } else {super::cobro::documento_apertura(&mut db,&ambito,documento).map_err(error_db)?.ok_or(StatusCode::NOT_FOUND)?};
+                let doc=super::cobro::documento_cobrable(&mut db,&ambito,documento,&hoy).map_err(Fallo::Guardado)?.ok_or(StatusCode::NOT_FOUND)?;
                 let saldo = doc.acciones.cartera.saldo(doc.total);
-                if saldo<=0 {return Err(StatusCode::CONFLICT.into());}
+                if saldo<=0 {return Err(Fallo::Guardado(compra::Error::Conflicto("La factura ya no tiene un saldo pendiente de cobro.")));}
                 let cuentas=super::cobro::cuentas(&mut db,&ambito).map_err(error_db)?;
                 let clave=super::cobro::clave_nueva().map_err(Fallo::Guardado)?;
                 vista::formulario_cobro(&doc,&hoy,saldo.min(i128::from(u64::MAX)) as u64,&cuentas,&clave)

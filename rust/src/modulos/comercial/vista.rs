@@ -376,7 +376,7 @@ pub(super) fn formulario_cobro(d: &Documento, hoy: &str, saldo: u64, cuentas: &[
     let aviso=if cuentas.is_empty() { r#"<p class="alert alert-warning">Configura una caja o cuenta bancaria en USD para esta sucursal.</p>"# } else { "" };
     let maximo=super::xml_compra::decimal(saldo.min(10_000_000_000),2);
     format!(r#"<div class="app-content py-3"><div class="container-fluid">
-        <form method="post" action="/ventas/documentos/{}/cobro" class="card" data-cobro-venta>
+        <form method="post" action="/ventas/documentos/{}/cobro" class="card" data-cobro-venta data-ajax-form data-ajax-urlencoded>
           <h1 class="card-header fs-5">Registrar cobro</h1>
           <div class="card-body"><p>{} · {}</p><p class="fw-semibold">Saldo por cobrar · USD {}</p>{aviso}
             <div class="alert alert-danger" role="alert" hidden data-respaldo-error></div>
@@ -387,7 +387,7 @@ pub(super) fn formulario_cobro(d: &Documento, hoy: &str, saldo: u64, cuentas: &[
             <div class="col-md-6"><label class="form-label" for="cobro-importe">Importe recibido</label><input id="cobro-importe" type="number" class="form-control" name="importe" value="{maximo}" min="0.01" max="{maximo}" step="0.01" required></div>
             <div class="col-md-6"><label class="form-label" for="cobro-referencia">Referencia o número de recibo</label><input id="cobro-referencia" class="form-control" name="referencia" maxlength="120" required></div></div>
           </div><div class="card-footer d-flex justify-content-end gap-2">
-            <a href="/ventas/documentos" class="btn btn-outline-secondary">Cancelar</a>
+            <a href="/ventas/documentos" class="btn btn-outline-secondary" data-ajax-close>Cancelar</a>
             <button type="submit" class="btn btn-primary"{deshabilitado}>Confirmar cobro</button>
           </div></form></div></div>"#,d.id,escapar(&d.numero),escapar(&d.tercero),importe(saldo),escapar(&d.fecha))
 }

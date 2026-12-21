@@ -73,6 +73,7 @@ return [
     'proveedores.reportes' => 'Proveedores · todos los reportes',
     ...array_map(fn (string $titulo): string => 'Proveedores · '.$titulo, (require __DIR__.'/proveedores.php')['secciones']),
     'inventarios' => 'Inventarios · todo el módulo',
+    'inventarios.fabricacion.index' => 'Inventarios · Fabricación y MRP',
     ...array_combine(
         array_map(fn (string $seccion): string => 'inventarios.'.$seccion.'.index', array_keys($seccionesInventario)),
         array_map(fn (array $seccion): string => 'Inventarios · '.$seccion[0], $seccionesInventario),

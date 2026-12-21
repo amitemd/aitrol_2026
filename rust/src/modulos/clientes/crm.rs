@@ -766,7 +766,7 @@ fn formulario(d: Option<&Detalle>, usuarios: &[(u64, String)], usuario: u64) -> 
         )
         .unwrap();
     }
-    html.push_str(r#"</select></div><div class="col-md-6"><label class="form-label" for="crm-cliente">Cliente vinculado</label><select class="form-select" name="id_cliente" id="crm-cliente" data-select2-url="/clientes/crm/clientes" data-select2-min="0" data-select2-placeholder="Buscar cliente"><option value=""></option>"#);
+    html.push_str(r#"</select></div><div class="col-md-6"><label class="form-label" for="crm-cliente">Cliente vinculado</label><select class="form-select" name="id_cliente" id="crm-cliente" data-select2-url="/comercial/terceros/crm" data-tercero-vincular="cliente" data-select2-min="0" data-select2-placeholder="Buscar cliente"><option value=""></option>"#);
     if let (Some(id), Some(nombre)) = (cliente, d.and_then(|d| d.cliente.as_deref())) {
         write!(
             html,
