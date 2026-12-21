@@ -399,7 +399,7 @@ impl Cuenta {
             && existe(db, "cb_cuentas", Some("id_sucursal"))?;
         if self.permiso("caja-bancos.cuentas.index", "leer") {
             let valores = if usa_cuentas {
-                db.exec("SELECT moneda, SUM(saldo) FROM cb_cuentas WHERE id_empresa = ? AND id_sucursal = ? AND activo GROUP BY moneda ORDER BY moneda", (e, s))?
+                db.exec("SELECT moneda, SUM(saldo) FROM cb_cuentas WHERE id_empresa = ? AND id_sucursal = ? AND activo AND tipo IN ('caja','banco') GROUP BY moneda ORDER BY moneda", (e, s))?
             } else {
                 Vec::new()
             };

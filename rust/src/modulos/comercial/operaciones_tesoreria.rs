@@ -14,7 +14,7 @@ use super::{
     super::{
         anulacion, cartera_proveedores, cobro, compra, dominio::Ambito, http::id_documento, recepcion::compatibilidad,
     },
-    cuentas,
+    cuentas::{self, TARJETA_CREDITO, TARJETA_DEBITO},
     listados::ambito,
 };
 use crate::{
@@ -53,7 +53,7 @@ const SECCIONES_OPERATIVAS: &[Seccion] = &[
         permiso: "caja-bancos.movimientos.index",
         alta: "Nuevo movimiento",
         tipo: "",
-        cuentas: "todas",
+        cuentas: "pagos",
         destino: None,
     },
     Seccion {
@@ -63,7 +63,7 @@ const SECCIONES_OPERATIVAS: &[Seccion] = &[
         alta: "Nueva transferencia",
         tipo: "transferencia",
         cuentas: "todas",
-        destino: Some("todas"),
+        destino: Some("destinos"),
     },
     Seccion {
         clave: "depositos",
@@ -129,6 +129,7 @@ struct Movimiento<'a> {
     reversa: Option<u64>,
     compra: Option<u64>,
     venta: Option<u64>,
+    tarjeta_debito: Option<u64>,
 }
 
 fn entrada<'a>(
@@ -144,7 +145,7 @@ fn entrada<'a>(
     } else {
         seccion.tipo
     };
-    let flujo = if seccion.tipo.is_empty() {
+    let flujo = if seccion.tipo.is_empty() || seccion.tipo=="transferencia" {
         let flujo = opcional(&datos["flujo_contable"], "flujo_contable", 20)?;
         if flujo
             .is_some_and(|f| !matches!(f, "operacion" | "inversion" | "financiacion" | "apertura"))
@@ -199,6 +200,7 @@ fn entrada<'a>(
             reversa: None,
             compra: None,
             venta: None,
+            tarjeta_debito:None,
         },
         partidas,
     ))
@@ -206,12 +208,27 @@ fn entrada<'a>(
 
 type Partidas = BTreeMap<u64, i64>;
 
+// Una tarjeta de débito utiliza exclusivamente el saldo y la cuenta contable de su banco.
+fn resolver_tarjeta_debito(db:&mut Conexion,contexto:&Ambito,movimiento:&mut Movimiento<'_>,cambios:&mut Partidas)->Result<(),Error>{
+    if cambios.len()!=1 || movimiento.tipo!="egreso" || movimiento.venta.is_some(){return Ok(());}
+    let (&id,&importe)=cambios.first_key_value().ok_or(Error::Base)?;
+    let tarjeta=cuentas::cuenta(db,contexto,id,true)?;
+    if tarjeta.tipo!=TARJETA_DEBITO {return Ok(());}
+    let banco=tarjeta.id_cuenta_bancaria.ok_or(Error::Campo("id_cuenta","La tarjeta requiere una cuenta bancaria vinculada."))?;
+    let cuenta=cuentas::cuenta(db,contexto,banco,true)?;
+    if cuenta.tipo!="banco" || cuenta.moneda!=tarjeta.moneda{return Err(Error::Campo("id_cuenta","Revisa la cuenta bancaria vinculada a la tarjeta."));}
+    movimiento.tarjeta_debito=Some(id);
+    *cambios=BTreeMap::from([(banco,importe)]);
+    Ok(())
+}
+
 fn huella(datos: &Movimiento<'_>, cambios: &Partidas) -> String {
     let flujo = datos.flujo.map_or_else(String::new, |s| {
         format!(",\"flujo_contable\":{}", php_json_texto(Some(s)))
     });
     let factura = datos.compra.map_or_else(String::new, |id| format!(",\"id_factura_compra\":{id}"));
     let venta = datos.venta.map_or_else(String::new, |id| format!(",\"id_factura_venta\":{id}"));
+    let tarjeta = datos.tarjeta_debito.map_or_else(String::new,|id|format!(",\"id_tarjeta_debito\":{id}"));
     let mut asientos: Vec<_> = cambios.iter().collect();
     if asientos.len() > 1 {
         asientos.sort_by_key(|(_, monto)| **monto);
@@ -222,7 +239,7 @@ fn huella(datos: &Movimiento<'_>, cambios: &Partidas) -> String {
         .collect::<Vec<_>>()
         .join(",");
     let contenido = format!(
-        r#"[{{"tipo":{},"fecha":{},"importe":{},"concepto":{},"referencia":{}{flujo}{factura}{venta}}},{{{asientos}}}]"#,
+        r#"[{{"tipo":{},"fecha":{},"importe":{},"concepto":{},"referencia":{}{flujo}{factura}{venta}{tarjeta}}},{{{asientos}}}]"#,
         php_json_texto(Some(datos.tipo)),
         php_json_texto(Some(datos.fecha)),
         datos.importe,
@@ -264,15 +281,16 @@ fn repetida(
         bool,
         Option<u64>,
         Option<u64>,
+        Option<u64>,
     )> = db.exec_first(
         format!(
             "SELECT id,id_sucursal,tipo,{fecha},importe,concepto,referencia,flujo_contable,
-            id_reversa_de IS NULL,id_factura_compra,id_factura_venta
+            id_reversa_de IS NULL,id_factura_compra,id_factura_venta,id_tarjeta_debito
             FROM cb_operaciones WHERE id_empresa=? AND clave_operacion=?"
         ),
         (contexto.empresa, clave),
     )?;
-    let Some((id, sucursal, tipo, fecha, importe, concepto, referencia, flujo, directa, compra, venta)) = original
+    let Some((id, sucursal, tipo, fecha, importe, concepto, referencia, flujo, directa, compra, venta, tarjeta)) = original
     else {
         return Ok(None);
     };
@@ -280,6 +298,7 @@ fn repetida(
         || sucursal != Some(contexto.sucursal)
         || compra != datos.compra
         || venta != datos.venta
+        || tarjeta != datos.tarjeta_debito
         || tipo != datos.tipo
         || fecha != datos.fecha
         || importe != datos.importe
@@ -315,9 +334,10 @@ pub(in crate::modulos::comercial) fn pagar_factura(
             (contexto.empresa,contexto.sucursal,factura))?.ok_or(NO_ENCONTRADO)?;
         let cabecera = cartera_proveedores::factura(db,contexto,factura,hoy)?;
         let concepto = format!("Pago a proveedor · {}", cabecera.numero);
-        let cambios = BTreeMap::from([(cuenta,-(importe as i64))]);
-        let movimiento = Movimiento { tipo:"egreso",fecha,importe,concepto:&concepto,referencia:Some(referencia),
-            flujo:None,clave:Some(clave.to_ascii_lowercase()),reversa:None,compra:Some(factura),venta:None };
+        let mut cambios = BTreeMap::from([(cuenta,-(importe as i64))]);
+        let mut movimiento = Movimiento { tipo:"egreso",fecha,importe,concepto:&concepto,referencia:Some(referencia),
+            flujo:None,clave:Some(clave.to_ascii_lowercase()),reversa:None,compra:Some(factura),venta:None,tarjeta_debito:None };
+        resolver_tarjeta_debito(db,contexto,&mut movimiento,&mut cambios)?;
         if let Some(id) = repetida(db,contexto,&movimiento,&cambios)? { return Ok((id,false)); }
         if tipo=="liquidaciones" && impuesto>0 {
             let entero=db.sql("SIGNED","BIGINT");
@@ -364,7 +384,7 @@ pub(in crate::modulos::comercial) fn reembolsar_pos(db: &mut Conexion, contexto:
         if fiscal["cliente"]["tipo_sri"]=="07" {return Err(Error::Conflicto("La factura a consumidor final requiere revisión fiscal y no admite este reembolso por nota de crédito."));}
         let concepto=format!("Reembolso POS · {numero}");
         let cambios=BTreeMap::from([(cuenta,-(importe as i64))]);
-        let movimiento=Movimiento{tipo:"egreso",fecha:hoy,importe,concepto:&concepto,referencia:Some(referencia),flujo:Some("operacion"),clave:Some(clave.to_ascii_lowercase()),reversa:None,compra:None,venta:Some(factura)};
+        let movimiento=Movimiento{tipo:"egreso",fecha:hoy,importe,concepto:&concepto,referencia:Some(referencia),flujo:Some("operacion"),clave:Some(clave.to_ascii_lowercase()),reversa:None,compra:None,venta:Some(factura),tarjeta_debito:None};
         if let Some(id)=repetida(db,contexto,&movimiento,&cambios)? {return Ok(id);}
         let cartera=cobro::cartera(db,contexto,&[factura])?.remove(&factura).unwrap_or_default();
         let saldo=cartera.saldo(total);
@@ -450,15 +470,22 @@ fn contabilizar(
     let traslado = cambios.len() == 2;
     let mut lineas = Vec::new();
     let mut efectivo = Vec::new();
+    let mut tarjeta_credito=false;
     let partida = |id, monto: i64| (id, monto.max(0) as u64, (-monto).max(0) as u64);
     for (&cuenta, &monto) in cambios {
-        let id = compra::id_regla(&tesoreria[cuenta.to_string()]).ok_or_else(|| {
-            Error::CampoDetallado(
-                "contabilidad".into(),
-                format!("Configura la cuenta contable de la caja o banco {cuenta}."),
-            )
-        })?;
-        efectivo.push(id);
+        let cuenta_operativa=cuentas::cuenta(db,contexto,cuenta,false)?;
+        let id=if cuenta_operativa.tipo==TARJETA_CREDITO {
+            tarjeta_credito=true;
+            let id=cuenta_operativa.id_cuenta_pasivo.ok_or(Error::Campo("contabilidad","Configura la cuenta de pasivo de la tarjeta."))?;
+            if db.exec_first::<u64,_>("SELECT id FROM co_cuentas WHERE id_empresa=? AND id=? AND activo AND auxiliar AND clase='pasivo' AND NOT efectivo",(contexto.empresa,id))?.is_none(){
+                return Err(Error::Campo("contabilidad","La cuenta de pasivo de la tarjeta debe estar activa y ser auxiliar."));
+            }
+            id
+        }else{
+            let id=compra::id_regla(&tesoreria[cuenta.to_string()]).ok_or_else(||Error::CampoDetallado("contabilidad".into(),format!("Configura la cuenta contable de la caja o banco {cuenta}.")))?;
+            efectivo.push(id);
+            id
+        };
         lineas.push(partida(id, monto));
         if !traslado {
             let regla = match datos.tipo {
@@ -475,7 +502,7 @@ fn contabilizar(
             lineas.push(partida(contrapartida, -monto));
         }
     }
-    let flujo = if traslado {
+    let flujo = if traslado && !tarjeta_credito {
         "traslado"
     } else {
         datos.flujo.unwrap_or("operacion")
@@ -511,10 +538,26 @@ fn aplicar(
         "CAST(DATE(created_at) AS CHAR)",
         "CAST(DATE(created_at) AS TEXT)",
     );
+    if let Some(id)=datos.tarjeta_debito.filter(|_|datos.reversa.is_none()){
+        let tarjeta=cuentas::cuenta(db,contexto,id,true)?;
+        if !tarjeta.activo || tarjeta.tipo!=TARJETA_DEBITO || tarjeta.id_cuenta_bancaria.is_none_or(|banco|!cambios.contains_key(&banco)){
+            return Err(Error::Campo("id_cuenta","Selecciona una tarjeta de débito activa con su banco vinculado."));
+        }
+    }
     for (&id, &variacion) in cambios {
         let cuenta = cuentas::cuenta(db, contexto, id, true)?;
-        if (datos.compra.is_some() || datos.venta.is_some()) && (cuenta.moneda != "USD" || !matches!(cuenta.tipo.as_str(),"caja" | "banco")) {
-            return Err(Error::Campo("id_cuenta","Selecciona una caja o un banco en USD de la sucursal activa."));
+        if (datos.compra.is_some() || datos.venta.is_some()) && (cuenta.moneda != "USD" || !matches!(cuenta.tipo.as_str(),"caja" | "banco" | TARJETA_CREDITO) || (datos.venta.is_some() && cuenta.tipo==TARJETA_CREDITO)) {
+            return Err(Error::Campo("id_cuenta","Selecciona un medio de pago válido en USD de la sucursal activa."));
+        }
+        if cuenta.tipo==TARJETA_DEBITO {
+            return Err(Error::Campo("id_cuenta","La tarjeta de débito se utiliza para egresos y pagos mediante su banco vinculado."));
+        }
+        if cuenta.tipo==TARJETA_CREDITO && datos.reversa.is_none() &&
+            !(datos.tipo=="egreso" || datos.tipo=="transferencia" && variacion>0) {
+            return Err(Error::Campo("id_cuenta","Usa la tarjeta de crédito para egresos o selecciona la tarjeta como destino de su pago."));
+        }
+        if cuenta.tipo==TARJETA_CREDITO && datos.flujo==Some("apertura") {
+            return Err(Error::Campo("flujo_contable","El consumo o pago de la tarjeta no es una apertura."));
         }
         if !cuenta.activo {
             return Err(Error::Campo(
@@ -543,19 +586,25 @@ fn aplicar(
                 "Las notas bancarias requieren una cuenta bancaria.",
             ));
         }
+        let variacion_saldo=if cuenta.tipo==TARJETA_CREDITO{-variacion}else{variacion};
         let saldo = cuenta
             .saldo
-            .checked_add_signed(variacion)
+            .checked_add_signed(variacion_saldo)
             .filter(|saldo| *saldo <= cuentas::SALDO_MAXIMO)
             .ok_or_else(|| {
                 Error::CampoDetallado(
                     "importe".into(),
-                    format!(
+                    if cuenta.tipo==TARJETA_CREDITO && variacion_saldo<0 {
+                        format!("El pago supera la deuda registrada de la tarjeta {}.",cuenta.codigo)
+                    } else {format!(
                         "La cuenta {} tiene saldo insuficiente o superaría el máximo admitido.",
                         cuenta.codigo
-                    ),
+                    )},
                 )
             })?;
+        if cuenta.tipo==TARJETA_CREDITO && datos.reversa.is_none() && variacion_saldo>0 && cuenta.limite_credito.is_some_and(|limite|saldo>limite) {
+            return Err(Error::Campo("importe","El consumo supera el cupo disponible de la tarjeta de crédito."));
+        }
         let ultima: Option<String> = db.exec_first(format!("SELECT {fecha} FROM cb_asientos a JOIN cb_operaciones o
             ON o.id_empresa=a.id_empresa AND o.id=a.id_operacion WHERE a.id_empresa=? AND a.id_cuenta=? AND o.id_sucursal=?
             ORDER BY a.id DESC LIMIT 1"),(contexto.empresa,id,contexto.sucursal))?;
@@ -598,12 +647,13 @@ fn aplicar(
         datos.reversa.into(),
         datos.compra.into(),
         datos.venta.into(),
+        datos.tarjeta_debito.into(),
         usuario.into(),
     ]);
     let id = insertar_id(db,&format!("INSERT INTO cb_operaciones
         (id_empresa,id_sucursal,tipo,fecha,moneda,importe,concepto,referencia,clave_operacion,huella,flujo_contable,
-        id_reversa_de,id_factura_compra,id_factura_venta,id_usuario_creacion,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),valores)?;
+        id_reversa_de,id_factura_compra,id_factura_venta,id_tarjeta_debito,id_usuario_creacion,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),valores)?;
     for (cuenta, cierre, variacion, anterior, saldo) in filas {
         db.exec_drop("INSERT INTO cb_asientos (id_empresa,id_operacion,id_cuenta,id_cierre,variacion,saldo_anterior,saldo)
             VALUES (?,?,?,?,?,?,?)",(contexto.empresa,id,cuenta,cierre,variacion,anterior,saldo))?;
@@ -664,9 +714,17 @@ pub(super) async fn crear(estado: Estado, clave: &str, request: Request) -> Resp
 pub(super) fn registrar_operacion(db: &mut Conexion, contexto: &Ambito, usuario: u64, clave: &str, datos: &Value) -> Result<(u64,bool),Error> {
     let seccion=seccion(clave).ok_or(NO_ENCONTRADO)?;
     let (hoy, _) = fecha(db)?;
-    let (movimiento, cambios) = entrada(seccion, datos, &hoy)?;
+    let (mut movimiento, mut cambios) = entrada(seccion, datos, &hoy)?;
     db.escritura::<_, Error>(|db| {
         cuentas::bloquear_empresa(db, contexto)?;
+        resolver_tarjeta_debito(db,contexto,&mut movimiento,&mut cambios)?;
+        if movimiento.tipo=="transferencia" {
+            let destino=cambios.iter().find(|(_,monto)|**monto>0).map(|(id,_)|*id).ok_or(Error::Base)?;
+            let cuenta=cuentas::cuenta(db,contexto,destino,true)?;
+            if cuenta.tipo==TARJETA_CREDITO {
+                movimiento.flujo=Some(movimiento.flujo.unwrap_or("operacion"));
+            } else {movimiento.flujo=None;}
+        }
         if let Some(id) = repetida(db, contexto, &movimiento, &cambios)? {
             return Ok((id, false));
         }
@@ -743,8 +801,9 @@ pub(super) fn revertir_operacion(db:&mut Conexion,contexto:&Ambito,usuario:u64,c
                 return Err(Error::Conflicto("Se debe desconciliar la operación antes de revertirla."));
             }
             let referencia = format!("Operación {id}");
+            let tarjeta:Option<(u64,Option<u64>)>=db.exec_first("SELECT id,id_tarjeta_debito FROM cb_operaciones WHERE id_empresa=? AND id_sucursal=? AND id=?",(contexto.empresa,contexto.sucursal,id))?;
             let movimiento = Movimiento { tipo:"reversa", fecha:&hoy, importe, concepto:motivo, referencia:Some(&referencia),
-                flujo:None, clave:None, reversa:Some(id), compra, venta:None };
+                flujo:None, clave:None, reversa:Some(id), compra, venta:None,tarjeta_debito:tarjeta.and_then(|r|r.1) };
             aplicar(db,contexto,usuario,&movimiento,&cambios)
         })
 }
@@ -773,12 +832,15 @@ async fn formulario_alta(
         let (hoy,_) = fecha(db)?;
         let clave = cobro::clave_nueva().map_err(compatibilidad)?;
         let mut campos = cuentas::selector_cuenta(seccion.ruta,seccion.cuentas,
-            if seccion.destino.is_some() {"Cuenta de origen"} else {"Cuenta"});
+            if seccion.destino.is_some() {"Cuenta de origen"} else {"Cuenta o tarjeta"});
+        if seccion.tipo.is_empty() {
+            campos=campos.replace("data-select2-url=", "data-select2-filtro=\"tipo\" data-select2-url=");
+        }
         if let Some(tipo) = seccion.destino {
             campos.push_str(&cuentas::selector(seccion.ruta,tipo,"Cuenta de destino","id_destino"));
         } else if seccion.tipo.is_empty() {
             campos.push_str(r#"<div class="col-sm-6"><label for="cb-tipo" class="form-label">Tipo</label>
-                <select id="cb-tipo" name="tipo" class="form-select" data-select2-nativo required>
+                <select id="cb-tipo" name="tipo" class="form-select" data-select2-notificar data-cb-movimiento-tipo required>
                 <option value="ingreso">Ingreso</option><option value="egreso">Egreso</option></select></div>"#);
         }
         campos.push_str(&format!(r#"<input type="hidden" name="clave_operacion" value="{clave}">
@@ -792,9 +854,15 @@ async fn formulario_alta(
             <input id="cb-referencia" name="referencia" maxlength="120" class="form-control"></div>"#,e(&hoy)));
         if seccion.tipo.is_empty() {
             campos.push_str(r#"<div class="col-sm-6"><label for="cb-flujo" class="form-label">Actividad contable</label>
-                <select id="cb-flujo" name="flujo_contable" class="form-select" data-select2-nativo>
+                <select id="cb-flujo" name="flujo_contable" class="form-select">
                 <option value="">Operación (predeterminada)</option><option value="inversion">Inversión</option>
                 <option value="financiacion">Financiación</option><option value="apertura">Saldos iniciales</option></select></div>"#);
+        } else if seccion.tipo=="transferencia" {
+            campos.push_str(r#"<div class="col-sm-6"><label for="cb-flujo" class="form-label">Actividad del pago a tarjeta</label>
+                <select id="cb-flujo" name="flujo_contable" class="form-select">
+                <option value="operacion">Operación (predeterminada)</option><option value="inversion">Inversión</option>
+                <option value="financiacion">Financiación</option></select>
+                <div class="form-text">Para pagar una tarjeta de crédito, selecciónala como destino. Este campo clasifica ese pago.</div></div>"#);
         }
         let html = cuentas::formulario(seccion.alta,seccion.ruta,seccion.ruta,&campos,"Guardar",None);
         sesion.pagina(db,seccion.alta,seccion.permiso,&html)

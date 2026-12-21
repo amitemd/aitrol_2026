@@ -195,7 +195,7 @@
         anclarDesplegable(instancia, select.hasAttribute('data-retencion-catalogo'));
         campo.on('focus.aitrolNativo', () => instancia.selection.$selection[0].focus());
         if (teniaFoco) instancia.selection.$selection[0].focus();
-        if (select.hasAttribute('data-select2-notificar')) {
+        if (select.hasAttribute('data-select2-notificar') || select.hasAttribute('data-select2-nativo')) {
             campo.on('select2:select.aitrolNativo select2:clear.aitrolNativo', (evento) => {
                 if (select.hasAttribute('data-formulario-sql-remoto')) {
                     const eleccion = evento.type === 'select2:select' ? evento.params?.data : null;
@@ -333,7 +333,8 @@
     }
 
     function preparar(select) {
-        if (!pertenece(select) || select.matches(geografico + ', [data-select2-nativo]') || select.closest('.swal2-container')) return;
+        // Ubicación y alergias tienen configuración Select2 especializada.
+        if (!pertenece(select) || select.matches(geografico + ', [data-ed-alergias]') || select.closest('.swal2-container')) return;
         const catalogoOrden = select.dataset.ordenCatalogo;
         const urlOrden = ['proveedores', 'productos'].includes(catalogoOrden)
             ? `/compras/ordenes-compra/opciones/${catalogoOrden}` : null;
@@ -431,6 +432,13 @@
     }
     eventosRetencion(document, null);
     if (dialogoListado) eventosRetencion(dialogoListado, dialogoListado);
+
+    const sincronizarRestablecimiento = ({ target }) => {
+        if (!target.matches('form')) return;
+        setTimeout(() => $(target).find(selectMejorado).trigger('change.select2'), 0);
+    };
+    document.addEventListener('reset', sincronizarRestablecimiento);
+    dialogoListado?.addEventListener('reset', sincronizarRestablecimiento);
 
     window.aitrolSelect2 = inicializar;
     document.querySelectorAll('select').forEach(preparar);

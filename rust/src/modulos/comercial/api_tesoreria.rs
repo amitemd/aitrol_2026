@@ -99,6 +99,9 @@ fn columnas(db: &Conexion, seccion: Seccion) -> String {
             "ultimos_digitos",
             "saldo",
             "activo",
+            "id_cuenta_bancaria",
+            "id_cuenta_pasivo",
+            "limite_credito",
         ],
         Seccion::Cierres => &[
             "id_cuenta",
@@ -139,6 +142,7 @@ fn columnas(db: &Conexion, seccion: Seccion) -> String {
             "id_reversa_de",
             "flujo_contable",
             "id_factura_compra",
+            "id_tarjeta_debito",
         ],
     };
     let texto = db.sql("CHAR", "TEXT");
@@ -169,7 +173,9 @@ fn columnas(db: &Conexion, seccion: Seccion) -> String {
         partes.push(format!("'{campo}',{valor}"));
     }
     match seccion {
-        Seccion::Cuentas => {}
+        Seccion::Cuentas => {
+            partes.push("'saldo_disponible',CASE WHEN c.tipo='tarjeta_debito' THEN (SELECT b.saldo FROM cb_cuentas b WHERE b.id_empresa=c.id_empresa AND b.id_sucursal=c.id_sucursal AND b.id=c.id_cuenta_bancaria) WHEN c.tipo='tarjeta_credito' THEN CASE WHEN c.limite_credito IS NOT NULL THEN CASE WHEN c.limite_credito>=c.saldo THEN c.limite_credito-c.saldo ELSE 0 END END ELSE c.saldo END".into());
+        }
         Seccion::Cierres => {
             partes.push("'cuenta',c.nombre,'moneda',c.moneda,'saldo_actual',c.saldo".into())
         }
@@ -179,7 +185,7 @@ fn columnas(db: &Conexion, seccion: Seccion) -> String {
             partes.push(referencia("r","asiento_contable","(SELECT a.id_operacion FROM cb_asientos a WHERE a.id_empresa=r.id_empresa AND a.id=r.id_asiento)"));
         }
         Seccion::Libro => {
-            partes.push(format!("'tipo',m.tipo,'fecha',CAST(m.fecha AS {texto}),'moneda',m.moneda,'concepto',m.concepto,'referencia',m.referencia,'id_reversa_de',m.id_reversa_de,'cuenta',c.nombre,'codigo_cuenta',c.codigo,'linea_conciliada',(SELECT x.id FROM cb_lineas_extracto x WHERE x.id_empresa=r.id_empresa AND x.id_asiento=r.id),'id_reversion',(SELECT x.id FROM cb_operaciones x WHERE x.id_empresa=m.id_empresa AND x.id_reversa_de=m.id)"));
+            partes.push(format!("'tipo',m.tipo,'fecha',CAST(m.fecha AS {texto}),'moneda',m.moneda,'concepto',m.concepto,'referencia',m.referencia,'id_reversa_de',m.id_reversa_de,'id_tarjeta_debito',m.id_tarjeta_debito,'tipo_cuenta',c.tipo,'variacion_deuda',CASE WHEN c.tipo='tarjeta_credito' THEN -r.variacion END,'cuenta',c.nombre,'codigo_cuenta',c.codigo,'linea_conciliada',(SELECT x.id FROM cb_lineas_extracto x WHERE x.id_empresa=r.id_empresa AND x.id_asiento=r.id),'id_reversion',(SELECT x.id FROM cb_operaciones x WHERE x.id_empresa=m.id_empresa AND x.id_reversa_de=m.id)"));
             partes.push(referencia("r", "asiento", "r.id_operacion"));
         }
         _ => {
@@ -201,6 +207,9 @@ fn convertir(mut fila: Value) -> Value {
         "importe",
         "saldo",
         "saldo_actual",
+        "saldo_disponible",
+        "limite_credito",
+        "variacion_deuda",
         "variacion",
         "saldo_anterior",
         "saldo_apertura",

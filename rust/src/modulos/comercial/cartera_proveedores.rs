@@ -939,8 +939,8 @@ async fn formulario_pago(
           <input type="hidden" name="clave_operacion" value="{clave}"><div class="card-body"><p>{} · {}</p><p>Saldo por pagar <strong>USD {saldo}</strong></p>"#,
           e(&factura.proveedor),numero_compra(&factura.numero)).unwrap();
         let confirmar = if factura.saldo > 0 {
-            write!(html,r#"<div class="row g-3"><div class="col-md-6"><label for="pago-cuenta" class="form-label">Caja o banco de origen</label>
-              <select id="pago-cuenta" name="id_cuenta" class="form-select" data-select2-url="/caja-bancos/movimientos/opciones/todas?moneda=USD" data-select2-min="0" required><option value="">Seleccionar cuenta</option></select></div>
+            write!(html,r#"<div class="row g-3"><div class="col-md-6"><label for="pago-cuenta" class="form-label">Medio de pago</label>
+              <select id="pago-cuenta" name="id_cuenta" class="form-select" data-select2-url="/caja-bancos/movimientos/opciones/pagos?moneda=USD" data-select2-min="0" required><option value="">Seleccionar cuenta o tarjeta</option></select></div>
               <div class="col-md-6"><label for="pago-fecha" class="form-label">Fecha</label><input id="pago-fecha" name="fecha" type="date" class="form-control" min="{}" max="{hoy}" value="{hoy}" required></div>
               <div class="col-md-6"><label for="pago-importe" class="form-label">Importe (USD)</label><input id="pago-importe" name="importe" type="number" min="0.01" step="0.01" max="{saldo}" class="form-control" required></div>
               <div class="col-md-6"><label for="pago-referencia" class="form-label">Referencia</label><input id="pago-referencia" name="referencia" class="form-control" maxlength="120" required></div></div>"#,e(&factura.fecha)).unwrap();

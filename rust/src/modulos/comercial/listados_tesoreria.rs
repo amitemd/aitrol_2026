@@ -202,7 +202,7 @@ impl Seccion {
                 ("Tipo", "c.tipo", M),
                 ("Banco", "c.banco", T),
                 ("Moneda", "c.moneda", T),
-                ("Saldo en libros", "c.saldo", D),
+                ("Saldo en libros / deuda", "CASE WHEN c.tipo='tarjeta_debito' THEN (SELECT b.saldo FROM cb_cuentas b WHERE b.id_empresa=c.id_empresa AND b.id_sucursal=c.id_sucursal AND b.id=c.id_cuenta_bancaria) ELSE c.saldo END", D),
                 (
                     "Estado",
                     "CASE WHEN c.activo THEN 'Activo' ELSE 'Inactivo' END",
@@ -242,11 +242,11 @@ impl Seccion {
             ],
             Self::Libro => &[
                 ("Fecha", "m.fecha", T),
-                ("Cuenta", "c.nombre", T),
+                ("Cuenta", "CASE WHEN c.tipo='tarjeta_credito' THEN CONCAT(c.nombre,' · Deuda') WHEN m.id_tarjeta_debito IS NOT NULL THEN CONCAT(c.nombre,' · ',(SELECT t.nombre FROM cb_cuentas t WHERE t.id_empresa=m.id_empresa AND t.id=m.id_tarjeta_debito)) ELSE c.nombre END", T),
                 ("Tipo", "m.tipo", M),
                 ("Concepto", "m.concepto", T),
                 ("Moneda", "m.moneda", T),
-                ("Variación", "r.variacion", D),
+                ("Variación", "CASE WHEN c.tipo='tarjeta_credito' THEN -r.variacion ELSE r.variacion END", D),
                 ("Saldo anterior", "r.saldo_anterior", D),
                 ("Saldo", "r.saldo", D),
             ],
@@ -566,7 +566,11 @@ fn seleccion_periodo(seccion:Seccion,contexto:&Ambito,filtros:&Filtros,registro:
     }
     if let Some(cuenta) = filtros.cuenta {
         if seccion.tipos().is_some() {
-            sql.push_str(" AND EXISTS(SELECT 1 FROM cb_asientos a WHERE a.id_empresa=r.id_empresa AND a.id_operacion=r.id AND a.id_cuenta=?)");
+            sql.push_str(" AND (r.id_tarjeta_debito=? OR EXISTS(SELECT 1 FROM cb_asientos a WHERE a.id_empresa=r.id_empresa AND a.id_operacion=r.id AND a.id_cuenta=?))");
+            valores.push(cuenta.into());
+        } else if seccion==Seccion::Libro {
+            sql.push_str(" AND (m.id_tarjeta_debito=? OR c.id=?)");
+            valores.push(cuenta.into());
         } else {
             sql.push_str(" AND c.id=?");
         }
@@ -661,8 +665,8 @@ fn datos(
 type Totales = Vec<(String, String, String)>;
 
 fn totales(db: &mut Conexion, consulta: &Seleccion) -> Result<Totales, Error> {
-    let ingresos = "SUM(CASE WHEN r.variacion > 0 THEN r.variacion ELSE 0 END)";
-    let egresos = "SUM(CASE WHEN r.variacion < 0 THEN -r.variacion ELSE 0 END)";
+    let ingresos = "SUM(CASE WHEN c.tipo IN ('caja','banco') AND r.variacion > 0 THEN r.variacion ELSE 0 END)";
+    let egresos = "SUM(CASE WHEN c.tipo IN ('caja','banco') AND r.variacion < 0 THEN -r.variacion ELSE 0 END)";
     let tipo = db.sql("CHAR", "TEXT");
     Ok(db.exec(
         format!(
@@ -769,10 +773,12 @@ async fn opciones(
         let Some((patron,inicio,inicial))=selectores::consulta(&query) else {
             return Ok(selectores::respuesta(Vec::<(u64,String)>::new()));
         };
-        let filas:Vec<(u64,String)>=db.exec("SELECT id,CONCAT(codigo,' · ',nombre,' (',moneda,')')
+        let filtro=match seccion {Seccion::Cierres=>"AND tipo='caja'",Seccion::Extractos|Seccion::Conciliacion=>"AND tipo='banco'",_=>""};
+        let filas:Vec<(u64,String)>=db.exec(format!("SELECT id,CONCAT(codigo,' · ',nombre,' (',moneda,')')
             FROM cb_cuentas WHERE id_empresa=? AND id_sucursal=?
+            {filtro}
             AND (LOWER(codigo) LIKE ? ESCAPE '!' OR LOWER(nombre) LIKE ? ESCAPE '!' OR LOWER(banco) LIKE ? ESCAPE '!')
-            ORDER BY nombre,id LIMIT 21 OFFSET ?", (sesion.empresa,sucursal,&patron,&patron,&patron,inicio))?;
+            ORDER BY nombre,id LIMIT 21 OFFSET ?"), (sesion.empresa,sucursal,&patron,&patron,&patron,inicio))?;
         Ok(selectores::respuesta_catalogo(filas,inicial))
     }).await
 }
@@ -795,7 +801,19 @@ async fn detalle(
         } else {
             let filtros=Filtros::leer(HashMap::new(),seccion)?;
             let consulta=seleccion(seccion,&contexto,&filtros,Some(id));
-            let columnas=seccion.columnas_detalle();
+            let mut columnas=seccion.columnas_detalle();
+            if seccion==Seccion::Cuentas {
+                let cuenta=super::cuentas::cuenta(db,&contexto,id,false)?;
+                match cuenta.tipo.as_str() {
+                    "tarjeta_debito"=>columnas.push(("Cuenta bancaria vinculada","(SELECT CONCAT(b.codigo,' · ',b.nombre) FROM cb_cuentas b WHERE b.id_empresa=c.id_empresa AND b.id_sucursal=c.id_sucursal AND b.id=c.id_cuenta_bancaria)",T)),
+                    "tarjeta_credito"=>columnas.extend([
+                        ("Cuenta contable de deuda","(SELECT CONCAT(p.codigo,' · ',p.nombre) FROM co_cuentas p WHERE p.id_empresa=c.id_empresa AND p.id=c.id_cuenta_pasivo)",T),
+                        ("Cupo de crédito","c.limite_credito",D),
+                        ("Cupo disponible","CASE WHEN c.limite_credito IS NOT NULL THEN CASE WHEN c.limite_credito>=c.saldo THEN c.limite_credito-c.saldo ELSE 0 END END",D),
+                    ]),
+                    _=>{}
+                }
+            }
             let campos:Vec<_>=columnas.iter().map(|c|c.1).collect();
             let Some((_,fila))=datos(db,&consulta,&campos,false,1,0)?.pop() else {return Err(Error::Estado(StatusCode::NOT_FOUND));};
             let mut html=String::from(r#"<div class="app-content py-3"><div class="container-fluid"><section class="card" data-ajax-form>
@@ -824,7 +842,7 @@ async fn exportar(
 
 fn exportar_csv(db:&mut Conexion,contexto:&Ambito,filtros:&Filtros)->Result<Response,Error> {
         let mut consulta=seleccion(Seccion::Libro,contexto,filtros,None);
-        let columnas=["m.fecha","c.nombre","m.tipo","m.concepto","m.referencia","m.moneda","r.variacion","r.saldo_anterior","r.saldo"];
+        let columnas=["m.fecha",Seccion::Libro.columnas()[1].1,"m.tipo","m.concepto","m.referencia","m.moneda",Seccion::Libro.columnas()[5].1,"r.saldo_anterior","r.saldo"];
         let mut salida=String::from("\u{feff}Fecha;Cuenta;Tipo;Concepto;Referencia;Moneda;Variación;Saldo anterior;Saldo\r\n");
         db.lectura::<_,Error>(|db| {
             let sql=consulta.sql.clone();
@@ -896,6 +914,8 @@ pub(super) fn nombre_tipo(tipo: &str) -> &str {
         "credito" => "Crédito bancario",
         "caja" => "Caja",
         "banco" => "Banco",
+        "tarjeta_credito" => "Tarjeta de crédito",
+        "tarjeta_debito" => "Tarjeta de débito",
         otro => otro,
     }
 }
@@ -1028,7 +1048,7 @@ fn listado(
                 <dt class="col-7">Salidas {}</dt><dd class="col-5 text-end mb-0">{}</dd></dl></div>"#,
                 e(moneda),total_decimal(entradas),e(moneda),total_decimal(salidas)).unwrap();
         }
-        html.push_str("</div>");
+        html.push_str(r#"<div class="col-12 small text-body-secondary">Resumen de movimientos de caja y bancos.</div></div>"#);
     }
     write!(html,r#"<div class="px-3 py-2 small text-body-secondary border-bottom">{total} {}</div>
         <div class="table-responsive"><table class="table table-hover align-middle mb-0">

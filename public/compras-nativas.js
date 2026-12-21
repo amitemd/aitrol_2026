@@ -319,7 +319,10 @@
                 opcion.disabled = !producto.value && !!tarifasVenta && !!opcion.value && !(opcion.value in tarifasVenta);
             }
             const codigo = producto.value ? producto.dataset.ivaCodigo ?? '' : selectorIva.value;
-            if (producto.value) selectorIva.value = codigo;
+            if (producto.value) {
+                selectorIva.value = codigo;
+                window.jQuery?.(selectorIva).trigger('change.select2');
+            }
             const tasa = tarifasVenta?.[codigo];
             const mensaje = codigo ? 'El IVA seleccionado no está vigente en esta fecha.' : 'Configura el IVA en la ficha del producto.';
             avisoIva.hidden = !producto.value;
@@ -396,6 +399,7 @@
                 selector.disabled = !inventariable;
                 selector.required = inventariable;
                 if (!inventariable) selector.value = '';
+                window.jQuery?.(selector).trigger('change.select2');
             }
         }
         formulario.querySelector('[data-compra-agregar]').disabled = filas.length >= 100;
@@ -437,7 +441,10 @@
                 if (resumenVenta) {
                     const iva = evento.target.closest('fieldset').querySelector('[name="iva_codigo"]');
                     if (evento.target.value && !iva.disabled) iva.dataset.manual = iva.value;
-                    if (!evento.target.value) iva.value = iva.dataset.manual ?? '';
+                    if (!evento.target.value) {
+                        iva.value = iva.dataset.manual ?? '';
+                        window.jQuery?.(iva).trigger('change.select2');
+                    }
                     evento.target.dataset.ivaCodigo = datos?.iva_codigo ?? '';
                 }
                 evento.target.dataset.inventariable = datos?.inventariable === false ? 'no' : 'si';

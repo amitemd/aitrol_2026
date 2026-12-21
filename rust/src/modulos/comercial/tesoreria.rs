@@ -153,17 +153,20 @@ fn detalle_operacion(
     ruta: &str,
 ) -> mysql::Result<Option<String>> {
     let fecha = db.sql("CAST(m.fecha AS CHAR)", "CAST(m.fecha AS TEXT)");
-    let fila: Option<(String, String, String, Option<String>, i64, String, Option<u64>, Option<u64>)> =
+    let fila: Option<(String, String, String, Option<String>, i64, String, Option<u64>, Option<u64>,Option<String>)> =
         db.exec_first(format!("SELECT {fecha},m.tipo,m.concepto,m.referencia,m.importe,m.moneda,
             (SELECT r.id FROM cb_operaciones r WHERE r.id_empresa=m.id_empresa
-             AND r.id_sucursal=m.id_sucursal AND r.id_reversa_de=m.id LIMIT 1),m.id_reversa_de FROM cb_operaciones m
+             AND r.id_sucursal=m.id_sucursal AND r.id_reversa_de=m.id LIMIT 1),m.id_reversa_de,
+            (SELECT CONCAT(t.nombre,' · •••• ',t.ultimos_digitos) FROM cb_cuentas t WHERE t.id_empresa=m.id_empresa AND t.id_sucursal=m.id_sucursal AND t.id=m.id_tarjeta_debito)
+            FROM cb_operaciones m
             WHERE m.id_empresa=? AND m.id_sucursal=? AND m.id=? AND m.tipo IN ({tipos})"),
             (ambito.empresa,ambito.sucursal,id))?;
-    let Some((fecha, tipo, concepto, referencia, total, moneda, reversion, reversa)) = fila else {
+    let Some((fecha, tipo, concepto, referencia, total, moneda, reversion, reversa, tarjeta)) = fila else {
         return Ok(None);
     };
     let asientos: Vec<(String, i64, i64, i64)> = db.exec(
-        "SELECT c.nombre,a.variacion,a.saldo_anterior,a.saldo FROM cb_asientos a
+        "SELECT CASE WHEN c.tipo='tarjeta_credito' THEN CONCAT(c.nombre,' · Deuda') ELSE c.nombre END,
+         CASE WHEN c.tipo='tarjeta_credito' THEN -a.variacion ELSE a.variacion END,a.saldo_anterior,a.saldo FROM cb_asientos a
          JOIN cb_cuentas c ON c.id_empresa=a.id_empresa AND c.id=a.id_cuenta
          WHERE a.id_empresa=? AND c.id_sucursal=? AND a.id_operacion=? ORDER BY a.id",
         (ambito.empresa, ambito.sucursal, id),
@@ -194,6 +197,9 @@ fn detalle_operacion(
             ),
         ],
     );
+    if let Some(tarjeta)=tarjeta {
+        campos(&mut html,[("Tarjeta de débito utilizada",tarjeta)]);
+    }
     html.push_str(r#"</dl><div class="table-responsive"><table class="table align-middle mb-0">
         <caption class="visually-hidden">Movimientos en el libro de cuentas</caption><thead><tr>
         <th scope="col">Cuenta</th><th scope="col">Variación</th><th scope="col">Saldo anterior</th><th scope="col">Saldo</th></tr></thead><tbody>"#);

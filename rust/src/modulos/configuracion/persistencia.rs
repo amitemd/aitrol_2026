@@ -109,7 +109,7 @@ pub fn buscar_opciones(
         "bodegas" => ("inv_bodegas c JOIN erp_sucursales s ON s.id = c.id_sucursal AND s.id_empresa = c.id_empresa",
             "CONCAT(s.nombre, ' · ', c.nombre)", "c.codigo", "AND c.activo"),
         "tesoreria" => ("cb_cuentas c", "c.nombre", "c.codigo",
-            "AND c.activo AND c.moneda = 'USD' AND c.id_sucursal = COALESCE(
+            "AND c.activo AND c.moneda = 'USD' AND c.tipo IN ('caja','banco') AND c.id_sucursal = COALESCE(
                 (SELECT id FROM erp_sucursales WHERE id = ? AND id_empresa = c.id_empresa),
                 (SELECT MIN(id) FROM erp_sucursales WHERE id_empresa = c.id_empresa HAVING COUNT(*) = 1))"),
         "cuentas" => ("co_cuentas c", "CONCAT(c.codigo, ' · ', c.nombre)", "c.codigo",
@@ -216,7 +216,7 @@ pub fn consultar(
         .fecha
         .as_deref()
         .is_some_and(|fecha| fecha <= hoy);
-    let cajas: Vec<u64> = db.exec("SELECT id FROM cb_cuentas WHERE id_empresa = ? AND id_sucursal = ? AND activo AND moneda = 'USD'", (empresa, sucursal))?;
+    let cajas: Vec<u64> = db.exec("SELECT id FROM cb_cuentas WHERE id_empresa = ? AND id_sucursal = ? AND activo AND moneda = 'USD' AND tipo IN ('caja','banco')", (empresa, sucursal))?;
     let caja =
         cajas
             .into_iter()
@@ -660,7 +660,7 @@ pub fn guardar(
                 db.exec_first::<u64, _>("SELECT id FROM cb_cuentas WHERE id_empresa = ? AND id_sucursal = ? AND codigo = ?", (empresa, sucursal, codigo))?
                     .ok_or(Error::Base)?
             } else {
-                db.exec_first::<u64, _>("SELECT id FROM cb_cuentas WHERE id_empresa = ? AND id_sucursal = ? AND id = ? AND activo AND moneda = 'USD'", (empresa, sucursal, id("caja")?))?
+                db.exec_first::<u64, _>("SELECT id FROM cb_cuentas WHERE id_empresa = ? AND id_sucursal = ? AND id = ? AND activo AND moneda = 'USD' AND tipo IN ('caja','banco')", (empresa, sucursal, id("caja")?))?
                     .ok_or(Error::Datos("Elige una caja o banco en USD de la sucursal activa."))?
             };
             let mut integracion = integracion(db, empresa)?;

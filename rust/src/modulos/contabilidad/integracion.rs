@@ -252,7 +252,7 @@ fn persistir(
             }
             if db
                 .exec_first::<u64, _>(
-                    "SELECT id FROM cb_cuentas WHERE id_empresa=? AND id=? AND moneda='USD'",
+                    "SELECT id FROM cb_cuentas WHERE id_empresa=? AND id=? AND moneda='USD' AND tipo IN ('caja','banco')",
                     (empresa, caja),
                 )?
                 .is_none()
@@ -312,7 +312,7 @@ fn pagina(
     let catalogo = administracion::reglas_contables();
     let cajas: Vec<(u64, String)> = db.exec(
         "SELECT id,CONCAT(codigo,' · ',nombre) FROM cb_cuentas
-        WHERE id_empresa=? AND moneda='USD' ORDER BY codigo,id",
+        WHERE id_empresa=? AND moneda='USD' AND tipo IN ('caja','banco') ORDER BY codigo,id",
         (sesion.empresa,),
     )?;
     let cuentas: HashMap<u64, String> = db

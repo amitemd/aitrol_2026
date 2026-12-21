@@ -4,6 +4,124 @@ use std::io::{Read, Write};
 
 #[tokio::test]
 #[ignore = "requiere PostgreSQL local descartable aitrol_pruebas"]
+async fn tarjetas_de_tesoreria_y_contabilidad_en_postgresql() {
+    use crate::modulos::panel::infraestructura;
+    use serde_json::{Value,json};
+    let perfil=std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+    let valores:HashMap<_,_>=dotenvy::from_path_iter(perfil).unwrap().map(Result::unwrap).collect();
+    assert_eq!(valores["DB_HOST"],"127.0.0.1");
+    assert_eq!(valores["DB_DATABASE"],"aitrol_pruebas");
+    let base=configurar_base(&valores).unwrap();
+    let mut db=Conexion::abrir(base.clone()).unwrap();
+    assert_eq!(db.exec_first::<String,_>("SELECT current_database()",()).unwrap().as_deref(),Some("aitrol_pruebas"));
+    let pid=u64::from(std::process::id());
+    let empresa=|db:&mut Conexion,n:u64|insertar_id(db,"INSERT INTO erp_empresas(ruc,razon_social,direccion,configuracion_inicial_pendiente) VALUES (?,'Tarjetas descartable','Matriz',FALSE)",(format!("8{:09}001",pid*10+n),)).unwrap();
+    let propia=empresa(&mut db,1);
+    let ajena=empresa(&mut db,2);
+    let usuario=|db:&mut Conexion,empresa|insertar_id(db,"INSERT INTO users(id_empresa,name,email,password,is_admin,activo) VALUES (?,'Prueba tarjetas',?,'prueba',TRUE,TRUE)",(empresa,format!("tarjetas-{empresa}@example.invalid"))).unwrap();
+    let admin=usuario(&mut db,propia);let externo=usuario(&mut db,ajena);
+    let sucursal=|db:&mut Conexion,empresa|insertar_id(db,"INSERT INTO erp_sucursales(id_empresa,codigo,nombre) VALUES (?,'M','Matriz')",(empresa,)).unwrap();
+    let matriz=sucursal(&mut db,propia);
+    let extranjera=sucursal(&mut db,ajena);
+    let (hoy,anio)=infraestructura::fecha(&mut db).unwrap();
+    let inicio=format!("{anio}-01-01");
+    let periodo=insertar_id(&mut db,"INSERT INTO co_periodos(id_empresa,nombre,desde,hasta) VALUES (?,'Pruebas',?,?)",(propia,&inicio,format!("{anio}-12-31"))).unwrap();
+    let cuenta=|db:&mut Conexion,codigo:&str,clase:&str,efectivo|insertar_id(db,"INSERT INTO co_cuentas(id_empresa,codigo,nombre,clase,auxiliar,activo,efectivo) VALUES (?,?,?,?,TRUE,TRUE,?)",(propia,codigo,codigo,clase,efectivo)).unwrap();
+    let efectivo=cuenta(&mut db,"110","activo",true);
+    let proveedores=cuenta(&mut db,"210","pasivo",false);
+    let pasivo=cuenta(&mut db,"211","pasivo",false);
+    let patrimonio=cuenta(&mut db,"310","patrimonio",false);
+    let gasto=cuenta(&mut db,"510","gasto",false);
+    let banco=insertar_id(&mut db,"INSERT INTO cb_cuentas(id_empresa,id_sucursal,codigo,nombre,tipo,moneda,banco,saldo) VALUES (?,?,'BANCO','Banco prueba','banco','USD','Banco prueba',10000)",(propia,matriz)).unwrap();
+    let banco_ajeno=insertar_id(&mut db,"INSERT INTO cb_cuentas(id_empresa,id_sucursal,codigo,nombre,tipo,moneda,banco,saldo) VALUES (?,?,'BANCO','Banco externo','banco','USD','Banco externo',10000)",(ajena,extranjera)).unwrap();
+    db.exec_drop("INSERT INTO co_integraciones(id_empresa,activa,fecha_inicio,reglas,tesoreria) VALUES (?,TRUE,?,?,?)",(propia,&inicio,json!({"proveedores":proveedores,"puente_tesoreria":gasto}).to_string(),json!({(banco.to_string()):efectivo}).to_string())).unwrap();
+    let apertura=insertar_id(&mut db,"INSERT INTO co_asientos(id_empresa,id_periodo,numero,fecha,concepto,total) VALUES (?,?,1,?,'Apertura',10000)",(propia,periodo,&hoy)).unwrap();
+    db.exec_drop("INSERT INTO co_lineas(id_empresa,id_asiento,id_cuenta,debe,haber) VALUES (?,?,?,10000,0),(?,?,?,0,10000)",(propia,apertura,efectivo,propia,apertura,patrimonio)).unwrap();
+    let id_persona=format!("8{:09}001",pid*10+3);
+    let persona=insertar_id(&mut db,"INSERT INTO personas(id_tipo_identificacion,identificacion,nombre) VALUES (2,?,'Proveedor tarjeta')",(&id_persona,)).unwrap();
+    let proveedor=insertar_id(&mut db,"INSERT INTO erp_proveedores(id_empresa,id_persona,tipo_identificacion,identificacion,nombre,activo) VALUES (?,?,'ruc',?,'Proveedor tarjeta',TRUE)",(propia,persona,&id_persona)).unwrap();
+    let factura=insertar_id(&mut db,"INSERT INTO com_documentos(id_empresa,id_sucursal,modulo,tipo,numero,id_proveedor,tercero,fecha,subtotal,impuesto,total) VALUES (?,?,'compras','documentos','TARJ-001',?,'Proveedor tarjeta',?,4000,0,4000)",(propia,matriz,proveedor,&hoy)).unwrap();
+    let asiento=insertar_id(&mut db,"INSERT INTO co_asientos(id_empresa,id_periodo,numero,fecha,concepto,total,origen,id_origen) VALUES (?,?,2,?,'Compra',4000,'comercial.documento',?)",(propia,periodo,&hoy,factura)).unwrap();
+    db.exec_drop("INSERT INTO co_lineas(id_empresa,id_asiento,id_cuenta,debe,haber) VALUES (?,?,?,4000,0),(?,?,?,0,4000)",(propia,asiento,gasto,propia,asiento,proveedores)).unwrap();
+    drop(db);
+    let mut estado=pruebas::estado_prueba();estado.base=base.clone();
+    let cookie=|usuario|emitir_sesion(&estado,&HeaderMap::new(),usuario,false).headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
+    let sesion=cookie(admin);let otra=cookie(externo);
+    let app=crate::modulos::comercial::http::rutas().with_state(estado);
+    let socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let direccion=socket.local_addr().unwrap();
+    let servidor=tokio::spawn(async move{axum::serve(socket,app).await.unwrap()});
+    tokio::task::spawn_blocking(move||{
+        let mut db=Conexion::abrir(base).unwrap();
+        let pedir=|metodo:&str,ruta:&str,sesion:&str,datos:Value,acepta:&str,status:u16|{
+            let cuerpo=if datos.is_null(){String::new()}else{datos.to_string()};
+            let mut tcp=std::net::TcpStream::connect(direccion).unwrap();
+            tcp.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+            write!(tcp,"{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {sesion}\r\nAccept: {acepta}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}",cuerpo.len()).unwrap();
+            let mut respuesta=String::new();tcp.read_to_string(&mut respuesta).unwrap();
+            assert!(respuesta.starts_with(&format!("HTTP/1.1 {status} ")),"{metodo} {ruta}: {respuesta:.2500}");
+            respuesta.split_once("\r\n\r\n").unwrap().1.to_owned()
+        };
+        let post=|ruta:&str,datos:Value,status|serde_json::from_str::<Value>(&pedir("POST",ruta,&sesion,datos,"application/json",status)).unwrap_or_default();
+        let cuentas="/caja-bancos/cuentas";
+        let formulario=pedir("GET",&format!("{cuentas}/crear"),&sesion,Value::Null,"text/html",200);
+        assert!(formulario.contains("Tarjeta de crédito") && formulario.contains("Tarjeta de débito") && formulario.contains("data-cb-tipo"));
+        let mut credito=json!({"codigo":"TC","nombre":"Tarjeta crédito prueba","tipo":"tarjeta_credito","moneda":"USD","banco":"Emisor","ultimos_digitos":"1234","limite_credito":"30.00"});
+        post(cuentas,credito.clone(),422);
+        credito["id_cuenta_pasivo"]=json!(pasivo);
+        let tc=post(cuentas,credito.clone(),201)["data"]["id"].as_u64().unwrap();
+        credito["codigo"]=json!("TC2");post(cuentas,credito,422);
+        let mut debito=json!({"codigo":"TD","nombre":"Tarjeta débito prueba","tipo":"tarjeta_debito","moneda":"USD","ultimos_digitos":"4321","id_cuenta_bancaria":banco_ajeno});
+        post(cuentas,debito.clone(),422);
+        debito["id_cuenta_bancaria"]=json!(banco);
+        let td=post(cuentas,debito,201)["data"]["id"].as_u64().unwrap();
+        pedir("GET",&format!("{cuentas}/{tc}"),&otra,Value::Null,"text/html",404);
+        let listado=pedir("GET",cuentas,&sesion,Value::Null,"text/html",200);
+        assert!(listado.contains("Tarjeta crédito prueba") && listado.contains("Tarjeta débito prueba"));
+        let opciones=pedir("GET","/caja-bancos/movimientos/opciones/pagos?q=Tarjeta",&sesion,Value::Null,"application/json",200);
+        assert!(opciones.contains("Tarjeta crédito prueba") && opciones.contains("Tarjeta débito prueba"));
+        let opciones=pedir("GET","/caja-bancos/movimientos/opciones/todas?q=Tarjeta",&sesion,Value::Null,"application/json",200);
+        assert!(!opciones.contains("Tarjeta crédito prueba"));
+        let pago=format!("/proveedores/pagos/{factura}");
+        let datos=|id,importe:&str,clave:&str|json!({"id_cuenta":id,"fecha":hoy,"importe":importe,"referencia":"Pago prueba","clave_operacion":clave});
+        post(&pago,datos(tc,"31.00","51b344c6-e873-4a44-82ee-b4a3ff32c151"),422);
+        let pago_credito=datos(tc,"30.00","51b344c6-e873-4a44-82ee-b4a3ff32c152");
+        let operacion=post(&pago,pago_credito.clone(),201)["data"]["id"].as_u64().unwrap();
+        assert_eq!(post(&pago,pago_credito,200)["data"]["id"],operacion);
+        let saldo=|db:&mut Conexion,id|db.exec_first::<u64,_>("SELECT saldo FROM cb_cuentas WHERE id_empresa=? AND id=?",(propia,id)).unwrap().unwrap();
+        let partidas=|db:&mut Conexion,id|db.exec::<(u64,u64,u64),_>("SELECT l.id_cuenta,l.debe,l.haber FROM co_lineas l JOIN co_asientos a ON a.id_empresa=l.id_empresa AND a.id=l.id_asiento WHERE a.id_empresa=? AND a.origen='tesoreria.operacion' AND a.id_origen=? ORDER BY l.debe DESC",(propia,id)).unwrap();
+        assert_eq!(saldo(&mut db,tc),3000);
+        assert_eq!(saldo(&mut db,banco),10000);
+        assert_eq!(partidas(&mut db,operacion),[(proveedores,3000,0),(pasivo,0,3000)]);
+        let abono=json!({"id_cuenta":banco,"id_destino":tc,"importe":"10.00","fecha":hoy,"concepto":"Pago tarjeta","flujo_contable":"operacion","clave_operacion":"51b344c6-e873-4a44-82ee-b4a3ff32c153"});
+        let pago_tarjeta=post("/caja-bancos/transferencias",abono.clone(),201)["data"]["id"].as_u64().unwrap();
+        assert_eq!(post("/caja-bancos/transferencias",abono,200)["data"]["id"],pago_tarjeta);
+        assert_eq!(saldo(&mut db,tc),2000);
+        assert_eq!(saldo(&mut db,banco),9000);
+        assert_eq!(partidas(&mut db,pago_tarjeta),[(pasivo,1000,0),(efectivo,0,1000)]);
+        let pago_debito=post(&pago,datos(td,"10.00","51b344c6-e873-4a44-82ee-b4a3ff32c154"),201)["data"]["id"].as_u64().unwrap();
+        assert_eq!(saldo(&mut db,td),0);
+        assert_eq!(saldo(&mut db,banco),8000);
+        assert_eq!(partidas(&mut db,pago_debito),[(proveedores,1000,0),(efectivo,0,1000)]);
+        assert_eq!(db.exec_first::<u64,_>("SELECT id_tarjeta_debito FROM cb_operaciones WHERE id_empresa=? AND id=?",(propia,pago_debito)).unwrap(),Some(td));
+        let detalle=pedir("GET",&format!("/caja-bancos/movimientos/{pago_debito}"),&sesion,Value::Null,"text/html",200);
+        assert!(detalle.contains("Tarjeta de débito utilizada") && detalle.contains("4321"));
+        let libro=pedir("GET",&format!("/caja-bancos/reportes?id_cuenta={tc}"),&sesion,Value::Null,"text/html",200);
+        assert!(libro.contains("Tarjeta crédito prueba") && libro.contains("Deuda"));
+        post("/caja-bancos/transferencias",json!({"id_cuenta":banco,"id_destino":tc,"importe":"21.00","fecha":hoy,"concepto":"Exceso","clave_operacion":"51b344c6-e873-4a44-82ee-b4a3ff32c155"}),422);
+        for ruta in [format!("/caja-bancos/transferencias/{pago_tarjeta}/revertir"),format!("/caja-bancos/movimientos/{operacion}/revertir"),format!("/caja-bancos/movimientos/{pago_debito}/revertir")] {
+            post(&ruta,json!({"motivo":"Reversión de prueba"}),200);
+        }
+        assert_eq!(saldo(&mut db,tc),0);
+        assert_eq!(saldo(&mut db,banco),10000);
+        assert_eq!(saldo(&mut db,td),0);
+        let saldos:Vec<(u64,i64)>=db.exec("SELECT id_cuenta,CAST(SUM(debe-haber) AS BIGINT) FROM co_lineas WHERE id_empresa=? GROUP BY id_cuenta ORDER BY id_cuenta",(propia,)).unwrap();
+        assert!(saldos.contains(&(pasivo,0)) && saldos.contains(&(efectivo,10000)) && saldos.contains(&(proveedores,-4000)));
+    }).await.unwrap();
+    servidor.abort();
+}
+
+#[tokio::test]
+#[ignore = "requiere PostgreSQL local descartable aitrol_pruebas"]
 async fn fabricacion_y_cobro_de_cartera_en_postgresql() {
     use crate::modulos::panel::infraestructura;
     use serde_json::{Value, json};

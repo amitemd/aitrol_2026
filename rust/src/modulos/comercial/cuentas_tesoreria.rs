@@ -40,6 +40,8 @@ const NO_ENCONTRADO: Error = Error::Estado(StatusCode::NOT_FOUND);
 const LIMITE_CSV: usize = 2 * 1024 * 1024;
 const MONEDAS: &[&str] = &["USD", "EUR", "GBP"];
 pub(super) const SALDO_MAXIMO: u64 = 100_000_000_000;
+pub(super) const TARJETA_CREDITO: &str = "tarjeta_credito";
+pub(super) const TARJETA_DEBITO: &str = "tarjeta_debito";
 
 pub(super) fn rutas() -> Router<Estado> {
     Router::new()
@@ -103,19 +105,23 @@ pub(super) struct Cuenta {
     digitos: Option<String>,
     pub(super) saldo: u64,
     pub(super) activo: bool,
+    pub(super) id_cuenta_bancaria: Option<u64>,
+    pub(super) id_cuenta_pasivo: Option<u64>,
+    pub(super) limite_credito: Option<u64>,
 }
 
 pub(super) fn cuenta(db: &mut Conexion, contexto: &Ambito, id: u64, bloquear: bool) -> Result<Cuenta, Error> {
     let bloqueo = if bloquear { "FOR UPDATE" } else { "" };
     db.exec_first(
         format!(
-            "SELECT codigo,nombre,tipo,moneda,banco,ultimos_digitos,saldo,activo
+            "SELECT codigo,nombre,tipo,moneda,banco,ultimos_digitos,saldo,activo,
+            id_cuenta_bancaria,id_cuenta_pasivo,limite_credito
             FROM cb_cuentas WHERE id_empresa=? AND id_sucursal=? AND id=? {bloqueo}"
         ),
         (contexto.empresa, contexto.sucursal, id),
     )?
     .map(
-        |(codigo, nombre, tipo, moneda, banco, digitos, saldo, activo)| Cuenta {
+        |(codigo, nombre, tipo, moneda, banco, digitos, saldo, activo, id_cuenta_bancaria, id_cuenta_pasivo, limite_credito)| Cuenta {
             codigo,
             nombre,
             tipo,
@@ -124,6 +130,9 @@ pub(super) fn cuenta(db: &mut Conexion, contexto: &Ambito, id: u64, bloquear: bo
             digitos,
             saldo,
             activo,
+            id_cuenta_bancaria,
+            id_cuenta_pasivo,
+            limite_credito,
         },
     )
     .ok_or(NO_ENCONTRADO)
@@ -199,36 +208,84 @@ pub(super) fn guardar_cuenta(
         let (tipo, moneda) = match &anterior {
             Some(cuenta) => (cuenta.tipo.as_str(), cuenta.moneda.as_str()),
             None => (
-                datos["tipo"].as_str().filter(|t| matches!(*t, "caja" | "banco"))
-                    .ok_or(Error::Campo("tipo", "Elige caja o banco."))?,
+                datos["tipo"].as_str().filter(|t| matches!(*t, "caja" | "banco" | TARJETA_CREDITO | TARJETA_DEBITO))
+                    .ok_or(Error::Campo("tipo", "Selecciona caja, banco o tarjeta."))?,
                 datos["moneda"].as_str().filter(|m| MONEDAS.contains(m))
                     .ok_or(Error::Campo("moneda", "Elige USD, EUR o GBP."))?,
             ),
         };
-        let (banco, digitos) = if tipo == "banco" {
+        let tarjeta = matches!(tipo, TARJETA_CREDITO | TARJETA_DEBITO);
+        let id_banco = if tipo == TARJETA_DEBITO {
+            let id = anterior.as_ref().and_then(|c| c.id_cuenta_bancaria)
+                .or_else(|| entero(&datos["id_cuenta_bancaria"]).filter(|id| *id>0 && *id<=i64::MAX as u64))
+                .ok_or(Error::Campo("id_cuenta_bancaria","Selecciona la cuenta bancaria de la tarjeta."))?;
+            let vinculada = cuenta(db,contexto,id,true).map_err(|error| match error {
+                Error::Estado(StatusCode::NOT_FOUND) => Error::Campo("id_cuenta_bancaria","Selecciona un banco de esta sucursal."),
+                otro => otro,
+            })?;
+            if vinculada.tipo!="banco" || vinculada.moneda!=moneda || (activo && !vinculada.activo) {
+                return Err(Error::Campo("id_cuenta_bancaria","Selecciona un banco activo de la misma sucursal y moneda."));
+            }
+            Some((id,vinculada))
+        } else {None};
+        let (banco, digitos) = if tipo == "banco" || tarjeta {
             let digitos = opcional(&datos["ultimos_digitos"], "ultimos_digitos", 4)?;
             if digitos.is_some_and(|s| s.len() != 4 || !s.bytes().all(|b| b.is_ascii_digit())) {
                 return Err(Error::Campo("ultimos_digitos", "Escribe cuatro dígitos."));
             }
-            (Some(requerido(datos, "banco", 120)?), digitos)
+            if tarjeta && digitos.is_none() {
+                return Err(Error::Campo("ultimos_digitos","Ingresa los últimos cuatro dígitos de la tarjeta."));
+            }
+            let banco=if let Some((_,vinculada))=&id_banco {
+                vinculada.banco.as_deref().unwrap_or(&vinculada.nombre)
+            } else {requerido(datos,"banco",120)?};
+            (Some(banco), digitos)
         } else {
             (None, None)
         };
+        let (pasivo,limite)=if tipo==TARJETA_CREDITO {
+            if moneda!="USD"{return Err(Error::Campo("moneda","Las tarjetas de crédito se contabilizan actualmente en USD."));}
+            let pasivo=anterior.as_ref().and_then(|c|c.id_cuenta_pasivo)
+                .or_else(||entero(&datos["id_cuenta_pasivo"]).filter(|id|*id>0 && *id<=i64::MAX as u64))
+                .ok_or(Error::Campo("id_cuenta_pasivo","Selecciona la cuenta de pasivo de la tarjeta."))?;
+            if db.exec_first::<u64,_>("SELECT id FROM co_cuentas WHERE id_empresa=? AND id=? AND activo AND auxiliar AND clase='pasivo' AND NOT efectivo FOR UPDATE",(contexto.empresa,pasivo))?.is_none(){
+                return Err(Error::Campo("id_cuenta_pasivo","Selecciona una cuenta auxiliar activa de pasivo de tu empresa."));
+            }
+            if id.is_none() {
+                if db.exec_first::<u64,_>("SELECT id FROM cb_cuentas WHERE id_empresa=? AND id_cuenta_pasivo=?",(contexto.empresa,pasivo))?.is_some() {
+                    return Err(Error::Campo("id_cuenta_pasivo","La cuenta contable ya está vinculada a otra tarjeta."));
+                }
+                let (debe,haber):(u64,u64)=db.exec_first("SELECT COALESCE(SUM(l.debe),0),COALESCE(SUM(l.haber),0) FROM co_lineas l WHERE l.id_empresa=? AND l.id_cuenta=?",(contexto.empresa,pasivo))?.unwrap_or((0,0));
+                if debe!=haber {return Err(Error::Campo("id_cuenta_pasivo","Selecciona una cuenta de pasivo con saldo inicial en cero."));}
+            }
+            let limite=match datos.get("limite_credito") {
+                None=>anterior.as_ref().and_then(|c|c.limite_credito),
+                Some(v) if v.is_null() || v.as_str().is_some_and(|s|s.trim().is_empty())=>None,
+                _=>Some(dinero(datos,"limite_credito",1)?),
+            };
+            if limite.is_some_and(|l|anterior.as_ref().is_some_and(|c|c.saldo>l)){
+                return Err(Error::Campo("limite_credito","El límite no puede ser inferior a la deuda registrada."));
+            }
+            (Some(pasivo),limite)
+        }else{(None,None)};
         if let Some(id) = id {
-            if !activo && (anterior.is_some_and(|c| c.saldo > 0) || apertura(db, contexto, id)?.is_some()) {
-                return Err(Error::Conflicto("Para desactivar la cuenta, deja el saldo en cero y cierra la caja."));
+            if !activo && (anterior.as_ref().is_some_and(|c| c.saldo > 0) || apertura(db, contexto, id)?.is_some()) {
+                return Err(Error::Conflicto("Para desactivar la cuenta, deja el saldo o la deuda en cero y cierra la caja si corresponde."));
+            }
+            if !activo && tipo=="banco" && db.exec_first::<u64,_>("SELECT id FROM cb_cuentas WHERE id_empresa=? AND id_cuenta_bancaria=? AND activo LIMIT 1",(contexto.empresa,id))?.is_some(){
+                return Err(Error::Conflicto("Desactiva las tarjetas de débito vinculadas antes de desactivar el banco."));
             }
             db.exec_drop(&format!("UPDATE cb_cuentas SET codigo=?,nombre=?,activo=?,banco=?,
-                ultimos_digitos=?,id_usuario_modificacion=?,updated_at={marca}
+                ultimos_digitos=?,limite_credito=?,id_usuario_modificacion=?,updated_at={marca}
                 WHERE id_empresa=? AND id_sucursal=? AND id=?"),
-                (&codigo,nombre,activo,banco,digitos,usuario,contexto.empresa,contexto.sucursal,id))
+                (&codigo,nombre,activo,banco,digitos,limite,usuario,contexto.empresa,contexto.sucursal,id))
                 .map_err(error_cuenta)?;
             Ok(id)
         } else {
             insertar_id(db,&format!("INSERT INTO cb_cuentas
-                (codigo,nombre,tipo,moneda,banco,ultimos_digitos,activo,id_empresa,id_sucursal,id_usuario_creacion,created_at,updated_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),
-                (&codigo,nombre,tipo,moneda,banco,digitos,activo,contexto.empresa,contexto.sucursal,usuario))
+                (codigo,nombre,tipo,moneda,banco,ultimos_digitos,activo,id_empresa,id_sucursal,id_usuario_creacion,id_cuenta_bancaria,id_cuenta_pasivo,limite_credito,created_at,updated_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),
+                mysql::Params::Positional(vec![codigo.as_str().into(),nombre.into(),tipo.into(),moneda.into(),banco.into(),digitos.into(),activo.into(),contexto.empresa.into(),contexto.sucursal.into(),usuario.into(),id_banco.as_ref().map(|(id,_)|*id).into(),pasivo.into(),limite.into()]))
                 .map_err(error_cuenta)
         }
     })
@@ -675,7 +732,7 @@ pub(super) async fn opciones(
     query: HashMap<String, String>,
     permiso: &'static str,
 ) -> Response {
-    if !matches!(tipo.as_str(), "caja" | "banco" | "todas") {
+    if !matches!(tipo.as_str(), "caja" | "banco" | "todas" | "pagos" | "destinos" | "pasivos") {
         return StatusCode::NOT_FOUND.into_response();
     }
     administracion::ejecutar(estado,headers,Acceso::Operativo(permiso,"escribir"),false,move |db,sesion| {
@@ -686,12 +743,32 @@ pub(super) async fn opciones(
         let Some((patron,inicio,inicial)) = selectores::consulta(&query) else {
             return Ok(selectores::respuesta(Vec::<(u64,String)>::new()));
         };
-        let filas: Vec<(u64,String)> = db.exec("SELECT id,CONCAT(codigo,' · ',nombre,' (',moneda,')')
-            FROM cb_cuentas WHERE id_empresa=? AND id_sucursal=? AND activo
-            AND (tipo=? OR ?='todas') AND (moneda=? OR ?='')
-            AND (LOWER(codigo) LIKE ? ESCAPE '!' OR LOWER(nombre) LIKE ? ESCAPE '!' OR LOWER(banco) LIKE ? ESCAPE '!')
-            ORDER BY nombre,id LIMIT 21 OFFSET ?",
-            (sesion.empresa,sesion.sucursal()?,&tipo,&tipo,moneda,moneda,&patron,&patron,&patron,inicio))?;
+        if tipo=="pasivos" {
+            if permiso!=PERMISO_CUENTAS{return Err(Error::Estado(StatusCode::FORBIDDEN));}
+            let filas:Vec<(u64,String)>=db.exec("SELECT c.id,CONCAT(c.codigo,' · ',c.nombre) FROM co_cuentas c
+                WHERE c.id_empresa=? AND c.activo AND c.auxiliar AND c.clase='pasivo' AND NOT c.efectivo
+                AND NOT EXISTS(SELECT 1 FROM cb_cuentas t WHERE t.id_empresa=c.id_empresa AND t.id_cuenta_pasivo=c.id)
+                AND (LOWER(c.codigo) LIKE ? ESCAPE '!' OR LOWER(c.nombre) LIKE ? ESCAPE '!')
+                ORDER BY c.codigo,c.id LIMIT 21 OFFSET ?",(sesion.empresa,&patron,&patron,inicio))?;
+            return Ok(selectores::respuesta_catalogo(filas,inicial));
+        }
+        let filtro_tipo=match tipo.as_str(){
+            "todas"=>"c.tipo IN ('caja','banco')",
+            "pagos" if query.get("tipo").is_some_and(|t|t=="ingreso")=>"c.tipo IN ('caja','banco')",
+            "pagos"=>"c.tipo IN ('caja','banco','tarjeta_credito','tarjeta_debito')",
+            "destinos"=>"c.tipo IN ('caja','banco','tarjeta_credito')",
+            "caja"=>"c.tipo='caja'",
+            "banco"=>"c.tipo='banco'",
+            _=>unreachable!(),
+        };
+        let filas: Vec<(u64,String)> = db.exec(format!("SELECT c.id,CONCAT(c.codigo,' · ',c.nombre,' (',c.moneda,')',
+            CASE c.tipo WHEN 'tarjeta_credito' THEN ' · Crédito' WHEN 'tarjeta_debito' THEN ' · Débito' ELSE '' END)
+            FROM cb_cuentas c WHERE c.id_empresa=? AND c.id_sucursal=? AND c.activo
+            AND {filtro_tipo} AND (c.moneda=? OR ?='')
+            AND (c.tipo<>'tarjeta_debito' OR EXISTS(SELECT 1 FROM cb_cuentas b WHERE b.id_empresa=c.id_empresa AND b.id_sucursal=c.id_sucursal AND b.id=c.id_cuenta_bancaria AND b.tipo='banco' AND b.activo AND b.moneda=c.moneda))
+            AND (LOWER(c.codigo) LIKE ? ESCAPE '!' OR LOWER(c.nombre) LIKE ? ESCAPE '!' OR LOWER(c.banco) LIKE ? ESCAPE '!')
+            ORDER BY c.nombre,c.id LIMIT 21 OFFSET ?"),
+            (sesion.empresa,sesion.sucursal()?,moneda,moneda,&patron,&patron,&patron,inicio))?;
         Ok(selectores::respuesta_catalogo(filas,inicial))
     }).await
 }
@@ -728,7 +805,7 @@ pub(super) fn formulario(
     )
 }
 
-fn campos_cuenta(cuenta: Option<&Cuenta>) -> String {
+fn campos_cuenta(cuenta: Option<&Cuenta>, vinculada: Option<&str>) -> String {
     let dato = |f: fn(&Cuenta) -> &str| cuenta.map_or("", f);
     let mut html = format!(
         r#"<div class="col-sm-4"><label for="cb-codigo" class="form-label">Código</label>
@@ -742,37 +819,50 @@ fn campos_cuenta(cuenta: Option<&Cuenta>) -> String {
         write!(
             html,
             r#"<input type="hidden" name="_method" value="PUT"><div class="col-12 text-body-secondary">{} · {}</div>"#,
-            if cuenta.tipo == "caja" {
-                "Caja"
-            } else {
-                "Banco"
-            },
+            super::listados::nombre_tipo(&cuenta.tipo),
             e(&cuenta.moneda)
         )
         .unwrap();
     } else {
         html.push_str(
             r#"<div class="col-sm-6"><label for="cb-tipo" class="form-label">Tipo de cuenta</label>
-            <select class="form-select" id="cb-tipo" name="tipo" data-select2-nativo required>
-            <option value="caja">Caja</option><option value="banco">Banco</option></select></div>
+            <select class="form-select" id="cb-tipo" name="tipo" data-cb-tipo data-select2-notificar required>
+            <option value="caja">Caja</option><option value="banco">Banco</option>
+            <option value="tarjeta_credito">Tarjeta de crédito</option><option value="tarjeta_debito">Tarjeta de débito</option></select></div>
             <div class="col-sm-6"><label for="cb-moneda" class="form-label">Moneda</label>
-            <select class="form-select" id="cb-moneda" name="moneda" data-select2-nativo required>
+            <select class="form-select" id="cb-moneda" name="moneda" data-select2-notificar required>
             <option value="USD">USD · Dólar estadounidense</option><option value="EUR">EUR · Euro</option>
             <option value="GBP">GBP · Libra esterlina</option></select></div>"#,
         );
     }
-    if !cuenta.is_some_and(|c| c.tipo == "caja") {
-        let clase = if cuenta.is_none() {
-            " cb-dato-banco"
-        } else {
-            ""
-        };
-        write!(html,r#"<div class="col-sm-8{clase}"><label for="cb-banco" class="form-label">Institución bancaria</label>
-            <input id="cb-banco" name="banco" maxlength="120" value="{}" class="form-control"{}>
-            </div><div class="col-sm-4{clase}"><label for="cb-digitos" class="form-label">Últimos cuatro dígitos</label>
+    if cuenta.is_none_or(|c| matches!(c.tipo.as_str(),"banco"|TARJETA_CREDITO)) {
+        let atributos=if cuenta.is_none(){r#" data-cb-tipos="banco tarjeta_credito" hidden"#}else{""};
+        write!(html,r#"<div class="col-sm-8"{atributos}><label for="cb-banco" class="form-label">Institución financiera</label>
+            <input id="cb-banco" name="banco" maxlength="120" value="{}" class="form-control" data-cb-requerido{}>
+            </div>"#,e(dato(|c|c.banco.as_deref().unwrap_or(""))),if cuenta.is_some(){" required"}else{" disabled"}).unwrap();
+    }
+    if cuenta.is_none_or(|c| c.tipo!="caja") {
+        let atributos=if cuenta.is_none(){r#" data-cb-tipos="banco tarjeta_credito tarjeta_debito" hidden"#}else{""};
+        write!(html,r#"<div class="col-sm-4"{atributos}><label for="cb-digitos" class="form-label">Últimos cuatro dígitos</label>
             <input id="cb-digitos" name="ultimos_digitos" inputmode="numeric" maxlength="4" pattern="[0-9]{{4}}"
-            value="{}" class="form-control"></div>"#,e(dato(|c|c.banco.as_deref().unwrap_or(""))),
-            if cuenta.is_some() {" required"} else {""},e(dato(|c|c.digitos.as_deref().unwrap_or("")))).unwrap();
+            value="{}" class="form-control"{}></div>"#,e(dato(|c|c.digitos.as_deref().unwrap_or(""))),match cuenta {None=>" disabled",Some(c) if c.tipo!="banco"=>" required",_=>""}).unwrap();
+    }
+    if cuenta.is_none() {
+        html.push_str(r#"<div class="col-12" data-cb-tipos="tarjeta_debito" hidden>
+          <label class="form-label" for="cb-banco-vinculado">Cuenta bancaria vinculada</label>
+          <select id="cb-banco-vinculado" name="id_cuenta_bancaria" class="form-select" data-select2-url="/caja-bancos/cuentas/opciones/banco" data-select2-filtro="moneda" data-select2-min="0" data-select2-placeholder="Buscar cuenta bancaria" data-cb-requerido disabled><option value=""></option></select>
+          <div class="form-text">Los consumos descuentan el saldo de esta cuenta bancaria.</div></div>
+          <div class="col-12" data-cb-tipos="tarjeta_credito" hidden>
+          <label class="form-label" for="cb-pasivo">Cuenta contable de la deuda</label>
+          <select id="cb-pasivo" name="id_cuenta_pasivo" class="form-select" data-select2-url="/caja-bancos/cuentas/opciones/pasivos" data-select2-min="0" data-select2-placeholder="Buscar cuenta auxiliar de pasivo" data-cb-requerido disabled><option value=""></option></select>
+          <div class="form-text">Selecciona una cuenta de pasivo dedicada a esta tarjeta, con saldo inicial en cero.</div></div>"#);
+    } else if let Some(etiqueta)=vinculada {
+        write!(html,r#"<div class="col-12"><span class="form-label d-block">{}</span><div class="border rounded bg-body-tertiary p-2">{}</div></div>"#,if cuenta.is_some_and(|c|c.tipo==TARJETA_DEBITO){"Cuenta bancaria vinculada"}else{"Cuenta contable de la deuda"},e(etiqueta)).unwrap();
+    }
+    if cuenta.is_none_or(|c|c.tipo==TARJETA_CREDITO) {
+        let atributos=if cuenta.is_none(){r#" data-cb-tipos="tarjeta_credito" hidden"#}else{""};
+        let valor=cuenta.and_then(|c|c.limite_credito).map_or(String::new(),|c|super::super::xml_compra::decimal(c,2));
+        write!(html,r#"<div class="col-sm-6"{atributos}><label class="form-label" for="cb-limite">Cupo de crédito (opcional)</label><input id="cb-limite" name="limite_credito" type="number" min="0.01" max="1000000000" step="0.01" class="form-control" value="{valor}"{}><div class="form-text">Importe aprobado por la entidad financiera.</div></div>"#,if cuenta.is_none(){" disabled"}else{""}).unwrap();
     }
     html
 }
@@ -788,7 +878,7 @@ async fn formulario_cuenta_nueva(State(estado): State<Estado>, headers: HeaderMa
                 "Nueva cuenta",
                 CUENTAS,
                 CUENTAS,
-                &campos_cuenta(None),
+                &campos_cuenta(None,None),
                 "Guardar",
                 Some(true),
             );
@@ -814,11 +904,16 @@ async fn formulario_editar(
         move |db, sesion| {
             let contexto = ambito(db, &sesion)?;
             let cuenta = cuenta(db, &contexto, id, false)?;
+            let vinculada:Option<String>=if let Some(banco)=cuenta.id_cuenta_bancaria {
+                db.exec_first("SELECT CONCAT(codigo,' · ',nombre) FROM cb_cuentas WHERE id_empresa=? AND id_sucursal=? AND id=?",(contexto.empresa,contexto.sucursal,banco))?
+            } else if let Some(pasivo)=cuenta.id_cuenta_pasivo {
+                db.exec_first("SELECT CONCAT(codigo,' · ',nombre) FROM co_cuentas WHERE id_empresa=? AND id=?",(contexto.empresa,pasivo))?
+            } else {None};
             let html = formulario(
                 "Editar cuenta",
                 CUENTAS,
                 &format!("{CUENTAS}/{id}"),
-                &campos_cuenta(Some(&cuenta)),
+                &campos_cuenta(Some(&cuenta),vinculada.as_deref()),
                 "Confirmar",
                 Some(cuenta.activo),
             );

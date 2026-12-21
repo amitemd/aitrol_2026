@@ -3,6 +3,53 @@
 
     const moneda = new Intl.NumberFormat('es-EC', { style: 'currency', currency: 'USD' });
 
+    function prepararCuentaTesoreria(formulario) {
+        const movimiento = formulario?.querySelector('[data-cb-movimiento-tipo]');
+        if (movimiento && !movimiento.dataset.cbPreparado) {
+            movimiento.dataset.cbPreparado = '1';
+            movimiento.addEventListener('change', () => {
+                const cuenta = formulario.elements.id_cuenta;
+                cuenta.value = '';
+                window.jQuery?.(cuenta).trigger('change.select2');
+            });
+        }
+        const tipo = formulario?.querySelector('[data-cb-tipo]');
+        if (!tipo || tipo.dataset.cbPreparado) return;
+        tipo.dataset.cbPreparado = '1';
+        const divisa = formulario.elements.moneda;
+        const banco = formulario.elements.id_cuenta_bancaria;
+        const digitos = formulario.elements.ultimos_digitos;
+        const actualizar = () => {
+            const tarjeta = tipo.value === 'tarjeta_credito' || tipo.value === 'tarjeta_debito';
+            for (const grupo of formulario.querySelectorAll('[data-cb-tipos]')) {
+                const visible = grupo.dataset.cbTipos.split(' ').includes(tipo.value);
+                grupo.hidden = !visible;
+                for (const control of grupo.querySelectorAll('input, select')) {
+                    control.disabled = !visible;
+                    control.required = visible && control.hasAttribute('data-cb-requerido');
+                }
+            }
+            digitos.required = tarjeta;
+            for (const opcion of divisa.options) opcion.disabled = tipo.value === 'tarjeta_credito' && opcion.value !== 'USD';
+            if (tipo.value === 'tarjeta_credito' && divisa.value !== 'USD') {
+                divisa.value = 'USD';
+                banco.value = '';
+                window.jQuery?.(banco).trigger('change.select2');
+            }
+            window.jQuery?.(divisa).trigger('change.select2');
+        };
+        tipo.addEventListener('change', actualizar);
+        divisa.addEventListener('change', () => {
+            banco.value = '';
+            window.jQuery?.(banco).trigger('change.select2');
+            actualizar();
+        });
+        actualizar();
+    }
+    document.querySelectorAll('.ficha-caja-bancos').forEach(prepararCuentaTesoreria);
+    document.addEventListener('aitrol:form-ready', ({target}) => prepararCuentaTesoreria(target));
+    document.querySelector('[data-ajax-dialog]')?.addEventListener('aitrol:form-ready', ({target}) => prepararCuentaTesoreria(target));
+
     function unidades(entrada, escala) {
         const valor = Math.round(entrada.valueAsNumber * escala);
         return Number.isSafeInteger(valor) && valor > 0 ? BigInt(valor) : 0n;
@@ -256,6 +303,7 @@
             formulario.elements.nombre.value = linea.querySelector('input[name$="[descripcion]"]').value.slice(0, 160);
             formulario.elements.costo_unitario_referencia.value = linea.querySelector('[data-compra-campo="precio"]').value;
             formulario.elements.iva_codigo.value = boton.dataset.iva;
+            window.jQuery?.(formulario.elements.iva_codigo).trigger('change.select2');
             error.hidden = true;
             dialogo.showModal();
             formulario.elements.codigo.focus();
