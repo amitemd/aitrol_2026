@@ -66,6 +66,7 @@ impl Modulo {
         match (self, tipo) {
             (Self::Ventas, "documentos") => "Lista de ventas",
             (Self::Compras, "documentos") => "Lista de compras",
+            (Self::Compras, "liquidaciones") => "Liquidaciones de compra",
             (_, "cotizaciones") => "Cotizaciones",
             (_, "ordenes-compra") => "Órdenes de compra",
             (_, "notas-credito") => "Notas de crédito",
@@ -256,18 +257,27 @@ async fn listado(
 }
 
 type Resumen = (String, bool, u64, i64, i64, i64);
+pub(in crate::modulos) fn tipos_neto_sql(modulo: &str) -> &'static str {
+    if modulo == "compras" {
+        "'documentos', 'liquidaciones', 'notas-debito', 'notas-credito'"
+    } else {
+        "'documentos', 'notas-debito', 'notas-credito'"
+    }
+}
+
 const TOTALES: [&str; 3] = [
     "Importe neto",
     "Retenciones vigentes",
     "Neto menos retenciones",
 ];
 
-fn totales(filas: &[Resumen]) -> [i128; 3] {
+fn totales(modulo: Modulo, filas: &[Resumen]) -> [i128; 3] {
     let (mut neto, mut retenciones) = (0, 0);
     for (tipo, _, _, _, _, total) in filas.iter().filter(|f| !f.1) {
         let total = i128::from(*total);
         match tipo.as_str() {
             "documentos" | "notas-debito" => neto += total,
+            "liquidaciones" if matches!(modulo, Modulo::Compras) => neto += total,
             "notas-credito" => neto -= total,
             "retenciones" => retenciones += total,
             _ => {}
@@ -289,7 +299,7 @@ fn csv_reporte(modulo:Modulo,filas:&[Resumen])->Response {
         writeln!(cuerpo,"{};{};{cantidad};{};{};{}",modulo.tipo(tipo),estado_documento(*anulado),decimal((*base).into(),2),decimal((*iva).into(),2),decimal((*total).into(),2)).unwrap();
     }
     cuerpo.push('\n');
-    for (etiqueta,valor) in TOTALES.into_iter().zip(totales(filas)) {writeln!(cuerpo,"{etiqueta};;;;;{}",decimal(valor,2)).unwrap();}
+    for (etiqueta,valor) in TOTALES.into_iter().zip(totales(modulo,filas)) {writeln!(cuerpo,"{etiqueta};;;;;{}",decimal(valor,2)).unwrap();}
     let clave=modulo.datos().0;
     ([(header::CONTENT_TYPE,"text/csv; charset=utf-8".to_owned()),(header::CONTENT_DISPOSITION,format!("attachment; filename=\"reporte-{clave}.csv\""))],cuerpo).into_response()
 }
@@ -304,7 +314,7 @@ async fn api_reporte(State(estado):State<Estado>,headers:HeaderMap,Query(q):Quer
         let f=filtros(&q)?;
         let filas=consultar_reporte(db,clave,&a,&f)?;
         if csv{return Ok(csv_reporte(modulo,&filas));}
-        let [neto,retenciones,neto_menos]=totales(&filas);
+        let [neto,retenciones,neto_menos]=totales(modulo,&filas);
         let filas:Vec<_>=filas.into_iter().map(|(tipo,anulado,cantidad,base,iva,total)|json!({"tipo":tipo,"anulado":anulado,"cantidad":cantidad,"subtotal":decimal(base.into(),2),"impuesto":decimal(iva.into(),2),"total":decimal(total.into(),2)})).collect();
         Ok(Json(json!({"data":{"filas":filas,"neto":decimal(neto,2),"retenciones":decimal(retenciones,2),"neto_menos_retenciones":decimal(neto_menos,2)}})).into_response())
     }).await
@@ -322,7 +332,7 @@ async fn reporte(
         let f = filtros(&q)?;
         let a = ambito(db,&sesion)?;
         let filas=consultar_reporte(db,clave,&a,&f)?;
-        let importes = totales(&filas);
+        let importes = totales(modulo,&filas);
         if csv {
             return Ok(csv_reporte(modulo,&filas));
         }
@@ -442,13 +452,13 @@ fn formulario(ruta: &str, clave: &str, f: &Filtros<'_>, csv: bool) -> String {
 
 #[cfg(test)]
 mod pruebas {
-    use super::totales;
+    use super::{Modulo, totales};
 
     #[test]
     fn neto_descuenta_creditos_y_retenciones_vigentes_sin_incluir_anulados() {
         let fila = |tipo: &str, anulado, total| (tipo.to_owned(), anulado, 1, 0, 0, total);
         assert_eq!(
-            totales(&[
+            totales(Modulo::Ventas, &[
                 fila("documentos", false, 10000),
                 fila("notas-debito", false, 700),
                 fila("notas-credito", false, 2000),
@@ -459,5 +469,22 @@ mod pruebas {
             ]),
             [8700, 1000, 7700]
         );
+    }
+
+    #[test]
+    fn compras_netas_incluyen_liquidaciones_vigentes() {
+        let fila = |tipo: &str, anulado, total| (tipo.to_owned(), anulado, 1, 0, 0, total);
+        let filas = [
+            fila("documentos", false, 10000),
+            fila("liquidaciones", false, 150),
+            fila("liquidaciones", false, 2000),
+            fila("liquidaciones", true, 90000),
+            fila("notas-credito", false, 500),
+            fila("notas-debito", false, 100),
+            fila("ordenes-compra", false, 30000),
+            fila("retenciones", false, 50),
+        ];
+        assert_eq!(totales(Modulo::Compras, &filas), [11750, 50, 11700]);
+        assert_eq!(totales(Modulo::Ventas, &filas), [9600, 50, 9550]);
     }
 }

@@ -2097,6 +2097,42 @@ async fn panel_y_tributario_en_postgresql() {
         }
         assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM tr_eventos WHERE id_empresa=? AND id_declaracion=? AND id_usuario_creacion=?",(empresa,id,usuario)).unwrap(),Some(6));
         assert_eq!(db.exec_first::<String,_>("SELECT estado FROM tr_declaraciones WHERE id_empresa=? AND id=?",(empresa,id)).unwrap().unwrap(),"entregado");
+
+        // Las liquidaciones registradas, tanto de servicios como de inventario,
+        // deben integrarse al importe comercial de la sucursal y del período seleccionado.
+        let febrero = format!("{anio}-02-01");
+        let anterior = format!("{}-12-01", anio - 1);
+        let empresa_ajena: u64 = db.exec_first("SELECT id_empresa FROM users WHERE id=?", (otro,)).unwrap().unwrap();
+        let sucursal_ajena: u64 = db.exec_first("SELECT id FROM erp_sucursales WHERE id_empresa=?", (empresa_ajena,)).unwrap().unwrap();
+        for (numero, propietario, local, tipo, fecha_doc, total, anulada, aplicada) in [
+            ("LIQ-GASTO", empresa, sucursal, "liquidaciones", fecha.as_str(), 150, false, "1"),
+            ("LIQ-INVENTARIO", empresa, sucursal, "liquidaciones", febrero.as_str(), 2000, false, "1"),
+            ("LIQ-ANULADA", empresa, sucursal, "liquidaciones", fecha.as_str(), 90000, true, "1"),
+            ("COMPRA-REGULAR", empresa, sucursal, "documentos", fecha.as_str(), 10000, false, "1"),
+            ("COMPRA-NC", empresa, sucursal, "notas-credito", febrero.as_str(), 500, false, "1"),
+            ("COMPRA-ND", empresa, sucursal, "notas-debito", febrero.as_str(), 100, false, "1"),
+            ("COMPRA-ND-PEND", empresa, sucursal, "notas-debito", febrero.as_str(), 900, false, "0"),
+            ("LIQ-OTRA-SUCURSAL", empresa, segunda, "liquidaciones", fecha.as_str(), 800, false, "1"),
+            ("LIQ-OTRA-EMPRESA", empresa_ajena, sucursal_ajena, "liquidaciones", fecha.as_str(), 100000, false, "1"),
+            ("LIQ-PERIODO-ANTERIOR", empresa, sucursal, "liquidaciones", anterior.as_str(), 700, false, "1"),
+        ] {
+            let documento = insertar_id(&mut db,"INSERT INTO com_documentos(id_empresa,id_sucursal,modulo,tipo,numero,tercero,fecha,subtotal,impuesto,total,datos_factura)
+                VALUES (?,?,'compras',?,?,'Proveedor prueba',?,?,0,?,?)",(propietario,local,tipo,numero,fecha_doc,total,total,json!({"nota_debito_aplicada":aplicada}).to_string())).unwrap();
+            if anulada {
+                db.exec_drop("UPDATE com_documentos SET anulado_at=CURRENT_TIMESTAMP WHERE id_empresa=? AND id=?", (propietario,documento)).unwrap();
+            }
+        }
+        let datos = cuenta.datos(&mut db, &cab, &format!("{anio}-12-31"), [false;2]).unwrap();
+        assert_eq!(datos.indicadores.iter().find(|i| i.id=="compras").unwrap().valores, vec![("USD".into(),11750)]);
+        assert_eq!(datos.indicadores.iter().find(|i| i.id=="ventas").unwrap().valores, vec![("USD".into(),11500)]);
+        let compras = datos.series.iter().find(|serie| serie["id"]=="compras").unwrap();
+        assert_eq!(compras["valores"], json!([101.5,16.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]));
+        let periodo = format!("desde={anio}-01-01&hasta={anio}-12-31");
+        let reporte = pedir("GET", &format!("/compras/reportes?{periodo}"), &propia, "", 200);
+        assert!(reporte.contains("Liquidaciones de compra") && reporte.contains("117.50"));
+        let csv = pedir("GET", &format!("/compras/reportes/exportar?{periodo}"), &propia, "", 200);
+        assert!(csv.contains("Liquidaciones de compra;Vigente;2;21.50;0.00;21.50"));
+        assert!(csv.contains("Importe neto;;;;;117.50"));
         assert!(fallos.is_empty(),"{fallos:?}");
     }).await.unwrap();
     servidor.abort();

@@ -1,5 +1,16 @@
 # Matriz de paridad HTTP
 
+## Liquidaciones en compras netas · 20 de diciembre de 2026
+
+| Destino nativo | Comportamiento verificado |
+| --- | --- |
+| GET `/` | Compras netas y evolución mensual incluyen liquidaciones vigentes del período y sucursal seleccionados. |
+| GET `/compras/reportes` y GET `/compras/reportes/exportar` | Liquidaciones identificadas por tipo, incluidas en el importe neto de la consulta y del CSV. |
+| GET `/api/v1/compras/reportes` y GET `/api/v1/compras/reportes/exportar` | Total neto calculado por la misma función del reporte web. |
+| Consulta comercial de Vicky | Mismo criterio de tipos de documentos del panel general para las compras netas. |
+
+La integración del panel en PostgreSQL descartable aprobó en 57,40 segundos y verificó los importes, los filtros, el gráfico y la exportación. Las 157 pruebas ordinarias del ejecutable aprobaron. La regresión HTTP de compras y liquidaciones aprobó en 190,46 segundos, incluida la partida doble, el ingreso al inventario y el control de reintentos de una liquidación mixta.
+
 ## Tarjetas empresariales de tesorería · 20 de diciembre de 2026
 
 | Flujo nativo | Implementación |

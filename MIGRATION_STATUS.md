@@ -1,5 +1,13 @@
 # Estado de la migración
 
+## Liquidaciones en compras netas · 20 de diciembre de 2026
+
+El panel general de Rust incorpora las liquidaciones de compra vigentes al indicador Compras netas y a su serie mensual. Los reportes de compras web, API y CSV incluyen su importe y presentan las liquidaciones como un tipo de comprobante identificado. Vicky aplica el mismo criterio del indicador. Se conservan los filtros de empresa, sucursal y período, el descuento de las notas de crédito y el incremento por las notas de débito aplicadas. Las órdenes, las recepciones y las liquidaciones anuladas quedan excluidas del neto. El cálculo utiliza los documentos ya registrados y conserva su contabilización original.
+
+Aprobaron las 157 pruebas ordinarias del ejecutable nativo y la integración del panel con PostgreSQL descartable en 57,40 segundos, incluidas las consultas de 123 destinos del menú y la comparación de compras netas, evolución mensual, reporte y exportación. El escenario comprobó dos liquidaciones por USD 21,50 y un importe neto combinado de USD 117,50 con facturas y notas, así como la exclusión de documentos anulados, pendientes de aplicación, de otra empresa, sucursal o período. La compilación de Rust finalizó correctamente.
+
+La regresión HTTP de compras, liquidaciones, tesorería y RR. HH. aprobó en 190,46 segundos. Registró una liquidación mixta de USD 16,10 y verificó el cargo de USD 10,00 a gasto, USD 4,00 a inventario, USD 2,10 al impuesto y USD 16,10 al pasivo, el incremento de existencias y la idempotencia del asiento. La prueba histórica de compras con tablas temporales devolvió una fila fuera del contrato de persistencia al registrar su factura sintética. El escenario HTTP sobre el esquema completo aprobó los registros reales de compra y liquidación.
+
 ## Tarjetas empresariales y Select2 en tesorería · 20 de diciembre de 2026
 
 Caja y bancos incorpora las tarjetas de crédito y débito al formulario y listado de cuentas. Las tarjetas de débito se vinculan a una cuenta bancaria activa de la misma empresa, sucursal y moneda. Sus egresos y pagos a proveedores se registran en el banco vinculado y conservan la identidad de la tarjeta. Las tarjetas de crédito en USD se vinculan a una cuenta auxiliar de pasivo dedicada, inicialmente sin saldo, y admiten un límite de crédito opcional. Pueden utilizarse en egresos y pagos de facturas de proveedores. El pago de la deuda se registra mediante una transferencia desde caja o banco hacia la tarjeta y mantiene la actividad de flujo de efectivo seleccionada. Los movimientos, asientos, reversas e identificadores de operación reutilizan la transacción de tesorería. Los saldos de efectivo excluyen las tarjetas, y el libro muestra el saldo y los cambios de deuda de crédito.

@@ -49,6 +49,7 @@ pub(in crate::modulos) mod vista;
 pub(in crate::modulos) use vista::paginacion_tabla;
 pub(in crate::modulos) use reportes_web::codificar as codificar_busqueda;
 pub(in crate::modulos) use reportes_web::codificar as codificar_consulta;
+pub(in crate::modulos) use reportes_web::tipos_neto_sql;
 
 pub(in crate::modulos) mod xml;
 mod xml_compra;
