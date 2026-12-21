@@ -1,14 +1,28 @@
 # Estado de la migración
 
+## Gestos de Faustito · 20 de diciembre de 2026
+
+El panel de Rust y la plantilla de Laravel comparten los recursos de Faustito. El botón usa la imagen original para animar el saludo, la respiración y el parpadeo. El retrato asiente cuando encuentra resultados e inclina la cabeza si falta una coincidencia. La animación se pausa en pestañas ocultas y conserva la imagen estática cuando el usuario prefiere reducir el movimiento.
+
+## Identificación compartida en comprobantes · 20 de diciembre de 2026
+
+Las liquidaciones de compra, órdenes, solicitudes, ofertas, acuerdos, importaciones y reglas de reposición consultan primero los proveedores de la empresa. Las cotizaciones, el POS y CRM consultan primero clientes. Cuando no hay coincidencias y el usuario tiene permiso para crear la ficha, buscan en el catálogo compartido de personas por identificación o nombre. Seleccionar una persona encontrada la vincula a la empresa y al directorio correspondiente, con un identificador único y sin crear otra persona. Cuando no hay coincidencias, el selector ofrece abrir la ficha de alta. Los registros inactivos se identifican y no se usan en operaciones que exigen una ficha activa. Las consultas de identificación de las fichas de clientes, proveedores, usuarios, empleados y los ingresos ambulatorios y hospitalarios conservan el mismo orden de búsqueda.
+
+La integración HTTP de identificación compartida aprobó en PostgreSQL descartable en 13,94 segundos. Se comprobó la búsqueda previa a la vinculación, la prioridad posterior del proveedor o cliente existente, los siete contextos documentales, el alta reutilizando la persona original, los reintentos, el resultado de nueva identificación, los rechazos por permisos y el aislamiento de los registros propios de cada empresa. El mismo escenario verificó altas y búsquedas de usuarios, empleados y pacientes. La simulación de interfaz en Edge recorrió el selector, el vínculo de una persona existente, la apertura y el guardado de un proveedor nuevo y la selección automática, conservando los datos del comprobante.
+
+El inventario HTTP local registra 2.092 pares nativos y 1.070 coincidencias de 1.071 entradas Laravel (99,9 %). La entrada adicional corresponde a `/_boost/browser-logs`, propia de las herramientas de desarrollo. Las 1.070 entradas históricas operativas conservan su coincidencia estructural. La compilación del ejecutable nativo finalizó correctamente y se verificó la sintaxis de los tres archivos JavaScript modificados o incorporados.
+
 ## Fabricación, planificación de materiales y cobro de cartera · 20 de diciembre de 2026
 
 Inventarios → Fabricación y MRP incorpora listas de materiales versionadas, órdenes de producción por bodega, necesidades de materiales por fecha, inspecciones de calidad, consumo real y merma. La planificación muestra existencias, producción pendiente y faltantes. La orden conserva su versión y sus cantidades previstas. La contabilización registra salida de materias primas, entrada del producto terminado y partidas de producción en proceso e inventario. La merma extraordinaria se registra en la cuenta de gasto seleccionada. La reversión repone los materiales y revierte el asiento, con validación de cantidad y costo del producto terminado.
 
 El formulario de registro de cobro en Cuentas por cobrar se integra con el diálogo de Aitrol. Puede cobrar facturas y saldos de períodos anteriores, siempre que estén vigentes, tengan asiento original y saldo pendiente, y la fecha del cobro corresponda a un período abierto. El diálogo muestra el error específico cuando la factura está anulada, pendiente de contabilizar o pagada.
 
-La migración de las cinco tablas de fabricación aprobó en PostgreSQL descartable. La integración HTTP comprobó el cobro por USD 4,00 de una factura histórica de USD 9,00, el saldo de USD 5,00 y los cargos a banco y abonos a clientes. Para fabricación comprobó las cantidades planificadas, control de dependencias circulares, rechazo de producción sin calidad aprobada, reversión total tras un error de configuración de merma, consumo de siete unidades a USD 2,00, capitalización de USD 13,20 y gasto extraordinario de USD 0,80. Los reintentos conservaron el cobro, los movimientos y los asientos originales. La reversión restauró el inventario y se comprobó el aislamiento entre empresas. La integración aprobó en 9,05 segundos y también aprobaron las 156 pruebas ordinarias del ejecutable.
+La migración de las cinco tablas de fabricación aprobó en PostgreSQL descartable. La integración HTTP comprobó el cobro por USD 4,00 de una factura histórica de USD 9,00, el saldo de USD 5,00 y los cargos a banco y abonos a clientes. Para fabricación comprobó las cantidades planificadas, control de dependencias circulares, rechazo de producción sin calidad aprobada, reversión total tras un error de configuración de merma, consumo de siete unidades a USD 2,00, capitalización de USD 13,20 y gasto extraordinario de USD 0,80. Los reintentos conservaron el cobro, los movimientos y los asientos originales. La reversión restauró el inventario y se comprobó el aislamiento entre empresas. La integración aprobó nuevamente en 9,24 segundos y también aprobaron las 161 pruebas ordinarias de Rust (156 del ejecutable y cinco de biblioteca).
 
 La fabricación obtiene un punto de dos en el índice funcional. Quedan pendientes centros de trabajo, tiempos y costos de mano de obra y gastos indirectos, programación de capacidad, órdenes con entregas parciales y explosión multinivel automática del MRP.
+
+La regresión integral `rrhh_funciona_en_postgresql` aprobó en 214,66 segundos tras las tres ampliaciones. Incluyó comprobantes de pago, cobros, tesorería, saldo de cartera, trazabilidad, comprobantes fiscales simulados y operaciones relacionadas de RR. HH.
 
 ## IVA de importaciones y devolución de ventas · 20 de diciembre de 2026
 

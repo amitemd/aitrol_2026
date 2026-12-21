@@ -1,5 +1,19 @@
 # Matriz de paridad HTTP
 
+## Ayuda de Faustito · 20 de diciembre de 2026
+
+En ambos paneles se conservan `faustito.js`, `faustito.css` y `faustito.png`. La prueba local en Edge del componente compartido pasó 16 comprobaciones de movimiento, apertura de ayuda, búsqueda, acceso a Vicky, pausa y movimiento reducido. Se verificó también el botón sin Vicky. No cambian las rutas ni los datos del usuario.
+
+## Búsqueda de terceros en documentos · 20 de diciembre de 2026
+
+| Flujo nativo | Implementación |
+| --- | --- |
+| GET/POST `/comercial/terceros/{contexto}` | Busca el directorio propio y después Personas. Los contextos incluyen liquidación, orden de compra, importación, reposición, cotización, POS y CRM. Permisos de escritura del documento y del directorio, límite de búsquedas, vinculación idempotente y aislamiento por empresa. |
+| GET `/proveedores/documentos/liquidaciones-de-compra/opciones/proveedores` | Mantiene el contrato de selección y añade el catálogo compartido como segunda búsqueda. |
+| POST `/personas/formularios/{formulario}` y búsquedas clínicas existentes | Alta por identificación con prioridad de la ficha propia de clientes, proveedores, empleados, usuarios y pacientes, verificada en la misma integración. |
+
+La integración de identificación compartida aprobó en PostgreSQL descartable (13,94 s). La simulación de Select2 en Edge verificó el proveedor existente, la vinculación de una persona, la creación en el diálogo y la selección del nuevo proveedor conservando el formulario del comprobante. La auditoría local registró 2.092 pares nativos y 1.070 coincidencias estructurales de 1.071 entradas Laravel. La entrada restante corresponde al receptor de registros de navegador del paquete de desarrollo Boost.
+
 ## Fabricación nativa y cobros de cartera · 20 de diciembre de 2026
 
 | Flujo nativo | Implementación |
@@ -11,7 +25,7 @@
 | GET `/inventarios/fabricacion/mrp` y `/inventarios/fabricacion/opciones/{catalogo}` | Necesidades de componentes y faltantes por bodega y fecha, búsqueda de productos, recetas y cuentas. |
 | GET/POST `/ventas/documentos/{id}/cobro` | Formulario modal desde cartera, aceptación de facturas históricas, verificación de vigencia y saldo, pago idempotente y asiento de tesorería. |
 
-La integración HTTP de fabricación y cobros aprobó en PostgreSQL descartable (9,05 s), incluyendo enlace de cartera, formulario compatible con el diálogo, envío codificado de un cobro de otro período, idempotencia, saldo, asiento, planificación, calidad, merma, reingresos, reversión y aislamiento entre empresas. La migración nueva aprobó y se conservaron las 156 pruebas ordinarias del ejecutable.
+La integración HTTP de fabricación y cobros aprobó en PostgreSQL descartable (9,24 s en la repetición final), incluyendo enlace de cartera, formulario compatible con el diálogo, envío codificado de un cobro de otro período, idempotencia, saldo, asiento, planificación, calidad, merma, reingresos, reversión y aislamiento entre empresas. La regresión integral de RR. HH. y documentos comerciales aprobó en 214,66 s, incluidos comprobantes de pago y cartera. La migración nueva aprobó y se conservaron las 161 pruebas ordinarias de Rust.
 
 ## IVA de importación y devolución de notas de crédito · 20 de diciembre de 2026
 
