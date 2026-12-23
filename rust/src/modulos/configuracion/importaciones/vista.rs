@@ -43,7 +43,7 @@ pub fn inicio(clase: Clase, tareas: &[Tarea], arranque: bool) -> String {
             "Archivo Excel de personas",
             "Importar en segundo plano",
             ".xlsx",
-            "Formato .xlsx de hasta 16 MB y 150.000 filas. Incluye identificación y nombres en los encabezados. Las personas ya registradas se conservan.",
+            "Formato .xlsx de hasta 64 MB y 500.000 filas. Incluye identificación y nombres en los encabezados. Las personas ya registradas se conservan.",
         ),
     };
     let (retorno, destino) = if arranque {
@@ -65,7 +65,8 @@ pub fn inicio(clase: Clase, tareas: &[Tarea], arranque: bool) -> String {
         )
         .unwrap();
     }
-    write!(html, r#"<form action="{ruta}" method="post" enctype="multipart/form-data" data-importacion-carga data-importacion-rust>
+    let limite_carga = clase.limite();
+    write!(html, r#"<form action="{ruta}" method="post" enctype="multipart/form-data" data-importacion-carga data-importacion-rust data-importacion-max="{limite_carga}">
         <label for="archivo-{tipo}" class="form-label fw-semibold">{etiqueta}</label>
         <div class="d-flex flex-wrap flex-md-nowrap gap-2">
             <input type="file" id="archivo-{tipo}" name="archivo" accept="{formatos}" required class="form-control" aria-describedby="formato-{tipo}">
@@ -377,6 +378,15 @@ fn elegida(html: &mut String, fila: Option<&(u64, String)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn personas_muestra_la_capacidad_de_excel_ampliada() {
+        let html = inicio(Clase::Personas, &[], false);
+        assert!(html.contains("64 MB y 500.000 filas"));
+        assert!(html.contains(r#"data-importacion-max="67108864""#));
+        let productos = inicio(Clase::Productos, &[], false);
+        assert!(productos.contains(r#"data-importacion-max="4194304""#));
+    }
 
     #[test]
     fn distingue_espera_revision_y_avance_de_importacion() {

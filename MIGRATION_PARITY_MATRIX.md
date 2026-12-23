@@ -1,5 +1,11 @@
 # Matriz de paridad HTTP
 
+## Carga ampliada de personas
+
+| Ruta nativa | Evidencia |
+| --- | --- |
+| GET/POST `/configuraciones/personas/importaciones` | Admite Excel de hasta 64 MB, valida el tamaño en el navegador y mantiene la cola durable. La referencia importó un Excel sintético de más de 27 MB en SQLite descartable y rechazó un archivo superior al límite. La prueba nativa verificó el límite del cuerpo y la lectura de más de 150.000 filas. |
+
 ## Consulta resiliente del catastro SRI
 
 | Ruta nativa | Evidencia |

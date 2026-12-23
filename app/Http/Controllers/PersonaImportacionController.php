@@ -19,11 +19,29 @@ use Throwable;
 
 final class PersonaImportacionController extends Controller
 {
+    private const LIMITE_MB = 64;
+
     public function __construct(private readonly EstadoColaImportaciones $cola) {}
 
     public function index(): View
     {
-        return view('configuracion::personas-importaciones', ['tareas' => $this->tareas()]);
+        $limiteArchivo = self::LIMITE_MB * 1024 * 1024;
+        $limiteCarga = $limiteArchivo;
+        $limiteSubida = ini_parse_quantity((string) ini_get('upload_max_filesize'));
+        $limitePeticion = ini_parse_quantity((string) ini_get('post_max_size'));
+        if ($limiteSubida > 0) {
+            $limiteCarga = min($limiteCarga, $limiteSubida);
+        }
+        if ($limitePeticion > 0) {
+            $limiteCarga = min($limiteCarga, max(1, $limitePeticion - 64 * 1024));
+        }
+
+        return view('configuracion::personas-importaciones', [
+            'tareas' => $this->tareas(),
+            'limiteArchivoMb' => self::LIMITE_MB,
+            'limiteCarga' => $limiteCarga,
+            'limiteServidorMb' => $limiteCarga < $limiteArchivo ? round($limiteCarga / (1024 * 1024), 2) : null,
+        ]);
     }
 
     public function estado(): Response
@@ -51,13 +69,13 @@ final class PersonaImportacionController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $request->validate([
-            'archivo' => ['required', 'file', 'extensions:xlsx', 'mimes:xlsx', 'max:16384'],
+            'archivo' => ['required', 'file', 'extensions:xlsx', 'mimes:xlsx', 'max:'.(self::LIMITE_MB * 1024)],
         ], [
             'archivo.required' => 'Seleccione el archivo Excel que desea importar.',
-            'archivo.uploaded' => 'El archivo no pudo cargarse. Compruebe el límite de carga del servidor.',
+            'archivo.uploaded' => 'El servidor no pudo recibir el archivo completo. Compruebe su límite de carga o vuelva a intentarlo.',
             'archivo.extensions' => 'Seleccione un archivo Excel en formato .xlsx.',
             'archivo.mimes' => 'Seleccione un archivo Excel en formato .xlsx.',
-            'archivo.max' => 'El archivo Excel debe pesar hasta 16 MB.',
+            'archivo.max' => 'El archivo Excel debe pesar hasta '.self::LIMITE_MB.' MB.',
         ]);
 
         $archivo = $request->file('archivo');

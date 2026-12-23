@@ -77,7 +77,7 @@ impl Clase {
     fn limite(self) -> usize {
         (match self {
             Self::Productos => 4,
-            Self::Personas => 16,
+            Self::Personas => 64,
         }) * 1024
             * 1024
     }
@@ -273,7 +273,7 @@ async fn subir(estado: Estado, solicitud: Request, clase: Clase) -> Response {
     let Ok(bytes) = to_bytes(solicitud.into_body(), clase.limite()).await else {
         return aviso(
             StatusCode::PAYLOAD_TOO_LARGE,
-            "El archivo supera el tamaño permitido.",
+            &format!("El archivo supera el tamaño permitido de {} MB.", clase.limite() / (1024 * 1024)),
         );
     };
     if bytes.is_empty() {
@@ -460,4 +460,19 @@ pub fn uuid_valido(id: &str) -> bool {
                 b.is_ascii_hexdigit()
             }
         })
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use axum::body::Body;
+
+    #[tokio::test]
+    async fn la_carga_de_personas_admite_27_mb_y_limita_archivos_mayores() {
+        let bytes = vec![0; 27 * 1024 * 1024];
+        let recibidos = to_bytes(Body::from(bytes), Clase::Personas.limite()).await.unwrap();
+        assert_eq!(recibidos.len(), 27 * 1024 * 1024);
+        assert!(to_bytes(Body::from(recibidos), Clase::Productos.limite()).await.is_err());
+        assert!(to_bytes(Body::from(vec![0; 64 * 1024 * 1024 + 1]), Clase::Personas.limite()).await.is_err());
+    }
 }

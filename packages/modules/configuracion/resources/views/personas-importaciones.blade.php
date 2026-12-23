@@ -13,7 +13,7 @@
 
             <section class="card mb-4">
                 <div class="card-body">
-                    <form method="post" enctype="multipart/form-data" action="{{ route('configuracion.personas.importaciones.store') }}" data-importacion-carga>
+                    <form method="post" enctype="multipart/form-data" action="{{ route('configuracion.personas.importaciones.store') }}" data-importacion-carga data-importacion-max="{{ $limiteCarga }}">
                         @csrf
                         <label for="archivo-personas" class="form-label fw-semibold">Archivo Excel de personas</label>
                         <div class="d-flex flex-wrap flex-md-nowrap gap-2">
@@ -23,11 +23,14 @@
                                 <i class="bi bi-upload me-1" aria-hidden="true"></i> Importar en segundo plano
                             </button>
                         </div>
-                        @error('archivo') <p class="text-danger small mt-2 mb-0">{{ $message }}</p> @enderror
+                        <p class="text-danger small mt-2 mb-0" data-importacion-error role="alert" @unless($errors->has('archivo')) hidden @endunless>{{ $errors->first('archivo') }}</p>
                         <p id="formato-personas" class="form-text mb-0">
-                            Formato .xlsx de hasta 16 MB. Incluya identificación y nombres en los encabezados.
+                            Formato .xlsx de hasta {{ $limiteArchivoMb }} MB. Incluya identificación y nombres en los encabezados.
                             Las personas ya registradas se conservan.
                         </p>
+                        @if ($limiteServidorMb !== null)
+                            <p class="text-warning small mt-2 mb-0">El servidor admite actualmente {{ $limiteServidorMb }} MB. Es necesario actualizar su límite de carga para utilizar la capacidad completa.</p>
+                        @endif
                         <div class="mt-3" data-importacion-carga-estado hidden>
                             <p class="small mb-1" id="personas-carga-etiqueta" role="status">Subiendo el archivo…</p>
                             <progress class="importacion-barra w-100 d-block" aria-labelledby="personas-carga-etiqueta"></progress>

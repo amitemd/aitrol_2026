@@ -78,13 +78,33 @@
     if (carga) {
         const boton = carga.querySelector('button[type="submit"]');
         const estadoCarga = carga.querySelector('[data-importacion-carga-estado]');
+        const campo = carga.elements.archivo;
+        const error = carga.querySelector('[data-importacion-error]');
+        const limite = Number(carga.dataset.importacionMax || 0);
+        const formatoMb = new Intl.NumberFormat('es', { maximumFractionDigits: 2 });
+
+        function validarTamano() {
+            if (!limite || !error) return true;
+            const archivo = campo.files[0];
+            campo.classList.remove('is-invalid');
+            error.hidden = true;
+            if (!archivo || archivo.size <= limite) return true;
+            error.textContent = `El archivo pesa ${formatoMb.format(archivo.size / 1048576)} MB. El máximo disponible es ${formatoMb.format(limite / 1048576)} MB.`;
+            error.hidden = false;
+            campo.classList.add('is-invalid');
+            return false;
+        }
+
+        campo.addEventListener('change', validarTamano);
 
         carga.addEventListener('submit', async (evento) => {
+            if (!validarTamano()) {
+                evento.preventDefault();
+                return;
+            }
             if (carga.hasAttribute('data-importacion-rust')) {
                 evento.preventDefault();
-                const campo = carga.elements.archivo;
                 const archivo = campo.files[0];
-                const error = carga.querySelector('[data-importacion-error]');
                 if (!archivo || boton.disabled) return;
                 error.hidden = true;
                 campo.classList.remove('is-invalid');
@@ -99,7 +119,12 @@
                         redirect: 'error',
                     });
                     const datos = await respuesta.json().catch(() => ({}));
-                    if (!respuesta.ok) throw new Error(datos.message || 'No se pudo cargar el archivo.');
+                    if (!respuesta.ok) {
+                        const mensaje = respuesta.status === 413
+                            ? 'El servidor rechazó la carga por tamaño. Comprueba el límite de carga del servidor.'
+                            : 'No se pudo cargar el archivo.';
+                        throw new Error(datos.message || mensaje);
+                    }
                     location.replace(carga.action);
                 } catch (fallo) {
                     error.textContent = fallo.message || 'No se pudo cargar el archivo.';

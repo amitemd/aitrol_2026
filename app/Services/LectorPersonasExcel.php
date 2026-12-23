@@ -33,7 +33,9 @@ final readonly class LectorPersonasExcel
     public function leer(string $ruta): array
     {
         return $this->excel->leer($ruta, $this->reconocerEncabezados(...),
-            'No se encontró una hoja con las columnas Identificación y Nombres. Revise los encabezados del Excel.');
+            'No se encontró una hoja con las columnas Identificación y Nombres. Revise los encabezados del Excel.',
+            limiteHoja: 384 * 1024 * 1024,
+            limiteCompartidos: 128 * 1024 * 1024);
     }
 
     private function reconocerEncabezados(array $encabezados): array

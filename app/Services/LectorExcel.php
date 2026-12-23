@@ -19,7 +19,7 @@ final class LectorExcel
      * @param  Closure(array<string, string>): array<string, string>  $reconocerEncabezados
      * @return array{total: int, filas: Generator<int, array<string, string>>, fechasDesde1904: bool}
      */
-    public function leer(string $ruta, Closure $reconocerEncabezados, string $errorEncabezados, bool $omitirVacias = false): array
+    public function leer(string $ruta, Closure $reconocerEncabezados, string $errorEncabezados, bool $omitirVacias = false, int $limiteHoja = 160_000_000, int $limiteCompartidos = 40_000_000): array
     {
         $archivo = new ZipArchive;
         $resultado = $archivo->open($ruta, ZipArchive::RDONLY);
@@ -29,7 +29,7 @@ final class LectorExcel
 
         $compartidos = [];
         if ($archivo->locateName('xl/sharedStrings.xml') !== false) {
-            foreach ($this->elementos($archivo, 'xl/sharedStrings.xml', 'si', 'sst', 40_000_000) as $texto) {
+            foreach ($this->elementos($archivo, 'xl/sharedStrings.xml', 'si', 'sst', $limiteCompartidos) as $texto) {
                 $compartidos[] = $this->texto($texto);
             }
         }
@@ -47,7 +47,7 @@ final class LectorExcel
             $encabezado = null;
             $columnas = [];
             $total = 0;
-            foreach ($this->elementos($archivo, $hoja, 'row', 'worksheet') as $posicion => $fila) {
+            foreach ($this->elementos($archivo, $hoja, 'row', 'worksheet', $limiteHoja) as $posicion => $fila) {
                 if ($encabezado !== null) {
                     if (! $omitirVacias || $this->tieneDatos($this->celdas($fila, $compartidos, $columnas))) {
                         $total++;
@@ -70,7 +70,7 @@ final class LectorExcel
             if ($encabezado !== null) {
                 return [
                     'total' => $total,
-                    'filas' => $this->filas($archivo, $hoja, $encabezado, $columnas, $compartidos, $omitirVacias),
+                    'filas' => $this->filas($archivo, $hoja, $encabezado, $columnas, $compartidos, $omitirVacias, $limiteHoja),
                     'fechasDesde1904' => $fechasDesde1904,
                 ];
             }
@@ -179,9 +179,9 @@ final class LectorExcel
     }
 
     /** @return Generator<int, array<string, string>> */
-    private function filas(ZipArchive $archivo, string $hoja, int $encabezado, array $columnas, array $compartidos, bool $omitirVacias): Generator
+    private function filas(ZipArchive $archivo, string $hoja, int $encabezado, array $columnas, array $compartidos, bool $omitirVacias, int $limiteHoja): Generator
     {
-        foreach ($this->elementos($archivo, $hoja, 'row', 'worksheet') as $posicion => $fila) {
+        foreach ($this->elementos($archivo, $hoja, 'row', 'worksheet', $limiteHoja) as $posicion => $fila) {
             if ($posicion > $encabezado) {
                 $datos = $this->celdas($fila, $compartidos, $columnas);
                 if (! $omitirVacias || $this->tieneDatos($datos)) {

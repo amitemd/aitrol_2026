@@ -4,9 +4,9 @@ use miniz_oxide::inflate::decompress_to_vec_with_limit;
 
 pub type Fila = HashMap<String, String>;
 pub(super) const FILAS_PRODUCTOS: usize = 20_000;
-pub(super) const FILAS_PERSONAS: usize = 150_000;
+pub(super) const FILAS_PERSONAS: usize = 500_000;
 const XML_PRODUCTOS: usize = 48 * 1024 * 1024;
-const XML_PERSONAS: usize = 128 * 1024 * 1024;
+const XML_PERSONAS: usize = 384 * 1024 * 1024;
 const LIMITE_LIBRO: &str = "El libro Excel supera el límite de procesamiento.";
 const LIMITE_FILAS: &str = "El archivo supera el límite de filas.";
 const INVALIDO: &str = "El archivo Excel está dañado o usa un formato no compatible.";
@@ -723,16 +723,16 @@ mod pruebas {
     }
 
     #[test]
-    fn admite_mas_de_veinte_mil_personas_y_rechaza_las_que_superan_su_limite() {
+    fn admite_mas_de_ciento_cincuenta_mil_personas_y_rechaza_el_exceso() {
         let fila = "<row><c><v>0123456789</v></c><c><v>Prueba</v></c></row>";
         let archivo = format!(
             "<worksheet><sheetData><row><c><v>Identificación</v></c><c><v>Nombres</v></c></row>{}</sheetData></worksheet>",
-            fila.repeat(FILAS_PRODUCTOS + 1),
+            fila.repeat(150_001),
         );
         let filas = leer_hoja(&archivo, &[], true, FILAS_PERSONAS, XML_PERSONAS)
             .unwrap()
             .unwrap();
-        assert_eq!(filas.len(), FILAS_PRODUCTOS + 1);
+        assert_eq!(filas.len(), 150_001);
         assert_eq!(filas.last().unwrap()["identificacion"], "0123456789");
         assert_eq!(
             leer_hoja(&archivo, &[], true, FILAS_PRODUCTOS, XML_PRODUCTOS),

@@ -1,5 +1,13 @@
 # Estado de la migración
 
+## Capacidad de importación de personas
+
+Rust y la vista de referencia admiten archivos Excel de personas de hasta 64 MB. La recepción nativa, el almacenamiento en cola y la recuperación del archivo comparten el límite. Se amplió el procesamiento nativo a 500.000 filas y 384 MiB de contenido XML, y se ajustaron los límites del lector Excel de personas en PHP. El formulario valida el tamaño antes de enviar y, cuando PHP impone un límite inferior, informa la capacidad efectiva del servidor. La configuración PHP del proyecto permite archivos de 64 MB, peticiones de 80 MB y 300 segundos de recepción.
+
+La prueba de referencia con un Excel sintético de más de 27 MB almacenó el archivo, procesó la persona en segundo plano y rechazó un archivo que superaba 64 MB (12 aserciones sobre SQLite descartable). Las 167 pruebas ordinarias Rust aprobaron, incluidas la recepción de 27 MB, el rechazo por encima de 64 MB, la lectura de más de 150.000 filas y el límite conservado para productos. No se requiere una migración de base de datos.
+
+Tres regresiones adicionales de PHP aprobaron, incluidas la importación sin duplicados, el permiso de administración global y la lectura de productos. Una prueba de costo promedio de productos esperaba 41250 unidades de precisión y recibió 41300. Se reprodujo la misma diferencia con el lector Excel anterior al cambio.
+
 ## Diagnóstico y continuidad de la consulta del catastro SRI
 
 El registro inicial conserva la consulta en los índices locales cuando una provincia contiene un índice ilegible o dañado. Si encuentra el RUC, completa los campos disponibles e informa las provincias con errores. Si no encuentra el RUC y hubo errores de lectura, identifica la consulta como incompleta. El comando de estado indica la ruta de los índices y contabiliza los errores de apertura. La vista Laravel invoca Rust con la raíz explícita de la instalación, comprueba los ejecutables disponibles y distingue el motor desactualizado cuando el comando de consulta aún no existe.
