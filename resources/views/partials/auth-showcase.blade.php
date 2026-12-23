@@ -24,7 +24,7 @@
                 data-slide-title="{{ __($area['titulo']) }}" data-slide-description="{{ __($area['descripcion']) }}"
                 aria-hidden="{{ $loop->first ? 'false' : 'true' }}">
                 <picture>
-                    <source media="(min-width: 768px)" srcset="{{ asset('auth-erp/'.$area['foto'].'.jpg') }}">
+                    <source media="(min-width: 768px)" srcset="{{ rtrim(request()->getBasePath(), '/') }}/auth-erp/{{ $area['foto'] }}.jpg">
                     <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
                         alt="" draggable="false" decoding="async" fetchpriority="{{ $loop->first ? 'high' : 'low' }}">
                 </picture>

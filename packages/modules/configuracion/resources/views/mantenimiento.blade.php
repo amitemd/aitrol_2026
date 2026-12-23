@@ -64,7 +64,7 @@
                         $registro = $estados[$accion] ?? null;
                         [$estado, $color] = $estilos[$registro?->estado] ?? ['Sin ejecutar', 'secondary'];
                         $disponible = $colaDisponible && in_array($accion, $disponibles, true)
-                            && ($postgresql || ! in_array($accion, ['git', 'migrar'], true));
+                            && ($postgresql || ! in_array($accion, ['git', 'migrar', 'estadisticas'], true));
                     @endphp
                     <div class="col-12 col-md-6 col-xl-4">
                         <section class="card h-100" data-mantenimiento-accion="{{ $accion }}" data-disponible="{{ (int) $disponible }}">

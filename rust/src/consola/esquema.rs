@@ -22,13 +22,14 @@ const REFERENCIA: &str = include_str!("../../esquema-base-postgresql.json");
 const ACTUALIZACIONES: &str = include_str!("../../esquema-actualizaciones-postgresql.json");
 const NOMBRES_FISICOS: &str = include_str!("../../nombres-fisicos-postgresql.sql");
 const RESTAURAR_NOMBRES: &str = include_str!("../../restaurar-nombres-postgresql.sql");
-const USO: &str = "Uso: aitrol esquema-postgresql [perfil] [--estado | --aplicar [--fresh [--confirmar-borrado=base]] [--nombres-fisicos] [--superadmin=correo] | --restaurar-nombres]";
+const USO: &str = "Uso: aitrol esquema-postgresql [perfil] [--estado | --estadisticas | --aplicar [--fresh [--confirmar-borrado=base]] [--nombres-fisicos] [--superadmin=correo] | --restaurar-nombres]";
 
 #[derive(Default)]
 struct Opciones {
     perfil: Option<PathBuf>,
     aplicar: bool,
     estado: bool,
+    estadisticas: bool,
     fresh: bool,
     confirmar: Option<String>,
     nombres_fisicos: bool,
@@ -44,6 +45,7 @@ impl Opciones {
             let argumento = argumento.into_string().map_err(|_| error(USO))?;
             match argumento.as_str() {
                 "--estado" if !opciones.estado => opciones.estado = true,
+                "--estadisticas" if !opciones.estadisticas => opciones.estadisticas = true,
                 "--aplicar" if !opciones.aplicar => opciones.aplicar = true,
                 "--fresh" if !opciones.fresh => opciones.fresh = true,
                 "--nombres-fisicos" if !opciones.nombres_fisicos => opciones.nombres_fisicos = true,
@@ -73,8 +75,8 @@ impl Opciones {
                 _ => return Err(error(USO)),
             }
         }
-        if (opciones.aplicar && (opciones.estado || opciones.restaurar))
-            || opciones.estado && opciones.restaurar
+        if [opciones.aplicar, opciones.estado, opciones.restaurar, opciones.estadisticas]
+            .into_iter().filter(|accion| *accion).count() > 1
             || !opciones.aplicar
                 && (opciones.fresh || opciones.nombres_fisicos || opciones.superadmin.is_some())
             || opciones.confirmar.is_some() && !opciones.fresh
@@ -918,32 +920,36 @@ pub(crate) fn estadisticas_mantenimiento(db: &mut Conexion) -> io::Result<String
     let esquema = Esquema::cargar()?;
     let estado = Estado::leer(db, &esquema)?;
     let esperadas: HashSet<_> = esquema.textos("tablas").into_iter().collect();
-    let tablas: Vec<(String, String)> = if estado.fisico {
+    let tablas: Vec<(String, String, String)> = if estado.fisico {
         let mapa: Vec<(String, String)> = db.exec("SELECT sis_tabla_logica,sis_tabla_fisica FROM aitrol_datos.sis_mapa_nombres ORDER BY sis_tabla_logica", ()).map_err(fallo_base)?;
         mapa.into_iter()
             .filter(|(logica, _)| esperadas.contains(logica.as_str()))
-            .map(|(_, fisica)| ("aitrol_datos".into(), fisica))
+            .map(|(logica, fisica)| (logica, "aitrol_datos".into(), fisica))
             .collect()
     } else {
         estado
             .objetos
             .into_iter()
             .filter(|(nombre, tipo)| tipo == "r" && esperadas.contains(nombre.as_str()))
-            .map(|(nombre, _)| ("public".into(), nombre))
+            .map(|(nombre, _)| (nombre.clone(), "public".into(), nombre))
             .collect()
     };
     if tablas.is_empty() {
         return Err(error("No se encontraron tablas de Aitrol para analizar."));
     }
-    for (espacio, tabla) in &tablas {
-        ejecutar_sql(
-            db,
-            &format!(
-                "ANALYZE {}.{}",
-                identificador(espacio),
-                identificador(tabla)
-            ),
-        )?;
+    for (analizadas, (logica, espacio, tabla)) in tablas.iter().enumerate() {
+        let resultado = db.escritura(|db| -> Result<(), ErrorOperacion> {
+            db.exec_drop("SET LOCAL lock_timeout = '10s'", ())?;
+            db.exec_drop("SET LOCAL statement_timeout = '120s'", ())?;
+            ejecutar_sql(db, &format!("ANALYZE {}.{}", identificador(espacio), identificador(tabla)))?;
+            Ok(())
+        });
+        if resultado.is_err() {
+            return Err(error(format!(
+                "No se pudo analizar la tabla {logica}. Se actualizaron {analizadas} de {} tablas. Revisa los bloqueos, permisos o el tiempo de análisis.",
+                tablas.len()
+            )));
+        }
     }
     Ok(format!(
         "Análisis de PostgreSQL ejecutado para {} tablas de Aitrol.",
@@ -993,6 +999,18 @@ pub(super) fn ejecutar(argumentos: impl Iterator<Item = OsString>) -> io::Result
     if version < 150000 {
         return Err(error("La instalación requiere PostgreSQL 15 o posterior."));
     }
+    if opciones.estadisticas {
+        return Ok(match estadisticas_mantenimiento(&mut db) {
+            Ok(detalle) => {
+                println!("{detalle}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        });
+    }
     let esquema = Esquema::cargar()?;
     let (estado, clave) = preparar(&mut db, &esquema, &opciones)?;
     let mut salida = io::stdout().lock();
@@ -1028,6 +1046,9 @@ mod pruebas {
         assert!(opciones(&["--fresh"]).is_err());
         assert!(opciones(&["--aplicar", "--restaurar-nombres"]).is_err());
         assert!(opciones(&["--aplicar", "--superadmin=invalido"]).is_err());
+        assert!(opciones(&["--estadisticas"]).unwrap().estadisticas);
+        assert!(opciones(&["--estadisticas", "--aplicar"]).is_err());
+        assert!(opciones(&["--estadisticas", "--fresh"]).is_err());
     }
 
     #[test]

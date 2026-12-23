@@ -30,6 +30,7 @@ final class MantenimientoServidor
     public const ACCIONES = [
         'git' => ['Desplegar desde Git', 'Actualiza desde la rama configurada, limpia las cachés de Laravel y aplica las migraciones pendientes en PostgreSQL.', 'bi-git'],
         'migrar' => ['Aplicar migraciones', 'Ejecuta las migraciones pendientes en PostgreSQL.', 'bi-database-up'],
+        'estadisticas' => ['Actualizar estadísticas de PostgreSQL', 'Actualiza las estadísticas de las tablas de Aitrol para optimizar las consultas.', 'bi-lightning-charge'],
         'cache' => ['Vaciar caché de aplicación', 'Elimina los valores de la caché predeterminada.', 'bi-eraser'],
         'config' => ['Limpiar configuración', 'Elimina la configuración compilada.', 'bi-sliders'],
         'rutas' => ['Limpiar rutas', 'Elimina las rutas compiladas.', 'bi-signpost-split'],
@@ -247,7 +248,7 @@ final class MantenimientoServidor
     {
         abort_unless(isset(self::ACCIONES[$accion]), 404);
         abort_unless($this->disponible($accion), 403, 'Esta acción está deshabilitada en el servidor.');
-        abort_if(in_array($accion, ['migrar', 'git'], true) && ! $this->usaPostgresql(), 503, self::POSTGRESQL_REQUERIDO);
+        abort_if(in_array($accion, ['migrar', 'git', 'estadisticas'], true) && ! $this->usaPostgresql(), 503, self::POSTGRESQL_REQUERIDO);
         abort_unless($this->colaDisponible(), 503, 'Aplica la migración inicial de la cola antes de usar Mantenimiento web.');
 
         return $this->encolar($accion, $usuario);
@@ -480,9 +481,10 @@ final class MantenimientoServidor
             $detalle = match (true) {
                 $usuario === null || ! Gate::forUser($usuario)->allows('administrar-servidor') => 'El usuario ya no tiene autorización para ejecutar esta acción.',
                 ! $this->disponible($registro->accion) => 'Esta acción fue deshabilitada antes de ejecutarse.',
-                $registro->accion === 'migrar' && ! $this->usaPostgresql() => self::POSTGRESQL_REQUERIDO,
+                in_array($registro->accion, ['migrar', 'estadisticas'], true) && ! $this->usaPostgresql() => self::POSTGRESQL_REQUERIDO,
                 $registro->accion === 'reiniciar' => $this->reiniciarDesdeCola($usuario, $id),
                 $registro->accion === 'git' => $this->actualizarGit($id),
+                $registro->accion === 'estadisticas' => $this->actualizarEstadisticas($id),
                 default => $this->artisan($id, $this->comandos($registro->accion)),
             };
         } catch (Throwable $error) {
@@ -498,6 +500,7 @@ final class MantenimientoServidor
             'reiniciar' => 'Reinicio verificado. Aitrol Rust está activo.',
             'git' => 'Despliegue completado. Cachés de Laravel limpias y migraciones de PostgreSQL aplicadas.',
             'migrar' => 'Migraciones de PostgreSQL aplicadas.',
+            'estadisticas' => 'Estadísticas de PostgreSQL actualizadas.',
             default => 'Acción completada.',
         };
         $ejecucion->where('estado', 'ejecutando')->update([
@@ -506,6 +509,30 @@ final class MantenimientoServidor
         ]);
 
         return $detalle ?? $detalleExito;
+    }
+
+    private function actualizarEstadisticas(int $id): ?string
+    {
+        $this->paso($id, 'Analizando las tablas de PostgreSQL con el motor Rust.');
+        try {
+            $resultado = app(MotorRust::class)->estadisticasPostgresql();
+        } catch (ProcessTimedOutException) {
+            return 'El análisis de PostgreSQL superó el tiempo permitido. Revisa los bloqueos o la actividad de la base.';
+        } catch (RuntimeException) {
+            return 'No se pudo iniciar el ejecutable de Aitrol Rust para actualizar las estadísticas.';
+        }
+        if ($resultado->successful()) {
+            return null;
+        }
+        $detalle = trim($resultado->errorOutput());
+        if (str_contains($detalle, 'Uso: aitrol esquema-postgresql')) {
+            return 'Actualiza el ejecutable de Aitrol Rust para habilitar el análisis de PostgreSQL.';
+        }
+        if (str_starts_with($detalle, 'No se pudo analizar la tabla ')) {
+            return mb_substr($detalle, 0, 250);
+        }
+
+        return 'Rust no pudo actualizar las estadísticas de PostgreSQL. Comprueba el perfil local, el esquema y los permisos.';
     }
 
     private function actualizarGit(int $id): ?string

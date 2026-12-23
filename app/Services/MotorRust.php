@@ -11,18 +11,36 @@ use SensitiveParameter;
 
 final class MotorRust
 {
-    /** @return array<string, mixed> */
-    public function consultarCatastro(string $ruc): array
+    /** @return list<string> */
+    private function binariosLocales(): array
     {
         $configurado = config('app.rust_binario');
         $candidatos = array_unique(array_filter([$configurado, '/usr/local/bin/aitrol-rust', '/usr/local/bin/aitrol']));
         $binarios = array_filter($candidatos, fn (string $archivo): bool => is_file($archivo) && is_executable($archivo));
-        if ($binarios === []) {
-            $binarios = [$configurado ?: '/usr/local/bin/aitrol-rust'];
+
+        return $binarios === [] ? [$configurado ?: '/usr/local/bin/aitrol-rust'] : array_values($binarios);
+    }
+
+    public function estadisticasPostgresql(): ProcessResult
+    {
+        foreach ($this->binariosLocales() as $binario) {
+            $resultado = Process::path(base_path())
+                ->env(['AITROL_PROJECT_ROOT' => base_path()])
+                ->timeout(840)
+                ->run([$binario, 'esquema-postgresql', '--estadisticas']);
+            if ($resultado->successful() || ! str_contains($resultado->errorOutput(), 'Uso: aitrol esquema-postgresql')) {
+                return $resultado;
+            }
         }
 
+        return $resultado;
+    }
+
+    /** @return array<string, mixed> */
+    public function consultarCatastro(string $ruc): array
+    {
         $motorDesactualizado = false;
-        foreach ($binarios as $binario) {
+        foreach ($this->binariosLocales() as $binario) {
             try {
                 $resultado = Process::path(base_path())->timeout(10)
                     ->env(['AITROL_PROJECT_ROOT' => base_path()])

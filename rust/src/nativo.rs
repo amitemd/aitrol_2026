@@ -231,17 +231,13 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
     let env_proyecto = proyecto.join(".env");
     let archivo = perfil_local(proyecto);
     let valores = leer_perfil(&archivo)?;
-    let publico = std::env::var("AITROL_PUBLIC_ORIGIN").ok()
-        .or_else(|| valores.get("AITROL_PUBLIC_ORIGIN").cloned())
-        .unwrap_or_else(|| format!("http://{direccion}"));
-    let (host, origen) = origen_publico(&publico)?;
     let configuracion_proyecto: HashMap<_, _> = if archivo != env_proyecto {
         dotenvy::from_path_iter(&env_proyecto)
             .ok()
             .into_iter()
             .flatten()
             .filter_map(Result::ok)
-            .filter(|(clave, _)| matches!(clave.as_str(), "APP_KEY" | "APP_PREVIOUS_KEYS" | "APP_ENV" | "MAIL_MAILER" | "MAIL_FROM_ADDRESS" | "AITROL_SENDMAIL_PATH") || clave.starts_with("VICKY_"))
+            .filter(|(clave, _)| matches!(clave.as_str(), "APP_KEY" | "APP_PREVIOUS_KEYS" | "APP_ENV" | "MAIL_MAILER" | "MAIL_FROM_ADDRESS" | "AITROL_SENDMAIL_PATH" | "AITROL_PUBLIC_ORIGIN") || clave.starts_with("VICKY_"))
             .collect()
     } else {
         HashMap::new()
@@ -251,6 +247,12 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
             .or_else(|| configuracion_proyecto.get(clave).cloned())
             .unwrap_or_default()
     };
+    let publico = configuracion_clave("AITROL_PUBLIC_ORIGIN");
+    let (host, origen) = origen_publico(&if publico.is_empty() {
+        format!("http://{direccion}")
+    } else {
+        publico
+    })?;
     let clave = configuracion_clave("APP_KEY");
     let cifrado_clinico = (!clave.is_empty()).then(|| {
         crate::modulos::clinica::cifrado::CifradoClinico::nuevo(
