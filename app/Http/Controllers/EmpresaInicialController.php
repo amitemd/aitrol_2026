@@ -14,6 +14,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -53,6 +54,10 @@ final class EmpresaInicialController
                 $usuario = User::query()->lockForUpdate()->findOrFail($request->user()->id);
                 if ($usuario->id_empresa !== null) {
                     return $usuario;
+                }
+                if (Schema::hasTable('saas_cuentas') || Schema::hasView('saas_cuentas')) {
+                    abort_if(DB::table('saas_cuentas')->where('id_usuario', $usuario->id)->exists(), 403, 'Completa la contratación de tu empresa desde Mis empresas y planes.');
+                    abort_if(DB::table('saas_empresas')->where('ruc', $datos['ruc'])->exists(), 403, 'Este RUC tiene una contratación pendiente.');
                 }
 
                 $empresa = new EmpresaModel($datos);

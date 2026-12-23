@@ -6,6 +6,8 @@ use App\Services\ContextoOperativo;
 use App\Services\EstadoConfiguracionInicial;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Laravel\Sanctum\PersonalAccessToken;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -26,6 +28,12 @@ final class VerificarEmpresa
             return to_route('dashboard');
         }
         $usuario->setRelation('empresa', $empresa);
+        if (Schema::hasTable('saas_empresas') || Schema::hasView('saas_empresas')) {
+            $vencida = DB::table('saas_empresas')->where('id_empresa', $empresa->id)
+                ->where(fn ($consulta) => $consulta->whereNull('vence_el')->orWhere('vence_el', '<=', now('America/Guayaquil')->toDateString()))
+                ->exists();
+            abort_if($vencida, 403, 'Renueva el plan de esta empresa para continuar.');
+        }
 
         $token = $usuario->currentAccessToken();
         if ($token instanceof PersonalAccessToken) {

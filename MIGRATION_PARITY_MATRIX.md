@@ -1,5 +1,18 @@
 # Matriz de paridad HTTP
 
+## Registro comercial y catastro de Personas · 23 de diciembre de 2026
+
+| Flujo | Cobertura nativa y controles |
+| --- | --- |
+| GET `/registro`, POST `/registro/codigo` y `/registro/confirmar` | Confirmación del correo mediante código de seis dígitos, expiración, límites de intentos y reenvíos, creación de la cuenta titular. |
+| GET/POST `/registro/empresas`, `/registro/nueva-empresa`, `/registro/consultar-ruc` | Alta guiada de empresas con catastro, titular verificado, reserva de RUC y contratación de plan. |
+| POST `/registro/empresas/cambiar`, `/registro/empresas/{id}/renovar` | Selección de empresa vinculada, sesiones con ámbito independiente y comprobación de vigencia. |
+| POST `/registro/pagos/{id}/iniciar`, `/registro/pagos/{id}/consultar`, GET `/registro/resultado` | Orden idempotente, PayPhone mediante API de pasarela, verificación del servidor y aplicación única de confirmación en ambiente comercial. |
+| GET/POST `/registro/planes` | Configuración de precios mensual/anual por superadministración global. |
+| CLI `catastro-sri actualizar`, `cargar`, `sincronizar-personas` | Integración provincial con Personas, inserción idempotente y actualización de campos de origen conservando ediciones y registros manuales. |
+| Importación de Personas | Solo superadministración global, incluida la autorización del acceso directo y la visibilidad del menú. |
+| Tarea semanal `aitrol-catastro-sri.timer` | Ejecución persistente el domingo a medianoche en America/Guayaquil, instalada mediante el servicio de mantenimiento. |
+
 ## Planificación financiera y análisis de resultados
 
 | Ruta nativa | Evidencia funcional |

@@ -77,14 +77,14 @@ install -d -m 0700 -o root -g root "$solicitudes"
 for usuario in "$usuario_rust" "$usuario_web" administrador; do
     setfacl -m "u:$usuario:rwx" "$solicitudes"
 done
-for archivo in aitrol-rust-reiniciar.path aitrol-rust-reiniciar.service aitrol-mantenimiento.service aitrol-mantenimiento.timer aitrol-rust-estado.service aitrol-rust-estado.timer aitrol-importaciones.service aitrol-facturas-programadas.service aitrol-facturas-programadas.timer; do
+for archivo in aitrol-rust-reiniciar.path aitrol-rust-reiniciar.service aitrol-mantenimiento.service aitrol-mantenimiento.timer aitrol-rust-estado.service aitrol-rust-estado.timer aitrol-importaciones.service aitrol-facturas-programadas.service aitrol-facturas-programadas.timer aitrol-catastro-sri.service aitrol-catastro-sri.timer; do
     install -m 0644 "$proyecto/bootstrap/$archivo" "$unidad/$archivo"
 done
 if [[ -f "$unidad/aitrol-rust-actualizar.service" ]]; then
     install -m 0644 "$proyecto/bootstrap/aitrol-rust-actualizar.service" "$unidad/aitrol-rust-actualizar.service"
 fi
 
-install -d -m 0755 "$unidad/aitrol-rust.service.d" "$unidad/aitrol-mantenimiento.service.d" "$unidad/aitrol-rust-actualizar.service.d" "$unidad/aitrol-importaciones.service.d" "$unidad/aitrol-facturas-programadas.service.d"
+install -d -m 0755 "$unidad/aitrol-rust.service.d" "$unidad/aitrol-mantenimiento.service.d" "$unidad/aitrol-rust-actualizar.service.d" "$unidad/aitrol-importaciones.service.d" "$unidad/aitrol-facturas-programadas.service.d" "$unidad/aitrol-catastro-sri.service.d"
 printf '[Service]\nEnvironment=AITROL_MANTENIMIENTO_WEB=true\nReadWritePaths=%s\n' "$solicitudes" \
     > "$unidad/aitrol-rust.service.d/20-mantenimiento-web.conf"
 printf '[Service]\nEnvironment=AITROL_MANTENIMIENTO_WEB=true\n' \
@@ -96,13 +96,15 @@ printf '[Service]\nUser=%s\nGroup=%s\nWorkingDirectory=%s\nExecStart=\nExecStart
     > "$unidad/aitrol-importaciones.service.d/20-ejecutable-rust.conf"
 printf '[Service]\nUser=%s\nGroup=%s\nWorkingDirectory=%s\nExecStart=\nExecStart=%s aitrol:facturas-programar\n' "$usuario_rust" "$grupo_rust" "$proyecto" "$ejecutable_rust" \
     > "$unidad/aitrol-facturas-programadas.service.d/20-ejecutable-rust.conf"
+printf '[Service]\nUser=%s\nGroup=%s\nWorkingDirectory=%s\nEnvironment=AITROL_PROJECT_ROOT=%s\nExecStart=\nExecStart=%s catastro-sri actualizar\n' "$usuario_rust" "$grupo_rust" "$proyecto" "$proyecto" "$ejecutable_rust" \
+    > "$unidad/aitrol-catastro-sri.service.d/20-ejecutable-rust.conf"
 
 if [[ -n "$perfil" ]]; then
     printf '[Service]\nEnvironment=AITROL_CONFIG_NATIVA=%s\n' "$perfil" \
         > "$unidad/aitrol-mantenimiento.service.d/20-perfil-postgresql.conf"
     printf '[Service]\nEnvironment=AITROL_CONFIG_NATIVA=%s\n' "$perfil" \
         > "$unidad/aitrol-rust-actualizar.service.d/20-perfil-postgresql.conf"
-    for servicio in aitrol-importaciones aitrol-facturas-programadas; do
+    for servicio in aitrol-importaciones aitrol-facturas-programadas aitrol-catastro-sri; do
         printf '[Service]\nEnvironment=AITROL_CONFIG_NATIVA=%s\n' "$perfil" \
             > "$unidad/$servicio.service.d/20-perfil-postgresql.conf"
     done
@@ -118,8 +120,10 @@ systemctl is-active --quiet aitrol-rust-estado.timer
 systemctl enable aitrol-importaciones.service
 systemctl restart aitrol-importaciones.service
 systemctl enable --now aitrol-facturas-programadas.timer
+systemctl enable --now aitrol-catastro-sri.timer
 systemctl is-active --quiet aitrol-importaciones.service
 systemctl is-active --quiet aitrol-facturas-programadas.timer
+systemctl is-active --quiet aitrol-catastro-sri.timer
 runuser -u "$usuario_web" -- test -r /run/aitrol-rust-estado/estado.ini
 runuser -u "$usuario_web" -- test -w "$solicitudes"
 runuser -u administrador -g apache -- test -w "$solicitudes"

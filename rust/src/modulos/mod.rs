@@ -13,6 +13,7 @@ pub(crate) mod panel;
 pub(crate) mod personas;
 pub(crate) mod proveedores;
 pub(crate) mod proyectos;
+pub(crate) mod saas;
 pub(crate) mod selectores;
 pub(crate) mod tributario;
 pub(crate) mod vicky;

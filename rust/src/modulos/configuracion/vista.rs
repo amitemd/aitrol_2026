@@ -175,7 +175,7 @@ pub fn inicio(estado: Option<&EstadoInicial>, arranque: bool, error: Option<&str
                 "Sin personas identificadas"
             },
             personas,
-            "Carga el catálogo global de personas desde Excel. Esta importación es opcional.",
+            "El catastro del SRI se sincroniza cada domingo. El superadministrador también puede cargar personas desde Excel.",
             Some((
                 "Importar personas",
                 super::importaciones::PERSONAS,

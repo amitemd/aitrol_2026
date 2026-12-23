@@ -45,6 +45,7 @@ const LOGIN: &str = r#"<header class="access-heading">
         <span data-submit-label>{entrar}</span>
     </button>
 </form>
+<p class="mt-3 mb-0"><a href="/registro">{registrarse}</a></p>
 <p class="visually-hidden" data-login-feedback role="status"></p>"#;
 
 pub fn idioma_valido(idioma: &str) -> Option<&'static str> {
@@ -58,6 +59,15 @@ pub fn empresa_inicial(
     idioma: &str,
     datos: &std::collections::HashMap<String, String>,
     mensaje: Option<(&str, &str)>,
+) -> Html<String> {
+    empresa_formulario(idioma, datos, mensaje, None)
+}
+
+pub(crate) fn empresa_formulario(
+    idioma: &str,
+    datos: &std::collections::HashMap<String, String>,
+    mensaje: Option<(&str, &str)>,
+    pago: Option<&str>,
 ) -> Html<String> {
     let titulo = texto(idioma, "Registrar empresa");
     let mut contenido = format!(
@@ -76,8 +86,10 @@ pub fn empresa_inicial(
         )
         .unwrap();
     }
-    write!(contenido, r#"<form method="post" action="/empresa-inicial" class="access-form" data-empresa-inicial
-        data-ruc-url="/empresa-inicial/consultar-ruc" data-ruc-invalido="{}" data-ruc-buscando="{}"
+    let accion = if pago.is_some() { "/registro/empresas" } else { "/empresa-inicial" };
+    let consulta = if pago.is_some() { "/registro/consultar-ruc" } else { "/empresa-inicial/consultar-ruc" };
+    write!(contenido, r#"<form method="post" action="{accion}" class="access-form" data-empresa-inicial
+        data-ruc-url="{consulta}" data-ruc-invalido="{}" data-ruc-buscando="{}"
         data-ruc-encontrado="{}" data-ruc-sin-catastro="{}" data-ruc-no-encontrado="{}"
         data-ruc-no-asociado="{}" data-ruc-error-consulta="{}" data-ruc-incompleto="{}"
         data-ruc-sesion="{}" data-ruc-servicio="{}" data-ruc-requiere-completo="{}">"#,
@@ -159,6 +171,11 @@ pub fn empresa_inicial(
         contenido.push_str("</div>");
     }
     contenido.push_str("</div></details>");
+    if let Some(planes) = pago {
+        contenido.push_str(planes);
+        contenido.push_str(r#"<button type="submit" class="btn btn-primary access-button">Continuar a PayPhone</button></form><a class="access-back" href="/registro/empresas">Volver a mis empresas</a>"#);
+        return pagina(idioma, &titulo, &contenido, r#"<script src="/empresa-catastro.js?v=3" defer></script>"#);
+    }
     write!(
         contenido,
         r#"<button type="submit" class="btn btn-primary access-button">{titulo}</button></form>
@@ -272,6 +289,7 @@ pub fn login(idioma: &str, mensaje: &str) -> Html<String> {
             ("{recuperar}", "¿Olvidaste tu contraseña?"),
             ("{entrar}", "Entrar al ERP"),
             ("{verificando}", "Verificando acceso…"),
+            ("{registrarse}", "Crear cuenta"),
         ],
     )
     .replace("{aviso}", &aviso);

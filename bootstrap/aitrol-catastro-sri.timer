@@ -1,0 +1,11 @@
+[Unit]
+Description=Actualiza semanalmente el catastro del SRI
+
+[Timer]
+OnCalendar=Sun *-*-* 00:00:00 America/Guayaquil
+Persistent=true
+AccuracySec=1s
+Unit=aitrol-catastro-sri.service
+
+[Install]
+WantedBy=timers.target

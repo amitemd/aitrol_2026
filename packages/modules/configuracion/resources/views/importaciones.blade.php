@@ -63,6 +63,7 @@
                                     </span>
                                 </div>
                                 <p class="text-body-secondary">Carga el catálogo global de personas desde Excel. Esta importación es opcional.</p>
+                                <p class="small text-body-secondary">El catastro del SRI se sincroniza cada domingo. La carga manual de personas está disponible para el superadministrador.</p>
                                 <a class="btn btn-primary mt-auto" href="{{ route('configuracion.personas.importaciones.index') }}">Importar personas</a>
                             </div>
                         </section>

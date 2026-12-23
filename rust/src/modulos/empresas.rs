@@ -121,10 +121,15 @@ impl From<mysql::Error> for Error {
 }
 
 pub fn registrar(db: &mut Conexion, usuario: u64, datos: Registro<'_>) -> Result<(), Error> {
-    db.escritura(|db| registrar_en(db, usuario, datos))
+    db.escritura(|db| {
+        if super::saas::datos::es_cuenta(db,usuario)? || super::saas::datos::ruc_reservado(db,datos.ruc)? {
+            return Err(Error::CuentaInvalida);
+        }
+        registrar_en(db, usuario, datos)
+    })
 }
 
-fn registrar_en(db: &mut Conexion, usuario: u64, datos: Registro<'_>) -> Result<(), Error> {
+pub(crate) fn registrar_en(db: &mut Conexion, usuario: u64, datos: Registro<'_>) -> Result<(), Error> {
     let cuenta: Option<(u64, Option<u64>)> = db.exec_first(
         "SELECT id, id_empresa FROM users WHERE id = ? AND activo AND NOT debe_cambiar_clave FOR UPDATE", (usuario,),
     )?;

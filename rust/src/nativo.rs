@@ -56,13 +56,14 @@ pub(crate) struct Estado {
     pub(crate) mantenimiento: crate::modulos::configuracion::mantenimiento::Configuracion,
     pub(crate) vicky: crate::modulos::vicky::Configuracion,
     pub(crate) correo: crate::correo::Configuracion,
+    pub(crate) registro: crate::modulos::saas::gateway::Configuracion,
     infraestructura_http: infraestructura_http::Configuracion,
     host: String,
     origen: String,
     cookie: String,
     hash_anonimo: Arc<str>,
     memoria: Arc<Mutex<Memoria>>,
-    verificaciones: Arc<Semaphore>,
+    pub(crate) verificaciones: Arc<Semaphore>,
 }
 
 #[derive(Default)]
@@ -237,7 +238,7 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
             .into_iter()
             .flatten()
             .filter_map(Result::ok)
-            .filter(|(clave, _)| matches!(clave.as_str(), "APP_KEY" | "APP_PREVIOUS_KEYS" | "APP_ENV" | "MAIL_MAILER" | "MAIL_FROM_ADDRESS" | "AITROL_SENDMAIL_PATH" | "AITROL_PUBLIC_ORIGIN") || clave.starts_with("VICKY_"))
+            .filter(|(clave, _)| matches!(clave.as_str(), "APP_KEY" | "APP_PREVIOUS_KEYS" | "APP_ENV" | "MAIL_MAILER" | "MAIL_FROM_ADDRESS" | "AITROL_SENDMAIL_PATH" | "AITROL_PUBLIC_ORIGIN") || clave.starts_with("VICKY_") || clave.starts_with("AITROL_PASARELA_"))
             .collect()
     } else {
         HashMap::new()
@@ -276,8 +277,9 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
     }
     let vicky = crate::modulos::vicky::Configuracion::leer(proyecto, &configuracion_clave);
     let correo=crate::correo::Configuracion::leer(&configuracion_clave);
+    let registro=crate::modulos::saas::gateway::Configuracion::leer(&configuracion_clave);
     let infraestructura_http=infraestructura_http::Configuracion::nueva(&configuracion_clave("APP_ENV"),&clave,&configuracion_clave("APP_PREVIOUS_KEYS"));
-    rutas_con_base(proyecto, direccion, host, origen, valores, base, cifrado_clinico, vicky, correo,infraestructura_http).await
+    rutas_con_base(proyecto, direccion, host, origen, valores, base, cifrado_clinico, vicky, correo,registro,infraestructura_http).await
 }
 
 pub(crate) fn configurar_base(valores: &HashMap<String, String>) -> io::Result<Base> {
@@ -374,6 +376,7 @@ async fn rutas_con_base(
     cifrado_clinico: Option<Arc<crate::modulos::clinica::cifrado::CifradoClinico>>,
     vicky: crate::modulos::vicky::Configuracion,
     correo: crate::correo::Configuracion,
+    registro: crate::modulos::saas::gateway::Configuracion,
     infraestructura_http: infraestructura_http::Configuracion,
 ) -> io::Result<Router> {
     let hash_anonimo = tokio::task::spawn_blocking(|| {
@@ -407,6 +410,7 @@ async fn rutas_con_base(
         mantenimiento: crate::modulos::configuracion::mantenimiento::Configuracion::leer(proyecto),
         vicky,
         correo,
+        registro,
         infraestructura_http,
         cartera: ["VICKY_CARTERA_COBRAR", "VICKY_CARTERA_PAGAR"].map(|clave| {
             std::env::var(clave)
@@ -465,6 +469,7 @@ async fn rutas_con_base(
         )
         .route("/empresa-inicial", post(registrar_empresa))
         .route("/empresa-inicial/consultar-ruc", post(consultar_ruc_empresa))
+        .merge(crate::modulos::saas::rutas())
         .route("/idioma", post(cambiar_idioma))
         .merge(recuperacion::rutas())
         .merge(infraestructura_http::rutas())
@@ -563,6 +568,18 @@ async fn pagina(State(estado): State<Estado>, headers: HeaderMap) -> Response {
     let cabeceras = headers.clone();
     match tokio::task::spawn_blocking(move || {
         let mut conexion = Conexion::abrir(base)?;
+        let id_empresa = conexion.exec_first::<u64,_>("SELECT id_empresa FROM users WHERE id=? AND activo AND id_empresa IS NOT NULL",(id,))?;
+        if id_empresa.is_none() && crate::modulos::saas::datos::es_cuenta(&mut conexion,id)? {
+            return Ok(Some(redireccion_web(crate::modulos::saas::RUTA)));
+        }
+        if let Some(empresa)=id_empresa {
+            if !crate::modulos::saas::datos::empresa_vigente(&mut conexion,empresa)? {
+                if crate::modulos::saas::datos::es_cuenta(&mut conexion,id)? || crate::modulos::saas::datos::es_secundaria(&mut conexion,id)? {
+                    return Ok(Some(redireccion_web(crate::modulos::saas::RUTA)));
+                }
+                return Ok(Some((StatusCode::FORBIDDEN, vista_acceso::pagina(idioma,"Suscripción vencida", "<h1>Suscripción vencida</h1><p>Contacta al administrador de tu empresa para renovar el acceso.</p><form method=\"post\" action=\"/logout\"><button class=\"btn btn-primary\">Cerrar sesión</button></form>", "")).into_response()));
+            }
+        }
         let Some(cuenta) = Cuenta::cargar(&mut conexion, id)? else {
             return Ok(None);
         };
@@ -763,7 +780,11 @@ async fn ingresar(State(estado): State<Estado>, headers: HeaderMap, req: Request
             if hash.starts_with("$2y$") { hash.as_str() } else { hash_anonimo.as_ref() }
         });
         let valida = crate::credenciales::coincide(&clave, hash);
-        Ok::<_, mysql::Error>(cuenta.filter(|(_, hash, _)| valida && hash.starts_with("$2y$")))
+        let cuenta=cuenta.filter(|(_, hash, _)| valida && hash.starts_with("$2y$"));
+        if let Some((id,_,_))=&cuenta {
+            if crate::modulos::saas::datos::es_secundaria(&mut db,*id)? {return Ok::<_,mysql::Error>(None);}
+        }
+        Ok::<_, mysql::Error>(cuenta)
     }).await;
     let (id, cambio_pendiente) = match resultado {
         Ok(Ok(Some((id, _, cambio_pendiente)))) => (id, cambio_pendiente),
@@ -894,7 +915,7 @@ fn vista_cambio(estado: StatusCode, idioma: &str, error: Option<ErrorClave>) -> 
         .into_response()
 }
 
-fn emitir_sesion(
+pub(crate) fn emitir_sesion(
     estado: &Estado,
     headers: &HeaderMap,
     id: u64,
@@ -1155,6 +1176,7 @@ mod pruebas {
             mantenimiento: Default::default(),
             vicky: Default::default(),
             correo: Default::default(),
+            registro: Default::default(),
             infraestructura_http: Default::default(),
             host: "127.0.0.1:8083".into(),
             origen: "http://127.0.0.1:8083".into(),

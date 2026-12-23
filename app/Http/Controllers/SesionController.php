@@ -108,6 +108,12 @@ final class SesionController extends Controller
         }
 
         RateLimiter::clear($llave);
+        if ((Schema::hasTable('saas_empresas') || Schema::hasView('saas_empresas')) && DB::table('saas_empresas')->where('id_usuario_empresa', $request->user()->id)->whereColumn('id_cuenta', '<>', 'id_usuario_empresa')->exists()) {
+            Auth::logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+            throw ValidationException::withMessages(['email' => 'Ingresa con la cuenta titular de la empresa.']);
+        }
         $request->session()->regenerate();
 
         if ($request->user()->debe_cambiar_clave) {

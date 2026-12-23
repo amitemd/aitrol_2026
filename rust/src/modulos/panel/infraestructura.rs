@@ -85,6 +85,12 @@ impl Cuenta {
         else {
             return Ok(None);
         };
+        if let Some(id_empresa)=id_empresa_activa {
+            if !crate::modulos::saas::datos::empresa_vigente(db,id_empresa)? {return Ok(None);}
+        }
+        let titular=crate::modulos::saas::datos::titular_secundario(db,id)?;
+        if titular.is_none() && crate::modulos::saas::datos::es_secundaria(db,id)? {return Ok(None);}
+        let (nombre,correo)=titular.map(|(_,nombre,correo)|(nombre,correo)).unwrap_or((nombre,correo));
         let usuario = UsuarioAutenticado {
             id,
             id_empresa,
@@ -123,6 +129,9 @@ impl Cuenta {
     }
 
     pub(crate) fn permiso(&self, opcion: &str, accion: &str) -> bool {
+        if opcion == "configuracion.personas.importaciones" || opcion.starts_with("configuracion.personas.importaciones.") {
+            return self.empresa.is_some() && self.es_global();
+        }
         if matches!(opcion, "disenador-formularios.index" | "formularios-dinamicos.index") {
             return matches!(accion, "leer" | "escribir" | "actualizar")
                 && self.empresa.is_some() && (self.es_global() || self.sistemas);

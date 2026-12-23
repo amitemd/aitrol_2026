@@ -12,6 +12,7 @@ use std::{
 use serde_json::{Map, Value};
 
 use crate::modulos::configuracion::importaciones::archivo;
+use crate::persistencia::{Conexion, Consulta as _};
 
 pub(crate) const PROVINCIAS: [&str; 24] = [
     "Azuay",
@@ -460,6 +461,87 @@ fn abrir_indice(ruta: &Path) -> io::Result<(File, u64)> {
     Ok((archivo, cantidad))
 }
 
+/// Conserva el directorio global existente y agrega los contribuyentes nuevos por lotes.
+fn sincronizar_personas(db: &mut Conexion, dir: &Path, provincia: &str) -> io::Result<u64> {
+    let (archivo, cantidad) = abrir_indice(&indice(dir, provincia))?;
+    let mut archivo = BufReader::new(archivo);
+    let mut procesados = 0;
+    while procesados < cantidad {
+        let filas = (cantidad - procesados).min(1000);
+        archivo.seek(SeekFrom::Start(CABECERA + procesados * ENTRADA))?;
+        let mut entradas = vec![0; (filas * ENTRADA) as usize];
+        archivo.read_exact(&mut entradas)?;
+        let mut valores = Vec::with_capacity(filas as usize * 5);
+        let mut posicion = CABECERA + (procesados + filas) * ENTRADA;
+        for entrada in entradas.chunks_exact(ENTRADA as usize) {
+            let ruc = u64::from_le_bytes(entrada[..8].try_into().unwrap());
+            let offset = u64::from_le_bytes(entrada[8..].try_into().unwrap());
+            if offset < CABECERA + cantidad * ENTRADA || ruc >= 10_000_000_000_000 {
+                return Err(invalido("Entrada inválida en el índice del catastro."));
+            }
+            if posicion != offset {
+                archivo.seek(SeekFrom::Start(offset))?;
+            }
+            let mut largo = [0; 4];
+            archivo.read_exact(&mut largo)?;
+            let largo = u32::from_le_bytes(largo);
+            if largo > MAX_REGISTRO {
+                return Err(invalido("El registro del catastro supera el límite."));
+            }
+            let mut datos = vec![0; largo as usize];
+            archivo.read_exact(&mut datos)?;
+            posicion = offset + 4 + u64::from(largo);
+            let datos: Value = serde_json::from_slice(&datos)?;
+            let nombre = datos["razon_social"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| invalido("El registro del catastro carece de razón social."))?;
+            let nombre = nombre.chars().take(255).collect::<String>();
+            let direccion = datos["direccion"]
+                .as_str()
+                .map(|s| s.chars().take(255).collect::<String>());
+            valores.extend([
+                mysql::Value::from(format!("{ruc:013}")),
+                mysql::Value::from(nombre.clone()),
+                mysql::Value::from(direccion.clone()),
+                mysql::Value::from(nombre),
+                mysql::Value::from(direccion),
+            ]);
+        }
+        let grupo = "(2,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)";
+        let conflicto = db.sql(
+            "ON DUPLICATE KEY UPDATE
+                updated_at=IF(nombre_catastro_sri IS NOT NULL AND (NOT (nombre_catastro_sri <=> VALUES(nombre_catastro_sri)) OR NOT (direccion_catastro_sri <=> VALUES(direccion_catastro_sri))),CURRENT_TIMESTAMP,updated_at),
+                nombre=IF(nombre_catastro_sri IS NOT NULL AND nombre=nombre_catastro_sri,VALUES(nombre),nombre),
+                direccion=IF(nombre_catastro_sri IS NOT NULL AND direccion <=> direccion_catastro_sri,VALUES(direccion),direccion),
+                direccion_catastro_sri=IF(nombre_catastro_sri IS NOT NULL,VALUES(direccion_catastro_sri),direccion_catastro_sri),
+                nombre_catastro_sri=IF(nombre_catastro_sri IS NOT NULL,VALUES(nombre_catastro_sri),nombre_catastro_sri)",
+            "ON CONFLICT (id_tipo_identificacion,identificacion) DO UPDATE SET
+                nombre=CASE WHEN personas.nombre=personas.nombre_catastro_sri THEN EXCLUDED.nombre ELSE personas.nombre END,
+                direccion=CASE WHEN personas.direccion IS NOT DISTINCT FROM personas.direccion_catastro_sri THEN EXCLUDED.direccion ELSE personas.direccion END,
+                nombre_catastro_sri=EXCLUDED.nombre_catastro_sri,
+                direccion_catastro_sri=EXCLUDED.direccion_catastro_sri,
+                updated_at=CURRENT_TIMESTAMP
+                WHERE personas.nombre_catastro_sri IS NOT NULL AND
+                    (personas.nombre_catastro_sri IS DISTINCT FROM EXCLUDED.nombre_catastro_sri OR
+                     personas.direccion_catastro_sri IS DISTINCT FROM EXCLUDED.direccion_catastro_sri)",
+        );
+        let sql = format!(
+            "INSERT INTO personas (id_tipo_identificacion,identificacion,nombre,direccion,nombre_catastro_sri,direccion_catastro_sri,created_at,updated_at) VALUES {} {conflicto}",
+            vec![grupo; filas as usize].join(",")
+        );
+        db.exec_drop(&sql, mysql::Params::Positional(valores))
+            .map_err(io::Error::other)?;
+        procesados += filas;
+    }
+    Ok(procesados)
+}
+
+fn conexion_personas(raiz: &Path) -> io::Result<Conexion> {
+    let perfil = crate::nativo::leer_perfil(&crate::nativo::perfil_local(raiz))?;
+    Conexion::abrir(crate::nativo::configurar_base(&perfil)?).map_err(io::Error::other)
+}
+
 fn buscar_indice(archivo: &mut File, cantidad: u64, numero: u64) -> io::Result<Option<Value>> {
     let (mut inicio, mut fin) = (0, cantidad);
     while inicio < fin {
@@ -633,7 +715,9 @@ pub(crate) fn ejecutar(argumentos: impl Iterator<Item = OsString>) -> io::Result
     match argumentos.as_slice() {
         [accion] if accion == "consultar" => {
             let entrada: Value = serde_json::from_reader(io::stdin().lock().take(1024))?;
-            let ruc = entrada["ruc"].as_str().and_then(ruc_consulta)
+            let ruc = entrada["ruc"]
+                .as_str()
+                .and_then(ruc_consulta)
                 .ok_or_else(|| invalido("Escribe exactamente 10 o 13 dígitos numéricos."))?;
             println!("{}", consultar_json(&dir, &ruc)?);
         }
@@ -666,22 +750,43 @@ pub(crate) fn ejecutar(argumentos: impl Iterator<Item = OsString>) -> io::Result
         }
         [accion, nombre, ruta] if accion == "cargar" => {
             let provincia = provincia(&nombre.to_string_lossy())?;
+            let mut db = conexion_personas(&raiz)?;
             let (registros, omitidos) = cargar(&dir, provincia, Path::new(ruta))?;
             println!("{provincia}: {registros} RUC cargados, {omitidos} filas omitidas.");
+            let total = sincronizar_personas(&mut db, &dir, provincia)?;
+            println!("{provincia}: {total} RUC sincronizados con Personas.");
         }
-        [accion, nombres @ ..] if accion == "actualizar" && nombres.len() <= 1 => {
+        [accion, nombres @ ..]
+            if (accion == "actualizar" || accion == "sincronizar-personas")
+                && nombres.len() <= 1 =>
+        {
             let provincias = if let Some(nombre) = nombres.first() {
                 vec![provincia(&nombre.to_string_lossy())?]
             } else {
                 PROVINCIAS.to_vec()
             };
+            let mut db = conexion_personas(&raiz)?;
             let mut pendientes = Vec::new();
             for provincia in provincias {
-                println!("Descargando catastro de {}...", provincia.replace('_', " "));
-                match descargar(&dir, provincia) {
-                    Ok((registros, omitidos)) => {
-                        println!("Listo: {registros} RUC, {omitidos} filas omitidas.")
+                if accion == "actualizar" {
+                    println!("Descargando catastro de {}...", provincia.replace('_', " "));
+                    match descargar(&dir, provincia) {
+                        Ok((registros, omitidos)) => {
+                            println!("Listo: {registros} RUC, {omitidos} filas omitidas.")
+                        }
+                        Err(error) => {
+                            eprintln!("{provincia}: {error}");
+                            pendientes.push(provincia);
+                            continue;
+                        }
                     }
+                }
+                println!(
+                    "Sincronizando Personas de {}...",
+                    provincia.replace('_', " ")
+                );
+                match sincronizar_personas(&mut db, &dir, provincia) {
+                    Ok(total) => println!("Listo: {total} RUC sincronizados con Personas."),
                     Err(error) => {
                         eprintln!("{provincia}: {error}");
                         pendientes.push(provincia);
@@ -690,14 +795,14 @@ pub(crate) fn ejecutar(argumentos: impl Iterator<Item = OsString>) -> io::Result
             }
             if !pendientes.is_empty() {
                 return Err(io::Error::other(format!(
-                    "No se actualizaron: {}. Puedes reintentar cada provincia.",
+                    "No se completaron: {}. Puedes reintentar con sincronizar-personas para los archivos ya descargados.",
                     pendientes.join(", ")
                 )));
             }
         }
         [] | [_] if argumentos.is_empty() || argumentos[0] == "ayuda" => {
             println!(
-                "aitrol catastro-sri actualizar [provincia]\naitrol catastro-sri cargar provincia archivo.zip\naitrol catastro-sri estado\naitrol catastro-sri consultar (JSON por entrada estándar)"
+                "aitrol catastro-sri actualizar [provincia]\naitrol catastro-sri cargar provincia archivo.zip\naitrol catastro-sri sincronizar-personas [provincia]\naitrol catastro-sri estado\naitrol catastro-sri consultar (JSON por entrada estándar)"
             );
         }
         _ => return Err(invalido("Usa: aitrol catastro-sri ayuda")),
@@ -708,6 +813,59 @@ pub(crate) fn ejecutar(argumentos: impl Iterator<Item = OsString>) -> io::Result
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    #[ignore = "requiere PostgreSQL aitrol_pruebas descartable"]
+    fn sincronizacion_personas_actualiza_catastro_y_conserva_datos_manuales() {
+        let perfil = PathBuf::from(std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap());
+        let valores = crate::nativo::leer_perfil(&perfil).unwrap();
+        assert_eq!(valores["DB_DATABASE"], "aitrol_pruebas");
+        let mut db = Conexion::abrir(crate::nativo::configurar_base(&valores).unwrap()).unwrap();
+        db.exec_drop("CREATE TEMP TABLE personas (id_tipo_identificacion bigint NOT NULL, identificacion varchar(30) NOT NULL,
+            nombre varchar(255) NOT NULL, direccion varchar(255), nombre_catastro_sri varchar(255), direccion_catastro_sri varchar(255),
+            created_at timestamp, updated_at timestamp, UNIQUE (id_tipo_identificacion,identificacion))", ()).unwrap();
+        db.exec_drop("INSERT INTO personas (id_tipo_identificacion,identificacion,nombre) VALUES (2,'1790000000001','PERSONA EXISTENTE')", ()).unwrap();
+        let dir = temporal(&std::env::temp_dir(), "aitrol-personas-catastro").unwrap();
+        fs::create_dir(&dir).unwrap();
+        let origen = dir.join("catastro.txt");
+        fs::write(&origen, "NUMERO_RUC|RAZON_SOCIAL|DIRECCION_COMPLETA\n0912345678001|ORIGINAL|CALLE 1\n1790000000001|SRI|CALLE 2\n").unwrap();
+        cargar(&dir, "Guayas", &origen).unwrap();
+        assert_eq!(sincronizar_personas(&mut db, &dir, "Guayas").unwrap(), 2);
+        assert_eq!(sincronizar_personas(&mut db, &dir, "Guayas").unwrap(), 2);
+        assert_eq!(
+            db.exec_first::<u64, _>("SELECT COUNT(*) FROM personas", ())
+                .unwrap(),
+            Some(2)
+        );
+        assert_eq!(
+            db.exec_first::<String, _>(
+                "SELECT nombre FROM personas WHERE identificacion='1790000000001'",
+                ()
+            )
+            .unwrap()
+            .as_deref(),
+            Some("PERSONA EXISTENTE")
+        );
+        db.exec_drop("UPDATE personas SET direccion='DIRECCION CONFIRMADA' WHERE identificacion='0912345678001'", ()).unwrap();
+        fs::write(
+            &origen,
+            "NUMERO_RUC|RAZON_SOCIAL|DIRECCION_COMPLETA\n0912345678001|ACTUALIZADO|CALLE 3\n",
+        )
+        .unwrap();
+        cargar(&dir, "Guayas", &origen).unwrap();
+        assert_eq!(sincronizar_personas(&mut db, &dir, "Guayas").unwrap(), 1);
+        assert_eq!(
+            db.exec_first::<(String, String), _>(
+                "SELECT nombre,direccion FROM personas WHERE identificacion='0912345678001'",
+                ()
+            )
+            .unwrap(),
+            Some(("ACTUALIZADO".into(), "DIRECCION CONFIRMADA".into()))
+        );
+        fs::remove_file(indice(&dir, "Guayas")).unwrap();
+        fs::remove_file(origen).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn consulta_admite_cedula_y_ruc_sin_perder_ceros() {
@@ -736,21 +894,41 @@ mod pruebas {
         let dir = temporal(&std::env::temp_dir(), "aitrol-catastro-incompleto").unwrap();
         fs::create_dir(&dir).unwrap();
         let origen = dir.join("catastro.txt");
-        fs::write(&origen, "NUMERO_RUC|RAZON_SOCIAL\n0912345678001|EMPRESA DE PRUEBA\n").unwrap();
+        fs::write(
+            &origen,
+            "NUMERO_RUC|RAZON_SOCIAL\n0912345678001|EMPRESA DE PRUEBA\n",
+        )
+        .unwrap();
         cargar(&dir, "Guayas", &origen).unwrap();
         fs::write(indice(&dir, "Azuay"), b"AITRUC00").unwrap();
-        let corrupto = Registro { prioridad: (0, 1), datos: b"json invalido".to_vec() };
-        escribir_indice(&indice(&dir, "Pichincha"), [(912_345_678_001u64, corrupto)].into()).unwrap();
+        let corrupto = Registro {
+            prioridad: (0, 1),
+            datos: b"json invalido".to_vec(),
+        };
+        escribir_indice(
+            &indice(&dir, "Pichincha"),
+            [(912_345_678_001u64, corrupto)].into(),
+        )
+        .unwrap();
 
         let encontrado = consultar_json(&dir, "0912345678001").unwrap();
         assert_eq!(encontrado["estado"], "encontrado");
-        assert_eq!(encontrado["datos"]["campos"]["razon_social"], "EMPRESA DE PRUEBA");
+        assert_eq!(
+            encontrado["datos"]["campos"]["razon_social"],
+            "EMPRESA DE PRUEBA"
+        );
         assert_eq!(encontrado["provincias"], 1);
-        assert_eq!(encontrado["provincias_con_error"], serde_json::json!(["Azuay", "Pichincha"]));
+        assert_eq!(
+            encontrado["provincias_con_error"],
+            serde_json::json!(["Azuay", "Pichincha"])
+        );
         let sin_resultado = consultar_json(&dir, "9999999999999").unwrap();
         assert_eq!(sin_resultado["estado"], "catastro_incompleto");
         assert_eq!(sin_resultado["provincias"], 2);
-        assert_eq!(sin_resultado["provincias_con_error"], serde_json::json!(["Azuay"]));
+        assert_eq!(
+            sin_resultado["provincias_con_error"],
+            serde_json::json!(["Azuay"])
+        );
 
         fs::remove_file(indice(&dir, "Guayas")).unwrap();
         fs::remove_file(indice(&dir, "Pichincha")).unwrap();
@@ -767,7 +945,10 @@ mod pruebas {
         let dir = temporal(&std::env::temp_dir(), "aitrol-catastro-prueba").unwrap();
         fs::create_dir(&dir).unwrap();
         let origen = dir.join("catastro.txt");
-        assert_eq!(consultar_json(&dir, "1790000000001").unwrap()["estado"], "sin_catastro");
+        assert_eq!(
+            consultar_json(&dir, "1790000000001").unwrap()["estado"],
+            "sin_catastro"
+        );
         let encabezado = "NUMERO_RUC|RAZON_SOCIAL|CODIGO_JURISDICCION|ESTADO_CONTRIBUYENTE|CLASE_CONTRIBUYENTE|FECHA_INICIO_ACTIVIDADES|FECHA_ACTUALIZACION|FECHA_SUSPENSION_DEFINITIVA|FECHA_REINICIO_ACTIVIDADES|OBLIGADO|TIPO_CONTRIBUYENTE|NUMERO_ESTABLECIMIENTO|NOMBRE_FANTASIA_COMERCIAL|ESTADO_ESTABLECIMIENTO|DESCRIPCION_PROVINCIA_EST|DESCRIPCION_CANTON_EST|DESCRIPCION_PARROQUIA_EST|CODIGO_CIIU|ACTIVIDAD_ECONOMICA|AGENTE_RETENCION|ESPECIAL";
         let contenido = format!(
             "{encabezado}\n1790000000001|EMPRESA DE PRUEBA|09|ACTIVO|GENERAL||2026-08-01|||SI|SOCIEDAD|002|SUCURSAL|CERRADO|GUAYAS|GUAYAQUIL|CENTRO|G4610|COMERCIO|NO|NO\n0912345678001|ANA PRUEBA|09|ACTIVO|GENERAL|||||NO|PERSONA NATURAL|001|TIENDA|ABIERTO|GUAYAS|GUAYAQUIL|CENTRO|G4610|VENTAS|NO|NO\n1790000000001|EMPRESA DE PRUEBA|09|ACTIVO|GENERAL||2026-08-01|||SI|SOCIEDAD|001|PRUEBA COMERCIAL|ABIERTO|GUAYAS|GUAYAQUIL|CENTRO|G4610|COMERCIO|NO|NO\n"
@@ -776,8 +957,14 @@ mod pruebas {
         assert_eq!(cargar(&dir, "Guayas", &origen).unwrap(), (2, 0));
         let respuesta = consultar_json(&dir, "1790000000001").unwrap();
         assert_eq!(respuesta["estado"], "encontrado");
-        assert_eq!(respuesta["datos"]["campos"]["razon_social"], "EMPRESA DE PRUEBA");
-        assert_eq!(consultar_json(&dir, "0999999999001").unwrap()["estado"], "no_encontrado");
+        assert_eq!(
+            respuesta["datos"]["campos"]["razon_social"],
+            "EMPRESA DE PRUEBA"
+        );
+        assert_eq!(
+            consultar_json(&dir, "0999999999001").unwrap()["estado"],
+            "no_encontrado"
+        );
         let consulta = buscar(&dir, "1790000000001").unwrap();
         assert_eq!(consulta.provincias, 1);
         let ficha = consulta.ficha.unwrap();

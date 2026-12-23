@@ -1,0 +1,17 @@
+[Unit]
+Description=Descarga y sincroniza el catastro del SRI con Personas
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=apache
+Group=apache
+WorkingDirectory=/var/www/html/aitrol
+EnvironmentFile=-/etc/aitrol/mantenimiento.env
+ExecStart=/usr/local/bin/aitrol catastro-sri actualizar
+TimeoutStartSec=6h
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true

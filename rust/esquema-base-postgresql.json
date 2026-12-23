@@ -144,7 +144,8 @@
         "2026_12_21_105534_crear_pedidos_reservas_y_despachos_de_almacen",
         "2026_12_21_111250_crear_conteos_ciclicos_y_ajustes_de_almacen",
         "2026_12_21_113419_crear_consolidacion_financiera_multiempresa",
-        "2026_12_23_013600_crear_presupuestos_financieros"
+        "2026_12_23_013600_crear_presupuestos_financieros",
+        "2026_12_23_021808_crear_cuentas_contrataciones_aitrol"
     ],
     "tablas": [
         "af_activos",
@@ -340,6 +341,11 @@
         "tr_documentos",
         "tr_eventos",
         "tr_nomina",
+        "saas_cuentas",
+        "saas_empresas",
+        "saas_pagos",
+        "saas_planes",
+        "saas_verificaciones",
         "users"
     ],
     "ddl_antes": [
@@ -510,6 +516,8 @@
         "CREATE SEQUENCE public.\"tr_eventos_id_seq\" AS bigint INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1 NO CYCLE",
         "CREATE SEQUENCE public.\"tr_nomina_id_seq\" AS bigint INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1 NO CYCLE",
         "CREATE SEQUENCE public.\"users_id_seq\" AS bigint INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1 NO CYCLE",
+        "CREATE SEQUENCE public.\"saas_empresas_id_seq\" AS bigint INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1 NO CYCLE",
+        "CREATE SEQUENCE public.\"saas_pagos_id_seq\" AS bigint INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1 NO CYCLE",
         "CREATE TABLE public.\"af_activos\" (\n    \"id\" bigint DEFAULT nextval('af_activos_id_seq'::regclass) NOT NULL,\n    \"id_empresa\" bigint NOT NULL,\n    \"codigo\" character varying(40) NOT NULL,\n    \"nombre\" character varying(160) NOT NULL,\n    \"descripcion\" character varying(500),\n    \"marca\" character varying(80),\n    \"modelo\" character varying(80),\n    \"serie\" character varying(100),\n    \"id_subtipo\" bigint NOT NULL,\n    \"id_ubicacion\" bigint NOT NULL,\n    \"id_compra\" bigint,\n    \"id_responsable\" bigint,\n    \"fecha_adquisicion\" date NOT NULL,\n    \"inicio_depreciacion\" date,\n    \"vida_util_meses\" smallint NOT NULL,\n    \"costo\" bigint NOT NULL,\n    \"valor_residual\" bigint NOT NULL,\n    \"depreciado\" bigint DEFAULT '0'::bigint NOT NULL,\n    \"fecha_baja\" date,\n    \"id_usuario_creacion\" bigint,\n    \"id_usuario_modificacion\" bigint,\n    \"created_at\" timestamp(0) without time zone,\n    \"updated_at\" timestamp(0) without time zone,\n    \"id_sucursal\" bigint,\n    \"activo\" boolean DEFAULT true NOT NULL\n)",
         "CREATE TABLE public.\"af_catalogos\" (\n    \"id\" bigint DEFAULT nextval('af_catalogos_id_seq'::regclass) NOT NULL,\n    \"id_empresa\" bigint NOT NULL,\n    \"clase\" character varying(20) NOT NULL,\n    \"codigo\" character varying(40) NOT NULL,\n    \"nombre\" character varying(160) NOT NULL,\n    \"descripcion\" character varying(500),\n    \"id_padre\" bigint,\n    \"vida_util_meses\" smallint,\n    \"activo\" boolean DEFAULT true NOT NULL,\n    \"id_usuario_creacion\" bigint,\n    \"id_usuario_modificacion\" bigint,\n    \"created_at\" timestamp(0) without time zone,\n    \"updated_at\" timestamp(0) without time zone\n)",
         "CREATE TABLE public.\"af_depreciaciones\" (\n    \"id\" bigint DEFAULT nextval('af_depreciaciones_id_seq'::regclass) NOT NULL,\n    \"id_empresa\" bigint NOT NULL,\n    \"id_activo\" bigint NOT NULL,\n    \"periodo\" date NOT NULL,\n    \"importe\" bigint NOT NULL,\n    \"acumulado\" bigint NOT NULL,\n    \"valor_libros\" bigint NOT NULL,\n    \"id_usuario_creacion\" bigint,\n    \"id_usuario_modificacion\" bigint,\n    \"created_at\" timestamp(0) without time zone,\n    \"updated_at\" timestamp(0) without time zone\n)",
@@ -675,7 +683,7 @@
         "CREATE TABLE public.\"permisos\" (\n    \"id\" bigint DEFAULT nextval('permisos_id_seq'::regclass) NOT NULL,\n    \"opcion\" character varying(120) NOT NULL,\n    \"accion\" character varying(20) NOT NULL,\n    \"id_empresa\" bigint\n)",
         "CREATE TABLE public.\"persona_perfiles_clinicos\" (\n    \"id_empresa\" bigint NOT NULL,\n    \"id_persona\" bigint NOT NULL,\n    \"id_usuario\" bigint NOT NULL,\n    \"contenido\" text NOT NULL,\n    \"revision\" bigint NOT NULL,\n    \"created_at\" timestamp(0) without time zone,\n    \"updated_at\" timestamp(0) without time zone\n)",
         "CREATE TABLE public.\"personal_access_tokens\" (\n    \"id\" bigint DEFAULT nextval('personal_access_tokens_id_seq'::regclass) NOT NULL,\n    \"tokenable_type\" character varying(255) NOT NULL,\n    \"tokenable_id\" bigint NOT NULL,\n    \"name\" text NOT NULL,\n    \"token\" character varying(64) NOT NULL,\n    \"abilities\" text,\n    \"last_used_at\" timestamp(0) without time zone,\n    \"expires_at\" timestamp(0) without time zone,\n    \"created_at\" timestamp(0) without time zone,\n    \"updated_at\" timestamp(0) without time zone,\n    \"id_empresa\" bigint\n)",
-        "CREATE TABLE public.\"personas\" (\n    \"id\" bigint DEFAULT nextval('personas_id_seq'::regclass) NOT NULL,\n    \"identificacion\" character varying(30),\n    \"id_tipo_identificacion\" bigint,\n    \"nombre\" character varying(255) NOT NULL,\n    \"apellido\" character varying(100),\n    \"telefono\" character varying(100),\n    \"celular\" character varying(100),\n    \"direccion\" character varying(255),\n    \"id_ciudad\" bigint,\n    \"email\" character varying(500),\n    \"observacion\" text,\n    \"fecha_nacimiento\" date,\n    \"urbanizacion\" character varying(100),\n    \"etapa\" character varying(100),\n    \"manzana\" character varying(100),\n    \"villa\" character varying(100),\n    \"referencia\" text,\n    \"foto\" character varying(255),\n    \"id_usuario_creacion\" bigint,\n    \"id_usuario_modificacion\" bigint,\n    \"created_at\" timestamp(0) without time zone,\n    \"updated_at\" timestamp(0) without time zone,\n    \"id_ciudad_anterior\" bigint,\n    \"primer_nombre\" character varying(80),\n    \"segundo_nombre\" character varying(80),\n    \"primer_apellido\" character varying(50),\n    \"segundo_apellido\" character varying(50)\n)",
+        "CREATE TABLE public.\"personas\" (\n    \"id\" bigint DEFAULT nextval('personas_id_seq'::regclass) NOT NULL,\n    \"identificacion\" character varying(30),\n    \"id_tipo_identificacion\" bigint,\n    \"nombre\" character varying(255) NOT NULL,\n    \"apellido\" character varying(100),\n    \"telefono\" character varying(100),\n    \"celular\" character varying(100),\n    \"direccion\" character varying(255),\n    \"id_ciudad\" bigint,\n    \"email\" character varying(500),\n    \"observacion\" text,\n    \"fecha_nacimiento\" date,\n    \"urbanizacion\" character varying(100),\n    \"etapa\" character varying(100),\n    \"manzana\" character varying(100),\n    \"villa\" character varying(100),\n    \"referencia\" text,\n    \"foto\" character varying(255),\n    \"id_usuario_creacion\" bigint,\n    \"id_usuario_modificacion\" bigint,\n    \"created_at\" timestamp(0) without time zone,\n    \"updated_at\" timestamp(0) without time zone,\n    \"id_ciudad_anterior\" bigint,\n    \"primer_nombre\" character varying(80),\n    \"segundo_nombre\" character varying(80),\n    \"primer_apellido\" character varying(50),\n    \"segundo_apellido\" character varying(50),\n    \"nombre_catastro_sri\" character varying(255),\n    \"direccion_catastro_sri\" character varying(255)\n)",
         "CREATE TABLE public.\"personas_importaciones\" (\n    \"id\" uuid NOT NULL,\n    \"id_usuario\" bigint,\n    \"archivo\" character varying(255) NOT NULL,\n    \"estado\" character varying(20) DEFAULT 'pendiente'::character varying NOT NULL,\n    \"total\" integer DEFAULT 0 NOT NULL,\n    \"procesadas\" integer DEFAULT 0 NOT NULL,\n    \"importadas\" integer DEFAULT 0 NOT NULL,\n    \"existentes\" integer DEFAULT 0 NOT NULL,\n    \"omitidas\" integer DEFAULT 0 NOT NULL,\n    \"procesadas_inicio\" integer DEFAULT 0 NOT NULL,\n    \"error\" character varying(255),\n    \"inicio_progreso\" timestamp(0) without time zone,\n    \"created_at\" timestamp(0) without time zone,\n    \"updated_at\" timestamp(0) without time zone\n)",
         "CREATE TABLE public.\"pr_costos\" (\n    \"id\" bigint DEFAULT nextval('pr_costos_id_seq'::regclass) NOT NULL,\n    \"id_empresa\" bigint NOT NULL,\n    \"id_proyecto\" bigint NOT NULL,\n    \"id_tiempo\" bigint,\n    \"id_fuente_asiento\" bigint NOT NULL,\n    \"id_fuente_linea\" bigint NOT NULL,\n    \"id_cuenta_proyecto\" bigint NOT NULL,\n    \"id_asiento\" bigint,\n    \"id_asiento_reversa\" bigint,\n    \"fecha\" date NOT NULL,\n    \"tipo\" character varying(20) NOT NULL,\n    \"importe\" bigint NOT NULL,\n    \"motivo\" character varying(250) NOT NULL,\n    \"clave_operacion\" uuid NOT NULL,\n    \"huella\" character varying(64) NOT NULL,\n    \"creado_por\" bigint NOT NULL,\n    \"revertido_at\" timestamp(0) without time zone,\n    \"revertido_por\" bigint,\n    \"motivo_reversion\" character varying(250),\n    \"created_at\" timestamp(0) without time zone,\n    \"updated_at\" timestamp(0) without time zone\n)",
         "CREATE TABLE public.\"pr_eventos\" (\n    \"id\" bigint DEFAULT nextval('pr_eventos_id_seq'::regclass) NOT NULL,\n    \"id_empresa\" bigint NOT NULL,\n    \"id_proyecto\" bigint NOT NULL,\n    \"entidad\" character varying(24) NOT NULL,\n    \"id_entidad\" bigint NOT NULL,\n    \"accion\" character varying(24) NOT NULL,\n    \"motivo\" character varying(250),\n    \"datos\" json,\n    \"id_usuario\" bigint NOT NULL,\n    \"created_at\" timestamp(0) without time zone,\n    \"updated_at\" timestamp(0) without time zone\n)",
@@ -703,6 +711,11 @@
         "CREATE TABLE public.\"tr_documentos\" (\n    \"id\" bigint DEFAULT nextval('tr_documentos_id_seq'::regclass) NOT NULL,\n    \"id_empresa\" bigint NOT NULL,\n    \"id_declaracion\" bigint NOT NULL,\n    \"tipo\" character varying(14) NOT NULL,\n    \"nombre\" character varying(180) NOT NULL,\n    \"archivo\" character varying(255) NOT NULL,\n    \"extension\" character varying(8) NOT NULL,\n    \"sha256\" character varying(64) NOT NULL,\n    \"bytes\" bigint NOT NULL,\n    \"id_usuario_creacion\" bigint,\n    \"id_usuario_modificacion\" bigint,\n    \"created_at\" timestamp(0) without time zone,\n    \"updated_at\" timestamp(0) without time zone\n)",
         "CREATE TABLE public.\"tr_eventos\" (\n    \"id\" bigint DEFAULT nextval('tr_eventos_id_seq'::regclass) NOT NULL,\n    \"id_empresa\" bigint NOT NULL,\n    \"id_declaracion\" bigint NOT NULL,\n    \"accion\" character varying(24) NOT NULL,\n    \"detalle\" character varying(250),\n    \"id_usuario_creacion\" bigint,\n    \"id_usuario_modificacion\" bigint,\n    \"created_at\" timestamp(0) without time zone,\n    \"updated_at\" timestamp(0) without time zone\n)",
         "CREATE TABLE public.\"tr_nomina\" (\n    \"id\" bigint DEFAULT nextval('tr_nomina_id_seq'::regclass) NOT NULL,\n    \"id_empresa\" bigint NOT NULL,\n    \"ejercicio\" smallint NOT NULL,\n    \"identificacion\" character varying(30) NOT NULL,\n    \"nombre\" character varying(180) NOT NULL,\n    \"ingresos_gravados\" bigint NOT NULL,\n    \"ingresos_exentos\" bigint NOT NULL,\n    \"aporte_personal\" bigint NOT NULL,\n    \"retencion\" bigint NOT NULL,\n    \"id_usuario_creacion\" bigint,\n    \"id_usuario_modificacion\" bigint,\n    \"created_at\" timestamp(0) without time zone,\n    \"updated_at\" timestamp(0) without time zone\n)",
+        "CREATE TABLE public.\"saas_cuentas\" (\n    \"id_usuario\" bigint NOT NULL,\n    \"correo_verificado\" character varying(255) NOT NULL,\n    \"verificado_at\" timestamp(0) without time zone NOT NULL,\n    \"created_at\" timestamp(0) without time zone,\n    \"updated_at\" timestamp(0) without time zone\n)",
+        "CREATE TABLE public.\"saas_empresas\" (\n    \"id\" bigint DEFAULT nextval('saas_empresas_id_seq'::regclass) NOT NULL,\n    \"id_cuenta\" bigint NOT NULL,\n    \"id_empresa\" bigint,\n    \"id_usuario_empresa\" bigint,\n    \"ruc\" character varying(13) NOT NULL,\n    \"razon_social\" character varying(160) NOT NULL,\n    \"nombre_comercial\" character varying(160),\n    \"email\" character varying(254),\n    \"telefono\" character varying(30),\n    \"direccion\" character varying(255),\n    \"vence_el\" date,\n    \"created_at\" timestamp(0) without time zone,\n    \"updated_at\" timestamp(0) without time zone\n)",
+        "CREATE TABLE public.\"saas_pagos\" (\n    \"id\" bigint DEFAULT nextval('saas_pagos_id_seq'::regclass) NOT NULL,\n    \"id_saas_empresa\" bigint NOT NULL,\n    \"referencia\" character varying(64) NOT NULL,\n    \"plan\" character varying(16) NOT NULL,\n    \"meses\" smallint NOT NULL,\n    \"monto\" bigint NOT NULL,\n    \"gravado\" bigint NOT NULL,\n    \"impuesto\" bigint NOT NULL,\n    \"correo\" character varying(255) NOT NULL,\n    \"modo\" character varying(10) NOT NULL,\n    \"id_pago\" character varying(32),\n    \"transaccion\" bigint,\n    \"estado\" character varying(24) DEFAULT 'pendiente'::character varying NOT NULL,\n    \"ultima_consulta\" bigint DEFAULT '0'::bigint NOT NULL,\n    \"aplicado_at\" timestamp(0) without time zone,\n    \"vence_el\" date,\n    \"created_at\" timestamp(0) without time zone,\n    \"updated_at\" timestamp(0) without time zone\n)",
+        "CREATE TABLE public.\"saas_planes\" (\n    \"codigo\" character varying(16) NOT NULL,\n    \"meses\" smallint NOT NULL,\n    \"monto\" bigint NOT NULL,\n    \"gravado\" bigint DEFAULT '0'::bigint NOT NULL,\n    \"impuesto\" bigint DEFAULT '0'::bigint NOT NULL,\n    \"activo\" boolean DEFAULT false NOT NULL,\n    \"actualizado_por\" bigint NOT NULL,\n    \"created_at\" timestamp(0) without time zone,\n    \"updated_at\" timestamp(0) without time zone\n)",
+        "CREATE TABLE public.\"saas_verificaciones\" (\n    \"correo\" character varying(255) NOT NULL,\n    \"id_usuario\" bigint,\n    \"nombre\" character varying(160),\n    \"clave\" character varying(255),\n    \"desafio\" character varying(64) NOT NULL,\n    \"codigo_hash\" character varying(255) NOT NULL,\n    \"vence\" bigint NOT NULL,\n    \"enviado\" bigint NOT NULL,\n    \"ventana\" bigint NOT NULL,\n    \"envios\" smallint DEFAULT '1'::smallint NOT NULL,\n    \"intentos\" smallint DEFAULT '0'::smallint NOT NULL\n)",
         "CREATE TABLE public.\"users\" (\n    \"id\" bigint DEFAULT nextval('users_id_seq'::regclass) NOT NULL,\n    \"name\" character varying(255) NOT NULL,\n    \"email\" character varying(255) NOT NULL,\n    \"email_verified_at\" timestamp(0) without time zone,\n    \"password\" character varying(255) NOT NULL,\n    \"remember_token\" character varying(100),\n    \"created_at\" timestamp(0) without time zone,\n    \"updated_at\" timestamp(0) without time zone,\n    \"is_admin\" boolean DEFAULT false NOT NULL,\n    \"id_persona\" bigint,\n    \"id_empresa\" bigint,\n    \"foto\" character varying(255),\n    \"is_admin_global\" boolean DEFAULT false NOT NULL,\n    \"activo\" boolean DEFAULT true NOT NULL,\n    \"debe_cambiar_clave\" boolean DEFAULT false NOT NULL,\n    \"id_especialidad_ambulatoria\" bigint\n)",
         "ALTER SEQUENCE public.\"af_activos_id_seq\" OWNED BY public.\"af_activos\".\"id\"",
         "ALTER SEQUENCE public.\"af_catalogos_id_seq\" OWNED BY public.\"af_catalogos\".\"id\"",
@@ -870,10 +883,27 @@
         "ALTER SEQUENCE public.\"tr_documentos_id_seq\" OWNED BY public.\"tr_documentos\".\"id\"",
         "ALTER SEQUENCE public.\"tr_eventos_id_seq\" OWNED BY public.\"tr_eventos\".\"id\"",
         "ALTER SEQUENCE public.\"tr_nomina_id_seq\" OWNED BY public.\"tr_nomina\".\"id\"",
+        "ALTER SEQUENCE public.\"saas_empresas_id_seq\" OWNED BY public.\"saas_empresas\".\"id\"",
+        "ALTER SEQUENCE public.\"saas_pagos_id_seq\" OWNED BY public.\"saas_pagos\".\"id\"",
         "ALTER SEQUENCE public.\"users_id_seq\" OWNED BY public.\"users\".\"id\""
     ],
     "ddl_despues": [
         "ALTER TABLE public.\"af_activos\" ADD CONSTRAINT \"af_activos_id_empresa_codigo_unique\" UNIQUE (id_empresa, codigo)",
+        "ALTER TABLE public.\"saas_cuentas\" ADD CONSTRAINT \"saas_cuentas_pkey\" PRIMARY KEY (id_usuario)",
+        "ALTER TABLE public.\"saas_empresas\" ADD CONSTRAINT \"saas_empresas_id_empresa_unique\" UNIQUE (id_empresa)",
+        "ALTER TABLE public.\"saas_empresas\" ADD CONSTRAINT \"saas_empresas_id_usuario_empresa_unique\" UNIQUE (id_usuario_empresa)",
+        "ALTER TABLE public.\"saas_empresas\" ADD CONSTRAINT \"saas_empresas_pkey\" PRIMARY KEY (id)",
+        "ALTER TABLE public.\"saas_empresas\" ADD CONSTRAINT \"saas_empresas_ruc_unique\" UNIQUE (ruc)",
+        "ALTER TABLE public.\"saas_pagos\" ADD CONSTRAINT \"saas_pago_transaccion_unica\" UNIQUE (modo, transaccion)",
+        "ALTER TABLE public.\"saas_pagos\" ADD CONSTRAINT \"saas_pagos_id_pago_unique\" UNIQUE (id_pago)",
+        "ALTER TABLE public.\"saas_pagos\" ADD CONSTRAINT \"saas_pagos_pkey\" PRIMARY KEY (id)",
+        "ALTER TABLE public.\"saas_pagos\" ADD CONSTRAINT \"saas_pagos_referencia_unique\" UNIQUE (referencia)",
+        "ALTER TABLE public.\"saas_planes\" ADD CONSTRAINT \"saas_planes_pkey\" PRIMARY KEY (codigo)",
+        "ALTER TABLE public.\"saas_verificaciones\" ADD CONSTRAINT \"saas_verificaciones_desafio_unique\" UNIQUE (desafio)",
+        "ALTER TABLE public.\"saas_verificaciones\" ADD CONSTRAINT \"saas_verificaciones_pkey\" PRIMARY KEY (correo)",
+        "CREATE INDEX saas_empresas_id_cuenta_index ON public.saas_empresas USING btree (id_cuenta)",
+        "CREATE INDEX saas_pagos_id_saas_empresa_estado_index ON public.saas_pagos USING btree (id_saas_empresa, estado)",
+        "CREATE INDEX saas_verificaciones_enviado_index ON public.saas_verificaciones USING btree (enviado)",
         "ALTER TABLE public.\"af_activos\" ADD CONSTRAINT \"af_activos_id_empresa_id_unique\" UNIQUE (id_empresa, id)",
         "ALTER TABLE public.\"af_activos\" ADD CONSTRAINT \"af_activos_pkey\" PRIMARY KEY (id)",
         "ALTER TABLE public.\"af_catalogos\" ADD CONSTRAINT \"af_catalogos_id_empresa_clase_codigo_unique\" UNIQUE (id_empresa, clase, codigo)",
@@ -2057,6 +2087,13 @@
         "ALTER TABLE public.\"tr_nomina\" ADD CONSTRAINT \"tr_nomina_id_usuario_modificacion_foreign\" FOREIGN KEY (id_usuario_modificacion) REFERENCES users(id) ON DELETE SET NULL",
         "ALTER TABLE public.\"users\" ADD CONSTRAINT \"users_especialidad_amb_fk\" FOREIGN KEY (id_especialidad_ambulatoria) REFERENCES amb_catalogos_agenda(id) ON DELETE SET NULL",
         "ALTER TABLE public.\"users\" ADD CONSTRAINT \"users_id_empresa_foreign\" FOREIGN KEY (id_empresa) REFERENCES erp_empresas(id) ON DELETE RESTRICT",
+        "ALTER TABLE public.\"saas_cuentas\" ADD CONSTRAINT \"saas_cuentas_id_usuario_foreign\" FOREIGN KEY (id_usuario) REFERENCES users(id) ON DELETE RESTRICT",
+        "ALTER TABLE public.\"saas_empresas\" ADD CONSTRAINT \"saas_empresas_id_cuenta_foreign\" FOREIGN KEY (id_cuenta) REFERENCES saas_cuentas(id_usuario) ON DELETE RESTRICT",
+        "ALTER TABLE public.\"saas_empresas\" ADD CONSTRAINT \"saas_empresas_id_empresa_foreign\" FOREIGN KEY (id_empresa) REFERENCES erp_empresas(id) ON DELETE RESTRICT",
+        "ALTER TABLE public.\"saas_empresas\" ADD CONSTRAINT \"saas_empresas_id_usuario_empresa_foreign\" FOREIGN KEY (id_usuario_empresa) REFERENCES users(id) ON DELETE RESTRICT",
+        "ALTER TABLE public.\"saas_pagos\" ADD CONSTRAINT \"saas_pagos_id_saas_empresa_foreign\" FOREIGN KEY (id_saas_empresa) REFERENCES saas_empresas(id) ON DELETE RESTRICT",
+        "ALTER TABLE public.\"saas_planes\" ADD CONSTRAINT \"saas_planes_actualizado_por_foreign\" FOREIGN KEY (actualizado_por) REFERENCES users(id) ON DELETE RESTRICT",
+        "ALTER TABLE public.\"saas_verificaciones\" ADD CONSTRAINT \"saas_verificaciones_id_usuario_foreign\" FOREIGN KEY (id_usuario) REFERENCES users(id) ON DELETE CASCADE",
         "ALTER TABLE public.\"users\" ADD CONSTRAINT \"users_id_persona_foreign\" FOREIGN KEY (id_persona) REFERENCES personas(id) ON DELETE RESTRICT"
     ],
     "secuencias": [
@@ -2884,7 +2921,7 @@
         },
         {
             "nombre": "migrations_id_seq",
-            "valor": 176,
+            "valor": 177,
             "utilizada": true,
             "propiedad": "public.\"migrations\".\"id\""
         },
@@ -3055,6 +3092,18 @@
             "valor": 1,
             "utilizada": false,
             "propiedad": "public.\"tr_nomina\".\"id\""
+        },
+        {
+            "nombre": "saas_empresas_id_seq",
+            "valor": 1,
+            "utilizada": false,
+            "propiedad": "public.\"saas_empresas\".\"id\""
+        },
+        {
+            "nombre": "saas_pagos_id_seq",
+            "valor": 1,
+            "utilizada": false,
+            "propiedad": "public.\"saas_pagos\".\"id\""
         },
         {
             "nombre": "users_id_seq",
@@ -22912,6 +22961,7 @@
             ["174","2026_12_21_111250_crear_conteos_ciclicos_y_ajustes_de_almacen","10"],
             ["175","2026_12_21_113419_crear_consolidacion_financiera_multiempresa","11"],
             ["176","2026_12_23_013600_crear_presupuestos_financieros","12"],
+            ["177","2026_12_23_021808_crear_cuentas_contrataciones_aitrol","13"],
             ["18","2026_11_27_020000_create_erp_proveedores_table","1"],
             ["19","2026_11_27_020100_agregar_proveedores_al_menu","1"],
             ["2","0001_01_01_000001_create_cache_table","1"],
