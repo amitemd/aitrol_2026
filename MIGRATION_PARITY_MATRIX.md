@@ -1,5 +1,13 @@
 # Matriz de paridad HTTP
 
+## Compatibilidad de migraciones PostgreSQL 18
+
+| Operación | Evidencia |
+| --- | --- |
+| CLI `esquema-postgresql --aplicar` | La actualización 144→145 con nombres físicos activos aprobó en PostgreSQL 18.7 (3,47 s) y 17.12 (5,30 s), con los datos previos y validación completa del esquema. La estructura reconoce las restricciones `NOT NULL` redundantes del catálogo nuevo. |
+| Verificación de integridad del esquema | PostgreSQL 18.7 rechazó una columna que perdió `NOT NULL` y una restricción `NOT VALID`; aceptó la definición después de validarla (1,51 s). |
+| CLI `esquema-postgresql --aplicar --fresh` | Instalación y restablecimiento verificados únicamente en una base PostgreSQL 18.7 descartable (17,40 s). |
+
 ## Registro comercial y catastro de Personas · 23 de diciembre de 2026
 
 | Flujo | Cobertura nativa y controles |

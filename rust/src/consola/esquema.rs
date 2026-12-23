@@ -644,6 +644,7 @@ fn estructura_coincide(db: &mut Conexion, esquema: &Esquema) -> io::Result<bool>
         OR EXISTS(SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname='public' AND NOT t.tgisinternal)", ()).map_err(fallo_base)?.unwrap_or(true);
     if especial {
+        eprintln!("Esquema PostgreSQL: se encontraron relaciones, tablas o disparadores fuera de la referencia admitida.");
         return Ok(false);
     }
     type Columna = (
@@ -666,6 +667,7 @@ fn estructura_coincide(db: &mut Conexion, esquema: &Esquema) -> io::Result<bool>
         columnas
     {
         if !identidad.is_empty() || !generada.is_empty() || !colacion_predeterminada {
+            eprintln!("Esquema PostgreSQL: la columna {tabla}.{nombre} tiene una identidad, generación o colación distinta de la referencia.");
             return Ok(false);
         }
         let valor = valor.map_or(String::new(), |valor| format!(" DEFAULT {valor}"));
@@ -709,11 +711,10 @@ fn estructura_coincide(db: &mut Conexion, esquema: &Esquema) -> io::Result<bool>
         .into_iter()
         .map(str::to_owned)
         .collect();
-    if antes != esperadas_antes {
+    if !comparar_definiciones("tablas y secuencias", &antes, &esperadas_antes) {
         return Ok(false);
     }
-    let restricciones: Vec<(String,String,String)> = db.exec("SELECT t.relname,c.conname,pg_get_constraintdef(c.oid)
-        FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname='public'", ()).map_err(fallo_base)?;
+    let restricciones = restricciones_referencia(db)?;
     let mut despues: HashSet<String> = restricciones
         .into_iter()
         .map(|(tabla, nombre, definicion)| {
@@ -728,12 +729,57 @@ fn estructura_coincide(db: &mut Conexion, esquema: &Esquema) -> io::Result<bool>
         JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname='public' AND NOT EXISTS
         (SELECT 1 FROM pg_constraint c WHERE c.conindid=i.indexrelid AND c.contype IN ('p','u','x'))", ()).map_err(fallo_base)?;
     despues.extend(indices);
-    Ok(despues
-        == esquema
-            .textos("ddl_despues")
-            .into_iter()
-            .map(str::to_owned)
-            .collect())
+    let esperadas_despues = esquema
+        .textos("ddl_despues")
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    Ok(comparar_definiciones("restricciones e índices", &despues, &esperadas_despues))
+}
+
+fn restricciones_referencia(db: &mut Conexion) -> io::Result<Vec<(String, String, String)>> {
+    let version = db.exec_first::<u64,_>("SELECT current_setting('server_version_num')::bigint", ())
+        .map_err(fallo_base)?
+        .ok_or_else(|| error("No se pudo determinar la versión de PostgreSQL."))?;
+    // Desde PostgreSQL 18 una restricción NOT NULL también tiene una fila en
+    // pg_constraint. La referencia ya verifica esa obligación en pg_attribute.
+    // Solo se omiten las entradas redundantes, locales, aplicadas y validadas.
+    let filtro = if version >= 180000 {
+        "AND NOT (c.contype = 'n' AND c.convalidated AND c.conenforced
+            AND c.conislocal AND c.coninhcount = 0 AND NOT c.connoinherit
+            AND NOT c.condeferrable AND cardinality(c.conkey) = 1
+            AND EXISTS (SELECT 1 FROM pg_attribute a
+                WHERE a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+                AND a.attnotnull AND NOT a.attisdropped))"
+    } else {
+        ""
+    };
+    db.exec(format!("SELECT t.relname,c.conname,pg_get_constraintdef(c.oid)
+        FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid
+        JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname='public' {filtro}"), ())
+        .map_err(fallo_base)
+}
+
+fn comparar_definiciones(
+    grupo: &str,
+    actuales: &HashSet<String>,
+    esperadas: &HashSet<String>,
+) -> bool {
+    if actuales == esperadas {
+        return true;
+    }
+    let mut faltan: Vec<_> = esperadas.difference(actuales).collect();
+    let mut sobran: Vec<_> = actuales.difference(esperadas).collect();
+    faltan.sort_unstable();
+    sobran.sort_unstable();
+    eprintln!("Esquema PostgreSQL ({grupo}): {} definiciones esperadas ausentes y {} definiciones distintas o adicionales.", faltan.len(), sobran.len());
+    for definicion in faltan.iter().take(10) {
+        eprintln!("Esquema esperado: {}", definicion.replace('\n', " "));
+    }
+    for definicion in sobran.iter().take(10) {
+        eprintln!("Esquema encontrado: {}", definicion.replace('\n', " "));
+    }
+    false
 }
 
 fn restablecer_datos(db: &mut Conexion, esquema: &Esquema) -> io::Result<()> {
@@ -2150,6 +2196,36 @@ mod pruebas {
         assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM saas_empresas",()).unwrap(),Some(0));
         let (repetida,_)=preparar(&mut db,&esquema,&opciones).unwrap();
         assert!(repetida.completo() && repetida.fisico);
+    }
+
+    #[test]
+    #[ignore = "requiere PostgreSQL 18 y una base aitrol_pruebas descartable con revisión 145"]
+    fn postgres_18_valida_not_null_sin_contarlo_dos_veces() {
+        let perfil = PathBuf::from(env::var_os("AITROL_PRUEBA_PERFIL_ESQUEMA").unwrap());
+        let configuracion = nativo::leer_perfil(&perfil).unwrap();
+        assert_eq!(configuracion["DB_HOST"], "127.0.0.1");
+        assert_eq!(configuracion["DB_DATABASE"], "aitrol_pruebas");
+        let mut db = Conexion::abrir(nativo::configurar_base(&configuracion).unwrap()).unwrap();
+        assert_eq!(db.exec_first::<String,_>("SELECT current_database()",()).unwrap().as_deref(), Some("aitrol_pruebas"));
+        assert!(db.exec_first::<u64,_>("SELECT current_setting('server_version_num')::bigint",()).unwrap().unwrap() >= 180000);
+        let esquema = Esquema::cargar().unwrap();
+        let resultado = db.escritura(|db| -> Result<(), ErrorOperacion> {
+            ejecutar_sql(db, RESTAURAR_NOMBRES)?;
+            assert!(estructura_coincide(db, &esquema)?);
+            let restricciones_not_null: u64 = db.exec_first(
+                "SELECT COUNT(*) FROM pg_constraint WHERE conrelid='public.saas_planes'::regclass AND contype='n'", ())?.unwrap();
+            assert!(restricciones_not_null > 0);
+            db.exec_drop("ALTER TABLE public.saas_planes ALTER COLUMN meses DROP NOT NULL", ())?;
+            assert!(!estructura_coincide(db, &esquema)?);
+            db.exec_drop("ALTER TABLE public.saas_planes ADD CONSTRAINT prueba_meses_not_null NOT NULL meses NOT VALID", ())?;
+            assert!(restricciones_referencia(db)?.iter().any(|(_, nombre, _)| nombre == "prueba_meses_not_null"));
+            assert!(!estructura_coincide(db, &esquema)?);
+            db.exec_drop("ALTER TABLE public.saas_planes VALIDATE CONSTRAINT prueba_meses_not_null", ())?;
+            assert!(estructura_coincide(db, &esquema)?);
+            Err(error("Revertir la modificación descartable de la prueba.").into())
+        });
+        assert_eq!(resultado.unwrap_err().0.to_string(), "Revertir la modificación descartable de la prueba.");
+        assert!(Estado::leer(&mut db, &esquema).unwrap().completo());
     }
 
     #[test]

@@ -1,5 +1,11 @@
 # Estado de la migración
 
+## Compatibilidad de actualización con PostgreSQL 18
+
+PostgreSQL 18 almacena las restricciones `NOT NULL` también en `pg_constraint`. El esquema de referencia de Aitrol se generó con PostgreSQL 17 y ya comprueba esas obligaciones en `pg_attribute`. La actualización nativa equipara las entradas redundantes cuando son restricciones locales, aplicadas, validadas y heredables de una columna obligatoria. Las restricciones sin validar y las diferencias reales continúan bloqueando la actualización transaccional; el actualizador registra las definiciones esperadas y encontradas para facilitar el diagnóstico.
+
+Se restauró la revisión 144 en un clúster local descartable PostgreSQL 18.7 con 1.358 entradas adicionales `NOT NULL`. La actualización 144→145 con nombres físicos aprobó en 3,47 s, la comprobación de restricciones eliminadas, no validadas y posteriormente validadas aprobó en 1,51 s, y la contratación de dos empresas mediante pasarela simulada aprobó en 5,54 s. La instalación nativa desde cero y su restablecimiento aprobaron en 17,40 s. La misma actualización 144→145 aprobó en PostgreSQL 17.12 en 5,30 s. Las 169 pruebas ordinarias Rust aprobaron. La base del servidor del usuario queda pendiente de ejecutar el actualizador con el binario corregido.
+
 ## Registro de empresas, planes y actualización semanal de Personas
 
 Rust incorpora un registro de cuenta con confirmación por correo electrónico mediante código temporal. El titular dispone de una vista de sus empresas, puede cambiar entre ellas y contratar planes mensual y anual con precios definidos por el superadministrador. La integración de PayPhone utiliza la pasarela existente de Aitrol, conserva cada orden y verifica en el servidor su ambiente, referencia, importe, impuestos e identificador de transacción antes de crear o renovar una empresa. La vigencia se controla al abrir cada empresa. La renovación se realiza mediante un nuevo pago. Las cuentas y empresas anteriores conservan su acceso.
