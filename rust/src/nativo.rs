@@ -60,6 +60,7 @@ pub(crate) struct Estado {
     infraestructura_http: infraestructura_http::Configuracion,
     host: String,
     origen: String,
+    origenes_adicionales: Arc<HashMap<String, String>>,
     cookie: String,
     hash_anonimo: Arc<str>,
     memoria: Arc<Mutex<Memoria>>,
@@ -142,7 +143,7 @@ impl Estado {
             .lock()
             .unwrap()
             .sesiones
-            .get(token)
+            .get(&token)
             .filter(|sesion| Instant::now() < sesion.fin)?
             .busqueda_ambulatoria
             .clone()
@@ -159,7 +160,7 @@ impl Estado {
         let mut memoria = self.memoria.lock().unwrap();
         let Some(sesion) = memoria
             .sesiones
-            .get_mut(token)
+            .get_mut(&token)
             .filter(|sesion| Instant::now() < sesion.fin)
         else {
             return false;
@@ -174,7 +175,7 @@ impl Estado {
             .lock()
             .unwrap()
             .sesiones
-            .get(token)
+            .get(&token)
             .filter(|sesion| Instant::now() < sesion.fin)
             .and_then(|sesion| sesion.contexto)
     }
@@ -187,7 +188,7 @@ impl Estado {
         periodo: u16,
     ) {
         if let Some(token) = token(self, headers)
-            && let Some(sesion) = self.memoria.lock().unwrap().sesiones.get_mut(token)
+            && let Some(sesion) = self.memoria.lock().unwrap().sesiones.get_mut(&token)
             && Instant::now() < sesion.fin
         {
             sesion.contexto = Some((empresa, sucursal, periodo));
@@ -202,7 +203,7 @@ impl Estado {
         periodo: u16,
     ) {
         if let Some(token) = token(self, headers)
-            && let Some(sesion) = self.memoria.lock().unwrap().sesiones.get_mut(token)
+            && let Some(sesion) = self.memoria.lock().unwrap().sesiones.get_mut(&token)
             && Instant::now() < sesion.fin
         {
             sesion.contexto.get_or_insert((empresa, sucursal, periodo));
@@ -238,7 +239,7 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
             .into_iter()
             .flatten()
             .filter_map(Result::ok)
-            .filter(|(clave, _)| matches!(clave.as_str(), "APP_KEY" | "APP_PREVIOUS_KEYS" | "APP_ENV" | "MAIL_MAILER" | "MAIL_FROM_ADDRESS" | "AITROL_SENDMAIL_PATH" | "AITROL_PUBLIC_ORIGIN") || clave.starts_with("VICKY_") || clave.starts_with("AITROL_PASARELA_"))
+            .filter(|(clave, _)| matches!(clave.as_str(), "APP_KEY" | "APP_PREVIOUS_KEYS" | "APP_ENV" | "MAIL_MAILER" | "MAIL_FROM_ADDRESS" | "AITROL_SENDMAIL_PATH" | "AITROL_PUBLIC_ORIGIN" | "AITROL_ADDITIONAL_ORIGINS") || clave.starts_with("VICKY_") || clave.starts_with("AITROL_PASARELA_"))
             .collect()
     } else {
         HashMap::new()
@@ -254,6 +255,7 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
     } else {
         publico
     })?;
+    let adicionales = origenes_adicionales(&host, &origen, &configuracion_clave("AITROL_ADDITIONAL_ORIGINS"))?;
     let clave = configuracion_clave("APP_KEY");
     let cifrado_clinico = (!clave.is_empty()).then(|| {
         crate::modulos::clinica::cifrado::CifradoClinico::nuevo(
@@ -279,7 +281,7 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
     let correo=crate::correo::Configuracion::leer(&configuracion_clave);
     let registro=crate::modulos::saas::gateway::Configuracion::leer(&configuracion_clave);
     let infraestructura_http=infraestructura_http::Configuracion::nueva(&configuracion_clave("APP_ENV"),&clave,&configuracion_clave("APP_PREVIOUS_KEYS"));
-    rutas_con_base(proyecto, direccion, host, origen, valores, base, cifrado_clinico, vicky, correo,registro,infraestructura_http).await
+    rutas_con_base(proyecto, direccion, host, origen, adicionales, valores, base, cifrado_clinico, vicky, correo,registro,infraestructura_http).await
 }
 
 pub(crate) fn configurar_base(valores: &HashMap<String, String>) -> io::Result<Base> {
@@ -371,6 +373,7 @@ async fn rutas_con_base(
     direccion: SocketAddr,
     host: String,
     origen: String,
+    origenes_adicionales: HashMap<String, String>,
     valores: HashMap<String, String>,
     base: Base,
     cifrado_clinico: Option<Arc<crate::modulos::clinica::cifrado::CifradoClinico>>,
@@ -422,6 +425,7 @@ async fn rutas_con_base(
         }),
         host,
         origen,
+        origenes_adicionales: Arc::new(origenes_adicionales),
         cookie: format!("aitrol_rust_{}", direccion.port()),
         hash_anonimo: hash_anonimo.into(),
         memoria: Arc::new(Mutex::new(Memoria::default())),
@@ -624,7 +628,7 @@ async fn pagina(State(estado): State<Estado>, headers: HeaderMap) -> Response {
     {
         Ok(Ok(Some(html))) => html.into_response(),
         Ok(Ok(None)) => {
-            estado.memoria.lock().unwrap().sesiones.remove(token);
+            estado.memoria.lock().unwrap().sesiones.remove(&token);
             con_cookie(
                 formulario(
                     StatusCode::UNAUTHORIZED,
@@ -632,6 +636,7 @@ async fn pagina(State(estado): State<Estado>, headers: HeaderMap) -> Response {
                     "La sesión ya no es válida.",
                 ),
                 &estado,
+                &headers,
                 "",
                 0,
             )
@@ -891,9 +896,9 @@ async fn guardar_cambio_inicial(
         }
         Ok(Ok(CambioInicial::SesionVencida)) => {
             if let Some(token) = token(&estado, &headers) {
-                estado.memoria.lock().unwrap().sesiones.remove(token);
+                estado.memoria.lock().unwrap().sesiones.remove(&token);
             }
-            con_cookie(Redirect::to("/login").into_response(), &estado, "", 0)
+            con_cookie(Redirect::to("/login").into_response(), &estado, &headers, "", 0)
         }
         _ => vista_cambio(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -921,6 +926,14 @@ pub(crate) fn emitir_sesion(
     id: u64,
     cambio_pendiente: bool,
 ) -> Response {
+    let origen = if headers.contains_key(header::HOST) {
+        let Some(origen) = origen_peticion(estado, headers) else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        origen
+    } else {
+        estado.origen_publico()
+    };
     let mut aleatorio = [0_u8; 32];
     if getrandom::fill(&mut aleatorio).is_err() {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -931,7 +944,7 @@ pub(crate) fn emitir_sesion(
         .collect();
     let mut memoria = estado.memoria.lock().unwrap();
     if let Some(anterior) = token(estado, headers) {
-        memoria.sesiones.remove(anterior);
+        memoria.sesiones.remove(&anterior);
     }
     let ahora = Instant::now();
     memoria.sesiones.retain(|_, sesion| ahora < sesion.fin);
@@ -939,7 +952,7 @@ pub(crate) fn emitir_sesion(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     memoria.sesiones.insert(
-        nuevo_token.clone(),
+        clave_sesion(origen, &nuevo_token),
         Sesion {
             usuario: id,
             cambio_pendiente,
@@ -956,6 +969,7 @@ pub(crate) fn emitir_sesion(
         })
         .into_response(),
         estado,
+        headers,
         &nuevo_token,
         SESION.as_secs(),
     )
@@ -966,9 +980,9 @@ async fn salir(State(estado): State<Estado>, headers: HeaderMap) -> Response {
         return origen_rechazado(&estado, &headers);
     }
     if let Some(token) = token(&estado, &headers) {
-        estado.memoria.lock().unwrap().sesiones.remove(token);
+        estado.memoria.lock().unwrap().sesiones.remove(&token);
     }
-    con_cookie(Redirect::to("/").into_response(), &estado, "", 0)
+    con_cookie(Redirect::to("/").into_response(), &estado, &headers, "", 0)
 }
 
 pub(crate) fn origen_publico(texto: &str) -> io::Result<(String, String)> {
@@ -1007,11 +1021,39 @@ pub(crate) fn origen_publico(texto: &str) -> io::Result<(String, String)> {
     Ok((host, origen))
 }
 
+fn origenes_adicionales(
+    host_principal: &str,
+    origen_principal: &str,
+    lista: &str,
+) -> io::Result<HashMap<String, String>> {
+    let mut origenes = HashMap::new();
+    for configurado in lista.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let (host, origen) = origen_publico(configurado).map_err(|_| {
+            io::Error::other("AITROL_ADDITIONAL_ORIGINS debe contener orígenes HTTP o HTTPS separados por comas.")
+        })?;
+        if host == host_principal {
+            if origen != origen_principal {
+                return Err(io::Error::other("Un host de Aitrol no puede tener dos orígenes distintos."));
+            }
+            continue;
+        }
+        if origenes.insert(host, origen.clone()).is_some_and(|anterior| anterior != origen) {
+            return Err(io::Error::other("Un host de Aitrol no puede tener dos orígenes distintos."));
+        }
+    }
+    Ok(origenes)
+}
+
+pub(crate) fn origen_peticion<'a>(estado: &'a Estado, headers: &HeaderMap) -> Option<&'a str> {
+    let host = headers.get(header::HOST)?.to_str().ok()?;
+    if host.eq_ignore_ascii_case(&estado.host) {
+        return Some(&estado.origen);
+    }
+    estado.origenes_adicionales.get(&host.to_ascii_lowercase()).map(String::as_str)
+}
+
 pub(crate) fn host_valido(estado: &Estado, headers: &HeaderMap) -> bool {
-    headers
-        .get(header::HOST)
-        .and_then(|valor| valor.to_str().ok())
-        .is_some_and(|host| host.eq_ignore_ascii_case(&estado.host))
+    origen_peticion(estado, headers).is_some()
 }
 
 impl Estado {
@@ -1021,11 +1063,12 @@ impl Estado {
 }
 
 pub(crate) fn origen_valido(estado: &Estado, headers: &HeaderMap) -> bool {
-    host_valido(estado, headers)
-        && headers
+    origen_peticion(estado, headers).is_some_and(|origen| {
+        headers
             .get(header::ORIGIN)
             .and_then(|valor| valor.to_str().ok())
-            == Some(&estado.origen)
+            == Some(origen)
+    })
         && headers.get("x-xsrf-token").is_none_or(|valor|valor.to_str().ok().is_some_and(|valor|valor.len()==64&&valor.bytes().all(|b|b.is_ascii_hexdigit())&&cookie(headers,"XSRF-TOKEN")==Some(valor)))
 }
 
@@ -1041,9 +1084,15 @@ fn origen_rechazado(estado: &Estado, headers: &HeaderMap) -> Response {
     )
 }
 
-fn token<'a>(estado: &Estado, headers: &'a HeaderMap) -> Option<&'a str> {
-    cookie(headers, &estado.cookie)
-        .filter(|valor| valor.len() == 64 && valor.bytes().all(|b| b.is_ascii_hexdigit()))
+fn clave_sesion(origen: &str, token: &str) -> String {
+    format!("{origen}|{token}")
+}
+
+fn token(estado: &Estado, headers: &HeaderMap) -> Option<String> {
+    let origen = origen_peticion(estado, headers)?;
+    let token = cookie(headers, &estado.cookie)
+        .filter(|valor| valor.len() == 64 && valor.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    Some(clave_sesion(origen, token))
 }
 
 fn cookie<'a>(headers: &'a HeaderMap, clave: &str) -> Option<&'a str> {
@@ -1057,11 +1106,11 @@ fn cookie<'a>(headers: &'a HeaderMap, clave: &str) -> Option<&'a str> {
         .map(|(_, valor)| valor)
 }
 
-fn con_cookie(mut respuesta: Response, estado: &Estado, token: &str, segundos: u64) -> Response {
+fn con_cookie(mut respuesta: Response, estado: &Estado, headers: &HeaderMap, token: &str, segundos: u64) -> Response {
     let cookie = format!(
         "{}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={segundos}{}",
         estado.cookie,
-        if estado.origen.starts_with("https://") {
+        if origen_peticion(estado, headers).unwrap_or(estado.origen_publico()).starts_with("https://") {
             "; Secure"
         } else {
             ""
@@ -1117,7 +1166,7 @@ fn usuario_sesion(estado: &Estado, headers: &HeaderMap, pendiente: bool) -> Opti
             .memoria
             .lock()
             .unwrap()
-            .usuario(token, Instant::now(), pendiente)
+            .usuario(&token, Instant::now(), pendiente)
     })
 }
 
@@ -1139,7 +1188,7 @@ async fn cambiar_idioma(
     let cookie = format!(
         "{}_idioma={idioma}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000{}",
         estado.cookie,
-        if estado.origen.starts_with("https://") {
+        if origen_peticion(&estado, &headers).is_some_and(|origen| origen.starts_with("https://")) {
             "; Secure"
         } else {
             ""
@@ -1180,6 +1229,7 @@ mod pruebas {
             infraestructura_http: Default::default(),
             host: "127.0.0.1:8083".into(),
             origen: "http://127.0.0.1:8083".into(),
+            origenes_adicionales: Default::default(),
             cookie: "aitrol_rust_8083".into(),
             hash_anonimo: "".into(),
             memoria: Arc::new(Mutex::new(Memoria::default())),
@@ -1219,7 +1269,7 @@ mod pruebas {
         headers.insert(header::ORIGIN, HeaderValue::from_static("http://127.0.0.1:8083"));
         let form = || Form(HashMap::from([("ruc".into(), "0912345678".into())]));
         assert_eq!(consultar_ruc_empresa(State(estado.clone()), headers.clone(), form()).await.status(), StatusCode::UNAUTHORIZED);
-        estado.memoria.lock().unwrap().sesiones.insert(token.clone(), Sesion {
+        estado.memoria.lock().unwrap().sesiones.insert(clave_sesion(estado.origen_publico(), &token), Sesion {
             usuario, cambio_pendiente: false, fin: Instant::now() + SESION, contexto: None, busqueda_ambulatoria: None,
         });
         headers.insert(header::COOKIE, HeaderValue::from_str(&format!("{}={token}",estado.cookie)).unwrap());
@@ -4863,6 +4913,86 @@ mod pruebas {
             HeaderValue::from_static("http://127.0.0.1:8083"),
         );
         assert!(origen_valido(&estado, &headers));
+    }
+
+    #[test]
+    fn los_origenes_adicionales_aislan_las_sesiones_y_las_cookies() {
+        let mut estado = estado_prueba();
+        estado.host = "aitrol.example".into();
+        estado.origen = "https://aitrol.example".into();
+        estado.origenes_adicionales = Arc::new(
+            origenes_adicionales(&estado.host, &estado.origen, "http://100.109.1.57").unwrap(),
+        );
+        assert!(origenes_adicionales(&estado.host, &estado.origen, "http://aitrol.example").is_err());
+        assert!(origenes_adicionales(&estado.host, &estado.origen, "https://otro.example/ruta").is_err());
+        let cabeceras = |host: &'static str, origen: &'static str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::HOST, HeaderValue::from_static(host));
+            headers.insert(header::ORIGIN, HeaderValue::from_static(origen));
+            headers
+        };
+        let mut publica = cabeceras("aitrol.example", "https://aitrol.example");
+        let mut privada = cabeceras("100.109.1.57", "http://100.109.1.57");
+        assert!(origen_valido(&estado, &publica) && origen_valido(&estado, &privada));
+        assert!(!origen_valido(&estado, &cabeceras("100.109.1.57", "https://aitrol.example")));
+        assert!(!host_valido(&estado, &cabeceras("ajeno.example", "https://ajeno.example")));
+
+        let respuesta = emitir_sesion(&estado, &publica, 101, false);
+        let cookie_publica = respuesta.headers()[header::SET_COOKIE].to_str().unwrap();
+        assert!(cookie_publica.contains("; Secure"));
+        let cookie_publica = HeaderValue::from_str(cookie_publica.split(';').next().unwrap()).unwrap();
+        publica.insert(header::COOKIE, cookie_publica.clone());
+        privada.insert(header::COOKIE, cookie_publica);
+        assert_eq!(id_sesion(&estado, &publica), Some(101));
+        assert_eq!(id_sesion(&estado, &privada), None);
+
+        let respuesta = emitir_sesion(&estado, &privada, 102, false);
+        let cookie_privada = respuesta.headers()[header::SET_COOKIE].to_str().unwrap();
+        assert!(!cookie_privada.contains("; Secure"));
+        let cookie_privada = HeaderValue::from_str(cookie_privada.split(';').next().unwrap()).unwrap();
+        privada.insert(header::COOKIE, cookie_privada.clone());
+        assert_eq!(id_sesion(&estado, &privada), Some(102));
+        assert_eq!(id_sesion(&estado, &publica), Some(101));
+        publica.insert(header::COOKIE, cookie_privada);
+        assert_eq!(id_sesion(&estado, &publica), None);
+    }
+
+    #[tokio::test]
+    async fn el_registro_publico_responde_en_el_dominio_y_tailscale() {
+        use std::io::{Read, Write};
+
+        let mut estado = estado_prueba();
+        estado.host = "aitrol.example".into();
+        estado.origen = "https://aitrol.example".into();
+        estado.origenes_adicionales = Arc::new(
+            origenes_adicionales(&estado.host, &estado.origen, "http://100.109.1.57").unwrap(),
+        );
+        let app = Router::new()
+            .route("/", get(pagina))
+            .merge(crate::modulos::saas::rutas())
+            .with_state(estado);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let direccion = listener.local_addr().unwrap();
+        let servidor = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        tokio::task::spawn_blocking(move || {
+            let pedir = |host: &str, ruta: &str| {
+                let mut tcp = std::net::TcpStream::connect(direccion).unwrap();
+                tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                write!(tcp, "GET {ruta} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").unwrap();
+                let mut respuesta = String::new();
+                tcp.read_to_string(&mut respuesta).unwrap();
+                respuesta
+            };
+            for host in ["aitrol.example", "100.109.1.57"] {
+                let inicio = pedir(host, "/");
+                assert!(inicio.starts_with("HTTP/1.1 200"));
+                assert!(inicio.contains("href=\"/registro\""));
+                assert!(pedir(host, "/registro").starts_with("HTTP/1.1 200"));
+                assert!(pedir(host, "/registro/planes").starts_with("HTTP/1.1 303"));
+            }
+            assert!(pedir("ajeno.example", "/registro").starts_with("HTTP/1.1 400"));
+        }).await.unwrap();
+        servidor.abort();
     }
 
     #[test]

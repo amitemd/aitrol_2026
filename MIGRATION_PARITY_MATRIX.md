@@ -1,5 +1,13 @@
 # Matriz de paridad HTTP
 
+## Acceso por dominio HTTPS y Tailscale
+
+| Operación | Evidencia |
+| --- | --- |
+| GET `/`, `/registro` y `/registro/planes` | Prueba HTTP local comprobó los dos hosts autorizados, el acceso público al registro, la redirección de invitados desde planes y el rechazo de hosts ajenos. |
+| Sesión, cookies y validación de origen | Prueba Rust comprobó cookies seguras en HTTPS, rechazo de orígenes cruzados y aislamiento de las sesiones por origen, incluida la protección de su contexto operativo. |
+| CLI de despliegue `bootstrap/configurar-dominio-vps.sh` | Configuración de systemd y Apache con el dominio canónico HTTPS y el origen Tailscale adicional; validación de sintaxis Bash y comprobaciones de salud local incorporadas. |
+
 ## Compatibilidad de migraciones PostgreSQL 18
 
 | Operación | Evidencia |

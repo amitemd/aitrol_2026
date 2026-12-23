@@ -1,5 +1,11 @@
 # Estado de la migración
 
+## Acceso por dominio HTTPS y Tailscale
+
+El servidor Rust admite un origen público canónico y orígenes adicionales configurados mediante `AITROL_ADDITIONAL_ORIGINS`. Cada solicitud valida la coincidencia entre su host y su origen; las sesiones se indexan por origen y las cookies se marcan como seguras cuando corresponde a HTTPS. Los enlaces de recuperación y las demás URL absolutas conservan el origen público canónico. El configurador `bootstrap/configurar-dominio-vps.sh` prepara los dos orígenes en una configuración de systemd y un servidor virtual Apache para el dominio HTTPS. Comprueba las respuestas de Rust y Apache y restaura la configuración previa si la comprobación local falla.
+
+Las 171 pruebas ordinarias Rust aprobaron, incluidas la separación de sesiones, cookies y orígenes, y la respuesta HTTP del inicio, registro y planes por ambos hosts. La consulta de catastro autenticada en PostgreSQL 18.7 descartable aprobó en 1,71 s. La sintaxis Bash del configurador aprobó. Queda pendiente ejecutar el configurador en el servidor y comprobar el destino del dominio en Cloudflare.
+
 ## Compatibilidad de actualización con PostgreSQL 18
 
 PostgreSQL 18 almacena las restricciones `NOT NULL` también en `pg_constraint`. El esquema de referencia de Aitrol se generó con PostgreSQL 17 y ya comprueba esas obligaciones en `pg_attribute`. La actualización nativa equipara las entradas redundantes cuando son restricciones locales, aplicadas, validadas y heredables de una columna obligatoria. Las restricciones sin validar y las diferencias reales continúan bloqueando la actualización transaccional; el actualizador registra las definiciones esperadas y encontradas para facilitar el diagnóstico.

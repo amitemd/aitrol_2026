@@ -166,7 +166,7 @@ async fn csrf(State(estado): State<Estado>, headers: HeaderMap) -> Response {
     };
     let cookie = format!(
         "XSRF-TOKEN={token}; Path=/; SameSite=Strict; Max-Age=1800{}",
-        if estado.origen_publico().starts_with("https://") {
+        if super::origen_peticion(&estado, &headers).is_some_and(|origen| origen.starts_with("https://")) {
             "; Secure"
         } else {
             ""

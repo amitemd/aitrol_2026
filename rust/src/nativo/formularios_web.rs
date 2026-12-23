@@ -97,6 +97,7 @@ pub(super) async fn procesar(
         infraestructura_http: Default::default(),
         host: "formularios.local".into(),
         origen: "http://formularios.local".into(),
+        origenes_adicionales: Default::default(),
         cookie: "aitrol_local".into(),
         hash_anonimo: "".into(),
         memoria: Arc::new(Mutex::new(Memoria::default())),
