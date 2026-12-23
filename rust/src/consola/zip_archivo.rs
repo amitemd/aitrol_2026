@@ -241,7 +241,7 @@ pub(super) fn procesar(
 }
 
 #[cfg(test)]
-pub(super) fn zip_prueba(nombre: &str, datos: &[u8], comprimir: bool) -> Vec<u8> {
+pub(crate) fn zip_prueba(nombre: &str, datos: &[u8], comprimir: bool) -> Vec<u8> {
     let contenido = if comprimir {
         miniz_oxide::deflate::compress_to_vec(datos, 6)
     } else {

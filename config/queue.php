@@ -33,6 +33,7 @@ return [
 
         'personas' => [
             'driver' => 'database',
+            'nativa' => env('AITROL_IMPORTACIONES_NATIVAS', env('DB_CONNECTION') === 'pgsql'),
             'connection' => null,
             'table' => 'jobs',
             'queue' => 'importaciones-personas',

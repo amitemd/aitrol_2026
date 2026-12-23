@@ -1,5 +1,14 @@
 # Matriz de paridad HTTP
 
+## Continuidad de importaciones y mantenimiento HTTPS
+
+| Ruta o función | Evidencia |
+| --- | --- |
+| GET/POST `/configuraciones/personas/importaciones` y GET `/configuraciones/personas/importaciones/estado` | La referencia PostgreSQL encola en Rust, muestra su progreso y reconoce solicitudes anteriores recuperadas. Las pruebas PHP verificaron almacenamiento, estado, permisos, carga de 27 MB y los límites. El lector de Rust procesa por lotes durables de 100 filas con índices de textos compactos, sin el límite de 300.000 cadenas de personas. La prueba PostgreSQL de un Excel superior a 27 MB y 300.002 cadenas recuperó las tres filas pendientes tras interrumpir el primer lote, sin duplicados (11,51 s). |
+| Acceso, navegación y galería de autenticación | Imágenes con rutas del mismo origen y generación de enlaces con el HTTPS configurado. Pruebas PHP verificaron encabezados de proxy, redirección y URL canónica. |
+| Mantenimiento PostgreSQL | La acción de estadísticas también se ejecuta mediante Rust desde el trabajador de referencia. Comando `esquema-postgresql --estadisticas`, espera por tabla y respuesta del resultado. Regresión de ejecución y permisos en PostgreSQL descartable aprobada en 3,79 s. |
+| GET `/docs/api`, GET `/openapi.json` y POST `/api/v1/personas/consultar` | Documentación pública verificada, contrato OpenAPI y consulta con token de lectura y permiso global. Las pruebas de referencia de importación y API aprobaron (17 pruebas, 6.013 aserciones). |
+
 ## Carga ampliada de personas
 
 | Ruta nativa | Evidencia |

@@ -4,9 +4,10 @@ use miniz_oxide::inflate::decompress_to_vec_with_limit;
 
 pub type Fila = HashMap<String, String>;
 pub(super) const FILAS_PRODUCTOS: usize = 20_000;
-pub(super) const FILAS_PERSONAS: usize = 500_000;
+pub(super) const FILAS_PERSONAS: usize = 1_048_575;
 const XML_PRODUCTOS: usize = 48 * 1024 * 1024;
-const XML_PERSONAS: usize = 384 * 1024 * 1024;
+const XML_PERSONAS: usize = 512 * 1024 * 1024;
+const CADENAS_PRODUCTOS: usize = 300_000;
 const LIMITE_LIBRO: &str = "El libro Excel supera el límite de procesamiento.";
 const LIMITE_FILAS: &str = "El archivo supera el límite de filas.";
 const INVALIDO: &str = "El archivo Excel está dañado o usa un formato no compatible.";
@@ -34,7 +35,7 @@ pub(super) fn leer_plantilla(bytes: &[u8], excel: bool, requeridas: &[&str], lim
     }
     let libro = Libro::abrir(bytes)?;
     let compartidos = libro.entradas.iter().find(|(nombre,_)| *nombre=="xl/sharedStrings.xml")
-        .map(|(_,entrada)| libro.xml(*entrada,XML_PRODUCTOS).and_then(|xml|cadenas(&xml))).transpose()?.unwrap_or_default();
+        .map(|(_,entrada)| libro.xml(*entrada,XML_PRODUCTOS).and_then(|xml|cadenas(&xml, XML_PRODUCTOS, Some(CADENAS_PRODUCTOS)))).transpose()?.unwrap_or_default();
     let mut presupuesto=XML_PRODUCTOS;
     for &(nombre,entrada) in &libro.entradas {
         if !nombre.starts_with("xl/worksheets/") || !nombre.ends_with(".xml") || nombre["xl/worksheets/".len()..].contains('/') { continue; }
@@ -52,6 +53,12 @@ pub fn leer(bytes: &[u8], excel: bool, personas: bool) -> Result<Vec<Fila>, &'st
         return encabezados(csv(bytes, ';')?, personas)
             .ok_or("Se requieren las columnas Código, Nombre y Unidad.");
     }
+    if personas {
+        let libro = LibroPersonas::abrir(bytes)?;
+        let mut filas = Vec::new();
+        libro.recorrer(|fila| { filas.push(fila); Ok(()) })?;
+        return Ok(filas);
+    }
     let zip = Libro::abrir(bytes)?;
     if !zip
         .entradas
@@ -60,29 +67,13 @@ pub fn leer(bytes: &[u8], excel: bool, personas: bool) -> Result<Vec<Fila>, &'st
     {
         return Err(INVALIDO);
     }
-    let limite_xml = if personas {
-        XML_PERSONAS
-    } else {
-        XML_PRODUCTOS
-    };
-    let limite_filas = if personas {
-        FILAS_PERSONAS
-    } else {
-        FILAS_PRODUCTOS
-    };
-    let mut presupuesto = limite_xml;
+    let mut presupuesto = XML_PRODUCTOS;
     let compartidos = zip
         .entradas
         .iter()
         .find(|(nombre, _)| *nombre == "xl/sharedStrings.xml")
-        .map(|(_, entrada)| {
-            if personas {
-                presupuesto = presupuesto
-                    .checked_sub(entrada.descomprimido)
-                    .ok_or(LIMITE_LIBRO)?;
-            }
-            zip.xml(*entrada, limite_xml).and_then(|xml| cadenas(&xml))
-        })
+        .map(|(_, entrada)| zip.xml(*entrada, XML_PRODUCTOS)
+            .and_then(|xml| cadenas(&xml, XML_PRODUCTOS, Some(CADENAS_PRODUCTOS))))
         .transpose()?
         .unwrap_or_default();
     for &(nombre, entrada) in &zip.entradas {
@@ -93,24 +84,90 @@ pub fn leer(bytes: &[u8], excel: bool, personas: bool) -> Result<Vec<Fila>, &'st
             presupuesto = presupuesto
                 .checked_sub(entrada.descomprimido)
                 .ok_or(LIMITE_LIBRO)?;
-            let datos = zip.xml(entrada, limite_xml)?;
+            let datos = zip.xml(entrada, XML_PRODUCTOS)?;
             if let Some(registros) =
-                leer_hoja(&datos, &compartidos, personas, limite_filas, limite_xml)?
+                leer_hoja(&datos, &compartidos, false, FILAS_PRODUCTOS, XML_PRODUCTOS)?
             {
                 return Ok(registros);
             }
         }
     }
-    Err(if personas {
-        "Se requieren las columnas Identificación y Nombres."
-    } else {
-        "Se requieren las columnas Código, Nombre y Unidad."
-    })
+    Err("Se requieren las columnas Código, Nombre y Unidad.")
+}
+
+pub(super) struct LibroPersonas {
+    hoja: String,
+    compartidos: CadenasCompartidas,
+    pub(super) total: usize,
+}
+
+impl LibroPersonas {
+    pub(super) fn abrir(bytes: &[u8]) -> Result<Self, &'static str> {
+        let zip = Libro::abrir(bytes)?;
+        if !zip.entradas.iter().any(|(nombre, _)| *nombre == "xl/workbook.xml") {
+            return Err(INVALIDO);
+        }
+        let mut presupuesto = XML_PERSONAS;
+        let compartidos = zip.entradas.iter()
+            .find(|(nombre, _)| *nombre == "xl/sharedStrings.xml")
+            .map(|(_, entrada)| {
+                presupuesto = presupuesto.checked_sub(entrada.descomprimido).ok_or(LIMITE_LIBRO)?;
+                zip.xml(*entrada, XML_PERSONAS).and_then(|xml| cadenas(&xml, XML_PERSONAS, None))
+            })
+            .transpose()?
+            .unwrap_or_default();
+        for &(nombre, entrada) in &zip.entradas {
+            if !nombre.starts_with("xl/worksheets/")
+                || !nombre.ends_with(".xml")
+                || nombre["xl/worksheets/".len()..].contains('/') {
+                continue;
+            }
+            presupuesto = presupuesto.checked_sub(entrada.descomprimido).ok_or(LIMITE_LIBRO)?;
+            let hoja = zip.xml(entrada, XML_PERSONAS)?;
+            if let Some(total) = recorrer_personas(&hoja, &compartidos, |_| Ok(()))? {
+                return Ok(Self { hoja, compartidos, total });
+            }
+        }
+        Err("Se requieren las columnas Identificación y Nombres.")
+    }
+
+    pub(super) fn recorrer(&self, recibir: impl FnMut(Fila) -> Result<(), &'static str>) -> Result<(), &'static str> {
+        if recorrer_personas(&self.hoja, &self.compartidos, recibir)? != Some(self.total) {
+            return Err("El contenido del Excel no coincide con las filas detectadas.");
+        }
+        Ok(())
+    }
+}
+
+fn recorrer_personas(
+    datos: &str,
+    compartidos: &CadenasCompartidas,
+    mut recibir: impl FnMut(Fila) -> Result<(), &'static str>,
+) -> Result<Option<usize>, &'static str> {
+    let mut columnas: Option<Vec<String>> = None;
+    let mut total = 0;
+    hoja(datos, compartidos, FILAS_PERSONAS, XML_PERSONAS, |numero, fila| {
+        if let Some(columnas) = &columnas {
+            // Cada fila tiene un límite de memoria propio; los lotes se liberan después de guardarlos.
+            let mut presupuesto = XML_PERSONAS;
+            if let Some(registro) = registro(fila, columnas, &mut presupuesto)? {
+                if total == FILAS_PERSONAS {
+                    return Err(LIMITE_FILAS);
+                }
+                recibir(registro)?;
+                total += 1;
+            }
+        } else if numero <= 30 {
+            columnas = leer_columnas(&fila, true);
+        }
+        Ok(())
+    })?;
+    Ok(columnas.map(|_| total))
 }
 
 fn leer_hoja(
     datos: &str,
-    compartidos: &[String],
+    compartidos: &CadenasCompartidas,
     personas: bool,
     limite_filas: usize,
     limite_xml: usize,
@@ -597,9 +654,22 @@ fn entidades(texto: &str, salida: &mut String) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn cadenas(datos: &str) -> Result<Vec<String>, &'static str> {
-    let mut cadenas = Vec::new();
-    let mut proxima = String::new();
+#[derive(Default)]
+struct CadenasCompartidas {
+    texto: String,
+    finales: Vec<u32>,
+}
+
+impl CadenasCompartidas {
+    fn get(&self, indice: usize) -> Option<&str> {
+        let fin = *self.finales.get(indice)? as usize;
+        let inicio = if indice == 0 { 0 } else { self.finales[indice - 1] as usize };
+        self.texto.get(inicio..fin)
+    }
+}
+
+fn cadenas(datos: &str, limite_bytes: usize, limite_cadenas: Option<usize>) -> Result<CadenasCompartidas, &'static str> {
+    let mut cadenas = CadenasCompartidas::default();
     let mut leer = false;
     let mut fonetica = false;
     xml(datos, |nodo| {
@@ -608,12 +678,18 @@ fn cadenas(datos: &str) -> Result<Vec<String>, &'static str> {
             Nodo::Fin("rPh") => fonetica = false,
             Nodo::Inicio("t", _) if !fonetica => leer = true,
             Nodo::Fin("t") => leer = false,
-            Nodo::Texto(s) if leer => entidades(s, &mut proxima)?,
-            Nodo::Fin("si") => cadenas.push(std::mem::take(&mut proxima)),
+            Nodo::Texto(s) if leer => entidades(s, &mut cadenas.texto)?,
+            Nodo::Fin("si") => {
+                if limite_cadenas.is_some_and(|limite| cadenas.finales.len() >= limite) {
+                    return Err("El libro contiene demasiadas cadenas.");
+                }
+                let bytes_indice = (cadenas.finales.len() + 1).saturating_mul(std::mem::size_of::<u32>());
+                if cadenas.texto.len().saturating_add(bytes_indice) > limite_bytes {
+                    return Err(LIMITE_LIBRO);
+                }
+                cadenas.finales.push(u32::try_from(cadenas.texto.len()).map_err(|_| LIMITE_LIBRO)?);
+            }
             _ => {}
-        }
-        if cadenas.len() > 300_000 {
-            return Err("El libro contiene demasiadas cadenas.");
         }
         Ok(())
     })?;
@@ -622,7 +698,7 @@ fn cadenas(datos: &str) -> Result<Vec<String>, &'static str> {
 
 fn hoja(
     datos: &str,
-    cadenas: &[String],
+    cadenas: &CadenasCompartidas,
     limite_filas: usize,
     limite_decodificado: usize,
     mut recibir: impl FnMut(usize, Vec<String>) -> Result<(), &'static str>,
@@ -664,7 +740,6 @@ fn hoja(
                 let texto = match tipo.as_str() {
                     "s" => cadenas
                         .get(valor.parse::<usize>().map_err(|_| INVALIDO)?)
-                        .map(String::as_str)
                         .ok_or(INVALIDO)?,
                     "e" => "",
                     _ => &valor,
@@ -692,6 +767,51 @@ fn hoja(
 }
 
 #[cfg(test)]
+pub(super) fn libro_personas_prueba(identificacion: &str, filas: usize, relleno: usize) -> Vec<u8> {
+    use crate::consola::zip_prueba;
+    use std::fmt::Write as _;
+    let mut textos = String::from("<sst>");
+    for numero in 0..300_001 {
+        write!(textos, "<si><t>Registro {numero}</t></si>").unwrap();
+    }
+    textos.push_str("<si><t>Persona de prueba compartida</t></si></sst>");
+    let mut hoja = String::from("<worksheet><sheetData><row><c r='A1'><v>Identificación</v></c><c r='B1'><v>Nombres</v></c></row>");
+    for numero in 2..filas + 2 {
+        write!(hoja, "<row><c r='A{numero}' t='inlineStr'><is><t>{identificacion}</t></is></c><c r='B{numero}' t='s'><v>300001</v></c></row>").unwrap();
+    }
+    hoja.push_str("</sheetData></worksheet>");
+    let mut partes = vec![
+        zip_prueba("xl/workbook.xml", b"<workbook/>", true),
+        zip_prueba("xl/sharedStrings.xml", textos.as_bytes(), true),
+        zip_prueba("xl/worksheets/sheet1.xml", hoja.as_bytes(), true),
+    ];
+    if relleno > 0 {
+        partes.push(zip_prueba("xl/media/prueba.bin", &vec![0; relleno], false));
+    }
+    let mut libro = Vec::new();
+    let mut central = Vec::new();
+    let cantidad = partes.len() as u16;
+    for parte in partes {
+        let fin = parte.len() - 22;
+        let inicio = u32_en(&parte, fin + 16).unwrap();
+        let mut entrada = parte[inicio..fin].to_vec();
+        entrada[42..46].copy_from_slice(&(libro.len() as u32).to_le_bytes());
+        libro.extend_from_slice(&parte[..inicio]);
+        central.extend(entrada);
+    }
+    let inicio = libro.len() as u32;
+    let largo = central.len() as u32;
+    libro.extend(central);
+    libro.extend(b"PK\x05\x06\0\0\0\0");
+    libro.extend(cantidad.to_le_bytes());
+    libro.extend(cantidad.to_le_bytes());
+    libro.extend(largo.to_le_bytes());
+    libro.extend(inicio.to_le_bytes());
+    libro.extend([0, 0]);
+    libro
+}
+
+#[cfg(test)]
 mod pruebas {
     use super::*;
 
@@ -711,7 +831,7 @@ mod pruebas {
     #[test]
     fn interpreta_celdas_compartidas_y_texto_de_personas() {
         let compartidas =
-            cadenas("<sst><si><t>Identificación</t></si><si><t>Nombres</t></si></sst>").unwrap();
+            cadenas("<sst><si><t>Identificación</t></si><si><t>Nombres</t></si></sst>", XML_PERSONAS, None).unwrap();
         let archivo = r#"<worksheet><sheetData><row><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>
             <row><c r="A2" t="inlineStr"><is><t>0123456789</t></is></c>
             <c r="B2" t="inlineStr"><is><t>Ana &amp; María</t></is></c></row></sheetData></worksheet>"#;
@@ -729,13 +849,14 @@ mod pruebas {
             "<worksheet><sheetData><row><c><v>Identificación</v></c><c><v>Nombres</v></c></row>{}</sheetData></worksheet>",
             fila.repeat(150_001),
         );
-        let filas = leer_hoja(&archivo, &[], true, FILAS_PERSONAS, XML_PERSONAS)
+        let compartidas = CadenasCompartidas::default();
+        let filas = leer_hoja(&archivo, &compartidas, true, FILAS_PERSONAS, XML_PERSONAS)
             .unwrap()
             .unwrap();
         assert_eq!(filas.len(), 150_001);
         assert_eq!(filas.last().unwrap()["identificacion"], "0123456789");
         assert_eq!(
-            leer_hoja(&archivo, &[], true, FILAS_PRODUCTOS, XML_PRODUCTOS),
+            leer_hoja(&archivo, &compartidas, true, FILAS_PRODUCTOS, XML_PRODUCTOS),
             Err(LIMITE_FILAS),
         );
     }
@@ -743,10 +864,28 @@ mod pruebas {
     #[test]
     fn limita_la_expansion_de_los_valores_compartidos_al_formar_registros() {
         let archivo = "<worksheet><row><c><v>Identificación</v></c><c><v>Nombres</v></c></row><row><c t='s'><v>0</v></c><c t='s'><v>0</v></c></row></worksheet>";
-        let compartidas = ["x".repeat(64)];
+        let compartidas = cadenas(&format!("<sst><si><t>{}</t></si></sst>", "x".repeat(64)), XML_PERSONAS, None).unwrap();
         assert_eq!(
             leer_hoja(archivo, &compartidas, true, FILAS_PERSONAS, 200),
             Err(LIMITE_LIBRO),
         );
+    }
+
+    #[test]
+    fn lee_personas_con_mas_de_trescientas_mil_cadenas_compartidas() {
+        let bytes = libro_personas_prueba("PRUEBA001", 2, 0);
+        let libro = LibroPersonas::abrir(&bytes).unwrap();
+        assert_eq!(libro.compartidos.finales.len(), 300_002);
+        assert_eq!(libro.total, 2);
+        let mut recibidas = 0;
+        libro.recorrer(|fila| {
+            assert_eq!(fila["identificacion"], "PRUEBA001");
+            assert_eq!(fila["nombre"], "Persona de prueba compartida");
+            recibidas += 1;
+            Ok(())
+        }).unwrap();
+        assert_eq!(recibidas, 2);
+        let texto = format!("<sst>{}</sst>", "<si><t>X</t></si>".repeat(300_001));
+        assert!(cadenas(&texto, XML_PRODUCTOS, Some(CADENAS_PRODUCTOS)).is_err());
     }
 }

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use super::{
     Clase,
     apertura::{self, Apertura, Error, Seleccion},
-    archivo::{Fila, normalizar},
+    archivo::{Fila, LibroPersonas, normalizar},
 };
 use crate::persistencia::{Conexion, Consulta};
 
@@ -515,6 +515,91 @@ pub(super) fn procesar_validando(
         if !continuar { break; }
     }
     Ok(())
+}
+
+pub(super) fn procesar_personas_validando(
+    db: &mut Conexion,
+    ambito: u64,
+    usuario: u64,
+    id: &str,
+    libro: &LibroPersonas,
+    mut revalidar: impl FnMut(&mut Conexion) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let total = libro.total as u64;
+    let marca = super::super::persistencia::marca(db);
+    db.exec_drop(&format!("UPDATE personas_importaciones SET estado='procesando',total=?,inicio_progreso={marca},updated_at={marca}
+        WHERE id=? AND id_usuario=? AND estado IN ('pendiente','preparando') AND (procesadas=0 OR total=?)"), (total,id,ambito,total))?;
+    let Some((procesadas,total_guardado)) = db.exec_first::<(u64,u64),_>(
+        "SELECT procesadas,total FROM personas_importaciones WHERE id=? AND id_usuario=? AND estado='procesando'",
+        (id,ambito),
+    )? else { return Ok(()); };
+    if total != total_guardado || procesadas > total {
+        return Err(Error::Datos("El archivo recuperado no coincide con el avance de la importación."));
+    }
+    let mut recibidas = 0_u64;
+    let mut lote = Vec::with_capacity(100);
+    let mut error_lote = None;
+    let lectura = libro.recorrer(|fila| {
+        recibidas += 1;
+        if recibidas <= procesadas {
+            return Ok(());
+        }
+        lote.push(fila);
+        if lote.len() == 100 {
+            let inicio = recibidas - lote.len() as u64;
+            if let Err(error) = guardar_lote_personas(db, id, ambito, usuario, inicio, total, &lote, &mut revalidar) {
+                error_lote = Some(error);
+                return Err("No se pudo guardar el lote de personas.");
+            }
+            lote.clear();
+        }
+        Ok(())
+    });
+    if let Some(error) = error_lote {
+        return Err(error);
+    }
+    lectura.map_err(Error::Datos)?;
+    if !lote.is_empty() {
+        guardar_lote_personas(db, id, ambito, usuario, recibidas - lote.len() as u64, total, &lote, &mut revalidar)?;
+    }
+    db.exec_drop(&format!("UPDATE personas_importaciones SET estado='completada',error=NULL,updated_at={marca}
+        WHERE id=? AND id_usuario=? AND estado='procesando' AND procesadas=total AND total=?"), (id,ambito,total))?;
+    Ok(())
+}
+
+fn guardar_lote_personas(
+    db: &mut Conexion,
+    id: &str,
+    ambito: u64,
+    usuario: u64,
+    inicio: u64,
+    total: u64,
+    lote: &[Fila],
+    revalidar: &mut impl FnMut(&mut Conexion) -> Result<(), Error>,
+) -> Result<(), Error> {
+    db.escritura(|db| -> Result<(), Error> {
+        let avance = db.exec_first::<(u64,u64),_>(
+            "SELECT procesadas,total FROM personas_importaciones WHERE id=? AND id_usuario=? AND estado='procesando' FOR UPDATE",
+            (id,ambito),
+        )?;
+        if avance != Some((inicio,total)) {
+            return Err(Error::Datos("El archivo recuperado no coincide con el avance de la importación."));
+        }
+        revalidar(db)?;
+        let (mut nuevas, mut existentes, mut omitidas) = (0_u64, 0_u64, 0_u64);
+        for fila in lote {
+            match persona(db, usuario, fila)? {
+                FilaGuardada::Nueva | FilaGuardada::IngresoInicial => nuevas += 1,
+                FilaGuardada::Existente => existentes += 1,
+                FilaGuardada::Omitida => omitidas += 1,
+            }
+        }
+        let marca = super::super::persistencia::marca(db);
+        db.exec_drop(&format!("UPDATE personas_importaciones SET procesadas=procesadas+?, importadas=importadas+?,
+            existentes=existentes+?, omitidas=omitidas+?,updated_at={marca} WHERE id=? AND id_usuario=?"),
+            (lote.len(),nuevas,existentes,omitidas,id,ambito))?;
+        Ok(())
+    })
 }
 
 #[derive(Debug, PartialEq, Eq)]

@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Jobs\ImportarPersonas;
+use App\Jobs\ImportarProductos;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
@@ -25,24 +27,39 @@ final class EstadoColaImportaciones
         $configuracion = config('queue.connections.personas');
         $referencias = $tareas->pluck('id');
         $trabajos = [];
+        $claseNativa = match ($claseTrabajo) {
+            ImportarPersonas::class => 'personas',
+            ImportarProductos::class => 'productos',
+            default => null,
+        };
 
         try {
             $coincidencias = DB::connection($configuracion['connection'])->table($configuracion['table'])
-                ->where('queue', $configuracion['queue'])->where(function (Builder $consulta) use ($referencias): void {
+                ->whereIn('queue', [$configuracion['queue'], 'aitrol-rust-importaciones'])->where(function (Builder $consulta) use ($referencias): void {
                     foreach ($referencias as $referencia) {
                         $consulta->orWhere('payload', 'like', '%'.$referencia.'%');
                     }
-                })->orderBy('id')->get(['payload', 'reserved_at', 'available_at']);
+                })->orderBy('id')->get(['queue', 'payload', 'reserved_at', 'available_at']);
         } catch (QueryException) {
             return $referencias->mapWithKeys(fn (string $referencia): array => [$referencia => 'consulta_fallida'])->all();
         }
 
         foreach ($coincidencias as $trabajo) {
             $payload = json_decode($trabajo->payload, true);
+            if ($trabajo->queue === 'aitrol-rust-importaciones') {
+                $referencia = $payload['importacion'] ?? null;
+                if ($claseNativa !== null && ($payload['clase'] ?? null) === $claseNativa && $referencias->containsStrict($referencia)) {
+                    $trabajos[$referencia] = $trabajo;
+                }
+
+                continue;
+            }
             // La referencia está en el comando serializado de los trabajos ya encolados.
             if (($payload['displayName'] ?? null) === $claseTrabajo
                 && preg_match('/s:11:"importacion";s:36:"([a-f0-9-]{36})";/i', $payload['data']['command'] ?? '', $partes) === 1) {
-                $trabajos[$partes[1]] = $trabajo;
+                if (($trabajos[$partes[1]]->queue ?? null) !== 'aitrol-rust-importaciones') {
+                    $trabajos[$partes[1]] = $trabajo;
+                }
             }
         }
 
@@ -61,6 +78,9 @@ final class EstadoColaImportaciones
             return $demora ? 'sin_trabajo' : 'verificando';
         }
         if ($trabajo->reserved_at !== null) {
+            if ($trabajo->queue === 'aitrol-rust-importaciones') {
+                return $demora ? 'sin_avance' : 'en_ejecucion';
+            }
             if ((int) $trabajo->reserved_at + $vigenciaReserva <= $ahora) {
                 return 'reserva_vencida';
             }

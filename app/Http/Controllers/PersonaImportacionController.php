@@ -96,7 +96,19 @@ final class PersonaImportacionController extends Controller
                     'created_at' => now(),
                     'updated_at' => now(),
                 ]);
-                Bus::dispatch(new ImportarPersonas($id));
+                if (config('queue.connections.personas.nativa')) {
+                    $ahora = now()->getTimestamp();
+                    DB::table('jobs')->insert([
+                        'queue' => 'aitrol-rust-importaciones',
+                        'payload' => json_encode(['clase' => 'personas', 'importacion' => $id, 'legado' => true], JSON_THROW_ON_ERROR),
+                        'attempts' => 0,
+                        'reserved_at' => null,
+                        'available_at' => $ahora,
+                        'created_at' => $ahora,
+                    ]);
+                } else {
+                    Bus::dispatch(new ImportarPersonas($id));
+                }
             });
         } catch (Throwable $error) {
             $disk->delete($ruta);
@@ -104,7 +116,7 @@ final class PersonaImportacionController extends Controller
             throw $error;
         }
 
-        Log::info("Importación de personas [{$id}] encolada en personas/importaciones-personas.", ['bytes' => $archivo->getSize()]);
+        Log::info("Importación de personas [{$id}] encolada.", ['bytes' => $archivo->getSize()]);
 
         return to_route('configuracion.personas.importaciones.index')
             ->with('estado', 'Archivo recibido. Puede salir de esta pantalla y consultar el avance cuando vuelva.');

@@ -1,5 +1,17 @@
 # Estado de la migración
 
+## Continuidad de importaciones, enlaces HTTPS y mantenimiento PostgreSQL
+
+La pantalla de importación de personas de referencia en PostgreSQL crea la solicitud de la cola persistente de Rust en la misma transacción que el registro de importación. Su historial reconoce el progreso de ambas colas y da prioridad al trabajo nativo cuando se recupera una solicitud anterior. El instalador del servicio de importaciones puede identificar el perfil PostgreSQL utilizado por el servidor Rust activo. Las solicitudes pendientes anteriores se pueden recuperar con `aitrol:importaciones-procesar --adoptar-anteriores`.
+
+El lector de personas en Rust ya no aplica el límite de 300.000 cadenas compartidas. Almacena los textos y sus índices de forma compacta, valida la hoja de hasta 1.048.575 filas, y guarda lotes transaccionales de 100 filas con revalidación de permisos y avance durable. Se mantiene el límite de 64 MB para la carga y 512 MiB de XML, y el lector de productos conserva sus límites específicos.
+
+La compilación de pruebas Rust y las 168 pruebas ordinarias aprobaron. En PostgreSQL descartable se procesó un Excel sintético superior a 27 MB con 300.002 cadenas compartidas. Tras una interrupción en la fila 100 se recuperaron las tres filas restantes, con una persona nueva, 102 existentes y sin duplicados (11,51 s).
+
+La galería de acceso utiliza rutas de imágenes del mismo origen, y la generación de enlaces respeta el origen HTTPS configurado para el dominio correspondiente. Se verificó que el dominio público entregaba imágenes mediante HTTPS y que su vista anterior solicitaba los mismos recursos mediante HTTP. La actualización de estadísticas PostgreSQL se incorporó al mantenimiento de referencia mediante el comando Rust `esquema-postgresql --estadisticas`, con límites de espera por tabla y diagnóstico de errores. Las cinco pruebas PHP de HTTPS y mantenimiento aprobaron con 55 aserciones. Las 17 pruebas PHP de importación, cola, OpenAPI y consulta de personas aprobaron con 6.013 aserciones sobre SQLite descartable. No requiere una migración de datos.
+
+La regresión del trabajador nativo de mantenimiento, incluida la acción de estadísticas y la validación de permisos, aprobó en PostgreSQL descartable (3,79 s). La sintaxis Bash del instalador y el formateo PHP de los archivos modificados aprobaron.
+
 ## Capacidad de importación de personas
 
 Rust y la vista de referencia admiten archivos Excel de personas de hasta 64 MB. La recepción nativa, el almacenamiento en cola y la recuperación del archivo comparten el límite. Se amplió el procesamiento nativo a 500.000 filas y 384 MiB de contenido XML, y se ajustaron los límites del lector Excel de personas en PHP. El formulario valida el tamaño antes de enviar y, cuando PHP impone un límite inferior, informa la capacidad efectiva del servidor. La configuración PHP del proyecto permite archivos de 64 MB, peticiones de 80 MB y 300 segundos de recepción.

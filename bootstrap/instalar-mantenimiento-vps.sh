@@ -18,6 +18,15 @@ unidad=/etc/systemd/system
 
 usuario_rust=$(systemctl show --property=User --value aitrol-rust.service)
 orden_rust=$(systemctl show --property=ExecStart --value aitrol-rust.service)
+pid_rust=$(systemctl show --property=MainPID --value aitrol-rust.service)
+if [[ -z "$perfil" && "$pid_rust" =~ ^[1-9][0-9]*$ && -r "/proc/$pid_rust/environ" ]]; then
+    while IFS= read -r -d '' variable; do
+        if [[ "$variable" == AITROL_CONFIG_NATIVA=* ]]; then
+            perfil=${variable#AITROL_CONFIG_NATIVA=}
+            break
+        fi
+    done < "/proc/$pid_rust/environ"
+fi
 if [[ ! "$orden_rust" =~ ^\{\ path=([^[:space:]\;]+)\ \; ]]; then
     printf 'No se pudo identificar el ejecutable de Aitrol Rust.\n' >&2
     exit 1

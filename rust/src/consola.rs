@@ -7,6 +7,8 @@ mod tokens;
 mod usuarios;
 mod vademecum;
 mod zip_archivo;
+#[cfg(test)]
+pub(crate) use zip_archivo::zip_prueba;
 
 use std::{
     env,

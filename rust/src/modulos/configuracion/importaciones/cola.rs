@@ -293,11 +293,11 @@ fn autorizado(db: &mut Conexion, clase: Clase, ambito: u64, usuario: u64) -> mys
     )? == Some(true))
 }
 
-fn leer_archivo(
+fn bytes_archivo(
     raiz: &Path,
     trabajo: &Trabajo,
     t: &Tarea,
-) -> Result<Vec<archivo::Fila>, ErrorTrabajo> {
+) -> Result<Vec<u8>, ErrorTrabajo> {
     let archivo = ruta(
         raiz,
         trabajo.clase,
@@ -324,6 +324,15 @@ fn leer_archivo(
             "El archivo está vacío o supera el tamaño permitido.",
         ));
     }
+    Ok(bytes)
+}
+
+fn leer_archivo(
+    raiz: &Path,
+    trabajo: &Trabajo,
+    t: &Tarea,
+) -> Result<Vec<archivo::Fila>, ErrorTrabajo> {
+    let bytes = bytes_archivo(raiz, trabajo, t)?;
     let personas = trabajo.clase == Clase::Personas;
     let filas = archivo::leer(&bytes, t.excel, personas).map_err(ErrorTrabajo::Permanente)?;
     let limite = if personas {
@@ -384,6 +393,26 @@ fn procesar_tarea(
     let marca = super::super::persistencia::marca(db);
     if t.estado == "pendiente" {
         db.exec_drop(&format!("UPDATE {} SET estado='preparando', inicio_progreso={marca}, updated_at={marca} WHERE id=? AND estado='pendiente'", trabajo.clase.tabla()), (&trabajo.importacion,))?;
+    }
+    if trabajo.clase == Clase::Personas {
+        let bytes = bytes_archivo(raiz, trabajo, &t)?;
+        let libro = archivo::LibroPersonas::abrir(&bytes).map_err(ErrorTrabajo::Permanente)?;
+        drop(bytes);
+        if libro.total == 0 || t.procesadas > libro.total as u64 {
+            return Err(ErrorTrabajo::Permanente("El archivo no contiene filas de personas o no coincide con el avance guardado."));
+        }
+        datos::procesar_personas_validando(db, ambito, usuario, &trabajo.importacion, &libro, |db| {
+            if autorizado(db, trabajo.clase, ambito, usuario)? {
+                Ok(())
+            } else {
+                Err(Error::Datos("El usuario ya no está autorizado a continuar la importación."))
+            }
+        })?;
+        return if tarea(db, trabajo)?.is_some_and(|t| t.estado == "completada") {
+            Ok(Resultado::Terminal)
+        } else {
+            Err(ErrorTrabajo::Temporal)
+        };
     }
     let filas: Vec<archivo::Fila> =
         if t.estado == "procesando" && trabajo.clase == Clase::Productos && revisada {
@@ -739,6 +768,41 @@ mod pruebas {
     use super::*;
     use crate::modulos::empresas::insertar_id;
     use std::collections::HashMap;
+
+    #[test]
+    #[ignore = "requiere PostgreSQL local descartable aitrol_pruebas"]
+    fn importa_personas_con_mas_de_300000_cadenas_y_recupera_lotes() {
+        let perfil = PathBuf::from(env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap());
+        let valores = nativo::leer_perfil(&perfil).unwrap();
+        assert_eq!(valores["DB_HOST"], "127.0.0.1");
+        assert_eq!(valores["DB_DATABASE"], "aitrol_pruebas");
+        let mut db = Conexion::abrir(nativo::configurar_base(&valores).unwrap()).unwrap();
+        assert_eq!(db.exec_first::<String,_>("SELECT current_database()", ()).unwrap().as_deref(), Some("aitrol_pruebas"));
+        let pid = std::process::id();
+        let empresa = insertar_id(&mut db,"INSERT INTO erp_empresas(ruc,razon_social,configuracion_inicial_pendiente) VALUES (?,'Personas descartables',FALSE)", (format!("6{pid:012}"),)).unwrap();
+        let usuario = insertar_id(&mut db,"INSERT INTO users(id_empresa,name,email,password,is_admin,is_admin_global,activo,debe_cambiar_clave) VALUES (?,'Prueba personas',?,'prueba',TRUE,TRUE,TRUE,FALSE)", (empresa,format!("prueba-personas-{pid}@example.invalid"))).unwrap();
+        db.exec_drop("INSERT INTO erp_sucursales(id_empresa,codigo,nombre) VALUES (?,'M','Matriz')", (empresa,)).unwrap();
+        let raiz = perfil.parent().unwrap().join(format!("personas-grandes-{pid}"));
+        fs::create_dir_all(&raiz).unwrap();
+        let id = identificador().unwrap();
+        let identificacion = format!("PERS{pid}A");
+        let bytes = archivo::libro_personas_prueba(&identificacion, 103, 27 * 1024 * 1024);
+        assert!(bytes.len() > 27 * 1024 * 1024);
+        guardar_y_encolar(&mut db,&raiz,Clase::Personas,usuario,usuario,&id,"personas.xlsx",true,&bytes).unwrap();
+        let libro = archivo::LibroPersonas::abrir(&bytes).unwrap();
+        drop(bytes);
+        let mut lotes = 0;
+        assert!(datos::procesar_personas_validando(&mut db, usuario, usuario, &id, &libro, |_| {
+            lotes += 1;
+            if lotes == 1 { Ok(()) } else { Err(Error::Base) }
+        }).is_err());
+        drop(libro);
+        assert_eq!(db.exec_first::<(String,u64,u64,u64),_>("SELECT estado,procesadas,importadas,existentes FROM personas_importaciones WHERE id=?", (&id,)).unwrap(), Some(("procesando".into(),100,1,99)));
+        procesar_disponibles(&mut db,&raiz).unwrap();
+        assert_eq!(db.exec_first::<(String,u64,u64,u64),_>("SELECT estado,procesadas,importadas,existentes FROM personas_importaciones WHERE id=?", (&id,)).unwrap(), Some(("completada".into(),103,1,102)));
+        assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM personas WHERE identificacion=?", (&identificacion,)).unwrap(), Some(1));
+        assert!(!ruta(&raiz, Clase::Personas, &id, true, false).exists());
+    }
 
     #[test]
     #[ignore = "requiere PostgreSQL local descartable aitrol_pruebas"]
