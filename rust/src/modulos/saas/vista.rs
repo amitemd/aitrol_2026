@@ -22,7 +22,7 @@ pub(super) fn registro(idioma: &str, disponible: bool) -> Html<String> {
     let contenido = if disponible {
         r#"<p class="mb-3 text-body-secondary">Crea tu cuenta para administrar una o varias empresas. Te enviaremos un código al correo electrónico.</p><form method="post" action="/registro/codigo" class="access-form"><div class="access-field"><label for="nombre">Nombre completo</label><input id="nombre" class="form-control" name="nombre" autocomplete="name" maxlength="160" required></div><div class="access-field"><label for="email">Correo electrónico</label><input id="email" name="email" type="email" autocomplete="email" maxlength="255" required></div><div class="access-field"><label for="password">Contraseña</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="72" required><small class="access-field-help">Usa al menos 12 caracteres.</small></div><div class="access-field"><label for="password_confirmation">Confirmar contraseña</label><input id="password_confirmation" name="password_confirmation" type="password" autocomplete="new-password" minlength="12" maxlength="72" required></div><button type="submit" class="btn btn-primary access-button">Enviar código de verificación</button></form>"#
     } else {
-        r#"<p role="status" class="access-status">El registro de nuevas cuentas todavía no está habilitado. El administrador puede configurar el correo y la pasarela de pagos.</p>"#
+        r#"<p role="status" class="access-status access-status-info">El registro de nuevas cuentas todavía no está habilitado. Comunícate con el administrador de Aitrol.</p>"#
     };
     acceso(
         idioma,
@@ -62,7 +62,7 @@ pub(super) fn vincular(idioma: &str, c: &Cuenta, disponible: bool) -> Html<Strin
     let accion = if disponible {
         r#"<form method="post" action="/registro/codigo" class="access-form"><button type="submit" class="btn btn-primary access-button">Enviar código</button></form>"#
     } else {
-        r#"<p class="access-status" role="status">El correo saliente o la pasarela aún no están configurados.</p>"#
+        r#"<p class="access-status access-status-info" role="status">El correo saliente o la pasarela aún no están configurados.</p>"#
     };
     acceso(
         idioma,
@@ -71,7 +71,7 @@ pub(super) fn vincular(idioma: &str, c: &Cuenta, disponible: bool) -> Html<Strin
             r#"<p>Confirma tu correo <strong>{}</strong> una sola vez para administrar empresas y sus planes.</p>{accion}{}<a class="access-back" href="/">Volver al ERP</a>"#,
             e(&c.correo),
             if c.global {
-                r#"<a class="btn btn-outline-primary w-100 mt-2" href="/registro/planes">Configurar planes</a>"#
+                r#"<a class="btn btn-outline-primary w-100 mt-2" href="/registro/planes">Configurar registro y planes</a>"#
             } else {
                 ""
             }
@@ -158,7 +158,7 @@ pub(super) fn panel(
             ""
         },
         if c.global {
-            r#"<a class="btn btn-outline-primary" href="/registro/planes">Configurar planes</a>"#
+            r#"<a class="btn btn-outline-primary" href="/registro/planes">Configurar registro y planes</a>"#
         } else {
             ""
         }
@@ -241,25 +241,103 @@ pub(super) fn panel(
     pagina("Mis empresas", &html)
 }
 
-pub(super) fn planes(_idioma: &str, planes: &[Plan], disponible: bool, modo: &str) -> Html<String> {
+pub(super) fn planes(
+    _idioma: &str,
+    planes: &[Plan],
+    correo_disponible: bool,
+    pasarela_disponible: bool,
+    modo: &str,
+) -> Html<String> {
+    let hay_planes = planes.iter().any(|p| p.activo);
     let mut html = format!(
-        r#"<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4"><div><h1 class="h3 fw-semibold">Planes de Aitrol</h1><p class="text-body-secondary">Define el precio de contratación mensual y anual por empresa.</p></div><a class="btn btn-outline-secondary" href="{RUTA}">Mis empresas</a></div><div class="alert {}">Pasarela {} {}.</div><div class="row g-3">"#,
-        if disponible {
-            "alert-success"
+        r#"<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4"><div><h1 class="h3 fw-semibold">Registro y planes de Aitrol</h1><p class="text-body-secondary mb-0">Configura el registro de cuentas y la contratación por empresa.</p></div><a class="btn btn-outline-secondary" href="{RUTA}">Mis empresas</a></div><section class="card mb-4"><div class="card-header fw-semibold">Estado del registro público</div><div class="card-body"><p class="fw-semibold">{}</p><div class="list-group list-group-flush">"#,
+        if correo_disponible && pasarela_disponible {
+            "El formulario de registro está habilitado."
         } else {
-            "alert-warning"
-        },
-        if disponible {
-            "configurada"
-        } else {
-            "pendiente de configurar"
-        },
-        e(modo)
+            "Completa la configuración para habilitar el registro."
+        }
     );
+    for (titulo, listo, detalle) in [
+        (
+            "Correo de verificación",
+            correo_disponible,
+            "Envío de códigos de confirmación por correo.",
+        ),
+        (
+            "Pasarela PayPhone",
+            pasarela_disponible,
+            "Conexión con la API de pagos de Aitrol.",
+        ),
+        (
+            "Planes de contratación",
+            hay_planes,
+            "Activa al menos un plan con su precio para contratar empresas.",
+        ),
+    ] {
+        write!(html, r#"<div class="list-group-item px-0 d-flex align-items-center justify-content-between gap-3"><div><strong>{titulo}</strong><div class="small text-body-secondary">{detalle}</div></div><span class="badge {}">{}</span></div>"#,
+            if listo { "text-bg-success" } else { "text-bg-warning" },
+            if listo { "Configurado" } else { "Pendiente" }).unwrap();
+    }
+    html.push_str("</div>");
+    if !correo_disponible || !pasarela_disponible {
+        html.push_str(r#"<div class="alert alert-warning mt-3 mb-0"><strong>Configuración del servidor Rust</strong><p class="mb-2">Edita el perfil de Aitrol (<code>/etc/aitrol/rust.env</code> en la instalación Linux) con los datos de tus servicios.</p>"#);
+        if !correo_disponible {
+            html.push_str(r#"<p class="mb-2"><strong>Correo:</strong> configura <code>MAIL_MAILER=smtp</code>, <code>MAIL_HOST</code>, <code>MAIL_PORT</code>, <code>MAIL_USERNAME</code>, <code>MAIL_PASSWORD</code> y <code>MAIL_FROM_ADDRESS</code>. También puedes utilizar <code>MAIL_MAILER=sendmail</code> con un servicio de correo local.</p>"#);
+        }
+        if !pasarela_disponible {
+            html.push_str(r#"<p class="mb-2"><strong>PayPhone:</strong> configura <code>AITROL_PASARELA_URL</code>, <code>AITROL_PASARELA_TOKEN</code> y <code>AITROL_PASARELA_MODO=live</code> con el token de plataforma de Aitrol en la pasarela.</p>"#);
+        }
+        html.push_str(r#"<p class="mb-0">Reinicia <code>aitrol-rust.service</code> después de guardar y vuelve a esta página.</p></div>"#);
+    }
+    if pasarela_disponible {
+        write!(
+            html,
+            r#"<p class="small text-body-secondary mt-3 mb-0">Ambiente de pagos: {}.</p>"#,
+            e(modo)
+        )
+        .unwrap();
+    }
+    html.push_str(r#"<div class="mt-3"><span class="small text-body-secondary">Dirección de registro para compartir</span><div class="font-monospace">/registro</div></div></div></section><div class="row g-3">"#);
     for (codigo, meses) in [("mensual", 1), ("anual", 12)] {
         let p = planes.iter().find(|p| p.codigo == codigo);
         write!(html,r#"<div class="col-md-6"><section class="card h-100"><div class="card-header fw-semibold">Plan {}</div><form method="post" action="/registro/planes" class="card-body"><input type="hidden" name="codigo" value="{codigo}"><label class="form-label" for="{codigo}-monto">Precio total (USD)</label><input id="{codigo}-monto" class="form-control mb-2" name="monto" type="number" min="0" max="10000" step="0.01" required value="{}"><label class="form-label" for="{codigo}-gravado">Base gravada (USD)</label><input id="{codigo}-gravado" class="form-control mb-2" name="gravado" type="number" min="0" max="10000" step="0.01" required value="{}"><label class="form-label" for="{codigo}-impuesto">Impuesto (USD)</label><input id="{codigo}-impuesto" class="form-control mb-3" name="impuesto" type="number" min="0" max="10000" step="0.01" required value="{}"><div class="form-check form-switch mb-3"><input type="checkbox" class="form-check-input" id="{codigo}-activo" name="activo" value="1" {}><label class="form-check-label" for="{codigo}-activo">Disponible para contratación</label></div><button class="btn btn-primary">Guardar precio</button></form></section></div>"#,plan_nombre(meses),dinero(p.map_or(0,|p|p.monto)),dinero(p.map_or(0,|p|p.gravado)),dinero(p.map_or(0,|p|p.impuesto)),if p.is_some_and(|p|p.activo){"checked"}else{""}).unwrap();
     }
     html.push_str("</div>");
     pagina("Planes de Aitrol", &html)
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn registro_y_planes_muestran_la_configuracion_real() {
+        let pendiente = planes("es", &[], false, false, "").0;
+        assert!(pendiente.contains("Completa la configuración"));
+        assert!(pendiente.contains("MAIL_MAILER=smtp"));
+        assert!(pendiente.contains("AITROL_PASARELA_TOKEN"));
+        assert!(
+            !registro("es", false)
+                .0
+                .contains("action=\"/registro/codigo\"")
+        );
+
+        let plan = Plan {
+            codigo: "mensual".into(),
+            meses: 1,
+            monto: 1000,
+            gravado: 0,
+            impuesto: 0,
+            activo: true,
+        };
+        let listo = planes("es", &[plan], true, true, "live").0;
+        assert!(listo.contains("El formulario de registro está habilitado"));
+        assert_eq!(listo.matches("text-bg-success").count(), 3);
+        assert!(!listo.contains("AITROL_PASARELA_TOKEN"));
+        assert!(
+            registro("es", true)
+                .0
+                .contains("action=\"/registro/codigo\"")
+        );
+    }
 }

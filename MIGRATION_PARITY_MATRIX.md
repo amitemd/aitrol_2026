@@ -1,5 +1,13 @@
 # Matriz de paridad HTTP
 
+## Activación del registro comercial
+
+| Operación | Evidencia y controles |
+| --- | --- |
+| GET `/` y `/login`; GET `/registro` | El inicio de sesión oculta el enlace de registro. Acceso directo a la ruta pública por los hosts autorizados, comprobado mediante HTTP local para HTTPS y Tailscale. Formulario condicionado a la configuración del correo y pasarela. |
+| GET `/registro/planes` | Estado y configuración del registro y precios mensual/anual, con acceso restringido a superadministración global. La prueba HTTP comprueba la redirección del visitante y la prueba de vista verifica los estados pendiente y habilitado. |
+| POST `/registro/codigo` y recuperación de contraseña | Transporte de correo Rust compatible con Sendmail y SMTP cifrado. Conserva los controles de códigos y destinatarios. Prueba de configuración SMTP aprobada con credenciales ficticias. Envío real pendiente de configurar el servidor. |
+
 ## Acceso por dominio HTTPS y Tailscale
 
 | Operación | Evidencia |

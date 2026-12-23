@@ -407,6 +407,7 @@ async fn planes(State(estado): State<Estado>, h: HeaderMap) -> Response {
         Ok(vista::planes(
             idioma,
             &datos::planes(db)?,
+            estado.correo.disponible(),
             estado.registro.disponible(),
             estado.registro.modo(),
         )

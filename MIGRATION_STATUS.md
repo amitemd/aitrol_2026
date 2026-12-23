@@ -1,5 +1,11 @@
 # Estado de la migración
 
+## Configuración del registro comercial
+
+El inicio de sesión nativo oculta el enlace de alta de cuentas. La ruta pública `/registro` permanece disponible por acceso directo. Desde Mis empresas y planes, el superadministrador puede abrir Configurar registro y planes y revisar por separado el correo saliente, la pasarela PayPhone y la disponibilidad de planes. El formulario público se habilita cuando están configurados el correo y la pasarela. Los precios y la activación de planes se administran en la misma pantalla.
+
+El correo nativo admite SMTP con TLS obligatorio, mediante el cliente curl del servidor, además del transporte Sendmail existente. El perfil de Rust admite las variables SMTP habituales y conserva la prioridad de su configuración sobre el archivo del proyecto. La contraseña SMTP se entrega al proceso por entrada estándar. La compilación de pruebas y las 173 pruebas ordinarias Rust aprobaron, incluida la regresión HTTP por dominio y Tailscale, la vista de configuración y las opciones SMTP con credenciales ficticias. La entrega de correo y la contratación comercial requieren la configuración real de los servicios de destino. Este cambio no requiere migraciones de base de datos.
+
 ## Acceso por dominio HTTPS y Tailscale
 
 El servidor Rust admite un origen público canónico y orígenes adicionales configurados mediante `AITROL_ADDITIONAL_ORIGINS`. Cada solicitud valida la coincidencia entre su host y su origen; las sesiones se indexan por origen y las cookies se marcan como seguras cuando corresponde a HTTPS. Los enlaces de recuperación y las demás URL absolutas conservan el origen público canónico. El configurador `bootstrap/configurar-dominio-vps.sh` prepara los dos orígenes en una configuración de systemd y un servidor virtual Apache para el dominio HTTPS. Comprueba las respuestas de Rust y Apache y restaura la configuración previa si la comprobación local falla.

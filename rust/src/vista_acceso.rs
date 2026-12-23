@@ -45,7 +45,6 @@ const LOGIN: &str = r#"<header class="access-heading">
         <span data-submit-label>{entrar}</span>
     </button>
 </form>
-<p class="mt-3 mb-0"><a href="/registro">{registrarse}</a></p>
 <p class="visually-hidden" data-login-feedback role="status"></p>"#;
 
 pub fn idioma_valido(idioma: &str) -> Option<&'static str> {
@@ -289,7 +288,6 @@ pub fn login(idioma: &str, mensaje: &str) -> Html<String> {
             ("{recuperar}", "¿Olvidaste tu contraseña?"),
             ("{entrar}", "Entrar al ERP"),
             ("{verificando}", "Verificando acceso…"),
-            ("{registrarse}", "Crear cuenta"),
         ],
     )
     .replace("{aviso}", &aviso);

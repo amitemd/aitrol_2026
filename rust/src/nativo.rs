@@ -239,7 +239,7 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
             .into_iter()
             .flatten()
             .filter_map(Result::ok)
-            .filter(|(clave, _)| matches!(clave.as_str(), "APP_KEY" | "APP_PREVIOUS_KEYS" | "APP_ENV" | "MAIL_MAILER" | "MAIL_FROM_ADDRESS" | "AITROL_SENDMAIL_PATH" | "AITROL_PUBLIC_ORIGIN" | "AITROL_ADDITIONAL_ORIGINS") || clave.starts_with("VICKY_") || clave.starts_with("AITROL_PASARELA_"))
+            .filter(|(clave, _)| matches!(clave.as_str(), "APP_KEY" | "APP_PREVIOUS_KEYS" | "APP_ENV" | "AITROL_SENDMAIL_PATH" | "AITROL_PUBLIC_ORIGIN" | "AITROL_ADDITIONAL_ORIGINS") || clave.starts_with("MAIL_") || clave.starts_with("VICKY_") || clave.starts_with("AITROL_PASARELA_"))
             .collect()
     } else {
         HashMap::new()
@@ -4986,7 +4986,7 @@ mod pruebas {
             for host in ["aitrol.example", "100.109.1.57"] {
                 let inicio = pedir(host, "/");
                 assert!(inicio.starts_with("HTTP/1.1 200"));
-                assert!(inicio.contains("href=\"/registro\""));
+                assert!(!inicio.contains("href=\"/registro\""));
                 assert!(pedir(host, "/registro").starts_with("HTTP/1.1 200"));
                 assert!(pedir(host, "/registro/planes").starts_with("HTTP/1.1 303"));
             }
