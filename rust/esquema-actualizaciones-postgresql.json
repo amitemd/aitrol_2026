@@ -2661,5 +2661,29 @@
       "ALTER TABLE public.\"co_consolidaciones\" ADD CONSTRAINT \"co_consolidaciones_creado_por_foreign\" FOREIGN KEY (creado_por) REFERENCES users(id) ON DELETE RESTRICT",
       "ALTER TABLE public.\"co_consolidaciones\" ADD CONSTRAINT \"co_consolidaciones_id_matriz_foreign\" FOREIGN KEY (id_matriz) REFERENCES erp_empresas(id) ON DELETE RESTRICT"
     ]
+  },
+  {
+    "migracion": "2026_12_23_013600_crear_presupuestos_financieros",
+    "sentencias": [
+      "CREATE SEQUENCE public.\"co_presupuesto_financiero_lineas_id_seq\" AS bigint INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1 NO CYCLE",
+      "CREATE SEQUENCE public.\"co_presupuestos_financieros_id_seq\" AS bigint INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1 NO CYCLE",
+      "CREATE TABLE public.\"co_presupuesto_financiero_lineas\" (\n    \"id\" bigint DEFAULT nextval('co_presupuesto_financiero_lineas_id_seq'::regclass) NOT NULL,\n    \"id_empresa\" bigint NOT NULL,\n    \"id_presupuesto\" bigint NOT NULL,\n    \"id_cuenta\" bigint NOT NULL,\n    \"mes\" smallint NOT NULL,\n    \"monto\" bigint NOT NULL\n)",
+      "CREATE TABLE public.\"co_presupuestos_financieros\" (\n    \"id\" bigint DEFAULT nextval('co_presupuestos_financieros_id_seq'::regclass) NOT NULL,\n    \"id_empresa\" bigint NOT NULL,\n    \"id_centro_costo\" bigint,\n    \"id_revision_de\" bigint,\n    \"anio\" smallint NOT NULL,\n    \"nombre\" character varying(160) NOT NULL,\n    \"estado\" character varying(16) DEFAULT 'borrador'::character varying NOT NULL,\n    \"revision\" bigint DEFAULT '0'::bigint NOT NULL,\n    \"clave_operacion\" uuid NOT NULL,\n    \"creado_por\" bigint NOT NULL,\n    \"aprobado_por\" bigint,\n    \"aprobado_at\" timestamp(0) without time zone,\n    \"created_at\" timestamp(0) without time zone,\n    \"updated_at\" timestamp(0) without time zone\n)",
+      "ALTER SEQUENCE public.\"co_presupuesto_financiero_lineas_id_seq\" OWNED BY public.\"co_presupuesto_financiero_lineas\".\"id\"",
+      "ALTER SEQUENCE public.\"co_presupuestos_financieros_id_seq\" OWNED BY public.\"co_presupuestos_financieros\".\"id\"",
+      "ALTER TABLE public.\"co_presupuesto_financiero_lineas\" ADD CONSTRAINT \"co_presupuesto_financiero_lineas_pkey\" PRIMARY KEY (id)",
+      "ALTER TABLE public.\"co_presupuesto_financiero_lineas\" ADD CONSTRAINT \"co_pfl_cuenta_mes\" UNIQUE (id_empresa, id_presupuesto, id_cuenta, mes)",
+      "ALTER TABLE public.\"co_presupuestos_financieros\" ADD CONSTRAINT \"co_presupuestos_financieros_pkey\" PRIMARY KEY (id)",
+      "ALTER TABLE public.\"co_presupuestos_financieros\" ADD CONSTRAINT \"co_pf_ambito\" UNIQUE (id_empresa, id)",
+      "ALTER TABLE public.\"co_presupuestos_financieros\" ADD CONSTRAINT \"co_pf_clave\" UNIQUE (id_empresa, clave_operacion)",
+      "CREATE INDEX co_pf_anio_estado ON public.co_presupuestos_financieros USING btree (id_empresa, anio, estado)",
+      "ALTER TABLE public.\"co_presupuesto_financiero_lineas\" ADD CONSTRAINT \"co_pfl_cuenta\" FOREIGN KEY (id_empresa, id_cuenta) REFERENCES co_cuentas(id_empresa, id) ON DELETE RESTRICT",
+      "ALTER TABLE public.\"co_presupuesto_financiero_lineas\" ADD CONSTRAINT \"co_pfl_presupuesto\" FOREIGN KEY (id_empresa, id_presupuesto) REFERENCES co_presupuestos_financieros(id_empresa, id) ON DELETE RESTRICT",
+      "ALTER TABLE public.\"co_presupuestos_financieros\" ADD CONSTRAINT \"co_pf_centro\" FOREIGN KEY (id_empresa, id_centro_costo) REFERENCES co_centros_costos(id_empresa, id) ON DELETE RESTRICT",
+      "ALTER TABLE public.\"co_presupuestos_financieros\" ADD CONSTRAINT \"co_pf_revision\" FOREIGN KEY (id_empresa, id_revision_de) REFERENCES co_presupuestos_financieros(id_empresa, id) ON DELETE RESTRICT",
+      "ALTER TABLE public.\"co_presupuestos_financieros\" ADD CONSTRAINT \"co_presupuestos_financieros_aprobado_por_foreign\" FOREIGN KEY (aprobado_por) REFERENCES users(id) ON DELETE RESTRICT",
+      "ALTER TABLE public.\"co_presupuestos_financieros\" ADD CONSTRAINT \"co_presupuestos_financieros_creado_por_foreign\" FOREIGN KEY (creado_por) REFERENCES users(id) ON DELETE RESTRICT",
+      "ALTER TABLE public.\"co_presupuestos_financieros\" ADD CONSTRAINT \"co_presupuestos_financieros_id_empresa_foreign\" FOREIGN KEY (id_empresa) REFERENCES erp_empresas(id) ON DELETE RESTRICT"
+    ]
   }
 ]

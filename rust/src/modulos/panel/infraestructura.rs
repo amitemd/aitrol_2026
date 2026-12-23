@@ -325,6 +325,16 @@ impl Cuenta {
             let padre = opciones.iter().find(|o| o.ruta.as_deref() == Some("contabilidad.asientos.index")).and_then(|o| o.padre);
             opciones.push(Opcion{id:4_294_967_004,padre,nombre:"Consolidación financiera".into(),ruta:Some("contabilidad.consolidaciones.index".into()),icono:Some("bi-diagram-3".into()),solo_administrador:true});
         }
+        if self.empresa.is_some_and(|e| !e.configuracion_inicial_pendiente)
+            && self.permiso("contabilidad.reportes.planificacion-financiera", "leer")
+            && !opciones.iter().any(|o| o.ruta.as_deref() == Some("contabilidad.reportes.planificacion-financiera"))
+            && existe(db, "co_presupuestos_financieros", None)?
+        {
+            let padre = opciones.iter().find(|o| o.ruta.as_deref() == Some("contabilidad.reportes.estado-resultados"))
+                .or_else(|| opciones.iter().find(|o| o.ruta.as_deref() == Some("contabilidad.asientos.index")))
+                .and_then(|o| o.padre);
+            opciones.push(Opcion { id:4_294_967_006, padre, nombre:"Planificación financiera".into(), ruta:Some("contabilidad.reportes.planificacion-financiera".into()), icono:Some("bi-graph-up-arrow".into()), solo_administrador:false });
+        }
         if !administrador
             || self
                 .empresa

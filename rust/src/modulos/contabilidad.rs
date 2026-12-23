@@ -27,6 +27,7 @@ mod control;
 pub(crate) mod integracion;
 pub(crate) mod libros;
 pub(crate) mod otros_reportes;
+pub(crate) mod planificacion;
 pub(crate) mod reportes_periodo;
 use crate::{
     nativo::Estado,
@@ -90,6 +91,7 @@ pub fn rutas() -> Router<Estado> {
         .merge(otros_reportes::rutas())
         .merge(reportes_periodo::rutas())
         .merge(consolidacion::rutas())
+        .merge(planificacion::rutas())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

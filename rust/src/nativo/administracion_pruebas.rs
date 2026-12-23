@@ -4,6 +4,101 @@ use std::io::{Read, Write};
 
 #[tokio::test]
 #[ignore = "requiere PostgreSQL local descartable aitrol_pruebas"]
+async fn planificacion_financiera_versiones_y_desviaciones_en_postgresql() {
+    use serde_json::{Value, json};
+    let perfil=std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+    let valores:HashMap<_,_>=dotenvy::from_path_iter(perfil).unwrap().map(Result::unwrap).collect();
+    assert_eq!(valores["DB_HOST"],"127.0.0.1");assert_eq!(valores["DB_DATABASE"],"aitrol_pruebas");
+    let base=configurar_base(&valores).unwrap();let mut db=Conexion::abrir(base.clone()).unwrap();
+    assert_eq!(db.exec_first::<String,_>("SELECT current_database()",()).unwrap().as_deref(),Some("aitrol_pruebas"));
+    let pid=u64::from(std::process::id());
+    let empresa=|db:&mut Conexion,n|insertar_id(db,"INSERT INTO erp_empresas(ruc,razon_social,configuracion_inicial_pendiente) VALUES (?,'Planificación descartable',FALSE)",(format!("3{:09}001",pid*10+n),)).unwrap();
+    let propia=empresa(&mut db,1);let ajena=empresa(&mut db,2);
+    let usuario=|db:&mut Conexion,e,n,admin|insertar_id(db,"INSERT INTO users(id_empresa,name,email,password,is_admin,activo,debe_cambiar_clave) VALUES (?,'Planificador',?,'prueba',?,TRUE,FALSE)",(e,format!("planificacion-{pid}-{n}@example.invalid"),admin)).unwrap();
+    let admin=usuario(&mut db,propia,1,true);let lector=usuario(&mut db,propia,2,false);let externo=usuario(&mut db,ajena,3,true);let sin_permiso=usuario(&mut db,propia,4,false);
+    for e in [propia,ajena] {db.exec_drop("INSERT INTO erp_sucursales(id_empresa,codigo,nombre) VALUES (?,'M','Matriz')",(e,)).unwrap();}
+    for accion in ["leer","actualizar"] {let permiso=insertar_id(&mut db,"INSERT INTO permisos(id_empresa,opcion,accion) VALUES (?,'contabilidad.reportes.planificacion-financiera',?)",(propia,accion)).unwrap();db.exec_drop("INSERT INTO permiso_usuario(id_empresa,id_usuario,id_permiso,permitido) VALUES (?,?,?,TRUE)",(propia,lector,permiso)).unwrap();}
+    let centro=|db:&mut Conexion,e,codigo:&str|insertar_id(db,"INSERT INTO co_centros_costos(id_empresa,codigo,nombre) VALUES (?,?,?)",(e,codigo,codigo)).unwrap();
+    let ventas=centro(&mut db,propia,"VENTAS");let otro=centro(&mut db,propia,"OTRO");let centro_ajeno=centro(&mut db,ajena,"AJENO");
+    let cuenta=|db:&mut Conexion,e,codigo:&str,clase:&str|insertar_id(db,"INSERT INTO co_cuentas(id_empresa,codigo,nombre,clase,auxiliar,activo) VALUES (?,?,?,?,TRUE,TRUE)",(e,codigo,codigo,clase)).unwrap();
+    let ingreso=cuenta(&mut db,propia,"4.01","ingreso");let gasto=cuenta(&mut db,propia,"5.01","gasto");let caja=cuenta(&mut db,propia,"1.01","activo");
+    let ajeno_ingreso=cuenta(&mut db,ajena,"4.01","ingreso");let ajeno_caja=cuenta(&mut db,ajena,"1.01","activo");
+    let periodo=|db:&mut Conexion,e,anio:u16|insertar_id(db,"INSERT INTO co_periodos(id_empresa,nombre,desde,hasta) VALUES (?,?,?,?)",(e,format!("{anio}"),format!("{anio}-01-01"),format!("{anio}-12-31"))).unwrap();
+    let p25=periodo(&mut db,propia,2025);let p26=periodo(&mut db,propia,2026);let pa=periodo(&mut db,ajena,2026);
+    let asiento=|db:&mut Conexion,e,p,n,fecha:&str,debe,haber,monto,c:Option<u64>,reversa:Option<u64>| {
+        let id=insertar_id(db,"INSERT INTO co_asientos(id_empresa,id_periodo,numero,fecha,concepto,total,id_reversa_de) VALUES (?,?,?,?,'Asiento descartable',?,?)",(e,p,n,fecha,monto,reversa)).unwrap();
+        for (cuenta,d,h) in [(debe,monto,0_u64),(haber,0,monto)] {db.exec_drop("INSERT INTO co_lineas(id_empresa,id_asiento,id_cuenta,debe,haber,id_centro_costo) VALUES (?,?,?,?,?,?)",(e,id,cuenta,d,h,c)).unwrap();}
+        id
+    };
+    asiento(&mut db,propia,p25,1,"2025-01-10",caja,ingreso,80_000,Some(ventas),None);
+    asiento(&mut db,propia,p25,2,"2025-01-11",gasto,caja,20_000,Some(ventas),None);
+    asiento(&mut db,propia,p26,3,"2026-01-10",caja,ingreso,100_000,Some(ventas),None);
+    asiento(&mut db,propia,p26,4,"2026-01-11",gasto,caja,30_000,Some(ventas),None);
+    let anulado=asiento(&mut db,propia,p26,5,"2026-01-12",caja,ingreso,20_000,Some(ventas),None);
+    asiento(&mut db,propia,p26,6,"2026-01-13",ingreso,caja,20_000,Some(ventas),Some(anulado));
+    asiento(&mut db,propia,p26,7,"2026-01-15",caja,ingreso,50_000,Some(otro),None);
+    asiento(&mut db,propia,p26,8,"2026-02-01",caja,ingreso,90_000,Some(ventas),None);
+    asiento(&mut db,ajena,pa,1,"2026-01-15",ajeno_caja,ajeno_ingreso,500_000,Some(centro_ajeno),None);
+    let cuenta_admin=crate::modulos::panel::infraestructura::Cuenta::cargar(&mut db,admin).unwrap().unwrap();
+    assert!(cuenta_admin.menu(&mut db).unwrap().iter().any(|o|o.ruta.as_deref()==Some("contabilidad.reportes.planificacion-financiera")));
+    drop(db);
+    let mut estado=pruebas::estado_prueba();estado.base=base.clone();
+    let cookie=|id|emitir_sesion(&estado,&HeaderMap::new(),id,false).headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
+    let sa=cookie(admin);let sl=cookie(lector);let se=cookie(externo);let ss=cookie(sin_permiso);
+    let app=crate::modulos::contabilidad::rutas().with_state(estado);
+    let socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let direccion=socket.local_addr().unwrap();
+    let servidor=tokio::spawn(async move{axum::serve(socket,app).await.unwrap()});
+    tokio::task::spawn_blocking(move||{
+        let pedir=|metodo:&str,ruta:&str,token:&str,cuerpo:&str,acepta:&str,status:u16|{
+            let mut tcp=std::net::TcpStream::connect(direccion).unwrap();tcp.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+            write!(tcp,"{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {token}\r\nAccept: {acepta}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}",cuerpo.len()).unwrap();
+            let mut r=String::new();tcp.read_to_string(&mut r).unwrap();assert!(r.starts_with(&format!("HTTP/1.1 {status} ")) ,"{metodo} {ruta}: {r:.1200}");r.split_once("\r\n\r\n").unwrap().1.to_owned()
+        };
+        let post=|ruta:&str,token:&str,d:Value,status|serde_json::from_str::<Value>(&pedir("POST",ruta,token,&d.to_string(),"application/json",status)).unwrap_or_default();
+        let get=|ruta:&str,token:&str|serde_json::from_str::<Value>(&pedir("GET",ruta,token,"","application/json",200)).unwrap();
+        let r="/contabilidad/reportes/planificacion-financiera";let creacion=format!("{r}/presupuestos");
+        pedir("GET",r,&ss,"","application/json",403);
+        let datos=json!({"anio":2026,"nombre":"Presupuesto anual","id_centro_costo":ventas,"clave_operacion":"548fcf94-290a-4d83-9fd5-b45a22830001"});
+        post(&creacion,&sl,datos.clone(),403);
+        let id=post(&creacion,&sa,datos.clone(),200)["id"].as_u64().unwrap();
+        assert_eq!(post(&creacion,&sa,datos,200)["id"],id);
+        let detalle=format!("{creacion}/{id}");let linea=format!("{detalle}/cuentas");let aprobacion=format!("{detalle}/aprobar");
+        pedir("GET",&detalle,&se,"","application/json",404);
+        post(&aprobacion,&sa,json!({"revision":0}),422);
+        let valores=|cuenta,rev,monto:&str|{let mut d=json!({"id_cuenta":cuenta,"revision":rev});for mes in 1..=12 {d[format!("mes_{mes}")]=json!(if mes==1 {monto}else{"10.00"});}d};
+        post(&linea,&sa,valores(ajeno_ingreso,0,"1000"),422);
+        post(&linea,&sa,valores(caja,0,"1000"),422);
+        post(&linea,&sl,valores(ingreso,0,"1500.00"),200);
+        post(&linea,&sl,valores(ingreso,0,"1500.00"),200);
+        post(&linea,&sa,valores(gasto,0,"500.00"),409);
+        post(&linea,&sa,valores(gasto,1,"500.00"),200);
+        post(&aprobacion,&sl,json!({"revision":2}),403);
+        let ruta=format!("{r}?anio=2026&mes_hasta=1&id_presupuesto={id}");
+        let informe=get(&ruta,&sa);
+        assert_eq!(informe["totales"]["real"],json!({"ingresos":"1000.00","gastos":"300.00","resultado":"700.00"}));
+        assert_eq!(informe["totales"]["anterior"]["resultado"],"600.00");
+        assert_eq!(informe["totales"]["presupuesto"]["resultado"],"1000.00");
+        assert_eq!(informe["totales"]["presupuesto_anual"]["ingresos"],"1610.00");
+        let gasto_fila=informe["cuentas"].as_array().unwrap().iter().find(|c|c["id_cuenta"]==gasto).unwrap();assert_eq!(gasto_fila["desviacion_favorable"],"200.00");
+        let general=get(&format!("{r}?anio=2026&mes_hasta=1"),&sa);assert_eq!(general["totales"]["real"]["resultado"],"1200.00");
+        pedir("GET",&format!("{r}?anio=2026&mes_hasta=1&id_centro_costo={centro_ajeno}"),&sa,"","application/json",422);
+        pedir("GET",&format!("{ruta}&id_centro_costo={otro}"),&sa,"","application/json",422);
+        post(&aprobacion,&sa,json!({"revision":2}),200);post(&aprobacion,&sa,json!({"revision":2}),200);
+        post(&linea,&sa,valores(ingreso,3,"1600.00"),409);
+        let copia=post(&creacion,&sa,json!({"anio":2026,"nombre":"Pronóstico revisado","id_centro_costo":ventas,"id_revision_de":id,"clave_operacion":"548fcf94-290a-4d83-9fd5-b45a22830002"}),200)["id"].as_u64().unwrap();
+        let clonado=get(&format!("{creacion}/{copia}"),&sa);assert_eq!(clonado["presupuesto"]["estado"],"borrador");assert_eq!(clonado["cuentas"].as_array().unwrap().len(),2);
+        let quitar=format!("{creacion}/{copia}/cuentas/{gasto}/quitar");post(&quitar,&sa,json!({"revision":0}),200);post(&quitar,&sa,json!({"revision":0}),200);
+        assert_eq!(get(&format!("{creacion}/{copia}"),&sa)["cuentas"].as_array().unwrap().len(),1);
+        post(&format!("{detalle}/cuentas/{gasto}/quitar"),&sa,json!({"revision":3}),409);
+        let html=pedir("GET",&ruta,&sa,"","text/html",200);assert!(html.contains("Evolución mensual del resultado")&&html.contains("Desviaciones por cuenta contable"));
+        let csv=pedir("GET",&format!("{r}/exportar?anio=2026&mes_hasta=1&id_presupuesto={id}"),&sa,"","text/csv",200);assert!(csv.contains("1000.00;800.00;1500.00")&&csv.contains("Mensual;2026;1"));
+        let mut db=Conexion::abrir(base).unwrap();assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM co_asientos WHERE id_empresa=?",(propia,)).unwrap(),Some(8));
+    }).await.unwrap();
+    servidor.abort();
+}
+
+#[tokio::test]
+#[ignore = "requiere PostgreSQL local descartable aitrol_pruebas"]
 async fn compras_liquidaciones_y_destinos_en_postgresql() {
     use serde_json::json;
     let perfil=std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();

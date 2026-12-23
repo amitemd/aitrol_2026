@@ -111,6 +111,7 @@ pub fn ruta_nativa(ruta: &str) -> Option<&'static str> {
         "contabilidad.reportes.balance-financiero" => Some(crate::modulos::contabilidad::balance::RUTA_BALANCE),
         "contabilidad.reportes.balance-comprobacion" => Some(crate::modulos::contabilidad::reportes_periodo::RUTA_COMPROBACION),
         "contabilidad.reportes.estado-resultados" => Some(crate::modulos::contabilidad::reportes_periodo::RUTA_RESULTADOS),
+        "contabilidad.reportes.planificacion-financiera" => Some(crate::modulos::contabilidad::planificacion::RUTA),
         "contabilidad.reportes.flujo-caja" => Some(crate::modulos::contabilidad::otros_reportes::RUTA_CAJA),
         "contabilidad.reportes.cambios-patrimonio" => Some(crate::modulos::contabilidad::otros_reportes::RUTA_PATRIMONIO),
         "contabilidad.reportes.resultados-centros-costos" => Some(crate::modulos::contabilidad::otros_reportes::RUTA_RESULTADOS),

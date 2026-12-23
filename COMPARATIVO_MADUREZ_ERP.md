@@ -1,5 +1,9 @@
 # Aitrol 2026 · Comparativo de capacidades y madurez ERP
 
+## Planificación financiera e inteligencia empresarial
+
+Aitrol incorpora en Rust escenarios presupuestarios anuales por cuenta auxiliar y centro de costos, importes mensuales, aprobación con permisos, revisiones de planes aprobados, comparación contra el diario y los mismos meses del ejercicio anterior, análisis de desviaciones, indicadores y exportación CSV. Las pruebas HTTP en PostgreSQL con nombres lógicos y físicos aprobaron; también la actualización y la instalación desde cero de la revisión 144. El criterio de inteligencia empresarial continúa parcial hasta completar el análisis contable por sucursal y las dimensiones y escenarios avanzados. Se mantiene la calificación documentada de **36/46 puntos (7,83/10)**.
+
 ## Mejora de Compras · 21 de diciembre de 2026
 
 Aitrol integra facturas y liquidaciones en una lista común de Compras, con permisos de documento, clasificación por destino, compras mixtas, paginación y acceso a sus documentos y asientos originales. Esta mejora profundiza la capacidad de compras a pago, que ya tenía dos puntos. La valoración global se mantiene en **36/46 (7,83/10)**.

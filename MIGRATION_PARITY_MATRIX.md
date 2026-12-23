@@ -1,5 +1,13 @@
 # Matriz de paridad HTTP
 
+## Planificación financiera y análisis de resultados
+
+| Ruta nativa | Evidencia funcional |
+| --- | --- |
+| GET `/contabilidad/reportes/planificacion-financiera` y GET `/exportar` | Filtros por ejercicio, mes, centro y escenario. Comparación de resultados reales, año anterior y presupuesto mensual, análisis por cuenta, indicadores y CSV. Se conciliaron USD 700,00 de resultado real con USD 600,00 de resultado anterior y USD 1.000,00 presupuestados en el escenario del centro de costos, incluidas reversiones. |
+| POST `/contabilidad/reportes/planificacion-financiera/presupuestos`, GET `/presupuestos/{id}` | Creación de escenarios y revisión a partir de un presupuesto aprobado del mismo ámbito; clave de operación y aislamiento por empresa. |
+| POST `/presupuestos/{id}/cuentas`, POST `/cuentas/{cuenta}/quitar`, POST `/aprobar` | Edición mensual y retiro de cuentas en borrador con revisión concurrente; aprobación controlada y contenido aprobado permanente. La regresión HTTP en PostgreSQL con nombres físicos aprobó en 9,05 s y con nombres lógicos en 8,24 s, con permisos e idempotencia. No se crearon asientos adicionales. |
+
 ## Continuidad de importaciones y mantenimiento HTTPS
 
 | Ruta o función | Evidencia |

@@ -2103,6 +2103,31 @@ mod pruebas {
     }
 
     #[test]
+    #[ignore = "requiere PostgreSQL aitrol_pruebas de referencia en la revisión 143"]
+    fn actualiza_planificacion_financiera_con_nombres_fisicos() {
+        let perfil=PathBuf::from(env::var_os("AITROL_PRUEBA_PERFIL_ESQUEMA").unwrap());
+        let configuracion=nativo::leer_perfil(&perfil).unwrap();
+        assert_eq!(configuracion["DB_HOST"],"127.0.0.1");
+        assert_eq!(configuracion["DB_DATABASE"],"aitrol_pruebas");
+        let mut db=Conexion::abrir(nativo::configurar_base(&configuracion).unwrap()).unwrap();
+        assert_eq!(db.exec_first::<String,_>("SELECT current_database()",()).unwrap().as_deref(),Some("aitrol_pruebas"));
+        let esquema=Esquema::cargar().unwrap();
+        let anterior=Estado::leer(&mut db,&esquema).unwrap();
+        assert_eq!(anterior.faltantes,vec!["2026_12_23_013600_crear_presupuestos_financieros".to_owned()]);
+        let totales=|db:&mut Conexion|db.exec_first::<(u64,String,String),_>("SELECT COUNT(*),CAST(COALESCE(SUM(debe),0) AS TEXT),CAST(COALESCE(SUM(haber),0) AS TEXT) FROM co_lineas",()).unwrap().unwrap();
+        let diario=totales(&mut db);
+        if !anterior.fisico { ejecutar_sql(&mut db,NOMBRES_FISICOS).unwrap(); }
+        let opciones=Opciones{aplicar:true,..Opciones::default()};
+        let (finalizado,_)=preparar(&mut db,&esquema,&opciones).unwrap();
+        assert!(finalizado.completo() && finalizado.fisico);
+        assert_eq!(totales(&mut db),diario);
+        assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM co_presupuestos_financieros",()).unwrap(),Some(0));
+        let (repetida,_)=preparar(&mut db,&esquema,&opciones).unwrap();
+        assert!(repetida.completo() && repetida.fisico);
+        assert_eq!(totales(&mut db),diario);
+    }
+
+    #[test]
     #[ignore = "requiere una base PostgreSQL aitrol_pruebas vacía y exclusiva para el esquema"]
     fn esquema_instala_y_restablece_postgresql_sin_php() {
         let perfil = env::var("AITROL_PRUEBA_PERFIL_ESQUEMA")
