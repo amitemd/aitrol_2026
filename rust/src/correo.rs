@@ -15,6 +15,8 @@ use crate::{
 pub(crate) struct Configuracion {
     transporte: Option<Transporte>,
     remitente: String,
+    #[cfg(test)]
+    simulador: Option<std::sync::Arc<dyn Fn(&[u8]) + Send + Sync>>,
 }
 
 #[derive(Clone)]
@@ -230,11 +232,29 @@ impl Configuracion {
         Self {
             transporte,
             remitente,
+            #[cfg(test)]
+            simulador: None,
         }
     }
 
     pub(crate) fn disponible(&self) -> bool {
+        #[cfg(test)]
+        if self.simulador.is_some() {
+            return true;
+        }
         self.transporte.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn simulado(
+        remitente: &str,
+        recibir: impl Fn(&[u8]) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            transporte: None,
+            remitente: remitente.into(),
+            simulador: Some(std::sync::Arc::new(recibir)),
+        }
     }
 
     fn enviar_recuperacion(
@@ -260,6 +280,34 @@ impl Configuracion {
     }
 
     pub(crate) fn enviar(&self, destinatario: &str, asunto: &str, mensaje: &str) -> io::Result<()> {
+        self.enviar_alternativo(destinatario, asunto, mensaje, None)
+    }
+
+    pub(crate) fn enviar_verificacion(&self, destinatario: &str, codigo: &str) -> io::Result<()> {
+        if codigo.len() != 6 || !codigo.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(io::Error::other("Código de verificación inválido"));
+        }
+        let texto = format!(
+            "Tu código de verificación de Aitrol es {codigo}. Vence en 10 minutos. Si no solicitaste el acceso, ignora este correo."
+        );
+        let html = format!(
+            r#"<!doctype html><html lang="es"><body style="margin:0;background:#102239;color:#f4f7fb;font-family:Arial,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#102239"><tr><td align="center" style="padding:32px 12px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:480px;background:#162a43;border:1px solid #395571;border-radius:16px"><tr><td style="padding:32px"><div style="color:#8ac5ff;font-size:22px;font-weight:bold;letter-spacing:4px">AITROL</div><p style="color:#bacce0;font-size:13px;margin:4px 0 28px">ERP administrativo</p><h1 style="color:#fff;font-size:26px;margin:0 0 16px">Confirma tu correo</h1><p style="color:#d8e5f2;font-size:15px;line-height:1.6">Ingresa este código en Aitrol para continuar con tu registro.</p><div style="background:#0b1b30;border:1px solid #528bd6;border-radius:10px;padding:20px;text-align:center;color:#fff;font-size:32px;font-weight:bold;letter-spacing:8px">{codigo}</div><p style="color:#bacce0;font-size:14px;line-height:1.6;margin-top:24px">El código vence en 10 minutos. Si no solicitaste el acceso, puedes ignorar este mensaje.</p></td></tr></table></td></tr></table></body></html>"#
+        );
+        self.enviar_alternativo(
+            destinatario,
+            "Aitrol - Confirma tu correo",
+            &texto,
+            Some(&html),
+        )
+    }
+
+    fn enviar_alternativo(
+        &self,
+        destinatario: &str,
+        asunto: &str,
+        mensaje: &str,
+        html: Option<&str>,
+    ) -> io::Result<()> {
         use base64::{Engine, engine::general_purpose::STANDARD};
         if !credenciales::correo_valido(destinatario)
             || asunto.is_empty()
@@ -271,10 +319,9 @@ impl Configuracion {
         {
             return Err(io::Error::other("Datos del correo inválidos"));
         }
-        let transporte = self
-            .transporte
-            .as_ref()
-            .ok_or_else(|| io::Error::other("Correo saliente no configurado"))?;
+        if !self.disponible() {
+            return Err(io::Error::other("Correo saliente no configurado"));
+        }
         let mut palabras = Vec::new();
         let mut palabra = String::new();
         for c in asunto.chars() {
@@ -288,18 +335,43 @@ impl Configuracion {
             palabras.push(format!("=?UTF-8?B?{}?=", STANDARD.encode(palabra)));
         }
         let asunto = palabras.join("\r\n ");
-        let cuerpo = STANDARD.encode(mensaje.replace("\r\n", "\n").replace('\n', "\r\n"));
         let mut correo = Vec::new();
         write!(
             correo,
-            "From: {}\r\nTo: {}\r\nSubject: {asunto}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n",
+            "From: {}\r\nTo: {}\r\nSubject: {asunto}\r\nMIME-Version: 1.0\r\n",
             self.remitente, destinatario
         )?;
-        for linea in cuerpo.as_bytes().chunks(76) {
-            correo.write_all(linea)?;
-            correo.write_all(b"\r\n")?;
+        let parte = |correo: &mut Vec<u8>, tipo: &str, contenido: &str| -> io::Result<()> {
+            write!(
+                correo,
+                "Content-Type: {tipo}; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+            )?;
+            let cuerpo = STANDARD.encode(contenido.replace("\r\n", "\n").replace('\n', "\r\n"));
+            for linea in cuerpo.as_bytes().chunks(76) {
+                correo.write_all(linea)?;
+                correo.write_all(b"\r\n")?;
+            }
+            Ok(())
+        };
+        if let Some(html) = html {
+            correo.write_all(b"Content-Type: multipart/alternative; boundary=\"aitrol-verificacion\"\r\n\r\n--aitrol-verificacion\r\n")?;
+            parte(&mut correo, "text/plain", mensaje)?;
+            correo.write_all(b"--aitrol-verificacion\r\n")?;
+            parte(&mut correo, "text/html", html)?;
+            correo.write_all(b"--aitrol-verificacion--\r\n")?;
+        } else {
+            parte(&mut correo, "text/plain", mensaje)?;
         }
-        let transporte = match transporte {
+        #[cfg(test)]
+        if let Some(simulador) = &self.simulador {
+            simulador(&correo);
+            return Ok(());
+        }
+        let transporte = match self
+            .transporte
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Correo saliente no configurado"))?
+        {
             Transporte::Smtp(smtp) => return smtp.enviar(&self.remitente, destinatario, &correo),
             Transporte::Sendmail(ruta) => ruta,
         };

@@ -66,16 +66,13 @@ pub(crate) fn empresa_formulario(
     idioma: &str,
     datos: &std::collections::HashMap<String, String>,
     mensaje: Option<(&str, &str)>,
-    pago: Option<&str>,
+    contratacion: Option<(&str, &str)>,
 ) -> Html<String> {
     let titulo = texto(idioma, "Registrar empresa");
     let mut contenido = format!(
         r#"<header class="access-heading"><h1 id="access-title">{titulo}</h1>
         <p>{}</p></header>"#,
-        texto(
-            idioma,
-            "Comienza con dos datos de tu empresa. Aitrol te ayudará con lo demás."
-        )
+        texto(idioma, if contratacion.is_some() {"Pago confirmado. Completa los datos de tu empresa para empezar."} else {"Comienza con dos datos de tu empresa. Aitrol te ayudará con lo demás."})
     );
     if let Some(("", aviso)) = mensaje {
         write!(
@@ -85,8 +82,8 @@ pub(crate) fn empresa_formulario(
         )
         .unwrap();
     }
-    let accion = if pago.is_some() { "/registro/empresas" } else { "/empresa-inicial" };
-    let consulta = if pago.is_some() { "/registro/consultar-ruc" } else { "/empresa-inicial/consultar-ruc" };
+    let accion = contratacion.map_or("/empresa-inicial", |(accion,_)| accion);
+    let consulta = if contratacion.is_some() { "/registro/consultar-ruc" } else { "/empresa-inicial/consultar-ruc" };
     write!(contenido, r#"<form method="post" action="{accion}" class="access-form" data-empresa-inicial
         data-ruc-url="{consulta}" data-ruc-invalido="{}" data-ruc-buscando="{}"
         data-ruc-encontrado="{}" data-ruc-sin-catastro="{}" data-ruc-no-encontrado="{}"
@@ -170,9 +167,9 @@ pub(crate) fn empresa_formulario(
         contenido.push_str("</div>");
     }
     contenido.push_str("</div></details>");
-    if let Some(planes) = pago {
-        contenido.push_str(planes);
-        contenido.push_str(r#"<button type="submit" class="btn btn-primary access-button">Continuar a PayPhone</button></form><a class="access-back" href="/registro/empresas">Volver a mis empresas</a>"#);
+    if let Some((_, campos)) = contratacion {
+        contenido.push_str(campos);
+        contenido.push_str(r#"<button type="submit" class="btn btn-primary access-button">Registrar empresa y empezar</button></form><a class="access-back" href="/registro/empresas">Volver a mis empresas</a>"#);
         return pagina(idioma, &titulo, &contenido, r#"<script src="/empresa-catastro.js?v=3" defer></script>"#);
     }
     write!(

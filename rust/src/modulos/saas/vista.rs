@@ -20,7 +20,7 @@ fn acceso(idioma: &str, titulo: &str, cuerpo: &str) -> Html<String> {
 
 pub(super) fn registro(idioma: &str, disponible: bool) -> Html<String> {
     let contenido = if disponible {
-        r#"<p class="mb-3 text-body-secondary">Crea tu cuenta para administrar una o varias empresas. Te enviaremos un código al correo electrónico.</p><form method="post" action="/registro/codigo" class="access-form"><div class="access-field"><label for="nombre">Nombre completo</label><input id="nombre" class="form-control" name="nombre" autocomplete="name" maxlength="160" required></div><div class="access-field"><label for="email">Correo electrónico</label><input id="email" name="email" type="email" autocomplete="email" maxlength="255" required></div><div class="access-field"><label for="password">Contraseña</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="72" required><small class="access-field-help">Usa al menos 12 caracteres.</small></div><div class="access-field"><label for="password_confirmation">Confirmar contraseña</label><input id="password_confirmation" name="password_confirmation" type="password" autocomplete="new-password" minlength="12" maxlength="72" required></div><button type="submit" class="btn btn-primary access-button">Enviar código de verificación</button></form>"#
+        r#"<p class="mb-3 text-body-secondary">Ingresa tu correo. Te enviaremos un código para empezar o continuar tu registro.</p><form method="post" action="/registro/codigo" class="access-form"><div class="access-field"><label for="email">Correo electrónico</label><input id="email" name="email" type="email" autocomplete="email" placeholder="nombre@empresa.com" maxlength="255" required autofocus></div><button type="submit" class="btn btn-primary access-button">Enviar código</button></form>"#
     } else {
         r#"<p role="status" class="access-status access-status-info">El registro de nuevas cuentas todavía no está habilitado. Comunícate con el administrador de Aitrol.</p>"#
     };
@@ -90,18 +90,11 @@ pub(super) fn aviso(idioma: &str, mensaje: &str) -> Html<String> {
     )
 }
 
-pub(super) fn retorno(idioma: &str, referencia: Option<&str>) -> Html<String> {
-    let ruta = referencia
-        .filter(|r| r.len() == 64 && r.bytes().all(|b| b.is_ascii_hexdigit()))
-        .map(|r| format!("/registro/resultado?reference={r}"))
-        .unwrap_or_else(|| RUTA.into());
+pub(super) fn retorno(idioma: &str, _referencia: Option<&str>) -> Html<String> {
     acceso(
         idioma,
         "Regreso de PayPhone",
-        &format!(
-            r#"<p>Continúa a Aitrol para verificar el pago y activar tu empresa.</p><a class="btn btn-primary access-button" href="{}">Comprobar pago</a>"#,
-            e(&ruta)
-        ),
+        r#"<p>Confirma tu correo para retomar el registro y verificar el pago.</p><a class="btn btn-primary access-button" href="/registro">Continuar registro</a><a class="access-back" href="/login">Ya tengo una cuenta</a>"#,
     )
 }
 
@@ -112,22 +105,54 @@ fn plan_nombre(meses: u16) -> &'static str {
     if meses == 1 { "Mensual" } else { "Anual" }
 }
 
-pub(super) fn empresa(idioma: &str, planes: &[Plan], modo: &str) -> Html<String> {
+pub(super) fn contratar(idioma: &str, c: &Cuenta, planes: &[Plan], modo: &str) -> Html<String> {
     let activos: Vec<_> = planes.iter().filter(|p| p.activo).collect();
     if activos.is_empty() {
         return aviso(idioma, "Todavía no hay planes de contratación disponibles.");
     }
-    let mut html = String::from(
-        r#"<fieldset class="border rounded p-3"><legend class="fs-6 fw-semibold">Elige un plan</legend>"#,
+    let mut html = format!(
+        r#"<p><i class="bi bi-check-circle"></i> Correo confirmado <strong>{}</strong></p><form method="post" action="/registro/empresas" class="access-form"><fieldset class="border rounded p-3"><legend class="fs-6 fw-semibold">Elige tu plan</legend>"#,
+        e(&c.correo)
     );
     for (i, p) in activos.iter().enumerate() {
         write!(html,r#"<label class="d-flex align-items-center justify-content-between gap-3 border rounded p-2 mb-2"><span><input class="form-check-input me-2" type="radio" name="plan" value="{}" required {}><strong>{}</strong></span><span class="text-nowrap">USD {} / {}</span></label>"#,e(&p.codigo),if i==0{"checked"}else{""},plan_nombre(p.meses),dinero(p.monto),if p.meses==1{"mes"}else{"año"}).unwrap();
     }
-    html.push_str("<small class=\"access-field-help\">La empresa se habilita al confirmar el pago en PayPhone. La renovación se realiza con un nuevo pago.</small></fieldset>");
+    html.push_str(r#"</fieldset><div class="access-field"><label for="documento">Cédula o RUC del pagador</label><input id="documento" name="documento" class="form-control" inputmode="numeric" maxlength="13" pattern="[0-9]{10}([0-9]{3})?" required><small class="access-field-help">Datos necesarios para PayPhone. Registra tu empresa después del pago.</small></div><button class="btn btn-primary access-button">Continuar a PayPhone</button></form>"#);
     if modo != "live" {
         html.push_str(r#"<p class="access-status">Pasarela en pruebas. El pago simulado permite comprobar el proceso, la activación comercial requiere un pago real.</p>"#);
     }
-    vista_acceso::empresa_formulario(idioma, &Default::default(), None, Some(&html))
+    html.push_str(r#"<form method="post" action="/logout" class="mt-3"><button class="btn btn-outline-secondary w-100">Cerrar sesión</button></form>"#);
+    acceso(idioma, "Elige tu plan", &html)
+}
+
+pub(super) fn pago_pendiente(idioma: &str, p: &Pago) -> Html<String> {
+    acceso(
+        idioma,
+        "Completa tu pago",
+        &format!(
+            r#"<p class="text-body-secondary">Plan {} · <strong>USD {}</strong></p><form method="post" action="/registro/pagos/{}/iniciar" class="access-form"><button class="btn btn-primary access-button">Continuar a PayPhone</button></form><form method="post" action="/registro/pagos/{}/consultar" class="mt-3"><button class="btn btn-outline-primary w-100">Ya pagué, comprobar pago</button></form><form method="post" action="/logout" class="mt-3"><button class="btn btn-outline-secondary w-100">Cerrar sesión</button></form>"#,
+            plan_nombre(p.meses),
+            dinero(p.monto),
+            p.id,
+            p.id
+        ),
+    )
+}
+
+pub(super) fn completar(
+    idioma: &str,
+    c: &Cuenta,
+    id: u64,
+    datos: &std::collections::HashMap<String, String>,
+    error: Option<&str>,
+) -> Html<String> {
+    let campos = if c.registro_pendiente {
+        r#"<div class="access-field"><label for="nombre_titular">Tu nombre completo</label><input id="nombre_titular" name="nombre_titular" class="form-control" autocomplete="name" maxlength="160" required></div><div class="access-field"><label for="password">Crea tu contraseña</label><input id="password" name="password" class="form-control" type="password" autocomplete="new-password" minlength="12" maxlength="72" required><small class="access-field-help">Mínimo 12 caracteres.</small></div><div class="access-field"><label for="password_confirmation">Confirma tu contraseña</label><input id="password_confirmation" name="password_confirmation" class="form-control" type="password" autocomplete="new-password" minlength="12" maxlength="72" required></div>"#
+    } else {
+        ""
+    };
+    let ruta = format!("/registro/completar/{id}");
+    vista_acceso::empresa_formulario(idioma, datos, error.map(|m| ("", m)), Some((&ruta, campos)))
 }
 
 fn pagina(titulo: &str, contenido: &str) -> Html<String> {
@@ -170,7 +195,9 @@ pub(super) fn panel(
     }
     html.push_str(r#"<div class="row g-3 mb-4">"#);
     for empresa in empresas {
-        let (etiqueta, clase) = if empresa.vigente {
+        let (etiqueta, clase) = if empresa.pagado.is_some() {
+            ("Pago confirmado", "text-bg-success")
+        } else if empresa.vigente {
             ("Disponible", "text-bg-success")
         } else if empresa.empresa.is_some() {
             ("Vencida", "text-bg-danger")
@@ -189,8 +216,12 @@ pub(super) fn panel(
         if let Some(id) = empresa.empresa.filter(|_| empresa.vigente) {
             write!(html,r#"<form method="post" action="/registro/empresas/cambiar" class="mb-2"><input type="hidden" name="id_empresa" value="{id}"><button class="btn btn-primary w-100"><i class="bi bi-box-arrow-in-right me-1"></i>{}</button></form>"#,if empresa.usuario==Some(c.usuario){"Abrir empresa"}else{"Cambiar a esta empresa"}).unwrap();
         }
-        if let Some(pago) = empresa.pendiente {
+        if let Some(pago) = empresa.pagado {
+            write!(html,r#"<a class="btn btn-primary w-100" href="/registro/completar/{pago}">Completar registro</a>"#).unwrap();
+        } else if let Some(pago) = empresa.pendiente {
             write!(html,r#"<div class="d-grid gap-2"><form method="post" action="/registro/pagos/{pago}/iniciar"><button class="btn btn-outline-primary w-100">Continuar pago</button></form><form method="post" action="/registro/pagos/{pago}/consultar"><button class="btn btn-outline-secondary w-100"><i class="bi bi-arrow-repeat me-1"></i>Comprobar pago</button></form></div>"#).unwrap();
+        } else if empresa.ruc.is_empty() && disponible && hay_planes {
+            html.push_str(r#"<a class="btn btn-primary w-100" href="/registro/nueva-empresa">Elegir plan</a>"#);
         } else if empresa.id > 0 && disponible && hay_planes {
             write!(html,r#"<form method="post" action="/registro/empresas/{}/renovar" class="d-grid gap-2"><label class="form-label mb-0">{}</label>"#,empresa.id,if empresa.empresa.is_some(){"Renovar o ampliar vigencia"}else{"Completar registro"}).unwrap();
             for (i, p) in planes.iter().filter(|p| p.activo).enumerate() {
@@ -212,6 +243,7 @@ pub(super) fn panel(
     for p in pagos {
         let estado = match p.estado.as_str() {
             "aplicado" => "Aprobado · Activado",
+            "pagado" => "Pago confirmado · Completa el registro",
             "prueba" => "Prueba confirmada",
             "rejected" => "Rechazado",
             "canceled" => "Cancelado",
@@ -228,7 +260,7 @@ pub(super) fn panel(
         .unwrap();
         if !matches!(
             p.estado.as_str(),
-            "aplicado" | "prueba" | "rejected" | "canceled"
+            "aplicado" | "pagado" | "prueba" | "rejected" | "canceled"
         ) {
             write!(html,r#"<form method="post" action="/registro/pagos/{}/consultar"><button class="btn btn-sm btn-outline-secondary">Comprobar</button></form>"#,p.id).unwrap();
         }

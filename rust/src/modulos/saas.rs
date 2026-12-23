@@ -80,6 +80,10 @@ pub(crate) fn rutas() -> Router<Estado> {
         .route("/registro/confirmar", post(confirmar_codigo))
         .route(RUTA, get(panel).post(nueva_empresa))
         .route("/registro/nueva-empresa", get(formulario_empresa))
+        .route(
+            "/registro/completar/{id}",
+            get(formulario_final).post(completar),
+        )
         .route("/registro/consultar-ruc", post(consultar_ruc))
         .route("/registro/empresas/cambiar", post(cambiar))
         .route("/registro/empresas/{id}/renovar", post(renovar))
@@ -141,10 +145,22 @@ async fn solicitar_codigo(State(estado): State<Estado>, h: HeaderMap, req: Reque
     };
     let base = estado.base.clone();
     let correo = estado.correo.clone();
-    let r=tokio::task::spawn_blocking(move||->Result<_,Error>{let _permiso=permiso;let mut db=Conexion::abrir(base)?;let desafio=datos::solicitar(&mut db,usuario,&d)?;
-        if let Some(codigo)=&desafio.codigo{correo.enviar(&desafio.correo,"Aitrol - Confirma tu correo",&format!("Tu código de verificación es {codigo}. Vence en 10 minutos. Si no solicitaste el acceso, ignora este correo.")).map_err(|_|Error::Campo("No pudimos enviar el correo. Espera un minuto y vuelve a intentar."))?;}
+    let r = tokio::task::spawn_blocking(move || -> Result<_, Error> {
+        let _permiso = permiso;
+        let mut db = Conexion::abrir(base)?;
+        let desafio = datos::solicitar(&mut db, usuario, &d)?;
+        if let Some(codigo) = &desafio.codigo {
+            correo
+                .enviar_verificacion(&desafio.correo, codigo)
+                .map_err(|_| {
+                    Error::Campo(
+                        "No pudimos enviar el correo. Espera un minuto y vuelve a intentar.",
+                    )
+                })?;
+        }
         Ok(desafio)
-    }).await;
+    })
+    .await;
     match r {
         Ok(Ok(d)) => vista::codigo(idioma, &d.id, &d.correo, usuario.is_some(), "").into_response(),
         Ok(Err(e)) => e.respuesta(idioma),
@@ -177,7 +193,16 @@ async fn confirmar_codigo(State(estado): State<Estado>, h: HeaderMap, req: Reque
     })
     .await;
     match r {
-        Ok(Ok(Some(id))) => nativo::emitir_sesion(&estado, &h, id, false),
+        Ok(Ok(Some(id))) => {
+            let mut respuesta = nativo::emitir_sesion(&estado, &h, id, false);
+            if respuesta.status().is_redirection() {
+                respuesta.headers_mut().insert(
+                    axum::http::header::LOCATION,
+                    axum::http::HeaderValue::from_static(RUTA),
+                );
+            }
+            respuesta
+        }
         Ok(Ok(None)) => (
             StatusCode::UNPROCESSABLE_ENTITY,
             vista::codigo(
@@ -206,6 +231,19 @@ async fn panel(State(estado): State<Estado>, h: HeaderMap) -> Response {
         }
         let empresas = datos::empresas(db, c)?;
         let planes = datos::planes(db)?;
+        if c.empresa.is_none() && !c.global {
+            if let Some(id) = empresas.iter().find_map(|e| e.pagado) {
+                return Ok(Redirect::to(&format!("/registro/completar/{id}")).into_response());
+            }
+            if let Some(id) = empresas.iter().find_map(|e| e.pendiente) {
+                return Ok(vista::pago_pendiente(idioma, &datos::pago(db, c, id)?).into_response());
+            }
+            if estado.registro.disponible() && planes.iter().any(|p| p.activo) {
+                return Ok(
+                    vista::contratar(idioma, c, &planes, estado.registro.modo()).into_response()
+                );
+            }
+        }
         let pagos = datos::historial(db, c)?;
         Ok(vista::panel(
             idioma,
@@ -222,12 +260,77 @@ async fn panel(State(estado): State<Estado>, h: HeaderMap) -> Response {
 }
 
 async fn formulario_empresa(State(estado): State<Estado>, h: HeaderMap) -> Response {
-    atender(estado, h, true, |db, _, estado, idioma| {
+    atender(estado, h, true, |db, c, estado, idioma| {
         if !estado.registro.disponible() {
             return Err(Error::Pasarela(gateway::Error::Configuracion));
         }
         let planes = datos::planes(db)?;
-        Ok(vista::empresa(idioma, &planes, estado.registro.modo()).into_response())
+        let empresas = datos::empresas(db, c)?;
+        if let Some(id) = empresas.iter().find_map(|e| e.pagado) {
+            return Ok(Redirect::to(&format!("/registro/completar/{id}")).into_response());
+        }
+        if let Some(id) = empresas
+            .iter()
+            .filter(|e| e.ruc.is_empty())
+            .find_map(|e| e.pendiente)
+        {
+            return Ok(vista::pago_pendiente(idioma, &datos::pago(db, c, id)?).into_response());
+        }
+        Ok(vista::contratar(idioma, c, &planes, estado.registro.modo()).into_response())
+    })
+    .await
+}
+
+async fn formulario_final(
+    State(estado): State<Estado>,
+    h: HeaderMap,
+    Path(id): Path<u64>,
+) -> Response {
+    atender(estado, h, true, move |db, c, _, idioma| {
+        let p = datos::pago(db, c, id)?;
+        if p.estado == "aplicado" {
+            return Ok(redirigir());
+        }
+        if p.estado != "pagado" || p.modo != "live" {
+            return Err(Error::Campo("Confirma el pago para continuar."));
+        }
+        let datos = HashMap::new();
+        Ok(vista::completar(idioma, c, id, &datos, None).into_response())
+    })
+    .await
+}
+
+async fn completar(
+    State(estado): State<Estado>,
+    h: HeaderMap,
+    Path(id): Path<u64>,
+    req: Request,
+) -> Response {
+    if let Err(r) = origen(&estado, &h) {
+        return r;
+    }
+    let d = match nativo::datos_web(req).await {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    let cabeceras = h.clone();
+    atender(estado, h, true, move |db, c, estado, idioma| {
+        let p = datos::pago(db, c, id)?;
+        if p.estado == "aplicado" {
+            return Ok(redirigir());
+        }
+        if p.estado != "pagado" || p.modo != "live" {
+            return Err(Error::Campo("Confirma el pago para continuar."));
+        }
+        match datos::completar_empresa(db, c, id, &d) {
+            Ok(usuario) => Ok(nativo::emitir_sesion(estado, &cabeceras, usuario, false)),
+            Err(Error::Campo(m)) => Ok((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                vista::completar(idioma, c, id, &d, Some(m)),
+            )
+                .into_response()),
+            Err(e) => Err(e),
+        }
     })
     .await
 }
@@ -265,7 +368,7 @@ async fn nueva_empresa(State(estado): State<Estado>, h: HeaderMap, req: Request)
     };
     atender(estado, h, true, move |db, c, estado, _| {
         estado.registro.verificar_integracion()?;
-        let id = datos::solicitar_empresa(db, c, &d, estado.registro.modo())?;
+        let id = datos::solicitar_compra(db, c, &d, estado.registro.modo())?;
         procesar_pago(db, c, estado, id, true)
     })
     .await
@@ -330,6 +433,9 @@ fn procesar_pago(
     iniciar: bool,
 ) -> Result<Response, Error> {
     let p = datos::reservar_consulta(db, c, id)?;
+    if p.estado == "pagado" {
+        return Ok(Redirect::to(&format!("/registro/completar/{id}")).into_response());
+    }
     if matches!(
         p.estado.as_str(),
         "aplicado" | "prueba" | "rejected" | "canceled"
@@ -338,6 +444,9 @@ fn procesar_pago(
     }
     if let Some(r) = estado.registro.consultar(&p, iniciar)? {
         datos::aplicar(db, c, &p, &r)?;
+        if datos::pago(db, c, id)?.estado == "pagado" {
+            return Ok(Redirect::to(&format!("/registro/completar/{id}")).into_response());
+        }
         if iniciar {
             if let Some(url) = r.url {
                 return Ok(Redirect::to(&url).into_response());
@@ -531,8 +640,309 @@ mod pruebas {
         );
     }
 
+    #[tokio::test]
+    #[ignore = "requiere PostgreSQL aitrol_pruebas descartable con revisión 146"]
+    async fn registro_guiado_envia_codigo_cobra_y_completa_empresa() {
+        use axum::{
+            body::{Body, to_bytes},
+            http::{HeaderValue, header},
+        };
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use std::sync::{Arc, Mutex};
+
+        let perfil =
+            std::path::PathBuf::from(std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap());
+        let valores = nativo::leer_perfil(&perfil).unwrap();
+        assert_eq!(valores["DB_DATABASE"], "aitrol_pruebas");
+        assert_eq!(valores["DB_HOST"], "127.0.0.1");
+        let mut estado = nativo::pruebas::estado_prueba();
+        estado.base = nativo::configurar_base(&valores).unwrap();
+        let mut nonce = [0u8; 8];
+        getrandom::fill(&mut nonce).unwrap();
+        let raiz = std::env::temp_dir().join(format!(
+            "aitrol-registro-catastro-{:x}",
+            u64::from_le_bytes(nonce)
+        ));
+        let directorio = crate::catastro_sri::directorio(&raiz);
+        std::fs::create_dir_all(&directorio).unwrap();
+        let archivo = raiz.join("prueba.txt");
+        std::fs::write(
+            &archivo,
+            "NUMERO_RUC|RAZON_SOCIAL|ESTADO_CONTRIBUYENTE\n1799876547001|EMPRESA GUIADA|ACTIVO\n",
+        )
+        .unwrap();
+        crate::catastro_sri::cargar(&directorio, "Pichincha", &archivo).unwrap();
+        estado.raiz_proyecto = raiz.clone();
+        let mut db = Conexion::abrir(estado.base.clone()).unwrap();
+        let admin=db.exec_first::<u64,_>("SELECT id FROM users WHERE is_admin AND is_admin_global AND activo AND NOT debe_cambiar_clave LIMIT 1",()).unwrap().unwrap_or_else(||crate::modulos::empresas::insertar_id(&mut db,"INSERT INTO users(name,email,password,activo,is_admin,is_admin_global,debe_cambiar_clave) VALUES ('Admin guiado','admin-guiado@example.invalid','prueba',TRUE,TRUE,TRUE,FALSE)",()).unwrap());
+        datos::guardar_plan(
+            &mut db,
+            admin,
+            &HashMap::from([
+                ("codigo".into(), "mensual".into()),
+                ("monto".into(), "10".into()),
+                ("gravado".into(), "0".into()),
+                ("impuesto".into(), "0".into()),
+                ("activo".into(), "1".into()),
+            ]),
+        )
+        .unwrap();
+        let correos = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let recibidos = correos.clone();
+        estado.correo = crate::correo::Configuracion::simulado(
+            "notificaciones@example.invalid",
+            move |mensaje| recibidos.lock().unwrap().push(mensaje.to_vec()),
+        );
+        let orden = Arc::new(Mutex::new(None::<Value>));
+        let recibida = orden.clone();
+        let mut config = pasarela();
+        config.simulador = Some(Arc::new(move |metodo, ruta, cuerpo| {
+            if ruta == "/api/v1/integration" {
+                return (
+                    200,
+                    json!({"mode":"live","mode_matches":true,"provider":"payphone","currency":"USD","demo":false}),
+                );
+            }
+            if metodo == "GET" && ruta.contains("/reference/") {
+                return (404, json!({}));
+            }
+            if metodo == "POST" && ruta == "/api/v1/payments" {
+                let d = cuerpo.unwrap().clone();
+                assert_eq!(d["customer"]["email"], "alta-guiada@example.invalid");
+                assert_eq!(d["customer"]["document"], "0923456789");
+                assert_eq!(d["amount"], 1000);
+                *recibida.lock().unwrap() = Some(d.clone());
+                return (
+                    201,
+                    json!({"id":"00000000000000000000000000000007","reference":d["reference"],"provider":"payphone","currency":"USD","mode":"live","demo":false,"amount":d["amount"],"amountWithTax":d["amountWithTax"],"tax":d["tax"],"status":"created","payment_url":"https://registro.example.invalid/pay/00000000000000000000000000000007"}),
+                );
+            }
+            assert_eq!(ruta, "/api/v1/payments/00000000000000000000000000000007");
+            let d = recibida.lock().unwrap().clone().unwrap();
+            (
+                200,
+                json!({"id":"00000000000000000000000000000007","reference":d["reference"],"provider":"payphone","currency":"USD","mode":"live","demo":false,"amount":d["amount"],"amountWithTax":d["amountWithTax"],"tax":d["tax"],"status":"paid","transactionId":987654327,"confirmed_at":"2026-12-23T00:00:00Z"}),
+            )
+        }));
+        estado.registro = config;
+        let mut h = HeaderMap::new();
+        h.insert(header::HOST, HeaderValue::from_static("127.0.0.1:8083"));
+        h.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("http://127.0.0.1:8083"),
+        );
+        let form = |cuerpo: String| {
+            Request::builder()
+                .method("POST")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(cuerpo))
+                .unwrap()
+        };
+        let inicial = registro(State(estado.clone()), h.clone()).await;
+        let html = String::from_utf8(
+            to_bytes(inicial.into_body(), 100_000)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(
+            html.contains("name=\"email\"")
+                && !html.contains("name=\"password\"")
+                && !html.contains("name=\"nombre\"")
+        );
+        let codigo = solicitar_codigo(
+            State(estado.clone()),
+            h.clone(),
+            form("email=alta-guiada%40example.invalid".into()),
+        )
+        .await;
+        assert_eq!(codigo.status(), StatusCode::OK);
+        let mensaje = String::from_utf8(correos.lock().unwrap()[0].clone()).unwrap();
+        assert!(
+            mensaje.contains("To: alta-guiada@example.invalid\r\n")
+                && mensaje.contains("multipart/alternative")
+        );
+        let mut partes = mensaje.split("--aitrol-verificacion\r\n").skip(1);
+        let decodificar = |parte: &str| {
+            let cuerpo = parte
+                .split_once("\r\n\r\n")
+                .unwrap()
+                .1
+                .split("--aitrol-verificacion")
+                .next()
+                .unwrap();
+            String::from_utf8(
+                STANDARD
+                    .decode(cuerpo.split_whitespace().collect::<String>())
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        let texto = decodificar(partes.next().unwrap());
+        let html = decodificar(partes.next().unwrap());
+        let otp = texto
+            .split_whitespace()
+            .find(|p| {
+                p.trim_end_matches('.').len() == 6
+                    && p.trim_end_matches('.').bytes().all(|b| b.is_ascii_digit())
+            })
+            .unwrap()
+            .trim_end_matches('.');
+        assert!(html.contains(otp) && html.contains("#102239"));
+        let desafio=db.exec_first::<String,_>("SELECT desafio FROM saas_verificaciones WHERE correo='alta-guiada@example.invalid'",()).unwrap().unwrap();
+        let confirmacion = confirmar_codigo(
+            State(estado.clone()),
+            h.clone(),
+            form(format!(
+                "desafio={desafio}&codigo={otp}&email=alta-guiada%40example.invalid"
+            )),
+        )
+        .await;
+        assert_eq!(confirmacion.status(), StatusCode::SEE_OTHER);
+        let cookie = confirmacion.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap();
+        h.insert(header::COOKIE, HeaderValue::from_str(cookie).unwrap());
+        let titular = db
+            .exec_first::<u64, _>(
+                "SELECT id FROM users WHERE email='alta-guiada@example.invalid'",
+                (),
+            )
+            .unwrap()
+            .unwrap();
+        assert!(datos::cuenta(&mut db, titular).unwrap().registro_pendiente);
+        let pantalla = panel(State(estado.clone()), h.clone()).await;
+        let html = String::from_utf8(
+            to_bytes(pantalla.into_body(), 100_000)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(
+            html.contains("name=\"documento\"")
+                && !html.contains("name=\"razon_social\"")
+                && !html.contains("Configurar registro y planes")
+        );
+        let pago = nueva_empresa(
+            State(estado.clone()),
+            h.clone(),
+            form("plan=mensual&documento=0923456789".into()),
+        )
+        .await;
+        assert_eq!(pago.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            pago.headers()[header::LOCATION],
+            "https://registro.example.invalid/pay/00000000000000000000000000000007"
+        );
+        let referencia = orden.lock().unwrap().as_ref().unwrap()["reference"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let cuenta = datos::cuenta(&mut db, titular).unwrap();
+        let p = datos::pago_referencia(&mut db, &cuenta, &referencia).unwrap();
+        let id = p.id;
+        assert_eq!(
+            formulario_final(State(estado.clone()), h.clone(), Path(id))
+                .await
+                .status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        db.exec_drop("UPDATE saas_pagos SET ultima_consulta=0 WHERE id=?", (id,))
+            .unwrap();
+        let confirmacion = resultado(
+            State(estado.clone()),
+            h.clone(),
+            Query(HashMap::from([("reference".into(), referencia)])),
+        )
+        .await;
+        assert_eq!(
+            confirmacion.headers()[header::LOCATION].to_str().unwrap(),
+            format!("/registro/completar/{id}")
+        );
+        assert!(datos::cuenta(&mut db, titular).unwrap().empresa.is_none());
+        let pendiente = datos::solicitar(
+            &mut db,
+            None,
+            &HashMap::from([("email".into(), "alta-guiada@example.invalid".into())]),
+        )
+        .unwrap();
+        assert_eq!(
+            datos::confirmar(&mut db, None, &pendiente.id, &pendiente.codigo.unwrap()).unwrap(),
+            Some(titular)
+        );
+        let formulario = formulario_final(State(estado.clone()), h.clone(), Path(id)).await;
+        let html = String::from_utf8(
+            to_bytes(formulario.into_body(), 100_000)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(html.contains("name=\"ruc\"") && html.contains("name=\"password\""));
+        assert!(
+            html.contains("data-ruc-url=\"/registro/consultar-ruc\"")
+                && html.contains("/empresa-catastro.js")
+        );
+        let consulta = consultar_ruc(
+            State(estado.clone()),
+            h.clone(),
+            form("ruc=1799876547001".into()),
+        )
+        .await;
+        assert_eq!(consulta.status(), StatusCode::OK);
+        let catastro: Value =
+            serde_json::from_slice(&to_bytes(consulta.into_body(), 100_000).await.unwrap())
+                .unwrap();
+        assert_eq!(catastro["datos"]["ruc"], "1799876547001");
+        assert_eq!(
+            catastro["datos"]["campos"]["razon_social"],
+            "EMPRESA GUIADA"
+        );
+        std::fs::remove_file(&archivo).unwrap();
+        std::fs::remove_file(directorio.join("pichincha.ruc")).unwrap();
+        for carpeta in directorio.ancestors().take_while(|p| *p != raiz.as_path()) {
+            std::fs::remove_dir(carpeta).unwrap();
+        }
+        std::fs::remove_dir(&raiz).unwrap();
+        let cuerpo = "ruc=1799876547001&razon_social=Empresa+guiada&nombre_titular=Titular+prueba&password=PruebaSegura2026%21&password_confirmation=PruebaSegura2026%21";
+        assert_eq!(
+            completar(
+                State(estado.clone()),
+                h.clone(),
+                Path(id),
+                form(cuerpo.into())
+            )
+            .await
+            .status(),
+            StatusCode::SEE_OTHER
+        );
+        let cuenta = datos::cuenta(&mut db, titular).unwrap();
+        assert!(cuenta.empresa.is_some() && !cuenta.registro_pendiente);
+        assert_eq!(
+            datos::pago(&mut db, &cuenta, id).unwrap().estado,
+            "aplicado"
+        );
+        assert_eq!(datos::empresas(&mut db, &cuenta).unwrap().len(), 1);
+        // Una cuenta terminada vuelve a utilizar su contraseña de acceso habitual.
+        assert!(
+            datos::solicitar(
+                &mut db,
+                None,
+                &HashMap::from([("email".into(), cuenta.correo)])
+            )
+            .unwrap()
+            .codigo
+            .is_none()
+        );
+    }
+
     #[test]
-    #[ignore = "requiere PostgreSQL aitrol_pruebas descartable con revisión 145"]
+    #[ignore = "requiere PostgreSQL aitrol_pruebas descartable con revisión 146"]
     fn cuenta_verificada_paga_dos_empresas_y_renueva_sin_duplicar() {
         let perfil =
             std::path::PathBuf::from(std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap());
@@ -560,12 +970,7 @@ mod pruebas {
         };
         datos::guardar_plan(&mut db, admin, &datos_plan("mensual", "10")).unwrap();
         datos::guardar_plan(&mut db, admin, &datos_plan("anual", "100")).unwrap();
-        let alta = campos(&[
-            ("nombre", "Titular de prueba"),
-            ("email", "saas-titular@example.invalid"),
-            ("password", "PruebaSegura2026!"),
-            ("password_confirmation", "PruebaSegura2026!"),
-        ]);
+        let alta = campos(&[("email", "saas-titular-guiado@example.invalid")]);
         let desafio = datos::solicitar(&mut db, None, &alta).unwrap();
         let codigo = desafio.codigo.unwrap();
         let falso = if codigo == "000000" {
@@ -587,16 +992,20 @@ mod pruebas {
                 .is_none()
         );
         let c = datos::cuenta(&mut db, titular).unwrap();
-        assert!(c.verificada && c.empresa.is_none() && !c.global);
+        assert!(c.verificada && c.empresa.is_none() && !c.global && c.registro_pendiente);
         assert!(datos::guardar_plan(&mut db, titular, &datos_plan("mensual", "1")).is_err());
         let alta_empresa = campos(&[
-            ("ruc", "1799876543001"),
+            ("ruc", "1799876545001"),
             ("razon_social", "SaaS empresa uno"),
             ("plan", "mensual"),
+            ("nombre_titular", "Titular de prueba"),
+            ("password", "PruebaSegura2026!"),
+            ("password_confirmation", "PruebaSegura2026!"),
         ]);
-        let id = datos::solicitar_empresa(&mut db, &c, &alta_empresa, "live").unwrap();
+        let compra = campos(&[("documento", "0923456789"), ("plan", "mensual")]);
+        let id = datos::solicitar_compra(&mut db, &c, &compra, "live").unwrap();
         assert_eq!(
-            datos::solicitar_empresa(&mut db, &c, &alta_empresa, "live").unwrap(),
+            datos::solicitar_compra(&mut db, &c, &compra, "live").unwrap(),
             id
         );
         assert!(
@@ -608,31 +1017,51 @@ mod pruebas {
             .is_err()
         );
         let p = datos::pago(&mut db, &c, id).unwrap();
+        assert_eq!(p.ruc, "0923456789");
+        assert!(datos::completar_empresa(&mut db, &c, id, &alta_empresa).is_err());
         let config = pasarela();
         let r = config
             .comprobar(
                 &p,
-                &respuesta(&p, "00000000000000000000000000000001", "paid", 987654321),
+                &respuesta(&p, "00000000000000000000000000000004", "paid", 987654324),
             )
             .unwrap();
         assert!(datos::aplicar(&mut db, &c, &p, &r).unwrap());
         assert!(datos::aplicar(&mut db, &c, &p, &r).unwrap());
+        assert!(datos::cuenta(&mut db, titular).unwrap().empresa.is_none());
+        assert_eq!(datos::pago(&mut db, &c, id).unwrap().estado, "pagado");
+        assert_eq!(
+            datos::completar_empresa(&mut db, &c, id, &alta_empresa).unwrap(),
+            titular
+        );
+        assert_eq!(
+            datos::completar_empresa(&mut db, &c, id, &alta_empresa).unwrap(),
+            titular
+        );
         let c = datos::cuenta(&mut db, titular).unwrap();
+        assert!(!c.registro_pendiente);
         let primera = c.empresa.unwrap();
         let alta_dos = campos(&[
-            ("ruc", "1799876544001"),
+            ("ruc", "1799876546001"),
             ("razon_social", "SaaS empresa dos"),
             ("plan", "anual"),
         ]);
-        let id = datos::solicitar_empresa(&mut db, &c, &alta_dos, "live").unwrap();
+        let id = datos::solicitar_compra(
+            &mut db,
+            &c,
+            &campos(&[("documento", "0923456789"), ("plan", "anual")]),
+            "live",
+        )
+        .unwrap();
         let p = datos::pago(&mut db, &c, id).unwrap();
         let r = config
             .comprobar(
                 &p,
-                &respuesta(&p, "00000000000000000000000000000002", "paid", 987654322),
+                &respuesta(&p, "00000000000000000000000000000005", "paid", 987654325),
             )
             .unwrap();
         assert!(datos::aplicar(&mut db, &c, &p, &r).unwrap());
+        datos::completar_empresa(&mut db, &c, id, &alta_dos).unwrap();
         let lista = datos::empresas(&mut db, &c).unwrap();
         assert_eq!(lista.len(), 2);
         let segunda = lista.iter().find(|e| e.empresa != Some(primera)).unwrap();
@@ -655,7 +1084,7 @@ mod pruebas {
         let r = config
             .comprobar(
                 &p,
-                &respuesta(&p, "00000000000000000000000000000003", "paid", 987654323),
+                &respuesta(&p, "00000000000000000000000000000006", "paid", 987654326),
             )
             .unwrap();
         assert!(datos::aplicar(&mut db, &c, &p, &r).unwrap());

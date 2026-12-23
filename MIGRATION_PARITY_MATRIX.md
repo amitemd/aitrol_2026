@@ -1,5 +1,17 @@
 # Matriz de paridad HTTP
 
+## Registro comercial guiado
+
+| Operación | Evidencia y controles |
+| --- | --- |
+| GET `/registro`, POST `/registro/codigo`, POST `/registro/confirmar` | Correo como único dato inicial, mensaje HTML y alternativa en texto, código de un solo uso y reanudación de altas pendientes. |
+| GET/POST `/registro/empresas`, GET `/registro/nueva-empresa` | Selección de plan y documento del pagador después de verificar el correo. Reserva de la orden y validación de su referencia, ambiente e importe. |
+| POST `/registro/pagos/{id}/iniciar`, POST `/registro/pagos/{id}/consultar`, GET `/registro/resultado` | Confirmación de PayPhone y conservación del pago antes de crear la empresa. Consulta restringida al titular. |
+| GET/POST `/registro/completar/{id}` | Datos de empresa y titular solo después de un pago comercial aprobado; validación de RUC, creación de empresa y vigencia de la suscripción en una transacción. |
+| POST `/registro/consultar-ruc` | El formulario posterior al pago utiliza la búsqueda del catastro SRI al perder el foco del RUC, con los índices provinciales existentes y autocompletado de razón social y datos disponibles. |
+
+La prueba integrada sobre PostgreSQL descartable aprobó en 10,96 s con transporte de correo y pasarela simulados e índice local del catastro. La regresión de dos contrataciones y renovación aprobó en 17,28 s. La actualización 145→146 con nombres físicos conservó los datos previos y fue idempotente (4,41 s).
+
 ## Activación del registro comercial
 
 | Operación | Evidencia y controles |

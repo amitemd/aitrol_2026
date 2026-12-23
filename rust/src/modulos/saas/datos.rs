@@ -91,6 +91,7 @@ pub(super) struct Cuenta {
     pub empresa: Option<u64>,
     pub verificada: bool,
     pub global: bool,
+    pub registro_pendiente: bool,
 }
 
 pub(super) fn cuenta(db: &mut Conexion, usuario: u64) -> Result<Cuenta, Error> {
@@ -108,7 +109,7 @@ pub(super) fn cuenta(db: &mut Conexion, usuario: u64) -> Result<Cuenta, Error> {
         return Err(Error::Sesion);
     }
     let raiz = secundario.map_or(usuario, |(id, _, _)| id);
-    let (nombre,correo,empresa,global,verificada):(String,String,Option<u64>,bool,bool)=db.exec_first("SELECT u.name,u.email,u.id_empresa,u.is_admin AND u.is_admin_global,COALESCE(c.correo_verificado=LOWER(u.email) AND u.email_verified_at IS NOT NULL,FALSE) FROM users u LEFT JOIN saas_cuentas c ON c.id_usuario=u.id WHERE u.id=? AND u.activo AND NOT u.debe_cambiar_clave",(raiz,))?.ok_or(Error::Sesion)?;
+    let (nombre,correo,empresa,global,verificada,registro_pendiente):(String,String,Option<u64>,bool,bool,bool)=db.exec_first("SELECT u.name,u.email,u.id_empresa,u.is_admin AND u.is_admin_global,COALESCE(c.correo_verificado=LOWER(u.email) AND u.email_verified_at IS NOT NULL,FALSE),COALESCE(c.registro_pendiente,FALSE) FROM users u LEFT JOIN saas_cuentas c ON c.id_usuario=u.id WHERE u.id=? AND u.activo AND NOT u.debe_cambiar_clave",(raiz,))?.ok_or(Error::Sesion)?;
     Ok(Cuenta {
         id: raiz,
         usuario,
@@ -117,6 +118,7 @@ pub(super) fn cuenta(db: &mut Conexion, usuario: u64) -> Result<Cuenta, Error> {
         empresa,
         verificada,
         global,
+        registro_pendiente,
     })
 }
 
@@ -132,58 +134,41 @@ pub(super) fn solicitar(
     d: &HashMap<String, String>,
 ) -> Result<Desafio, Error> {
     let leer = |k| d.get(k).map_or("", String::as_str).trim();
-    let (correo, nombre, clave) = if let Some(usuario) = usuario {
+    let (correo, mut raiz) = if let Some(usuario) = usuario {
         let c = cuenta(db, usuario)?;
-        (c.correo, None, None)
+        (c.correo, Some(c.id))
     } else {
-        let correo = leer("email").to_ascii_lowercase();
-        let nombre = leer("nombre");
-        if nombre.is_empty() || nombre.chars().count() > 160 || nombre.chars().any(char::is_control)
-        {
-            return Err(Error::Campo("Ingresa tu nombre completo."));
-        }
-        let clave = d.get("password").map_or("", String::as_str);
-        credenciales::validar_nueva(
-            clave,
-            d.get("password_confirmation").map_or("", String::as_str),
-        )
-        .map_err(|(_, m)| Error::Campo(m))?;
-        (correo, Some(nombre.to_owned()), Some(hash(clave, 12)?))
+        (leer("email").to_ascii_lowercase(), None)
     };
     if !credenciales::correo_valido(&correo) || correo.ends_with("@aitrol.invalid") {
         return Err(Error::Campo("Ingresa un correo electrónico válido."));
     }
     let id = secreto()?;
-    if usuario.is_none()
-        && db
-            .exec_first::<bool, _>(
-                "SELECT EXISTS(SELECT 1 FROM users WHERE LOWER(email)=?)",
-                (&correo,),
-            )?
-            .unwrap_or(false)
-    {
-        return Ok(Desafio {
-            id,
-            correo,
-            codigo: None,
-        });
+    if usuario.is_none() {
+        if let Some((id_usuario, pendiente)) = db.exec_first::<(u64,bool),_>(
+            "SELECT u.id,COALESCE(c.registro_pendiente AND u.activo AND u.id_empresa IS NULL AND NOT u.is_admin,FALSE) FROM users u LEFT JOIN saas_cuentas c ON c.id_usuario=u.id WHERE LOWER(u.email)=?",
+            (&correo,))? {
+            if !pendiente {
+                return Ok(Desafio { id, correo, codigo: None });
+            }
+            raiz = Some(id_usuario);
+        }
     }
     let mut bytes = [0; 4];
     getrandom::fill(&mut bytes).map_err(|_| Error::Servicio)?;
     let codigo = format!("{:06}", u32::from_le_bytes(bytes) % 1_000_000);
     let codigo_hash = hash(&codigo, 10)?;
-    let raiz = usuario.map(|u| cuenta(db, u).map(|c| c.id)).transpose()?;
     db.escritura(|db|{
         let t=ahora(db)?;
         if db.exec_first::<u64,_>("SELECT COUNT(*) FROM saas_verificaciones WHERE enviado>?",(t.saturating_sub(60),))?.unwrap_or(0)>=60{return Err(Error::Limite);}
         let ins=db.sql("INSERT INTO saas_verificaciones(correo,id_usuario,nombre,clave,desafio,codigo_hash,vence,enviado,ventana) VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE correo=correo","INSERT INTO saas_verificaciones(correo,id_usuario,nombre,clave,desafio,codigo_hash,vence,enviado,ventana) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT (correo) DO NOTHING");
-        db.exec_drop(ins,(&correo,raiz,&nombre,&clave,&id,&codigo_hash,t+600,t,t))?;
+        db.exec_drop(ins,(&correo,raiz,Option::<String>::None,Option::<String>::None,&id,&codigo_hash,t+600,t,t))?;
         let (anterior,enviado,ventana,envios):(String,u64,u64,u16)=db.exec_first("SELECT desafio,enviado,ventana,envios FROM saas_verificaciones WHERE correo=? FOR UPDATE",(&correo,))?.ok_or(Error::Servicio)?;
         if anterior!=id{
             if t<enviado+60||(t<ventana+3600&&envios>=4){return Err(Error::Limite);}
             let nueva_ventana=if t>=ventana+3600{t}else{ventana};
             let cantidad=if nueva_ventana==t{1}else{envios+1};
-            db.exec_drop("UPDATE saas_verificaciones SET id_usuario=?,nombre=?,clave=?,desafio=?,codigo_hash=?,vence=?,enviado=?,ventana=?,envios=?,intentos=0 WHERE correo=?",(raiz,&nombre,&clave,&id,&codigo_hash,t+600,t,nueva_ventana,cantidad,&correo))?;
+            db.exec_drop("UPDATE saas_verificaciones SET id_usuario=?,nombre=NULL,clave=NULL,desafio=?,codigo_hash=?,vence=?,enviado=?,ventana=?,envios=?,intentos=0 WHERE correo=?",(raiz,&id,&codigo_hash,t+600,t,nueva_ventana,cantidad,&correo))?;
         }
         Ok(())
     })?;
@@ -212,7 +197,12 @@ pub(super) fn confirmar(
         let t=ahora(db)?;
         type Fila=(String,Option<u64>,Option<String>,Option<String>,String,u64,u16);
         let Some((correo,esperado,nombre,clave,codigo_hash,vence,intentos))=db.exec_first::<Fila,_>("SELECT correo,id_usuario,nombre,clave,codigo_hash,vence,intentos FROM saas_verificaciones WHERE desafio=? FOR UPDATE",(desafio,))? else{return Ok(None);};
-        if esperado!=raiz||vence<=t||intentos>=5{return Ok(None);}
+        if vence<=t||intentos>=5{return Ok(None);}
+        if esperado!=raiz {
+            if raiz.is_some() || esperado.is_none() || !db.exec_first::<bool,_>(
+                "SELECT EXISTS(SELECT 1 FROM saas_cuentas c JOIN users u ON u.id=c.id_usuario WHERE c.id_usuario=? AND c.registro_pendiente AND u.activo AND u.id_empresa IS NULL AND NOT u.is_admin AND c.correo_verificado=LOWER(u.email))",
+                (esperado,))?.unwrap_or(false) {return Ok(None);}
+        }
         if !credenciales::coincide(codigo,&codigo_hash){db.exec_drop("UPDATE saas_verificaciones SET intentos=intentos+1 WHERE desafio=?",(desafio,))?;return Ok(None);}
         let id=if let Some(id)=esperado{
             let correo_actual:Option<String>=db.exec_first("SELECT LOWER(email) FROM users WHERE id=? AND activo AND NOT debe_cambiar_clave FOR UPDATE",(id,))?;
@@ -220,10 +210,13 @@ pub(super) fn confirmar(
             db.exec_drop("UPDATE users SET email_verified_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",(id,))?;id
         }else{
             if db.exec_first::<bool,_>("SELECT EXISTS(SELECT 1 FROM users WHERE LOWER(email)=?)",(&correo,))?.unwrap_or(false){return Ok(None);}
-            insertar_id(db,"INSERT INTO users(name,email,password,activo,is_admin,is_admin_global,debe_cambiar_clave,email_verified_at,created_at,updated_at) VALUES (?,?,?,TRUE,FALSE,FALSE,FALSE,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",(nombre.ok_or(Error::Servicio)?,&correo,clave.ok_or(Error::Servicio)?))?
+            // Las solicitudes anteriores a la actualización aún pueden contener una contraseña válida.
+            let nombre = nombre.unwrap_or_else(|| correo.clone());
+            let clave = match clave {Some(clave)=>clave,None=>hash(&secreto()?,12)?};
+            insertar_id(db,"INSERT INTO users(name,email,password,activo,is_admin,is_admin_global,debe_cambiar_clave,email_verified_at,created_at,updated_at) VALUES (?,?,?,TRUE,FALSE,FALSE,FALSE,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",(nombre,&correo,clave))?
         };
-        let ins=db.sql("INSERT INTO saas_cuentas(id_usuario,correo_verificado,verificado_at,created_at,updated_at) VALUES (?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE correo_verificado=VALUES(correo_verificado),verificado_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP","INSERT INTO saas_cuentas(id_usuario,correo_verificado,verificado_at,created_at,updated_at) VALUES (?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT (id_usuario) DO UPDATE SET correo_verificado=EXCLUDED.correo_verificado,verificado_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP");
-        db.exec_drop(ins,(id,&correo))?;
+        let ins=db.sql("INSERT INTO saas_cuentas(id_usuario,correo_verificado,registro_pendiente,verificado_at,created_at,updated_at) VALUES (?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE correo_verificado=VALUES(correo_verificado),verificado_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP","INSERT INTO saas_cuentas(id_usuario,correo_verificado,registro_pendiente,verificado_at,created_at,updated_at) VALUES (?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT (id_usuario) DO UPDATE SET correo_verificado=EXCLUDED.correo_verificado,verificado_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP");
+        db.exec_drop(ins,(id,&correo,esperado.is_none()))?;
         db.exec_drop("DELETE FROM saas_verificaciones WHERE desafio=?",(desafio,))?;
         Ok(Some(id))
     })
@@ -310,6 +303,7 @@ pub(super) struct Empresa {
     pub vence: Option<String>,
     pub vigente: bool,
     pub pendiente: Option<u64>,
+    pub pagado: Option<u64>,
 }
 
 pub(super) fn empresas(db: &mut Conexion, c: &Cuenta) -> Result<Vec<Empresa>, Error> {
@@ -323,12 +317,13 @@ pub(super) fn empresas(db: &mut Conexion, c: &Cuenta) -> Result<Vec<Empresa>, Er
         String,
         Option<String>,
         Option<u64>,
+        Option<u64>,
     );
-    let filas:Vec<F>=db.exec(format!("SELECT s.id,s.id_empresa,s.id_usuario_empresa,s.ruc,s.razon_social,CAST(s.vence_el AS {texto}),(SELECT MAX(id) FROM saas_pagos p WHERE p.id_saas_empresa=s.id AND p.estado NOT IN ('aplicado','rejected','canceled','prueba')) FROM saas_empresas s WHERE s.id_cuenta=? ORDER BY s.id"),(c.id,))?;
+    let filas:Vec<F>=db.exec(format!("SELECT s.id,s.id_empresa,s.id_usuario_empresa,COALESCE(s.ruc,''),COALESCE(s.razon_social,'Empresa por registrar'),CAST(s.vence_el AS {texto}),(SELECT MAX(id) FROM saas_pagos p WHERE p.id_saas_empresa=s.id AND p.estado NOT IN ('aplicado','pagado','rejected','canceled','prueba')),(SELECT MAX(id) FROM saas_pagos p WHERE p.id_saas_empresa=s.id AND p.estado='pagado') FROM saas_empresas s WHERE s.id_cuenta=? ORDER BY s.id"),(c.id,))?;
     let mut resultado: Vec<Empresa> = filas
         .into_iter()
         .map(
-            |(id, empresa, usuario, ruc, nombre, vence, pendiente)| Empresa {
+            |(id, empresa, usuario, ruc, nombre, vence, pendiente, pagado)| Empresa {
                 id,
                 empresa,
                 usuario,
@@ -337,6 +332,7 @@ pub(super) fn empresas(db: &mut Conexion, c: &Cuenta) -> Result<Vec<Empresa>, Er
                 vigente: vence.as_ref().is_some_and(|v| v > &hoy),
                 vence,
                 pendiente,
+                pagado,
             },
         )
         .collect();
@@ -344,7 +340,7 @@ pub(super) fn empresas(db: &mut Conexion, c: &Cuenta) -> Result<Vec<Empresa>, Er
         .empresa
         .filter(|id| !resultado.iter().any(|e| e.empresa == Some(*id)))
     {
-        if let Some((ruc,nombre))=db.exec_first::<(String,String),_>("SELECT ruc,razon_social FROM erp_empresas WHERE id=? AND activo AND deleted_at IS NULL",(id,))?{resultado.insert(0,Empresa{id:0,empresa:Some(id),usuario:Some(c.id),ruc,nombre,vence:None,vigente:true,pendiente:None});}
+        if let Some((ruc,nombre))=db.exec_first::<(String,String),_>("SELECT ruc,razon_social FROM erp_empresas WHERE id=? AND activo AND deleted_at IS NULL",(id,))?{resultado.insert(0,Empresa{id:0,empresa:Some(id),usuario:Some(c.id),ruc,nombre,vence:None,vigente:true,pendiente:None,pagado:None});}
     }
     Ok(resultado)
 }
@@ -425,7 +421,7 @@ impl From<FilaPago> for Pago {
     }
 }
 
-const SQL_PAGO: &str = "SELECT p.id,p.id_saas_empresa,p.referencia,p.monto,p.gravado,p.impuesto,p.correo,p.modo,p.id_pago,p.estado,p.meses,s.ruc FROM saas_pagos p JOIN saas_empresas s ON s.id=p.id_saas_empresa WHERE s.id_cuenta=?";
+const SQL_PAGO: &str = "SELECT p.id,p.id_saas_empresa,p.referencia,p.monto,p.gravado,p.impuesto,p.correo,p.modo,p.id_pago,p.estado,p.meses,COALESCE(p.documento_pagador,s.ruc,'') FROM saas_pagos p JOIN saas_empresas s ON s.id=p.id_saas_empresa WHERE s.id_cuenta=?";
 
 pub(super) fn pago(db: &mut Conexion, c: &Cuenta, id: u64) -> Result<Pago, Error> {
     db.exec_first::<FilaPago, _>(format!("{SQL_PAGO} AND p.id=?"), (c.id, id))?
@@ -455,6 +451,7 @@ fn nuevo_pago(
     solicitud: u64,
     codigo: &str,
     modo: &str,
+    documento: Option<&str>,
 ) -> Result<u64, Error> {
     db.exec_first::<u64, _>(
         "SELECT id FROM saas_empresas WHERE id=? AND id_cuenta=? FOR UPDATE",
@@ -472,15 +469,15 @@ fn nuevo_pago(
     let ref_pago = secreto()?;
     Ok(insertar_id(
         db,
-        "INSERT INTO saas_pagos(id_saas_empresa,referencia,plan,meses,monto,gravado,impuesto,correo,modo,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+        "INSERT INTO saas_pagos(id_saas_empresa,referencia,plan,meses,monto,gravado,impuesto,correo,modo,documento_pagador,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
         (
             solicitud, ref_pago, &p.codigo, p.meses, p.monto, p.gravado, p.impuesto, &c.correo,
-            modo,
+            modo, documento,
         ),
     )?)
 }
 
-pub(super) fn solicitar_empresa(
+pub(super) fn solicitar_compra(
     db: &mut Conexion,
     c: &Cuenta,
     d: &HashMap<String, String>,
@@ -489,20 +486,20 @@ pub(super) fn solicitar_empresa(
     if !c.verificada {
         return Err(Error::Prohibido);
     }
-    empresas::Registro::validar(d).map_err(|(_, m)| Error::Campo(m))?;
-    let campo = |k| d.get(k).map_or("", String::as_str).trim();
-    let ruc = campo("ruc");
-    let codigo = campo("plan");
-    db.escritura(|db|{
+    let documento = d.get("documento").map_or("", String::as_str).trim();
+    if !matches!(documento.len(), 10 | 13) || !documento.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(Error::Campo(
+            "Escribe una cédula de 10 dígitos o un RUC de 13 dígitos.",
+        ));
+    }
+    let codigo = d.get("plan").map_or("", String::as_str);
+    db.escritura(|db| {
         db.exec_first::<u64,_>("SELECT id_usuario FROM saas_cuentas WHERE id_usuario=? FOR UPDATE",(c.id,))?.ok_or(Error::Prohibido)?;
-        if let Some((id,cuenta,empresa))=db.exec_first::<(u64,u64,Option<u64>),_>("SELECT id,id_cuenta,id_empresa FROM saas_empresas WHERE ruc=? FOR UPDATE",(ruc,))?{
-            if cuenta!=c.id||empresa.is_some(){return Err(Error::Campo("Ya existe un registro asociado a ese RUC."));}
-            return nuevo_pago(db,c,id,codigo,modo);
-        }
-        if db.exec_first::<bool,_>("SELECT EXISTS(SELECT 1 FROM erp_empresas WHERE ruc=?)",(ruc,))?.unwrap_or(false){return Err(Error::Campo("Ya existe una empresa con ese RUC."));}
-        let opcional=|k|Some(campo(k)).filter(|s|!s.is_empty());
-        let id=insertar_id(db,"INSERT INTO saas_empresas(id_cuenta,ruc,razon_social,nombre_comercial,email,telefono,direccion,created_at,updated_at) VALUES (?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",(c.id,ruc,campo("razon_social"),opcional("nombre_comercial"),opcional("email"),opcional("telefono"),opcional("direccion")))?;
-        nuevo_pago(db,c,id,codigo,modo)
+        let solicitud = match db.exec_first::<u64,_>("SELECT id FROM saas_empresas WHERE id_cuenta=? AND ruc IS NULL AND id_empresa IS NULL ORDER BY id DESC LIMIT 1",(c.id,))? {
+            Some(id)=>id,
+            None=>insertar_id(db,"INSERT INTO saas_empresas(id_cuenta,created_at,updated_at) VALUES (?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",(c.id,))?,
+        };
+        nuevo_pago(db,c,solicitud,codigo,modo,Some(documento))
     })
 }
 
@@ -516,7 +513,20 @@ pub(super) fn renovar(
     if !c.verificada {
         return Err(Error::Prohibido);
     }
-    db.escritura(|db| nuevo_pago(db, c, id, codigo, modo))
+    db.escritura(|db| {
+        let tiene_ruc = db
+            .exec_first::<bool, _>(
+                "SELECT ruc IS NOT NULL FROM saas_empresas WHERE id=? AND id_cuenta=? FOR UPDATE",
+                (id, c.id),
+            )?
+            .ok_or(Error::Prohibido)?;
+        if !tiene_ruc {
+            return Err(Error::Campo(
+                "Completa el registro de la empresa para renovar.",
+            ));
+        }
+        nuevo_pago(db, c, id, codigo, modo, None)
+    })
 }
 
 pub(super) fn reservar_consulta(db: &mut Conexion, c: &Cuenta, id: u64) -> Result<Pago, Error> {
@@ -524,7 +534,7 @@ pub(super) fn reservar_consulta(db: &mut Conexion, c: &Cuenta, id: u64) -> Resul
         let p = pago(db, c, id)?;
         if matches!(
             p.estado.as_str(),
-            "aplicado" | "prueba" | "rejected" | "canceled"
+            "aplicado" | "pagado" | "prueba" | "rejected" | "canceled"
         ) {
             return Ok(p);
         }
@@ -552,12 +562,13 @@ pub(super) fn aplicar(
     p: &Pago,
     confirmacion: &Confirmacion,
 ) -> Result<bool, Error> {
-    db.escritura(|db|{
-        let texto=db.sql("CHAR","TEXT");
-        type F=(Option<u64>,Option<u64>,String,String,Option<String>,Option<String>,Option<String>,Option<String>,Option<String>);
-        let (empresa,usuario,ruc,nombre,comercial,correo,telefono,direccion,vence)=db.exec_first::<F,_>(format!("SELECT id_empresa,id_usuario_empresa,ruc,razon_social,nombre_comercial,email,telefono,direccion,CAST(vence_el AS {texto}) FROM saas_empresas WHERE id=? AND id_cuenta=? FOR UPDATE"),(p.solicitud,c.id))?.ok_or(Error::Prohibido)?;
+    db.escritura(|db| {
+        let (ruc, empresa): (Option<String>, Option<u64>) = db.exec_first(
+            "SELECT ruc,id_empresa FROM saas_empresas WHERE id=? AND id_cuenta=? FOR UPDATE",
+            (p.solicitud,c.id),
+        )?.ok_or(Error::Prohibido)?;
         let (estado,id_pago): (String,Option<String>)=db.exec_first("SELECT estado,id_pago FROM saas_pagos WHERE id=? AND id_saas_empresa=? FOR UPDATE",(p.id,p.solicitud))?.ok_or(Error::Prohibido)?;
-        if estado=="aplicado"{return Ok(true);}
+        if matches!(estado.as_str(),"aplicado"|"pagado"){return Ok(true);}
         if matches!(estado.as_str(),"prueba"|"rejected"|"canceled"){return Ok(false);}
         if id_pago.as_ref().is_some_and(|id|id!=&confirmacion.id){return Err(Error::Servicio);}
         if confirmacion.estado!="paid"||p.modo!="live"{
@@ -566,25 +577,144 @@ pub(super) fn aplicar(
             return Ok(false);
         }
         let tx=confirmacion.transaccion.ok_or(Error::Servicio)?;
-        let (empresa,usuario)=if let (Some(empresa),Some(usuario))=(empresa,usuario){(empresa,usuario)}else{
-            if empresa.is_some()||usuario.is_some(){return Err(Error::Servicio);}
-            let (raiz_nombre,raiz_empresa,persona):(String,Option<u64>,Option<u64>)=db.exec_first("SELECT name,id_empresa,id_persona FROM users WHERE id=? AND activo FOR UPDATE",(c.id,))?.ok_or(Error::Sesion)?;
-            let usuario=if raiz_empresa.is_none(){c.id}else{
-                let alias=format!("empresa-{}@aitrol.invalid",secreto()?);
-                let clave=hash(&secreto()?,12)?;
-                insertar_id(db,"INSERT INTO users(name,email,password,id_persona,activo,is_admin,is_admin_global,debe_cambiar_clave,created_at,updated_at) VALUES (?,?,?,?,TRUE,FALSE,FALSE,FALSE,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",(raiz_nombre,alias,clave,persona))?
-            };
-            let mut datos=HashMap::from([("ruc".into(),ruc),("razon_social".into(),nombre)]);
-            for (campo,valor) in [("nombre_comercial",comercial),("email",correo),("telefono",telefono),("direccion",direccion)]{if let Some(valor)=valor{datos.insert(campo.into(),valor);}}
-            empresas::registrar_en(db,usuario,empresas::Registro::validar(&datos).map_err(|(_,m)|Error::Campo(m))?).map_err(|_|Error::Campo("El pago está confirmado, pero la empresa requiere revisión antes de activarse."))?;
-            let empresa=db.exec_first::<u64,_>("SELECT id_empresa FROM users WHERE id=?",(usuario,))?.ok_or(Error::Servicio)?;
-            (empresa,usuario)
-        };
-        let (hoy,_)=fecha(db)?;let desde=vence.filter(|v|v>&hoy).unwrap_or(hoy);
-        let sql=db.sql("SELECT CAST(DATE_ADD(CAST(? AS DATE),INTERVAL ? MONTH) AS CHAR)","SELECT CAST(CAST(? AS DATE)+make_interval(months=>CAST(? AS INTEGER)) AS DATE)::text");
-        let nuevo:String=db.exec_first(sql,(&desde,p.meses))?.ok_or(Error::Servicio)?;
-        db.exec_drop("UPDATE saas_empresas SET id_empresa=?,id_usuario_empresa=?,vence_el=CAST(? AS DATE),updated_at=CURRENT_TIMESTAMP WHERE id=?",(empresa,usuario,&nuevo,p.solicitud))?;
-        db.exec_drop("UPDATE saas_pagos SET id_pago=?,transaccion=?,estado='aplicado',aplicado_at=CURRENT_TIMESTAMP,vence_el=CAST(? AS DATE),updated_at=CURRENT_TIMESTAMP WHERE id=?",(&confirmacion.id,tx,nuevo,p.id))?;
+        if ruc.is_none() && empresa.is_none() {
+            db.exec_drop("UPDATE saas_pagos SET id_pago=?,transaccion=?,estado='pagado',updated_at=CURRENT_TIMESTAMP WHERE id=?",(&confirmacion.id,tx,p.id))?;
+            return Ok(true);
+        }
+        activar_pago(db,c,p,&confirmacion.id,tx)?;
         Ok(true)
     })
+}
+
+pub(super) fn completar_empresa(
+    db: &mut Conexion,
+    c: &Cuenta,
+    id: u64,
+    d: &HashMap<String, String>,
+) -> Result<u64, Error> {
+    if !c.verificada {
+        return Err(Error::Prohibido);
+    }
+    empresas::Registro::validar(d).map_err(|(_, m)| Error::Campo(m))?;
+    let campo = |k| d.get(k).map_or("", String::as_str).trim();
+    let opcional = |k| Some(campo(k)).filter(|s| !s.is_empty());
+    let ruc_nuevo = campo("ruc");
+    let titular = if c.registro_pendiente {
+        let nombre = d.get("nombre_titular").map_or("", String::as_str).trim();
+        if nombre.is_empty() || nombre.chars().count() > 160 || nombre.chars().any(char::is_control)
+        {
+            return Err(Error::Campo("Ingresa tu nombre completo."));
+        }
+        let clave = d.get("password").map_or("", String::as_str);
+        credenciales::validar_nueva(
+            clave,
+            d.get("password_confirmation").map_or("", String::as_str),
+        )
+        .map_err(|(_, m)| Error::Campo(m))?;
+        Some((nombre, hash(clave, 12)?))
+    } else {
+        None
+    };
+    db.escritura(|db| {
+        let p=pago(db,c,id)?;
+        let (empresa,usuario,ruc):(Option<u64>,Option<u64>,Option<String>)=db.exec_first("SELECT id_empresa,id_usuario_empresa,ruc FROM saas_empresas WHERE id=? AND id_cuenta=? FOR UPDATE",(p.solicitud,c.id))?.ok_or(Error::Prohibido)?;
+        let (estado,modo,id_pago,tx):(String,String,Option<String>,Option<u64>)=db.exec_first("SELECT estado,modo,id_pago,transaccion FROM saas_pagos WHERE id=? AND id_saas_empresa=? FOR UPDATE",(p.id,p.solicitud))?.ok_or(Error::Prohibido)?;
+        if estado=="aplicado" {return usuario.ok_or(Error::Servicio);}
+        if estado!="pagado" || modo!="live" || empresa.is_some() || ruc.is_some() {return Err(Error::Campo("Confirma el pago antes de registrar la empresa."));}
+        if ruc_reservado(db,ruc_nuevo)? || db.exec_first::<bool,_>("SELECT EXISTS(SELECT 1 FROM erp_empresas WHERE ruc=?)",(ruc_nuevo,))?.unwrap_or(false) {
+            return Err(Error::Campo("Ya existe una empresa con ese RUC. Revisa el dato para completar el registro."));
+        }
+        if let Some((nombre,clave))=titular {
+            let pendiente=db.exec_first::<bool,_>("SELECT registro_pendiente FROM saas_cuentas WHERE id_usuario=? FOR UPDATE",(c.id,))?.ok_or(Error::Prohibido)?;
+            if pendiente {
+                db.exec_drop("UPDATE users SET name=?,password=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND activo",(nombre,clave,c.id))?;
+                db.exec_drop("UPDATE saas_cuentas SET registro_pendiente=FALSE,updated_at=CURRENT_TIMESTAMP WHERE id_usuario=?",(c.id,))?;
+            }
+        }
+        db.exec_drop("UPDATE saas_empresas SET ruc=?,razon_social=?,nombre_comercial=?,email=?,telefono=?,direccion=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND id_cuenta=?",(ruc_nuevo,campo("razon_social"),opcional("nombre_comercial"),opcional("email").unwrap_or(&c.correo),opcional("telefono"),opcional("direccion"),p.solicitud,c.id))?;
+        activar_pago(db,c,&p,&id_pago.ok_or(Error::Servicio)?,tx.ok_or(Error::Servicio)?)
+    })
+}
+
+fn activar_pago(
+    db: &mut Conexion,
+    c: &Cuenta,
+    p: &Pago,
+    id_pago: &str,
+    tx: u64,
+) -> Result<u64, Error> {
+    let texto = db.sql("CHAR", "TEXT");
+    type F = (
+        Option<u64>,
+        Option<u64>,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let (empresa,usuario,ruc,nombre,comercial,correo,telefono,direccion,vence)=db.exec_first::<F,_>(format!("SELECT id_empresa,id_usuario_empresa,ruc,razon_social,nombre_comercial,email,telefono,direccion,CAST(vence_el AS {texto}) FROM saas_empresas WHERE id=? AND id_cuenta=? FOR UPDATE"),(p.solicitud,c.id))?.ok_or(Error::Prohibido)?;
+    let (empresa, usuario) = if let (Some(empresa), Some(usuario)) = (empresa, usuario) {
+        (empresa, usuario)
+    } else {
+        if empresa.is_some() || usuario.is_some() {
+            return Err(Error::Servicio);
+        }
+        let (raiz_nombre, raiz_empresa, persona): (String, Option<u64>, Option<u64>) = db
+            .exec_first(
+                "SELECT name,id_empresa,id_persona FROM users WHERE id=? AND activo FOR UPDATE",
+                (c.id,),
+            )?
+            .ok_or(Error::Sesion)?;
+        let usuario = if raiz_empresa.is_none() {
+            c.id
+        } else {
+            let alias = format!("empresa-{}@aitrol.invalid", secreto()?);
+            let clave = hash(&secreto()?, 12)?;
+            insertar_id(
+                db,
+                "INSERT INTO users(name,email,password,id_persona,activo,is_admin,is_admin_global,debe_cambiar_clave,created_at,updated_at) VALUES (?,?,?,?,TRUE,FALSE,FALSE,FALSE,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                (raiz_nombre, alias, clave, persona),
+            )?
+        };
+        let mut datos = HashMap::from([("ruc".into(), ruc), ("razon_social".into(), nombre)]);
+        for (campo, valor) in [
+            ("nombre_comercial", comercial),
+            ("email", correo),
+            ("telefono", telefono),
+            ("direccion", direccion),
+        ] {
+            if let Some(valor) = valor {
+                datos.insert(campo.into(), valor);
+            }
+        }
+        empresas::registrar_en(
+            db,
+            usuario,
+            empresas::Registro::validar(&datos).map_err(|(_, m)| Error::Campo(m))?,
+        )
+        .map_err(|_| {
+            Error::Campo(
+                "El pago está confirmado, pero la empresa requiere revisión antes de activarse.",
+            )
+        })?;
+        let empresa = db
+            .exec_first::<u64, _>("SELECT id_empresa FROM users WHERE id=?", (usuario,))?
+            .ok_or(Error::Servicio)?;
+        (empresa, usuario)
+    };
+    let (hoy, _) = fecha(db)?;
+    let desde = vence.filter(|v| v > &hoy).unwrap_or(hoy);
+    let sql = db.sql(
+        "SELECT CAST(DATE_ADD(CAST(? AS DATE),INTERVAL ? MONTH) AS CHAR)",
+        "SELECT CAST(CAST(? AS DATE)+make_interval(months=>CAST(? AS INTEGER)) AS DATE)::text",
+    );
+    let nuevo: String = db
+        .exec_first(sql, (&desde, p.meses))?
+        .ok_or(Error::Servicio)?;
+    db.exec_drop("UPDATE saas_empresas SET id_empresa=?,id_usuario_empresa=?,vence_el=CAST(? AS DATE),updated_at=CURRENT_TIMESTAMP WHERE id=?",(empresa,usuario,&nuevo,p.solicitud))?;
+    db.exec_drop("UPDATE saas_pagos SET id_pago=?,transaccion=?,estado='aplicado',aplicado_at=CURRENT_TIMESTAMP,vence_el=CAST(? AS DATE),updated_at=CURRENT_TIMESTAMP WHERE id=?",(id_pago,tx,nuevo,p.id))?;
+    Ok(usuario)
 }

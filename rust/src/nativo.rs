@@ -1204,10 +1204,10 @@ async fn cambiar_idioma(
 mod administracion_pruebas;
 
 #[cfg(test)]
-mod pruebas {
+pub(crate) mod pruebas {
     use super::*;
 
-    pub(super) fn estado_prueba() -> Estado {
+    pub(crate) fn estado_prueba() -> Estado {
         Estado {
             base: Base::Maria(mysql::Opts::default()),
             empresa_formularios: None,

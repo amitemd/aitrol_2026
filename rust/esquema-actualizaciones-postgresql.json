@@ -2722,5 +2722,14 @@
       "ALTER TABLE public.\"saas_planes\" ADD CONSTRAINT \"saas_planes_actualizado_por_foreign\" FOREIGN KEY (actualizado_por) REFERENCES users(id) ON DELETE RESTRICT",
       "ALTER TABLE public.\"saas_verificaciones\" ADD CONSTRAINT \"saas_verificaciones_id_usuario_foreign\" FOREIGN KEY (id_usuario) REFERENCES users(id) ON DELETE CASCADE"
     ]
+  },
+  {
+    "migracion": "2026_12_23_124608_preparar_alta_guiada_saas",
+    "sentencias": [
+      "ALTER TABLE public.saas_cuentas ADD COLUMN registro_pendiente boolean DEFAULT false NOT NULL",
+      "ALTER TABLE public.saas_empresas ALTER COLUMN ruc DROP NOT NULL",
+      "ALTER TABLE public.saas_empresas ALTER COLUMN razon_social DROP NOT NULL",
+      "ALTER TABLE public.saas_pagos ADD COLUMN documento_pagador character varying(13)"
+    ]
   }
 ]

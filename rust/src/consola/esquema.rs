@@ -2159,7 +2159,7 @@ mod pruebas {
         assert_eq!(db.exec_first::<String,_>("SELECT current_database()",()).unwrap().as_deref(),Some("aitrol_pruebas"));
         let esquema=Esquema::cargar().unwrap();
         let anterior=Estado::leer(&mut db,&esquema).unwrap();
-        assert_eq!(anterior.faltantes,vec!["2026_12_23_013600_crear_presupuestos_financieros".to_owned()]);
+        assert_eq!(anterior.faltantes,esquema.textos("migraciones")[143..]);
         let totales=|db:&mut Conexion|db.exec_first::<(u64,String,String),_>("SELECT COUNT(*),CAST(COALESCE(SUM(debe),0) AS TEXT),CAST(COALESCE(SUM(haber),0) AS TEXT) FROM co_lineas",()).unwrap().unwrap();
         let diario=totales(&mut db);
         if !anterior.fisico { ejecutar_sql(&mut db,NOMBRES_FISICOS).unwrap(); }
@@ -2184,7 +2184,7 @@ mod pruebas {
         assert_eq!(db.exec_first::<String,_>("SELECT current_database()",()).unwrap().as_deref(),Some("aitrol_pruebas"));
         let esquema=Esquema::cargar().unwrap();
         let anterior=Estado::leer(&mut db,&esquema).unwrap();
-        assert_eq!(anterior.faltantes,vec!["2026_12_23_021808_crear_cuentas_contrataciones_aitrol".to_owned()]);
+        assert_eq!(anterior.faltantes,esquema.textos("migraciones")[144..]);
         let personas=db.exec_first::<u64,_>("SELECT COUNT(*) FROM personas",()).unwrap();
         let empresas=db.exec_first::<u64,_>("SELECT COUNT(*) FROM erp_empresas",()).unwrap();
         if !anterior.fisico { ejecutar_sql(&mut db,NOMBRES_FISICOS).unwrap(); }
@@ -2196,6 +2196,31 @@ mod pruebas {
         assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM saas_empresas",()).unwrap(),Some(0));
         let (repetida,_)=preparar(&mut db,&esquema,&opciones).unwrap();
         assert!(repetida.completo() && repetida.fisico);
+    }
+
+    #[test]
+    #[ignore = "requiere PostgreSQL aitrol_pruebas de referencia en la revisión 145"]
+    fn actualiza_alta_guiada_con_nombres_fisicos() {
+        let perfil=PathBuf::from(env::var_os("AITROL_PRUEBA_PERFIL_ESQUEMA").unwrap());
+        let configuracion=nativo::leer_perfil(&perfil).unwrap();
+        assert_eq!(configuracion["DB_HOST"],"127.0.0.1");
+        assert_eq!(configuracion["DB_DATABASE"],"aitrol_pruebas");
+        let mut db=Conexion::abrir(nativo::configurar_base(&configuracion).unwrap()).unwrap();
+        assert_eq!(db.exec_first::<String,_>("SELECT current_database()",()).unwrap().as_deref(),Some("aitrol_pruebas"));
+        let esquema=Esquema::cargar().unwrap();
+        let anterior=Estado::leer(&mut db,&esquema).unwrap();
+        assert_eq!(anterior.faltantes,vec!["2026_12_23_124608_preparar_alta_guiada_saas".to_owned()]);
+        let totales=|db:&mut Conexion|db.exec_first::<(u64,u64,u64),_>("SELECT (SELECT COUNT(*) FROM saas_cuentas),(SELECT COUNT(*) FROM saas_empresas),(SELECT COUNT(*) FROM saas_pagos)",()).unwrap();
+        let previos=totales(&mut db);
+        if !anterior.fisico { ejecutar_sql(&mut db,NOMBRES_FISICOS).unwrap(); }
+        let opciones=Opciones{aplicar:true,..Opciones::default()};
+        let (finalizado,_)=preparar(&mut db,&esquema,&opciones).unwrap();
+        assert!(finalizado.completo() && finalizado.fisico);
+        assert_eq!(totales(&mut db),previos);
+        assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM saas_cuentas WHERE registro_pendiente",()).unwrap(),Some(0));
+        let (repetida,_)=preparar(&mut db,&esquema,&opciones).unwrap();
+        assert!(repetida.completo() && repetida.fisico);
+        assert_eq!(totales(&mut db),previos);
     }
 
     #[test]
