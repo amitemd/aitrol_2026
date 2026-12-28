@@ -2058,7 +2058,7 @@ pub(crate) mod pruebas {
             pedir("POST", api, &solo_lectura_api, &producto.to_string(), 403);
             assert!(pedir("POST", api, &escribir_api, &producto.to_string(), 201).contains("Producto API"));
             let importaciones = format!("{api}/importaciones");
-            let carga = format!("--prueba-inventario\r\nContent-Disposition: form-data; name=\"archivo\"; filename=\"productos.csv\"\r\nContent-Type: text/csv\r\n\r\ncodigo;nombre;unidad\r\nIMPORTADO-{empresa};Producto desde CSV;Unidad\r\n\r\n--prueba-inventario--\r\n");
+            let carga = format!("--prueba-inventario\r\nContent-Disposition: form-data; name=\"archivo\"; filename=\"productos.csv\"\r\nContent-Type: text/csv\r\n\r\ncodigo;nombre;unidad;IVA\r\nIMPORTADO-{empresa};Producto desde CSV;Unidad;No\r\n\r\n--prueba-inventario--\r\n");
             pedir("POST", &importaciones, &solo_lectura_api, &carga, 403);
             let recibida = pedir("POST", &importaciones, &escribir_api, &carga, 202);
             let (_, json) = recibida.split_once("\r\n\r\n").unwrap();

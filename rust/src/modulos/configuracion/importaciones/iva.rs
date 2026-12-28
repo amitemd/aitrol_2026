@@ -8,7 +8,9 @@ pub(super) fn columna(nombre: String) -> String {
         "codigo_iva" | "codigo_sri_iva" | "codigo_porcentaje_iva" => "iva_codigo".into(),
         "porcentaje_iva" | "tasa_iva" | "tarifa_iva" | "iva_porcentaje" => "iva_porcentaje".into(),
         "aplica_iva" | "grava_iva" | "con_iva" | "tiene_iva" | "lleva_iva" | "iva_si_no"
-        | "iva_s_n" | "iva_0_1" => "tiene_iva".into(),
+        | "iva_si_o_no" | "iva_s_n" | "iva_0_1" | "lleva_iva_si_no" | "afecto_a_iva" => {
+            "tiene_iva".into()
+        }
         "tratamiento_iva" | "tratamiento_de_iva" | "impuesto_iva" => "iva".into(),
         _ => nombre,
     }
@@ -25,7 +27,7 @@ pub(super) fn resolver(
         let mut codigos = tarifas
             .keys()
             .copied()
-            .filter(|codigo| matches!(codigo, 2 | 3 | 4 | 10));
+            .filter(|codigo| crate::modulos::comercial::venta::iva_general(*codigo));
         let codigo = codigos.next().ok_or(GENERAL)?;
         if codigos.next().is_some() {
             return Err(GENERAL);

@@ -1291,6 +1291,12 @@ async fn atender(
                     let fecha = query.get("fecha").filter(|v| fecha_valida(v) && v.as_str() <= hoy.as_str()
                         && v[..4].parse() == Ok(cabecera.periodo))
                         .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+                    if query.get("detalle").is_some_and(|v| v == "1") {
+                        let tarifas = venta::tarifas_venta(&mut db, empresa.id, fecha).map_err(Fallo::Guardado)?;
+                        let temporal = tarifas.temporal.map(|(codigo,tasa)| json!({"codigo":codigo,"tasa":tasa}));
+                        return Ok(([(axum::http::header::CACHE_CONTROL,"private, no-store")],
+                            Json(json!({"habituales":tarifas.habituales,"temporal":temporal}))).into_response());
+                    }
                     let tarifas = venta::tarifas(&mut db, empresa.id, fecha).map_err(Fallo::Guardado)?;
                     return Ok(([(axum::http::header::CACHE_CONTROL,"private, no-store")], Json(tarifas)).into_response());
                 }
@@ -1316,12 +1322,12 @@ async fn atender(
                         return Ok(selectores::respuesta_catalogo(opciones, inicial));
                     }
                     "productos" => {
-                        let opciones: Vec<(u64, String, bool, Option<u64>)> = db.exec("SELECT id,CONCAT(codigo,' · ',nombre),COALESCE(tipo_producto = 'producto',FALSE),iva_codigo
+                        let opciones: Vec<(u64, String, bool, Option<u64>, bool)> = db.exec("SELECT id,CONCAT(codigo,' · ',nombre),COALESCE(tipo_producto = 'producto',FALSE),iva_codigo,COALESCE(tipo_producto='servicio' AND iva_turistico,FALSE)
                             FROM inv_productos WHERE id_empresa = ? AND activo
                             AND (LOWER(nombre) LIKE ? ESCAPE '!' OR LOWER(codigo) LIKE ? ESCAPE '!') ORDER BY nombre,id LIMIT 21 OFFSET ?",
                             parametros).map_err(error_db)?;
                         let resultados = opciones.into_iter()
-                            .map(|(id, texto, inventariable, iva)| json!({"id":id.to_string(),"text":texto,"inventariable":inventariable,"iva_codigo":iva}))
+                            .map(|(id, texto, inventariable, iva, turistico)| json!({"id":id.to_string(),"text":texto,"inventariable":inventariable,"iva_codigo":iva,"iva_turistico":turistico}))
                             .collect();
                         return Ok(selectores::respuesta_opciones(resultados, inicial));
                     }

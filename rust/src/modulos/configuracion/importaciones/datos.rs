@@ -9,7 +9,7 @@ use super::{
 use crate::persistencia::{Conexion, Consulta};
 
 pub(super) fn revision_vigente(datos: &Value) -> bool {
-    datos["rust_revision"] == true && datos["version"] == 4
+    datos["rust_revision"] == true && datos["version"] == 5
 }
 
 pub struct Tarea {
@@ -188,7 +188,13 @@ fn preparar_en(
             if iva_actual.is_none() && iva.is_none() { iva_pendiente += 1; }
             continue;
         }
-        if iva.is_none() { iva_pendiente += 1; }
+        if iva.is_none() {
+            invalidas += 1;
+            if incidencias.len() < 15 {
+                incidencias.push(json!({"fila":indice + 1,"motivo":"Completa la columna IVA para registrar este producto. Escribe Sí, No o su tratamiento específico."}));
+            }
+            continue;
+        }
         let con_stock = apertura.0 > 0;
         stock += usize::from(con_stock);
         for (campo, tabla) in [
@@ -213,7 +219,7 @@ fn preparar_en(
         stock = stock.max(1);
     }
     let datos = json!({"rust_filas":filas, "rust_revision":true, "categorias":categorias, "filas_existencias":stock,
-        "filas_invalidas":invalidas,"incidencias":incidencias,"iva_pendiente":iva_pendiente,"iva_por_completar":iva_por_completar,"version":4}).to_string();
+        "filas_invalidas":invalidas,"incidencias":incidencias,"iva_pendiente":iva_pendiente,"iva_por_completar":iva_por_completar,"version":5}).to_string();
     db.exec_drop(&format!("UPDATE inv_importaciones SET preparacion = ?, total = ?, estado = 'por_confirmar', updated_at = {marca}
         WHERE id = ? AND id_empresa = ? AND estado IN ('pendiente','preparando','por_confirmar')"), (datos, filas.len(), id, empresa))?;
     Ok(())
@@ -275,6 +281,9 @@ pub(super) fn confirmar_en(
         if !revision_vigente(&datos) || formulario.get("revalidar").is_some_and(|s| s == "1") {
             preparar_en(db, ambito, usuario, id, &filas)?;
             return Ok(Some(Confirmacion::Revalidada));
+        }
+        if procesadas == 0 && !filas.is_empty() && datos["filas_invalidas"].as_u64() == Some(filas.len() as u64) {
+            return Err(Error::Datos("Corrige las observaciones del archivo y vuelve a subirlo. Ninguna fila está lista para importar."));
         }
         let seleccion = if datos["filas_existencias"].as_u64().unwrap_or(0) > 0 || procesadas > 0 && bodega_original.is_some() {
             let opcion = |nombre| formulario.get(nombre).and_then(|s| s.parse().ok());
@@ -1021,6 +1030,9 @@ fn producto(
         }
         return Ok(FilaGuardada::Existente);
     }
+    let Some(iva) = iva else {
+        return Ok(FilaGuardada::Omitida);
+    };
     let nombre = &fila["nombre"];
     let tipo = fila.get("tipo_producto").map_or("producto", String::as_str);
     let precio = fila
@@ -1211,7 +1223,7 @@ mod pruebas {
         db.exec_drop("INSERT INTO pg_temp.erp_parametros_fiscales (id_empresa,concepto,codigo,nombre,unidad,valor,vigente_desde,activo) VALUES (1001,'iva','4','IVA general','porcentaje',15,'2020-01-01',TRUE)", ()).unwrap();
         db.exec_drop("INSERT INTO pg_temp.inv_plantillas_contables (id,id_empresa,codigo,nombre,cuentas) VALUES (10,1001,'P','Prueba','{}')", ()).unwrap();
         let productos = super::super::archivo::leer(
-            "Código;Nombre;Unidad;Categoría;Marca;Precio de venta;Tiene IVA\nA1;Producto;Caja;Instrumental;Marca de prueba;12,25;\nA1;Repetido;Caja;Instrumental;Marca de prueba;1;\nIVA2;Producto gravado;Caja;Instrumental;Marca de prueba;20;Sí\nIVA3;Producto sin gravar;Caja;Instrumental;Marca de prueba;20;No\nIVA4;Producto inválido;Caja;Instrumental;Marca de prueba;20;desconocido".as_bytes(),
+            "Código;Nombre;Unidad;Categoría;Marca;Precio de venta;Tiene IVA\nA1;Producto;Caja;Instrumental;Marca de prueba;12,25;Sí\nA1;Repetido;Caja;Instrumental;Marca de prueba;1;Sí\nIVA2;Producto gravado;Caja;Instrumental;Marca de prueba;20;Sí\nIVA3;Producto sin gravar;Caja;Instrumental;Marca de prueba;20;No\nIVA4;Producto inválido;Caja;Instrumental;Marca de prueba;20;desconocido\nIVA5;Falta definir;Caja;Instrumental;Marca de prueba;20;".as_bytes(),
             false, false).unwrap();
         let id = super::super::identificador().unwrap();
         crear(
@@ -1225,6 +1237,9 @@ mod pruebas {
         )
         .unwrap();
         preparar(&mut db, 1001, 2001, &id, &productos).unwrap();
+        let vista_previa = preparada(&mut db, 1001, &id).unwrap().unwrap().1;
+        assert_eq!(vista_previa["filas_invalidas"], 2);
+        assert!(vista_previa["incidencias"][1]["motivo"].as_str().unwrap().contains("Completa la columna IVA"));
         assert!(
             historial(&mut db, Clase::Productos, 1002)
                 .unwrap()
@@ -1268,7 +1283,7 @@ mod pruebas {
             (tarea.estado.as_str(), tarea.nuevas, tarea.existentes),
             ("completada", 3, 1)
         );
-        assert_eq!(tarea.omitidas, 1);
+        assert_eq!(tarea.omitidas, 2);
         let guardado: Option<(String, String)> = db
             .exec_first(
                 "SELECT nombre, CAST(precio_venta AS TEXT) FROM pg_temp.inv_productos WHERE codigo='A1'",
@@ -1277,9 +1292,10 @@ mod pruebas {
             .unwrap();
         assert_eq!(guardado, Some(("Producto".into(), "12.25".into())));
         let codigos: Vec<(String, Option<u64>)> = db.exec("SELECT codigo,iva_codigo FROM pg_temp.inv_productos WHERE id_empresa=1001 ORDER BY codigo", ()).unwrap();
-        assert_eq!(codigos, vec![("A1".into(),None),("IVA2".into(),Some(4)),("IVA3".into(),Some(0))]);
+        assert_eq!(codigos, vec![("A1".into(),Some(4)),("IVA2".into(),Some(4)),("IVA3".into(),Some(0))]);
 
-        // Reimportar los códigos existentes solo completa el IVA pendiente y conserva el precio.
+        // Simula un producto anterior al requisito de IVA.
+        db.exec_drop("UPDATE pg_temp.inv_productos SET iva_codigo=NULL WHERE codigo='A1'", ()).unwrap();
         let correccion = super::super::archivo::leer("Código;Nombre;Unidad;Precio de venta;IVA\nA1;Cambio ignorado;Caja;99;No\nIVA2;Cambio ignorado;Caja;99;No".as_bytes(), false, false).unwrap();
         let nuevo = super::super::identificador().unwrap();
         crear(&mut db, Clase::Productos, 1001, 2001, &nuevo, "iva.csv", false).unwrap();
@@ -1400,8 +1416,8 @@ mod pruebas {
             Some(vec![])
         );
         let stock = super::super::archivo::leer(
-            "Código;Nombre;Unidad;Categoría;Cantidad inicial;Costo unitario inicial
-A2;Producto con stock;CÁPSULA;Instrumental;8;2,75"
+            "Código;Nombre;Unidad;Categoría;Cantidad inicial;Costo unitario inicial;IVA
+A2;Producto con stock;CÁPSULA;Instrumental;8;2,75;No"
                 .as_bytes(),
             false,
             false,

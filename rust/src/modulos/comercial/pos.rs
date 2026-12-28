@@ -114,18 +114,18 @@ async fn preparar_terminal(State(estado): State<Estado>, headers: HeaderMap, Que
         if !periodo_abierto { return Err(Error::Conflicto("Selecciona un período contable abierto que incluya la fecha operativa para preparar la terminal.")); }
         // Un catálogo local contiene únicamente datos de la empresa, stock de la bodega
         // seleccionada y los datos de identificación necesarios para facturar.
-        let tasas=venta::tarifas(db,a.empresa,&hoy).map_err(super::recepcion::compatibilidad)?;
+        let tasas=venta::tarifas_venta(db,a.empresa,&hoy).map_err(super::recepcion::compatibilidad)?;
         let texto=db.sql("CHAR","TEXT");
         let disponible=crate::modulos::inventarios::wms::disponibilidad_sql(db);
-        let filas:Vec<(u64,String,String,Option<String>,String,String,Option<u64>,u64)>=db.exec(format!("SELECT p.id,p.codigo,p.nombre,p.codigo_barras,CAST(p.precio_venta AS {texto}),p.tipo_producto,p.iva_codigo,{disponible}
+        let filas:Vec<(u64,String,String,Option<String>,String,String,Option<u64>,bool,u64)>=db.exec(format!("SELECT p.id,p.codigo,p.nombre,p.codigo_barras,CAST(p.precio_venta AS {texto}),p.tipo_producto,p.iva_codigo,COALESCE(p.tipo_producto='servicio' AND p.iva_turistico,FALSE),{disponible}
             FROM inv_productos p LEFT JOIN inv_existencias e ON e.id_empresa=p.id_empresa AND e.id_producto=p.id AND e.id_bodega=?
             WHERE p.id_empresa=? AND p.activo AND p.precio_venta>0 AND (p.tipo_producto<>'producto' OR ({disponible})>0)
             ORDER BY p.id LIMIT 50001"),(bodega,a.empresa))?;
         let clientes:Vec<(u64,String,String)>=db.exec("SELECT c.id,p.identificacion,TRIM(CONCAT(COALESCE(p.nombre,''),' ',COALESCE(p.apellido,''))) FROM erp_clientes c JOIN personas p ON p.id=c.id_persona WHERE c.id_empresa=? AND c.activo AND c.deleted_at IS NULL AND p.identificacion IS NOT NULL AND p.identificacion<>'' ORDER BY c.id LIMIT 50001",(a.empresa,))?;
         if filas.len()>50000 || clientes.len()>50000 {return Err(Error::Conflicto("El catálogo de esta terminal supera 50.000 productos o clientes. Reduce el catálogo operativo antes de prepararla."));}
-        let productos=filas.into_iter().filter_map(|(id,codigo,nombre,barras,precio,tipo,iva,stock)|{
+        let productos=filas.into_iter().filter_map(|(id,codigo,nombre,barras,precio,tipo,iva,turistico,stock)|{
             let precio=compra::numero(Some(&json!(precio)),2).filter(|p|*p>0)?;
-            let tarifa=iva.and_then(|v|tasas.get(&v)).map(|t|t*100)?;
+            let tarifa=iva.and_then(|v|tasas.producto(v,turistico)).map(|(_,t)|t*100)?;
             Some(json!({"id":id,"codigo":codigo,"nombre":nombre,"codigo_barras":barras,"precio":precio,"iva":tarifa,"inventariable":tipo=="producto","stock":(tipo=="producto").then_some(stock),"bodega":bodega}))
         }).collect::<Vec<_>>();
         let clientes=clientes.into_iter().map(|(id,identificacion,nombre)|json!({"id":id,"text":format!("{identificacion} · {nombre}")})).collect::<Vec<_>>();
@@ -361,10 +361,11 @@ type Producto = (
     String,
     String,
     Option<u64>,
+    bool,
 );
 fn producto(db: &mut Conexion, a: &Ambito, id: u64) -> Result<Producto, Error> {
     let texto = db.sql("CHAR", "TEXT");
-    db.exec_first(format!("SELECT id,codigo,nombre,codigo_barras,CAST(COALESCE(precio_venta,0) AS {texto}),tipo_producto,iva_codigo FROM inv_productos WHERE id_empresa=? AND id=? AND activo FOR UPDATE"),(a.empresa,id))?.ok_or(Error::Campo("producto","El producto ya no está activo."))
+    db.exec_first(format!("SELECT id,codigo,nombre,codigo_barras,CAST(COALESCE(precio_venta,0) AS {texto}),tipo_producto,iva_codigo,COALESCE(tipo_producto='servicio' AND iva_turistico,FALSE) FROM inv_productos WHERE id_empresa=? AND id=? AND activo FOR UPDATE"),(a.empresa,id))?.ok_or(Error::Campo("producto","El producto ya no está activo."))
 }
 async fn productos(
     State(estado): State<Estado>,
@@ -376,13 +377,13 @@ async fn productos(
         let (patron,salto,inicial)=crate::modulos::selectores::consulta(&q).ok_or(Error::Campo("q","Escribe un código o nombre válido."))?;
         let texto=db.sql("CHAR","TEXT");
         let (hoy,_)=fecha(db)?;
-        let tasas=venta::tarifas(db,a.empresa,&hoy).map_err(super::recepcion::compatibilidad)?;
+        let tasas=venta::tarifas_venta(db,a.empresa,&hoy).map_err(super::recepcion::compatibilidad)?;
         let termino=q.get("q").map(|v|v.trim().to_lowercase()).unwrap_or_default();
         let id_bodega=q.get("bodega").and_then(|v|v.parse::<u64>().ok()).unwrap_or_default();
         if id_bodega!=0 && !db.exec_first::<bool,_>("SELECT EXISTS(SELECT 1 FROM inv_bodegas WHERE id_empresa=? AND id_sucursal=? AND id=? AND activo)",(a.empresa,a.sucursal,id_bodega))?.unwrap_or(false) { return Err(Error::Campo("bodega","Selecciona una bodega activa de la sucursal.")); }
         let disponible=crate::modulos::inventarios::wms::disponibilidad_sql(db);
-        let filas:Vec<(u64,String,String,Option<String>,String,String,Option<u64>,u64)>=db.exec(format!("SELECT p.id,p.codigo,p.nombre,p.codigo_barras,CAST(COALESCE(p.precio_venta,0) AS {texto}),p.tipo_producto,p.iva_codigo,{disponible} FROM inv_productos p LEFT JOIN inv_existencias e ON e.id_empresa=p.id_empresa AND e.id_producto=p.id AND e.id_bodega=? WHERE p.id_empresa=? AND p.activo AND (LOWER(p.codigo) LIKE ? ESCAPE '!' OR LOWER(p.nombre) LIKE ? ESCAPE '!' OR LOWER(COALESCE(p.codigo_barras,'')) LIKE ? ESCAPE '!') ORDER BY CASE WHEN LOWER(p.codigo)=? OR LOWER(COALESCE(p.codigo_barras,''))=? THEN 0 ELSE 1 END,p.nombre,p.id LIMIT 21 OFFSET ?"),(id_bodega,a.empresa,&patron,&patron,&patron,&termino,&termino,salto))?;
-        let resultados=filas.iter().take(20).map(|(id,codigo,nombre,barras,precio,tipo,iva,stock)|json!({"id":id,"codigo":codigo,"nombre":nombre,"codigo_barras":barras,"precio":compra::numero(Some(&json!(precio)),2),"inventariable":tipo=="producto","iva":iva.and_then(|iva|tasas.get(&iva)).map(|t|t*100),"stock":(id_bodega!=0&&tipo=="producto").then_some(*stock),"bodega":id_bodega})).collect::<Vec<_>>();
+        let filas:Vec<(u64,String,String,Option<String>,String,String,Option<u64>,bool,u64)>=db.exec(format!("SELECT p.id,p.codigo,p.nombre,p.codigo_barras,CAST(COALESCE(p.precio_venta,0) AS {texto}),p.tipo_producto,p.iva_codigo,COALESCE(p.tipo_producto='servicio' AND p.iva_turistico,FALSE),{disponible} FROM inv_productos p LEFT JOIN inv_existencias e ON e.id_empresa=p.id_empresa AND e.id_producto=p.id AND e.id_bodega=? WHERE p.id_empresa=? AND p.activo AND (LOWER(p.codigo) LIKE ? ESCAPE '!' OR LOWER(p.nombre) LIKE ? ESCAPE '!' OR LOWER(COALESCE(p.codigo_barras,'')) LIKE ? ESCAPE '!') ORDER BY CASE WHEN LOWER(p.codigo)=? OR LOWER(COALESCE(p.codigo_barras,''))=? THEN 0 ELSE 1 END,p.nombre,p.id LIMIT 21 OFFSET ?"),(id_bodega,a.empresa,&patron,&patron,&patron,&termino,&termino,salto))?;
+        let resultados=filas.iter().take(20).map(|(id,codigo,nombre,barras,precio,tipo,iva,turistico,stock)|json!({"id":id,"codigo":codigo,"nombre":nombre,"codigo_barras":barras,"precio":compra::numero(Some(&json!(precio)),2),"inventariable":tipo=="producto","iva":iva.and_then(|iva|tasas.producto(iva,*turistico)).map(|(_,t)|t*100),"stock":(id_bodega!=0&&tipo=="producto").then_some(*stock),"bodega":id_bodega})).collect::<Vec<_>>();
         Ok(Json(json!({"results":resultados,"pagination":{"more":filas.len()>20},"inicial":inicial})).into_response())
     }).await
 }
@@ -616,7 +617,7 @@ fn registrar(
         ))?;
     let mut ids = BTreeSet::new();
     let mut lineas = Vec::new();
-    let tasas=venta::tarifas(db,a.empresa,fecha_venta).map_err(error)?;
+    let tasas=venta::tarifas_venta(db,a.empresa,fecha_venta).map_err(error)?;
     for item in items {
         let id = administracion::entero(&item["id_producto"])
             .filter(|v| ids.insert(*v) && *v > 0)
@@ -624,13 +625,13 @@ fn registrar(
         let cantidad = compra::numero(item.get("cantidad"), 3)
             .filter(|n| (1..=1_000_000_000).contains(n))
             .ok_or(Error::Campo("lineas", "Revisa la cantidad."))?;
-        let (_, _, _, _, precio_catalogo, tipo, iva) = producto(db, a, id)?;
+        let (_, _, _, _, precio_catalogo, tipo, iva, turistico) = producto(db, a, id)?;
         let precio=compra::numero(item.get("precio"),2).filter(|v|*v>0).ok_or(Error::Campo("lineas","Revisa el precio pactado en la venta."))?;
         if conciliacion.is_none() {
             let precio_catalogo=compra::numero(Some(&json!(precio_catalogo)),2).filter(|v|*v>0).ok_or(Error::Campo("lineas","Configura el precio de venta del producto."))?;
             if precio!=precio_catalogo {return Err(Error::Conflicto("El precio del catálogo cambió. Actualiza el carrito."));}
         }
-        if (conciliacion.is_some() || item.get("iva").is_some()) && item["iva"].as_u64()!=iva.and_then(|codigo|tasas.get(&codigo)).map(|tasa|tasa*100) {
+        if (conciliacion.is_some() || item.get("iva").is_some()) && item["iva"].as_u64()!=iva.and_then(|codigo|tasas.producto(codigo,turistico)).map(|(_,tasa)|tasa*100) {
             return Err(Error::Conflicto("El IVA del catálogo cambió. Revisa el carrito antes de registrar la venta."));
         }
         let mut linea =

@@ -306,6 +306,8 @@
         }
     }
 
+    let ivaTemporal = null;
+
     function actualizarResumenVenta() {
         let bruto = 0n;
         let descuento = 0n;
@@ -318,15 +320,21 @@
             for (const opcion of selectorIva.options) {
                 opcion.disabled = !producto.value && !!tarifasVenta && !!opcion.value && !(opcion.value in tarifasVenta);
             }
-            const codigo = producto.value ? producto.dataset.ivaCodigo ?? '' : selectorIva.value;
+            const codigoHabitual = producto.value ? producto.dataset.ivaCodigo ?? '' : selectorIva.value;
+            const aplicaTemporal = producto.value && ivaTemporal
+                && Object.hasOwn(tarifasVenta, codigoHabitual)
+                && ['2', '3', '4', '10'].includes(codigoHabitual)
+                && (ivaTemporal.codigo !== 8 || producto.dataset.ivaTuristico === 'si');
+            const codigo = aplicaTemporal ? String(ivaTemporal.codigo) : codigoHabitual;
             if (producto.value) {
                 selectorIva.value = codigo;
                 window.jQuery?.(selectorIva).trigger('change.select2');
             }
-            const tasa = tarifasVenta?.[codigo];
+            const tasa = aplicaTemporal ? ivaTemporal.tasa : tarifasVenta?.[codigo];
             const mensaje = codigo ? 'El IVA seleccionado no está vigente en esta fecha.' : 'Configura el IVA en la ficha del producto.';
             avisoIva.hidden = !producto.value;
-            avisoIva.textContent = tasa === undefined && tarifasVenta ? mensaje : 'IVA de la ficha';
+            avisoIva.textContent = tasa === undefined && tarifasVenta ? mensaje
+                : (aplicaTemporal ? 'IVA temporal por fecha de emisión' : 'IVA de la ficha');
             producto.setCustomValidity(producto.value && tarifasVenta && tasa === undefined ? mensaje : '');
             selectorIva.setCustomValidity(!producto.value && codigo && tarifasVenta && tasa === undefined ? mensaje : '');
 
@@ -446,6 +454,7 @@
                         window.jQuery?.(iva).trigger('change.select2');
                     }
                     evento.target.dataset.ivaCodigo = datos?.iva_codigo ?? '';
+                    evento.target.dataset.ivaTuristico = datos?.iva_turistico ? 'si' : 'no';
                 }
                 evento.target.dataset.inventariable = datos?.inventariable === false ? 'no' : 'si';
             }
@@ -462,17 +471,19 @@
         async function cargarTarifas() {
             consultaTarifas?.abort();
             tarifasVenta = null;
+            ivaTemporal = null;
             estadoTarifas.hidden = true;
             actualizarResumenVenta();
             if (!fecha.value || !fecha.validity.valid) return;
             const consulta = consultaTarifas = new AbortController();
             try {
-                const parametros = new URLSearchParams({ fecha: fecha.value });
+                const parametros = new URLSearchParams({ fecha: fecha.value, detalle: '1' });
                 const respuesta = await fetch(`/ventas/documentos/opciones/tarifas?${parametros}`, {signal: consulta.signal});
                 if (!respuesta.ok) throw new Error();
                 const tarifas = await respuesta.json();
                 if (consulta.signal.aborted) return;
-                tarifasVenta = tarifas;
+                tarifasVenta = tarifas.habituales ?? tarifas;
+                ivaTemporal = tarifas.temporal ?? null;
                 actualizarResumenVenta();
             } catch {
                 if (!consulta.signal.aborted) estadoTarifas.hidden = false;

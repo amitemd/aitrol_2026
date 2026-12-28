@@ -1,5 +1,13 @@
 # Estado de la migración
 
+## IVA de productos importados y vigencias temporales
+
+La revisión 147 agrega la fecha de fin a los parámetros fiscales y la elegibilidad turística a los servicios del catálogo. La pantalla **Parámetros fiscales** permite programar y editar una tarifa por empresa con ambas fechas inclusive y controla los solapamientos. Facturación y POS aplican la vigencia según la fecha de emisión. El 8 % usa el código 8 del SRI y se limita a los servicios elegibles con IVA general. La factura guarda el código efectivo, su importe y el asiento. Al vencer el intervalo se utiliza la tarifa habitual de la ficha.
+
+La revisión de importaciones requiere un tratamiento explícito para crear productos. Admite indicadores Sí/No y porcentajes en la plantilla. Reimportar el mismo código con un IVA explícito completa el dato pendiente en fichas existentes sin generar otra entrada de inventario.
+
+Aprobaron las 173 pruebas ordinarias del binario. En PostgreSQL 18.7 descartable aprobaron la actualización 146→147 con nombres físicos y su repetición (3,16 s), la gestión de vigencias por empresa (0,25 s), la importación y corrección de IVA (0,79 s) y la facturación antes, durante y después del intervalo, con validación de XML y asiento (1,09 s). La regresión de POS y notas de crédito con SRI simulado aprobó en 77,18 s.
+
 ## Enlace compartido para registrar empresas
 
 La ruta pública `/registro` permite iniciar el alta por correo o acceder con una cuenta existente. El acceso desde `/registro/ingresar` conserva el destino al autenticarse y durante el cambio de contraseña inicial. Una sesión activa abre directamente el alta y una cuenta con verificación pendiente confirma su correo antes de elegir el plan. El alta recupera un pago pendiente o confirmado de la empresa en registro. La empresa nueva se asocia al titular autenticado mediante el mismo flujo de contratación, sin duplicar su cuenta. El panel de planes muestra el enlace completo basado en el origen público configurado.

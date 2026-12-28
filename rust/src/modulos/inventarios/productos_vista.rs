@@ -29,6 +29,7 @@ pub(super) struct Acciones {
     editar: bool,
     importar: bool,
     leer: bool,
+    iva_temporal: bool,
 }
 
 impl Acciones {
@@ -38,6 +39,7 @@ impl Acciones {
             editar: sesion.cuenta.permiso(PERMISO, "actualizar"),
             importar: sesion.cuenta.usuario.administrador,
             leer: sesion.cuenta.permiso(PERMISO, "leer"),
+            iva_temporal: sesion.cuenta.permiso("empresas", "actualizar"),
         }
     }
 }
@@ -60,6 +62,9 @@ fn cabecera(titulo: &str, icono: &str, volver: bool, acciones: &str) -> String {
 
 pub(super) fn listado(tabla: &str, q: &ConsultaWeb, permisos: &Acciones) -> String {
     let mut acciones = String::new();
+    if permisos.iva_temporal {
+        acciones.push_str(r#"<a href="/configuraciones/empresas/parametros#iva-temporal" class="btn btn-outline-primary" aria-label="IVA temporal" title="IVA temporal"><i class="bi bi-calendar-week" aria-hidden="true"></i><span class="d-none d-md-inline ms-1">IVA temporal</span></a>"#);
+    }
     if permisos.importar {
         acciones.push_str(r#"<a href="/configuraciones/importaciones/productos" class="btn btn-outline-primary"><i class="bi bi-upload" aria-hidden="true"></i> Importar productos</a>"#);
     }
@@ -391,7 +396,13 @@ pub(super) fn formulario(
     for &(tarifa, etiqueta) in datos::IVA {
         html.push_str(&opcion(&tarifa.to_string(), etiqueta, &actual, ""));
     }
-    html.push_str(r#"</select><p class="form-text mb-0">La factura utiliza este tratamiento al seleccionar el producto o servicio.</p></div>"#);
+    html.push_str(r#"</select><p class="form-text mb-0">Tarifa habitual al facturar.</p></div>"#);
+    let elegible = p["iva_turistico"].as_bool().unwrap_or(false);
+    write!(html, r#"<div class="col-sm-6"><label for="f-iva_turistico" class="form-label">Elegible para IVA turístico</label>
+        <select name="iva_turistico" id="f-iva_turistico" class="form-select" data-select2-nativo>
+        <option value="0">No</option><option value="1" {}>Sí</option></select>
+        <p class="form-text mb-0">Solo se guarda para fichas de tipo Servicio. El 8 % se aplica en las fechas programadas.</p></div>"#,
+        if elegible { "selected" } else { "" }).unwrap();
     for &(clave, etiqueta, precision, maximo) in datos::PRECIOS {
         let etiqueta = if clave.starts_with("descuento_") { etiqueta.into() } else { format!("{etiqueta} (USD)") };
         let paso = if precision == 4 { "0.0001" } else { "0.01" };

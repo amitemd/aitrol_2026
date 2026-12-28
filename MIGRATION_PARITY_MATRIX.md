@@ -1,5 +1,16 @@
 # Matriz de paridad HTTP
 
+## Importación de IVA y tarifa temporal de venta
+
+| Operación | Comportamiento nativo |
+| --- | --- |
+| Importación de productos Excel y CSV | Revisión de IVA por fila, omisión de altas sin tratamiento y recuperación del IVA pendiente por código de producto de la empresa. |
+| GET `/configuraciones/empresas/parametros` y POST `/configuraciones/empresas/parametros/iva-temporal` | Acceso mediante permisos de empresa, fechas inclusivas y validación de periodos solapados. |
+| Selección de productos, factura de venta y POS | Consulta de tarifa por fecha y empresa. El 8 % se aplica únicamente a servicios elegibles del catálogo con IVA general. |
+| Registro de factura y generación de XML | Código de IVA efectivo, importes por línea y asiento contable coherentes con la fecha de emisión. |
+
+En PostgreSQL descartable se comprobó la vigencia inclusiva, la recuperación automática de la tarifa habitual, la protección de servicios exentos, el rechazo de solapamientos, el aislamiento por empresa y el XML y asiento de las facturas de prueba. Aprobaron las regresiones de importación y POS.
+
 ## Enlace compartido de registro
 
 | Operación | Evidencia y controles |

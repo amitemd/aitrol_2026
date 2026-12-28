@@ -2209,7 +2209,7 @@ mod pruebas {
         assert_eq!(db.exec_first::<String,_>("SELECT current_database()",()).unwrap().as_deref(),Some("aitrol_pruebas"));
         let esquema=Esquema::cargar().unwrap();
         let anterior=Estado::leer(&mut db,&esquema).unwrap();
-        assert_eq!(anterior.faltantes,vec!["2026_12_23_124608_preparar_alta_guiada_saas".to_owned()]);
+        assert_eq!(anterior.faltantes,esquema.textos("migraciones")[145..]);
         let totales=|db:&mut Conexion|db.exec_first::<(u64,u64,u64),_>("SELECT (SELECT COUNT(*) FROM saas_cuentas),(SELECT COUNT(*) FROM saas_empresas),(SELECT COUNT(*) FROM saas_pagos)",()).unwrap();
         let previos=totales(&mut db);
         if !anterior.fisico { ejecutar_sql(&mut db,NOMBRES_FISICOS).unwrap(); }
@@ -2221,6 +2221,27 @@ mod pruebas {
         let (repetida,_)=preparar(&mut db,&esquema,&opciones).unwrap();
         assert!(repetida.completo() && repetida.fisico);
         assert_eq!(totales(&mut db),previos);
+    }
+
+    #[test]
+    #[ignore = "requiere PostgreSQL aitrol_pruebas con nombres físicos en la revisión 146"]
+    fn actualiza_vigencias_de_iva_con_nombres_fisicos() {
+        let perfil = PathBuf::from(env::var_os("AITROL_PRUEBA_PERFIL_ESQUEMA").unwrap());
+        let config = nativo::leer_perfil(&perfil).unwrap();
+        assert_eq!(config["DB_HOST"], "127.0.0.1");
+        assert_eq!(config["DB_DATABASE"], "aitrol_pruebas");
+        let mut db = Conexion::abrir(nativo::configurar_base(&config).unwrap()).unwrap();
+        let esquema = Esquema::cargar().unwrap();
+        let anterior = Estado::leer(&mut db, &esquema).unwrap();
+        assert!(anterior.fisico);
+        assert_eq!(anterior.faltantes, vec!["2026_12_28_153946_agregar_vigencia_temporal_de_iva".to_owned()]);
+        let productos = db.exec_first::<u64, _>("SELECT COUNT(*) FROM inv_productos", ()).unwrap();
+        let opciones = Opciones { aplicar: true, ..Opciones::default() };
+        let (actualizado, _) = preparar(&mut db, &esquema, &opciones).unwrap();
+        assert!(actualizado.completo() && actualizado.fisico);
+        assert_eq!(db.exec_first::<u64, _>("SELECT COUNT(*) FROM inv_productos WHERE NOT iva_turistico", ()).unwrap(), productos);
+        let (repetida, _) = preparar(&mut db, &esquema, &opciones).unwrap();
+        assert!(repetida.completo() && repetida.fisico);
     }
 
     #[test]

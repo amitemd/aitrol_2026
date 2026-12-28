@@ -85,6 +85,7 @@ const FICHA: &[&str] = &[
     "stock_minimo",
     "cuentas",
     "iva_codigo",
+    "iva_turistico",
     "precio_venta",
     "precio_venta_2",
     "precio_venta_3",
@@ -781,6 +782,12 @@ fn validar(
             };
             cambios.insert("iva_codigo".into(), json!(codigo));
         }
+        if let Some(valor) = datos.get("iva_turistico") {
+            let elegible = bandera(valor).ok_or(Error::Campo(
+                "iva_turistico", "Indica si el servicio es elegible para el IVA turístico.",
+            ))?;
+            cambios.insert("iva_turistico".into(), json!(elegible));
+        }
         if relaciones(db, empresa, anterior, datos, &mut cambios)? {
             cambios.insert("cuentas".into(), Value::Null);
         } else if let Some(mapa) = datos.get("cuentas") {
@@ -805,8 +812,13 @@ fn validar(
                 "Lleva la existencia a cero en todas las bodegas antes de cambiar este campo."));
         }
     }
-    if tipo != "producto" && !solo_estado {
+    let inventariable = tipo == "producto";
+    let servicio = tipo == "servicio";
+    if !inventariable && !solo_estado {
         cambios.insert("stock_minimo".into(), json!(0));
+    }
+    if !servicio && !solo_estado {
+        cambios.insert("iva_turistico".into(), json!(false));
     }
     Ok(cambios)
 }

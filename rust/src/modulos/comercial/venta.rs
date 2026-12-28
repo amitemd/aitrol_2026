@@ -16,7 +16,7 @@ use crate::{
 
 pub const RUTA_VENTA: &str = "/ventas/documentos";
 pub(super) const LIMITE_CONSUMIDOR_FINAL: u64 = 5_000;
-pub const TARIFAS: [(u64, u64); 8] = [
+pub const TARIFAS: [(u64, u64); 9] = [
     (0, 0),
     (2, 12),
     (3, 14),
@@ -24,6 +24,7 @@ pub const TARIFAS: [(u64, u64); 8] = [
     (5, 5),
     (6, 0),
     (7, 0),
+    (8, 8),
     (10, 13),
 ];
 
@@ -335,7 +336,7 @@ fn registrar(
         .ok_or_else(invalido)?;
     (nombre, identificacion, tipo_sri, dir, telefono, email)
     } else { ("CONSUMIDOR FINAL".into(), "9999999999999".into(), "07", None, None, None) };
-    let tarifas = tarifas(db, empresa, factura.fecha)?;
+    let tarifas = tarifas_venta(db, empresa, factura.fecha)?;
     let mut lineas = factura
         .filas
         .iter()
@@ -620,6 +621,9 @@ pub fn tarifas(db: &mut Conexion, empresa: u64, fecha: &str) -> Result<BTreeMap<
     let mut vistos = BTreeSet::new();
     for (codigo, valor, activo) in filas {
         if let Ok(codigo) = codigo.parse::<u64>() {
+            if codigo == 8 {
+                continue;
+            }
             if let Some((_, nominal)) = TARIFAS.iter().find(|t| t.0 == codigo) {
                 if vistos.insert(codigo) {
                     if !activo {
@@ -634,17 +638,56 @@ pub fn tarifas(db: &mut Conexion, empresa: u64, fecha: &str) -> Result<BTreeMap<
     Ok(tarifas)
 }
 
+pub(crate) const fn iva_general(codigo: u64) -> bool {
+    matches!(codigo, 2 | 3 | 4 | 10)
+}
+
+pub(crate) struct TarifasVenta {
+    pub habituales: BTreeMap<u64, u64>,
+    pub temporal: Option<(u64, u64)>,
+}
+
+impl TarifasVenta {
+    pub(crate) fn producto(&self, codigo: u64, turistico: bool) -> Option<(u64, u64)> {
+        if let Some((temporal, tasa)) = self.temporal
+            && iva_general(codigo)
+            && self.habituales.contains_key(&codigo)
+            && (temporal != 8 || turistico)
+        {
+            return Some((temporal, tasa));
+        }
+        self.habituales.get(&codigo).map(|&tasa| (codigo, tasa))
+    }
+}
+
+pub(crate) fn tarifas_venta(
+    db: &mut Conexion, empresa: u64, fecha: &str,
+) -> Result<TarifasVenta, Error> {
+    let habituales = tarifas(db, empresa, fecha)?;
+    let temporal: Option<String> = db.exec_first(
+        "SELECT codigo FROM erp_parametros_fiscales
+         WHERE id_empresa=? AND concepto='iva_temporal' AND activo
+         AND vigente_desde<=? AND vigente_hasta>=?
+         ORDER BY vigente_desde DESC,id DESC LIMIT 1",
+        (empresa, fecha, fecha),
+    )?;
+    let temporal = temporal.and_then(|codigo| codigo.parse().ok())
+        .filter(|&codigo| codigo == 8 || iva_general(codigo))
+        .and_then(|codigo| TARIFAS.iter().copied().find(|t| t.0 == codigo));
+    Ok(TarifasVenta { habituales, temporal })
+}
+
 fn preparar_linea(
     db: &mut Conexion,
     ambito: &Ambito,
-    tarifas: &BTreeMap<u64, u64>,
+    tarifas: &TarifasVenta,
     i: usize,
     fila: &Fila<'_>,
 ) -> Result<Linea, Error> {
     let campo = |clave, mensaje| campo(format!("lineas.{i}.{clave}"), mensaje);
-    let (nombre, codigo, iva, fisico, cuentas) = if let Some(id) = fila.producto {
-        let (nombre,codigo,tipo,iva,cuentas): (String,String,String,Option<u64>,Option<String>) = db.exec_first(
-            "SELECT p.nombre,p.codigo,p.tipo_producto,p.iva_codigo,COALESCE(t.cuentas,p.cuentas)
+    let (nombre, codigo, iva, fisico, turistico, cuentas) = if let Some(id) = fila.producto {
+        let (nombre,codigo,tipo,iva,turistico,cuentas): (String,String,String,Option<u64>,bool,Option<String>) = db.exec_first(
+            "SELECT p.nombre,p.codigo,p.tipo_producto,p.iva_codigo,p.iva_turistico,COALESCE(t.cuentas,p.cuentas)
              FROM inv_productos p LEFT JOIN inv_categorias c ON c.id_empresa = p.id_empresa AND c.id = p.id_categoria
              LEFT JOIN inv_plantillas_contables t ON t.id_empresa = p.id_empresa AND t.id = c.id_plantilla_contable AND t.activo
              WHERE p.id_empresa = ? AND p.id = ? AND p.activo", (ambito.empresa,id)
@@ -654,9 +697,9 @@ fn preparar_linea(
             .transpose()
             .map_err(|_| campo("id_producto", "Revisa la plantilla contable del producto."))?
             .unwrap_or(Value::Null);
-        (Some(nombre), Some(codigo), iva, tipo == "producto", cuentas)
+        (Some(nombre), Some(codigo), iva, tipo == "producto", turistico && tipo == "servicio", cuentas)
     } else {
-        (None, None, fila.iva, false, Value::Null)
+        (None, None, fila.iva, false, false, Value::Null)
     };
     if fisico {
         let activo: Option<u64> = db.exec_first(
@@ -680,12 +723,18 @@ fn preparar_linea(
             "Indica el tratamiento de IVA del concepto o en la ficha del producto.",
         )
     })?;
-    let tasa = tarifas.get(&iva).copied().ok_or_else(|| {
+    let efectiva = if fila.producto.is_some() {
+        tarifas.producto(iva, turistico)
+    } else {
+        tarifas.habituales.get(&iva).map(|&tasa| (iva, tasa))
+    };
+    let (iva, porcentaje) = efectiva.ok_or_else(|| {
         campo(
             "iva_codigo",
             "Selecciona una tarifa vigente para la fecha de la factura.",
         )
-    })? * 100;
+    })?;
+    let tasa = porcentaje * 100;
     let descripcion = fila
         .descripcion
         .map(str::to_owned)
@@ -1007,5 +1056,32 @@ mod pruebas {
             WHERE a.id_reversa_de = ? AND a.origen = 'comercial.anulacion' AND a.id_origen = ? ORDER BY l.id_cuenta",
             (venta.asiento,venta.id)).unwrap();
         assert_eq!(revertidas, partidas);
+
+        db.exec_drop("INSERT INTO erp_parametros_fiscales (id_empresa,concepto,codigo,nombre,unidad,valor,vigente_desde,vigente_hasta,activo)
+            VALUES (1,'iva_temporal','8','Turismo','porcentaje',8,'2026-11-18','2026-11-19',TRUE)", ()).unwrap();
+        db.exec_drop("INSERT INTO inv_productos (id,id_empresa,codigo,nombre,unidad,tipo_producto,iva_codigo,iva_turistico,activo) VALUES
+            (5,1,'S1','Servicio elegible','unidad','servicio',4,TRUE,TRUE),
+            (6,1,'S2','Servicio común','unidad','servicio',4,FALSE,TRUE),
+            (7,1,'S3','Servicio exento','unidad','servicio',7,TRUE,TRUE)", ()).unwrap();
+        let venta_turistica = |db: &mut Conexion, fecha: &str| registrar(db, &json!({
+            "fecha": fecha, "id_tercero": 3, "forma_pago": "20",
+            "lineas": [
+                {"id_producto":5,"cantidad":1,"precio":"100"},
+                {"id_producto":6,"cantidad":1,"precio":"100"},
+                {"id_producto":7,"cantidad":1,"precio":"100"}
+            ]
+        })).unwrap();
+        for (fecha, esperado) in [("2026-11-17", 3000), ("2026-11-18", 2300), ("2026-11-19", 2300), ("2026-11-20", 3000)] {
+            let documento = venta_turistica(&mut db, fecha);
+            assert_eq!(documento.impuesto, esperado);
+            let fiscal: String = db.exec_first("SELECT datos_factura FROM com_documentos WHERE id=?", (documento.id,)).unwrap().unwrap();
+            let fiscal = serde_json::from_str(&fiscal).unwrap();
+            let xml = super::super::factura_xml::generar(&mut db, 1, documento.id, fecha, &documento.clave_acceso, &fiscal).unwrap();
+            assert_eq!(xml.contains("<codigoPorcentaje>8</codigoPorcentaje>"), esperado == 2300);
+            assert!(xml.contains("<codigoPorcentaje>7</codigoPorcentaje>"));
+            assert_eq!(db.exec_first::<u64, _>("SELECT haber FROM co_lineas WHERE id_asiento=? AND id_cuenta=103", (documento.asiento,)).unwrap(), Some(esperado));
+        }
+        assert!(tarifas_venta(&mut db, 2, "2026-11-18").unwrap().temporal.is_none());
+        assert_eq!(db.exec_first::<u64, _>("SELECT iva_codigo FROM inv_productos WHERE id=5", ()).unwrap(), Some(4));
     }
 }

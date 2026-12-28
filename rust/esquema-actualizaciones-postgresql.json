@@ -2731,5 +2731,12 @@
       "ALTER TABLE public.saas_empresas ALTER COLUMN razon_social DROP NOT NULL",
       "ALTER TABLE public.saas_pagos ADD COLUMN documento_pagador character varying(13)"
     ]
+  },
+  {
+    "migracion": "2026_12_28_153946_agregar_vigencia_temporal_de_iva",
+    "sentencias": [
+      "ALTER TABLE public.erp_parametros_fiscales ADD COLUMN vigente_hasta date",
+      "ALTER TABLE public.inv_productos ADD COLUMN iva_turistico boolean DEFAULT false NOT NULL"
+    ]
   }
 ]

@@ -270,7 +270,7 @@ pub fn revision(
         let pendientes = preparacion["iva_pendiente"].as_u64().unwrap_or_default();
         let completar = preparacion["iva_por_completar"].as_u64().unwrap_or_default();
         if pendientes > 0 {
-            write!(html, r#"<p class="text-warning-emphasis mt-2 mb-0">{pendientes} filas sin tratamiento de IVA. Quedarán pendientes de configurar antes de facturar. Completa la columna IVA en el Excel para evitarlas.</p>"#).unwrap();
+            write!(html, r#"<p class="text-warning-emphasis mt-2 mb-0">{pendientes} productos existentes seguirán con IVA pendiente. Completa su columna IVA y vuelve a subir el archivo para asignarlo.</p>"#).unwrap();
         }
         if completar > 0 {
             write!(html, r#"<p class="text-success mt-2 mb-0">{completar} filas permitirán completar el IVA de productos existentes, conservando sus demás datos y existencias.</p>"#).unwrap();
