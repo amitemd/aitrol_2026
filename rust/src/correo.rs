@@ -12,6 +12,8 @@ use crate::{
 };
 
 mod microsoft_graph;
+mod registro;
+pub(crate) use registro::MotivoVerificacion;
 
 #[derive(Clone, Default)]
 pub(crate) struct Configuracion {
@@ -301,22 +303,23 @@ impl Configuracion {
         self.enviar_alternativo(destinatario, asunto, mensaje, None)
     }
 
-    pub(crate) fn enviar_verificacion(&self, destinatario: &str, codigo: &str) -> io::Result<()> {
+    pub(crate) fn enviar_verificacion(
+        &self,
+        destinatario: &str,
+        codigo: &str,
+        motivo: MotivoVerificacion,
+        origen: &str,
+    ) -> io::Result<()> {
         if codigo.len() != 6 || !codigo.bytes().all(|b| b.is_ascii_digit()) {
             return Err(io::Error::other("Código de verificación inválido"));
         }
-        let texto = format!(
-            "Tu código de verificación de Aitrol es {codigo}. Vence en 10 minutos. Si no solicitaste el acceso, ignora este correo."
-        );
-        let html = format!(
-            r#"<!doctype html><html lang="es"><body style="margin:0;background:#102239;color:#f4f7fb;font-family:Arial,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#102239"><tr><td align="center" style="padding:32px 12px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:480px;background:#162a43;border:1px solid #395571;border-radius:16px"><tr><td style="padding:32px"><div style="color:#8ac5ff;font-size:22px;font-weight:bold;letter-spacing:4px">AITROL</div><p style="color:#bacce0;font-size:13px;margin:4px 0 28px">ERP administrativo</p><h1 style="color:#fff;font-size:26px;margin:0 0 16px">Confirma tu correo</h1><p style="color:#d8e5f2;font-size:15px;line-height:1.6">Ingresa este código en Aitrol para continuar con tu registro.</p><div style="background:#0b1b30;border:1px solid #528bd6;border-radius:10px;padding:20px;text-align:center;color:#fff;font-size:32px;font-weight:bold;letter-spacing:8px">{codigo}</div><p style="color:#bacce0;font-size:14px;line-height:1.6;margin-top:24px">El código vence en 10 minutos. Si no solicitaste el acceso, puedes ignorar este mensaje.</p></td></tr></table></td></tr></table></body></html>"#
-        );
-        self.enviar_alternativo(
-            destinatario,
-            "Aitrol - Confirma tu correo",
-            &texto,
-            Some(&html),
-        )
+        let (asunto, texto, html) = registro::mensaje(motivo, origen, Some(codigo));
+        self.enviar_alternativo(destinatario, asunto, &texto, Some(&html))
+    }
+
+    pub(crate) fn enviar_prueba_registro(&self, destinatario: &str, origen: &str) -> io::Result<()> {
+        let (asunto, texto, html) = registro::mensaje(MotivoVerificacion::Registro, origen, None);
+        self.enviar_alternativo(destinatario, asunto, &texto, Some(&html))
     }
 
     fn enviar_alternativo(
@@ -539,7 +542,12 @@ mod pruebas {
         });
         config.nombre_remitente = "Aitrol Registro".into();
         config
-            .enviar_verificacion("destino@example.invalid", "123456")
+            .enviar_verificacion(
+                "destino@example.invalid",
+                "012345",
+                MotivoVerificacion::Registro,
+                "https://erp.example.invalid",
+            )
             .unwrap();
         let correo = capturado.lock().unwrap();
         let mime = std::str::from_utf8(&correo).unwrap();
@@ -555,7 +563,16 @@ mod pruebas {
             let (_, parte) = mime.split_once(&prefijo).unwrap();
             let (cuerpo, _) = parte.split_once("\r\n--aitrol-verificacion").unwrap();
             let cuerpo = STANDARD.decode(cuerpo.replace("\r\n", "")).unwrap();
-            assert!(std::str::from_utf8(&cuerpo).unwrap().contains("123456"));
+            let cuerpo = std::str::from_utf8(&cuerpo).unwrap();
+            assert!(cuerpo.contains("012345"));
+            assert!(cuerpo.contains("cédula o el RUC"));
+            assert!(cuerpo.contains("PayPhone"));
+            assert!(cuerpo.contains("RUC de 13 dígitos y la razón social"));
+            assert!(cuerpo.contains("https://erp.example.invalid/registro"));
+            assert!(!cuerpo.contains("código es de ejemplo"));
+            if tipo == "text/html" {
+                assert!(cuerpo.contains("https://erp.example.invalid/aitrol-icon.png"));
+            }
         }
     }
 

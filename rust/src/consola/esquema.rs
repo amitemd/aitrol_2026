@@ -2234,7 +2234,7 @@ mod pruebas {
         let esquema = Esquema::cargar().unwrap();
         let anterior = Estado::leer(&mut db, &esquema).unwrap();
         assert!(anterior.fisico);
-        assert_eq!(anterior.faltantes, vec!["2026_12_28_153946_agregar_vigencia_temporal_de_iva".to_owned()]);
+        assert_eq!(anterior.faltantes, esquema.textos("migraciones")[146..]);
         let productos = db.exec_first::<u64, _>("SELECT COUNT(*) FROM inv_productos", ()).unwrap();
         let opciones = Opciones { aplicar: true, ..Opciones::default() };
         let (actualizado, _) = preparar(&mut db, &esquema, &opciones).unwrap();
@@ -2242,6 +2242,42 @@ mod pruebas {
         assert_eq!(db.exec_first::<u64, _>("SELECT COUNT(*) FROM inv_productos WHERE NOT iva_turistico", ()).unwrap(), productos);
         let (repetida, _) = preparar(&mut db, &esquema, &opciones).unwrap();
         assert!(repetida.completo() && repetida.fisico);
+    }
+
+    #[test]
+    #[ignore = "requiere PostgreSQL aitrol_pruebas descartable en la revisión 147"]
+    fn actualiza_planes_comerciales_con_datos_anteriores() {
+        let perfil = PathBuf::from(env::var_os("AITROL_PRUEBA_PERFIL_ESQUEMA").unwrap());
+        let config = nativo::leer_perfil(&perfil).unwrap();
+        assert_eq!(config["DB_HOST"], "127.0.0.1");
+        assert_eq!(config["DB_DATABASE"], "aitrol_pruebas");
+        let mut db = Conexion::abrir(nativo::configurar_base(&config).unwrap()).unwrap();
+        let esquema = Esquema::cargar().unwrap();
+        let anterior = Estado::leer(&mut db, &esquema).unwrap();
+        assert_eq!(anterior.faltantes, esquema.textos("migraciones")[147..]);
+        assert_eq!(anterior.faltantes.len(), 1);
+        let totales = |db: &mut Conexion| {
+            db.exec_first::<(u64, u64), _>(
+                "SELECT (SELECT COUNT(*) FROM saas_planes),(SELECT COUNT(*) FROM saas_pagos)",
+                (),
+            ).unwrap().unwrap()
+        };
+        let previos = totales(&mut db);
+        assert!(previos.0 > 0 && previos.1 > 0);
+        if !anterior.fisico {
+            ejecutar_sql(&mut db, NOMBRES_FISICOS).unwrap();
+        }
+        let opciones = Opciones { aplicar: true, ..Opciones::default() };
+        for _ in 0..2 {
+            let (estado, _) = preparar(&mut db, &esquema, &opciones).unwrap();
+            assert!(estado.completo() && estado.fisico);
+            assert_eq!(totales(&mut db), previos);
+        }
+        let heredados: (u64, u64) = db.exec_first(
+            "SELECT (SELECT COUNT(*) FROM saas_planes WHERE condiciones_plan IS NULL), (SELECT COUNT(*) FROM saas_pagos WHERE condiciones_plan IS NULL)",
+            (),
+        ).unwrap().unwrap();
+        assert_eq!(heredados, previos);
     }
 
     #[test]

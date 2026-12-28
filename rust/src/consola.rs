@@ -46,7 +46,9 @@ enum Tarea {
     Ubicaciones(geonames::Solicitud),
 }
 
-fn probar_correo(destinatario: &str) -> io::Result<()> {
+const USO_CORREO_PROBAR: &str = "aitrol:correo-probar <destinatario> [--registro]";
+
+fn probar_correo(destinatario: &str, plantilla_registro: bool) -> io::Result<()> {
     use crate::correo;
 
     if !crate::credenciales::correo_valido(destinatario) {
@@ -76,6 +78,10 @@ fn probar_correo(destinatario: &str) -> io::Result<()> {
     };
     if !matches!(valor("MAIL_TEST_ENABLED").as_str(), "true" | "1") {
         return Err(entrada("Activa MAIL_TEST_ENABLED=true para enviar un correo de prueba."));
+    }
+    if plantilla_registro {
+        let (_, origen) = nativo::origen_publico(&valor("AITROL_PUBLIC_ORIGIN"))?;
+        return correo::Configuracion::leer(valor).enviar_prueba_registro(destinatario, &origen);
     }
     correo::Configuracion::leer(valor).enviar(
         destinatario,
@@ -125,7 +131,7 @@ pub(crate) fn ejecutar(
     if matches!(argumentos.as_slice(), [opcion] if matches!(opcion.as_str(), "--help" | "-h")) {
         let ejemplo = match comando {
             "aitrol:facturas-programar" => "aitrol:facturas-programar",
-            "aitrol:correo-probar" => "aitrol:correo-probar <destinatario>",
+            "aitrol:correo-probar" => USO_CORREO_PROBAR,
             "aitrol:enlace-recuperacion" => "aitrol:enlace-recuperacion <correo> [--codigo]",
             "ambulatorio:vademecum-fda" => "ambulatorio:vademecum-fda <ndctext.zip>",
             "aitrol:menu" => "aitrol:menu [--restaurar]",
@@ -152,10 +158,12 @@ pub(crate) fn ejecutar(
         return Ok(ExitCode::SUCCESS);
     }
     if comando == "aitrol:correo-probar" {
-        let [destinatario] = argumentos.as_slice() else {
-            return Err(entrada("Uso: aitrol:correo-probar <destinatario>"));
+        let (destinatario, plantilla_registro) = match argumentos.as_slice() {
+            [destinatario] => (destinatario, false),
+            [destinatario, opcion] if opcion == "--registro" => (destinatario, true),
+            _ => return Err(entrada(&format!("Uso: {USO_CORREO_PROBAR}"))),
         };
-        probar_correo(destinatario)?;
+        probar_correo(destinatario, plantilla_registro)?;
         writeln!(io::stdout().lock(), "El proveedor aceptó el correo de prueba.")?;
         return Ok(ExitCode::SUCCESS);
     }

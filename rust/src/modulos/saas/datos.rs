@@ -9,7 +9,7 @@ use crate::{
     persistencia::{Conexion, Consulta},
 };
 
-use super::{Error, gateway::Confirmacion};
+use super::{Error, gateway::Confirmacion, planes::{self, Condiciones}};
 
 fn ahora(db: &mut impl Consulta) -> Result<u64, Error> {
     let sql = db.sql(
@@ -230,11 +230,13 @@ pub(super) struct Plan {
     pub gravado: u64,
     pub impuesto: u64,
     pub activo: bool,
+    pub condiciones: Condiciones,
 }
 
-type FilaPlan = (String, u16, u64, u64, u64, bool);
+const SQL_PLANES: &str = "SELECT codigo,meses,monto,gravado,impuesto,activo,condiciones_plan FROM saas_planes";
+type FilaPlan = (String, u16, u64, u64, u64, bool, Option<String>);
 impl From<FilaPlan> for Plan {
-    fn from((codigo, meses, monto, gravado, impuesto, activo): FilaPlan) -> Self {
+    fn from((codigo, meses, monto, gravado, impuesto, activo, condiciones): FilaPlan) -> Self {
         Self {
             codigo,
             meses,
@@ -242,6 +244,7 @@ impl From<FilaPlan> for Plan {
             gravado,
             impuesto,
             activo,
+            condiciones: Condiciones::leer(condiciones.as_deref()),
         }
     }
 }
@@ -249,7 +252,7 @@ impl From<FilaPlan> for Plan {
 pub(super) fn planes(db: &mut Conexion) -> Result<Vec<Plan>, Error> {
     Ok(db
         .exec::<FilaPlan, _>(
-            "SELECT codigo,meses,monto,gravado,impuesto,activo FROM saas_planes ORDER BY meses",
+            format!("{SQL_PLANES} ORDER BY meses,codigo"),
             (),
         )?
         .into_iter()
@@ -267,10 +270,12 @@ pub(super) fn guardar_plan(
         return Err(Error::Prohibido);
     }
     let codigo = d.get("codigo").map(String::as_str).unwrap_or("");
-    let meses = match codigo {
-        "mensual" => 1,
-        "anual" => 12,
-        _ => return Err(Error::Campo("Selecciona un plan válido.")),
+    let meses = match d.get("meses").map(String::as_str) {
+        Some("1") if codigo != "anual" => 1,
+        Some("12") if codigo != "mensual" => 12,
+        None if codigo == "mensual" => 1,
+        None if codigo == "anual" => 12,
+        _ => return Err(Error::Campo("Elige la vigencia mensual o anual del plan.")),
     };
     let valor = |k: &str| {
         crate::modulos::comercial::compra::numero(
@@ -289,8 +294,29 @@ pub(super) fn guardar_plan(
             "El total debe cubrir la base gravada y el impuesto. El mínimo de un plan activo es USD 1,00.",
         ));
     }
-    let sql=db.sql("INSERT INTO saas_planes(codigo,meses,monto,gravado,impuesto,activo,actualizado_por,created_at,updated_at) VALUES (?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE monto=VALUES(monto),gravado=VALUES(gravado),impuesto=VALUES(impuesto),activo=VALUES(activo),actualizado_por=VALUES(actualizado_por),updated_at=CURRENT_TIMESTAMP","INSERT INTO saas_planes(codigo,meses,monto,gravado,impuesto,activo,actualizado_por,created_at,updated_at) VALUES (?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT (codigo) DO UPDATE SET monto=EXCLUDED.monto,gravado=EXCLUDED.gravado,impuesto=EXCLUDED.impuesto,activo=EXCLUDED.activo,actualizado_por=EXCLUDED.actualizado_por,updated_at=CURRENT_TIMESTAMP");
-    db.exec_drop(sql, (codigo, meses, monto, gravado, impuesto, activo, c.id))?;
+    let condiciones = if matches!(codigo, "mensual" | "anual") && !d.contains_key("nombre") {
+        None
+    } else {
+        Some(Condiciones::desde_formulario(d, &planes::catalogo(db)?)?.guardar())
+    };
+    const INSERTAR: &str = "INSERT INTO saas_planes(codigo,meses,monto,gravado,impuesto,activo,actualizado_por,condiciones_plan,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)";
+    if codigo.is_empty() {
+        let codigo = format!("p-{}", &secreto()?[..14]);
+        db.exec_drop(INSERTAR, (&codigo, meses, monto, gravado, impuesto, activo, c.id, condiciones))?;
+    } else if matches!(codigo, "mensual" | "anual") {
+        let actualizar = db.sql(
+            "ON DUPLICATE KEY UPDATE monto=VALUES(monto),gravado=VALUES(gravado),impuesto=VALUES(impuesto),activo=VALUES(activo),actualizado_por=VALUES(actualizado_por),condiciones_plan=COALESCE(VALUES(condiciones_plan),condiciones_plan),updated_at=CURRENT_TIMESTAMP",
+            "ON CONFLICT (codigo) DO UPDATE SET monto=EXCLUDED.monto,gravado=EXCLUDED.gravado,impuesto=EXCLUDED.impuesto,activo=EXCLUDED.activo,actualizado_por=EXCLUDED.actualizado_por,condiciones_plan=COALESCE(EXCLUDED.condiciones_plan,saas_planes.condiciones_plan),updated_at=CURRENT_TIMESTAMP",
+        );
+        db.exec_drop(&format!("{INSERTAR} {actualizar}"), (codigo, meses, monto, gravado, impuesto, activo, c.id, condiciones))?;
+    } else {
+        let existe = db.exec_first::<bool, _>("SELECT EXISTS(SELECT 1 FROM saas_planes WHERE codigo=?)", (codigo,))?.unwrap_or(false);
+        if !existe {
+            return Err(Error::Campo("El plan que intentas editar ya no está disponible."));
+        }
+        db.exec_drop("UPDATE saas_planes SET meses=?,monto=?,gravado=?,impuesto=?,activo=?,actualizado_por=?,condiciones_plan=?,updated_at=CURRENT_TIMESTAMP WHERE codigo=?",
+            (meses, monto, gravado, impuesto, activo, c.id, condiciones, codigo))?;
+    }
     Ok(())
 }
 
@@ -372,6 +398,7 @@ pub(super) struct Pago {
     pub estado: String,
     pub meses: u16,
     pub ruc: String,
+    pub condiciones: Condiciones,
 }
 type FilaPago = (
     u64,
@@ -401,9 +428,10 @@ impl From<FilaPago> for Pago {
             id_pago,
             estado,
             meses,
-            ruc,
+            contexto,
         ): FilaPago,
     ) -> Self {
+        let contexto: serde_json::Value = serde_json::from_str(&contexto).unwrap_or_default();
         Self {
             id,
             solicitud,
@@ -416,15 +444,22 @@ impl From<FilaPago> for Pago {
             id_pago,
             estado,
             meses,
-            ruc,
+            ruc: contexto["documento"].as_str().unwrap_or_default().to_owned(),
+            condiciones: Condiciones::leer(contexto["condiciones"].as_str()),
         }
     }
 }
 
-const SQL_PAGO: &str = "SELECT p.id,p.id_saas_empresa,p.referencia,p.monto,p.gravado,p.impuesto,p.correo,p.modo,p.id_pago,p.estado,p.meses,COALESCE(p.documento_pagador,s.ruc,'') FROM saas_pagos p JOIN saas_empresas s ON s.id=p.id_saas_empresa WHERE s.id_cuenta=?";
+fn sql_pago(db: &Conexion) -> String {
+    let contexto = db.sql(
+        "CAST(JSON_OBJECT('documento',COALESCE(p.documento_pagador,s.ruc,''),'condiciones',p.condiciones_plan) AS CHAR)",
+        "json_build_object('documento',COALESCE(p.documento_pagador,s.ruc,''),'condiciones',p.condiciones_plan)::text",
+    );
+    format!("SELECT p.id,p.id_saas_empresa,p.referencia,p.monto,p.gravado,p.impuesto,p.correo,p.modo,p.id_pago,p.estado,p.meses,{contexto} FROM saas_pagos p JOIN saas_empresas s ON s.id=p.id_saas_empresa WHERE s.id_cuenta=?")
+}
 
 pub(super) fn pago(db: &mut Conexion, c: &Cuenta, id: u64) -> Result<Pago, Error> {
-    db.exec_first::<FilaPago, _>(format!("{SQL_PAGO} AND p.id=?"), (c.id, id))?
+    db.exec_first::<FilaPago, _>(format!("{} AND p.id=?", sql_pago(db)), (c.id, id))?
         .map(Pago::from)
         .ok_or(Error::Prohibido)
 }
@@ -433,13 +468,13 @@ pub(super) fn pago_referencia(
     c: &Cuenta,
     referencia: &str,
 ) -> Result<Pago, Error> {
-    db.exec_first::<FilaPago, _>(format!("{SQL_PAGO} AND p.referencia=?"), (c.id, referencia))?
+    db.exec_first::<FilaPago, _>(format!("{} AND p.referencia=?", sql_pago(db)), (c.id, referencia))?
         .map(Pago::from)
         .ok_or(Error::Prohibido)
 }
 pub(super) fn historial(db: &mut Conexion, c: &Cuenta) -> Result<Vec<Pago>, Error> {
     Ok(db
-        .exec::<FilaPago, _>(format!("{SQL_PAGO} ORDER BY p.id DESC LIMIT 100"), (c.id,))?
+        .exec::<FilaPago, _>(format!("{} ORDER BY p.id DESC LIMIT 100", sql_pago(db)), (c.id,))?
         .into_iter()
         .map(Pago::from)
         .collect())
@@ -459,20 +494,21 @@ fn nuevo_pago(
     )?
     .ok_or(Error::Prohibido)?;
     if let Some(id)=db.exec_first::<u64,_>("SELECT id FROM saas_pagos WHERE id_saas_empresa=? AND estado NOT IN ('aplicado','rejected','canceled','prueba') ORDER BY id DESC LIMIT 1",(solicitud,))?{return Ok(id);}
-    let p=db.exec_first::<FilaPlan,_>("SELECT codigo,meses,monto,gravado,impuesto,activo FROM saas_planes WHERE codigo=? AND activo",(codigo,))?.map(Plan::from).ok_or(Error::Campo("Selecciona un plan disponible."))?;
-    if !(100..=1_000_000).contains(&p.monto)
-        || p.gravado + p.impuesto > p.monto
-        || !matches!(p.meses, 1 | 12)
+    let fila=db.exec_first::<FilaPlan,_>(format!("{SQL_PLANES} WHERE codigo=? AND activo"),(codigo,))?.ok_or(Error::Campo("Selecciona un plan disponible."))?;
+    let (_, meses, monto, gravado, impuesto, _, condiciones) = fila;
+    if !(100..=1_000_000).contains(&monto)
+        || gravado + impuesto > monto
+        || !matches!(meses, 1 | 12)
     {
         return Err(Error::Servicio);
     }
     let ref_pago = secreto()?;
     Ok(insertar_id(
         db,
-        "INSERT INTO saas_pagos(id_saas_empresa,referencia,plan,meses,monto,gravado,impuesto,correo,modo,documento_pagador,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+        "INSERT INTO saas_pagos(id_saas_empresa,referencia,plan,meses,monto,gravado,impuesto,correo,modo,documento_pagador,condiciones_plan,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
         (
-            solicitud, ref_pago, &p.codigo, p.meses, p.monto, p.gravado, p.impuesto, &c.correo,
-            modo, documento,
+            solicitud, ref_pago, codigo, meses, monto, gravado, impuesto, &c.correo,
+            modo, documento, condiciones,
         ),
     )?)
 }

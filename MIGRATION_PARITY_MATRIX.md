@@ -1,5 +1,20 @@
 # Matriz de paridad HTTP
 
+## Configuración de planes comerciales
+
+| Operación | Comportamiento nativo |
+| --- | --- |
+| `GET /registro/planes` y `?editar=nuevo` | El superadministrador consulta sus planes y configura vigencia, precio, usuarios, documentos y opciones jerárquicas del menú. |
+| `POST /registro/planes` | Valida nombre, plazo, importes y selección de opciones. Permite crear varios planes con la misma vigencia y editar individualmente cada oferta. |
+| Contratar, renovar y consultar pagos | Las pantallas muestran las condiciones que correspondan al plan. La creación de la orden guarda una copia para preservar lo contratado aunque cambie el catálogo. |
+
+## Correo de verificación del registro
+
+| Operación | Comportamiento nativo |
+| --- | --- |
+| `POST /registro/codigo` | El mensaje incluye el código con su vigencia, la marca de Aitrol y las instrucciones del flujo solicitado. El registro nuevo y el alta de una empresa adicional incluyen los datos que se piden antes y después de pagar con PayPhone. |
+| Consola `aitrol:correo-probar <destinatario> --registro` | Envía una muestra del correo de alta con un código de ejemplo cuando `MAIL_TEST_ENABLED=true`. |
+
 ## Correo con Microsoft Graph
 
 | Operación | Comportamiento nativo |

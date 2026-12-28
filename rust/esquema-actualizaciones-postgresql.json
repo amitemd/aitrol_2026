@@ -2738,5 +2738,12 @@
       "ALTER TABLE public.erp_parametros_fiscales ADD COLUMN vigente_hasta date",
       "ALTER TABLE public.inv_productos ADD COLUMN iva_turistico boolean DEFAULT false NOT NULL"
     ]
+  },
+  {
+    "migracion": "2026_12_28_203000_configurar_planes_comerciales",
+    "sentencias": [
+      "ALTER TABLE public.saas_planes ADD COLUMN condiciones_plan text",
+      "ALTER TABLE public.saas_pagos ADD COLUMN condiciones_plan text"
+    ]
   }
 ]

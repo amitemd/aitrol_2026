@@ -1,5 +1,6 @@
 pub(crate) mod datos;
 pub(crate) mod gateway;
+mod planes;
 mod vista;
 
 use std::collections::HashMap;
@@ -13,6 +14,7 @@ use axum::{
 };
 
 use crate::{
+    correo::MotivoVerificacion,
     nativo::{self, Estado},
     persistencia::Conexion,
 };
@@ -150,6 +152,12 @@ async fn solicitar_codigo(State(estado): State<Estado>, h: HeaderMap, req: Reque
         Err(r) => return r,
     };
     let agregar_empresa = usuario.is_some() && d.get("agregar_empresa").is_some_and(|v| v == "1");
+    let motivo = match (usuario.is_some(), agregar_empresa) {
+        (false, _) => MotivoVerificacion::Registro,
+        (true, true) => MotivoVerificacion::NuevaEmpresa,
+        (true, false) => MotivoVerificacion::MisEmpresas,
+    };
+    let origen_publico = estado.origen_publico().to_owned();
     let base = estado.base.clone();
     let correo = estado.correo.clone();
     let r = tokio::task::spawn_blocking(move || -> Result<_, Error> {
@@ -158,7 +166,7 @@ async fn solicitar_codigo(State(estado): State<Estado>, h: HeaderMap, req: Reque
         let desafio = datos::solicitar(&mut db, usuario, &d)?;
         if let Some(codigo) = &desafio.codigo {
             correo
-                .enviar_verificacion(&desafio.correo, codigo)
+                .enviar_verificacion(&desafio.correo, codigo, motivo, &origen_publico)
                 .map_err(|_| {
                     Error::Campo(
                         "No pudimos enviar el correo. Espera un minuto y vuelve a intentar.",
@@ -545,14 +553,28 @@ async fn cambiar(State(estado): State<Estado>, h: HeaderMap, req: Request) -> Re
     .await
 }
 
-async fn planes(State(estado): State<Estado>, h: HeaderMap) -> Response {
-    atender(estado, h, false, |db, c, estado, _| {
+async fn planes(
+    State(estado): State<Estado>,
+    h: HeaderMap,
+    Query(filtros): Query<HashMap<String, String>>,
+) -> Response {
+    atender(estado, h, false, move |db, c, estado, _| {
         if !c.global {
             return Err(Error::Prohibido);
         }
+        let planes = datos::planes(db)?;
+        if let Some(codigo) = filtros.get("editar") {
+            let plan = if codigo == "nuevo" {
+                None
+            } else {
+                Some(planes.iter().find(|p| p.codigo == *codigo)
+                    .ok_or(Error::Campo("Ese plan ya no está disponible."))?)
+            };
+            return Ok(vista::editar_plan(plan, &planes::catalogo(db)?).into_response());
+        }
         Ok(vista::planes(
             estado.origen_publico(),
-            &datos::planes(db)?,
+            &planes,
             estado.correo.disponible(),
             estado.registro.disponible(),
             estado.registro.modo(),
@@ -796,6 +818,7 @@ mod pruebas {
             estado: "pendiente".into(),
             meses: 1,
             ruc: "1790000000001".into(),
+            condiciones: Default::default(),
         };
         let id = "0123456789abcdef0123456789abcdef";
         let correcta = respuesta(&p, id, "paid", 123);
@@ -828,7 +851,7 @@ mod pruebas {
     }
 
     #[tokio::test]
-    #[ignore = "requiere PostgreSQL aitrol_pruebas descartable con revisión 146"]
+    #[ignore = "requiere PostgreSQL aitrol_pruebas descartable con planes configurables"]
     async fn registro_guiado_envia_codigo_cobra_y_completa_empresa() {
         use axum::{
             body::{Body, to_bytes},
@@ -862,18 +885,20 @@ mod pruebas {
         estado.raiz_proyecto = raiz.clone();
         let mut db = Conexion::abrir(estado.base.clone()).unwrap();
         let admin=db.exec_first::<u64,_>("SELECT id FROM users WHERE is_admin AND is_admin_global AND activo AND NOT debe_cambiar_clave LIMIT 1",()).unwrap().unwrap_or_else(||crate::modulos::empresas::insertar_id(&mut db,"INSERT INTO users(name,email,password,activo,is_admin,is_admin_global,debe_cambiar_clave) VALUES ('Admin guiado','admin-guiado@example.invalid','prueba',TRUE,TRUE,TRUE,FALSE)",()).unwrap());
-        datos::guardar_plan(
-            &mut db,
-            admin,
-            &HashMap::from([
-                ("codigo".into(), "mensual".into()),
-                ("monto".into(), "10".into()),
-                ("gravado".into(), "0".into()),
-                ("impuesto".into(), "0".into()),
-                ("activo".into(), "1".into()),
-            ]),
-        )
-        .unwrap();
+        let opcion = planes::catalogo(&mut db).unwrap().into_iter()
+            .find(|opcion| opcion.padre.is_some()).unwrap();
+        let mut plan = HashMap::from([
+            ("nombre".into(), "Profesional de prueba".into()),
+            ("meses".into(), "1".into()),
+            ("monto".into(), "10".into()),
+            ("gravado".into(), "0".into()),
+            ("impuesto".into(), "0".into()),
+            ("activo".into(), "1".into()),
+            ("usuarios".into(), "5".into()),
+            ("documentos".into(), "200".into()),
+            ("modulos".into(), "seleccion".into()),
+            (format!("opcion_{}", opcion.id), "1".into()),
+        ]);
         let correos = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
         let recibidos = correos.clone();
         estado.correo = crate::correo::Configuracion::simulado(
@@ -918,6 +943,26 @@ mod pruebas {
             header::ORIGIN,
             HeaderValue::from_static("http://127.0.0.1:8083"),
         );
+        let sesion_admin = nativo::emitir_sesion(&estado, &h, admin, false);
+        let mut headers_admin = h.clone();
+        let cookie = sesion_admin.headers()[header::SET_COOKIE].to_str().unwrap()
+            .split(';').next().unwrap();
+        headers_admin.insert(header::COOKIE, HeaderValue::from_str(cookie).unwrap());
+        let editor = planes(
+            State(estado.clone()),
+            headers_admin.clone(),
+            Query(HashMap::from([("editar".into(), "nuevo".into())])),
+        ).await;
+        assert_eq!(editor.status(), StatusCode::OK);
+        let editor = String::from_utf8(to_bytes(editor.into_body(), 1_000_000).await.unwrap().to_vec()).unwrap();
+        assert!(editor.contains("name=\"usuarios\"") && editor.contains("name=\"documentos\""));
+        assert!(editor.contains(&format!("name=\"opcion_{}\"", opcion.id)));
+        let solicitud = Request::builder().method("POST")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(serde_json::to_vec(&plan).unwrap())).unwrap();
+        assert_eq!(guardar_plan(State(estado.clone()), headers_admin, solicitud).await.status(), StatusCode::SEE_OTHER);
+        let codigo_plan = datos::planes(&mut db).unwrap().into_iter()
+            .find(|p| p.condiciones.nombre == "Profesional de prueba").unwrap().codigo;
         let form = |cuerpo: String| {
             Request::builder()
                 .method("POST")
@@ -976,7 +1021,12 @@ mod pruebas {
             })
             .unwrap()
             .trim_end_matches('.');
-        assert!(html.contains(otp) && html.contains("#102239"));
+        assert!(html.contains(otp) && html.contains("#0c192d"));
+        for cuerpo in [&texto, &html] {
+            assert!(cuerpo.contains("PayPhone"));
+            assert!(cuerpo.contains("RUC de 13 dígitos y la razón social"));
+            assert!(cuerpo.contains("tu nombre completo"));
+        }
         let desafio=db.exec_first::<String,_>("SELECT desafio FROM saas_verificaciones WHERE correo='alta-guiada@example.invalid'",()).unwrap().unwrap();
         let confirmacion = confirmar_codigo(
             State(estado.clone()),
@@ -1002,6 +1052,8 @@ mod pruebas {
             .unwrap()
             .unwrap();
         assert!(datos::cuenta(&mut db, titular).unwrap().registro_pendiente);
+        assert!(matches!(datos::guardar_plan(&mut db, titular, &plan), Err(Error::Prohibido)));
+        assert_eq!(planes(State(estado.clone()), h.clone(), Query(HashMap::new())).await.status(), StatusCode::FORBIDDEN);
         let pantalla = panel(State(estado.clone()), h.clone()).await;
         let html = String::from_utf8(
             to_bytes(pantalla.into_body(), 100_000)
@@ -1015,10 +1067,13 @@ mod pruebas {
                 && !html.contains("name=\"razon_social\"")
                 && !html.contains("Configurar registro y planes")
         );
+        for esperado in ["Profesional de prueba", "Hasta 5 usuarios", "200 documentos electrónicos por mes", &opcion.nombre] {
+            assert!(html.contains(esperado), "{esperado}");
+        }
         let pago = nueva_empresa(
             State(estado.clone()),
             h.clone(),
-            form("plan=mensual&documento=0923456789".into()),
+            form(format!("plan={codigo_plan}&documento=0923456789")),
         )
         .await;
         assert_eq!(pago.status(), StatusCode::SEE_OTHER);
@@ -1031,7 +1086,15 @@ mod pruebas {
             .unwrap()
             .to_owned();
         let cuenta = datos::cuenta(&mut db, titular).unwrap();
+        plan.insert("codigo".into(), codigo_plan);
+        plan.insert("nombre".into(), "Profesional actualizado".into());
+        plan.insert("usuarios".into(), "10".into());
+        datos::guardar_plan(&mut db, admin, &plan).unwrap();
         let p = datos::pago_referencia(&mut db, &cuenta, &referencia).unwrap();
+        assert_eq!(p.condiciones.nombre, "Profesional de prueba");
+        assert_eq!(p.condiciones.usuarios, Some(5));
+        assert_eq!(p.condiciones.documentos, Some(200));
+        assert_eq!(p.condiciones.opciones.unwrap()[0].0, opcion.id);
         let id = p.id;
         assert_eq!(
             formulario_final(State(estado.clone()), h.clone(), Path(id))

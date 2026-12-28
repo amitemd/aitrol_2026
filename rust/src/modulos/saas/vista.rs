@@ -1,6 +1,7 @@
 use super::{
     RUTA, RUTA_ALTA, RUTA_INGRESO,
     datos::{Cuenta, Empresa, Pago, Plan},
+    planes::{Condiciones, Opcion},
 };
 use crate::vista_acceso::{self, escapar as e};
 use axum::response::Html;
@@ -134,8 +135,34 @@ pub(super) fn retorno(idioma: &str, _referencia: Option<&str>) -> Html<String> {
 fn dinero(n: u64) -> String {
     format!("{}.{:02}", n / 100, n % 100)
 }
-fn plan_nombre(meses: u16) -> &'static str {
-    if meses == 1 { "Mensual" } else { "Anual" }
+fn periodicidad(meses: u16) -> &'static str {
+    if meses == 1 { "mes" } else { "año" }
+}
+
+fn resumen_plan(condiciones: &Condiciones, meses: u16) -> String {
+    let usuarios = condiciones.usuarios.map_or_else(
+        || "Usuarios sin límite".into(),
+        |n| format!("Hasta {n} usuarios"),
+    );
+    let documentos = match condiciones.documentos {
+        None => "Documentos electrónicos sin límite".into(),
+        Some(0) => "Sin documentos electrónicos".into(),
+        Some(n) => format!("Hasta {n} documentos electrónicos por {}", periodicidad(meses)),
+    };
+    format!("{usuarios} · {documentos}")
+}
+
+fn mostrar_condiciones(html: &mut String, condiciones: &Condiciones, meses: u16) {
+    write!(html, r#"<p class="small text-body-secondary mb-1">{}</p>"#, resumen_plan(condiciones, meses)).unwrap();
+    if let Some(opciones) = &condiciones.opciones {
+        html.push_str(r#"<details class="small mb-2"><summary>Módulos y submódulos incluidos</summary><ul class="mb-0 ps-3">"#);
+        for (_, nombre) in opciones {
+            write!(html, "<li>{}</li>", e(nombre)).unwrap();
+        }
+        html.push_str("</ul></details>");
+    } else {
+        html.push_str(r#"<p class="small text-body-secondary mb-2">Todos los módulos</p>"#);
+    }
 }
 
 pub(super) fn contratar(idioma: &str, c: &Cuenta, planes: &[Plan], modo: &str) -> Html<String> {
@@ -148,7 +175,9 @@ pub(super) fn contratar(idioma: &str, c: &Cuenta, planes: &[Plan], modo: &str) -
         e(&c.correo)
     );
     for (i, p) in activos.iter().enumerate() {
-        write!(html,r#"<label class="d-flex align-items-center justify-content-between gap-3 border rounded p-2 mb-2"><span><input class="form-check-input me-2" type="radio" name="plan" value="{}" required {}><strong>{}</strong></span><span class="text-nowrap">USD {} / {}</span></label>"#,e(&p.codigo),if i==0{"checked"}else{""},plan_nombre(p.meses),dinero(p.monto),if p.meses==1{"mes"}else{"año"}).unwrap();
+        write!(html,r#"<div class="border rounded p-2 mb-2"><label class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-1"><span><input class="form-check-input me-2" type="radio" name="plan" value="{}" required {}><strong>{}</strong></span><span class="text-nowrap">USD {} / {}</span></label>"#,e(&p.codigo),if i==0{"checked"}else{""},e(p.condiciones.nombre(p.meses)),dinero(p.monto),periodicidad(p.meses)).unwrap();
+        mostrar_condiciones(&mut html, &p.condiciones, p.meses);
+        html.push_str("</div>");
     }
     html.push_str(r#"</fieldset><div class="access-field"><label for="documento">Cédula o RUC del pagador</label><input id="documento" name="documento" class="form-control" inputmode="numeric" maxlength="13" pattern="[0-9]{10}([0-9]{3})?" required><small class="access-field-help">Datos necesarios para PayPhone. Registra tu empresa después del pago.</small></div><button class="btn btn-primary access-button">Continuar a PayPhone</button></form>"#);
     if modo != "live" {
@@ -159,13 +188,16 @@ pub(super) fn contratar(idioma: &str, c: &Cuenta, planes: &[Plan], modo: &str) -
 }
 
 pub(super) fn pago_pendiente(idioma: &str, p: &Pago) -> Html<String> {
+    let mut condiciones = String::new();
+    mostrar_condiciones(&mut condiciones, &p.condiciones, p.meses);
     acceso(
         idioma,
         "Completa tu pago",
         &format!(
-            r#"<p class="text-body-secondary">Plan {} · <strong>USD {}</strong></p><form method="post" action="/registro/pagos/{}/iniciar" class="access-form"><button class="btn btn-primary access-button">Continuar a PayPhone</button></form><form method="post" action="/registro/pagos/{}/consultar" class="mt-3"><button class="btn btn-outline-primary w-100">Ya pagué, comprobar pago</button></form><form method="post" action="/logout" class="mt-3"><button class="btn btn-outline-secondary w-100">Cerrar sesión</button></form>"#,
-            plan_nombre(p.meses),
+            r#"<p class="text-body-secondary">Plan {} · <strong>USD {} / {}</strong></p>{condiciones}<form method="post" action="/registro/pagos/{}/iniciar" class="access-form"><button class="btn btn-primary access-button">Continuar a PayPhone</button></form><form method="post" action="/registro/pagos/{}/consultar" class="mt-3"><button class="btn btn-outline-primary w-100">Ya pagué, comprobar pago</button></form><form method="post" action="/logout" class="mt-3"><button class="btn btn-outline-secondary w-100">Cerrar sesión</button></form>"#,
+            e(p.condiciones.nombre(p.meses)),
             dinero(p.monto),
+            periodicidad(p.meses),
             p.id,
             p.id
         ),
@@ -258,7 +290,9 @@ pub(super) fn panel(
         } else if empresa.id > 0 && disponible && hay_planes {
             write!(html,r#"<form method="post" action="/registro/empresas/{}/renovar" class="d-grid gap-2"><label class="form-label mb-0">{}</label>"#,empresa.id,if empresa.empresa.is_some(){"Renovar o ampliar vigencia"}else{"Completar registro"}).unwrap();
             for (i, p) in planes.iter().filter(|p| p.activo).enumerate() {
-                write!(html,r#"<label class="small"><input type="radio" name="plan" value="{}" required {}> {} · USD {}</label>"#,e(&p.codigo),if i==0{"checked"}else{""},plan_nombre(p.meses),dinero(p.monto)).unwrap();
+                write!(html,r#"<div class="border rounded p-2"><label class="small"><input type="radio" name="plan" value="{}" required {}> {} · USD {} / {}</label>"#,e(&p.codigo),if i==0{"checked"}else{""},e(p.condiciones.nombre(p.meses)),dinero(p.monto),periodicidad(p.meses)).unwrap();
+                mostrar_condiciones(&mut html, &p.condiciones, p.meses);
+                html.push_str("</div>");
             }
             html.push_str(r#"<button class="btn btn-outline-primary w-100">Pagar con PayPhone</button></form>"#);
         }
@@ -284,13 +318,13 @@ pub(super) fn panel(
         };
         write!(
             html,
-            r#"<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>"#,
+            r#"<tr><td>{}</td><td><strong>{}</strong>"#,
             e(&p.ruc),
-            plan_nombre(p.meses),
-            dinero(p.monto),
-            estado
+            e(p.condiciones.nombre(p.meses)),
         )
         .unwrap();
+        mostrar_condiciones(&mut html, &p.condiciones, p.meses);
+        write!(html, "</td><td>{}</td><td>{estado}</td><td>", dinero(p.monto)).unwrap();
         if !matches!(
             p.estado.as_str(),
             "aplicado" | "pagado" | "prueba" | "rejected" | "canceled"
@@ -364,13 +398,98 @@ pub(super) fn planes(
         .unwrap();
     }
     let enlace = e(&format!("{origen_publico}/registro"));
-    write!(html, r#"<div class="mt-3"><span class="small text-body-secondary">Enlace de registro para compartir</span><div class="font-monospace text-break"><a href="{enlace}">{enlace}</a></div></div></div></section><div class="row g-3">"#).unwrap();
-    for (codigo, meses) in [("mensual", 1), ("anual", 12)] {
-        let p = planes.iter().find(|p| p.codigo == codigo);
-        write!(html,r#"<div class="col-md-6"><section class="card h-100"><div class="card-header fw-semibold">Plan {}</div><form method="post" action="/registro/planes" class="card-body"><input type="hidden" name="codigo" value="{codigo}"><label class="form-label" for="{codigo}-monto">Precio total (USD)</label><input id="{codigo}-monto" class="form-control mb-2" name="monto" type="number" min="0" max="10000" step="0.01" required value="{}"><label class="form-label" for="{codigo}-gravado">Base gravada (USD)</label><input id="{codigo}-gravado" class="form-control mb-2" name="gravado" type="number" min="0" max="10000" step="0.01" required value="{}"><label class="form-label" for="{codigo}-impuesto">Impuesto (USD)</label><input id="{codigo}-impuesto" class="form-control mb-3" name="impuesto" type="number" min="0" max="10000" step="0.01" required value="{}"><div class="form-check form-switch mb-3"><input type="checkbox" class="form-check-input" id="{codigo}-activo" name="activo" value="1" {}><label class="form-check-label" for="{codigo}-activo">Disponible para contratación</label></div><button class="btn btn-primary">Guardar precio</button></form></section></div>"#,plan_nombre(meses),dinero(p.map_or(0,|p|p.monto)),dinero(p.map_or(0,|p|p.gravado)),dinero(p.map_or(0,|p|p.impuesto)),if p.is_some_and(|p|p.activo){"checked"}else{""}).unwrap();
+    write!(html, r#"<div class="mt-3"><span class="small text-body-secondary">Enlace de registro para compartir</span><div class="font-monospace text-break"><a href="{enlace}">{enlace}</a></div></div></div></section>
+        <section class="card"><div class="card-header d-flex flex-wrap gap-2 justify-content-between align-items-center"><h2 class="h5 mb-0">Planes de contratación</h2><a class="btn btn-primary" href="/registro/planes?editar=nuevo"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i> Nuevo plan</a></div>
+        <div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th scope="col">Plan</th><th scope="col">Precio</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr></thead><tbody>"#).unwrap();
+    for p in planes {
+        write!(html, "<tr><td><strong>{}</strong>", e(p.condiciones.nombre(p.meses))).unwrap();
+        mostrar_condiciones(&mut html, &p.condiciones, p.meses);
+        let (estado, clase) = if p.activo { ("Disponible", "success") } else { ("Inactivo", "secondary") };
+        write!(html, r#"</td><td class="text-nowrap">USD {} / {}</td><td><span class="badge text-bg-{clase}">{estado}</span></td><td><a class="btn btn-sm btn-outline-primary" href="/registro/planes?editar={}">Editar</a></td></tr>"#,
+            dinero(p.monto), periodicidad(p.meses), e(&p.codigo)).unwrap();
     }
-    html.push_str("</div>");
+    if planes.is_empty() {
+        html.push_str(r#"<tr><td colspan="4" class="py-4 text-center text-body-secondary">Todavía no hay planes.</td></tr>"#);
+    }
+    html.push_str("</tbody></table></div></section>");
     pagina("Planes de Aitrol", &html)
+}
+
+pub(super) fn editar_plan(plan: Option<&Plan>, catalogo: &[Opcion]) -> Html<String> {
+    let titulo = if plan.is_some() { "Editar plan" } else { "Nuevo plan" };
+    let vacias = Condiciones::default();
+    let condiciones = plan.map_or(&vacias, |p| &p.condiciones);
+    let codigo = plan.map_or("", |p| p.codigo.as_str());
+    let nombre = plan.map_or("", |p| condiciones.nombre(p.meses));
+    let meses = plan.map_or(1, |p| p.meses);
+    let periodo_fijo = matches!(codigo, "mensual" | "anual");
+    let mut html = format!(r#"<div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-3"><h1 class="h3 mb-0">{titulo}</h1><a class="btn btn-outline-secondary" href="/registro/planes">Volver a planes</a></div>
+        <form method="post" action="/registro/planes" class="card"><div class="card-body"><input type="hidden" name="codigo" value="{}">
+        <div class="row g-3"><div class="col-md-7"><label class="form-label" for="plan-nombre">Nombre del plan</label><input id="plan-nombre" name="nombre" class="form-control" maxlength="100" value="{}" placeholder="Por ejemplo, Profesional" required></div>
+        <fieldset class="col-md-5"><legend class="form-label float-none fs-6">Vigencia</legend>"#, e(codigo), e(nombre));
+    for (valor, etiqueta) in [(1, "Mensual"), (12, "Anual")] {
+        if !periodo_fijo || valor == meses {
+            write!(html, r#"<label class="form-check form-check-inline"><input class="form-check-input" type="radio" name="meses" value="{valor}" required {}> {etiqueta}</label>"#,
+                if valor == meses { "checked" } else { "" }).unwrap();
+        }
+    }
+    html.push_str("</fieldset>");
+    for (campo, etiqueta, importe) in [
+        ("monto", "Precio total (USD)", plan.map_or(0, |p| p.monto)),
+        ("gravado", "Base gravada (USD)", plan.map_or(0, |p| p.gravado)),
+        ("impuesto", "Impuesto (USD)", plan.map_or(0, |p| p.impuesto)),
+    ] {
+        write!(html, r#"<div class="col-md-4"><label class="form-label" for="plan-{campo}">{etiqueta}</label><input id="plan-{campo}" name="{campo}" class="form-control" type="number" min="0" max="10000" step="0.01" value="{}" required></div>"#, dinero(importe)).unwrap();
+    }
+    for (campo, etiqueta, cantidad, min, max) in [
+        ("usuarios", "Usuarios por empresa", condiciones.usuarios, 1, 100_000),
+        ("documentos", "Documentos electrónicos por vigencia", condiciones.documentos, 0, 10_000_000),
+    ] {
+        write!(html, r#"<div class="col-md-6"><label class="form-label" for="plan-{campo}">{etiqueta}</label><input id="plan-{campo}" name="{campo}" class="form-control" type="number" min="{min}" max="{max}" step="1" placeholder="Sin límite" value="{}"></div>"#,
+            cantidad.map_or_else(String::new, |n| n.to_string())).unwrap();
+    }
+    html.push_str(r#"</div><fieldset class="border rounded p-3 my-3"><legend class="float-none w-auto px-1 fs-6 fw-semibold">Módulos incluidos</legend>"#);
+    for (valor, etiqueta, activo) in [
+        ("todos", "Todos los módulos", condiciones.opciones.is_none()),
+        ("seleccion", "Solo los seleccionados", condiciones.opciones.is_some()),
+    ] {
+        write!(html, r#"<label class="form-check form-check-inline"><input class="form-check-input" type="radio" name="modulos" value="{valor}" required {}> {etiqueta}</label>"#,
+            if activo { "checked" } else { "" }).unwrap();
+    }
+    html.push_str(r#"<p class="small text-body-secondary mt-2">Marca un módulo completo o elige submódulos por separado.</p><div class="row g-2">"#);
+    let seleccion = condiciones.opciones.as_deref().unwrap_or_default();
+    for raiz in catalogo.iter().filter(|opcion| opcion.padre.is_none()) {
+        html.push_str(r#"<div class="col-md-6"><div class="border rounded p-2 h-100">"#);
+        if catalogo.iter().any(|opcion| opcion.padre == Some(raiz.id)) {
+            let prefijo = format!("{} / ", raiz.nombre);
+            let abierto = seleccion.iter().any(|(_, nombre)| nombre.starts_with(&prefijo));
+            write!(html, "<details {}><summary>{}</summary>", if abierto { "open" } else { "" }, e(&raiz.nombre)).unwrap();
+            opcion_plan(&mut html, raiz, "Incluir módulo completo", seleccion);
+            submodulos_plan(&mut html, catalogo, raiz.id, seleccion);
+            html.push_str("</details>");
+        } else {
+            opcion_plan(&mut html, raiz, &raiz.nombre, seleccion);
+        }
+        html.push_str("</div></div>");
+    }
+    write!(html, r#"</div></fieldset><div class="form-check form-switch"><input id="plan-activo" name="activo" value="1" type="checkbox" class="form-check-input" {}><label class="form-check-label" for="plan-activo">Disponible para contratación</label></div>
+        </div><div class="card-footer text-end"><button class="btn btn-primary" type="submit">Guardar plan</button></div></form>"#,
+        if plan.is_some_and(|p| p.activo) { "checked" } else { "" }).unwrap();
+    pagina(titulo, &html)
+}
+
+fn opcion_plan(html: &mut String, opcion: &Opcion, nombre: &str, seleccion: &[(u64, String)]) {
+    write!(html, r#"<label class="form-check mb-1"><input type="checkbox" name="opcion_{}" value="1" class="form-check-input" {}> {}</label>"#,
+        opcion.id, if seleccion.iter().any(|(id, _)| *id == opcion.id) { "checked" } else { "" }, e(nombre)).unwrap();
+}
+
+fn submodulos_plan(html: &mut String, catalogo: &[Opcion], padre: u64, seleccion: &[(u64, String)]) {
+    for opcion in catalogo.iter().filter(|opcion| opcion.padre == Some(padre)) {
+        html.push_str(r#"<div class="ms-3">"#);
+        opcion_plan(html, opcion, &opcion.nombre, seleccion);
+        submodulos_plan(html, catalogo, opcion.id, seleccion);
+        html.push_str("</div>");
+    }
 }
 
 #[cfg(test)]
@@ -397,10 +516,11 @@ mod pruebas {
             gravado: 0,
             impuesto: 0,
             activo: true,
+            condiciones: Condiciones::default(),
         };
         let listo = planes("https://aitrol.example", &[plan], true, true, "live").0;
         assert!(listo.contains("El formulario de registro está habilitado"));
-        assert_eq!(listo.matches("text-bg-success").count(), 3);
+        assert_eq!(listo.matches(">Configurado</span>").count(), 3);
         assert!(!listo.contains("AITROL_PASARELA_TOKEN"));
         assert!(listo.contains("href=\"https://aitrol.example/registro\""));
         assert!(

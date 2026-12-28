@@ -1,5 +1,21 @@
 # Estado de la migración
 
+## Configuración de planes comerciales
+
+El superadministrador puede crear y editar planes desde `/registro/planes`. Cada plan tiene nombre, vigencia mensual o anual, precio en USD, cupo de usuarios y de documentos electrónicos por vigencia, y una selección de módulos y submódulos del menú. Los límites en blanco se muestran como ilimitados. El límite de cero documentos corresponde a un plan sin documentos electrónicos. Los clientes ven las condiciones en el alta y la renovación. La orden conserva los datos que vio el cliente al contratar y el historial muestra esa versión.
+
+La revisión 148 agrega dos columnas opcionales a los planes y las órdenes de pago. Los planes y pagos anteriores se siguen leyendo con las condiciones que el sistema mostraba antes de la actualización. Los cupos y el catálogo de módulos se guardan como condiciones comerciales. El control de consumo y acceso en la operación del ERP queda pendiente.
+
+Aprobaron las 180 pruebas ordinarias de Rust. En PostgreSQL 18.7 descartable se verificaron la instalación limpia, la actualización desde la revisión 147 con datos anteriores, la creación de un plan por el superadministrador, su contratación con PayPhone simulado, la conservación de las condiciones al editar la oferta y la renovación. También se verificó que un titular sin privilegios globales no puede editar los planes.
+
+## Correo de verificación del registro
+
+El registro nativo envía al correo ingresado un código de seis dígitos y una lista breve de los datos para PayPhone y para el alta de la empresa. Si alguien agrega una empresa desde su cuenta, el mensaje explica cómo continuar con esa misma cuenta. La confirmación de Mis empresas tiene instrucciones propias. El correo usa el logo y los colores del acceso de Aitrol, incluye una alternativa en texto y se entrega por el transporte ya configurado.
+
+`aitrol:correo-probar <destinatario> --registro` envía la plantilla con un código de ejemplo identificado como tal. Usa el origen público configurado para los enlaces y el logo. El cambio no requiere migraciones.
+
+Aprobaron las 179 pruebas ordinarias de Rust, incluida la comprobación del remitente, ambos formatos del mensaje y las instrucciones de cada flujo. En PostgreSQL 18.7 descartable aprobaron el registro con pago simulado (8,56 s) y el alta con una cuenta existente (3,44 s). Queda pendiente verificar el nuevo diseño con un envío desde el VPS.
+
 ## Correo nativo con Microsoft Graph
 
 `MAIL_MAILER=microsoft-graph` usa una aplicación de Microsoft Entra y el buzón configurado para enviar los códigos de registro, la recuperación de contraseña, las invitaciones y el correo administrativo. El envío conserva el HTML y la alternativa de texto en MIME. El secreto de Entra y el token viajan al proceso de transporte por entrada estándar. `MAIL_TIMEOUT_SECONDS` limita el tiempo de la autenticación y el envío en conjunto.
