@@ -1,5 +1,15 @@
 # Matriz de paridad HTTP
 
+## Acceso previo y transferencias
+
+| Operación | Comportamiento nativo |
+| --- | --- |
+| Panel general sin vigencia | Muestra una versión de solo lectura con un diálogo de suscripción. Los enlaces operativos directos y sus escrituras quedan restringidos hasta contratar o iniciar una prueba. |
+| `POST /registro/planes/comprobar-payphone` | Solo la superadministración puede consultar la conexión a la pasarela y el estado del retorno sin generar un cobro. |
+| `GET/POST /registro/planes/banco` | La superadministración configura y habilita la cuenta receptora en PostgreSQL. Las transferencias conservan la cuenta que se mostró al cliente. |
+| `GET/POST /registro/transferencia` | La cuenta verificada elige un plan, registra la referencia y adjunta el comprobante. El plazo se calcula con la hora de Ecuador. |
+| Prueba temporal y revisión | El menú y las rutas aplican los módulos del plan. La prueba controla usuarios activos y documentos en el ambiente de pruebas del SRI. Solo la superadministración accede a los comprobantes y confirma los abonos. |
+
 ## Configuración de planes comerciales
 
 | Operación | Comportamiento nativo |

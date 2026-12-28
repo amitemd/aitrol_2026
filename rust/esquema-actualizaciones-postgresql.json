@@ -2745,5 +2745,28 @@
       "ALTER TABLE public.saas_planes ADD COLUMN condiciones_plan text",
       "ALTER TABLE public.saas_pagos ADD COLUMN condiciones_plan text"
     ]
+  },
+  {
+    "migracion": "2026_12_28_223000_agregar_transferencias_comerciales",
+    "sentencias": [
+      "ALTER TABLE public.saas_pagos ADD COLUMN referencia_transferencia character varying(80), ADD COLUMN comprobante_transferencia text, ADD COLUMN prueba_hasta bigint, ADD COLUMN transferencia_revisada_por bigint, ADD COLUMN transferencia_revisada_en timestamp(0) without time zone",
+      "CREATE TABLE public.\"saas_prueba_documentos\" (\n    \"id_pago\" bigint NOT NULL,\n    \"clave_acceso\" character varying(49) NOT NULL\n)",
+      "ALTER TABLE public.saas_pagos ADD CONSTRAINT saas_pago_referencia_transferencia UNIQUE (referencia_transferencia)",
+      "ALTER TABLE public.saas_pagos ADD CONSTRAINT saas_pago_revisor_transferencia FOREIGN KEY (transferencia_revisada_por) REFERENCES users(id) ON DELETE RESTRICT",
+      "ALTER TABLE public.\"saas_prueba_documentos\" ADD CONSTRAINT \"saas_prueba_documentos_pkey\" PRIMARY KEY (id_pago, clave_acceso)",
+      "ALTER TABLE public.\"saas_prueba_documentos\" ADD CONSTRAINT \"saas_prueba_documentos_pago_foreign\" FOREIGN KEY (id_pago) REFERENCES saas_pagos(id) ON DELETE RESTRICT"
+    ]
+  },
+  {
+    "migracion": "2026_12_28_230000_configurar_cuenta_receptora_saas",
+    "sentencias": [
+      "CREATE SEQUENCE public.\"saas_bancos_receptores_id_seq\" AS bigint INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1 NO CYCLE",
+      "CREATE TABLE public.\"saas_bancos_receptores\" (\n    \"id\" bigint DEFAULT nextval('saas_bancos_receptores_id_seq'::regclass) NOT NULL,\n    \"nombre\" character varying(120) NOT NULL,\n    \"titular\" character varying(120) NOT NULL,\n    \"tipo\" character varying(12) NOT NULL,\n    \"numero\" character varying(32) NOT NULL,\n    \"habilitado\" boolean NOT NULL,\n    \"actualizado_por\" bigint NOT NULL,\n    \"creado_en\" timestamp(0) without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL\n)",
+      "ALTER SEQUENCE public.\"saas_bancos_receptores_id_seq\" OWNED BY public.\"saas_bancos_receptores\".\"id\"",
+      "ALTER TABLE public.\"saas_bancos_receptores\" ADD CONSTRAINT \"saas_bancos_receptores_pkey\" PRIMARY KEY (id)",
+      "ALTER TABLE public.\"saas_bancos_receptores\" ADD CONSTRAINT \"saas_bancos_receptores_usuario\" FOREIGN KEY (actualizado_por) REFERENCES users(id) ON DELETE RESTRICT",
+      "ALTER TABLE public.saas_pagos ADD COLUMN id_banco_receptor bigint",
+      "ALTER TABLE public.\"saas_pagos\" ADD CONSTRAINT \"saas_pago_banco_receptor\" FOREIGN KEY (id_banco_receptor) REFERENCES saas_bancos_receptores(id) ON DELETE RESTRICT"
+    ]
   }
 ]

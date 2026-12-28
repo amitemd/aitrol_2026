@@ -65,6 +65,7 @@ impl Configuracion {
     pub(crate) fn disponible(&self) -> bool {
         !self.origen.is_empty() && !self.token.is_empty()
     }
+
     pub(super) fn modo(&self) -> &str {
         &self.modo
     }
@@ -163,6 +164,10 @@ impl Configuracion {
     }
 
     pub(super) fn verificar_integracion(&self) -> Result<(), Error> {
+        self.comprobar_conexion().map(|_| ())
+    }
+
+    pub(super) fn comprobar_conexion(&self) -> Result<bool, Error> {
         let (codigo, d) = self.pedir("GET", "/api/v1/integration", None, &self.modo)?;
         if codigo != 200 {
             return Err(Error::Servicio);
@@ -175,7 +180,7 @@ impl Configuracion {
         {
             return Err(Error::Ambiente);
         }
-        Ok(())
+        Ok(d["return_configured"] == true)
     }
 
     pub(super) fn consultar(

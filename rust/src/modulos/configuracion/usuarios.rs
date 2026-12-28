@@ -655,6 +655,11 @@ fn persistir(
         let cambio_correo = anterior.as_ref().is_some_and(|cuenta| cuenta.correo != correo_cuenta);
         let global_protegido = anterior.as_ref().is_some_and(|cuenta| cuenta.global) && !cuenta_actor.es_global();
         let activo = activo.unwrap_or_else(|| anterior.as_ref().is_none_or(|cuenta| cuenta.activo));
+        if activo && anterior.as_ref().is_none_or(|cuenta| !cuenta.activo)
+            && !crate::modulos::saas::prueba::puede_habilitar_usuario(db, empresa)?
+        {
+            return Err(Error::Campo("activo", "Alcanzaste el cupo de usuarios activos del plan durante la prueba."));
+        }
         if global_protegido && cambio_correo { return Err(Error::Estado(StatusCode::FORBIDDEN)); }
         if anterior.as_ref().is_some_and(|cuenta| cuenta.activo != activo) && (id == Some(actor) || global_protegido) {
             return Err(Error::Campo("activo", "No puedes cambiar el estado de esta cuenta."));

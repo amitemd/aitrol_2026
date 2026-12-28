@@ -1,0 +1,605 @@
+use std::{collections::HashMap, fmt::Write};
+
+use axum::{
+    Router,
+    body::to_bytes,
+    extract::{Path, Query, Request, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Redirect, Response},
+    routing::{get, post},
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+
+use crate::{
+    modulos::configuracion::importaciones::documento_multipart,
+    nativo::{self, Estado},
+    persistencia::{Conexion, Consulta},
+    vista_acceso::escapar as e,
+};
+
+use super::{Error, RUTA, atender, bancos, datos, origen, vista};
+
+const RUTA_TRANSFERENCIA: &str = "/registro/transferencia";
+const REVISION: &str = "/registro/transferencias/revision";
+const MAX_COMPROBANTE: usize = 2 * 1024 * 1024;
+
+pub(super) fn rutas() -> Router<Estado> {
+    Router::new()
+        .route(RUTA_TRANSFERENCIA, get(formulario).post(registrar))
+        .route(REVISION, get(revision))
+        .route(
+            "/registro/transferencias/{id}/comprobante",
+            get(comprobante),
+        )
+        .route("/registro/transferencias/{id}/resolver", post(resolver))
+}
+
+pub(super) fn enlace(banco: bool, solicitud: Option<u64>) -> String {
+    if !banco {
+        return String::new();
+    }
+    let consulta = solicitud.map_or_else(String::new, |id| format!("?empresa={id}"));
+    format!(
+        r#"<a class="btn btn-outline-primary w-100 mt-2" href="{RUTA_TRANSFERENCIA}{consulta}">Pagar por transferencia bancaria</a>"#
+    )
+}
+
+async fn formulario(
+    State(estado): State<Estado>,
+    h: HeaderMap,
+    Query(filtros): Query<HashMap<String, String>>,
+) -> Response {
+    atender(estado, h, true, move |db, c, _, _| {
+        let banco = bancos::vigente(db)?
+            .ok_or(Error::Campo("El pago por transferencia todavía no está habilitado."))?;
+        let solicitud = filtros.get("empresa").map(|id| id.parse::<u64>()).transpose()
+            .map_err(|_| Error::Prohibido)?;
+        if let Some(id) = solicitud {
+            empresa_para_transferir(db, c, id)?;
+        }
+        let mut html = format!(r#"<div class="row g-4"><section class="col-lg-5"><div class="card card-body h-100"><h2 class="h5">Cuenta receptora</h2><dl class="mb-2">
+            <dt>Banco</dt><dd>{}</dd><dt>Titular</dt><dd>{}</dd><dt>Tipo de cuenta</dt><dd>{}</dd><dt>Número de cuenta</dt><dd class="font-monospace">{}</dd></dl>
+            <p class="mb-0 text-body-secondary">Transfiere el valor total del plan que elijas. Cuando envíes el comprobante podrás configurar tu empresa y usar el plan durante 36 horas. Los comprobantes enviados los viernes dan 72 horas, según la hora de Ecuador.</p></div></section>
+            <section class="col-lg-7"><div class="card card-body"><h2 class="h5">Registrar transferencia</h2><form method="post" action="{RUTA_TRANSFERENCIA}" enctype="multipart/form-data" class="d-grid gap-3">
+            <input type="hidden" name="banco_receptor" value="{}">"#,
+            e(&banco.nombre), e(&banco.titular), e(&banco.tipo), e(&banco.numero), banco.id);
+        if let Some(id) = solicitud {
+            write!(html, r#"<input type="hidden" name="empresa" value="{id}">"#).unwrap();
+        }
+        let planes = datos::planes(db)?;
+        if !planes.iter().any(|p| p.activo) {
+            return Err(Error::Campo("Todavía no hay planes disponibles."));
+        }
+        html.push_str(&vista::opciones_planes(&planes));
+        if solicitud.is_none() {
+            html.push_str(vista::DOCUMENTO_PAGADOR);
+        }
+        html.push_str(r#"<div><label class="form-label" for="referencia-banco">Referencia del comprobante</label><input class="form-control" id="referencia-banco" name="referencia" required maxlength="80"></div>
+            <div><label class="form-label" for="comprobante-banco">Comprobante bancario</label><input class="form-control" type="file" id="comprobante-banco" name="comprobante" accept="application/pdf,image/jpeg,image/png" aria-describedby="formato-banco" required><p id="formato-banco" class="form-text mb-0">PDF, JPG o PNG de hasta 2 MB.</p></div>
+            <button class="btn btn-primary" type="submit">Enviar comprobante</button></form></div></section></div><a class="btn btn-outline-secondary mt-3" href="/">Volver al panel</a>"#);
+        let mut respuesta = vista::pagina("Transferencia bancaria", &html).into_response();
+        respuesta.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+        Ok(respuesta)
+    }).await
+}
+
+async fn registrar(State(estado): State<Estado>, h: HeaderMap, req: Request) -> Response {
+    if let Err(r) = origen(&estado, &h) {
+        return r;
+    }
+    let idioma = nativo::idioma(&estado, &h);
+    let Some(usuario) = nativo::id_sesion(&estado, &h) else {
+        return Redirect::to("/login").into_response();
+    };
+    let Ok(permiso) = estado.verificaciones.clone().try_acquire_owned() else {
+        return Error::Limite.respuesta(idioma);
+    };
+    let tipo = req
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    let Ok(bytes) = to_bytes(req.into_body(), MAX_COMPROBANTE + 12_000).await else {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            vista::aviso(idioma, "El comprobante supera 2 MB."),
+        )
+            .into_response();
+    };
+    let Some(doc) = documento_multipart(&tipo, bytes) else {
+        return Error::Campo("Adjunta un comprobante en PDF, JPG o PNG.").respuesta(idioma);
+    };
+    atender(estado, h, true, move |db, c, _, _| {
+        let _permiso = permiso;
+        if usuario != c.usuario || matches!(db, Conexion::Maria(_)) {
+            return Err(Error::Prohibido);
+        }
+        let d: HashMap<String, String> = doc
+            .as_object()
+            .ok_or(Error::Servicio)?
+            .iter()
+            .filter_map(|(clave, valor)| Some((clave.clone(), valor.as_str()?.to_owned())))
+            .collect();
+        let comprobante = doc["comprobante"]["base64"]
+            .as_str()
+            .ok_or(Error::Campo("Adjunta el comprobante bancario."))?;
+        let archivo = STANDARD
+            .decode(comprobante)
+            .map_err(|_| Error::Campo("El comprobante no es válido."))?;
+        if archivo.len() > MAX_COMPROBANTE || formato(&archivo).is_none() {
+            return Err(Error::Campo("Adjunta un PDF, JPG o PNG de hasta 2 MB."));
+        }
+        let (id, registrada) = guardar_transferencia(db, c, &d, comprobante)?;
+        let destino = if registrada {
+            RUTA.to_owned()
+        } else {
+            format!("/registro/completar/{id}")
+        };
+        Ok(Redirect::to(&destino).into_response())
+    })
+    .await
+}
+
+fn formato(datos: &[u8]) -> Option<&'static str> {
+    if datos.starts_with(b"%PDF-") {
+        Some("pdf")
+    } else if datos.starts_with(b"\xff\xd8\xff") {
+        Some("jpg")
+    } else if datos.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else {
+        None
+    }
+}
+
+fn empresa_para_transferir(db: &mut Conexion, c: &datos::Cuenta, id: u64) -> Result<u64, Error> {
+    db.exec_first::<u64, _>(
+        "SELECT id_empresa FROM saas_empresas WHERE id=? AND id_cuenta=? AND id_empresa IS NOT NULL",
+        (id, c.id),
+    )?.ok_or(Error::Prohibido)
+}
+
+fn horas_prueba(dia_iso: u64) -> u64 {
+    if dia_iso == 5 { 72 } else { 36 }
+}
+
+fn guardar_transferencia(
+    db: &mut Conexion,
+    c: &datos::Cuenta,
+    d: &HashMap<String, String>,
+    comprobante: &str,
+) -> Result<(u64, bool), Error> {
+    let referencia = d.get("referencia").map_or("", |s| s.trim());
+    if !(3..=80).contains(&referencia.len())
+        || !referencia
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_./ ".contains(&b))
+        || !referencia.bytes().any(|b| b.is_ascii_alphanumeric())
+    {
+        return Err(Error::Campo(
+            "Ingresa la referencia que figura en el comprobante bancario.",
+        ));
+    }
+    let referencia = referencia.to_ascii_uppercase();
+    let banco = d
+        .get("banco_receptor")
+        .and_then(|valor| valor.parse::<u64>().ok())
+        .filter(|id| (1..=i64::MAX as u64).contains(id))
+        .ok_or(Error::Campo(
+            "Vuelve a abrir el formulario para consultar la cuenta receptora.",
+        ))?;
+    let solicitud = d
+        .get("empresa")
+        .map(|valor| valor.parse::<u64>())
+        .transpose()
+        .map_err(|_| Error::Prohibido)?;
+    db.escritura(|db| {
+        if !bancos::publicado(db, banco)? {
+            return Err(Error::Campo("La cuenta receptora no está disponible. Vuelve al panel para revisar los medios de pago."));
+        }
+        let id = match solicitud {
+            Some(id) => {
+                empresa_para_transferir(db, c, id)?;
+                datos::nuevo_pago(db, c, id, d.get("plan").map_or("", String::as_str), "transfer", None)?
+            }
+            None => datos::solicitar_compra_en(db, c, d, "transfer")?,
+        };
+        let pago = datos::pago(db, c, id)?;
+        if pago.estado == "transferencia" {
+            return Ok((id, solicitud.is_some()));
+        }
+        if pago.estado != "pendiente" {
+            return Err(Error::Campo("Consulta el estado de tu transferencia antes de intentar otro pago."));
+        }
+        if db.exec_first::<u64, _>("SELECT id FROM saas_pagos WHERE referencia_transferencia=?", (&referencia,))?.is_some() {
+            return Err(Error::Campo("Esta referencia de transferencia ya se registró."));
+        }
+        let (dia, anterior): (u64, Option<u64>) = db.exec_first(
+            "SELECT EXTRACT(ISODOW FROM CURRENT_TIMESTAMP AT TIME ZONE 'America/Guayaquil')::bigint,
+                (SELECT MIN(p.prueba_hasta) FROM saas_pagos p WHERE p.id_saas_empresa=?
+                 AND p.modo='transfer' AND p.estado='rejected' AND p.created_at > COALESCE(
+                    (SELECT MAX(aplicado_at) FROM saas_pagos WHERE id_saas_empresa=? AND estado='aplicado'), timestamp '1970-01-01'))",
+            (pago.solicitud, pago.solicitud),
+        )?.ok_or(Error::Servicio)?;
+        let vence = anterior.unwrap_or(datos::ahora(db)? + horas_prueba(dia) * 3600);
+        db.exec_drop("UPDATE saas_pagos SET estado='transferencia',referencia_transferencia=?,comprobante_transferencia=?,prueba_hasta=?,id_banco_receptor=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+            (&referencia, comprobante, vence, banco, id))?;
+        Ok((id, solicitud.is_some()))
+    })
+}
+
+async fn revision(State(estado): State<Estado>, h: HeaderMap) -> Response {
+    atender(estado, h, false, |db, c, _, _| {
+        if !c.global {
+            return Err(Error::Prohibido);
+        }
+        let mut html = String::from(r#"<header class="d-flex flex-wrap justify-content-between gap-2 mb-3"><h1 class="h3">Transferencias por revisar</h1><a class="btn btn-outline-secondary" href="/registro/planes">Volver a planes</a></header><p>Confirma el abono en la cuenta bancaria antes de aprobar una transferencia.</p>
+            <div class="card table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Empresa</th><th>Cuenta receptora</th><th>Referencia</th><th>Total</th><th>Comprobante</th><th>Acciones</th></tr></thead><tbody>"#);
+        let pendientes = db.exec::<(u64, String, String, u64, Option<String>, Option<String>), _>(
+            "SELECT p.id,p.correo,p.referencia_transferencia,p.monto,e.razon_social,
+                    CASE WHEN b.id IS NOT NULL THEN CONCAT(b.nombre,' · •••• ',RIGHT(b.numero,4)) END
+             FROM saas_pagos p JOIN saas_empresas e ON e.id=p.id_saas_empresa
+             LEFT JOIN saas_bancos_receptores b ON b.id=p.id_banco_receptor
+             WHERE p.modo='transfer' AND p.estado='transferencia' ORDER BY p.id DESC LIMIT 100", (),
+        )?;
+        if pendientes.is_empty() {
+            html.push_str(r#"<tr><td colspan="6" class="text-center text-body-secondary py-4">No hay transferencias pendientes.</td></tr>"#);
+        }
+        for (id, correo, referencia, monto, empresa, banco) in pendientes {
+            write!(html, r#"<tr><td>{}<div class="small text-body-secondary">{}</div></td><td>{}</td><td>{}</td><td>USD {}</td><td><a href="/registro/transferencias/{id}/comprobante">Descargar</a></td>
+                <td><form method="post" action="/registro/transferencias/{id}/resolver" class="d-flex flex-wrap gap-2"><button class="btn btn-sm btn-primary" name="decision" value="aprobar">Confirmar abono</button><button class="btn btn-sm btn-outline-danger" name="decision" value="rechazar">Rechazar</button></form></td></tr>"#,
+                e(empresa.as_deref().unwrap_or("Empresa por registrar")), e(&correo), e(banco.as_deref().unwrap_or("Sin cuenta registrada")), e(&referencia), vista::dinero(monto)).unwrap();
+        }
+        html.push_str("</tbody></table></div>");
+        Ok(vista::pagina("Transferencias por revisar", &html).into_response())
+    }).await
+}
+
+async fn comprobante(State(estado): State<Estado>, h: HeaderMap, Path(id): Path<u64>) -> Response {
+    atender(estado, h, false, move |db, c, _, _| {
+        if !c.global {
+            return Err(Error::Prohibido);
+        }
+        let dato: String = db.exec_first("SELECT comprobante_transferencia FROM saas_pagos WHERE id=? AND modo='transfer' AND comprobante_transferencia IS NOT NULL", (id,))?
+            .ok_or(Error::Campo("No se encontró el comprobante."))?;
+        let bytes = STANDARD.decode(dato).map_err(|_| Error::Servicio)?;
+        let extension = formato(&bytes).ok_or(Error::Servicio)?;
+        let descarga = format!("attachment; filename=\"transferencia-{id}.{extension}\"");
+        Ok(([
+            (header::CONTENT_TYPE, "application/octet-stream"),
+            (header::CONTENT_DISPOSITION, descarga.as_str()),
+            (header::CACHE_CONTROL, "no-store"),
+        ], bytes).into_response())
+    }).await
+}
+
+async fn resolver(
+    State(estado): State<Estado>,
+    h: HeaderMap,
+    Path(id): Path<u64>,
+    req: Request,
+) -> Response {
+    if let Err(r) = origen(&estado, &h) {
+        return r;
+    }
+    let d = match nativo::datos_web(req).await {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    atender(estado, h, false, move |db, c, _, _| {
+        if !c.global {
+            return Err(Error::Prohibido);
+        }
+        let aprobar = match d.get("decision").map(String::as_str) {
+            Some("aprobar") => true,
+            Some("rechazar") => false,
+            _ => return Err(Error::Campo("Selecciona qué hacer con la transferencia.")),
+        };
+        revisar(db, c.usuario, id, aprobar)?;
+        Ok(Redirect::to(REVISION).into_response())
+    })
+    .await
+}
+
+fn revisar(db: &mut Conexion, revisor: u64, id: u64, aprobar: bool) -> Result<(), Error> {
+    db.escritura(|db| {
+        let (titular, empresa): (u64, Option<u64>) = db.exec_first(
+            "SELECT e.id_cuenta,e.id_empresa FROM saas_empresas e JOIN saas_pagos p ON p.id_saas_empresa=e.id WHERE p.id=? AND p.modo='transfer' FOR UPDATE OF e",
+            (id,),
+        )?.ok_or(Error::Prohibido)?;
+        let estado: String = db.exec_first("SELECT estado FROM saas_pagos WHERE id=? FOR UPDATE", (id,))?.ok_or(Error::Prohibido)?;
+        if matches!(estado.as_str(), "aplicado" | "pagado") && aprobar || estado == "rejected" && !aprobar {
+            return Ok(());
+        }
+        if estado != "transferencia" {
+            return Err(Error::Campo("Esta transferencia ya fue revisada."));
+        }
+        if aprobar && empresa.is_some() {
+            let cuenta = datos::cuenta(db, titular)?;
+            let pago = datos::pago(db, &cuenta, id)?;
+            datos::activar_pago(db, &cuenta, &pago, None, None)?;
+        } else {
+            db.exec_drop("UPDATE saas_pagos SET estado=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                (if aprobar { "pagado" } else { "rejected" }, id))?;
+        }
+        db.exec_drop("UPDATE saas_pagos SET transferencia_revisada_por=?,transferencia_revisada_en=CURRENT_TIMESTAMP WHERE id=?", (revisor, id))?;
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn solo_el_viernes_duplica_el_plazo() {
+        for dia in 1..=7 {
+            assert_eq!(horas_prueba(dia), if dia == 5 { 72 } else { 36 });
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requiere PostgreSQL local descartable con la revisión de transferencias"]
+    async fn transferencia_habilita_prueba_con_cupos_y_activa_tras_la_revision() {
+        let perfil =
+            std::path::PathBuf::from(std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap());
+        let valores = nativo::leer_perfil(&perfil).unwrap();
+        assert_eq!(valores["DB_DATABASE"], "aitrol_pruebas");
+        assert_eq!(valores["DB_HOST"], "127.0.0.1");
+        let mut estado = nativo::pruebas::estado_prueba();
+        estado.base = nativo::configurar_base(&valores).unwrap();
+        let mut db = Conexion::abrir(estado.base.clone()).unwrap();
+        let admin = db.exec_first::<u64, _>("SELECT id FROM users WHERE is_admin AND is_admin_global AND activo AND NOT debe_cambiar_clave LIMIT 1", ())
+            .unwrap().unwrap_or_else(|| crate::modulos::empresas::insertar_id(&mut db,
+                "INSERT INTO users(name,email,password,activo,is_admin,is_admin_global,debe_cambiar_clave)
+                 VALUES ('Admin de pruebas','admin-transferencia@example.invalid','prueba',TRUE,TRUE,TRUE,FALSE)", ()).unwrap());
+        let menu = db
+            .exec_first::<u64, _>(
+                "SELECT id FROM menu WHERE ruta='clientes.index' AND activo LIMIT 1",
+                (),
+            )
+            .unwrap()
+            .unwrap();
+        let plan = HashMap::from([
+            ("nombre".into(), "Solo clientes".into()),
+            ("meses".into(), "1".into()),
+            ("monto".into(), "35".into()),
+            ("gravado".into(), "0".into()),
+            ("impuesto".into(), "0".into()),
+            ("activo".into(), "1".into()),
+            ("usuarios".into(), "1".into()),
+            ("documentos".into(), "1".into()),
+            ("modulos".into(), "seleccion".into()),
+            (format!("opcion_{menu}"), "1".into()),
+        ]);
+        datos::guardar_plan(&mut db, admin, &plan).unwrap();
+        let codigo = datos::planes(&mut db)
+            .unwrap()
+            .into_iter()
+            .find(|p| p.condiciones.nombre == "Solo clientes")
+            .unwrap()
+            .codigo;
+        let desafio = datos::solicitar(
+            &mut db,
+            None,
+            &HashMap::from([("email".into(), "alta-transferencia@example.invalid".into())]),
+        )
+        .unwrap();
+        let titular = datos::confirmar(&mut db, None, &desafio.id, &desafio.codigo.unwrap())
+            .unwrap()
+            .unwrap();
+        let cuenta = datos::cuenta(&mut db, titular).unwrap();
+        let archivo = "%PDF-1.4\nComprobante de prueba";
+        let cabeceras = |usuario| {
+            let mut h = HeaderMap::new();
+            h.insert(
+                header::HOST,
+                header::HeaderValue::from_static("127.0.0.1:8083"),
+            );
+            h.insert(
+                header::ORIGIN,
+                header::HeaderValue::from_static("http://127.0.0.1:8083"),
+            );
+            let sesion = nativo::emitir_sesion(&estado, &h, usuario, false);
+            let cookie = sesion.headers()[header::SET_COOKIE]
+                .to_str()
+                .unwrap()
+                .split(';')
+                .next()
+                .unwrap();
+            h.insert(
+                header::COOKIE,
+                header::HeaderValue::from_str(cookie).unwrap(),
+            );
+            h
+        };
+        let h = cabeceras(titular);
+        let admin_h = cabeceras(admin);
+        let solicitud_banco = |revision, nombre, numero, habilitado| {
+            Request::builder()
+                .method("POST")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(axum::body::Body::from(
+                    serde_json::json!({
+                        "revision": revision, "nombre": nombre, "titular": "Titular de prueba",
+                        "tipo": "Corriente", "numero": numero, "habilitado": habilitado,
+                    })
+                    .to_string(),
+                ))
+                .unwrap()
+        };
+        assert!(bancos::vigente(&mut db).unwrap().is_none());
+        let sin_banco = formulario(State(estado.clone()), h.clone(), Query(HashMap::new())).await;
+        assert_eq!(sin_banco.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let sin_permiso = bancos::guardar(
+            State(estado.clone()),
+            h.clone(),
+            solicitud_banco(0, "Banco ficticio", "0000", "1"),
+        )
+        .await;
+        assert_eq!(sin_permiso.status(), StatusCode::FORBIDDEN);
+        let invalido = bancos::guardar(
+            State(estado.clone()),
+            admin_h.clone(),
+            solicitud_banco(0, "Banco ficticio", "000A", "1"),
+        )
+        .await;
+        assert_eq!(invalido.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let guardado = bancos::guardar(
+            State(estado.clone()),
+            admin_h.clone(),
+            solicitud_banco(0, "Banco de prueba", "0000123456", "1"),
+        )
+        .await;
+        assert_eq!(guardado.status(), StatusCode::SEE_OTHER);
+        let banco = bancos::vigente(&mut db).unwrap().unwrap();
+        let checkout = formulario(State(estado.clone()), h.clone(), Query(HashMap::new())).await;
+        assert_eq!(checkout.status(), StatusCode::OK);
+        let html = String::from_utf8(
+            to_bytes(checkout.into_body(), 100_000)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(html.contains("0000123456"));
+        assert!(html.contains(&format!(r#"name="banco_receptor" value="{}""#, banco.id)));
+        let deshabilitado = bancos::guardar(
+            State(estado.clone()),
+            admin_h.clone(),
+            solicitud_banco(banco.id, "Otro banco", "0000789012", ""),
+        )
+        .await;
+        assert_eq!(deshabilitado.status(), StatusCode::SEE_OTHER);
+        assert!(bancos::vigente(&mut db).unwrap().is_none());
+        let desactualizado = bancos::guardar(
+            State(estado.clone()),
+            admin_h.clone(),
+            solicitud_banco(banco.id, "Banco anterior", "0000123456", "1"),
+        )
+        .await;
+        assert_eq!(desactualizado.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let datos_transferencia: HashMap<String, String> = HashMap::from([
+            ("plan".into(), codigo),
+            ("documento".into(), "0923456789".into()),
+            ("referencia".into(), "PRUEBA-549".into()),
+            ("banco_receptor".into(), banco.id.to_string()),
+        ]);
+        let mut multipart = String::new();
+        for (nombre, valor) in &datos_transferencia {
+            write!(multipart, "--banco-pruebas\r\nContent-Disposition: form-data; name=\"{nombre}\"\r\n\r\n{valor}\r\n").unwrap();
+        }
+        write!(multipart, "--banco-pruebas\r\nContent-Disposition: form-data; name=\"comprobante\"; filename=\"prueba.pdf\"\r\n\r\n{archivo}\r\n--banco-pruebas--\r\n").unwrap();
+        let solicitud = Request::builder()
+            .method("POST")
+            .header(
+                header::CONTENT_TYPE,
+                "multipart/form-data; boundary=banco-pruebas",
+            )
+            .body(axum::body::Body::from(multipart))
+            .unwrap();
+        let respuesta = registrar(State(estado.clone()), h.clone(), solicitud).await;
+        assert_eq!(respuesta.status(), StatusCode::SEE_OTHER);
+        let id = respuesta.headers()[header::LOCATION]
+            .to_str()
+            .unwrap()
+            .strip_prefix("/registro/completar/")
+            .unwrap()
+            .parse::<u64>()
+            .unwrap();
+        assert_eq!(
+            db.exec_first::<u64, _>("SELECT id_banco_receptor FROM saas_pagos WHERE id=?", (id,))
+                .unwrap(),
+            Some(banco.id)
+        );
+        let revision_admin = revision(State(estado.clone()), admin_h).await;
+        let html = String::from_utf8(
+            to_bytes(revision_admin.into_body(), 100_000)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(html.contains("Banco de prueba · •••• 3456"));
+        assert!(!html.contains("Otro banco"));
+        assert_eq!(
+            comprobante(State(estado.clone()), h, Path(id))
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        let descarga = comprobante(State(estado.clone()), cabeceras(admin), Path(id)).await;
+        assert_eq!(descarga.status(), StatusCode::OK);
+        assert_eq!(
+            to_bytes(descarga.into_body(), 1024).await.unwrap().as_ref(),
+            archivo.as_bytes()
+        );
+        let p = datos::pago(&mut db, &cuenta, id).unwrap();
+        assert_eq!(p.estado, "transferencia");
+        assert!(
+            (129_550..=259_200)
+                .contains(&(p.prueba_hasta.unwrap() - datos::ahora(&mut db).unwrap()))
+        );
+        assert_eq!(
+            guardar_transferencia(
+                &mut db,
+                &cuenta,
+                &datos_transferencia,
+                &STANDARD.encode(archivo)
+            )
+            .unwrap()
+            .0,
+            id
+        );
+        let ficha = HashMap::from([
+            ("ruc".into(), "1799876549001".into()),
+            ("razon_social".into(), "Empresa temporal".into()),
+            ("nombre_titular".into(), "Titular temporal".into()),
+            ("password".into(), "Temporal-Unicamente-2026".into()),
+            (
+                "password_confirmation".into(),
+                "Temporal-Unicamente-2026".into(),
+            ),
+        ]);
+        datos::completar_empresa(&mut db, &cuenta, id, &ficha).unwrap();
+        let empresa = datos::cuenta(&mut db, titular).unwrap().empresa.unwrap();
+        assert!(datos::empresa_vigente(&mut db, empresa).unwrap());
+        let alcance = super::super::prueba::activa(&mut db, empresa)
+            .unwrap()
+            .unwrap()
+            .alcance(&mut db)
+            .unwrap()
+            .unwrap();
+        assert!(alcance.permite("/clientes"));
+        assert!(!alcance.permite("/inventarios/productos"));
+        assert!(!super::super::prueba::puede_habilitar_usuario(&mut db, empresa).unwrap());
+        let documento = |ambiente: char, final_: char| {
+            format!("{}{ambiente}{}{final_}", "0".repeat(23), "0".repeat(24))
+        };
+        let reservar = |db: &mut Conexion, clave: String| -> Result<(), Error> {
+            db.escritura(|tx| {
+                super::super::prueba::reservar_documento(tx, empresa, &clave)?.map_err(Error::Campo)
+            })
+        };
+        assert!(reservar(&mut db, documento('2', '1')).is_err());
+        assert!(reservar(&mut db, documento('1', '1')).is_ok());
+        assert!(reservar(&mut db, documento('1', '1')).is_ok());
+        assert!(reservar(&mut db, documento('1', '2')).is_err());
+        db.exec_drop("UPDATE saas_pagos SET prueba_hasta=1 WHERE id=?", (id,))
+            .unwrap();
+        assert!(!datos::empresa_vigente(&mut db, empresa).unwrap());
+        revisar(&mut db, admin, id, true).unwrap();
+        revisar(&mut db, admin, id, true).unwrap();
+        assert!(datos::empresa_vigente(&mut db, empresa).unwrap());
+        assert_eq!(
+            datos::pago(&mut db, &cuenta, id).unwrap().estado,
+            "aplicado"
+        );
+        assert!(
+            super::super::prueba::activa(&mut db, empresa)
+                .unwrap()
+                .is_none()
+        );
+    }
+}

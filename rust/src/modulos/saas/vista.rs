@@ -132,7 +132,7 @@ pub(super) fn retorno(idioma: &str, _referencia: Option<&str>) -> Html<String> {
     )
 }
 
-fn dinero(n: u64) -> String {
+pub(super) fn dinero(n: u64) -> String {
     format!("{}.{:02}", n / 100, n % 100)
 }
 fn periodicidad(meses: u16) -> &'static str {
@@ -165,42 +165,69 @@ fn mostrar_condiciones(html: &mut String, condiciones: &Condiciones, meses: u16)
     }
 }
 
-pub(super) fn contratar(idioma: &str, c: &Cuenta, planes: &[Plan], modo: &str) -> Html<String> {
-    let activos: Vec<_> = planes.iter().filter(|p| p.activo).collect();
-    if activos.is_empty() {
-        return aviso(idioma, "Todavía no hay planes de contratación disponibles.");
-    }
+pub(super) fn contratar(idioma: &str, c: &Cuenta, planes: &[Plan], modo: &str, banco: bool) -> Html<String> {
     let mut html = format!(
-        r#"<p><i class="bi bi-check-circle"></i> Correo confirmado <strong>{}</strong></p><form method="post" action="/registro/empresas" class="access-form"><fieldset class="border rounded p-3"><legend class="fs-6 fw-semibold">Elige tu plan</legend>"#,
+        r#"<p><i class="bi bi-check-circle"></i> Correo confirmado <strong>{}</strong></p>"#,
         e(&c.correo)
     );
-    for (i, p) in activos.iter().enumerate() {
-        write!(html,r#"<div class="border rounded p-2 mb-2"><label class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-1"><span><input class="form-check-input me-2" type="radio" name="plan" value="{}" required {}><strong>{}</strong></span><span class="text-nowrap">USD {} / {}</span></label>"#,e(&p.codigo),if i==0{"checked"}else{""},e(p.condiciones.nombre(p.meses)),dinero(p.monto),periodicidad(p.meses)).unwrap();
-        mostrar_condiciones(&mut html, &p.condiciones, p.meses);
-        html.push_str("</div>");
-    }
-    html.push_str(r#"</fieldset><div class="access-field"><label for="documento">Cédula o RUC del pagador</label><input id="documento" name="documento" class="form-control" inputmode="numeric" maxlength="13" pattern="[0-9]{10}([0-9]{3})?" required><small class="access-field-help">Datos necesarios para PayPhone. Registra tu empresa después del pago.</small></div><button class="btn btn-primary access-button">Continuar a PayPhone</button></form>"#);
-    if modo != "live" {
-        html.push_str(r#"<p class="access-status">Pasarela en pruebas. El pago simulado permite comprobar el proceso, la activación comercial requiere un pago real.</p>"#);
+    html.push_str(&formulario_planes(planes, modo, None));
+    if planes.iter().any(|p| p.activo) {
+        html.push_str(&super::transferencias::enlace(banco, None));
     }
     html.push_str(r#"<form method="post" action="/logout" class="mt-3"><button class="btn btn-outline-secondary w-100">Cerrar sesión</button></form>"#);
     acceso(idioma, "Elige tu plan", &html)
 }
 
+pub(super) fn formulario_planes(planes: &[Plan], modo: &str, renovar: Option<u64>) -> String {
+    if !planes.iter().any(|plan| plan.activo) {
+        return r#"<p class="text-body-secondary mb-0">Todavía no hay planes disponibles.</p>"#.into();
+    }
+    let accion = renovar.map_or_else(|| RUTA.to_owned(), |id| format!("{RUTA}/{id}/renovar"));
+    let mut html = format!(r#"<form method="post" action="{accion}" class="access-form d-grid gap-3">"#);
+    html.push_str(&opciones_planes(planes));
+    if renovar.is_none() {
+        html.push_str(DOCUMENTO_PAGADOR);
+    }
+    if modo != "live" {
+        html.push_str(r#"<p class="small text-body-secondary mb-0">Ambiente de pruebas. Los pagos de prueba no activan la suscripción.</p>"#);
+    }
+    html.push_str(r#"<button class="btn btn-primary access-button" type="submit"><i class="bi bi-credit-card me-2" aria-hidden="true"></i>Continuar a PayPhone</button></form>"#);
+    html
+}
+
+pub(super) const DOCUMENTO_PAGADOR: &str = r#"<div class="access-field"><label class="form-label fw-semibold" for="documento">Cédula o RUC del pagador</label><input id="documento" name="documento" class="form-control" inputmode="numeric" autocomplete="off" maxlength="13" pattern="[0-9]{10}([0-9]{3})?" required></div>"#;
+
+pub(super) fn opciones_planes(planes: &[Plan]) -> String {
+    let mut html = String::from(r#"<fieldset><legend class="visually-hidden">Planes disponibles</legend><div class="suscripcion-planes">"#);
+    for (i, p) in planes.iter().filter(|p| p.activo).enumerate() {
+        write!(html,r#"<div class="suscripcion-plan border rounded-3 p-3 mb-2"><label class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2"><span><input class="form-check-input me-2" type="radio" name="plan" value="{}" required {}><strong>{}</strong></span><span class="text-nowrap fw-semibold">USD {} / {}</span></label>"#,e(&p.codigo),if i==0{"checked"}else{""},e(p.condiciones.nombre(p.meses)),dinero(p.monto),periodicidad(p.meses)).unwrap();
+        mostrar_condiciones(&mut html, &p.condiciones, p.meses);
+        html.push_str("</div>");
+    }
+    html.push_str("</div></fieldset>");
+    html
+}
+
 pub(super) fn pago_pendiente(idioma: &str, p: &Pago) -> Html<String> {
+    let formulario = formulario_pago_pendiente(p);
+    acceso(idioma, "Completa tu pago", &format!(
+        r#"{formulario}<form method="post" action="/logout" class="mt-3"><button class="btn btn-outline-secondary w-100">Cerrar sesión</button></form>"#,
+    ))
+}
+
+pub(super) fn formulario_pago_pendiente(p: &Pago) -> String {
+    if p.modo == "transfer" {
+        return r#"<p>Recibimos tu comprobante. La suscripción se activará cuando se confirme el abono.</p>"#.into();
+    }
     let mut condiciones = String::new();
     mostrar_condiciones(&mut condiciones, &p.condiciones, p.meses);
-    acceso(
-        idioma,
-        "Completa tu pago",
-        &format!(
-            r#"<p class="text-body-secondary">Plan {} · <strong>USD {} / {}</strong></p>{condiciones}<form method="post" action="/registro/pagos/{}/iniciar" class="access-form"><button class="btn btn-primary access-button">Continuar a PayPhone</button></form><form method="post" action="/registro/pagos/{}/consultar" class="mt-3"><button class="btn btn-outline-primary w-100">Ya pagué, comprobar pago</button></form><form method="post" action="/logout" class="mt-3"><button class="btn btn-outline-secondary w-100">Cerrar sesión</button></form>"#,
+    format!(
+            r#"<p class="text-body-secondary">Plan {} · <strong>USD {} / {}</strong></p>{condiciones}<div class="d-grid gap-2 mt-3"><form method="post" action="/registro/pagos/{}/iniciar" class="access-form"><button class="btn btn-primary w-100 access-button">Continuar a PayPhone</button></form><form method="post" action="/registro/pagos/{}/consultar"><button class="btn btn-outline-primary w-100">Ya pagué, comprobar pago</button></form></div>"#,
             e(p.condiciones.nombre(p.meses)),
             dinero(p.monto),
             periodicidad(p.meses),
             p.id,
             p.id
-        ),
     )
 }
 
@@ -220,7 +247,7 @@ pub(super) fn completar(
     vista_acceso::empresa_formulario(idioma, datos, error.map(|m| ("", m)), Some((&ruta, campos)))
 }
 
-fn pagina(titulo: &str, contenido: &str) -> Html<String> {
+pub(super) fn pagina(titulo: &str, contenido: &str) -> Html<String> {
     Html(format!(
         r#"<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{} · Aitrol</title><link rel="icon" href="/favicon.ico">{}<link rel="stylesheet" href="/aitrol-brand.css"></head><body class="bg-body-tertiary"><header class="border-bottom bg-body"><div class="container py-3 d-flex align-items-center justify-content-between gap-3"><div class="d-flex align-items-center gap-2"><img src="/aitrol-icon.png" width="40" height="40" alt="Aitrol"><strong class="fs-5">AITROL</strong></div><form method="post" action="/logout"><button class="btn btn-outline-secondary btn-sm">Cerrar sesión</button></form></div></header><main class="container py-4">{contenido}</main><script src="/aitrol-brand.js" defer></script></body></html>"#,
         e(titulo),
@@ -236,7 +263,9 @@ pub(super) fn panel(
     pagos: &[Pago],
     disponible: bool,
     modo: &str,
+    banco: bool,
 ) -> Html<String> {
+    let venta_disponible = disponible || banco;
     let hay_planes = planes.iter().any(|p| p.activo);
     let mut html = format!(
         r#"<div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4"><div><h1 class="h3 fw-semibold mb-1">Mis empresas</h1><p class="text-body-secondary mb-0">{} · {} · <span class="text-success"><i class="bi bi-check-circle"></i> Correo verificado</span></p></div><div class="d-flex flex-wrap gap-2">{}{}<a class="btn btn-outline-secondary" href="/">Panel general</a></div></div>"#,
@@ -283,9 +312,11 @@ pub(super) fn panel(
         }
         if let Some(pago) = empresa.pagado {
             write!(html,r#"<a class="btn btn-primary w-100" href="/registro/completar/{pago}">Completar registro</a>"#).unwrap();
+        } else if empresa.transferencia_pendiente {
+            html.push_str(r#"<p class="small text-body-secondary mb-0">Transferencia en revisión</p>"#);
         } else if let Some(pago) = empresa.pendiente {
             write!(html,r#"<div class="d-grid gap-2"><form method="post" action="/registro/pagos/{pago}/iniciar"><button class="btn btn-outline-primary w-100">Continuar pago</button></form><form method="post" action="/registro/pagos/{pago}/consultar"><button class="btn btn-outline-secondary w-100"><i class="bi bi-arrow-repeat me-1"></i>Comprobar pago</button></form></div>"#).unwrap();
-        } else if empresa.ruc.is_empty() && disponible && hay_planes {
+        } else if empresa.ruc.is_empty() && venta_disponible && hay_planes {
             html.push_str(r#"<a class="btn btn-primary w-100" href="/registro/nueva-empresa">Elegir plan</a>"#);
         } else if empresa.id > 0 && disponible && hay_planes {
             write!(html,r#"<form method="post" action="/registro/empresas/{}/renovar" class="d-grid gap-2"><label class="form-label mb-0">{}</label>"#,empresa.id,if empresa.empresa.is_some(){"Renovar o ampliar vigencia"}else{"Completar registro"}).unwrap();
@@ -296,11 +327,14 @@ pub(super) fn panel(
             }
             html.push_str(r#"<button class="btn btn-outline-primary w-100">Pagar con PayPhone</button></form>"#);
         }
+        if empresa.id > 0 && empresa.empresa.is_some() && empresa.pendiente.is_none() && hay_planes {
+            html.push_str(&super::transferencias::enlace(banco, Some(empresa.id)));
+        }
         html.push_str("</div></section></div>");
     }
     if empresas.is_empty() {
         html.push_str(r#"<div class="col-12"><section class="card text-center py-5"><div class="card-body"><i class="bi bi-buildings text-primary fs-1"></i><h2 class="h5 mt-3">Todavía no tienes empresas</h2><p class="text-body-secondary">Registra el RUC de tu primera empresa y elige el plan que deseas contratar.</p>"#);
-        if disponible && hay_planes {
+        if venta_disponible && hay_planes {
             html.push_str(r#"<a class="btn btn-primary" href="/registro/nueva-empresa">Registrar mi primera empresa</a>"#);
         }
         html.push_str("</div></section></div>");
@@ -311,6 +345,7 @@ pub(super) fn panel(
         let estado = match p.estado.as_str() {
             "aplicado" => "Aprobado · Activado",
             "pagado" => "Pago confirmado · Completa el registro",
+            "transferencia" => "Transferencia en revisión",
             "prueba" => "Prueba confirmada",
             "rejected" => "Rechazado",
             "canceled" => "Cancelado",
@@ -327,7 +362,7 @@ pub(super) fn panel(
         write!(html, "</td><td>{}</td><td>{estado}</td><td>", dinero(p.monto)).unwrap();
         if !matches!(
             p.estado.as_str(),
-            "aplicado" | "pagado" | "prueba" | "rejected" | "canceled"
+            "aplicado" | "pagado" | "prueba" | "rejected" | "canceled" | "transferencia"
         ) {
             write!(html,r#"<form method="post" action="/registro/pagos/{}/consultar"><button class="btn btn-sm btn-outline-secondary">Comprobar</button></form>"#,p.id).unwrap();
         }
@@ -346,11 +381,13 @@ pub(super) fn planes(
     correo_disponible: bool,
     pasarela_disponible: bool,
     modo: &str,
+    banco_disponible: bool,
+    diagnostico: Option<(&str, &str)>,
 ) -> Html<String> {
     let hay_planes = planes.iter().any(|p| p.activo);
     let mut html = format!(
         r#"<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4"><div><h1 class="h3 fw-semibold">Registro y planes de Aitrol</h1><p class="text-body-secondary mb-0">Configura el registro de cuentas y la contratación por empresa.</p></div><a class="btn btn-outline-secondary" href="{RUTA}">Mis empresas</a></div><section class="card mb-4"><div class="card-header fw-semibold">Estado del registro público</div><div class="card-body"><p class="fw-semibold">{}</p><div class="list-group list-group-flush">"#,
-        if correo_disponible && pasarela_disponible {
+        if correo_disponible && (pasarela_disponible || banco_disponible) {
             "El formulario de registro está habilitado."
         } else {
             "Completa la configuración para habilitar el registro."
@@ -396,7 +433,15 @@ pub(super) fn planes(
             e(modo)
         )
         .unwrap();
+        html.push_str(r#"<form method="post" action="/registro/planes/comprobar-payphone" class="mt-2"><button class="btn btn-sm btn-outline-primary">Comprobar conexión de PayPhone</button></form>"#);
     }
+    if let Some((clase, mensaje)) = diagnostico {
+        write!(html, r#"<p class="alert alert-{} mt-3 mb-0" role="status">{}</p>"#, e(clase), e(mensaje)).unwrap();
+    }
+    let banco_ruta = super::bancos::RUTA;
+    write!(html, r#"<p class="small text-body-secondary mt-3 mb-1">Transferencia bancaria · {}</p>
+        <div class="d-flex flex-wrap gap-2"><a class="btn btn-sm btn-outline-primary" href="{banco_ruta}">Configurar cuenta receptora</a><a class="btn btn-sm btn-outline-secondary" href="/registro/transferencias/revision">Revisar transferencias</a></div>"#,
+        if banco_disponible { "Habilitada" } else { "Deshabilitada" }).unwrap();
     let enlace = e(&format!("{origen_publico}/registro"));
     write!(html, r#"<div class="mt-3"><span class="small text-body-secondary">Enlace de registro para compartir</span><div class="font-monospace text-break"><a href="{enlace}">{enlace}</a></div></div></div></section>
         <section class="card"><div class="card-header d-flex flex-wrap gap-2 justify-content-between align-items-center"><h2 class="h5 mb-0">Planes de contratación</h2><a class="btn btn-primary" href="/registro/planes?editar=nuevo"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i> Nuevo plan</a></div>
@@ -498,7 +543,7 @@ mod pruebas {
 
     #[test]
     fn registro_y_planes_muestran_la_configuracion_real() {
-        let pendiente = planes("https://aitrol.example", &[], false, false, "").0;
+        let pendiente = planes("https://aitrol.example", &[], false, false, "", false, None).0;
         assert!(pendiente.contains("Completa la configuración"));
         assert!(pendiente.contains("MAIL_MAILER=smtp"));
         assert!(pendiente.contains("MAIL_MAILER=microsoft-graph"));
@@ -518,7 +563,7 @@ mod pruebas {
             activo: true,
             condiciones: Condiciones::default(),
         };
-        let listo = planes("https://aitrol.example", &[plan], true, true, "live").0;
+        let listo = planes("https://aitrol.example", &[plan], true, true, "live", false, None).0;
         assert!(listo.contains("El formulario de registro está habilitado"));
         assert_eq!(listo.matches(">Configurado</span>").count(), 3);
         assert!(!listo.contains("AITROL_PASARELA_TOKEN"));

@@ -480,6 +480,9 @@ async fn rutas_con_base(
         .merge(infraestructura_http::rutas())
         .route("/logout", post(salir))
         .layer(DefaultBodyLimit::max(4096))
+        .route_layer(axum::middleware::from_fn_with_state(
+            estado.clone(), crate::modulos::saas::limitar_operacion,
+        ))
         .with_state(estado))
 }
 
@@ -570,7 +573,7 @@ pub(crate) async fn datos_web(req: Request) -> Result<HashMap<String, String>, R
         .map_err(IntoResponse::into_response)
 }
 
-async fn pagina(State(estado): State<Estado>, headers: HeaderMap) -> Response {
+pub(crate) async fn pagina(State(estado): State<Estado>, headers: HeaderMap) -> Response {
     if !host_valido(&estado, &headers) {
         return StatusCode::BAD_REQUEST.into_response();
     }
@@ -591,17 +594,8 @@ async fn pagina(State(estado): State<Estado>, headers: HeaderMap) -> Response {
     let cabeceras = headers.clone();
     match tokio::task::spawn_blocking(move || {
         let mut conexion = Conexion::abrir(base)?;
-        let id_empresa = conexion.exec_first::<u64,_>("SELECT id_empresa FROM users WHERE id=? AND activo AND id_empresa IS NOT NULL",(id,))?;
-        if id_empresa.is_none() && crate::modulos::saas::datos::es_cuenta(&mut conexion,id)? {
-            return Ok(Some(redireccion_web(crate::modulos::saas::RUTA)));
-        }
-        if let Some(empresa)=id_empresa {
-            if !crate::modulos::saas::datos::empresa_vigente(&mut conexion,empresa)? {
-                if crate::modulos::saas::datos::es_cuenta(&mut conexion,id)? || crate::modulos::saas::datos::es_secundaria(&mut conexion,id)? {
-                    return Ok(Some(redireccion_web(crate::modulos::saas::RUTA)));
-                }
-                return Ok(Some((StatusCode::FORBIDDEN, vista_acceso::pagina(idioma,"Suscripción vencida", "<h1>Suscripción vencida</h1><p>Contacta al administrador de tu empresa para renovar el acceso.</p><form method=\"post\" action=\"/logout\"><button class=\"btn btn-primary\">Cerrar sesión</button></form>", "")).into_response()));
-            }
+        if let Some(previsualizacion) = crate::modulos::saas::panel_previo(&mut conexion, &sesion, id, idioma)? {
+            return Ok(Some(previsualizacion));
         }
         let Some(cuenta) = Cuenta::cargar(&mut conexion, id)? else {
             return Ok(None);
@@ -615,7 +609,20 @@ async fn pagina(State(estado): State<Estado>, headers: HeaderMap) -> Response {
         let seleccion = seleccion.and_then(|(empresa, sucursal, periodo)| {
             (cuenta.usuario.id_empresa == Some(empresa)).then_some((sucursal, periodo))
         });
-        let cabecera = cuenta.cabecera(&mut conexion, seleccion, anio)?;
+        let mut cabecera = cuenta.cabecera(&mut conexion, seleccion, anio)?;
+        let prueba = if let Some(empresa) = cuenta.empresa {
+            crate::modulos::saas::prueba::activa(&mut conexion, empresa.id)?
+        } else { None };
+        let alcance = if let Some(prueba) = &prueba { prueba.alcance(&mut conexion)? } else { None };
+        if let Some(alcance) = &alcance {
+            cabecera.ambulatorio &= alcance.permite("/ambulatorio");
+            cabecera.hospitalizacion &= alcance.permite("/hospital");
+            cabecera.formularios.clear();
+        }
+        let aviso = prueba.map_or_else(String::new, |prueba| format!(
+            r#"<aside class="alert alert-info mx-3 mt-3 mb-0" role="status"><strong>Acceso temporal hasta {} (Ecuador).</strong> Tu transferencia está en revisión. Durante la prueba, el envío de documentos al SRI usa el ambiente de pruebas.</aside>"#,
+            vista_acceso::escapar(&prueba.hasta)
+        ));
         if cuenta
             .empresa
             .is_some_and(|empresa| empresa.configuracion_inicial_pendiente)
@@ -624,7 +631,7 @@ async fn pagina(State(estado): State<Estado>, headers: HeaderMap) -> Response {
             let contenido =
                 configuracion::http::mostrar(&mut conexion, &cuenta, &cabecera, &hoy, None, idioma)?;
             return Ok(Some(
-                panel::presentacion::shell(&cabecera, idioma, titulo, "dashboard", &contenido)
+                panel::presentacion::shell(&cabecera, idioma, titulo, "dashboard", &format!("{aviso}{contenido}"))
                     .into_response(),
             ));
         }
@@ -636,8 +643,16 @@ async fn pagina(State(estado): State<Estado>, headers: HeaderMap) -> Response {
         {
             sesion.recordar_sucursal_unica(&cabeceras, empresa.id, sucursal, cabecera.periodo);
         }
-        let datos = cuenta.datos(&mut conexion, &cabecera, &hoy, cartera)?;
-        let contenido = panel::presentacion::dashboard(&cabecera, &datos, idioma);
+        let mut datos = cuenta.datos(&mut conexion, &cabecera, &hoy, cartera)?;
+        if let Some(alcance) = &alcance {
+            datos.accesos.retain(|opcion| alcance.permite(opcion.ruta));
+            for indicador in &mut datos.indicadores {
+                if indicador.destino.as_deref().is_some_and(|ruta| !alcance.permite(ruta)) {
+                    indicador.destino = None;
+                }
+            }
+        }
+        let contenido = format!("{aviso}{}", panel::presentacion::dashboard(&cabecera, &datos, idioma));
         Ok::<_, mysql::Error>(Some(
             panel::presentacion::shell(&cabecera, idioma, "Panel general", "dashboard", &contenido)
                 .into_response(),

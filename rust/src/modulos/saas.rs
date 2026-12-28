@@ -1,7 +1,13 @@
+mod bancos;
 pub(crate) mod datos;
 pub(crate) mod gateway;
 mod planes;
+mod previsualizacion;
+pub(crate) mod prueba;
+pub(crate) mod transferencias;
 mod vista;
+
+pub(crate) use previsualizacion::{limitar_operacion, panel_previo};
 
 use std::collections::HashMap;
 
@@ -98,7 +104,10 @@ pub(crate) fn rutas() -> Router<Estado> {
         .route("/registro/pagos/{id}/iniciar", post(iniciar_pago))
         .route("/registro/pagos/{id}/consultar", post(consultar_pago))
         .route("/registro/resultado", get(resultado))
+        .merge(bancos::rutas())
+        .merge(transferencias::rutas())
         .route("/registro/planes", get(planes).post(guardar_plan))
+        .route("/registro/planes/comprobar-payphone", post(comprobar_payphone))
 }
 
 fn host(estado: &Estado, h: &HeaderMap) -> Result<(), Response> {
@@ -128,11 +137,19 @@ async fn registro(State(estado): State<Estado>, h: HeaderMap) -> Response {
     if nativo::id_sesion(&estado, &h).is_some() {
         return Redirect::to(RUTA_ALTA).into_response();
     }
-    vista::registro(
-        nativo::idioma(&estado, &h),
-        estado.correo.disponible() && estado.registro.disponible(),
-    )
-    .into_response()
+    let idioma = nativo::idioma(&estado, &h);
+    let habilitado = if estado.correo.disponible() && !estado.registro.disponible() {
+        let base = estado.base.clone();
+        match tokio::task::spawn_blocking(move || {
+            bancos::vigente(&mut Conexion::abrir(base)?).map(|banco| banco.is_some())
+        }).await {
+            Ok(Ok(disponible)) => disponible,
+            _ => return Error::Servicio.respuesta(idioma),
+        }
+    } else {
+        estado.correo.disponible() && estado.registro.disponible()
+    };
+    vista::registro(idioma, habilitado).into_response()
 }
 
 async fn solicitar_codigo(State(estado): State<Estado>, h: HeaderMap, req: Request) -> Response {
@@ -141,7 +158,7 @@ async fn solicitar_codigo(State(estado): State<Estado>, h: HeaderMap, req: Reque
     }
     let idioma = nativo::idioma(&estado, &h);
     let usuario = nativo::id_sesion(&estado, &h);
-    if !estado.correo.disponible() || !estado.registro.disponible() {
+    if !estado.correo.disponible() {
         return Error::Servicio.respuesta(idioma);
     }
     let Ok(permiso) = estado.verificaciones.clone().try_acquire_owned() else {
@@ -160,9 +177,13 @@ async fn solicitar_codigo(State(estado): State<Estado>, h: HeaderMap, req: Reque
     let origen_publico = estado.origen_publico().to_owned();
     let base = estado.base.clone();
     let correo = estado.correo.clone();
+    let payphone = estado.registro.disponible();
     let r = tokio::task::spawn_blocking(move || -> Result<_, Error> {
         let _permiso = permiso;
         let mut db = Conexion::abrir(base)?;
+        if !payphone && bancos::vigente(&mut db)?.is_none() {
+            return Err(Error::Servicio);
+        }
         let desafio = datos::solicitar(&mut db, usuario, &d)?;
         if let Some(codigo) = &desafio.codigo {
             correo
@@ -224,8 +245,10 @@ async fn confirmar_codigo(State(estado): State<Estado>, h: HeaderMap, req: Reque
                     axum::http::header::LOCATION,
                     axum::http::HeaderValue::from_static(if agregar_empresa {
                         RUTA_ALTA
-                    } else {
+                    } else if usuario.is_some() {
                         RUTA
+                    } else {
+                        "/"
                     }),
                 );
             }
@@ -250,30 +273,21 @@ async fn confirmar_codigo(State(estado): State<Estado>, h: HeaderMap, req: Reque
 
 async fn panel(State(estado): State<Estado>, h: HeaderMap) -> Response {
     atender(estado, h, false, |db, c, estado, idioma| {
+        let banco = bancos::vigente(db)?.is_some();
         if !c.verificada {
             return Ok(vista::vincular(
                 idioma,
                 c,
-                estado.correo.disponible() && estado.registro.disponible(),
+                estado.correo.disponible() && (estado.registro.disponible() || banco),
                 false,
             )
             .into_response());
         }
+        if c.empresa.is_none() && !c.global {
+            return Ok(Redirect::to("/").into_response());
+        }
         let empresas = datos::empresas(db, c)?;
         let planes = datos::planes(db)?;
-        if c.empresa.is_none() && !c.global {
-            if let Some(id) = empresas.iter().find_map(|e| e.pagado) {
-                return Ok(Redirect::to(&format!("/registro/completar/{id}")).into_response());
-            }
-            if let Some(id) = empresas.iter().find_map(|e| e.pendiente) {
-                return Ok(vista::pago_pendiente(idioma, &datos::pago(db, c, id)?).into_response());
-            }
-            if estado.registro.disponible() && planes.iter().any(|p| p.activo) {
-                return Ok(
-                    vista::contratar(idioma, c, &planes, estado.registro.modo()).into_response()
-                );
-            }
-        }
         let pagos = datos::historial(db, c)?;
         Ok(vista::panel(
             idioma,
@@ -283,6 +297,7 @@ async fn panel(State(estado): State<Estado>, h: HeaderMap) -> Response {
             &pagos,
             estado.registro.disponible(),
             estado.registro.modo(),
+            banco,
         )
         .into_response())
     })
@@ -297,14 +312,18 @@ async fn formulario_empresa(State(estado): State<Estado>, h: HeaderMap) -> Respo
         return Redirect::to("/registro").into_response();
     }
     atender(estado, h, false, |db, c, estado, idioma| {
+        let banco = bancos::vigente(db)?.is_some();
         if !c.verificada {
             return Ok(vista::vincular(
                 idioma,
                 c,
-                estado.correo.disponible() && estado.registro.disponible(),
+                estado.correo.disponible() && (estado.registro.disponible() || banco),
                 true,
             )
             .into_response());
+        }
+        if matches!(datos::acceso_limitado(db, c.usuario)?, Some(datos::AccesoLimitado::Alta)) {
+            return Ok(Redirect::to("/").into_response());
         }
         let empresas = datos::empresas(db, c)?;
         if let Some(id) = empresas.iter().find_map(|e| e.pagado) {
@@ -318,10 +337,13 @@ async fn formulario_empresa(State(estado): State<Estado>, h: HeaderMap) -> Respo
             return Ok(vista::pago_pendiente(idioma, &datos::pago(db, c, id)?).into_response());
         }
         if !estado.registro.disponible() {
+            if banco {
+                return Ok(Redirect::to("/registro/transferencia").into_response());
+            }
             return Err(Error::Pasarela(gateway::Error::Configuracion));
         }
         let planes = datos::planes(db)?;
-        Ok(vista::contratar(idioma, c, &planes, estado.registro.modo()).into_response())
+        Ok(vista::contratar(idioma, c, &planes, estado.registro.modo(), banco).into_response())
     })
     .await
 }
@@ -336,7 +358,7 @@ async fn formulario_final(
         if p.estado == "aplicado" {
             return Ok(redirigir());
         }
-        if p.estado != "pagado" || p.modo != "live" {
+        if !registro_empresa_permitido(db, &p)? {
             return Err(Error::Campo("Confirma el pago para continuar."));
         }
         let datos = HashMap::new();
@@ -364,7 +386,7 @@ async fn completar(
         if p.estado == "aplicado" {
             return Ok(redirigir());
         }
-        if p.estado != "pagado" || p.modo != "live" {
+        if !registro_empresa_permitido(db, &p)? {
             return Err(Error::Campo("Confirma el pago para continuar."));
         }
         match datos::completar_empresa(db, c, id, &d) {
@@ -378,6 +400,14 @@ async fn completar(
         }
     })
     .await
+}
+
+fn registro_empresa_permitido(db: &mut Conexion, pago: &datos::Pago) -> Result<bool, Error> {
+    if pago.estado == "pagado" && matches!(pago.modo.as_str(), "live" | "transfer") {
+        return Ok(true);
+    }
+    Ok(pago.modo == "transfer" && pago.estado == "transferencia"
+        && pago.prueba_hasta.unwrap_or(0) > datos::ahora(db)?)
 }
 
 async fn consultar_ruc(State(estado): State<Estado>, h: HeaderMap, req: Request) -> Response {
@@ -478,6 +508,9 @@ fn procesar_pago(
     iniciar: bool,
 ) -> Result<Response, Error> {
     let p = datos::reservar_consulta(db, c, id)?;
+    if p.modo == "transfer" {
+        return Err(Error::Campo("Consulta esta transferencia desde Mis empresas."));
+    }
     if p.estado == "pagado" {
         return Ok(Redirect::to(&format!("/registro/completar/{id}")).into_response());
     }
@@ -578,10 +611,38 @@ async fn planes(
             estado.correo.disponible(),
             estado.registro.disponible(),
             estado.registro.modo(),
+            bancos::vigente(db)?.is_some(),
+            None,
         )
         .into_response())
     })
     .await
+}
+
+async fn comprobar_payphone(State(estado): State<Estado>, h: HeaderMap) -> Response {
+    if let Err(r) = origen(&estado, &h) {
+        return r;
+    }
+    atender(estado, h, false, |db, c, estado, _| {
+        if !c.global {
+            return Err(Error::Prohibido);
+        }
+        let _permiso = estado.verificaciones.clone().try_acquire_owned().map_err(|_| Error::Limite)?;
+        let estado_conexion = match estado.registro.comprobar_conexion() {
+            Ok(true) if estado.registro.modo() == "live" =>
+                ("success", "La pasarela aceptó la conexión en producción y reporta el retorno configurado. Falta validar una transacción real en PayPhone."),
+            Ok(false) if estado.registro.modo() == "live" =>
+                ("warning", "La pasarela aceptó la conexión en producción. El retorno a Aitrol sigue pendiente de configurar."),
+            Ok(_) => ("warning", "La conexión funciona en pruebas. Para cobrar, habilita el ambiente de producción."),
+            Err(gateway::Error::Ambiente) => ("warning", "El ambiente, proveedor o moneda de la pasarela no coincide con la configuración."),
+            Err(_) => ("danger", "La pasarela no aceptó la conexión. Revisa la URL, el token del servidor y la conectividad."),
+        };
+        Ok(vista::planes(
+            estado.origen_publico(), &datos::planes(db)?, estado.correo.disponible(),
+            estado.registro.disponible(), estado.registro.modo(),
+            bancos::vigente(db)?.is_some(), Some(estado_conexion),
+        ).into_response())
+    }).await
 }
 
 async fn guardar_plan(State(estado): State<Estado>, h: HeaderMap, req: Request) -> Response {
@@ -819,6 +880,7 @@ mod pruebas {
             meses: 1,
             ruc: "1790000000001".into(),
             condiciones: Default::default(),
+            prueba_hasta: None,
         };
         let id = "0123456789abcdef0123456789abcdef";
         let correcta = respuesta(&p, id, "paid", 123);
@@ -912,7 +974,7 @@ mod pruebas {
             if ruta == "/api/v1/integration" {
                 return (
                     200,
-                    json!({"mode":"live","mode_matches":true,"provider":"payphone","currency":"USD","demo":false}),
+                    json!({"mode":"live","mode_matches":true,"provider":"payphone","currency":"USD","demo":false,"return_configured":true}),
                 );
             }
             if metodo == "GET" && ruta.contains("/reference/") {
@@ -957,6 +1019,10 @@ mod pruebas {
         let editor = String::from_utf8(to_bytes(editor.into_body(), 1_000_000).await.unwrap().to_vec()).unwrap();
         assert!(editor.contains("name=\"usuarios\"") && editor.contains("name=\"documentos\""));
         assert!(editor.contains(&format!("name=\"opcion_{}\"", opcion.id)));
+        let diagnostico = comprobar_payphone(State(estado.clone()), headers_admin.clone()).await;
+        let diagnostico = String::from_utf8(to_bytes(diagnostico.into_body(), 500_000).await.unwrap().to_vec()).unwrap();
+        assert!(diagnostico.contains("retorno configurado"));
+        assert!(orden.lock().unwrap().is_none());
         let solicitud = Request::builder().method("POST")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(serde_json::to_vec(&plan).unwrap())).unwrap();
@@ -1037,6 +1103,7 @@ mod pruebas {
         )
         .await;
         assert_eq!(confirmacion.status(), StatusCode::SEE_OTHER);
+        assert_eq!(confirmacion.headers()[header::LOCATION], "/");
         let cookie = confirmacion.headers()[header::SET_COOKIE]
             .to_str()
             .unwrap()
@@ -1054,7 +1121,7 @@ mod pruebas {
         assert!(datos::cuenta(&mut db, titular).unwrap().registro_pendiente);
         assert!(matches!(datos::guardar_plan(&mut db, titular, &plan), Err(Error::Prohibido)));
         assert_eq!(planes(State(estado.clone()), h.clone(), Query(HashMap::new())).await.status(), StatusCode::FORBIDDEN);
-        let pantalla = panel(State(estado.clone()), h.clone()).await;
+        let pantalla = nativo::pagina(State(estado.clone()), h.clone()).await;
         let html = String::from_utf8(
             to_bytes(pantalla.into_body(), 100_000)
                 .await
@@ -1064,9 +1131,25 @@ mod pruebas {
         .unwrap();
         assert!(
             html.contains("name=\"documento\"")
+                && html.contains("id=\"suscripcion-dialogo\"")
+                && html.contains("Vista de solo lectura")
                 && !html.contains("name=\"razon_social\"")
                 && !html.contains("Configurar registro y planes")
         );
+        let rutas = Router::new()
+            .route("/clientes", get(|| async { StatusCode::OK }).post(|| async { StatusCode::OK }))
+            .route_layer(axum::middleware::from_fn_with_state(estado.clone(), limitar_operacion))
+            .into_service();
+        async fn pedir<S>(mut rutas: S, peticion: Request) -> Response
+        where S: axum::ServiceExt<Request, Response=Response, Error=std::convert::Infallible> {
+            std::future::poll_fn(|cx| rutas.poll_ready(cx)).await.unwrap();
+            rutas.call(peticion).await.unwrap()
+        }
+        for (metodo, codigo) in [("GET", StatusCode::SEE_OTHER), ("POST", StatusCode::FORBIDDEN)] {
+            let mut peticion = Request::builder().method(metodo).uri("/clientes").body(Body::empty()).unwrap();
+            *peticion.headers_mut() = h.clone();
+            assert_eq!(pedir(rutas.clone(), peticion).await.status(), codigo);
+        }
         for esperado in ["Profesional de prueba", "Hasta 5 usuarios", "200 documentos electrónicos por mes", &opcion.nombre] {
             assert!(html.contains(esperado), "{esperado}");
         }

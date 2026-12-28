@@ -344,7 +344,19 @@ impl Cuenta {
                 .and_then(|o| o.padre);
             opciones.push(Opcion { id:4_294_967_006, padre, nombre:"Planificación financiera".into(), ruta:Some("contabilidad.reportes.planificacion-financiera".into()), icono:Some("bi-graph-up-arrow".into()), solo_administrador:false });
         }
-        if !administrador
+        let alcance = if let Some(empresa) = self.empresa
+            && let Some(prueba) = crate::modulos::saas::prueba::activa(db, empresa.id)?
+        {
+            prueba.alcance(db)?
+        } else {
+            None
+        };
+        if let Some(alcance) = &alcance {
+            opciones.retain(|opcion| opcion.ruta.as_deref().is_none_or(|ruta| {
+                aplicacion::ruta_nativa(ruta).is_some_and(|destino| alcance.permite(destino))
+            }));
+        }
+        if alcance.is_some() || !administrador
             || self
                 .empresa
                 .is_some_and(|e| e.configuracion_inicial_pendiente)

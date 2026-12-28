@@ -286,6 +286,8 @@ fn enviar_local(
             }
         }
         firma::validar_xml(&configuracion.raiz_proyecto, FACTURA.xml, firmado, true)?;
+        crate::modulos::saas::prueba::reservar_documento(tx, ambito.empresa, &d.clave)?
+            .map_err(Error::Conflicto)?;
         let recepcion = sri::transmitir(
             &d.clave,
             firmado,

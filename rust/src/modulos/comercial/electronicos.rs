@@ -1017,6 +1017,8 @@ async fn accion_documento(estado:Estado,headers:HeaderMap,tipo:String,id:u64,acc
                 Err(error) => return Err(error),
             }
             let firmado = d.firmado.as_deref().ok_or(Error::Base)?;
+            crate::modulos::saas::prueba::reservar_documento(db, s.empresa, &d.clave)?
+                .map_err(Error::Conflicto)?;
             let mut recepcion = sri::transmitir(&d.clave,firmado,#[cfg(test)] configuracion.sri_simulado.as_deref());
             if let Some(mut consulta) = consulta {
                 consulta.intercambios.append(&mut recepcion.intercambios);

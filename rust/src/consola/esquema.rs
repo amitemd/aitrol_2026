@@ -2255,7 +2255,6 @@ mod pruebas {
         let esquema = Esquema::cargar().unwrap();
         let anterior = Estado::leer(&mut db, &esquema).unwrap();
         assert_eq!(anterior.faltantes, esquema.textos("migraciones")[147..]);
-        assert_eq!(anterior.faltantes.len(), 1);
         let totales = |db: &mut Conexion| {
             db.exec_first::<(u64, u64), _>(
                 "SELECT (SELECT COUNT(*) FROM saas_planes),(SELECT COUNT(*) FROM saas_pagos)",
@@ -2278,6 +2277,59 @@ mod pruebas {
             (),
         ).unwrap().unwrap();
         assert_eq!(heredados, previos);
+    }
+
+    #[test]
+    #[ignore = "requiere PostgreSQL aitrol_pruebas descartable en la revisión 148"]
+    fn actualiza_transferencias_y_conserva_ordenes_previas() {
+        let perfil = PathBuf::from(env::var_os("AITROL_PRUEBA_PERFIL_ESQUEMA").unwrap());
+        let config = nativo::leer_perfil(&perfil).unwrap();
+        assert_eq!(config["DB_HOST"], "127.0.0.1");
+        assert_eq!(config["DB_DATABASE"], "aitrol_pruebas");
+        let mut db = Conexion::abrir(nativo::configurar_base(&config).unwrap()).unwrap();
+        let esquema = Esquema::cargar().unwrap();
+        let anterior = Estado::leer(&mut db, &esquema).unwrap();
+        assert_eq!(anterior.faltantes, esquema.textos("migraciones")[148..]);
+        let ordenes = |db: &mut Conexion| db.exec::<(String, String, u64), _>(
+            "SELECT referencia,estado,monto FROM saas_pagos ORDER BY id", ()
+        ).unwrap();
+        let previas = ordenes(&mut db);
+        assert!(!previas.is_empty());
+        let opciones = Opciones { aplicar: true, ..Opciones::default() };
+        let (estado, _) = preparar(&mut db, &esquema, &opciones).unwrap();
+        assert!(estado.completo());
+        assert_eq!(estado.fisico, anterior.fisico);
+        assert_eq!(ordenes(&mut db), previas);
+        assert_eq!(db.exec_first::<u64, _>("SELECT COUNT(*) FROM saas_prueba_documentos", ()).unwrap(), Some(0));
+    }
+
+    #[test]
+    #[ignore = "requiere PostgreSQL aitrol_pruebas descartable en la revisión 149"]
+    fn actualiza_banco_receptor_y_conserva_transferencias() {
+        let perfil = PathBuf::from(env::var_os("AITROL_PRUEBA_PERFIL_ESQUEMA").unwrap());
+        let config = nativo::leer_perfil(&perfil).unwrap();
+        assert_eq!(config["DB_HOST"], "127.0.0.1");
+        assert_eq!(config["DB_DATABASE"], "aitrol_pruebas");
+        let mut db = Conexion::abrir(nativo::configurar_base(&config).unwrap()).unwrap();
+        let esquema = Esquema::cargar().unwrap();
+        let anterior = Estado::leer(&mut db, &esquema).unwrap();
+        assert_eq!(anterior.faltantes, esquema.textos("migraciones")[149..]);
+        let transferencias = |db: &mut Conexion| db.exec::<(u64, String, String), _>(
+            "SELECT id,estado,referencia_transferencia FROM saas_pagos WHERE modo='transfer' ORDER BY id",
+            (),
+        ).unwrap();
+        let anteriores = transferencias(&mut db);
+        assert!(!anteriores.is_empty());
+        let opciones = Opciones { aplicar: true, ..Opciones::default() };
+        let (estado, _) = preparar(&mut db, &esquema, &opciones).unwrap();
+        assert!(estado.completo());
+        assert_eq!(estado.fisico, anterior.fisico);
+        assert_eq!(transferencias(&mut db), anteriores);
+        let sin_banco = db.exec_first::<u64, _>(
+            "SELECT COUNT(*) FROM saas_pagos WHERE modo='transfer' AND id_banco_receptor IS NULL",
+            (),
+        ).unwrap();
+        assert_eq!(sin_banco, Some(anteriores.len() as u64));
     }
 
     #[test]

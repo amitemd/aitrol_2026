@@ -1,0 +1,174 @@
+use std::collections::{HashMap, HashSet};
+
+use crate::{modulos::panel::ruta_nativa, persistencia::Consulta};
+
+use super::planes::Condiciones;
+
+pub(crate) struct Prueba {
+    pago: u64,
+    pub(crate) hasta: String,
+    condiciones: Condiciones,
+}
+
+pub(crate) fn activa(db: &mut impl Consulta, empresa: u64) -> mysql::Result<Option<Prueba>> {
+    if !crate::modulos::panel::infraestructura::existe(db, "saas_pagos", Some("prueba_hasta"))? {
+        return Ok(None);
+    }
+    Ok(db.exec_first::<(u64, String, Option<String>), _>(
+        "SELECT p.id,TO_CHAR(TO_TIMESTAMP(p.prueba_hasta) AT TIME ZONE 'America/Guayaquil','DD/MM/YYYY HH24:MI'),p.condiciones_plan
+         FROM saas_empresas s JOIN saas_pagos p ON p.id_saas_empresa=s.id
+         WHERE s.id_empresa=? AND (s.vence_el IS NULL OR s.vence_el<=CAST(CURRENT_TIMESTAMP AT TIME ZONE 'America/Guayaquil' AS DATE))
+         AND p.modo='transfer' AND p.estado='transferencia' AND p.prueba_hasta>EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)
+         ORDER BY p.id DESC LIMIT 1",
+        (empresa,),
+    )?.map(|(pago, hasta, condiciones)| Prueba { pago, hasta, condiciones: Condiciones::leer(condiciones.as_deref()) }))
+}
+
+pub(crate) fn puede_habilitar_usuario(db: &mut impl Consulta, empresa: u64) -> mysql::Result<bool> {
+    let limite = activa(db, empresa)?.and_then(|prueba| prueba.condiciones.usuarios);
+    let Some(limite) = limite else {
+        return Ok(true);
+    };
+    let activos = db
+        .exec_first::<u64, _>(
+            "SELECT COUNT(*) FROM users WHERE id_empresa=? AND activo",
+            (empresa,),
+        )?
+        .unwrap_or(0);
+    Ok(activos < u64::from(limite))
+}
+
+pub(crate) fn reservar_documento(
+    db: &mut impl Consulta,
+    empresa: u64,
+    clave: &str,
+) -> mysql::Result<Result<(), &'static str>> {
+    let Some(prueba) = activa(db, empresa)? else {
+        return Ok(Ok(()));
+    };
+    if clave.as_bytes().get(23) != Some(&b'1') {
+        return Ok(Err(
+            "Durante el acceso temporal solo puedes enviar comprobantes al SRI en ambiente de pruebas.",
+        ));
+    }
+    let Some(limite) = prueba.condiciones.documentos else {
+        return Ok(Ok(()));
+    };
+    db.exec_first::<u64, _>(
+        "SELECT id FROM saas_pagos WHERE id=? FOR UPDATE",
+        (prueba.pago,),
+    )?;
+    if db.exec_first::<bool, _>(
+        "SELECT EXISTS(SELECT 1 FROM saas_prueba_documentos WHERE id_pago=? AND clave_acceso=?)",
+        (prueba.pago, clave),
+    )?.unwrap_or(false) {
+        return Ok(Ok(()));
+    }
+    let usados = db
+        .exec_first::<u64, _>(
+            "SELECT COUNT(*) FROM saas_prueba_documentos WHERE id_pago=?",
+            (prueba.pago,),
+        )?
+        .unwrap_or(0);
+    if usados >= u64::from(limite) {
+        return Ok(Err(
+            "Alcanzaste el cupo de documentos electrónicos del plan durante la prueba.",
+        ));
+    }
+    db.exec_drop(
+        "INSERT INTO saas_prueba_documentos (id_pago,clave_acceso) VALUES (?,?)",
+        (prueba.pago, clave),
+    )?;
+    Ok(Ok(()))
+}
+
+pub(crate) struct Alcance {
+    permitidas: Vec<(String, bool)>,
+}
+
+impl Prueba {
+    pub(crate) fn alcance(&self, db: &mut impl Consulta) -> mysql::Result<Option<Alcance>> {
+        let Some(opciones) = &self.condiciones.opciones else {
+            return Ok(None);
+        };
+        let elegidas: HashSet<_> = opciones.iter().map(|(id, _)| *id).collect();
+        let menu = db.exec::<(u64, Option<u64>, Option<String>), _>(
+            "SELECT id,padre_id,ruta FROM menu WHERE activo",
+            (),
+        )?;
+        let padres: HashMap<_, _> = menu.iter().map(|(id, padre, _)| (*id, *padre)).collect();
+        let mut permitidas = Vec::new();
+        for (id, _, ruta) in menu {
+            let Some(ruta) = ruta
+                .as_deref()
+                .and_then(ruta_nativa)
+                .filter(|ruta| *ruta != "/")
+            else {
+                continue;
+            };
+            let mut actual = Some(id);
+            let mut incluida = false;
+            for _ in 0..padres.len() {
+                let Some(id) = actual else { break };
+                if elegidas.contains(&id) {
+                    incluida = true;
+                    break;
+                }
+                actual = padres.get(&id).copied().flatten();
+            }
+            permitidas.push((ruta.to_owned(), incluida));
+        }
+        Ok(Some(Alcance { permitidas }))
+    }
+}
+
+impl Alcance {
+    pub(crate) fn permite(&self, ruta: &str) -> bool {
+        if matches!(
+            ruta,
+            "/" | "/contexto"
+                | "/configuraciones/contexto-operativo"
+                | "/cuenta/foto"
+                | "/panel/preferencias"
+                | "/dashboard/preferencias"
+                | "/menu/preferencias"
+                | "/configuracion/importaciones"
+                | "/configuraciones/importaciones"
+                | "/configuracion/importaciones/preparar"
+                | "/configuracion/importaciones/finalizar"
+                | "/configuraciones/importaciones/finalizar"
+        ) || ruta
+            .strip_prefix("/configuracion/importaciones/")
+            .and_then(crate::modulos::configuracion::Paso::desde)
+            .is_some()
+        {
+            return true;
+        }
+        self.permitidas
+            .iter()
+            .filter(|(destino, _)| {
+                ruta == destino
+                    || ruta
+                        .strip_prefix(destino)
+                        .is_some_and(|resto| resto.starts_with('/'))
+            })
+            .max_by_key(|(destino, incluida)| (destino.len(), *incluida))
+            .is_some_and(|(_, incluida)| *incluida)
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn una_ruta_hija_expresa_prevalece_sobre_el_modulo() {
+        let alcance = Alcance {
+            permitidas: vec![("/clientes".into(), true), ("/clientes/crm".into(), false)],
+        };
+        assert!(alcance.permite("/clientes/7/editar"));
+        assert!(alcance.permite("/configuracion/importaciones/finalizar"));
+        assert!(!alcance.permite("/clientes/crm/agenda"));
+        assert!(!alcance.permite("/clientess"));
+    }
+}

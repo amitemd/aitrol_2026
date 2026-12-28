@@ -1,5 +1,17 @@
 # Estado de la migración
 
+## Panel previo, PayPhone y transferencias bancarias
+
+Una cuenta sin empresa contratada, o con la suscripción vencida, conserva un panel de solo lectura. El diálogo de contratación reutiliza la selección de planes y la pasarela nativa. Los módulos operativos quedan protegidos en el servidor. El superadministrador puede comprobar la API de la pasarela PayPhone, el ambiente y el retorno anunciado sin crear una orden de pago. Esa consulta no verifica las credenciales del comercio ante PayPhone.
+
+La revisión 149 registra la referencia bancaria, el comprobante, el límite de acceso y la revisión manual. El plazo empieza con el comprobante y dura 36 horas o 72 los viernes, según la zona horaria de Ecuador. Durante ese plazo se aplican los módulos y los cupos de usuarios activos y envíos electrónicos del plan. Los envíos al SRI en esa modalidad solo utilizan el ambiente de pruebas. Al confirmar el abono, el superadministrador activa la vigencia comercial sin volver a crear la empresa.
+
+Desde la revisión 150, el superadministrador configura la cuenta receptora en Registro y planes. El banco, titular, tipo, número y disponibilidad se guardan en PostgreSQL y se aplican al abrir el formulario de una nueva transferencia. Las órdenes registran la versión de la cuenta que vio el cliente y la revisión bancaria muestra el banco y los últimos cuatro dígitos. El cambio no requiere reiniciar Rust.
+
+Se verificaron en PostgreSQL 18.7 la instalación desde cero, la actualización desde la revisión 149 y la conservación de sus comprobantes. La prueba integrada confirmó el permiso de superadministración, el rechazo de un número inválido y de una edición desactualizada, la aplicación inmediata y el vínculo de una transferencia en curso con la cuenta mostrada originalmente. También aprobaron las 182 pruebas ordinarias y el flujo de PayPhone simulado.
+
+Aprobaron 182 pruebas ordinarias de Rust. En PostgreSQL 18.7 descartable se comprobaron la instalación inicial, la actualización desde la revisión 148 con órdenes previas, el panel de solo lectura, PayPhone simulado, la carga y descarga autorizada del comprobante, los límites de la prueba y la activación por revisión bancaria. También aprobaron el alta de una empresa adicional y la renovación con los medios ya existentes.
+
 ## Configuración de planes comerciales
 
 El superadministrador puede crear y editar planes desde `/registro/planes`. Cada plan tiene nombre, vigencia mensual o anual, precio en USD, cupo de usuarios y de documentos electrónicos por vigencia, y una selección de módulos y submódulos del menú. Los límites en blanco se muestran como ilimitados. El límite de cero documentos corresponde a un plan sin documentos electrónicos. Los clientes ven las condiciones en el alta y la renovación. La orden conserva los datos que vio el cliente al contratar y el historial muestra esa versión.
