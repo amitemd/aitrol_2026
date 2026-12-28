@@ -132,6 +132,19 @@ pub(super) fn retorno(idioma: &str, _referencia: Option<&str>) -> Html<String> {
     )
 }
 
+pub(super) fn abrir_payphone(idioma: &str, url: &str) -> Html<String> {
+    acceso(
+        idioma,
+        "Abriendo PayPhone",
+        &format!(
+            r#"<p>Si el pago no se abre automáticamente, usa el botón para continuar.</p>
+            <a class="btn btn-primary access-button" href="{}" target="_top" data-payphone-continuar>Continuar a PayPhone</a>
+            <script src="/suscripcion-payphone.js" defer></script>"#,
+            e(url),
+        ),
+    )
+}
+
 pub(super) fn dinero(n: u64) -> String {
     format!("{}.{:02}", n / 100, n % 100)
 }
@@ -221,8 +234,18 @@ pub(super) fn formulario_pago_pendiente(p: &Pago) -> String {
     }
     let mut condiciones = String::new();
     mostrar_condiciones(&mut condiciones, &p.condiciones, p.meses);
+    let estado = match p.estado.as_str() {
+        "created" => "Tu orden está lista. Abre PayPhone para completar el pago.",
+        "preparing" | "pending" | "review" => "El pago todavía está pendiente de confirmación.",
+        _ => "",
+    };
+    let aviso = if estado.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<p class="small text-body-secondary mt-3 mb-0" role="status">{estado}</p>"#)
+    };
     format!(
-            r#"<div class="suscripcion-resumen"><p class="suscripcion-importe"><strong>Plan {}</strong> <span><strong>USD {}</strong> / {}</span></p>{condiciones}</div>
+            r#"<div class="suscripcion-resumen"><p class="suscripcion-importe"><strong>Plan {}</strong> <span><strong>USD {}</strong> / {}</span></p>{condiciones}</div>{aviso}
             <div class="suscripcion-acciones d-grid gap-2 mt-3"><form method="post" action="/registro/pagos/{}/iniciar" class="access-form"><button class="btn btn-primary w-100 access-button"><i class="bi bi-credit-card me-2" aria-hidden="true"></i>Continuar a PayPhone</button></form><form method="post" action="/registro/pagos/{}/consultar"><button class="btn btn-outline-primary w-100">Ya pagué, comprobar pago</button></form></div>"#,
             e(p.condiciones.nombre(p.meses)),
             dinero(p.monto),

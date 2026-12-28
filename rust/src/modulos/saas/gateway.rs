@@ -25,6 +25,7 @@ pub(super) enum Error {
     Servicio,
     Inconsistente,
     Ambiente,
+    Dominio,
 }
 
 impl Configuracion {
@@ -179,6 +180,9 @@ impl Configuracion {
             || d["demo"] != (self.modo != "live")
         {
             return Err(Error::Ambiente);
+        }
+        if d["response_url"] != format!("{}/return", self.origen) {
+            return Err(Error::Dominio);
         }
         Ok(d["return_configured"] == true)
     }

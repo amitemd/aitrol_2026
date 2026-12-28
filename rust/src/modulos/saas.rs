@@ -63,6 +63,9 @@ impl Error {
             Self::Pasarela(gateway::Error::Ambiente) => {
                 "El ambiente de la pasarela cambió. Consulta el intento original antes de volver a pagar."
             }
+            Self::Pasarela(gateway::Error::Dominio) => {
+                "El dominio configurado en Aitrol no coincide con el dominio de cobro de la pasarela."
+            }
             Self::Pasarela(gateway::Error::Inconsistente) => {
                 "La respuesta de la pasarela no corresponde a tu pedido. El pago requiere revisión."
             }
@@ -441,10 +444,10 @@ async fn nueva_empresa(State(estado): State<Estado>, h: HeaderMap, req: Request)
         Ok(d) => d,
         Err(r) => return r,
     };
-    atender(estado, h, true, move |db, c, estado, _| {
+    atender(estado, h, true, move |db, c, estado, idioma| {
         estado.registro.verificar_integracion()?;
         let id = datos::solicitar_compra(db, c, &d, estado.registro.modo())?;
-        procesar_pago(db, c, estado, id, true)
+        procesar_pago(db, c, estado, id, true, idioma)
     })
     .await
 }
@@ -462,7 +465,7 @@ async fn renovar(
         Ok(d) => d,
         Err(r) => return r,
     };
-    atender(estado, h, true, move |db, c, estado, _| {
+    atender(estado, h, true, move |db, c, estado, idioma| {
         estado.registro.verificar_integracion()?;
         let pago = datos::renovar(
             db,
@@ -471,7 +474,7 @@ async fn renovar(
             d.get("plan").map_or("", String::as_str),
             estado.registro.modo(),
         )?;
-        procesar_pago(db, c, estado, pago, true)
+        procesar_pago(db, c, estado, pago, true, idioma)
     })
     .await
 }
@@ -480,8 +483,8 @@ async fn iniciar_pago(State(estado): State<Estado>, h: HeaderMap, Path(id): Path
     if let Err(r) = origen(&estado, &h) {
         return r;
     }
-    atender(estado, h, true, move |db, c, estado, _| {
-        procesar_pago(db, c, estado, id, true)
+    atender(estado, h, true, move |db, c, estado, idioma| {
+        procesar_pago(db, c, estado, id, true, idioma)
     })
     .await
 }
@@ -494,8 +497,8 @@ async fn consultar_pago(
     if let Err(r) = origen(&estado, &h) {
         return r;
     }
-    atender(estado, h, true, move |db, c, estado, _| {
-        procesar_pago(db, c, estado, id, false)
+    atender(estado, h, true, move |db, c, estado, idioma| {
+        procesar_pago(db, c, estado, id, false, idioma)
     })
     .await
 }
@@ -506,6 +509,7 @@ fn procesar_pago(
     estado: &Estado,
     id: u64,
     iniciar: bool,
+    idioma: &str,
 ) -> Result<Response, Error> {
     let p = datos::reservar_consulta(db, c, id)?;
     if p.modo == "transfer" {
@@ -525,10 +529,8 @@ fn procesar_pago(
         if datos::pago(db, c, id)?.estado == "pagado" {
             return Ok(Redirect::to(&format!("/registro/completar/{id}")).into_response());
         }
-        if iniciar {
-            if let Some(url) = r.url {
-                return Ok(Redirect::to(&url).into_response());
-            }
+        if iniciar && let Some(url) = r.url {
+            return Ok(vista::abrir_payphone(idioma, &url).into_response());
         }
     }
     Ok(redirigir())
@@ -556,9 +558,9 @@ async fn resultado(
     let Some(referencia) = referencia else {
         return redirigir();
     };
-    atender(estado, h, true, move |db, c, estado, _| {
+    atender(estado, h, true, move |db, c, estado, idioma| {
         let p = datos::pago_referencia(db, c, &referencia)?;
-        procesar_pago(db, c, estado, p.id, false)
+        procesar_pago(db, c, estado, p.id, false, idioma)
     })
     .await
 }
@@ -635,6 +637,8 @@ async fn comprobar_payphone(State(estado): State<Estado>, h: HeaderMap) -> Respo
                 ("warning", "La pasarela aceptó la conexión en producción. El retorno a Aitrol sigue pendiente de configurar."),
             Ok(_) => ("warning", "La conexión funciona en pruebas. Para cobrar, habilita el ambiente de producción."),
             Err(gateway::Error::Ambiente) => ("warning", "El ambiente, proveedor o moneda de la pasarela no coincide con la configuración."),
+            Err(gateway::Error::Dominio) =>
+                ("danger", "AITROL_PASARELA_URL debe coincidir con BASE_URL de la pasarela."),
             Err(_) => ("danger", "La pasarela no aceptó la conexión. Revisa la URL, el token del servidor y la conectividad."),
         };
         Ok(vista::planes(
@@ -866,6 +870,12 @@ mod pruebas {
     #[test]
     fn pasarela_exige_coincidencia_de_orden_y_ambiente() {
         let mut config = pasarela();
+        config.simulador = Some(std::sync::Arc::new(|metodo, ruta, _| {
+            assert_eq!((metodo, ruta), ("GET", "/api/v1/integration"));
+            (200, json!({"mode":"live","provider":"payphone","currency":"USD","demo":false,
+                "mode_matches":true,"response_url":"https://otra.example.invalid/return"}))
+        }));
+        assert_eq!(config.verificar_integracion(), Err(gateway::Error::Dominio));
         let p = datos::Pago {
             id: 1,
             solicitud: 1,
@@ -974,7 +984,8 @@ mod pruebas {
             if ruta == "/api/v1/integration" {
                 return (
                     200,
-                    json!({"mode":"live","mode_matches":true,"provider":"payphone","currency":"USD","demo":false,"return_configured":true}),
+                    json!({"mode":"live","mode_matches":true,"provider":"payphone","currency":"USD","demo":false,
+                        "response_url":"https://registro.example.invalid/return","return_configured":true}),
                 );
             }
             if metodo == "GET" && ruta.contains("/reference/") {
@@ -1169,11 +1180,11 @@ mod pruebas {
             form(format!("plan={codigo_plan}&documento=0923456789")),
         )
         .await;
-        assert_eq!(pago.status(), StatusCode::SEE_OTHER);
-        assert_eq!(
-            pago.headers()[header::LOCATION],
-            "https://registro.example.invalid/pay/00000000000000000000000000000007"
-        );
+        assert_eq!(pago.status(), StatusCode::OK);
+        assert!(!pago.headers().contains_key(header::LOCATION));
+        let entrega = String::from_utf8(to_bytes(pago.into_body(), 100_000).await.unwrap().to_vec()).unwrap();
+        assert!(entrega.contains(r#"href="https://registro.example.invalid/pay/00000000000000000000000000000007" target="_top" data-payphone-continuar"#));
+        assert!(entrega.contains(r#"src="/suscripcion-payphone.js""#));
         let referencia = orden.lock().unwrap().as_ref().unwrap()["reference"]
             .as_str()
             .unwrap()
