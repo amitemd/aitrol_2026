@@ -112,6 +112,21 @@ pub fn shell(
     activa: &str,
     contenido: &str,
 ) -> Html<String> {
+    renderizar_shell(c, idioma, titulo, activa, contenido, false)
+}
+
+pub(crate) fn shell_suscripcion(c: &Cabecera, idioma: &str, contenido: &str) -> Html<String> {
+    renderizar_shell(c, idioma, "Panel general", "dashboard", contenido, true)
+}
+
+fn renderizar_shell(
+    c: &Cabecera,
+    idioma: &str,
+    titulo: &str,
+    activa: &str,
+    contenido: &str,
+    vista_previa: bool,
+) -> Html<String> {
     let iniciales: String = c
         .nombre
         .split_whitespace()
@@ -129,7 +144,7 @@ pub fn shell(
         write!(idiomas, r#"<button class="dropdown-item aitrol-profile-locale" type="submit" name="idioma" value="{codigo}" {activo}>{}</button>"#, e(nombre)).unwrap();
     }
     let mut navegacion = String::new();
-    menu(c, None, activa, idioma, &mut navegacion);
+    menu(c, None, activa, idioma, &mut navegacion, vista_previa);
     let mut accesos_formularios = String::new();
     let mut flotantes = String::new();
     let mut hay_modales = false;
@@ -235,6 +250,13 @@ pub fn shell(
     }
     let valores = [
         ("estilos_base", ESTILOS_BASE.to_owned()),
+        ("clase_panel", if vista_previa { " suscripcion-panel" } else { "" }.into()),
+        ("recursos_panel", if vista_previa {
+            r#"<link rel="stylesheet" href="/suscripcion-panel.css?v=panel-erp"><script src="/suscripcion-panel.js?v=panel-erp" defer></script>"#
+        } else { "" }.into()),
+        ("auditoria_workspace", if vista_previa { "" } else {
+            r#"data-workspace-audit="/auditoria/navegacion" data-workspace-csrf="""#
+        }.into()),
         ("accesos_clinicos", accesos_clinicos),
         ("clave_espacio", e(&c.clave_espacio)),
         ("ruta_activa", e(activa)),
@@ -369,7 +391,7 @@ fn contexto(c: &Cabecera) -> String {
     )
 }
 
-fn menu(c: &Cabecera, padre: Option<u64>, activa: &str, idioma: &str, html: &mut String) {
+fn menu(c: &Cabecera, padre: Option<u64>, activa: &str, idioma: &str, html: &mut String, vista_previa: bool) {
     for opcion in c.menu.iter().filter(|o| o.padre == padre) {
         let raiz = padre.is_none();
         let movible = raiz && c.ordenar_menu;
@@ -393,27 +415,36 @@ fn menu(c: &Cabecera, padre: Option<u64>, activa: &str, idioma: &str, html: &mut
             ""
         };
         let etiqueta = texto(idioma, &opcion.nombre);
-        let destino = match opcion
-            .ruta
-            .as_deref()
-            .and_then(|clave| ruta_nativa(clave).map(|url| (clave, url)))
-        {
-            Some((clave, url)) => format!(
-                r#"href="{url}" data-workspace-link="{}" data-workspace-label="{etiqueta}""#,
-                e(clave)
-            ),
-            None if hijos => format!(r##"href="#" aria-expanded="{abierto}""##),
-            None if opcion.ruta.is_some() => PENDIENTE.to_owned(),
-            None => String::new(),
+        let bloqueado = vista_previa && !seleccionado;
+        let destino = if bloqueado {
+            r#"role="link" aria-disabled="true" title="Disponible al activar la suscripción""#.to_owned()
+        } else {
+            match opcion
+                .ruta
+                .as_deref()
+                .and_then(|clave| ruta_nativa(clave).map(|url| (clave, url)))
+            {
+                Some((clave, url)) => format!(
+                    r#"href="{url}" data-workspace-link="{}" data-workspace-label="{etiqueta}""#,
+                    e(clave)
+                ),
+                None if hijos => format!(r##"href="#" aria-expanded="{abierto}""##),
+                None if opcion.ruta.is_some() => PENDIENTE.to_owned(),
+                None => String::new(),
+            }
         };
-        let tag = if opcion.ruta.is_some() || hijos {
+        let tag = if bloqueado {
+            "span"
+        } else if opcion.ruta.is_some() || hijos {
             "a"
         } else {
             "div"
         };
         let icono = e(opcion.icono.as_deref().unwrap_or("bi-circle"));
         let nombre = etiqueta;
-        let flecha = if hijos {
+        let flecha = if bloqueado {
+            r#"<i class="nav-arrow bi bi-lock" aria-hidden="true"></i>"#
+        } else if hijos {
             r#"<i class="nav-arrow bi bi-chevron-right" aria-hidden="true"></i>"#
         } else {
             ""
@@ -429,9 +460,9 @@ fn menu(c: &Cabecera, padre: Option<u64>, activa: &str, idioma: &str, html: &mut
             ""
         };
         write!(html, r#"<{tag} class="nav-link{activo}" {destino}{mover}{ruta}>{asa}<i class="nav-icon bi {icono}" aria-hidden="true"></i><p class="text-wrap text-break">{nombre} {flecha}</p></{tag}>"#).unwrap();
-        if hijos {
+        if hijos && !vista_previa {
             html.push_str(r#"<ul class="nav nav-treeview">"#);
-            menu(c, Some(opcion.id), activa, idioma, html);
+            menu(c, Some(opcion.id), activa, idioma, html, vista_previa);
             html.push_str("</ul>");
         }
         html.push_str("</li>");
@@ -439,6 +470,44 @@ fn menu(c: &Cabecera, padre: Option<u64>, activa: &str, idioma: &str, html: &mut
 }
 
 pub fn dashboard(c: &Cabecera, d: &Datos, idioma: &str) -> String {
+    renderizar_dashboard(c, d, idioma, None)
+}
+
+pub(crate) fn dashboard_suscripcion(c: &Cabecera, idioma: &str, accion: &str) -> String {
+    let indicadores = [
+        ("ventas", "Ventas netas", "bi-cart-check"),
+        ("compras", "Compras netas", "bi-bag-check"),
+        ("bancos", "Caja y bancos", "bi-bank"),
+        ("cobrar", "Cartera vencida", "bi-receipt"),
+        ("pagar", "Cuentas por pagar", "bi-wallet2"),
+    ]
+    .into_iter()
+    .map(|(id, titulo, icono)| Indicador {
+        id,
+        titulo,
+        icono,
+        valores: Vec::new(),
+        destino: None,
+        nota: c.periodo.to_string(),
+    })
+    .collect();
+    let series = [("ventas", "Ventas netas"), ("compras", "Compras netas")]
+        .into_iter()
+        .map(|(id, titulo)| json!({ "id": id, "titulo": texto(idioma, titulo), "valores": [] }))
+        .collect();
+    let datos = Datos {
+        preferencias: json!({ "distribucion": orden(), "grafico": GRAFICO_INICIAL }),
+        personalizable: false,
+        indicadores,
+        series,
+        alertas: Vec::new(),
+        accesos: Vec::new(),
+        productos: Some(Vec::new()),
+    };
+    renderizar_dashboard(c, &datos, idioma, Some(accion))
+}
+
+fn renderizar_dashboard(c: &Cabecera, d: &Datos, idioma: &str, accion_suscripcion: Option<&str>) -> String {
     let mut html = String::new();
     let t = |s| texto(idioma, s);
     let meses = [
@@ -455,13 +524,21 @@ pub fn dashboard(c: &Cabecera, d: &Datos, idioma: &str) -> String {
     };
     let sucursal = e(c.sucursal_nombre().unwrap_or("Selecciona una sucursal"));
     let periodo = c.periodo;
+    let contexto = if accion_suscripcion.is_some() {
+        t("Vista de solo lectura")
+    } else {
+        format!(r#"{sucursal} <span aria-hidden="true">·</span> {} {periodo}"#, t("Período"))
+    };
     write!(html, r#"<div class="app-content dashboard-admin" data-admin-dashboard data-preferences="{preferencias}"
         data-default-order="{orden}" data-default-chart="{GRAFICO_INICIAL}" data-chart="{chart}" data-save-url="{guardar}" data-csrf=""
         data-saved="Preferencias guardadas." data-save-error="No se pudieron guardar las preferencias. Inténtalo de nuevo."
         data-chart-error="No se pudo cargar el gráfico." data-moved="Orden actualizado.">
         <div class="container-fluid"><header class="dashboard-heading">
-        <div><h1>{}</h1><p>{sucursal} <span aria-hidden="true">·</span> {} {periodo}</p></div>"#,
-        t("Panel general"), t("Período")).unwrap();
+        <div><h1>{}</h1><p>{contexto}</p></div>"#,
+        t("Panel general")).unwrap();
+    if let Some(accion) = accion_suscripcion {
+        write!(html, r#"<button class="btn btn-outline-primary" type="button" data-suscripcion-abrir aria-haspopup="dialog" aria-controls="suscripcion-dialogo"><i class="bi bi-credit-card me-2" aria-hidden="true"></i>{}</button>"#, e(accion)).unwrap();
+    }
     let mover = if d.personalizable {
         html.push_str(r#"<div class="dashboard-tools">
             <button type="button" class="btn btn-outline-primary" data-dashboard-edit aria-expanded="false"><i class="bi bi-sliders2" aria-hidden="true"></i> Personalizar</button>
@@ -475,7 +552,11 @@ pub fn dashboard(c: &Cabecera, d: &Datos, idioma: &str) -> String {
         ""
     };
     html.push_str(r#"</header><p class="dashboard-status text-body-secondary small" data-dashboard-status role="status"></p>"#);
-    guia_primeros_pasos(&mut html, d, idioma);
+    if accion_suscripcion.is_some() {
+        html.push_str(r#"<details class="dashboard-card p-3 mb-3"><summary class="fw-semibold">Primeros pasos</summary><p class="text-body-secondary mt-2 mb-0">Activa tu plan para configurar tu empresa y empezar a registrar tus movimientos.</p></details>"#);
+    } else {
+        guia_primeros_pasos(&mut html, d, idioma);
+    }
     html.push_str(r#"<section class="dashboard-metrics" data-dashboard-lane="indicadores" aria-label="Indicadores">"#);
     if let Some(ids) = d.preferencias["distribucion"]["indicadores"].as_array() {
         for id in ids.iter().filter_map(|v| v.as_str()) {
@@ -499,7 +580,7 @@ pub fn dashboard(c: &Cabecera, d: &Datos, idioma: &str) -> String {
             write!(html, r#"<article class="dashboard-card dashboard-panel" data-dashboard-card="{id}">
                 <header class="dashboard-panel-heading"><h2><i class="bi {icono}" aria-hidden="true"></i> {}</h2>
                 <div class="dashboard-tools">"#, t(titulo)).unwrap();
-            if id == "tendencia" {
+            if id == "tendencia" && accion_suscripcion.is_none() {
                 write!(html, r#"<select class="form-select form-select-sm" data-dashboard-chart-type data-select2-notificar
                     data-select2-url="/selectores/graficos" data-select2-min="0" data-select2-width="110px"
                     data-grafico-inicial-etiqueta="{}" aria-label="Tipo de gráfico">"#, e(&t("Área"))).unwrap();

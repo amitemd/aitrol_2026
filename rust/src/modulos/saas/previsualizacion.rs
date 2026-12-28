@@ -8,7 +8,7 @@ use axum::{
 };
 
 use crate::{
-    modulos::panel::presentacion::ESTILOS_BASE,
+    modulos::panel::{Cabecera, Opcion, infraestructura, presentacion},
     nativo::{self, Estado},
     persistencia::{Conexion, Consulta},
     vista_acceso::escapar as e,
@@ -78,7 +78,10 @@ pub(crate) fn panel_previo(
         return Ok(None);
     };
     let mut respuesta = match opciones_pago(db, estado, usuario, acceso) {
-        Ok((titulo, contenido)) => pagina(titulo, &contenido, idioma).into_response(),
+        Ok((titulo, contenido)) => {
+            let cabecera = cabecera_previa(db, usuario)?;
+            pagina(&cabecera, titulo, &contenido, idioma).into_response()
+        }
         Err(error) => error.respuesta(idioma),
     };
     respuesta.headers_mut().insert(
@@ -86,6 +89,47 @@ pub(crate) fn panel_previo(
         header::HeaderValue::from_static("no-store"),
     );
     Ok(Some(respuesta))
+}
+
+fn cabecera_previa(db: &mut Conexion, usuario: u64) -> mysql::Result<Cabecera> {
+    let (nombre, correo): (String, String) = db
+        .exec_first("SELECT name, email FROM users WHERE id = ? AND activo", (usuario,))?
+        .unwrap_or_default();
+    let (_, anio) = infraestructura::fecha(db)?;
+    let menu = db
+        .exec::<(u64, String, Option<String>, Option<String>), _>(
+            "SELECT id, nombre, ruta, icono FROM menu
+             WHERE activo AND padre_id IS NULL AND NOT solo_administrador ORDER BY orden, id",
+            (),
+        )?
+        .into_iter()
+        .map(|(id, nombre, ruta, icono)| Opcion {
+            id,
+            padre: None,
+            nombre,
+            ruta,
+            icono,
+            solo_administrador: false,
+        })
+        .collect();
+    Ok(Cabecera {
+        clave_espacio: String::new(),
+        ambulatorio: false,
+        hospitalizacion: false,
+        configuracion_inicial_pendiente: false,
+        nombre,
+        correo,
+        tiene_foto: false,
+        administrador: false,
+        empresa: None,
+        sucursales: Vec::new(),
+        sucursal: None,
+        periodo: anio,
+        anio,
+        menu,
+        formularios: Vec::new(),
+        ordenar_menu: false,
+    })
 }
 
 fn opciones_pago(
@@ -167,41 +211,19 @@ fn opciones_pago(
     Ok((titulo, contenido))
 }
 
-fn pagina(titulo: &str, contenido: &str, idioma: &str) -> Html<String> {
-    let mut indicadores = String::new();
-    for (icono, etiqueta) in [
-        ("bi-cart3", "Ventas netas"),
-        ("bi-bag-check", "Compras netas"),
-        ("bi-bank", "Caja y bancos"),
-        ("bi-receipt", "Cartera vencida"),
-        ("bi-wallet2", "Cuentas por pagar"),
-    ] {
-        write!(indicadores, r#"<article class="dashboard-card dashboard-metric"><div class="dashboard-metric-heading"><i class="bi {icono}" aria-hidden="true"></i><h2>{etiqueta}</h2></div><div class="dashboard-value"><span aria-hidden="true">—</span><span class="visually-hidden">Sin datos</span></div></article>"#).unwrap();
-    }
+fn pagina(cabecera: &Cabecera, titulo: &str, contenido: &str, idioma: &str) -> Html<String> {
+    let panel = presentacion::dashboard_suscripcion(cabecera, idioma, titulo);
     let titulo = e(titulo);
-    Html(format!(
-        r#"<!doctype html><html lang="{idioma}"><head>
-    <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Panel general · Aitrol</title><link rel="icon" href="/favicon.ico">{ESTILOS_BASE}
-    <link rel="stylesheet" href="/aitrol-brand.css"><link rel="stylesheet" href="/panel-administrativo.css">
-    <link rel="stylesheet" href="/suscripcion-panel.css"><script src="/suscripcion-panel.js" defer></script>
-    </head><body class="suscripcion-panel bg-body-tertiary">
-    <header class="suscripcion-barra"><div class="container-fluid d-flex align-items-center justify-content-between gap-2">
-        <a class="suscripcion-marca" href="/"><img src="/aitrol-icon.png" width="36" height="36" alt=""><strong>AITROL</strong></a>
-        <form method="post" action="/logout"><button class="btn btn-outline-light btn-sm">Cerrar sesión</button></form>
-    </div></header>
-    <main class="container-fluid suscripcion-contenido">
-        <header class="dashboard-heading"><div><h1>Panel general</h1><p>Vista de solo lectura</p></div>
-        <button class="btn btn-primary" type="button" data-suscripcion-abrir aria-haspopup="dialog" aria-controls="suscripcion-dialogo">{titulo}</button></header>
-        <section class="dashboard-metrics" aria-label="Indicadores">{indicadores}</section>
-        <section class="dashboard-card dashboard-panel suscripcion-evolucion"><header class="dashboard-panel-heading"><h2><i class="bi bi-graph-up me-2" aria-hidden="true"></i>Evolución mensual</h2></header>
-        <div class="suscripcion-grafico"><p class="mb-0">Aquí aparecerán los movimientos de tu empresa.</p></div></section>
-    </main>
-    <dialog id="suscripcion-dialogo" class="suscripcion-dialogo" aria-labelledby="suscripcion-titulo" open>
-        <div class="suscripcion-dialogo-cabecera"><span class="suscripcion-dialogo-icono"><i class="bi bi-credit-card" aria-hidden="true"></i></span>
-        <h2 id="suscripcion-titulo" class="mb-0 fs-4">{titulo}</h2>
-        <form method="dialog" class="ms-auto"><button type="submit" class="btn-close" aria-label="Cerrar" autofocus></button></form></div>
-        <div class="suscripcion-dialogo-cuerpo">{contenido}</div>
-    </dialog></body></html>"#
-    ))
+    let contenido = format!(
+        r#"{panel}
+    <dialog id="suscripcion-dialogo" class="cliente-dialog cliente-dialog-redisenado suscripcion-dialogo" aria-labelledby="suscripcion-titulo" open>
+        <header class="cliente-dialog-cabecera suscripcion-dialogo-cabecera">
+            <span class="clientes-icono" aria-hidden="true"><i class="bi bi-credit-card"></i></span>
+            <h2 id="suscripcion-titulo">{titulo}</h2>
+            <form method="dialog"><button type="submit" class="cliente-dialog-cerrar" aria-label="Cerrar" autofocus><span aria-hidden="true">×</span></button></form>
+        </header>
+        <div class="cliente-dialog-cuerpo suscripcion-dialogo-cuerpo">{contenido}</div>
+    </dialog>"#
+    );
+    presentacion::shell_suscripcion(cabecera, idioma, &contenido)
 }

@@ -1133,6 +1133,16 @@ mod pruebas {
             html.contains("name=\"documento\"")
                 && html.contains("id=\"suscripcion-dialogo\"")
                 && html.contains("Vista de solo lectura")
+                && html.contains("class=\"app-sidebar")
+                && html.contains("data-workspace-tabs")
+                && html.contains("href=\"/adminlte/css/adminlte.min.css\"")
+                && html.contains("href=\"/suscripcion-panel.css?v=panel-erp\"")
+                && html.contains("data-dashboard-card=\"alertas\"")
+                && html.contains("data-dashboard-card=\"tendencia\"")
+                && html.contains("aria-disabled=\"true\" title=\"Disponible al activar la suscripción\"")
+                && !html.contains("href=\"/clientes\"")
+                && !html.contains("data-dashboard-edit")
+                && !html.contains("data-workspace-audit")
                 && !html.contains("name=\"razon_social\"")
                 && !html.contains("Configurar registro y planes")
         );
@@ -1179,6 +1189,12 @@ mod pruebas {
         assert_eq!(p.condiciones.documentos, Some(200));
         assert_eq!(p.condiciones.opciones.unwrap()[0].0, opcion.id);
         let id = p.id;
+        let pantalla = nativo::pagina(State(estado.clone()), h.clone()).await;
+        assert_eq!(pantalla.status(), StatusCode::OK);
+        let pendiente = String::from_utf8(to_bytes(pantalla.into_body(), 100_000).await.unwrap().to_vec()).unwrap();
+        assert!(pendiente.contains("Completa tu pago"));
+        assert!(pendiente.contains(&format!("action=\"/registro/pagos/{id}/iniciar\"")));
+        assert!(pendiente.contains(&format!("action=\"/registro/pagos/{id}/consultar\"")));
         assert_eq!(
             formulario_final(State(estado.clone()), h.clone(), Path(id))
                 .await

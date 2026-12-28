@@ -222,7 +222,8 @@ pub(super) fn formulario_pago_pendiente(p: &Pago) -> String {
     let mut condiciones = String::new();
     mostrar_condiciones(&mut condiciones, &p.condiciones, p.meses);
     format!(
-            r#"<p class="text-body-secondary">Plan {} · <strong>USD {} / {}</strong></p>{condiciones}<div class="d-grid gap-2 mt-3"><form method="post" action="/registro/pagos/{}/iniciar" class="access-form"><button class="btn btn-primary w-100 access-button">Continuar a PayPhone</button></form><form method="post" action="/registro/pagos/{}/consultar"><button class="btn btn-outline-primary w-100">Ya pagué, comprobar pago</button></form></div>"#,
+            r#"<div class="suscripcion-resumen"><p class="suscripcion-importe"><strong>Plan {}</strong> <span><strong>USD {}</strong> / {}</span></p>{condiciones}</div>
+            <div class="suscripcion-acciones d-grid gap-2 mt-3"><form method="post" action="/registro/pagos/{}/iniciar" class="access-form"><button class="btn btn-primary w-100 access-button"><i class="bi bi-credit-card me-2" aria-hidden="true"></i>Continuar a PayPhone</button></form><form method="post" action="/registro/pagos/{}/consultar"><button class="btn btn-outline-primary w-100">Ya pagué, comprobar pago</button></form></div>"#,
             e(p.condiciones.nombre(p.meses)),
             dinero(p.monto),
             periodicidad(p.meses),

@@ -4,7 +4,7 @@
 
 | Operación | Comportamiento nativo |
 | --- | --- |
-| Panel general sin vigencia | Muestra una versión de solo lectura con un diálogo de suscripción. Los enlaces operativos directos y sus escrituras quedan restringidos hasta contratar o iniciar una prueba. |
+| Panel general sin vigencia | Reutiliza la barra superior, el menú lateral y las tarjetas del panel nativo en modo de solo lectura. El diálogo de suscripción usa el diseño de los formularios del ERP. Los módulos se muestran bloqueados y el servidor restringe las rutas operativas hasta contratar o iniciar una prueba. |
 | `POST /registro/planes/comprobar-payphone` | Solo la superadministración puede consultar la conexión a la pasarela y el estado del retorno sin generar un cobro. |
 | `GET/POST /registro/planes/banco` | La superadministración configura y habilita la cuenta receptora en PostgreSQL. Las transferencias conservan la cuenta que se mostró al cliente. |
 | `GET/POST /registro/transferencia` | La cuenta verificada elige un plan, registra la referencia y adjunta el comprobante. El plazo se calcula con la hora de Ecuador. |

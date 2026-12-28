@@ -21,8 +21,9 @@
     <link rel="stylesheet" href="/vicky.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11.26.25/dist/sweetalert2.min.css" crossorigin="anonymous">
     <script src="/panel-nativo.js"></script>
+    {{recursos_panel}}
 </head>
-<body class="aitrol-shell layout-fixed sidebar-expand-lg bg-body-tertiary">
+<body class="aitrol-shell layout-fixed sidebar-expand-lg bg-body-tertiary{{clase_panel}}">
     <div class="app-wrapper">
         <nav class="app-header navbar navbar-expand" aria-label="Barra de herramientas">
             <div class="container-fluid aitrol-toolbar">
@@ -117,7 +118,7 @@
                 </nav>
             </div>
         </aside>
-        <main class="app-main" data-workspace data-workspace-dashboard="/" data-workspace-key="{{ruta_activa}}" data-workspace-session="{{clave_espacio}}" data-workspace-audit="/auditoria/navegacion" data-workspace-csrf="">
+        <main class="app-main" data-workspace data-workspace-dashboard="/" data-workspace-key="{{ruta_activa}}" data-workspace-session="{{clave_espacio}}" {{auditoria_workspace}}>
             <div class="aitrol-red-fondo" aria-hidden="true"><canvas data-red-fondo></canvas></div>
             <div data-workspace-content><div class="aitrol-module" data-workspace-initial>{{contenido}}</div></div>
             <p class="alert" role="status" data-ajax-status hidden></p>
