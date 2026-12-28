@@ -12,17 +12,26 @@
 }
 
 .suscripcion-panel .suscripcion-dialogo {
+    --suscripcion-fondo: #fff;
+    --suscripcion-texto: #1c2b3e;
+    --suscripcion-secundario: #4b5c70;
     width: min(35rem, calc(100% - 2rem));
     max-height: calc(100dvh - 2rem);
     position: fixed;
     inset: 0;
     margin: auto;
     padding: 0;
-    color: var(--bs-body-color, #1c2b3e);
-    background: var(--bs-body-bg, #fff);
+    color: var(--bs-body-color, var(--suscripcion-texto));
+    background: var(--bs-body-bg, var(--suscripcion-fondo));
     border: 1px solid var(--aitrol-border, #ccd9eb);
     border-radius: 1rem;
     box-shadow: 0 1.25rem 4rem #0c1b424d;
+}
+
+[data-bs-theme="dark"] .suscripcion-panel .suscripcion-dialogo {
+    --suscripcion-fondo: #122137;
+    --suscripcion-texto: #edf4ff;
+    --suscripcion-secundario: #b9c9dd;
 }
 
 .suscripcion-panel .suscripcion-dialogo::backdrop {
@@ -63,6 +72,10 @@ html:has(.suscripcion-dialogo:modal) {
 
 .suscripcion-dialogo-cuerpo fieldset {
     min-width: 0;
+}
+
+.suscripcion-dialogo-cuerpo .text-body-secondary {
+    color: var(--bs-secondary-color, var(--suscripcion-secundario)) !important;
 }
 
 .suscripcion-dialogo .suscripcion-resumen {
@@ -135,8 +148,8 @@ html:has(.suscripcion-dialogo:modal) {
 }
 
 .suscripcion-dialogo .btn-outline-primary {
-    color: var(--bs-link-color, #185ec6);
-    border-color: var(--bs-link-color, #185ec6);
+    color: var(--bs-link-color, var(--aitrol-accent, #185ec6));
+    border-color: var(--bs-link-color, var(--aitrol-accent, #185ec6));
     background: transparent;
 }
 

@@ -927,7 +927,7 @@ mod pruebas {
     async fn registro_guiado_envia_codigo_cobra_y_completa_empresa() {
         use axum::{
             body::{Body, to_bytes},
-            http::{HeaderValue, header},
+            http::{HeaderValue, Method, header},
         };
         use base64::{Engine, engine::general_purpose::STANDARD};
         use std::sync::{Arc, Mutex};
@@ -1147,7 +1147,7 @@ mod pruebas {
                 && html.contains("class=\"app-sidebar")
                 && html.contains("data-workspace-tabs")
                 && html.contains("href=\"/adminlte/css/adminlte.min.css\"")
-                && html.contains("href=\"/suscripcion-panel.css?v=panel-erp\"")
+                && html.contains("href=\"/suscripcion-panel.css?v=contraste\"")
                 && html.contains("data-dashboard-card=\"alertas\"")
                 && html.contains("data-dashboard-card=\"tendencia\"")
                 && html.contains("aria-disabled=\"true\" title=\"Disponible al activar la suscripción\"")
@@ -1157,8 +1157,17 @@ mod pruebas {
                 && !html.contains("name=\"razon_social\"")
                 && !html.contains("Configurar registro y planes")
         );
+        let public = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../public");
+        let recursos = crate::recursos_publicos::RecursosPublicos::abrir(&public).await.unwrap();
         let rutas = Router::new()
             .route("/clientes", get(|| async { StatusCode::OK }).post(|| async { StatusCode::OK }))
+            .route("/adminlte/{*archivo}", get(move |metodo: Method, uri: axum::http::Uri| {
+                let recursos = recursos.clone();
+                async move {
+                    recursos.responder(&metodo, &uri).await
+                        .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
+                }
+            }))
             .route_layer(axum::middleware::from_fn_with_state(estado.clone(), limitar_operacion))
             .into_service();
         async fn pedir<S>(mut rutas: S, peticion: Request) -> Response
@@ -1166,10 +1175,27 @@ mod pruebas {
             std::future::poll_fn(|cx| rutas.poll_ready(cx)).await.unwrap();
             rutas.call(peticion).await.unwrap()
         }
-        for (metodo, codigo) in [("GET", StatusCode::SEE_OTHER), ("POST", StatusCode::FORBIDDEN)] {
-            let mut peticion = Request::builder().method(metodo).uri("/clientes").body(Body::empty()).unwrap();
+        for (metodo, ruta, codigo) in [
+            ("GET", "/clientes", StatusCode::SEE_OTHER),
+            ("POST", "/clientes", StatusCode::FORBIDDEN),
+            ("GET", "/adminlte/index.html", StatusCode::SEE_OTHER),
+        ] {
+            let mut peticion = Request::builder().method(metodo).uri(ruta).body(Body::empty()).unwrap();
             *peticion.headers_mut() = h.clone();
             assert_eq!(pedir(rutas.clone(), peticion).await.status(), codigo);
+        }
+        for (metodo, ruta, tipo) in [
+            ("GET", "/adminlte/css/adminlte.min.css", "text/css; charset=utf-8"),
+            ("HEAD", "/adminlte/css/adminlte.min.css", "text/css; charset=utf-8"),
+            ("GET", "/adminlte/js/adminlte.min.js", "text/javascript; charset=utf-8"),
+        ] {
+            let mut peticion = Request::builder().method(metodo).uri(ruta).body(Body::empty()).unwrap();
+            *peticion.headers_mut() = h.clone();
+            let respuesta = pedir(rutas.clone(), peticion).await;
+            assert_eq!(respuesta.status(), StatusCode::OK, "{metodo} {ruta}");
+            assert_eq!(respuesta.headers()[header::CONTENT_TYPE], tipo);
+            let cuerpo = to_bytes(respuesta.into_body(), 500_000).await.unwrap();
+            assert_eq!(cuerpo.is_empty(), metodo == "HEAD");
         }
         for esperado in ["Profesional de prueba", "Hasta 5 usuarios", "200 documentos electrónicos por mes", &opcion.nombre] {
             assert!(html.contains(esperado), "{esperado}");

@@ -5,6 +5,7 @@
 | Operación | Comportamiento nativo |
 | --- | --- |
 | Panel general sin vigencia | Reutiliza la barra superior, el menú lateral y las tarjetas del panel nativo en modo de solo lectura. El diálogo de suscripción usa el diseño de los formularios del ERP. Los módulos se muestran bloqueados y el servidor restringe las rutas operativas hasta contratar o iniciar una prueba. |
+| Recursos visuales del panel sin vigencia | Las solicitudes GET y HEAD de archivos públicos de AdminLTE conservan su tipo de contenido. Las páginas de demostración y las operaciones siguen sujetas a las restricciones de acceso. |
 | Inicio o reanudación de PayPhone | Rust crea o recupera la misma orden y muestra un enlace validado a la pasarela. El navegador navega desde el enlace y la pasarela confirma el resultado antes del retorno a `/registro/resultado`. |
 | `POST /registro/planes/comprobar-payphone` | Solo la superadministración puede consultar la conexión a la pasarela y el estado del retorno sin generar un cobro. |
 | `GET/POST /registro/planes/banco` | La superadministración configura y habilita la cuenta receptora en PostgreSQL. Las transferencias conservan la cuenta que se mostró al cliente. |

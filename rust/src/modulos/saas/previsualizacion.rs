@@ -26,6 +26,11 @@ pub(crate) async fn limitar_operacion(
     next: Next,
 ) -> Response {
     let ruta = req.uri().path();
+    if matches!(*req.method(), Method::GET | Method::HEAD)
+        && crate::recursos_publicos::es_recurso_adminlte(ruta)
+    {
+        return next.run(req).await;
+    }
     if matches!(
         ruta,
         "/" | "/idioma" | "/logout" | "/login" | "/panel-anterior" | "/registro"

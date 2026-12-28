@@ -54,6 +54,10 @@ impl RecursosPublicos {
     }
 }
 
+pub(crate) fn es_recurso_adminlte(ruta: &str) -> bool {
+    ruta.starts_with("/adminlte/") && recurso_web(ruta).is_some()
+}
+
 fn recurso_web(ruta: &str) -> Option<(&str, &'static str)> {
     let ruta = ruta.strip_prefix('/')?;
     if !ruta.split('/').all(|parte| {
