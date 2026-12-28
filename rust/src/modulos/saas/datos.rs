@@ -48,6 +48,33 @@ pub(crate) fn empresa_vigente(db: &mut impl Consulta, empresa: u64) -> mysql::Re
     Ok(!db.exec_first::<bool,_>(format!("SELECT EXISTS(SELECT 1 FROM saas_empresas s WHERE s.id_empresa=? AND (s.vence_el IS NULL OR s.vence_el<={hoy}) {prueba})"),(empresa,))?.unwrap_or(false))
 }
 
+pub(crate) fn modulos_vigentes(
+    db: &mut impl Consulta,
+    empresa: u64,
+) -> mysql::Result<Option<Vec<(u64, String)>>> {
+    if let Some(prueba) = super::prueba::activa(db, empresa)? {
+        return Ok(prueba.modulos());
+    }
+    if !existe(db, "saas_pagos", Some("condiciones_plan"))? {
+        return Ok(None);
+    }
+    let hoy = db.sql(
+        "DATE(UTC_TIMESTAMP() - INTERVAL 5 HOUR)",
+        "CAST(CURRENT_TIMESTAMP AT TIME ZONE 'America/Guayaquil' AS DATE)",
+    );
+    let condiciones = db
+        .exec_first::<String, _>(
+            format!(
+                "SELECT COALESCE(p.condiciones_plan, '') FROM saas_empresas s
+                 JOIN saas_pagos p ON p.id_saas_empresa = s.id
+                 WHERE s.id_empresa = ? AND p.estado = 'aplicado' AND p.vence_el > {hoy}
+                 ORDER BY p.vence_el, p.id LIMIT 1"
+            ),
+            (empresa,),
+        )?;
+    Ok(Condiciones::leer(condiciones.as_deref()).opciones)
+}
+
 pub(crate) fn es_cuenta(db: &mut impl Consulta, usuario: u64) -> mysql::Result<bool> {
     if !existe(db, "saas_cuentas", None)? {
         return Ok(false);

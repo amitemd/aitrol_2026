@@ -4,7 +4,7 @@
 
 | Operación | Comportamiento nativo |
 | --- | --- |
-| Panel general sin vigencia | Reutiliza la barra superior, el menú lateral y las tarjetas del panel nativo en modo de solo lectura. El diálogo de suscripción usa el diseño de los formularios del ERP. Los módulos se muestran bloqueados y el servidor restringe las rutas operativas hasta contratar o iniciar una prueba. |
+| Panel general sin vigencia | Reutiliza la barra superior, el menú lateral y las tarjetas del panel nativo en modo de solo lectura. Antes de contratar se muestra el Panel general. Una orden pendiente muestra las ramas y opciones incluidas en sus condiciones guardadas, con las acciones bloqueadas. |
 | Recursos visuales del panel sin vigencia | Las solicitudes GET y HEAD de archivos públicos de AdminLTE conservan su tipo de contenido. Las páginas de demostración y las operaciones siguen sujetas a las restricciones de acceso. |
 | Inicio o reanudación de PayPhone | Rust crea o recupera la misma orden y muestra un enlace validado a la pasarela. El navegador navega desde el enlace y la pasarela confirma el resultado antes del retorno a `/registro/resultado`. |
 | `POST /registro/planes/comprobar-payphone` | Solo la superadministración puede consultar la conexión a la pasarela y el estado del retorno sin generar un cobro. |
@@ -19,6 +19,7 @@
 | `GET /registro/planes` y `?editar=nuevo` | El superadministrador consulta sus planes y configura vigencia, precio, usuarios, documentos y opciones jerárquicas del menú. |
 | `POST /registro/planes` | Valida nombre, plazo, importes y selección de opciones. Permite crear varios planes con la misma vigencia y editar individualmente cada oferta. |
 | Contratar, renovar y consultar pagos | Las pantallas muestran las condiciones que correspondan al plan. La creación de la orden guarda una copia para preservar lo contratado aunque cambie el catálogo. |
+| Menú de la empresa activa | El menú aplica los módulos de la prueba o del período vigente, junto con los permisos del usuario. Una selección de submódulos conserva los grupos necesarios para desplegarlos. El Panel general sigue disponible. |
 
 ## Correo de verificación del registro
 

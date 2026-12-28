@@ -23,6 +23,52 @@ pub struct Cuenta {
     reglas: Vec<(String, String, bool, bool)>,
 }
 
+pub(crate) fn catalogo_menu(db: &mut impl Consulta) -> mysql::Result<Vec<Opcion>> {
+    Ok(db.exec::<(u64, Option<u64>, String, Option<String>, Option<String>, bool), _>(
+        "SELECT id, padre_id, nombre, ruta, icono, solo_administrador FROM menu WHERE activo ORDER BY orden, id",
+        (),
+    )?.into_iter().map(|(id, padre, nombre, ruta, icono, solo_administrador)| {
+        Opcion { id, padre, nombre, ruta, icono, solo_administrador }
+    }).collect())
+}
+
+pub(crate) fn padres_menu(opciones: &[Opcion]) -> HashMap<u64, Option<u64>> {
+    opciones.iter().map(|opcion| (opcion.id, opcion.padre)).collect()
+}
+
+pub(crate) fn filtrar_menu_por_plan(
+    opciones: &mut Vec<Opcion>,
+    padres_catalogo: &HashMap<u64, Option<u64>>,
+    seleccion: &[(u64, String)],
+) {
+    let elegidas: HashSet<u64> = seleccion.iter().map(|(id, _)| *id).collect();
+    conservar_ramas(opciones, |opcion| {
+        if opcion.ruta.as_deref() == Some("dashboard") {
+            return true;
+        }
+        let inicio = if padres_catalogo.contains_key(&opcion.id) {
+            Some(opcion.id)
+        } else {
+            opcion.padre
+        };
+        std::iter::successors(inicio, |id| padres_catalogo.get(id).copied().flatten())
+            .take(padres_catalogo.len())
+            .any(|id| elegidas.contains(&id))
+    });
+}
+
+fn conservar_ramas(opciones: &mut Vec<Opcion>, incluir: impl Fn(&Opcion) -> bool) {
+    let padres_visibles = padres_menu(opciones);
+    let mut visibles = HashSet::new();
+    for opcion in opciones.iter().filter(|o| o.ruta.is_some() && incluir(o)) {
+        let mut actual = Some(opcion.id);
+        while let Some(id) = actual.filter(|&id| visibles.insert(id)) {
+            actual = padres_visibles.get(&id).copied().flatten();
+        }
+    }
+    opciones.retain(|opcion| visibles.contains(&opcion.id));
+}
+
 impl Cuenta {
     pub(crate) fn es_global(&self) -> bool {
         self.global && self.usuario.administrador
@@ -208,7 +254,8 @@ impl Cuenta {
         seleccion: Option<(u64, u16)>,
         anio: u16,
     ) -> mysql::Result<Cabecera> {
-        let mut menu = self.menu(db)?;
+        let seleccion_menu = self.seleccion_menu(db)?;
+        let mut menu = self.menu_con_plan(db, seleccion_menu.as_deref())?;
         let sucursales = self.sucursales(db)?;
         let mut ordenar_menu = false;
         if let Some(empresa) = self.empresa {
@@ -235,9 +282,12 @@ impl Cuenta {
                 || ((sucursales.len() == 1).then(|| sucursales[0].id), anio),
                 |(id, periodo)| (Some(id), periodo),
             );
+        let catalogo_formularios = crate::modulos::configuracion::formularios::CATALOGO;
+        let plan_incluye_formularios = seleccion_menu.is_none()
+            || menu.iter().any(|opcion| opcion.ruta.as_deref() == Some(catalogo_formularios));
         let formularios = match self.empresa {
             Some(empresa) if !empresa.configuracion_inicial_pendiente
-                && self.permiso(crate::modulos::configuracion::formularios::CATALOGO, "leer") =>
+                && plan_incluye_formularios && self.permiso(catalogo_formularios, "leer") =>
             {
                 crate::modulos::configuracion::formularios::accesos_publicados(db, empresa.id)?
             }
@@ -264,11 +314,25 @@ impl Cuenta {
     }
 
     pub fn menu(&self, db: &mut impl Consulta) -> mysql::Result<Vec<Opcion>> {
+        let seleccion = self.seleccion_menu(db)?;
+        self.menu_con_plan(db, seleccion.as_deref())
+    }
+
+    fn seleccion_menu(&self, db: &mut impl Consulta) -> mysql::Result<Option<Vec<(u64, String)>>> {
+        match self.empresa {
+            Some(empresa) => crate::modulos::saas::datos::modulos_vigentes(db, empresa.id),
+            None => Ok(None),
+        }
+    }
+
+    fn menu_con_plan(
+        &self,
+        db: &mut impl Consulta,
+        seleccion: Option<&[(u64, String)]>,
+    ) -> mysql::Result<Vec<Opcion>> {
         let administrador = self.usuario.administrador && self.empresa.is_some();
-        let mut opciones: Vec<_> = db.exec::<(u64, Option<u64>, String, Option<String>, Option<String>, bool), _>(
-            "SELECT id, padre_id, nombre, ruta, icono, solo_administrador FROM menu WHERE activo ORDER BY orden, id", (),
-        )?.into_iter().map(|(id, padre, nombre, ruta, icono, solo_administrador)|
-            Opcion { id, padre, nombre, ruta, icono, solo_administrador }).collect();
+        let mut opciones = catalogo_menu(db)?;
+        let padres_catalogo = seleccion.map(|_| padres_menu(&opciones));
         let padre_compras=opciones.iter().find(|o|o.ruta.as_deref()==Some("compras.documentos.index")).and_then(|o|o.padre);
         opciones.retain(|opcion| {
             (administrador || !opcion.solo_administrador)
@@ -344,35 +408,14 @@ impl Cuenta {
                 .and_then(|o| o.padre);
             opciones.push(Opcion { id:4_294_967_006, padre, nombre:"Planificación financiera".into(), ruta:Some("contabilidad.reportes.planificacion-financiera".into()), icono:Some("bi-graph-up-arrow".into()), solo_administrador:false });
         }
-        let alcance = if let Some(empresa) = self.empresa
-            && let Some(prueba) = crate::modulos::saas::prueba::activa(db, empresa.id)?
-        {
-            prueba.alcance(db)?
-        } else {
-            None
-        };
-        if let Some(alcance) = &alcance {
-            opciones.retain(|opcion| opcion.ruta.as_deref().is_none_or(|ruta| {
-                aplicacion::ruta_nativa(ruta).is_some_and(|destino| alcance.permite(destino))
-            }));
-        }
-        if alcance.is_some() || !administrador
+        if let (Some(seleccion), Some(padres_catalogo)) = (seleccion, padres_catalogo) {
+            filtrar_menu_por_plan(&mut opciones, &padres_catalogo, seleccion);
+        } else if !administrador
             || self
                 .empresa
                 .is_some_and(|e| e.configuracion_inicial_pendiente)
         {
-            let padres: HashMap<_, _> = opciones
-                .iter()
-                .map(|opcion| (opcion.id, opcion.padre))
-                .collect();
-            let mut visibles = HashSet::new();
-            for opcion in opciones.iter().filter(|o| o.ruta.is_some()) {
-                let mut actual = Some(opcion.id);
-                while let Some(id) = actual.filter(|&id| visibles.insert(id)) {
-                    actual = padres.get(&id).copied().flatten();
-                }
-            }
-            opciones.retain(|opcion| visibles.contains(&opcion.id));
+            conservar_ramas(&mut opciones, |_| true);
         }
         Ok(opciones)
     }
@@ -749,6 +792,41 @@ pub fn fecha(db: &mut impl Consulta) -> mysql::Result<(String, u16)> {
 mod pruebas {
     use super::*;
     use mysql::{Conn, prelude::Queryable};
+
+    #[test]
+    fn seleccion_del_plan_conserva_ancestros_y_solo_expande_los_modulos_elegidos() {
+        let menu = || {
+            [
+                (1, None, Some("dashboard")),
+                (2, None, None),
+                (3, Some(2), None),
+                (4, Some(3), Some("ventas.documentos.index")),
+                (5, Some(3), Some("ventas.documentos.notas-credito")),
+                (6, Some(2), Some("ventas.reportes.index")),
+                (7, None, Some("clientes.index")),
+            ]
+            .into_iter()
+            .map(|(id, padre, ruta)| Opcion {
+                id,
+                padre,
+                nombre: String::new(),
+                ruta: ruta.map(str::to_owned),
+                icono: None,
+                solo_administrador: false,
+            })
+            .collect::<Vec<_>>()
+        };
+        let padres = padres_menu(&menu());
+        for (seleccion, ids) in [
+            (vec![], vec![1]),
+            (vec![(4, "Facturas".into())], vec![1, 2, 3, 4]),
+            (vec![(2, "Ventas".into())], vec![1, 2, 3, 4, 5, 6]),
+        ] {
+            let mut opciones = menu();
+            filtrar_menu_por_plan(&mut opciones, &padres, &seleccion);
+            assert_eq!(opciones.iter().map(|opcion| opcion.id).collect::<Vec<_>>(), ids);
+        }
+    }
 
     #[test]
     #[ignore = "requiere MariaDB aislada y AITROL_PRUEBA_MYSQL"]

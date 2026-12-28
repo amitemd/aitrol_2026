@@ -415,7 +415,7 @@ fn menu(c: &Cabecera, padre: Option<u64>, activa: &str, idioma: &str, html: &mut
             ""
         };
         let etiqueta = texto(idioma, &opcion.nombre);
-        let bloqueado = vista_previa && !seleccionado;
+        let bloqueado = vista_previa && !seleccionado && !hijos;
         let destino = if bloqueado {
             r#"role="link" aria-disabled="true" title="Disponible al activar la suscripción""#.to_owned()
         } else {
@@ -460,7 +460,7 @@ fn menu(c: &Cabecera, padre: Option<u64>, activa: &str, idioma: &str, html: &mut
             ""
         };
         write!(html, r#"<{tag} class="nav-link{activo}" {destino}{mover}{ruta}>{asa}<i class="nav-icon bi {icono}" aria-hidden="true"></i><p class="text-wrap text-break">{nombre} {flecha}</p></{tag}>"#).unwrap();
-        if hijos && !vista_previa {
+        if hijos {
             html.push_str(r#"<ul class="nav nav-treeview">"#);
             menu(c, Some(opcion.id), activa, idioma, html, vista_previa);
             html.push_str("</ul>");

@@ -8,7 +8,7 @@ use axum::{
 };
 
 use crate::{
-    modulos::panel::{Cabecera, Opcion, infraestructura, presentacion},
+    modulos::panel::{Cabecera, infraestructura, presentacion},
     nativo::{self, Estado},
     persistencia::{Conexion, Consulta},
     vista_acceso::escapar as e,
@@ -17,6 +17,7 @@ use crate::{
 use super::{
     Error, RUTA, bancos,
     datos::{self, AccesoLimitado},
+    planes::Condiciones,
     transferencias, vista,
 };
 
@@ -83,9 +84,9 @@ pub(crate) fn panel_previo(
         return Ok(None);
     };
     let mut respuesta = match opciones_pago(db, estado, usuario, acceso) {
-        Ok((titulo, contenido)) => {
-            let cabecera = cabecera_previa(db, usuario)?;
-            pagina(&cabecera, titulo, &contenido, idioma).into_response()
+        Ok(vista) => {
+            let cabecera = cabecera_previa(db, usuario, vista.plan.as_ref())?;
+            pagina(&cabecera, vista.titulo, &vista.contenido, idioma).into_response()
         }
         Err(error) => error.respuesta(idioma),
     };
@@ -96,27 +97,22 @@ pub(crate) fn panel_previo(
     Ok(Some(respuesta))
 }
 
-fn cabecera_previa(db: &mut Conexion, usuario: u64) -> mysql::Result<Cabecera> {
+fn cabecera_previa(
+    db: &mut Conexion,
+    usuario: u64,
+    plan: Option<&Condiciones>,
+) -> mysql::Result<Cabecera> {
     let (nombre, correo): (String, String) = db
         .exec_first("SELECT name, email FROM users WHERE id = ? AND activo", (usuario,))?
         .unwrap_or_default();
     let (_, anio) = infraestructura::fecha(db)?;
-    let menu = db
-        .exec::<(u64, String, Option<String>, Option<String>), _>(
-            "SELECT id, nombre, ruta, icono FROM menu
-             WHERE activo AND padre_id IS NULL AND NOT solo_administrador ORDER BY orden, id",
-            (),
-        )?
-        .into_iter()
-        .map(|(id, nombre, ruta, icono)| Opcion {
-            id,
-            padre: None,
-            nombre,
-            ruta,
-            icono,
-            solo_administrador: false,
-        })
-        .collect();
+    let mut menu = infraestructura::catalogo_menu(db)?;
+    let padres_catalogo = infraestructura::padres_menu(&menu);
+    menu.retain(|opcion| !opcion.solo_administrador);
+    let seleccion = plan.map_or(Some(&[][..]), |plan| plan.opciones.as_deref());
+    if let Some(seleccion) = seleccion {
+        infraestructura::filtrar_menu_por_plan(&mut menu, &padres_catalogo, seleccion);
+    }
     Ok(Cabecera {
         clave_espacio: String::new(),
         ambulatorio: false,
@@ -137,28 +133,42 @@ fn cabecera_previa(db: &mut Conexion, usuario: u64) -> mysql::Result<Cabecera> {
     })
 }
 
+struct VistaPrevia {
+    titulo: &'static str,
+    contenido: String,
+    plan: Option<Condiciones>,
+}
+
+impl VistaPrevia {
+    fn nueva(titulo: &'static str, contenido: impl Into<String>, plan: Option<Condiciones>) -> Self {
+        Self { titulo, contenido: contenido.into(), plan }
+    }
+}
+
 fn opciones_pago(
     db: &mut Conexion,
     estado: &Estado,
     usuario: u64,
     acceso: AccesoLimitado,
-) -> Result<(&'static str, String), Error> {
+) -> Result<VistaPrevia, Error> {
     if matches!(acceso, AccesoLimitado::Vencido(_))
         && !datos::es_cuenta(db, usuario)?
         && !datos::es_secundaria(db, usuario)?
     {
-        return Ok((
+        return Ok(VistaPrevia::nueva(
             "Suscripción vencida",
-            "<p>Contacta al administrador de tu empresa para renovar el acceso.</p>".into(),
+            "<p>Contacta al administrador de tu empresa para renovar el acceso.</p>",
+            None,
         ));
     }
     let cuenta = datos::cuenta(db, usuario)?;
     if !cuenta.verificada {
-        return Ok((
+        return Ok(VistaPrevia::nueva(
             "Confirma tu correo",
             format!(
                 r#"<p>Confirma tu correo para continuar con la contratación.</p><a class="btn btn-primary" href="{RUTA}">Confirmar correo</a>"#
             ),
+            None,
         ));
     }
     let empresas = datos::empresas(db, &cuenta)?;
@@ -167,11 +177,12 @@ fn opciones_pago(
         AccesoLimitado::Vencido(id) => e.empresa == Some(id),
     });
     if let Some(id) = empresa.and_then(|e| e.pagado) {
-        return Ok((
+        return Ok(VistaPrevia::nueva(
             "Completa el registro",
             format!(
                 r#"<p>Tu pago está confirmado. Ingresa los datos de tu empresa para abrir Aitrol.</p><a class="btn btn-primary" href="/registro/completar/{id}">Registrar empresa</a>"#
             ),
+            Some(datos::pago(db, &cuenta, id)?.condiciones),
         ));
     }
     if let Some(id) = empresa.and_then(|e| e.pendiente) {
@@ -185,9 +196,17 @@ fn opciones_pago(
             } else {
                 contenido.push_str("<p>El acceso temporal ha terminado.</p>");
             }
-            return Ok(("Transferencia en revisión", contenido));
+            return Ok(VistaPrevia::nueva(
+                "Transferencia en revisión",
+                contenido,
+                Some(pago.condiciones),
+            ));
         }
-        return Ok(("Completa tu pago", contenido));
+        return Ok(VistaPrevia::nueva(
+            "Completa tu pago",
+            contenido,
+            Some(pago.condiciones),
+        ));
     }
     let renovacion = match acceso {
         AccesoLimitado::Alta => None,
@@ -213,7 +232,7 @@ fn opciones_pago(
     if planes.iter().any(|p| p.activo) {
         contenido.push_str(&transferencias::enlace(banco, renovacion));
     }
-    Ok((titulo, contenido))
+    Ok(VistaPrevia::nueva(titulo, contenido, None))
 }
 
 fn pagina(cabecera: &Cabecera, titulo: &str, contenido: &str, idioma: &str) -> Html<String> {

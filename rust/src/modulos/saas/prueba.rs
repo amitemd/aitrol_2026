@@ -87,6 +87,10 @@ pub(crate) struct Alcance {
 }
 
 impl Prueba {
+    pub(super) fn modulos(self) -> Option<Vec<(u64, String)>> {
+        self.condiciones.opciones
+    }
+
     pub(crate) fn alcance(&self, db: &mut impl Consulta) -> mysql::Result<Option<Alcance>> {
         let Some(opciones) = &self.condiciones.opciones else {
             return Ok(None);

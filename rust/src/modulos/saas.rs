@@ -957,8 +957,10 @@ mod pruebas {
         estado.raiz_proyecto = raiz.clone();
         let mut db = Conexion::abrir(estado.base.clone()).unwrap();
         let admin=db.exec_first::<u64,_>("SELECT id FROM users WHERE is_admin AND is_admin_global AND activo AND NOT debe_cambiar_clave LIMIT 1",()).unwrap().unwrap_or_else(||crate::modulos::empresas::insertar_id(&mut db,"INSERT INTO users(name,email,password,activo,is_admin,is_admin_global,debe_cambiar_clave) VALUES ('Admin guiado','admin-guiado@example.invalid','prueba',TRUE,TRUE,TRUE,FALSE)",()).unwrap());
-        let opcion = planes::catalogo(&mut db).unwrap().into_iter()
-            .find(|opcion| opcion.padre.is_some()).unwrap();
+        let opciones = crate::modulos::panel::infraestructura::catalogo_menu(&mut db).unwrap();
+        let opcion = opciones.iter().find(|o| o.ruta.as_deref() == Some("clientes.index")).unwrap();
+        let modulo = opciones.iter().find(|o| Some(o.id) == opcion.padre).unwrap();
+        let excluida = opciones.iter().find(|o| o.ruta.as_deref() == Some("proveedores.index")).unwrap();
         let mut plan = HashMap::from([
             ("nombre".into(), "Profesional de prueba".into()),
             ("meses".into(), "1".into()),
@@ -1150,7 +1152,7 @@ mod pruebas {
                 && html.contains("href=\"/suscripcion-panel.css?v=contraste\"")
                 && html.contains("data-dashboard-card=\"alertas\"")
                 && html.contains("data-dashboard-card=\"tendencia\"")
-                && html.contains("aria-disabled=\"true\" title=\"Disponible al activar la suscripción\"")
+                && !html.contains("title=\"Disponible al activar la suscripción\"")
                 && !html.contains("href=\"/clientes\"")
                 && !html.contains("data-dashboard-edit")
                 && !html.contains("data-workspace-audit")
@@ -1219,6 +1221,8 @@ mod pruebas {
         plan.insert("codigo".into(), codigo_plan);
         plan.insert("nombre".into(), "Profesional actualizado".into());
         plan.insert("usuarios".into(), "10".into());
+        plan.insert("modulos".into(), "todos".into());
+        plan.remove(&format!("opcion_{}", opcion.id));
         datos::guardar_plan(&mut db, admin, &plan).unwrap();
         let p = datos::pago_referencia(&mut db, &cuenta, &referencia).unwrap();
         assert_eq!(p.condiciones.nombre, "Profesional de prueba");
@@ -1232,6 +1236,11 @@ mod pruebas {
         assert!(pendiente.contains("Completa tu pago"));
         assert!(pendiente.contains(&format!("action=\"/registro/pagos/{id}/iniciar\"")));
         assert!(pendiente.contains(&format!("action=\"/registro/pagos/{id}/consultar\"")));
+        let lateral = pendiente.split_once("<aside class=\"app-sidebar").unwrap().1
+            .split_once("</aside>").unwrap().0;
+        assert!(lateral.contains(&opcion.nombre) && lateral.contains(&modulo.nombre));
+        assert!(lateral.contains("nav nav-treeview") && lateral.contains("aria-disabled=\"true\""));
+        assert!(!lateral.contains(&excluida.nombre) && !lateral.contains("href=\"/clientes\""));
         assert_eq!(
             formulario_final(State(estado.clone()), h.clone(), Path(id))
                 .await
@@ -1314,6 +1323,16 @@ mod pruebas {
             "aplicado"
         );
         assert_eq!(datos::empresas(&mut db, &cuenta).unwrap().len(), 1);
+        db.exec_drop(
+            "UPDATE erp_empresas SET configuracion_inicial_pendiente=FALSE WHERE id=?",
+            (cuenta.empresa.unwrap(),),
+        ).unwrap();
+        let cuenta_erp = crate::modulos::panel::infraestructura::Cuenta::cargar(&mut db, titular)
+            .unwrap().unwrap();
+        let menu = cuenta_erp.menu(&mut db).unwrap();
+        assert!(menu.iter().any(|o| o.id == opcion.id));
+        assert!(menu.iter().any(|o| o.id == modulo.id));
+        assert!(!menu.iter().any(|o| o.id == excluida.id));
         // Una cuenta terminada vuelve a utilizar su contraseña de acceso habitual.
         assert!(
             datos::solicitar(
