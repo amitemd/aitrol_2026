@@ -1,5 +1,13 @@
 # Estado de la migración
 
+## Correo nativo con Microsoft Graph
+
+`MAIL_MAILER=microsoft-graph` usa una aplicación de Microsoft Entra y el buzón configurado para enviar los códigos de registro, la recuperación de contraseña, las invitaciones y el correo administrativo. El envío conserva el HTML y la alternativa de texto en MIME. El secreto de Entra y el token viajan al proceso de transporte por entrada estándar. `MAIL_TIMEOUT_SECONDS` limita el tiempo de la autenticación y el envío en conjunto.
+
+La prueba manual `aitrol:correo-probar <destinatario>` usa el mismo perfil y el mismo transporte que Aitrol. Se habilita con `MAIL_TEST_ENABLED=true` y muestra el estado HTTP y el código de error de Microsoft cuando están disponibles. El comando funciona desde consola y el cambio prescinde de migraciones de base.
+
+Aprobaron las 177 pruebas ordinarias del binario, incluidos los intercambios simulados de token y envío, los errores de Microsoft y el mensaje multipart con el remitente configurado. La regresión de registro de una empresa desde una cuenta existente aprobó en PostgreSQL descartable (3,73 s), con correo simulado.
+
 ## IVA de productos importados y vigencias temporales
 
 La revisión 147 agrega la fecha de fin a los parámetros fiscales y la elegibilidad turística a los servicios del catálogo. La pantalla **Parámetros fiscales** permite programar y editar una tarifa por empresa con ambas fechas inclusive y controla los solapamientos. Facturación y POS aplican la vigencia según la fecha de emisión. El 8 % usa el código 8 del SRI y se limita a los servicios elegibles con IVA general. La factura guarda el código efectivo, su importe y el asiento. Al vencer el intervalo se utiliza la tarifa habitual de la ficha.

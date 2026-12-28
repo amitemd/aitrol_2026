@@ -1,5 +1,15 @@
 # Matriz de paridad HTTP
 
+## Correo con Microsoft Graph
+
+| Operación | Comportamiento nativo |
+| --- | --- |
+| Solicitar código en el registro, verificar correo de una cuenta existente y recuperar contraseña | Los flujos comparten el transporte seleccionado por `MAIL_MAILER`. Microsoft Graph envía el mensaje MIME con el buzón configurado. |
+| Invitación de usuarios y envío confirmado desde Vicky | Usan el mismo transporte y conservan sus permisos y la confirmación correspondiente. |
+| Consola `aitrol:correo-probar <destinatario>` | Prueba el transporte del perfil de Rust para el destinatario indicado cuando `MAIL_TEST_ENABLED=true`. |
+
+Las pruebas simulan las respuestas de Entra y Graph, verifican el buzón remitente indicado en `sendMail`, el MIME y los errores de autorización. La regresión HTTP con PostgreSQL prueba la continuidad del alta y la entrega del código al destinatario de la sesión.
+
 ## Importación de IVA y tarifa temporal de venta
 
 | Operación | Comportamiento nativo |

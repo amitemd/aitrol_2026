@@ -240,7 +240,7 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
             .into_iter()
             .flatten()
             .filter_map(Result::ok)
-            .filter(|(clave, _)| matches!(clave.as_str(), "APP_KEY" | "APP_PREVIOUS_KEYS" | "APP_ENV" | "AITROL_SENDMAIL_PATH" | "AITROL_PUBLIC_ORIGIN" | "AITROL_ADDITIONAL_ORIGINS") || clave.starts_with("MAIL_") || clave.starts_with("VICKY_") || clave.starts_with("AITROL_PASARELA_"))
+            .filter(|(clave, _)| matches!(clave.as_str(), "APP_KEY" | "APP_PREVIOUS_KEYS" | "APP_ENV" | "AITROL_PUBLIC_ORIGIN" | "AITROL_ADDITIONAL_ORIGINS") || crate::correo::es_clave_configuracion(clave) || clave.starts_with("VICKY_") || clave.starts_with("AITROL_PASARELA_"))
             .collect()
     } else {
         HashMap::new()

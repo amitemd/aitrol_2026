@@ -347,7 +347,8 @@ pub(super) fn planes(
     if !correo_disponible || !pasarela_disponible {
         html.push_str(r#"<div class="alert alert-warning mt-3 mb-0"><strong>Configuración del servidor Rust</strong><p class="mb-2">Edita el perfil de Aitrol (<code>/etc/aitrol/rust.env</code> en la instalación Linux) con los datos de tus servicios.</p>"#);
         if !correo_disponible {
-            html.push_str(r#"<p class="mb-2"><strong>Correo:</strong> configura <code>MAIL_MAILER=smtp</code>, <code>MAIL_HOST</code>, <code>MAIL_PORT</code>, <code>MAIL_USERNAME</code>, <code>MAIL_PASSWORD</code> y <code>MAIL_FROM_ADDRESS</code>. También puedes utilizar <code>MAIL_MAILER=sendmail</code> con un servicio de correo local.</p>"#);
+            html.push_str(r#"<p class="mb-2"><strong>Correo:</strong> para Microsoft 365, configura <code>MAIL_MAILER=microsoft-graph</code>, <code>MAIL_FROM_ADDRESS</code>, <code>MICROSOFT_GRAPH_TENANT_ID</code>, <code>MICROSOFT_GRAPH_CLIENT_ID</code> y <code>MICROSOFT_GRAPH_CLIENT_SECRET</code>. Usa <code>MICROSOFT_GRAPH_SENDER_USER_ID</code> si el buzón tiene un identificador distinto de la dirección remitente.</p>
+            <p class="mb-2">Para otros proveedores usa <code>MAIL_MAILER=smtp</code> con los datos SMTP, o <code>MAIL_MAILER=sendmail</code> con un servicio local.</p>"#);
         }
         if !pasarela_disponible {
             html.push_str(r#"<p class="mb-2"><strong>PayPhone:</strong> configura <code>AITROL_PASARELA_URL</code>, <code>AITROL_PASARELA_TOKEN</code> y <code>AITROL_PASARELA_MODO=live</code> con el token de plataforma de Aitrol en la pasarela.</p>"#);
@@ -381,6 +382,7 @@ mod pruebas {
         let pendiente = planes("https://aitrol.example", &[], false, false, "").0;
         assert!(pendiente.contains("Completa la configuración"));
         assert!(pendiente.contains("MAIL_MAILER=smtp"));
+        assert!(pendiente.contains("MAIL_MAILER=microsoft-graph"));
         assert!(pendiente.contains("AITROL_PASARELA_TOKEN"));
         assert!(
             !registro("es", false)

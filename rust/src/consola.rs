@@ -27,6 +27,7 @@ pub(crate) fn reconoce(comando: &OsStr) -> bool {
         || comando == "aitrol:mantenimiento-procesar"
         || comando == "aitrol:importaciones-procesar"
         || comando == "aitrol:facturas-programar"
+        || comando == "aitrol:correo-probar"
         || comando == "aitrol:enlace-recuperacion"
         || comando == "aitrol:menu"
         || comando == "aitrol:usuario-crear"
@@ -43,6 +44,44 @@ enum Tarea {
     Menu(bool),
     Usuario(usuarios::Solicitud, String),
     Ubicaciones(geonames::Solicitud),
+}
+
+fn probar_correo(destinatario: &str) -> io::Result<()> {
+    use crate::correo;
+
+    if !crate::credenciales::correo_valido(destinatario) {
+        return Err(entrada("Indica un correo de destino válido."));
+    }
+    let proyecto = env::var_os("AITROL_PROJECT_ROOT")
+        .map(PathBuf::from)
+        .map_or_else(env::current_dir, Ok)?;
+    let ruta = nativo::perfil_local(&proyecto);
+    let perfil = nativo::leer_perfil(&ruta)?;
+    let local: std::collections::HashMap<_, _> = if ruta != proyecto.join(".env") {
+        dotenvy::from_path_iter(proyecto.join(".env"))
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter(|(clave, _)| correo::es_clave_configuracion(clave))
+            .collect()
+    } else {
+        Default::default()
+    };
+    let valor = |clave: &str| {
+        env::var(clave).ok()
+            .or_else(|| perfil.get(clave).cloned())
+            .or_else(|| local.get(clave).cloned())
+            .unwrap_or_default()
+    };
+    if !matches!(valor("MAIL_TEST_ENABLED").as_str(), "true" | "1") {
+        return Err(entrada("Activa MAIL_TEST_ENABLED=true para enviar un correo de prueba."));
+    }
+    correo::Configuracion::leer(valor).enviar(
+        destinatario,
+        "Prueba de correo de Aitrol",
+        "Este mensaje salió del transporte de correo configurado en Aitrol Rust.",
+    )
 }
 
 pub(crate) fn ejecutar(
@@ -86,6 +125,7 @@ pub(crate) fn ejecutar(
     if matches!(argumentos.as_slice(), [opcion] if matches!(opcion.as_str(), "--help" | "-h")) {
         let ejemplo = match comando {
             "aitrol:facturas-programar" => "aitrol:facturas-programar",
+            "aitrol:correo-probar" => "aitrol:correo-probar <destinatario>",
             "aitrol:enlace-recuperacion" => "aitrol:enlace-recuperacion <correo> [--codigo]",
             "ambulatorio:vademecum-fda" => "ambulatorio:vademecum-fda <ndctext.zip>",
             "aitrol:menu" => "aitrol:menu [--restaurar]",
@@ -109,6 +149,14 @@ pub(crate) fn ejecutar(
             }
         };
         writeln!(io::stdout().lock(), "Uso: {ejemplo}")?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    if comando == "aitrol:correo-probar" {
+        let [destinatario] = argumentos.as_slice() else {
+            return Err(entrada("Uso: aitrol:correo-probar <destinatario>"));
+        };
+        probar_correo(destinatario)?;
+        writeln!(io::stdout().lock(), "El proveedor aceptó el correo de prueba.")?;
         return Ok(ExitCode::SUCCESS);
     }
     let tarea = match comando {

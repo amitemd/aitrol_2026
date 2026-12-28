@@ -103,13 +103,7 @@ impl Solicitud {
             .into_iter()
             .flatten()
             .filter_map(Result::ok)
-            .filter(|(clave, _)| {
-                matches!(
-                    clave.as_str(),
-                    "AITROL_SENDMAIL_PATH"
-                        | "AITROL_PUBLIC_ORIGIN"
-                ) || clave.starts_with("MAIL_")
-            })
+            .filter(|(clave, _)| clave == "AITROL_PUBLIC_ORIGIN" || correo::es_clave_configuracion(clave))
             .collect::<HashMap<_, _>>();
         let valor = |clave: &str| {
             env::var(clave)

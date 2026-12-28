@@ -11,10 +11,13 @@ use crate::{
     persistencia::Conexion,
 };
 
+mod microsoft_graph;
+
 #[derive(Clone, Default)]
 pub(crate) struct Configuracion {
     transporte: Option<Transporte>,
     remitente: String,
+    nombre_remitente: String,
     #[cfg(test)]
     simulador: Option<std::sync::Arc<dyn Fn(&[u8]) + Send + Sync>>,
 }
@@ -23,6 +26,7 @@ pub(crate) struct Configuracion {
 enum Transporte {
     Sendmail(PathBuf),
     Smtp(Smtp),
+    MicrosoftGraph(microsoft_graph::MicrosoftGraph),
 }
 
 #[derive(Clone)]
@@ -33,18 +37,18 @@ struct Smtp {
     clave: String,
 }
 
-impl Smtp {
-    fn ejecutable() -> Option<PathBuf> {
-        let ruta = if cfg!(windows) {
-            PathBuf::from(std::env::var_os("SystemRoot")?).join("System32/curl.exe")
-        } else {
-            PathBuf::from("/usr/bin/curl")
-        };
-        (ruta.is_absolute() && ruta.is_file()).then_some(ruta)
-    }
+fn ejecutable_curl() -> Option<PathBuf> {
+    let ruta = if cfg!(windows) {
+        PathBuf::from(std::env::var_os("SystemRoot")?).join("System32/curl.exe")
+    } else {
+        PathBuf::from("/usr/bin/curl")
+    };
+    (ruta.is_absolute() && ruta.is_file()).then_some(ruta)
+}
 
+impl Smtp {
     fn leer(valor: &impl Fn(&str) -> String) -> Option<Self> {
-        let curl = Self::ejecutable()?;
+        let curl = ejecutable_curl()?;
         let host = valor("MAIL_HOST");
         let puerto = valor("MAIL_PORT").parse::<u16>().ok().filter(|p| *p > 0)?;
         let esquema = valor("MAIL_SCHEME");
@@ -82,11 +86,13 @@ impl Smtp {
         })
     }
 
-    fn enviar(&self, remitente: &str, destinatario: &str, mensaje: &[u8]) -> io::Result<()> {
-        let mut aleatorio = [0u8; 16];
-        getrandom::fill(&mut aleatorio)
-            .map_err(|_| io::Error::other("No se pudo preparar el correo"))?;
-        let nombre: String = aleatorio.iter().map(|b| format!("{b:02x}")).collect();
+    fn enviar(
+        &self,
+        nombre: &str,
+        remitente: &str,
+        destinatario: &str,
+        mensaje: &[u8],
+    ) -> io::Result<()> {
         let ruta = std::env::temp_dir().join(format!("aitrol-correo-{nombre}.eml"));
         let mut opciones = OpenOptions::new();
         opciones.write(true).create_new(true);
@@ -97,16 +103,6 @@ impl Smtp {
         }
         let mut archivo = opciones.open(&ruta)?;
         let resultado = (|| {
-            let segundos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_err(io::Error::other)?
-                .as_secs();
-            let dominio = remitente.split_once('@').unwrap().1;
-            write!(
-                archivo,
-                "Date: {}\r\nMessage-ID: <{nombre}@{dominio}>\r\n",
-                fecha_correo(segundos)
-            )?;
             archivo.write_all(mensaje)?;
             drop(archivo);
             // La configuración llega por stdin para mantener la contraseña fuera de los argumentos.
@@ -210,21 +206,41 @@ fn fecha_correo(segundos: u64) -> String {
     )
 }
 
+pub(crate) fn es_clave_configuracion(clave: &str) -> bool {
+    clave == "AITROL_SENDMAIL_PATH"
+        || clave.starts_with("MAIL_")
+        || clave.starts_with("MICROSOFT_GRAPH_")
+}
+
 impl Configuracion {
     pub(crate) fn leer(valor: impl Fn(&str) -> String) -> Self {
         let remitente = valor("MAIL_FROM_ADDRESS");
+        let nombre_remitente = valor("MAIL_FROM_NAME");
+        let nombre_remitente = nombre_remitente.trim();
+        let nombre_remitente = if nombre_remitente.len() <= 160
+            && !nombre_remitente.chars().any(char::is_control)
+            && nombre_remitente != "null"
+        {
+            nombre_remitente.to_owned()
+        } else {
+            String::new()
+        };
+        let mailer = valor("MAIL_MAILER");
         let configurado = valor("AITROL_SENDMAIL_PATH");
         let transporte = if !credenciales::correo_valido(&remitente) {
             None
+        } else if mailer == "microsoft-graph" {
+            microsoft_graph::MicrosoftGraph::leer(&valor, &remitente)
+                .map(Transporte::MicrosoftGraph)
         } else if !configurado.is_empty() {
             Some(PathBuf::from(configurado))
                 .filter(|p| p.is_absolute() && p.is_file())
                 .map(Transporte::Sendmail)
-        } else if valor("MAIL_MAILER") == "sendmail" && cfg!(target_os = "linux") {
+        } else if mailer == "sendmail" && cfg!(target_os = "linux") {
             Some(PathBuf::from("/usr/sbin/sendmail"))
                 .filter(|p| p.is_file())
                 .map(Transporte::Sendmail)
-        } else if valor("MAIL_MAILER") == "smtp" {
+        } else if mailer == "smtp" {
             Smtp::leer(&valor).map(Transporte::Smtp)
         } else {
             None
@@ -232,6 +248,7 @@ impl Configuracion {
         Self {
             transporte,
             remitente,
+            nombre_remitente,
             #[cfg(test)]
             simulador: None,
         }
@@ -253,6 +270,7 @@ impl Configuracion {
         Self {
             transporte: None,
             remitente: remitente.into(),
+            nombre_remitente: String::new(),
             simulador: Some(std::sync::Arc::new(recibir)),
         }
     }
@@ -322,24 +340,30 @@ impl Configuracion {
         if !self.disponible() {
             return Err(io::Error::other("Correo saliente no configurado"));
         }
-        let mut palabras = Vec::new();
-        let mut palabra = String::new();
-        for c in asunto.chars() {
-            if palabra.len() + c.len_utf8() > 36 {
-                palabras.push(format!("=?UTF-8?B?{}?=", STANDARD.encode(&palabra)));
-                palabra.clear();
-            }
-            palabra.push(c);
-        }
-        if !palabra.is_empty() {
-            palabras.push(format!("=?UTF-8?B?{}?=", STANDARD.encode(palabra)));
-        }
-        let asunto = palabras.join("\r\n ");
+        let asunto = cabecera_utf8(asunto);
+        let from = if self.nombre_remitente.is_empty() {
+            self.remitente.clone()
+        } else {
+            format!(
+                "{} <{}>",
+                cabecera_utf8(&self.nombre_remitente),
+                self.remitente
+            )
+        };
+        let mut aleatorio = [0u8; 16];
+        getrandom::fill(&mut aleatorio)
+            .map_err(|_| io::Error::other("No se pudo preparar el correo"))?;
+        let nombre: String = aleatorio.iter().map(|b| format!("{b:02x}")).collect();
+        let segundos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_secs();
+        let dominio = self.remitente.split_once('@').unwrap().1;
         let mut correo = Vec::new();
         write!(
             correo,
-            "From: {}\r\nTo: {}\r\nSubject: {asunto}\r\nMIME-Version: 1.0\r\n",
-            self.remitente, destinatario
+            "Date: {}\r\nMessage-ID: <{nombre}@{dominio}>\r\nFrom: {from}\r\nTo: {destinatario}\r\nSubject: {asunto}\r\nMIME-Version: 1.0\r\n",
+            fecha_correo(segundos)
         )?;
         let parte = |correo: &mut Vec<u8>, tipo: &str, contenido: &str| -> io::Result<()> {
             write!(
@@ -372,7 +396,10 @@ impl Configuracion {
             .as_ref()
             .ok_or_else(|| io::Error::other("Correo saliente no configurado"))?
         {
-            Transporte::Smtp(smtp) => return smtp.enviar(&self.remitente, destinatario, &correo),
+            Transporte::Smtp(smtp) => {
+                return smtp.enviar(&nombre, &self.remitente, destinatario, &correo);
+            }
+            Transporte::MicrosoftGraph(graph) => return graph.enviar(&correo),
             Transporte::Sendmail(ruta) => ruta,
         };
         let mut comando = if cfg!(target_os = "linux") {
@@ -427,6 +454,23 @@ impl Configuracion {
     }
 }
 
+fn cabecera_utf8(texto: &str) -> String {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let mut palabras = Vec::new();
+    let mut palabra = String::new();
+    for c in texto.chars() {
+        if palabra.len() + c.len_utf8() > 36 {
+            palabras.push(format!("=?UTF-8?B?{}?=", STANDARD.encode(&palabra)));
+            palabra.clear();
+        }
+        palabra.push(c);
+    }
+    if !palabra.is_empty() {
+        palabras.push(format!("=?UTF-8?B?{}?=", STANDARD.encode(palabra)));
+    }
+    palabras.join("\r\n ")
+}
+
 pub(crate) fn codificar(texto: &str) -> String {
     texto
         .bytes()
@@ -446,6 +490,76 @@ mod pruebas {
     use std::collections::HashMap;
 
     #[test]
+    fn graph_distingue_credenciales_de_entra_de_la_configuracion_smtp() {
+        let mut valores = HashMap::from([
+            ("MAIL_MAILER", "microsoft-graph"),
+            ("MAIL_FROM_ADDRESS", "remitente@example.invalid"),
+            ("MAIL_FROM_NAME", "Aitrol Registro"),
+            ("MAIL_TIMEOUT_SECONDS", "20"),
+            ("AITROL_SENDMAIL_PATH", "/ruta/anterior/sendmail"),
+            (
+                "MICROSOFT_GRAPH_TENANT_ID",
+                "00000000-0000-0000-0000-000000000001",
+            ),
+            (
+                "MICROSOFT_GRAPH_CLIENT_ID",
+                "00000000-0000-0000-0000-000000000002",
+            ),
+            ("MICROSOFT_GRAPH_CLIENT_SECRET", "simulado"),
+        ]);
+        let leer = |valores: &HashMap<&str, &str>| {
+            Configuracion::leer(|k| valores.get(k).copied().unwrap_or_default().into())
+        };
+        let config = leer(&valores);
+        assert_eq!(config.nombre_remitente, "Aitrol Registro");
+        if ejecutable_curl().is_some() {
+            assert!(matches!(
+                config.transporte,
+                Some(Transporte::MicrosoftGraph(_))
+            ));
+        }
+        valores.insert("MICROSOFT_GRAPH_TENANT_ID", "../tenant");
+        assert!(!leer(&valores).disponible());
+        valores.insert(
+            "MICROSOFT_GRAPH_TENANT_ID",
+            "00000000-0000-0000-0000-000000000001",
+        );
+        valores.insert("MICROSOFT_GRAPH_CLIENT_SECRET", "");
+        assert!(!leer(&valores).disponible());
+    }
+
+    #[test]
+    fn el_mensaje_de_verificacion_conserva_el_remitente_y_el_html_en_mime() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use std::sync::{Arc, Mutex};
+        let capturado = Arc::new(Mutex::new(Vec::new()));
+        let salida = Arc::clone(&capturado);
+        let mut config = Configuracion::simulado("remitente@example.invalid", move |correo| {
+            *salida.lock().unwrap() = correo.to_vec();
+        });
+        config.nombre_remitente = "Aitrol Registro".into();
+        config
+            .enviar_verificacion("destino@example.invalid", "123456")
+            .unwrap();
+        let correo = capturado.lock().unwrap();
+        let mime = std::str::from_utf8(&correo).unwrap();
+        assert!(mime.contains(&format!(
+            "From: =?UTF-8?B?{}?= <remitente@example.invalid>\r\nTo: destino@example.invalid",
+            STANDARD.encode("Aitrol Registro")
+        )));
+        assert!(mime.contains("Content-Type: multipart/alternative"));
+        for tipo in ["text/plain", "text/html"] {
+            let prefijo = format!(
+                "Content-Type: {tipo}; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+            );
+            let (_, parte) = mime.split_once(&prefijo).unwrap();
+            let (cuerpo, _) = parte.split_once("\r\n--aitrol-verificacion").unwrap();
+            let cuerpo = STANDARD.decode(cuerpo.replace("\r\n", "")).unwrap();
+            assert!(std::str::from_utf8(&cuerpo).unwrap().contains("123456"));
+        }
+    }
+
+    #[test]
     fn smtp_requiere_configuracion_completa_y_cifrado() {
         assert_eq!(fecha_correo(0), "Thu, 01 Jan 1970 00:00:00 +0000");
         assert_eq!(fecha_correo(1709210096), "Thu, 29 Feb 2024 12:34:56 +0000");
@@ -461,7 +575,7 @@ mod pruebas {
             Configuracion::leer(|k| valores.get(k).copied().unwrap_or_default().into())
         };
         let config = leer(&valores);
-        if Smtp::ejecutable().is_some() {
+        if ejecutable_curl().is_some() {
             let Some(Transporte::Smtp(smtp)) = config.transporte else {
                 panic!("SMTP con configuración completa debe estar disponible");
             };
