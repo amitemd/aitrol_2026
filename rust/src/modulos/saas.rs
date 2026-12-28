@@ -18,6 +18,8 @@ use crate::{
 };
 
 pub(crate) const RUTA: &str = "/registro/empresas";
+pub(crate) const RUTA_ALTA: &str = "/registro/nueva-empresa";
+pub(crate) const RUTA_INGRESO: &str = "/registro/ingresar";
 
 #[derive(Debug)]
 enum Error {
@@ -79,7 +81,11 @@ pub(crate) fn rutas() -> Router<Estado> {
         .route("/registro/codigo", post(solicitar_codigo))
         .route("/registro/confirmar", post(confirmar_codigo))
         .route(RUTA, get(panel).post(nueva_empresa))
-        .route("/registro/nueva-empresa", get(formulario_empresa))
+        .route(RUTA_ALTA, get(formulario_empresa))
+        .route(
+            RUTA_INGRESO,
+            get(nativo::mostrar_ingreso_empresa).post(nativo::ingresar_empresa),
+        )
         .route(
             "/registro/completar/{id}",
             get(formulario_final).post(completar),
@@ -118,7 +124,7 @@ async fn registro(State(estado): State<Estado>, h: HeaderMap) -> Response {
         return r;
     }
     if nativo::id_sesion(&estado, &h).is_some() {
-        return redirigir();
+        return Redirect::to(RUTA_ALTA).into_response();
     }
     vista::registro(
         nativo::idioma(&estado, &h),
@@ -143,6 +149,7 @@ async fn solicitar_codigo(State(estado): State<Estado>, h: HeaderMap, req: Reque
         Ok(d) => d,
         Err(r) => return r,
     };
+    let agregar_empresa = usuario.is_some() && d.get("agregar_empresa").is_some_and(|v| v == "1");
     let base = estado.base.clone();
     let correo = estado.correo.clone();
     let r = tokio::task::spawn_blocking(move || -> Result<_, Error> {
@@ -162,7 +169,15 @@ async fn solicitar_codigo(State(estado): State<Estado>, h: HeaderMap, req: Reque
     })
     .await;
     match r {
-        Ok(Ok(d)) => vista::codigo(idioma, &d.id, &d.correo, usuario.is_some(), "").into_response(),
+        Ok(Ok(d)) => vista::codigo(
+            idioma,
+            &d.id,
+            &d.correo,
+            usuario.is_some(),
+            agregar_empresa,
+            "",
+        )
+        .into_response(),
         Ok(Err(e)) => e.respuesta(idioma),
         Err(_) => Error::Servicio.respuesta(idioma),
     }
@@ -184,6 +199,7 @@ async fn confirmar_codigo(State(estado): State<Estado>, h: HeaderMap, req: Reque
     let desafio = d.get("desafio").cloned().unwrap_or_default();
     let codigo = d.get("codigo").cloned().unwrap_or_default();
     let correo = d.get("email").cloned().unwrap_or_default();
+    let agregar_empresa = usuario.is_some() && d.get("agregar_empresa").is_some_and(|v| v == "1");
     let base = estado.base.clone();
     let id_desafio = desafio.clone();
     let r = tokio::task::spawn_blocking(move || {
@@ -198,7 +214,11 @@ async fn confirmar_codigo(State(estado): State<Estado>, h: HeaderMap, req: Reque
             if respuesta.status().is_redirection() {
                 respuesta.headers_mut().insert(
                     axum::http::header::LOCATION,
-                    axum::http::HeaderValue::from_static(RUTA),
+                    axum::http::HeaderValue::from_static(if agregar_empresa {
+                        RUTA_ALTA
+                    } else {
+                        RUTA
+                    }),
                 );
             }
             respuesta
@@ -210,6 +230,7 @@ async fn confirmar_codigo(State(estado): State<Estado>, h: HeaderMap, req: Reque
                 &desafio,
                 &correo,
                 usuario.is_some(),
+                agregar_empresa,
                 "Código incorrecto, vencido o sin intentos disponibles.",
             ),
         )
@@ -226,6 +247,7 @@ async fn panel(State(estado): State<Estado>, h: HeaderMap) -> Response {
                 idioma,
                 c,
                 estado.correo.disponible() && estado.registro.disponible(),
+                false,
             )
             .into_response());
         }
@@ -260,22 +282,37 @@ async fn panel(State(estado): State<Estado>, h: HeaderMap) -> Response {
 }
 
 async fn formulario_empresa(State(estado): State<Estado>, h: HeaderMap) -> Response {
-    atender(estado, h, true, |db, c, estado, idioma| {
-        if !estado.registro.disponible() {
-            return Err(Error::Pasarela(gateway::Error::Configuracion));
+    if let Err(r) = host(&estado, &h) {
+        return r;
+    }
+    if nativo::id_sesion(&estado, &h).is_none() {
+        return Redirect::to("/registro").into_response();
+    }
+    atender(estado, h, false, |db, c, estado, idioma| {
+        if !c.verificada {
+            return Ok(vista::vincular(
+                idioma,
+                c,
+                estado.correo.disponible() && estado.registro.disponible(),
+                true,
+            )
+            .into_response());
         }
-        let planes = datos::planes(db)?;
         let empresas = datos::empresas(db, c)?;
         if let Some(id) = empresas.iter().find_map(|e| e.pagado) {
             return Ok(Redirect::to(&format!("/registro/completar/{id}")).into_response());
         }
         if let Some(id) = empresas
             .iter()
-            .filter(|e| e.ruc.is_empty())
+            .filter(|e| e.empresa.is_none())
             .find_map(|e| e.pendiente)
         {
             return Ok(vista::pago_pendiente(idioma, &datos::pago(db, c, id)?).into_response());
         }
+        if !estado.registro.disponible() {
+            return Err(Error::Pasarela(gateway::Error::Configuracion));
+        }
+        let planes = datos::planes(db)?;
         Ok(vista::contratar(idioma, c, &planes, estado.registro.modo()).into_response())
     })
     .await
@@ -509,12 +546,12 @@ async fn cambiar(State(estado): State<Estado>, h: HeaderMap, req: Request) -> Re
 }
 
 async fn planes(State(estado): State<Estado>, h: HeaderMap) -> Response {
-    atender(estado, h, false, |db, c, estado, idioma| {
+    atender(estado, h, false, |db, c, estado, _| {
         if !c.global {
             return Err(Error::Prohibido);
         }
         Ok(vista::planes(
-            idioma,
+            estado.origen_publico(),
             &datos::planes(db)?,
             estado.correo.disponible(),
             estado.registro.disponible(),
@@ -591,6 +628,156 @@ mod pruebas {
             "demo":p.modo!="live","amount":p.monto,"amountWithTax":p.gravado,"tax":p.impuesto,
             "status":estado,"transactionId":tx,"confirmed_at":"2026-12-23T00:00:00Z",
             "payment_url":if estado=="created" {Some(format!("https://registro.example.invalid/pay/{id}"))} else {None}})
+    }
+
+    #[tokio::test]
+    #[ignore = "requiere PostgreSQL aitrol_pruebas descartable con revisión 146"]
+    async fn el_enlace_agrega_empresa_con_la_cuenta_existente() {
+        use axum::{
+            body::{Body, to_bytes},
+            http::{HeaderValue, header},
+        };
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use std::sync::{Arc, Mutex};
+
+        let perfil =
+            std::path::PathBuf::from(std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap());
+        let valores = nativo::leer_perfil(&perfil).unwrap();
+        assert_eq!(valores["DB_HOST"], "127.0.0.1");
+        assert_eq!(valores["DB_DATABASE"], "aitrol_pruebas");
+        let mut estado = nativo::pruebas::estado_prueba();
+        estado.base = nativo::configurar_base(&valores).unwrap();
+        estado.registro = pasarela();
+        let mut db = Conexion::abrir(estado.base.clone()).unwrap();
+        let mut nonce = [0_u8; 8];
+        getrandom::fill(&mut nonce).unwrap();
+        let nonce = u64::from_le_bytes(nonce);
+        let correo = format!("alta-existente-{nonce:x}@example.invalid");
+        let ruc = format!("99{:011}", nonce % 100_000_000_000);
+        let empresa = crate::modulos::empresas::insertar_id(
+            &mut db,
+            "INSERT INTO erp_empresas(ruc,razon_social) VALUES (?,'Empresa original')",
+            (ruc,),
+        )
+        .unwrap();
+        let clave = "ClaveEmpresa2026!";
+        let hash = bcrypt::hash_with_result(clave, 4)
+            .unwrap()
+            .format_for_version(bcrypt::Version::TwoY);
+        let usuario = crate::modulos::empresas::insertar_id(&mut db, "INSERT INTO users(name,email,password,id_empresa,activo,debe_cambiar_clave) VALUES ('Titular existente',?,?,?,TRUE,FALSE)", (&correo, hash, empresa)).unwrap();
+        let mensajes = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let recibidos = mensajes.clone();
+        estado.correo = crate::correo::Configuracion::simulado(
+            "notificaciones@example.invalid",
+            move |mensaje| {
+                *recibidos.lock().unwrap() = mensaje.to_vec();
+            },
+        );
+
+        let mut h = HeaderMap::new();
+        h.insert(header::HOST, HeaderValue::from_static("127.0.0.1:8083"));
+        h.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("http://127.0.0.1:8083"),
+        );
+        let form = |cuerpo: String| {
+            Request::builder()
+                .method("POST")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(cuerpo))
+                .unwrap()
+        };
+        let acceso = nativo::ingresar_empresa(
+            State(estado.clone()),
+            h.clone(),
+            form(format!(
+                "email={}&password={}",
+                crate::correo::codificar(&correo),
+                crate::correo::codificar(clave)
+            )),
+        )
+        .await;
+        assert_eq!(acceso.headers()[header::LOCATION], RUTA_ALTA);
+        let cookie = acceso.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap();
+        h.insert(header::COOKIE, HeaderValue::from_str(cookie).unwrap());
+        assert_eq!(nativo::id_sesion(&estado, &h), Some(usuario));
+        assert_eq!(
+            registro(State(estado.clone()), h.clone()).await.headers()[header::LOCATION],
+            RUTA_ALTA
+        );
+        let verifica = formulario_empresa(State(estado.clone()), h.clone()).await;
+        assert_eq!(verifica.status(), StatusCode::OK);
+        let html = String::from_utf8(
+            to_bytes(verifica.into_body(), 100_000)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(html.contains(&correo) && html.contains("name=\"agregar_empresa\""));
+        let enviado = solicitar_codigo(
+            State(estado.clone()),
+            h.clone(),
+            form("agregar_empresa=1&email=ajeno%40example.invalid".into()),
+        )
+        .await;
+        assert_eq!(enviado.status(), StatusCode::OK);
+        let mensaje = String::from_utf8(mensajes.lock().unwrap().clone()).unwrap();
+        assert!(mensaje.contains(&format!("To: {correo}\r\n")));
+        let parte = mensaje.split("--aitrol-verificacion\r\n").nth(1).unwrap();
+        let plano = STANDARD
+            .decode(
+                parte
+                    .split_once("\r\n\r\n")
+                    .unwrap()
+                    .1
+                    .split_whitespace()
+                    .collect::<String>(),
+            )
+            .unwrap();
+        let plano = String::from_utf8(plano).unwrap();
+        let codigo = plano
+            .split_whitespace()
+            .map(|p| p.trim_end_matches('.'))
+            .find(|p| p.len() == 6 && p.bytes().all(|b| b.is_ascii_digit()))
+            .unwrap();
+        let desafio = db
+            .exec_first::<String, _>(
+                "SELECT desafio FROM saas_verificaciones WHERE id_usuario=?",
+                (usuario,),
+            )
+            .unwrap()
+            .unwrap();
+        let confirmado = confirmar_codigo(
+            State(estado.clone()),
+            h,
+            form(format!(
+                "agregar_empresa=1&desafio={desafio}&codigo={codigo}"
+            )),
+        )
+        .await;
+        assert_eq!(confirmado.headers()[header::LOCATION], RUTA_ALTA);
+        let cuenta = datos::cuenta(&mut db, usuario).unwrap();
+        assert_eq!(
+            (cuenta.id, cuenta.empresa, cuenta.verificada),
+            (usuario, Some(empresa), true)
+        );
+        assert_eq!(
+            db.exec_first::<u64, _>("SELECT COUNT(*) FROM users WHERE email=?", (&correo,))
+                .unwrap(),
+            Some(1)
+        );
+        db.exec_drop("DELETE FROM saas_cuentas WHERE id_usuario=?", (usuario,))
+            .unwrap();
+        db.exec_drop("DELETE FROM users WHERE id=?", (usuario,))
+            .unwrap();
+        db.exec_drop("DELETE FROM erp_empresas WHERE id=?", (empresa,))
+            .unwrap();
     }
 
     #[test]

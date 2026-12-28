@@ -1,5 +1,11 @@
 # Estado de la migración
 
+## Enlace compartido para registrar empresas
+
+La ruta pública `/registro` permite iniciar el alta por correo o acceder con una cuenta existente. El acceso desde `/registro/ingresar` conserva el destino al autenticarse y durante el cambio de contraseña inicial. Una sesión activa abre directamente el alta y una cuenta con verificación pendiente confirma su correo antes de elegir el plan. El alta recupera un pago pendiente o confirmado de la empresa en registro. La empresa nueva se asocia al titular autenticado mediante el mismo flujo de contratación, sin duplicar su cuenta. El panel de planes muestra el enlace completo basado en el origen público configurado.
+
+Las 173 pruebas ordinarias de Rust aprobaron, incluida la apertura del enlace en dos orígenes autorizados. La regresión de la cuenta existente aprobó en PostgreSQL descartable (3,06 s) con destinatario de correo simulado, continuidad al alta y conservación de la identidad y la empresa original. El cambio no amplía el esquema 146.
+
 ## Registro guiado y contratación de empresas
 
 El registro comercial nativo solicita primero el correo electrónico y confirma su titularidad con un código de seis dígitos. El mensaje utiliza una versión HTML con los colores de Aitrol y una alternativa en texto. Tras verificar el correo, la contratación solicita el plan y el documento del pagador, envía los datos a la pasarela y conserva el intento por referencia. La confirmación comercial queda registrada antes de pedir el RUC, los datos de la empresa y, para una cuenta nueva, el nombre y la contraseña del titular. El formulario consulta al perder el foco del RUC los índices provinciales del catastro del SRI y autocompleta los datos encontrados. Una cuenta cuyo registro está pendiente puede retomar el proceso mediante otro código. Las cuentas que ya completaron el registro conservan su autenticación mediante contraseña.

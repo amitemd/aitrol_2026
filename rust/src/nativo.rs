@@ -77,6 +77,7 @@ struct Memoria {
 struct Sesion {
     usuario: u64,
     cambio_pendiente: bool,
+    agregar_empresa: bool,
     fin: Instant,
     contexto: Option<(u64, u64, u16)>,
     busqueda_ambulatoria: Option<crate::modulos::clinica::dominio::FiltrosAgenda>,
@@ -489,6 +490,24 @@ async fn mostrar_login(State(estado): State<Estado>, headers: HeaderMap) -> Resp
     redireccion_web("/")
 }
 
+pub(crate) async fn mostrar_ingreso_empresa(State(estado): State<Estado>, headers: HeaderMap) -> Response {
+    if !host_valido(&estado, &headers) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    if id_sesion(&estado, &headers).is_some() {
+        return Redirect::to(crate::modulos::saas::RUTA_ALTA).into_response();
+    }
+    if usuario_sesion(&estado, &headers, true).is_some() {
+        if let Some(token) = token(&estado, &headers)
+            && let Some(sesion) = estado.memoria.lock().unwrap().sesiones.get_mut(&token)
+        {
+            sesion.agregar_empresa = true;
+        }
+        return Redirect::to("/establecer-contrasena").into_response();
+    }
+    formulario_ingreso(StatusCode::OK, idioma(&estado, &headers), "", true)
+}
+
 pub(crate) fn redireccion_web(destino: &'static str) -> Response {
     (StatusCode::FOUND, [(header::LOCATION, destino)]).into_response()
 }
@@ -732,6 +751,14 @@ async fn registrar_empresa(
 }
 
 async fn ingresar(State(estado): State<Estado>, headers: HeaderMap, req: Request) -> Response {
+    procesar_ingreso(estado, headers, req, false).await
+}
+
+pub(crate) async fn ingresar_empresa(State(estado): State<Estado>, headers: HeaderMap, req: Request) -> Response {
+    procesar_ingreso(estado, headers, req, true).await
+}
+
+async fn procesar_ingreso(estado: Estado, headers: HeaderMap, req: Request, agregar_empresa: bool) -> Response {
     if !origen_valido(&estado, &headers) {
         return origen_rechazado(&estado, &headers);
     }
@@ -742,7 +769,7 @@ async fn ingresar(State(estado): State<Estado>, headers: HeaderMap, req: Request
         Err(error) => return error,
     };
     let (Some(correo), Some(clave)) = (datos.get("email"), datos.get("password")) else {
-        return credenciales_invalidas(idioma, json);
+        return credenciales_invalidas(idioma, json, agregar_empresa);
     };
     let correo = correo.trim().to_owned();
     if correo.is_empty()
@@ -752,13 +779,14 @@ async fn ingresar(State(estado): State<Estado>, headers: HeaderMap, req: Request
         || clave.len() > 72
         || clave.as_bytes().contains(&0)
     {
-        return credenciales_invalidas(idioma, json);
+        return credenciales_invalidas(idioma, json, agregar_empresa);
     }
     let Ok(permiso) = estado.verificaciones.clone().try_acquire_owned() else {
-        return formulario(
+        return formulario_ingreso(
             StatusCode::TOO_MANY_REQUESTS,
             idioma,
             "Hay demasiados intentos. Vuelve a intentarlo.",
+            agregar_empresa,
         );
     };
     let llave = correo.to_lowercase();
@@ -768,7 +796,7 @@ async fn ingresar(State(estado): State<Estado>, headers: HeaderMap, req: Request
         .unwrap()
         .bloqueo(&llave, Instant::now());
     if let Some(segundos) = bloqueo {
-        return acceso_bloqueado(idioma, json, segundos);
+        return acceso_bloqueado(idioma, json, segundos, agregar_empresa);
     }
     let clave = clave.to_owned();
     let base = estado.base.clone();
@@ -800,20 +828,21 @@ async fn ingresar(State(estado): State<Estado>, headers: HeaderMap, req: Request
                 .unwrap()
                 .registrar_fallo(&llave, Instant::now());
             return bloqueo.map_or_else(
-                || credenciales_invalidas(idioma, json),
-                |segundos| acceso_bloqueado(idioma, json, segundos),
+                || credenciales_invalidas(idioma, json, agregar_empresa),
+                |segundos| acceso_bloqueado(idioma, json, segundos, agregar_empresa),
             );
         }
         _ => {
-            return formulario(
+            return formulario_ingreso(
                 StatusCode::SERVICE_UNAVAILABLE,
                 idioma,
                 "No se pudo consultar la cuenta.",
+                agregar_empresa,
             );
         }
     };
     estado.memoria.lock().unwrap().intentos.remove(&llave);
-    emitir_sesion(&estado, &headers, id, cambio_pendiente)
+    emitir_sesion_con_destino(&estado, &headers, id, cambio_pendiente, agregar_empresa)
 }
 
 async fn mostrar_cambio_inicial(State(estado): State<Estado>, headers: HeaderMap) -> Response {
@@ -876,11 +905,14 @@ async fn guardar_cambio_inicial(
     .await;
     match resultado {
         Ok(Ok(CambioInicial::Guardado)) => {
+            let token = token(&estado, &headers);
             let mut memoria = estado.memoria.lock().unwrap();
+            let agregar_empresa = token.as_ref().and_then(|token| memoria.sesiones.get(token))
+                .is_some_and(|sesion| sesion.agregar_empresa);
             memoria.intentos.remove(&llave);
             memoria.sesiones.retain(|_, sesion| sesion.usuario != id);
             drop(memoria);
-            emitir_sesion(&estado, &headers, id, false)
+            emitir_sesion_con_destino(&estado, &headers, id, false, agregar_empresa)
         }
         Ok(Ok(CambioInicial::Incorrecta)) => {
             estado
@@ -926,6 +958,16 @@ pub(crate) fn emitir_sesion(
     id: u64,
     cambio_pendiente: bool,
 ) -> Response {
+    emitir_sesion_con_destino(estado, headers, id, cambio_pendiente, false)
+}
+
+fn emitir_sesion_con_destino(
+    estado: &Estado,
+    headers: &HeaderMap,
+    id: u64,
+    cambio_pendiente: bool,
+    agregar_empresa: bool,
+) -> Response {
     let origen = if headers.contains_key(header::HOST) {
         let Some(origen) = origen_peticion(estado, headers) else {
             return StatusCode::BAD_REQUEST.into_response();
@@ -956,6 +998,7 @@ pub(crate) fn emitir_sesion(
         Sesion {
             usuario: id,
             cambio_pendiente,
+            agregar_empresa,
             fin: ahora + SESION,
             contexto: None,
             busqueda_ambulatoria: None,
@@ -964,6 +1007,8 @@ pub(crate) fn emitir_sesion(
     con_cookie(
         Redirect::to(if cambio_pendiente {
             "/establecer-contrasena"
+        } else if agregar_empresa {
+            crate::modulos::saas::RUTA_ALTA
         } else {
             "/"
         })
@@ -1122,15 +1167,15 @@ fn con_cookie(mut respuesta: Response, estado: &Estado, headers: &HeaderMap, tok
     respuesta
 }
 
-fn credenciales_invalidas(idioma: &str, json: bool) -> Response {
+fn credenciales_invalidas(idioma: &str, json: bool, agregar_empresa: bool) -> Response {
     let mensaje = "Las credenciales son incorrectas.";
     if json {
         return error_json(StatusCode::UNPROCESSABLE_ENTITY, "email", mensaje);
     }
-    formulario(StatusCode::UNAUTHORIZED, idioma, mensaje)
+    formulario_ingreso(StatusCode::UNAUTHORIZED, idioma, mensaje, agregar_empresa)
 }
 
-fn acceso_bloqueado(idioma: &str, json: bool, segundos: u64) -> Response {
+fn acceso_bloqueado(idioma: &str, json: bool, segundos: u64, agregar_empresa: bool) -> Response {
     let minutos = segundos.div_ceil(60);
     let unidad = if minutos == 1 { "minuto" } else { "minutos" };
     let mensaje =
@@ -1138,7 +1183,7 @@ fn acceso_bloqueado(idioma: &str, json: bool, segundos: u64) -> Response {
     let mut respuesta = if json {
         error_json(StatusCode::TOO_MANY_REQUESTS, "email", &mensaje)
     } else {
-        formulario(StatusCode::TOO_MANY_REQUESTS, idioma, &mensaje)
+        formulario_ingreso(StatusCode::TOO_MANY_REQUESTS, idioma, &mensaje, agregar_empresa)
     };
     respuesta
         .headers_mut()
@@ -1148,6 +1193,10 @@ fn acceso_bloqueado(idioma: &str, json: bool, segundos: u64) -> Response {
 
 fn formulario(estado: StatusCode, idioma: &str, mensaje: &str) -> Response {
     (estado, vista_acceso::login(idioma, mensaje)).into_response()
+}
+
+fn formulario_ingreso(estado: StatusCode, idioma: &str, mensaje: &str, agregar_empresa: bool) -> Response {
+    (estado, vista_acceso::login_con_destino(idioma, mensaje, agregar_empresa)).into_response()
 }
 
 pub(crate) fn idioma(estado: &Estado, headers: &HeaderMap) -> &'static str {
@@ -1270,7 +1319,7 @@ pub(crate) mod pruebas {
         let form = || Form(HashMap::from([("ruc".into(), "0912345678".into())]));
         assert_eq!(consultar_ruc_empresa(State(estado.clone()), headers.clone(), form()).await.status(), StatusCode::UNAUTHORIZED);
         estado.memoria.lock().unwrap().sesiones.insert(clave_sesion(estado.origen_publico(), &token), Sesion {
-            usuario, cambio_pendiente: false, fin: Instant::now() + SESION, contexto: None, busqueda_ambulatoria: None,
+            usuario, cambio_pendiente: false, agregar_empresa: false, fin: Instant::now() + SESION, contexto: None, busqueda_ambulatoria: None,
         });
         headers.insert(header::COOKIE, HeaderValue::from_str(&format!("{}={token}",estado.cookie)).unwrap());
         let mut ajeno = headers.clone();
@@ -4987,7 +5036,13 @@ pub(crate) mod pruebas {
                 let inicio = pedir(host, "/");
                 assert!(inicio.starts_with("HTTP/1.1 200"));
                 assert!(!inicio.contains("href=\"/registro\""));
-                assert!(pedir(host, "/registro").starts_with("HTTP/1.1 200"));
+                let registro = pedir(host, "/registro");
+                assert!(registro.starts_with("HTTP/1.1 200"));
+                assert!(registro.contains("href=\"/registro/ingresar\""));
+                let ingreso = pedir(host, "/registro/ingresar");
+                assert!(ingreso.starts_with("HTTP/1.1 200"));
+                assert!(ingreso.contains("action=\"/registro/ingresar\""));
+                assert!(pedir(host, "/registro/nueva-empresa").contains("location: /registro\r\n"));
                 assert!(pedir(host, "/registro/planes").starts_with("HTTP/1.1 303"));
             }
             assert!(pedir("ajeno.example", "/registro").starts_with("HTTP/1.1 400"));
@@ -5010,7 +5065,7 @@ pub(crate) mod pruebas {
 
     #[tokio::test]
     async fn el_bloqueo_json_incluye_el_campo_de_validacion_y_el_tiempo_de_espera() {
-        let respuesta = acceso_bloqueado("es", true, 61);
+        let respuesta = acceso_bloqueado("es", true, 61, false);
         assert_eq!(respuesta.status(), StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(respuesta.headers()[header::RETRY_AFTER], "61");
         let cuerpo = axum::body::to_bytes(respuesta.into_body(), 4096)
@@ -5032,6 +5087,7 @@ pub(crate) mod pruebas {
             Sesion {
                 usuario: 12,
                 cambio_pendiente: true,
+                agregar_empresa: false,
                 fin: ahora + SESION,
                 contexto: None,
                 busqueda_ambulatoria: None,

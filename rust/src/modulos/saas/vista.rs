@@ -1,5 +1,5 @@
 use super::{
-    RUTA,
+    RUTA, RUTA_ALTA, RUTA_INGRESO,
     datos::{Cuenta, Empresa, Pago, Plan},
 };
 use crate::vista_acceso::{self, escapar as e};
@@ -26,9 +26,9 @@ pub(super) fn registro(idioma: &str, disponible: bool) -> Html<String> {
     };
     acceso(
         idioma,
-        "Crear cuenta",
+        "Registra tu empresa",
         &format!(
-            r#"{contenido}<p class="mt-3"><a class="access-back" href="/login">¿Ya tienes cuenta? Iniciar sesión</a></p>"#
+            r#"{contenido}<div class="mt-3"><a class="btn btn-outline-primary w-100" href="{RUTA_INGRESO}">Ya tengo cuenta</a><p class="small text-body-secondary mt-2 mb-0">Inicia sesión para agregar la empresa a tu cuenta.</p></div>"#
         ),
     )
 }
@@ -38,6 +38,7 @@ pub(super) fn codigo(
     desafio: &str,
     correo: &str,
     vinculada: bool,
+    agregar_empresa: bool,
     aviso: &str,
 ) -> Html<String> {
     let alerta = if aviso.is_empty() {
@@ -45,32 +46,64 @@ pub(super) fn codigo(
     } else {
         format!(r#"<p class="access-error" role="alert">{}</p>"#, e(aviso))
     };
+    let campo = if agregar_empresa {
+        r#"<input type="hidden" name="agregar_empresa" value="1">"#
+    } else {
+        ""
+    };
+    let acceso_existente = if vinculada {
+        ""
+    } else {
+        r#"<a class="access-back d-block mt-2" href="/registro/ingresar">Ya tengo cuenta. Iniciar sesión</a>"#
+    };
     acceso(
         idioma,
         "Confirma tu correo",
         &format!(
-            r#"{alerta}<p>Ingresa el código de 6 dígitos enviado a <strong>{}</strong>. Vence en 10 minutos. Si ya tienes una cuenta, inicia sesión.</p><form method="post" action="/registro/confirmar" class="access-form"><input type="hidden" name="desafio" value="{}"><input type="hidden" name="email" value="{}"><div class="access-field"><label for="codigo">Código de verificación</label><input id="codigo" name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{{6}}" required autofocus></div><button type="submit" class="btn btn-primary access-button">Confirmar y continuar</button></form><a class="access-back" href="{}">Solicitar otro código</a>"#,
+            r#"{alerta}<p>Ingresa el código de 6 dígitos enviado a <strong>{}</strong>. Vence en 10 minutos.</p><form method="post" action="/registro/confirmar" class="access-form"><input type="hidden" name="desafio" value="{}"><input type="hidden" name="email" value="{}">{campo}<div class="access-field"><label for="codigo">Código de verificación</label><input id="codigo" name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{{6}}" required autofocus></div><button type="submit" class="btn btn-primary access-button">Confirmar y continuar</button></form><a class="access-back" href="{}">Solicitar otro código</a>{acceso_existente}"#,
             e(correo),
             e(desafio),
             e(correo),
-            if vinculada { RUTA } else { "/registro" }
+            if agregar_empresa {
+                RUTA_ALTA
+            } else if vinculada {
+                RUTA
+            } else {
+                "/registro"
+            }
         ),
     )
 }
 
-pub(super) fn vincular(idioma: &str, c: &Cuenta, disponible: bool) -> Html<String> {
+pub(super) fn vincular(
+    idioma: &str,
+    c: &Cuenta,
+    disponible: bool,
+    agregar_empresa: bool,
+) -> Html<String> {
     let accion = if disponible {
-        r#"<form method="post" action="/registro/codigo" class="access-form"><button type="submit" class="btn btn-primary access-button">Enviar código</button></form>"#
+        format!(
+            r#"<form method="post" action="/registro/codigo" class="access-form">{}<button type="submit" class="btn btn-primary access-button">Enviar código</button></form>"#,
+            if agregar_empresa {
+                r#"<input type="hidden" name="agregar_empresa" value="1">"#
+            } else {
+                ""
+            }
+        )
     } else {
-        r#"<p class="access-status access-status-info" role="status">El correo saliente o la pasarela aún no están configurados.</p>"#
+        r#"<p class="access-status access-status-info" role="status">El correo saliente o la pasarela aún no están configurados.</p>"#.into()
     };
     acceso(
         idioma,
-        "Mis empresas",
+        if agregar_empresa {
+            "Confirma tu correo"
+        } else {
+            "Mis empresas"
+        },
         &format!(
             r#"<p>Confirma tu correo <strong>{}</strong> una sola vez para administrar empresas y sus planes.</p>{accion}{}<a class="access-back" href="/">Volver al ERP</a>"#,
             e(&c.correo),
-            if c.global {
+            if c.global && !agregar_empresa {
                 r#"<a class="btn btn-outline-primary w-100 mt-2" href="/registro/planes">Configurar registro y planes</a>"#
             } else {
                 ""
@@ -94,7 +127,7 @@ pub(super) fn retorno(idioma: &str, _referencia: Option<&str>) -> Html<String> {
     acceso(
         idioma,
         "Regreso de PayPhone",
-        r#"<p>Confirma tu correo para retomar el registro y verificar el pago.</p><a class="btn btn-primary access-button" href="/registro">Continuar registro</a><a class="access-back" href="/login">Ya tengo una cuenta</a>"#,
+        r#"<p>Confirma tu correo para retomar el registro y verificar el pago.</p><a class="btn btn-primary access-button" href="/registro">Continuar registro</a><a class="access-back" href="/registro/ingresar">Ya tengo una cuenta</a>"#,
     )
 }
 
@@ -274,7 +307,7 @@ pub(super) fn panel(
 }
 
 pub(super) fn planes(
-    _idioma: &str,
+    origen_publico: &str,
     planes: &[Plan],
     correo_disponible: bool,
     pasarela_disponible: bool,
@@ -329,7 +362,8 @@ pub(super) fn planes(
         )
         .unwrap();
     }
-    html.push_str(r#"<div class="mt-3"><span class="small text-body-secondary">Dirección de registro para compartir</span><div class="font-monospace">/registro</div></div></div></section><div class="row g-3">"#);
+    let enlace = e(&format!("{origen_publico}/registro"));
+    write!(html, r#"<div class="mt-3"><span class="small text-body-secondary">Enlace de registro para compartir</span><div class="font-monospace text-break"><a href="{enlace}">{enlace}</a></div></div></div></section><div class="row g-3">"#).unwrap();
     for (codigo, meses) in [("mensual", 1), ("anual", 12)] {
         let p = planes.iter().find(|p| p.codigo == codigo);
         write!(html,r#"<div class="col-md-6"><section class="card h-100"><div class="card-header fw-semibold">Plan {}</div><form method="post" action="/registro/planes" class="card-body"><input type="hidden" name="codigo" value="{codigo}"><label class="form-label" for="{codigo}-monto">Precio total (USD)</label><input id="{codigo}-monto" class="form-control mb-2" name="monto" type="number" min="0" max="10000" step="0.01" required value="{}"><label class="form-label" for="{codigo}-gravado">Base gravada (USD)</label><input id="{codigo}-gravado" class="form-control mb-2" name="gravado" type="number" min="0" max="10000" step="0.01" required value="{}"><label class="form-label" for="{codigo}-impuesto">Impuesto (USD)</label><input id="{codigo}-impuesto" class="form-control mb-3" name="impuesto" type="number" min="0" max="10000" step="0.01" required value="{}"><div class="form-check form-switch mb-3"><input type="checkbox" class="form-check-input" id="{codigo}-activo" name="activo" value="1" {}><label class="form-check-label" for="{codigo}-activo">Disponible para contratación</label></div><button class="btn btn-primary">Guardar precio</button></form></section></div>"#,plan_nombre(meses),dinero(p.map_or(0,|p|p.monto)),dinero(p.map_or(0,|p|p.gravado)),dinero(p.map_or(0,|p|p.impuesto)),if p.is_some_and(|p|p.activo){"checked"}else{""}).unwrap();
@@ -344,7 +378,7 @@ mod pruebas {
 
     #[test]
     fn registro_y_planes_muestran_la_configuracion_real() {
-        let pendiente = planes("es", &[], false, false, "").0;
+        let pendiente = planes("https://aitrol.example", &[], false, false, "").0;
         assert!(pendiente.contains("Completa la configuración"));
         assert!(pendiente.contains("MAIL_MAILER=smtp"));
         assert!(pendiente.contains("AITROL_PASARELA_TOKEN"));
@@ -362,10 +396,11 @@ mod pruebas {
             impuesto: 0,
             activo: true,
         };
-        let listo = planes("es", &[plan], true, true, "live").0;
+        let listo = planes("https://aitrol.example", &[plan], true, true, "live").0;
         assert!(listo.contains("El formulario de registro está habilitado"));
         assert_eq!(listo.matches("text-bg-success").count(), 3);
         assert!(!listo.contains("AITROL_PASARELA_TOKEN"));
+        assert!(listo.contains("href=\"https://aitrol.example/registro\""));
         assert!(
             registro("es", true)
                 .0

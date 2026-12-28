@@ -1,5 +1,15 @@
 # Matriz de paridad HTTP
 
+## Enlace compartido de registro
+
+| Operación | Evidencia y controles |
+| --- | --- |
+| GET `/registro` y GET/POST `/registro/ingresar` | El enlace admite alta por correo e inicio de sesión con una cuenta existente. Conserva la identidad autenticada, el control de origen y las políticas de contraseña y bloqueo. El inicio de sesión devuelve al alta de empresa. |
+| GET `/registro/nueva-empresa` y POST `/registro/confirmar` | En una cuenta existente, la confirmación se envía al titular de la sesión y permite continuar al alta. Se retoma el pago de una empresa en registro. |
+| GET `/registro/planes` | Enlace de registro completo para compartir desde el panel de superadministración. |
+
+Se aprobaron la prueba HTTP del enlace en los dos orígenes autorizados y la regresión PostgreSQL de autenticación y verificación con una cuenta existente.
+
 ## Registro comercial guiado
 
 | Operación | Evidencia y controles |

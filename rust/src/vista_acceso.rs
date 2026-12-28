@@ -25,7 +25,7 @@ const LOGIN: &str = r#"<header class="access-heading">
     <h1 id="access-title">{titulo}</h1><p>{introduccion}</p>
 </header>
 {aviso}
-<form method="POST" action="/login" class="access-form" data-login-form data-verificando="{verificando}">
+<form method="POST" action="{accion}" class="access-form" data-login-form data-verificando="{verificando}">
     <div class="access-field">
         <label for="email">{correo}</label>
         <input id="email" name="email" type="email" autocomplete="username" maxlength="255"
@@ -264,6 +264,10 @@ pub fn cambio_inicial(
 }
 
 pub fn login(idioma: &str, mensaje: &str) -> Html<String> {
+    login_con_destino(idioma, mensaje, false)
+}
+
+pub(crate) fn login_con_destino(idioma: &str, mensaje: &str, agregar_empresa: bool) -> Html<String> {
     let titulo = texto(idioma, "Iniciar sesión");
     let aviso = if mensaje.is_empty() {
         String::new()
@@ -273,21 +277,25 @@ pub fn login(idioma: &str, mensaje: &str) -> Html<String> {
             texto(idioma, mensaje)
         )
     };
-    let contenido = traducir(
+    let mut contenido = traducir(
         LOGIN,
         idioma,
         &[
             ("{titulo}", "Iniciar sesión"),
-            ("{introduccion}", "Ingresa con tu cuenta de trabajo."),
+            ("{introduccion}", if agregar_empresa { "Ingresa con tu cuenta de Aitrol para agregar una empresa." } else { "Ingresa con tu cuenta de trabajo." }),
             ("{correo}", "Correo electrónico"),
             ("{clave}", "Contraseña"),
             ("{mostrar}", "Mostrar contraseña"),
             ("{recuperar}", "¿Olvidaste tu contraseña?"),
-            ("{entrar}", "Entrar al ERP"),
+            ("{entrar}", if agregar_empresa { "Iniciar sesión y continuar" } else { "Entrar al ERP" }),
             ("{verificando}", "Verificando acceso…"),
         ],
     )
-    .replace("{aviso}", &aviso);
+    .replace("{aviso}", &aviso)
+    .replace("{accion}", if agregar_empresa { crate::modulos::saas::RUTA_INGRESO } else { "/login" });
+    if agregar_empresa {
+        contenido.push_str(r#"<a class="access-back d-block mt-3" href="/registro">Volver al registro</a>"#);
+    }
 
     pagina(
         idioma,
