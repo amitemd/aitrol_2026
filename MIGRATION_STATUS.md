@@ -1,5 +1,11 @@
 # Estado de la migración
 
+## Buscador opcional del diseñador de formularios
+
+Primera fase sobre Axum. El cliente de Vue 3, TypeScript e Inertia se compila por separado con `npm --prefix resources/js/inertia install` y `npm --prefix resources/js/inertia run build`. El servicio lee `INERTIA_ENABLED=true` e `INERTIA_FORMULARIOS=true` al iniciar y comprueba que exista `public/inertia-formularios.js`. Las listas opcionales `INERTIA_USUARIOS_IDS` e `INERTIA_EMPRESAS_IDS` aceptan identificadores separados por comas. Una lista vacía permite cualquier identificador de ese ámbito con los permisos actuales. Una lista inválida desactiva el piloto.
+
+El buscador HTML se conserva hasta el montaje de Vue. El envío sigue siendo GET convencional. No se ha sustituido el backend ni se ha habilitado navegación Inertia entre páginas. Para volver al HTML anterior, desactiva `INERTIA_FORMULARIOS` y reinicia el servicio. La descarga desde npm falló por DNS en el entorno de desarrollo. Quedan pendientes compilación del cliente y comparación visual.
+
 ## Enlaces vencidos de PayPhone
 
 Rust guarda el resultado de la verificación de un enlace vencido. Si la consulta de la pasarela indica que no encontró una transacción, la orden pasa a vencida y deja disponibles el nuevo enlace, el cambio de plan y la transferencia habilitada. Si la pasarela devuelve un resultado inconcluso, Aitrol muestra **Enlace vencido · cobro por revisar** y mantiene la consulta y la revisión administrativa. Una confirmación posterior de cobro sigue el flujo de activación o queda por conciliar si ya existe otro intento.

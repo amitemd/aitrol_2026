@@ -75,6 +75,7 @@ pub(super) async fn procesar(
     let estado = Estado {
         base,
         empresa_formularios: Some(empresa),
+        piloto: Default::default(),
         cartera: [false; 2],
         fiscal: crate::modulos::comercial::venta::Fiscal {
             ambiente: 1,

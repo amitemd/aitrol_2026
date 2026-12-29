@@ -41,6 +41,7 @@ pub(crate) type SimuladorSri = dyn Fn(&str, &str) -> (u16, String) + Send + Sync
 pub(crate) struct Estado {
     pub(crate) base: Base,
     pub(crate) empresa_formularios: Option<u64>,
+    pub(crate) piloto: crate::modulos::configuracion::formularios::Piloto,
     cartera: [bool; 2],
     pub(crate) fiscal: crate::modulos::comercial::venta::Fiscal,
     pub(crate) sri_envio_produccion: bool,
@@ -240,7 +241,7 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
             .into_iter()
             .flatten()
             .filter_map(Result::ok)
-            .filter(|(clave, _)| matches!(clave.as_str(), "APP_KEY" | "APP_PREVIOUS_KEYS" | "APP_ENV" | "AITROL_PUBLIC_ORIGIN" | "AITROL_ADDITIONAL_ORIGINS") || crate::correo::es_clave_configuracion(clave) || clave.starts_with("VICKY_") || clave.starts_with("AITROL_PASARELA_"))
+            .filter(|(clave, _)| matches!(clave.as_str(), "APP_KEY" | "APP_PREVIOUS_KEYS" | "APP_ENV" | "AITROL_PUBLIC_ORIGIN" | "AITROL_ADDITIONAL_ORIGINS") || crate::correo::es_clave_configuracion(clave) || clave.starts_with("VICKY_") || clave.starts_with("AITROL_PASARELA_") || clave.starts_with("INERTIA_"))
             .collect()
     } else {
         HashMap::new()
@@ -282,7 +283,8 @@ pub async fn rutas(proyecto: &Path, direccion: SocketAddr) -> io::Result<Router>
     let correo=crate::correo::Configuracion::leer(&configuracion_clave);
     let registro=crate::modulos::saas::gateway::Configuracion::leer(&configuracion_clave);
     let infraestructura_http=infraestructura_http::Configuracion::nueva(&configuracion_clave("APP_ENV"),&clave,&configuracion_clave("APP_PREVIOUS_KEYS"));
-    rutas_con_base(proyecto, direccion, host, origen, adicionales, valores, base, cifrado_clinico, vicky, correo,registro,infraestructura_http).await
+    let piloto = crate::modulos::configuracion::formularios::Piloto::leer(proyecto, &configuracion_clave);
+    rutas_con_base(proyecto, direccion, host, origen, adicionales, valores, base, cifrado_clinico, vicky, correo,registro,infraestructura_http, piloto).await
 }
 
 pub(crate) fn configurar_base(valores: &HashMap<String, String>) -> io::Result<Base> {
@@ -382,6 +384,7 @@ async fn rutas_con_base(
     correo: crate::correo::Configuracion,
     registro: crate::modulos::saas::gateway::Configuracion,
     infraestructura_http: infraestructura_http::Configuracion,
+    piloto: crate::modulos::configuracion::formularios::Piloto,
 ) -> io::Result<Router> {
     let hash_anonimo = tokio::task::spawn_blocking(|| {
         bcrypt::hash_with_result("cuenta ausente", 12)
@@ -397,6 +400,7 @@ async fn rutas_con_base(
     let estado = Estado {
         base,
         empresa_formularios: None,
+        piloto,
         fiscal: crate::modulos::comercial::venta::Fiscal {
             ambiente: valor_fiscal("SRI_AMBIENTE", "1").parse().unwrap_or_default(),
             inicio: valor_fiscal("SRI_SECUENCIAL_INICIAL", "1").parse().unwrap_or_default(),
@@ -1267,6 +1271,7 @@ pub(crate) mod pruebas {
         Estado {
             base: Base::Maria(mysql::Opts::default()),
             empresa_formularios: None,
+            piloto: Default::default(),
             cartera: [false; 2],
             fiscal: crate::modulos::comercial::venta::Fiscal { ambiente: 1, inicio: 1 },
             sri_envio_produccion: false,

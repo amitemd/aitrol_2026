@@ -284,6 +284,7 @@ pub(super) fn renderizar(
     db: &mut Conexion,
     sesion: &Sesion,
     filtros: &Filtros,
+    piloto: bool,
 ) -> Result<(), Error> {
     let bases = originales(db, sesion, filtros)?;
     let salto = filtros.pagina * POR_PAGINA as u64;
@@ -305,7 +306,7 @@ pub(super) fn renderizar(
             .into_iter()
             .map(|fila| (None, Some(Registro::from(fila)))),
     );
-    filtros_ui(html, filtros);
+    filtros_ui(html, filtros, piloto);
     let mut biblioteca = String::new();
     if filtros.pagina == 0 {
         super::biblioteca::listado(&mut biblioteca, sesion, filtros);
@@ -360,8 +361,22 @@ pub(super) fn renderizar(
     Ok(())
 }
 
-fn filtros_ui(html: &mut String, filtros: &Filtros) {
-    write!(html, r#"<section class="card clientes-directorio"><div class="card-header bg-body">
+fn filtros_ui(html: &mut String, filtros: &Filtros, piloto: bool) {
+    html.push_str(r#"<section class="card clientes-directorio"><div class="card-header bg-body">"#);
+    if piloto {
+        let pagina = serde_json::json!({
+            "component": "Formularios/Buscar",
+            "url": filtros.url(DISENO, None),
+            "version": "1",
+            "props": {
+                "errors": {}, "ruta": DISENO, "q": filtros.texto,
+                "tipo": filtros.tipo, "estado": filtros.estado,
+                "tipos": TIPOS, "estados": ESTADOS
+            }
+        });
+        write!(html, r#"<div id="aitrol-filtros" data-page="{}"></div><script type="module" src="/inertia-formularios.js"></script>"#, e(&pagina.to_string())).unwrap();
+    }
+    write!(html, r#"
         <form method="get" action="{DISENO}" role="search" class="row g-2 align-items-end">
             <div class="col-12 col-lg"><label class="form-label" for="fd-listado-q">Buscar formulario</label>
             <input type="search" class="form-control" id="fd-listado-q" name="q" maxlength="120" placeholder="Nombre, módulo o código clínico" value="{}"></div>"#,
@@ -516,4 +531,29 @@ pub(super) fn publicar(html: &mut String, id: u64, revision: u64, filtros: &Filt
     write!(html, r#"<form method="post" action="{}"><input name="revision" type="hidden" value="{revision}">
         <button class="btn btn-primary btn-sm" type="submit">Publicar revisión {revision}</button></form>"#,
         e(&filtros.url(&format!("{DISENO}/{id}/publicar"), None))).unwrap();
+}
+
+#[cfg(test)]
+mod pruebas_piloto {
+    use super::*;
+
+    #[test]
+    fn piloto_conserva_el_formulario_y_escapa_los_filtros() {
+        let filtros = Filtros::leer(&HashMap::from([
+            ("q".to_owned(), r#""><script>alert(1)</script>"#.to_owned()),
+            ("tipo".to_owned(), "clinico".to_owned()),
+            ("estado".to_owned(), "invalido".to_owned()),
+        ]));
+        let mut original = String::new();
+        filtros_ui(&mut original, &filtros, false);
+        assert!(!original.contains("data-page"));
+        assert!(!original.contains("inertia-formularios.js"));
+        let mut piloto = String::new();
+        filtros_ui(&mut piloto, &filtros, true);
+        assert!(piloto.contains("Formularios/Buscar"));
+        assert!(piloto.contains("&quot;tipo&quot;:&quot;clinico&quot;"));
+        assert!(!piloto.contains("invalido"));
+        assert!(!piloto.contains("<script>alert"));
+        assert_eq!(piloto.split_once("<form").unwrap().1, original.split_once("<form").unwrap().1);
+    }
 }

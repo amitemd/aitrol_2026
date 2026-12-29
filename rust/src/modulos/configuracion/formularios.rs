@@ -24,6 +24,8 @@ mod codigo;
 mod objetos;
 mod consultas;
 mod listado;
+mod piloto;
+pub(crate) use piloto::Piloto;
 mod biblioteca;
 mod apertura;
 pub(crate) use apertura::origen_activo;
@@ -234,6 +236,7 @@ async fn disenador(
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
     let filtros = listado::Filtros::leer(&query);
+    let piloto = estado.piloto.clone();
     administracion::ejecutar(estado, headers, Acceso::Lectura(EDITOR), false, move |db, sesion| {
         let alta = if sesion.cuenta.permiso(EDITOR, "escribir") {
             format!(r#"<a class="btn btn-primary" href="{}"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nuevo formulario</a>"#,
@@ -248,7 +251,8 @@ async fn disenador(
         if query.get("apertura").is_some_and(|valor| valor == "1") {
             html.push_str(r#"<p class="alert alert-success" role="status">Apertura guardada. Si la ventana ya estaba abierta, actualízala para ver el cambio.</p>"#);
         }
-        listado::renderizar(&mut html, db, &sesion, &filtros)?;
+        let activo = piloto.permite(sesion.cuenta.usuario.id, sesion.empresa);
+        listado::renderizar(&mut html, db, &sesion, &filtros, activo)?;
         html.push_str(CIERRE_CONTENIDO);
         sesion.pagina(db, "Diseñador de formularios", EDITOR, &html)
     }).await
