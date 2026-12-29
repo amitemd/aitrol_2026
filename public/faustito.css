@@ -65,6 +65,7 @@ img.faustito-figure {
 }
 
 .faustito-dialog {
+    box-sizing: border-box;
     position: fixed;
     inset: auto max(clamp(.75rem, 2vw, 1.4rem), env(safe-area-inset-right)) max(.75rem, env(safe-area-inset-bottom)) auto;
     margin: 0;
@@ -132,6 +133,7 @@ body:has(.faustito-dialog[open]) { overflow: hidden; }
 }
 
 .faustito-content :is(input, textarea) {
+    box-sizing: border-box;
     width: 100%;
     min-width: 0;
     min-height: 2.65rem;
@@ -174,6 +176,85 @@ body:has(.faustito-dialog[open]) { overflow: hidden; }
 .faustito-report form { display: grid; gap: .4rem; margin-top: .7rem; font-size: .85rem; }
 .faustito-report button { justify-self: start; }
 .faustito-report small { color: #405a73; }
+
+.faustito-suggestion {
+    box-sizing: border-box;
+    position: fixed;
+    z-index: 1040;
+    inset-inline-end: max(7.25rem, calc(env(safe-area-inset-right) + 6.2rem));
+    inset-block-end: max(2rem, env(safe-area-inset-bottom));
+    width: min(18.5rem, calc(100vw - 8.25rem));
+    max-height: calc(100dvh - 7rem);
+    overflow: auto;
+    padding: .9rem 2.15rem .85rem 1rem;
+    border: 1px solid #bdd5ed;
+    border-inline-start: .25rem solid #2875ba;
+    border-radius: 1rem 1rem .2rem 1rem;
+    color: #16344f;
+    background: linear-gradient(115deg, #fff, #edf6ff);
+    box-shadow: 0 .45rem 1.7rem #112e5229;
+    font: inherit;
+    font-size: .86rem;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+.faustito-suggestion[hidden] { display: none; }
+body:has(.vicky-launcher) .faustito-suggestion {
+    inset-block-end: max(5.6rem, calc(env(safe-area-inset-bottom) + 4.2rem));
+}
+.faustito-suggestion strong { display: block; color: #164d7e; }
+.faustito-suggestion p { margin: .3rem 0 .6rem; }
+.faustito-dismiss {
+    position: absolute;
+    inset: .18rem .2rem auto auto;
+    border: none;
+    border-radius: .45rem;
+    width: 2rem;
+    height: 2rem;
+    font-size: 1.25rem;
+    color: #294c69;
+    background: transparent;
+}
+.faustito-dismiss:hover { background: #dcebf9; }
+.faustito-read, .faustito-context button:first-child {
+    border: 1px solid #184e7b;
+    border-radius: .5rem;
+    color: white;
+    background: #184e7b;
+    padding: .38rem .72rem;
+    font-weight: 650;
+}
+.faustito-read:hover, .faustito-context button:first-child:hover { background: #226294; }
+.faustito-content { grid-template-columns: minmax(0, 1fr); }
+.faustito-heading { position: sticky; top: 0; z-index: 1; overflow-wrap: anywhere; }
+.faustito-context {
+    background: #fff;
+    border: 1px solid #c8ddef;
+    border-radius: .75rem;
+    padding: .9rem;
+    font-size: .9rem;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+}
+.faustito-context h3 { color: #164d7e; font-size: 1.03rem; font-weight: 700; margin: 0 0 .4rem; }
+.faustito-additional { font-size: .9rem; font-weight: 700; margin: .9rem 0 .3rem; }
+.faustito-context p { margin: 0; }
+.faustito-context ol { padding-left: 1.2rem; margin: .5rem 0 0; }
+.faustito-context li { margin-top: .65rem; }
+.faustito-context li::marker { color: #1c5f9a; font-weight: 700; }
+.faustito-context li button { display: block; margin-top: .35rem; }
+.faustito-actions { display: flex; gap: .4rem; flex-wrap: wrap; margin-top: .8rem; }
+.faustito-actions:empty { display: none; }
+.faustito-settings { font-size: .84rem; color: #244c6c; }
+.faustito-settings summary { cursor: pointer; font-weight: 650; }
+.faustito-settings form { display: grid; gap: .55rem; margin: .65rem 0; }
+.faustito-settings label:has(input) { display: flex; align-items: center; gap: .4rem; }
+.faustito-settings input[type="checkbox"] { width: 1rem; height: 1rem; min-height: 0; padding: 0; accent-color: #184e7b; }
+.faustito-settings button { justify-self: start; }
+@media (max-width: 575px) {
+    .faustito-suggestion { inset-inline-end: 6.1rem; width: calc(100vw - 6.85rem); font-size: .8rem; }
+    .faustito-dialog input[type="text"], .faustito-dialog input[type="search"] { font-size: 1rem; }
+}
 
 @media (max-width: 575px) {
     .faustito-figure { --faustito-height: 5.5rem; }

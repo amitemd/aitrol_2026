@@ -9,18 +9,35 @@
             <img class="faustito-figure" alt="" width="44" height="102">
             <span class="faustito-label">Faustito</span>
         </button>
+        <aside class="faustito-suggestion" aria-label="Sugerencia de Faustito" hidden>
+            <button class="faustito-dismiss" type="button" aria-label="Cerrar sugerencia">×</button>
+            <div role="status"><strong></strong><p></p></div>
+            <button class="faustito-read" type="button" aria-haspopup="dialog" aria-controls="faustito-help">Ver pasos</button>
+        </aside>
         <dialog class="faustito-dialog" id="faustito-help" aria-labelledby="faustito-title">
             <header class="faustito-heading">
                 <span class="faustito-portrait"><img alt="" width="33" height="77"></span>
                 <div>
                     <h2 id="faustito-title">Faustito</h2>
-                    <p>Ayuda y soporte de AITROL</p>
+                    <p class="faustito-welcome">Estoy para ayudarte.</p>
                 </div>
                 <form method="dialog">
                     <button type="submit" class="faustito-close" aria-label="Cerrar ayuda">×</button>
                 </form>
             </header>
             <div class="faustito-content">
+                <section class="faustito-context" hidden></section>
+                <details class="faustito-settings">
+                    <summary>Personalizar mi ayuda</summary>
+                    <form>
+                        <label for="faustito-name">¿Cómo quieres que te llame?</label>
+                        <input id="faustito-name" type="text" maxlength="32" placeholder="Tu nombre o apodo (opcional)" autocomplete="off">
+                        <label><input type="checkbox" checked> Mostrar sugerencias automáticamente</label>
+                        <small>Se guarda en este navegador para tu usuario y empresa. Siempre puedes pulsar mi avatar.</small>
+                        <button type="submit">Guardar preferencias</button>
+                        <p class="faustito-status" role="status"></p>
+                    </form>
+                </details>
                 <form class="faustito-search" role="search">
                     <label for="faustito-query">¿En qué te puedo ayudar?</label>
                     <div>
@@ -29,6 +46,8 @@
                     </div>
                 </form>
                 <div class="faustito-topics" role="group" aria-label="Temas de ayuda">
+                    <button type="button" data-faustito-topic="empresa">Empresa</button>
+                    <button type="button" data-faustito-topic="iva">IVA</button>
                     <button type="button" data-faustito-topic="sucursal">Sucursal</button>
                     <button type="button" data-faustito-topic="permisos">Permisos</button>
                     <button type="button" data-faustito-topic="importaciones">Importaciones</button>
@@ -63,6 +82,8 @@
     const report = dialog.querySelector('.faustito-report form');
     let gesture = () => {};
     const guides = [
+        ['Preparar tu empresa', 'empresa configuracion inicio configurar', 'En Panel general, abre «Revisar configuración de la empresa» si hay avisos pendientes. Comprueba la sucursal, el período y las tarifas de IVA. En Importaciones puedes revisar también las bodegas y las cuentas.'],
+        ['IVA de productos', 'iva impuestos impuesto tarifas tarifa', '«Sí» necesita una única tarifa general vigente en la empresa. Si hay varias, especifica «IVA porcentaje» o «IVA código» en el archivo. Si corregiste la configuración, vuelve a validar el archivo guardado.'],
         ['Sucursal y período', 'sucursal sucursales empresa periodo año matriz', 'Abre el selector de contexto de la barra superior para cambiar de sucursal o período. Si te falta una sucursal, solicita a tu administrador que revise la configuración de la empresa.'],
         ['Acceso y permisos', 'permiso permisos acceso rol usuario usuarios bloqueado contraseña', 'Confirma que estás en la empresa y sucursal correctas. Si una opción falta en el menú o aparece un aviso de acceso, pide a tu administrador que revise el permiso de tu rol.'],
         ['Importaciones', 'importaciones importacion importar excel xlsx csv cola archivo productos personas', 'Abre el historial de importaciones para ver el estado, las filas procesadas y los errores. Si sigue en cola, comparte con soporte la referencia de la importación.'],
@@ -109,12 +130,313 @@
             'No encontré una guía o módulo. Prueba con otra palabra o prepara un reporte de soporte.';
     }
 
-    launcher.addEventListener('click', () => {
-        askVicky.hidden = !document.querySelector('[data-vicky-open]');
-        dialog.showModal();
-        gesture('nod');
+    const workspace = document.querySelector('[data-workspace]');
+    const content = workspace.querySelector('[data-workspace-content]');
+    const bubble = document.querySelector('.faustito-suggestion');
+    const context = dialog.querySelector('.faustito-context');
+    const settings = dialog.querySelector('.faustito-settings');
+    const alias = settings.querySelector('input[type="text"]');
+    const automatic = settings.querySelector('input[type="checkbox"]');
+    const preferenceKey = 'aitrol.faustito.' + workspace.dataset.workspaceSession;
+    const seen = new WeakMap();
+    let activeRoot;
+    let observedRoot;
+    let currentKey;
+    let focusAfterClose;
+    let pending;
+
+    // Solo preferencias de esta cuenta y empresa. No se guardan avisos ni datos del archivo.
+    try {
+        const saved = JSON.parse(localStorage.getItem(preferenceKey) || '{}');
+        if (typeof saved.name === 'string') alias.value = saved.name.slice(0, 32);
+        automatic.checked = saved.automatic !== false;
+    } catch { /* La ayuda también funciona sin almacenamiento local. */ }
+
+    function greeting() {
+        const name = alias.value.trim();
+        return name ? 'Hola, ' + name + '.' : 'Hola, soy Faustito.';
+    }
+
+    settings.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const confirmation = settings.querySelector('[role="status"]');
+        try {
+            localStorage.setItem(preferenceKey, JSON.stringify({ name: alias.value.trim(), automatic: automatic.checked }));
+            confirmation.textContent = 'Preferencias guardadas para esta empresa en este navegador.';
+        } catch {
+            confirmation.textContent = 'Usaré estas preferencias mientras tengas abierta esta página.';
+        }
+        if (!automatic.checked) bubble.hidden = true;
+        dialog.querySelector('.faustito-welcome').textContent = greeting() + ' Estoy para ayudarte.';
     });
-    dialog.addEventListener('close', () => launcher.focus());
+
+    function screen() {
+        const panel = content?.querySelector(':scope > :not([hidden])');
+        const frame = panel?.querySelector('iframe[data-workspace-frame]');
+        return frame ? frame.contentDocument?.querySelector('[data-workspace-initial]') : panel;
+    }
+
+    const label = (element) => (element?.querySelector('strong') || element)?.textContent.trim();
+    const visible = (element) => element.getClientRects().length && !element.closest('[hidden], [aria-hidden="true"]');
+    const navigation = (key) => document.querySelector('#navigation a[data-workspace-link="' + key + '"]');
+
+    function setupGuide(config, next) {
+        if (config.dataset.faustitoConfig === 'solicitar') {
+            return { key: 'administrador', title: 'Tu empresa está en preparación', text: label(config) };
+        }
+        const steps = [...config.querySelectorAll('[data-faustito-paso]')];
+        const missing = steps.filter((item) => item.dataset.listo === 'false');
+        const initial = config.dataset.faustitoConfig === 'inicial';
+        if (!missing.length) {
+            return {
+                key: 'lista', title: 'Tu empresa está lista para operar',
+                text: 'Completaste los pasos necesarios. Puedes añadir productos y servicios cuando quieras.',
+                quiet: !initial, focus: next,
+            };
+        }
+        const first = missing[0];
+        const prepare = next && ['categorias', 'plantillas'].includes(first.dataset.faustitoPaso);
+        return {
+            key: 'config-' + first.dataset.faustitoPaso,
+            title: 'Vamos a preparar tu empresa',
+            text: 'Llevas ' + (steps.length - missing.length) + ' de ' + steps.length + ' pasos. ' +
+                (prepare ? 'Usa «Configurar mi empresa» para preparar las categorías y plantillas.' :
+                    'Empecemos por ' + label(first) + '. ' + (label(first.querySelector('small')) || '')),
+            steps: missing.map(label), links: prepare ? [] : [first], focus: prepare ? next : null,
+        };
+    }
+
+    function alertGuide(root, notice) {
+        const message = normalize(notice.textContent);
+        // Se reconoce el tipo de aviso en el navegador. El contenido original no se copia al diálogo.
+        const rules = [
+            [/permiso|acceso denegado/, 'Revisemos tu acceso', 'Comprueba la empresa y la sucursal. Pide al administrador que revise tu rol y las opciones de tu plan.'],
+            [/\biva\b|tarifa general/, 'Revisemos el IVA', 'Verifica el porcentaje o código y su vigencia para esta empresa. Si no puedes hacerlo, consulta al administrador.', 'configuracion.empresas.parametros'],
+            [/plantilla contable|plantillas contables/, 'Falta revisar una plantilla', 'Busca la categoría del producto y comprueba que tenga una plantilla activa con las cuentas requeridas.', 'inventarios.plantillas-contables.index'],
+            [/cuenta contable|integracion contable|contabilizacion/, 'Revisemos la configuración contable', 'Comprueba la cuenta vinculada a esta operación. Si tienes dudas, pide a tu contador que confirme la cuenta antes de continuar.', 'contabilidad.integraciones.index'],
+            [/periodo contable|periodo abierto|periodo cerrado/, 'Revisemos el período', 'Compara la fecha del documento con el período activo. Si está cerrado, pide a contabilidad que revise el caso.', 'contabilidad.periodos.index'],
+            [/bodega/, 'Revisemos la bodega', 'Comprueba si hay una bodega activa para esta empresa y selecciónala en el formulario.', 'inventarios.bodegas.index'],
+            [/sucursal/, 'Revisemos la sucursal', 'Comprueba la sucursal seleccionada en la barra superior y si está activa para esta empresa.', 'configuracion.sucursales.index'],
+        ];
+        const rule = rules.find(([pattern]) => pattern.test(message));
+        const field = [...root.querySelectorAll('[aria-invalid="true"], .is-invalid')].find(visible);
+        return {
+            key: rule?.[1] || 'validacion', title: rule?.[1] || 'Vamos a revisar este aviso',
+            text: rule?.[2] || (field ? 'Te muestro el primer campo marcado. Revisa su contenido antes de volver a guardar.' :
+                'Te muestro dónde está el aviso. Si necesitas ayuda, puedes preparar un reporte con los pasos que seguiste.'),
+            focus: field || notice, focusLabel: field ? 'Ir al campo' : 'Ver aviso',
+            links: rule?.[3] ? [navigation(rule[3])] : [],
+        };
+    }
+
+    function companySteps(pending) {
+        return [...(pending?.querySelectorAll('[data-faustito-tema]') || [])].map((el) => ({
+            topic: el.dataset.faustitoTema, title: label(el) + '.',
+            text: label(el.querySelector('p')), link: el.querySelector('a'),
+        }));
+    }
+
+    function companyGuide(pending, config, next) {
+        const steps = companySteps(pending);
+        const topics = steps.map((step) => step.topic);
+        const other = config?.querySelectorAll('[data-faustito-paso][data-listo="false"]') || [];
+        for (const item of other) {
+            if (!topics.includes(item.dataset.faustitoPaso)) {
+                steps.push({ title: label(item) + '.', text: label(item.querySelector('small')), link: item });
+            }
+        }
+        const title = steps.length === 1 ? steps[0].title : 'Hay ' + steps.length + ' puntos que podemos revisar juntos';
+        return {
+            key: 'empresa-' + topics.join('-'), title, steps,
+            text: 'Vamos paso a paso. Cuando guardes los cambios, vuelve aquí y pulsa «Actualizar revisión».',
+            links: [pending.querySelector('[data-faustito-actualizar]')],
+            focus: other.length ? next : null,
+        };
+    }
+
+    function guideFor(root) {
+        if (!root) return;
+        const next = root.querySelector('[data-faustito-siguiente]');
+        const guide = root.querySelector('[data-faustito-guia]');
+        const pending = root.querySelector('[data-faustito-pendientes]');
+        const notice = [...root.querySelectorAll('.alert-danger, .alert-warning, [role="alert"]:not(.alert-success, .alert-info)'),
+            root.ownerDocument.querySelector('[data-ajax-status].alert-danger')]
+            .find((el) => el && visible(el) && el.textContent.trim());
+        if (notice) return alertGuide(root, notice);
+        if (guide) {
+            const key = guide.dataset.faustitoGuia;
+            const retry = ['iva-ausente', 'iva-listo', 'iva-consulta'].includes(key);
+            return {
+                key, title: label(guide.querySelector('[data-faustito-titulo]')),
+                text: label(guide.querySelector('[data-faustito-explicacion]')),
+                steps: [...guide.querySelectorAll('[data-faustito-pasos] li')].map(label),
+                additional: companySteps(pending).filter((step) => step.topic !== 'iva' || !key.startsWith('iva-')),
+                links: [...guide.querySelectorAll('a[data-faustito-accion]')],
+                focus: retry ? next : root.querySelector('[data-faustito-observaciones] summary'),
+            };
+        }
+        const config = root.querySelector('[data-faustito-config]');
+        if (pending) return companyGuide(pending, config, next);
+        if (config) return setupGuide(config, next);
+        const rate = root.querySelector('[data-ajax-open="Nueva tarifa"]');
+        if (rate) return {
+            key: 'tarifa', title: '¿Necesitas configurar el IVA?',
+            text: 'Primero busca si la tarifa ya existe y revisa su fecha de vigencia.',
+            steps: ['Si falta, pulsa «Nueva tarifa». En Concepto elige IVA y en Unidad de cálculo, Porcentaje.',
+                'Completa el código, la descripción, la tarifa y la fecha de inicio según lo confirmado con tu contador.',
+                'Después de guardar, vuelve a la revisión del archivo y pulsa «Volver a validar».'],
+            focus: rate, focusLabel: 'Ubicar «Nueva tarifa»',
+        };
+        const start = root.querySelector('[data-faustito-inicio]');
+        if (start) return {
+            key: 'inicio', title: '¿Por dónde empezamos?', quiet: !start.open,
+            text: 'Elige una tarea y te acompaño. Puedes volver a pulsar mi avatar cuando necesites ayuda.',
+            links: [...start.querySelectorAll('a[data-workspace-link]')],
+        };
+    }
+
+    function button(parent, title, action) {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.textContent = title;
+        item.addEventListener('click', action);
+        parent.append(item);
+    }
+
+    // Reutiliza enlaces autorizados del módulo activo. Las acciones de escritura solo reciben foco.
+    function linkAction(parent, link, name) {
+        if (!link?.matches('a[href]') || link.origin !== location.origin) return;
+        button(parent, name || label(link), () => {
+            const root = screen();
+            if (!root || root !== activeRoot || !link.isConnected) return;
+            dialog.close();
+            link.click();
+        });
+    }
+
+    function showGuide(guide) {
+        context.replaceChildren();
+        context.hidden = !guide;
+        if (!guide) return;
+        const title = document.createElement('h3');
+        title.textContent = guide.title;
+        const text = document.createElement('p');
+        text.textContent = guide.text;
+        context.append(title, text);
+        const appendSteps = (steps) => {
+            const list = document.createElement('ol');
+            for (const step of steps) {
+                const item = document.createElement('li');
+                if (typeof step === 'string') {
+                    item.textContent = step;
+                } else {
+                    const heading = document.createElement('strong');
+                    heading.textContent = step.title;
+                    item.append(heading, document.createTextNode(' ' + step.text));
+                    linkAction(item, step.link);
+                }
+                list.append(item);
+            }
+            context.append(list);
+        };
+        if (guide.steps?.length) appendSteps(guide.steps);
+        const actions = document.createElement('div');
+        actions.className = 'faustito-actions';
+        for (const link of guide.links || []) linkAction(actions, link);
+        if (guide.focus) {
+            button(actions, guide.focusLabel || 'Ver «' + label(guide.focus) + '»', () => {
+                if (activeRoot !== screen() || !guide.focus.isConnected) return;
+                focusAfterClose = guide.focus;
+                dialog.close();
+            });
+        }
+        context.append(actions);
+        if (guide.additional?.length) {
+            const other = document.createElement('h4');
+            other.className = 'faustito-additional';
+            other.textContent = 'También puedes revisar';
+            context.append(other);
+            appendSteps(guide.additional);
+        }
+    }
+
+    function openHelp() {
+        bubble.hidden = true;
+        activeRoot = screen();
+        const guide = guideFor(activeRoot);
+        showGuide(guide);
+        dialog.querySelector('.faustito-welcome').textContent = greeting() + ' Estoy para ayudarte.';
+        askVicky.hidden = !document.querySelector('[data-vicky-open]');
+        input.autofocus = !guide;
+        dialog.showModal();
+        dialog.scrollTop = 0;
+        gesture('nod');
+    }
+
+    launcher.addEventListener('click', openHelp);
+    bubble.querySelector('.faustito-read').addEventListener('click', openHelp);
+    bubble.querySelector('.faustito-dismiss').addEventListener('click', () => {
+        bubble.hidden = true;
+        launcher.focus({ preventScroll: true });
+    });
+    dialog.addEventListener('close', () => {
+        const target = focusAfterClose;
+        focusAfterClose = null;
+        if (!target?.isConnected || activeRoot !== screen()) return;
+        const details = target.closest('details');
+        if (details) details.open = true;
+        if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.tabIndex = -1;
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ block: 'center' });
+    });
+
+    // Un aviso por situación y pestaña. Ignora los módulos ocultos y los mensajes de éxito.
+    const changes = new MutationObserver(schedule);
+    function refresh() {
+        const root = screen();
+        if (observedRoot !== root) {
+            changes.disconnect();
+            observedRoot = root;
+            activeRoot = root;
+            currentKey = null;
+            bubble.hidden = true;
+            if (root) {
+                const options = { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'aria-invalid'] };
+                changes.observe(root, options);
+                const status = root.ownerDocument.querySelector('[data-ajax-status]');
+                if (status) changes.observe(status, options);
+            }
+        }
+        const guide = guideFor(root);
+        if (guide?.key === currentKey) return;
+        currentKey = guide?.key;
+        bubble.hidden = true;
+        if (dialog.open) showGuide(guide);
+        if (!guide || guide.quiet || !automatic.checked || dialog.open) return;
+        if (!seen.has(root)) seen.set(root, new Set());
+        if (seen.get(root).has(guide.key)) return;
+        if (document.querySelector('dialog[open]') || root.ownerDocument.querySelector('dialog[open]')) return;
+        seen.get(root).add(guide.key);
+        bubble.querySelector('strong').textContent = greeting() + ' Estoy para ayudarte.';
+        bubble.querySelector('p').textContent = guide.title;
+        bubble.hidden = false;
+        gesture('wave');
+    }
+
+    function schedule() {
+        clearTimeout(pending);
+        pending = setTimeout(refresh, 250);
+    }
+
+    if (content) {
+        new MutationObserver(schedule).observe(content, {
+            childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'],
+        });
+        content.addEventListener('load', (event) => {
+            if (event.target.matches('iframe[data-workspace-frame]')) schedule();
+        }, true);
+        schedule();
+    }
     search.addEventListener('submit', (event) => {
         event.preventDefault();
         matchHelp(input.value);

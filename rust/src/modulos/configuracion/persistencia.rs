@@ -272,7 +272,7 @@ pub fn consultar(
                 if periodo {
                     "Hay un período abierto para operar hoy."
                 } else {
-                    "Abre un período que incluya la fecha de hoy."
+                    "Revisa si el período de hoy está cerrado o falta registrarlo."
                 }
                 .into(),
             ),

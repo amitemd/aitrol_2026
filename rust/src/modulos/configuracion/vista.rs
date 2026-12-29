@@ -131,7 +131,7 @@ pub fn inicio(estado: Option<&EstadoInicial>, arranque: bool, error: Option<&str
         },
     );
     let Some(estado) = estado else {
-        html.push_str(r#"<div class="alert alert-info" role="status">Pide a un administrador que complete la configuración inicial de tu empresa. Después podrás entrar al panel general.</div></div></div>"#);
+        html.push_str(r#"<div class="alert alert-info" role="status" data-faustito-config="solicitar">Pide a un administrador que complete la configuración inicial de tu empresa. Después podrás entrar al panel general.</div></div></div>"#);
         return html;
     };
 
@@ -186,8 +186,9 @@ pub fn inicio(estado: Option<&EstadoInicial>, arranque: bool, error: Option<&str
     super::importaciones::masivos::tarjetas(&mut html, false);
     html.push_str(r#"</div><h2 class="h5 mb-3">Saldos de apertura</h2><div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-3 mb-4">"#);
     super::importaciones::masivos::tarjetas(&mut html, true);
-    html.push_str(r#"</div><section class="card"><div class="card-header"><h2 class="h5 mb-0">Datos para empezar a operar</h2></div>
-        <div class="list-group list-group-flush">"#);
+    let guia = if arranque { "inicial" } else { "revision" };
+    write!(html, r#"</div><section class="card" data-faustito-config="{guia}"><div class="card-header"><h2 class="h5 mb-0">Datos para empezar a operar</h2></div>
+        <div class="list-group list-group-flush">"#).unwrap();
     for (paso, (listo, detalle)) in PASOS.into_iter().zip(&estado.pasos) {
         let destino = if paso == Paso::Sucursales {
             RUTA_SUCURSALES.to_owned()
@@ -201,7 +202,12 @@ pub fn inicio(estado: Option<&EstadoInicial>, arranque: bool, error: Option<&str
         } else {
             ("warning", "Pendiente")
         };
-        write!(html, r#"<a class="list-group-item list-group-item-action d-flex justify-content-between align-items-center gap-3" href="{destino}">
+        let guia = if paso.obligatorio() {
+            format!(r#" data-faustito-paso="{}" data-listo="{listo}""#, paso.clave())
+        } else {
+            String::new()
+        };
+        write!(html, r#"<a class="list-group-item list-group-item-action d-flex justify-content-between align-items-center gap-3" href="{destino}"{guia}>
           <span><strong class="d-block">{}</strong><small class="text-body-secondary">{}</small></span>
           <span class="d-flex align-items-center gap-2"><span class="badge text-bg-{color}">{estado}</span><i class="bi bi-chevron-right" aria-hidden="true"></i></span></a>"#,
           paso.titulo(), escapar(detalle)).unwrap();
@@ -238,11 +244,11 @@ fn asistente(html: &mut String, estado: &EstadoInicial, idioma: &str) {
     }
     html.push_str(r#"</div><div class="d-flex flex-wrap gap-2 align-items-center">"#);
     if listo {
-        write!(html, r#"<form method="post" action="{RUTA}/finalizar"><button class="btn btn-primary">{} <i class="bi bi-arrow-right" aria-hidden="true"></i></button></form><a class="btn btn-outline-primary" href="{RUTA}/productos"><i class="bi bi-plus-lg" aria-hidden="true"></i> {}</a>"#,
+        write!(html, r#"<form method="post" action="{RUTA}/finalizar"><button class="btn btn-primary" data-faustito-siguiente>{} <i class="bi bi-arrow-right" aria-hidden="true"></i></button></form><a class="btn btn-outline-primary" href="{RUTA}/productos"><i class="bi bi-plus-lg" aria-hidden="true"></i> {}</a>"#,
             t("Entrar al sistema"), t("Añadir producto o servicio (opcional)")).unwrap();
     } else {
         if PASOS.iter().zip(&estado.pasos).any(|(paso, (completo, _))| matches!(paso, Paso::Categorias | Paso::Plantillas) && !completo) {
-            write!(html, r#"<form method="post" action="{RUTA}/preparar"><button class="btn btn-primary"><i class="bi bi-magic" aria-hidden="true"></i> {}</button></form>"#,
+            write!(html, r#"<form method="post" action="{RUTA}/preparar"><button class="btn btn-primary" data-faustito-siguiente><i class="bi bi-magic" aria-hidden="true"></i> {}</button></form>"#,
                 t("Configurar mi empresa")).unwrap();
         }
         if let Some((paso, _)) = PASOS.iter().zip(&estado.pasos).find(|(paso, (completo, _))| paso.obligatorio() && !completo && !matches!(paso, Paso::Categorias | Paso::Plantillas)) {

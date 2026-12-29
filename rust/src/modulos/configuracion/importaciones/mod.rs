@@ -164,7 +164,11 @@ async fn pagina(estado: Estado, headers: HeaderMap, clase: Clase, seccion: Panta
         let Some(ambito) = permiso(&cuenta, clase) else {
             return Ok(StatusCode::FORBIDDEN.into_response());
         };
-        let contenido = match seccion {
+        let retorno_revision = match &seccion {
+            Pantalla::Revision(id, ..) if uuid_valido(id) => Some(format!("{PRODUCTOS}/{id}/revisar")),
+            _ => None,
+        };
+        let mut contenido = match seccion {
             Pantalla::Plantilla => {
                 return Ok((
                     [
@@ -205,15 +209,28 @@ async fn pagina(estado: Estado, headers: HeaderMap, clase: Clase, seccion: Panta
                 };
                 let revision = datos::revision(&mut db, ambito, &filas)?;
                 let elegidas = datos::selecciones(&mut db, ambito, &revision, &filas, &formulario)?;
-                vista::revision(&id, &nombre, &filas, &revision, error, &elegidas)
+                // Al volver desde Parámetros fiscales, el archivo aún refleja la revisión anterior.
+                let guia = if vista::requiere_tarifa_general(&filas) {
+                    let tarifas = datos::tarifas_importacion(&mut db, ambito).ok();
+                    vista::GuiaIva {
+                        generales: tarifas.as_ref().map(|t| iva::generales(t).count()),
+                        editar: super::guia::edita_iva(&cuenta),
+                    }
+                } else {
+                    vista::GuiaIva::default()
+                };
+                vista::revision(&id, &nombre, &filas, &revision, error, &elegidas, guia)
             }
             Pantalla::Revision(..) => return Ok(StatusCode::NOT_FOUND.into_response()),
         };
-        let (_, anio) = infraestructura::fecha(&mut db)?;
+        let (hoy, anio) = infraestructura::fecha(&mut db)?;
         let seleccion = contexto.and_then(|(empresa, sucursal, periodo)| {
             (cuenta.usuario.id_empresa == Some(empresa)).then_some((sucursal, periodo))
         });
         let cabecera = cuenta.cabecera(&mut db, seleccion, anio)?;
+        if let Some(retorno) = retorno_revision {
+            contenido.push_str(&super::guia::pendientes(&mut db, &cuenta, &cabecera, &hoy, &retorno));
+        }
         Ok::<_, mysql::Error>(
             presentacion::shell(&cabecera, idioma, clase.titulo(), clase.clave(), &contenido)
                 .into_response(),

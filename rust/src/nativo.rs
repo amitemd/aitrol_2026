@@ -641,7 +641,8 @@ pub(crate) async fn pagina(State(estado): State<Estado>, headers: HeaderMap) -> 
             sesion.recordar_sucursal_unica(&cabeceras, empresa.id, sucursal, cabecera.periodo);
         }
         let datos = cuenta.datos(&mut conexion, &cabecera, &hoy, cartera)?;
-        let contenido = format!("{aviso}{}", panel::presentacion::dashboard(&cabecera, &datos, idioma));
+        let pendientes = configuracion::guia::pendientes(&mut conexion, &cuenta, &cabecera, &hoy, "/");
+        let contenido = format!("{aviso}{pendientes}{}", panel::presentacion::dashboard(&cabecera, &datos, idioma));
         Ok::<_, mysql::Error>(Some(
             panel::presentacion::shell(&cabecera, idioma, "Panel general", "dashboard", &contenido)
                 .into_response(),

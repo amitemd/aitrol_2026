@@ -1,5 +1,14 @@
 # Matriz de paridad HTTP
 
+## Guía contextual de Faustito
+
+| Operación | Comportamiento nativo |
+| --- | --- |
+| Panel general y Configuración inicial | Faustito consulta la sucursal, el período contable y las tarifas de IVA de la empresa activa. Presenta pasos y enlaces según los permisos del usuario. |
+| `GET /configuraciones/importaciones/productos/{id}/revisar` | Resume las observaciones por motivo y muestra cómo revisar la tarifa o corregir el Excel. Incluye los pasos de configuración pendientes y comprueba que la carga pertenece a la empresa. |
+| `POST /configuraciones/importaciones/productos/{id}/confirmar` con `revalidar=1` | Actualiza la preparación del archivo con la configuración vigente. La importación queda separada y requiere confirmación. |
+| Vicky durante la configuración inicial | El panel de la empresa muestra el asistente con su acceso a la guía de configuración. `POST /asistente/vicky` permite orientación local con sesión de empresa. Las consultas de datos, la valoración y el correo requieren que la configuración inicial esté completa. |
+
 ## Seguimiento comercial y pedidos desde CRM · 29 de diciembre de 2026
 
 | Operación nativa | Comportamiento y prueba de regresión |

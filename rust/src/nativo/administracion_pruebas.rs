@@ -2501,9 +2501,29 @@ async fn importaciones_datos_y_compras_en_postgresql() {
     assert_eq!(db.exec_first::<String,_>("SELECT current_database()",()).unwrap().as_deref(),Some("aitrol_pruebas"));
     let pid=std::process::id();let empresa=|db:&mut Conexion,n:u32|insertar_id(db,"INSERT INTO erp_empresas(ruc,razon_social,configuracion_inicial_pendiente) VALUES (?,'Importaciones descartables',FALSE)",(format!("7{:012}",u64::from(pid)*10+u64::from(n)),)).unwrap();
     let propia=empresa(&mut db,1);let ajena=empresa(&mut db,2);let usuario=|db:&mut Conexion,empresa:u64|insertar_id(db,"INSERT INTO users(id_empresa,name,email,password,is_admin,activo) VALUES (?,'Administrador de prueba',?,'prueba',TRUE,TRUE)",(empresa,format!("importaciones-{empresa}@example.invalid"))).unwrap();
-    let admin=usuario(&mut db,propia);let externo=usuario(&mut db,ajena);let sucursal=|db:&mut Conexion,empresa:u64|insertar_id(db,"INSERT INTO erp_sucursales(id_empresa,codigo,nombre) VALUES (?,'M','Matriz')",(empresa,)).unwrap();let matriz=sucursal(&mut db,propia);let _=sucursal(&mut db,ajena);
+    let admin=usuario(&mut db,propia);let externo=usuario(&mut db,ajena);
+    let diagnostico = |db: &mut Conexion, usuario| {
+        let cuenta = infraestructura::Cuenta::cargar(db, usuario).unwrap().unwrap();
+        let (hoy, anio) = infraestructura::fecha(db).unwrap();
+        let cabecera = cuenta.cabecera(db, None, anio).unwrap();
+        crate::modulos::configuracion::guia::pendientes(db, &cuenta, &cabecera, &hoy, "/")
+    };
+    let pendientes = diagnostico(&mut db, admin);
+    assert!(pendientes.contains("Falta tu primera sucursal") && pendientes.contains("Configurar período"));
+    assert!(pendientes.contains("Revisar tarifas de IVA"));
+    let sucursal=|db:&mut Conexion,empresa:u64|insertar_id(db,"INSERT INTO erp_sucursales(id_empresa,codigo,nombre) VALUES (?,'M','Matriz')",(empresa,)).unwrap();let matriz=sucursal(&mut db,propia);let _=sucursal(&mut db,ajena);
     let lector=insertar_id(&mut db,"INSERT INTO users(id_empresa,name,email,password,is_admin,activo) VALUES (?,'Lector de prueba',?,'prueba',FALSE,TRUE)",(propia,format!("importaciones-lector-{propia}@example.invalid"))).unwrap();
     let (hoy,anio)=infraestructura::fecha(&mut db).unwrap();let inicio=format!("{anio}-01-01");let fin=format!("{anio}-12-31");let periodo=insertar_id(&mut db,"INSERT INTO co_periodos(id_empresa,nombre,desde,hasta) VALUES (?,'Período de prueba',?,?)",(propia,&inicio,&fin)).unwrap();
+    let actual = diagnostico(&mut db, admin);
+    assert!(!actual.contains("primera sucursal") && !actual.contains("Configurar período"));
+    let limitado = diagnostico(&mut db, lector);
+    assert!(limitado.contains("administrador") && !limitado.contains("/empresas/parametros"));
+    assert!(diagnostico(&mut db, externo).contains("Configurar período"));
+    let guia_importacion = format!("712e795d-8577-49b9-be65-{pid:012}");
+    let preparacion = json!({"rust_revision": true, "version": 5, "rust_filas": [{"codigo":"GUIA", "nombre":"Producto de prueba", "iva":"Sí"}],
+        "filas_invalidas": 1, "incidencias": [{"fila": 1, "motivo": "No se puede determinar la tarifa general vigente de IVA. Indica el porcentaje o código SRI del producto."}]}).to_string();
+    db.exec_drop("INSERT INTO inv_importaciones(id,id_empresa,id_usuario,archivo,formato,estado,total,preparacion) VALUES (?,?,?,'guia.xlsx','xlsx','por_confirmar',1,?)",
+        (&guia_importacion, ajena, externo, &preparacion)).unwrap();
     let cuenta=|db:&mut Conexion,codigo:&str,clase:&str,efectivo:bool|insertar_id(db,"INSERT INTO co_cuentas(id_empresa,codigo,nombre,clase,auxiliar,activo,efectivo) VALUES (?,?,?,?,TRUE,TRUE,?)",(propia,codigo,codigo,clase,efectivo)).unwrap();
     let activo=cuenta(&mut db,"140","activo",false);let cliente_cuenta=cuenta(&mut db,"120","activo",false);let pasivo=cuenta(&mut db,"210","pasivo",false);let gasto=cuenta(&mut db,"510","gasto",false);let efectivo=cuenta(&mut db,"110","activo",true);let inventario=cuenta(&mut db,"130","activo",false);let transito=cuenta(&mut db,"135","activo",false);let patrimonio=cuenta(&mut db,"310","patrimonio",false);let impuesto=cuenta(&mut db,"145","activo",false);
     let cuenta_prestamo=cuenta(&mut db,"125","activo",false);let obligacion=cuenta(&mut db,"220","pasivo",false);
@@ -2520,7 +2540,7 @@ async fn importaciones_datos_y_compras_en_postgresql() {
     let orden=insertar_id(&mut db,"INSERT INTO com_documentos(id_empresa,id_sucursal,modulo,tipo,numero,id_proveedor,tercero,fecha,subtotal,impuesto,total,estado_aprobacion) VALUES (?,?,'compras','ordenes-compra','OC-IMP',?,'Proveedor de prueba',?,20000,0,20000,'aprobada')",(propia,matriz,proveedor,&inicio)).unwrap();let linea=insertar_id(&mut db,"INSERT INTO com_lineas(id_empresa,id_documento,id_producto,descripcion,cantidad,precio,tasa,subtotal,impuesto,total) VALUES (?,?,?,'Mercadería',2000,1000000,0,20000,0,20000)",(propia,orden,producto)).unwrap();
     let local=insertar_id(&mut db,"INSERT INTO com_documentos(id_empresa,id_sucursal,modulo,tipo,numero,id_proveedor,tercero,fecha,subtotal,impuesto,total) VALUES (?,?,'compras','documentos','GASTO-LOCAL',?,'Proveedor de prueba',?,1000,150,1150)",(propia,matriz,proveedor,&inicio)).unwrap();let asiento=insertar_id(&mut db,"INSERT INTO co_asientos(id_empresa,id_periodo,numero,fecha,concepto,total,origen,id_origen) VALUES (?,?,1,?,'Gasto local',1150,'comercial.documento',?)",(propia,periodo,&inicio,local)).unwrap();db.exec_drop("INSERT INTO co_lineas(id_empresa,id_asiento,id_cuenta,debe,haber) VALUES (?,?,?,1000,0),(?,?,?,150,0),(?,?,?,0,1150)",(propia,asiento,gasto,propia,asiento,impuesto,propia,asiento,pasivo)).unwrap();
     drop(db);let mut estado=pruebas::estado_prueba();estado.base=base.clone();let cookie=|usuario|emitir_sesion(&estado,&HeaderMap::new(),usuario,false).headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();let cookie_admin=cookie(admin);let cookie_ajeno=cookie(externo);let cookie_lector=cookie(lector);
-    let app=crate::modulos::configuracion::importaciones::rutas().merge(crate::modulos::configuracion::http::rutas()).merge(crate::modulos::comercial::http::rutas()).merge(crate::modulos::clientes::http::rutas()).merge(crate::modulos::contabilidad::rutas()).merge(crate::modulos::activos_fijos::rutas()).with_state(estado);let socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let direccion=socket.local_addr().unwrap();let servidor=tokio::spawn(async move{axum::serve(socket,app).await.unwrap()});
+    let app=crate::modulos::configuracion::importaciones::rutas().merge(crate::modulos::configuracion::http::rutas()).merge(crate::modulos::comercial::http::rutas()).merge(crate::modulos::clientes::http::rutas()).merge(crate::modulos::contabilidad::rutas()).merge(crate::modulos::activos_fijos::rutas()).merge(crate::modulos::vicky::rutas()).with_state(estado);let socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let direccion=socket.local_addr().unwrap();let servidor=tokio::spawn(async move{axum::serve(socket,app).await.unwrap()});
     tokio::task::spawn_blocking(move||{
         let mut db=Conexion::abrir(base).unwrap();
         let peticion_binaria=|metodo:&str,ruta:&str,cookie:&str,cuerpo:&[u8],tipo:&str,acepta:&str,status:u16| {
@@ -2534,6 +2554,23 @@ async fn importaciones_datos_y_compras_en_postgresql() {
             (String::from_utf8(respuesta[..limite].to_vec()).unwrap(),respuesta[limite+4..].to_vec())
         };
         let peticion=|metodo:&str,ruta:&str,cookie:&str,cuerpo:&str,tipo:&str,acepta:&str,status:u16|String::from_utf8(peticion_binaria(metodo,ruta,cookie,cuerpo.as_bytes(),tipo,acepta,status).1).unwrap();
+        let revision_guia = format!("/configuraciones/importaciones/productos/{guia_importacion}/revisar");
+        let html = peticion("GET", &revision_guia, &cookie_ajeno, "", "text/plain", "text/html", 200);
+        assert!(html.contains("Revisemos el IVA de tu empresa") && html.contains("Falta un período contable para hoy"));
+        assert!(html.contains("Volver a validar") && !html.contains("Confirmar e importar"));
+        peticion("GET", &revision_guia, &cookie_admin, "", "text/plain", "text/html", 404);
+        peticion("GET", &revision_guia, &cookie_lector, "", "text/plain", "text/html", 403);
+        db.exec_drop("UPDATE erp_empresas SET configuracion_inicial_pendiente=TRUE WHERE id=?", (ajena,)).unwrap();
+        let vicky = |pregunta: &str, estado| {
+            let cuerpo = json!({"pregunta":pregunta}).to_string();
+            peticion("POST", "/asistente/vicky", &cookie_ajeno, &cuerpo, "application/json", "application/json", estado)
+        };
+        let ayuda: Value = serde_json::from_str(&vicky("Cómo configuro mi empresa", 200)).unwrap();
+        assert_eq!(ayuda["destino"]["url"], "/configuracion/importaciones");
+        assert!(ayuda["respuesta"].as_str().unwrap().contains("Faustito"));
+        vicky("¿Cuántos clientes tengo?", 409);
+        vicky("Cómo funciona contabilidad", 409);
+        db.exec_drop("UPDATE erp_empresas SET configuracion_inicial_pendiente=FALSE WHERE id=?", (ajena,)).unwrap();
         let json_http=|m:&str,r:&str,d:Value,status|{let cuerpo=d.to_string();serde_json::from_str::<Value>(&peticion(m,r,&cookie_admin,&cuerpo,"application/json","application/json",status)).unwrap_or(Value::Null)};
         let subir=|clase:&str,csv:&str|{let ruta=format!("/configuracion/importaciones/datos/{clase}");let cuerpo=format!("--AITROLTEST\r\nContent-Disposition: form-data; name=\"archivo\"; filename=\"prueba.csv\"\r\nContent-Type: text/csv\r\n\r\n{csv}\r\n--AITROLTEST--\r\n");let r=peticion("POST",&ruta,&cookie_admin,&cuerpo,"multipart/form-data; boundary=AITROLTEST","application/json",201);serde_json::from_str::<Value>(&r).unwrap()["data"]["id"].as_u64().unwrap()};
         let subir_excel=|clase:&str,libro:&[u8]| {

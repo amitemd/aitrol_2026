@@ -120,12 +120,14 @@ pub fn mostrar(
     } else {
         None
     };
-    Ok(vista::inicio(
+    let mut html = super::guia::pendientes(db, cuenta, cabecera, hoy, RUTA);
+    html.push_str(&vista::inicio(
         estado.as_ref(),
         empresa.configuracion_inicial_pendiente,
         error,
         idioma,
-    ))
+    ));
+    Ok(html)
 }
 
 async fn inicio(State(estado): State<Estado>, headers: HeaderMap) -> Response {

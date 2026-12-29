@@ -17,17 +17,19 @@ pub(super) fn columna(nombre: String) -> String {
 }
 
 const INVALIDO: &str = "IVA inválido o sin tarifa vigente. Indica No, Sí, un porcentaje vigente, No objeto de IVA, Exento de IVA o un código SRI en la columna IVA código.";
-const GENERAL: &str = "No se puede determinar la tarifa general vigente de IVA. Indica el porcentaje o código SRI del producto.";
+pub(super) const GENERAL: &str = "No se puede determinar la tarifa general vigente de IVA. Indica el porcentaje o código SRI del producto.";
+pub(super) const FALTA: &str = "Completa la columna IVA para registrar este producto. Escribe Sí, No o su tratamiento específico.";
+
+pub(super) fn generales(tarifas: &BTreeMap<u64, u64>) -> impl Iterator<Item = u64> + '_ {
+    tarifas.keys().copied().filter(|codigo| crate::modulos::comercial::venta::iva_general(*codigo))
+}
 
 pub(super) fn resolver(
     fila: &Fila,
     tarifas: &BTreeMap<u64, u64>,
 ) -> Result<Option<u64>, &'static str> {
     let general = || {
-        let mut codigos = tarifas
-            .keys()
-            .copied()
-            .filter(|codigo| crate::modulos::comercial::venta::iva_general(*codigo));
+        let mut codigos = generales(tarifas);
         let codigo = codigos.next().ok_or(GENERAL)?;
         if codigos.next().is_some() {
             return Err(GENERAL);

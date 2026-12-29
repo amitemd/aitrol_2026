@@ -194,6 +194,10 @@ pub(crate) fn rutas() -> Router<Estado> {
         .layer(DefaultBodyLimit::max(32 * 1024))
 }
 
+fn configuracion_pendiente(sesion: &Sesion) -> bool {
+    sesion.cuenta.empresa.as_ref().is_some_and(|empresa| empresa.configuracion_inicial_pendiente)
+}
+
 async fn consultar(State(estado): State<Estado>, headers: HeaderMap, solicitud: Request) -> Response {
     let datos = match administracion::datos(solicitud).await {
         Ok(datos) => datos,
@@ -213,11 +217,15 @@ async fn consultar(State(estado): State<Estado>, headers: HeaderMap, solicitud: 
     let guias=estado.vicky.guias.clone();
     let consulta_db = consulta.clone();
     let respuesta = administracion::ejecutar(estado,headers,acceso,true,move |db,sesion| {
-        if sesion.cuenta.empresa.as_ref().is_some_and(|e| e.configuracion_inicial_pendiente) {
-            return Err(Error::Conflicto("Completa la configuración inicial de la empresa."));
-        }
         if !app.admitir_consulta_vicky(sesion.cuenta.usuario.id) {
             return Err(Error::Estado(StatusCode::TOO_MANY_REQUESTS));
+        }
+        if configuracion_pendiente(&sesion) {
+            if !matches!(consulta_db, ConsultaVicky::Ayuda | ConsultaVicky::Estado) {
+                return Err(Error::Conflicto("Completa la configuración inicial de la empresa para usar esta consulta."));
+            }
+            let destino = Enlace { permiso: "configuracion.importaciones.index", titulo: "Configuración inicial", ruta: super::configuracion::RUTA };
+            return Ok(Json(enlace("Te acompaño en la configuración inicial. Abre la revisión de la empresa para ver qué falta y pulsa el avatar de Faustito para seguir los pasos. Puedes empezar por la sucursal, el período contable y el IVA.", destino)).into_response());
         }
         if consulta_db.permiso().is_some_and(|permiso| !sesion.cuenta.permiso(permiso, "leer")) {
             return Err(Error::Estado(StatusCode::FORBIDDEN));
@@ -315,6 +323,7 @@ async fn valorar(State(estado):State<Estado>,headers:HeaderMap,solicitud:Request
     let app=estado.clone();
     let consulta=id.clone();
     let autorizada=administracion::ejecutar(estado,headers,Acceso::Catalogo,true,move|_,s|{
+        if configuracion_pendiente(&s){return Err(Error::Conflicto("Completa la configuración inicial de la empresa."));}
         if !app.admitir_consulta_vicky(s.cuenta.usuario.id){return Err(Error::Estado(StatusCode::TOO_MANY_REQUESTS));}
         let recibo=app.vicky.guias.lock().map_err(|_|Error::Base)?.get(&consulta).cloned()
             .filter(|r|r.empresa==s.empresa&&r.usuario==s.cuenta.usuario.id&&r.vence>Instant::now())
@@ -344,6 +353,7 @@ async fn enviar_correo(State(estado):State<Estado>,headers:HeaderMap,solicitud:R
     let app=estado.clone();
     administracion::ejecutar(estado,headers,Acceso::Empresa,true,move|_,s|{
         if !app.vicky.correo||!s.cuenta.usuario.administrador{return Err(Error::Estado(StatusCode::FORBIDDEN));}
+        if configuracion_pendiente(&s){return Err(Error::Conflicto("Completa la configuración inicial de la empresa."));}
         if !app.admitir_consulta_vicky(s.cuenta.usuario.id){return Err(Error::Estado(StatusCode::TOO_MANY_REQUESTS));}
         let destinatario=datos["destinatario"].as_str().filter(|v|crate::credenciales::correo_valido(v)&&v.len()<=254).ok_or(Error::Campo("destinatario","Ingresa un correo electrónico válido."))?;
         let asunto=datos["asunto"].as_str().filter(|v|!v.trim().is_empty()&&v.chars().count()<=160&&!v.chars().any(char::is_control)).ok_or(Error::Campo("asunto","Ingresa un asunto de hasta 160 caracteres."))?;
@@ -562,7 +572,12 @@ fn saldos_texto(titulo: &str, saldos: &[(String,i64)]) -> String {
     format!("{titulo}: **{}**.",importes.join(" · "))
 }
 
-pub(super) fn widget<'a>(administrador: bool, rutas: impl Iterator<Item = &'a str> + Clone) -> String {
+pub(super) fn widget<'a>(administrador: bool, rutas: impl Iterator<Item = &'a str> + Clone, preparacion: bool) -> String {
+    let plantilla = include_str!("vicky.html");
+    if preparacion {
+        return plantilla.replace("__ATAJOS__", r#"<button type="button" data-vicky-question="Cómo configuro mi empresa"><i class="bi bi-list-check" aria-hidden="true"></i> Cómo configuro mi empresa</button>"#)
+            .replace("__PRESENTACION__", "Te ayudo a encontrar los pasos para preparar tu empresa.");
+    }
     let mut atajos = String::new();
     for (permiso, ruta, pregunta, titulo, icono) in [
         (PERMISO_VENTAS, VENTAS.ruta, "¿Cuánto vendí este mes?", "Ventas del mes", "bar-chart"),
@@ -581,7 +596,8 @@ pub(super) fn widget<'a>(administrador: bool, rutas: impl Iterator<Item = &'a st
         }
     }
     atajos.push_str(r#"<button type="button" data-vicky-question="Estado de Vicky"><i class="bi bi-info-circle" aria-hidden="true"></i> Estado de Vicky</button>"#);
-    include_str!("vicky.html").replace("__ATAJOS__", &atajos)
+    plantilla.replace("__ATAJOS__", &atajos)
+        .replace("__PRESENTACION__", "Consulta los datos de tu empresa o pide ayuda para encontrar un módulo.")
 }
 
 #[cfg(test)]

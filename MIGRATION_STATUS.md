@@ -1,5 +1,15 @@
 # Estado de la migración
 
+## Guía de Faustito para configurar la empresa
+
+En el Panel general, Configuración inicial y la revisión de productos, Faustito indica si falta una sucursal, un período contable que cubra hoy o una tarifa general de IVA vigente para la empresa activa. Distingue un período cerrado de uno pendiente de crear. Las acciones enlazan a las pantallas que el usuario puede gestionar. El alias y las sugerencias automáticas se pueden ajustar por cuenta y empresa en el navegador.
+
+En la revisión de productos, el aviso de IVA distingue la tarifa ausente, las tarifas múltiples y una tarifa que ya se configuró después de revisar el archivo. Se agrupan las observaciones por motivo y se ofrecen ejemplos y pasos de corrección. «Volver a validar» usa la carga guardada y deja la importación para una confirmación posterior. Si todas las filas son inválidas se muestra el paso de revisión en lugar de una acción de importación. Faustito también orienta sobre avisos de formularios y lleva al campo o a la configuración correspondiente.
+
+Vicky aparece en el panel de una empresa con configuración inicial pendiente y responde con orientación local hacia Faustito y Configuración inicial. Al terminar la configuración muestra las consultas habituales según los permisos. La ayuda de configuración funciona sin una conexión a Vicky Core.
+
+Pasaron 187 pruebas ordinarias de Rust. En Edge local se verificaron la presentación en pantalla estrecha, las preferencias, la ayuda de la pestaña activa y el acceso a Vicky desde Faustito. En PostgreSQL 18.7 descartable se confirmó que una tarifa de otra empresa no resuelve el IVA, que revalidar una carga no crea productos y que la revisión rechaza accesos de otra empresa o de un usuario sin permiso. Vicky respondió con orientación durante la configuración inicial y rechazó las consultas operativas en ese estado.
+
 ## Campañas internas y ciclo comercial · 29 de diciembre de 2026
 
 El CRM de Rust permite filtrar oportunidades abiertas por etapa, origen, responsable y fecha prevista. La vista previa presenta hasta 100 oportunidades sin actividades pendientes. Al confirmar, se valida otra vez el conjunto y se registra una actividad por oportunidad en la agenda de la misma sucursal. La campaña conserva el autor, los filtros y el resultado de cada tarea. No hay envíos a direcciones externas.

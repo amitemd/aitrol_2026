@@ -4,6 +4,7 @@ pub mod admin_menu;
 pub(crate) mod empresas;
 pub(crate) mod formularios;
 pub mod http;
+pub(crate) mod guia;
 pub mod importaciones;
 pub(crate) mod mantenimiento;
 pub(super) mod persistencia;

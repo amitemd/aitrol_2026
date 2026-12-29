@@ -161,24 +161,27 @@ fn preparar_en(
     let mut iva_por_completar = 0;
     let tarifas = tarifas_importacion(db, empresa)?;
     let mut incidencias = Vec::new();
+    // Cuenta todo el archivo, pero conserva solo una muestra de registros para el detalle.
+    let mut motivos = BTreeMap::new();
+    let mut observar = |indice: usize, motivo: &'static str| {
+        invalidas += 1;
+        *motivos.entry(motivo).or_insert(0usize) += 1;
+        if incidencias.len() < 15 {
+            incidencias.push(json!({"fila": indice + 1, "motivo": motivo}));
+        }
+    };
     for (indice, fila) in filas.iter().enumerate() {
         let apertura = match validar_fila(fila) {
             Ok(datos) => datos,
             Err(error) => {
-                invalidas += 1;
-                if incidencias.len() < 15 {
-                    incidencias.push(json!({"fila": indice + 1, "motivo": error}));
-                }
+                observar(indice, error);
                 continue;
             }
         };
         let iva = match super::iva::resolver(fila, &tarifas) {
             Ok(iva) => iva,
             Err(error) => {
-                invalidas += 1;
-                if incidencias.len() < 15 {
-                    incidencias.push(json!({"fila": indice + 1, "motivo": error}));
-                }
+                observar(indice, error);
                 continue;
             }
         };
@@ -189,10 +192,7 @@ fn preparar_en(
             continue;
         }
         if iva.is_none() {
-            invalidas += 1;
-            if incidencias.len() < 15 {
-                incidencias.push(json!({"fila":indice + 1,"motivo":"Completa la columna IVA para registrar este producto. Escribe Sí, No o su tratamiento específico."}));
-            }
+            observar(indice, super::iva::FALTA);
             continue;
         }
         let con_stock = apertura.0 > 0;
@@ -219,7 +219,7 @@ fn preparar_en(
         stock = stock.max(1);
     }
     let datos = json!({"rust_filas":filas, "rust_revision":true, "categorias":categorias, "filas_existencias":stock,
-        "filas_invalidas":invalidas,"incidencias":incidencias,"iva_pendiente":iva_pendiente,"iva_por_completar":iva_por_completar,"version":5}).to_string();
+        "filas_invalidas":invalidas,"motivos":motivos,"incidencias":incidencias,"iva_pendiente":iva_pendiente,"iva_por_completar":iva_por_completar,"version":5}).to_string();
     db.exec_drop(&format!("UPDATE inv_importaciones SET preparacion = ?, total = ?, estado = 'por_confirmar', updated_at = {marca}
         WHERE id = ? AND id_empresa = ? AND estado IN ('pendiente','preparando','por_confirmar')"), (datos, filas.len(), id, empresa))?;
     Ok(())
@@ -785,7 +785,7 @@ fn producto_por_codigo(db: &mut Conexion, empresa: u64, codigo: &str) -> mysql::
     db.exec_first("SELECT id,iva_codigo FROM inv_productos WHERE id_empresa = ? AND codigo = ?", (empresa,codigo))
 }
 
-fn tarifas_importacion(db: &mut Conexion, empresa: u64) -> Result<BTreeMap<u64, u64>, Error> {
+pub(super) fn tarifas_importacion(db: &mut Conexion, empresa: u64) -> Result<BTreeMap<u64, u64>, Error> {
     let (hoy, _) = crate::modulos::panel::infraestructura::fecha(db)?;
     crate::modulos::comercial::venta::tarifas(db, empresa, &hoy).map_err(|_| Error::Base)
 }
@@ -1220,7 +1220,8 @@ mod pruebas {
             }
         }
         db.exec_drop("INSERT INTO pg_temp.erp_empresas (id,ruc,razon_social) VALUES (1001,'1111111111001','Prueba'),(1002,'2222222222001','Otra')", ()).unwrap();
-        db.exec_drop("INSERT INTO pg_temp.erp_parametros_fiscales (id_empresa,concepto,codigo,nombre,unidad,valor,vigente_desde,activo) VALUES (1001,'iva','4','IVA general','porcentaje',15,'2020-01-01',TRUE)", ()).unwrap();
+        // La tarifa de la otra empresa no resuelve el IVA, ni siquiera al revalidar.
+        db.exec_drop("INSERT INTO pg_temp.erp_parametros_fiscales (id_empresa,concepto,codigo,nombre,unidad,valor,vigente_desde,activo) VALUES (1002,'iva','4','IVA general','porcentaje',15,'2020-01-01',TRUE)", ()).unwrap();
         db.exec_drop("INSERT INTO pg_temp.inv_plantillas_contables (id,id_empresa,codigo,nombre,cuentas) VALUES (10,1001,'P','Prueba','{}')", ()).unwrap();
         let productos = super::super::archivo::leer(
             "Código;Nombre;Unidad;Categoría;Marca;Precio de venta;Tiene IVA\nA1;Producto;Caja;Instrumental;Marca de prueba;12,25;Sí\nA1;Repetido;Caja;Instrumental;Marca de prueba;1;Sí\nIVA2;Producto gravado;Caja;Instrumental;Marca de prueba;20;Sí\nIVA3;Producto sin gravar;Caja;Instrumental;Marca de prueba;20;No\nIVA4;Producto inválido;Caja;Instrumental;Marca de prueba;20;desconocido\nIVA5;Falta definir;Caja;Instrumental;Marca de prueba;20;".as_bytes(),
@@ -1237,7 +1238,15 @@ mod pruebas {
         )
         .unwrap();
         preparar(&mut db, 1001, 2001, &id, &productos).unwrap();
+        let antes = preparada(&mut db, 1001, &id).unwrap().unwrap().1;
+        assert_eq!(antes["motivos"][super::super::iva::GENERAL], 3);
+        assert!(super::super::vista::requiere_tarifa_general(&antes));
+        db.exec_drop("INSERT INTO pg_temp.erp_parametros_fiscales (id_empresa,concepto,codigo,nombre,unidad,valor,vigente_desde,activo) VALUES (1001,'iva','4','IVA general','porcentaje',15,'2020-01-01',TRUE)", ()).unwrap();
+        let revalidar = [("revalidar".into(), "1".into())].into();
+        assert!(matches!(confirmar(&mut db, 1001, 2001, &id, &revalidar).unwrap(), Some(Confirmacion::Revalidada)));
+        assert_eq!(db.exec_first::<u64, _>("SELECT COUNT(*) FROM pg_temp.inv_productos", ()).unwrap(), Some(0));
         let vista_previa = preparada(&mut db, 1001, &id).unwrap().unwrap().1;
+        assert!(!super::super::vista::requiere_tarifa_general(&vista_previa));
         assert_eq!(vista_previa["filas_invalidas"], 2);
         assert!(vista_previa["incidencias"][1]["motivo"].as_str().unwrap().contains("Completa la columna IVA"));
         assert!(
@@ -1452,7 +1461,7 @@ A2;Producto con stock;CÁPSULA;Instrumental;8;2,75;No"
         let elegidas = selecciones(&mut db, 1001, &configuracion, &datos, &HashMap::new()).unwrap();
         assert_eq!(elegidas.len(), 1);
         let html =
-            super::super::vista::revision(&id, &nombre, &datos, &configuracion, None, &elegidas);
+            super::super::vista::revision(&id, &nombre, &datos, &configuracion, None, &elegidas, Default::default());
         assert!(html.contains("Plantillas contables por categoría"));
         assert!(html.contains(r#"value="30" selected"#));
         assert!(html.contains("Confirmar e importar"));

@@ -25,8 +25,9 @@ pub fn sucursal_de_trabajo(
     let mut html = format!(r#"<p class="text-body-secondary mb-2">{}</p>"#, e(empresa));
     if sucursales.is_empty() {
         html.push_str(r#"<h1 id="access-title">Configura tu primera sucursal</h1>"#);
+        html.push_str(r#"<div class="d-flex align-items-center gap-3 mb-3"><img src="/faustito.png" alt="" width="34" height="80"><p class="mb-0"><strong>Hola, soy Faustito.</strong> Para empezar, Aitrol necesita saber desde qué oficina o local vas a trabajar.</p></div>"#);
         if administrador {
-            html.push_str(r#"<p class="text-body-secondary mb-4">Registra la oficina o el establecimiento donde operarás.</p>
+            html.push_str(r#"<p class="text-body-secondary mb-4">Si es tu matriz, puedes conservar el código PRINCIPAL. Escribe un nombre para identificarla y pulsa «Crear sucursal y entrar».</p>
             <form method="post" action="/configuraciones/sucursales">
                 <label class="form-label" for="inicio-sucursal-codigo">Código</label>
                 <input class="form-control mb-3" id="inicio-sucursal-codigo" name="codigo" maxlength="30" value="PRINCIPAL" required>
@@ -322,8 +323,8 @@ fn renderizar_shell(
         ("navegacion", navegacion),
         ("contrato_menu", contrato_menu.to_string()),
         ("contenido", format!("{accesos_formularios}{contenido}{flotantes}{recursos_modales}")),
-        ("vicky", if c.empresa.is_some() && !c.configuracion_inicial_pendiente {
-            crate::modulos::vicky::widget(c.superadministrador, c.menu.iter().filter_map(|opcion| opcion.ruta.as_deref()))
+        ("vicky", if c.empresa.is_some() {
+            crate::modulos::vicky::widget(c.superadministrador, c.menu.iter().filter_map(|opcion| opcion.ruta.as_deref()), c.configuracion_inicial_pendiente)
         } else { String::new() }),
         ("scripts", scripts.to_string()),
     ];
@@ -634,7 +635,7 @@ fn guia_primeros_pasos(html: &mut String, d: &Datos, idioma: &str) {
         return;
     }
     let abierto = if d.productos.as_ref().is_some_and(Vec::is_empty) { "open" } else { "" };
-    write!(html, r#"<details class="dashboard-card p-3 mb-3" {abierto}><summary class="fw-semibold">{}</summary><p class="text-body-secondary mt-2 mb-3">{}</p><div class="row row-cols-1 row-cols-sm-2 row-cols-xl-3 g-2">"#,
+    write!(html, r#"<details class="dashboard-card p-3 mb-3" data-faustito-inicio {abierto}><summary class="fw-semibold">{}</summary><p class="text-body-secondary mt-2 mb-3">{}</p><div class="row row-cols-1 row-cols-sm-2 row-cols-xl-3 g-2">"#,
         t("Primeros pasos"), t("Elige lo que necesitas hacer hoy. Puedes completar los demás datos después.")).unwrap();
     for (acceso, titulo, descripcion, url) in tareas {
         let destino = enlace_panel(url, &t(acceso.nombre));
@@ -932,6 +933,8 @@ mod pruebas {
         cuenta.configuracion_inicial_pendiente = true;
         let pendiente = shell(&cuenta, "es", "Configuración inicial", "dashboard", "").0;
         assert!(pendiente.contains("Requiere configuración inicial"));
+        assert!(pendiente.contains("data-vicky-widget") && pendiente.contains("Cómo configuro mi empresa"));
+        assert!(!pendiente.contains("¿Cuánto vendí este mes?"));
         assert!(!pendiente.contains(r#"href="/ambulatorio" target="_top""#));
     }
 }

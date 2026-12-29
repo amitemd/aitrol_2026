@@ -1,6 +1,6 @@
 use crate::vista_acceso::escapar;
 use serde_json::Value;
-use std::{collections::HashMap, fmt::Write};
+use std::{collections::{BTreeMap, HashMap}, fmt::Write};
 
 use super::{
     Clase, PRODUCTOS,
@@ -176,7 +176,7 @@ pub fn historial(clase: Clase, tareas: &[Tarea]) -> String {
             )
             .unwrap();
         } else if t.estado == "por_confirmar" {
-            write!(html, r#"<small class="text-body-secondary">{} filas detectadas. Confirma para importar.</small>"#, t.total).unwrap();
+            write!(html, r#"<small class="text-body-secondary">{} filas detectadas. Revisa el archivo antes de importar.</small>"#, t.total).unwrap();
         }
         if let Some(error) = &t.error {
             write!(
@@ -235,13 +235,105 @@ fn activa(estado: &str) -> bool {
     matches!(estado, "pendiente" | "preparando" | "procesando")
 }
 
-pub fn revision(
+#[derive(Default)]
+pub(super) struct GuiaIva {
+    pub generales: Option<usize>,
+    pub editar: bool,
+}
+
+fn incidencias(datos: &Value) -> impl Iterator<Item = (&str, u64)> {
+    datos["incidencias"].as_array().into_iter().flatten().filter_map(|i| {
+        Some((i["motivo"].as_str()?, i["fila"].as_u64()?))
+    })
+}
+
+pub(super) fn requiere_tarifa_general(datos: &Value) -> bool {
+    super::datos::revision_vigente(datos)
+        && (datos["motivos"].get(super::iva::GENERAL).is_some()
+            || incidencias(datos).any(|(motivo, _)| motivo == super::iva::GENERAL))
+}
+
+fn observaciones(html: &mut String, datos: &Value, guia: GuiaIva) {
+    let mut ejemplos = BTreeMap::<&str, Vec<String>>::new();
+    for (motivo, fila) in incidencias(datos) {
+        ejemplos.entry(motivo).or_default().push(fila.to_string());
+    }
+    // Las revisiones antiguas solo conservan los primeros 15 ejemplos.
+    if let Some(motivos) = datos["motivos"].as_object() {
+        for motivo in motivos.keys() {
+            ejemplos.entry(motivo).or_default();
+        }
+    }
+    let general = ejemplos.contains_key(super::iva::GENERAL);
+    let (tipo, titulo, explicacion, paso) = if general {
+        match guia.generales {
+            Some(0) => ("iva-ausente", "Revisemos el IVA de tu empresa",
+                "El archivo indica «Sí», pero no encuentro una tarifa general de IVA vigente para esta empresa.",
+                if guia.editar {
+                    "Abre las tarifas de IVA. Comprueba el código, el porcentaje, la fecha de inicio y que esté activa. Si falta, usa «Nueva tarifa» con los datos que confirme tu contador."
+                } else {
+                    "Pide al administrador que revise el código, el porcentaje y la vigencia del IVA en Parámetros fiscales."
+                }),
+            Some(1) => ("iva-listo", "Ya encuentro una tarifa general de IVA",
+                "La revisión guardada todavía muestra el aviso anterior.",
+                "Comprueba que la tarifa de tu empresa corresponde a los productos marcados con «Sí»."),
+            Some(_) => ("iva-varias", "Indica el IVA de cada producto",
+                "Hay varias tarifas generales vigentes. Con solo «Sí» no puedo distinguir cuál corresponde a cada producto.",
+                "En el Excel, indica el porcentaje aplicable en «IVA porcentaje» o el código del SRI en «IVA código». Confírmalo con tu contador si tienes dudas."),
+            None => ("iva-consulta", "Revisemos las tarifas de IVA",
+                "No pude comprobar las tarifas actuales de tu empresa.",
+                "Verifica con el administrador si hay una tarifa general vigente. Si hay varias, indica el porcentaje o código en el Excel."),
+        }
+    } else if ejemplos.keys().any(|motivo| motivo.contains("IVA")) {
+        ("iva-archivo", "Revisemos la columna de IVA",
+            "Hay productos con el IVA vacío, sin una tarifa válida o con indicaciones que no coinciden.",
+            "Abre las observaciones y revisa esos registros en el Excel. Completa «IVA» o indica el tratamiento específico de cada producto. Si usas varias columnas de IVA, deben coincidir.")
+    } else {
+        ("archivo", "Te ayudo a corregir el archivo",
+            "Agrupé las observaciones para que puedas revisar cada problema una sola vez.",
+            "Abre las observaciones, busca los registros de ejemplo y revisa esa misma columna en el resto del Excel.")
+    };
+    write!(html, r#"<section class="mt-3 bg-body-tertiary border rounded-3 p-3" data-faustito-guia="{tipo}">
+        <h3 class="h6 fw-semibold" data-faustito-titulo><i class="bi bi-chat-heart me-2" aria-hidden="true"></i>{titulo}</h3>
+        <p class="mb-2" data-faustito-explicacion>{explicacion}</p>
+        <ol class="ps-3 mb-3" data-faustito-pasos><li>{paso}</li>"#).unwrap();
+    if general && guia.generales.is_none_or(|n| n < 2) {
+        html.push_str("<li>Vuelve aquí y pulsa «Volver a validar». Aitrol revisará el archivo guardado sin importar productos.</li>");
+    } else {
+        html.push_str("<li>Guarda el Excel y sube el archivo corregido. Revisa el nuevo resumen antes de confirmar.</li>");
+    }
+    html.push_str(r#"</ol><div class="d-flex flex-wrap gap-2">"#);
+    if general && guia.editar && guia.generales != Some(1) {
+        write!(html, r#"<a class="btn btn-sm btn-outline-primary" href="{}" data-workspace-link="configuracion.empresas.parametros" data-workspace-label="Parámetros fiscales" data-workspace-forward data-faustito-accion>Revisar tarifas de IVA</a>"#, super::super::empresas::RUTA_FISCAL).unwrap();
+    }
+    write!(html, r#"<a class="btn btn-sm btn-outline-secondary" href="{PRODUCTOS}" data-faustito-accion>Subir archivo corregido</a></div></section>"#).unwrap();
+    html.push_str(r#"<details class="mt-3" data-faustito-observaciones><summary>Observaciones del archivo</summary><ul class="small mb-0 mt-2 ps-3">"#);
+    for (motivo, filas) in ejemplos {
+        html.push_str("<li>");
+        if let Some(n) = datos["motivos"][motivo].as_u64() {
+            write!(html, "<strong>{n} {}</strong> · ", if n == 1 { "fila" } else { "filas" }).unwrap();
+        }
+        if let Some(campo) = motivo.strip_prefix("Revisa los campos de la fila: ") {
+            write!(html, "Revisa la columna «{}».", escapar(&campo.trim_end_matches('.').replace('_', " "))).unwrap();
+        } else {
+            html.push_str(&escapar(motivo));
+        }
+        if !filas.is_empty() {
+            write!(html, r#"<span class="d-block text-body-secondary">Registros de ejemplo · {}</span>"#, filas.join(", ")).unwrap();
+        }
+        html.push_str("</li>");
+    }
+    html.push_str("</ul></details>");
+}
+
+pub(super) fn revision(
     id: &str,
     archivo: &str,
     preparacion: &Value,
     config: &Revision,
     error: Option<&str>,
     elegidas: &HashMap<String, (u64, String)>,
+    guia: GuiaIva,
 ) -> String {
     let mut html = cabecera(
         "Revisar importación de productos",
@@ -256,15 +348,20 @@ pub fn revision(
         .unwrap_or_default();
     let invalidas = preparacion["filas_invalidas"].as_u64().unwrap_or_default();
     let revalidar = !super::datos::revision_vigente(preparacion);
+    let bloqueada = invalidas >= total as u64 && preparacion.get("bodega_original").is_none();
     let archivo = escapar(archivo);
     write!(html, r#"<div class="app-content"><div class="container-fluid">
         <form method="post" action="{PRODUCTOS}/{id}/confirmar">
         <section class="card mb-3"><div class="card-body"><h2 class="h5">{archivo}</h2>
-        <p class="text-body-secondary mb-0">{total} filas leídas. {stock} filas candidatas a un ingreso inicial.</p>"#).unwrap();
+        <p class="text-body-secondary mb-0">Filas leídas · {total}</p>"#).unwrap();
+    if !revalidar && stock > 0 {
+        write!(html, r#"<p class="mb-0">Filas con existencias iniciales · {stock}</p>"#).unwrap();
+    }
     if revalidar {
         html.push_str(r#"<p class="text-body-secondary mt-2 mb-0" role="status">Actualiza la revisión del archivo guardado con las reglas vigentes de cantidades, costos e IVA.</p>"#);
     } else if invalidas > 0 {
-        write!(html, r#"<p class="text-warning-emphasis mt-2 mb-0" role="status">Filas con errores de validación: {invalidas}. Si confirmas esta carga, esas filas se omitirán. Puedes corregir el Excel y subirlo de nuevo.</p>"#).unwrap();
+        let aviso = if bloqueada { "Ninguna fila está lista para importar." } else { "Si confirmas, se omitirán las filas con errores." };
+        write!(html, r#"<p class="text-warning-emphasis mt-2 mb-0" role="status"><strong>Filas por corregir · {invalidas} de {total}</strong>. {aviso}</p>"#).unwrap();
     }
     if !revalidar {
         let pendientes = preparacion["iva_pendiente"].as_u64().unwrap_or_default();
@@ -279,21 +376,8 @@ pub fn revision(
     if let Some(error) = error {
         write!(html, r#"<div class="alert alert-warning mt-3 mb-0" role="alert"><ul class="mb-0 ps-3"><li>{}</li></ul></div>"#, escapar(error)).unwrap();
     }
-    if let Some(incidencias) = preparacion["incidencias"]
-        .as_array()
-        .filter(|i| !revalidar && !i.is_empty())
-    {
-        html.push_str(r#"<details class="mt-3"><summary>Observaciones del archivo</summary><ul class="small mb-0 ps-3">"#);
-        for incidencia in incidencias {
-            write!(
-                html,
-                "<li>Registro {}. {}</li>",
-                incidencia["fila"].as_u64().unwrap_or_default(),
-                escapar(incidencia["motivo"].as_str().unwrap_or_default())
-            )
-            .unwrap();
-        }
-        html.push_str("</ul></details>");
+    if !revalidar && invalidas > 0 {
+        observaciones(&mut html, preparacion, guia);
     }
     html.push_str("</div></section>");
 
@@ -348,19 +432,23 @@ pub fn revision(
         html.push_str(r#"</select></div><p class="col-12 small text-body-secondary mb-0">Cada ingreso debitará inventario y acreditará la cuenta de apertura seleccionada. Requiere <a href="/configuracion/importaciones/integracion">contabilización activa</a> y un <a href="/configuracion/importaciones/periodos">período abierto</a>.</p>
         </div></section>"#);
     }
-    let boton = if revalidar {
-        html.push_str(r#"<input type="hidden" name="revalidar" value="1">"#);
-        "Volver a validar"
-    } else if invalidas > 0 {
-        "Confirmar e importar filas válidas"
-    } else {
-        "Confirmar e importar"
-    };
-    write!(
-        html,
-        r#"<button class="btn btn-primary" type="submit">{boton}</button></form></div></div>"#
-    )
-    .unwrap();
+    html.push_str(r#"<div class="d-flex flex-wrap gap-2">"#);
+    if revalidar || invalidas > 0 {
+        html.push_str(r#"<button class="btn btn-primary" type="submit" form="revisar-archivo" data-faustito-siguiente>Volver a validar</button>"#);
+    }
+    if !revalidar && !bloqueada {
+        let (color, boton) = if invalidas > 0 {
+            ("outline-primary", "Confirmar e importar filas válidas")
+        } else {
+            ("primary", "Confirmar e importar")
+        };
+        write!(html, r#"<button class="btn btn-{color}" type="submit">{boton}</button>"#).unwrap();
+    }
+    html.push_str("</div></form>");
+    if revalidar || invalidas > 0 {
+        write!(html, r#"<form id="revisar-archivo" method="post" action="{PRODUCTOS}/{id}/confirmar"><input type="hidden" name="revalidar" value="1"></form>"#).unwrap();
+    }
+    html.push_str("</div></div>");
     html
 }
 
@@ -378,6 +466,41 @@ fn elegida(html: &mut String, fila: Option<&(u64, String)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guia_de_iva_agrupa_revisiones_guardadas_y_separa_validar_de_importar() {
+        let general = super::super::iva::GENERAL;
+        let mut datos = serde_json::json!({
+            "version": 5, "rust_revision": true, "rust_filas": vec![0; 3030],
+            "filas_invalidas": 3030, "incidencias": [
+                {"fila": 1, "motivo": general}, {"fila": 2, "motivo": general}
+            ]
+        });
+        let render = |datos: &Value, generales, editar| revision(
+            "prueba", "productos.xlsx", datos, &Revision { categorias: vec![] },
+            None, &HashMap::new(), GuiaIva { generales, editar },
+        );
+        assert!(requiere_tarifa_general(&datos));
+        let html = render(&datos, Some(0), false);
+        assert_eq!(html.matches(general).count(), 1);
+        assert!(html.contains("3030 de 3030") && html.contains("Ninguna fila"));
+        assert!(html.contains("Pide al administrador") && !html.contains("/empresas/parametros"));
+        assert!(!html.contains("Confirmar e importar"));
+        assert!(html.contains(r#"name="revalidar" value="1""#));
+        assert!(render(&datos, Some(0), true).contains("Revisar tarifas de IVA"));
+        assert!(render(&datos, Some(1), true).contains("Ya encuentro una tarifa"));
+        assert!(render(&datos, None, true).contains("No pude comprobar"));
+        datos["filas_invalidas"] = serde_json::json!(3029);
+        datos["motivos"] = serde_json::json!({(general): 3028, "<script>": 1});
+        let parcial = render(&datos, Some(2), true);
+        assert!(parcial.contains("varias tarifas") && parcial.contains("IVA porcentaje"));
+        assert!(parcial.contains("3028 filas") && parcial.contains("&lt;script&gt;"));
+        assert!(parcial.contains("Confirmar e importar filas válidas"));
+        assert!(parcial.contains("Volver a validar"));
+        datos["version"] = serde_json::json!(4);
+        let antigua = render(&datos, None, true);
+        assert!(!antigua.contains("Confirmar e importar") && !antigua.contains("data-faustito-guia"));
+    }
 
     #[test]
     fn personas_muestra_la_capacidad_de_excel_ampliada() {
@@ -414,7 +537,7 @@ mod tests {
 
         tarea.estado = "por_confirmar".into();
         let html = historial(Clase::Productos, std::slice::from_ref(&tarea));
-        assert!(html.contains("200 filas detectadas. Confirma para importar."));
+        assert!(html.contains("200 filas detectadas. Revisa el archivo antes de importar."));
         assert!(html.contains("Revisar y continuar"));
         assert!(!html.contains("<progress") && !html.contains("data-importaciones-activas"));
 
