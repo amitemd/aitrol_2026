@@ -230,6 +230,7 @@ impl Cuenta {
                 self.global && self.usuario.administrador
             }
             "configuracion.menu.index" | "configuracion.ubicaciones.index" => self.global,
+            "configuracion.suscripciones.planes.index" | "configuracion.suscripciones.bancos.index" => self.es_global(),
             "clientes.index" => self.permiso("clientes.lista", "leer"),
             "clientes.create" => self.permiso("clientes.lista", "escribir"),
             "clientes.crm.agenda" => self.permiso("clientes.crm", "leer"),
@@ -332,6 +333,17 @@ impl Cuenta {
     ) -> mysql::Result<Vec<Opcion>> {
         let administrador = self.usuario.administrador && self.empresa.is_some();
         let mut opciones = catalogo_menu(db)?;
+        let configuracion = self.es_global().then(|| {
+            let padre = opciones.iter().find(|o| o.ruta.as_deref() == Some("configuracion.menu.index"))
+                .and_then(|o| o.padre);
+            opciones.iter().find(|o| o.padre.is_none() && o.ruta.is_none() && Some(o.id) == padre)
+                .or_else(|| opciones.iter().find(|o| o.padre.is_none() && o.ruta.is_none() && o.nombre == "Configuración"))
+                .cloned()
+                .unwrap_or_else(|| Opcion {
+                    id: 4_294_967_009, padre: None, nombre: "Configuración".into(),
+                    ruta: None, icono: Some("bi-gear".into()), solo_administrador: true,
+                })
+        });
         let padres_catalogo = seleccion.map(|_| padres_menu(&opciones));
         let padre_compras=opciones.iter().find(|o|o.ruta.as_deref()==Some("compras.documentos.index")).and_then(|o|o.padre);
         opciones.retain(|opcion| {
@@ -416,6 +428,22 @@ impl Cuenta {
                 .is_some_and(|e| e.configuracion_inicial_pendiente)
         {
             conservar_ramas(&mut opciones, |_| true);
+        }
+        if let Some(configuracion) = configuracion {
+            let padre = Some(configuracion.id);
+            if !opciones.iter().any(|o| o.id == configuracion.id) {
+                opciones.push(configuracion);
+            }
+            for (id, nombre, ruta, icono) in [
+                (4_294_967_007, "Planes de suscripción", "configuracion.suscripciones.planes.index", "bi-card-list"),
+                (4_294_967_008, "Cuentas receptoras", "configuracion.suscripciones.bancos.index", "bi-bank"),
+            ] {
+                if let Some(opcion) = opciones.iter_mut().find(|o| o.ruta.as_deref() == Some(ruta)) {
+                    opcion.padre = padre;
+                } else {
+                    opciones.push(Opcion { id, padre, nombre: nombre.into(), ruta: Some(ruta.into()), icono: Some(icono.into()), solo_administrador: true });
+                }
+            }
         }
         Ok(opciones)
     }

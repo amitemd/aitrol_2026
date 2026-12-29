@@ -9,6 +9,8 @@ pub(crate) mod transferencias;
 mod vista;
 
 pub(crate) use previsualizacion::{limitar_operacion, panel_previo};
+pub(crate) use bancos::RUTA as RUTA_CUENTA_RECEPTORA;
+pub(crate) const RUTA_PLANES: &str = "/registro/planes";
 
 use std::collections::HashMap;
 
@@ -115,7 +117,7 @@ pub(crate) fn rutas() -> Router<Estado> {
         .merge(bancos::rutas())
         .merge(transferencias::rutas())
         .merge(revision_payphone::rutas())
-        .route("/registro/planes", get(planes).post(guardar_plan))
+        .route(RUTA_PLANES, get(planes).post(guardar_plan))
         .route("/registro/planes/comprobar-payphone", post(comprobar_payphone))
 }
 
@@ -747,7 +749,7 @@ async fn guardar_plan(State(estado): State<Estado>, h: HeaderMap, req: Request) 
     };
     atender(estado, h, false, move |db, c, _, _| {
         datos::guardar_plan(db, c.usuario, &d)?;
-        Ok(Redirect::to("/registro/planes").into_response())
+        Ok(Redirect::to(RUTA_PLANES).into_response())
     })
     .await
 }
@@ -1552,17 +1554,10 @@ mod pruebas {
         }
         std::fs::remove_dir(&raiz).unwrap();
         let cuerpo = "ruc=1799876547001&razon_social=Empresa+guiada&nombre_titular=Titular+prueba&password=PruebaSegura2026%21&password_confirmation=PruebaSegura2026%21";
-        assert_eq!(
-            completar(
-                State(estado.clone()),
-                h.clone(),
-                Path(id),
-                form(cuerpo.into())
-            )
-            .await
-            .status(),
-            StatusCode::SEE_OTHER
-        );
+        let alta_completa = completar(State(estado.clone()), h.clone(), Path(id), form(cuerpo.into())).await;
+        assert_eq!(alta_completa.status(), StatusCode::SEE_OTHER);
+        let cookie = alta_completa.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap();
+        h.insert(header::COOKIE, HeaderValue::from_str(cookie).unwrap());
         let cuenta = datos::cuenta(&mut db, titular).unwrap();
         assert!(cuenta.empresa.is_some() && !cuenta.registro_pendiente);
         assert_eq!(
@@ -1583,6 +1578,28 @@ mod pruebas {
         assert!(menu.iter().any(|o| o.id == opcion.id));
         assert!(menu.iter().any(|o| o.id == modulo.id));
         assert!(!menu.iter().any(|o| o.id == excluida.id));
+        let opciones_configuracion = [
+            ("configuracion.suscripciones.planes.index", RUTA_PLANES),
+            ("configuracion.suscripciones.bancos.index", RUTA_CUENTA_RECEPTORA),
+        ];
+        assert!(menu.iter().all(|o| !opciones_configuracion.iter().any(|(clave, _)| o.ruta.as_deref() == Some(*clave))));
+        db.exec_drop("UPDATE users SET id_empresa=? WHERE id=?", (cuenta.empresa.unwrap(), admin)).unwrap();
+        let superadmin = crate::modulos::panel::infraestructura::Cuenta::cargar(&mut db, admin).unwrap().unwrap();
+        let cabecera = superadmin.cabecera(&mut db, None, 2026).unwrap();
+        let configuracion = cabecera.menu.iter().find(|o| o.padre.is_none() && o.nombre == "Configuración").unwrap();
+        let shell = crate::modulos::panel::presentacion::shell(&cabecera, "es", "Panel general", "dashboard", "").0;
+        let rutas = super::rutas().with_state(estado.clone()).into_service();
+        for (clave, ruta) in opciones_configuracion {
+            assert!(cabecera.menu.iter().any(|o| o.padre == Some(configuracion.id) && o.ruta.as_deref() == Some(clave)));
+            assert!(shell.contains(&format!(r#"href="{ruta}" data-workspace-link="{clave}""#)));
+            let solicitud = |cabeceras: &HeaderMap| {
+                let mut req = Request::builder().uri(ruta).body(Body::empty()).unwrap();
+                *req.headers_mut() = cabeceras.clone();
+                req
+            };
+            assert_eq!(pedir(rutas.clone(), solicitud(&headers_admin)).await.status(), StatusCode::OK);
+            assert_eq!(pedir(rutas.clone(), solicitud(&h)).await.status(), StatusCode::FORBIDDEN);
+        }
         // Una cuenta terminada vuelve a utilizar su contraseña de acceso habitual.
         assert!(
             datos::solicitar(

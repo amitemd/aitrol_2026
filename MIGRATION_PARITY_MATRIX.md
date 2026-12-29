@@ -18,6 +18,7 @@
 
 | Operación | Comportamiento nativo |
 | --- | --- |
+| Menú Configuración | Solo la superadministración ve **Planes de suscripción** y **Cuentas receptoras**. Los accesos llevan a las pantallas correspondientes aunque el plan activo de la empresa limite sus módulos. |
 | `GET /registro/planes` y `?editar=nuevo` | El superadministrador consulta sus planes y configura vigencia, precio, usuarios, documentos y opciones jerárquicas del menú. |
 | `POST /registro/planes` | Valida nombre, plazo, importes y selección de opciones. Permite crear varios planes con la misma vigencia y editar individualmente cada oferta. |
 | Contratar, renovar y consultar pagos | La orden conserva el precio, la vigencia y los cupos. Las órdenes sin aplicar muestran los módulos configurados actualmente en el plan y guardan esa selección al activar el período contratado. |

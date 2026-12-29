@@ -13,6 +13,7 @@ pub fn orden() -> Value {
     json!({ "indicadores": INDICADORES, "paneles": PANELES })
 }
 
+#[derive(Clone)]
 pub struct Opcion {
     pub id: u64,
     pub padre: Option<u64>,

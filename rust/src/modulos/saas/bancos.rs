@@ -16,7 +16,7 @@ use crate::{
 
 use super::{Error, atender, origen, vista};
 
-pub(super) const RUTA: &str = "/registro/planes/banco";
+pub(crate) const RUTA: &str = "/registro/planes/banco";
 const SELECT: &str = "SELECT id,nombre,titular,tipo,numero,habilitado FROM saas_bancos_receptores";
 
 pub(super) struct Banco {
@@ -95,7 +95,7 @@ pub(super) async fn guardar(State(estado): State<Estado>, h: HeaderMap, req: Req
             return Err(Error::Prohibido);
         }
         guardar_en(db, c.id, &datos)?;
-        Ok(Redirect::to("/registro/planes").into_response())
+        Ok(Redirect::to(super::RUTA_PLANES).into_response())
     })
     .await
 }

@@ -36,6 +36,8 @@ Aprobaron 182 pruebas ordinarias de Rust. En PostgreSQL 18.7 descartable se comp
 
 ## Configuración de planes comerciales
 
+El menú **Configuración** ofrece **Planes de suscripción** y **Cuentas receptoras** a la superadministración. Son funciones generales de Aitrol y siguen visibles aunque la empresa tenga un plan con un menú limitado. Se verificó en PostgreSQL descartable que el superadministrador abre ambas pantallas desde ese menú y que el administrador de empresa recibe un rechazo por URL directa. También aprobaron las 183 pruebas ordinarias y el recorrido de transferencias.
+
 El superadministrador puede crear y editar planes desde `/registro/planes`. Cada plan tiene nombre, vigencia mensual o anual, precio en USD, cupo de usuarios y de documentos electrónicos por vigencia, y una selección de módulos y submódulos del menú. Los límites en blanco se muestran como ilimitados. El límite de cero documentos corresponde a un plan sin documentos electrónicos. La orden conserva el precio, la vigencia y los cupos ofrecidos al contratar.
 
 Una orden aún sin aplicar y una prueba bancaria usan los módulos y submódulos configurados actualmente en su plan. El menú conserva el Panel general y las categorías que agrupan opciones incluidas. Al activar la suscripción se guarda esa selección para el período contratado. En una empresa activa, el menú combina la selección del período vigente con los permisos del usuario. Una renovación anticipada conserva el menú del período actual hasta su vencimiento.
