@@ -1241,7 +1241,7 @@ mod pruebas {
         let antes = preparada(&mut db, 1001, &id).unwrap().unwrap().1;
         assert_eq!(antes["motivos"][super::super::iva::GENERAL], 3);
         assert!(super::super::vista::requiere_tarifa_general(&antes));
-        db.exec_drop("INSERT INTO pg_temp.erp_parametros_fiscales (id_empresa,concepto,codigo,nombre,unidad,valor,vigente_desde,activo) VALUES (1001,'iva','4','IVA general','porcentaje',15,'2020-01-01',TRUE)", ()).unwrap();
+        db.exec_drop("INSERT INTO pg_temp.erp_parametros_fiscales (id_empresa,concepto,codigo,nombre,unidad,valor,vigente_desde,activo) VALUES (1001,'iva','IVA-001','IVA general','porcentaje',15,'2020-01-01',TRUE)", ()).unwrap();
         let revalidar = [("revalidar".into(), "1".into())].into();
         assert!(matches!(confirmar(&mut db, 1001, 2001, &id, &revalidar).unwrap(), Some(Confirmacion::Revalidada)));
         assert_eq!(db.exec_first::<u64, _>("SELECT COUNT(*) FROM pg_temp.inv_productos", ()).unwrap(), Some(0));

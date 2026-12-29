@@ -1,5 +1,15 @@
 # Estado de la migración
 
+## Equivalencia del IVA registrado con código interno
+
+El cálculo del IVA reconoce las claves internas con el formato `IVA-` seguido de dígitos cuando el porcentaje registrado coincide con una tarifa general del catálogo. Así, una vigencia de `IVA-001` al 15 % se reconoce como código SRI `4`. Se conserva el registro fiscal original y se muestra el código equivalente en Parámetros fiscales. La consulta respeta la empresa, la fecha y el estado del registro. Una configuración explícita del código SRI tiene prioridad sobre la equivalencia.
+
+El formulario comprueba que el código y el porcentaje correspondan al activar una tarifa. Si el Excel se preparó antes de la corrección, «Volver a validar» usa el archivo guardado con la configuración aplicable y deja la importación para una confirmación posterior.
+
+En Parámetros fiscales, Faustito sugiere crear la tarifa solo cuando la consulta de la empresa confirma que falta el IVA general vigente. El aviso se retira al actualizar el listado si ya existe una tarifa aplicable, aunque el botón «Nueva tarifa» siga disponible.
+
+Pasaron 189 pruebas ordinarias de Rust y tres integraciones en PostgreSQL 18.7 descartable. Se verificó la revalidación y posterior importación con `IVA-001` al 15 %, el código fiscal en los productos, el cálculo de ventas con y sin vigencia temporal y la ausencia del aviso fiscal con una tarifa vigente de la empresa. La prueba local en Edge verificó que el aviso se retira cuando el listado se actualiza.
+
 ## Guía de Faustito para configurar la empresa
 
 En el Panel general, Configuración inicial y la revisión de productos, Faustito indica si falta una sucursal, un período contable que cubra hoy o una tarifa general de IVA vigente para la empresa activa. Distingue un período cerrado de uno pendiente de crear. Las acciones enlazan a las pantallas que el usuario puede gestionar. El alias y las sugerencias automáticas se pueden ajustar por cuenta y empresa en el navegador.

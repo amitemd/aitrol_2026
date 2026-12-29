@@ -617,25 +617,49 @@ pub fn tarifas(db: &mut Conexion, empresa: u64, fecha: &str) -> Result<BTreeMap<
         ),
         (empresa, fecha),
     )?;
+    Ok(tarifas_habituales(filas))
+}
+
+fn tarifas_habituales(filas: Vec<(String, String, bool)>) -> BTreeMap<u64, u64> {
     let mut tarifas = BTreeMap::from([(0, 0), (6, 0), (7, 0)]);
-    let mut vistos = BTreeSet::new();
+    let mut fiscales = BTreeSet::new();
+    let mut internos = BTreeSet::new();
+    let mut equivalencias = BTreeMap::new();
     for (codigo, valor, activo) in filas {
         if let Ok(codigo) = codigo.parse::<u64>() {
-            if codigo == 8 {
-                continue;
-            }
-            if let Some((_, nominal)) = TARIFAS.iter().find(|t| t.0 == codigo) {
-                if vistos.insert(codigo) {
-                    if !activo {
-                        tarifas.remove(&codigo);
-                    } else if valor.parse::<f64>() == Ok(*nominal as f64) {
-                        tarifas.insert(codigo, *nominal);
-                    }
+            if let Some(nominal) = tasa_iva_habitual(codigo)
+                && fiscales.insert(codigo)
+            {
+                if !activo {
+                    tarifas.remove(&codigo);
+                } else if valor.parse::<f64>() == Ok(nominal as f64) {
+                    tarifas.insert(codigo, nominal);
                 }
             }
+        } else if internos.insert(codigo.to_ascii_uppercase())
+            && activo
+            && let Some((codigo, tasa)) = equivalencia_iva_general(&codigo, &valor)
+        {
+            equivalencias.insert(codigo, tasa);
         }
     }
-    Ok(tarifas)
+    // Un código SRI explícito prevalece, incluso si su vigencia más reciente lo inactiva.
+    tarifas.extend(equivalencias.into_iter().filter(|(codigo, _)| !fiscales.contains(codigo)));
+    tarifas
+}
+
+pub(crate) fn tasa_iva_habitual(codigo: u64) -> Option<u64> {
+    TARIFAS.iter().find_map(|&(c, tasa)| (c == codigo && c != 8).then_some(tasa))
+}
+
+pub(crate) fn equivalencia_iva_general(codigo: &str, porcentaje: &str) -> Option<(u64, u64)> {
+    let codigo = codigo.to_ascii_uppercase();
+    let sufijo = codigo.strip_prefix("IVA-")?;
+    if sufijo.is_empty() || !sufijo.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let porcentaje = porcentaje.parse::<f64>().ok()?;
+    TARIFAS.iter().copied().find(|&(c, tasa)| iva_general(c) && porcentaje == tasa as f64)
 }
 
 pub(crate) const fn iva_general(codigo: u64) -> bool {
@@ -794,6 +818,28 @@ pub(super) fn reglas_venta(db: &mut Conexion, empresa: u64, fecha: &str) -> Resu
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn usa_el_porcentaje_de_claves_internas_y_respeta_la_configuracion_fiscal() {
+        let resolver = |filas: &[(&str, &str, bool)]| {
+            tarifas_habituales(filas.iter().map(|&(codigo, valor, activo)| (codigo.into(), valor.into(), activo)).collect())
+        };
+
+        let vigentes = resolver(&[("IVA-001", "15.000000", true), ("5", "5", true), ("IVA-002", "8", true)]);
+        assert_eq!(vigentes, BTreeMap::from([(0, 0), (4, 15), (5, 5), (6, 0), (7, 0)]));
+
+        let inactiva = resolver(&[("IVA-001", "15", false), ("iva-001", "15", true)]);
+        assert!(!inactiva.contains_key(&4));
+
+        let cambio = resolver(&[("IVA-001", "13", true), ("IVA-001", "15", true)]);
+        assert_eq!(cambio.get(&10), Some(&13));
+        assert!(!cambio.contains_key(&4));
+
+        let fiscal_inactiva = resolver(&[("IVA-001", "15", true), ("4", "15", false)]);
+        assert!(!fiscal_inactiva.contains_key(&4));
+        let fiscal_distinta = resolver(&[("4", "13", true), ("IVA-001", "15", true)]);
+        assert!(!fiscal_distinta.contains_key(&4));
+    }
 
     fn factura() -> Value {
         json!({"fecha":"2026-11-20","id_tercero":3,"forma_pago":"20","aplicar_propina":true,
@@ -1057,6 +1103,7 @@ mod pruebas {
             (venta.asiento,venta.id)).unwrap();
         assert_eq!(revertidas, partidas);
 
+        db.exec_drop("UPDATE erp_parametros_fiscales SET codigo='IVA-001' WHERE id_empresa=1 AND concepto='iva' AND codigo='4'", ()).unwrap();
         db.exec_drop("INSERT INTO erp_parametros_fiscales (id_empresa,concepto,codigo,nombre,unidad,valor,vigente_desde,vigente_hasta,activo)
             VALUES (1,'iva_temporal','8','Turismo','porcentaje',8,'2026-11-18','2026-11-19',TRUE)", ()).unwrap();
         db.exec_drop("INSERT INTO inv_productos (id,id_empresa,codigo,nombre,unidad,tipo_producto,iva_codigo,iva_turistico,activo) VALUES

@@ -96,6 +96,21 @@ window.addEventListener('load', async () => {
         get('[data-vicky-question]').click();
         await wait();
         check(get('.vicky-conversation').textContent.includes('Te acompaño en la configuración inicial'), 'Consulta local de orientación');
+        get('[data-vicky-close]').click();
+        get('.faustito-launcher').click();
+        settings.querySelector('input[type=checkbox]').checked = true;
+        settings.querySelector('form').requestSubmit();
+        dialog.close();
+        doc.querySelector('[data-workspace-initial]').innerHTML = '<a href="/tarifas/crear" data-ajax-open="Nueva tarifa">Nueva tarifa</a><div data-ajax-list></div>';
+        await wait();
+        check(bubble.hidden, 'Nueva tarifa no indica que falta IVA');
+        const tarifas = doc.querySelector('[data-ajax-list]');
+        tarifas.innerHTML = '<div data-faustito-iva-pendiente></div>';
+        await wait();
+        check(!bubble.hidden && bubble.textContent.includes('configurar el IVA'), 'Aviso cuando falta una tarifa');
+        tarifas.replaceChildren();
+        await wait();
+        check(bubble.hidden, 'El aviso se retira al actualizar las tarifas');
     } catch (e) { error = e.message; }
     await fetch('/resultado', { method: 'POST', body: JSON.stringify({ error }) });
 });

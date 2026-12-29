@@ -1,5 +1,12 @@
 # Matriz de paridad HTTP
 
+## IVA de productos y parámetros fiscales
+
+| Operación | Comportamiento nativo |
+| --- | --- |
+| Parámetros fiscales y revisión de productos | Una tarifa general vigente con clave interna, como `IVA-001` al 15 %, se reconoce con su código SRI equivalente. Parámetros fiscales muestra la equivalencia y valida el código y el porcentaje al activar una tarifa. La revalidación de productos conserva el archivo preparado y la separación por empresa. |
+| Aviso de Faustito en Parámetros fiscales | El servidor ofrece la guía de creación cuando confirma que falta una tarifa general vigente. Al guardar una tarifa aplicable, la actualización del listado retira el aviso. |
+
 ## Guía contextual de Faustito
 
 | Operación | Comportamiento nativo |

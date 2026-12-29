@@ -279,7 +279,7 @@
         if (pending) return companyGuide(pending, config, next);
         if (config) return setupGuide(config, next);
         const rate = root.querySelector('[data-ajax-open="Nueva tarifa"]');
-        if (rate) return {
+        if (rate && root.querySelector('[data-faustito-iva-pendiente]')) return {
             key: 'tarifa', title: '¿Necesitas configurar el IVA?',
             text: 'Primero busca si la tarifa ya existe y revisa su fecha de vigencia.',
             steps: ['Si falta, pulsa «Nueva tarifa». En Concepto elige IVA y en Unidad de cálculo, Porcentaje.',
