@@ -13,6 +13,7 @@
 
 .suscripcion-panel .suscripcion-dialogo {
     --suscripcion-fondo: #fff;
+    --suscripcion-resumen: #ecf3fc;
     --suscripcion-texto: #1c2b3e;
     --suscripcion-secundario: #4b5c70;
     width: min(35rem, calc(100% - 2rem));
@@ -21,6 +22,8 @@
     inset: 0;
     margin: auto;
     padding: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
     color: var(--bs-body-color, var(--suscripcion-texto));
     background: var(--bs-body-bg, var(--suscripcion-fondo));
     border: 1px solid var(--aitrol-border, #ccd9eb);
@@ -30,6 +33,7 @@
 
 [data-bs-theme="dark"] .suscripcion-panel .suscripcion-dialogo {
     --suscripcion-fondo: #122137;
+    --suscripcion-resumen: #172b44;
     --suscripcion-texto: #edf4ff;
     --suscripcion-secundario: #b9c9dd;
 }
@@ -82,7 +86,7 @@ html:has(.suscripcion-dialogo:modal) {
     padding: 1rem;
     border: 1px solid var(--aitrol-border, #ccd9eb);
     border-radius: .75rem;
-    background: var(--aitrol-field, #ecf3fc);
+    background: var(--aitrol-field, var(--suscripcion-resumen));
 }
 
 .suscripcion-dialogo .suscripcion-importe {
@@ -108,17 +112,148 @@ html:has(.suscripcion-dialogo:modal) {
     margin-top: 1rem;
 }
 
-.suscripcion-dialogo .suscripcion-plan {
-    background: var(--aitrol-surface, #fbfdff);
+.suscripcion-panel .suscripcion-dialogo:has(.suscripcion-comparacion, .suscripcion-plan + .suscripcion-plan) {
+    width: min(68rem, calc(100% - 2rem));
 }
 
-.suscripcion-dialogo .suscripcion-plan:has(input:checked) {
-    background: var(--aitrol-field, #ecf3fc);
-    border-color: var(--aitrol-accent, #255fcc) !important;
+.suscripcion-distribucion {
+    display: grid;
+    grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
+    gap: clamp(1rem, 3vw, 1.65rem);
+    align-items: start;
 }
 
-.suscripcion-dialogo .suscripcion-plan label {
+.suscripcion-comparacion {
+    min-width: 0;
+    border-inline-start: 1px solid var(--aitrol-border, #ccd9eb);
+    padding-inline-start: clamp(1rem, 3vw, 1.65rem);
+}
+
+.suscripcion-comparacion h3 {
+    margin: 0 0 .85rem;
+    font-size: 1.08rem;
+    font-weight: 650;
+}
+
+.suscripcion-planes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: .8rem;
+    align-items: start;
+}
+
+.suscripcion-plan {
+    min-width: 0;
+    position: relative;
+    overflow: hidden;
+    border-color: var(--aitrol-border, #ccd9eb) !important;
+    background: radial-gradient(ellipse at 95% 0, #398bde1c, transparent 68%),
+        var(--aitrol-surface, var(--bs-body-bg, #fbfdff));
+}
+
+.suscripcion-plan::before {
+    position: absolute;
+    inset: 0 14% auto;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, #5ba6e08c, transparent);
+    content: "";
+}
+
+.suscripcion-plan:has(input:checked) {
+    border-color: var(--bs-link-color, #2864c7) !important;
+    box-shadow: inset 0 0 0 1px var(--bs-link-color, #2864c7);
+}
+
+.suscripcion-plan-selector,
+.suscripcion-plan-nombre {
+    display: flex;
+    align-items: baseline;
+    gap: .5rem;
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 650;
+    overflow-wrap: anywhere;
+}
+
+.suscripcion-plan-selector {
     cursor: pointer;
+}
+
+.suscripcion-plan-selector input {
+    flex: none;
+}
+
+.suscripcion-plan-precio {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: .25rem;
+    margin: .5rem 0 .85rem;
+    font-size: .875rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--bs-secondary-color, var(--suscripcion-secundario));
+}
+
+.suscripcion-plan-precio strong {
+    font-size: 1.65rem;
+    line-height: 1;
+    color: var(--bs-body-color, var(--suscripcion-texto));
+}
+
+.suscripcion-cupos {
+    display: grid;
+    gap: .4rem;
+    margin: 0 0 .75rem;
+}
+
+.suscripcion-cupos > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: .1rem .55rem;
+    padding: .35rem .55rem;
+    border-radius: .45rem;
+    background: color-mix(in srgb, var(--bs-body-color, #1c2b3e) 5%, transparent);
+    font-size: .84rem;
+    line-height: 1.3;
+}
+
+.suscripcion-cupos dt {
+    font-weight: 500;
+}
+
+.suscripcion-cupos dt i {
+    margin-inline-end: .2rem;
+    color: var(--bs-link-color, #2864c7);
+}
+
+.suscripcion-cupos dd {
+    margin: 0;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+}
+
+.suscripcion-plan details summary,
+.suscripcion-resumen details summary {
+    padding-block: .25rem;
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--bs-link-color, #2864c7);
+}
+
+.suscripcion-plan li,
+.suscripcion-resumen li {
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 50rem) {
+    .suscripcion-distribucion { grid-template-columns: minmax(0, 1fr); }
+    .suscripcion-comparacion {
+        border-inline-start: 0;
+        border-block-start: 1px solid var(--aitrol-border, #ccd9eb);
+        padding: 1rem 0 0;
+    }
 }
 
 .suscripcion-dialogo .btn {

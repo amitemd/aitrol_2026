@@ -252,8 +252,8 @@ fn renderizar_shell(
         ("estilos_base", ESTILOS_BASE.to_owned()),
         ("clase_panel", if vista_previa { " suscripcion-panel" } else { "" }.into()),
         ("recursos_panel", if vista_previa {
-            r#"<link rel="stylesheet" href="/suscripcion-panel.css?v=contraste"><script src="/suscripcion-panel.js?v=panel-erp" defer></script>"#
-        } else { "" }.into()),
+            format!(r#"{}<script src="/suscripcion-panel.js?v=panel-erp" defer></script>"#, crate::modulos::saas::ESTILOS_SUSCRIPCION)
+        } else { String::new() }),
         ("auditoria_workspace", if vista_previa { "" } else {
             r#"data-workspace-audit="/auditoria/navegacion" data-workspace-csrf="""#
         }.into()),

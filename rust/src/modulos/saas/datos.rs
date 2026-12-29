@@ -460,6 +460,7 @@ pub(super) fn cambiar(db: &mut Conexion, c: &Cuenta, empresa: u64) -> Result<u64
 pub(super) struct Pago {
     pub id: u64,
     pub solicitud: u64,
+    pub codigo_plan: String,
     pub referencia: String,
     pub monto: u64,
     pub gravado: u64,
@@ -510,6 +511,7 @@ impl From<FilaPago> for Pago {
         Self {
             id,
             solicitud,
+            codigo_plan: contexto["codigo_plan"].as_str().unwrap_or_default().to_owned(),
             referencia,
             monto,
             gravado,
@@ -529,8 +531,8 @@ impl From<FilaPago> for Pago {
 fn sql_pago(db: &Conexion) -> String {
     let plan_actual = "CASE WHEN p.estado NOT IN ('aplicado','canceled','rejected','prueba') THEN plan.condiciones_plan END";
     let contexto = db.sql(
-        "CAST(JSON_OBJECT('documento',COALESCE(p.documento_pagador,s.ruc,''),'condiciones',p.condiciones_plan,'plan_actual',{plan_actual}) AS CHAR)",
-        "json_build_object('documento',COALESCE(p.documento_pagador,s.ruc,''),'condiciones',p.condiciones_plan,'plan_actual',{plan_actual},'prueba_hasta',p.prueba_hasta)::text",
+        "CAST(JSON_OBJECT('codigo_plan',p.plan,'documento',COALESCE(p.documento_pagador,s.ruc,''),'condiciones',p.condiciones_plan,'plan_actual',{plan_actual}) AS CHAR)",
+        "json_build_object('codigo_plan',p.plan,'documento',COALESCE(p.documento_pagador,s.ruc,''),'condiciones',p.condiciones_plan,'plan_actual',{plan_actual},'prueba_hasta',p.prueba_hasta)::text",
     );
     let contexto = contexto.replace("{plan_actual}", plan_actual);
     format!("SELECT p.id,p.id_saas_empresa,p.referencia,p.monto,p.gravado,p.impuesto,p.correo,p.modo,p.id_pago,p.estado,p.meses,{contexto}

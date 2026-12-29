@@ -1,5 +1,5 @@
 use super::{
-    RUTA, RUTA_ALTA, RUTA_INGRESO,
+    ESTILOS_SUSCRIPCION, RUTA, RUTA_ALTA, RUTA_INGRESO,
     datos::{Cuenta, Empresa, Pago, Plan},
     planes::{Condiciones, Opcion},
 };
@@ -15,7 +15,7 @@ fn acceso(idioma: &str, titulo: &str, cuerpo: &str) -> Html<String> {
             r#"<header class="access-heading"><h1 id="access-title">{}</h1></header>{cuerpo}"#,
             e(titulo)
         ),
-        "",
+        ESTILOS_SUSCRIPCION,
     )
 }
 
@@ -188,6 +188,10 @@ fn resumen_plan(condiciones: &Condiciones, meses: u16) -> String {
 
 fn mostrar_condiciones(html: &mut String, condiciones: &Condiciones, meses: u16) {
     write!(html, r#"<p class="small text-body-secondary mb-1">{}</p>"#, resumen_plan(condiciones, meses)).unwrap();
+    mostrar_modulos(html, condiciones);
+}
+
+fn mostrar_modulos(html: &mut String, condiciones: &Condiciones) {
     if let Some(opciones) = &condiciones.opciones {
         html.push_str(r#"<details class="small mb-2"><summary>Módulos y submódulos incluidos</summary><ul class="mb-0 ps-3">"#);
         for (_, nombre) in opciones {
@@ -235,12 +239,52 @@ pub(super) const DOCUMENTO_PAGADOR: &str = r#"<div class="access-field"><label c
 pub(super) fn opciones_planes(planes: &[Plan]) -> String {
     let mut html = String::from(r#"<fieldset><legend class="visually-hidden">Planes disponibles</legend><div class="suscripcion-planes">"#);
     for (i, p) in planes.iter().filter(|p| p.activo).enumerate() {
-        write!(html,r#"<div class="suscripcion-plan border rounded-3 p-3 mb-2"><label class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2"><span><input class="form-check-input me-2" type="radio" name="plan" value="{}" required {}><strong>{}</strong></span><span class="text-nowrap fw-semibold">USD {} / {}</span></label>"#,e(&p.codigo),if i==0{"checked"}else{""},e(p.condiciones.nombre(p.meses)),dinero(p.monto),periodicidad(p.meses)).unwrap();
-        mostrar_condiciones(&mut html, &p.condiciones, p.meses);
-        html.push_str("</div>");
+        tarjeta_plan(&mut html, p, Some(i == 0));
     }
     html.push_str("</div></fieldset>");
     html
+}
+
+pub(super) fn con_comparacion(pago: &Pago, planes: &[Plan], cobro: String) -> String {
+    let mut alternativas = planes.iter().filter(|p| p.activo && p.codigo != pago.codigo_plan).peekable();
+    if alternativas.peek().is_none() {
+        return cobro;
+    }
+    let mut html = format!(r#"<div class="suscripcion-distribucion"><div class="suscripcion-cobro">{cobro}</div>
+        <section class="suscripcion-comparacion" aria-labelledby="suscripcion-otros-planes">
+            <h3 id="suscripcion-otros-planes">Otros planes disponibles</h3><div class="suscripcion-planes">"#);
+    for plan in alternativas {
+        tarjeta_plan(&mut html, plan, None);
+    }
+    html.push_str("</div></section></div>");
+    html
+}
+
+fn tarjeta_plan(html: &mut String, plan: &Plan, seleccion: Option<bool>) {
+    let nombre = e(plan.condiciones.nombre(plan.meses));
+    let periodo = periodicidad(plan.meses);
+    html.push_str(r#"<article class="suscripcion-plan border rounded-3 p-3">"#);
+    if let Some(seleccionado) = seleccion {
+        let marcado = if seleccionado { " checked" } else { "" };
+        write!(html,r#"<label class="suscripcion-plan-selector"><input class="form-check-input" type="radio" name="plan" value="{}" required{marcado}><strong>{nombre}</strong></label>"#, e(&plan.codigo)).unwrap();
+    } else {
+        write!(html, r#"<h4 class="suscripcion-plan-nombre">{nombre}</h4>"#).unwrap();
+    }
+    write!(html,r#"<p class="suscripcion-plan-precio"><span>USD</span> <strong>{}</strong> <span>/ {periodo}</span></p>"#, dinero(plan.monto)).unwrap();
+    ficha_plan(html, &plan.condiciones, plan.meses);
+    html.push_str("</article>");
+}
+
+fn ficha_plan(html: &mut String, condiciones: &Condiciones, meses: u16) {
+    let usuarios = condiciones.usuarios.map_or_else(|| "Sin límite".into(), |n| format!("Hasta {n}"));
+    let documentos = match condiciones.documentos {
+        None => "Sin límite".into(),
+        Some(0) => "0".into(),
+        Some(n) => format!("{n} por {}", periodicidad(meses)),
+    };
+    write!(html,r#"<dl class="suscripcion-cupos"><div><dt><i class="bi bi-people" aria-hidden="true"></i> Usuarios</dt><dd>{usuarios}</dd></div>
+        <div><dt><i class="bi bi-file-earmark-text" aria-hidden="true"></i> Documentos electrónicos</dt><dd>{documentos}</dd></div></dl>"#).unwrap();
+    mostrar_modulos(html, condiciones);
 }
 
 pub(super) fn pago_pendiente(idioma: &str, p: &Pago, banco: bool) -> Html<String> {
@@ -281,7 +325,7 @@ fn acciones_payphone(id: u64, puede_preparar: bool) -> String {
 
 pub(super) fn contenido_pago_payphone(p: &Pago, puede_preparar: bool, reintentar: bool) -> String {
     let mut condiciones = String::new();
-    mostrar_condiciones(&mut condiciones, &p.condiciones, p.meses);
+    ficha_plan(&mut condiciones, &p.condiciones, p.meses);
     let acciones = if matches!(p.estado.as_str(), "pagado" | "aplicado" | "prueba" | "rejected" | "canceled" | "cerrado_revision" | "cobro_en_revision" | "vencido") {
         String::new()
     } else {
@@ -323,7 +367,7 @@ pub(super) fn completar(
 
 pub(super) fn pagina(titulo: &str, contenido: &str) -> Html<String> {
     Html(format!(
-        r#"<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{} · Aitrol</title><link rel="icon" href="/favicon.ico">{}<link rel="stylesheet" href="/aitrol-brand.css"></head><body class="bg-body-tertiary"><header class="border-bottom bg-body"><div class="container py-3 d-flex align-items-center justify-content-between gap-3"><div class="d-flex align-items-center gap-2"><img src="/aitrol-icon.png" width="40" height="40" alt="Aitrol"><strong class="fs-5">AITROL</strong></div><form method="post" action="/logout"><button class="btn btn-outline-secondary btn-sm">Cerrar sesión</button></form></div></header><main class="container py-4">{contenido}</main><script src="/aitrol-brand.js" defer></script></body></html>"#,
+        r#"<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{} · Aitrol</title><link rel="icon" href="/favicon.ico">{}<link rel="stylesheet" href="/aitrol-brand.css">{ESTILOS_SUSCRIPCION}</head><body class="bg-body-tertiary"><header class="border-bottom bg-body"><div class="container py-3 d-flex align-items-center justify-content-between gap-3"><div class="d-flex align-items-center gap-2"><img src="/aitrol-icon.png" width="40" height="40" alt="Aitrol"><strong class="fs-5">AITROL</strong></div><form method="post" action="/logout"><button class="btn btn-outline-secondary btn-sm">Cerrar sesión</button></form></div></header><main class="container py-4">{contenido}</main><script src="/aitrol-brand.js" defer></script></body></html>"#,
         e(titulo),
         crate::modulos::panel::presentacion::ESTILOS_BASE
     ))

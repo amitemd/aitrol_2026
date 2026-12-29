@@ -11,6 +11,7 @@ mod vista;
 pub(crate) use previsualizacion::{limitar_operacion, panel_previo};
 pub(crate) use bancos::RUTA as RUTA_CUENTA_RECEPTORA;
 pub(crate) const RUTA_PLANES: &str = "/registro/planes";
+pub(crate) const ESTILOS_SUSCRIPCION: &str = r#"<link rel="stylesheet" href="/suscripcion-panel.css?v=planes">"#;
 
 use std::collections::HashMap;
 
@@ -979,6 +980,7 @@ mod pruebas {
         let p = datos::Pago {
             id: 1,
             solicitud: 1,
+            codigo_plan: "mensual".into(),
             referencia: "referencia".into(),
             monto: 1000,
             gravado: 0,
@@ -1282,7 +1284,7 @@ mod pruebas {
                 && html.contains("class=\"app-sidebar")
                 && html.contains("data-workspace-tabs")
                 && html.contains("href=\"/adminlte/css/adminlte.min.css\"")
-                && html.contains("href=\"/suscripcion-panel.css?v=contraste\"")
+                && html.contains(ESTILOS_SUSCRIPCION)
                 && html.contains("data-dashboard-card=\"alertas\"")
                 && html.contains("data-dashboard-card=\"tendencia\"")
                 && !html.contains("title=\"Disponible al activar la suscripción\"")
@@ -1332,9 +1334,28 @@ mod pruebas {
             let cuerpo = to_bytes(respuesta.into_body(), 500_000).await.unwrap();
             assert_eq!(cuerpo.is_empty(), metodo == "HEAD");
         }
-        for esperado in ["Profesional de prueba", "Hasta 5 usuarios", "200 documentos electrónicos por mes", "Todos los módulos"] {
+        for esperado in ["Profesional de prueba", "<dd>Hasta 5</dd>", "<dd>200 por mes</dd>", "Todos los módulos"] {
             assert!(html.contains(esperado), "{esperado}");
         }
+        assert_eq!(html.matches("type=\"radio\" name=\"plan\"").count(), 1);
+        for (nombre, usuarios, documentos, activo) in [
+            ("Crecimiento anual", "12", "4800", "1"),
+            ("Equipo anual", "", "0", "1"),
+            ("Plan archivado", "4", "40", "0"),
+        ] {
+            let extra = HashMap::from([
+                ("nombre".into(), nombre.into()), ("meses".into(), "12".into()),
+                ("monto".into(), "120".into()), ("gravado".into(), "0".into()), ("impuesto".into(), "0".into()),
+                ("activo".into(), activo.into()), ("usuarios".into(), usuarios.into()), ("documentos".into(), documentos.into()),
+                ("modulos".into(), "seleccion".into()), (format!("opcion_{}", excluida.id), "1".into()),
+            ]);
+            datos::guardar_plan(&mut db, admin, &extra).unwrap();
+        }
+        let selector = nativo::pagina(State(estado.clone()), h.clone()).await;
+        let selector = to_bytes(selector.into_body(), 150_000).await.unwrap();
+        let selector = String::from_utf8_lossy(&selector);
+        assert_eq!(selector.matches("type=\"radio\" name=\"plan\"").count(), 3);
+        assert!(!selector.contains("Plan archivado"));
         let pago = nueva_empresa(
             State(estado.clone()),
             h.clone(),
@@ -1362,6 +1383,7 @@ mod pruebas {
         datos::guardar_plan(&mut db, admin, &plan).unwrap();
         let p = datos::pago_referencia(&mut db, &cuenta, &referencia).unwrap();
         assert_eq!(p.id, anterior.id);
+        assert_eq!(p.codigo_plan, plan["codigo"]);
         assert_eq!(p.monto, 1000);
         assert_eq!(p.condiciones.nombre, "Profesional de prueba");
         assert_eq!(p.condiciones.usuarios, Some(5));
@@ -1370,13 +1392,21 @@ mod pruebas {
         let id = p.id;
         let pantalla = nativo::pagina(State(estado.clone()), h.clone()).await;
         assert_eq!(pantalla.status(), StatusCode::OK);
-        let pendiente = String::from_utf8(to_bytes(pantalla.into_body(), 100_000).await.unwrap().to_vec()).unwrap();
+        let pendiente = String::from_utf8(to_bytes(pantalla.into_body(), 150_000).await.unwrap().to_vec()).unwrap();
         assert!(pendiente.contains("Completa tu pago"));
         assert!(pendiente.contains(vista::SCRIPT_PAGO));
         assert!(!pendiente.contains("Todos los módulos"));
         assert!(pendiente.contains("data-payphone-accion=\"iniciar\""));
         assert!(pendiente.contains(&format!("action=\"/registro/pagos/{id}/iniciar\"")));
         assert!(pendiente.contains(&format!("action=\"/registro/pagos/{id}/consultar\"")));
+        let comparacion = pendiente.split_once("id=\"suscripcion-otros-planes\"").unwrap().1
+            .split_once("</section></div>").unwrap().0;
+        for esperado in ["Crecimiento anual", "Equipo anual", "Hasta 12", "4800 por año", "Sin límite", "<dd>0</dd>", excluida.nombre.as_str()] {
+            assert!(comparacion.contains(esperado), "{esperado}");
+        }
+        assert_eq!(comparacion.matches("<article ").count(), 2);
+        assert!(!comparacion.contains("Profesional actualizado") && !comparacion.contains("Plan archivado"));
+        assert!(!comparacion.contains("name=\"plan\""));
         let lateral = pendiente.split_once("<aside class=\"app-sidebar").unwrap().1
             .split_once("</aside>").unwrap().0;
         assert!(lateral.contains(&opcion.nombre) && lateral.contains(&modulo.nombre));

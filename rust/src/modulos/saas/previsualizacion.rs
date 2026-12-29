@@ -187,6 +187,7 @@ fn opciones_pago(
     }
     if let Some(id) = empresa.and_then(|e| e.pendiente.or(e.cerrado_en_revision)) {
         let pago = datos::pago(db, &cuenta, id)?;
+        let planes = datos::planes(db)?;
         let mut contenido = vista::formulario_pago_pendiente(&pago);
         if pago.modo == "transfer" {
             if matches!(acceso, AccesoLimitado::Alta)
@@ -198,7 +199,7 @@ fn opciones_pago(
             }
             return Ok(VistaPrevia::nueva(
                 "Transferencia en revisión",
-                contenido,
+                vista::con_comparacion(&pago, &planes, contenido),
                 Some(pago.condiciones),
             ));
         }
@@ -206,7 +207,7 @@ fn opciones_pago(
         contenido.push_str(&transferencias::enlace(bancos::vigente(db)?.is_some(), renovacion));
         return Ok(VistaPrevia::nueva(
             "Completa tu pago",
-            contenido,
+            vista::con_comparacion(&pago, &planes, contenido),
             Some(pago.condiciones),
         ));
     }
