@@ -297,7 +297,7 @@
                 if (!automatica) mostrarMensaje(bloque, resultado.message || "No se pudo consultar esta orden. Inténtalo otra vez.", true);
                 return;
             }
-            if (automatica && resultado.seguimiento === true) return;
+            if (automatica && resultado.seguimiento === true && !resultado.vencido_por_revisar) return;
 
             const contenido = bloque.querySelector("[data-payphone-contenido]");
             const fragmento = new DOMParser().parseFromString(resultado.contenido, "text/html");

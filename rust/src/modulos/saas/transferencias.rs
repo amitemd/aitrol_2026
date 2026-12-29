@@ -81,7 +81,9 @@ async fn formulario(
                 }
                 return Ok(Redirect::to("/").into_response());
             }
-            let mensaje = if filtros.contains_key("pendiente") {
+            let mensaje = if pago.estado == "vencido_revision" {
+                vista::PAGO_VENCIDO_POR_REVISAR
+            } else if filtros.contains_key("pendiente") {
                 "PayPhone aún muestra esta orden como pendiente. Cuando confirme el cierre sin cobro, podrás consultar los datos bancarios."
             } else {
                 "Hay un intento de pago con PayPhone. Comprueba su estado para continuar."
@@ -139,16 +141,17 @@ async fn comprobar_payphone(State(estado): State<Estado>, h: HeaderMap, Path(id)
                 RUTA.to_owned()
             }
             estado => {
-                if resultado.vencido_sin_cobro {
-                    datos::cerrar_enlace_vencido(db, c, &pago)?;
-                }
                 let empresa = if empresa_para_transferir(db, c, pago.solicitud).is_ok() {
                     format!("&empresa={}", pago.solicitud)
                 } else {
                     String::new()
                 };
-                let pendiente = !resultado.vencido_sin_cobro && matches!(estado, "pendiente" | "created" | "pending" | "review" | "preparing");
-                format!("{RUTA_TRANSFERENCIA}?plan={}{empresa}{}", pago.codigo_plan, if pendiente { "&pendiente=1" } else { "" })
+                let aviso = if matches!(estado, "pendiente" | "created" | "pending" | "review" | "preparing" | "vencido_revision") {
+                    "&pendiente=1"
+                } else {
+                    ""
+                };
+                format!("{RUTA_TRANSFERENCIA}?plan={}{empresa}{aviso}", pago.codigo_plan)
             }
         };
         if json {
@@ -626,12 +629,37 @@ mod pruebas {
             assert!(ruta.starts_with("/api/v1/payments/reference/"));
             (404, json!({}))
         }));
-        let revision_modal = comprobar_payphone(State(estado_consulta), h_modal.clone(), Path(pago_anterior)).await;
+        let revision_modal = comprobar_payphone(State(estado_consulta.clone()), h_modal.clone(), Path(pago_anterior)).await;
         assert_eq!(revision_modal.status(), StatusCode::OK);
         let revision_modal = leer_modal(revision_modal).await;
         assert!(revision_modal["formulario"].as_str().unwrap().ends_with("&pendiente=1"));
         assert!(matches!(guardar_transferencia(&mut db, &cuenta, &datos_transferencia, &STANDARD.encode(archivo)), Err(Error::Campo(_))));
-        db.exec_drop("UPDATE saas_pagos SET estado='canceled' WHERE id=?", (pago_anterior,)).unwrap();
+        let orden = datos::pago(&mut db, &cuenta, pago_anterior).unwrap();
+        let sin_cobro = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let verificado = sin_cobro.clone();
+        estado_consulta.registro.simulador = Some(std::sync::Arc::new(move |metodo, _, _| {
+            (200, json!({"id":"00000000000000000000000000000003","reference":orden.referencia,
+                "provider":"payphone","mode":"live","currency":"USD","demo":false,
+                "amount":orden.monto,"amountWithTax":orden.gravado,"tax":orden.impuesto,
+                "status":"pending","transactionId":null,"payment_url":null,"expires_at":"2020-01-01T00:00:00Z",
+                "verification":(metodo=="POST").then(|| if verificado.load(std::sync::atomic::Ordering::Relaxed) { "not_found" } else { "lookup_denied" })}))
+        }));
+        db.exec_drop("UPDATE saas_pagos SET ultima_consulta=0 WHERE id=?", (pago_anterior,)).unwrap();
+        let sin_resultado = comprobar_payphone(State(estado_consulta.clone()), h_modal.clone(), Path(pago_anterior)).await;
+        assert_eq!(sin_resultado.status(), StatusCode::OK);
+        assert!(leer_modal(sin_resultado).await["formulario"].as_str().unwrap().ends_with("&pendiente=1"));
+        assert_eq!(datos::pago(&mut db, &cuenta, pago_anterior).unwrap().estado, "vencido_revision");
+        let aviso = formulario(State(estado_consulta.clone()), h_modal.clone(), Query(HashMap::new())).await;
+        let aviso = leer_modal(aviso).await;
+        let aviso = aviso["contenido"].as_str().unwrap();
+        assert!(aviso.contains(vista::PAGO_VENCIDO));
+        assert!(!aviso.contains("0000123456"));
+        sin_cobro.store(true, std::sync::atomic::Ordering::Relaxed);
+        db.exec_drop("UPDATE saas_pagos SET ultima_consulta=0 WHERE id=?", (pago_anterior,)).unwrap();
+        let cierre = comprobar_payphone(State(estado_consulta), h_modal.clone(), Path(pago_anterior)).await;
+        assert_eq!(cierre.status(), StatusCode::OK);
+        assert!(!leer_modal(cierre).await["formulario"].as_str().unwrap().contains("pendiente"));
+        assert_eq!(datos::pago(&mut db, &cuenta, pago_anterior).unwrap().estado, "vencido");
         let disponible = formulario(State(estado.clone()), h.clone(), Query(HashMap::new())).await;
         assert_eq!(disponible.status(), StatusCode::OK);
         let disponible = to_bytes(disponible.into_body(), 100_000).await.unwrap();

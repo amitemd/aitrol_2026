@@ -1,5 +1,11 @@
 # Estado de la migración
 
+## Enlaces vencidos de PayPhone
+
+Rust guarda el resultado de la verificación de un enlace vencido. Si la consulta de la pasarela indica que no encontró una transacción, la orden pasa a vencida y deja disponibles el nuevo enlace, el cambio de plan y la transferencia habilitada. Si la pasarela devuelve un resultado inconcluso, Aitrol muestra **Enlace vencido · cobro por revisar** y mantiene la consulta y la revisión administrativa. Una confirmación posterior de cobro sigue el flujo de activación o queda por conciliar si ya existe otro intento.
+
+Pasaron las 191 pruebas ordinarias y las integraciones de registro y transferencia en PostgreSQL descartable con PayPhone simulado. En Edge local se comprobó que la consulta automática actualiza el aviso y habilita las acciones de pago cuando la consulta confirma el vencimiento sin encontrar un cobro.
+
 ## Avisos y transferencias en el diálogo de pago
 
 El cambio de plan muestra el aviso de una orden abierta en el diálogo actual. Usa las alertas compartidas de Aitrol y su alternativa nativa. En **Pagar por transferencia o depósito**, el cliente consulta PayPhone, ve la cuenta receptora cuando corresponde, adjunta el comprobante y recibe la confirmación desde un diálogo sobre la misma vista. Los errores de validación conservan los campos y el archivo seleccionado. El panel se actualiza al cerrar la confirmación para reflejar el estado guardado.

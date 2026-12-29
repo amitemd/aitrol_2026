@@ -152,7 +152,7 @@ pub(super) fn abrir_payphone(idioma: &str, url: &str) -> Html<String> {
     )
 }
 
-pub(super) const SCRIPT_PAGO: &str = r#"<script src="/suscripcion-pago.js?v=pagos-en-dialogo" defer></script>"#;
+pub(super) const SCRIPT_PAGO: &str = r#"<script src="/suscripcion-pago.js?v=estado-del-enlace" defer></script>"#;
 
 fn bloque_payphone(contenido: &str, mensaje: &str) -> String {
     let oculto = if mensaje.is_empty() { " hidden" } else { "" };
@@ -335,9 +335,12 @@ fn alternativas_plan(pago: &Pago, planes: &[Plan], panel: bool) -> String {
 
 pub(super) const PLAN_PAGO_ABIERTO: &str = "La orden de PayPhone sigue abierta";
 pub(super) const PLAN_PAGO_PENDIENTE: &str = "Comprueba el estado de la orden. Podrás cambiar de plan cuando PayPhone confirme la cancelación o el enlace venza sin cobro.";
+pub(super) const PAGO_VENCIDO: &str = "El enlace de PayPhone venció";
+pub(super) const PAGO_VENCIDO_POR_REVISAR: &str = "El enlace de PayPhone venció. El resultado del cobro sigue por confirmar. Comparte el número de orden con el administrador para que lo revise en PayPhone.";
+pub(super) const PAGO_VENCIDO_SIN_COBRO: &str = "El enlace de PayPhone venció y la consulta no encontró un cobro. Genera otro enlace o elige transferencia si está disponible.";
 
-pub(super) fn plan_con_pago_en_curso(destino: &str) -> Html<String> {
-    pagina("Cambiar de plan", &format!(r#"<section class="card card-body p-4"><h1 class="h4">{PLAN_PAGO_ABIERTO}</h1><p>{PLAN_PAGO_PENDIENTE}</p><a class="btn btn-outline-primary align-self-start" href="{}">Volver a los planes</a></section>"#, e(destino)))
+pub(super) fn plan_con_pago_en_curso(destino: &str, titulo: &str, mensaje: &str) -> Html<String> {
+    pagina("Cambiar de plan", &format!(r#"<section class="card card-body p-4"><h1 class="h4">{}</h1><p>{}</p><a class="btn btn-outline-primary align-self-start" href="{}">Volver a los planes</a></section>"#, e(titulo), e(mensaje), e(destino)))
 }
 
 fn tarjeta_plan(html: &mut String, plan: &Plan, seleccion: Option<bool>) {
@@ -390,11 +393,13 @@ pub(super) fn formulario_pago_pendiente(p: &Pago) -> String {
     let mensaje = match p.estado.as_str() {
         "created" => "Tu orden está lista para pagar con PayPhone.",
         "preparing" | "pending" | "review" => "El pago todavía está pendiente de confirmación.",
+        "vencido_revision" => PAGO_VENCIDO_POR_REVISAR,
         "cerrado_revision" => "La revisión confirmó el cierre sin cobro. Puedes elegir cómo continuar.",
+        "vencido" => PAGO_VENCIDO_SIN_COBRO,
         _ => "",
     };
-    let puede_preparar = !matches!(p.estado.as_str(), "pending" | "review" | "cerrado_revision");
-    let reintentar = matches!(p.estado.as_str(), "pending" | "review" | "cerrado_revision");
+    let puede_preparar = !matches!(p.estado.as_str(), "pending" | "review" | "cerrado_revision" | "vencido_revision" | "vencido");
+    let reintentar = matches!(p.estado.as_str(), "pending" | "review" | "cerrado_revision" | "vencido");
     bloque_payphone(&contenido_pago_payphone(p, puede_preparar, reintentar), mensaje)
 }
 
@@ -425,7 +430,7 @@ pub(super) fn contenido_pago_payphone(p: &Pago, puede_preparar: bool, reintentar
     } else {
         String::new()
     };
-    let referencia = if matches!(p.estado.as_str(), "pending" | "review" | "cobro_en_revision") {
+    let referencia = if matches!(p.estado.as_str(), "pending" | "review" | "vencido_revision" | "cobro_en_revision") {
         format!(r#"<p class="small text-body-secondary mt-2 mb-0">Orden Aitrol <strong>#{}</strong>. Comparte este número con el administrador si necesitas una revisión.</p>"#, p.id)
     } else {
         String::new()
@@ -540,14 +545,19 @@ pub(super) fn panel(
         } else if empresa.transferencia_pendiente {
             html.push_str(r#"<p class="small text-body-secondary mb-0">Transferencia en revisión</p>"#);
         } else if let Some(pago) = empresa.pendiente {
-            let seguimiento = pagos.iter().any(|p| p.id == pago && p.admite_seguimiento());
-            html.push_str(&bloque_payphone(&acciones_payphone(pago, true, seguimiento), ""));
+            let pendiente = pagos.iter().find(|p| p.id == pago);
+            if let Some(orden) = pendiente.filter(|orden| orden.estado == "vencido_revision") {
+                html.push_str(&formulario_pago_pendiente(orden));
+            } else {
+                let seguimiento = pendiente.is_some_and(Pago::admite_seguimiento);
+                html.push_str(&bloque_payphone(&acciones_payphone(pago, true, seguimiento), ""));
+            }
             let renovacion = empresa.empresa.map(|_| empresa.id);
             html.push_str(&super::transferencias::enlace(banco, renovacion));
             if let Some(pago) = pagos.iter().find(|p| p.id == pago) {
                 html.push_str(&alternativas_plan(pago, planes, false));
             }
-        } else if let Some(id) = empresa.cerrado_en_revision {
+        } else if let Some(id) = empresa.orden_cerrada {
             if let Some(pago) = pagos.iter().find(|p| p.id == id) {
                 html.push_str(&formulario_pago_pendiente(pago));
                 html.push_str(&alternativas_plan(pago, planes, false));
@@ -585,8 +595,10 @@ pub(super) fn panel(
             "prueba" => "Prueba confirmada",
             "rejected" => "Rechazado",
             "canceled" => "Cancelado",
+            "vencido_revision" => "Enlace vencido · cobro por revisar",
             "cerrado_revision" => "Cerrado por revisión",
-            "vencido" => "Enlace vencido · reemplazado",
+            "vencido" if p.id_pago.is_some() => "Enlace vencido · sin cobro detectado",
+            "vencido" => "Orden reemplazada",
             "cobro_en_revision" => "Cobro por conciliar",
             _ => "En espera de confirmación",
         };

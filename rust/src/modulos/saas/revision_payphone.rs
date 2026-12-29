@@ -34,7 +34,7 @@ async fn listado(State(estado): State<Estado>, h: HeaderMap, Query(filtros): Que
         let id = orden.unwrap_or_default();
         let filas = db.exec::<(u64, String, u64, String, String, Option<u64>), _>(
             "SELECT id,correo,monto,estado,id_pago,transaccion FROM saas_pagos WHERE modo='live'
-             AND id_pago IS NOT NULL AND estado IN ('pending','review','cobro_en_revision','cerrado_revision','vencido')
+             AND id_pago IS NOT NULL AND estado IN ('pending','review','vencido_revision','cobro_en_revision','cerrado_revision','vencido')
              AND (?=CAST(0 AS BIGINT) OR id=?) ORDER BY CASE WHEN estado='cobro_en_revision' THEN 0 WHEN estado IN ('cerrado_revision','vencido') THEN 2 ELSE 1 END,id DESC LIMIT 100", (id,id),
         )?;
         let mut html = encabezado();
@@ -54,8 +54,11 @@ async fn listado(State(estado): State<Estado>, h: HeaderMap, Query(filtros): Que
             } else if estado == "cerrado_revision" {
                 write!(html,r#"<p class="mb-1">Cierre sin cobro registrado</p><form method="post" action="{RUTA}/{id}"><button class="btn btn-sm btn-outline-secondary" name="accion" value="consultar">Volver a comprobar</button></form>"#).unwrap();
             } else if estado == "vencido" {
-                write!(html,r#"<p class="mb-1">Enlace vencido · reemplazado</p><form method="post" action="{RUTA}/{id}"><button class="btn btn-sm btn-outline-secondary" name="accion" value="consultar">Volver a comprobar</button></form>"#).unwrap();
+                write!(html,r#"<p class="mb-1">Enlace vencido · sin cobro detectado</p><form method="post" action="{RUTA}/{id}"><button class="btn btn-sm btn-outline-secondary" name="accion" value="consultar">Volver a comprobar</button></form>"#).unwrap();
             } else {
+                if estado == "vencido_revision" {
+                    html.push_str("<p class=\"mb-1\">Enlace vencido · cobro por revisar</p>");
+                }
                 write!(html,r#"<form method="post" action="{RUTA}/{id}" class="mb-2"><button class="btn btn-sm btn-outline-primary" name="accion" value="consultar">Comprobar en PayPhone</button></form>
                   <details><summary>Registrar cierre sin cobro</summary><form method="post" action="{RUTA}/{id}" class="d-grid gap-2 mt-2">
                   <label for="evidencia-{id}">Referencia de la confirmación</label><input class="form-control" id="evidencia-{id}" name="evidencia" required minlength="6" maxlength="100">
@@ -83,7 +86,7 @@ async fn revisar(State(estado): State<Estado>, h: HeaderMap, Path(id): Path<u64>
         )?.ok_or(Error::Prohibido)?;
         let cuenta = datos::cuenta(db, titular)?;
         let pago = datos::reservar_consulta(db, &cuenta, id)?;
-        if !matches!(pago.estado.as_str(), "pending" | "review")
+        if !matches!(pago.estado.as_str(), "pending" | "review" | "vencido_revision")
             && !(matches!(pago.estado.as_str(), "cerrado_revision" | "vencido") && evidencia.is_none())
         {
             return Err(Error::Campo("Esta orden ya no está pendiente de revisión."));
@@ -99,6 +102,12 @@ async fn revisar(State(estado): State<Estado>, h: HeaderMap, Path(id): Path<u64>
         let revisado = datos::pago(db, &cuenta, id)?;
         if revisado.estado == "cobro_en_revision" {
             return Ok(resultado("PayPhone informó un cobro después del cierre y ya existe otro intento. El cobro quedó por conciliar."));
+        }
+        if revisado.estado == "vencido" {
+            return Ok(resultado(vista::PAGO_VENCIDO_SIN_COBRO));
+        }
+        if revisado.estado == "vencido_revision" {
+            return Ok(resultado("El enlace venció. Verifica el cobro en PayPhone Business antes de registrar el cierre."));
         }
         Ok(resultado(match remoto.estado.as_str() {
             "paid" => "PayPhone confirmó el cobro. El pago ya está registrado en Aitrol.",
@@ -127,7 +136,7 @@ fn cerrar(db: &mut Conexion, revisor: u64, pago: &datos::Pago, remoto: &Confirma
     db.escritura(|db| {
         let (_, empresa): (u64, Option<u64>) = db.exec_first("SELECT id,id_empresa FROM saas_empresas WHERE id=? FOR UPDATE", (pago.solicitud,))?.ok_or(Error::Prohibido)?;
         let estado: String = db.exec_first("SELECT estado FROM saas_pagos WHERE id=? AND id_saas_empresa=? AND id_pago=? AND transaccion IS NULL FOR UPDATE", (pago.id, pago.solicitud, &remoto.id))?.ok_or(Error::Prohibido)?;
-        if !matches!(estado.as_str(), "pending" | "review") {
+        if !matches!(estado.as_str(), "pending" | "review" | "vencido_revision") {
             return Err(Error::Campo("La orden cambió durante la revisión. Vuelve a comprobarla."));
         }
         let solicitud = identificador().ok_or(Error::Servicio)?;
