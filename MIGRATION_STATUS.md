@@ -14,6 +14,12 @@ El control de suscripción permite cargar los estilos y scripts públicos de Adm
 
 Al preparar o comprobar un pago desde el diálogo, Aitrol actualiza el estado en la misma pantalla. Cuando la pasarela devuelve un enlace, el botón **Abrir PayPhone** lo abre directamente en una ventana redimensionable en escritorio o en una pestaña en móvil. El enlace conserva la apertura normal si el navegador bloquea el popup. Las pruebas de JavaScript cubren escritorio, móvil, bloqueo de ventanas, orden sin enlace, comprobación y fallo de conexión.
 
+El panel consulta automáticamente las órdenes PayPhone abiertas al cargar y mientras la página está visible, incluso con el diálogo cerrado. Usa la misma consulta autenticada de **Comprobar pago**. Al registrar una aprobación en vivo, abre el formulario de alta para una empresa nueva o actualiza el panel de la empresa cuya vigencia se renovó. Las consultas pendientes o fallidas conservan el enlace visible. Un rechazo, un cobro en revisión o un pago de prueba conservan el acceso restringido.
+
+Edge verificó el seguimiento con el diálogo cerrado, la conservación del enlace ante una espera o una consulta fallida, la navegación del alta y la actualización del panel renovado. Las respuestas de rechazo y prueba detuvieron el seguimiento y conservaron la página de pago.
+
+En PostgreSQL descartable, la misma consulta autenticada conservó en espera una orden pendiente, mantuvo en revisión un cobro tardío de una orden reemplazada y registró la aprobación de la orden vigente sin crear otro intento. Aprobaron las 183 pruebas ordinarias de Rust y los recorridos de alta, transferencia y renovación.
+
 Cuando el enlace deja de estar disponible, **Generar nuevo enlace** comprueba la orden anterior. Una cancelación o un rechazo confirmado permite crear un intento con el mismo plan, precio y cupos. El nuevo intento conserva la empresa y usa su propia referencia. Las solicitudes repetidas recuperan ese mismo intento y un pago aprobado continúa por la activación existente.
 
 Una orden pendiente también se puede reemplazar al solicitar otro enlace si la pasarela informa que venció, retiró su enlace y la consulta responde que no encontró una transacción. Aitrol registra el vencimiento y crea el reemplazo en una misma transacción de PostgreSQL. El reemplazo tiene otro ID de Aitrol, otra referencia y otro ID de la pasarela. La revisión administrativa sigue disponible cuando no se puede consultar el estado o cuando hay una confirmación en curso.

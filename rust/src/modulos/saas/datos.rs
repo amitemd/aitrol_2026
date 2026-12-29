@@ -474,6 +474,14 @@ pub(super) struct Pago {
     pub condiciones: Condiciones,
     pub prueba_hasta: Option<u64>,
 }
+
+impl Pago {
+    pub(super) fn admite_seguimiento(&self) -> bool {
+        self.modo == "live" && self.id_pago.is_some()
+            && matches!(self.estado.as_str(), "created" | "preparing" | "pending" | "review")
+    }
+}
+
 type FilaPago = (
     u64,
     u64,

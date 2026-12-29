@@ -2,6 +2,9 @@
 
 (() => {
     const solicitudes = new WeakSet();
+    const ultimasConsultas = new WeakMap();
+    const intervaloSeguimiento = 20000;
+    let avanzando = false;
 
     function dimensionesVentana() {
         const { availWidth, availHeight, availLeft, availTop } = window.screen;
@@ -58,27 +61,28 @@
         }
     });
 
-    document.addEventListener("submit", async (evento) => {
-        const formulario = evento.target;
-        if (!(formulario instanceof HTMLFormElement) || !formulario.matches("[data-payphone-accion]")) return;
+    async function consultar(formulario, automatica = false) {
         const bloque = formulario.closest("[data-payphone]");
-        if (!bloque) return;
-        evento.preventDefault();
-        if (solicitudes.has(bloque)) return;
+        if (!bloque || avanzando || solicitudes.has(bloque)) return;
+        const ahora = Date.now();
+        if (automatica && ahora - (ultimasConsultas.get(bloque) ?? 0) < intervaloSeguimiento) return;
 
         const datos = new URLSearchParams(new FormData(formulario));
         const accion = formulario.dataset.payphoneAccion;
-        const botones = [...bloque.querySelectorAll("form[data-payphone-accion] button:not([disabled])")];
+        const botones = automatica ? [] : [...bloque.querySelectorAll("form[data-payphone-accion] button:not([disabled])")];
         solicitudes.add(bloque);
-        bloque.setAttribute("aria-busy", "true");
-        botones.forEach((boton) => { boton.disabled = true; });
-        mostrarDestino(bloque, null);
-        const mensajes = {
-            iniciar: "Preparando el enlace de PayPhone…",
-            consultar: "Comprobando el pago…",
-            reintentar: "Verificando el intento anterior…",
-        };
-        mostrarMensaje(bloque, mensajes[accion]);
+        ultimasConsultas.set(bloque, ahora);
+        if (!automatica) {
+            bloque.setAttribute("aria-busy", "true");
+            botones.forEach((boton) => { boton.disabled = true; });
+            mostrarDestino(bloque, null);
+            const mensajes = {
+                iniciar: "Preparando el enlace de PayPhone…",
+                consultar: "Comprobando el pago…",
+                reintentar: "Verificando el intento anterior…",
+            };
+            mostrarMensaje(bloque, mensajes[accion]);
+        }
         try {
             const respuesta = await fetch(formulario.action, {
                 method: "POST",
@@ -90,13 +94,25 @@
             const resultado = respuesta.headers.get("content-type")?.includes("application/json")
                 ? await respuesta.json() : {};
             if (!respuesta.ok || typeof resultado.contenido !== "string") {
-                mostrarMensaje(bloque, resultado.message || "No se pudo consultar esta orden. Inténtalo otra vez.", true);
+                if ([401, 403, 404].includes(respuesta.status)) formulario.removeAttribute("data-payphone-seguimiento");
+                if (!automatica) mostrarMensaje(bloque, resultado.message || "No se pudo consultar esta orden. Inténtalo otra vez.", true);
                 return;
             }
+            if (automatica && resultado.seguimiento === true) return;
 
             const contenido = bloque.querySelector("[data-payphone-contenido]");
             const fragmento = new DOMParser().parseFromString(resultado.contenido, "text/html");
             contenido.replaceChildren(...fragmento.body.childNodes);
+            if (resultado.seguimiento === false) contenido.querySelector("[data-payphone-seguimiento]")?.removeAttribute("data-payphone-seguimiento");
+
+            if (resultado.confirmado === true && resultado.siguiente && !avanzando) {
+                avanzando = true;
+                mostrarMensaje(bloque, resultado.mensaje);
+                mostrarDestino(bloque, resultado.siguiente);
+                const desdePanel = bloque.closest("#suscripcion-dialogo");
+                window.location.replace(resultado.estado === "aplicado" && desdePanel ? "/" : resultado.siguiente.url);
+                return;
+            }
 
             if (resultado.enlace) {
                 const preparar = contenido.querySelector('[data-payphone-accion="iniciar"]');
@@ -108,11 +124,30 @@
                 mostrarDestino(bloque, resultado.siguiente);
             }
         } catch {
-            mostrarMensaje(bloque, "No se pudo consultar esta orden. Inténtalo otra vez.", true);
+            if (!automatica) mostrarMensaje(bloque, "No se pudo consultar esta orden. Inténtalo otra vez.", true);
         } finally {
             botones.forEach((boton) => { boton.disabled = false; });
             bloque.removeAttribute("aria-busy");
             solicitudes.delete(bloque);
         }
+    }
+
+    document.addEventListener("submit", (evento) => {
+        const formulario = evento.target;
+        if (!(formulario instanceof HTMLFormElement) || !formulario.matches("[data-payphone-accion]")) return;
+        evento.preventDefault();
+        void consultar(formulario);
     });
+
+    function revisarPagos() {
+        if (document.hidden || avanzando) return;
+        for (const formulario of document.querySelectorAll("form[data-payphone-seguimiento]")) {
+            void consultar(formulario, true);
+        }
+    }
+
+    document.addEventListener("visibilitychange", revisarPagos);
+    window.addEventListener("focus", revisarPagos);
+    window.setInterval(revisarPagos, intervaloSeguimiento);
+    revisarPagos();
 })();

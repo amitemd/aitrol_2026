@@ -579,6 +579,8 @@ impl ResultadoPago {
             return Json(serde_json::json!({
                 "estado": estado,
                 "mensaje": mensaje,
+                "confirmado": self.pago.modo == "live" && matches!(estado, "pagado" | "aplicado"),
+                "seguimiento": self.pago.admite_seguimiento() && !self.vencido_sin_cobro,
                 "enlace": iniciar.then_some(self.enlace).flatten(),
                 "siguiente": siguiente.map(|(url, etiqueta)| serde_json::json!({ "url": url, "etiqueta": etiqueta })),
                 "contenido": vista::contenido_pago_payphone(&self.pago, puede_preparar, reintentar),
@@ -1397,6 +1399,7 @@ mod pruebas {
         assert!(pendiente.contains(vista::SCRIPT_PAGO));
         assert!(!pendiente.contains("Todos los módulos"));
         assert!(pendiente.contains("data-payphone-accion=\"iniciar\""));
+        assert!(pendiente.contains("data-payphone-seguimiento"));
         assert!(pendiente.contains(&format!("action=\"/registro/pagos/{id}/iniciar\"")));
         assert!(pendiente.contains(&format!("action=\"/registro/pagos/{id}/consultar\"")));
         let comparacion = pendiente.split_once("id=\"suscripcion-otros-planes\"").unwrap().1
@@ -1432,8 +1435,10 @@ mod pruebas {
 
         *estado_pago.lock().unwrap() = "pending";
         db.exec_drop("UPDATE saas_pagos SET ultima_consulta=0 WHERE id=?", (id,)).unwrap();
-        let vencido = leer_pago(iniciar_pago(State(estado.clone()), h_pago.clone(), Path(id)).await).await;
+        let vencido = leer_pago(consultar_pago(State(estado.clone()), h_pago.clone(), Path(id)).await).await;
         assert_eq!(vencido["estado"], "pending");
+        assert_eq!(vencido["seguimiento"], true);
+        assert_eq!(vencido["confirmado"], false);
         assert!(vencido["enlace"].is_null() && vencido["siguiente"].is_null());
         assert!(vencido["mensaje"].as_str().unwrap().contains("enlace de pago ya no está disponible"));
         let contenido = vencido["contenido"].as_str().unwrap();
@@ -1520,14 +1525,21 @@ mod pruebas {
         db.exec_drop("UPDATE saas_pagos SET ultima_consulta=0 WHERE id=?", (id_anterior,)).unwrap();
         let anterior = leer_pago(consultar_pago(State(estado.clone()), h_pago.clone(), Path(id_anterior)).await).await;
         assert_eq!(anterior["estado"], "cobro_en_revision");
+        assert_eq!(anterior["confirmado"], false);
+        assert_eq!(anterior["seguimiento"], false);
         assert!(datos::cuenta(&mut db, titular).unwrap().empresa.is_none());
         db.exec_drop("UPDATE saas_pagos SET ultima_consulta=0 WHERE id=?", (id,))
             .unwrap();
-        let confirmado = leer_pago(reintentar_pago(State(estado.clone()), h_pago, Path(id)).await).await;
+        let confirmado = leer_pago(consultar_pago(State(estado.clone()), h_pago.clone(), Path(id)).await).await;
         assert_eq!(confirmado["estado"], "pagado");
+        assert_eq!(confirmado["confirmado"], true);
+        assert_eq!(confirmado["seguimiento"], false);
         assert!(confirmado["enlace"].is_null());
         assert_eq!(orden.lock().unwrap().len(), 2);
         assert_eq!(confirmado["siguiente"]["url"], format!("/registro/completar/{id}"));
+        let repetido = leer_pago(reintentar_pago(State(estado.clone()), h_pago.clone(), Path(id)).await).await;
+        assert_eq!(repetido["estado"], "pagado");
+        assert_eq!(orden.lock().unwrap().len(), 2);
         let confirmacion = resultado(
             State(estado.clone()),
             h.clone(),
@@ -1594,6 +1606,11 @@ mod pruebas {
             datos::pago(&mut db, &cuenta, id).unwrap().estado,
             "aplicado"
         );
+        h_pago.insert(header::COOKIE, HeaderValue::from_str(cookie).unwrap());
+        let aplicado = leer_pago(consultar_pago(State(estado.clone()), h_pago, Path(id)).await).await;
+        assert_eq!(aplicado["estado"], "aplicado");
+        assert_eq!(aplicado["confirmado"], true);
+        assert_eq!(aplicado["siguiente"]["url"], RUTA);
         assert_eq!(datos::empresas(&mut db, &cuenta).unwrap().len(), 1);
         plan.insert("modulos".into(), "todos".into());
         plan.remove(&format!("opcion_{}", opcion.id));
