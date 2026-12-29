@@ -134,6 +134,7 @@
                 keepalive: true,
             }).catch(() => {});
         }
+        const reabrirDisenador = active !== key && selected.cargada && key === 'disenador-formularios.index';
         const reabrirListado = active !== key && selected.cargada && /^rrhh\.(prestamos|novedades|nomina|roles)\.index$/.test(key);
         active = key;
         bar.hidden = tabs.size === 1;
@@ -143,6 +144,12 @@
         }
         if (!selected.cargada && !selected.frame) {
             cargarPestana(selected, key);
+        }
+        if (reabrirDisenador) {
+            const doc = selected.frame ? selected.frame.contentDocument : document;
+            if (doc?.querySelector('#aitrol-filtros[data-v-app]')) {
+                doc.dispatchEvent(new Event('aitrol:refrescar-listado'));
+            }
         }
         if (reabrirListado) {
             const doc = selected.frame ? selected.frame.contentDocument : document;

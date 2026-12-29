@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use axum::{
     Json, Router,
-    extract::{FromRequest, Path, Request, State},
+    extract::{FromRequest, Path, Query, Request, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
@@ -61,9 +61,8 @@ pub type Sucursal = (
 );
 type Campos = HashMap<String, String>;
 
-#[derive(Clone, Copy)]
 enum Pantalla {
-    Lista,
+    Lista(String),
     Ficha(u64),
     Formulario(Option<u64>),
 }
@@ -84,8 +83,15 @@ impl From<mysql::Error> for Error {
     }
 }
 
-async fn listar(State(estado): State<Estado>, headers: HeaderMap) -> Response {
-    pagina(&estado, headers, Pantalla::Lista, None).await
+async fn listar(State(estado): State<Estado>, headers: HeaderMap, Query(filtros): Query<Campos>) -> Response {
+    let q = filtros.get("q").map_or("", |valor| valor.trim());
+    pagina(&estado, headers, Pantalla::Lista(q.to_owned()), None).await
+}
+
+fn coincide(sucursal: &Sucursal, filtro: &str) -> bool {
+    let serie = format!("{}-{}", sucursal.4.as_deref().unwrap_or(""), sucursal.5.as_deref().unwrap_or(""));
+    [&sucursal.1, &sucursal.2, sucursal.3.as_deref().unwrap_or(""), serie.as_str()]
+        .iter().any(|dato| dato.to_lowercase().contains(filtro))
 }
 
 async fn nueva(State(estado): State<Estado>, headers: HeaderMap) -> Response {
@@ -174,6 +180,8 @@ async fn pagina(
     let seleccion = estado.contexto(&headers);
     let base = estado.base.clone();
     let idioma = idioma(estado, &headers);
+    let piloto = estado.piloto.clone();
+    let nativo = estado.empresa_formularios.is_none();
     let resultado = tokio::task::spawn_blocking(move || {
         let mut db = Conexion::abrir(base)?;
         let (cuenta, empresa) = cuenta_administradora(&mut db, usuario)?;
@@ -182,11 +190,11 @@ async fn pagina(
             .filter(|(id, _, _)| *id == empresa)
             .map(|(_, id, periodo)| (id, periodo));
         let cabecera = cuenta.cabecera(&mut db, seleccion, anio)?;
-        let id = match pantalla {
-            Pantalla::Lista | Pantalla::Formulario(None) => None,
-            Pantalla::Ficha(id) | Pantalla::Formulario(Some(id)) => Some(id),
+        let id = match &pantalla {
+            Pantalla::Lista(_) | Pantalla::Formulario(None) => None,
+            Pantalla::Ficha(id) | Pantalla::Formulario(Some(id)) => Some(*id),
         };
-        let registros = if matches!(pantalla, Pantalla::Formulario(None)) {
+        let mut registros = if matches!(&pantalla, Pantalla::Formulario(None)) {
             Vec::new()
         } else {
             consultar(&mut db, empresa, id)?
@@ -195,7 +203,21 @@ async fn pagina(
             return Err(Error::Estado(StatusCode::NOT_FOUND));
         }
         let (titulo, contenido) = match pantalla {
-            Pantalla::Lista => ("Sucursales", vista::listar_sucursales(&registros)),
+            Pantalla::Lista(q) => {
+                let activo = nativo && piloto.permite_administracion(usuario, empresa);
+                if activo && q.chars().count() > 160 {
+                    return Err(Error::Estado(StatusCode::BAD_REQUEST));
+                }
+                if activo && !q.is_empty() {
+                    let filtro = q.to_lowercase();
+                    registros.retain(|fila| coincide(fila, &filtro));
+                }
+                let mut html = vista::listar_sucursales(&registros, activo.then_some(q.as_str()));
+                if activo {
+                    vista::montar_directorio(&mut html, RUTA_SUCURSALES);
+                }
+                ("Sucursales", html)
+            }
             Pantalla::Ficha(_) => (
                 "Detalle de sucursal",
                 vista::detalle_sucursal(&registros[0]),
@@ -578,7 +600,18 @@ mod pruebas {
             None,
             None,
         );
-        let listado = vista::listar_sucursales(std::slice::from_ref(&sucursal));
+        let listado = vista::listar_sucursales(std::slice::from_ref(&sucursal), None);
+        assert!(!listado.contains("data-ajax-search"));
+        assert!(coincide(&sucursal, "matriz"));
+        assert!(coincide(&sucursal, "principal"));
+        assert!(coincide(&sucursal, "001-002"));
+        assert!(!coincide(&sucursal, "administrador"));
+        let mut resultados = vista::listar_sucursales(&[], Some("<norte>"));
+        vista::montar_directorio(&mut resultados, RUTA_SUCURSALES);
+        assert!(resultados.contains("Administracion/Directorio"));
+        assert!(resultados.contains("&lt;norte&gt;"));
+        assert!(resultados.contains("No se encontraron sucursales"));
+        assert!(!resultados.contains("<norte>"));
         assert!(listado.contains("001-002"));
         assert!(listado.contains("04/12/2026"));
         assert!(listado.contains("/configuraciones/sucursales/7/editar"));

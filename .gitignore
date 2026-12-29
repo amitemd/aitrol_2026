@@ -24,6 +24,9 @@
 /storage/pail
 /tests/
 /rust/target/
+/rust/laravel-piloto/target/
+/rust/laravel-piloto/storage/
+/rust/laravel-piloto/public/inertia-formularios.js
 /vendor/
 _ide_helper.php
 Homestead.json

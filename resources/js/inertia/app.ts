@@ -1,38 +1,50 @@
 import { createInertiaApp } from '@inertiajs/vue3';
 import { createApp, h, type DefineComponent } from 'vue';
 
-const paginas = import.meta.glob<DefineComponent>('./Buscar.vue', {
+const paginas = import.meta.glob<DefineComponent>('./*.vue', {
     eager: true,
     import: 'default',
 });
 
-const id = 'aitrol-filtros';
-const destino = document.getElementById(id);
-const original = destino?.parentElement?.querySelector('form[role="search"]');
-
-if (destino && original instanceof HTMLFormElement) {
-    const formulario = original;
+function iniciar() {
+    const piloto = document.body.hasAttribute('data-aitrol-laravel');
+    const destino = piloto ? document.getElementById('app')
+        : document.getElementById('aitrol-directorio') ?? document.getElementById('aitrol-formularios') ?? document.getElementById('aitrol-filtros');
+    const datos = destino?.dataset.page || (piloto && document.querySelector('script[data-page="app"]')?.textContent);
+    if (!destino || !datos) return;
+    const pagina = JSON.parse(datos);
+    const respaldo = destino.id === 'aitrol-directorio' ? null : destino.parentElement?.querySelector('[data-fd-original]');
+    if (!piloto && pagina.component === 'Formularios/Buscar' && !respaldo) return;
+    if (pagina.component === 'Formularios/Editor' && !document.querySelector('form[data-formulario-visual]')) return;
+    if (!pagina.url) pagina.url = location.pathname + location.search;
     createInertiaApp({
-        id,
+        id: destino.id,
+        page: pagina,
         progress: false,
         resolve(nombre) {
-            if (nombre !== 'Formularios/Buscar') throw new Error('Página desconocida');
-            return paginas['./Buscar.vue'];
+            const componente = paginas[nombre.replace(/^(?:Formularios|Administracion)\//, './') + '.vue'];
+            if (!componente) throw new Error('Página desconocida');
+            return componente;
         },
         setup({ el, App, props, plugin }) {
-            if (!el || formulario.contains(document.activeElement)) return;
-            const datos = new FormData(formulario);
-            if (['q', 'tipo', 'estado'].some(campo =>
-                datos.get(campo) !== props.initialPage.props[campo])) return;
-
+            if (!el || respaldo?.contains(document.activeElement)) return;
+            const original = respaldo?.querySelector('form[role="search"]');
+            if (original instanceof HTMLFormElement) {
+                const datos = new FormData(original);
+                if (['q', 'tipo', 'estado'].some(campo =>
+                    datos.get(campo) !== props.initialPage.props[campo])) return;
+            }
             const app = createApp({ render: () => h(App, props) });
             app.use(plugin);
             app.mount(el);
-            if (el.querySelector('form[role="search"]')) {
-                formulario.remove();
-            } else {
-                app.unmount();
+            if (respaldo) {
+                const selector = original ? 'form[role="search"]' : '.list-group';
+                if (el.querySelector(selector)) respaldo.remove();
+                else app.unmount();
             }
         },
     }).catch(() => destino.replaceChildren());
 }
+
+if (document.readyState === 'complete') iniciar();
+else window.addEventListener('load', iniciar, { once: true });

@@ -2093,11 +2093,21 @@
         deshacer.disabled = !anteriores.length;
         rehacer.disabled = !siguientes.length;
         if (inicio) inicio.hidden = estado.elementos.length > 0;
+        mostrarResumen();
+    }
+
+    function mostrarResumen() {
         const campos = nodosFormulario().filter(nodo => !decorativos.has(nodo.tipo));
         const obligatorios = campos.filter(nodo => nodo.requerido).length;
         resumen.textContent = campos.length + '/30 campos · ' + obligatorios + ' obligatorios'
             + (actual !== original ? ' · Cambios sin guardar' : '');
         resumen.classList.toggle('text-danger', campos.length > 30);
+        avisarLienzo();
+    }
+
+    function avisarLienzo() {
+        if (!formulario.aitrolLienzo) return;
+        formulario.dispatchEvent(new Event('aitrol:lienzo'));
     }
 
     function restaurar(origen, destino) {
@@ -2157,6 +2167,7 @@
         completarResumen();
         const entradas = pintarEstructura();
         marcarDestinosColumna();
+        avisarLienzo();
         return entradas;
     }
 
@@ -2563,6 +2574,22 @@
                 return;
             }
             serializado.value = JSON.stringify(estado);
+            if (!evento.defaultPrevented && formulario.aitrolLienzo) {
+                registrarCambio();
+                const enviado = actual;
+                const guardarBorrador = new CustomEvent('aitrol:guardar-borrador', {
+                    cancelable: true,
+                    detail: {
+                        probar: evento.submitter === probar,
+                        confirmar() {
+                            original = enviado;
+                            mostrarResumen();
+                            return actual === enviado;
+                        },
+                    },
+                });
+                if (!formulario.dispatchEvent(guardarBorrador)) evento.preventDefault();
+            }
             queueMicrotask(() => { if (!evento.defaultPrevented) original = actual; });
         }
     });
@@ -2600,4 +2627,26 @@
     });
     observador.observe(visor);
     observador.observe(escenario);
+    if (document.getElementById('aitrol-formularios')) {
+        const nodos = () => estado.elementos.flatMap(n => [n, ...(n.hijos ?? [])]);
+        formulario.aitrolLienzo = {
+            leer() {
+                const lista = nodos();
+                return {
+                    campos: lista.map(n => n.etiqueta || paleta.get(n.tipo) || n.tipo),
+                    seleccionado: lista.indexOf(seleccion),
+                    vista: anchoVista,
+                    pendiente: actual !== original,
+                };
+            },
+            enfocar(indice) {
+                seleccionar(nodos()[indice] ?? null);
+                inspector.querySelector('[data-lienzo-propiedad]')?.focus({ preventScroll: true });
+                inspector.scrollIntoView({ block: 'nearest' });
+            },
+            visualizar(ancho) {
+                vistas.find(vista => Number(vista.dataset.lienzoVista) === ancho)?.click();
+            },
+        };
+    }
 })();

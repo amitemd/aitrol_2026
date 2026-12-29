@@ -38,7 +38,7 @@ pub(crate) const CATALOGO: &str = "formularios-dinamicos.index";
 const MAX_CAMPOS: usize = 30;
 const RECURSOS_EDITOR: &str = r#"<script src="/formularios-dinamicos.js?v=8" defer></script>"#;
 const ESTILOS_LIENZO: &str = r#"<link rel="stylesheet" href="/formularios-lienzo.css?v=12">"#;
-const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=19" defer></script>"#;
+const RECURSOS_LIENZO: &str = r#"<script src="/formularios-lienzo.js?v=20" defer></script>"#;
 const TIPOS: [(&str, &str); 5] = [
     ("texto", "Texto"),
     ("parrafo", "Párrafo"),
@@ -236,25 +236,35 @@ async fn disenador(
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
     let filtros = listado::Filtros::leer(&query);
-    let piloto = estado.piloto.clone();
+    let visita = headers.get("x-inertia").is_some_and(|v| v == "true");
+    let version = headers.get("x-inertia-version").is_none_or(|v| v == listado::VERSION);
     administracion::ejecutar(estado, headers, Acceso::Lectura(EDITOR), false, move |db, sesion| {
+        let activo = sesion.inertia_formularios;
+        if visita && (!activo || !version) {
+            return Ok(listado::recargar(&filtros));
+        }
+        let resultados = listado::consultar(db, &sesion, &filtros)?;
+        if visita {
+            return Ok(resultados.respuesta(&filtros));
+        }
         let alta = if sesion.cuenta.permiso(EDITOR, "escribir") {
-            format!(r#"<a class="btn btn-primary" href="{}"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nuevo formulario</a>"#,
+            format!(r#"<a class="btn btn-primary" data-fd-nuevo href="{}"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nuevo formulario</a>"#,
                 e(&filtros.url(&format!("{DISENO}/crear"), None)))
         } else {
             String::new()
         };
         let mut html = encabezado("Diseñador de formularios", "bi-ui-checks-grid", "Formularios publicados", PUBLICADOS, &alta);
         if query.get("publicado").is_some_and(|estado| estado == "1") {
-            html.push_str(r#"<p class="alert alert-success" role="status" data-workspace-menu-changed>Versión publicada.</p>"#);
+            html.push_str(r#"<p class="alert alert-success" role="status" data-fd-aviso data-workspace-menu-changed>Versión publicada.</p>"#);
         }
         if query.get("apertura").is_some_and(|valor| valor == "1") {
-            html.push_str(r#"<p class="alert alert-success" role="status">Apertura guardada. Si la ventana ya estaba abierta, actualízala para ver el cambio.</p>"#);
+            html.push_str(r#"<p class="alert alert-success" role="status" data-fd-aviso>Apertura guardada. Si la ventana ya estaba abierta, actualízala para ver el cambio.</p>"#);
         }
-        let activo = piloto.permite(sesion.cuenta.usuario.id, sesion.empresa);
-        listado::renderizar(&mut html, db, &sesion, &filtros, activo)?;
+        resultados.renderizar(&mut html, &filtros, activo);
         html.push_str(CIERRE_CONTENIDO);
-        sesion.pagina(db, "Diseñador de formularios", EDITOR, &html)
+        let mut respuesta = sesion.pagina(db, "Diseñador de formularios", EDITOR, &html)?;
+        listado::cabeceras(&mut respuesta);
+        Ok(respuesta)
     }).await
 }
 
@@ -362,7 +372,7 @@ async fn guardar(
             }
             Err(error) => return Err(error),
         };
-        let id = db.escritura(|db| -> Result<u64, Error> {
+        let (id, revision_actual) = db.escritura(|db| -> Result<(u64, u64), Error> {
             if let Some(id) = id {
                 let formulario = borrador(db, sesion.empresa, id, true)?;
                 revision(&datos["revision"], formulario.1)?;
@@ -378,7 +388,7 @@ async fn guardar(
                     campos.clone()
                 };
                 db.exec_drop("UPDATE formularios_dinamicos SET titulo = ?, campos = ?, revision = revision + 1, revision_probada = NULL, probado_por = NULL, updated_at = CURRENT_TIMESTAMP WHERE id_empresa = ? AND id = ?", (titulo, &campos, sesion.empresa, id))?;
-                return Ok(id);
+                return Ok((id, formulario.1 + 1));
             }
             if let Some(base) = base {
                 db.exec_first::<u64,_>("SELECT id FROM erp_empresas WHERE id=? FOR UPDATE", (sesion.empresa,))?.ok_or(Error::Base)?;
@@ -390,10 +400,13 @@ async fn guardar(
             let parametros = (sesion.empresa, titulo, &campos);
             if matches!(db, Conexion::Maria(_)) {
                 db.exec_drop(sql, parametros)?;
-                return db.exec_first("SELECT LAST_INSERT_ID()", ())?.ok_or(Error::Base);
+                return db.exec_first("SELECT id, revision FROM formularios_dinamicos WHERE id = LAST_INSERT_ID() AND id_empresa = ?", (sesion.empresa,))?.ok_or(Error::Base);
             }
-            db.exec_first(format!("{sql} RETURNING id"), parametros)?.ok_or(Error::Base)
+            db.exec_first(format!("{sql} RETURNING id, revision"), parametros)?.ok_or(Error::Base)
         })?;
+        if sesion.json && sesion.inertia_formularios {
+            return Ok(respuesta_borrador(id, revision_actual, &filtros, sesion.cuenta.permiso(EDITOR, "leer")));
+        }
         let destino = if datos["siguiente"] == "probar" && sesion.cuenta.permiso(EDITOR, "leer") {
             filtros.url(&format!("{DISENO}/{id}/sandbox"), None)
         } else {
@@ -401,6 +414,17 @@ async fn guardar(
         };
         Ok(sesion.resultado(&destino, "Borrador guardado.", false))
     }).await
+}
+
+fn respuesta_borrador(id: u64, revision: u64, filtros: &listado::Filtros, lectura: bool) -> Response {
+    let base = format!("{DISENO}/{id}");
+    Json(json!({
+        "message": "Borrador guardado.",
+        "revision": revision,
+        "accion": filtros.url(&base, None),
+        "editar": filtros.url(&format!("{base}/editar"), None),
+        "sandbox": lectura.then(|| filtros.url(&format!("{base}/sandbox"), None))
+    })).into_response()
 }
 
 async fn sandbox(
@@ -496,6 +520,9 @@ async fn ejecucion(estado: Estado, headers: HeaderMap, id: u64, filtros: Option<
             html.push_str(ESTILOS_LIENZO);
         }
         html.push_str(CIERRE_CONTENIDO);
+        if sesion.inertia_formularios && puede_enviar {
+            piloto::montar_ejecucion(&mut html, sandbox, documento.1, &volver);
+        }
         let activa = if sandbox { EDITOR.to_owned() } else { clave_publicada(id) };
         sesion.pagina(db, &documento.2, &activa, &html)
     }).await
@@ -527,7 +554,19 @@ async fn probar(
             db.exec_drop("UPDATE formularios_dinamicos SET revision_probada = revision, probado_por = ? WHERE id_empresa = ? AND id = ?", (sesion.cuenta.usuario.id, sesion.empresa, id))?;
             Ok(())
         })?;
-        Ok(sesion.resultado(&listado::Filtros::leer(&q).url(&format!("{DISENO}/{id}/sandbox"), None), "Prueba superada.", false))
+        let filtros = listado::Filtros::leer(&q);
+        if sesion.inertia_formularios && sesion.json {
+            let mut acciones = String::new();
+            if sesion.cuenta.permiso(EDITOR, "actualizar") {
+                let documento = borrador(db, sesion.empresa, id, false)?;
+                let publicada: Option<u64> = db.exec_first("SELECT id FROM formularios_versiones WHERE id_formulario=? AND revision=?", (id, documento.1))?;
+                if publicada.is_none() && entero(&datos["revision"]) == Some(documento.1) && documento.4 == Some(documento.1) {
+                    listado::publicar(&mut acciones, id, documento.1, &filtros);
+                }
+            }
+            return Ok(Json(json!({"message":"Prueba superada.", "acciones":acciones})).into_response());
+        }
+        Ok(sesion.resultado(&filtros.url(&format!("{DISENO}/{id}/sandbox"), None), "Prueba superada.", false))
     }).await
 }
 
@@ -577,8 +616,14 @@ async fn catalogo(
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
+    let visita = headers.get("x-inertia").is_some_and(|v| v == "true");
+    let version = headers.get("x-inertia-version").is_none_or(|v| v == listado::VERSION);
     administracion::ejecutar(estado, headers, Acceso::Lectura(CATALOGO), false, move |db, sesion| {
         let pagina = pagina(&query);
+        let url = piloto::url_catalogo(pagina);
+        if visita && (!sesion.inertia_formularios || !version) {
+            return Ok(piloto::recargar(url));
+        }
         let exclusion = predeterminados::exclusion(db, "v");
         let filas: Vec<(u64, String, u64)> = db.exec(
             format!("SELECT f.id, v.titulo, v.revision FROM formularios_dinamicos f JOIN formularios_versiones v ON v.id_formulario = f.id
@@ -588,6 +633,7 @@ async fn catalogo(
         if query.get("guardado").is_some_and(|estado| estado == "1") {
             html.push_str(r#"<div class="alert alert-success" role="status">Respuesta registrada.</div>"#);
         }
+        let inicio = html.len();
         html.push_str(r#"<section class="card clientes-directorio overflow-hidden"><ul class="list-group list-group-flush">"#);
         let mut integrados = 0;
         if pagina == 0 {
@@ -627,9 +673,24 @@ async fn catalogo(
             html.push_str("</div></li>");
         }
         html.push_str("</ul></section>");
+        if sesion.inertia_formularios {
+            let contenido = html.split_off(inicio);
+            let props = piloto::catalogo(pagina, filas.len(), &contenido);
+            if visita {
+                return Ok(piloto::respuesta("Publicados", url, props));
+            }
+            piloto::montar(&mut html, "Publicados", props);
+            html.push_str(r#"<div data-fd-original>"#);
+            html.push_str(&contenido);
+        }
         navegacion(&mut html, PUBLICADOS, pagina, filas.len());
+        if sesion.inertia_formularios {
+            html.push_str("</div>");
+        }
         html.push_str(CIERRE_CONTENIDO);
-        sesion.pagina(db, "Formularios publicados", CATALOGO, &html)
+        let mut respuesta = sesion.pagina(db, "Formularios publicados", CATALOGO, &html)?;
+        listado::cabeceras(&mut respuesta);
+        Ok(respuesta)
     }).await
 }
 
@@ -689,13 +750,16 @@ async fn historial(
                 .replace("AS CHAR", db.sql("AS CHAR", "AS TEXT")), (sesion.empresa, id, pagina * 20))?;
         let titulo = format!("Respuestas · {}", documento.2);
         let mut html = encabezado(&titulo, "bi-card-checklist", "Volver a formularios publicados", PUBLICADOS, "");
+        if sesion.inertia_formularios && !filas.is_empty() {
+            piloto::montar(&mut html, "Historial", json!({}));
+        }
         if filas.is_empty() {
             html.push_str(r#"<div class="card card-body">Aún no hay respuestas.</div>"#);
         }
         for (fecha, contenido, rev, esquema) in filas.iter().take(20) {
             let campos: Vec<Value> = serde_json::from_str(esquema).map_err(|_| Error::Base)?;
             let contenido = cifrado.as_ref().ok_or(Error::Base)?.abrir(contenido).map_err(|_| Error::Base)?;
-            write!(html, r#"<details class="card mb-2"><summary class="card-header">{} · Versión {rev}</summary><dl class="card-body mb-0">"#, e(fecha)).unwrap();
+            write!(html, r#"<details class="card mb-2" data-fd-respuesta><summary class="card-header">{} · Versión {rev}</summary><dl class="card-body mb-0">"#, e(fecha)).unwrap();
             for (indice, campo) in campos.iter().enumerate() {
                 let respuesta = datos::respuesta_visible(&contenido, indice, campo);
                 write!(html, r#"<dt>{}</dt><dd class="text-break">{}</dd>"#, e(campo["etiqueta"].as_str().unwrap_or("")), e(&respuesta)).unwrap();
@@ -847,6 +911,9 @@ impl Editor<'_> {
         html.push_str(ESTILOS_LIENZO);
         html.push_str(RECURSOS_EDITOR);
         html.push_str(RECURSOS_LIENZO);
+        if sesion.inertia_formularios {
+            piloto::montar(&mut html, "Editor", json!({"revision": self.revision}));
+        }
         html.push_str(CIERRE_CONTENIDO);
         let mut respuesta = sesion.pagina(db, titulo, EDITOR, &html)?;
         if self.error.is_some() {

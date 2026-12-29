@@ -101,6 +101,8 @@ pub(in crate::modulos) struct Sesion {
     contexto: Option<(u64, u64, u16)>,
     sucursal_operativa: Option<u64>,
     solo_contenido: bool,
+    pub(super) inertia_formularios: bool,
+    pub(super) inertia_administracion: bool,
 }
 
 impl Sesion {
@@ -245,6 +247,8 @@ pub(in crate::modulos) async fn ejecutar(
         operacion(
             &mut db,
             Sesion {
+                inertia_administracion: estado.empresa_formularios.is_none() && estado.piloto.permite_administracion(cuenta.usuario.id, empresa.id),
+                inertia_formularios: estado.empresa_formularios.is_none() && estado.piloto.permite(cuenta.usuario.id, empresa.id),
                 cuenta,
                 empresa: empresa.id,
                 json,

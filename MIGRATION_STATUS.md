@@ -1,10 +1,36 @@
 # Estado de la migración
 
-## Buscador opcional del diseñador de formularios
+## Fase 5 de administración
 
-Primera fase sobre Axum. El cliente de Vue 3, TypeScript e Inertia se compila por separado con `npm --prefix resources/js/inertia install` y `npm --prefix resources/js/inertia run build`. El servicio lee `INERTIA_ENABLED=true` e `INERTIA_FORMULARIOS=true` al iniciar y comprueba que exista `public/inertia-formularios.js`. Las listas opcionales `INERTIA_USUARIOS_IDS` e `INERTIA_EMPRESAS_IDS` aceptan identificadores separados por comas. Una lista vacía permite cualquier identificador de ese ámbito con los permisos actuales. Una lista inválida desactiva el piloto.
+Los listados nativos de Usuarios, Empresas y Sucursales montan Administracion/Directorio con Inertia y Vue cuando INERTIA_ENABLED e INERTIA_ADMINISTRACION están en true y existe el cliente compilado. La segunda opción está desactivada por defecto y es independiente de INERTIA_FORMULARIOS. Ambos módulos comparten los límites INERTIA_USUARIOS_IDS e INERTIA_EMPRESAS_IDS. Las listas vacías permiten a todas las cuentas autorizadas de ese ámbito. Una configuración de identificadores inválida deshabilita el piloto.
 
-El buscador HTML se conserva hasta el montaje de Vue. El envío sigue siendo GET convencional. No se ha sustituido el backend ni se ha habilitado navegación Inertia entre páginas. Para volver al HTML anterior, desactiva `INERTIA_FORMULARIOS` y reinicia el servicio. Compilación local aprobada con vue-tsc y Vite 8.4.6. Se generó public/inertia-formularios.js y se validó su sintaxis con Node. Queda pendiente la comparación visual en navegador.
+El directorio reutiliza las respuestas HTML del servidor, la paginación existente y los modales de listados.js. Vue coordina la búsqueda al escribir, cancelación y reintentos sin reemplazar la cabecera ni perder el foco. Sucursales filtra los registros de la empresa activa por código, nombre, dirección o serie. La creación y edición conservan sus rutas y controles previos. Las filas no se copian a las propiedades de Inertia.
+
+Para probarlo, actualizar juntos el binario nativo, public/listados.js y el cliente compilado con npm --prefix resources/js/inertia run build. Configurar los interruptores, reiniciar el servicio y volver a abrir las pestañas. Para desactivar únicamente esta fase, poner INERTIA_ADMINISTRACION=false y reiniciar. No requiere migraciones de datos.
+
+## Fase 4 de formularios publicados
+
+El cliente formularios-4 separa el envío real del sandbox. En formularios publicados con permiso de escritura, Vue envía la revisión, clave y respuestas por la ruta POST existente. La pantalla mantiene los datos ante errores y bloquea el reenvío tras la confirmación. Registrar otra respuesta recarga la página para obtener otra clave. Los modales insertados desde otras páginas mantienen su controlador existente.
+
+El historial permite buscar y desplegar las respuestas de la página visible. Rust conserva el control de acceso, descifrado y enmascaramiento. Los datos de las respuestas y la búsqueda local quedan fuera de las propiedades Inertia. Se conserva la paginación HTML. Esta fase se activa con los mismos interruptores del diseñador y requiere actualizar juntos el binario y el cliente. El piloto Laravel Rust permanece separado, pendiente de acceso a crates.io.
+
+## Fase 3 del diseñador de formularios
+
+El servicio Rust actual ofrece páginas Inertia para editar, probar y consultar formularios publicados con los mismos controles de activación que el listado. El editor conserva el motor de arrastre, historial y propiedades. Vue permite seleccionar campos, cambiar la vista previa y guardar el borrador sin recargar. La prueba se valida en la misma pantalla y la publicación sigue siendo explícita. Las respuestas de guardado actualizan la revisión y el destino del siguiente envío. La integración PHP conserva la presentación original.
+
+Compilar y desplegar juntos el cliente, los scripts públicos y el binario de Aitrol. Para limitar el despliegue, configurar INERTIA_USUARIOS_IDS e INERTIA_EMPRESAS_IDS antes de reiniciar el servicio. Pendientes las pruebas autenticadas de extremo a extremo y la verificación en MariaDB.
+
+## Piloto independiente de Laravel Rust
+
+El proyecto rust/laravel-piloto comparte el componente de búsqueda y consulta exclusivamente las plantillas JSON incluidas en el repositorio. No usa sesiones del ERP ni necesita sus credenciales. Desde PowerShell en la raíz, ejecutar `./rust/laravel-piloto/probar.ps1 -SoloPreparar` para compilar el cliente aislado. Sin ese parámetro, prepara su propio .env si falta, ejecuta las pruebas, genera la clave local si está vacía e inicia el servidor. Se necesita acceso a crates.io para la primera compilación. La dependencia laravel-rust 0.7.0 no está disponible en la caché local. Quedan pendientes la compilación del framework y la navegación HTTP real del piloto. El servicio de Aitrol no depende de esta prueba.
+
+## Fase 2 del diseñador de formularios
+
+El listado de Rust con Axum admite visitas Inertia en la misma ruta GET. Vue gestiona la búsqueda con una espera de 350 ms, los filtros, la paginación y la actualización al volver a la pestaña. Rust sigue generando las filas, las acciones autorizadas y la biblioteca de plantillas. Las operaciones de escritura conservan sus rutas. El HTML convencional permanece hasta que se monta Vue y sigue disponible en la integración PHP.
+
+El servicio lee `INERTIA_ENABLED=true` e `INERTIA_FORMULARIOS=true` al iniciar y comprueba que exista `public/inertia-formularios.js`. Las listas opcionales `INERTIA_USUARIOS_IDS` e `INERTIA_EMPRESAS_IDS` aceptan identificadores separados por comas. Una lista vacía permite cualquier identificador de ese ámbito con los permisos actuales. Una lista inválida desactiva el piloto. Para volver al listado anterior, desactiva `INERTIA_FORMULARIOS` y reinicia Rust.
+
+La actualización requiere publicar el binario Rust y compilar el cliente con `npm --prefix resources/js/inertia ci` y `npm --prefix resources/js/inertia run build`. Las visitas Inertia con versión incompatible reciben una indicación de recarga completa. Se verificó el cliente compilado en Edge con respuestas simuladas y el script de tablas del proyecto. Queda la comprobación con sesión autenticada en el VPS.
 
 ## Enlaces vencidos de PayPhone
 

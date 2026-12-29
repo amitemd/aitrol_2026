@@ -1,10 +1,34 @@
 # Matriz de paridad HTTP
 
-## Piloto del buscador del diseñador
+## Fase 5 de administración
+
+| Rutas GET | Alcance | Evidencia |
+| --- | --- | --- |
+| /configuraciones/usuarios y /configuraciones/empresas | Inertia monta el buscador Vue. El controlador de listados mantiene el transporte HTML, las acciones y los modales. | Edge con respuestas simuladas en las tres rutas comprobó montaje, cancelación, conservación del foco, paginación simulada, actualización, manejo de 503, limpieza y apertura del modal. En Usuarios también se verificó la búsqueda y el modal originales con el piloto desactivado. |
+| /configuraciones/sucursales | Filtro sobre las filas autorizadas de la empresa activa. | La prueba de integración de sucursales pasó con PostgreSQL local descartable, tabla roles del esquema del repositorio y tablas temporales. Verificó autorización, aislamiento, escritura, serie y sucursal principal. |
+
+Compilación Vue y TypeScript correcta. En Rust se aprobaron 51 pruebas de configuración. De las ocho omitidas se ejecutó aparte y pasó la de sucursales. Faltan la validación con sesiones reales en el VPS y las pruebas en MariaDB.
+
+## Fase 4 de formularios publicados
+
+| Flujo | Evidencia local | Pendiente |
+| --- | --- | --- |
+| Enviar respuesta | 23 pruebas del módulo Rust aprobadas. Compilación TypeScript y Vite correcta. Edge con HTTP simulado verificó conservación tras 422, reintento con misma clave y revisión, bloqueo de envío duplicado y enlace de nueva respuesta. | Envío autenticado con operación de destino y cifrado reales en pruebas. |
+| Historial | Edge con datos ficticios verificó búsqueda sin tildes, expansión de las coincidencias y limpieza. PostgreSQL temporal con SQL del servicio comprobó inserción y consulta por clave, una fila para la empresa propietaria y cero para otra. | Prueba HTTP autenticada y MariaDB. |
+
+## Diseñador con Inertia y evaluación de Laravel Rust
+
+| Flujo | Verificación local | Pendiente |
+| --- | --- | --- |
+| Editor y guardado de borradores | 22 pruebas del módulo Rust aprobadas. Edge con respuestas simuladas verificó montaje, selección de campo, vista móvil, dos guardados y conservación del texto ante conflicto 409. En PostgreSQL temporal se ejecutaron sentencias del módulo para creación, prueba, rechazo de edición desde otra empresa e incremento de revisión con invalidación de la prueba. | Sesión real, transacción HTTP completa y MariaDB. |
+| Sandbox y publicados | Edge con respuestas simuladas verificó validación, aparición de la acción de publicación y paginación. Compilación de Vue, TypeScript y Vite correcta. | Probar publicación y permisos con sesión autenticada en pruebas. |
+| GET / del piloto independiente | Dos pruebas del catálogo compiladas por separado con serde_json local. Edge montó la plantilla con datos simulados. El cliente se compiló en el directorio público del piloto. | Descargar y compilar Laravel Rust, comprobar middleware, HTML inicial y navegación Inertia. Sin paridad declarada. |
+
+## Listado del diseñador de formularios
 
 | Ruta | Alcance | Evidencia |
 | --- | --- | --- |
-| GET /configuraciones/formularios-dinamicos | Solo el buscador en Rust nativo. Conserva permisos, filtros, tabla y envío GET. La integración PHP mantiene el HTML anterior. | 19 pruebas Rust del diseñador aprobadas, incluida la de activación, exclusión por usuario y empresa y ausencia del recurso. vue-tsc y Vite compilaron el cliente. Falta comprobar el componente en navegador. |
+| GET /configuraciones/formularios-dinamicos | Listado nativo y visitas Inertia. La misma consulta por empresa y los mismos permisos determinan las filas y acciones. PHP mantiene HTML. | Pasaron las 20 pruebas Rust del diseñador. Vue y Vite compilaron. Edge con datos simulados verificó montaje, cancelación de búsquedas lentas, filtros, paginación, limpieza, actualización, acentos y conservación del listado ante HTTP 503. Pendiente validación en el VPS. |
 
 ## IVA de productos y parámetros fiscales
 

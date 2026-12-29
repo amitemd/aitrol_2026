@@ -139,8 +139,21 @@
             if (!updated) throw new Error('No se pudo cargar el listado.');
             if (controller.signal.aborted) return;
             const destino = listadoProductos || soloResultados ? list.querySelector(objetivo) : list;
-            destino.replaceChildren(...updated.childNodes);
-            if (listadoProductos && status.classList.contains('alert-danger')) status.hidden = true;
+            if (list.aitrolDirectorio?.activo && destino === list) {
+                const cabecera = list.querySelector(':scope > .card-header');
+                const nueva = updated.querySelector(':scope > .card-header');
+                if (!cabecera || !nueva || !page.querySelector('#aitrol-directorio')) {
+                    throw new Error('La configuración cambió. Recarga la página.');
+                }
+                nueva.remove();
+                for (const nodo of [...list.childNodes]) {
+                    if (nodo !== cabecera) nodo.remove();
+                }
+                list.append(...updated.childNodes);
+            } else {
+                destino.replaceChildren(...updated.childNodes);
+            }
+            if ((listadoProductos || list.aitrolDirectorio?.activo) && status.classList.contains('alert-danger')) status.hidden = true;
             listUrl = url;
             history.replaceState(history.state, '', url);
             list.dispatchEvent(new Event('aitrol:listado-actualizado', { bubbles: true }));
@@ -156,6 +169,7 @@
                 reintento.hidden = false;
             }
             notify(afterSave ? 'El cambio se guardó. Recarga el listado para ver el cambio.' : error.message, true);
+            return false;
         } finally {
             if (listRequest === controller) {
                 terminarCarga?.();
@@ -167,6 +181,17 @@
 
     if (list && (listadoProductos || list.querySelector('[data-workspace-resultados]'))) {
         window.aitrolActualizarListado = () => loadList(listUrl, false, undefined, true);
+    }
+
+    if (list && document.getElementById('aitrol-directorio')) {
+        list.aitrolDirectorio = {
+            activo: false,
+            buscar: url => loadList(url),
+            actualizar: () => loadList(listUrl),
+            cancelar() {
+                listRequest?.abort();
+            },
+        };
     }
 
     async function openForm(link, continuar = false) {
@@ -351,6 +376,13 @@
         } else if (list?.contains(link)) {
             event.preventDefault();
             const url = new URL(link.href);
+            if (list.aitrolDirectorio?.activo) {
+                const consulta = list.querySelector('input[name="q"]').value.trim();
+                if (consulta !== (url.searchParams.get('q') ?? '')) {
+                    list.querySelector('[data-ajax-search]').requestSubmit();
+                    return;
+                }
+            }
             if (listadoProductos && link.hasAttribute('data-ajax-list-link') && !link.hasAttribute('data-ajax-reintentar')) {
                 list.querySelectorAll('[data-ajax-search] input[name], [data-ajax-search] select[name]').forEach((campo) => {
                     campo.value = url.searchParams.get(campo.name) ?? '';

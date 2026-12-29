@@ -279,13 +279,88 @@ fn personalizados(
     Ok(db.exec(sql, mysql::Params::Positional(parametros))?)
 }
 
-pub(super) fn renderizar(
-    html: &mut String,
+pub(super) const VERSION: &str = "formularios-4";
+
+#[derive(Default)]
+pub(super) struct Resultados {
+    filas: String,
+    biblioteca: String,
+    enlaces: Vec<(&'static str, String)>,
+}
+
+pub(super) fn cabeceras(respuesta: &mut super::Response) {
+    let headers = respuesta.headers_mut();
+    headers.append("vary", axum::http::HeaderValue::from_static("X-Inertia"));
+    headers.insert(
+        "cache-control",
+        axum::http::HeaderValue::from_static("private, no-store"),
+    );
+}
+
+pub(super) fn recargar(filtros: &Filtros) -> super::Response {
+    super::piloto::recargar(filtros.url(DISENO, None))
+}
+
+impl Resultados {
+    fn pagina(&self, filtros: &Filtros) -> serde_json::Value {
+        serde_json::json!({
+            "component": "Formularios/Buscar",
+            "url": filtros.url(DISENO, None),
+            "version": VERSION,
+            "props": {
+                "errors": {}, "ruta": DISENO, "q": filtros.texto,
+                "tipo": filtros.tipo, "estado": filtros.estado,
+                "tipos": TIPOS, "estados": ESTADOS,
+                "filas": self.filas, "biblioteca": self.biblioteca,
+                "enlaces": self.enlaces,
+                "nueva": filtros.url(&format!("{DISENO}/crear"), None)
+            }
+        })
+    }
+
+    pub(super) fn respuesta(&self, filtros: &Filtros) -> super::Response {
+        use axum::response::IntoResponse;
+        let mut respuesta =
+            ([("x-inertia", "true")], axum::Json(self.pagina(filtros))).into_response();
+        cabeceras(&mut respuesta);
+        respuesta
+    }
+
+    pub(super) fn renderizar(&self, html: &mut String, filtros: &Filtros, piloto: bool) {
+        if piloto {
+            write!(html, r#"<div id="aitrol-filtros" data-page="{}"></div><script type="module" src="/inertia-formularios.js?v=4"></script><div data-fd-original>"#, e(&self.pagina(filtros).to_string())).unwrap();
+        }
+        filtros_ui(html, filtros);
+        if !self.filas.is_empty() {
+            html.push_str(r#"<div class="table-responsive"><table class="table align-middle table-hover mb-0"><thead class="clientes-tabla-cabecera"><tr><th scope="col">Formulario</th><th scope="col">Tipo</th><th scope="col">Estado</th><th scope="col">Revisión publicada</th><th scope="col">Acciones</th></tr></thead><tbody>"#);
+            html.push_str(&self.filas);
+            html.push_str("</tbody></table></div>");
+        }
+        if !self.enlaces.is_empty() {
+            html.push_str(r#"<nav class="card-footer d-flex flex-wrap gap-2" aria-label="Páginas del listado">"#);
+            for (etiqueta, url) in &self.enlaces {
+                write!(
+                    html,
+                    r#"<a class="btn btn-sm btn-outline-secondary" href="{}">{etiqueta}</a>"#,
+                    e(url)
+                )
+                .unwrap();
+            }
+            html.push_str("</nav>");
+        }
+        html.push_str("</section>");
+        html.push_str(&self.biblioteca);
+        if piloto {
+            html.push_str("</div>");
+        }
+    }
+}
+
+pub(super) fn consultar(
     db: &mut Conexion,
     sesion: &Sesion,
     filtros: &Filtros,
-    piloto: bool,
-) -> Result<(), Error> {
+) -> Result<Resultados, Error> {
     let bases = originales(db, sesion, filtros)?;
     let salto = filtros.pagina * POR_PAGINA as u64;
     let cuantos = bases.len() as u64;
@@ -306,18 +381,14 @@ pub(super) fn renderizar(
             .into_iter()
             .map(|fila| (None, Some(Registro::from(fila)))),
     );
-    filtros_ui(html, filtros, piloto);
-    let mut biblioteca = String::new();
+    let mut resultado = Resultados::default();
     if filtros.pagina == 0 {
-        super::biblioteca::listado(&mut biblioteca, sesion, filtros);
+        super::biblioteca::listado(&mut resultado.biblioteca, sesion, filtros);
     }
-    if filas.is_empty() && !biblioteca.is_empty() {
-        html.push_str("</section>");
-        html.push_str(&biblioteca);
-        return Ok(());
+    if filas.is_empty() && !resultado.biblioteca.is_empty() {
+        return Ok(resultado);
     }
-
-    html.push_str(r#"<div class="table-responsive"><table class="table align-middle table-hover mb-0"><thead class="clientes-tabla-cabecera"><tr><th scope="col">Formulario</th><th scope="col">Tipo</th><th scope="col">Estado</th><th scope="col">Revisión publicada</th><th scope="col">Acciones</th></tr></thead><tbody>"#);
+    let html = &mut resultado.filas;
     if filas.is_empty() {
         let texto = if filtros.pagina > 0 {
             "En esta página no hay formularios."
@@ -332,50 +403,22 @@ pub(super) fn renderizar(
     for (base, registro) in filas.iter().take(POR_PAGINA) {
         fila_ui(html, *base, registro.as_ref(), filtros, sesion);
     }
-    html.push_str("</tbody></table></div>");
-    if filtros.pagina > 0 || siguiente {
-        html.push_str(
-            r#"<nav class="card-footer d-flex flex-wrap gap-2" aria-label="Páginas del listado">"#,
-        );
-        for (mostrar, pagina, etiqueta) in [
-            (
-                filtros.pagina > 0,
-                filtros.pagina.saturating_sub(1),
-                "Anterior",
-            ),
-            (siguiente, filtros.pagina + 1, "Siguiente"),
-        ] {
-            if mostrar {
-                write!(
-                    html,
-                    r#"<a class="btn btn-sm btn-outline-secondary" href="{}">{etiqueta}</a>"#,
-                    e(&filtros.enlace(DISENO, pagina, None))
-                )
-                .unwrap();
-            }
-        }
-        html.push_str("</nav>");
+    if filtros.pagina > 0 {
+        resultado
+            .enlaces
+            .push(("Anterior", filtros.enlace(DISENO, filtros.pagina - 1, None)));
     }
-    html.push_str("</section>");
-    html.push_str(&biblioteca);
-    Ok(())
+    if siguiente {
+        resultado.enlaces.push((
+            "Siguiente",
+            filtros.enlace(DISENO, filtros.pagina + 1, None),
+        ));
+    }
+    Ok(resultado)
 }
 
-fn filtros_ui(html: &mut String, filtros: &Filtros, piloto: bool) {
+fn filtros_ui(html: &mut String, filtros: &Filtros) {
     html.push_str(r#"<section class="card clientes-directorio"><div class="card-header bg-body">"#);
-    if piloto {
-        let pagina = serde_json::json!({
-            "component": "Formularios/Buscar",
-            "url": filtros.url(DISENO, None),
-            "version": "1",
-            "props": {
-                "errors": {}, "ruta": DISENO, "q": filtros.texto,
-                "tipo": filtros.tipo, "estado": filtros.estado,
-                "tipos": TIPOS, "estados": ESTADOS
-            }
-        });
-        write!(html, r#"<div id="aitrol-filtros" data-page="{}"></div><script type="module" src="/inertia-formularios.js"></script>"#, e(&pagina.to_string())).unwrap();
-    }
     write!(html, r#"
         <form method="get" action="{DISENO}" role="search" class="row g-2 align-items-end">
             <div class="col-12 col-lg"><label class="form-label" for="fd-listado-q">Buscar formulario</label>
@@ -545,15 +588,53 @@ mod pruebas_piloto {
             ("estado".to_owned(), "invalido".to_owned()),
         ]));
         let mut original = String::new();
-        filtros_ui(&mut original, &filtros, false);
+        Resultados::default().renderizar(&mut original, &filtros, false);
         assert!(!original.contains("data-page"));
         assert!(!original.contains("inertia-formularios.js"));
         let mut piloto = String::new();
-        filtros_ui(&mut piloto, &filtros, true);
+        Resultados::default().renderizar(&mut piloto, &filtros, true);
         assert!(piloto.contains("Formularios/Buscar"));
         assert!(piloto.contains("&quot;tipo&quot;:&quot;clinico&quot;"));
         assert!(!piloto.contains("invalido"));
         assert!(!piloto.contains("<script>alert"));
-        assert_eq!(piloto.split_once("<form").unwrap().1, original.split_once("<form").unwrap().1);
+        assert!(piloto.contains(&original));
+    }
+
+    #[tokio::test]
+    async fn visita_inertia_conserva_filtros_paginacion_y_alternativa() {
+        let filtros = Filtros::leer(&HashMap::from([
+            ("q".into(), "control".into()),
+            ("pagina".into(), "1".into()),
+            ("estado".into(), "publicado".into()),
+        ]));
+        let anterior = filtros.enlace(DISENO, 0, None);
+        let datos = Resultados {
+            filas: "<tr><td>Control</td></tr>".into(),
+            enlaces: vec![("Anterior", anterior.clone())],
+            ..Default::default()
+        };
+        let respuesta = datos.respuesta(&filtros);
+        assert_eq!(respuesta.headers()["x-inertia"], "true");
+        assert_eq!(respuesta.headers()["vary"], "X-Inertia");
+        assert_eq!(respuesta.headers()["cache-control"], "private, no-store");
+        let bytes = axum::body::to_bytes(respuesta.into_body(), 65536)
+            .await
+            .unwrap();
+        let pagina: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(pagina["props"]["enlaces"][0][1], anterior);
+        assert_eq!(pagina["props"]["filas"], datos.filas);
+        let uri: axum::http::Uri = pagina["url"].as_str().unwrap().parse().unwrap();
+        assert_eq!(uri.path(), DISENO);
+        let parametros =
+            axum::extract::Query::<HashMap<String, String>>::try_from_uri(&uri).unwrap();
+        assert_eq!(parametros["q"], "control");
+        assert_eq!(parametros["estado"], "publicado");
+        assert_eq!(parametros["pagina"], "1");
+        let recarga = recargar(&filtros);
+        assert_eq!(recarga.status(), 409);
+        assert_eq!(
+            recarga.headers()["x-inertia-location"],
+            filtros.url(DISENO, None)
+        );
     }
 }

@@ -152,11 +152,7 @@ async fn indice(
                 .get("page")
                 .and_then(|valor| valor.parse::<u64>().ok())
                 .unwrap_or(1);
-            sesion.pagina(
-                db,
-                "Empresas",
-                MENU,
-                &vista::listado(
+            let mut html = vista::listado(
                     (coincide && pagina <= 1).then_some(&registro),
                     usize::from(coincide),
                     q,
@@ -164,8 +160,11 @@ async fn indice(
                     filtros
                         .get("estado")
                         .is_some_and(|valor| valor == "guardado"),
-                ),
-            )
+                );
+            if sesion.inertia_administracion {
+                super::vista::montar_directorio(&mut html, RUTA_EMPRESAS);
+            }
+            sesion.pagina(db, "Empresas", MENU, &html)
         },
     )
     .await

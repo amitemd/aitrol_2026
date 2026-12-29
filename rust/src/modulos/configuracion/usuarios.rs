@@ -281,7 +281,7 @@ async fn indice(
         false,
         move |db, sesion| {
             let (total,filas,pagina,busqueda)=buscar_usuarios(db,sesion.empresa,&filtros)?;
-            let html = lista(
+            let mut html = lista(
                 &filas,
                 &busqueda,
                 pagina,
@@ -291,6 +291,9 @@ async fn indice(
                     .get("estado")
                     .is_some_and(|estado| estado == "guardado"),
             );
+            if sesion.inertia_administracion {
+                super::vista::montar_directorio(&mut html, RUTA_USUARIOS);
+            }
             sesion.pagina(db, "Usuarios", CLAVE, &html)
         },
     )

@@ -8,14 +8,35 @@ use super::{
     sucursales::{ErrorCampo, RUTA_SUCURSALES, Sucursal},
 };
 
-pub(super) fn listar_sucursales(registros: &[Sucursal]) -> String {
+pub(super) fn montar_directorio(html: &mut String, ruta: &str) {
+    let pagina = serde_json::json!({
+        "component": "Administracion/Directorio",
+        "version": "administracion-1",
+        "props": { "ruta": ruta, "errors": {} }
+    });
+    write!(html, r#"<div id="aitrol-directorio" data-page="{}"></div><script type="module" src="/inertia-formularios.js?v=5"></script>"#, escapar(&pagina.to_string())).unwrap();
+}
+
+pub(super) fn listar_sucursales(registros: &[Sucursal], filtro: Option<&str>) -> String {
     let mut html = encabezado("Sucursales", "bi-diagram-3");
     write!(html, r#"<div class="d-flex justify-content-between gap-2 mb-3">
         <a href="/configuraciones/importaciones" class="btn btn-outline-secondary btn-sm">Volver a Importaciones</a>
         <a href="{RUTA_SUCURSALES}/crear" class="btn btn-primary" data-ajax-open="Nueva sucursal"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nueva sucursal</a></div>
-        <section class="card clientes-directorio" data-ajax-list><div class="table-responsive"><table class="table table-hover align-middle mb-0">
+        <section class="card clientes-directorio" data-ajax-list>"#).unwrap();
+    if let Some(q) = filtro {
+        write!(html, r#"<div class="card-header bg-body p-3"><form method="get" action="{RUTA_SUCURSALES}" data-ajax-search role="search" class="d-flex flex-wrap gap-2">
+            <label for="q" class="visually-hidden">Buscar sucursal</label>
+            <div class="input-group clientes-busqueda"><span class="input-group-text bg-body-tertiary"><i class="bi bi-search" aria-hidden="true"></i></span>
+            <input type="search" class="form-control" id="q" name="q" value="{}" placeholder="Código, nombre, dirección o serie SRI" maxlength="160">
+            <button class="btn btn-outline-primary">Buscar</button></div>"#, escapar(q)).unwrap();
+        if !q.is_empty() {
+            write!(html, r#"<a href="{RUTA_SUCURSALES}" class="btn btn-outline-secondary" data-ajax-list-link>Limpiar</a>"#).unwrap();
+        }
+        html.push_str("</form></div>");
+    }
+    html.push_str(r#"<div class="table-responsive"><table class="table table-hover align-middle mb-0">
         <thead><tr><th>Código</th><th>Nombre</th><th>Dirección</th><th>Serie SRI</th>
-        <th class="text-nowrap">Creado por</th><th class="text-nowrap">Creado el</th><th class="text-nowrap">Modificado por</th><th class="text-nowrap">Modificado el</th><th class="text-end">Acciones</th></tr></thead><tbody>"#).unwrap();
+        <th class="text-nowrap">Creado por</th><th class="text-nowrap">Creado el</th><th class="text-nowrap">Modificado por</th><th class="text-nowrap">Modificado el</th><th class="text-end">Acciones</th></tr></thead><tbody>"#);
     for (id, codigo, nombre, direccion, establecimiento, punto, creador, creacion, editor, edicion) in registros {
         let serie = match (establecimiento, punto) {
             (Some(establecimiento), Some(punto)) => format!("{}-{}", escapar(establecimiento), escapar(punto)),
@@ -36,7 +57,11 @@ pub(super) fn listar_sucursales(registros: &[Sucursal]) -> String {
             escapar(creador.as_deref().unwrap_or("—")), fecha(creacion), escapar(editor.as_deref().unwrap_or("—")), fecha(edicion)).unwrap();
     }
     if registros.is_empty() {
-        html.push_str(r#"<tr><td colspan="9" class="text-center py-5 text-body-secondary">Aún no hay sucursales registradas.</td></tr>"#);
+        html.push_str(if filtro.is_some_and(|q| !q.is_empty()) {
+            r#"<tr><td colspan="9" class="text-center py-5 text-body-secondary">No se encontraron sucursales.</td></tr>"#
+        } else {
+            r#"<tr><td colspan="9" class="text-center py-5 text-body-secondary">Aún no hay sucursales registradas.</td></tr>"#
+        });
     }
     write!(html, "</tbody></table></div><div class=\"card-footer small text-body-secondary\">{} registros</div></section></div></div>", registros.len()).unwrap();
     html
