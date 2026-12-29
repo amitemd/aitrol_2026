@@ -122,6 +122,19 @@ impl Alcance {
 
     pub(crate) fn permite(&self, ruta: &str) -> bool {
         let ruta = ruta.split('?').next().unwrap_or(ruta);
+        // El selector compartido pertenece al documento que lo solicita (GET y POST).
+        let ruta = if let Some(clave) = ruta.strip_prefix("/comercial/terceros/") {
+            let Some(destino) = crate::modulos::comercial::ruta_selector_tercero(clave) else {
+                return false;
+            };
+            destino
+        } else {
+            match ruta {
+                "/personas/formularios/clientes" => "/clientes",
+                "/personas/formularios/proveedores" => "/proveedores",
+                _ => ruta,
+            }
+        };
         if matches!(
             ruta,
             "/" | "/contexto"
@@ -174,6 +187,29 @@ mod pruebas {
         assert!(alcance.permite("/configuracion/importaciones/finalizar"));
         assert!(!alcance.permite("/clientes/crm/agenda"));
         assert!(!alcance.permite("/clientess"));
+    }
+
+    #[test]
+    fn el_selector_de_terceros_se_autoriza_por_documento_y_no_por_directorio() {
+        let plan = Alcance {
+            seleccion: Vec::new(),
+            catalogo: Vec::new(),
+            permitidas: vec![
+                ("/clientes", false), ("/proveedores", true), ("/clientes/crm", true),
+                ("/ventas/documentos", true), ("/ventas/cotizaciones", false),
+                ("/compras/ordenes-compra", true), ("/inventarios/productos", true),
+                ("/inventarios/wms", true), ("/proveedores/documentos/liquidaciones-de-compra", false),
+            ],
+        };
+        for clave in ["orden-compra", "importacion", "crm", "reposicion", "pos", "ventas"] {
+            assert!(plan.permite(&format!("/comercial/terceros/{clave}?q=ana")), "{clave}");
+        }
+        for clave in ["liquidacion", "cotizacion", "desconocido", "pos/otro"] {
+            assert!(!plan.permite(&format!("/comercial/terceros/{clave}")), "{clave}");
+        }
+        assert!(plan.permite("/personas/formularios/proveedores"));
+        assert!(!plan.permite("/personas/formularios/clientes"));
+        assert!(!plan.permite("/personas/formularios/usuarios"));
     }
 
     #[test]

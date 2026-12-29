@@ -1,14 +1,30 @@
 # Estado de la migración
 
+## Listados de documentos de Clientes y Proveedores
+
+Las vistas nativas de documentos y comprobantes de pago comparten el estado vacío de Liquidaciones de compra. El estado muestra un icono y un mensaje centrado. Las búsquedas sin coincidencias muestran «No hay documentos con estos filtros». La presentación del archivo se comprobó en Edge local a 1280 y 375 píxeles. Pasaron 185 pruebas ordinarias de Rust y la prueba de navegación del panel con PostgreSQL descartable, que comprobó 127 rutas con respuesta 200.
+
+## Selección de clientes y proveedores en Rust · 29 de diciembre de 2026
+
+El filtro de suscripción reconoce las consultas y vinculaciones de terceros por el permiso del documento de origen. La selección de una persona existente sigue comprobando el permiso de escritura del usuario para clientes o proveedores, aunque el plan no muestre la administración de ese directorio. La consulta por identificación desde las fichas de clientes y proveedores se valida con el directorio correspondiente.
+
+Pasaron seis pruebas unitarias del panel y las suscripciones y tres de integración HTTP en PostgreSQL aislado. Se comprobó la búsqueda por nombre e identificación en una empresa sin proveedores, la creación con `id_persona` y usuario de origen, la repetición sin duplicados y el aislamiento entre empresas. Se verificaron liquidaciones, compras, órdenes, ventas y cotizaciones con planes sin directorios, además de los flujos de saldos iniciales y los permisos de la API. No se requieren migraciones.
+
 ## Permisos de empresa y menú del perfil en Rust · 29 de diciembre de 2026
 
 Los administradores de empresa conservan su rol local. El panel, las entradas clínicas, los accesos rápidos y las operaciones web usan los módulos vigentes de la empresa. La selección de un plan pagado se lee del pago aplicado y la de una prueba temporal sigue las condiciones de la prueba. No se modifican las asignaciones de usuarios ni los pagos.
 
 El perfil muestra la gestión de planes al superadministrador. El cambio de empresa conserva el vínculo con el titular sin trasladar sus privilegios globales a una sesión secundaria. La contratación y renovación propias siguen disponibles en los flujos de registro.
 
+Pasaron 11 pruebas unitarias de Rust y 5 de integración en PostgreSQL aislado. Se verificaron el menú del perfil, la selección independiente de las áreas clínicas, el bloqueo por URL, los accesos del panel y de Vicky, el alta con pago, la prueba por transferencia, la renovación y el cambio de empresa. No se requieren migraciones.
+
 ## Rendimiento del Libro mayor en Rust
 
-La mayorización general agrupa las partidas anteriores al período para obtener el saldo de apertura por cuenta. La suma acumulada ordena solo los movimientos del rango consultado. El detalle web y sus CSV usan esta consulta cuando se solicitan todas las cuentas. Para una cuenta individual, el detalle web, la API y el CSV conservan la consulta filtrada que resultó más rápida en la comparación. Los dos recorridos aplican el filtro de empresa y ordenan por cuenta, fecha, asiento y partida.
+Cuando hay asientos anteriores al período, la mayorización general agrupa esas partidas para obtener el saldo de apertura por cuenta. La suma acumulada ordena solo los movimientos del rango consultado. El detalle web y sus CSV usan esta consulta para todas las cuentas. Si se consulta desde el primer asiento o se filtra por una cuenta individual, el sistema usa la consulta de un solo recorrido. Los dos recorridos aplican el filtro de empresa y ordenan por cuenta, fecha, asiento y partida.
+
+En PostgreSQL 18.7, una base de prueba con 800.000 partidas de la empresa consultada y otras 80.000 de otra empresa devolvió las mismas filas y saldos. La mediana de la consulta SQL para la segunda página bajó de 5,96 a 2,24 s para diciembre y de 5,46 a 2,54 s para el año. En diciembre, la suma acumulada procesó 4.844 partidas. La comprobación de si hay asientos anteriores tardó menos de 0,2 ms en PostgreSQL. Los tiempos corresponden a la consulta de detalle con datos sintéticos.
+
+Pasaron 184 pruebas ordinarias de Rust. En el esquema descartable de PostgreSQL se verificaron la apertura acreedora, el intervalo sin movimientos, el historial completo, la segunda página, los metadatos, la exportación CSV y el aislamiento entre empresas. También pasaron los recorridos de compras y liquidaciones y de panel y tributario.
 
 ## Corrección del RUC al registrar la empresa · 29 de diciembre de 2026
 

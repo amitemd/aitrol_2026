@@ -26,6 +26,15 @@ pub struct Acciones {
     pub bandeja_sri: bool,
 }
 
+pub(in crate::modulos) fn documentos_vacios(icono: &str, con_filtros: bool) -> String {
+    let mensaje = if con_filtros {
+        "No hay documentos con estos filtros"
+    } else {
+        "Todavía no hay documentos"
+    };
+    format!(r#"<div class="text-center clientes-vacio tabla-vacio-contenido"><span class="clientes-icono mx-auto mb-3" aria-hidden="true"><i class="bi {icono}"></i></span><p class="fw-semibold mb-0">{mensaje}</p></div>"#)
+}
+
 pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &Pagina, acciones: &Acciones) -> String {
     let factura = matches!(registro, Registro::Venta | Registro::Compra);
     let solo_liquidaciones=ruta==super::liquidacion::RUTA;
@@ -132,8 +141,9 @@ pub fn listado(registro: Registro, ruta: &str, filtros: &Filtros<'_>, pagina: &P
     );
     if pagina.documentos.is_empty() {
         let columnas = (if ver_pagos { 12 } else if auditoria_visible { 10 } else { 6 })+usize::from(filtros.compras.is_some());
-        let mensaje=if filtros.q.is_empty()&&filtros.desde.is_none()&&filtros.hasta.is_none()&&filtros.compras.as_ref().is_none_or(|f|f.destino.is_empty()&&(f.comprobante.is_empty()||solo_liquidaciones)){"Todavía no hay documentos"}else{"No hay documentos con estos filtros"};
-        write!(html,r#"<tr><td colspan="{columnas}"><div class="text-center clientes-vacio"><span class="clientes-icono mx-auto mb-3" aria-hidden="true"><i class="bi {icono}"></i></span><p class="fw-semibold mb-0">{mensaje}</p></div></td></tr>"#).unwrap();
+        let con_filtros = !filtros.q.is_empty() || filtros.desde.is_some() || filtros.hasta.is_some()
+            || filtros.compras.as_ref().is_some_and(|f| !f.destino.is_empty() || (!f.comprobante.is_empty() && !solo_liquidaciones));
+        write!(html,r#"<tr><td colspan="{columnas}">{}</td></tr>"#, documentos_vacios(icono, con_filtros)).unwrap();
     }
     for d in &pagina.documentos {
         let (estado, clase) = if matches!(registro, Registro::Venta) {
@@ -870,9 +880,10 @@ pub(super) fn archivo_directorio(ruta: &str, titulo: &str, tipo: &str, compra: b
     let (grupo, tercero) = if compra {("Proveedores","proveedor")} else {("Clientes","cliente")};
     let desde = filtros.desde.unwrap_or("");
     let hasta = filtros.hasta.unwrap_or("");
-    let limpiar = if q.is_empty() && desde.is_empty() && hasta.is_empty() { String::new() } else {
+    let con_filtros = !q.is_empty() || !desde.is_empty() || !hasta.is_empty();
+    let limpiar = if con_filtros {
         format!(r#"<a class="btn btn-outline-secondary" href="{ruta}">Limpiar</a>"#)
-    };
+    } else { String::new() };
     let mut tarjetas = String::new();
     for doc in &pagina.documentos {
         let numero = escapar(&doc.numero);
@@ -892,7 +903,8 @@ pub(super) fn archivo_directorio(ruta: &str, titulo: &str, tipo: &str, compra: b
             <strong class="archivo-documentos__total">USD {total}</strong></span></span></a></div>"#).unwrap();
     }
     if tarjetas.is_empty() {
-        tarjetas.push_str(r#"<div class="card archivo-documentos__vacio"><p class="card-body text-center text-body-secondary mb-0">No hay documentos para los filtros y el contexto seleccionados.</p></div>"#);
+        write!(tarjetas, r#"<div class="card archivo-documentos__vacio p-3">{}</div>"#,
+            documentos_vacios("bi-receipt-cutoff", con_filtros)).unwrap();
     }
     let mut paginacion = String::new();
     let q_url: String = filtros.q.bytes().map(|byte| format!("%{byte:02X}")).collect();

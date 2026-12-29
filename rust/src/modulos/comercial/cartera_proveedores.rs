@@ -852,7 +852,12 @@ fn comprobantes(
             e(fecha),e(proveedor),numero_compra(numero),e(referencia),super::http::moneda(*importe), if *revertido {"Revertido"} else {"Registrado"}).unwrap();
     }
     if filas.is_empty() {
-        sin_filas(&mut html, 6, "No hay comprobantes de pago para este corte.");
+        write!(
+            html,
+            r#"<tr><td colspan="6">{}</td></tr>"#,
+            super::vista::documentos_vacios("bi-receipt-cutoff", corte != hoy)
+        )
+        .unwrap();
     }
     pie(&mut html, ruta, corte, "", pagina, total, filas.len(), false);
     Ok(html)

@@ -39,10 +39,27 @@ const PROVEEDORES: &str = "proveedores.lista";
 const NO_ENCONTRADO: Error = Error::Estado(StatusCode::NOT_FOUND);
 type Filtros = HashMap<String, String>;
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum FormatoBusqueda {
+enum FormatoBusqueda {
     Web,
     Api,
     Saldo,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Vinculacion {
+    SoloEmpresa,
+    PersonaExistente,
+    PermiteAlta,
+}
+
+fn vinculacion(s: &Sesion, proveedor: bool) -> Vinculacion {
+    if s.cuenta.permiso(if proveedor { PROVEEDORES } else { CLIENTES }, "escribir") {
+        Vinculacion::PermiteAlta
+    } else if s.cuenta.puede_vincular_persona(proveedor) {
+        Vinculacion::PersonaExistente
+    } else {
+        Vinculacion::SoloEmpresa
+    }
 }
 
 type Ventanas = HashMap<(&'static str, u64), (Instant, u8)>;
@@ -100,14 +117,38 @@ pub(super) fn rutas() -> Router<Estado> {
 // Cada formulario conserva los permisos de escritura de su propio módulo.
 fn contexto(clave: &str) -> Option<(&'static str, bool)> {
     Some(match clave {
-        "liquidacion" => ("proveedores.documentos.liquidaciones-de-compra", true),
+        "liquidacion" => (super::liquidacion::PERMISO, true),
         "orden-compra" | "importacion" => ("compras.ordenes-compra.index", true),
         "cotizacion" => ("ventas.cotizaciones.index", false),
         "pos" => (VENTAS, false),
+        "ventas" => ("inventarios.wms.index", false),
         "crm" => ("clientes.crm", false),
         "reposicion" => ("inventarios.productos.index", true),
         _ => return None,
     })
+}
+
+pub(in crate::modulos) fn ruta_selector_tercero(clave: &str) -> Option<&'static str> {
+    let (permiso, _) = contexto(clave)?;
+    crate::modulos::panel::ruta_nativa(permiso)
+}
+
+fn validar_contexto(clave: &str, s: &Sesion) -> Result<(), Error> {
+    match clave {
+        "reposicion" if !s.cuenta.permiso("inventarios.reportes.index", "leer") => Err(Error::Estado(StatusCode::FORBIDDEN)),
+        "ventas" if !s.cuenta.permiso(VENTAS, "escribir") => Err(Error::Estado(StatusCode::FORBIDDEN)),
+        _ => Ok(()),
+    }
+}
+
+pub(super) fn buscar_documento(
+    db: &mut Conexion,
+    s: &Sesion,
+    q: &Filtros,
+    proveedor: bool,
+) -> Result<Response, Error> {
+    limitar("buscar-tercero-documento", s.cuenta.usuario.id, 60)?;
+    buscar(db, s.empresa, q, proveedor, vinculacion(s, proveedor), false, FormatoBusqueda::Web)
 }
 
 fn acceso_contexto(clave: &str, permiso: &'static str) -> Acceso {
@@ -133,20 +174,8 @@ async fn buscar_contexto(
         acceso_contexto(&clave, permiso),
         false,
         move |db, s| {
-            if clave == "reposicion" && !s.cuenta.permiso("inventarios.reportes.index", "leer") {
-                return Err(Error::Estado(StatusCode::FORBIDDEN));
-            }
-            limitar("buscar-tercero-documento", s.cuenta.usuario.id, 60)?;
-            buscar(
-                db,
-                s.empresa,
-                &q,
-                proveedor,
-                s.cuenta
-                    .permiso(if proveedor { PROVEEDORES } else { CLIENTES }, "escribir"),
-                false,
-                FormatoBusqueda::Web,
-            )
+            validar_contexto(&clave, &s)?;
+            buscar_documento(db, &s, &q, proveedor)
         },
     )
     .await
@@ -171,20 +200,8 @@ async fn vincular_contexto(
         acceso_contexto(&clave, permiso),
         true,
         move |db, s| {
-            if clave == "reposicion" && !s.cuenta.permiso("inventarios.reportes.index", "leer") {
-                return Err(Error::Estado(StatusCode::FORBIDDEN));
-            }
-            if !s
-                .cuenta
-                .permiso(if proveedor { PROVEEDORES } else { CLIENTES }, "escribir")
-            {
-                return Err(Error::Estado(StatusCode::FORBIDDEN));
-            }
-            limitar("vincular-tercero-documento", s.cuenta.usuario.id, 20)?;
-            if proveedor {
-                return asociar_proveedor(db, &s, &datos);
-            }
-            asociar_cliente(db, &s, &datos)
+            validar_contexto(&clave, &s)?;
+            vincular_documento(db, &s, &datos, proveedor)
         },
     )
     .await
@@ -206,19 +223,19 @@ pub(in crate::modulos) fn buscar_saldo(
         s.empresa,
         filtros,
         proveedor,
-        s.cuenta.permiso(if proveedor { PROVEEDORES } else { CLIENTES }, "escribir"),
+        vinculacion(s, proveedor),
         false,
         FormatoBusqueda::Saldo,
     )
 }
 
-pub(in crate::modulos) fn vincular_saldo(
+pub(in crate::modulos) fn vincular_documento(
     db: &mut Conexion,
     s: &Sesion,
     datos: &Value,
     proveedor: bool,
 ) -> Result<Response, Error> {
-    if !s.cuenta.permiso(if proveedor { PROVEEDORES } else { CLIENTES }, "escribir") {
+    if !s.cuenta.puede_vincular_persona(proveedor) {
         return Err(Error::Estado(StatusCode::FORBIDDEN));
     }
     limitar("vincular-tercero-documento", s.cuenta.usuario.id, 20)?;
@@ -229,12 +246,12 @@ pub(in crate::modulos) fn vincular_saldo(
     }
 }
 
-pub(super) fn buscar(
+fn buscar(
     db: &mut Conexion,
     empresa: u64,
     filtros: &Filtros,
     proveedor: bool,
-    puede_vincular: bool,
+    vinculo: Vinculacion,
     puede_editar: bool,
     formato: FormatoBusqueda,
 ) -> Result<Response, Error> {
@@ -289,7 +306,7 @@ pub(super) fn buscar(
             AND (LOWER(p.identificacion) LIKE LOWER(?) OR (NOT ? AND LOWER(CONCAT(COALESCE(p.nombre,''),' ',COALESCE(p.apellido,''))) LIKE LOWER(?)))
             ORDER BY c.activo DESC,p.nombre,p.apellido,c.id LIMIT 21 OFFSET ?", (empresa, if api {""} else {termino}, patron_cliente, identificacion_completa, &patron, offset))?
     };
-    if !filas.is_empty() || pagina > 1 || termino.chars().count() < 3 || !puede_vincular {
+    if !filas.is_empty() || pagina > 1 || termino.chars().count() < 3 || vinculo == Vinculacion::SoloEmpresa {
         let mas = filas.len() > 20;
         let resultados = filas.into_iter().take(20).map(|(id, identificacion, nombre, activo)| {
             let valor = if formato == FormatoBusqueda::Saldo { json!(identificacion) } else { json!(id) };
@@ -317,7 +334,7 @@ pub(super) fn buscar(
         "id":format!("persona:{id}"),"origen":"persona","text":format!("{identificacion} · {nombre} ({etiqueta})"),
         "nombre":nombre,"identificacion":identificacion,"tipo_identificacion":tipo_identificacion(tipo)
     })).collect::<Vec<_>>();
-    if resultados.is_empty() && !api {
+    if resultados.is_empty() && vinculo == Vinculacion::PermiteAlta {
         let registro = if proveedor { "proveedor" } else { "cliente" };
         resultados.push(json!({"id":"nuevo","origen":"nuevo","text":format!("No encontramos coincidencias. Registrar {registro}"),"termino":termino}));
     }
@@ -349,7 +366,7 @@ async fn buscar_cliente(
                 s.empresa,
                 &q,
                 false,
-                s.cuenta.permiso(CLIENTES, "escribir"),
+                vinculacion(&s, false),
                 false,
                 FormatoBusqueda::Web,
             )
@@ -375,7 +392,7 @@ async fn buscar_proveedor(
                 s.empresa,
                 &q,
                 true,
-                s.cuenta.permiso(PROVEEDORES, "escribir"),
+                vinculacion(&s, true),
                 s.cuenta.permiso(PROVEEDORES, "actualizar"),
                 FormatoBusqueda::Web,
             )
@@ -401,7 +418,11 @@ async fn buscar_cliente_api(
                 c.empresa,
                 &q,
                 false,
-                c.cuenta.permiso(CLIENTES, "escribir") && c.tiene_alcance("clientes:escribir"),
+                if c.cuenta.permiso(CLIENTES, "escribir") && c.tiene_alcance("clientes:escribir") {
+                    Vinculacion::PersonaExistente
+                } else {
+                    Vinculacion::SoloEmpresa
+                },
                 false,
                 FormatoBusqueda::Api,
             )
@@ -470,7 +491,7 @@ async fn vincular_cliente(State(e): State<Estado>, h: HeaderMap, r: Request) -> 
         Acceso::Operativo(VENTAS, "escribir"),
         true,
         move |db, s| {
-            if !s.cuenta.permiso(CLIENTES, "escribir") {
+            if !s.cuenta.puede_vincular_persona(false) {
                 return Err(Error::Estado(StatusCode::FORBIDDEN));
             }
             limitar("vincular-cliente", s.cuenta.usuario.id, 20)?;
@@ -526,7 +547,7 @@ async fn vincular_proveedor(State(e): State<Estado>, h: HeaderMap, r: Request) -
         Acceso::Operativo(COMPRAS, "escribir"),
         true,
         move |db, s| {
-            if !s.cuenta.permiso(PROVEEDORES, "escribir") {
+            if !s.cuenta.puede_vincular_persona(true) {
                 return Err(Error::Estado(StatusCode::FORBIDDEN));
             }
             limitar("vincular-proveedor", s.cuenta.usuario.id, 20)?;

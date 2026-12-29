@@ -348,11 +348,17 @@ fn consultar(
     } else {
         "NULL".into()
     };
+    let mayor_con_apertura = libro == Libro::Mayor
+        && filtros.cuenta.is_none()
+        && db.exec_first::<bool, _>(
+            "SELECT EXISTS (SELECT 1 FROM co_asientos WHERE id_empresa=? AND fecha<CAST(? AS DATE))",
+            (empresa, filtros.desde),
+        )?.ok_or(Error::Base)?;
     valores.push(filtros.desde.into());
     let mut sql = match libro {
         Libro::Diario => format!("SELECT CAST(a.fecha AS {texto}),a.numero,a.id,c.codigo,c.nombre,a.concepto,l.debe,l.haber,NULL,{extra}
             {PARTIDAS} AND a.fecha>=CAST(? AS DATE) ORDER BY a.fecha,a.numero,l.id"),
-        Libro::Mayor if filtros.cuenta.is_some() => format!("SELECT CAST(fecha AS {texto}),numero,id_asiento,codigo,nombre,concepto,debe,haber,CAST(saldo AS {texto}),extra
+        Libro::Mayor if !mayor_con_apertura => format!("SELECT CAST(fecha AS {texto}),numero,id_asiento,codigo,nombre,concepto,debe,haber,CAST(saldo AS {texto}),extra
             FROM (SELECT {campos},c.id AS cuenta,l.id,{extra} AS extra,{acumulado} AS saldo
                 {PARTIDAS}{cuenta}) mayor WHERE fecha>=CAST(? AS DATE) ORDER BY codigo,cuenta,fecha,numero,id"),
         Libro::Mayor => {
@@ -517,6 +523,15 @@ mod pruebas {
                 .unwrap()
                 .contains(";0.00;2.00;-7.00")
         );
+
+        let desde_el_inicio = Filtros {
+            desde: "2026-01-01",
+            ..filtros
+        };
+        let historial = consultar(&mut db, propia, Libro::Mayor, &desde_el_inicio, true).unwrap();
+        assert_eq!(historial.len(), 5);
+        assert_eq!(historial[0].8.as_deref(), Some("-1000"));
+        assert_eq!(historial[3].8.as_deref(), Some("100"));
 
         let pagina_general = Filtros {
             pagina: 2,

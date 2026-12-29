@@ -1,5 +1,19 @@
 # Matriz de paridad HTTP
 
+## Listados de documentos de Clientes y Proveedores
+
+| Operación | Comportamiento nativo |
+| --- | --- |
+| Listados de documentos de Clientes y Proveedores | Los archivos, liquidaciones y comprobantes muestran un icono y un único mensaje centrado cuando no hay resultados. |
+
+## Clientes y proveedores en documentos comerciales · 29 de diciembre de 2026
+
+| Operación | Comportamiento en Rust |
+| --- | --- |
+| Consulta y vinculación en `/comercial/terceros/{contexto}` | La ruta se comprueba con el módulo del documento. El buscador de liquidaciones usa el permiso de Liquidaciones de compra. Los contextos desconocidos quedan fuera del plan. |
+| Compras, ventas y saldos iniciales | Se priorizan los registros de la empresa. Si no hay coincidencias y se escriben al menos tres caracteres, se buscan personas cuando el rol permite vincularlas. |
+| Selección de una persona | Se crea o se reutiliza el proveedor o cliente de la empresa activa con su `id_persona`. Buscar no crea registros. El alta manual y la edición del directorio conservan sus controles propios. |
+
 ## Perfil y módulos contratados · 29 de diciembre de 2026
 
 | Operación | Comportamiento nativo |
@@ -21,7 +35,7 @@
 | --- | --- |
 | Registro de movimientos y asientos | Los asientos operativos verifican los importes y se publican con el movimiento de origen. Los flujos manuales y operativos escriben las partidas por lotes dentro de la transacción. |
 | Informes de Contabilidad | Las cifras y su control se leen en el mismo corte transaccional. La alerta indica el primer asiento inconsistente y permite abrirlo con el permiso del diario. |
-| Libro mayor web, API y CSV | La mayorización general suma la apertura por cuenta y acumula las partidas del período en su orden contable. La Web y sus CSV conservan el filtro por empresa. La consulta por cuenta, que también usa la API, conserva sus saldos, metadatos y paginación. |
+| Libro mayor web, API y CSV | La mayorización general suma la apertura por cuenta cuando existen asientos anteriores y acumula las partidas del período en su orden contable. Si el período incluye todo el historial se usa una sola lectura del acumulado. La consulta por cuenta de la web y la API conserva sus saldos, metadatos y paginación. |
 | Cierre web y API de períodos | El servidor comprueba los asientos del período bajo bloqueo y rechaza el cierre si detecta inconsistencias. |
 
 ## Acceso previo y transferencias

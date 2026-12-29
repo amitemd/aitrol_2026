@@ -2293,7 +2293,9 @@ async fn identificacion_compartida_prioriza_registros_en_postgresql() {
     let app=crate::modulos::personas::rutas().merge(crate::modulos::clientes::http::rutas())
         .merge(crate::modulos::proveedores::rutas()).merge(crate::modulos::configuracion::http::rutas())
         .merge(crate::modulos::rrhh::rutas()).merge(crate::modulos::clinica::http::rutas())
-        .merge(crate::modulos::comercial::http::rutas()).with_state(estado);
+        .merge(crate::modulos::comercial::http::rutas())
+        .route_layer(axum::middleware::from_fn_with_state(estado.clone(), crate::modulos::saas::limitar_operacion))
+        .with_state(estado);
     let socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let direccion=socket.local_addr().unwrap();
     let servidor=tokio::spawn(async move{axum::serve(socket,app).await.unwrap()});
@@ -2376,6 +2378,64 @@ async fn identificacion_compartida_prioriza_registros_en_postgresql() {
         assert_eq!(hospital["persona"]["origen"],"pacientes");
         assert_eq!(hospital["persona"]["estancia_activa"],estancia);
         assert!(pedir("POST","/hospital/recepcion/identificar",&otra,ingreso,200)["persona"].get("estancia_activa").is_none());
+
+        // La segunda empresa contrata liquidaciones sin el directorio de proveedores.
+        let opcion = db.exec_first::<u64,_>(
+            "SELECT id FROM menu WHERE activo AND ruta='proveedores.documentos.liquidaciones-de-compra' ORDER BY id LIMIT 1", ()
+        ).unwrap().unwrap();
+        db.exec_drop("INSERT INTO saas_cuentas(id_usuario,correo_verificado,verificado_at)
+            SELECT id,email,CURRENT_TIMESTAMP FROM users WHERE id=?", (externo,)).unwrap();
+        let solicitud = insertar_id(&mut db, "INSERT INTO saas_empresas(id_cuenta,id_empresa,id_usuario_empresa,ruc,razon_social,vence_el)
+            SELECT ?,id,?,ruc,razon_social,CURRENT_DATE+30 FROM erp_empresas WHERE id=?", (externo,externo,ajena)).unwrap();
+        let condiciones = json!({"opciones":[[opcion,"Liquidaciones de compra"]]}).to_string();
+        db.exec_drop("INSERT INTO saas_pagos(id_saas_empresa,referencia,plan,meses,monto,gravado,impuesto,correo,modo,estado,vence_el,condiciones_plan)
+            VALUES (?,?,'mensual',1,100,100,0,'prueba@example.invalid','test','aplicado',CURRENT_DATE+30,?)",
+            (solicitud,format!("plan-liquidacion-{pid}"),condiciones)).unwrap();
+
+        pedir("GET","/proveedores",&otra,Value::Null,403);
+        pedir("GET","/comercial/terceros/orden-compra?q=Documento",&otra,Value::Null,403);
+        pedir("POST","/comercial/terceros/orden-compra",&otra,json!({"persona":persona_documento}),403);
+        let personas = pedir("GET","/comercial/terceros/liquidacion?q=documento",&otra,Value::Null,200);
+        assert!(personas["results"].as_array().unwrap().iter().any(|r| r["id"] == format!("persona:{persona_documento}")));
+        assert_eq!(pedir("GET",&consulta,&otra,Value::Null,200)["results"][0]["origen"],"persona");
+        assert_eq!(pedir("GET",&format!("{liquidacion}?q=INEXISTENTE-{pid}"),&otra,Value::Null,200)["results"],json!([]));
+        assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM erp_proveedores WHERE id_empresa=?", (ajena,)).unwrap(),Some(0));
+        let seleccion = json!({"persona":persona_documento.to_string(),"id_empresa":propia});
+        let vinculado = pedir("POST",liquidacion,&otra,seleccion.clone(),200)["data"]["id"].as_u64().unwrap();
+        assert_ne!(vinculado,proveedor);
+        assert_eq!(pedir("POST",liquidacion,&otra,seleccion,200)["data"]["id"],vinculado);
+        assert_eq!(pedir("GET",&consulta,&otra,Value::Null,200)["results"][0]["id"],vinculado);
+        assert_eq!(pedir("GET",&consulta,&sesion,Value::Null,200)["results"][0]["id"],proveedor);
+        assert_eq!(db.exec::<(u64,u64,u64),_>("SELECT id,id_persona,id_usuario_creacion FROM erp_proveedores WHERE id_empresa=?",
+            (ajena,)).unwrap(),vec![(vinculado,persona_documento,externo)]);
+
+        // Compras y ventas pueden usar personas sin contratar la administración de directorios.
+        let opciones = db.exec::<(u64,String),_>("SELECT id,nombre FROM menu WHERE activo AND ruta IN
+            ('compras.documentos.index','compras.ordenes-compra.index','ventas.documentos.index','ventas.cotizaciones.index')",()).unwrap();
+        assert_eq!(opciones.len(),4);
+        db.exec_drop("UPDATE saas_pagos SET condiciones_plan=? WHERE id_saas_empresa=?",
+            (json!({"opciones":opciones}).to_string(),solicitud)).unwrap();
+        pedir("GET",&consulta,&otra,Value::Null,403);
+        pedir("POST",liquidacion,&otra,json!({"persona":persona}),403);
+        for (directorio,documento,contexto,tabla) in [
+            ("proveedores","compras","orden-compra","erp_proveedores"),
+            ("clientes","ventas","cotizacion","erp_clientes"),
+        ] {
+            pedir("GET",&format!("/{directorio}"),&otra,Value::Null,403);
+            let base = format!("/{documento}/documentos/{directorio}");
+            let consulta = format!("{base}/buscar?q={identificacion}");
+            let compartida = format!("/comercial/terceros/{contexto}");
+            let por_contexto = format!("{compartida}?q={identificacion}");
+            for ruta in [&consulta,&por_contexto] {
+                assert_eq!(pedir("GET",ruta,&otra,Value::Null,200)["results"][0]["id"],format!("persona:{persona}"));
+            }
+            let seleccion = json!({"persona":persona.to_string()});
+            let id = pedir("POST",&format!("{base}/vincular-persona"),&otra,seleccion.clone(),200)["data"]["id"].as_u64().unwrap();
+            assert_eq!(pedir("POST",&compartida,&otra,seleccion,200)["data"]["id"],id);
+            assert_eq!(pedir("GET",&consulta,&otra,Value::Null,200)["results"][0]["id"],id);
+            assert_eq!(db.exec::<u64,_>(format!("SELECT id FROM {tabla} WHERE id_empresa=? AND id_persona=?"),
+                (ajena,persona)).unwrap(),vec![id]);
+        }
     }).await.unwrap();
     servidor.abort();
 }

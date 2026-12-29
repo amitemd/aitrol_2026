@@ -3,6 +3,7 @@ use std::{collections::HashMap, fmt::Write};
 use axum::http::StatusCode;
 
 use crate::{
+    modulos::comercial::vista::documentos_vacios,
     persistencia::{Conexion, Consulta},
     vista_acceso::escapar,
 };
@@ -113,7 +114,12 @@ pub(super) fn listado(
         .unwrap();
     }
     if tabla.is_empty() {
-        tabla.push_str(r#"<tr><td colspan="7" class="text-center p-4 text-body-secondary">No hay cobros ni reembolsos de facturas para esta consulta.</td></tr>"#);
+        write!(
+            tabla,
+            r#"<tr><td colspan="7">{}</td></tr>"#,
+            documentos_vacios("bi-receipt-cutoff", !q.is_empty())
+        )
+        .unwrap();
     }
     let pendientes = if ver_estado {
         r#"<a class="btn btn-outline-primary btn-sm" href="/clientes/reportes/cuentas-por-cobrar" data-workspace-link="clientes.reportes.cuentas-por-cobrar" data-workspace-label="Cuentas por cobrar" data-workspace-forward>Ver facturas pendientes</a>"#

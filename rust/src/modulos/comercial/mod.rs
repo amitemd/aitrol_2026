@@ -29,7 +29,7 @@ mod trazabilidad;
 pub(super) mod liquidacion;
 mod liquidacion_reembolso;
 mod terceros;
-pub(in crate::modulos) use terceros::{buscar_saldo, vincular_saldo};
+pub(in crate::modulos) use terceros::{buscar_saldo, ruta_selector_tercero, vincular_documento as vincular_saldo};
 mod respaldo;
 mod reportes_web;
 mod sri;

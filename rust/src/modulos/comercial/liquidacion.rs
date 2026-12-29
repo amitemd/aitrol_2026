@@ -445,8 +445,7 @@ async fn opciones(
             return Ok(Json(venta::tarifas(db,s.empresa,fecha).map_err(compatibilidad)?).into_response());
         }
         if catalogo=="proveedores" {
-            super::terceros::limitar("buscar-tercero-documento",s.cuenta.usuario.id,60)?;
-            return super::terceros::buscar(db,s.empresa,&q,true,s.cuenta.permiso("proveedores.lista","escribir"),false,super::terceros::FormatoBusqueda::Web);
+            return super::terceros::buscar_documento(db, &s, &q, true);
         }
         let Some((patron,salto,inicial))=selectores::consulta(&q) else {return Err(Error::Campo("q","Revisa los parámetros de búsqueda."));};
         let filas:Vec<(u64,String)>=match catalogo.as_str(){

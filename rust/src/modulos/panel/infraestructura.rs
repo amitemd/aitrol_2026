@@ -210,6 +210,16 @@ impl Cuenta {
                 return false;
             }
         }
+        self.permiso_por_rol(opcion, accion)
+    }
+
+    // Solo para asociar una persona existente dentro de una operación ya autorizada.
+    // El acceso al directorio, la creación manual y la edición siguen sujetos al plan.
+    pub(in crate::modulos) fn puede_vincular_persona(&self, proveedor: bool) -> bool {
+        self.permiso_por_rol(if proveedor { "proveedores.lista" } else { "clientes.lista" }, "escribir")
+    }
+
+    fn permiso_por_rol(&self, opcion: &str, accion: &str) -> bool {
         if opcion == "configuracion.personas.importaciones" || opcion.starts_with("configuracion.personas.importaciones.") {
             return self.empresa.is_some() && self.es_global();
         }
