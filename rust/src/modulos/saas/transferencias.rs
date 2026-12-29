@@ -600,14 +600,15 @@ mod pruebas {
         datos::completar_empresa(&mut db, &cuenta, id, &ficha).unwrap();
         let empresa = datos::cuenta(&mut db, titular).unwrap().empresa.unwrap();
         assert!(datos::empresa_vigente(&mut db, empresa).unwrap());
-        let alcance = super::super::prueba::activa(&mut db, empresa)
-            .unwrap()
-            .unwrap()
-            .alcance(&mut db)
+        let alcance = super::super::prueba::Alcance::vigente(&mut db, empresa)
             .unwrap()
             .unwrap();
         assert!(alcance.permite("/clientes"));
         assert!(!alcance.permite("/inventarios/productos"));
+        let cabecera = crate::modulos::panel::infraestructura::Cuenta::cargar(&mut db, titular)
+            .unwrap().unwrap().cabecera(&mut db, None, 2026).unwrap();
+        assert!(cabecera.administrador && !cabecera.superadministrador);
+        assert!(!cabecera.ambulatorio && !cabecera.hospitalizacion);
         assert!(!super::super::prueba::puede_habilitar_usuario(&mut db, empresa).unwrap());
         let documento = |ambiente: char, final_: char| {
             format!("{}{ambiente}{}{final_}", "0".repeat(23), "0".repeat(24))

@@ -340,21 +340,39 @@ fn consultar(
     let (mut valores, cuenta) = parametros(empresa, filtros);
     let texto = db.sql("CHAR", "TEXT");
     let campos = "a.fecha,a.numero,a.id AS id_asiento,c.codigo,c.nombre,a.concepto,l.debe,l.haber";
+    let acumulado = format!(
+        "SUM({SALDO}) OVER(PARTITION BY c.id ORDER BY a.fecha,a.numero,l.id ROWS UNBOUNDED PRECEDING)"
+    );
     let extra = if filtros.json {
         api::metadatos_partida(db)
     } else {
         "NULL".into()
     };
-    let mut sql=match libro {
-        Libro::Diario=>format!("SELECT CAST(a.fecha AS {texto}),a.numero,a.id,c.codigo,c.nombre,a.concepto,l.debe,l.haber,NULL,{extra}
-            {PARTIDAS} AND a.fecha>=CAST(? AS DATE) ORDER BY a.fecha,a.numero,l.id"),
-        Libro::Mayor=>format!("SELECT CAST(fecha AS {texto}),numero,id_asiento,codigo,nombre,concepto,debe,haber,CAST(saldo AS {texto}),extra
-            FROM (SELECT {campos},c.id AS cuenta,l.id,
-                {extra} AS extra,
-                SUM({SALDO}) OVER(PARTITION BY c.id ORDER BY a.fecha,a.numero,l.id ROWS UNBOUNDED PRECEDING) AS saldo
-                {PARTIDAS}{cuenta}) mayor WHERE fecha>=CAST(? AS DATE) ORDER BY codigo,cuenta,fecha,numero,id"),
-    };
     valores.push(filtros.desde.into());
+    let mut sql = match libro {
+        Libro::Diario => format!("SELECT CAST(a.fecha AS {texto}),a.numero,a.id,c.codigo,c.nombre,a.concepto,l.debe,l.haber,NULL,{extra}
+            {PARTIDAS} AND a.fecha>=CAST(? AS DATE) ORDER BY a.fecha,a.numero,l.id"),
+        Libro::Mayor if filtros.cuenta.is_some() => format!("SELECT CAST(fecha AS {texto}),numero,id_asiento,codigo,nombre,concepto,debe,haber,CAST(saldo AS {texto}),extra
+            FROM (SELECT {campos},c.id AS cuenta,l.id,{extra} AS extra,{acumulado} AS saldo
+                {PARTIDAS}{cuenta}) mayor WHERE fecha>=CAST(? AS DATE) ORDER BY codigo,cuenta,fecha,numero,id"),
+        Libro::Mayor => {
+            valores.extend_from_within(..);
+            format!("WITH apertura AS (
+                SELECT l.id_cuenta,SUM({SALDO}) AS saldo
+                FROM co_lineas l
+                JOIN co_asientos a ON a.id_empresa=l.id_empresa AND a.id=l.id_asiento
+                WHERE l.id_empresa=? AND a.fecha<=CAST(? AS DATE) AND a.fecha<CAST(? AS DATE)
+                GROUP BY l.id_cuenta
+            ), movimientos AS (
+                SELECT {campos},c.id AS cuenta,l.id,{extra} AS extra,{acumulado} AS saldo
+                {PARTIDAS} AND a.fecha>=CAST(? AS DATE)
+            )
+            SELECT CAST(fecha AS {texto}),numero,id_asiento,codigo,nombre,concepto,debe,haber,
+                CAST(movimientos.saldo+COALESCE(apertura.saldo,0) AS {texto}),extra
+            FROM movimientos LEFT JOIN apertura ON apertura.id_cuenta=movimientos.cuenta
+            ORDER BY codigo,cuenta,fecha,numero,id")
+        }
+    };
     if !exportar {
         sql.push_str(" LIMIT ? OFFSET ?");
         valores.push(((filtros.limite + 1) as u64).into());
@@ -397,6 +415,145 @@ fn saldo(valor: Option<&str>) -> Result<String, Error> {
         .map(|valor| valor.parse::<i128>().map(decimal).map_err(|_| Error::Base))
         .transpose()
         .map(|valor| valor.unwrap_or_default())
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use crate::{modulos::empresas::insertar_id, nativo::configurar_base};
+
+    #[test]
+    #[ignore = "requiere PostgreSQL local descartable aitrol_pruebas"]
+    fn mayorizacion_conserva_apertura_orden_y_paginacion_en_postgresql() {
+        let perfil = std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+        let configuracion: HashMap<_, _> = dotenvy::from_path_iter(perfil)
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(configuracion["DB_HOST"], "127.0.0.1");
+        assert_eq!(configuracion["DB_DATABASE"], "aitrol_pruebas");
+        let mut db = Conexion::abrir(configurar_base(&configuracion).unwrap()).unwrap();
+        assert_eq!(
+            db.exec_first::<String, _>("SELECT current_database()", ())
+                .unwrap()
+                .as_deref(),
+            Some("aitrol_pruebas")
+        );
+        db.exec_drop("BEGIN", ()).unwrap();
+
+        let pid = std::process::id();
+        let empresa = |db: &mut Conexion, sufijo| {
+            insertar_id(
+                db,
+                "INSERT INTO erp_empresas(ruc,razon_social) VALUES (?,'Mayor de prueba')",
+                (format!("6{:08}{sufijo}001", pid),),
+            )
+            .unwrap()
+        };
+        let propia = empresa(&mut db, 1);
+        let ajena = empresa(&mut db, 2);
+        let cuenta = |db: &mut Conexion, empresa, codigo: &str| {
+            insertar_id(
+                db,
+                "INSERT INTO co_cuentas(id_empresa,codigo,nombre,clase) VALUES (?,?,?,'activo')",
+                (empresa, codigo, codigo),
+            )
+            .unwrap()
+        };
+        let caja = cuenta(&mut db, propia, "1.01");
+        let bancos = cuenta(&mut db, propia, "1.02");
+        let cuenta_ajena = cuenta(&mut db, ajena, "1.01");
+        let periodo = |db: &mut Conexion, empresa| {
+            insertar_id(db, "INSERT INTO co_periodos(id_empresa,nombre,desde,hasta) VALUES (?,'Prueba','2026-01-01','2026-12-31')",
+                (empresa,)).unwrap()
+        };
+        let ejercicio = periodo(&mut db, propia);
+        let ejercicio_ajeno = periodo(&mut db, ajena);
+        let asiento = |db: &mut Conexion, empresa, periodo, numero, fecha: &str| {
+            insertar_id(db, "INSERT INTO co_asientos(id_empresa,id_periodo,numero,fecha,concepto,total) VALUES (?,?,?,?,'Prueba',1000)",
+                (empresa, periodo, numero, fecha)).unwrap()
+        };
+        let partida = |db: &mut Conexion, empresa, asiento, cuenta, debe, haber| {
+            insertar_id(db, "INSERT INTO co_lineas(id_empresa,id_asiento,id_cuenta,debe,haber) VALUES (?,?,?,?,?)",
+                (empresa, asiento, cuenta, debe, haber)).unwrap()
+        };
+        let anterior = asiento(&mut db, propia, ejercicio, 1, "2026-01-31");
+        partida(&mut db, propia, anterior, caja, 0, 1000);
+        let primero = asiento(&mut db, propia, ejercicio, 2, "2026-02-01");
+        partida(&mut db, propia, primero, caja, 500, 0);
+        let segunda_partida = partida(&mut db, propia, primero, caja, 0, 200);
+        let ultimo = asiento(&mut db, propia, ejercicio, 3, "2026-02-28");
+        partida(&mut db, propia, ultimo, caja, 800, 0);
+        partida(&mut db, propia, ultimo, bancos, 200, 0);
+        let posterior = asiento(&mut db, propia, ejercicio, 4, "2026-03-01");
+        partida(&mut db, propia, posterior, caja, 9999, 0);
+        let externo = asiento(&mut db, ajena, ejercicio_ajeno, 1, "2026-02-01");
+        partida(&mut db, ajena, externo, cuenta_ajena, 9999, 0);
+
+        let filtros = Filtros {
+            desde: "2026-02-01",
+            hasta: "2026-02-28",
+            cuenta: None,
+            pagina: 1,
+            limite: 1,
+            json: false,
+        };
+        let todas = consultar(&mut db, propia, Libro::Mayor, &filtros, true).unwrap();
+        let valores: Vec<_> = todas
+            .iter()
+            .map(|fila| (fila.3.as_str(), fila.8.as_deref().unwrap()))
+            .collect();
+        assert_eq!(
+            valores,
+            [
+                ("1.01", "-500"),
+                ("1.01", "-700"),
+                ("1.01", "100"),
+                ("1.02", "200")
+            ]
+        );
+        assert!(
+            csv(Libro::Mayor, &todas)
+                .unwrap()
+                .contains(";0.00;2.00;-7.00")
+        );
+
+        let pagina_general = Filtros {
+            pagina: 2,
+            json: true,
+            ..filtros
+        };
+        let pagina = Filtros {
+            cuenta: Some(caja),
+            ..pagina_general
+        };
+        for filtros in [&pagina_general, &pagina] {
+            let filas = consultar(&mut db, propia, Libro::Mayor, filtros, false).unwrap();
+            assert_eq!(filas.len(), 2);
+            assert_eq!(filas[0].8.as_deref(), Some("-700"));
+            let metadatos = api::leer_metadatos(filas[0].9.as_deref().unwrap()).unwrap();
+            assert_eq!(metadatos["id"], segunda_partida);
+        }
+        assert_eq!(
+            resumen(&mut db, propia, Libro::Mayor, &pagina).unwrap(),
+            (-1000, 1300, 200, 100)
+        );
+        let sin_movimientos = Filtros {
+            desde: "2026-02-02",
+            hasta: "2026-02-27",
+            ..pagina
+        };
+        assert!(
+            consultar(&mut db, propia, Libro::Mayor, &sin_movimientos, false)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            resumen(&mut db, propia, Libro::Mayor, &sin_movimientos).unwrap(),
+            (-700, 0, 0, -700)
+        );
+        db.exec_drop("ROLLBACK", ()).unwrap();
+    }
 }
 
 fn csv(libro: Libro, filas: &[Fila]) -> Result<String, Error> {

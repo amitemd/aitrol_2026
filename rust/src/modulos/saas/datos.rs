@@ -135,6 +135,22 @@ pub(crate) fn titular_secundario(
     db.exec_first("SELECT u.id,u.name,u.email FROM saas_empresas s JOIN users u ON u.id=s.id_cuenta AND u.activo AND NOT u.debe_cambiar_clave WHERE s.id_usuario_empresa=? AND s.id_cuenta<>?",(usuario,usuario))
 }
 
+pub(crate) fn tiene_otra_empresa(db: &mut impl Consulta, titular: u64, usuario: u64) -> mysql::Result<bool> {
+    if titular != usuario {
+        return Ok(true);
+    }
+    if !existe(db, "saas_empresas", None)? {
+        return Ok(false);
+    }
+    Ok(db.exec_first::<bool, _>(
+        "SELECT EXISTS(SELECT 1 FROM saas_empresas s
+         JOIN users u ON u.id=s.id_usuario_empresa AND u.id_empresa=s.id_empresa AND u.activo
+         JOIN erp_empresas e ON e.id=s.id_empresa AND e.activo AND e.deleted_at IS NULL
+         WHERE s.id_cuenta=? AND s.id_usuario_empresa<>?)",
+        (titular, usuario),
+    )?.unwrap_or(false))
+}
+
 pub(crate) fn es_secundaria(db: &mut impl Consulta, usuario: u64) -> mysql::Result<bool> {
     if !existe(db, "saas_empresas", None)? {
         return Ok(false);
@@ -182,7 +198,7 @@ pub(super) fn cuenta(db: &mut Conexion, usuario: u64) -> Result<Cuenta, Error> {
         correo: correo.to_ascii_lowercase(),
         empresa,
         verificada,
-        global,
+        global: global && usuario == raiz,
         registro_pendiente,
     })
 }

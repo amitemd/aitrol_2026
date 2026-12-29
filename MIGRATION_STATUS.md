@@ -1,5 +1,15 @@
 # Estado de la migración
 
+## Permisos de empresa y menú del perfil en Rust · 29 de diciembre de 2026
+
+Los administradores de empresa conservan su rol local. El panel, las entradas clínicas, los accesos rápidos y las operaciones web usan los módulos vigentes de la empresa. La selección de un plan pagado se lee del pago aplicado y la de una prueba temporal sigue las condiciones de la prueba. No se modifican las asignaciones de usuarios ni los pagos.
+
+El perfil muestra la gestión de planes al superadministrador. El cambio de empresa conserva el vínculo con el titular sin trasladar sus privilegios globales a una sesión secundaria. La contratación y renovación propias siguen disponibles en los flujos de registro.
+
+## Rendimiento del Libro mayor en Rust
+
+La mayorización general agrupa las partidas anteriores al período para obtener el saldo de apertura por cuenta. La suma acumulada ordena solo los movimientos del rango consultado. El detalle web y sus CSV usan esta consulta cuando se solicitan todas las cuentas. Para una cuenta individual, el detalle web, la API y el CSV conservan la consulta filtrada que resultó más rápida en la comparación. Los dos recorridos aplican el filtro de empresa y ordenan por cuenta, fecha, asiento y partida.
+
 ## Corrección del RUC al registrar la empresa · 29 de diciembre de 2026
 
 El alta inicial y el registro después del pago comparten la consulta del catastro. Cambiar de titular limpia los datos de la empresa anterior, incluidos los que devolvió el servidor tras un rechazo. Se completan razón social, nombre comercial y dirección cuando están disponibles. El correo y el teléfono de la empresa se ingresan manualmente. La consulta no modifica la cuenta verificada ni el pago.

@@ -258,6 +258,10 @@ fn renderizar_shell(
             r#"data-workspace-audit="/auditoria/navegacion" data-workspace-csrf="""#
         }.into()),
         ("accesos_clinicos", accesos_clinicos),
+        ("empresas_y_planes", if c.superadministrador || c.cambiar_empresa {
+            let etiqueta = if c.superadministrador { "Mis empresas y planes" } else { "Cambiar empresa" };
+            format!(r#"<li><a class="dropdown-item" href="/registro/empresas" target="_top"><i class="bi bi-buildings" aria-hidden="true"></i> {}</a></li>"#, texto(idioma, etiqueta))
+        } else { String::new() }),
         ("clave_espacio", e(&c.clave_espacio)),
         ("ruta_activa", e(activa)),
         ("anio", c.anio.to_string()),
@@ -297,7 +301,9 @@ fn renderizar_shell(
             "rol",
             texto(
                 idioma,
-                if c.administrador {
+                if c.superadministrador {
+                    "Superadministrador"
+                } else if c.administrador {
                     "Administrador"
                 } else {
                     "Usuario"
@@ -317,7 +323,7 @@ fn renderizar_shell(
         ("contrato_menu", contrato_menu.to_string()),
         ("contenido", format!("{accesos_formularios}{contenido}{flotantes}{recursos_modales}")),
         ("vicky", if c.empresa.is_some() && !c.configuracion_inicial_pendiente {
-            crate::modulos::vicky::widget(c.administrador, c.menu.iter().filter_map(|opcion| opcion.ruta.as_deref()))
+            crate::modulos::vicky::widget(c.superadministrador, c.menu.iter().filter_map(|opcion| opcion.ruta.as_deref()))
         } else { String::new() }),
         ("scripts", scripts.to_string()),
     ];
@@ -716,15 +722,7 @@ fn cuerpo_panel(html: &mut String, id: &str, d: &Datos, idioma: &str) {
                 .unwrap();
             }
             for item in &d.accesos {
-                let url = match (item.ruta, item.accion) {
-                    ("ventas.documentos.index", true) => Some("/ventas/documentos/crear"),
-                    ("compras.documentos.index", true) => Some("/compras/documentos/crear"),
-                    ("compras.ordenes-compra.index", true) => Some("/compras/ordenes-compra/crear"),
-                    ("caja-bancos.movimientos.index", true) => Some("/caja-bancos/movimientos/crear"),
-                    (ruta, false) => ruta_nativa(ruta),
-                    _ => None,
-                };
-                let Some(url) = url else { continue };
+                let Some(url) = item.destino() else { continue };
                 let destino = enlace_panel(url, &t(item.nombre));
                 let flecha = if item.accion {
                     "bi-plus-lg"
@@ -825,6 +823,8 @@ mod pruebas {
             correo: "prueba@example.invalid".into(),
             tiene_foto: true,
             administrador: true,
+            superadministrador: false,
+            cambiar_empresa: false,
             empresa: Some("Empresa".into()),
             sucursales: vec![Sucursal {
                 id: 1,
@@ -914,6 +914,15 @@ mod pruebas {
         assert!(clientes.contains("nav-item menu-open"));
         assert!(inicio.contains(r#"href="/ventas/documentos/crear""#));
         assert!(inicio.contains(r#"href="/ambulatorio" target="_top""#));
+        assert!(!inicio.contains("/registro/empresas"));
+        cuenta.cambiar_empresa = true;
+        let multiple = shell(&cuenta, "es", "Panel general", "dashboard", "").0;
+        assert!(multiple.contains("Cambiar empresa") && !multiple.contains("Mis empresas y planes"));
+        cuenta.superadministrador = true;
+        let global = shell(&cuenta, "es", "Panel general", "dashboard", "").0;
+        assert!(global.contains("Mis empresas y planes") && global.contains("Superadministrador"));
+        cuenta.superadministrador = false;
+        cuenta.cambiar_empresa = false;
         assert!(inicio.contains(r#"href="/hospital" target="_top""#));
         assert!(clientes.contains(r#"href="/hospital" target="_top""#));
         cuenta.hospitalizacion = false;

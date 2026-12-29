@@ -1359,6 +1359,9 @@ mod pruebas {
         let recursos = crate::recursos_publicos::RecursosPublicos::abrir(&public).await.unwrap();
         let rutas = Router::new()
             .route("/clientes", get(|| async { StatusCode::OK }).post(|| async { StatusCode::OK }))
+            .route("/ambulatorio", get(|| async { StatusCode::OK }))
+            .route("/hospital/servicios/emergencia", post(|| async { StatusCode::OK }))
+            .route("/proveedores", get(|| async { StatusCode::OK }))
             .route("/adminlte/{*archivo}", get(move |metodo: Method, uri: axum::http::Uri| {
                 let recursos = recursos.clone();
                 async move {
@@ -1700,6 +1703,16 @@ mod pruebas {
         assert_eq!(aplicado["confirmado"], true);
         assert_eq!(aplicado["siguiente"]["url"], RUTA);
         assert_eq!(datos::empresas(&mut db, &cuenta).unwrap().len(), 1);
+        let inicial = crate::modulos::panel::infraestructura::Cuenta::cargar(&mut db, titular)
+            .unwrap().unwrap().cabecera(&mut db, None, 2026).unwrap();
+        assert!(inicial.administrador && !inicial.superadministrador);
+        assert!(inicial.configuracion_inicial_pendiente);
+        assert!(!inicial.ambulatorio && !inicial.hospitalizacion && !inicial.cambiar_empresa);
+        let html = crate::modulos::panel::presentacion::shell(&inicial, "es", "Bodegas", "inventarios.bodegas.index", "").0;
+        assert!(html.contains("Administrador") && html.contains("Cerrar sesión"));
+        for ausente in ["Mis empresas y planes", "/registro/empresas", "Requiere configuración inicial", "bi-heart-pulse", "bi-hospital"] {
+            assert!(!html.contains(ausente), "{ausente}");
+        }
         plan.insert("modulos".into(), "todos".into());
         plan.remove(&format!("opcion_{}", opcion.id));
         datos::guardar_plan(&mut db, admin, &plan).unwrap();
@@ -1709,6 +1722,21 @@ mod pruebas {
         ).unwrap();
         let cuenta_erp = crate::modulos::panel::infraestructura::Cuenta::cargar(&mut db, titular)
             .unwrap().unwrap();
+        let cabecera = cuenta_erp.cabecera(&mut db, None, 2026).unwrap();
+        assert!(!cabecera.ambulatorio && !cabecera.hospitalizacion);
+        let datos_panel = cuenta_erp.datos(&mut db, &cabecera, "2026-12-29", [false, false]).unwrap();
+        assert_eq!(datos_panel.accesos.iter().map(|acceso| acceso.ruta).collect::<Vec<_>>(), ["clientes.index"]);
+        assert!(datos_panel.indicadores.is_empty() && datos_panel.alertas.is_empty() && datos_panel.productos.is_none());
+        for (metodo, ruta, codigo) in [
+            ("GET", "/clientes", StatusCode::OK),
+            ("GET", "/proveedores", StatusCode::SEE_OTHER),
+            ("GET", "/ambulatorio", StatusCode::SEE_OTHER),
+            ("POST", "/hospital/servicios/emergencia", StatusCode::FORBIDDEN),
+        ] {
+            let mut peticion = Request::builder().method(metodo).uri(ruta).body(Body::empty()).unwrap();
+            *peticion.headers_mut() = h.clone();
+            assert_eq!(pedir(rutas.clone(), peticion).await.status(), codigo, "{ruta}");
+        }
         let menu = cuenta_erp.menu(&mut db).unwrap();
         assert!(menu.iter().any(|o| o.id == opcion.id));
         assert!(menu.iter().any(|o| o.id == modulo.id));
@@ -1723,6 +1751,7 @@ mod pruebas {
         let cabecera = superadmin.cabecera(&mut db, None, 2026).unwrap();
         let configuracion = cabecera.menu.iter().find(|o| o.padre.is_none() && o.nombre == "Configuración").unwrap();
         let shell = crate::modulos::panel::presentacion::shell(&cabecera, "es", "Panel general", "dashboard", "").0;
+        assert!(cabecera.superadministrador && shell.contains("Mis empresas y planes"));
         let rutas = super::rutas().with_state(estado.clone()).into_service();
         for (clave, ruta) in opciones_configuracion {
             assert!(cabecera.menu.iter().any(|o| o.padre == Some(configuracion.id) && o.ruta.as_deref() == Some(clave)));
@@ -1887,6 +1916,8 @@ mod pruebas {
         assert_eq!(alias.id, titular);
         assert_eq!(alias.correo, c.correo);
         assert!(!alias.global);
+        assert!(datos::tiene_otra_empresa(&mut db, titular, titular).unwrap());
+        assert!(datos::tiene_otra_empresa(&mut db, titular, secundaria).unwrap());
         assert_eq!(datos::cambiar(&mut db, &alias, primera).unwrap(), titular);
         db.exec_drop(
             "UPDATE saas_empresas SET vence_el=CURRENT_DATE-1 WHERE id=?",

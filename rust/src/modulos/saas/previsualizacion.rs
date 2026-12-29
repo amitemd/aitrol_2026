@@ -51,15 +51,14 @@ pub(crate) async fn limitar_operacion(
         if datos::acceso_limitado(&mut db, usuario)?.is_some() {
             return Ok(Some("Activa la suscripción para usar esta opción."));
         }
-        if let Some(empresa) = db.exec_first::<u64, _>(
-            "SELECT id_empresa FROM users WHERE id=? AND activo AND id_empresa IS NOT NULL",
+        if !selector && let Some(empresa) = db.exec_first::<u64, _>(
+            "SELECT id_empresa FROM users WHERE id=? AND activo AND id_empresa IS NOT NULL
+             AND NOT (is_admin AND is_admin_global)",
             (usuario,),
-        )? && let Some(prueba) = super::prueba::activa(&mut db, empresa)?
-            && let Some(alcance) = prueba.alcance(&mut db)?
-            && !selector
+        )? && let Some(alcance) = super::prueba::Alcance::vigente(&mut db, empresa)?
             && !alcance.permite(&ruta)
         {
-            return Ok(Some("Esta opción no está incluida en tu plan de prueba."));
+            return Ok(Some("Esta opción no está incluida en el plan de tu empresa."));
         }
         Ok(None)
     })
@@ -108,7 +107,8 @@ fn cabecera_previa(
     let (_, anio) = infraestructura::fecha(db)?;
     let mut menu = infraestructura::catalogo_menu(db)?;
     let padres_catalogo = infraestructura::padres_menu(&menu);
-    menu.retain(|opcion| !opcion.solo_administrador);
+    menu.retain(|opcion| !opcion.solo_administrador
+        && !matches!(opcion.ruta.as_deref(), Some("ambulatorio.index" | "hospitalizacion.index")));
     let seleccion = plan.map_or(Some(&[][..]), |plan| plan.opciones.as_deref());
     if let Some(seleccion) = seleccion {
         infraestructura::filtrar_menu_por_plan(&mut menu, &padres_catalogo, seleccion);
@@ -122,6 +122,8 @@ fn cabecera_previa(
         correo,
         tiene_foto: false,
         administrador: false,
+        superadministrador: false,
+        cambiar_empresa: false,
         empresa: None,
         sucursales: Vec::new(),
         sucursal: None,

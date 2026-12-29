@@ -39,6 +39,8 @@ pub struct Cabecera {
     pub correo: String,
     pub tiene_foto: bool,
     pub administrador: bool,
+    pub superadministrador: bool,
+    pub cambiar_empresa: bool,
     pub empresa: Option<String>,
     pub sucursales: Vec<Sucursal>,
     pub sucursal: Option<u64>,
@@ -72,6 +74,19 @@ pub struct Acceso {
     pub nombre: &'static str,
     pub icono: &'static str,
     pub accion: bool,
+}
+
+impl Acceso {
+    pub fn destino(&self) -> Option<&'static str> {
+        match (self.ruta, self.accion) {
+            ("ventas.documentos.index", true) => Some("/ventas/documentos/crear"),
+            ("compras.documentos.index", true) => Some("/compras/documentos/crear"),
+            ("compras.ordenes-compra.index", true) => Some("/compras/ordenes-compra/crear"),
+            ("caja-bancos.movimientos.index", true) => Some("/caja-bancos/movimientos/crear"),
+            (ruta, false) => super::ruta_nativa(ruta),
+            _ => None,
+        }
+    }
 }
 
 pub struct Datos {

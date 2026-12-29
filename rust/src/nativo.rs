@@ -613,10 +613,7 @@ pub(crate) async fn pagina(State(estado): State<Estado>, headers: HeaderMap) -> 
         let prueba = if let Some(empresa) = cuenta.empresa {
             crate::modulos::saas::prueba::activa(&mut conexion, empresa.id)?
         } else { None };
-        let alcance = if let Some(prueba) = &prueba { prueba.alcance(&mut conexion)? } else { None };
-        if let Some(alcance) = &alcance {
-            cabecera.ambulatorio &= alcance.permite("/ambulatorio");
-            cabecera.hospitalizacion &= alcance.permite("/hospital");
+        if prueba.is_some() && cuenta.plan_restringido() {
             cabecera.formularios.clear();
         }
         let aviso = prueba.map_or_else(String::new, |prueba| format!(
@@ -643,15 +640,7 @@ pub(crate) async fn pagina(State(estado): State<Estado>, headers: HeaderMap) -> 
         {
             sesion.recordar_sucursal_unica(&cabeceras, empresa.id, sucursal, cabecera.periodo);
         }
-        let mut datos = cuenta.datos(&mut conexion, &cabecera, &hoy, cartera)?;
-        if let Some(alcance) = &alcance {
-            datos.accesos.retain(|opcion| alcance.permite(opcion.ruta));
-            for indicador in &mut datos.indicadores {
-                if indicador.destino.as_deref().is_some_and(|ruta| !alcance.permite(ruta)) {
-                    indicador.destino = None;
-                }
-            }
-        }
+        let datos = cuenta.datos(&mut conexion, &cabecera, &hoy, cartera)?;
         let contenido = format!("{aviso}{}", panel::presentacion::dashboard(&cabecera, &datos, idioma));
         Ok::<_, mysql::Error>(Some(
             panel::presentacion::shell(&cabecera, idioma, "Panel general", "dashboard", &contenido)

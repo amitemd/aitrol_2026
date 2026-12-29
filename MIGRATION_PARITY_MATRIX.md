@@ -1,5 +1,13 @@
 # Matriz de paridad HTTP
 
+## Perfil y módulos contratados · 29 de diciembre de 2026
+
+| Operación | Comportamiento nativo |
+| --- | --- |
+| Panel general, buscador y menú de perfil | El administrador de empresa ve los accesos de su plan y sus permisos. «Mis empresas y planes» se reserva a la administración global. «Cambiar empresa» permite al titular con varias empresas acceder a las suyas. |
+| `/ambulatorio`, `/hospital` y sus rutas internas | El plan puede habilitar cada área de manera independiente. La configuración pendiente solo se anuncia para áreas incluidas. El permiso del usuario se sigue comprobando dentro de cada servicio. |
+| Acceso web a opciones excluidas | La navegación HTML vuelve al inicio. Las solicitudes JSON y las operaciones de escritura reciben 403. El control alcanza tanto pagos aplicados como pruebas temporales. |
+
 ## Corrección del RUC en el registro de empresa · 29 de diciembre de 2026
 
 | Operación | Comportamiento verificado |
@@ -13,6 +21,7 @@
 | --- | --- |
 | Registro de movimientos y asientos | Los asientos operativos verifican los importes y se publican con el movimiento de origen. Los flujos manuales y operativos escriben las partidas por lotes dentro de la transacción. |
 | Informes de Contabilidad | Las cifras y su control se leen en el mismo corte transaccional. La alerta indica el primer asiento inconsistente y permite abrirlo con el permiso del diario. |
+| Libro mayor web, API y CSV | La mayorización general suma la apertura por cuenta y acumula las partidas del período en su orden contable. La Web y sus CSV conservan el filtro por empresa. La consulta por cuenta, que también usa la API, conserva sus saldos, metadatos y paginación. |
 | Cierre web y API de períodos | El servidor comprueba los asientos del período bajo bloqueo y rechaza el cierre si detecta inconsistencias. |
 
 ## Acceso previo y transferencias

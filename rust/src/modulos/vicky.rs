@@ -576,7 +576,7 @@ pub(super) fn widget<'a>(administrador: bool, rutas: impl Iterator<Item = &'a st
         (PERMISO_RESULTADOS, RESULTADOS.ruta, "Dame un estado de resultados del año", "Estado de resultados", "clipboard-data"),
         (PERMISO_ASIENTOS, ASIENTOS.ruta, "Revisa los asientos descuadrados", "Asientos descuadrados", "journal-check"),
     ] {
-        if administrador || rutas.clone().any(|r| r == permiso || r == ruta) {
+        if administrador || rutas.clone().any(|r| r == permiso || crate::modulos::panel::ruta_nativa(r) == Some(ruta)) {
             write!(atajos,r#"<button type="button" data-vicky-question="{}"><i class="bi bi-{icono}" aria-hidden="true"></i> {titulo}</button>"#,escapar(pregunta)).unwrap();
         }
     }

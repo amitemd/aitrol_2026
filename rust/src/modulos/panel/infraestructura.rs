@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::persistencia::Consulta;
+use crate::modulos::saas::prueba::Alcance;
 use aitrol::accesos::{
     ContextoAutorizado, Credencial, Empresa, OrigenPermiso, ReglaPermiso, UsuarioAutenticado,
 };
@@ -19,6 +20,8 @@ pub struct Cuenta {
     pub foto: Option<String>,
     nombre_empresa: Option<String>,
     global: bool,
+    titular: u64,
+    plan: Option<Alcance>,
     sistemas: bool,
     reglas: Vec<(String, String, bool, bool)>,
 }
@@ -36,6 +39,16 @@ pub(crate) fn padres_menu(opciones: &[Opcion]) -> HashMap<u64, Option<u64>> {
     opciones.iter().map(|opcion| (opcion.id, opcion.padre)).collect()
 }
 
+pub(crate) fn incluida_en_plan(
+    inicio: Option<u64>,
+    padres: &HashMap<u64, Option<u64>>,
+    elegidas: &HashSet<u64>,
+) -> bool {
+    std::iter::successors(inicio, |id| padres.get(id).copied().flatten())
+        .take(padres.len())
+        .any(|id| elegidas.contains(&id))
+}
+
 pub(crate) fn filtrar_menu_por_plan(
     opciones: &mut Vec<Opcion>,
     padres_catalogo: &HashMap<u64, Option<u64>>,
@@ -51,9 +64,7 @@ pub(crate) fn filtrar_menu_por_plan(
         } else {
             opcion.padre
         };
-        std::iter::successors(inicio, |id| padres_catalogo.get(id).copied().flatten())
-            .take(padres_catalogo.len())
-            .any(|id| elegidas.contains(&id))
+        incluida_en_plan(inicio, padres_catalogo, &elegidas)
     });
 }
 
@@ -72,6 +83,10 @@ fn conservar_ramas(opciones: &mut Vec<Opcion>, incluir: impl Fn(&Opcion) -> bool
 impl Cuenta {
     pub(crate) fn es_global(&self) -> bool {
         self.global && self.usuario.administrador
+    }
+
+    pub(crate) fn plan_restringido(&self) -> bool {
+        self.plan.is_some()
     }
 
     pub fn nombre_empresa(&self) -> Option<&str> {
@@ -136,7 +151,11 @@ impl Cuenta {
         }
         let titular=crate::modulos::saas::datos::titular_secundario(db,id)?;
         if titular.is_none() && crate::modulos::saas::datos::es_secundaria(db,id)? {return Ok(None);}
-        let (nombre,correo)=titular.map(|(_,nombre,correo)|(nombre,correo)).unwrap_or((nombre,correo));
+        let (titular, nombre, correo) = titular.unwrap_or((id, nombre, correo));
+        let plan = match id_empresa_activa {
+            Some(empresa) if !(global && administrador) => Alcance::vigente(db, empresa)?,
+            _ => None,
+        };
         let usuario = UsuarioAutenticado {
             id,
             id_empresa,
@@ -169,12 +188,28 @@ impl Cuenta {
             foto,
             nombre_empresa,
             global,
+            titular,
+            plan,
             sistemas,
             reglas,
         }))
     }
 
     pub(crate) fn permiso(&self, opcion: &str, accion: &str) -> bool {
+        if let Some(plan) = &self.plan {
+            // El rol de empresa no amplía los módulos contratados.
+            let area = match opcion {
+                "clientes.lista" => Some("/clientes"),
+                "proveedores.lista" => Some("/proveedores"),
+                "hospitalizacion.cuentas" => aplicacion::ruta_nativa(opcion),
+                _ if opcion.starts_with("ambulatorio.") => Some("/ambulatorio"),
+                _ if opcion.starts_with("hospitalizacion.") => Some("/hospital"),
+                _ => aplicacion::ruta_nativa(opcion),
+            };
+            if area.is_some_and(|ruta| !plan.permite(ruta)) {
+                return false;
+            }
+        }
         if opcion == "configuracion.personas.importaciones" || opcion.starts_with("configuracion.personas.importaciones.") {
             return self.empresa.is_some() && self.es_global();
         }
@@ -255,8 +290,7 @@ impl Cuenta {
         seleccion: Option<(u64, u16)>,
         anio: u16,
     ) -> mysql::Result<Cabecera> {
-        let seleccion_menu = self.seleccion_menu(db)?;
-        let mut menu = self.menu_con_plan(db, seleccion_menu.as_deref())?;
+        let mut menu = self.menu(db)?;
         let sucursales = self.sucursales(db)?;
         let mut ordenar_menu = false;
         if let Some(empresa) = self.empresa {
@@ -284,7 +318,7 @@ impl Cuenta {
                 |(id, periodo)| (Some(id), periodo),
             );
         let catalogo_formularios = crate::modulos::configuracion::formularios::CATALOGO;
-        let plan_incluye_formularios = seleccion_menu.is_none()
+        let plan_incluye_formularios = self.plan.is_none()
             || menu.iter().any(|opcion| opcion.ruta.as_deref() == Some(catalogo_formularios));
         let formularios = match self.empresa {
             Some(empresa) if !empresa.configuracion_inicial_pendiente
@@ -303,6 +337,10 @@ impl Cuenta {
             correo: self.correo.clone(),
             tiene_foto: self.foto.is_some(),
             administrador: self.usuario.administrador,
+            superadministrador: self.es_global(),
+            cambiar_empresa: !self.es_global() && self.usuario.administrador
+                && self.empresa.is_some()
+                && crate::modulos::saas::datos::tiene_otra_empresa(db, self.titular, self.usuario.id)?,
             empresa: self.nombre_empresa.clone(),
             sucursales,
             sucursal,
@@ -315,24 +353,12 @@ impl Cuenta {
     }
 
     pub fn menu(&self, db: &mut impl Consulta) -> mysql::Result<Vec<Opcion>> {
-        let seleccion = self.seleccion_menu(db)?;
-        self.menu_con_plan(db, seleccion.as_deref())
-    }
-
-    fn seleccion_menu(&self, db: &mut impl Consulta) -> mysql::Result<Option<Vec<(u64, String)>>> {
-        match self.empresa {
-            Some(empresa) => crate::modulos::saas::datos::modulos_vigentes(db, empresa.id),
-            None => Ok(None),
-        }
-    }
-
-    fn menu_con_plan(
-        &self,
-        db: &mut impl Consulta,
-        seleccion: Option<&[(u64, String)]>,
-    ) -> mysql::Result<Vec<Opcion>> {
+        let seleccion = self.plan.as_ref().map(|plan| plan.seleccion.as_slice());
         let administrador = self.usuario.administrador && self.empresa.is_some();
-        let mut opciones = catalogo_menu(db)?;
+        let mut opciones = match &self.plan {
+            Some(plan) => plan.catalogo.clone(),
+            None => catalogo_menu(db)?,
+        };
         let configuracion = self.es_global().then(|| {
             let padre = opciones.iter().find(|o| o.ruta.as_deref() == Some("configuracion.menu.index"))
                 .and_then(|o| o.padre);
@@ -732,13 +758,11 @@ impl Cuenta {
             } else {
                 ruta
             };
-            if self.permiso(permiso, if accion { "escribir" } else { "leer" }) {
-                datos.accesos.push(Acceso {
-                    ruta,
-                    nombre,
-                    icono,
-                    accion,
-                });
+            let acceso = Acceso { ruta, nombre, icono, accion };
+            if self.permiso(permiso, if accion { "escribir" } else { "leer" })
+                && self.plan.as_ref().is_none_or(|plan| acceso.destino().is_some_and(|url| plan.permite(url)))
+            {
+                datos.accesos.push(acceso);
             }
         }
         if self.permiso("inventarios.productos.index", "leer")
