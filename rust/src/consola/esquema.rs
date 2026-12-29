@@ -2304,6 +2304,26 @@ mod pruebas {
     }
 
     #[test]
+    #[ignore = "requiere PostgreSQL aitrol_pruebas descartable en la revisión 151"]
+    fn actualiza_el_registro_mensual_de_emisiones() {
+        let perfil = PathBuf::from(env::var_os("AITROL_PRUEBA_PERFIL_ESQUEMA").unwrap());
+        let config = nativo::leer_perfil(&perfil).unwrap();
+        assert_eq!(config["DB_HOST"], "127.0.0.1");
+        assert_eq!(config["DB_DATABASE"], "aitrol_pruebas");
+        let mut db = Conexion::abrir(nativo::configurar_base(&config).unwrap()).unwrap();
+        let esquema = Esquema::cargar().unwrap();
+        let anterior = Estado::leer(&mut db, &esquema).unwrap();
+        assert_eq!(anterior.faltantes, ["2026_12_29_130000_registrar_emisiones_mensuales_saas"]);
+        let opciones = Opciones { aplicar: true, ..Opciones::default() };
+
+        let (estado, _) = preparar(&mut db, &esquema, &opciones).unwrap();
+
+        assert!(estado.completo());
+        assert_eq!(estado.fisico, anterior.fisico);
+        assert!(db.exec_first::<u64, _>("SELECT COUNT(*) FROM saas_emisiones", ()).unwrap().is_some());
+    }
+
+    #[test]
     #[ignore = "requiere PostgreSQL aitrol_pruebas descartable en la revisión 150"]
     fn actualiza_campanas_sin_asignar_actividades_anteriores() {
         let perfil = PathBuf::from(env::var_os("AITROL_PRUEBA_PERFIL_ESQUEMA").unwrap());

@@ -67,6 +67,17 @@ const PERFILES: &[(&str, &str, &str, usize)] = &[
         10,
     ),
 ];
+
+fn tipo_solicitado(datos: &Value) -> Result<Option<bool>, Error> {
+    match datos.get("tipo_usuario") {
+        None => Ok(None),
+        Some(valor) => match valor.as_str() {
+            Some("usuario") => Ok(Some(false)),
+            Some("administrador") => Ok(Some(true)),
+            _ => Err(Error::Campo("tipo_usuario", "Selecciona Usuario o Administrador.")),
+        },
+    }
+}
 const TIPOS: &[(&str, u64, &str)] = &[
     ("cedula", 1, "Cédula"),
     ("ruc", 2, "RUC"),
@@ -215,7 +226,7 @@ async fn actualizar_api(State(estado):State<Estado>,headers:HeaderMap,Path(id):P
 async fn guardar_api(estado:Estado,headers:HeaderMap,id:Option<u64>,request:Request)->Response{
     let mut datos=match api::documento(request).await{Ok(v)=>v,Err(r)=>return r};
     let campos=datos.as_object_mut().expect("objeto validado");
-    for campo in ["foto","activo","id_especialidad_ambulatoria","is_admin","is_admin_global"]{campos.remove(campo);}
+    for campo in ["foto","activo","id_especialidad_ambulatoria","is_admin","is_admin_global","tipo_usuario"]{campos.remove(campo);}
     // Las cuentas creadas por integración pueden recibir un código de recuperación sin exponer una contraseña temporal.
     if id.is_none() && datos["password"].is_null(){
         let Ok(clave)=crate::credenciales::secreto_recuperacion()else{return StatusCode::SERVICE_UNAVAILABLE.into_response();};
@@ -551,6 +562,7 @@ fn persistir(
     let mut entrada = datos.clone();
     if id.is_none() { crate::modulos::personas::completar_usuario(db,&mut entrada)?; }
     let datos = &entrada;
+    let tipo = if solo_operativas { None } else { tipo_solicitado(datos)? };
     let foto = super::empresas::archivo(datos, "foto", LIMITE_FOTO)?
         .map(|(_, bytes)| preparar_foto(bytes)).transpose()?;
     let correo_cuenta = opcional(&datos["email"], "email", 255)?
@@ -580,7 +592,7 @@ fn persistir(
         }
         opcional(&datos["nombres"], "nombres", 255)?
             .or(opcional(&datos["name"], "name", 255)?)
-            .ok_or(Error::Campo("nombres", "Ingresa el nombre."))?
+            .ok_or(Error::Campo("primer_nombre", "Ingresa el primer nombre."))?
             .into()
     };
     let apellidos = if componentes[0].is_some() {
@@ -652,16 +664,28 @@ fn persistir(
             .ok_or(Error::Estado(StatusCode::FORBIDDEN))?;
         let anterior = id.map(|id| usuario(db, empresa, id, true)).transpose()?;
         if solo_operativas && anterior.as_ref().is_some_and(|cuenta|cuenta.administrador){return Err(Error::Estado(StatusCode::FORBIDDEN));}
+        let titular = match &anterior {
+            Some(cuenta) => crate::modulos::saas::datos::es_titular_empresa(db, empresa, cuenta.id)?,
+            None => false,
+        };
+        let era_administrador = anterior.as_ref().is_some_and(|cuenta| cuenta.administrador);
+        let administrador = tipo.unwrap_or(era_administrador);
+        if let Some(cuenta) = anterior.as_ref().filter(|_| administrador != era_administrador)
+            && tipo_protegido(cuenta, actor, titular)
+        {
+            return Err(Error::Campo("tipo_usuario", "El tipo de esta cuenta está protegido."));
+        }
         let cambio_correo = anterior.as_ref().is_some_and(|cuenta| cuenta.correo != correo_cuenta);
         let global_protegido = anterior.as_ref().is_some_and(|cuenta| cuenta.global) && !cuenta_actor.es_global();
+        let correo_protegido = global_protegido || (titular && id != Some(actor) && !cuenta_actor.es_global());
         let activo = activo.unwrap_or_else(|| anterior.as_ref().is_none_or(|cuenta| cuenta.activo));
         if activo && anterior.as_ref().is_none_or(|cuenta| !cuenta.activo)
             && !crate::modulos::saas::prueba::puede_habilitar_usuario(db, empresa)?
         {
-            return Err(Error::Campo("activo", "Alcanzaste el cupo de usuarios activos del plan durante la prueba."));
+            return Err(Error::Campo("activo", crate::modulos::saas::prueba::CUPO_USUARIOS));
         }
-        if global_protegido && cambio_correo { return Err(Error::Estado(StatusCode::FORBIDDEN)); }
-        if anterior.as_ref().is_some_and(|cuenta| cuenta.activo != activo) && (id == Some(actor) || global_protegido) {
+        if correo_protegido && cambio_correo { return Err(Error::Estado(StatusCode::FORBIDDEN)); }
+        if anterior.as_ref().is_some_and(|cuenta| cuenta.activo != activo) && (id == Some(actor) || global_protegido || titular) {
             return Err(Error::Campo("activo", "No puedes cambiar el estado de esta cuenta."));
         }
         if db.exec_first::<u64, _>("SELECT id FROM users WHERE LOWER(email) = ? AND id <> ?", (&correo_cuenta, id.unwrap_or(0)))?.is_some() {
@@ -723,10 +747,10 @@ fn persistir(
             db.exec_drop("UPDATE personas SET id_ciudad = ?, id_usuario_modificacion = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (ciudad, actor, persona_id))?;
         }
         let (usuario_id, foto_anterior) = if let Some(anterior) = anterior {
-            db.exec_drop("UPDATE users SET name = ?, email = ?, activo = ?, id_persona = ?,
+            db.exec_drop("UPDATE users SET name = ?, email = ?, activo = ?, id_persona = ?, is_admin = ?,
                 email_verified_at = CASE WHEN ? THEN NULL ELSE email_verified_at END,
                 remember_token = CASE WHEN ? THEN NULL ELSE remember_token END, updated_at = CURRENT_TIMESTAMP
-                WHERE id_empresa = ? AND id = ?", (&nombre, &correo_cuenta, activo, persona_id, cambio_correo, cambio_correo || !activo, empresa, anterior.id))?;
+                WHERE id_empresa = ? AND id = ?", (&nombre, &correo_cuenta, activo, persona_id, administrador, cambio_correo, cambio_correo || !activo, empresa, anterior.id))?;
             if cambio_correo {
                 db.exec_drop("DELETE FROM password_reset_tokens WHERE email = ?", (&anterior.correo,))?;
             }
@@ -736,8 +760,8 @@ fn persistir(
             (anterior.id, anterior.foto)
         } else {
             let usuario_id = insertar_id(db, "INSERT INTO users (id_empresa, id_persona, name, email, password, is_admin, is_admin_global, activo,
-                debe_cambiar_clave, created_at, updated_at) VALUES (?, ?, ?, ?, ?, FALSE, FALSE, ?, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-                (empresa, persona_id, &nombre, &correo_cuenta, hash, activo))?;
+                debe_cambiar_clave, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, FALSE, ?, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                (empresa, persona_id, &nombre, &correo_cuenta, hash, administrador, activo))?;
             (usuario_id, None)
         };
         if let Some((extension, bytes)) = &foto {
@@ -799,10 +823,34 @@ fn guardar_foto(archivos: &ArchivoPath, extension: &str, bytes: &[u8]) -> Result
 }
 
 fn tipo_cuenta(cuenta: &Usuario) -> &'static str {
-    if cuenta.administrador {
+    if cuenta.global {
+        "Superadministrador"
+    } else if cuenta.administrador {
         "Administrador"
     } else {
         "Usuario"
+    }
+}
+
+fn tipo_protegido(cuenta: &Usuario, actor: u64, titular: bool) -> bool {
+    cuenta.id == actor || cuenta.global || titular
+}
+
+fn completar_componentes(valores: &mut Value) {
+    for (agregado, primero, segundo) in [
+        ("nombres", "primer_nombre", "segundo_nombre"),
+        ("apellidos", "primer_apellido", "segundo_apellido"),
+    ] {
+        if valores[primero].as_str().is_some_and(|texto| !texto.trim().is_empty())
+            || valores[segundo].as_str().is_some_and(|texto| !texto.trim().is_empty())
+        {
+            continue;
+        }
+        let Some(texto) = valores[agregado].as_str().map(str::trim).filter(|t| !t.is_empty()) else { continue };
+        let (inicio, resto) = texto.split_once(char::is_whitespace).unwrap_or((texto, ""));
+        let (inicio, resto) = (inicio.to_owned(), resto.trim().to_owned());
+        valores[primero] = json!(inicio);
+        valores[segundo] = json!(resto);
     }
 }
 
@@ -908,12 +956,19 @@ fn mostrar_formulario(
         .transpose()?;
     let mut valores = perfil(db, cuenta.as_ref().and_then(|cuenta| cuenta.persona))?;
     let identificacion_vinculada = valores["identificacion"].as_str().map(str::to_owned);
+    let mut tipo_fijo = None;
+    let mut titular = false;
     if let Some(cuenta) = &cuenta {
         if valores["nombres"].is_null() {
             valores["nombres"] = json!(cuenta.nombre);
         }
         valores["email"] = json!(cuenta.correo);
         valores["activo"] = json!(cuenta.activo);
+        valores["tipo_usuario"] = json!(if cuenta.administrador { "administrador" } else { "usuario" });
+        titular = crate::modulos::saas::datos::es_titular_empresa(db, sesion.empresa, cuenta.id)?;
+        if tipo_protegido(cuenta, sesion.cuenta.usuario.id, titular) {
+            tipo_fijo = Some(tipo_cuenta(cuenta));
+        }
         if cuenta.foto.is_some() {
             valores["foto_url"] = json!(format!("{RUTA}/{}/foto", cuenta.id));
         }
@@ -924,6 +979,7 @@ fn mostrar_formulario(
             valores["tipo_identificacion"] = json!(tipo);
         }
     }
+    completar_componentes(&mut valores);
     if let Some(datos) = entrada.and_then(Value::as_object) {
         for (campo, valor) in datos {
             if !campo.starts_with("password") && !matches!(campo.as_str(), "foto" | "foto_url") {
@@ -937,16 +993,23 @@ fn mostrar_formulario(
         "Nuevo usuario"
     };
     let permite_estado = cuenta.as_ref().is_none_or(|cuenta| {
-        cuenta.id != sesion.cuenta.usuario.id && (!cuenta.global || sesion.cuenta.es_global())
+        !titular && cuenta.id != sesion.cuenta.usuario.id && (!cuenta.global || sesion.cuenta.es_global())
     });
     if !permite_estado && let Some(cuenta) = &cuenta {
         valores["activo"] = json!(cuenta.activo);
     }
+    let correo_protegido = cuenta.as_ref().is_some_and(|cuenta| !sesion.cuenta.es_global()
+        && (cuenta.global || (titular && cuenta.id != sesion.cuenta.usuario.id)));
+    if correo_protegido && let Some(cuenta) = &cuenta {
+        valores["email"] = json!(cuenta.correo);
+    }
+    valores["correo_protegido"] = json!(correo_protegido);
     let html = formulario_html(
         id,
         &valores,
         identificacion_vinculada.as_deref(),
         permite_estado,
+        tipo_fijo,
         error,
         titulo,
     );
@@ -958,6 +1021,7 @@ fn formulario_html(
     valores: &Value,
     identificacion_vinculada: Option<&str>,
     permite_estado: bool,
+    tipo_fijo: Option<&str>,
     error: Option<&str>,
     titulo: &str,
 ) -> String {
@@ -989,11 +1053,19 @@ fn formulario_html(
             <i class="bi bi-geo-alt" aria-hidden="true"></i> Ubicación</button></div>
         <section id="usuario-generales" role="tabpanel" aria-labelledby="usuario-tab-generales" class="ficha-bloque" data-usuario-panel="generales">
         <h2 class="h6 mb-3"><i class="bi bi-person-vcard me-1" aria-hidden="true"></i> Identificación y acceso</h2>"#);
+    let correo_protegido = if valores["correo_protegido"].as_bool() == Some(true) { " readonly" } else { "" };
     write!(html, r#"<div class="ficha-perfil"><div class="row g-3">
         <div class="col-md-6"><label for="email" class="form-label fw-semibold">Correo electrónico</label>
-        <input id="email" class="form-control" type="email" name="email" maxlength="255" autocomplete="off" aria-describedby="correo-ingreso" required value="{}">
+        <input id="email" class="form-control" type="email" name="email" maxlength="255" autocomplete="off" aria-describedby="correo-ingreso" required value="{}"{correo_protegido}>
         <div id="correo-ingreso" class="form-text">Este correo se usa para iniciar sesión y recuperar la contraseña.</div></div>"#,
         e(valor("email"))).unwrap();
+    if let Some(tipo) = tipo_fijo {
+        write!(html, r#"<label class="col-md-6">Tipo de usuario<input class="form-control" value="{}" readonly></label>"#, e(tipo)).unwrap();
+    } else {
+        let admin = valor("tipo_usuario") == "administrador";
+        write!(html, r#"<label class="col-md-6">Tipo de usuario<select class="form-select" name="tipo_usuario"><option value="usuario"{}>Usuario</option><option value="administrador"{}>Administrador</option></select></label>"#,
+            if admin { "" } else { " selected" }, if admin { " selected" } else { "" }).unwrap();
+    }
     if id.is_none() {
         html.push_str(r#"<label class="col-md-6">Clave temporal<input class="form-control" type="password" autocomplete="new-password" name="password" minlength="12" maxlength="72" required></label>
             <label class="col-md-6">Confirmar clave temporal<input class="form-control" type="password" autocomplete="new-password" name="password_confirmation" minlength="12" maxlength="72" required></label>"#);
@@ -1001,7 +1073,7 @@ fn formulario_html(
     if let Some(identificacion) = identificacion_vinculada {
         write!(html, r#"<label class="col-md-6">Identificación vinculada<input class="form-control" value="{}" readonly></label>"#, e(identificacion)).unwrap();
     } else {
-        html.push_str(r#"<label class="col-md-4">Tipo de identificación<select class="form-select" name="tipo_identificacion" data-select2-nativo><option value="">Seleccionar</option>"#);
+        html.push_str(r#"<label class="col-md-6">Tipo de identificación<select class="form-select" name="tipo_identificacion" data-select2-nativo><option value="">Seleccionar</option>"#);
         for (tipo, _, etiqueta) in TIPOS {
             let seleccionado = if valor("tipo_identificacion") == *tipo {
                 " selected"
@@ -1014,13 +1086,10 @@ fn formulario_html(
             )
             .unwrap();
         }
-        write!(html, r#"</select></label><div class="col-md-4"><label class="form-label" for="usuario-identificacion">Identificación</label>
+        write!(html, r#"</select></label><div class="col-md-6"><label class="form-label" for="usuario-identificacion">Identificación</label>
             <div data-selector-persona="/personas/formularios/usuarios" data-persona-registro="{}"><input class="form-control" id="usuario-identificacion" name="identificacion" maxlength="30" value="{}" autocomplete="off" data-identificacion-persona>
             <div class="list-group mt-1" data-persona-resultados hidden></div><p class="form-text mb-0" data-persona-estado role="status" hidden></p></div></div>"#, id.unwrap_or(0),e(valor("identificacion"))).unwrap();
     }
-    write!(html, r#"<label class="col-md-6">Nombres registrados<input class="form-control" name="nombres" maxlength="255" value="{}"></label>
-        <label class="col-md-6">Apellidos registrados<input class="form-control" name="apellidos" maxlength="100" value="{}"></label>"#,
-        e(valor("nombres")), e(valor("apellidos"))).unwrap();
     let es_direccion = |campo: &str| {
         matches!(
             campo,
@@ -1084,7 +1153,8 @@ fn campos_perfil(html: &mut String, valores: &Value, incluir: impl Fn(&str) -> b
                 "email_contacto" => "email",
                 _ => "text",
             };
-            write!(html, r#"<label class="col-md-6">{etiqueta}<input class="form-control" type="{tipo}" name="{campo}" maxlength="{maximo}" value="{texto}"></label>"#).unwrap();
+            let requerido = if *campo == "primer_nombre" { " required" } else { "" };
+            write!(html, r#"<label class="col-md-6">{etiqueta}<input class="form-control" type="{tipo}" name="{campo}" maxlength="{maximo}" value="{texto}"{requerido}></label>"#).unwrap();
         }
     }
 }
@@ -1112,7 +1182,7 @@ mod pruebas_vista {
         assert!(listado.contains(r#"/usuarios/42/editar" class="dropdown-item d-flex gap-2 align-items-center" data-ajax-open="Editar usuario""#));
         let busqueda_codificada = super::codificar_consulta("prueba");
         assert!(listado.contains(&format!("?q={busqueda_codificada}&amp;page=2")));
-        let nuevo = formulario_html(None, &json!({}), None, true, None, "Nuevo usuario");
+        let nuevo = formulario_html(None, &json!({}), None, true, None, None, "Nuevo usuario");
         assert!(nuevo.contains("data-ajax-form") && nuevo.contains("data-ajax-archivos-json"));
         assert!(nuevo.contains(r#"type="file" id="foto" name="foto""#));
         assert!(
@@ -1120,11 +1190,16 @@ mod pruebas_vista {
         );
         assert!(nuevo.contains(r#"type="hidden" name="activo" value="0""#));
         assert!(nuevo.contains(r#"name="activo" value="1" checked"#));
+        assert!(nuevo.contains(r#"name="tipo_usuario""#));
+        assert!(nuevo.contains(r#"value="administrador""#));
+        assert!(!nuevo.contains("Superadministrador"));
+        assert!(!nuevo.contains("Nombres registrados") && !nuevo.contains("Apellidos registrados"));
         let editar = formulario_html(
             Some(42),
             &json!({"id_ciudad":7,"email":"usuario@example.test"}),
             Some("123"),
             false,
+            Some("Administrador"),
             None,
             "Editar usuario",
         );
@@ -1135,5 +1210,63 @@ mod pruebas_vista {
         );
         assert!(!editar.contains(r#"name="password""#) && !editar.contains(r#"name="activo""#));
         assert!(editar.contains(r#"role="switch" aria-label="Activo" disabled"#));
+        assert!(editar.contains(r#"value="Administrador" readonly"#));
+        assert!(!editar.contains(r#"name="tipo_usuario""#));
+    }
+
+    #[test]
+    fn la_ficha_recupera_los_componentes_de_nombres_anteriores() {
+        let mut perfil = json!({"nombres":"Ana María", "apellidos":"De León Paz", "primer_apellido":"De León", "segundo_apellido":"Paz"});
+        completar_componentes(&mut perfil);
+        assert_eq!(perfil["primer_nombre"], "Ana");
+        assert_eq!(perfil["segundo_nombre"], "María");
+        assert_eq!(perfil["primer_apellido"], "De León");
+        assert_eq!(perfil["segundo_apellido"], "Paz");
+    }
+
+    #[test]
+    #[ignore = "requiere una base PostgreSQL local descartable"]
+    fn el_titular_conserva_el_tipo_y_la_clave_y_asigna_tipos_de_su_empresa() {
+        let perfil = PathBuf::from(std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap());
+        let config = crate::nativo::leer_perfil(&perfil).unwrap();
+        assert_eq!(config["DB_HOST"], "127.0.0.1");
+        assert_eq!(config["DB_DATABASE"], "aitrol_pruebas");
+        let mut db = Conexion::abrir(crate::nativo::configurar_base(&config).unwrap()).unwrap();
+        let (titular, _, _, _) = crate::modulos::rrhh::pruebas::datos(&mut db);
+        let actor = Cuenta::cargar(&mut db, titular).unwrap().unwrap();
+        let empresa = actor.empresa.as_ref().unwrap().id;
+        db.exec_drop("INSERT INTO saas_cuentas (id_usuario,correo_verificado,verificado_at) VALUES (?,?,CURRENT_TIMESTAMP)", (titular, &actor.correo)).unwrap();
+        db.exec_drop("INSERT INTO saas_empresas (id_cuenta,id_empresa,id_usuario_empresa,vence_el) VALUES (?,?,?,CURRENT_DATE + 30)", (titular, empresa, titular)).unwrap();
+        let archivos = ArchivoPath::new(".");
+        let mut datos = json!({"email":actor.correo,"primer_nombre":"Ana","segundo_nombre":"María","primer_apellido":"De León","segundo_apellido":"Paz"});
+        let credenciales = |db: &mut Conexion, id| db.exec_first::<(String, bool, bool, bool), _>(
+            "SELECT password,is_admin,is_admin_global,debe_cambiar_clave FROM users WHERE id=?", (id,),
+        ).unwrap().unwrap();
+        let antes = credenciales(&mut db, titular);
+        persistir(&mut db, &actor, empresa, Some(titular), &datos, archivos, false).unwrap();
+        assert_eq!(credenciales(&mut db, titular), antes);
+        assert_eq!(usuario(&mut db, empresa, titular, false).unwrap().nombre, "Ana María De León Paz");
+
+        datos["email"] = json!(format!("admin-adicional-{empresa}@example.invalid"));
+        datos["password"] = json!("temporal-sintetica-de-prueba");
+        datos["password_confirmation"] = datos["password"].clone();
+        datos["tipo_usuario"] = json!("superadministrador");
+        assert!(matches!(persistir(&mut db, &actor, empresa, None, &datos, archivos, false), Err(Error::Campo("tipo_usuario", _))));
+        datos["tipo_usuario"] = json!("administrador");
+        let (adicional, _) = persistir(&mut db, &actor, empresa, None, &datos, archivos, false).unwrap();
+        let (_, admin, global, pendiente) = credenciales(&mut db, adicional);
+        assert!(admin && !global && pendiente);
+        datos["tipo_usuario"] = json!("usuario");
+        persistir(&mut db, &actor, empresa, Some(adicional), &datos, archivos, false).unwrap();
+        assert!(!credenciales(&mut db, adicional).1);
+        let otro_admin = Cuenta::cargar(&mut db, titular).unwrap().unwrap();
+        datos["tipo_usuario"] = json!("administrador");
+        persistir(&mut db, &otro_admin, empresa, Some(adicional), &datos, archivos, false).unwrap();
+        db.exec_drop("UPDATE users SET debe_cambiar_clave=FALSE WHERE id=?", (adicional,)).unwrap();
+        let otro_admin = Cuenta::cargar(&mut db, adicional).unwrap().unwrap();
+        datos["email"] = json!(actor.correo);
+        datos["tipo_usuario"] = json!("usuario");
+        assert!(matches!(persistir(&mut db, &otro_admin, empresa, Some(titular), &datos, archivos, false), Err(Error::Campo("tipo_usuario", _))));
+        assert_eq!(credenciales(&mut db, titular), antes);
     }
 }

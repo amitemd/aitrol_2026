@@ -2782,5 +2782,15 @@
       "CREATE UNIQUE INDEX crm_campana_oportunidad ON public.crm_actividades USING btree (id_empresa, id_sucursal, clave_campana, id_oportunidad) WHERE (clave_campana IS NOT NULL)",
       "CREATE INDEX crm_campanas_fecha ON public.crm_campanas USING btree (id_empresa, id_sucursal, created_at DESC, clave)"
     ]
+  },
+  {
+    "migracion": "2026_12_29_130000_registrar_emisiones_mensuales_saas",
+    "sentencias": [
+      "CREATE TABLE public.\"saas_emisiones\" (\n    \"id_empresa\" bigint NOT NULL,\n    \"clave_acceso\" character varying(49) NOT NULL,\n    \"mes\" date NOT NULL\n)",
+      "ALTER TABLE public.\"saas_emisiones\" ADD CONSTRAINT \"saas_emisiones_pkey\" PRIMARY KEY (id_empresa, clave_acceso)",
+      "CREATE INDEX saas_emisiones_mes ON public.saas_emisiones USING btree (id_empresa, mes)",
+      "ALTER TABLE public.\"saas_emisiones\" ADD CONSTRAINT \"saas_emisiones_empresa\" FOREIGN KEY (id_empresa) REFERENCES erp_empresas(id) ON DELETE RESTRICT",
+      "WITH envios AS (\n    SELECT d.id_empresa, d.datos_factura->>'clave_acceso' AS clave, c.created_at AS enviado\n    FROM public.saas_empresas s JOIN public.com_documentos d ON d.id_empresa=s.id_empresa\n    JOIN public.com_sri_consultas c ON c.id_empresa=d.id_empresa AND c.id_documento=d.id\n    WHERE c.estado='AUTORIZADO' OR c.respuestas_sri::jsonb @? '$[*] ? (@.servicio == \"RecepcionComprobantesOffline\")'\n    UNION ALL\n    SELECT g.id_empresa, g.clave_acceso, COALESCE(a.created_at,g.updated_at,g.created_at)\n    FROM public.saas_empresas s JOIN public.inv_guias_remision g ON g.id_empresa=s.id_empresa\n    LEFT JOIN public.auditoria_eventos a ON a.id_empresa=g.id_empresa AND a.ruta='inventarios.movimientos.guia.estado'\n      AND a.destino LIKE '%/' || g.id_operacion || '/guia-remision/estado'\n      AND a.evento IN ('Recepción confirmada','Recepción incierta','Devuelto por el SRI','En procesamiento','Autorizado')\n    WHERE g.xml_autorizado IS NOT NULL OR g.respuestas_sri::jsonb @? '$[*] ? (@.servicio == \"RecepcionComprobantesOffline\")'\n)\nINSERT INTO public.saas_emisiones (id_empresa,clave_acceso,mes)\nSELECT id_empresa, clave, DATE_TRUNC('month', MIN(enviado)-INTERVAL '5 hours')::date\nFROM envios WHERE clave ~ '^[0-9]{49}$' AND SUBSTRING(clave,24,1)='2' AND enviado IS NOT NULL\nGROUP BY id_empresa, clave"
+    ]
   }
 ]

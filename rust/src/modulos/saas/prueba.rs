@@ -5,6 +5,9 @@ use crate::{
 
 use super::planes::Condiciones;
 
+pub(crate) const CUPO_USUARIOS: &str = "Alcanzaste el cupo de usuarios activos del plan. Desactiva un usuario o consulta un plan con más cupos en Mis empresas y planes.";
+const CUPO_DOCUMENTOS: &str = "Alcanzaste el cupo mensual de documentos electrónicos del plan. Puedes consultar los documentos existentes. El cupo se renueva el primer día del próximo mes, a la hora de Ecuador.";
+
 pub(crate) struct Prueba {
     pago: u64,
     pub(crate) hasta: String,
@@ -28,7 +31,10 @@ pub(crate) fn activa(db: &mut impl Consulta, empresa: u64) -> mysql::Result<Opti
 }
 
 pub(crate) fn puede_habilitar_usuario(db: &mut impl Consulta, empresa: u64) -> mysql::Result<bool> {
-    let limite = activa(db, empresa)?.and_then(|prueba| prueba.condiciones.usuarios);
+    let limite = match activa(db, empresa)? {
+        Some(prueba) => prueba.condiciones.usuarios,
+        None => super::datos::condiciones_pagadas(db, empresa)?.and_then(|plan| plan.usuarios),
+    };
     let Some(limite) = limite else {
         return Ok(true);
     };
@@ -46,8 +52,14 @@ pub(crate) fn reservar_documento(
     empresa: u64,
     clave: &str,
 ) -> mysql::Result<Result<(), &'static str>> {
-    let Some(prueba) = activa(db, empresa)? else {
+    if !infraestructura::existe(db, "saas_empresas", None)? || db.exec_first::<u64, _>(
+        "SELECT id FROM saas_empresas WHERE id_empresa=? FOR UPDATE",
+        (empresa,),
+    )?.is_none() {
         return Ok(Ok(()));
+    }
+    let Some(prueba) = activa(db, empresa)? else {
+        return reservar_documento_pagado(db, empresa, clave);
     };
     if clave.as_bytes().get(23) != Some(&b'1') {
         return Ok(Err(
@@ -81,6 +93,40 @@ pub(crate) fn reservar_documento(
     db.exec_drop(
         "INSERT INTO saas_prueba_documentos (id_pago,clave_acceso) VALUES (?,?)",
         (prueba.pago, clave),
+    )?;
+    Ok(Ok(()))
+}
+
+fn reservar_documento_pagado(
+    db: &mut impl Consulta,
+    empresa: u64,
+    clave: &str,
+) -> mysql::Result<Result<(), &'static str>> {
+    let Some(plan) = super::datos::condiciones_pagadas(db, empresa)? else {
+        return Ok(Err("El acceso de la empresa está pausado. Consulta el estado de tu suscripción en Mis empresas y planes."));
+    };
+    if clave.as_bytes().get(23) != Some(&b'2') {
+        return Ok(Ok(()));
+    }
+    if db.exec_first::<bool, _>(
+        "SELECT EXISTS(SELECT 1 FROM saas_emisiones WHERE id_empresa=? AND clave_acceso=?)",
+        (empresa, clave),
+    )?.unwrap_or(false) {
+        return Ok(Ok(()));
+    }
+    let mes_actual = "CAST(DATE_TRUNC('month', CURRENT_TIMESTAMP AT TIME ZONE 'America/Guayaquil') AS DATE)";
+    if let Some(limite) = plan.documentos {
+        let emitidos = db.exec_first::<u64, _>(
+            format!("SELECT COUNT(*) FROM saas_emisiones WHERE id_empresa=? AND mes={mes_actual}"),
+            (empresa,),
+        )?.unwrap_or(0);
+        if emitidos >= u64::from(limite) {
+            return Ok(Err(CUPO_DOCUMENTOS));
+        }
+    }
+    db.exec_drop(
+        &format!("INSERT INTO saas_emisiones (id_empresa,clave_acceso,mes) VALUES (?,?,{mes_actual})"),
+        (empresa, clave),
     )?;
     Ok(Ok(()))
 }

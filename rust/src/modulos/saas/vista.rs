@@ -5,7 +5,7 @@ use super::{
 };
 use crate::vista_acceso::{self, escapar as e};
 use axum::response::Html;
-use std::fmt::Write;
+use std::{collections::BTreeMap, fmt::Write};
 
 fn acceso(idioma: &str, titulo: &str, cuerpo: &str) -> Html<String> {
     vista_acceso::pagina(
@@ -152,7 +152,7 @@ pub(super) fn abrir_payphone(idioma: &str, url: &str) -> Html<String> {
     )
 }
 
-pub(super) const SCRIPT_PAGO: &str = r#"<script src="/suscripcion-pago.js?v=confirmacion" defer></script>"#;
+pub(super) const SCRIPT_PAGO: &str = r#"<script src="/suscripcion-pago.js?v=ventana-amplia" defer></script>"#;
 
 fn bloque_payphone(contenido: &str, mensaje: &str) -> String {
     let oculto = if mensaje.is_empty() { " hidden" } else { "" };
@@ -173,7 +173,7 @@ fn periodicidad(meses: u16) -> &'static str {
     if meses == 1 { "mes" } else { "año" }
 }
 
-fn resumen_plan(condiciones: &Condiciones, meses: u16) -> String {
+fn resumen_plan(condiciones: &Condiciones) -> String {
     let usuarios = condiciones.usuarios.map_or_else(
         || "Usuarios sin límite".into(),
         |n| format!("Hasta {n} usuarios"),
@@ -181,23 +181,59 @@ fn resumen_plan(condiciones: &Condiciones, meses: u16) -> String {
     let documentos = match condiciones.documentos {
         None => "Documentos electrónicos sin límite".into(),
         Some(0) => "Sin documentos electrónicos".into(),
-        Some(n) => format!("Hasta {n} documentos electrónicos por {}", periodicidad(meses)),
+        Some(n) => format!("Hasta {n} documentos electrónicos por mes"),
     };
     format!("{usuarios} · {documentos}")
 }
 
-fn mostrar_condiciones(html: &mut String, condiciones: &Condiciones, meses: u16) {
-    write!(html, r#"<p class="small text-body-secondary mb-1">{}</p>"#, resumen_plan(condiciones, meses)).unwrap();
+fn mostrar_condiciones(html: &mut String, condiciones: &Condiciones) {
+    write!(html, r#"<p class="small text-body-secondary mb-1">{}</p>"#, resumen_plan(condiciones)).unwrap();
     mostrar_modulos(html, condiciones);
+}
+
+#[derive(Default)]
+struct Rama<'a> {
+    incluida: bool,
+    hijas: BTreeMap<&'a str, Rama<'a>>,
+}
+
+impl Rama<'_> {
+    fn mostrar_hijas(&self, html: &mut String) {
+        html.push_str(r#"<ul class="suscripcion-arbol">"#);
+        for (nombre, rama) in &self.hijas {
+            let nombre = e(nombre);
+            if rama.hijas.is_empty() {
+                write!(html, "<li>{nombre}</li>").unwrap();
+            } else {
+                write!(html, "<li><details><summary>{nombre}</summary>").unwrap();
+                if rama.incluida {
+                    html.push_str(r#"<p class="small text-body-secondary mb-1">Incluye todas las opciones de este grupo.</p>"#);
+                }
+                rama.mostrar_hijas(html);
+                html.push_str("</details></li>");
+            }
+        }
+        html.push_str("</ul>");
+    }
 }
 
 fn mostrar_modulos(html: &mut String, condiciones: &Condiciones) {
     if let Some(opciones) = &condiciones.opciones {
-        html.push_str(r#"<details class="small mb-2"><summary>Módulos y submódulos incluidos</summary><ul class="mb-0 ps-3">"#);
+        let mut arbol = Rama::default();
         for (_, nombre) in opciones {
-            write!(html, "<li>{}</li>", e(nombre)).unwrap();
+            let mut rama = &mut arbol;
+            for parte in nombre.split(" / ") {
+                rama = rama.hijas.entry(parte).or_default();
+            }
+            rama.incluida = true;
         }
-        html.push_str("</ul></details>");
+        if arbol.hijas.is_empty() {
+            html.push_str(r#"<p class="small text-body-secondary mb-2">Sin módulos adicionales</p>"#);
+            return;
+        }
+        html.push_str(r#"<details class="suscripcion-modulos small mb-2"><summary>Módulos y submódulos incluidos</summary><div class="suscripcion-ramas">"#);
+        arbol.mostrar_hijas(html);
+        html.push_str("</div></details>");
     } else {
         html.push_str(r#"<p class="small text-body-secondary mb-2">Todos los módulos</p>"#);
     }
@@ -230,37 +266,79 @@ pub(super) fn formulario_planes(planes: &[Plan], modo: &str, renovar: Option<u64
     if modo != "live" {
         html.push_str(r#"<p class="small text-body-secondary mb-0">Ambiente de pruebas. Los pagos de prueba no activan la suscripción.</p>"#);
     }
-    html.push_str(r#"<button class="btn btn-primary access-button" type="submit"><i class="bi bi-credit-card me-2" aria-hidden="true"></i>Preparar pago con PayPhone</button></form>"#);
+    html.push_str(r#"<button class="btn btn-primary access-button" type="submit"><i class="bi bi-credit-card me-2" aria-hidden="true"></i>Pagar con PayPhone</button></form>"#);
     bloque_payphone(&html, "")
 }
 
-pub(super) const DOCUMENTO_PAGADOR: &str = r#"<div class="access-field"><label class="form-label fw-semibold" for="documento">Cédula o RUC del pagador</label><input id="documento" name="documento" class="form-control" inputmode="numeric" autocomplete="off" maxlength="13" pattern="[0-9]{10}([0-9]{3})?" required></div>"#;
+pub(super) const DOCUMENTO_PAGADOR: &str = r#"<div class="access-field"><label class="form-label fw-semibold" for="documento">Identificación de quien realiza el pago</label><input id="documento" name="documento" class="form-control" inputmode="numeric" autocomplete="off" maxlength="13" pattern="[0-9]{10}([0-9]{3})?" aria-describedby="documento-ayuda" required><p id="documento-ayuda" class="form-text mb-0">Ingresa la cédula de la persona o el RUC de la empresa que hará el pago.</p></div>"#;
 
 pub(super) fn opciones_planes(planes: &[Plan]) -> String {
+    opciones_planes_con(planes, None)
+}
+
+pub(super) fn opciones_planes_con(planes: &[Plan], seleccion: Option<&str>) -> String {
     let mut html = String::from(r#"<fieldset><legend class="visually-hidden">Planes disponibles</legend><div class="suscripcion-planes">"#);
-    for (i, p) in planes.iter().filter(|p| p.activo).enumerate() {
-        tarjeta_plan(&mut html, p, Some(i == 0));
+    let planes = planes_por_precio(planes);
+    let seleccion = planes.iter().find(|p| Some(p.codigo.as_str()) == seleccion).or_else(|| planes.last());
+    for p in &planes {
+        tarjeta_plan(&mut html, p, Some(seleccion.is_some_and(|plan| plan.codigo == p.codigo)));
     }
     html.push_str("</div></fieldset>");
     html
 }
 
+fn planes_por_precio(planes: &[Plan]) -> Vec<&Plan> {
+    let mut planes: Vec<_> = planes.iter().filter(|plan| plan.activo).collect();
+    planes.sort_by_key(|plan| std::cmp::Reverse(plan.monto));
+    planes
+}
+
 pub(super) fn con_comparacion(pago: &Pago, planes: &[Plan], cobro: String) -> String {
-    let mut alternativas = planes.iter().filter(|p| p.activo && p.codigo != pago.codigo_plan).peekable();
-    if alternativas.peek().is_none() {
+    let alternativas = alternativas_plan(pago, planes, true);
+    if alternativas.is_empty() {
         return cobro;
     }
-    let mut html = format!(r#"<div class="suscripcion-distribucion"><div class="suscripcion-cobro">{cobro}</div>
-        <section class="suscripcion-comparacion" aria-labelledby="suscripcion-otros-planes">
-            <h3 id="suscripcion-otros-planes">Otros planes disponibles</h3><div class="suscripcion-planes">"#);
-    for plan in alternativas {
-        tarjeta_plan(&mut html, plan, None);
+    format!(r#"<div class="suscripcion-distribucion"><div class="suscripcion-cobro">{cobro}</div>{alternativas}</div>"#)
+}
+
+fn alternativas_plan(pago: &Pago, planes: &[Plan], panel: bool) -> String {
+    let mut alternativas = planes_por_precio(planes).into_iter().filter(|p| p.codigo != pago.codigo_plan).peekable();
+    if alternativas.peek().is_none() {
+        return String::new();
     }
-    html.push_str("</div></section></div>");
+    let id = pago.id;
+    let encabezado = if panel { "suscripcion-otros-planes".to_owned() } else { format!("suscripcion-otros-planes-{id}") };
+    let clase = if panel { "suscripcion-comparacion" } else { "mt-3" };
+    let mut html = format!(r#"<section class="{clase}" aria-labelledby="{encabezado}">
+        <h3 id="{encabezado}" class="h6">Otros planes disponibles</h3>"#);
+    let cambiar = pago.modo != "transfer";
+    if cambiar {
+        write!(html, r#"<form method="post" action="/registro/pagos/{id}/cambiar-plan"><p class="small text-body-secondary">Puedes cambiar de plan cuando la orden anterior se haya cerrado sin cobro.</p>"#).unwrap();
+        if panel {
+            html.push_str(r#"<input type="hidden" name="destino" value="panel">"#);
+        }
+    }
+    html.push_str(r#"<div class="suscripcion-planes">"#);
+    for plan in alternativas {
+        tarjeta_plan_con_cambio(&mut html, plan, None, cambiar);
+    }
+    html.push_str("</div>");
+    if cambiar {
+        html.push_str("</form>");
+    }
+    html.push_str("</section>");
     html
 }
 
+pub(super) fn plan_con_pago_en_curso(destino: &str) -> Html<String> {
+    pagina("Cambiar de plan", &format!(r#"<section class="card card-body p-4"><h1 class="h4">La orden de PayPhone sigue abierta</h1><p>Si el pago está en curso, espera su confirmación. Si decidiste cancelarlo, vuelve a elegir el plan cuando PayPhone confirme la cancelación o venza el enlace sin cobro.</p><a class="btn btn-outline-primary align-self-start" href="{}">Volver a los planes</a></section>"#, e(destino)))
+}
+
 fn tarjeta_plan(html: &mut String, plan: &Plan, seleccion: Option<bool>) {
+    tarjeta_plan_con_cambio(html, plan, seleccion, false);
+}
+
+fn tarjeta_plan_con_cambio(html: &mut String, plan: &Plan, seleccion: Option<bool>, cambiar: bool) {
     let nombre = e(plan.condiciones.nombre(plan.meses));
     let periodo = periodicidad(plan.meses);
     html.push_str(r#"<article class="suscripcion-plan border rounded-3 p-3">"#);
@@ -271,27 +349,31 @@ fn tarjeta_plan(html: &mut String, plan: &Plan, seleccion: Option<bool>) {
         write!(html, r#"<h4 class="suscripcion-plan-nombre">{nombre}</h4>"#).unwrap();
     }
     write!(html,r#"<p class="suscripcion-plan-precio"><span>USD</span> <strong>{}</strong> <span>/ {periodo}</span></p>"#, dinero(plan.monto)).unwrap();
-    ficha_plan(html, &plan.condiciones, plan.meses);
+    ficha_plan(html, &plan.condiciones);
+    if cambiar {
+        write!(html, r#"<button class="btn btn-outline-primary btn-sm w-100 mt-2" name="plan" value="{}" aria-label="Cambiar al plan {nombre}">Elegir este plan</button>"#, e(&plan.codigo)).unwrap();
+    }
     html.push_str("</article>");
 }
 
-fn ficha_plan(html: &mut String, condiciones: &Condiciones, meses: u16) {
+fn ficha_plan(html: &mut String, condiciones: &Condiciones) {
     let usuarios = condiciones.usuarios.map_or_else(|| "Sin límite".into(), |n| format!("Hasta {n}"));
     let documentos = match condiciones.documentos {
         None => "Sin límite".into(),
         Some(0) => "0".into(),
-        Some(n) => format!("{n} por {}", periodicidad(meses)),
+        Some(n) => format!("{n} por mes"),
     };
     write!(html,r#"<dl class="suscripcion-cupos"><div><dt><i class="bi bi-people" aria-hidden="true"></i> Usuarios</dt><dd>{usuarios}</dd></div>
         <div><dt><i class="bi bi-file-earmark-text" aria-hidden="true"></i> Documentos electrónicos</dt><dd>{documentos}</dd></div></dl>"#).unwrap();
     mostrar_modulos(html, condiciones);
 }
 
-pub(super) fn pago_pendiente(idioma: &str, p: &Pago, banco: bool) -> Html<String> {
+pub(super) fn pago_pendiente(idioma: &str, p: &Pago, banco: bool, planes: &[Plan]) -> Html<String> {
     let formulario = formulario_pago_pendiente(p);
     let transferencia = super::transferencias::enlace(banco && p.modo != "transfer", None);
+    let alternativas = alternativas_plan(p, planes, false);
     acceso(idioma, "Completa tu pago", &format!(
-        r#"{formulario}{transferencia}<form method="post" action="/logout" class="mt-3"><button class="btn btn-outline-secondary w-100">Cerrar sesión</button></form>{SCRIPT_PAGO}"#,
+        r#"{formulario}{transferencia}{alternativas}<form method="post" action="/logout" class="mt-3"><button class="btn btn-outline-secondary w-100">Cerrar sesión</button></form>{SCRIPT_PAGO}"#,
     ))
 }
 
@@ -300,7 +382,7 @@ pub(super) fn formulario_pago_pendiente(p: &Pago) -> String {
         return r#"<p>Recibimos tu comprobante. La suscripción se activará cuando se confirme el abono.</p>"#.into();
     }
     let mensaje = match p.estado.as_str() {
-        "created" => "Tu orden está lista. Prepara el enlace para abrir PayPhone.",
+        "created" => "Tu orden está lista para pagar con PayPhone.",
         "preparing" | "pending" | "review" => "El pago todavía está pendiente de confirmación.",
         "cerrado_revision" => "La revisión confirmó el cierre sin cobro. Puedes elegir cómo continuar.",
         _ => "",
@@ -312,7 +394,7 @@ pub(super) fn formulario_pago_pendiente(p: &Pago) -> String {
 
 fn acciones_payphone(id: u64, puede_preparar: bool, seguimiento: bool) -> String {
     let preparar = if puede_preparar {
-        format!(r#"<form method="post" action="/registro/pagos/{id}/iniciar" target="_blank" rel="noopener" data-payphone-accion="iniciar"><button class="btn btn-primary w-100 access-button"><i class="bi bi-credit-card me-2" aria-hidden="true"></i>Preparar pago con PayPhone</button></form>"#)
+        format!(r#"<form method="post" action="/registro/pagos/{id}/iniciar" target="_blank" rel="noopener" data-payphone-accion="iniciar"><button class="btn btn-primary w-100 access-button"><i class="bi bi-credit-card me-2" aria-hidden="true"></i>Pagar con PayPhone</button></form>"#)
     } else {
         String::new()
     };
@@ -326,7 +408,7 @@ fn acciones_payphone(id: u64, puede_preparar: bool, seguimiento: bool) -> String
 
 pub(super) fn contenido_pago_payphone(p: &Pago, puede_preparar: bool, reintentar: bool) -> String {
     let mut condiciones = String::new();
-    ficha_plan(&mut condiciones, &p.condiciones, p.meses);
+    ficha_plan(&mut condiciones, &p.condiciones);
     let acciones = if matches!(p.estado.as_str(), "pagado" | "aplicado" | "prueba" | "rejected" | "canceled" | "cerrado_revision" | "cobro_en_revision" | "vencido") {
         String::new()
     } else {
@@ -456,9 +538,13 @@ pub(super) fn panel(
             html.push_str(&bloque_payphone(&acciones_payphone(pago, true, seguimiento), ""));
             let renovacion = empresa.empresa.map(|_| empresa.id);
             html.push_str(&super::transferencias::enlace(banco, renovacion));
+            if let Some(pago) = pagos.iter().find(|p| p.id == pago) {
+                html.push_str(&alternativas_plan(pago, planes, false));
+            }
         } else if let Some(id) = empresa.cerrado_en_revision {
             if let Some(pago) = pagos.iter().find(|p| p.id == id) {
                 html.push_str(&formulario_pago_pendiente(pago));
+                html.push_str(&alternativas_plan(pago, planes, false));
             }
             if empresa.empresa.is_none() {
                 html.push_str(&super::transferencias::enlace(banco, None));
@@ -467,12 +553,8 @@ pub(super) fn panel(
             html.push_str(r#"<a class="btn btn-primary w-100" href="/registro/nueva-empresa">Elegir plan</a>"#);
         } else if empresa.id > 0 && disponible && hay_planes {
             let mut formulario = format!(r#"<form method="post" action="/registro/empresas/{}/renovar" class="d-grid gap-2" target="_blank" rel="noopener" data-payphone-accion="iniciar"><label class="form-label mb-0">{}</label>"#,empresa.id,if empresa.empresa.is_some(){"Renovar o ampliar vigencia"}else{"Completar registro"});
-            for (i, p) in planes.iter().filter(|p| p.activo).enumerate() {
-                write!(formulario,r#"<div class="border rounded p-2"><label class="small"><input type="radio" name="plan" value="{}" required {}> {} · USD {} / {}</label>"#,e(&p.codigo),if i==0{"checked"}else{""},e(p.condiciones.nombre(p.meses)),dinero(p.monto),periodicidad(p.meses)).unwrap();
-                mostrar_condiciones(&mut formulario, &p.condiciones, p.meses);
-                formulario.push_str("</div>");
-            }
-            formulario.push_str(r#"<button class="btn btn-outline-primary w-100">Preparar pago con PayPhone</button></form>"#);
+            formulario.push_str(&opciones_planes(planes));
+            formulario.push_str(r#"<button class="btn btn-outline-primary w-100">Pagar con PayPhone</button></form>"#);
             html.push_str(&bloque_payphone(&formulario, ""));
         }
         if empresa.id > 0 && empresa.empresa.is_some() && empresa.pendiente.is_none() && hay_planes {
@@ -509,7 +591,7 @@ pub(super) fn panel(
             e(p.condiciones.nombre(p.meses)),
         )
         .unwrap();
-        mostrar_condiciones(&mut html, &p.condiciones, p.meses);
+        mostrar_condiciones(&mut html, &p.condiciones);
         write!(html, "</td><td>{}</td><td>{estado}</td><td>", dinero(p.monto)).unwrap();
         if !matches!(
             p.estado.as_str(),
@@ -600,7 +682,7 @@ pub(super) fn planes(
         <div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th scope="col">Plan</th><th scope="col">Precio</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr></thead><tbody>"#).unwrap();
     for p in planes {
         write!(html, "<tr><td><strong>{}</strong>", e(p.condiciones.nombre(p.meses))).unwrap();
-        mostrar_condiciones(&mut html, &p.condiciones, p.meses);
+        mostrar_condiciones(&mut html, &p.condiciones);
         let (estado, clase) = if p.activo { ("Disponible", "success") } else { ("Inactivo", "secondary") };
         write!(html, r#"</td><td class="text-nowrap">USD {} / {}</td><td><span class="badge text-bg-{clase}">{estado}</span></td><td><a class="btn btn-sm btn-outline-primary" href="/registro/planes?editar={}">Editar</a></td></tr>"#,
             dinero(p.monto), periodicidad(p.meses), e(&p.codigo)).unwrap();
@@ -639,8 +721,8 @@ pub(super) fn editar_plan(plan: Option<&Plan>, catalogo: &[Opcion]) -> Html<Stri
         write!(html, r#"<div class="col-md-4"><label class="form-label" for="plan-{campo}">{etiqueta}</label><input id="plan-{campo}" name="{campo}" class="form-control" type="number" min="0" max="10000" step="0.01" value="{}" required></div>"#, dinero(importe)).unwrap();
     }
     for (campo, etiqueta, cantidad, min, max) in [
-        ("usuarios", "Usuarios por empresa", condiciones.usuarios, 1, 100_000),
-        ("documentos", "Documentos electrónicos por vigencia", condiciones.documentos, 0, 10_000_000),
+        ("usuarios", "Usuarios activos por empresa", condiciones.usuarios, 1, 100_000),
+        ("documentos", "Documentos electrónicos por mes", condiciones.documentos, 0, 10_000_000),
     ] {
         write!(html, r#"<div class="col-md-6"><label class="form-label" for="plan-{campo}">{etiqueta}</label><input id="plan-{campo}" name="{campo}" class="form-control" type="number" min="{min}" max="{max}" step="1" placeholder="Sin límite" value="{}"></div>"#,
             cantidad.map_or_else(String::new, |n| n.to_string())).unwrap();
@@ -655,7 +737,7 @@ pub(super) fn editar_plan(plan: Option<&Plan>, catalogo: &[Opcion]) -> Html<Stri
     }
     html.push_str(r#"<p class="small text-body-secondary mt-2">Marca un módulo completo o elige submódulos por separado."#);
     if plan.is_some() {
-        html.push_str(" Al guardar, los cambios se aplicarán a todas las empresas con este plan vigente. Actualiza el panel para verlos.");
+        html.push_str(" Los cambios de módulos se aplican al plan vigente. El precio y los cupos se aplican a los nuevos contratos y renovaciones.");
     }
     html.push_str(r#"</p><div class="row g-2">"#);
     let seleccion = condiciones.opciones.as_deref().unwrap_or_default();
@@ -696,6 +778,28 @@ fn submodulos_plan(html: &mut String, catalogo: &[Opcion], padre: u64, seleccion
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn compara_precios_y_agrupa_los_submodulos_escapando_sus_nombres() {
+        let plan = |codigo: &str, monto, activo| Plan {
+            codigo: codigo.into(), meses: 12, monto, activo, gravado: 0, impuesto: 0,
+            condiciones: Condiciones {
+                nombre: codigo.into(), usuarios: Some(4), documentos: Some(20),
+                opciones: Some(vec![(1, "Compras / Documentos / Facturas".into()),
+                    (2, "Compras / Documentos / Retenciones <prueba>".into())]),
+            },
+        };
+        let planes = [plan("basico", 3000, true), plan("full", 9000, true), plan("archivado", 5000, false)];
+        let html = opciones_planes(&planes);
+
+        assert!(html.find("value=\"full\"").unwrap() < html.find("value=\"basico\"").unwrap());
+        assert!(html.contains("value=\"basico\" required checked"));
+        assert!(!html.contains("archivado"));
+        assert_eq!(html.matches("<summary>Compras</summary>").count(), 2);
+        assert_eq!(html.matches("<summary>Documentos</summary>").count(), 2);
+        assert!(html.contains("Retenciones &lt;prueba&gt;"));
+        assert!(html.contains("20 por mes"));
+    }
 
     #[test]
     fn registro_y_planes_muestran_la_configuracion_real() {

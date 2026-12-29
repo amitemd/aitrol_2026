@@ -432,6 +432,14 @@
     align-items: start;
 }
 
+[data-usuario-form] .ficha-perfil > .row > * {
+    min-width: 0;
+}
+
+[data-usuario-form] .ficha-perfil label > :is(.form-control, .form-select) {
+    margin-top: .25rem;
+}
+
 [data-selector-persona] {
     position: relative;
 }

@@ -1,5 +1,23 @@
 # Estado de la migración
 
+## Cambio de plan y ficha de usuario
+
+En el diálogo de pago y en Mis empresas y planes, las tarjetas permiten elegir otra oferta mientras el cobro anterior siga sin completarse. Rust puede reemplazar una orden que todavía no se ha enviado a la pasarela o cuyo cierre sin cobro se ha comprobado. La orden nueva usa el precio y los cupos de la oferta elegida y se guarda con otra referencia. Si PayPhone mantiene el intento abierto, se pide volver cuando se confirme su resultado. Una transferencia enviada sigue su revisión bancaria.
+
+La ficha nativa muestra primer y segundo nombre y primer y segundo apellido. La edición conserva la contraseña que la persona definió al registrarse. El titular de una empresa SaaS mantiene el tipo Administrador. El alta de cuentas adicionales permite elegir Usuario o Administrador. La API operativa sigue creando cuentas sin privilegios de administración.
+
+Pasaron 191 pruebas ordinarias de Rust. En PostgreSQL 18.7 descartable se verificó la referencia nueva al reemplazar una orden local, el rechazo del cambio con un checkout abierto, la confirmación de pago simulada y la edición del titular con su contraseña intacta. También se verificó la asignación de tipos a cuentas adicionales y el rechazo del tipo Superadministrador.
+
+## Contratación, transferencias y cupos
+
+Las tarjetas de contratación muestran los planes por precio descendente y agrupan sus módulos y submódulos en un árbol desplegable. El campo de identificación explica qué datos debe ingresar quien realiza el pago. PayPhone se abre desde el primer clic en una ventana redimensionable de hasta 880 × 800 píxeles CSS en escritorio o en una pestaña en pantallas pequeñas. La ventana usa el enlace validado por Rust. El panel conserva la comprobación automática de la orden.
+
+El formulario bancario separa la cuenta receptora de la carga del comprobante, admite PDF, JPG o PNG de hasta 5 MB y consulta una orden abierta de PayPhone antes de mostrar la cuenta. El acceso temporal empieza al enviar el comprobante y dura 36 horas de lunes a jueves y 72 horas de viernes a domingo, según la hora de Ecuador. Sin confirmación, al vencer se pausa el acceso operativo y se conserva el panel de solo lectura.
+
+Los cupos contratados se comprueban en Rust para los usuarios activos y para cada clave de acceso enviada a producción en el SRI. La migración nativa agrega `saas_emisiones`, conserva los envíos identificables en el historial y registra las claves por empresa y mes de Ecuador. Los reintentos de la misma clave no duplican el consumo. La consulta de documentos existentes sigue disponible cuando se alcanza el límite.
+
+Pasaron 190 pruebas ordinarias de Rust y tres integraciones en PostgreSQL 18.7 descartable. Se comprobó la actualización de esquema, el registro guiado con confirmación de pago simulada y la transferencia con expiración, aprobación y renovación del cupo mensual. Una prueba con dos eventos de la misma clave a ambos lados del cambio de mes de Ecuador confirmó que el historial registra una sola emisión en el mes original. En Edge local se verificaron la apertura desde el primer clic, la pestaña para pantalla pequeña, el enlace alternativo cuando se bloquea la ventana y el cierre de la ventana si la solicitud falla.
+
 ## Equivalencia del IVA registrado con código interno
 
 El cálculo del IVA reconoce las claves internas con el formato `IVA-` seguido de dígitos cuando el porcentaje registrado coincide con una tarifa general del catálogo. Así, una vigencia de `IVA-001` al 15 % se reconoce como código SRI `4`. Se conserva el registro fiscal original y se muestra el código equivalente en Parámetros fiscales. La consulta respeta la empresa, la fecha y el estado del registro. Una configuración explícita del código SRI tiene prioridad sobre la equivalencia.

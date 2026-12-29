@@ -57,6 +57,10 @@ pub(crate) fn modulos_vigentes(
     if let Some(prueba) = super::prueba::activa(db, empresa)? {
         return Ok(prueba.modulos());
     }
+    Ok(condiciones_pagadas(db, empresa)?.and_then(|condiciones| condiciones.opciones))
+}
+
+pub(super) fn condiciones_pagadas(db: &mut impl Consulta, empresa: u64) -> mysql::Result<Option<Condiciones>> {
     if !existe(db, "saas_pagos", Some("condiciones_plan"))? {
         return Ok(None);
     }
@@ -66,7 +70,7 @@ pub(crate) fn modulos_vigentes(
     );
     // El primer vencimiento identifica el período en curso, incluso si ya se renovó.
     // El pago conserva lo contratado y el catálogo determina los accesos actuales.
-    let (pago, catalogo) = db
+    let condiciones = db
         .exec_first::<(Option<String>, Option<String>), _>(
             format!(
                 "SELECT p.condiciones_plan, plan.condiciones_plan FROM saas_empresas s
@@ -76,11 +80,11 @@ pub(crate) fn modulos_vigentes(
                  ORDER BY p.vence_el, p.id LIMIT 1"
             ),
             (empresa,),
-        )?
-        .unwrap_or_default();
-    Ok(Condiciones::leer(pago.as_deref())
-        .con_modulos_del_catalogo(catalogo.as_deref())
-        .opciones)
+        )?;
+    Ok(condiciones.map(|(pago, catalogo)| {
+        Condiciones::leer(pago.as_deref().or(catalogo.as_deref()))
+            .con_modulos_del_catalogo(catalogo.as_deref())
+    }))
 }
 
 pub(crate) fn es_cuenta(db: &mut impl Consulta, usuario: u64) -> mysql::Result<bool> {
@@ -93,6 +97,16 @@ pub(crate) fn es_cuenta(db: &mut impl Consulta, usuario: u64) -> mysql::Result<b
             (usuario,),
         )?
         .unwrap_or(false))
+}
+
+pub(crate) fn es_titular_empresa(db: &mut impl Consulta, empresa: u64, usuario: u64) -> mysql::Result<bool> {
+    if !existe(db, "saas_empresas", None)? {
+        return Ok(false);
+    }
+    Ok(db.exec_first::<bool, _>(
+        "SELECT EXISTS(SELECT 1 FROM saas_empresas WHERE id_empresa=? AND id_usuario_empresa=?)",
+        (empresa, usuario),
+    )?.unwrap_or(false))
 }
 
 #[derive(Clone, Copy)]
@@ -764,6 +778,18 @@ pub(super) fn enlace_vencido(db: &mut Conexion, remoto: &Confirmacion) -> Result
     Ok(db.exec_first(sql, (vence,))?.unwrap_or(false))
 }
 
+pub(super) fn cerrar_enlace_vencido(db: &mut Conexion, c: &Cuenta, pago: &Pago) -> Result<(), Error> {
+    db.escritura(|db| {
+        db.exec_first::<u64, _>("SELECT id FROM saas_empresas WHERE id=? AND id_cuenta=? FOR UPDATE",
+            (pago.solicitud, c.id))?.ok_or(Error::Prohibido)?;
+        db.exec_drop("UPDATE saas_pagos SET estado='vencido',updated_at=CURRENT_TIMESTAMP
+            WHERE id=? AND id_saas_empresa=? AND id_pago=? AND modo<>'transfer'
+            AND estado IN ('pending','review') AND transaccion IS NULL",
+            (pago.id, pago.solicitud, pago.id_pago.as_deref()))?;
+        Ok(())
+    })
+}
+
 pub(super) fn nuevo_intento_payphone(db: &mut Conexion, c: &Cuenta, anterior: &Pago, vencido_sin_cobro: bool) -> Result<u64, Error> {
     // La misma orden cerrada produce la misma referencia al reintentar una solicitud interrumpida.
     let referencia = format!("{:x}", Sha256::digest(format!("aitrol-reintento-payphone:{}", anterior.referencia)));
@@ -800,6 +826,54 @@ pub(super) fn nuevo_intento_payphone(db: &mut Conexion, c: &Cuenta, anterior: &P
             "INSERT INTO saas_pagos(id_saas_empresa,referencia,plan,meses,monto,gravado,impuesto,correo,modo,documento_pagador,condiciones_plan,created_at,updated_at)
              SELECT id_saas_empresa,?,plan,meses,monto,gravado,impuesto,correo,modo,documento_pagador,condiciones_plan,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP
              FROM saas_pagos WHERE id=?", (&referencia, anterior.id))?)
+    })
+}
+
+pub(super) fn cambiar_plan(
+    db: &mut Conexion,
+    c: &Cuenta,
+    anterior: &Pago,
+    elegido: &str,
+    verificacion: Option<bool>,
+) -> Result<bool, Error> {
+    if anterior.modo == "transfer" {
+        return Err(Error::Campo("Consulta tu transferencia en Mis empresas y planes."));
+    }
+    if elegido == anterior.codigo_plan {
+        return Err(Error::Campo("Elige un plan distinto al de esta orden."));
+    }
+    db.escritura(|db| {
+        db.exec_first::<u64, _>("SELECT id FROM saas_empresas WHERE id=? AND id_cuenta=? FOR UPDATE",
+            (anterior.solicitud, c.id))?.ok_or(Error::Prohibido)?;
+        let (ultimo, plan): (u64, String) = db.exec_first(
+            "SELECT id,plan FROM saas_pagos WHERE id_saas_empresa=? ORDER BY id DESC LIMIT 1",
+            (anterior.solicitud,),
+        )?.ok_or(Error::Prohibido)?;
+        if ultimo != anterior.id {
+            return if plan == elegido { Ok(true) } else {
+                Err(Error::Campo("Ya existe otra orden. Consulta el plan seleccionado en Mis empresas y planes."))
+            };
+        }
+        let (estado, id_pago, transaccion, ultima, documento): (String, Option<String>, Option<u64>, u64, Option<String>) = db.exec_first(
+            "SELECT estado,id_pago,transaccion,ultima_consulta,documento_pagador FROM saas_pagos WHERE id=? FOR UPDATE",
+            (anterior.id,),
+        )?.ok_or(Error::Prohibido)?;
+        let sin_iniciar = estado == "pendiente" && id_pago.is_none() && transaccion.is_none() && ultima == 0;
+        let vencido = verificacion == Some(true) && matches!(estado.as_str(), "pending" | "review")
+            && transaccion.is_none() && id_pago.is_some() && id_pago == anterior.id_pago;
+        let cerrado = (verificacion.is_some() && matches!(estado.as_str(), "cerrado_revision" | "vencido"))
+            || (matches!(estado.as_str(), "canceled" | "rejected") && id_pago.is_some());
+        if !sin_iniciar && !vencido && !cerrado {
+            return Ok(false);
+        }
+        if sin_iniciar || vencido {
+            db.exec_drop("UPDATE saas_pagos SET estado='vencido',updated_at=CURRENT_TIMESTAMP WHERE id=?", (anterior.id,))?;
+        }
+        let nuevo = nuevo_pago(db, c, anterior.solicitud, elegido, &anterior.modo, documento.as_deref())?;
+        if nuevo <= anterior.id {
+            return Err(Error::Campo("Hay otra orden en curso. Consulta su estado antes de cambiar de plan."));
+        }
+        Ok(true)
     })
 }
 

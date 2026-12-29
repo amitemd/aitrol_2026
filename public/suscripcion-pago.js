@@ -8,14 +8,29 @@
 
     function dimensionesVentana() {
         const { availWidth, availHeight, availLeft, availTop } = window.screen;
-        if (availWidth < 640 || availHeight < 540 || window.matchMedia("(pointer: coarse)").matches) return "";
-        const ancho = Math.min(720, availWidth - 32);
-        const alto = Math.min(800, availHeight - 56);
+        if (availWidth < 800 || availHeight < 680 || window.matchMedia("(pointer: coarse)").matches) return "";
+        const ancho = Math.min(880, availWidth - 32);
+        const alto = Math.min(800, availHeight - 40);
         const x = Math.round(availLeft == null
             ? window.screenX + (window.outerWidth - ancho) / 2 : availLeft + (availWidth - ancho) / 2);
         const y = Math.round(availTop == null
             ? window.screenY + (window.outerHeight - alto) / 2 : availTop + (availHeight - alto) / 2);
         return `popup=yes,resizable=yes,scrollbars=yes,width=${ancho},height=${alto},left=${x},top=${y}`;
+    }
+
+    function reservarVentana() {
+        let ventana;
+        try {
+            ventana = window.open("about:blank", "_blank", dimensionesVentana());
+            if (!ventana) return null;
+            ventana.opener = null;
+            ventana.document.title = "PayPhone · Aitrol";
+            ventana.document.body.textContent = "Abriendo el pago en PayPhone…";
+            return ventana;
+        } catch {
+            ventana?.close();
+            return null;
+        }
     }
 
     function mostrarMensaje(bloque, texto, error = false) {
@@ -47,17 +62,26 @@
 
     document.addEventListener("click", (evento) => {
         if (evento.defaultPrevented || evento.button !== 0 || evento.ctrlKey || evento.metaKey || evento.shiftKey || evento.altKey) return;
+        const transferencia = evento.target.closest("a[data-plan-transferencia]");
+        if (transferencia) {
+            const contexto = transferencia.closest("dialog, .access-card, main");
+            const plan = contexto?.querySelector('input[name="plan"]:checked');
+            if (plan) {
+                const destino = new URL(transferencia.href);
+                destino.searchParams.set("plan", plan.value);
+                transferencia.href = destino.href;
+            }
+        }
         const enlace = evento.target.closest("a[data-payphone-abrir]");
         if (!enlace) return;
-        const dimensiones = dimensionesVentana();
-        if (!dimensiones) return;
+        if (!dimensionesVentana()) return;
+        const ventana = reservarVentana();
+        if (!ventana) return;
         try {
-            const ventana = window.open(enlace.href, "_blank", dimensiones);
-            if (!ventana) return;
+            ventana.location.replace(enlace.href);
             evento.preventDefault();
-            ventana.opener = null;
         } catch {
-            // El enlace directo conserva su apertura normal si el navegador rechaza la ventana.
+            ventana.close();
         }
     });
 
@@ -69,6 +93,8 @@
 
         const datos = new URLSearchParams(new FormData(formulario));
         const accion = formulario.dataset.payphoneAccion;
+        const ventana = !automatica && accion !== "consultar" ? reservarVentana() : null;
+        let abrioPayPhone = false;
         const botones = automatica ? [] : [...bloque.querySelectorAll("form[data-payphone-accion] button:not([disabled])")];
         solicitudes.add(bloque);
         ultimasConsultas.set(bloque, ahora);
@@ -77,7 +103,7 @@
             botones.forEach((boton) => { boton.disabled = true; });
             mostrarDestino(bloque, null);
             const mensajes = {
-                iniciar: "Preparando el enlace de PayPhone…",
+                iniciar: "Abriendo PayPhone…",
                 consultar: "Comprobando el pago…",
                 reintentar: "Verificando el intento anterior…",
             };
@@ -118,7 +144,17 @@
                 const preparar = contenido.querySelector('[data-payphone-accion="iniciar"]');
                 if (preparar) preparar.hidden = true;
                 mostrarDestino(bloque, { url: resultado.enlace, etiqueta: "Abrir PayPhone" }, true);
-                mostrarMensaje(bloque, "Tu enlace está listo. Selecciona Abrir PayPhone para pagar.");
+                if (ventana && !ventana.closed) {
+                    try {
+                        ventana.location.replace(resultado.enlace);
+                        abrioPayPhone = true;
+                    } catch {
+                        // El botón sigue disponible si el navegador impide navegar la ventana.
+                    }
+                }
+                mostrarMensaje(bloque, abrioPayPhone
+                    ? "Completa el pago en la ventana de PayPhone. Aquí comprobaremos su estado."
+                    : "Selecciona Abrir PayPhone para continuar con el pago.");
             } else {
                 mostrarMensaje(bloque, resultado.mensaje);
                 mostrarDestino(bloque, resultado.siguiente);
@@ -126,6 +162,7 @@
         } catch {
             if (!automatica) mostrarMensaje(bloque, "No se pudo consultar esta orden. Inténtalo otra vez.", true);
         } finally {
+            if (ventana && !abrioPayPhone) ventana.close();
             botones.forEach((boton) => { boton.disabled = false; });
             bloque.removeAttribute("aria-busy");
             solicitudes.delete(bloque);
@@ -149,5 +186,4 @@
     document.addEventListener("visibilitychange", revisarPagos);
     window.addEventListener("focus", revisarPagos);
     window.setInterval(revisarPagos, intervaloSeguimiento);
-    revisarPagos();
 })();

@@ -11,7 +11,7 @@ mod vista;
 pub(crate) use previsualizacion::{limitar_operacion, panel_previo};
 pub(crate) use bancos::RUTA as RUTA_CUENTA_RECEPTORA;
 pub(crate) const RUTA_PLANES: &str = "/registro/planes";
-pub(crate) const ESTILOS_SUSCRIPCION: &str = r#"<link rel="stylesheet" href="/suscripcion-panel.css?v=planes">"#;
+pub(crate) const ESTILOS_SUSCRIPCION: &str = r#"<link rel="stylesheet" href="/suscripcion-panel.css?v=arbol-planes">"#;
 
 use std::collections::HashMap;
 
@@ -117,6 +117,7 @@ pub(crate) fn rutas() -> Router<Estado> {
         .route("/registro/pagos/{id}/iniciar", post(iniciar_pago))
         .route("/registro/pagos/{id}/consultar", post(consultar_pago))
         .route("/registro/pagos/{id}/reintentar", post(reintentar_pago))
+        .route("/registro/pagos/{id}/cambiar-plan", post(cambiar_plan))
         .route("/registro/resultado", get(resultado))
         .merge(bancos::rutas())
         .merge(transferencias::rutas())
@@ -349,7 +350,7 @@ async fn formulario_empresa(State(estado): State<Estado>, h: HeaderMap) -> Respo
             .filter(|e| e.empresa.is_none())
             .find_map(|e| e.pendiente.or(e.cerrado_en_revision))
         {
-            return Ok(vista::pago_pendiente(idioma, &datos::pago(db, c, id)?, banco).into_response());
+            return Ok(vista::pago_pendiente(idioma, &datos::pago(db, c, id)?, banco, &datos::planes(db)?).into_response());
         }
         if !estado.registro.disponible() {
             if banco {
@@ -595,6 +596,32 @@ async fn reintentar_pago(State(estado): State<Estado>, h: HeaderMap, Path(id): P
         Ok(procesar_pago(db, c, estado, nuevo, true)?.responder(idioma, true, json))
     })
     .await
+}
+
+async fn cambiar_plan(State(estado): State<Estado>, h: HeaderMap, Path(id): Path<u64>, req: Request) -> Response {
+    if let Err(r) = origen(&estado, &h) {
+        return r;
+    }
+    let formulario = match nativo::datos_web(req).await {
+        Ok(datos) => datos,
+        Err(r) => return r,
+    };
+    atender(estado, h, true, move |db, c, estado, idioma| {
+        let destino = if formulario.get("destino").is_some_and(|v| v == "panel") { "/" } else { RUTA };
+        let elegido = formulario.get("plan").map_or("", String::as_str);
+        let pago = datos::pago(db, c, id)?;
+        if datos::cambiar_plan(db, c, &pago, elegido, None)? {
+            return Ok(Redirect::to(destino).into_response());
+        }
+        let anterior = procesar_pago(db, c, estado, id, false)?;
+        if matches!(anterior.pago.estado.as_str(), "pagado" | "aplicado") {
+            return Ok(anterior.responder(idioma, false, false));
+        }
+        if datos::cambiar_plan(db, c, &anterior.pago, elegido, Some(anterior.vencido_sin_cobro))? {
+            return Ok(Redirect::to(destino).into_response());
+        }
+        Ok((StatusCode::CONFLICT, vista::plan_con_pago_en_curso(destino)).into_response())
+    }).await
 }
 
 struct ResultadoPago {
@@ -1421,6 +1448,24 @@ mod pruebas {
         let selector = String::from_utf8_lossy(&selector);
         assert_eq!(selector.matches("type=\"radio\" name=\"plan\"").count(), 3);
         assert!(!selector.contains("Plan archivado"));
+        let cuenta = datos::cuenta(&mut db, titular).unwrap();
+        let ofertas = datos::planes(&mut db).unwrap();
+        let alternativa = ofertas.iter().find(|p| p.condiciones.nombre == "Crecimiento anual").unwrap();
+        let seleccionado = datos::solicitar_compra(&mut db, &cuenta, &HashMap::from([
+            ("plan".into(), alternativa.codigo.clone()),
+            ("documento".into(), "0923456789".into()),
+        ]), "live").unwrap();
+        let anterior = datos::pago(&mut db, &cuenta, seleccionado).unwrap();
+        let respuesta = cambiar_plan(State(estado.clone()), h.clone(), Path(seleccionado),
+            form(format!("plan={codigo_plan}&destino=panel"))).await;
+        assert_eq!(respuesta.status(), StatusCode::SEE_OTHER);
+        assert_eq!(respuesta.headers()[header::LOCATION], "/");
+        let historial = datos::historial(&mut db, &cuenta).unwrap();
+        assert_eq!(historial.len(), 2);
+        assert_eq!(historial[1].estado, "vencido");
+        assert_eq!(historial[0].codigo_plan, codigo_plan);
+        assert_ne!(historial[0].referencia, anterior.referencia);
+        assert!(orden.lock().unwrap().is_empty());
         let pago = nueva_empresa(
             State(estado.clone()),
             h.clone(),
@@ -1455,6 +1500,11 @@ mod pruebas {
         assert_eq!(p.condiciones.documentos, Some(200));
         assert_eq!(p.condiciones.opciones.unwrap()[0].0, opcion.id);
         let id = p.id;
+        db.exec_drop("UPDATE saas_pagos SET ultima_consulta=0 WHERE id=?", (id,)).unwrap();
+        let bloqueado = cambiar_plan(State(estado.clone()), h.clone(), Path(id),
+            form(format!("plan={}&destino=panel", alternativa.codigo))).await;
+        assert_eq!(bloqueado.status(), StatusCode::CONFLICT);
+        assert_eq!(datos::historial(&mut db, &cuenta).unwrap().len(), 2);
         let pantalla = nativo::pagina(State(estado.clone()), h.clone()).await;
         assert_eq!(pantalla.status(), StatusCode::OK);
         let pendiente = String::from_utf8(to_bytes(pantalla.into_body(), 150_000).await.unwrap().to_vec()).unwrap();
@@ -1467,12 +1517,12 @@ mod pruebas {
         assert!(pendiente.contains(&format!("action=\"/registro/pagos/{id}/consultar\"")));
         let comparacion = pendiente.split_once("id=\"suscripcion-otros-planes\"").unwrap().1
             .split_once("</section></div>").unwrap().0;
-        for esperado in ["Crecimiento anual", "Equipo anual", "Hasta 12", "4800 por año", "Sin límite", "<dd>0</dd>", excluida.nombre.as_str()] {
+        for esperado in ["Crecimiento anual", "Equipo anual", "Hasta 12", "4800 por mes", "Sin límite", "<dd>0</dd>", excluida.nombre.as_str()] {
             assert!(comparacion.contains(esperado), "{esperado}");
         }
         assert_eq!(comparacion.matches("<article ").count(), 2);
         assert!(!comparacion.contains("Profesional actualizado") && !comparacion.contains("Plan archivado"));
-        assert!(!comparacion.contains("name=\"plan\""));
+        assert!(comparacion.contains(&format!("/registro/pagos/{id}/cambiar-plan")));
         let lateral = pendiente.split_once("<aside class=\"app-sidebar").unwrap().1
             .split_once("</aside>").unwrap().0;
         assert!(lateral.contains(&opcion.nombre) && lateral.contains(&modulo.nombre));
@@ -1518,7 +1568,7 @@ mod pruebas {
         let pendiente = leer_pago(reintentar_pago(State(estado.clone()), h_pago.clone(), Path(id)).await).await;
         assert_eq!(pendiente["estado"], "pending");
         assert!(pendiente["enlace"].is_null());
-        assert_eq!(datos::historial(&mut db, &cuenta).unwrap().len(), 1);
+        assert_eq!(datos::historial(&mut db, &cuenta).unwrap().len(), 2);
 
         let revision = revision_payphone::rutas().with_state(estado.clone()).into_service();
         let buscar = |cabeceras: &HeaderMap| {
@@ -1565,7 +1615,7 @@ mod pruebas {
         let creado = leer_pago(reintentar_pago(State(estado.clone()), h_pago.clone(), Path(id)).await).await;
         assert_eq!(creado["enlace"], "https://registro.example.invalid/pay/00000000000000000000000000000008");
         let pagos = datos::historial(&mut db, &cuenta).unwrap();
-        assert_eq!(pagos.len(), 2);
+        assert_eq!(pagos.len(), 3);
         assert_eq!(pagos[1].estado, "vencido");
         let nuevo = &pagos[0];
         assert_ne!(nuevo.id, id);

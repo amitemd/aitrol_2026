@@ -223,6 +223,11 @@ pub(super) fn crear_profesional(
         .map_err(|_| Error::Base)?
         .format_for_version(bcrypt::Version::TwoY);
     db.escritura(|db| {
+        db.exec_first::<u64, _>("SELECT id FROM erp_empresas WHERE id=? FOR UPDATE", (empresa,))?
+            .ok_or(Error::Base)?;
+        if !crate::modulos::saas::prueba::puede_habilitar_usuario(db, empresa)? {
+            return Err(Error::Campo(crate::modulos::saas::prueba::CUPO_USUARIOS));
+        }
         let especialidad = id_especialidad(db, empresa, form)?;
         let id = insertar_nuevo(db,
             "INSERT INTO users (id_empresa, name, email, password, id_especialidad_ambulatoria, activo, is_admin, is_admin_global, debe_cambiar_clave, created_at, updated_at)

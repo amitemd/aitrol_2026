@@ -66,6 +66,17 @@
 
         function cargarDatos(persona) {
             const { identificacion, id_ciudad, tipo_identificacion, origen, registro, ...datos } = persona;
+            if (formulario.matches('[data-usuario-form]')) {
+                for (const [agregado, primero, segundo] of [
+                    ['nombres', 'primer_nombre', 'segundo_nombre'],
+                    ['apellidos', 'primer_apellido', 'segundo_apellido'],
+                ]) {
+                    if (datos[primero] || datos[segundo] || !datos[agregado]?.trim()) continue;
+                    const [inicio, ...resto] = datos[agregado].trim().split(/\s+/);
+                    datos[primero] = inicio;
+                    datos[segundo] = resto.join(' ');
+                }
+            }
             if (formulario.elements.namedItem('email_contacto')) {
                 datos.email_contacto = datos.email;
                 delete datos.email;

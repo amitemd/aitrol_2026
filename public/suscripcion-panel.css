@@ -247,6 +247,49 @@ html:has(.suscripcion-dialogo:modal) {
     overflow-wrap: anywhere;
 }
 
+.suscripcion-modulos .suscripcion-ramas {
+    max-block-size: 13rem;
+    overflow: auto;
+    overscroll-behavior: contain;
+    margin-block-start: .35rem;
+}
+
+.suscripcion-arbol {
+    list-style: none;
+    margin: 0 0 0 .25rem;
+    padding-inline-start: .8rem;
+    border-inline-start: 1px solid var(--aitrol-border, #91a8c5);
+}
+
+.suscripcion-arbol li {
+    position: relative;
+    padding-block: .2rem;
+}
+
+.suscripcion-arbol li::before {
+    content: "";
+    position: absolute;
+    inline-size: .55rem;
+    inset-inline-start: -.8rem;
+    inset-block-start: .9em;
+    border-block-start: 1px solid var(--aitrol-border, #91a8c5);
+}
+
+.suscripcion-arbol details > summary {
+    padding-block: 0;
+    font-weight: 600;
+}
+
+.suscripcion-transferencia {
+    max-inline-size: 72rem;
+    margin-inline: auto;
+}
+
+.suscripcion-transferencia input[type="file"] {
+    padding: .75rem;
+    border-style: dashed;
+}
+
 @media (max-width: 50rem) {
     .suscripcion-distribucion { grid-template-columns: minmax(0, 1fr); }
     .suscripcion-comparacion {

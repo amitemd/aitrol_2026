@@ -21,11 +21,12 @@ use super::{Error, RUTA, atender, bancos, datos, origen, vista};
 
 const RUTA_TRANSFERENCIA: &str = "/registro/transferencia";
 const REVISION: &str = "/registro/transferencias/revision";
-const MAX_COMPROBANTE: usize = 2 * 1024 * 1024;
+const MAX_COMPROBANTE: usize = 5 * 1024 * 1024;
 
 pub(super) fn rutas() -> Router<Estado> {
     Router::new()
         .route(RUTA_TRANSFERENCIA, get(formulario).post(registrar))
+        .route("/registro/transferencia/comprobar/{id}", post(comprobar_payphone))
         .route(REVISION, get(revision))
         .route(
             "/registro/transferencias/{id}/comprobante",
@@ -40,7 +41,7 @@ pub(super) fn enlace(banco: bool, solicitud: Option<u64>) -> String {
     }
     let consulta = solicitud.map_or_else(String::new, |id| format!("?empresa={id}"));
     format!(
-        r#"<a class="btn btn-outline-primary w-100 mt-2" href="{RUTA_TRANSFERENCIA}{consulta}"><i class="bi bi-bank me-2" aria-hidden="true"></i>Pagar por transferencia o depósito</a>"#
+        r#"<a class="btn btn-outline-primary w-100 mt-2" href="{RUTA_TRANSFERENCIA}{consulta}" data-plan-transferencia><i class="bi bi-bank me-2" aria-hidden="true"></i>Pagar por transferencia o depósito</a>"#
     )
 }
 
@@ -70,17 +71,21 @@ async fn formulario(
             if pago.modo == "transfer" {
                 return Ok(Redirect::to("/").into_response());
             }
-            let volver = if solicitud.is_some() { RUTA } else { "/" };
-            let aviso = format!(r#"<div class="card card-body"><h1 class="h4">Transferencia o depósito</h1>
-                <p>Hay una orden de PayPhone abierta para esta empresa. Comprueba su estado antes de hacer un abono bancario.</p>
-                <p class="text-body-secondary">Si el enlace venció y el pago sigue pendiente, comparte la orden <strong>#{id}</strong> con el administrador. Cuando se confirme el cierre, vuelve a abrir esta opción para ver la cuenta receptora.</p>
-                <a class="btn btn-primary align-self-start" href="{volver}">Volver a comprobar el pago</a></div>"#);
+            let mensaje = if filtros.contains_key("pendiente") {
+                "PayPhone aún muestra esta orden como pendiente. Cuando confirme el cierre sin cobro, podrás consultar los datos bancarios."
+            } else {
+                "Hay un intento de pago con PayPhone. Comprueba su estado para continuar."
+            };
+            let aviso = format!(r#"<section class="card card-body suscripcion-transferencia p-4"><h1 class="h4">Transferencia o depósito</h1>
+                <p role="status">{mensaje}</p><p class="small text-body-secondary">Orden Aitrol #{id}</p>
+                <form method="post" action="{RUTA_TRANSFERENCIA}/comprobar/{id}" class="d-flex flex-wrap gap-2"><button class="btn btn-primary">Comprobar estado en PayPhone</button><a class="btn btn-outline-secondary" href="/">Volver al panel</a></form></section>"#);
             return Ok(pagina_bancaria(&aviso));
         }
-        let mut html = format!(r#"<div class="row g-4"><section class="col-lg-5"><div class="card card-body h-100"><h2 class="h5">Cuenta receptora</h2><dl class="mb-2">
+        let mut html = format!(r#"<div class="suscripcion-transferencia"><header class="d-flex align-items-center justify-content-between gap-3 mb-3"><h1 class="h3 mb-0">Transferencia o depósito</h1><a class="btn btn-outline-secondary" href="/">Volver al panel</a></header>
+            <div class="row g-3"><section class="col-lg-4"><div class="card card-body p-4 h-100"><h2 class="h5"><i class="bi bi-bank me-2" aria-hidden="true"></i>Cuenta receptora</h2><dl class="mb-3">
             <dt>Banco</dt><dd>{}</dd><dt>Titular</dt><dd>{}</dd><dt>Tipo de cuenta</dt><dd>{}</dd><dt>Número de cuenta</dt><dd class="font-monospace">{}</dd></dl>
-            <p class="mb-0 text-body-secondary">Transfiere o deposita el valor total del plan y conserva el comprobante. Al enviarlo podrás usar el plan durante 36 horas, o 72 si lo envías un viernes, según la hora de Ecuador.</p></div></section>
-            <section class="col-lg-7"><div class="card card-body"><h2 class="h5">Registrar transferencia o depósito</h2><form method="post" action="{RUTA_TRANSFERENCIA}" enctype="multipart/form-data" class="d-grid gap-3">
+            <p>Transfiere o deposita el total del plan que elijas y guarda tu comprobante.</p><p class="small text-body-secondary mb-0">Al enviarlo, tienes acceso temporal mientras revisamos el abono. Dura 36 horas de lunes a jueves y 72 horas de viernes a domingo, según la hora de Ecuador. Si vence, el acceso operativo se pausa hasta confirmar el pago.</p></div></section>
+            <section class="col-lg-8"><div class="card card-body p-4"><h2 class="h5">Envía tu comprobante</h2><form method="post" action="{RUTA_TRANSFERENCIA}" enctype="multipart/form-data" class="d-grid gap-3">
             <input type="hidden" name="banco_receptor" value="{}">"#,
             e(&banco.nombre), e(&banco.titular), e(&banco.tipo), e(&banco.numero), banco.id);
         if let Some(id) = solicitud {
@@ -90,14 +95,41 @@ async fn formulario(
         if !planes.iter().any(|p| p.activo) {
             return Err(Error::Campo("Todavía no hay planes disponibles."));
         }
-        html.push_str(&vista::opciones_planes(&planes));
+        html.push_str(&vista::opciones_planes_con(&planes, filtros.get("plan").map(String::as_str)));
         if solicitud.is_none() {
             html.push_str(vista::DOCUMENTO_PAGADOR);
         }
-        html.push_str(r#"<div><label class="form-label" for="referencia-banco">Referencia de transferencia o número de depósito</label><input class="form-control" id="referencia-banco" name="referencia" required maxlength="80"></div>
-            <div><label class="form-label" for="comprobante-banco">Comprobante bancario</label><input class="form-control" type="file" id="comprobante-banco" name="comprobante" accept="application/pdf,image/jpeg,image/png" aria-describedby="formato-banco" required><p id="formato-banco" class="form-text mb-0">PDF, JPG o PNG de hasta 2 MB.</p></div>
-            <button class="btn btn-primary" type="submit">Enviar comprobante</button></form></div></section></div><a class="btn btn-outline-secondary mt-3" href="/">Volver al panel</a>"#);
+        html.push_str(r#"<div><label class="form-label" for="referencia-banco">Número de referencia del comprobante</label><input class="form-control" id="referencia-banco" name="referencia" required minlength="3" maxlength="80" aria-describedby="referencia-ayuda"><p id="referencia-ayuda" class="form-text mb-0">Busca el número de operación o depósito en el recibo de tu banco.</p></div>
+            <div><label class="form-label" for="comprobante-banco">Adjunta el PDF o una foto del recibo</label><input class="form-control" type="file" id="comprobante-banco" name="comprobante" accept="application/pdf,image/jpeg,image/png" aria-describedby="formato-banco" required><p id="formato-banco" class="form-text mb-0">PDF, JPG o PNG de hasta 5 MB. Comprueba que el importe y la referencia sean legibles.</p></div>
+            <button class="btn btn-primary" type="submit"><i class="bi bi-cloud-arrow-up me-2" aria-hidden="true"></i>Enviar comprobante para revisión</button></form></div></section></div></div>"#);
         Ok(pagina_bancaria(&html))
+    }).await
+}
+
+async fn comprobar_payphone(State(estado): State<Estado>, h: HeaderMap, Path(id): Path<u64>) -> Response {
+    if let Err(respuesta) = origen(&estado, &h) {
+        return respuesta;
+    }
+    atender(estado, h, true, move |db, c, estado, _| {
+        let resultado = super::procesar_pago(db, c, estado, id, false)?;
+        let pago = resultado.pago;
+        let destino = match pago.estado.as_str() {
+            "pagado" => format!("/registro/completar/{id}"),
+            "aplicado" => RUTA.to_owned(),
+            estado => {
+                if resultado.vencido_sin_cobro {
+                    datos::cerrar_enlace_vencido(db, c, &pago)?;
+                }
+                let empresa = if empresa_para_transferir(db, c, pago.solicitud).is_ok() {
+                    format!("&empresa={}", pago.solicitud)
+                } else {
+                    String::new()
+                };
+                let pendiente = !resultado.vencido_sin_cobro && matches!(estado, "pendiente" | "created" | "pending" | "review" | "preparing");
+                format!("{RUTA_TRANSFERENCIA}?plan={}{empresa}{}", pago.codigo_plan, if pendiente { "&pendiente=1" } else { "" })
+            }
+        };
+        Ok(Redirect::to(&destino).into_response())
     }).await
 }
 
@@ -127,7 +159,7 @@ async fn registrar(State(estado): State<Estado>, h: HeaderMap, req: Request) -> 
     let Ok(bytes) = to_bytes(req.into_body(), MAX_COMPROBANTE + 12_000).await else {
         return (
             StatusCode::PAYLOAD_TOO_LARGE,
-            vista::aviso(idioma, "El comprobante supera 2 MB."),
+            vista::aviso(idioma, "El comprobante supera 5 MB."),
         )
             .into_response();
     };
@@ -152,7 +184,7 @@ async fn registrar(State(estado): State<Estado>, h: HeaderMap, req: Request) -> 
             .decode(comprobante)
             .map_err(|_| Error::Campo("El comprobante no es válido."))?;
         if archivo.len() > MAX_COMPROBANTE || formato(&archivo).is_none() {
-            return Err(Error::Campo("Adjunta un PDF, JPG o PNG de hasta 2 MB."));
+            return Err(Error::Campo("Adjunta un PDF, JPG o PNG de hasta 5 MB."));
         }
         let (id, registrada) = guardar_transferencia(db, c, &d, comprobante)?;
         let destino = if registrada {
@@ -185,7 +217,7 @@ fn empresa_para_transferir(db: &mut Conexion, c: &datos::Cuenta, id: u64) -> Res
 }
 
 fn horas_prueba(dia_iso: u64) -> u64 {
-    if dia_iso == 5 { 72 } else { 36 }
+    if (5..=7).contains(&dia_iso) { 72 } else { 36 }
 }
 
 fn guardar_transferencia(
@@ -357,9 +389,9 @@ mod pruebas {
     use super::*;
 
     #[test]
-    fn solo_el_viernes_duplica_el_plazo() {
-        for dia in 1..=7 {
-            assert_eq!(horas_prueba(dia), if dia == 5 { 72 } else { 36 });
+    fn de_viernes_a_domingo_la_revision_tiene_72_horas() {
+        for (dia, horas) in [36, 36, 36, 36, 72, 72, 72].into_iter().enumerate() {
+            assert_eq!(horas_prueba(dia as u64 + 1), horas);
         }
     }
 
@@ -488,7 +520,8 @@ mod pruebas {
         )
         .unwrap();
         assert!(html.contains("0000123456"));
-        assert!(html.contains("Referencia de transferencia o número de depósito"));
+        assert!(html.contains("Número de referencia del comprobante"));
+        assert!(html.contains("PDF, JPG o PNG de hasta 5 MB"));
         assert!(html.contains(&format!(r#"name="banco_receptor" value="{}""#, banco.id)));
         let datos_transferencia: HashMap<String, String> = HashMap::from([
             ("plan".into(), codigo),
@@ -504,7 +537,7 @@ mod pruebas {
         assert_eq!(bloqueo.status(), StatusCode::OK);
         let bloqueo = to_bytes(bloqueo.into_body(), 100_000).await.unwrap();
         let bloqueo = String::from_utf8_lossy(&bloqueo);
-        assert!(bloqueo.contains("Hay una orden de PayPhone abierta"));
+        assert!(bloqueo.contains(&format!("/registro/transferencia/comprobar/{pago_anterior}")));
         assert!(!bloqueo.contains("0000123456"));
         assert!(matches!(guardar_transferencia(&mut db, &cuenta, &datos_transferencia, &STANDARD.encode(archivo)), Err(Error::Campo(_))));
         db.exec_drop("UPDATE saas_pagos SET estado='canceled' WHERE id=?", (pago_anterior,)).unwrap();
@@ -637,5 +670,16 @@ mod pruebas {
                 .unwrap()
                 .is_none()
         );
+        assert!(!super::super::prueba::puede_habilitar_usuario(&mut db, empresa).unwrap());
+        assert!(reservar(&mut db, documento('1', '2')).is_ok());
+        let primero = documento('2', '1');
+        let segundo = documento('2', '2');
+        assert!(reservar(&mut db, primero.clone()).is_ok());
+        assert!(reservar(&mut db, primero.clone()).is_ok());
+        assert!(matches!(reservar(&mut db, segundo.clone()), Err(Error::Campo(mensaje)) if mensaje.contains("cupo mensual")));
+        db.exec_drop("UPDATE saas_emisiones SET mes=mes - INTERVAL '1 month' WHERE id_empresa=? AND clave_acceso=?", (empresa, &primero)).unwrap();
+        assert!(reservar(&mut db, segundo.clone()).is_ok());
+        assert!(reservar(&mut db, primero).is_ok());
+        assert_eq!(db.exec_first::<u64, _>("SELECT COUNT(*) FROM saas_emisiones WHERE id_empresa=?", (empresa,)).unwrap(), Some(2));
     }
 }
