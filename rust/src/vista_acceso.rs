@@ -62,18 +62,32 @@ pub fn empresa_inicial(
     empresa_formulario(idioma, datos, mensaje, None)
 }
 
+pub(crate) struct AltaContratada<'a> {
+    pub accion: &'a str,
+    pub correo: &'a str,
+    pub prueba: bool,
+}
+
 pub(crate) fn empresa_formulario(
     idioma: &str,
     datos: &std::collections::HashMap<String, String>,
     mensaje: Option<(&str, &str)>,
-    contratacion: Option<(&str, &str)>,
+    contratacion: Option<AltaContratada<'_>>,
 ) -> Html<String> {
     let titulo = texto(idioma, "Registrar empresa");
+    let introduccion = match &contratacion {
+        Some(alta) if alta.prueba => "Registra los datos de tu empresa para iniciar la prueba.",
+        Some(_) => "Pago confirmado. Completa los datos de tu empresa para empezar.",
+        None => "Comienza con dos datos de tu empresa. Aitrol te ayudará con lo demás.",
+    };
     let mut contenido = format!(
         r#"<header class="access-heading"><h1 id="access-title">{titulo}</h1>
         <p>{}</p></header>"#,
-        texto(idioma, if contratacion.is_some() {"Pago confirmado. Completa los datos de tu empresa para empezar."} else {"Comienza con dos datos de tu empresa. Aitrol te ayudará con lo demás."})
+        texto(idioma, introduccion)
     );
+    if let Some(alta) = &contratacion {
+        write!(contenido, r#"<p class="small text-body-secondary mb-3">Cuenta verificada <strong class="text-break">{}</strong></p>"#, escapar(alta.correo)).unwrap();
+    }
     if let Some(("", aviso)) = mensaje {
         write!(
             contenido,
@@ -82,9 +96,10 @@ pub(crate) fn empresa_formulario(
         )
         .unwrap();
     }
-    let accion = contratacion.map_or("/empresa-inicial", |(accion,_)| accion);
+    let accion = contratacion.as_ref().map_or("/empresa-inicial", |alta| alta.accion);
     let consulta = if contratacion.is_some() { "/registro/consultar-ruc" } else { "/empresa-inicial/consultar-ruc" };
-    write!(contenido, r#"<form method="post" action="{accion}" class="access-form" data-empresa-inicial
+    let compacto = if contratacion.is_some() { " data-ruc-compacto" } else { "" };
+    write!(contenido, r#"<form method="post" action="{accion}" class="access-form" data-empresa-inicial{compacto}
         data-ruc-url="{consulta}" data-ruc-invalido="{}" data-ruc-buscando="{}"
         data-ruc-encontrado="{}" data-ruc-sin-catastro="{}" data-ruc-no-encontrado="{}"
         data-ruc-no-asociado="{}" data-ruc-error-consulta="{}" data-ruc-incompleto="{}"
@@ -167,10 +182,9 @@ pub(crate) fn empresa_formulario(
         contenido.push_str("</div>");
     }
     contenido.push_str("</div></details>");
-    if let Some((_, campos)) = contratacion {
-        contenido.push_str(campos);
+    if contratacion.is_some() {
         contenido.push_str(r#"<button type="submit" class="btn btn-primary access-button">Registrar empresa y empezar</button></form><a class="access-back" href="/registro/empresas">Volver a mis empresas</a>"#);
-        return pagina(idioma, &titulo, &contenido, r#"<script src="/empresa-catastro.js?v=3" defer></script>"#);
+        return pagina(idioma, &titulo, &contenido, r#"<script src="/empresa-catastro.js?v=4" defer></script>"#);
     }
     write!(
         contenido,

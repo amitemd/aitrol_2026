@@ -32,6 +32,7 @@ use crate::{
 pub(crate) const RUTA: &str = "/registro/empresas";
 pub(crate) const RUTA_ALTA: &str = "/registro/nueva-empresa";
 pub(crate) const RUTA_INGRESO: &str = "/registro/ingresar";
+const RUTA_ACCESO_CUENTA: &str = "/registro/configurar-acceso";
 
 #[derive(Debug)]
 enum Error {
@@ -100,6 +101,7 @@ pub(crate) fn rutas() -> Router<Estado> {
         .route("/registro/confirmar", post(confirmar_codigo))
         .route(RUTA, get(panel).post(nueva_empresa))
         .route(RUTA_ALTA, get(formulario_empresa))
+        .route(RUTA_ACCESO_CUENTA, get(formulario_acceso_cuenta).post(guardar_acceso_cuenta))
         .route(
             RUTA_INGRESO,
             get(nativo::mostrar_ingreso_empresa).post(nativo::ingresar_empresa),
@@ -368,13 +370,13 @@ async fn formulario_final(
     atender(estado, h, true, move |db, c, _, idioma| {
         let p = datos::pago(db, c, id)?;
         if p.estado == "aplicado" {
-            return Ok(redirigir());
+            return Ok(despues_del_alta(c));
         }
         if !registro_empresa_permitido(db, &p)? {
             return Err(Error::Campo("Confirma el pago para continuar."));
         }
         let datos = HashMap::new();
-        Ok(vista::completar(idioma, c, id, &datos, None).into_response())
+        Ok(vista::completar(idioma, c, &p, &datos, None).into_response())
     })
     .await
 }
@@ -396,22 +398,71 @@ async fn completar(
     atender(estado, h, true, move |db, c, estado, idioma| {
         let p = datos::pago(db, c, id)?;
         if p.estado == "aplicado" {
-            return Ok(redirigir());
+            return Ok(despues_del_alta(c));
         }
         if !registro_empresa_permitido(db, &p)? {
             return Err(Error::Campo("Confirma el pago para continuar."));
         }
         match datos::completar_empresa(db, c, id, &d) {
-            Ok(usuario) => Ok(nativo::emitir_sesion(estado, &cabeceras, usuario, false)),
+            Ok(usuario) => {
+                let cuenta = datos::cuenta(db, usuario)?;
+                let mut respuesta = nativo::emitir_sesion(estado, &cabeceras, usuario, false);
+                if cuenta.puede_configurar_acceso() && respuesta.status().is_redirection() {
+                    respuesta.headers_mut().insert(
+                        axum::http::header::LOCATION,
+                        axum::http::HeaderValue::from_static(RUTA_ACCESO_CUENTA),
+                    );
+                }
+                Ok(respuesta)
+            }
             Err(Error::Campo(m)) => Ok((
                 StatusCode::UNPROCESSABLE_ENTITY,
-                vista::completar(idioma, c, id, &d, Some(m)),
+                vista::completar(idioma, c, &p, &d, Some(m)),
             )
                 .into_response()),
             Err(e) => Err(e),
         }
     })
     .await
+}
+
+fn despues_del_alta(c: &datos::Cuenta) -> Response {
+    if c.puede_configurar_acceso() {
+        Redirect::to(RUTA_ACCESO_CUENTA).into_response()
+    } else {
+        redirigir()
+    }
+}
+
+async fn formulario_acceso_cuenta(State(estado): State<Estado>, h: HeaderMap) -> Response {
+    atender(estado, h, true, |_, c, _, idioma| {
+        if !c.puede_configurar_acceso() {
+            return Ok(Redirect::to("/").into_response());
+        }
+        Ok(vista::configurar_acceso(idioma, c, "", None).into_response())
+    }).await
+}
+
+async fn guardar_acceso_cuenta(State(estado): State<Estado>, h: HeaderMap, req: Request) -> Response {
+    if let Err(r) = origen(&estado, &h) {
+        return r;
+    }
+    let d = match nativo::datos_web(req).await {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    atender(estado, h, true, move |db, c, _, idioma| {
+        if !c.puede_configurar_acceso() {
+            return Ok(Redirect::to("/").into_response());
+        }
+        match datos::configurar_acceso(db, c, &d) {
+            Ok(()) => Ok(Redirect::to("/").into_response()),
+            Err(Error::Campo(m)) => Ok((StatusCode::UNPROCESSABLE_ENTITY, vista::configurar_acceso(
+                idioma, c, d.get("nombre_titular").map_or("", String::as_str), Some(m),
+            )).into_response()),
+            Err(e) => Err(e),
+        }
+    }).await
 }
 
 fn registro_empresa_permitido(db: &mut Conexion, pago: &datos::Pago) -> Result<bool, Error> {
@@ -1569,7 +1620,9 @@ mod pruebas {
                 .to_vec(),
         )
         .unwrap();
-        assert!(html.contains("name=\"ruc\"") && html.contains("name=\"password\""));
+        assert!(html.contains("name=\"ruc\"") && html.contains("name=\"razon_social\""));
+        assert!(html.contains("Cuenta verificada") && html.contains("data-ruc-compacto"));
+        assert!(!html.contains("name=\"nombre_titular\"") && !html.contains("name=\"password\""));
         assert!(
             html.contains("data-ruc-url=\"/registro/consultar-ruc\"")
                 && html.contains("/empresa-catastro.js")
@@ -1595,13 +1648,27 @@ mod pruebas {
             std::fs::remove_dir(carpeta).unwrap();
         }
         std::fs::remove_dir(&raiz).unwrap();
-        let cuerpo = "ruc=1799876547001&razon_social=Empresa+guiada&nombre_titular=Titular+prueba&password=PruebaSegura2026%21&password_confirmation=PruebaSegura2026%21";
+        let cuerpo = "ruc=1799876547001&razon_social=Empresa+guiada";
         let alta_completa = completar(State(estado.clone()), h.clone(), Path(id), form(cuerpo.into())).await;
         assert_eq!(alta_completa.status(), StatusCode::SEE_OTHER);
+        assert_eq!(alta_completa.headers()[header::LOCATION], RUTA_ACCESO_CUENTA);
         let cookie = alta_completa.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap();
         h.insert(header::COOKIE, HeaderValue::from_str(cookie).unwrap());
         let cuenta = datos::cuenta(&mut db, titular).unwrap();
-        assert!(cuenta.empresa.is_some() && !cuenta.registro_pendiente);
+        assert!(cuenta.puede_configurar_acceso());
+        let acceso = formulario_acceso_cuenta(State(estado.clone()), h.clone()).await;
+        let acceso = to_bytes(acceso.into_body(), 100_000).await.unwrap();
+        let acceso = String::from_utf8_lossy(&acceso);
+        assert!(acceso.contains("Tu empresa está registrada") && acceso.contains("name=\"password\""));
+        assert!(!acceso.contains("name=\"razon_social\""));
+        let clave = "nombre_titular=Titular+prueba&password=PruebaSegura2026%21&password_confirmation=PruebaSegura2026%21";
+        let guardada = guardar_acceso_cuenta(State(estado.clone()), h.clone(), form(clave.into())).await;
+        assert_eq!(guardada.headers()[header::LOCATION], "/");
+        let cuenta = datos::cuenta(&mut db, titular).unwrap();
+        assert!(!cuenta.registro_pendiente);
+        assert_eq!(cuenta.nombre, "Titular prueba");
+        let hash: String = db.exec_first("SELECT password FROM users WHERE id=?", (titular,)).unwrap().unwrap();
+        assert!(crate::credenciales::coincide("PruebaSegura2026!", &hash));
         assert_eq!(
             datos::pago(&mut db, &cuenta, id).unwrap().estado,
             "aplicado"
@@ -1717,9 +1784,6 @@ mod pruebas {
             ("ruc", "1799876545001"),
             ("razon_social", "SaaS empresa uno"),
             ("plan", "mensual"),
-            ("nombre_titular", "Titular de prueba"),
-            ("password", "PruebaSegura2026!"),
-            ("password_confirmation", "PruebaSegura2026!"),
         ]);
         let compra = campos(&[("documento", "0923456789"), ("plan", "mensual")]);
         let id = datos::solicitar_compra(&mut db, &c, &compra, "live").unwrap();
@@ -1758,11 +1822,22 @@ mod pruebas {
             titular
         );
         let c = datos::cuenta(&mut db, titular).unwrap();
+        assert!(c.puede_configurar_acceso());
+        let codigo = match crate::credenciales::emitir_recuperacion(&mut db, &c.correo, false).unwrap() {
+            crate::credenciales::CodigoRecuperacion::Emitido(codigo) => codigo,
+            _ => panic!("La cuenta provisional debe poder recuperar su acceso"),
+        };
+        assert!(matches!(crate::credenciales::canjear_recuperacion(&mut db, &c.correo, &codigo, "Recuperada2026!", "").unwrap(),
+            crate::credenciales::Restablecimiento::Guardado(id) if id == titular));
+        let c = datos::cuenta(&mut db, titular).unwrap();
         assert!(!c.registro_pendiente);
         let primera = c.empresa.unwrap();
+        let credenciales: (String, String) = db.exec_first("SELECT name,password FROM users WHERE id=?", (titular,)).unwrap().unwrap();
         let alta_dos = campos(&[
             ("ruc", "1799876546001"),
             ("razon_social", "SaaS empresa dos"),
+            ("nombre_titular", "Nombre ajeno al formulario"),
+            ("password", "datos ajenos al formulario"),
             ("plan", "anual"),
         ]);
         let id = datos::solicitar_compra(
@@ -1781,6 +1856,7 @@ mod pruebas {
             .unwrap();
         assert!(datos::aplicar(&mut db, &c, &p, &r).unwrap());
         datos::completar_empresa(&mut db, &c, id, &alta_dos).unwrap();
+        assert_eq!(db.exec_first::<(String, String), _>("SELECT name,password FROM users WHERE id=?", (titular,)).unwrap(), Some(credenciales));
         let lista = datos::empresas(&mut db, &c).unwrap();
         assert_eq!(lista.len(), 2);
         let segunda = lista.iter().find(|e| e.empresa != Some(primera)).unwrap();

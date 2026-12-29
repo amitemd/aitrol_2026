@@ -71,7 +71,8 @@ Se aprobaron la prueba HTTP del enlace en los dos orígenes autorizados y la reg
 | GET `/registro`, POST `/registro/codigo`, POST `/registro/confirmar` | Correo como único dato inicial, mensaje HTML y alternativa en texto, código de un solo uso y reanudación de altas pendientes. |
 | GET/POST `/registro/empresas`, GET `/registro/nueva-empresa` | Selección de plan y documento del pagador después de verificar el correo. Reserva de la orden y validación de su referencia, ambiente e importe. |
 | POST `/registro/pagos/{id}/iniciar`, POST `/registro/pagos/{id}/consultar`, GET `/registro/resultado` | Confirmación de PayPhone y conservación del pago antes de crear la empresa. Consulta restringida al titular. |
-| GET/POST `/registro/completar/{id}` | Datos de empresa y titular solo después de un pago comercial aprobado; validación de RUC, creación de empresa y vigencia de la suscripción en una transacción. |
+| GET/POST `/registro/completar/{id}` | El formulario muestra la cuenta verificada y solicita los datos de la empresa tras un pago comercial aprobado o una prueba bancaria habilitada. Valida el RUC, registra la empresa y conserva las credenciales del titular. |
+| GET/POST `/registro/configurar-acceso` | La cuenta provisional verificada puede definir su acceso en una pantalla independiente después de registrar la empresa. Iniciar sesión con una contraseña válida o recuperarla cierra ese paso. |
 | POST `/registro/consultar-ruc` | El formulario posterior al pago utiliza la búsqueda del catastro SRI al perder el foco del RUC, con los índices provinciales existentes y autocompletado de razón social y datos disponibles. |
 
 La prueba integrada sobre PostgreSQL descartable aprobó en 10,96 s con transporte de correo y pasarela simulados e índice local del catastro. La regresión de dos contrataciones y renovación aprobó en 17,28 s. La actualización 145→146 con nombres físicos conservó los datos previos y fue idempotente (4,41 s).

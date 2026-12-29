@@ -124,6 +124,7 @@ pub(crate) fn canjear_recuperacion(db: &mut Conexion, correo: &str, codigo: &str
         let hash = bcrypt::hash_with_result(nueva,12).map_err(|_|mysql::Error::IoError(io::Error::other("No se pudo generar el hash")))?.format_for_version(bcrypt::Version::TwoY);
         let marca=db.sql("UTC_TIMESTAMP()","(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')");
         db.exec_drop(&format!("UPDATE users SET password=?,debe_cambiar_clave=FALSE,remember_token=NULL,updated_at={marca} WHERE id=?"),(hash,usuario))?;
+        crate::modulos::saas::datos::registrar_credencial_definida(db, usuario)?;
         db.exec_drop("DELETE FROM password_reset_tokens WHERE email=?",(&correo,))?;
         db.exec_drop("DELETE FROM personal_access_tokens WHERE tokenable_type=? AND tokenable_id=?",(TIPO_USUARIO,usuario))?;
         db.exec_drop("DELETE FROM sessions WHERE user_id=?",(usuario,))?;
@@ -162,6 +163,7 @@ pub(crate) fn cambiar_inicial(
             &format!("UPDATE users SET password = ?, debe_cambiar_clave = FALSE, remember_token = NULL, updated_at = {marca} WHERE id = ?"),
             (hash, usuario),
         )?;
+        crate::modulos::saas::datos::registrar_credencial_definida(db, usuario)?;
         db.exec_drop("DELETE FROM password_reset_tokens WHERE email = ?", (correo,))?;
         db.exec_drop(
             "DELETE FROM personal_access_tokens WHERE tokenable_type = ? AND tokenable_id = ?",

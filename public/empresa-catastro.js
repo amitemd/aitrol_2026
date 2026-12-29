@@ -109,9 +109,11 @@ if (empresaForm) {
                     fila.querySelector('[data-ruc-valor]').textContent = fila.hidden ? '' : valor;
                 }
                 detalle.hidden = false;
-                detalle.open = true;
-                if (opcionales && (sugeridos.has('nombre_comercial') || sugeridos.has('direccion'))) {
-                    opcionales.open = true;
+                if (!empresaForm.hasAttribute('data-ruc-compacto')) {
+                    detalle.open = true;
+                    if (opcionales && (sugeridos.has('nombre_comercial') || sugeridos.has('direccion'))) {
+                        opcionales.open = true;
+                    }
                 }
                 const texto = ficha.estado ? `${empresaForm.dataset.rucEncontrado} (${ficha.estado})` : empresaForm.dataset.rucEncontrado;
                 mensaje([texto, avisoIncompleto].filter(Boolean).join(' '), 'success');

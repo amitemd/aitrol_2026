@@ -596,12 +596,6 @@ mod pruebas {
         let ficha = HashMap::from([
             ("ruc".into(), "1799876549001".into()),
             ("razon_social".into(), "Empresa temporal".into()),
-            ("nombre_titular".into(), "Titular temporal".into()),
-            ("password".into(), "Temporal-Unicamente-2026".into()),
-            (
-                "password_confirmation".into(),
-                "Temporal-Unicamente-2026".into(),
-            ),
         ]);
         datos::completar_empresa(&mut db, &cuenta, id, &ficha).unwrap();
         let empresa = datos::cuenta(&mut db, titular).unwrap().empresa.unwrap();

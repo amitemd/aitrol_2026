@@ -831,6 +831,7 @@ async fn procesar_ingreso(estado: Estado, headers: HeaderMap, req: Request, agre
         let cuenta=cuenta.filter(|(_, hash, _)| valida && hash.starts_with("$2y$"));
         if let Some((id,_,_))=&cuenta {
             if crate::modulos::saas::datos::es_secundaria(&mut db,*id)? {return Ok::<_,mysql::Error>(None);}
+            crate::modulos::saas::datos::registrar_credencial_definida(&mut db, *id)?;
         }
         Ok::<_, mysql::Error>(cuenta)
     }).await;

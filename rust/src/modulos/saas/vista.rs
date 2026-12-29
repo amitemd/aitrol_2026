@@ -1,5 +1,5 @@
 use super::{
-    ESTILOS_SUSCRIPCION, RUTA, RUTA_ALTA, RUTA_INGRESO,
+    ESTILOS_SUSCRIPCION, RUTA, RUTA_ACCESO_CUENTA, RUTA_ALTA, RUTA_INGRESO,
     datos::{Cuenta, Empresa, Pago, Plan},
     planes::{Condiciones, Opcion},
 };
@@ -353,17 +353,32 @@ pub(super) fn contenido_pago_payphone(p: &Pago, puede_preparar: bool, reintentar
 pub(super) fn completar(
     idioma: &str,
     c: &Cuenta,
-    id: u64,
+    pago: &Pago,
     datos: &std::collections::HashMap<String, String>,
     error: Option<&str>,
 ) -> Html<String> {
-    let campos = if c.registro_pendiente {
-        r#"<div class="access-field"><label for="nombre_titular">Tu nombre completo</label><input id="nombre_titular" name="nombre_titular" class="form-control" autocomplete="name" maxlength="160" required></div><div class="access-field"><label for="password">Crea tu contraseña</label><input id="password" name="password" class="form-control" type="password" autocomplete="new-password" minlength="12" maxlength="72" required><small class="access-field-help">Mínimo 12 caracteres.</small></div><div class="access-field"><label for="password_confirmation">Confirma tu contraseña</label><input id="password_confirmation" name="password_confirmation" class="form-control" type="password" autocomplete="new-password" minlength="12" maxlength="72" required></div>"#
-    } else {
-        ""
+    let ruta = format!("/registro/completar/{}", pago.id);
+    let alta = vista_acceso::AltaContratada {
+        accion: &ruta,
+        correo: &c.correo,
+        prueba: pago.estado == "transferencia",
     };
-    let ruta = format!("/registro/completar/{id}");
-    vista_acceso::empresa_formulario(idioma, datos, error.map(|m| ("", m)), Some((&ruta, campos)))
+    vista_acceso::empresa_formulario(idioma, datos, error.map(|m| ("", m)), Some(alta))
+}
+
+pub(super) fn configurar_acceso(idioma: &str, c: &Cuenta, nombre: &str, aviso: Option<&str>) -> Html<String> {
+    let error = aviso.map_or_else(String::new, |m| format!(r#"<p class="access-error" role="alert">{}</p>"#, e(m)));
+    acceso(idioma, "Configura tu acceso", &format!(
+        r#"{error}<p>Tu empresa está registrada. Crea una contraseña para volver a entrar con <strong class="text-break">{}</strong>.</p>
+        <form method="post" action="{RUTA_ACCESO_CUENTA}" class="access-form">
+            <div class="access-field"><label for="nombre_titular">Tu nombre completo</label><input id="nombre_titular" name="nombre_titular" value="{}" autocomplete="name" maxlength="160" required></div>
+            <div class="access-field"><label for="password">Contraseña</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="72" aria-describedby="requisito-clave" required><small id="requisito-clave" class="access-field-help">Mínimo 12 caracteres.</small></div>
+            <div class="access-field"><label for="password_confirmation">Confirma tu contraseña</label><input id="password_confirmation" name="password_confirmation" type="password" autocomplete="new-password" minlength="12" maxlength="72" required></div>
+            <button class="btn btn-primary access-button" type="submit">Guardar y entrar</button>
+        </form>
+        <a class="access-back d-inline-block mt-3" href="/">Configurar más tarde</a>"#,
+        e(&c.correo), e(nombre),
+    ))
 }
 
 pub(super) fn pagina(titulo: &str, contenido: &str) -> Html<String> {
@@ -401,6 +416,9 @@ pub(super) fn panel(
             ""
         }
     );
+    if c.puede_configurar_acceso() {
+        write!(html, r#"<p><a class="btn btn-outline-primary" href="{RUTA_ACCESO_CUENTA}">Configurar contraseña de acceso</a></p>"#).unwrap();
+    }
     if !disponible || !hay_planes {
         html.push_str(r#"<div class="alert alert-warning">La contratación de nuevas empresas estará disponible cuando se habiliten la pasarela y los planes.</div>"#);
     } else if modo != "live" {
