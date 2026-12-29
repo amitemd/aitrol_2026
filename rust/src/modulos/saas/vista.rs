@@ -124,6 +124,13 @@ pub(super) fn aviso(idioma: &str, mensaje: &str) -> Html<String> {
     )
 }
 
+pub(super) fn aviso_reintento(idioma: &str, pago: &Pago, mensaje: &str) -> Html<String> {
+    let contenido = bloque_payphone(&contenido_pago_payphone(pago, false, true), mensaje);
+    acceso(idioma, "Estado del pago", &format!(
+        r#"{contenido}<a class="access-back" href="{RUTA}">Volver a Mis empresas</a>{SCRIPT_PAGO}"#,
+    ))
+}
+
 pub(super) fn retorno(idioma: &str, _referencia: Option<&str>) -> Html<String> {
     acceso(
         idioma,
@@ -145,7 +152,7 @@ pub(super) fn abrir_payphone(idioma: &str, url: &str) -> Html<String> {
     )
 }
 
-pub(super) const SCRIPT_PAGO: &str = r#"<script src="/suscripcion-pago.js?v=enlace" defer></script>"#;
+pub(super) const SCRIPT_PAGO: &str = r#"<script src="/suscripcion-pago.js?v=reintento" defer></script>"#;
 
 fn bloque_payphone(contenido: &str, mensaje: &str) -> String {
     let oculto = if mensaje.is_empty() { " hidden" } else { "" };
@@ -253,7 +260,8 @@ pub(super) fn formulario_pago_pendiente(p: &Pago) -> String {
         "preparing" | "pending" | "review" => "El pago todavía está pendiente de confirmación.",
         _ => "",
     };
-    bloque_payphone(&contenido_pago_payphone(p, true), mensaje)
+    let reintentar = matches!(p.estado.as_str(), "pending" | "review");
+    bloque_payphone(&contenido_pago_payphone(p, !reintentar, reintentar), mensaje)
 }
 
 fn acciones_payphone(id: u64, puede_preparar: bool) -> String {
@@ -269,7 +277,7 @@ fn acciones_payphone(id: u64, puede_preparar: bool) -> String {
     )
 }
 
-pub(super) fn contenido_pago_payphone(p: &Pago, puede_preparar: bool) -> String {
+pub(super) fn contenido_pago_payphone(p: &Pago, puede_preparar: bool, reintentar: bool) -> String {
     let mut condiciones = String::new();
     mostrar_condiciones(&mut condiciones, &p.condiciones, p.meses);
     let acciones = if matches!(p.estado.as_str(), "pagado" | "aplicado" | "prueba" | "rejected" | "canceled") {
@@ -277,8 +285,13 @@ pub(super) fn contenido_pago_payphone(p: &Pago, puede_preparar: bool) -> String 
     } else {
         acciones_payphone(p.id, puede_preparar)
     };
+    let nuevo_enlace = if reintentar {
+        format!(r#"<form method="post" action="/registro/pagos/{}/reintentar" target="_blank" rel="noopener" data-payphone-accion="reintentar" class="mt-2"><button class="btn btn-primary w-100">Generar nuevo enlace</button></form>"#, p.id)
+    } else {
+        String::new()
+    };
     format!(
-        r#"<div class="suscripcion-resumen"><p class="suscripcion-importe"><strong>Plan {}</strong> <span><strong>USD {}</strong> / {}</span></p>{condiciones}</div>{acciones}"#,
+        r#"<div class="suscripcion-resumen"><p class="suscripcion-importe"><strong>Plan {}</strong> <span><strong>USD {}</strong> / {}</span></p>{condiciones}</div>{acciones}{nuevo_enlace}"#,
         e(p.condiciones.nombre(p.meses)),
         dinero(p.monto),
         periodicidad(p.meses),

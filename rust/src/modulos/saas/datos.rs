@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use sha2::{Digest, Sha256};
+
 use crate::{
     credenciales,
     modulos::{
@@ -673,6 +675,39 @@ pub(super) fn reservar_consulta(db: &mut Conexion, c: &Cuenta, id: u64) -> Resul
             (t, id),
         )?;
         pago(db, c, id)
+    })
+}
+
+pub(super) fn nuevo_intento_payphone(db: &mut Conexion, c: &Cuenta, anterior: &Pago) -> Result<u64, Error> {
+    // La misma orden cerrada produce la misma referencia al reintentar una solicitud interrumpida.
+    let referencia = format!("{:x}", Sha256::digest(format!("aitrol-reintento-payphone:{}", anterior.referencia)));
+    db.escritura(|db| {
+        db.exec_first::<u64, _>("SELECT id FROM saas_empresas WHERE id=? AND id_cuenta=? FOR UPDATE",
+            (anterior.solicitud, c.id))?.ok_or(Error::Prohibido)?;
+        let cerrado = db.exec_first::<bool, _>(
+            "SELECT EXISTS(SELECT 1 FROM saas_pagos WHERE id=? AND id_saas_empresa=? AND modo<>'transfer'
+                AND estado IN ('canceled','rejected') AND id_pago IS NOT NULL AND transaccion IS NOT NULL)",
+            (anterior.id, anterior.solicitud),
+        )?.unwrap_or(false);
+        if !cerrado {
+            return Err(Error::Campo("PayPhone aún no ha confirmado el cierre del pago anterior."));
+        }
+        let (ultimo, ref_ultimo): (u64, String) = db.exec_first(
+            "SELECT id,referencia FROM saas_pagos WHERE id_saas_empresa=? ORDER BY id DESC LIMIT 1",
+            (anterior.solicitud,),
+        )?.ok_or(Error::Prohibido)?;
+        if ultimo != anterior.id {
+            return if ref_ultimo == referencia {
+                Ok(ultimo)
+            } else {
+                Err(Error::Campo("Ya existe otro intento. Abre Mis empresas para consultar el pago más reciente."))
+            };
+        }
+        // Los importes y cupos se copian del intento cerrado, aunque se haya editado el plan.
+        Ok(insertar_id(db,
+            "INSERT INTO saas_pagos(id_saas_empresa,referencia,plan,meses,monto,gravado,impuesto,correo,modo,documento_pagador,condiciones_plan,created_at,updated_at)
+             SELECT id_saas_empresa,?,plan,meses,monto,gravado,impuesto,correo,modo,documento_pagador,condiciones_plan,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP
+             FROM saas_pagos WHERE id=?", (&referencia, anterior.id))?)
     })
 }
 

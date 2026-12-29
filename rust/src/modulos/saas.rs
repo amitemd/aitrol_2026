@@ -109,6 +109,7 @@ pub(crate) fn rutas() -> Router<Estado> {
         .route("/registro/empresas/{id}/renovar", post(renovar))
         .route("/registro/pagos/{id}/iniciar", post(iniciar_pago))
         .route("/registro/pagos/{id}/consultar", post(consultar_pago))
+        .route("/registro/pagos/{id}/reintentar", post(reintentar_pago))
         .route("/registro/resultado", get(resultado))
         .merge(bancos::rutas())
         .merge(transferencias::rutas())
@@ -510,6 +511,26 @@ async fn consultar_pago(
     .await
 }
 
+async fn reintentar_pago(State(estado): State<Estado>, h: HeaderMap, Path(id): Path<u64>) -> Response {
+    if let Err(r) = origen(&estado, &h) {
+        return r;
+    }
+    let json = nativo::espera_json(&h);
+    atender(estado, h, true, move |db, c, estado, idioma| {
+        let anterior = procesar_pago(db, c, estado, id, false)?;
+        if !matches!(anterior.pago.estado.as_str(), "canceled" | "rejected") {
+            return Ok(anterior.responder(idioma, true, json));
+        }
+        if anterior.pago.modo != estado.registro.modo() {
+            return Err(Error::Pasarela(gateway::Error::Ambiente));
+        }
+        estado.registro.verificar_integracion()?;
+        let nuevo = datos::nuevo_intento_payphone(db, c, &anterior.pago)?;
+        Ok(procesar_pago(db, c, estado, nuevo, true)?.responder(idioma, true, json))
+    })
+    .await
+}
+
 struct ResultadoPago {
     pago: datos::Pago,
     enlace: Option<String>,
@@ -518,6 +539,7 @@ struct ResultadoPago {
 impl ResultadoPago {
     fn responder(self, idioma: &str, iniciar: bool, json: bool) -> Response {
         let estado = self.pago.estado.as_str();
+        let reintentar = self.enlace.is_none() && matches!(estado, "pending" | "review" | "rejected" | "canceled");
         let siguiente = match estado {
             "pagado" => Some((format!("/registro/completar/{}", self.pago.id), "Completar registro")),
             "aplicado" => Some((RUTA.into(), "Abrir Mis empresas")),
@@ -532,21 +554,24 @@ impl ResultadoPago {
             "canceled" => "PayPhone confirmó la cancelación de este intento.",
             "review" => "El pago requiere revisión. Comprueba esta orden antes de volver a pagar.",
             "pending" if self.enlace.is_none() =>
-                "El enlace de pago ya no está disponible. La orden sigue pendiente de confirmación.",
+                "El enlace de pago ya no está disponible. Solo se puede generar otro cuando PayPhone confirme el cierre.",
             "pending" => "El pago sigue pendiente de confirmación.",
             "preparing" => "La pasarela está preparando el pago. Comprueba esta orden en unos segundos.",
             "created" if self.enlace.is_some() => "La orden está lista para pagar en PayPhone.",
             _ => "La orden todavía no tiene un enlace de pago disponible.",
         };
+        let puede_preparar = self.enlace.is_some() || !matches!(estado, "pending" | "review");
         if json {
-            let puede_preparar = self.enlace.is_some() || !matches!(estado, "pending" | "review");
             return Json(serde_json::json!({
                 "estado": estado,
                 "mensaje": mensaje,
                 "enlace": iniciar.then_some(self.enlace).flatten(),
                 "siguiente": siguiente.map(|(url, etiqueta)| serde_json::json!({ "url": url, "etiqueta": etiqueta })),
-                "contenido": vista::contenido_pago_payphone(&self.pago, puede_preparar),
+                "contenido": vista::contenido_pago_payphone(&self.pago, puede_preparar, reintentar),
             })).into_response();
+        }
+        if reintentar {
+            return vista::aviso_reintento(idioma, &self.pago, mensaje).into_response();
         }
         if let Some((ruta, _)) = siguiente {
             return Redirect::to(&ruta).into_response();
@@ -1037,7 +1062,7 @@ mod pruebas {
             "notificaciones@example.invalid",
             move |mensaje| recibidos.lock().unwrap().push(mensaje.to_vec()),
         );
-        let orden = Arc::new(Mutex::new(None::<Value>));
+        let orden = Arc::new(Mutex::new(Vec::<Value>::new()));
         let recibida = orden.clone();
         let estado_pago = Arc::new(Mutex::new("created"));
         let estado_remoto = estado_pago.clone();
@@ -1058,26 +1083,37 @@ mod pruebas {
                 assert_eq!(d["customer"]["email"], "alta-guiada@example.invalid");
                 assert_eq!(d["customer"]["document"], "0923456789");
                 assert_eq!(d["amount"], 1000);
-                assert!(recibida.lock().unwrap().replace(d.clone()).is_none());
+                let mut ordenes = recibida.lock().unwrap();
+                assert!(ordenes.len() < 2 && !ordenes.iter().any(|previa| previa["reference"] == d["reference"]));
+                let id = format!("{:032}", 7 + ordenes.len());
+                ordenes.push(d.clone());
                 return (
                     201,
-                    json!({"id":"00000000000000000000000000000007","reference":d["reference"],"provider":"payphone","currency":"USD","mode":"live","demo":false,"amount":d["amount"],"amountWithTax":d["amountWithTax"],"tax":d["tax"],"status":"created","payment_url":"https://registro.example.invalid/pay/00000000000000000000000000000007"}),
+                    json!({"id":id,"reference":d["reference"],"provider":"payphone","currency":"USD","mode":"live","demo":false,"amount":d["amount"],"amountWithTax":d["amountWithTax"],"tax":d["tax"],"status":"created","payment_url":format!("https://registro.example.invalid/pay/{id}")}),
                 );
             }
-            let estado_pago = *estado_remoto.lock().unwrap();
-            assert!(matches!(
-                (metodo, ruta),
-                ("GET", "/api/v1/payments/00000000000000000000000000000007")
-                    | ("POST", "/api/v1/payments/00000000000000000000000000000007/verify")
-            ));
-            let d = recibida.lock().unwrap().clone().unwrap();
+            let id = ruta.strip_prefix("/api/v1/payments/").unwrap();
+            let id = if metodo == "POST" { id.strip_suffix("/verify").unwrap() } else { id };
+            let indice = match id {
+                "00000000000000000000000000000007" => 0,
+                "00000000000000000000000000000008" => 1,
+                _ => panic!("Orden inesperada en la simulación"),
+            };
+            let ordenes = recibida.lock().unwrap();
+            let d = &ordenes[indice];
+            let estado = if indice == 0 && ordenes.len() > 1 { "canceled" } else { *estado_remoto.lock().unwrap() };
+            let transaccion = match estado {
+                "canceled" => Some(987654328),
+                "paid" => Some(987654327),
+                _ => None,
+            };
             (
                 200,
-                json!({"id":"00000000000000000000000000000007","reference":d["reference"],"provider":"payphone",
+                json!({"id":id,"reference":d["reference"],"provider":"payphone",
                     "currency":"USD","mode":"live","demo":false,"amount":d["amount"],"amountWithTax":d["amountWithTax"],"tax":d["tax"],
-                    "status":estado_pago,"transactionId":(estado_pago=="paid").then_some(987654327),
-                    "confirmed_at":(estado_pago=="paid").then_some("2026-12-23T00:00:00Z"),
-                    "payment_url":(estado_pago=="created").then_some("https://registro.example.invalid/pay/00000000000000000000000000000007")}),
+                    "status":estado,"transactionId":transaccion,
+                    "confirmed_at":transaccion.map(|_| "2026-12-23T00:00:00Z"),
+                    "payment_url":(estado=="created").then(||format!("https://registro.example.invalid/pay/{id}"))}),
             )
         }));
         estado.registro = config;
@@ -1104,7 +1140,7 @@ mod pruebas {
         let diagnostico = comprobar_payphone(State(estado.clone()), headers_admin.clone()).await;
         let diagnostico = String::from_utf8(to_bytes(diagnostico.into_body(), 500_000).await.unwrap().to_vec()).unwrap();
         assert!(diagnostico.contains("retorno configurado"));
-        assert!(orden.lock().unwrap().is_none());
+        assert!(orden.lock().unwrap().is_empty());
         let solicitud = Request::builder().method("POST")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(serde_json::to_vec(&plan).unwrap())).unwrap();
@@ -1282,7 +1318,7 @@ mod pruebas {
         let entrega = String::from_utf8(to_bytes(pago.into_body(), 100_000).await.unwrap().to_vec()).unwrap();
         assert!(entrega.contains(r#"href="https://registro.example.invalid/pay/00000000000000000000000000000007" target="_top" data-payphone-continuar"#));
         assert!(entrega.contains(r#"src="/suscripcion-payphone.js""#));
-        let referencia = orden.lock().unwrap().as_ref().unwrap()["reference"]
+        let referencia = orden.lock().unwrap()[0]["reference"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -1345,11 +1381,47 @@ mod pruebas {
         let contenido = vencido["contenido"].as_str().unwrap();
         assert!(!contenido.contains("data-payphone-accion=\"iniciar\""));
         assert!(contenido.contains("data-payphone-accion=\"consultar\""));
+        assert!(contenido.contains("Generar nuevo enlace"));
         assert_eq!(datos::pago(&mut db, &cuenta, id).unwrap().id_pago, p.id_pago);
+        let panel = nativo::pagina(State(estado.clone()), h.clone()).await;
+        let panel = to_bytes(panel.into_body(), 100_000).await.unwrap();
+        assert!(String::from_utf8_lossy(&panel).contains(&format!("action=\"/registro/pagos/{id}/reintentar\"")));
+
+        db.exec_drop("UPDATE saas_pagos SET ultima_consulta=0 WHERE id=?", (id,)).unwrap();
+        let pendiente = leer_pago(reintentar_pago(State(estado.clone()), h_pago.clone(), Path(id)).await).await;
+        assert_eq!(pendiente["estado"], "pending");
+        assert!(pendiente["enlace"].is_null());
+        assert_eq!(datos::historial(&mut db, &cuenta).unwrap().len(), 1);
+
+        *estado_pago.lock().unwrap() = "canceled";
+        db.exec_drop("UPDATE saas_pagos SET ultima_consulta=0 WHERE id=?", (id,)).unwrap();
+        let creado = leer_pago(reintentar_pago(State(estado.clone()), h_pago.clone(), Path(id)).await).await;
+        assert_eq!(creado["enlace"], "https://registro.example.invalid/pay/00000000000000000000000000000008");
+        let pagos = datos::historial(&mut db, &cuenta).unwrap();
+        assert_eq!(pagos.len(), 2);
+        assert_eq!(pagos[1].estado, "canceled");
+        let nuevo = &pagos[0];
+        assert_eq!(nuevo.monto, 1000);
+        assert_eq!(nuevo.condiciones.usuarios, Some(5));
+        assert_eq!(nuevo.solicitud, p.solicitud);
+        assert_ne!(nuevo.referencia, referencia);
+        let id_anterior = id;
+        let id = nuevo.id;
+        let referencia = nuevo.referencia.clone();
+        *estado_pago.lock().unwrap() = "created";
+        db.exec_drop("UPDATE saas_pagos SET ultima_consulta=0 WHERE id=?", (id,)).unwrap();
+        let repetido = leer_pago(reintentar_pago(State(estado.clone()), h_pago.clone(), Path(id_anterior)).await).await;
+        assert_eq!(repetido["enlace"], creado["enlace"]);
+        assert_eq!(orden.lock().unwrap().len(), 2);
 
         *estado_pago.lock().unwrap() = "paid";
         db.exec_drop("UPDATE saas_pagos SET ultima_consulta=0 WHERE id=?", (id,))
             .unwrap();
+        let confirmado = leer_pago(reintentar_pago(State(estado.clone()), h_pago, Path(id)).await).await;
+        assert_eq!(confirmado["estado"], "pagado");
+        assert!(confirmado["enlace"].is_null());
+        assert_eq!(orden.lock().unwrap().len(), 2);
+        assert_eq!(confirmado["siguiente"]["url"], format!("/registro/completar/{id}"));
         let confirmacion = resultado(
             State(estado.clone()),
             h.clone(),
@@ -1360,9 +1432,6 @@ mod pruebas {
             confirmacion.headers()[header::LOCATION].to_str().unwrap(),
             format!("/registro/completar/{id}")
         );
-        let confirmado = leer_pago(consultar_pago(State(estado.clone()), h_pago, Path(id)).await).await;
-        assert_eq!(confirmado["estado"], "pagado");
-        assert_eq!(confirmado["siguiente"]["url"], format!("/registro/completar/{id}"));
         assert!(datos::cuenta(&mut db, titular).unwrap().empresa.is_none());
         let pendiente = datos::solicitar(
             &mut db,

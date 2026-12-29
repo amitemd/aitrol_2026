@@ -67,20 +67,25 @@
         if (solicitudes.has(bloque)) return;
 
         const datos = new URLSearchParams(new FormData(formulario));
-        const iniciar = formulario.dataset.payphoneAccion === "iniciar";
+        const accion = formulario.dataset.payphoneAccion;
         const botones = [...bloque.querySelectorAll("form[data-payphone-accion] button:not([disabled])")];
         solicitudes.add(bloque);
         bloque.setAttribute("aria-busy", "true");
         botones.forEach((boton) => { boton.disabled = true; });
         mostrarDestino(bloque, null);
-        mostrarMensaje(bloque, iniciar ? "Preparando el enlace de PayPhone…" : "Comprobando el pago…");
+        const mensajes = {
+            iniciar: "Preparando el enlace de PayPhone…",
+            consultar: "Comprobando el pago…",
+            reintentar: "Verificando el intento anterior…",
+        };
+        mostrarMensaje(bloque, mensajes[accion]);
         try {
             const respuesta = await fetch(formulario.action, {
                 method: "POST",
                 headers: { Accept: "application/json" },
                 body: datos,
                 redirect: "error",
-                signal: AbortSignal.timeout(55000),
+                signal: AbortSignal.timeout(accion === "reintentar" ? 80000 : 55000),
             });
             const resultado = respuesta.headers.get("content-type")?.includes("application/json")
                 ? await respuesta.json() : {};
