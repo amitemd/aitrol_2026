@@ -390,6 +390,7 @@ pub(super) struct Empresa {
     pub pendiente: Option<u64>,
     pub pagado: Option<u64>,
     pub transferencia_pendiente: bool,
+    pub cerrado_en_revision: Option<u64>,
 }
 
 pub(super) fn empresas(db: &mut Conexion, c: &Cuenta) -> Result<Vec<Empresa>, Error> {
@@ -405,12 +406,15 @@ pub(super) fn empresas(db: &mut Conexion, c: &Cuenta) -> Result<Vec<Empresa>, Er
         Option<u64>,
         Option<u64>,
         bool,
+        Option<u64>,
     );
-    let filas:Vec<F>=db.exec(format!("SELECT s.id,s.id_empresa,s.id_usuario_empresa,COALESCE(s.ruc,''),COALESCE(s.razon_social,'Empresa por registrar'),CAST(s.vence_el AS {texto}),(SELECT MAX(id) FROM saas_pagos p WHERE p.id_saas_empresa=s.id AND p.estado NOT IN ('aplicado','pagado','rejected','canceled','prueba')),(SELECT MAX(id) FROM saas_pagos p WHERE p.id_saas_empresa=s.id AND p.estado='pagado'),EXISTS(SELECT 1 FROM saas_pagos p WHERE p.id_saas_empresa=s.id AND p.estado='transferencia') FROM saas_empresas s WHERE s.id_cuenta=? ORDER BY s.id"),(c.id,))?;
+    let filas:Vec<F>=db.exec(format!("SELECT s.id,s.id_empresa,s.id_usuario_empresa,COALESCE(s.ruc,''),COALESCE(s.razon_social,'Empresa por registrar'),CAST(s.vence_el AS {texto}),(SELECT MAX(id) FROM saas_pagos p WHERE p.id_saas_empresa=s.id AND p.estado NOT IN ('aplicado','pagado','rejected','canceled','prueba','cerrado_revision','cobro_en_revision')),(SELECT MAX(id) FROM saas_pagos p WHERE p.id_saas_empresa=s.id AND p.estado='pagado'),EXISTS(SELECT 1 FROM saas_pagos p WHERE p.id_saas_empresa=s.id AND p.estado='transferencia'),
+        (SELECT CASE WHEN p.estado='cerrado_revision' THEN p.id END FROM saas_pagos p WHERE p.id_saas_empresa=s.id ORDER BY p.id DESC LIMIT 1)
+        FROM saas_empresas s WHERE s.id_cuenta=? ORDER BY s.id"),(c.id,))?;
     let mut resultado: Vec<Empresa> = filas
         .into_iter()
         .map(
-            |(id, empresa, usuario, ruc, nombre, vence, pendiente, pagado, transferencia_pendiente)| Empresa {
+            |(id, empresa, usuario, ruc, nombre, vence, pendiente, pagado, transferencia_pendiente, cerrado_en_revision)| Empresa {
                 id,
                 empresa,
                 usuario,
@@ -421,6 +425,7 @@ pub(super) fn empresas(db: &mut Conexion, c: &Cuenta) -> Result<Vec<Empresa>, Er
                 pendiente,
                 pagado,
                 transferencia_pendiente,
+                cerrado_en_revision,
             },
         )
         .collect();
@@ -433,7 +438,7 @@ pub(super) fn empresas(db: &mut Conexion, c: &Cuenta) -> Result<Vec<Empresa>, Er
         .empresa
         .filter(|id| !resultado.iter().any(|e| e.empresa == Some(*id)))
     {
-        if let Some((ruc,nombre))=db.exec_first::<(String,String),_>("SELECT ruc,razon_social FROM erp_empresas WHERE id=? AND activo AND deleted_at IS NULL",(id,))?{resultado.insert(0,Empresa{id:0,empresa:Some(id),usuario:Some(c.id),ruc,nombre,vence:None,vigente:true,pendiente:None,pagado:None,transferencia_pendiente:false});}
+        if let Some((ruc,nombre))=db.exec_first::<(String,String),_>("SELECT ruc,razon_social FROM erp_empresas WHERE id=? AND activo AND deleted_at IS NULL",(id,))?{resultado.insert(0,Empresa{id:0,empresa:Some(id),usuario:Some(c.id),ruc,nombre,vence:None,vigente:true,pendiente:None,pagado:None,transferencia_pendiente:false,cerrado_en_revision:None});}
     }
     Ok(resultado)
 }
@@ -567,7 +572,7 @@ pub(super) fn nuevo_pago(
         (solicitud, c.id),
     )?
     .ok_or(Error::Prohibido)?;
-    if let Some((id, existente))=db.exec_first::<(u64,String),_>("SELECT id,modo FROM saas_pagos WHERE id_saas_empresa=? AND estado NOT IN ('aplicado','rejected','canceled','prueba') ORDER BY id DESC LIMIT 1",(solicitud,))?{
+    if let Some((id, existente))=db.exec_first::<(u64,String),_>("SELECT id,modo FROM saas_pagos WHERE id_saas_empresa=? AND estado NOT IN ('aplicado','rejected','canceled','prueba','cerrado_revision','cobro_en_revision') ORDER BY id DESC LIMIT 1",(solicitud,))?{
         if (existente=="transfer") != (modo=="transfer") {
             return Err(Error::Campo("Ya tienes un pago en curso. Consulta ese intento antes de usar otro medio de pago."));
         }
@@ -686,7 +691,7 @@ pub(super) fn nuevo_intento_payphone(db: &mut Conexion, c: &Cuenta, anterior: &P
             (anterior.solicitud, c.id))?.ok_or(Error::Prohibido)?;
         let cerrado = db.exec_first::<bool, _>(
             "SELECT EXISTS(SELECT 1 FROM saas_pagos WHERE id=? AND id_saas_empresa=? AND modo<>'transfer'
-                AND estado IN ('canceled','rejected') AND id_pago IS NOT NULL AND transaccion IS NOT NULL)",
+                AND id_pago IS NOT NULL AND (estado='cerrado_revision' OR (estado IN ('canceled','rejected') AND transaccion IS NOT NULL)))",
             (anterior.id, anterior.solicitud),
         )?.unwrap_or(false);
         if !cerrado {
@@ -724,8 +729,16 @@ pub(super) fn aplicar(
         )?.ok_or(Error::Prohibido)?;
         let (estado,id_pago): (String,Option<String>)=db.exec_first("SELECT estado,id_pago FROM saas_pagos WHERE id=? AND id_saas_empresa=? FOR UPDATE",(p.id,p.solicitud))?.ok_or(Error::Prohibido)?;
         if matches!(estado.as_str(),"aplicado"|"pagado"){return Ok(true);}
-        if matches!(estado.as_str(),"prueba"|"rejected"|"canceled"){return Ok(false);}
+        if matches!(estado.as_str(),"prueba"|"rejected"|"canceled"|"cobro_en_revision"){return Ok(false);}
         if id_pago.as_ref().is_some_and(|id|id!=&confirmacion.id){return Err(Error::Servicio);}
+        if estado == "cerrado_revision" {
+            if confirmacion.estado != "paid" { return Ok(false); }
+            let reemplazado = db.exec_first::<bool,_>("SELECT EXISTS(SELECT 1 FROM saas_pagos WHERE id_saas_empresa=? AND id>?)",(p.solicitud,p.id))?.unwrap_or(false);
+            if reemplazado {
+                db.exec_drop("UPDATE saas_pagos SET estado='cobro_en_revision',transaccion=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(confirmacion.transaccion,p.id))?;
+                return Ok(false);
+            }
+        }
         if confirmacion.estado!="paid"||p.modo!="live"{
             let estado=if confirmacion.estado=="paid"{"prueba"}else{&confirmacion.estado};
             db.exec_drop("UPDATE saas_pagos SET id_pago=?,estado=?,transaccion=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(&confirmacion.id,estado,confirmacion.transaccion,p.id))?;

@@ -185,7 +185,7 @@ fn opciones_pago(
             Some(datos::pago(db, &cuenta, id)?.condiciones),
         ));
     }
-    if let Some(id) = empresa.and_then(|e| e.pendiente) {
+    if let Some(id) = empresa.and_then(|e| e.pendiente.or(e.cerrado_en_revision)) {
         let pago = datos::pago(db, &cuenta, id)?;
         let mut contenido = vista::formulario_pago_pendiente(&pago);
         if pago.modo == "transfer" {

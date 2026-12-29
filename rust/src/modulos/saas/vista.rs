@@ -124,8 +124,8 @@ pub(super) fn aviso(idioma: &str, mensaje: &str) -> Html<String> {
     )
 }
 
-pub(super) fn aviso_reintento(idioma: &str, pago: &Pago, mensaje: &str) -> Html<String> {
-    let contenido = bloque_payphone(&contenido_pago_payphone(pago, false, true), mensaje);
+pub(super) fn aviso_revision_pago(idioma: &str, pago: &Pago, mensaje: &str, reintentar: bool) -> Html<String> {
+    let contenido = bloque_payphone(&contenido_pago_payphone(pago, false, reintentar), mensaje);
     acceso(idioma, "Estado del pago", &format!(
         r#"{contenido}<a class="access-back" href="{RUTA}">Volver a Mis empresas</a>{SCRIPT_PAGO}"#,
     ))
@@ -258,10 +258,11 @@ pub(super) fn formulario_pago_pendiente(p: &Pago) -> String {
     let mensaje = match p.estado.as_str() {
         "created" => "Tu orden está lista. Prepara el enlace para abrir PayPhone.",
         "preparing" | "pending" | "review" => "El pago todavía está pendiente de confirmación.",
+        "cerrado_revision" => "La revisión confirmó el cierre sin cobro. Puedes elegir cómo continuar.",
         _ => "",
     };
-    let reintentar = matches!(p.estado.as_str(), "pending" | "review");
-    bloque_payphone(&contenido_pago_payphone(p, !reintentar, reintentar), mensaje)
+    let puede_preparar = !matches!(p.estado.as_str(), "pending" | "review" | "cerrado_revision");
+    bloque_payphone(&contenido_pago_payphone(p, puede_preparar, p.estado == "cerrado_revision"), mensaje)
 }
 
 fn acciones_payphone(id: u64, puede_preparar: bool) -> String {
@@ -280,7 +281,7 @@ fn acciones_payphone(id: u64, puede_preparar: bool) -> String {
 pub(super) fn contenido_pago_payphone(p: &Pago, puede_preparar: bool, reintentar: bool) -> String {
     let mut condiciones = String::new();
     mostrar_condiciones(&mut condiciones, &p.condiciones, p.meses);
-    let acciones = if matches!(p.estado.as_str(), "pagado" | "aplicado" | "prueba" | "rejected" | "canceled") {
+    let acciones = if matches!(p.estado.as_str(), "pagado" | "aplicado" | "prueba" | "rejected" | "canceled" | "cerrado_revision" | "cobro_en_revision") {
         String::new()
     } else {
         acciones_payphone(p.id, puede_preparar)
@@ -290,8 +291,13 @@ pub(super) fn contenido_pago_payphone(p: &Pago, puede_preparar: bool, reintentar
     } else {
         String::new()
     };
+    let referencia = if matches!(p.estado.as_str(), "pending" | "review" | "cobro_en_revision") {
+        format!(r#"<p class="small text-body-secondary mt-2 mb-0">Orden Aitrol <strong>#{}</strong>. Comparte este número con el administrador si necesitas una revisión.</p>"#, p.id)
+    } else {
+        String::new()
+    };
     format!(
-        r#"<div class="suscripcion-resumen"><p class="suscripcion-importe"><strong>Plan {}</strong> <span><strong>USD {}</strong> / {}</span></p>{condiciones}</div>{acciones}{nuevo_enlace}"#,
+        r#"<div class="suscripcion-resumen"><p class="suscripcion-importe"><strong>Plan {}</strong> <span><strong>USD {}</strong> / {}</span></p>{condiciones}</div>{acciones}{nuevo_enlace}{referencia}"#,
         e(p.condiciones.nombre(p.meses)),
         dinero(p.monto),
         periodicidad(p.meses),
@@ -385,6 +391,13 @@ pub(super) fn panel(
             html.push_str(&bloque_payphone(&acciones_payphone(pago, true), ""));
             let renovacion = empresa.empresa.map(|_| empresa.id);
             html.push_str(&super::transferencias::enlace(banco, renovacion));
+        } else if let Some(id) = empresa.cerrado_en_revision {
+            if let Some(pago) = pagos.iter().find(|p| p.id == id) {
+                html.push_str(&formulario_pago_pendiente(pago));
+            }
+            if empresa.empresa.is_none() {
+                html.push_str(&super::transferencias::enlace(banco, None));
+            }
         } else if empresa.ruc.is_empty() && venta_disponible && hay_planes {
             html.push_str(r#"<a class="btn btn-primary w-100" href="/registro/nueva-empresa">Elegir plan</a>"#);
         } else if empresa.id > 0 && disponible && hay_planes {
@@ -419,6 +432,8 @@ pub(super) fn panel(
             "prueba" => "Prueba confirmada",
             "rejected" => "Rechazado",
             "canceled" => "Cancelado",
+            "cerrado_revision" => "Cerrado por revisión",
+            "cobro_en_revision" => "Cobro por conciliar",
             _ => "En espera de confirmación",
         };
         write!(
@@ -432,7 +447,7 @@ pub(super) fn panel(
         write!(html, "</td><td>{}</td><td>{estado}</td><td>", dinero(p.monto)).unwrap();
         if !matches!(
             p.estado.as_str(),
-            "aplicado" | "pagado" | "prueba" | "rejected" | "canceled" | "transferencia"
+            "aplicado" | "pagado" | "prueba" | "rejected" | "canceled" | "transferencia" | "cerrado_revision" | "cobro_en_revision"
         ) {
             write!(html,r#"<form method="post" action="/registro/pagos/{}/consultar"><button class="btn btn-sm btn-outline-secondary">Comprobar</button></form>"#,p.id).unwrap();
         }
@@ -504,7 +519,7 @@ pub(super) fn planes(
             e(modo)
         )
         .unwrap();
-        html.push_str(r#"<form method="post" action="/registro/planes/comprobar-payphone" class="mt-2"><button class="btn btn-sm btn-outline-primary">Comprobar conexión de PayPhone</button></form>"#);
+        html.push_str(r#"<div class="d-flex flex-wrap gap-2 mt-2"><form method="post" action="/registro/planes/comprobar-payphone"><button class="btn btn-sm btn-outline-primary">Comprobar conexión de PayPhone</button></form><a class="btn btn-sm btn-outline-secondary" href="/registro/planes/payphone">Revisar pagos PayPhone</a></div>"#);
     }
     if let Some((clase, mensaje)) = diagnostico {
         write!(html, r#"<p class="alert alert-{} mt-3 mb-0" role="status">{}</p>"#, e(clase), e(mensaje)).unwrap();

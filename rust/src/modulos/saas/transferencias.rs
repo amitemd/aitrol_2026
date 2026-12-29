@@ -73,7 +73,7 @@ async fn formulario(
             let volver = if solicitud.is_some() { RUTA } else { "/" };
             let aviso = format!(r#"<div class="card card-body"><h1 class="h4">Transferencia o depósito</h1>
                 <p>Hay una orden de PayPhone abierta para esta empresa. Comprueba su estado antes de hacer un abono bancario.</p>
-                <p class="text-body-secondary">Si PayPhone confirma el rechazo o la cancelación, vuelve a abrir esta opción para ver la cuenta receptora.</p>
+                <p class="text-body-secondary">Si el enlace venció y el pago sigue pendiente, comparte la orden <strong>#{id}</strong> con el administrador. Cuando se confirme el cierre, vuelve a abrir esta opción para ver la cuenta receptora.</p>
                 <a class="btn btn-primary align-self-start" href="{volver}">Volver a comprobar el pago</a></div>"#);
             return Ok(pagina_bancaria(&aviso));
         }
