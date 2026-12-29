@@ -1,6 +1,10 @@
 import { createInertiaApp } from '@inertiajs/vue3';
-import { createApp, h } from 'vue';
-import Buscar from './Buscar.vue';
+import { createApp, h, type DefineComponent } from 'vue';
+
+const paginas = import.meta.glob<DefineComponent>('./Buscar.vue', {
+    eager: true,
+    import: 'default',
+});
 
 const id = 'aitrol-filtros';
 const destino = document.getElementById(id);
@@ -11,7 +15,10 @@ if (destino && original instanceof HTMLFormElement) {
     createInertiaApp({
         id,
         progress: false,
-        resolve: () => Buscar,
+        resolve(nombre) {
+            if (nombre !== 'Formularios/Buscar') throw new Error('Página desconocida');
+            return paginas['./Buscar.vue'];
+        },
         setup({ el, App, props, plugin }) {
             if (!el || formulario.contains(document.activeElement)) return;
             const datos = new FormData(formulario);

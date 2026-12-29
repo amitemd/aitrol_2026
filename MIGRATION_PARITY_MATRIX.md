@@ -4,7 +4,7 @@
 
 | Ruta | Alcance | Evidencia |
 | --- | --- | --- |
-| GET /configuraciones/formularios-dinamicos | Solo el buscador en Rust nativo. Conserva permisos, filtros, tabla y envío GET. La integración PHP mantiene el HTML anterior. | 19 pruebas Rust del diseñador aprobadas, incluida la de activación, exclusión por usuario y empresa y ausencia del recurso. Falta comprobar el componente compilado en navegador. |
+| GET /configuraciones/formularios-dinamicos | Solo el buscador en Rust nativo. Conserva permisos, filtros, tabla y envío GET. La integración PHP mantiene el HTML anterior. | 19 pruebas Rust del diseñador aprobadas, incluida la de activación, exclusión por usuario y empresa y ausencia del recurso. vue-tsc y Vite compilaron el cliente. Falta comprobar el componente en navegador. |
 
 ## IVA de productos y parámetros fiscales
 

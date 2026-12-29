@@ -14,6 +14,7 @@
 /.zed
 /auth.json
 /node_modules
+/resources/js/inertia/node_modules/
 /public/build
 /public/inertia-formularios.js
 /public/fonts-manifest.dev.json
