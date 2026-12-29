@@ -118,15 +118,20 @@ html:has(.suscripcion-dialogo:modal) {
 
 .suscripcion-distribucion {
     display: grid;
-    grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
-    gap: clamp(1rem, 3vw, 1.65rem);
+    gap: 1.35rem;
     align-items: start;
+}
+
+.suscripcion-cobro {
+    --suscripcion-separacion: 1rem;
+    display: grid;
+    min-width: 0;
 }
 
 .suscripcion-comparacion {
     min-width: 0;
-    border-inline-start: 1px solid var(--aitrol-border, #ccd9eb);
-    padding-inline-start: clamp(1rem, 3vw, 1.65rem);
+    padding-block-start: 1.15rem;
+    border-block-start: 1px solid var(--aitrol-border, #ccd9eb);
 }
 
 .suscripcion-comparacion h3 {
@@ -139,16 +144,34 @@ html:has(.suscripcion-dialogo:modal) {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
     gap: .8rem;
-    align-items: start;
+}
+
+.suscripcion-comparacion .suscripcion-planes {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(14rem, calc((100% - 1.6rem) / 3))), 1fr));
 }
 
 .suscripcion-plan {
+    display: flex;
+    flex-direction: column;
+    gap: .65rem;
     min-width: 0;
     position: relative;
     overflow: hidden;
     border-color: var(--aitrol-border, #ccd9eb) !important;
     background: radial-gradient(ellipse at 95% 0, #398bde1c, transparent 68%),
         var(--aitrol-surface, var(--bs-body-bg, #fbfdff));
+}
+
+.suscripcion-plan > :is(.suscripcion-plan-precio, .suscripcion-cupos, .suscripcion-modulos, .suscripcion-modulos-nota) {
+    margin: 0;
+}
+
+.suscripcion-plan > .suscripcion-elegir-plan {
+    margin-block-start: auto;
+}
+
+.suscripcion-plan > .suscripcion-modulos-nota {
+    padding-block: .25rem;
 }
 
 .suscripcion-plan::before {
@@ -234,6 +257,40 @@ html:has(.suscripcion-dialogo:modal) {
     font-variant-numeric: tabular-nums;
 }
 
+.suscripcion-plan .suscripcion-cupos > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) fit-content(48%);
+    align-items: start;
+    overflow-wrap: anywhere;
+}
+
+.suscripcion-plan .suscripcion-cupos dd {
+    text-align: end;
+}
+
+@supports (grid-template-rows: subgrid) {
+    .suscripcion-plan {
+        display: grid;
+        grid-row: span 5;
+        grid-template-rows: subgrid;
+    }
+
+    .suscripcion-plan:has(> .suscripcion-elegir-plan) {
+        grid-row: span 6;
+    }
+
+    .suscripcion-plan > .suscripcion-cupos {
+        grid-row: span 2;
+        grid-template-rows: subgrid;
+    }
+}
+
+.suscripcion-modulos,
+.suscripcion-modulos-nota {
+    margin-block-end: .5rem;
+    font-size: .875rem;
+}
+
 .suscripcion-plan details summary,
 .suscripcion-resumen details summary {
     padding-block: .25rem;
@@ -290,12 +347,29 @@ html:has(.suscripcion-dialogo:modal) {
     border-style: dashed;
 }
 
-@media (max-width: 50rem) {
-    .suscripcion-distribucion { grid-template-columns: minmax(0, 1fr); }
-    .suscripcion-comparacion {
-        border-inline-start: 0;
-        border-block-start: 1px solid var(--aitrol-border, #ccd9eb);
-        padding: 1rem 0 0;
+@media (min-width: 46rem) {
+    .suscripcion-cobro:has(.suscripcion-opciones-pago:not(:empty)) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-rows: repeat(4, max-content) 1fr;
+        column-gap: var(--suscripcion-separacion);
+        align-items: start;
+    }
+
+    .suscripcion-cobro:has(.suscripcion-opciones-pago:not(:empty)) :is([data-payphone], [data-payphone-contenido]) {
+        display: contents;
+    }
+
+    .suscripcion-cobro:has(.suscripcion-opciones-pago:not(:empty)) .suscripcion-resumen {
+        grid-column: 1;
+        grid-row: 1 / -1;
+    }
+
+    .suscripcion-cobro:has(.suscripcion-opciones-pago:not(:empty)) :is(.suscripcion-opciones-pago, [data-payphone-mensaje], [data-payphone-destino], [data-plan-transferencia]) {
+        grid-column: 2;
+    }
+
+    .suscripcion-cobro .suscripcion-opciones-pago > .suscripcion-acciones {
+        margin-block-start: 0;
     }
 }
 

@@ -11,7 +11,7 @@ mod vista;
 pub(crate) use previsualizacion::{limitar_operacion, panel_previo};
 pub(crate) use bancos::RUTA as RUTA_CUENTA_RECEPTORA;
 pub(crate) const RUTA_PLANES: &str = "/registro/planes";
-pub(crate) const ESTILOS_SUSCRIPCION: &str = r#"<link rel="stylesheet" href="/suscripcion-panel.css?v=arbol-planes">"#;
+pub(crate) const ESTILOS_SUSCRIPCION: &str = r#"<link rel="stylesheet" href="/suscripcion-panel.css?v=tarjetas-alineadas">"#;
 
 use std::collections::HashMap;
 

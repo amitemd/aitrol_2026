@@ -4,6 +4,8 @@
 
 En el diálogo de pago y en Mis empresas y planes, las tarjetas permiten elegir otra oferta mientras el cobro anterior siga sin completarse. Rust puede reemplazar una orden que todavía no se ha enviado a la pasarela o cuyo cierre sin cobro se ha comprobado. La orden nueva usa el precio y los cupos de la oferta elegida y se guarda con otra referencia. Si PayPhone mantiene el intento abierto, se pide volver cuando se confirme su resultado. Una transferencia enviada sigue su revisión bancaria.
 
+El diálogo coloca el plan seleccionado junto a las acciones de pago en escritorio y usa el ancho disponible para las otras ofertas. Las tarjetas se organizan en hasta tres columnas y alinean los precios, los cupos y los botones de cada fila incluso al desplegar sus módulos. Se verificó la distribución en Edge local de 320 a 1600 píxeles y pasaron las nueve pruebas ordinarias del módulo SaaS de Rust.
+
 La ficha nativa muestra primer y segundo nombre y primer y segundo apellido. La edición conserva la contraseña que la persona definió al registrarse. El titular de una empresa SaaS mantiene el tipo Administrador. El alta de cuentas adicionales permite elegir Usuario o Administrador. La API operativa sigue creando cuentas sin privilegios de administración.
 
 Pasaron 191 pruebas ordinarias de Rust. En PostgreSQL 18.7 descartable se verificó la referencia nueva al reemplazar una orden local, el rechazo del cambio con un checkout abierto, la confirmación de pago simulada y la edición del titular con su contraseña intacta. También se verificó la asignación de tipos a cuentas adicionales y el rechazo del tipo Superadministrador.

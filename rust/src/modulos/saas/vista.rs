@@ -228,14 +228,14 @@ fn mostrar_modulos(html: &mut String, condiciones: &Condiciones) {
             rama.incluida = true;
         }
         if arbol.hijas.is_empty() {
-            html.push_str(r#"<p class="small text-body-secondary mb-2">Sin módulos adicionales</p>"#);
+            html.push_str(r#"<p class="suscripcion-modulos-nota text-body-secondary">Sin módulos adicionales</p>"#);
             return;
         }
-        html.push_str(r#"<details class="suscripcion-modulos small mb-2"><summary>Módulos y submódulos incluidos</summary><div class="suscripcion-ramas">"#);
+        html.push_str(r#"<details class="suscripcion-modulos"><summary>Módulos y submódulos incluidos</summary><div class="suscripcion-ramas">"#);
         arbol.mostrar_hijas(html);
         html.push_str("</div></details>");
     } else {
-        html.push_str(r#"<p class="small text-body-secondary mb-2">Todos los módulos</p>"#);
+        html.push_str(r#"<p class="suscripcion-modulos-nota text-body-secondary">Todos los módulos</p>"#);
     }
 }
 
@@ -351,7 +351,7 @@ fn tarjeta_plan_con_cambio(html: &mut String, plan: &Plan, seleccion: Option<boo
     write!(html,r#"<p class="suscripcion-plan-precio"><span>USD</span> <strong>{}</strong> <span>/ {periodo}</span></p>"#, dinero(plan.monto)).unwrap();
     ficha_plan(html, &plan.condiciones);
     if cambiar {
-        write!(html, r#"<button class="btn btn-outline-primary btn-sm w-100 mt-2" name="plan" value="{}" aria-label="Cambiar al plan {nombre}">Elegir este plan</button>"#, e(&plan.codigo)).unwrap();
+        write!(html, r#"<button class="btn btn-outline-primary btn-sm w-100 suscripcion-elegir-plan" name="plan" value="{}" aria-label="Cambiar al plan {nombre}">Elegir este plan</button>"#, e(&plan.codigo)).unwrap();
     }
     html.push_str("</article>");
 }
@@ -425,7 +425,7 @@ pub(super) fn contenido_pago_payphone(p: &Pago, puede_preparar: bool, reintentar
         String::new()
     };
     format!(
-        r#"<div class="suscripcion-resumen"><p class="suscripcion-importe"><strong>Plan {}</strong> <span><strong>USD {}</strong> / {}</span></p>{condiciones}</div>{acciones}{nuevo_enlace}{referencia}"#,
+        r#"<div class="suscripcion-resumen"><p class="suscripcion-importe"><strong>Plan {}</strong> <span><strong>USD {}</strong> / {}</span></p>{condiciones}</div><div class="suscripcion-opciones-pago">{acciones}{nuevo_enlace}{referencia}</div>"#,
         e(p.condiciones.nombre(p.meses)),
         dinero(p.monto),
         periodicidad(p.meses),
