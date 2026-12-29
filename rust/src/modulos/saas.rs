@@ -340,7 +340,7 @@ async fn formulario_empresa(State(estado): State<Estado>, h: HeaderMap) -> Respo
             .filter(|e| e.empresa.is_none())
             .find_map(|e| e.pendiente)
         {
-            return Ok(vista::pago_pendiente(idioma, &datos::pago(db, c, id)?).into_response());
+            return Ok(vista::pago_pendiente(idioma, &datos::pago(db, c, id)?, banco).into_response());
         }
         if !estado.registro.disponible() {
             if banco {
@@ -1303,7 +1303,7 @@ mod pruebas {
         assert_eq!(pantalla.status(), StatusCode::OK);
         let pendiente = String::from_utf8(to_bytes(pantalla.into_body(), 100_000).await.unwrap().to_vec()).unwrap();
         assert!(pendiente.contains("Completa tu pago"));
-        assert!(pendiente.contains("src=\"/suscripcion-pago.js\""));
+        assert!(pendiente.contains(vista::SCRIPT_PAGO));
         assert!(pendiente.contains("data-payphone-accion=\"iniciar\""));
         assert!(pendiente.contains(&format!("action=\"/registro/pagos/{id}/iniciar\"")));
         assert!(pendiente.contains(&format!("action=\"/registro/pagos/{id}/consultar\"")));

@@ -202,6 +202,8 @@ fn opciones_pago(
                 Some(pago.condiciones),
             ));
         }
+        let renovacion = empresa.filter(|e| e.empresa.is_some()).map(|e| e.id);
+        contenido.push_str(&transferencias::enlace(bancos::vigente(db)?.is_some(), renovacion));
         return Ok(VistaPrevia::nueva(
             "Completa tu pago",
             contenido,

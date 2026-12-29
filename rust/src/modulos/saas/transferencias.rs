@@ -40,7 +40,7 @@ pub(super) fn enlace(banco: bool, solicitud: Option<u64>) -> String {
     }
     let consulta = solicitud.map_or_else(String::new, |id| format!("?empresa={id}"));
     format!(
-        r#"<a class="btn btn-outline-primary w-100 mt-2" href="{RUTA_TRANSFERENCIA}{consulta}">Pagar por transferencia bancaria</a>"#
+        r#"<a class="btn btn-outline-primary w-100 mt-2" href="{RUTA_TRANSFERENCIA}{consulta}"><i class="bi bi-bank me-2" aria-hidden="true"></i>Pagar por transferencia o depósito</a>"#
     )
 }
 
@@ -57,10 +57,30 @@ async fn formulario(
         if let Some(id) = solicitud {
             empresa_para_transferir(db, c, id)?;
         }
+        let empresas = datos::empresas(db, c)?;
+        let empresa = empresas.iter().rev().find(|empresa| match solicitud {
+            Some(id) => empresa.id == id,
+            None => empresa.empresa.is_none() && empresa.ruc.is_empty(),
+        });
+        if let Some(id) = empresa.and_then(|empresa| empresa.pagado) {
+            return Ok(Redirect::to(&format!("/registro/completar/{id}")).into_response());
+        }
+        if let Some(id) = empresa.and_then(|empresa| empresa.pendiente) {
+            let pago = datos::pago(db, c, id)?;
+            if pago.modo == "transfer" {
+                return Ok(Redirect::to("/").into_response());
+            }
+            let volver = if solicitud.is_some() { RUTA } else { "/" };
+            let aviso = format!(r#"<div class="card card-body"><h1 class="h4">Transferencia o depósito</h1>
+                <p>Hay una orden de PayPhone abierta para esta empresa. Comprueba su estado antes de hacer un abono bancario.</p>
+                <p class="text-body-secondary">Si PayPhone confirma el rechazo o la cancelación, vuelve a abrir esta opción para ver la cuenta receptora.</p>
+                <a class="btn btn-primary align-self-start" href="{volver}">Volver a comprobar el pago</a></div>"#);
+            return Ok(pagina_bancaria(&aviso));
+        }
         let mut html = format!(r#"<div class="row g-4"><section class="col-lg-5"><div class="card card-body h-100"><h2 class="h5">Cuenta receptora</h2><dl class="mb-2">
             <dt>Banco</dt><dd>{}</dd><dt>Titular</dt><dd>{}</dd><dt>Tipo de cuenta</dt><dd>{}</dd><dt>Número de cuenta</dt><dd class="font-monospace">{}</dd></dl>
-            <p class="mb-0 text-body-secondary">Transfiere el valor total del plan que elijas. Cuando envíes el comprobante podrás configurar tu empresa y usar el plan durante 36 horas. Los comprobantes enviados los viernes dan 72 horas, según la hora de Ecuador.</p></div></section>
-            <section class="col-lg-7"><div class="card card-body"><h2 class="h5">Registrar transferencia</h2><form method="post" action="{RUTA_TRANSFERENCIA}" enctype="multipart/form-data" class="d-grid gap-3">
+            <p class="mb-0 text-body-secondary">Transfiere o deposita el valor total del plan y conserva el comprobante. Al enviarlo podrás usar el plan durante 36 horas, o 72 si lo envías un viernes, según la hora de Ecuador.</p></div></section>
+            <section class="col-lg-7"><div class="card card-body"><h2 class="h5">Registrar transferencia o depósito</h2><form method="post" action="{RUTA_TRANSFERENCIA}" enctype="multipart/form-data" class="d-grid gap-3">
             <input type="hidden" name="banco_receptor" value="{}">"#,
             e(&banco.nombre), e(&banco.titular), e(&banco.tipo), e(&banco.numero), banco.id);
         if let Some(id) = solicitud {
@@ -74,13 +94,17 @@ async fn formulario(
         if solicitud.is_none() {
             html.push_str(vista::DOCUMENTO_PAGADOR);
         }
-        html.push_str(r#"<div><label class="form-label" for="referencia-banco">Referencia del comprobante</label><input class="form-control" id="referencia-banco" name="referencia" required maxlength="80"></div>
+        html.push_str(r#"<div><label class="form-label" for="referencia-banco">Referencia de transferencia o número de depósito</label><input class="form-control" id="referencia-banco" name="referencia" required maxlength="80"></div>
             <div><label class="form-label" for="comprobante-banco">Comprobante bancario</label><input class="form-control" type="file" id="comprobante-banco" name="comprobante" accept="application/pdf,image/jpeg,image/png" aria-describedby="formato-banco" required><p id="formato-banco" class="form-text mb-0">PDF, JPG o PNG de hasta 2 MB.</p></div>
             <button class="btn btn-primary" type="submit">Enviar comprobante</button></form></div></section></div><a class="btn btn-outline-secondary mt-3" href="/">Volver al panel</a>"#);
-        let mut respuesta = vista::pagina("Transferencia bancaria", &html).into_response();
-        respuesta.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
-        Ok(respuesta)
+        Ok(pagina_bancaria(&html))
     }).await
+}
+
+fn pagina_bancaria(contenido: &str) -> Response {
+    let mut respuesta = vista::pagina("Transferencia o depósito", contenido).into_response();
+    respuesta.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+    respuesta
 }
 
 async fn registrar(State(estado): State<Estado>, h: HeaderMap, req: Request) -> Response {
@@ -464,7 +488,30 @@ mod pruebas {
         )
         .unwrap();
         assert!(html.contains("0000123456"));
+        assert!(html.contains("Referencia de transferencia o número de depósito"));
         assert!(html.contains(&format!(r#"name="banco_receptor" value="{}""#, banco.id)));
+        let datos_transferencia: HashMap<String, String> = HashMap::from([
+            ("plan".into(), codigo),
+            ("documento".into(), "0923456789".into()),
+            ("referencia".into(), "PRUEBA-549".into()),
+            ("banco_receptor".into(), banco.id.to_string()),
+        ]);
+        let pago_anterior = datos::solicitar_compra(&mut db, &cuenta, &datos_transferencia, "live").unwrap();
+        let panel = nativo::pagina(State(estado.clone()), h.clone()).await;
+        let panel = to_bytes(panel.into_body(), 100_000).await.unwrap();
+        assert!(String::from_utf8_lossy(&panel).contains("Pagar por transferencia o depósito"));
+        let bloqueo = formulario(State(estado.clone()), h.clone(), Query(HashMap::new())).await;
+        assert_eq!(bloqueo.status(), StatusCode::OK);
+        let bloqueo = to_bytes(bloqueo.into_body(), 100_000).await.unwrap();
+        let bloqueo = String::from_utf8_lossy(&bloqueo);
+        assert!(bloqueo.contains("Hay una orden de PayPhone abierta"));
+        assert!(!bloqueo.contains("0000123456"));
+        assert!(matches!(guardar_transferencia(&mut db, &cuenta, &datos_transferencia, &STANDARD.encode(archivo)), Err(Error::Campo(_))));
+        db.exec_drop("UPDATE saas_pagos SET estado='canceled' WHERE id=?", (pago_anterior,)).unwrap();
+        let disponible = formulario(State(estado.clone()), h.clone(), Query(HashMap::new())).await;
+        assert_eq!(disponible.status(), StatusCode::OK);
+        let disponible = to_bytes(disponible.into_body(), 100_000).await.unwrap();
+        assert!(String::from_utf8_lossy(&disponible).contains("0000123456"));
         let deshabilitado = bancos::guardar(
             State(estado.clone()),
             admin_h.clone(),
@@ -480,12 +527,6 @@ mod pruebas {
         )
         .await;
         assert_eq!(desactualizado.status(), StatusCode::UNPROCESSABLE_ENTITY);
-        let datos_transferencia: HashMap<String, String> = HashMap::from([
-            ("plan".into(), codigo),
-            ("documento".into(), "0923456789".into()),
-            ("referencia".into(), "PRUEBA-549".into()),
-            ("banco_receptor".into(), banco.id.to_string()),
-        ]);
         let mut multipart = String::new();
         for (nombre, valor) in &datos_transferencia {
             write!(multipart, "--banco-pruebas\r\nContent-Disposition: form-data; name=\"{nombre}\"\r\n\r\n{valor}\r\n").unwrap();

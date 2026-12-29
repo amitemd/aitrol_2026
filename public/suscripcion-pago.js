@@ -3,24 +3,36 @@
 (() => {
     const solicitudes = new WeakSet();
 
-    function abrirPestana() {
-        let pestana;
+    function dimensionesVentana() {
+        const { availWidth, availHeight, availLeft, availTop } = window.screen;
+        if (availWidth < 640 || availHeight < 540 || window.matchMedia("(pointer: coarse)").matches) return "";
+        const ancho = Math.min(720, availWidth - 32);
+        const alto = Math.min(800, availHeight - 56);
+        const x = Math.round(availLeft == null
+            ? window.screenX + (window.outerWidth - ancho) / 2 : availLeft + (availWidth - ancho) / 2);
+        const y = Math.round(availTop == null
+            ? window.screenY + (window.outerHeight - alto) / 2 : availTop + (availHeight - alto) / 2);
+        return `popup=yes,resizable=yes,scrollbars=yes,width=${ancho},height=${alto},left=${x},top=${y}`;
+    }
+
+    function abrirVentana() {
+        let ventana;
         try {
-            pestana = window.open("about:blank", "_blank");
-            if (!pestana) return null;
-            pestana.opener = null;
-            pestana.document.title = "PayPhone · Aitrol";
-            pestana.document.body?.append("Conectando con PayPhone…");
-            return pestana;
+            ventana = window.open("about:blank", "_blank", dimensionesVentana());
+            if (!ventana) return null;
+            ventana.opener = null;
+            ventana.document.title = "PayPhone · Aitrol";
+            ventana.document.body?.append("Conectando con PayPhone…");
+            return ventana;
         } catch {
-            if (pestanaReservada(pestana)) pestana.close();
+            if (ventanaReservada(ventana)) ventana.close();
             return null;
         }
     }
 
-    function pestanaReservada(pestana) {
+    function ventanaReservada(ventana) {
         try {
-            return pestana && !pestana.closed && pestana.location.href === "about:blank";
+            return ventana && !ventana.closed && ventana.location.href === "about:blank";
         } catch {
             return false;
         }
@@ -59,7 +71,7 @@
 
         const datos = new URLSearchParams(new FormData(formulario));
         const iniciar = formulario.dataset.payphoneAccion === "iniciar";
-        const pestana = iniciar ? abrirPestana() : null;
+        const ventana = iniciar ? abrirVentana() : null;
         let enlaceAbierto = false;
         const botones = [...bloque.querySelectorAll("form[data-payphone-accion] button:not([disabled])")];
         solicitudes.add(bloque);
@@ -88,12 +100,12 @@
 
             if (resultado.enlace) {
                 mostrarDestino(bloque, { url: resultado.enlace, etiqueta: "Abrir PayPhone" }, true);
-                if (pestanaReservada(pestana)) {
-                    pestana.location.replace(resultado.enlace);
+                if (ventanaReservada(ventana)) {
+                    ventana.location.replace(resultado.enlace);
                     enlaceAbierto = true;
                     mostrarMensaje(bloque, "Completa el pago en PayPhone y luego vuelve aquí para comprobarlo.");
                 } else {
-                    mostrarMensaje(bloque, "Usa Abrir PayPhone para continuar en otra pestaña.");
+                    mostrarMensaje(bloque, "Selecciona Abrir PayPhone para continuar.");
                 }
             } else {
                 mostrarMensaje(bloque, resultado.mensaje);
@@ -102,7 +114,7 @@
         } catch {
             mostrarMensaje(bloque, "No se pudo consultar esta orden. Inténtalo otra vez.", true);
         } finally {
-            if (!enlaceAbierto && pestanaReservada(pestana)) pestana.close();
+            if (!enlaceAbierto && ventanaReservada(ventana)) ventana.close();
             botones.forEach((boton) => { boton.disabled = false; });
             bloque.removeAttribute("aria-busy");
             solicitudes.delete(bloque);

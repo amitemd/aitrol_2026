@@ -145,7 +145,7 @@ pub(super) fn abrir_payphone(idioma: &str, url: &str) -> Html<String> {
     )
 }
 
-pub(super) const SCRIPT_PAGO: &str = r#"<script src="/suscripcion-pago.js" defer></script>"#;
+pub(super) const SCRIPT_PAGO: &str = r#"<script src="/suscripcion-pago.js?v=ventana" defer></script>"#;
 
 fn bloque_payphone(contenido: &str, mensaje: &str) -> String {
     let oculto = if mensaje.is_empty() { " hidden" } else { "" };
@@ -211,7 +211,7 @@ pub(super) fn formulario_planes(planes: &[Plan], modo: &str, renovar: Option<u64
         return r#"<p class="text-body-secondary mb-0">Todavía no hay planes disponibles.</p>"#.into();
     }
     let accion = renovar.map_or_else(|| RUTA.to_owned(), |id| format!("{RUTA}/{id}/renovar"));
-    let mut html = format!(r#"<form method="post" action="{accion}" class="access-form d-grid gap-3" data-payphone-accion="iniciar">"#);
+    let mut html = format!(r#"<form method="post" action="{accion}" class="access-form d-grid gap-3" target="_blank" rel="noopener" data-payphone-accion="iniciar">"#);
     html.push_str(&opciones_planes(planes));
     if renovar.is_none() {
         html.push_str(DOCUMENTO_PAGADOR);
@@ -236,10 +236,11 @@ pub(super) fn opciones_planes(planes: &[Plan]) -> String {
     html
 }
 
-pub(super) fn pago_pendiente(idioma: &str, p: &Pago) -> Html<String> {
+pub(super) fn pago_pendiente(idioma: &str, p: &Pago, banco: bool) -> Html<String> {
     let formulario = formulario_pago_pendiente(p);
+    let transferencia = super::transferencias::enlace(banco && p.modo != "transfer", None);
     acceso(idioma, "Completa tu pago", &format!(
-        r#"{formulario}<form method="post" action="/logout" class="mt-3"><button class="btn btn-outline-secondary w-100">Cerrar sesión</button></form>{SCRIPT_PAGO}"#,
+        r#"{formulario}{transferencia}<form method="post" action="/logout" class="mt-3"><button class="btn btn-outline-secondary w-100">Cerrar sesión</button></form>{SCRIPT_PAGO}"#,
     ))
 }
 
@@ -258,7 +259,7 @@ pub(super) fn formulario_pago_pendiente(p: &Pago) -> String {
 fn acciones_payphone(id: u64) -> String {
     format!(
         r#"<div class="suscripcion-acciones d-grid gap-2 mt-3">
-            <form method="post" action="/registro/pagos/{id}/iniciar" data-payphone-accion="iniciar"><button class="btn btn-primary w-100 access-button"><i class="bi bi-credit-card me-2" aria-hidden="true"></i>Continuar a PayPhone</button></form>
+            <form method="post" action="/registro/pagos/{id}/iniciar" target="_blank" rel="noopener" data-payphone-accion="iniciar"><button class="btn btn-primary w-100 access-button"><i class="bi bi-credit-card me-2" aria-hidden="true"></i>Continuar a PayPhone</button></form>
             <form method="post" action="/registro/pagos/{id}/consultar" data-payphone-accion="consultar"><button class="btn btn-outline-primary w-100">Ya pagué, comprobar pago</button></form>
         </div>"#
     )
@@ -365,10 +366,12 @@ pub(super) fn panel(
             html.push_str(r#"<p class="small text-body-secondary mb-0">Transferencia en revisión</p>"#);
         } else if let Some(pago) = empresa.pendiente {
             html.push_str(&bloque_payphone(&acciones_payphone(pago), ""));
+            let renovacion = empresa.empresa.map(|_| empresa.id);
+            html.push_str(&super::transferencias::enlace(banco, renovacion));
         } else if empresa.ruc.is_empty() && venta_disponible && hay_planes {
             html.push_str(r#"<a class="btn btn-primary w-100" href="/registro/nueva-empresa">Elegir plan</a>"#);
         } else if empresa.id > 0 && disponible && hay_planes {
-            let mut formulario = format!(r#"<form method="post" action="/registro/empresas/{}/renovar" class="d-grid gap-2" data-payphone-accion="iniciar"><label class="form-label mb-0">{}</label>"#,empresa.id,if empresa.empresa.is_some(){"Renovar o ampliar vigencia"}else{"Completar registro"});
+            let mut formulario = format!(r#"<form method="post" action="/registro/empresas/{}/renovar" class="d-grid gap-2" target="_blank" rel="noopener" data-payphone-accion="iniciar"><label class="form-label mb-0">{}</label>"#,empresa.id,if empresa.empresa.is_some(){"Renovar o ampliar vigencia"}else{"Completar registro"});
             for (i, p) in planes.iter().filter(|p| p.activo).enumerate() {
                 write!(formulario,r#"<div class="border rounded p-2"><label class="small"><input type="radio" name="plan" value="{}" required {}> {} · USD {} / {}</label>"#,e(&p.codigo),if i==0{"checked"}else{""},e(p.condiciones.nombre(p.meses)),dinero(p.monto),periodicidad(p.meses)).unwrap();
                 mostrar_condiciones(&mut formulario, &p.condiciones, p.meses);
