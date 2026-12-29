@@ -376,7 +376,7 @@ async fn almacenes_lotes_series_y_kardex_en_postgresql() {
     let mut estado=pruebas::estado_prueba();estado.base=base.clone();
     let cookie=|usuario|emitir_sesion(&estado,&HeaderMap::new(),usuario,false).headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
     let sesion=cookie(admin);let sesion_ajena=cookie(ajeno);let sesion_lector=cookie(lector);
-    let app=crate::modulos::inventarios::rutas().merge(crate::modulos::comercial::http::rutas()).merge(crate::modulos::contabilidad::rutas()).with_state(estado);
+    let app=crate::modulos::inventarios::rutas().merge(crate::modulos::comercial::http::rutas()).merge(crate::modulos::contabilidad::rutas()).merge(crate::modulos::clientes::http::rutas()).with_state(estado);
     let socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let direccion=socket.local_addr().unwrap();
     let servidor=tokio::spawn(async move{axum::serve(socket,app).await.unwrap()});
     tokio::task::spawn_blocking(move||{
@@ -571,6 +571,56 @@ async fn almacenes_lotes_series_y_kardex_en_postgresql() {
         post(&format!("{ruta_encontrado}/revertir"),json!({"motivo":"Corrección conteo de prueba"}),200);
         assert_eq!(get(&format!("{w}?q=SERIE-WMS"))["data"][0]["kardex"],0);
         assert!(pedir("GET",&ruta_conteo,&sesion,"","text/html",200).contains("Conteo físico"));
+        // La última revisión pasa a almacén una sola vez y conserva la trazabilidad hasta cartera.
+        let op=id(post("/clientes/crm",json!({"titulo":"Pedido CRM","id_cliente":cliente,"importe":"2.00"}),201));
+        let crm=format!("/clientes/crm/{op}");
+        let cotizar=format!("{crm}/cotizaciones");
+        let propuesta=|n:u64|json!({"clave_operacion":format!("{n:032x}"),"fecha":hoy,"valida_hasta":hoy,"lineas":[{"id_producto":lote,"cantidad":"0.5","precio":"4","tasa":"0"}]});
+        let anterior=id(post(&cotizar,propuesta(100),201));
+        let doc=id(post(&cotizar,propuesta(101),201));
+        let crear=|cot:u64,n:u16|json!({"id_cotizacion":cot,"id_bodega":b,"fecha":hoy,"clave_operacion":clave(n)});
+        post(&pedidos,crear(anterior,100),422);
+        let previa=format!("{pedidos}/crear?id_cotizacion={doc}");
+        assert!(pedir("GET",&previa,&sesion,"","text/html",200).contains("Productos de la cotización"));
+        pedir("GET",&previa,&sesion_ajena,"","application/json",422);
+        assert_eq!(get(&crm)["cotizaciones"][0]["puede_crear_pedido"],true);
+        let pedido_crm=id(post(&pedidos,crear(doc,101),201));
+        assert_eq!(id(post(&pedidos,crear(doc,101),200)),pedido_crm);
+        post(&pedidos,crear(doc,102),422);
+        post(&cotizar,propuesta(102),409);
+        let ruta_crm=format!("{pedidos}/{pedido_crm}");
+        assert!(!pedir("GET",&crm,&sesion,"","text/html",200).contains("Nueva cotización"));
+        pedir("GET",&format!("{cotizar}/crear"),&sesion,"","application/json",409);
+        db.exec_drop("UPDATE crm_cotizaciones SET valida_hasta=CAST(? AS DATE)-1 WHERE id_empresa=? AND id_documento=?",(&hoy,e,doc)).unwrap();
+        post(&format!("{ruta_crm}/confirmar"),json!({"motivo":"Revisión caducada"}),422);
+        db.exec_drop("UPDATE crm_cotizaciones SET valida_hasta=CAST(? AS DATE) WHERE id_empresa=? AND id_documento=?",(&hoy,e,doc)).unwrap();
+        post(&format!("{ruta_crm}/confirmar"),json!({"motivo":"Aceptación del cliente"}),200);
+        post(&format!("{ruta_crm}/reservar"),json!({"clave_operacion":clave(103)}),201);
+        let reserva_crm=get(&ruta_crm)["reservas"][0].clone();
+        let reserva_id=reserva_crm["id"].as_u64().unwrap();
+        post(&format!("{ruta_crm}/reservas/{reserva_id}/recoger"),json!({"escaneo":reserva_crm["traza"],"ubicacion":reserva_crm["ubicacion"],"cantidad":"0.5","clave_operacion":clave(104)}),201);
+        let paquete_crm=id(post(&format!("{ruta_crm}/paquetes"),json!({"codigo":"PK-CRM","lineas":[{"id_reserva":reserva_id,"cantidad":"0.5"}],"clave_operacion":clave(105)}),201));
+        let factura_crm=id(post(&format!("{ruta_crm}/paquetes/{paquete_crm}/despachar"),json!({"forma_pago":"20","plazo_dias":0,"clave_operacion":clave(106)}),201));
+        let traza=get(&crm)["cotizaciones"][0]["pedido"].clone();
+        assert_eq!(traza["id"],pedido_crm);
+        assert_eq!(traza["facturas"][0]["id"],factura_crm);
+        assert_eq!(traza["facturas"][0]["saldo"],200);
+        assert_eq!(traza["facturas"][0]["cobrado"],0);
+        assert!(pedir("GET",&crm,&sesion,"","text/html",200).contains("Saldo USD 2.00"));
+        assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM co_asientos WHERE id_empresa=? AND origen='comercial.documento' AND id_origen=?",(e,factura_crm)).unwrap(),Some(1));
+        let banco=insertar_id(&mut db,"INSERT INTO cb_cuentas(id_empresa,id_sucursal,codigo,nombre,tipo,moneda,saldo) VALUES (?,?,'B','Banco CRM','banco','USD',0)",(e,matriz)).unwrap();
+        let efectivo=insertar_id(&mut db,"INSERT INTO co_cuentas(id_empresa,codigo,nombre,clase,auxiliar,activo,efectivo) VALUES (?,'110','Banco CRM','activo',TRUE,TRUE,TRUE)",(e,)).unwrap();
+        db.exec_drop("UPDATE co_integraciones SET tesoreria=? WHERE id_empresa=?",(json!({(banco.to_string()):efectivo}).to_string(),e)).unwrap();
+        let cobro=format!("/ventas/documentos/{factura_crm}/cobro");
+        for (n,importe,pendiente) in [(107,"0.75",125),(108,"1.25",0)] {
+            assert!(pedir("GET",&crm,&sesion,"","text/html",200).contains(&cobro));
+            post(&cobro,json!({"id_cuenta":banco,"importe":importe,"fecha":hoy,"referencia":format!("Cobro CRM {n}"),"clave_operacion":clave(n)}),200);
+            let estado=get(&crm)["cotizaciones"][0]["pedido"]["facturas"][0].clone();
+            assert_eq!(estado["saldo"],pendiente);
+            assert_eq!(estado["cobrado"],200-pendiente);
+        }
+        let saldada=pedir("GET",&crm,&sesion,"","text/html",200);
+        assert!(saldada.contains("Saldada") && !saldada.contains(&cobro));
         let balance=pedir("GET",&format!("/contabilidad/reportes/balance-financiero?hasta={hoy}"),&sesion,"","text/html",200);
         assert!(balance.contains("Movimientos valorados de inventario"));
         assert!(!balance.contains("operación(es) por revisar sin asiento vinculado"));

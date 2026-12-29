@@ -1,4 +1,6 @@
 //! Gestión de oportunidades y seguimiento comercial por empresa y sucursal.
+mod campanas;
+mod seguimiento;
 use std::{collections::HashMap, fmt::Write};
 
 use axum::{
@@ -54,6 +56,8 @@ pub(super) fn rutas() -> Router<Estado> {
         .route(RUTA, get(listado).post(guardar))
         .route("/clientes/crm/crear", get(nueva))
         .route("/clientes/crm/agenda", get(agenda))
+        .route("/clientes/crm/campanas", get(campanas::panel).post(campanas::programar))
+        .route("/clientes/crm/campanas/{clave}", get(campanas::detalle))
         .route("/clientes/crm/clientes", get(clientes))
         .route("/clientes/crm/{id}", get(detalle).post(actualizar))
         .route("/clientes/crm/{id}/etapa", post(cambiar_etapa))
@@ -290,6 +294,7 @@ async fn cambiar_etapa(
             if cerrada(&actual)||actual!=anterior||actual==nueva.0{return Err(Error::Conflicto("La etapa cambió o la oportunidad ya está cerrada. Actualiza la página."));}
             if nueva.0=="ganada" && db.exec_first::<u64,_>("SELECT id FROM erp_clientes WHERE id_empresa=? AND id=? AND activo AND deleted_at IS NULL",(empresa,cliente.unwrap_or(0)))?.is_none(){return Err(Error::Campo("id_cliente","Vincula un cliente activo antes de cerrar como ganada."));}
             if nueva.0=="perdida" && motivo.is_none(){return Err(Error::Campo("motivo","Indica el motivo de pérdida."));}
+            if nueva.0=="perdida"{seguimiento::sin_pedido_activo(db,&s,id)?;}
             let cierre=if cerrada(nueva.0){"CURRENT_TIMESTAMP"}else{"NULL"};
             db.exec_drop(&format!("UPDATE crm_oportunidades SET etapa=?,probabilidad=?,cerrada_at={cierre},motivo_cierre=?,actualizado_por=?,updated_at=CURRENT_TIMESTAMP WHERE id_empresa=? AND id_sucursal=? AND id=?"),(nueva.0,nueva.2,if cerrada(nueva.0){motivo}else{None},s.cuenta.usuario.id,empresa,sucursal,id))?;
             let hoy=infraestructura::fecha(db)?.0;
@@ -330,6 +335,7 @@ async fn nueva_cotizacion(
         let (empresa,sucursal)=ambito(&s)?;
         let (titulo,etapa,cliente):(String,String,Option<u64>)=db.exec_first("SELECT titulo,etapa,id_cliente FROM crm_oportunidades WHERE id_empresa=? AND id_sucursal=? AND id=?",(empresa,sucursal,id))?.ok_or(Error::Estado(StatusCode::NOT_FOUND))?;
         let (_,nombre)=cliente_para_cotizar(db,empresa,&etapa,cliente)?;
+        seguimiento::sin_pedido_activo(db,&s,id)?;
         let periodo=s.periodo(db)?;
         let (hoy,anio)=infraestructura::fecha(db)?;
         let fecha=if periodo==anio { hoy } else {format!("{periodo}-01-01")};
@@ -402,6 +408,7 @@ async fn guardar_cotizacion(
             }
             if fecha[..4].parse()!=Ok(periodo) {return Err(Error::Campo("fecha","La fecha debe pertenecer al período activo."));}
             let (cliente,nombre)=cliente_para_cotizar(db,empresa,&etapa,cliente)?;
+            seguimiento::sin_pedido_activo(db,&s,id)?;
             let lineas=compra::preparar_lineas_sin_descuento(db,empresa,datos.as_object().ok_or(Error::Campo("lineas","Revisa los datos de la cotización."))?).map_err(compatibilidad_contable)?;
             let revision:u64=db.exec_first("SELECT COALESCE(MAX(revision),0)+1 FROM crm_cotizaciones WHERE id_empresa=? AND id_sucursal=? AND id_oportunidad=?",(empresa,sucursal,id))?.unwrap_or(1);
             let numero=format!("CRM-{id}-{revision:03}");
@@ -555,7 +562,7 @@ async fn listado(
         let hoy=infraestructura::fecha(db)?.0;
         let vencidas:u64=db.exec_first("SELECT COUNT(*) FROM crm_actividades a JOIN crm_oportunidades o ON o.id_empresa=a.id_empresa AND o.id_sucursal=a.id_sucursal AND o.id=a.id_oportunidad WHERE a.id_empresa=? AND a.id_sucursal=? AND a.completada_at IS NULL AND a.fecha<CAST(? AS DATE) AND o.etapa NOT IN ('ganada','perdida')",(empresa,sucursal,&hoy))?.unwrap_or(0);
         if s.json{return Ok(Json(json!({"data":oportunidades.iter().map(Oportunidad::json).collect::<Vec<_>>(),"resumen":resumen.iter().map(Resumen::json).collect::<Vec<_>>(),"actividades_vencidas":vencidas,"total":total,"page":pagina})).into_response());}
-        let html=render_listado(&oportunidades,&resumen,vencidas,total,pagina,q,filtro,s.cuenta.permiso(PERMISO,"escribir"),&hoy);
+        let html=render_listado(&oportunidades,&resumen,vencidas,total,pagina,q,filtro,s.cuenta.permiso(PERMISO,"escribir"),campanas::disponible(db)?,&hoy);
         s.pagina(db,"CRM y oportunidades",PERMISO,&html)
     }).await
 }
@@ -613,6 +620,7 @@ fn render_listado(
     q: &str,
     filtro: &str,
     crear: bool,
+    campanas: bool,
     hoy: &str,
 ) -> String {
     let abiertos: u64 = resumen
@@ -633,6 +641,9 @@ fn render_listado(
         r#"<div class="app-content-header clientes-cabecera"><div class="container-fluid d-flex justify-content-between align-items-center gap-2"><div class="d-flex align-items-center gap-3"><span class="clientes-icono"><i class="bi bi-funnel"></i></span><div><h1 class="fs-3 mb-0">CRM y oportunidades</h1><p class="text-body-secondary mb-0">Seguimiento comercial · Sucursal activa</p></div></div>"#,
     );
     html.push_str(r#"<div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-primary" href="/clientes/crm/agenda" data-workspace-link="clientes.crm.agenda" data-workspace-label="Agenda comercial" data-workspace-forward><i class="bi bi-calendar-check"></i> Agenda</a>"#);
+    if campanas {
+        html.push_str(r#"<a class="btn btn-outline-primary" href="/clientes/crm/campanas"><i class="bi bi-megaphone"></i> Campañas</a>"#);
+    }
     if crear {
         html.push_str(r#"<a class="btn btn-primary" href="/clientes/crm/crear" data-workspace-link="clientes.crm.crear" data-workspace-label="Nueva oportunidad" data-workspace-forward><i class="bi bi-plus-lg"></i> Nueva oportunidad</a>"#);
     }
@@ -732,8 +743,9 @@ struct Cotizacion {
     anulada: bool,
 }
 impl Cotizacion {
-    fn json(&self) -> Value {
-        json!({"id":self.id,"numero":self.numero,"fecha":self.fecha,"total":self.total,"valida_hasta":self.valida_hasta,"revision":self.revision,"anulada":self.anulada})
+    fn json(&self, flujo:&seguimiento::Flujo) -> Value {
+        json!({"id":self.id,"numero":self.numero,"fecha":self.fecha,"total":self.total,"valida_hasta":self.valida_hasta,"revision":self.revision,"anulada":self.anulada,
+            "puede_crear_pedido":flujo.convertir==Some(self.id),"pedido":flujo.json(self.id)})
     }
 }
 impl Actividad {
@@ -852,19 +864,20 @@ async fn detalle(
             let filas:Vec<FilaCotizacion>=db.exec(format!("SELECT d.id,d.numero,CAST(d.fecha AS {texto}),d.total,CAST(c.valida_hasta AS {texto}),c.revision,d.anulado_at IS NOT NULL FROM crm_cotizaciones c JOIN com_documentos d ON d.id_empresa=c.id_empresa AND d.id_sucursal=c.id_sucursal AND d.id=c.id_documento WHERE c.id_empresa=? AND c.id_sucursal=? AND c.id_oportunidad=? AND d.modulo='ventas' AND d.tipo='cotizaciones' ORDER BY c.revision DESC"),(empresa,sucursal,id))?;
             filas.into_iter().map(|(id,numero,fecha,total,valida_hasta,revision,anulada)|Cotizacion{id,numero,fecha,total,valida_hasta,revision,anulada}).collect()
         } else {Vec::new()};
-        if s.json{return Ok(Json(json!({"data":d.json(),"actividades":actividades.iter().map(Actividad::json).collect::<Vec<_>>(),"cotizaciones":cotizaciones.iter().map(Cotizacion::json).collect::<Vec<_>>()})).into_response());}
-        let usuarios=responsables(db,empresa)?;
         let hoy=infraestructura::fecha(db)?.0;
-        let cotizaciones_html=if puede_leer {render_cotizaciones(&d,&cotizaciones,s.cuenta.permiso(PERMISO,"actualizar")&&s.cuenta.permiso(COTIZACIONES,"escribir"),&hoy)}else{String::new()};
+        let flujo=seguimiento::cargar(db,&s,&d,cotizaciones.first(),&hoy)?;
+        if s.json{return Ok(Json(json!({"data":d.json(),"actividades":actividades.iter().map(Actividad::json).collect::<Vec<_>>(),"cotizaciones":cotizaciones.iter().map(|c|c.json(&flujo)).collect::<Vec<_>>()})).into_response());}
+        let usuarios=responsables(db,empresa)?;
+        let cotizaciones_html=if puede_leer {render_cotizaciones(&d,&cotizaciones,s.cuenta.permiso(PERMISO,"actualizar")&&s.cuenta.permiso(COTIZACIONES,"escribir"),&hoy,&flujo)}else{String::new()};
         let html=render_detalle(&d,&actividades,&usuarios,s.cuenta.usuario.id,s.cuenta.permiso(PERMISO,"actualizar"),&hoy,&cotizaciones_html);
         s.pagina(db,"Oportunidad comercial",PERMISO,&html)
     }).await
 }
-fn render_cotizaciones(d: &Detalle, cotizaciones: &[Cotizacion], crear: bool, hoy: &str) -> String {
+fn render_cotizaciones(d: &Detalle, cotizaciones: &[Cotizacion], crear: bool, hoy: &str, flujo:&seguimiento::Flujo) -> String {
     let mut html = String::from(
         r#"<section class="factura-seccion"><div class="factura-seccion-barra mb-3"><h2><i class="bi bi-file-earmark-text"></i> Cotizaciones vinculadas</h2>"#,
     );
-    if crear && !cerrada(&d.etapa) && d.id_cliente.is_some() {
+    if crear && !cerrada(&d.etapa) && d.id_cliente.is_some() && !flujo.pedido_activo() {
         write!(html,r#"<a class="btn btn-outline-primary btn-sm" href="{RUTA}/{}/cotizaciones/crear"><i class="bi bi-plus-lg"></i> Nueva cotización</a>"#,d.id).unwrap();
     }
     html.push_str("</div>");
@@ -875,15 +888,19 @@ fn render_cotizaciones(d: &Detalle, cotizaciones: &[Cotizacion], crear: bool, ho
         html.push_str("<p class=\"text-body-secondary mb-0\">Sin cotizaciones vinculadas.</p>");
     } else {
         html.push_str(r#"<div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th>Número</th><th>Emisión</th><th>Vigente hasta</th><th class="text-end">Total USD</th><th>Estado</th><th class="text-end">Acciones</th></tr></thead><tbody>"#);
-        for c in cotizaciones {
+        for (indice,c) in cotizaciones.iter().enumerate() {
             let estado = if c.anulada {
                 "Anulada"
+            } else if indice>0 {
+                "Reemplazada"
+            } else if c.fecha.as_str()>hoy {
+                "Próxima"
             } else if c.valida_hasta.as_str() < hoy {
                 "Vencida"
             } else {
                 "Vigente"
             };
-            write!(html,r#"<tr><td>{}</td><td>{}</td><td>{}</td><td class="text-end">{}</td><td>{estado}</td><td class="text-end"><a class="btn btn-sm btn-outline-primary" href="/ventas/cotizaciones/{}" title="Ver cotización" aria-label="Ver cotización"><i class="bi bi-eye"></i></a></td></tr>"#,e(&c.numero),e(&c.fecha),e(&c.valida_hasta),dinero(c.total),c.id).unwrap();
+            write!(html,r#"<tr><td>{}</td><td>{}</td><td>{}</td><td class="text-end">{}</td><td>{estado}</td><td class="text-end"><a class="btn btn-sm btn-outline-primary" href="/ventas/cotizaciones/{}" title="Ver cotización" aria-label="Ver cotización"><i class="bi bi-eye"></i></a>{}</td></tr>"#,e(&c.numero),e(&c.fecha),e(&c.valida_hasta),dinero(c.total),c.id,flujo.accion(c.id)).unwrap();
         }
         html.push_str("</tbody></table></div>");
     }

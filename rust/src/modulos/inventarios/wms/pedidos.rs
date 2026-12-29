@@ -1,7 +1,9 @@
 mod consultas;
+mod cotizacion;
 mod datos;
 mod preparacion;
 mod vista;
+pub(in crate::modulos) use cotizacion::DISPONIBLE as COTIZACION_DISPONIBLE;
 
 use axum::{
     Json, Router,
@@ -106,21 +108,28 @@ async fn indice(
     .await
 }
 
-async fn formulario(State(estado): State<Estado>, headers: HeaderMap) -> Response {
+async fn formulario(State(estado): State<Estado>, headers: HeaderMap, Query(q): Query<HashMap<String,String>>) -> Response {
     administracion::ejecutar(
         estado,
         headers,
         Acceso::Operativo(MENU, "escribir"),
         false,
         move |db, s| {
-            contexto(&s)?;
+            let c = contexto(&s)?;
             permisos(&s, VENTAS, "escribir")?;
             let (hoy, _) = fecha(db)?;
+            let puede_cotizar = s.cuenta.permiso(cotizacion::PERMISO, "leer");
+            let origen = if let Some(id) = q.get("id_cotizacion") {
+                permisos(&s, cotizacion::PERMISO, "leer")?;
+                let id = id.parse::<u64>().ok().filter(|i| *i > 0 && *i <= i64::MAX as u64)
+                    .ok_or(Error::Campo("id_cotizacion","Cotización inválida."))?;
+                Some(cotizacion::previa(db, c, id, &hoy)?)
+            } else { None };
             s.pagina(
                 db,
                 "Nuevo pedido",
                 MENU,
-                &vista::formulario(&hoy, &clave()?),
+                &vista::formulario(&hoy, &clave()?, puede_cotizar, origen.as_ref()),
             )
         },
     )
@@ -139,6 +148,9 @@ async fn crear(State(estado): State<Estado>, headers: HeaderMap, req: Request) -
         true,
         move |db, s| {
             permisos(&s, VENTAS, "escribir")?;
+            if !d["id_cotizacion"].is_null() && d["id_cotizacion"].as_str() != Some("") {
+                permisos(&s, cotizacion::PERMISO, "leer")?;
+            }
             let periodo = s.periodo(db)?;
             let (id, creado) = datos::crear(db, contexto(&s)?, periodo, &d)?;
             Ok(resultado(
@@ -165,7 +177,7 @@ async fn detalle(
         let partidas=consultas::partidas(db,c,id)?;let reservas=consultas::reservas(db,c,id)?;let paquetes=consultas::paquetes(db,c,id)?;let eventos=consultas::eventos(db,c,id)?;
         if s.json{return Ok(Json(json!({"data":{"id":p.id,"numero":p.numero,"estado":p.estado,"fecha":p.fecha,"id_cliente":p.cliente,"cliente":cliente,"id_bodega":p.bodega,"bodega":bodega,"cotizacion":p.cotizacion,"id_proyecto":p.proyecto,"observacion":p.observacion},"partidas":partidas.iter().map(consultas::Partida::json).collect::<Vec<_>>(),"reservas":reservas.iter().map(consultas::Reserva::json).collect::<Vec<_>>(),"paquetes":paquetes,"eventos":eventos})).into_response());}
         let d=vista::Detalle{p:&p,cliente:&cliente,bodega:&bodega,partidas:&partidas,reservas:&reservas,paquetes:&paquetes,eventos:&eventos,actualizar:s.cuenta.permiso(MENU,"actualizar"),vender:s.cuenta.permiso(VENTAS,"escribir")};
-        s.pagina(db,"Pedido y preparación",MENU,&vista::detalle(d)?)
+        s.pagina(db,"Pedido y preparación",MENU,&vista::detalle(d,s.cuenta.permiso(cotizacion::PERMISO,"leer"))?)
     }).await
 }
 
@@ -182,6 +194,9 @@ async fn opciones(
         false,
         move |db, s| {
             let c = contexto(&s)?;
+            if catalogo == "cotizaciones" {
+                permisos(&s,cotizacion::PERMISO,"leer")?;
+            }
             let (patron, salto, inicial) =
                 selectores::consulta(&q).ok_or(Error::Campo("q", "Revisa la búsqueda."))?;
             Ok(selectores::respuesta_catalogo(

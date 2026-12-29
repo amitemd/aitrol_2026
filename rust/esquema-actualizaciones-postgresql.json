@@ -2768,5 +2768,19 @@
       "ALTER TABLE public.saas_pagos ADD COLUMN id_banco_receptor bigint",
       "ALTER TABLE public.\"saas_pagos\" ADD CONSTRAINT \"saas_pago_banco_receptor\" FOREIGN KEY (id_banco_receptor) REFERENCES saas_bancos_receptores(id) ON DELETE RESTRICT"
     ]
+  },
+  {
+    "migracion": "2026_12_29_120000_campanas_seguimiento_comercial",
+    "sentencias": [
+      "CREATE TABLE public.\"crm_campanas\" (\n    \"id_empresa\" bigint NOT NULL,\n    \"id_sucursal\" bigint NOT NULL,\n    \"clave\" character varying(32) NOT NULL,\n    \"nombre\" character varying(100) NOT NULL,\n    \"filtros\" text NOT NULL,\n    \"huella\" character varying(64) NOT NULL,\n    \"creado_por\" bigint NOT NULL,\n    \"created_at\" timestamp(0) without time zone NOT NULL\n)",
+      "ALTER TABLE public.\"crm_actividades\" ADD COLUMN \"clave_campana\" character varying(32)",
+      "ALTER TABLE public.\"crm_campanas\" ADD CONSTRAINT \"crm_campanas_pkey\" PRIMARY KEY (id_empresa, id_sucursal, clave)",
+      "ALTER TABLE public.\"crm_campanas\" ADD CONSTRAINT \"crm_campana_empresa\" FOREIGN KEY (id_empresa) REFERENCES erp_empresas(id)",
+      "ALTER TABLE public.\"crm_campanas\" ADD CONSTRAINT \"crm_campana_sucursal\" FOREIGN KEY (id_empresa, id_sucursal) REFERENCES erp_sucursales(id_empresa, id)",
+      "ALTER TABLE public.\"crm_campanas\" ADD CONSTRAINT \"crm_campana_usuario\" FOREIGN KEY (creado_por) REFERENCES users(id)",
+      "ALTER TABLE public.\"crm_actividades\" ADD CONSTRAINT \"crm_actividad_campana\" FOREIGN KEY (id_empresa, id_sucursal, clave_campana) REFERENCES crm_campanas(id_empresa, id_sucursal, clave)",
+      "CREATE UNIQUE INDEX crm_campana_oportunidad ON public.crm_actividades USING btree (id_empresa, id_sucursal, clave_campana, id_oportunidad) WHERE (clave_campana IS NOT NULL)",
+      "CREATE INDEX crm_campanas_fecha ON public.crm_campanas USING btree (id_empresa, id_sucursal, created_at DESC, clave)"
+    ]
   }
 ]

@@ -166,7 +166,14 @@ pub(super) fn opciones(
 ) -> Result<Vec<(u64, String)>, Error> {
     match catalogo{
         "clientes"=>Ok(db.exec("SELECT c.id,CONCAT(n.identificacion,' · ',n.nombre) FROM erp_clientes c JOIN personas n ON n.id=c.id_persona WHERE c.id_empresa=? AND c.activo AND c.deleted_at IS NULL AND (LOWER(n.identificacion) LIKE ? ESCAPE '!' OR LOWER(n.nombre) LIKE ? ESCAPE '!') ORDER BY n.nombre,c.id LIMIT 21 OFFSET ?",(c.empresa,patron,patron,salto))?),
-        "cotizaciones"=>Ok(db.exec("SELECT d.id,CONCAT(d.numero,' · ',d.tercero) FROM com_documentos d WHERE d.id_empresa=? AND d.id_sucursal=? AND d.modulo='ventas' AND d.tipo='cotizaciones' AND d.anulado_at IS NULL AND (LOWER(d.numero) LIKE ? ESCAPE '!' OR LOWER(d.tercero) LIKE ? ESCAPE '!') AND NOT EXISTS(SELECT 1 FROM inv_wms_pedidos p WHERE p.id_empresa=d.id_empresa AND p.id_cotizacion=d.id) ORDER BY d.fecha DESC,d.id DESC LIMIT 21 OFFSET ?",(c.empresa,c.sucursal,patron,patron,salto))?),
+        "cotizaciones"=>{
+            use super::cotizacion::{ELEGIBLE,DISPONIBLE};
+            let hoy=crate::modulos::panel::infraestructura::fecha(db)?.0;
+            Ok(db.exec(format!("SELECT d.id,CONCAT(d.numero,' · ',d.tercero) FROM com_documentos d
+                WHERE d.id_empresa=? AND d.id_sucursal=? AND {ELEGIBLE} AND {DISPONIBLE}
+                AND (LOWER(d.numero) LIKE ? ESCAPE '!' OR LOWER(d.tercero) LIKE ? ESCAPE '!')
+                ORDER BY d.fecha DESC,d.id DESC LIMIT 21 OFFSET ?"),(c.empresa,c.sucursal,&hoy,&hoy,patron,patron,salto))?)
+        },
         "productos"=>Ok(db.exec("SELECT p.id,CONCAT(p.codigo,' · ',p.nombre) FROM inv_productos p JOIN inv_wms_productos w ON w.id_empresa=p.id_empresa AND w.id_producto=p.id WHERE p.id_empresa=? AND p.activo AND p.tipo_producto='producto' AND (LOWER(p.codigo) LIKE ? ESCAPE '!' OR LOWER(p.nombre) LIKE ? ESCAPE '!') ORDER BY p.nombre,p.id LIMIT 21 OFFSET ?",(c.empresa,patron,patron,salto))?),
         _=>Err(NO_ENCONTRADO),
     }

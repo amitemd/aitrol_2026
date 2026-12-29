@@ -1,5 +1,17 @@
 # Estado de la migración
 
+## Campañas internas y ciclo comercial · 29 de diciembre de 2026
+
+El CRM de Rust permite filtrar oportunidades abiertas por etapa, origen, responsable y fecha prevista. La vista previa presenta hasta 100 oportunidades sin actividades pendientes. Al confirmar, se valida otra vez el conjunto y se registra una actividad por oportunidad en la agenda de la misma sucursal. La campaña conserva el autor, los filtros y el resultado de cada tarea. No hay envíos a direcciones externas.
+
+El detalle comercial ofrece **Crear pedido** para la revisión vigente con productos de almacén. El formulario muestra el cliente, las cantidades y los precios. La confirmación se mantiene separada de la creación del borrador. Las revisiones reemplazadas, anuladas, vencidas o de negocios perdidos quedan fuera del flujo. El CRM muestra pedido, factura, importe cobrado y saldo según permisos. Las operaciones financieras se realizan por los flujos existentes de despacho y cobro.
+
+La revisión nativa **151** de PostgreSQL añade `crm_campanas` y la referencia opcional `crm_actividades.clave_campana`. Para habilitar la función hay que desplegar el servicio Rust actualizado y aplicar la migración incremental por el procedimiento habitual de PostgreSQL. La revisión anterior mantiene la agenda y oculta el acceso a campañas. No se requiere restablecer la base.
+
+En PostgreSQL 18 local pasaron la instalación desde cero, el ciclo de nombres físicos y la migración 150 → 151 aplicada dos veces sobre una actividad previa. Pasaron 186 pruebas ordinarias del ejecutable y cinco de la biblioteca. La [matriz comparativa](outputs/comparativo-erp-aitrol-2026.html) se comprobó en Edge a 1280 y 390 píxeles, con 27 combinaciones de filtros y lectura del contenido CSV.
+
+También pasaron dos pruebas HTTP sobre la base actualizada. `crm_funciona_en_postgresql` verificó selección obsoleta, permisos, aislamiento, resultados y doble envío de una campaña de dos oportunidades. `almacenes_lotes_series_y_kardex_en_postgresql` rechazó una revisión sustituida y una confirmación vencida, comprobó pedido, despacho y factura de USD 2,00 con un asiento de venta, y registró abonos de USD 0,75 y USD 1,25. El saldo pasó por USD 1,25 y terminó en cero, la acción de cobro dejó de ofrecerse y el diario quedó cuadrado.
+
 ## Listados de documentos de Clientes y Proveedores
 
 Las vistas nativas de documentos y comprobantes de pago comparten el estado vacío de Liquidaciones de compra. El estado muestra un icono y un mensaje centrado. Las búsquedas sin coincidencias muestran «No hay documentos con estos filtros». La presentación del archivo se comprobó en Edge local a 1280 y 375 píxeles. Pasaron 185 pruebas ordinarias de Rust y la prueba de navegación del panel con PostgreSQL descartable, que comprobó 127 rutas con respuesta 200.

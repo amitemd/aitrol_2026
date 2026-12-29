@@ -1479,6 +1479,33 @@ pub(crate) mod pruebas {
             let ficha_json=serde_json::from_str::<serde_json::Value>(&pedir("GET",&ficha,&propia,"",200,true)).unwrap();
             assert_eq!(ficha_json["cotizaciones"][0]["total"],33750);
             assert!(pedir("GET",&ficha,&propia,"",200,false).contains("Cotizaciones vinculadas"));
+            // La campaña usa la misma agenda y vuelve a validar la selección al confirmar.
+            let campanas="/clientes/crm/campanas";
+            let leer=|url:&str|serde_json::from_str::<serde_json::Value>(&pedir("GET",url,&propia,"",200,true)).unwrap();
+            assert!(pedir("GET",campanas,&propia,"",200,false).contains("Programar seguimiento (1)"));
+            let filtros=format!("{campanas}?etapa=propuesta&origen=otro&id_responsable={propio}");
+            let seleccion=leer(&filtros);
+            assert_eq!(seleccion["destinos"][0]["id"],id);
+            let hoy=crate::modulos::panel::infraestructura::fecha(&mut db).unwrap().0;
+            let mut campana=serde_json::json!({"clave_operacion":seleccion["clave_operacion"],"vista_previa":seleccion["vista_previa"],
+                "nombre":"Seguimiento <prueba>","etapa":"propuesta","origen":"otro","id_responsable":propio,
+                "fecha":hoy,"tipo":"llamada","descripcion":"Confirmar oferta"});
+            let mut obsoleta=campana.clone();
+            obsoleta["origen"]=serde_json::json!("web");
+            pedir("POST",campanas,&propia,&obsoleta.to_string(),409,true);
+            assert_eq!(leer(campanas)["data"].as_array().unwrap().len(),0);
+            pedir("POST",campanas,&propia,&campana.to_string(),201,true);
+            pedir("POST",campanas,&propia,&campana.to_string(),200,true);
+            let enlace=format!("{campanas}/{}",seleccion["clave_operacion"].as_str().unwrap());
+            campana["nombre"]=serde_json::json!("Otra campaña");
+            pedir("POST",campanas,&propia,&campana.to_string(),409,true);
+            assert!(leer(&filtros)["destinos"].as_array().unwrap().is_empty());
+            assert_eq!(leer(&enlace)["data"].as_array().unwrap().len(),1);
+            assert!(pedir("GET",&enlace,&propia,"",200,false).contains("&lt;prueba&gt;"));
+            let actividad_campana:u64=db.exec_first("SELECT id FROM crm_actividades WHERE id_oportunidad=? AND clave_campana IS NOT NULL",(id,)).unwrap().unwrap();
+            pedir("POST",&format!("{ficha}/actividades/{actividad_campana}/completar"),&propia,r#"{"resultado":"Confirmado"}"#,200,true);
+            assert_eq!(leer(campanas)["data"][0]["completadas"],1);
+            assert_eq!(leer(&enlace)["data"][0]["resultado"],"Confirmado");
             assert!(pedir("GET",&format!("/ventas/cotizaciones/{documento}"),&propia,"",200,false).contains("Oportunidad de origen"));
             let mut revision=cotizacion.clone();revision["clave_operacion"]=serde_json::json!("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
             pedir("POST",&cotizar,&propia,"clave_operacion=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&fecha=2026-12-18&valida_hasta=2027-01-02&lineas%5B0%5D%5Bdescripcion%5D=Servicio&lineas%5B0%5D%5Bcantidad%5D=1&lineas%5B0%5D%5Bprecio%5D=50&lineas%5B0%5D%5Btasa%5D=0",303,false);
@@ -1490,15 +1517,34 @@ pub(crate) mod pruebas {
             assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM crm_cotizaciones WHERE id_empresa=? AND id_oportunidad=?",(empresa,id)).unwrap(),Some(2));
             assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM inv_operaciones WHERE id_empresa=?",(empresa,)).unwrap(),Some(0));
             assert!(pedir("GET",&ficha,&propia,"",200,false).contains("Ganada"));
+            assert_eq!(leer(campanas)["data"][0]["ganadas"],1);
+            assert!(leer(campanas)["destinos"].as_array().unwrap().is_empty());
+            pedir("GET",&enlace,&externa,"",404,true);
+            for n in 1..=2 {
+                let oportunidad=serde_json::json!({"titulo":format!("Prospecto {n}"),"prospecto":format!("Empresa {n}"),"importe":"100.00"});
+                pedir("POST",ruta,&propia,&oportunidad.to_string(),201,true);
+            }
+            let lote=leer(campanas);
+            assert_eq!(lote["destinos"].as_array().unwrap().len(),2);
+            let formulario=format!("clave_operacion={}&vista_previa={}&etapa=&origen=&hasta=&id_responsable=&nombre=Renovaciones&tipo=llamada&fecha={hoy}&descripcion=Seguimiento",
+                lote["clave_operacion"].as_str().unwrap(),lote["vista_previa"].as_str().unwrap());
+            pedir("POST",campanas,&propia,&formulario,303,false);
+            pedir("POST",campanas,&propia,&formulario,303,false);
+            let detalle=leer(&format!("{campanas}/{}",lote["clave_operacion"].as_str().unwrap()));
+            assert_eq!(detalle["data"].as_array().unwrap().len(),2);
+            assert!(leer(campanas)["destinos"].as_array().unwrap().is_empty());
             assert_eq!(db.exec_first::<u64,_>("SELECT COUNT(*) FROM co_asientos WHERE id_empresa=?",(empresa,)).unwrap(),Some(0));
             pedir("POST","/configuraciones/contexto-operativo",&propia,&format!("id_sucursal={segunda}"),302,false);
             pedir("GET",&ficha,&propia,"",404,true);
+            pedir("GET",&enlace,&propia,"",404,true);
             let agenda=serde_json::from_str::<serde_json::Value>(&pedir("GET",&format!("{ruta}/agenda?estado=todas"),&propia,"",200,true)).unwrap();
             assert_eq!(agenda["total"],0);
             pedir("GET",&ficha,&externa,"",404,true);
             pedir("POST",&cotizar,&externa,&cotizacion.to_string(),404,true);
             pedir("POST","/configuraciones/contexto-operativo",&limitada,&format!("id_sucursal={sucursal}"),302,false);
             pedir("GET",ruta,&limitada,"",403,true);
+            pedir("GET",campanas,&limitada,"",403,true);
+            pedir("POST",campanas,&limitada,&campana.to_string(),403,true);
         }).await.unwrap();
         servidor.abort();
     }

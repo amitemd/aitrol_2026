@@ -167,6 +167,7 @@ pub(super) fn crear(
         }
         datos::bodega(db, c, bodega)?;
         let (cliente, proyecto) = if let Some(quote) = cotizacion {
+            super::cotizacion::validar(db,c,quote,emision)?;
             let (cliente_quote,proyecto):(u64,Option<u64>)=db.exec_first("SELECT id_cliente,id_proyecto FROM com_documentos WHERE id_empresa=? AND id_sucursal=? AND id=? AND modulo='ventas' AND tipo='cotizaciones' AND anulado_at IS NULL FOR UPDATE",(c.empresa,c.sucursal,quote))?.ok_or(Error::Campo("id_cotizacion","Selecciona una cotización vigente de la sucursal."))?;
             if cliente.is_some_and(|id| id != cliente_quote) {
                 return Err(Error::Campo(
@@ -331,6 +332,9 @@ pub(super) fn confirmar(db: &mut Conexion, c: Contexto, id: u64, d: &Value) -> R
         }
         if p.estado != "borrador" {
             return Err(Error::Conflicto("El pedido no puede confirmarse."));
+        }
+        if let Some(quote) = p.cotizacion {
+            super::cotizacion::validar(db,c,quote,&p.fecha)?;
         }
         let cantidad: u64 = db
             .exec_first(

@@ -2304,6 +2304,46 @@ mod pruebas {
     }
 
     #[test]
+    #[ignore = "requiere PostgreSQL aitrol_pruebas descartable en la revisión 150"]
+    fn actualiza_campanas_sin_asignar_actividades_anteriores() {
+        let perfil = PathBuf::from(env::var_os("AITROL_PRUEBA_PERFIL_ESQUEMA").unwrap());
+        let config = nativo::leer_perfil(&perfil).unwrap();
+        assert_eq!(config["DB_HOST"], "127.0.0.1");
+        assert_eq!(config["DB_DATABASE"], "aitrol_pruebas");
+        let mut db = Conexion::abrir(nativo::configurar_base(&config).unwrap()).unwrap();
+        let esquema = Esquema::cargar().unwrap();
+        let anterior = Estado::leer(&mut db, &esquema).unwrap();
+        assert_eq!(anterior.faltantes, esquema.textos("migraciones")[150..]);
+        let (usuario, _, _, sucursal) = crate::modulos::rrhh::pruebas::datos(&mut db);
+        db.exec_drop(
+            "INSERT INTO crm_oportunidades (id_empresa,id_sucursal,id_responsable,titulo,creado_por)
+             SELECT id_empresa,?,id,'Migración de seguimiento',id FROM users WHERE id=?",
+            (sucursal, usuario),
+        ).unwrap();
+        db.exec_drop(
+            "INSERT INTO crm_actividades (id_empresa,id_sucursal,id_oportunidad,tipo,fecha,descripcion,creado_por)
+             SELECT id_empresa,id_sucursal,id,'llamada',CURRENT_DATE,'Seguimiento individual',creado_por
+             FROM crm_oportunidades WHERE creado_por=?",
+            (usuario,),
+        ).unwrap();
+        let ids = |db: &mut Conexion| db.exec::<u64, _>(
+            "SELECT id FROM crm_actividades ORDER BY id", (),
+        ).unwrap();
+        let originales = ids(&mut db);
+        assert!(!originales.is_empty());
+        let opciones = Opciones { aplicar: true, ..Opciones::default() };
+        for _ in 0..2 {
+            let (estado, _) = preparar(&mut db, &esquema, &opciones).unwrap();
+            assert!(estado.completo());
+            assert_eq!(estado.fisico, anterior.fisico);
+            assert_eq!(ids(&mut db), originales);
+            assert_eq!(db.exec_first::<u64, _>(
+                "SELECT COUNT(*) FROM crm_actividades WHERE clave_campana IS NOT NULL", (),
+            ).unwrap(), Some(0));
+        }
+    }
+
+    #[test]
     #[ignore = "requiere PostgreSQL aitrol_pruebas descartable en la revisión 149"]
     fn actualiza_banco_receptor_y_conserva_transferencias() {
         let perfil = PathBuf::from(env::var_os("AITROL_PRUEBA_PERFIL_ESQUEMA").unwrap());

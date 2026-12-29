@@ -1,5 +1,17 @@
 # Matriz de paridad HTTP
 
+## Seguimiento comercial y pedidos desde CRM · 29 de diciembre de 2026
+
+| Operación nativa | Comportamiento y prueba de regresión |
+| --- | --- |
+| `GET /clientes/crm/campanas` y `GET /clientes/crm/campanas/{clave}` | Listado, vista previa y resultados de la empresa y sucursal activas. La prueba `crm_funciona_en_postgresql` contrasta HTML, JSON, acceso ajeno y un cambio de sucursal. |
+| `POST /clientes/crm/campanas` | Requiere lectura y actualización de CRM. Valida selección, fecha y referencia dentro de la transacción. La misma prueba comprueba reintentos y cambios de la selección. |
+| `GET /clientes/crm/{id}` | Comprueba por separado la lectura de cotizaciones, almacén, ventas y cartera. Muestra las revisiones y los pedidos vinculados. Permite el cobro por la ruta de Ventas con permiso de movimientos de caja y saldo positivo. |
+| `GET /inventarios/wms/pedidos/crear?id_cotizacion={id}` y selector | Requiere la revisión vigente de un cliente activo, en la misma empresa y sucursal y con productos gestionados por almacén. El operador escoge la bodega. |
+| `POST /inventarios/wms/pedidos` y `POST /inventarios/wms/pedidos/{id}/confirmar` | Revalidan emisión, vigencia, revisión y estado comercial. Un reintento con la misma referencia devuelve el pedido anterior. La prueba `almacenes_lotes_series_y_kardex_en_postgresql` cubre reserva, preparación, despacho, factura y asiento. |
+
+Son extensiones del servicio Rust. Se conserva Laravel como referencia histórica. Las rutas de campañas dependen de la revisión 151 de PostgreSQL.
+
 ## Listados de documentos de Clientes y Proveedores
 
 | Operación | Comportamiento nativo |

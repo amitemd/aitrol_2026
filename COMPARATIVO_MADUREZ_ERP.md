@@ -1,5 +1,55 @@
 # Aitrol 2026 · Comparativo de capacidades y madurez ERP
 
+## Evaluación funcional · 29 de diciembre de 2026
+
+**Aitrol alcanza 38 de 46 puntos (8,26/10).** En el corte anterior obtuvo 36 (7,83/10). La diferencia procede del enlace entre oportunidad, cotización y pedido de almacén (+1) y de las campañas internas de seguimiento comercial (+1). De las 23 capacidades, 17 tienen un flujo integrado, cuatro son parciales y dos quedan pendientes.
+
+[Abrir la matriz interactiva, filtrar diferencias e imprimir o exportar a CSV](outputs/comparativo-erp-aitrol-2026.html)
+
+| Solución | Puntos de 46 | Nota sobre 10 | Puntos que Aitrol aún debe cubrir en los rubros donde el referente tiene ventaja |
+| --- | ---: | ---: | ---: |
+| Odoo | 45 | 9,78 | 8 |
+| Microsoft Dynamics 365 | 44 | 9,57 | 8 |
+| Acumatica | 41 | 8,91 | 7 |
+| SAP | 41 | 8,91 | 6 |
+| Oracle Fusion Cloud | 41 | 8,91 | 6 |
+| Aitrol 2026 | 38 | 8,26 | — |
+| Siigo Contífico | 23 | 5,00 | 2 |
+
+Cada capacidad tiene el mismo peso. Un flujo integrado o documentado suma dos puntos, una cobertura parcial o complementaria suma uno y una función pendiente o sin evidencia suficiente suma cero. La nota es la suma multiplicada por 10 y dividida por 46. Para calcular la última columna se suman solo las diferencias a favor del referente en cada capacidad. Por ejemplo, Contífico obtiene menos puntos totales, pero aventaja a Aitrol en portales y API según esta matriz.
+
+Las notas externas conservan la evaluación documental del 18 de diciembre, incluida su selección de aplicaciones complementarias. El 29 se contrastaron las seis prácticas siguientes en las fuentes de cada fabricante. Las notas son estimaciones internas. No se instalaron los seis productos ni se evaluaron licencias, costos, rendimiento bajo carga o soporte. La comparación favorece la amplitud de módulos. No mide la idoneidad de cada producto para una empresa concreta de Ecuador.
+
+### Qué se tomó de cada sistema
+
+| Referencia consultada | Práctica | Aplicación en Aitrol Rust |
+| --- | --- | --- |
+| [Odoo 19](https://www.odoo.com/documentation/19.0/applications/marketing/marketing_automation.html) | Filtros de audiencia y actividades de campaña | Selección por etapa, origen, responsable y fecha prevista. El equipo revisa la lista antes de programar. |
+| [Microsoft Dynamics 365 Sales](https://learn.microsoft.com/en-us/dynamics365/sales/create-quick-campaign-using-app-marketing-sales) | Creación de actividades por destinatario | Una tarea de agenda por oportunidad, con resultado, responsable y conteos de cumplimiento. |
+| [Acumatica](https://beacon.acumatica.com/r/Customer-Relationship-Management-Guide/CRM-Introduction-to-Customer-Relationship-Management) | Conversión de cotización comercial en pedido | El vendedor abre un borrador de pedido con cliente, cantidades y precios tomados de la propuesta. |
+| [SAP Sales Cloud](https://help.sap.com/docs/sap-cloud-for-customer/solution-guide-for-sap-sales-cloud/sales-quote-document-flow) | Documentos relacionados con una cotización | Desde la oportunidad se puede abrir el pedido y cada factura vinculada al despacho. |
+| [Oracle CPQ](https://docs.oracle.com/en/cloud/saas/configure-price-quote/faicp/get-started-with-quotes-and-orders.html) | Revisión de cotizaciones y pedidos | El sistema valida la revisión vigente al crear y al confirmar. Impide sustituir la propuesta con un pedido activo. |
+| [Siigo Contífico](https://contifico.portaldeclientes.siigo.ec/basedeconocimiento/consultar-cotizaciones-tipo-cliente/) | Seguimiento de proformas de cliente y facturación | La ficha muestra el estado de la cotización, el saldo y el cobro autorizado desde la factura. |
+
+El flujo integrado se circunscribe a cotizaciones cuyos productos están habilitados para gestión de almacén. La confirmación del pedido sigue en manos del operador. Los servicios y documentos mixtos requieren su flujo comercial habitual. Las campañas generan tareas internas para un máximo de 100 oportunidades por ejecución. El resultado de la oportunidad se muestra como seguimiento, sin atribuir la venta a la campaña.
+
+### Qué falta para los ocho puntos restantes
+
+| Prioridad | Capacidad | Brecha | Criterio para cerrar la brecha |
+| --- | --- | ---: | --- |
+| 1 | Portales de clientes y proveedores | 2 | Cada contraparte puede consultar sus documentos y saldos, aceptar propuestas y descargar comprobantes con pruebas de aislamiento entre empresas. |
+| 1 | API e integraciones | 1 | Contratos versionados de pedido, despacho y cobro, eventos reintentables y pruebas de compatibilidad y duplicados. |
+| 2 | Comercio electrónico | 2 | Carrito, precio y existencias por bodega, pago confirmado, factura, despacho y devolución conciliada de extremo a extremo. |
+| 2 | Automatización comercial | 1 | Secuencias con disparadores, consentimiento, bajas, límites de contacto y medición por canal. |
+| 2 | Multimoneda y consolidación | 1 | Operaciones en divisas, diferencias de cambio, revaluación, reversión y cierre conciliado. |
+| 3 | Analítica y automatización | 1 | Indicadores por sucursal, escenarios y navegación al documento que permita cuadrar cada importe con el mayor. |
+
+Para evaluar la implantación internacional se necesitan además ensayos de carga con volúmenes reales, recuperación desde respaldos, aceptación de usuarios y validación fiscal por jurisdicción. Esas pruebas quedan fuera del índice.
+
+## Historial de evaluaciones
+
+Las cifras y los gráficos de los apartados siguientes corresponden a cortes anteriores.
+
 ## Planificación financiera e inteligencia empresarial
 
 Aitrol incorpora en Rust escenarios presupuestarios anuales por cuenta auxiliar y centro de costos, importes mensuales, aprobación con permisos, revisiones de planes aprobados, comparación contra el diario y los mismos meses del ejercicio anterior, análisis de desviaciones, indicadores y exportación CSV. Las pruebas HTTP en PostgreSQL con nombres lógicos y físicos aprobaron; también la actualización y la instalación desde cero de la revisión 144. El criterio de inteligencia empresarial continúa parcial hasta completar el análisis contable por sucursal y las dimensiones y escenarios avanzados. Se mantiene la calificación documentada de **36/46 puntos (7,83/10)**.

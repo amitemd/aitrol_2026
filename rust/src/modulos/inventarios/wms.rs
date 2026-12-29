@@ -3,6 +3,7 @@ mod conteos;
 mod datos;
 mod existencias;
 mod pedidos;
+pub(in crate::modulos) use pedidos::COTIZACION_DISPONIBLE;
 mod vista;
 
 use crate::{

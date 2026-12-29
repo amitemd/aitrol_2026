@@ -102,22 +102,28 @@ pub(super) fn listado(
     html
 }
 
-pub(super) fn formulario(hoy: &str, clave: &str) -> String {
+pub(super) fn formulario(hoy: &str, clave: &str, puede_cotizar: bool, origen: Option<&super::cotizacion::Origen>) -> String {
+    let mut productos = String::new();
+    let (cliente, propuesta, ayuda) = if let Some(o) = origen {
+        productos.push_str(r#"<section class="factura-seccion"><h2>Productos de la cotización</h2><div class="table-responsive"><table class="table align-middle"><thead><tr><th>Concepto</th><th class="text-end">Cantidad</th><th class="text-end">Precio unitario</th></tr></thead><tbody>"#);
+        for (nombre, unidades, precio) in &o.lineas {
+            write!(productos,r#"<tr><td>{}</td><td class="text-end">{}</td><td class="text-end">USD {}.{:04}</td></tr>"#,e(nombre),cantidad(*unidades),precio/10000,precio%10000).unwrap();
+        }
+        write!(productos,r#"</tbody></table></div><strong>Total cotizado con impuestos · USD {}.{:02}</strong></section>"#,o.total/100,o.total%100).unwrap();
+        (
+            format!(r#"<label class="form-label" for="cliente-origen">Cliente</label><input id="cliente-origen" class="form-control" value="{}" readonly>"#,e(&o.cliente)),
+            format!(r#"<input type="hidden" name="id_cotizacion" value="{}"><span class="form-label d-block">Cotización de origen</span><a href="/ventas/cotizaciones/{}">{}</a>"#,o.id,o.id,e(&o.numero)),
+            "Se copiarán las cantidades y los precios de esta revisión. El pedido quedará en borrador hasta que lo confirmes.",
+        )
+    } else {
+        let campo = if puede_cotizar { selector("id_cotizacion", "Cotización (opcional)", &format!("{RUTA}/opciones/cotizaciones"), false) } else { String::new() };
+        let mensaje = if puede_cotizar { "Puedes vincular una cotización vigente o agregar los productos después de crear el pedido." } else { "Agrega los productos después de crear el pedido." };
+        (r#"<label class="form-label">Cliente</label><select name="id_cliente" class="form-select" data-select2-url="/comercial/terceros/ventas" data-tercero-vincular="cliente" data-select2-min="0" data-select2-placeholder="Buscar por nombre o identificación"><option></option></select>"#.to_owned(),campo,mensaje)
+    };
     format!(
-        r#"<link rel="stylesheet" href="/factura-venta.css"><main class="app-content factura-venta py-3"><div class="container-fluid"><header class="factura-cabecera"><div><a href="{RUTA}"><i class="bi bi-arrow-left"></i> Pedidos y despachos</a><h1>Nuevo pedido de venta</h1><p>Reserva y prepara los productos para el cliente</p></div></header><form method="post" action="{RUTA}" class="factura-distribucion" data-ajax-action data-ajax-urlencoded data-ajax-destino="{RUTA}"><input name="clave_operacion" type="hidden" value="{}"><div class="factura-cuerpo"><section class="factura-seccion"><h2><i class="bi bi-person"></i> Cliente y entrega</h2><div class="row g-3"><div class="col-md-7"><label class="form-label">Cliente</label><select name="id_cliente" class="form-select" data-select2-url="/comercial/terceros/ventas" data-tercero-vincular="cliente" data-select2-min="0" data-select2-placeholder="Buscar por nombre o identificación"><option></option></select></div><div class="col-md-5">{}</div><div class="col-md-7">{}</div><div class="col-md-5"><label class="form-label">Fecha</label><input type="date" name="fecha" value="{}" class="form-control" required></div><div class="col-md-6"><label class="form-label">Número de pedido (opcional)</label><input name="numero" class="form-control" maxlength="60" placeholder="Generado automáticamente"></div><div class="col-12"><label class="form-label">Observación</label><textarea class="form-control" name="observacion" rows="2" maxlength="250"></textarea></div></div></section></div><aside class="factura-resumen"><section class="factura-seccion"><h2><i class="bi bi-clipboard-check"></i> Pedido de venta</h2><p class="text-body-secondary">Puedes vincular una cotización o agregar los productos después de crear el pedido.</p><button class="btn btn-primary w-100"><i class="bi bi-check2-circle"></i> Crear pedido</button></section></aside></form></div></main>"#,
+        r#"<link rel="stylesheet" href="/factura-venta.css"><main class="app-content factura-venta py-3"><div class="container-fluid"><header class="factura-cabecera"><div><a href="{RUTA}"><i class="bi bi-arrow-left"></i> Pedidos y despachos</a><h1>Nuevo pedido de venta</h1><p>Reserva y prepara los productos para el cliente</p></div></header><form method="post" action="{RUTA}" class="factura-distribucion" data-ajax-action data-ajax-urlencoded data-ajax-destino="{RUTA}"><input name="clave_operacion" type="hidden" value="{}"><div class="factura-cuerpo"><section class="factura-seccion"><h2><i class="bi bi-person"></i> Cliente y entrega</h2><div class="row g-3"><div class="col-md-7">{cliente}</div><div class="col-md-5">{}</div><div class="col-md-7">{propuesta}</div><div class="col-md-5"><label class="form-label">Fecha</label><input type="date" name="fecha" value="{}" class="form-control" required></div><div class="col-md-6"><label class="form-label">Número de pedido (opcional)</label><input name="numero" class="form-control" maxlength="60" placeholder="Generado automáticamente"></div><div class="col-12"><label class="form-label">Observación</label><textarea class="form-control" name="observacion" rows="2" maxlength="250"></textarea></div></div></section>{productos}</div><aside class="factura-resumen"><section class="factura-seccion"><h2><i class="bi bi-clipboard-check"></i> Pedido de venta</h2><p class="text-body-secondary">{ayuda}</p><button class="btn btn-primary w-100"><i class="bi bi-check2-circle"></i> Crear pedido</button></section></aside></form></div></main>"#,
         e(clave),
-        selector(
-            "id_bodega",
-            "Bodega de salida",
-            "/inventarios/wms/opciones/bodegas",
-            true
-        ),
-        selector(
-            "id_cotizacion",
-            "Cotización (opcional)",
-            &format!("{RUTA}/opciones/cotizaciones"),
-            false
-        ),
+        selector("id_bodega", "Bodega de salida", "/inventarios/wms/opciones/bodegas", true),
         e(hoy)
     )
 }
@@ -134,7 +140,7 @@ pub(super) struct Detalle<'a> {
     pub vender: bool,
 }
 
-pub(super) fn detalle(d: Detalle<'_>) -> Result<String, Error> {
+pub(super) fn detalle(d: Detalle<'_>, ver_cotizacion: bool) -> Result<String, Error> {
     let p = d.p;
     let ruta = format!("{RUTA}/{}", p.id);
     let (total, reservada, entregada) = d.partidas.iter().fold((0, 0, 0), |(a, b, c), x| {
@@ -165,6 +171,9 @@ pub(super) fn detalle(d: Detalle<'_>) -> Result<String, Error> {
         write!(html,r#"<div class="col-6 col-lg-3"><div class="card h-100"><div class="card-body p-3"><small class="text-body-secondary">{titulo}</small><div class="fs-5 fw-semibold">{}</div></div></div></div>"#,cantidad(n)).unwrap();
     }
     html.push_str(r##"</div><div class="d-flex gap-2 flex-wrap mb-3"><a class="btn btn-outline-primary" href="#partidas"><i class="bi bi-list-check"></i> Productos</a><a class="btn btn-outline-primary" href="#reservas"><i class="bi bi-upc-scan"></i> Preparación</a><a class="btn btn-outline-primary" href="#paquetes"><i class="bi bi-box-seam"></i> Paquetes</a><a class="btn btn-outline-primary" href="#historial"><i class="bi bi-clock-history"></i> Historial</a></div>"##);
+    if ver_cotizacion && let Some(id) = p.cotizacion {
+        write!(html,r#"<a class="btn btn-sm btn-outline-primary mb-3" href="/ventas/cotizaciones/{id}"><i class="bi bi-file-earmark-text"></i> Ver cotización de origen</a>"#).unwrap();
+    }
     html.push_str(r#"<section id="partidas" class="factura-seccion mb-3"><h2><i class="bi bi-list-check"></i> Productos del pedido</h2><div class="table-responsive"><table class="table table-sm align-middle"><thead class="table-light"><tr><th>Producto</th><th>Cantidad</th><th>Precio unitario</th><th>Reservada</th><th>Entregada</th><th>Pendiente</th></tr></thead><tbody>"#);
     for linea in d.partidas {
         write!(
