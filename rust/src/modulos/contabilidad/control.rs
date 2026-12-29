@@ -1,5 +1,6 @@
 use std::fmt::Write;
 
+use mysql::Params;
 use serde_json::{Value, json};
 
 use crate::{
@@ -10,10 +11,49 @@ use crate::{
 
 type Origen = (String, u64, u64, Option<u64>);
 
+pub(super) enum AlcanceAsientos<'a> {
+    Corte(&'a str),
+    Periodo(u64),
+}
+
+pub(super) struct AsientosInconsistentes {
+    pub(super) cantidad: u64,
+    primero: Option<(u64, u64)>,
+}
+
+pub(super) fn revisar_asientos(
+    db: &mut Conexion, empresa: u64, alcance: AlcanceAsientos<'_>,
+) -> Result<AsientosInconsistentes, Error> {
+    let (filtro, limite) = match alcance {
+        AlcanceAsientos::Corte(hasta) => ("a.fecha<=CAST(? AS DATE)", hasta.into()),
+        AlcanceAsientos::Periodo(id) => ("a.id_periodo=?", id.into()),
+    };
+    let (cantidad, id, numero) = db.exec_first::<(u64, Option<u64>, Option<u64>), _>(
+        format!("WITH inconsistencias AS (
+            SELECT a.id,a.numero FROM co_asientos a
+            LEFT JOIN co_periodos p ON p.id_empresa=a.id_empresa AND p.id=a.id_periodo
+              AND a.fecha BETWEEN p.desde AND p.hasta
+            LEFT JOIN co_lineas l ON l.id_empresa=a.id_empresa AND l.id_asiento=a.id
+            LEFT JOIN co_cuentas c ON c.id_empresa=l.id_empresa AND c.id=l.id_cuenta
+            WHERE a.id_empresa=? AND {filtro}
+            GROUP BY a.id,a.numero,a.total,p.id
+            HAVING p.id IS NULL OR COALESCE(SUM(l.debe),0)<>COALESCE(SUM(l.haber),0)
+               OR COALESCE(SUM(l.debe),0)<>a.total OR COALESCE(SUM(l.debe),0)=0
+               OR MIN(CASE WHEN l.debe>0 OR l.haber>0 THEN c.id END)
+                  = MAX(CASE WHEN l.debe>0 OR l.haber>0 THEN c.id END)
+               OR COUNT(CASE WHEN l.debe<0 OR l.haber<0 OR (l.debe>0 AND l.haber>0)
+                             OR (l.id IS NOT NULL AND c.id IS NULL) THEN 1 END)>0
+        ) SELECT COUNT(*),(SELECT id FROM inconsistencias ORDER BY numero LIMIT 1),MIN(numero)
+          FROM inconsistencias"),
+        Params::Positional(vec![empresa.into(), limite]),
+    )?.ok_or(Error::Base)?;
+    Ok(AsientosInconsistentes { cantidad, primero: id.zip(numero) })
+}
+
 pub(super) struct Control {
     posteriores: u64,
     ultima_fecha: Option<String>,
-    inconsistentes: u64,
+    inconsistentes: AsientosInconsistentes,
     origenes: Vec<Origen>,
 }
 
@@ -24,14 +64,7 @@ pub(super) fn consultar(db: &mut Conexion, empresa: u64, hasta: &str) -> Result<
             AND (origen IS NULL OR origen NOT IN ('rrhh.prestamo.historial','rrhh.prestamo.reversion'))"),
         (empresa, hasta),
     )?.ok_or(Error::Base)?;
-    let inconsistentes = db.exec_first::<u64, _>(
-        "SELECT COUNT(*) FROM (
-            SELECT a.id,a.total,COALESCE(SUM(l.debe),0) AS debe,COALESCE(SUM(l.haber),0) AS haber,COUNT(DISTINCT l.id_cuenta) AS cuentas
-            FROM co_asientos a LEFT JOIN co_lineas l ON l.id_empresa=a.id_empresa AND l.id_asiento=a.id
-            WHERE a.id_empresa=? AND a.fecha<=CAST(? AS DATE) GROUP BY a.id,a.total
-        ) partidas WHERE debe<>haber OR debe<>total OR cuentas<2 OR debe=0",
-        (empresa, hasta),
-    )?.ok_or(Error::Base)?;
+    let inconsistentes = revisar_asientos(db, empresa, AlcanceAsientos::Corte(hasta))?;
     let fecha_local = |campo: &str| {
         db.sql("DATE(DATE_SUB(", "DATE(").to_owned()
             + campo
@@ -78,17 +111,24 @@ impl Control {
         let origenes: Vec<Value> = self.origenes.iter().map(|(grupo, operaciones, sin_asiento, primer_pendiente)| {
             json!({"grupo":grupo,"operaciones":operaciones,"sin_asiento":sin_asiento,"primer_pendiente":primer_pendiente})
         }).collect();
-        json!({"posteriores":self.posteriores,"ultima_fecha":self.ultima_fecha,"inconsistentes":self.inconsistentes,"origenes":origenes,"sin_asiento":self.sin_asiento()})
+        let primer_asiento = self.inconsistentes.primero.map(|(id, numero)| json!({"id":id,"numero":numero}));
+        json!({"posteriores":self.posteriores,"ultima_fecha":self.ultima_fecha,"inconsistentes":self.inconsistentes.cantidad,
+               "primer_asiento_inconsistente":primer_asiento,"origenes":origenes,"sin_asiento":self.sin_asiento()})
     }
 
-    pub(super) fn aviso(&self, ruta: &str, parametros: &str) -> String {
+    pub(super) fn aviso(&self, ruta: &str, parametros: &str, puede_ver_asientos: bool) -> String {
         let mut html = String::new();
         if let Some(fecha) = &self.ultima_fecha {
             let visible = format!("{}/{}/{}", &fecha[8..10], &fecha[5..7], &fecha[..4]);
             write!(html, r#"<div class="alert alert-info m-3 mb-0" role="status">Hay {} asiento(s) con fecha posterior a este corte. El último está fechado el {visible}. <a class="alert-link" href="{ruta}?{parametros}hasta={}">Consultar hasta el último asiento</a></div>"#, self.posteriores, e(fecha)).unwrap();
         }
-        if self.inconsistentes > 0 {
-            write!(html, r#"<div class="alert alert-danger m-3 mb-0" role="alert">Se detectaron {} asientos con partidas incompletas o descuadradas al corte. Revisa el diario antes de emitir informes.</div>"#, self.inconsistentes).unwrap();
+        if let Some((id, numero)) = self.inconsistentes.primero {
+            write!(html, r#"<div class="alert alert-danger m-3 mb-0" role="alert">Asientos con partidas inválidas, diferencias o fechas fuera de su período al corte ({})"#, self.inconsistentes.cantidad).unwrap();
+            if puede_ver_asientos {
+                write!(html, r#". <a class="alert-link" href="{}/{id}">Revisar asiento N.º {numero}</a></div>"#, super::asientos::RUTA_ASIENTOS).unwrap();
+            } else {
+                html.push_str(". Revisa el diario antes de emitir informes.</div>");
+            }
         }
         let pendientes = self.sin_asiento();
         if pendientes > 0 {

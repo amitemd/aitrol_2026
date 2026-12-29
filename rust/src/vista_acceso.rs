@@ -74,6 +74,7 @@ pub(crate) fn empresa_formulario(
     mensaje: Option<(&str, &str)>,
     contratacion: Option<AltaContratada<'_>>,
 ) -> Html<String> {
+    const SCRIPT_CATASTRO: &str = r#"<script src="/empresa-catastro.js?v=5" defer></script>"#;
     let titulo = texto(idioma, "Registrar empresa");
     let introduccion = match &contratacion {
         Some(alta) if alta.prueba => "Registra los datos de tu empresa para iniciar la prueba.",
@@ -184,7 +185,7 @@ pub(crate) fn empresa_formulario(
     contenido.push_str("</div></details>");
     if contratacion.is_some() {
         contenido.push_str(r#"<button type="submit" class="btn btn-primary access-button">Registrar empresa y empezar</button></form><a class="access-back" href="/registro/empresas">Volver a mis empresas</a>"#);
-        return pagina(idioma, &titulo, &contenido, r#"<script src="/empresa-catastro.js?v=4" defer></script>"#);
+        return pagina(idioma, &titulo, &contenido, SCRIPT_CATASTRO);
     }
     write!(
         contenido,
@@ -200,7 +201,7 @@ pub(crate) fn empresa_formulario(
         texto(idioma, "Cerrar sesión")
     )
     .unwrap();
-    pagina(idioma, &titulo, &contenido, r#"<script src="/empresa-catastro.js?v=3" defer></script>"#)
+    pagina(idioma, &titulo, &contenido, SCRIPT_CATASTRO)
 }
 
 pub fn cambio_inicial(

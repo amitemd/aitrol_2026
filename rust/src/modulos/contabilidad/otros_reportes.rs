@@ -270,7 +270,7 @@ async fn atender(
             let inicio = format!("{}-01-01", &hasta[..4]);
             let desde = q.get("desde").map(|valor| valor.trim()).filter(|valor| !valor.is_empty()).unwrap_or(&inicio);
             let f = preparar(reporte, &q, desde, &hasta, exportar, false)?;
-            let (datos, centros) = db.lectura(|db| {
+            let (datos, centros, control) = db.lectura(|db| {
                 let empresa = sesion.empresa;
                 let datos = consultar(db, empresa, reporte, &f)?;
                 let centros = if reporte.usa_centro() && !exportar {
@@ -278,14 +278,16 @@ async fn atender(
                 } else {
                     Vec::new()
                 };
-                Ok::<_, Error>((datos, centros))
+                let control = if exportar { None } else { Some(super::control::consultar(db, empresa, f.hasta)?) };
+                Ok::<_, Error>((datos, centros, control))
             })?;
             if exportar {
                 return Ok(descargar(reporte, &datos));
             }
             let centro_aviso = f.centro.map_or_else(String::new, |id| format!("id_centro_costo={id}&amp;"));
-            let control = super::control::consultar(db, sesion.empresa, f.hasta)?;
-            let aviso = control.aviso(reporte.ruta(), &format!("desde={}&amp;{centro_aviso}",f.desde)) + &control.detalle();
+            let control = control.ok_or(Error::Base)?;
+            let puede_ver_asientos = sesion.cuenta.permiso("contabilidad.asientos.index", "leer");
+            let aviso = control.aviso(reporte.ruta(), &format!("desde={}&amp;{centro_aviso}",f.desde), puede_ver_asientos) + &control.detalle();
             sesion.pagina(db, reporte.titulo(), reporte.permiso(), &vista(reporte, &f, &datos, &centros, &aviso))
         },
     ).await

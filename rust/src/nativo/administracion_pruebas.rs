@@ -149,6 +149,7 @@ async fn compras_liquidaciones_y_destinos_en_postgresql() {
     let admin=cookie(admin);let solo_compras=cookie(compras);let solo_liquidaciones=cookie(liquidaciones);
     for cookie in [&admin,&solo_compras,&solo_liquidaciones] {
         let mut headers=HeaderMap::new();
+        headers.insert(header::HOST,"127.0.0.1:8083".parse().unwrap());
         headers.insert(header::COOKIE,cookie.parse().unwrap());
         estado.seleccionar_contexto(&headers,propia,matriz,anio);
     }

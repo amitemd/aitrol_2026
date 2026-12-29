@@ -149,7 +149,11 @@ async fn atender(
         false,
         move |db, sesion| {
             let hasta = fecha_corte(db, &filtros)?;
-            let cuentas = consultar(db, sesion.empresa, &hasta)?;
+            let (cuentas, control) = db.lectura(|db| {
+                let cuentas = consultar(db, sesion.empresa, &hasta)?;
+                let control = if exportar { None } else { Some(super::control::consultar(db, sesion.empresa, &hasta)?) };
+                Ok::<_, Error>((cuentas, control))
+            })?;
             if exportar {
                 return Ok((
                     [
@@ -171,8 +175,9 @@ async fn atender(
                     (sesion.empresa,),
                 )?
                 .ok_or(Error::Base)?;
-            let control = super::control::consultar(db, sesion.empresa, &hasta)?;
-            let html = vista(&balance, &empresa, &hasta, &control.aviso(RUTA_BALANCE, ""), &control.detalle());
+            let control = control.ok_or(Error::Base)?;
+            let puede_ver_asientos = sesion.cuenta.permiso("contabilidad.asientos.index", "leer");
+            let html = vista(&balance, &empresa, &hasta, &control.aviso(RUTA_BALANCE, "", puede_ver_asientos), &control.detalle());
             let mut respuesta = sesion.pagina(db, TITULO, CLAVE, &html)?;
             respuesta.headers_mut().insert(
                 header::CACHE_CONTROL,

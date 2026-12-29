@@ -911,11 +911,27 @@ fn insertar(
         clave_operacion,huella,id_reversa_de,id_usuario_creacion,created_at,updated_at)
         VALUES (?,?,?,CAST(? AS DATE),?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
         (empresa,periodo,numero,cabecera.fecha,cabecera.concepto,cabecera.referencia,cabecera.flujo,total,clave,huella,reversa,actor))?;
-    for linea in lineas {
-        db.exec_drop("INSERT INTO co_lineas (id_empresa,id_asiento,id_cuenta,debe,haber,detalle,movimiento_patrimonio,id_centro_costo)
-            VALUES (?,?,?,?,?,?,?,?)", (empresa,id,linea.cuenta,linea.debe,linea.haber,linea.detalle.as_deref(),linea.patrimonio.as_deref(),linea.centro))?;
-    }
+    insertar_partidas(db, empresa, id, lineas.iter().map(|linea| [
+        linea.cuenta.into(), linea.debe.into(), linea.haber.into(),
+        linea.detalle.as_deref().into(), linea.patrimonio.as_deref().into(), linea.centro.into(),
+    ]))?;
     Ok(id)
+}
+
+pub(in crate::modulos) fn insertar_partidas(
+    db: &mut Conexion, empresa: u64, asiento: u64, partidas: impl IntoIterator<Item = [Sql; 6]>,
+) -> mysql::Result<()> {
+    let mut partidas = partidas.into_iter().peekable();
+    while partidas.peek().is_some() {
+        let mut parametros = Vec::new();
+        for partida in partidas.by_ref().take(100) {
+            parametros.extend([empresa.into(), asiento.into()]);
+            parametros.extend(partida);
+        }
+        let filas = vec!["(?,?,?,?,?,?,?,?)"; parametros.len() / 8].join(",");
+        db.exec_drop(&format!("INSERT INTO co_lineas (id_empresa,id_asiento,id_cuenta,debe,haber,detalle,movimiento_patrimonio,id_centro_costo) VALUES {filas}"), Params::Positional(parametros))?;
+    }
+    Ok(())
 }
 
 const ORIGEN_INVENTARIO: &str = "inventario.movimiento";

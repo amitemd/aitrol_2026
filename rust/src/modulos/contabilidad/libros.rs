@@ -287,10 +287,14 @@ async fn atender(
         } else { None };
         let filtros = Filtros {desde,hasta:&hasta,cuenta,pagina,limite, json: false};
         // Las cifras de resumen y el detalle paginado deben corresponder al mismo corte de la consulta.
-        let (filas,totales) = db.lectura(|db| {
+        let (filas,totales,control) = db.lectura(|db| {
             let filas = consultar(db,sesion.empresa,libro,&filtros,exportar)?;
-            let totales = if exportar { (0,0,0,0) } else { resumen(db,sesion.empresa,libro,&filtros)? };
-            Ok::<_,Error>((filas,totales))
+            if exportar {
+                return Ok::<_,Error>((filas,(0,0,0,0),None));
+            }
+            let totales = resumen(db,sesion.empresa,libro,&filtros)?;
+            let control = super::control::consultar(db, sesion.empresa, &hasta)?;
+            Ok((filas,totales,Some(control)))
         })?;
         if exportar {
             let nombre = libro.ruta().rsplit('/').next().unwrap();
@@ -301,9 +305,10 @@ async fn atender(
             ],csv(libro,&filas)?).into_response());
         }
         let cuenta_aviso = cuenta.map_or_else(String::new, |id| format!("id_cuenta={id}&amp;"));
-        let control = super::control::consultar(db, sesion.empresa, &hasta)?;
-        let aviso = control.aviso(libro.ruta(), &format!("desde={desde}&amp;{cuenta_aviso}")) + &control.detalle();
-        let contenido = vista(libro,&filtros,&filas,totales,seleccion.as_deref(),sesion.cuenta.permiso("contabilidad.asientos.index","leer"), &aviso)?;
+        let control = control.ok_or(Error::Base)?;
+        let puede_ver_asientos = sesion.cuenta.permiso("contabilidad.asientos.index","leer");
+        let aviso = control.aviso(libro.ruta(), &format!("desde={desde}&amp;{cuenta_aviso}"), puede_ver_asientos) + &control.detalle();
+        let contenido = vista(libro,&filtros,&filas,totales,seleccion.as_deref(),puede_ver_asientos, &aviso)?;
         sesion.pagina(db,libro.titulo(),libro.permiso(),&contenido)
     }).await
 }

@@ -705,7 +705,8 @@ async fn consultar_ruc_empresa(
             "SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND activo AND NOT debe_cambiar_clave AND id_empresa IS NULL)", (id,),
         ).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         if habilitado != Some(true) { return Err(StatusCode::FORBIDDEN); }
-        let respuesta = crate::catastro_sri::consultar_json(&dir, &ruc).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let respuesta = crate::catastro_sri::consultar_alta(&mut db, &dir, &ruc)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         Ok(Json(respuesta).into_response())
     }).await;
     match resultado {

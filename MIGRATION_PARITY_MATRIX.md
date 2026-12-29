@@ -1,5 +1,20 @@
 # Matriz de paridad HTTP
 
+## Corrección del RUC en el registro de empresa · 29 de diciembre de 2026
+
+| Operación | Comportamiento verificado |
+| --- | --- |
+| `POST /registro/consultar-ruc` y `POST /empresa-inicial/consultar-ruc` | La consulta autenticada normaliza la cédula o el RUC. Si faltan provincias y no hay coincidencia en los índices, busca por RUC exacto en las columnas del SRI sincronizadas en Personas. No utiliza contactos ni datos modificados manualmente. |
+| `POST /registro/completar/{id}` | El rechazo por duplicado se presenta en el campo RUC. Al cambiar de titular se descartan los valores de la empresa anterior y se consulta el nuevo RUC antes del envío. El servidor conserva la validación de titularidad del pago y de duplicados al guardar. |
+
+## Integridad del diario contable
+
+| Operación | Comportamiento nativo |
+| --- | --- |
+| Registro de movimientos y asientos | Los asientos operativos verifican los importes y se publican con el movimiento de origen. Los flujos manuales y operativos escriben las partidas por lotes dentro de la transacción. |
+| Informes de Contabilidad | Las cifras y su control se leen en el mismo corte transaccional. La alerta indica el primer asiento inconsistente y permite abrirlo con el permiso del diario. |
+| Cierre web y API de períodos | El servidor comprueba los asientos del período bajo bloqueo y rechaza el cierre si detecta inconsistencias. |
+
 ## Acceso previo y transferencias
 
 | Operación | Comportamiento nativo |

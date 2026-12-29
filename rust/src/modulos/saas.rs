@@ -37,6 +37,7 @@ const RUTA_ACCESO_CUENTA: &str = "/registro/configurar-acceso";
 #[derive(Debug)]
 enum Error {
     Campo(&'static str),
+    CampoEmpresa(&'static str, &'static str),
     Sesion,
     Prohibido,
     Limite,
@@ -57,7 +58,7 @@ impl From<gateway::Error> for Error {
 impl Error {
     fn mensaje(&self) -> &'static str {
         match self {
-            Self::Campo(m) => m,
+            Self::Campo(m) | Self::CampoEmpresa(_, m) => m,
             Self::Sesion => "Inicia sesión para continuar.",
             Self::Prohibido => "No tienes acceso a esta operación.",
             Self::Limite => "Espera un momento antes de intentarlo nuevamente.",
@@ -85,7 +86,7 @@ impl Error {
 
     fn estado(&self) -> StatusCode {
         match self {
-            Self::Campo(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::Campo(_) | Self::CampoEmpresa(..) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Sesion => StatusCode::UNAUTHORIZED,
             Self::Prohibido => StatusCode::FORBIDDEN,
             Self::Limite => StatusCode::TOO_MANY_REQUESTS,
@@ -415,11 +416,17 @@ async fn completar(
                 }
                 Ok(respuesta)
             }
-            Err(Error::Campo(m)) => Ok((
-                StatusCode::UNPROCESSABLE_ENTITY,
-                vista::completar(idioma, c, &p, &d, Some(m)),
-            )
-                .into_response()),
+            Err(e @ (Error::Campo(_) | Error::CampoEmpresa(..))) => {
+                let campo = match e {
+                    Error::CampoEmpresa(clave, _) => clave,
+                    _ => "",
+                };
+                Ok((
+                    e.estado(),
+                    vista::completar(idioma, c, &p, &d, Some((campo, e.mensaje()))),
+                )
+                    .into_response())
+            }
             Err(e) => Err(e),
         }
     })
@@ -481,12 +488,13 @@ async fn consultar_ruc(State(estado): State<Estado>, h: HeaderMap, req: Request)
         Ok(d) => d,
         Err(r) => return r,
     };
-    atender(estado, h, true, move |_, _, estado, _| {
+    atender(estado, h, true, move |db, _, estado, _| {
         let ruc = d
             .get("ruc")
             .and_then(|s| crate::catastro_sri::ruc_consulta(s))
             .ok_or(Error::Campo("Ingresa una cédula o RUC válido."))?;
-        let datos = crate::catastro_sri::consultar_json(
+        let datos = crate::catastro_sri::consultar_alta(
+            db,
             &crate::catastro_sri::directorio(&estado.raiz_proyecto),
             &ruc,
         )
@@ -1627,6 +1635,19 @@ mod pruebas {
             html.contains("data-ruc-url=\"/registro/consultar-ruc\"")
                 && html.contains("/empresa-catastro.js")
         );
+        db.exec_drop(
+            "INSERT INTO erp_empresas(ruc,razon_social) VALUES ('1799876546001','Empresa anterior')",
+            (),
+        ).unwrap();
+        let rechazo = completar(
+            State(estado.clone()), h.clone(), Path(id),
+            form("ruc=1799876546001&razon_social=Empresa+anterior".into()),
+        ).await;
+        assert_eq!(rechazo.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let html = String::from_utf8(to_bytes(rechazo.into_body(), 100_000).await.unwrap().to_vec()).unwrap();
+        assert!(html.contains(r#"id="ruc-error""#) && html.contains("Ya existe una empresa con ese RUC"));
+        assert!(datos::cuenta(&mut db, titular).unwrap().empresa.is_none());
+        db.exec_drop("DELETE FROM erp_empresas WHERE ruc='1799876546001'", ()).unwrap();
         let consulta = consultar_ruc(
             State(estado.clone()),
             h.clone(),

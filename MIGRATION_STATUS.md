@@ -1,5 +1,25 @@
 # Estado de la migración
 
+## Corrección del RUC al registrar la empresa · 29 de diciembre de 2026
+
+El alta inicial y el registro después del pago comparten la consulta del catastro. Cambiar de titular limpia los datos de la empresa anterior, incluidos los que devolvió el servidor tras un rechazo. Se completan razón social, nombre comercial y dirección cuando están disponibles. El correo y el teléfono de la empresa se ingresan manualmente. La consulta no modifica la cuenta verificada ni el pago.
+
+Las pruebas de `node --test rust/pruebas-empresa-catastro.mjs` cubren el rechazo por RUC duplicado, el envío con Enter, las respuestas tardías, los datos ausentes o de otro titular y la vuelta al RUC inicial.
+
+Pasaron las cuatro pruebas de JavaScript y siete de Rust. En PostgreSQL 18.7 descartable se comprobó que la consulta requiere sesión, que el respaldo excluye las ediciones privadas de Personas y que el alta acepta el RUC corregido con el mismo pago simulado después de un rechazo 422. En Edge se verificó una sola consulta al salir del campo con datos simulados.
+
+## Integridad del diario y cierre contable en Rust
+
+El registro de asientos operativos valida los importes antes de guardar la cabecera y escribe las partidas en lotes dentro de la transacción del movimiento. Los asientos manuales y sus reversiones usan la misma escritura por lotes. Se conservan el origen, el usuario, las cuentas y los centros de costo de cada partida.
+
+Los informes web consultan los saldos y las alertas en una lectura compartida. El control identifica entradas con partidas inválidas, descuadres o fechas fuera de su período y enlaza el primer asiento para los usuarios con permiso. El cierre bloquea el período durante la revisión y conserva su estado abierto si encuentra asientos inconsistentes.
+
+En PostgreSQL 18.7 descartable se verificaron la restauración integral de base y archivos privados, el rechazo de una copia manipulada y la recuperación de asientos, saldos y secuencias con nombres físicos. La restauración contable con nombres físicos se probó en el esquema de referencia 143 y la integral en el esquema actual con nombres lógicos.
+
+Aprobaron 183 pruebas ordinarias de Rust y los recorridos en PostgreSQL descartable de compras y liquidaciones, tarjetas y tesorería, fabricación y cobros, almacenes y kárdex, POS y notas de crédito, importaciones, activos fijos y nómina. Se comprobaron partidas de origen, reintentos, reversiones y separación entre empresas en los escenarios correspondientes.
+
+La integración administrativa comprobó que el diario enlaza el asiento inválido solo para la empresa autorizada, que el rechazo conserva el período abierto y sus partidas, y que el período puede cerrarse después de corregirlas. Más adelante, esa integración esperaba emitir una guía desde la sucursal de destino y recibió un 404. La prueba específica de guías confirmó la emisión desde la sucursal de salida y el bloqueo desde destino.
+
 ## Panel previo, PayPhone y transferencias bancarias
 
 Una cuenta sin empresa contratada, o con la suscripción vencida, conserva un panel de solo lectura. El diálogo de contratación reutiliza la selección de planes y la pasarela nativa. Los módulos operativos quedan protegidos en el servidor. El superadministrador puede comprobar la API de la pasarela PayPhone, el ambiente y el retorno anunciado sin crear una orden de pago. Esa consulta no verifica las credenciales del comercio ante PayPhone.

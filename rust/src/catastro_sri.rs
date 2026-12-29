@@ -637,7 +637,34 @@ pub(crate) fn buscar(dir: &Path, ruc: &str) -> io::Result<Consulta> {
 }
 
 pub(crate) fn consultar_json(dir: &Path, ruc: &str) -> io::Result<Value> {
-    let consulta = buscar(dir, ruc)?;
+    Ok(respuesta_formulario(buscar(dir, ruc)?, ruc))
+}
+
+pub(crate) fn consultar_alta(db: &mut Conexion, dir: &Path, ruc: &str) -> io::Result<Value> {
+    let mut consulta = buscar(dir, ruc)?;
+    // Un índice completo tiene prioridad. Si faltan provincias, usar exclusivamente
+    // los datos públicos sincronizados del SRI, nunca los editados en Personas.
+    if consulta.ficha.is_none() && consulta.provincias < PROVINCIAS.len() {
+        let sincronizado: Option<(String, Option<String>)> = db
+            .exec_first(
+                "SELECT nombre_catastro_sri, direccion_catastro_sri FROM personas
+                 WHERE id_tipo_identificacion=2 AND identificacion=?
+                   AND nombre_catastro_sri IS NOT NULL AND TRIM(nombre_catastro_sri)<>''",
+                (ruc,),
+            )
+            .map_err(io::Error::other)?;
+        if let Some((nombre, direccion)) = sincronizado {
+            consulta.ficha = Some(Ficha {
+                datos: serde_json::json!({"razon_social": nombre, "direccion": direccion}),
+                fuente: "SRI sincronizado",
+                dias_desde_carga: None,
+            });
+        }
+    }
+    Ok(respuesta_formulario(consulta, ruc))
+}
+
+fn respuesta_formulario(consulta: Consulta, ruc: &str) -> Value {
     let estado = match &consulta.ficha {
         Some(_) => "encontrado",
         None if !consulta.provincias_con_error.is_empty() => "catastro_incompleto",
@@ -651,7 +678,7 @@ pub(crate) fn consultar_json(dir: &Path, ruc: &str) -> io::Result<Value> {
     if let Some(ficha) = consulta.ficha {
         respuesta["datos"] = ficha.formulario(ruc);
     }
-    Ok(respuesta)
+    respuesta
 }
 
 fn descargar(dir: &Path, provincia: &str) -> io::Result<(usize, u64)> {
@@ -863,6 +890,16 @@ mod pruebas {
             Some(("ACTUALIZADO".into(), "DIRECCION CONFIRMADA".into()))
         );
         fs::remove_file(indice(&dir, "Guayas")).unwrap();
+        let alta = consultar_alta(&mut db, &dir, "0912345678001").unwrap();
+        assert_eq!(alta["estado"], "encontrado");
+        assert_eq!(alta["datos"]["campos"], serde_json::json!({
+            "razon_social": "ACTUALIZADO", "direccion": "CALLE 3"
+        }));
+        assert!(!alta.to_string().contains("DIRECCION CONFIRMADA"));
+        assert_eq!(
+            consultar_alta(&mut db, &dir, "1790000000001").unwrap()["estado"],
+            "sin_catastro"
+        );
         fs::remove_file(origen).unwrap();
         fs::remove_dir(dir).unwrap();
     }

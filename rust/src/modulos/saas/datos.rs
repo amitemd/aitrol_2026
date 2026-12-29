@@ -828,7 +828,7 @@ pub(super) fn completar_empresa(
     if !c.verificada {
         return Err(Error::Prohibido);
     }
-    empresas::Registro::validar(d).map_err(|(_, m)| Error::Campo(m))?;
+    empresas::Registro::validar(d).map_err(|(campo, m)| Error::CampoEmpresa(campo, m))?;
     let campo = |k| d.get(k).map_or("", String::as_str).trim();
     let opcional = |k| Some(campo(k)).filter(|s| !s.is_empty());
     let ruc_nuevo = campo("ruc");
@@ -843,7 +843,7 @@ pub(super) fn completar_empresa(
             return Err(Error::Campo("Confirma el pago o inicia una prueba vigente antes de registrar la empresa."));
         }
         if ruc_reservado(db,ruc_nuevo)? || db.exec_first::<bool,_>("SELECT EXISTS(SELECT 1 FROM erp_empresas WHERE ruc=?)",(ruc_nuevo,))?.unwrap_or(false) {
-            return Err(Error::Campo("Ya existe una empresa con ese RUC. Revisa el dato para completar el registro."));
+            return Err(Error::CampoEmpresa("ruc", "Ya existe una empresa con ese RUC. Revisa el dato para completar el registro."));
         }
         db.exec_drop("UPDATE saas_empresas SET ruc=?,razon_social=?,nombre_comercial=?,email=?,telefono=?,direccion=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND id_cuenta=?",(ruc_nuevo,campo("razon_social"),opcional("nombre_comercial"),opcional("email").unwrap_or(&c.correo),opcional("telefono"),opcional("direccion"),p.solicitud,c.id))?;
         if prueba {

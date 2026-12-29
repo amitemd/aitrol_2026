@@ -355,7 +355,7 @@ pub(super) fn completar(
     c: &Cuenta,
     pago: &Pago,
     datos: &std::collections::HashMap<String, String>,
-    error: Option<&str>,
+    error: Option<(&str, &str)>,
 ) -> Html<String> {
     let ruta = format!("/registro/completar/{}", pago.id);
     let alta = vista_acceso::AltaContratada {
@@ -363,7 +363,7 @@ pub(super) fn completar(
         correo: &c.correo,
         prueba: pago.estado == "transferencia",
     };
-    vista_acceso::empresa_formulario(idioma, datos, error.map(|m| ("", m)), Some(alta))
+    vista_acceso::empresa_formulario(idioma, datos, error, Some(alta))
 }
 
 pub(super) fn configurar_acceso(idioma: &str, c: &Cuenta, nombre: &str, aviso: Option<&str>) -> Html<String> {

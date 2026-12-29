@@ -1325,10 +1325,16 @@ pub(in crate::modulos) fn asiento_operativo(
     partidas: Vec<(u64,u64,u64)>, origen: &str, efectivo: &[u64], flujo: Option<&str>,
     exigir_activos: bool,
 ) -> Result<u64, Error> {
+    let partidas: Vec<_> = partidas.into_iter().filter(|&(_, debe, haber)| debe != 0 || haber != 0).collect();
     let cuentas: BTreeSet<_> = partidas.iter().map(|p| p.0).collect();
-    let debe: u64 = partidas.iter().map(|p| p.1).sum();
-    let haber: u64 = partidas.iter().map(|p| p.2).sum();
-    if cuentas.len() < 2 || debe != haber {
+    let (debe, haber) = partidas.iter().try_fold((0_u64, 0_u64), |(debe, haber), &(_, cargo, abono)| {
+        Some((debe.checked_add(cargo)?, haber.checked_add(abono)?))
+    }).filter(|&(debe, haber)| debe <= i64::MAX as u64 && haber <= i64::MAX as u64)
+        .ok_or_else(|| campo("contabilidad", "El total del asiento supera el límite admitido."))?;
+    if partidas.iter().any(|&(_, debe, haber)| debe > 0 && haber > 0) {
+        return Err(campo("contabilidad", "Cada partida debe registrar un importe en el debe o en el haber."));
+    }
+    if cuentas.len() < 2 || debe == 0 || debe != haber {
         return Err(campo(
             "contabilidad",
             "El asiento debe cuadrar y afectar al menos dos cuentas distintas.",
@@ -1388,14 +1394,12 @@ pub(in crate::modulos) fn asiento_operativo(
             id_usuario_creacion,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,{marca},{marca})"),
             (empresa,periodo,numero,fecha,concepto,format!("{origen}/{doc}"),debe,origen,doc,usuario))?
     };
-    for (cuenta, debe, haber) in partidas {
-        let patrimonio = auxiliares
-            .iter()
-            .any(|a| a.0 == cuenta && a.1 == "patrimonio")
-            .then_some(if flujo == Some("apertura") { "apertura" } else { "otro" });
-        db.exec_drop("INSERT INTO co_lineas (id_empresa,id_asiento,id_cuenta,debe,haber,movimiento_patrimonio)
-            VALUES (?,?,?,?,?,?)", (empresa, id, cuenta, debe, haber, patrimonio))?;
-    }
+    let cuentas_pat = auxiliares.iter().filter(|a| a.1 == "patrimonio").map(|a| a.0).collect::<BTreeSet<_>>();
+    let tipo_pat = if flujo == Some("apertura") { "apertura" } else { "otro" };
+    crate::modulos::contabilidad::asientos::insertar_partidas(db, empresa, id, partidas.into_iter().map(|(cuenta, debe, haber)| [
+        cuenta.into(), debe.into(), haber.into(), mysql::Value::NULL,
+        cuentas_pat.contains(&cuenta).then_some(tipo_pat).into(), mysql::Value::NULL,
+    ]))?;
     proyectos::imputar(db,empresa,doc,id,origen)?;
     Ok(id)
 }

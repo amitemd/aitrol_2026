@@ -207,7 +207,11 @@ async fn atender(
                 .filter(|fecha| !fecha.is_empty())
                 .unwrap_or(&inicio);
             let (pagina, limite) = paginar(&q)?;
-            let filas = consultar(db, sesion.empresa, reporte, desde, &hasta)?;
+            let (filas, control) = db.lectura(|db| {
+                let filas = consultar(db, sesion.empresa, reporte, desde, &hasta)?;
+                let control = if exportar { None } else { Some(super::control::consultar(db, sesion.empresa, &hasta)?) };
+                Ok::<_, Error>((filas, control))
+            })?;
             if exportar {
                 let nombre = reporte.ruta().rsplit('/').next().unwrap();
                 return Ok((
@@ -224,8 +228,9 @@ async fn atender(
                     .into_response());
             }
             let totales = totales(reporte, &filas)?;
-            let control = super::control::consultar(db, sesion.empresa, &hasta)?;
-            let aviso = control.aviso(reporte.ruta(), &format!("desde={desde}&amp;")) + &control.detalle();
+            let control = control.ok_or(Error::Base)?;
+            let puede_ver_asientos = sesion.cuenta.permiso("contabilidad.asientos.index", "leer");
+            let aviso = control.aviso(reporte.ruta(), &format!("desde={desde}&amp;"), puede_ver_asientos) + &control.detalle();
             let contenido = vista(reporte, (desde, &hasta), (pagina, limite), &filas, &totales, &aviso);
             sesion.pagina(db, reporte.titulo(), reporte.permiso(), &contenido)
         },

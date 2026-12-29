@@ -886,6 +886,12 @@ fn guardar_periodo(
             return Err(Error::Conflicto("El período aún no termina."));
         }
         let id = entero(&anterior["id"]).ok_or(Error::Base)?;
+        db.exec_first::<u64, _>(
+            "SELECT id FROM co_periodos WHERE id_empresa=? AND id=? FOR UPDATE", (empresa, id),
+        )?.ok_or(Error::Base)?;
+        if control::revisar_asientos(db, empresa, control::AlcanceAsientos::Periodo(id))?.cantidad > 0 {
+            return Err(Error::Conflicto("El período tiene asientos inconsistentes. Revisa el control del Libro diario antes de cerrarlo."));
+        }
         db.exec_drop("UPDATE co_periodos SET cerrado_at = CURRENT_TIMESTAMP, motivo_cierre = ?, id_usuario_modificacion = ?, updated_at = CURRENT_TIMESTAMP
             WHERE id_empresa = ? AND id = ?", (motivo, actor, empresa, id))?;
         return Ok(id);
@@ -1559,6 +1565,30 @@ pub(crate) mod pruebas {
             "motivo=Anticipado",
             409,
         );
+        let segunda_cuenta: u64 = db.exec_first(
+            "SELECT id FROM co_cuentas WHERE id_empresa=? AND codigo='AC.10.01'", (empresa,),
+        ).unwrap().unwrap();
+        let numero: u64 = db.exec_first(
+            "SELECT COALESCE(MAX(numero),0)+1 FROM co_asientos WHERE id_empresa=?", (empresa,),
+        ).unwrap().unwrap();
+        let asiento = insertar_id(db,
+            "INSERT INTO co_asientos(id_empresa,id_periodo,numero,fecha,concepto,total)
+             VALUES (?,?,?,'2020-12-20','Asiento legado de prueba',420)", (empresa, periodo, numero),
+        ).unwrap();
+        db.exec_drop("INSERT INTO co_lineas(id_empresa,id_asiento,id_cuenta,debe,haber)
+            VALUES (?,?,?,400,10),(?,?,?,20,410)", (empresa, asiento, auxiliar, empresa, asiento, segunda_cuenta)).unwrap();
+        let diario = format!("{}?desde=2020-01-01&hasta=2020-12-31", super::libros::RUTA_DIARIO);
+        let informe = pedir("GET", &diario, sesion, "", 200);
+        let enlace = format!("href=\"{}/{asiento}\">Revisar asiento N.º {numero}", super::asientos::RUTA_ASIENTOS);
+        assert!(informe.contains(&enlace));
+        assert!(!pedir("GET", &diario, otra_sesion, "", 200).contains(&enlace));
+        let rechazo = pedir("POST", &format!("{RUTA_PERIODOS}/{periodo}/cerrar"), sesion, "motivo=Con+partidas+anomalas", 409);
+        assert!(rechazo.contains("asientos inconsistentes"));
+        assert!(db.exec_first::<bool, _>("SELECT cerrado_at IS NULL FROM co_periodos WHERE id=?", (periodo,)).unwrap().unwrap());
+        assert_eq!(db.exec_first::<u64, _>("SELECT COUNT(*) FROM co_lineas WHERE id_asiento=?", (asiento,)).unwrap(), Some(2));
+        db.exec_drop("UPDATE co_lineas SET debe=420,haber=0 WHERE id_asiento=? AND id_cuenta=?", (asiento, auxiliar)).unwrap();
+        db.exec_drop("UPDATE co_lineas SET debe=0,haber=420 WHERE id_asiento=? AND id_cuenta=?", (asiento, segunda_cuenta)).unwrap();
+        assert!(!pedir("GET", &diario, sesion, "", 200).contains(&enlace));
         pedir(
             "POST",
             &format!("{RUTA_PERIODOS}/{periodo}/cerrar"),
@@ -1575,6 +1605,10 @@ pub(crate) mod pruebas {
         );
         assert_eq!(db.exec_first::<(String, u64), _>("SELECT motivo_cierre,id_usuario_modificacion FROM co_periodos WHERE id = ? AND cerrado_at IS NOT NULL", (periodo,)).unwrap(),
             Some(("Cierre de prueba".into(), actor)));
+        db.escritura(|db| {
+            db.exec_drop("DELETE FROM co_lineas WHERE id_empresa=? AND id_asiento=?", (empresa, asiento))?;
+            db.exec_drop("DELETE FROM co_asientos WHERE id_empresa=? AND id=?", (empresa, asiento))
+        }).unwrap();
         pedir("GET", &format!("{RUTA_CENTROS}/crear"), sesion, "", 200);
         pedir(
             "POST",
