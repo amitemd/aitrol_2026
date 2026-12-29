@@ -276,6 +276,7 @@ impl Configuracion {
             url,
             vence_en: d["expires_at"].as_str().map(str::to_owned),
             conciliacion_en_curso: matches!(d["verification"].as_str(), Some("pending" | "unverified" | "confirmation_unavailable")),
+            sin_transaccion: d["verification"] == "not_found" && d.get("transactionId").is_some_and(Value::is_null),
         })
     }
 }
@@ -294,4 +295,5 @@ pub(super) struct Confirmacion {
     pub url: Option<String>,
     pub vence_en: Option<String>,
     pub conciliacion_en_curso: bool,
+    pub sin_transaccion: bool,
 }

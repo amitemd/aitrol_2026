@@ -262,7 +262,8 @@ pub(super) fn formulario_pago_pendiente(p: &Pago) -> String {
         _ => "",
     };
     let puede_preparar = !matches!(p.estado.as_str(), "pending" | "review" | "cerrado_revision");
-    bloque_payphone(&contenido_pago_payphone(p, puede_preparar, p.estado == "cerrado_revision"), mensaje)
+    let reintentar = matches!(p.estado.as_str(), "pending" | "review" | "cerrado_revision");
+    bloque_payphone(&contenido_pago_payphone(p, puede_preparar, reintentar), mensaje)
 }
 
 fn acciones_payphone(id: u64, puede_preparar: bool) -> String {
@@ -281,7 +282,7 @@ fn acciones_payphone(id: u64, puede_preparar: bool) -> String {
 pub(super) fn contenido_pago_payphone(p: &Pago, puede_preparar: bool, reintentar: bool) -> String {
     let mut condiciones = String::new();
     mostrar_condiciones(&mut condiciones, &p.condiciones, p.meses);
-    let acciones = if matches!(p.estado.as_str(), "pagado" | "aplicado" | "prueba" | "rejected" | "canceled" | "cerrado_revision" | "cobro_en_revision") {
+    let acciones = if matches!(p.estado.as_str(), "pagado" | "aplicado" | "prueba" | "rejected" | "canceled" | "cerrado_revision" | "cobro_en_revision" | "vencido") {
         String::new()
     } else {
         acciones_payphone(p.id, puede_preparar)
@@ -433,6 +434,7 @@ pub(super) fn panel(
             "rejected" => "Rechazado",
             "canceled" => "Cancelado",
             "cerrado_revision" => "Cerrado por revisión",
+            "vencido" => "Enlace vencido · reemplazado",
             "cobro_en_revision" => "Cobro por conciliar",
             _ => "En espera de confirmación",
         };
@@ -447,7 +449,7 @@ pub(super) fn panel(
         write!(html, "</td><td>{}</td><td>{estado}</td><td>", dinero(p.monto)).unwrap();
         if !matches!(
             p.estado.as_str(),
-            "aplicado" | "pagado" | "prueba" | "rejected" | "canceled" | "transferencia" | "cerrado_revision" | "cobro_en_revision"
+            "aplicado" | "pagado" | "prueba" | "rejected" | "canceled" | "transferencia" | "cerrado_revision" | "cobro_en_revision" | "vencido"
         ) {
             write!(html,r#"<form method="post" action="/registro/pagos/{}/consultar"><button class="btn btn-sm btn-outline-secondary">Comprobar</button></form>"#,p.id).unwrap();
         }

@@ -34,8 +34,8 @@ async fn listado(State(estado): State<Estado>, h: HeaderMap, Query(filtros): Que
         let id = orden.unwrap_or_default();
         let filas = db.exec::<(u64, String, u64, String, String, Option<u64>), _>(
             "SELECT id,correo,monto,estado,id_pago,transaccion FROM saas_pagos WHERE modo='live'
-             AND id_pago IS NOT NULL AND estado IN ('pending','review','cobro_en_revision','cerrado_revision')
-             AND (?=CAST(0 AS BIGINT) OR id=?) ORDER BY CASE estado WHEN 'cobro_en_revision' THEN 0 WHEN 'cerrado_revision' THEN 2 ELSE 1 END,id DESC LIMIT 100", (id,id),
+             AND id_pago IS NOT NULL AND estado IN ('pending','review','cobro_en_revision','cerrado_revision','vencido')
+             AND (?=CAST(0 AS BIGINT) OR id=?) ORDER BY CASE WHEN estado='cobro_en_revision' THEN 0 WHEN estado IN ('cerrado_revision','vencido') THEN 2 ELSE 1 END,id DESC LIMIT 100", (id,id),
         )?;
         let mut html = encabezado();
         html.push_str(r#"<h1 class="h3">Revisión de pagos PayPhone</h1><p>Busca la orden en <strong>PayPhone Business → Ventas</strong>. Verifica el identificador y el importe.</p>
@@ -53,6 +53,8 @@ async fn listado(State(estado): State<Estado>, h: HeaderMap, Query(filtros): Que
                 write!(html, "<strong>Cobro informado después del cierre</strong><div>Transacción {}. Concilia este abono en PayPhone Business.</div>", tx.unwrap_or_default()).unwrap();
             } else if estado == "cerrado_revision" {
                 write!(html,r#"<p class="mb-1">Cierre sin cobro registrado</p><form method="post" action="{RUTA}/{id}"><button class="btn btn-sm btn-outline-secondary" name="accion" value="consultar">Volver a comprobar</button></form>"#).unwrap();
+            } else if estado == "vencido" {
+                write!(html,r#"<p class="mb-1">Enlace vencido · reemplazado</p><form method="post" action="{RUTA}/{id}"><button class="btn btn-sm btn-outline-secondary" name="accion" value="consultar">Volver a comprobar</button></form>"#).unwrap();
             } else {
                 write!(html,r#"<form method="post" action="{RUTA}/{id}" class="mb-2"><button class="btn btn-sm btn-outline-primary" name="accion" value="consultar">Comprobar en PayPhone</button></form>
                   <details><summary>Registrar cierre sin cobro</summary><form method="post" action="{RUTA}/{id}" class="d-grid gap-2 mt-2">
@@ -82,7 +84,7 @@ async fn revisar(State(estado): State<Estado>, h: HeaderMap, Path(id): Path<u64>
         let cuenta = datos::cuenta(db, titular)?;
         let pago = datos::reservar_consulta(db, &cuenta, id)?;
         if !matches!(pago.estado.as_str(), "pending" | "review")
-            && !(pago.estado == "cerrado_revision" && evidencia.is_none())
+            && !(matches!(pago.estado.as_str(), "cerrado_revision" | "vencido") && evidencia.is_none())
         {
             return Err(Error::Campo("Esta orden ya no está pendiente de revisión."));
         }
@@ -118,9 +120,7 @@ fn evidencia(datos: &HashMap<String, String>) -> Result<Option<&str>, Error> {
 }
 
 fn cerrar(db: &mut Conexion, revisor: u64, pago: &datos::Pago, remoto: &Confirmacion, referencia: &str) -> Result<(), Error> {
-    let vence = remoto.vence_en.as_deref().filter(|v| v.ends_with("+00:00") || v.ends_with('Z'));
-    if remoto.url.is_some() || remoto.transaccion.is_some() || remoto.conciliacion_en_curso || vence.is_none()
-        || !db.exec_first::<bool, _>("SELECT CAST(? AS timestamptz)<=CURRENT_TIMESTAMP", (vence,))?.unwrap_or(false)
+    if remoto.transaccion.is_some() || remoto.conciliacion_en_curso || !datos::enlace_vencido(db, remoto)?
     {
         return Err(Error::Campo("Revisa el resultado en PayPhone. El cierre manual requiere un enlace vencido y una orden sin transacción identificada ni confirmación en curso."));
     }

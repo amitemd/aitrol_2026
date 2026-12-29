@@ -408,7 +408,7 @@ pub(super) fn empresas(db: &mut Conexion, c: &Cuenta) -> Result<Vec<Empresa>, Er
         bool,
         Option<u64>,
     );
-    let filas:Vec<F>=db.exec(format!("SELECT s.id,s.id_empresa,s.id_usuario_empresa,COALESCE(s.ruc,''),COALESCE(s.razon_social,'Empresa por registrar'),CAST(s.vence_el AS {texto}),(SELECT MAX(id) FROM saas_pagos p WHERE p.id_saas_empresa=s.id AND p.estado NOT IN ('aplicado','pagado','rejected','canceled','prueba','cerrado_revision','cobro_en_revision')),(SELECT MAX(id) FROM saas_pagos p WHERE p.id_saas_empresa=s.id AND p.estado='pagado'),EXISTS(SELECT 1 FROM saas_pagos p WHERE p.id_saas_empresa=s.id AND p.estado='transferencia'),
+    let filas:Vec<F>=db.exec(format!("SELECT s.id,s.id_empresa,s.id_usuario_empresa,COALESCE(s.ruc,''),COALESCE(s.razon_social,'Empresa por registrar'),CAST(s.vence_el AS {texto}),(SELECT MAX(id) FROM saas_pagos p WHERE p.id_saas_empresa=s.id AND p.estado NOT IN ('aplicado','pagado','rejected','canceled','prueba','cerrado_revision','cobro_en_revision','vencido')),(SELECT MAX(id) FROM saas_pagos p WHERE p.id_saas_empresa=s.id AND p.estado='pagado'),EXISTS(SELECT 1 FROM saas_pagos p WHERE p.id_saas_empresa=s.id AND p.estado='transferencia'),
         (SELECT CASE WHEN p.estado='cerrado_revision' THEN p.id END FROM saas_pagos p WHERE p.id_saas_empresa=s.id ORDER BY p.id DESC LIMIT 1)
         FROM saas_empresas s WHERE s.id_cuenta=? ORDER BY s.id"),(c.id,))?;
     let mut resultado: Vec<Empresa> = filas
@@ -572,7 +572,7 @@ pub(super) fn nuevo_pago(
         (solicitud, c.id),
     )?
     .ok_or(Error::Prohibido)?;
-    if let Some((id, existente))=db.exec_first::<(u64,String),_>("SELECT id,modo FROM saas_pagos WHERE id_saas_empresa=? AND estado NOT IN ('aplicado','rejected','canceled','prueba','cerrado_revision','cobro_en_revision') ORDER BY id DESC LIMIT 1",(solicitud,))?{
+    if let Some((id, existente))=db.exec_first::<(u64,String),_>("SELECT id,modo FROM saas_pagos WHERE id_saas_empresa=? AND estado NOT IN ('aplicado','rejected','canceled','prueba','cerrado_revision','cobro_en_revision','vencido') ORDER BY id DESC LIMIT 1",(solicitud,))?{
         if (existente=="transfer") != (modo=="transfer") {
             return Err(Error::Campo("Ya tienes un pago en curso. Consulta ese intento antes de usar otro medio de pago."));
         }
@@ -683,18 +683,30 @@ pub(super) fn reservar_consulta(db: &mut Conexion, c: &Cuenta, id: u64) -> Resul
     })
 }
 
-pub(super) fn nuevo_intento_payphone(db: &mut Conexion, c: &Cuenta, anterior: &Pago) -> Result<u64, Error> {
+pub(super) fn enlace_vencido(db: &mut Conexion, remoto: &Confirmacion) -> Result<bool, Error> {
+    let Some(vence) = remoto.vence_en.as_deref().filter(|v| v.ends_with("+00:00") || v.ends_with('Z')) else {
+        return Ok(false);
+    };
+    if remoto.url.is_some() { return Ok(false); }
+    let sql = db.sql("SELECT CAST(REPLACE(LEFT(?,19),'T',' ') AS DATETIME)<=UTC_TIMESTAMP()", "SELECT CAST(? AS timestamptz)<=CURRENT_TIMESTAMP");
+    Ok(db.exec_first(sql, (vence,))?.unwrap_or(false))
+}
+
+pub(super) fn nuevo_intento_payphone(db: &mut Conexion, c: &Cuenta, anterior: &Pago, vencido_sin_cobro: bool) -> Result<u64, Error> {
     // La misma orden cerrada produce la misma referencia al reintentar una solicitud interrumpida.
     let referencia = format!("{:x}", Sha256::digest(format!("aitrol-reintento-payphone:{}", anterior.referencia)));
     db.escritura(|db| {
         db.exec_first::<u64, _>("SELECT id FROM saas_empresas WHERE id=? AND id_cuenta=? FOR UPDATE",
             (anterior.solicitud, c.id))?.ok_or(Error::Prohibido)?;
-        let cerrado = db.exec_first::<bool, _>(
-            "SELECT EXISTS(SELECT 1 FROM saas_pagos WHERE id=? AND id_saas_empresa=? AND modo<>'transfer'
-                AND id_pago IS NOT NULL AND (estado='cerrado_revision' OR (estado IN ('canceled','rejected') AND transaccion IS NOT NULL)))",
+        let (estado, id_pago, transaccion): (String, String, Option<u64>) = db.exec_first(
+            "SELECT estado,id_pago,transaccion FROM saas_pagos WHERE id=? AND id_saas_empresa=? AND modo<>'transfer' AND id_pago IS NOT NULL FOR UPDATE",
             (anterior.id, anterior.solicitud),
-        )?.unwrap_or(false);
-        if !cerrado {
+        )?.ok_or(Error::Prohibido)?;
+        let cerrar_vencido = vencido_sin_cobro && matches!(estado.as_str(), "pending" | "review")
+            && transaccion.is_none() && anterior.id_pago.as_deref() == Some(id_pago.as_str());
+        let cerrado = matches!(estado.as_str(), "cerrado_revision" | "vencido")
+            || (matches!(estado.as_str(), "canceled" | "rejected") && transaccion.is_some());
+        if !cerrado && !cerrar_vencido {
             return Err(Error::Campo("PayPhone aún no ha confirmado el cierre del pago anterior."));
         }
         let (ultimo, ref_ultimo): (u64, String) = db.exec_first(
@@ -707,6 +719,9 @@ pub(super) fn nuevo_intento_payphone(db: &mut Conexion, c: &Cuenta, anterior: &P
             } else {
                 Err(Error::Campo("Ya existe otro intento. Abre Mis empresas para consultar el pago más reciente."))
             };
+        }
+        if cerrar_vencido {
+            db.exec_drop("UPDATE saas_pagos SET estado='vencido',updated_at=CURRENT_TIMESTAMP WHERE id=?", (anterior.id,))?;
         }
         // Los importes y cupos se copian del intento cerrado, aunque se haya editado el plan.
         Ok(insertar_id(db,
@@ -731,7 +746,7 @@ pub(super) fn aplicar(
         if matches!(estado.as_str(),"aplicado"|"pagado"){return Ok(true);}
         if matches!(estado.as_str(),"prueba"|"rejected"|"canceled"|"cobro_en_revision"){return Ok(false);}
         if id_pago.as_ref().is_some_and(|id|id!=&confirmacion.id){return Err(Error::Servicio);}
-        if estado == "cerrado_revision" {
+        if matches!(estado.as_str(), "cerrado_revision" | "vencido") {
             if confirmacion.estado != "paid" { return Ok(false); }
             let reemplazado = db.exec_first::<bool,_>("SELECT EXISTS(SELECT 1 FROM saas_pagos WHERE id_saas_empresa=? AND id>?)",(p.solicitud,p.id))?.unwrap_or(false);
             if reemplazado {
