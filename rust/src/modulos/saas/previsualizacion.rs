@@ -238,6 +238,7 @@ fn opciones_pago(
 fn pagina(cabecera: &Cabecera, titulo: &str, contenido: &str, idioma: &str) -> Html<String> {
     let panel = presentacion::dashboard_suscripcion(cabecera, idioma, titulo);
     let titulo = e(titulo);
+    let script = vista::SCRIPT_PAGO;
     let contenido = format!(
         r#"{panel}
     <dialog id="suscripcion-dialogo" class="cliente-dialog cliente-dialog-redisenado suscripcion-dialogo" aria-labelledby="suscripcion-titulo" open>
@@ -247,7 +248,7 @@ fn pagina(cabecera: &Cabecera, titulo: &str, contenido: &str, idioma: &str) -> H
             <form method="dialog"><button type="submit" class="cliente-dialog-cerrar" aria-label="Cerrar" autofocus><span aria-hidden="true">×</span></button></form>
         </header>
         <div class="cliente-dialog-cuerpo suscripcion-dialogo-cuerpo">{contenido}</div>
-    </dialog>"#
+    </dialog>{script}"#
     );
     presentacion::shell_suscripcion(cabecera, idioma, &contenido)
 }

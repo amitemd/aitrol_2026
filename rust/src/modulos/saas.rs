@@ -75,14 +75,17 @@ impl Error {
         }
     }
     fn respuesta(&self, idioma: &str) -> Response {
-        let estado = match self {
+        (self.estado(), vista::aviso(idioma, self.mensaje())).into_response()
+    }
+
+    fn estado(&self) -> StatusCode {
+        match self {
             Self::Campo(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Sesion => StatusCode::UNAUTHORIZED,
             Self::Prohibido => StatusCode::FORBIDDEN,
             Self::Limite => StatusCode::TOO_MANY_REQUESTS,
             Self::Servicio | Self::Pasarela(_) => StatusCode::SERVICE_UNAVAILABLE,
-        };
-        (estado, vista::aviso(idioma, self.mensaje())).into_response()
+        }
     }
 }
 
@@ -444,10 +447,11 @@ async fn nueva_empresa(State(estado): State<Estado>, h: HeaderMap, req: Request)
         Ok(d) => d,
         Err(r) => return r,
     };
+    let json = nativo::espera_json(&h);
     atender(estado, h, true, move |db, c, estado, idioma| {
         estado.registro.verificar_integracion()?;
         let id = datos::solicitar_compra(db, c, &d, estado.registro.modo())?;
-        procesar_pago(db, c, estado, id, true, idioma)
+        Ok(procesar_pago(db, c, estado, id, true)?.responder(idioma, true, json))
     })
     .await
 }
@@ -465,6 +469,7 @@ async fn renovar(
         Ok(d) => d,
         Err(r) => return r,
     };
+    let json = nativo::espera_json(&h);
     atender(estado, h, true, move |db, c, estado, idioma| {
         estado.registro.verificar_integracion()?;
         let pago = datos::renovar(
@@ -474,7 +479,7 @@ async fn renovar(
             d.get("plan").map_or("", String::as_str),
             estado.registro.modo(),
         )?;
-        procesar_pago(db, c, estado, pago, true, idioma)
+        Ok(procesar_pago(db, c, estado, pago, true)?.responder(idioma, true, json))
     })
     .await
 }
@@ -483,8 +488,9 @@ async fn iniciar_pago(State(estado): State<Estado>, h: HeaderMap, Path(id): Path
     if let Err(r) = origen(&estado, &h) {
         return r;
     }
+    let json = nativo::espera_json(&h);
     atender(estado, h, true, move |db, c, estado, idioma| {
-        procesar_pago(db, c, estado, id, true, idioma)
+        Ok(procesar_pago(db, c, estado, id, true)?.responder(idioma, true, json))
     })
     .await
 }
@@ -497,10 +503,61 @@ async fn consultar_pago(
     if let Err(r) = origen(&estado, &h) {
         return r;
     }
+    let json = nativo::espera_json(&h);
     atender(estado, h, true, move |db, c, estado, idioma| {
-        procesar_pago(db, c, estado, id, false, idioma)
+        Ok(procesar_pago(db, c, estado, id, false)?.responder(idioma, false, json))
     })
     .await
+}
+
+struct ResultadoPago {
+    pago: datos::Pago,
+    enlace: Option<String>,
+}
+
+impl ResultadoPago {
+    fn responder(self, idioma: &str, iniciar: bool, json: bool) -> Response {
+        let estado = self.pago.estado.as_str();
+        let siguiente = match estado {
+            "pagado" => Some((format!("/registro/completar/{}", self.pago.id), "Completar registro")),
+            "aplicado" => Some((RUTA.into(), "Abrir Mis empresas")),
+            "canceled" | "rejected" => Some((RUTA.into(), "Ver Mis empresas")),
+            _ => None,
+        };
+        let mensaje = match estado {
+            "pagado" => "Pago confirmado. Ya puedes completar el registro.",
+            "aplicado" => "Pago confirmado. La suscripción está activa.",
+            "prueba" => "Pago de prueba confirmado.",
+            "rejected" => "PayPhone rechazó este intento.",
+            "canceled" => "PayPhone confirmó la cancelación de este intento.",
+            "review" => "El pago requiere revisión. Comprueba esta orden antes de volver a pagar.",
+            "pending" if self.enlace.is_none() =>
+                "El enlace de pago ya no está disponible. La orden sigue pendiente de confirmación.",
+            "pending" => "El pago sigue pendiente de confirmación.",
+            "preparing" => "La pasarela está preparando el pago. Comprueba esta orden en unos segundos.",
+            "created" if self.enlace.is_some() => "La orden está lista para pagar en PayPhone.",
+            _ => "La orden todavía no tiene un enlace de pago disponible.",
+        };
+        if json {
+            return Json(serde_json::json!({
+                "estado": estado,
+                "mensaje": mensaje,
+                "enlace": iniciar.then_some(self.enlace).flatten(),
+                "siguiente": siguiente.map(|(url, etiqueta)| serde_json::json!({ "url": url, "etiqueta": etiqueta })),
+                "contenido": vista::contenido_pago_payphone(&self.pago),
+            })).into_response();
+        }
+        if let Some((ruta, _)) = siguiente {
+            return Redirect::to(&ruta).into_response();
+        }
+        if iniciar {
+            if let Some(url) = self.enlace {
+                return vista::abrir_payphone(idioma, &url).into_response();
+            }
+            return vista::aviso(idioma, mensaje).into_response();
+        }
+        redirigir()
+    }
 }
 
 fn procesar_pago(
@@ -509,31 +566,22 @@ fn procesar_pago(
     estado: &Estado,
     id: u64,
     iniciar: bool,
-    idioma: &str,
-) -> Result<Response, Error> {
-    let p = datos::reservar_consulta(db, c, id)?;
-    if p.modo == "transfer" {
+) -> Result<ResultadoPago, Error> {
+    let mut pago = datos::reservar_consulta(db, c, id)?;
+    if pago.modo == "transfer" {
         return Err(Error::Campo("Consulta esta transferencia desde Mis empresas."));
     }
-    if p.estado == "pagado" {
-        return Ok(Redirect::to(&format!("/registro/completar/{id}")).into_response());
-    }
-    if matches!(
-        p.estado.as_str(),
-        "aplicado" | "prueba" | "rejected" | "canceled"
-    ) {
-        return Ok(redirigir());
-    }
-    if let Some(r) = estado.registro.consultar(&p, iniciar)? {
-        datos::aplicar(db, c, &p, &r)?;
-        if datos::pago(db, c, id)?.estado == "pagado" {
-            return Ok(Redirect::to(&format!("/registro/completar/{id}")).into_response());
-        }
-        if iniciar && let Some(url) = r.url {
-            return Ok(vista::abrir_payphone(idioma, &url).into_response());
+    let mut enlace = None;
+    if !matches!(pago.estado.as_str(), "pagado" | "aplicado" | "prueba" | "rejected" | "canceled")
+        && let Some(remoto) = estado.registro.consultar(&pago, iniciar)?
+    {
+        datos::aplicar(db, c, &pago, &remoto)?;
+        pago = datos::pago(db, c, id)?;
+        if pago.estado == remoto.estado {
+            enlace = remoto.url;
         }
     }
-    Ok(redirigir())
+    Ok(ResultadoPago { pago, enlace })
 }
 
 async fn resultado(
@@ -560,7 +608,7 @@ async fn resultado(
     };
     atender(estado, h, true, move |db, c, estado, idioma| {
         let p = datos::pago_referencia(db, c, &referencia)?;
-        procesar_pago(db, c, estado, p.id, false, idioma)
+        Ok(procesar_pago(db, c, estado, p.id, false)?.responder(idioma, false, false))
     })
     .await
 }
@@ -675,7 +723,12 @@ async fn atender(
     if let Err(r) = host(&estado, &h) {
         return r;
     }
+    let json = nativo::espera_json(&h);
     let Some(usuario) = nativo::id_sesion(&estado, &h) else {
+        if json {
+            let error = Error::Sesion;
+            return nativo::error_json(error.estado(), "registro", error.mensaje());
+        }
         return Redirect::to("/login").into_response();
     };
     let idioma = nativo::idioma(&estado, &h);
@@ -688,10 +741,15 @@ async fn atender(
         f(&mut db, &cuenta, &estado, idioma)
     })
     .await;
-    match r {
-        Ok(Ok(r)) => r,
-        Ok(Err(e)) => e.respuesta(idioma),
-        Err(_) => Error::Servicio.respuesta(idioma),
+    let error = match r {
+        Ok(Ok(r)) => return r,
+        Ok(Err(e)) => e,
+        Err(_) => Error::Servicio,
+    };
+    if json {
+        nativo::error_json(error.estado(), "registro", error.mensaje())
+    } else {
+        error.respuesta(idioma)
     }
 }
 
@@ -981,6 +1039,8 @@ mod pruebas {
         );
         let orden = Arc::new(Mutex::new(None::<Value>));
         let recibida = orden.clone();
+        let estado_pago = Arc::new(Mutex::new("created"));
+        let estado_remoto = estado_pago.clone();
         let mut config = pasarela();
         config.simulador = Some(Arc::new(move |metodo, ruta, cuerpo| {
             if ruta == "/api/v1/integration" {
@@ -998,17 +1058,26 @@ mod pruebas {
                 assert_eq!(d["customer"]["email"], "alta-guiada@example.invalid");
                 assert_eq!(d["customer"]["document"], "0923456789");
                 assert_eq!(d["amount"], 1000);
-                *recibida.lock().unwrap() = Some(d.clone());
+                assert!(recibida.lock().unwrap().replace(d.clone()).is_none());
                 return (
                     201,
                     json!({"id":"00000000000000000000000000000007","reference":d["reference"],"provider":"payphone","currency":"USD","mode":"live","demo":false,"amount":d["amount"],"amountWithTax":d["amountWithTax"],"tax":d["tax"],"status":"created","payment_url":"https://registro.example.invalid/pay/00000000000000000000000000000007"}),
                 );
             }
-            assert_eq!(ruta, "/api/v1/payments/00000000000000000000000000000007");
+            let estado_pago = *estado_remoto.lock().unwrap();
+            assert!(matches!(
+                (metodo, ruta),
+                ("GET", "/api/v1/payments/00000000000000000000000000000007")
+                    | ("POST", "/api/v1/payments/00000000000000000000000000000007/verify")
+            ));
             let d = recibida.lock().unwrap().clone().unwrap();
             (
                 200,
-                json!({"id":"00000000000000000000000000000007","reference":d["reference"],"provider":"payphone","currency":"USD","mode":"live","demo":false,"amount":d["amount"],"amountWithTax":d["amountWithTax"],"tax":d["tax"],"status":"paid","transactionId":987654327,"confirmed_at":"2026-12-23T00:00:00Z"}),
+                json!({"id":"00000000000000000000000000000007","reference":d["reference"],"provider":"payphone",
+                    "currency":"USD","mode":"live","demo":false,"amount":d["amount"],"amountWithTax":d["amountWithTax"],"tax":d["tax"],
+                    "status":estado_pago,"transactionId":(estado_pago=="paid").then_some(987654327),
+                    "confirmed_at":(estado_pago=="paid").then_some("2026-12-23T00:00:00Z"),
+                    "payment_url":(estado_pago=="created").then_some("https://registro.example.invalid/pay/00000000000000000000000000000007")}),
             )
         }));
         estado.registro = config;
@@ -1234,6 +1303,8 @@ mod pruebas {
         assert_eq!(pantalla.status(), StatusCode::OK);
         let pendiente = String::from_utf8(to_bytes(pantalla.into_body(), 100_000).await.unwrap().to_vec()).unwrap();
         assert!(pendiente.contains("Completa tu pago"));
+        assert!(pendiente.contains("src=\"/suscripcion-pago.js\""));
+        assert!(pendiente.contains("data-payphone-accion=\"iniciar\""));
         assert!(pendiente.contains(&format!("action=\"/registro/pagos/{id}/iniciar\"")));
         assert!(pendiente.contains(&format!("action=\"/registro/pagos/{id}/consultar\"")));
         let lateral = pendiente.split_once("<aside class=\"app-sidebar").unwrap().1
@@ -1247,6 +1318,27 @@ mod pruebas {
                 .status(),
             StatusCode::UNPROCESSABLE_ENTITY
         );
+        let mut h_pago = h.clone();
+        h_pago.insert(header::ACCEPT, HeaderValue::from_static("application/json"));
+        let leer_pago = |respuesta: Response| async move {
+            assert_eq!(respuesta.status(), StatusCode::OK);
+            assert!(!respuesta.headers().contains_key(header::LOCATION));
+            serde_json::from_slice::<Value>(&to_bytes(respuesta.into_body(), 100_000).await.unwrap()).unwrap()
+        };
+        db.exec_drop("UPDATE saas_pagos SET ultima_consulta=0 WHERE id=?", (id,)).unwrap();
+        let apertura = leer_pago(iniciar_pago(State(estado.clone()), h_pago.clone(), Path(id)).await).await;
+        assert_eq!(apertura["estado"], "created");
+        assert_eq!(apertura["enlace"], "https://registro.example.invalid/pay/00000000000000000000000000000007");
+
+        *estado_pago.lock().unwrap() = "pending";
+        db.exec_drop("UPDATE saas_pagos SET ultima_consulta=0 WHERE id=?", (id,)).unwrap();
+        let vencido = leer_pago(iniciar_pago(State(estado.clone()), h_pago.clone(), Path(id)).await).await;
+        assert_eq!(vencido["estado"], "pending");
+        assert!(vencido["enlace"].is_null() && vencido["siguiente"].is_null());
+        assert!(vencido["mensaje"].as_str().unwrap().contains("enlace de pago ya no está disponible"));
+        assert_eq!(datos::pago(&mut db, &cuenta, id).unwrap().id_pago, p.id_pago);
+
+        *estado_pago.lock().unwrap() = "paid";
         db.exec_drop("UPDATE saas_pagos SET ultima_consulta=0 WHERE id=?", (id,))
             .unwrap();
         let confirmacion = resultado(
@@ -1259,6 +1351,9 @@ mod pruebas {
             confirmacion.headers()[header::LOCATION].to_str().unwrap(),
             format!("/registro/completar/{id}")
         );
+        let confirmado = leer_pago(consultar_pago(State(estado.clone()), h_pago, Path(id)).await).await;
+        assert_eq!(confirmado["estado"], "pagado");
+        assert_eq!(confirmado["siguiente"]["url"], format!("/registro/completar/{id}"));
         assert!(datos::cuenta(&mut db, titular).unwrap().empresa.is_none());
         let pendiente = datos::solicitar(
             &mut db,

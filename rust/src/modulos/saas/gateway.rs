@@ -213,7 +213,9 @@ impl Configuracion {
             });
         }
         let confirmacion = self.comprobar(pago, &d)?;
-        if !iniciar && matches!(confirmacion.estado.as_str(), "pending" | "review") {
+        if (!iniciar || confirmacion.url.is_none())
+            && matches!(confirmacion.estado.as_str(), "pending" | "review")
+        {
             let ruta = format!("/api/v1/payments/{}/verify", confirmacion.id);
             if let Ok((200, actualizado)) = self.pedir("POST", &ruta, None, &pago.modo) {
                 return self.comprobar(pago, &actualizado).map(Some);
