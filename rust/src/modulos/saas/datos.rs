@@ -64,17 +64,23 @@ pub(crate) fn modulos_vigentes(
         "DATE(UTC_TIMESTAMP() - INTERVAL 5 HOUR)",
         "CAST(CURRENT_TIMESTAMP AT TIME ZONE 'America/Guayaquil' AS DATE)",
     );
-    let condiciones = db
-        .exec_first::<String, _>(
+    // El primer vencimiento identifica el período en curso, incluso si ya se renovó.
+    // El pago conserva lo contratado y el catálogo determina los accesos actuales.
+    let (pago, catalogo) = db
+        .exec_first::<(Option<String>, Option<String>), _>(
             format!(
-                "SELECT COALESCE(p.condiciones_plan, '') FROM saas_empresas s
+                "SELECT p.condiciones_plan, plan.condiciones_plan FROM saas_empresas s
                  JOIN saas_pagos p ON p.id_saas_empresa = s.id
+                 LEFT JOIN saas_planes plan ON plan.codigo = p.plan
                  WHERE s.id_empresa = ? AND p.estado = 'aplicado' AND p.vence_el > {hoy}
                  ORDER BY p.vence_el, p.id LIMIT 1"
             ),
             (empresa,),
-        )?;
-    Ok(Condiciones::leer(condiciones.as_deref()).opciones)
+        )?
+        .unwrap_or_default();
+    Ok(Condiciones::leer(pago.as_deref())
+        .con_modulos_del_catalogo(catalogo.as_deref())
+        .opciones)
 }
 
 pub(crate) fn es_cuenta(db: &mut impl Consulta, usuario: u64) -> mysql::Result<bool> {

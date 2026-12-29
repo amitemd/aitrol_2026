@@ -173,6 +173,26 @@ mod pruebas {
     use super::*;
 
     #[test]
+    fn el_catalogo_solo_actualiza_modulos_si_tiene_una_seleccion_explicita() {
+        let pago = Condiciones::leer(Some(
+            r#"{"nombre":"Básico","usuarios":2,"documentos":100,"opciones":[[1,"Compras"]]}"#,
+        ));
+        for datos in [None, Some(""), Some("{}"), Some(r#"{"opciones":false}"#)] {
+            let actual = pago.clone().con_modulos_del_catalogo(datos);
+            assert_eq!(actual.guardar(), pago.guardar());
+        }
+        let actual = pago.clone().con_modulos_del_catalogo(Some(
+            r#"{"nombre":"Nuevo","usuarios":10,"documentos":400,"opciones":[[2,"Ventas"]]}"#,
+        ));
+        assert_eq!(actual.nombre, pago.nombre);
+        assert_eq!(actual.usuarios, pago.usuarios);
+        assert_eq!(actual.documentos, pago.documentos);
+        assert_eq!(actual.opciones, Some(vec![(2, "Ventas".into())]));
+        let todos = pago.con_modulos_del_catalogo(Some(r#"{"opciones":null}"#));
+        assert!(todos.opciones.is_none());
+    }
+
+    #[test]
     fn los_cupos_y_modulos_se_validan_y_distinguen_cero_de_sin_limite() {
         let catalogo = [
             Opcion {

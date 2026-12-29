@@ -653,7 +653,11 @@ pub(super) fn editar_plan(plan: Option<&Plan>, catalogo: &[Opcion]) -> Html<Stri
         write!(html, r#"<label class="form-check form-check-inline"><input class="form-check-input" type="radio" name="modulos" value="{valor}" required {}> {etiqueta}</label>"#,
             if activo { "checked" } else { "" }).unwrap();
     }
-    html.push_str(r#"<p class="small text-body-secondary mt-2">Marca un módulo completo o elige submódulos por separado.</p><div class="row g-2">"#);
+    html.push_str(r#"<p class="small text-body-secondary mt-2">Marca un módulo completo o elige submódulos por separado."#);
+    if plan.is_some() {
+        html.push_str(" Al guardar, los cambios se aplicarán a todas las empresas con este plan vigente. Actualiza el panel para verlos.");
+    }
+    html.push_str(r#"</p><div class="row g-2">"#);
     let seleccion = condiciones.opciones.as_deref().unwrap_or_default();
     for raiz in catalogo.iter().filter(|opcion| opcion.padre.is_none()) {
         html.push_str(r#"<div class="col-md-6"><div class="border rounded p-2 h-100">"#);

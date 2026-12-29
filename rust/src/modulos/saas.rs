@@ -1362,6 +1362,7 @@ mod pruebas {
             .route("/ambulatorio", get(|| async { StatusCode::OK }))
             .route("/hospital/servicios/emergencia", post(|| async { StatusCode::OK }))
             .route("/proveedores", get(|| async { StatusCode::OK }))
+            .route("/ventas/documentos", get(|| async { StatusCode::OK }))
             .route("/adminlte/{*archivo}", get(move |metodo: Method, uri: axum::http::Uri| {
                 let recursos = recursos.clone();
                 async move {
@@ -1713,9 +1714,6 @@ mod pruebas {
         for ausente in ["Mis empresas y planes", "/registro/empresas", "Requiere configuración inicial", "bi-heart-pulse", "bi-hospital"] {
             assert!(!html.contains(ausente), "{ausente}");
         }
-        plan.insert("modulos".into(), "todos".into());
-        plan.remove(&format!("opcion_{}", opcion.id));
-        datos::guardar_plan(&mut db, admin, &plan).unwrap();
         db.exec_drop(
             "UPDATE erp_empresas SET configuracion_inicial_pendiente=FALSE WHERE id=?",
             (cuenta.empresa.unwrap(),),
@@ -1730,6 +1728,7 @@ mod pruebas {
         for (metodo, ruta, codigo) in [
             ("GET", "/clientes", StatusCode::OK),
             ("GET", "/proveedores", StatusCode::SEE_OTHER),
+            ("GET", "/ventas/documentos", StatusCode::SEE_OTHER),
             ("GET", "/ambulatorio", StatusCode::SEE_OTHER),
             ("POST", "/hospital/servicios/emergencia", StatusCode::FORBIDDEN),
         ] {
@@ -1746,6 +1745,45 @@ mod pruebas {
             ("configuracion.suscripciones.bancos.index", RUTA_CUENTA_RECEPTORA),
         ];
         assert!(menu.iter().all(|o| !opciones_configuracion.iter().any(|(clave, _)| o.ruta.as_deref() == Some(*clave))));
+
+        // El titular ya pagó. La misma sesión debe reflejar altas y bajas del plan.
+        let contratado = datos::pago(&mut db, &cuenta, id).unwrap();
+        let incluidas = [
+            "ventas.documentos.index", "compras.documentos.index", "proveedores.index",
+            "configuracion.empresas.index", "configuracion.usuarios.index", "configuracion.roles.index",
+        ];
+        plan.remove(&format!("opcion_{}", opcion.id));
+        for clave in incluidas {
+            let nueva = opciones.iter().find(|o| o.ruta.as_deref() == Some(clave)).unwrap();
+            plan.insert(format!("opcion_{}", nueva.id), "1".into());
+        }
+        datos::guardar_plan(&mut db, admin, &plan).unwrap();
+        let panel = nativo::pagina(State(estado.clone()), h.clone()).await;
+        assert_eq!(panel.status(), StatusCode::OK);
+        let cuerpo = to_bytes(panel.into_body(), 500_000).await.unwrap();
+        let html = String::from_utf8_lossy(&cuerpo);
+        for clave in incluidas {
+            assert!(html.contains(&format!(r#"data-workspace-link="{clave}""#)), "{clave}");
+        }
+        assert!(!html.contains(r#"data-workspace-link="clientes.index""#));
+        assert!(!html.contains(RUTA_PLANES));
+        for (ruta, codigo) in [
+            ("/clientes", StatusCode::SEE_OTHER),
+            ("/proveedores", StatusCode::OK),
+            ("/ventas/documentos", StatusCode::OK),
+            ("/ambulatorio", StatusCode::SEE_OTHER),
+        ] {
+            let mut peticion = Request::builder().uri(ruta).body(Body::empty()).unwrap();
+            *peticion.headers_mut() = h.clone();
+            assert_eq!(pedir(rutas.clone(), peticion).await.status(), codigo, "{ruta}");
+        }
+        plan.insert("modulos".into(), "todos".into());
+        datos::guardar_plan(&mut db, admin, &plan).unwrap();
+        assert!(datos::modulos_vigentes(&mut db, cuenta.empresa.unwrap()).unwrap().is_none());
+        let historico = datos::pago(&mut db, &cuenta, id).unwrap();
+        assert_eq!(historico.condiciones.guardar(), contratado.condiciones.guardar());
+        assert_eq!(historico.monto, contratado.monto);
+
         db.exec_drop("UPDATE users SET id_empresa=? WHERE id=?", (cuenta.empresa.unwrap(), admin)).unwrap();
         let superadmin = crate::modulos::panel::infraestructura::Cuenta::cargar(&mut db, admin).unwrap().unwrap();
         let cabecera = superadmin.cabecera(&mut db, None, 2026).unwrap();

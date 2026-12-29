@@ -267,27 +267,69 @@
 
     let sidebarRequest;
 
-    async function refreshSidebar() {
+    function panelGeneral() {
+        const tab = tabs.get('dashboard');
+        const raiz = tab?.frame ? tab.frame.contentDocument : tab?.panel;
+        return raiz?.querySelector('[data-admin-dashboard]');
+    }
+
+    function actualizarAccesos(page) {
+        const perfil = document.querySelector('.aitrol-profile-navigation');
+        const nuevoPerfil = page.querySelector('.aitrol-profile-navigation');
+        if (perfil && nuevoPerfil && !perfil.isEqualNode(nuevoPerfil)) {
+            perfil.querySelectorAll(':scope > a.aitrol-profile-option').forEach(enlace => enlace.remove());
+            perfil.prepend(...nuevoPerfil.querySelectorAll(':scope > a.aitrol-profile-option'));
+        }
+        const panel = panelGeneral();
+        const nuevo = page.querySelector('[data-admin-dashboard]');
+        if (!panel || !nuevo) return;
+        const accesos = panel.querySelector('.dashboard-links');
+        const lista = nuevo.querySelector('.dashboard-links');
+        if (accesos && lista && !accesos.isEqualNode(lista)) accesos.replaceWith(lista);
+        const guia = panel.querySelector('details.dashboard-card');
+        const pasos = nuevo.querySelector('details.dashboard-card');
+        if (guia && pasos) pasos.open = guia.open;
+        if (guia && !pasos) guia.remove();
+        if (pasos && !pasos.isEqualNode(guia)) {
+            if (guia) guia.replaceWith(pasos);
+            else panel.querySelector('[data-dashboard-status]')?.after(pasos);
+        }
+    }
+
+    async function refreshSidebar(evento) {
         sidebarRequest?.abort();
         const controller = new AbortController();
         sidebarRequest = controller;
         try {
-            const result = await fetch(dashboard, { headers: { Accept: 'text/html', 'X-Aitrol-Fragmento': 'menu' }, signal: controller.signal });
-            if (!result.ok) return;
+            const result = await fetch(dashboard, { headers: { Accept: 'text/html', 'X-Aitrol-Fragmento': 'menu' }, cache: 'no-store', signal: controller.signal });
+            if (!result.ok || result.redirected) return false;
             const page = new DOMParser().parseFromString(await result.text(), 'text/html');
             const updated = page.querySelector('#navigation');
-            if (updated && !controller.signal.aborted) {
+            if (!updated || controller.signal.aborted || page.querySelector('[data-workspace]')?.dataset.workspaceSession !== session) return false;
+            // Al volver al panel, conserva los grupos desplegados si siguen los mismos accesos.
+            const claves = menu => [...menu.querySelectorAll('[data-workspace-link]')].map(a => a.dataset.workspaceLink).join('|');
+            if (evento?.type !== 'visibilitychange' || claves(navigation) !== claves(updated)) {
                 navigation.replaceChildren(...updated.childNodes);
                 updateSidebar();
+                const filtro = navigation.closest('.app-sidebar')?.querySelector('[data-lte-toggle="sidebar-search"]');
+                if (filtro?.value) filtro.dispatchEvent(new Event('input', { bubbles: true }));
             }
+            actualizarAccesos(page);
+            return true;
         } catch {
             // La navegación actual sigue disponible si falla la solicitud.
+            return false;
         } finally {
             if (sidebarRequest === controller) sidebarRequest = undefined;
         }
     }
 
     window.addEventListener('aitrol:menu-changed', refreshSidebar);
+    document.addEventListener('visibilitychange', evento => {
+        if (!document.hidden && active === 'dashboard' && !sidebarRequest && panelGeneral()) {
+            refreshSidebar(evento);
+        }
+    });
 
     function cargarPestana(tab, key) {
         const frame = document.createElement('iframe');
@@ -418,6 +460,10 @@
             const documento = tab.frame ? tab.frame.contentDocument : document;
             const vista = documento?.defaultView;
             if (!vista) return;
+            if (key === 'dashboard' && panelGeneral()) {
+                actualizado = await refreshSidebar();
+                return;
+            }
             if (typeof vista.aitrolActualizarListado === 'function') {
                 actualizado = await vista.aitrolActualizarListado() === true;
                 return;
