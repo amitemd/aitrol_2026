@@ -152,7 +152,7 @@ pub(super) fn abrir_payphone(idioma: &str, url: &str) -> Html<String> {
     )
 }
 
-pub(super) const SCRIPT_PAGO: &str = r#"<script src="/suscripcion-pago.js?v=ventana-amplia" defer></script>"#;
+pub(super) const SCRIPT_PAGO: &str = r#"<script src="/suscripcion-pago.js?v=pagos-en-dialogo" defer></script>"#;
 
 fn bloque_payphone(contenido: &str, mensaje: &str) -> String {
     let oculto = if mensaje.is_empty() { " hidden" } else { "" };
@@ -261,7 +261,7 @@ pub(super) fn formulario_planes(planes: &[Plan], modo: &str, renovar: Option<u64
     let mut html = format!(r#"<form method="post" action="{accion}" class="access-form d-grid gap-3" target="_blank" rel="noopener" data-payphone-accion="iniciar">"#);
     html.push_str(&opciones_planes(planes));
     if renovar.is_none() {
-        html.push_str(DOCUMENTO_PAGADOR);
+        html.push_str(&documento_pagador("documento"));
     }
     if modo != "live" {
         html.push_str(r#"<p class="small text-body-secondary mb-0">Ambiente de pruebas. Los pagos de prueba no activan la suscripción.</p>"#);
@@ -270,7 +270,10 @@ pub(super) fn formulario_planes(planes: &[Plan], modo: &str, renovar: Option<u64
     bloque_payphone(&html, "")
 }
 
-pub(super) const DOCUMENTO_PAGADOR: &str = r#"<div class="access-field"><label class="form-label fw-semibold" for="documento">Identificación de quien realiza el pago</label><input id="documento" name="documento" class="form-control" inputmode="numeric" autocomplete="off" maxlength="13" pattern="[0-9]{10}([0-9]{3})?" aria-describedby="documento-ayuda" required><p id="documento-ayuda" class="form-text mb-0">Ingresa la cédula de la persona o el RUC de la empresa que hará el pago.</p></div>"#;
+pub(super) fn documento_pagador(id: &str) -> String {
+    let id = e(id);
+    format!(r#"<div class="access-field"><label class="form-label fw-semibold" for="{id}">Identificación de quien realiza el pago</label><input id="{id}" name="documento" class="form-control" inputmode="numeric" autocomplete="off" maxlength="13" pattern="[0-9]{{10}}([0-9]{{3}})?" aria-describedby="{id}-ayuda" required><p id="{id}-ayuda" class="form-text mb-0">Ingresa la cédula de la persona o el RUC de la empresa que hará el pago.</p></div>"#)
+}
 
 pub(super) fn opciones_planes(planes: &[Plan]) -> String {
     opciones_planes_con(planes, None)
@@ -313,7 +316,7 @@ fn alternativas_plan(pago: &Pago, planes: &[Plan], panel: bool) -> String {
         <h3 id="{encabezado}" class="h6">Otros planes disponibles</h3>"#);
     let cambiar = pago.modo != "transfer";
     if cambiar {
-        write!(html, r#"<form method="post" action="/registro/pagos/{id}/cambiar-plan"><p class="small text-body-secondary">Puedes cambiar de plan cuando la orden anterior se haya cerrado sin cobro.</p>"#).unwrap();
+        write!(html, r#"<form method="post" action="/registro/pagos/{id}/cambiar-plan" data-suscripcion-cambiar-plan><p class="small text-body-secondary">Puedes cambiar de plan cuando la orden anterior se haya cerrado sin cobro.</p>"#).unwrap();
         if panel {
             html.push_str(r#"<input type="hidden" name="destino" value="panel">"#);
         }
@@ -330,8 +333,11 @@ fn alternativas_plan(pago: &Pago, planes: &[Plan], panel: bool) -> String {
     html
 }
 
+pub(super) const PLAN_PAGO_ABIERTO: &str = "La orden de PayPhone sigue abierta";
+pub(super) const PLAN_PAGO_PENDIENTE: &str = "Comprueba el estado de la orden. Podrás cambiar de plan cuando PayPhone confirme la cancelación o el enlace venza sin cobro.";
+
 pub(super) fn plan_con_pago_en_curso(destino: &str) -> Html<String> {
-    pagina("Cambiar de plan", &format!(r#"<section class="card card-body p-4"><h1 class="h4">La orden de PayPhone sigue abierta</h1><p>Si el pago está en curso, espera su confirmación. Si decidiste cancelarlo, vuelve a elegir el plan cuando PayPhone confirme la cancelación o venza el enlace sin cobro.</p><a class="btn btn-outline-primary align-self-start" href="{}">Volver a los planes</a></section>"#, e(destino)))
+    pagina("Cambiar de plan", &format!(r#"<section class="card card-body p-4"><h1 class="h4">{PLAN_PAGO_ABIERTO}</h1><p>{PLAN_PAGO_PENDIENTE}</p><a class="btn btn-outline-primary align-self-start" href="{}">Volver a los planes</a></section>"#, e(destino)))
 }
 
 fn tarjeta_plan(html: &mut String, plan: &Plan, seleccion: Option<bool>) {

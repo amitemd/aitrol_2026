@@ -11,7 +11,7 @@
     opacity: .72;
 }
 
-.suscripcion-panel .suscripcion-dialogo {
+:is(.suscripcion-panel .suscripcion-dialogo, .suscripcion-dialogo-secundario) {
     --suscripcion-fondo: #fff;
     --suscripcion-resumen: #ecf3fc;
     --suscripcion-texto: #1c2b3e;
@@ -31,14 +31,14 @@
     box-shadow: 0 1.25rem 4rem #0c1b424d;
 }
 
-[data-bs-theme="dark"] .suscripcion-panel .suscripcion-dialogo {
+[data-bs-theme="dark"] :is(.suscripcion-panel .suscripcion-dialogo, .suscripcion-dialogo-secundario) {
     --suscripcion-fondo: #122137;
     --suscripcion-resumen: #172b44;
     --suscripcion-texto: #edf4ff;
     --suscripcion-secundario: #b9c9dd;
 }
 
-.suscripcion-panel .suscripcion-dialogo::backdrop {
+:is(.suscripcion-panel .suscripcion-dialogo, .suscripcion-dialogo-secundario)::backdrop {
     background: #10284370;
 }
 
@@ -72,6 +72,51 @@ html:has(.suscripcion-dialogo:modal) {
 
 .suscripcion-dialogo-cuerpo {
     padding: clamp(1rem, 4vw, 1.5rem);
+}
+
+.suscripcion-dialogo-secundario .suscripcion-dialogo-cabecera {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+}
+
+.suscripcion-cerrar {
+    display: grid;
+    place-items: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    padding: 0;
+    border: 1px solid #ffffff4a;
+    border-radius: .65rem;
+    color: inherit;
+    background: #ffffff12;
+    font-size: 1.5rem;
+    line-height: 1;
+}
+
+.suscripcion-cerrar:is(:hover, :focus-visible):not(:disabled) {
+    background: #ffffff2e;
+}
+
+.suscripcion-cerrar:disabled {
+    opacity: .55;
+}
+
+.suscripcion-dialogo-transferencia:has([data-transferencia-enviar]) {
+    width: min(68rem, calc(100% - 2rem));
+}
+
+.suscripcion-dialogo-transferencia :is([data-transferencia-titulo], [data-transferencia-regresar]) {
+    display: none !important;
+}
+
+.suscripcion-dialogo-transferencia [data-transferencia-enviar] {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.suscripcion-dialogo-transferencia input[type="file"] {
+    min-inline-size: 0;
+    max-inline-size: 100%;
 }
 
 .suscripcion-dialogo-cuerpo fieldset {

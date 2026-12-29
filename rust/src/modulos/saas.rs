@@ -11,7 +11,7 @@ mod vista;
 pub(crate) use previsualizacion::{limitar_operacion, panel_previo};
 pub(crate) use bancos::RUTA as RUTA_CUENTA_RECEPTORA;
 pub(crate) const RUTA_PLANES: &str = "/registro/planes";
-pub(crate) const ESTILOS_SUSCRIPCION: &str = r#"<link rel="stylesheet" href="/suscripcion-panel.css?v=tarjetas-alineadas">"#;
+pub(crate) const ESTILOS_SUSCRIPCION: &str = r#"<link rel="stylesheet" href="/suscripcion-panel.css?v=pagos-en-dialogo">"#;
 
 use std::collections::HashMap;
 
@@ -606,19 +606,31 @@ async fn cambiar_plan(State(estado): State<Estado>, h: HeaderMap, Path(id): Path
         Ok(datos) => datos,
         Err(r) => return r,
     };
+    let json = nativo::espera_json(&h);
     atender(estado, h, true, move |db, c, estado, idioma| {
         let destino = if formulario.get("destino").is_some_and(|v| v == "panel") { "/" } else { RUTA };
+        let cambiado = || if json {
+            Json(serde_json::json!({"siguiente": {"url": destino}})).into_response()
+        } else {
+            Redirect::to(destino).into_response()
+        };
         let elegido = formulario.get("plan").map_or("", String::as_str);
         let pago = datos::pago(db, c, id)?;
         if datos::cambiar_plan(db, c, &pago, elegido, None)? {
-            return Ok(Redirect::to(destino).into_response());
+            return Ok(cambiado());
         }
         let anterior = procesar_pago(db, c, estado, id, false)?;
         if matches!(anterior.pago.estado.as_str(), "pagado" | "aplicado") {
-            return Ok(anterior.responder(idioma, false, false));
+            return Ok(anterior.responder(idioma, false, json));
         }
         if datos::cambiar_plan(db, c, &anterior.pago, elegido, Some(anterior.vencido_sin_cobro))? {
-            return Ok(Redirect::to(destino).into_response());
+            return Ok(cambiado());
+        }
+        if json {
+            return Ok((StatusCode::CONFLICT, Json(serde_json::json!({
+                "titulo": vista::PLAN_PAGO_ABIERTO,
+                "message": vista::PLAN_PAGO_PENDIENTE,
+            }))).into_response());
         }
         Ok((StatusCode::CONFLICT, vista::plan_con_pago_en_curso(destino)).into_response())
     }).await
@@ -1456,10 +1468,14 @@ mod pruebas {
             ("documento".into(), "0923456789".into()),
         ]), "live").unwrap();
         let anterior = datos::pago(&mut db, &cuenta, seleccionado).unwrap();
-        let respuesta = cambiar_plan(State(estado.clone()), h.clone(), Path(seleccionado),
+        let mut h_modal = h.clone();
+        h_modal.insert(header::ACCEPT, HeaderValue::from_static("application/json"));
+        let respuesta = cambiar_plan(State(estado.clone()), h_modal.clone(), Path(seleccionado),
             form(format!("plan={codigo_plan}&destino=panel"))).await;
-        assert_eq!(respuesta.status(), StatusCode::SEE_OTHER);
-        assert_eq!(respuesta.headers()[header::LOCATION], "/");
+        assert_eq!(respuesta.status(), StatusCode::OK);
+        assert!(!respuesta.headers().contains_key(header::LOCATION));
+        let respuesta: Value = serde_json::from_slice(&to_bytes(respuesta.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(respuesta["siguiente"]["url"], "/");
         let historial = datos::historial(&mut db, &cuenta).unwrap();
         assert_eq!(historial.len(), 2);
         assert_eq!(historial[1].estado, "vencido");
@@ -1501,9 +1517,13 @@ mod pruebas {
         assert_eq!(p.condiciones.opciones.unwrap()[0].0, opcion.id);
         let id = p.id;
         db.exec_drop("UPDATE saas_pagos SET ultima_consulta=0 WHERE id=?", (id,)).unwrap();
-        let bloqueado = cambiar_plan(State(estado.clone()), h.clone(), Path(id),
+        let bloqueado = cambiar_plan(State(estado.clone()), h_modal, Path(id),
             form(format!("plan={}&destino=panel", alternativa.codigo))).await;
         assert_eq!(bloqueado.status(), StatusCode::CONFLICT);
+        assert!(!bloqueado.headers().contains_key(header::LOCATION));
+        let aviso: Value = serde_json::from_slice(&to_bytes(bloqueado.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(aviso["titulo"], vista::PLAN_PAGO_ABIERTO);
+        assert_eq!(aviso["message"], vista::PLAN_PAGO_PENDIENTE);
         assert_eq!(datos::historial(&mut db, &cuenta).unwrap().len(), 2);
         let pantalla = nativo::pagina(State(estado.clone()), h.clone()).await;
         assert_eq!(pantalla.status(), StatusCode::OK);

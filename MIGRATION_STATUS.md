@@ -1,5 +1,11 @@
 # Estado de la migración
 
+## Avisos y transferencias en el diálogo de pago
+
+El cambio de plan muestra el aviso de una orden abierta en el diálogo actual. Usa las alertas compartidas de Aitrol y su alternativa nativa. En **Pagar por transferencia o depósito**, el cliente consulta PayPhone, ve la cuenta receptora cuando corresponde, adjunta el comprobante y recibe la confirmación desde un diálogo sobre la misma vista. Los errores de validación conservan los campos y el archivo seleccionado. El panel se actualiza al cerrar la confirmación para reflejar el estado guardado.
+
+Pasaron 191 pruebas ordinarias de Rust y las integraciones de cambio de plan y transferencia en PostgreSQL 18.7 descartable con PayPhone simulado. En Edge local se verificó que el aviso, la consulta, el error con el archivo conservado y la confirmación se muestran en la vista actual. El diálogo bancario se probó también a 320 píxeles de ancho.
+
 ## Cambio de plan y ficha de usuario
 
 En el diálogo de pago y en Mis empresas y planes, las tarjetas permiten elegir otra oferta mientras el cobro anterior siga sin completarse. Rust puede reemplazar una orden que todavía no se ha enviado a la pasarela o cuyo cierre sin cobro se ha comprobado. La orden nueva usa el precio y los cupos de la oferta elegida y se guarda con otra referencia. Si PayPhone mantiene el intento abierto, se pide volver cuando se confirme su resultado. Una transferencia enviada sigue su revisión bancaria.

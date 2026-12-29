@@ -1,7 +1,7 @@
 use std::{collections::HashMap, fmt::Write};
 
 use axum::{
-    Router,
+    Json, Router,
     body::to_bytes,
     extract::{Path, Query, Request, State},
     http::{HeaderMap, StatusCode, header},
@@ -9,6 +9,7 @@ use axum::{
     routing::{get, post},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+use serde_json::json;
 
 use crate::{
     modulos::configuracion::importaciones::documento_multipart,
@@ -50,6 +51,7 @@ async fn formulario(
     h: HeaderMap,
     Query(filtros): Query<HashMap<String, String>>,
 ) -> Response {
+    let json = nativo::espera_json(&h);
     atender(estado, h, true, move |db, c, _, _| {
         let banco = bancos::vigente(db)?
             .ok_or(Error::Campo("El pago por transferencia todavía no está habilitado."))?;
@@ -64,11 +66,19 @@ async fn formulario(
             None => empresa.empresa.is_none() && empresa.ruc.is_empty(),
         });
         if let Some(id) = empresa.and_then(|empresa| empresa.pagado) {
+            if json {
+                return Ok(paso_bancario("Pago confirmado", "Completa los datos de tu empresa para continuar.",
+                    &format!("/registro/completar/{id}"), "Registrar empresa", false));
+            }
             return Ok(Redirect::to(&format!("/registro/completar/{id}")).into_response());
         }
         if let Some(id) = empresa.and_then(|empresa| empresa.pendiente) {
             let pago = datos::pago(db, c, id)?;
             if pago.modo == "transfer" {
+                if json {
+                    let prueba_vigente = pago.prueba_hasta.unwrap_or(0) > datos::ahora(db)?;
+                    return Ok(transferencia_recibida(id, solicitud.is_some(), prueba_vigente, false));
+                }
                 return Ok(Redirect::to("/").into_response());
             }
             let mensaje = if filtros.contains_key("pendiente") {
@@ -76,16 +86,16 @@ async fn formulario(
             } else {
                 "Hay un intento de pago con PayPhone. Comprueba su estado para continuar."
             };
-            let aviso = format!(r#"<section class="card card-body suscripcion-transferencia p-4"><h1 class="h4">Transferencia o depósito</h1>
+            let aviso = format!(r#"<section class="card card-body suscripcion-transferencia p-4"><h1 class="h4" data-transferencia-titulo>Transferencia o depósito</h1>
                 <p role="status">{mensaje}</p><p class="small text-body-secondary">Orden Aitrol #{id}</p>
-                <form method="post" action="{RUTA_TRANSFERENCIA}/comprobar/{id}" class="d-flex flex-wrap gap-2"><button class="btn btn-primary">Comprobar estado en PayPhone</button><a class="btn btn-outline-secondary" href="/">Volver al panel</a></form></section>"#);
-            return Ok(pagina_bancaria(&aviso));
+                <form method="post" action="{RUTA_TRANSFERENCIA}/comprobar/{id}" data-transferencia-comprobar class="d-flex flex-wrap gap-2"><button class="btn btn-primary">Comprobar estado en PayPhone</button><a class="btn btn-outline-secondary" href="/" data-transferencia-regresar>Volver al panel</a></form></section>"#);
+            return Ok(pagina_bancaria(&aviso, json));
         }
-        let mut html = format!(r#"<div class="suscripcion-transferencia"><header class="d-flex align-items-center justify-content-between gap-3 mb-3"><h1 class="h3 mb-0">Transferencia o depósito</h1><a class="btn btn-outline-secondary" href="/">Volver al panel</a></header>
+        let mut html = format!(r#"<div class="suscripcion-transferencia"><header class="d-flex align-items-center justify-content-between gap-3 mb-3" data-transferencia-titulo><h1 class="h3 mb-0">Transferencia o depósito</h1><a class="btn btn-outline-secondary" href="/">Volver al panel</a></header>
             <div class="row g-3"><section class="col-lg-4"><div class="card card-body p-4 h-100"><h2 class="h5"><i class="bi bi-bank me-2" aria-hidden="true"></i>Cuenta receptora</h2><dl class="mb-3">
             <dt>Banco</dt><dd>{}</dd><dt>Titular</dt><dd>{}</dd><dt>Tipo de cuenta</dt><dd>{}</dd><dt>Número de cuenta</dt><dd class="font-monospace">{}</dd></dl>
             <p>Transfiere o deposita el total del plan que elijas y guarda tu comprobante.</p><p class="small text-body-secondary mb-0">Al enviarlo, tienes acceso temporal mientras revisamos el abono. Dura 36 horas de lunes a jueves y 72 horas de viernes a domingo, según la hora de Ecuador. Si vence, el acceso operativo se pausa hasta confirmar el pago.</p></div></section>
-            <section class="col-lg-8"><div class="card card-body p-4"><h2 class="h5">Envía tu comprobante</h2><form method="post" action="{RUTA_TRANSFERENCIA}" enctype="multipart/form-data" class="d-grid gap-3">
+            <section class="col-lg-8"><div class="card card-body p-4"><h2 class="h5">Envía tu comprobante</h2><form method="post" action="{RUTA_TRANSFERENCIA}" enctype="multipart/form-data" data-transferencia-enviar class="d-grid gap-3">
             <input type="hidden" name="banco_receptor" value="{}">"#,
             e(&banco.nombre), e(&banco.titular), e(&banco.tipo), e(&banco.numero), banco.id);
         if let Some(id) = solicitud {
@@ -97,12 +107,12 @@ async fn formulario(
         }
         html.push_str(&vista::opciones_planes_con(&planes, filtros.get("plan").map(String::as_str)));
         if solicitud.is_none() {
-            html.push_str(vista::DOCUMENTO_PAGADOR);
+            html.push_str(&vista::documento_pagador("documento-transferencia"));
         }
         html.push_str(r#"<div><label class="form-label" for="referencia-banco">Número de referencia del comprobante</label><input class="form-control" id="referencia-banco" name="referencia" required minlength="3" maxlength="80" aria-describedby="referencia-ayuda"><p id="referencia-ayuda" class="form-text mb-0">Busca el número de operación o depósito en el recibo de tu banco.</p></div>
             <div><label class="form-label" for="comprobante-banco">Adjunta el PDF o una foto del recibo</label><input class="form-control" type="file" id="comprobante-banco" name="comprobante" accept="application/pdf,image/jpeg,image/png" aria-describedby="formato-banco" required><p id="formato-banco" class="form-text mb-0">PDF, JPG o PNG de hasta 5 MB. Comprueba que el importe y la referencia sean legibles.</p></div>
             <button class="btn btn-primary" type="submit"><i class="bi bi-cloud-arrow-up me-2" aria-hidden="true"></i>Enviar comprobante para revisión</button></form></div></section></div></div>"#);
-        Ok(pagina_bancaria(&html))
+        Ok(pagina_bancaria(&html, json))
     }).await
 }
 
@@ -110,12 +120,24 @@ async fn comprobar_payphone(State(estado): State<Estado>, h: HeaderMap, Path(id)
     if let Err(respuesta) = origen(&estado, &h) {
         return respuesta;
     }
+    let json = nativo::espera_json(&h);
     atender(estado, h, true, move |db, c, estado, _| {
         let resultado = super::procesar_pago(db, c, estado, id, false)?;
         let pago = resultado.pago;
         let destino = match pago.estado.as_str() {
-            "pagado" => format!("/registro/completar/{id}"),
-            "aplicado" => RUTA.to_owned(),
+            "pagado" => {
+                let destino = format!("/registro/completar/{id}");
+                if json {
+                    return Ok(paso_bancario("Pago confirmado en PayPhone", "Completa los datos de tu empresa para continuar.", &destino, "Registrar empresa", true));
+                }
+                destino
+            }
+            "aplicado" => {
+                if json {
+                    return Ok(paso_bancario("Pago confirmado en PayPhone", "La suscripción está activa.", RUTA, "Ver mis empresas", true));
+                }
+                RUTA.to_owned()
+            }
             estado => {
                 if resultado.vencido_sin_cobro {
                     datos::cerrar_enlace_vencido(db, c, &pago)?;
@@ -129,25 +151,56 @@ async fn comprobar_payphone(State(estado): State<Estado>, h: HeaderMap, Path(id)
                 format!("{RUTA_TRANSFERENCIA}?plan={}{empresa}{}", pago.codigo_plan, if pendiente { "&pendiente=1" } else { "" })
             }
         };
+        if json {
+            return Ok(Json(json!({"formulario": destino})).into_response());
+        }
         Ok(Redirect::to(&destino).into_response())
     }).await
 }
 
-fn pagina_bancaria(contenido: &str) -> Response {
-    let mut respuesta = vista::pagina("Transferencia o depósito", contenido).into_response();
+fn pagina_bancaria(contenido: &str, json: bool) -> Response {
+    let mut respuesta = if json {
+        Json(json!({"contenido": contenido})).into_response()
+    } else {
+        vista::pagina("Transferencia o depósito", contenido).into_response()
+    };
     respuesta.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
     respuesta
+}
+
+fn paso_bancario(titulo: &str, mensaje: &str, url: &str, boton: &str, actualizar: bool) -> Response {
+    let contenido = format!(r#"<section class="suscripcion-transferencia py-2"><h3 class="h5">{}</h3><p>{}</p><a class="btn btn-primary" href="{}">{}</a></section>"#,
+        e(titulo), e(mensaje), e(url), e(boton));
+    Json(json!({"contenido": contenido, "actualizar": actualizar})).into_response()
+}
+
+fn transferencia_recibida(id: u64, registrada: bool, prueba_vigente: bool, actualizar: bool) -> Response {
+    let (url, boton) = if registrada {
+        (RUTA.to_owned(), "Ver mis empresas")
+    } else if prueba_vigente {
+        (format!("/registro/completar/{id}"), "Configurar empresa y empezar la prueba")
+    } else {
+        ("/".to_owned(), "Volver al panel")
+    };
+    paso_bancario("Comprobante recibido", "Tu transferencia o depósito quedó en revisión.", &url, boton, actualizar)
 }
 
 async fn registrar(State(estado): State<Estado>, h: HeaderMap, req: Request) -> Response {
     if let Err(r) = origen(&estado, &h) {
         return r;
     }
+    let json = nativo::espera_json(&h);
     let idioma = nativo::idioma(&estado, &h);
     let Some(usuario) = nativo::id_sesion(&estado, &h) else {
+        if json {
+            return nativo::error_json(StatusCode::UNAUTHORIZED, "registro", Error::Sesion.mensaje());
+        }
         return Redirect::to("/login").into_response();
     };
     let Ok(permiso) = estado.verificaciones.clone().try_acquire_owned() else {
+        if json {
+            return nativo::error_json(Error::Limite.estado(), "registro", Error::Limite.mensaje());
+        }
         return Error::Limite.respuesta(idioma);
     };
     let tipo = req
@@ -157,6 +210,9 @@ async fn registrar(State(estado): State<Estado>, h: HeaderMap, req: Request) -> 
         .unwrap_or("")
         .to_owned();
     let Ok(bytes) = to_bytes(req.into_body(), MAX_COMPROBANTE + 12_000).await else {
+        if json {
+            return nativo::error_json(StatusCode::PAYLOAD_TOO_LARGE, "comprobante", "El comprobante supera 5 MB.");
+        }
         return (
             StatusCode::PAYLOAD_TOO_LARGE,
             vista::aviso(idioma, "El comprobante supera 5 MB."),
@@ -164,6 +220,9 @@ async fn registrar(State(estado): State<Estado>, h: HeaderMap, req: Request) -> 
             .into_response();
     };
     let Some(doc) = documento_multipart(&tipo, bytes) else {
+        if json {
+            return nativo::error_json(StatusCode::UNPROCESSABLE_ENTITY, "comprobante", "Adjunta un comprobante en PDF, JPG o PNG.");
+        }
         return Error::Campo("Adjunta un comprobante en PDF, JPG o PNG.").respuesta(idioma);
     };
     atender(estado, h, true, move |db, c, _, _| {
@@ -187,6 +246,11 @@ async fn registrar(State(estado): State<Estado>, h: HeaderMap, req: Request) -> 
             return Err(Error::Campo("Adjunta un PDF, JPG o PNG de hasta 5 MB."));
         }
         let (id, registrada) = guardar_transferencia(db, c, &d, comprobante)?;
+        if json {
+            let pago = datos::pago(db, c, id)?;
+            let prueba_vigente = pago.prueba_hasta.unwrap_or(0) > datos::ahora(db)?;
+            return Ok(transferencia_recibida(id, registrada, prueba_vigente, true));
+        }
         let destino = if registrada {
             RUTA.to_owned()
         } else {
@@ -471,6 +535,12 @@ mod pruebas {
             h
         };
         let h = cabeceras(titular);
+        let mut h_modal = h.clone();
+        h_modal.insert(header::ACCEPT, header::HeaderValue::from_static("application/json"));
+        let leer_modal = |respuesta: Response| async move {
+            assert!(!respuesta.headers().contains_key(header::LOCATION));
+            serde_json::from_slice::<serde_json::Value>(&to_bytes(respuesta.into_body(), 100_000).await.unwrap()).unwrap()
+        };
         let admin_h = cabeceras(admin);
         let solicitud_banco = |revision, nombre, numero, habilitado| {
             Request::builder()
@@ -539,12 +609,38 @@ mod pruebas {
         let bloqueo = String::from_utf8_lossy(&bloqueo);
         assert!(bloqueo.contains(&format!("/registro/transferencia/comprobar/{pago_anterior}")));
         assert!(!bloqueo.contains("0000123456"));
+        let bloqueo_modal = formulario(State(estado.clone()), h_modal.clone(), Query(HashMap::new())).await;
+        assert_eq!(bloqueo_modal.status(), StatusCode::OK);
+        let bloqueo_modal = leer_modal(bloqueo_modal).await;
+        let contenido = bloqueo_modal["contenido"].as_str().unwrap();
+        assert!(contenido.contains("data-transferencia-comprobar"));
+        assert!(!contenido.contains("0000123456"));
+        let mut estado_consulta = estado.clone();
+        estado_consulta.registro = super::super::gateway::Configuracion::leer(|k| match k {
+            "AITROL_PASARELA_URL" => "https://registro.example.invalid".into(),
+            "AITROL_PASARELA_TOKEN" => "prueba-token".into(),
+            _ => String::new(),
+        });
+        estado_consulta.registro.simulador = Some(std::sync::Arc::new(|metodo, ruta, _| {
+            assert_eq!(metodo, "GET");
+            assert!(ruta.starts_with("/api/v1/payments/reference/"));
+            (404, json!({}))
+        }));
+        let revision_modal = comprobar_payphone(State(estado_consulta), h_modal.clone(), Path(pago_anterior)).await;
+        assert_eq!(revision_modal.status(), StatusCode::OK);
+        let revision_modal = leer_modal(revision_modal).await;
+        assert!(revision_modal["formulario"].as_str().unwrap().ends_with("&pendiente=1"));
         assert!(matches!(guardar_transferencia(&mut db, &cuenta, &datos_transferencia, &STANDARD.encode(archivo)), Err(Error::Campo(_))));
         db.exec_drop("UPDATE saas_pagos SET estado='canceled' WHERE id=?", (pago_anterior,)).unwrap();
         let disponible = formulario(State(estado.clone()), h.clone(), Query(HashMap::new())).await;
         assert_eq!(disponible.status(), StatusCode::OK);
         let disponible = to_bytes(disponible.into_body(), 100_000).await.unwrap();
         assert!(String::from_utf8_lossy(&disponible).contains("0000123456"));
+        let disponible_modal = formulario(State(estado.clone()), h_modal.clone(), Query(HashMap::new())).await;
+        let disponible_modal = leer_modal(disponible_modal).await;
+        let contenido = disponible_modal["contenido"].as_str().unwrap();
+        assert!(contenido.contains("data-transferencia-enviar"));
+        assert!(contenido.contains(r#"for="documento-transferencia""#));
         let deshabilitado = bancos::guardar(
             State(estado.clone()),
             admin_h.clone(),
@@ -565,15 +661,20 @@ mod pruebas {
             write!(multipart, "--banco-pruebas\r\nContent-Disposition: form-data; name=\"{nombre}\"\r\n\r\n{valor}\r\n").unwrap();
         }
         write!(multipart, "--banco-pruebas\r\nContent-Disposition: form-data; name=\"comprobante\"; filename=\"prueba.pdf\"\r\n\r\n{archivo}\r\n--banco-pruebas--\r\n").unwrap();
-        let solicitud = Request::builder()
+        let solicitud = || Request::builder()
             .method("POST")
             .header(
                 header::CONTENT_TYPE,
                 "multipart/form-data; boundary=banco-pruebas",
             )
-            .body(axum::body::Body::from(multipart))
+            .body(axum::body::Body::from(multipart.clone()))
             .unwrap();
-        let respuesta = registrar(State(estado.clone()), h.clone(), solicitud).await;
+        let recibido = registrar(State(estado.clone()), h_modal, solicitud()).await;
+        assert_eq!(recibido.status(), StatusCode::OK);
+        let recibido = leer_modal(recibido).await;
+        assert_eq!(recibido["actualizar"], true);
+        assert!(recibido["contenido"].as_str().unwrap().contains("Comprobante recibido"));
+        let respuesta = registrar(State(estado.clone()), h.clone(), solicitud()).await;
         assert_eq!(respuesta.status(), StatusCode::SEE_OTHER);
         let id = respuesta.headers()[header::LOCATION]
             .to_str()
