@@ -145,7 +145,7 @@ pub(super) fn abrir_payphone(idioma: &str, url: &str) -> Html<String> {
     )
 }
 
-pub(super) const SCRIPT_PAGO: &str = r#"<script src="/suscripcion-pago.js?v=ventana" defer></script>"#;
+pub(super) const SCRIPT_PAGO: &str = r#"<script src="/suscripcion-pago.js?v=enlace" defer></script>"#;
 
 fn bloque_payphone(contenido: &str, mensaje: &str) -> String {
     let oculto = if mensaje.is_empty() { " hidden" } else { "" };
@@ -219,7 +219,7 @@ pub(super) fn formulario_planes(planes: &[Plan], modo: &str, renovar: Option<u64
     if modo != "live" {
         html.push_str(r#"<p class="small text-body-secondary mb-0">Ambiente de pruebas. Los pagos de prueba no activan la suscripción.</p>"#);
     }
-    html.push_str(r#"<button class="btn btn-primary access-button" type="submit"><i class="bi bi-credit-card me-2" aria-hidden="true"></i>Continuar a PayPhone</button></form>"#);
+    html.push_str(r#"<button class="btn btn-primary access-button" type="submit"><i class="bi bi-credit-card me-2" aria-hidden="true"></i>Preparar pago con PayPhone</button></form>"#);
     bloque_payphone(&html, "")
 }
 
@@ -249,29 +249,33 @@ pub(super) fn formulario_pago_pendiente(p: &Pago) -> String {
         return r#"<p>Recibimos tu comprobante. La suscripción se activará cuando se confirme el abono.</p>"#.into();
     }
     let mensaje = match p.estado.as_str() {
-        "created" => "Tu orden está lista. Abre PayPhone para completar el pago.",
+        "created" => "Tu orden está lista. Prepara el enlace para abrir PayPhone.",
         "preparing" | "pending" | "review" => "El pago todavía está pendiente de confirmación.",
         _ => "",
     };
-    bloque_payphone(&contenido_pago_payphone(p), mensaje)
+    bloque_payphone(&contenido_pago_payphone(p, true), mensaje)
 }
 
-fn acciones_payphone(id: u64) -> String {
+fn acciones_payphone(id: u64, puede_preparar: bool) -> String {
+    let preparar = if puede_preparar {
+        format!(r#"<form method="post" action="/registro/pagos/{id}/iniciar" target="_blank" rel="noopener" data-payphone-accion="iniciar"><button class="btn btn-primary w-100 access-button"><i class="bi bi-credit-card me-2" aria-hidden="true"></i>Preparar pago con PayPhone</button></form>"#)
+    } else {
+        String::new()
+    };
     format!(
-        r#"<div class="suscripcion-acciones d-grid gap-2 mt-3">
-            <form method="post" action="/registro/pagos/{id}/iniciar" target="_blank" rel="noopener" data-payphone-accion="iniciar"><button class="btn btn-primary w-100 access-button"><i class="bi bi-credit-card me-2" aria-hidden="true"></i>Continuar a PayPhone</button></form>
-            <form method="post" action="/registro/pagos/{id}/consultar" data-payphone-accion="consultar"><button class="btn btn-outline-primary w-100">Ya pagué, comprobar pago</button></form>
+        r#"<div class="suscripcion-acciones d-grid gap-2 mt-3">{preparar}
+            <form method="post" action="/registro/pagos/{id}/consultar" data-payphone-accion="consultar"><button class="btn btn-outline-primary w-100">Comprobar pago</button></form>
         </div>"#
     )
 }
 
-pub(super) fn contenido_pago_payphone(p: &Pago) -> String {
+pub(super) fn contenido_pago_payphone(p: &Pago, puede_preparar: bool) -> String {
     let mut condiciones = String::new();
     mostrar_condiciones(&mut condiciones, &p.condiciones, p.meses);
     let acciones = if matches!(p.estado.as_str(), "pagado" | "aplicado" | "prueba" | "rejected" | "canceled") {
         String::new()
     } else {
-        acciones_payphone(p.id)
+        acciones_payphone(p.id, puede_preparar)
     };
     format!(
         r#"<div class="suscripcion-resumen"><p class="suscripcion-importe"><strong>Plan {}</strong> <span><strong>USD {}</strong> / {}</span></p>{condiciones}</div>{acciones}"#,
@@ -365,7 +369,7 @@ pub(super) fn panel(
         } else if empresa.transferencia_pendiente {
             html.push_str(r#"<p class="small text-body-secondary mb-0">Transferencia en revisión</p>"#);
         } else if let Some(pago) = empresa.pendiente {
-            html.push_str(&bloque_payphone(&acciones_payphone(pago), ""));
+            html.push_str(&bloque_payphone(&acciones_payphone(pago, true), ""));
             let renovacion = empresa.empresa.map(|_| empresa.id);
             html.push_str(&super::transferencias::enlace(banco, renovacion));
         } else if empresa.ruc.is_empty() && venta_disponible && hay_planes {
@@ -377,7 +381,7 @@ pub(super) fn panel(
                 mostrar_condiciones(&mut formulario, &p.condiciones, p.meses);
                 formulario.push_str("</div>");
             }
-            formulario.push_str(r#"<button class="btn btn-outline-primary w-100">Pagar con PayPhone</button></form>"#);
+            formulario.push_str(r#"<button class="btn btn-outline-primary w-100">Preparar pago con PayPhone</button></form>"#);
             html.push_str(&bloque_payphone(&formulario, ""));
         }
         if empresa.id > 0 && empresa.empresa.is_some() && empresa.pendiente.is_none() && hay_planes {

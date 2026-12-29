@@ -14,14 +14,16 @@ pub(crate) fn activa(db: &mut impl Consulta, empresa: u64) -> mysql::Result<Opti
     if !crate::modulos::panel::infraestructura::existe(db, "saas_pagos", Some("prueba_hasta"))? {
         return Ok(None);
     }
-    Ok(db.exec_first::<(u64, String, Option<String>), _>(
-        "SELECT p.id,TO_CHAR(TO_TIMESTAMP(p.prueba_hasta) AT TIME ZONE 'America/Guayaquil','DD/MM/YYYY HH24:MI'),p.condiciones_plan
-         FROM saas_empresas s JOIN saas_pagos p ON p.id_saas_empresa=s.id
+    Ok(db.exec_first::<(u64, String, Option<String>, Option<String>), _>(
+        "SELECT p.id,TO_CHAR(TO_TIMESTAMP(p.prueba_hasta) AT TIME ZONE 'America/Guayaquil','DD/MM/YYYY HH24:MI'),p.condiciones_plan,plan.condiciones_plan
+         FROM saas_empresas s JOIN saas_pagos p ON p.id_saas_empresa=s.id LEFT JOIN saas_planes plan ON plan.codigo=p.plan
          WHERE s.id_empresa=? AND (s.vence_el IS NULL OR s.vence_el<=CAST(CURRENT_TIMESTAMP AT TIME ZONE 'America/Guayaquil' AS DATE))
          AND p.modo='transfer' AND p.estado='transferencia' AND p.prueba_hasta>EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)
          ORDER BY p.id DESC LIMIT 1",
         (empresa,),
-    )?.map(|(pago, hasta, condiciones)| Prueba { pago, hasta, condiciones: Condiciones::leer(condiciones.as_deref()) }))
+    )?.map(|(pago, hasta, condiciones, plan)| Prueba {
+        pago, hasta, condiciones: Condiciones::leer(condiciones.as_deref()).con_modulos_del_catalogo(plan.as_deref()),
+    }))
 }
 
 pub(crate) fn puede_habilitar_usuario(db: &mut impl Consulta, empresa: u64) -> mysql::Result<bool> {

@@ -85,18 +85,30 @@ impl Condiciones {
             return Self::default();
         };
         let cantidad = |clave: &str| datos[clave].as_u64().and_then(|n| u32::try_from(n).ok());
-        let opciones = datos["opciones"].as_array().map(|filas| {
-            filas
-                .iter()
-                .filter_map(|fila| Some((fila[0].as_u64()?, fila[1].as_str()?.to_owned())))
-                .collect()
-        });
         Self {
             nombre: datos["nombre"].as_str().unwrap_or_default().to_owned(),
             usuarios: cantidad("usuarios"),
             documentos: cantidad("documentos"),
-            opciones,
+            opciones: Self::leer_opciones(&datos["opciones"]),
         }
+    }
+
+    pub fn con_modulos_del_catalogo(mut self, actuales: Option<&str>) -> Self {
+        if let Some(actuales) = actuales.and_then(|texto| serde_json::from_str::<Value>(texto).ok())
+            && let Some(opciones) = actuales.get("opciones")
+            && (opciones.is_null() || opciones.is_array())
+        {
+            self.opciones = Self::leer_opciones(opciones);
+        }
+        self
+    }
+
+    fn leer_opciones(datos: &Value) -> Option<Vec<(u64, String)>> {
+        datos.as_array().map(|filas| {
+            filas.iter()
+                .filter_map(|fila| Some((fila[0].as_u64()?, fila[1].as_str()?.to_owned())))
+                .collect()
+        })
     }
 }
 

@@ -539,12 +539,13 @@ impl ResultadoPago {
             _ => "La orden todavía no tiene un enlace de pago disponible.",
         };
         if json {
+            let puede_preparar = self.enlace.is_some() || !matches!(estado, "pending" | "review");
             return Json(serde_json::json!({
                 "estado": estado,
                 "mensaje": mensaje,
                 "enlace": iniciar.then_some(self.enlace).flatten(),
                 "siguiente": siguiente.map(|(url, etiqueta)| serde_json::json!({ "url": url, "etiqueta": etiqueta })),
-                "contenido": vista::contenido_pago_payphone(&self.pago),
+                "contenido": vista::contenido_pago_payphone(&self.pago, puede_preparar),
             })).into_response();
         }
         if let Some((ruta, _)) = siguiente {
@@ -1028,8 +1029,7 @@ mod pruebas {
             ("activo".into(), "1".into()),
             ("usuarios".into(), "5".into()),
             ("documentos".into(), "200".into()),
-            ("modulos".into(), "seleccion".into()),
-            (format!("opcion_{}", opcion.id), "1".into()),
+            ("modulos".into(), "todos".into()),
         ]);
         let correos = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
         let recibidos = correos.clone();
@@ -1268,7 +1268,7 @@ mod pruebas {
             let cuerpo = to_bytes(respuesta.into_body(), 500_000).await.unwrap();
             assert_eq!(cuerpo.is_empty(), metodo == "HEAD");
         }
-        for esperado in ["Profesional de prueba", "Hasta 5 usuarios", "200 documentos electrónicos por mes", &opcion.nombre] {
+        for esperado in ["Profesional de prueba", "Hasta 5 usuarios", "200 documentos electrónicos por mes", "Todos los módulos"] {
             assert!(html.contains(esperado), "{esperado}");
         }
         let pago = nueva_empresa(
@@ -1287,13 +1287,18 @@ mod pruebas {
             .unwrap()
             .to_owned();
         let cuenta = datos::cuenta(&mut db, titular).unwrap();
+        let anterior = datos::pago_referencia(&mut db, &cuenta, &referencia).unwrap();
+        assert!(anterior.condiciones.opciones.is_none());
         plan.insert("codigo".into(), codigo_plan);
         plan.insert("nombre".into(), "Profesional actualizado".into());
         plan.insert("usuarios".into(), "10".into());
-        plan.insert("modulos".into(), "todos".into());
-        plan.remove(&format!("opcion_{}", opcion.id));
+        plan.insert("monto".into(), "20".into());
+        plan.insert("modulos".into(), "seleccion".into());
+        plan.insert(format!("opcion_{}", opcion.id), "1".into());
         datos::guardar_plan(&mut db, admin, &plan).unwrap();
         let p = datos::pago_referencia(&mut db, &cuenta, &referencia).unwrap();
+        assert_eq!(p.id, anterior.id);
+        assert_eq!(p.monto, 1000);
         assert_eq!(p.condiciones.nombre, "Profesional de prueba");
         assert_eq!(p.condiciones.usuarios, Some(5));
         assert_eq!(p.condiciones.documentos, Some(200));
@@ -1304,6 +1309,7 @@ mod pruebas {
         let pendiente = String::from_utf8(to_bytes(pantalla.into_body(), 100_000).await.unwrap().to_vec()).unwrap();
         assert!(pendiente.contains("Completa tu pago"));
         assert!(pendiente.contains(vista::SCRIPT_PAGO));
+        assert!(!pendiente.contains("Todos los módulos"));
         assert!(pendiente.contains("data-payphone-accion=\"iniciar\""));
         assert!(pendiente.contains(&format!("action=\"/registro/pagos/{id}/iniciar\"")));
         assert!(pendiente.contains(&format!("action=\"/registro/pagos/{id}/consultar\"")));
@@ -1336,6 +1342,9 @@ mod pruebas {
         assert_eq!(vencido["estado"], "pending");
         assert!(vencido["enlace"].is_null() && vencido["siguiente"].is_null());
         assert!(vencido["mensaje"].as_str().unwrap().contains("enlace de pago ya no está disponible"));
+        let contenido = vencido["contenido"].as_str().unwrap();
+        assert!(!contenido.contains("data-payphone-accion=\"iniciar\""));
+        assert!(contenido.contains("data-payphone-accion=\"consultar\""));
         assert_eq!(datos::pago(&mut db, &cuenta, id).unwrap().id_pago, p.id_pago);
 
         *estado_pago.lock().unwrap() = "paid";
@@ -1418,6 +1427,9 @@ mod pruebas {
             "aplicado"
         );
         assert_eq!(datos::empresas(&mut db, &cuenta).unwrap().len(), 1);
+        plan.insert("modulos".into(), "todos".into());
+        plan.remove(&format!("opcion_{}", opcion.id));
+        datos::guardar_plan(&mut db, admin, &plan).unwrap();
         db.exec_drop(
             "UPDATE erp_empresas SET configuracion_inicial_pendiente=FALSE WHERE id=?",
             (cuenta.empresa.unwrap(),),

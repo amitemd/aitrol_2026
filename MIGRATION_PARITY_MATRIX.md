@@ -4,9 +4,9 @@
 
 | Operación | Comportamiento nativo |
 | --- | --- |
-| Panel general sin vigencia | Reutiliza la barra superior, el menú lateral y las tarjetas del panel nativo en modo de solo lectura. Antes de contratar se muestra el Panel general. Una orden pendiente muestra las ramas y opciones incluidas en sus condiciones guardadas, con las acciones bloqueadas. |
+| Panel general sin vigencia | Reutiliza la barra superior, el menú lateral y las tarjetas del panel nativo en modo de solo lectura. Antes de contratar se muestra el Panel general. Una orden pendiente muestra las ramas y opciones configuradas actualmente en su plan, con las acciones bloqueadas. |
 | Recursos visuales del panel sin vigencia | Las solicitudes GET y HEAD de archivos públicos de AdminLTE conservan su tipo de contenido. Las páginas de demostración y las operaciones siguen sujetas a las restricciones de acceso. |
-| Inicio o reanudación de PayPhone | Rust crea o recupera la misma orden. La vista previa abre el enlace validado en un popup redimensionable en escritorio y en otra pestaña en móvil. Si el navegador bloquea la ventana, el diálogo ofrece un enlace directo. Cuando el enlace deja de estar disponible, el servidor comprueba la orden antes de mostrar su estado. La pasarela confirma el resultado antes del retorno a `/registro/resultado`. |
+| Inicio o reanudación de PayPhone | Rust crea o recupera la misma orden. Cuando hay un enlace validado, **Abrir PayPhone** lo abre en un popup redimensionable en escritorio o en una pestaña en móvil. Si el navegador bloquea el popup, sigue disponible la navegación normal del enlace. Si la orden está pendiente y el enlace dejó de estar disponible, el diálogo ofrece comprobar su estado sin abrir una ventana. La pasarela confirma el resultado antes del retorno a `/registro/resultado`. |
 | `POST /registro/planes/comprobar-payphone` | Solo la superadministración puede consultar la conexión a la pasarela y el estado del retorno sin generar un cobro. |
 | `GET/POST /registro/planes/banco` | La superadministración configura y habilita la cuenta receptora en PostgreSQL. Las transferencias conservan la cuenta que se mostró al cliente. |
 | `GET/POST /registro/transferencia` | El diálogo muestra **Pagar por transferencia o depósito** con una cuenta receptora habilitada. La cuenta verificada elige un plan, registra la referencia bancaria y adjunta el comprobante. Si hay una orden PayPhone abierta, el formulario solicita comprobarla antes de mostrar la cuenta receptora. El plazo se calcula con la hora de Ecuador. |
@@ -18,7 +18,7 @@
 | --- | --- |
 | `GET /registro/planes` y `?editar=nuevo` | El superadministrador consulta sus planes y configura vigencia, precio, usuarios, documentos y opciones jerárquicas del menú. |
 | `POST /registro/planes` | Valida nombre, plazo, importes y selección de opciones. Permite crear varios planes con la misma vigencia y editar individualmente cada oferta. |
-| Contratar, renovar y consultar pagos | Las pantallas muestran las condiciones que correspondan al plan. La creación de la orden guarda una copia para preservar lo contratado aunque cambie el catálogo. |
+| Contratar, renovar y consultar pagos | La orden conserva el precio, la vigencia y los cupos. Las órdenes sin aplicar muestran los módulos configurados actualmente en el plan y guardan esa selección al activar el período contratado. |
 | Menú de la empresa activa | El menú aplica los módulos de la prueba o del período vigente, junto con los permisos del usuario. Una selección de submódulos conserva los grupos necesarios para desplegarlos. El Panel general sigue disponible. |
 
 ## Correo de verificación del registro

@@ -498,6 +498,8 @@ impl From<FilaPago> for Pago {
         ): FilaPago,
     ) -> Self {
         let contexto: serde_json::Value = serde_json::from_str(&contexto).unwrap_or_default();
+        let condiciones = Condiciones::leer(contexto["condiciones"].as_str())
+            .con_modulos_del_catalogo(contexto["plan_actual"].as_str());
         Self {
             id,
             solicitud,
@@ -511,18 +513,21 @@ impl From<FilaPago> for Pago {
             estado,
             meses,
             ruc: contexto["documento"].as_str().unwrap_or_default().to_owned(),
-            condiciones: Condiciones::leer(contexto["condiciones"].as_str()),
+            condiciones,
             prueba_hasta: contexto["prueba_hasta"].as_u64(),
         }
     }
 }
 
 fn sql_pago(db: &Conexion) -> String {
+    let plan_actual = "CASE WHEN p.estado NOT IN ('aplicado','canceled','rejected','prueba') THEN plan.condiciones_plan END";
     let contexto = db.sql(
-        "CAST(JSON_OBJECT('documento',COALESCE(p.documento_pagador,s.ruc,''),'condiciones',p.condiciones_plan) AS CHAR)",
-        "json_build_object('documento',COALESCE(p.documento_pagador,s.ruc,''),'condiciones',p.condiciones_plan,'prueba_hasta',p.prueba_hasta)::text",
+        "CAST(JSON_OBJECT('documento',COALESCE(p.documento_pagador,s.ruc,''),'condiciones',p.condiciones_plan,'plan_actual',{plan_actual}) AS CHAR)",
+        "json_build_object('documento',COALESCE(p.documento_pagador,s.ruc,''),'condiciones',p.condiciones_plan,'plan_actual',{plan_actual},'prueba_hasta',p.prueba_hasta)::text",
     );
-    format!("SELECT p.id,p.id_saas_empresa,p.referencia,p.monto,p.gravado,p.impuesto,p.correo,p.modo,p.id_pago,p.estado,p.meses,{contexto} FROM saas_pagos p JOIN saas_empresas s ON s.id=p.id_saas_empresa WHERE s.id_cuenta=?")
+    let contexto = contexto.replace("{plan_actual}", plan_actual);
+    format!("SELECT p.id,p.id_saas_empresa,p.referencia,p.monto,p.gravado,p.impuesto,p.correo,p.modo,p.id_pago,p.estado,p.meses,{contexto}
+        FROM saas_pagos p JOIN saas_empresas s ON s.id=p.id_saas_empresa LEFT JOIN saas_planes plan ON plan.codigo=p.plan WHERE s.id_cuenta=?")
 }
 
 pub(super) fn pago(db: &mut Conexion, c: &Cuenta, id: u64) -> Result<Pago, Error> {
@@ -851,7 +856,8 @@ pub(super) fn activar_pago(
     let nuevo: String = db
         .exec_first(sql, (&desde, p.meses))?
         .ok_or(Error::Servicio)?;
+    let condiciones = pago(db, c, p.id)?.condiciones.guardar();
     db.exec_drop("UPDATE saas_empresas SET id_empresa=?,id_usuario_empresa=?,vence_el=CAST(? AS DATE),updated_at=CURRENT_TIMESTAMP WHERE id=?",(empresa,usuario,&nuevo,p.solicitud))?;
-    db.exec_drop("UPDATE saas_pagos SET id_pago=?,transaccion=?,estado='aplicado',aplicado_at=CURRENT_TIMESTAMP,vence_el=CAST(? AS DATE),updated_at=CURRENT_TIMESTAMP WHERE id=?",(id_pago,tx,nuevo,p.id))?;
+    db.exec_drop("UPDATE saas_pagos SET id_pago=?,transaccion=?,estado='aplicado',aplicado_at=CURRENT_TIMESTAMP,vence_el=CAST(? AS DATE),condiciones_plan=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(id_pago,tx,nuevo,condiciones,p.id))?;
     Ok(usuario)
 }
