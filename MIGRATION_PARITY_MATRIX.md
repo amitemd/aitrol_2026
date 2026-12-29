@@ -62,7 +62,8 @@
 | `GET /registro/planes` y `?editar=nuevo` | El superadministrador consulta sus planes y configura vigencia, precio, usuarios, documentos y opciones jerárquicas del menú. |
 | `POST /registro/planes` | Valida nombre, plazo, importes y selección de opciones. Permite crear varios planes con la misma vigencia y editar individualmente cada oferta. |
 | Contratar, renovar y consultar pagos | La orden conserva el precio, la vigencia y los cupos. Las órdenes sin aplicar muestran los módulos configurados actualmente en el plan y guardan esa selección al activar el período contratado. |
-| Menú de la empresa activa | El menú aplica los módulos de la prueba o del período vigente, junto con los permisos del usuario. Una selección de submódulos conserva los grupos necesarios para desplegarlos. El Panel general sigue disponible. |
+| Menú de la empresa activa | La prueba y el período pagado consultan los módulos actuales del plan por código. El menú conserva los grupos de los submódulos permitidos y el Panel general. Las rutas respetan las mismas altas y bajas y los permisos del usuario. |
+| Actualizar el Panel general | Al actualizar su pestaña o volver a la ventana con el panel visible, se renuevan el menú, los accesos clínicos, los accesos rápidos y la guía de primeros pasos. Solo se aceptan respuestas del mismo usuario y empresa. |
 
 ## Correo de verificación del registro
 

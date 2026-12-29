@@ -10,9 +10,13 @@ El filtro de suscripción reconoce las consultas y vinculaciones de terceros por
 
 Pasaron seis pruebas unitarias del panel y las suscripciones y tres de integración HTTP en PostgreSQL aislado. Se comprobó la búsqueda por nombre e identificación en una empresa sin proveedores, la creación con `id_persona` y usuario de origen, la repetición sin duplicados y el aislamiento entre empresas. Se verificaron liquidaciones, compras, órdenes, ventas y cotizaciones con planes sin directorios, además de los flujos de saldos iniciales y los permisos de la API. No se requieren migraciones.
 
+## Cambios de módulos en planes vigentes · 29 de diciembre de 2026
+
+Al editar un plan ya pagado, la prueba de registro guiado verificó en la misma sesión los enlaces de Ventas, Compras, Proveedores, Empresas, Usuarios y Roles, la retirada de Clientes y el control de rutas. El importe y las condiciones del pago permanecieron intactos. Pasaron 11 pruebas unitarias y 6 de integración en PostgreSQL aislado. En Edge, con respuestas simuladas, se comprobó la actualización manual y al volver al Panel general, el rechazo de otra empresa y la conservación de los datos en edición. El cambio no requiere migraciones.
+
 ## Permisos de empresa y menú del perfil en Rust · 29 de diciembre de 2026
 
-Los administradores de empresa conservan su rol local. El panel, las entradas clínicas, los accesos rápidos y las operaciones web usan los módulos vigentes de la empresa. La selección de un plan pagado se lee del pago aplicado y la de una prueba temporal sigue las condiciones de la prueba. No se modifican las asignaciones de usuarios ni los pagos.
+Los administradores de empresa conservan su rol local. El panel, las entradas clínicas, los accesos rápidos y las operaciones web usan los módulos actuales del plan vigente, tanto en las suscripciones pagadas como en las pruebas temporales. Si falta el plan o el catálogo carece de una selección explícita, se conserva la selección del pago. No se modifican las asignaciones de usuarios ni los pagos.
 
 El perfil muestra la gestión de planes al superadministrador. El cambio de empresa conserva el vínculo con el titular sin trasladar sus privilegios globales a una sesión secundaria. La contratación y renovación propias siguen disponibles en los flujos de registro.
 
@@ -96,7 +100,7 @@ El menú **Configuración** ofrece **Planes de suscripción** y **Cuentas recept
 
 El superadministrador puede crear y editar planes desde `/registro/planes`. Cada plan tiene nombre, vigencia mensual o anual, precio en USD, cupo de usuarios y de documentos electrónicos por vigencia, y una selección de módulos y submódulos del menú. Los límites en blanco se muestran como ilimitados. El límite de cero documentos corresponde a un plan sin documentos electrónicos. La orden conserva el precio, la vigencia y los cupos ofrecidos al contratar.
 
-Una orden aún sin aplicar y una prueba bancaria usan los módulos y submódulos configurados actualmente en su plan. El menú conserva el Panel general y las categorías que agrupan opciones incluidas. Al activar la suscripción se guarda esa selección para el período contratado. En una empresa activa, el menú combina la selección del período vigente con los permisos del usuario. Una renovación anticipada conserva el menú del período actual hasta su vencimiento.
+El pago conserva la selección de módulos y submódulos registrada al activar la suscripción. Cada solicitud consulta la configuración actual del mismo código de plan y aplica los permisos del usuario. Editar la selección actualiza los accesos de todas las empresas con ese plan vigente. El menú conserva el Panel general y las categorías que agrupan opciones incluidas. Si hay una renovación anticipada, se sigue consultando el plan del período en curso hasta su vencimiento.
 
 En PostgreSQL 18.7 descartable se verificó que una orden creada con todos los módulos muestra la nueva selección tras editar el plan, conserva el importe original y bloquea las rutas operativas antes de la activación. Aprobaron también la contratación con PayPhone simulado, la revisión bancaria, la renovación y las 183 pruebas ordinarias de Rust.
 
