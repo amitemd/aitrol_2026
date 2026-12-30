@@ -575,6 +575,7 @@ mod pruebas {
             (empresa, plantilla),
         ).unwrap();
         assert_eq!(vinculadas(&mut db), Some(2));
+        assert!(persistencia::ficha(&mut db, empresa, Paso::Plantillas).unwrap().registros.is_empty());
         let existentes = [("plantilla".into(), plantilla.to_string())].into();
         let opciones = |db: &mut Conexion, catalogo, patron| {
             persistencia::buscar_opciones(db, empresa, Some(sucursal), catalogo, &HashMap::new(), patron, 0)

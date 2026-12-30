@@ -347,7 +347,7 @@ pub fn editar(paso: Paso, ficha: &Ficha, cabecera: &Cabecera, error: Option<&str
         write!(html, r#"<input type="hidden" name="periodo" value="{}"><div class="col-12"><button class="btn btn-outline-primary">Seleccionar sucursal</button></div></form></div></section>"#, cabecera.periodo).unwrap();
     }
     if !ficha.registros.is_empty() {
-        html.push_str(r#"<section class="card mb-3"><div class="card-header">Registros</div><ul class="list-group list-group-flush">"#);
+        html.push_str(r#"<section class="card mb-3" data-registros-configuracion><div class="card-header">Registros</div><ul class="list-group list-group-flush">"#);
         for (id, nombre) in &ficha.registros {
             let nombre = escapar(nombre);
             if ficha.categorias_inactivas.contains(id) {

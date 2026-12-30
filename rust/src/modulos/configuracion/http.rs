@@ -191,6 +191,11 @@ async fn mostrar_pagina(
                 mostrar(&mut db, &cuenta, &cabecera, &hoy, mensaje, idioma)?,
             )
         };
+        if let Some(paso @ (Paso::Categorias | Paso::Plantillas)) = paso
+            && nativo && piloto.permite_administracion(id, empresa.id)
+        {
+            vista::montar_administracion(&mut contenido, "ConfiguracionInventario", &format!("{RUTA}/{}", paso.clave()));
+        }
         if paso.is_none() && nativo && piloto.permite_administracion(id, empresa.id)
             && contenido.contains("data-importaciones-titulo") {
             vista::montar_administracion(&mut contenido, "Importaciones", RUTA);
@@ -301,6 +306,20 @@ async fn escritura(
             Ok(StatusCode::SEE_OTHER)
         })
     }).await;
+    if let Some(paso @ (Paso::Categorias | Paso::Plantillas)) = paso {
+        if crate::nativo::espera_json(headers) {
+            let (status, mensaje) = match resultado {
+                Ok(Ok(StatusCode::SEE_OTHER)) => (StatusCode::OK, "Cambios guardados."),
+                Ok(Ok(status)) => return status.into_response(),
+                Ok(Err(Error::Datos(mensaje))) => (StatusCode::UNPROCESSABLE_ENTITY, mensaje),
+                _ => (StatusCode::INTERNAL_SERVER_ERROR, "No se pudo guardar. Revisa si el código ya existe."),
+            };
+            return (status, axum::Json(serde_json::json!({"message": mensaje}))).into_response();
+        }
+        if matches!(resultado, Ok(Ok(StatusCode::SEE_OTHER))) {
+            return Redirect::to(&format!("{RUTA}/{}", paso.clave())).into_response();
+        }
+    }
     match resultado {
         Ok(Ok(StatusCode::SEE_OTHER)) => {
             Redirect::to(if preparar || (paso.is_some() && !desde_contexto) { RUTA } else { "/" }).into_response()

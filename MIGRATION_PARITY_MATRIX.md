@@ -1,5 +1,10 @@
 # Matriz de paridad HTTP
 
+## Categorías y plantillas contables · 30 de diciembre de 2026
+
+Edge con respuestas simuladas comprobó ambos formularios con error 422 y posterior guardado correcto. Se verificaron la conservación de dos valores de id_categorias[], la limpieza tras el éxito y la actualización de la lista de categorías. Vue y TypeScript compilaron con 799 módulos y el verificador de Inertia comprobó 22 archivos. Rust aprobó 64 pruebas de la selección y omitió 15. Se ejecutaron por separado alta_inicial_postgresql y el_enlace_agrega_empresa_con_la_cuenta_existente. Ambas pasaron en PostgreSQL temporal al aplicar las migraciones Laravel y las cinco actualizaciones nativas posteriores. Se comprobó que la ficha de plantillas omite la lista y mantiene la asignación múltiple.
+
+
 ## Actualización de Inertia en el VPS
 
 Compilación local con 797 módulos y verificación de 21 archivos enlazados. El verificador rechazó un módulo directo ausente, una dependencia indirecta ausente y un archivo vacío. Aceptó el conjunto completo. Pendiente ejecutar el actualizador con systemd en el VPS. Git Bash no arrancó en Windows y WSL no está instalado.

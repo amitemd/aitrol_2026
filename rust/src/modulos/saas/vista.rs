@@ -217,15 +217,19 @@ impl Rama<'_> {
     }
 }
 
-fn mostrar_modulos(html: &mut String, condiciones: &Condiciones) {
-    if let Some(opciones) = &condiciones.opciones {
+fn mostrar_modulos(html: &mut String, condiciones: &Condiciones, detalle: &[String]) {
+    if condiciones.opciones.is_none() {
+        html.push_str(r#"<p class="suscripcion-modulos-nota text-body-secondary">Todos los módulos</p>"#);
+    }
+    if condiciones.opciones.is_some() || !detalle.is_empty() {
         let mut arbol = Rama::default();
-        for (_, nombre) in opciones {
+        let opciones = condiciones.opciones.as_deref().unwrap_or_default();
+        for nombre in detalle.iter().chain(opciones.iter().filter(|_| detalle.is_empty()).map(|(_, nombre)| nombre)) {
             let mut rama = &mut arbol;
             for parte in nombre.split(" / ") {
                 rama = rama.hijas.entry(parte).or_default();
             }
-            rama.incluida = true;
+            rama.incluida = opciones.iter().any(|(_, elegida)| elegida == nombre);
         }
         if arbol.hijas.is_empty() {
             html.push_str(r#"<p class="suscripcion-modulos-nota text-body-secondary">Sin módulos adicionales</p>"#);
@@ -234,8 +238,6 @@ fn mostrar_modulos(html: &mut String, condiciones: &Condiciones) {
         html.push_str(r#"<details class="suscripcion-modulos"><summary>Módulos y submódulos incluidos</summary><div class="suscripcion-ramas">"#);
         arbol.mostrar_hijas(html);
         html.push_str("</div></details>");
-    } else {
-        html.push_str(r#"<p class="suscripcion-modulos-nota text-body-secondary">Todos los módulos</p>"#);
     }
 }
 
@@ -366,14 +368,14 @@ fn tarjeta_plan_con_cambio(html: &mut String, plan: &Plan, seleccion: Option<boo
         write!(html, r#"<h4 class="suscripcion-plan-nombre">{nombre}</h4>"#).unwrap();
     }
     write!(html,r#"<p class="suscripcion-plan-precio"><span>USD</span> <strong>{}</strong> <span>/ {periodo}</span></p>"#, dinero(plan.monto)).unwrap();
-    ficha_plan(html, &plan.condiciones);
+    ficha_plan(html, &plan.condiciones, &plan.detalle);
     if cambiar {
         write!(html, r#"<button class="btn btn-outline-primary btn-sm w-100 suscripcion-elegir-plan" name="plan" value="{}" aria-label="Cambiar al plan {nombre}">Elegir este plan</button>"#, e(&plan.codigo)).unwrap();
     }
     html.push_str("</article>");
 }
 
-fn ficha_plan(html: &mut String, condiciones: &Condiciones) {
+fn ficha_plan(html: &mut String, condiciones: &Condiciones, detalle: &[String]) {
     let usuarios = condiciones.usuarios.map_or_else(|| "Sin límite".into(), |n| format!("Hasta {n}"));
     let documentos = match condiciones.documentos {
         None => "Sin límite".into(),
@@ -382,7 +384,7 @@ fn ficha_plan(html: &mut String, condiciones: &Condiciones) {
     };
     write!(html,r#"<dl class="suscripcion-cupos"><div><dt><i class="bi bi-people" aria-hidden="true"></i> Usuarios</dt><dd>{usuarios}</dd></div>
         <div><dt><i class="bi bi-file-earmark-text" aria-hidden="true"></i> Documentos electrónicos</dt><dd>{documentos}</dd></div></dl>"#).unwrap();
-    mostrar_modulos(html, condiciones);
+    mostrar_modulos(html, condiciones, detalle);
 }
 
 pub(super) fn pago_pendiente(idioma: &str, p: &Pago, banco: bool, planes: &[Plan]) -> Html<String> {
@@ -427,7 +429,7 @@ fn acciones_payphone(id: u64, puede_preparar: bool, seguimiento: bool) -> String
 
 pub(super) fn contenido_pago_payphone(p: &Pago, puede_preparar: bool, reintentar: bool) -> String {
     let mut condiciones = String::new();
-    ficha_plan(&mut condiciones, &p.condiciones);
+    ficha_plan(&mut condiciones, &p.condiciones, &[]);
     let acciones = if matches!(p.estado.as_str(), "pagado" | "aplicado" | "prueba" | "rejected" | "canceled" | "cerrado_revision" | "cobro_en_revision" | "vencido" | "vencido_transferencia" | "cambiado_transferencia") {
         String::new()
     } else {
@@ -811,6 +813,7 @@ mod pruebas {
     #[test]
     fn compara_precios_y_agrupa_los_submodulos_escapando_sus_nombres() {
         let plan = |codigo: &str, monto, activo| Plan {
+            detalle: Vec::new(),
             codigo: codigo.into(), meses: 12, monto, activo, gravado: 0, impuesto: 0,
             condiciones: Condiciones {
                 nombre: codigo.into(), usuarios: Some(4), documentos: Some(20),
@@ -831,6 +834,24 @@ mod pruebas {
     }
 
     #[test]
+    fn modulos_de_planes_incluyen_descendientes_sin_ampliar_la_seleccion() {
+        let catalogo = [(1, None, "Ventas"), (2, Some(1), "Facturas"), (3, Some(2), "Notas"),
+            (4, None, "Compras"), (5, Some(4), "Órdenes")].map(|(id, padre, nombre)| Opcion { id, padre, nombre: nombre.into() });
+        for (opciones, ventas, compras) in [
+            (None, true, true), (Some(vec![(1, "Ventas".into())]), true, false),
+            (Some(vec![(5, "Compras / Órdenes".into())]), false, true), (Some(vec![]), false, false),
+        ] {
+            let condiciones = Condiciones { opciones, ..Default::default() };
+            let detalle = super::super::planes::detalle_modulos(&catalogo, &condiciones);
+            let mut html = String::new();
+            mostrar_modulos(&mut html, &condiciones, &detalle);
+            assert_eq!(html.contains("<summary>Ventas</summary>"), ventas);
+            assert_eq!(html.contains("<li>Notas</li>"), ventas);
+            assert_eq!(html.contains("<li>Órdenes</li>"), compras);
+        }
+    }
+
+    #[test]
     fn registro_y_planes_muestran_la_configuracion_real() {
         let pendiente = planes("https://aitrol.example", &[], false, false, "", false, None).0;
         assert!(pendiente.contains("Completa la configuración"));
@@ -844,6 +865,7 @@ mod pruebas {
         );
 
         let plan = Plan {
+            detalle: Vec::new(),
             codigo: "mensual".into(),
             meses: 1,
             monto: 1000,

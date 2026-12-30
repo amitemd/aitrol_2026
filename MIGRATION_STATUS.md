@@ -1,5 +1,10 @@
 # Estado de la migración
 
+## Categorías y plantillas contables · 30 de diciembre de 2026
+
+Categorías y Plantillas contables permanecen en el paso actual al guardar. Con INERTIA_ENABLED e INERTIA_ADMINISTRACION activos, Vue conserva los campos ante errores y limpia el formulario tras la confirmación. La alternativa HTML vuelve al mismo formulario. Plantillas deja de consultar los primeros 50 registros para la lista informativa. Las tarjetas de planes muestran los descendientes del catálogo activo sin modificar los permisos guardados.
+
+
 ## Actualización de Inertia en el VPS
 
 El actualizador rust/actualizar-vps.sh prepara Inertia si ya se publicó el cliente o si INERTIA_ENABLED=true en el archivo compartido. Necesita Node y npm en el entorno de systemd. Comprueba fuentes y archivos publicados, ejecuta npm ci en la primera compilación o al cambiar dependencias, y publica los módulos antes de reemplazar la entrada. El publicador reinicia Rust cuando cambia el binario. Los cambios de configuración requieren reinicio manual si el binario sigue igual. La unidad de actualización también ejecuta esquema-postgresql --aplicar.
