@@ -138,6 +138,9 @@ async fn indice(
     seccion: vista::Seccion,
 ) -> Response {
     let (titulo, menu, permiso) = seccion.presentacion();
+    let visita = headers.contains_key("x-inertia");
+    let vigente = headers.get("x-inertia-version")
+        .is_none_or(|v| v == super::configuracion::vista::VERSION);
     administracion::ejecutar(
         estado,
         headers,
@@ -146,7 +149,7 @@ async fn indice(
         move |db, sesion| {
             let contexto = contexto(&sesion)?;
             let periodo = sesion.periodo(db)?;
-            let html = vista::indice(
+            let (mut html, tabla) = vista::indice(
                 db,
                 contexto,
                 &filtros,
@@ -154,10 +157,70 @@ async fn indice(
                 seccion,
                 sesion.cuenta.permiso(permiso, "escribir"),
             )?;
-            sesion.pagina(db, titulo, menu, &html)
+            let ruta = seccion.ruta();
+            if visita {
+                return Ok(respuesta_inventario(ruta, &filtros, tabla, vigente && sesion.inertia_inventarios));
+            }
+            html.push_str(&tabla);
+            html.push_str("</div>");
+            if sesion.inertia_inventarios {
+                super::configuracion::vista::montar_administracion(&mut html, "Inventario", ruta);
+            }
+            let mut respuesta = sesion.pagina(db, titulo, menu, &html)?;
+            cabeceras_inventario(&mut respuesta);
+            Ok(respuesta)
         },
     )
     .await
+}
+
+fn cabeceras_inventario(respuesta: &mut Response) {
+    use axum::http::HeaderValue;
+    respuesta.headers_mut().append("vary", HeaderValue::from_static("X-Inertia"));
+    respuesta.headers_mut().insert("cache-control", HeaderValue::from_static("private, no-store"));
+}
+
+fn respuesta_inventario(ruta: &str, filtros: &HashMap<String, String>, tabla: String, activo: bool) -> Response {
+    let mut url = ruta.to_owned();
+    for clave in ["q", "desde", "hasta", "estado_guia", "id_producto", "id_bodega", "page"] {
+        if let Some(valor) = filtros.get(clave).filter(|v| !v.is_empty()) {
+            url.push(if url.len() == ruta.len() { '?' } else { '&' });
+            url.push_str(clave);
+            url.push('=');
+            url.push_str(&vista::url(valor));
+        }
+    }
+    let mut respuesta = if activo {
+        ([("x-inertia", "true")], Json(json!({
+            "component": "Administracion/Inventario",
+            "version": super::configuracion::vista::VERSION,
+            "url": url, "props": {"ruta": ruta, "tabla": tabla, "errors": {}}
+        }))).into_response()
+    } else {
+        (StatusCode::CONFLICT, [("x-inertia-location", url)]).into_response()
+    };
+    cabeceras_inventario(&mut respuesta);
+    respuesta
+}
+
+#[tokio::test]
+async fn visitas_conservan_filtros_y_recargan_si_inertia_se_desactiva() {
+    let filtros = HashMap::from([
+        ("q".into(), "A&B".into()), ("id_bodega".into(), "8".into()),
+        ("estado_guia".into(), "SIN_GUIA".into()), ("page".into(), "2".into()),
+    ]);
+    let url = format!("{TRANSFERENCIAS}?q=A%26B&estado_guia=SIN_GUIA&id_bodega=8&page=2");
+    let respuesta = respuesta_inventario(TRANSFERENCIAS, &filtros, "filas".into(), true);
+    assert_eq!(respuesta.headers()["x-inertia"], "true");
+    assert_eq!(respuesta.headers()["cache-control"], "private, no-store");
+    let cuerpo = axum::body::to_bytes(respuesta.into_body(), 4096).await.unwrap();
+    let pagina: serde_json::Value = serde_json::from_slice(&cuerpo).unwrap();
+    assert_eq!(pagina["url"], url);
+    assert_eq!(pagina["component"], "Administracion/Inventario");
+    assert_eq!(pagina["props"]["tabla"], "filas");
+    let recarga = respuesta_inventario(TRANSFERENCIAS, &filtros, "filas".into(), false);
+    assert_eq!(recarga.status(), StatusCode::CONFLICT);
+    assert_eq!(recarga.headers()["x-inertia-location"], url.as_str());
 }
 
 async fn detalle_ajuste(

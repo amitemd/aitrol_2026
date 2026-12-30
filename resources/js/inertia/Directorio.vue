@@ -11,9 +11,12 @@ type Directorio = {
     cancelar(): void;
 };
 const lista = document.querySelector<HTMLElement & { aitrolDirectorio?: Directorio }>('[data-ajax-list]');
+const productos = lista?.hasAttribute('data-ajax-listado-productos');
 const controlador = lista?.aitrolDirectorio;
 const formulario = lista?.querySelector<HTMLFormElement>('form[data-ajax-search]');
 const campo = formulario?.querySelector<HTMLInputElement>('input[name="q"]');
+const estado = formulario?.querySelector<HTMLSelectElement>('select[name="activo"]');
+const fecha = formulario?.querySelector<HTMLInputElement>('input[name="vencimiento_hasta"]');
 const limpiar = formulario?.querySelector<HTMLAnchorElement>('[data-ajax-list-link]');
 const ventana = window as Window & { aitrolActualizarListado?: () => Promise<boolean> };
 const anterior = ventana.aitrolActualizarListado;
@@ -35,14 +38,14 @@ function detener() {
 
 async function buscar(evento?: Event) {
     evento?.preventDefault();
-    if (!controlador || !campo) return false;
+    if (!controlador || !campo || !formulario?.reportValidity()) return false;
     detener();
     const turno = secuencia;
     const url = new URL(props.ruta, location.origin);
-    const limite = formulario?.querySelector<HTMLInputElement>('input[name="per_page"]')?.value;
-    if (limite) url.searchParams.set('per_page', limite);
+    for (const [clave, valor] of new FormData(formulario)) {
+        if (typeof valor === 'string' && valor.trim()) url.searchParams.set(clave, valor.trim());
+    }
     texto.value = campo.value;
-    if (texto.value.trim()) url.searchParams.set('q', texto.value.trim());
     cargando.value = true;
     const resultado = await controlador.buscar(url);
     if (secuencia === turno) {
@@ -63,6 +66,8 @@ function escribir(evento: Event) {
 function restablecer() {
     if (!campo) return;
     campo.value = '';
+    if (estado) estado.value = '';
+    if (fecha) fecha.value = '';
     campo.focus();
     void buscar();
 }
@@ -80,6 +85,8 @@ onMounted(() => {
     if (limpiar) limpiar.hidden = true;
     formulario.addEventListener('submit', buscar);
     campo.addEventListener('input', escribir);
+    estado?.addEventListener('change', buscar);
+    fecha?.addEventListener('change', buscar);
     ventana.aitrolActualizarListado = actualizar;
 });
 onUnmounted(() => {
@@ -89,14 +96,16 @@ onUnmounted(() => {
     if (limpiar) limpiar.hidden = false;
     formulario?.removeEventListener('submit', buscar);
     campo?.removeEventListener('input', escribir);
+    estado?.removeEventListener('change', buscar);
+    fecha?.removeEventListener('change', buscar);
     ventana.aitrolActualizarListado = anterior;
 });
 </script>
 
 <template>
     <Ficha />
-    <Teleport v-if="activo && formulario" :to="formulario">
-        <button v-if="texto || fallo" type="button" class="btn btn-outline-secondary" @click="restablecer">Limpiar</button>
+    <Teleport v-if="activo && formulario" :to="productos ? (limpiar?.parentElement ?? formulario) : formulario">
+        <button v-if="productos || texto || fallo" type="button" class="btn btn-outline-secondary" @click="restablecer">Limpiar</button>
         <span class="align-self-center" role="status">
             <span v-if="cargando" class="spinner-border spinner-border-sm text-primary" aria-hidden="true"></span>
             <span v-if="cargando" class="visually-hidden">Buscando…</span>

@@ -92,7 +92,10 @@ async fn listado(
             if fragmento {
                 return Ok(Html(tabla).into_response());
             }
-            let html = vista::listado(&tabla, &q, &acciones);
+            let mut html = vista::listado(&tabla, &q, &acciones);
+            if s.inertia_inventarios {
+                crate::modulos::configuracion::vista::montar_administracion(&mut html, "Directorio", RUTA);
+            }
             s.pagina(db, "Productos | Inventarios", PERMISO, &html)
         },
     )
@@ -145,7 +148,10 @@ async fn formulario(estado: Estado, headers: HeaderMap, producto: Option<String>
             None => (json!({"codigo": datos::sugerir_codigo(db, s.empresa)?, "activo": true, "tipo_producto": "producto"}), vec![]),
         };
         let titulo = if producto.is_some() { "Editar producto" } else { "Nuevo producto" };
-        let html = vista::formulario(db, s.empresa, &ficha, &fotos, titulo)?;
+        let mut html = vista::formulario(db, s.empresa, &ficha, &fotos, titulo)?;
+        if s.inertia_inventarios {
+            crate::modulos::configuracion::vista::montar_administracion(&mut html, "Ficha", RUTA);
+        }
         s.pagina(db, titulo, PERMISO, &html)
     }).await
 }

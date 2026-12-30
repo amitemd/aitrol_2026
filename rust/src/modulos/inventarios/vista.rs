@@ -34,7 +34,7 @@ impl Seccion {
         }
     }
 
-    fn ruta(self) -> &'static str {
+    pub(super) fn ruta(self) -> &'static str {
         match self {
             Self::Movimientos => MOVIMIENTOS,
             Self::Transferencias => TRANSFERENCIAS,
@@ -134,7 +134,7 @@ pub(super) fn indice(
     periodo: u16,
     seccion: Seccion,
     puede_crear: bool,
-) -> Result<String, Error> {
+) -> Result<(String, String), Error> {
     let solo_traslados = seccion == Seccion::Transferencias;
     let q = filtros.get("q").map(|v| v.trim()).unwrap_or_default();
     if q.chars().count() > 120 || q.contains('\0') {
@@ -256,7 +256,7 @@ pub(super) fn indice(
             Seccion::Transferencias => write!(html,r#"<a class="btn btn-primary" href="{MOVIMIENTOS}/crear?tipo=transferencia">Nueva transferencia</a>"#).unwrap(),
         }
     }
-    write!(html, r#"</div></div><div class="card mb-3"><div class="card-body"><form class="row g-2 align-items-end" action="{ruta}" method="get">
+    write!(html, r#"</div></div><div class="card mb-3"><div class="card-body"><form class="row g-2 align-items-end" action="{ruta}" method="get" data-inventario-filtros>
         <label class="col-auto flex-grow-1">Buscar<input class="form-control" type="search" name="q" value="{}" maxlength="120" placeholder="Producto, bodega o referencia"></label>
         <label class="col-auto">Desde<input class="form-control" type="date" name="desde" value="{}"></label>
         <label class="col-auto">Hasta<input class="form-control" type="date" name="hasta" value="{}"></label>"#,
@@ -289,8 +289,10 @@ pub(super) fn indice(
     html.push_str(&super::consultas::campos_filtro(db,contexto,if ajustes { AJUSTES } else { MOVIMIENTOS },
         filtro_id(filtros,"id_producto")?,filtro_id(filtros,"id_bodega")?,!ajustes)?);
     write!(html, r#"<div class="col-auto"><button class="btn btn-primary">Filtrar</button> <a href="{ruta}" class="btn btn-outline-secondary">Limpiar</a></div>
-        </form></div></div><div class="card"><div class="table-responsive"><table class="table table-hover mb-0"><thead><tr>
-        <th>Movimiento</th><th>Fecha</th><th>Producto</th><th>Origen</th><th>Destino</th><th class="text-end">Cantidad</th><th>Recepción</th><th>Guía</th></tr></thead><tbody>"#).unwrap();
+        </form></div></div>"#).unwrap();
+    let encabezado = html;
+    let mut html = String::from(r#"<div class="card" data-inventario-tabla><div class="table-responsive"><table class="table table-hover mb-0"><thead><tr>
+        <th>Movimiento</th><th>Fecha</th><th>Producto</th><th>Origen</th><th>Destino</th><th class="text-end">Cantidad</th><th>Recepción</th><th>Guía</th></tr></thead><tbody>"#);
     if filas.is_empty() {
         html.push_str(r#"<tr><td colspan="8" class="text-body-secondary py-4 text-center">No hay movimientos para estos filtros.</td></tr>"#);
     }
@@ -356,8 +358,8 @@ pub(super) fn indice(
         }
         html.push_str("</nav>");
     }
-    html.push_str("</div></div>");
-    Ok(html)
+    html.push_str("</div>");
+    Ok((encabezado, html))
 }
 
 pub(super) fn url(texto: &str) -> String {

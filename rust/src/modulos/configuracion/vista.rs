@@ -16,7 +16,7 @@ pub(in crate::modulos) fn montar_administracion(html: &mut String, componente: &
     montar_pagina(html, componente, serde_json::json!({"ruta": ruta}));
 }
 
-pub(super) const VERSION: &str = "administracion-3";
+pub(in crate::modulos) const VERSION: &str = "administracion-4";
 
 pub(super) fn montar_pagina(html: &mut String, componente: &str, mut props: serde_json::Value) {
     props["errors"] = serde_json::json!({});
@@ -25,7 +25,7 @@ pub(super) fn montar_pagina(html: &mut String, componente: &str, mut props: serd
         "version": VERSION,
         "props": props
     });
-    write!(html, r#"<div id="aitrol-directorio" data-page="{}"></div><script type="module" src="/inertia-formularios.js?v=7"></script>"#, escapar(&pagina.to_string())).unwrap();
+    write!(html, r#"<div id="aitrol-directorio" data-page="{}"></div><script type="module" src="/inertia-formularios.js?v=8"></script>"#, escapar(&pagina.to_string())).unwrap();
 }
 
 pub(super) fn listar_sucursales(registros: &[Sucursal], filtro: Option<&str>) -> String {

@@ -384,8 +384,9 @@
             event.preventDefault();
             const url = new URL(link.href);
             if (list.aitrolDirectorio?.activo) {
-                const consulta = list.querySelector('input[name="q"]').value.trim();
-                if (consulta !== (url.searchParams.get('q') ?? '')) {
+                const seleccion = urlBusqueda(list.querySelector('[data-ajax-search]'));
+                const filtros = listadoProductos ? ['q', 'activo', 'vencimiento_hasta'] : ['q'];
+                if (filtros.some(clave => (seleccion.searchParams.get(clave) ?? '') !== (url.searchParams.get(clave) ?? ''))) {
                     list.querySelector('[data-ajax-search]').requestSubmit();
                     return;
                 }
@@ -423,7 +424,7 @@
 
     if (listadoProductos) {
         list.addEventListener('input', (event) => {
-            if (event.isComposing || !event.target.matches('[data-ajax-busqueda-en-vivo]')) return;
+            if (list.aitrolDirectorio?.activo || event.isComposing || !event.target.matches('[data-ajax-busqueda-en-vivo]')) return;
             clearTimeout(busquedaPendiente);
             listRequest?.abort();
             const form = event.target.form;
